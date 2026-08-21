@@ -1,0 +1,12 @@
+node_modules
+dist
+out
+.DS_Store
+.eslintcache
+*.log*
+
+# nunca versionar segredos nem dados de execução da Mikoshi
+.env
+.env.*
+logs/
+memoria/
