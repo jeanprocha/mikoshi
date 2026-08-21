@@ -7,6 +7,7 @@ import { AgentService } from './agent'
 import { ensureAnthropicKey } from './env'
 import { AuditLog } from './logger'
 import { criarFerramentas } from './ferramentas'
+import { Lixeira } from './lixeira'
 import { PercepcaoService } from './percepcao'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
@@ -16,6 +17,7 @@ import type { MikoshiEvent } from '../shared/types'
 const baseDir = join(app.getPath('home'), 'Mikoshi')
 const workspaceDir = join(baseDir, 'workspace')
 const logDir = join(baseDir, 'logs')
+const backupDir = join(baseDir, 'backup')
 
 let mainWindow: BrowserWindow | null = null
 let agent: AgentService | null = null
@@ -143,10 +145,13 @@ app.whenReady().then(() => {
     onAtividade: ({ sentido, ativo }) => emitToRenderer({ kind: 'percepcao', sentido, ativo })
   })
 
+  const lixeira = new Lixeira(backupDir)
+
   agent = new AgentService({
     workspaceDir,
     logDir,
-    ferramentas: criarFerramentas(percepcao),
+    lixeira,
+    ferramentas: criarFerramentas(percepcao, lixeira),
     emit: (evt) => {
       alimentarFala(evt)
       emitToRenderer(evt)

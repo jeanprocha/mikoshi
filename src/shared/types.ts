@@ -9,6 +9,8 @@ export type ToolRequest = {
   /** Rótulo curto, ex.: "Executar comando" */
   displayName?: string
   description?: string
+  /** Por que esta ação não pôde ser desfeita automaticamente. */
+  motivo?: string
 }
 
 export type VozEstado = 'parado' | 'carregando' | 'pronto' | 'erro'
@@ -24,6 +26,8 @@ export type MikoshiEvent =
   | { kind: 'voz-capturar-pc'; id: string; segundos: number }
   /** Um sentido dela ligou/desligou — para o indicador na UI. */
   | { kind: 'percepcao'; sentido: string; ativo: boolean }
+  /** Guardou cópia antes de alterar — a ação foi liberada por ser reversível. */
+  | { kind: 'backup-feito'; arquivos: string[] }
   | { kind: 'text-delta'; text: string }
   | { kind: 'block-done' }
   | { kind: 'tool-start'; toolName: string }

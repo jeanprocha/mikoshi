@@ -192,6 +192,17 @@ function App(): React.JSX.Element {
           setSentido(evt.ativo ? evt.sentido : null)
           break
 
+        case 'backup-feito':
+          setItems((prev) => [
+            ...prev,
+            {
+              id: nextId++,
+              kind: 'note',
+              text: `💾 cópia guardada de ${evt.arquivos.map((a) => a.split(/[\\/]/).pop()).join(', ')}`
+            }
+          ])
+          break
+
         case 'text-delta':
           setActivity(null)
           setItems((prev) => {

@@ -36,6 +36,15 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
 
       {request.title && <p className="mt-1 text-xs text-zinc-400">{request.title}</p>}
 
+      {/* Só chega aqui o que não dá para desfazer — dizer por quê ajuda o
+          Jean a decidir sem precisar ler o comando inteiro. */}
+      {request.motivo && state === 'pending' && (
+        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-300/90">
+          <span>⚠</span>
+          <span>Não dá para desfazer: {request.motivo}.</span>
+        </p>
+      )}
+
       <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-950 p-2.5 font-mono text-xs text-zinc-300">
         {preview}
       </pre>
