@@ -3,7 +3,7 @@
 > Esqueleto Electron + React, integração do Claude Agent SDK, chat por texto.
 > **Critério de aceite:** conversar com a Mikoshi por texto e ela executar comandos e mexer em arquivos com confirmação na UI.
 
-**Status:** Planejado · **Data:** 2026-08-20 · **Máquina de desenvolvimento:** Windows 11 (RTX 4060 Ti 8GB)
+**Status:** ✅ Concluída em 2026-08-21 (roteiro de aceite completo, validado pelo Jean) · **Máquina:** Windows 11 (RTX 4060 Ti 8GB)
 
 ---
 

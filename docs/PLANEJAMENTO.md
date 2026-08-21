@@ -145,20 +145,28 @@ Controles: prompt caching (o Agent SDK já usa), Haiku para microtarefas, orçam
 
 ## 9. Roadmap
 
-### Fase 0 — Fundação (1º marco)
-Esqueleto Electron + React, integração do Agent SDK, janela de chat por texto. **Critério: conversar com a Mikoshi por texto e ela executar comandos e mexer em arquivos com confirmação.**
+> Estado atualizado em 2026-08-21. Detalhes por fase em `FASE-0.md` e `FASE-1.md`.
 
-### Fase 1 — Voz 🎙️
+### Fase 0 — Fundação ✅ concluída (2026-08-21)
+Esqueleto Electron + React, integração do Agent SDK, janela de chat por texto. **Critério: conversar com a Mikoshi por texto e ela executar comandos e mexer em arquivos com confirmação.** → Roteiro de aceite completo, validado pelo Jean.
+
+### Fase 1 — Voz 🎙️ — 🟡 funcional, 2 pendências
 faster-whisper (GPU) + TTS com streaming + wake word "Mikoshi" + push-to-talk como alternativa. **Critério: "Mikoshi, que horas são?" → resposta falada em ~2s.**
+✅ Ouvir e falar funcionam no uso real (STT ~205 ms, TTS Kokoro/Dora 46–91 ms por sentença). ⬜ Wake word (exige conta do Jean no console da Picovoice). ⬜ Medição formal do ~2 s ponta a ponta.
 
-### Fase 2 — Corpo 🖥️
-Captura de tela sob demanda ("o que estou vendo?"), computer use com nut.js, camada de segurança completa (§7). **Critério: "Mikoshi, abre minha planilha e soma a coluna B" funcionando.**
+### Fase 2 — Corpo 🖥️ — 🟡 antecipada em parte, falta computer use
+Captura de tela sob demanda, computer use com nut.js, camada de segurança completa (§7). **Critério: "Mikoshi, abre minha planilha e soma a coluna B" funcionando.**
+✅ Ver a tela, ouvir o áudio do PC e ler a janela ativa viraram *sentidos* que ela usa sozinha (melhor que "sob demanda"). ✅ Camada de segurança de pé, com critério de **reversibilidade**: o desfazível passa com backup automático (7 dias), o permanente exige confirmação. ⬜ Computer use (mouse/teclado via nut.js) — o critério da fase depende dele.
 
-### Fase 3 — Mente 🧠
+### Fase 3 — Mente 🧠 — próxima
 Memória de longo prazo, sistema de skills, primeira ferramenta MCP criada pela própria Mikoshi. **Critério: ela aprende uma tarefa nova e repete sozinha dias depois.**
+Decisão tomada (2026-08-21): memória simples e inspecionável — arquivos markdown em `memoria/` + SQLite, lidos no início e atualizados ao fim de cada conversa. Grafo de conhecimento (Graphiti/Zep) fica anotado como evolução futura, se a memória simples engasgar com o volume.
 
 ### Fase 4 — Alma ✨
 HUD polido (overlay, animações de voz, tray), início automático com o Windows, modo proativo (avisos, lembretes), instalador. **Critério: usar todo dia sem abrir o VS Code.**
+
+### Além do roadmap original — visão "Jarvis" (conversa de 2026-08-21)
+Ordem acordada após a Fase 3: integrações por API oficial (Spotify fácil; Gmail com OAuth + laço proativo filtrando com Haiku) → modo proativo → computer use → empacotamento/wake word. WhatsApp: **sem API oficial pessoal**; bibliotecas não-oficiais arriscam banir o número — o caminho aceito é via computer use, com confirmação a cada envio.
 
 ## 10. Notas práticas
 
@@ -168,7 +176,8 @@ HUD polido (overlay, animações de voz, tray), início automático com o Window
 
 ## 11. Decisões em aberto
 
-1. Voz da Mikoshi: Azure neural (qualidade) vs edge-tts (grátis) vs ElevenLabs (mais natural, mais caro).
+1. ~~Voz da Mikoshi~~ **Resolvida (2026-08-21):** Kokoro `pf_dora` — feminina, PT-BR, 100% local na GPU, 46–91 ms. Escolhida de ouvido entre 20 candidatas (ver `FASE-1.md` §2.1).
 2. Electron vs Tauri (revisitar na Fase 4 se o consumo de RAM incomodar).
-3. Faturamento: API pay-per-use vs assinatura Max.
-4. Wake word customizada "Mikoshi" (Porcupine exige treinar no console da Picovoice — grátis).
+3. ~~Faturamento~~ **Resolvida (2026-08-20):** API key pay-per-use — a política da Anthropic não permite login de assinatura em apps próprios com o Agent SDK.
+4. Wake word customizada "Mikoshi" — **aguardando ação do Jean**: criar conta gratuita em console.picovoice.ai e treinar a palavra em português; a integração no app é rápida depois disso.
+5. Memória (Fase 3): **Resolvida (2026-08-21):** arquivos + SQLite primeiro; Graphiti como evolução futura.

@@ -21,6 +21,17 @@
 
 **Ainda em aberto da Fase 2:** computer use (controlar mouse e teclado com nut.js).
 
+## Para fechar as fases 1 e 2 (registro honesto, 2026-08-21)
+
+**Fase 1 — falta:**
+1. **Wake word "Mikoshi"** (etapa 1.5) — bloqueada em ação do Jean: conta gratuita em console.picovoice.ai, treinar a keyword em **português**, baixar o `.ppn` + AccessKey. A integração no app leva poucas horas depois disso. Enquanto isso, Ctrl+Espaço cumpre o papel.
+2. **Medição formal do aceite** (etapa 1.6) — os componentes estão medidos (silêncio 0,8 s + STT ~0,2 s + primeira sentença TTS ~0,1 s; a variável é o tempo do modelo até a primeira frase), mas o número ponta a ponta "fim da fala → início do áudio" ainda não foi cronometrado num turno real. Requer instrumentar dois carimbos de tempo e rodar o roteiro da etapa 1.6.
+
+**Fase 2 — falta:**
+1. **Computer use** (nut.js: mouse e teclado) — é o item que sustenta o critério da fase ("abre minha planilha e soma a coluna B") e também o caminho seguro para WhatsApp. Tela, áudio e segurança já estão prontos; este é o único bloco de código restante.
+
+Nenhuma dessas pendências impede a Fase 3 (memória) — decisão registrada no PLANEJAMENTO §9.
+
 ## 9. Sentidos e permissões (construído fora do plano original)
 
 O plano previa botões; o Jean pediu que ela fosse inteligente sozinha. O resultado:
