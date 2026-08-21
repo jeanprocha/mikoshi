@@ -3,8 +3,13 @@ import type { ToolRequest, VozEstado } from '../../shared/types'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
+import SeletorMicrofone from './components/SeletorMicrofone'
 import { Gravador } from './audio/gravador'
 import { Reprodutor } from './audio/reprodutor'
+import { OuvinteDoPc } from './audio/ouvinteDoPc'
+
+const CHAVE_MIC = 'mikoshi.microfone'
+const CHAVE_PROC = 'mikoshi.processamento'
 
 function base64ParaBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64)
@@ -32,17 +37,28 @@ function App(): React.JSX.Element {
 
   const [vozEstado, setVozEstado] = useState<VozEstado>('parado')
   const [vozDetalhe, setVozDetalhe] = useState<string>()
+  // Falha de microfone é independente do sidecar: uma não pode mascarar a outra.
+  const [micErro, setMicErro] = useState<string>()
+  const [configAberta, setConfigAberta] = useState(false)
+  const [micAtivo, setMicAtivo] = useState<string | null>(null)
+  const [processamento, setProcessamento] = useState(
+    () => localStorage.getItem(CHAVE_PROC) === 'true'
+  )
   const [gravando, setGravando] = useState(false)
   const [falando, setFalando] = useState(false)
   const [nivel, setNivel] = useState(0)
   const [mudo, setMudo] = useState(false)
   const gravadorRef = useRef<Gravador | null>(null)
   const reprodutorRef = useRef<Reprodutor | null>(null)
+  const ouvinteRef = useRef<OuvinteDoPc | null>(null)
+  const [nivelPc, setNivelPc] = useState(0)
+  /** Sentido em uso agora ("ouvindo o PC", "vendo a tela") — visível na UI. */
+  const [sentido, setSentido] = useState<string | null>(null)
 
   // Instanciados uma vez: o gravador segura permissão de microfone e o
   // reprodutor, o contexto de áudio.
   if (!gravadorRef.current) {
-    gravadorRef.current = new Gravador(
+    const g = new Gravador(
       (rms) => setNivel(rms),
       (pcm) => {
         setGravando(false)
@@ -50,9 +66,16 @@ function App(): React.JSX.Element {
         if (pcm) window.mikoshi.enviarAudio(pcm)
       }
     )
+    // Retoma o microfone escolhido antes de qualquer gravação.
+    const salvo = localStorage.getItem(CHAVE_MIC)
+    if (salvo) void g.definirDispositivo(salvo).catch(() => {})
+    gravadorRef.current = g
   }
   if (!reprodutorRef.current) {
     reprodutorRef.current = new Reprodutor(setFalando)
+  }
+  if (!ouvinteRef.current) {
+    ouvinteRef.current = new OuvinteDoPc(setNivelPc)
   }
 
   const alternarGravacao = useCallback(async () => {
@@ -65,12 +88,53 @@ function App(): React.JSX.Element {
     reprodutorRef.current?.silenciar()
     try {
       await gravador.iniciar()
+      setMicErro(undefined)
+      setMicAtivo(gravador.dispositivoAtivo())
       setGravando(true)
     } catch (err) {
-      setVozEstado('erro')
-      setVozDetalhe(`Microfone bloqueado: ${String(err)}`)
+      setGravando(false)
+      setMicErro(String(err))
     }
   }, [])
+
+  const alternarProcessamento = useCallback(async (ligado: boolean) => {
+    const gravador = gravadorRef.current!
+    try {
+      localStorage.setItem(CHAVE_PROC, String(ligado))
+      setProcessamento(ligado)
+      await gravador.definirProcessamento(ligado)
+      setMicAtivo(gravador.dispositivoAtivo())
+    } catch (err) {
+      setMicErro(String(err))
+    }
+  }, [])
+
+  /** Troca de microfone e já deixa o medidor rodando para conferência. */
+  const escolherMicrofone = useCallback(async (deviceId: string) => {
+    const gravador = gravadorRef.current!
+    try {
+      localStorage.setItem(CHAVE_MIC, deviceId)
+      await gravador.definirDispositivo(deviceId)
+      setMicErro(undefined)
+      setMicAtivo(gravador.dispositivoAtivo())
+      setGravando(false)
+    } catch (err) {
+      setMicErro(String(err))
+    }
+  }, [])
+
+  // Restaura o microfone escolhido e liga o medidor ao abrir a configuração.
+  useEffect(() => {
+    if (!configAberta) return
+    const gravador = gravadorRef.current!
+    const salvo = localStorage.getItem(CHAVE_MIC)
+    const preparar = salvo
+      ? gravador.definirDispositivo(salvo)
+      : gravador.preparar()
+    preparar
+      .then(() => setMicAtivo(gravador.dispositivoAtivo()))
+      .catch((err) => setMicErro(String(err)))
+  }, [configAberta])
 
   useEffect(() => {
     return window.mikoshi.onEvent((evt) => {
@@ -96,10 +160,13 @@ function App(): React.JSX.Element {
             ])
             setBusy(true)
           } else {
-            setItems((prev) => [
-              ...prev,
-              { id: nextId++, kind: 'note', text: 'não entendi — tente de novo' }
-            ])
+            // Sem repetir o aviso: várias tentativas seguidas viravam uma
+            // parede de "não entendi" no meio da conversa.
+            setItems((prev) => {
+              const ultimo = prev[prev.length - 1]
+              if (ultimo?.kind === 'note' && ultimo.text.startsWith('não entendi')) return prev
+              return [...prev, { id: nextId++, kind: 'note', text: 'não entendi — tente de novo' }]
+            })
           }
           break
 
@@ -109,6 +176,20 @@ function App(): React.JSX.Element {
 
         case 'voz-silenciar':
           reprodutorRef.current?.silenciar()
+          break
+
+        case 'voz-capturar-pc': {
+          // A Mikoshi pediu para escutar o computador; grava e devolve.
+          const { id, segundos } = evt
+          void ouvinteRef.current
+            ?.capturar(segundos)
+            .then((pcm) => window.mikoshi.responderCapturaPc(id, pcm))
+            .catch(() => window.mikoshi.responderCapturaPc(id, null))
+          break
+        }
+
+        case 'percepcao':
+          setSentido(evt.ativo ? evt.sentido : null)
           break
 
         case 'text-delta':
@@ -211,6 +292,7 @@ function App(): React.JSX.Element {
     setItems((prev) => [...prev, { id: nextId++, kind: 'user', text }])
     setDraft('')
     setBusy(true)
+
     window.mikoshi.send(text)
   }
 
@@ -225,16 +307,32 @@ function App(): React.JSX.Element {
           <h1 className="text-lg font-semibold tracking-wide text-cyan-400">MIKOSHI</h1>
           <span className="hidden text-xs text-zinc-500 sm:inline">Fase 1 · voz</span>
         </div>
-        <BarraVoz
-          estado={vozEstado}
-          detalhe={vozDetalhe}
-          gravando={gravando}
-          falando={falando}
-          nivel={nivel}
-          mudo={mudo}
-          onAlternarGravacao={() => void alternarGravacao()}
-          onAlternarMudo={alternarMudo}
-        />
+        <div className="relative flex items-center">
+          <BarraVoz
+            estado={vozEstado}
+            detalhe={micErro ?? vozDetalhe}
+            micErro={micErro}
+            gravando={gravando}
+            falando={falando}
+            nivel={nivel}
+            mudo={mudo}
+            sentido={sentido}
+            nivelPc={nivelPc}
+            onAlternarGravacao={() => void alternarGravacao()}
+            onAlternarMudo={alternarMudo}
+            onAbrirConfig={() => setConfigAberta((v) => !v)}
+          />
+          {configAberta && (
+            <SeletorMicrofone
+              atual={micAtivo}
+              nivel={nivel}
+              processamento={processamento}
+              onEscolher={(id) => void escolherMicrofone(id)}
+              onAlternarProcessamento={(v) => void alternarProcessamento(v)}
+              onFechar={() => setConfigAberta(false)}
+            />
+          )}
+        </div>
         {model && (
           <span className="hidden rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400 lg:inline">
             {model}

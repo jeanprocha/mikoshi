@@ -15,6 +15,9 @@ const mikoshi: MikoshiApi = {
     // Uint8Array atravessa o bridge; ArrayBuffer cru não.
     ipcRenderer.send('voz:audio', new Uint8Array(pcm))
   },
+  responderCapturaPc: (id, pcm) => {
+    ipcRenderer.send('voz:pc-capturado', { id, pcm: pcm ? new Uint8Array(pcm) : null })
+  },
   definirMudo: (mudo) => {
     ipcRenderer.send('voz:mudo', mudo)
   },

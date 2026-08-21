@@ -3,38 +3,50 @@ import type { VozEstado } from '../../../shared/types'
 type Props = {
   estado: VozEstado
   detalhe?: string
+  /** Falha ao abrir o microfone — distinta de o sidecar estar fora do ar. */
+  micErro?: string
   gravando: boolean
   falando: boolean
   nivel: number
   mudo: boolean
+  /** Sentido que a Mikoshi está usando agora, se algum. */
+  sentido: string | null
+  nivelPc: number
   onAlternarGravacao: () => void
   onAlternarMudo: () => void
+  onAbrirConfig: () => void
 }
 
 /** Barra de estado da voz: microfone, nível de áudio e mudo. */
 function BarraVoz({
   estado,
   detalhe,
+  micErro,
   gravando,
   falando,
   nivel,
   mudo,
+  sentido,
+  nivelPc,
   onAlternarGravacao,
-  onAlternarMudo
+  onAlternarMudo,
+  onAbrirConfig
 }: Props): React.JSX.Element {
   const pronto = estado === 'pronto'
 
-  const rotulo = gravando
-    ? 'ouvindo…'
-    : falando
-      ? 'falando'
-      : estado === 'carregando'
-        ? 'carregando voz…'
-        : estado === 'erro'
-          ? 'voz indisponível'
-          : estado === 'parado'
-            ? 'voz desligada'
-            : 'Ctrl+Espaço para falar'
+  const rotulo = micErro
+    ? 'microfone bloqueado'
+    : gravando
+      ? 'ouvindo…'
+      : falando
+        ? 'falando'
+        : estado === 'carregando'
+          ? 'carregando voz…'
+          : estado === 'erro'
+            ? 'voz indisponível'
+            : estado === 'parado'
+              ? 'voz desligada'
+              : 'Ctrl+Espaço para falar'
 
   // Barras de nível: sobem com a intensidade da sua voz.
   const barras = [0, 1, 2, 3, 4].map((i) => {
@@ -78,8 +90,38 @@ function BarraVoz({
         </button>
       )}
 
-      {estado === 'erro' && detalhe && (
-        <span className="max-w-[22rem] truncate text-zinc-600" title={detalhe}>
+      {/* Aparece só enquanto a Mikoshi usa um sentido — ela decide sozinha
+          quando usar, então o Jean precisa ver acontecendo. */}
+      {sentido && (
+        <span className="flex items-center gap-1.5 rounded-full bg-violet-950/70 px-2.5 py-1 text-violet-200 ring-1 ring-violet-700">
+          <span className="animate-pulse">{sentido.includes('tela') ? '👁' : '🖥'}</span>
+          <span>{sentido}</span>
+          {sentido.includes('PC') && (
+            <span className="flex items-end gap-0.5">
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  className={`w-0.5 rounded-full ${
+                    nivelPc > (i + 1) * 0.02 ? 'bg-violet-300' : 'bg-violet-900'
+                  }`}
+                  style={{ height: `${5 + i * 3}px` }}
+                />
+              ))}
+            </span>
+          )}
+        </span>
+      )}
+
+      <button
+        onClick={onAbrirConfig}
+        title="Escolher microfone"
+        className="rounded-full px-2 py-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
+      >
+        ⚙
+      </button>
+
+      {(estado === 'erro' || micErro) && detalhe && (
+        <span className="max-w-[20rem] truncate text-zinc-600" title={detalhe}>
           {detalhe}
         </span>
       )}

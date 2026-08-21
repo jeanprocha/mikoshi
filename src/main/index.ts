@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, globalShortcut, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, session } from 'electron'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -6,6 +6,8 @@ import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
 import { ensureAnthropicKey } from './env'
 import { AuditLog } from './logger'
+import { criarFerramentas } from './ferramentas'
+import { PercepcaoService } from './percepcao'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
 import type { MikoshiEvent } from '../shared/types'
@@ -18,6 +20,7 @@ const logDir = join(baseDir, 'logs')
 let mainWindow: BrowserWindow | null = null
 let agent: AgentService | null = null
 let voz: VoiceService | null = null
+let percepcao: PercepcaoService | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
 
@@ -95,14 +98,18 @@ app.whenReady().then(() => {
   mkdirSync(workspaceDir, { recursive: true })
   const hasKey = ensureAnthropicKey()
 
-  agent = new AgentService({
-    workspaceDir,
-    logDir,
-    emit: (evt) => {
-      alimentarFala(evt)
-      emitToRenderer(evt)
-    }
-  })
+  // Permite ao renderer capturar o áudio do sistema (loopback), para a Mikoshi
+  // poder comentar um vídeo ou identificar uma música. É sempre iniciado pelo
+  // Jean: o renderer só pede quando ele liga "ouvir o PC".
+  session.defaultSession.setDisplayMediaRequestHandler(
+    (_request, callback) => {
+      desktopCapturer
+        .getSources({ types: ['screen'] })
+        .then((fontes) => callback({ video: fontes[0], audio: 'loopback' }))
+        .catch(() => callback({}))
+    },
+    { useSystemPicker: false }
+  )
 
   // A voz é opcional: se o sidecar não subir, o chat por texto continua.
   const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
@@ -125,9 +132,39 @@ app.whenReady().then(() => {
     // status de erro já foi emitido; nada a fazer aqui
   })
 
+  // Os sentidos da Mikoshi, expostos a ela como ferramentas MCP.
+  percepcao = new PercepcaoService({
+    log: new AuditLog(logDir),
+    webContents: () => mainWindow?.webContents ?? null,
+    transcrever: (base64) => {
+      if (!voz?.pronto) throw new Error('voz indisponível')
+      return voz.transcrever(base64)
+    },
+    onAtividade: ({ sentido, ativo }) => emitToRenderer({ kind: 'percepcao', sentido, ativo })
+  })
+
+  agent = new AgentService({
+    workspaceDir,
+    logDir,
+    ferramentas: criarFerramentas(percepcao),
+    emit: (evt) => {
+      alimentarFala(evt)
+      emitToRenderer(evt)
+    }
+  })
+
   // globalShortcut só dispara no pressionar (não há evento de soltar), então
   // o atalho alterna: aperta para falar, e o silêncio encerra sozinho.
+  //
+  // O Windows repete o atalho enquanto a tecla fica pressionada — e a reação
+  // natural de quem espera "segurar para falar" é justamente segurar, o que
+  // ligava e desligava a gravação várias vezes seguidas. A janela de guarda
+  // transforma o segurar num único disparo.
+  let ultimoAtalhoEm = 0
   const registrou = globalShortcut.register('CommandOrControl+Space', () => {
+    const agora = Date.now()
+    if (agora - ultimoAtalhoEm < 600) return
+    ultimoAtalhoEm = agora
     emitToRenderer({ kind: 'voz-alternar-gravacao' })
   })
   if (!registrou) {
@@ -152,6 +189,10 @@ app.whenReady().then(() => {
     } catch (err) {
       emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
     }
+  })
+
+  ipcMain.on('voz:pc-capturado', (_event, dados: { id: string; pcm: Uint8Array | null }) => {
+    percepcao?.entregarAudio(dados.id, dados.pcm ? Buffer.from(dados.pcm) : null)
   })
 
   ipcMain.on('voz:mudo', (_event, valor: boolean) => {

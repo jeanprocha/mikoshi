@@ -20,6 +20,10 @@ export type MikoshiEvent =
   | { kind: 'voz-transcrito'; texto: string }
   | { kind: 'voz-audio'; audioBase64: string; formato: string }
   | { kind: 'voz-silenciar' }
+  /** A Mikoshi pediu para escutar o PC (ferramenta `ouvir_o_pc`). */
+  | { kind: 'voz-capturar-pc'; id: string; segundos: number }
+  /** Um sentido dela ligou/desligou — para o indicador na UI. */
+  | { kind: 'percepcao'; sentido: string; ativo: boolean }
   | { kind: 'text-delta'; text: string }
   | { kind: 'block-done' }
   | { kind: 'tool-start'; toolName: string }
@@ -43,6 +47,8 @@ export type MikoshiApi = {
 
   /** Áudio gravado (PCM16 16 kHz mono) → transcreve e envia ao agente. */
   enviarAudio: (pcm: ArrayBuffer) => void
+  /** Devolve ao main o áudio do PC que a Mikoshi pediu para escutar. */
+  responderCapturaPc: (id: string, pcm: ArrayBuffer | null) => void
   /** Liga/desliga a fala da Mikoshi. */
   definirMudo: (mudo: boolean) => void
 }
