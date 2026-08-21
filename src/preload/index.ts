@@ -11,6 +11,13 @@ const mikoshi: MikoshiApi = {
   interrupt: () => {
     ipcRenderer.send('chat:interrupt')
   },
+  enviarAudio: (pcm) => {
+    // Uint8Array atravessa o bridge; ArrayBuffer cru não.
+    ipcRenderer.send('voz:audio', new Uint8Array(pcm))
+  },
+  definirMudo: (mudo) => {
+    ipcRenderer.send('voz:mudo', mudo)
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)

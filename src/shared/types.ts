@@ -11,8 +11,15 @@ export type ToolRequest = {
   description?: string
 }
 
+export type VozEstado = 'parado' | 'carregando' | 'pronto' | 'erro'
+
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
+  | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
+  | { kind: 'voz-alternar-gravacao' }
+  | { kind: 'voz-transcrito'; texto: string }
+  | { kind: 'voz-audio'; audioBase64: string; formato: string }
+  | { kind: 'voz-silenciar' }
   | { kind: 'text-delta'; text: string }
   | { kind: 'block-done' }
   | { kind: 'tool-start'; toolName: string }
@@ -33,4 +40,9 @@ export type MikoshiApi = {
   interrupt: () => void
   /** Registra o listener e devolve a função de cleanup. */
   onEvent: (cb: (evt: MikoshiEvent) => void) => () => void
+
+  /** Áudio gravado (PCM16 16 kHz mono) → transcreve e envia ao agente. */
+  enviarAudio: (pcm: ArrayBuffer) => void
+  /** Liga/desliga a fala da Mikoshi. */
+  definirMudo: (mudo: boolean) => void
 }

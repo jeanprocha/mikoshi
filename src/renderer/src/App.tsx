@@ -1,10 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
-import type { ToolRequest } from '../../shared/types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ToolRequest, VozEstado } from '../../shared/types'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
+import BarraVoz from './components/BarraVoz'
+import { Gravador } from './audio/gravador'
+import { Reprodutor } from './audio/reprodutor'
+
+function base64ParaBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes.buffer
+}
 
 type ChatItem =
-  | { id: number; kind: 'user'; text: string }
+  | { id: number; kind: 'user'; text: string; porVoz?: boolean }
   | { id: number; kind: 'assistant'; text: string; done: boolean }
   | { id: number; kind: 'tool'; request: ToolRequest; state: 'pending' | 'approved' | 'denied' }
   | { id: number; kind: 'note'; text: string; error?: boolean }
@@ -20,11 +30,85 @@ function App(): React.JSX.Element {
   const [model, setModel] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
+  const [vozEstado, setVozEstado] = useState<VozEstado>('parado')
+  const [vozDetalhe, setVozDetalhe] = useState<string>()
+  const [gravando, setGravando] = useState(false)
+  const [falando, setFalando] = useState(false)
+  const [nivel, setNivel] = useState(0)
+  const [mudo, setMudo] = useState(false)
+  const gravadorRef = useRef<Gravador | null>(null)
+  const reprodutorRef = useRef<Reprodutor | null>(null)
+
+  // Instanciados uma vez: o gravador segura permissão de microfone e o
+  // reprodutor, o contexto de áudio.
+  if (!gravadorRef.current) {
+    gravadorRef.current = new Gravador(
+      (rms) => setNivel(rms),
+      (pcm) => {
+        setGravando(false)
+        setNivel(0)
+        if (pcm) window.mikoshi.enviarAudio(pcm)
+      }
+    )
+  }
+  if (!reprodutorRef.current) {
+    reprodutorRef.current = new Reprodutor(setFalando)
+  }
+
+  const alternarGravacao = useCallback(async () => {
+    const gravador = gravadorRef.current!
+    if (gravador.ativo) {
+      gravador.parar()
+      return
+    }
+    // Barge-in: começar a falar corta a fala dela na hora.
+    reprodutorRef.current?.silenciar()
+    try {
+      await gravador.iniciar()
+      setGravando(true)
+    } catch (err) {
+      setVozEstado('erro')
+      setVozDetalhe(`Microfone bloqueado: ${String(err)}`)
+    }
+  }, [])
+
   useEffect(() => {
     return window.mikoshi.onEvent((evt) => {
       switch (evt.kind) {
         case 'session-init':
           setModel(evt.model)
+          break
+
+        case 'voz-status':
+          setVozEstado(evt.estado)
+          setVozDetalhe(evt.detalhe)
+          break
+
+        case 'voz-alternar-gravacao':
+          void alternarGravacao()
+          break
+
+        case 'voz-transcrito':
+          if (evt.texto) {
+            setItems((prev) => [
+              ...prev,
+              { id: nextId++, kind: 'user', text: evt.texto, porVoz: true }
+            ])
+            setBusy(true)
+          } else {
+            setItems((prev) => [
+              ...prev,
+              { id: nextId++, kind: 'note', text: 'não entendi — tente de novo' }
+            ])
+          }
+          break
+
+        case 'voz-audio':
+          reprodutorRef.current?.enfileirar(base64ParaBuffer(evt.audioBase64))
+          break
+
+        case 'voz-silenciar':
+          reprodutorRef.current?.silenciar()
           break
 
         case 'text-delta':
@@ -108,11 +192,18 @@ function App(): React.JSX.Element {
           break
       }
     })
-  }, [])
+  }, [alternarGravacao])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView()
   }, [items, activity])
+
+  function alternarMudo(): void {
+    const novo = !mudo
+    setMudo(novo)
+    reprodutorRef.current?.definirMudo(novo)
+    window.mikoshi.definirMudo(novo)
+  }
 
   function send(): void {
     const text = draft.trim()
@@ -129,12 +220,26 @@ function App(): React.JSX.Element {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
+      <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-3">
         <div className="flex items-baseline gap-3">
           <h1 className="text-lg font-semibold tracking-wide text-cyan-400">MIKOSHI</h1>
-          <span className="text-xs text-zinc-500">Fase 0 · chat por texto</span>
+          <span className="hidden text-xs text-zinc-500 sm:inline">Fase 1 · voz</span>
         </div>
-        {model && <span className="rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400">{model}</span>}
+        <BarraVoz
+          estado={vozEstado}
+          detalhe={vozDetalhe}
+          gravando={gravando}
+          falando={falando}
+          nivel={nivel}
+          mudo={mudo}
+          onAlternarGravacao={() => void alternarGravacao()}
+          onAlternarMudo={alternarMudo}
+        />
+        {model && (
+          <span className="hidden rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400 lg:inline">
+            {model}
+          </span>
+        )}
       </header>
 
       <main className="flex-1 overflow-y-auto px-5 py-4">
@@ -152,6 +257,7 @@ function App(): React.JSX.Element {
                 return (
                   <div key={item.id} className="flex justify-end">
                     <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-cyan-950/60 px-4 py-2 text-sm text-cyan-50 ring-1 ring-cyan-800/40">
+                      {item.porVoz && <span className="mr-1.5 opacity-60">🎙</span>}
                       {item.text}
                     </div>
                   </div>

@@ -1,10 +1,13 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, globalShortcut, ipcMain } from 'electron'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
 import { ensureAnthropicKey } from './env'
+import { AuditLog } from './logger'
+import { DivisorDeSentencas } from './sentencas'
+import { VoiceService } from './voice'
 import type { MikoshiEvent } from '../shared/types'
 
 // Tudo que a Mikoshi gera em runtime mora em ~/Mikoshi (fora do repositório).
@@ -14,6 +17,9 @@ const logDir = join(baseDir, 'logs')
 
 let mainWindow: BrowserWindow | null = null
 let agent: AgentService | null = null
+let voz: VoiceService | null = null
+let divisor = new DivisorDeSentencas()
+let mudo = false
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -52,6 +58,33 @@ function emitToRenderer(evt: MikoshiEvent): void {
   mainWindow?.webContents.send('mikoshi:event', evt)
 }
 
+/**
+ * Sintetiza uma sentença e manda para o renderer tocar.
+ *
+ * A fila do reprodutor mantém a ordem; aqui só garantimos que uma falha de
+ * síntese não interrompa a resposta — a Mikoshi segue, só não fala aquele
+ * trecho.
+ */
+async function falar(texto: string): Promise<void> {
+  if (mudo || !voz?.pronto) return
+  try {
+    const { audio, format } = await voz.falar(texto)
+    emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format })
+  } catch {
+    // silêncio é melhor que travar o turno
+  }
+}
+
+/** Encaminha o texto em streaming para o TTS, sentença a sentença. */
+function alimentarFala(evt: MikoshiEvent): void {
+  if (evt.kind === 'text-delta') {
+    for (const sentenca of divisor.adicionar(evt.text)) void falar(sentenca)
+  } else if (evt.kind === 'turn-done' || evt.kind === 'error') {
+    const resto = divisor.finalizar()
+    if (resto) void falar(resto)
+  }
+}
+
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('dev.jean.mikoshi')
 
@@ -62,7 +95,69 @@ app.whenReady().then(() => {
   mkdirSync(workspaceDir, { recursive: true })
   const hasKey = ensureAnthropicKey()
 
-  agent = new AgentService({ workspaceDir, logDir, emit: emitToRenderer })
+  agent = new AgentService({
+    workspaceDir,
+    logDir,
+    emit: (evt) => {
+      alimentarFala(evt)
+      emitToRenderer(evt)
+    }
+  })
+
+  // A voz é opcional: se o sidecar não subir, o chat por texto continua.
+  const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
+  voz = new VoiceService({
+    raizProjeto,
+    log: new AuditLog(logDir),
+    onStatus: (s) =>
+      emitToRenderer({
+        kind: 'voz-status',
+        estado: s.estado,
+        detalhe:
+          s.estado === 'pronto'
+            ? `${s.engine} · ${s.device}`
+            : s.estado === 'erro'
+              ? s.mensagem
+              : undefined
+      })
+  })
+  void voz.iniciar().catch(() => {
+    // status de erro já foi emitido; nada a fazer aqui
+  })
+
+  // globalShortcut só dispara no pressionar (não há evento de soltar), então
+  // o atalho alterna: aperta para falar, e o silêncio encerra sozinho.
+  const registrou = globalShortcut.register('CommandOrControl+Space', () => {
+    emitToRenderer({ kind: 'voz-alternar-gravacao' })
+  })
+  if (!registrou) {
+    emitToRenderer({
+      kind: 'voz-status',
+      estado: 'erro',
+      detalhe: 'Ctrl+Espaço já está em uso por outro programa'
+    })
+  }
+
+  ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {
+    if (!voz?.pronto || !pcm?.byteLength) return
+    try {
+      const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
+      if (!texto) {
+        emitToRenderer({ kind: 'voz-transcrito', texto: '' })
+        return
+      }
+      emitToRenderer({ kind: 'voz-transcrito', texto })
+      divisor = new DivisorDeSentencas()
+      agent?.send(texto)
+    } catch (err) {
+      emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
+    }
+  })
+
+  ipcMain.on('voz:mudo', (_event, valor: boolean) => {
+    mudo = valor === true
+    if (mudo) emitToRenderer({ kind: 'voz-silenciar' })
+  })
 
   ipcMain.on('chat:send', (_event, text: string) => {
     if (typeof text !== 'string' || !text.trim()) return
@@ -74,6 +169,7 @@ app.whenReady().then(() => {
       })
       return
     }
+    divisor = new DivisorDeSentencas()
     agent?.send(text)
   })
 
@@ -85,6 +181,8 @@ app.whenReady().then(() => {
 
   ipcMain.on('chat:interrupt', () => {
     void agent?.interrupt()
+    divisor.finalizar() // descarta o texto pendente: não falar o que foi cortado
+    emitToRenderer({ kind: 'voz-silenciar' })
   })
 
   createWindow()
@@ -92,6 +190,11 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
+  voz?.parar()
 })
 
 app.on('window-all-closed', () => {
