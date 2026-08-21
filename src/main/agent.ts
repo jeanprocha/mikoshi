@@ -15,6 +15,11 @@ import { classificar } from './risco'
 
 const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 
+// Cérebro do dia a dia: Sonnet 5 — ~40% do custo do Opus e mais rápido no
+// primeiro token (ajuda a voz). Para tarefas pesadas, MIKOSHI_MODEL=claude-opus-5
+// troca sem mexer em código. Decisão do Jean em 2026-08-21.
+const MODELO = process.env.MIKOSHI_MODEL || 'claude-sonnet-5'
+
 // Ferramentas de leitura são livres (§7: "leitura livre"); todo o resto
 // (PowerShell, Bash, Write, Edit, ...) cai no canUseTool e vira confirmação na UI.
 const AUTO_ALLOWED_TOOLS = [
@@ -221,7 +226,7 @@ export class AgentService {
     this.q = query({
       prompt: this.userMessages(),
       options: {
-        model: 'claude-opus-5',
+        model: MODELO,
         cwd: this.opts.workspaceDir,
         systemPrompt: systemPrompt(this.opts.workspaceDir),
         includePartialMessages: true,

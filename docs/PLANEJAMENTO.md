@@ -135,7 +135,7 @@ Um agente com voz, tela e shell no seu PC pessoal pode causar dano real (deletar
 
 | Item | Custo |
 |---|---|
-| API Claude (`claude-opus-5`) | US$ 5 / 1M tokens entrada · US$ 25 / 1M saída. Uso pessoal diário moderado: ~US$ 15–60/mês (prompt caching reduz bastante; tarefas de computer use com screenshots são as mais caras) |
+| API Claude | **Decisão 2026-08-21 — mix de modelos:** padrão `claude-sonnet-5` (US$ 3/15 por 1M tokens; promocional US$ 2/10 até 31/08/2026) — ~40% do custo do Opus e mais rápido no primeiro token. `claude-opus-5` (US$ 5/25) disponível via `MIKOSHI_MODEL` para tarefas pesadas. `claude-haiku-4-5` (US$ 1/5) reservado para microtarefas futuras (ex.: filtro do modo proativo). Prompt caching já ativo pelo SDK |
 | STT (faster-whisper local) | R$ 0 (sua GPU) |
 | Wake word (Porcupine) | Grátis para uso pessoal |
 | TTS | `edge-tts`: grátis · Azure: camada gratuita de 500 mil caracteres/mês, depois ~US$ 16/1M |
