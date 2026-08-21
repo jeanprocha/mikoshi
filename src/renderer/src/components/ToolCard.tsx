@@ -34,7 +34,14 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
         {state === 'denied' && <span className="text-xs text-zinc-500">✗ negado</span>}
       </div>
 
-      {request.title && <p className="mt-1 text-xs text-zinc-400">{request.title}</p>}
+      {/* A explicação do que o comando faz vem primeiro e legível: o Jean
+          nega o que não entende, e decifrar PowerShell não é tarefa dele. */}
+      {request.description && (
+        <p className="mt-1.5 text-sm text-zinc-300">{request.description}</p>
+      )}
+      {request.title && !request.description && (
+        <p className="mt-1 text-xs text-zinc-400">{request.title}</p>
+      )}
 
       {/* Só chega aqui o que não dá para desfazer — dizer por quê ajuda o
           Jean a decidir sem precisar ler o comando inteiro. */}
@@ -49,7 +56,6 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
         {preview}
       </pre>
 
-      {request.description && <p className="mt-1.5 text-[11px] text-zinc-500">{request.description}</p>}
 
       {state === 'pending' && (
         <div className="mt-2.5 flex gap-2">

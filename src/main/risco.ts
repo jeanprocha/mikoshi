@@ -124,9 +124,11 @@ function classificarComando(comando: string): Classe {
     if (re.test(limpo)) return { classe: 'irreversivel', motivo }
   }
 
-  // Um comando composto vale pelo pedaço mais arriscado.
+  // Um comando composto vale pelo pedaço mais arriscado. O pipe simples NÃO
+  // separa aqui: `($f | Measure-Object)` é uma expressão só, e quebrá-la
+  // deixava pedaços sem sentido que caíam no "não sei avaliar".
   const partes = limpo
-    .split(/&&|\|\||;|\n|\|/)
+    .split(/&&|\|\||;|\n/)
     .map((p) => p.trim())
     .filter(Boolean)
 
@@ -134,8 +136,7 @@ function classificarComando(comando: string): Classe {
   let houveEscrita = false
 
   for (const parte of partes) {
-    const soLeitura =
-      LEITURA_PURA.test(parte) || CMDLETS_LEITURA.test(parte) || GIT_LEITURA.test(parte)
+    const soLeitura = ehLeitura(parte)
 
     const redirecionado = parte.match(REDIRECIONA)
     if (redirecionado) {
@@ -150,6 +151,14 @@ function classificarComando(comando: string): Classe {
       }
       if (/-Recurse\b|\s-r\b|\s-rf\b|\s-fr\b|\/s\b/i.test(parte)) {
         return { classe: 'irreversivel', motivo: 'apaga uma árvore inteira de arquivos' }
+      }
+      // Dentro de laço ou bloco não dá para saber quais arquivos serão
+      // atingidos — os alvos vêm de variáveis resolvidas só na execução.
+      if (/\{|\b(?:foreach|for|while|ForEach-Object)\b/i.test(parte)) {
+        return {
+          classe: 'irreversivel',
+          motivo: 'apaga dentro de um laço, sem lista fixa de arquivos'
+        }
       }
       houveEscrita = true
       caminhos.push(...extrairCaminhos(parte))
@@ -172,6 +181,60 @@ function classificarComando(comando: string): Classe {
   return { classe: 'reversivel', caminhos, motivo: 'apaga, move ou sobrescreve arquivos' }
 }
 
+/**
+ * Um trecho é leitura pura?
+ *
+ * PowerShell real quase nunca começa com o cmdlet: costuma vir atribuído a
+ * uma variável (`$x = Get-...`), dentro de um laço, ou como literal solto de
+ * saída. Sem reconhecer essas formas, quase todo diagnóstico legítimo virava
+ * pedido de confirmação e o Jean acabava aprovando no automático — o que
+ * corrói justamente o valor de perguntar.
+ */
+function ehLeitura(trecho: string): boolean {
+  let t = trecho.trim()
+  if (!t) return true
+
+  // Literal solto de saída: 'CONTAS:', "Arquivos: {0}"
+  if (/^["'][^"']*["']\s*$/.test(t)) return true
+
+  // Atribuição: $x = ..., $x += ...
+  const atribuicao = t.match(/^\$\w+\s*(?:=|\+=)\s*(.+)$/s)
+  if (atribuicao) t = atribuicao[1].trim()
+
+  // Laço ou bloco: vale o conteúdo entre chaves.
+  const bloco = t.match(/^(?:foreach|for|while|if|ForEach-Object|Where-Object)\b[\s\S]*?\{([\s\S]*)\}\s*$/i)
+  if (bloco) {
+    const cabecalho = t.slice(0, t.indexOf('{'))
+    // O cabeçalho não pode esconder operação perigosa.
+    if (APAGA_OU_MOVE.test(cabecalho)) return false
+    return bloco[1]
+      .split(/;|\n/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .every((p) => ehLeitura(p))
+  }
+
+  // Parênteses de subexpressão: ($f | Measure-Object).Count
+  const sub = t.match(/^\(([\s\S]*)\)(?:\.\w+|\[\d+\])?\s*$/)
+  if (sub && !sub[1].includes('(')) t = sub[1].trim()
+
+  // Encadeamento: cada estágio precisa ser de leitura.
+  if (t.includes('|')) {
+    return t
+      .split('|')
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .every((p) => ehLeitura(p))
+  }
+
+  // Expressão pura (`$_.Attributes.value__ -band 0x400000`, `$a.UserEmail`):
+  // não invoca nada. Só vale como leitura se não houver cmdlet nem comando
+  // escondido — e o perigoso já foi barrado antes, no nível da parte.
+  if (/^[$@]/.test(t) && !/\b[A-Za-z]\w*-\w+\b/.test(t) && !/[<>]/.test(t)) return true
+
+  return LEITURA_PURA.test(t) || CMDLETS_LEITURA.test(t) || GIT_LEITURA.test(t)
+}
+
 /** Extrai os alvos de um comando de remoção/movimentação. */
 function extrairCaminhos(parte: string): string[] {
   const achados: string[] = []
@@ -182,6 +245,10 @@ function extrairCaminhos(parte: string): string[] {
   for (const token of semAspas.split(/\s+/).slice(1)) {
     if (!token || token.startsWith('-') || token.startsWith('/')) continue
     if (/^\$|^\{|^\(/.test(token)) continue // variável ou expressão: não dá para resolver
+    // Só o que se parece com caminho. Sem isto, palavras soltas do comando
+    // ("in", "}", o próprio nome do cmdlet) viravam "alvos" e faziam uma
+    // remoção impossível de copiar passar como reversível.
+    if (!/[\\/]|\.\w{1,8}$/.test(token)) continue
     achados.push(token)
   }
   return achados.filter((c) => !c.includes('*'))
