@@ -15,6 +15,7 @@ from pathlib import Path
 BASE = Path(__file__).parent
 PYTHON = BASE / ".venv" / "Scripts" / "python.exe"
 FRASE = "Mikoshi, que horas são?"
+ENGINE = "kokoro"
 
 
 def enviar(proc: subprocess.Popen, payload: dict) -> dict:
@@ -24,18 +25,28 @@ def enviar(proc: subprocess.Popen, payload: dict) -> dict:
 
 
 def wav_para_pcm16(dados: bytes) -> bytes:
-    """Extrai PCM16 16k mono — o formato que o renderer vai mandar."""
-    import audioop
+    """Extrai PCM16 16k mono — o formato que o renderer vai mandar.
+
+    A reamostragem usa interpolação com numpy: o `audioop.ratecv` distorcia o
+    áudio a ponto de o Whisper transcrever palavras inexistentes.
+    """
     import io
 
-    with wave.open(io.BytesIO(dados), "rb") as wav:
-        quadros = wav.readframes(wav.getnframes())
-        taxa = wav.getframerate()
-        if wav.getnchannels() == 2:
-            quadros = audioop.tomono(quadros, wav.getsampwidth(), 0.5, 0.5)
-        if taxa != 16000:
-            quadros, _ = audioop.ratecv(quadros, 2, 1, taxa, 16000, None)
-    return quadros
+    import numpy as np
+    import soundfile as sf
+
+    amostras, taxa = sf.read(io.BytesIO(dados), dtype="float32", always_2d=True)
+    mono = amostras.mean(axis=1)
+
+    if taxa != 16000:
+        destino = int(len(mono) * 16000 / taxa)
+        mono = np.interp(
+            np.linspace(0, len(mono) - 1, destino),
+            np.arange(len(mono)),
+            mono,
+        )
+
+    return (np.clip(mono, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
 
 
 def main() -> int:
@@ -60,10 +71,10 @@ def main() -> int:
     r = enviar(proc, {"id": "p", "cmd": "ping"})
     print(f"ping: {r.get('pong')}")
 
-    print(f'\nspeak (piper) x3: "{FRASE}"')
+    print(f'\nspeak ({ENGINE}) x3: "{FRASE}"')
     audio = b""
     for i in range(3):
-        r = enviar(proc, {"id": f"1{i}", "cmd": "speak", "text": FRASE, "engine": "piper"})
+        r = enviar(proc, {"id": f"1{i}", "cmd": "speak", "text": FRASE, "engine": ENGINE})
         if not r.get("ok"):
             print(f"  FALHOU: {r}")
             return 1

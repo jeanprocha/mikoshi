@@ -1,10 +1,16 @@
-# Sidecar de voz da Mikoshi (Fase 1)
+﻿# Sidecar de voz da Mikoshi (Fase 1)
 # STT local na GPU + TTS (local ou neural na nuvem).
 
 faster-whisper==1.2.0
 requests==2.34.2          # o faster-whisper 1.2.0 usa mas não declara
 
-# TTS local: rápido (~120 ms) e offline.
+# TTS escolhido: Kokoro (voz pf_dora, feminina PT-BR) na GPU.
+# ATENCAO: o torch precisa ser a build CUDA, instalada a parte:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu129
+kokoro==0.9.4
+soundfile==0.14.0
+
+# TTS local alternativo (so vozes masculinas em PT-BR).
 piper-tts==1.7.0
 
 # TTS neural: mais natural, porém ~1,2 s e o texto passa por serviço da Microsoft.

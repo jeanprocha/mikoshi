@@ -21,13 +21,29 @@
 | Decisão | Escolha | Por quê |
 |---|---|---|
 | **STT** | `faster-whisper` com **`large-v3-turbo`** em `int8_float16` na GPU | O turbo é ~4x mais rápido que o large-v3 com PT-BR ainda excelente — importa para a meta de ~2s. Cabe folgado nos 8GB (~1,5GB). Fallback: `large-v3` se a qualidade decepcionar. Download automático no primeiro uso (~1,6GB) |
-| **TTS** | **`edge-tts`** (vozes neurais do Edge, grátis), voz padrão `pt-BR-FranciscaNeural` | Grátis e com as melhores vozes PT-BR fora do tier pago. Síntese por sentença → fala começa antes da resposta terminar. Trocar por Azure/ElevenLabs é decisão adiada (§7 do planejamento). Antonio e Thalita ficam como alternativas para o Jean escolher de ouvido |
+| **TTS** | **Kokoro `pf_dora`** na GPU (decidido de ouvido em 2026-08-21) | Ver §2.1 — o edge-tts planejado custava ~1200 ms e o Jean rejeitou as 6 primeiras vozes |
 | **Wake word** | Porcupine **Web SDK (WASM)** no renderer, keyword customizada "Mikoshi" (idioma pt) | 100% offline e leve. WASM evita módulos nativos com ABI do Electron. Exige treinar o `.ppn` no console da Picovoice (grátis, uso pessoal) — por isso o **push-to-talk vem primeiro** e permanece como alternativa |
 | **Push-to-talk** | Atalho global (`globalShortcut` do Electron): segurar **Ctrl+Espaço** grava, soltar envia | Funciona já no primeiro dia, sem conta externa; também é o plano B permanente se a wake word falhar (ambiente barulhento, etc.) |
 | **Captura de microfone** | Renderer: `getUserMedia` + AudioWorklet → PCM 16kHz mono | Sem módulos nativos; mesmo fluxo alimenta Porcupine (WASM) e a gravação para o Whisper |
 | **Fim de fala** | Janela de silêncio por energia (RMS) ~600ms, limite de 30s por fala | Simples e suficiente para a Fase 1; VAD neural (Silero/Cobra) só se o RMS incomodar |
 | **Sidecar Python** | Um processo `voice/sidecar.py` gerenciado pelo main via **stdio JSONL** (áudio em base64) | Sem portas, sem firewall do Windows, ciclo de vida atrelado ao Electron (fecha junto). Hospeda STT e TTS no mesmo processo. Se um dia precisar de mais banda, migra-se para WebSocket local |
 | **Playback** | Renderer, Web Audio API; áudio de cada sentença chega completo (MP3 pequeno) e entra numa fila de reprodução | MP3 de uma sentença é pequeno (dezenas de KB); fila por sentença dá o efeito de streaming sem lidar com decodificação parcial |
+
+## 2.1 — Escolha da voz (medido, não estimado)
+
+O plano previa `edge-tts`. Os testes derrubaram essa escolha por dois motivos: latência de ~1200 ms até o primeiro áudio (rede, sem otimização possível) e, sobretudo, o Jean não gostou de nenhuma das 6 vozes iniciais. Ampliamos para **20 candidatas**: 3 PT-BR nativas do Edge, 11 multilíngues do Edge, 3 do Piper e 3 do Kokoro.
+
+**Escolhida: Kokoro `pf_dora`** — feminina, PT-BR, 100% local.
+
+| Engine | Latência (frase curta) | Rede | Vozes femininas PT-BR |
+|---|---|---|---|
+| **Kokoro (escolhida)** | **46–91 ms** (GPU) | não | sim (`pf_dora`) |
+| Piper | 55–62 ms | não | **nenhuma** (só masculinas) |
+| edge-tts | ~1200 ms | sim (texto vai à Microsoft) | sim |
+
+Consequências: o PyTorch precisa ser a build **CUDA** (`--index-url .../cu129`) — a versão CPU faz a síntese cair para ~4 s; e o texto das respostas **nunca sai da máquina**, um ganho de privacidade que o plano original não teria.
+
+**Verificação de pronúncia:** 8 frases sintetizadas e devolvidas ao Whisper. Til, cedilha e o nome "Mikoshi" voltam corretos; as divergências são só de pontuação e de formato numérico ("11h40" por "onze e quarenta").
 
 ## 3. Arquitetura do pipeline de voz
 

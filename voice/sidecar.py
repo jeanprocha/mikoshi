@@ -38,7 +38,9 @@ BASE = Path(__file__).parent
 MODELOS = BASE / "modelos"
 
 MODELO_STT = os.environ.get("MIKOSHI_STT_MODEL", "large-v3-turbo")
-ENGINE_PADRAO = os.environ.get("MIKOSHI_TTS_ENGINE", "piper")
+# Voz escolhida pelo Jean: Kokoro/Dora — feminina, PT-BR e 100% local.
+ENGINE_PADRAO = os.environ.get("MIKOSHI_TTS_ENGINE", "kokoro")
+VOZ_KOKORO = os.environ.get("MIKOSHI_KOKORO_VOICE", "pf_dora")
 VOZ_PIPER = os.environ.get("MIKOSHI_PIPER_VOICE", "pt_BR-faber-medium")
 VOZ_EDGE = os.environ.get("MIKOSHI_EDGE_VOICE", "pt-BR-FranciscaNeural")
 
@@ -93,8 +95,40 @@ class STT:
         return " ".join(s.text.strip() for s in segmentos).strip()
 
 
+class TTSKokoro:
+    """Voz da Mikoshi: Kokoro/Dora na GPU — feminina, PT-BR, offline."""
+
+    formato = "wav"
+
+    def __init__(self, voz: str) -> None:
+        import torch
+        from kokoro import KPipeline
+
+        self.voz = voz
+        self.dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
+        if self.dispositivo == "cpu":
+            log("Kokoro sem GPU: a síntese ficará ~10x mais lenta")
+        self.pipeline = KPipeline(
+            lang_code="p",  # 'p' = português brasileiro
+            repo_id="hexgrad/Kokoro-82M",
+            device=self.dispositivo,
+        )
+
+    def sintetizar(self, texto: str) -> bytes:
+        import numpy as np
+        import soundfile as sf
+
+        trechos = [audio for _, _, audio in self.pipeline(texto, voice=self.voz)]
+        if not trechos:
+            raise RuntimeError("Kokoro não gerou áudio")
+        junto = np.concatenate(trechos) if len(trechos) > 1 else trechos[0]
+        buffer = io.BytesIO()
+        sf.write(buffer, junto, 24000, format="WAV", subtype="PCM_16")
+        return buffer.getvalue()
+
+
 class TTSPiper:
-    """TTS local: ~120 ms, offline, nada sai da máquina."""
+    """TTS local alternativo: ~60 ms, mas só tem vozes masculinas em PT-BR."""
 
     formato = "wav"
 
@@ -145,9 +179,12 @@ class Sidecar:
     def motor_tts(self, engine: str) -> Any:
         """Instancia sob demanda: não paga o custo da engine que o Jean não usa."""
         if engine not in self.tts:
-            self.tts[engine] = (
-                TTSEdge(VOZ_EDGE) if engine == "edge" else TTSPiper(VOZ_PIPER)
-            )
+            if engine == "edge":
+                self.tts[engine] = TTSEdge(VOZ_EDGE)
+            elif engine == "piper":
+                self.tts[engine] = TTSPiper(VOZ_PIPER)
+            else:
+                self.tts[engine] = TTSKokoro(VOZ_KOKORO)
         return self.tts[engine]
 
     def tratar(self, req: dict[str, Any]) -> None:
