@@ -3,7 +3,32 @@
 > Ouvir e falar em português brasileiro: push-to-talk, wake word "Mikoshi", STT local na GPU e resposta falada em streaming.
 > **Critério de aceite:** "Mikoshi, que horas são?" falado → resposta falada começando em ~2s (medido do fim da fala ao início do áudio).
 
-**Status:** Planejado · **Data:** 2026-08-21 · **Base:** Fase 0 concluída (chat texto com confirmação por ação)
+**Status:** Etapas 1.0–1.4 concluídas · **Data:** 2026-08-21 · **Base:** Fase 0 concluída
+
+## Situação em 2026-08-21
+
+| Etapa | Situação |
+|---|---|
+| 1.0 Ambiente Python | ✅ Whisper `large-v3-turbo` na GPU, ~205 ms por fala |
+| 1.1 Sidecar | ✅ stdio JSONL, STT e TTS aquecidos no boot |
+| 1.2 Push-to-talk e captura | ✅ Ctrl+Espaço global, limiar adaptativo, seletor de microfone |
+| 1.3 STT no chat | ✅ fala vira mensagem, com as mesmas confirmações |
+| 1.4 TTS com streaming | ✅ Kokoro/Dora, 46–91 ms por sentença |
+| 1.5 Wake word "Mikoshi" | ⬜ **depende do Jean**: conta grátis no console.picovoice.ai e treinar a palavra |
+| 1.6 Aceite formal | ⬜ falta medir o "~2 s" ponta a ponta |
+
+**Puxado da Fase 2 antes da hora** (o Jean pediu no meio da Fase 1): captura de tela, escuta do áudio do PC e leitura da janela ativa viraram *ferramentas* que a própria Mikoshi decide usar — ver §9. A camada de segurança do §7 do planejamento também já está de pé, com um critério melhor que o previsto: reversibilidade.
+
+**Ainda em aberto da Fase 2:** computer use (controlar mouse e teclado com nut.js).
+
+## 9. Sentidos e permissões (construído fora do plano original)
+
+O plano previa botões; o Jean pediu que ela fosse inteligente sozinha. O resultado:
+
+- **Sentidos como ferramentas MCP**: `janela_ativa` (barata, resolve a maioria dos "que música é essa" pelo título da janela), `ouvir_o_pc` (escuta e transcreve por alguns segundos) e `ver_a_tela` (screenshot que ela lê). Ela escolhe o que usar, começando pelo sinal mais barato.
+- **Permissão por reversibilidade** (§7 revisitado): o que só observa passa; o que altera arquivos passa **com cópia guardada** em `~/Mikoshi/backup` por 7 dias; o que é permanente (publicar, instalar, enviar para fora, mexer no sistema, apagar árvores) exige confirmação, e o cartão diz **por quê**.
+- **Falha fechada**: comando que o classificador não sabe avaliar é tratado como irreversível. 42 casos de teste em `risco.ts` — dois furos reais foram pegos por eles antes de chegar ao uso.
+- **Desfazer**: ferramentas `copias_de_seguranca` e `restaurar_arquivo`, para o Jean pedir "desfaz isso" em vez de caçar backup.
 
 ---
 
