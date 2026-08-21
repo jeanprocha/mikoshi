@@ -72,11 +72,21 @@ function emitToRenderer(evt: MikoshiEvent): void {
  * síntese não interrompa a resposta — a Mikoshi segue, só não fala aquele
  * trecho.
  */
+// Critério da Fase 1 ("~2 s"): do áudio da pergunta chegar ao main até a
+// primeira frase da resposta estar sintetizada. Somar a janela de silêncio
+// (~800 ms) que o gravador espera antes de fechar a fala do Jean.
+let perguntaPorVozEm = 0
+
 async function falar(texto: string): Promise<void> {
   if (mudo || !voz?.pronto) return
   try {
     const { audio, format } = await voz.falar(texto)
     emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format })
+    if (perguntaPorVozEm) {
+      const ms = Date.now() - perguntaPorVozEm
+      perguntaPorVozEm = 0
+      auditoria.write('latencia-voz', { ms_apos_silencio: ms, silencio_ms: 800, total_ms: ms + 800 })
+    }
   } catch {
     // silêncio é melhor que travar o turno
   }
@@ -223,6 +233,7 @@ app.whenReady().then(() => {
 
   ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {
     if (!voz?.pronto || !pcm?.byteLength) return
+    perguntaPorVozEm = Date.now()
     try {
       const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
       if (!texto) {
@@ -283,6 +294,7 @@ app.whenReady().then(() => {
       }
       if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
 
+      perguntaPorVozEm = Date.now()
       emitToRenderer({ kind: 'voz-transcrito', texto: comando })
       enviarAoAgente(comando, true)
     } catch {

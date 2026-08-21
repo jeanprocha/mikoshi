@@ -152,7 +152,7 @@ Esqueleto Electron + React, integração do Agent SDK, janela de chat por texto.
 
 ### Fase 1 — Voz 🎙️ — 🟡 funcional, 2 pendências
 faster-whisper (GPU) + TTS com streaming + wake word "Mikoshi" + push-to-talk como alternativa. **Critério: "Mikoshi, que horas são?" → resposta falada em ~2s.**
-✅ Ouvir e falar funcionam no uso real (STT ~205 ms, TTS Kokoro/Dora 46–91 ms por sentença). ⬜ Wake word (exige conta do Jean no console da Picovoice). ⬜ Medição formal do ~2 s ponta a ponta.
+✅ Ouvir e falar funcionam no uso real (STT ~205 ms, TTS Kokoro/Dora 46–91 ms por sentença). ✅ Wake word "Mikoshi" via Whisper local, validada pelo Jean (2026-08-21). 🟡 Medição do ~2 s: instrumentada no log (`latencia-voz`); falta consolidar alguns dias de uso.
 
 ### Fase 2 — Corpo 🖥️ — 🟡 antecipada em parte, falta computer use
 Captura de tela sob demanda, computer use com nut.js, camada de segurança completa (§7). **Critério: "Mikoshi, abre minha planilha e soma a coluna B" funcionando.**

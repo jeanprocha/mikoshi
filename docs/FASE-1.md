@@ -24,8 +24,8 @@
 ## Para fechar as fases 1 e 2 (registro honesto, 2026-08-21)
 
 **Fase 1 — falta:**
-1. ~~Wake word~~ **Resolvida em 2026-08-21** sem Picovoice (o console deles passou a recusar e-mail pessoal) — ver §10. Falta o Jean validar no uso real: taxa de acerto do nome e de falsos despertares.
-2. **Medição formal do aceite** (etapa 1.6) — os componentes estão medidos (silêncio 0,8 s + STT ~0,2 s + primeira sentença TTS ~0,1 s; a variável é o tempo do modelo até a primeira frase), mas o número ponta a ponta "fim da fala → início do áudio" ainda não foi cronometrado num turno real. Requer instrumentar dois carimbos de tempo e rodar o roteiro da etapa 1.6.
+1. ~~Wake word~~ **Resolvida e validada em 2026-08-21** sem Picovoice (o console deles passou a recusar e-mail pessoal) — ver §10. Teste do Jean: nome reconhecido 2/2 (inclusive "Mikoshi, que horas são?" numa frase só), nenhum falso despertar, barge-in funcionando. Ajustes pós-teste: interromper não dispara "Oi?", "ok/chega" após despertar não vira pergunta, e respostas faladas ficam curtas (marcador `[voz]` + separador `---` + teto de 8 frases).
+2. **Medição formal do aceite** (etapa 1.6) — instrumentada em 2026-08-21: cada pergunta por voz gera `latencia-voz` no log (ms do áudio recebido até a primeira frase sintetizada; somar ~800 ms da janela de silêncio). Falta só consolidar os números de alguns dias de uso. — os componentes estão medidos (silêncio 0,8 s + STT ~0,2 s + primeira sentença TTS ~0,1 s; a variável é o tempo do modelo até a primeira frase), mas o número ponta a ponta "fim da fala → início do áudio" ainda não foi cronometrado num turno real. Requer instrumentar dois carimbos de tempo e rodar o roteiro da etapa 1.6.
 
 **Fase 2 — falta:**
 1. **Computer use** (nut.js: mouse e teclado) — é o item que sustenta o critério da fase ("abre minha planilha e soma a coluna B") e também o caminho seguro para WhatsApp. Tela, áudio e segurança já estão prontos; este é o único bloco de código restante.
