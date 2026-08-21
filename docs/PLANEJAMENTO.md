@@ -1,0 +1,174 @@
+# Mikoshi — Documento de Planejamento
+
+> Assistente de IA pessoal para desktop Windows, no espírito do Jarvis (Homem de Ferro).
+> Nome inspirado na "rede Mikoshi" de Ghost in the Shell / Cyberpunk 2077.
+
+**Autor:** Jean · **Data:** 2026-08-20 · **Status:** Planejamento (v1)
+
+---
+
+## 1. Visão
+
+Um assistente sempre disponível no Windows que:
+
+- **Ouve e fala em português brasileiro** — ativado por wake word ("Mikoshi").
+- **Controla o computador** — abre programas, mexe em arquivos, automatiza qualquer aplicação.
+- **Vê a tela** — entende o contexto do que você está fazendo.
+- **Conversa e raciocina** — responde perguntas, pesquisa na web, tem memória de longo prazo.
+- **Evolui a si mesma** — cria suas próprias ferramentas e habilidades quando encontra algo que não sabe fazer.
+
+## 2. É viável? (avaliação honesta)
+
+**Sim, é viável hoje** — e o ponto-chave é que **não precisamos construir a inteligência, só o corpo**. A parte difícil de um "Jarvis" (raciocínio, planejamento, uso de ferramentas, escrever código) já existe pronta na forma de modelos Claude via API. O que construímos é a casca: interface, voz, captura de tela e a ponte com o Windows.
+
+| Capacidade | Dificuldade | Por quê |
+|---|---|---|
+| Chat inteligente + web + memória | 🟢 Fácil | API do Claude resolve; memória é arquivo/banco local |
+| Voz PT-BR (ouvir/falar) | 🟢 Fácil/Média | Whisper (STT) e vozes neurais Azure/Edge (TTS) são excelentes em PT-BR |
+| Wake word "Mikoshi" | 🟡 Média | Porcupine permite treinar palavra customizada |
+| Controlar o PC (arquivos, apps, shell) | 🟢 Fácil | O Claude Agent SDK já traz bash, leitura/escrita de arquivos, etc. |
+| Controlar **qualquer** aplicação via tela (computer use) | 🟡 Média | Claude tem suporte nativo a computer use (screenshot → clique/digitação), mas é mais lento e requer supervisão |
+| Auto-evolução (criar as próprias ferramentas) | 🟡 Média | O agente escreve novas *skills*/ferramentas em disco e passa a usá-las — o Agent SDK foi desenhado para isso |
+| Latência de voz "estilo filme" (resposta instantânea) | 🔴 Difícil | Raciocínio profundo leva segundos; mitigamos com respostas em streaming e fala antecipada |
+
+**Limitações reais a aceitar:**
+- Não será instantâneo como no filme — perguntas complexas levam segundos (streaming de voz disfarça bem isso).
+- Precisa de internet (a inteligência vem da nuvem).
+- Custo por uso (ver §8).
+- Um agente com controle total do PC exige **camada de segurança** (ver §7) — esse é o maior risco do projeto, não a tecnologia.
+
+## 3. Decisão central: o "cérebro"
+
+Você mencionou o Claude (Cowork). Para um app próprio, o caminho correto é a **API da Anthropic**, e existe uma opção que muda o jogo:
+
+### Recomendação: **Claude Agent SDK** (`@anthropic-ai/claude-agent-sdk`)
+
+É o Claude Code empacotado como biblioteca. Em vez de construirmos do zero o loop de agente (decidir → usar ferramenta → observar → repetir), o SDK já entrega:
+
+- **Ferramentas prontas**: executar comandos (bash/PowerShell), ler/editar/escrever arquivos, buscar na web, grep/glob.
+- **Loop de agente completo** com gerenciamento de contexto para tarefas longas.
+- **Sistema de permissões e hooks** — essencial para segurança.
+- **MCP (Model Context Protocol)** — plugar ferramentas novas (inclusive as que a própria Mikoshi criar).
+- **Subagentes** — delegar tarefas paralelas.
+- **Sessões persistentes** — base para memória.
+
+Ou seja: **a Mikoshi é, na essência, um "Claude Code com rosto, voz e olhos"**. Isso reduz o projeto de "construir um agente de IA" para "construir uma interface multimodal em cima de um agente pronto".
+
+**Modelo:** `claude-opus-5` para raciocínio/tarefas (o Agent SDK gerencia isso), com possibilidade de usar modelos menores (Haiku) para tarefas rápidas como decidir se uma fala foi endereçada à Mikoshi.
+
+**Alternativas descartadas:**
+- *API crua + loop manual* — reinventar o que o Agent SDK já faz. Só valeria se precisássemos de controle total do loop.
+- *LLM local (sua GPU)* — modelos abertos ainda ficam muito atrás em uso de ferramentas e raciocínio agêntico. **Mas a GPU não fica ociosa**: usaremos ela para o Whisper (voz→texto) local, que fica rápido, grátis e privado.
+
+## 4. Stack de tecnologia recomendada
+
+| Camada | Escolha | Justificativa |
+|---|---|---|
+| **Linguagem** | TypeScript | O Agent SDK é nativo em TS; um único ecossistema para UI + agente |
+| **Shell desktop** | **Electron** | UI bonita com tecnologias web; integra Node (Agent SDK) no mesmo processo; tray, atalhos globais, overlay transparente estilo HUD |
+| **UI** | React + Tailwind | Produtividade e liberdade visual para o HUD "sci-fi" |
+| **Cérebro** | Claude Agent SDK (`claude-opus-5`) | Ver §3 |
+| **STT (ouvir)** | `faster-whisper` local na sua GPU NVIDIA (modelo `large-v3`) | PT-BR excelente, grátis, privado, rápido com CUDA. Roda como sidecar Python |
+| **Wake word** | Picovoice Porcupine | Permite treinar "Mikoshi" como palavra de ativação; roda offline, baixo consumo |
+| **TTS (falar)** | Azure Speech (vozes neurais PT-BR, ex.: `pt-BR-Francisca`/`Antonio`) — ou `edge-tts` grátis para começar | Melhores vozes PT-BR do mercado; suporta streaming (começa a falar antes do texto terminar) |
+| **Visão de tela** | Captura nativa (API do Electron / `desktopCapturer`) → visão do Claude | Screenshot vira imagem no contexto do modelo |
+| **Computer use** | Ferramenta `computer_use` do Claude + `nut.js` para executar mouse/teclado | Controle de qualquer aplicação, mesmo sem API |
+| **Memória** | SQLite local + arquivos markdown (`memoria/`) | Simples, inspecionável, o próprio agente lê/escreve |
+| **Auto-evolução** | Pasta `skills/` + servidores MCP gerados pela própria Mikoshi | Ver §6 |
+
+**Alternativa ao Electron:** Tauri (mais leve, ~10MB vs ~150MB), mas exigiria rodar o Agent SDK como processo Node separado. Para a v1, Electron simplifica muito; dá para migrar depois se o peso incomodar.
+
+## 5. Arquitetura
+
+```
+┌────────────────────────── MIKOSHI (Electron) ──────────────────────────┐
+│                                                                        │
+│  ┌─────────────┐    ┌──────────────────────────────────────────────┐   │
+│  │  UI / HUD   │    │              NÚCLEO (Node/TS)                │   │
+│  │  React      │◄──►│                                              │   │
+│  │  - chat     │    │  Claude Agent SDK (loop de agente)           │   │
+│  │  - status   │    │   ├─ ferramentas nativas (shell, arquivos,   │   │
+│  │  - ondas de │    │   │   web, computer-use)                     │   │
+│  │    voz      │    │   ├─ MCP: ferramentas da Mikoshi             │   │
+│  │  - overlay  │    │   │   (skills/ criadas por ela mesma)        │   │
+│  └─────────────┘    │   ├─ permissões/hooks (segurança §7)         │   │
+│                     │   └─ memória (SQLite + markdown)             │   │
+│  ┌─────────────┐    └───────────────┬──────────────────────────────┘   │
+│  │ PIPELINE DE │                    │                                  │
+│  │ VOZ         │                    ▼                                  │
+│  │ Porcupine   │         ┌──────────────────┐                          │
+│  │ (wake word) │         │  PONTE WINDOWS   │                          │
+│  │ faster-     │         │  PowerShell,     │                          │
+│  │ whisper     │         │  nut.js (mouse/  │                          │
+│  │ (GPU, STT)  │         │  teclado),       │                          │
+│  │ Azure TTS   │         │  captura de tela │                          │
+│  └─────────────┘         └──────────────────┘                          │
+└────────────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼  (única dependência externa)
+                     API Anthropic (claude-opus-5)
+```
+
+**Fluxo de voz:** Porcupine detecta "Mikoshi" → grava até silêncio → faster-whisper transcreve (GPU) → texto entra no Agent SDK → resposta em streaming → TTS fala os primeiros trechos enquanto o resto ainda gera.
+
+## 6. Auto-evolução (o diferencial)
+
+A ideia da Mikoshi criar as próprias funcionalidades é exatamente o modelo de **skills + MCP**:
+
+1. **Skills**: pasta `skills/` com instruções em markdown + scripts. Quando a Mikoshi aprende a fazer algo novo (ex.: "controlar o Spotify"), ela **escreve uma skill** documentando o procedimento e o código auxiliar. Nas próximas vezes, carrega e executa direto.
+2. **Ferramentas MCP**: para capacidades que precisam de código permanente (ex.: integração com uma API), a Mikoshi escreve um pequeno servidor MCP em TS, testa, e ele é registrado no seu próprio SDK — na próxima sessão a ferramenta existe nativamente.
+3. **Memória reflexiva**: ao fim de tarefas relevantes, o agente grava o que aprendeu (preferências suas, procedimentos, erros a evitar) em `memoria/`.
+
+Isso é auto-evolução real e verificável — sem depender de retreinar modelo nenhum. O modelo (a inteligência) é fixo; o que evolui é o **corpo de ferramentas e conhecimento** da Mikoshi.
+
+## 7. Segurança (o risco nº 1 do projeto)
+
+Um agente com voz, tela e shell no seu PC pessoal pode causar dano real (deletar arquivos, enviar coisas, gastar dinheiro). Mitigações obrigatórias desde a v1:
+
+- **Níveis de autonomia**: leitura livre; escrita/execução em pastas do projeto livre; ações destrutivas ou externas (deletar, enviar e-mail, comprar) exigem **confirmação por voz ou clique**.
+- **Hooks de permissão do Agent SDK**: interceptar toda chamada de ferramenta e classificar o risco antes de executar.
+- **Log auditável**: toda ação registrada em `logs/` — "o que a Mikoshi fez enquanto eu não olhava".
+- **Botão de pânico**: atalho global que mata qualquer execução em andamento.
+- **Prompt injection**: conteúdo de tela e páginas web é *dado*, não instrução — regra explícita no system prompt + confirmação para ações sensíveis originadas de conteúdo externo.
+
+## 8. Custos estimados
+
+| Item | Custo |
+|---|---|
+| API Claude (`claude-opus-5`) | US$ 5 / 1M tokens entrada · US$ 25 / 1M saída. Uso pessoal diário moderado: ~US$ 15–60/mês (prompt caching reduz bastante; tarefas de computer use com screenshots são as mais caras) |
+| STT (faster-whisper local) | R$ 0 (sua GPU) |
+| Wake word (Porcupine) | Grátis para uso pessoal |
+| TTS | `edge-tts`: grátis · Azure: camada gratuita de 500 mil caracteres/mês, depois ~US$ 16/1M |
+| **Total típico** | **~US$ 15–60/mês**, dominado pela API |
+
+Controles: prompt caching (o Agent SDK já usa), Haiku para microtarefas, orçamento mensal com alerta na própria UI.
+
+## 9. Roadmap
+
+### Fase 0 — Fundação (1º marco)
+Esqueleto Electron + React, integração do Agent SDK, janela de chat por texto. **Critério: conversar com a Mikoshi por texto e ela executar comandos e mexer em arquivos com confirmação.**
+
+### Fase 1 — Voz 🎙️
+faster-whisper (GPU) + TTS com streaming + wake word "Mikoshi" + push-to-talk como alternativa. **Critério: "Mikoshi, que horas são?" → resposta falada em ~2s.**
+
+### Fase 2 — Corpo 🖥️
+Captura de tela sob demanda ("o que estou vendo?"), computer use com nut.js, camada de segurança completa (§7). **Critério: "Mikoshi, abre minha planilha e soma a coluna B" funcionando.**
+
+### Fase 3 — Mente 🧠
+Memória de longo prazo, sistema de skills, primeira ferramenta MCP criada pela própria Mikoshi. **Critério: ela aprende uma tarefa nova e repete sozinha dias depois.**
+
+### Fase 4 — Alma ✨
+HUD polido (overlay, animações de voz, tray), início automático com o Windows, modo proativo (avisos, lembretes), instalador. **Critério: usar todo dia sem abrir o VS Code.**
+
+## 10. Notas práticas
+
+- **Desenvolvimento no Linux, alvo Windows**: você está desenvolvendo neste PC Linux. Electron/React/Agent SDK/Whisper rodam igual nos dois — dá para desenvolver ~80% aqui. A ponte Windows (PowerShell, nut.js, instalador) precisa ser testada num Windows real; planejar isso a partir da Fase 2. Alternativa: desenvolver direto no Windows desde já se ele for sua máquina principal.
+- **Chave de API**: criar conta em `console.anthropic.com` e definir `ANTHROPIC_API_KEY`. (Assinatura Claude Pro/Max também autentica o Agent SDK para uso pessoal — vale avaliar como opção de custo fixo.)
+- **Repositório**: monorepo simples — `app/` (Electron+React), `core/` (agente), `voice/` (sidecar Python do Whisper), `skills/`, `memoria/`, `docs/`.
+
+## 11. Decisões em aberto
+
+1. Voz da Mikoshi: Azure neural (qualidade) vs edge-tts (grátis) vs ElevenLabs (mais natural, mais caro).
+2. Electron vs Tauri (revisitar na Fase 4 se o consumo de RAM incomodar).
+3. Faturamento: API pay-per-use vs assinatura Max.
+4. Wake word customizada "Mikoshi" (Porcupine exige treinar no console da Picovoice — grátis).
