@@ -10,3 +10,10 @@ out
 .env.*
 logs/
 memoria/
+
+# sidecar de voz: ambiente, modelos e áudio são pesados e reprodutíveis
+voice/.venv/
+voice/modelos/
+voice/samples/
+__pycache__/
+*.pyc

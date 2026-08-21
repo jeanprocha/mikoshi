@@ -1,0 +1,17 @@
+# Sidecar de voz da Mikoshi (Fase 1)
+# STT local na GPU + TTS (local ou neural na nuvem).
+
+faster-whisper==1.2.0
+requests==2.34.2          # o faster-whisper 1.2.0 usa mas não declara
+
+# TTS local: rápido (~120 ms) e offline.
+piper-tts==1.7.0
+
+# TTS neural: mais natural, porém ~1,2 s e o texto passa por serviço da Microsoft.
+# 7.2.x é obrigatório: versões anteriores levam 403 do serviço.
+edge-tts==7.2.8
+
+# DLLs de CUDA/cuDNN que o CTranslate2 (motor do faster-whisper) precisa.
+# Vêm por wheel: dispensa instalar o CUDA Toolkit no Windows.
+nvidia-cublas-cu12==12.9.1.4
+nvidia-cudnn-cu12==9.13.1.26
