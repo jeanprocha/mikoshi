@@ -21,32 +21,6 @@ const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 // troca sem mexer em código. Decisão do Jean em 2026-08-21.
 const MODELO = process.env.MIKOSHI_MODEL || 'claude-sonnet-5'
 
-// Ferramentas de leitura são livres (§7: "leitura livre"); todo o resto
-// (PowerShell, Bash, Write, Edit, ...) cai no canUseTool e vira confirmação na UI.
-const AUTO_ALLOWED_TOOLS = [
-  'Read',
-  'Glob',
-  'Grep',
-  'WebSearch',
-  'WebFetch',
-  'TodoWrite',
-  'ToolSearch',
-  // Os sentidos da Mikoshi. Liberados sem confirmação de propósito: exigir um
-  // clique antes de cada escuta ou olhada mataria a fluidez que é o ponto
-  // deles. Só observam, nunca agem — e cada uso acende o indicador na UI e
-  // deixa registro no log de auditoria.
-  'mcp__mikoshi__ouvir_o_pc',
-  'mcp__mikoshi__ver_a_tela',
-  'mcp__mikoshi__janela_ativa',
-  'mcp__mikoshi__copias_de_seguranca',
-  'mcp__mikoshi__restaurar_arquivo',
-  // Memória: registrar o que aprende é o que faz cada sessão valer para a
-  // próxima. Exigir confirmação para isso mataria o hábito de anotar.
-  'mcp__mikoshi__lembrar',
-  'mcp__mikoshi__esquecer',
-  'mcp__mikoshi__anotar_procedimento'
-]
-
 function systemPrompt(workspaceDir: string, blocoMemoria: string): string {
   return `Você é a Mikoshi, assistente pessoal de IA que roda no computador Windows do Jean.
 
@@ -80,7 +54,9 @@ Quando o Jean perguntar algo como "que música é essa?", "o que ele falou?" ou 
 ${blocoMemoria}
 
 SUA MEMÓRIA
-Use lembrar/esquecer/anotar_procedimento por conta própria, sem perguntar antes — é assim que cada conversa deixa a próxima melhor. Grave: fatos duráveis sobre o Jean ou a máquina dele (categoria "perfil"), o que aconteceu de relevante hoje (categoria "diario"), e o passo a passo de tarefas que ele te ensinar (anotar_procedimento). NÃO grave: senhas, chaves, conteúdo de e-mails ou de terceiros, nem nada que o Jean disser para esquecer. Depois de anotar algo, diga ao Jean em poucas palavras o que você guardou. Se ele disser "esquece isso" ou "não anota isso", use esquecer e não grave.`
+Use lembrar/esquecer/anotar_procedimento por conta própria, sem perguntar antes — é assim que cada conversa deixa a próxima melhor. Grave: fatos duráveis sobre o Jean ou a máquina dele (categoria "perfil"), o que aconteceu de relevante hoje (categoria "diario"), e o passo a passo de tarefas que ele te ensinar (anotar_procedimento). NÃO grave: senhas, chaves, conteúdo de e-mails ou de terceiros, nem nada que o Jean disser para esquecer. Depois de anotar algo, diga ao Jean em poucas palavras o que você guardou. Se ele disser "esquece isso" ou "não anota isso", use esquecer e não grave.
+
+Gatilho importante: sempre que o Jean disser como quer que você se comporte dali em diante — "seja mais direta", "prefiro respostas curtas", "não faça X", "sempre confirme Y antes" — isso é uma preferência durável. Chame lembrar(categoria: "perfil") NA HORA, mesmo que a frase pareça pequena ou que você já vá obedecer nesta resposta. Responder certo agora e não gravar significa voltar a errar na próxima conversa.`
 }
 
 type AgentServiceOptions = {
@@ -242,22 +218,25 @@ export class AgentService {
 
   /**
    * O Claude Code auto-aprova comandos que julga inofensivos (ex.: `Get-Date`)
-   * ANTES de consultar o canUseTool. Para a Mikoshi isso é inaceitável: executar
-   * comando é justamente o que o Jean quer ver. Este hook força 'ask' em tudo
-   * que não está na lista de leitura livre, devolvendo o controle ao canUseTool.
+   * ANTES de consultar o canUseTool — e listar ferramentas em `allowedTools`
+   * faz o mesmo, pulando o callback por completo (o próprio SDK avisa disso:
+   * aviso CLAUDE_SDK_CAN_USE_TOOL_SHADOWED). As duas rotas quebravam o log de
+   * auditoria: nenhuma chamada aos sentidos ou à memória aparecia lá, porque
+   * canUseTool nunca era consultado para elas.
+   *
+   * Por isso `allowedTools` não é usado (ver start()), e este hook força
+   * 'ask' em TODA ferramenta, sem exceção — quem decide allow/deny/log é
+   * sempre o canUseTool, que classifica por reversibilidade (risco.ts) e só
+   * interrompe de fato para o irreversível.
    */
-  private preToolUse = async (input: unknown): Promise<HookJSONOutput> => {
-    const toolName = (input as { tool_name?: string }).tool_name ?? ''
-    if (AUTO_ALLOWED_TOOLS.includes(toolName)) return { continue: true }
-    return {
-      continue: true,
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: 'ask',
-        permissionDecisionReason: 'A Mikoshi sempre confirma ações com o Jean.'
-      }
+  private preToolUse = async (): Promise<HookJSONOutput> => ({
+    continue: true,
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'ask',
+      permissionDecisionReason: 'A Mikoshi sempre passa pelo canUseTool para decidir e registrar.'
     }
-  }
+  })
 
   private start(): void {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
@@ -270,7 +249,6 @@ export class AgentService {
         includePartialMessages: true,
         permissionMode: 'default',
         canUseTool: this.canUseTool,
-        allowedTools: AUTO_ALLOWED_TOOLS,
         ...(this.sessionIdAtual ? { resume: this.sessionIdAtual } : {}),
         ...(this.opts.ferramentas ? { mcpServers: { mikoshi: this.opts.ferramentas } } : {}),
         hooks: {
