@@ -69,7 +69,7 @@ Ou seja: **a Mikoshi é, na essência, um "Claude Code com rosto, voz e olhos"**
 | **UI** | React + Tailwind | Produtividade e liberdade visual para o HUD "sci-fi" |
 | **Cérebro** | Claude Agent SDK (`claude-opus-5`) | Ver §3 |
 | **STT (ouvir)** | `faster-whisper` local na sua GPU NVIDIA (modelo `large-v3`) | PT-BR excelente, grátis, privado, rápido com CUDA. Roda como sidecar Python |
-| **Wake word** | Picovoice Porcupine | Permite treinar "Mikoshi" como palavra de ativação; roda offline, baixo consumo |
+| **Wake word** | ~~Picovoice Porcupine~~ → escuta contínua + Whisper local (2026-08-21) | A Picovoice passou a exigir e-mail corporativo; o Whisper já na GPU reconhece "Mikoshi" no início da frase, sem conta nem custo (`FASE-1.md` §10) |
 | **TTS (falar)** | Azure Speech (vozes neurais PT-BR, ex.: `pt-BR-Francisca`/`Antonio`) — ou `edge-tts` grátis para começar | Melhores vozes PT-BR do mercado; suporta streaming (começa a falar antes do texto terminar) |
 | **Visão de tela** | Captura nativa (API do Electron / `desktopCapturer`) → visão do Claude | Screenshot vira imagem no contexto do modelo |
 | **Computer use** | Ferramenta `computer_use` do Claude + `nut.js` para executar mouse/teclado | Controle de qualquer aplicação, mesmo sem API |
@@ -179,5 +179,5 @@ Ordem acordada após a Fase 3: integrações por API oficial (Spotify fácil; Gm
 1. ~~Voz da Mikoshi~~ **Resolvida (2026-08-21):** Kokoro `pf_dora` — feminina, PT-BR, 100% local na GPU, 46–91 ms. Escolhida de ouvido entre 20 candidatas (ver `FASE-1.md` §2.1).
 2. Electron vs Tauri (revisitar na Fase 4 se o consumo de RAM incomodar).
 3. ~~Faturamento~~ **Resolvida (2026-08-20):** API key pay-per-use — a política da Anthropic não permite login de assinatura em apps próprios com o Agent SDK.
-4. Wake word customizada "Mikoshi" — **aguardando ação do Jean**: criar conta gratuita em console.picovoice.ai e treinar a palavra em português; a integração no app é rápida depois disso.
+4. ~~Wake word customizada "Mikoshi"~~ **Resolvida (2026-08-21):** sem Picovoice (passou a exigir e-mail corporativo). Escuta contínua local + Whisper reconhecendo o nome no início da frase — ver `FASE-1.md` §10.
 5. Memória (Fase 3): **Resolvida (2026-08-21):** arquivos + SQLite primeiro; Graphiti como evolução futura.

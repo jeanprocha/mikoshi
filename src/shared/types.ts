@@ -51,6 +51,12 @@ export type MikoshiApi = {
 
   /** Áudio gravado (PCM16 16 kHz mono) → transcreve e envia ao agente. */
   enviarAudio: (pcm: ArrayBuffer) => void
+  /**
+   * Frase captada pela escuta contínua. O main transcreve e só age se ela
+   * começava com "Mikoshi"; `duranteFala` endurece o critério enquanto a
+   * própria Mikoshi está falando.
+   */
+  enviarAmbiente: (pcm: ArrayBuffer, duranteFala: boolean) => void
   /** Devolve ao main o áudio do PC que a Mikoshi pediu para escutar. */
   responderCapturaPc: (id: string, pcm: ArrayBuffer | null) => void
   /** Liga/desliga a fala da Mikoshi. */

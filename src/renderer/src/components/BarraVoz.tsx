@@ -12,8 +12,11 @@ type Props = {
   /** Sentido que a Mikoshi está usando agora, se algum. */
   sentido: string | null
   nivelPc: number
+  /** Escuta contínua ligada: ela acorda ao ouvir "Mikoshi". */
+  escuta: boolean
   onAlternarGravacao: () => void
   onAlternarMudo: () => void
+  onAlternarEscuta: () => void
   onAbrirConfig: () => void
 }
 
@@ -28,8 +31,10 @@ function BarraVoz({
   mudo,
   sentido,
   nivelPc,
+  escuta,
   onAlternarGravacao,
   onAlternarMudo,
+  onAlternarEscuta,
   onAbrirConfig
 }: Props): React.JSX.Element {
   const pronto = estado === 'pronto'
@@ -46,7 +51,9 @@ function BarraVoz({
             ? 'voz indisponível'
             : estado === 'parado'
               ? 'voz desligada'
-              : 'Ctrl+Espaço para falar'
+              : escuta
+                ? 'diga "Mikoshi" ou Ctrl+Espaço'
+                : 'Ctrl+Espaço para falar'
 
   // Barras de nível: sobem com a intensidade da sua voz.
   const barras = [0, 1, 2, 3, 4].map((i) => {
@@ -78,6 +85,27 @@ function BarraVoz({
         <span className={gravando ? 'animate-pulse' : ''}>{gravando ? '🔴' : '🎙'}</span>
         <span>{rotulo}</span>
         {gravando && <span className="flex items-end gap-0.5">{barras}</span>}
+      </button>
+
+      {/* Wake word: escuta contínua local. Visível e desligável a um clique —
+          um microfone sempre aberto precisa de um sinal claro de que está. */}
+      <button
+        onClick={onAlternarEscuta}
+        disabled={!pronto}
+        title={
+          escuta
+            ? 'Escuta contínua ligada: ela acorda ao ouvir "Mikoshi". Clique para desligar.'
+            : 'Ligar a escuta contínua: ela acorda ao ouvir "Mikoshi".'
+        }
+        className={`rounded-full px-2.5 py-1 transition-colors ${
+          escuta
+            ? 'bg-cyan-950/70 text-cyan-200 ring-1 ring-cyan-700'
+            : pronto
+              ? 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300'
+              : 'text-zinc-700'
+        }`}
+      >
+        👂
       </button>
 
       {pronto && (

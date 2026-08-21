@@ -10,6 +10,7 @@ import { OuvinteDoPc } from './audio/ouvinteDoPc'
 
 const CHAVE_MIC = 'mikoshi.microfone'
 const CHAVE_PROC = 'mikoshi.processamento'
+const CHAVE_ESCUTA = 'mikoshi.escuta'
 
 function base64ParaBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64)
@@ -44,6 +45,7 @@ function App(): React.JSX.Element {
   const [processamento, setProcessamento] = useState(
     () => localStorage.getItem(CHAVE_PROC) === 'true'
   )
+  const [escuta, setEscuta] = useState(() => localStorage.getItem(CHAVE_ESCUTA) === 'true')
   const [gravando, setGravando] = useState(false)
   const [falando, setFalando] = useState(false)
   const [nivel, setNivel] = useState(0)
@@ -64,7 +66,10 @@ function App(): React.JSX.Element {
         setGravando(false)
         setNivel(0)
         if (pcm) window.mikoshi.enviarAudio(pcm)
-      }
+      },
+      // Escuta contínua: cada frase vai ao main, que só age se começava com
+      // "Mikoshi". Enquanto ela fala, o critério fica mais rígido.
+      (pcm) => window.mikoshi.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false)
     )
     // Retoma o microfone escolhido antes de qualquer gravação.
     const salvo = localStorage.getItem(CHAVE_MIC)
@@ -108,6 +113,32 @@ function App(): React.JSX.Element {
       setMicErro(String(err))
     }
   }, [])
+
+  const alternarEscuta = useCallback(async () => {
+    const gravador = gravadorRef.current!
+    const ligar = !gravador.escutando
+    try {
+      if (ligar) await gravador.ligarEscuta()
+      else gravador.desligarEscuta()
+      setEscuta(ligar)
+      localStorage.setItem(CHAVE_ESCUTA, String(ligar))
+      setMicErro(undefined)
+      setMicAtivo(gravador.dispositivoAtivo())
+    } catch (err) {
+      setMicErro(String(err))
+    }
+  }, [])
+
+  // Retoma a escuta contínua quando a voz fica pronta (preferência salva) e a
+  // suspende se o sidecar cair — sem ele, ouvir não leva a nada.
+  useEffect(() => {
+    const gravador = gravadorRef.current!
+    if (vozEstado === 'pronto' && escuta) {
+      gravador.ligarEscuta().catch((err) => setMicErro(String(err)))
+    } else if (vozEstado !== 'pronto') {
+      gravador.desligarEscuta()
+    }
+  }, [vozEstado, escuta])
 
   /** Troca de microfone e já deixa o medidor rodando para conferência. */
   const escolherMicrofone = useCallback(async (deviceId: string) => {
@@ -329,8 +360,10 @@ function App(): React.JSX.Element {
             mudo={mudo}
             sentido={sentido}
             nivelPc={nivelPc}
+            escuta={escuta}
             onAlternarGravacao={() => void alternarGravacao()}
             onAlternarMudo={alternarMudo}
+            onAlternarEscuta={() => void alternarEscuta()}
             onAbrirConfig={() => setConfigAberta((v) => !v)}
           />
           {configAberta && (

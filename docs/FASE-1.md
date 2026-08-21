@@ -14,7 +14,7 @@
 | 1.2 Push-to-talk e captura | ✅ Ctrl+Espaço global, limiar adaptativo, seletor de microfone |
 | 1.3 STT no chat | ✅ fala vira mensagem, com as mesmas confirmações |
 | 1.4 TTS com streaming | ✅ Kokoro/Dora, 46–91 ms por sentença |
-| 1.5 Wake word "Mikoshi" | ⬜ **depende do Jean**: conta grátis no console.picovoice.ai e treinar a palavra |
+| 1.5 Wake word "Mikoshi" | ✅ **sem Picovoice** — escuta contínua com o próprio Whisper local (ver §10); a Picovoice passou a exigir e-mail corporativo |
 | 1.6 Aceite formal | ⬜ falta medir o "~2 s" ponta a ponta |
 
 **Puxado da Fase 2 antes da hora** (o Jean pediu no meio da Fase 1): captura de tela, escuta do áudio do PC e leitura da janela ativa viraram *ferramentas* que a própria Mikoshi decide usar — ver §9. A camada de segurança do §7 do planejamento também já está de pé, com um critério melhor que o previsto: reversibilidade.
@@ -24,13 +24,26 @@
 ## Para fechar as fases 1 e 2 (registro honesto, 2026-08-21)
 
 **Fase 1 — falta:**
-1. **Wake word "Mikoshi"** (etapa 1.5) — bloqueada em ação do Jean: conta gratuita em console.picovoice.ai, treinar a keyword em **português**, baixar o `.ppn` + AccessKey. A integração no app leva poucas horas depois disso. Enquanto isso, Ctrl+Espaço cumpre o papel.
+1. ~~Wake word~~ **Resolvida em 2026-08-21** sem Picovoice (o console deles passou a recusar e-mail pessoal) — ver §10. Falta o Jean validar no uso real: taxa de acerto do nome e de falsos despertares.
 2. **Medição formal do aceite** (etapa 1.6) — os componentes estão medidos (silêncio 0,8 s + STT ~0,2 s + primeira sentença TTS ~0,1 s; a variável é o tempo do modelo até a primeira frase), mas o número ponta a ponta "fim da fala → início do áudio" ainda não foi cronometrado num turno real. Requer instrumentar dois carimbos de tempo e rodar o roteiro da etapa 1.6.
 
 **Fase 2 — falta:**
 1. **Computer use** (nut.js: mouse e teclado) — é o item que sustenta o critério da fase ("abre minha planilha e soma a coluna B") e também o caminho seguro para WhatsApp. Tela, áudio e segurança já estão prontos; este é o único bloco de código restante.
 
 Nenhuma dessas pendências impede a Fase 3 (memória) — decisão registrada no PLANEJAMENTO §9.
+
+## 10. Wake word sem Picovoice (2026-08-21)
+
+A Picovoice passou a exigir e-mail corporativo para criar conta no console — o Jean foi barrado com Gmail. Em vez de depender de serviço externo, a wake word usa o que já está na máquina:
+
+- **Escuta contínua no renderer** (`gravador.ts`, modo ambiente): o microfone fica vigiado o tempo todo; um piso de ruído adaptativo (média móvel, atualizado só pelo que está abaixo do limiar) detecta o início de fala, um pré-rolo de ~320 ms evita perder a primeira sílaba, e o silêncio fecha a frase. Frases curtas demais ou só ruído (clique de teclado) são descartadas antes de sair do renderer.
+- **Transcrição local** com o Whisper já aquecido na GPU (~200 ms por frase).
+- **Detector do chamado** (`chamado.ts`): a frase só vira ação se o nome vier no começo — aceitando as grafias que o Whisper produz (mikoshi, micoshi, mikoxi, nikoshi, "miko shi"), distância de edição ≤ 2, e só enchimento antes ("ei", "ô", "então", "bom dia"). "Falei com a Mikoshi ontem" **não** acorda. Enquanto ela própria está falando, o nome tem de ser a primeira palavra (a voz dela pode voltar pelo microfone nas caixas).
+- **Só o nome** → ela responde "Oi?" e abre a escuta explícita; **nome + pedido** ("Mikoshi, que horas são?") → vai direto ao agente. Dizer o nome durante a resposta dela corta a fala (barge-in).
+- **Privacidade:** tudo é local; frases não endereçadas a ela são descartadas **sem registro** no log; o botão 👂 na barra deixa a escuta visível e desligável a um clique, e a preferência persiste.
+- **Custo:** zero — cada frase captada custa ~200 ms de GPU, nada de API. 19 casos de teste no detector.
+
+Trade-off aceito: consome GPU a cada frase dita perto do microfone (inclusive em chamadas), ao contrário de um modelo dedicado de wake word (~1% de CPU). Se incomodar, a evolução é o openWakeWord com keyword treinada em Colab — também sem conta paga.
 
 ## 9. Sentidos e permissões (construído fora do plano original)
 

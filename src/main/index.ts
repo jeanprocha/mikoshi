@@ -6,6 +6,7 @@ import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
 import { ensureAnthropicKey } from './env'
 import { AuditLog } from './logger'
+import { detectarChamado } from './chamado'
 import { criarFerramentas } from './ferramentas'
 import { Lixeira } from './lixeira'
 import { PercepcaoService } from './percepcao'
@@ -18,6 +19,7 @@ const baseDir = join(app.getPath('home'), 'Mikoshi')
 const workspaceDir = join(baseDir, 'workspace')
 const logDir = join(baseDir, 'logs')
 const backupDir = join(baseDir, 'backup')
+const auditoria = new AuditLog(logDir)
 
 let mainWindow: BrowserWindow | null = null
 let agent: AgentService | null = null
@@ -193,6 +195,39 @@ app.whenReady().then(() => {
       agent?.send(texto)
     } catch (err) {
       emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
+    }
+  })
+
+  // Escuta contínua (wake word): cada frase captada vem para cá. Só vira ação
+  // se começava com "Mikoshi"; o resto é descartado sem registro — é conversa
+  // do Jean com outras pessoas, não com ela.
+  ipcMain.on('voz:ambiente', async (_event, dados: { pcm: Uint8Array; duranteFala: boolean }) => {
+    const { pcm, duranteFala } = dados ?? {}
+    if (!voz?.pronto || !pcm?.byteLength) return
+    try {
+      const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
+      if (!texto) return
+      // Enquanto ela fala (e a voz dela pode voltar pelo microfone), o nome
+      // tem de ser a primeira palavra.
+      const { chamou, comando } = detectarChamado(texto, duranteFala ? 0 : 4)
+      if (!chamou) return
+
+      auditoria.write('chamado', { comando: comando || '(só o nome)' })
+      emitToRenderer({ kind: 'voz-silenciar' }) // barge-in
+
+      if (!comando) {
+        // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso dá
+        // tempo de o "Oi?" terminar antes de o microfone abrir.
+        void falar('Oi?')
+        setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
+        return
+      }
+
+      emitToRenderer({ kind: 'voz-transcrito', texto: comando })
+      divisor = new DivisorDeSentencas()
+      agent?.send(comando)
+    } catch {
+      // a escuta ambiente nunca vira erro na UI
     }
   })
 
