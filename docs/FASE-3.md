@@ -3,7 +3,19 @@
 > Memória de longo prazo, procedimentos aprendidos (skills) e a primeira ferramenta criada pela própria Mikoshi.
 > **Critério de aceite:** ela aprende uma tarefa nova e repete sozinha dias depois — e, numa conversa nova, já sabe quem é o Jean e como é a máquina dele.
 
-**Status:** Planejado · **Data:** 2026-08-21 · **Base:** Fases 0–1 concluídas; Fase 2 com sentidos e segurança prontos (falta só computer use)
+**Status:** Etapas 3.0–3.2 e 3.3 (parte 1) implementadas em 2026-08-21 · **Base:** Fases 0–1 concluídas; Fase 2 com sentidos e segurança prontos (falta só computer use)
+
+## Situação em 2026-08-21
+
+| Etapa | Situação |
+|---|---|
+| 3.0 Carga da memória | ✅ `MemoriaService.carregarBloco()` — perfil + últimos 3 diários + índice de procedimentos, injetado no system prompt. `perfil.md` nasce com o que já sabíamos do Jean (área de trabalho real, microfone, fone, voz, modelo). 25 testes unitários |
+| 3.1 Escrita | ✅ ferramentas `lembrar` e `esquecer`, liberadas sem confirmação (mesma lógica dos sentidos); nota "🧠 …" no chat a cada gravação |
+| 3.2 Sessão persistente | ✅ `EstadoSessao` + `resume` do SDK — mesmo dia retoma, dia novo começa fresco; botão "🧹 nova conversa" na UI destrói a sessão do agente sem tocar na memória. 5 testes unitários |
+| 3.3 Procedimentos | 🟡 ferramenta `anotar_procedimento` pronta e testada; falta o Jean ensinar uma tarefa real e validar dias depois (é o critério da fase) |
+| 3.4 Ferramentas criadas por ela | ⬜ não iniciado |
+| 3.5 Aceite | 🟡 4 dos 6 itens verificáveis agora; os 2 restantes (procedimento repetido dias depois, ferramenta MCP criada por ela) dependem de uso real ao longo do tempo |
+
 
 ---
 

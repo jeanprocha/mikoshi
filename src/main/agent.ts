@@ -11,6 +11,7 @@ import { isAbsolute, resolve } from 'path'
 import type { MikoshiEvent } from '../shared/types'
 import type { Lixeira } from './lixeira'
 import { AuditLog } from './logger'
+import type { MemoriaService } from './memoria'
 import { classificar } from './risco'
 
 const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
@@ -38,10 +39,15 @@ const AUTO_ALLOWED_TOOLS = [
   'mcp__mikoshi__ver_a_tela',
   'mcp__mikoshi__janela_ativa',
   'mcp__mikoshi__copias_de_seguranca',
-  'mcp__mikoshi__restaurar_arquivo'
+  'mcp__mikoshi__restaurar_arquivo',
+  // Memória: registrar o que aprende é o que faz cada sessão valer para a
+  // próxima. Exigir confirmação para isso mataria o hábito de anotar.
+  'mcp__mikoshi__lembrar',
+  'mcp__mikoshi__esquecer',
+  'mcp__mikoshi__anotar_procedimento'
 ]
 
-function systemPrompt(workspaceDir: string): string {
+function systemPrompt(workspaceDir: string, blocoMemoria: string): string {
   return `Você é a Mikoshi, assistente pessoal de IA que roda no computador Windows do Jean.
 
 - Converse sempre em português brasileiro, com tom natural e direto.
@@ -69,17 +75,28 @@ Você tem três ferramentas para descobrir o que está acontecendo no computador
 - ver_a_tela: foto da tela. Use quando a resposta depender do que está visível.
 
 Quando o Jean perguntar algo como "que música é essa?", "o que ele falou?" ou "o que é isso na tela?", INVESTIGUE em vez de dizer que não sabe. Uma boa sequência costuma ser: olhar a janela ativa primeiro; se não bastar, ouvir ou ver a tela; e cruzar com busca na web quando fizer sentido. Combine os sentidos quando um sozinho não resolver, e diga ao Jean no que você se baseou.
-- Este é um chat: respostas curtas por padrão; detalhe apenas quando pedido ou quando a tarefa exigir.`
+- Este é um chat: respostas curtas por padrão; detalhe apenas quando pedido ou quando a tarefa exigir.
+
+${blocoMemoria}
+
+SUA MEMÓRIA
+Use lembrar/esquecer/anotar_procedimento por conta própria, sem perguntar antes — é assim que cada conversa deixa a próxima melhor. Grave: fatos duráveis sobre o Jean ou a máquina dele (categoria "perfil"), o que aconteceu de relevante hoje (categoria "diario"), e o passo a passo de tarefas que ele te ensinar (anotar_procedimento). NÃO grave: senhas, chaves, conteúdo de e-mails ou de terceiros, nem nada que o Jean disser para esquecer. Depois de anotar algo, diga ao Jean em poucas palavras o que você guardou. Se ele disser "esquece isso" ou "não anota isso", use esquecer e não grave.`
 }
 
 type AgentServiceOptions = {
   workspaceDir: string
   logDir: string
   emit: (evt: MikoshiEvent) => void
-  /** Servidor MCP em processo com os sentidos da Mikoshi (ver ferramentas.ts). */
+  /** Servidor MCP em processo com os sentidos e a memória da Mikoshi. */
   ferramentas?: McpServerConfig
   /** Guarda o original antes de alterações reversíveis. */
   lixeira?: Lixeira
+  /** Memória de longo prazo — o bloco entra no system prompt de cada sessão. */
+  memoria?: MemoriaService
+  /** Retoma esta sessão do SDK em vez de começar do zero (mesmo dia). */
+  resumeSessionId?: string | null
+  /** Chamado a cada novo session_id — para persistir e permitir retomar depois. */
+  onSessionId?: (id: string) => void
 }
 
 export class AgentService {
@@ -89,9 +106,11 @@ export class AgentService {
   private pending = new Map<string, (approved: boolean) => void>()
   private interrupted = false
   private log: AuditLog
+  private sessionIdAtual: string | null
 
   constructor(private opts: AgentServiceOptions) {
     this.log = new AuditLog(opts.logDir)
+    this.sessionIdAtual = opts.resumeSessionId ?? null
   }
 
   /** Caminho relativo do comando é relativo à pasta de trabalho do agente. */
@@ -116,6 +135,21 @@ export class AgentService {
     this.log.write('interrupt')
     this.interrupted = true
     await this.q?.interrupt().catch(() => {})
+  }
+
+  /**
+   * Encerra a sessão em curso de vez (fecha o subprocesso do Claude Code) —
+   * usado pelo "nova conversa": a próxima start() não deve retomar nada.
+   */
+  async destruir(): Promise<void> {
+    this.interrupted = true
+    this.sessionIdAtual = null
+    try {
+      await this.q?.return(undefined)
+    } catch {
+      // o processo já pode ter morrido sozinho
+    }
+    this.q = null
   }
 
   private async *userMessages(): AsyncGenerator<SDKUserMessage> {
@@ -226,16 +260,18 @@ export class AgentService {
   }
 
   private start(): void {
+    const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
     this.q = query({
       prompt: this.userMessages(),
       options: {
         model: MODELO,
         cwd: this.opts.workspaceDir,
-        systemPrompt: systemPrompt(this.opts.workspaceDir),
+        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria),
         includePartialMessages: true,
         permissionMode: 'default',
         canUseTool: this.canUseTool,
         allowedTools: AUTO_ALLOWED_TOOLS,
+        ...(this.sessionIdAtual ? { resume: this.sessionIdAtual } : {}),
         ...(this.opts.ferramentas ? { mcpServers: { mikoshi: this.opts.ferramentas } } : {}),
         hooks: {
           PreToolUse: [{ hooks: [this.preToolUse] }]
@@ -261,6 +297,8 @@ export class AgentService {
     switch (msg.type) {
       case 'system':
         if (msg.subtype === 'init') {
+          this.sessionIdAtual = msg.session_id
+          this.opts.onSessionId?.(msg.session_id)
           this.log.write('session-init', {
             sessionId: msg.session_id,
             model: msg.model,

@@ -1,16 +1,25 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { Lixeira } from './lixeira'
+import type { MemoriaService } from './memoria'
 import type { PercepcaoService } from './percepcao'
 
 /**
- * Ferramentas próprias da Mikoshi — os sentidos dela.
+ * Ferramentas próprias da Mikoshi — os sentidos dela e a memória.
  *
  * A ideia é que o Jean apenas pergunte ("que música é essa?") e ela escolha
  * sozinha o que consultar: ouvir o som do PC, olhar a tela, ver que janela
  * está em foco. Nada de botão que ele precise lembrar de apertar antes.
+ *
+ * `onMemoria` avisa a UI quando algo é gravado — é o que dá o "🧠 anotei: …"
+ * no chat, para a memória nunca crescer por trás das costas do Jean.
  */
-export function criarFerramentas(percepcao: PercepcaoService, lixeira: Lixeira) {
+export function criarFerramentas(
+  percepcao: PercepcaoService,
+  lixeira: Lixeira,
+  memoria: MemoriaService,
+  onMemoria: (mensagem: string) => void
+) {
   return createSdkMcpServer({
     name: 'mikoshi',
     version: '0.1.0',
@@ -101,6 +110,65 @@ export function criarFerramentas(percepcao: PercepcaoService, lixeira: Lixeira) 
                 text: r.ok ? `Restaurado: ${r.destino}` : `Não deu para restaurar: ${r.erro}`
               }
             ]
+          }
+        }
+      ),
+
+      tool(
+        'lembrar',
+        'Grava um fato durável na sua memória — coisas sobre o Jean, a máquina dele, preferências, ou algo que você aprendeu e não quer esquecer. Use categoria "perfil" para o que vale para sempre (nome, preferências, como a máquina dele é configurada) e "diario" para o que é do dia de hoje (o que aconteceu, decisões tomadas). Grave por conta própria quando notar algo assim — não precisa perguntar antes.',
+        {
+          fato: z.string().min(3).describe('O fato em uma frase, em português, na terceira pessoa (ex.: "prefere respostas curtas de manhã").'),
+          categoria: z
+            .enum(['perfil', 'diario'])
+            .describe('"perfil" = vale para sempre. "diario" = só de hoje.')
+        },
+        async ({ fato, categoria }) => {
+          const { arquivo } = memoria.lembrar(fato, categoria)
+          onMemoria(fato)
+          return {
+            content: [{ type: 'text' as const, text: `Anotado em ${arquivo}.` }]
+          }
+        }
+      ),
+
+      tool(
+        'esquecer',
+        'Remove da memória qualquer linha que contenha o trecho informado — no perfil e nos diários. Use quando o Jean disser para esquecer algo ou quando você perceber que anotou algo errado.',
+        {
+          trecho: z.string().min(3).describe('Um pedaço de texto que identifique a linha a remover.')
+        },
+        async ({ trecho }) => {
+          const r = memoria.esquecer(trecho)
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: r.ok
+                  ? `Removi ${r.removidas} linha(s) de: ${r.arquivos.join(', ')}.`
+                  : 'Não encontrei nada com esse trecho na memória.'
+              }
+            ]
+          }
+        }
+      ),
+
+      tool(
+        'anotar_procedimento',
+        'Grava o passo a passo de uma tarefa que o Jean acabou de te ensinar, para repetir sozinha da próxima vez sem precisar reaprender. Use um nome curto e descritivo.',
+        {
+          nome: z.string().min(3).describe('Nome curto da tarefa (ex.: "exportar relatório mensal").'),
+          descricao: z.string().min(3).describe('Uma frase dizendo para que serve.'),
+          passos: z
+            .string()
+            .min(3)
+            .describe('O passo a passo completo, em markdown, com todos os detalhes que importam (caminhos, comandos, nomes exatos).')
+        },
+        async ({ nome, descricao, passos }) => {
+          const { arquivo } = memoria.anotarProcedimento(nome, descricao, passos)
+          onMemoria(`aprendi a fazer: ${nome}`)
+          return {
+            content: [{ type: 'text' as const, text: `Procedimento salvo em ${arquivo}.` }]
           }
         }
       ),

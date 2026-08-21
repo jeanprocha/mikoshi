@@ -346,6 +346,16 @@ function App(): React.JSX.Element {
     window.mikoshi.respondTool(id, approved)
   }
 
+  function novaConversa(): void {
+    // A memória em arquivo (perfil, diário, procedimentos) não é afetada —
+    // isto só encerra a sessão de conversa atual e limpa a tela.
+    window.mikoshi.novaConversa()
+    setItems([])
+    setBusy(false)
+    setActivity(null)
+    setCost(0)
+  }
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-3">
@@ -381,6 +391,13 @@ function App(): React.JSX.Element {
             />
           )}
         </div>
+        <button
+          onClick={novaConversa}
+          title="Começa uma conversa nova. A memória (perfil, diário, procedimentos) continua intacta."
+          className="rounded px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300"
+        >
+          🧹 nova conversa
+        </button>
         {model && (
           <span className="hidden rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400 lg:inline">
             {model}

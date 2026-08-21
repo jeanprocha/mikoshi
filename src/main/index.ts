@@ -7,8 +7,10 @@ import { AgentService } from './agent'
 import { ensureAnthropicKey } from './env'
 import { AuditLog } from './logger'
 import { detectarChamado, normalizar } from './chamado'
+import { EstadoSessao } from './estadoSessao'
 import { criarFerramentas } from './ferramentas'
 import { Lixeira } from './lixeira'
+import { MemoriaService } from './memoria'
 import { PercepcaoService } from './percepcao'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
@@ -19,6 +21,8 @@ const baseDir = join(app.getPath('home'), 'Mikoshi')
 const workspaceDir = join(baseDir, 'workspace')
 const logDir = join(baseDir, 'logs')
 const backupDir = join(baseDir, 'backup')
+const memoriaDir = join(baseDir, 'memoria')
+const estadoPath = join(baseDir, 'estado.json')
 const auditoria = new AuditLog(logDir)
 
 let mainWindow: BrowserWindow | null = null
@@ -197,17 +201,35 @@ app.whenReady().then(() => {
   })
 
   const lixeira = new Lixeira(backupDir)
+  const memoria = new MemoriaService(memoriaDir)
+  const estadoSessao = new EstadoSessao(estadoPath)
 
-  agent = new AgentService({
-    workspaceDir,
-    logDir,
-    lixeira,
-    ferramentas: criarFerramentas(percepcao, lixeira),
-    emit: (evt) => {
-      alimentarFala(evt)
-      emitToRenderer(evt)
-    }
-  })
+  const ferramentas = criarFerramentas(percepcao, lixeira, memoria, (mensagem) =>
+    emitToRenderer({ kind: 'nota', texto: `🧠 ${mensagem}` })
+  )
+
+  /** Recria o agente — usado no boot e no "nova conversa". */
+  function criarAgente(resumeSessionId: string | null): AgentService {
+    return new AgentService({
+      workspaceDir,
+      logDir,
+      lixeira,
+      memoria,
+      resumeSessionId,
+      ferramentas,
+      onSessionId: (id) => estadoSessao.salvar(id),
+      emit: (evt) => {
+        alimentarFala(evt)
+        emitToRenderer(evt)
+      }
+    })
+  }
+
+  const sessaoDeHoje = estadoSessao.sessaoParaRetomar()
+  agent = criarAgente(sessaoDeHoje)
+  if (sessaoDeHoje) {
+    emitToRenderer({ kind: 'nota', texto: '🔄 retomando a conversa de hoje' })
+  }
 
   // globalShortcut só dispara no pressionar (não há evento de soltar), então
   // o atalho alterna: aperta para falar, e o silêncio encerra sozinho.
@@ -334,6 +356,16 @@ app.whenReady().then(() => {
     void agent?.interrupt()
     divisor.finalizar() // descarta o texto pendente: não falar o que foi cortado
     emitToRenderer({ kind: 'voz-silenciar' })
+  })
+
+  ipcMain.on('chat:nova-conversa', async () => {
+    emitToRenderer({ kind: 'voz-silenciar' })
+    divisor = new DivisorDeSentencas()
+    sentencasFaladas = 0
+    await agent?.destruir()
+    estadoSessao.limpar()
+    agent = criarAgente(null)
+    emitToRenderer({ kind: 'nota', texto: '🧹 nova conversa (ela ainda lembra de tudo na memória)' })
   })
 
   createWindow()

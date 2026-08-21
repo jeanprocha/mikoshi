@@ -63,4 +63,6 @@ export type MikoshiApi = {
   responderCapturaPc: (id: string, pcm: ArrayBuffer | null) => void
   /** Liga/desliga a fala da Mikoshi. */
   definirMudo: (mudo: boolean) => void
+  /** Encerra a sessão atual do agente; a memória em arquivo continua intacta. */
+  novaConversa: () => void
 }

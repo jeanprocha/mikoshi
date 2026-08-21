@@ -24,6 +24,9 @@ const mikoshi: MikoshiApi = {
   definirMudo: (mudo) => {
     ipcRenderer.send('voz:mudo', mudo)
   },
+  novaConversa: () => {
+    ipcRenderer.send('chat:nova-conversa')
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)

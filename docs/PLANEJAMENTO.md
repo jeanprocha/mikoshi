@@ -158,9 +158,9 @@ faster-whisper (GPU) + TTS com streaming + wake word "Mikoshi" + push-to-talk co
 Captura de tela sob demanda, computer use com nut.js, camada de segurança completa (§7). **Critério: "Mikoshi, abre minha planilha e soma a coluna B" funcionando.**
 ✅ Ver a tela, ouvir o áudio do PC e ler a janela ativa viraram *sentidos* que ela usa sozinha (melhor que "sob demanda"). ✅ Camada de segurança de pé, com critério de **reversibilidade**: o desfazível passa com backup automático (7 dias), o permanente exige confirmação. ⬜ Computer use (mouse/teclado via nut.js) — o critério da fase depende dele.
 
-### Fase 3 — Mente 🧠 — próxima
+### Fase 3 — Mente 🧠 — 🟡 em andamento (iniciada 2026-08-21)
 Memória de longo prazo, sistema de skills, primeira ferramenta MCP criada pela própria Mikoshi. **Critério: ela aprende uma tarefa nova e repete sozinha dias depois.**
-Decisão tomada (2026-08-21): memória simples e inspecionável — arquivos markdown em `memoria/` + SQLite, lidos no início e atualizados ao fim de cada conversa. Grafo de conhecimento (Graphiti/Zep) fica anotado como evolução futura, se a memória simples engasgar com o volume.
+✅ Memória simples e inspecionável — só arquivos markdown em `memoria/` (perfil, diário, procedimentos), sem banco de dados; carregada no início e escrita pela própria Mikoshi via ferramentas `lembrar`/`esquecer`/`anotar_procedimento`. ✅ Sessão persistente (retoma no mesmo dia via `resume` do SDK) + botão "nova conversa". ⬜ Critério da fase (procedimento repetido dias depois) e ferramentas MCP criadas por ela ainda pendentes — detalhes em `FASE-3.md`. Grafo de conhecimento (Graphiti/Zep) segue anotado como evolução futura, se a memória simples engasgar com o volume.
 
 ### Fase 4 — Alma ✨
 HUD polido (overlay, animações de voz, tray), início automático com o Windows, modo proativo (avisos, lembretes), instalador. **Critério: usar todo dia sem abrir o VS Code.**
@@ -180,4 +180,4 @@ Ordem acordada após a Fase 3: integrações por API oficial (Spotify fácil; Gm
 2. Electron vs Tauri (revisitar na Fase 4 se o consumo de RAM incomodar).
 3. ~~Faturamento~~ **Resolvida (2026-08-20):** API key pay-per-use — a política da Anthropic não permite login de assinatura em apps próprios com o Agent SDK.
 4. ~~Wake word customizada "Mikoshi"~~ **Resolvida (2026-08-21):** sem Picovoice (passou a exigir e-mail corporativo). Escuta contínua local + Whisper reconhecendo o nome no início da frase — ver `FASE-1.md` §10.
-5. Memória (Fase 3): **Resolvida (2026-08-21):** arquivos + SQLite primeiro; Graphiti como evolução futura.
+5. Memória (Fase 3): **Resolvida e implementada (2026-08-21):** só arquivos markdown (sem SQLite — desnecessário para o volume atual); Graphiti como evolução futura se precisar.
