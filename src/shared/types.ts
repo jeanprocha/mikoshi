@@ -28,6 +28,8 @@ export type MikoshiEvent =
   | { kind: 'percepcao'; sentido: string; ativo: boolean }
   /** Guardou cópia antes de alterar — a ação foi liberada por ser reversível. */
   | { kind: 'backup-feito'; arquivos: string[] }
+  /** Aviso discreto no chat (ex.: "⏹" quando ela é interrompida). */
+  | { kind: 'nota'; texto: string }
   | { kind: 'text-delta'; text: string }
   | { kind: 'block-done' }
   | { kind: 'tool-start'; toolName: string }

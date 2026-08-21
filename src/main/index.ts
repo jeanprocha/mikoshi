@@ -6,7 +6,7 @@ import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
 import { ensureAnthropicKey } from './env'
 import { AuditLog } from './logger'
-import { detectarChamado } from './chamado'
+import { detectarChamado, normalizar } from './chamado'
 import { criarFerramentas } from './ferramentas'
 import { Lixeira } from './lixeira'
 import { PercepcaoService } from './percepcao'
@@ -82,15 +82,54 @@ async function falar(texto: string): Promise<void> {
   }
 }
 
+// Rede de segurança para respostas longas: depois de algumas frases faladas,
+// o resto fica só no chat. O system prompt já pede resumo + "---" para voz;
+// isto garante mesmo quando o modelo não obedece.
+const MAX_SENTENCAS_FALADAS = 8
+let sentencasFaladas = 0
+
+function falarSentenca(sentenca: string): void {
+  sentencasFaladas++
+  if (sentencasFaladas < MAX_SENTENCAS_FALADAS) {
+    void falar(sentenca)
+  } else if (sentencasFaladas === MAX_SENTENCAS_FALADAS) {
+    void falar('O resto está no chat.')
+  }
+}
+
 /** Encaminha o texto em streaming para o TTS, sentença a sentença. */
 function alimentarFala(evt: MikoshiEvent): void {
   if (evt.kind === 'text-delta') {
-    for (const sentenca of divisor.adicionar(evt.text)) void falar(sentenca)
+    for (const sentenca of divisor.adicionar(evt.text)) falarSentenca(sentenca)
   } else if (evt.kind === 'turn-done' || evt.kind === 'error') {
     const resto = divisor.finalizar()
-    if (resto) void falar(resto)
+    if (resto) falarSentenca(resto)
+    sentencasFaladas = 0
   }
 }
+
+// Mensagens ditas levam um marcador: o system prompt pede resposta curta,
+// "como quem fala", para o que será lido em voz alta.
+const MARCADOR_VOZ = ' [voz]'
+
+function enviarAoAgente(texto: string, porVoz: boolean): void {
+  divisor = new DivisorDeSentencas()
+  sentencasFaladas = 0
+  agent?.send(porVoz ? texto + MARCADOR_VOZ : texto)
+}
+
+// "ok", "chega", "deixa": o Jean encerrando o assunto — não é pedido.
+const ENCERRAMENTO =
+  /^(?:ok|ta|ta bom|tudo bem|beleza|valeu|obrigad[oa]|nao|nada|nada nao|deixa|deixa pra la|esquece|chega|para|pare|parar|pode parar|silencio|quieta|ja entendi|ja sei|so isso|e isso|entendi)$/
+
+function ehEncerramento(texto: string): boolean {
+  return ENCERRAMENTO.test(normalizar(texto))
+}
+
+// Janela após um despertar pelo nome (ou barge-in) em que um "ok" solto é
+// tratado como encerramento e não vai para o agente.
+let ultimoDespertarEm = 0
+const JANELA_DESPERTAR_MS = 15_000
 
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('dev.jean.mikoshi')
@@ -190,9 +229,16 @@ app.whenReady().then(() => {
         emitToRenderer({ kind: 'voz-transcrito', texto: '' })
         return
       }
+      // Logo depois de "Mikoshi" → "Oi?" (ou de um barge-in), um "ok"/"nada"
+      // é só o Jean encerrando — não vira pergunta.
+      const recemDespertou = Date.now() - ultimoDespertarEm < JANELA_DESPERTAR_MS
+      ultimoDespertarEm = 0
+      if (recemDespertou && ehEncerramento(texto)) {
+        emitToRenderer({ kind: 'nota', texto: '⏹ ok' })
+        return
+      }
       emitToRenderer({ kind: 'voz-transcrito', texto })
-      divisor = new DivisorDeSentencas()
-      agent?.send(texto)
+      enviarAoAgente(texto, true)
     } catch (err) {
       emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
     }
@@ -212,20 +258,33 @@ app.whenReady().then(() => {
       const { chamou, comando } = detectarChamado(texto, duranteFala ? 0 : 4)
       if (!chamou) return
 
+      emitToRenderer({ kind: 'voz-silenciar' }) // barge-in: cala na hora
+      const encerrar = !comando || ehEncerramento(comando)
+
+      if (duranteFala && encerrar) {
+        // Ela estava falando e o Jean chamou: o que ele quer é que ela pare.
+        // Sem "Oi?" — cala e abre a escuta em silêncio, caso venha um pedido.
+        auditoria.write('chamado', { comando: comando || '(interrompeu)', duranteFala: true })
+        ultimoDespertarEm = Date.now()
+        emitToRenderer({ kind: 'nota', texto: '⏹' })
+        if (!comando) setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 300)
+        return
+      }
+
       auditoria.write('chamado', { comando: comando || '(só o nome)' })
-      emitToRenderer({ kind: 'voz-silenciar' }) // barge-in
 
       if (!comando) {
         // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso dá
         // tempo de o "Oi?" terminar antes de o microfone abrir.
+        ultimoDespertarEm = Date.now()
         void falar('Oi?')
         setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
         return
       }
+      if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
 
       emitToRenderer({ kind: 'voz-transcrito', texto: comando })
-      divisor = new DivisorDeSentencas()
-      agent?.send(comando)
+      enviarAoAgente(comando, true)
     } catch {
       // a escuta ambiente nunca vira erro na UI
     }
@@ -250,8 +309,7 @@ app.whenReady().then(() => {
       })
       return
     }
-    divisor = new DivisorDeSentencas()
-    agent?.send(text)
+    enviarAoAgente(text, false)
   })
 
   ipcMain.on('chat:tool-response', (_event, payload: { id: string; approved: boolean }) => {

@@ -13,15 +13,37 @@ const ABREVIACOES = /(?:^|\s)(?:sr|sra|dr|dra|prof|av|r|ex|etc|obs|fig|núm|no)\
 // fragmentos sem palavra nenhuma.
 const MIN_CARACTERES = 6
 
+// Linha contendo só --- (ou *** / ___) separa o resumo falável dos detalhes:
+// dali em diante o texto vai para o chat, mas não para a voz.
+const SEPARADOR_DETALHES = /(?:^|\n)[ \t]*(?:---|\*\*\*|___)[ \t]*(?:\n|$)/
+
 export class DivisorDeSentencas {
   private buffer = ''
   private emCodigo = false
+  private silenciado = false
 
   /** Acrescenta um pedaço e devolve as sentenças que fecharam. */
   adicionar(pedaco: string): string[] {
+    if (this.silenciado) return []
     this.buffer += pedaco
-    const prontas: string[] = []
 
+    const separador = this.buffer.match(SEPARADOR_DETALHES)
+    if (separador && separador.index !== undefined) {
+      // Fala o que veio antes do separador e cala o resto do turno.
+      this.buffer = this.buffer.slice(0, separador.index)
+      const prontas = this.extrair()
+      const resto = paraFala(this.buffer.trim())
+      if (resto) prontas.push(resto)
+      this.buffer = ''
+      this.silenciado = true
+      return prontas
+    }
+
+    return this.extrair()
+  }
+
+  private extrair(): string[] {
+    const prontas: string[] = []
     for (;;) {
       const corte = this.acharCorte()
       if (corte < 0) break
@@ -30,15 +52,15 @@ export class DivisorDeSentencas {
       const limpo = paraFala(bruto)
       if (limpo) prontas.push(limpo)
     }
-
     return prontas
   }
 
   /** Devolve o que sobrou no fim do turno (frase sem pontuação final). */
   finalizar(): string | null {
-    const resto = paraFala(this.buffer.trim())
+    const resto = this.silenciado ? '' : paraFala(this.buffer.trim())
     this.buffer = ''
     this.emCodigo = false
+    this.silenciado = false
     return resto || null
   }
 
@@ -59,6 +81,8 @@ export class DivisorDeSentencas {
       if (trecho.trim().length < MIN_CARACTERES) continue
       if (c === '.') {
         if (ABREVIACOES.test(trecho)) continue
+        // Ponto dentro de URL (https://site.com/x) não fecha frase.
+        if (/https?:\/\/[^\s)]*$/.test(this.buffer.slice(0, i))) continue
         // Número decimal ou data: 3.14, 20.08 — não é fim de frase.
         if (/\d\.$/.test(trecho) && /^\d/.test(this.buffer.slice(i + 1).trimStart())) continue
       }
@@ -72,6 +96,8 @@ export class DivisorDeSentencas {
 export function paraFala(texto: string): string {
   let t = texto
 
+  // Linhas de fontes/referências são para ler, não para ouvir.
+  t = t.replace(/^[ \t]*(?:fontes?|sources?|refer[êe]ncias?|links?)\s*:.*$/gim, '')
   t = t.replace(/```[\s\S]*?```/g, ' Mandei o código no chat. ')
   t = t.replace(/`([^`]+)`/g, '$1')
   t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, '')

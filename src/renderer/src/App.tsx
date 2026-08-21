@@ -223,6 +223,10 @@ function App(): React.JSX.Element {
           setSentido(evt.ativo ? evt.sentido : null)
           break
 
+        case 'nota':
+          setItems((prev) => [...prev, { id: nextId++, kind: 'note', text: evt.texto }])
+          break
+
         case 'backup-feito':
           setItems((prev) => [
             ...prev,
