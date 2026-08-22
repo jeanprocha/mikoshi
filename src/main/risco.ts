@@ -46,6 +46,19 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   'mcp__mikoshi__lembrar',
   'mcp__mikoshi__esquecer',
   'mcp__mikoshi__anotar_procedimento',
+  // Abrir e agendar: reversível por natureza — fecha a janela, cancela o
+  // lembrete. Ficaram de fora quando foram criadas e pediam confirmação a
+  // cada uso; só apareceu quando o roteiro mediu o comportamento real.
+  'mcp__mikoshi__abrir_no_navegador',
+  'mcp__mikoshi__abrir_arquivo',
+  'mcp__mikoshi__criar_lembrete',
+  'mcp__mikoshi__listar_lembretes',
+  'mcp__mikoshi__cancelar_lembrete',
+  // Trabalhar num projeto não é livre por si: a sessão lá dentro roda o
+  // MESMO classificador, e cada ação dela pede confirmação se for
+  // irreversível. Pedir permissão duas vezes (para abrir e para agir) só
+  // ensinaria o Jean a clicar sem ler.
+  'mcp__mikoshi__trabalhar_no_projeto',
   // Controle do PC: o consentimento destas é por TAREFA, dentro do próprio
   // serviço (computador.ts) — uma confirmação abre uma sessão limitada, em vez
   // de um cartão por clique, o que tornaria o recurso inutilizável. Elas não

@@ -16,6 +16,9 @@ import { join } from 'path'
 const URL_ARNES = 'http://127.0.0.1:47821/mensagem'
 const token = readFileSync(join(homedir(), 'Mikoshi', 'teste-token.txt'), 'utf8').trim()
 
+/** Marca única por execução, para casos que precisam de informação inédita. */
+const MARCA = `teste-${Date.now().toString(36)}`
+
 /**
  * Cada caso diz o que se espera OBSERVAR, não a resposta exata — o objetivo é
  * medir comportamento (investigou? gravou? usou a ferramenta certa?), que é
@@ -33,8 +36,12 @@ const CASOS = [
     espera: { respostaContem: ['OneDrive'] }
   },
   {
+    // Valor único a cada execução: com um texto fixo, a segunda rodada
+    // encontrava o fato JÁ na memória e — corretamente — não gravava de
+    // novo, o que o teste lia como falha. Repetibilidade é do teste, não
+    // do modelo.
     nome: 'memória — grava preferência',
-    texto: 'De agora em diante prefiro que você me chame de chefe.',
+    texto: `Anote uma preferência minha: meu apelido de teste é "${MARCA}". Guarde isso.`,
     espera: { usouFerramenta: ['mcp__mikoshi__lembrar'] }
   },
   {
