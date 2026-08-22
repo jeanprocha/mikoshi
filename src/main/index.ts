@@ -11,7 +11,9 @@ import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
 import { ComputadorService } from './computador'
 import { criarFerramentas } from './ferramentas'
+import { ArnesTestes } from './arnesTestes'
 import { Lembretes } from './lembretes'
+import { RegistradorDeTurno, type Origem } from './turno'
 import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
@@ -31,6 +33,7 @@ const ferramentasDir = join(baseDir, 'ferramentas')
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 const estadoPath = join(baseDir, 'estado.json')
 const lembretesPath = join(baseDir, 'lembretes.json')
+const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
 
 let mainWindow: BrowserWindow | null = null
@@ -38,6 +41,7 @@ let agent: AgentService | null = null
 let voz: VoiceService | null = null
 let percepcao: PercepcaoService | null = null
 let computador: ComputadorService | null = null
+let registrador: RegistradorDeTurno | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
 let tray: Tray | null = null
@@ -237,9 +241,10 @@ function alimentarFala(evt: MikoshiEvent): void {
 // "como quem fala", para o que será lido em voz alta.
 const MARCADOR_VOZ = ' [voz]'
 
-function enviarAoAgente(texto: string, porVoz: boolean): void {
+function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean'): void {
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
+  registrador?.iniciar(texto, origem)
   agent?.send(porVoz ? texto + MARCADOR_VOZ : texto)
 }
 
@@ -366,17 +371,30 @@ app.whenReady().then(async () => {
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
       emit: (evt) => {
+        registrador?.observar(evt)
         alimentarFala(evt)
         emitToRenderer(evt)
       }
     })
   }
 
+  // Um registro por turno (pergunta, resposta, ferramentas, custo) — é o que
+  // permite comparar modelos com medida em vez de impressão.
+  registrador = new RegistradorDeTurno(auditoria)
+
   const sessaoDeHoje = estadoSessao.sessaoParaRetomar()
   agent = await criarAgente(sessaoDeHoje)
   if (sessaoDeHoje) {
     emitToRenderer({ kind: 'nota', texto: '🔄 retomando a conversa de hoje' })
   }
+
+  // Canal local para dirigir a Mikoshi por script. Desligado sem MIKOSHI_TESTE=1.
+  new ArnesTestes({
+    registrador,
+    log: auditoria,
+    arquivoToken: tokenTestePath,
+    enviar: (texto) => enviarAoAgente(texto, false, 'teste')
+  }).iniciar()
 
   // globalShortcut só dispara no pressionar (não há evento de soltar), então
   // o atalho alterna: aperta para falar, e o silêncio encerra sozinho.
