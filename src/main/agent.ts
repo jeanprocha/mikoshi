@@ -7,7 +7,7 @@ import type {
   SDKMessage,
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk'
-import { isAbsolute, resolve } from 'path'
+import { dirname, isAbsolute, join, resolve } from 'path'
 import type { MikoshiEvent } from '../shared/types'
 import { registrar } from './confirmacoes'
 import type { Lixeira } from './lixeira'
@@ -23,6 +23,9 @@ const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 const MODELO = process.env.MIKOSHI_MODEL || 'claude-sonnet-5'
 
 function systemPrompt(workspaceDir: string, blocoMemoria: string): string {
+  // Sibling de workspaceDir (~/Mikoshi/ferramentas) — calculado, não fixo,
+  // para nunca destoar de onde o index.ts realmente escaneia.
+  const ferramentasDir = join(dirname(workspaceDir), 'ferramentas')
   return `Você é a Mikoshi, assistente pessoal de IA que roda no computador Windows do Jean.
 
 - Converse sempre em português brasileiro, com tom natural e direto.
@@ -60,15 +63,36 @@ Use lembrar/esquecer/anotar_procedimento por conta própria, sem perguntar antes
 Gatilho importante: sempre que o Jean disser como quer que você se comporte dali em diante — "seja mais direta", "prefiro respostas curtas", "não faça X", "sempre confirme Y antes" — isso é uma preferência durável. Chame lembrar(categoria: "perfil") NA HORA, mesmo que a frase pareça pequena ou que você já vá obedecer nesta resposta. Responder certo agora e não gravar significa voltar a errar na próxima conversa.
 
 TRABALHAR EM PROJETOS
-Use trabalhar_no_projeto quando o Jean pedir algo dentro de um projeto/pasta específico (rodar testes, investigar, implementar, ler código). Quando ele te disser o caminho de um projeto novo com um apelido, grave esse apelido → caminho em lembrar(categoria: "perfil") na hora, para reconhecer o apelido depois sem perguntar de novo. Se ele usar um apelido que você não reconhece, pergunte o caminho em vez de chutar.`
+Use trabalhar_no_projeto quando o Jean pedir algo dentro de um projeto/pasta específico (rodar testes, investigar, implementar, ler código). Quando ele te disser o caminho de um projeto novo com um apelido, grave esse apelido → caminho em lembrar(categoria: "perfil") na hora, para reconhecer o apelido depois sem perguntar de novo. Se ele usar um apelido que você não reconhece, pergunte o caminho em vez de chutar.
+
+CRIAR SUAS PRÓPRIAS FERRAMENTAS
+Quando perceber que faz sempre a mesma coisa de um jeito trabalhoso (chamar uma API externa, um cálculo específico, algo que merece virar ferramenta permanente em vez de um procedimento em texto), você pode criar uma. Escreva um arquivo em ${ferramentasDir}\\<nome-curto>\\servidor.mjs (JavaScript puro, sem TypeScript, sem build) neste formato EXATO — um export default que é uma FUNÇÃO recebendo { createSdkMcpServer, tool, z } já prontos (não importe essas três coisas você mesma: essa pasta fica fora do projeto e o import falharia sempre):
+
+export default function criar({ createSdkMcpServer, tool, z }) {
+  return createSdkMcpServer({
+    name: '<nome-curto>',
+    version: '0.1.0',
+    tools: [
+      tool('nome_da_ferramenta', 'descrição em português do que ela faz', { parametro: z.string() }, async ({ parametro }) => {
+        return { content: [{ type: 'text', text: 'resultado' }] }
+      })
+    ]
+  })
+}
+
+Módulos nativos do Node (fs, path, https, crypto...) você pode importar normalmente dentro do arquivo — só o kit do SDK/zod é que precisa vir pelo parâmetro. Depois de criar o arquivo, diga ao Jean que a ferramenta estará disponível na PRÓXIMA conversa (ela é carregada uma vez no início de cada sessão — "nova conversa" já basta, não precisa fechar o app). Na primeira vez que for chamada, vai pedir confirmação dele — toda ferramenta nova começa assim, até ele confiar nela; isso é esperado e correto, não um erro seu.`
 }
 
 type AgentServiceOptions = {
   workspaceDir: string
   logDir: string
   emit: (evt: MikoshiEvent) => void
-  /** Servidor MCP em processo com os sentidos e a memória da Mikoshi. */
-  ferramentas?: McpServerConfig
+  /**
+   * Servidores MCP em processo: `mikoshi` (sentidos, memória, projetos) mais
+   * qualquer ferramenta que a própria Mikoshi tenha criado em
+   * ~/Mikoshi/ferramentas/ — ver ferramentasCustom.ts.
+   */
+  mcpServers?: Record<string, McpServerConfig>
   /** Guarda o original antes de alterações reversíveis. */
   lixeira?: Lixeira
   /** Memória de longo prazo — o bloco entra no system prompt de cada sessão. */
@@ -247,7 +271,7 @@ export class AgentService {
         permissionMode: 'default',
         canUseTool: this.canUseTool,
         ...(this.sessionIdAtual ? { resume: this.sessionIdAtual } : {}),
-        ...(this.opts.ferramentas ? { mcpServers: { mikoshi: this.opts.ferramentas } } : {}),
+        ...(this.opts.mcpServers ? { mcpServers: this.opts.mcpServers } : {}),
         hooks: {
           PreToolUse: [{ hooks: [this.preToolUse] }]
         }

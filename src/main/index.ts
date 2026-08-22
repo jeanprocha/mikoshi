@@ -10,6 +10,7 @@ import { detectarChamado, normalizar } from './chamado'
 import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
 import { criarFerramentas } from './ferramentas'
+import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { PercepcaoService } from './percepcao'
@@ -23,6 +24,7 @@ const workspaceDir = join(baseDir, 'workspace')
 const logDir = join(baseDir, 'logs')
 const backupDir = join(baseDir, 'backup')
 const memoriaDir = join(baseDir, 'memoria')
+const ferramentasDir = join(baseDir, 'ferramentas')
 const estadoPath = join(baseDir, 'estado.json')
 const auditoria = new AuditLog(logDir)
 
@@ -213,7 +215,7 @@ function ehEncerramento(texto: string): boolean {
 let ultimoDespertarEm = 0
 const JANELA_DESPERTAR_MS = 15_000
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId('dev.jean.mikoshi')
 
   app.on('browser-window-created', (_, window) => {
@@ -281,15 +283,20 @@ app.whenReady().then(() => {
     emitToRenderer
   )
 
-  /** Recria o agente — usado no boot e no "nova conversa". */
-  function criarAgente(resumeSessionId: string | null): AgentService {
+  /**
+   * Recria o agente — usado no boot e no "nova conversa". Reescaneia
+   * ~/Mikoshi/ferramentas/ a cada chamada: uma ferramenta que a Mikoshi
+   * acabou de criar já existe na conversa seguinte, sem reabrir o app.
+   */
+  async function criarAgente(resumeSessionId: string | null): Promise<AgentService> {
+    const custom = await carregarFerramentasCustom(ferramentasDir, auditoria)
     return new AgentService({
       workspaceDir,
       logDir,
       lixeira,
       memoria,
       resumeSessionId,
-      ferramentas,
+      mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
       emit: (evt) => {
         alimentarFala(evt)
@@ -299,7 +306,7 @@ app.whenReady().then(() => {
   }
 
   const sessaoDeHoje = estadoSessao.sessaoParaRetomar()
-  agent = criarAgente(sessaoDeHoje)
+  agent = await criarAgente(sessaoDeHoje)
   if (sessaoDeHoje) {
     emitToRenderer({ kind: 'nota', texto: '🔄 retomando a conversa de hoje' })
   }
@@ -462,7 +469,7 @@ app.whenReady().then(() => {
     sentencasFaladas = 0
     await agent?.destruir()
     estadoSessao.limpar()
-    agent = criarAgente(null)
+    agent = await criarAgente(null)
     emitToRenderer({ kind: 'nota', texto: '🧹 nova conversa (ela ainda lembra de tudo na memória)' })
   })
 

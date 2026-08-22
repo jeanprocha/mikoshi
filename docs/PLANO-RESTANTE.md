@@ -21,7 +21,7 @@
 | Memória de longo prazo (Fase 3) | ✅ | perfil/diário/procedimentos em markdown; `lembrar`/`esquecer` validados no log |
 | Sessão persistente (Fase 3) | ✅ | retoma no mesmo dia; botão "nova conversa" |
 | Procedimentos / skills v1 (Fase 3) | 🟡 | ferramenta pronta; **falta o Jean ensinar uma tarefa e ela repetir dias depois** (critério da fase) |
-| Ferramentas MCP criadas por ela (Fase 3 / §6) | ⬜ | não iniciado |
+| Ferramentas MCP criadas por ela (Fase 3 / §6) | 🟡 | mecanismo pronto e testado ao vivo (bloco F); falta ela criar uma de verdade |
 | Memória reflexiva ao fim de tarefas (§6) | 🟡 | ela grava proativamente via ferramenta; não há passo de "reflexão" ao fim do dia |
 | HUD polido, overlay, tray (Fase 4) | ⬜ | UI atual é funcional, não é HUD |
 | Início automático com o Windows (Fase 4) | 🟡 | mecanismo e toggle prontos, desligado por padrão — falta o ok do Jean |
@@ -72,10 +72,13 @@ Mouse e teclado via `nut.js` + laço "foto da tela → ação → foto". É o ma
 - Desbloqueia **WhatsApp Desktop** (caminho seguro, sem risco de ban) — sempre com confirmação por envio.
 **Pronto quando:** critério da Fase 2 — "abre minha planilha e soma a coluna B".
 
-### F. Auto-evolução — **M** · inicia: eu
-Etapa 3.4: pasta `~/Mikoshi/ferramentas/<nome>/` com servidor MCP em TS; registro automático no boot; template e instruções de teste; fail-closed (ferramenta nova pede confirmação até liberação).
-- Reflexão ao fim do dia (§6 item 3): ao fechar a última sessão do dia, um passo barato (Haiku) resume o diário e sugere promoções perfil/procedimento.
-**Pronto quando:** ela cria uma ferramenta que funciona na sessão seguinte.
+### F. Auto-evolução — 🟡 etapa 3.4 implementada (2026-08-22); reflexão diária pendente
+Etapa 3.4: pasta `~/Mikoshi/ferramentas/<nome>/servidor.mjs` (JS puro, sem build); registro automático a cada nova sessão (boot ou "nova conversa" — não precisa fechar o app); fail-closed (ferramenta nova pede confirmação até o Jean confiar nela).
+- ✅ **Achado testando de verdade, não só no papel:** a convenção original (o arquivo importando `createSdkMcpServer`/`zod` diretamente) falharia **sempre** — `~/Mikoshi/ferramentas/` fica fora do projeto, sem `node_modules` na ancestralidade, e Node não resolve pacotes de terceiros de lá. Corrigido com padrão de fábrica: o arquivo exporta uma função que recebe `{ createSdkMcpServer, tool, z }` já prontos, injetados por quem carrega — sem importar nada de terceiros. Módulos nativos do Node (fs, path...) continuam livres.
+- ✅ Fail-closed confirmado na prática: uma ferramenta custom (`mcp__<nome>__*`) não bate no prefixo `mcp__mikoshi__` do classificador, cai no "não sei avaliar" → sempre pede confirmação, sem precisar de código extra para isso.
+- ✅ Testado ao vivo contra a API real: ferramenta de exemplo (somar dois números) carregada, chamada, aprovada e executada corretamente end-to-end; arquivo com sintaxe inválida e pasta sem `servidor.mjs` tratados sem derrubar nada.
+- ⬜ Reflexão ao fim do dia (§6 item 3): ao fechar a última sessão do dia, um passo barato (Haiku) resume o diário e sugere promoções perfil/procedimento. Não implementado — depende do modo proativo (bloco D) para ter um "fim do dia" para disparar.
+**Pronto quando:** ela cria uma ferramenta que funciona na sessão seguinte. ✅ Mecanismo pronto — falta ela criar uma de verdade, a pedido do Jean, em uso real.
 
 ### G. Alma — HUD, instalador, custo — **G** · inicia: eu (decisões pontuais do Jean)
 1. HUD: overlay compacto sempre visível, animação de voz (nível do mic / fala), tema.
