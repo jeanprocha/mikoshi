@@ -345,7 +345,8 @@ app.whenReady().then(async () => {
     auditoria,
     emitToRenderer,
     computador,
-    lembretes
+    lembretes,
+    (url) => shell.openExternal(url)
   )
 
   /**

@@ -74,6 +74,20 @@ const GIT_LEITURA =
   /^git\s+(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|tag\s*$|config\s+--get|count-objects)\b/i
 
 /**
+ * Abrir um endereço no navegador — `start "https://..."` ou
+ * `start chrome "https://..."`.
+ *
+ * Fechar a aba desfaz: pelo critério de reversibilidade, não deveria
+ * interromper o Jean (na prática interrompia, e ele teve que clicar
+ * "Permitir" só para abrir o YouTube). Deliberadamente estreito: só `start`
+ * ou `Start-Process`, só com um endereço http(s), e no máximo um nome de
+ * navegador conhecido antes dele. `start qualquer-coisa.exe` continua
+ * pedindo confirmação, porque aí é execução de programa arbitrário.
+ */
+const ABRE_URL_NO_NAVEGADOR =
+  /^(?:start|Start-Process)\s+(?:""\s+)?(?:(?:chrome|msedge|firefox|brave|opera|iexplore|explorer)\s+)?["']?https?:\/\/[^\s"';|&]+["']?\s*$/i
+
+/**
  * PowerShell chama métodos estáticos do .NET com `[Tipo]::Metodo(...)` — ex.:
  * `[Environment]::GetFolderPath('Desktop')` para achar a área de trabalho
  * real (pode estar redirecionada pelo OneDrive). Sem isto, toda consulta
@@ -287,7 +301,8 @@ function ehLeitura(trecho: string): boolean {
     LEITURA_PURA.test(t) ||
     CMDLETS_LEITURA.test(t) ||
     GIT_LEITURA.test(t) ||
-    CHAMADA_ESTATICA_LEITURA.test(t)
+    CHAMADA_ESTATICA_LEITURA.test(t) ||
+    ABRE_URL_NO_NAVEGADOR.test(t)
   )
 }
 

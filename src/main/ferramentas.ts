@@ -27,7 +27,9 @@ export function criarFerramentas(
   log: AuditLog,
   emit: (evt: MikoshiEvent) => void,
   computador: ComputadorService,
-  lembretes: Lembretes
+  lembretes: Lembretes,
+  /** `shell.openExternal` do Electron — injetado para este módulo não depender dele. */
+  abrirExterno: (url: string) => Promise<void>
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -198,6 +200,29 @@ export function criarFerramentas(
               content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }],
               isError: true
             }
+          }
+        }
+      ),
+
+      tool(
+        'abrir_no_navegador',
+        'Abre um endereço no navegador padrão do Jean. Prefira esta ferramenta a rodar "start chrome ..." pelo shell: é mais rápida, funciona sem confirmação (abrir uma aba se desfaz fechando ela) e não tem como executar programa nenhum.',
+        {
+          url: z.string().url().describe('Endereço completo, começando com http:// ou https://')
+        },
+        async ({ url }) => {
+          try {
+            // Só http(s): shell.openExternal aceitaria file:// e outros
+            // esquemas que o Windows resolve executando programa.
+            const protocolo = new URL(url).protocol
+            if (protocolo !== 'http:' && protocolo !== 'https:') {
+              throw new Error('só abro endereços http(s)')
+            }
+            await abrirExterno(url)
+            log.write('abrir-navegador', { url })
+            return { content: [{ type: 'text' as const, text: `Abri ${url} no navegador.` }] }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: `Não consegui abrir: ${String(err)}` }], isError: true }
           }
         }
       ),
