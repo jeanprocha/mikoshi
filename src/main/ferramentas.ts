@@ -29,7 +29,9 @@ export function criarFerramentas(
   computador: ComputadorService,
   lembretes: Lembretes,
   /** `shell.openExternal` do Electron — injetado para este módulo não depender dele. */
-  abrirExterno: (url: string) => Promise<void>
+  abrirExterno: (url: string) => Promise<void>,
+  /** `shell.openPath` do Electron: devolve '' em sucesso, ou a mensagem de erro. */
+  abrirCaminho: (caminho: string) => Promise<string>
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -224,6 +226,22 @@ export function criarFerramentas(
           } catch (err) {
             return { content: [{ type: 'text' as const, text: `Não consegui abrir: ${String(err)}` }], isError: true }
           }
+        }
+      ),
+
+      tool(
+        'abrir_arquivo',
+        'Abre um arquivo ou pasta no programa padrão do Windows (um .txt no Bloco de Notas, um .xlsx no Excel, uma pasta no Explorer). SEMPRE prefira esta ferramenta a chamar o programa pelo shell: rodar "notepad arquivo.txt" pelo Bash trava você até o Jean FECHAR o programa, porque o comando só retorna quando a janela fecha. Aqui a janela abre e você continua na mesma hora.',
+        {
+          caminho: z.string().min(1).describe('Caminho completo do arquivo ou pasta a abrir.')
+        },
+        async ({ caminho }) => {
+          const erro = await abrirCaminho(caminho)
+          if (erro) {
+            return { content: [{ type: 'text' as const, text: `Não consegui abrir: ${erro}` }], isError: true }
+          }
+          log.write('abrir-arquivo', { caminho })
+          return { content: [{ type: 'text' as const, text: `Abri ${caminho} no programa padrão.` }] }
         }
       ),
 

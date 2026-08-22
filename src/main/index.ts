@@ -346,7 +346,8 @@ app.whenReady().then(async () => {
     emitToRenderer,
     computador,
     lembretes,
-    (url) => shell.openExternal(url)
+    (url) => shell.openExternal(url),
+    (caminho) => shell.openPath(caminho)
   )
 
   /**

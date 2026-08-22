@@ -88,6 +88,42 @@ const ABRE_URL_NO_NAVEGADOR =
   /^(?:start|Start-Process)\s+(?:""\s+)?(?:(?:chrome|msedge|firefox|brave|opera|iexplore|explorer)\s+)?["']?https?:\/\/[^\s"';|&]+["']?\s*$/i
 
 /**
+ * Programas que só ABREM uma janela para ver/editar algo.
+ *
+ * Abrir o Bloco de Notas com um arquivo é reversível — fecha a janela e
+ * acabou —, então não faz sentido interromper o Jean para confirmar (decisão
+ * dele, 2026-08-22). A lista é de nomes conhecidos, não de "qualquer
+ * executável": `algumprograma.exe` continua pedindo confirmação, porque aí é
+ * execução de programa arbitrário.
+ *
+ * Atenção ao efeito colateral: chamados assim pelo shell, esses programas só
+ * retornam quando a janela FECHA, o que trava o turno da Mikoshi. Por isso
+ * `tornarNaoBloqueante` reescreve o comando antes de executar, e o prompt
+ * manda usar `abrir_arquivo` em vez do shell.
+ */
+const PROGRAMAS_GRAFICOS =
+  /^(?:notepad|notepad\+\+|wordpad|write|mspaint|calc|explorer|chrome|msedge|firefox|brave|opera|code|excel|winword|powerpnt|acrobat|vlc|mpc-hc)(?:\.exe)?\s/i
+
+/**
+ * Reescreve um comando que abre programa gráfico para não bloquear o turno.
+ *
+ * `notepad "a.txt"` vira `start "" notepad "a.txt"`: o `start` devolve o
+ * controle na hora, em vez de esperar a janela fechar. O primeiro `""` é o
+ * título da janela — sem ele, o `start` trataria o caminho entre aspas como
+ * título e não abriria nada.
+ *
+ * Devolve null quando não há nada a reescrever.
+ */
+export function tornarNaoBloqueante(comando: string): string | null {
+  const limpo = comando.trim()
+  if (!PROGRAMAS_GRAFICOS.test(limpo)) return null
+  // Só reescreve comando simples: com pipe/encadeamento, mexer no texto
+  // poderia mudar o sentido do resto.
+  if (/[|;&]|&&/.test(limpo)) return null
+  return `start "" ${limpo}`
+}
+
+/**
  * PowerShell chama métodos estáticos do .NET com `[Tipo]::Metodo(...)` — ex.:
  * `[Environment]::GetFolderPath('Desktop')` para achar a área de trabalho
  * real (pode estar redirecionada pelo OneDrive). Sem isto, toda consulta
@@ -302,7 +338,11 @@ function ehLeitura(trecho: string): boolean {
     CMDLETS_LEITURA.test(t) ||
     GIT_LEITURA.test(t) ||
     CHAMADA_ESTATICA_LEITURA.test(t) ||
-    ABRE_URL_NO_NAVEGADOR.test(t)
+    ABRE_URL_NO_NAVEGADOR.test(t) ||
+    PROGRAMAS_GRAFICOS.test(t) ||
+    // `start "" notepad "a.txt"` — a forma já reescrita, que também precisa
+    // ser reconhecida quando o comando volta a passar pelo classificador.
+    PROGRAMAS_GRAFICOS.test(t.replace(/^start\s+""\s+/i, ''))
   )
 }
 

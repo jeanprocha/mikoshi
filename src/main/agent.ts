@@ -13,7 +13,7 @@ import { registrar } from './confirmacoes'
 import type { Lixeira } from './lixeira'
 import { AuditLog } from './logger'
 import type { MemoriaService } from './memoria'
-import { classificar } from './risco'
+import { classificar, tornarNaoBloqueante } from './risco'
 
 const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 
@@ -61,6 +61,9 @@ SUA MEMÓRIA
 Use lembrar/esquecer/anotar_procedimento por conta própria, sem perguntar antes — é assim que cada conversa deixa a próxima melhor. Grave: fatos duráveis sobre o Jean ou a máquina dele (categoria "perfil"), o que aconteceu de relevante hoje (categoria "diario"), e o passo a passo de tarefas que ele te ensinar (anotar_procedimento). NÃO grave: senhas, chaves, conteúdo de e-mails ou de terceiros, nem nada que o Jean disser para esquecer. Depois de anotar algo, diga ao Jean em poucas palavras o que você guardou. Se ele disser "esquece isso" ou "não anota isso", use esquecer e não grave.
 
 Gatilho importante: sempre que o Jean disser como quer que você se comporte dali em diante — "seja mais direta", "prefiro respostas curtas", "não faça X", "sempre confirme Y antes" — isso é uma preferência durável. Chame lembrar(categoria: "perfil") NA HORA, mesmo que a frase pareça pequena ou que você já vá obedecer nesta resposta. Responder certo agora e não gravar significa voltar a errar na próxima conversa.
+
+ABRIR COISAS (nunca pelo shell)
+Para abrir um site use abrir_no_navegador; para abrir um arquivo, pasta ou documento use abrir_arquivo. NUNCA chame um programa gráfico pelo Bash/PowerShell (notepad, excel, chrome, explorer...): esses comandos só retornam quando o Jean FECHA a janela, então você ficaria travada esperando, às vezes por horas, sem conseguir responder nem terminar o que estava fazendo. As duas ferramentas abrem a janela e devolvem o controle na hora.
 
 LEMBRETES
 Quando o Jean pedir para ser lembrado de algo ("me lembra às 15h", "daqui a 20 minutos", "amanhã de manhã"), use criar_lembrete — converta para data e hora absolutas antes. Na hora marcada você fala com ele sozinha, sem ele perguntar nada. Se ficar em dúvida sobre qual dia ele quis dizer, pergunte em vez de chutar.
@@ -174,6 +177,20 @@ export class AgentService {
     }
   }
 
+  /**
+   * Abrir um programa gráfico pelo shell (`notepad a.txt`) só devolve o
+   * controle quando o Jean FECHA a janela — na prática o turno da Mikoshi
+   * ficava preso, sem ela conseguir responder nem terminar a tarefa
+   * (aconteceu de verdade). Reescrevemos para a forma que retorna na hora.
+   */
+  private semBloquear(input: Record<string, unknown>): Record<string, unknown> {
+    if (typeof input.command !== 'string') return input
+    const novo = tornarNaoBloqueante(input.command)
+    if (!novo) return input
+    this.log.write('comando-desbloqueado', { antes: input.command, depois: novo })
+    return { ...input, command: novo }
+  }
+
   private canUseTool: CanUseTool = async (toolName, input, ctx) => {
     const id = ctx.toolUseID
     const risco = classificar(toolName, input)
@@ -201,7 +218,7 @@ export class AgentService {
           arquivos: copias.map((c) => c.original)
         })
       }
-      return { behavior: 'allow', updatedInput: input }
+      return { behavior: 'allow', updatedInput: this.semBloquear(input) }
     }
 
     // Irreversível: só o Jean decide.
@@ -241,7 +258,7 @@ export class AgentService {
     this.opts.emit({ kind: 'tool-resolved', id, approved })
 
     return approved
-      ? { behavior: 'allow', updatedInput: input }
+      ? { behavior: 'allow', updatedInput: this.semBloquear(input) }
       : { behavior: 'deny', message: 'O Jean negou esta ação.' }
   }
 
