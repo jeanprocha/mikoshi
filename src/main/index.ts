@@ -11,6 +11,7 @@ import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
 import { ComputadorService } from './computador'
 import { criarFerramentas } from './ferramentas'
+import { Lembretes } from './lembretes'
 import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
@@ -29,6 +30,7 @@ const ferramentasDir = join(baseDir, 'ferramentas')
 /** Raiz do repositório — onde ficam o sidecar de voz e os scripts de launcher. */
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 const estadoPath = join(baseDir, 'estado.json')
+const lembretesPath = join(baseDir, 'lembretes.json')
 const auditoria = new AuditLog(logDir)
 
 let mainWindow: BrowserWindow | null = null
@@ -318,6 +320,23 @@ app.whenReady().then(async () => {
     onAtividade: ({ sentido, ativo }) => emitToRenderer({ kind: 'percepcao', sentido, ativo })
   })
 
+  // Primeira peça do modo proativo: quando a hora chega, ela fala sozinha —
+  // sem o Jean ter perguntado nada.
+  const lembretes = new Lembretes({
+    arquivo: lembretesPath,
+    log: auditoria,
+    aoDisparar: (l) => {
+      const atrasado = Date.now() - l.quando > 60_000
+      const aviso = atrasado
+        ? `Lembrete atrasado, de ${new Date(l.quando).toLocaleString('pt-BR')}: ${l.texto}`
+        : `Lembrete: ${l.texto}`
+      emitToRenderer({ kind: 'nota', texto: `⏰ ${aviso}` })
+      mainWindow?.show()
+      void falar(aviso)
+    }
+  })
+  lembretes.iniciar()
+
   const ferramentas = criarFerramentas(
     percepcao,
     lixeira,
@@ -325,7 +344,8 @@ app.whenReady().then(async () => {
     (mensagem) => emitToRenderer({ kind: 'nota', texto: `🧠 ${mensagem}` }),
     auditoria,
     emitToRenderer,
-    computador
+    computador,
+    lembretes
   )
 
   /**

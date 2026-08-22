@@ -25,7 +25,7 @@
 | Memória reflexiva ao fim de tarefas (§6) | 🟡 | ela grava proativamente via ferramenta; não há passo de "reflexão" ao fim do dia |
 | HUD polido, overlay, tray (Fase 4) | ⬜ | UI atual é funcional, não é HUD |
 | Início automático com o Windows (Fase 4) | ✅ | atalho na pasta Inicializar, ligado a pedido do Jean e verificado ao vivo |
-| Modo proativo — avisos, lembretes (Fase 4) | ⬜ | não iniciado |
+| Modo proativo — avisos, lembretes (Fase 4) | 🟡 | lembretes prontos e ela fala sozinha; falta o laço do Gmail |
 | Instalador (Fase 4) | ⬜ | empacotar Electron + sidecar Python é o ponto espinhoso |
 | Orçamento mensal com alerta (§8) | ⬜ | UI mostra só custo da sessão |
 | Haiku para microtarefas (§3/§8) | ⬜ | nada usa Haiku ainda; entra com o modo proativo |
@@ -59,11 +59,11 @@ Pedido explícito da visão Jarvis ("executa instruções no Claude Code dentro 
 - ✅ Testado ao vivo contra a API real (não só typecheck), em 3 cenários: tarefa reversível (criou arquivo, sem pedir confirmação), tarefa que exige confirmação (`git push`, pediu o cartão, aprovação simulada resolveu via a central compartilhada, e ela reportou o erro real do git de volta), e pasta inexistente (rejeitada antes de gastar API).
 **Pronto quando:** "Mikoshi, no projeto X, roda os testes e me diz o que quebrou" funciona.
 
-### D. Gmail + modo proativo — **M/G** · inicia: Jean (projeto no Google Cloud + OAuth) → eu
-1. Ferramentas: buscar, ler, resumir e-mails; rascunhar resposta (**enviar = irreversível → confirmação**).
-2. Laço de fundo: checa a caixa a cada N min, filtra com **Haiku** (centavos/dia) o que é relevante pelas regras que o Jean ensinar (guardadas na memória), e avisa por voz/nota.
-3. Lembretes e avisos gerais ("me lembra às 15h"): agendador simples no main, persistido em arquivo.
-**Pronto quando:** chega um e-mail importante e ela fala sozinha. É o salto de "chat que responde" para "assistente que procura você".
+### D. Gmail + modo proativo — 🟡 lembretes prontos; Gmail bloqueado em conta do Jean
+1. ⬜ Ferramentas de e-mail: buscar, ler, resumir; rascunhar resposta (**enviar = irreversível → confirmação**). Depende do Jean criar o projeto no Google Cloud com OAuth.
+2. ⬜ Laço de fundo do Gmail: checa a caixa a cada N min, filtra com **Haiku** (centavos/dia) pelas regras que o Jean ensinar (guardadas na memória), e avisa por voz.
+3. ✅ **Lembretes** (2026-08-22): `criar_lembrete` / `listar_lembretes` / `cancelar_lembrete`, persistidos em `~/Mikoshi/lembretes.json`. Na hora marcada ela **fala sozinha** e traz a janela para frente — primeira vez que a Mikoshi procura o Jean em vez de só responder. Lembrete que vence com o app fechado dispara assim que ele volta (melhor atrasado que perdido silenciosamente). 16 testes, incluindo persistência entre reinícios e arquivo corrompido não derrubando o app.
+**Pronto quando:** chega um e-mail importante e ela fala sozinha. É o salto de "chat que responde" para "assistente que procura você". → **Metade do salto já existe** (ela fala sozinha na hora do lembrete); falta a fonte externa (Gmail).
 
 ### E. Computer use — 🟡 implementado (2026-08-22), falta uso real
 Mouse e teclado via `nut.js` (fork comunitario `@nut-tree-fork/nut-js` — o pacote original virou privado) + laço "ver_a_tela → ação → ver_a_tela".

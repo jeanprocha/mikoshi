@@ -2,6 +2,7 @@ import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { MikoshiEvent } from '../shared/types'
 import type { ComputadorService } from './computador'
+import type { Lembretes } from './lembretes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { MemoriaService } from './memoria'
@@ -25,7 +26,8 @@ export function criarFerramentas(
   onMemoria: (mensagem: string) => void,
   log: AuditLog,
   emit: (evt: MikoshiEvent) => void,
-  computador: ComputadorService
+  computador: ComputadorService,
+  lembretes: Lembretes
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -196,6 +198,53 @@ export function criarFerramentas(
               content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }],
               isError: true
             }
+          }
+        }
+      ),
+
+      tool(
+        'criar_lembrete',
+        'Agenda um lembrete para uma data e hora. Quando chegar a hora, você fala com o Jean sozinha, mesmo que ele não tenha perguntado nada. Converta o que ele disser ("amanhã às 15h", "daqui a 20 minutos") para data e hora absolutas antes de chamar — você sabe a data de hoje pelo contexto; se ficar em dúvida sobre o dia, pergunte em vez de chutar.',
+        {
+          quando: z
+            .string()
+            .describe('Data e hora no formato ISO 8601 com fuso local, ex.: 2026-08-22T15:00:00'),
+          texto: z.string().min(2).describe('O que lembrar, na voz de quem avisa (ex.: "ligar para o dentista").')
+        },
+        async ({ quando, texto }) => {
+          const data = new Date(quando)
+          const r = lembretes.criar(data, texto)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], isError: !r.ok }
+        }
+      ),
+
+      tool(
+        'listar_lembretes',
+        'Mostra os lembretes ainda pendentes, com id e horário. Use quando o Jean perguntar o que está agendado ou antes de cancelar algum.',
+        {},
+        async () => {
+          const lista = lembretes.listar()
+          if (lista.length === 0) {
+            return { content: [{ type: 'text' as const, text: 'Nenhum lembrete pendente.' }] }
+          }
+          const linhas = lista.map(
+            (l) => `${l.id}: ${new Date(l.quando).toLocaleString('pt-BR')} — ${l.texto}`
+          )
+          return { content: [{ type: 'text' as const, text: linhas.join('\n') }] }
+        }
+      ),
+
+      tool(
+        'cancelar_lembrete',
+        'Cancela um lembrete pendente pelo id (veja em listar_lembretes).',
+        { id: z.string().min(1) },
+        async ({ id }) => {
+          const ok = lembretes.cancelar(id)
+          return {
+            content: [
+              { type: 'text' as const, text: ok ? `Lembrete ${id} cancelado.` : `Não achei o lembrete ${id}.` }
+            ],
+            isError: !ok
           }
         }
       ),
