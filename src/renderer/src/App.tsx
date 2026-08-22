@@ -50,6 +50,7 @@ function App(): React.JSX.Element {
   const [falando, setFalando] = useState(false)
   const [nivel, setNivel] = useState(0)
   const [mudo, setMudo] = useState(false)
+  const [autostart, setAutostart] = useState(false)
   const gravadorRef = useRef<Gravador | null>(null)
   const reprodutorRef = useRef<Reprodutor | null>(null)
   const ouvinteRef = useRef<OuvinteDoPc | null>(null)
@@ -168,7 +169,7 @@ function App(): React.JSX.Element {
   }, [configAberta])
 
   useEffect(() => {
-    return window.mikoshi.onEvent((evt) => {
+    const unsubscribe = window.mikoshi.onEvent((evt) => {
       switch (evt.kind) {
         case 'session-init':
           setModel(evt.model)
@@ -225,6 +226,22 @@ function App(): React.JSX.Element {
 
         case 'nota':
           setItems((prev) => [...prev, { id: nextId++, kind: 'note', text: evt.texto }])
+          break
+
+        case 'panico':
+          // Ctrl+Alt+P: cala a fala (voz-silenciar chega junto), cancela
+          // qualquer gravacao em andamento, e destrava a UI na hora.
+          gravadorRef.current?.cancelar()
+          setBusy(false)
+          setActivity(null)
+          setItems((prev) => [
+            ...prev,
+            { id: nextId++, kind: 'note', text: '🛑 pânico — tudo interrompido' }
+          ])
+          break
+
+        case 'autostart':
+          setAutostart(evt.ligado)
           break
 
         case 'backup-feito':
@@ -319,6 +336,8 @@ function App(): React.JSX.Element {
           break
       }
     })
+    window.mikoshi.pedirAutostart()
+    return unsubscribe
   }, [alternarGravacao])
 
   useEffect(() => {
@@ -398,6 +417,18 @@ function App(): React.JSX.Element {
         >
           🧹 nova conversa
         </button>
+        <label
+          title="Abrir a Mikoshi sozinha quando o Windows ligar. Desligado por padrão — só muda se você marcar."
+          className="hidden cursor-pointer items-center gap-1.5 rounded px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300 sm:flex"
+        >
+          <input
+            type="checkbox"
+            checked={autostart}
+            onChange={(e) => window.mikoshi.definirAutostart(e.target.checked)}
+            className="h-3 w-3"
+          />
+          iniciar com o Windows
+        </label>
         {model && (
           <span className="hidden rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400 lg:inline">
             {model}

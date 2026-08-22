@@ -17,14 +17,14 @@
 | Ver a tela (Fase 2) | ✅ | sentido `ver_a_tela`, usado por ela sozinha |
 | Camada de segurança §7 (Fase 2) | ✅ | reversibilidade + backup 7 dias + log auditável + regra anti-injection; 47 testes |
 | Computer use — mouse/teclado (Fase 2) | ⬜ | **único bloco da Fase 2 que falta**; sustenta o critério da fase |
-| Botão de pânico global (§7) | ⬜ | hoje só há ⏹ na UI e barge-in por voz — falta atalho global que mate tudo |
+| Botão de pânico global (§7) | ✅ | Ctrl+Alt+P, verificado ao vivo (log `panico`+`interrupt`) |
 | Memória de longo prazo (Fase 3) | ✅ | perfil/diário/procedimentos em markdown; `lembrar`/`esquecer` validados no log |
 | Sessão persistente (Fase 3) | ✅ | retoma no mesmo dia; botão "nova conversa" |
 | Procedimentos / skills v1 (Fase 3) | 🟡 | ferramenta pronta; **falta o Jean ensinar uma tarefa e ela repetir dias depois** (critério da fase) |
 | Ferramentas MCP criadas por ela (Fase 3 / §6) | ⬜ | não iniciado |
 | Memória reflexiva ao fim de tarefas (§6) | 🟡 | ela grava proativamente via ferramenta; não há passo de "reflexão" ao fim do dia |
 | HUD polido, overlay, tray (Fase 4) | ⬜ | UI atual é funcional, não é HUD |
-| Início automático com o Windows (Fase 4) | ⬜ | hoje depende de `npm run dev` num terminal |
+| Início automático com o Windows (Fase 4) | 🟡 | mecanismo e toggle prontos, desligado por padrão — falta o ok do Jean |
 | Modo proativo — avisos, lembretes (Fase 4) | ⬜ | não iniciado |
 | Instalador (Fase 4) | ⬜ | empacotar Electron + sidecar Python é o ponto espinhoso |
 | Orçamento mensal com alerta (§8) | ⬜ | UI mostra só custo da sessão |
@@ -37,13 +37,13 @@
 
 Tamanhos: **P** = horas · **M** = 1–2 sessões · **G** = várias sessões. "Inicia" = quem precisa agir primeiro.
 
-### A. Sempre ligada — **P** · inicia: eu
+### A. Sempre ligada — ✅ implementado (2026-08-22)
 O atrito de hoje: o Jean precisou de ajuda só para subir o app. Memória, escuta contínua e sessão persistente só valem com ela de pé.
-1. Atalho "Iniciar Mikoshi" de um clique (sem terminal visível) — `P`.
-2. Iniciar junto com o Windows — **opt-in, só com ok explícito do Jean** (é configuração persistente do sistema).
-3. Minimizar para a bandeja (tray) com ícone e menu "mostrar / mudo / sair"; fechar a janela não encerra.
-4. **Botão de pânico global** (§7): atalho que interrompe o agente, cala a voz e cancela gravações — fecha a pendência de segurança.
-**Pronto quando:** o Jean liga o PC e a Mikoshi está ouvindo, sem abrir nada.
+1. ✅ Atalho "Mikoshi.lnk" na área de trabalho real (`scripts/criar-atalho.ps1`, consulta `[Environment]::GetFolderPath` — não chuta o caminho do OneDrive), rodando `scripts/iniciar-mikoshi.vbs` (janela oculta, `npm run start` — testado de ponta a ponta com o sidecar subindo).
+2. 🟡 Iniciar junto com o Windows: mecanismo pronto (`app.setLoginItemSettings`), toggle na UI ("iniciar com o Windows" no cabeçalho) — **desligado por padrão**. Não liguei sozinho: é decisão do Jean, pendente de um "sim" explícito.
+3. ✅ Bandeja: ícone com menu (Mostrar / Mudo / Sair); fechar a janela (X) esconde em vez de encerrar — verificado externamente (processo sobrevive ao fechamento, janela some).
+4. ✅ **Botão de pânico global** (Ctrl+Alt+P): interrompe o agente, cala a voz, cancela gravação em andamento — verificado ao vivo (log mostra `panico` + `interrupt`). Fecha a pendência de segurança do §7.
+**Pronto quando:** o Jean liga o PC e a Mikoshi está ouvindo, sem abrir nada. → **Falta só o Jean decidir sobre o item 2** e, se quiser o "zero cliques" completo, ligar o toggle.
 
 ### B. Spotify — **P/M** · inicia: Jean (criar app no dashboard de dev do Spotify) → eu
 Primeira integração externa por API oficial; estabelece o padrão de OAuth (PKCE, token guardado local) que o Gmail reutiliza.

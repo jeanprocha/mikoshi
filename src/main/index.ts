@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, session } from 'electron'
+import { app, shell, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, session } from 'electron'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -31,6 +31,8 @@ let voz: VoiceService | null = null
 let percepcao: PercepcaoService | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
+let tray: Tray | null = null
+let saindoDeVerdade = false
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -53,6 +55,14 @@ function createWindow(): void {
     mainWindow?.show()
   })
 
+  // Fechar a janela (botao X) minimiza para a bandeja em vez de encerrar —
+  // a Mikoshi so sai de verdade pelo menu da bandeja ou por before-quit.
+  mainWindow.on('close', (e) => {
+    if (saindoDeVerdade) return
+    e.preventDefault()
+    mainWindow?.hide()
+  })
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
     return { action: 'deny' }
@@ -67,6 +77,63 @@ function createWindow(): void {
 
 function emitToRenderer(evt: MikoshiEvent): void {
   mainWindow?.webContents.send('mikoshi:event', evt)
+}
+
+/** Liga/desliga a fala da Mikoshi — usado pelo toggle da UI e pelo menu da bandeja. */
+function definirMudo(valor: boolean): void {
+  mudo = valor
+  if (mudo) emitToRenderer({ kind: 'voz-silenciar' })
+  atualizarTray()
+}
+
+function autostartLigado(): boolean {
+  return app.getLoginItemSettings().openAtLogin
+}
+
+/** Iniciar com o Windows: so muda quando o Jean pede pela UI — nunca sozinho. */
+function definirAutostart(ligado: boolean): void {
+  app.setLoginItemSettings({ openAtLogin: ligado })
+  auditoria.write('autostart', { ligado })
+  emitToRenderer({ kind: 'autostart', ligado: autostartLigado() })
+}
+
+/**
+ * Icone na bandeja do Windows: fechar a janela (X) so esconde, a Mikoshi
+ * continua ouvindo. Sair de verdade e so por aqui.
+ */
+function criarTray(): void {
+  tray = new Tray(nativeImage.createFromPath(icon))
+  tray.setToolTip('Mikoshi')
+  tray.on('click', () => {
+    mainWindow?.show()
+    mainWindow?.focus()
+  })
+  atualizarTray()
+}
+
+function atualizarTray(): void {
+  if (!tray) return
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'Mostrar Mikoshi',
+        click: () => {
+          mainWindow?.show()
+          mainWindow?.focus()
+        }
+      },
+      { type: 'separator' },
+      { label: 'Mudo', type: 'checkbox', checked: mudo, click: (item) => definirMudo(item.checked) },
+      { type: 'separator' },
+      {
+        label: 'Sair',
+        click: () => {
+          saindoDeVerdade = true
+          app.quit()
+        }
+      }
+    ])
+  )
 }
 
 /**
@@ -253,6 +320,30 @@ app.whenReady().then(() => {
     })
   }
 
+  // Botao de panico (SS7): mata qualquer execucao em andamento — o turno do
+  // agente, a fala e uma gravacao que porventura esteja rolando no renderer.
+  const registrouPanico = globalShortcut.register('CommandOrControl+Alt+P', () => {
+    auditoria.write('panico')
+    void agent?.interrupt()
+    divisor.finalizar()
+    emitToRenderer({ kind: 'voz-silenciar' })
+    emitToRenderer({ kind: 'panico' })
+  })
+  if (!registrouPanico) {
+    emitToRenderer({
+      kind: 'nota',
+      texto: '⚠ não consegui registrar o atalho de pânico (Ctrl+Alt+P) — outro programa já usa essa combinação'
+    })
+  }
+
+  ipcMain.on('config:pedir-autostart', () => {
+    emitToRenderer({ kind: 'autostart', ligado: autostartLigado() })
+  })
+
+  ipcMain.on('config:autostart', (_event, ligado: boolean) => {
+    definirAutostart(ligado === true)
+  })
+
   ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {
     if (!voz?.pronto || !pcm?.byteLength) return
     perguntaPorVozEm = Date.now()
@@ -329,8 +420,7 @@ app.whenReady().then(() => {
   })
 
   ipcMain.on('voz:mudo', (_event, valor: boolean) => {
-    mudo = valor === true
-    if (mudo) emitToRenderer({ kind: 'voz-silenciar' })
+    definirMudo(valor === true)
   })
 
   ipcMain.on('chat:send', (_event, text: string) => {
@@ -369,10 +459,16 @@ app.whenReady().then(() => {
   })
 
   createWindow()
+  criarTray()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    else mainWindow?.show()
   })
+})
+
+app.on('before-quit', () => {
+  saindoDeVerdade = true
 })
 
 app.on('will-quit', () => {

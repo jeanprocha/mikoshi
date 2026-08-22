@@ -27,6 +27,12 @@ const mikoshi: MikoshiApi = {
   novaConversa: () => {
     ipcRenderer.send('chat:nova-conversa')
   },
+  pedirAutostart: () => {
+    ipcRenderer.send('config:pedir-autostart')
+  },
+  definirAutostart: (ligado) => {
+    ipcRenderer.send('config:autostart', ligado)
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)

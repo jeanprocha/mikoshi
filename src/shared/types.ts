@@ -30,6 +30,10 @@ export type MikoshiEvent =
   | { kind: 'backup-feito'; arquivos: string[] }
   /** Aviso discreto no chat (ex.: "⏹" quando ela é interrompida). */
   | { kind: 'nota'; texto: string }
+  /** Ctrl+Alt+P: mata qualquer execução em andamento (turno, fala, gravação). */
+  | { kind: 'panico' }
+  /** Estado atual de "iniciar com o Windows" — reportado no boot e após mudança. */
+  | { kind: 'autostart'; ligado: boolean }
   | { kind: 'text-delta'; text: string }
   | { kind: 'block-done' }
   | { kind: 'tool-start'; toolName: string }
@@ -65,4 +69,8 @@ export type MikoshiApi = {
   definirMudo: (mudo: boolean) => void
   /** Encerra a sessão atual do agente; a memória em arquivo continua intacta. */
   novaConversa: () => void
+  /** Pede o estado atual de "iniciar com o Windows" (vem via evento 'autostart'). */
+  pedirAutostart: () => void
+  /** Só muda quando o Jean decide explicitamente pela UI. */
+  definirAutostart: (ligado: boolean) => void
 }
