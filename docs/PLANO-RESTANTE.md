@@ -1,0 +1,111 @@
+# Mikoshi — Plano do que falta
+
+> Consolidação, em 2026-08-22, de tudo que o [PLANEJAMENTO.md](PLANEJAMENTO.md) previu e ainda não existe — mais o que a visão "Jarvis" acrescentou. Fonte da verdade para "o que vem depois".
+
+**Base:** Fases 0, 1 e 3 (núcleo) concluídas; Fase 2 sem computer use; Fase 4 não iniciada.
+
+---
+
+## 1. Estado consolidado
+
+| Item do planejamento | Status | Evidência |
+|---|---|---|
+| Chat por texto + confirmação (Fase 0) | ✅ | aceite validado pelo Jean |
+| Ouvir e falar em PT-BR (Fase 1) | ✅ | Whisper turbo na GPU ~205 ms; Kokoro/Dora 46–91 ms |
+| Wake word "Mikoshi" (Fase 1) | ✅ | escuta contínua + Whisper, validada 2/2, sem falso despertar |
+| Latência "~2 s" (Fase 1) | ✅ com ressalva | medido em uso real: **2,4–2,6 s** em perguntas simples; 4,8 s no 1º turno da sessão; 9–25 s quando usa ferramentas (esperado) |
+| Ver a tela (Fase 2) | ✅ | sentido `ver_a_tela`, usado por ela sozinha |
+| Camada de segurança §7 (Fase 2) | ✅ | reversibilidade + backup 7 dias + log auditável + regra anti-injection; 47 testes |
+| Computer use — mouse/teclado (Fase 2) | ⬜ | **único bloco da Fase 2 que falta**; sustenta o critério da fase |
+| Botão de pânico global (§7) | ⬜ | hoje só há ⏹ na UI e barge-in por voz — falta atalho global que mate tudo |
+| Memória de longo prazo (Fase 3) | ✅ | perfil/diário/procedimentos em markdown; `lembrar`/`esquecer` validados no log |
+| Sessão persistente (Fase 3) | ✅ | retoma no mesmo dia; botão "nova conversa" |
+| Procedimentos / skills v1 (Fase 3) | 🟡 | ferramenta pronta; **falta o Jean ensinar uma tarefa e ela repetir dias depois** (critério da fase) |
+| Ferramentas MCP criadas por ela (Fase 3 / §6) | ⬜ | não iniciado |
+| Memória reflexiva ao fim de tarefas (§6) | 🟡 | ela grava proativamente via ferramenta; não há passo de "reflexão" ao fim do dia |
+| HUD polido, overlay, tray (Fase 4) | ⬜ | UI atual é funcional, não é HUD |
+| Início automático com o Windows (Fase 4) | ⬜ | hoje depende de `npm run dev` num terminal |
+| Modo proativo — avisos, lembretes (Fase 4) | ⬜ | não iniciado |
+| Instalador (Fase 4) | ⬜ | empacotar Electron + sidecar Python é o ponto espinhoso |
+| Orçamento mensal com alerta (§8) | ⬜ | UI mostra só custo da sessão |
+| Haiku para microtarefas (§3/§8) | ⬜ | nada usa Haiku ainda; entra com o modo proativo |
+| Integrações (visão Jarvis): Spotify, Gmail, Claude Code em projetos | ⬜ | combinadas em 2026-08-21 |
+| WhatsApp (visão Jarvis) | ⬜ | só via computer use (sem API pessoal oficial) |
+| Electron vs Tauri (§11) | ⏸ | revisitar se RAM incomodar |
+
+## 2. Blocos de trabalho
+
+Tamanhos: **P** = horas · **M** = 1–2 sessões · **G** = várias sessões. "Inicia" = quem precisa agir primeiro.
+
+### A. Sempre ligada — **P** · inicia: eu
+O atrito de hoje: o Jean precisou de ajuda só para subir o app. Memória, escuta contínua e sessão persistente só valem com ela de pé.
+1. Atalho "Iniciar Mikoshi" de um clique (sem terminal visível) — `P`.
+2. Iniciar junto com o Windows — **opt-in, só com ok explícito do Jean** (é configuração persistente do sistema).
+3. Minimizar para a bandeja (tray) com ícone e menu "mostrar / mudo / sair"; fechar a janela não encerra.
+4. **Botão de pânico global** (§7): atalho que interrompe o agente, cala a voz e cancela gravações — fecha a pendência de segurança.
+**Pronto quando:** o Jean liga o PC e a Mikoshi está ouvindo, sem abrir nada.
+
+### B. Spotify — **P/M** · inicia: Jean (criar app no dashboard de dev do Spotify) → eu
+Primeira integração externa por API oficial; estabelece o padrão de OAuth (PKCE, token guardado local) que o Gmail reutiliza.
+- Ferramentas: tocar/pausar/próxima/anterior, buscar e tocar música/artista/playlist, o que está tocando, volume.
+- Permissão: controlar reprodução é reversível → passa direto; nada aqui é permanente.
+**Pronto quando:** "Mikoshi, toca tal música" funciona por voz.
+
+### C. Claude Code em projetos — **P/M** · inicia: eu
+Pedido explícito da visão Jarvis ("executa instruções no Claude Code dentro de projeto tal"). A Mikoshi *é* o Claude Code — é dar a ela uma ferramenta `trabalhar_no_projeto(pasta, pedido)` que abre um subagente com `cwd` no projeto, com as mesmas regras de permissão, e devolve um resumo.
+- Projetos conhecidos ficam na memória (`perfil.md`) com apelido → caminho.
+**Pronto quando:** "Mikoshi, no projeto X, roda os testes e me diz o que quebrou" funciona.
+
+### D. Gmail + modo proativo — **M/G** · inicia: Jean (projeto no Google Cloud + OAuth) → eu
+1. Ferramentas: buscar, ler, resumir e-mails; rascunhar resposta (**enviar = irreversível → confirmação**).
+2. Laço de fundo: checa a caixa a cada N min, filtra com **Haiku** (centavos/dia) o que é relevante pelas regras que o Jean ensinar (guardadas na memória), e avisa por voz/nota.
+3. Lembretes e avisos gerais ("me lembra às 15h"): agendador simples no main, persistido em arquivo.
+**Pronto quando:** chega um e-mail importante e ela fala sozinha. É o salto de "chat que responde" para "assistente que procura você".
+
+### E. Computer use — **G** · inicia: eu
+Mouse e teclado via `nut.js` + laço "foto da tela → ação → foto". É o maior e mais arriscado bloco: exercita toda a camada de permissão.
+- Cada clique/digitação passa pelo classificador; digitação em campo de senha/pagamento = bloqueada; ações em apps externos (enviar, comprar) = confirmação.
+- Modo supervisionado por padrão: ela narra o que vai fazer; o Jean vê a tela acontecendo.
+- Desbloqueia **WhatsApp Desktop** (caminho seguro, sem risco de ban) — sempre com confirmação por envio.
+**Pronto quando:** critério da Fase 2 — "abre minha planilha e soma a coluna B".
+
+### F. Auto-evolução — **M** · inicia: eu
+Etapa 3.4: pasta `~/Mikoshi/ferramentas/<nome>/` com servidor MCP em TS; registro automático no boot; template e instruções de teste; fail-closed (ferramenta nova pede confirmação até liberação).
+- Reflexão ao fim do dia (§6 item 3): ao fechar a última sessão do dia, um passo barato (Haiku) resume o diário e sugere promoções perfil/procedimento.
+**Pronto quando:** ela cria uma ferramenta que funciona na sessão seguinte.
+
+### G. Alma — HUD, instalador, custo — **G** · inicia: eu (decisões pontuais do Jean)
+1. HUD: overlay compacto sempre visível, animação de voz (nível do mic / fala), tema.
+2. Instalador: empacotar Electron + sidecar Python (venv e modelos) — ponto espinhoso, planejar com pesquisa antes.
+3. Orçamento mensal: somar custos dos logs, alerta na UI ao passar do limite.
+4. Decisão Electron vs Tauri só se a RAM incomodar (§11).
+**Pronto quando:** critério da Fase 4 — "usar todo dia sem abrir o VS Code".
+
+### H. Pendências que dependem do Jean
+- **Ensinar um procedimento real** e, dias depois, pedir para repetir — fecha a Fase 3.
+- Contas: app no dashboard do Spotify (B); projeto Google Cloud com OAuth para Gmail (D).
+- Ok explícito para iniciar com o Windows (A.2).
+
+## 3. Ordem proposta
+
+```
+A (sempre ligada, pânico)  →  B (Spotify)  →  C (Claude Code em projetos)
+   →  D (Gmail + proativo)  →  E (computer use → WhatsApp)  →  F (auto-evolução)  →  G (HUD, instalador, custo)
+```
+
+Por quê nessa ordem: A remove o atrito que hoje impede uso diário; B e C são vitórias rápidas que já mudam o dia a dia e preparam o OAuth; D é o salto qualitativo (proatividade); E é o maior risco e merece vir quando a camada de permissão já estiver batida em uso real; F e G polimento e evolução sobre uma base estável.
+
+Ajuste fino na ordem que combinamos em 2026-08-21: o item "sempre ligada" subiu da Fase 4 para o topo por causa do atrito de subir o app.
+
+## 4. Riscos transversais
+
+| Risco | Onde morde | Mitigação |
+|---|---|---|
+| Custo 24/7 | D (laço proativo) | Haiku no filtro, intervalo configurável, orçamento com alerta (G.3) |
+| Dano por automação | E | classificador + supervisão + bloqueio de campos sensíveis; WhatsApp só com confirmação por envio |
+| Empacotar o sidecar Python | G.2 | pesquisar antes (embutir venv vs. instalador separado); até lá, atalho de um clique (A) resolve o uso diário |
+| Memória crescendo ruidosa | F / uso | reflexão diária + "esquecer" + arquivos editáveis; Graphiti fica de reserva |
+| Prompt injection via e-mail/tela | D, E | conteúdo marcado como observado (já feito para áudio/tela) — estender a e-mails |
+
+## 5. Fora deste plano
+LLM local como cérebro (decidido contra, §3); API não-oficial do WhatsApp (risco de ban); grafo de conhecimento (só se a memória simples engasgar).

@@ -67,13 +67,13 @@ Ou seja: **a Mikoshi é, na essência, um "Claude Code com rosto, voz e olhos"**
 | **Linguagem** | TypeScript | O Agent SDK é nativo em TS; um único ecossistema para UI + agente |
 | **Shell desktop** | **Electron** | UI bonita com tecnologias web; integra Node (Agent SDK) no mesmo processo; tray, atalhos globais, overlay transparente estilo HUD |
 | **UI** | React + Tailwind | Produtividade e liberdade visual para o HUD "sci-fi" |
-| **Cérebro** | Claude Agent SDK (`claude-opus-5`) | Ver §3 |
-| **STT (ouvir)** | `faster-whisper` local na sua GPU NVIDIA (modelo `large-v3`) | PT-BR excelente, grátis, privado, rápido com CUDA. Roda como sidecar Python |
+| **Cérebro** | Claude Agent SDK (`claude-sonnet-5` padrão; `claude-opus-5` via `MIKOSHI_MODEL`) | Ver §3 e §8 (decisão 2026-08-21) |
+| **STT (ouvir)** | `faster-whisper` local na sua GPU NVIDIA (modelo `large-v3-turbo`) | PT-BR excelente, grátis, privado, ~205 ms por fala com CUDA. Roda como sidecar Python |
 | **Wake word** | ~~Picovoice Porcupine~~ → escuta contínua + Whisper local (2026-08-21) | A Picovoice passou a exigir e-mail corporativo; o Whisper já na GPU reconhece "Mikoshi" no início da frase, sem conta nem custo (`FASE-1.md` §10) |
-| **TTS (falar)** | Azure Speech (vozes neurais PT-BR, ex.: `pt-BR-Francisca`/`Antonio`) — ou `edge-tts` grátis para começar | Melhores vozes PT-BR do mercado; suporta streaming (começa a falar antes do texto terminar) |
+| **TTS (falar)** | ~~Azure / edge-tts~~ → **Kokoro `pf_dora`** local na GPU (decisão 2026-08-21) | O edge-tts custava ~1,2 s de rede por frase; Kokoro fala em 46–91 ms, offline, e foi a voz que o Jean escolheu entre 20 (`FASE-1.md` §2.1). Fala por sentença, em streaming |
 | **Visão de tela** | Captura nativa (API do Electron / `desktopCapturer`) → visão do Claude | Screenshot vira imagem no contexto do modelo |
 | **Computer use** | Ferramenta `computer_use` do Claude + `nut.js` para executar mouse/teclado | Controle de qualquer aplicação, mesmo sem API |
-| **Memória** | SQLite local + arquivos markdown (`memoria/`) | Simples, inspecionável, o próprio agente lê/escreve |
+| **Memória** | ~~SQLite +~~ arquivos markdown em `~/Mikoshi/memoria/` (perfil, diário, procedimentos) | Simples, inspecionável, o próprio agente lê/escreve. SQLite descartado (2026-08-21): desnecessário para o volume |
 | **Auto-evolução** | Pasta `skills/` + servidores MCP gerados pela própria Mikoshi | Ver §6 |
 
 **Alternativa ao Electron:** Tauri (mais leve, ~10MB vs ~150MB), mas exigiria rodar o Agent SDK como processo Node separado. Para a v1, Electron simplifica muito; dá para migrar depois se o peso incomodar.
@@ -92,24 +92,24 @@ Ou seja: **a Mikoshi é, na essência, um "Claude Code com rosto, voz e olhos"**
 │  │    voz      │    │   ├─ MCP: ferramentas da Mikoshi             │   │
 │  │  - overlay  │    │   │   (skills/ criadas por ela mesma)        │   │
 │  └─────────────┘    │   ├─ permissões/hooks (segurança §7)         │   │
-│                     │   └─ memória (SQLite + markdown)             │   │
+│                     │   └─ memória (arquivos markdown)             │   │
 │  ┌─────────────┐    └───────────────┬──────────────────────────────┘   │
 │  │ PIPELINE DE │                    │                                  │
 │  │ VOZ         │                    ▼                                  │
-│  │ Porcupine   │         ┌──────────────────┐                          │
+│  │ Whisper+VAD │         ┌──────────────────┐                          │
 │  │ (wake word) │         │  PONTE WINDOWS   │                          │
 │  │ faster-     │         │  PowerShell,     │                          │
 │  │ whisper     │         │  nut.js (mouse/  │                          │
 │  │ (GPU, STT)  │         │  teclado),       │                          │
-│  │ Azure TTS   │         │  captura de tela │                          │
+│  │ Kokoro TTS  │         │  captura de tela │                          │
 │  └─────────────┘         └──────────────────┘                          │
 └────────────────────────────────────────────────────────────────────────┘
                               │
                               ▼  (única dependência externa)
-                     API Anthropic (claude-opus-5)
+                 API Anthropic (claude-sonnet-5 / opus-5)
 ```
 
-**Fluxo de voz:** Porcupine detecta "Mikoshi" → grava até silêncio → faster-whisper transcreve (GPU) → texto entra no Agent SDK → resposta em streaming → TTS fala os primeiros trechos enquanto o resto ainda gera.
+**Fluxo de voz:** a escuta contínua detecta fala → Whisper transcreve (GPU) → se a frase começa com "Mikoshi", vira pedido → texto entra no Agent SDK → resposta em streaming → Kokoro fala sentença a sentença enquanto o resto ainda gera. (Ctrl+Espaço continua como atalho explícito.)
 
 ## 6. Auto-evolução (o diferencial)
 
@@ -137,22 +137,22 @@ Um agente com voz, tela e shell no seu PC pessoal pode causar dano real (deletar
 |---|---|
 | API Claude | **Decisão 2026-08-21 — mix de modelos:** padrão `claude-sonnet-5` (US$ 3/15 por 1M tokens; promocional US$ 2/10 até 31/08/2026) — ~40% do custo do Opus e mais rápido no primeiro token. `claude-opus-5` (US$ 5/25) disponível via `MIKOSHI_MODEL` para tarefas pesadas. `claude-haiku-4-5` (US$ 1/5) reservado para microtarefas futuras (ex.: filtro do modo proativo). Prompt caching já ativo pelo SDK |
 | STT (faster-whisper local) | R$ 0 (sua GPU) |
-| Wake word (Porcupine) | Grátis para uso pessoal |
-| TTS | `edge-tts`: grátis · Azure: camada gratuita de 500 mil caracteres/mês, depois ~US$ 16/1M |
+| Wake word (escuta contínua + Whisper local) | R$ 0 (sua GPU; ~200 ms por frase dita perto do microfone) |
+| TTS (Kokoro local) | R$ 0 (sua GPU) |
 | **Total típico** | **~US$ 15–60/mês**, dominado pela API |
 
 Controles: prompt caching (o Agent SDK já usa), Haiku para microtarefas, orçamento mensal com alerta na própria UI.
 
 ## 9. Roadmap
 
-> Estado atualizado em 2026-08-21. Detalhes por fase em `FASE-0.md` e `FASE-1.md`.
+> Estado atualizado em 2026-08-22. Detalhes por fase em `FASE-0.md`, `FASE-1.md` e `FASE-3.md`. **Tudo que falta, consolidado e ordenado: [`PLANO-RESTANTE.md`](PLANO-RESTANTE.md).**
 
 ### Fase 0 — Fundação ✅ concluída (2026-08-21)
 Esqueleto Electron + React, integração do Agent SDK, janela de chat por texto. **Critério: conversar com a Mikoshi por texto e ela executar comandos e mexer em arquivos com confirmação.** → Roteiro de aceite completo, validado pelo Jean.
 
-### Fase 1 — Voz 🎙️ — 🟡 funcional, 2 pendências
+### Fase 1 — Voz 🎙️ ✅ concluída (2026-08-22)
 faster-whisper (GPU) + TTS com streaming + wake word "Mikoshi" + push-to-talk como alternativa. **Critério: "Mikoshi, que horas são?" → resposta falada em ~2s.**
-✅ Ouvir e falar funcionam no uso real (STT ~205 ms, TTS Kokoro/Dora 46–91 ms por sentença). ✅ Wake word "Mikoshi" via Whisper local, validada pelo Jean (2026-08-21). 🟡 Medição do ~2 s: instrumentada no log (`latencia-voz`); falta consolidar alguns dias de uso.
+✅ Ouvir e falar no uso real (STT ~205 ms, TTS Kokoro/Dora 46–91 ms por sentença). ✅ Wake word via Whisper local, validada pelo Jean. ✅ Latência medida em uso real (`latencia-voz` no log): **2,4–2,6 s** do fim da fala ao início da resposta em perguntas simples — ~0,5 s acima da meta, aceito; 4,8 s no primeiro turno da sessão; 9–25 s quando a resposta usa ferramentas (esperado, §2).
 
 ### Fase 2 — Corpo 🖥️ — 🟡 antecipada em parte, falta computer use
 Captura de tela sob demanda, computer use com nut.js, camada de segurança completa (§7). **Critério: "Mikoshi, abre minha planilha e soma a coluna B" funcionando.**
@@ -170,9 +170,9 @@ Ordem acordada após a Fase 3: integrações por API oficial (Spotify fácil; Gm
 
 ## 10. Notas práticas
 
-- **Desenvolvimento no Linux, alvo Windows**: você está desenvolvendo neste PC Linux. Electron/React/Agent SDK/Whisper rodam igual nos dois — dá para desenvolver ~80% aqui. A ponte Windows (PowerShell, nut.js, instalador) precisa ser testada num Windows real; planejar isso a partir da Fase 2. Alternativa: desenvolver direto no Windows desde já se ele for sua máquina principal.
-- **Chave de API**: criar conta em `console.anthropic.com` e definir `ANTHROPIC_API_KEY`. (Assinatura Claude Pro/Max também autentica o Agent SDK para uso pessoal — vale avaliar como opção de custo fixo.)
-- **Repositório**: monorepo simples — `app/` (Electron+React), `core/` (agente), `voice/` (sidecar Python do Whisper), `skills/`, `memoria/`, `docs/`.
+- **Desenvolvimento**: ~~no Linux~~ passou a ser **direto no Windows** (a máquina-alvo) desde 2026-08-20 — o repositório fica em `C:\Users\pierr\Documents\mikoshi`. Rodar em dev: `npm run dev` (ou `npm.cmd run dev` se a política de scripts do PowerShell bloquear).
+- **Chave de API**: `ANTHROPIC_API_KEY` como variável de ambiente do usuário. ~~Assinatura Pro/Max~~ — não é permitida em apps próprios com o Agent SDK (ver §11.3).
+- **Repositório (estrutura real)**: `src/main` (agente, voz, sentidos, memória, segurança), `src/preload`, `src/renderer` (UI React), `src/shared`, `voice/` (sidecar Python), `docs/`. Tudo que a Mikoshi gera em runtime fica fora do repo, em `~/Mikoshi/` (`workspace/`, `logs/`, `backup/`, `memoria/`).
 
 ## 11. Decisões em aberto
 
