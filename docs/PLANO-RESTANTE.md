@@ -24,7 +24,7 @@
 | Ferramentas MCP criadas por ela (Fase 3 / §6) | 🟡 | mecanismo pronto e testado ao vivo (bloco F); falta ela criar uma de verdade |
 | Memória reflexiva ao fim de tarefas (§6) | 🟡 | ela grava proativamente via ferramenta; não há passo de "reflexão" ao fim do dia |
 | HUD polido, overlay, tray (Fase 4) | ⬜ | UI atual é funcional, não é HUD |
-| Início automático com o Windows (Fase 4) | 🟡 | mecanismo e toggle prontos, desligado por padrão — falta o ok do Jean |
+| Início automático com o Windows (Fase 4) | ✅ | atalho na pasta Inicializar, ligado a pedido do Jean e verificado ao vivo |
 | Modo proativo — avisos, lembretes (Fase 4) | ⬜ | não iniciado |
 | Instalador (Fase 4) | ⬜ | empacotar Electron + sidecar Python é o ponto espinhoso |
 | Orçamento mensal com alerta (§8) | ⬜ | UI mostra só custo da sessão |
@@ -41,10 +41,10 @@ Tamanhos: **P** = horas · **M** = 1–2 sessões · **G** = várias sessões. "
 ### A. Sempre ligada — ✅ implementado (2026-08-22)
 O atrito de hoje: o Jean precisou de ajuda só para subir o app. Memória, escuta contínua e sessão persistente só valem com ela de pé.
 1. ✅ Atalho "Mikoshi.lnk" na área de trabalho real (`scripts/criar-atalho.ps1`, consulta `[Environment]::GetFolderPath` — não chuta o caminho do OneDrive), rodando `scripts/iniciar-mikoshi.vbs` (janela oculta, `npm run start` — testado de ponta a ponta com o sidecar subindo).
-2. 🟡 Iniciar junto com o Windows: mecanismo pronto (`app.setLoginItemSettings`), toggle na UI ("iniciar com o Windows" no cabeçalho) — **desligado por padrão**. Não liguei sozinho: é decisão do Jean, pendente de um "sim" explícito.
+2. ✅ Iniciar junto com o Windows: **ligado a pedido do Jean (2026-08-22)**. Implementado como atalho na pasta Inicializar (não chave de registro — `app.setLoginItemSettings` nomearia a entrada como "electron.app.Electron" no Gerenciador de Tarefas do Jean; o atalho aparece como "Mikoshi" e ele pode apagar à mão). Verificado: matei tudo, disparei o atalho, o app subiu sozinho e nenhuma janela de terminal ficou visível.
 3. ✅ Bandeja: ícone com menu (Mostrar / Mudo / Sair); fechar a janela (X) esconde em vez de encerrar — verificado externamente (processo sobrevive ao fechamento, janela some).
 4. ✅ **Botão de pânico global** (Ctrl+Alt+P): interrompe o agente, cala a voz, cancela gravação em andamento — verificado ao vivo (log mostra `panico` + `interrupt`). Fecha a pendência de segurança do §7.
-**Pronto quando:** o Jean liga o PC e a Mikoshi está ouvindo, sem abrir nada. → **Falta só o Jean decidir sobre o item 2** e, se quiser o "zero cliques" completo, ligar o toggle.
+**Pronto quando:** o Jean liga o PC e a Mikoshi está ouvindo, sem abrir nada. ✅ **Atingido.**
 
 ### B. Spotify — **P/M** · inicia: Jean (criar app no dashboard de dev do Spotify) → eu
 Primeira integração externa por API oficial; estabelece o padrão de OAuth (PKCE, token guardado local) que o Gmail reutiliza.
@@ -90,7 +90,7 @@ Etapa 3.4: pasta `~/Mikoshi/ferramentas/<nome>/servidor.mjs` (JS puro, sem build
 ### H. Pendências que dependem do Jean
 - **Ensinar um procedimento real** e, dias depois, pedir para repetir — fecha a Fase 3.
 - Contas: app no dashboard do Spotify (B); projeto Google Cloud com OAuth para Gmail (D).
-- Ok explícito para iniciar com o Windows (A.2).
+- ~~Ok para iniciar com o Windows (A.2)~~ — dado em 2026-08-22, já ligado.
 
 ## 3. Ordem proposta
 

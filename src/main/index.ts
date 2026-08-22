@@ -1,6 +1,6 @@
 import { app, shell, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, session } from 'electron'
-import { mkdirSync } from 'fs'
-import { join } from 'path'
+import { existsSync, mkdirSync, rmSync } from 'fs'
+import { dirname, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
@@ -25,6 +25,8 @@ const logDir = join(baseDir, 'logs')
 const backupDir = join(baseDir, 'backup')
 const memoriaDir = join(baseDir, 'memoria')
 const ferramentasDir = join(baseDir, 'ferramentas')
+/** Raiz do repositório — onde ficam o sidecar de voz e os scripts de launcher. */
+const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 const estadoPath = join(baseDir, 'estado.json')
 const auditoria = new AuditLog(logDir)
 
@@ -89,15 +91,50 @@ function definirMudo(valor: boolean): void {
   atualizarTray()
 }
 
-function autostartLigado(): boolean {
-  return app.getLoginItemSettings().openAtLogin
+/**
+ * Iniciar com o Windows: um atalho na pasta Inicializar, não uma chave de
+ * registro.
+ *
+ * Duas razões. Primeira, o alvo: aponta para o MESMO launcher do atalho da
+ * área de trabalho (wscript + iniciar-mikoshi.vbs) — `process.execPath` em
+ * desenvolvimento é o electron.exe do node_modules, que sozinho não sobe o
+ * app. Segunda, a transparência: `app.setLoginItemSettings` nomeia a entrada
+ * do registro a partir de `app.getName()`, o que na prática vira
+ * "electron.app.Electron" e apareceria assim no Gerenciador de Tarefas do
+ * Jean. Um atalho chamado "Mikoshi" numa pasta que ele pode abrir e apagar
+ * é mais honesto e mais fácil de reverter sem depender de mim.
+ */
+function caminhoAtalhoInicializar(): string {
+  return join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Mikoshi.lnk')
 }
 
-/** Iniciar com o Windows: so muda quando o Jean pede pela UI — nunca sozinho. */
+function autostartLigado(): boolean {
+  return existsSync(caminhoAtalhoInicializar())
+}
+
+/** Só muda quando o Jean pede pela UI — nunca sozinho. */
 function definirAutostart(ligado: boolean): void {
-  app.setLoginItemSettings({ openAtLogin: ligado })
-  auditoria.write('autostart', { ligado })
-  emitToRenderer({ kind: 'autostart', ligado: autostartLigado() })
+  const atalho = caminhoAtalhoInicializar()
+  try {
+    if (ligado) {
+      mkdirSync(dirname(atalho), { recursive: true })
+      shell.writeShortcutLink(atalho, 'create', {
+        target: join(process.env.WINDIR ?? 'C:\\Windows', 'System32', 'wscript.exe'),
+        args: `"${join(raizProjeto, 'scripts', 'iniciar-mikoshi.vbs')}"`,
+        cwd: raizProjeto,
+        icon: join(raizProjeto, 'build', 'icon.ico'),
+        iconIndex: 0,
+        description: 'Mikoshi — assistente pessoal'
+      })
+    } else if (existsSync(atalho)) {
+      rmSync(atalho, { force: true })
+    }
+  } catch (err) {
+    auditoria.write('autostart-erro', { pedido: ligado, erro: String(err) })
+  }
+  const efetivo = autostartLigado()
+  auditoria.write('autostart', { pedido: ligado, efetivo })
+  emitToRenderer({ kind: 'autostart', ligado: efetivo })
 }
 
 /**
@@ -239,7 +276,6 @@ app.whenReady().then(async () => {
   )
 
   // A voz é opcional: se o sidecar não subir, o chat por texto continua.
-  const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
   voz = new VoiceService({
     raizProjeto,
     log: new AuditLog(logDir),
