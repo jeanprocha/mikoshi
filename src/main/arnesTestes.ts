@@ -16,6 +16,8 @@ type Opcoes = {
   arquivoToken: string
   /** Injeta a mensagem no MESMO caminho de uma mensagem digitada. */
   enviar: (texto: string) => void
+  /** Zera a conversa (mesmo caminho do botão "nova conversa" do app). */
+  novaConversa: () => Promise<void>
 }
 
 /**
@@ -95,7 +97,12 @@ export class ArnesTestes {
 
     let bruto = ''
     for await (const pedaco of req) bruto += pedaco
-    let corpo: { token?: string; texto?: string; confirmacoes?: 'negar' | 'aprovar' }
+    let corpo: {
+      token?: string
+      texto?: string
+      confirmacoes?: 'negar' | 'aprovar'
+      novaConversa?: boolean
+    }
     try {
       corpo = JSON.parse(bruto)
     } catch {
@@ -115,6 +122,13 @@ export class ArnesTestes {
     }
 
     this.politica = corpo.confirmacoes === 'aprovar' ? 'aprovar' : 'negar'
+
+    // Sem isto, a segunda rodada do roteiro herdava a primeira e a Mikoshi
+    // dizia (com razão) "já fiz isso antes" — medição contaminada.
+    if (corpo.novaConversa) {
+      this.opts.log.write('arnes-nova-conversa')
+      await this.opts.novaConversa()
+    }
 
     // A espera é registrada ANTES de enviar: um turno rápido poderia
     // terminar antes de começarmos a escutar.

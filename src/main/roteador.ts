@@ -1,0 +1,162 @@
+/**
+ * Escolhe o modelo pela COMPLEXIDADE DA AÇÃO, não pelo tamanho da frase.
+ *
+ * A ideia (do Jean): cada pedido é, no fundo, um tipo de ação — conversar,
+ * buscar no PC, buscar na web, usar um programa, mexer em código. Cada tipo
+ * tem uma dificuldade própria, e o modelo deveria acompanhar.
+ *
+ * O problema é que o tipo da ação só se conhece DURANTE o turno: quando a
+ * mensagem chega, ainda não se sabe se ela vai pesquisar ou editar código —
+ * quem decide isso é o modelo, já rodando. Por isso a decisão acontece em
+ * dois momentos:
+ *
+ * 1. Antes do turno, um palpite barato pelo texto (zero latência, zero custo).
+ *    Uma avaliação por LLM aqui custaria 0,5–1,5 s em TODO turno, para
+ *    economizar em alguns — inaceitável num orçamento de voz de ~2,4 s.
+ * 2. Durante o turno, a chamada de ferramenta confirma ou corrige o palpite.
+ *    Aí não é adivinhação: é a ação de verdade, vista antes de executar.
+ *
+ * A escalada é de mão única dentro do turno — subir de modelo no meio é
+ * seguro, mas descer deixaria a resposta incoerente com o que já foi dito.
+ */
+
+export type Complexidade = 'baixa' | 'media' | 'alta'
+
+const MODELO_POR_COMPLEXIDADE: Record<Complexidade, string> = {
+  baixa: 'claude-haiku-4-5',
+  media: 'claude-sonnet-5',
+  alta: 'claude-opus-5'
+}
+
+const ORDEM: Complexidade[] = ['baixa', 'media', 'alta']
+
+export function modeloDe(c: Complexidade): string {
+  return MODELO_POR_COMPLEXIDADE[c]
+}
+
+export function maiorComplexidade(a: Complexidade, b: Complexidade): Complexidade {
+  return ORDEM.indexOf(a) >= ORDEM.indexOf(b) ? a : b
+}
+
+/**
+ * Complexidade da ação que uma ferramenta representa.
+ *
+ * É o sinal mais confiável que temos, porque descreve o que vai acontecer de
+ * fato — não o que a frase parecia pedir.
+ */
+export function complexidadeDaFerramenta(ferramenta: string): Complexidade {
+  // Trabalhar em código: ler, entender e alterar um projeto é o que mais
+  // exige raciocínio longo.
+  if (ferramenta === 'mcp__mikoshi__trabalhar_no_projeto') return 'alta'
+  // Controlar mouse e teclado: cada passo depende de interpretar uma tela e
+  // decidir o próximo — errar aqui mexe no computador do Jean.
+  if (
+    ferramenta.startsWith('mcp__mikoshi__clicar') ||
+    ferramenta.startsWith('mcp__mikoshi__digitar') ||
+    ferramenta.startsWith('mcp__mikoshi__teclar') ||
+    ferramenta === 'mcp__mikoshi__controlar_o_pc'
+  ) {
+    return 'alta'
+  }
+  // Editar arquivo é mais delicado que criar: precisa entender o que já está lá.
+  if (ferramenta === 'Edit' || ferramenta === 'MultiEdit' || ferramenta === 'NotebookEdit') {
+    return 'alta'
+  }
+  // Buscar e sintetizar, rodar comandos, ler tela: passo intermediário.
+  if (
+    ferramenta === 'WebSearch' ||
+    ferramenta === 'WebFetch' ||
+    ferramenta === 'Bash' ||
+    ferramenta === 'PowerShell' ||
+    ferramenta === 'Write' ||
+    ferramenta === 'mcp__mikoshi__ver_a_tela' ||
+    ferramenta === 'mcp__mikoshi__ouvir_o_pc'
+  ) {
+    return 'media'
+  }
+  // Ler arquivo, consultar memória, abrir programa, janela ativa: diretas.
+  return 'baixa'
+}
+
+/**
+ * Pedidos que envolvem MEXER em código — quase sempre raciocínio longo.
+ *
+ * Sem `\b` no fim de propósito: as alternativas que são PREFIXOS (refator…,
+ * implement…, compil…) nunca casariam, porque a borda de palavra exigiria que
+ * o termo terminasse ali. Isso passou despercebido até um teste falhar — e
+ * dois outros só passavam por acidente, casando com outra palavra da frase.
+ */
+const SINAIS_ALTA =
+  /\b(?:c[óo]digo|codigo|reposit[óo]rio|repo\b|bug\b|refator|implement|compil|build\b|deploy|migra[çc][ãa]o|algoritmo|debug|stack\s*trace|pull\s*request)/i
+
+/**
+ * Substantivos que SOZINHOS não querem dizer nada.
+ *
+ * "projeto" derrubou a primeira medição: a pergunta "o que é a Fase 3 do nosso
+ * projeto?" — conversa pura — foi parar no Opus. Palavra comum no dia a dia
+ * aqui; só conta como sinal forte quando vem junto de um verbo de ação.
+ */
+const SUBSTANTIVO_FRACO =
+  /\b(?:projeto|script|fun[çc][ãa]o|classe|componente|arquitetura|programa[çc][ãa]o|teste[s]?)\b/i
+
+const VERBO_DE_ACAO =
+  /\b(?:mexe|mex[ea]r|altera|alterar|muda|mudar|corrig|conserta|arruma|cria|criar|escrev|adiciona|remove|apaga|roda|rodar|executa|analisa|investiga|revisa|melhora|otimiza|trabalha|termina|continua|quebr|falh|erro)/i
+
+/** Pede o modelo mais forte explicitamente — a palavra do Jean vence tudo. */
+const PEDIU_CAPRICHO =
+  /\b(?:pensa\s+(?:com\s+calma|bem|direito)|caprich|com\s+cuidado|analisa\s+(?:bem|a\s+fundo)|detalhadamente|opus|modelo\s+(?:forte|bom|melhor))\b/i
+
+/** Pede rapidez — aceita o modelo mais leve de propósito. */
+const PEDIU_RAPIDO = /\b(?:r[áa]pido|resumid[oa]|resposta\s+curta|s[óo]\s+me\s+diz|haiku)\b/i
+
+/**
+ * Sinais de que a resposta exige mais de um passo — foi exatamente onde o
+ * Haiku falhou no roteiro ("me lembra daqui a 3 horas" exige calcular a hora
+ * antes de agendar, e ele parou para perguntar as horas).
+ */
+const MULTIPLOS_PASSOS =
+  /\b(?:daqui\s+a|em\s+\d+\s+(?:minuto|hora|dia)|depois\s+(?:de|que)|primeiro.*(?:depois|ent[ãa]o)|e\s+(?:depois|ent[ãa]o)\b|compar|entre\s+.*\s+e\s+|calcul|quanto\s+(?:tempo|falta)|diferen[çc]a\s+entre)/i
+
+export type Palpite = { complexidade: Complexidade; motivo: string; fixado: boolean }
+
+/**
+ * Palpite inicial pelo texto — barato e falível de propósito.
+ *
+ * O padrão é o modelo LEVE, e isso é uma correção de rumo. A primeira versão
+ * começava no Sonnet "por segurança", mas como a escalada é de mão única, o
+ * roteador só podia terminar igual ou mais caro que o Sonnet fixo — foi o que
+ * a medição mostrou (US$0,41 contra US$0,30). Sem padrão barato não existe
+ * economia; existe só um Sonnet com um desvio ocasional para o Opus.
+ *
+ * Começar barato é defensável porque a escalada acontece ANTES da ferramenta
+ * rodar: se ela decide pesquisar na web, sobe para o Sonnet e é o Sonnet que
+ * lê o resultado e responde. O que fica de fato no modelo leve é conversa e
+ * consulta direta — onde ele acertou 9 de 10 na medição. A única falha foi um
+ * pedido que exigia calcular a hora antes de agendar, e é exatamente isso que
+ * MULTIPLOS_PASSOS intercepta aqui embaixo.
+ *
+ * `fixado` marca o caso em que o Jean pediu o modelo explicitamente; aí a
+ * escalada por ferramenta não deve mexer.
+ */
+export function palpitarComplexidade(texto: string): Palpite {
+  const t = texto.replace(/\s*\[voz\]\s*$/, '').trim()
+
+  if (PEDIU_CAPRICHO.test(t)) {
+    return { complexidade: 'alta', motivo: 'o Jean pediu capricho', fixado: true }
+  }
+  if (PEDIU_RAPIDO.test(t)) {
+    return { complexidade: 'baixa', motivo: 'o Jean pediu rapidez', fixado: true }
+  }
+  if (SINAIS_ALTA.test(t)) {
+    return { complexidade: 'alta', motivo: 'menciona código', fixado: false }
+  }
+  // "projeto", "função", "teste" sozinhos são palavra de conversa. Só valem
+  // como sinal forte acompanhados de um verbo de ação.
+  if (SUBSTANTIVO_FRACO.test(t) && VERBO_DE_ACAO.test(t)) {
+    return { complexidade: 'alta', motivo: 'pede ação sobre o projeto', fixado: false }
+  }
+  if (MULTIPLOS_PASSOS.test(t)) {
+    return { complexidade: 'media', motivo: 'exige passo intermediário', fixado: false }
+  }
+  return { complexidade: 'baixa', motivo: 'padrão leve, sobe se precisar', fixado: false }
+}

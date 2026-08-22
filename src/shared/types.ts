@@ -30,6 +30,8 @@ export type MikoshiEvent =
   | { kind: 'backup-feito'; arquivos: string[] }
   /** Aviso discreto no chat (ex.: "⏹" quando ela é interrompida). */
   | { kind: 'nota'; texto: string }
+  /** O roteador trocou de modelo no meio da conversa (ver roteador.ts). */
+  | { kind: 'modelo-trocado'; modelo: string; motivo: string }
   /** Ctrl+Alt+P: mata qualquer execução em andamento (turno, fala, gravação). */
   | { kind: 'panico' }
   /** Estado atual de "iniciar com o Windows" — reportado no boot e após mudança. */

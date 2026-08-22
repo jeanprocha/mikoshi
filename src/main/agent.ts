@@ -14,13 +14,26 @@ import type { Lixeira } from './lixeira'
 import { AuditLog } from './logger'
 import type { MemoriaService } from './memoria'
 import { classificar, tornarNaoBloqueante } from './risco'
+import {
+  complexidadeDaFerramenta,
+  maiorComplexidade,
+  modeloDe,
+  palpitarComplexidade,
+  type Complexidade
+} from './roteador'
 
 const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 
-// Cérebro do dia a dia: Sonnet 5 — ~40% do custo do Opus e mais rápido no
-// primeiro token (ajuda a voz). Para tarefas pesadas, MIKOSHI_MODEL=claude-opus-5
-// troca sem mexer em código. Decisão do Jean em 2026-08-21.
-const MODELO = process.env.MIKOSHI_MODEL || 'claude-sonnet-5'
+/**
+ * Modelo fixo, quando o Jean quer um só.
+ *
+ * `MIKOSHI_MODEL` desliga o roteador e força esse modelo em tudo — é a
+ * válvula de escape para quando a escolha automática atrapalhar. Sem ela, o
+ * roteador escolhe por turno (ver roteador.ts); o Sonnet é o ponto de partida
+ * conservador, tanto do roteador quanto de quem nunca configurou nada.
+ */
+const MODELO_FIXO = process.env.MIKOSHI_MODEL
+const MODELO_PADRAO = MODELO_FIXO || 'claude-sonnet-5'
 
 function systemPrompt(workspaceDir: string, blocoMemoria: string): string {
   // Sibling de workspaceDir (~/Mikoshi/ferramentas) — calculado, não fixo,
@@ -121,6 +134,12 @@ export class AgentService {
   private interrupted = false
   private log: AuditLog
   private sessionIdAtual: string | null
+  /** Complexidade do turno em andamento — sobe, nunca desce (ver roteador.ts). */
+  private complexidadeAtual: Complexidade = 'media'
+  private modeloAtual = MODELO_PADRAO
+  private modeloFixadoPeloJean = false
+  /** Troca de modelo em voo: a mensagem só pode sair depois que ela terminar. */
+  private trocaPendente: Promise<void> = Promise.resolve()
 
   constructor(private opts: AgentServiceOptions) {
     this.log = new AuditLog(opts.logDir)
@@ -134,9 +153,50 @@ export class AgentService {
 
   send(text: string): void {
     this.log.write('user-message', { text })
+    this.rotearPeloTexto(text)
     this.queue.push(text)
     this.wake?.()
     if (!this.q) this.start()
+  }
+
+  /**
+   * Palpite inicial de modelo, pelo texto do pedido. Barato e falível — a
+   * chamada de ferramenta corrige depois, quando a ação for conhecida.
+   */
+  private rotearPeloTexto(texto: string): void {
+    if (MODELO_FIXO) return
+    const palpite = palpitarComplexidade(texto)
+    this.complexidadeAtual = palpite.complexidade
+    this.modeloFixadoPeloJean = palpite.fixado
+    this.trocaPendente = this.aplicarModelo(modeloDe(palpite.complexidade), palpite.motivo)
+  }
+
+  /**
+   * Escalada durante o turno: a ferramenta que ela decidiu usar diz a
+   * dificuldade real da tarefa. Só sobe — descer no meio deixaria a resposta
+   * incoerente com o que já foi escrito.
+   */
+  private rotearPelaFerramenta(ferramenta: string): void {
+    if (MODELO_FIXO || this.modeloFixadoPeloJean) return
+    const nova = maiorComplexidade(this.complexidadeAtual, complexidadeDaFerramenta(ferramenta))
+    if (nova === this.complexidadeAtual) return
+    this.complexidadeAtual = nova
+    this.trocaPendente = this.aplicarModelo(modeloDe(nova), `vai usar ${ferramenta}`)
+  }
+
+  private async aplicarModelo(modelo: string, motivo: string): Promise<void> {
+    if (modelo === this.modeloAtual) return
+    const anterior = this.modeloAtual
+    this.modeloAtual = modelo
+    this.log.write('roteador', { de: anterior, para: modelo, motivo })
+    this.opts.emit({ kind: 'modelo-trocado', modelo, motivo })
+    // Sessão ainda não iniciou: o modelo entra direto nas opções do query().
+    if (!this.q) return
+    try {
+      await this.q.setModel(modelo)
+    } catch (err) {
+      this.log.write('roteador-erro', { modelo, erro: String(err) })
+    }
   }
 
   async interrupt(): Promise<void> {
@@ -169,6 +229,10 @@ export class AgentService {
         this.wake = null
       }
       const text = this.queue.shift()!
+      // O setModel() e assincrono, mas a mensagem saia na hora: dava para a
+      // pergunta chegar no modelo ANTIGO e o roteamento nao valer nada no
+      // primeiro turno. Aqui a ordem fica garantida.
+      await this.trocaPendente
       yield {
         type: 'user',
         message: { role: 'user', content: text },
@@ -193,6 +257,9 @@ export class AgentService {
 
   private canUseTool: CanUseTool = async (toolName, input, ctx) => {
     const id = ctx.toolUseID
+    // A ferramenta escolhida revela a dificuldade REAL da tarefa — melhor
+    // sinal que o palpite pelo texto, e chega antes de a ação executar.
+    this.rotearPelaFerramenta(toolName)
     const risco = classificar(toolName, input)
 
     // Reversível passa direto — mas só depois de o original estar guardado.
@@ -289,7 +356,7 @@ export class AgentService {
     this.q = query({
       prompt: this.userMessages(),
       options: {
-        model: MODELO,
+        model: this.modeloAtual,
         cwd: this.opts.workspaceDir,
         systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria),
         includePartialMessages: true,
@@ -356,7 +423,14 @@ export class AgentService {
           subtype: msg.subtype,
           interrupted: wasInterrupted,
           costUsd: msg.total_cost_usd,
-          durationMs: msg.duration_ms
+          durationMs: msg.duration_ms,
+          modelo: this.modeloAtual,
+          // Sem isto nao da para saber se uma troca de modelo jogou o cache
+          // do prompt fora: o custo total sobe e a causa fica invisivel.
+          entrada: msg.usage?.input_tokens,
+          saida: msg.usage?.output_tokens,
+          cacheEscrito: msg.usage?.cache_creation_input_tokens,
+          cacheLido: msg.usage?.cache_read_input_tokens
         })
         this.opts.emit({
           kind: 'turn-done',

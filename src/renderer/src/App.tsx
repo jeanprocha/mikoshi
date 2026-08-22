@@ -34,6 +34,8 @@ function App(): React.JSX.Element {
   const [activity, setActivity] = useState<string | null>(null)
   const [cost, setCost] = useState(0)
   const [model, setModel] = useState<string | null>(null)
+  /** Por que o roteador escolheu este modelo — vira o tooltip do chip. */
+  const [motivoModelo, setMotivoModelo] = useState<string>()
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const [vozEstado, setVozEstado] = useState<VozEstado>('parado')
@@ -173,6 +175,14 @@ function App(): React.JSX.Element {
       switch (evt.kind) {
         case 'session-init':
           setModel(evt.model)
+          break
+
+        case 'modelo-trocado':
+          // O chip do cabeçalho precisa refletir quem respondeu de fato: sem
+          // isso, uma resposta ruim viraria mistério — o Jean não saberia se
+          // ela errou ou se o roteador escolheu um modelo fraco demais.
+          setModel(evt.modelo)
+          setMotivoModelo(evt.motivo)
           break
 
         case 'voz-status':
@@ -430,8 +440,11 @@ function App(): React.JSX.Element {
           iniciar com o Windows
         </label>
         {model && (
-          <span className="hidden rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400 lg:inline">
-            {model}
+          <span
+            title={motivoModelo ? `escolhido porque: ${motivoModelo}` : undefined}
+            className="hidden rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400 lg:inline"
+          >
+            {model.replace(/^claude-/, '')}
           </span>
         )}
       </header>

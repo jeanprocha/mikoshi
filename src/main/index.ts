@@ -393,7 +393,8 @@ app.whenReady().then(async () => {
     registrador,
     log: auditoria,
     arquivoToken: tokenTestePath,
-    enviar: (texto) => enviarAoAgente(texto, false, 'teste')
+    enviar: (texto) => enviarAoAgente(texto, false, 'teste'),
+    novaConversa: comecarNovaConversa
   }).iniciar()
 
   // globalShortcut só dispara no pressionar (não há evento de soltar), então
@@ -552,7 +553,17 @@ app.whenReady().then(async () => {
     emitToRenderer({ kind: 'voz-silenciar' })
   })
 
-  ipcMain.on('chat:nova-conversa', async () => {
+  /**
+   * Zera a conversa em curso (a memória de longo prazo continua intacta).
+   *
+   * Virou função com nome porque o arnês de testes precisa exatamente disto:
+   * sem começar limpo, cada rodada do roteiro herdava a anterior e a Mikoshi
+   * respondia "já fiz isso antes" — o que é o comportamento CERTO dela, mas
+   * transformava a medição em lixo. Duas rodadas iguais têm que ser iguais.
+   */
+  // Declaração de função (não `const`): o arnês é montado antes daqui, e um
+  // arrow em `const` cairia na zona morta temporal.
+  async function comecarNovaConversa(): Promise<void> {
     emitToRenderer({ kind: 'voz-silenciar' })
     divisor = new DivisorDeSentencas()
     sentencasFaladas = 0
@@ -561,7 +572,9 @@ app.whenReady().then(async () => {
     estadoSessao.limpar()
     agent = await criarAgente(null)
     emitToRenderer({ kind: 'nota', texto: '🧹 nova conversa (ela ainda lembra de tudo na memória)' })
-  })
+  }
+
+  ipcMain.on('chat:nova-conversa', () => void comecarNovaConversa())
 
   createWindow()
   criarTray()

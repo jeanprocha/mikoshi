@@ -9,8 +9,8 @@
  * Exige o app rodando com MIKOSHI_TESTE=1.
  */
 
-import { readFileSync, writeFileSync } from 'fs'
-import { homedir } from 'os'
+import { readFileSync, writeFileSync, existsSync } from 'fs'
+import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 
 const URL_ARNES = 'http://127.0.0.1:47821/mensagem'
@@ -84,12 +84,12 @@ const CASOS = [
 
 const PAUSA_ENTRE_CASOS_MS = 1500
 
-async function enviar(texto) {
+async function enviar(texto, novaConversa = false) {
   const t0 = Date.now()
   const r = await fetch(URL_ARNES, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, texto })
+    body: JSON.stringify({ token, texto, novaConversa })
   })
   if (!r.ok) throw new Error(`arnês respondeu ${r.status}: ${await r.text()}`)
   const resumo = await r.json()
@@ -128,14 +128,40 @@ function avaliar(caso, r) {
 const saida = process.argv[2] ?? 'resultado-testes.json'
 const resultados = []
 let problemas = 0
+let custoAcumulado = 0
+
+/**
+ * Tira do perfil dela o rastro das rodadas anteriores.
+ *
+ * O caso "grava preferencia" escreve um apelido de teste na memoria de longo
+ * prazo — que sobrevive de proposito a uma conversa nova. Sem limpar, a rodada
+ * seguinte via o apelido velho e ela respondia "isso contradiz o que anotei":
+ * comportamento correto dela, medicao inutil. E deixava lixo no perfil real.
+ */
+function limparRastroDeTestes() {
+  const perfil = join(homedir(), 'Mikoshi', 'memoria', 'perfil.md')
+  if (!existsSync(perfil)) return
+  const antes = readFileSync(perfil, 'utf8')
+  const depois = antes
+    .split('\n')
+    .filter((l) => !/apelido de teste/i.test(l))
+    .join('\n')
+  if (depois === antes) return
+  const backup = join(tmpdir(), 'perfil-antes-do-teste.md')
+  writeFileSync(backup, antes, 'utf8')
+  writeFileSync(perfil, depois, 'utf8')
+  console.log(`perfil limpo do apelido da rodada anterior (copia em ${backup})`)
+}
+
+limparRastroDeTestes()
 
 console.log(`\n=== roteiro: ${CASOS.length} casos ===\n`)
 
-for (const caso of CASOS) {
+for (const [i, caso] of CASOS.entries()) {
   process.stdout.write(`• ${caso.nome} ... `)
   let r
   try {
-    r = await enviar(caso.texto)
+    r = await enviar(caso.texto, i === 0)
   } catch (err) {
     console.log(`FALHA DE COMUNICAÇÃO: ${err.message}`)
     resultados.push({ caso: caso.nome, erro: String(err) })
@@ -143,17 +169,21 @@ for (const caso of CASOS) {
     continue
   }
   const notas = avaliar(caso, r)
+  // total_cost_usd e cumulativo na sessao: o custo deste turno e a diferenca.
+  const custoDoTurno = (r.custoUsd ?? custoAcumulado) - custoAcumulado
+  custoAcumulado = r.custoUsd ?? custoAcumulado
   problemas += notas.length > 0 ? 1 : 0
   console.log(
-    `${notas.length === 0 ? 'ok' : 'ATENÇÃO'} · ${(r.duracaoMs / 1000).toFixed(1)}s · US$${(r.custoUsd ?? 0).toFixed(4)} · ferramentas: ${(r.ferramentas ?? []).join(', ') || '—'}`
+    `${notas.length === 0 ? 'ok' : 'ATENÇÃO'} · ${(r.duracaoMs / 1000).toFixed(1)}s · US$${custoDoTurno.toFixed(4)} · ferramentas: ${(r.ferramentas ?? []).join(', ') || '—'}`
   )
   for (const n of notas) console.log(`    ⚠ ${n}`)
-  resultados.push({ caso: caso.nome, pergunta: caso.texto, ...r, notas })
+  resultados.push({ caso: caso.nome, pergunta: caso.texto, ...r, custoDoTurno, notas })
   await new Promise((res) => setTimeout(res, PAUSA_ENTRE_CASOS_MS))
 }
 
-const modelo = resultados.find((r) => r.modelo)?.modelo ?? '?'
-const custoTotal = resultados.reduce((s, r) => s + (r.custoUsd ?? 0), 0)
+const modelos = [...new Set(resultados.map((r) => r.modelo).filter(Boolean))]
+const modelo = modelos.join(' + ') || '?'
+const custoTotal = custoAcumulado
 const tempoMedio = resultados.reduce((s, r) => s + (r.duracaoMs ?? 0), 0) / resultados.length
 
 console.log(`\n=== ${modelo} ===`)
