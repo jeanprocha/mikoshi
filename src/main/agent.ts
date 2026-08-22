@@ -9,6 +9,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import { isAbsolute, resolve } from 'path'
 import type { MikoshiEvent } from '../shared/types'
+import { registrar } from './confirmacoes'
 import type { Lixeira } from './lixeira'
 import { AuditLog } from './logger'
 import type { MemoriaService } from './memoria'
@@ -56,7 +57,10 @@ ${blocoMemoria}
 SUA MEMÓRIA
 Use lembrar/esquecer/anotar_procedimento por conta própria, sem perguntar antes — é assim que cada conversa deixa a próxima melhor. Grave: fatos duráveis sobre o Jean ou a máquina dele (categoria "perfil"), o que aconteceu de relevante hoje (categoria "diario"), e o passo a passo de tarefas que ele te ensinar (anotar_procedimento). NÃO grave: senhas, chaves, conteúdo de e-mails ou de terceiros, nem nada que o Jean disser para esquecer. Depois de anotar algo, diga ao Jean em poucas palavras o que você guardou. Se ele disser "esquece isso" ou "não anota isso", use esquecer e não grave.
 
-Gatilho importante: sempre que o Jean disser como quer que você se comporte dali em diante — "seja mais direta", "prefiro respostas curtas", "não faça X", "sempre confirme Y antes" — isso é uma preferência durável. Chame lembrar(categoria: "perfil") NA HORA, mesmo que a frase pareça pequena ou que você já vá obedecer nesta resposta. Responder certo agora e não gravar significa voltar a errar na próxima conversa.`
+Gatilho importante: sempre que o Jean disser como quer que você se comporte dali em diante — "seja mais direta", "prefiro respostas curtas", "não faça X", "sempre confirme Y antes" — isso é uma preferência durável. Chame lembrar(categoria: "perfil") NA HORA, mesmo que a frase pareça pequena ou que você já vá obedecer nesta resposta. Responder certo agora e não gravar significa voltar a errar na próxima conversa.
+
+TRABALHAR EM PROJETOS
+Use trabalhar_no_projeto quando o Jean pedir algo dentro de um projeto/pasta específico (rodar testes, investigar, implementar, ler código). Quando ele te disser o caminho de um projeto novo com um apelido, grave esse apelido → caminho em lembrar(categoria: "perfil") na hora, para reconhecer o apelido depois sem perguntar de novo. Se ele usar um apelido que você não reconhece, pergunte o caminho em vez de chutar.`
 }
 
 type AgentServiceOptions = {
@@ -79,7 +83,6 @@ export class AgentService {
   private q: Query | null = null
   private queue: string[] = []
   private wake: (() => void) | null = null
-  private pending = new Map<string, (approved: boolean) => void>()
   private interrupted = false
   private log: AuditLog
   private sessionIdAtual: string | null
@@ -99,12 +102,6 @@ export class AgentService {
     this.queue.push(text)
     this.wake?.()
     if (!this.q) this.start()
-  }
-
-  respondTool(id: string, approved: boolean): void {
-    // Não remover do map aqui: o settle (em canUseTool) é quem remove,
-    // e ele usa a remoção como trava de "resolve só uma vez".
-    this.pending.get(id)?.(approved)
   }
 
   async interrupt(): Promise<void> {
@@ -197,13 +194,13 @@ export class AgentService {
     })
 
     const approved = await new Promise<boolean>((resolve) => {
+      let cancelar: () => void
       const settle = (value: boolean): void => {
-        if (this.pending.delete(id)) {
-          clearTimeout(timer)
-          resolve(value)
-        }
+        cancelar()
+        clearTimeout(timer)
+        resolve(value)
       }
-      this.pending.set(id, (v) => settle(v))
+      cancelar = registrar(id, settle)
       const timer = setTimeout(() => settle(false), CONFIRMATION_TIMEOUT_MS)
       ctx.signal.addEventListener('abort', () => settle(false), { once: true })
     })

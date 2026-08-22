@@ -29,7 +29,8 @@
 | Instalador (Fase 4) | ⬜ | empacotar Electron + sidecar Python é o ponto espinhoso |
 | Orçamento mensal com alerta (§8) | ⬜ | UI mostra só custo da sessão |
 | Haiku para microtarefas (§3/§8) | ⬜ | nada usa Haiku ainda; entra com o modo proativo |
-| Integrações (visão Jarvis): Spotify, Gmail, Claude Code em projetos | ⬜ | combinadas em 2026-08-21 |
+| Integrações (visão Jarvis): Spotify, Gmail | ⬜ | bloqueadas em contas externas (Jean precisa criar) |
+| Claude Code em projetos (visão Jarvis) | ✅ | `trabalhar_no_projeto`, testado ao vivo (bloco C) |
 | WhatsApp (visão Jarvis) | ⬜ | só via computer use (sem API pessoal oficial) |
 | Electron vs Tauri (§11) | ⏸ | revisitar se RAM incomodar |
 
@@ -51,9 +52,11 @@ Primeira integração externa por API oficial; estabelece o padrão de OAuth (PK
 - Permissão: controlar reprodução é reversível → passa direto; nada aqui é permanente.
 **Pronto quando:** "Mikoshi, toca tal música" funciona por voz.
 
-### C. Claude Code em projetos — **P/M** · inicia: eu
-Pedido explícito da visão Jarvis ("executa instruções no Claude Code dentro de projeto tal"). A Mikoshi *é* o Claude Code — é dar a ela uma ferramenta `trabalhar_no_projeto(pasta, pedido)` que abre um subagente com `cwd` no projeto, com as mesmas regras de permissão, e devolve um resumo.
-- Projetos conhecidos ficam na memória (`perfil.md`) com apelido → caminho.
+### C. Claude Code em projetos — ✅ implementado (2026-08-22)
+Pedido explícito da visão Jarvis ("executa instruções no Claude Code dentro de projeto tal"). A Mikoshi *é* o Claude Code — ganhou a ferramenta `trabalhar_no_projeto(pasta, pedido)`, que abre uma sessão isolada do SDK com `cwd` no projeto.
+- ✅ Mesmas regras de permissão da conversa principal (reutiliza `risco.ts`): reversível passa com backup, irreversível vira cartão de confirmação — **na mesma janela**, via uma central de confirmações compartilhada nova (`confirmacoes.ts`) que também foi usada para simplificar o agente principal.
+- ✅ Projetos conhecidos ficam na memória (`perfil.md`) com apelido → caminho — instruído no system prompt; se o apelido for desconhecido, ela pergunta em vez de chutar.
+- ✅ Testado ao vivo contra a API real (não só typecheck), em 3 cenários: tarefa reversível (criou arquivo, sem pedir confirmação), tarefa que exige confirmação (`git push`, pediu o cartão, aprovação simulada resolveu via a central compartilhada, e ela reportou o erro real do git de volta), e pasta inexistente (rejeitada antes de gastar API).
 **Pronto quando:** "Mikoshi, no projeto X, roda os testes e me diz o que quebrou" funciona.
 
 ### D. Gmail + modo proativo — **M/G** · inicia: Jean (projeto no Google Cloud + OAuth) → eu

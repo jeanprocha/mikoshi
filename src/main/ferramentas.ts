@@ -1,8 +1,11 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
+import type { MikoshiEvent } from '../shared/types'
+import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { MemoriaService } from './memoria'
 import type { PercepcaoService } from './percepcao'
+import { trabalharNoProjeto } from './subagenteProjeto'
 
 /**
  * Ferramentas próprias da Mikoshi — os sentidos dela e a memória.
@@ -18,7 +21,9 @@ export function criarFerramentas(
   percepcao: PercepcaoService,
   lixeira: Lixeira,
   memoria: MemoriaService,
-  onMemoria: (mensagem: string) => void
+  onMemoria: (mensagem: string) => void,
+  log: AuditLog,
+  emit: (evt: MikoshiEvent) => void
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -169,6 +174,26 @@ export function criarFerramentas(
           onMemoria(`aprendi a fazer: ${nome}`)
           return {
             content: [{ type: 'text' as const, text: `Procedimento salvo em ${arquivo}.` }]
+          }
+        }
+      ),
+
+      tool(
+        'trabalhar_no_projeto',
+        'Abre uma sessão do Claude Code dedicada dentro de uma pasta de projeto e executa um pedido nela (rodar testes, investigar um bug, implementar algo, ler o código) — como se você mesma abrisse aquele projeto e trabalhasse nele. Devolve um resumo do que foi feito ou encontrado. Use quando o Jean pedir algo "no projeto X" ou "na pasta Y". O caminho deve ser absoluto; se o Jean só disser um apelido, procure na sua memória (perfil.md) o caminho correspondente — e se não achar, pergunte a ele em vez de chutar. Sujeito às mesmas regras de permissão da conversa principal: ações permanentes aparecem como cartão de confirmação para o Jean.',
+        {
+          pasta: z.string().min(1).describe('Caminho absoluto da pasta do projeto.'),
+          pedido: z.string().min(3).describe('O que fazer nesse projeto, em uma frase clara e completa.')
+        },
+        async ({ pasta, pedido }) => {
+          try {
+            const resumo = await trabalharNoProjeto(pasta, pedido, { lixeira, log, emit })
+            return { content: [{ type: 'text' as const, text: resumo }] }
+          } catch (err) {
+            return {
+              content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }],
+              isError: true
+            }
           }
         }
       ),

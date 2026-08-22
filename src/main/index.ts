@@ -7,6 +7,7 @@ import { AgentService } from './agent'
 import { ensureAnthropicKey } from './env'
 import { AuditLog } from './logger'
 import { detectarChamado, normalizar } from './chamado'
+import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
 import { criarFerramentas } from './ferramentas'
 import { Lixeira } from './lixeira'
@@ -271,8 +272,13 @@ app.whenReady().then(() => {
   const memoria = new MemoriaService(memoriaDir)
   const estadoSessao = new EstadoSessao(estadoPath)
 
-  const ferramentas = criarFerramentas(percepcao, lixeira, memoria, (mensagem) =>
-    emitToRenderer({ kind: 'nota', texto: `🧠 ${mensagem}` })
+  const ferramentas = criarFerramentas(
+    percepcao,
+    lixeira,
+    memoria,
+    (mensagem) => emitToRenderer({ kind: 'nota', texto: `🧠 ${mensagem}` }),
+    auditoria,
+    emitToRenderer
   )
 
   /** Recria o agente — usado no boot e no "nova conversa". */
@@ -438,7 +444,9 @@ app.whenReady().then(() => {
 
   ipcMain.on('chat:tool-response', (_event, payload: { id: string; approved: boolean }) => {
     if (payload && typeof payload.id === 'string') {
-      agent?.respondTool(payload.id, payload.approved === true)
+      // Roteado pela central de confirmações — atende tanto o agente
+      // principal quanto qualquer subagente de projeto em andamento.
+      responderConfirmacao(payload.id, payload.approved === true)
     }
   })
 
