@@ -42,6 +42,21 @@ const GIT_LEITURA =
   /^git\s+(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|tag\s*$|config\s+--get|count-objects)\b/i
 
 /**
+ * PowerShell chama métodos estáticos do .NET com `[Tipo]::Metodo(...)` — ex.:
+ * `[Environment]::GetFolderPath('Desktop')` para achar a área de trabalho
+ * real (pode estar redirecionada pelo OneDrive). Sem isto, toda consulta
+ * assim caía em "não sei avaliar" e virava confirmação por nada.
+ *
+ * Allow-list por verbo, não por tipo: [Environment]::SetEnvironmentVariable
+ * e [System.IO.File]::Delete/WriteAllText usam o MESMO `[Tipo]::` mas
+ * mutam — por isso só o prefixo (Get/Read/Exists/Test/Is/Combine/Parse/
+ * ToString) entra aqui; Set/Write/Delete/Create/Move/Copy/Remove/Start
+ * ficam de fora e continuam pedindo confirmação.
+ */
+const CHAMADA_ESTATICA_LEITURA =
+  /^\[[\w.]+\]::(?:Get|Read|Exists|Test|Is|TryParse|Parse|Combine|ToString)\w*\s*\(/i
+
+/**
  * Efeitos que nenhuma cópia local desfaz: saem da máquina, mexem no sistema
  * ou destroem em escala. Precisam do Jean.
  */
@@ -232,7 +247,12 @@ function ehLeitura(trecho: string): boolean {
   // escondido — e o perigoso já foi barrado antes, no nível da parte.
   if (/^[$@]/.test(t) && !/\b[A-Za-z]\w*-\w+\b/.test(t) && !/[<>]/.test(t)) return true
 
-  return LEITURA_PURA.test(t) || CMDLETS_LEITURA.test(t) || GIT_LEITURA.test(t)
+  return (
+    LEITURA_PURA.test(t) ||
+    CMDLETS_LEITURA.test(t) ||
+    GIT_LEITURA.test(t) ||
+    CHAMADA_ESTATICA_LEITURA.test(t)
+  )
 }
 
 /** Extrai os alvos de um comando de remoção/movimentação. */
