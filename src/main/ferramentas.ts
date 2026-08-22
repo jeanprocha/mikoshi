@@ -1,6 +1,7 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { MikoshiEvent } from '../shared/types'
+import type { ComputadorService } from './computador'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { MemoriaService } from './memoria'
@@ -23,7 +24,8 @@ export function criarFerramentas(
   memoria: MemoriaService,
   onMemoria: (mensagem: string) => void,
   log: AuditLog,
-  emit: (evt: MikoshiEvent) => void
+  emit: (evt: MikoshiEvent) => void,
+  computador: ComputadorService
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -194,6 +196,93 @@ export function criarFerramentas(
               content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }],
               isError: true
             }
+          }
+        }
+      ),
+
+      tool(
+        'controlar_o_pc',
+        'Pede autorização ao Jean para mexer no mouse e no teclado dele, explicando o que você pretende fazer. Chame ANTES de clicar/digitar/teclar — sem isso, essas ferramentas recusam. Uma autorização vale para a tarefa inteira (alguns minutos), não para cada clique. Use computer use só quando não houver caminho melhor: se dá para fazer por comando, arquivo ou API, prefira isso, que é mais rápido e mais seguro.',
+        {
+          tarefa: z
+            .string()
+            .min(5)
+            .describe('O que você vai fazer, em uma frase que o Jean entenda (ex.: "abrir a planilha X no Excel e somar a coluna B").')
+        },
+        async ({ tarefa }) => {
+          const r = await computador.abrirSessao(tarefa)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], isError: !r.ok }
+        }
+      ),
+
+      tool(
+        'clicar',
+        'Clica numa posição da tela. Antes, use ver_a_tela para localizar o alvo, e confira o resultado com outra ver_a_tela depois — você não enxerga o efeito do clique sozinha. Exige sessão aberta por controlar_o_pc.',
+        {
+          x: z.number().int().describe('Coordenada X em pixels.'),
+          y: z.number().int().describe('Coordenada Y em pixels.'),
+          botao: z.enum(['esquerdo', 'direito', 'duplo']).default('esquerdo')
+        },
+        async ({ x, y, botao }) => {
+          try {
+            return { content: [{ type: 'text' as const, text: await computador.clicar(x, y, botao) }] }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: String(err) }], isError: true }
+          }
+        }
+      ),
+
+      tool(
+        'digitar',
+        'Digita um texto onde o cursor estiver. Exige sessão aberta por controlar_o_pc. Nunca use para senhas, chaves ou cartões — isso é recusado de propósito; peça ao Jean para digitar ele mesmo.',
+        { texto: z.string().min(1).describe('O texto a digitar.') },
+        async ({ texto }) => {
+          try {
+            return { content: [{ type: 'text' as const, text: await computador.digitar(texto) }] }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: String(err) }], isError: true }
+          }
+        }
+      ),
+
+      tool(
+        'teclar',
+        'Pressiona teclas especiais ou combinações (ex.: ["Enter"], ["LeftControl","S"]). Use os nomes do nut.js: Enter, Tab, Escape, Space, Backspace, Delete, Up, Down, Left, Right, Home, End, LeftControl, LeftAlt, LeftShift, LeftSuper, F1..F12, A..Z, Num0..Num9. Exige sessão aberta por controlar_o_pc.',
+        { teclas: z.array(z.string()).min(1).max(4).describe('Teclas pressionadas juntas.') },
+        async ({ teclas }) => {
+          try {
+            return { content: [{ type: 'text' as const, text: await computador.teclar(teclas) }] }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: String(err) }], isError: true }
+          }
+        }
+      ),
+
+      tool(
+        'mover_mouse',
+        'Move o cursor sem clicar — útil para revelar menus ou tooltips. Exige sessão aberta por controlar_o_pc.',
+        { x: z.number().int(), y: z.number().int() },
+        async ({ x, y }) => {
+          try {
+            return { content: [{ type: 'text' as const, text: await computador.moverMouse(x, y) }] }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: String(err) }], isError: true }
+          }
+        }
+      ),
+
+      tool(
+        'rolar_tela',
+        'Rola a tela para cima ou para baixo na posição atual do cursor. Exige sessão aberta por controlar_o_pc.',
+        {
+          direcao: z.enum(['cima', 'baixo']),
+          cliques: z.number().int().min(1).max(20).default(3)
+        },
+        async ({ direcao, cliques }) => {
+          try {
+            return { content: [{ type: 'text' as const, text: await computador.rolar(direcao, cliques) }] }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: String(err) }], isError: true }
           }
         }
       ),

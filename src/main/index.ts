@@ -9,6 +9,7 @@ import { AuditLog } from './logger'
 import { detectarChamado, normalizar } from './chamado'
 import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
+import { ComputadorService } from './computador'
 import { criarFerramentas } from './ferramentas'
 import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
@@ -34,6 +35,7 @@ let mainWindow: BrowserWindow | null = null
 let agent: AgentService | null = null
 let voz: VoiceService | null = null
 let percepcao: PercepcaoService | null = null
+let computador: ComputadorService | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
 let tray: Tray | null = null
@@ -310,13 +312,20 @@ app.whenReady().then(async () => {
   const memoria = new MemoriaService(memoriaDir)
   const estadoSessao = new EstadoSessao(estadoPath)
 
+  computador = new ComputadorService({
+    log: auditoria,
+    emit: emitToRenderer,
+    onAtividade: ({ sentido, ativo }) => emitToRenderer({ kind: 'percepcao', sentido, ativo })
+  })
+
   const ferramentas = criarFerramentas(
     percepcao,
     lixeira,
     memoria,
     (mensagem) => emitToRenderer({ kind: 'nota', texto: `🧠 ${mensagem}` }),
     auditoria,
-    emitToRenderer
+    emitToRenderer,
+    computador
   )
 
   /**
@@ -374,6 +383,9 @@ app.whenReady().then(async () => {
   const registrouPanico = globalShortcut.register('CommandOrControl+Alt+P', () => {
     auditoria.write('panico')
     void agent?.interrupt()
+    // Encerrar a sessão de controle é o mais urgente aqui: interromper o
+    // turno não impediria uma ação de mouse/teclado já autorizada de seguir.
+    computador?.encerrarSessao('pânico')
     divisor.finalizar()
     emitToRenderer({ kind: 'voz-silenciar' })
     emitToRenderer({ kind: 'panico' })
@@ -495,6 +507,7 @@ app.whenReady().then(async () => {
 
   ipcMain.on('chat:interrupt', () => {
     void agent?.interrupt()
+    computador?.encerrarSessao('turno interrompido')
     divisor.finalizar() // descarta o texto pendente: não falar o que foi cortado
     emitToRenderer({ kind: 'voz-silenciar' })
   })
@@ -503,6 +516,7 @@ app.whenReady().then(async () => {
     emitToRenderer({ kind: 'voz-silenciar' })
     divisor = new DivisorDeSentencas()
     sentencasFaladas = 0
+    computador?.encerrarSessao('nova conversa')
     await agent?.destruir()
     estadoSessao.limpar()
     agent = await criarAgente(null)

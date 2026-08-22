@@ -16,7 +16,7 @@
 | Latência "~2 s" (Fase 1) | ✅ com ressalva | medido em uso real: **2,4–2,6 s** em perguntas simples; 4,8 s no 1º turno da sessão; 9–25 s quando usa ferramentas (esperado) |
 | Ver a tela (Fase 2) | ✅ | sentido `ver_a_tela`, usado por ela sozinha |
 | Camada de segurança §7 (Fase 2) | ✅ | reversibilidade + backup 7 dias + log auditável + regra anti-injection; 47 testes |
-| Computer use — mouse/teclado (Fase 2) | ⬜ | **único bloco da Fase 2 que falta**; sustenta o critério da fase |
+| Computer use — mouse/teclado (Fase 2) | 🟡 | implementado e testado (bloco E); falta uso real numa tarefa do Jean |
 | Botão de pânico global (§7) | ✅ | Ctrl+Alt+P, verificado ao vivo (log `panico`+`interrupt`) |
 | Memória de longo prazo (Fase 3) | ✅ | perfil/diário/procedimentos em markdown; `lembrar`/`esquecer` validados no log |
 | Sessão persistente (Fase 3) | ✅ | retoma no mesmo dia; botão "nova conversa" |
@@ -31,7 +31,7 @@
 | Haiku para microtarefas (§3/§8) | ⬜ | nada usa Haiku ainda; entra com o modo proativo |
 | Integrações (visão Jarvis): Spotify, Gmail | ⬜ | bloqueadas em contas externas (Jean precisa criar) |
 | Claude Code em projetos (visão Jarvis) | ✅ | `trabalhar_no_projeto`, testado ao vivo (bloco C) |
-| WhatsApp (visão Jarvis) | ⬜ | só via computer use (sem API pessoal oficial) |
+| WhatsApp (visão Jarvis) | ⬜ | computer use já existe; falta testar o fluxo do WhatsApp Desktop |
 | Electron vs Tauri (§11) | ⏸ | revisitar se RAM incomodar |
 
 ## 2. Blocos de trabalho
@@ -65,11 +65,13 @@ Pedido explícito da visão Jarvis ("executa instruções no Claude Code dentro 
 3. Lembretes e avisos gerais ("me lembra às 15h"): agendador simples no main, persistido em arquivo.
 **Pronto quando:** chega um e-mail importante e ela fala sozinha. É o salto de "chat que responde" para "assistente que procura você".
 
-### E. Computer use — **G** · inicia: eu
-Mouse e teclado via `nut.js` + laço "foto da tela → ação → foto". É o maior e mais arriscado bloco: exercita toda a camada de permissão.
-- Cada clique/digitação passa pelo classificador; digitação em campo de senha/pagamento = bloqueada; ações em apps externos (enviar, comprar) = confirmação.
-- Modo supervisionado por padrão: ela narra o que vai fazer; o Jean vê a tela acontecendo.
-- Desbloqueia **WhatsApp Desktop** (caminho seguro, sem risco de ban) — sempre com confirmação por envio.
+### E. Computer use — 🟡 implementado (2026-08-22), falta uso real
+Mouse e teclado via `nut.js` (fork comunitario `@nut-tree-fork/nut-js` — o pacote original virou privado) + laço "ver_a_tela → ação → ver_a_tela".
+- ✅ **Consentimento por TAREFA, não por pixel:** a primeira ação exige `controlar_o_pc`, que abre um cartão descrevendo o que ela pretende fazer; aprovado, libera uma sessão de 5 min / 60 ações. Um cartão por clique tornaria o recurso inutilizável e levaria o Jean a aprovar no automático — o que corrói o valor de perguntar. Em troca: sessão expira sozinha, toda ação vai ao log, indicador visível enquanto controla, e Ctrl+Alt+P encerra na hora.
+- ✅ **Furo de segurança encontrado e fechado antes de escrever o primeiro clique:** o classificador liberava qualquer `mcp__mikoshi__*` por prefixo — regra escrita quando todas as ferramentas dela eram sentidos de leitura. Mouse e teclado teriam entrado como "livre" sem nenhuma confirmação. Agora a lista é explícita, e qualquer ferramenta `mcp__` não nomeada (inclusive as que ela mesma criar) cai como irreversível.
+- ✅ **Credenciais recusadas** (chaves de API, tokens, chave privada, cartão, "senha: ...") mesmo com sessão aberta — não é adivinhar em que campo ela está, é garantir que credencial nunca saia dela para o teclado.
+- ✅ 25 testes cobrindo o gate de sessão, a recusa de credenciais, negativa respeitada, pânico encerrando sessão, fail-closed do classificador e o registro em auditoria; mais um teste ao vivo que moveu o cursor de verdade pelo caminho autorizado completo e o devolveu ao lugar.
+- ⬜ Falta o uso real do Jean numa tarefa de verdade (é o critério da fase), e o WhatsApp Desktop.
 **Pronto quando:** critério da Fase 2 — "abre minha planilha e soma a coluna B".
 
 ### F. Auto-evolução — 🟡 etapa 3.4 implementada (2026-08-22); reflexão diária pendente

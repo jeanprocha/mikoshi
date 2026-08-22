@@ -28,6 +28,38 @@ const FERRAMENTAS_LIVRES = new Set([
   'NotebookRead'
 ])
 
+/**
+ * Ferramentas próprias da Mikoshi que só OBSERVAM ou mexem na memória dela.
+ *
+ * Lista explícita, e não um `startsWith('mcp__mikoshi__')`: enquanto todas as
+ * ferramentas dela eram sentidos de leitura, o prefixo bastava — mas assim
+ * que entrou o controle de mouse e teclado, a regra por prefixo passaria a
+ * liberar cliques e digitação sem nenhuma confirmação. Nomear uma a uma faz
+ * ferramenta nova nascer restrita, que é o comportamento certo.
+ */
+const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
+  'mcp__mikoshi__ouvir_o_pc',
+  'mcp__mikoshi__ver_a_tela',
+  'mcp__mikoshi__janela_ativa',
+  'mcp__mikoshi__copias_de_seguranca',
+  'mcp__mikoshi__restaurar_arquivo',
+  'mcp__mikoshi__lembrar',
+  'mcp__mikoshi__esquecer',
+  'mcp__mikoshi__anotar_procedimento',
+  // Controle do PC: o consentimento destas é por TAREFA, dentro do próprio
+  // serviço (computador.ts) — uma confirmação abre uma sessão limitada, em vez
+  // de um cartão por clique, o que tornaria o recurso inutilizável. Elas não
+  // são livres de verdade; quem as libera é o gate de sessão.
+  'mcp__mikoshi__mover_mouse',
+  'mcp__mikoshi__rolar_tela',
+  'mcp__mikoshi__clicar',
+  'mcp__mikoshi__digitar',
+  'mcp__mikoshi__teclar',
+  // A própria abertura de sessão pergunta ao Jean; classificá-la como
+  // irreversível faria o app perguntar duas vezes pela mesma coisa.
+  'mcp__mikoshi__controlar_o_pc'
+])
+
 const FERRAMENTAS_DE_ARQUIVO = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
 /** Comandos que apenas leem: liberados sem cópia. */
@@ -101,9 +133,13 @@ const ALVO_SISTEMA =
 const REDIRECIONA = />\s*(?!>)\s*["']?([^\s"'|;&]+)/
 
 export function classificar(ferramenta: string, entrada: Record<string, unknown>): Classe {
-  // Ferramentas próprias da Mikoshi (sentidos) só observam.
-  if (ferramenta.startsWith('mcp__mikoshi__')) return { classe: 'livre' }
+  if (FERRAMENTAS_MIKOSHI_LIVRES.has(ferramenta)) return { classe: 'livre' }
   if (FERRAMENTAS_LIVRES.has(ferramenta)) return { classe: 'livre' }
+  // Ferramenta da Mikoshi que não está na lista (inclusive as que ela mesma
+  // criar): trata como irreversível até ser nomeada de propósito.
+  if (ferramenta.startsWith('mcp__')) {
+    return { classe: 'irreversivel', motivo: `ferramenta ${ferramenta} ainda não foi liberada` }
+  }
 
   if (FERRAMENTAS_DE_ARQUIVO.has(ferramenta)) {
     const caminho = typeof entrada.file_path === 'string' ? entrada.file_path : null
