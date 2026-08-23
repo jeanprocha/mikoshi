@@ -15,6 +15,7 @@ import { ArnesTestes } from './arnesTestes'
 import { HudService } from './hud'
 import { Lembretes } from './lembretes'
 import { Orcamento } from './orcamento'
+import { ReflexaoDiaria } from './reflexaoDiaria'
 import { TelaCheiaService } from './telaCheia'
 import { RegistradorDeTurno, type Origem } from './turno'
 import { carregarFerramentasCustom } from './ferramentasCustom'
@@ -48,6 +49,7 @@ let percepcao: PercepcaoService | null = null
 let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
 let orcamento: Orcamento | null = null
+let reflexao: ReflexaoDiaria | null = null
 let telaCheia: TelaCheiaService | null = null
 let hud: HudService | null = null
 let divisor = new DivisorDeSentencas()
@@ -367,6 +369,18 @@ app.whenReady().then(async () => {
   // Soma o gasto do mês pelos logs já existentes; a partir daqui, incrementa
   // por turno (ver `registrador` abaixo). Ver docs/G3-ORCAMENTO.md.
   orcamento = new Orcamento({ logDir, configPath, log: auditoria })
+
+  // Bloco F: ao fim do dia, promove fatos do diário para o perfil sozinha —
+  // silenciosa por decisão do Jean, nada aparece no chat nem na voz.
+  reflexao = new ReflexaoDiaria({
+    baseDir,
+    memoria,
+    log: auditoria,
+    aoConcluir: (custoDoTurno) => {
+      if (custoDoTurno > 0) orcamento?.registrar('jean', 'claude-haiku-4-5', custoDoTurno)
+    }
+  })
+  reflexao.iniciar()
 
   // A presença dela: overlay transparente, sempre no topo (docs/G1-HUD.md).
   hud = new HudService({
@@ -717,6 +731,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   voz?.parar()
+  reflexao?.parar()
   telaCheia?.parar()
 })
 

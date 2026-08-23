@@ -87,6 +87,16 @@ export class MemoriaService {
     }
   }
 
+  /** Conteúdo bruto do perfil.md — usado pela reflexão diária (reflexaoDiaria.ts). */
+  lerPerfil(): string {
+    return this.lerSeExiste(this.perfilPath)
+  }
+
+  /** Conteúdo bruto do diário de um dia específico, ou '' se não existe. */
+  lerDiarioDoDia(dataISO: string): string {
+    return this.lerSeExiste(this.diarioPath(dataISO))
+  }
+
   /** Monta o bloco que entra no system prompt a cada nova sessão. */
   carregarBloco(): string {
     const perfil = this.lerSeExiste(this.perfilPath)
