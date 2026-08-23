@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ResumoOrcamento, SinalAudio, ToolRequest, VozEstado } from '../../shared/types'
+import type { ResumoContexto, ResumoOrcamento, SinalAudio, ToolRequest, VozEstado } from '../../shared/types'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
@@ -56,6 +56,8 @@ function App(): React.JSX.Element {
   const [mudo, setMudo] = useState(false)
   const [autostart, setAutostart] = useState(false)
   const [orcamento, setOrcamento] = useState<ResumoOrcamento | null>(null)
+  const [contexto, setContexto] = useState<ResumoContexto | null>(null)
+  const [percebendoContexto, setPercebendoContexto] = useState(true)
   const [editandoLimite, setEditandoLimite] = useState(false)
   const [limiteDraft, setLimiteDraft] = useState('')
   const gravadorRef = useRef<Gravador | null>(null)
@@ -307,6 +309,14 @@ function App(): React.JSX.Element {
           setOrcamento(evt.resumo)
           break
 
+        case 'contexto':
+          setContexto(evt.resumo)
+          break
+
+        case 'contexto-percebendo':
+          setPercebendoContexto(evt.ligado)
+          break
+
         case 'backup-feito':
           setItems((prev) => [
             ...prev,
@@ -404,6 +414,7 @@ function App(): React.JSX.Element {
     })
     window.mikoshi.pedirAutostart()
     window.mikoshi.pedirOrcamento()
+    window.mikoshi.pedirContexto()
     return unsubscribe
   }, [alternarGravacao])
 
@@ -489,6 +500,25 @@ function App(): React.JSX.Element {
           >
             🧹 nova conversa
           </button>
+          {percebendoContexto && contexto?.programa && (
+            <>
+              <span className="mikoshi-anel-divisor hidden md:block" />
+              <span
+                title={
+                  (contexto.titulo ? `"${contexto.titulo}"\n\n` : '') +
+                  (contexto.discreto
+                    ? 'Modo discreto: em reunião ou tela cheia — a voz dela fica calada até passar.'
+                    : 'O que ela está percebendo agora (docs/G5-CONTEXTO-WAKEWORD.md).')
+                }
+                className={`mikoshi-mono hidden max-w-40 truncate rounded-full px-2.5 py-1 text-xs md:inline ${
+                  contexto.discreto ? 'text-amber-400' : 'text-zinc-500'
+                }`}
+              >
+                {contexto.programa}
+                {contexto.discreto && ' · discreto'}
+              </span>
+            </>
+          )}
           <span className="mikoshi-anel-divisor" />
           <label
             title="Abrir a Mikoshi sozinha quando o Windows ligar. Desligado por padrão — só muda se você marcar."
@@ -501,6 +531,19 @@ function App(): React.JSX.Element {
               className="h-3 w-3"
             />
             iniciar com o Windows
+          </label>
+          <span className="mikoshi-anel-divisor hidden sm:block" />
+          <label
+            title="Ela percebe janela em foco, o que está tocando e se você está em reunião — entra no turno sem virar ferramenta. Desligar não apaga nada, só congela o que ela já sabia."
+            className="hidden cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-800/70 hover:text-zinc-300 sm:flex"
+          >
+            <input
+              type="checkbox"
+              checked={percebendoContexto}
+              onChange={(e) => window.mikoshi.definirContexto(e.target.checked)}
+              className="h-3 w-3"
+            />
+            ela percebe o PC
           </label>
           {orcamento && (
             <>

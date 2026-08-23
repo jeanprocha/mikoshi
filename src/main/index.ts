@@ -10,13 +10,13 @@ import { detectarChamado, normalizar } from './chamado'
 import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
 import { ComputadorService } from './computador'
+import { ContextoService } from './contexto'
 import { criarFerramentas } from './ferramentas'
 import { ArnesTestes } from './arnesTestes'
 import { HudService } from './hud'
 import { Lembretes } from './lembretes'
 import { Orcamento } from './orcamento'
 import { ReflexaoDiaria } from './reflexaoDiaria'
-import { TelaCheiaService } from './telaCheia'
 import { RegistradorDeTurno, type Origem } from './turno'
 import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
@@ -50,7 +50,9 @@ let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
 let orcamento: Orcamento | null = null
 let reflexao: ReflexaoDiaria | null = null
-let telaCheia: TelaCheiaService | null = null
+let contexto: ContextoService | null = null
+/** Avisos de lembrete calados pelo modo discreto — falam quando ele acaba (docs/G5 §1.3). */
+let lembretesRepresados: string[] = []
 let hud: HudService | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
@@ -213,7 +215,7 @@ function atualizarTray(): void {
 let perguntaPorVozEm = 0
 
 async function falar(texto: string): Promise<void> {
-  if (mudo || !voz?.pronto) return
+  if (mudo || !voz?.pronto || contexto?.discreto) return
   try {
     const { audio, format } = await voz.falar(texto)
     emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format })
@@ -225,6 +227,12 @@ async function falar(texto: string): Promise<void> {
   } catch {
     // silêncio é melhor que travar o turno
   }
+}
+
+/** Fala em sequência o que ficou represado durante o modo discreto (docs/G5 §1.3). */
+async function falarRepresados(): Promise<void> {
+  const pendentes = lembretesRepresados.splice(0, lembretesRepresados.length)
+  for (const aviso of pendentes) await falar(aviso)
 }
 
 // Rede de segurança para respostas longas: depois de algumas frases faladas,
@@ -392,13 +400,28 @@ app.whenReady().then(async () => {
     }
   })
 
-  // Some por cima de jogo/vídeo em tela cheia (docs/G1-HUD.md §7).
-  telaCheia = new TelaCheiaService({
+  // O que está acontecendo no PC agora — janela, mídia, reunião, ociosidade
+  // (docs/G5-CONTEXTO-WAKEWORD.md). Também comanda o HUD sumindo em tela
+  // cheia (docs/G1-HUD.md §7, antes era telaCheia.ts).
+  contexto = new ContextoService({
     raizProjeto,
     log: auditoria,
-    onMudanca: (cheia) => hud?.definirOpacidade(cheia ? 0 : 1)
+    onMudancaTelaCheia: (cheia) => hud?.definirOpacidade(cheia ? 0 : 1),
+    onMudancaDiscreto: (discreto) => {
+      if (!discreto) void falarRepresados()
+    },
+    onMudanca: (ctx) =>
+      emitToRenderer({
+        kind: 'contexto',
+        resumo: {
+          programa: ctx.programa,
+          titulo: ctx.titulo,
+          discreto: ctx.emReuniao || ctx.telaCheia,
+          emReuniao: ctx.emReuniao
+        }
+      })
   })
-  telaCheia.iniciar()
+  contexto.iniciar()
 
   computador = new ComputadorService({
     log: auditoria,
@@ -418,6 +441,12 @@ app.whenReady().then(async () => {
         : `Lembrete: ${l.texto}`
       emitToRenderer({ kind: 'lembrete-disparado', texto: l.texto })
       emitToRenderer({ kind: 'nota', texto: `⏰ ${aviso}` })
+      // Em reunião/tela cheia, o lembrete ainda aparece no HUD e no console
+      // (acima) — só a voz espera: represa e fala quando o discreto acabar.
+      if (contexto?.discreto) {
+        lembretesRepresados.push(aviso)
+        return
+      }
       mainWindow?.show()
       void falar(aviso)
     }
@@ -435,7 +464,8 @@ app.whenReady().then(async () => {
     lembretes,
     (url) => shell.openExternal(url),
     (caminho) => shell.openPath(caminho),
-    orcamento
+    orcamento,
+    contexto
   )
 
   /**
@@ -454,6 +484,7 @@ app.whenReady().then(async () => {
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
       emModoEconomico: () => orcamento?.emModoEconomico() ?? false,
+      linhaDeContexto: () => contexto?.linhaParaTurno() ?? '',
       emit: (evt) => {
         registrador?.observar(evt)
         alimentarFala(evt)
@@ -543,6 +574,17 @@ app.whenReady().then(async () => {
       orcamento?.definirLimiteMensal(usd)
       emitirOrcamento()
     }
+  })
+
+  ipcMain.on('config:pedir-contexto', () => {
+    emitToRenderer({ kind: 'contexto-percebendo', ligado: contexto?.percebendo ?? true })
+  })
+
+  ipcMain.on('config:contexto', (_event, ligado: boolean) => {
+    if (ligado === true) contexto?.retomar()
+    else contexto?.pausar()
+    auditoria.write('contexto-percebendo', { ligado: ligado === true })
+    emitToRenderer({ kind: 'contexto-percebendo', ligado: ligado === true })
   })
 
   // --- Espelhados para o HUD (docs/G1-HUD.md) ---
@@ -732,7 +774,7 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   voz?.parar()
   reflexao?.parar()
-  telaCheia?.parar()
+  contexto?.parar()
 })
 
 app.on('window-all-closed', () => {

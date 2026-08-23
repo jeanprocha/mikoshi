@@ -39,6 +39,12 @@ const mikoshi: MikoshiApi = {
   definirLimiteOrcamento: (usd) => {
     ipcRenderer.send('config:limite-orcamento', usd)
   },
+  pedirContexto: () => {
+    ipcRenderer.send('config:pedir-contexto')
+  },
+  definirContexto: (ligado) => {
+    ipcRenderer.send('config:contexto', ligado)
+  },
   avisarOuvindo: (ativo) => {
     ipcRenderer.send('estado:ouvindo', ativo)
   },

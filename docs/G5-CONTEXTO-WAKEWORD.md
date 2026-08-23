@@ -3,7 +3,7 @@
 > Dois sentidos novos, baratos e sempre ligados: ela passa a **saber o que está acontecendo no PC** (janela, ociosidade, mídia, reunião) sem ninguém pedir, e passa a **ouvir o próprio nome de verdade** — um modelo treinado para "Mikoshi", rodando na CPU, em vez de transcrever tudo no Whisper torcendo para o nome aparecer.
 > **Critério de aceite:** (1) em qualquer turno ela sabe dizer o que você está fazendo sem chamar ferramenta; em reunião/apresentação ela vira "modo discreto" sozinha; custo zero de VRAM. (2) Dizer "Mikoshi" acorda ela em <300 ms com a escuta contínua ligada; TV/música/conversa de fundo **não** acordam (meta: <0,5 falso-positivo/hora medido); o Whisper só roda depois do nome; funciona para **qualquer pessoa** que falar com ela, não só o Jean.
 
-**Status:** planejado em 2026-08-23, a partir de [G4-IDEIAS-2026.md](G4-IDEIAS-2026.md) (itens 1 e 2). **Decisão do Jean:** o reconhecimento de locutor (item 3) **não entra** — ela é de quem estiver no PC.
+**Status:** planejado em 2026-08-23, a partir de [G4-IDEIAS-2026.md](G4-IDEIAS-2026.md) (itens 1 e 2). **Decisão do Jean:** o reconhecimento de locutor (item 3) **não entra** — ela é de quem estiver no PC. **Etapas 3.1–3.3 (Parte A completa) implementadas em 2026-08-23 — ver §6.** Falta o Jean testar no app antes do commit; depois disso, a etapa 3.4 (Parte B, treino do modelo) precisa da participação dele para gravar negativos reais.
 
 ## 0. O que já existe e o que muda
 
@@ -110,23 +110,41 @@ mic 16 kHz ──► quadros 80 ms ─IPC─► voz:wake-frame ─stdio─► on
 
 | # | Etapa | Entrega verificável |
 |---|---|---|
-| 3.1 | Spikes §4.1–§4.3 (meio dia) | três respostas sim/não no doc |
-| 3.2 | `sentinela-windows.ps1` + `ContextoService` (janela, ocioso, mic, mídia) | `~/Mikoshi/logs` mostra `contexto` mudando ao trocar de app; `janela_ativa` responde em <5 ms |
-| 3.3 | Linha de contexto no turno + modo discreto + chip no console | perguntar "o que eu estou fazendo?" sem ferramenta responde certo; entrar numa chamada do Meet cala a voz |
+| 3.1 | ✅ Spikes §4.1–§4.3 | três respostas sim/não no doc — as três deram plano A |
+| 3.2 | ✅ `sentinela-windows.ps1` + `ContextoService` (janela, ocioso, mic, mídia) | `~/Mikoshi/logs` mostra `contexto` mudando ao trocar de app; `janela_ativa` responde do snapshot (instantâneo, sem abrir processo) |
+| 3.3 | ✅ Linha de contexto no turno + modo discreto + chip no console | perguntar "o que eu estou fazendo?" sem ferramenta deve responder certo — **falta o Jean confirmar no app** |
 | 3.4 | Treino do modelo + eval | `.onnx` no repo; FP/h medido no doc |
 | 3.5 | `wakeword.py` + `WakeService` + Gravador | dizer "Mikoshi" com a TV ligada acorda; a TV sozinha não; log mostra score |
 | 3.6 | Uma semana de afinação, depois `modelo` vira padrão | tabela FP/h e latência no doc |
 
 Estimativa: Parte A ~1,5 dia; Parte B ~2,5 dias + treino + a semana de afinação rodando sozinha.
 
-## 4. Spikes (responder antes de construir)
+## 4. Spikes (respondidos em 2026-08-23)
 
-1. **SMTC no PowerShell 5.1**: um script de 20 linhas consegue ler título/artista/estado da sessão de mídia atual? (Se não: plano B por título de janela.)
-2. **`UserPromptSubmit` + `additionalContext` no Agent SDK TS 0.3.238**: o modelo recebe o texto? (Se não: prefixo na mensagem + UI esconde.)
-3. **Treino do livekit-wakeword no Windows**: `uv`/`pip install "livekit-wakeword[train,export]"` + VoxCPM2 roda na 4060 Ti nativamente? (Se não: WSL2.)
+1. **SMTC no PowerShell 5.1 — ✅ sim.** `[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,…,ContentType=WindowsRuntime]` + o padrão `AsTask()` via reflexão (`System.WindowsRuntimeSystemExtensions`, overload `params=1, genericArgs=1`) funcionam direto no PS 5.1 — sem precisar de PS7. Testado ao vivo: pegou `{"app":"Chrome","titulo":"T4:E8 - Pesada é a Cabeça - Origem online no Globoplay","tocando":false}` do Chrome rodando Globoplay. **Plano A confirmado** — nada de fallback por título de janela.
+2. **`UserPromptSubmit` + `additionalContext` no SDK instalado (0.3.238) — ✅ sim.** `sdk.d.ts` já traz `UserPromptSubmitHookInput` (`prompt`, `source`, `session_title`) e `UserPromptSubmitHookSpecificOutput` (`additionalContext?`, `sessionTitle?`, `suppressOriginalPrompt?`) — mesmo formato usado pelo `PreToolUse` que o `agent.ts` já registra hoje (`hooks: { PreToolUse: [...] }`), só troca o evento. **Plano A confirmado.**
+3. **`livekit-wakeword[train,export]` no Windows nativo — ✅ sim, sem WSL2.** `pip install` limpo numa venv descartável (Python 3.12.10): puxa `torch 2.13`, `torchaudio`, `torch-audiomentations`, `librosa`, `soundfile`, `onnxruntime` — nenhum precisou de `espeak-ng`/`ffmpeg`/`sox` no PATH para instalar ou para o CLI rodar (`generate`/`augment`/`train`/`export`/`eval`/`run`, tudo via `soundfile`/`librosa`, sem shell-out). Único obstáculo real: o `rich` (barra de progresso do Typer) quebra com `UnicodeEncodeError` no console Windows padrão (cp1252) — resolvido com `PYTHONIOENCODING=utf-8`, a mesma variável que o `voice.ts` já passa para o sidecar de voz. **Nota para a etapa 3.4**: o `pip install` puxa o torch **CPU** por padrão — treino real na 4060 Ti precisa da mesma troca de índice que a venv de voz já faz (`--index-url https://download.pytorch.org/whl/cu129`). **Aliás: WSL2 não está instalado nesta máquina** — bom que o plano B não foi necessário, porque teria exigido `wsl --install` (reinício) antes de sequer tentar.
 
 ## 5. Fora de escopo (de propósito)
 
 - Reconhecer **quem** fala (decisão do Jean). Qualquer voz que diga "Mikoshi" conta.
 - Reagir proativamente ao contexto além do modo discreto ("você está há 3 h no Figma…") — isso é do bloco inbox/celular (G4 itens 4 e 9), onde cada sugestão vira uma ação proposta que o Jean aprova ou ignora.
 - VAD dedicado (Silero) e emoção pela voz — ganhos pequenos hoje; revisitar quando trocar a STT (G4 item 5).
+
+## 6. O que foi construído de fato (Parte A, 2026-08-23)
+
+Fiel ao desenho de §1, com alguns detalhes resolvidos na hora:
+
+- **`scripts/sentinela-windows.ps1`** — um processo só, três funções (`Get-Janela`, `Get-MicEmUso`, `Get-Midia`), cada uma imprimindo `{"janela":…}` / `{"mic":…}` / `{"midia":…}` só quando muda. Testado ao vivo antes de integrar (não só lido): pegou corretamente `electron.exe` usando o microfone (a própria escuta contínua da Mikoshi) e o título real de um vídeo tocando no Chrome. Precisou de `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` no topo — sem isso, títulos acentuados chegavam corrompidos no stdout (mesmo problema do spike §4.3 com o `rich`).
+- **Mic em uso**: confirmado ao vivo contra o registro real do Jean (`HKCU\...\ConsentStore\microphone`) — apps empacotados ficam direto sob a chave, `NonPackaged` tem um nível a mais com o caminho do `.exe` (usando `#` no lugar de `\`). `LastUsedTimeStop == 0 && LastUsedTimeStart > 0` = em uso agora.
+- **`src/main/contexto.ts`** — `ContextoService`, mesmo padrão stdio-JSONL do `voice.ts`. Duas saídas distintas de propósito: `onMudancaTelaCheia` (só tela cheia → opacidade do HUD, era o `telaCheia.ts`) e `onMudancaDiscreto` (`emReuniao || telaCheia` → voz calada + tick do HUD) — tela cheia sozinha não deveria silenciar a voz do nada, e reunião sozinha não deveria esconder o HUD.
+- **`emReuniao`** exige as DUAS pontas: (programa ou título parecem chamada) **E** (algo com nome de chamada está com o microfone). Só o título não bastava — abrir o Teams sem entrar numa chamada não é "estar em reunião".
+- **`agent.ts`**: hook `UserPromptSubmit` novo, ao lado do `PreToolUse` que já existia — mesmo formato, confirmado no spike §4.2. `linhaDeContexto()` vazia (privacidade pausada, ou nada relevante) não emite `additionalContext` nenhum.
+- **`janela_ativa` deixou de abrir um `powershell.exe` a cada chamada** — agora lê o snapshot que a sentinela já mantém (instantâneo) e ganhou `mídia`/`em reunião` na resposta. O código antigo (`percepcao.ts: janelaAtiva()`) foi removido, não deixado como morto.
+- **`ouvir_o_pc`** recusa com uma mensagem clara quando `contexto.discreto` — a Mikoshi conta ao Jean que não pôde, em vez de simplesmente falhar.
+- **Lembretes represados**: `falar()` ganhou um retorno antecipado quando `discreto` (mesmo formato do `mudo` que já existia); o handler do `Lembretes.aoDisparar` empurra o aviso para uma fila (`lembretesRepresados`) em vez de chamar `falar()` direto quando discreto — nota e evento do HUD continuam saindo na hora (só a voz espera). Quando `discreto` volta a `false`, `falarRepresados()` esvazia a fila em sequência.
+- **Toggle de privacidade** — `mikoshi.definirContexto(ligado)` / evento `contexto-percebendo`, chip "ela percebe o PC" no cabeçalho ao lado de "iniciar com o Windows" (mesmo padrão visual). Desligar não zera o último snapshot, só para de atualizar e de gerar a linha do turno.
+- **Console**: chip novo no anel achatado do cabeçalho mostrando o programa atual (e " · discreto" em âmbar quando aplicável) — só aparece com a percepção ligada e algo em foco.
+- `scripts/detector-tela-cheia.ps1` e `src/main/telaCheia.ts` foram **removidos** (não deixados como código morto) — a sentinela e o `ContextoService` cobrem tudo que eles faziam, mais o resto.
+
+**Verificado:** `npm run typecheck`, `npm run lint` (zero erros novos — só os mesmos pré-existentes de antes desta sessão) e `npm run build` (main + preload + renderer) passam limpos. **Não verificado ainda** (precisa do app rodando com o Jean): a linha de contexto realmente chegando ao modelo em uma conversa de verdade, o modo discreto silenciando a voz numa chamada real do Teams/Meet, e o toggle "ela percebe o PC" na UI.

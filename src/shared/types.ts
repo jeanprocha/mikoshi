@@ -15,6 +15,15 @@ export type ToolRequest = {
 
 export type VozEstado = 'parado' | 'carregando' | 'pronto' | 'erro'
 
+/** Snapshot do que está acontecendo no PC agora — ver contexto.ts (G.5). */
+export type ResumoContexto = {
+  programa: string | null
+  titulo: string | null
+  /** Em reunião OU tela cheia — voz calada, HUD só com o tick discreto. */
+  discreto: boolean
+  emReuniao: boolean
+}
+
 export type ResumoOrcamento = {
   mes: string
   limiteUsd: number
@@ -84,6 +93,10 @@ export type MikoshiEvent =
    * empilhava no `items` para sempre. Foi o que inflou o renderer do console
    * a 323 MB numa única noite de testes (ver G1-HUD.md §9.6, achado irmão). */
   | { kind: 'nova-conversa' }
+  /** Programa em foco / modo discreto mudou (ver contexto.ts, G.5). */
+  | { kind: 'contexto'; resumo: ResumoContexto }
+  /** Estado atual de "ela percebe o que estou fazendo" — reportado no boot e após mudança. */
+  | { kind: 'contexto-percebendo'; ligado: boolean }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -117,6 +130,10 @@ export type MikoshiApi = {
   pedirOrcamento: () => void
   /** Muda o limite mensal — só quando o Jean decide, pela UI ou por voz. */
   definirLimiteOrcamento: (usd: number) => void
+  /** Pede o estado atual de "ela percebe o que estou fazendo" (vem via 'contexto-percebendo'). */
+  pedirContexto: () => void
+  /** Toggle de privacidade do G.5 — só muda quando o Jean decide. */
+  definirContexto: (ligado: boolean) => void
 
   // --- Espelhados para o HUD (janela de presença) ---
   /** Captura de microfone ligou/desligou — o HUD mostra "escutando". */

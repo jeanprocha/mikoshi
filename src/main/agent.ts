@@ -134,6 +134,8 @@ type AgentServiceOptions = {
    * de roteamento — não é empurrado, é perguntado.
    */
   emModoEconomico?: () => boolean
+  /** Linha curta do que está acontecendo no PC agora (ver contexto.ts, G.5) — entra no turno sem virar ferramenta. */
+  linhaDeContexto?: () => string
 }
 
 export class AgentService {
@@ -396,6 +398,22 @@ export class AgentService {
     }
   })
 
+  /**
+   * Injeta o que está acontecendo no PC agora (janela, mídia, ociosidade)
+   * junto do turno — sem virar ferramenta que ela precise decidir chamar.
+   * `additionalContext` não entra no histórico visível nem na mensagem do
+   * Jean (docs/G5-CONTEXTO-WAKEWORD.md §1.3); linha vazia (contexto pausado
+   * ou sem nada a dizer) não emite nada.
+   */
+  private userPromptSubmit = async (): Promise<HookJSONOutput> => {
+    const linha = this.opts.linhaDeContexto?.() ?? ''
+    if (!linha) return { continue: true }
+    return {
+      continue: true,
+      hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: linha }
+    }
+  }
+
   private start(): void {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
     this.q = query({
@@ -410,7 +428,8 @@ export class AgentService {
         ...(this.sessionIdAtual ? { resume: this.sessionIdAtual } : {}),
         ...(this.opts.mcpServers ? { mcpServers: this.opts.mcpServers } : {}),
         hooks: {
-          PreToolUse: [{ hooks: [this.preToolUse] }]
+          PreToolUse: [{ hooks: [this.preToolUse] }],
+          UserPromptSubmit: [{ hooks: [this.userPromptSubmit] }]
         }
       }
     })

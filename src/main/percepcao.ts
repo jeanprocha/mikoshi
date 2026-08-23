@@ -1,9 +1,5 @@
-import { execFile } from 'child_process'
 import { desktopCapturer, screen, WebContents } from 'electron'
-import { promisify } from 'util'
 import type { AuditLog } from './logger'
-
-const execFileAsync = promisify(execFile)
 
 const CAPTURA_TIMEOUT_MS = 60_000
 
@@ -99,49 +95,4 @@ export class PercepcaoService {
     }
   }
 
-  /**
-   * Título e programa da janela em foco.
-   *
-   * Em navegador, o título costuma trazer o nome da página ou do vídeo — é o
-   * sinal mais barato e direto para saber o que o Jean está vendo.
-   */
-  async janelaAtiva(): Promise<string> {
-    this.opts.log.write('percepcao-janela')
-    const script = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class Fg {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr h);
-  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
-  [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
-}
-"@
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$h = [Fg]::GetForegroundWindow()
-$n = [Fg]::GetWindowTextLength($h)
-$sb = New-Object System.Text.StringBuilder ($n + 1)
-[void][Fg]::GetWindowText($h, $sb, $sb.Capacity)
-# $pid é variável automática somente leitura no PowerShell: usar outro nome.
-$idProc = 0
-[void][Fg]::GetWindowThreadProcessId($h, [ref]$idProc)
-$proc = (Get-Process -Id $idProc -ErrorAction SilentlyContinue).ProcessName
-Write-Output ("{0}|{1}" -f $proc, $sb.ToString())
-`.trim()
-
-    try {
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', script],
-        { timeout: 15_000, encoding: 'utf8', windowsHide: true }
-      )
-      const [programa, ...resto] = stdout.trim().split('|')
-      const titulo = resto.join('|').trim()
-      if (!titulo && !programa) return 'Não consegui identificar a janela em foco.'
-      return `Programa: ${programa || 'desconhecido'}\nTítulo da janela: ${titulo || '(sem título)'}`
-    } catch (err) {
-      return `Não consegui ler a janela em foco (${String(err)}).`
-    }
-  }
 }
