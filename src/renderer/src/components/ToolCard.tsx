@@ -15,23 +15,32 @@ function inputPreview(input: Record<string, unknown>): string {
   return JSON.stringify(input, null, 2)
 }
 
+/**
+ * Linguagem do HUD (docs/G1-HUD.md §2.1): pendente é o mesmo "quente" âmbar
+ * do estado "esperando você" no orb — a mesma coisa muda de humor, não troca
+ * de paleta à toa. Aprovado/negado usam o verde/cinza já conhecidos, mas
+ * mantêm a borda superior fina (o "arco") e o mono para dado, não prosa.
+ */
 function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
   const preview = inputPreview(request.input)
-  const borderColor =
-    state === 'pending'
-      ? 'border-amber-700/60'
-      : state === 'approved'
-        ? 'border-emerald-800/60'
-        : 'border-zinc-800'
+  const acento =
+    state === 'pending' ? '#ffa62b' : state === 'approved' ? '#10b981' : '#52525b'
 
   return (
-    <div className={`rounded-xl border ${borderColor} bg-zinc-900/70 p-3`}>
+    <div
+      className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-3"
+      style={{ borderTop: `2px solid ${acento}` }}
+    >
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm font-medium text-zinc-200">
-          {request.displayName ?? request.toolName}
+        <span className="mikoshi-mono text-xs font-medium tracking-wide text-zinc-200">
+          {(request.displayName ?? request.toolName).toUpperCase()}
         </span>
-        {state === 'approved' && <span className="text-xs text-emerald-400">✓ permitido</span>}
-        {state === 'denied' && <span className="text-xs text-zinc-500">✗ negado</span>}
+        {state === 'approved' && (
+          <span className="mikoshi-mono text-[10px] tracking-widest text-emerald-400">✓ PERMITIDO</span>
+        )}
+        {state === 'denied' && (
+          <span className="mikoshi-mono text-[10px] tracking-widest text-zinc-500">✗ NEGADO</span>
+        )}
       </div>
 
       {/* A explicação do que o comando faz vem primeiro e legível: o Jean
@@ -52,24 +61,23 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
         </p>
       )}
 
-      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-950 p-2.5 font-mono text-xs text-zinc-300">
+      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-950 p-2.5 font-mono text-xs text-zinc-300">
         {preview}
       </pre>
-
 
       {state === 'pending' && (
         <div className="mt-2.5 flex gap-2">
           <button
             onClick={() => onRespond(request.id, true)}
-            className="rounded-lg bg-emerald-800 px-3.5 py-1.5 text-xs font-medium text-emerald-50 hover:bg-emerald-700"
+            className="mikoshi-mono rounded-md bg-amber-700/90 px-3.5 py-1.5 text-xs font-medium tracking-wide text-amber-50 hover:bg-amber-600"
           >
-            Permitir
+            PERMITIR
           </button>
           <button
             onClick={() => onRespond(request.id, false)}
-            className="rounded-lg border border-zinc-700 px-3.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
+            className="mikoshi-mono rounded-md border border-zinc-700 px-3.5 py-1.5 text-xs tracking-wide text-zinc-300 hover:bg-zinc-800"
           >
-            Negar
+            NEGAR
           </button>
         </div>
       )}

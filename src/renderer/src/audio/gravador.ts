@@ -64,7 +64,13 @@ export class Gravador {
   private processamento = false
 
   constructor(
-    private onNivel: (rms: number) => void,
+    /**
+     * `bandas` é um proxy BARATO de grave/agudo (taxa de cruzamento por
+     * zero: mais cruzamentos ≈ conteúdo mais agudo), não uma FFT — o
+     * suficiente para o orb do HUD reagir (docs/G1-HUD.md), sem abrir mão da
+     * simplicidade do worklet atual, que só entrega o quadro de amostras.
+     */
+    private onNivel: (rms: number, bandas: { grave: number; agudo: number }) => void,
     /** Gravação explícita encerrada (null = nada aproveitável). */
     private onFim: (pcm16: ArrayBuffer | null) => void,
     /** Frase captada pela escuta contínua. */
@@ -172,9 +178,17 @@ export class Gravador {
 
   private receber(quadro: Float32Array): void {
     let soma = 0
-    for (let i = 0; i < quadro.length; i++) soma += quadro[i] * quadro[i]
+    let cruzamentos = 0
+    for (let i = 0; i < quadro.length; i++) {
+      soma += quadro[i] * quadro[i]
+      if (i > 0 && (quadro[i] >= 0) !== (quadro[i - 1] >= 0)) cruzamentos++
+    }
     const rms = Math.sqrt(soma / quadro.length)
-    this.onNivel(rms)
+    // Taxa de cruzamento por zero normalizada: perto de 0 = grave (voz),
+    // perto de 1 = agudo (consoantes, sibilantes). Sem fala (rms baixo) os
+    // dois ficam a 0 — não faz sentido "colorir" silêncio.
+    const zcr = quadro.length > 1 ? Math.min(1, (cruzamentos / (quadro.length - 1)) * 4) : 0
+    this.onNivel(rms, { grave: rms * (1 - zcr), agudo: rms * zcr })
 
     if (!this.gravando) {
       if (this.escuta) this.vigiar(quadro, rms)

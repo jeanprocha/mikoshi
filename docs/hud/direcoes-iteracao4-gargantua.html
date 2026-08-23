@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<title>Mikoshi — direções do HUD · Gargantua</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --fundo:#05070D; --painel:#090D17; --linha:#14203A;
+    --nucleo:#EAFBFF; --azul-claro:#7DF0FF; --azul:#38C3F5; --azul-prof:#1A5FE0; --azul-sombra:#071326;
+    --ouro:#FFC857; --ambar:#FFA62B; --laranja:#FF7A1A; --perigo:#FF3B3B;
+    --texto:#C9D6E8; --texto-fraco:#5E7394;
+    --hud:var(--azul); --hud-forte:var(--azul-claro);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--fundo);color:var(--texto);font-family:'Rajdhani',system-ui,sans-serif;}
+  body{padding:22px 26px 40px}
+  h1{margin:0;font-weight:600;letter-spacing:.18em;font-size:15px;color:var(--azul-claro)}
+  .sub{font-family:'Share Tech Mono',monospace;font-size:11px;color:var(--texto-fraco);margin:4px 0 0}
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;border-bottom:1px solid var(--linha);padding-bottom:14px}
+  .paleta{display:flex;gap:6px;align-items:center}
+  .paleta span{width:18px;height:18px;border-radius:3px;border:1px solid #ffffff14}
+  .paleta small{font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--texto-fraco);margin-right:8px}
+  .controles{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 6px;align-items:center}
+  .controles button{font-family:'Share Tech Mono',monospace;font-size:11px;letter-spacing:.06em;background:transparent;color:var(--texto);
+    border:1px solid var(--linha);border-radius:3px;padding:6px 10px;cursor:pointer;transition:all .15s}
+  .controles button:hover{border-color:var(--azul);color:var(--azul-claro)}
+  .controles button.ativo{border-color:var(--azul-claro);color:var(--nucleo);background:#0b1a33;box-shadow:0 0 12px #38c3f533 inset}
+  .controles button.quente.ativo{border-color:var(--ouro);color:#fff4dc;background:#2a1a05;box-shadow:0 0 12px #ffc85733 inset}
+  .controles button.perigo.ativo{border-color:var(--perigo);color:#ffe0e0;background:#2a0707}
+  .controles .sep{width:1px;height:18px;background:var(--linha);margin:0 6px}
+  .controles label{font-family:'Share Tech Mono',monospace;font-size:11px;color:var(--texto-fraco);display:flex;gap:6px;align-items:center;cursor:pointer}
+  .grade{display:grid;grid-template-columns:repeat(3,minmax(280px,1fr));gap:16px;margin-top:14px}
+  .cartao{background:var(--painel);border:1px solid var(--linha);border-radius:6px;padding:12px 12px 10px;position:relative;overflow:hidden}
+  .cartao h2{margin:0;font-size:13px;letter-spacing:.2em;font-weight:600;color:var(--azul-claro)}
+  .cartao h2 b{font-family:'Share Tech Mono',monospace;color:var(--texto-fraco);font-weight:400;margin-right:8px}
+  .cartao p{margin:4px 0 8px;font-size:12.5px;color:var(--texto-fraco);min-height:48px;line-height:1.3}
+  .palco{position:relative;aspect-ratio:1/1;width:100%;max-width:400px;margin:0 auto;border-radius:4px;overflow:hidden;perspective:900px;
+    background:
+      radial-gradient(ellipse at 50% 120%, #0b1630 0%, transparent 60%),
+      repeating-linear-gradient(0deg, transparent 0 31px, #ffffff05 31px 32px),
+      repeating-linear-gradient(90deg, transparent 0 31px, #ffffff05 31px 32px),
+      #03050a;}
+  .cena{position:absolute;inset:0;transform-style:preserve-3d;transition:transform .25s ease-out}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  svg.aneis{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transform:translateZ(24px)}
+  .micro{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-family:'Share Tech Mono',monospace;font-size:11px;
+    letter-spacing:.12em;color:var(--hud-forte);text-shadow:0 0 10px var(--hud);opacity:0;transition:opacity .25s;transform:translateZ(40px);pointer-events:none}
+  .micro.vis{opacity:.95}
+  .micro small{display:block;font-size:9px;letter-spacing:.2em;color:var(--texto-fraco);text-shadow:none;margin-bottom:3px}
+  .legenda{margin-top:8px;display:flex;justify-content:space-between;font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--texto-fraco)}
+  .legenda b{color:var(--azul-claro);font-weight:400}
+  footer{margin-top:26px;border-top:1px solid var(--linha);padding-top:12px;font-size:13px;color:var(--texto-fraco);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+  footer b{color:var(--ouro)}
+  /* A vazada precisa de um fundo que apareça pelo buraco — senão preto sobre
+     preto não prova nada. Grade mais forte e um brilho atrás, só nela. */
+  .palco[data-v="3"]{background:
+      radial-gradient(circle at 50% 50%, #163a6a 0%, #0a1a33 35%, transparent 62%),
+      repeating-linear-gradient(0deg, transparent 0 23px, #7df0ff22 23px 24px),
+      repeating-linear-gradient(90deg, transparent 0 23px, #7df0ff22 23px 24px),
+      #04070f;}
+  .palco.quente{--hud:var(--ambar);--hud-forte:var(--ouro)}
+  .palco.perigo{--hud:var(--perigo);--hud-forte:#ff8a8a}
+  .palco.econ{--hud:#4f6f8f;--hud-forte:#9bb3cc}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>MIKOSHI · DIREÇÕES DO HUD · GARGANTUA</h1>
+    <p class="sub">etapa 4.1 · iteração 4 — seis variantes sobre a F, inspiradas no buraco negro de Interstellar. lente gravitacional calculada de verdade (geodésica de Schwarzschild): o halo, o arco duplo e o anel de fótons emergem da física.</p>
+  </div>
+  <div class="paleta">
+    <small>azul-reator</small>
+    <span style="background:#EAFBFF"></span><span style="background:#7DF0FF"></span><span style="background:#38C3F5"></span><span style="background:#1A5FE0"></span><span style="background:#071326"></span>
+    <small style="margin-left:14px">quente</small>
+    <span style="background:#FFC857"></span><span style="background:#FFA62B"></span><span style="background:#FF7A1A"></span>
+    <small style="margin-left:14px">perigo</small><span style="background:#FF3B3B"></span>
+  </div>
+</header>
+
+<div class="controles" id="controles">
+  <button data-e="repouso" class="ativo">repouso</button>
+  <button data-e="acordou">acordou ("Mikoshi")</button>
+  <button data-e="escutando">escutando</button>
+  <button data-e="pensando">pensando</button>
+  <button data-e="falando">falando</button>
+  <button data-e="vendo">vendo a tela</button>
+  <button data-e="ouvindo">ouvindo o PC</button>
+  <button data-e="esperando" class="quente">esperando você</button>
+  <button data-e="economico">econômico</button>
+  <button data-e="lembrete" class="quente">lembrete</button>
+  <button data-e="panico" class="perigo">pânico</button>
+  <span class="sep"></span>
+  <label><input type="checkbox" id="som" checked /> som (chime)</label>
+  <label><input type="checkbox" id="auto" /> ciclo automático</label>
+</div>
+
+<div class="grade" id="grade"></div>
+
+<footer>
+  <span>estados: <b>escutando</b> o disco se aperta contra o horizonte · <b>pensando</b> gira mais rápido e a imagem secundária acende · <b>falando</b> a borda interna pulsa com a voz (+ jato polar onde marcado) · <b>ouvindo o PC</b> ondas correm pelo disco para dentro · <b>esperando você</b> vira quente e o anel pulsa · <b>pânico</b> o disco se rasga</span>
+  <span>passe o mouse para ver a profundidade</span>
+</footer>
+
+<script>
+// ───────────────────────── as seis variantes ─────────────────────────
+// Mesmo shader, presets diferentes. elev = inclinação da câmera sobre o plano
+// do disco (rad); buraco 0 = sombra preta, 1 = vazada (o desktop aparece);
+// pal 0 = disco azul-reator, 1 = disco quente (filme); dop = Doppler;
+// fum = espessura/fumaça do disco (a nebulosa F vira disco); jato = jato polar ao falar.
+const VARIANTES = [
+  { id:'1', nome:'CLÁSSICA', desc:'a do filme: disco fino quase de lado, halo por cima e arco fino por baixo, paleta creme-dourada, Doppler sutil como Nolan quis.', elev:0.15, buraco:0, pal:1, dop:.25, fum:.25, jato:1, leg:'8,6° · quente · doppler .25' },
+  { id:'2', nome:'REATOR', desc:'a mesma geometria na paleta azul-reator: disco azul com borda interna branca. Quente fica reservado para "esperando você".', elev:0.18, buraco:0, pal:0, dop:0, fum:.2, jato:1, leg:'10° · azul · sem doppler' },
+  { id:'3', nome:'VAZADA', desc:'a sombra é transparente: o desktop aparece pelo buraco. O HUD com um furo de verdade no meio — só faz sentido como overlay.', elev:0.22, buraco:1, pal:0, dop:.2, fum:.1, jato:1, leg:'12,6° · azul · sombra vazada' },
+  { id:'4', nome:'OLHO', desc:'vista quase de cima: o disco vira uma íris, o anel de fótons a pupila. Lê bem pequeno; a rotação diferencial fica óbvia.', elev:1.25, buraco:0, pal:0, dop:0, fum:.15, jato:0, leg:'72° · azul · face-on' },
+  { id:'5', nome:'DOPPLER', desc:'a física que o filme tirou: o lado que vem brilha azul-branco, o lado que vai apaga em âmbar-vermelho. As duas paletas unidas pela física.', elev:0.45, buraco:0, pal:.5, dop:1, fum:.3, jato:1, leg:'26° · azul+quente · doppler 1' },
+  { id:'6', nome:'ACREÇÃO', desc:'a F sendo sugada: disco espesso de fumaça em espiral (cisalhamento kepleriano) caindo no horizonte, núcleo quente, halo por cima.', elev:0.30, buraco:0, pal:.35, dop:.3, fum:1, jato:1, leg:'17° · misto · fumaça 1' }
+]
+const grade=document.getElementById('grade')
+for(const v of VARIANTES){
+  const c=document.createElement('div'); c.className='cartao'
+  c.innerHTML=`<h2><b>${v.id}</b>${v.nome}</h2><p>${v.desc}</p>
+    <div class="palco" data-v="${v.id}"><div class="cena"><canvas></canvas><svg class="aneis" viewBox="0 0 360 360"></svg><div class="micro"></div></div></div>
+    <div class="legenda"><span>${v.leg}</span><b>${v.id}</b></div>`
+  grade.appendChild(c)
+}
+
+// ───────────────────────── estado compartilhado ─────────────────────────
+// x1 ondas (ouvindo) · x2 aperto (escutando) · x3 rasgo (pânico) · x4 imagem secundária (pensando)
+const ALVOS = {
+  repouso:   { energia:.16, escala:1.00, quente:0, sat:1, fluxo:.35, som:null,        x:[0,0,0,0] },
+  acordou:   { energia:.70, escala:0.96, quente:0, sat:1, fluxo:.9,  som:'acordou', impulso:1, x:[0,.6,0,0] },
+  escutando: { energia:.60, escala:0.92, quente:0, sat:1, fluxo:.7,  audio:'mic',   x:[0,1,0,0] },
+  pensando:  { energia:.50, escala:0.98, quente:0, sat:1, fluxo:2.4,                  x:[0,.4,0,1] },
+  falando:   { energia:1.00, escala:1.02, quente:0, sat:1, fluxo:1.1, audio:'voz',   x:[0,.3,0,.3] },
+  vendo:     { energia:.55, escala:1.00, quente:0, sat:1, fluxo:.8,                   x:[0,.5,0,.5] },
+  ouvindo:   { energia:.55, escala:1.00, quente:0, sat:1, fluxo:.8,                   x:[1,0,0,0] },
+  esperando: { energia:.75, escala:1.00, quente:1, sat:1, fluxo:.6,  som:'esperando', pulso:1.2, x:[0,.6,0,0] },
+  economico: { energia:.35, escala:0.96, quente:0, sat:.25, fluxo:.3,                 x:[0,0,0,0] },
+  lembrete:  { energia:.85, escala:1.12, quente:.55, sat:1, fluxo:.9, som:'acordou', impulso:.8, x:[.5,0,0,.3] },
+  panico:    { energia:.9,  escala:0.80, quente:2, sat:1, fluxo:3,  impulso:1,        x:[0,0,1,0] }
+}
+const atual = { energia:.16, escala:1, quente:0, sat:1, fluxo:.35, nivel:0, grave:0, agudo:0, impulso:0, respira:0, x:[0,0,0,0], giro:0 }
+let estado = 'repouso', estadoDesde = performance.now()
+
+function mudarEstado(e){
+  estado = e; estadoDesde = performance.now()
+  const a = ALVOS[e]
+  if (a.impulso) atual.impulso = a.impulso
+  if (a.som) tocarChime(a.som)
+  document.querySelectorAll('#controles button').forEach(b => b.classList.toggle('ativo', b.dataset.e === e))
+  document.querySelectorAll('.palco').forEach(p => {
+    p.classList.toggle('quente', e === 'esperando' || e === 'lembrete')
+    p.classList.toggle('perigo', e === 'panico')
+    p.classList.toggle('econ', e === 'economico')
+  })
+  microTexto(e)
+}
+document.querySelectorAll('#controles button').forEach(b => b.addEventListener('click', () => mudarEstado(b.dataset.e)))
+
+function audioFalso(t, modo){
+  const silaba = modo === 'mic' ? (0.5+0.5*Math.sin(t*2.3))*(0.55+0.45*Math.sin(t*7.1+1.3)) : (0.5+0.5*Math.sin(t*2.9+0.7))*(0.5+0.5*Math.sin(t*9.2))
+  const env = Math.max(0, silaba - 0.15) * 1.2 * (0.8+0.2*Math.sin(t*23.0))
+  return { nivel: Math.min(1, env), grave: Math.min(1, env*(0.9+0.1*Math.sin(t*5))), agudo: Math.min(1, env*0.6*(0.5+0.5*Math.sin(t*31))) }
+}
+
+function avancar(dt, t){
+  const a = ALVOS[estado]
+  const k = 1 - Math.exp(-dt*7)
+  atual.energia += (a.energia - atual.energia)*k
+  atual.escala  += (a.escala  - atual.escala )*(1-Math.exp(-dt*5))
+  atual.quente  += (a.quente  - atual.quente )*k
+  atual.sat     += (a.sat     - atual.sat    )*k
+  atual.fluxo   += (a.fluxo   - atual.fluxo  )*k
+  for (let i=0;i<4;i++) atual.x[i] += (a.x[i]-atual.x[i])*k
+  atual.impulso *= Math.exp(-dt*3.2)
+  atual.respira = Math.sin(t*2*Math.PI/5.0)
+  // o disco gira por fase acumulada (não t*fluxo): trocar a velocidade não dá salto
+  atual.giro += dt*atual.fluxo
+  const au = a.audio ? audioFalso(t, a.audio) : { nivel:0, grave:0, agudo:0 }
+  const ka = 1 - Math.exp(-dt*18)
+  atual.nivel += (au.nivel - atual.nivel)*ka; atual.grave += (au.grave-atual.grave)*ka; atual.agudo += (au.agudo-atual.agudo)*ka
+  if (a.pulso) atual.impulso = Math.max(atual.impulso, 0.5+0.5*Math.sin(t*2*Math.PI*a.pulso)) * 0.55
+  const dur = (performance.now()-estadoDesde)/1000
+  if (estado === 'acordou' && dur > 1.6) mudarEstado('escutando')
+  if (estado === 'panico' && dur > 1.3) mudarEstado('repouso')
+  if (estado === 'lembrete' && dur > 2.4) mudarEstado('repouso')
+}
+
+// ───────────────────────── chime ─────────────────────────
+let ctxAudio = null
+function tocarChime(tipo){
+  if (!document.getElementById('som').checked) return
+  ctxAudio ??= new (window.AudioContext||window.webkitAudioContext)()
+  const c = ctxAudio, t0 = c.currentTime
+  const nota = (f, ini, dur, g) => { const o=c.createOscillator(), gn=c.createGain(); o.type='sine'; o.frequency.setValueAtTime(f, t0+ini)
+    gn.gain.setValueAtTime(0.0001, t0+ini); gn.gain.exponentialRampToValueAtTime(g, t0+ini+0.012); gn.gain.exponentialRampToValueAtTime(0.0001, t0+ini+dur)
+    o.connect(gn).connect(c.destination); o.start(t0+ini); o.stop(t0+ini+dur+0.05) }
+  if (tipo === 'acordou') { nota(880,0,.22,.12); nota(1320,.04,.26,.06); nota(1760,.05,.2,.025) }
+  else { nota(660,0,.18,.12); nota(990,.16,.26,.10); nota(1320,.18,.2,.03) }
+}
+
+// ───────────────────────── micro-texto ─────────────────────────
+const TEXTOS = {
+  repouso: null, acordou: ['', 'oi?'], escutando: ['ouvindo', 'que música é essa que está tocando?'],
+  pensando: ['pensando', 'janela_ativa → web'], falando: ['falando', '"é Bohemian Rhapsody, do Queen."'],
+  vendo: ['sentido', 'ver_a_tela'], ouvindo: ['sentido', 'ouvir_o_pc · 10 s'],
+  esperando: ['esperando você', 'git push origin main'], economico: ['modo econômico', 'orçamento 92% · haiku'],
+  lembrete: ['lembrete', 'beber água'], panico: ['', 'interrompido']
+}
+function microTexto(e){
+  document.querySelectorAll('.micro').forEach(m => {
+    const t = TEXTOS[e]
+    if (!t) { m.classList.remove('vis'); return }
+    m.innerHTML = (t[0] ? `<small>${t[0]}</small>` : '') + t[1]
+    m.classList.add('vis')
+  })
+}
+
+// ───────────────────────── o shader ─────────────────────────
+// Unidades: M = 1 → horizonte r = 2, esfera de fótons r = 3, ISCO r = 6.
+// Cada raio é integrado pela geodésica nula de Schwarzschild na forma
+//   d' = -1.5 · h² · p / r⁵   (h = p × d, momento angular do fóton)
+// — a equação de Binet em 3D. É o que os shaders de buraco negro sérios usam;
+// barato (um cross e um pow por passo) e dá o halo, o arco duplo e o anel de
+// fótons sem desenhar nada à mão: são os raios dobrando de verdade.
+const VS_QUAD = `#version 300 es
+in vec2 p; void main(){ gl_Position=vec4(p,0.,1.); }`
+
+const FS_GARGANTUA = `#version 300 es
+precision highp float; out vec4 o;
+uniform vec2 u_res; uniform float u_t,u_energia,u_escala,u_quente,u_sat,u_fluxo,u_nivel,u_grave,u_agudo,u_impulso,u_respira,u_giro;
+uniform float u_x1,u_x2,u_x3,u_x4;
+uniform float u_elev,u_buraco,u_pal,u_dop,u_fum,u_jato;
+
+float hash(vec3 p){ p=fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+float noise(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.-2.*f);
+  return mix(mix(mix(hash(i+vec3(0,0,0)),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),
+             mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z); }
+float fbm(vec3 p){ float a=0., w=.5; for(int i=0;i<4;i++){ a+=w*noise(p); p=p*2.03+vec3(1.7,9.2,3.1); w*=.5;} return a; }
+
+// rampas de cor do disco: azul-reator (k→branco) e quente (filme), misturadas por u_pal
+vec3 rampaFria(float k){ vec3 c=mix(vec3(0.03,0.17,0.46), vec3(0.49,0.94,1.0), k); return mix(c, vec3(0.95,0.99,1.0), smoothstep(0.7,1.0,k)); }
+vec3 rampaQuente(float k){ vec3 c=mix(vec3(0.50,0.16,0.03), vec3(1.0,0.80,0.45), k); return mix(c, vec3(1.0,0.97,0.90), smoothstep(0.72,1.0,k)); }
+vec3 corDisco(float k, float dop){
+  k=clamp(k,0.,1.);
+  vec3 c=mix(rampaFria(k), rampaQuente(k), u_pal);
+  // Doppler: lado que vem → azul-branco; lado que vai → âmbar-vermelho
+  c=mix(c, rampaFria(min(1.,k+0.25)), clamp(dop,0.,1.)*0.8);
+  c=mix(c, mix(vec3(0.55,0.10,0.02), vec3(1.0,0.45,0.15), k), clamp(-dop,0.,1.)*0.85);
+  // estado: esperando (quente=1) puxa para ouro; pânico (2) para vermelho
+  c=mix(c, c*vec3(1.25,0.95,0.55)+vec3(0.1,0.05,0.0), clamp(u_quente,0.,1.)*0.7);
+  float l=dot(c,vec3(0.299,0.587,0.114));
+  c=mix(c, vec3(1.0,0.28,0.22)*(0.4+l), clamp(u_quente-1.,0.,1.));
+  return mix(vec3(l), c, u_sat);
+}
+
+void main(){
+  vec2 uv=(gl_FragCoord.xy-.5*u_res)/u_res.y;
+  uv/=u_escala*(1.+0.015*u_respira);
+  // câmera a 30 M do buraco, elevada u_elev sobre o plano do disco, olhando o centro
+  float e=u_elev; float D=30.0;
+  vec3 cam=D*vec3(0.,sin(e),-cos(e));
+  vec3 f=normalize(-cam), r=vec3(1.,0.,0.), up=vec3(0.,cos(e),sin(e));
+  // fator 1.15 → meia-altura cobre ~13 M a 30 M de distância: sombra (raio
+  // aparente √27 M ≈ 5,2 M) com ~40% do palco e o disco (11 M) inteiro à vista
+  vec3 d=normalize(uv.x*r+uv.y*up+1.15*f);
+  vec3 p=cam;
+  float rin=mix(4.3,3.3,u_x2), rout=11.0;
+  vec3 acc=vec3(0.); float aacc=0.; float rmin=1e3; bool horizonte=false;
+  float L=3.0+9.0*u_nivel+4.0*u_impulso;       // comprimento do jato
+  for(int i=0;i<120;i++){
+    float r2=dot(p,p);
+    if(r2<4.0){ horizonte=true; break; }
+    float rr=sqrt(r2); rmin=min(rmin,rr);
+    if(r2>1800.0 && dot(p,d)>0.) break;
+    vec3 h=cross(p,d); float h2=dot(h,h);
+    float dt=clamp(rr*0.07,0.12,0.55);
+    d+=-1.5*h2*p/(r2*r2*rr)*dt; d=normalize(d);
+    vec3 prev=p; p+=d*dt;
+    // cruzou o plano do disco?
+    if(prev.y*p.y<0.0){
+      vec3 q=mix(prev,p,prev.y/(prev.y-p.y)); float rq=length(q.xz);
+      if(rq>rin && rq<rout){
+        float phi=atan(q.z,q.x);
+        float omega=8.0*pow(rq,-1.5);                 // kepleriano: dentro gira mais rápido
+        float ph=phi+u_giro*omega;
+        float n=fbm(vec3(rq*0.55, cos(ph)*2.2, sin(ph)*2.2));
+        float borda=smoothstep(rin+1.4,rin,rq);       // borda interna quente
+        float b=pow(rin/rq,1.7)*(0.45+0.9*n);
+        b*=1.0+0.55*u_x1*sin(rq*3.0+u_t*5.0);          // ondas correndo para dentro
+        float dop=u_dop*cos(phi)*cos(e);
+        b*=1.0+1.2*dop;
+        float k=0.12+b*(0.35+0.85*u_energia)+borda*(0.35+u_nivel*1.6+u_impulso*0.8)+u_impulso*0.3;
+        float a=clamp(0.55+0.5*n,0.,1.)*0.92;
+        a*=mix(1.0, smoothstep(0.45,0.68,noise(vec3(cos(ph),sin(ph),rq*0.5)*3.0)), u_x3);  // pânico rasga
+        vec3 c=corDisco(k,dop)*(b*(0.5+0.9*u_energia)+borda*(0.6+1.4*u_nivel+u_impulso)+0.15);
+        acc+=(1.-aacc)*a*c; aacc+=(1.-aacc)*a;
+      }
+    }
+    // disco espesso / fumaça (variante acreção): densidade dentro de uma faixa em torno do plano
+    if(u_fum>0.01){ float rq=length(p.xz); if(rq>rin*0.9 && rq<rout+1.5){
+      float esp=(0.25+1.6*u_fum)*(rq/rin);
+      if(abs(p.y)<esp){ float phi=atan(p.z,p.x); float ph=phi+u_giro*8.0*pow(rq,-1.5);
+        float dn=fbm(vec3(rq*0.5, cos(ph)*2.0, sin(ph)*2.0)+vec3(0.,p.y*0.6,0.))*smoothstep(esp,0.,abs(p.y));
+        dn=dn*dn*0.22*u_fum*dt*(0.5+u_energia);
+        float dop=u_dop*cos(phi)*cos(e);
+        vec3 c=corDisco(0.35+0.5*pow(rin/rq,1.5)+u_impulso*0.3,dop);
+        acc+=(1.-aacc)*dn*c; aacc+=(1.-aacc)*dn; } } }
+    // jato polar ao falar
+    if(u_jato>0.5 && (u_nivel>0.02 || u_impulso>0.05)){ float rj=p.x*p.x+p.z*p.z; float ay=abs(p.y);
+      if(rj<1.2 && ay>2.2 && ay<L){ float dj=exp(-rj*3.0)*smoothstep(L,L*0.35,ay)*(u_nivel*0.35+u_impulso*0.2)*dt;
+        acc+=(1.-aacc)*dj*vec3(0.75,0.95,1.0); aacc+=(1.-aacc)*dj; } }
+    if(aacc>0.985) break;
+  }
+  vec3 col=acc; float a=aacc;
+  if(horizonte){
+    if(u_buraco<0.5){ a=1.0; }            // sombra preta opaca (col já é o disco na frente)
+    // vazada: alpha fica só com o que estava na frente — o fundo aparece pelo buraco
+  } else {
+    // anel de fótons: raios que roçaram a esfera de fótons (r≈3) e escaparam
+    float anel=exp(-pow((rmin-3.0)/0.22,2.0))*(0.35+0.8*u_energia+0.6*u_impulso);
+    vec3 ca=corDisco(0.95,0.)*anel;
+    col+=(1.-a)*ca; a+=(1.-a)*anel*0.9;
+  }
+  o=vec4(col,clamp(a,0.,1.));
+}`
+
+// ───────────────────────── motor WebGL ─────────────────────────
+function compilar(gl, tipo, src){ const s=gl.createShader(tipo); gl.shaderSource(s,src); gl.compileShader(s)
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s }
+function programa(gl, vs, fs){ const p=gl.createProgram(); gl.attachShader(p,compilar(gl,gl.VERTEX_SHADER,vs)); gl.attachShader(p,compilar(gl,gl.FRAGMENT_SHADER,fs)); gl.linkProgram(p)
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p }
+const UNIFS=['u_res','u_t','u_energia','u_escala','u_quente','u_sat','u_fluxo','u_nivel','u_grave','u_agudo','u_impulso','u_respira','u_giro','u_x1','u_x2','u_x3','u_x4','u_elev','u_buraco','u_pal','u_dop','u_fum','u_jato']
+
+class Painel {
+  constructor(palco){
+    this.palco=palco; this.var=VARIANTES.find(v=>v.id===palco.dataset.v); this.canvas=palco.querySelector('canvas'); this.cena=palco.querySelector('.cena')
+    const gl=this.gl=this.canvas.getContext('webgl2',{alpha:true,premultipliedAlpha:true,antialias:false})
+    if(!gl){ palco.innerHTML='<p style="padding:20px">sem WebGL2</p>'; return }
+    this.quad=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,this.quad); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW)
+    this.prog=programa(gl,VS_QUAD,FS_GARGANTUA); this.u={}; for(const n of UNIFS) this.u[n]=gl.getUniformLocation(this.prog,n); this.loc=gl.getAttribLocation(this.prog,'p')
+    this.redimensionar(); new ResizeObserver(()=>this.redimensionar()).observe(this.canvas)
+    this.aneis=criarAneis(palco.querySelector('svg.aneis'))
+    palco.addEventListener('mousemove',e=>{ const r=palco.getBoundingClientRect(); const x=(e.clientX-r.left)/r.width-.5, y=(e.clientY-r.top)/r.height-.5
+      this.cena.style.transform=`rotateY(${x*10}deg) rotateX(${-y*10}deg)` })
+    palco.addEventListener('mouseleave',()=>{ this.cena.style.transform='' })
+  }
+  // seis ray-marchers ao mesmo tempo: DPR limitado a 1 para a página de escolha
+  redimensionar(){ const dpr=1; const w=this.canvas.clientWidth, h=this.canvas.clientHeight
+    if(!w||!h) return; this.canvas.width=Math.round(w*dpr); this.canvas.height=Math.round(h*dpr); this.gl.viewport(0,0,this.canvas.width,this.canvas.height) }
+  desenhar(t){
+    const gl=this.gl; if(!gl) return; const v=this.var
+    gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
+    gl.useProgram(this.prog); const u=this.u
+    gl.uniform2f(u.u_res,this.canvas.width,this.canvas.height); gl.uniform1f(u.u_t,t)
+    gl.uniform1f(u.u_energia,atual.energia); gl.uniform1f(u.u_escala,atual.escala); gl.uniform1f(u.u_quente,atual.quente)
+    gl.uniform1f(u.u_sat,atual.sat); gl.uniform1f(u.u_fluxo,atual.fluxo); gl.uniform1f(u.u_nivel,atual.nivel)
+    gl.uniform1f(u.u_grave,atual.grave); gl.uniform1f(u.u_agudo,atual.agudo); gl.uniform1f(u.u_impulso,atual.impulso)
+    gl.uniform1f(u.u_respira,atual.respira); gl.uniform1f(u.u_giro,atual.giro)
+    gl.uniform1f(u.u_x1,atual.x[0]); gl.uniform1f(u.u_x2,atual.x[1]); gl.uniform1f(u.u_x3,atual.x[2]); gl.uniform1f(u.u_x4,atual.x[3])
+    gl.uniform1f(u.u_elev,v.elev); gl.uniform1f(u.u_buraco,v.buraco); gl.uniform1f(u.u_pal,v.pal); gl.uniform1f(u.u_dop,v.dop); gl.uniform1f(u.u_fum,v.fum); gl.uniform1f(u.u_jato,v.jato)
+    gl.bindBuffer(gl.ARRAY_BUFFER,this.quad); gl.enableVertexAttribArray(this.loc); gl.vertexAttribPointer(this.loc,2,gl.FLOAT,false,0,0); gl.drawArrays(gl.TRIANGLE_STRIP,0,4)
+    this.aneis.atualizar(t)
+  }
+}
+
+// ───────────────────────── anéis (SVG): dado em posição fixa ─────────────────────────
+const NS='http://www.w3.org/2000/svg'
+function el(tag,attrs,parent){ const e=document.createElementNS(NS,tag); for(const k in attrs) e.setAttribute(k,attrs[k]); parent.appendChild(e); return e }
+function arco(cx,cy,r,a0,a1){ const p0=[cx+r*Math.cos(a0),cy+r*Math.sin(a0)], p1=[cx+r*Math.cos(a1),cy+r*Math.sin(a1)]; const g=(a1-a0)>Math.PI?1:0
+  return `M${p0[0].toFixed(2)} ${p0[1].toFixed(2)} A${r} ${r} 0 ${g} 1 ${p1[0].toFixed(2)} ${p1[1].toFixed(2)}` }
+function criarAneis(svg){
+  const C=180, cor='var(--hud)', forte='var(--hud-forte)'
+  const gExt=el('g',{},svg), gMed=el('g',{},svg), gInt=el('g',{},svg), gEfe=el('g',{},svg)
+  el('circle',{cx:C,cy:C,r:160,fill:'none',stroke:cor,'stroke-width':.6,opacity:.35},gExt)
+  el('path',{d:arco(C,C,160,-Math.PI/2,-Math.PI/2+2*Math.PI*0.34),fill:'none',stroke:forte,'stroke-width':2.2,'stroke-linecap':'round',opacity:.9},gExt)
+  for(let i=0;i<48;i++){ const a=i/48*2*Math.PI; const L=(i%4===0)?7:3
+    el('line',{x1:C+166*Math.cos(a),y1:C+166*Math.sin(a),x2:C+(166+L)*Math.cos(a),y2:C+(166+L)*Math.sin(a),stroke:cor,'stroke-width':.8,opacity:i%4===0?.7:.35},gExt) }
+  for(let i=0;i<6;i++){ const a0=i/6*2*Math.PI+0.08, a1=a0+0.62; el('path',{d:arco(C,C,146,a0,a1),fill:'none',stroke:cor,'stroke-width':1.1,opacity:.45},gMed) }
+  const glifo=el('text',{x:C,y:C-150,'text-anchor':'middle','font-family':"'Share Tech Mono',monospace",'font-size':11,fill:forte,opacity:.9},gInt); glifo.textContent='S'
+  const sentidos=[]; for(let i=0;i<3;i++){ const a=Math.PI/2+(i-1)*0.24; sentidos.push(el('circle',{cx:C+152*Math.cos(a),cy:C+152*Math.sin(a),r:2.2,fill:cor,opacity:.25},gInt)) }
+  const escuta=el('circle',{cx:C+152,cy:C,r:2.6,fill:forte,opacity:.8},gInt)
+  const varre=el('line',{x1:C,y1:C-160,x2:C,y2:C+160,stroke:forte,'stroke-width':1.2,opacity:0},gEfe)
+  const pulso=el('circle',{cx:C,cy:C,r:160,fill:'none',stroke:forte,'stroke-width':2,opacity:0},gEfe)
+  const volta=el('path',{d:arco(C,C,154,-Math.PI/2,-Math.PI/2+0.01),fill:'none',stroke:forte,'stroke-width':2,opacity:0},gEfe)
+  let rotMed=0, rotExt=0, ultimo=0
+  return { atualizar(t){
+    const dt=Math.min(0.05,t-ultimo); ultimo=t
+    rotExt+=dt*2.0*atual.fluxo; rotMed-=dt*9.0*atual.fluxo
+    gExt.setAttribute('transform',`rotate(${rotExt} ${C} ${C})`); gMed.setAttribute('transform',`rotate(${rotMed} ${C} ${C})`)
+    gExt.setAttribute('opacity',0.35+0.65*atual.energia); gMed.setAttribute('opacity',0.25+0.75*atual.energia); gInt.setAttribute('opacity',0.35+0.65*atual.energia)
+    glifo.textContent = estado==='economico' ? 'H' : (estado==='pensando'||estado==='falando') ? 'S' : 'H'
+    escuta.setAttribute('opacity', 0.35+0.5*(0.5+0.5*Math.sin(t*2*Math.PI/2.2)))
+    sentidos[0].setAttribute('opacity', estado==='vendo'?1:.22); sentidos[1].setAttribute('opacity', estado==='ouvindo'?1:.22); sentidos[2].setAttribute('opacity', (estado==='pensando')?1:.22)
+    const dur=(performance.now()-estadoDesde)/1000
+    if(estado==='vendo'){ const f=(dur%1.4)/1.4; const x=C-160+320*f; varre.setAttribute('x1',x); varre.setAttribute('x2',x); varre.setAttribute('opacity', f<0.93?0.85:0) } else varre.setAttribute('opacity',0)
+    if(estado==='esperando'){ const f=0.5+0.5*Math.sin(t*2*Math.PI*1.2); pulso.setAttribute('opacity',0.15+0.55*f); pulso.setAttribute('r',160+4*f) } else pulso.setAttribute('opacity',0)
+    if(estado==='lembrete'){ const f=Math.min(1,dur/1.6); volta.setAttribute('d',arco(C,C,154,-Math.PI/2,-Math.PI/2+6.27*f)); volta.setAttribute('opacity',0.9*(1-Math.max(0,(dur-1.6)/0.8))) } else volta.setAttribute('opacity',0)
+  } }
+}
+
+// ───────────────────────── laço ─────────────────────────
+const paineis=[...document.querySelectorAll('.palco')].map(p=>new Painel(p))
+let t0=performance.now(), tAnt=t0
+function laco(agora){
+  const t=(agora-t0)/1000, dt=Math.min(0.05,(agora-tAnt)/1000); tAnt=agora
+  avancar(dt,t); for(const p of paineis) p.desenhar(t)
+  requestAnimationFrame(laco)
+}
+requestAnimationFrame(laco)
+
+const CICLO=['repouso','acordou','escutando','pensando','vendo','pensando','falando','repouso','esperando','falando','repouso','ouvindo','falando','economico','lembrete','repouso','panico','repouso']
+let cicloIdx=0, cicloTimer=null
+document.getElementById('auto').addEventListener('change',e=>{
+  if(e.target.checked){ const passo=()=>{ mudarEstado(CICLO[cicloIdx%CICLO.length]); cicloIdx++; cicloTimer=setTimeout(passo, estado==='repouso'?2200:3000) }; passo() }
+  else { clearTimeout(cicloTimer); cicloTimer=null }
+})
+</script>
+</body>
+</html>

@@ -65,6 +65,28 @@ export type MikoshiEvent =
   | { kind: 'error'; message: string }
   /** Estado do orçamento do mês — emitido no boot e após cada turno. */
   | { kind: 'orcamento'; resumo: ResumoOrcamento }
+  /** Mensagem enviada ao agente (texto, voz ou teste) — o HUD mostra "pensando" a partir daqui, antes do primeiro token. */
+  | { kind: 'turno-iniciado' }
+  /** Ouviu o próprio nome na escuta contínua — o pulso de "oi?" do HUD. */
+  | { kind: 'acordou' }
+  /** Captura de microfone em andamento (explícita ou pela escuta contínua). */
+  | { kind: 'ouvindo-voce'; ativo: boolean }
+  /** Reprodução da fala dela em andamento (Reprodutor.falando). */
+  | { kind: 'falando-mikoshi'; ativo: boolean }
+  /** Um lembrete disparou — antes da nota, para o HUD reagir na hora certa. */
+  | { kind: 'lembrete-disparado'; texto: string }
+  /** Escuta contínua (wake word) ligada/desligada — o ponto que respira no anel. */
+  | { kind: 'escuta-continua'; ligado: boolean }
+  /** A sessão do agente foi zerada — o console limpa o histórico exibido.
+   * Único emissor real: `comecarNovaConversa()`. Achado testando: o botão da UI
+   * já limpava a tela sozinho (otimista), mas o arnês de testes chama a MESMA
+   * função sem passar pelo botão — sem este evento, cada rodada de teste
+   * empilhava no `items` para sempre. Foi o que inflou o renderer do console
+   * a 323 MB numa única noite de testes (ver G1-HUD.md §9.6, achado irmão). */
+  | { kind: 'nova-conversa' }
+
+/** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
+export type SinalAudio = { nivel: number; grave: number; agudo: number }
 
 export type MikoshiApi = {
   send: (text: string) => void
@@ -95,4 +117,28 @@ export type MikoshiApi = {
   pedirOrcamento: () => void
   /** Muda o limite mensal — só quando o Jean decide, pela UI ou por voz. */
   definirLimiteOrcamento: (usd: number) => void
+
+  // --- Espelhados para o HUD (janela de presença) ---
+  /** Captura de microfone ligou/desligou — o HUD mostra "escutando". */
+  avisarOuvindo: (ativo: boolean) => void
+  /** Reprodução da fala dela ligou/desligou — o HUD mostra "falando". */
+  avisarFalando: (ativo: boolean) => void
+  /** Escuta contínua (wake word) ligou/desligou. */
+  avisarEscutaContinua: (ligado: boolean) => void
+  /** Sinal de áudio ao vivo (mic ou fala dela, o que estiver ativo agora) para o orb reagir. */
+  enviarSinalHud: (sinal: SinalAudio) => void
+}
+
+/** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */
+export type HudApi = {
+  onEvent: (cb: (evt: MikoshiEvent) => void) => () => void
+  onSinal: (cb: (sinal: SinalAudio) => void) => () => void
+  /** true = mouse sobre o orb: a janela deixa de ser clique-através. */
+  definirHover: (hover: boolean) => void
+  /** Arrastou o orb — delta em pixels de tela. */
+  arrastar: (dx: number, dy: number) => void
+  /** Soltou o arraste — agora persiste a posição. */
+  soltarArraste: () => void
+  /** Clicou sem arrastar — traz o console para frente. */
+  abrirConsole: () => void
 }

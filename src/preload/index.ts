@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { MikoshiApi, MikoshiEvent } from '../shared/types'
+import type { MikoshiApi, MikoshiEvent, SinalAudio } from '../shared/types'
 
 const mikoshi: MikoshiApi = {
   send: (text) => {
@@ -38,6 +38,18 @@ const mikoshi: MikoshiApi = {
   },
   definirLimiteOrcamento: (usd) => {
     ipcRenderer.send('config:limite-orcamento', usd)
+  },
+  avisarOuvindo: (ativo) => {
+    ipcRenderer.send('estado:ouvindo', ativo)
+  },
+  avisarFalando: (ativo) => {
+    ipcRenderer.send('estado:falando', ativo)
+  },
+  avisarEscutaContinua: (ligado) => {
+    ipcRenderer.send('estado:escuta-continua', ligado)
+  },
+  enviarSinalHud: (sinal: SinalAudio) => {
+    ipcRenderer.send('hud:sinal', sinal)
   },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)

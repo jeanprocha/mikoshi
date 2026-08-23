@@ -12,8 +12,10 @@ import { EstadoSessao } from './estadoSessao'
 import { ComputadorService } from './computador'
 import { criarFerramentas } from './ferramentas'
 import { ArnesTestes } from './arnesTestes'
+import { HudService } from './hud'
 import { Lembretes } from './lembretes'
 import { Orcamento } from './orcamento'
+import { TelaCheiaService } from './telaCheia'
 import { RegistradorDeTurno, type Origem } from './turno'
 import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
@@ -21,7 +23,7 @@ import { MemoriaService } from './memoria'
 import { PercepcaoService } from './percepcao'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
-import type { MikoshiEvent } from '../shared/types'
+import type { MikoshiEvent, SinalAudio } from '../shared/types'
 
 // Tudo que a Mikoshi gera em runtime mora em ~/Mikoshi (fora do repositório).
 const baseDir = join(app.getPath('home'), 'Mikoshi')
@@ -35,6 +37,7 @@ const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 const estadoPath = join(baseDir, 'estado.json')
 const lembretesPath = join(baseDir, 'lembretes.json')
 const configPath = join(baseDir, 'config.json')
+const hudConfigPath = join(baseDir, 'hud.json')
 const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
 
@@ -45,6 +48,8 @@ let percepcao: PercepcaoService | null = null
 let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
 let orcamento: Orcamento | null = null
+let telaCheia: TelaCheiaService | null = null
+let hud: HudService | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
 let tray: Tray | null = null
@@ -91,8 +96,10 @@ function createWindow(): void {
   }
 }
 
+/** Espelha para o console E para o HUD — as duas janelas veem os mesmos eventos. */
 function emitToRenderer(evt: MikoshiEvent): void {
   mainWindow?.webContents.send('mikoshi:event', evt)
+  hud?.emitir(evt)
 }
 
 /** Liga/desliga a fala da Mikoshi — usado pelo toggle da UI e pelo menu da bandeja. */
@@ -282,6 +289,8 @@ function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean')
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
   registrador?.iniciar(texto, origem)
+  // Antes de qualquer text-delta chegar — é o sinal que o HUD usa para "pensando".
+  emitToRenderer({ kind: 'turno-iniciado' })
   agent?.send(porVoz ? texto + MARCADOR_VOZ : texto)
 }
 
@@ -359,6 +368,24 @@ app.whenReady().then(async () => {
   // por turno (ver `registrador` abaixo). Ver docs/G3-ORCAMENTO.md.
   orcamento = new Orcamento({ logDir, configPath, log: auditoria })
 
+  // A presença dela: overlay transparente, sempre no topo (docs/G1-HUD.md).
+  hud = new HudService({
+    log: auditoria,
+    hudConfigPath,
+    aoAbrirConsole: () => {
+      mainWindow?.show()
+      mainWindow?.focus()
+    }
+  })
+
+  // Some por cima de jogo/vídeo em tela cheia (docs/G1-HUD.md §7).
+  telaCheia = new TelaCheiaService({
+    raizProjeto,
+    log: auditoria,
+    onMudanca: (cheia) => hud?.definirOpacidade(cheia ? 0 : 1)
+  })
+  telaCheia.iniciar()
+
   computador = new ComputadorService({
     log: auditoria,
     emit: emitToRenderer,
@@ -375,6 +402,7 @@ app.whenReady().then(async () => {
       const aviso = atrasado
         ? `Lembrete atrasado, de ${new Date(l.quando).toLocaleString('pt-BR')}: ${l.texto}`
         : `Lembrete: ${l.texto}`
+      emitToRenderer({ kind: 'lembrete-disparado', texto: l.texto })
       emitToRenderer({ kind: 'nota', texto: `⏰ ${aviso}` })
       mainWindow?.show()
       void falar(aviso)
@@ -503,6 +531,39 @@ app.whenReady().then(async () => {
     }
   })
 
+  // --- Espelhados para o HUD (docs/G1-HUD.md) ---
+  ipcMain.on('estado:ouvindo', (_event, ativo: boolean) => {
+    emitToRenderer({ kind: 'ouvindo-voce', ativo: ativo === true })
+  })
+
+  ipcMain.on('estado:falando', (_event, ativo: boolean) => {
+    emitToRenderer({ kind: 'falando-mikoshi', ativo: ativo === true })
+  })
+
+  ipcMain.on('estado:escuta-continua', (_event, ligado: boolean) => {
+    emitToRenderer({ kind: 'escuta-continua', ligado: ligado === true })
+  })
+
+  ipcMain.on('hud:sinal', (_event, sinal: SinalAudio) => {
+    hud?.enviarSinal(sinal)
+  })
+
+  ipcMain.on('hud:hover', (_event, hover: boolean) => {
+    hud?.definirHover(hover === true)
+  })
+
+  ipcMain.on('hud:arrastar', (_event, dx: number, dy: number) => {
+    hud?.arrastar(dx, dy)
+  })
+
+  ipcMain.on('hud:soltar-arraste', () => {
+    hud?.agendarSalvar()
+  })
+
+  ipcMain.on('hud:abrir-console', () => {
+    hud?.abrirConsole()
+  })
+
   ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {
     if (!voz?.pronto || !pcm?.byteLength) return
     perguntaPorVozEm = Date.now()
@@ -541,6 +602,7 @@ app.whenReady().then(async () => {
       const { chamou, comando } = detectarChamado(texto, duranteFala ? 0 : 4)
       if (!chamou) return
 
+      emitToRenderer({ kind: 'acordou' }) // o HUD pulsa o "oi?" independente do que vier a seguir
       emitToRenderer({ kind: 'voz-silenciar' }) // barge-in: cala na hora
       const encerrar = !comando || ehEncerramento(comando)
 
@@ -628,6 +690,11 @@ app.whenReady().then(async () => {
     await agent?.destruir()
     estadoSessao.limpar()
     agent = await criarAgente(null)
+    // O botão do console já limpa a tela sozinho (otimista), mas o arnês de
+    // testes chama esta mesma função sem passar pelo botão — sem este
+    // evento, cada rodada de teste empilhava no `items` para sempre. Foi
+    // isso que inflou o renderer do console a 323 MB numa noite de testes.
+    emitToRenderer({ kind: 'nova-conversa' })
     emitToRenderer({ kind: 'nota', texto: '🧹 nova conversa (ela ainda lembra de tudo na memória)' })
   }
 
@@ -635,6 +702,7 @@ app.whenReady().then(async () => {
 
   createWindow()
   criarTray()
+  hud.criar()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -649,6 +717,7 @@ app.on('before-quit', () => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   voz?.parar()
+  telaCheia?.parar()
 })
 
 app.on('window-all-closed', () => {

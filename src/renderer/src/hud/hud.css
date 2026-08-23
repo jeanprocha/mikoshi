@@ -1,0 +1,185 @@
+@import '@fontsource/rajdhani/400.css';
+@import '@fontsource/rajdhani/600.css';
+@import '@fontsource/share-tech-mono/400.css';
+
+/* Janela transparente de verdade: qualquer cor de fundo aqui apareceria como
+   um quadrado sólido sobre o desktop do Jean. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  user-select: none;
+}
+
+.hud-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* A área inteira é o "hotspot": em 220px não há razão para recortar uma
+   região menor — mousemove chega aqui mesmo com a janela em modo
+   clique-através (Electron `forward:true`), e é isso que liga/desliga
+   setIgnoreMouseEvents (ver Hud.tsx). */
+.hud-hotspot {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  perspective: 700px;
+}
+.hud-hotspot:active {
+  cursor: grabbing;
+}
+
+/* Profundidade real, não decoração: inclina com o mouse (docs/G1-HUD.md
+   §2.4) — é o que separa "holograma" de "adesivo colado na tela". */
+.hud-cena {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.2s ease-out;
+}
+
+.hud-aneis {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.hud-microtexto {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  text-align: center;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--hud-forte, #7df0ff);
+  text-shadow: 0 0 8px var(--hud-cor, #38c3f5);
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 0.25s ease-out,
+    transform 0.25s ease-out;
+  pointer-events: none;
+  padding: 0 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-microtexto-visivel {
+  opacity: 0.95;
+  transform: translateY(0);
+}
+.hud-microtexto small {
+  display: block;
+  font-size: 8px;
+  letter-spacing: 0.18em;
+  color: #5e7394;
+  text-shadow: none;
+  margin-bottom: 2px;
+}
+
+/* Temas: a MESMA malha de anéis muda de cor por cima do estado — não troca
+   de elemento (docs/G1-HUD.md §2.1: "a mesma coisa viva muda de humor"). */
+.hud-tema-normal {
+  --hud-cor: #38c3f5;
+  --hud-forte: #7df0ff;
+}
+.hud-tema-quente {
+  --hud-cor: #ffa62b;
+  --hud-forte: #ffc857;
+}
+.hud-tema-perigo {
+  --hud-cor: #ff3b3b;
+  --hud-forte: #ff8a8a;
+}
+.hud-tema-economico {
+  --hud-cor: #4f6f8f;
+  --hud-forte: #9bb3cc;
+}
+
+.hud-trilho {
+  fill: none;
+  stroke: var(--hud-cor);
+  stroke-width: 0.6;
+  opacity: 0.35;
+}
+.hud-trilho-pontilhado {
+  stroke-dasharray: 2 4;
+}
+.hud-arco {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+.hud-tick {
+  stroke: var(--hud-cor);
+  stroke-width: 0.8;
+}
+.hud-segmento {
+  fill: none;
+  stroke: var(--hud-cor);
+  stroke-width: 1.1;
+  opacity: 0.55;
+}
+.hud-glifo {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  fill: var(--hud-forte);
+  opacity: 0.9;
+}
+.hud-sentido {
+  fill: var(--hud-cor);
+  transition: opacity 0.2s;
+}
+.hud-escuta {
+  fill: var(--hud-forte);
+  opacity: 0.35;
+}
+.hud-escuta-ligada {
+  animation: hud-respirar 2.2s ease-in-out infinite;
+}
+
+/* Velocidade de rotação dos anéis não é decoração à toa: reflete o `fluxo`
+   do estado atual (quão ocupada ela está) — Hud.tsx escreve estas variáveis. */
+.hud-anel-externo {
+  transform-origin: 180px 180px;
+  animation: hud-girar var(--hud-vel-ext, 16s) linear infinite;
+}
+.hud-anel-medio {
+  transform-origin: 180px 180px;
+  animation: hud-girar-reverso var(--hud-vel-med, 5s) linear infinite;
+}
+
+@keyframes hud-girar {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hud-girar-reverso {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+@keyframes hud-respirar {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}

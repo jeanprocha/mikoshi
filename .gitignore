@@ -17,3 +17,8 @@ voice/modelos/
 voice/samples/
 __pycache__/
 *.pyc
+
+# Saidas do spike do HUD (screenshots da tela do Jean — nunca versionar)
+docs/hud/spike/*.png
+docs/hud/spike/resultado.json
+dist-teste/

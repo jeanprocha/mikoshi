@@ -1,0 +1,102 @@
+{
+  "etapas": [
+    {
+      "rotulo": "renderizando 60fps, sem protecao",
+      "processos": [
+        {
+          "tipo": "Browser",
+          "cpuPct": 0,
+          "memMB": 129
+        },
+        {
+          "tipo": "GPU",
+          "cpuPct": 0,
+          "memMB": 145
+        },
+        {
+          "tipo": "Utility",
+          "cpuPct": 0,
+          "memMB": 93
+        },
+        {
+          "tipo": "Tab",
+          "cpuPct": 0,
+          "memMB": 98
+        }
+      ]
+    },
+    {
+      "rotulo": "com protecao de captura",
+      "processos": [
+        {
+          "tipo": "Browser",
+          "cpuPct": 2.1,
+          "memMB": 239
+        },
+        {
+          "tipo": "GPU",
+          "cpuPct": 1.5,
+          "memMB": 146
+        },
+        {
+          "tipo": "Utility",
+          "cpuPct": 0,
+          "memMB": 93
+        },
+        {
+          "tipo": "Tab",
+          "cpuPct": 0.7,
+          "memMB": 99
+        }
+      ]
+    },
+    {
+      "rotulo": "final",
+      "processos": [
+        {
+          "tipo": "Browser",
+          "cpuPct": 0.8,
+          "memMB": 221
+        },
+        {
+          "tipo": "GPU",
+          "cpuPct": 1.4,
+          "memMB": 146
+        },
+        {
+          "tipo": "Utility",
+          "cpuPct": 0,
+          "memMB": 93
+        },
+        {
+          "tipo": "Tab",
+          "cpuPct": 1,
+          "memMB": 107
+        }
+      ]
+    }
+  ],
+  "janela": {
+    "x": 2116,
+    "y": 24,
+    "largura": 420,
+    "altura": 420
+  },
+  "capturaSemProtecao": {
+    "caminho": "C:\\Users\\pierr\\AppData\\Local\\Temp\\claude\\C--Users-pierr-Documents-mikoshi\\58feb798-bbca-4ea2-b796-0bdff06e9a7d\\scratchpad\\spike-hud\\captura-sem-protecao.png",
+    "bytes": 155882,
+    "tamanho": {
+      "width": 2560,
+      "height": 1440
+    }
+  },
+  "capturaComProtecao": {
+    "caminho": "C:\\Users\\pierr\\AppData\\Local\\Temp\\claude\\C--Users-pierr-Documents-mikoshi\\58feb798-bbca-4ea2-b796-0bdff06e9a7d\\scratchpad\\spike-hud\\captura-com-protecao.png",
+    "bytes": 14024,
+    "tamanho": {
+      "width": 2560,
+      "height": 1440
+    }
+  },
+  "fps": 179
+}

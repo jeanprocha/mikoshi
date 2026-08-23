@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ResumoOrcamento, ToolRequest, VozEstado } from '../../shared/types'
+import type { ResumoOrcamento, SinalAudio, ToolRequest, VozEstado } from '../../shared/types'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
@@ -11,6 +11,8 @@ import { OuvinteDoPc } from './audio/ouvinteDoPc'
 const CHAVE_MIC = 'mikoshi.microfone'
 const CHAVE_PROC = 'mikoshi.processamento'
 const CHAVE_ESCUTA = 'mikoshi.escuta'
+/** Cap defensivo: sessões de voz longas nunca disparam 'nova-conversa'. */
+const ITENS_MAX = 400
 
 function base64ParaBuffer(b64: string): ArrayBuffer {
   const bin = atob(b64)
@@ -62,12 +64,18 @@ function App(): React.JSX.Element {
   const [nivelPc, setNivelPc] = useState(0)
   /** Sentido em uso agora ("ouvindo o PC", "vendo a tela") — visível na UI. */
   const [sentido, setSentido] = useState<string | null>(null)
+  // Espelhados para o HUD (docs/G1-HUD.md) via refs — não precisam de re-render
+  // do console a cada quadro de áudio, só de serem lidos pelo intervalo abaixo.
+  const nivelHudRef = useRef({ nivel: 0, grave: 0, agudo: 0 })
 
   // Instanciados uma vez: o gravador segura permissão de microfone e o
   // reprodutor, o contexto de áudio.
   if (!gravadorRef.current) {
     const g = new Gravador(
-      (rms) => setNivel(rms),
+      (rms, bandas) => {
+        setNivel(rms)
+        nivelHudRef.current = { nivel: rms, ...bandas }
+      },
       (pcm) => {
         setGravando(false)
         setNivel(0)
@@ -173,6 +181,37 @@ function App(): React.JSX.Element {
       .catch((err) => setMicErro(String(err)))
   }, [configAberta])
 
+  // Espelha para o HUD: ele não tem acesso direto ao microfone/reprodutor,
+  // só sabe o que o console conta a ele (docs/G1-HUD.md §3.2).
+  useEffect(() => {
+    window.mikoshi.avisarOuvindo(gravando)
+  }, [gravando])
+
+  useEffect(() => {
+    window.mikoshi.avisarFalando(falando)
+  }, [falando])
+
+  useEffect(() => {
+    window.mikoshi.avisarEscutaContinua(escuta)
+  }, [escuta])
+
+  // Sinal de áudio ao vivo para o orb reagir — 30x/s, o suficiente para
+  // parecer contínuo sem virar gargalo de IPC (33 floats por pacote).
+  useEffect(() => {
+    const id = setInterval(() => {
+      let sinal: SinalAudio
+      if (gravando) {
+        sinal = nivelHudRef.current
+      } else if (falando) {
+        sinal = reprodutorRef.current?.amostrar() ?? { nivel: 0, grave: 0, agudo: 0 }
+      } else {
+        sinal = { nivel: 0, grave: 0, agudo: 0 }
+      }
+      window.mikoshi.enviarSinalHud(sinal)
+    }, 1000 / 30)
+    return () => clearInterval(id)
+  }, [gravando, falando])
+
   useEffect(() => {
     const unsubscribe = window.mikoshi.onEvent((evt) => {
       switch (evt.kind) {
@@ -251,6 +290,13 @@ function App(): React.JSX.Element {
             ...prev,
             { id: nextId++, kind: 'note', text: '🛑 pânico — tudo interrompido' }
           ])
+          break
+
+        case 'nova-conversa':
+          setItems([])
+          setBusy(false)
+          setActivity(null)
+          setCost(0)
           break
 
         case 'autostart':
@@ -342,6 +388,9 @@ function App(): React.JSX.Element {
                 }
               ]
             }
+            // Sem "nova conversa" (voz solta, sessão longa), items cresce sem
+            // limite. Corta aqui, no limite natural de um turno concluído.
+            if (next.length > ITENS_MAX) next = next.slice(next.length - ITENS_MAX)
             return next
           })
           break
@@ -391,19 +440,17 @@ function App(): React.JSX.Element {
 
   function novaConversa(): void {
     // A memória em arquivo (perfil, diário, procedimentos) não é afetada —
-    // isto só encerra a sessão de conversa atual e limpa a tela.
+    // isto só encerra a sessão de conversa atual. A limpeza da tela em si
+    // vem do evento 'nova-conversa' (main → onEvent acima), que é a mesma
+    // via usada pelo arnês de testes — uma fonte só de verdade.
     window.mikoshi.novaConversa()
-    setItems([])
-    setBusy(false)
-    setActivity(null)
-    setCost(0)
   }
 
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-3">
         <div className="flex items-baseline gap-3">
-          <h1 className="text-lg font-semibold tracking-wide text-cyan-400">MIKOSHI</h1>
+          <h1 className="mikoshi-mono text-lg font-semibold tracking-wide text-cyan-400">MIKOSHI</h1>
           <span className="hidden text-xs text-zinc-500 sm:inline">Fase 1 · voz</span>
         </div>
         <div className="relative flex items-center">
@@ -434,74 +481,84 @@ function App(): React.JSX.Element {
             />
           )}
         </div>
-        <button
-          onClick={novaConversa}
-          title="Começa uma conversa nova. A memória (perfil, diário, procedimentos) continua intacta."
-          className="rounded px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300"
-        >
-          🧹 nova conversa
-        </button>
-        <label
-          title="Abrir a Mikoshi sozinha quando o Windows ligar. Desligado por padrão — só muda se você marcar."
-          className="hidden cursor-pointer items-center gap-1.5 rounded px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300 sm:flex"
-        >
-          <input
-            type="checkbox"
-            checked={autostart}
-            onChange={(e) => window.mikoshi.definirAutostart(e.target.checked)}
-            className="h-3 w-3"
-          />
-          iniciar com o Windows
-        </label>
-        {orcamento &&
-          (editandoLimite ? (
-            <input
-              autoFocus
-              type="number"
-              min={1}
-              step="1"
-              defaultValue={orcamento.limiteUsd}
-              onChange={(e) => setLimiteDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') salvarLimiteOrcamento()
-                if (e.key === 'Escape') setEditandoLimite(false)
-              }}
-              onBlur={salvarLimiteOrcamento}
-              className="hidden w-16 rounded bg-zinc-900 px-1.5 py-1 text-xs text-zinc-200 outline-none ring-1 ring-cyan-700 sm:inline"
-            />
-          ) : (
-            <button
-              onClick={() => {
-                setLimiteDraft(String(orcamento.limiteUsd))
-                setEditandoLimite(true)
-              }}
-              title={
-                `Mês ${orcamento.mes} · uso real US$ ${orcamento.realUsd.toFixed(2)} · testes US$ ${orcamento.testeUsd.toFixed(2)}\n` +
-                (Object.entries(orcamento.porModelo)
-                  .sort(([, a], [, b]) => b - a)
-                  .map(([m, v]) => `${m.replace(/^claude-/, '')}: US$ ${v.toFixed(2)}`)
-                  .join('\n') || 'sem uso ainda') +
-                '\n\nClique para mudar o limite mensal.'
-              }
-              className={`hidden rounded px-2 py-1 text-xs hover:bg-zinc-900 sm:inline ${
-                orcamento.fracao >= 1
-                  ? 'text-red-400'
-                  : orcamento.fracao >= 0.8
-                    ? 'text-amber-400'
-                    : 'text-zinc-500'
-              }`}
-            >
-              mês US$ {orcamento.totalUsd.toFixed(2)} / {orcamento.limiteUsd.toFixed(0)}
-            </button>
-          ))}
-        {model && (
-          <span
-            title={motivoModelo ? `escolhido porque: ${motivoModelo}` : undefined}
-            className="hidden rounded bg-zinc-900 px-2 py-1 text-xs text-zinc-400 lg:inline"
+        <div className="mikoshi-anel-achatado flex items-center gap-0.5 px-1 py-0.5">
+          <button
+            onClick={novaConversa}
+            title="Começa uma conversa nova. A memória (perfil, diário, procedimentos) continua intacta."
+            className="rounded-full px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-800/70 hover:text-zinc-300"
           >
-            {model.replace(/^claude-/, '')}
-          </span>
-        )}
+            🧹 nova conversa
+          </button>
+          <span className="mikoshi-anel-divisor" />
+          <label
+            title="Abrir a Mikoshi sozinha quando o Windows ligar. Desligado por padrão — só muda se você marcar."
+            className="hidden cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-800/70 hover:text-zinc-300 sm:flex"
+          >
+            <input
+              type="checkbox"
+              checked={autostart}
+              onChange={(e) => window.mikoshi.definirAutostart(e.target.checked)}
+              className="h-3 w-3"
+            />
+            iniciar com o Windows
+          </label>
+          {orcamento && (
+            <>
+              <span className="mikoshi-anel-divisor hidden sm:block" />
+              {editandoLimite ? (
+                <input
+                  autoFocus
+                  type="number"
+                  min={1}
+                  step="1"
+                  defaultValue={orcamento.limiteUsd}
+                  onChange={(e) => setLimiteDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') salvarLimiteOrcamento()
+                    if (e.key === 'Escape') setEditandoLimite(false)
+                  }}
+                  onBlur={salvarLimiteOrcamento}
+                  className="hidden w-16 rounded-full bg-zinc-900 px-2 py-1 text-xs text-zinc-200 outline-none ring-1 ring-cyan-700 sm:inline"
+                />
+              ) : (
+                <button
+                  onClick={() => {
+                    setLimiteDraft(String(orcamento.limiteUsd))
+                    setEditandoLimite(true)
+                  }}
+                  title={
+                    `Mês ${orcamento.mes} · uso real US$ ${orcamento.realUsd.toFixed(2)} · testes US$ ${orcamento.testeUsd.toFixed(2)}\n` +
+                    (Object.entries(orcamento.porModelo)
+                      .sort(([, a], [, b]) => b - a)
+                      .map(([m, v]) => `${m.replace(/^claude-/, '')}: US$ ${v.toFixed(2)}`)
+                      .join('\n') || 'sem uso ainda') +
+                    '\n\nClique para mudar o limite mensal.'
+                  }
+                  className={`mikoshi-mono hidden rounded-full px-2.5 py-1 text-xs hover:bg-zinc-800/70 sm:inline ${
+                    orcamento.fracao >= 1
+                      ? 'text-red-400'
+                      : orcamento.fracao >= 0.8
+                        ? 'text-amber-400'
+                        : 'text-zinc-500'
+                  }`}
+                >
+                  mês US$ {orcamento.totalUsd.toFixed(2)} / {orcamento.limiteUsd.toFixed(0)}
+                </button>
+              )}
+            </>
+          )}
+          {model && (
+            <>
+              <span className="mikoshi-anel-divisor hidden lg:block" />
+              <span
+                title={motivoModelo ? `escolhido porque: ${motivoModelo}` : undefined}
+                className="mikoshi-mono hidden rounded-full px-2.5 py-1 text-xs text-zinc-400 lg:inline"
+              >
+                {model.replace(/^claude-/, '')}
+              </span>
+            </>
+          )}
+        </div>
       </header>
 
       <main className="flex-1 overflow-y-auto px-5 py-4">
@@ -517,7 +574,7 @@ function App(): React.JSX.Element {
             switch (item.kind) {
               case 'user':
                 return (
-                  <div key={item.id} className="flex justify-end">
+                  <div key={item.id} className="mikoshi-materializar flex justify-end">
                     <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-cyan-950/60 px-4 py-2 text-sm text-cyan-50 ring-1 ring-cyan-800/40">
                       {item.porVoz && <span className="mr-1.5 opacity-60">🎙</span>}
                       {item.text}
@@ -526,25 +583,22 @@ function App(): React.JSX.Element {
                 )
               case 'assistant':
                 return (
-                  <div key={item.id} className="max-w-[92%]">
+                  <div key={item.id} className="mikoshi-materializar max-w-[92%]">
                     <Markdown text={item.text} />
                     {!item.done && <span className="animate-pulse text-cyan-400">▍</span>}
                   </div>
                 )
               case 'tool':
                 return (
-                  <ToolCard
-                    key={item.id}
-                    request={item.request}
-                    state={item.state}
-                    onRespond={respondTool}
-                  />
+                  <div key={item.id} className="mikoshi-materializar">
+                    <ToolCard request={item.request} state={item.state} onRespond={respondTool} />
+                  </div>
                 )
               case 'note':
                 return (
                   <p
                     key={item.id}
-                    className={`text-center text-xs ${item.error ? 'text-red-400' : 'text-zinc-500'}`}
+                    className={`mikoshi-materializar text-center text-xs ${item.error ? 'text-red-400' : 'text-zinc-500'}`}
                   >
                     {item.text}
                   </p>
@@ -599,7 +653,7 @@ function App(): React.JSX.Element {
             Enviar
           </button>
         </div>
-        <p className="mx-auto mt-1.5 max-w-3xl text-right text-[11px] text-zinc-600">
+        <p className="mikoshi-mono mx-auto mt-1.5 max-w-3xl text-right text-[11px] text-zinc-600">
           sessão US$ {cost.toFixed(4)}
           {orcamento && (
             <>
