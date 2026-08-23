@@ -13,6 +13,7 @@ import { ComputadorService } from './computador'
 import { criarFerramentas } from './ferramentas'
 import { ArnesTestes } from './arnesTestes'
 import { Lembretes } from './lembretes'
+import { Orcamento } from './orcamento'
 import { RegistradorDeTurno, type Origem } from './turno'
 import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
@@ -33,6 +34,7 @@ const ferramentasDir = join(baseDir, 'ferramentas')
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 const estadoPath = join(baseDir, 'estado.json')
 const lembretesPath = join(baseDir, 'lembretes.json')
+const configPath = join(baseDir, 'config.json')
 const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
 
@@ -42,6 +44,7 @@ let voz: VoiceService | null = null
 let percepcao: PercepcaoService | null = null
 let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
+let orcamento: Orcamento | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
 let tray: Tray | null = null
@@ -161,6 +164,10 @@ function criarTray(): void {
 
 function atualizarTray(): void {
   if (!tray) return
+  if (orcamento) {
+    const r = orcamento.resumo()
+    tray.setToolTip(`Mikoshi · US$ ${r.totalUsd.toFixed(2)} este mês`)
+  }
   tray.setContextMenu(
     Menu.buildFromTemplate([
       {
@@ -234,6 +241,36 @@ function alimentarFala(evt: MikoshiEvent): void {
     const resto = divisor.finalizar()
     if (resto) falarSentenca(resto)
     sentencasFaladas = 0
+  }
+}
+
+function emitirOrcamento(): void {
+  if (!orcamento) return
+  emitToRenderer({ kind: 'orcamento', resumo: orcamento.resumo() })
+}
+
+/**
+ * Chamado depois de cada turno registrado (via `aoFinalizar` do
+ * RegistradorDeTurno): soma no orçamento do mês, atualiza a UI e a bandeja, e
+ * fala uma vez por patamar cruzado (80% avisa, 90% avisa e trava no Haiku —
+ * ver orcamento.ts e agent.ts).
+ */
+function tratarOrcamentoPosTurno(): void {
+  if (!orcamento) return
+  emitirOrcamento()
+  atualizarTray()
+  let patamar: number | null
+  while ((patamar = orcamento.proximoAvisoPendente()) !== null) {
+    orcamento.marcarAvisado(patamar)
+    const r = orcamento.resumo()
+    const aviso =
+      patamar >= 90
+        ? `Atenção: o orçamento do mês passou de ${patamar}%. US$ ${r.totalUsd.toFixed(2)} de ${r.limiteUsd.toFixed(2)}. Vou responder no modelo econômico até o mês virar.`
+        : `Aviso: o orçamento do mês passou de ${patamar}%. US$ ${r.totalUsd.toFixed(2)} de ${r.limiteUsd.toFixed(2)}.`
+    auditoria.write('orcamento-aviso', { patamar, mes: r.mes, totalUsd: r.totalUsd, limiteUsd: r.limiteUsd })
+    emitToRenderer({ kind: 'nota', texto: `💸 ${aviso}` })
+    mainWindow?.show()
+    void falar(aviso)
   }
 }
 
@@ -318,6 +355,9 @@ app.whenReady().then(async () => {
   const lixeira = new Lixeira(backupDir)
   const memoria = new MemoriaService(memoriaDir)
   const estadoSessao = new EstadoSessao(estadoPath)
+  // Soma o gasto do mês pelos logs já existentes; a partir daqui, incrementa
+  // por turno (ver `registrador` abaixo). Ver docs/G3-ORCAMENTO.md.
+  orcamento = new Orcamento({ logDir, configPath, log: auditoria })
 
   computador = new ComputadorService({
     log: auditoria,
@@ -352,7 +392,8 @@ app.whenReady().then(async () => {
     computador,
     lembretes,
     (url) => shell.openExternal(url),
-    (caminho) => shell.openPath(caminho)
+    (caminho) => shell.openPath(caminho),
+    orcamento
   )
 
   /**
@@ -370,6 +411,7 @@ app.whenReady().then(async () => {
       resumeSessionId,
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
+      emModoEconomico: () => orcamento?.emModoEconomico() ?? false,
       emit: (evt) => {
         registrador?.observar(evt)
         alimentarFala(evt)
@@ -379,8 +421,12 @@ app.whenReady().then(async () => {
   }
 
   // Um registro por turno (pergunta, resposta, ferramentas, custo) — é o que
-  // permite comparar modelos com medida em vez de impressão.
-  registrador = new RegistradorDeTurno(auditoria)
+  // permite comparar modelos com medida em vez de impressão. `aoFinalizar`
+  // alimenta o orçamento do mês, sem reler os logs a cada turno.
+  registrador = new RegistradorDeTurno(auditoria, (resumo) => {
+    orcamento?.registrar(resumo.origem, resumo.modelo, resumo.custoDoTurno)
+    tratarOrcamentoPosTurno()
+  })
 
   const sessaoDeHoje = estadoSessao.sessaoParaRetomar()
   agent = await criarAgente(sessaoDeHoje)
@@ -444,6 +490,17 @@ app.whenReady().then(async () => {
 
   ipcMain.on('config:autostart', (_event, ligado: boolean) => {
     definirAutostart(ligado === true)
+  })
+
+  ipcMain.on('config:pedir-orcamento', () => {
+    emitirOrcamento()
+  })
+
+  ipcMain.on('config:limite-orcamento', (_event, usd: number) => {
+    if (typeof usd === 'number' && Number.isFinite(usd) && usd > 0) {
+      orcamento?.definirLimiteMensal(usd)
+      emitirOrcamento()
+    }
   })
 
   ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {

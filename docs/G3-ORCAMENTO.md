@@ -3,7 +3,15 @@
 > Ela sabe quanto custou este mês, separa uso real de teste e por modelo, e avisa sozinha ao se aproximar do limite — sem nada para clicar.
 > **Critério de aceite:** o rodapé mostra o gasto do mês com o limite; ao cruzar 80% ela avisa por voz uma vez; "Mikoshi, quanto gastei esse mês?" responde com número certo; a soma bate com o console da Anthropic no fim do primeiro mês (tolerância de ~10%).
 
-**Status:** planejado em 2026-08-22 · **Base:** roteador de modelos commitado (`808f935`); log por turno já carrega custo, modelo e uso de cache.
+**Status:** implementado em 2026-08-22 · **Base:** roteador de modelos commitado (`808f935`); log por turno já carrega custo, modelo e uso de cache.
+
+## 0. Decisões do Jean (2026-08-22)
+
+- **Limite mensal: US$ 20** (não os US$ 50 que eu sugeri).
+- **Ao passar de 90%: trava no Haiku** até o mês virar — não só avisar. Escolheu a opção mais estrita das duas que propus.
+- **Teste conta no limite** — como eu recomendei.
+
+Com a trava em 90%, os dois patamares de aviso por voz viraram **80% (só avisa) e 90% (avisa e trava)** — o desenho original com 80/100% foi ajustado para casar com a decisão.
 
 ## 1. Por que agora (evidência dos logs)
 
@@ -29,59 +37,61 @@ E um furo menor: `turno.modelo` é o modelo da abertura da sessão (`session-ini
 | Decisão | Escolha | Por quê |
 |---|---|---|
 | **Onde nasce o custo por turno** | No `agent.ts`, onde chega `total_cost_usd`: guarda o acumulado anterior da sessão e emite `custoDoTurno = atual − anterior` dentro de `turn-done` (além do acumulado, que a UI já usa). Sessão nova ou acumulado menor que o anterior → série nova. | Fonte única de verdade. Todo consumidor (UI, registro `turno`, orçamento, arnês) recebe o número certo; ninguém mais refaz o delta — e ninguém repete o erro. |
-| **Base do orçamento** | O registro `turno` do log (já tem `origem` jean/teste, `ferramentas`, `modelo`), ganhando `custoDoTurno`. O orçamento lê **só** esse evento. | Um evento, uma soma. Evita cruzar `turn-result` com `turno` por ordem de linha (são gravados em ordem `turn-result` → `turno`, o que induz erro de off-by-one — o protótipo caiu nisso). |
+| **Base do orçamento** | O `turn-result` do log — não o `turno`. Mudou de plano durante a implementação: ver §5, o `turno` sozinho perdia 41 de 148 turnos de agosto. `turn-result` carrega `custoDoTurno` e `modelo` diretamente; o `turno` imediatamente seguinte (quando existe) só é consultado para saber a origem. | `turn-result` é escrito incondicionalmente a cada resultado da SDK, sem depender do estado do registrador de turno — é a fonte que não pode ficar muda. |
 | **Modelo atribuído ao turno** | O que **terminou** o turno. `turno.ts` passa a observar `modelo-trocado`. | Um turno pode subir de Haiku para Sonnet no meio; o que responde (e pesa) é o último. Atribuição simples e documentada, melhor que rateio inventado. |
-| **Dados anteriores a esta mudança** | Fallback para turnos sem `custoDoTurno`: delta de `turn-result` por `sessionId`, como no protótipo. Só para os dias já gravados; some quando o mês virar. | Este mês já tem US$ 6,54 — mostrar zero seria mentir. Vinte linhas, já provadas sobre 147 turnos. |
-| **Agregação** | `src/main/orcamento.ts`: no boot lê os `.jsonl` do mês corrente (arquivos são por dia local — basta o prefixo `AAAA-MM-`), soma em memória por dia × origem × modelo; depois **incrementa a cada `turn-done`**, sem reler. | Leitura única e barata; o resto é soma incremental. Mês civil em hora local, coerente com o nome dos arquivos de log. |
-| **Onde guarda limite e avisos** | `~/Mikoshi/config.json` (novo): `{ orcamentoMensalUsd, avisos: { "2026-08": [80, 100] } }`. Leitura tolerante: arquivo corrompido = padrão, nunca derruba o app (mesmo padrão de `lembretes.json`). | Hoje não há config persistida além de `estado.json`/`lembretes.json` (autostart mora no atalho da pasta Startup). Os patamares avisados ficam por mês: não repete a cada boot, e reseta sozinho no dia 1. |
-| **Limite padrão** | **US$ 50/mês**, aviso aos **80%** e aos **100%**. Ajustável por voz e na UI. | `PLANEJAMENTO.md` estima US$ 15–60/mês "dominado pela API". 50 fica no topo da faixa típica sem ser o teto. **Decisão do Jean** (§5). |
-| **O que conta no limite** | **Tudo** — teste incluso. A UI mostra "dos quais US$ X em testes". | O limite é sobre o que a Anthropic cobra, e ela cobra os testes também. Esconder o teste do total seria enganar; mostrar a divisão é honesto. |
-| **Ao passar do limite** | **Avisar, não bloquear.** Chip do custo fica vermelho, ela fala uma vez. | A Mikoshi parar de funcionar no meio do mês é pior que o aviso; é dinheiro do Jean e decisão dele. Um "modo econômico" (roteador travado em Haiku ao passar) fica como opção futura — perde qualidade justo no caso do lembrete que medimos. |
-| **Canal do aviso** | O mesmo do lembrete: `mainWindow.show()` + `falar()` + nota no chat. | Já existe, já é "ela procura o Jean". Nenhum botão, nenhuma janela nova. |
-| **Por voz** | Duas ferramentas MCP: `consultar_gastos` (leitura, **livre**) e `definir_orcamento_mensal` (escreve config, **reversível** → livre, sem confirmação). Entram em `FERRAMENTAS_MIKOSHI_LIVRES`; `scripts/verificar-ferramentas.mjs` cobra. | Princípio do projeto: *"não quero precisar clicar em um botão"*. "Quanto gastei?" e "meu limite é 30 dólares" são conversa, não configuração. |
+| **Dados anteriores a esta mudança** | Fallback dentro de `lerQuantiasDoMes`: delta de `turn-result` por `sessionId`, quando `custoDoTurno` não existe na linha. Só para os dias já gravados; some conforme saem da janela do mês. | Este mês já tinha ~US$ 6,6 gastos de verdade — mostrar zero seria mentir. |
+| **Agregação** | `src/main/orcamento.ts`: no boot lê os `.jsonl` do mês corrente (arquivos são por dia local — basta o prefixo `AAAA-MM`), soma em memória por origem × modelo; depois **incrementa a cada turno finalizado**, sem reler. | Leitura única e barata; o resto é soma incremental. Mês civil em hora local, coerente com o nome dos arquivos de log. |
+| **Onde guarda limite e avisos** | `~/Mikoshi/config.json` (novo): `{ orcamentoMensalUsd, avisos: { "2026-08": [80, 90] } }`. Leitura tolerante: arquivo corrompido = padrão, nunca derruba o app (mesmo padrão de `lembretes.json`). | Hoje não há config persistida além de `estado.json`/`lembretes.json` (autostart mora no atalho da pasta Startup). Os patamares avisados ficam por mês: não repete a cada boot, e reseta sozinho no dia 1. |
+| **Limite padrão** | **US$ 20/mês**, aviso aos **80%** e trava no Haiku aos **90%**. Ajustável por voz e na UI. | **Decisão do Jean** (2026-08-22) — mais apertado que os US$ 50 que sugeri, e mais estrito que "só avisar". |
+| **O que conta no limite** | **Tudo** — teste incluso. A UI mostra "dos quais US$ X em testes". | Decisão do Jean, como eu recomendei: o limite é sobre o que a Anthropic cobra, e ela cobra os testes também. |
+| **Ao passar de 90%** | **Trava o roteador no Haiku** até o mês virar — não só avisa. `agent.ts` consulta `emModoEconomico()` a cada decisão de roteamento; sobrepõe até um pedido explícito de Opus ("pensa com calma"). `MIKOSHI_MODEL` continua sendo a única válvula de escape, por ser uma decisão pontual e explícita do Jean, fora do roteador. | Decisão do Jean, a mais estrita das duas que propus. Risco documentado em §6: também trava tarefas de código/PC, não só conversa. |
+| **Canal do aviso** | O mesmo do lembrete: `mainWindow.show()` + `falar()` + nota no chat, mais um registro `orcamento-aviso` no log de auditoria (faltava no primeiro rascunho — sem ele não dava para confirmar que o aviso disparou de verdade, só que o patamar tinha sido marcado). | Já existe, já é "ela procura o Jean". Nenhum botão, nenhuma janela nova. |
+| **Por voz** | Duas ferramentas MCP: `consultar_gastos` (leitura, **livre**) e `definir_orcamento_mensal` (escreve config, **reversível** → livre, sem confirmação). Entram em `FERRAMENTAS_MIKOSHI_LIVRES`; `scripts/verificar-ferramentas.mjs` cobra. Seção curta no system prompt nomeando as duas — adicionada depois que o teste pegou o Haiku usando `lembrar` em vez de `definir_orcamento_mensal` uma vez (§5). | Princípio do projeto: *"não quero precisar clicar em um botão"*. "Quanto gastei?" e "meu limite é 30 dólares" são conversa, não configuração. |
 | **Tabela de preços** | **Não mantemos.** O número é o `total_cost_usd` do SDK. | Já existe e acompanha os modelos; manter tabela própria (inclusive o promocional do Sonnet até 31/08) é fonte de divergência. Ressalva em §6. |
 
 ## 3. Etapas
 
 | Etapa | O que | Onde | Testes |
 |---|---|---|---|
-| **3.1 Delta na origem** | `agent.ts` guarda `custoAcumuladoSessao`; `turn-done` ganha `custoDoTurno`; reinício/queda do acumulado abre série nova. `turno.ts` grava `custoDoTurno` e passa a observar `modelo-trocado`. Arnês (`testar-modelo.mjs`) passa a usar `custoDoTurno` em vez de recalcular. | `agent.ts`, `turno.ts`, `shared/types.ts`, `scripts/testar-modelo.mjs` | delta correto em sequência; sessão nova zera; acumulado que cai → série nova; modelo do turno = o que terminou (sobe Haiku→Sonnet no meio, registra Sonnet) |
-| **3.2 Agregador** | `orcamento.ts`: `carregarMes()` lê os `.jsonl` do mês (com fallback para turnos antigos), `registrar(turno)` incrementa, `resumo()` devolve `{ totalUsd, realUsd, testeUsd, porModelo, porDia, limiteUsd, fracao }`. | `src/main/orcamento.ts` | logs sintéticos: soma por origem/modelo/dia; mês virando no dia 1; arquivo corrompido ignorado; linha inválida pulada; fallback bate com o protótipo |
-| **3.3 Config** | `config.json` com leitura tolerante; `orcamentoMensalUsd` (padrão 50) e `avisos` por mês. | `src/main/config.ts` | padrão quando ausente/corrompido; grava e relê; avisos por mês não vazam para o seguinte |
-| **3.4 Avisos** | Ao registrar um turno, se `fracao` cruzou 0,8 ou 1,0 e o patamar ainda não foi avisado no mês: marca no config, `mainWindow.show()`, `falar("Passamos de 80% do orçamento do mês: 41 dólares de 50.")`, nota no chat, evento `orcamento` para a UI. | `index.ts` (onde o lembrete já faz isso) | dispara uma vez por patamar; não dispara de novo no boot seguinte; 100% sem 80% antes (salto) avisa os dois |
-| **3.5 UI** | Rodapé: `sessão US$ 0,04 · mês US$ 6,54 / 50` com cor por faixa (cinza → âmbar ≥80% → vermelho ≥100%); tooltip com divisão por modelo e "dos quais US$ X em testes". Campo do limite nas configurações, ao lado do autostart. Tooltip do tray: `Mikoshi · US$ 6,54 este mês`. Evento novo `{ kind: 'orcamento', resumo }` no boot e a cada turno. | `App.tsx`, `types.ts`, `preload`, `index.ts` (`atualizarTray`) | visual — Jean confere no app |
-| **3.6 Por voz** | `consultar_gastos` e `definir_orcamento_mensal` no servidor MCP dela; ambas na lista de livres; trecho curto no system prompt ("você sabe quanto custou este mês; se perguntarem, consulte"). | `agent.ts` (ferramentas), `risco.ts` (lista), system prompt | `verificar-ferramentas.mjs` passa; teste ao vivo pelo arnês: "quanto gastei esse mês?" usa a ferramenta e responde o número do resumo |
-| **3.7 Relatório CLI** *(opcional)* | `scripts/relatorio-custo.mjs [AAAA-MM]`: imprime por dia × origem × modelo. Lê o log direto, mesmo formato. | `scripts/` | roda sobre os logs atuais e bate com a UI |
+| **3.1 Delta na origem** | `agent.ts` guarda `custoAcumuladoSessao`; `turn-result`/`turn-done` ganham `custoDoTurno`; reinício/queda do acumulado abre série nova; reset explícito no `session-init`. `turno.ts` grava `custoDoTurno` e passa a observar `modelo-trocado`. Arnês (`testar-modelo.mjs`) usa `custoDoTurno` em vez de recalcular. | `agent.ts`, `turno.ts`, `shared/types.ts`, `scripts/testar-modelo.mjs` | delta correto em sequência; sessão nova zera; acumulado que cai → série nova; modelo do turno = o que terminou (sobe Haiku→Sonnet no meio, registra Sonnet) |
+| **3.2 Agregador** | `orcamento.ts`: `lerQuantiasDoMes()` varre os `.jsonl` do mês a partir do `turn-result` (ver §5 — mudou de `turno` para `turn-result` no meio da implementação), `registrar()` incrementa em memória, `resumo()` devolve `{ mes, totalUsd, realUsd, testeUsd, porModelo, limiteUsd, fracao }`. **Cortado do escopo original:** `porDia` (soma por dia) — não pedido no critério de aceite, fácil de adicionar depois se fizer falta. | `src/main/orcamento.ts` | 25 asserções: soma por origem/modelo; formato novo e antigo juntos; turno órfão (o bug de verdade); linha e arquivo corrompidos; mês virando com relógio injetado; config persistindo entre instâncias |
+| **3.3 Config** | Config vive dentro da própria `Orcamento` (não um arquivo `config.ts` separado como o plano original previa): leitura tolerante, `orcamentoMensalUsd` (padrão 20) e `avisos` por mês. | `src/main/orcamento.ts` | padrão quando ausente/corrompido; grava e relê numa instância nova; avisos por mês não vazam para o seguinte |
+| **3.4 Avisos** | A cada turno finalizado, se a fração cruzou 80% ou 90% e o patamar ainda não foi avisado no mês: marca, `auditoria.write('orcamento-aviso', ...)`, `mainWindow.show()`, `falar(...)`, nota no chat, evento `orcamento` para a UI. | `index.ts` (`tratarOrcamentoPosTurno`, mesmo padrão do lembrete) | dispara uma vez por patamar; não dispara de novo depois de marcado; salto direto a 95% avisa os dois patamares, o mais urgente (90) primeiro |
+| **3.5 UI** | Rodapé: `sessão US$ 0,04 · mês US$ 6,70 / 20` com cor por faixa (cinza → âmbar ≥80% → vermelho ≥100%); chip no cabeçalho com o mesmo número, tooltip com divisão por modelo e testes, clicável para editar o limite. Tooltip do tray: `Mikoshi · US$ 6,70 este mês`. Evento `{ kind: 'orcamento', resumo }` pedido no mount (mesmo padrão do autostart) e emitido a cada turno. | `App.tsx`, `types.ts`, `preload`, `index.ts` (`atualizarTray`) | visual — Jean confere no app; dado por trás confirmado pelo arnês |
+| **3.6 Por voz** | `consultar_gastos` e `definir_orcamento_mensal` no servidor MCP dela; ambas na lista de livres; seção "ORÇAMENTO" no system prompt. | `agent.ts` (ferramentas + prompt), `risco.ts` (lista) | `verificar-ferramentas.mjs` passa; confirmado ao vivo pelo arnês, incluindo o modo econômico travando um pedido explícito de Opus |
+| **3.7 Relatório CLI** | **Não implementado.** | — | O chip do cabeçalho com tooltip por modelo já cobre a necessidade; sem pedido concreto para justificar mais um script. |
 
-Ordem: 3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6 → 3.7. As três primeiras são o núcleo e dá para commitar sozinhas (o arnês já melhora com 3.1). Estimativa: um dia de trabalho; 3.1–3.3 na primeira metade.
+Ordem seguida: 3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6, num único dia (2026-08-22) — a etapa 3.2 exigiu uma segunda passada no meio do caminho (ver §5).
 
-## 4. Verificação de ponta a ponta
+## 4. Verificação feita
 
-1. `npm run typecheck`, testes unitários novos, `scripts/verificar-ferramentas.mjs`.
-2. Subir o app: rodapé mostra o mês com os US$ 6,54 já gastos (fallback funcionando) e o limite.
-3. Pelo arnês: "quanto gastei esse mês?" → número igual ao do rodapé. "Meu limite é 20 dólares" → rodapé muda, config gravado.
-4. Forçar o aviso sem gastar: `MIKOSHI_ORCAMENTO_USD=1` na subida (variável de teste, mesma família de `MIKOSHI_TESTE`) → no primeiro turno ela fala o aviso de 100%; reiniciar → não fala de novo.
-5. Rodar o roteiro de 10 casos → a parcela "testes" sobe exatamente o custo reportado pelo roteiro (`custoTotal` do script = soma dos `custoDoTurno`, por construção).
+1. `npm run typecheck` limpo; 25 asserções em `testar-orcamento.mjs` (agregação, mês virando, arquivo/linha corrompidos, config persistindo); 31 testes do roteador continuam passando; `scripts/verificar-ferramentas.mjs` OK (22 ferramentas, as 2 novas incluídas).
+2. App no ar: rodapé mostra sessão + mês/limite; chip no cabeçalho com tooltip por modelo, editável.
+3. Pelo arnês: *"quanto eu gastei esse mês?"* → `consultar_gastos`, número batendo com o log. *"meu limite é X"* → `definir_orcamento_mensal`, `config.json` gravado, chip muda.
+4. Modo econômico forçado de verdade: limite temporário em US$ 6,50 (gasto real do mês já passava disso) → aviso de 80% e 90% disparou e ficou no log (`orcamento-aviso`); pedido explícito *"analisa a fundo, com cuidado: implementa uma função"* — que normalmente fixa Opus — **ficou no Haiku**, com o roteador registrando `"orçamento do mês passou de 90% (seria: o Jean pediu capricho)"`. Comportamento confirmado, não só lido no código.
+5. Limite devolvido a US$ 20 e avisos do mês zerados antes de terminar — o valor de teste não fica contaminando o orçamento real.
 
-## 5. Decisões do Jean
+## 5. Bugs encontrados testando (não só no papel)
 
-- **Limite padrão:** US$ 50/mês? (Posso subir com 50 e você ajusta por voz.)
-- **Ao passar de 100%:** só avisar (minha recomendação) ou travar o roteador em Haiku ("modo econômico")?
-- **Teste conta no limite?** Minha posição é sim (é o que a fatura cobra), mostrando a divisão. Se preferir, o limite olha só o uso real.
+- **41 de 148 turnos de agosto não seriam contados.** `RegistradorDeTurno.finalizar()` não escreve o evento `turno` quando não reconhece um turno em andamento (`this.atual` nulo) — acontece quando o app é encerrado no meio de um turno e a sessão retomada recebe um resultado tardio. A primeira versão do agregador somava pelo `turno`, e o teste contra os logs REAIS (não só sintéticos) pegou a diferença: US$ 2,94 contra um esperado de ~US$ 6,6. Corrigido trocando a fonte primária para `turn-result` — escrito incondicionalmente por `agent.ts` a cada resultado da SDK, nunca depende do estado do registrador — consultando o `turno` seguinte (quando existe) só para saber a origem (jean/teste).
+- **A Mikoshi "leu" o `?` do modelo desconhecido e inventou "Opus".** Turnos de antes desta instrumentação existir não têm `modelo` gravado; o agregador rotula esse balde como `'?'`. Perguntada sobre os gastos, ela (Haiku) preencheu a lacuna sozinha e respondeu "Opus: US$ 5,27" — nenhum dado dizia isso. Corrigido rotulando por extenso ("de antes deste registro existir") em vez de deixar um símbolo ambíguo para o modelo interpretar.
+- **Haiku, já em modo econômico, escolheu a ferramenta errada uma vez.** Pedido para mudar o limite via `lembrar` (memória geral) em vez de `definir_orcamento_mensal` — não gravou o novo limite, só uma linha solta no perfil. Aconteceu uma vez em quatro tentativas; as outras três usaram a ferramenta certa. Não é uma falha sistemática, mas é o tipo de coisa que o modo econômico pode tornar mais comum (é exatamente a troca de qualidade por custo que o Jean pediu) — vale observar se voltar a acontecer em uso real.
 
 ## 6. Ressalvas e riscos
 
 | Risco | Mitigação |
 |---|---|
 | `total_cost_usd` do SDK é **estimativa calculada localmente** pela tabela de preços do Claude Code, não a fatura. Pode divergir (arredondamento, cache, promoções). | Critério de aceite inclui conferir contra o console da Anthropic no fim do primeiro mês; se a diferença passar de ~10%, investigar antes de confiar no alerta. |
-| Logs de dias anteriores sem `custoDoTurno` dependem do fallback por `sessionId`. | Fallback testado contra o protótipo (147 turnos, 4 quedas). Morre sozinho na virada do mês. |
+| Logs de dias anteriores sem `custoDoTurno` dependem do fallback por `sessionId` dentro de `lerQuantiasDoMes`. | Fallback coberto por 25 asserções (incluindo o caso do turno órfão, §5) e validado contra os logs reais de agosto. Morre sozinho conforme os logs antigos saem da janela do mês. |
 | Turno que sobe de modelo no meio é atribuído só ao modelo final. | Documentado; "gasto por modelo" é orientativo, o total é exato. |
-| Mês vira enquanto o app está aberto. | `resumo()` recalcula a chave do mês a cada chamada; virou o dia 1, começa limpo e os patamares de aviso são os do mês novo. Teste cobre. |
+| Mês vira enquanto o app está aberto. | `resumo()` recalcula a chave do mês a cada chamada; virou o dia 1, começa limpo e os patamares de aviso são os do mês novo. Testado com relógio injetado (`agora`), sem depender do relógio real. |
 | Dois processos gravando o log no mesmo segundo (arnês + Jean). | Já acontece hoje; `appendFileSync` linha a linha, e o agregador pula linha inválida. |
+| Modo econômico trava TUDO no Haiku, inclusive edição de código e controle do PC. | Decisão explícita do Jean ("trava no Haiku"), não uma escolha minha — mas vale registrar: perto do fim de um mês apertado, uma tarefa de código ou um clique no PC também sai no modelo mais fraco, não só a conversa. Se isso incomodar na prática, dá para abrir uma exceção (ex.: `trabalhar_no_projeto` e `controlar_o_pc` continuam escalando mesmo em modo econômico) — não implementado agora porque não foi pedido. |
 
 ## 7. Fora deste plano
 
-- Bloqueio duro ao passar do limite (decisão em §5; se vier, é uma flag no roteador, não aqui).
+- Bloqueio duro ao passar do limite — o Jean escolheu travar no Haiku, não bloquear.
 - Custo do Whisper/Kokoro (GPU local, R$ 0 — nada a somar).
-- Previsão ("neste ritmo fecha o mês em US$ X") — fácil de adicionar depois sobre `porDia`, mas não é o critério.
+- Previsão ("neste ritmo fecha o mês em US$ X") — fácil de adicionar depois sobre os totais por dia, mas não é o critério.
+- Exceção do modo econômico para tarefas de código/PC (ver risco em §6) — não implementado porque não foi pedido.
 - Painel/HUD (G.1) e instalador (G.2) — blocos próprios.

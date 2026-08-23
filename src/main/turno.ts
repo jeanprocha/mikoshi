@@ -12,7 +12,10 @@ export type ResumoTurno = {
   ferramentas: string[]
   confirmacoesPedidas: number
   confirmacoesNegadas: number
+  /** Acumulado da sessão inteira no momento deste turno (mantido por depuração). */
   custoUsd: number
+  /** O que ESTE turno custou — é isto que o orçamento mensal soma. */
+  custoDoTurno: number
   duracaoMs: number
   erro?: string
 }
@@ -32,6 +35,9 @@ type Espera = {
  *
  * Também serve de ponto de espera para o arnês de testes: quem manda uma
  * mensagem consegue aguardar o resumo do turno inteiro.
+ *
+ * `aoFinalizar` é o gancho para o orçamento mensal (orcamento.ts): cada turno
+ * finalizado soma no total do mês, sem reler os logs.
  */
 export class RegistradorDeTurno {
   private atual: {
@@ -46,7 +52,10 @@ export class RegistradorDeTurno {
   private modelo = '?'
   private esperas: Espera[] = []
 
-  constructor(private log: AuditLog) {}
+  constructor(
+    private log: AuditLog,
+    private aoFinalizar?: (r: ResumoTurno) => void
+  ) {}
 
   iniciar(pergunta: string, origem: Origem): void {
     this.atual = {
@@ -66,6 +75,12 @@ export class RegistradorDeTurno {
       this.modelo = evt.model
       return
     }
+    // Um turno pode subir de modelo no meio (ver roteador.ts); o que
+    // responde de fato é o que terminou, não o da abertura da sessão.
+    if (evt.kind === 'modelo-trocado') {
+      this.modelo = evt.modelo
+      return
+    }
     if (!this.atual) return
 
     switch (evt.kind) {
@@ -82,15 +97,20 @@ export class RegistradorDeTurno {
         if (!evt.approved) this.atual.confirmacoesNegadas++
         break
       case 'turn-done':
-        this.finalizar(evt.costUsd, evt.durationMs, evt.isError ? evt.errorText : undefined)
+        this.finalizar(
+          evt.costUsd,
+          evt.custoDoTurno,
+          evt.durationMs,
+          evt.isError ? evt.errorText : undefined
+        )
         break
       case 'error':
-        this.finalizar(0, Date.now() - this.atual.inicioEm, evt.message)
+        this.finalizar(0, 0, Date.now() - this.atual.inicioEm, evt.message)
         break
     }
   }
 
-  private finalizar(custoUsd: number, duracaoMs: number, erro?: string): void {
+  private finalizar(custoUsd: number, custoDoTurno: number, duracaoMs: number, erro?: string): void {
     if (!this.atual) return
     const resumo: ResumoTurno = {
       origem: this.atual.origem,
@@ -101,6 +121,7 @@ export class RegistradorDeTurno {
       confirmacoesPedidas: this.atual.confirmacoesPedidas,
       confirmacoesNegadas: this.atual.confirmacoesNegadas,
       custoUsd,
+      custoDoTurno,
       duracaoMs,
       ...(erro ? { erro } : {})
     }
@@ -113,6 +134,8 @@ export class RegistradorDeTurno {
       resposta: resumo.resposta.slice(0, 2000),
       respostaCompleta: resumo.resposta.length > 2000 ? resumo.resposta.length : undefined
     })
+
+    this.aoFinalizar?.(resumo)
 
     for (const e of this.esperas) {
       clearTimeout(e.timer)
@@ -135,6 +158,7 @@ export class RegistradorDeTurno {
           confirmacoesPedidas: this.atual?.confirmacoesPedidas ?? 0,
           confirmacoesNegadas: this.atual?.confirmacoesNegadas ?? 0,
           custoUsd: 0,
+          custoDoTurno: 0,
           duracaoMs: timeoutMs,
           erro: 'tempo esgotado esperando o turno terminar'
         })

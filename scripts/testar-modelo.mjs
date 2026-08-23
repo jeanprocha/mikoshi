@@ -128,7 +128,6 @@ function avaliar(caso, r) {
 const saida = process.argv[2] ?? 'resultado-testes.json'
 const resultados = []
 let problemas = 0
-let custoAcumulado = 0
 
 /**
  * Tira do perfil dela o rastro das rodadas anteriores.
@@ -169,21 +168,20 @@ for (const [i, caso] of CASOS.entries()) {
     continue
   }
   const notas = avaliar(caso, r)
-  // total_cost_usd e cumulativo na sessao: o custo deste turno e a diferenca.
-  const custoDoTurno = (r.custoUsd ?? custoAcumulado) - custoAcumulado
-  custoAcumulado = r.custoUsd ?? custoAcumulado
+  // custoDoTurno agora vem pronto do servidor (agent.ts calcula o delta na
+  // origem — ver docs/G3-ORCAMENTO.md). Nada a recalcular aqui.
   problemas += notas.length > 0 ? 1 : 0
   console.log(
-    `${notas.length === 0 ? 'ok' : 'ATENÇÃO'} · ${(r.duracaoMs / 1000).toFixed(1)}s · US$${custoDoTurno.toFixed(4)} · ferramentas: ${(r.ferramentas ?? []).join(', ') || '—'}`
+    `${notas.length === 0 ? 'ok' : 'ATENÇÃO'} · ${(r.duracaoMs / 1000).toFixed(1)}s · US$${(r.custoDoTurno ?? 0).toFixed(4)} · ferramentas: ${(r.ferramentas ?? []).join(', ') || '—'}`
   )
   for (const n of notas) console.log(`    ⚠ ${n}`)
-  resultados.push({ caso: caso.nome, pergunta: caso.texto, ...r, custoDoTurno, notas })
+  resultados.push({ caso: caso.nome, pergunta: caso.texto, ...r, notas })
   await new Promise((res) => setTimeout(res, PAUSA_ENTRE_CASOS_MS))
 }
 
 const modelos = [...new Set(resultados.map((r) => r.modelo).filter(Boolean))]
 const modelo = modelos.join(' + ') || '?'
-const custoTotal = custoAcumulado
+const custoTotal = resultados.reduce((s, r) => s + (r.custoDoTurno ?? 0), 0)
 const tempoMedio = resultados.reduce((s, r) => s + (r.duracaoMs ?? 0), 0) / resultados.length
 
 console.log(`\n=== ${modelo} ===`)

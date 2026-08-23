@@ -85,7 +85,7 @@ Etapa 3.4: pasta `~/Mikoshi/ferramentas/<nome>/servidor.mjs` (JS puro, sem build
 ### G. Alma — HUD, instalador, custo — **G** · inicia: eu (decisões pontuais do Jean)
 1. HUD: overlay compacto sempre visível, animação de voz (nível do mic / fala), tema.
 2. Instalador: empacotar Electron + sidecar Python (venv e modelos) — ponto espinhoso, planejar com pesquisa antes.
-3. Orçamento mensal: somar custos dos logs, alerta na UI ao passar do limite. **Plano detalhado em [`G3-ORCAMENTO.md`](G3-ORCAMENTO.md)** (2026-08-22) — protótipo do agregador já rodado: US$ 6,54 em dois dias, dos quais US$ 2,70 em testes meus.
+3. ✅ **Orçamento mensal** (2026-08-22): soma o gasto real do mês pelos logs, separa uso real de teste e por modelo, avisa por voz aos 80% e **trava o roteador no Haiku aos 90%** até o mês virar (decisão do Jean — mais estrito que só avisar). Limite padrão US$ 20, ajustável por voz (`consultar_gastos`/`definir_orcamento_mensal`) ou clicando no chip do cabeçalho. Detalhes, decisões e bugs encontrados testando em [`G3-ORCAMENTO.md`](G3-ORCAMENTO.md) — inclui um achado sério: a primeira versão do agregador perdia 41 de 148 turnos de agosto (contava US$ 2,94 em vez de ~US$ 6,6), corrigido antes de reportar como pronto.
 4. Decisão Electron vs Tauri só se a RAM incomodar (§11).
 **Pronto quando:** critério da Fase 4 — "usar todo dia sem abrir o VS Code".
 

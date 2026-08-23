@@ -15,6 +15,17 @@ export type ToolRequest = {
 
 export type VozEstado = 'parado' | 'carregando' | 'pronto' | 'erro'
 
+export type ResumoOrcamento = {
+  mes: string
+  limiteUsd: number
+  totalUsd: number
+  realUsd: number
+  testeUsd: number
+  porModelo: Record<string, number>
+  /** totalUsd / limiteUsd — pode passar de 1. */
+  fracao: number
+}
+
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
   | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
@@ -43,12 +54,17 @@ export type MikoshiEvent =
   | { kind: 'tool-resolved'; id: string; approved: boolean }
   | {
       kind: 'turn-done'
+      /** Acumulado da sessão inteira — o que o rodapé já mostrava. */
       costUsd: number
+      /** O que ESTE turno custou — é isto que o orçamento mensal soma. */
+      custoDoTurno: number
       durationMs: number
       isError: boolean
       errorText?: string
     }
   | { kind: 'error'; message: string }
+  /** Estado do orçamento do mês — emitido no boot e após cada turno. */
+  | { kind: 'orcamento'; resumo: ResumoOrcamento }
 
 export type MikoshiApi = {
   send: (text: string) => void
@@ -75,4 +91,8 @@ export type MikoshiApi = {
   pedirAutostart: () => void
   /** Só muda quando o Jean decide explicitamente pela UI. */
   definirAutostart: (ligado: boolean) => void
+  /** Pede o resumo atual do orçamento (vem via evento 'orcamento'). */
+  pedirOrcamento: () => void
+  /** Muda o limite mensal — só quando o Jean decide, pela UI ou por voz. */
+  definirLimiteOrcamento: (usd: number) => void
 }

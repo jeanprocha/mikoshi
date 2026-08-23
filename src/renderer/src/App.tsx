@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ToolRequest, VozEstado } from '../../shared/types'
+import type { ResumoOrcamento, ToolRequest, VozEstado } from '../../shared/types'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
@@ -53,6 +53,9 @@ function App(): React.JSX.Element {
   const [nivel, setNivel] = useState(0)
   const [mudo, setMudo] = useState(false)
   const [autostart, setAutostart] = useState(false)
+  const [orcamento, setOrcamento] = useState<ResumoOrcamento | null>(null)
+  const [editandoLimite, setEditandoLimite] = useState(false)
+  const [limiteDraft, setLimiteDraft] = useState('')
   const gravadorRef = useRef<Gravador | null>(null)
   const reprodutorRef = useRef<Reprodutor | null>(null)
   const ouvinteRef = useRef<OuvinteDoPc | null>(null)
@@ -254,6 +257,10 @@ function App(): React.JSX.Element {
           setAutostart(evt.ligado)
           break
 
+        case 'orcamento':
+          setOrcamento(evt.resumo)
+          break
+
         case 'backup-feito':
           setItems((prev) => [
             ...prev,
@@ -347,8 +354,15 @@ function App(): React.JSX.Element {
       }
     })
     window.mikoshi.pedirAutostart()
+    window.mikoshi.pedirOrcamento()
     return unsubscribe
   }, [alternarGravacao])
+
+  function salvarLimiteOrcamento(): void {
+    const usd = Number(limiteDraft.replace(',', '.'))
+    if (Number.isFinite(usd) && usd > 0) window.mikoshi.definirLimiteOrcamento(usd)
+    setEditandoLimite(false)
+  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView()
@@ -439,6 +453,47 @@ function App(): React.JSX.Element {
           />
           iniciar com o Windows
         </label>
+        {orcamento &&
+          (editandoLimite ? (
+            <input
+              autoFocus
+              type="number"
+              min={1}
+              step="1"
+              defaultValue={orcamento.limiteUsd}
+              onChange={(e) => setLimiteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') salvarLimiteOrcamento()
+                if (e.key === 'Escape') setEditandoLimite(false)
+              }}
+              onBlur={salvarLimiteOrcamento}
+              className="hidden w-16 rounded bg-zinc-900 px-1.5 py-1 text-xs text-zinc-200 outline-none ring-1 ring-cyan-700 sm:inline"
+            />
+          ) : (
+            <button
+              onClick={() => {
+                setLimiteDraft(String(orcamento.limiteUsd))
+                setEditandoLimite(true)
+              }}
+              title={
+                `Mês ${orcamento.mes} · uso real US$ ${orcamento.realUsd.toFixed(2)} · testes US$ ${orcamento.testeUsd.toFixed(2)}\n` +
+                (Object.entries(orcamento.porModelo)
+                  .sort(([, a], [, b]) => b - a)
+                  .map(([m, v]) => `${m.replace(/^claude-/, '')}: US$ ${v.toFixed(2)}`)
+                  .join('\n') || 'sem uso ainda') +
+                '\n\nClique para mudar o limite mensal.'
+              }
+              className={`hidden rounded px-2 py-1 text-xs hover:bg-zinc-900 sm:inline ${
+                orcamento.fracao >= 1
+                  ? 'text-red-400'
+                  : orcamento.fracao >= 0.8
+                    ? 'text-amber-400'
+                    : 'text-zinc-500'
+              }`}
+            >
+              mês US$ {orcamento.totalUsd.toFixed(2)} / {orcamento.limiteUsd.toFixed(0)}
+            </button>
+          ))}
         {model && (
           <span
             title={motivoModelo ? `escolhido porque: ${motivoModelo}` : undefined}
@@ -545,7 +600,24 @@ function App(): React.JSX.Element {
           </button>
         </div>
         <p className="mx-auto mt-1.5 max-w-3xl text-right text-[11px] text-zinc-600">
-          custo da sessão: US$ {cost.toFixed(4)}
+          sessão US$ {cost.toFixed(4)}
+          {orcamento && (
+            <>
+              {' '}
+              · mês{' '}
+              <span
+                className={
+                  orcamento.fracao >= 1
+                    ? 'text-red-400'
+                    : orcamento.fracao >= 0.8
+                      ? 'text-amber-400'
+                      : undefined
+                }
+              >
+                US$ {orcamento.totalUsd.toFixed(2)} / {orcamento.limiteUsd.toFixed(0)}
+              </span>
+            </>
+          )}
         </p>
       </footer>
     </div>

@@ -6,6 +6,7 @@ import type { Lembretes } from './lembretes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { MemoriaService } from './memoria'
+import type { Orcamento } from './orcamento'
 import type { PercepcaoService } from './percepcao'
 import { trabalharNoProjeto } from './subagenteProjeto'
 
@@ -31,7 +32,8 @@ export function criarFerramentas(
   /** `shell.openExternal` do Electron — injetado para este módulo não depender dele. */
   abrirExterno: (url: string) => Promise<void>,
   /** `shell.openPath` do Electron: devolve '' em sucesso, ou a mensagem de erro. */
-  abrirCaminho: (caminho: string) => Promise<string>
+  abrirCaminho: (caminho: string) => Promise<string>,
+  orcamento: Orcamento
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -375,6 +377,50 @@ export function criarFerramentas(
             return { content: [{ type: 'text' as const, text: await computador.rolar(direcao, cliques) }] }
           } catch (err) {
             return { content: [{ type: 'text' as const, text: String(err) }], isError: true }
+          }
+        }
+      ),
+
+      tool(
+        'consultar_gastos',
+        'Diz quanto já foi gasto com a API este mês, o limite atual e a divisão entre uso real e testes. Use por conta própria sempre que o Jean perguntar quanto ele gastou, quanto falta do orçamento, ou algo parecido — não precisa confirmar antes.',
+        {},
+        async () => {
+          const r = orcamento.resumo()
+          // '?' identifica turnos de ANTES desta instrumentação existir — não
+          // é um modelo real. Rotular sem ambiguidade: a Mikoshi (via Haiku)
+          // já uma vez "leu" o '?' sozinha e inventou "Opus" para preencher a
+          // lacuna — um modelo por extenso ali convida a esse tipo de chute.
+          const porModelo =
+            Object.entries(r.porModelo)
+              .sort(([, a], [, b]) => b - a)
+              .map(([m, v]) =>
+                `${m === '?' ? 'de antes deste registro existir' : m.replace(/^claude-/, '')}: US$ ${v.toFixed(2)}`
+              )
+              .join(', ') || 'nada ainda'
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: `Mês ${r.mes}: US$ ${r.totalUsd.toFixed(2)} de um limite de US$ ${r.limiteUsd.toFixed(2)} (${(r.fracao * 100).toFixed(0)}%). Uso real: US$ ${r.realUsd.toFixed(2)}. Testes: US$ ${r.testeUsd.toFixed(2)}. Por modelo: ${porModelo}.`
+              }
+            ]
+          }
+        }
+      ),
+
+      tool(
+        'definir_orcamento_mensal',
+        'Muda o limite mensal de gasto com a API. Use quando o Jean disser um novo valor (ex.: "meu limite é 30 dólares"), sem precisar confirmar antes.',
+        {
+          limiteUsd: z.number().min(1).max(10000).describe('Novo limite mensal, em dólares.')
+        },
+        async ({ limiteUsd }) => {
+          orcamento.definirLimiteMensal(limiteUsd)
+          return {
+            content: [
+              { type: 'text' as const, text: `Limite mensal ajustado para US$ ${limiteUsd.toFixed(2)}.` }
+            ]
           }
         }
       ),
