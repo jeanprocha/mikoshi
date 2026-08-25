@@ -1,0 +1,155 @@
+# Mikoshi — G.7: Modo trabalho 🛠️
+
+> Você fala com a Mikoshi — e só com ela. "Mikoshi, no DKT, cria a página de suporte." Ela veste a postura de profissional de tecnologia: muda de cor, resolve onde o projeto mora (no Linux, por SSH), abre uma sessão do Claude Code **lá** — invisível, sem terminal na sua frente — e conduz a tarefa pela metodologia: SPEC → discovery → plano em fases → execução → review → documentação. Você recebe marcos pelo console/HUD/voz, aprova o que é irreversível pelo mesmo cartão de sempre, e no fim a atividade inteira vira história na `.IA` do projeto (que mora na Mikoshi, versionada).
+> **Critério de aceite:** (1) uma tarefa real num projeto do Linux sai ponta a ponta sem você ver terminal nenhum — só a conversa com ela; (2) confirmações de ações permanentes chegam como cartão no console (e por voz), iguais às de hoje, mesmo com a execução acontecendo na outra máquina; (3) "para" interrompe, "continua" retoma a mesma sessão; (4) ao fim existe `~/Mikoshi/projetos/<apelido>/.IA/atividades/<data>-<slug>.md` contando a história completa, e o `state/session.md` atualizado; (5) o modo é visível: cores novas no HUD e no console enquanto durar.
+
+**Status:** planejado em 2026-08-23, replanejado três vezes no mesmo dia com o Jean: (a) o `.setup-boss` do DKT foi lido por SSH e o **sistema** dele vira o padrão canônico — a Mikoshi não inventa formato próprio; (b) **nada de terminal visível** — ele fala com a Mikoshi e ela media tudo; (c) **a `.IA` sai de dentro dos projetos** e passa a morar em `~/Mikoshi/projetos/<apelido>/.IA/`, versionável num repo privado dele (§1).
+
+**Verificado de verdade (2026-08-23):** host `linux` (192.168.1.100) acessível por chave via `~/.ssh/config`; `claude` **2.1.159** instalado (`/usr/bin/claude`) e autenticado (`~/.claude/` com histórico); Node **v22.22.2** + npm 10.9.7; DKT em `/home/jean/Documentos/dkt` com `.setup-boss/` seed 2.1 completo (`.IA/` + `contract/verify.sh` etc.). O flag `--permission-prompt-tool` do headless **não existe** no claude 2.1.159 — o que descarta o headless `-p` puro para mediação de permissões e leva ao desenho da ponte (§2).
+
+## 0. As sete exigências do Jean (e onde cada uma mora no plano)
+
+| # | Pedido | Onde |
+|---|---|---|
+| 1 | Memória por projeto: onde está, como executa, tecnologia, .env, VPN, acessos remotos, ambientes, regras de git | `~/Mikoshi/projetos/<apelido>/` — `.IA/` (conhecimento, versionado) + `.env` (segredos, fora do git) — §1, §3.1 |
+| 2 | Metodologia: SPEC, discovery, plano, fases, code review, modelo por ação, subagentes, skills, documentar e manter docs | §4 (metodologia) — artefatos com lugar definido, não comportamento solto |
+| 3 | Sessão gera documentos, progresso visual, checklist, atualiza memória do projeto | §2 (ponte/eventos) + §4.3 |
+| 4 | Cores e o jeito inteiro de pensar/responder/sugerir | §5 |
+| 5 | Sempre Claude Code; Playwright, várias instâncias, comparar branch, SSH com credenciais em .env | §3 (execução remota) + §6 (capacidades por projeto) |
+| 6 | Toda atividade gera documentação final, com lugar de histórico | §4.4 — `.IA/atividades/` (evolução do seed) |
+| 7 | Todo projeto precisa dessa camada de documentação; em projeto novo, criá-la é a prioridade | §1 — regra 0 da metodologia |
+
+## 1. O sistema do `.setup-boss` é o cânone — mas a `.IA` sai do projeto e vem morar na Mikoshi
+
+O que existe no DKT (seed 2.1, em `.setup-boss/`) já resolve a "memória de projeto" melhor do que qualquer formato novo: domínios duráveis (`architecture/`, `environment/`, `standards/`, `decisions/`, `runbooks/`) separados do estado vivo (`state/session.md` — lido PRIMEIRO em toda sessão nova), frontmatter versionado, níveis de confiança, regra anti-segredo (`credential_ref`, nunca o valor), prompts-gatilho (`update-docs.md`) e a parte executável em `contract/` (`profile.yml`, `verify.sh`, `logs.sh`, `rebuild.sh`).
+
+**Decisão final do Jean (2026-08-23, terceira rodada): a pasta NÃO existe mais dentro do projeto.** A `.IA` de cada projeto mora do lado da Mikoshi, em `~/Mikoshi/projetos/<apelido>/.IA/`. Motivos: projetos são compartilhados (essa camada é só dele), e fora do repo do time ela pode ser **versionada sem conflito** — um repositório git privado dele cobrindo `~/Mikoshi/projetos/`. Isso elimina de vez o problema do `.gitignore`/exclude e o risco de a pasta vazar num push.
+
+> Nota de caminho: o Jean citou `~/Mikoshi/backup/projetos/<apelido>/.IA`; o plano usa **`~/Mikoshi/projetos/<apelido>/.IA`** porque `backup/` é onde a lixeira grava cópias automáticas (conteúdo descartável, fora de qualquer versionamento) — misturar a documentação viva ali criaria confusão. Se preferir o caminho literal, é uma constante.
+
+**Consequências de desenho (importantes, resolvidas no §2):**
+- **Leitura**: o projeto executa no Linux, os docs ficam no Windows — a sessão remota não "abre" a `.IA`; a **Mikoshi injeta** o contexto certo pela ponte (session.md + index + domínio da tarefa) no system prompt da sessão. Ela é literalmente a guardiã: escolhe o que a sessão precisa saber.
+- **Escrita**: a sub-sessão **não atualiza documentação** — ela relata; quem escreve na `.IA` é a Mikoshi (no Windows, arquivos locais). Isso coincide com a regra 8 do governance do próprio seed: *"documentation updates are authored by the architect; the executor writes only under an explicit prompt"*. A arquiteta agora é ela.
+- **`contract/`**: os scripts (`verify.sh` etc.) viram **comandos declarados no `profile.yml`** que a Mikoshi executa na máquina do projeto (via ponte/SSH, no cwd do projeto) — o conhecimento fica na `.IA`, a execução acontece onde o projeto mora.
+- **Versionamento**: `~/Mikoshi/projetos/` vira repo git privado do Jean; o **`.env` de cada projeto fica no `.gitignore` desse repo** (credencial nunca versiona, nem em repo privado).
+- **Padronização é a regra, não exceção** (Jean, 2026-08-23): projeto com layout diferente (como o `.setup-boss/` do DKT) passa pelo **onboarding** — "faça o onboarding desse projeto" importa o conteúdo para `~/Mikoshi/projetos/<apelido>/.IA/` (upgradeado para v3), ajusta o `CLAUDE.md` do projeto e move/remove os arquivos antigos (mudanças no repo compartilhado passam pelo fluxo normal de commit, com ok dele). Projeto novo já nasce no padrão.
+
+A Mikoshi vira **operadora e guardiã** desse padrão:
+- Projeto registrado sem `.IA/` → a primeira atividade é o bootstrap/discovery (o seed já traz `system/bootstrap.md`, atualizado na v3 para este layout). Regra 0, inegociável.
+- Toda sessão de trabalho começa por `state/session.md` → `index.md` → domínio relevante (a ordem que o próprio index manda) — lidos localmente e injetados.
+- "Pronto" = o comando `verify` do `profile.yml` passou na máquina do projeto. Fim de atividade = a Mikoshi roda o processo do `prompts/update-docs.md` sobre a `.IA` local.
+- O seed evolui **conosco** (v3): `.IA` externa ao projeto, contrato como comandos declarados, área de atividades (§4.4), `execution_host` (§3.1).
+
+## 2. A ponte — como ela executa lá sem você ver terminal
+
+O problema: os cartões de confirmação da Mikoshi precisam alcançar uma sessão rodando **na outra máquina**, e o headless `-p` do claude 2.1.159 não tem mais mecanismo de mediar permissões para fora. A solução é não usar o CLI cru:
+
+```
+Windows (Mikoshi)                         Linux (192.168.1.100)
+trabalho.ts ── ssh (stdio JSONL) ──► ponte-trabalho.mjs
+   │                                      └─ @anthropic-ai/claude-agent-sdk (local de lá)
+   │  ◄── eventos: progresso, texto,           └─ claude 2.1.159 já autenticado, cwd no projeto
+   │        pedido-de-permissão, custo
+   └──► comandos: mensagem, aprovar/negar, interromper
+```
+
+- **`ponte-trabalho.mjs`**: um arquivo Node pequeno que a Mikoshi copia para `~/mikoshi/` no Linux (scp, e instala o SDK via npm na primeira vez). Roda o `query()` do Agent SDK **na máquina do projeto** — mesmo motor, com `canUseTool` — e conversa com a Mikoshi por stdio JSONL através do próprio SSH. Quarto uso do padrão que já sustenta a voz, a sentinela e o wake word: processo de vida longa + linhas JSON.
+- **Permissões idênticas às de hoje**: o `canUseTool` da ponte não decide nada — serializa o pedido para a Mikoshi, que classifica pelo MESMO `risco.ts` (reversível lá = backup lá, via lixeira no Linux — detalhe de desenho na etapa 7.3), mostra o cartão no console, fala se for o caso ("ela quer rodar migration em produção — deixo?"), e devolve a decisão pelo túnel. Um modelo de segurança só, nas duas máquinas.
+- **Sessões vivas**: a ponte fica de pé entre mensagens (streaming input do SDK); "continua no DKT" retoma; `session_id` persistido por projeto. Cair o SSH não perde nada — reconecta e retoma (`resume`).
+- **Fluxo de feedback**: a ponte manda marcos (ferramenta iniciada, arquivo tocado, fase concluída, custo) — a Mikoshi decide o que vira nota no console (`[dkt] editando resources/js/Pages/Suporte.vue`), o que vira microtexto no HUD, e o que merece voz (só marcos: fase concluída, travou, precisa de você). O texto integral da sub-sessão fica disponível no console expandindo, não empurrado.
+- **Custo**: a ponte reporta `total_cost_usd` por turno → entra no orçamento mensal com origem própria (`'trabalho'` em `turno.ts` — hoje só `jean | teste`).
+- Projeto que executa no próprio Windows usa a mesma ponte sem SSH — um caminho só de código; onde cada projeto roda fica documentado na `.IA` dele (§3.1).
+
+## 3. Registro de projetos e segredos
+
+### 3.1 `~/Mikoshi/projetos/<apelido>/`
+```
+projetos/
+└─ dkt/
+   ├─ projeto.json    # host: "linux" | "local", pasta: "/home/jean/Documentos/dkt",
+   │                  # sessaoId, ultimaAtividade — atalho operacional
+   └─ .env            # credenciais REAIS que os credential_ref do profile.yml apontam
+                      # (DB_PASSWORD de homolog, token do ERP…) — nunca vai para o repo,
+                      # nunca aparece em log, a ponte recebe só as chaves que a tarefa pede
+```
+
+**Onde o projeto executa é parte da documentação dele, não só do registro** (exigência do Jean — há projetos que rodam direto no Windows): o `profile.yml` de `.IA/contract/` ganha, na v3, o campo `execution_host` (ex.: `linux (ssh, alias "linux")` ou `windows (local)`). O `projeto.json` é o atalho; a verdade canônica é a `.IA` — e no bootstrap de um projeto novo essa é uma das primeiras perguntas respondidas. `host: "local"` usa a MESMA ponte sem SSH (um caminho só de código, com o claude/SDK do Windows).
+- Ferramentas: `registrar_projeto`, `listar_projetos` (livres). Primeiro uso: "não conheço 'DKT'" → pergunta host/pasta → registra → verifica por SSH que a pasta existe (e se há um `.setup-boss/` legado a importar).
+- **VPN**: o conhecimento ("precisa de VPN para o SQL Server") já está no `profile.yml` do projeto; o *como conectar* vira `contract/vpn.sh` (evolução v3) ou runbook; a Mikoshi checa/dispara antes de tarefa que declara precisar, e reporta se não conseguir.
+- Regras de git: `standards/` do projeto + regra fixa da metodologia (commit só com ok; nunca force-push).
+
+## 4. A metodologia
+
+Mora em `~/Mikoshi/metodologia.md` (processo, curto, editável) — o conteúdo específico de cada projeto mora no projeto. v1:
+
+0. **Projeto sem `.IA/` (em `~/Mikoshi/projetos/<apelido>/`) → bootstrap primeiro.** Sempre.
+1. **Situar-se**: `state/session.md` → `index.md` → domínio da tarefa. Nunca chutar o que está documentado.
+2. **SPEC**: toda atividade nova começa com uma especificação curta — o quê, por quê, critério de aceite — escrita no arquivo da atividade (§4.4) e **apresentada ao Jean antes de qualquer código**.
+3. **Discovery**: ler o código relevante, confirmar premissas contra a realidade (evidência > suposição — princípio do próprio seed), registrar o que descobriu.
+4. **Plano em fases**: cada fase com entrega verificável. O plano vira o checklist vivo da atividade (console mostra; HUD aponta a fase atual).
+5. **Executar fase a fase**: `verify.sh` (ou o comando da fase) antes de marcar ✓. Modelo por ação: o roteador escolhe (discovery barato; implementação Sonnet; "capricho" sobe) — na sessão remota também.
+6. **Code review**: fase própria ao fim — um subagente revisor (sessão separada, olhos frescos) sobre o diff, antes de propor commit.
+7. **Commit só com ok do Jean.** Mensagem no padrão do projeto.
+8. **Documentar**: atualizar o arquivo da atividade durante (não depois); ao encerrar, disparar `prompts/update-docs.md` e atualizar `state/session.md`. Skills do Claude Code que emergirem do uso ficam em `.claude/skills/` **do projeto**.
+9. **Relato honesto**, sempre: o que ficou de fora, o que quebrou, o que é `LOW CONFIDENCE`.
+
+### 4.4 Histórico de atividades (evolução do seed → v3)
+`~/Mikoshi/projetos/<apelido>/.IA/atividades/AAAA-MM-DD-<slug>.md` — o arquivo que "conta toda a história": SPEC → discovery → plano/checklist (com os ✓ reais) → decisões tomadas → o que aconteceu → resultado + custo. Imutável depois de encerrado; `state/session.md` continua sendo só o "agora". É a peça que falta no seed 2.1 (o `session.md` do DKT hoje acumula história de hotfix por não ter para onde ir).
+
+## 5. Identidade do modo
+
+- **HUD**: tema `trabalho` verde-esmeralda (`--hud-cor: #2fe6a8`, `--hud-forte: #8affd4`) — distinto do ciano (presença), âmbar (esperando você), vermelho (perigo). Estados continuam por cima do tema. Microtexto persistente `trabalho · dkt`; a fase atual do checklist aparece ali.
+- **Console**: accents (título, balão, cursor, anel do cabeçalho) viram variáveis com transição ~400 ms; chip `[trabalho · dkt · fase 2/4]`.
+- **Postura**: system prompt do modo — pensa como profissional: segue a metodologia sem ser mandada, sugere o próximo passo dela ("SPEC pronta — reviso com você ou sigo para o discovery?"), voz só em marcos e decisões, respostas secas. Modo discreto do G.5 vale igual.
+- Entrar: "modo trabalho no dkt" / qualquer tarefa de projeto. Sair: pedido explícito ou 15 min sem atividade (a sessão remota continua retomável).
+
+## 6. Capacidades por projeto (chegam depois do núcleo, uma a uma)
+
+**Cada projeto tem sua particularidade, e TUDO isso é documentado na `.IA` dele** (exigência do Jean, 2026-08-23) — ferramentas próprias, banco de dados local, acessos: como ativar/desativar a VPN, login de testes, login admin do servidor SSH para buscar logs e rodar verificações, rodar testes locais, simular uso no navegador (Playwright/MCP), múltiplas instâncias e comparação de branch via git worktree. O padrão de implementação é sempre o mesmo: o *conhecimento* vira runbook/`environment/access.md` (com `credential_ref` → `.env`), o *executável* vira comando declarado no `profile.yml`, e a Mikoshi executa na máquina do projeto pela ponte. Nada disso é código novo da Mikoshi — é a `.IA` do projeto ficando mais rica, incrementalmente, conforme o uso pede.
+
+## 7. Etapas
+
+| # | Etapa | Entrega verificável |
+|---|---|---|
+| 7.1 | ✅ Registro de projetos (`projetos/<apelido>/` + ferramentas + verificação SSH) — implementado 2026-08-23 (`projetos.ts`, `registrar_projeto`/`listar_projetos` livres em risco.ts; `trabalhar_no_projeto` aceita apelido e recusa host remoto com explicação até a ponte existir). **Falta o Jean testar no app.** | "registra o dkt" → ela confirma por SSH a pasta e detecta o `.setup-boss/` legado |
+| 7.2 | ✅ **Onboarding v1** — implementado e testado 2026-08-24 contra o DKT real (fora do repo, ambiente isolado): `ProjetosService.onboarding()` importa `.setup-boss/.IA/*` + `contract/*` para `~/Mikoshi/projetos/<apelido>/.IA/` achatado, preserva `output.md` como `system/bootstrap-original-<data>.md`, cria `atividades/` vazia; sem legado, cria o esqueleto v3. Recusa se já existir `.IA` (não sobrescreve). Ferramenta `onboarding_projeto` livre (só lê o projeto, escreve em `~/Mikoshi/`). **Ainda não faz**: ajustar o `CLAUDE.md` do projeto nem upgradar o `profile.yml` para v3/`execution_host` — fica para a normalização da etapa 7.5 (discovery real). **Falta o Jean testar no app.** | "faça o onboarding do dkt" → `~/Mikoshi/projetos/dkt/.IA/` populada com os 39 decisions, runbooks etc.; projeto novo ganha esqueleto v3 |
+| 7.3 | ✅ **Ponte v1** implementada 2026-08-24 — `ponte/ponte-trabalho.mjs` (roda na máquina do projeto) + `src/main/trabalho.ts` (`TrabalhoService`, orquestra deploy/spawn/protocolo no Windows). Deploy automático (scp + `npm install` na primeira vez), streaming de marcos no console (`[apelido] …`), resume via `session_id` persistido em `projeto.json`, `interromper_trabalho` + pânico (Ctrl+Alt+P) matam sessões remotas, custo entra no orçamento com origem `'trabalho'`. Classificação de permissão já usa o `risco.ts` de produção (cobre `Read`/`Write`/`Edit`/`Bash` nativos sem mudança nenhuma nele) — **livre/reversível liberado direto; irreversível NEGADO com explicação** (o cartão de confirmação de verdade é a 7.4). **Testado ponta a ponta contra o DKT real**: deploy, `npm install` remoto (13s, 103 pacotes), spawn por SSH, evento `sessao` chegando certinho — parou exatamente na autenticação: **o `claude` da máquina Linux está deslogado agora** (`Not logged in`, confirmado isolando o CLI puro, fora do meu código) — não é bug da ponte, é conta do Jean, só ele resolve (`claude` → `/login` na máquina). **Desbloqueado e confirmado 2026-08-24**: o Jean logou (`claude` → `/login` na máquina Linux) — o login fica salvo em `~/.claude/.credentials.json`, não depende do terminal continuar aberto (verificado numa sessão SSH nova, separada da dele). Teste completo depois disso: pediu para listar a raiz do DKT e resumir — sessão iniciou, `Bash` (`ls -la`) rodou, resposta certa sobre Laravel/Vue3/Inertia + `.setup-boss/.IA/`, turno fechou em US$ 0,056. **✅ Ponte v1 validada ponta a ponta contra o projeto real, ainda fora do app (teste isolado) — falta o Jean testar dizendo "Mikoshi, trabalha no dkt: …" de dentro do console.** | "no dkt, lista os arquivos de rota e me resume" roda no Linux sem terminal visível, com progresso no console |
+| 7.4 | Permissões pela ponte: cartão de confirmação de verdade para o irreversível (hoje só nega) + backup reversível no lado Linux | ação irreversível remota gera cartão idêntico ao local; negar funciona |
+| 7.5 | **Onboarding v2** — discovery de verdade para projeto sem documentação (a sessão remota lê o código e a Mikoshi escreve a `.IA` a partir do relato, com níveis de confiança) | projeto nunca documentado sai do onboarding com `architecture/overview.md`, `profile.yml` e `state/session.md` honestos |
+| 7.6 | Metodologia v1 + atividades/ + checklist no console | tarefa não-trivial gera SPEC → fases com ✓ ao vivo → `atividades/*.md` no fim |
+| 7.7 | Identidade visual + persona do modo | cores mudam em <1 s; voz só em marcos |
+| 7.8 | **HUD de atividade** — feedback visual do andamento (barra de progresso, checklist de fases no overlay) | *a planejar quando chegar o momento (decisão do Jean) — o G.1 ganha um anexo próprio; até lá, o microtexto + console cobrem* |
+| 7.9 | Aceite: a página de suporte do DKT (ou equivalente real), ponta a ponta, só conversando com ela | relato + custo aqui no doc |
+| 7.10 | Capacidades §6, uma a uma, começando por Playwright | — |
+
+Estimativa: 7.1 ≈ meio dia · 7.2 ≈ meio dia · 7.3–7.4 ≈ 2 dias (o miolo novo de verdade) · 7.5 ≈ meio dia · 7.6 ≈ 1 dia · 7.7 ≈ meio dia · 7.9 = uso real.
+
+### 7.3a Controle de modelo — a Mikoshi decide, por prompt
+
+Já definido no [ROTEADOR.md](ROTEADOR.md) e reafirmado pelo Jean neste bloco: **a Mikoshi controla qual modelo o Claude Code usa em cada momento** — Haiku, Sonnet, Opus ou **Fable**. A ponte expõe `setModel`, e o mapa por fase da metodologia é:
+
+| Fase | Modelo | Por quê |
+|---|---|---|
+| discovery / leitura / buscas | Haiku ou Sonnet | volume alto, raciocínio baixo |
+| implementação | Sonnet | o cavalo de batalha |
+| code review / decisão de arquitetura | Opus | olhos melhores no diff |
+| "capricho" do Jean / tarefa crítica | **Fable** (`claude-fable-5`) | o topo, quando ele pedir ou a fase justificar |
+
+Escalada só sobe dentro de uma fase (mesma regra do roteador de conversa); o modo econômico do orçamento pergunta antes de degradar (decisão anterior do G7 original, mantida).
+
+## 8. Decisões do Jean — todas fechadas em 2026-08-23
+
+1. ✅ **Seed v3 / `.IA` fora do projeto**: mora em `~/Mikoshi/projetos/<apelido>/.IA/`; projetos fora do padrão serão **padronizados** (onboarding move arquivos e ajusta o `CLAUDE.md` do projeto); projetos novos já nascem certos. Versionamento: repo privado sobre `~/Mikoshi/projetos/` (`.env` fora). *(Caminho `projetos/` em vez de `backup/projetos/` — nota §1.)*
+2. ✅ **Cor**: esmeralda (recomendação seguida).
+3. ✅ **Voz nas confirmações remotas**: falar só produção/deploy; o resto só cartão (recomendação seguida).
+4. ✅ **SPEC**: pequena → 3 linhas + "já vou fazendo, me corta se discordar"; grande → espera o ok (recomendação seguida).
+5. ✅ **Metodologia v1** aprovada como ponto de partida.
+6. ✅ **Comando de onboarding** existe por nome: "faça o onboarding desse projeto" (etapas 7.2/7.5).
+7. ✅ **Modelo por prompt** sob controle da Mikoshi, incluindo Fable (§7.3a).
+8. ✅ **HUD de atividade** fica para o momento certo (etapa 7.8, planejamento próprio).
+
+## 9. Fora de escopo (de propósito)
+- Mikoshi mexendo no código dela mesma — capítulo próprio, depois.
+- Vários projetos simultâneos na mesma conversa — a estrutura suporta, a UX não (um de cada vez).
+- Terminal visível / app desktop do Claude — descartado pelo Jean: toda a interação é mediada por ela.
+- WhatsApp/celular como canal dos cartões — é o companion (G4 item 4), casa perfeito com este bloco mas entra depois.
