@@ -22,6 +22,8 @@ import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { PercepcaoService } from './percepcao'
+import { ProjetosService } from './projetos'
+import { TrabalhoService } from './trabalho'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
 import type { MikoshiEvent, SinalAudio } from '../shared/types'
@@ -91,6 +93,21 @@ function createWindow(): void {
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+
+  // Sem isto, um crash do console é invisível: a janela some, e o log não
+  // guarda pista nenhuma do porquê (achado investigando 2026-08-24 — a HUD
+  // já tinha o mesmo cuidado desde o G1, o console nunca teve).
+  mainWindow.webContents.on('did-fail-load', (_e, code, description, url) => {
+    auditoria.write('console-falhou-carregar', { code, description, url })
+  })
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    auditoria.write('console-processo-morreu', { reason: details.reason, exitCode: details.exitCode })
+  })
+  mainWindow.webContents.on('console-message', (evt) => {
+    if (evt.level === 'error' || evt.level === 'warning') {
+      auditoria.write('console-erro-js', { level: evt.level, message: evt.message, line: evt.lineNumber })
+    }
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -373,6 +390,16 @@ app.whenReady().then(async () => {
 
   const lixeira = new Lixeira(backupDir)
   const memoria = new MemoriaService(memoriaDir)
+  // Projetos que ela trabalha pelo Claude Code (G.7) — registro + .IA por projeto.
+  const projetos = new ProjetosService(baseDir, auditoria)
+  // A ponte (docs/G7-MODO-TRABALHO.md §2/§7.3): sessões de trabalho remotas.
+  const trabalho = new TrabalhoService({
+    raizProjeto,
+    log: auditoria,
+    projetos,
+    emit: emitToRenderer,
+    registrarCusto: (modelo, custoUsd) => orcamento?.registrar('trabalho', modelo, custoUsd)
+  })
   const estadoSessao = new EstadoSessao(estadoPath)
   // Soma o gasto do mês pelos logs já existentes; a partir daqui, incrementa
   // por turno (ver `registrador` abaixo). Ver docs/G3-ORCAMENTO.md.
@@ -465,7 +492,9 @@ app.whenReady().then(async () => {
     (url) => shell.openExternal(url),
     (caminho) => shell.openPath(caminho),
     orcamento,
-    contexto
+    contexto,
+    projetos,
+    trabalho
   )
 
   /**
@@ -543,6 +572,7 @@ app.whenReady().then(async () => {
   const registrouPanico = globalShortcut.register('CommandOrControl+Alt+P', () => {
     auditoria.write('panico')
     void agent?.interrupt()
+    trabalho.interromperTudo()
     // Encerrar a sessão de controle é o mais urgente aqui: interromper o
     // turno não impediria uma ação de mouse/teclado já autorizada de seguir.
     computador?.encerrarSessao('pânico')

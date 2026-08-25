@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+/**
+ * A ponte (docs/G7-MODO-TRABALHO.md §2): roda NA máquina onde o projeto mora
+ * (hoje só via SSH, ver TrabalhoService), nunca no Windows da Mikoshi. Um
+ * pedido por processo — a Mikoshi passa o texto e um `resume` opcional por
+ * argv, spawna isto (local ou por `ssh host node ...`), e conversa por
+ * stdio JSONL enquanto ele roda. "Continua de onde parou" funciona por
+ * `resume`, não por manter o processo vivo entre mensagens — mais simples e
+ * mais robusto a uma queda de SSH do que segurar uma sessão aberta parada.
+ *
+ * Este arquivo NÃO decide permissão sozinha: cada pedido de ferramenta vira
+ * um evento `permissao-pedido` que espera a resposta vir pelo stdin — quem
+ * decide (risco.ts, cartão no console) é sempre o lado da Mikoshi.
+ *
+ * `cwd` não é passado por argumento: quem chama já dá `cd` na pasta do
+ * projeto antes de rodar isto (o comando SSH inteiro é `cd '<pasta>' &&
+ * node ponte-trabalho.mjs ...`) — o SDK usa `process.cwd()` sozinho.
+ */
+import { createInterface } from 'readline'
+import { query } from '@anthropic-ai/claude-agent-sdk'
+
+const PERMISSAO_TIMEOUT_MS = 10 * 60_000
+
+const [, , textoBase64, modeloArg, sessaoArg] = process.argv
+const pedido = Buffer.from(textoBase64, 'base64').toString('utf8')
+
+function enviar(msg) {
+  process.stdout.write(`${JSON.stringify(msg)}\n`)
+}
+
+const pendentes = new Map()
+let proximoId = 1
+let queryAtual = null
+
+createInterface({ input: process.stdin }).on('line', (linha) => {
+  let msg
+  try {
+    msg = JSON.parse(linha)
+  } catch {
+    return // linha de ruído: ignora
+  }
+  if (msg.cmd === 'permissao-resposta') {
+    const resolver = pendentes.get(msg.id)
+    if (resolver) {
+      pendentes.delete(msg.id)
+      resolver(msg.aprovado === true)
+    }
+  } else if (msg.cmd === 'interromper') {
+    queryAtual?.interrupt().catch(() => {})
+  }
+})
+
+/** Serializa o pedido para o outro lado do túnel — não decide nada aqui. */
+const canUseTool = async (toolName, input, ctx) => {
+  const id = String(proximoId++)
+  enviar({
+    event: 'permissao-pedido',
+    id,
+    toolName,
+    input,
+    title: ctx.title,
+    description: ctx.description
+  })
+  const aprovado = await new Promise((resolve) => {
+    pendentes.set(id, resolve)
+    setTimeout(() => {
+      if (pendentes.has(id)) {
+        pendentes.delete(id)
+        resolve(false)
+      }
+    }, PERMISSAO_TIMEOUT_MS)
+  })
+  return aprovado
+    ? { behavior: 'allow', updatedInput: input }
+    : { behavior: 'deny', message: 'O Jean negou esta ação.' }
+}
+
+async function main() {
+  queryAtual = query({
+    prompt: pedido,
+    options: {
+      ...(modeloArg ? { model: modeloArg } : {}),
+      permissionMode: 'default',
+      canUseTool,
+      ...(sessaoArg ? { resume: sessaoArg } : {})
+    }
+  })
+
+  let sessionId = sessaoArg || null
+  let custoUsd = 0
+  let resultadoTexto = ''
+  let subtype = 'success'
+
+  for await (const msg of queryAtual) {
+    if (msg.type === 'system' && msg.subtype === 'init') {
+      sessionId = msg.session_id
+      enviar({ event: 'sessao', sessionId, modelo: msg.model })
+    } else if (msg.type === 'assistant') {
+      for (const bloco of msg.message?.content ?? []) {
+        if (bloco.type === 'text' && bloco.text) enviar({ event: 'texto', texto: bloco.text })
+        else if (bloco.type === 'tool_use') enviar({ event: 'ferramenta-inicio', nome: bloco.name, input: bloco.input })
+      }
+    } else if (msg.type === 'result') {
+      subtype = msg.subtype
+      resultadoTexto = msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
+      custoUsd = msg.total_cost_usd ?? 0
+      sessionId = msg.session_id ?? sessionId
+    }
+  }
+
+  enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
+  process.exit(0)
+}
+
+main().catch((err) => {
+  enviar({ event: 'erro', mensagem: String(err?.stack || err) })
+  process.exit(1)
+})

@@ -58,6 +58,15 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   'mcp__mikoshi__criar_lembrete',
   'mcp__mikoshi__listar_lembretes',
   'mcp__mikoshi__cancelar_lembrete',
+  // Registro de projetos (G.7): escreve só em ~/Mikoshi/projetos/ (fora de
+  // qualquer repo) e a verificação por SSH é leitura pura.
+  'mcp__mikoshi__registrar_projeto',
+  'mcp__mikoshi__listar_projetos',
+  // Onboarding só lê o projeto (SSH/scp) e escreve em ~/Mikoshi/projetos/ —
+  // nunca no próprio projeto.
+  'mcp__mikoshi__onboarding_projeto',
+  // Só envia um sinal de parada — nunca escreve nem executa nada.
+  'mcp__mikoshi__interromper_trabalho',
   // Trabalhar num projeto não é livre por si: a sessão lá dentro roda o
   // MESMO classificador, e cada ação dela pede confirmação se for
   // irreversível. Pedir permissão duas vezes (para abrir e para agir) só

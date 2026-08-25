@@ -9,7 +9,9 @@ import type { Lixeira } from './lixeira'
 import type { MemoriaService } from './memoria'
 import type { Orcamento } from './orcamento'
 import type { PercepcaoService } from './percepcao'
+import type { ProjetosService } from './projetos'
 import { trabalharNoProjeto } from './subagenteProjeto'
+import type { TrabalhoService } from './trabalho'
 
 /**
  * Ferramentas próprias da Mikoshi — os sentidos dela e a memória.
@@ -35,7 +37,9 @@ export function criarFerramentas(
   /** `shell.openPath` do Electron: devolve '' em sucesso, ou a mensagem de erro. */
   abrirCaminho: (caminho: string) => Promise<string>,
   orcamento: Orcamento,
-  contexto: ContextoService
+  contexto: ContextoService,
+  projetos: ProjetosService,
+  trabalho: TrabalhoService
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -201,21 +205,116 @@ export function criarFerramentas(
       ),
 
       tool(
-        'trabalhar_no_projeto',
-        'Abre uma sessão do Claude Code dedicada dentro de uma pasta de projeto e executa um pedido nela (rodar testes, investigar um bug, implementar algo, ler o código) — como se você mesma abrisse aquele projeto e trabalhasse nele. Devolve um resumo do que foi feito ou encontrado. Use quando o Jean pedir algo "no projeto X" ou "na pasta Y". O caminho deve ser absoluto; se o Jean só disser um apelido, procure na sua memória (perfil.md) o caminho correspondente — e se não achar, pergunte a ele em vez de chutar. Sujeito às mesmas regras de permissão da conversa principal: ações permanentes aparecem como cartão de confirmação para o Jean.',
+        'registrar_projeto',
+        'Registra (ou atualiza) um projeto que o Jean vai trabalhar pela Mikoshi: apelido curto, em qual máquina ele executa e o caminho da pasta lá. Depois de registrar, a verificação confere por SSH (ou no disco, se local) que a pasta existe e se há documentação legada (.setup-boss ou docs/.IA) a importar no onboarding. Use quando o Jean apresentar um projeto novo ou corrigir host/pasta de um existente.',
         {
-          pasta: z.string().min(1).describe('Caminho absoluto da pasta do projeto.'),
-          pedido: z.string().min(3).describe('O que fazer nesse projeto, em uma frase clara e completa.')
+          apelido: z.string().min(2).describe('Nome curto do projeto, ex.: "dkt". Minúsculas.'),
+          host: z
+            .string()
+            .min(1)
+            .describe('Onde o projeto executa: "local" (este Windows) ou um alias de host SSH do ~/.ssh/config, ex.: "linux".'),
+          pasta: z.string().min(2).describe('Caminho absoluto da pasta do projeto NAQUELA máquina, ex.: "/home/jean/Documentos/dkt".'),
+          notas: z.string().optional().describe('Uma linha livre, ex.: "Laravel + Vue, precisa de VPN".')
         },
-        async ({ pasta, pedido }) => {
+        async ({ apelido, host, pasta, notas }) => {
+          const projeto = projetos.registrar(apelido, host, pasta, notas)
+          const v = await projetos.verificar(projeto.apelido)
+          const partes = [
+            `Projeto "${projeto.apelido}" registrado — ${projeto.host === 'local' ? 'executa neste Windows' : `executa em "${projeto.host}" (SSH)`}, pasta ${projeto.pasta}.`,
+            v.erro
+              ? `⚠ Verificação falhou: ${v.erro}`
+              : v.pastaExiste
+                ? 'Pasta confirmada.'
+                : '⚠ A pasta NÃO existe nesse host — confira o caminho.',
+            v.legado ? `Documentação legada encontrada (${v.legado}) — vale rodar o onboarding para importar.` : '',
+            v.temIA ? 'Já existe .IA deste projeto aqui na Mikoshi.' : 'Ainda sem .IA aqui — o onboarding cria.'
+          ].filter(Boolean)
+          return { content: [{ type: 'text' as const, text: partes.join('\n') }] }
+        }
+      ),
+
+      tool(
+        'listar_projetos',
+        'Lista os projetos registrados: apelido, onde executam (local ou host SSH), pasta e se já têm .IA (documentação) aqui na Mikoshi. Use quando o Jean perguntar quais projetos você conhece, ou antes de trabalhar num apelido que você não tem certeza se existe.',
+        {},
+        async () => {
+          const lista = projetos.listar()
+          if (lista.length === 0) {
+            return {
+              content: [{ type: 'text' as const, text: 'Nenhum projeto registrado ainda. Registre com registrar_projeto.' }]
+            }
+          }
+          const linhas = lista.map((p) => {
+            const ia = projetos.temIA(p.apelido) ? 'com .IA' : 'sem .IA'
+            return `- ${p.apelido}: ${p.host === 'local' ? 'local' : `ssh ${p.host}`} · ${p.pasta} · ${ia}${p.notas ? ` · ${p.notas}` : ''}`
+          })
+          return { content: [{ type: 'text' as const, text: linhas.join('\n') }] }
+        }
+      ),
+
+      tool(
+        'onboarding_projeto',
+        'Traz a documentação de um projeto registrado para cá: se ele já tem uma camada legada (.setup-boss ou docs/.IA), importa e reorganiza; senão, cria o esqueleto vazio de documentação. Só lê o projeto (por SSH ou disco) — não abre sessão nenhuma nele. Use quando o Jean pedir "faça o onboarding" de um projeto, ou quando registrar_projeto/listar_projetos mostrar que um projeto ainda não tem .IA aqui. Se já existir .IA para o apelido, recusa — avise o Jean que precisa apagar antes para refazer.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto já registrado (veja listar_projetos).')
+        },
+        async ({ apelido }) => {
+          const r = await projetos.onboarding(apelido)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'trabalhar_no_projeto',
+        'Abre uma sessão do Claude Code dedicada dentro de uma pasta de projeto e executa um pedido nela (rodar testes, investigar um bug, implementar algo, ler o código) — como se você mesma abrisse aquele projeto e trabalhasse nele. Devolve um resumo do que foi feito ou encontrado. Use quando o Jean pedir algo "no projeto X" ou "na pasta Y". Aceita o APELIDO de um projeto registrado (preferível — veja listar_projetos; se ele roda em outra máquina, executa lá pela ponte) ou um caminho absoluto local. IMPORTANTE (etapa 7.3, ainda sem 7.4): numa sessão remota, ações IRREVERSÍVEIS são negadas automaticamente — o cartão de confirmação remoto ainda não existe. Avise o Jean se algo foi negado por esse motivo, para ele saber que não é a IA recusando por conta própria.',
+        {
+          pasta: z
+            .string()
+            .min(1)
+            .describe('Apelido de projeto registrado (ex.: "dkt") ou caminho absoluto de uma pasta local.'),
+          pedido: z.string().min(3).describe('O que fazer nesse projeto, em uma frase clara e completa.'),
+          modelo: z
+            .enum(['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5', 'claude-fable-5'])
+            .optional()
+            .describe(
+              'Só para sessão REMOTA (projeto registrado noutra máquina). Modelo da sessão de trabalho — padrão sonnet. Suba para opus/fable em tarefa complexa, revisão de código, ou se o Jean pedir capricho; desça para haiku em busca/leitura simples.'
+            )
+        },
+        async ({ pasta, pedido, modelo }) => {
           try {
-            const resumo = await trabalharNoProjeto(pasta, pedido, { lixeira, log, emit })
+            // Apelido registrado tem prioridade sobre interpretação como caminho.
+            const projeto = projetos.obter(pasta)
+            if (projeto && projeto.host !== 'local') {
+              const resumo = await trabalho.executar(projeto, pedido, modelo)
+              return { content: [{ type: 'text' as const, text: resumo }] }
+            }
+            const pastaReal = projeto ? projeto.pasta : pasta
+            const resumo = await trabalharNoProjeto(pastaReal, pedido, { lixeira, log, emit })
             return { content: [{ type: 'text' as const, text: resumo }] }
           } catch (err) {
             return {
               content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }],
               isError: true
             }
+          }
+        }
+      ),
+
+      tool(
+        'interromper_trabalho',
+        'Interrompe a sessão de trabalho remota em andamento num projeto (docs/G7-MODO-TRABALHO.md). Use quando o Jean disser "para o trabalho no X" ou "interrompe a sessão do X".',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto (veja listar_projetos).')
+        },
+        async ({ apelido }) => {
+          const parou = trabalho.interromper(apelido)
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: parou ? `Sessão de trabalho no "${apelido}" interrompida.` : `Não havia sessão de trabalho rodando em "${apelido}".`
+              }
+            ]
           }
         }
       ),
