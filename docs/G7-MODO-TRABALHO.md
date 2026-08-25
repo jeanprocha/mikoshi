@@ -5,6 +5,8 @@
 
 **Status:** planejado em 2026-08-23, replanejado três vezes no mesmo dia com o Jean: (a) o `.setup-boss` do DKT foi lido por SSH e o **sistema** dele vira o padrão canônico — a Mikoshi não inventa formato próprio; (b) **nada de terminal visível** — ele fala com a Mikoshi e ela media tudo; (c) **a `.IA` sai de dentro dos projetos** e passa a morar em `~/Mikoshi/projetos/<apelido>/.IA/`, versionável num repo privado dele (§1).
 
+**Onde está agora (2026-08-25):** as etapas **7.1 a 7.6 estão implementadas e testadas** — registro de projetos, onboarding, a ponte, cartão de confirmação remoto, discovery real e o ciclo de atividades (SPEC → plano aprovado → fases com evidência → histórico). O Jean já usou o modo trabalho de verdade no DKT por voz. Faltam: 7.7 (identidade visual), 7.8 (HUD de atividade, adiado por decisão dele), 7.9 (aceite com tarefa real) e 7.10 (capacidades §6). Duas mudanças estruturais do dia estão em §2a e §7.3a.
+
 **Verificado de verdade (2026-08-23):** host `linux` (192.168.1.100) acessível por chave via `~/.ssh/config`; `claude` **2.1.159** instalado (`/usr/bin/claude`) e autenticado (`~/.claude/` com histórico); Node **v22.22.2** + npm 10.9.7; DKT em `/home/jean/Documentos/dkt` com `.setup-boss/` seed 2.1 completo (`.IA/` + `contract/verify.sh` etc.). O flag `--permission-prompt-tool` do headless **não existe** no claude 2.1.159 — o que descarta o headless `-p` puro para mediação de permissões e leva ao desenho da ponte (§2).
 
 ## 0. As sete exigências do Jean (e onde cada uma mora no plano)
@@ -53,12 +55,22 @@ trabalho.ts ── ssh (stdio JSONL) ──► ponte-trabalho.mjs
    └──► comandos: mensagem, aprovar/negar, interromper
 ```
 
-- **`ponte-trabalho.mjs`**: um arquivo Node pequeno que a Mikoshi copia para `~/mikoshi/` no Linux (scp, e instala o SDK via npm na primeira vez). Roda o `query()` do Agent SDK **na máquina do projeto** — mesmo motor, com `canUseTool` — e conversa com a Mikoshi por stdio JSONL através do próprio SSH. Quarto uso do padrão que já sustenta a voz, a sentinela e o wake word: processo de vida longa + linhas JSON.
+- **`ponte-trabalho.mjs`**: um arquivo Node pequeno que a Mikoshi copia para `~/mikoshi-ponte/` no Linux (scp, e instala o SDK via npm na primeira vez). Roda o `query()` do Agent SDK **na máquina do projeto** — mesmo motor, com `canUseTool` — e conversa com a Mikoshi por stdio JSONL através do próprio SSH. Quarto uso do padrão que já sustenta a voz, a sentinela e o wake word: processo de vida longa + linhas JSON.
 - **Permissões idênticas às de hoje**: o `canUseTool` da ponte não decide nada — serializa o pedido para a Mikoshi, que classifica pelo MESMO `risco.ts` (reversível lá = backup lá, via lixeira no Linux — detalhe de desenho na etapa 7.3), mostra o cartão no console, fala se for o caso ("ela quer rodar migration em produção — deixo?"), e devolve a decisão pelo túnel. Um modelo de segurança só, nas duas máquinas.
-- **Sessões vivas**: a ponte fica de pé entre mensagens (streaming input do SDK); "continua no DKT" retoma; `session_id` persistido por projeto. Cair o SSH não perde nada — reconecta e retoma (`resume`).
+- **Sessões retomáveis** *(corrigido na implementação — o plano dizia "a ponte fica de pé entre mensagens, streaming input do SDK")*: é **um processo por pedido**, e a continuidade vem do `resume` com o `session_id` persistido em `projeto.json`, não de segurar um processo vivo parado. Mais simples e mais robusto a uma queda de SSH — não há o que reconectar.
+- **Pedido e system prompt vão pelo STDIN, não por argv** (achado testando a 7.6): o system prompt de uma fase carrega o contrato do executor + `session.md` + `index.md` do projeto, passa fácil de dezenas de KB, e isso **estourava o limite de tamanho de linha de comando do Windows** ao montar `ssh host "... 'base64-gigante' ..."` — o comando chegava truncado do outro lado (erro real: `zsh:1: unmatched '`). Só `modelo` e `resume` (curtos, formato fixo) continuam por argumento.
 - **Fluxo de feedback**: a ponte manda marcos (ferramenta iniciada, arquivo tocado, fase concluída, custo) — a Mikoshi decide o que vira nota no console (`[dkt] editando resources/js/Pages/Suporte.vue`), o que vira microtexto no HUD, e o que merece voz (só marcos: fase concluída, travou, precisa de você). O texto integral da sub-sessão fica disponível no console expandindo, não empurrado.
 - **Custo**: a ponte reporta `total_cost_usd` por turno, mas isso é **estimativa de referência, não dinheiro** — ela roda no `claude` logado por OAuth na máquina do projeto, consumindo a assinatura. Fica no log (`trabalho-turno-fim`, marcado `consumo:'plano'`) e no total somado da atividade. *(Escrito antes de 2026-08-25, quando isto entrava no orçamento mensal; o orçamento foi removido junto com a migração para a assinatura — ver G3-ORCAMENTO.md.)*
 - Projeto que executa no próprio Windows usa a mesma ponte sem SSH — um caminho só de código; onde cada projeto roda fica documentado na `.IA` dele (§3.1).
+
+## 2a. Tudo consome o plano, não a API (2026-08-25)
+
+A ponte sempre foi assim: o `claude` da máquina do projeto está logado por OAuth, e o que ele gasta sai da **assinatura** do Jean, não de saldo de API. Isso levantou a pergunta óbvia — *por que só a ponte?* — e a resposta virou decisão do dia: **a Mikoshi inteira passou a consumir o plano** (Max 5x). `env.ts` decide no boot: com um token OAuth disponível (de `~/Mikoshi/assinatura-token.txt`, gerado uma vez com `claude setup-token`, ou do login do próprio CLI), o modo é `assinatura` e a `ANTHROPIC_API_KEY` é **removida do ambiente** de propósito — o CLI prefere a key quando as duas existem, e aí o plano nunca seria usado. `MIKOSHI_USAR_API=1` é a válvula de escape.
+
+Duas consequências para este bloco:
+
+- **O orçamento mensal deixou de existir** (ver [G3-ORCAMENTO.md](G3-ORCAMENTO.md), marcado como removido). Sem dinheiro de API sendo gasto, limite em dólares, aviso aos 80% e trava no Haiku aos 90% viraram teatro. O custo estimado por turno continua no log — instrumentação para comparar modelos com medida, não controle de gasto.
+- **A economia real mudou de lugar**: não é mais "escolher modelo barato para gastar menos", é **empurrar trabalho para a assinatura**. Daí a política de despacho do §7.3a.
 
 ## 3. Registro de projetos e segredos
 
@@ -80,7 +92,7 @@ projetos/
 
 ## 4. A metodologia
 
-Mora em `~/Mikoshi/metodologia.md` (processo, curto, editável) — o conteúdo específico de cada projeto mora no projeto. v1:
+Mora em `~/Mikoshi/metodologia.md` (processo, curto, editável — o Jean muda o comportamento sem tocar em código) e o conteúdo específico de cada projeto mora no projeto. **Implementada com duas metades**: o *contrato da arquiteta* entra no system prompt da conversa, o *contrato do executor* é injetado pela ponte em cada fase, junto do contexto da `.IA` — ver [G7.6-ATIVIDADES.md §0.2](G7.6-ATIVIDADES.md). O esboço v1 abaixo é o que virou aquele arquivo; a diferença principal que a análise do Setup-Boss trouxe é que **SPEC e PLANO são dois momentos distintos**, com o gate no plano (§4.5).
 
 0. **Projeto sem `.IA/` (em `~/Mikoshi/projetos/<apelido>/`) → bootstrap primeiro.** Sempre.
 1. **Situar-se**: `state/session.md` → `index.md` → domínio da tarefa. Nunca chutar o que está documentado.
@@ -127,31 +139,39 @@ O Jean apontou o projeto **Setup-Boss** (`linux:/home/jean/Documentos/setup-boss
 |---|---|---|
 | 7.1 | ✅ Registro de projetos (`projetos/<apelido>/` + ferramentas + verificação SSH) — implementado 2026-08-23 (`projetos.ts`, `registrar_projeto`/`listar_projetos` livres em risco.ts; `trabalhar_no_projeto` aceita apelido e recusa host remoto com explicação até a ponte existir). **Falta o Jean testar no app.** | "registra o dkt" → ela confirma por SSH a pasta e detecta o `.setup-boss/` legado |
 | 7.2 | ✅ **Onboarding v1** — implementado e testado 2026-08-24 contra o DKT real (fora do repo, ambiente isolado): `ProjetosService.onboarding()` importa `.setup-boss/.IA/*` + `contract/*` para `~/Mikoshi/projetos/<apelido>/.IA/` achatado, preserva `output.md` como `system/bootstrap-original-<data>.md`, cria `atividades/` vazia; sem legado, cria o esqueleto v3. Recusa se já existir `.IA` (não sobrescreve). Ferramenta `onboarding_projeto` livre (só lê o projeto, escreve em `~/Mikoshi/`). **Ainda não faz**: ajustar o `CLAUDE.md` do projeto nem upgradar o `profile.yml` para v3/`execution_host` — fica para a normalização da etapa 7.5 (discovery real). **Falta o Jean testar no app.** | "faça o onboarding do dkt" → `~/Mikoshi/projetos/dkt/.IA/` populada com os 39 decisions, runbooks etc.; projeto novo ganha esqueleto v3 |
-| 7.3 | ✅ **Ponte v1** implementada 2026-08-24 — `ponte/ponte-trabalho.mjs` (roda na máquina do projeto) + `src/main/trabalho.ts` (`TrabalhoService`, orquestra deploy/spawn/protocolo no Windows). Deploy automático (scp + `npm install` na primeira vez), streaming de marcos no console (`[apelido] …`), resume via `session_id` persistido em `projeto.json`, `interromper_trabalho` + pânico (Ctrl+Alt+P) matam sessões remotas, custo entra no orçamento com origem `'trabalho'`. Classificação de permissão já usa o `risco.ts` de produção (cobre `Read`/`Write`/`Edit`/`Bash` nativos sem mudança nenhuma nele) — **livre/reversível liberado direto; irreversível NEGADO com explicação** (o cartão de confirmação de verdade é a 7.4). **Testado ponta a ponta contra o DKT real**: deploy, `npm install` remoto (13s, 103 pacotes), spawn por SSH, evento `sessao` chegando certinho — parou exatamente na autenticação: **o `claude` da máquina Linux está deslogado agora** (`Not logged in`, confirmado isolando o CLI puro, fora do meu código) — não é bug da ponte, é conta do Jean, só ele resolve (`claude` → `/login` na máquina). **Desbloqueado e confirmado 2026-08-24**: o Jean logou (`claude` → `/login` na máquina Linux) — o login fica salvo em `~/.claude/.credentials.json`, não depende do terminal continuar aberto (verificado numa sessão SSH nova, separada da dele). Teste completo depois disso: pediu para listar a raiz do DKT e resumir — sessão iniciou, `Bash` (`ls -la`) rodou, resposta certa sobre Laravel/Vue3/Inertia + `.setup-boss/.IA/`, turno fechou em US$ 0,056. **✅ Ponte v1 validada ponta a ponta contra o projeto real, ainda fora do app (teste isolado) — falta o Jean testar dizendo "Mikoshi, trabalha no dkt: …" de dentro do console.** | "no dkt, lista os arquivos de rota e me resume" roda no Linux sem terminal visível, com progresso no console |
+| 7.3 | ✅ **Ponte v1** implementada 2026-08-24 — `ponte/ponte-trabalho.mjs` (roda na máquina do projeto) + `src/main/trabalho.ts` (`TrabalhoService`, orquestra deploy/spawn/protocolo no Windows). Deploy automático (scp + `npm install` na primeira vez), streaming de marcos no console (`[apelido] …`), resume via `session_id` persistido em `projeto.json`, `interromper_trabalho` + pânico (Ctrl+Alt+P) matam sessões remotas, custo registrado no log (à época entrava no orçamento com origem `'trabalho'`; hoje é só referência — §2a). Classificação de permissão já usa o `risco.ts` de produção (cobre `Read`/`Write`/`Edit`/`Bash` nativos sem mudança nenhuma nele) — **livre/reversível liberado direto; irreversível NEGADO com explicação** (o cartão de confirmação de verdade é a 7.4). **Testado ponta a ponta contra o DKT real**: deploy, `npm install` remoto (13s, 103 pacotes), spawn por SSH, evento `sessao` chegando certinho — parou exatamente na autenticação: **o `claude` da máquina Linux está deslogado agora** (`Not logged in`, confirmado isolando o CLI puro, fora do meu código) — não é bug da ponte, é conta do Jean, só ele resolve (`claude` → `/login` na máquina). **Desbloqueado e confirmado 2026-08-24**: o Jean logou (`claude` → `/login` na máquina Linux) — o login fica salvo em `~/.claude/.credentials.json`, não depende do terminal continuar aberto (verificado numa sessão SSH nova, separada da dele). Teste completo depois disso: pediu para listar a raiz do DKT e resumir — sessão iniciou, `Bash` (`ls -la`) rodou, resposta certa sobre Laravel/Vue3/Inertia + `.setup-boss/.IA/`, turno fechou em US$ 0,056. **✅ Ponte v1 validada ponta a ponta contra o projeto real, ainda fora do app (teste isolado) — falta o Jean testar dizendo "Mikoshi, trabalha no dkt: …" de dentro do console.** | "no dkt, lista os arquivos de rota e me resume" roda no Linux sem terminal visível, com progresso no console |
 | 7.4 | ✅ **Implementada e testada 2026-08-24** — irreversível vira o MESMO cartão de confirmação da conversa principal (`confirmacoes.ts` + `tool-request`/`tool-resolved`), a ação só roda na máquina do projeto se aprovada; reversível ganha backup de verdade antes de liberar (lixeira local para projeto Windows, `~/mikoshi-ponte/lixeira/` na própria máquina para SSH). Testado ao vivo contra o DKT nos dois caminhos (Write+rm com aprovação simulada; Edit num arquivo existente com backup confirmado do lado do Linux) — ambiente restaurado, nada ficou no repositório do Jean. **Falta o Jean testar de dentro do app** (aprovar um cartão de verdade clicando, não simulado). | ação irreversível remota gera cartão idêntico ao local; negar funciona |
 | 7.5 | ✅ **Implementada e testada 2026-08-24** — `discovery_projeto`: sessão só-leitura pela ponte (mesma infra 7.3/7.4), relatório com confiança por afirmação (ALTA/MEDIA/BAIXA/PRECISA CONFIRMAR) vira `architecture/overview.md`; `profile.yml` só é tocado se ainda tiver o placeholder do esqueleto vazio (nunca mexe em legado importado). Testado contra um subprojeto real sem `.IA` própria — relatório saiu rico e correto. **Achado e corrigido no processo**: o patch do `profile.yml` gerava YAML inválido (aspas aninhadas em `execution_host`, `stack` virando um blob truncado) — corrigido para uma frase curta e sanitizada apontando pro `overview.md`. **Falta o Jean testar de dentro do app.** | projeto nunca documentado sai do onboarding com `architecture/overview.md`, `profile.yml` e `state/session.md` honestos |
-| 7.6 | Metodologia + ciclo de atividades — **replanejada em 2026-08-25 após a análise do Setup-Boss (§4.5); plano dedicado em [G7.6-ATIVIDADES.md](G7.6-ATIVIDADES.md)** | tarefa não-trivial gera SPEC → PLANO aprovado → fases com ✓ ao vivo e verificação por evidência → `atividades/*.md` no fim |
+| 7.6 | ✅ **Implementada e testada 2026-08-25** — replanejada no mesmo dia após a análise do Setup-Boss (§4.5); plano dedicado em [G7.6-ATIVIDADES.md](G7.6-ATIVIDADES.md). `metodologia.md` com dois contratos (arquiteta no system prompt principal, executor injetado pela ponte com o contexto da `.IA`), `AtividadeService` com as travas nas ferramentas (`executar_fase` recusa sem plano aprovado; `concluir_atividade` recusa com fase aberta), `observar_projeto` para colher evidência crua, chip de checklist no console e microtexto no HUD. Ciclo completo testado contra o DKT real. **Falta o Jean rodar uma atividade de verdade de dentro do app.** | tarefa não-trivial gera SPEC → PLANO aprovado → fases com ✓ ao vivo e verificação por evidência → `atividades/*.md` no fim |
 | 7.7 | Identidade visual + persona do modo | cores mudam em <1 s; voz só em marcos |
 | 7.8 | **HUD de atividade** — feedback visual do andamento (barra de progresso, checklist de fases no overlay) | *a planejar quando chegar o momento (decisão do Jean) — o G.1 ganha um anexo próprio; até lá, o microtexto + console cobrem* |
 | 7.9 | Aceite: a página de suporte do DKT (ou equivalente real), ponta a ponta, só conversando com ela | relato + custo aqui no doc |
 | 7.10 | Capacidades §6, uma a uma, começando por Playwright | — |
 
-Estimativa: 7.1 ≈ meio dia · 7.2 ≈ meio dia · 7.3–7.4 ≈ 2 dias (o miolo novo de verdade) · 7.5 ≈ meio dia · 7.6 ≈ 1 dia · 7.7 ≈ meio dia · 7.9 = uso real.
+Estimativa original: 7.1 ≈ meio dia · 7.2 ≈ meio dia · 7.3–7.4 ≈ 2 dias · 7.5 ≈ meio dia · 7.6 ≈ 1 dia · 7.7 ≈ meio dia · 7.9 = uso real. **Real: 7.1 a 7.6 saíram em três dias (23 a 25/08)** — mais rápido que o previsto, porque cada etapa reaproveitou a infra da anterior (a ponte pagou 7.4, 7.5 e 7.6 de uma vez).
 
 ### 7.3a Controle de modelo — a Mikoshi decide, por prompt
 
-Já definido no [ROTEADOR.md](ROTEADOR.md) e reafirmado pelo Jean neste bloco: **a Mikoshi controla qual modelo o Claude Code usa em cada momento** — Haiku, Sonnet, Opus ou **Fable**. A ponte expõe `setModel`, e o mapa por fase da metodologia é:
+**A Mikoshi controla qual modelo o Claude Code usa em cada momento** — Haiku, Sonnet, Opus ou Fable (parâmetro `modelo` de `trabalhar_no_projeto`/`executar_fase`). Mas há **dois modelos em jogo por turno**, e confundi-los foi o erro que a medição pegou:
 
-| Fase | Modelo | Por quê |
+- **o do executor** (na ponte, consumindo a assinatura) — escolhido explicitamente pela arquiteta;
+- **o da arquiteta** (a conversa da Mikoshi) — escolhido pelo roteador.
+
+A política foi corrigida **duas vezes em 2026-08-25**, ambas a partir de um log de uso real (uma conversa exploratória de 3 mensagens sobre o DKT que custou ~US$ 0,98 em API):
+
+| Momento | Modelo da arquiteta | Por quê |
 |---|---|---|
-| discovery / leitura / buscas | Haiku ou Sonnet | volume alto, raciocínio baixo |
-| implementação | Sonnet | o cavalo de batalha |
-| code review / decisão de arquitetura | Opus | olhos melhores no diff |
-| "capricho" do Jean / tarefa crítica | **Fable** (`claude-fable-5`) | o topo, quando ele pedir ou a fase justificar |
+| **Despachar** para a ponte (`trabalhar_no_projeto`, `executar_fase`, `discovery_projeto`, `onboarding_projeto`) — ou só mencionar um projeto registrado no pedido | **Haiku** | quem pensa é o executor, na assinatura; o turno daqui é repassar e resumir a volta |
+| Conversa, consulta, dúvida | Haiku / Sonnet | o roteador de sempre |
+| Mencionar código, pedir ação sobre projeto não-registrado | Sonnet | passo intermediário — **não** sobe mais a Opus |
+| **Gerar o plano de uma atividade** (`definir_fases`) | **Opus** | o único ponto onde "chato, minucioso, pragmático" compensa o custo |
+| "Capricho" explícito do Jean | Fable / Opus (fixado) | a palavra dele vence tudo |
 
-Escalada só sobe dentro de uma fase (mesma regra do roteador de conversa). *(A versão original deste parágrafo previa um "modo econômico" quando o orçamento passasse de 90%; o orçamento saiu em 2026-08-25 junto com a migração para a assinatura — ver G3-ORCAMENTO.md.)*
+O executor, por sua vez, segue a política calibrada pelo Setup-Boss no uso real: **Haiku só para o trivial de 1–2 passos, Sonnet padrão** (implementação e review), subindo só quando a fase justificar.
 
-## 8. Decisões do Jean — todas fechadas em 2026-08-23
+Escalada só sobe dentro de um turno (mesma regra de sempre). *(Duas notas históricas: a versão original previa "modo econômico" ao passar de 90% do orçamento — o orçamento saiu junto com a migração para a assinatura, §2a; e a tabela anterior mandava o code review para Opus — hoje ele roda no Sonnet, já que Opus ficou reservado ao plano.)*
+
+## 8. Decisões do Jean
 
 1. ✅ **Seed v3 / `.IA` fora do projeto**: mora em `~/Mikoshi/projetos/<apelido>/.IA/`; projetos fora do padrão serão **padronizados** (onboarding move arquivos e ajusta o `CLAUDE.md` do projeto); projetos novos já nascem certos. Versionamento: repo privado sobre `~/Mikoshi/projetos/` (`.env` fora). *(Caminho `projetos/` em vez de `backup/projetos/` — nota §1.)*
 2. ✅ **Cor**: esmeralda (recomendação seguida).
@@ -161,6 +181,13 @@ Escalada só sobe dentro de uma fase (mesma regra do roteador de conversa). *(A 
 6. ✅ **Comando de onboarding** existe por nome: "faça o onboarding desse projeto" (etapas 7.2/7.5).
 7. ✅ **Modelo por prompt** sob controle da Mikoshi, incluindo Fable (§7.3a).
 8. ✅ **HUD de atividade** fica para o momento certo (etapa 7.8, planejamento próprio).
+
+**Fechadas em 2026-08-25** (todas a partir de log de uso real, não de teoria):
+
+9. ✅ **Opus só na geração do plano.** Explorar ou executar num projeto roda no padrão (Sonnet); o review desceu de Opus para Sonnet junto (§7.3a).
+10. ✅ **Turno de despacho roda no Haiku.** Se a Mikoshi só repassa o pedido para a ponte, quem pensa é o executor — na assinatura. Mencionar um projeto registrado já marca o turno como despacho.
+11. ✅ **Tudo consome o plano** (Max 5x), não saldo de API — modo `assinatura` no boot, com `MIKOSHI_USAR_API=1` como escape (§2a).
+12. ✅ **Orçamento mensal removido** — sem dinheiro de API, limite em dólares não significa nada ([G3-ORCAMENTO.md](G3-ORCAMENTO.md)).
 
 ## 9. Fora de escopo (de propósito)
 - Mikoshi mexendo no código dela mesma — capítulo próprio, depois.
