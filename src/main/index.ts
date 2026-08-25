@@ -14,6 +14,7 @@ import { ContextoService } from './contexto'
 import { criarFerramentas } from './ferramentas'
 import { ArnesTestes } from './arnesTestes'
 import { HudService } from './hud'
+import { OverlaySpikeService } from './overlaySpike'
 import { Lembretes } from './lembretes'
 import { ReflexaoDiaria } from './reflexaoDiaria'
 import { RegistradorDeTurno, type Origem } from './turno'
@@ -748,6 +749,11 @@ app.whenReady().then(async () => {
   createWindow()
   criarTray()
   hud.criar()
+
+  // Spike descartável da 7.7.1 (docs/G7.7-OVERLAY.md) — nunca entra sozinho.
+  if (process.env.MIKOSHI_SPIKE_OVERLAY === '1') {
+    new OverlaySpikeService(auditoria).criar()
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
