@@ -5,8 +5,18 @@ import { createInterface } from 'readline'
 import type { AuditLog } from './logger'
 
 const INTERVALO_OCIOSO_MS = 15_000
-/** Programas/títulos de chamada — mesma lista dos dois lados (janela e mic). */
-const PALAVRAS_REUNIAO = /teams|zoom|meet|discord/i
+/**
+ * App nativo de chamada — nome de PROCESSO exato (não substring): "discord"
+ * e "meet" soltos aparecem à toa em título de vídeo, hashtag, nome de canal
+ * (achado testando de verdade: um vídeo do YouTube com "!discord" na legenda
+ * e o Discord aberto só de fundo já marcavam "em reunião").
+ */
+const APPS_REUNIAO = /^(teams|ms-teams|zoom|discord|skype)(\.exe)?$/i
+/**
+ * Mesmos apps quando web (aba do navegador) — frase específica, não a
+ * palavra solta: "meet" e "teams" sozinhos combinam com qualquer coisa.
+ */
+const TITULO_REUNIAO = /\bgoogle meet\b|meet\.google\.com|\bzoom meeting\b|\bteams meeting\b/i
 
 export type Midia = { app: string; titulo: string | null; artista: string | null; tocando: boolean } | null
 
@@ -176,8 +186,9 @@ export class ContextoService {
   private reavaliar(): void {
     if (this.pausado) return
 
-    const candidataAReuniao = PALAVRAS_REUNIAO.test(`${this.ctx.programa ?? ''} ${this.ctx.titulo ?? ''}`)
-    const micDeReuniao = this.ctx.micEmUso.some((m) => PALAVRAS_REUNIAO.test(m))
+    const candidataAReuniao =
+      APPS_REUNIAO.test(this.ctx.programa ?? '') || TITULO_REUNIAO.test(this.ctx.titulo ?? '')
+    const micDeReuniao = this.ctx.micEmUso.some((m) => APPS_REUNIAO.test(m))
     this.ctx.emReuniao = candidataAReuniao && micDeReuniao
     this.ctx.atualizadoEm = Date.now()
 
