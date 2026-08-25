@@ -22,3 +22,9 @@ __pycache__/
 docs/hud/spike/*.png
 docs/hud/spike/resultado.json
 dist-teste/
+
+# Impeccable (skill de design, instalada 2026-08-25): o vendor sao 3,5 MB de
+# codigo de terceiro reinstalavel por `npx impeccable install` — nao versiona.
+# Os hooks em settings.local.json ficam versionados de proposito: sao eles que
+# ligam o detector no Edit/Write, e sem eles a skill instalada nao faz nada.
+.claude/skills/
