@@ -4,7 +4,7 @@ import { dirname, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
-import { ensureAnthropicKey } from './env'
+import { configurarAutenticacao, type ModoAuth } from './env'
 import { AuditLog } from './logger'
 import { detectarChamado, normalizar } from './chamado'
 import { responder as responderConfirmacao } from './confirmacoes'
@@ -56,6 +56,8 @@ let registrador: RegistradorDeTurno | null = null
 let orcamento: Orcamento | null = null
 let reflexao: ReflexaoDiaria | null = null
 let contexto: ContextoService | null = null
+/** Como a Mikoshi se autentica — definido no boot (ver env.ts). */
+let modoAuth: ModoAuth = 'nenhum'
 /** Avisos de lembrete calados pelo modo discreto — falam quando ele acaba (docs/G5 §1.3). */
 let lembretesRepresados: string[] = []
 let hud: HudService | null = null
@@ -296,6 +298,10 @@ function tratarOrcamentoPosTurno(): void {
   if (!orcamento) return
   emitirOrcamento()
   atualizarTray()
+  // No modo assinatura o "custo" é estimativa de referência, não dinheiro —
+  // avisar aos 80% e travar no Haiku aos 90% só faz sentido com saldo de
+  // API de verdade. O medidor continua visível no console.
+  if (modoAuth === 'assinatura') return
   let patamar: number | null
   while ((patamar = orcamento.proximoAvisoPendente()) !== null) {
     orcamento.marcarAvisado(patamar)
@@ -345,7 +351,11 @@ app.whenReady().then(async () => {
   })
 
   mkdirSync(workspaceDir, { recursive: true })
-  const hasKey = ensureAnthropicKey()
+  // Decisão do Jean (2026-08-25): consumir o plano Max, não saldo de API.
+  // 'assinatura' remove a API key do ambiente e usa o token OAuth do plano;
+  // MIKOSHI_USAR_API=1 é a válvula de escape para comparar/reverter.
+  modoAuth = configurarAutenticacao(baseDir)
+  auditoria.write('auth-modo', { modo: modoAuth })
 
   // Permite ao renderer capturar o áudio do sistema (loopback), para a Mikoshi
   // poder comentar um vídeo ou identificar uma música. É sempre iniciado pelo
@@ -521,7 +531,7 @@ app.whenReady().then(async () => {
       resumeSessionId,
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
-      emModoEconomico: () => orcamento?.emModoEconomico() ?? false,
+      emModoEconomico: () => modoAuth !== 'assinatura' && (orcamento?.emModoEconomico() ?? false),
       linhaDeContexto: () => contexto?.linhaParaTurno() ?? '',
       contratoArquiteta: () => carregarMetodologia(metodologiaPath).arquiteta,
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
@@ -743,11 +753,11 @@ app.whenReady().then(async () => {
 
   ipcMain.on('chat:send', (_event, text: string) => {
     if (typeof text !== 'string' || !text.trim()) return
-    if (!hasKey) {
+    if (modoAuth === 'nenhum') {
       emitToRenderer({
         kind: 'error',
         message:
-          'ANTHROPIC_API_KEY não encontrada. Defina a variável de ambiente e reabra o aplicativo.'
+          'Sem autenticação: gere um token do plano com `claude setup-token` e salve em ~/Mikoshi/assinatura-token.txt (ou defina ANTHROPIC_API_KEY), e reabra o aplicativo.'
       })
       return
     }
