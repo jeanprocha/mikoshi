@@ -3,7 +3,9 @@ import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
 import type { MikoshiEvent } from '../shared/types'
+import { registrar } from './confirmacoes'
 import type { AuditLog } from './logger'
+import type { Lixeira } from './lixeira'
 import type { Projeto, ProjetosService } from './projetos'
 import { classificar } from './risco'
 
@@ -11,6 +13,8 @@ const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 15_000
 const SCP_TIMEOUT_MS = 30_000
 const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
+/** Mesmo prazo do cartão de confirmação da conversa principal e do subagenteProjeto.ts. */
+const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 /** Modelo padrão de uma sessão de trabalho — mesmo ponto de partida do roteador de conversa (ROTEADOR.md). */
 const MODELO_PADRAO = 'claude-sonnet-5'
 
@@ -20,6 +24,8 @@ type Opcoes = {
   log: AuditLog
   projetos: ProjetosService
   emit: (evt: MikoshiEvent) => void
+  /** Backup para projeto LOCAL (mesma lixeira da conversa principal — o caminho já é do Windows). */
+  lixeira: Lixeira
   /** Custo desta sessão entra no orçamento com origem própria ('trabalho'), fora do registrador normal de turnos. */
   registrarCusto: (modelo: string, custoUsd: number) => void
 }
@@ -46,12 +52,12 @@ function escaparAspaSimples(texto: string): string {
  *
  * O `canUseTool` da ponte não decide nada: cada pedido de ferramenta chega
  * aqui como evento `permissao-pedido`, passa pelo MESMO `risco.ts` da
- * conversa principal, e a decisão volta pelo túnel. Nesta etapa (7.3), o que
- * é `livre`/`reversivel` é liberado direto; o `irreversivel` é NEGADO com uma
- * explicação — o cartão de confirmação de verdade (com backup no lado do
- * projeto) é a etapa 7.4, ainda não implementada. Documentado aqui e na
- * descrição da ferramenta para não passar a impressão de que já é seguro
- * para ações permanentes remotas.
+ * conversa principal, e a decisão volta pelo túnel. `livre` é liberado
+ * direto; `reversível` guarda o original antes (lixeira local ou
+ * `~/mikoshi-ponte/lixeira/` na máquina do projeto) e libera; `irreversível`
+ * vira o MESMO cartão de confirmação da conversa principal
+ * (confirmacoes.ts) — só que a ação, se aprovada, acontece na máquina do
+ * projeto, não na do Jean (docs/G7-MODO-TRABALHO.md §7.4).
  */
 export class TrabalhoService {
   private pontesGarantidas = new Set<string>()
@@ -61,6 +67,42 @@ export class TrabalhoService {
 
   private notificar(apelido: string, texto: string): void {
     this.opts.emit({ kind: 'nota', texto: `[${apelido}] ${texto}` })
+  }
+
+  /**
+   * Guarda o estado atual de cada caminho antes de uma ação reversível —
+   * o que permite liberar sem perguntar (docs/G7-MODO-TRABALHO.md §7.4).
+   * Local usa a MESMA lixeira da conversa principal; remoto copia para
+   * `~/mikoshi-ponte/lixeira/` na própria máquina do projeto (uma pasta por
+   * host — não faz sentido puxar o arquivo para o Windows só para depois
+   * ninguém saber de onde ele veio). Falha ao copiar não bloqueia a ação:
+   * "reversível" já significa que dá para desfazer manualmente.
+   */
+  private async guardarReversivel(projeto: Projeto, caminhos: string[], ferramenta: string): Promise<number> {
+    if (projeto.host === 'local') {
+      let guardados = 0
+      for (const caminho of caminhos) {
+        if (this.opts.lixeira.guardar(caminho, ferramenta)) guardados++
+      }
+      return guardados
+    }
+
+    let guardados = 0
+    for (const caminho of caminhos) {
+      const c = escaparAspaSimples(caminho)
+      const script = `if [ -f '${c}' ]; then mkdir -p ~/mikoshi-ponte/lixeira && cp -- '${c}' ~/mikoshi-ponte/lixeira/"$(basename '${c}').$(date +%s%N).bak" && echo OK; else echo NOVO; fi`
+      try {
+        const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
+          timeout: SSH_TIMEOUT_MS,
+          windowsHide: true,
+          encoding: 'utf8'
+        })
+        if (stdout.trim() === 'OK') guardados++
+      } catch (err) {
+        this.opts.log.write('trabalho-backup-erro', { apelido: projeto.apelido, caminho, erro: String(err).slice(0, 300) })
+      }
+    }
+    return guardados
   }
 
   /** Copia a ponte para o host (uma vez por host, por execução do app) e garante o SDK instalado lá. */
@@ -186,20 +228,47 @@ export class TrabalhoService {
 
       case 'permissao-pedido': {
         const risco = classificar(msg.toolName, msg.input)
+        const idGlobal = `trabalho:${projeto.apelido}:${msg.id}`
         let aprovado: boolean
+
         if (risco.classe === 'livre') {
           aprovado = true
         } else if (risco.classe === 'reversivel') {
-          // Backup no lado do projeto ainda não existe (etapa 7.4) — liberado
-          // mesmo assim porque "reversível" aqui já significa "dá para
-          // desfazer manualmente" (editar de novo, git checkout); o backup
-          // automático é um reforço que ainda falta, não a única rede.
+          const guardados = await this.guardarReversivel(projeto, risco.caminhos, msg.toolName)
           aprovado = true
-          this.notificar(projeto.apelido, `${msg.toolName}: ${risco.motivo} (liberado — sem backup automático ainda, 7.4)`)
+          if (guardados > 0) {
+            this.opts.emit({ kind: 'backup-feito', arquivos: risco.caminhos })
+          }
         } else {
-          aprovado = false
-          this.notificar(projeto.apelido, `⚠ negado por ora: ${msg.toolName} é irreversível (${risco.motivo}) — o cartão de confirmação remoto é a etapa 7.4`)
+          // Irreversível: o mesmo cartão de confirmação da conversa principal
+          // (confirmacoes.ts + tool-request/tool-resolved) — só que a ação
+          // vai acontecer na máquina do projeto, não aqui.
+          this.opts.log.write('trabalho-tool-request', { apelido: projeto.apelido, toolName: msg.toolName, motivo: risco.motivo })
+          this.opts.emit({
+            kind: 'tool-request',
+            request: {
+              id: idGlobal,
+              toolName: msg.toolName,
+              input: msg.input,
+              title: msg.title,
+              displayName: `[${projeto.apelido}] ${msg.title ?? msg.toolName}`,
+              description: msg.description,
+              motivo: risco.motivo
+            }
+          })
+          aprovado = await new Promise<boolean>((resolvePermissao) => {
+            let cancelar: () => void
+            const definir = (v: boolean): void => {
+              cancelar()
+              clearTimeout(timer)
+              resolvePermissao(v)
+            }
+            cancelar = registrar(idGlobal, definir)
+            const timer = setTimeout(() => definir(false), CONFIRMATION_TIMEOUT_MS)
+          })
+          this.opts.emit({ kind: 'tool-resolved', id: idGlobal, approved: aprovado })
         }
+
         this.opts.log.write('trabalho-permissao', { apelido: projeto.apelido, toolName: msg.toolName, classe: risco.classe, aprovado })
         proc.stdin?.write(`${JSON.stringify({ cmd: 'permissao-resposta', id: msg.id, aprovado })}\n`)
         break

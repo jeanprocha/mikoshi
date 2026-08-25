@@ -397,6 +397,7 @@ app.whenReady().then(async () => {
     raizProjeto,
     log: auditoria,
     projetos,
+    lixeira,
     emit: emitToRenderer,
     registrarCusto: (modelo, custoUsd) => orcamento?.registrar('trabalho', modelo, custoUsd)
   })

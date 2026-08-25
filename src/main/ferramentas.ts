@@ -266,7 +266,7 @@ export function criarFerramentas(
 
       tool(
         'trabalhar_no_projeto',
-        'Abre uma sessão do Claude Code dedicada dentro de uma pasta de projeto e executa um pedido nela (rodar testes, investigar um bug, implementar algo, ler o código) — como se você mesma abrisse aquele projeto e trabalhasse nele. Devolve um resumo do que foi feito ou encontrado. Use quando o Jean pedir algo "no projeto X" ou "na pasta Y". Aceita o APELIDO de um projeto registrado (preferível — veja listar_projetos; se ele roda em outra máquina, executa lá pela ponte) ou um caminho absoluto local. IMPORTANTE (etapa 7.3, ainda sem 7.4): numa sessão remota, ações IRREVERSÍVEIS são negadas automaticamente — o cartão de confirmação remoto ainda não existe. Avise o Jean se algo foi negado por esse motivo, para ele saber que não é a IA recusando por conta própria.',
+        'Abre uma sessão do Claude Code dedicada dentro de uma pasta de projeto e executa um pedido nela (rodar testes, investigar um bug, implementar algo, ler o código) — como se você mesma abrisse aquele projeto e trabalhasse nele. Devolve um resumo do que foi feito ou encontrado. Use quando o Jean pedir algo "no projeto X" ou "na pasta Y". Aceita o APELIDO de um projeto registrado (preferível — veja listar_projetos; se ele roda em outra máquina, executa lá pela ponte, com o mesmo cartão de confirmação da conversa principal para ações irreversíveis) ou um caminho absoluto local.',
         {
           pasta: z
             .string()
