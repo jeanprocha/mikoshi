@@ -1,15 +1,20 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { existsSync, readFileSync } from 'fs'
+import { join } from 'path'
 import { z } from 'zod'
 import type { MikoshiEvent } from '../shared/types'
+import type { AtividadeService } from './atividades'
 import type { ComputadorService } from './computador'
 import type { ContextoService } from './contexto'
 import type { Lembretes } from './lembretes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
+import { carregarMetodologia } from './metodologia'
 import type { MemoriaService } from './memoria'
 import type { Orcamento } from './orcamento'
 import type { PercepcaoService } from './percepcao'
 import type { ProjetosService } from './projetos'
+import { classificar } from './risco'
 import { trabalharNoProjeto } from './subagenteProjeto'
 import type { TrabalhoService } from './trabalho'
 
@@ -58,7 +63,9 @@ export function criarFerramentas(
   orcamento: Orcamento,
   contexto: ContextoService,
   projetos: ProjetosService,
-  trabalho: TrabalhoService
+  trabalho: TrabalhoService,
+  atividades: AtividadeService,
+  metodologiaPath: string
 ) {
   return createSdkMcpServer({
     name: 'mikoshi',
@@ -301,7 +308,7 @@ export function criarFerramentas(
             }
           }
           try {
-            const relatorio = await trabalho.executar(projeto, PROMPT_DISCOVERY, 'claude-sonnet-5')
+            const { resultado: relatorio } = await trabalho.executar(projeto, PROMPT_DISCOVERY, 'claude-sonnet-5')
             const r = projetos.registrarDiscovery(apelido, relatorio)
             return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
           } catch (err) {
@@ -331,7 +338,7 @@ export function criarFerramentas(
             // Apelido registrado tem prioridade sobre interpretação como caminho.
             const projeto = projetos.obter(pasta)
             if (projeto && projeto.host !== 'local') {
-              const resumo = await trabalho.executar(projeto, pedido, modelo)
+              const { resultado: resumo } = await trabalho.executar(projeto, pedido, modelo)
               return { content: [{ type: 'text' as const, text: resumo }] }
             }
             const pastaReal = projeto ? projeto.pasta : pasta
@@ -362,6 +369,195 @@ export function criarFerramentas(
               }
             ]
           }
+        }
+      ),
+
+      tool(
+        'iniciar_atividade',
+        'Abre uma ATIVIDADE de desenvolvimento num projeto — o ciclo formal para trabalho não-trivial (docs/G7.6-ATIVIDADES.md): SPEC → plano aprovado → fases → review → consolidação. Use quando o Jean pedir algo que não é uma pergunta rápida nem uma tarefa trivial de 1 passo. Só uma atividade ativa por projeto — se já houver uma, recusa e diz qual é. Depois de abrir, siga o contrato da arquiteta (na sua própria instrução de sistema): interrogue a solicitação antes de planejar.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto (já registrado e com onboarding feito).'),
+          titulo: z.string().min(3).describe('Título curto da atividade, ex.: "Página de suporte".'),
+          objetivo: z.string().min(10).describe('O que se busca com isso e por quê — o objetivo, não o como.')
+        },
+        async ({ apelido, titulo, objetivo }) => {
+          const r = atividades.iniciar(apelido, titulo, objetivo)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'registrar_atividade',
+        'Registra um trecho de texto na história da atividade ativa (a SPEC, uma decisão, uma nota) — SEMPRE redigido por você, nunca copiado do relato do executor. Use para gravar a SPEC depois de interrogar a solicitação, e qualquer decisão tomada no meio do caminho.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto com atividade ativa.'),
+          secao: z.string().min(2).describe('Nome da seção, ex.: "SPEC", "Decisão", "Nota".'),
+          texto: z.string().min(1).describe('O texto em si, já redigido por você.')
+        },
+        async ({ apelido, secao, texto }) => {
+          const r = atividades.registrar(apelido, secao, texto)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'definir_fases',
+        'Grava o PLANO da atividade ativa como uma lista de fases pequenas e verificáveis — cada uma com um nome curto e a instrução completa que será dada ao executor quando chegar a vez dela. Isso é o "momento chato": minucioso de propósito, um plano fraco contamina toda a execução. Depois de chamar isto, a atividade fica "aguardando-ok" — APRESENTE o plano ao Jean e só chame aprovar_plano depois do ok explícito dele.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto com atividade ativa.'),
+          fases: z
+            .array(
+              z.object({
+                nome: z.string().min(2).describe('Nome curto da fase, ex.: "Criar o componente de formulário".'),
+                instrucao: z
+                  .string()
+                  .min(10)
+                  .describe('Instrução completa e atômica para o executor — o QUE fazer e COMO entregar, não o porquê.')
+              })
+            )
+            .min(1)
+        },
+        async ({ apelido, fases }) => {
+          const r = atividades.definirFases(apelido, fases)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'aprovar_plano',
+        'Avança a atividade de "aguardando-ok" para "executando". Chame ISSO SÓ depois de o Jean ter dito explicitamente que aprova o plano apresentado — nunca por conta própria.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto com atividade em "aguardando-ok".')
+        },
+        async ({ apelido }) => {
+          const r = atividades.aprovarPlano(apelido)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'executar_fase',
+        'Roda UMA fase do plano aprovado: abre (ou retoma) a sessão de trabalho no projeto com a instrução da fase, seguindo o contrato do executor da metodologia. Fases rodam em ordem — a anterior precisa estar concluída (marcar_fase). Depois que a fase voltar, NÃO confie só no resumo dela: use observar_projeto para colher evidência crua (diff, saída de teste) antes de marcar_fase.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto com atividade em "executando".'),
+          numero: z.number().int().min(1).describe('Número da fase, na ordem do plano.'),
+          instrucao: z
+            .string()
+            .min(10)
+            .optional()
+            .describe('Só se precisar AJUSTAR a instrução da fase (ex.: o Jean pediu para mudar algo) — senão usa a do plano.'),
+          modelo: z
+            .enum(['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5', 'claude-fable-5'])
+            .optional()
+            .describe('Modelo desta fase — padrão sonnet; haiku só para o trivial de 1-2 passos; opus para review; fable se o Jean pedir capricho.')
+        },
+        async ({ apelido, numero, instrucao, modelo }) => {
+          const check = atividades.podeExecutarFase(apelido, numero)
+          if (!check.ok || !check.fase || !check.atividade) {
+            return { content: [{ type: 'text' as const, text: check.mensagem }], isError: true }
+          }
+          const projeto = projetos.obter(apelido)
+          if (!projeto) return { content: [{ type: 'text' as const, text: `projeto "${apelido}" não registrado` }], isError: true }
+
+          const instrucaoFinal = instrucao ?? check.fase.instrucao
+          atividades.marcarFaseEmCurso(apelido, numero, instrucaoFinal)
+
+          const ia = projetos.pastaIA(apelido)
+          const sessionMd = existsSync(join(ia, 'state', 'session.md')) ? readFileSync(join(ia, 'state', 'session.md'), 'utf8') : ''
+          const indexMd = existsSync(join(ia, 'index.md')) ? readFileSync(join(ia, 'index.md'), 'utf8') : ''
+          const { executor } = carregarMetodologia(metodologiaPath)
+          const systemPrompt = [
+            executor,
+            sessionMd ? `\n\n## Estado do projeto (state/session.md)\n\n${sessionMd}` : '',
+            indexMd ? `\n\n## Índice da documentação (index.md)\n\n${indexMd}` : ''
+          ].join('')
+
+          try {
+            const { resultado, custoUsd } = await trabalho.executar(projeto, instrucaoFinal, modelo, systemPrompt)
+            atividades.somarCusto(apelido, custoUsd)
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `${resultado}\n\n(Isto é o RELATO do executor — colha evidência com observar_projeto antes de marcar_fase.)`
+                }
+              ]
+            }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }], isError: true }
+          }
+        }
+      ),
+
+      tool(
+        'observar_projeto',
+        'Roda um comando de LEITURA na máquina do projeto e devolve a saída crua — é como você colhe evidência real (git diff, git status, saída de teste) em vez de confiar no resumo do executor. Só aceita comando classificado como seguro (mesma régua de sempre); comando que altera algo é recusado — para isso, use uma fase.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto.'),
+          comando: z.string().min(1).describe('Comando de leitura, ex.: "git status --short", "git diff --stat", "cat tests/resultado.txt".')
+        },
+        async ({ apelido, comando }) => {
+          const risco = classificar('Bash', { command: comando })
+          if (risco.classe !== 'livre') {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Recusado: "${comando}" não é um comando de leitura pura (${risco.classe === 'reversivel' ? risco.motivo : risco.motivo}). observar_projeto é só para colher evidência, não para agir.`
+                }
+              ],
+              isError: true
+            }
+          }
+          const projeto = projetos.obter(apelido)
+          if (!projeto) return { content: [{ type: 'text' as const, text: `projeto "${apelido}" não registrado` }], isError: true }
+          try {
+            const saida = await trabalho.observar(projeto, comando)
+            return { content: [{ type: 'text' as const, text: saida }] }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }], isError: true }
+          }
+        }
+      ),
+
+      tool(
+        'marcar_fase',
+        'Registra o veredito de uma fase — SEMPRE baseado em evidência que você colheu (observar_projeto), nunca só no relato do executor. "falhou" NÃO avança: abre uma nova tentativa da MESMA fase (visível no checklist, não escondida).',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto.'),
+          numero: z.number().int().min(1).describe('Número da fase.'),
+          resultado: z.enum(['ok', 'falhou']).describe('Seu veredito sobre a evidência.'),
+          evidencia: z.string().min(1).describe('A evidência crua que embasou o veredito (o que observar_projeto devolveu).')
+        },
+        async ({ apelido, numero, resultado, evidencia }) => {
+          const r = atividades.marcarFase(apelido, numero, resultado, evidencia)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'concluir_atividade',
+        'Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora, custo) antes de chamar; isto congela o arquivo e atualiza o state/session.md do projeto.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto.'),
+          resultado: z.string().min(10).describe('Resumo final honesto da atividade, redigido por você.')
+        },
+        async ({ apelido, resultado }) => {
+          const r = atividades.concluir(apelido, resultado)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'cancelar_atividade',
+        'Encerra a atividade ativa SEM concluir — usa quando o Jean desistir ou redirecionar para outra coisa. A história do que foi tentado fica registrada, não é apagada.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto.'),
+          motivo: z.string().min(3).describe('Por que foi cancelada.')
+        },
+        async ({ apelido, motivo }) => {
+          const r = atividades.cancelar(apelido, motivo)
+          return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
         }
       ),
 

@@ -24,6 +24,14 @@ export type ResumoContexto = {
   emReuniao: boolean
 }
 
+/** Snapshot da atividade ativa num projeto — ver atividades.ts (G.7.6). */
+export type ResumoAtividade = {
+  projeto: string
+  titulo: string
+  estado: string
+  fases: Array<{ numero: number; nome: string; estado: string; tentativa: number }>
+} | null
+
 export type ResumoOrcamento = {
   mes: string
   limiteUsd: number
@@ -97,6 +105,8 @@ export type MikoshiEvent =
   | { kind: 'contexto'; resumo: ResumoContexto }
   /** Estado atual de "ela percebe o que estou fazendo" — reportado no boot e após mudança. */
   | { kind: 'contexto-percebendo'; ligado: boolean }
+  /** Atividade (G.7.6) mudou de estado ou de fase — null quando nenhuma está ativa. */
+  | { kind: 'atividade'; resumo: ResumoAtividade }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }

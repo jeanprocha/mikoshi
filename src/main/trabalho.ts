@@ -105,6 +105,31 @@ export class TrabalhoService {
     return guardados
   }
 
+  /**
+   * Roda um comando cru (não uma sessão de agente) na máquina do projeto —
+   * a evidência que a arquiteta colhe entre fases (docs/G7.6-ATIVIDADES.md
+   * §0.1/§1: "afirmação de IA não é evidência"). Quem decide se o comando é
+   * seguro é sempre o chamador (risco.ts), antes de chegar aqui.
+   */
+  async observar(projeto: Projeto, comando: string): Promise<string> {
+    if (projeto.host === 'local') {
+      const { stdout, stderr } = await execFileAsync('cmd.exe', ['/d', '/s', '/c', comando], {
+        cwd: projeto.pasta,
+        timeout: SSH_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'utf8'
+      }).catch((err) => ({ stdout: '', stderr: String(err) }))
+      return (stdout + stderr).trim() || '(sem saída)'
+    }
+    const script = `cd '${escaparAspaSimples(projeto.pasta)}' && ${comando}`
+    const { stdout, stderr } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
+      timeout: SSH_TIMEOUT_MS,
+      windowsHide: true,
+      encoding: 'utf8'
+    }).catch((err) => ({ stdout: '', stderr: String(err) }))
+    return (stdout + stderr).trim() || '(sem saída)'
+  }
+
   /** Copia a ponte para o host (uma vez por host, por execução do app) e garante o SDK instalado lá. */
   private async garantirPonte(host: string): Promise<void> {
     if (host === 'local' || this.pontesGarantidas.has(host)) return
@@ -137,23 +162,38 @@ export class TrabalhoService {
 
   /**
    * Roda um pedido no projeto (retomando a sessão anterior, se houver) e
-   * devolve o resultado final. Progresso e permissões acontecem por eventos
-   * enquanto o processo roda — ver `tratarLinha`.
+   * devolve o resultado final + o custo deste turno (para quem chama somar
+   * numa atividade — docs/G7.6-ATIVIDADES.md). Progresso e permissões
+   * acontecem por eventos enquanto o processo roda — ver `tratarLinha`.
+   * `systemPrompt` é o "contrato do executor" da metodologia (G.7.6 §0.2),
+   * quando a chamada vem de uma fase de atividade — opcional fora disso.
    */
-  async executar(projeto: Projeto, pedido: string, modelo: string = MODELO_PADRAO): Promise<string> {
+  async executar(
+    projeto: Projeto,
+    pedido: string,
+    modelo: string = MODELO_PADRAO,
+    systemPrompt?: string
+  ): Promise<{ resultado: string; custoUsd: number }> {
     if (this.ativos.has(projeto.apelido)) {
       throw new Error(`já tem uma sessão de trabalho rodando no "${projeto.apelido}" — espere terminar ou interrompa antes`)
     }
 
     await this.garantirPonte(projeto.host)
 
-    const base64 = Buffer.from(pedido, 'utf8').toString('base64')
+    const pedidoBase64 = Buffer.from(pedido, 'utf8').toString('base64')
     const sessaoAnterior = projeto.sessaoId ?? ''
+    const systemPromptBase64 = systemPrompt ? Buffer.from(systemPrompt, 'utf8').toString('base64') : undefined
     const scriptLocal = join(this.opts.raizProjeto, 'ponte', 'ponte-trabalho.mjs')
 
+    // Pedido e system prompt vão pelo STDIN (primeira linha), não por argv:
+    // um contrato de executor + session.md + index.md passa fácil de dezenas
+    // de KB, e isso estourava o limite de tamanho de linha de comando do
+    // Windows ao montar `ssh host "... 'base64-gigante' ..."` — o comando
+    // chegava truncado do outro lado (achado testando a 7.6, "zsh: unmatched
+    // '"). Só `modelo`/`resume` (curtos, formato fixo) continuam por argv.
     const proc =
       projeto.host === 'local'
-        ? spawn('node', [scriptLocal, base64, modelo, sessaoAnterior], { cwd: projeto.pasta, windowsHide: true })
+        ? spawn('node', [scriptLocal, modelo, sessaoAnterior], { cwd: projeto.pasta, windowsHide: true })
         : spawn(
             'ssh',
             [
@@ -162,7 +202,7 @@ export class TrabalhoService {
               '-o',
               'ServerAliveInterval=30',
               projeto.host,
-              `cd '${escaparAspaSimples(projeto.pasta)}' && node ~/mikoshi-ponte/ponte-trabalho.mjs '${base64}' '${modelo}' '${sessaoAnterior}'`
+              `cd '${escaparAspaSimples(projeto.pasta)}' && node ~/mikoshi-ponte/ponte-trabalho.mjs '${modelo}' '${sessaoAnterior}'`
             ],
             { windowsHide: true }
           )
@@ -170,8 +210,9 @@ export class TrabalhoService {
     this.ativos.set(projeto.apelido, proc)
     this.opts.log.write('trabalho-iniciado', { apelido: projeto.apelido, host: projeto.host, modelo, retomando: Boolean(sessaoAnterior) })
     this.notificar(projeto.apelido, `iniciando (${modelo}${sessaoAnterior ? ', retomando' : ''})…`)
+    proc.stdin?.write(`${JSON.stringify({ cmd: 'iniciar', pedidoBase64, systemPromptBase64 })}\n`)
 
-    return new Promise<string>((resolvePromise, rejectPromise) => {
+    return new Promise<{ resultado: string; custoUsd: number }>((resolvePromise, rejectPromise) => {
       let finalizado = false
       const finalizarUmaVez = (fn: () => void): void => {
         if (finalizado) return
@@ -186,7 +227,9 @@ export class TrabalhoService {
       })
 
       createInterface({ input: proc.stdout! }).on('line', (linha) => {
-        void this.tratarLinha(projeto, modelo, linha, proc, (resultado) => finalizarUmaVez(() => resolvePromise(resultado)))
+        void this.tratarLinha(projeto, modelo, linha, proc, (resultado, custoUsd) =>
+          finalizarUmaVez(() => resolvePromise({ resultado, custoUsd }))
+        )
       })
 
       proc.on('error', (err) => {
@@ -204,7 +247,7 @@ export class TrabalhoService {
     modelo: string,
     linha: string,
     proc: ChildProcess,
-    resolverComResultado: (texto: string) => void
+    resolverComResultado: (texto: string, custoUsd: number) => void
   ): Promise<void> {
     let msg: LinhaPonte
     try {
@@ -277,12 +320,12 @@ export class TrabalhoService {
       case 'turno-fim':
         if (msg.custoUsd > 0) this.opts.registrarCusto(modelo, msg.custoUsd)
         this.opts.log.write('trabalho-turno-fim', { apelido: projeto.apelido, custoUsd: msg.custoUsd, subtype: msg.subtype })
-        resolverComResultado(msg.resultado || '(sem resumo)')
+        resolverComResultado(msg.resultado || '(sem resumo)', msg.custoUsd)
         break
 
       case 'erro':
         this.opts.log.write('trabalho-erro', { apelido: projeto.apelido, mensagem: msg.mensagem })
-        resolverComResultado(`Deu erro na sessão remota: ${msg.mensagem.slice(0, 500)}`)
+        resolverComResultado(`Deu erro na sessão remota: ${msg.mensagem.slice(0, 500)}`, 0)
         break
     }
   }

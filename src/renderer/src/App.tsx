@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ResumoContexto, ResumoOrcamento, SinalAudio, ToolRequest, VozEstado } from '../../shared/types'
+import type { ResumoAtividade, ResumoContexto, ResumoOrcamento, SinalAudio, ToolRequest, VozEstado } from '../../shared/types'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
@@ -58,6 +58,7 @@ function App(): React.JSX.Element {
   const [orcamento, setOrcamento] = useState<ResumoOrcamento | null>(null)
   const [contexto, setContexto] = useState<ResumoContexto | null>(null)
   const [percebendoContexto, setPercebendoContexto] = useState(true)
+  const [atividade, setAtividade] = useState<ResumoAtividade>(null)
   const [editandoLimite, setEditandoLimite] = useState(false)
   const [limiteDraft, setLimiteDraft] = useState('')
   const gravadorRef = useRef<Gravador | null>(null)
@@ -315,6 +316,10 @@ function App(): React.JSX.Element {
 
         case 'contexto-percebendo':
           setPercebendoContexto(evt.ligado)
+          break
+
+        case 'atividade':
+          setAtividade(evt.resumo)
           break
 
         case 'backup-feito':
@@ -603,6 +608,34 @@ function App(): React.JSX.Element {
           )}
         </div>
       </header>
+
+      {atividade && (
+        <div className="mikoshi-materializar border-b border-zinc-800 bg-zinc-900/40 px-5 py-2">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3 text-xs">
+            <span className="mikoshi-mono text-zinc-400">
+              [{atividade.projeto}] {atividade.titulo} · {atividade.estado}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {atividade.fases.map((f) => (
+                <span
+                  key={f.numero}
+                  title={`${f.numero}. ${f.nome}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}`}
+                  className={`mikoshi-mono rounded-full px-2 py-0.5 ${
+                    f.estado === 'ok'
+                      ? 'bg-emerald-900/50 text-emerald-300'
+                      : f.estado === 'em-curso'
+                        ? 'animate-pulse bg-amber-900/50 text-amber-300'
+                        : 'bg-zinc-800 text-zinc-500'
+                  }`}
+                >
+                  {f.numero}
+                  {f.tentativa > 1 ? `·v${f.tentativa}` : ''}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto flex max-w-3xl flex-col gap-3">

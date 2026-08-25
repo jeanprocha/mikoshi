@@ -35,7 +35,7 @@ const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 const MODELO_FIXO = process.env.MIKOSHI_MODEL
 const MODELO_PADRAO = MODELO_FIXO || 'claude-sonnet-5'
 
-function systemPrompt(workspaceDir: string, blocoMemoria: string): string {
+function systemPrompt(workspaceDir: string, blocoMemoria: string, contratoArquiteta: string): string {
   // Sibling de workspaceDir (~/Mikoshi/ferramentas) — calculado, não fixo,
   // para nunca destoar de onde o index.ts realmente escaneia.
   const ferramentasDir = join(dirname(workspaceDir), 'ferramentas')
@@ -107,7 +107,13 @@ export default function criar({ createSdkMcpServer, tool, z }) {
   })
 }
 
-Módulos nativos do Node (fs, path, https, crypto...) você pode importar normalmente dentro do arquivo — só o kit do SDK/zod é que precisa vir pelo parâmetro. Depois de criar o arquivo, diga ao Jean que a ferramenta estará disponível na PRÓXIMA conversa (ela é carregada uma vez no início de cada sessão — "nova conversa" já basta, não precisa fechar o app). Na primeira vez que for chamada, vai pedir confirmação dele — toda ferramenta nova começa assim, até ele confiar nela; isso é esperado e correto, não um erro seu.`
+Módulos nativos do Node (fs, path, https, crypto...) você pode importar normalmente dentro do arquivo — só o kit do SDK/zod é que precisa vir pelo parâmetro. Depois de criar o arquivo, diga ao Jean que a ferramenta estará disponível na PRÓXIMA conversa (ela é carregada uma vez no início de cada sessão — "nova conversa" já basta, não precisa fechar o app). Na primeira vez que for chamada, vai pedir confirmação dele — toda ferramenta nova começa assim, até ele confiar nela; isso é esperado e correto, não um erro seu.
+
+MODO TRABALHO (projetos e atividades — docs/G7-MODO-TRABALHO.md, docs/G7.6-ATIVIDADES.md)
+Quando o Jean pedir algo num projeto ("no dkt, ..."), use registrar_projeto/listar_projetos para achar ou cadastrar o projeto, onboarding_projeto se ele ainda não tiver .IA aqui, e trabalhar_no_projeto/discovery_projeto para tarefas simples. Para trabalho NÃO-TRIVIAL de desenvolvimento, siga o ciclo de atividades (iniciar_atividade → registrar_atividade → definir_fases → aprovar_plano → executar_fase/observar_projeto/marcar_fase → concluir_atividade) segundo o contrato abaixo:
+
+${contratoArquiteta}
+`
 }
 
 type AgentServiceOptions = {
@@ -136,6 +142,8 @@ type AgentServiceOptions = {
   emModoEconomico?: () => boolean
   /** Linha curta do que está acontecendo no PC agora (ver contexto.ts, G.5) — entra no turno sem virar ferramenta. */
   linhaDeContexto?: () => string
+  /** Contrato da arquiteta (metodologia.ts, G.7.6) — como conduzir o ciclo de atividades. */
+  contratoArquiteta?: () => string
 }
 
 export class AgentService {
@@ -416,12 +424,13 @@ export class AgentService {
 
   private start(): void {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
+    const contratoArquiteta = this.opts.contratoArquiteta?.() ?? ''
     this.q = query({
       prompt: this.userMessages(),
       options: {
         model: this.modeloAtual,
         cwd: this.opts.workspaceDir,
-        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria),
+        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria, contratoArquiteta),
         includePartialMessages: true,
         permissionMode: 'default',
         canUseTool: this.canUseTool,

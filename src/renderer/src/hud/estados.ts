@@ -1,4 +1,4 @@
-import type { MikoshiEvent, ResumoOrcamento, ToolRequest } from '../../../shared/types'
+import type { MikoshiEvent, ResumoAtividade, ResumoOrcamento, ToolRequest } from '../../../shared/types'
 import type { AlvoVisual } from './sinais'
 
 export type Estado =
@@ -82,6 +82,8 @@ export class MaquinaDeEstados {
   private modelo = '?'
   private motivoModelo = ''
   private resumoOrcamento: ResumoOrcamento | null = null
+  /** Persiste entre turnos (ao contrário de `trabalhando`) — microtexto do checklist da atividade (G.7.6). */
+  private atividadeAtiva: ResumoAtividade = null
 
   private ateAcordou = 0
   private atePanico = 0
@@ -159,6 +161,9 @@ export class MaquinaDeEstados {
       case 'orcamento':
         this.resumoOrcamento = evt.resumo
         break
+      case 'atividade':
+        this.atividadeAtiva = evt.resumo
+        break
       default:
         break
     }
@@ -184,7 +189,7 @@ export class MaquinaDeEstados {
     if (this.sentidoAtivo === 'vendo') return 'vendo'
     if (this.sentidoAtivo === 'ouvindo') return 'ouvindo'
     if (this.ocupado) return 'pensando'
-    if (this.trabalhando) return 'trabalhando'
+    if (this.trabalhando || this.atividadeAtiva) return 'trabalhando'
     if (agoraMs < this.ateAcordou) return 'acordou'
     return 'repouso'
   }
@@ -204,6 +209,12 @@ export class MaquinaDeEstados {
     }
     if (agoraMs < this.ateLembrete) return { rotulo: 'lembrete', texto: this.lembreteTexto }
     if (agoraMs < this.ateMicroTexto) return this.microTextoAtual
+    if (this.atividadeAtiva) {
+      const a = this.atividadeAtiva
+      const fase = a.fases.find((f) => f.estado === 'em-curso') ?? a.fases.find((f) => f.estado !== 'ok')
+      const texto = fase ? `${a.projeto} · fase ${fase.numero}/${a.fases.length}` : `${a.projeto} · ${a.estado}`
+      return { rotulo: 'trabalho', texto }
+    }
     return null
   }
 

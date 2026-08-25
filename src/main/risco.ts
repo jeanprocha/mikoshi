@@ -70,6 +70,22 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // Escreve só em ~/Mikoshi/projetos/; a sessão remota que ela orquestra já
   // passa pelo mesmo canUseTool/risco.ts de qualquer sessão de trabalho.
   'mcp__mikoshi__discovery_projeto',
+  // Ciclo de atividades (G.7.6): as quatro que só escrevem em
+  // ~/Mikoshi/projetos/<apelido>/ (estado da atividade + o .md da história).
+  'mcp__mikoshi__iniciar_atividade',
+  'mcp__mikoshi__registrar_atividade',
+  'mcp__mikoshi__definir_fases',
+  'mcp__mikoshi__aprovar_plano',
+  'mcp__mikoshi__marcar_fase',
+  'mcp__mikoshi__concluir_atividade',
+  'mcp__mikoshi__cancelar_atividade',
+  // executar_fase roda a MESMA ponte de trabalhar_no_projeto — a sessão lá
+  // dentro passa pelo canUseTool/risco.ts de sempre, ação por ação.
+  'mcp__mikoshi__executar_fase',
+  // observar_projeto só executa depois de o PRÓPRIO comando ser classificado
+  // livre por este arquivo (ver ferramentas.ts) — dupla trava, não confia
+  // só na ferramenta estar na lista.
+  'mcp__mikoshi__observar_projeto',
   // Trabalhar num projeto não é livre por si: a sessão lá dentro roda o
   // MESMO classificador, e cada ação dela pede confirmação se for
   // irreversível. Pedir permissão duas vezes (para abrir e para agir) só

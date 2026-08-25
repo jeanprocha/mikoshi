@@ -78,9 +78,14 @@ export class ProjetosService {
     return join(this.raiz, apelido, 'projeto.json')
   }
 
+  /** Pasta local do projeto em ~/Mikoshi/projetos/<apelido>/ — onde .IA, atividade.json e .env moram. */
+  pastaProjeto(apelido: string): string {
+    return join(this.raiz, this.normalizar(apelido))
+  }
+
   /** Pasta local da .IA do projeto — existe depois do onboarding (G.7 7.2). */
   pastaIA(apelido: string): string {
-    return join(this.raiz, this.normalizar(apelido), '.IA')
+    return join(this.pastaProjeto(apelido), '.IA')
   }
 
   temIA(apelido: string): boolean {

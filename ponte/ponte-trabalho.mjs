@@ -2,11 +2,19 @@
 /**
  * A ponte (docs/G7-MODO-TRABALHO.md §2): roda NA máquina onde o projeto mora
  * (hoje só via SSH, ver TrabalhoService), nunca no Windows da Mikoshi. Um
- * pedido por processo — a Mikoshi passa o texto e um `resume` opcional por
- * argv, spawna isto (local ou por `ssh host node ...`), e conversa por
- * stdio JSONL enquanto ele roda. "Continua de onde parou" funciona por
- * `resume`, não por manter o processo vivo entre mensagens — mais simples e
- * mais robusto a uma queda de SSH do que segurar uma sessão aberta parada.
+ * pedido por processo — a Mikoshi spawna isto (local ou por `ssh host node
+ * ...`) e manda o pedido pela primeira linha do stdin, e conversa por stdio
+ * JSONL enquanto ele roda. "Continua de onde parou" funciona por `resume`,
+ * não por manter o processo vivo entre mensagens — mais simples e mais
+ * robusto a uma queda de SSH do que segurar uma sessão aberta parada.
+ *
+ * Pedido e system prompt vêm pelo STDIN, não por argv — achado testando a
+ * etapa 7.6 (G7.6-ATIVIDADES.md): um system prompt com o contrato do
+ * executor + o session.md + o index.md do projeto passa fácil de dezenas de
+ * KB, e isso estourava o limite de tamanho de linha de comando do Windows
+ * ao montar o `ssh host "... 'base64-gigante' ..."` — o comando chegava
+ * TRUNCADO do outro lado (erro real: "zsh:1: unmatched '"). Só `modelo` e
+ * `resume` (curtos, formato fixo) continuam por argv.
  *
  * Este arquivo NÃO decide permissão sozinha: cada pedido de ferramenta vira
  * um evento `permissao-pedido` que espera a resposta vir pelo stdin — quem
@@ -21,8 +29,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
-const [, , textoBase64, modeloArg, sessaoArg] = process.argv
-const pedido = Buffer.from(textoBase64, 'base64').toString('utf8')
+const [, , modeloArg, sessaoArg] = process.argv
 
 function enviar(msg) {
   process.stdout.write(`${JSON.stringify(msg)}\n`)
@@ -31,6 +38,7 @@ function enviar(msg) {
 const pendentes = new Map()
 let proximoId = 1
 let queryAtual = null
+let iniciado = false
 
 createInterface({ input: process.stdin }).on('line', (linha) => {
   let msg
@@ -39,7 +47,15 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   } catch {
     return // linha de ruído: ignora
   }
-  if (msg.cmd === 'permissao-resposta') {
+  if (msg.cmd === 'iniciar' && !iniciado) {
+    iniciado = true
+    const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
+    const systemPrompt = msg.systemPromptBase64 ? Buffer.from(msg.systemPromptBase64, 'base64').toString('utf8') : undefined
+    main(pedido, systemPrompt).catch((err) => {
+      enviar({ event: 'erro', mensagem: String(err?.stack || err) })
+      process.exit(1)
+    })
+  } else if (msg.cmd === 'permissao-resposta') {
     const resolver = pendentes.get(msg.id)
     if (resolver) {
       pendentes.delete(msg.id)
@@ -75,11 +91,12 @@ const canUseTool = async (toolName, input, ctx) => {
     : { behavior: 'deny', message: 'O Jean negou esta ação.' }
 }
 
-async function main() {
+async function main(pedido, systemPrompt) {
   queryAtual = query({
     prompt: pedido,
     options: {
       ...(modeloArg ? { model: modeloArg } : {}),
+      ...(systemPrompt ? { systemPrompt } : {}),
       permissionMode: 'default',
       canUseTool,
       ...(sessaoArg ? { resume: sessaoArg } : {})
@@ -111,8 +128,3 @@ async function main() {
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
   process.exit(0)
 }
-
-main().catch((err) => {
-  enviar({ event: 'erro', mensagem: String(err?.stack || err) })
-  process.exit(1)
-})
