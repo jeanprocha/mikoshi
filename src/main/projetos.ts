@@ -1,5 +1,6 @@
 import { execFile } from 'child_process'
 import {
+  appendFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -255,8 +256,11 @@ export class ProjetosService {
     }
 
     const hoje = hojeISO()
+    // Sem aspas duplas aninhadas: dentro de um valor YAML já entre aspas
+    // duplas, uma aspa dupla sem escapar quebra o parser (achado testando —
+    // "linux (ssh, alias "linux")" saía como YAML inválido).
     const executionHost =
-      projeto.host === 'local' ? 'windows (local)' : `linux (ssh, alias "${projeto.host}")`
+      projeto.host === 'local' ? 'windows (local)' : `linux (ssh, alias ${projeto.host})`
 
     writeFileSync(
       join(destino, 'index.md'),
@@ -327,4 +331,74 @@ export class ProjetosService {
       rmSync(temp, { recursive: true, force: true })
     }
   }
+
+  /**
+   * Grava o relatório de um discovery real (docs/G7-MODO-TRABALHO.md §7.5)
+   * — uma sessão de investigação só-leitura que rodou pela ponte — como
+   * `architecture/overview.md`. Só troca o `stack` do `profile.yml` quando
+   * ele ainda tem o placeholder que o PRÓPRIO esqueleto vazio escreveu
+   * (`criarEsqueleto`); um `profile.yml` importado de legado nunca é
+   * editado por aqui — risco de corromper um YAML que não escrevemos.
+   */
+  registrarDiscovery(apelido: string, relatorio: string): { ok: boolean; mensagem: string } {
+    const projeto = this.obter(apelido)
+    if (!projeto) return { ok: false, mensagem: `projeto "${apelido}" não registrado` }
+
+    const ia = this.pastaIA(projeto.apelido)
+    if (!existsSync(ia)) {
+      return { ok: false, mensagem: `ainda não existe .IA para "${projeto.apelido}" — rode o onboarding antes do discovery` }
+    }
+
+    const hoje = hojeISO()
+    mkdirSync(join(ia, 'architecture'), { recursive: true })
+    writeFileSync(
+      join(ia, 'architecture', 'overview.md'),
+      `---\nkind: architecture-overview\ndomain: architecture\nupdated: ${hoje}\nsource: discovery-mikoshi\n---\n\n# ${projeto.apelido} — Visão geral (discovery)\n\n${relatorio.trim()}\n`,
+      'utf8'
+    )
+
+    let profileTocado = false
+    const profilePath = join(ia, 'contract', 'profile.yml')
+    if (existsSync(profilePath)) {
+      const atual = readFileSync(profilePath, 'utf8')
+      const placeholder = 'stack: "Requires human input"'
+      if (atual.includes(placeholder)) {
+        // Só a PRIMEIRA linha do bullet de stack — o relatório inteiro (com
+        // markdown, crases e vários parágrafos) não cabe numa linha de YAML
+        // sem quebrar o parser (achado testando: um "stack:" com o relatório
+        // inteiro colado saía truncado no meio da palavra e inválido).
+        const primeiraLinha = extrairSecao(relatorio, 'Stack')
+          .split('\n')
+          .map((l) => l.trim())
+          .find(Boolean)
+        const stack = primeiraLinha
+          ?.replace(/^\[[a-zà-ú ]+\]\s*/i, '') // tira o marcador de confiança, ex. "[ALTA] "
+          .replace(/[*`]/g, '') // markdown não serve dentro de YAML
+          .replace(/"/g, "'")
+          .trim()
+          .slice(0, 150)
+        if (stack) {
+          writeFileSync(profilePath, atual.replace(placeholder, `stack: "${stack} (ver architecture/overview.md)"`), 'utf8')
+          profileTocado = true
+        }
+      }
+    }
+
+    const sessionPath = join(ia, 'state', 'session.md')
+    if (existsSync(sessionPath)) {
+      appendFileSync(sessionPath, `\n## Discovery (${hoje})\n\nLevantamento automático rodado pela ponte — ver \`architecture/overview.md\`.\n`, 'utf8')
+    }
+
+    this.log.write('projeto-discovery', { apelido: projeto.apelido, profileTocado })
+    return {
+      ok: true,
+      mensagem: `discovery salvo em ${join(ia, 'architecture', 'overview.md')}${profileTocado ? ' — profile.yml atualizado com o stack descoberto' : ''}`
+    }
+  }
+}
+
+/** Conteúdo da seção "## Titulo" de um markdown, até a próxima "##" ou o fim. */
+function extrairSecao(md: string, titulo: string): string {
+  const re = new RegExp(`##\\s*${titulo}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`, 'i')
+  return md.match(re)?.[1]?.trim() ?? ''
 }

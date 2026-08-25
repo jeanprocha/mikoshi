@@ -67,6 +67,9 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   'mcp__mikoshi__onboarding_projeto',
   // Só envia um sinal de parada — nunca escreve nem executa nada.
   'mcp__mikoshi__interromper_trabalho',
+  // Escreve só em ~/Mikoshi/projetos/; a sessão remota que ela orquestra já
+  // passa pelo mesmo canUseTool/risco.ts de qualquer sessão de trabalho.
+  'mcp__mikoshi__discovery_projeto',
   // Trabalhar num projeto não é livre por si: a sessão lá dentro roda o
   // MESMO classificador, e cada ação dela pede confirmação se for
   // irreversível. Pedir permissão duas vezes (para abrir e para agir) só

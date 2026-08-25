@@ -14,6 +14,25 @@ import { trabalharNoProjeto } from './subagenteProjeto'
 import type { TrabalhoService } from './trabalho'
 
 /**
+ * Prompt do discovery real (docs/G7-MODO-TRABALHO.md §7.5) — mesma
+ * convenção de confiança do seed que a Mikoshi importa (`.setup-boss`):
+ * evidência sobre invenção, "não descobri" é resposta aceitável.
+ */
+const PROMPT_DISCOVERY = `Faça um DISCOVERY (levantamento) deste projeto — só leitura, não edite nem crie nada.
+
+Investigue:
+1. Stack tecnológico real (linguagem, framework, versões — leia package.json/composer.json/go.mod/requirements.txt ou equivalente).
+2. Estrutura de pastas e onde ficam as partes principais (rotas, controllers/handlers, testes, config).
+3. Como rodar localmente (script de dev, comandos, variáveis de ambiente necessárias — olhe .env.example se existir).
+4. Dependências externas (banco de dados, filas, APIs externas, VPN necessária).
+5. Como rodar os testes.
+6. Qualquer coisa incomum que valha registrar.
+
+Responda em português, em markdown, com estas seções exatas: "## Stack", "## Estrutura", "## Como rodar localmente", "## Dependências externas", "## Testes", "## Observações".
+
+Para cada afirmação, marque a confiança no início da linha: [ALTA] quando confirmou lendo o arquivo, [MEDIA] quando inferiu pela estrutura, [BAIXA] quando é só um palpite, [PRECISA CONFIRMAR] quando não dá para saber sem perguntar ao Jean. Não invente informação — prefira "não descobri" a chutar.`
+
+/**
  * Ferramentas próprias da Mikoshi — os sentidos dela e a memória.
  *
  * A ideia é que o Jean apenas pergunte ("que música é essa?") e ela escolha
@@ -261,6 +280,33 @@ export function criarFerramentas(
         async ({ apelido }) => {
           const r = await projetos.onboarding(apelido)
           return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+        }
+      ),
+
+      tool(
+        'discovery_projeto',
+        'Faz um levantamento de verdade de um projeto — stack, estrutura, como rodar, dependências externas, testes — rodando uma sessão de investigação SÓ LEITURA na máquina onde ele executa, e grava o resultado em architecture/overview.md na .IA dele, com níveis de confiança (nunca inventa o que não descobriu). Use quando o onboarding criou um esqueleto vazio (sem documentação legada para importar), ou quando o Jean pedir para "descobrir"/"mapear"/"documentar de verdade" um projeto. Precisa do projeto já registrado e com onboarding feito (veja listar_projetos e onboarding_projeto).',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto já registrado e com onboarding feito.')
+        },
+        async ({ apelido }) => {
+          const projeto = projetos.obter(apelido)
+          if (!projeto) {
+            return { content: [{ type: 'text' as const, text: `Projeto "${apelido}" não registrado.` }], isError: true }
+          }
+          if (!projetos.temIA(apelido)) {
+            return {
+              content: [{ type: 'text' as const, text: `Ainda não existe .IA para "${apelido}" — rode o onboarding primeiro.` }],
+              isError: true
+            }
+          }
+          try {
+            const relatorio = await trabalho.executar(projeto, PROMPT_DISCOVERY, 'claude-sonnet-5')
+            const r = projetos.registrarDiscovery(apelido, relatorio)
+            return { content: [{ type: 'text' as const, text: r.mensagem }], ...(r.ok ? {} : { isError: true }) }
+          } catch (err) {
+            return { content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }], isError: true }
+          }
         }
       ),
 
