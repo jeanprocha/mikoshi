@@ -396,13 +396,14 @@ app.whenReady().then(async () => {
   // Projetos que ela trabalha pelo Claude Code (G.7) — registro + .IA por projeto.
   const projetos = new ProjetosService(baseDir, auditoria)
   // A ponte (docs/G7-MODO-TRABALHO.md §2/§7.3): sessões de trabalho remotas.
+  // O consumo dela é da ASSINATURA (claude logado por OAuth na máquina do
+  // projeto), não da API — por isso não recebe o orçamento (ver trabalho.ts).
   const trabalho = new TrabalhoService({
     raizProjeto,
     log: auditoria,
     projetos,
     lixeira,
-    emit: emitToRenderer,
-    registrarCusto: (modelo, custoUsd) => orcamento?.registrar('trabalho', modelo, custoUsd)
+    emit: emitToRenderer
   })
   // O ciclo de atividades (G.7.6): SPEC → plano aprovado → fases → review → consolidação.
   const atividades = new AtividadeService(projetos, auditoria, emitToRenderer)
@@ -523,6 +524,7 @@ app.whenReady().then(async () => {
       emModoEconomico: () => orcamento?.emModoEconomico() ?? false,
       linhaDeContexto: () => contexto?.linhaParaTurno() ?? '',
       contratoArquiteta: () => carregarMetodologia(metodologiaPath).arquiteta,
+      apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
       emit: (evt) => {
         registrador?.observar(evt)
         alimentarFala(evt)

@@ -47,12 +47,17 @@ export function maiorComplexidade(a: Complexidade, b: Complexidade): Complexidad
 export function complexidadeDaFerramenta(ferramenta: string): Complexidade {
   // Decisão do Jean (2026-08-25): Opus fica reservado só para a GERAÇÃO DO
   // PLANO (definir_fases) — é ali que "chato, minucioso, pragmático" (G.7.6)
-  // realmente compensa o custo. Explorar/executar um projeto (trabalhar_no_
-  // projeto, executar_fase) roda no padrão, Sonnet.
+  // realmente compensa o custo.
   if (ferramenta === 'mcp__mikoshi__definir_fases') return 'alta'
-  if (ferramenta === 'mcp__mikoshi__trabalhar_no_projeto' || ferramenta === 'mcp__mikoshi__executar_fase') {
-    return 'media'
-  }
+  // Segunda decisão do mesmo dia: DESPACHAR trabalho para a ponte não exige
+  // modelo — quem pensa é o executor (o Claude Code na máquina do projeto,
+  // que consome a ASSINATURA do Jean, não a API). O turno da arquiteta aqui
+  // é repassar o pedido e resumir a volta: Haiku dá conta, e é onde o
+  // dinheiro de API realmente se economiza. Estas ferramentas ficam de fora
+  // de qualquer escalada — caem no default 'baixa' lá embaixo:
+  // trabalhar_no_projeto, executar_fase, discovery_projeto,
+  // onboarding_projeto (nenhuma listada aqui de propósito).
+  //
   // Controlar mouse e teclado: cada passo depende de interpretar uma tela e
   // decidir o próximo — errar aqui mexe no computador do Jean.
   if (
@@ -110,8 +115,13 @@ const VERBO_DE_ACAO =
   /\b(?:mexe|mex[ea]r|altera|alterar|muda|mudar|corrig|conserta|arruma|cria|criar|escrev|adiciona|remove|apaga|roda|rodar|executa|analisa|investiga|revisa|melhora|otimiza|trabalha|termina|continua|quebr|falh|erro)/i
 
 /** Pede o modelo mais forte explicitamente — a palavra do Jean vence tudo. */
+// `caprich\w*` (não `caprich` cru): o `\b` no fim da regex exigia borda logo
+// após o "h", então "capricha"/"caprichar" NUNCA casaram — o ramo esteve
+// quebrado desde a criação (mesma armadilha documentada em SINAIS_TECNICOS,
+// que esta regex tinha escapado). Achado em 2026-08-25, testando a
+// prioridade capricho > despacho-a-projeto.
 const PEDIU_CAPRICHO =
-  /\b(?:pensa\s+(?:com\s+calma|bem|direito)|caprich|com\s+cuidado|analisa\s+(?:bem|a\s+fundo)|detalhadamente|opus|modelo\s+(?:forte|bom|melhor))\b/i
+  /\b(?:pensa\s+(?:com\s+calma|bem|direito)|caprich\w*|com\s+cuidado|analisa\s+(?:bem|a\s+fundo)|detalhadamente|opus|modelo\s+(?:forte|bom|melhor))\b/i
 
 /** Pede rapidez — aceita o modelo mais leve de propósito. */
 const PEDIU_RAPIDO = /\b(?:r[áa]pido|resumid[oa]|resposta\s+curta|s[óo]\s+me\s+diz|haiku)\b/i
@@ -125,6 +135,29 @@ const MULTIPLOS_PASSOS =
   /\b(?:daqui\s+a|em\s+\d+\s+(?:minuto|hora|dia)|depois\s+(?:de|que)|primeiro.*(?:depois|ent[ãa]o)|e\s+(?:depois|ent[ãa]o)\b|compar|entre\s+.*\s+e\s+|calcul|quanto\s+(?:tempo|falta)|diferen[çc]a\s+entre)/i
 
 export type Palpite = { complexidade: Complexidade; motivo: string; fixado: boolean }
+
+function escaparRegex(texto: string): string {
+  return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * O texto menciona um projeto REGISTRADO (registro de projetos, G.7)?
+ *
+ * É o sinal de que o pedido vai ser delegado à ponte — e lá quem pensa é o
+ * executor, consumindo a assinatura. O turno da arquiteta vira despacho, e
+ * despacho roda no Haiku. Apelidos são slugs minúsculos ("dkt"); a
+ * comparação ignora caixa e exige borda de palavra ("dkt" não casa com
+ * "produkt"). Um apelido que seja palavra comum do dia a dia geraria falso
+ * positivo — o custo disso é um turno no Haiku que talvez merecesse Sonnet,
+ * e a escalada por ferramenta corrige se ele resolver agir localmente.
+ */
+function mencionaProjeto(texto: string, apelidos: string[]): string | null {
+  for (const apelido of apelidos) {
+    if (apelido.length < 2) continue
+    if (new RegExp(`\\b${escaparRegex(apelido)}\\b`, 'i').test(texto)) return apelido
+  }
+  return null
+}
 
 /**
  * Palpite inicial pelo texto — barato e falível de propósito.
@@ -145,7 +178,7 @@ export type Palpite = { complexidade: Complexidade; motivo: string; fixado: bool
  * `fixado` marca o caso em que o Jean pediu o modelo explicitamente; aí a
  * escalada por ferramenta não deve mexer.
  */
-export function palpitarComplexidade(texto: string): Palpite {
+export function palpitarComplexidade(texto: string, apelidosDeProjetos: string[] = []): Palpite {
   const t = texto.replace(/\s*\[voz\]\s*$/, '').trim()
 
   if (PEDIU_CAPRICHO.test(t)) {
@@ -153,6 +186,15 @@ export function palpitarComplexidade(texto: string): Palpite {
   }
   if (PEDIU_RAPIDO.test(t)) {
     return { complexidade: 'baixa', motivo: 'o Jean pediu rapidez', fixado: true }
+  }
+  // Delegação a projeto registrado VENCE os sinais técnicos de propósito:
+  // "cria um componente no dkt" menciona código, mas quem vai criar é o
+  // executor na ponte (assinatura) — o turno daqui é despacho, e despacho
+  // é Haiku (decisão do Jean, 2026-08-25). A escalada por ferramenta cobre
+  // o caso raro de ela resolver agir localmente em vez de delegar.
+  const projeto = mencionaProjeto(t, apelidosDeProjetos)
+  if (projeto) {
+    return { complexidade: 'baixa', motivo: `delega ao projeto "${projeto}" (o executor pensa)`, fixado: false }
   }
   if (SINAIS_TECNICOS.test(t)) {
     return { complexidade: 'media', motivo: 'menciona código', fixado: false }

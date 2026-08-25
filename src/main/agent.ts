@@ -144,6 +144,8 @@ type AgentServiceOptions = {
   linhaDeContexto?: () => string
   /** Contrato da arquiteta (metodologia.ts, G.7.6) — como conduzir o ciclo de atividades. */
   contratoArquiteta?: () => string
+  /** Apelidos dos projetos registrados — mencionar um deles no pedido marca o turno como DESPACHO (Haiku): quem pensa é o executor na ponte, pela assinatura (roteador.ts). */
+  apelidosDeProjetos?: () => string[]
 }
 
 export class AgentService {
@@ -193,7 +195,7 @@ export class AgentService {
    */
   private rotearPeloTexto(texto: string): void {
     if (MODELO_FIXO) return
-    const palpite = palpitarComplexidade(texto)
+    const palpite = palpitarComplexidade(texto, this.opts.apelidosDeProjetos?.() ?? [])
     if (this.opts.emModoEconomico?.()) {
       this.avisarModoEconomicoUmaVez()
       this.complexidadeAtual = 'baixa'

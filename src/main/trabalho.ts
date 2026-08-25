@@ -26,8 +26,6 @@ type Opcoes = {
   emit: (evt: MikoshiEvent) => void
   /** Backup para projeto LOCAL (mesma lixeira da conversa principal — o caminho já é do Windows). */
   lixeira: Lixeira
-  /** Custo desta sessão entra no orçamento com origem própria ('trabalho'), fora do registrador normal de turnos. */
-  registrarCusto: (modelo: string, custoUsd: number) => void
 }
 
 type LinhaPonte =
@@ -227,7 +225,7 @@ export class TrabalhoService {
       })
 
       createInterface({ input: proc.stdout! }).on('line', (linha) => {
-        void this.tratarLinha(projeto, modelo, linha, proc, (resultado, custoUsd) =>
+        void this.tratarLinha(projeto, linha, proc, (resultado, custoUsd) =>
           finalizarUmaVez(() => resolvePromise({ resultado, custoUsd }))
         )
       })
@@ -244,7 +242,6 @@ export class TrabalhoService {
 
   private async tratarLinha(
     projeto: Projeto,
-    modelo: string,
     linha: string,
     proc: ChildProcess,
     resolverComResultado: (texto: string, custoUsd: number) => void
@@ -318,8 +315,13 @@ export class TrabalhoService {
       }
 
       case 'turno-fim':
-        if (msg.custoUsd > 0) this.opts.registrarCusto(modelo, msg.custoUsd)
-        this.opts.log.write('trabalho-turno-fim', { apelido: projeto.apelido, custoUsd: msg.custoUsd, subtype: msg.subtype })
+        // O custo daqui NÃO entra no orçamento mensal (decisão do Jean,
+        // 2026-08-25): a ponte roda no `claude` logado por OAuth na máquina
+        // do projeto — consome a ASSINATURA dele, não a API paga. O
+        // total_cost_usd que o SDK reporta é estimativa de referência; fica
+        // neste log e no custo somado da atividade, para visibilidade, mas
+        // não conta contra o limite de US$ 20 nem contra a trava dos 90%.
+        this.opts.log.write('trabalho-turno-fim', { apelido: projeto.apelido, custoUsd: msg.custoUsd, subtype: msg.subtype, consumo: 'plano' })
         resolverComResultado(msg.resultado || '(sem resumo)', msg.custoUsd)
         break
 
