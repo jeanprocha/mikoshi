@@ -69,14 +69,12 @@ export default function Hud(): React.JSX.Element {
   // é sempre a mesma instância) — e o valor de uma máquina recém-criada é
   // sempre este mesmo, sem observar nenhum evento ainda.
   const [snapshot, setSnapshot] = useState<ReturnType<MaquinaDeEstados['snapshot']>>({
-    fracaoOrcamento: 0,
     vendo: false,
     ouvindo: false,
     pensando: false,
     modelo: '?',
     motivoModelo: '',
-    escutaContinua: false,
-    economico: false
+    escutaContinua: false
   })
 
   // Eventos da Mikoshi (os mesmos que o console recebe) — vira estado.
@@ -141,13 +139,11 @@ export default function Hud(): React.JSX.Element {
         )
         const snap = maquina.snapshot()
         setSnapshot((antes) =>
-          antes.fracaoOrcamento === snap.fracaoOrcamento &&
           antes.vendo === snap.vendo &&
           antes.ouvindo === snap.ouvindo &&
           antes.pensando === snap.pensando &&
           antes.modelo === snap.modelo &&
-          antes.escutaContinua === snap.escutaContinua &&
-          antes.economico === snap.economico
+          antes.escutaContinua === snap.escutaContinua
             ? antes
             : snap
         )
@@ -237,8 +233,6 @@ export default function Hud(): React.JSX.Element {
           <Orb ref={orbRef} />
           <Aneis
             estado={estado}
-            economico={snapshot.economico}
-            fracaoOrcamento={snapshot.fracaoOrcamento}
             vendo={snapshot.vendo}
             ouvindo={snapshot.ouvindo}
             pensando={snapshot.pensando}

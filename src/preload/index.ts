@@ -33,12 +33,6 @@ const mikoshi: MikoshiApi = {
   definirAutostart: (ligado) => {
     ipcRenderer.send('config:autostart', ligado)
   },
-  pedirOrcamento: () => {
-    ipcRenderer.send('config:pedir-orcamento')
-  },
-  definirLimiteOrcamento: (usd) => {
-    ipcRenderer.send('config:limite-orcamento', usd)
-  },
   pedirContexto: () => {
     ipcRenderer.send('config:pedir-contexto')
   },

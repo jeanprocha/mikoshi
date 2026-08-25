@@ -1,4 +1,4 @@
-import type { MikoshiEvent, ResumoAtividade, ResumoOrcamento, ToolRequest } from '../../../shared/types'
+import type { MikoshiEvent, ResumoAtividade, ToolRequest } from '../../../shared/types'
 import type { AlvoVisual } from './sinais'
 
 export type Estado =
@@ -17,10 +17,7 @@ export type Estado =
 
 /**
  * Alvos por estado — portados de docs/hud/direcoes.html (ciclo automático já
- * validado visualmente com o Jean). `economico` (ver `alvoAtual`) não é um
- * estado à parte: é um MODIFICADOR aplicado por cima do estado base
- * (dessatura, reduz energia) — ela pode estar "escutando" e "em modo
- * econômico" ao mesmo tempo, os dois são verdade independentes.
+ * validado visualmente com o Jean).
  */
 export const ALVOS: Readonly<Record<Estado, AlvoVisual>> = {
   repouso: { energia: 0.16, escala: 1.0, quente: 0, sat: 1, fluxo: 0.35, dispersao: 0.55, x: [0, 0, 0, 0] },
@@ -81,7 +78,6 @@ export class MaquinaDeEstados {
   private escutaContinua = false
   private modelo = '?'
   private motivoModelo = ''
-  private resumoOrcamento: ResumoOrcamento | null = null
   /** Persiste entre turnos (ao contrário de `trabalhando`) — microtexto do checklist da atividade (G.7.6). */
   private atividadeAtiva: ResumoAtividade = null
 
@@ -158,9 +154,6 @@ export class MaquinaDeEstados {
         this.modelo = evt.modelo
         this.motivoModelo = evt.motivo
         break
-      case 'orcamento':
-        this.resumoOrcamento = evt.resumo
-        break
       case 'atividade':
         this.atividadeAtiva = evt.resumo
         break
@@ -172,11 +165,6 @@ export class MaquinaDeEstados {
   private definirMicroTexto(m: MicroTexto, agoraMs: number, duracaoMs: number): void {
     this.microTextoAtual = m
     this.ateMicroTexto = agoraMs + duracaoMs
-  }
-
-  /** true a partir de 90% do orçamento — mesmo patamar que trava o roteador (agent.ts). */
-  private economico(): boolean {
-    return (this.resumoOrcamento?.fracao ?? 0) >= 0.9
   }
 
   estadoBase(agoraMs: number): Estado {
@@ -195,11 +183,7 @@ export class MaquinaDeEstados {
   }
 
   alvoAtual(agoraMs: number): AlvoVisual {
-    const base = ALVOS[this.estadoBase(agoraMs)]
-    if (!this.economico()) return base
-    // Dessatura e reduz energia por cima do estado base — modo econômico não
-    // é um humor próprio, é o mesmo humor com menos "cor".
-    return { ...base, sat: Math.min(base.sat, 0.3), energia: base.energia * 0.7 }
+    return ALVOS[this.estadoBase(agoraMs)]
   }
 
   microTexto(agoraMs: number): MicroTexto | null {
@@ -220,24 +204,20 @@ export class MaquinaDeEstados {
 
   /** Dados para os anéis (docs/G1-HUD.md §2.2) — sempre em posição fixa. */
   snapshot(): {
-    fracaoOrcamento: number
     vendo: boolean
     ouvindo: boolean
     pensando: boolean
     modelo: string
     motivoModelo: string
     escutaContinua: boolean
-    economico: boolean
   } {
     return {
-      fracaoOrcamento: this.resumoOrcamento?.fracao ?? 0,
       vendo: this.sentidoAtivo === 'vendo',
       ouvindo: this.sentidoAtivo === 'ouvindo',
       pensando: this.ocupado,
       modelo: this.modelo,
       motivoModelo: this.motivoModelo,
-      escutaContinua: this.escutaContinua,
-      economico: this.economico()
+      escutaContinua: this.escutaContinua
     }
   }
 }

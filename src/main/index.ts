@@ -15,7 +15,6 @@ import { criarFerramentas } from './ferramentas'
 import { ArnesTestes } from './arnesTestes'
 import { HudService } from './hud'
 import { Lembretes } from './lembretes'
-import { Orcamento } from './orcamento'
 import { ReflexaoDiaria } from './reflexaoDiaria'
 import { RegistradorDeTurno, type Origem } from './turno'
 import { carregarFerramentasCustom } from './ferramentasCustom'
@@ -42,7 +41,6 @@ const ferramentasDir = join(baseDir, 'ferramentas')
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 const estadoPath = join(baseDir, 'estado.json')
 const lembretesPath = join(baseDir, 'lembretes.json')
-const configPath = join(baseDir, 'config.json')
 const hudConfigPath = join(baseDir, 'hud.json')
 const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
@@ -53,7 +51,6 @@ let voz: VoiceService | null = null
 let percepcao: PercepcaoService | null = null
 let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
-let orcamento: Orcamento | null = null
 let reflexao: ReflexaoDiaria | null = null
 let contexto: ContextoService | null = null
 /** Como a Mikoshi se autentica — definido no boot (ver env.ts). */
@@ -197,10 +194,6 @@ function criarTray(): void {
 
 function atualizarTray(): void {
   if (!tray) return
-  if (orcamento) {
-    const r = orcamento.resumo()
-    tray.setToolTip(`Mikoshi · US$ ${r.totalUsd.toFixed(2)} este mês`)
-  }
   tray.setContextMenu(
     Menu.buildFromTemplate([
       {
@@ -280,40 +273,6 @@ function alimentarFala(evt: MikoshiEvent): void {
     const resto = divisor.finalizar()
     if (resto) falarSentenca(resto)
     sentencasFaladas = 0
-  }
-}
-
-function emitirOrcamento(): void {
-  if (!orcamento) return
-  emitToRenderer({ kind: 'orcamento', resumo: orcamento.resumo() })
-}
-
-/**
- * Chamado depois de cada turno registrado (via `aoFinalizar` do
- * RegistradorDeTurno): soma no orçamento do mês, atualiza a UI e a bandeja, e
- * fala uma vez por patamar cruzado (80% avisa, 90% avisa e trava no Haiku —
- * ver orcamento.ts e agent.ts).
- */
-function tratarOrcamentoPosTurno(): void {
-  if (!orcamento) return
-  emitirOrcamento()
-  atualizarTray()
-  // No modo assinatura o "custo" é estimativa de referência, não dinheiro —
-  // avisar aos 80% e travar no Haiku aos 90% só faz sentido com saldo de
-  // API de verdade. O medidor continua visível no console.
-  if (modoAuth === 'assinatura') return
-  let patamar: number | null
-  while ((patamar = orcamento.proximoAvisoPendente()) !== null) {
-    orcamento.marcarAvisado(patamar)
-    const r = orcamento.resumo()
-    const aviso =
-      patamar >= 90
-        ? `Atenção: o orçamento do mês passou de ${patamar}%. US$ ${r.totalUsd.toFixed(2)} de ${r.limiteUsd.toFixed(2)}. Vou responder no modelo econômico até o mês virar.`
-        : `Aviso: o orçamento do mês passou de ${patamar}%. US$ ${r.totalUsd.toFixed(2)} de ${r.limiteUsd.toFixed(2)}.`
-    auditoria.write('orcamento-aviso', { patamar, mes: r.mes, totalUsd: r.totalUsd, limiteUsd: r.limiteUsd })
-    emitToRenderer({ kind: 'nota', texto: `💸 ${aviso}` })
-    mainWindow?.show()
-    void falar(aviso)
   }
 }
 
@@ -418,19 +377,13 @@ app.whenReady().then(async () => {
   // O ciclo de atividades (G.7.6): SPEC → plano aprovado → fases → review → consolidação.
   const atividades = new AtividadeService(projetos, auditoria, emitToRenderer)
   const estadoSessao = new EstadoSessao(estadoPath)
-  // Soma o gasto do mês pelos logs já existentes; a partir daqui, incrementa
-  // por turno (ver `registrador` abaixo). Ver docs/G3-ORCAMENTO.md.
-  orcamento = new Orcamento({ logDir, configPath, log: auditoria })
 
   // Bloco F: ao fim do dia, promove fatos do diário para o perfil sozinha —
   // silenciosa por decisão do Jean, nada aparece no chat nem na voz.
   reflexao = new ReflexaoDiaria({
     baseDir,
     memoria,
-    log: auditoria,
-    aoConcluir: (custoDoTurno) => {
-      if (custoDoTurno > 0) orcamento?.registrar('jean', 'claude-haiku-4-5', custoDoTurno)
-    }
+    log: auditoria
   })
   reflexao.iniciar()
 
@@ -508,7 +461,6 @@ app.whenReady().then(async () => {
     lembretes,
     (url) => shell.openExternal(url),
     (caminho) => shell.openPath(caminho),
-    orcamento,
     contexto,
     projetos,
     trabalho,
@@ -531,7 +483,6 @@ app.whenReady().then(async () => {
       resumeSessionId,
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
-      emModoEconomico: () => modoAuth !== 'assinatura' && (orcamento?.emModoEconomico() ?? false),
       linhaDeContexto: () => contexto?.linhaParaTurno() ?? '',
       contratoArquiteta: () => carregarMetodologia(metodologiaPath).arquiteta,
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
@@ -544,12 +495,10 @@ app.whenReady().then(async () => {
   }
 
   // Um registro por turno (pergunta, resposta, ferramentas, custo) — é o que
-  // permite comparar modelos com medida em vez de impressão. `aoFinalizar`
-  // alimenta o orçamento do mês, sem reler os logs a cada turno.
-  registrador = new RegistradorDeTurno(auditoria, (resumo) => {
-    orcamento?.registrar(resumo.origem, resumo.modelo, resumo.custoDoTurno)
-    tratarOrcamentoPosTurno()
-  })
+  // permite comparar modelos com medida em vez de impressão. O custo fica só
+  // no log: desde 2026-08-25 a Mikoshi consome o plano da assinatura, não
+  // saldo de API, então não há orçamento em dinheiro para controlar.
+  registrador = new RegistradorDeTurno(auditoria)
 
   const sessaoDeHoje = estadoSessao.sessaoParaRetomar()
   agent = await criarAgente(sessaoDeHoje)
@@ -614,17 +563,6 @@ app.whenReady().then(async () => {
 
   ipcMain.on('config:autostart', (_event, ligado: boolean) => {
     definirAutostart(ligado === true)
-  })
-
-  ipcMain.on('config:pedir-orcamento', () => {
-    emitirOrcamento()
-  })
-
-  ipcMain.on('config:limite-orcamento', (_event, usd: number) => {
-    if (typeof usd === 'number' && Number.isFinite(usd) && usd > 0) {
-      orcamento?.definirLimiteMensal(usd)
-      emitirOrcamento()
-    }
   })
 
   ipcMain.on('config:pedir-contexto', () => {

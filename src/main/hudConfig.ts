@@ -4,11 +4,10 @@ import { dirname } from 'path'
 export type PosicaoHud = { x: number; y: number }
 
 /**
- * Só a posição do HUD, em arquivo próprio (`hud.json`) — não dentro do
- * `config.json` do orçamento. As duas classes leem o arquivo inteiro para a
- * memória e reescrevem o arquivo inteiro ao salvar; se dividissem o mesmo
- * arquivo, salvar uma apagaria a chave da outra sempre que uma delas não
- * soubesse da chave alheia. Um arquivo por dono evita o problema de raiz.
+ * Só a posição do HUD, em arquivo próprio (`hud.json`) — cada dono com seu
+ * arquivo. Quem guarda config lê o arquivo inteiro para a memória e reescreve
+ * o arquivo inteiro ao salvar; dividir um arquivo entre dois donos faria um
+ * apagar a chave do outro sempre que não soubesse da chave alheia.
  */
 export class HudConfig {
   constructor(private caminho: string) {}

@@ -16,10 +16,6 @@ type Opcoes = {
   baseDir: string
   memoria: MemoriaService
   log: AuditLog
-  /** Repassa o custo real ao orçamento do mês — esta rotina não passa pelo
-   * caminho normal (agent.ts → RegistradorDeTurno), então sem isto o gasto
-   * ficaria invisível ao G3-ORCAMENTO.md apesar de ser dinheiro real. */
-  aoConcluir: (custoDoTurno: number) => void
 }
 
 function hojeISO(): string {
@@ -140,6 +136,5 @@ export class ReflexaoDiaria {
     }
 
     this.opts.log.write('reflexao', { data: hoje, promovidos, custoUsd: custoDoTurno })
-    this.opts.aoConcluir(custoDoTurno)
   }
 }

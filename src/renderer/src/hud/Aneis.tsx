@@ -3,8 +3,6 @@ import type { Estado } from './estados'
 
 type Props = {
   estado: Estado
-  economico: boolean
-  fracaoOrcamento: number
   vendo: boolean
   ouvindo: boolean
   pensando: boolean
@@ -58,40 +56,29 @@ const POS_SENTIDOS = [-0.28, 0, 0.28].map((desvio) => ({
 }))
 
 /**
- * Dado em posição fixa (docs/G1-HUD.md §2.2): o arco externo é o orçamento
- * do mês, os ticks internos são os sentidos, o glifo é o modelo, o ponto é a
- * escuta contínua. A rotação (externo horário, médio anti-horário) não é
- * decoração à toa — a velocidade reflete o quão ocupada ela está agora
- * (ver --hud-fluxo, definido por Hud.tsx a partir do estado).
+ * Dado em posição fixa (docs/G1-HUD.md §2.2): os ticks internos são os
+ * sentidos, o glifo é o modelo, o ponto é a escuta contínua. A rotação
+ * (externo horário, médio anti-horário) não é decoração à toa — a velocidade
+ * reflete o quão ocupada ela está agora (ver --hud-fluxo, definido por
+ * Hud.tsx a partir do estado).
+ *
+ * O anel externo já carregou o arco do orçamento do mês; saiu em 2026-08-25,
+ * quando a Mikoshi passou a consumir o plano da assinatura e o orçamento em
+ * dinheiro deixou de existir. Ficou o trilho + ticks, que ainda giram com o
+ * fluxo — é uma vaga livre para o próximo dado que merecer posição fixa.
  */
-function Aneis({
-  estado,
-  economico,
-  fracaoOrcamento,
-  vendo,
-  ouvindo,
-  pensando,
-  modelo,
-  escutaContinua
-}: Props): React.JSX.Element {
+function Aneis({ estado, vendo, ouvindo, pensando, modelo, escutaContinua }: Props): React.JSX.Element {
   const tema =
     estado === 'panico' || estado === 'erro'
       ? 'perigo'
       : estado === 'esperando' || estado === 'lembrete'
         ? 'quente'
-        : economico
-          ? 'economico'
-          : 'normal'
-
-  const fracaoVisivel = Math.min(1, Math.max(0, fracaoOrcamento))
-  const corFracao =
-    fracaoOrcamento >= 1 ? 'var(--hud-perigo)' : fracaoOrcamento >= 0.8 ? 'var(--hud-quente)' : 'var(--hud-forte)'
+        : 'normal'
 
   return (
     <svg className={`hud-aneis hud-tema-${tema}`} viewBox="0 0 360 360">
       <g className="hud-anel-externo">
         <circle cx={C} cy={C} r={R_EXTERNO} className="hud-trilho" />
-        <path d={arco(R_EXTERNO, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * fracaoVisivel)} className="hud-arco" style={{ stroke: corFracao }} />
         {TICKS.map((t, i) => (
           <line key={i} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} className="hud-tick" opacity={t.opacidade} />
         ))}

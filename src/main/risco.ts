@@ -46,10 +46,6 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   'mcp__mikoshi__lembrar',
   'mcp__mikoshi__esquecer',
   'mcp__mikoshi__anotar_procedimento',
-  // Consultar é leitura pura; mudar o limite é reversível por natureza (basta
-  // dizer outro valor) — nenhuma das duas justifica interromper o Jean.
-  'mcp__mikoshi__consultar_gastos',
-  'mcp__mikoshi__definir_orcamento_mensal',
   // Abrir e agendar: reversível por natureza — fecha a janela, cancela o
   // lembrete. Ficaram de fora quando foram criadas e pediam confirmação a
   // cada uso; só apareceu quando o roteiro mediu o comportamento real.

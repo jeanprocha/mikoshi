@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ResumoAtividade, ResumoContexto, ResumoOrcamento, SinalAudio, ToolRequest, VozEstado } from '../../shared/types'
+import type { ResumoAtividade, ResumoContexto, SinalAudio, ToolRequest, VozEstado } from '../../shared/types'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
@@ -34,7 +34,6 @@ function App(): React.JSX.Element {
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [activity, setActivity] = useState<string | null>(null)
-  const [cost, setCost] = useState(0)
   const [model, setModel] = useState<string | null>(null)
   /** Por que o roteador escolheu este modelo — vira o tooltip do chip. */
   const [motivoModelo, setMotivoModelo] = useState<string>()
@@ -55,12 +54,9 @@ function App(): React.JSX.Element {
   const [nivel, setNivel] = useState(0)
   const [mudo, setMudo] = useState(false)
   const [autostart, setAutostart] = useState(false)
-  const [orcamento, setOrcamento] = useState<ResumoOrcamento | null>(null)
   const [contexto, setContexto] = useState<ResumoContexto | null>(null)
   const [percebendoContexto, setPercebendoContexto] = useState(true)
   const [atividade, setAtividade] = useState<ResumoAtividade>(null)
-  const [editandoLimite, setEditandoLimite] = useState(false)
-  const [limiteDraft, setLimiteDraft] = useState('')
   const gravadorRef = useRef<Gravador | null>(null)
   const reprodutorRef = useRef<Reprodutor | null>(null)
   const ouvinteRef = useRef<OuvinteDoPc | null>(null)
@@ -299,15 +295,10 @@ function App(): React.JSX.Element {
           setItems([])
           setBusy(false)
           setActivity(null)
-          setCost(0)
           break
 
         case 'autostart':
           setAutostart(evt.ligado)
-          break
-
-        case 'orcamento':
-          setOrcamento(evt.resumo)
           break
 
         case 'contexto':
@@ -385,7 +376,6 @@ function App(): React.JSX.Element {
         case 'turn-done':
           setBusy(false)
           setActivity(null)
-          setCost(evt.costUsd)
           setItems((prev) => {
             let next = prev
             const last = prev[prev.length - 1]
@@ -418,16 +408,9 @@ function App(): React.JSX.Element {
       }
     })
     window.mikoshi.pedirAutostart()
-    window.mikoshi.pedirOrcamento()
     window.mikoshi.pedirContexto()
     return unsubscribe
   }, [alternarGravacao])
-
-  function salvarLimiteOrcamento(): void {
-    const usd = Number(limiteDraft.replace(',', '.'))
-    if (Number.isFinite(usd) && usd > 0) window.mikoshi.definirLimiteOrcamento(usd)
-    setEditandoLimite(false)
-  }
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView()
@@ -550,51 +533,6 @@ function App(): React.JSX.Element {
             />
             ela percebe o PC
           </label>
-          {orcamento && (
-            <>
-              <span className="mikoshi-anel-divisor hidden sm:block" />
-              {editandoLimite ? (
-                <input
-                  autoFocus
-                  type="number"
-                  min={1}
-                  step="1"
-                  defaultValue={orcamento.limiteUsd}
-                  onChange={(e) => setLimiteDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') salvarLimiteOrcamento()
-                    if (e.key === 'Escape') setEditandoLimite(false)
-                  }}
-                  onBlur={salvarLimiteOrcamento}
-                  className="hidden w-16 rounded-full bg-zinc-900 px-2 py-1 text-xs text-zinc-200 outline-none ring-1 ring-cyan-700 sm:inline"
-                />
-              ) : (
-                <button
-                  onClick={() => {
-                    setLimiteDraft(String(orcamento.limiteUsd))
-                    setEditandoLimite(true)
-                  }}
-                  title={
-                    `Mês ${orcamento.mes} · uso real US$ ${orcamento.realUsd.toFixed(2)} · testes US$ ${orcamento.testeUsd.toFixed(2)}\n` +
-                    (Object.entries(orcamento.porModelo)
-                      .sort(([, a], [, b]) => b - a)
-                      .map(([m, v]) => `${m.replace(/^claude-/, '')}: US$ ${v.toFixed(2)}`)
-                      .join('\n') || 'sem uso ainda') +
-                    '\n\nClique para mudar o limite mensal.'
-                  }
-                  className={`mikoshi-mono hidden rounded-full px-2.5 py-1 text-xs hover:bg-zinc-800/70 sm:inline ${
-                    orcamento.fracao >= 1
-                      ? 'text-red-400'
-                      : orcamento.fracao >= 0.8
-                        ? 'text-amber-400'
-                        : 'text-zinc-500'
-                  }`}
-                >
-                  mês US$ {orcamento.totalUsd.toFixed(2)} / {orcamento.limiteUsd.toFixed(0)}
-                </button>
-              )}
-            </>
-          )}
           {model && (
             <>
               <span className="mikoshi-anel-divisor hidden lg:block" />
@@ -729,26 +667,6 @@ function App(): React.JSX.Element {
             Enviar
           </button>
         </div>
-        <p className="mikoshi-mono mx-auto mt-1.5 max-w-3xl text-right text-[11px] text-zinc-600">
-          sessão US$ {cost.toFixed(4)}
-          {orcamento && (
-            <>
-              {' '}
-              · mês{' '}
-              <span
-                className={
-                  orcamento.fracao >= 1
-                    ? 'text-red-400'
-                    : orcamento.fracao >= 0.8
-                      ? 'text-amber-400'
-                      : undefined
-                }
-              >
-                US$ {orcamento.totalUsd.toFixed(2)} / {orcamento.limiteUsd.toFixed(0)}
-              </span>
-            </>
-          )}
-        </p>
       </footer>
     </div>
   )

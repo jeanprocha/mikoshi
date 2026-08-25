@@ -1,9 +1,21 @@
-# Mikoshi — G.3: Orçamento mensal 💸
+# Mikoshi — G.3: Orçamento mensal 💸 (REMOVIDO)
+
+> ⚠️ **Este bloco foi REMOVIDO do produto em 2026-08-25.** O documento fica como registro histórico da decisão e do que foi aprendido — não descreve mais o comportamento atual.
+>
+> **Por quê:** no mesmo dia a Mikoshi passou a consumir o **plano da assinatura** (Max 5x, via OAuth) em vez de saldo de API — ver `env.ts` e o commit "Autenticacao: modo assinatura por padrao". Sem dinheiro de API sendo gasto, um limite mensal em dólares deixou de significar qualquer coisa: o "custo" que o SDK reporta virou estimativa de referência, e avisar aos 80% ou travar no Haiku aos 90% passou a ser teatro. Manter um medidor falso é pior que não ter medidor.
+>
+> **O que saiu:** `orcamento.ts`, as ferramentas `consultar_gastos`/`definir_orcamento_mensal`, o modo econômico do roteador (`emModoEconomico`), o chip e o rodapé do console, o arco do orçamento no anel externo do HUD e o tema `economico`.
+>
+> **O que ficou:** o custo estimado por turno continua no log de auditoria (`turn-result`, `turno`) — a instrumentação que permite comparar modelos com medida em vez de impressão continua valendo, e não custa nada. O arquivo `~/Mikoshi/config.json` (limite e avisos já registrados) fica órfão em disco, inofensivo.
+>
+> **O que sobreviveu como aprendizado:** o achado de que `total_cost_usd` é ACUMULADO da sessão, não do turno (documentado em `ROTEADOR.md` e ainda aplicado em `agent.ts`), e a régua de somar por `turn-result` em vez de `turno` — o tipo de erro de medição que este bloco existiu para descobrir.
+
+---
 
 > Ela sabe quanto custou este mês, separa uso real de teste e por modelo, e avisa sozinha ao se aproximar do limite — sem nada para clicar.
 > **Critério de aceite:** o rodapé mostra o gasto do mês com o limite; ao cruzar 80% ela avisa por voz uma vez; "Mikoshi, quanto gastei esse mês?" responde com número certo; a soma bate com o console da Anthropic no fim do primeiro mês (tolerância de ~10%).
 
-**Status:** implementado em 2026-08-22 · **Base:** roteador de modelos commitado (`808f935`); log por turno já carrega custo, modelo e uso de cache.
+**Status:** implementado em 2026-08-22, **removido em 2026-08-25** (ver nota acima) · **Base:** roteador de modelos commitado (`808f935`); log por turno já carrega custo, modelo e uso de cache.
 
 ## 0. Decisões do Jean (2026-08-22)
 

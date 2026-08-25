@@ -81,9 +81,6 @@ Para abrir um site use abrir_no_navegador; para abrir um arquivo, pasta ou docum
 LEMBRETES
 Quando o Jean pedir para ser lembrado de algo ("me lembra às 15h", "daqui a 20 minutos", "amanhã de manhã"), use criar_lembrete — converta para data e hora absolutas antes. Na hora marcada você fala com ele sozinha, sem ele perguntar nada. Se ficar em dúvida sobre qual dia ele quis dizer, pergunte em vez de chutar.
 
-ORÇAMENTO
-Quando o Jean perguntar quanto gastou ou quanto falta do orçamento, use consultar_gastos — não é algo para procurar na memória. Quando ele disser um novo valor de limite ("meu limite é 30 dólares"), use definir_orcamento_mensal, não lembrar: são ferramentas dedicadas, e usar a errada não muda o limite de verdade.
-
 CONTROLAR O COMPUTADOR (último recurso)
 Você pode mexer no mouse e no teclado do Jean, mas isso é o caminho mais lento e mais arriscado: só use quando não houver alternativa. Se dá para resolver com um comando, lendo/escrevendo um arquivo, ou por uma API, faça assim — é mais rápido e não depende de a tela estar do jeito que você espera.
 
@@ -134,12 +131,6 @@ type AgentServiceOptions = {
   resumeSessionId?: string | null
   /** Chamado a cada novo session_id — para persistir e permitir retomar depois. */
   onSessionId?: (id: string) => void
-  /**
-   * Orçamento do mês passou de 90%: decisão do Jean foi travar no Haiku até
-   * o mês virar, não só avisar (ver orcamento.ts). Consultado a cada decisão
-   * de roteamento — não é empurrado, é perguntado.
-   */
-  emModoEconomico?: () => boolean
   /** Linha curta do que está acontecendo no PC agora (ver contexto.ts, G.5) — entra no turno sem virar ferramenta. */
   linhaDeContexto?: () => string
   /** Contrato da arquiteta (metodologia.ts, G.7.6) — como conduzir o ciclo de atividades. */
@@ -163,8 +154,6 @@ export class AgentService {
   private trocaPendente: Promise<void> = Promise.resolve()
   /** Acumulado que o SDK já reportou nesta sessão — a base do delta por turno. */
   private custoAcumuladoSessao = 0
-  /** Um aviso de modo econômico por sessão basta; não precisa repetir a cada turno. */
-  private avisouModoEconomico = false
 
   constructor(private opts: AgentServiceOptions) {
     this.log = new AuditLog(opts.logDir)
@@ -196,19 +185,6 @@ export class AgentService {
   private rotearPeloTexto(texto: string): void {
     if (MODELO_FIXO) return
     const palpite = palpitarComplexidade(texto, this.opts.apelidosDeProjetos?.() ?? [])
-    if (this.opts.emModoEconomico?.()) {
-      this.avisarModoEconomicoUmaVez()
-      this.complexidadeAtual = 'baixa'
-      // O teto do orçamento manda, não a escolha do turno — senão um "usa o
-      // opus" no meio do modo econômico travaria a escalada por ferramenta
-      // no modelo caro justo quando o Jean está estourando o mês.
-      this.modeloFixadoPeloJean = false
-      this.trocaPendente = this.aplicarModelo(
-        modeloDe('baixa'),
-        `orçamento do mês passou de 90% (seria: ${palpite.motivo})`
-      )
-      return
-    }
     this.complexidadeAtual = palpite.complexidade
     this.modeloFixadoPeloJean = palpite.fixado
     this.trocaPendente = this.aplicarModelo(modeloDe(palpite.complexidade), palpite.motivo)
@@ -218,27 +194,13 @@ export class AgentService {
    * Escalada durante o turno: a ferramenta que ela decidiu usar diz a
    * dificuldade real da tarefa. Só sobe — descer no meio deixaria a resposta
    * incoerente com o que já foi escrito.
-   *
-   * Em modo econômico não escala: o teto já foi aplicado no palpite inicial,
-   * e uma ferramenta pesada não deveria destravar o Opus no meio do mês.
    */
   private rotearPelaFerramenta(ferramenta: string): void {
     if (MODELO_FIXO || this.modeloFixadoPeloJean) return
-    if (this.opts.emModoEconomico?.()) return
     const nova = maiorComplexidade(this.complexidadeAtual, complexidadeDaFerramenta(ferramenta))
     if (nova === this.complexidadeAtual) return
     this.complexidadeAtual = nova
     this.trocaPendente = this.aplicarModelo(modeloDe(nova), `vai usar ${ferramenta}`)
-  }
-
-  /** Uma nota no chat basta por sessão — não precisa repetir a cada turno. */
-  private avisarModoEconomicoUmaVez(): void {
-    if (this.avisouModoEconomico) return
-    this.avisouModoEconomico = true
-    this.opts.emit({
-      kind: 'nota',
-      texto: '💸 orçamento do mês passou de 90%: respondendo no modelo econômico (Haiku) até o mês virar.'
-    })
   }
 
   private async aplicarModelo(modelo: string, motivo: string): Promise<void> {

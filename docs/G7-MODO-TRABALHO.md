@@ -57,7 +57,7 @@ trabalho.ts ── ssh (stdio JSONL) ──► ponte-trabalho.mjs
 - **Permissões idênticas às de hoje**: o `canUseTool` da ponte não decide nada — serializa o pedido para a Mikoshi, que classifica pelo MESMO `risco.ts` (reversível lá = backup lá, via lixeira no Linux — detalhe de desenho na etapa 7.3), mostra o cartão no console, fala se for o caso ("ela quer rodar migration em produção — deixo?"), e devolve a decisão pelo túnel. Um modelo de segurança só, nas duas máquinas.
 - **Sessões vivas**: a ponte fica de pé entre mensagens (streaming input do SDK); "continua no DKT" retoma; `session_id` persistido por projeto. Cair o SSH não perde nada — reconecta e retoma (`resume`).
 - **Fluxo de feedback**: a ponte manda marcos (ferramenta iniciada, arquivo tocado, fase concluída, custo) — a Mikoshi decide o que vira nota no console (`[dkt] editando resources/js/Pages/Suporte.vue`), o que vira microtexto no HUD, e o que merece voz (só marcos: fase concluída, travou, precisa de você). O texto integral da sub-sessão fica disponível no console expandindo, não empurrado.
-- **Custo**: a ponte reporta `total_cost_usd` por turno → entra no orçamento mensal com origem própria (`'trabalho'` em `turno.ts` — hoje só `jean | teste`).
+- **Custo**: a ponte reporta `total_cost_usd` por turno, mas isso é **estimativa de referência, não dinheiro** — ela roda no `claude` logado por OAuth na máquina do projeto, consumindo a assinatura. Fica no log (`trabalho-turno-fim`, marcado `consumo:'plano'`) e no total somado da atividade. *(Escrito antes de 2026-08-25, quando isto entrava no orçamento mensal; o orçamento foi removido junto com a migração para a assinatura — ver G3-ORCAMENTO.md.)*
 - Projeto que executa no próprio Windows usa a mesma ponte sem SSH — um caminho só de código; onde cada projeto roda fica documentado na `.IA` dele (§3.1).
 
 ## 3. Registro de projetos e segredos
@@ -149,7 +149,7 @@ Já definido no [ROTEADOR.md](ROTEADOR.md) e reafirmado pelo Jean neste bloco: *
 | code review / decisão de arquitetura | Opus | olhos melhores no diff |
 | "capricho" do Jean / tarefa crítica | **Fable** (`claude-fable-5`) | o topo, quando ele pedir ou a fase justificar |
 
-Escalada só sobe dentro de uma fase (mesma regra do roteador de conversa); o modo econômico do orçamento pergunta antes de degradar (decisão anterior do G7 original, mantida).
+Escalada só sobe dentro de uma fase (mesma regra do roteador de conversa). *(A versão original deste parágrafo previa um "modo econômico" quando o orçamento passasse de 90%; o orçamento saiu em 2026-08-25 junto com a migração para a assinatura — ver G3-ORCAMENTO.md.)*
 
 ## 8. Decisões do Jean — todas fechadas em 2026-08-23
 

@@ -36,8 +36,8 @@ type Espera = {
  * Também serve de ponto de espera para o arnês de testes: quem manda uma
  * mensagem consegue aguardar o resumo do turno inteiro.
  *
- * `aoFinalizar` é o gancho para o orçamento mensal (orcamento.ts): cada turno
- * finalizado soma no total do mês, sem reler os logs.
+ * `aoFinalizar` é um gancho opcional para quem quiser reagir a cada turno
+ * concluído sem reler os logs.
  */
 export class RegistradorDeTurno {
   private atual: {

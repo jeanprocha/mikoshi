@@ -105,11 +105,6 @@ body {
   --hud-cor: #ff3b3b;
   --hud-forte: #ff8a8a;
 }
-.hud-tema-economico {
-  --hud-cor: #4f6f8f;
-  --hud-forte: #9bb3cc;
-}
-
 .hud-trilho {
   fill: none;
   stroke: var(--hud-cor);
@@ -118,12 +113,6 @@ body {
 }
 .hud-trilho-pontilhado {
   stroke-dasharray: 2 4;
-}
-.hud-arco {
-  fill: none;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  opacity: 0.9;
 }
 .hud-tick {
   stroke: var(--hud-cor);

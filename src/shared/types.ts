@@ -32,17 +32,6 @@ export type ResumoAtividade = {
   fases: Array<{ numero: number; nome: string; estado: string; tentativa: number }>
 } | null
 
-export type ResumoOrcamento = {
-  mes: string
-  limiteUsd: number
-  totalUsd: number
-  realUsd: number
-  testeUsd: number
-  porModelo: Record<string, number>
-  /** totalUsd / limiteUsd — pode passar de 1. */
-  fracao: number
-}
-
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
   | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
@@ -80,8 +69,6 @@ export type MikoshiEvent =
       errorText?: string
     }
   | { kind: 'error'; message: string }
-  /** Estado do orçamento do mês — emitido no boot e após cada turno. */
-  | { kind: 'orcamento'; resumo: ResumoOrcamento }
   /** Mensagem enviada ao agente (texto, voz ou teste) — o HUD mostra "pensando" a partir daqui, antes do primeiro token. */
   | { kind: 'turno-iniciado' }
   /** Ouviu o próprio nome na escuta contínua — o pulso de "oi?" do HUD. */
@@ -136,10 +123,6 @@ export type MikoshiApi = {
   pedirAutostart: () => void
   /** Só muda quando o Jean decide explicitamente pela UI. */
   definirAutostart: (ligado: boolean) => void
-  /** Pede o resumo atual do orçamento (vem via evento 'orcamento'). */
-  pedirOrcamento: () => void
-  /** Muda o limite mensal — só quando o Jean decide, pela UI ou por voz. */
-  definirLimiteOrcamento: (usd: number) => void
   /** Pede o estado atual de "ela percebe o que estou fazendo" (vem via 'contexto-percebendo'). */
   pedirContexto: () => void
   /** Toggle de privacidade do G.5 — só muda quando o Jean decide. */
