@@ -51,6 +51,15 @@ const mikoshi: MikoshiApi = {
   enviarSinalHud: (sinal: SinalAudio) => {
     ipcRenderer.send('hud:sinal', sinal)
   },
+  definirHoverJanela: (hover) => {
+    ipcRenderer.send('janela:hover', hover)
+  },
+  focarChat: () => {
+    ipcRenderer.send('janela:focar-chat')
+  },
+  desfocarChat: () => {
+    ipcRenderer.send('janela:desfocar-chat')
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)

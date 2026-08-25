@@ -1,0 +1,267 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { SinalAudio, VozEstado } from '../../../shared/types'
+import { Gravador } from '../audio/gravador'
+import { Reprodutor } from '../audio/reprodutor'
+import { OuvinteDoPc } from '../audio/ouvinteDoPc'
+
+const CHAVE_MIC = 'mikoshi.microfone'
+const CHAVE_PROC = 'mikoshi.processamento'
+const CHAVE_ESCUTA = 'mikoshi.escuta'
+
+function base64ParaBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes.buffer
+}
+
+export type MikoshiRuntime = ReturnType<typeof useMikoshiRuntime>
+
+/**
+ * Tudo que precisa sobreviver independente do chat estar visível: microfone,
+ * escuta contínua, fala. Extraído do App.tsx na conversão para a ilha
+ * (docs/G7.7-OVERLAY.md) — antes o Gravador/Reprodutor/OuvinteDoPc só
+ * existiam porque o App ficava sempre montado (a janela nunca escondia o
+ * componente, só a si mesma). Agora a janela É a tela toda e o chat pode
+ * ficar fechado a maior parte do tempo — mas o atalho Ctrl+Espaço, a escuta
+ * contínua e o toggle "ouvindo" do dropdown têm que continuar funcionando
+ * com o painel fechado. Uma instância só, usada pelo dropdown E pelo chat —
+ * duas instâncias brigariam pelo mesmo microfone.
+ */
+export function useMikoshiRuntime(): {
+  vozEstado: VozEstado
+  vozDetalhe: string | undefined
+  micErro: string | undefined
+  micAtivo: string | null
+  processamento: boolean
+  escuta: boolean
+  gravando: boolean
+  falando: boolean
+  nivel: number
+  nivelPc: number
+  mudo: boolean
+  sentido: string | null
+  alternarGravacao: () => Promise<void>
+  alternarProcessamento: (ligado: boolean) => Promise<void>
+  alternarEscuta: () => Promise<void>
+  escolherMicrofone: (deviceId: string) => Promise<void>
+  alternarMudo: () => void
+  prepararSeletor: () => Promise<void>
+} {
+  const [vozEstado, setVozEstado] = useState<VozEstado>('parado')
+  const [vozDetalhe, setVozDetalhe] = useState<string>()
+  const [micErro, setMicErro] = useState<string>()
+  const [micAtivo, setMicAtivo] = useState<string | null>(null)
+  const [processamento, setProcessamento] = useState(() => localStorage.getItem(CHAVE_PROC) === 'true')
+  const [escuta, setEscuta] = useState(() => localStorage.getItem(CHAVE_ESCUTA) === 'true')
+  const [gravando, setGravando] = useState(false)
+  const [falando, setFalando] = useState(false)
+  const [nivel, setNivel] = useState(0)
+  const [nivelPc, setNivelPc] = useState(0)
+  const [mudo, setMudo] = useState(false)
+  const [sentido, setSentido] = useState<string | null>(null)
+
+  const gravadorRef = useRef<Gravador | null>(null)
+  const reprodutorRef = useRef<Reprodutor | null>(null)
+  const ouvinteRef = useRef<OuvinteDoPc | null>(null)
+  const nivelHudRef = useRef({ nivel: 0, grave: 0, agudo: 0 })
+
+  if (!gravadorRef.current) {
+    const g = new Gravador(
+      (rms, bandas) => {
+        setNivel(rms)
+        nivelHudRef.current = { nivel: rms, ...bandas }
+      },
+      (pcm) => {
+        setGravando(false)
+        setNivel(0)
+        if (pcm) window.mikoshi.enviarAudio(pcm)
+      },
+      (pcm) => window.mikoshi.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false)
+    )
+    const salvo = localStorage.getItem(CHAVE_MIC)
+    if (salvo) void g.definirDispositivo(salvo).catch(() => {})
+    gravadorRef.current = g
+  }
+  if (!reprodutorRef.current) {
+    reprodutorRef.current = new Reprodutor(setFalando)
+  }
+  if (!ouvinteRef.current) {
+    ouvinteRef.current = new OuvinteDoPc(setNivelPc)
+  }
+
+  const alternarGravacao = useCallback(async () => {
+    const gravador = gravadorRef.current!
+    if (gravador.ativo) {
+      gravador.parar()
+      return
+    }
+    reprodutorRef.current?.silenciar()
+    try {
+      await gravador.iniciar()
+      setMicErro(undefined)
+      setMicAtivo(gravador.dispositivoAtivo())
+      setGravando(true)
+    } catch (err) {
+      setGravando(false)
+      setMicErro(String(err))
+    }
+  }, [])
+
+  const alternarProcessamento = useCallback(async (ligado: boolean) => {
+    const gravador = gravadorRef.current!
+    try {
+      localStorage.setItem(CHAVE_PROC, String(ligado))
+      setProcessamento(ligado)
+      await gravador.definirProcessamento(ligado)
+      setMicAtivo(gravador.dispositivoAtivo())
+    } catch (err) {
+      setMicErro(String(err))
+    }
+  }, [])
+
+  const alternarEscuta = useCallback(async () => {
+    const gravador = gravadorRef.current!
+    const ligar = !gravador.escutando
+    try {
+      if (ligar) await gravador.ligarEscuta()
+      else gravador.desligarEscuta()
+      setEscuta(ligar)
+      localStorage.setItem(CHAVE_ESCUTA, String(ligar))
+      setMicErro(undefined)
+      setMicAtivo(gravador.dispositivoAtivo())
+    } catch (err) {
+      setMicErro(String(err))
+    }
+  }, [])
+
+  const escolherMicrofone = useCallback(async (deviceId: string) => {
+    const gravador = gravadorRef.current!
+    try {
+      localStorage.setItem(CHAVE_MIC, deviceId)
+      await gravador.definirDispositivo(deviceId)
+      setMicErro(undefined)
+      setMicAtivo(gravador.dispositivoAtivo())
+      setGravando(false)
+    } catch (err) {
+      setMicErro(String(err))
+    }
+  }, [])
+
+  function alternarMudo(): void {
+    setMudo((antes) => {
+      const novo = !antes
+      reprodutorRef.current?.definirMudo(novo)
+      window.mikoshi.definirMudo(novo)
+      return novo
+    })
+  }
+
+  /** Chamado ao abrir o seletor de microfone — liga o medidor para conferência. */
+  const prepararSeletor = useCallback(async () => {
+    const gravador = gravadorRef.current!
+    const salvo = localStorage.getItem(CHAVE_MIC)
+    try {
+      if (salvo) await gravador.definirDispositivo(salvo)
+      else await gravador.preparar()
+      setMicAtivo(gravador.dispositivoAtivo())
+    } catch (err) {
+      setMicErro(String(err))
+    }
+  }, [])
+
+  // Retoma a escuta contínua quando a voz fica pronta (preferência salva) e a
+  // suspende se o sidecar cair — sem ele, ouvir não leva a nada.
+  useEffect(() => {
+    const gravador = gravadorRef.current!
+    if (vozEstado === 'pronto' && escuta) {
+      gravador.ligarEscuta().catch((err) => setMicErro(String(err)))
+    } else if (vozEstado !== 'pronto') {
+      gravador.desligarEscuta()
+    }
+  }, [vozEstado, escuta])
+
+  // Espelha para o HUD: ele não tem acesso direto ao microfone/reprodutor,
+  // só sabe o que é contado a ele (docs/G1-HUD.md §3.2).
+  useEffect(() => {
+    window.mikoshi.avisarOuvindo(gravando)
+  }, [gravando])
+
+  useEffect(() => {
+    window.mikoshi.avisarFalando(falando)
+  }, [falando])
+
+  useEffect(() => {
+    window.mikoshi.avisarEscutaContinua(escuta)
+  }, [escuta])
+
+  // Sinal de áudio ao vivo para o orb reagir — 30x/s.
+  useEffect(() => {
+    const id = setInterval(() => {
+      let sinal: SinalAudio
+      if (gravando) sinal = nivelHudRef.current
+      else if (falando) sinal = reprodutorRef.current?.amostrar() ?? { nivel: 0, grave: 0, agudo: 0 }
+      else sinal = { nivel: 0, grave: 0, agudo: 0 }
+      window.mikoshi.enviarSinalHud(sinal)
+    }, 1000 / 30)
+    return () => clearInterval(id)
+  }, [gravando, falando])
+
+  // Eventos que dizem respeito só ao áudio — o resto (chat/sessão/atividade)
+  // fica com o App, que assina o mesmo onEvent separadamente.
+  useEffect(() => {
+    const unsubscribe = window.mikoshi.onEvent((evt) => {
+      switch (evt.kind) {
+        case 'voz-status':
+          setVozEstado(evt.estado)
+          setVozDetalhe(evt.detalhe)
+          break
+        case 'voz-alternar-gravacao':
+          void alternarGravacao()
+          break
+        case 'voz-audio':
+          reprodutorRef.current?.enfileirar(base64ParaBuffer(evt.audioBase64))
+          break
+        case 'voz-silenciar':
+          reprodutorRef.current?.silenciar()
+          break
+        case 'voz-capturar-pc': {
+          const { id, segundos } = evt
+          void ouvinteRef.current
+            ?.capturar(segundos)
+            .then((pcm) => window.mikoshi.responderCapturaPc(id, pcm))
+            .catch(() => window.mikoshi.responderCapturaPc(id, null))
+          break
+        }
+        case 'percepcao':
+          setSentido(evt.ativo ? evt.sentido : null)
+          break
+        case 'panico':
+          gravadorRef.current?.cancelar()
+          break
+      }
+    })
+    return unsubscribe
+  }, [alternarGravacao])
+
+  return {
+    vozEstado,
+    vozDetalhe,
+    micErro,
+    micAtivo,
+    processamento,
+    escuta,
+    gravando,
+    falando,
+    nivel,
+    nivelPc,
+    mudo,
+    sentido,
+    alternarGravacao,
+    alternarProcessamento,
+    alternarEscuta,
+    escolherMicrofone,
+    alternarMudo,
+    prepararSeletor
+  }
+}

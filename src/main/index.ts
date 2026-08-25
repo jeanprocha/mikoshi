@@ -1,4 +1,16 @@
-import { app, shell, BrowserWindow, Menu, Tray, desktopCapturer, globalShortcut, ipcMain, nativeImage, session } from 'electron'
+import {
+  app,
+  shell,
+  BrowserWindow,
+  Menu,
+  Tray,
+  desktopCapturer,
+  globalShortcut,
+  ipcMain,
+  nativeImage,
+  screen,
+  session
+} from 'electron'
 import { existsSync, mkdirSync, rmSync } from 'fs'
 import { dirname, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -64,33 +76,57 @@ let mudo = false
 let tray: Tray | null = null
 let saindoDeVerdade = false
 
+/**
+ * A janela principal virou a ilha (docs/G7.7-OVERLAY.md): cobre a tela toda,
+ * transparente, clique-através por padrão — o console de antes não existe
+ * mais como janela separada, é o mesmo BrowserWindow com outra configuração.
+ *
+ * Nunca chame `.hide()`/`.show()` depois de criada: é a mesma regra do
+ * HudService (ver hud.ts) — `setContentProtection` fica bugado depois de um
+ * hide/show (electron#29085), voltando como retângulo preto na captura.
+ * "Fechar" o chat é só devolver o foco e voltar a ignorar o mouse
+ * (`janela:hover`/`janela:desfocar-chat`), a janela em si sempre existe.
+ */
 function createWindow(): void {
+  const area = screen.getPrimaryDisplay().bounds
+
   mainWindow = new BrowserWindow({
-    width: 1000,
-    height: 720,
-    minWidth: 560,
-    minHeight: 480,
+    x: area.x,
+    y: area.y,
+    width: area.width,
+    height: area.height,
+    transparent: true,
+    frame: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    focusable: false,
+    hasShadow: false,
+    resizable: false,
+    movable: false,
     show: false,
-    autoHideMenuBar: true,
-    title: 'Mikoshi',
-    backgroundColor: '#09090b',
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      backgroundThrottling: false
     }
   })
 
+  mainWindow.setAlwaysOnTop(true, 'screen-saver')
+  mainWindow.setIgnoreMouseEvents(true, { forward: true })
+  mainWindow.setContentProtection(true)
+
   mainWindow.on('ready-to-show', () => {
-    mainWindow?.show()
+    mainWindow?.showInactive()
+    mainWindow?.setContentProtection(true)
   })
 
-  // Fechar a janela (botao X) minimiza para a bandeja em vez de encerrar —
-  // a Mikoshi so sai de verdade pelo menu da bandeja ou por before-quit.
+  // Sem titulo/moldura não há botão de fechar — isto só existe como rede de
+  // segurança contra um Alt+F4 acidental enquanto o chat está focado. Nunca
+  // esconde (ver comentário da função); só recusa fechar.
   mainWindow.on('close', (e) => {
     if (saindoDeVerdade) return
     e.preventDefault()
-    mainWindow?.hide()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -124,6 +160,16 @@ function createWindow(): void {
 function emitToRenderer(evt: MikoshiEvent): void {
   mainWindow?.webContents.send('mikoshi:event', evt)
   hud?.emitir(evt)
+}
+
+/**
+ * Traz o painel de chat da ilha para frente (docs/G7.7-OVERLAY.md) — bandeja,
+ * clique no orb e lembrete disparado usam isto. A janela nunca é escondida
+ * nem mostrada de novo (ver comentário de `createWindow`): "abrir" aqui é só
+ * avisar o renderer, que decide o `modo` e pede foco pela ilha.ts local.
+ */
+function abrirChat(): void {
+  emitToRenderer({ kind: 'abrir-chat' })
 }
 
 /** Liga/desliga a fala da Mikoshi — usado pelo toggle da UI e pelo menu da bandeja. */
@@ -186,10 +232,7 @@ function definirAutostart(ligado: boolean): void {
 function criarTray(): void {
   tray = new Tray(nativeImage.createFromPath(icon))
   tray.setToolTip('Mikoshi')
-  tray.on('click', () => {
-    mainWindow?.show()
-    mainWindow?.focus()
-  })
+  tray.on('click', () => abrirChat())
   atualizarTray()
 }
 
@@ -199,10 +242,7 @@ function atualizarTray(): void {
     Menu.buildFromTemplate([
       {
         label: 'Mostrar Mikoshi',
-        click: () => {
-          mainWindow?.show()
-          mainWindow?.focus()
-        }
+        click: () => abrirChat()
       },
       { type: 'separator' },
       { label: 'Mudo', type: 'checkbox', checked: mudo, click: (item) => definirMudo(item.checked) },
@@ -392,10 +432,7 @@ app.whenReady().then(async () => {
   hud = new HudService({
     log: auditoria,
     hudConfigPath,
-    aoAbrirConsole: () => {
-      mainWindow?.show()
-      mainWindow?.focus()
-    }
+    aoAbrirConsole: () => abrirChat()
   })
 
   // O que está acontecendo no PC agora — janela, mídia, reunião, ociosidade
@@ -445,7 +482,10 @@ app.whenReady().then(async () => {
         lembretesRepresados.push(aviso)
         return
       }
-      mainWindow?.show()
+      // TODO(7.7.4): trocar por só piscar a linha de pendência — abrir o chat
+      // inteiro para um lembrete é mais do que o G7.7 pediu, mas preserva o
+      // comportamento de antes até a linha existir.
+      abrirChat()
       void falar(aviso)
     }
   })
@@ -610,6 +650,21 @@ app.whenReady().then(async () => {
     hud?.abrirConsole()
   })
 
+  // --- A ilha (docs/G7.7-OVERLAY.md) ---
+  ipcMain.on('janela:hover', (_event, hover: boolean) => {
+    mainWindow?.setIgnoreMouseEvents(hover !== true, { forward: true })
+  })
+
+  ipcMain.on('janela:focar-chat', () => {
+    mainWindow?.setFocusable(true)
+    mainWindow?.focus()
+  })
+
+  ipcMain.on('janela:desfocar-chat', () => {
+    mainWindow?.blur()
+    mainWindow?.setFocusable(false)
+  })
+
   ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {
     if (!voz?.pronto || !pcm?.byteLength) return
     perguntaPorVozEm = Date.now()
@@ -757,7 +812,7 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
-    else mainWindow?.show()
+    else abrirChat()
   })
 })
 

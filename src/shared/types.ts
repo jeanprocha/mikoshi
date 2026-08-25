@@ -94,6 +94,8 @@ export type MikoshiEvent =
   | { kind: 'contexto-percebendo'; ligado: boolean }
   /** Atividade (G.7.6) mudou de estado ou de fase — null quando nenhuma está ativa. */
   | { kind: 'atividade'; resumo: ResumoAtividade }
+  /** Pedido de fora da UI (bandeja, orb, lembrete) para abrir o painel de chat da ilha. */
+  | { kind: 'abrir-chat' }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -137,6 +139,14 @@ export type MikoshiApi = {
   avisarEscutaContinua: (ligado: boolean) => void
   /** Sinal de áudio ao vivo (mic ou fala dela, o que estiver ativo agora) para o orb reagir. */
   enviarSinalHud: (sinal: SinalAudio) => void
+
+  // --- A ilha (docs/G7.7-OVERLAY.md): a janela principal virou overlay ---
+  /** true = mouse sobre o gatilho/dropdown/chat: a janela deixa de ser clique-através. */
+  definirHoverJanela: (hover: boolean) => void
+  /** Abriu o painel de chat — a janela vira focável para aceitar digitação. */
+  focarChat: () => void
+  /** Fechou o painel de chat (Esc/botão) — devolve o foco para quem estava antes. */
+  desfocarChat: () => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */
