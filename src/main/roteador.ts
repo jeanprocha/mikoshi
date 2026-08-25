@@ -45,9 +45,14 @@ export function maiorComplexidade(a: Complexidade, b: Complexidade): Complexidad
  * fato — não o que a frase parecia pedir.
  */
 export function complexidadeDaFerramenta(ferramenta: string): Complexidade {
-  // Trabalhar em código: ler, entender e alterar um projeto é o que mais
-  // exige raciocínio longo.
-  if (ferramenta === 'mcp__mikoshi__trabalhar_no_projeto') return 'alta'
+  // Decisão do Jean (2026-08-25): Opus fica reservado só para a GERAÇÃO DO
+  // PLANO (definir_fases) — é ali que "chato, minucioso, pragmático" (G.7.6)
+  // realmente compensa o custo. Explorar/executar um projeto (trabalhar_no_
+  // projeto, executar_fase) roda no padrão, Sonnet.
+  if (ferramenta === 'mcp__mikoshi__definir_fases') return 'alta'
+  if (ferramenta === 'mcp__mikoshi__trabalhar_no_projeto' || ferramenta === 'mcp__mikoshi__executar_fase') {
+    return 'media'
+  }
   // Controlar mouse e teclado: cada passo depende de interpretar uma tela e
   // decidir o próximo — errar aqui mexe no computador do Jean.
   if (
@@ -79,14 +84,16 @@ export function complexidadeDaFerramenta(ferramenta: string): Complexidade {
 }
 
 /**
- * Pedidos que envolvem MEXER em código — quase sempre raciocínio longo.
+ * Pedidos que envolvem MEXER em código — passo intermediário (Sonnet). Não
+ * sobe a Opus: decisão do Jean (2026-08-25) de reservar o Opus só para a
+ * geração do plano (`complexidadeDaFerramenta`, `definir_fases`).
  *
  * Sem `\b` no fim de propósito: as alternativas que são PREFIXOS (refator…,
  * implement…, compil…) nunca casariam, porque a borda de palavra exigiria que
  * o termo terminasse ali. Isso passou despercebido até um teste falhar — e
  * dois outros só passavam por acidente, casando com outra palavra da frase.
  */
-const SINAIS_ALTA =
+const SINAIS_TECNICOS =
   /\b(?:c[óo]digo|codigo|reposit[óo]rio|repo\b|bug\b|refator|implement|compil|build\b|deploy|migra[çc][ãa]o|algoritmo|debug|stack\s*trace|pull\s*request)/i
 
 /**
@@ -147,13 +154,13 @@ export function palpitarComplexidade(texto: string): Palpite {
   if (PEDIU_RAPIDO.test(t)) {
     return { complexidade: 'baixa', motivo: 'o Jean pediu rapidez', fixado: true }
   }
-  if (SINAIS_ALTA.test(t)) {
-    return { complexidade: 'alta', motivo: 'menciona código', fixado: false }
+  if (SINAIS_TECNICOS.test(t)) {
+    return { complexidade: 'media', motivo: 'menciona código', fixado: false }
   }
   // "projeto", "função", "teste" sozinhos são palavra de conversa. Só valem
   // como sinal forte acompanhados de um verbo de ação.
   if (SUBSTANTIVO_FRACO.test(t) && VERBO_DE_ACAO.test(t)) {
-    return { complexidade: 'alta', motivo: 'pede ação sobre o projeto', fixado: false }
+    return { complexidade: 'media', motivo: 'pede ação sobre o projeto', fixado: false }
   }
   if (MULTIPLOS_PASSOS.test(t)) {
     return { complexidade: 'media', motivo: 'exige passo intermediário', fixado: false }
