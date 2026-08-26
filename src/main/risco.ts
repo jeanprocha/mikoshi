@@ -192,7 +192,11 @@ const IRREVERSIVEL: Array<{ re: RegExp; motivo: string }> = [
   { re: /\breg(?:\.exe)?\s+(?:add|delete|import)\b|\bSet-ItemProperty\b.*HK(?:LM|CU)|New-ItemProperty\b.*HK/i, motivo: 'altera o registro do Windows' },
   { re: /\b(?:Stop|Start|Restart|Set)-Service\b|\bsc(?:\.exe)?\s+(?:config|delete|stop|start)\b/i, motivo: 'mexe em serviços do Windows' },
   { re: /\b(?:shutdown|Restart-Computer|Stop-Computer|logoff)\b/i, motivo: 'desliga ou reinicia o computador' },
-  { re: /\bformat\b|\bdiskpart\b|\bmkfs\b/i, motivo: 'formata disco' },
+  // (?!-\w) exclui os cmdlets Format-Table/Format-List/Format-Wide/Format-Custom
+  // do PowerShell — só exibem, não formatam disco. Achado testando a 7.8.5
+  // (2026-08-26): "Get-ChildItem | Format-Table" pedia confirmação como se
+  // fosse `format C:`.
+  { re: /\bformat(?!-\w)\b|\bdiskpart\b|\bmkfs\b/i, motivo: 'formata disco' },
   { re: /\bClear-RecycleBin\b/i, motivo: 'esvazia a lixeira do Windows' },
   { re: /\b(?:Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b[^|]*-(?:Method|X)\s*(?:POST|PUT|PATCH|DELETE)/i, motivo: 'envia dados para fora' },
   { re: /\bcurl\b[^|]*(?:-d|--data|-F|--form|-T|--upload-file)\b/i, motivo: 'envia dados para fora' },
