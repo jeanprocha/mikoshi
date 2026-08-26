@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'child_process'
 import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
-import type { MikoshiEvent } from '../shared/types'
+import type { ItemTrabalho, MikoshiEvent } from '../shared/types'
 import { registrar } from './confirmacoes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
@@ -31,10 +31,28 @@ type Opcoes = {
 type LinhaPonte =
   | { event: 'sessao'; sessionId: string; modelo?: string }
   | { event: 'texto'; texto: string }
-  | { event: 'ferramenta-inicio'; nome: string; input: Record<string, unknown> }
-  | { event: 'permissao-pedido'; id: string; toolName: string; input: Record<string, unknown>; title?: string; description?: string }
-  | { event: 'turno-fim'; sessionId: string | null; custoUsd: number; resultado: string; subtype: string }
+  | { event: 'ferramenta-inicio'; toolUseId?: string; nome: string; input: Record<string, unknown> }
+  /** A saída real da ferramenta — sem isto o espelho só narrava "usando X…" (docs/G7.8-PALCO.md §7.8.5). */
+  | { event: 'ferramenta-fim'; toolUseId?: string; saida: string; erro: boolean }
+  | {
+      event: 'permissao-pedido'
+      id: string
+      toolName: string
+      input: Record<string, unknown>
+      title?: string
+      description?: string
+    }
+  | {
+      event: 'turno-fim'
+      sessionId: string | null
+      custoUsd: number
+      resultado: string
+      subtype: string
+    }
   | { event: 'erro'; mensagem: string }
+
+/** Itens do espelho por projeto — o suficiente para hidratar um painel recém-aberto sem sobreviver ao reinício do app. */
+const ESPELHO_MAX_ITENS = 200
 
 function escaparAspaSimples(texto: string): string {
   // 'texto' com aspa simples embutida -> 'antes'\''depois' (padrão POSIX).
@@ -60,11 +78,39 @@ function escaparAspaSimples(texto: string): string {
 export class TrabalhoService {
   private pontesGarantidas = new Set<string>()
   private ativos = new Map<string, ChildProcess>()
+  /** Ring buffer por projeto — hidrata o espelho (Espelho.tsx) ao abrir o painel sem ter visto o começo. */
+  private espelhos = new Map<string, ItemTrabalho[]>()
 
   constructor(private opts: Opcoes) {}
 
-  private notificar(apelido: string, texto: string): void {
-    this.opts.emit({ kind: 'nota', texto: `[${apelido}] ${texto}` })
+  /**
+   * Empurra um item para o espelho de um projeto e avisa o renderer — as
+   * notas de progresso `[apelido] …` no chat SAÍRAM daqui (docs/G7.8-PALCO.md
+   * §7.8.5, decisão do Jean): o progresso bruto agora vive só no painel;
+   * o chat guarda conversa e confirmações.
+   *
+   * Público (não só uso interno): `trabalhar_no_projeto` em projeto LOCAL
+   * não passa pela ponte, usa `subagenteProjeto.ts` — que empurra aqui pelo
+   * mesmo cano, para o espelho cobrir os dois caminhos (achado testando a
+   * 7.8.5, 2026-08-26: sem isto, o caso mais comum do Jean — projeto no
+   * próprio Windows — ficava cego).
+   */
+  registrarNoEspelho(apelido: string, item: ItemTrabalho): void {
+    const lista = this.espelhos.get(apelido) ?? []
+    lista.push(item)
+    if (lista.length > ESPELHO_MAX_ITENS) lista.splice(0, lista.length - ESPELHO_MAX_ITENS)
+    this.espelhos.set(apelido, lista)
+    // Compacto de propósito (só o tipo, não o conteúdo — isso já vai para
+    // 'trabalho-tool-request' etc. quando importa) — confirma pelo log que
+    // o item saiu do main, sem depender do Jean ver a tela (ele tem content
+    // protection ligado; achado testando a 7.8.5, 2026-08-26).
+    this.opts.log.write('trabalho-espelho-item', { apelido, tipo: item.tipo })
+    this.opts.emit({ kind: 'trabalho', apelido, item })
+  }
+
+  /** Chamado pelo IPC quando o painel abre — devolve o que já aconteceu. */
+  pedirEspelho(apelido: string): void {
+    this.opts.emit({ kind: 'trabalho-espelho', apelido, itens: this.espelhos.get(apelido) ?? [] })
   }
 
   /**
@@ -76,7 +122,11 @@ export class TrabalhoService {
    * ninguém saber de onde ele veio). Falha ao copiar não bloqueia a ação:
    * "reversível" já significa que dá para desfazer manualmente.
    */
-  private async guardarReversivel(projeto: Projeto, caminhos: string[], ferramenta: string): Promise<number> {
+  private async guardarReversivel(
+    projeto: Projeto,
+    caminhos: string[],
+    ferramenta: string
+  ): Promise<number> {
     if (projeto.host === 'local') {
       let guardados = 0
       for (const caminho of caminhos) {
@@ -90,14 +140,22 @@ export class TrabalhoService {
       const c = escaparAspaSimples(caminho)
       const script = `if [ -f '${c}' ]; then mkdir -p ~/mikoshi-ponte/lixeira && cp -- '${c}' ~/mikoshi-ponte/lixeira/"$(basename '${c}').$(date +%s%N).bak" && echo OK; else echo NOVO; fi`
       try {
-        const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
-          timeout: SSH_TIMEOUT_MS,
-          windowsHide: true,
-          encoding: 'utf8'
-        })
+        const { stdout } = await execFileAsync(
+          'ssh',
+          ['-o', 'BatchMode=yes', projeto.host, script],
+          {
+            timeout: SSH_TIMEOUT_MS,
+            windowsHide: true,
+            encoding: 'utf8'
+          }
+        )
         if (stdout.trim() === 'OK') guardados++
       } catch (err) {
-        this.opts.log.write('trabalho-backup-erro', { apelido: projeto.apelido, caminho, erro: String(err).slice(0, 300) })
+        this.opts.log.write('trabalho-backup-erro', {
+          apelido: projeto.apelido,
+          caminho,
+          erro: String(err).slice(0, 300)
+        })
       }
     }
     return guardados
@@ -120,11 +178,15 @@ export class TrabalhoService {
       return (stdout + stderr).trim() || '(sem saída)'
     }
     const script = `cd '${escaparAspaSimples(projeto.pasta)}' && ${comando}`
-    const { stdout, stderr } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
-      timeout: SSH_TIMEOUT_MS,
-      windowsHide: true,
-      encoding: 'utf8'
-    }).catch((err) => ({ stdout: '', stderr: String(err) }))
+    const { stdout, stderr } = await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', projeto.host, script],
+      {
+        timeout: SSH_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'utf8'
+      }
+    ).catch((err) => ({ stdout: '', stderr: String(err) }))
     return (stdout + stderr).trim() || '(sem saída)'
   }
 
@@ -139,21 +201,41 @@ export class TrabalhoService {
     })
     await execFileAsync(
       'scp',
-      ['-o', 'BatchMode=yes', join(local, 'ponte-trabalho.mjs'), join(local, 'package.json'), `${host}:~/mikoshi-ponte/`],
+      [
+        '-o',
+        'BatchMode=yes',
+        join(local, 'ponte-trabalho.mjs'),
+        join(local, 'package.json'),
+        `${host}:~/mikoshi-ponte/`
+      ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }
     )
 
     const { stdout } = await execFileAsync(
       'ssh',
-      ['-o', 'BatchMode=yes', host, 'test -d ~/mikoshi-ponte/node_modules/@anthropic-ai/claude-agent-sdk && echo SIM || echo NAO'],
+      [
+        '-o',
+        'BatchMode=yes',
+        host,
+        'test -d ~/mikoshi-ponte/node_modules/@anthropic-ai/claude-agent-sdk && echo SIM || echo NAO'
+      ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
     )
     if (stdout.trim() !== 'SIM') {
       this.opts.log.write('ponte-instalando', { host })
-      await execFileAsync('ssh', ['-o', 'BatchMode=yes', host, 'cd ~/mikoshi-ponte && npm install --omit=dev --no-audit --no-fund'], {
-        timeout: NPM_INSTALL_TIMEOUT_MS,
-        windowsHide: true
-      })
+      await execFileAsync(
+        'ssh',
+        [
+          '-o',
+          'BatchMode=yes',
+          host,
+          'cd ~/mikoshi-ponte && npm install --omit=dev --no-audit --no-fund'
+        ],
+        {
+          timeout: NPM_INSTALL_TIMEOUT_MS,
+          windowsHide: true
+        }
+      )
     }
     this.pontesGarantidas.add(host)
   }
@@ -173,14 +255,18 @@ export class TrabalhoService {
     systemPrompt?: string
   ): Promise<{ resultado: string; custoUsd: number }> {
     if (this.ativos.has(projeto.apelido)) {
-      throw new Error(`já tem uma sessão de trabalho rodando no "${projeto.apelido}" — espere terminar ou interrompa antes`)
+      throw new Error(
+        `já tem uma sessão de trabalho rodando no "${projeto.apelido}" — espere terminar ou interrompa antes`
+      )
     }
 
     await this.garantirPonte(projeto.host)
 
     const pedidoBase64 = Buffer.from(pedido, 'utf8').toString('base64')
     const sessaoAnterior = projeto.sessaoId ?? ''
-    const systemPromptBase64 = systemPrompt ? Buffer.from(systemPrompt, 'utf8').toString('base64') : undefined
+    const systemPromptBase64 = systemPrompt
+      ? Buffer.from(systemPrompt, 'utf8').toString('base64')
+      : undefined
     const scriptLocal = join(this.opts.raizProjeto, 'ponte', 'ponte-trabalho.mjs')
 
     // Pedido e system prompt vão pelo STDIN (primeira linha), não por argv:
@@ -191,7 +277,10 @@ export class TrabalhoService {
     // '"). Só `modelo`/`resume` (curtos, formato fixo) continuam por argv.
     const proc =
       projeto.host === 'local'
-        ? spawn('node', [scriptLocal, modelo, sessaoAnterior], { cwd: projeto.pasta, windowsHide: true })
+        ? spawn('node', [scriptLocal, modelo, sessaoAnterior], {
+            cwd: projeto.pasta,
+            windowsHide: true
+          })
         : spawn(
             'ssh',
             [
@@ -206,8 +295,17 @@ export class TrabalhoService {
           )
 
     this.ativos.set(projeto.apelido, proc)
-    this.opts.log.write('trabalho-iniciado', { apelido: projeto.apelido, host: projeto.host, modelo, retomando: Boolean(sessaoAnterior) })
-    this.notificar(projeto.apelido, `iniciando (${modelo}${sessaoAnterior ? ', retomando' : ''})…`)
+    this.opts.log.write('trabalho-iniciado', {
+      apelido: projeto.apelido,
+      host: projeto.host,
+      modelo,
+      retomando: Boolean(sessaoAnterior)
+    })
+    this.registrarNoEspelho(projeto.apelido, {
+      tipo: 'inicio',
+      em: Date.now(),
+      texto: `iniciando (${modelo}${sessaoAnterior ? ', retomando' : ''})…`
+    })
     proc.stdin?.write(`${JSON.stringify({ cmd: 'iniciar', pedidoBase64, systemPromptBase64 })}\n`)
 
     return new Promise<{ resultado: string; custoUsd: number }>((resolvePromise, rejectPromise) => {
@@ -221,7 +319,11 @@ export class TrabalhoService {
 
       proc.stderr?.on('data', (d: Buffer) => {
         const texto = d.toString().trim()
-        if (texto) this.opts.log.write('trabalho-stderr', { apelido: projeto.apelido, texto: texto.slice(0, 1000) })
+        if (texto)
+          this.opts.log.write('trabalho-stderr', {
+            apelido: projeto.apelido,
+            texto: texto.slice(0, 1000)
+          })
       })
 
       createInterface({ input: proc.stdout! }).on('line', (linha) => {
@@ -235,7 +337,9 @@ export class TrabalhoService {
       })
       proc.on('exit', (code) => {
         this.opts.log.write('trabalho-encerrado', { apelido: projeto.apelido, code })
-        finalizarUmaVez(() => rejectPromise(new Error(`a ponte encerrou sem responder (código ${code})`)))
+        finalizarUmaVez(() =>
+          rejectPromise(new Error(`a ponte encerrou sem responder (código ${code})`))
+        )
       })
     })
   }
@@ -259,11 +363,31 @@ export class TrabalhoService {
         break
 
       case 'texto':
-        this.notificar(projeto.apelido, msg.texto.trim().slice(0, 500))
+        // Cap generoso (não os 500 chars da antiga nota de chat) — aqui é
+        // painel dedicado, não uma linha entre lembretes e mensagens do sistema.
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'texto',
+          em: Date.now(),
+          texto: msg.texto.trim().slice(0, 4000)
+        })
         break
 
       case 'ferramenta-inicio':
-        this.notificar(projeto.apelido, `usando ${msg.nome}…`)
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'ferramenta',
+          em: Date.now(),
+          nome: msg.nome,
+          input: msg.input
+        })
+        break
+
+      case 'ferramenta-fim':
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'saida',
+          em: Date.now(),
+          texto: msg.saida,
+          erro: msg.erro
+        })
         break
 
       case 'permissao-pedido': {
@@ -283,7 +407,11 @@ export class TrabalhoService {
           // Irreversível: o mesmo cartão de confirmação da conversa principal
           // (confirmacoes.ts + tool-request/tool-resolved) — só que a ação
           // vai acontecer na máquina do projeto, não aqui.
-          this.opts.log.write('trabalho-tool-request', { apelido: projeto.apelido, toolName: msg.toolName, motivo: risco.motivo })
+          this.opts.log.write('trabalho-tool-request', {
+            apelido: projeto.apelido,
+            toolName: msg.toolName,
+            motivo: risco.motivo
+          })
           this.opts.emit({
             kind: 'tool-request',
             request: {
@@ -309,8 +437,15 @@ export class TrabalhoService {
           this.opts.emit({ kind: 'tool-resolved', id: idGlobal, approved: aprovado })
         }
 
-        this.opts.log.write('trabalho-permissao', { apelido: projeto.apelido, toolName: msg.toolName, classe: risco.classe, aprovado })
-        proc.stdin?.write(`${JSON.stringify({ cmd: 'permissao-resposta', id: msg.id, aprovado })}\n`)
+        this.opts.log.write('trabalho-permissao', {
+          apelido: projeto.apelido,
+          toolName: msg.toolName,
+          classe: risco.classe,
+          aprovado
+        })
+        proc.stdin?.write(
+          `${JSON.stringify({ cmd: 'permissao-resposta', id: msg.id, aprovado })}\n`
+        )
         break
       }
 
@@ -321,12 +456,28 @@ export class TrabalhoService {
         // total_cost_usd que o SDK reporta é estimativa de referência; fica
         // neste log e no custo somado da atividade, para visibilidade, mas
         // não conta contra o limite de US$ 20 nem contra a trava dos 90%.
-        this.opts.log.write('trabalho-turno-fim', { apelido: projeto.apelido, custoUsd: msg.custoUsd, subtype: msg.subtype, consumo: 'plano' })
+        this.opts.log.write('trabalho-turno-fim', {
+          apelido: projeto.apelido,
+          custoUsd: msg.custoUsd,
+          subtype: msg.subtype,
+          consumo: 'plano'
+        })
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'fim',
+          em: Date.now(),
+          resultado: msg.resultado || '(sem resumo)',
+          custoUsd: msg.custoUsd
+        })
         resolverComResultado(msg.resultado || '(sem resumo)', msg.custoUsd)
         break
 
       case 'erro':
         this.opts.log.write('trabalho-erro', { apelido: projeto.apelido, mensagem: msg.mensagem })
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'erro',
+          em: Date.now(),
+          mensagem: msg.mensagem.slice(0, 500)
+        })
         resolverComResultado(`Deu erro na sessão remota: ${msg.mensagem.slice(0, 500)}`, 0)
         break
     }

@@ -11,7 +11,7 @@ import {
   screen,
   session
 } from 'electron'
-import { existsSync, mkdirSync, rmSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { dirname, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -70,7 +70,7 @@ let contexto: ContextoService | null = null
 /** Como a Mikoshi se autentica — definido no boot (ver env.ts). */
 let modoAuth: ModoAuth = 'nenhum'
 /** Avisos de lembrete calados pelo modo discreto — falam quando ele acaba (docs/G5 §1.3). */
-let lembretesRepresados: string[] = []
+const lembretesRepresados: string[] = []
 // [orb hiberna — 7.8.2] let hud: HudService | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
@@ -142,11 +142,25 @@ function createWindow(): void {
     auditoria.write('console-falhou-carregar', { code, description, url })
   })
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
-    auditoria.write('console-processo-morreu', { reason: details.reason, exitCode: details.exitCode })
+    auditoria.write('console-processo-morreu', {
+      reason: details.reason,
+      exitCode: details.exitCode
+    })
   })
   mainWindow.webContents.on('console-message', (evt) => {
     if (evt.level === 'error' || evt.level === 'warning') {
-      auditoria.write('console-erro-js', { level: evt.level, message: evt.message, line: evt.lineNumber })
+      auditoria.write('console-erro-js', {
+        level: evt.level,
+        message: evt.message,
+        line: evt.lineNumber
+      })
+    } else if (evt.message.startsWith('[obs]')) {
+      // Migalhas deliberadas do renderer (console.info('[obs] ...')) — o
+      // Jean tem content protection ligado (docs/G1-HUD.md), então nunca
+      // consegue tirar print da ilha; isto é o jeito de eu confirmar pelo
+      // log o que a UI realmente montou/mostrou, sem depender de screenshot
+      // (achado testando a 7.8.5, 2026-08-26).
+      auditoria.write('ui-observado', { mensagem: evt.message.slice(5).trim() })
     }
   })
 
@@ -222,7 +236,15 @@ function definirMudo(valor: boolean): void {
  * é mais honesto e mais fácil de reverter sem depender de mim.
  */
 function caminhoAtalhoInicializar(): string {
-  return join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Mikoshi.lnk')
+  return join(
+    app.getPath('appData'),
+    'Microsoft',
+    'Windows',
+    'Start Menu',
+    'Programs',
+    'Startup',
+    'Mikoshi.lnk'
+  )
 }
 
 function autostartLigado(): boolean {
@@ -274,7 +296,12 @@ function atualizarTray(): void {
         click: () => abrirChat()
       },
       { type: 'separator' },
-      { label: 'Mudo', type: 'checkbox', checked: mudo, click: (item) => definirMudo(item.checked) },
+      {
+        label: 'Mudo',
+        type: 'checkbox',
+        checked: mudo,
+        click: (item) => definirMudo(item.checked)
+      },
       { type: 'separator' },
       {
         label: 'Sair',
@@ -307,7 +334,11 @@ async function falar(texto: string): Promise<void> {
     if (perguntaPorVozEm) {
       const ms = Date.now() - perguntaPorVozEm
       perguntaPorVozEm = 0
-      auditoria.write('latencia-voz', { ms_apos_silencio: ms, silencio_ms: 800, total_ms: ms + 800 })
+      auditoria.write('latencia-voz', {
+        ms_apos_silencio: ms,
+        silencio_ms: 800,
+        total_ms: ms + 800
+      })
     }
   } catch {
     // silêncio é melhor que travar o turno
@@ -622,7 +653,8 @@ app.whenReady().then(async () => {
   if (!registrouPanico) {
     emitToRenderer({
       kind: 'nota',
-      texto: '⚠ não consegui registrar o atalho de pânico (Ctrl+Alt+P) — outro programa já usa essa combinação'
+      texto:
+        '⚠ não consegui registrar o atalho de pânico (Ctrl+Alt+P) — outro programa já usa essa combinação'
     })
   }
 
@@ -698,6 +730,44 @@ app.whenReady().then(async () => {
       medicaoPalcoAgendada = null
     }
   })
+
+  // --- Espelhos do modo trabalho (docs/G7.8-PALCO.md §7.8.5) ---
+  ipcMain.on('atividade:pedir-ativa', () => {
+    atividades.hidratarBoot(projetos.listar().map((p) => p.apelido))
+  })
+
+  ipcMain.on('trabalho:pedir-espelho', (_event, apelido: string) => {
+    if (typeof apelido === 'string' && apelido) trabalho.pedirEspelho(apelido)
+  })
+
+  ipcMain.on('trabalho:interromper', (_event, apelido: string) => {
+    if (typeof apelido === 'string' && apelido) trabalho.interromper(apelido)
+  })
+
+  ipcMain.on(
+    'atividade:pedir-doc',
+    (_event, dados: { apelido: string; tipo: 'atividade' | 'overview' }) => {
+      const { apelido, tipo } = dados ?? {}
+      if (typeof apelido !== 'string' || !apelido) return
+      const markdown =
+        tipo === 'overview'
+          ? (() => {
+              const caminho = join(projetos.pastaIA(apelido), 'architecture', 'overview.md')
+              try {
+                return existsSync(caminho) ? readFileSync(caminho, 'utf8') : null
+              } catch {
+                return null
+              }
+            })()
+          : atividades.lerDocAtividade(apelido)
+      emitToRenderer({
+        kind: 'atividade-doc',
+        apelido,
+        tipo: tipo === 'overview' ? 'overview' : 'atividade',
+        markdown
+      })
+    }
+  )
 
   ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {
     if (!voz?.pronto || !pcm?.byteLength) return
@@ -830,7 +900,10 @@ app.whenReady().then(async () => {
     // evento, cada rodada de teste empilhava no `items` para sempre. Foi
     // isso que inflou o renderer do console a 323 MB numa noite de testes.
     emitToRenderer({ kind: 'nova-conversa' })
-    emitToRenderer({ kind: 'nota', texto: '🧹 nova conversa (ela ainda lembra de tudo na memória)' })
+    emitToRenderer({
+      kind: 'nota',
+      texto: '🧹 nova conversa (ela ainda lembra de tudo na memória)'
+    })
   }
 
   ipcMain.on('chat:nova-conversa', () => void comecarNovaConversa())

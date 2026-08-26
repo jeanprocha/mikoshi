@@ -2,7 +2,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { CanUseTool, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk'
 import { existsSync, statSync } from 'fs'
 import { isAbsolute, resolve } from 'path'
-import type { MikoshiEvent } from '../shared/types'
+import type { ItemTrabalho, MikoshiEvent } from '../shared/types'
 import { registrar } from './confirmacoes'
 import type { Lixeira } from './lixeira'
 import type { AuditLog } from './logger'
@@ -10,6 +10,8 @@ import { classificar } from './risco'
 
 const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 const MAX_TURNOS = 40
+/** Mesmo limite da ponte (ponte-trabalho.mjs) — o espelho mostra a saída real, não o comando inteiro. */
+const LIMITE_SAIDA = 4000
 
 // Mesma escolha da conversa principal — ver agent.ts.
 const MODELO = process.env.MIKOSHI_MODEL || 'claude-sonnet-5'
@@ -23,6 +25,22 @@ export type DepsProjeto = {
    * mesmo chat. Não usar aqui o wrapper que alimenta a voz: o trabalho no
    * projeto é silencioso, só o resumo final volta para a conversa. */
   emit: (evt: MikoshiEvent) => void
+  /** Empurra um item no espelho de trabalho (docs/G7.8-PALCO.md §7.8.5) — já vem com o apelido/identificador amarrado (ver ferramentas.ts). */
+  registrarEspelho: (item: ItemTrabalho) => void
+}
+
+/** content de bloco (Messages API) vem string OU array — normaliza para texto, igual à ponte. */
+function textoDoConteudo(conteudo: unknown): string {
+  if (typeof conteudo === 'string') return conteudo
+  if (Array.isArray(conteudo)) {
+    return conteudo
+      .map((b) =>
+        b && typeof b === 'object' && 'text' in b && typeof b.text === 'string' ? b.text : ''
+      )
+      .filter(Boolean)
+      .join('\n')
+  }
+  return ''
 }
 
 /**
@@ -115,6 +133,7 @@ export async function trabalharNoProjeto(
 
   const idChamada = proximoId++
   deps.log.write('projeto-iniciado', { id: idChamada, pasta, pedido })
+  deps.registrarEspelho({ tipo: 'inicio', em: Date.now(), texto: `iniciando (${MODELO}, local)…` })
 
   const q = query({
     prompt: pedido,
@@ -134,16 +153,69 @@ export async function trabalharNoProjeto(
   })
 
   let resultado = ''
-  for await (const msg of q) {
-    if (msg.type === 'result') {
-      resultado = msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
-      deps.log.write('projeto-concluido', {
-        id: idChamada,
-        pasta,
-        subtype: msg.subtype,
-        costUsd: msg.total_cost_usd
-      })
+  try {
+    for await (const msg of q) {
+      if (msg.type === 'assistant') {
+        // Mesma leitura da ponte (ponte-trabalho.mjs) — texto e chamada de
+        // ferramenta chegam por bloco, não em streaming (achado testando a
+        // 7.8.5, 2026-08-26: sem isto, o espelho nunca via nada de projeto
+        // local, só o resumo final).
+        for (const bloco of msg.message?.content ?? []) {
+          if (bloco.type === 'text' && bloco.text) {
+            deps.registrarEspelho({
+              tipo: 'texto',
+              em: Date.now(),
+              texto: bloco.text.trim().slice(0, 4000)
+            })
+          } else if (bloco.type === 'tool_use') {
+            deps.registrarEspelho({
+              tipo: 'ferramenta',
+              em: Date.now(),
+              nome: bloco.name,
+              input: bloco.input as Record<string, unknown>
+            })
+          }
+        }
+      } else if (msg.type === 'user') {
+        // A saída real de cada ferramenta — sem isto o espelho só narrava "usando X…".
+        for (const bloco of msg.message?.content ?? []) {
+          if (
+            typeof bloco !== 'object' ||
+            bloco === null ||
+            !('type' in bloco) ||
+            bloco.type !== 'tool_result'
+          )
+            continue
+          const texto = textoDoConteudo((bloco as { content?: unknown }).content).trim()
+          if (!texto) continue
+          const erro = 'is_error' in bloco && bloco.is_error === true
+          deps.registrarEspelho({
+            tipo: 'saida',
+            em: Date.now(),
+            texto: texto.slice(0, LIMITE_SAIDA),
+            erro
+          })
+        }
+      } else if (msg.type === 'result') {
+        resultado =
+          msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
+        deps.log.write('projeto-concluido', {
+          id: idChamada,
+          pasta,
+          subtype: msg.subtype,
+          costUsd: msg.total_cost_usd
+        })
+        deps.registrarEspelho({
+          tipo: 'fim',
+          em: Date.now(),
+          resultado,
+          custoUsd: msg.total_cost_usd ?? 0
+        })
+      }
     }
+  } catch (err) {
+    deps.registrarEspelho({ tipo: 'erro', em: Date.now(), mensagem: String(err).slice(0, 500) })
+    throw err
   }
   return resultado || 'Terminei, mas não gerei um resumo — confira os arquivos do projeto.'
 }

@@ -340,6 +340,201 @@
   height: 12px;
 }
 
+/* O espelho de trabalho (docs/G7.8-PALCO.md §7.8.5): mesmo canto dos
+   ajustes (left:48px) — quando os dois disputam o lugar, quem entrou depois
+   no DOM pinta por cima, sem precisar de z-index. Mais largo que os
+   ajustes: precisa caber comando + saída em mono sem quebrar toda hora. */
+.ilha-espelho {
+  position: fixed;
+  top: 48px;
+  bottom: 48px;
+  left: 48px;
+  width: 420px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid #27272a;
+  background: rgba(9, 9, 11, 0.95);
+}
+
+.ilha-espelho-abas {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid #27272a;
+}
+.ilha-espelho-aba {
+  flex: 1;
+  padding: 10px 8px;
+  border: none;
+  background: transparent;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #52525b;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+.ilha-espelho-aba:hover {
+  color: #a1a1aa;
+  background: rgba(39, 39, 42, 0.5);
+}
+.ilha-espelho-aba-ativa {
+  color: #38c3f5;
+  box-shadow: inset 0 -2px 0 #38c3f5;
+}
+
+.ilha-espelho-corpo {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ilha-espelho-vazio {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: #52525b;
+}
+
+.ilha-espelho-nota {
+  font-size: 12px;
+  color: #71717a;
+}
+.ilha-espelho-fim {
+  color: #34d17b;
+}
+.ilha-espelho-erro {
+  color: #ff3b3b;
+}
+
+.ilha-espelho-texto {
+  font-size: 14px;
+  color: #d4d4d8;
+}
+
+.ilha-espelho-comando {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #38c3f5;
+}
+.ilha-espelho-hora {
+  color: #52525b;
+}
+
+.ilha-espelho-saida {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #09090b;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 12px;
+  color: #a1a1aa;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ilha-espelho-saida-erro {
+  color: #ff8130;
+}
+
+/* A dock de atividade (docs/G7.8-PALCO.md §7.8.5): simétrica aos ajustes,
+   no canto direito — checklist de fases + a instrução da que está em curso. */
+.ilha-dock {
+  position: fixed;
+  top: 48px;
+  bottom: 48px;
+  right: 48px;
+  width: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  border-radius: 16px;
+  border: 1px solid #27272a;
+  background: rgba(9, 9, 11, 0.95);
+  padding: 16px;
+}
+
+.ilha-dock-titulo {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #71717a;
+}
+
+.ilha-dock-secao {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ilha-dock-nome {
+  margin: 0;
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+.ilha-dock-estado {
+  margin: 0;
+  font-size: 12px;
+  color: #a1a1aa;
+}
+
+.ilha-dock-secao-titulo {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #52525b;
+}
+
+.ilha-dock-fases {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ilha-dock-fase-linha {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ilha-dock-fase-nome {
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 14px;
+  color: #d4d4d8;
+}
+
+.ilha-dock-instrucao {
+  margin: 0;
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #a1a1aa;
+}
+
+.ilha-dock-interromper {
+  margin-top: auto;
+  padding: 8px 14px;
+  border: 1px solid #7f1d1d;
+  border-radius: 9999px;
+  background: rgba(69, 10, 10, 0.6);
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 12px;
+  color: #fca5a5;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.ilha-dock-interromper:hover {
+  background: rgba(127, 29, 29, 0.6);
+}
+
 .ilha-chat-fechar {
   position: absolute;
   top: -10px;

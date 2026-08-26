@@ -35,6 +35,21 @@ function enviar(msg) {
   process.stdout.write(`${JSON.stringify(msg)}\n`)
 }
 
+/** Truncado a ~4KB por evento — o espelho (docs/G7.8-PALCO.md §7.8.5) mostra a saída real, não o comando inteiro. */
+const LIMITE_SAIDA = 4000
+
+/** tool_result.content vem string OU array de blocos (Messages API) — normaliza para texto. */
+function textoDoResultado(conteudo) {
+  if (typeof conteudo === 'string') return conteudo
+  if (Array.isArray(conteudo)) {
+    return conteudo
+      .map((b) => (typeof b?.text === 'string' ? b.text : ''))
+      .filter(Boolean)
+      .join('\n')
+  }
+  return ''
+}
+
 const pendentes = new Map()
 let proximoId = 1
 let queryAtual = null
@@ -50,7 +65,9 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   if (msg.cmd === 'iniciar' && !iniciado) {
     iniciado = true
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
-    const systemPrompt = msg.systemPromptBase64 ? Buffer.from(msg.systemPromptBase64, 'base64').toString('utf8') : undefined
+    const systemPrompt = msg.systemPromptBase64
+      ? Buffer.from(msg.systemPromptBase64, 'base64').toString('utf8')
+      : undefined
     main(pedido, systemPrompt).catch((err) => {
       enviar({ event: 'erro', mensagem: String(err?.stack || err) })
       process.exit(1)
@@ -115,11 +132,34 @@ async function main(pedido, systemPrompt) {
     } else if (msg.type === 'assistant') {
       for (const bloco of msg.message?.content ?? []) {
         if (bloco.type === 'text' && bloco.text) enviar({ event: 'texto', texto: bloco.text })
-        else if (bloco.type === 'tool_use') enviar({ event: 'ferramenta-inicio', nome: bloco.name, input: bloco.input })
+        else if (bloco.type === 'tool_use')
+          enviar({
+            event: 'ferramenta-inicio',
+            toolUseId: bloco.id,
+            nome: bloco.name,
+            input: bloco.input
+          })
+      }
+    } else if (msg.type === 'user') {
+      // A saída real de cada ferramenta (Bash, Read, Edit) — sem isto, o
+      // espelho só mostrava "usando Bash…" e nunca o resultado (achado
+      // planejando a 7.8.5, docs/G7.8-PALCO.md §7.8.5).
+      for (const bloco of msg.message?.content ?? []) {
+        if (bloco.type !== 'tool_result') continue
+        const texto = textoDoResultado(bloco.content).trim()
+        if (texto) {
+          enviar({
+            event: 'ferramenta-fim',
+            toolUseId: bloco.tool_use_id,
+            saida: texto.slice(0, LIMITE_SAIDA),
+            erro: bloco.is_error === true
+          })
+        }
       }
     } else if (msg.type === 'result') {
       subtype = msg.subtype
-      resultadoTexto = msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
+      resultadoTexto =
+        msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
       custoUsd = msg.total_cost_usd ?? 0
       sessionId = msg.session_id ?? sessionId
     }

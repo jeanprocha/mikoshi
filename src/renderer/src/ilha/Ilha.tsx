@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import App from '../App'
 import Vitrine from './Vitrine'
 import Ajustes from './Ajustes'
+import Espelho from './Espelho'
+import DockAtividade from './DockAtividade'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
 import { useStatusLinha } from './useStatusLinha'
 import { useVitrine } from './useVitrine'
+import { useTrabalho } from './useTrabalho'
 import './ilha.css'
 
 type Modo = 'repouso' | 'vitrine' | 'palco'
@@ -28,7 +31,28 @@ export default function Ilha(): React.JSX.Element {
   const runtime = useMikoshiRuntime()
   const status = useStatusLinha(runtime)
   const vitrine = useVitrine()
+  // O modo trabalho (docs/G7.8-PALCO.md §7.8.5): o espelho (esquerda)
+  // descobre sozinho qual projeto acompanhar — inclusive fora de uma
+  // atividade (discovery/trabalhar_no_projeto avulsos rodam pela ponte sem
+  // abrir atividade nenhuma). A dock (direita) é mais estrita: só existe
+  // com atividade ativa de verdade (fases, checklist).
+  const trabalho = useTrabalho()
   const zonaRef = useRef<HTMLDivElement>(null)
+
+  // Sem isto, reabrir o app com uma atividade em andamento deixava a
+  // vitrine/dock cegas até a próxima transição de fase (evento 'atividade'
+  // só é emitido em mudança, nunca no boot).
+  useEffect(() => {
+    window.mikoshi.pedirAtividadeAtiva()
+  }, [])
+
+  // Migalha para o log (docs/G7.8-PALCO.md §7.8.5): o Jean tem content
+  // protection ligado, nunca consegue tirar print da ilha — isto é como eu
+  // confirmo pelo log (auditoria 'ui-observado') o que a UI realmente
+  // mostrou, sem depender de screenshot.
+  useEffect(() => {
+    console.info(`[obs] ilha:modo=${modo}`)
+  }, [modo])
 
   // Palco aberto: janela interativa e focável o tempo todo (não só sobre o
   // hover) — precisa funcionar mesmo quando o pedido vem de fora (bandeja,
@@ -121,8 +145,26 @@ export default function Ilha(): React.JSX.Element {
             nunca borbulha até aqui, então fechar só acontece fora dela. */}
         {modo === 'palco' && <div className="ilha-veu" onClick={fecharPalco} />}
 
+        {/* O modo trabalho (docs/G7.8-PALCO.md §7.8.5): espelho à esquerda —
+            mesmo canto dos ajustes; quando os dois disputam o lugar, ajustes
+            pinta por cima (a ordem no DOM decide, sem precisar de z-index).
+            O espelho aparece com QUALQUER sessão de trabalho (discovery
+            avulso inclusive); a dock, à direita, só com atividade de
+            verdade (fases/checklist). */}
+        {modo === 'palco' && trabalho.apelido && (
+          <Espelho apelido={trabalho.apelido} trabalho={trabalho} />
+        )}
+
         {modo === 'palco' && ajustesAberto && (
           <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
+        )}
+
+        {modo === 'palco' && vitrine.atividade && (
+          <DockAtividade
+            atividade={vitrine.atividade}
+            rodando={trabalho.rodando}
+            onInterromper={trabalho.interromper}
+          />
         )}
 
         {/* `key` fixo: sem ele, o div do gatilho/dropdown/véu aparecendo e

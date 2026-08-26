@@ -29,8 +29,31 @@ export type ResumoAtividade = {
   projeto: string
   titulo: string
   estado: string
-  fases: Array<{ numero: number; nome: string; estado: string; tentativa: number }>
+  fases: Array<{
+    numero: number
+    nome: string
+    estado: string
+    tentativa: number
+    /** Só preenchida na fase em curso — a dock mostra sem precisar abrir o doc (docs/G7.8-PALCO.md §7.8.5). */
+    instrucao?: string
+  }>
 } | null
+
+/**
+ * Um evento do espelho de trabalho (docs/G7.8-PALCO.md §7.8.5) — o que a
+ * sessão remota (a ponte) está fazendo agora, num projeto específico.
+ * Espelha 1:1 os eventos de `ponte-trabalho.mjs`/`trabalho.ts`, mas em
+ * forma exibível (com timestamp, sem o encanamento de permissão que já
+ * tem seu próprio canal via tool-request/tool-resolved).
+ */
+export type ItemTrabalho =
+  | { tipo: 'inicio'; em: number; texto: string }
+  | { tipo: 'texto'; em: number; texto: string }
+  | { tipo: 'ferramenta'; em: number; nome: string; input: Record<string, unknown> }
+  /** A saída real do comando/ferramenta — sem isto o espelho só narrava "usando X…". */
+  | { tipo: 'saida'; em: number; texto: string; erro: boolean }
+  | { tipo: 'fim'; em: number; resultado: string; custoUsd: number }
+  | { tipo: 'erro'; em: number; mensagem: string }
 
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
@@ -96,6 +119,17 @@ export type MikoshiEvent =
   | { kind: 'atividade'; resumo: ResumoAtividade }
   /** Pedido de fora da UI (bandeja, orb, lembrete) para abrir o painel de chat da ilha. */
   | { kind: 'abrir-chat' }
+  /** Um item novo no espelho de trabalho de um projeto (docs/G7.8-PALCO.md §7.8.5). */
+  | { kind: 'trabalho'; apelido: string; item: ItemTrabalho }
+  /** Resposta a `pedirEspelhoTrabalho` — hidrata o painel com o que já aconteceu. */
+  | { kind: 'trabalho-espelho'; apelido: string; itens: ItemTrabalho[] }
+  /** Resposta a `pedirDocAtividade` — o `.md` (ou o overview do discovery) renderizado. */
+  | {
+      kind: 'atividade-doc'
+      apelido: string
+      tipo: 'atividade' | 'overview'
+      markdown: string | null
+    }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -147,6 +181,16 @@ export type MikoshiApi = {
   focarChat: () => void
   /** Fechou o painel de chat (Esc/botão) — devolve o foco para quem estava antes. */
   desfocarChat: () => void
+
+  // --- Espelhos do modo trabalho (docs/G7.8-PALCO.md §7.8.5) ---
+  /** Pede o resumo da atividade já ativa em disco — sem isto, reabrir o app com uma atividade em andamento deixava a UI cega até a próxima transição. */
+  pedirAtividadeAtiva: () => void
+  /** Pede o buffer já acumulado do espelho de um projeto (vem via 'trabalho-espelho'). */
+  pedirEspelhoTrabalho: (apelido: string) => void
+  /** Interrompe a sessão de trabalho em andamento — a única ação da dock. */
+  interromperTrabalho: (apelido: string) => void
+  /** Pede o conteúdo do doc da atividade ou do overview do discovery (vem via 'atividade-doc'). */
+  pedirDocAtividade: (apelido: string, tipo: 'atividade' | 'overview') => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */

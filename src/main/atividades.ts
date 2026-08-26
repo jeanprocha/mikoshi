@@ -87,12 +87,51 @@ export class AtividadeService {
       projeto: a.apelido,
       titulo: a.titulo,
       estado: a.estado,
-      fases: a.fases.map((f) => ({ numero: f.numero, nome: f.nome, estado: f.estado, tentativa: f.tentativa }))
+      fases: a.fases.map((f) => ({
+        numero: f.numero,
+        nome: f.nome,
+        estado: f.estado,
+        tentativa: f.tentativa,
+        // Só na fase em curso — a dock mostra sem abrir o doc (docs/G7.8-PALCO.md §7.8.5).
+        instrucao: f.estado === 'em-curso' ? f.instrucao : undefined
+      }))
+    }
+  }
+
+  /**
+   * O texto cru do `.md` da atividade — a dock/espelho renderiza (§7.8.5).
+   * `null` quando não há atividade (ativa ou já concluída) com esse arquivo.
+   */
+  lerDocAtividade(apelido: string): string | null {
+    const ativa = this.obterAtiva(apelido)
+    const caminho = ativa?.arquivo
+    if (!caminho || !existsSync(caminho)) return null
+    try {
+      return readFileSync(caminho, 'utf8')
+    } catch {
+      return null
     }
   }
 
   private avisar(a: Atividade | null): void {
     this.emit({ kind: 'atividade', resumo: a ? this.resumo(a) : null })
+  }
+
+  /**
+   * Varre os projetos e avisa a UI se algum já tem atividade ativa em disco
+   * (docs/G7.8-PALCO.md §7.8.5) — sem isto, reabrir o app com uma atividade
+   * em andamento deixava a UI cega até a próxima transição de estado. Uma
+   * atividade ativa por vez no produto inteiro (cada projeto só permite uma),
+   * então o primeiro achado já é a resposta.
+   */
+  hidratarBoot(apelidos: string[]): void {
+    for (const apelido of apelidos) {
+      const a = this.obterAtiva(apelido)
+      if (a) {
+        this.avisar(a)
+        return
+      }
+    }
   }
 
   obterAtiva(apelido: string): Atividade | null {
@@ -116,9 +155,16 @@ export class AtividadeService {
   }
 
   /** Abre uma atividade nova. Recusa se já houver uma ativa para o projeto (uma de cada vez, de propósito). */
-  iniciar(apelido: string, titulo: string, objetivo: string): { ok: boolean; mensagem: string; atividade?: Atividade } {
+  iniciar(
+    apelido: string,
+    titulo: string,
+    objetivo: string
+  ): { ok: boolean; mensagem: string; atividade?: Atividade } {
     if (!this.projetos.temIA(apelido)) {
-      return { ok: false, mensagem: `ainda não existe .IA para "${apelido}" — rode o onboarding antes de abrir uma atividade` }
+      return {
+        ok: false,
+        mensagem: `ainda não existe .IA para "${apelido}" — rode o onboarding antes de abrir uma atividade`
+      }
     }
     const existente = this.obterAtiva(apelido)
     if (existente) {
@@ -153,7 +199,11 @@ export class AtividadeService {
     this.salvar(atividade)
     this.avisar(atividade)
     this.log.write('atividade-iniciada', { apelido, titulo, slug })
-    return { ok: true, mensagem: `atividade "${titulo}" aberta (estado: spec) — arquivo em ${arquivo}`, atividade }
+    return {
+      ok: true,
+      mensagem: `atividade "${titulo}" aberta (estado: spec) — arquivo em ${arquivo}`,
+      atividade
+    }
   }
 
   /** Registra prosa na história da atividade — SEMPRE a arquiteta quem escreve (nunca o executor). */
@@ -176,14 +226,23 @@ export class AtividadeService {
     }
     if (fases.length === 0) return { ok: false, mensagem: 'o plano precisa de pelo menos uma fase' }
 
-    a.fases = fases.map((f, i) => ({ numero: i + 1, nome: f.nome, instrucao: f.instrucao, estado: 'pendente', tentativa: 1 }))
+    a.fases = fases.map((f, i) => ({
+      numero: i + 1,
+      nome: f.nome,
+      instrucao: f.instrucao,
+      estado: 'pendente',
+      tentativa: 1
+    }))
     a.estado = 'aguardando-ok'
     this.salvar(a)
     this.avisar(a)
 
     const checklist = a.fases.map((f) => `${f.numero}. [ ] ${f.nome}`).join('\n')
     this.apendar(a, `\n## Plano (${horaAgora()})\n\n${checklist}\n`)
-    return { ok: true, mensagem: `plano com ${a.fases.length} fase(s) registrado — apresente ao Jean e chame aprovar_plano só depois do ok dele` }
+    return {
+      ok: true,
+      mensagem: `plano com ${a.fases.length} fase(s) registrado — apresente ao Jean e chame aprovar_plano só depois do ok dele`
+    }
   }
 
   /** "aguardando-ok" → "executando". Só chame depois do ok explícito do Jean no chat. */
@@ -191,7 +250,10 @@ export class AtividadeService {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     if (a.estado !== 'aguardando-ok') {
-      return { ok: false, mensagem: `estado atual é "${a.estado}", não "aguardando-ok" — nada para aprovar` }
+      return {
+        ok: false,
+        mensagem: `estado atual é "${a.estado}", não "aguardando-ok" — nada para aprovar`
+      }
     }
     a.estado = 'executando'
     this.salvar(a)
@@ -201,19 +263,33 @@ export class AtividadeService {
   }
 
   /** Confere se a fase pode começar (ordem, estado da atividade) ANTES de gastar uma sessão de trabalho de verdade. */
-  podeExecutarFase(apelido: string, numero: number): { ok: boolean; mensagem: string; fase?: Fase; atividade?: Atividade } {
+  podeExecutarFase(
+    apelido: string,
+    numero: number
+  ): { ok: boolean; mensagem: string; fase?: Fase; atividade?: Atividade } {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     if (a.estado !== 'executando') {
-      return { ok: false, mensagem: `estado atual é "${a.estado}" — a atividade precisa estar "executando" (plano aprovado) para rodar fases` }
+      return {
+        ok: false,
+        mensagem: `estado atual é "${a.estado}" — a atividade precisa estar "executando" (plano aprovado) para rodar fases`
+      }
     }
     const fase = a.fases.find((f) => f.numero === numero)
-    if (!fase) return { ok: false, mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})` }
+    if (!fase)
+      return {
+        ok: false,
+        mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})`
+      }
     if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} já está concluída` }
-    if (fase.estado === 'em-curso') return { ok: false, mensagem: `a fase ${numero} já está em curso` }
+    if (fase.estado === 'em-curso')
+      return { ok: false, mensagem: `a fase ${numero} já está em curso` }
     const anterior = a.fases.find((f) => f.numero === numero - 1)
     if (anterior && anterior.estado !== 'ok') {
-      return { ok: false, mensagem: `a fase ${numero - 1} ainda não foi concluída — fases rodam em ordem` }
+      return {
+        ok: false,
+        mensagem: `a fase ${numero - 1} ainda não foi concluída — fases rodam em ordem`
+      }
     }
     return { ok: true, mensagem: 'pode executar', fase, atividade: a }
   }
@@ -227,7 +303,10 @@ export class AtividadeService {
     fase.instrucao = instrucao
     this.salvar(a)
     this.avisar(a)
-    this.apendar(a, `\n### Fase ${numero} · tentativa ${fase.tentativa} (${horaAgora()})\n\n**Instrução:** ${instrucao.trim()}\n`)
+    this.apendar(
+      a,
+      `\n### Fase ${numero} · tentativa ${fase.tentativa} (${horaAgora()})\n\n**Instrução:** ${instrucao.trim()}\n`
+    )
   }
 
   /** Soma o custo da sessão que rodou a fase — a atividade acumula o próprio total, além do que já foi ao orçamento do mês. */
@@ -253,7 +332,8 @@ export class AtividadeService {
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     const fase = a.fases.find((f) => f.numero === numero)
     if (!fase) return { ok: false, mensagem: `não existe a fase ${numero}` }
-    if (fase.estado !== 'em-curso') return { ok: false, mensagem: `a fase ${numero} não está em curso` }
+    if (fase.estado !== 'em-curso')
+      return { ok: false, mensagem: `a fase ${numero} não está em curso` }
 
     fase.evidencia = evidencia.slice(0, 2000)
     if (resultado === 'ok') {
@@ -286,7 +366,11 @@ export class AtividadeService {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
-    if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ainda está em curso — feche-a (marcar_fase) antes de concluir` }
+    if (aberta)
+      return {
+        ok: false,
+        mensagem: `a fase ${aberta.numero} ainda está em curso — feche-a (marcar_fase) antes de concluir`
+      }
     const pendente = a.fases.find((f) => f.estado === 'pendente' || f.estado === 'falhou')
     if (pendente) {
       return {
@@ -312,7 +396,11 @@ export class AtividadeService {
         'utf8'
       )
     }
-    this.log.write('atividade-concluida', { apelido, titulo: a.titulo, custoTotalUsd: a.custoTotalUsd })
+    this.log.write('atividade-concluida', {
+      apelido,
+      titulo: a.titulo,
+      custoTotalUsd: a.custoTotalUsd
+    })
     return { ok: true, mensagem: `atividade "${a.titulo}" concluída — histórico em ${a.arquivo}` }
   }
 

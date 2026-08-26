@@ -20,6 +20,30 @@
         "value": "#fff",
         "createdAt": "2026-08-26T03:29:15.719Z",
         "reason": "texto de hover incumbente (dropdown/fechar) — branco pleno em hover é padrão do sistema desde o G7.7"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#7f1d1d",
+        "createdAt": "2026-08-26T08:23:31.673Z",
+        "reason": "vermelho red-900 do Tailwind, o mesmo já usado no botão ⏹ interromper existente em App.tsx — reaproveitado, não é cor nova"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "rgba(69, 10, 10, 0.6)",
+        "createdAt": "2026-08-26T08:23:31.749Z",
+        "reason": "red-950/60 do Tailwind, mesmo padrão do botão ⏹ interromper existente em App.tsx"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#fca5a5",
+        "createdAt": "2026-08-26T08:23:31.821Z",
+        "reason": "red-300 do Tailwind, mesmo padrão do botão ⏹ interromper existente em App.tsx"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "rgba(127, 29, 29, 0.6)",
+        "createdAt": "2026-08-26T08:23:31.893Z",
+        "reason": "red-900/60 do Tailwind (hover), mesmo padrão do botão ⏹ interromper existente em App.tsx"
       }
     ]
   }

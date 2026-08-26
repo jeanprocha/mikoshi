@@ -60,6 +60,18 @@ const mikoshi: MikoshiApi = {
   desfocarChat: () => {
     ipcRenderer.send('janela:desfocar-chat')
   },
+  pedirAtividadeAtiva: () => {
+    ipcRenderer.send('atividade:pedir-ativa')
+  },
+  pedirEspelhoTrabalho: (apelido) => {
+    ipcRenderer.send('trabalho:pedir-espelho', apelido)
+  },
+  interromperTrabalho: (apelido) => {
+    ipcRenderer.send('trabalho:interromper', apelido)
+  },
+  pedirDocAtividade: (apelido, tipo) => {
+    ipcRenderer.send('atividade:pedir-doc', { apelido, tipo })
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)
