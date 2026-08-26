@@ -177,6 +177,30 @@ function abrirChat(): void {
   emitToRenderer({ kind: 'abrir-chat' })
 }
 
+/** Evita medir duas vezes se o Jean fechar e reabrir o palco rapidinho. */
+let medicaoPalcoAgendada: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Custo do palco aberto (docs/G7.8-PALCO.md §7.8.3) — critério de aceite é
+ * "medido, não estimado", mesmo espírito do `registrarMetricas` do HUD
+ * (hud.ts). Uma amostra ~5s depois de focar dá tempo do véu/coluna
+ * estabilizarem antes de medir.
+ */
+function agendarMedicaoPalco(): void {
+  if (medicaoPalcoAgendada || !mainWindow) return
+  medicaoPalcoAgendada = setTimeout(() => {
+    medicaoPalcoAgendada = null
+    if (!mainWindow) return
+    const pid = mainWindow.webContents.getOSProcessId()
+    const proc = app.getAppMetrics().find((p) => p.pid === pid)
+    if (!proc) return
+    auditoria.write('palco-desempenho', {
+      cpuPct: Number(proc.cpu.percentCPUUsage.toFixed(1)),
+      memoriaMB: proc.memory ? Math.round(proc.memory.workingSetSize / 1024) : null
+    })
+  }, 5000)
+}
+
 /** Liga/desliga a fala da Mikoshi — usado pelo toggle da UI e pelo menu da bandeja. */
 function definirMudo(valor: boolean): void {
   mudo = valor
@@ -663,11 +687,16 @@ app.whenReady().then(async () => {
   ipcMain.on('janela:focar-chat', () => {
     mainWindow?.setFocusable(true)
     mainWindow?.focus()
+    agendarMedicaoPalco()
   })
 
   ipcMain.on('janela:desfocar-chat', () => {
     mainWindow?.blur()
     mainWindow?.setFocusable(false)
+    if (medicaoPalcoAgendada) {
+      clearTimeout(medicaoPalcoAgendada)
+      medicaoPalcoAgendada = null
+    }
   })
 
   ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {

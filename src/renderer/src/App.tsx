@@ -261,7 +261,7 @@ function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element |
   if (!visivel) return null
 
   return (
-    <div className="mikoshi-materializar flex max-h-[74vh] w-[640px] flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur">
+    <div className="mikoshi-materializar flex h-full w-[760px] flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur">
       <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-3">
         <div className="flex items-baseline gap-3">
           <h1 className="mikoshi-mono text-lg font-semibold tracking-wide text-cyan-400">MIKOSHI</h1>

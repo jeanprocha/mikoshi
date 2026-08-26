@@ -2,6 +2,7 @@
 name: Mikoshi
 description: A camada de sobreposição de uma assistente que mora no PC — invisível até ter algo a dizer.
 colors:
+  veu: "rgba(0, 0, 0, 0.55)"
   ciano-sinal: "#38c3f5"
   ciano-claro: "#7df0ff"
   ciano-solido: "#0e7490"
@@ -170,6 +171,7 @@ Estas quatro existem para serem lidas de relance numa faixa de 2px, do outro lad
 
 ### Neutral
 
+- **Véu** (`rgba(0, 0, 0, 0.55)`): o palco (docs/G7.8-PALCO.md §7.8.3) escurece o desktop atrás dele com esta cor — só opacidade, sem `backdrop-filter`. O desktop continua reconhecível por trás; não é uma segunda superfície da marca, é o gesto de "isto ficou em segundo plano".
 - **Vazio** (`#09090b`): o fundo de todo painel (dropdown a 94% de opacidade, painel de conversa a 95%) e o fundo dos blocos de código. É o mais escuro que existe; abaixo dele só há o desktop.
 - **Carvão** (`#18181b`): superfície elevada dentro de um painel — cartão de confirmação, campo de texto, fundo do anel achatado (a 50%).
 - **Grafite** (`#27272a`): a linha divisória padrão (todas as bordas de header, footer e cartão) e o fundo de botão em hover.
@@ -237,6 +239,8 @@ O glow colorido não é sombra: é a própria linha emitindo luz quando está in
 - **Painel de conversa** (`shadow-2xl` + `backdrop-blur`): o painel maior, que também desfoca o que passa por trás.
 - **Brilho de linha intensa** (`box-shadow: 0 0 6px 0 color-mix(in srgb, var(--linha-cor) 70%, transparent)`): estado em andamento.
 - **Brilho de linha pulsante** (`0 0 10px 0` a 80% no pico do pulso): estado que pede atenção.
+
+**O Véu Não Borra.** Escurecer o que ficou atrás é suficiente para dizer "isto é secundário agora" — desfocar custa GPU numa tela inteira sem ganhar legibilidade nenhuma. `backdrop-filter` fica reservado ao painel pequeno que já o usava (o chat original), nunca a uma superfície do tamanho da tela.
 
 ### Named Rules
 

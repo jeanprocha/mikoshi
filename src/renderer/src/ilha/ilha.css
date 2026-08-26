@@ -32,9 +32,15 @@
 .ilha-zona-vitrine {
   width: 500px;
 }
-.ilha-zona-chat {
+/* O palco (docs/G7.8-PALCO.md §7.8.3): a zona vira a tela inteira — o véu
+   e a coluna do chat são posicionados por conta própria (fixed), não pela
+   zona flex de antes. */
+.ilha-zona-palco {
+  position: fixed;
+  inset: 0;
   width: auto;
-  min-height: 0;
+  height: auto;
+  align-items: stretch;
 }
 
 .ilha-gatilho {
@@ -237,9 +243,41 @@
   color: #d4d4d8;
 }
 
+/* O véu do palco (docs/G7.8-PALCO.md §7.8.3): só escurece, sem blur — a
+   4060 Ti não paga desfoque de tela inteira por um efeito que o Jean nem
+   pediu. Decisão do Jean: clicar aqui fecha (Esc e ✕ continuam valendo). */
+.ilha-veu {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  cursor: default;
+  animation: ilha-veu-entrar 200ms ease-out both;
+}
+@keyframes ilha-veu-entrar {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .ilha-chat {
   position: relative;
   margin-top: 8px;
+}
+
+/* A coluna do palco: alta e central, ancorada por top/bottom (não por
+   altura fixa) — o App preenche com h-full. 48px de margem em cima/embaixo
+   deixa espaço já reservado para os painéis/dock da 7.8.5 entrarem ao lado
+   sem re-layout. */
+.ilha-chat-palco {
+  position: fixed;
+  top: 48px;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 0;
 }
 
 .ilha-chat-fechar {
