@@ -191,6 +191,8 @@ export type MikoshiApi = {
   interromperTrabalho: (apelido: string) => void
   /** Pede o conteúdo do doc da atividade ou do overview do discovery (vem via 'atividade-doc'). */
   pedirDocAtividade: (apelido: string, tipo: 'atividade' | 'overview') => void
+  /** "Assumir" (docs/G7.8-PALCO.md §7.8.6): fecha os painéis, interrompe a sessão dela se estiver rodando, e abre o terminal retomando a mesma sessão — operar é sair da Mikoshi. */
+  assumirTrabalho: (apelido: string) => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */

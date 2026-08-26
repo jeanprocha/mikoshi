@@ -72,6 +72,9 @@ const mikoshi: MikoshiApi = {
   pedirDocAtividade: (apelido, tipo) => {
     ipcRenderer.send('atividade:pedir-doc', { apelido, tipo })
   },
+  assumirTrabalho: (apelido) => {
+    ipcRenderer.send('trabalho:assumir', apelido)
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)

@@ -498,4 +498,74 @@ export class TrabalhoService {
       this.opts.log.write('trabalho-panico', { apelido })
     }
   }
+
+  /**
+   * "Assumir" (docs/G7.8-PALCO.md §7.8.6) — a saída consciente do princípio
+   * 1 do produto: dentro da Mikoshi nunca se opera, só se acompanha; operar
+   * é sair dela. Fecha uma sessão em andamento (se houver — sem duas mãos
+   * na mesma sessão) e abre o Windows Terminal retomando a MESMA sessão do
+   * SDK que ela estava conduzindo (`claude --resume`), na pasta do projeto
+   * — local ou por SSH.
+   */
+  async assumir(apelido: string): Promise<void> {
+    const projeto = this.opts.projetos.obter(apelido)
+    if (!projeto) {
+      // Espelho de pasta avulsa (chaveado pelo nome da pasta, sem registro
+      // — ver ferramentas.ts): sem projeto registrado não há host/sessão
+      // para reabrir. Limitação conhecida, dita no plano da 7.8.6.
+      this.opts.emit({
+        kind: 'nota',
+        texto: `Não consigo assumir "${apelido}": não é um projeto registrado (registre com registrar_projeto para o assumir funcionar).`
+      })
+      return
+    }
+
+    const procAtivo = this.ativos.get(apelido)
+    if (procAtivo) {
+      this.interromper(apelido)
+      await new Promise<void>((resolveEspera) => {
+        const timer = setTimeout(resolveEspera, 8000)
+        procAtivo.once('exit', () => {
+          clearTimeout(timer)
+          resolveEspera()
+        })
+      })
+    }
+
+    // Reler: o `sessaoId` pode ter sido atualizado pela sessão que acabou de encerrar.
+    const projetoAtualizado = this.opts.projetos.obter(apelido) ?? projeto
+    const sessaoId = projetoAtualizado.sessaoId
+    const comandoClaude = sessaoId ? `claude --resume '${sessaoId}'` : 'claude'
+
+    const args =
+      projetoAtualizado.host === 'local'
+        ? ['-d', projetoAtualizado.pasta, 'cmd', '/k', comandoClaude]
+        : [
+            'ssh',
+            '-t',
+            projetoAtualizado.host,
+            `cd '${escaparAspaSimples(projetoAtualizado.pasta)}' && ${comandoClaude} ; exec $SHELL`
+          ]
+
+    const proc = spawn('wt.exe', args, { detached: true, stdio: 'ignore' })
+    proc.on('error', (err) => {
+      this.opts.log.write('trabalho-assumir-erro', { apelido, erro: String(err) })
+      this.opts.emit({
+        kind: 'nota',
+        texto: `Não consegui abrir o terminal para "${apelido}": ${String(err)}`
+      })
+    })
+    proc.unref()
+
+    this.registrarNoEspelho(apelido, {
+      tipo: 'texto',
+      em: Date.now(),
+      texto: '🤝 assumido pelo Jean — sessão aberta no terminal'
+    })
+    this.opts.log.write('trabalho-assumido', {
+      apelido,
+      host: projetoAtualizado.host,
+      retomando: Boolean(sessaoId)
+    })
+  }
 }

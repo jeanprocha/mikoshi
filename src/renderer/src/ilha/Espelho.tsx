@@ -11,6 +11,8 @@ type Props = {
     pedirOverview: () => void
     rodando: boolean
   }
+  /** Fecha o palco inteiro e abre o terminal — decisão de fora (Ilha.tsx), o espelho só avisa que foi clicado. */
+  onAssumir: () => void
 }
 
 type Aba = 'execucao' | 'documento' | 'discovery'
@@ -70,7 +72,7 @@ function Item({ item }: { item: ItemTrabalho }): React.JSX.Element | null {
  * o que a Mikoshi está fazendo com as ferramentas reais, sem oferecer edição
  * direta (princípio 1 do produto — ela media, ele não opera).
  */
-function Espelho({ apelido, trabalho }: Props): React.JSX.Element {
+function Espelho({ apelido, trabalho, onAssumir }: Props): React.JSX.Element {
   const [aba, setAba] = useState<Aba>('execucao')
   const fimRef = useRef<HTMLDivElement>(null)
 
@@ -110,6 +112,13 @@ function Espelho({ apelido, trabalho }: Props): React.JSX.Element {
           onClick={abrirDiscovery}
         >
           DISCOVERY
+        </button>
+        <button
+          className="ilha-espelho-assumir"
+          onClick={onAssumir}
+          title="Fecha os painéis e abre o terminal retomando a mesma sessão — a partir daqui, você opera."
+        >
+          🤝 assumir
         </button>
       </div>
 

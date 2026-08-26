@@ -10,6 +10,8 @@ export type EstadoTrabalho = {
   /** Chama sob demanda — a aba DISCOVERY só existe se o Jean clicar nela. */
   pedirOverview: () => void
   interromper: () => void
+  /** "Assumir" (docs/G7.8-PALCO.md §7.8.6) — fecha os painéis dela e abre o terminal retomando a mesma sessão. */
+  assumirTerminal: () => void
   /** Última linha 'fim'/'erro' do buffer — a dock e o espelho usam para saber se ainda está rodando. */
   rodando: boolean
 }
@@ -97,6 +99,12 @@ export function useTrabalho(): EstadoTrabalho {
     },
     interromper: () => {
       if (apelido) window.mikoshi.interromperTrabalho(apelido)
+    },
+    assumirTerminal: () => {
+      if (apelido) {
+        console.info(`[obs] trabalho:assumir apelido=${apelido}`)
+        window.mikoshi.assumirTrabalho(apelido)
+      }
     },
     rodando
   }

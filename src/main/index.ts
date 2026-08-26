@@ -744,6 +744,10 @@ app.whenReady().then(async () => {
     if (typeof apelido === 'string' && apelido) trabalho.interromper(apelido)
   })
 
+  ipcMain.on('trabalho:assumir', (_event, apelido: string) => {
+    if (typeof apelido === 'string' && apelido) void trabalho.assumir(apelido)
+  })
+
   ipcMain.on(
     'atividade:pedir-doc',
     (_event, dados: { apelido: string; tipo: 'atividade' | 'overview' }) => {

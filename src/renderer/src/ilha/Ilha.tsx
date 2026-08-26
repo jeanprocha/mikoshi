@@ -152,7 +152,14 @@ export default function Ilha(): React.JSX.Element {
             avulso inclusive); a dock, à direita, só com atividade de
             verdade (fases/checklist). */}
         {modo === 'palco' && trabalho.apelido && (
-          <Espelho apelido={trabalho.apelido} trabalho={trabalho} />
+          <Espelho
+            apelido={trabalho.apelido}
+            trabalho={trabalho}
+            onAssumir={() => {
+              trabalho.assumirTerminal()
+              fecharPalco()
+            }}
+          />
         )}
 
         {modo === 'palco' && ajustesAberto && (
