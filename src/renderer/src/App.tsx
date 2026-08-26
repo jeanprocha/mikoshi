@@ -4,7 +4,6 @@ import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
-import SeletorMicrofone from './components/SeletorMicrofone'
 
 /** Cap defensivo: sessões de voz longas nunca disparam 'nova-conversa'. */
 const ITENS_MAX = 400
@@ -21,8 +20,8 @@ type Props = {
   runtime: MikoshiRuntime
   /** false: o componente segue montado (o áudio não pode parar), só não desenha nada. */
   visivel: boolean
-  /** Muda de valor toda vez que a ilha pede para abrir o seletor de microfone direto. */
-  abrirConfigSinal: number
+  /** ⚙ no cabeçalho — os ajustes moram no palco, ao lado do chat (docs/G7.8-PALCO.md §7.8.4). */
+  onAbrirAjustes: () => void
 }
 
 /**
@@ -33,7 +32,7 @@ type Props = {
  * histórico da conversa pode perfeitamente ser recriado ao reabrir, mas o
  * INSTANTE de reabrir com a tela em branco pareceria um bug.
  */
-function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element | null {
+function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | null {
   const [items, setItems] = useState<ChatItem[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -43,25 +42,12 @@ function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element |
   const [motivoModelo, setMotivoModelo] = useState<string>()
   const bottomRef = useRef<HTMLDivElement>(null)
 
-  const [configAberta, setConfigAberta] = useState(false)
-  const [autostart, setAutostart] = useState(false)
+  // O chip de contexto (linha abaixo) continua aqui — o checkbox que liga/
+  // desliga "ela percebe o PC" mudou de casa (docs/G7.8-PALCO.md §7.8.4),
+  // mas o cabeçalho ainda mostra o que ela está percebendo agora.
   const [contexto, setContexto] = useState<ResumoContexto | null>(null)
   const [percebendoContexto, setPercebendoContexto] = useState(true)
   const [atividade, setAtividade] = useState<ResumoAtividade>(null)
-
-  // Pedido vindo da ilha (dropdown → "selecionar dispositivo"): abre o
-  // seletor direto, sem o Jean precisar achar o botão de novo aqui dentro.
-  const primeiroSinal = useRef(abrirConfigSinal)
-  useEffect(() => {
-    if (abrirConfigSinal === primeiroSinal.current) return
-    primeiroSinal.current = abrirConfigSinal
-    setConfigAberta(true)
-  }, [abrirConfigSinal])
-
-  // Restaura o microfone escolhido e liga o medidor ao abrir a configuração.
-  useEffect(() => {
-    if (configAberta) void runtime.prepararSeletor()
-  }, [configAberta, runtime])
 
   useEffect(() => {
     const unsubscribe = window.mikoshi.onEvent((evt) => {
@@ -115,10 +101,6 @@ function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element |
           setItems([])
           setBusy(false)
           setActivity(null)
-          break
-
-        case 'autostart':
-          setAutostart(evt.ligado)
           break
 
         case 'contexto':
@@ -223,11 +205,13 @@ function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element |
         case 'error':
           setBusy(false)
           setActivity(null)
-          setItems((prev) => [...prev, { id: nextId++, kind: 'note', text: evt.message, error: true }])
+          setItems((prev) => [
+            ...prev,
+            { id: nextId++, kind: 'note', text: evt.message, error: true }
+          ])
           break
       }
     })
-    window.mikoshi.pedirAutostart()
     window.mikoshi.pedirContexto()
     return unsubscribe
   }, [])
@@ -264,7 +248,9 @@ function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element |
     <div className="mikoshi-materializar flex h-full w-[760px] flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur">
       <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-5 py-3">
         <div className="flex items-baseline gap-3">
-          <h1 className="mikoshi-mono text-lg font-semibold tracking-wide text-cyan-400">MIKOSHI</h1>
+          <h1 className="mikoshi-mono text-lg font-semibold tracking-wide text-cyan-400">
+            MIKOSHI
+          </h1>
         </div>
         <div className="relative flex items-center">
           <BarraVoz
@@ -281,18 +267,8 @@ function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element |
             onAlternarGravacao={() => void runtime.alternarGravacao()}
             onAlternarMudo={runtime.alternarMudo}
             onAlternarEscuta={() => void runtime.alternarEscuta()}
-            onAbrirConfig={() => setConfigAberta((v) => !v)}
+            onAbrirConfig={onAbrirAjustes}
           />
-          {configAberta && (
-            <SeletorMicrofone
-              atual={runtime.micAtivo}
-              nivel={runtime.nivel}
-              processamento={runtime.processamento}
-              onEscolher={(id) => void runtime.escolherMicrofone(id)}
-              onAlternarProcessamento={(v) => void runtime.alternarProcessamento(v)}
-              onFechar={() => setConfigAberta(false)}
-            />
-          )}
         </div>
         <div className="mikoshi-anel-achatado flex items-center gap-0.5 px-1 py-0.5">
           <button
@@ -321,32 +297,6 @@ function App({ runtime, visivel, abrirConfigSinal }: Props): React.JSX.Element |
               </span>
             </>
           )}
-          <span className="mikoshi-anel-divisor" />
-          <label
-            title="Abrir a Mikoshi sozinha quando o Windows ligar. Desligado por padrão — só muda se você marcar."
-            className="hidden cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-800/70 hover:text-zinc-300 sm:flex"
-          >
-            <input
-              type="checkbox"
-              checked={autostart}
-              onChange={(e) => window.mikoshi.definirAutostart(e.target.checked)}
-              className="h-3 w-3"
-            />
-            iniciar com o Windows
-          </label>
-          <span className="mikoshi-anel-divisor hidden sm:block" />
-          <label
-            title="Ela percebe janela em foco, o que está tocando e se você está em reunião — entra no turno sem virar ferramenta. Desligar não apaga nada, só congela o que ela já sabia."
-            className="hidden cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-zinc-500 hover:bg-zinc-800/70 hover:text-zinc-300 sm:flex"
-          >
-            <input
-              type="checkbox"
-              checked={percebendoContexto}
-              onChange={(e) => window.mikoshi.definirContexto(e.target.checked)}
-              className="h-3 w-3"
-            />
-            ela percebe o PC
-          </label>
           {model && (
             <>
               <span className="mikoshi-anel-divisor hidden lg:block" />

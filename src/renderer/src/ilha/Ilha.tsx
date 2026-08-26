@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import App from '../App'
 import Vitrine from './Vitrine'
+import Ajustes from './Ajustes'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
 import { useStatusLinha } from './useStatusLinha'
 import { useVitrine } from './useVitrine'
@@ -23,10 +24,7 @@ type Modo = 'repouso' | 'vitrine' | 'palco'
  */
 export default function Ilha(): React.JSX.Element {
   const [modo, setModo] = useState<Modo>('repouso')
-  // Desde a vitrine (7.8.1) nada mais incrementa este sinal — o atalho
-  // "selecionar dispositivo" saiu do caminho principal. O encanamento fica:
-  // a área de ajustes do palco (7.8.4) volta a usá-lo.
-  const [abrirConfigSinal] = useState(0)
+  const [ajustesAberto, setAjustesAberto] = useState(false)
   const runtime = useMikoshiRuntime()
   const status = useStatusLinha(runtime)
   const vitrine = useVitrine()
@@ -53,13 +51,17 @@ export default function Ilha(): React.JSX.Element {
     })
   }, [])
 
+  // Esc em camadas: com os ajustes abertos, o primeiro Esc fecha só eles —
+  // o palco (e o chat por trás) continuam. Só o Esc seguinte fecha o palco.
   useEffect(() => {
     function aoTeclado(e: KeyboardEvent): void {
-      if (e.key === 'Escape' && modo === 'palco') setModo('repouso')
+      if (e.key !== 'Escape' || modo !== 'palco') return
+      if (ajustesAberto) setAjustesAberto(false)
+      else setModo('repouso')
     }
     window.addEventListener('keydown', aoTeclado)
     return () => window.removeEventListener('keydown', aoTeclado)
-  }, [modo])
+  }, [modo, ajustesAberto])
 
   function aoEntrarNaZona(): void {
     if (modo !== 'palco') window.mikoshi.definirHoverJanela(true)
@@ -82,6 +84,7 @@ export default function Ilha(): React.JSX.Element {
 
   function fecharPalco(): void {
     setModo('repouso')
+    setAjustesAberto(false)
   }
 
   return (
@@ -118,6 +121,10 @@ export default function Ilha(): React.JSX.Element {
             nunca borbulha até aqui, então fechar só acontece fora dela. */}
         {modo === 'palco' && <div className="ilha-veu" onClick={fecharPalco} />}
 
+        {modo === 'palco' && ajustesAberto && (
+          <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
+        )}
+
         {/* `key` fixo: sem ele, o div do gatilho/dropdown/véu aparecendo e
             sumindo antes deste na árvore desloca o índice dele a cada troca
             de modo, e o React (sem key) reconcilia por posição — remontaria
@@ -129,7 +136,11 @@ export default function Ilha(): React.JSX.Element {
               ✕
             </button>
           )}
-          <App runtime={runtime} visivel={modo === 'palco'} abrirConfigSinal={abrirConfigSinal} />
+          <App
+            runtime={runtime}
+            visivel={modo === 'palco'}
+            onAbrirAjustes={() => setAjustesAberto((v) => !v)}
+          />
         </div>
       </div>
     </div>

@@ -280,6 +280,66 @@
   margin-top: 0;
 }
 
+/* O painel de ajustes (docs/G7.8-PALCO.md §7.8.4): mesma matéria da coluna
+   do palco, ancorado à esquerda — a direita fica livre para a dock da
+   7.8.5. Ajusta com o chat ainda visível, por isso é irmão dele, não um
+   modal por cima. */
+.ilha-ajustes {
+  position: fixed;
+  top: 48px;
+  bottom: 48px;
+  left: 48px;
+  width: 320px;
+  overflow-y: auto;
+  border-radius: 16px;
+  border: 1px solid #27272a;
+  background: rgba(9, 9, 11, 0.95);
+  padding: 16px;
+}
+
+.ilha-ajustes-titulo {
+  margin: 0 0 12px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #71717a;
+}
+
+.ilha-ajustes-corpo {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ilha-ajustes-secao {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ilha-ajustes-secao-titulo {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #52525b;
+}
+
+.ilha-ajustes-opcao {
+  display: flex;
+  cursor: pointer;
+  align-items: center;
+  gap: 8px;
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 14px;
+  color: #a1a1aa;
+}
+.ilha-ajustes-opcao:hover {
+  color: #d4d4d8;
+}
+.ilha-ajustes-opcao input {
+  width: 12px;
+  height: 12px;
+}
+
 .ilha-chat-fechar {
   position: absolute;
   top: -10px;
