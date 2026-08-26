@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import App from '../App'
+import Vitrine from './Vitrine'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
 import { useStatusLinha } from './useStatusLinha'
+import { useVitrine } from './useVitrine'
 import './ilha.css'
 
-type Modo = 'repouso' | 'dropdown' | 'chat'
+type Modo = 'repouso' | 'vitrine' | 'chat'
 
 /**
  * A ilha (docs/G7.7-OVERLAY.md): a janela principal agora cobre a tela
  * inteira e fica clique-através por padrão — isto é o que decide, a cada
- * instante, se ela está fingindo não existir, mostrando o dropdown mínimo,
- * ou com o chat aberto.
+ * instante, se ela está fingindo não existir, mostrando a vitrine (status,
+ * pendências, atividade — docs/G7.8-PALCO.md §6), ou com o chat aberto.
  *
  * `App` fica sempre montado (só o `visivel` muda) — é ele quem segura o
  * histórico da conversa; desmontar ao fechar o chat o perderia. O áudio
@@ -20,9 +22,13 @@ type Modo = 'repouso' | 'dropdown' | 'chat'
  */
 export default function Ilha(): React.JSX.Element {
   const [modo, setModo] = useState<Modo>('repouso')
-  const [abrirConfigSinal, setAbrirConfigSinal] = useState(0)
+  // Desde a vitrine (7.8.1) nada mais incrementa este sinal — o atalho
+  // "selecionar dispositivo" saiu do caminho principal. O encanamento fica:
+  // a área de ajustes do palco (7.8.4) volta a usá-lo.
+  const [abrirConfigSinal] = useState(0)
   const runtime = useMikoshiRuntime()
   const status = useStatusLinha(runtime)
+  const vitrine = useVitrine()
   const zonaRef = useRef<HTMLDivElement>(null)
 
   // Chat aberto: janela interativa e focável o tempo todo (não só sobre o
@@ -36,7 +42,7 @@ export default function Ilha(): React.JSX.Element {
       window.mikoshi.definirHoverJanela(false)
       window.mikoshi.desfocarChat()
     }
-    // 'dropdown' é controlado pelo hover do próprio gatilho, não por aqui.
+    // 'vitrine' é controlada pelo hover do próprio gatilho, não por aqui.
   }, [modo])
 
   // Pedido de fora (bandeja, orb, lembrete) para abrir o chat.
@@ -59,23 +65,18 @@ export default function Ilha(): React.JSX.Element {
   }
 
   function aoSairDaZona(): void {
-    if (modo === 'dropdown') setModo('repouso')
+    if (modo === 'vitrine') setModo('repouso')
     // Em 'chat', sair só volta o clique-através fora da ilha (o painel
     // continua aberto — só Esc/botão fecha, decisão do Jean).
     if (modo !== 'chat') window.mikoshi.definirHoverJanela(false)
   }
 
-  function abrirDropdown(): void {
-    if (modo === 'repouso') setModo('dropdown')
+  function abrirVitrine(): void {
+    if (modo === 'repouso') setModo('vitrine')
   }
 
   function abrirChat(): void {
     setModo('chat')
-  }
-
-  function abrirSeletorDireto(): void {
-    setModo('chat')
-    setAbrirConfigSinal((n) => n + 1)
   }
 
   function fecharChat(): void {
@@ -91,12 +92,12 @@ export default function Ilha(): React.JSX.Element {
         onMouseLeave={aoSairDaZona}
       >
         {modo !== 'chat' && (
-          <div className="ilha-gatilho" onMouseEnter={abrirDropdown} title={status.rotulo}>
+          <div className="ilha-gatilho" onMouseEnter={abrirVitrine} title={status.rotulo}>
             <span
               className={[
                 'ilha-gatilho-barra',
                 `ilha-cor-${status.cor}`,
-                modo === 'dropdown' ? 'ilha-gatilho-barra-ativa' : '',
+                modo === 'vitrine' ? 'ilha-gatilho-barra-ativa' : '',
                 status.pulsante ? 'ilha-linha-pulsante' : '',
                 status.intenso ? 'ilha-linha-intensa' : ''
               ]
@@ -106,22 +107,8 @@ export default function Ilha(): React.JSX.Element {
           </div>
         )}
 
-        {modo === 'dropdown' && (
-          <div className="mikoshi-materializar ilha-dropdown">
-            <button className="ilha-dropdown-botao" onClick={abrirChat}>
-              💬 Abrir o chat
-            </button>
-            <button className="ilha-dropdown-botao" onClick={abrirSeletorDireto}>
-              🎚️ Selecionar dispositivo
-            </button>
-            <button
-              className={`ilha-dropdown-botao ${runtime.escuta ? 'ilha-dropdown-botao-ativo' : ''}`}
-              onClick={() => void runtime.alternarEscuta()}
-              disabled={runtime.vozEstado !== 'pronto'}
-            >
-              {runtime.escuta ? '👂 ouvindo — clique para desligar' : '👂 ativar "ouvindo"'}
-            </button>
-          </div>
+        {modo === 'vitrine' && (
+          <Vitrine vitrine={vitrine} rotuloStatus={status.rotulo} onAbrir={abrirChat} />
         )}
 
         {/* `key` fixo: sem ele, o div do gatilho/dropdown aparecendo e

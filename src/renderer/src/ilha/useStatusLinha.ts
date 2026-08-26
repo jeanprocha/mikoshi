@@ -89,12 +89,21 @@ export function useStatusLinha(runtime: MikoshiRuntime): StatusLinha {
   const corDeFundo: CorLinha = trabalhando ? 'dourado' : 'ciano'
 
   if (emErro) return { cor: 'vermelho', pulsante: true, intenso: true, rotulo: 'algo deu errado' }
-  if (pendentes > 0) return { cor: 'laranja', pulsante: true, intenso: true, rotulo: 'esperando você' }
+  if (pendentes > 0)
+    return { cor: 'laranja', pulsante: true, intenso: true, rotulo: 'esperando você' }
   if (emFinalizou) return { cor: 'verde', pulsante: true, intenso: false, rotulo: 'finalizou' }
   if (runtime.falando) return { cor: corDeFundo, pulsante: true, intenso: false, rotulo: 'falando' }
-  if (runtime.gravando) return { cor: corDeFundo, pulsante: false, intenso: true, rotulo: 'ouvindo você' }
-  if (ocupado) return { cor: trabalhando ? 'dourado' : 'verde', pulsante: false, intenso: false, rotulo: 'fazendo algo' }
-  if (trabalhando) return { cor: 'dourado', pulsante: false, intenso: false, rotulo: 'modo trabalho' }
+  if (runtime.gravando)
+    return { cor: corDeFundo, pulsante: false, intenso: true, rotulo: 'ouvindo você' }
+  if (ocupado)
+    return {
+      cor: trabalhando ? 'dourado' : 'verde',
+      pulsante: false,
+      intenso: false,
+      rotulo: 'fazendo algo'
+    }
+  if (trabalhando)
+    return { cor: 'dourado', pulsante: false, intenso: false, rotulo: 'modo trabalho' }
   if (runtime.escuta) return { cor: 'ciano', pulsante: false, intenso: false, rotulo: 'ouvindo' }
   return { cor: 'cinza', pulsante: false, intenso: false, rotulo: 'ociosa' }
 }

@@ -1,0 +1,488 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-08-25T00:00:00.000Z",
+  "title": "Design System: Mikoshi",
+  "extensions": {
+    "colorMeta": {
+      "ciano-sinal": {
+        "role": "primary",
+        "displayName": "Ciano de Sinal",
+        "canonical": "oklch(0.755 0.126 231)",
+        "tonalRamp": [
+          "oklch(0.18 0.126 231)",
+          "oklch(0.29 0.126 231)",
+          "oklch(0.40 0.126 231)",
+          "oklch(0.51 0.126 231)",
+          "oklch(0.62 0.126 231)",
+          "oklch(0.73 0.126 231)",
+          "oklch(0.84 0.126 231)",
+          "oklch(0.95 0.126 231)"
+        ]
+      },
+      "ciano-claro": {
+        "role": "primary",
+        "displayName": "Ciano Claro",
+        "canonical": "oklch(0.899 0.106 205)",
+        "tonalRamp": [
+          "oklch(0.18 0.106 205)",
+          "oklch(0.29 0.106 205)",
+          "oklch(0.40 0.106 205)",
+          "oklch(0.51 0.106 205)",
+          "oklch(0.62 0.106 205)",
+          "oklch(0.73 0.106 205)",
+          "oklch(0.84 0.106 205)",
+          "oklch(0.95 0.106 205)"
+        ]
+      },
+      "ciano-solido": {
+        "role": "primary",
+        "displayName": "Ciano Sólido",
+        "canonical": "oklch(0.512 0.096 226)",
+        "tonalRamp": [
+          "oklch(0.18 0.096 226)",
+          "oklch(0.29 0.096 226)",
+          "oklch(0.40 0.096 226)",
+          "oklch(0.51 0.096 226)",
+          "oklch(0.62 0.096 226)",
+          "oklch(0.73 0.096 226)",
+          "oklch(0.84 0.096 226)",
+          "oklch(0.95 0.096 226)"
+        ]
+      },
+      "verde-feito": {
+        "role": "secondary",
+        "displayName": "Verde Feito",
+        "canonical": "oklch(0.772 0.163 152)",
+        "tonalRamp": [
+          "oklch(0.18 0.163 152)",
+          "oklch(0.29 0.163 152)",
+          "oklch(0.40 0.163 152)",
+          "oklch(0.51 0.163 152)",
+          "oklch(0.62 0.163 152)",
+          "oklch(0.73 0.163 152)",
+          "oklch(0.84 0.163 152)",
+          "oklch(0.95 0.163 152)"
+        ]
+      },
+      "laranja-espera": {
+        "role": "secondary",
+        "displayName": "Laranja de Espera",
+        "canonical": "oklch(0.723 0.176 48)",
+        "tonalRamp": [
+          "oklch(0.18 0.176 48)",
+          "oklch(0.29 0.176 48)",
+          "oklch(0.40 0.176 48)",
+          "oklch(0.51 0.176 48)",
+          "oklch(0.62 0.176 48)",
+          "oklch(0.73 0.176 48)",
+          "oklch(0.84 0.176 48)",
+          "oklch(0.95 0.176 48)"
+        ]
+      },
+      "vermelho-alarme": {
+        "role": "secondary",
+        "displayName": "Vermelho de Alarme",
+        "canonical": "oklch(0.626 0.234 28)",
+        "tonalRamp": [
+          "oklch(0.18 0.234 28)",
+          "oklch(0.29 0.234 28)",
+          "oklch(0.40 0.234 28)",
+          "oklch(0.51 0.234 28)",
+          "oklch(0.62 0.234 28)",
+          "oklch(0.73 0.234 28)",
+          "oklch(0.84 0.234 28)",
+          "oklch(0.95 0.234 28)"
+        ]
+      },
+      "dourado-trabalho": {
+        "role": "tertiary",
+        "displayName": "Dourado de Trabalho",
+        "canonical": "oklch(0.845 0.145 88)",
+        "tonalRamp": [
+          "oklch(0.18 0.145 88)",
+          "oklch(0.29 0.145 88)",
+          "oklch(0.40 0.145 88)",
+          "oklch(0.51 0.145 88)",
+          "oklch(0.62 0.145 88)",
+          "oklch(0.73 0.145 88)",
+          "oklch(0.84 0.145 88)",
+          "oklch(0.95 0.145 88)"
+        ]
+      },
+      "vazio": {
+        "role": "neutral",
+        "displayName": "Vazio",
+        "canonical": "oklch(0.141 0.005 285)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "carvao": {
+        "role": "neutral",
+        "displayName": "Carvão",
+        "canonical": "oklch(0.21 0.006 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "grafite": {
+        "role": "neutral",
+        "displayName": "Grafite",
+        "canonical": "oklch(0.274 0.006 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "ferro": {
+        "role": "neutral",
+        "displayName": "Ferro",
+        "canonical": "oklch(0.37 0.013 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "cinza-ocioso": {
+        "role": "neutral",
+        "displayName": "Cinza Ocioso",
+        "canonical": "oklch(0.442 0.017 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "cinza-discreto": {
+        "role": "neutral",
+        "displayName": "Cinza Discreto",
+        "canonical": "oklch(0.552 0.016 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "cinza-rotulo": {
+        "role": "neutral",
+        "displayName": "Cinza Rótulo",
+        "canonical": "oklch(0.705 0.015 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "prata": {
+        "role": "neutral",
+        "displayName": "Prata",
+        "canonical": "oklch(0.871 0.006 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#d4d4d8"
+        ]
+      },
+      "texto": {
+        "role": "neutral",
+        "displayName": "Texto",
+        "canonical": "oklch(0.967 0.001 286)",
+        "tonalRamp": [
+          "#09090b",
+          "#18181b",
+          "#27272a",
+          "#3f3f46",
+          "#52525b",
+          "#71717a",
+          "#a1a1aa",
+          "#f4f4f5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Só o wordmark MIKOSHI no cabeçalho do painel. Não existe segunda ocorrência."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Títulos dentro da resposta em markdown e rótulo de item do dropdown."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "A fala dela e a fala do Jean, em coluna limitada a max-w-3xl."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Todo controle: botões do cabeçalho, caixas de seleção, avisos e notas de sistema."
+      },
+      "data": {
+        "displayName": "Data",
+        "purpose": "Leitura de máquina: modelo, contexto percebido, nome de ferramenta, fase."
+      },
+      "micro": {
+        "displayName": "Micro",
+        "purpose": "Selos de estado (✓ PERMITIDO, ✗ NEGADO) e micro-texto do HUD."
+      }
+    },
+    "shadows": [
+      {
+        "name": "painel-flutuante",
+        "value": "0 12px 40px rgba(0, 0, 0, 0.5)",
+        "purpose": "Diz que o dropdown flutua sobre o desktop real do Jean. A única sombra desenhada à mão do sistema."
+      },
+      {
+        "name": "painel-conversa",
+        "value": "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
+        "purpose": "O painel de conversa, combinado com backdrop-blur."
+      },
+      {
+        "name": "glow-linha-intensa",
+        "value": "0 0 6px 0 color-mix(in srgb, var(--linha-cor) 70%, transparent)",
+        "purpose": "Luz emitida pela linha em estado de andamento. Nunca em superfície."
+      },
+      {
+        "name": "glow-linha-pulso",
+        "value": "0 0 10px 0 color-mix(in srgb, var(--linha-cor) 80%, transparent)",
+        "purpose": "Pico do pulso da linha quando ela pede atenção."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-materializar",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Curva de entrada de tudo que aparece em cena."
+      },
+      {
+        "name": "duracao-materializar",
+        "value": "0.32s",
+        "purpose": "Duração de mikoshi-materializar: condensa de desfocado e menor, nunca fade plano."
+      },
+      {
+        "name": "duracao-hover",
+        "value": "120ms",
+        "purpose": "Troca de fundo/cor em item de dropdown e botão."
+      },
+      {
+        "name": "duracao-linha",
+        "value": "160ms",
+        "purpose": "Transição de cor, altura e brilho da linha de status."
+      },
+      {
+        "name": "pulso-linha",
+        "value": "1.1s ease-in-out infinite",
+        "purpose": "Batimento da linha quando pede atenção ou acabou de acontecer algo."
+      },
+      {
+        "name": "janela-finalizou",
+        "value": "2500ms",
+        "purpose": "Quanto tempo o verde pulsante de 'finalizou' dura antes de voltar ao estado de baixo."
+      },
+      {
+        "name": "janela-erro",
+        "value": "1800ms",
+        "purpose": "Quanto tempo o vermelho pulsante de erro/pânico dura."
+      },
+      {
+        "name": "tolerancia-saida",
+        "value": "300ms",
+        "purpose": "Folga antes de recolher a ilha quando o ponteiro sai da zona expandida."
+      }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Status Line",
+      "kind": "custom",
+      "refersTo": "status-line",
+      "description": "A linha de 2px no topo da tela — o único elemento sempre presente. Matiz = tipo de situação, pulso = urgência, espessura = discrição.",
+      "html": "<div class=\"ds-linha-palco\"><span class=\"ds-linha ds-linha-ciano\"></span><span class=\"ds-linha ds-linha-verde ds-linha-intensa\"></span><span class=\"ds-linha ds-linha-laranja ds-linha-pulsante\"></span><span class=\"ds-linha ds-linha-cinza\"></span></div>",
+      "css": ".ds-linha-palco { display: flex; flex-direction: column; gap: 18px; padding: 12px 0; background: #09090b; } .ds-linha { width: 320px; height: 2px; border-radius: 0 0 3px 3px; background: color-mix(in srgb, var(--ds-linha-cor) 55%, transparent); transition: background 160ms ease, height 160ms ease, box-shadow 160ms ease; } .ds-linha-ciano { --ds-linha-cor: #38c3f5; } .ds-linha-verde { --ds-linha-cor: #34d17b; } .ds-linha-laranja { --ds-linha-cor: #ff8130; } .ds-linha-cinza { --ds-linha-cor: #52525b; } .ds-linha:hover { height: 3px; } .ds-linha-intensa { height: 3px; background: var(--ds-linha-cor); box-shadow: 0 0 6px 0 color-mix(in srgb, var(--ds-linha-cor) 70%, transparent); } .ds-linha-pulsante { animation: ds-pulso 1.1s ease-in-out infinite; } @keyframes ds-pulso { 0%, 100% { height: 2px; background: color-mix(in srgb, var(--ds-linha-cor) 55%, transparent); } 50% { height: 4px; background: var(--ds-linha-cor); box-shadow: 0 0 10px 0 color-mix(in srgb, var(--ds-linha-cor) 80%, transparent); } }"
+    },
+    {
+      "name": "Dropdown da Ilha",
+      "kind": "nav",
+      "refersTo": "painel",
+      "description": "O menu mínimo que desce do gatilho: abrir o chat, selecionar dispositivo, ativar a escuta contínua.",
+      "html": "<div class=\"ds-dropdown\"><button class=\"ds-dropdown-item\">💬 Abrir o chat</button><button class=\"ds-dropdown-item\">🎚️ Selecionar dispositivo</button><button class=\"ds-dropdown-item ds-dropdown-item-ativo\">👂 ouvindo — clique para desligar</button></div>",
+      "css": ".ds-dropdown { position: relative; display: flex; flex-direction: column; gap: 6px; width: 420px; padding: 10px; border-radius: 16px; background: rgba(9, 9, 11, 0.94); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); animation: ds-materializar 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; } .ds-dropdown::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; background: linear-gradient(180deg, rgba(56, 195, 245, 0.5), transparent 60%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; } .ds-dropdown-item { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border: none; border-radius: 10px; font-family: 'Rajdhani', system-ui, sans-serif; font-size: 14px; color: #d4d4d8; background: rgba(39, 39, 42, 0.6); text-align: left; cursor: pointer; transition: background 120ms ease; } .ds-dropdown-item:hover { background: rgba(56, 195, 245, 0.15); color: #fff; } .ds-dropdown-item:focus-visible { outline: 1px solid #38c3f5; outline-offset: 1px; } .ds-dropdown-item-ativo { background: rgba(56, 195, 245, 0.22); color: #a5e6ff; } @keyframes ds-materializar { 0% { opacity: 0; transform: scale(0.94) translateY(3px); filter: blur(6px); } 60% { opacity: 1; filter: blur(0); } 100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); } }"
+    },
+    {
+      "name": "Botão Primário",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "A ação de enviar. O único preenchimento saturado do sistema — um por tela.",
+      "html": "<button class=\"ds-btn-primary\">Enviar</button>",
+      "css": ".ds-btn-primary { padding: 10px 16px; border: none; border-radius: 12px; background: #0e7490; color: #fff; font-family: 'Rajdhani', system-ui, sans-serif; font-size: 14px; font-weight: 500; cursor: pointer; transition: background 120ms ease; } .ds-btn-primary:hover { background: #0891b2; } .ds-btn-primary:focus-visible { outline: 1px solid #38c3f5; outline-offset: 2px; } .ds-btn-primary:disabled { opacity: 0.4; cursor: default; }"
+    },
+    {
+      "name": "Botão Fantasma",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Todo controle do cabeçalho. Sem fundo em repouso; o hover é que traz contraste.",
+      "html": "<button class=\"ds-btn-ghost\">🧹 nova conversa</button>",
+      "css": ".ds-btn-ghost { padding: 4px 10px; border: none; border-radius: 9999px; background: transparent; color: #71717a; font-family: 'Rajdhani', system-ui, sans-serif; font-size: 12px; cursor: pointer; transition: background 120ms ease, color 120ms ease; } .ds-btn-ghost:hover { background: rgba(39, 39, 42, 0.7); color: #d4d4d8; } .ds-btn-ghost:focus-visible { outline: 1px solid #38c3f5; outline-offset: 1px; }"
+    },
+    {
+      "name": "Campo de Texto",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Onde o Jean digita. O foco troca a borda para ciano escuro — sem anel, sem glow, sem deslocamento.",
+      "html": "<textarea class=\"ds-input\" rows=\"2\" placeholder=\"Fale com a Mikoshi… (Enter envia, Shift+Enter quebra linha)\"></textarea>",
+      "css": ".ds-input { width: 320px; resize: none; padding: 10px 16px; border: 1px solid #27272a; border-radius: 12px; background: #18181b; color: #f4f4f5; font-family: 'Rajdhani', system-ui, sans-serif; font-size: 14px; line-height: 1.625; outline: none; transition: border-color 120ms ease; } .ds-input::placeholder { color: #52525b; } .ds-input:focus { border-color: #0e7490; }"
+    },
+    {
+      "name": "Cartão de Confirmação",
+      "kind": "card",
+      "refersTo": "tool-card",
+      "description": "O momento em que ela para e espera uma decisão. Borda superior de 2px na cor do estado; prosa antes do comando cru.",
+      "html": "<div class=\"ds-tool-card\"><div class=\"ds-tool-head\"><span class=\"ds-tool-nome\">EXECUTAR COMANDO</span></div><p class=\"ds-tool-desc\">Apaga a pasta de build antes de recompilar.</p><p class=\"ds-tool-aviso\"><span>⚠</span><span>Não dá para desfazer: remove arquivos.</span></p><pre class=\"ds-tool-pre\">Remove-Item -Recurse -Force .\\out</pre><div class=\"ds-tool-acoes\"><button class=\"ds-tool-permitir\">PERMITIR</button><button class=\"ds-tool-negar\">NEGAR</button></div></div>",
+      "css": ".ds-tool-card { width: 360px; padding: 12px; border: 1px solid #27272a; border-top: 2px solid #ff8130; border-radius: 8px; background: rgba(24, 24, 27, 0.7); font-family: 'Rajdhani', system-ui, sans-serif; } .ds-tool-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .ds-tool-nome { font-family: 'Share Tech Mono', monospace; font-size: 12px; letter-spacing: 0.025em; color: #e4e4e7; } .ds-tool-desc { margin: 6px 0 0; font-size: 14px; color: #d4d4d8; } .ds-tool-aviso { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; font-size: 12px; color: rgba(255, 129, 48, 0.9); } .ds-tool-pre { max-height: 192px; overflow: auto; margin: 8px 0 0; padding: 10px; border-radius: 6px; background: #09090b; font-family: 'Share Tech Mono', monospace; font-size: 12px; color: #d4d4d8; white-space: pre-wrap; } .ds-tool-acoes { display: flex; gap: 8px; margin-top: 10px; } .ds-tool-permitir { padding: 6px 14px; border: none; border-radius: 6px; background: rgba(255, 129, 48, 0.9); color: #1c1206; font-family: 'Share Tech Mono', monospace; font-size: 12px; letter-spacing: 0.025em; cursor: pointer; transition: background 120ms ease; } .ds-tool-permitir:hover { background: #ff8130; } .ds-tool-negar { padding: 6px 14px; border: 1px solid #3f3f46; border-radius: 6px; background: transparent; color: #d4d4d8; font-family: 'Share Tech Mono', monospace; font-size: 12px; letter-spacing: 0.025em; cursor: pointer; transition: background 120ms ease; } .ds-tool-negar:hover { background: #27272a; }"
+    },
+    {
+      "name": "Anel Achatado",
+      "kind": "nav",
+      "refersTo": "chip-data",
+      "description": "O cabeçalho do painel: o anel do HUD achatado numa tira, com borda-gradiente no lugar do anel externo e divisores no lugar dos ticks.",
+      "html": "<div class=\"ds-anel\"><button class=\"ds-anel-item\">🧹 nova conversa</button><span class=\"ds-anel-divisor\"></span><span class=\"ds-anel-dado\">Code.exe</span><span class=\"ds-anel-divisor\"></span><span class=\"ds-anel-dado\">sonnet-5</span></div>",
+      "css": ".ds-anel { position: relative; display: flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: 9999px; background: rgba(24, 24, 27, 0.5); } .ds-anel::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; background: linear-gradient(90deg, transparent, rgba(56, 195, 245, 0.4), transparent); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; } .ds-anel-item { padding: 4px 10px; border: none; border-radius: 9999px; background: transparent; color: #71717a; font-family: 'Rajdhani', system-ui, sans-serif; font-size: 12px; cursor: pointer; transition: background 120ms ease, color 120ms ease; } .ds-anel-item:hover { background: rgba(39, 39, 42, 0.7); color: #d4d4d8; } .ds-anel-dado { padding: 4px 10px; border-radius: 9999px; font-family: 'Share Tech Mono', monospace; font-size: 12px; color: #a1a1aa; } .ds-anel-divisor { width: 1px; align-self: stretch; margin: 6px 0; background: linear-gradient(to bottom, transparent, rgba(113, 113, 122, 0.5), transparent); }"
+    },
+    {
+      "name": "Pastilha de Fase",
+      "kind": "chip",
+      "refersTo": "chip-data",
+      "description": "A checklist de uma atividade do modo trabalho, em pastilhas mono de largura mínima.",
+      "html": "<div class=\"ds-fases\"><span class=\"ds-fase ds-fase-ok\">1</span><span class=\"ds-fase ds-fase-ok\">2</span><span class=\"ds-fase ds-fase-curso\">3·v2</span><span class=\"ds-fase\">4</span></div>",
+      "css": ".ds-fases { display: flex; flex-wrap: wrap; gap: 6px; } .ds-fase { padding: 2px 8px; border-radius: 9999px; background: #27272a; color: #52525b; font-family: 'Share Tech Mono', monospace; font-size: 12px; } .ds-fase-ok { background: rgba(52, 209, 123, 0.18); color: #34d17b; } .ds-fase-curso { background: rgba(242, 201, 76, 0.18); color: #f2c94c; animation: ds-respirar 2s ease-in-out infinite; } @keyframes ds-respirar { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "O Fio de Consciência",
+    "overview": "A Mikoshi não tem janela. Ela tem um fio de 2 pixels no topo da tela, rente à borda, que existe o dia inteiro por cima de tudo o que o Jean está fazendo — código, jogo, vídeo, reunião. Esse fio é o sistema visual inteiro reduzido à sua menor forma possível: uma vida contínua que muda de cor quando muda de situação, engrossa quando está acontecendo alguma coisa, e pisca só quando precisa da pessoa. Todo o resto — o dropdown de três botões, o painel de conversa — é esse mesmo fio se abrindo para baixo. Nada nasce em outro lugar da tela.\n\nDisso decorre a densidade do sistema: quase nada é visível em repouso, e o que aparece aparece por invocação. A superfície é escura o suficiente para o desktop atrás dela continuar sendo o assunto (#09090b a 94%), os controles ficam apagados até o ponteiro chegar neles, e a única cor saturada em campo é a cor que carrega estado. Não há decoração: seguindo o G1, se algo se move é porque está dizendo algo. A herança do HUD (Rajdhani condensada para rótulo, Share Tech Mono para dado, o anel achatado do cabeçalho, o ciano) permanece intacta — o fio é o orb depois de ser espremido contra a borda da tela.\n\nO anti-referência é explícito e quádruplo: isto não é um aplicativo de chat, não é uma janela do sistema operacional, não é ficção científica decorativa, e não tem tema claro.",
+    "keyCharacteristics": [
+      "Repouso é ausência: 2px de linha e nada mais em 100% da tela.",
+      "Uma cor, um significado — matiz diz o tipo de situação, pulso diz urgência, espessura diz discrição.",
+      "Superfícies planas empilhadas por tom; sombra só para dizer \"isto flutua sobre o desktop\".",
+      "Controles discretos até serem tocados: sem fundo em repouso, contraste só no hover.",
+      "Mono é dado, condensada é prosa — nunca o contrário.",
+      "Escuro sempre, sobre um desktop vivo que continua legível por trás."
+    ],
+    "rules": [
+      {
+        "name": "A Regra Uma Cor, Um Significado",
+        "body": "Um matiz carrega exatamente uma categoria de situação em todo o sistema. Se o verde já quer dizer \"fazendo algo\", nada mais no produto pode ser verde — foi por isso que o modo trabalho, originalmente esmeralda (G7 §5), virou dourado. Antes de introduzir uma cor, verifique se o significado já não tem dono.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra do Alerta Intocável",
+        "body": "Vermelho e laranja nunca são re-tingidos por tema. O dourado do modo trabalho re-tinge ociosa, fazendo-algo e falando; para de re-tingir no instante em que a situação vira alerta. Cor de alarme não muda de roupa.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra da Pilha Única",
+        "body": "Só existe uma linha, então só existe uma cor por vez. A ordem é fixa: vermelho → laranja → verde-finalizou → falando → ouvindo-você → fazendo algo → modo trabalho → ociosa. Estado novo entra nessa pilha ou não entra.",
+        "section": "colors"
+      },
+      {
+        "name": "A Regra Mono é Dado",
+        "body": "Share Tech Mono aparece se e somente se o conteúdo veio de uma máquina e não de uma conversa: identificador, comando, número, estado. Prosa em mono é erro, e dado em Rajdhani também.",
+        "section": "typography"
+      },
+      {
+        "name": "A Regra do Caixa-Alta Curto",
+        "body": "CAIXA ALTA existe só em mono e só em rótulo de até três palavras (PERMITIR, ✓ PERMITIDO, nome da ferramenta). Frase inteira em caixa alta não existe neste sistema.",
+        "section": "typography"
+      },
+      {
+        "name": "A Regra dos 2px",
+        "body": "A área interativa em repouso é a borda mesma, e nunca cresce. Com 10px de gatilho, jogando em borderless, cliques perto do topo da tela iam para a ilha em vez do jogo (medido pelo Jean em 2026-08-25). A zona só pode crescer depois que o ponteiro já está dentro dela. Qualquer proposta que aumente a superfície interativa em repouso está errada por construção.",
+        "section": "layout"
+      },
+      {
+        "name": "A Regra da Âncora Única",
+        "body": "Tudo nasce no topo central e desce. Não existe elemento da Mikoshi ancorado em canto, rodapé ou lateral da tela — quem procura por ela olha para um lugar só.",
+        "section": "layout"
+      },
+      {
+        "name": "A Regra do Plano por Padrão",
+        "body": "Superfícies são planas em repouso e continuam planas em hover. Se um elemento precisou de sombra para se separar do que está atrás, o problema é de tom, não de elevação — escureça o fundo ou acrescente 1px de Grafite.",
+        "section": "elevation"
+      },
+      {
+        "name": "A Regra do Raio Decrescente",
+        "body": "Quanto mais interno e mais técnico o elemento, menor o raio. Painel 16 → campo 12 → item 10 → cartão 8 → comando 6 → dado bruto 0. Um raio grande dentro de um raio pequeno nunca acontece.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do deixar controle sem fundo em repouso (texto #71717a, forma de pílula) e trazer contraste só no hover. Discrição é requisito, não estilo.",
+      "Do usar mikoshi-materializar (0,32s, cubic-bezier(0.16, 1, 0.3, 1)) para tudo que entra em cena. Fade plano não existe aqui.",
+      "Do dar title a todo controle que tem consequência — o Jean decide sem abrir documentação.",
+      "Do empilhar por tom (#09090b → #18181b → #27272a) quando precisar separar superfícies.",
+      "Do explicar antes de mostrar o comando: prosa primeiro, dado bruto depois.",
+      "Do medir antes de afirmar que algo é leve. O overlay em repouso custa ~87 MB e 0–1% de CPU porque isso foi medido, não estimado."
+    ],
+    "donts": [
+      "Don't crescer a área interativa em repouso além dos 2px da borda. Isso rouba clique de jogo em borderless — já aconteceu.",
+      "Don't introduzir um matiz novo sem verificar se o significado já tem dono, nem re-tingir vermelho e laranja com o tema dourado.",
+      "Don't transformar isto num aplicativo de chat: sem avatar, sem balão para as respostas dela, sem \"digitando…\" com três pontinhos, sem foto no cabeçalho. Só a fala do Jean ganha balão.",
+      "Don't fazer a ilha parecer uma janela do sistema: sem barra de título, sem minimizar/maximizar, sem moldura, sem menu.",
+      "Don't acrescentar ficção científica decorativa — linha de varredura, grade hexagonal, ruído, texto randômico. Se gira, está dizendo algo (G1 §2).",
+      "Don't criar superfície clara, tema claro ou cartão branco. Ela vive sobre o desktop escuro dele o dia inteiro.",
+      "Don't pôr sombra em botão, cartão, chip ou campo. Sombra é só para painel que flutua sobre o desktop.",
+      "Don't usar Share Tech Mono em prosa, nem Rajdhani em identificador, comando ou número.",
+      "Don't abrir nada sozinho na tela. Pendência vira cor na linha; o painel só abre por gesto do Jean."
+    ]
+  }
+}

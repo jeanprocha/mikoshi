@@ -29,9 +29,8 @@
   width: 320px;
   height: 2px;
 }
-.ilha-zona-dropdown {
-  width: 440px;
-  min-height: 230px;
+.ilha-zona-vitrine {
+  width: 500px;
 }
 .ilha-zona-chat {
   width: auto;
@@ -107,19 +106,24 @@
   }
 }
 
-.ilha-dropdown {
+/* A vitrine (docs/G7.8-PALCO.md §6): leitura e decisão, zero configuração.
+   Mesma matéria do painel de chat (Vazio a 94%, raio 16, a borda-gradiente
+   ciano caindo do topo) — é o fio se abrindo, não um menu à parte. */
+.ilha-vitrine {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: 420px;
+  width: 460px;
   margin-top: 8px;
-  padding: 10px;
   border-radius: 16px;
   background: rgba(9, 9, 11, 0.94);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
 }
-.ilha-dropdown::before {
+/* Com cartão de confirmação dentro, o <pre> do comando precisa respirar. */
+.ilha-vitrine-larga {
+  width: 480px;
+}
+.ilha-vitrine::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -134,29 +138,103 @@
   pointer-events: none;
 }
 
-.ilha-dropdown-botao {
+.ilha-vitrine-zona {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding: 10px 14px;
-  border-radius: 10px;
+}
+.ilha-vitrine-zona + .ilha-vitrine-zona {
+  border-top: 1px solid rgba(39, 39, 42, 0.8);
+}
+
+/* Cabeçalho de zona: mono, caixa alta curta — dado, não prosa. */
+.ilha-vitrine-titulo {
+  margin: 0;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: #71717a;
+}
+
+.ilha-vitrine-agora {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
   font-family: 'Rajdhani', system-ui, sans-serif;
   font-size: 14px;
   color: #d4d4d8;
-  background: rgba(39, 39, 42, 0.6);
-  text-align: left;
-  transition: background 120ms ease;
 }
-.ilha-dropdown-botao:hover:not(:disabled) {
-  background: rgba(56, 195, 245, 0.15);
-  color: #fff;
+.ilha-vitrine-ferramenta {
+  font-size: 12px;
+  color: #38c3f5;
 }
-.ilha-dropdown-botao:disabled {
-  opacity: 0.4;
+.ilha-vitrine-dado {
+  margin: 0;
+  font-size: 12px;
+  color: #a1a1aa;
 }
-.ilha-dropdown-botao-ativo {
-  background: rgba(56, 195, 245, 0.22);
-  color: #a5e6ff;
+.ilha-vitrine-lembrete {
+  margin: 0;
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 14px;
+  color: #f2c94c;
+}
+
+/* As pastilhas de fase, na linguagem do DESIGN.md (Verde Feito / Dourado de
+   Trabalho a 18% — não os emerald/amber do Tailwind, dívida anotada lá). */
+.ilha-vitrine-fases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ilha-fase {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #27272a;
+  color: #52525b;
+  font-size: 12px;
+}
+.ilha-fase-ok {
+  background: rgba(52, 209, 123, 0.18);
+  color: #34d17b;
+}
+.ilha-fase-curso {
+  background: rgba(242, 201, 76, 0.18);
+  color: #f2c94c;
+  animation: ilha-respirar 2s ease-in-out infinite;
+}
+@keyframes ilha-respirar {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* A única ação da vitrine — fantasma até o hover, como todo controle. */
+.ilha-vitrine-abrir {
+  margin: 4px;
+  padding: 8px;
+  border: none;
+  border-top: 1px solid rgba(39, 39, 42, 0.8);
+  border-radius: 0 0 12px 12px;
+  background: transparent;
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 12px;
+  color: #71717a;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.ilha-vitrine-abrir:hover {
+  background: rgba(56, 195, 245, 0.12);
+  color: #d4d4d8;
 }
 
 .ilha-chat {

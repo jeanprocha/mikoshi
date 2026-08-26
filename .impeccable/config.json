@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-radius",
+        "value": "3px",
+        "createdAt": "2026-08-26T03:29:15.565Z",
+        "reason": "cantos inferiores da linha de status, documentados na prosa do DESIGN.md (Status Line)"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#000",
+        "createdAt": "2026-08-26T03:29:15.637Z",
+        "reason": "cor de máscara CSS (borda-gradiente com mask-composite), nunca pintada na tela"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#fff",
+        "createdAt": "2026-08-26T03:29:15.719Z",
+        "reason": "texto de hover incumbente (dropdown/fechar) — branco pleno em hover é padrão do sistema desde o G7.7"
+      }
+    ]
+  }
+}

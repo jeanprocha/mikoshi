@@ -16,15 +16,18 @@ function inputPreview(input: Record<string, unknown>): string {
 }
 
 /**
- * Linguagem do HUD (docs/G1-HUD.md §2.1): pendente é o mesmo "quente" âmbar
- * do estado "esperando você" no orb — a mesma coisa muda de humor, não troca
- * de paleta à toa. Aprovado/negado usam o verde/cinza já conhecidos, mas
- * mantêm a borda superior fina (o "arco") e o mono para dado, não prosa.
+ * As MESMAS cores da linha da ilha (DESIGN.md → "A Regra Uma Cor, Um
+ * Significado"): a partir da 7.7.4 o hover na linha laranja revela este
+ * cartão, então os dois precisam ser a mesma coisa se abrindo — laranja
+ * #ff8130 é "esperando você" na linha e aqui, verde #34d17b é "deu certo"
+ * nos dois. Antes daqui ficavam âmbar #ffa62b e esmeralda #10b981, o que
+ * daria dois alaranjados e dois verdes lado a lado na mesma tela.
+ * Mantém-se do G1 a borda superior fina (o "arco" do anel) e o mono para
+ * dado, não prosa.
  */
 function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
   const preview = inputPreview(request.input)
-  const acento =
-    state === 'pending' ? '#ffa62b' : state === 'approved' ? '#10b981' : '#52525b'
+  const acento = state === 'pending' ? '#ff8130' : state === 'approved' ? '#34d17b' : '#52525b'
 
   return (
     <div
@@ -36,7 +39,9 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
           {(request.displayName ?? request.toolName).toUpperCase()}
         </span>
         {state === 'approved' && (
-          <span className="mikoshi-mono text-[10px] tracking-widest text-emerald-400">✓ PERMITIDO</span>
+          <span className="mikoshi-mono text-[10px] tracking-widest text-[#34d17b]">
+            ✓ PERMITIDO
+          </span>
         )}
         {state === 'denied' && (
           <span className="mikoshi-mono text-[10px] tracking-widest text-zinc-500">✗ NEGADO</span>
@@ -45,9 +50,7 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
 
       {/* A explicação do que o comando faz vem primeiro e legível: o Jean
           nega o que não entende, e decifrar PowerShell não é tarefa dele. */}
-      {request.description && (
-        <p className="mt-1.5 text-sm text-zinc-300">{request.description}</p>
-      )}
+      {request.description && <p className="mt-1.5 text-sm text-zinc-300">{request.description}</p>}
       {request.title && !request.description && (
         <p className="mt-1 text-xs text-zinc-400">{request.title}</p>
       )}
@@ -55,7 +58,7 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
       {/* Só chega aqui o que não dá para desfazer — dizer por quê ajuda o
           Jean a decidir sem precisar ler o comando inteiro. */}
       {request.motivo && state === 'pending' && (
-        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-300/90">
+        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-[#ff8130]/90">
           <span>⚠</span>
           <span>Não dá para desfazer: {request.motivo}.</span>
         </p>
@@ -69,7 +72,7 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
         <div className="mt-2.5 flex gap-2">
           <button
             onClick={() => onRespond(request.id, true)}
-            className="mikoshi-mono rounded-md bg-amber-700/90 px-3.5 py-1.5 text-xs font-medium tracking-wide text-amber-50 hover:bg-amber-600"
+            className="mikoshi-mono rounded-md bg-[#ff8130]/90 px-3.5 py-1.5 text-xs font-medium tracking-wide text-[#1c1206] hover:bg-[#ff8130]"
           >
             PERMITIR
           </button>
