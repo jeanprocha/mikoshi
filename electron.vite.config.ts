@@ -8,11 +8,12 @@ export default defineConfig({
   preload: {
     build: {
       rollupOptions: {
-        // Dois preloads: o console (index.ts) e o overlay do HUD (hud.ts) —
-        // janelas distintas, APIs distintas (HudApi é deliberadamente menor).
+        // [orb hiberna — 7.8.2] O preload do HUD (hud.ts) saiu do build — o
+        // orb não sobe mais (docs/G7.8-PALCO.md §7.8.2). Arquivo intacto,
+        // só fora da entrada; religar é descomentar a linha abaixo.
         input: {
-          index: resolve('src/preload/index.ts'),
-          hud: resolve('src/preload/hud.ts')
+          index: resolve('src/preload/index.ts')
+          // hud: resolve('src/preload/hud.ts')
         }
       }
     }
@@ -26,10 +27,11 @@ export default defineConfig({
     plugins: [react(), tailwindcss()],
     build: {
       rollupOptions: {
-        // Duas páginas: o console (index.html) e o overlay do HUD (hud.html).
+        // [orb hiberna — 7.8.2] hud.html saiu do build junto com o preload —
+        // é o que remove o custo real (nada de hud/** é compilado).
         input: {
-          index: resolve('src/renderer/index.html'),
-          hud: resolve('src/renderer/hud.html')
+          index: resolve('src/renderer/index.html')
+          // hud: resolve('src/renderer/hud.html')
         }
       }
     }

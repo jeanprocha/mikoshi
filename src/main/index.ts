@@ -25,7 +25,7 @@ import { ComputadorService } from './computador'
 import { ContextoService } from './contexto'
 import { criarFerramentas } from './ferramentas'
 import { ArnesTestes } from './arnesTestes'
-import { HudService } from './hud'
+// [orb hiberna — 7.8.2] import { HudService } from './hud'
 import { OverlaySpikeService } from './overlaySpike'
 import { Lembretes } from './lembretes'
 import { ReflexaoDiaria } from './reflexaoDiaria'
@@ -40,7 +40,8 @@ import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
-import type { MikoshiEvent, SinalAudio } from '../shared/types'
+// [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
+import type { MikoshiEvent } from '../shared/types'
 
 // Tudo que a Mikoshi gera em runtime mora em ~/Mikoshi (fora do repositório).
 const baseDir = join(app.getPath('home'), 'Mikoshi')
@@ -54,7 +55,7 @@ const ferramentasDir = join(baseDir, 'ferramentas')
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 const estadoPath = join(baseDir, 'estado.json')
 const lembretesPath = join(baseDir, 'lembretes.json')
-const hudConfigPath = join(baseDir, 'hud.json')
+// [orb hiberna — 7.8.2] const hudConfigPath = join(baseDir, 'hud.json')
 const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
 
@@ -70,7 +71,7 @@ let contexto: ContextoService | null = null
 let modoAuth: ModoAuth = 'nenhum'
 /** Avisos de lembrete calados pelo modo discreto — falam quando ele acaba (docs/G5 §1.3). */
 let lembretesRepresados: string[] = []
-let hud: HudService | null = null
+// [orb hiberna — 7.8.2] let hud: HudService | null = null
 let divisor = new DivisorDeSentencas()
 let mudo = false
 let tray: Tray | null = null
@@ -156,10 +157,14 @@ function createWindow(): void {
   }
 }
 
-/** Espelha para o console E para o HUD — as duas janelas veem os mesmos eventos. */
+/**
+ * Manda o evento para a ilha. Espelhava também para o HUD (docs/G1-HUD.md)
+ * até o orb hibernar (docs/G7.8-PALCO.md §7.8.2) — a linha da ilha assumiu
+ * a leitura de estado de relance.
+ */
 function emitToRenderer(evt: MikoshiEvent): void {
   mainWindow?.webContents.send('mikoshi:event', evt)
-  hud?.emitir(evt)
+  // [orb hiberna — 7.8.2] hud?.emitir(evt)
 }
 
 /**
@@ -428,20 +433,19 @@ app.whenReady().then(async () => {
   })
   reflexao.iniciar()
 
-  // A presença dela: overlay transparente, sempre no topo (docs/G1-HUD.md).
-  hud = new HudService({
-    log: auditoria,
-    hudConfigPath,
-    aoAbrirConsole: () => abrirChat()
-  })
+  // [orb hiberna — 7.8.2] A presença dela era o overlay do HUD (docs/G1-HUD.md);
+  // a ilha assumiu o papel. hud = new HudService({ log: auditoria, hudConfigPath, aoAbrirConsole: () => abrirChat() })
 
   // O que está acontecendo no PC agora — janela, mídia, reunião, ociosidade
-  // (docs/G5-CONTEXTO-WAKEWORD.md). Também comanda o HUD sumindo em tela
-  // cheia (docs/G1-HUD.md §7, antes era telaCheia.ts).
+  // (docs/G5-CONTEXTO-WAKEWORD.md).
   contexto = new ContextoService({
     raizProjeto,
     log: auditoria,
-    onMudancaTelaCheia: (cheia) => hud?.definirOpacidade(cheia ? 0 : 1),
+    // [orb hiberna — 7.8.2] onMudancaTelaCheia comandava o HUD sumindo em tela
+    // cheia (docs/G1-HUD.md §7). Sem consumidor por ora — a linha da ilha
+    // continua aparecendo mesmo sobre vídeo/jogo, é o ponto dela existir
+    // (docs/G7.7-OVERLAY.md §4). Não remover a opção do ContextoService.
+    onMudancaTelaCheia: () => {},
     onMudancaDiscreto: (discreto) => {
       if (!discreto) void falarRepresados()
     },
@@ -617,38 +621,39 @@ app.whenReady().then(async () => {
     emitToRenderer({ kind: 'contexto-percebendo', ligado: ligado === true })
   })
 
-  // --- Espelhados para o HUD (docs/G1-HUD.md) ---
-  ipcMain.on('estado:ouvindo', (_event, ativo: boolean) => {
-    emitToRenderer({ kind: 'ouvindo-voce', ativo: ativo === true })
-  })
-
-  ipcMain.on('estado:falando', (_event, ativo: boolean) => {
-    emitToRenderer({ kind: 'falando-mikoshi', ativo: ativo === true })
-  })
-
-  ipcMain.on('estado:escuta-continua', (_event, ligado: boolean) => {
-    emitToRenderer({ kind: 'escuta-continua', ligado: ligado === true })
-  })
-
-  ipcMain.on('hud:sinal', (_event, sinal: SinalAudio) => {
-    hud?.enviarSinal(sinal)
-  })
-
-  ipcMain.on('hud:hover', (_event, hover: boolean) => {
-    hud?.definirHover(hover === true)
-  })
-
-  ipcMain.on('hud:arrastar', (_event, dx: number, dy: number) => {
-    hud?.arrastar(dx, dy)
-  })
-
-  ipcMain.on('hud:soltar-arraste', () => {
-    hud?.agendarSalvar()
-  })
-
-  ipcMain.on('hud:abrir-console', () => {
-    hud?.abrirConsole()
-  })
+  // [orb hiberna — 7.8.2] Espelhados para o HUD (docs/G1-HUD.md) — sem
+  // consumidor com o orb hibernado (docs/G7.8-PALCO.md §7.8.2).
+  // ipcMain.on('estado:ouvindo', (_event, ativo: boolean) => {
+  //   emitToRenderer({ kind: 'ouvindo-voce', ativo: ativo === true })
+  // })
+  //
+  // ipcMain.on('estado:falando', (_event, ativo: boolean) => {
+  //   emitToRenderer({ kind: 'falando-mikoshi', ativo: ativo === true })
+  // })
+  //
+  // ipcMain.on('estado:escuta-continua', (_event, ligado: boolean) => {
+  //   emitToRenderer({ kind: 'escuta-continua', ligado: ligado === true })
+  // })
+  //
+  // ipcMain.on('hud:sinal', (_event, sinal: SinalAudio) => {
+  //   hud?.enviarSinal(sinal)
+  // })
+  //
+  // ipcMain.on('hud:hover', (_event, hover: boolean) => {
+  //   hud?.definirHover(hover === true)
+  // })
+  //
+  // ipcMain.on('hud:arrastar', (_event, dx: number, dy: number) => {
+  //   hud?.arrastar(dx, dy)
+  // })
+  //
+  // ipcMain.on('hud:soltar-arraste', () => {
+  //   hud?.agendarSalvar()
+  // })
+  //
+  // ipcMain.on('hud:abrir-console', () => {
+  //   hud?.abrirConsole()
+  // })
 
   // --- A ilha (docs/G7.7-OVERLAY.md) ---
   ipcMain.on('janela:hover', (_event, hover: boolean) => {
@@ -803,7 +808,7 @@ app.whenReady().then(async () => {
 
   createWindow()
   criarTray()
-  hud.criar()
+  // [orb hiberna — 7.8.2] hud.criar()
 
   // Spike descartável da 7.7.1 (docs/G7.7-OVERLAY.md) — nunca entra sozinho.
   if (process.env.MIKOSHI_SPIKE_OVERLAY === '1') {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { SinalAudio, VozEstado } from '../../../shared/types'
+// [orb hiberna — 7.8.2] SinalAudio só era usado para alimentar o HUD
+import type { VozEstado } from '../../../shared/types'
 import { Gravador } from '../audio/gravador'
 import { Reprodutor } from '../audio/reprodutor'
 import { OuvinteDoPc } from '../audio/ouvinteDoPc'
@@ -52,7 +53,9 @@ export function useMikoshiRuntime(): {
   const [vozDetalhe, setVozDetalhe] = useState<string>()
   const [micErro, setMicErro] = useState<string>()
   const [micAtivo, setMicAtivo] = useState<string | null>(null)
-  const [processamento, setProcessamento] = useState(() => localStorage.getItem(CHAVE_PROC) === 'true')
+  const [processamento, setProcessamento] = useState(
+    () => localStorage.getItem(CHAVE_PROC) === 'true'
+  )
   const [escuta, setEscuta] = useState(() => localStorage.getItem(CHAVE_ESCUTA) === 'true')
   const [gravando, setGravando] = useState(false)
   const [falando, setFalando] = useState(false)
@@ -64,13 +67,13 @@ export function useMikoshiRuntime(): {
   const gravadorRef = useRef<Gravador | null>(null)
   const reprodutorRef = useRef<Reprodutor | null>(null)
   const ouvinteRef = useRef<OuvinteDoPc | null>(null)
-  const nivelHudRef = useRef({ nivel: 0, grave: 0, agudo: 0 })
+  // [orb hiberna — 7.8.2] const nivelHudRef = useRef({ nivel: 0, grave: 0, agudo: 0 })
 
   if (!gravadorRef.current) {
     const g = new Gravador(
-      (rms, bandas) => {
+      // [orb hiberna — 7.8.2] o 2º parâmetro (bandas) alimentava só o orb.
+      (rms) => {
         setNivel(rms)
-        nivelHudRef.current = { nivel: rms, ...bandas }
       },
       (pcm) => {
         setGravando(false)
@@ -181,31 +184,33 @@ export function useMikoshiRuntime(): {
     }
   }, [vozEstado, escuta])
 
-  // Espelha para o HUD: ele não tem acesso direto ao microfone/reprodutor,
-  // só sabe o que é contado a ele (docs/G1-HUD.md §3.2).
-  useEffect(() => {
-    window.mikoshi.avisarOuvindo(gravando)
-  }, [gravando])
-
-  useEffect(() => {
-    window.mikoshi.avisarFalando(falando)
-  }, [falando])
-
-  useEffect(() => {
-    window.mikoshi.avisarEscutaContinua(escuta)
-  }, [escuta])
-
+  // [orb hiberna — 7.8.2] Espelhava para o HUD: ele não tinha acesso direto
+  // ao microfone/reprodutor, só sabia o que era contado a ele (era
+  // docs/G1-HUD.md §3.2). Sem consumidor com o orb hibernado.
+  // useEffect(() => {
+  //   window.mikoshi.avisarOuvindo(gravando)
+  // }, [gravando])
+  //
+  // useEffect(() => {
+  //   window.mikoshi.avisarFalando(falando)
+  // }, [falando])
+  //
+  // useEffect(() => {
+  //   window.mikoshi.avisarEscutaContinua(escuta)
+  // }, [escuta])
+  //
   // Sinal de áudio ao vivo para o orb reagir — 30x/s.
-  useEffect(() => {
-    const id = setInterval(() => {
-      let sinal: SinalAudio
-      if (gravando) sinal = nivelHudRef.current
-      else if (falando) sinal = reprodutorRef.current?.amostrar() ?? { nivel: 0, grave: 0, agudo: 0 }
-      else sinal = { nivel: 0, grave: 0, agudo: 0 }
-      window.mikoshi.enviarSinalHud(sinal)
-    }, 1000 / 30)
-    return () => clearInterval(id)
-  }, [gravando, falando])
+  // useEffect(() => {
+  //   const id = setInterval(() => {
+  //     let sinal: SinalAudio
+  //     if (gravando) sinal = nivelHudRef.current
+  //     else if (falando)
+  //       sinal = reprodutorRef.current?.amostrar() ?? { nivel: 0, grave: 0, agudo: 0 }
+  //     else sinal = { nivel: 0, grave: 0, agudo: 0 }
+  //     window.mikoshi.enviarSinalHud(sinal)
+  //   }, 1000 / 30)
+  //   return () => clearInterval(id)
+  // }, [gravando, falando])
 
   // Eventos que dizem respeito só ao áudio — o resto (chat/sessão/atividade)
   // fica com o App, que assina o mesmo onEvent separadamente.
