@@ -49,7 +49,9 @@ Não foi falha do onboarding — a foto era fiel. **O repositório andou:** quat
 
 **O que isso torna load-bearing:** sem git, some o mecanismo que mantinha a documentação atual e sincronizada entre máquinas. "A Mikoshi mantém" deixa de ser figura de linguagem e vira requisito — se ela não escrever, ninguém escreve. E o backup passa a ser o snapshot semanal da Hostinger, não histórico de commits. Fica anotado como ponto a revisitar se a `.IA` de algum projeto virar crítica.
 
-Consequência operacional no DKT: `.setup-boss/` ainda está versionado e precisa sair do repo da empresa (`git rm -r --cached` + `.gitignore`). Isso é commit visível para o time e `push` — decisão do Jean, à parte. O `.gitignore` do DKT já ignora `/docs/.IA`, `.cursor`, `/.claude` e `/.impeccable`: tirar o `.setup-boss` **restaura a convenção do próprio repositório** em vez de quebrá-la.
+**O repositório da DKT não é tocado — decisão do Jean, no mesmo dia.** Chegou a haver o comando pronto para tirar o `.setup-boss/` do versionamento, e ele foi descartado: mexer ali é commit visível para o time, com `push`, e nada do lado da Mikoshi depende disso. O `.setup-boss/` continua versionado em `develop`, exatamente como está.
+
+O que sobra então é **ambiguidade, não conflito**: as duas pastas convivem no clone da VPS, e a Mikoshi já provou que encontra a errada sozinha. Resolvido por declaração, nos dois lugares que ela lê — `.IA/index.md` (o contrato que toda conversa nova lê antes de tudo) e `.IA/contract/profile.yml` (`documentation.decoy: frozen_legacy`). A regra escrita lá tem uma parte que importa mais que as outras: **se a `.setup-boss/.IA` um dia parecer mais nova, ela deve dizer em voz alta em vez de trocar em silêncio** — porque isso significaria que alguém voltou a atualizar a cópia velha, e é problema a relatar, não a contornar.
 
 ### 0.4 Série por padrão, paralelo quando o plano permitir — decisão do Jean, 2026-08-30
 
