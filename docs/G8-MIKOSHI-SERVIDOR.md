@@ -32,6 +32,25 @@ Até aqui a `.IA` morava em `~/Mikoshi/projetos/<apelido>/.IA` no Windows, de pr
 - As `.IA` já existentes em `~/Mikoshi/projetos/*/` viram **legado a migrar** (§7, etapa 8.1).
 - A Mikoshi local perde o conhecimento offline do projeto: para responder "o que tem no dkt?" ela lê por SSH.
 
+### 0.3.1 A premissa acima estava errada — corrigido em campo, 2026-08-30
+
+Escrevi que a `.IA` "é o que o projeto não pode versionar no repo compartilhado do time". **No DKT ela estava versionada**, em `.setup-boss/.IA/`, com 44 commits e o último em 27/08. A própria Mikoshi apontou a divergência no primeiro trabalho que fez na VPS.
+
+E a cópia que a gente tinha instalado estava velha:
+
+| `state/session.md` | versionada no repo | a nossa (foto de 24/08) |
+|---|---|---|
+| versão | **13** (26/08) | 9 (18/08) |
+| tamanho | **102.607 bytes** | 3.533 bytes |
+
+Não foi falha do onboarding — a foto era fiel. **O repositório andou:** quatro versões e trinta vezes o tamanho em seis dias. Esse é o ritmo real, e é o argumento mais forte que existe contra qualquer cópia que dependa de alguém lembrar de sincronizar.
+
+**Decisão do Jean, depois disso:** uma `.IA` por projeto, dentro do projeto, **não versionada em repositório nenhum** — nem no do time, nem num privado. É camada dele, não da equipe. Quem mantém cada `.IA` é a Mikoshi, na VPS.
+
+**O que isso torna load-bearing:** sem git, some o mecanismo que mantinha a documentação atual e sincronizada entre máquinas. "A Mikoshi mantém" deixa de ser figura de linguagem e vira requisito — se ela não escrever, ninguém escreve. E o backup passa a ser o snapshot semanal da Hostinger, não histórico de commits. Fica anotado como ponto a revisitar se a `.IA` de algum projeto virar crítica.
+
+Consequência operacional no DKT: `.setup-boss/` ainda está versionado e precisa sair do repo da empresa (`git rm -r --cached` + `.gitignore`). Isso é commit visível para o time e `push` — decisão do Jean, à parte. O `.gitignore` do DKT já ignora `/docs/.IA`, `.cursor`, `/.claude` e `/.impeccable`: tirar o `.setup-boss` **restaura a convenção do próprio repositório** em vez de quebrá-la.
+
 ### 0.4 Série por padrão, paralelo quando o plano permitir — decisão do Jean, 2026-08-30
 
 As fases de uma atividade rodam **em série, na mesma sessão remota** (`resume`), que é o que existe e o que acumula contexto do repo entre fases. A arquiteta pode marcar no `PLAN.md` quais fases são **independentes**; essas — e só essas — rodam em paralelo, **cada uma no seu `git worktree`**, porque duas sessões escrevendo na mesma árvore se atropelam.
@@ -173,7 +192,8 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 
 | # | Etapa | Entrega verificável |
 |---|---|---|
-| 8.1 | **Migração da `.IA`** para dentro dos projetos na VPS + `.git/info/exclude`; remover a injeção base64 do contexto pelo túnel | `dkt` clonado na VPS com `.IA` dentro; uma sessão de trabalho lê o `session.md` **sem** o túnel injetar nada |
+| 8.1a | ✅ **O DKT na VPS** — chave própria da conta SFA-DKT, clone, PHP 8.3 + ODBC 18 + `sqlsrv`, `.IA` dentro do projeto no `.git/info/exclude`, e a documentação nova (`git-identity.md`, `vps-setup.md`, `access.md` preenchido, `profile.yml`) | ✅ feito 2026-08-30: ela trabalhou no `dkt` a partir da VPS (`srv1789218`, branch `develop`), leu a `.IA` nova e explicou a regra de banco. 56 s, zero confirmações, locks intactos |
+| 8.1b | **O código para de assumir `.IA` local** — leitura (`ferramentas.ts`, fim da injeção base64) e escrita (`atividades.ts`, `projetos.ts`) passam a respeitar `host !== 'local'` | uma atividade formal no `dkt` nasce e se conclui com os arquivos escritos na VPS; `projeto-capacidade` (`host: 'local'`) continua igual |
 | 8.2 | **Pasta de atividade** (`atividades/` → `backlog/`), nome padronizado, `SPEC.md`/`PLAN.md` como arquivos; `PLAN.md` obrigado a ter teste por fase e critérios de aceite | uma atividade de 1 fase nasce em `atividades/`, e ao concluir aparece em `backlog/` com o nome no padrão |
 | 8.3 | **Contrato de permissão** (§5): estado `aguardando-jean` que estaciona sem bloquear, piso/chão/envelope, fim do timeout de 10 min | apagar e reescrever arquivo do projeto roda sem cartão; tocar algo fora da pasta estaciona a atividade e a fila segue; nada expira |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
