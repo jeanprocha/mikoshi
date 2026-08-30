@@ -55,7 +55,19 @@ Não foi falha do onboarding — a foto era fiel. **O repositório andou:** quat
 
 **O achado que essa remoção destravou veio dela.** Perguntada qual documentação usava, ela respondeu `.IA/` com o critério certo — e apontou o que eu não tinha visto: o **`CLAUDE.md`, versionado, nomeia `.setup-boss/.IA/` como canônica em nove lugares**, inclusive como primeira leitura de toda sessão. E não editou o arquivo por conta própria: perguntou, porque é compartilhado com o time. Comportamento exemplar, e a razão de a remoção ter virado documentação em vez de só um `rm`.
 
-Como o `CLAUDE.md` não pode ser tocado (é do time), o ponteiro fica pendurado de propósito. Isso está escrito nos dois lugares que ela lê antes de trabalhar — `.IA/index.md` e `contract/profile.yml` (`documentation.stale_pointer`) — junto do comando para desfazer e de um aviso que importa: **se um `git pull` falhar mencionando `.setup-boss`, é para relatar**, porque significaria que a pasta continua sendo atualizada lá em cima, contradizendo o "descontinuada".
+### 0.3.2 A regra que saiu daí: o repositório não diz onde mora a memória
+
+O primeiro instinto foi deixar o ponteiro pendurado e ensinar a Mikoshi a ignorá-lo. Custou caro na hora seguinte: perguntada se faltava documentação, ela gastou **155 s e US$ 0,18 sondando `.setup-boss/`** — porque o `CLAUDE.md` mandava. De fora pareceu que estava recriando a pasta; era só `ls`, `find` e `diff` batendo em caminho que não existe.
+
+A pergunta do Jean, então: *"quem precisa saber onde encontrar a `.IA` é a Mikoshi — essa informação precisa se repetir aqui?"*
+
+**Não.** E o motivo é a mesma lei que esta etapa inteira ensinou: **um segundo lugar que declara onde está a verdade é um segundo lugar que desatualiza.** Nove referências para uma pasta descontinuada provam. E o ponteiro estava errado nas duas máquinas onde alguém poderia lê-lo — no `linux` a `.IA` nem existe.
+
+Mas **não** se tira o `CLAUDE.md` do versionamento por isso. Ele é diferente da `.IA`: a `.IA` é camada pessoal do Jean; o `CLAUDE.md` diz *como trabalhar naquele código*, e serve a qualquer pessoa da DKT que use IA ali. Tirá-lo do git não limparia nada — apagaria a orientação dos outros. O problema nunca foi ele existir versionado; foi ele conter ponteiro para memória que não é dele.
+
+**Regra para todo projeto que a Mikoshi adotar:** o `CLAUDE.md` (ou equivalente) é contrato do código — build, testes, convenções, armadilhas, regras que não afrouxam. **Onde mora a memória persistente é assunto de quem a mantém**, registrado no `profile.yml` e no `projeto.json`, nunca no repositório do time.
+
+Aplicado no DKT no mesmo dia: `CLAUDE.md` reescrito (−51/+23), sem as nove referências e com a regra dos lock files que protege homologação e produção. Commit `fb7027d` como `SFA-DKT`, **não empurrado** — publicar é decisão do Jean, como sempre. Enquanto não for, um clone novo de `origin/develop` ainda traz o texto antigo, e isso está anotado na `.IA`.
 
 ### 0.4 Série por padrão, paralelo quando o plano permitir — decisão do Jean, 2026-08-30
 
