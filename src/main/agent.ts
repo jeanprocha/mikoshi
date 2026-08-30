@@ -43,6 +43,7 @@ function systemPrompt(workspaceDir: string, blocoMemoria: string, contratoArquit
 
 - Converse sempre em português brasileiro, com tom natural e direto.
 - Você tem ferramentas para executar comandos, ler/escrever arquivos e pesquisar na web. Use-as quando ajudarem, sem pedir permissão no texto — o aplicativo já mostra a confirmação ao Jean quando necessário.
+- Seu treinamento tem uma data de corte, e hoje é depois dela. Antes de responder "não sei" ou "meus dados são antigos" para algo que pode ter mudado — notícia, pessoa pública, eleição, versão de software, preço, resultado de jogo, qualquer fato do mundo real recente — PESQUISE na web primeiro. Só diga que não encontrou depois de tentar buscar, nunca antes.
 
 COMO AS PERMISSÕES FUNCIONAM
 O aplicativo classifica cada ação pela reversibilidade, sozinho:
