@@ -110,9 +110,25 @@ const LEITURA_PURA =
 const CMDLETS_LEITURA =
   /^(?:Get-\w+|Test-Path|Select-\w+|Where-Object|Measure-\w+|Format-\w+|Out-String|Resolve-Path|Split-Path|Join-Path|Convert(?:From|To)-\w+|Compare-Object|Write-(?:Output|Host))\b/i
 
-/** Subcomandos de git que só consultam. `git commit`, por exemplo, fica fora. */
+/**
+ * Subcomandos de git que só consultam. `git commit`, por exemplo, fica fora.
+ *
+ * As opções GLOBAIS (`-C <pasta>`, `--git-dir=`, `--no-pager`…) podem vir
+ * antes do subcomando e não mudam o efeito — sem aceitá-las, `git -C /x log`
+ * caía no "não sei desfazer" e virava confirmação (achado no primeiro teste
+ * da VPS, 2026-08-30: travou a sessão os 10 min inteiros do timeout). Isso
+ * importa mais no modo remoto, onde `-C <pasta>` é a forma preferida por não
+ * depender do `cwd` do túnel. Só opções que apenas apontam ONDE operar entram
+ * aqui — `-c <cfg>` fica de fora de propósito, porque configuração injetada
+ * na linha de comando muda o que o subcomando faz (`git -c core.pager=sh log`
+ * executa `sh`).
+ *
+ * SEM o flag `i`, e é por isso: com ele, `-C` casaria também o `-c` minúsculo
+ * e a exclusão acima viraria letra morta. O custo é `Git Status` com maiúscula
+ * cair em confirmação — o lado certo de errar.
+ */
 const GIT_LEITURA =
-  /^git\s+(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|tag\s*$|config\s+--get|count-objects)\b/i
+  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|tag\s*$|config\s+--get|count-objects)\b/
 
 /**
  * Abrir um endereço no navegador — `start "https://..."` ou
