@@ -67,7 +67,23 @@ Mas **não** se tira o `CLAUDE.md` do versionamento por isso. Ele é diferente d
 
 **Regra para todo projeto que a Mikoshi adotar:** o `CLAUDE.md` (ou equivalente) é contrato do código — build, testes, convenções, armadilhas, regras que não afrouxam. **Onde mora a memória persistente é assunto de quem a mantém**, registrado no `profile.yml` e no `projeto.json`, nunca no repositório do time.
 
-Aplicado no DKT no mesmo dia: `CLAUDE.md` reescrito (−51/+23), sem as nove referências e com a regra dos lock files que protege homologação e produção. Commit `fb7027d` como `SFA-DKT`, **não empurrado** — publicar é decisão do Jean, como sempre. Enquanto não for, um clone novo de `origin/develop` ainda traz o texto antigo, e isso está anotado na `.IA`.
+Aplicado no DKT no mesmo dia: `CLAUDE.md` reescrito (−50/+25), sem as nove referências e com a regra dos lock files que protege homologação e produção. Commit `8ea5363` como `SFA-DKT`, **não empurrado** — publicar é decisão do Jean, como sempre. Enquanto não for, um clone novo de `origin/develop` ainda traz o texto antigo, e isso está anotado na `.IA`.
+
+### 0.3.3 O teste seguinte cobrou o preço: a executora avulsa é cega
+
+A reescrita funcionou no que media — 22 s contra 155 s, zero sondagem. Mas a resposta dela expôs outra coisa:
+
+> *"Não liguei em nenhum outro arquivo — nem `composer.json`, nem código real, **nem a documentação em `.IA/`**. O CLAUDE.md é explícito em dizer que não há documentação adicional."*
+
+Ela ignorou 33 arquivos de `.IA` ao lado dela, incluindo um `session.md` de 102 KB. Duas causas, e só uma era minha:
+
+**Minha:** escrevi *"se não achar camada de memória aqui, é o estado esperado — não procure"*. Quis impedir a sondagem das pastas mortas e acabei **negando a existência da `.IA` viva**. Corrigido no mesmo commit: nomear os dois caminhos mortos como mortos, sem afirmar que documentação nenhuma existe — a ausência de ponteiro ali não é declaração de ausência de documentação, só de que aquele arquivo não é quem decide.
+
+**A de fundo, que já existia:** a `.IA` só chega ao executor em `executar_fase` ([ferramentas.ts:578](../src/main/ferramentas.ts:578)). O **`trabalhar_no_projeto`** — o caminho avulso, o mais usado — chama `trabalho.executar()` **sem system prompt nenhum**: sem contrato de executor, sem `session.md`, sem nada. A sessão só tinha o `CLAUDE.md` do projeto.
+
+Ou seja: enquanto o repositório apontava para `.setup-boss/.IA`, **era o roteamento do repo que sustentava o caminho avulso** — exatamente o acoplamento que §0.3.2 acabou de proibir. Tirar o ponteiro sem substituir deixou a executora cega, e o teste mostrou isso em vinte segundos em vez de dentro de uma atividade real.
+
+Por isso a 8.1b cresce de duas partes para três: o `trabalhar_no_projeto` precisa receber o contrato do executor, e é esse contrato — da Mikoshi, não do repo — que diz para ler `<projeto>/.IA` começando pelo `state/session.md`.
 
 ### 0.4 Série por padrão, paralelo quando o plano permitir — decisão do Jean, 2026-08-30
 
@@ -211,7 +227,7 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 | # | Etapa | Entrega verificável |
 |---|---|---|
 | 8.1a | ✅ **O DKT na VPS** — chave própria da conta SFA-DKT, clone, PHP 8.3 + ODBC 18 + `sqlsrv`, `.IA` dentro do projeto no `.git/info/exclude`, e a documentação nova (`git-identity.md`, `vps-setup.md`, `access.md` preenchido, `profile.yml`) | ✅ feito 2026-08-30: ela trabalhou no `dkt` a partir da VPS (`srv1789218`, branch `develop`), leu a `.IA` nova e explicou a regra de banco. 56 s, zero confirmações, locks intactos |
-| 8.1b | **O código para de assumir `.IA` local** — leitura (`ferramentas.ts`, fim da injeção base64) e escrita (`atividades.ts`, `projetos.ts`) passam a respeitar `host !== 'local'` | uma atividade formal no `dkt` nasce e se conclui com os arquivos escritos na VPS; `projeto-capacidade` (`host: 'local'`) continua igual |
+| 8.1b | **O código para de assumir `.IA` local — e passa a dizer onde ela está.** Três partes: (1) fim da injeção base64 em `executar_fase`; (2) **`trabalhar_no_projeto` ganha o contrato do executor**, que hoje não recebe nada (§0.3.3); (3) escrita (`atividades.ts`, `projetos.ts`) respeitando `host !== 'local'` | um `trabalhar_no_projeto` avulso no `dkt` cita a `.IA` sem ninguém mandar; uma atividade formal nasce e se conclui com os arquivos escritos na VPS; `projeto-capacidade` (`host: 'local'`) continua igual |
 | 8.2 | **Pasta de atividade** (`atividades/` → `backlog/`), nome padronizado, `SPEC.md`/`PLAN.md` como arquivos; `PLAN.md` obrigado a ter teste por fase e critérios de aceite | uma atividade de 1 fase nasce em `atividades/`, e ao concluir aparece em `backlog/` com o nome no padrão |
 | 8.3 | **Contrato de permissão** (§5): estado `aguardando-jean` que estaciona sem bloquear, piso/chão/envelope, fim do timeout de 10 min | apagar e reescrever arquivo do projeto roda sem cartão; tocar algo fora da pasta estaciona a atividade e a fila segue; nada expira |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
