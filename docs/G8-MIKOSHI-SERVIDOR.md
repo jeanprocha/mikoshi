@@ -117,13 +117,49 @@ code-review tudo PASS ──► documenta na pasta ──► status finalizada �
 
 **Nome da pasta:** `<projeto>-<AAAA-MM-DD>-<objetivo-em-slug>` — ex.: `dkt-2026-08-30-corrige-login-expirado`. Precisa se identificar sozinha dentro do `backlog/`, onde as pastas de todos os projetos convivem.
 
-## 5. O contrato de permissão — a decisão ainda aberta
+## 5. O contrato de permissão — decidido 2026-08-30
 
-**Este é o gargalo, e §2.1 mostrou por quê.** Hoje toda ação irreversível vira cartão no chat e **trava a sessão até 10 minutos**. Com a Mikoshi servidor tocando 1, 2, `n` atividades sozinhas, ou ela interrompe o Jean o dia inteiro, ou a fila congela.
+### 5.1 O problema não é o que liberar — é que perguntar **bloqueia**
 
-Autonomia real exige **política definida antes da atividade**, não pergunta durante: o que é pré-aprovado neste projeto, o que espera o Jean, o que ela nunca faz. Isso é um **contrato por atividade/projeto** — e é o coração do modo trabalho, não um detalhe de implementação.
+Hoje ação irreversível vira cartão e **para a sessão até o Jean responder** (§2.1: um `git log` travou 10 minutos). Com `n` atividades, o defeito não é perguntar demais: é que **uma pergunta parada trava a fila inteira**. Mesmo com uma atividade só, enquanto ela espera o servidor está ocioso e o Jean não está lá.
 
-**Ainda não decidido.** É a próxima conversa, antes da etapa 8.3.
+**Pergunta não bloqueia — estaciona.** A atividade vai para `aguardando-jean`, o servidor pega a próxima, a pendência aparece na vitrine. Ele responde quando voltar e ela retoma. **Isso é mudança de arquitetura, não de política**, e resolve a maior parte da dor sozinho.
+
+### 5.2 O raio de explosão mudou — e isso muda a política
+
+| | Antes (Windows) | Agora (VPS) |
+|---|---|---|
+| Onde | arquivos reais do Jean | um **clone** descartável |
+| Em quê | working tree | **branch da atividade** |
+| Sai da máquina? | podia | `push` nunca é automático |
+| Desfazer | lixeira | `git checkout .` |
+
+O setup **já é contenção**. Uma Mikoshi que estraga tudo dentro de `/home/jean/projetos/dkt`, numa branch não publicada, não destruiu nada — perdeu tempo.
+
+Daí a conclusão que guia o resto: **pedir confirmação para editar arquivo dentro do projeto é teatro de segurança.** Custa a atenção do Jean sem comprar risco — e atenção gasta à toa é exatamente o que ensina alguém a clicar "permitir" sem ler, transformando o mecanismo em enfeite.
+
+### 5.3 O contrato
+
+**Piso permanente — nunca liberado, nem com plano aprovado:**
+- `git push` e qualquer publicação
+- qualquer coisa **fora** de `/home/jean/projetos/<apelido>/`
+- sistema da VPS: serviços, pacotes globais, usuários, `sshd`
+- enviar dados para fora (POST, e-mail, upload)
+- segredos: ler ou escrever `.env`, chaves, credenciais
+
+**Chão livre — dentro da pasta do projeto, na branch da atividade:** editar, criar, apagar, rodar teste, rodar build, instalar dependência **do projeto**. Sem cartão. O raio de explosão justifica.
+
+**Envelope declarado no `PLAN.md`.** O plano já passa pelo ok do Jean, no momento em que ele tem contexto total. Então o plano **declara o que a atividade precisa além do chão** ("vai acessar a API de staging", "vai mexer no docker-compose"). Aprovar o plano aprova o envelope: **o plano vira o pedido de permissão**, sem gate novo.
+
+**Fora do envelope → estaciona e pergunta**, indefinidamente. O **timeout de 10 minutos deixa de existir** — nada é negado por silêncio, e nenhuma atividade é cancelada por demora. O servidor segue com as outras.
+
+**Commit é livre na branch da atividade** — commit local não publica nada e dá histórico de qualidade. **`push` e merge continuam sendo decisão do Jean**, sempre, à parte. (Isto substitui o gate "commit único com seu ok" da [G.7.6 §1](G7.6-ATIVIDADES.md): o ok migra do commit para o `PLAN.md`, que é onde ele decide de verdade.)
+
+### 5.4 O que isso pede do `risco.ts`
+
+O classificador continua sendo o motor, mas responde uma pergunta diferente: em vez de *"dá para desfazer?"*, **"isto está dentro do envelope desta atividade?"**. A classificação de reversibilidade vira **entrada** dessa decisão, não a decisão.
+
+Efeito colateral bem-vindo: some a pressão de o classificador acertar cada comando bash. Um `find` exótico dentro da pasta do projeto passa por **onde** age, não por o classificador reconhecê-lo — o que desarma a lição 1 de §2.1 sem precisar caçar cada falso positivo.
 
 ## 6. Fase A e Fase B
 
@@ -139,14 +175,14 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 |---|---|---|
 | 8.1 | **Migração da `.IA`** para dentro dos projetos na VPS + `.git/info/exclude`; remover a injeção base64 do contexto pelo túnel | `dkt` clonado na VPS com `.IA` dentro; uma sessão de trabalho lê o `session.md` **sem** o túnel injetar nada |
 | 8.2 | **Pasta de atividade** (`atividades/` → `backlog/`), nome padronizado, `SPEC.md`/`PLAN.md` como arquivos; `PLAN.md` obrigado a ter teste por fase e critérios de aceite | uma atividade de 1 fase nasce em `atividades/`, e ao concluir aparece em `backlog/` com o nome no padrão |
-| 8.3 | **Contrato de permissão** (§5) — depende da decisão ainda aberta | uma atividade com ação irreversível pré-aprovada roda sem travar; uma fora do contrato espera o Jean |
+| 8.3 | **Contrato de permissão** (§5): estado `aguardando-jean` que estaciona sem bloquear, piso/chão/envelope, fim do timeout de 10 min | apagar e reescrever arquivo do projeto roda sem cartão; tocar algo fora da pasta estaciona a atividade e a fila segue; nada expira |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
 | 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
 | 8.6 | **Skill da metodologia** na VPS derivada do `metodologia.md` + o ritual semanal de evolução | editar o `metodologia.md`, regerar, e a mudança aparecer no comportamento do executor |
 | 8.7 | **Fase B** — daemon, fila, paralelo por worktree quando o plano permitir | duas fases independentes rodando ao mesmo tempo sem se atropelar |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
 
-Ordem pensada para cada etapa deixar a seguinte testável. 8.3 é a que trava o resto se for adiada.
+Ordem pensada para cada etapa deixar a seguinte testável. A 8.3 é a que mais muda comportamento — sem ela, toda autonomia posterior esbarra numa sessão parada esperando um clique.
 
 ## 8. Fora de escopo (de propósito)
 
