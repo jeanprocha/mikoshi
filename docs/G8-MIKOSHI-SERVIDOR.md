@@ -51,7 +51,11 @@ Não foi falha do onboarding — a foto era fiel. **O repositório andou:** quat
 
 **O repositório da DKT não é tocado — decisão do Jean, no mesmo dia.** Chegou a haver o comando pronto para tirar o `.setup-boss/` do versionamento, e ele foi descartado: mexer ali é commit visível para o time, com `push`, e nada do lado da Mikoshi depende disso. O `.setup-boss/` continua versionado em `develop`, exatamente como está.
 
-O que sobra então é **ambiguidade, não conflito**: as duas pastas convivem no clone da VPS, e a Mikoshi já provou que encontra a errada sozinha. Resolvido por declaração, nos dois lugares que ela lê — `.IA/index.md` (o contrato que toda conversa nova lê antes de tudo) e `.IA/contract/profile.yml` (`documentation.decoy: frozen_legacy`). A regra escrita lá tem uma parte que importa mais que as outras: **se a `.setup-boss/.IA` um dia parecer mais nova, ela deve dizer em voz alta em vez de trocar em silêncio** — porque isso significaria que alguém voltou a atualizar a cópia velha, e é problema a relatar, não a contornar.
+**Mas na VPS ela sai do disco** — `.setup-boss` está descontinuada, e toda documentação voltada a IA passa a ser a `.IA` da Mikoshi, em qualquer projeto. Removida com `git update-index --skip-worktree` nos 31 arquivos antes do `rm`: o git ignora a ausência local, `git status` continua limpo, e o índice e o remoto ficam intactos. Nada do repositório da DKT muda.
+
+**O achado que essa remoção destravou veio dela.** Perguntada qual documentação usava, ela respondeu `.IA/` com o critério certo — e apontou o que eu não tinha visto: o **`CLAUDE.md`, versionado, nomeia `.setup-boss/.IA/` como canônica em nove lugares**, inclusive como primeira leitura de toda sessão. E não editou o arquivo por conta própria: perguntou, porque é compartilhado com o time. Comportamento exemplar, e a razão de a remoção ter virado documentação em vez de só um `rm`.
+
+Como o `CLAUDE.md` não pode ser tocado (é do time), o ponteiro fica pendurado de propósito. Isso está escrito nos dois lugares que ela lê antes de trabalhar — `.IA/index.md` e `contract/profile.yml` (`documentation.stale_pointer`) — junto do comando para desfazer e de um aviso que importa: **se um `git pull` falhar mencionando `.setup-boss`, é para relatar**, porque significaria que a pasta continua sendo atualizada lá em cima, contradizendo o "descontinuada".
 
 ### 0.4 Série por padrão, paralelo quando o plano permitir — decisão do Jean, 2026-08-30
 
