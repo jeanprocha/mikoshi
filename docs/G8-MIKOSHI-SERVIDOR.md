@@ -159,16 +159,16 @@ code-review tudo PASS ──► documenta na pasta ──► status finalizada �
 ```
 /home/jean/
   projetos/<apelido>/          o clone de verdade
-    .IA/                       a verdade sobre o projeto (§0.3) — no .git/info/exclude
-      atividades/              o RESUMO durável de cada atividade
-  atividades/<pasta>/          atividade EM CURSO — a mesa de trabalho
-    SPEC.md  PLAN.md  prints/  ...
-  backlog/<pasta>/             atividade finalizada — o arquivo morto
+    .IA/                       conhecimento DURÁVEL do projeto (§0.3) — no .git/info/exclude
+  atividades/<slug>/           atividade EM CURSO — a mesa de trabalho
+  backlog/<slug>/              atividade finalizada — o histórico
 ```
 
-**Por que dois lugares para o histórico:** a pasta da atividade é **material de trabalho** (rascunho, prints, tentativas) e arquiva no `backlog/`. A `.IA/atividades/` guarda o **resumo durável** — o que o projeto precisa lembrar daqui a um ano. Uma é a mesa, a outra é o arquivo da empresa.
+**Uma coisa, um lugar.** A tentação era guardar um "resumo durável" da atividade também na `.IA/atividades/` — e isso é a mesma duplicação que a §0.3.1 custou caro para desfazer. **Histórico de atividade mora no `backlog/`.** A `.IA` guarda conhecimento durável: arquitetura, decisões, ambiente, padrões. Quando um arquivo de estado contém fato permanente disfarçado (uma peculiaridade da máquina, uma armadilha recorrente), ele não vai para o backlog — vai para o domínio certo da `.IA`.
 
-**Nome da pasta:** `<projeto>-<AAAA-MM-DD>-<objetivo-em-slug>` — ex.: `dkt-2026-08-30-corrige-login-expirado`. Precisa se identificar sozinha dentro do `backlog/`, onde as pastas de todos os projetos convivem.
+**Nome da pasta:** `<projeto>-<AAAA-MM-DD>-<objetivo>` — ex.: `dkt-2026-08-27-hotfix-divisao-zero-notafiscal`. Isso não é organização, é **o mecanismo de busca inteiro**: como o `session.md` só fala do presente, o passado só é encontrável pelo nome da pasta. Slug que não diz o que foi feito sem abrir é trabalho perdido.
+
+**Dentro da pasta, a organização é dela** — quantos arquivos precisar. Só dois são obrigatórios, porque o método depende deles como porta: **`SPEC.md`** (o que e por quê, antes de qualquer plano) e **`PLAN.md`** (fases, teste ao fim de cada fase, teste final, critérios de aceite — é o que o Jean aprova, e aprovar isso aprova o envelope de permissão da atividade).
 
 ## 5. O contrato de permissão — decidido 2026-08-30
 
@@ -195,12 +195,16 @@ Daí a conclusão que guia o resto: **pedir confirmação para editar arquivo de
 
 **Piso permanente — nunca liberado, nem com plano aprovado:**
 - `git push` e qualquer publicação
-- qualquer coisa **fora** de `/home/jean/projetos/<apelido>/`
+- qualquer coisa **fora** de `/home/jean`
 - sistema da VPS: serviços, pacotes globais, usuários, `sshd`
 - enviar dados para fora (POST, e-mail, upload)
-- segredos: ler ou escrever `.env`, chaves, credenciais
+- segredos: ler ou escrever `.env`, chaves (`~/.ssh`), credenciais (`~/.claude/.credentials.json`)
 
-**Chão livre — dentro da pasta do projeto, na branch da atividade:** editar, criar, apagar, rodar teste, rodar build, instalar dependência **do projeto**. Sem cartão. O raio de explosão justifica.
+**Chão livre — `/home/jean` inteiro, na branch da atividade:** editar, criar, apagar, rodar teste, rodar build, instalar dependência **do projeto**. Sem cartão. O raio de explosão justifica.
+
+> **A fronteira era `projetos/<apelido>/` e foi ampliada em 2026-08-30**, quando a §4 mostrou que atividade escreve em `/home/jean/atividades/` — **fora** do projeto. Do jeito anterior, toda atividade estacionaria pedindo permissão para escrever o próprio `SPEC.md`.
+>
+> Decisão do Jean: *"a VPS inteira é o corpo da Mikoshi"* — a fronteira vira `/home/jean`, e a gente observa. Note que isso **não** afrouxa os segredos: `~/.ssh/id_ed25519_sfadkt` e `~/.claude/.credentials.json` estão dentro de `/home/jean` e continuam proibidos pela regra de segredos, não pela de caminho. O corpo é dela; as chaves não são dela para ler.
 
 **Envelope declarado no `PLAN.md`.** O plano já passa pelo ok do Jean, no momento em que ele tem contexto total. Então o plano **declara o que a atividade precisa além do chão** ("vai acessar a API de staging", "vai mexer no docker-compose"). Aprovar o plano aprova o envelope: **o plano vira o pedido de permissão**, sem gate novo.
 
