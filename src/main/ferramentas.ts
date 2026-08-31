@@ -1,6 +1,5 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
-import { existsSync, readFileSync } from 'fs'
-import { basename, join } from 'path'
+import { basename } from 'path'
 import { z } from 'zod'
 import type { MikoshiEvent } from '../shared/types'
 import type { AtividadeService } from './atividades'
@@ -400,9 +399,21 @@ export function criarFerramentas(
         async ({ pasta, pedido, modelo }) => {
           try {
             // Apelido registrado tem prioridade sobre interpretação como caminho.
+            // O contrato do executor vai junto — sem ele a sessão avulsa era
+            // CEGA: não sabia que existe uma .IA no projeto nem onde procurá-la
+            // (achado testando a 8.1a, docs/G8-MIKOSHI-SERVIDOR.md §0.3.3).
+            // Enquanto o CLAUDE.md do repositório apontava para a documentação,
+            // era o roteamento do repo que sustentava este caminho — acoplamento
+            // que a §0.3.2 proibiu.
+            const { executor } = carregarMetodologia(metodologiaPath)
             const projeto = projetos.obter(pasta)
             if (projeto && projeto.host !== 'local') {
-              const { resultado: resumo } = await trabalho.executar(projeto, pedido, modelo)
+              const { resultado: resumo } = await trabalho.executar(
+                projeto,
+                pedido,
+                modelo,
+                executor
+              )
               return { content: [{ type: 'text' as const, text: resumo }] }
             }
             const pastaReal = projeto ? projeto.pasta : pasta
@@ -415,7 +426,8 @@ export function criarFerramentas(
               lixeira,
               log,
               emit,
-              registrarEspelho: (item) => trabalho.registrarNoEspelho(apelidoEspelho, item)
+              registrarEspelho: (item) => trabalho.registrarNoEspelho(apelidoEspelho, item),
+              contrato: executor
             })
             return { content: [{ type: 'text' as const, text: resumo }] }
           } catch (err) {
@@ -575,19 +587,13 @@ export function criarFerramentas(
           const instrucaoFinal = instrucao ?? check.fase.instrucao
           atividades.marcarFaseEmCurso(apelido, numero, instrucaoFinal)
 
-          const ia = projetos.pastaIA(apelido)
-          const sessionMd = existsSync(join(ia, 'state', 'session.md'))
-            ? readFileSync(join(ia, 'state', 'session.md'), 'utf8')
-            : ''
-          const indexMd = existsSync(join(ia, 'index.md'))
-            ? readFileSync(join(ia, 'index.md'), 'utf8')
-            : ''
+          // A .IA NÃO é mais injetada aqui. Ela vive dentro do projeto, na
+          // máquina onde o executor roda (docs/G8-MIKOSHI-SERVIDOR.md §0.3), e
+          // o contrato diz onde ler. Isto era um recorte lido no Windows e
+          // empurrado em base64 pelo túnel — o que estourava o limite de linha
+          // de comando e obrigou pedido e prompt a irem por stdin (G7.6).
           const { executor } = carregarMetodologia(metodologiaPath)
-          const systemPrompt = [
-            executor,
-            sessionMd ? `\n\n## Estado do projeto (state/session.md)\n\n${sessionMd}` : '',
-            indexMd ? `\n\n## Índice da documentação (index.md)\n\n${indexMd}` : ''
-          ].join('')
+          const systemPrompt = `${executor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.`
 
           try {
             const { resultado, custoUsd } = await trabalho.executar(

@@ -27,6 +27,13 @@ export type DepsProjeto = {
   emit: (evt: MikoshiEvent) => void
   /** Empurra um item no espelho de trabalho (docs/G7.8-PALCO.md §7.8.5) — já vem com o apelido/identificador amarrado (ver ferramentas.ts). */
   registrarEspelho: (item: ItemTrabalho) => void
+  /**
+   * Contrato do executor (`~/Mikoshi/metodologia.md`) — o MESMO que a ponte
+   * injeta na sessão remota. Sem ele a sessão local não sabe que existe uma
+   * `.IA` no projeto (docs/G8-MIKOSHI-SERVIDOR.md §0.3.3); com ele, os dois
+   * caminhos passam a se comportar igual.
+   */
+  contrato?: string
 }
 
 /** content de bloco (Messages API) vem string OU array — normaliza para texto, igual à ponte. */
@@ -147,7 +154,8 @@ export async function trabalharNoProjeto(
         `Você é a Mikoshi trabalhando temporariamente no projeto em ${pasta}, a pedido do Jean. ` +
         'Faça o que foi pedido. Ao terminar (ou se travar em algo que impeça continuar), ' +
         'termine sua última resposta com um resumo curto e direto em português — é só isso ' +
-        'que volta para a conversa principal com o Jean.',
+        'que volta para a conversa principal com o Jean.' +
+        (deps.contrato ? `\n\n---\n\n${deps.contrato}` : ''),
       hooks: { PreToolUse: [{ hooks: [preToolUse] }] }
     }
   })
