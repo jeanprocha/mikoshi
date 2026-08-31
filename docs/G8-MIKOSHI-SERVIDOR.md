@@ -690,6 +690,31 @@ No mesmo primeiro ciclo real, ela **concluiu sem commitar e sem dizer nada**. N�
 
 **E o teste esbarrou num deadlock que já estava lá.** `acrescentar_fase` **aceita** os estados `review` e `consolidacao` e responde *"a atividade segue em executando"*, mas `executar_fase` **recusa** neles: a fase nova entra e não roda, `concluir_atividade` recusa por fase pendente, e a arquiteta (corretamente) se nega a marcar `ok` um commit inexistente. Fim de linha. O agravante é o que explica: **nada no código atribui `review` ou `consolidacao` a `a.estado`** — são estados declarados e inalcançáveis, e a única forma de chegar neles é alguém escrever à mão no `atividade.json`. Não corrigido; fica anotado como a próxima pedra.
 
+### Os estados fantasma, e o gate que só mostrava a versão polida — 2026-08-31
+
+Três achados do mesmo ciclo, fechados juntos.
+
+**Os estados fantasma.** `EstadoAtividade` declarava `review` e `consolidacao`, e **nenhuma linha do código atribuía nenhum dos dois**. Só se chegava neles editando o `atividade.json` à mão — e chegar era beco sem saída: `acrescentarFases` os aceitava e respondia *"a atividade segue em executando"*, enquanto `podeExecutarFase` os recusava. A fase nova entrava, não rodava, `concluir` recusava por fase pendente, e a arquiteta (certa) se negava a marcar `ok` um trabalho que não aconteceu.
+
+Sumiram, em vez de virarem transições de verdade, porque **review e consolidação não são estados — são passos** (os itens 5 e 6 do contrato, feitos com o plano aprovado e as fases andando). Um estado que ninguém atinge é uma segunda história sobre o ciclo, contada ao lado do código e livre para discordar dele (§0.3.2). E o `acrescentar_fase` passou a exigir exatamente o mesmo estado que o `executar_fase`: era a diferença entre os dois que fechava a saída.
+
+**O modelo da arquiteta.** O item 8 dizia, com todas as letras, que *"Opus fica reservado SÓ para a geração do plano (`definir_fases`)"*. Impossível de honrar: `definir_fases` é uma ferramenta dela mesma, chamada de dentro da própria sessão — ela não se promove no meio do turno. E o `entregar_a_arquiteta` **não expunha parâmetro de modelo**, então toda atividade nascia em Sonnet. A regra estava escrita parecendo obedecida e era inerte.
+
+Consertado dos dois lados: a ferramenta ganhou o parâmetro (o modelo da arquiteta vale para o ciclo inteiro, e subir custa dinheiro do Jean, então se pede a ele), e o item 8 passou a dizer o que é verdade — o modelo dela vem no hand-off, o que ela escolhe é o das sessões que abre (`executar_fase`, `revisar_mudanca`). **Descartado:** uma sessão Opus dedicada só ao plano, no formato do `revisar_mudanca`. O plano não nasce numa chamada — ele se forma ao longo do discovery, e uma sessão à parte teria de refazer tudo o que ela aprendeu. Fica anotado como possível, não como pendência.
+
+**E o gate só mostrava a versão polida.** No primeiro ciclo real, ela decidiu **pular o review** — *"não há lógica de produto em jogo, só texto"* — e isso ficou num evento de texto no meio do fluxo, **sem nunca chegar ao gate**. O plano foi apresentado sem mencionar que um passo do método tinha sido retirado. O gate é escrito por quem escreveu o plano, então ele apresenta o plano no melhor estado possível; o que falta ali é justamente o que foi decidido em silêncio.
+
+Duas metades, no mesmo formato que já resolveu o review cego — uma declarada, outra medida:
+
+1. **`decisoes` virou campo obrigatório do `aprovar_plano`**: o que ela escolheu sem ser pedido, o que interpretou de um pedido ambíguo, e principalmente o que **tirou** do método. `"nada"` é resposta legítima; a seção aparece sempre, mesmo assim — uma seção que some quando não há o que dizer treina o leitor a não procurá-la.
+2. **O pedido original é grudado no gate pela PONTE**, literal, sem passar por ela. É por ele que se vê a distância entre o que o Jean pediu e o que ela entendeu — foi assim que o "projeto mikoshi-ponte" (ele tinha dito outro) apareceu, e só porque quem lia o gate tinha a mensagem dele ao lado.
+
+**O aceite**, com um pedido propositalmente vago (*"documenta o ritmo da Mikoshi num arquivo do projeto"*). O gate voltou com as duas seções, e a primeira decisão declarada foi:
+
+> *"o arquivo vai em `notas/RITMO.md`, não na raiz versionada — segui o precedente do `notas/VIGIA.md`… **Se você preferir isso versionado, eu movo.**"*
+
+Que é **exatamente** o que, um ciclo antes, virou o "concluiu sem commit" descoberto só depois do fato. O mesmo defeito, agora visível antes de a fase rodar — e com ela mesma oferecendo o desfazer.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |

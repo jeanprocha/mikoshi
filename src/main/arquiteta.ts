@@ -431,9 +431,15 @@ export function criarFerramentasArquiteta(
             .min(20)
             .describe(
               'O plano apresentado ao Jean, em português e por extenso: as fases, o que cada uma entrega, o teste de cada uma, e o que a atividade vai precisar além do chão de permissão (§5.3). É isto que ele lê para decidir.'
+            ),
+          decisoes: z
+            .string()
+            .min(3)
+            .describe(
+              'O que você decidiu SOZINHA — e é a pergunta mais importante deste gate. O que escolheu sem ele ter pedido (uma tecnologia, um recorte, um arquivo a mais ou a menos), o que interpretou de um pedido ambíguo, e principalmente o que você TIROU do método (pular o review, não testar algo, juntar duas fases). "Nada" é resposta legítima quando o plano é literalmente o que ele pediu. O que não pode é ele aprovar sem saber o que você resolveu por conta própria.'
             )
         },
-        async ({ resumo }) => {
+        async ({ resumo, decisoes }) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           if (a.estado !== 'aguardando-ok') {
@@ -441,7 +447,13 @@ export function criarFerramentasArquiteta(
               `estado atual é "${a.estado}", não "aguardando-ok" — chame definir_fases antes de pedir o ok`
             )
           }
-          const resposta = await opts.perguntar({ tipo: 'gate-plano', texto: resumo })
+          // Seção própria e sempre presente, mesmo em "nada": o defeito que
+          // ela conserta é de OMISSÃO, e uma seção que some quando não há o que
+          // dizer treina o Jean a não procurá-la (§6.7).
+          const resposta = await opts.perguntar({
+            tipo: 'gate-plano',
+            texto: `${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}`
+          })
           if (resposta.aprovado !== true) {
             return texto(
               `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo.`

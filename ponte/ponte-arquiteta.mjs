@@ -73,6 +73,18 @@ let sessaoAtual = sessaoArg || null
  * outra dúvida qualquer.
  */
 let respostaPrevia = null
+/**
+ * O pedido do Jean como ele chegou, guardado para ser grudado no gate do plano.
+ *
+ * A metade MEDIDA do conserto de §6.7: o `decisoes` do `aprovar_plano` obriga a
+ * arquiteta a declarar o que decidiu sozinha, mas quem responde é ela — e o
+ * defeito original foi justamente uma escolha que não chegou ao gate. O pedido
+ * original não passa por ela: sai daqui, literal, e é por ele que o Jean vê a
+ * distância entre o que pediu e o que ela entendeu. Foi assim que o "projeto
+ * mikoshi-ponte" (ele tinha dito outro) apareceu no primeiro ciclo real — e só
+ * porque quem lia o gate tinha a mensagem dele ao lado.
+ */
+let pedidoOriginal = ''
 
 /**
  * O canal de pergunta (§C da 8.4b).
@@ -95,7 +107,11 @@ function perguntar({ tipo, texto }) {
     enviar({ event: 'resposta', id, tipo, ...resposta, previa: true })
     return Promise.resolve(resposta)
   }
-  const pergunta = { id, tipo, texto, em: new Date().toISOString() }
+  const corpo =
+    tipo === 'gate-plano' && pedidoOriginal.trim()
+      ? `${texto}\n\n---\n\n**O pedido, como o Jean escreveu:**\n\n> ${pedidoOriginal.trim().replace(/\n/g, '\n> ')}`
+      : texto
+  const pergunta = { id, tipo, texto: corpo, em: new Date().toISOString() }
   try {
     // A resposta de uma pergunta anterior que ficou para trás envenenaria
     // esta: some antes de perguntar.
@@ -249,6 +265,7 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
 })
 
 async function main({ pedido, projeto, home }) {
+  pedidoOriginal = pedido || ''
   const criar = await carregarFerramentas()
   if (!criar) process.exit(1)
   const contratos = await carregarContratosDaVps(home)

@@ -55,9 +55,26 @@ export type EstadoAtividade =
   | 'spec'
   | 'plano'
   | 'aguardando-ok'
+  /**
+   * Plano aprovado, fases rodando — e é aqui que a atividade fica até fechar.
+   *
+   * **`review` e `consolidacao` moravam aqui e saíram** (2026-08-31): eram
+   * estados declarados e INALCANÇÁVEIS — nenhuma linha do código atribuía
+   * nenhum dos dois a `a.estado`, então só se chegava neles editando o
+   * `atividade.json` à mão. E chegar era uma armadilha: `acrescentarFases` os
+   * aceitava e respondia "a atividade segue em executando", enquanto
+   * `podeExecutarFase` os recusava. A fase nova entrava, não rodava, `concluir`
+   * recusava por fase pendente, e a arquiteta (certa) se negava a marcar `ok`
+   * um trabalho que não aconteceu. Fim de linha, sem saída.
+   *
+   * Sumiram em vez de virarem transições de verdade porque review e
+   * consolidação **não são estados, são passos** — os itens 5 e 6 do contrato,
+   * feitos com o plano aprovado e as fases andando. Um estado que ninguém
+   * atinge é uma segunda história sobre o ciclo, contada ao lado do código e
+   * livre para discordar dele (§0.3.2). Se um dia a dock precisar mostrar "ela
+   * está revisando", isso é feature nova e nasce com quem a escreva.
+   */
   | 'executando'
-  | 'review'
-  | 'consolidacao'
   | 'concluida'
   | 'cancelada'
 
@@ -551,7 +568,11 @@ export class AtividadeService {
   ): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
-    if (a.estado !== 'executando' && a.estado !== 'review' && a.estado !== 'consolidacao') {
+    // Um estado só, e o MESMO que o `podeExecutarFase` exige. Era essa
+    // diferença — aceitar aqui o que lá é recusado — que fechava a saída (ver
+    // `EstadoAtividade`): acrescentar uma fase que nunca poderia rodar deixa a
+    // atividade sem como avançar e sem como fechar.
+    if (a.estado !== 'executando') {
       return {
         ok: false,
         mensagem: `acrescentar_fase é para plano JÁ APROVADO — no estado "${a.estado}" o plano ainda está sendo escrito, use definir_fases`
