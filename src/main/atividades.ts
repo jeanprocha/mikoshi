@@ -13,6 +13,16 @@ import type { ResumoAtividade } from '../shared/types'
 export type EstadoFase = 'pendente' | 'em-curso' | 'ok' | 'falhou'
 
 export type Fase = {
+  /**
+   * IDENTIDADE, não posição — e isso é a trava da etapa 8.5.
+   *
+   * A ordem de execução é a ordem do array; o número nunca é reatribuído. Uma
+   * fase acrescentada no meio ganha o próximo número livre e fica onde deve
+   * rodar, o que deixa a lista com números fora de sequência (1, 2, 6, 3…) e é
+   * o preço combinado: renumerar é reescrever fase já concluída, e aí o
+   * checklist passa a mentir sobre o que a arquiteta julgou
+   * (docs/G8-MIKOSHI-SERVIDOR.md §6.4).
+   */
   numero: number
   nome: string
   instrucao: string
@@ -32,6 +42,16 @@ export type Fase = {
 }
 
 export type EstadoAtividade =
+  /**
+   * Nasceu de um achado de OUTRO objetivo e está esperando a vez (etapa 8.5).
+   *
+   * Existe por causa da trava de uma atividade ativa por projeto: o achado
+   * aparece no meio de outra atividade, e sequestrar a atividade em curso para
+   * caber nele é justamente o que a §4.1 proíbe. "Registrar sem iniciar"
+   * guarda o trabalho com pasta, SPEC e vínculo — e `obterAtiva` ignora este
+   * estado, então a trava continua valendo sem exceção nenhuma.
+   */
+  | 'registrada'
   | 'spec'
   | 'plano'
   | 'aguardando-ok'
@@ -63,6 +83,25 @@ export type Atividade = {
    * enquanto viva, `~/backlog/<slug>` depois de fechada.
    */
   pasta: string
+  /**
+   * De quem esta atividade nasceu (etapa 8.5) — o lado "de onde vim" do
+   * vínculo. O outro lado é o `gerou` da origem: os dois são gravados na mesma
+   * chamada, porque um vínculo que só existe de um lado é o que faz o achado
+   * sumir (quem abre a pasta filha não sabe o contexto, ou quem lê a origem não
+   * sabe que sobrou trabalho).
+   */
+  origem?: VinculoAtividade
+  /** O que esta atividade gerou e ficou registrado esperando a vez (etapa 8.5). */
+  gerou?: VinculoAtividade[]
+}
+
+/** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
+export type VinculoAtividade = {
+  slug: string
+  titulo: string
+  /** Por que isto é OUTRO objetivo, e não uma fase daqui — o critério da §6.4, escrito. */
+  motivo: string
+  em: string
 }
 
 /** Os dois artefatos que o método exige como porta; o resto da pasta é dela (G8 §4). */
@@ -197,9 +236,33 @@ export class AtividadeService {
       if (!a) continue
       if (a.apelido !== this.opts.projeto.apelido) continue
       if (a.estado === 'concluida' || a.estado === 'cancelada') continue
+      // `registrada` NÃO conta como ativa (etapa 8.5): ela tem pasta e vínculo,
+      // mas ninguém está trabalhando nela. É o que permite registrar um achado
+      // de outro objetivo no meio de uma atividade sem ter duas ativas.
+      if (a.estado === 'registrada') continue
       return a
     }
     return null
+  }
+
+  /** As sub-atividades registradas e ainda não assumidas, deste projeto. */
+  listarRegistradas(): Atividade[] {
+    let pastas: string[] = []
+    try {
+      pastas = readdirSync(this.raizAtividades, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+    } catch {
+      return []
+    }
+    const achadas: Atividade[] = []
+    for (const nome of pastas.sort()) {
+      const a = this.lerEstado(join(this.raizAtividades, nome))
+      if (!a) continue
+      if (a.apelido !== this.opts.projeto.apelido) continue
+      if (a.estado === 'registrada') achadas.push(a)
+    }
+    return achadas
   }
 
   private lerEstado(pasta: string): Atividade | null {
@@ -252,9 +315,27 @@ export class AtividadeService {
    * exata, sem depender de casar título (que o Jean pode ter editado).
    */
   private marcarNoSession(a: Atividade, presente: boolean): void {
-    const caminho = this.caminhoIA('state/session.md')
-    const abre = `<!-- atividade:${a.slug} -->`
-    const fecha = `<!-- /atividade:${a.slug} -->`
+    this.blocoMarcado(
+      this.caminhoIA('state/session.md'),
+      `atividade:${a.slug}`,
+      presente
+        ? `## ${a.titulo}\n\n${a.objetivo.trim()}\n\nEstado: **${a.estado}** · pasta: \`${a.pasta}\``
+        : null
+    )
+  }
+
+  /**
+   * Troca (ou remove) um bloco delimitado por marcador HTML num `.md` da `.IA`.
+   *
+   * Marcador em vez de casar título porque a remoção precisa ser exata: o Jean
+   * edita esses arquivos à mão, e um `replace` por texto erraria o alvo depois
+   * da primeira edição dele. Falhar aqui NÃO derruba a atividade — estes
+   * arquivos são conveniência para a próxima sessão; a verdade mora na pasta
+   * da atividade.
+   */
+  private blocoMarcado(caminho: string, chave: string, conteudo: string | null): void {
+    const abre = `<!-- ${chave} -->`
+    const fecha = `<!-- /${chave} -->`
     let atual = ''
     try {
       atual = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
@@ -262,16 +343,60 @@ export class AtividadeService {
       atual = ''
     }
     const semBloco = atual.replace(new RegExp(`\\n*${abre}[\\s\\S]*?${fecha}\\n*`, 'g'), '\n')
-    const conteudo = presente
-      ? `${semBloco.trimEnd()}\n\n${abre}\n## ${a.titulo}\n\n${a.objetivo.trim()}\n\nEstado: **${a.estado}** · pasta: \`${a.pasta}\`\n${fecha}\n`
-      : `${semBloco.trimEnd()}\n`
+    const texto =
+      conteudo === null
+        ? `${semBloco.trimEnd()}\n`
+        : `${semBloco.trimEnd()}\n\n${abre}\n${conteudo}\n${fecha}\n`
     try {
       mkdirSync(dirname(caminho), { recursive: true })
-      writeFileSync(caminho, conteudo, 'utf8')
+      writeFileSync(caminho, texto, 'utf8')
     } catch {
-      // O session.md é conveniência para a próxima sessão; falhar aqui não
-      // pode derrubar a atividade, que vive na própria pasta.
+      // Ver acima: conveniência, não fonte da verdade.
     }
+  }
+
+  /**
+   * O registro vivo de dívida do projeto (`.IA/state/backlog.md`).
+   *
+   * Reusado, e não inventado: foi para lá que a reorganização da §4.1 promoveu
+   * as seis pendências soltas do DKT. Uma sub-atividade registrada é
+   * exatamente isso — trabalho reconhecido que ainda não começou —, e o lugar
+   * onde ela precisa ser vista é o mesmo lugar onde o Jean já olha a dívida. O
+   * `session.md` fica de fora de propósito: ele fala só do que está VIVO
+   * agora, e foi acrescentando o que não está que ele virou log de 1639 linhas.
+   */
+  private marcarNoBacklogDoProjeto(a: Atividade, presente: boolean): void {
+    const origem = a.origem ? ` (achado durante \`${a.origem.slug}\`)` : ''
+    this.blocoMarcado(
+      this.caminhoIA('state/backlog.md'),
+      `sub-atividade:${a.slug}`,
+      presente
+        ? `- **${a.titulo}**${origem} — ${a.objetivo.trim().split('\n')[0]}\n  - registrada, ainda não começou · pasta: \`${a.pasta}\``
+        : null
+    )
+  }
+
+  /**
+   * `<projeto>-<data>-<objetivo>`: a pasta convive no backlog com as de todos
+   * os projetos, e o nome é a única busca do passado (G8 §4).
+   *
+   * O sufixo numérico existe desde a 8.5: com sub-atividade registrada,
+   * passou a haver pasta ocupada por trabalho que ainda não começou, e reusar
+   * o slug sobrescreveria o `atividade.json` dela — o achado sumiria em
+   * silêncio, que é exatamente o que a etapa existe para impedir.
+   */
+  private novoSlug(titulo: string): { slug: string; pasta: string } {
+    const base = `${this.opts.projeto.apelido}-${hojeISO()}-${slugificar(titulo)}`
+    let slug = base
+    let n = 1
+    while (
+      existsSync(join(this.raizAtividades, slug)) ||
+      existsSync(join(this.raizBacklog, slug))
+    ) {
+      n += 1
+      slug = `${base}-${n}`
+    }
+    return { slug, pasta: join(this.raizAtividades, slug) }
   }
 
   /** Abre uma atividade nova. Recusa se já houver uma ativa para o projeto (uma de cada vez, de propósito). */
@@ -293,11 +418,7 @@ export class AtividadeService {
       }
     }
 
-    const hoje = hojeISO()
-    // <projeto>-<data>-<objetivo>: a pasta convive no backlog com as de todos
-    // os projetos, e o nome é a única busca do passado (G8 §4).
-    const slug = `${this.opts.projeto.apelido}-${hoje}-${slugificar(titulo)}`
-    const pasta = join(this.raizAtividades, slug)
+    const { slug, pasta } = this.novoSlug(titulo)
 
     const atividade: Atividade = {
       apelido: this.opts.projeto.apelido,
@@ -369,12 +490,7 @@ export class AtividadeService {
     this.salvar(a)
     this.avisar(a)
 
-    const checklist = a.fases
-      .map(
-        (f) =>
-          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}`
-      )
-      .join('\n')
+    const checklist = this.checklist(a)
     // Vai para o PLAN.md, não para a história: o plano é o documento que o
     // Jean aprova, e aprovar ele aprova o envelope de permissão (G8 §4/§5.3).
     // A revisão é APENDADA, não substitui: o plano descartado e o porquê da
@@ -387,6 +503,109 @@ export class AtividadeService {
     return {
       ok: true,
       mensagem: `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO} — complete o teste de cada fase, o teste final e os critérios de aceite (registrar_atividade com seção "plano") e então chame aprovar_plano, que leva o plano ao Jean e espera a resposta dele`
+    }
+  }
+
+  /** O checklist como ele vai para o `PLAN.md` — na ordem de execução, que é a ordem do array. */
+  private checklist(a: Atividade): string {
+    const marca = (f: Fase): string => (f.estado === 'ok' ? 'x' : ' ')
+    return a.fases
+      .map(
+        (f) =>
+          `${f.numero}. [${marca(f)}] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}`
+      )
+      .join('\n')
+  }
+
+  /** Uma fase que já rodou (passou, está rodando, ou falhou e deixou evidência) — o que não pode ser mexido. */
+  private jaRodou(f: Fase): boolean {
+    return f.estado !== 'pendente' || f.tentativa > 1 || !!f.evidencia
+  }
+
+  /**
+   * ACRESCENTA fase(s) a um plano já aprovado, sem tocar no que passou
+   * (etapa 8.5, docs/G8-MIKOSHI-SERVIDOR.md §6.4).
+   *
+   * **Por que é um método/ferramenta separado do `definir_fases`, e não um
+   * parâmetro dele.** As duas semânticas são opostas: `definirFases` recebe o
+   * plano INTEIRO e substitui; aqui a entrada é só o que é novo. Fundi-las
+   * significaria que a mesma chamada às vezes substitui e às vezes acrescenta,
+   * e o que decidiria seria o estado da atividade — ou seja, o modelo teria de
+   * mandar o array completo no momento certo para não apagar nada. É
+   * exatamente a classe de acidente que as travas desta classe existem para
+   * tornar impossível (G7.6 §0.1: "o rigor mora nas travas, não na esperança
+   * de o modelo se comportar"). Separadas, NENHUMA entrada possível de
+   * `acrescentar_fase` apaga uma fase concluída, e `definir_fases` continua
+   * recusando depois da aprovação. O erro fica inalcançável em vez de
+   * improvável.
+   *
+   * O que ela protege, em concreto:
+   * - número nunca é reatribuído (ver `Fase.numero`);
+   * - a fase nova não pode ser posta ANTES de nada que já rodou — senão a
+   *   ordem passaria a contar uma história que não aconteceu.
+   */
+  acrescentarFases(
+    fases: Array<{ nome: string; instrucao: string; teste: string }>,
+    motivo: string,
+    depoisDa?: number
+  ): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'executando' && a.estado !== 'review' && a.estado !== 'consolidacao') {
+      return {
+        ok: false,
+        mensagem: `acrescentar_fase é para plano JÁ APROVADO — no estado "${a.estado}" o plano ainda está sendo escrito, use definir_fases`
+      }
+    }
+    if (fases.length === 0) return { ok: false, mensagem: 'nada para acrescentar' }
+
+    // Onde entra. Sem `depoisDa`, entra no fim — o caso comum: o teste da fase
+    // N revelou trabalho que serve ao mesmo objetivo e vem depois.
+    let corte = a.fases.length
+    if (depoisDa !== undefined) {
+      const i = a.fases.findIndex((f) => f.numero === depoisDa)
+      if (i === -1) return { ok: false, mensagem: `não existe a fase ${depoisDa}` }
+      corte = i + 1
+      const rodou = a.fases.slice(corte).find((f) => this.jaRodou(f))
+      if (rodou) {
+        return {
+          ok: false,
+          mensagem: `não dá para entrar depois da fase ${depoisDa}: a fase ${rodou.numero} ("${rodou.nome}") vem adiante e já rodou — a fase nova só pode entrar depois de tudo que já foi executado`
+        }
+      }
+    }
+
+    let proximo = a.fases.reduce((max, f) => Math.max(max, f.numero), 0)
+    const novas: Fase[] = fases.map((f) => ({
+      numero: ++proximo,
+      nome: f.nome,
+      instrucao: f.instrucao,
+      teste: f.teste,
+      estado: 'pendente',
+      tentativa: 1
+    }))
+    a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
+    this.salvar(a)
+    this.avisar(a)
+
+    const lista = novas
+      .map(
+        (f) =>
+          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}`
+      )
+      .join('\n')
+    // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois
+    // vê o plano original, o que apareceu no meio e POR QUE isso é o mesmo
+    // objetivo — o critério da §6.4 fica escrito, não implícito.
+    this.apendar(
+      a,
+      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n\n${lista}\n\n**Checklist completo agora** (na ordem de execução; os números são identidade, não posição):\n\n${this.checklist(a)}\n`,
+      ARQUIVO_PLANO
+    )
+    const numeros = novas.map((f) => f.numero).join(', ')
+    return {
+      ok: true,
+      mensagem: `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. A atividade segue em "executando".`
     }
   }
 
@@ -427,7 +646,8 @@ export class AtividadeService {
         mensagem: `estado atual é "${a.estado}" — a atividade precisa estar "executando" (plano aprovado) para rodar fases`
       }
     }
-    const fase = a.fases.find((f) => f.numero === numero)
+    const indice = a.fases.findIndex((f) => f.numero === numero)
+    const fase = indice === -1 ? undefined : a.fases[indice]
     if (!fase)
       return {
         ok: false,
@@ -436,11 +656,18 @@ export class AtividadeService {
     if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} já está concluída` }
     if (fase.estado === 'em-curso')
       return { ok: false, mensagem: `a fase ${numero} já está em curso` }
-    const anterior = a.fases.find((f) => f.numero === numero - 1)
+    // A anterior é a que vem antes NA LISTA, não a de número − 1: desde a 8.5
+    // o número é identidade e não posição, então uma fase acrescentada no meio
+    // tem número maior que a que a sucede (ver `Fase.numero`).
+    const anterior = indice > 0 ? a.fases[indice - 1] : undefined
     if (anterior && anterior.estado !== 'ok') {
       return {
         ok: false,
-        mensagem: `a fase ${numero - 1} ainda não foi concluída — fases rodam em ordem`
+        // `anterior.numero`, e não `numero - 1`: com a 8.5 o número é
+        // identidade, então a fase que vem antes na lista pode ter qualquer
+        // número — dizer "a fase 1" quando a pendente é a 4 manda a arquiteta
+        // procurar a coisa errada.
+        mensagem: `a fase ${anterior.numero} ("${anterior.nome}") ainda não foi concluída — fases rodam na ordem do plano`
       }
     }
     return { ok: true, mensagem: 'pode executar', fase, atividade: a }
@@ -521,6 +748,123 @@ export class AtividadeService {
   }
 
   /**
+   * O achado que serve a OUTRO objetivo (etapa 8.5, §6.4): vira atividade
+   * nova, **registrada e não iniciada**.
+   *
+   * **Por que registrar sem iniciar, e não um segundo slot de "ativa".** A
+   * trava de uma atividade ativa por projeto não é burocracia: é o que impede
+   * duas sessões de executor escrevendo na mesma árvore de trabalho, e é o que
+   * mantém o `session.md` falando de uma coisa só. Abrir exceção para
+   * sub-atividade seria criar um segundo caminho que precisa se comportar
+   * igual ao primeiro — a divergência que a §0.3.2 proibiu. Então a
+   * sub-atividade nasce completa (pasta, SPEC, vínculo dos dois lados) e
+   * **fora** do que `obterAtiva` enxerga: nada muda na trava, e o achado não
+   * se perde porque tem pasta em `atividades/` e linha no registro vivo de
+   * dívida do projeto (`.IA/state/backlog.md`, §4.1).
+   *
+   * A alternativa de só anotar no `historico.md` da origem foi descartada: o
+   * achado morreria junto com a pasta indo para o `backlog/`, e ninguém procura
+   * dívida dentro de atividade encerrada.
+   */
+  registrarSubAtividade(
+    titulo: string,
+    objetivo: string,
+    motivo: string
+  ): { ok: boolean; mensagem: string; slug?: string } {
+    const origem = this.obterAtiva()
+    if (!origem) {
+      return {
+        ok: false,
+        mensagem:
+          'sem atividade ativa — sub-atividade nasce DE uma atividade em curso; para trabalho novo e solto use iniciar_atividade'
+      }
+    }
+    const { slug, pasta } = this.novoSlug(titulo)
+    const agora = new Date().toISOString()
+
+    const filha: Atividade = {
+      apelido: this.opts.projeto.apelido,
+      slug,
+      titulo,
+      objetivo,
+      estado: 'registrada',
+      fases: [],
+      criadaEm: agora,
+      custoTotalUsd: 0,
+      pasta,
+      origem: { slug: origem.slug, titulo: origem.titulo, motivo, em: agora }
+    }
+
+    mkdirSync(pasta, { recursive: true })
+    // A SPEC da filha já nasce dizendo de onde veio: quem abrir essa pasta
+    // daqui a duas semanas precisa do contexto do achado, não só do título.
+    writeFileSync(
+      join(pasta, ARQUIVO_SPEC),
+      `# ${titulo}\n\n> SPEC — o que precisa ser feito e por quê. Complete interrogando antes de planejar.\n\n## Origem\n\nAchado durante a atividade **${origem.titulo}** (\`${origem.slug}\`), em ${agora}.\n\n**Por que virou atividade separada, e não uma fase daquela:** ${motivo.trim()}\n\n## Objetivo\n\n${objetivo.trim()}\n`,
+      'utf8'
+    )
+    this.salvar(filha)
+    this.marcarNoBacklogDoProjeto(filha, true)
+
+    // O outro lado do vínculo. Gravado na MESMA chamada, de propósito: vínculo
+    // que depende de uma segunda ferramenta ser lembrada é vínculo que fica
+    // pela metade.
+    origem.gerou = [...(origem.gerou ?? []), { slug, titulo, motivo, em: agora }]
+    this.salvar(origem)
+    this.apendar(
+      origem,
+      `\n## Achado que virou outra atividade (${horaAgora()})\n\n**${titulo}** → \`${slug}\`\n\n**Por que é outro objetivo:** ${motivo.trim()}\n\n**Objetivo dela:** ${objetivo.trim()}\n\nRegistrada, ainda não iniciada — a trava de uma atividade ativa por projeto continua valendo.\n`
+    )
+
+    return {
+      ok: true,
+      mensagem: `sub-atividade "${titulo}" registrada em ${pasta} (estado: registrada), vinculada a "${origem.titulo}" — ela NÃO começou e não ocupa a vaga de atividade ativa. Quando esta aqui fechar, assumir_atividade("${slug}") começa a SPEC dela.`,
+      slug
+    }
+  }
+
+  /**
+   * `registrada` → `spec`: assume uma sub-atividade que estava esperando a vez.
+   *
+   * É aqui que a trava volta a valer — e é por isso que ela existe deste lado
+   * em vez de no registro: registrar é barato e pode acontecer no meio de
+   * qualquer coisa; COMEÇAR é que disputa a vaga.
+   */
+  assumir(slug: string): { ok: boolean; mensagem: string } {
+    const ativa = this.obterAtiva()
+    if (ativa) {
+      return {
+        ok: false,
+        mensagem: `já existe uma atividade ativa em "${this.opts.projeto.apelido}" ("${ativa.titulo}", estado ${ativa.estado}) — conclua ou cancele antes de assumir outra`
+      }
+    }
+    const a = this.lerEstado(join(this.raizAtividades, slug))
+    if (!a || a.apelido !== this.opts.projeto.apelido) {
+      const disponiveis = this.listarRegistradas()
+        .map((r) => r.slug)
+        .join(', ')
+      return {
+        ok: false,
+        mensagem: `não achei a atividade "${slug}" em ${this.raizAtividades}${disponiveis ? ` — registradas hoje: ${disponiveis}` : ''}`
+      }
+    }
+    if (a.estado !== 'registrada') {
+      return { ok: false, mensagem: `"${slug}" está no estado "${a.estado}", não "registrada"` }
+    }
+    a.estado = 'spec'
+    this.salvar(a)
+    this.avisar(a)
+    // Sai do registro de dívida e entra no session.md: deixar nos dois seria a
+    // duplicação que a §0.3.1 custou caro para desfazer.
+    this.marcarNoBacklogDoProjeto(a, false)
+    this.marcarNoSession(a, true)
+    return {
+      ok: true,
+      mensagem: `atividade "${a.titulo}" assumida (estado: spec)${a.origem ? `, vinda de "${a.origem.titulo}"` : ''} — pasta em ${a.pasta}. Interrogue antes de planejar, como qualquer outra.`
+    }
+  }
+
+  /**
    * Move a pasta da atividade de `atividades/` para `backlog/` — é o que
    * "finalizada" significa (G8 §4). Falha aqui não desfaz a conclusão: a
    * atividade está fechada de qualquer jeito, e a pasta parada em
@@ -571,7 +915,21 @@ export class AtividadeService {
     // atividade fechada que o session.md do DKT virou log de 1639 linhas.
     this.marcarNoSession(a, false)
     const destino = this.arquivarPasta(a)
-    return { ok: true, mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}` }
+    // O que ela gerou é lembrado NA HORA em que a vaga de atividade ativa
+    // vaga: é o único momento em que a sub-atividade registrada pode ser
+    // assumida, e "o achado não se perde" depende de alguém ser avisado.
+    const pendentes = this.listarRegistradas()
+    const aviso = pendentes.length
+      ? `\n\nSub-atividade(s) registrada(s) esperando a vez neste projeto: ${pendentes
+          .map((r) => `"${r.titulo}" (${r.slug})`)
+          .join(
+            ', '
+          )} — agora a vaga está livre: assumir_atividade começa a SPEC de uma delas, se for a hora.`
+      : ''
+    return {
+      ok: true,
+      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}${aviso}`
+    }
   }
 
   /** Encerra sem concluir — a história do que foi tentado fica registrada (não é apagada). */

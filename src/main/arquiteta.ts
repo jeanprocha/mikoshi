@@ -283,6 +283,92 @@ export function criarFerramentasArquiteta(
       ),
 
       tool(
+        'acrescentar_fase',
+        'ACRESCENTA fase(s) a um plano JÁ APROVADO, sem tocar no que já rodou — use quando o teste de uma fase revelar trabalho que serve ao MESMO objetivo desta atividade (docs/G8 §6.4). Não substitui nada: as fases concluídas mantêm número, nome, estado e evidência, e nenhuma entrada aqui consegue apagá-las. Se o que apareceu serve a OUTRO objetivo, não force aqui — é registrar_sub_atividade. Para reescrever um plano que ainda não foi aprovado, é definir_fases.',
+        {
+          fases: z
+            .array(
+              z.object({
+                nome: z.string().min(2).describe('Nome curto da fase nova.'),
+                instrucao: z
+                  .string()
+                  .min(10)
+                  .describe(
+                    'Instrução completa e atômica para o executor — o QUE fazer e COMO entregar.'
+                  ),
+                teste: z
+                  .string()
+                  .min(10)
+                  .describe(
+                    'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou.'
+                  )
+              })
+            )
+            .min(1),
+          motivo: z
+            .string()
+            .min(10)
+            .describe(
+              'Por que isto é o MESMO objetivo da atividade (e não outra atividade), e o que no teste da fase anterior revelou a necessidade. Vai para o PLAN.md — é o critério da §6.4 ficando escrito.'
+            ),
+          depois_da: z
+            .number()
+            .int()
+            .min(1)
+            .optional()
+            .describe(
+              'Número da fase depois da qual esta entra. Sem isto, entra no fim. Só é aceito se nada que já rodou vier adiante — a fase nova nunca se mete antes do que já aconteceu.'
+            )
+        },
+        async ({ fases, motivo, depois_da }) => {
+          const r = atividades.acrescentarFases(fases, motivo, depois_da)
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
+        'registrar_sub_atividade',
+        'Registra um achado que serve a OUTRO objetivo como atividade nova, VINCULADA a esta (docs/G8 §6.4) — vale tanto para achado do code-review quanto para achado no teste de uma fase. Ela nasce com pasta, SPEC e o vínculo dos dois lados, mas NÃO começa: a trava de uma atividade ativa por projeto continua valendo, e a atividade em curso não é sequestrada para caber o que apareceu. Fica no registro de dívida do projeto até alguém assumir. Se o achado serve ao MESMO objetivo desta atividade, é acrescentar_fase.',
+        {
+          titulo: z
+            .string()
+            .min(3)
+            .describe('Título curto da atividade nova — o slug da pasta sai daqui, capriche.'),
+          objetivo: z
+            .string()
+            .min(10)
+            .describe('O que se busca com ela e por quê — o objetivo, não o como.'),
+          motivo: z
+            .string()
+            .min(10)
+            .describe(
+              'Por que isto é OUTRO objetivo, e não uma fase desta atividade — e onde o achado apareceu. Vai para a SPEC dela e para o histórico daqui.'
+            )
+        },
+        async ({ titulo, objetivo, motivo }) => {
+          const r = atividades.registrarSubAtividade(titulo, objetivo, motivo)
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
+        'assumir_atividade',
+        'Começa uma atividade que estava REGISTRADA esperando a vez (nasceu de um achado de outra). Recusa se ainda houver atividade ativa neste projeto — uma de cada vez, sempre. Depois de assumir, o ciclo é o de sempre: interrogue, registre a SPEC, planeje, peça o ok.',
+        {
+          slug: z
+            .string()
+            .min(3)
+            .describe(
+              'O slug da pasta da atividade registrada, como veio de registrar_sub_atividade.'
+            )
+        },
+        async ({ slug }) => {
+          const r = atividades.assumir(slug)
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
         'aprovar_plano',
         'Leva o plano ao Jean e ESPERA a resposta dele — este é o gate principal do método, e a única forma de sair de "aguardando-ok". Você não aprova nada sozinha: a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas, se ele estiver longe do computador). Se ele recusar, a resposta dele volta aqui e você revisa o plano com definir_fases.',
         {

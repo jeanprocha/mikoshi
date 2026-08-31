@@ -195,6 +195,13 @@ async function main({ pedido, systemPrompt, contratoExecutor, projeto, home }) {
     'iniciar_atividade',
     'registrar_atividade',
     'definir_fases',
+    // As três da 8.5. Precisam estar NOMEADAS aqui: a lista abaixo é
+    // fechada, e ferramenta nova nasce negada — foi assim que o
+    // `entregar_a_arquiteta` derrubou o caminho principal no 1º aceite da
+    // 8.4b (docs/G8-MIKOSHI-SERVIDOR.md §6.3).
+    'acrescentar_fase',
+    'registrar_sub_atividade',
+    'assumir_atividade',
     'aprovar_plano',
     'perguntar_ao_jean',
     'executar_fase',
