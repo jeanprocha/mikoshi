@@ -419,6 +419,31 @@ Funcionou: `trabalho-reconectado` com `estado: TERMINADA`, releitura do arquivo,
 
 Nota de método, pela terceira vez no mesmo dia: montei o `tmux` por três camadas de aspas a partir do Windows e a crase foi executada pelo bash local — o pedido chegou mutilado. A saída foi a mesma que o subagente já tinha escolhido no `rodar-sessao.sh`: **um script no destino, argumentos posicionais, zero citação em camada.**
 
+## 6.4 O ciclo é feito de loops, não de degraus — decisão do Jean, 2026-08-31
+
+Duas correções ao método, ditas por ele depois do aceite. As duas vêm da mesma raiz: **o plano não é um contrato assinado, é uma hipótese** — e hipótese se revisa quando a realidade discorda.
+
+### O gate do plano é um loop, e recusar pode voltar ao discovery
+
+> *"Ao gerar um plano, eu posso não aceitar, questionar, pedir para melhorar certo ponto, acrescentar algo, remover algo. […] Ao recusar o plano ou fazer qualquer solicitação, volta um passo, volta pro discovery. A fase de gerar SPEC e gerar PLANO são loops, até terem o resultado e ele ser aceito."*
+
+**No código isso já funciona** desde a 8.1b: a recusa devolve o texto do Jean e a arquiteta revisa com `definir_fases`, que passou a aceitar o estado `aguardando-ok`. O que faltava era ela **saber o alcance da volta**: recusa muitas vezes não significa "reorganize as fases", e sim que o plano estava errado **porque o entendimento estava errado**. Escrito agora no contrato dela: voltar um passo é reler o código, conferir a premissa que caiu, refazer a SPEC se for o caso — não reordenar a lista.
+
+### O fim de uma fase pode gerar trabalho novo — e o critério já existe
+
+> *"Todo final de fase tem os testes que estão mapeados no plano. O final de uma fase pode gerar novas atividades, novas fases dentro do próprio plano — na mesma ideia do resultado do code-review."*
+
+O teste de uma fase existe para descobrir o que o plano não previu; achar algo é o mecanismo funcionando, não falhando. **E o critério de para onde vai é o mesmo da decomposição da SPEC (§4.1): o objetivo, não o tamanho.**
+
+| O que apareceu | Para onde vai |
+|---|---|
+| Serve ao **mesmo objetivo** da atividade | **fase nova neste plano** |
+| Serve a **outro objetivo** | **atividade nova, vinculada** |
+
+Isso unifica três coisas que estavam separadas: a decomposição na SPEC, o achado do code-review (§7, etapa 8.5) e agora o achado de fase. Uma regra só, aplicada em três momentos.
+
+**Aqui falta código.** `definir_fases` recusa no estado `executando` — então uma fase descoberta no meio não tem como entrar. Acrescentar exige cuidado: **não renumerar nem reescrever fase já concluída**, sob pena de o checklist mentir sobre o que passou. Vira a etapa **8.5**, junto com a sub-atividade vinculada, que é a outra metade da mesma regra.
+
 ## 6.1 Os dois documentos vivos — desenho do Jean, 2026-08-31
 
 Dois arquivos, e a diferença entre eles é **epistemológica**, não de formato:
@@ -455,7 +480,7 @@ A pesquisa externa entra para evitar provincianismo — aprender só com o que j
 | 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Testado em uso real** (§5.4.1): chão passa com zero confirmações, piso estaciona com motivo, VPS intacta. Fora de escopo de propósito: enforcement do envelope do `PLAN.md` e o estado `aguardando-jean` |
 | 8.4 | ✅ **Fase A — a sessão se destaca** (§6): tmux na VPS, fluxo de eventos em arquivo, `tail` reconectável, e **o envelope migrando junto** — sem isso a sessão ficaria destacada e parada | ✅ feito 2026-08-31 (`92fc472`). Matar o `tail` com a sessão rodando: o arquivo foi de 16 para 19 linhas e ela terminou sozinha. Reconectar reconstruiu 22 itens sem repetir. Zero `permissao-pedido` no remoto. Arranque real testado com uma sessão que o app não iniciou (§6.2) |
 | 8.4b | ✅ **A arquiteta migra para a VPS** (§0.6.3): ferramentas do ciclo compiladas para la, atividade.json na pasta da atividade, canal de pergunta pelo mesmo JSONL | ✅ feito 2026-08-31 (507e00e, 2b07906). Aceite conjunto com a 8.4 passou inteiro (§6.3): matei o tail e ela seguiu de 71 para 103 linhas sozinha; concluiu, arquivou e commitou sem push |
-| 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
+| 8.5 | **O trabalho que aparece no meio** (secao 6.4): `definir_fases` passa a aceitar fase nova durante `executando` (sem renumerar nem reescrever fase concluida), e o que serve a outro objetivo vira **sub-atividade vinculada** — do code-review ou do teste de uma fase | acrescentar uma fase com o plano ja aprovado nao mexe no que passou; um achado de outro objetivo vira atividade nova que sabe de quem veio |
 | 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | editar o `metodologia.md` na VPS e a mudança aparecer no comportamento; a rotina de sábado gerar a proposta de metodologia (que espera o ok) e atualizar o especialista sozinha (que não espera) |
 | 8.7 | **Fase B** — daemon, fila, paralelo por worktree quando o plano permitir | duas fases independentes rodando ao mesmo tempo sem se atropelar |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
