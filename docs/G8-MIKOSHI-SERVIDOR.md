@@ -365,6 +365,7 @@ O `php -v`, que na §4.2 obrigou a auto-aprovação no meio da fase 3, passou co
 1. **Só 2 das 5 regras de piso foram exercitadas ao vivo** (sistema e caminho fora do chão). `git push`, segredos, envio para fora e `git reset --hard`/`clean -f*` seguem provados só por teste unitário — exercitar `push` ou leitura de chave contra a VPS real significaria, se o envelope falhasse, publicar de verdade ou jogar a chave no log.
 2. **O teste avisou que era teste.** A sessão pode não ter insistido por saber disso, e não pela instrução da ponte. Provar a não-insistência exige um pedido que precise de `sudo` sem avisar.
 3. **O runtime do `claude` escreve fora do chão** (`/tmp/claude-1000/…`) e o envelope **não vê**: ele decide sobre chamadas de ferramenta, não sobre a E/S do processo. Não é falha — é o alcance real do mecanismo, e vale saber.
+4. **O envelope só decide o que o SDK pergunta.** Medido em 2026-08-31 no caminho destacado: `echo oi`, `pwd` e `whoami` rodaram com **zero** eventos `permissao-decidida` — o SDK tem a própria lista de comandos triviais e libera sem chamar o `canUseTool`. Não é furo: `sudo`, `cat /etc/hosts` e `run_in_background` com `sudo` **chegam** ao envelope e estacionam, então o piso continua de pé. Mas o envelope é a **segunda** porta, não a primeira, e quem desenhar regra nova precisa saber disso.
 
 **Fora de escopo, e é o buraco visível desta etapa:** o estado `aguardando-jean` no `AtividadeService` e a vitrine de pendências não existem. Hoje a sessão que estaciona **encerra**, e o motivo chega ao Jean pelo resumo dela, pelo espelho e pelo log (`trabalho-estacionado`). Funciona, mas ele só descobre quando olha. A fila seguir sozinha — que é metade da promessa de §5.1 — só fica completa com a 8.7.
 
@@ -381,6 +382,16 @@ Efeito colateral bem-vindo: some a pressão de o classificador acertar cada coma
 **Fase B — a Mikoshi servidor de fato.** Daemon próprio, fila de atividades, contrato de permissão, `n` atividades em paralelo.
 
 Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reescrita duas vezes.
+
+## 6.2 O arranque reencontrando trabalho que não iniciou — verificado 2026-08-31
+
+A parte da 8.4 que o subagente não conseguiu testar (o app estava aberto e `taskkill /F` é proibido nesta máquina) foi fechada assim: em vez de esperar o Jean sair com uma sessão viva, **subi a sessão destacada direto na VPS e só depois abri o app**. Mesmo cenário, sem depender dele.
+
+Funcionou: `trabalho-reconectado` com `estado: TERMINADA`, releitura do arquivo, espelho reconstruído e `trabalho-reconectado-fim` com o custo. O ramo `VIVA` já tinha sido exercitado pelo subagente.
+
+**E o teste falhou de um jeito útil.** O primeiro pedido mandava `sleep 100`; a sessão jogou para segundo plano e respondeu na hora — falha do meu roteiro, não do código. Mas ao investigar por que não havia `permissao-decidida` ali, apareceu o limite descrito em §5.4.1 item 4: `echo`, `pwd` e `whoami` rodam com **zero** decisões, porque o SDK libera comandos triviais antes de chamar o `canUseTool`. Confirmado que não é contorno: `sudo` com `run_in_background=true` **chega** ao envelope e estaciona.
+
+Nota de método, pela terceira vez no mesmo dia: montei o `tmux` por três camadas de aspas a partir do Windows e a crase foi executada pelo bash local — o pedido chegou mutilado. A saída foi a mesma que o subagente já tinha escolhido no `rodar-sessao.sh`: **um script no destino, argumentos posicionais, zero citação em camada.**
 
 ## 6.1 Os dois documentos vivos — desenho do Jean, 2026-08-31
 
@@ -416,7 +427,7 @@ A pesquisa externa entra para evitar provincianismo — aprender só com o que j
 | 8.1b | ✅ **O código para de assumir `.IA` local — e passa a dizer onde ela está.** (1) fim da injeção base64; (2) `trabalhar_no_projeto` ganha o contrato do executor; (3) escrita respeitando o host, atividade virando pasta, e o `concluir()` deixando de engordar o `session.md` | ✅ feito e **provado de ponta a ponta** (§4.2): ciclo completo SPEC→plano→gate→5 fases→conclusão na VPS, sem o Jean digitar nada. 5 bugs achados, 4 corrigidos (`926f67a`) |
 | 8.2 | ✅ **Pasta de atividade** — convenção na `metodologia.md`, `atividades/`+`backlog/` na VPS, `.IA/atividades/` abolida, piso da §5.3 ampliado para `/home/jean` | ✅ feito 2026-08-30, provado por uso real: ela reorganizou o `session.md` do DKT (1639 → 29 linhas) em 12 pastas de backlog, migrou o conhecimento durável e promoveu 6 pendências — 93% do volume rastreável, `git status` limpo (§8.2.1) |
 | 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Testado em uso real** (§5.4.1): chão passa com zero confirmações, piso estaciona com motivo, VPS intacta. Fora de escopo de propósito: enforcement do envelope do `PLAN.md` e o estado `aguardando-jean` |
-| 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
+| 8.4 | ✅ **Fase A — a sessão se destaca** (§6): tmux na VPS, fluxo de eventos em arquivo, `tail` reconectável, e **o envelope migrando junto** — sem isso a sessão ficaria destacada e parada | ✅ feito 2026-08-31 (`92fc472`). Matar o `tail` com a sessão rodando: o arquivo foi de 16 para 19 linhas e ela terminou sozinha. Reconectar reconstruiu 22 itens sem repetir. Zero `permissao-pedido` no remoto. Arranque real testado com uma sessão que o app não iniciou (§6.2) |
 | 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
 | 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | editar o `metodologia.md` na VPS e a mudança aparecer no comportamento; a rotina de sábado gerar a proposta de metodologia (que espera o ok) e atualizar o especialista sozinha (que não espera) |
 | 8.7 | **Fase B** — daemon, fila, paralelo por worktree quando o plano permitir | duas fases independentes rodando ao mesmo tempo sem se atropelar |
