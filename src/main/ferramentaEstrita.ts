@@ -80,6 +80,16 @@ function clonarComMeta(schema: unknown, novoDef: object): unknown {
   const copia = (schema as { clone: (d: object) => unknown }).clone(novoDef)
   const meta = z.globalRegistry.get(schema as never)
   if (meta) z.globalRegistry.add(copia as never, meta)
+  // Copiar o meta do registro NÃO basta: medido em 2026-08-31, o `fases` de
+  // `definir_fases` chegava ao modelo sem a própria descrição depois do
+  // aperto — e `fases` é o plano, o campo onde a descrição mais importa.
+  // Reaplicar por `.describe()` (API pública) é o que de fato sobrevive até o
+  // JSON Schema publicado. A verificação está em `checa-publicado.mjs`:
+  // compare sempre contra o SDK cru, não contra a expectativa.
+  const desc = (schema as { description?: string }).description
+  if (desc && !(copia as { description?: string }).description) {
+    return (copia as { describe: (d: string) => unknown }).describe(desc)
+  }
   return copia
 }
 
@@ -119,9 +129,30 @@ function apertar(schema: unknown, nomeFerramenta: string): unknown {
         }
       })
     }
+    // Envelopes (array/optional/…) trocam o CONTEÚDO no lugar, sem clonar o
+    // envelope. Clonar aqui parecia inofensivo e não é: medido em 2026-08-31
+    // contra o SDK cru, o `fases` de `definir_fases` chegava ao modelo **sem a
+    // própria descrição** — e `fases` é o plano, o campo onde ela mais importa.
+    // A ponte de descrição do `createSdkMcpServer` é indexada pela INSTÂNCIA do
+    // campo de topo e foi montada antes daqui, então qualquer troca de
+    // instância no topo apaga a descrição; `.describe()` no clone não recupera,
+    // porque o registro que o SDK lê é o dele, não o nosso (testado).
+    //
+    // Mutar o envelope é seguro justamente onde clonar o objeto não era: o que
+    // pré-compila o caminho rápido na construção é o `z.object` (por isso ELE é
+    // clonado, logo acima), não o array nem o optional, que resolvem o conteúdo
+    // na hora de validar.
+    //
+    // O preço, medido e aceito: o JSON Schema publicado deixa de DECLARAR
+    // `additionalProperties: false` dentro do array (o SDK converteu o envelope
+    // antes da troca). A validação continua recusando campo estranho ali com a
+    // mensagem certa — só não fica anunciada. Entre anunciar a restrição e
+    // escondendo a instrução, ou instruir e recusar quando errar, a segunda é
+    // melhor: a descrição é o que faz ela acertar de primeira.
     case 'array': {
       const novo = apertar(def.element, nomeFerramenta)
-      return novo === def.element ? schema : clonarComMeta(schema, { ...def, element: novo })
+      if (novo !== def.element) def.element = novo
+      return schema
     }
     case 'optional':
     case 'nullable':
@@ -130,7 +161,8 @@ function apertar(schema: unknown, nomeFerramenta: string): unknown {
     case 'nonoptional':
     case 'readonly': {
       const novo = apertar(def.innerType, nomeFerramenta)
-      return novo === def.innerType ? schema : clonarComMeta(schema, { ...def, innerType: novo })
+      if (novo !== def.innerType) def.innerType = novo
+      return schema
     }
     case 'union': {
       const opcoes = def.options as unknown[]
