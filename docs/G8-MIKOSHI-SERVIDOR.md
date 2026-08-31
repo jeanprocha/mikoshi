@@ -97,6 +97,29 @@ Paralelo é etapa posterior (§7): série primeiro, porque já funciona e porque
 
 O ganho está no ritual: **uma vez por semana o Jean senta com a Mikoshi e evolui o processo**, atualizando o documento — e a mudança reflete nas skills que dependem daquele conhecimento. A metodologia melhora com o uso em vez de fossilizar.
 
+### 0.6 O destino: o modo trabalho inteiro mora na VPS — decisão do Jean, 2026-08-31
+
+Perguntado onde a rotina semanal deveria rodar, o Jean respondeu algo maior do que a pergunta:
+
+> *"migra o `metodologia.md` para a VPS, o `claude-especialista.md` depois também… tudo o que for necessário para a Mikoshi conseguir fazer/executar o 'modo trabalho' vai ficar na VPS, porque daí mais pra frente eu consigo trabalhar usando celular, PC de outra pessoa…"*
+
+Isso não é sobre agendamento. É o **critério que faltava** para saber o que migra e o que fica — e é a conclusão lógica da §0.2: se a VPS é dona do trabalho, o app deixa de ser a única porta.
+
+**A linha de corte é a divisão das duas frentes (§1), aplicada aos arquivos.** Hoje `~/Mikoshi` mistura as duas:
+
+| Vai para a VPS (frente 2) | Fica local (frente 1) |
+|---|---|
+| `metodologia.md`, `claude-especialista.md` | memória sobre o Jean |
+| registro de projetos (`projeto.json`) | lembretes |
+| estado da atividade (`atividade.json`) | microfone, voz, controle do PC |
+| `atividades/`, `backlog/`, `.IA` *(já lá)* | a conversa do dia a dia |
+
+O que fica é o que **age na máquina dele** — mover isso não faria sentido nem seria possível. O que vai é o que a Mikoshi precisa para conduzir uma atividade, e nada disso depende do PC estar ligado.
+
+**A consequência que vale antecipar:** um servidor que guarda tudo e é alcançável de um celular precisa de **autenticação de verdade**. Hoje a VPS é só chave SSH, o que é ótimo para o Jean num terminal e insuficiente para um cliente fino. Isso não é escopo da G.8 — mas é a razão de o "segundo ponto de entrada sem Electron" (§0.1) deixar de ser conveniência e virar a peça central.
+
+Não há etapa para isso ainda. A 8.6 (`metodologia.md` na VPS) passa a ser o **primeiro pedaço** dessa migração, não um detalhe da skill.
+
 ## 1. A divisão
 
 | | Mikoshi local (frente 1) | Mikoshi servidor (frente 2) |
@@ -304,6 +327,32 @@ Efeito colateral bem-vindo: some a pressão de o classificador acertar cada coma
 
 Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reescrita duas vezes.
 
+## 6.1 Os dois documentos vivos — desenho do Jean, 2026-08-31
+
+Dois arquivos, e a diferença entre eles é **epistemológica**, não de formato:
+
+| | `metodologia.md` | `claude-especialista.md` |
+|---|---|---|
+| O que é | como a Mikoshi trabalha | o que o Claude Code sabe fazer |
+| Natureza | **opinião** — é escolha do Jean | **fato** — verificável na documentação oficial |
+| Atualização | gera **proposta**; ele decide | escreve direto, **sem aprovação** |
+
+Por isso as regras de aprovação diferem: uma escolha sobre como se trabalha é dele; o que uma ferramenta oferece não é opinável.
+
+**A ressalva sobre "sem aprovação".** Esse arquivo entra no prompt e muda o comportamento dela — escrita semanal não revisada num arquivo que a dirige é um vetor real. E "baseado em documentação oficial" é guard mais fraco do que parece: pesquisa traz blog que parece oficial, doc de versão antiga, feature deprecada. O `CLAUDE.md` do DKT apontava para pasta descontinuada em nove lugares (§0.3.2) — documentação envelhece sozinha. Então: **não precisa aprovar, mas precisa ser visível.** Toda afirmação carrega a URL da fonte, a mudança vira changelog diffável, e regra existente nunca é removida ou reescrita em silêncio — só acrescentada, ou marcada como candidata a remover.
+
+**A rotina semanal da metodologia é de duas fontes** (decisão do Jean): pesquisa externa **e** auditoria do próprio uso da semana. A segunda é a que tem sinal. Todas as melhorias de metodologia até aqui vieram de atrito medido, nenhuma de blog:
+
+| Melhoria | Origem |
+|---|---|
+| Decompor faz parte da SPEC | o slug virou lista (§4.1) |
+| Teste por fase virou campo | as 5 fases nasceram "_a definir_" (§4.2) |
+| `definir_fases` aceitando revisão | ela não conseguiu corrigir o próprio plano |
+| `session.md` é só o presente | 1639 linhas de log |
+| O repo não diz onde mora a memória | 155 s sondando pasta inexistente (§0.3.2) |
+
+A pesquisa externa entra para evitar provincianismo — aprender só com o que já se errou é lento. Mas quem manda é o log.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
@@ -314,7 +363,7 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 | 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Testado em uso real** (§5.4.1): chão passa com zero confirmações, piso estaciona com motivo, VPS intacta. Fora de escopo de propósito: enforcement do envelope do `PLAN.md` e o estado `aguardando-jean` |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
 | 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
-| 8.6 | **Skill da metodologia** na VPS derivada do `metodologia.md` + o ritual semanal de evolução | editar o `metodologia.md`, regerar, e a mudança aparecer no comportamento do executor |
+| 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | editar o `metodologia.md` na VPS e a mudança aparecer no comportamento; a rotina de sábado gerar a proposta de metodologia (que espera o ok) e atualizar o especialista sozinha (que não espera) |
 | 8.7 | **Fase B** — daemon, fila, paralelo por worktree quando o plano permitir | duas fases independentes rodando ao mesmo tempo sem se atropelar |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
 
