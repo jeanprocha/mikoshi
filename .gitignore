@@ -12,6 +12,10 @@ out
 # editar o risco.ts e esquecer de recompilar para a VPS decidir por uma regra
 # velha, em silêncio.
 ponte/envelope.bundle.mjs
+# As ferramentas da arquiteta compiladas para a VPS (etapa 8.4b, §0.6.3).
+# Derivado de src/main/arquiteta.ts + atividades.ts + risco.ts, pela mesma
+# razão: duas cópias da mesma regra é a duplicação que a §0.3.2 proibiu.
+ponte/arquiteta.bundle.mjs
 
 # nunca versionar segredos nem dados de execução da Mikoshi
 .env

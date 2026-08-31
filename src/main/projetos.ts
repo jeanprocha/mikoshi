@@ -243,6 +243,33 @@ export class ProjetosService {
     })
   }
 
+  /**
+   * O `historico.md` da atividade VIVA do projeto, na máquina dele.
+   *
+   * A busca é pela PASTA (`~/atividades/<apelido>-*`) e não por um registro,
+   * porque desde a 8.4b o `atividade.json` mora dentro da pasta e a Mikoshi
+   * local não conduz mais o ciclo — ela não tem como saber o slug sem olhar.
+   * Comando cru (e não `lerNoHost`) justamente porque o caminho precisa ser
+   * resolvido pelo shell de lá, e `lerNoHost` aspa tudo, de propósito.
+   */
+  async lerDocAtividadeViva(projeto: Projeto): Promise<string | null> {
+    if (projeto.host === 'local') return null
+    // O apelido é sanitizado no registro (`normalizar`: minúsculas, sem
+    // espaço), então não há metacaractere a escapar no glob.
+    const script = `p=$(ls -d "$HOME"/atividades/${projeto.apelido}-* 2>/dev/null | head -1); [ -n "$p" ] && cat "$p/historico.md" 2>/dev/null || true`
+    try {
+      const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
+        timeout: SSH_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'utf8',
+        maxBuffer: 20 * 1024 * 1024
+      })
+      return stdout.trim() ? stdout : null
+    } catch {
+      return null
+    }
+  }
+
   /** Lê um arquivo da `.IA` do projeto, onde quer que ela more. */
   lerIA(projeto: Projeto, relativo: string): Promise<string | null> {
     const ia = this.caminhoIA(projeto)

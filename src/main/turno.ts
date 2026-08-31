@@ -2,7 +2,13 @@ import type { MikoshiEvent } from '../shared/types'
 import type { AuditLog } from './logger'
 
 /** De onde veio a mensagem — o log de auditoria nunca deve confundir as duas. */
-export type Origem = 'jean' | 'teste'
+/**
+ * Quem provocou o turno. `arquiteta` entrou na 8.4b: um turno que não nasce do
+ * Jean nem de um script de teste, mas da arquiteta na VPS pedindo uma decisão
+ * dele (docs/G8-MIKOSHI-SERVIDOR.md §0.6.3). Distinguir importa no log — é
+ * como se separa "ele pediu" de "ela precisou dele".
+ */
+export type Origem = 'jean' | 'teste' | 'arquiteta'
 
 export type ResumoTurno = {
   origem: Origem
@@ -110,7 +116,12 @@ export class RegistradorDeTurno {
     }
   }
 
-  private finalizar(custoUsd: number, custoDoTurno: number, duracaoMs: number, erro?: string): void {
+  private finalizar(
+    custoUsd: number,
+    custoDoTurno: number,
+    duracaoMs: number,
+    erro?: string
+  ): void {
     if (!this.atual) return
     const resumo: ResumoTurno = {
       origem: this.atual.origem,

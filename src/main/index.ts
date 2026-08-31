@@ -34,7 +34,6 @@ import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { PercepcaoService } from './percepcao'
-import { AtividadeService } from './atividades'
 import { carregarMetodologia } from './metodologia'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
@@ -473,15 +472,32 @@ app.whenReady().then(async () => {
     log: auditoria,
     projetos,
     lixeira,
-    emit: emitToRenderer
+    emit: emitToRenderer,
+    // A arquiteta mora na VPS desde a 8.4b e não tem como falar com o Jean
+    // sozinha — "alcançar o Jean" é papel da Mikoshi local (§0.6.3: ela vira
+    // interface, roteadora e MENSAGEIRA). Aqui a pergunta vira nota no chat e
+    // um turno da conversa, que é o que faz ele ver mesmo se estiver noutra
+    // coisa. Ela continua parada esperando; nada expira.
+    aoPerguntar: (apelido, pergunta) => {
+      const rotulo = pergunta.tipo === 'gate-plano' ? 'quer o seu ok no plano' : 'tem uma pergunta'
+      emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
+      abrirChat()
+      enviarAoAgente(
+        `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" parou e ${rotulo}. ` +
+          `Mostre isto ao Jean com as suas palavras e ESPERE a resposta dele — não responda por ele. ` +
+          `Quando ele responder, chame responder_a_arquiteta.
+
+${pergunta.texto}`,
+        false,
+        'arquiteta'
+      )
+    }
   })
   // Reata o que ficou rodando na VPS enquanto o app estava fechado (etapa 8.4,
   // docs/G8-MIKOSHI-SERVIDOR.md §6): a sessão destacada sobrevive ao app, então
   // abrir a Mikoshi tem que ser reencontrar o trabalho, não perdê-lo de vista.
   // Sem `await`: são idas ao servidor, e nada da abertura depende delas.
   void trabalho.reconectarTudo()
-  // O ciclo de atividades (G.7.6): SPEC → plano aprovado → fases → review → consolidação.
-  const atividades = new AtividadeService(projetos, auditoria, emitToRenderer)
   const estadoSessao = new EstadoSessao(estadoPath)
 
   // Bloco F: ao fim do dia, promove fatos do diário para o perfil sozinha —
@@ -569,7 +585,6 @@ app.whenReady().then(async () => {
     contexto,
     projetos,
     trabalho,
-    atividades,
     metodologiaPath
   )
 
@@ -737,8 +752,12 @@ app.whenReady().then(async () => {
   })
 
   // --- Espelhos do modo trabalho (docs/G7.8-PALCO.md §7.8.5) ---
+  // O checklist não vem mais de disco local (8.4b): o `atividade.json` mora na
+  // VPS, junto da pasta da atividade. O que a UI recebe é o último resumo que a
+  // arquiteta anunciou pelo JSONL — e reconectar relê o arquivo desde a
+  // primeira linha, então o reflexo se refaz sozinho ao reabrir o app.
   ipcMain.on('atividade:pedir-ativa', () => {
-    atividades.hidratarBoot(projetos.listar().map((p) => p.apelido))
+    trabalho.pedirAtividade()
   })
 
   ipcMain.on('trabalho:pedir-espelho', (_event, apelido: string) => {
@@ -761,12 +780,14 @@ app.whenReady().then(async () => {
       const { apelido, tipo } = dados ?? {}
       if (typeof apelido !== 'string' || !apelido) return
       const projeto = projetos.obter(apelido)
-      const markdown =
-        tipo === 'overview'
-          ? projeto
-            ? await projetos.lerIA(projeto, 'architecture/overview.md')
-            : null
-          : await atividades.lerDocAtividade(apelido)
+      const markdown = !projeto
+        ? null
+        : tipo === 'overview'
+          ? await projetos.lerIA(projeto, 'architecture/overview.md')
+          : // A pasta da atividade viva é `~/atividades/<apelido>-*` na máquina
+            // do projeto (G8 §4). Sem AtividadeService local para consultar, a
+            // pasta é a verdade — mesma regra que a arquiteta usa lá.
+            await projetos.lerDocAtividadeViva(projeto)
       emitToRenderer({
         kind: 'atividade-doc',
         apelido,

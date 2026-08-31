@@ -3,7 +3,7 @@ import { existsSync } from 'fs'
 import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
-import type { ItemTrabalho, MikoshiEvent } from '../shared/types'
+import type { ItemTrabalho, MikoshiEvent, ResumoAtividade } from '../shared/types'
 import { decidir } from './envelope'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
@@ -28,6 +28,23 @@ type Opcoes = {
   emit: (evt: MikoshiEvent) => void
   /** Backup para projeto LOCAL (mesma lixeira da conversa principal — o caminho já é do Windows). */
   lixeira: Lixeira
+  /**
+   * A arquiteta na VPS quer falar com o Jean (etapa 8.4b, §C).
+   *
+   * Injetado em vez de resolvido aqui porque "alcançar o Jean" é assunto do
+   * `index.ts` — ele é quem sabe abrir o chat e alimentar o turno da conversa.
+   * Este arquivo só sabe que um evento chegou pelo túnel.
+   */
+  aoPerguntar?: (apelido: string, pergunta: PerguntaDaArquiteta) => void
+}
+
+/** Uma pergunta da arquiteta esperando o Jean (etapa 8.4b, §C). */
+export type PerguntaDaArquiteta = {
+  id: string
+  /** `gate-plano` é o ok sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
+  tipo: 'gate-plano' | 'pergunta'
+  texto: string
+  em?: string
 }
 
 type LinhaPonte =
@@ -64,6 +81,23 @@ type LinhaPonte =
   /** Só no modo destacado: o `interrupt()` do SDK foi disparado pelo arquivo sentinela. */
   | { event: 'interrompido' }
   /**
+   * Só no canal da ARQUITETA (8.4b): o `turno-fim` da sessão do EXECUTOR,
+   * renomeado ao atravessar. Tem de ser outro nome — `turno-fim` é o que
+   * encerra o acompanhamento, e a arquiteta continua viva depois da fase.
+   */
+  | {
+      event: 'fase-fim'
+      custoUsd: number
+      resultado: string
+      subtype: string
+    }
+  /** Só no canal da arquiteta: o checklist mudou — é o que a dock mostra. */
+  | { event: 'atividade'; resumo: ResumoAtividade }
+  /** Só no canal da arquiteta: ela precisa do Jean e está esperando (§C). */
+  | { event: 'pergunta'; id: string; tipo: 'gate-plano' | 'pergunta'; texto: string; em?: string }
+  /** Só no canal da arquiteta: a resposta chegou pelo arquivo e ela seguiu. */
+  | { event: 'resposta'; id: string; texto: string; aprovado?: boolean }
+  /**
    * Só no modo destacado: escrito pelo `rodar-sessao.sh`, SEMPRE, como última
    * linha. É o que diferencia "a sessão acabou" de "o arquivo parou de crescer
    * porque a ponte morreu" — sem ele, o `tail` seguiria para sempre um arquivo
@@ -91,13 +125,24 @@ const SESSOES_REMOTA = `${PONTE_REMOTA}/sessoes`
  * é requisito, não conveniência: é por ele que a Mikoshi reencontra um
  * trabalho que ela não iniciou nesta execução do app (reconectar, §6 Fase A),
  * e é o que o Jean vê num `tmux ls`.
+ *
+ * Os dois canais destacados de um projeto.
+ *
+ * `executor` é a sessão da 8.4 — o `trabalhar_no_projeto` avulso. `arquiteta`
+ * é a da 8.4b, que conduz o ciclo. Chaves separadas, e não uma só, porque as
+ * duas podem estar vivas ao mesmo tempo: a arquiteta roda o executor de uma
+ * fase como processo filho DELA, mas nada impede o Jean de pedir uma
+ * investigação avulsa no mesmo projeto enquanto isso.
  */
-function chaveSessao(apelido: string): string {
-  return apelido.replace(/[^A-Za-z0-9._-]/g, '_')
+export type Canal = 'executor' | 'arquiteta'
+
+function chaveSessao(apelido: string, canal: Canal = 'executor'): string {
+  const k = apelido.replace(/[^A-Za-z0-9._-]/g, '_')
+  return canal === 'arquiteta' ? `arq-${k}` : k
 }
 
-function nomeTmux(apelido: string): string {
-  return `mikoshi-${chaveSessao(apelido)}`
+function nomeTmux(chave: string): string {
+  return `mikoshi-${chave}`
 }
 
 type CaminhosSessao = {
@@ -105,15 +150,20 @@ type CaminhosSessao = {
   pedido: string
   interromper: string
   visto: string
+  /** Só no canal da arquiteta: a pergunta parada esperando o Jean (§C). */
+  pergunta: string
+  /** Só no canal da arquiteta: onde a resposta dele é depositada. */
+  resposta: string
 }
 
-function caminhosSessao(apelido: string): CaminhosSessao {
-  const k = chaveSessao(apelido)
+function caminhosSessao(chave: string): CaminhosSessao {
   return {
-    jsonl: `${SESSOES_REMOTA}/${k}.jsonl`,
-    pedido: `${SESSOES_REMOTA}/${k}.pedido.json`,
-    interromper: `${SESSOES_REMOTA}/${k}.interromper`,
-    visto: `${SESSOES_REMOTA}/${k}.jsonl.visto`
+    jsonl: `${SESSOES_REMOTA}/${chave}.jsonl`,
+    pedido: `${SESSOES_REMOTA}/${chave}.pedido.json`,
+    interromper: `${SESSOES_REMOTA}/${chave}.interromper`,
+    visto: `${SESSOES_REMOTA}/${chave}.jsonl.visto`,
+    pergunta: `${SESSOES_REMOTA}/${chave}.pergunta.json`,
+    resposta: `${SESSOES_REMOTA}/${chave}.resposta.json`
   }
 }
 
@@ -178,6 +228,17 @@ export class TrabalhoService {
   private ativos = new Map<string, ChildProcess>()
   /** Ring buffer por projeto — hidrata o espelho (Espelho.tsx) ao abrir o painel sem ter visto o começo. */
   private espelhos = new Map<string, ItemTrabalho[]>()
+  /**
+   * Último checklist que a arquiteta anunciou (8.4b).
+   *
+   * O `AtividadeService` saiu do lado local, então não há mais disco local
+   * para a UI consultar no boot: o resumo passa a ser um reflexo do que veio
+   * pelo JSONL. Reconectar relê o arquivo desde a primeira linha, então o
+   * reflexo se refaz sozinho — e é por isso que ele pode viver em memória.
+   */
+  private atividadeAtiva: ResumoAtividade = null
+  /** Pergunta parada por projeto (§C) — o que a UI e a conversa precisam ver. */
+  private perguntas = new Map<string, PerguntaDaArquiteta>()
 
   constructor(private opts: Opcoes) {}
 
@@ -209,6 +270,16 @@ export class TrabalhoService {
   /** Chamado pelo IPC quando o painel abre — devolve o que já aconteceu. */
   pedirEspelho(apelido: string): void {
     this.opts.emit({ kind: 'trabalho-espelho', apelido, itens: this.espelhos.get(apelido) ?? [] })
+  }
+
+  /** Chamado pelo IPC quando a dock abre — o checklist que a arquiteta anunciou por último. */
+  pedirAtividade(): void {
+    this.opts.emit({ kind: 'atividade', resumo: this.atividadeAtiva })
+  }
+
+  /** A pergunta parada de um projeto, se houver (§C). */
+  perguntaEmAberto(apelido: string): PerguntaDaArquiteta | null {
+    return this.perguntas.get(apelido) ?? null
   }
 
   /**
@@ -271,14 +342,21 @@ export class TrabalhoService {
 
     const local = join(this.opts.raizProjeto, 'ponte')
     const bundle = join(local, 'envelope.bundle.mjs')
-    // Falha ALTA e explicada, nunca silenciosa: sem o bundle a sessão
-    // destacada subiria sem juiz de permissão. `npm run build:ponte` roda
-    // sozinho no `predev` e no `prebuild`, então chegar aqui significa que
-    // alguém apagou o arquivo ou rodou o app por um caminho que os pula.
-    if (!existsSync(bundle)) {
-      throw new Error(
-        `o envelope compilado não existe em ${bundle} — rode \`npm run build:ponte\` no repositório da Mikoshi (ele é gerado de src/main/envelope.ts e não é versionado)`
-      )
+    const bundleArquiteta = join(local, 'arquiteta.bundle.mjs')
+    // Falha ALTA e explicada, nunca silenciosa: sem o envelope a sessão
+    // destacada subiria sem juiz de permissão, e sem o bundle da arquiteta ela
+    // subiria sem ferramenta nenhuma. `npm run build:ponte` roda sozinho no
+    // `predev` e no `prebuild`, então chegar aqui significa que alguém apagou
+    // o arquivo ou rodou o app por um caminho que os pula.
+    for (const [caminho, origem] of [
+      [bundle, 'src/main/envelope.ts'],
+      [bundleArquiteta, 'src/main/arquiteta.ts']
+    ]) {
+      if (!existsSync(caminho)) {
+        throw new Error(
+          `o bundle compilado não existe em ${caminho} — rode \`npm run build:ponte\` no repositório da Mikoshi (ele é gerado de ${origem} e não é versionado)`
+        )
+      }
     }
 
     await execFileAsync(
@@ -295,16 +373,24 @@ export class TrabalhoService {
         '-o',
         'BatchMode=yes',
         join(local, 'ponte-trabalho.mjs'),
+        join(local, 'ponte-arquiteta.mjs'),
         join(local, 'package.json'),
         bundle,
+        bundleArquiteta,
         join(local, 'rodar-sessao.sh'),
+        join(local, 'rodar-arquiteta.sh'),
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }
     )
     await execFileAsync(
       'ssh',
-      ['-o', 'BatchMode=yes', host, `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh`],
+      [
+        '-o',
+        'BatchMode=yes',
+        host,
+        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh`
+      ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true }
     )
 
@@ -351,7 +437,7 @@ export class TrabalhoService {
     modelo: string = MODELO_PADRAO,
     systemPrompt?: string
   ): Promise<{ resultado: string; custoUsd: number }> {
-    if (this.ativos.has(projeto.apelido)) {
+    if (this.ativos.has(chaveSessao(projeto.apelido))) {
       throw new Error(
         `já tem uma sessão de trabalho rodando no "${projeto.apelido}" — espere terminar ou interrompa antes`
       )
@@ -375,7 +461,121 @@ export class TrabalhoService {
 
     return projeto.host === 'local'
       ? this.executarInline(projeto, abertura, modelo)
-      : this.executarDestacado(projeto, abertura, modelo)
+      : this.executarDestacado(projeto, {
+          abertura,
+          modelo,
+          canal: 'executor',
+          script: 'rodar-sessao.sh',
+          // A ponte do executor recebe pasta e raiz do envelope; a da
+          // arquiteta não precisa (ela não trabalha numa árvore de código).
+          argumentos: [
+            projeto.apelido,
+            projeto.pasta,
+            modelo,
+            projeto.sessaoId ?? '',
+            raizDoEnvelope(projeto)
+          ]
+        })
+  }
+
+  /**
+   * Entrega o trabalho à ARQUITETA na VPS (etapa 8.4b,
+   * docs/G8-MIKOSHI-SERVIDOR.md §0.6.3) — o hand-off.
+   *
+   * A partir daqui a Mikoshi local **para de conduzir**: ela não chama mais
+   * `executar_fase`, não colhe evidência e não julga fase. Vira janela
+   * (o espelho), roteadora (foi ela quem reconheceu que era modo trabalho) e
+   * mensageira (o canal de pergunta). Quem conduz é a sessão destacada.
+   *
+   * O que vai no hand-off é tudo o que a arquiteta precisa e não tem como
+   * descobrir sozinha: o pedido do Jean, os **dois contratos** da metodologia
+   * (o dela como system prompt, o do executor para repassar às fases) e os
+   * **dados do projeto** — porque o registro de projetos NÃO migrou nesta
+   * etapa, de propósito (§A: `listar_projetos`, `onboarding_projeto` e
+   * `discovery_projeto` continuam locais).
+   */
+  async entregarAArquiteta(
+    projeto: Projeto,
+    pedido: string,
+    contratos: { arquiteta: string; executor: string },
+    modelo: string = MODELO_PADRAO
+  ): Promise<{ resultado: string; custoUsd: number }> {
+    if (projeto.host === 'local') {
+      throw new Error(
+        `o modo trabalho exige um projeto na VPS (docs/G8-MIKOSHI-SERVIDOR.md §0.6.1) — "${projeto.apelido}" está registrado como local`
+      )
+    }
+    const chave = chaveSessao(projeto.apelido, 'arquiteta')
+    if (this.ativos.has(chave)) {
+      throw new Error(
+        `a arquiteta já está trabalhando no "${projeto.apelido}" — espere terminar, responda o que ela perguntou, ou interrompa antes`
+      )
+    }
+    await this.garantirPonte(projeto.host)
+
+    const b64 = (t: string): string => Buffer.from(t, 'utf8').toString('base64')
+    const abertura = `${JSON.stringify({
+      cmd: 'iniciar',
+      pedidoBase64: b64(pedido),
+      systemPromptBase64: b64(contratos.arquiteta),
+      contratoExecutorBase64: b64(contratos.executor),
+      projeto: { apelido: projeto.apelido, pasta: projeto.pasta },
+      home: raizDoEnvelope(projeto)
+    })}\n`
+
+    return this.executarDestacado(projeto, {
+      abertura,
+      modelo,
+      canal: 'arquiteta',
+      script: 'rodar-arquiteta.sh',
+      argumentos: [chave, modelo, '']
+    })
+  }
+
+  /**
+   * Deposita a resposta do Jean para a arquiteta (§C).
+   *
+   * Arquivo, e não stdin, pelo mesmo motivo do sentinela do `interromper`: a
+   * sessão está sob tmux e não tem o nosso stdin. E arquivo é o que permite a
+   * pergunta esperar indefinidamente sem ninguém do lado de cá — nada é
+   * negado por silêncio (§5.3).
+   */
+  async responderArquiteta(
+    projeto: Projeto,
+    resposta: { id?: string; texto: string; aprovado?: boolean }
+  ): Promise<void> {
+    const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
+    await this.sshComEntrada(
+      projeto.host,
+      `mkdir -p ${SESSOES_REMOTA} && cat > ${c.resposta}`,
+      `${JSON.stringify(resposta)}\n`
+    )
+    this.opts.log.write('arquiteta-respondida', {
+      apelido: projeto.apelido,
+      aprovado: resposta.aprovado
+    })
+  }
+
+  /**
+   * A pergunta que ficou esperando (§C): se a Mikoshi estava fechada quando a
+   * arquiteta perguntou, o evento passou no arquivo de log e ninguém viu — o
+   * que sobra é este arquivo, e é por ele que o Jean descobre que alguém o
+   * espera.
+   */
+  async perguntaPendente(projeto: Projeto): Promise<PerguntaDaArquiteta | null> {
+    if (projeto.host === 'local') return null
+    const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
+    const { stdout } = await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', projeto.host, `cat ${c.pergunta} 2>/dev/null || true`],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
+    ).catch(() => ({ stdout: '' }))
+    try {
+      const p = JSON.parse(stdout)
+      return p && typeof p.texto === 'string' ? (p as PerguntaDaArquiteta) : null
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -399,7 +599,7 @@ export class TrabalhoService {
     })
 
     this.ativos.set(projeto.apelido, proc)
-    this.anunciarInicio(projeto, modelo, Boolean(sessaoAnterior))
+    this.anunciarInicio(projeto, modelo, sessaoAnterior ? 'retomando' : 'novo')
     proc.stdin?.write(abertura)
 
     return new Promise<{ resultado: string; custoUsd: number }>((resolvePromise, rejectPromise) => {
@@ -414,7 +614,7 @@ export class TrabalhoService {
       proc.stderr?.on('data', (d: Buffer) => this.logarStderr(projeto.apelido, d))
 
       createInterface({ input: proc.stdout! }).on('line', (linha) => {
-        void this.tratarLinha(projeto, linha, proc, {
+        void this.tratarLinha(projeto, 'executor', linha, proc, {
           concluir: (resultado, custoUsd) =>
             finalizarUmaVez(() => resolvePromise({ resultado, custoUsd })),
           abortar: (motivo) => finalizarUmaVez(() => rejectPromise(new Error(motivo)))
@@ -457,28 +657,35 @@ export class TrabalhoService {
    */
   private async executarDestacado(
     projeto: Projeto,
-    abertura: string,
-    modelo: string
+    opts: {
+      abertura: string
+      modelo: string
+      canal: Canal
+      /** Qual script o tmux executa — `rodar-sessao.sh` ou `rodar-arquiteta.sh`. */
+      script: string
+      /** Argumentos POSICIONAIS do script. Nunca comando inline: ver §6.2. */
+      argumentos: string[]
+    }
   ): Promise<{ resultado: string; custoUsd: number }> {
-    const sessaoAnterior = projeto.sessaoId ?? ''
-    const c = caminhosSessao(projeto.apelido)
-    const tmux = nomeTmux(projeto.apelido)
-    const raiz = raizDoEnvelope(projeto)
+    const chave = chaveSessao(projeto.apelido, opts.canal)
+    const c = caminhosSessao(chave)
+    const tmux = nomeTmux(chave)
+    const args = opts.argumentos.map((a) => `'${escaparAspaSimples(a)}'`).join(' ')
 
-    // Uma ida ao servidor só: recusa se já houver sessão daquele projeto viva
+    // Uma ida ao servidor só: recusa se já houver sessão daquela chave viva
     // (inclusive de outra execução do app — é o preço de a sessão sobreviver a
     // nós), grava o pedido, zera o arquivo de eventos e sobe o tmux.
     const prep = [
       `mkdir -p ${SESSOES_REMOTA}`,
       `if tmux has-session -t '${tmux}' 2>/dev/null; then echo OCUPADO; exit 0; fi`,
       `cat > ${c.pedido}`,
-      `rm -f ${c.interromper} ${c.visto}`,
+      `rm -f ${c.interromper} ${c.visto} ${c.pergunta} ${c.resposta}`,
       `: > ${c.jsonl}`,
-      `tmux new-session -d -s '${tmux}' "${PONTE_REMOTA}/rodar-sessao.sh '${escaparAspaSimples(projeto.apelido)}' '${escaparAspaSimples(projeto.pasta)}' '${escaparAspaSimples(modelo)}' '${escaparAspaSimples(sessaoAnterior)}' '${escaparAspaSimples(raiz)}'"`,
+      `tmux new-session -d -s '${tmux}' "${PONTE_REMOTA}/${opts.script} ${args}"`,
       `echo OK`
     ].join('\n')
 
-    const saida = await this.sshComEntrada(projeto.host, prep, abertura)
+    const saida = await this.sshComEntrada(projeto.host, prep, opts.abertura)
     if (saida.includes('OCUPADO')) {
       throw new Error(
         `já existe uma sessão tmux "${tmux}" viva na VPS para o "${projeto.apelido}" — interrompa antes (ou peça para eu reconectar)`
@@ -488,24 +695,44 @@ export class TrabalhoService {
       throw new Error(`não consegui subir a sessão destacada no "${projeto.apelido}": ${saida}`)
     }
 
-    this.anunciarInicio(projeto, modelo, Boolean(sessaoAnterior))
-    this.opts.log.write('trabalho-destacado', { apelido: projeto.apelido, tmux, arquivo: c.jsonl })
+    this.anunciarInicio(projeto, opts.modelo, opts.canal)
+    this.opts.log.write('trabalho-destacado', {
+      apelido: projeto.apelido,
+      canal: opts.canal,
+      tmux,
+      arquivo: c.jsonl
+    })
 
-    return this.seguirArquivo(projeto, { desdeLinha: 0, acompanhar: true })
+    return this.seguirArquivo(projeto, {
+      chave,
+      canal: opts.canal,
+      desdeLinha: 0,
+      acompanhar: true
+    })
   }
 
-  /** Log e item de espelho de abertura — comum aos dois caminhos. */
-  private anunciarInicio(projeto: Projeto, modelo: string, retomando: boolean): void {
+  /** Log e item de espelho de abertura — comum a todos os caminhos. */
+  private anunciarInicio(
+    projeto: Projeto,
+    modelo: string,
+    quem: Canal | 'retomando' | 'novo'
+  ): void {
     this.opts.log.write('trabalho-iniciado', {
       apelido: projeto.apelido,
       host: projeto.host,
       modelo,
-      retomando
+      quem
     })
+    const rotulo =
+      quem === 'arquiteta'
+        ? 'a arquiteta assumiu na VPS'
+        : quem === 'retomando'
+          ? 'iniciando, retomando'
+          : 'iniciando'
     this.registrarNoEspelho(projeto.apelido, {
       tipo: 'inicio',
       em: Date.now(),
-      texto: `iniciando (${modelo}${retomando ? ', retomando' : ''})…`
+      texto: `${rotulo} (${modelo})…`
     })
   }
 
@@ -544,10 +771,11 @@ export class TrabalhoService {
    */
   private seguirArquivo(
     projeto: Projeto,
-    opts: { desdeLinha: number; acompanhar: boolean }
+    opts: { chave: string; canal: Canal; desdeLinha: number; acompanhar: boolean }
   ): Promise<{ resultado: string; custoUsd: number }> {
     const apelido = projeto.apelido
-    const c = caminhosSessao(apelido)
+    const chave = opts.chave
+    const c = caminhosSessao(chave)
 
     return new Promise<{ resultado: string; custoUsd: number }>((resolvePromise, rejectPromise) => {
       let linhas = opts.desdeLinha
@@ -558,7 +786,7 @@ export class TrabalhoService {
       const finalizarUmaVez = (fn: () => void): void => {
         if (finalizado) return
         finalizado = true
-        this.ativos.delete(apelido)
+        this.ativos.delete(chave)
         procAtual?.kill()
         fn()
       }
@@ -580,7 +808,7 @@ export class TrabalhoService {
           { windowsHide: true }
         )
         procAtual = proc
-        this.ativos.set(apelido, proc)
+        this.ativos.set(chave, proc)
 
         let jaTratouQueda = false
         const queda = (motivo: string): void => {
@@ -592,7 +820,7 @@ export class TrabalhoService {
         proc.stderr?.on('data', (d: Buffer) => this.logarStderr(apelido, d))
         createInterface({ input: proc.stdout! }).on('line', (linha) => {
           linhas++
-          void this.tratarLinha(projeto, linha, proc, {
+          void this.tratarLinha(projeto, opts.canal, linha, proc, {
             concluir: (resultado, custoUsd) =>
               finalizarUmaVez(() => resolvePromise({ resultado, custoUsd })),
             abortar: (motivo) => finalizarUmaVez(() => rejectPromise(new Error(motivo)))
@@ -606,7 +834,7 @@ export class TrabalhoService {
         // A pergunta que importa: a SESSÃO morreu, ou só a nossa janela? Se o
         // tmux continua de pé, o trabalho continua — reabrimos o tail de onde
         // paramos e ninguém percebe. É este ramo que faz o app poder cair.
-        const viva = await this.sessaoViva(projeto).catch(() => false)
+        const viva = await this.sessaoViva(projeto, chave).catch(() => false)
         if (finalizado) return
         if (!viva) {
           this.opts.log.write('trabalho-encerrado', { apelido, motivo })
@@ -621,7 +849,7 @@ export class TrabalhoService {
           finalizarUmaVez(() =>
             rejectPromise(
               new Error(
-                `perdi contato com a sessão do "${apelido}" ${RECONEXAO_MAX} vezes seguidas — ela CONTINUA rodando na VPS (tmux ${nomeTmux(apelido)}); reconecte quando a rede voltar`
+                `perdi contato com a sessão do "${apelido}" ${RECONEXAO_MAX} vezes seguidas — ela CONTINUA rodando na VPS (tmux ${nomeTmux(chave)}); reconecte quando a rede voltar`
               )
             )
           )
@@ -637,8 +865,8 @@ export class TrabalhoService {
     })
   }
 
-  /** A sessão tmux daquele projeto ainda existe na máquina do projeto? */
-  private async sessaoViva(projeto: Projeto): Promise<boolean> {
+  /** A sessão tmux daquela chave ainda existe na máquina do projeto? */
+  private async sessaoViva(projeto: Projeto, chave: string): Promise<boolean> {
     if (projeto.host === 'local') return false
     const { stdout } = await execFileAsync(
       'ssh',
@@ -646,7 +874,7 @@ export class TrabalhoService {
         '-o',
         'BatchMode=yes',
         projeto.host,
-        `tmux has-session -t '${nomeTmux(projeto.apelido)}' 2>/dev/null && echo VIVA || echo MORTA`
+        `tmux has-session -t '${nomeTmux(chave)}' 2>/dev/null && echo VIVA || echo MORTA`
       ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
     )
@@ -664,10 +892,14 @@ export class TrabalhoService {
    *   `-F`, registra o desfecho e marca o arquivo como visto — senão todo
    *   reinício do app ressuscitaria o mesmo trabalho velho no painel.
    */
-  async reconectar(projeto: Projeto): Promise<'viva' | 'terminada' | 'nada'> {
-    if (projeto.host === 'local' || this.ativos.has(projeto.apelido)) return 'nada'
-    const c = caminhosSessao(projeto.apelido)
-    const script = `if tmux has-session -t '${nomeTmux(projeto.apelido)}' 2>/dev/null; then echo VIVA; elif [ -s ${c.jsonl} ] && [ ! -f ${c.visto} ]; then echo TERMINADA; else echo NADA; fi`
+  async reconectar(
+    projeto: Projeto,
+    canal: Canal = 'executor'
+  ): Promise<'viva' | 'terminada' | 'nada'> {
+    const chave = chaveSessao(projeto.apelido, canal)
+    if (projeto.host === 'local' || this.ativos.has(chave)) return 'nada'
+    const c = caminhosSessao(chave)
+    const script = `if tmux has-session -t '${nomeTmux(chave)}' 2>/dev/null; then echo VIVA; elif [ -s ${c.jsonl} ] && [ ! -f ${c.visto} ]; then echo TERMINADA; else echo NADA; fi`
 
     const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
       timeout: SSH_TIMEOUT_MS,
@@ -680,18 +912,20 @@ export class TrabalhoService {
     // O arquivo é a verdade; o que estiver no espelho é um pedaço dele.
     // Zerar antes de reler é o que garante "reconstrói sem duplicar item".
     this.espelhos.delete(projeto.apelido)
-    this.opts.log.write('trabalho-reconectado', { apelido: projeto.apelido, estado })
+    this.opts.log.write('trabalho-reconectado', { apelido: projeto.apelido, canal, estado })
     this.registrarNoEspelho(projeto.apelido, {
       tipo: 'inicio',
       em: Date.now(),
       texto:
         estado === 'VIVA'
-          ? 'reconectando à sessão que continuou rodando na VPS…'
+          ? canal === 'arquiteta'
+            ? 'reconectando à arquiteta, que continuou conduzindo a atividade na VPS…'
+            : 'reconectando à sessão que continuou rodando na VPS…'
           : 'relendo o que aconteceu enquanto o app estava fechado…'
     })
 
     const acompanhar = estado === 'VIVA'
-    this.seguirArquivo(projeto, { desdeLinha: 0, acompanhar })
+    this.seguirArquivo(projeto, { chave, canal, desdeLinha: 0, acompanhar })
       .then(({ custoUsd }) =>
         this.opts.log.write('trabalho-reconectado-fim', { apelido: projeto.apelido, custoUsd })
       )
@@ -711,23 +945,40 @@ export class TrabalhoService {
     return estado === 'VIVA' ? 'viva' : 'terminada'
   }
 
-  /** Varre os projetos remotos ao abrir o app e reata o que ficou rodando. */
+  /**
+   * Varre os projetos remotos ao abrir o app e reata o que ficou rodando —
+   * os DOIS canais (8.4b). A arquiteta primeiro, de propósito: é ela que pode
+   * estar com uma pergunta parada esperando o Jean, e é o que ele mais precisa
+   * ver ao reabrir o app.
+   */
   async reconectarTudo(): Promise<void> {
     for (const projeto of this.opts.projetos.listar()) {
       if (projeto.host === 'local') continue
+      for (const canal of ['arquiteta', 'executor'] as const) {
+        try {
+          await this.reconectar(projeto, canal)
+        } catch (err) {
+          this.opts.log.write('trabalho-reconectar-erro', {
+            apelido: projeto.apelido,
+            canal,
+            erro: String(err).slice(0, 300)
+          })
+        }
+      }
+      // Uma pergunta feita com o app fechado só existe no arquivo: reler o
+      // JSONL mostra o evento no espelho, mas quem tem que SABER é o Jean.
       try {
-        await this.reconectar(projeto)
-      } catch (err) {
-        this.opts.log.write('trabalho-reconectar-erro', {
-          apelido: projeto.apelido,
-          erro: String(err).slice(0, 300)
-        })
+        const p = await this.perguntaPendente(projeto)
+        if (p) this.opts.aoPerguntar?.(projeto.apelido, p)
+      } catch {
+        // sem acesso ao host agora: o `reconectar` seguinte tenta de novo
       }
     }
   }
 
   private async tratarLinha(
     projeto: Projeto,
+    canal: Canal,
     linha: string,
     proc: ChildProcess,
     fim: {
@@ -745,7 +996,13 @@ export class TrabalhoService {
 
     switch (msg.event) {
       case 'sessao':
-        this.opts.projetos.atualizarSessao(projeto.apelido, msg.sessionId)
+        // Só o canal do executor grava no `projeto.json`: é dele o `sessaoId`
+        // que o `--resume` e o `assumir` (G7.8 §7.8.6) usam para reabrir a
+        // sessão que mexeu no código. O da arquiteta é outra coisa — mora no
+        // `atividade.json`, ao lado da atividade que ela conduz.
+        if (canal === 'executor') this.opts.projetos.atualizarSessao(projeto.apelido, msg.sessionId)
+        else
+          this.opts.log.write('arquiteta-sessao', { apelido: projeto.apelido, id: msg.sessionId })
         break
 
       case 'texto':
@@ -833,6 +1090,66 @@ export class TrabalhoService {
         }
         break
 
+      case 'fase-fim':
+        // O turno do EXECUTOR acabou; a arquiteta segue. O espelho mostra o
+        // desfecho da fase como mostra o de qualquer sessão, mas NADA aqui
+        // resolve a promessa: quem encerra o acompanhamento é o `turno-fim` da
+        // própria arquiteta, lá no fim da atividade.
+        this.opts.log.write('trabalho-fase-fim', {
+          apelido: projeto.apelido,
+          custoUsd: msg.custoUsd,
+          subtype: msg.subtype
+        })
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'fim',
+          em: Date.now(),
+          resultado: msg.resultado || '(sem resumo)',
+          custoUsd: msg.custoUsd
+        })
+        break
+
+      case 'atividade':
+        // A dock e o microtexto do HUD (G.7.6 etapa 7.6.4) continuam ouvindo o
+        // MESMO evento de sempre — só que agora ele nasce na VPS e chega pelo
+        // JSONL, em vez de sair de um serviço local. A UI não sabe da diferença.
+        this.atividadeAtiva = msg.resumo
+        this.opts.emit({ kind: 'atividade', resumo: msg.resumo })
+        break
+
+      case 'pergunta': {
+        // O canal de pergunta (§C). A arquiteta está PARADA esperando — e
+        // esperar sem prazo é o desenho (§5.3: nada é negado por silêncio).
+        const pergunta: PerguntaDaArquiteta = {
+          id: msg.id,
+          tipo: msg.tipo,
+          texto: msg.texto,
+          em: msg.em
+        }
+        this.perguntas.set(projeto.apelido, pergunta)
+        this.opts.log.write('arquiteta-perguntou', {
+          apelido: projeto.apelido,
+          tipo: msg.tipo,
+          id: msg.id
+        })
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'texto',
+          em: Date.now(),
+          texto: `⏸ esperando o Jean — ${msg.tipo === 'gate-plano' ? 'ok do plano' : 'pergunta'}:\n\n${msg.texto.slice(0, 4000)}`
+        })
+        this.opts.aoPerguntar?.(projeto.apelido, pergunta)
+        break
+      }
+
+      case 'resposta':
+        this.perguntas.delete(projeto.apelido)
+        this.opts.log.write('arquiteta-seguiu', { apelido: projeto.apelido, id: msg.id })
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'texto',
+          em: Date.now(),
+          texto: `▶ resposta recebida${msg.aprovado ? ' (aprovado)' : ''} — a arquiteta seguiu`
+        })
+        break
+
       case 'interrompido':
         this.opts.log.write('trabalho-interrompido', { apelido: projeto.apelido })
         this.registrarNoEspelho(projeto.apelido, {
@@ -911,19 +1228,23 @@ export class TrabalhoService {
    * confirmação chega depois, pelo evento `interrompido`.
    */
   interromper(apelido: string): boolean {
-    const proc = this.ativos.get(apelido)
-    if (!proc) return false
     const projeto = this.opts.projetos.obter(apelido)
-    if (projeto && projeto.host !== 'local') {
-      void this.pedirParadaRemota(projeto)
-      return true
+    // Os DOIS canais (8.4b): "para o trabalho no dkt" não pode parar a fase e
+    // deixar a arquiteta viva esperando por ela — a atividade travaria de pé.
+    let algum = false
+    for (const canal of ['arquiteta', 'executor'] as const) {
+      const chave = chaveSessao(apelido, canal)
+      const proc = this.ativos.get(chave)
+      if (!proc) continue
+      algum = true
+      if (projeto && projeto.host !== 'local') void this.pedirParadaRemota(projeto, chave)
+      else proc.stdin?.write(`${JSON.stringify({ cmd: 'interromper' })}\n`)
     }
-    proc.stdin?.write(`${JSON.stringify({ cmd: 'interromper' })}\n`)
-    return true
+    return algum
   }
 
-  private async pedirParadaRemota(projeto: Projeto): Promise<void> {
-    const c = caminhosSessao(projeto.apelido)
+  private async pedirParadaRemota(projeto: Projeto, chave: string): Promise<void> {
+    const c = caminhosSessao(chave)
     try {
       await execFileAsync(
         'ssh',
@@ -945,8 +1266,11 @@ export class TrabalhoService {
 
   /** Chamado pelo pânico (Ctrl+Alt+P) — mata TODAS as sessões de trabalho em andamento. */
   interromperTudo(): void {
-    for (const apelido of [...this.ativos.keys()]) {
-      this.interromper(apelido)
+    // Pelo registro de projetos, e não pelas chaves de `ativos`: a chave da
+    // arquiteta é `arq-<apelido>`, que não é apelido nenhum — passá-la para o
+    // `interromper` não acharia projeto e o sinal remoto nunca sairia.
+    for (const apelido of this.opts.projetos.listar().map((p) => p.apelido)) {
+      if (!this.interromper(apelido)) continue
       this.opts.log.write('trabalho-panico', { apelido })
     }
   }
@@ -972,7 +1296,7 @@ export class TrabalhoService {
       return
     }
 
-    const procAtivo = this.ativos.get(apelido)
+    const procAtivo = this.ativos.get(chaveSessao(apelido))
     if (procAtivo) {
       this.interromper(apelido)
       await new Promise<void>((resolveEspera) => {
