@@ -262,7 +262,17 @@ Daí a conclusão que guia o resto: **pedir confirmação para editar arquivo de
 
 **Commit é livre na branch da atividade** — commit local não publica nada e dá histórico de qualidade. **`push` e merge continuam sendo decisão do Jean**, sempre, à parte. (Isto substitui o gate "commit único com seu ok" da [G.7.6 §1](G7.6-ATIVIDADES.md): o ok migra do commit para o `PLAN.md`, que é onde ele decide de verdade.)
 
-### 5.4 O que isso pede do `risco.ts`
+### 5.4 O que foi construído, e o que ficou de fora — 2026-08-31
+
+`src/main/envelope.ts` (`0606894`). **Ligado só na sessão remota**, de propósito: o raio de explosão de §5.2 é da VPS e não se transporta. No Windows do Jean os arquivos são os *dele*, não um clone, sem branch nem `git checkout .` para desfazer — e estacionar tiraria dele a chance de dizer "pode", o que numa máquina onde ele está sentado é perda, não ganho. O `trabalhar_no_projeto` local segue com o cartão de sempre.
+
+Um detalhe que só apareceu implementando: **URLs precisam sair antes da análise de caminho.** Sem isso `curl https://x/y` viraria "caminho fora da raiz" — o `git -C` com outra roupa.
+
+A ponte passou a receber o **motivo** junto da negação, e a instruir a sessão a encerrar relatando. Sem isso ela recebia uma negação muda e insistia — e o "a sessão encerra relatando" não aconteceria.
+
+**Fora de escopo, e é o buraco visível desta etapa:** o estado `aguardando-jean` no `AtividadeService` e a vitrine de pendências não existem. Hoje a sessão que estaciona **encerra**, e o motivo chega ao Jean pelo resumo dela, pelo espelho e pelo log (`trabalho-estacionado`). Funciona, mas ele só descobre quando olha. A fila seguir sozinha — que é metade da promessa de §5.1 — só fica completa com a 8.7.
+
+### 5.5 O que isso pede do `risco.ts`
 
 O classificador continua sendo o motor, mas responde uma pergunta diferente: em vez de *"dá para desfazer?"*, **"isto está dentro do envelope desta atividade?"**. A classificação de reversibilidade vira **entrada** dessa decisão, não a decisão.
 
@@ -283,7 +293,7 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 | 8.1a | ✅ **O DKT na VPS** — chave própria da conta SFA-DKT, clone, PHP 8.3 + ODBC 18 + `sqlsrv`, `.IA` dentro do projeto no `.git/info/exclude`, e a documentação nova (`git-identity.md`, `vps-setup.md`, `access.md` preenchido, `profile.yml`) | ✅ feito 2026-08-30: ela trabalhou no `dkt` a partir da VPS (`srv1789218`, branch `develop`), leu a `.IA` nova e explicou a regra de banco. 56 s, zero confirmações, locks intactos |
 | 8.1b | ✅ **O código para de assumir `.IA` local — e passa a dizer onde ela está.** (1) fim da injeção base64; (2) `trabalhar_no_projeto` ganha o contrato do executor; (3) escrita respeitando o host, atividade virando pasta, e o `concluir()` deixando de engordar o `session.md` | ✅ feito e **provado de ponta a ponta** (§4.2): ciclo completo SPEC→plano→gate→5 fases→conclusão na VPS, sem o Jean digitar nada. 5 bugs achados, 4 corrigidos (`926f67a`) |
 | 8.2 | ✅ **Pasta de atividade** — convenção na `metodologia.md`, `atividades/`+`backlog/` na VPS, `.IA/atividades/` abolida, piso da §5.3 ampliado para `/home/jean` | ✅ feito 2026-08-30, provado por uso real: ela reorganizou o `session.md` do DKT (1639 → 29 linhas) em 12 pastas de backlog, migrou o conhecimento durável e promoveu 6 pendências — 93% do volume rastreável, `git status` limpo (§8.2.1) |
-| 8.3 | **Contrato de permissão** (§5): estado `aguardando-jean` que estaciona sem bloquear, piso/chão/envelope, fim do timeout de 10 min | apagar e reescrever arquivo do projeto roda sem cartão; tocar algo fora da pasta estaciona a atividade e a fila segue; nada expira |
+| 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Falta rodar em atividade real.** Duas coisas ficaram de fora de propósito: enforcement do envelope declarado no `PLAN.md`, e o estado `aguardando-jean` — hoje a sessão que estaciona encerra relatando (§5.5) |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
 | 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
 | 8.6 | **Skill da metodologia** na VPS derivada do `metodologia.md` + o ritual semanal de evolução | editar o `metodologia.md`, regerar, e a mudança aparecer no comportamento do executor |
