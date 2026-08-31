@@ -3,18 +3,19 @@ import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
 import type { ItemTrabalho, MikoshiEvent } from '../shared/types'
-import { registrar } from './confirmacoes'
+import { decidir } from './envelope'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { Projeto, ProjetosService } from './projetos'
-import { classificar } from './risco'
 
 const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 15_000
 const SCP_TIMEOUT_MS = 30_000
 const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
-/** Mesmo prazo do cartão de confirmação da conversa principal e do subagenteProjeto.ts. */
-const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
+// O CONFIRMATION_TIMEOUT_MS de 10 min saiu daqui na 8.3: com o envelope
+// (docs/G8-MIKOSHI-SERVIDOR.md §5) nada mais ESPERA por uma resposta, então
+// não há mais o que expirar — e nada é negado por silêncio.
+
 /** Modelo padrão de uma sessão de trabalho — mesmo ponto de partida do roteador de conversa (ROTEADOR.md). */
 const MODELO_PADRAO = 'claude-sonnet-5'
 
@@ -59,6 +60,30 @@ function escaparAspaSimples(texto: string): string {
   return texto.replace(/'/g, `'\\''`)
 }
 
+/** Chão da §5.3 quando a pasta do projeto não revela outro home. */
+const CHAO_REMOTO = '/home/jean'
+
+/**
+ * O chão de uma sessão (docs/G8-MIKOSHI-SERVIDOR.md §5.3).
+ *
+ * Remoto: a HOME inteira, não a pasta do projeto — a fronteira foi ampliada
+ * em 2026-08-30 porque a atividade escreve em `~/atividades/`, FORA do
+ * projeto; do jeito anterior toda atividade estacionaria pedindo permissão
+ * para escrever o próprio SPEC.md. Local: só a pasta do projeto, porque ali
+ * não é clone descartável — são os arquivos de verdade do Jean, e o raio de
+ * explosão que justifica o chão livre (§5.2) não vale.
+ *
+ * Só chega aqui projeto local por `executar_fase` — que é território da G.8 e
+ * já pressupõe a VPS (§0.3). O caminho local mais usado, o
+ * `trabalhar_no_projeto` avulso, não passa por este arquivo: vai para o
+ * `subagenteProjeto.ts`, que segue com o cartão de confirmação de sempre.
+ */
+function raizDoEnvelope(projeto: Projeto): string {
+  if (projeto.host === 'local') return projeto.pasta
+  const home = projeto.pasta.match(/^(\/home\/[^/]+|\/root)(?:\/|$)/)
+  return home ? home[1] : CHAO_REMOTO
+}
+
 /**
  * Orquestra sessões de trabalho na máquina do projeto (docs/G7-MODO-TRABALHO.md
  * §2/§7.3) — a "ponte". Copia `ponte/ponte-trabalho.mjs` para lá (por SSH; em
@@ -67,13 +92,17 @@ function escaparAspaSimples(texto: string): string {
  * módulo do Node) e conversa com o processo por stdio JSONL.
  *
  * O `canUseTool` da ponte não decide nada: cada pedido de ferramenta chega
- * aqui como evento `permissao-pedido`, passa pelo MESMO `risco.ts` da
- * conversa principal, e a decisão volta pelo túnel. `livre` é liberado
- * direto; `reversível` guarda o original antes (lixeira local ou
- * `~/mikoshi-ponte/lixeira/` na máquina do projeto) e libera; `irreversível`
- * vira o MESMO cartão de confirmação da conversa principal
- * (confirmacoes.ts) — só que a ação, se aprovada, acontece na máquina do
- * projeto, não na do Jean (docs/G7-MODO-TRABALHO.md §7.4).
+ * aqui como evento `permissao-pedido` e a decisão volta pelo túnel. Quem
+ * decide é o `envelope.ts` (§5), não mais o cartão de confirmação: dentro do
+ * chão passa (guardando cópia na lixeira quando dá), e o que cai no piso ou
+ * fora do chão **estaciona** — a ferramenta é negada com o motivo e a sessão
+ * encerra relatando.
+ *
+ * Mudou na 8.3 (2026-08-31). Antes, "irreversível" virava o MESMO cartão da
+ * conversa principal e a sessão ficava PARADA até alguém clicar, negando por
+ * silêncio depois de 10 minutos. Isso inviabiliza trabalho autônomo: uma
+ * pergunta parada travava a fila inteira, e bastava um `php -v` para pará-la
+ * (§4.2). Agora nada espera — e por isso não há mais timeout.
  */
 export class TrabalhoService {
   private pontesGarantidas = new Set<string>()
@@ -391,60 +420,45 @@ export class TrabalhoService {
         break
 
       case 'permissao-pedido': {
-        const risco = classificar(msg.toolName, msg.input)
-        const idGlobal = `trabalho:${projeto.apelido}:${msg.id}`
-        let aprovado: boolean
+        // O envelope (docs/G8-MIKOSHI-SERVIDOR.md §5) decide, não mais a
+        // reversibilidade sozinha: nada aqui ESPERA por um clique. Fora do
+        // chão ou no piso, a ferramenta é negada com o motivo e a sessão
+        // encerra relatando — em vez de congelar até alguém responder
+        // (§4.2, bug 5: `php -v` virou cartão no meio de uma fase).
+        const decisao = decidir(msg.toolName, msg.input, { raiz: raizDoEnvelope(projeto) })
+        const aprovado = decisao.acao !== 'estacionar'
 
-        if (risco.classe === 'livre') {
-          aprovado = true
-        } else if (risco.classe === 'reversivel') {
-          const guardados = await this.guardarReversivel(projeto, risco.caminhos, msg.toolName)
-          aprovado = true
+        if (decisao.acao === 'liberar-com-copia') {
+          const guardados = await this.guardarReversivel(projeto, decisao.caminhos, msg.toolName)
           if (guardados > 0) {
-            this.opts.emit({ kind: 'backup-feito', arquivos: risco.caminhos })
+            this.opts.emit({ kind: 'backup-feito', arquivos: decisao.caminhos })
           }
-        } else {
-          // Irreversível: o mesmo cartão de confirmação da conversa principal
-          // (confirmacoes.ts + tool-request/tool-resolved) — só que a ação
-          // vai acontecer na máquina do projeto, não aqui.
-          this.opts.log.write('trabalho-tool-request', {
+        } else if (decisao.acao === 'estacionar') {
+          this.opts.log.write('trabalho-estacionado', {
             apelido: projeto.apelido,
             toolName: msg.toolName,
-            motivo: risco.motivo
+            motivo: decisao.motivo
           })
-          this.opts.emit({
-            kind: 'tool-request',
-            request: {
-              id: idGlobal,
-              toolName: msg.toolName,
-              input: msg.input,
-              title: msg.title,
-              displayName: `[${projeto.apelido}] ${msg.title ?? msg.toolName}`,
-              description: msg.description,
-              motivo: risco.motivo
-            }
+          this.registrarNoEspelho(projeto.apelido, {
+            tipo: 'erro',
+            em: Date.now(),
+            mensagem: `fora do envelope: ${decisao.motivo}`
           })
-          aprovado = await new Promise<boolean>((resolvePermissao) => {
-            let cancelar: () => void
-            const definir = (v: boolean): void => {
-              cancelar()
-              clearTimeout(timer)
-              resolvePermissao(v)
-            }
-            cancelar = registrar(idGlobal, definir)
-            const timer = setTimeout(() => definir(false), CONFIRMATION_TIMEOUT_MS)
-          })
-          this.opts.emit({ kind: 'tool-resolved', id: idGlobal, approved: aprovado })
         }
 
         this.opts.log.write('trabalho-permissao', {
           apelido: projeto.apelido,
           toolName: msg.toolName,
-          classe: risco.classe,
+          acao: decisao.acao,
           aprovado
         })
         proc.stdin?.write(
-          `${JSON.stringify({ cmd: 'permissao-resposta', id: msg.id, aprovado })}\n`
+          `${JSON.stringify({
+            cmd: 'permissao-resposta',
+            id: msg.id,
+            aprovado,
+            motivo: decisao.acao === 'estacionar' ? decisao.motivo : undefined
+          })}\n`
         )
         break
       }

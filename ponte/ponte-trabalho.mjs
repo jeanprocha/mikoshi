@@ -76,7 +76,7 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     const resolver = pendentes.get(msg.id)
     if (resolver) {
       pendentes.delete(msg.id)
-      resolver(msg.aprovado === true)
+      resolver({ aprovado: msg.aprovado === true, motivo: msg.motivo })
     }
   } else if (msg.cmd === 'interromper') {
     queryAtual?.interrupt().catch(() => {})
@@ -94,18 +94,26 @@ const canUseTool = async (toolName, input, ctx) => {
     title: ctx.title,
     description: ctx.description
   })
-  const aprovado = await new Promise((resolve) => {
+  const resposta = await new Promise((resolve) => {
     pendentes.set(id, resolve)
     setTimeout(() => {
       if (pendentes.has(id)) {
         pendentes.delete(id)
-        resolve(false)
+        resolve({ aprovado: false, motivo: 'a Mikoshi não respondeu a tempo' })
       }
     }, PERMISSAO_TIMEOUT_MS)
   })
-  return aprovado
+  // A negação agora vem com MOTIVO (docs/G8-MIKOSHI-SERVIDOR.md §5): fora do
+  // envelope, quem responde é o envelope.ts do lado da Mikoshi, na hora — e a
+  // sessão precisa saber POR QUE para relatar em vez de tentar de novo.
+  return resposta.aprovado
     ? { behavior: 'allow', updatedInput: input }
-    : { behavior: 'deny', message: 'O Jean negou esta ação.' }
+    : {
+        behavior: 'deny',
+        message: resposta.motivo
+          ? `Fora do envelope desta sessão: ${resposta.motivo}. Não tente contornar — encerre relatando o que ficou pendente e por quê.`
+          : 'O Jean negou esta ação.'
+      }
 }
 
 async function main(pedido, systemPrompt) {
