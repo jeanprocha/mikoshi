@@ -20,6 +20,24 @@ const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
 /** Modelo padrão de uma sessão de trabalho — mesmo ponto de partida do roteador de conversa (ROTEADOR.md). */
 const MODELO_PADRAO = 'claude-sonnet-5'
 
+/**
+ * A ARQUITETA é sempre Opus — decisão do Jean, 2026-08-31.
+ *
+ * Não é parâmetro, e a diferença importa: ela não executa nada: **ela decide.**
+ * Escreve a SPEC, quebra o trabalho em fases, julga a evidência de cada uma e
+ * escolhe o modelo de cada sessão-filha. É o único lugar do sistema onde um
+ * julgamento errado não é pego por ninguém depois — as fases têm teste, o
+ * código tem review, o plano tem o gate; o critério dela não tem revisor.
+ *
+ * Custa: a condução de uma atividade real ficou em US$ 0,80 em Sonnet, e em
+ * Opus fica em alguns dólares. É gasto escolhido, e fica escrito aqui para não
+ * virar surpresa em fatura.
+ *
+ * O que continua sendo escolha DELA é o modelo das sessões que ela abre
+ * (`executar_fase`, `revisar_mudanca`) — trabalho, não julgamento.
+ */
+const MODELO_ARQUITETA = 'claude-opus-5'
+
 type Opcoes = {
   /** Raiz do repositório da Mikoshi — onde mora ponte/ponte-trabalho.mjs (mesmo padrão de raizProjeto em index.ts). */
   raizProjeto: string
@@ -559,7 +577,13 @@ export class TrabalhoService {
   async entregarAArquiteta(
     projeto: Projeto,
     pedido: string,
-    modelo: string = MODELO_PADRAO,
+    /**
+     * Sempre Opus, e por isso sem parâmetro para escolher (ver
+     * `MODELO_ARQUITETA`). O argumento existe só para quem já tem um modelo em
+     * mãos — o relançamento de uma sessão morta, logo abaixo — e não para
+     * abrir a decisão de novo.
+     */
+    modelo: string = MODELO_ARQUITETA,
     /**
      * Resposta do Jean a uma pergunta que a sessão ANTERIOR fez e não viveu
      * para ouvir (8.7a). Vai no pedido e é consumida pela primeira pergunta do
@@ -656,7 +680,7 @@ export class TrabalhoService {
               `carregada aqui e volta na hora, sem incomodá-lo de novo.\n\n`
             : `Retome de onde parou levando isso em conta.\n\n`) +
           `Sua memória é a pasta da atividade: releia o que está lá antes de agir.`,
-        MODELO_PADRAO,
+        MODELO_ARQUITETA,
         { tipo, texto: resposta.texto, aprovado: resposta.aprovado }
       )
       return

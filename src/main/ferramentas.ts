@@ -499,15 +499,9 @@ export function criarFerramentas(
             .min(10)
             .describe(
               'O pedido do Jean, com o contexto que ele deu — na íntegra e em português. Não recorte nem resuma: quem interroga a solicitação é ela.'
-            ),
-          modelo: z
-            .enum(['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5', 'claude-fable-5'])
-            .optional()
-            .describe(
-              'Modelo da ARQUITETA nesta atividade — vale para o ciclo inteiro (SPEC, plano, julgamento das fases). Padrão sonnet. Suba para opus quando o trabalho for grande ou o plano difícil, ou quando o Jean pedir; ele é quem decide gastar, então não suba por conta própria sem dizer.'
             )
         },
-        async ({ apelido, pedido, modelo }) => {
+        async ({ apelido, pedido }) => {
           const projeto = projetos.obter(apelido)
           if (!projeto) {
             return {
@@ -519,12 +513,12 @@ export function criarFerramentas(
             // Os contratos NÃO vão daqui desde a 8.6: os dois documentos vivos
             // moram na VPS e a ponte da arquiteta os lê de lá (§0.6). O
             // hand-off leva o pedido e os dados do projeto, e só.
-            // O modelo da arquiteta só era escolhível aqui em teoria: a
-            // ferramenta não expunha o parâmetro, então TODA atividade nascia
-            // em sonnet — e o item 8 da metodologia, que reserva opus para a
-            // geração do plano, era uma regra que o mecanismo não conseguia
-            // honrar (§6.7). Passa a ser escolha de quem entrega.
-            const { resultado } = await trabalho.entregarAArquiteta(projeto, pedido, modelo)
+            // Sem escolher modelo aqui, de propósito: a arquiteta é SEMPRE
+            // Opus (decisão do Jean, ver `MODELO_ARQUITETA` em trabalho.ts).
+            // Ela não executa nada — ela decide, e é o único julgamento do
+            // sistema que ninguém revisa depois. O que se escolhe por
+            // atividade é o modelo das sessões que ELA abre.
+            const { resultado } = await trabalho.entregarAArquiteta(projeto, pedido)
             return { content: [{ type: 'text' as const, text: resultado }] }
           } catch (err) {
             return {
