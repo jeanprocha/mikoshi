@@ -383,6 +383,32 @@ Efeito colateral bem-vindo: some a pressão de o classificador acertar cada coma
 
 Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reescrita duas vezes.
 
+## 6.3 O aceite da 8.4 + 8.4b — 2026-08-31
+
+Uma atividade real no `vps-teste`, conduzida pela arquiteta na VPS, com o Jean fora do caminho. **Passou inteira.**
+
+| Etapa | Evidência |
+|---|---|
+| Hand-off | 22,5 s, **zero confirmações** — `entregar_a_arquiteta` devolve a conversa em vez de bloquear |
+| SPEC e plano | 3 fases, cada uma com **teste concreto** (o campo que virou obrigatório na 8.1b) |
+| Gate do plano | `gate-plano` chegou ao chat local; aprovação voltou em 9,4 s |
+| **A sessão não depende do app** | matei o `tail`: **71 → 103 linhas em 45 s**, tmux vivo, ela seguiu sozinha |
+| Reconexão | automática, `tentativa 1`, motivo *"o tail encerrou (código 4294967295)"* |
+| Conclusão | pasta movida para o `backlog/`, commit `7bfab80` como `Jean Rocha`, **sem push** |
+
+**Duas perguntas dela, e as duas boas.** Antes do plano: percebeu que o pedido criaria redundância com trabalho anterior (o README já tinha a seção, e existia um `.IA/environment/versoes.md`) e perguntou se era para mover, duplicar ou linkar. Na fase de commit: descobriu que o `vps-teste` **não tinha identidade git** e parou em vez de inventar um autor — que é exatamente o que o `git-identity.md` do DKT manda.
+
+**E o envelope apareceu no entregável.** O `AMBIENTE.md` que ela escreveu diz: *"`cat /etc/os-release` não pôde ser executado nesta sessão (fora do envelope de permissões); a distro foi confirmada via `lsb_release -a`"*. Estacionou, ela achou alternativa legítima e **documentou o desvio** — nem travou, nem contornou em silêncio.
+
+### O que o aceite anterior tinha achado
+
+A primeira tentativa travou o app inteiro, e valeu por isso. Dois bugs, os dois no caminho principal:
+
+1. **Deadlock circular.** `entregarAArquiteta` esperava a sessão *terminar* — mas a arquiteta para para perguntar, então nunca terminava. O turno local ficava preso dentro da própria ferramenta, e mostrar a pergunta exigia o agente rodar. O agente esperava a arquiteta, a arquiteta esperava o Jean, e a resposta do Jean precisava do agente. Contradizia o desenho da própria 8.4: a sessão é destacada, o lado local não tem por que bloquear nela.
+2. **O caminho principal estava negado.** `entregar_a_arquiteta` e `responder_a_arquiteta` não estavam na lista de livres do `risco.ts`, então caíam em "ferramenta mcp desconhecida". A trava por prefixo funcionou como desenhada — ferramenta nova nasce restrita; faltou nomeá-las.
+
+E o travamento provou o propósito da etapa pelo avesso: **o app morreu e a arquiteta continuou viva**, com a pergunta esperando e a atividade intacta.
+
 ## 6.2 O arranque reencontrando trabalho que não iniciou — verificado 2026-08-31
 
 A parte da 8.4 que o subagente não conseguiu testar (o app estava aberto e `taskkill /F` é proibido nesta máquina) foi fechada assim: em vez de esperar o Jean sair com uma sessão viva, **subi a sessão destacada direto na VPS e só depois abri o app**. Mesmo cenário, sem depender dele.
@@ -428,6 +454,7 @@ A pesquisa externa entra para evitar provincianismo — aprender só com o que j
 | 8.2 | ✅ **Pasta de atividade** — convenção na `metodologia.md`, `atividades/`+`backlog/` na VPS, `.IA/atividades/` abolida, piso da §5.3 ampliado para `/home/jean` | ✅ feito 2026-08-30, provado por uso real: ela reorganizou o `session.md` do DKT (1639 → 29 linhas) em 12 pastas de backlog, migrou o conhecimento durável e promoveu 6 pendências — 93% do volume rastreável, `git status` limpo (§8.2.1) |
 | 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Testado em uso real** (§5.4.1): chão passa com zero confirmações, piso estaciona com motivo, VPS intacta. Fora de escopo de propósito: enforcement do envelope do `PLAN.md` e o estado `aguardando-jean` |
 | 8.4 | ✅ **Fase A — a sessão se destaca** (§6): tmux na VPS, fluxo de eventos em arquivo, `tail` reconectável, e **o envelope migrando junto** — sem isso a sessão ficaria destacada e parada | ✅ feito 2026-08-31 (`92fc472`). Matar o `tail` com a sessão rodando: o arquivo foi de 16 para 19 linhas e ela terminou sozinha. Reconectar reconstruiu 22 itens sem repetir. Zero `permissao-pedido` no remoto. Arranque real testado com uma sessão que o app não iniciou (§6.2) |
+| 8.4b | ✅ **A arquiteta migra para a VPS** (§0.6.3): ferramentas do ciclo compiladas para la, atividade.json na pasta da atividade, canal de pergunta pelo mesmo JSONL | ✅ feito 2026-08-31 (507e00e, 2b07906). Aceite conjunto com a 8.4 passou inteiro (§6.3): matei o tail e ela seguiu de 71 para 103 linhas sozinha; concluiu, arquivou e commitou sem push |
 | 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
 | 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | editar o `metodologia.md` na VPS e a mudança aparecer no comportamento; a rotina de sábado gerar a proposta de metodologia (que espera o ok) e atualizar o especialista sozinha (que não espera) |
 | 8.7 | **Fase B** — daemon, fila, paralelo por worktree quando o plano permitir | duas fases independentes rodando ao mesmo tempo sem se atropelar |
