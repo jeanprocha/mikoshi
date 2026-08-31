@@ -1,9 +1,10 @@
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { basename } from 'path'
 import { z } from 'zod'
 import type { MikoshiEvent } from '../shared/types'
 import type { ComputadorService } from './computador'
 import type { ContextoService } from './contexto'
+import { criarServidorEstrito } from './ferramentaEstrita'
 import type { Lembretes } from './lembretes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
@@ -61,7 +62,7 @@ export function criarFerramentas(
   trabalho: TrabalhoService,
   metodologiaPath: string
 ) {
-  return createSdkMcpServer({
+  return criarServidorEstrito({
     name: 'mikoshi',
     version: '0.1.0',
     tools: [

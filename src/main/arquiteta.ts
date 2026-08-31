@@ -1,9 +1,10 @@
-import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
+import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, spawn } from 'child_process'
 import { createInterface } from 'readline'
 import { join } from 'path'
 import { z } from 'zod'
 import { AtividadeService, type ProjetoDaArquiteta } from './atividades'
+import { criarServidorEstrito } from './ferramentaEstrita'
 import { classificar } from './risco'
 
 /**
@@ -201,7 +202,7 @@ function observar(pasta: string, comando: string): Promise<string> {
 
 export function criarFerramentasArquiteta(
   opts: OpcoesArquiteta
-): ReturnType<typeof createSdkMcpServer> {
+): ReturnType<typeof criarServidorEstrito> {
   const atividades = new AtividadeService({
     home: opts.home,
     projeto: opts.projeto,
@@ -210,7 +211,7 @@ export function criarFerramentasArquiteta(
     aoMudar: (resumo) => opts.emitir({ event: 'atividade', resumo })
   })
 
-  return createSdkMcpServer({
+  return criarServidorEstrito({
     name: 'arquiteta',
     version: '0.1.0',
     tools: [
@@ -496,10 +497,16 @@ export function criarFerramentasArquiteta(
           evidencia: z
             .string()
             .min(1)
-            .describe('A evidência crua que embasou o veredito (o que observar_projeto devolveu).')
+            .describe('A evidência crua que embasou o veredito (o que observar_projeto devolveu).'),
+          achados: z
+            .string()
+            .min(1)
+            .describe(
+              'O que a evidência revelou ALÉM do passou/falhou — trabalho que o plano não previa. Responda "nada" se não houve, e siga. Se houve, o critério é o objetivo (§6.4): serve ao MESMO objetivo desta atividade → acrescentar_fase; serve a OUTRO objetivo → registrar_sub_atividade. Este campo não te obriga a nenhum dos dois; obriga só a olhar antes de seguir.'
+            )
         },
-        async ({ numero, resultado, evidencia }) => {
-          const r = atividades.marcarFase(numero, resultado, evidencia)
+        async ({ numero, resultado, evidencia, achados }) => {
+          const r = atividades.marcarFase(numero, resultado, evidencia, achados)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),

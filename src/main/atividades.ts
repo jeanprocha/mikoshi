@@ -712,7 +712,20 @@ export class AtividadeService {
   marcarFase(
     numero: number,
     resultado: 'ok' | 'falhou',
-    evidencia: string
+    evidencia: string,
+    /**
+     * O que a evidência revelou além do passou/falhou.
+     *
+     * Campo, não recomendação — pelo mesmo motivo que o `teste` da fase virou
+     * campo: **prosa se esquece.** A §6.4 já dizia o que fazer com trabalho que
+     * aparece no meio, e as ferramentas já existiam, mas no primeiro ciclo real
+     * (2026-08-31) ela viu um achado na evidência, chamou de "fora de escopo"
+     * em prosa e seguiu — só usou `registrar_sub_atividade` na sessão seguinte,
+     * quando releu. Nada tinha perguntado.
+     *
+     * Não força a decisão certa: "nada" é resposta legítima. Força a pergunta.
+     */
+    achados: string
   ): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
@@ -730,9 +743,15 @@ export class AtividadeService {
     }
     this.salvar(a)
     this.avisar(a)
+    // "nada" é resposta legítima e não vira ruído no histórico.
+    const achadoReal = achados.trim().toLowerCase() !== 'nada' && achados.trim().length > 0
     this.apendar(
       a,
-      `\n**Evidência:**\n\n\`\`\`\n${evidencia.trim().slice(0, 2000)}\n\`\`\`\n\n**Resultado:** ${resultado === 'ok' ? '✅ passou' : `❌ falhou — nova tentativa (v${fase.tentativa})`}\n`
+      `\n**Evidência:**\n\n\`\`\`\n${evidencia.trim().slice(0, 2000)}\n\`\`\`\n\n**Resultado:** ${resultado === 'ok' ? '✅ passou' : `❌ falhou — nova tentativa (v${fase.tentativa})`}\n` +
+        // No histórico e não só no evento: o que a fase revelou é o que explica,
+        // meses depois, por que apareceu uma fase 4 no meio ou de onde veio uma
+        // sub-atividade. Fora do arquivo, essa ligação se perde.
+        (achadoReal ? `\n**Revelou além do veredito:** ${achados.trim()}\n` : '')
     )
 
     const todasOk = a.fases.every((f) => f.estado === 'ok')
