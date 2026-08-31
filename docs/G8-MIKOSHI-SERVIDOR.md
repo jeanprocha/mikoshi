@@ -170,6 +170,30 @@ code-review tudo PASS ──► documenta na pasta ──► status finalizada �
 
 **Dentro da pasta, a organização é dela** — quantos arquivos precisar. Só dois são obrigatórios, porque o método depende deles como porta: **`SPEC.md`** (o que e por quê, antes de qualquer plano) e **`PLAN.md`** (fases, teste ao fim de cada fase, teste final, critérios de aceite — é o que o Jean aprova, e aprovar isso aprova o envelope de permissão da atividade).
 
+### 4.1 A 8.2 provada por uso real — e o que ela corrigiu no desenho
+
+A convenção não foi testada com atividade de brinquedo: a primeira coisa que ela fez foi reorganizar o `state/session.md` do DKT, que tinha virado log — **1639 linhas, 19 frentes, quase todas concluídas**.
+
+| | |
+|---|---|
+| `session.md` | 1639 → **29 linhas**, só o presente |
+| Pastas no `backlog/` | 12, nomes que se explicam sem abrir |
+| Volume rastreável | 84,3 KB no backlog + 11,2 KB migrados na `.IA` = **93%** do original |
+| Pendências promovidas para `state/backlog.md` | 6 |
+| Arquivo versionado tocado | nenhum |
+
+**Ela achou três coisas que ninguém pediu**, e a mais importante não tinha nada a ver com a tarefa: o `standards/code-style.md` mandava *"Run tests: `php artisan test`"* — mas a suíte aponta para o banco real e `RefreshDatabase` apagaria dados. **O padrão documentado do projeto dava um conselho que podia apagar o banco.** Corrigido junto.
+
+As outras duas: a arquitetura do drill-down (`DrilldownService::oficial()` vs `fallback()`, as views oficiais, as chaves de config) era **arquitetura viva presa numa seção de histórico**, e teria sido enterrada no backlog — migrada para `architecture/overview.md`. E, ao aplicar a convenção, encontrou o furo dela: uma pasta proposta amontoava cinco frentes distintas, e o slug não conseguia carregar isso. Ela mesma dividiu em cinco.
+
+**Duas regras nasceram daí, na `metodologia.md`:**
+- **Decompor faz parte da SPEC** (decisão do Jean): o pedido dele é o ponto de partida, não o recorte final — ele pede pelo resultado, não pelo número de atividades que aquilo é. Se a interrogação revelar dois ou mais objetivos coerentes, ela propõe a divisão, cada um com pasta, plano e aceite próprios, com o vínculo registrado quando houver dependência.
+- O slug virando lista é o **último aviso** de que a decomposição falhou.
+
+E ela **recusou-se a chutar** em duas frentes cujas pendências ninguém confirmou (autoload 18/08, event-requests 21/07), explicando o que a deixou em dúvida. Resolvido arquivando as duas e promovendo cada pendência solta para o registro vivo de dívida — nada se perde, e não se inventa atividade aberta para algo que talvez já tenha terminado.
+
+**Não foi feito por atividade formal**, de propósito: as ferramentas (`iniciar_atividade` e companhia) ainda escrevem no formato velho, em `.IA/atividades/` no Windows — a pasta que esta etapa aboliu. Isso é 8.1b/8.3.
+
 ## 5. O contrato de permissão — decidido 2026-08-30
 
 ### 5.1 O problema não é o que liberar — é que perguntar **bloqueia**
@@ -232,7 +256,7 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 |---|---|---|
 | 8.1a | ✅ **O DKT na VPS** — chave própria da conta SFA-DKT, clone, PHP 8.3 + ODBC 18 + `sqlsrv`, `.IA` dentro do projeto no `.git/info/exclude`, e a documentação nova (`git-identity.md`, `vps-setup.md`, `access.md` preenchido, `profile.yml`) | ✅ feito 2026-08-30: ela trabalhou no `dkt` a partir da VPS (`srv1789218`, branch `develop`), leu a `.IA` nova e explicou a regra de banco. 56 s, zero confirmações, locks intactos |
 | 8.1b | **O código para de assumir `.IA` local — e passa a dizer onde ela está.** Três partes: (1) fim da injeção base64 em `executar_fase`; (2) **`trabalhar_no_projeto` ganha o contrato do executor**, que hoje não recebe nada (§0.3.3); (3) escrita (`atividades.ts`, `projetos.ts`) respeitando `host !== 'local'` | um `trabalhar_no_projeto` avulso no `dkt` cita a `.IA` sem ninguém mandar; uma atividade formal nasce e se conclui com os arquivos escritos na VPS; `projeto-capacidade` (`host: 'local'`) continua igual |
-| 8.2 | **Pasta de atividade** (`atividades/` → `backlog/`), nome padronizado, `SPEC.md`/`PLAN.md` como arquivos; `PLAN.md` obrigado a ter teste por fase e critérios de aceite | uma atividade de 1 fase nasce em `atividades/`, e ao concluir aparece em `backlog/` com o nome no padrão |
+| 8.2 | ✅ **Pasta de atividade** — convenção na `metodologia.md`, `atividades/`+`backlog/` na VPS, `.IA/atividades/` abolida, piso da §5.3 ampliado para `/home/jean` | ✅ feito 2026-08-30, provado por uso real: ela reorganizou o `session.md` do DKT (1639 → 29 linhas) em 12 pastas de backlog, migrou o conhecimento durável e promoveu 6 pendências — 93% do volume rastreável, `git status` limpo (§8.2.1) |
 | 8.3 | **Contrato de permissão** (§5): estado `aguardando-jean` que estaciona sem bloquear, piso/chão/envelope, fim do timeout de 10 min | apagar e reescrever arquivo do projeto roda sem cartão; tocar algo fora da pasta estaciona a atividade e a fila segue; nada expira |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
 | 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
