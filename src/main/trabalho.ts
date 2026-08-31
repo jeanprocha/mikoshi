@@ -394,6 +394,9 @@ export class TrabalhoService {
         join(local, 'claude-especialista.md'),
         join(local, 'rodar-sessao.sh'),
         join(local, 'rodar-arquiteta.sh'),
+        // O vigia (8.7a). Vai junto com o resto da ponte porque é ponte: quem
+        // o executa é o cron da VPS, não o app.
+        join(local, 'vigia.mjs'),
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }
@@ -435,7 +438,45 @@ export class TrabalhoService {
         }
       )
     }
+    await this.garantirVigiaNoCron(host)
     this.pontesGarantidas.add(host)
+  }
+
+  /**
+   * Põe o vigia (8.7a) no cron do host, se ainda não estiver.
+   *
+   * **No cron e não num processo nosso**, porque o ponto inteiro da etapa é
+   * vigiar quando ninguém está olhando: um vigia que só roda com o app aberto
+   * vigiaria exatamente o que o Jean já vê. E aqui, junto do resto do
+   * provisionamento, porque é a mesma pergunta que o `npm install` acima
+   * responde — "esta máquina tem o que precisa para rodar sozinha?".
+   *
+   * Idempotente pela linha em si: a linha existente é a verdade, não um
+   * registro nosso de tê-la instalado. Caminho absoluto do `node` porque o PATH
+   * do cron é mínimo, e a saída vai para um log — um vigia que falha em
+   * silêncio é pior que vigia nenhum.
+   *
+   * Falhar aqui NÃO derruba o trabalho: sem cron a Mikoshi continua inteira, só
+   * volta a depender de alguém reparar que uma atividade parou.
+   */
+  private async garantirVigiaNoCron(host: string): Promise<void> {
+    const linha = `*/5 * * * * /usr/bin/node $HOME/mikoshi-ponte/vigia.mjs >> $HOME/mikoshi-ponte/vigia.log 2>&1`
+    const script = [
+      `if crontab -l 2>/dev/null | grep -q 'mikoshi-ponte/vigia.mjs'; then echo JA; else`,
+      `{ crontab -l 2>/dev/null; echo "${linha}"; } | crontab - && echo INSTALADO || echo FALHOU;`,
+      `fi`
+    ].join(' ')
+    try {
+      const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', host, script], {
+        timeout: SSH_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'utf8'
+      })
+      const r = stdout.trim()
+      if (r !== 'JA') this.opts.log.write('vigia-cron', { host, resultado: r })
+    } catch (err) {
+      this.opts.log.write('vigia-cron-falhou', { host, erro: String(err) })
+    }
   }
 
   /**
@@ -518,7 +559,14 @@ export class TrabalhoService {
   async entregarAArquiteta(
     projeto: Projeto,
     pedido: string,
-    modelo: string = MODELO_PADRAO
+    modelo: string = MODELO_PADRAO,
+    /**
+     * Resposta do Jean a uma pergunta que a sessão ANTERIOR fez e não viveu
+     * para ouvir (8.7a). Vai no pedido e é consumida pela primeira pergunta do
+     * mesmo tipo lá dentro — sem isso, a arquiteta relançada refaria o gate do
+     * plano e ficaria esperando de novo o ok que o Jean acabou de dar.
+     */
+    respostaPrevia?: { tipo: 'gate-plano' | 'pergunta'; texto: string; aprovado?: boolean }
   ): Promise<{ resultado: string; custoUsd: number }> {
     if (projeto.host === 'local') {
       throw new Error(
@@ -538,7 +586,8 @@ export class TrabalhoService {
       cmd: 'iniciar',
       pedidoBase64: b64(pedido),
       projeto: { apelido: projeto.apelido, pasta: projeto.pasta },
-      home: raizDoEnvelope(projeto)
+      home: raizDoEnvelope(projeto),
+      ...(respostaPrevia ? { respostaPrevia } : {})
     })}\n`
 
     await this.executarDestacado(projeto, {
@@ -570,7 +619,49 @@ export class TrabalhoService {
     projeto: Projeto,
     resposta: { id?: string; texto: string; aprovado?: boolean }
   ): Promise<void> {
-    const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
+    const chave = chaveSessao(projeto.apelido, 'arquiteta')
+    const c = caminhosSessao(chave)
+    const pendente = this.perguntas.get(projeto.apelido)
+
+    // A pergunta espera DENTRO do processo dela. Se ele não está mais de pé
+    // (VPS reiniciada, tmux derrubado, turno cortado), o arquivo de resposta
+    // cai onde ninguém lê — e a atividade fica parada *parecendo respondida*,
+    // que é pior que parecer parada, porque some da lista de coisas a olhar.
+    // Este era o buraco que a 8.7a abriu ao ir procurar o que ninguém vigia.
+    if (!(await this.sessaoViva(projeto, chave))) {
+      this.opts.log.write('arquiteta-morta-ao-responder', {
+        apelido: projeto.apelido,
+        tipo: pendente?.tipo
+      })
+      // A pergunta e qualquer resposta velha somem: quem vai ouvir esta é a
+      // sessão nova, pelo `respostaPrevia`, e deixar o arquivo de pergunta para
+      // trás faria o vigia achar que ainda há alguém esperando o Jean.
+      await execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', projeto.host, `rm -f ${c.pergunta} ${c.resposta}`],
+        { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+      ).catch(() => undefined)
+      this.perguntas.delete(projeto.apelido)
+
+      const tipo = pendente?.tipo ?? 'pergunta'
+      await this.entregarAArquiteta(
+        projeto,
+        `O Jean respondeu o que você tinha perguntado — mas a sessão que perguntou não estava ` +
+          `mais de pé, então você está sendo relançada com a resposta em mãos.\n\n` +
+          (pendente ? `Sua pergunta era:\n\n${pendente.texto}\n\n` : '') +
+          `A resposta dele:\n\n${resposta.texto}\n\n` +
+          (tipo === 'gate-plano'
+            ? `Isso era o gate do plano, e ele ${resposta.aprovado ? 'APROVOU' : 'NÃO aprovou'}. ` +
+              `Refaça a chamada de aprovar_plano com o mesmo resumo: a resposta dele já está ` +
+              `carregada aqui e volta na hora, sem incomodá-lo de novo.\n\n`
+            : `Retome de onde parou levando isso em conta.\n\n`) +
+          `Sua memória é a pasta da atividade: releia o que está lá antes de agir.`,
+        MODELO_PADRAO,
+        { tipo, texto: resposta.texto, aprovado: resposta.aprovado }
+      )
+      return
+    }
+
     await this.sshComEntrada(
       projeto.host,
       `mkdir -p ${SESSOES_REMOTA} && cat > ${c.resposta}`,
@@ -1026,7 +1117,14 @@ export class TrabalhoService {
       // JSONL mostra o evento no espelho, mas quem tem que SABER é o Jean.
       try {
         const p = await this.perguntaPendente(projeto)
-        if (p) this.opts.aoPerguntar?.(projeto.apelido, p)
+        if (p) {
+          // No mapa também, e não só no aviso: é daqui que sai o texto da
+          // pergunta quando o Jean responde, e sem isso a resposta a uma
+          // pergunta feita com o app fechado chegaria sem contexto nenhum
+          // (visível na 8.7a, ao relançar a sessão morta com a resposta).
+          this.perguntas.set(projeto.apelido, p)
+          this.opts.aoPerguntar?.(projeto.apelido, p)
+        }
       } catch {
         // sem acesso ao host agora: o `reconectar` seguinte tenta de novo
       }

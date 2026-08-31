@@ -1,0 +1,308 @@
+#!/usr/bin/env node
+/**
+ * O VIGIA (etapa 8.7a, docs/G8-MIKOSHI-SERVIDOR.md §8.7).
+ *
+ * O buraco que ele fecha está escrito na §6.2: *"hoje só o Jean (ou a conversa)
+ * percebe que uma atividade parou. Ninguém vigia."* Uma atividade cuja sessão
+ * caiu — turno que acabou, VPS que reiniciou, tmux que morreu — fica parada em
+ * `~/atividades/` **parecendo viva**, e só volta a andar se alguém abrir o app e
+ * reparar. É a diferença entre "não morre" e "anda sozinha".
+ *
+ * Roda no cron da VPS, a cada 5 minutos, e é deliberadamente burro: não
+ * conversa com modelo nenhum, não decide nada sobre o trabalho. Ele responde
+ * uma pergunta só — **tem alguém conduzindo esta atividade?** — e, se não tem,
+ * chama a arquiteta de volta.
+ *
+ * ## Como ele sabe
+ *
+ * A verdade é a pasta da atividade (§0.6.3) e o tmux; ele não mantém registro
+ * paralelo de quem está viva — isso seria o segundo lugar que declara a verdade
+ * e desatualiza (§0.3.2). O único estado que ele guarda é o CONTADOR de
+ * retomadas (`vigia.json`), que não é uma afirmação sobre o mundo: é a memória
+ * dele mesmo, e se sumir o pior que acontece é ele recomeçar a contar.
+ *
+ * Para cada atividade viva em `~/atividades/`:
+ *
+ *  - **tmux de pé** → alguém está conduzindo. Zera o contador e sai. (Zerar
+ *    aqui é o que solta a trava depois que o Jean responde: a resposta relança
+ *    a sessão, o tique seguinte vê tmux vivo e esquece as tentativas antigas.)
+ *  - **`.pergunta.json` no disco** → ela está esperando o Jean, não parada. O
+ *    vigia não toca: pergunta parada é pendência dele, e retomar por cima
+ *    perderia a pergunta.
+ *  - **nenhum dos dois** → parada. Retoma.
+ *
+ * ## O teto, e por que ele existe
+ *
+ * Retomar sozinho é uma máquina que gasta dinheiro sem ninguém olhando. Se três
+ * retomadas seguidas não mudarem NADA no `atividade.json` (estado e fases são a
+ * impressão digital), o vigia desiste e **pergunta ao Jean** — escrevendo no
+ * mesmo `.pergunta.json` que a arquiteta usa. Reusar o canal em vez de inventar
+ * uma vitrine é de propósito: esse é o único caminho que já existe dos dois
+ * lados (a Mikoshi já lê essa pergunta ao abrir, e responder já relança a
+ * sessão), e um segundo caminho para a mesma coisa é onde a divergência nasce.
+ */
+import { execFileSync } from 'child_process'
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { join } from 'path'
+
+const HOME = process.env.HOME || '/home/jean'
+const BASE = join(HOME, 'mikoshi-ponte')
+const SESSOES = join(BASE, 'sessoes')
+const ATIVIDADES = join(HOME, 'atividades')
+const ESTADO = join(BASE, 'vigia.json')
+
+/** Quantas retomadas sem NENHUMA mudança no estado da atividade antes de desistir e chamar o Jean. */
+const TETO_TENTATIVAS = 3
+
+/**
+ * Nada é tocado nos primeiros dois minutos depois de o `atividade.json` mudar.
+ *
+ * É a janela de corrida com o lado Windows: entre o app gravar o pedido e o
+ * `tmux new-session` subir existem alguns milissegundos em que a atividade
+ * parece parada. Perder um tique é grátis; subir duas sessões para a mesma
+ * atividade, não.
+ */
+const CARENCIA_MS = 2 * 60 * 1000
+
+/** Uma linha por tique no `vigia.log` — é por ele que se descobre o que ele andou fazendo. */
+function anotar(obj) {
+  process.stdout.write(`${JSON.stringify({ em: new Date().toISOString(), ...obj })}\n`)
+}
+
+function tmuxVivo(nome) {
+  try {
+    execFileSync('tmux', ['has-session', '-t', nome], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function lerJson(caminho) {
+  try {
+    return JSON.parse(readFileSync(caminho, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A última sessão do SDK anunciada neste canal, lida do próprio fluxo de
+ * eventos — que já é o registro, e por isso não vira campo novo em lugar
+ * nenhum. Sem ela a retomada ainda acontece, só que sem o fio de raciocínio
+ * anterior: a memória que importa é a pasta da atividade.
+ */
+function ultimaSessao(jsonl) {
+  let linhas
+  try {
+    linhas = readFileSync(jsonl, 'utf8').split('\n')
+  } catch {
+    return { sessao: '', modelo: '' }
+  }
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    if (!linhas[i].includes('"sessao"')) continue
+    const evt = (() => {
+      try {
+        return JSON.parse(linhas[i])
+      } catch {
+        return null
+      }
+    })()
+    if (evt?.event === 'sessao' && evt.sessionId) {
+      return { sessao: String(evt.sessionId), modelo: String(evt.modelo || '') }
+    }
+  }
+  return { sessao: '', modelo: '' }
+}
+
+/** O que conta como PROGRESSO: o estado da atividade e o de cada fase. Igual = nada andou. */
+function impressao(a) {
+  const fases = (a.fases || []).map((f) => `${f.numero}:${f.estado}:${f.tentativa}`).join(',')
+  return `${a.estado}|${fases}`
+}
+
+function chaveArquiteta(apelido) {
+  return `arq-${String(apelido).replace(/[^A-Za-z0-9._-]/g, '_')}`
+}
+
+/**
+ * Relança a arquiteta na mesma atividade.
+ *
+ * **Reusa o `pedido.json` que já está lá** e troca só o texto: é ele que
+ * carrega a pasta do projeto e o `home`, que existem no registro de projetos do
+ * Windows e em nenhum lugar da VPS (§0.6.3 — o registro de projetos não
+ * migrou). Sem ele o vigia não tem como saber onde o projeto mora, e falhar
+ * dizendo isso é melhor que adivinhar.
+ */
+function retomar(chave, a, tentativa) {
+  const pedidoArq = join(SESSOES, `${chave}.pedido.json`)
+  const anterior = lerJson(pedidoArq)
+  if (!anterior || !anterior.projeto || !anterior.home) {
+    return { ok: false, motivo: `sem ${chave}.pedido.json utilizável — não sei onde o projeto mora` }
+  }
+
+  const { sessao, modelo } = ultimaSessao(join(SESSOES, `${chave}.jsonl`))
+  const texto =
+    `Retomada automática pelo vigia (docs/G8-MIKOSHI-SERVIDOR.md §8.7): a sessão que conduzia ` +
+    `esta atividade não está mais de pé, e ninguém a retomou — turno que acabou, processo que ` +
+    `caiu ou a VPS que reiniciou. Esta é a tentativa ${tentativa} de ${TETO_TENTATIVAS}.\n\n` +
+    `A atividade "${a.titulo}" (\`${a.slug}\`) está no estado "${a.estado}", em ${a.pasta}.\n\n` +
+    `Sua memória é a pasta da atividade: leia o que está lá antes de agir, entenda em que ponto ` +
+    `do ciclo você parou e continue de onde parou. Se o que falta é uma decisão do Jean, peça ` +
+    `com perguntar_ao_jean (ou aprovar_plano, se for o ok do plano) — a chamada espera por ` +
+    `arquivo e sobrevive a você não estar rodando. Se a atividade já terminou o que tinha para ` +
+    `fazer, feche-a com concluir_atividade em vez de deixá-la parada aqui.`
+
+  const pedido = {
+    ...anterior,
+    pedidoBase64: Buffer.from(texto, 'utf8').toString('base64')
+  }
+  // A resposta prévia é de uma pergunta que já foi respondida noutra vida da
+  // sessão; arrastá-la para uma retomada faria a arquiteta receber resposta de
+  // pergunta que ela não fez.
+  delete pedido.respostaPrevia
+
+  try {
+    writeFileSync(pedidoArq, `${JSON.stringify(pedido)}\n`, 'utf8')
+    // O sentinela de interrupção e a resposta velha envenenariam a sessão nova.
+    // O `.visto` sai porque ele significa "este desfecho já foi mostrado ao
+    // Jean" — com sessão nova escrevendo no mesmo arquivo, deixá-lo faria a
+    // Mikoshi ignorar tudo o que vier agora.
+    for (const sufixo of ['interromper', 'resposta.json', 'jsonl.visto']) {
+      rmSync(join(SESSOES, `${chave}.${sufixo}`), { force: true })
+    }
+    // Sem truncar o `.jsonl`: ele é a história desta atividade, e o
+    // `rodar-arquiteta.sh` já abre em modo append.
+    execFileSync(
+      'tmux',
+      [
+        'new-session',
+        '-d',
+        '-s',
+        `mikoshi-${chave}`,
+        `${BASE}/rodar-arquiteta.sh ${chave} '${modelo}' '${sessao}'`
+      ],
+      { stdio: 'ignore' }
+    )
+    return { ok: true, sessao, modelo }
+  } catch (err) {
+    return { ok: false, motivo: String(err?.message || err) }
+  }
+}
+
+/**
+ * Desistir é PERGUNTAR, não anotar num canto. O `.pergunta.json` é o canal que
+ * a Mikoshi já lê ao abrir (`perguntaPendente`) e que, ao ser respondido,
+ * relança a sessão — então o que o Jean responder aqui volta para a arquiteta
+ * pelo mesmo caminho de sempre.
+ */
+function desistir(chave, a, tentativas) {
+  const perguntaArq = join(SESSOES, `${chave}.pergunta.json`)
+  const texto =
+    `Retomei a atividade "${a.titulo}" (\`${a.slug}\`, estado "${a.estado}") ${tentativas} vezes ` +
+    `e nada mudou: nem o estado dela, nem o de nenhuma fase. Parei de retomar para não ficar ` +
+    `gastando sessão à toa.\n\n` +
+    `A pasta está em ${a.pasta}, e o que aconteceu em cada tentativa está no fluxo de eventos ` +
+    `(~/mikoshi-ponte/sessoes/${chave}.jsonl) e no erro (${chave}.err).\n\n` +
+    `O que você quer fazer? Responder aqui relança a arquiteta com o que você disser.`
+  try {
+    rmSync(join(SESSOES, `${chave}.resposta.json`), { force: true })
+    writeFileSync(
+      perguntaArq,
+      JSON.stringify(
+        { id: `vigia-${Date.now()}`, tipo: 'pergunta', texto, em: new Date().toISOString() },
+        null,
+        2
+      ),
+      'utf8'
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+function main() {
+  let pastas
+  try {
+    pastas = readdirSync(ATIVIDADES, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+  } catch {
+    return // sem `~/atividades/` não há o que vigiar — é o estado normal de uma VPS nova
+  }
+
+  const estado = lerJson(ESTADO) || {}
+  const novoEstado = {}
+
+  for (const nome of pastas.sort()) {
+    const pasta = join(ATIVIDADES, nome)
+    const arquivo = join(pasta, 'atividade.json')
+    const a = lerJson(arquivo)
+    if (!a || !a.apelido) continue
+    // `registrada` é trabalho que ainda não começou (§8.5) e as duas últimas já
+    // acabaram: ninguém deveria estar conduzindo nenhuma das três.
+    if (['registrada', 'concluida', 'cancelada'].includes(a.estado)) continue
+    a.pasta = pasta
+
+    const chave = chaveArquiteta(a.apelido)
+    const anterior = estado[nome] || { tentativas: 0, impressao: '' }
+
+    if (tmuxVivo(`mikoshi-${chave}`)) {
+      novoEstado[nome] = { tentativas: 0, impressao: impressao(a), em: new Date().toISOString() }
+      continue
+    }
+    if (existsSync(join(SESSOES, `${chave}.pergunta.json`))) {
+      // Esperando o Jean não é estar parada — e o contador fica como está, para
+      // que uma retomada que já falhou duas vezes não recomece do zero só
+      // porque houve uma pergunta no meio.
+      novoEstado[nome] = { ...anterior, impressao: impressao(a), em: new Date().toISOString() }
+      anotar({ atividade: nome, estado: a.estado, situacao: 'aguardando-jean' })
+      continue
+    }
+    try {
+      if (Date.now() - statSync(arquivo).mtimeMs < CARENCIA_MS) {
+        novoEstado[nome] = anterior
+        continue
+      }
+    } catch {
+      // sem mtime, segue: o pior caso é agir um tique cedo demais
+    }
+
+    const agora = impressao(a)
+    // Andou desde a última retomada? Então aquelas tentativas serviram, e a
+    // contagem recomeça — o teto é para retomada ESTÉRIL, não para atividade
+    // longa que anda devagar.
+    const tentativas = agora === anterior.impressao ? anterior.tentativas : 0
+
+    if (tentativas >= TETO_TENTATIVAS) {
+      const perguntou = desistir(chave, a, tentativas)
+      anotar({ atividade: nome, estado: a.estado, situacao: 'desisti', tentativas, perguntou })
+      novoEstado[nome] = { ...anterior, impressao: agora, em: new Date().toISOString() }
+      continue
+    }
+
+    const r = retomar(chave, a, tentativas + 1)
+    anotar({
+      atividade: nome,
+      estado: a.estado,
+      situacao: r.ok ? 'retomada' : 'falhei-ao-retomar',
+      tentativa: tentativas + 1,
+      ...(r.ok ? { sessao: r.sessao || '(nova)' } : { motivo: r.motivo })
+    })
+    novoEstado[nome] = {
+      tentativas: tentativas + 1,
+      impressao: agora,
+      em: new Date().toISOString()
+    }
+  }
+
+  // Só o que ainda existe: atividade arquivada leva o contador dela junto.
+  try {
+    writeFileSync(ESTADO, JSON.stringify(novoEstado, null, 2), 'utf8')
+  } catch {
+    // Sem o contador o vigia recomeça a contar; não vale derrubar o tique por isso.
+  }
+}
+
+main()

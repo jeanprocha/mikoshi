@@ -531,6 +531,52 @@ Por isso as regras de aprovação diferem: uma escolha sobre como se trabalha é
 
 A pesquisa externa entra para evitar provincianismo — aprender só com o que já se errou é lento. Mas quem manda é o log.
 
+## 6.7 A 8.7a: o vigia — feito 2026-08-31
+
+A 8.7 estava escrita como três coisas de peso muito diferente: **daemon, fila, paralelo por worktree**. Ao encostar nelas ficou claro que só a primeira tinha dor comprovada — a §6.2 já tinha achado uma atividade parada com as duas fases `ok` e ninguém para retomá-la, e a §5.4 tinha registrado que a sessão que estaciona encerra e "o Jean só descobre quando olha". Fila e paralelo, ao contrário, nunca doeram: **nunca houve duas atividades vivas ao mesmo tempo**, e nenhuma atividade reclamou de rodar fases em série.
+
+**Decisão do Jean, 2026-08-31: a 8.7 fecha com o vigia. Fila (8.7b) e paralelo (8.7c) vão para depois do aceite (8.8)**, que é quem vai dizer se são falta real ou máquina antecipada — o mesmo critério que adiou o `assumir` na G.7.8.
+
+### O que ele é
+
+`ponte/vigia.mjs`, no cron da VPS a cada 5 minutos. Deliberadamente burro: não fala com modelo nenhum e não decide nada sobre o trabalho. Responde uma pergunta só — **tem alguém conduzindo esta atividade?** — e, se não tem, chama a arquiteta de volta.
+
+Para cada pasta viva em `~/atividades/`: **tmux de pé** → alguém conduz, zera o contador; **`.pergunta.json` no disco** → está esperando o Jean, não parada, não toca; **nenhum dos dois** → parada, retoma.
+
+Três decisões que valem estar escritas:
+
+1. **No cron, e não num processo nosso.** O ponto inteiro é vigiar quando ninguém está olhando — um vigia que só roda com o app aberto vigiaria exatamente o que o Jean já vê. A instalação da linha no crontab entra no `garantirPonte`, junto do `npm install`: é a mesma pergunta que ele já responde, *"esta máquina tem o que precisa para rodar sozinha?"*.
+2. **O teto de 3, e desistir é PERGUNTAR.** Retomar sozinho é uma máquina que gasta dinheiro sem ninguém olhando. Se três retomadas seguidas não mudarem nada no `atividade.json` (estado + fases são a impressão digital), ele para e escreve no **mesmo `.pergunta.json` que a arquiteta usa**. Reusar o canal em vez de inventar uma vitrine é o §0.3.2 aplicado: esse é o único caminho que já existe dos dois lados — a Mikoshi já lê a pergunta ao abrir, e responder já relança a sessão.
+3. **O único estado que ele guarda é o contador** (`vigia.json`). Não é uma afirmação sobre o mundo — é a memória dele mesmo, e se sumir o pior que acontece é ele recomeçar a contar. Quem diz quem está viva continua sendo a pasta e o tmux.
+
+### O buraco que a etapa abriu ao ir procurar: responder para uma sessão morta
+
+Indo atrás de "ninguém vigia", apareceu coisa pior. A arquiteta espera a resposta do Jean **polindo um arquivo dentro do processo dela**. Se o processo morre — VPS reiniciada, tmux derrubado —, a pergunta continua no disco, o Jean responde, e `responderArquiteta` depositava o `.resposta.json` **sem olhar se alguém estava lendo**. A atividade ficava parada *parecendo respondida*, que é pior que parecer parada: some da lista de coisas a olhar.
+
+Agora `responderArquiteta` confere o tmux. Morto, ele apaga a pergunta e **relança a arquiteta com a resposta em mãos**.
+
+Pré-semear o `.resposta.json` não resolveria: `perguntar()` apaga a resposta velha *antes* de perguntar, justamente para que resposta atrasada não envenene pergunta nova. Então a resposta vai no pedido (`respostaPrevia`) e é consumida pela primeira pergunta **do mesmo tipo**. O tipo é a única checagem, e é a que evita o acidente que importa: o ok de um plano ser lido como resposta a outra dúvida qualquer. Sem isso, a arquiteta relançada refaria `aprovar_plano` e ficaria esperando de novo o ok que o Jean acabou de dar.
+
+Junto veio um conserto pequeno: `reconectarTudo` avisava da pergunta pendente mas **não a guardava no mapa** — então a resposta a uma pergunta feita com o app fechado chegaria sem o texto do que foi perguntado.
+
+### O aceite
+
+Atividade parada fabricada em `~/atividades/` (plano aprovado, fase 1 pendente), tmux morto, `vigia.json` zerado. Um tique do vigia:
+
+| Etapa | Evidência |
+|---|---|
+| Detectou e retomou | `{"situacao":"retomada","tentativa":1}` — tmux `mikoshi-arq-vps-teste` de pé 0 s depois |
+| Ela se reencontrou | *"Estado ao assumir: plano já aprovado, fase 1 pendente — a sessão anterior tinha caído antes de executar"* |
+| Andou sozinha até o fim | fase 1 executada, evidência crua conferida (`cat`, `wc -l`, `git status`), review em sessão separada, **fase 2 acrescentada** (commit) pela 8.5, executada, atividade concluída e arquivada |
+| Sem o Jean em momento nenhum | US$ 0,49, commit `d274763` no `vps-teste`, sem push |
+| Tique seguinte | nada a fazer, contador podado — atividade arquivada leva o contador junto |
+
+E o teto, testado à parte com o contador pré-carregado em 3: `{"situacao":"desisti","perguntou":true}`, `.pergunta.json` gravado com o texto explicando as tentativas, e o tique seguinte reportando `aguardando-jean` **sem tocar em nada**.
+
+**O que o aceite mostrou de graça:** ela foi relançada com `resume` da sessão anterior — que era de **outra** atividade do mesmo projeto — e não se confundiu, porque o pedido diz o que está acontecendo e a memória é a pasta (§0.6.3). O risco continua existindo e está escrito aqui; se um dia contaminar, a correção é uma linha (mandar sessão vazia, como o `entregarAArquiteta` já faz).
+
+**E um achado fora de escopo:** ela chamou a ferramenta `Agent` para o review, e a chamada **passou sem consultar o `canUseTool`** — o `Agent` não está na lista `permitidas` da arquiteta. É a mesma família da §5.4.1 item 4 (o SDK libera coisa sem perguntar). A contenção segurou onde importava: os `Bash` que o subagente tentou no projeto foram todos estacionados. Fica registrado, não corrigido.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
@@ -543,7 +589,9 @@ A pesquisa externa entra para evitar provincianismo — aprender só com o que j
 | 8.4b | ✅ **A arquiteta migra para a VPS** (§0.6.3): ferramentas do ciclo compiladas para la, atividade.json na pasta da atividade, canal de pergunta pelo mesmo JSONL | ✅ feito 2026-08-31 (507e00e, 2b07906). Aceite conjunto com a 8.4 passou inteiro (§6.3): matei o tail e ela seguiu de 71 para 103 linhas sozinha; concluiu, arquivou e commitou sem push |
 | 8.5 | **O trabalho que aparece no meio** (secao 6.4): `definir_fases` passa a aceitar fase nova durante `executando` (sem renumerar nem reescrever fase concluida), e o que serve a outro objetivo vira **sub-atividade vinculada** — do code-review ou do teste de uma fase | acrescentar uma fase com o plano ja aprovado nao mexe no que passou; um achado de outro objetivo vira atividade nova que sabe de quem veio |
 | 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | 🔸 **primeira metade feita 2026-08-31** (§6.6): os dois documentos moram em `/home/jean/`, lidos pela VPS; editar o arquivo vivo muda o comportamento sem tocar em código, provado com marcador nos dois contratos. **Falta a segunda metade**: a rotina semanal (auditoria do log + pesquisa externa), a proposta de metodologia que espera o ok, o changelog do especialista, e a skill derivada da §0.5 |
-| 8.7 | **Fase B** — daemon, fila, paralelo por worktree quando o plano permitir | duas fases independentes rodando ao mesmo tempo sem se atropelar |
+| 8.7a | ✅ **O vigia** (§6.7) — cron na VPS a cada 5 min: atividade parada é retomada sozinha, com teto de 3 tentativas estéreis, e desistir é perguntar pelo canal que já existe. Junto, o conserto de responder para sessão morta | ✅ feito 2026-08-31. Atividade parada fabricada: retomada, executada, review, fase acrescentada, concluída e arquivada — US$ 0,49, sem o Jean em momento nenhum |
+| 8.7b | **A fila** — quando houver mais de uma atividade viva ao mesmo tempo, decidir quem anda | adiada para depois do aceite (§6.7): nunca houve duas |
+| 8.7c | **Paralelo por worktree** quando o plano permitir | adiada para depois do aceite: nenhuma atividade reclamou de série |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
 
 Ordem pensada para cada etapa deixar a seguinte testável. A 8.3 é a que mais muda comportamento — sem ela, toda autonomia posterior esbarra numa sessão parada esperando um clique.

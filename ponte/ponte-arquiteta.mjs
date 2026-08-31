@@ -55,6 +55,24 @@ let queryAtual = null
 let iniciado = false
 let foiInterrompido = false
 let sessaoAtual = sessaoArg || null
+/**
+ * A resposta que o Jean deu para uma pergunta feita numa VIDA ANTERIOR desta
+ * sessão (etapa 8.7a).
+ *
+ * Existe por um buraco concreto: a arquiteta espera a resposta polindo um
+ * arquivo DENTRO do processo dela. Se o processo morre (VPS reiniciada, tmux
+ * derrubado), a pergunta continua no disco, o Jean responde, e a resposta cai
+ * num arquivo que ninguém mais lê — a atividade fica parada *parecendo
+ * respondida*, que é pior do que parecer parada.
+ *
+ * Pré-semear o `.resposta.json` não resolveria: `perguntar()` apaga a resposta
+ * velha ANTES de perguntar, justamente para que resposta atrasada não envenene
+ * pergunta nova. Então a resposta vem pelo pedido, explícita, e é consumida
+ * pela primeira pergunta DO MESMO TIPO — o tipo é a única checagem porque é a
+ * que evita o acidente que importa: o ok de um plano ser lido como resposta a
+ * outra dúvida qualquer.
+ */
+let respostaPrevia = null
 
 /**
  * O canal de pergunta (§C da 8.4b).
@@ -70,6 +88,13 @@ let sessaoAtual = sessaoArg || null
  */
 function perguntar({ tipo, texto }) {
   const id = `${Date.now()}`
+  if (respostaPrevia && respostaPrevia.tipo === tipo) {
+    const previa = respostaPrevia
+    respostaPrevia = null // uma vez só: a segunda pergunta é pergunta de verdade
+    const resposta = { texto: String(previa.texto ?? ''), aprovado: previa.aprovado === true }
+    enviar({ event: 'resposta', id, tipo, ...resposta, previa: true })
+    return Promise.resolve(resposta)
+  }
   const pergunta = { id, tipo, texto, em: new Date().toISOString() }
   try {
     // A resposta de uma pergunta anterior que ficou para trás envenenaria
@@ -186,6 +211,13 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   if (msg.cmd === 'iniciar' && !iniciado) {
     iniciado = true
     const de64 = (b) => (b ? Buffer.from(b, 'base64').toString('utf8') : '')
+    if (msg.respostaPrevia && typeof msg.respostaPrevia.texto === 'string') {
+      respostaPrevia = {
+        tipo: msg.respostaPrevia.tipo === 'gate-plano' ? 'gate-plano' : 'pergunta',
+        texto: msg.respostaPrevia.texto,
+        aprovado: msg.respostaPrevia.aprovado === true
+      }
+    }
     main({
       pedido: de64(msg.pedidoBase64),
       projeto: msg.projeto,
