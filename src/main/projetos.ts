@@ -20,13 +20,31 @@ const SCP_TIMEOUT_MS = 30_000
 /** Escrita de arquivo por SSH — mais folgado que uma consulta, pode ser um .md grande. */
 const SSH_ESCRITA_TIMEOUT_MS = 30_000
 
+/** Data de hoje no fuso do Jean — `toISOString()` é UTC e vira o dia seguinte à noite (ver atividades.ts). */
 function hojeISO(): string {
-  return new Date().toISOString().slice(0, 10)
+  const d = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 /** 'texto' com aspa simples embutida -> 'antes'\''depois' (padrão POSIX). Igual ao de trabalho.ts. */
 function escaparAspaSimples(texto: string): string {
   return texto.replace(/'/g, `'\\''`)
+}
+
+/**
+ * Aspas para um caminho remoto, preservando a expansão de `~`.
+ *
+ * Aspa simples protege espaço e metacaractere, mas TAMBÉM impede o shell de
+ * expandir o `~` — e aí `mkdir -p '~/atividades/x'` cria uma pasta chamada
+ * literalmente `~` dentro do home (aconteceu no primeiro teste ponta a ponta
+ * da 8.1b: a atividade nasceu em `/home/jean/~/atividades/`). Então o `~/`
+ * inicial vira `"$HOME"/`, que expande, e só o resto é aspado.
+ */
+function citarRemoto(caminho: string): string {
+  if (caminho === '~') return '"$HOME"'
+  if (caminho.startsWith('~/')) return `"$HOME"/'${escaparAspaSimples(caminho.slice(2))}'`
+  return `'${escaparAspaSimples(caminho)}'`
 }
 
 /**
@@ -168,7 +186,7 @@ export class ProjetosService {
     try {
       const { stdout } = await execFileAsync(
         'ssh',
-        ['-o', 'BatchMode=yes', projeto.host, `cat '${escaparAspaSimples(caminho)}'`],
+        ['-o', 'BatchMode=yes', projeto.host, `cat ${citarRemoto(caminho)}`],
         {
           timeout: SSH_TIMEOUT_MS,
           windowsHide: true,
@@ -205,7 +223,7 @@ export class ProjetosService {
     const redir = modo === 'acrescentar' ? '>>' : '>'
     await rodarComStdin(
       projeto.host,
-      `mkdir -p '${escaparAspaSimples(pasta)}' && cat ${redir} '${escaparAspaSimples(caminho)}'`,
+      `mkdir -p ${citarRemoto(pasta)} && cat ${redir} ${citarRemoto(caminho)}`,
       conteudo
     )
   }
@@ -267,7 +285,7 @@ export class ProjetosService {
       pasta: pasta.trim(),
       ...(notas ? { notas } : {}),
       sessaoId: this.obter(slug)?.sessaoId ?? null,
-      registradoEm: new Date().toISOString().slice(0, 10)
+      registradoEm: hojeISO()
     }
     mkdirSync(join(this.raiz, slug), { recursive: true })
     writeFileSync(this.caminhoJson(slug), JSON.stringify(projeto, null, 2), 'utf8')

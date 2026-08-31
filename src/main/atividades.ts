@@ -10,6 +10,15 @@ export type Fase = {
   numero: number
   nome: string
   instrucao: string
+  /**
+   * Como julgar que a fase passou — campo, não recomendação.
+   *
+   * A metodologia sempre exigiu teste por fase, mas era prosa: o `PLAN.md`
+   * nascia com "_a definir_" e ninguém era obrigado a preencher (visto no 1º
+   * teste ponta a ponta da 8.1b, onde as cinco fases ficaram sem teste até o
+   * Jean cobrar). Aqui vira trilho, como o resto das travas desta classe.
+   */
+  teste: string
   estado: EstadoFase
   /** Sobe a cada nova tentativa da MESMA fase (docs/G7.6-ATIVIDADES.md §1: "a tentativa nova aparece, não se esconde"). */
   tentativa: number
@@ -50,8 +59,19 @@ const ARQUIVO_PLANO = 'PLAN.md'
 /** Onde cai a narrativa que não é SPEC nem plano. */
 const ARQUIVO_HISTORICO = 'historico.md'
 
+/**
+ * Data de HOJE no fuso do Jean, não em UTC.
+ *
+ * `toISOString()` é UTC: das 21h em diante (BRT = UTC-3) ele já devolve o dia
+ * seguinte, e a pasta da atividade nascia com data de amanhã — a própria
+ * Mikoshi notou isso no 1º teste ponta a ponta da 8.1b, às 23h56. É a mesma
+ * pedra que o `logger.ts` já tinha pisado com o nome do arquivo de log, e que
+ * lá foi resolvida exatamente assim.
+ */
 function hojeISO(): string {
-  return new Date().toISOString().slice(0, 10)
+  const d = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 function horaAgora(): string {
@@ -286,19 +306,29 @@ export class AtividadeService {
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   async definirFases(
     apelido: string,
-    fases: Array<{ nome: string; instrucao: string }>
+    fases: Array<{ nome: string; instrucao: string; teste: string }>
   ): Promise<{ ok: boolean; mensagem: string }> {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
-    if (a.estado !== 'spec' && a.estado !== 'plano') {
-      return { ok: false, mensagem: `não dá para redefinir fases no estado "${a.estado}"` }
+    // "aguardando-ok" entra na lista porque aguardando-ok é justamente ANTES do
+    // ok: travar aí impedia ela de corrigir o próprio plano depois de reler
+    // (aconteceu no 1º teste ponta a ponta da 8.1b — percebeu que tinha posto
+    // "executar" antes de "verificar se é seguro" e não conseguiu arrumar). O
+    // gate que importa é o do Jean, e ele acontece em aprovar_plano.
+    if (a.estado !== 'spec' && a.estado !== 'plano' && a.estado !== 'aguardando-ok') {
+      return {
+        ok: false,
+        mensagem: `não dá para redefinir fases no estado "${a.estado}" — o plano já foi aprovado e a execução começou`
+      }
     }
+    const revisao = a.fases.length > 0
     if (fases.length === 0) return { ok: false, mensagem: 'o plano precisa de pelo menos uma fase' }
 
     a.fases = fases.map((f, i) => ({
       numero: i + 1,
       nome: f.nome,
       instrucao: f.instrucao,
+      teste: f.teste,
       estado: 'pendente',
       tentativa: 1
     }))
@@ -309,19 +339,22 @@ export class AtividadeService {
     const checklist = a.fases
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - teste ao fim desta fase: _a definir_`
+          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}`
       )
       .join('\n')
     // Vai para o PLAN.md, não para a história: o plano é o documento que o
     // Jean aprova, e aprovar ele aprova o envelope de permissão (G8 §4/§5.3).
+    // A revisão é APENDADA, não substitui: o plano descartado e o porquê da
+    // troca fazem parte da história (mesmo princípio da tentativa v2 de fase,
+    // que aparece no checklist em vez de sumir).
     await this.apendar(
       a,
-      `\n## Plano (${horaAgora()})\n\n${checklist}\n\n## Teste final\n\n_a definir_\n\n## Critérios de aceite\n\n_a definir_\n`,
+      `\n## Plano${revisao ? ' — revisão' : ''} (${horaAgora()})\n\n${checklist}\n\n## Teste final\n\n_a definir_\n\n## Critérios de aceite\n\n_a definir_\n`,
       ARQUIVO_PLANO
     )
     return {
       ok: true,
-      mensagem: `plano com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO} — complete o teste de cada fase, o teste final e os critérios de aceite (registrar_atividade com seção "plano"), apresente ao Jean, e chame aprovar_plano só depois do ok dele`
+      mensagem: `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO} — complete o teste de cada fase, o teste final e os critérios de aceite (registrar_atividade com seção "plano"), apresente ao Jean, e chame aprovar_plano só depois do ok dele`
     }
   }
 

@@ -520,6 +520,12 @@ export function criarFerramentas(
                   .min(10)
                   .describe(
                     'Instrução completa e atômica para o executor — o QUE fazer e COMO entregar, não o porquê.'
+                  ),
+                teste: z
+                  .string()
+                  .min(10)
+                  .describe(
+                    'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou. Nada de "verificar se funcionou" — algo que você mesma consiga julgar com observar_projeto, sem depender do resumo do executor.'
                   )
               })
             )
