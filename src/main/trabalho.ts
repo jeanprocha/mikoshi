@@ -523,13 +523,21 @@ export class TrabalhoService {
       home: raizDoEnvelope(projeto)
     })}\n`
 
-    return this.executarDestacado(projeto, {
+    await this.executarDestacado(projeto, {
       abertura,
       modelo,
       canal: 'arquiteta',
       script: 'rodar-arquiteta.sh',
-      argumentos: [chave, modelo, '']
+      argumentos: [chave, modelo, ''],
+      esperar: false
     })
+    return {
+      resultado:
+        `entreguei a atividade para a arquiteta do "${projeto.apelido}" — ela está conduzindo na VPS. ` +
+        `Ela te procura quando precisar do seu ok no plano ou tiver uma dúvida, e o painel mostra o andamento. ` +
+        `NÃO fique esperando: diga isso ao Jean e siga com a conversa.`,
+      custoUsd: 0
+    }
   }
 
   /**
@@ -665,6 +673,14 @@ export class TrabalhoService {
       script: string
       /** Argumentos POSICIONAIS do script. Nunca comando inline: ver §6.2. */
       argumentos: string[]
+      /**
+       * `false` devolve assim que a sessão sobe, sem aguardar o fim dela.
+       *
+       * É o que a arquiteta precisa: ela para para perguntar, então esperar o
+       * fim é esperar para sempre. O executor de uma fase continua esperando —
+       * ali o fim existe e a arquiteta precisa dele para julgar.
+       */
+      esperar?: boolean
     }
   ): Promise<{ resultado: string; custoUsd: number }> {
     const chave = chaveSessao(projeto.apelido, opts.canal)
@@ -703,12 +719,35 @@ export class TrabalhoService {
       arquivo: c.jsonl
     })
 
-    return this.seguirArquivo(projeto, {
+    const seguir = this.seguirArquivo(projeto, {
       chave,
       canal: opts.canal,
       desdeLinha: 0,
       acompanhar: true
     })
+
+    // Quem entrega não espera (achado no aceite da 8.4b, 2026-08-31): a
+    // arquiteta PARA para perguntar, então a sessão dela não termina enquanto
+    // não houver resposta. Se `entregar_a_arquiteta` aguardasse o fim, o turno
+    // local ficaria preso dentro da própria ferramenta — e aí a pergunta não
+    // teria como ser mostrada nem respondida, porque mostrar exige o agente
+    // rodar. Espera circular: o agente espera a arquiteta, a arquiteta espera
+    // o Jean, e a resposta do Jean precisa do agente. O app inteiro travava.
+    //
+    // Contradizia o desenho da 8.4, aliás: a sessão é DESTACADA, então o lado
+    // local não tem por que bloquear nela. O acompanhamento segue vivo em
+    // segundo plano alimentando o espelho.
+    if (opts.esperar === false) {
+      void seguir.catch((err) =>
+        this.opts.log.write('trabalho-destacado-erro', {
+          apelido: projeto.apelido,
+          canal: opts.canal,
+          erro: String(err)
+        })
+      )
+      return { resultado: '', custoUsd: 0 }
+    }
+    return seguir
   }
 
   /** Log e item de espelho de abertura — comum a todos os caminhos. */

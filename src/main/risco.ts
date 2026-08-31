@@ -87,6 +87,17 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // irreversível. Pedir permissão duas vezes (para abrir e para agir) só
   // ensinaria o Jean a clicar sem ler.
   'mcp__mikoshi__trabalhar_no_projeto',
+  // Entregar à arquiteta (8.4b) segue o mesmo argumento, e mais forte: a
+  // sessão que ela abre na VPS passa ação por ação pelo envelope
+  // (docs/G8-MIKOSHI-SERVIDOR.md §5), que é mais estrito que o cartão. E
+  // responder é só levar a fala do Jean até lá — não executa nada.
+  //
+  // Faltavam nesta lista, e o teste de aceite da 8.4b pegou: a entrega caía
+  // em "ferramenta mcp desconhecida" e era negada, então o caminho principal
+  // do modo trabalho não saía do lugar. A trava por prefixo funcionou como
+  // desenhada (ferramenta nova nasce restrita); o que faltou foi nomeá-las.
+  'mcp__mikoshi__entregar_a_arquiteta',
+  'mcp__mikoshi__responder_a_arquiteta',
   // Controle do PC: o consentimento destas é por TAREFA, dentro do próprio
   // serviço (computador.ts) — uma confirmação abre uma sessão limitada, em vez
   // de um cartão por clique, o que tornaria o recurso inutilizável. Elas não
