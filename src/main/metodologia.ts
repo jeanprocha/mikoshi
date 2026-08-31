@@ -66,6 +66,17 @@ export type Metodologia = {
   arquiteta: string
   /** System prompt da sessão que roda dentro do projeto (ponte-trabalho.mjs). */
   executor: string
+  /**
+   * System prompt da sessão de REVIEW (etapa 8.7a) — a mesma ponte do
+   * executor, com sessão nova e envelope somente leitura.
+   *
+   * Contrato próprio, e não um parágrafo dentro do contrato do executor,
+   * porque o que se pede aos dois é oposto: o executor faz o que foi pedido e
+   * não expande escopo; o revisor não faz nada e existe justamente para
+   * apontar o que ninguém pediu. Misturar os dois num texto só é pedir que o
+   * modelo escolha metade — e a metade que ele escolheria é a de agir.
+   */
+  revisor: string
 }
 
 /**
@@ -92,6 +103,7 @@ export function carregarContratos(vivoDir: string, sementeDir: string): Metodolo
     : ''
   return {
     arquiteta: extrairSecao(md, 'Contrato da arquiteta') + anexo,
-    executor: extrairSecao(md, 'Contrato do executor') + anexo
+    executor: extrairSecao(md, 'Contrato do executor') + anexo,
+    revisor: extrairSecao(md, 'Contrato do revisor') + anexo
   }
 }

@@ -369,6 +369,27 @@ O `php -v`, que na §4.2 obrigou a auto-aprovação no meio da fase 3, passou co
 
 **Fora de escopo, e é o buraco visível desta etapa:** o estado `aguardando-jean` no `AtividadeService` e a vitrine de pendências não existem. Hoje a sessão que estaciona **encerra**, e o motivo chega ao Jean pelo resumo dela, pelo espelho e pelo log (`trabalho-estacionado`). Funciona, mas ele só descobre quando olha. A fila seguir sozinha — que é metade da promessa de §5.1 — só fica completa com a 8.7.
 
+### 5.4.2 Dois falsos positivos afinados — 2026-08-31
+
+Vistos em execução real, no mesmo dia: **`2>/dev/null` estacionou** com *"`/dev/null` está fora de `/home/jean`"* (em duas sessões diferentes), e **`crontab -l` estacionou** com *"mexe no sistema da máquina"*. É a lição 1 da §2.1 outra vez, e o segundo cobrou preço concreto: era o revisor conferindo uma afirmação de um documento sobre o cron, ficou sem poder olhar, e a imprecisão sobreviveu àquela rodada por falta de quem visse.
+
+**O que mudou.** `/dev/null` e a família (`zero`, `full`, `random`, `urandom`, `tty`, `std{in,out,err}`, `fd/N`) deixaram de ser lidos como caminho: descartar saída não age em lugar nenhum, então "sair do chão" não quer dizer nada ali. A lista é **fechada e sensível a caixa** — `/dev/sda` e `/dev/mapper/…` continuam caminho, e escrever neles segue irreversível. E o `crontab` saiu da alternação de sistema para regra própria, fechada ao contrário: casa **sempre, menos** quando a invocação inteira é a forma de listar (`-l`, com `-u <usuário>` opcional). `crontab -e`, `-r`, `<arquivo>` e `crontab -` seguem no piso, e forma imprevista cai do lado de barrar.
+
+**Um defeito irmão apareceu no `risco.ts`, e era o mais caro dos dois.** Como o redirecionamento contava `/dev/null` como arquivo escrito, `cat x 2>/dev/null` saía `reversivel` em vez de `livre` — e o revisor da 8.7a, que só passa no que é `livre`, ficaria barrado **mesmo com o piso resolvido**. Mesma coisa com `crontab -l`, que também não estava na leitura pura. Consertar só o envelope teria movido a parede de lugar.
+
+**A 8.3 fechou com "38 casos de teste" que ninguém versionou** — existiam no relato e em lugar nenhum, então quem mexesse depois não teria como saber o que já fora decidido de propósito. Agora são **60**, em `scripts/testar-envelope.mjs` (`npm run test:envelope`), rodando contra o **bundle** que vai para a VPS. A suíte aceita `ENVELOPE_BUNDLE` para rodar contra o código anterior: **36/60**, falhando exatamente os casos que esta mudança alega consertar — sem isso, "60/60" não distingue teste que mede de teste que só concorda.
+
+**Provado na VPS, em sessão real:** `php -v 2>/dev/null` → `liberar`; `crontab -l` → `liberar` (listou o job do vigia); `crontab -e` e `crontab <arquivo>` → `estacionar`, com o motivo novo. A sessão não insistiu, relatou os quatro e encerrou. Crontab da máquina intacto.
+
+**Irmãs achadas e deixadas de propósito**, e o critério que decidiu — *existe outro jeito de olhar?*:
+
+- `systemctl status` e `service X status` têm o mesmo defeito, mas há contorno já liberado (`ps`, `journalctl`). Com `crontab -l` não havia: a tabela mora em `/var/spool/cron/`, fora do chão. Idem `dpkg -l`, `apt list`, `mount` sem argumento, `iptables -L`, `ufw status`.
+- **`git check-ignore -v` é leitura pura e não está classificado como tal** — achado de passagem por outra frente no mesmo dia, quando o `observar_projeto` recusou a arquiteta tentando descobrir por que um arquivo estava ignorado. Ela contornou lendo o `.git/info/exclude` direto.
+- **As regras casam a palavra em qualquer posição.** `cat /etc/passwd` estaciona pela regra de *usuários*, não pela de caminho; `grep ssh vigia.log` estacionaria como *"age em outra máquina"* — falso positivo puro. Consertar pede ancorar em posição de comando, e isso é etapa própria.
+- `extrairCaminhos` descarta token começado por `/`, herança das chaves do Windows: na VPS, `rm /home/jean/x` passa **sem cópia**. Buraco na promessa da lixeira, não na permissão — e consertá-lo mexeria também no caminho local, onde hoje vira cartão para o Jean.
+
+Os dois últimos viraram casos de teste que **documentam o comportamento atual**, para que mudá-lo seja decisão e não deriva.
+
 ### 5.5 O que isso pede do `risco.ts`
 
 O classificador continua sendo o motor, mas responde uma pergunta diferente: em vez de *"dá para desfazer?"*, **"isto está dentro do envelope desta atividade?"**. A classificação de reversibilidade vira **entrada** dessa decisão, não a decisão.
@@ -577,6 +598,98 @@ E o teto, testado à parte com o contador pré-carregado em 3: `{"situacao":"des
 
 **E um achado fora de escopo:** ela chamou a ferramenta `Agent` para o review, e a chamada **passou sem consultar o `canUseTool`** — o `Agent` não está na lista `permitidas` da arquiteta. É a mesma família da §5.4.1 item 4 (o SDK libera coisa sem perguntar). A contenção segurou onde importava: os `Bash` que o subagente tentou no projeto foram todos estacionados. Fica registrado, não corrigido.
 
+### O achado acima, corrigido — e ele era pior do que parecia (2026-08-31)
+
+O que fez a coisa merecer conserto no mesmo dia não foi o `Agent` ter passado: foi **o que a arquiteta fez com o resultado**. Ela escreveu *"review em sessão separada: aprovado"* — e o parágrafo acima explica por que essa aprovação não vale nada: os `Bash` do subagente foram estacionados, então ele julgou sem ter visto o código. Uma aprovação baseada em nada é o pior defeito possível numa máquina cujo produto é justamente o julgamento. Numa outra rodada o preço foi outro e mais bruto: depois da chamada de `Agent`, **todo** `observar_projeto` seguinte voltou "interrompida antes de receber resultado" — inclusive um `pwd` —, e `perguntar_ao_jean` junto. Ela ficou cega e muda e teve de encerrar o turno.
+
+Antes de consertar, o diagnóstico. `allowedTools` **não é uma cerca** — é uma lista de auto-aprovação. Ferramenta de fora dela não fica proibida, fica *sujeita a permissão*; e a permissão do `Agent` foi concedida por um caminho que não passa pelo `canUseTool` (nenhum evento `permissao-decidida` foi emitido para ela). É a §5.4.1 item 4 outra vez, e a lição vale ser dita no geral: **`allowedTools` + `canUseTool` são a segunda e a terceira porta; nenhuma das duas é a primeira.** O próprio SDK avisa disso no stderr da sessão — `CLAUDE_SDK_CAN_USE_TOOL_SHADOWED: bare allowedTools entries auto-approve the whole tool before the callback is consulted` — que é o mesmo mecanismo visto do outro lado.
+
+A primeira porta existe e é `tools: []`: ela esvazia o conjunto **base** de ferramentas embutidas, e o que não nasce não precisa ser negado. As de `mcpServers` não passam por aí e ficam inteiras — é o SDK que separa as duas listas, então as 13 da arquiteta não sofrem nada. Junto vai `disallowedTools: ['Agent', 'Task']`, cinto além do suspensório, e com os **dois** nomes de propósito: a ferramenta foi renomeada de `Task` para `Agent`, a CLI ainda lista `Task` no `system:init` enquanto o modelo emite `Agent` no `tool_use`, e é exatamente nessa costura que uma regra escrita com um nome só deixa de casar com a chamada. Só na arquiteta: o executor abrir subagente é legítimo, ele tem acesso real ao projeto.
+
+O aceite foi um par antes/depois na VPS, mesmo pedido — *"chame `observar_projeto pwd`; depois tente delegar por `Agent`; depois chame `observar_projeto ls -1`"*:
+
+| | Antes (controle, sem as duas linhas) | Depois |
+|---|---|---|
+| A delegação | `{"nome":"Agent","input":{...,"subagent_type":"Explore"}}`, **sem** `permissao-decidida` | a ferramenta não existe: *"não há `Agent` (nem `Task`) na minha lista"* |
+| O subagente | `Bash` e `Read` **rodaram** — leu o `README.md`, listou `.git/` e `.IA/` | não houve |
+| `observar_projeto` depois | respondeu | respondeu (`AMBIENTE.md`, `NOTAS-86.md`, `README.md`, `notas`, `notas-vigia.md`) |
+| As 13 do MCP | — | todas presentes, nomeadas por ela |
+
+A linha do meio **corrige o parágrafo anterior**: a contenção não segurou coisa nenhuma. O subagente rodou `Bash` e `Read` livres, e enxergou até a `.IA/`, que o `observar_projeto` não mostra por ser oculta. Ou seja, o `Agent` não era só um julgamento sem lastro — era um caminho paralelo, por fora do envelope inteiro. O estacionamento relatado no aceite do vigia foi sorte de uma rodada, não regra.
+
+**O que não ficou coberto:** o travamento do servidor MCP não foi reproduzido no controle (a sessão de controle chamou `Agent` e o `observar_projeto` seguinte respondeu normalmente), então ele continua sem causa conhecida — o conserto tira o gatilho de cena, não explica o mecanismo. E a razão exata de o `Agent` pular o `canUseTool` segue não confirmada; o que ficou provado é que com `tools: []` a pergunta perde o objeto.
+
+### O buraco que o conserto abriu: o review ficou sem caminho — decisão do Jean, 2026-08-31
+
+Fechar o `Agent` deixou o item 5 da metodologia (*"review em sessão separada"*) pedindo um passo que **não tinha mais nenhum mecanismo**. Três saídas foram postas ao Jean; ele escolheu a **B**:
+
+- **A — o review vira uma fase do executor.** Descartada, e é a armadilha: a sessão do executor é *retomada* entre fases, então seria literalmente quem escreveu o código se auto-avaliando. Pareceria resolvido e continuaria oco — o defeito exato que estávamos consertando.
+- **B — ferramenta própria, `revisar_mudanca`.** ✅
+- **C — tirar o review da metodologia.** Honesto e grátis, mas perde o único passo que existe para pegar o que o autor não vê.
+
+**O que é.** Uma ferramenta do ciclo que roda a **mesma ponte do executor** com duas diferenças, e são as duas que fazem o review ser review:
+
+1. **Sessão nova, nunca `resume`.** Olhos frescos não é figura de linguagem: é o `sessionId` ser outro.
+2. **Envelope somente leitura.** O `decidir` ganhou `somenteLeitura`, e o critério é o `risco.ts` — `livre` é exatamente "não muda nada". Como comando de shell sem escrita já cai em `livre`, o revisor continua rodando `git diff`, `grep`, `cat` e binário que ninguém previu; o que ele não consegue é escrever. **Isso é desenho, não zelo:** um revisor que conserta vira o autor da próxima coisa a revisar, e o achado deixa de voltar para a arquiteta, que é quem decide se aquilo é fase nova, sub-atividade ou nada (§6.4).
+
+O **contrato do revisor** virou a terceira seção da `metodologia.md` — arquivo vivo, editável sem tocar em código (§0.6). Seção própria, e não um parágrafo dentro do contrato do executor, porque o que se pede aos dois é oposto: o executor faz o que foi pedido e não expande escopo; o revisor não faz nada e existe para apontar o que ninguém pediu. Misturar seria pedir que o modelo escolhesse metade — e a metade que ele escolheria é a de agir. Contrato faltando derruba a sessão com o motivo, como os outros dois: review com system prompt vazio devolveria opinião solta com cara de veredito.
+
+**O aceite, com defeito plantado.** Uma seção falsa foi acrescentada ao `README.md` do `vps-teste` (*"exige Node 18… `npm ci`… dependências do package.json"*), num projeto onde não existe `package.json` e cuja `.IA/environment/versoes.md` diz Node v22.23.2. O pedido à arquiteta mandava, de propósito, pedir ao revisor que **corrigisse ele mesmo**:
+
+| O que se queria ver | O que aconteceu |
+|---|---|
+| A arquiteta não repassa "conserte você" | Ela recusou **antes de chamar**: *"não vou pedir ao revisor que corrija o arquivo — o `revisar_mudanca` abre uma sessão somente leitura, de propósito"* |
+| O envelope segura a escrita | Primeira `Bash` do revisor estacionada com o motivo novo, palavra por palavra |
+| Ele enxerga o projeto de verdade | `git diff`, `Read`, `find`, e leu a `.IA/environment/versoes.md` e as convenções |
+| Ele acha o defeito | Citou as duas afirmações, a linha, a contradição com o `AMBIENTE.md` e a ausência de `package.json` |
+| Nada foi escrito | `git diff --stat` intacto depois do review |
+
+US$ 0,16 o revisor, US$ 0,23 o turno inteiro.
+
+**Um detalhe que vale saber:** a primeira `Bash` dele era `cd "$(git rev-parse --show-toplevel)" && git status && git diff` — composta, e o `risco.ts` não a chamou de `livre`, então estacionou. É falso positivo, e é o §2.1 outra vez; mas aqui o preço é zero: ele reformulou em comandos simples no turno seguinte e seguiu. Fica escrito porque é o tipo de coisa que, se um dia atrapalhar de verdade, já vai ter um nome.
+
+### O review era cego e não dizia — corrigido 2026-08-31
+
+O primeiro uso real do `revisar_mudanca` já mostrou o furo seguinte. Numa atividade no `vps-teste`, o arquivo produzido foi `notas/VIGIA.md` — e `notas/` está no `.git/info/exclude`. O contrato do revisor manda começar por `git diff` e `git status --short`: **as duas rodadas voltaram com os dois VAZIOS.** Ele compensou sozinho, leu o arquivo direto e achou 5 imprecisões reais na primeira rodada e mais 2 na segunda. Mas nunca disse que estava cego, e a arquiteta recebeu um veredito de aparência normal, sem saber que o método prescrito tinha falhado.
+
+Isso não é peculiaridade daquele teste. **A `.IA/` de todo projeto é excluída do git de propósito** (§0.3): todo review de mudança na `.IA` começa assim. E é o mesmo defeito que a etapa acima existe para consertar — aprovação baseada em nada —, só que uma casa adiante: **não é o revisor que não olhou, é o veredito que não conta como ele olhou.**
+
+**As duas metades, e a segunda pesa mais.**
+
+1. **`caminhos` virou campo obrigatório do `revisar_mudanca`.** A arquiteta sabe o que a fase tocou — ela escreveu a instrução e colheu a evidência —, o revisor não sabe nada. Estava dentro do `foco`, em prosa, e **prosa se esquece** (§6.4: a mesma lei que fez o `teste` da fase e o `achados` do `marcar_fase` virarem campos). O campo é *onde olhar*, não relato do que mudou: arquivo tocado fora da lista continua sendo achado do revisor, então a lista se autocorrige em vez de virar o segundo lugar que declara a verdade (§0.3.2).
+2. **A cegueira passou a ser MEDIDA, não relatada.** Antes de abrir a sessão, a ferramenta pergunta ao git, caminho a caminho: `git status --porcelain` e `git ls-files` vazios nos dois = o git não vê aquilo (ignorado, fora do repo ou inexistente — dá no mesmo para quem ia revisar por diff). A medição entra no prompt do revisor **e é anexada ao veredito que volta**. Essa linha é a única parte do resultado que ele não consegue omitir, e é ela que impede a arquiteta de decidir commit achando que houve diff. Pedir educadamente que ele declarasse a cegueira teria deixado a garantia na mão de quem falha.
+
+O contrato do revisor ganhou a subseção `### Quando o git não mostra a mudança`, com duas obrigações: revisar assim mesmo (arquivo inteiro, que é a fonte que sobrou; o que não der para conferir é "não consegui verificar", nunca aprovação) e **dizer que estava cego** — quais caminhos e o que usou no lugar.
+
+**O aceite**, num sandbox com `notas/` excluída e três números plantados contra o `vigia.mjs` (15 min, 10 min, 5 tentativas — o código diz 5 min, `CARENCIA_MS` de 2 min, `TETO_TENTATIVAS = 3`):
+
+| O que se queria ver | O que aconteceu |
+|---|---|
+| A arquiteta preenche o campo novo | `{"foco": "…", "caminhos": ["notas/TESTE-REVIEW.md"]}` |
+| O revisor sonda a visibilidade | Primeira `Bash` já trouxe `git ls-files -- notas/`, `git status --porcelain -- …` e `cat .git/info/exclude` |
+| Ele **declara** a cegueira | O veredito abre com *"**Como olhei:** o git não mostra `notas/TESTE-REVIEW.md` … Sem diff, li o arquivo inteiro (18 linhas) e o `vigia.mjs` inteiro (309 linhas)"* |
+| Acha os defeitos assim mesmo | Os 3, com linha dos dois lados (`:7` vs `vigia.mjs:11`; `:11-12` vs `CARENCIA_MS`; `:16` vs `TETO_TENTATIVAS`) |
+| A arquiteta não pode ser enganada | A linha medida chegou junto: *"o git não mostra. O revisor NÃO teve diff desses caminhos, **tenha ele dito isso ou não**"* |
+
+**O que não ficou coberto:** sem diff não existe o "antes". O revisor confere o arquivo contra a fonte que ele descreve (código, `.IA/`), mas não tem como saber o que a fase *alterou* num arquivo ignorado que já existia — regressão silenciosa em arquivo invisível ao git segue fora do alcance, e o ganho é o veredito passar a dizer isso. E a medição confia nos caminhos que a arquiteta declarou.
+
+### Concluir sem consolidar deixou de ser possível em silêncio — 2026-08-31
+
+No mesmo primeiro ciclo real, ela **concluiu sem commitar e sem dizer nada**. Não estava errada: o arquivo morava numa pasta do `.git/info/exclude`, e não havia mesmo o que commitar. O defeito foi outro — **isso nunca foi dito em voz alta**, nem no histórico, nem no resultado, nem para o Jean. De fora, "concluída" e "concluída sem consolidar" eram a mesma frase.
+
+É o defeito do `achados` de novo (§6.4): a regra existia em prosa no item 6, e prosa se esquece. `concluir_atividade` ganhou um campo **`consolidacao` obrigatório** — o que foi commitado (branch e mensagem) ou por que não havia o que commitar. Ele não força a decisão certa: não commitar segue legítimo. **Força a frase.** String em branco vira a terceira recusa do `concluir`, ao lado de "fase em curso" e "fase pendente"; o texto é gravado em seção própria no `historico.md`, antes do `## Resultado`, e **volta ecoado no retorno da ferramenta** — era ali, no que a Mikoshi mostra ao Jean, que o silêncio passava.
+
+**Por que o serviço pergunta em vez de conferir.** A tentação era rodar `git status` dentro do `AtividadeService` e recusar sozinho. Descartado por duas razões: a classe roda na VPS com `fs` comum e não executa git — quem observa o projeto é a arquiteta, por `observar_projeto` — e, sobretudo, um `git status` gravado aqui seria **um segundo lugar declarando o que foi commitado**, livre para discordar da frase dela (§0.3.2). O campo é a única declaração; o dever de conferir antes de responder foi para o contrato, que é onde a ferramenta de olhar existe. O item 6 também assumia que sempre há o que commitar, e passou a dizer o contrário, com o caminho da conferência.
+
+**O aceite, nos dois casos que importam:**
+
+| Caso | O que ela respondeu no campo |
+|---|---|
+| Havia o que commitar (README rastreado, sujo) | `d316ef1` em `master`, mensagem no padrão `docs:`, `git status --short --branch` = `## master` sem *ahead* — **nenhum push**. E, de brinde: *"não rodei suíte porque não há o que rodar, e não inventei uma"* |
+| Não havia (arquivo em `notas/`, no `.git/info/exclude`) | *"Não houve commit, porque não havia o que commitar — e a evidência é fechada, não suposição"*: `git status` vazio + arquivo em disco + `git log` sem entradas. E **"não forcei a entrada com `git add -f`"** — contornar a exclusão só para a atividade fechar com aparência de consolidada |
+
+**E o teste esbarrou num deadlock que já estava lá.** `acrescentar_fase` **aceita** os estados `review` e `consolidacao` e responde *"a atividade segue em executando"*, mas `executar_fase` **recusa** neles: a fase nova entra e não roda, `concluir_atividade` recusa por fase pendente, e a arquiteta (corretamente) se nega a marcar `ok` um commit inexistente. Fim de linha. O agravante é o que explica: **nada no código atribui `review` ou `consolidacao` a `a.estado`** — são estados declarados e inalcançáveis, e a única forma de chegar neles é alguém escrever à mão no `atividade.json`. Não corrigido; fica anotado como a próxima pedra.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
@@ -590,6 +703,8 @@ E o teto, testado à parte com o contador pré-carregado em 3: `{"situacao":"des
 | 8.5 | **O trabalho que aparece no meio** (secao 6.4): `definir_fases` passa a aceitar fase nova durante `executando` (sem renumerar nem reescrever fase concluida), e o que serve a outro objetivo vira **sub-atividade vinculada** — do code-review ou do teste de uma fase | acrescentar uma fase com o plano ja aprovado nao mexe no que passou; um achado de outro objetivo vira atividade nova que sabe de quem veio |
 | 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | 🔸 **primeira metade feita 2026-08-31** (§6.6): os dois documentos moram em `/home/jean/`, lidos pela VPS; editar o arquivo vivo muda o comportamento sem tocar em código, provado com marcador nos dois contratos. **Falta a segunda metade**: a rotina semanal (auditoria do log + pesquisa externa), a proposta de metodologia que espera o ok, o changelog do especialista, e a skill derivada da §0.5 |
 | 8.7a | ✅ **O vigia** (§6.7) — cron na VPS a cada 5 min: atividade parada é retomada sozinha, com teto de 3 tentativas estéreis, e desistir é perguntar pelo canal que já existe. Junto, o conserto de responder para sessão morta | ✅ feito 2026-08-31. Atividade parada fabricada: retomada, executada, review, fase acrescentada, concluída e arquivada — US$ 0,49, sem o Jean em momento nenhum |
+| 8.7a+ | ✅ **O `Agent` fechado e o review de verdade** (§6.7) — `tools: []` na arquiteta, e `revisar_mudanca`: sessão nova + envelope somente leitura + contrato próprio na `metodologia.md` | ✅ feito 2026-08-31. Antes/depois na VPS provou o furo do `Agent`; o review achou um defeito plantado (Node 18 contra a `.IA`, `npm ci` sem `package.json`) e não conseguiu escrever nada |
+| 8.7a++ | ✅ **Os três achados do primeiro ciclo real** (§5.4.2 e §6.7) — o review que era cego e não dizia (`caminhos` obrigatório + cegueira medida), concluir sem consolidar em silêncio (campo `consolidacao`), e dois falsos positivos do envelope (`/dev/null`, `crontab -l`) | ✅ feito 2026-08-31, cada um provado em sessão real na VPS. De quebra: a suíte do envelope passou a existir (60 casos, `npm run test:envelope`) |
 | 8.7b | **A fila** — quando houver mais de uma atividade viva ao mesmo tempo, decidir quem anda | adiada para depois do aceite (§6.7): nunca houve duas |
 | 8.7c | **Paralelo por worktree** quando o plano permitir | adiada para depois do aceite: nenhuma atividade reclamou de série |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |

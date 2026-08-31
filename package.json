@@ -13,6 +13,7 @@
     "predev": "npm run build:ponte",
     "prebuild": "npm run build:ponte",
     "lint": "eslint --cache .",
+    "test:envelope": "node scripts/testar-envelope.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",

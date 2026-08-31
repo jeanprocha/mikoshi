@@ -903,7 +903,33 @@ export class AtividadeService {
   }
 
   /** Recusa com fase aberta (a menos que seja cancelamento — ver `cancelar`). */
-  concluir(resultado: string): { ok: boolean; mensagem: string } {
+  concluir(
+    resultado: string,
+    /**
+     * O que aconteceu na consolidação (item 6 do contrato): o que foi
+     * commitado, ou por que não havia o que commitar.
+     *
+     * Campo, não recomendação — mesma lei do `achados` do `marcarFase` e do
+     * `teste` da fase: **prosa se esquece, campo não.** O item 6 sempre mandou
+     * rodar a suíte e commitar na branch da atividade, mas era prosa; no ciclo
+     * real de 2026-08-30 ela concluiu sem commitar e sem dizer nada — o
+     * arquivo produzido estava numa pasta do `.git/info/exclude`, então não
+     * havia mesmo o que commitar, e essa é resposta legítima. O defeito não foi
+     * não commitar: foi ninguém ficar sabendo. De fora, "concluída" e
+     * "concluída sem consolidar" eram indistinguíveis.
+     *
+     * Não força a decisão certa — não commitar continua permitido (nada
+     * versionável mudou, o projeto não usa git, o Jean pediu para não
+     * commitar). Força a FRASE: alguma resposta sobre a consolidação passa a
+     * existir no `historico.md` e no retorno da ferramenta, sempre.
+     *
+     * E este texto é a ÚNICA declaração sobre a consolidação (§0.3.2). A classe
+     * não confere git de propósito: quem olha o projeto é a arquiteta, por
+     * `observar_projeto`; aqui só há `fs`, e um segundo lugar afirmando o que
+     * foi commitado é a divergência que a §0.3.2 proíbe.
+     */
+    consolidacao: string
+  ): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
@@ -919,14 +945,28 @@ export class AtividadeService {
         mensagem: `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — conclua-a ou cancele a atividade se for abandonar`
       }
     }
+    // A terceira trava, ao lado da fase em curso e da fase pendente: resposta
+    // em branco sobre a consolidação é o silêncio que esta etapa existe para
+    // acabar. "Nada a commitar porque X" custa uma linha e é aceito.
+    const consolidado = consolidacao.trim()
+    if (!consolidado) {
+      return {
+        ok: false,
+        mensagem:
+          'diga o que aconteceu na consolidação antes de concluir: o que foi commitado (branch e mensagem) ou por que não havia o que commitar — não commitar é resposta legítima, ficar em silêncio não é'
+      }
+    }
 
     a.estado = 'concluida'
     a.concluidaEm = new Date().toISOString()
     this.salvar(a)
     this.avisar(null)
+    // A consolidação vem ANTES do resultado, e em seção própria: quem abrir o
+    // `historico.md` daqui a meses procura "o que foi commitado nisto aqui" —
+    // enterrar essa frase dentro do resumo final é como ela se perdia antes.
     this.apendar(
       a,
-      `\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n**Custo total da atividade:** US$ ${a.custoTotalUsd.toFixed(4)}\n`
+      `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n**Custo total da atividade:** US$ ${a.custoTotalUsd.toFixed(4)}\n`
     )
 
     // SAI do session.md em vez de virar um "concluída" ali: o arquivo de
@@ -947,7 +987,11 @@ export class AtividadeService {
       : ''
     return {
       ok: true,
-      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}${aviso}`
+      // A consolidação volta ECOADA no retorno, e não só gravada no arquivo: o
+      // que a Mikoshi mostra ao Jean é o resultado da ferramenta, e era
+      // justamente aí que "concluída" e "concluída sem consolidar" ficavam
+      // iguais. Trunca porque a íntegra já está no `historico.md`.
+      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}${aviso}`
     }
   }
 

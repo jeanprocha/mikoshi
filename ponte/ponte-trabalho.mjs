@@ -169,6 +169,7 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   }
   if (msg.cmd === 'iniciar' && !iniciado) {
     iniciado = true
+    somenteLeitura = msg.somenteLeitura === true
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -220,13 +221,26 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
 let decidirLocalmente = null
 
 /**
+ * Esta sessão é um REVIEW (etapa 8.7a): mesmo envelope, sem escrever nada.
+ *
+ * Vem no pedido e não por argv porque é uma propriedade do PEDIDO — a mesma
+ * ponte, a mesma máquina, o mesmo chão; o que muda é o papel de quem foi
+ * chamado. E porque a lição de §6.2 vale aqui também: mais um posicional é
+ * mais uma chance de a ordem chegar trocada depois de atravessar tmux e sh.
+ */
+let somenteLeitura = false
+
+/**
  * Modo destacado: decide aqui, na hora, sem perguntar a ninguém.
  *
  * A mensagem de negação é a MESMA que a Mikoshi montava (trabalho.ts) — a
  * sessão precisa do motivo para relatar em vez de insistir (§5.4).
  */
 function decidirNaVps(toolName, input) {
-  const decisao = decidirLocalmente(toolName, input ?? {}, { raiz: raizEnvelope })
+  const decisao = decidirLocalmente(toolName, input ?? {}, {
+    raiz: raizEnvelope,
+    somenteLeitura
+  })
   const guardados =
     decisao.acao === 'liberar-com-copia' ? guardarCopias(decisao.caminhos ?? []) : 0
 

@@ -114,9 +114,43 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
 
 const FERRAMENTAS_DE_ARQUIVO = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 
-/** Comandos que apenas leem: liberados sem cópia. */
+/**
+ * Os pseudo-dispositivos do POSIX: `/dev/null` e a família.
+ *
+ * Eles PARECEM caminho absoluto e não são lugar nenhum. `2>/dev/null` descarta
+ * saída; `/dev/urandom` é uma torneira de bytes; `/dev/stdout` é o canal que já
+ * está aberto. Nenhum deles guarda nada, então não há original para a lixeira
+ * copiar antes nem chão do qual eles saiam.
+ *
+ * Achado em campo (2026-08-31, duas sessões diferentes): `2>/dev/null`
+ * estacionava com o motivo *"/dev/null está fora de /home/jean"* — a lição 1 da
+ * §2.1 de novo, com outra roupa. E antes disso ele já custava aqui: como o
+ * `REDIRECIONA` capturava `/dev/null` como alvo, um `cat x 2>/dev/null` virava
+ * `reversivel` em vez de `livre`, o que num revisor (que só pode o que é
+ * `livre`) barrava o comando mesmo com o piso resolvido.
+ *
+ * Lista FECHADA e sem o flag `i`, de propósito: é o que separa o idioma de
+ * shell do disco de verdade. `/dev/sda`, `/dev/mapper/...` e qualquer nome que
+ * não esteja aqui continuam sendo caminho — e escrever neles segue no
+ * `IRREVERSIVEL` abaixo. Nomes de dispositivo no Linux são minúsculos;
+ * `/dev/NULL` não existe, e tratá-lo como se existisse seria abrir a exceção
+ * para algo que não é o idioma.
+ */
+export const PSEUDO_DISPOSITIVO =
+  /^\/dev\/(?:null|zero|full|random|urandom|tty|std(?:in|out|err)|fd\/\d+)$/
+
+/**
+ * Comandos que apenas leem: liberados sem cópia.
+ *
+ * `crontab -l` entra aqui com a forma inteira, e não como `crontab` solto: o
+ * `-l` só IMPRIME a tabela, enquanto `-e`, `-r` e `crontab <arquivo>` instalam
+ * ou apagam agendamento. Sem ele, um revisor — que só pode o que é `livre` —
+ * ficava sem conferir o cron mesmo depois de o piso do envelope liberar
+ * (visto em campo em 2026-08-31: a imprecisão do documento sobre o cron
+ * sobreviveu à rodada porque ninguém conseguiu olhar).
+ */
 const LEITURA_PURA =
-  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|curl\s+-[sIL]*\s*(?:https?:\/\/\S+)?$)\b/i
+  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|curl\s+-[sIL]*\s*(?:https?:\/\/\S+)?$)\b/i
 
 const CMDLETS_LEITURA =
   /^(?:Get-\w+|Test-Path|Select-\w+|Where-Object|Measure-\w+|Format-\w+|Out-String|Resolve-Path|Split-Path|Join-Path|Convert(?:From|To)-\w+|Compare-Object|Write-(?:Output|Host))\b/i
@@ -311,8 +345,14 @@ function classificarComando(comando: string): Classe {
   for (const parte of partes) {
     const soLeitura = ehLeitura(parte)
 
+    // Redirecionar para `/dev/null` e companhia é DESCARTAR saída, não
+    // escrever arquivo: não há original para a lixeira guardar antes, e
+    // contar como escrita fazia `cat x 2>/dev/null` sair como `reversivel`
+    // com `/dev/null` na lista de cópias. Cair fora do `if` devolve o trecho
+    // à análise normal — inclusive ao ramo de remoção, que assim volta a ver
+    // os alvos de verdade de um `rm a.txt 2>/dev/null`.
     const redirecionado = parte.match(REDIRECIONA)
-    if (redirecionado) {
+    if (redirecionado && !PSEUDO_DISPOSITIVO.test(redirecionado[1])) {
       houveEscrita = true
       caminhos.push(redirecionado[1])
       continue
@@ -428,6 +468,9 @@ function extrairCaminhos(parte: string): string[] {
   for (const token of semAspas.split(/\s+/).slice(1)) {
     if (!token || token.startsWith('-') || token.startsWith('/')) continue
     if (/^\$|^\{|^\(/.test(token)) continue // variável ou expressão: não dá para resolver
+    // `2>/dev/null` grudado no fim de um `rm` não é alvo, é descarte de saída
+    // — e tem barra, então passaria pelo teste de "parece caminho" abaixo.
+    if (token.includes('>')) continue
     // Só o que se parece com caminho. Sem isto, palavras soltas do comando
     // ("in", "}", o próprio nome do cmdlet) viravam "alvos" e faziam uma
     // remoção impossível de copiar passar como reversível.

@@ -163,13 +163,22 @@ function observarSentinela(caminho) {
 async function carregarContratosDaVps(home) {
   try {
     const mod = await import('./metodologia.bundle.mjs')
-    const { arquiteta, executor } = mod.carregarContratos(home, BASE)
-    if (!arquiteta || !executor) {
+    const { arquiteta, executor, revisor } = mod.carregarContratos(home, BASE)
+    // Falta de contrato derruba a sessão em vez de degradar, e o revisor entrou
+    // nessa regra junto com os outros dois (8.7a): uma sessão de review com
+    // system prompt vazio devolveria opinião solta com cara de veredito — que é
+    // o defeito exato que a ferramenta veio consertar.
+    const faltando = [
+      !arquiteta && '## Contrato da arquiteta',
+      !executor && '## Contrato do executor',
+      !revisor && '## Contrato do revisor'
+    ].filter(Boolean)
+    if (faltando.length) {
       throw new Error(
-        `${home}/metodologia.md não tem as duas seções ("## Contrato da arquiteta" e "## Contrato do executor")`
+        `${home}/metodologia.md não tem ${faltando.join(', ')} — a seção existe na semente em ${BASE}/metodologia.md; copie de lá para o arquivo vivo`
       )
     }
-    return { arquiteta, executor }
+    return { arquiteta, executor, revisor }
   } catch (err) {
     enviar({
       event: 'erro',
@@ -252,6 +261,7 @@ async function main({ pedido, projeto, home }) {
     base: BASE,
     projeto,
     contratoExecutor: contratos.executor,
+    contratoRevisor: contratos.revisor,
     emitir: enviar,
     perguntar
   })
@@ -275,11 +285,24 @@ async function main({ pedido, projeto, home }) {
     'aprovar_plano',
     'perguntar_ao_jean',
     'executar_fase',
+    // O review de verdade (8.7a): sessão nova, somente leitura. Entrou junto
+    // com o bloqueio do `Agent` — sem ela a metodologia pediria um passo sem
+    // nenhum caminho.
+    'revisar_mudanca',
     'observar_projeto',
     'marcar_fase',
     'concluir_atividade',
     'cancelar_atividade'
   ].map((n) => `mcp__arquiteta__${n}`)
+
+  // As embutidas que abrem SUBAGENTE, negadas pelo nome (§6.7).
+  //
+  // `Agent` é o nome atual; `Task` é o antigo, e os dois continuam vivos ao
+  // mesmo tempo — a CLI ainda lista `Task` no `system:init` e o modelo emite
+  // `Agent` no `tool_use`. É exatamente nessa costura que o buraco aparecia:
+  // `allowedTools`/`canUseTool` não casavam com a chamada, e o `Agent` passava
+  // sem que o `canUseTool` fosse sequer consultado. Por isso os DOIS nomes.
+  const subagentes = ['Agent', 'Task']
 
   // `allowedTools` é a primeira porta; esta é a segunda, e existe porque a
   // §5.4.1 item 4 mostrou que o SDK libera comandos triviais sem consultar o
@@ -288,6 +311,15 @@ async function main({ pedido, projeto, home }) {
   // mesma: fora do ciclo de atividade, a arquiteta não age.
   const canUseTool = async (toolName, input) => {
     if (permitidas.includes(toolName)) return { behavior: 'allow', updatedInput: input }
+    if (subagentes.includes(toolName)) {
+      // Terceira porta, e a que deixa rastro: se um `Agent` chegar até aqui,
+      // o motivo específico aparece no JSONL e a §6.7 não precisa ser
+      // redescoberta lendo turno por turno.
+      const motivo =
+        'subagente nasce sem as ferramentas do ciclo e sem acesso ao projeto — o que ele "revisar" é palpite, e o julgamento voltaria como se fosse evidência'
+      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo })
+      return { behavior: 'deny', message: `Fora do papel da arquiteta: ${motivo}.` }
+    }
     const motivo =
       'a arquiteta não age no projeto por conta própria — quem toca o código é o executor, por executar_fase, e evidência se colhe com observar_projeto'
     enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo })
@@ -300,6 +332,21 @@ async function main({ pedido, projeto, home }) {
       ...(modeloArg ? { model: modeloArg } : {}),
       ...(systemPrompt ? { systemPrompt } : {}),
       mcpServers: { arquiteta: servidor },
+      // A porta ZERO, e a única que fecha de verdade: `tools: []` esvazia o
+      // conjunto BASE de embutidas — nenhuma nasce, então não há o que negar
+      // depois. As ferramentas de `mcpServers` não passam por aqui e
+      // continuam inteiras; é o próprio SDK que separa as duas listas.
+      //
+      // Ela existe porque `allowedTools` NÃO é uma cerca: é uma lista de
+      // auto-aprovação. Ferramenta de fora dela não fica proibida, fica
+      // "sujeita a permissão" — e no caso do `Agent` essa permissão foi
+      // concedida sem passar pelo `canUseTool`, que é como a arquiteta abriu
+      // subagente duas vezes num turno de 2026-08-31 (§6.7).
+      tools: [],
+      // Cinto além do suspensório: se um dia `tools` mudar de semântica ou uma
+      // embutida voltar por outro caminho (preset, skill, herança de sessão
+      // retomada), estes dois nomes continuam removidos do contexto do modelo.
+      disallowedTools: subagentes,
       allowedTools: permitidas,
       permissionMode: 'default',
       canUseTool,

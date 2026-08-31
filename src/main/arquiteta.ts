@@ -64,6 +64,14 @@ export type OpcoesArquiteta = {
    */
   contratoExecutor: string
   /**
+   * O contrato do REVISOR (etapa 8.7a), a terceira seção da `metodologia.md`.
+   *
+   * Separado do executor porque o que se pede aos dois é oposto: o executor
+   * faz o que foi pedido e não expande escopo; o revisor não faz nada e existe
+   * para apontar o que ninguém pediu.
+   */
+  contratoRevisor: string
+  /**
    * Emite no JSONL. É por aqui que o espelho da Mikoshi enxerga o que o
    * EXECUTOR está fazendo: os eventos da sessão-filha são repassados tal e
    * qual, então a dock não sabe (nem precisa saber) que houve uma camada nova.
@@ -98,7 +106,9 @@ function rodarExecutor(
   pedido: string,
   systemPrompt: string,
   modelo: string,
-  sessaoAnterior: string | null
+  sessaoAnterior: string | null,
+  /** Envelope somente leitura — o papel de revisor (etapa 8.7a, §6.7). */
+  somenteLeitura = false
 ): Promise<{ resultado: string; custoUsd: number; sessionId: string | null }> {
   return new Promise((resolvePromise, rejectPromise) => {
     const proc = spawn(
@@ -140,7 +150,8 @@ function rodarExecutor(
       `${JSON.stringify({
         cmd: 'iniciar',
         pedidoBase64: Buffer.from(pedido, 'utf8').toString('base64'),
-        systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64')
+        systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
+        ...(somenteLeitura ? { somenteLeitura: true } : {})
       })}\n`
     )
 
@@ -202,6 +213,44 @@ function observar(pasta: string, comando: string): Promise<string> {
       }
     )
   })
+}
+
+/** Aspas simples para `/bin/sh` — o caminho vem do modelo e não pode virar comando. */
+function aspasSh(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`
+}
+
+/**
+ * Quais dos caminhos o git NÃO enxerga — a metade do review que não pode
+ * depender do revisor.
+ *
+ * Por que existe: `notas/VIGIA.md` num projeto onde `notas/` está no
+ * `.git/info/exclude` fez `git status --short` e `git diff` voltarem vazios nas
+ * duas rodadas de review. Isso não é peculiaridade daquele teste — a `.IA/` de
+ * TODO projeto é excluída de propósito (§0.3), então todo review de mudança na
+ * `.IA` começa assim. O revisor compensou sozinho e achou defeito real, mas não
+ * disse que estava cego, e a arquiteta recebeu um veredito de aparência normal.
+ *
+ * Medido, não declarado: nenhum campo novo guarda "o que mudou" (§0.3.2 — um
+ * segundo lugar que declara a verdade desatualiza). O que a arquiteta informa é
+ * ONDE olhar; se aquilo tem diff é o git quem responde, agora, aqui.
+ *
+ * Sem saída = o caminho não aparece nem como mudança pendente nem como arquivo
+ * versionado: ignorado, fora do repo ou inexistente. Os três dão no mesmo para
+ * quem ia revisar por diff.
+ */
+async function caminhosInvisiveisAoGit(pasta: string, caminhos: string[]): Promise<string[]> {
+  const lista = caminhos.map(aspasSh).join(' ')
+  const saida = await observar(
+    pasta,
+    `for p in ${lista}; do ` +
+      `if [ -n "$(git status --porcelain -- "$p" 2>/dev/null)$(git ls-files -- "$p" 2>/dev/null)" ]; ` +
+      `then echo "VE $p"; else echo "CEGO $p"; fi; done`
+  )
+  return saida
+    .split('\n')
+    .filter((l) => l.startsWith('CEGO '))
+    .map((l) => l.slice(5).trim())
 }
 
 export function criarFerramentasArquiteta(
@@ -468,6 +517,84 @@ export function criarFerramentasArquiteta(
       ),
 
       tool(
+        'revisar_mudanca',
+        'O REVIEW em sessão separada, antes de propor commit (item 5 da metodologia). Abre uma sessão NOVA — nunca a do executor, que escreveu o código — com envelope SOMENTE LEITURA: ela olha o diff e relata achados com arquivo e linha, sem consertar nada. O que fazer com cada achado é decisão sua: mesmo objetivo vira fase (acrescentar_fase), outro objetivo vira sub-atividade (registrar_sub_atividade). Não delegue review a subagente — a ferramenta não existe aqui, e o que ela devolvia era julgamento sem lastro (docs/G8-MIKOSHI-SERVIDOR.md §6.7). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito, §0.3), e a ferramenta mede isso e te devolve junto com o veredito — review sem diff é legítimo, review sem diff que não se declara não é.',
+        {
+          foco: z
+            .string()
+            .min(10)
+            .describe(
+              'O que a mudança deveria ter feito e onde olhar — o pedido original em uma ou duas frases, mais qualquer coisa que você queira que seja conferida de perto. É o único contexto que o revisor tem: ele não viu a atividade.'
+            ),
+          caminhos: z
+            .array(z.string().min(1))
+            .min(1)
+            .describe(
+              'Os caminhos que a fase tocou, relativos à raiz do projeto (ex.: ["notas/VIGIA.md", "src/main/risco.ts"]). VOCÊ sabe quais são — escreveu a instrução da fase e colheu a evidência; o revisor não. Isto é onde olhar, não um relato do que mudou: ele confere cada um, e arquivo tocado fora da lista continua sendo achado dele. A ferramenta também usa a lista para medir, antes de te devolver o veredito, se o git enxerga esses caminhos.'
+            ),
+          modelo: z
+            .enum(MODELOS)
+            .optional()
+            .describe('Modelo do revisor — padrão sonnet, que é o do item 8 da metodologia.')
+        },
+        async ({ foco, caminhos, modelo }) => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          try {
+            const cegos = await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)
+            const lista = caminhos.map((c) => `\`${c}\``).join(', ')
+            const partes = [
+              'Revise a mudança que uma fase acabou de fazer neste projeto.',
+              '',
+              `**O que ela deveria ter feito:** ${foco.trim()}`,
+              '',
+              `**Caminhos que ela tocou:** ${lista} — é onde olhar, não o que aconteceu. Confira cada um, e arquivo tocado fora desta lista é achado (item 1 do seu contrato).`
+            ]
+            if (cegos.length) {
+              partes.push(
+                '',
+                `**O git NÃO mostra ${cegos.map((c) => `\`${c}\``).join(', ')}** — medido antes de te chamar: nada em \`git status --porcelain\` nem em \`git ls-files\` para esses caminhos. É o desenho, não avaria: a \`.IA/\` e pastas assim moram no \`.git/info/exclude\`. Não gaste turno atrás de um diff que não existe — leia o arquivo inteiro, que é a fonte que sobrou, e **registre no veredito** que revisou sem diff, quais caminhos e o que usou no lugar.`
+              )
+            } else {
+              partes.push(
+                '',
+                'Comece por `git status --short` e `git diff` para ver o que mudou de fato.'
+              )
+            }
+            partes.push(
+              '',
+              'Você só lê: qualquer tentativa de escrever vai ser recusada, e isso é o desenho, não um problema a contornar.'
+            )
+            const r = await rodarExecutor(
+              opts,
+              partes.join('\n'),
+              opts.contratoRevisor,
+              modelo ?? MODELO_PADRAO,
+              // Sessão NOVA, sempre — é a coisa toda. Retomar a do executor
+              // seria pôr quem escreveu o código para julgá-lo, que é
+              // exatamente o que o item 5 existe para evitar.
+              null,
+              true
+            )
+            atividades.somarCusto(r.custoUsd)
+            // A cobertura volta MEDIDA, não relatada. O contrato manda o revisor
+            // declarar que estava cego, mas contrato é prosa e prosa se esquece:
+            // no caso real (`notas/VIGIA.md`, ignorado) ele compensou sozinho e
+            // não disse nada, e o veredito chegou aqui com cara de review normal.
+            // Esta linha é a única parte do resultado que ele não consegue omitir.
+            const cobertura = cegos.length
+              ? `\n\n[Cobertura do git, medida por esta ferramenta: ${cegos.join(', ')} — o git não mostra. O revisor NÃO teve diff desses caminhos, tenha ele dito isso ou não; leu o arquivo como está hoje, sem o "antes". Se o veredito acima não registra isso, ele está incompleto.]`
+              : ''
+            return texto(
+              `${r.resultado}${cobertura}\n\n(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira registrar_sub_atividade; e o que ele disse não ter conseguido verificar não conta como aprovado.)`
+            )
+          } catch (err) {
+            return erro(`Não consegui rodar o review: ${String(err)}`)
+          }
+        }
+      ),
+
+      tool(
         'observar_projeto',
         'Roda um comando de LEITURA na pasta do projeto e devolve a saída crua — é como você colhe evidência real (git diff, git status, saída de teste) em vez de confiar no resumo do executor. Só aceita comando classificado como leitura pura; comando que altera algo é recusado — para isso, use uma fase.',
         {
@@ -522,10 +649,16 @@ export function criarFerramentasArquiteta(
           resultado: z
             .string()
             .min(10)
-            .describe('Resumo final honesto da atividade, redigido por você.')
+            .describe('Resumo final honesto da atividade, redigido por você.'),
+          consolidacao: z
+            .string()
+            .min(1)
+            .describe(
+              'O que aconteceu na consolidação (item 6): o que você commitou — branch e mensagem —, ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Não commitar é resposta legítima; concluir sem dizer nada sobre isso, não. Diga também se rodou a suíte/verify e o que ela deu. `push` e merge nunca entram aqui: publicar é decisão do Jean, à parte.'
+            )
         },
-        async ({ resultado }) => {
-          const r = atividades.concluir(resultado)
+        async ({ resultado, consolidacao }) => {
+          const r = atividades.concluir(resultado, consolidacao)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
