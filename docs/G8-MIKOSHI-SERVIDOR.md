@@ -194,6 +194,32 @@ E ela **recusou-se a chutar** em duas frentes cujas pendências ninguém confirm
 
 **Não foi feito por atividade formal**, de propósito: as ferramentas (`iniciar_atividade` e companhia) ainda escrevem no formato velho, em `.IA/atividades/` no Windows — a pasta que esta etapa aboliu. Isso é 8.1b/8.3.
 
+### 4.2 O ciclo inteiro, rodado de ponta a ponta (2026-08-31)
+
+Primeira atividade formal completa na VPS, dirigida pelo arnês de testes (`MIKOSHI_TESTE=1`) — o Jean não digitou nada. Tarefa real: descobrir se o `.IA/contract/verify.sh` roda na VPS sem banco e se ainda é seguro depois da regra do `--filter`.
+
+| Etapa | O que aconteceu |
+|---|---|
+| SPEC | Discovery **antes** de escrever; achou que o script rodava `php artisan test` puro — viola a regra nova e não funciona sem banco. Parou e fez 3 perguntas |
+| Plano | 5 fases; **deixou uma decisão explicitamente em aberto**, justificando que só a fase 1 daria base |
+| Gate | **Plano recusado** (uma fase mandava "testar com BD", e não há banco alcançável). Revisou e deu passa/falha concreto a cada fase |
+| Execução | Tentou `executar_fase` **antes** de aprovar → recusado pela trava. Depois: 5 fases ✅, evidência crua por `observar_projeto` antes de cada julgamento |
+| Conclusão | Pasta movida para `~/backlog/`, `session.md` de volta a 29 linhas com **zero** blocos de atividade |
+
+Custo US$ 2,60. Entregável: `verify-vps.md` (13 KB) e o `verify.sh` corrigido — **verificado por mim, não pelo relato dela**: `verify: PASSED`, exit 0. `git status` do DKT limpo o tempo todo.
+
+**A pasta da atividade nasceu com quatro arquivos, e um deles ela inventou** (`verify-vps-output-2026-08-31.log`, a saída literal da execução). É o "dentro da pasta a organização é sua" (§4) valendo na prática.
+
+**Cinco bugs que só o uso real acharia** — três meus, quatro já corrigidos em `926f67a`:
+
+1. **Pasta `~` literal.** Aspa simples protege metacaractere mas impede o til de expandir; a atividade nasceu em `/home/jean/~/atividades/`.
+2. **`definir_fases` travava em `aguardando-ok`.** Ela releu o próprio plano, viu que tinha posto "executar" antes de "verificar se é seguro", e não conseguiu corrigir — mas `aguardando-ok` é *antes* do ok do Jean. A trava impedia a autocorreção, não a mudança de plano aprovado.
+3. **`hojeISO()` em UTC.** Às 23h56 do dia 30, a pasta nasceu com data 31. Quem notou foi ela. Mesma pedra que o `logger.ts` já tinha pisado.
+4. **Teste por fase era prosa.** O `PLAN.md` nascia com "_a definir_" e nada obrigava a preencher; as cinco fases ficaram sem teste até o Jean cobrar. Virou campo obrigatório no schema — regra documentada virou trilho.
+5. **`php -v` pede confirmação** *(aberto — é a §5/8.3)*. O `risco.ts` não conhece `php`, então até imprimir a versão vira cartão. **Tive que auto-aprovar para ela sair do lugar na fase 3.** Mesma família do `git -C` (§2.1), e a evidência mais concreta até hoje de que o contrato de permissão é pré-requisito e não refinamento.
+
+**Um desvio que fica anotado:** a revisão do plano foi feita por `registrar_atividade`, não por `definir_fases` — então o `PLAN.md` ficou correto e o **checklist que a dock mostra ficou com os nomes antigos**. E a "fase 0 fixa: branch da atividade" da [G.7.6 §1](G7.6-ATIVIDADES.md) não existe no código; aqui não fez falta (tudo mudou dentro da `.IA`, não versionada), mas a lacuna entre documento e código é real.
+
 ## 5. O contrato de permissão — decidido 2026-08-30
 
 ### 5.1 O problema não é o que liberar — é que perguntar **bloqueia**
@@ -255,7 +281,7 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 | # | Etapa | Entrega verificável |
 |---|---|---|
 | 8.1a | ✅ **O DKT na VPS** — chave própria da conta SFA-DKT, clone, PHP 8.3 + ODBC 18 + `sqlsrv`, `.IA` dentro do projeto no `.git/info/exclude`, e a documentação nova (`git-identity.md`, `vps-setup.md`, `access.md` preenchido, `profile.yml`) | ✅ feito 2026-08-30: ela trabalhou no `dkt` a partir da VPS (`srv1789218`, branch `develop`), leu a `.IA` nova e explicou a regra de banco. 56 s, zero confirmações, locks intactos |
-| 8.1b | ✅ **O código para de assumir `.IA` local — e passa a dizer onde ela está.** (1) fim da injeção base64; (2) `trabalhar_no_projeto` ganha o contrato do executor; (3) escrita respeitando o host, atividade virando pasta, e o `concluir()` deixando de engordar o `session.md` | ✅ código feito 2026-08-30 (`4138e59`, `b0c7222`), encanamento verificado contra a VPS real (9 checks, 120 KB por SSH, leitura da `.IA` do DKT). **Falta o teste de ponta a ponta pelo app** — exige reiniciar |
+| 8.1b | ✅ **O código para de assumir `.IA` local — e passa a dizer onde ela está.** (1) fim da injeção base64; (2) `trabalhar_no_projeto` ganha o contrato do executor; (3) escrita respeitando o host, atividade virando pasta, e o `concluir()` deixando de engordar o `session.md` | ✅ feito e **provado de ponta a ponta** (§4.2): ciclo completo SPEC→plano→gate→5 fases→conclusão na VPS, sem o Jean digitar nada. 5 bugs achados, 4 corrigidos (`926f67a`) |
 | 8.2 | ✅ **Pasta de atividade** — convenção na `metodologia.md`, `atividades/`+`backlog/` na VPS, `.IA/atividades/` abolida, piso da §5.3 ampliado para `/home/jean` | ✅ feito 2026-08-30, provado por uso real: ela reorganizou o `session.md` do DKT (1639 → 29 linhas) em 12 pastas de backlog, migrou o conhecimento durável e promoveu 6 pendências — 93% do volume rastreável, `git status` limpo (§8.2.1) |
 | 8.3 | **Contrato de permissão** (§5): estado `aguardando-jean` que estaciona sem bloquear, piso/chão/envelope, fim do timeout de 10 min | apagar e reescrever arquivo do projeto roda sem cartão; tocar algo fora da pasta estaciona a atividade e a fila segue; nada expira |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
