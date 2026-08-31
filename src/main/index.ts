@@ -475,6 +475,11 @@ app.whenReady().then(async () => {
     lixeira,
     emit: emitToRenderer
   })
+  // Reata o que ficou rodando na VPS enquanto o app estava fechado (etapa 8.4,
+  // docs/G8-MIKOSHI-SERVIDOR.md §6): a sessão destacada sobrevive ao app, então
+  // abrir a Mikoshi tem que ser reencontrar o trabalho, não perdê-lo de vista.
+  // Sem `await`: são idas ao servidor, e nada da abertura depende delas.
+  void trabalho.reconectarTudo()
   // O ciclo de atividades (G.7.6): SPEC → plano aprovado → fases → review → consolidação.
   const atividades = new AtividadeService(projetos, auditoria, emitToRenderer)
   const estadoSessao = new EstadoSessao(estadoPath)

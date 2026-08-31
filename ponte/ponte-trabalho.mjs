@@ -16,20 +16,40 @@
  * TRUNCADO do outro lado (erro real: "zsh:1: unmatched '"). Só `modelo` e
  * `resume` (curtos, formato fixo) continuam por argv.
  *
- * Este arquivo NÃO decide permissão sozinha: cada pedido de ferramenta vira
- * um evento `permissao-pedido` que espera a resposta vir pelo stdin — quem
- * decide (risco.ts, cartão no console) é sempre o lado da Mikoshi.
+ * DOIS MODOS, decididos pelos argumentos (etapa 8.4, docs/G8-MIKOSHI-SERVIDOR.md §6):
+ *
+ * - **local** (sem `raiz`/`sentinela`): o de sempre. Cada pedido de ferramenta
+ *   vira um evento `permissao-pedido` que espera a resposta vir pelo stdin —
+ *   quem decide é o lado da Mikoshi, no Windows do Jean, com o cartão. Nada
+ *   aqui mudou para esse caminho.
+ * - **destacado** (com `raiz` e `sentinela`): o processo roda sob tmux na VPS,
+ *   sem ninguém do outro lado do stdin — o SSH da Mikoshi pode cair a qualquer
+ *   momento e é isso que a 8.4 quer. Como a ponte pergunta antes de CADA
+ *   chamada de ferramenta, só destacar deixaria a sessão parada esperando
+ *   resposta de quem foi embora: **a decisão migra para cá**, pelo envelope
+ *   compilado (`envelope.bundle.mjs`, gerado de src/main/envelope.ts por
+ *   `npm run build:ponte`). Sem round-trip nenhum.
  *
  * `cwd` não é passado por argumento: quem chama já dá `cd` na pasta do
- * projeto antes de rodar isto (o comando SSH inteiro é `cd '<pasta>' &&
- * node ponte-trabalho.mjs ...`) — o SDK usa `process.cwd()` sozinho.
+ * projeto antes de rodar isto (rodar-sessao.sh no modo destacado, o comando
+ * SSH inteiro no modo local) — o SDK usa `process.cwd()` sozinho.
  */
 import { createInterface } from 'readline'
+import { basename, join } from 'path'
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'fs'
+import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
-const [, , modeloArg, sessaoArg] = process.argv
+/** De quanto em quanto tempo o modo destacado olha o arquivo sentinela de interrupção. */
+const SENTINELA_INTERVALO_MS = 700
+
+const [, , modeloArg, sessaoArg, raizArg, sentinelaArg] = process.argv
+
+/** Modo destacado: quem manda o `raiz` do envelope é a Mikoshi, e é o único jeito de ele existir. */
+const raizEnvelope = raizArg || ''
+const modoDestacado = Boolean(raizEnvelope)
 
 function enviar(msg) {
   process.stdout.write(`${JSON.stringify(msg)}\n`)
@@ -54,6 +74,91 @@ const pendentes = new Map()
 let proximoId = 1
 let queryAtual = null
 let iniciado = false
+/** O `interrupt()` foi pedido? Muda como um erro do SDK é lido no fim (ver o catch do main). */
+let foiInterrompido = false
+/** Último sessionId visto — o `turno-fim` de interrupção precisa dele para o `--resume` continuar valendo. */
+let sessaoAtual = sessaoArg || null
+
+/**
+ * O envelope (docs/G8-MIKOSHI-SERVIDOR.md §5) compilado para cá.
+ *
+ * `import()` dinâmico e não `import` estático de propósito: um import estático
+ * que falta derruba o módulo ANTES de qualquer linha rodar, e no modo
+ * destacado ninguém está lendo o stderr — o arquivo de eventos ficaria vazio e
+ * a Mikoshi só veria "a sessão terminou sem dizer nada". Assim a falta do
+ * bundle vira um evento `erro` com o comando que conserta. (A Mikoshi também
+ * checa antes de subir, em trabalho.ts; esta é a segunda rede.)
+ */
+async function carregarEnvelope() {
+  try {
+    const mod = await import('./envelope.bundle.mjs')
+    if (typeof mod.decidir !== 'function') throw new Error('bundle sem `decidir`')
+    return mod.decidir
+  } catch (err) {
+    enviar({
+      event: 'erro',
+      mensagem:
+        `o envelope compilado não chegou na máquina do projeto ` +
+        `(~/mikoshi-ponte/envelope.bundle.mjs): ${String(err?.message || err)}. ` +
+        `Gere com \`npm run build:ponte\` no repositório da Mikoshi e tente de novo.`
+    })
+    return null
+  }
+}
+
+/**
+ * A lixeira do `liberar-com-copia`, agora feita AQUI.
+ *
+ * Antes era a Mikoshi que abria um `ssh ... cp` a cada Write/Edit; com a
+ * decisão morando na VPS, mandar o backup de volta pelo túnel reintroduziria
+ * exatamente o round-trip que a 8.4 veio tirar — e, pior, um round-trip que
+ * some quando o app do Jean fecha. Mesma pasta de sempre
+ * (`~/mikoshi-ponte/lixeira/`), mesmo nome de arquivo.
+ *
+ * Falha ao copiar não bloqueia: "reversível" já significa que dá para desfazer
+ * à mão (mesma regra do guardarReversivel original em trabalho.ts).
+ */
+function guardarCopias(caminhos) {
+  const destino = join(homedir(), 'mikoshi-ponte', 'lixeira')
+  let guardados = 0
+  for (const caminho of caminhos) {
+    try {
+      if (!existsSync(caminho)) continue // arquivo novo: não há original a guardar
+      mkdirSync(destino, { recursive: true })
+      copyFileSync(caminho, join(destino, `${basename(caminho)}.${Date.now()}.bak`))
+      guardados++
+    } catch {
+      // segue — ver comentário acima
+    }
+  }
+  return guardados
+}
+
+/**
+ * Interromper sem stdio: um arquivo sentinela que este processo observa.
+ *
+ * Alternativa descartada: `tmux kill-session`. Matar a sessão mata o node no
+ * meio de uma ferramenta — some o `turno-fim` (custo e resumo do turno), some
+ * o `sessionId` atualizado, e o `assumir` (G7.8 §7.8.6) depende justamente de
+ * a sessão do SDK ter fechado limpa para reabrir com `claude --resume`. O
+ * `interrupt()` do SDK encerra o turno de verdade, que é o que "interromper"
+ * sempre significou aqui. O arquivo ainda é inspecionável (`ls sessoes/`) e
+ * quem apaga é este lado, o que serve de confirmação de que o sinal chegou.
+ */
+function observarSentinela(caminho) {
+  const timer = setInterval(() => {
+    if (!existsSync(caminho)) return
+    try {
+      rmSync(caminho, { force: true })
+    } catch {
+      // se não apagar, o pior caso é interromper duas vezes — inofensivo
+    }
+    foiInterrompido = true
+    enviar({ event: 'interrompido' })
+    queryAtual?.interrupt().catch(() => {})
+  }, SENTINELA_INTERVALO_MS)
+  timer.unref() // nunca segura o processo vivo por conta própria
+}
 
 createInterface({ input: process.stdin }).on('line', (linha) => {
   let msg
@@ -69,6 +174,21 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
       ? Buffer.from(msg.systemPromptBase64, 'base64').toString('utf8')
       : undefined
     main(pedido, systemPrompt).catch((err) => {
+      // `interrupt()` faz o SDK lançar de dentro do laço — o que chega aqui é
+      // um erro cru com stack, e no espelho isso parecia falha, não parada a
+      // pedido. Só no modo destacado, de propósito: o caminho local está fora
+      // do escopo da 8.4 e tem que continuar idêntico. Vale unificar quando o
+      // local sair do ar (§0.6.1 já aposenta o `host: 'local'`).
+      if (modoDestacado && foiInterrompido) {
+        enviar({
+          event: 'turno-fim',
+          sessionId: sessaoAtual,
+          custoUsd: 0,
+          resultado: 'Sessão interrompida — o turno foi cortado no meio.',
+          subtype: 'interrompido'
+        })
+        process.exit(0)
+      }
       enviar({ event: 'erro', mensagem: String(err?.stack || err) })
       process.exit(1)
     })
@@ -79,12 +199,49 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
       resolver({ aprovado: msg.aprovado === true, motivo: msg.motivo })
     }
   } else if (msg.cmd === 'interromper') {
+    foiInterrompido = true
     queryAtual?.interrupt().catch(() => {})
   }
 })
 
+/** Preenchido no `main` quando o modo é destacado; `null` no modo local. */
+let decidirLocalmente = null
+
+/**
+ * Modo destacado: decide aqui, na hora, sem perguntar a ninguém.
+ *
+ * A mensagem de negação é a MESMA que a Mikoshi montava (trabalho.ts) — a
+ * sessão precisa do motivo para relatar em vez de insistir (§5.4).
+ */
+function decidirNaVps(toolName, input) {
+  const decisao = decidirLocalmente(toolName, input ?? {}, { raiz: raizEnvelope })
+  const guardados =
+    decisao.acao === 'liberar-com-copia' ? guardarCopias(decisao.caminhos ?? []) : 0
+
+  // A Mikoshi não decide mais, mas continua sendo a JANELA (§0.2): sem este
+  // evento, o espelho e o log perderiam de vista permissão nenhuma.
+  enviar({
+    event: 'permissao-decidida',
+    toolName,
+    acao: decisao.acao,
+    motivo: decisao.motivo,
+    caminhos: decisao.acao === 'liberar-com-copia' ? decisao.caminhos : undefined,
+    guardados
+  })
+
+  if (decisao.acao === 'estacionar') {
+    return {
+      behavior: 'deny',
+      message: `Fora do envelope desta sessão: ${decisao.motivo}. Não tente contornar — encerre relatando o que ficou pendente e por quê.`
+    }
+  }
+  return { behavior: 'allow', updatedInput: input }
+}
+
 /** Serializa o pedido para o outro lado do túnel — não decide nada aqui. */
 const canUseTool = async (toolName, input, ctx) => {
+  if (decidirLocalmente) return decidirNaVps(toolName, input)
+
   const id = String(proximoId++)
   enviar({
     event: 'permissao-pedido',
@@ -117,6 +274,15 @@ const canUseTool = async (toolName, input, ctx) => {
 }
 
 async function main(pedido, systemPrompt) {
+  if (modoDestacado) {
+    decidirLocalmente = await carregarEnvelope()
+    // Sem envelope não dá para seguir: o modo destacado não tem para quem
+    // perguntar, e liberar tudo por falta de juiz seria o oposto do §5. O
+    // evento `erro` já foi emitido com o comando que conserta.
+    if (!decidirLocalmente) process.exit(1)
+    if (sentinelaArg) observarSentinela(sentinelaArg)
+  }
+
   queryAtual = query({
     prompt: pedido,
     options: {
@@ -136,6 +302,7 @@ async function main(pedido, systemPrompt) {
   for await (const msg of queryAtual) {
     if (msg.type === 'system' && msg.subtype === 'init') {
       sessionId = msg.session_id
+      sessaoAtual = sessionId
       enviar({ event: 'sessao', sessionId, modelo: msg.model })
     } else if (msg.type === 'assistant') {
       for (const bloco of msg.message?.content ?? []) {

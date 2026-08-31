@@ -5,6 +5,14 @@ out
 .eslintcache
 *.log*
 
+# O envelope compilado para a VPS (docs/G8-MIKOSHI-SERVIDOR.md §5, etapa 8.4).
+# É DERIVADO de src/main/envelope.ts + risco.ts, gerado por `npm run build:ponte`
+# (que roda sozinho no `predev` e no `prebuild`). Versionar seria manter duas
+# cópias da mesma regra — a duplicação que a §0.3.2 proibiu: bastaria alguém
+# editar o risco.ts e esquecer de recompilar para a VPS decidir por uma regra
+# velha, em silêncio.
+ponte/envelope.bundle.mjs
+
 # nunca versionar segredos nem dados de execução da Mikoshi
 .env
 .env.*

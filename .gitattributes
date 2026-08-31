@@ -1,0 +1,5 @@
+# O runner da sessão remota (ponte/rodar-sessao.sh) roda em /bin/sh na VPS, e
+# CRLF ali é erro de sintaxe ("\r: command not found"). Com core.autocrlf=true
+# no Windows — que é como esta máquina está — um clone novo traria o arquivo
+# quebrado sem ninguém ver, porque o arquivo daqui está certo.
+*.sh text eol=lf

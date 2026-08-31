@@ -146,6 +146,35 @@ Provisionar um projeto deixa de ser "apelido + host + pasta" e passa a ser **tra
 
 Não é um veto — é uma dívida de desenho. **Se a VPS ganhar acesso a recurso compartilhado, o envelope precisa de uma regra nova**, provavelmente da forma: *o que é do projeto é chão; o que sai da máquina para um serviço compartilhado é piso, mesmo dentro do projeto*. Na prática, `php artisan migrate` voltaria a pedir o Jean, e `php artisan test --filter` continuaria livre. Isso não está construído.
 
+### 0.6.3 A arquiteta também mora lá — decisão do Jean, 2026-08-31
+
+Com a 8.4 sendo construída, o Jean fez a pergunta que faltava:
+
+> *"Como o modo trabalho da Mikoshi está todo na VPS, por que a arquiteta está no meu PC? […] Uma parte da Mikoshi 'veste' arquiteta e segue a metodologia, rodando 100% na VPS. Se precisa de interação minha, é uma ação da arquiteta com a Mikoshi, e a Mikoshi interage comigo."*
+
+**Ele achou um buraco no que estava sendo construído naquele momento.** A 8.4 destaca a **fase** — mas quem chama a fase seguinte é o `executar_fase`, uma ferramenta que a arquiteta invoca, e a arquiteta é a conversa no Windows. Ou seja:
+
+| Com a 8.4 pronta, sobrevive ao app fechar? | |
+|---|---|
+| a fase que já estava rodando | ✅ |
+| a coleta de evidência depois dela | ❌ |
+| o julgamento (`marcar_fase`) | ❌ |
+| a chamada da fase seguinte | ❌ |
+
+**A fase sobrevive; a atividade não.** Fechar o notebook no meio de uma atividade de cinco fases deixaria a fase 2 terminar sozinha e o trabalho parar ali. Entregar a 8.4 dizendo "o trabalho não morre mais" seria falso.
+
+A formulação dele preserva a §0.1: **não são duas Mikoshi, é uma que veste um chapéu diferente noutra máquina.** O que migra é o ciclo da metodologia e o `atividade.json`; o que fica é a conversa, a voz e a memória sobre ele. A Mikoshi local vira três coisas: **interface**, **roteador** (reconhece que é modo trabalho e delega) e **mensageira** (quando a arquiteta precisa dele).
+
+**Três coisas que esse desenho abre e precisam de resposta ao construir:**
+
+1. **Como a arquiteta alcança o Jean.** Hoje ela *é* a conversa — falar com ele é grátis. Na VPS vira canal assíncrono entre dois agentes. É a mesma máquina que a §5.5 disse que faltava (`aguardando-jean` e vitrine): deixa de ser complemento e vira infraestrutura.
+2. **Onde mora a memória dela.** Pode ser limpo — a memória da arquiteta é a pasta da atividade, que já existe — ou virar a duplicação que a §0.3.1 custou caro. Precisa ser desenhado, não acontecer.
+3. **Custo e latência.** Cada troca sobre trabalho passa a atravessar a rede e abrir/retomar sessão remota.
+
+**Isso reordena o plano.** Não é etapa nova: é o *propósito* que faltava na 8.7, que estava escrita só como mecânica ("daemon, fila, paralelo"). A fila e o paralelo são **consequência** de a arquiteta morar lá, não o objetivo. Vira a **8.4b**, gêmea da 8.4 e construída logo depois — decisão do Jean, junto com a de fazer o **aceite das duas juntas**, já que "fecho o notebook e a atividade termina sozinha" só é testável com ambas.
+
+Verificação mecânica continua por etapa, mesmo assim: todos os bugs de hoje vieram de conferir um degrau antes de empilhar o próximo.
+
 ## 1. A divisão
 
 | | Mikoshi local (frente 1) | Mikoshi servidor (frente 2) |
