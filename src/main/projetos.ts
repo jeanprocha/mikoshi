@@ -1,4 +1,4 @@
-import { execFile } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import {
   appendFileSync,
   cpSync,
@@ -10,16 +10,53 @@ import {
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
-import { join, posix as caminhoPosix } from 'path'
+import { dirname, join, posix as caminhoPosix } from 'path'
 import { promisify } from 'util'
 import type { AuditLog } from './logger'
 
 const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 10_000
 const SCP_TIMEOUT_MS = 30_000
+/** Escrita de arquivo por SSH — mais folgado que uma consulta, pode ser um .md grande. */
+const SSH_ESCRITA_TIMEOUT_MS = 30_000
 
 function hojeISO(): string {
   return new Date().toISOString().slice(0, 10)
+}
+
+/** 'texto' com aspa simples embutida -> 'antes'\''depois' (padrão POSIX). Igual ao de trabalho.ts. */
+function escaparAspaSimples(texto: string): string {
+  return texto.replace(/'/g, `'\\''`)
+}
+
+/**
+ * Roda um comando por SSH entregando o conteúdo pelo STDIN.
+ *
+ * Não usa `execFileAsync` porque o conteúdo não pode ir no comando: um
+ * `session.md` de 100 KB estoura o limite de linha de comando do Windows — a
+ * mesma pedra em que a G.7.6 tropeçou passando o system prompt por argv
+ * (docs/G7-MODO-TRABALHO.md §2).
+ */
+function rodarComStdin(host: string, comando: string, conteudo: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn('ssh', ['-o', 'BatchMode=yes', host, comando], { windowsHide: true })
+    let erro = ''
+    const timer = setTimeout(() => {
+      proc.kill()
+      reject(new Error(`escrita por SSH em "${host}" passou de ${SSH_ESCRITA_TIMEOUT_MS}ms`))
+    }, SSH_ESCRITA_TIMEOUT_MS)
+    proc.stderr?.on('data', (d) => (erro += String(d)))
+    proc.on('error', (err) => {
+      clearTimeout(timer)
+      reject(err)
+    })
+    proc.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve()
+      else reject(new Error(`ssh saiu com ${code}: ${erro.trim().slice(0, 300)}`))
+    })
+    proc.stdin?.end(conteudo, 'utf8')
+  })
 }
 
 export type Projeto = {
@@ -90,6 +127,132 @@ export class ProjetosService {
 
   temIA(apelido: string): boolean {
     return existsSync(this.pastaIA(apelido))
+  }
+
+  /** Raiz do runtime (`~/Mikoshi`) — de onde saem `atividades/` e `backlog/` de projeto LOCAL. */
+  get baseDir(): string {
+    return dirname(this.raiz)
+  }
+
+  /**
+   * Onde a `.IA` REALMENTE mora (docs/G8-MIKOSHI-SERVIDOR.md §0.3).
+   *
+   * Projeto remoto: dentro do próprio projeto, na máquina dele — é a decisão da
+   * G.8, e o que permitiu parar de empurrar contexto em base64 pelo túnel.
+   * Projeto local (`host: 'local'`): segue em `~/Mikoshi/projetos/<apelido>/.IA`,
+   * o caminho legado — o modo trabalho da G.8 pressupõe a VPS (§0.3), e mexer
+   * nisso quebraria o `projeto-capacidade` sem necessidade.
+   */
+  caminhoIA(projeto: Projeto): { remoto: boolean; host: string; caminho: string } {
+    if (projeto.host === 'local') {
+      return { remoto: false, host: 'local', caminho: this.pastaIA(projeto.apelido) }
+    }
+    return {
+      remoto: true,
+      host: projeto.host,
+      // POSIX de propósito: o `join` do Windows gruda barra invertida no meio
+      // de um caminho remoto (mesma armadilha de importarLegado).
+      caminho: caminhoPosix.join(projeto.pasta, '.IA')
+    }
+  }
+
+  /** Lê um arquivo na máquina do projeto (caminho já no formato do host). `null` se não der. */
+  async lerNoHost(projeto: Projeto, caminho: string): Promise<string | null> {
+    if (projeto.host === 'local') {
+      try {
+        return existsSync(caminho) ? readFileSync(caminho, 'utf8') : null
+      } catch {
+        return null
+      }
+    }
+    try {
+      const { stdout } = await execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', projeto.host, `cat '${escaparAspaSimples(caminho)}'`],
+        {
+          timeout: SSH_TIMEOUT_MS,
+          windowsHide: true,
+          encoding: 'utf8',
+          maxBuffer: 20 * 1024 * 1024
+        }
+      )
+      return stdout
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Escreve (ou acrescenta) num arquivo na máquina do projeto, criando a pasta.
+   *
+   * O conteúdo vai por STDIN, nunca embutido no comando: um `session.md` de
+   * 100 KB estouraria o limite de linha de comando — a mesma pedra em que a
+   * G.7.6 tropeçou passando o system prompt por argv.
+   */
+  async escreverNoHost(
+    projeto: Projeto,
+    caminho: string,
+    conteudo: string,
+    modo: 'sobrescrever' | 'acrescentar' = 'sobrescrever'
+  ): Promise<void> {
+    if (projeto.host === 'local') {
+      mkdirSync(dirname(caminho), { recursive: true })
+      if (modo === 'acrescentar') appendFileSync(caminho, conteudo, 'utf8')
+      else writeFileSync(caminho, conteudo, 'utf8')
+      return
+    }
+    const pasta = caminhoPosix.dirname(caminho)
+    const redir = modo === 'acrescentar' ? '>>' : '>'
+    await rodarComStdin(
+      projeto.host,
+      `mkdir -p '${escaparAspaSimples(pasta)}' && cat ${redir} '${escaparAspaSimples(caminho)}'`,
+      conteudo
+    )
+  }
+
+  /**
+   * Roda um comando curto de arrumação na máquina do projeto (`mkdir`, `mv`).
+   *
+   * NÃO é caminho para comando arbitrário vindo de modelo — isso é
+   * `observar_projeto`, que passa pelo classificador. Aqui só entram comandos
+   * que este arquivo monta, com caminhos que ele mesmo controla.
+   */
+  async arrumarNoHost(projeto: Projeto, comando: string): Promise<void> {
+    if (projeto.host === 'local') return
+    await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, comando], {
+      timeout: SSH_TIMEOUT_MS,
+      windowsHide: true
+    })
+  }
+
+  /** Lê um arquivo da `.IA` do projeto, onde quer que ela more. */
+  lerIA(projeto: Projeto, relativo: string): Promise<string | null> {
+    const ia = this.caminhoIA(projeto)
+    const alvo = ia.remoto ? caminhoPosix.join(ia.caminho, relativo) : join(ia.caminho, relativo)
+    return this.lerNoHost(projeto, alvo)
+  }
+
+  /** Escreve num arquivo da `.IA` do projeto, onde quer que ela more. */
+  escreverIA(
+    projeto: Projeto,
+    relativo: string,
+    conteudo: string,
+    modo: 'sobrescrever' | 'acrescentar' = 'sobrescrever'
+  ): Promise<void> {
+    const ia = this.caminhoIA(projeto)
+    const alvo = ia.remoto ? caminhoPosix.join(ia.caminho, relativo) : join(ia.caminho, relativo)
+    return this.escreverNoHost(projeto, alvo, conteudo, modo)
+  }
+
+  /**
+   * Raiz das pastas de atividade na máquina do projeto (docs/G8 §4):
+   * `~/atividades` e `~/backlog` no host remoto; dentro de `~/Mikoshi` no local.
+   *
+   * Sem aspas no caminho remoto de propósito — o slug é sanitizado
+   * (`[a-z0-9-]`), então não há o que escapar, e `~` precisa expandir no shell.
+   */
+  raizAtividade(projeto: Projeto, qual: 'atividades' | 'backlog', slug: string): string {
+    return projeto.host === 'local' ? join(this.baseDir, qual, slug) : `~/${qual}/${slug}`
   }
 
   private normalizar(apelido: string): string {
@@ -206,14 +369,25 @@ export class ProjetosService {
       return { ok: false, criado: false, origem: null, arquivos: 0, mensagem: `projeto "${apelido}" não registrado` }
     }
 
-    const destino = this.pastaIA(projeto.apelido)
-    if (existsSync(destino)) {
+    const ia = this.caminhoIA(projeto)
+    // Projeto remoto: monta a .IA aqui, num temporário, e empurra para dentro
+    // do projeto na máquina dele (docs/G8-MIKOSHI-SERVIDOR.md §0.3). Sem isto
+    // todo projeto novo nasceria com a .IA no Windows — o bug que a 8.1
+    // acabou de corrigir para o DKT.
+    const destino = ia.remoto
+      ? join(tmpdir(), `mikoshi-ia-${projeto.apelido}-${Date.now()}`)
+      : ia.caminho
+
+    const jaExiste = ia.remoto
+      ? (await this.lerNoHost(projeto, caminhoPosix.join(ia.caminho, 'index.md'))) !== null
+      : existsSync(ia.caminho)
+    if (jaExiste) {
       return {
         ok: false,
         criado: false,
         origem: null,
         arquivos: 0,
-        mensagem: `já existe .IA para "${projeto.apelido}" em ${destino} — apague antes se quiser refazer o onboarding`
+        mensagem: `já existe .IA para "${projeto.apelido}" em ${ia.caminho} — apague antes se quiser refazer o onboarding`
       }
     }
 
@@ -230,19 +404,60 @@ export class ProjetosService {
     }
 
     try {
-      if (!v.legado) {
-        const arquivos = this.criarEsqueleto(destino, projeto)
-        this.log.write('projeto-onboarding', { apelido: projeto.apelido, origem: null, arquivos })
-        return { ok: true, criado: true, origem: null, arquivos, mensagem: `esqueleto v3 novo criado em ${destino}` }
+      const arquivos = v.legado
+        ? await this.importarLegado(projeto, v.legado, destino)
+        : this.criarEsqueleto(destino, projeto)
+      if (ia.remoto) await this.empurrarIA(projeto, destino, ia.caminho)
+      this.log.write('projeto-onboarding', {
+        apelido: projeto.apelido,
+        origem: v.legado,
+        arquivos,
+        destino: ia.caminho
+      })
+      return {
+        ok: true,
+        criado: !v.legado,
+        origem: v.legado,
+        arquivos,
+        mensagem: v.legado
+          ? `importado de "${v.legado}" para ${ia.caminho}`
+          : `esqueleto v3 novo criado em ${ia.caminho}`
       }
-      const arquivos = await this.importarLegado(projeto, v.legado, destino)
-      this.log.write('projeto-onboarding', { apelido: projeto.apelido, origem: v.legado, arquivos })
-      return { ok: true, criado: false, origem: v.legado, arquivos, mensagem: `importado de "${v.legado}" para ${destino}` }
     } catch (err) {
       rmSync(destino, { recursive: true, force: true }) // sem meia-importação largada
       this.log.write('projeto-onboarding-erro', { apelido: projeto.apelido, erro: String(err) })
       return { ok: false, criado: false, origem: null, arquivos: 0, mensagem: `falhou: ${String(err).slice(0, 300)}` }
+    } finally {
+      if (ia.remoto) rmSync(destino, { recursive: true, force: true })
     }
+  }
+
+  /**
+   * Empurra a `.IA` montada aqui para dentro do projeto na máquina dele, e
+   * ensina o git de lá a ignorá-la.
+   *
+   * `.git/info/exclude` e NÃO `.gitignore`: o `.gitignore` é versionado e
+   * compartilhado com o time do projeto; isto vale só para aquele clone
+   * (docs/G8-MIKOSHI-SERVIDOR.md §0.3).
+   */
+  private async empurrarIA(projeto: Projeto, origem: string, destino: string): Promise<void> {
+    await execFileAsync(
+      'scp',
+      ['-o', 'BatchMode=yes', '-r', origem, `${projeto.host}:${destino}`],
+      { timeout: SCP_TIMEOUT_MS, windowsHide: true }
+    )
+    const exclude = caminhoPosix.join(projeto.pasta, '.git', 'info', 'exclude')
+    const p = escaparAspaSimples(projeto.pasta)
+    await execFileAsync(
+      'ssh',
+      [
+        '-o',
+        'BatchMode=yes',
+        projeto.host,
+        `if [ -d '${p}/.git' ]; then mkdir -p '${p}/.git/info' && grep -qxF '.IA/' '${escaparAspaSimples(exclude)}' 2>/dev/null || printf '.IA/\\n' >> '${escaparAspaSimples(exclude)}'; fi`
+      ],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+    )
   }
 
   private contarArquivos(pasta: string): number {
@@ -256,7 +471,9 @@ export class ProjetosService {
   }
 
   private criarEsqueleto(destino: string, projeto: Projeto): number {
-    for (const dominio of ['system', 'architecture', 'environment', 'standards', 'decisions', 'state', 'prompts', 'runbooks', 'atividades', 'contract']) {
+    // Sem 'atividades': histórico de atividade mora em `~/backlog/`, não na
+    // .IA (docs/G8-MIKOSHI-SERVIDOR.md §4). A .IA guarda conhecimento durável.
+    for (const dominio of ['system', 'architecture', 'environment', 'standards', 'decisions', 'state', 'prompts', 'runbooks', 'contract']) {
       mkdirSync(join(destino, dominio), { recursive: true })
     }
 

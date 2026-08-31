@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import type { MikoshiEvent, ResumoAtividade } from '../shared/types'
 import type { AuditLog } from './logger'
-import type { ProjetosService } from './projetos'
+import type { Projeto, ProjetosService } from './projetos'
 
 export type EstadoFase = 'pendente' | 'em-curso' | 'ok' | 'falhou'
 
@@ -36,9 +36,19 @@ export type Atividade = {
   criadaEm: string
   concluidaEm?: string
   custoTotalUsd: number
-  /** Caminho do .md que conta a história (docs/G7-MODO-TRABALHO.md §4.4). */
-  arquivo: string
+  /**
+   * Pasta da atividade NA MÁQUINA DO PROJETO (docs/G8-MIKOSHI-SERVIDOR.md §4):
+   * `~/atividades/<slug>` enquanto viva, `~/backlog/<slug>` depois de fechada.
+   * Era um `.md` único dentro de `.IA/atividades/` — pasta abolida na 8.2.
+   */
+  pasta: string
 }
+
+/** Os dois artefatos que o método exige como porta; o resto da pasta é dela (G8 §4). */
+const ARQUIVO_SPEC = 'SPEC.md'
+const ARQUIVO_PLANO = 'PLAN.md'
+/** Onde cai a narrativa que não é SPEC nem plano. */
+const ARQUIVO_HISTORICO = 'historico.md'
 
 function hojeISO(): string {
   return new Date().toISOString().slice(0, 10)
@@ -102,15 +112,32 @@ export class AtividadeService {
    * O texto cru do `.md` da atividade — a dock/espelho renderiza (§7.8.5).
    * `null` quando não há atividade (ativa ou já concluída) com esse arquivo.
    */
-  lerDocAtividade(apelido: string): string | null {
+  async lerDocAtividade(apelido: string): Promise<string | null> {
     const ativa = this.obterAtiva(apelido)
-    const caminho = ativa?.arquivo
-    if (!caminho || !existsSync(caminho)) return null
-    try {
-      return readFileSync(caminho, 'utf8')
-    } catch {
-      return null
-    }
+    const projeto = this.projetos.obter(apelido)
+    if (!ativa || !projeto) return null
+    return this.projetos.lerNoHost(projeto, this.arquivoDa(projeto, ativa, ARQUIVO_HISTORICO))
+  }
+
+  /** Caminho de um arquivo dentro da pasta da atividade, no formato do host. */
+  private arquivoDa(projeto: Projeto, a: Atividade, nome: string): string {
+    // Remoto é POSIX; o `join` do Windows grudaria barra invertida no meio.
+    return projeto.host === 'local' ? join(a.pasta, nome) : `${a.pasta}/${nome}`
+  }
+
+  /**
+   * Para qual arquivo da pasta vai um trecho de narrativa.
+   *
+   * `SPEC.md` e `PLAN.md` são os dois obrigatórios porque o método depende
+   * deles como porta (G8 §4) — o resto vira `historico.md`. Antes tudo caía
+   * num `.md` só; a pasta é que permite o plano ser um documento de verdade,
+   * revisável, em vez de uma seção perdida no meio da história.
+   */
+  private arquivoDaSecao(secao: string): string {
+    const s = secao.toLowerCase()
+    if (s.includes('spec')) return ARQUIVO_SPEC
+    if (s.startsWith('plano') || s.startsWith('plan')) return ARQUIVO_PLANO
+    return ARQUIVO_HISTORICO
   }
 
   private avisar(a: Atividade | null): void {
@@ -149,17 +176,51 @@ export class AtividadeService {
     writeFileSync(this.caminhoEstado(a.apelido), JSON.stringify(a, null, 2), 'utf8')
   }
 
-  private apendar(a: Atividade, texto: string): void {
-    mkdirSync(dirname(a.arquivo), { recursive: true })
-    appendFileSync(a.arquivo, texto.endsWith('\n') ? texto : `${texto}\n`, 'utf8')
+  /** Acrescenta narrativa no arquivo certo da pasta da atividade, na máquina do projeto. */
+  private async apendar(a: Atividade, texto: string, arquivo = ARQUIVO_HISTORICO): Promise<void> {
+    const projeto = this.projetos.obter(a.apelido)
+    if (!projeto) return
+    await this.projetos.escreverNoHost(
+      projeto,
+      this.arquivoDa(projeto, a, arquivo),
+      texto.endsWith('\n') ? texto : `${texto}\n`,
+      'acrescentar'
+    )
+  }
+
+  /**
+   * Mantém o `state/session.md` do projeto falando SÓ do presente (G8 §4):
+   * a atividade entra ao nascer e SAI ao fechar — não fica um "concluída"
+   * para trás. O bloco é delimitado por marcador HTML para a remoção ser
+   * exata, sem depender de casar título (que o Jean pode ter editado).
+   */
+  private async marcarNoSession(a: Atividade, presente: boolean): Promise<void> {
+    const projeto = this.projetos.obter(a.apelido)
+    if (!projeto) return
+    const abre = `<!-- atividade:${a.slug} -->`
+    const fecha = `<!-- /atividade:${a.slug} -->`
+    const atual = (await this.projetos.lerIA(projeto, 'state/session.md')) ?? ''
+    const semBloco = atual.replace(new RegExp(`\\n*${abre}[\\s\\S]*?${fecha}\\n*`, 'g'), '\n')
+    if (!presente) {
+      await this.projetos.escreverIA(projeto, 'state/session.md', `${semBloco.trimEnd()}\n`)
+      return
+    }
+    const bloco = `${abre}\n## ${a.titulo}\n\n${a.objetivo.trim()}\n\nEstado: **${a.estado}** · pasta: \`${a.pasta}\`\n${fecha}`
+    await this.projetos.escreverIA(
+      projeto,
+      'state/session.md',
+      `${semBloco.trimEnd()}\n\n${bloco}\n`
+    )
   }
 
   /** Abre uma atividade nova. Recusa se já houver uma ativa para o projeto (uma de cada vez, de propósito). */
-  iniciar(
+  async iniciar(
     apelido: string,
     titulo: string,
     objetivo: string
-  ): { ok: boolean; mensagem: string; atividade?: Atividade } {
+  ): Promise<{ ok: boolean; mensagem: string; atividade?: Atividade }> {
+    const projeto = this.projetos.obter(apelido)
+    if (!projeto) return { ok: false, mensagem: `projeto "${apelido}" não registrado` }
     if (!this.projetos.temIA(apelido)) {
       return {
         ok: false,
@@ -175,8 +236,10 @@ export class AtividadeService {
     }
 
     const hoje = hojeISO()
-    const slug = slugificar(titulo)
-    const arquivo = join(this.projetos.pastaIA(apelido), 'atividades', `${hoje}-${slug}.md`)
+    // <projeto>-<data>-<objetivo>: a pasta convive no backlog com as de todos
+    // os projetos, e o nome é a única busca do passado (G8 §4).
+    const slug = `${projeto.apelido}-${hoje}-${slugificar(titulo)}`
+    const pasta = this.projetos.raizAtividade(projeto, 'atividades', slug)
 
     const atividade: Atividade = {
       apelido,
@@ -187,38 +250,44 @@ export class AtividadeService {
       fases: [],
       criadaEm: new Date().toISOString(),
       custoTotalUsd: 0,
-      arquivo
+      pasta
     }
 
-    mkdirSync(dirname(arquivo), { recursive: true })
-    writeFileSync(
-      arquivo,
-      `---\nkind: atividade\ndomain: atividades\ncriada: ${hoje}\n---\n\n# ${titulo}\n\n## Objetivo\n\n${objetivo.trim()}\n`,
-      'utf8'
+    // A SPEC nasce com o objetivo; é um dos dois artefatos obrigatórios (G8 §4).
+    await this.projetos.escreverNoHost(
+      projeto,
+      this.arquivoDa(projeto, atividade, ARQUIVO_SPEC),
+      `# ${titulo}\n\n> SPEC — o que precisa ser feito e por quê. Complete interrogando antes de planejar.\n\n## Objetivo\n\n${objetivo.trim()}\n`
     )
     this.salvar(atividade)
     this.avisar(atividade)
-    this.log.write('atividade-iniciada', { apelido, titulo, slug })
+    await this.marcarNoSession(atividade, true)
+    this.log.write('atividade-iniciada', { apelido, titulo, slug, pasta })
     return {
       ok: true,
-      mensagem: `atividade "${titulo}" aberta (estado: spec) — arquivo em ${arquivo}`,
+      mensagem: `atividade "${titulo}" aberta (estado: spec) — pasta em ${pasta}`,
       atividade
     }
   }
 
   /** Registra prosa na história da atividade — SEMPRE a arquiteta quem escreve (nunca o executor). */
-  registrar(apelido: string, secao: string, texto: string): { ok: boolean; mensagem: string } {
+  async registrar(
+    apelido: string,
+    secao: string,
+    texto: string
+  ): Promise<{ ok: boolean; mensagem: string }> {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
-    this.apendar(a, `\n## ${secao} (${horaAgora()})\n\n${texto.trim()}\n`)
-    return { ok: true, mensagem: 'registrado' }
+    const arquivo = this.arquivoDaSecao(secao)
+    await this.apendar(a, `\n## ${secao} (${horaAgora()})\n\n${texto.trim()}\n`, arquivo)
+    return { ok: true, mensagem: `registrado em ${arquivo}` }
   }
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
-  definirFases(
+  async definirFases(
     apelido: string,
     fases: Array<{ nome: string; instrucao: string }>
-  ): { ok: boolean; mensagem: string } {
+  ): Promise<{ ok: boolean; mensagem: string }> {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     if (a.estado !== 'spec' && a.estado !== 'plano') {
@@ -237,16 +306,27 @@ export class AtividadeService {
     this.salvar(a)
     this.avisar(a)
 
-    const checklist = a.fases.map((f) => `${f.numero}. [ ] ${f.nome}`).join('\n')
-    this.apendar(a, `\n## Plano (${horaAgora()})\n\n${checklist}\n`)
+    const checklist = a.fases
+      .map(
+        (f) =>
+          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - teste ao fim desta fase: _a definir_`
+      )
+      .join('\n')
+    // Vai para o PLAN.md, não para a história: o plano é o documento que o
+    // Jean aprova, e aprovar ele aprova o envelope de permissão (G8 §4/§5.3).
+    await this.apendar(
+      a,
+      `\n## Plano (${horaAgora()})\n\n${checklist}\n\n## Teste final\n\n_a definir_\n\n## Critérios de aceite\n\n_a definir_\n`,
+      ARQUIVO_PLANO
+    )
     return {
       ok: true,
-      mensagem: `plano com ${a.fases.length} fase(s) registrado — apresente ao Jean e chame aprovar_plano só depois do ok dele`
+      mensagem: `plano com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO} — complete o teste de cada fase, o teste final e os critérios de aceite (registrar_atividade com seção "plano"), apresente ao Jean, e chame aprovar_plano só depois do ok dele`
     }
   }
 
   /** "aguardando-ok" → "executando". Só chame depois do ok explícito do Jean no chat. */
-  aprovarPlano(apelido: string): { ok: boolean; mensagem: string } {
+  async aprovarPlano(apelido: string): Promise<{ ok: boolean; mensagem: string }> {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     if (a.estado !== 'aguardando-ok') {
@@ -258,7 +338,8 @@ export class AtividadeService {
     a.estado = 'executando'
     this.salvar(a)
     this.avisar(a)
-    this.apendar(a, `\n## Plano aprovado pelo Jean (${horaAgora()})\n`)
+    await this.apendar(a, `\n## Plano aprovado pelo Jean (${horaAgora()})\n`, ARQUIVO_PLANO)
+    await this.marcarNoSession(a, true)
     return { ok: true, mensagem: 'plano aprovado — pode chamar executar_fase a partir da fase 1' }
   }
 
@@ -294,7 +375,7 @@ export class AtividadeService {
     return { ok: true, mensagem: 'pode executar', fase, atividade: a }
   }
 
-  marcarFaseEmCurso(apelido: string, numero: number, instrucao: string): void {
+  async marcarFaseEmCurso(apelido: string, numero: number, instrucao: string): Promise<void> {
     const a = this.obterAtiva(apelido)
     if (!a) return
     const fase = a.fases.find((f) => f.numero === numero)
@@ -303,7 +384,7 @@ export class AtividadeService {
     fase.instrucao = instrucao
     this.salvar(a)
     this.avisar(a)
-    this.apendar(
+    await this.apendar(
       a,
       `\n### Fase ${numero} · tentativa ${fase.tentativa} (${horaAgora()})\n\n**Instrução:** ${instrucao.trim()}\n`
     )
@@ -322,12 +403,12 @@ export class AtividadeService {
    * executor (docs/G7.6-ATIVIDADES.md §1). `falhou` NÃO avança: sobe a
    * tentativa e a mesma fase volta a poder ser executada (v2, v3…).
    */
-  marcarFase(
+  async marcarFase(
     apelido: string,
     numero: number,
     resultado: 'ok' | 'falhou',
     evidencia: string
-  ): { ok: boolean; mensagem: string } {
+  ): Promise<{ ok: boolean; mensagem: string }> {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     const fase = a.fases.find((f) => f.numero === numero)
@@ -344,7 +425,7 @@ export class AtividadeService {
     }
     this.salvar(a)
     this.avisar(a)
-    this.apendar(
+    await this.apendar(
       a,
       `\n**Evidência:**\n\n\`\`\`\n${evidencia.trim().slice(0, 2000)}\n\`\`\`\n\n**Resultado:** ${resultado === 'ok' ? '✅ passou' : `❌ falhou — nova tentativa (v${fase.tentativa})`}\n`
     )
@@ -361,8 +442,38 @@ export class AtividadeService {
     }
   }
 
+  /**
+   * Move a pasta da atividade de `atividades/` para `backlog/` — é o que
+   * "finalizada" significa (G8 §4). Falha aqui não desfaz a conclusão: a
+   * atividade está fechada de qualquer jeito, e a pasta parada em
+   * `atividades/` é problema visível, não silencioso.
+   */
+  private async arquivarPasta(a: Atividade): Promise<string> {
+    const projeto = this.projetos.obter(a.apelido)
+    if (!projeto) return a.pasta
+    const destino = this.projetos.raizAtividade(projeto, 'backlog', a.slug)
+    try {
+      if (projeto.host === 'local') {
+        mkdirSync(join(this.projetos.baseDir, 'backlog'), { recursive: true })
+        renameSync(a.pasta, destino)
+      } else {
+        await this.projetos.arrumarNoHost(projeto, `mkdir -p ~/backlog && mv ${a.pasta} ${destino}`)
+      }
+      a.pasta = destino
+      this.salvar(a)
+      return destino
+    } catch (err) {
+      this.log.write('atividade-arquivar-erro', {
+        apelido: a.apelido,
+        slug: a.slug,
+        erro: String(err)
+      })
+      return a.pasta
+    }
+  }
+
   /** Recusa com fase aberta (a menos que seja cancelamento — ver `cancelar`). */
-  concluir(apelido: string, resultado: string): { ok: boolean; mensagem: string } {
+  async concluir(apelido: string, resultado: string): Promise<{ ok: boolean; mensagem: string }> {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
@@ -383,37 +494,41 @@ export class AtividadeService {
     a.concluidaEm = new Date().toISOString()
     this.salvar(a)
     this.avisar(null)
-    this.apendar(
+    await this.apendar(
       a,
       `\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n**Custo total da atividade:** US$ ${a.custoTotalUsd.toFixed(4)}\n`
     )
 
-    const sessionPath = join(this.projetos.pastaIA(apelido), 'state', 'session.md')
-    if (existsSync(sessionPath)) {
-      appendFileSync(
-        sessionPath,
-        `\n## ${a.titulo} (${hojeISO()})\n\nAtividade concluída — ver \`atividades/${hojeISO()}-${a.slug}.md\`. ${resultado.trim().slice(0, 300)}\n`,
-        'utf8'
-      )
-    }
+    // SAI do session.md em vez de virar um "concluída" ali: o arquivo de
+    // estado fala só do presente (G8 §4). Antes acrescentava uma seção a cada
+    // atividade fechada — foi assim que o session.md do DKT virou um log de
+    // 1639 linhas (§4.1).
+    await this.marcarNoSession(a, false)
+    const destino = await this.arquivarPasta(a)
+
     this.log.write('atividade-concluida', {
       apelido,
       titulo: a.titulo,
-      custoTotalUsd: a.custoTotalUsd
+      custoTotalUsd: a.custoTotalUsd,
+      pasta: destino
     })
-    return { ok: true, mensagem: `atividade "${a.titulo}" concluída — histórico em ${a.arquivo}` }
+    return { ok: true, mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}` }
   }
 
   /** Encerra sem concluir — a história do que foi tentado fica registrada (não é apagada). */
-  cancelar(apelido: string, motivo: string): { ok: boolean; mensagem: string } {
+  async cancelar(apelido: string, motivo: string): Promise<{ ok: boolean; mensagem: string }> {
     const a = this.obterAtiva(apelido)
     if (!a) return { ok: false, mensagem: `sem atividade ativa em "${apelido}"` }
     a.estado = 'cancelada'
     a.concluidaEm = new Date().toISOString()
     this.salvar(a)
     this.avisar(null)
-    this.apendar(a, `\n## Cancelada (${horaAgora()})\n\n${motivo.trim()}\n`)
-    this.log.write('atividade-cancelada', { apelido, titulo: a.titulo, motivo })
-    return { ok: true, mensagem: `atividade "${a.titulo}" cancelada` }
+    await this.apendar(a, `\n## Cancelada (${horaAgora()})\n\n${motivo.trim()}\n`)
+    // Cancelada também é fim de vida: sai do presente e vai para o backlog,
+    // com a história do que foi tentado — que não se apaga.
+    await this.marcarNoSession(a, false)
+    const destino = await this.arquivarPasta(a)
+    this.log.write('atividade-cancelada', { apelido, titulo: a.titulo, motivo, pasta: destino })
+    return { ok: true, mensagem: `atividade "${a.titulo}" cancelada — arquivada em ${destino}` }
   }
 }

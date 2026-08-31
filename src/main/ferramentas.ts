@@ -478,7 +478,7 @@ export function criarFerramentas(
             .describe('O que se busca com isso e por quê — o objetivo, não o como.')
         },
         async ({ apelido, titulo, objetivo }) => {
-          const r = atividades.iniciar(apelido, titulo, objetivo)
+          const r = await atividades.iniciar(apelido, titulo, objetivo)
           return {
             content: [{ type: 'text' as const, text: r.mensagem }],
             ...(r.ok ? {} : { isError: true })
@@ -495,7 +495,7 @@ export function criarFerramentas(
           texto: z.string().min(1).describe('O texto em si, já redigido por você.')
         },
         async ({ apelido, secao, texto }) => {
-          const r = atividades.registrar(apelido, secao, texto)
+          const r = await atividades.registrar(apelido, secao, texto)
           return {
             content: [{ type: 'text' as const, text: r.mensagem }],
             ...(r.ok ? {} : { isError: true })
@@ -526,7 +526,7 @@ export function criarFerramentas(
             .min(1)
         },
         async ({ apelido, fases }) => {
-          const r = atividades.definirFases(apelido, fases)
+          const r = await atividades.definirFases(apelido, fases)
           return {
             content: [{ type: 'text' as const, text: r.mensagem }],
             ...(r.ok ? {} : { isError: true })
@@ -544,7 +544,7 @@ export function criarFerramentas(
             .describe('Apelido do projeto com atividade em "aguardando-ok".')
         },
         async ({ apelido }) => {
-          const r = atividades.aprovarPlano(apelido)
+          const r = await atividades.aprovarPlano(apelido)
           return {
             content: [{ type: 'text' as const, text: r.mensagem }],
             ...(r.ok ? {} : { isError: true })
@@ -585,7 +585,7 @@ export function criarFerramentas(
             }
 
           const instrucaoFinal = instrucao ?? check.fase.instrucao
-          atividades.marcarFaseEmCurso(apelido, numero, instrucaoFinal)
+          await atividades.marcarFaseEmCurso(apelido, numero, instrucaoFinal)
 
           // A .IA NÃO é mais injetada aqui. Ela vive dentro do projeto, na
           // máquina onde o executor roda (docs/G8-MIKOSHI-SERVIDOR.md §0.3), e
@@ -676,7 +676,7 @@ export function criarFerramentas(
             .describe('A evidência crua que embasou o veredito (o que observar_projeto devolveu).')
         },
         async ({ apelido, numero, resultado, evidencia }) => {
-          const r = atividades.marcarFase(apelido, numero, resultado, evidencia)
+          const r = await atividades.marcarFase(apelido, numero, resultado, evidencia)
           return {
             content: [{ type: 'text' as const, text: r.mensagem }],
             ...(r.ok ? {} : { isError: true })
@@ -695,7 +695,7 @@ export function criarFerramentas(
             .describe('Resumo final honesto da atividade, redigido por você.')
         },
         async ({ apelido, resultado }) => {
-          const r = atividades.concluir(apelido, resultado)
+          const r = await atividades.concluir(apelido, resultado)
           return {
             content: [{ type: 'text' as const, text: r.mensagem }],
             ...(r.ok ? {} : { isError: true })
@@ -711,7 +711,7 @@ export function criarFerramentas(
           motivo: z.string().min(3).describe('Por que foi cancelada.')
         },
         async ({ apelido, motivo }) => {
-          const r = atividades.cancelar(apelido, motivo)
+          const r = await atividades.cancelar(apelido, motivo)
           return {
             content: [{ type: 'text' as const, text: r.mensagem }],
             ...(r.ok ? {} : { isError: true })

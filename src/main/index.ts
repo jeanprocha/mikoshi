@@ -11,7 +11,7 @@ import {
   screen,
   session
 } from 'electron'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'fs'
+import { existsSync, mkdirSync, rmSync } from 'fs'
 import { dirname, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -750,20 +750,18 @@ app.whenReady().then(async () => {
 
   ipcMain.on(
     'atividade:pedir-doc',
-    (_event, dados: { apelido: string; tipo: 'atividade' | 'overview' }) => {
+    // async porque a .IA do projeto pode morar noutra máquina (G.8 §0.3):
+    // ler o doc da atividade passou a ser ida por SSH, não leitura de disco.
+    async (_event, dados: { apelido: string; tipo: 'atividade' | 'overview' }) => {
       const { apelido, tipo } = dados ?? {}
       if (typeof apelido !== 'string' || !apelido) return
+      const projeto = projetos.obter(apelido)
       const markdown =
         tipo === 'overview'
-          ? (() => {
-              const caminho = join(projetos.pastaIA(apelido), 'architecture', 'overview.md')
-              try {
-                return existsSync(caminho) ? readFileSync(caminho, 'utf8') : null
-              } catch {
-                return null
-              }
-            })()
-          : atividades.lerDocAtividade(apelido)
+          ? projeto
+            ? await projetos.lerIA(projeto, 'architecture/overview.md')
+            : null
+          : await atividades.lerDocAtividade(apelido)
       emitToRenderer({
         kind: 'atividade-doc',
         apelido,
