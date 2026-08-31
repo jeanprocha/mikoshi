@@ -383,6 +383,24 @@ Efeito colateral bem-vindo: some a pressão de o classificador acertar cada coma
 
 Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reescrita duas vezes.
 
+## 6.5 Teste dos consertos de schema — 2026-08-31
+
+Depois de apertar o schema (parâmetro desconhecido vira erro) e transformar o achado de fase em campo obrigatório, uma atividade real no `vps-teste`.
+
+**O campo `achados` fez o que existia para fazer.** Ela escreveu, ao marcar a fase 1:
+
+> *"Ao investigar por que `git status` não mostra `notas/` e `.IA/`, encontrei o mecanismo real: `.git/info/exclude`. O texto atual do CONVENCOES.md diz apenas que é 'um fato observado' mas não cita esse mecanismo concreto. **Mesmo objetivo desta atividade — trato na fase 2, sem precisar de fase nova.**"*
+
+Achou algo na evidência, **aplicou o critério da §6.4 nominalmente** e decidiu certo. É a diferença entre a regra existir e a regra ser perguntada.
+
+### E o teste achou um buraco: atividade sem quem a retome
+
+A arquiteta ficou sem turno com as duas fases `ok` e **sem chamar `concluir_atividade`**. A atividade ficou parada em `atividades/`, e o lado local não soube resgatá-la: procurou `concluir_atividade`, não achou (ela migrou para a VPS, corretamente) e desistiu.
+
+O mecanismo existia — **entregar de novo retoma**, e ao ser instruída assim ela concluiu em 36 s. O que faltava era ser **descobrível**. Corrigido onde ela procura: a descrição do `entregar_a_arquiteta` passa a dizer que é também por ali que se retoma uma atividade parada, e que as ferramentas do ciclo são dela, na VPS.
+
+**Mas o buraco de fundo continua:** hoje só o Jean (ou a conversa) percebe que uma atividade parou. Ninguém vigia. Isso é a **8.7** — a fila que retoma sozinha é a diferença entre "não morre" e "anda sozinha".
+
 ## 6.3 O aceite da 8.4 + 8.4b — 2026-08-31
 
 Uma atividade real no `vps-teste`, conduzida pela arquiteta na VPS, com o Jean fora do caminho. **Passou inteira.**
