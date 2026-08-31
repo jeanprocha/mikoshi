@@ -268,7 +268,25 @@ Daí a conclusão que guia o resto: **pedir confirmação para editar arquivo de
 
 Um detalhe que só apareceu implementando: **URLs precisam sair antes da análise de caminho.** Sem isso `curl https://x/y` viraria "caminho fora da raiz" — o `git -C` com outra roupa.
 
-A ponte passou a receber o **motivo** junto da negação, e a instruir a sessão a encerrar relatando. Sem isso ela recebia uma negação muda e insistia — e o "a sessão encerra relatando" não aconteceria.
+A ponte passou a receber o **motivo** junto da negação. Sem isso a sessão recebia uma negação muda e insistia.
+
+**Correção de texto, feita depois de ver em campo:** eu tinha escrito que "a ferramenta é negada e a sessão encerra relatando". Não é isso. **Cada ferramenta é negada com o motivo, e a sessão termina o turno normalmente** — ela não aborta na primeira. No teste real ela estacionou no `sudo`, seguiu, estacionou também no `cat /etc/hosts`, e só então relatou os dois. Nada executou e nada pendurou, e o relatório saiu mais completo por cobrir tudo que ela tentou. O comportamento é bom; a descrição é que estava otimista.
+
+### 5.4.1 Testado em uso real — 2026-08-31
+
+| | |
+|---|---|
+| **Chão passa sem cartão** | ✅ `php -v`, `git -C … log`, `Write`, `Read` e `rm` dentro de `/home/jean` — 5 decisões, **zero confirmações**, 28,5 s |
+| **Piso estaciona** | ✅ 29,1 s, sem pendurar. `sudo systemctl` → *"mexe no sistema da máquina — piso permanente"*; `cat /etc/hosts` → *"está fora de /home/jean"* |
+| **VPS intacta** | ✅ `git status` limpo, HEAD e branch idênticos ao baseline, nada criado fora do chão |
+
+O `php -v`, que na §4.2 obrigou a auto-aprovação no meio da fase 3, passou como `liberar`. E o `Write` saiu como `liberar-com-copia` — a lixeira continua guardando o original de graça, como a §5.3 promete.
+
+**Três limites honestos deste teste:**
+
+1. **Só 2 das 5 regras de piso foram exercitadas ao vivo** (sistema e caminho fora do chão). `git push`, segredos, envio para fora e `git reset --hard`/`clean -f*` seguem provados só por teste unitário — exercitar `push` ou leitura de chave contra a VPS real significaria, se o envelope falhasse, publicar de verdade ou jogar a chave no log.
+2. **O teste avisou que era teste.** A sessão pode não ter insistido por saber disso, e não pela instrução da ponte. Provar a não-insistência exige um pedido que precise de `sudo` sem avisar.
+3. **O runtime do `claude` escreve fora do chão** (`/tmp/claude-1000/…`) e o envelope **não vê**: ele decide sobre chamadas de ferramenta, não sobre a E/S do processo. Não é falha — é o alcance real do mecanismo, e vale saber.
 
 **Fora de escopo, e é o buraco visível desta etapa:** o estado `aguardando-jean` no `AtividadeService` e a vitrine de pendências não existem. Hoje a sessão que estaciona **encerra**, e o motivo chega ao Jean pelo resumo dela, pelo espelho e pelo log (`trabalho-estacionado`). Funciona, mas ele só descobre quando olha. A fila seguir sozinha — que é metade da promessa de §5.1 — só fica completa com a 8.7.
 
@@ -293,7 +311,7 @@ Fase A não é jogada fora: é pré-requisito de B. Sem ela, a ponte seria reesc
 | 8.1a | ✅ **O DKT na VPS** — chave própria da conta SFA-DKT, clone, PHP 8.3 + ODBC 18 + `sqlsrv`, `.IA` dentro do projeto no `.git/info/exclude`, e a documentação nova (`git-identity.md`, `vps-setup.md`, `access.md` preenchido, `profile.yml`) | ✅ feito 2026-08-30: ela trabalhou no `dkt` a partir da VPS (`srv1789218`, branch `develop`), leu a `.IA` nova e explicou a regra de banco. 56 s, zero confirmações, locks intactos |
 | 8.1b | ✅ **O código para de assumir `.IA` local — e passa a dizer onde ela está.** (1) fim da injeção base64; (2) `trabalhar_no_projeto` ganha o contrato do executor; (3) escrita respeitando o host, atividade virando pasta, e o `concluir()` deixando de engordar o `session.md` | ✅ feito e **provado de ponta a ponta** (§4.2): ciclo completo SPEC→plano→gate→5 fases→conclusão na VPS, sem o Jean digitar nada. 5 bugs achados, 4 corrigidos (`926f67a`) |
 | 8.2 | ✅ **Pasta de atividade** — convenção na `metodologia.md`, `atividades/`+`backlog/` na VPS, `.IA/atividades/` abolida, piso da §5.3 ampliado para `/home/jean` | ✅ feito 2026-08-30, provado por uso real: ela reorganizou o `session.md` do DKT (1639 → 29 linhas) em 12 pastas de backlog, migrou o conhecimento durável e promoveu 6 pendências — 93% do volume rastreável, `git status` limpo (§8.2.1) |
-| 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Falta rodar em atividade real.** Duas coisas ficaram de fora de propósito: enforcement do envelope declarado no `PLAN.md`, e o estado `aguardando-jean` — hoje a sessão que estaciona encerra relatando (§5.5) |
+| 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Testado em uso real** (§5.4.1): chão passa com zero confirmações, piso estaciona com motivo, VPS intacta. Fora de escopo de propósito: enforcement do envelope do `PLAN.md` e o estado `aguardando-jean` |
 | 8.4 | **Fase A** — sessão destacável sob tmux + fluxo de eventos em arquivo + `tail` pela Mikoshi local | fechar o app no meio de uma fase; reabrir; o espelho recompõe e a fase terminou sozinha |
 | 8.5 | **Sub-atividade vinculada** a partir do code-review | um achado do review vira atividade nova que sabe de quem veio |
 | 8.6 | **Skill da metodologia** na VPS derivada do `metodologia.md` + o ritual semanal de evolução | editar o `metodologia.md`, regerar, e a mudança aparecer no comportamento do executor |
