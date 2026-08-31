@@ -120,6 +120,32 @@ O que fica é o que **age na máquina dele** — mover isso não faria sentido n
 
 Não há etapa para isso ainda. A 8.6 (`metodologia.md` na VPS) passa a ser o **primeiro pedaço** dessa migração, não um detalhe da skill.
 
+### 0.6.1 E o `host: 'local'` é aposentado — decisão do Jean, 2026-08-31
+
+> *"A Mikoshi vai poder ser executada no meu Windows, Linux, no meu celular, PC do meu pai, TV da sala… mas o modo trabalho precisa estar tudo na VPS. Já não vai mais ser possível trabalhar em projetos locais no Windows e Linux."*
+
+**Modo trabalho passa a exigir um projeto na VPS.** A §0.3 já dizia isso de lado ("o modo trabalho passa a exigir a VPS"); agora é regra, não consequência.
+
+Isso **aposenta código**, e é bom: hoje existem **20 ramos de `host === 'local'`** espalhados por `atividades.ts`, `ferramentas.ts`, `projetos.ts` e `trabalho.ts`, mais o `subagenteProjeto.ts` inteiro (229 linhas). Cada um é um segundo caminho que precisa se comportar igual ao primeiro — e caminho condicional que sobrevive ao próprio motivo é onde os dois divergem sem ninguém ver. Foi assim que a executora avulsa ficou cega (§0.3.3).
+
+**A consequência que a decisão cria, e que precisa de resposta:** a §4.1 tinha estabelecido que atividade precisando de **dado real** rodaria no Linux Mint, onde a VPN e os bancos da DKT são alcançáveis. Esse escape deixa de existir. Migration e teste de integração passam a não ter onde rodar sob a Mikoshi — o que move "montar o banco na VPS" de *"quando doer"* para **eventualmente obrigatório**.
+
+**O que NÃO é aposentado** (pergunta do Jean, no mesmo dia): a Mikoshi continua mexendo em arquivo local na conversa normal, **e continua agindo por SSH em qualquer máquina dele** — *"conecte no meu linux e reinicie o serviço X"*, *"veja se o disco encheu no Mint"*. Isso é frente 1: ela usando ferramenta na conversa, com o Jean presente. O que sai é só a **sessão de trabalho dedicada** numa pasta local — atividade, fases, `.IA`, o ciclo.
+
+Isso **muda a forma do escape do banco**, em vez de matá-lo: deixa de ser "modo trabalho no Mint" e vira "o Jean sobe a VPN e pede a migration por SSH na conversa". Ela não sobe a VPN (a senha é interativa e é dele), mas com o túnel de pé alcança o banco. E comando SSH pela conversa **sempre pede confirmação** — `ssh` é irreversível no `risco.ts` ("age em outra máquina"), o que na frente 1 é o comportamento certo. O envelope da §5, que libera sem cartão, vale só para a sessão de trabalho remota.
+
+### 0.6.2 A VPS é a oficina, não só a executora — decisão do Jean, 2026-08-31
+
+> *"Todo projeto vai ter suas ferramentas disponíveis dentro da VPS. Se precisa de banco de dados, vamos configurar; se precisa de VPN, vamos configurar; programa sei lá o quê que analisa sei lá o quê — tudo vai ter que ser configurado dentro da VPS. Isso será documentado e ficará acessível para a Mikoshi ter cada vez mais ferramentas e autonomia."*
+
+Provisionar um projeto deixa de ser "apelido + host + pasta" e passa a ser **trazer a toolchain dele para a VPS**. Isso responde a pergunta que a §0.6.1 deixou aberta (migration e teste de integração sem casa) de forma geral em vez de caso a caso.
+
+**O efeito bom:** a `.IA/environment/` deixa de ser documentação e vira **receita**. O `vps-setup.md` do DKT já tem a seção "se esta máquina for reconstruída" com os comandos — é o começo de conhecimento executável. Quanto mais projeto passa por lá, mais a Mikoshi provisiona o próximo sozinha.
+
+**A tensão, registrada para não virar contradição silenciosa:** "se precisa de VPN, vamos configurar" reabre o que a §5.3 e o `access.md` do DKT fecharam como *"VPN nunca na VPS — by design"*. As objeções de segurança continuam de pé (credencial corporativa na nuvem, IP de nuvem dentro da rede da empresa), mas a que mais importa é técnica: **acesso a recurso compartilhado real quebra a premissa do §5.2**. O chão livre é justificado por "o pior caso é um clone descartável"; com a VPN de pé, a sessão alcança o banco que o time usa, e isso deixa de ser verdade.
+
+Não é um veto — é uma dívida de desenho. **Se a VPS ganhar acesso a recurso compartilhado, o envelope precisa de uma regra nova**, provavelmente da forma: *o que é do projeto é chão; o que sai da máquina para um serviço compartilhado é piso, mesmo dentro do projeto*. Na prática, `php artisan migrate` voltaria a pedir o Jean, e `php artisan test --filter` continuaria livre. Isso não está construído.
+
 ## 1. A divisão
 
 | | Mikoshi local (frente 1) | Mikoshi servidor (frente 2) |
