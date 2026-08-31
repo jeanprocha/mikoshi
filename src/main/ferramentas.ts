@@ -8,7 +8,7 @@ import { criarServidorEstrito } from './ferramentaEstrita'
 import type { Lembretes } from './lembretes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
-import { carregarMetodologia } from './metodologia'
+import { carregarContratos } from './metodologia'
 import type { MemoriaService } from './memoria'
 import type { PercepcaoService } from './percepcao'
 import type { ProjetosService } from './projetos'
@@ -60,7 +60,12 @@ export function criarFerramentas(
   contexto: ContextoService,
   projetos: ProjetosService,
   trabalho: TrabalhoService,
-  metodologiaPath: string
+  /**
+   * A pasta `ponte/` do repositório — onde mora a SEMENTE dos documentos
+   * vivos (8.6). Só o caminho local a usa; o que vale na VPS é
+   * `/home/jean/metodologia.md`, lido lá (src/main/metodologia.ts).
+   */
+  sementeDir: string
 ) {
   return criarServidorEstrito({
     name: 'mikoshi',
@@ -403,15 +408,11 @@ export function criarFerramentas(
             // Enquanto o CLAUDE.md do repositório apontava para a documentação,
             // era o roteamento do repo que sustentava este caminho — acoplamento
             // que a §0.3.2 proibiu.
-            const { executor } = carregarMetodologia(metodologiaPath)
             const projeto = projetos.obter(pasta)
             if (projeto && projeto.host !== 'local') {
-              const { resultado: resumo } = await trabalho.executar(
-                projeto,
-                pedido,
-                modelo,
-                executor
-              )
+              // Na VPS vai só o SINAL: quem lê o contrato é a ponte, do
+              // `/home/jean/metodologia.md` (8.6, §0.6).
+              const { resultado: resumo } = await trabalho.executar(projeto, pedido, modelo, true)
               return { content: [{ type: 'text' as const, text: resumo }] }
             }
             const pastaReal = projeto ? projeto.pasta : pasta
@@ -420,6 +421,14 @@ export function criarFerramentas(
             // registrado (pasta avulsa), usa o nome da pasta como
             // identificador, só para o painel ter uma chave estável.
             const apelidoEspelho = projeto ? projeto.apelido : basename(pastaReal)
+            // Pasta no Windows: os documentos vivos estão na VPS e não se
+            // alcançam offline, então aqui vale a SEMENTE que veio com o app
+            // (`ponte/metodologia.md`). É a mesma cópia que semeia a VPS, e é
+            // um `diff` — não um template literal escondido em código, que foi
+            // o que deixou a semente divergir sem ninguém ver (§0.3.3). Este é
+            // o caminho que a §0.6.1 aposenta; enquanto existir, é melhor com
+            // contrato do que cego.
+            const { executor } = carregarContratos(sementeDir, sementeDir)
             const resumo = await trabalharNoProjeto(pastaReal, pedido, {
               lixeira,
               log,
@@ -501,15 +510,10 @@ export function criarFerramentas(
             }
           }
           try {
-            // Os dois contratos vão juntos: o dela vira system prompt da
-            // sessão da arquiteta, o do executor ela repassa a cada fase. A
-            // metodologia ainda mora em ~/Mikoshi (migrá-la é a 8.6), então é
-            // daqui que ela sai.
-            const { arquiteta, executor } = carregarMetodologia(metodologiaPath)
-            const { resultado } = await trabalho.entregarAArquiteta(projeto, pedido, {
-              arquiteta,
-              executor
-            })
+            // Os contratos NÃO vão daqui desde a 8.6: os dois documentos vivos
+            // moram na VPS e a ponte da arquiteta os lê de lá (§0.6). O
+            // hand-off leva o pedido e os dados do projeto, e só.
+            const { resultado } = await trabalho.entregarAArquiteta(projeto, pedido)
             return { content: [{ type: 'text' as const, text: resultado }] }
           } catch (err) {
             return {

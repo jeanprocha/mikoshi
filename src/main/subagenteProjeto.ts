@@ -28,10 +28,15 @@ export type DepsProjeto = {
   /** Empurra um item no espelho de trabalho (docs/G7.8-PALCO.md §7.8.5) — já vem com o apelido/identificador amarrado (ver ferramentas.ts). */
   registrarEspelho: (item: ItemTrabalho) => void
   /**
-   * Contrato do executor (`~/Mikoshi/metodologia.md`) — o MESMO que a ponte
-   * injeta na sessão remota. Sem ele a sessão local não sabe que existe uma
-   * `.IA` no projeto (docs/G8-MIKOSHI-SERVIDOR.md §0.3.3); com ele, os dois
-   * caminhos passam a se comportar igual.
+   * Contrato do executor. Sem ele a sessão local não sabe que existe uma `.IA`
+   * no projeto (docs/G8-MIKOSHI-SERVIDOR.md §0.3.3).
+   *
+   * Desde a 8.6 os dois caminhos NÃO leem o mesmo arquivo: a sessão remota lê
+   * o documento vivo em `/home/jean/metodologia.md`, na VPS; aqui chega a
+   * SEMENTE que veio com o app (`ponte/metodologia.md`), porque uma pasta no
+   * Windows não alcança a VPS e não deveria depender dela. É a mesma cópia que
+   * semeia o lado de lá, e a diferença entre as duas é um `diff` — ver
+   * src/main/metodologia.ts. Este caminho é o que a §0.6.1 aposenta.
    */
   contrato?: string
 }

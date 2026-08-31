@@ -57,7 +57,11 @@ export type OpcoesArquiteta = {
   /** `~/mikoshi-ponte` — onde estão a ponte do executor e o envelope compilado. */
   base: string
   projeto: ProjetoDaArquiteta
-  /** O contrato do executor (metade do `metodologia.md`), entregue no hand-off. */
+  /**
+   * O contrato do executor — a metade do `/home/jean/metodologia.md` mais o
+   * `claude-especialista.md`, lidos pela `ponte-arquiteta.mjs` aqui na VPS
+   * (8.6). Não vem mais no hand-off: o Windows não guarda cópia.
+   */
   contratoExecutor: string
   /**
    * Emite no JSONL. É por aqui que o espelho da Mikoshi enxerga o que o

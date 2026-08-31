@@ -21,9 +21,15 @@
  *     aparece quando ela voltar (o `aguardando-jean` que a §5.5 disse que
  *     faltava). Esperando por arquivo, a arquiteta não consome turno nenhum.
  *
- * Argumentos posicionais e o resto por STDIN, como sempre: um contrato de
- * arquiteta + o pedido do Jean passa fácil de dezenas de KB, e citação em
- * camada é onde este projeto erra (§6.2).
+ * Argumentos posicionais e o resto por STDIN, como sempre: o pedido do Jean
+ * passa fácil de dezenas de KB, e citação em camada é onde este projeto erra
+ * (§6.2).
+ *
+ * Desde a 8.6 os CONTRATOS não vêm mais no hand-off: eles são lidos AQUI, de
+ * `/home/jean/metodologia.md` (+ `claude-especialista.md`), que é onde os dois
+ * documentos vivos passaram a morar (§0.6). O lado Windows manda o pedido e os
+ * dados do projeto; o que dirige o comportamento mora na mesma máquina que
+ * executa.
  */
 import { createInterface } from 'readline'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -120,6 +126,37 @@ function observarSentinela(caminho) {
  * aqui ninguém está lendo o stderr — o arquivo de eventos ficaria vazio e a
  * Mikoshi só veria "a sessão terminou sem dizer nada".
  */
+/**
+ * Os dois contratos, lidos do lugar vivo NA VPS (etapa 8.6).
+ *
+ * `import()` dinâmico pelo mesmo motivo do bundle das ferramentas: um import
+ * estático que falta derruba o módulo antes de qualquer linha rodar, e o
+ * arquivo de eventos ficaria vazio. Aqui, além disso, dá para degradar — sem
+ * contrato a arquiteta ainda tem as ferramentas do ciclo, mas fica sem método,
+ * então isso vira um `erro` visível e não um comportamento estranho e mudo.
+ */
+async function carregarContratosDaVps(home) {
+  try {
+    const mod = await import('./metodologia.bundle.mjs')
+    const { arquiteta, executor } = mod.carregarContratos(home, BASE)
+    if (!arquiteta || !executor) {
+      throw new Error(
+        `${home}/metodologia.md não tem as duas seções ("## Contrato da arquiteta" e "## Contrato do executor")`
+      )
+    }
+    return { arquiteta, executor }
+  } catch (err) {
+    enviar({
+      event: 'erro',
+      mensagem:
+        `não consegui carregar a metodologia em ${home}/metodologia.md: ` +
+        `${String(err?.message || err)}. A semente fica em ${BASE}/metodologia.md — ` +
+        `rode \`npm run build:ponte\` no repositório da Mikoshi para reenviar a ponte.`
+    })
+    return null
+  }
+}
+
 async function carregarFerramentas() {
   try {
     const mod = await import('./arquiteta.bundle.mjs')
@@ -151,8 +188,6 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     const de64 = (b) => (b ? Buffer.from(b, 'base64').toString('utf8') : '')
     main({
       pedido: de64(msg.pedidoBase64),
-      systemPrompt: de64(msg.systemPromptBase64),
-      contratoExecutor: de64(msg.contratoExecutorBase64),
       projeto: msg.projeto,
       home: msg.home
     }).catch((err) => {
@@ -172,16 +207,19 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   }
 })
 
-async function main({ pedido, systemPrompt, contratoExecutor, projeto, home }) {
+async function main({ pedido, projeto, home }) {
   const criar = await carregarFerramentas()
   if (!criar) process.exit(1)
+  const contratos = await carregarContratosDaVps(home)
+  if (!contratos) process.exit(1)
+  const systemPrompt = contratos.arquiteta
   observarSentinela(ARQUIVO_INTERROMPER)
 
   const servidor = criar({
     home,
     base: BASE,
     projeto,
-    contratoExecutor,
+    contratoExecutor: contratos.executor,
     emitir: enviar,
     perguntar
   })

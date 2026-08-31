@@ -35,11 +35,7 @@ const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 const MODELO_FIXO = process.env.MIKOSHI_MODEL
 const MODELO_PADRAO = MODELO_FIXO || 'claude-sonnet-5'
 
-function systemPrompt(
-  workspaceDir: string,
-  blocoMemoria: string,
-  contratoArquiteta: string
-): string {
+function systemPrompt(workspaceDir: string, blocoMemoria: string): string {
   // Sibling de workspaceDir (~/Mikoshi/ferramentas) — calculado, não fixo,
   // para nunca destoar de onde o index.ts realmente escaneia.
   const ferramentasDir = join(dirname(workspaceDir), 'ferramentas')
@@ -121,9 +117,7 @@ A partir daí você é três coisas, e nenhuma delas é "quem decide o trabalho"
 - ROTEADORA: foi você quem reconheceu que aquilo era modo trabalho.
 - MENSAGEIRA: quando ela precisa de uma decisão do Jean, a pergunta chega aqui. Mostre a ele, ESPERE a resposta, e só então chame responder_a_arquiteta — nunca responda por ele, e nunca aprove um plano que ele não aprovou. Ela fica parada o tempo que for preciso; nada expira, e nada é negado por silêncio.
 
-O contrato abaixo é o que ELA segue. Está aqui para você entender o que ela está fazendo e conversar sobre isso com o Jean — não para você executá-lo:
-
-${contratoArquiteta}
+O método que ela segue é a metodologia, e ela mora na VPS (/home/jean/metodologia.md) — você não a carrega. Se o Jean perguntar como ela trabalha, ou quiser mudar o processo, o arquivo é aquele: leia por SSH antes de responder, em vez de descrever de memória.
 `
 }
 
@@ -147,8 +141,6 @@ type AgentServiceOptions = {
   onSessionId?: (id: string) => void
   /** Linha curta do que está acontecendo no PC agora (ver contexto.ts, G.5) — entra no turno sem virar ferramenta. */
   linhaDeContexto?: () => string
-  /** Contrato da arquiteta (metodologia.ts, G.7.6) — como conduzir o ciclo de atividades. */
-  contratoArquiteta?: () => string
   /** Apelidos dos projetos registrados — mencionar um deles no pedido marca o turno como DESPACHO (Haiku): quem pensa é o executor na ponte, pela assinatura (roteador.ts). */
   apelidosDeProjetos?: () => string[]
 }
@@ -402,13 +394,12 @@ export class AgentService {
 
   private start(): void {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
-    const contratoArquiteta = this.opts.contratoArquiteta?.() ?? ''
     this.q = query({
       prompt: this.userMessages(),
       options: {
         model: this.modeloAtual,
         cwd: this.opts.workspaceDir,
-        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria, contratoArquiteta),
+        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria),
         includePartialMessages: true,
         permissionMode: 'default',
         canUseTool: this.canUseTool,

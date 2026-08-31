@@ -34,7 +34,6 @@ import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { PercepcaoService } from './percepcao'
-import { carregarMetodologia } from './metodologia'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
 import { DivisorDeSentencas } from './sentencas'
@@ -48,7 +47,6 @@ const workspaceDir = join(baseDir, 'workspace')
 const logDir = join(baseDir, 'logs')
 const backupDir = join(baseDir, 'backup')
 const memoriaDir = join(baseDir, 'memoria')
-const metodologiaPath = join(baseDir, 'metodologia.md')
 const ferramentasDir = join(baseDir, 'ferramentas')
 /** Raiz do repositório — onde ficam o sidecar de voz e os scripts de launcher. */
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
@@ -585,7 +583,7 @@ ${pergunta.texto}`,
     contexto,
     projetos,
     trabalho,
-    metodologiaPath
+    join(raizProjeto, 'ponte')
   )
 
   /**
@@ -604,7 +602,6 @@ ${pergunta.texto}`,
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
       linhaDeContexto: () => contexto?.linhaParaTurno() ?? '',
-      contratoArquiteta: () => carregarMetodologia(metodologiaPath).arquiteta,
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
       emit: (evt) => {
         registrador?.observar(evt)

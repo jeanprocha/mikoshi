@@ -462,6 +462,49 @@ Isso unifica três coisas que estavam separadas: a decomposição na SPEC, o ach
 
 **Aqui falta código.** `definir_fases` recusa no estado `executando` — então uma fase descoberta no meio não tem como entrar. Acrescentar exige cuidado: **não renumerar nem reescrever fase já concluída**, sob pena de o checklist mentir sobre o que passou. Vira a etapa **8.5**, junto com a sub-atividade vinculada, que é a outra metade da mesma regra.
 
+## 6.6 A primeira metade da 8.6: os documentos mudaram de casa — feito 2026-08-31
+
+O `metodologia.md` saiu do Windows. Ele mora em **`/home/jean/metodologia.md`, na VPS**, ao lado de `atividades/` e `backlog/` — e nasceu ali o `claude-especialista.md`.
+
+**Por que `/home/jean` e não `~/mikoshi-ponte`:** aquela pasta é destino de `scp` e é reescrita a cada arranque do app. Arquivo que o Jean edita não pode morar onde a máquina sobrescreve. A separação por pasta é o mecanismo inteiro: `~/mikoshi-ponte/` guarda a **semente** (deployada, descartável), `/home/jean/` guarda o **vivo** (editado, nunca tocado por deploy).
+
+**Quem lê passou a ser a VPS, nos dois lugares onde um contrato vira system prompt.** A `ponte-arquiteta.mjs` lê os dois documentos no arranque; a `ponte-trabalho.mjs` lê o do executor quando o pedido é avulso. O hand-off deixou de carregar contrato: manter uma cópia no Windows significaria que editar o arquivo vivo não mudaria nada — o "segundo lugar que declara a verdade" que a §0.3.2 proibiu.
+
+**O que o lado local ainda manda é um booleano.** `contratoDoExecutor: true` no `trabalhar_no_projeto` diz *se* a sessão leva contrato; *o que ele diz* é assunto da VPS. O `discovery_projeto`, que sempre rodou sem contrato, continua sem.
+
+### A semente virou arquivo, e o `PADRAO` morreu
+
+O template literal escapado dentro do `metodologia.ts` deixou de existir. A semente é `ponte/metodologia.md` (+ `ponte/claude-especialista.md`), copiada para `~/mikoshi-ponte/` junto com a ponte, e o `carregarContratos` cria o arquivo vivo a partir dela **quando ele ainda não existe** — instalação nova não tem passo de instalação para alguém esquecer.
+
+O motivo é o bug conhecido: a semente divergir do arquivo vivo já deixou o executor avulso cego (§0.3.3). Enquanto era código escapado, a divergência era invisível; sendo `.md`, é um comando:
+
+```
+ssh mikoshi diff -u '~/mikoshi-ponte/metodologia.md' '~/metodologia.md'
+```
+
+O `metodologia.ts` continua existindo — mas agora só com o leitor, compilado para `ponte/metodologia.bundle.mjs` por `npm run build:ponte`, como o `envelope.ts` e o `arquiteta.ts`. Uma implementação só, rodando dos dois lados, em vez de um parser em TS e outro em `.mjs`.
+
+### O contrato da arquiteta saiu do prompt da Mikoshi local
+
+Ela recebia o contrato inteiro em todo turno, com a ressalva "está aqui para você entender o que ela faz — não para você executá-lo". Depois da 8.4b isso não serve mais: **ela não conduz atividade, não tem uma única ferramenta do ciclo, e o `entregar_a_arquiteta` manda o pedido na íntegra sem ela precisar interpretá-lo.** Eram ~7 KB por turno de um método que ela não pode executar, e um segundo lugar guardando a mesma verdade. Saiu. No lugar ficou uma linha dizendo onde o arquivo mora, para ela ler por SSH quando o Jean perguntar como ela trabalha — em vez de descrever de memória.
+
+### O `claude-especialista.md`, e onde ele foi ligado
+
+Nos **dois** contratos, arquiteta e executor. Quem escreve a instrução da fase é a arquiteta ("o quê fazer e como entregar"), então é ela que precisa saber que capacidade existe para mandar usar; quem invoca é o executor, que precisa saber como. Ligar só de um lado deixaria o outro adivinhando. A composição acontece num lugar só (`carregarContratos`), para as duas pontes não anexarem coisas diferentes com o tempo.
+
+Ele nasceu com **oito fatos**, cada um com a URL ao lado: skills, subagentes, `CLAUDE.md` e regras por caminho, modos de permissão, plan mode, hooks e worktrees. Poucos e verificados, por decisão (§6.1). E fecha com o processo de manutenção — o índice `llms.txt`, o changelog oficial, e a regra de nunca remover afirmação em silêncio.
+
+### O que o teste mostrou
+
+| Verificação | Evidência |
+|---|---|
+| Atividade real ponta a ponta com o contrato do novo lugar | `vps-teste`, ciclo completo: SPEC → plano → gate → fase → evidência → review → commit `c903f21` → pasta no `backlog/`. Zero regressão da §6.3 |
+| Editar o arquivo vivo muda o comportamento, sem código | Regra de teste acrescentada ao `/home/jean/metodologia.md`; no turno seguinte ela abriu a resposta com `PROTOCOLO-86-ATIVO` e transcreveu a regra. O mesmo pelo lado do executor (`EXECUTOR-86-ATIVO`) |
+| O especialista chega aos dois | A arquiteta citou `.claude/skills/<nome>/SKILL.md`; o executor citou a URL do fato sobre worktrees |
+| Instalação nova não nasce sem contrato | Pasta viva vazia: os dois arquivos criados da semente, contratos não-vazios, executor apontando a `.IA` |
+
+**E um susto que vale registrar:** a primeira sondagem sobre o especialista voltou *"NAO RECEBI O ESPECIALISTA"* — com o bloco presente no system prompt, comprovado depois no mesmo arquivo. Não foi encanamento: foi o modelo respondendo mal a uma pergunta ambígua ("o documento que veio no seu contexto" lido como arquivo em disco). A sondagem que pedia transcrição literal acertou na hora. Fica como método: **para saber se um texto chegou ao prompt, peça a transcrição, não a interpretação.**
+
 ## 6.1 Os dois documentos vivos — desenho do Jean, 2026-08-31
 
 Dois arquivos, e a diferença entre eles é **epistemológica**, não de formato:
@@ -499,7 +542,7 @@ A pesquisa externa entra para evitar provincianismo — aprender só com o que j
 | 8.4 | ✅ **Fase A — a sessão se destaca** (§6): tmux na VPS, fluxo de eventos em arquivo, `tail` reconectável, e **o envelope migrando junto** — sem isso a sessão ficaria destacada e parada | ✅ feito 2026-08-31 (`92fc472`). Matar o `tail` com a sessão rodando: o arquivo foi de 16 para 19 linhas e ela terminou sozinha. Reconectar reconstruiu 22 itens sem repetir. Zero `permissao-pedido` no remoto. Arranque real testado com uma sessão que o app não iniciou (§6.2) |
 | 8.4b | ✅ **A arquiteta migra para a VPS** (§0.6.3): ferramentas do ciclo compiladas para la, atividade.json na pasta da atividade, canal de pergunta pelo mesmo JSONL | ✅ feito 2026-08-31 (507e00e, 2b07906). Aceite conjunto com a 8.4 passou inteiro (§6.3): matei o tail e ela seguiu de 71 para 103 linhas sozinha; concluiu, arquivou e commitou sem push |
 | 8.5 | **O trabalho que aparece no meio** (secao 6.4): `definir_fases` passa a aceitar fase nova durante `executando` (sem renumerar nem reescrever fase concluida), e o que serve a outro objetivo vira **sub-atividade vinculada** — do code-review ou do teste de uma fase | acrescentar uma fase com o plano ja aprovado nao mexe no que passou; um achado de outro objetivo vira atividade nova que sabe de quem veio |
-| 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | editar o `metodologia.md` na VPS e a mudança aparecer no comportamento; a rotina de sábado gerar a proposta de metodologia (que espera o ok) e atualizar o especialista sozinha (que não espera) |
+| 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | 🔸 **primeira metade feita 2026-08-31** (§6.6): os dois documentos moram em `/home/jean/`, lidos pela VPS; editar o arquivo vivo muda o comportamento sem tocar em código, provado com marcador nos dois contratos. **Falta a segunda metade**: a rotina semanal (auditoria do log + pesquisa externa), a proposta de metodologia que espera o ok, o changelog do especialista, e a skill derivada da §0.5 |
 | 8.7 | **Fase B** — daemon, fila, paralelo por worktree quando o plano permitir | duas fases independentes rodando ao mesmo tempo sem se atropelar |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
 

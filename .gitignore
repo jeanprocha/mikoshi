@@ -16,6 +16,10 @@ ponte/envelope.bundle.mjs
 # Derivado de src/main/arquiteta.ts + atividades.ts + risco.ts, pela mesma
 # razão: duas cópias da mesma regra é a duplicação que a §0.3.2 proibiu.
 ponte/arquiteta.bundle.mjs
+# O leitor dos documentos vivos compilado para a VPS (etapa 8.6, §0.6). Mesmo
+# motivo — mas note que a SEMENTE (`ponte/metodologia.md` e
+# `ponte/claude-especialista.md`) É versionada: ela é a fonte, não o derivado.
+ponte/metodologia.bundle.mjs
 
 # nunca versionar segredos nem dados de execução da Mikoshi
 .env

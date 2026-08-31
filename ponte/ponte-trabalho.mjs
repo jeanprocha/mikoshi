@@ -170,10 +170,22 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   if (msg.cmd === 'iniciar' && !iniciado) {
     iniciado = true
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
+    // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
+    //
+    //  - `systemPromptBase64` — é uma FASE de atividade. Quem monta é a
+    //    arquiteta, que já leu a metodologia e acrescentou o "isto é a fase N".
+    //  - `contratoDoExecutor: true` — é um pedido AVULSO
+    //    (`trabalhar_no_projeto`). Desde a 8.6 o contrato não vem mais do
+    //    Windows: ele é lido aqui, do `/home/jean/metodologia.md` (§0.6). O
+    //    lado local decide SE a sessão leva contrato; o que ele diz é assunto
+    //    da VPS.
+    //
+    // Sem nenhum dos dois a sessão roda sem contrato — é o caso do
+    // `discovery_projeto`, que já era assim e tem prompt próprio.
     const systemPrompt = msg.systemPromptBase64
       ? Buffer.from(msg.systemPromptBase64, 'base64').toString('utf8')
       : undefined
-    main(pedido, systemPrompt).catch((err) => {
+    main(pedido, systemPrompt, msg.contratoDoExecutor === true).catch((err) => {
       // `interrupt()` faz o SDK lançar de dentro do laço — o que chega aqui é
       // um erro cru com stack, e no espelho isso parecia falha, não parada a
       // pedido. Só no modo destacado, de propósito: o caminho local está fora
@@ -273,7 +285,32 @@ const canUseTool = async (toolName, input, ctx) => {
       }
 }
 
-async function main(pedido, systemPrompt) {
+/**
+ * O contrato do executor, lido do lugar vivo NA VPS (etapa 8.6, §0.6).
+ *
+ * Só no modo destacado: `raizEnvelope` é o `/home/jean` que a Mikoshi manda, e
+ * é ele que diz onde procurar. Num projeto `host: 'local'` esta ponte roda no
+ * Windows, onde os documentos vivos não existem mais — e esse caminho está
+ * aposentado de qualquer forma (§0.6.1).
+ */
+async function carregarContratoDoExecutor() {
+  try {
+    const mod = await import('./metodologia.bundle.mjs')
+    const { executor } = mod.carregarContratos(raizEnvelope, join(homedir(), 'mikoshi-ponte'))
+    return executor || undefined
+  } catch (err) {
+    // Degrada em vez de parar: sem contrato a sessão avulsa fica cega para a
+    // `.IA` (§0.3.3), o que é ruim — mas ainda faz o que foi pedido, e o aviso
+    // fica no fluxo de eventos para alguém ver.
+    enviar({
+      event: 'erro',
+      mensagem: `segui sem o contrato do executor (${raizEnvelope}/metodologia.md): ${String(err?.message || err)}`
+    })
+    return undefined
+  }
+}
+
+async function main(pedido, systemPrompt, contratoDoExecutor) {
   if (modoDestacado) {
     decidirLocalmente = await carregarEnvelope()
     // Sem envelope não dá para seguir: o modo destacado não tem para quem
@@ -283,11 +320,14 @@ async function main(pedido, systemPrompt) {
     if (sentinelaArg) observarSentinela(sentinelaArg)
   }
 
+  const carregar = modoDestacado && contratoDoExecutor
+  const prompt = systemPrompt ?? (carregar ? await carregarContratoDoExecutor() : undefined)
+
   queryAtual = query({
     prompt: pedido,
     options: {
       ...(modeloArg ? { model: modeloArg } : {}),
-      ...(systemPrompt ? { systemPrompt } : {}),
+      ...(prompt ? { systemPrompt: prompt } : {}),
       permissionMode: 'default',
       canUseTool,
       ...(sessaoArg ? { resume: sessaoArg } : {})

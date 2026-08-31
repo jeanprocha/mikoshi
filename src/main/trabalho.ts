@@ -336,6 +336,13 @@ export class TrabalhoService {
    *
    * Desde a 8.4 vão junto o **envelope compilado** (a decisão de permissão
    * mora na VPS — §5/§6) e o **rodar-sessao.sh** (o que o tmux executa).
+   *
+   * E desde a 8.6, a **semente dos dois documentos vivos** (`metodologia.md` e
+   * `claude-especialista.md`) mais o `metodologia.bundle.mjs` que os lê. Eles
+   * chegam em `~/mikoshi-ponte/`, que é reescrito a cada arranque — o arquivo
+   * VIVO é `/home/jean/<nome>.md`, criado da semente no primeiro uso e nunca
+   * sobrescrito por aqui. É essa separação de pastas que deixa o Jean editar o
+   * comportamento sem que o próximo `scp` desfaça (§0.6).
    */
   private async garantirPonte(host: string): Promise<void> {
     if (host === 'local' || this.pontesGarantidas.has(host)) return
@@ -343,6 +350,7 @@ export class TrabalhoService {
     const local = join(this.opts.raizProjeto, 'ponte')
     const bundle = join(local, 'envelope.bundle.mjs')
     const bundleArquiteta = join(local, 'arquiteta.bundle.mjs')
+    const bundleMetodologia = join(local, 'metodologia.bundle.mjs')
     // Falha ALTA e explicada, nunca silenciosa: sem o envelope a sessão
     // destacada subiria sem juiz de permissão, e sem o bundle da arquiteta ela
     // subiria sem ferramenta nenhuma. `npm run build:ponte` roda sozinho no
@@ -350,7 +358,8 @@ export class TrabalhoService {
     // o arquivo ou rodou o app por um caminho que os pula.
     for (const [caminho, origem] of [
       [bundle, 'src/main/envelope.ts'],
-      [bundleArquiteta, 'src/main/arquiteta.ts']
+      [bundleArquiteta, 'src/main/arquiteta.ts'],
+      [bundleMetodologia, 'src/main/metodologia.ts']
     ]) {
       if (!existsSync(caminho)) {
         throw new Error(
@@ -377,6 +386,12 @@ export class TrabalhoService {
         join(local, 'package.json'),
         bundle,
         bundleArquiteta,
+        bundleMetodologia,
+        // A SEMENTE dos dois documentos vivos (8.6). Vai para
+        // ~/mikoshi-ponte/, não para /home/jean/ — quem copia para o lugar
+        // vivo é o `carregarContratos`, e só quando ele ainda não existe.
+        join(local, 'metodologia.md'),
+        join(local, 'claude-especialista.md'),
         join(local, 'rodar-sessao.sh'),
         join(local, 'rodar-arquiteta.sh'),
         `${host}:${PONTE_REMOTA}/`
@@ -428,14 +443,18 @@ export class TrabalhoService {
    * devolve o resultado final + o custo deste turno (para quem chama somar
    * numa atividade — docs/G7.6-ATIVIDADES.md). Progresso e permissões
    * acontecem por eventos enquanto o processo roda — ver `tratarLinha`.
-   * `systemPrompt` é o "contrato do executor" da metodologia (G.7.6 §0.2),
-   * quando a chamada vem de uma fase de atividade — opcional fora disso.
+   *
+   * `contratoDoExecutor` liga o contrato da metodologia nesta sessão. Vai como
+   * BOOLEANO, não como texto: desde a 8.6 o `metodologia.md` mora na VPS
+   * (§0.6), então o lado local decide SE a sessão leva contrato e a ponte lê o
+   * que ele diz. Fica desligado no `discovery_projeto`, que tem prompt próprio
+   * e sempre rodou sem contrato.
    */
   async executar(
     projeto: Projeto,
     pedido: string,
     modelo: string = MODELO_PADRAO,
-    systemPrompt?: string
+    contratoDoExecutor = false
   ): Promise<{ resultado: string; custoUsd: number }> {
     if (this.ativos.has(chaveSessao(projeto.apelido))) {
       throw new Error(
@@ -445,18 +464,16 @@ export class TrabalhoService {
 
     await this.garantirPonte(projeto.host)
 
-    // Pedido e system prompt vão pelo STDIN (primeira linha), não por argv:
-    // um contrato de executor + session.md + index.md passa fácil de dezenas
-    // de KB, e isso estourava o limite de tamanho de linha de comando do
-    // Windows ao montar `ssh host "... 'base64-gigante' ..."` — o comando
-    // chegava truncado do outro lado (achado testando a 7.6, "zsh: unmatched
-    // '"). Só `modelo`/`resume` (curtos, formato fixo) continuam por argv.
+    // O pedido vai pelo STDIN (primeira linha), não por argv: ele carrega o
+    // contexto que o Jean deu e passa fácil de dezenas de KB, e isso estourava
+    // o limite de tamanho de linha de comando do Windows ao montar
+    // `ssh host "... 'base64-gigante' ..."` — o comando chegava truncado do
+    // outro lado (achado testando a 7.6, "zsh: unmatched '"). Só
+    // `modelo`/`resume` (curtos, formato fixo) continuam por argv.
     const abertura = `${JSON.stringify({
       cmd: 'iniciar',
       pedidoBase64: Buffer.from(pedido, 'utf8').toString('base64'),
-      systemPromptBase64: systemPrompt
-        ? Buffer.from(systemPrompt, 'utf8').toString('base64')
-        : undefined
+      contratoDoExecutor
     })}\n`
 
     return projeto.host === 'local'
@@ -487,17 +504,20 @@ export class TrabalhoService {
    * (o espelho), roteadora (foi ela quem reconheceu que era modo trabalho) e
    * mensageira (o canal de pergunta). Quem conduz é a sessão destacada.
    *
-   * O que vai no hand-off é tudo o que a arquiteta precisa e não tem como
-   * descobrir sozinha: o pedido do Jean, os **dois contratos** da metodologia
-   * (o dela como system prompt, o do executor para repassar às fases) e os
-   * **dados do projeto** — porque o registro de projetos NÃO migrou nesta
-   * etapa, de propósito (§A: `listar_projetos`, `onboarding_projeto` e
-   * `discovery_projeto` continuam locais).
+   * O que vai no hand-off é o que a arquiteta precisa e não tem como descobrir
+   * sozinha: o pedido do Jean e os **dados do projeto** — porque o registro de
+   * projetos NÃO migrou nesta etapa, de propósito (§A: `listar_projetos`,
+   * `onboarding_projeto` e `discovery_projeto` continuam locais).
+   *
+   * Os DOIS CONTRATOS saíram do hand-off na 8.6: o `metodologia.md` mora na
+   * VPS agora (§0.6) e a `ponte-arquiteta.mjs` o lê de lá. Mandar daqui
+   * significaria que editar o arquivo vivo na VPS não mudaria nada enquanto o
+   * Windows tivesse outra cópia — exatamente o "segundo lugar que declara a
+   * verdade" que a §0.3.2 proibiu.
    */
   async entregarAArquiteta(
     projeto: Projeto,
     pedido: string,
-    contratos: { arquiteta: string; executor: string },
     modelo: string = MODELO_PADRAO
   ): Promise<{ resultado: string; custoUsd: number }> {
     if (projeto.host === 'local') {
@@ -517,8 +537,6 @@ export class TrabalhoService {
     const abertura = `${JSON.stringify({
       cmd: 'iniciar',
       pedidoBase64: b64(pedido),
-      systemPromptBase64: b64(contratos.arquiteta),
-      contratoExecutorBase64: b64(contratos.executor),
       projeto: { apelido: projeto.apelido, pasta: projeto.pasta },
       home: raizDoEnvelope(projeto)
     })}\n`

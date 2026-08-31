@@ -6,8 +6,9 @@
   "author": "Jean",
   "scripts": {
     "format": "prettier --write .",
-    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:arquiteta",
+    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:arquiteta && npm run build:ponte:metodologia",
     "build:ponte:envelope": "esbuild src/main/envelope.ts --bundle --format=esm --platform=node --outfile=ponte/envelope.bundle.mjs",
+    "build:ponte:metodologia": "esbuild src/main/metodologia.ts --bundle --format=esm --platform=node --outfile=ponte/metodologia.bundle.mjs",
     "build:ponte:arquiteta": "esbuild src/main/arquiteta.ts --bundle --format=esm --platform=node --external:@anthropic-ai/claude-agent-sdk --external:zod --outfile=ponte/arquiteta.bundle.mjs",
     "predev": "npm run build:ponte",
     "prebuild": "npm run build:ponte",
