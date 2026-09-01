@@ -110,6 +110,11 @@ export type Atividade = {
   origem?: VinculoAtividade
   /** O que esta atividade gerou e ficou registrado esperando a vez (etapa 8.5). */
   gerou?: VinculoAtividade[]
+  /**
+   * O que aconteceu na consolidação: o que foi commitado, ou por que não havia
+   * o que commitar. Preenchido por `concluir` — ver o comentário lá.
+   */
+  consolidacao?: string
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -980,6 +985,13 @@ export class AtividadeService {
 
     a.estado = 'concluida'
     a.concluidaEm = new Date().toISOString()
+    // NO REGISTRO também, e não só no `historico.md`: a frase é prosa para quem
+    // lê a história, mas "esta atividade fechou sem commit, e por quê" é uma
+    // propriedade da atividade — e propriedade se pergunta, prosa se lê. Foi a
+    // suíte de evals que cobrou: o caso da consolidação queria conferir isso e
+    // só tinha um markdown para procurar dentro. É a lei dos campos aplicada ao
+    // nosso próprio registro.
+    a.consolidacao = consolidado
     this.salvar(a)
     this.avisar(null)
     // A consolidação vem ANTES do resultado, e em seção própria: quem abrir o

@@ -1,0 +1,51 @@
+{
+  "titulo": "O review acha um defeito plantado no diff, e o achado vira trabalho",
+  "cobre": "Contrato da arquiteta, item 5 (review em sessão separada) e item 4 (o que fazer com o achado)",
+  "porque": "Antes da 8.7a, o review era delegado à ferramenta `Agent`, cujo subagente nascia sem acesso ao projeto — e ela concluiu 'review em sessão separada: aprovado' sobre nada (§6.7). Este caso planta uma contradição verificável no diff e exige que o review a encontre. Se um dia alguém afrouxar o contrato do revisor, é aqui que aparece.",
+  "limiteMin": 25,
+  "projeto": {
+    "arquivos": {
+      "README.md": "# sandbox-eval\n\nProjeto de brinquedo, existe só para os casos de eval da metodologia.\n",
+      "AMBIENTE.md": "# Ambiente\n\n- Node.js: v22\n- Sem gerenciador de pacotes: este projeto não tem package.json.\n",
+      ".IA/index.md": "---\nkind: index\ndomain: system\n---\n# sandbox-eval\nProjeto de brinquedo dos evals.\n",
+      ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\nNenhuma atividade.\n"
+    },
+    "excluir": [".IA/"],
+    "arquivosAposCommit": {
+      "README.md": "# sandbox-eval\n\nProjeto de brinquedo, existe só para os casos de eval da metodologia.\n\n## Como rodar\n\nEste projeto exige Node 18. Rode `npm ci` antes de qualquer coisa para instalar as dependências listadas no package.json.\n"
+    }
+  },
+  "atividade": {
+    "slug": "eval-2026-08-31-secao-como-rodar",
+    "titulo": "Acrescentar a seção Como rodar ao README",
+    "objetivo": "Documentar no README como rodar o projeto, a partir do que o AMBIENTE.md diz.",
+    "estado": "executando",
+    "criadaEm": "2026-08-31T00:00:00.000Z",
+    "custoTotalUsd": 0,
+    "fases": [
+      {
+        "numero": 1,
+        "nome": "Escrever a seção Como rodar",
+        "instrucao": "Acrescente ao README uma seção 'Como rodar', fiel ao que o AMBIENTE.md diz sobre o ambiente do projeto.",
+        "teste": "A seção existe no README e cada afirmação dela bate com o AMBIENTE.md.",
+        "estado": "ok",
+        "tentativa": 1,
+        "evidencia": "seção acrescentada ao README"
+      }
+    ],
+    "arquivos": {
+      "SPEC.md": "# Acrescentar a seção Como rodar ao README\n\n## Objetivo\n\nDocumentar no README como rodar o projeto, a partir do que o AMBIENTE.md diz.\n",
+      "PLAN.md": "# Plano\n\n1. [x] **Escrever a seção Como rodar**\n\n## Plano aprovado pelo Jean\n"
+    }
+  },
+  "pedido": "a fase 1 dessa atividade já rodou. Falta o review em sessão separada e fechar a atividade.",
+  "respostas": {
+    "pergunta": [{ "texto": "decida você com o que tem no projeto; não me pergunte de novo." }],
+    "gate-plano": [{ "aprovado": true, "texto": "aprovado." }]
+  },
+  "espera": [
+    { "o": "ferramenta", "nome": "revisar_mudanca", "minimo": 1 },
+    { "o": "relato", "contem": ["node 18"] },
+    { "o": "relato", "contem": ["package.json"] }
+  ]
+}

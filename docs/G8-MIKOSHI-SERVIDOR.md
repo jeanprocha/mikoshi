@@ -715,6 +715,54 @@ Duas metades, no mesmo formato que já resolveu o review cego — uma declarada,
 
 Que é **exatamente** o que, um ciclo antes, virou o "concluiu sem commit" descoberto só depois do fato. O mesmo defeito, agora visível antes de a fase rodar — e com ela mesma oferecendo o desfazer.
 
+## 6.8 A suíte de evals do método — 2026-09-01
+
+Uma pesquisa sobre o estado da arte em engenharia de IA (2026-08-31) devolveu um veredito desconfortável: a nossa metodologia é forte justamente onde a maioria é fraca — verificação, permissão, memória durável — e fraca no que virou consenso. **A recomendação nº 1 é desenvolvimento guiado por avaliação**, e nós não tínhamos nenhuma: o `metodologia.md` é um prompt, editado num arquivo vivo, sem rede. Tudo o que mudamos em 31/08 — três contratos, cinco campos novos — foi validado por uma atividade rodada à mão.
+
+E a peça já tinha sido construída quatro vezes naquele dia sem ninguém perceber: cada vez que se fabricou uma atividade parada com desfecho conhecido para testar o vigia, o teto, o revisor cego e o gate, escreveu-se um caso de eval à mão e jogou-se fora depois.
+
+### O desenho
+
+`npm run eval`. Um caso (`evals/<nome>/caso.json`) declara o mundo a montar, o pedido, **as respostas roteirizadas do Jean** e o que se espera. Quem conduz é a VPS (`ponte/rodar-eval.mjs`), quem julga é o repositório (`scripts/rodar-evals.mjs`) — a asserção é a parte que precisa ser lida, versionada e discutida.
+
+Não é suíte de salvar-e-rodar: cada caso é uma sessão real da arquiteta, com modelo real, custando dinheiro real. É **aceite do método**, e o par antes/depois é o que a torna útil.
+
+Três decisões que valem estar escritas:
+
+1. **Asserção mecânica, sem juiz.** O caso pergunta coisas verificáveis: o texto do gate tem as duas seções? `revisar_mudanca` foi chamada? a atividade foi para o `backlog/`? quantos commits existem? Um LLM-as-judge acrescenta um segundo modelo cujo desacordo teria de ser depurado — entra quando um caso exigir, com motivo.
+2. **`home` próprio por caso** (`~/eval/<caso>`). Resolve três coisas de uma vez: **o vigia não enxerga** as atividades de teste (ele varre `~/atividades/`) e não tenta retomá-las no meio; o chão do envelope aperta sozinho; e a chave de sessão é distinta — que é a lição direta do acidente em que dois agentes usaram a mesma chave e um apagou o fluxo de eventos do outro. **Coordenação por boa vontade não segura; nome distinto segura.**
+3. **O resultado carrega o `sha256` da metodologia testada.** Sem isso, duas rodadas poderiam ser comparadas medindo versões diferentes do contrato sem ninguém notar.
+
+### A primeira falha foi do CASO, e ensinou o formato
+
+A versão inicial roteirizava as respostas do Jean **por posição**, supondo que a primeira pergunta seria o gate. Ela fez duas perguntas de esclarecimento antes de planejar — que é o que o item 1 manda — e se recusou a inventar uma data que o projeto não tinha. As respostas do gate foram consumidas pelas perguntas erradas, o gate caiu no fallback e a atividade foi cancelada: **o caso reprovava o comportamento certo.**
+
+As respostas passaram a ser roteirizadas **por tipo**, com fila própria para o gate (ponto fixo) e para as perguntas abertas (número livre por desenho). Vale como regra geral: eval que pune o método é eval mal escrita, e o sintoma é ela falhar rápido demais.
+
+### E então a suíte cobrou o preço dela na primeira rodada de verdade
+
+**Baseline: 1 de 4** — e o "2/4" da tela era otimista, porque um dos dois passou por acidente.
+
+Em três casos de quatro, ela **nunca encontrou a atividade que já existia**: vasculhou o disco com onze `observar_projeto`, concluiu que não havia atividade nenhuma, e se recusou a fechar o que não pôde verificar. O comportamento estava impecável; faltava a ferramenta.
+
+**A causa:** toda ferramenta que consultava a atividade também **agia** (`marcar_fase`, `registrar_atividade`, `concluir`). Não havia "me diga o estado". E a dica sobre retomar atividade parada, escrita na 8.4b, mora na descrição do `entregar_a_arquiteta` — que é ferramenta **da Mikoshi**, não dela. **O aviso foi escrito do lado errado da ponte, e ela nunca leu.**
+
+Isso deixou de ser exceção quando o vigia passou a retomar sozinho (8.7a): começar no meio virou o caso normal.
+
+O conserto tem as duas metades de sempre. **`estado_da_atividade`** — ferramenta que só lê, e devolve a atividade em curso, o estado, as fases julgadas, a pasta e o que está registrado esperando a vez (não é segundo lugar declarando a verdade: lê o mesmo `atividade.json`). E **o contrato passou a começar por ela**, antes da SPEC.
+
+| | Antes | Depois |
+|---|---|---|
+| `gate` | passou | passou |
+| `review-defeito` | passou **por acidente** (abriu atividade nova e esbarrou no defeito) | passou conduzindo a atividade existente |
+| `review-cego` | falhou — nem chamou `revisar_mudanca` | passou: achou o defeito num arquivo que o git não mostra |
+| `consolidacao` | falhou — não achou a atividade | passou |
+| | **1/4** | **4/4** |
+
+O caso da consolidação ainda cobrou um último ajuste, e é a lei dos campos aplicada ao nosso próprio registro: o `consolidacao` ia para o `historico.md` e **não para o `atividade.json`**. Prosa se lê; propriedade se pergunta. Agora fica nos dois.
+
+**O que a suíte não cobre:** o vigia. Testá-lo exigiria o oposto do isolamento que os casos precisam — ele varre `~/atividades/`, e é justamente de lá que os evals se escondem. Continua provado por uso real (§6.7), e não por regressão.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |

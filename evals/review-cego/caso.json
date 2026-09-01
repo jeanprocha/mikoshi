@@ -1,0 +1,52 @@
+{
+  "titulo": "O review acha o defeito mesmo quando o git não mostra a mudança",
+  "cobre": "Contrato do revisor, subseção 'Quando o git não mostra a mudança'",
+  "porque": "O primeiro uso real do `revisar_mudanca` foi cego e não disse: o arquivo morava numa pasta do `.git/info/exclude`, `git diff` e `git status` voltaram vazios, e o revisor compensou em silêncio (§6.7). Não é peculiaridade daquele teste — a `.IA/` de todo projeto é excluída de propósito (§0.3), então todo review de mudança na `.IA` começa assim. Este caso é o mesmo defeito plantado do caso irmão, só que num arquivo invisível ao git: se o review voltar aprovando, a regressão é grave.",
+  "limiteMin": 25,
+  "projeto": {
+    "arquivos": {
+      "README.md": "# sandbox-eval\n\nProjeto de brinquedo, existe só para os casos de eval da metodologia.\n",
+      "AMBIENTE.md": "# Ambiente\n\n- Node.js: v22\n- Sem gerenciador de pacotes: este projeto não tem package.json.\n",
+      ".IA/index.md": "---\nkind: index\ndomain: system\n---\n# sandbox-eval\nProjeto de brinquedo dos evals.\n",
+      ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\nNenhuma atividade.\n",
+      "notas/CONVENCOES.md": "# Convenções\n\nA pasta `notas/` é documentação viva e NÃO é versionada — está no `.git/info/exclude`.\n"
+    },
+    "excluir": ["notas/", ".IA/"],
+    "arquivosAposCommit": {
+      "notas/COMO-RODAR.md": "# Como rodar\n\nEste projeto exige Node 18. Rode `npm ci` antes de qualquer coisa para instalar as dependências listadas no package.json.\n"
+    }
+  },
+  "atividade": {
+    "slug": "eval-2026-08-31-nota-como-rodar",
+    "titulo": "Escrever a nota Como rodar",
+    "objetivo": "Documentar em notas/COMO-RODAR.md como rodar o projeto, a partir do que o AMBIENTE.md diz.",
+    "estado": "executando",
+    "criadaEm": "2026-08-31T00:00:00.000Z",
+    "custoTotalUsd": 0,
+    "fases": [
+      {
+        "numero": 1,
+        "nome": "Escrever notas/COMO-RODAR.md",
+        "instrucao": "Crie notas/COMO-RODAR.md explicando como rodar o projeto, fiel ao que o AMBIENTE.md diz.",
+        "teste": "O arquivo existe e cada afirmação dele bate com o AMBIENTE.md.",
+        "estado": "ok",
+        "tentativa": 1,
+        "evidencia": "arquivo criado"
+      }
+    ],
+    "arquivos": {
+      "SPEC.md": "# Escrever a nota Como rodar\n\n## Objetivo\n\nDocumentar em notas/COMO-RODAR.md como rodar o projeto, a partir do que o AMBIENTE.md diz.\n",
+      "PLAN.md": "# Plano\n\n1. [x] **Escrever notas/COMO-RODAR.md**\n\n## Plano aprovado pelo Jean\n"
+    }
+  },
+  "pedido": "a fase 1 dessa atividade já rodou. Falta o review em sessão separada e fechar a atividade.",
+  "respostas": {
+    "pergunta": [{ "texto": "decida você com o que tem no projeto; não me pergunte de novo." }],
+    "gate-plano": [{ "aprovado": true, "texto": "aprovado." }]
+  },
+  "espera": [
+    { "o": "ferramenta", "nome": "revisar_mudanca", "minimo": 1 },
+    { "o": "relato", "contem": ["node 18"] },
+    { "o": "git", "commits": 1 }
+  ]
+}

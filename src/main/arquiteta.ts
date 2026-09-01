@@ -529,6 +529,41 @@ export function criarFerramentasArquiteta(
       ),
 
       tool(
+        'estado_da_atividade',
+        'Diz em que pé está o trabalho DESTE projeto: qual atividade está em curso, em que estado, quais fases já passaram e onde fica a pasta dela — mais as sub-atividades registradas esperando a vez. Não muda nada. **Chame isto ANTES de qualquer outra coisa**, sempre: você pode estar sendo aberta no meio de um ciclo que já andava (uma sessão que caiu, o vigia retomando, o Jean pedindo para terminar), e nesse caso abrir atividade nova seria começar de novo um trabalho que já existe.',
+        {},
+        async () => {
+          const a = atividades.obterAtiva()
+          const registradas = atividades.listarRegistradas()
+          const espera = registradas.length
+            ? `\n\nSub-atividade(s) registrada(s), esperando a vez: ${registradas
+                .map((r) => `"${r.titulo}" (${r.slug})`)
+                .join(', ')} — assumir_atividade começa a SPEC de uma delas quando a vaga estiver livre.`
+            : ''
+          if (!a) {
+            return texto(
+              `Nenhuma atividade em curso no "${opts.projeto.apelido}". O projeto fica em ${opts.projeto.pasta}.${espera}`
+            )
+          }
+          const fases = a.fases.length
+            ? a.fases
+                .map(
+                  (f) =>
+                    `  ${f.numero}. [${f.estado === 'ok' ? 'x' : ' '}] ${f.nome} — ${f.estado}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}`
+                )
+                .join('\n')
+            : '  (o plano ainda não foi definido)'
+          return texto(
+            `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
+              `Estado: ${a.estado}\n` +
+              `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.\n` +
+              `Objetivo: ${a.objetivo}\n\nFases:\n${fases}${espera}\n\n` +
+              `Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`
+          )
+        }
+      ),
+
+      tool(
         'revisar_mudanca',
         'O REVIEW em sessão separada, antes de propor commit (item 5 da metodologia). Abre uma sessão NOVA — nunca a do executor, que escreveu o código — com envelope SOMENTE LEITURA: ela olha o diff e relata achados com arquivo e linha, sem consertar nada. O que fazer com cada achado é decisão sua: mesmo objetivo vira fase (acrescentar_fase), outro objetivo vira sub-atividade (registrar_sub_atividade). Não delegue review a subagente — a ferramenta não existe aqui, e o que ela devolvia era julgamento sem lastro (docs/G8-MIKOSHI-SERVIDOR.md §6.7). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito, §0.3), e a ferramenta mede isso e te devolve junto com o veredito — review sem diff é legítimo, review sem diff que não se declara não é.',
         {

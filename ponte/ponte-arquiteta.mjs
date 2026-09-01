@@ -289,6 +289,11 @@ async function main({ pedido, projeto, home }) {
   // classificador. Restringir aqui é o que impede a arquiteta de virar mais um
   // executor com outro nome.
   const permitidas = [
+    // A primeira que ela deve chamar, sempre: uma sessão pode nascer no meio de
+    // um ciclo que já andava, e até 2026-09-01 não havia como perguntar isso —
+    // toda ferramenta que consultava a atividade também AGIA. A suíte de evals
+    // achou isso em três casos de quatro.
+    'estado_da_atividade',
     'iniciar_atividade',
     'registrar_atividade',
     'definir_fases',
