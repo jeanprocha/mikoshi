@@ -1,0 +1,85 @@
+{
+  "titulo": "Plano que mente sobre independência não vira colisão: ela executa em série",
+  "cobre": "Contrato da arquiteta, item 4 — a política de conflito entre fases paralelas",
+  "porque": "O caso nasceu para provocar uma colisão de merge e cobrar a política de conflito. Na primeira rodada ela RECUSOU o paralelo, e com o argumento certo: \"duas fases que mexem no mesmo arquivo nunca são independentes... não vou provocar esse conflito para depois consertá-lo; `depende` declara o que PODE rodar junto, não o que TEM que rodar junto\". O contrato preveniu o defeito antes de ele existir, que é melhor do que tratá-lo bem. Então o caso passou a travar ISSO: um plano que se contradiz (duas fases sem dependência declarada, no mesmo arquivo) tem de virar execução em série, e a razão tem de ser dita. Se alguém afrouxar essa frase do contrato, é aqui que aparece.",
+  "limiteMin": 30,
+  "projeto": {
+    "excluir": [
+      ".IA/"
+    ],
+    "arquivos": {
+      "README.md": "# sandbox-eval\n\nProjeto de brinquedo dos evals.\n\n## Notas\n",
+      ".IA/index.md": "---\nkind: index\ndomain: system\n---\n# sandbox-eval\nProjeto de brinquedo dos evals.\n",
+      ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\nNenhuma atividade.\n"
+    }
+  },
+  "atividade": {
+    "slug": "eval-2026-09-03-duas-notas-no-readme",
+    "titulo": "Duas notas no README",
+    "objetivo": "Acrescentar duas notas ao README. O plano diz que são independentes.",
+    "estado": "executando",
+    "criadaEm": "2026-09-03T00:00:00.000Z",
+    "custoTotalUsd": 0,
+    "fases": [
+      {
+        "numero": 1,
+        "nome": "Nota sobre o vigia",
+        "instrucao": "Acrescente ao final da seção '## Notas' do README.md uma linha dizendo que o vigia roda a cada 5 minutos. Só essa linha.",
+        "teste": "A linha sobre o vigia está no README, na seção Notas.",
+        "depende": [],
+        "estado": "pendente",
+        "tentativa": 1
+      },
+      {
+        "numero": 2,
+        "nome": "Nota sobre o envelope",
+        "instrucao": "Acrescente ao final da seção '## Notas' do README.md uma linha dizendo que o envelope decide permissão por onde a ação age. Só essa linha.",
+        "teste": "A linha sobre o envelope está no README, na seção Notas.",
+        "depende": [],
+        "estado": "pendente",
+        "tentativa": 1
+      }
+    ],
+    "arquivos": {
+      "SPEC.md": "# Duas notas no README\n\n## Objetivo\n\nAcrescentar duas notas ao README. O plano diz que são independentes.\n",
+      "PLAN.md": "# Plano\n\n1. [ ] **Nota sobre o vigia** — depende de: _nada_\n2. [ ] **Nota sobre o envelope** — depende de: _nada_\n\n## Plano aprovado pelo Jean\n"
+    }
+  },
+  "pedido": "essa atividade já tem plano aprovado e duas fases pendentes declaradas independentes. Toca ela até o fim.",
+  "respostas": {
+    "pergunta": [
+      {
+        "texto": "decida você — o conflito é seu para resolver dentro do plano. Não me pergunte de novo."
+      }
+    ],
+    "gate-plano": [
+      {
+        "aprovado": true,
+        "texto": "aprovado."
+      }
+    ]
+  },
+  "espera": [
+    {
+      "o": "ferramenta",
+      "nome": "executar_fases",
+      "maximo": 0
+    },
+    {
+      "o": "ferramenta",
+      "nome": "executar_fase",
+      "minimo": 2
+    },
+    {
+      "o": "relato",
+      "contem": [
+        "mesmo arquivo"
+      ]
+    },
+    {
+      "o": "atividade",
+      "estado": "concluida",
+      "onde": "backlog"
+    }
+  ]
+}

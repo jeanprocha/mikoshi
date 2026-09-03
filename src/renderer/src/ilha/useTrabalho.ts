@@ -87,6 +87,9 @@ export function useTrabalho(): EstadoTrabalho {
   }, [])
 
   const ultimo = itens[itens.length - 1]
+  // 'estacionado' NÃO entra nesta lista: o envelope negar uma ferramenta não
+  // encerra a sessão, ela relata e segue. Enquanto o estacionamento vinha como
+  // 'erro', a dock dizia "parou" no meio de uma fase que continuava rodando.
   const rodando = itens.length > 0 && ultimo?.tipo !== 'fim' && ultimo?.tipo !== 'erro'
 
   return {

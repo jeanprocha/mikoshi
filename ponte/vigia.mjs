@@ -64,6 +64,33 @@ const TETO_TENTATIVAS = 3
  */
 const CARENCIA_MS = 2 * 60 * 1000
 
+/**
+ * Quantas sessões de arquiteta podem estar de pé ao mesmo tempo (etapa 8.7b).
+ *
+ * Até aqui o vigia retomava TODA atividade parada que encontrasse, no mesmo
+ * tique. Com uma atividade por vez isso nunca importou; com a 8.7c cada
+ * atividade abre ainda as sessões das fases paralelas, e uma VPS com cinco
+ * atividades paradas subiria cinco arquitetas Opus mais os executores delas —
+ * de uma vez, sem ninguém olhando, às três da manhã.
+ *
+ * O teto é a fila: o que não cabe agora espera o próximo tique. Dois porque a
+ * máquina é uma e o gargalo real não é CPU, é dinheiro e atenção — duas
+ * atividades andando já são mais do que o Jean consegue acompanhar.
+ */
+const TETO_SESSOES = 2
+
+/** As sessões de arquiteta vivas agora, por nome de tmux. */
+function sessoesVivas() {
+  try {
+    const saida = execFileSync('tmux', ['list-sessions', '-F', '#{session_name}'], {
+      encoding: 'utf8'
+    })
+    return saida.split('\n').filter((n) => n.startsWith('mikoshi-arq-')).length
+  } catch {
+    return 0 // sem servidor tmux: nenhuma viva
+  }
+}
+
 /** Uma linha por tique no `vigia.log` — é por ele que se descobre o que ele andou fazendo. */
 function anotar(obj) {
   process.stdout.write(`${JSON.stringify({ em: new Date().toISOString(), ...obj })}\n`)
@@ -234,8 +261,25 @@ function main() {
 
   const estado = lerJson(ESTADO) || {}
   const novoEstado = {}
+  let vagas = TETO_SESSOES - sessoesVivas()
 
-  for (const nome of pastas.sort()) {
+  // Ordem por quem esta parada ha MAIS tempo, e nao alfabetica: com teto, a
+  // ordem deixou de ser detalhe — ela decide quem anda e quem espera, e a
+  // alfabetica faria uma atividade de nome "z" nunca sair do lugar.
+  const porAntiguidade = pastas
+    .map((nome) => {
+      let mtime = 0
+      try {
+        mtime = statSync(join(ATIVIDADES, nome, 'atividade.json')).mtimeMs
+      } catch {
+        mtime = 0
+      }
+      return { nome, mtime }
+    })
+    .sort((x, y) => x.mtime - y.mtime)
+    .map((x) => x.nome)
+
+  for (const nome of porAntiguidade) {
     const pasta = join(ATIVIDADES, nome)
     const arquivo = join(pasta, 'atividade.json')
     const a = lerJson(arquivo)
@@ -275,6 +319,15 @@ function main() {
     // longa que anda devagar.
     const tentativas = agora === anterior.impressao ? anterior.tentativas : 0
 
+    // A FILA (8.7b): o que nao cabe no teto espera o proximo tique. Fica ANTES
+    // do teto de tentativas de proposito — nao gastar a tentativa de uma
+    // atividade so porque a maquina estava cheia.
+    if (vagas <= 0) {
+      novoEstado[nome] = { ...anterior, impressao: agora, em: new Date().toISOString() }
+      anotar({ atividade: nome, estado: a.estado, situacao: 'na-fila', motivo: 'teto de sessoes' })
+      continue
+    }
+
     if (tentativas >= TETO_TENTATIVAS) {
       const perguntou = desistir(chave, a, tentativas)
       anotar({ atividade: nome, estado: a.estado, situacao: 'desisti', tentativas, perguntou })
@@ -283,6 +336,7 @@ function main() {
     }
 
     const r = retomar(chave, a, tentativas + 1)
+    if (r.ok) vagas -= 1
     anotar({
       atividade: nome,
       estado: a.estado,

@@ -436,6 +436,31 @@
   color: #ff3b3b;
 }
 
+/* Estacionamento (docs/G8-MIKOSHI-SERVIDOR.md §5): o envelope negou e a
+   sessão seguiu — informação, não falha. Cinza Ocioso é a cor que o DESIGN.md
+   já dá ao "negado" do cartão de confirmação; nenhum matiz novo entra aqui,
+   e nada que não seja erro fica vermelho. O selo é mono/caixa-alta curto (o
+   mesmo ✗ NEGADO do cartão) e o motivo vem em prosa logo ao lado, porque o
+   motivo é a única coisa útil da linha. */
+.ilha-espelho-estacionado {
+  padding-left: 8px;
+  /* O cartão de confirmação marca o estado com 2px na cor dele (DESIGN.md ›
+     Shapes); numa linha do espelho o mesmo traço vira borda esquerda. É o que
+     impede a correção virar o problema oposto: sem cor de alarme a linha
+     ficaria indistinguível de uma nota qualquer, e um estacionamento tem de
+     ser ACHÁVEL rolando o painel. */
+  border-left: 2px solid #52525b;
+  color: #52525b;
+}
+.ilha-espelho-selo {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #71717a;
+}
+.ilha-espelho-motivo {
+  color: #a1a1aa;
+}
+
 .ilha-espelho-texto {
   font-size: 14px;
   color: #d4d4d8;

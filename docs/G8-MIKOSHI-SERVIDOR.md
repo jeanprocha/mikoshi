@@ -390,6 +390,24 @@ Vistos em execução real, no mesmo dia: **`2>/dev/null` estacionou** com *"`/de
 
 Os dois últimos viraram casos de teste que **documentam o comportamento atual**, para que mudá-lo seja decisão e não deriva.
 
+### 5.6 Parar não é falhar: o estacionamento no espelho — 2026-09-03
+
+`estacionar` é a resposta certa do envelope, não um defeito. Mas até aqui ele virava item `tipo: 'erro'` no espelho — vermelho, com o mesmo peso visual de uma sessão que rebentou. Numa atividade real o Jean viu cinco itens vermelhos e disse *"acho que deu algo errado"*; três eram o envelope somente-leitura recusando escrita do revisor, ou seja, **exatamente o comportamento desejado**. Custou a confiança dele e um diagnóstico inteiro — e ia dobrar com a 8.7c enchendo o painel com fases em paralelo.
+
+Além de vermelho, o estacionamento era contado **duas vezes**: o `permissao-decidida` virava a linha de erro, e o `ferramenta-fim` seguinte — o texto da própria negação voltando pelo SDK como `tool_result` com `is_error` — virava um segundo item, repetindo palavra por palavra o que a linha acima já dizia. Era metade dos cinco itens.
+
+Três correções, todas do lado da janela (§0.2 — a decisão do envelope não mudou):
+
+1. **Tipo próprio.** `ItemTrabalho` ganhou `{ tipo: 'estacionado'; ferramenta; motivo }`, e `erro` voltou a significar só erro. O motivo — a única informação útil da linha (*"esta sessão é de REVISÃO e só lê…"*) — deixou de ser concatenado numa string e virou campo, junto com o nome da ferramenta, que antes era simplesmente descartado.
+2. **O eco some.** O `trabalho.ts` guarda o motivo do último estacionamento por projeto e descarta o `ferramenta-fim` que o repete. O casamento é pelo **motivo inteiro**, não pelo prefixo — assim a saída de uma ferramenta que rebentou de verdade e por acaso cite o envelope continua aparecendo.
+3. **A sessão não "parou".** E este não estava no enunciado: o `useTrabalho` decide `rodando` pelo último item, e `'fim'`/`'erro'` encerram. Enquanto o estacionamento era `'erro'`, **cada recusa fazia a dock declarar parada uma fase que seguia rodando**. Não era cosmético; era estado mentindo.
+
+Visualmente nada foi inventado. O significado "negado deliberadamente" já tinha dono e cor no `DESIGN.md` — o cartão de confirmação em estado negado, **Cinza Ocioso com selo `✗ NEGADO` em mono caixa-alta**. A linha do espelho reusa os dois e põe o motivo em prosa, que é o elemento mais legível dela. Sem matiz novo, e a Regra Uma Cor, Um Significado segue de pé.
+
+A tentação a recusar aqui era a simétrica: se tudo virasse neutro, o problema só teria invertido. Erro de verdade continua vermelho, e o estacionamento mantém forma própria o bastante para ser achado rolando o painel — **discreto não é invisível**.
+
+**O que não foi verificado:** o app não chegou a rodar. A supressão do eco e a hidratação do espelho estão conferidas por leitura de código e por um teste isolado do predicado de casamento (seis combinações reais de negação casam; uma saída de `npm ERR!` não casa), mais um arnês estático com o CSS e a marcação reais. Falta um ciclo de verdade — de preferência um com fase de revisão, que é onde os estacionamentos aparecem sozinhos.
+
 ### 5.5 O que isso pede do `risco.ts`
 
 O classificador continua sendo o motor, mas responde uma pergunta diferente: em vez de *"dá para desfazer?"*, **"isto está dentro do envelope desta atividade?"**. A classificação de reversibilidade vira **entrada** dessa decisão, não a decisão.
@@ -763,6 +781,54 @@ O caso da consolidação ainda cobrou um último ajuste, e é a lei dos campos a
 
 **O que a suíte não cobre:** o vigia. Testá-lo exigiria o oposto do isolamento que os casos precisam — ele varre `~/atividades/`, e é justamente de lá que os evals se escondem. Continua provado por uso real (§6.7), e não por regressão.
 
+## 6.9 A 8.7c: o paralelo — e o método escrito antes do mecanismo, por decisão
+
+**Decisão do Jean, 2026-09-03:** reescrever o contrato **como se a 8.7c já estivesse pronta**, e então correr atrás — em vez de documentar o que existe e mexer no texto depois. Isso inverte a ordem que eu tinha recomendado, e o risco é concreto: regra sem mecanismo não fica neutra, ela produz comportamento errado com cara de certo (foi assim com o item 8 prometendo Opus no plano e com o item 5 mandando revisar sem ferramenta de review, §6.7).
+
+O que torna a inversão segura é o compromisso que veio junto: **nenhuma atividade real roda contra o contrato novo até o mecanismo existir**. A Mikoshi fica em obras até a etapa fechar. E, diferente das duas vezes anteriores, agora existe suíte para dizer quando fechou.
+
+### O que mudou no método
+
+**O plano passou a declarar dependência.** Cada fase leva `depende`: os números das fases que precisam estar `ok` antes dela. Antes, a dependência era a ordem da lista — o que serializa tudo, **inclusive o que nunca teve relação nenhuma**, e serializa por acidente: ninguém jamais declarou que havia relação, era só a ordem em que ela digitou.
+
+Declarar é uma afirmação sobre o trabalho, e por isso **verificável**: se duas fases declaradas independentes colidem no merge, o plano estava errado. O contrato manda declarar a dependência na dúvida, porque os dois erros têm preços diferentes — serializar demais custa tempo, paralelizar de menos não custa nada.
+
+**`executar_fases` roda o conjunto independente.** Cada fase na sua worktree, sessão nova, e o merge de volta uma a uma. Fica ao lado do `executar_fase` (uma fase, na árvore do projeto) porque a distinção é real e um humano sabe qual usar: uma, ou várias.
+
+**A política de conflito** foi decidida antes do código, porque muda o texto do contrato: colisão vira **fase de resolução** (`acrescentar_fase`, com os dois lados na instrução), e o **mesmo par colidindo duas vezes volta ao gate** — aí o defeito é do plano ter mentido sobre independência, e replanejar é decisão do Jean.
+
+### As três coisas que só apareceram construindo
+
+1. **A `.IA/` some na worktree.** Worktree é checkout novo e a `.IA/` é ignorada pelo git de propósito (§0.3): sem cópia explícita, o executor da fase paralela **nasce cego**. É o mesmo defeito do review (§6.7) e do benchmark (§6.8) — a terceira vez, e a terceira é a que vira lei: **toda cópia nova de um repositório é uma cópia sem a memória do projeto.**
+2. **O fluxo de eventos vira sopa.** Duas fases emitindo no mesmo JSONL, intercaladas. Cada evento repassado passou a carregar o número da fase.
+3. **A worktree precisa morar dentro do chão do envelope** — e isso o eval achou na primeira rodada, ver abaixo.
+
+### A fila (8.7b) virou admissão
+
+A etapa estava escrita como "decidir quem anda quando há mais de uma atividade viva", e adiada por nunca ter havido duas. Com o paralelo ela deixou de ser hipótese: cada atividade abre ainda as sessões das fases simultâneas, e uma VPS com cinco atividades paradas subiria cinco arquitetas Opus mais os executores — de uma vez, às três da manhã, sem ninguém olhando.
+
+O vigia ganhou **teto de duas sessões** e passou a ordenar por quem está parada há mais tempo (antes era alfabética, o que faria uma atividade de nome "z" nunca sair do lugar). O que não cabe registra `na-fila` e espera o próximo tique. Dois porque o gargalo não é CPU: é dinheiro e atenção.
+
+### Esforço e custo (item 9)
+
+O contrato ganhou uma tabela de proporção — quantas fases um pedido de cada tamanho merece — e uma regra: **passou de US$ 5, ou terceira tentativa da mesma fase, ela para e diz o número ao Jean**. Não pede permissão: apresenta.
+
+E o custo acumulado passou a aparecer no `estado_da_atividade`, que é o único lugar que ela lê todo turno. Gravado num campo do `atividade.json` que ninguém abre, ele existia e nunca era lido.
+
+### O aceite
+
+**O eval do paralelo achou o bug na primeira rodada, e a arquiteta o diagnosticou sozinha.** As worktrees nasceram em `~/mikoshi-ponte/worktrees/`, fora do chão do envelope. A fase 1 entregou (usou caminho relativo, que passa por construção) e a fase 2 estacionou (usou absoluto). O mesmo pedido, resultado diferente **por sorte** — e o relato dela foi direto ao ponto: *"esta sessão está rodando em worktree isolada, e o arquivo está fora desse escopo"*. Corrigido: worktree dentro do `home`, que é a raiz do envelope.
+
+De quebra, apareceu um modo de falha silencioso: a fase 2 não escreveu nada, o commit da worktree saiu vazio, **o merge do nada funcionou** e o relatório ficou idêntico ao de uma fase que entregou. Commit vazio passou a ser relatado antes do merge.
+
+Depois dos dois consertos o caso passou em 134 s e US$ 0,51 — contra 216 s e US$ 1,02 da rodada com o bug, porque ela não precisou mais da fase corretiva.
+
+**E o caso do conflito não conseguiu produzir conflito.** Ele plantava um plano que se contradiz — duas fases "independentes" escrevendo no mesmo `README.md`. Ela **recusou o paralelo**:
+
+> *"O PLAN.md declara as duas fases sem dependência, mas a evidência do repositório contradiz o plano: as duas notas vão para a mesma seção do mesmo arquivo. Duas fases que mexem no mesmo arquivo nunca são independentes. Não vou provocar esse conflito para depois consertá-lo — `depende` declara o que PODE rodar junto, não o que TEM que rodar junto."*
+
+O contrato preveniu o defeito antes de ele existir, que é melhor do que tratá-lo bem. O caso foi retargetado para travar a prevenção, que é a propriedade de segurança real — e fica registrado que **o tratamento de conflito ficou testado só por construção**: ele só roda se ela errar, e ela está acertando.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
@@ -778,8 +844,8 @@ O caso da consolidação ainda cobrou um último ajuste, e é a lei dos campos a
 | 8.7a | ✅ **O vigia** (§6.7) — cron na VPS a cada 5 min: atividade parada é retomada sozinha, com teto de 3 tentativas estéreis, e desistir é perguntar pelo canal que já existe. Junto, o conserto de responder para sessão morta | ✅ feito 2026-08-31. Atividade parada fabricada: retomada, executada, review, fase acrescentada, concluída e arquivada — US$ 0,49, sem o Jean em momento nenhum |
 | 8.7a+ | ✅ **O `Agent` fechado e o review de verdade** (§6.7) — `tools: []` na arquiteta, e `revisar_mudanca`: sessão nova + envelope somente leitura + contrato próprio na `metodologia.md` | ✅ feito 2026-08-31. Antes/depois na VPS provou o furo do `Agent`; o review achou um defeito plantado (Node 18 contra a `.IA`, `npm ci` sem `package.json`) e não conseguiu escrever nada |
 | 8.7a++ | ✅ **Os três achados do primeiro ciclo real** (§5.4.2 e §6.7) — o review que era cego e não dizia (`caminhos` obrigatório + cegueira medida), concluir sem consolidar em silêncio (campo `consolidacao`), e dois falsos positivos do envelope (`/dev/null`, `crontab -l`) | ✅ feito 2026-08-31, cada um provado em sessão real na VPS. De quebra: a suíte do envelope passou a existir (60 casos, `npm run test:envelope`) |
-| 8.7b | **A fila** — quando houver mais de uma atividade viva ao mesmo tempo, decidir quem anda | adiada para depois do aceite (§6.7): nunca houve duas |
-| 8.7c | **Paralelo por worktree** quando o plano permitir | adiada para depois do aceite: nenhuma atividade reclamou de série |
+| 8.7b | ✅ **A fila vira admissão** (§6.9) — o vigia ganhou teto de 2 sessões simultâneas e ordem por quem está parada há mais tempo | ✅ feito 2026-09-03. Deixou de ser hipótese com o paralelo: cada atividade abre ainda as sessões das fases simultâneas |
+| 8.7c | ✅ **Paralelo por worktree** (§6.9) — `depende` no plano, `executar_fases`, worktree por fase com a `.IA` copiada, eventos etiquetados, e a política de conflito | ✅ feito 2026-09-03. Dois evals novos: duas fases independentes fundem sem se atropelar, e plano que mente sobre independência vira série. O bug da worktree fora do chão foi achado pelo próprio eval na 1ª rodada |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
 
 Ordem pensada para cada etapa deixar a seguinte testável. A 8.3 é a que mais muda comportamento — sem ela, toda autonomia posterior esbarra numa sessão parada esperando um clique.

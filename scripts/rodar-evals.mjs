@@ -178,6 +178,10 @@ function carregarCasos(filtro) {
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .filter((n) => !filtro.length || filtro.includes(n))
+    // Pasta sem `caso.json` nao e caso: `evals/bench/` guarda a tarefa canonica
+    // do benchmark (`tarefa.json`), que roda por `npm run bench` e tem outro
+    // formato. Sem esta linha a suite inteira morria com ENOENT ao varrer.
+    .filter((n) => existsSync(join(DIR_CASOS, n, 'caso.json')))
     .sort()
     .map((n) => {
       const caso = JSON.parse(readFileSync(join(DIR_CASOS, n, 'caso.json'), 'utf8'))

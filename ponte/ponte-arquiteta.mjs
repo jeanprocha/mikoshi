@@ -307,6 +307,10 @@ async function main({ pedido, projeto, home }) {
     'aprovar_plano',
     'perguntar_ao_jean',
     'executar_fase',
+    // O paralelo da 8.7c: fases independentes ao mesmo tempo, cada uma na sua
+    // worktree. Precisa estar NOMEADA aqui — a lista e fechada e ferramenta
+    // nova nasce negada.
+    'executar_fases',
     // O review de verdade (8.7a): sessão nova, somente leitura. Entrou junto
     // com o bloqueio do `Agent` — sem ela a metodologia pediria um passo sem
     // nenhum caminho.

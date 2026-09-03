@@ -53,6 +53,14 @@ export type ItemTrabalho =
   /** A saída real do comando/ferramenta — sem isto o espelho só narrava "usando X…". */
   | { tipo: 'saida'; em: number; texto: string; erro: boolean }
   | { tipo: 'fim'; em: number; resultado: string; custoUsd: number }
+  /**
+   * O envelope (docs/G8-MIKOSHI-SERVIDOR.md §5) negou a ferramenta e a sessão
+   * seguiu. NÃO é erro: é o comportamento desejado sendo visto acontecer.
+   * Tinha tipo 'erro' até a 8.7b, e o preço foi confiança — cinco itens
+   * vermelhos num painel, três deles o envelope somente-leitura funcionando,
+   * e o Jean lendo "acho que deu algo errado" (2026-09-03).
+   */
+  | { tipo: 'estacionado'; em: number; ferramenta: string; motivo: string }
   | { tipo: 'erro'; em: number; mensagem: string }
 
 export type MikoshiEvent =

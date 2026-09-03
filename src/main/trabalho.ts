@@ -257,6 +257,8 @@ export class TrabalhoService {
   private atividadeAtiva: ResumoAtividade = null
   /** Pergunta parada por projeto (§C) — o que a UI e a conversa precisam ver. */
   private perguntas = new Map<string, PerguntaDaArquiteta>()
+  /** Motivo do último estacionamento por projeto — só para reconhecer o eco dele no `ferramenta-fim`. */
+  private ultimoEstacionamento = new Map<string, string>()
 
   constructor(private opts: Opcoes) {}
 
@@ -1204,6 +1206,8 @@ export class TrabalhoService {
         break
 
       case 'ferramenta-fim':
+        // Um estacionamento já virou item logo acima; este é o eco dele.
+        if (this.ecoDeEstacionamento(projeto.apelido, msg.saida, msg.erro)) break
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'saida',
           em: Date.now(),
@@ -1386,11 +1390,33 @@ export class TrabalhoService {
   /** Estacionamento (§5.3): o log e o espelho são como o Jean fica sabendo sem estar presente. */
   private registrarEstacionamento(apelido: string, toolName: string, motivo: string): void {
     this.opts.log.write('trabalho-estacionado', { apelido, toolName, motivo })
+    // Guarda o motivo para reconhecer o eco: o SDK devolve a negação como
+    // tool_result com is_error, que volta como 'ferramenta-fim' e viraria um
+    // SEGUNDO item — o mesmo fato contado duas vezes, e a segunda em cor de
+    // problema. Ver `ecoDeEstacionamento`.
+    this.ultimoEstacionamento.set(apelido, motivo)
     this.registrarNoEspelho(apelido, {
-      tipo: 'erro',
+      tipo: 'estacionado',
       em: Date.now(),
-      mensagem: `fora do envelope: ${motivo}`
+      ferramenta: toolName,
+      motivo
     })
+  }
+
+  /**
+   * O `ferramenta-fim` que chega logo depois de um estacionamento é o texto da
+   * própria negação voltando pelo SDK ("Fora do envelope desta sessão: …",
+   * "Fora do papel da arquiteta: …"). Casar pelo MOTIVO, e não pelo prefixo,
+   * é o que impede engolir a saída de uma ferramenta que rebentou de verdade
+   * e por acaso cite o envelope: o motivo é uma frase inteira e específica,
+   * montada aqui mesmo, poucos milissegundos antes.
+   */
+  private ecoDeEstacionamento(apelido: string, saida: string, erro: boolean): boolean {
+    if (!erro) return false
+    const motivo = this.ultimoEstacionamento.get(apelido)
+    if (!motivo || !saida.includes(motivo)) return false
+    this.ultimoEstacionamento.delete(apelido)
+    return true
   }
 
   /**

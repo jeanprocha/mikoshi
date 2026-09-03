@@ -35,6 +35,23 @@ export type Fase = {
    * Jean cobrar). Aqui vira trilho, como o resto das travas desta classe.
    */
   teste: string
+  /**
+   * De quais fases esta depende — números, e é o que decide o que roda junto
+   * (etapa 8.7c).
+   *
+   * Antes da 8.7c a ordem da lista ERA a dependência: a fase só podia começar
+   * se a anterior estivesse `ok`. Isso serializa tudo, inclusive o que não tem
+   * relação nenhuma — e serializa por acidente, porque ninguém nunca declarou
+   * que havia relação. Aqui a dependência passa a ser afirmação explícita da
+   * arquiteta, e por isso **verificável**: se duas fases declaradas
+   * independentes colidem no merge, o plano estava errado.
+   *
+   * Vazio significa "não depende de nada" e é o que libera o paralelo. O
+   * contrato manda declarar a dependência na dúvida, porque os dois erros têm
+   * preços muito diferentes: serializar demais custa tempo, paralelizar de
+   * menos não custa nada.
+   */
+  depende: number[]
   estado: EstadoFase
   /** Sobe a cada nova tentativa da MESMA fase (docs/G7.6-ATIVIDADES.md §1: "a tentativa nova aparece, não se esconde"). */
   tentativa: number
@@ -481,7 +498,9 @@ export class AtividadeService {
   }
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
-  definirFases(fases: Array<{ nome: string; instrucao: string; teste: string }>): {
+  definirFases(
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[] }>
+  ): {
     ok: boolean
     mensagem: string
   } {
@@ -500,11 +519,32 @@ export class AtividadeService {
     if (fases.length === 0) return { ok: false, mensagem: 'o plano precisa de pelo menos uma fase' }
     const revisao = a.fases.length > 0
 
+    // O número da fase é a posição na lista que ela mandou — e é por isso que
+    // o `depende` do plano inicial pode referenciar posições: as duas coisas
+    // coincidem aqui, e só aqui (em `acrescentarFases` o número já é outro).
+    const total = fases.length
+    for (let i = 0; i < total; i++) {
+      for (const d of fases[i].depende ?? []) {
+        if (d < 1 || d > total) {
+          return { ok: false, mensagem: `a fase ${i + 1} depende da fase ${d}, que não existe no plano` }
+        }
+        if (d === i + 1) return { ok: false, mensagem: `a fase ${i + 1} não pode depender de si mesma` }
+        // Dependência só aponta para TRÁS. Não é gosto: o número é a posição, e
+        // depender de quem vem depois é um ciclo escrito de outro jeito.
+        if (d > i + 1) {
+          return {
+            ok: false,
+            mensagem: `a fase ${i + 1} depende da fase ${d}, que vem depois dela — dependência aponta para trás, e a ordem da lista é a ordem em que você quer que rodem`
+          }
+        }
+      }
+    }
     a.fases = fases.map((f, i) => ({
       numero: i + 1,
       nome: f.nome,
       instrucao: f.instrucao,
       teste: f.teste,
+      depende: [...new Set(f.depende ?? [])].sort((x, y) => x - y),
       estado: 'pendente',
       tentativa: 1
     }))
@@ -534,7 +574,7 @@ export class AtividadeService {
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
       )
       .join('\n')
   }
@@ -567,7 +607,7 @@ export class AtividadeService {
    *   ordem passaria a contar uma história que não aconteceu.
    */
   acrescentarFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[] }>,
     motivo: string,
     depoisDa?: number
   ): { ok: boolean; mensagem: string } {
@@ -602,11 +642,22 @@ export class AtividadeService {
     }
 
     let proximo = a.fases.reduce((max, f) => Math.max(max, f.numero), 0)
+    // O `depende` aqui referencia numeros de fases que JA existem — ao
+    // contrario do plano inicial, onde numero e posicao coincidem.
+    const numerosExistentes = new Set(a.fases.map((f) => f.numero))
+    for (const f of fases) {
+      for (const d of f.depende ?? []) {
+        if (!numerosExistentes.has(d)) {
+          return { ok: false, mensagem: `a fase nova depende da fase ${d}, que nao existe neste plano` }
+        }
+      }
+    }
     const novas: Fase[] = fases.map((f) => ({
       numero: ++proximo,
       nome: f.nome,
       instrucao: f.instrucao,
       teste: f.teste,
+      depende: [...new Set(f.depende ?? [])].sort((x, y) => x - y),
       estado: 'pendente',
       tentativa: 1
     }))
@@ -617,7 +668,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}`
+          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois
@@ -682,21 +733,50 @@ export class AtividadeService {
     if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} já está concluída` }
     if (fase.estado === 'em-curso')
       return { ok: false, mensagem: `a fase ${numero} já está em curso` }
-    // A anterior é a que vem antes NA LISTA, não a de número − 1: desde a 8.5
-    // o número é identidade e não posição, então uma fase acrescentada no meio
-    // tem número maior que a que a sucede (ver `Fase.numero`).
-    const anterior = indice > 0 ? a.fases[indice - 1] : undefined
-    if (anterior && anterior.estado !== 'ok') {
+    // A trava passou a ser a DEPENDÊNCIA DECLARADA, não a posição na lista
+    // (etapa 8.7c). Antes, a fase só podia começar se a anterior estivesse
+    // `ok` — o que serializava tudo, inclusive o que nunca teve relação
+    // nenhuma, e serializava por acidente: ninguém jamais declarou que havia
+    // relação, era só a ordem em que a arquiteta digitou.
+    //
+    // O `indice` continua importando para a ORDEM de leitura do plano; para
+    // poder rodar, o que vale é `depende`.
+    const faltando = (fase.depende ?? [])
+      .map((d) => a.fases.find((f) => f.numero === d))
+      .filter((f): f is Fase => !!f && f.estado !== 'ok')
+    if (faltando.length) {
       return {
         ok: false,
-        // `anterior.numero`, e não `numero - 1`: com a 8.5 o número é
-        // identidade, então a fase que vem antes na lista pode ter qualquer
-        // número — dizer "a fase 1" quando a pendente é a 4 manda a arquiteta
-        // procurar a coisa errada.
-        mensagem: `a fase ${anterior.numero} ("${anterior.nome}") ainda não foi concluída — fases rodam na ordem do plano`
+        mensagem: `a fase ${numero} depende de ${faltando
+          .map((f) => `${f.numero} ("${f.nome}", ${f.estado})`)
+          .join(' e ')} — só começa quando essas estiverem ok`
       }
     }
     return { ok: true, mensagem: 'pode executar', fase, atividade: a }
+  }
+
+  /**
+   * As fases que podem começar AGORA — dependências satisfeitas, ainda
+   * pendentes — e, dentro delas, quais podem rodar juntas.
+   *
+   * Existe para a arquiteta não ter que derivar isso de cabeça a cada turno: o
+   * grafo está no `atividade.json`, e derivar de cabeça é onde ela erraria em
+   * silêncio (e o preço do erro aqui é duas sessões escrevendo no mesmo
+   * arquivo).
+   */
+  fasesProntas(): { prontas: Fase[]; motivoDeQuemNao: string[] } {
+    const a = this.obterAtiva()
+    if (!a) return { prontas: [], motivoDeQuemNao: [] }
+    const ok = new Set(a.fases.filter((f) => f.estado === 'ok').map((f) => f.numero))
+    const prontas: Fase[] = []
+    const motivoDeQuemNao: string[] = []
+    for (const f of a.fases) {
+      if (f.estado !== 'pendente') continue
+      const faltam = (f.depende ?? []).filter((d) => !ok.has(d))
+      if (faltam.length) motivoDeQuemNao.push(`${f.numero} espera ${faltam.join(', ')}`)
+      else prontas.push(f)
+    }
+    return { prontas, motivoDeQuemNao }
   }
 
   marcarFaseEmCurso(numero: number, instrucao: string): void {

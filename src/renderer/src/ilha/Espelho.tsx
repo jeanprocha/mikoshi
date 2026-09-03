@@ -57,6 +57,20 @@ function Item({ item }: { item: ItemTrabalho }): React.JSX.Element | null {
           {item.custoUsd.toFixed(4)}
         </p>
       )
+    case 'estacionado':
+      // Empresta o vocabulário do "negado" do cartão de confirmação (DESIGN.md
+      // › Tool Card): selo ✗ em mono CAIXA ALTA sobre Cinza Ocioso. O mesmo
+      // significado já tinha dono e cor — reusar é o que faz o Jean ler isto
+      // como decisão tomada, e não como algo que quebrou.
+      return (
+        <p className="ilha-espelho-nota ilha-espelho-estacionado">
+          <span className="ilha-espelho-hora">{hora(item.em)}</span>{' '}
+          <span className="mikoshi-mono ilha-espelho-selo">
+            ✗ NEGADO {nomeCurto(item.ferramenta).toUpperCase()}
+          </span>{' '}
+          <span className="ilha-espelho-motivo">{item.motivo}</span>
+        </p>
+      )
     case 'erro':
       return (
         <p className="ilha-espelho-nota ilha-espelho-erro">

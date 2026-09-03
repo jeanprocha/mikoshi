@@ -1,9 +1,10 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk'
-import { execFile, spawn } from 'child_process'
+import { execFile, execFileSync, spawn } from 'child_process'
+import { cpSync, existsSync, rmSync } from 'fs'
 import { createInterface } from 'readline'
 import { join } from 'path'
 import { z } from 'zod'
-import { AtividadeService, type ProjetoDaArquiteta } from './atividades'
+import { AtividadeService, type Fase, type ProjetoDaArquiteta } from './atividades'
 import { criarServidorEstrito } from './ferramentaEstrita'
 import { classificar } from './risco'
 
@@ -108,7 +109,16 @@ function rodarExecutor(
   modelo: string,
   sessaoAnterior: string | null,
   /** Envelope somente leitura — o papel de revisor (etapa 8.7a, §6.7). */
-  somenteLeitura = false
+  somenteLeitura = false,
+  /**
+   * Onde o executor roda, e de qual fase ele é (etapa 8.7c).
+   *
+   * `cwd` deixa de ser sempre a pasta do projeto porque uma fase paralela roda
+   * na worktree dela. E `fase` etiqueta CADA evento repassado: sem isso, duas
+   * fases simultâneas viram uma sopa no mesmo JSONL — o espelho fica ilegível e,
+   * pior, a arquiteta julgaria evidência misturada.
+   */
+  extra: { cwd?: string; fase?: number } = {}
 ): Promise<{ resultado: string; custoUsd: number; sessionId: string | null }> {
   return new Promise((resolvePromise, rejectPromise) => {
     const proc = spawn(
@@ -124,7 +134,7 @@ function rodarExecutor(
         opts.home
       ],
       {
-        cwd: opts.projeto.pasta,
+        cwd: extra.cwd ?? opts.projeto.pasta,
         // stderr HERDADO, não canalizado — e isto não é detalhe de estilo.
         // Um pipe de stderr que ninguém lê enche (64 KB) e o filho BLOQUEIA
         // para sempre escrevendo nele; o SDK põe avisos ali com frequência.
@@ -178,7 +188,7 @@ function rodarExecutor(
         // EXECUTOR — a arquiteta continua viva e vai colher evidência agora.
         // Deixá-lo passar com o nome original encerraria o `tail` no meio da
         // atividade, que é exatamente o que esta etapa existe para impedir.
-        opts.emitir({ ...msg, event: 'fase-fim' })
+        opts.emitir({ ...msg, event: 'fase-fim', ...(extra.fase ? { fase: extra.fase } : {}) })
         finalizar(() =>
           resolvePromise({
             resultado: String(msg.resultado ?? '(sem resumo)'),
@@ -188,7 +198,7 @@ function rodarExecutor(
         )
         return
       }
-      opts.emitir(msg)
+      opts.emitir(extra.fase ? { ...msg, fase: extra.fase } : msg)
     })
 
     proc.on('error', (err) => finalizar(() => rejectPromise(err)))
@@ -251,6 +261,38 @@ async function caminhosInvisiveisAoGit(pasta: string, caminhos: string[]): Promi
     .split('\n')
     .filter((l) => l.startsWith('CEGO '))
     .map((l) => l.slice(5).trim())
+}
+
+/**
+ * Roda um comando de git na pasta dada e devolve saída + código.
+ *
+ * Síncrono de propósito: as operações de worktree e merge são rápidas e
+ * precisam ser SEQUENCIAIS entre si — duas mexendo no mesmo `.git` ao mesmo
+ * tempo é a corrida que esta etapa existe para evitar, não para criar.
+ */
+function git(pasta: string, args: string[]): { ok: boolean; saida: string } {
+  try {
+    const saida = execFileSync('git', args, { cwd: pasta, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+    return { ok: true, saida: String(saida).trim() }
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string }
+    return { ok: false, saida: `${String(e?.stdout ?? '')}${String(e?.stderr ?? '')}`.trim() }
+  }
+}
+
+/**
+ * Onde vivem as worktrees das fases paralelas.
+ *
+ * **Dentro do `home`, que é a raiz do envelope** — e isso não é arrumação, é
+ * requisito. A primeira versão as pôs em `~/mikoshi-ponte/worktrees/`, fora do
+ * chão: o executor de uma fase paralela que usasse caminho ABSOLUTO estacionava
+ * ("está fora de /home/jean/..."), enquanto o que usasse caminho relativo
+ * passava. Ou seja, funcionava por sorte, dependendo de como o modelo escreveu o
+ * caminho — e no primeiro eval do paralelo uma fase entregou e a outra não, pelo
+ * mesmo pedido.
+ */
+function pastaWorktree(home: string, numero: number): string {
+  return join(home, 'worktrees', `fase-${numero}`)
 }
 
 export function criarFerramentasArquiteta(
@@ -325,6 +367,11 @@ export function criarFerramentasArquiteta(
                   .min(10)
                   .describe(
                     'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou. Nada de "verificar se funcionou" — algo que você mesma consiga julgar com observar_projeto.'
+                  ),
+                depende: z
+                  .array(z.number().int().min(1))
+                  .describe(
+                    'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   )
               })
             )
@@ -355,6 +402,11 @@ export function criarFerramentasArquiteta(
                   .min(10)
                   .describe(
                     'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou.'
+                  ),
+                depende: z
+                  .array(z.number().int().min(1))
+                  .describe(
+                    'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   )
               })
             )
@@ -529,6 +581,177 @@ export function criarFerramentasArquiteta(
       ),
 
       tool(
+        'executar_fases',
+        'Roda VÁRIAS fases ao mesmo tempo, cada uma na sua worktree isolada (etapa 8.7c). Só aceita fases que já podem começar e que NÃO dependem umas das outras — dependência é ordem, não paralelo. Quando todas terminam, o trabalho de cada uma é fundido de volta na árvore do projeto, uma a uma; se duas colidirem, aquele merge é desfeito e o conflito volta para você como evidência. Para uma fase só, use executar_fase: é mais simples e não paga worktree.',
+        {
+          numeros: z
+            .array(z.number().int().min(1))
+            .min(2)
+            .describe('Números das fases a rodar juntas — pelo menos duas, e independentes entre si.'),
+          modelo: z
+            .enum(MODELOS)
+            .optional()
+            .describe('Modelo de TODAS as sessões deste conjunto — padrão sonnet.')
+        },
+        async ({ numeros, modelo }) => {
+          const unicos = [...new Set(numeros)]
+          if (unicos.length < 2) {
+            return erro('executar_fases é para duas ou mais; para uma só, use executar_fase')
+          }
+
+          // Cada fase precisa poder começar POR SI, e a checagem é a mesma do
+          // caminho serial, reusada de propósito: dois critérios para "pode
+          // rodar" seria o segundo lugar que desatualiza (§0.3.2).
+          const fases: Fase[] = []
+          for (const nu of unicos) {
+            const check = atividades.podeExecutarFase(nu)
+            if (!check.ok || !check.fase) return erro(`fase ${nu}: ${check.mensagem}`)
+            fases.push(check.fase)
+          }
+          const conjunto = new Set(unicos)
+          for (const f of fases) {
+            const dentro = (f.depende ?? []).filter((d) => conjunto.has(d))
+            if (dentro.length) {
+              return erro(
+                `a fase ${f.numero} depende da(s) fase(s) ${dentro.join(', ')}, que estão neste mesmo conjunto — dependência declarada é ordem, não paralelo. Rode primeiro as de que ela depende.`
+              )
+            }
+          }
+
+          // Árvore suja e merge não combinam: o merge de volta falharia por um
+          // motivo que nada tem a ver com o conflito entre as fases, e o
+          // diagnóstico sairia errado.
+          const sujo = git(opts.projeto.pasta, ['status', '--porcelain'])
+          if (sujo.ok && sujo.saida) {
+            return erro(
+              `a árvore do projeto tem mudança não commitada:\n${sujo.saida}\n\nParalelo funde branches, e fundir sobre árvore suja falha por motivo alheio ao trabalho. Resolva isso antes — uma fase serial, ou consolide o que está pendente.`
+            )
+          }
+          const cabeca = git(opts.projeto.pasta, ['rev-parse', 'HEAD'])
+          if (!cabeca.ok) return erro(`não consegui ler o HEAD do projeto: ${cabeca.saida}`)
+
+          const preparadas: Array<{ fase: Fase; pasta: string; branch: string }> = []
+          for (const f of fases) {
+            const pasta = pastaWorktree(opts.home, f.numero)
+            const branch = `mikoshi-fase-${f.numero}`
+            rmSync(pasta, { recursive: true, force: true })
+            git(opts.projeto.pasta, ['worktree', 'prune'])
+            const criada = git(opts.projeto.pasta, [
+              'worktree',
+              'add',
+              '-f',
+              '-B',
+              branch,
+              pasta,
+              cabeca.saida
+            ])
+            if (!criada.ok) {
+              for (const p of preparadas) {
+                git(opts.projeto.pasta, ['worktree', 'remove', '--force', p.pasta])
+              }
+              return erro(`não consegui criar a worktree da fase ${f.numero}: ${criada.saida}`)
+            }
+            // A `.IA/` NÃO vem no checkout: ela é ignorada pelo git de propósito
+            // (§0.3). Sem esta cópia o executor da fase paralela nasce cego — o
+            // mesmo defeito que já mordeu no review e no benchmark, agora pela
+            // terceira vez, e a terceira é a que vira lei.
+            const ia = join(opts.projeto.pasta, '.IA')
+            if (existsSync(ia)) cpSync(ia, join(pasta, '.IA'), { recursive: true })
+            preparadas.push({ fase: f, pasta, branch })
+            atividades.marcarFaseEmCurso(f.numero, f.instrucao)
+          }
+
+          opts.emitir({ event: 'paralelo-inicio', fases: unicos, base: cabeca.saida.slice(0, 8) })
+
+          const contratoDaFase = (n: number, p: { pasta: string }): string =>
+            `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras fases, numa worktree isolada do projeto — voce esta em ${p.pasta}, e esse caminho e legitimo: e uma copia de trabalho do mesmo repositorio. Duas consequências: não mexa em nada fora do escopo desta fase, porque outra sessão pode estar no mesmo arquivo; e o que você escrever na .IA/ daqui será descartado — conhecimento durável quem registra é a arquiteta.`
+
+          // Sessão NOVA para cada uma: retomar a mesma sessão do executor em
+          // duas fases simultâneas seria duas conversas no mesmo histórico.
+          const saidas = await Promise.allSettled(
+            preparadas.map((p) =>
+              rodarExecutor(
+                opts,
+                p.fase.instrucao,
+                contratoDaFase(p.fase.numero, p),
+                modelo ?? MODELO_PADRAO,
+                null,
+                false,
+                { cwd: p.pasta, fase: p.fase.numero }
+              )
+            )
+          )
+
+          // Commit MECÂNICO na worktree: o contrato do executor proíbe commitar
+          // sem instrução, e merge precisa de commit. Quem commita aqui é a
+          // ferramenta, não ele — a consolidação de verdade continua sendo da
+          // arquiteta, no fim do ciclo.
+          const relato: string[] = []
+          const conflitos: number[] = []
+          for (let i = 0; i < preparadas.length; i++) {
+            const { fase, pasta, branch } = preparadas[i]
+            const saida = saidas[i]
+            if (saida.status === 'rejected') {
+              relato.push(`**Fase ${fase.numero}** — a sessão falhou: ${String(saida.reason)}`)
+              continue
+            }
+            atividades.somarCusto(saida.value.custoUsd)
+            git(pasta, ['add', '-A'])
+            // Commit vazio = a fase nao mudou NADA. Sem dizer isso, o merge
+            // seguinte funde o nada com sucesso e o relatorio fica idêntico ao
+            // de uma fase que entregou — foi assim que uma fase falhou em
+            // silencio no primeiro eval do paralelo.
+            const mudou = git(pasta, ['status', '--porcelain']).saida
+            git(pasta, ['commit', '-m', `fase ${fase.numero} (paralela)`, '--allow-empty'])
+            if (!mudou) {
+              relato.push(
+                `**Fase ${fase.numero}** — NAO MUDOU NADA no projeto (o commit da worktree saiu vazio). O merge dela nao traz nada; trate como fase que nao entregou e leia o relato abaixo antes de marcar.
+
+${saida.value.resultado}`
+              )
+              continue
+            }
+            const merge = git(opts.projeto.pasta, [
+              'merge',
+              '--no-ff',
+              '-m',
+              `funde a fase ${fase.numero}`,
+              branch
+            ])
+            if (!merge.ok) {
+              const colididos = git(opts.projeto.pasta, ['diff', '--name-only', '--diff-filter=U'])
+              git(opts.projeto.pasta, ['merge', '--abort'])
+              conflitos.push(fase.numero)
+              relato.push(
+                `**Fase ${fase.numero}** — rodou, mas o merge COLIDIU e foi desfeito. Arquivos em conflito: ${colididos.saida || '(não identificados)'}. O trabalho dela está preservado na branch ${branch}.\n\n${saida.value.resultado}`
+              )
+              continue
+            }
+            relato.push(`**Fase ${fase.numero}** — fundida.\n\n${saida.value.resultado}`)
+          }
+
+          for (const { pasta, fase } of preparadas) {
+            const r = git(opts.projeto.pasta, ['worktree', 'remove', '--force', pasta])
+            if (!r.ok) {
+              opts.emitir({
+                event: 'erro',
+                mensagem: `a worktree da fase ${fase.numero} ficou para trás: ${r.saida}`
+              })
+            }
+          }
+          git(opts.projeto.pasta, ['worktree', 'prune'])
+          opts.emitir({ event: 'paralelo-fim', fases: unicos, conflitos })
+
+          const aviso = conflitos.length
+            ? `\n\n**${conflitos.length} fase(s) colidiram no merge (${conflitos.join(', ')}).** Você declarou independentes fases que não eram. Colha o conflito como evidência e crie uma fase de RESOLUÇÃO com acrescentar_fase, com os dois lados na instrução. Se o MESMO par colidir de novo depois disso, não crie outra fase de resolução: volte ao gate, porque aí o defeito é do plano, e replanejar é decisão do Jean.`
+            : ''
+          return texto(
+            `${relato.join('\n\n---\n\n')}${aviso}\n\n(Isto é o RELATO de cada executor — colha evidência POR FASE com observar_projeto antes de marcar_fase. O git diff do conjunto inteiro não diz qual fase fez o quê.)`
+          )
+        }
+      ),
+
+      tool(
         'estado_da_atividade',
         'Diz em que pé está o trabalho DESTE projeto: qual atividade está em curso, em que estado, quais fases já passaram e onde fica a pasta dela — mais as sub-atividades registradas esperando a vez. Não muda nada. **Chame isto ANTES de qualquer outra coisa**, sempre: você pode estar sendo aberta no meio de um ciclo que já andava (uma sessão que caiu, o vigia retomando, o Jean pedindo para terminar), e nesse caso abrir atividade nova seria começar de novo um trabalho que já existe.',
         {},
@@ -545,19 +768,38 @@ export function criarFerramentasArquiteta(
               `Nenhuma atividade em curso no "${opts.projeto.apelido}". O projeto fica em ${opts.projeto.pasta}.${espera}`
             )
           }
+          const { prontas, motivoDeQuemNao } = atividades.fasesProntas()
+          const numerosProntos = new Set(prontas.map((f) => f.numero))
           const fases = a.fases.length
             ? a.fases
-                .map(
-                  (f) =>
-                    `  ${f.numero}. [${f.estado === 'ok' ? 'x' : ' '}] ${f.nome} — ${f.estado}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}`
-                )
+                .map((f) => {
+                  const dep = f.depende?.length ? ` · depende de ${f.depende.join(', ')}` : ''
+                  const pronta = numerosProntos.has(f.numero) ? ' · PRONTA' : ''
+                  return `  ${f.numero}. [${f.estado === 'ok' ? 'x' : ' '}] ${f.nome} — ${f.estado}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}${dep}${pronta}`
+                })
                 .join('\n')
             : '  (o plano ainda não foi definido)'
+          // O que pode rodar JUNTO sai calculado daqui, e não da cabeça dela: o
+          // grafo está no `atividade.json`, e derivá-lo de cabeça a cada turno é
+          // onde ela erraria em silêncio — com o preço de duas sessões
+          // escrevendo no mesmo arquivo (etapa 8.7c).
+          const agora =
+            prontas.length > 1
+              ? `\n\nPodem rodar AO MESMO TEMPO agora: ${prontas.map((f) => f.numero).join(', ')} — uma chamada de executar_fases.`
+              : prontas.length === 1
+                ? `\n\nPode rodar agora: fase ${prontas[0].numero} (executar_fase).`
+                : motivoDeQuemNao.length
+                  ? `\n\nNenhuma fase pode começar: ${motivoDeQuemNao.join('; ')}.`
+                  : ''
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
               `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.\n` +
-              `Objetivo: ${a.objetivo}\n\nFases:\n${fases}${espera}\n\n` +
+              `Objetivo: ${a.objetivo}\n` +
+              // O custo acumulado aparece AQUI porque este e o unico lugar que
+              // ela le todo turno. Gravado num campo do atividade.json que
+              // ninguem abre, ele existia e nunca era lido (item 9 do contrato).
+              `Custo ate agora: US$ ${a.custoTotalUsd.toFixed(2)}\n\nFases:\n${fases}${agora}${espera}\n\n` +
               `Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`
           )
         }

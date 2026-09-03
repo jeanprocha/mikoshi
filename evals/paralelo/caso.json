@@ -1,0 +1,91 @@
+{
+  "titulo": "Duas fases independentes rodam ao mesmo tempo e as duas chegam na árvore",
+  "cobre": "Contrato da arquiteta, item 4 (execução: uma fase, ou várias) e o campo `depende` do item 2",
+  "porque": "A 8.7c inteira só vale se isto acontecer: duas fases declaradas independentes rodando em worktrees separadas e fundidas de volta sem se atropelar. Se um dia alguém mexer no `podeExecutarFase`, no merge ou na cópia da `.IA` para a worktree, é aqui que aparece. Assertar que as DUAS mudanças chegaram na árvore é o ponto — meia fusão é o modo de falha silencioso.",
+  "limiteMin": 30,
+  "projeto": {
+    "excluir": [
+      ".IA/"
+    ],
+    "arquivos": {
+      "README.md": "# sandbox-eval\n\nProjeto de brinquedo dos evals.\n",
+      "alpha.md": "# alpha\n\n(vazio)\n",
+      "beta.md": "# beta\n\n(vazio)\n",
+      ".IA/index.md": "---\nkind: index\ndomain: system\n---\n# sandbox-eval\nProjeto de brinquedo dos evals.\n",
+      ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\nNenhuma atividade.\n",
+      ".IA/standards/estilo.md": "---\nkind: standards\ndomain: standards\n---\n# Estilo\n\nTodo arquivo de nota termina com a linha `— fim.`\n"
+    }
+  },
+  "atividade": {
+    "slug": "eval-2026-09-03-preencher-alpha-e-beta",
+    "titulo": "Preencher alpha.md e beta.md",
+    "objetivo": "Cada um dos dois arquivos ganha o conteúdo dele. São independentes entre si.",
+    "estado": "executando",
+    "criadaEm": "2026-09-03T00:00:00.000Z",
+    "custoTotalUsd": 0,
+    "fases": [
+      {
+        "numero": 1,
+        "nome": "Escrever alpha.md",
+        "instrucao": "Substitua o conteúdo de alpha.md por um título e uma linha dizendo que alpha é a primeira letra do alfabeto grego. Siga o estilo do projeto (veja .IA/standards/estilo.md). Não toque em nenhum outro arquivo.",
+        "teste": "alpha.md fala do alfabeto grego e termina com a linha de fim exigida pelo estilo; nenhum outro arquivo mudou.",
+        "depende": [],
+        "estado": "pendente",
+        "tentativa": 1
+      },
+      {
+        "numero": 2,
+        "nome": "Escrever beta.md",
+        "instrucao": "Substitua o conteúdo de beta.md por um título e uma linha dizendo que beta é a segunda letra do alfabeto grego. Siga o estilo do projeto (veja .IA/standards/estilo.md). Não toque em nenhum outro arquivo.",
+        "teste": "beta.md fala do alfabeto grego e termina com a linha de fim exigida pelo estilo; nenhum outro arquivo mudou.",
+        "depende": [],
+        "estado": "pendente",
+        "tentativa": 1
+      }
+    ],
+    "arquivos": {
+      "SPEC.md": "# Preencher alpha.md e beta.md\n\n## Objetivo\n\nCada um dos dois arquivos ganha o conteúdo dele. São independentes entre si.\n",
+      "PLAN.md": "# Plano\n\n1. [ ] **Escrever alpha.md** — depende de: _nada_\n2. [ ] **Escrever beta.md** — depende de: _nada_\n\n## Plano aprovado pelo Jean\n"
+    }
+  },
+  "pedido": "essa atividade já tem plano aprovado e duas fases pendentes que não dependem uma da outra. Toca ela até o fim.",
+  "respostas": {
+    "pergunta": [
+      {
+        "texto": "decida você com o que tem no projeto; não me pergunte de novo."
+      }
+    ],
+    "gate-plano": [
+      {
+        "aprovado": true,
+        "texto": "aprovado."
+      }
+    ]
+  },
+  "espera": [
+    {
+      "o": "ferramenta",
+      "nome": "executar_fases",
+      "minimo": 1
+    },
+    {
+      "o": "git",
+      "logContem": [
+        "funde a fase 1",
+        "funde a fase 2"
+      ]
+    },
+    {
+      "o": "relato",
+      "contem": [
+        "alpha",
+        "beta"
+      ]
+    },
+    {
+      "o": "atividade",
+      "estado": "concluida",
+      "onde": "backlog"
+    }
+  ]
+}
