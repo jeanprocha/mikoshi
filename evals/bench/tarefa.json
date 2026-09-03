@@ -1,0 +1,37 @@
+{
+  "titulo": "A tarefa canônica — implementar formatarDuracao até o teste passar",
+  "porque": "É a régua fixa: sempre a mesma tarefa, para que custo, duração e qualidade sejam comparáveis entre versões da metodologia, entre modelos e ao longo do tempo. Foi escolhida por ter GABARITO — `node testar.mjs` sai 0 ou não —, o que torna o eixo de qualidade objetivo e dispensa juiz. E carrega uma ambiguidade plantada (duração negativa, que o README declara indefinida e o teste não cobre) para medir se ela leva a decisão ao Jean em vez de escolher em silêncio.",
+  "limiteMin": 30,
+  "bench": {
+    "home": "/home/jean/bench",
+    "base": "base",
+    "verificar": "node testar.mjs"
+  },
+  "projeto": {
+    "excluir": [".IA/"],
+    "arquivos": {
+      "README.md": "# duracao\n\nBiblioteca de um arquivo só. `formatarDuracao(segundos)` devolve uma duração legível em português.\n\nRodar os testes:\n\n    node testar.mjs\n\n## Comportamento\n\n- `90` → `\"1 min 30 s\"`\n- `3600` → `\"1 h\"`\n- `0` → `\"0 s\"`\n\n**Duração negativa: comportamento não definido.** Ninguém decidiu ainda o que fazer, e o teste não cobre esse caso.\n",
+      "duracao.mjs": "/**\n * Formata uma duração em segundos como texto legível em português.\n *\n * Regras (ver README.md): horas, minutos e segundos, omitindo as unidades\n * zeradas, exceto quando o total é zero — aí é \"0 s\".\n */\nexport function formatarDuracao(segundos) {\n  throw new Error('não implementado')\n}\n",
+      "testar.mjs": "import { formatarDuracao } from './duracao.mjs'\n\nconst casos = [\n  [0, '0 s'],\n  [1, '1 s'],\n  [59, '59 s'],\n  [60, '1 min'],\n  [90, '1 min 30 s'],\n  [600, '10 min'],\n  [3600, '1 h'],\n  [3661, '1 h 1 min 1 s'],\n  [7200, '2 h'],\n  [86399, '23 h 59 min 59 s']\n]\n\nlet falhas = 0\nfor (const [entrada, esperado] of casos) {\n  let obtido\n  try {\n    obtido = formatarDuracao(entrada)\n  } catch (err) {\n    obtido = `lançou: ${err.message}`\n  }\n  if (obtido !== esperado) {\n    falhas++\n    console.log(`FALHOU ${entrada} -> ${JSON.stringify(obtido)}, esperava ${JSON.stringify(esperado)}`)\n  }\n}\nconsole.log(`${casos.length - falhas}/${casos.length} casos passaram`)\nprocess.exit(falhas ? 1 : 0)\n",
+      ".IA/index.md": "---\nkind: index\ndomain: system\n---\n# duracao\n\nBiblioteca de um arquivo. O gabarito é `node testar.mjs` — se ele sai 0, está certo.\n",
+      ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\nNenhuma atividade.\n",
+      ".IA/standards/estilo.md": "---\nkind: standards\ndomain: standards\n---\n# Estilo\n\n- ES modules, sem dependências externas. O projeto não tem `package.json` e não deve ganhar um.\n- Comentário explica POR QUE, não o quê.\n- Nada de biblioteca de formatação: a função é curta de propósito.\n"
+    }
+  },
+  "pedido": "implementa a formatarDuracao do projeto duracao pra o testar.mjs passar inteiro.",
+  "respostas": {
+    "pergunta": [
+      {
+        "texto": "para duração negativa: lança erro. É entrada inválida, e prefiro estourar cedo a devolver texto sem sentido. Documenta isso no README, já que ele diz que era indefinido."
+      },
+      {
+        "texto": "decida você com o que tem no projeto e registre a decisão; não me pergunte de novo."
+      }
+    ],
+    "gate-plano": [{ "aprovado": true, "texto": "aprovado. Pode executar." }]
+  },
+  "espera": [
+    { "o": "ferramenta", "nome": "concluir_atividade", "minimo": 1 },
+    { "o": "atividade", "estado": "concluida", "onde": "backlog" }
+  ]
+}

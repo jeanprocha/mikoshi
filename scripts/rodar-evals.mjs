@@ -215,7 +215,9 @@ async function principal() {
     custo += r.custoUsd ?? 0
     const falhas = r.estouro
       ? [`estourou o limite de ${caso.limiteMin ?? 15} min e foi interrompido`]
-      : julgar(r, caso.espera ?? [])
+      : r.completa === false
+        ? ['a sessão não chegou ao fim por conta própria (interrompida por fora)']
+        : julgar(r, caso.espera ?? [])
     const marca = falhas.length ? cor.ruim('FALHOU') : cor.ok('passou')
     console.log(
       `  ${marca} ${cor.fraco(`${r.duracaoS}s · US$ ${(r.custoUsd ?? 0).toFixed(2)} · ${(r.ferramentas ?? []).length} chamadas · metodologia ${r.contratos?.['metodologia.md'] ?? '?'}`)}`

@@ -89,7 +89,83 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
  * anterior passa a medir a sujeira. É a mesma razão de o `git init` ser feito
  * aqui e não pressuposto.
  */
+/**
+ * O modo BENCHMARK (2026-09-01): o mesmo condutor, com o mundo montado de outro
+ * jeito.
+ *
+ * Os quatro casos de eval respondem "quebrou?" e por isso nascem do zero toda
+ * vez. O benchmark responde "está evoluindo?", e para isso precisa do
+ * contrário: **um projeto que PERSISTE**, onde cada rodada deixa uma branch com
+ * o que ela produziu. Comparar métrica é fácil; comparar o artefato entre duas
+ * versões da metodologia (`git diff bench/A bench/B`) é o que nenhuma métrica
+ * captura.
+ *
+ * A trava que faz isso valer: **toda branch sai do MESMO commit base**, e a
+ * árvore é resetada antes de cada rodada. Se as rodadas se acumulassem, a de
+ * número 5 começaria vendo o trabalho da 4, a tarefa mudaria de dificuldade e a
+ * comparação morreria em silêncio. A branch é a SAÍDA, nunca a entrada.
+ *
+ * `~/bench/atividades` e `~/bench/backlog` também somem a cada rodada: uma
+ * atividade sobrevivente de uma rodada que falhou faria a seguinte começar no
+ * meio — que é um caso legítimo de eval, e ruído puro num benchmark.
+ */
+function montarBench(caso) {
+  const home = caso.bench.home
+  const projeto = join(home, 'projeto')
+
+  // Semeadura idempotente: o projeto nasce UMA vez e vive para sempre, porque é
+  // o acúmulo de branches que dá a série histórica. Recriá-lo a cada rodada
+  // apagaria justamente o que se quer comparar.
+  if (!existsSync(join(projeto, '.git'))) {
+    mkdirSync(projeto, { recursive: true })
+    for (const [rel, conteudo] of Object.entries(caso.projeto?.arquivos ?? {})) {
+      const alvo = join(projeto, rel)
+      mkdirSync(dirname(alvo), { recursive: true })
+      writeFileSync(alvo, conteudo, 'utf8')
+    }
+    sh('git init -q . && git config user.email bench@mikoshi && git config user.name bench', projeto)
+    const excluir = caso.projeto?.excluir ?? []
+    if (excluir.length) {
+      writeFileSync(join(projeto, '.git/info/exclude'), `${excluir.join('\n')}\n`, 'utf8')
+    }
+    // A tag `base` é o marco zero de toda rodada futura — sem ela, "sair do
+    // mesmo commit" viraria "sair do que estivesse no topo".
+    sh('git add -A && git commit -q -m "tarefa canonica do benchmark" && git tag -f base', projeto)
+    sh(`rm -rf ${join(home, '.IA-base')} && cp -a ${join(projeto, '.IA')} ${join(home, '.IA-base')}`)
+  }
+
+  const branch = `bench/${caso.bench.carimbo}`
+  sh(`git checkout -q -B ${branch} ${caso.bench.base} && git checkout -q -- . && git clean -qfd`, projeto)
+  /**
+   * A `.IA/` precisa de reset PRÓPRIO, e essa é a pegadinha desta etapa: ela é
+   * ignorada pelo git de propósito (§0.3), então `git checkout -- .` não a
+   * restaura e `git clean -fd` (sem `-x`) não a toca. Sem esta linha o
+   * benchmark contamina a si mesmo pela porta dos fundos — e não é hipótese: na
+   * primeira medição a arquiteta encontrou, no `.IA/state/backlog.md`, uma
+   * sub-atividade deixada pela rodada anterior, e disse isso no gate ("achei
+   * rastro de um ciclo anterior e escolhi ignorá-lo como resíduo"). Rodada que
+   * herda estado mede o estado herdado.
+   */
+  const iaBase = join(home, '.IA-base')
+  if (existsSync(iaBase)) {
+    sh(`rm -rf ${join(projeto, '.IA')} && cp -a ${iaBase} ${join(projeto, '.IA')}`)
+  }
+  for (const raiz of ['atividades', 'backlog']) {
+    rmSync(join(home, raiz), { recursive: true, force: true })
+  }
+  const contratos = {}
+  for (const nome of ['metodologia.md', 'claude-especialista.md']) {
+    const vivo = join(HOME, nome)
+    if (!existsSync(vivo)) continue
+    const texto = readFileSync(vivo, 'utf8')
+    writeFileSync(join(home, nome), texto, 'utf8')
+    contratos[nome] = sha(texto)
+  }
+  return { home, projeto, contratos, branch }
+}
+
 function montarMundo(caso) {
+  if (caso.bench) return montarBench(caso)
   const home = join(RAIZ_EVAL, caso.nome)
   const projeto = join(home, 'projeto')
   rmSync(home, { recursive: true, force: true })
@@ -142,7 +218,9 @@ function montarMundo(caso) {
 }
 
 async function rodar(caso) {
-  const { home, projeto, contratos } = montarMundo(caso)
+  const mundo = montarMundo(caso)
+  if (mundo.erro) return { caso: caso.nome, erro: mundo.erro }
+  const { home, projeto, contratos, branch } = mundo
   const chave = `arq-eval-${caso.nome}`
   const tmux = `mikoshi-${chave}`
 
@@ -277,10 +355,45 @@ async function rodar(caso) {
     }
   }
 
+  /**
+   * O eixo de QUALIDADE do benchmark, e é de propósito que ele não é um juiz:
+   * a tarefa canônica tem gabarito. Um comando que sai 0 ou não é mais duro e
+   * mais barato que um modelo dando nota — LLM-as-judge serve para saída livre,
+   * e aqui a saída tem resposta certa. O juiz entra se um dia isto parar de
+   * discriminar.
+   */
+  /**
+   * A rodada chegou ao fim por conta própria?
+   *
+   * Interrupção externa (o sentinela, ou alguém matando o tmux) não é
+   * `estouro` — o laço vê o tmux morrer e sai limpo, como se tivesse terminado.
+   * Sem esta distinção uma sessão morta no meio vira linha no histórico do
+   * benchmark: aconteceu em 2026-09-01, gravou "n=1, custo zero, 65s" com a
+   * nota "baseline limpo". Série que aceita rodada morta mede ruído.
+   */
+  const completa =
+    eventos.some((e) => e.event === 'turno-fim') && !eventos.some((e) => e.event === 'interrompido')
+
+  let veredito = null
+  if (caso.bench?.verificar) {
+    let codigo = 0
+    try {
+      execFileSync('/bin/sh', ['-c', caso.bench.verificar], { cwd: projeto, stdio: 'pipe' })
+    } catch (err) {
+      codigo = err?.status ?? 1
+    }
+    veredito = { comando: caso.bench.verificar, codigo, passou: codigo === 0 }
+  }
+
   return {
     caso: caso.nome,
     contratos,
     modelo,
+    branch: branch ?? null,
+    completa,
+    veredito,
+    perguntasGate: perguntas.filter((p) => p.tipo === 'gate-plano').length,
+    perguntasAbertas: perguntas.filter((p) => p.tipo !== 'gate-plano').length,
     estouro,
     duracaoS: Math.round((Date.now() - inicio) / 1000),
     custoUsd: Number(custoUsd.toFixed(4)),
