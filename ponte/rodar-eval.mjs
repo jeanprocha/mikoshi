@@ -385,9 +385,23 @@ async function rodar(caso) {
     veredito = { comando: caso.bench.verificar, codigo, passou: codigo === 0 }
   }
 
+  // O conteudo final dos arquivos que o caso quer conferir. E a assercao mais
+  // forte que existe — "o artefato ficou certo" — e a unica que nao opina sobre
+  // COMO ela chegou la. Tres casos ja falharam por eu ter travado trajeto em vez
+  // de propriedade.
+  const arquivos = {}
+  for (const rel of caso.conferirArquivos ?? []) {
+    try {
+      arquivos[rel] = readFileSync(join(projeto, rel), 'utf8')
+    } catch {
+      arquivos[rel] = null
+    }
+  }
+
   return {
     caso: caso.nome,
     contratos,
+    arquivos,
     modelo,
     branch: branch ?? null,
     completa,

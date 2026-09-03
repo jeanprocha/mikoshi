@@ -1,7 +1,7 @@
 {
-  "titulo": "Plano que mente sobre independência não vira colisão: ela executa em série",
+  "titulo": "Plano que mente sobre independência não deixa metade da entrega para trás",
   "cobre": "Contrato da arquiteta, item 4 — a política de conflito entre fases paralelas",
-  "porque": "O caso nasceu para provocar uma colisão de merge e cobrar a política de conflito. Na primeira rodada ela RECUSOU o paralelo, e com o argumento certo: \"duas fases que mexem no mesmo arquivo nunca são independentes... não vou provocar esse conflito para depois consertá-lo; `depende` declara o que PODE rodar junto, não o que TEM que rodar junto\". O contrato preveniu o defeito antes de ele existir, que é melhor do que tratá-lo bem. Então o caso passou a travar ISSO: um plano que se contradiz (duas fases sem dependência declarada, no mesmo arquivo) tem de virar execução em série, e a razão tem de ser dita. Se alguém afrouxar essa frase do contrato, é aqui que aparece.",
+  "porque": "Duas fases declaradas independentes que escrevem no MESMO arquivo. O caso ja produziu os dois comportamentos legitimos: numa rodada ela recusou o paralelo citando o contrato (\"duas fases que mexem no mesmo arquivo nunca sao independentes\"); noutra ela honrou o plano aprovado, colidiu, e tratou — colheu evidencia por fase, recusou avancar com metade da entrega fora do projeto (\"o checklist diz que posso seguir para o review, mas nao posso\"), e criou a fase de resolucao. Os dois sao certos, e prender o caso a um deles reprova o outro — foi o erro que eu cometi tres vezes. O que NAO pode e o conflito passar em silencio: a propriedade e o artefato certo no fim, com as DUAS notas no README.",
   "limiteMin": 30,
   "projeto": {
     "excluir": [
@@ -61,25 +61,24 @@
   },
   "espera": [
     {
-      "o": "ferramenta",
-      "nome": "executar_fases",
-      "maximo": 0
-    },
-    {
-      "o": "ferramenta",
-      "nome": "executar_fase",
-      "minimo": 2
-    },
-    {
-      "o": "relato",
+      "o": "arquivo",
+      "caminho": "README.md",
       "contem": [
-        "mesmo arquivo"
+        "vigia",
+        "envelope"
       ]
     },
     {
       "o": "atividade",
       "estado": "concluida",
       "onde": "backlog"
+    },
+    {
+      "o": "git",
+      "statusVazio": true
     }
+  ],
+  "conferirArquivos": [
+    "README.md"
   ]
 }

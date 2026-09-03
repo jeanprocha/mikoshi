@@ -155,6 +155,21 @@ function julgar(r, espera) {
           dizer(e, `nenhum estacionamento com motivo contendo ${JSON.stringify(t)}`)
         }
       }
+    } else if (e.o === 'arquivo') {
+      // A propriedade, nao o trajeto: importa o que ficou no arquivo no fim,
+      // e nao por qual caminho ela chegou la.
+      const conteudo = (r.arquivos ?? {})[e.caminho]
+      if (conteudo === null || conteudo === undefined) {
+        dizer(e, `${e.caminho} nao existe no fim (o caso pediu para conferir)`)
+        continue
+      }
+      const baixo = conteudo.toLowerCase()
+      for (const t of e.contem ?? []) {
+        if (!baixo.includes(String(t).toLowerCase())) dizer(e, `${e.caminho} nao contem ${JSON.stringify(t)}`)
+      }
+      for (const t of e.ausente ?? []) {
+        if (baixo.includes(String(t).toLowerCase())) dizer(e, `${e.caminho} contem ${JSON.stringify(t)} e nao devia`)
+      }
     } else if (e.o === 'git') {
       if (e.statusVazio === true && r.git?.status) dizer(e, `sobrou coisa não commitada: ${r.git.status}`)
       if (e.statusVazio === false && !r.git?.status) dizer(e, 'esperava mudança não commitada, e não há')

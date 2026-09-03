@@ -50,7 +50,19 @@ A fase 2 não escreveu nada, o commit da worktree saiu vazio, o merge funcionou 
 o relatório ficou idêntico ao de uma fase que entregou. Agora commit vazio é
 relatado como "não mudou nada" antes do merge.
 
-### O caminho de CONFLITO de merge ficou testado só por construção
+### ~~O caminho de CONFLITO de merge ficou testado só por construção~~ — RESOLVIDO 2026-09-03
+
+**Fechado.** Depois da reescrita dos sete itens do contrato, o mesmo caso produziu
+o outro comportamento legítimo: ela honrou o plano aprovado, rodou em paralelo,
+colidiu, e tratou o conflito exatamente como o contrato manda — evidência por
+fase, recusa de avançar com metade da entrega fora do projeto (*"o checklist diz
+que posso seguir para o review, mas não posso"*), fase de resolução, merge. O
+caminho existe e funciona ponta a ponta.
+
+O texto original fica abaixo, porque a conclusão errada dele é instrutiva: eu dei
+por não-testável o que era só não-observado-ainda.
+
+### (original) O caminho de CONFLITO de merge ficou testado só por construção
 
 O eval `paralelo-conflito` nasceu para provocar uma colisão. Ela recusou rodar em
 paralelo — corretamente, citando o contrato ("duas fases que mexem no mesmo
@@ -76,3 +88,24 @@ importa (as duas worktrees foram fundidas) sem opinar sobre quantas fases o plan
 acabou tendo. Regra para quem escrever caso novo: **asserte a propriedade, nunca
 o trajeto.**
 
+
+### A minha pedra recorrente: eval que trava TRAJETO em vez de PROPRIEDADE
+
+Três vezes no mesmo dia:
+
+1. `gate` roteirizava as respostas do Jean **por posição** — e ela perguntou antes
+   de planejar, que é o que o item 1 manda.
+2. `paralelo` travava `fasesOk: 2` — e ela acrescentou fase depois do review, que
+   é o que o item 4 manda.
+3. `paralelo-conflito` travava `executar_fases: máximo 0` — e ela honrou o plano
+   aprovado em vez de desviar dele por conta própria, que é defensável e talvez
+   melhor.
+
+Nas três, o caso reprovava comportamento certo. A correção da terceira virou
+mecanismo: a asserção `arquivo` confere **o conteúdo final** dos arquivos que o
+caso nomeia, sem opinar sobre como ela chegou lá.
+
+**Regra para quem escrever caso novo: asserte o artefato e o estado final. Só
+asserte ferramenta quando a ferramenta É a propriedade** (o `review-cego` exige
+`revisar_mudanca` porque o passo é o review; o `paralelo` exige os dois merges
+porque a fusão é a propriedade).
