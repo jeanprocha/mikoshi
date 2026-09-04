@@ -829,6 +829,25 @@ Depois dos dois consertos o caso passou em 134 s e US$ 0,51 — contra 216 s e U
 
 O contrato preveniu o defeito antes de ele existir, que é melhor do que tratá-lo bem. O caso foi retargetado para travar a prevenção, que é a propriedade de segurança real — e fica registrado que **o tratamento de conflito ficou testado só por construção**: ele só roda se ela errar, e ela está acertando.
 
+## 6.10 O laboratório — 2026-09-03
+
+**Decisão do Jean:** o foco passa a ser 100% a Mikoshi — ferramentas, metodologia, performance, decisões, evolução — e o DKT sai de cena por ora. Para isso ela precisa de um projeto onde treinar, e a escolha era duplicar o DKT ou criar do zero.
+
+**Criado do zero**, pela razão que ele mesmo deu: *"temos a disponibilidade de criar tasks com as complexidades que desejamos"*. Uma cópia do DKT daria a complexidade que ele **tem** — legado PHP, ODBC, VPN, servidor de homologação atrás — e não a que se quer exercitar. Além disso, cópia de projeto real diverge do original e vira um terceiro lugar que envelhece.
+
+**O que é:** `mikoshi-laboratorio` — um CLI de tarefas em Node puro, zero dependências, com **quatro camadas separadas de propósito**: domínio (`src/tarefas.js`), armazenamento, formatação e a porta do CLI. A separação não é purismo: é o que permite uma tarefa pedir mudança em UMA camada e a evidência ser óbvia no `git diff`. Num projeto de treino, poder apontar onde a mudança *deveria* estar vale mais que economizar arquivo.
+
+Tem gabarito (`node testar.mjs`, 18 casos), `.IA/` completa com arquitetura, estilo, ambiente e uma dívida conhecida — para que exista trabalho pronto para ser pescado — e um estilo escrito que dá o que cobrar num review.
+
+**Três decisões de infraestrutura:**
+
+1. **Repositório próprio, irmão deste** (`github.com/jeanprocha/mikoshi-laboratorio`, privado), e não uma pasta dentro do repositório da Mikoshi. É projeto com história própria, como qualquer um em que ela vá trabalhar.
+2. **A VPS não tem remoto.** `git push` está no piso permanente do envelope (§5.3) — ela nunca empurraria nada de lá. Dar credencial do GitHub a uma máquina que roda agente autônomo seria custo sem benefício nenhum.
+3. **Rearmar é um comando.** `node scripts/semear-laboratorio.mjs --rearmar` devolve a cópia da VPS à tag `base` e reenvia a semente. O `git clean` usa `-x` de propósito: sem ele a `.IA/` sobreviveria com as anotações do teste anterior, e o teste seguinte começaria com memória que não é dele — que é exatamente como o benchmark se contaminou (§6.8). Quarta vez que "cópia nova de repositório é cópia sem memória" morde neste projeto.
+
+Registrado como projeto `laboratorio` na Mikoshi, host `mikoshi`.
+
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
