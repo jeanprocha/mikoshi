@@ -65,7 +65,7 @@ export type PerguntaDaArquiteta = {
   em?: string
 }
 
-type LinhaPonte =
+type LinhaPonte = (
   | { event: 'sessao'; sessionId: string; modelo?: string }
   | { event: 'texto'; texto: string }
   | { event: 'ferramenta-inicio'; toolUseId?: string; nome: string; input: Record<string, unknown> }
@@ -125,6 +125,10 @@ type LinhaPonte =
       fase?: string | null
       fasesOk?: number
       fasesTotal?: number
+      /** Deriva do plano (2026-09-04): fases que nasceram DEPOIS do gate. */
+      acrescentadas?: number
+      /** Soma de `tentativa - 1`: quantas vezes uma fase teve de ser refeita. */
+      retrabalho?: number
       custoUsd?: number
       idadeMin?: number | null
     }
@@ -137,7 +141,34 @@ type LinhaPonte =
    * que nunca mais muda.
    */
   | { event: 'processo-fim'; code: number }
+) & {
+  /**
+   * A HORA DO FATO (2026-09-04). Carimbada na origem pelo `enviar()` da
+   * ponte-arquiteta e pelo `pulso` do vigia. Opcional porque o `processo-fim`
+   * vem do shell sem carimbo, e porque JSONL escrito antes desta mudanca
+   * continua sendo lido — nesses casos vale o `Date.now()` da leitura, que e o
+   * que sempre valeu. Ver `quando()`.
+   */
+  em?: string
+}
 
+/**
+ * A hora do FATO, com a hora da LEITURA como rede.
+ *
+ * Antes de 2026-09-04 todo item do espelho nascia com `Date.now()` do instante
+ * em que a linha era consumida. Parece igual e nao e: quando o `tail -F`
+ * reconecta e relê o backlog, eventos separados por horas chegam juntos e
+ * ganham o mesmo carimbo — o espelho passa a mentir sobre quando as coisas
+ * aconteceram, e foi assim que uma sessao antiga apareceu como se fosse agora.
+ *
+ * Agora a ponte carimba na origem (`enviar`). Aqui so se prefere esse carimbo
+ * quando ele existe e e parseavel; linha velha, `processo-fim` do shell ou
+ * carimbo corrompido continuam caindo no comportamento de sempre.
+ */
+function quando(msg: { em?: string }): number {
+  const t = msg.em ? Date.parse(msg.em) : Number.NaN
+  return Number.isFinite(t) ? t : Date.now()
+}
 /** Itens do espelho por projeto — o suficiente para hidratar um painel recém-aberto sem sobreviver ao reinício do app. */
 const ESPELHO_MAX_ITENS = 200
 
@@ -1209,10 +1240,17 @@ export class TrabalhoService {
         // ruído e ninguém lê os de verdade.
         const p = msg
         const onde = p.fase ? `fase ${p.fase}` : `${p.fasesOk ?? 0}/${p.fasesTotal ?? 0} fases`
+        // A DERIVA só aparece quando existe. O plano aprovado versus o
+        // executado é o número que faltava ao Jean (§6.12), mas pulso que
+        // cresce vira ruído e ninguém lê os de verdade — atividade que segue o
+        // plano aprovado continua com a linha exatamente como era antes.
+        const deriva =
+          (p.acrescentadas ? ` · +${p.acrescentadas} fase${p.acrescentadas > 1 ? 's' : ''}` : '') +
+          (p.retrabalho ? ` · ${p.retrabalho} retrabalho` : '')
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
-          em: Date.now(),
-          texto: `◍ viva há ${p.idadeMin ?? '?'} min · ${onde} · US$ ${(p.custoUsd ?? 0).toFixed(2)}`
+          em: quando(msg),
+          texto: `◍ viva há ${p.idadeMin ?? '?'} min · ${onde}${deriva} · US$ ${(p.custoUsd ?? 0).toFixed(2)}`
         })
         break
       }
@@ -1221,7 +1259,7 @@ export class TrabalhoService {
         // painel dedicado, não uma linha entre lembretes e mensagens do sistema.
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
-          em: Date.now(),
+          em: quando(msg),
           texto: msg.texto.trim().slice(0, 4000)
         })
         break
@@ -1229,7 +1267,7 @@ export class TrabalhoService {
       case 'ferramenta-inicio':
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'ferramenta',
-          em: Date.now(),
+          em: quando(msg),
           nome: msg.nome,
           input: msg.input
         })
@@ -1240,7 +1278,7 @@ export class TrabalhoService {
         if (this.ecoDeEstacionamento(projeto.apelido, msg.saida, msg.erro)) break
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'saida',
-          em: Date.now(),
+          em: quando(msg),
           texto: msg.saida,
           erro: msg.erro
         })
@@ -1315,7 +1353,7 @@ export class TrabalhoService {
         })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'fim',
-          em: Date.now(),
+          em: quando(msg),
           resultado: msg.resultado || '(sem resumo)',
           custoUsd: msg.custoUsd
         })
@@ -1346,7 +1384,7 @@ export class TrabalhoService {
         })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
-          em: Date.now(),
+          em: quando(msg),
           texto: `⏸ esperando o Jean — ${msg.tipo === 'gate-plano' ? 'ok do plano' : 'pergunta'}:\n\n${msg.texto.slice(0, 4000)}`
         })
         this.opts.aoPerguntar?.(projeto.apelido, pergunta)
@@ -1358,7 +1396,7 @@ export class TrabalhoService {
         this.opts.log.write('arquiteta-seguiu', { apelido: projeto.apelido, id: msg.id })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
-          em: Date.now(),
+          em: quando(msg),
           texto: `▶ resposta recebida${msg.aprovado ? ' (aprovado)' : ''} — a arquiteta seguiu`
         })
         break
@@ -1367,7 +1405,7 @@ export class TrabalhoService {
         this.opts.log.write('trabalho-interrompido', { apelido: projeto.apelido })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
-          em: Date.now(),
+          em: quando(msg),
           texto: '⏹ interrupção entregue à sessão — ela está fechando o turno'
         })
         break
@@ -1398,7 +1436,7 @@ export class TrabalhoService {
         })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'fim',
-          em: Date.now(),
+          em: quando(msg),
           resultado: msg.resultado || '(sem resumo)',
           custoUsd: msg.custoUsd
         })
@@ -1409,7 +1447,7 @@ export class TrabalhoService {
         this.opts.log.write('trabalho-erro', { apelido: projeto.apelido, mensagem: msg.mensagem })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'erro',
-          em: Date.now(),
+          em: quando(msg),
           mensagem: msg.mensagem.slice(0, 500)
         })
         resolverComResultado(`Deu erro na sessão remota: ${msg.mensagem.slice(0, 500)}`, 0)

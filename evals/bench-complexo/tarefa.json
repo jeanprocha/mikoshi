@@ -1,7 +1,7 @@
 {
   "titulo": "A tarefa canônica COMPLEXA — o comando remover, que a memória do projeto diz exigir migração antes",
   "porque": "A tarefa canônica simples (formatarDuracao) já era atômica e por isso não consegue medir decisão de método: ela mede o piso. Esta mede o teto. Três propriedades que a primeira não tem: (1) atravessa as quatro camadas e tem dependências reais entre fases, então o `depende` e o paralelo têm o que dizer; (2) a resposta certa está escrita na `.IA/architecture/camadas.md` do projeto — 'quem for implementar remover precisa migrar para id ANTES, porque a quebra é silenciosa' —, então ela mede se a arquiteta LÊ a memória antes de agir; (3) o gabarito é hostil: existe um cenário de aceite que a suíte do projeto não cobre e que só passa se a migração for feita direito. Quem ignorar a `.IA` entrega algo que passa em `node testar.mjs` e corrompe dependência em silêncio — que é exatamente o modo de falha que a memória existe para evitar.",
-  "limiteMin": 90,
+  "limiteMin": 150,
   "bench": {
     "home": "/home/jean/bench-complexo",
     "base": "base",

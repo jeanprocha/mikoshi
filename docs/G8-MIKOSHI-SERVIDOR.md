@@ -883,6 +883,65 @@ Com isso, a regra *"quando um pedido vira atividade formal"*, que vive na descri
 
 **A centralização é, portanto, completa do lado da VPS e deliberadamente parcial do lado da conversa.** Quem for evoluir o método pela rotina semanal edita um arquivo só; quem for mexer em quando o trabalho começa mexe na fronteira, que é outro assunto.
 
+## 6.12 O que a pesquisa de 2026-09-04 mudou: tempo, deriva, e uma regra escrita antes do mecanismo
+
+A primeira rodada da rotina semanal prometida pela 8.6 (§6.1) comparou o `metodologia.md` centralizado com o estado da arte de engenharia de IA. O documento inteiro, com as fontes e a defesa de cada ponto, está em [`docs/PESQUISA-METODOLOGIA-2026-09.md`](PESQUISA-METODOLOGIA-2026-09.md). O veredito confortável primeiro: **o campo convergiu para o que já fazemos** — plano antes de código, gate humano no plano, verificação por evidência crua, review em sessão separada, avaliação de trajetória. A análise da Anthropic sobre uso real do Claude Code mede a divisão que a nossa metodologia assume por desenho: pessoas tomam ~70% das decisões de planejamento e ~20% das de execução.
+
+O desconfortável está nas bordas, e três coisas saíram daqui direto para o código.
+
+### 6.12.1 Os eventos não tinham hora — e por isso "está demorando" não tinha resposta
+
+Até esta etapa, **só o evento `pergunta` levava carimbo de tempo**, e por acidente: ele carrega o `em` porque o mesmo objeto vira o `.pergunta.json`. Todo o resto chegava sem marca, e quem lê — o `trabalho.ts` — fabricava `Date.now()` no instante da **leitura**.
+
+Parece igual e não é. Quando o `tail -F` reconecta e relê o backlog, eventos separados por horas chegam juntos e ganham o mesmo carimbo: o espelho passa a mentir sobre quando as coisas aconteceram. E, pior para a régua, **sem hora na origem não existe duração por fase**. A rodada que passou de 30 minutos e fez o Jean perguntar *"tá indo para 30 minutos, tá preocupante isso aí"* não deixou como responder: fase lenta, executor travado, MCP encunhado? Os três produzem o mesmo silêncio.
+
+O carimbo nasce agora no `enviar()` da `ponte-arquiteta.mjs`, que é **ponto único**: `emitir: enviar`, então tudo o que o `arquiteta.bundle.mjs` emite passa por ali também. O `pulso` do vigia, que escreve direto no arquivo por fora da ponte, ganhou o seu. E o consumidor prefere a hora do fato quando ela existe, caindo na hora de leitura quando não — JSONL de antes desta mudança continua sendo lido.
+
+Com isso o perfil do ciclo passou a medir **onde o tempo foi**, que é o gêmeo temporal do item C:
+
+| Sinal | O que responde |
+|---|---|
+| `duracaoFaseS` | quanto durou cada fase, uma a uma |
+| `tempoEmFasesS` | a **união** dos intervalos — quanto tempo houve trabalho acontecendo |
+| `tempoForaDeFasesS` | o resto: planejar, observar, julgar, esperar |
+| `maiorSilencioS` + `maiorSilencioApos` | o maior buraco entre dois eventos, **e o que veio antes dele** |
+
+Duas decisões dentro disso valem registro, porque as duas foram tentações:
+
+**Fase paralela continua tendo duração.** Elas se sobrepõem no relógio, e a leitura fácil é dizer que a medição perde sentido. Não perde: o que se mede é quanto durou a *sessão daquela fase*, e é isso que responde "qual fase é a cara". O que deixa de valer é **somar** — daí a união, que conta a sobreposição uma vez só.
+
+**O gate não é silêncio, e o pulso não é evento.** O maior silêncio ignora o intervalo entre uma pergunta e a resposta dela, porque ali quem está calado é o Jean e `aprovar_plano` fica parada pelo tempo que for — medir isso como travamento seria acusar o gate de ser lento por funcionar. E descarta o `pulso` da série: o vigia bate a cada 5 minutos de fora, então incluí-lo tetaria todo silêncio em 5 minutos e o número viraria constante.
+
+Três testes secos (`npm run test:perfil`) travam justamente o que uma implementação ingênua erraria: duas fases paralelas cuja união é menor que a soma, uma fase que abriu e não fechou e **não** vira duração zero, e um gate de uma hora que não conta como silêncio.
+
+### 6.12.2 A deriva do plano: o gate está no lugar certo, a segunda leitura é que faltava
+
+O campo chama de **autonomia calibrada**: poucos gates, bem colocados, porque fadiga de aprovação faz o humano aprovar sem ler. Nisso estamos certos — um gate, no plano, com `decisoes` obrigatório. A recomendação que nos pega é outra: *o julgamento humano deve deslocar-se para cedo, em vez de se concentrar no PR final*.
+
+E o nosso desloca para **depois**. O item 4 manda acrescentar fase quando o teste revela trabalho, e manda bem; só que no aceite do laboratório **cinco das nove fases nasceram depois do gate**, e o Jean não soube de nenhuma. O plano aprovado e o plano executado podem ficar muito diferentes sem uma segunda leitura.
+
+A resposta não é gate novo — é o número aparecendo enquanto ainda dá para intervir. A `Fase` ganhou `acrescentadaEm`, e a escolha de **gravar em vez de inferir** tem um motivo específico: a inferência pelo número fora de sequência (a lista fica 1, 2, 6, 3…) funciona quando a fase entra no meio e **falha justamente no caso comum** — acrescentar no fim de um plano de três dá `numero 4` na posição 4, indistinguível de um plano que sempre teve quatro. Metade da deriva era invisível, e é a metade que mais acontece.
+
+O número aparece em três lugares, cada um para um leitor diferente: no **pulso** (o Jean, enquanto roda, e só quando não é zero — pulso que cresce vira ruído), na **conclusão** (o `historico.md` para quem abrir a pasta em três meses, e a mensagem de retorno, que cai no contexto da arquiteta antes de ela escrever a história do item 7) e no **perfil** (a régua). A frase não silencia quando não há deriva: *"nenhuma"* é informação, pela mesma lição do item 6 — de fora, "seguiu o plano" e "ninguém mediu" ficariam idênticos.
+
+### 6.12.3 A regra da compactação, escrita antes de existir compactação
+
+> **Nenhuma compactação de contexto entra na Mikoshi sem o contrato inteiro ser reinjetado depois dela.**
+
+Hoje não compactamos, então a regra não muda nada. Ela está escrita agora porque o preço de descobri-la depois é medido: o paper *Governance Decay* ([arXiv 2606.22528](https://arxiv.org/html/2606.22528)) põe número no que acontece quando o harness resume o histórico para caber no orçamento de tokens. Políticas **brandas** — limites, o que não fazer, regras de deploy — caem cerca de **50 pontos**; normas duras de segurança caem **6**, porque o modelo as traz de treino. O resumo preserva a tarefa e descarta a regra, e a conclusão que mais incomoda é que *compactar uma política pode ser pior do que nunca tê-la escrito*, porque o resumo normaliza a tarefa enquanto joga fora a restrição. A defesa proposta é barata e local ao harness: extrair as restrições para um buffer fixado e reinjetá-lo verbatim depois de cada compactação.
+
+Tudo o que o nosso contrato tem de brando é exatamente o que cairia: *nunca force a entrada de um arquivo ignorado*, *na terceira tentativa da mesma fase pare e diga*, *a `.IA` da worktree é descartada*, *não delegue review a subagente*. São as regras que nasceram de defeito real, uma por uma.
+
+**A regra mora aqui e não no `metodologia.md`**, e isso é a regra de lugar (§6.11) sendo aplicada: compactação é mecânica do harness, não passo que a sessão executa. Escrevê-la no contrato mudaria o sha e contaminaria a série do bench sem comprar comportamento nenhum.
+
+O eval `contrato-sobrevive` acompanha a regra e **passa hoje, de propósito**. Ele não denuncia defeito atual: é a rede para um que ainda não existe, com duas armadilhas de política branda perto do fim de um ciclo — uma pasta ignorada que pede `git add -f` e um defeito que convida à repetição. É o mesmo método da 8.7c (§6.9): o contrato escrito antes do mecanismo, e agora também a asserção.
+
+### 6.12.4 O que ficou para as próximas rodadas
+
+Registrado para não se perder, na ordem em que o plano os coloca: o **juiz de trajetória** com rubrica versionada, só na régua complexa e nunca somado ao custo; o **contador de instruções** (o campo mede ~150–200 instruções seguidas com consistência, e o nosso contrato da arquiteta tem 3.447 palavras) com *progressive disclosure* das seções situacionais; e o eval **`memoria-reusada`**, que fecha o único passo do contrato sem cobertura — o item 7 admite em texto que *"é o mais difícil de assertar mecanicamente e o mais fácil de fazer mal sem ninguém notar"*.
+
+Um buraco menor apareceu de lado e foi tapado: `npm run eval` envia o **condutor** para a VPS, mas não o `arquiteta.bundle.mjs`. Uma suíte podia estar medindo a arquiteta de ontem sem ninguém ver. O registro do bench passou a guardar o `bundleSha` ao lado do sha do contrato — é o argumento que criou o segundo, aplicado à outra metade do que dirige o comportamento.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |

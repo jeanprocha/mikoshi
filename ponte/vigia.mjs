@@ -320,13 +320,30 @@ function main() {
       } catch {
         idadeMin = null
       }
+      // A DERIVA DO PLANO (2026-09-04) — o plano aprovado versus o executado.
+      //
+      // Cinco das nove fases do aceite do laboratório nasceram DEPOIS do gate,
+      // e nada disso chegava ao Jean: ele aprova um plano de 3 fases e a
+      // atividade fecha com 7 sem ninguém dizer. Não é gate novo (o item 4 do
+      // contrato manda acrescentar quando o teste revela trabalho, e está
+      // certo) — é o número aparecendo enquanto ainda dá para intervir.
+      //
+      // Sai do `atividade.json`, que o vigia já tem em mãos: `acrescentadaEm`
+      // marca a fase que nasceu depois do plano, e `tentativa - 1` é o
+      // retrabalho, porque `marcarFase('falhou')` devolve a fase a "pendente" e
+      // sobe a tentativa — a falha não fica gravada em lugar nenhum além disso.
+      const acrescentadas = fases.filter((f) => f.acrescentadaEm).length
+      const retrabalho = fases.reduce((s, f) => s + Math.max(0, (f.tentativa || 1) - 1), 0)
       const pulso = {
         event: 'pulso',
+        em: new Date().toISOString(),
         atividade: a.titulo,
         estado: a.estado,
         fase: emCurso ? `${emCurso.numero} — ${emCurso.nome}` : null,
         fasesOk: feitas,
         fasesTotal: fases.length,
+        acrescentadas,
+        retrabalho,
         custoUsd: Number((a.custoTotalUsd || 0).toFixed(2)),
         idadeMin
       }

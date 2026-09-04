@@ -47,8 +47,29 @@ const ARQUIVO_INTERROMPER = join(SESSOES, `${chaveArg}.interromper`)
 const ARQUIVO_PERGUNTA = join(SESSOES, `${chaveArg}.pergunta.json`)
 const ARQUIVO_RESPOSTA = join(SESSOES, `${chaveArg}.resposta.json`)
 
+/**
+ * O CARIMBO DE TEMPO (2026-09-04) — e por que ele nasce aqui.
+ *
+ * Até hoje só o evento `pergunta` levava hora, e por acidente: ele carrega o
+ * `em` porque o mesmo objeto vira o `.pergunta.json`. Todo o resto chegava sem
+ * marca, e quem lê — `trabalho.ts` — fabricava `Date.now()` no instante da
+ * LEITURA. Isso é hora de leitura, não hora do fato: quando o `tail -F`
+ * reconecta e relê o backlog, eventos separados por horas ganham o mesmo
+ * instante e o espelho mente sobre quando as coisas aconteceram.
+ *
+ * Sem hora na origem também não existe duração por fase nem "maior silêncio" —
+ * os dois sinais que faltavam para explicar POR QUE uma rodada ficou cara
+ * (docs/PESQUISA-METODOLOGIA-2026-09.md, ponto 5).
+ *
+ * Este é o ponto ÚNICO de aplicação: `emitir: enviar` (mais abaixo), então tudo
+ * o que o bundle `arquiteta.bundle.mjs` emite passa por aqui também. A única
+ * linha do JSONL que continua sem `em` é o `processo-fim`, escrito pelo shell.
+ *
+ * O spread vem DEPOIS do carimbo de propósito: quem já traz `em` próprio (o
+ * `pergunta`) continua vencendo, e o `tempoAteGateS` não muda de semântica.
+ */
 function enviar(msg) {
-  process.stdout.write(`${JSON.stringify(msg)}\n`)
+  process.stdout.write(`${JSON.stringify({ em: new Date().toISOString(), ...msg })}\n`)
 }
 
 let queryAtual = null

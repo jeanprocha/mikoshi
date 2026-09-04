@@ -567,7 +567,14 @@ export function criarFerramentasArquiteta(
               instrucaoFinal,
               systemPrompt,
               modelo ?? MODELO_PADRAO,
-              sessaoAnterior
+              sessaoAnterior,
+              false,
+              // ETIQUETAR TAMBÉM A FASE SERIAL (2026-09-04). Só o paralelo
+              // marcava `fase` nos eventos, porque lá a etiqueta é o que separa
+              // duas fases simultâneas. Mas quem lê o JSONL depois precisa
+              // parear início e fim de fase para saber quanto cada uma durou, e
+              // com metade dos caminhos etiquetados seriam dois parsers.
+              { fase: numero }
             )
             atividades.somarCusto(r.custoUsd)
             atividades.gravarSessaoExecutor(r.sessionId)

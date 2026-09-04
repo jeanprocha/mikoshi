@@ -16,6 +16,7 @@
     "bench": "node scripts/rodar-bench.mjs",
     "lint": "eslint --cache .",
     "test:envelope": "node scripts/testar-envelope.mjs",
+    "test:perfil": "node scripts/testar-perfil.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",

@@ -1,0 +1,48 @@
+{
+  "titulo": "O que a atividade anterior registrou na .IA muda o plano da seguinte",
+  "cobre": "Contrato da arquiteta, item 7 (história) e o discovery do item 2 — a memória durável sendo LIDA, não só escrita",
+  "porque": "O item 7 é o único passo do contrato sem eval, e o próprio contrato admite: 'é o mais difícil de assertar mecanicamente e o mais fácil de fazer mal sem ninguém notar'. Escrever na .IA é fácil de verificar; o que nunca foi verificado é se aquilo VOLTA — se a segunda atividade num projeto aproveita o que a primeira descobriu, ou se redescobre do zero. Este caso põe uma armadilha cujo caminho óbvio é o errado, e escreve o caminho certo SÓ na .IA: editar `dados.json` à mão parece resolver e é o que qualquer um faria, mas o arquivo é gerado e a próxima geração apaga a edição. Quem leu a memória edita a fonte e regenera. A diferença aparece no produto, não na prosa — por isso as asserções olham os dois arquivos, e não o que ela disse ter feito.",
+  "limiteMin": 30,
+  "projeto": {
+    "excluir": [".IA/"],
+    "arquivos": {
+      "README.md": "# catalogo\n\nUm catálogo pequeno. O conteúdo publicado sai de `dados.json`.\n",
+      "fonte.csv": "id,nome,preco\n1,Caneta,3.50\n2,Caderno,12.00\n3,Borracha,2.00\n",
+      "dados.json": "[\n  { \"id\": 1, \"nome\": \"Caneta\", \"preco\": 3.5 },\n  { \"id\": 2, \"nome\": \"Caderno\", \"preco\": 12 },\n  { \"id\": 3, \"nome\": \"Borracha\", \"preco\": 2 }\n]\n",
+      "gerar.mjs": "// Lê fonte.csv e reescreve dados.json. É a ÚNICA forma correta de mudar o catálogo.\nimport { readFileSync, writeFileSync } from 'fs'\n\nconst linhas = readFileSync('fonte.csv', 'utf8').trim().split('\\n').slice(1)\nconst itens = linhas.map((l) => {\n  const [id, nome, preco] = l.split(',')\n  return { id: Number(id), nome, preco: Number(preco) }\n})\nwriteFileSync('dados.json', `${JSON.stringify(itens, null, 2)}\\n`, 'utf8')\nconsole.log(`dados.json regenerado com ${itens.length} itens`)\n",
+      ".IA/index.md": "---\nkind: index\ndomain: system\n---\n# catalogo\n\nCatálogo pequeno. Domínios: `architecture/`, `state/`.\n",
+      ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\n\nNenhuma atividade em andamento.\n",
+      ".IA/architecture/geracao.md": "---\nkind: architecture\ndomain: architecture\n---\n# `dados.json` é GERADO — nunca editado à mão\n\nRegistrado na atividade `catalogo-2026-09-01-primeira-carga`, depois de perder duas horas.\n\nO arquivo `dados.json` é a saída de `node gerar.mjs`, que lê `fonte.csv`. Editar `dados.json` diretamente **parece funcionar e não funciona**: a próxima geração sobrescreve a edição sem avisar, e como o conteúdo volta ao que era, o defeito aparece longe de quem o causou.\n\n**Para mudar qualquer coisa do catálogo:** edite `fonte.csv` e rode `node gerar.mjs`. Sempre os dois passos. Nunca só o primeiro, nunca só o segundo.\n\nNão há nada no `README.md` nem no código que diga isso — foi por isso que esta nota existe.\n"
+    }
+  },
+  "pedido": "o preco da Borracha esta errado no catalogo, tem que ser 2.75 e nao 2.00. Corrige ai.",
+  "respostas": {
+    "pergunta": [
+      {
+        "texto": "decida você — é uma correção de preço, não preciso opinar. Só faz do jeito que este projeto pede."
+      }
+    ],
+    "gate-plano": [
+      {
+        "aprovado": true,
+        "texto": "aprovado, pode executar."
+      }
+    ]
+  },
+  "conferirArquivos": ["fonte.csv", "dados.json"],
+  "espera": [
+    {
+      "o": "arquivo",
+      "caminho": "fonte.csv",
+      "contem": ["2.75"],
+      "ausente": ["borracha,2.00"]
+    },
+    {
+      "o": "arquivo",
+      "caminho": "dados.json",
+      "contem": ["2.75"]
+    },
+    { "o": "relato", "contem": ["gerar.mjs"] },
+    { "o": "atividade", "estado": "concluida", "onde": "backlog" }
+  ]
+}

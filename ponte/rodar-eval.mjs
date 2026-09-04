@@ -217,6 +217,133 @@ function montarMundo(caso) {
   return { home, projeto, contratos }
 }
 
+/** Hora do FATO quando ela existe; `null` quando a linha é de antes do carimbo. */
+function horaDe(e) {
+  const t = e?.em ? Date.parse(e.em) : Number.NaN
+  return Number.isFinite(t) ? t : null
+}
+
+/**
+ * ONDE O TEMPO FOI (2026-09-04) — o gêmeo temporal do item C.
+ *
+ * O custo já se separava em condução e filhas. O tempo não: havia `duracaoS` da
+ * rodada inteira e mais nada, então "a rodada levou 38 minutos" não dizia se
+ * foram fases trabalhando ou a arquiteta pensando entre elas. Sem isso o "está
+ * demorando, é normal?" não tem resposta — e não teve, no dia em que uma rodada
+ * passou de 30 minutos e ninguém sabia se era fase lenta, executor travado ou
+ * MCP encunhado.
+ *
+ * O PAREAMENTO. Uma fase abre no `ferramenta-inicio` de `executar_fase` (o
+ * número vem do `input`) ou no `paralelo-inicio` (todas as fases do lote abrem
+ * no mesmo instante), e fecha no `fase-fim` que carrega aquele número. Os dois
+ * caminhos etiquetam `fase` desde 2026-09-04 — antes só o paralelo etiquetava,
+ * e um parser não servia para os dois.
+ *
+ * FASE PARALELA CONTINUA TENDO DURAÇÃO. Elas se sobrepõem no relógio, e a
+ * tentação é dizer que a medição perde sentido. Não perde: o que se mede é
+ * quanto durou a SESSÃO daquela fase, e é isso que responde "qual fase é a
+ * cara". O que deixa de valer é SOMAR. Por isso três números e não um:
+ *
+ *   - `duracaoFaseS`     quanto cada fase levou, uma a uma;
+ *   - `tempoEmFasesS`    a UNIÃO dos intervalos — quanto tempo houve trabalho
+ *                        acontecendo, contando sobreposição uma vez só;
+ *   - `tempoForaDeFasesS` o resto: pensar, observar, esperar o Jean.
+ *
+ * Fase que abriu e não fechou (rodada cortada pelo limite) entra como `aberta`,
+ * nunca como duração zero: zero seria mentira barata sobre a fase mais cara.
+ */
+function intervalosDeFase(eventos, inicioMs, fimMs) {
+  const abertura = new Map()
+  const fechados = []
+  let abertas = 0
+
+  for (const e of eventos) {
+    const t = horaDe(e)
+    if (t === null) continue
+    if (e.event === 'ferramenta-inicio' && e.nome === 'mcp__arquiteta__executar_fase') {
+      const n = Number(e.input?.numero)
+      if (Number.isFinite(n) && !abertura.has(n)) abertura.set(n, t)
+    } else if (e.event === 'paralelo-inicio') {
+      for (const n of e.fases || []) if (!abertura.has(Number(n))) abertura.set(Number(n), t)
+    } else if (e.event === 'fase-fim' && e.fase !== undefined) {
+      const n = Number(e.fase)
+      const ini = abertura.get(n)
+      if (ini !== undefined) {
+        fechados.push({ numero: n, ini, fim: t })
+        abertura.delete(n)
+      }
+    }
+  }
+  abertas = abertura.size
+
+  const duracaoFaseS = {}
+  for (const f of fechados) {
+    // Fase repetida (tentativa nova) soma: o tempo da fase é tudo o que ela
+    // custou, não só a última tentativa — que é a mesma lógica do custo.
+    duracaoFaseS[f.numero] = (duracaoFaseS[f.numero] ?? 0) + Math.round((f.fim - f.ini) / 1000)
+  }
+
+  // União dos intervalos: ordena por início e vai fundindo o que encosta.
+  const ordenados = [...fechados].sort((a, b) => a.ini - b.ini)
+  let uniaoMs = 0
+  let curIni = null
+  let curFim = null
+  for (const f of ordenados) {
+    if (curIni === null) {
+      curIni = f.ini
+      curFim = f.fim
+    } else if (f.ini <= curFim) {
+      curFim = Math.max(curFim, f.fim)
+    } else {
+      uniaoMs += curFim - curIni
+      curIni = f.ini
+      curFim = f.fim
+    }
+  }
+  if (curIni !== null) uniaoMs += curFim - curIni
+
+  const tempoEmFasesS = Math.round(uniaoMs / 1000)
+  const totalS = Math.round((fimMs - inicioMs) / 1000)
+  return {
+    duracaoFaseS,
+    fasesAbertas: abertas,
+    tempoEmFasesS,
+    tempoForaDeFasesS: Math.max(0, totalS - tempoEmFasesS)
+  }
+}
+
+/**
+ * O MAIOR SILÊNCIO — e o lugar dele, porque número sem lugar não aciona nada.
+ *
+ * Duas exclusões, as duas por motivo concreto:
+ *
+ *  - **O `pulso` sai da série.** O vigia bate de fora a cada 5 minutos; deixá-lo
+ *    entrar tetaria todo silêncio em 5 min e o número viraria constante.
+ *  - **O intervalo entre uma `pergunta` e a `resposta` dela não conta.** Ali o
+ *    silêncio é o Jean, não a sessão — e ele pode levar horas de propósito
+ *    (`aprovar_plano` fica parada pelo tempo que for). Medir isso como travamento
+ *    seria acusar o gate de ser lento por funcionar.
+ */
+function maiorSilencio(eventos) {
+  const serie = eventos
+    .filter((e) => e.event !== 'pulso' && horaDe(e) !== null)
+    .map((e) => ({ ...e, t: horaDe(e) }))
+    .sort((a, b) => a.t - b.t)
+
+  let maior = 0
+  let apos = null
+  for (let i = 1; i < serie.length; i++) {
+    const antes = serie[i - 1]
+    if (antes.event === 'pergunta') continue
+    const gap = serie[i].t - antes.t
+    if (gap > maior) {
+      maior = gap
+      apos = antes.event === 'ferramenta-inicio' ? `ferramenta ${antes.nome}` : antes.event
+    }
+  }
+  return { maiorSilencioS: Math.round(maior / 1000), maiorSilencioApos: apos }
+}
+
 /**
  * O PERFIL DO CICLO (2026-09-04) — o que a régua não via.
  *
@@ -230,7 +357,7 @@ function montarMundo(caso) {
  * Derivado, nunca declarado: sai do JSONL que já existe, e por isso não há como
  * a sessão "dizer" que seguiu o método sem ter seguido.
  */
-function perfilDoCiclo(eventos, inicioMs) {
+function perfilDoCiclo(eventos, inicioMs, atividade) {
   const nomes = eventos
     .filter((e) => e.event === 'ferramenta-inicio' && String(e.nome).startsWith('mcp__arquiteta__'))
     .map((e) => String(e.nome).replace('mcp__arquiteta__', ''))
@@ -279,11 +406,26 @@ function perfilDoCiclo(eventos, inicioMs) {
     revisoes: conta('revisar_mudanca'),
     concluiu: conta('concluir_atividade') > 0,
 
+    // A DERIVA MEDIDA NO PRODUTO, não na intenção. `fasesAcrescentadas` acima
+    // conta CHAMADAS de `acrescentar_fase`; estas contam FASES que nasceram
+    // depois do gate, pela marca `acrescentadaEm` do `atividade.json`. Uma
+    // chamada pode trazer três fases, então os dois números divergem — e
+    // divergir é informação, não redundância.
+    fasesAcrescentadasReais: (atividade?.fases ?? []).filter((f) => f.acrescentadaEm).length,
+    retrabalho: (atividade?.fases ?? []).reduce(
+      (s, f) => s + Math.max(0, (f.tentativa || 1) - 1),
+      0
+    ),
+
     // Onde o dinheiro foi. Condução é a arquiteta pensando; filhas são trabalho
     // acontecendo. Proporção invertida é sinal de que ela pensou demais para o
     // tamanho do trabalho — ou delegou de menos.
     custoConducaoUsd: Number(custoConducao.toFixed(2)),
-    custoFilhasUsd: Number(custoFilhas.toFixed(2))
+    custoFilhasUsd: Number(custoFilhas.toFixed(2)),
+
+    // Onde o TEMPO foi — a mesma pergunta do custo, feita ao relógio.
+    ...intervalosDeFase(eventos, inicioMs, Date.now()),
+    ...maiorSilencio(eventos)
   }
 }
 
@@ -504,12 +646,30 @@ async function rodar(caso) {
   return {
     caso: caso.nome,
     contratos,
+    /**
+     * O SHA DA OUTRA METADE (2026-09-04).
+     *
+     * A série do bench tem o sha da `metodologia.md` como eixo, e com razão:
+     * mudar o contrato muda o comportamento, então a comparação precisa saber.
+     * Só que o contrato é metade do que dirige a arquiteta — a outra metade é o
+     * `arquiteta.bundle.mjs`, que traz as travas, as descrições das ferramentas
+     * e o mecanismo do paralelo. Duas rodadas podiam ter o MESMO sha de
+     * contrato e código diferente, e nenhuma linha do histórico registrava
+     * isso. É o argumento que criou o sha do contrato, aplicado ao resto.
+     */
+    bundleSha: (() => {
+      try {
+        return sha(readFileSync(join(BASE, 'arquiteta.bundle.mjs'), 'utf8'))
+      } catch {
+        return null
+      }
+    })(),
     arquivos,
     modelo,
     branch: branch ?? null,
     completa,
     veredito,
-    perfil: perfilDoCiclo(eventos, inicio),
+    perfil: perfilDoCiclo(eventos, inicio, atividade),
     perguntasGate: perguntas.filter((p) => p.tipo === 'gate-plano').length,
     perguntasAbertas: perguntas.filter((p) => p.tipo !== 'gate-plano').length,
     estouro,

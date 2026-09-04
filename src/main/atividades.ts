@@ -56,6 +56,27 @@ export type Fase = {
   /** Sobe a cada nova tentativa da MESMA fase (docs/G7.6-ATIVIDADES.md §1: "a tentativa nova aparece, não se esconde"). */
   tentativa: number
   evidencia?: string
+  /**
+   * Quando esta fase nasceu, se ela NÃO estava no plano aprovado (2026-09-04).
+   *
+   * Ausente = fase original, o que torna o campo retrocompatível por
+   * construção: atividade gravada antes desta mudança continua válida e lê como
+   * "tudo original", que é a verdade sobre ela.
+   *
+   * POR QUE GRAVAR EM VEZ DE INFERIR. O número já denuncia o acréscimo quando a
+   * fase entra no MEIO (a lista fica 1, 2, 6, 3…), e por um tempo foi de graça
+   * deduzir dali. Só que a inferência falha justamente no caso comum: acrescentar
+   * no fim de um plano de 3 fases dá `numero 4` na posição 4, indistinguível de
+   * um plano que sempre teve 4. Metade da deriva era invisível — e é a metade
+   * que mais acontece.
+   *
+   * Para que serve: o Jean aprova um plano de 3 fases e a atividade pode fechar
+   * com 7. Cinco das nove fases do aceite do laboratório nasceram assim, e ele
+   * não soube de nenhuma. Isto não é gate novo — o item 4 do contrato manda
+   * acrescentar quando o teste revela trabalho, e está certo. É o número
+   * aparecendo no pulso e na conclusão, enquanto ainda dá para intervir.
+   */
+  acrescentadaEm?: string
 }
 
 export type EstadoAtividade =
@@ -652,6 +673,7 @@ export class AtividadeService {
         }
       }
     }
+    const agoraIso = new Date().toISOString()
     const novas: Fase[] = fases.map((f) => ({
       numero: ++proximo,
       nome: f.nome,
@@ -659,7 +681,10 @@ export class AtividadeService {
       teste: f.teste,
       depende: [...new Set(f.depende ?? [])].sort((x, y) => x - y),
       estado: 'pendente',
-      tentativa: 1
+      tentativa: 1,
+      // A marca da deriva. Só quem passa por aqui a recebe — `definirFases`
+      // (o plano que o Jean aprovou) nunca a escreve.
+      acrescentadaEm: agoraIso
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
     this.salvar(a)
@@ -1079,7 +1104,7 @@ export class AtividadeService {
     // enterrar essa frase dentro do resumo final é como ela se perdia antes.
     this.apendar(
       a,
-      `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n**Custo total da atividade:** US$ ${a.custoTotalUsd.toFixed(4)}\n`
+      `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n${this.deriva(a)}\n\n**Custo total da atividade:** US$ ${a.custoTotalUsd.toFixed(4)}\n`
     )
 
     // SAI do session.md em vez de virar um "concluída" ali: o arquivo de
@@ -1104,8 +1129,41 @@ export class AtividadeService {
       // que a Mikoshi mostra ao Jean é o resultado da ferramenta, e era
       // justamente aí que "concluída" e "concluída sem consolidar" ficavam
       // iguais. Trunca porque a íntegra já está no `historico.md`.
-      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}${aviso}`
+      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}\n\n${this.deriva(a)}${aviso}`
     }
+  }
+
+  /**
+   * O PLANO APROVADO versus O PLANO EXECUTADO (2026-09-04).
+   *
+   * O gate é no plano, e é o lugar certo: o Jean decide o que vai ser feito,
+   * não como. Só que depois do gate a atividade continua crescendo — o item 4
+   * do contrato manda acrescentar fase quando o teste revela trabalho, e manda
+   * bem. O que faltava era o número: no aceite do laboratório, cinco das nove
+   * fases nasceram depois da aprovação e ele não soube de nenhuma.
+   *
+   * Uma frase, não um gate. Ela vai para o `historico.md` (para quem abrir a
+   * pasta daqui a meses saber que o plano cresceu) e para a mensagem de retorno
+   * da ferramenta, que é o que cai no contexto da arquiteta — obrigando-a a ver
+   * o próprio desvio antes de escrever a história do item 7.
+   *
+   * Não silencia quando não há deriva: "nenhuma" é informação, e é a mesma
+   * lição do item 6 (não ter o que commitar é resposta legítima, ficar calado
+   * não é). De fora, "seguiu o plano" e "ninguém mediu" ficariam idênticos.
+   */
+  private deriva(a: Atividade): string {
+    const acrescentadas = a.fases.filter((f) => f.acrescentadaEm).length
+    const originais = a.fases.length - acrescentadas
+    const retrabalho = a.fases.reduce((s, f) => s + Math.max(0, (f.tentativa || 1) - 1), 0)
+    const filhas = a.gerou?.length ?? 0
+    if (!acrescentadas && !retrabalho && !filhas) {
+      return `**Deriva do plano:** nenhuma — as ${originais} fase(s) aprovadas foram as ${originais} executadas.`
+    }
+    const partes = [`${originais} fase(s) no plano aprovado`]
+    if (acrescentadas) partes.push(`${acrescentadas} acrescentada(s) depois do gate`)
+    if (retrabalho) partes.push(`${retrabalho} repetição(ões) de fase`)
+    if (filhas) partes.push(`${filhas} sub-atividade(s) gerada(s)`)
+    return `**Deriva do plano:** ${partes.join(', ')}.`
   }
 
   /** Encerra sem concluir — a história do que foi tentado fica registrada (não é apagada). */

@@ -154,6 +154,43 @@ async function principal() {
     rodadas.push(r)
   }
 
+  /**
+   * O JUIZ — depois de todas as rodadas, e SÓ na régua complexa.
+   *
+   * Depois, e não durante: dentro do laço ele entraria no relógio da rodada e o
+   * custo dele se misturaria ao custo medido. Só na complexa porque é lá que a
+   * trajetória é longa o bastante para haver o que julgar — na tarefa simples
+   * três fases em série não deixam margem para caminho errado.
+   *
+   * Sob `--juiz` porque bench de rotina não deve pagar julgamento: a nota é para
+   * quando a pergunta é "o método está sendo seguido?", não a cada medição.
+   */
+  const juizes = []
+  if (process.argv.includes('--juiz') && QUAL === 'bench-complexo' && rodadas.length) {
+    const { buscarJsonl, julgarTrajetoria } = await import('./juiz-trajetoria.mjs')
+    for (const r of rodadas) {
+      process.stdout.write('\n  juiz de trajetoria … ')
+      const texto = r.jsonl ? buscarJsonl(HOST, r.jsonl) : { erro: 'a rodada nao informou o jsonl' }
+      if (typeof texto !== 'string') {
+        console.log(`\x1b[31mnao consegui trazer o jsonl\x1b[0m \x1b[90m${texto.erro}\x1b[0m`)
+        continue
+      }
+      const v = await julgarTrajetoria(texto)
+      if (v.erro) {
+        // Juiz que falha não derruba a medição: a rodada já foi paga e o que ela
+        // mede continua valendo sem a nota.
+        console.log(`\x1b[31mfalhou\x1b[0m \x1b[90m${v.erro}\x1b[0m`)
+        continue
+      }
+      console.log(`\x1b[1m${v.total}/10\x1b[0m \x1b[90m(US$ ${v.custoUsd.toFixed(2)}, rubrica ${v.rubricaSha})\x1b[0m`)
+      for (const it of v.itens) console.log(`\x1b[90m      ${it.id}. ${it.nota}/2 — ${it.porque}\x1b[0m`)
+      if (v.totalDeclarado !== undefined) {
+        console.log(`\x1b[90m      (o juiz declarou ${v.totalDeclarado}; vale a soma dos itens)\x1b[0m`)
+      }
+      juizes.push(v)
+    }
+  }
+
   if (rodadas.length < n) {
     // Uma serie so vale com o n que ela promete: gravar 1 de 3 como se fosse
     // medicao foi exatamente o que sujou o historico em 2026-09-01.
@@ -196,14 +233,46 @@ ${rodadas.length} de ${n} rodadas completaram — medicao NAO registrada.`)
   console.log(linhaMetrica('revisoes do plano', md('revisoesDoPlano'), 0))
   console.log(linhaMetrica('fases acrescentadas', md('fasesAcrescentadas'), 0))
   console.log(linhaMetrica('execucoes em paralelo', md('execucoesEmParalelo'), 0))
+  console.log(linhaMetrica('fases acrescentadas (reais)', md('fasesAcrescentadasReais'), 0))
+  console.log(linhaMetrica('retrabalho de fase', md('retrabalho'), 0))
   console.log(linhaMetrica('tempo ate o gate', md('tempoAteGateS'), 0, ' s'))
+
+  /**
+   * ONDE O DINHEIRO E O TEMPO FORAM — o "item C" (docs/G8 §6.12).
+   *
+   * Condução é a arquiteta pensando: ler o projeto, planejar, julgar evidência.
+   * Filhas é trabalho acontecendo: executor e revisor. Na tarefa simples a razão
+   * deu perto de 5:1 — cinco dólares de pensamento para cada dólar de trabalho.
+   * Pode estar certo (planejar bem é o que faz a fase sair barata) ou pode ser
+   * ela relendo o que já sabe. O número sozinho não decide; a série decide.
+   *
+   * Calculada POR RODADA e depois resumida, nunca dividindo as duas medianas —
+   * mediana de razão e razão de medianas não são a mesma coisa, e a segunda
+   * esconde a rodada anômala que é justamente a interessante.
+   */
+  const razoes = perfis
+    .map((p) => (p.custoFilhasUsd > 0 ? p.custoConducaoUsd / p.custoFilhasUsd : null))
+    .filter((x) => x !== null)
   console.log(linhaMetrica('custo da conducao', md('custoConducaoUsd'), 2, ' USD'))
   console.log(linhaMetrica('custo das filhas', md('custoFilhasUsd'), 2, ' USD'))
+  console.log(linhaMetrica('razao conducao:filhas', resumir(razoes), 2, ' : 1'))
+  console.log(linhaMetrica('tempo em fases', md('tempoEmFasesS'), 0, ' s'))
+  console.log(linhaMetrica('tempo fora de fases', md('tempoForaDeFasesS'), 0, ' s'))
+  // O maior buraco entre dois eventos, e o que veio antes dele. O número sem o
+  // lugar nao aciona nada: "38 min de silencio" e alarme, "38 min de silencio
+  // depois de executar_fase" e um endereco.
+  const silencios = perfis.map((p) => p.maiorSilencioApos).filter(Boolean)
+  console.log(linhaMetrica('maior silencio', md('maiorSilencioS'), 0, ' s'))
+  if (silencios.length) console.log(`  silencio depois de: ${[...new Set(silencios)].join(', ')}`)
 
   const registro = {
     em: agora.toISOString(),
     nota,
     metodologia,
+    // A outra metade do que dirige o comportamento: o contrato diz o método, o
+    // bundle traz as travas e as descrições das ferramentas. Duas rodadas com o
+    // mesmo sha de contrato podiam ter código diferente e a série não sabia.
+    bundle: rodadas[0].bundleSha ?? null,
     modelo: rodadas[0].modelo || '(padrão da ponte)',
     n: rodadas.length,
     gabaritoOk: passou,
@@ -222,11 +291,34 @@ ${rodadas.length} de ${n} rodadas completaram — medicao NAO registrada.`)
       evidenciaPorVeredito: md('evidenciaPorVeredito'),
       revisoesDoPlano: md('revisoesDoPlano'),
       fasesAcrescentadas: md('fasesAcrescentadas'),
+      fasesAcrescentadasReais: md('fasesAcrescentadasReais'),
+      retrabalho: md('retrabalho'),
       execucoesEmParalelo: md('execucoesEmParalelo'),
       tempoAteGateS: md('tempoAteGateS'),
       custoConducaoUsd: md('custoConducaoUsd'),
-      custoFilhasUsd: md('custoFilhasUsd')
-    }
+      custoFilhasUsd: md('custoFilhasUsd'),
+      razaoConducaoFilhas: resumir(razoes),
+      tempoEmFasesS: md('tempoEmFasesS'),
+      tempoForaDeFasesS: md('tempoForaDeFasesS'),
+      maiorSilencioS: md('maiorSilencioS'),
+      maiorSilencioApos: [...new Set(silencios)]
+    },
+    // AO LADO, NUNCA SOMADO. O juiz mede se o método foi seguido; o custo mede
+    // o que a rodada consumiu. Somar o custo do julgamento ao custo medido
+    // faria a régua engordar sozinha a cada vez que a gente resolvesse olhar
+    // melhor — e a série pararia de comparar rodadas, passando a comparar
+    // quanto a gente investigou cada uma.
+    ...(juizes.length
+      ? {
+          juiz: {
+            total: resumir(juizes.map((j) => j.total)),
+            rubricaSha: juizes[0].rubricaSha,
+            modelo: juizes[0].modelo,
+            custoUsd: Number(juizes.reduce((s, j) => s + j.custoUsd, 0).toFixed(4)),
+            itens: juizes.map((j) => j.itens)
+          }
+        }
+      : {})
   }
   appendFileSync(HISTORICO, `${JSON.stringify(registro)}\n`, 'utf8')
   console.log(`\n\x1b[90mregistrado em evals/${QUAL}/historico.jsonl${existsSync(HISTORICO) ? '' : ''}\x1b[0m`)
