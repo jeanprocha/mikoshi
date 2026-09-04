@@ -42,7 +42,7 @@
  * sessão), e um segundo caminho para a mesma coisa é onde a divergência nasce.
  */
 import { execFileSync } from 'child_process'
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 const HOME = process.env.HOME || '/home/jean'
@@ -293,6 +293,50 @@ function main() {
     const anterior = estado[nome] || { tentativas: 0, impressao: '' }
 
     if (tmuxVivo(`mikoshi-${chave}`)) {
+      /**
+       * O PULSO (2026-09-04, decisao do Jean).
+       *
+       * O vigia so escrevia quando AGIA. Sessao viva e trabalhando ficava
+       * invisivel: no primeiro aceite do laboratorio ela rodou meia hora sem
+       * nada aparecer, e a duvida do Jean nao era "esta cara demais" nem
+       * "demorou demais" — era **"esta acontecendo alguma coisa?"**.
+       *
+       * Teto de custo ou de tempo seria a resposta errada para isso: ele PARA o
+       * trabalho, e o problema nao e o trabalho, e a falta de noticia. Entao o
+       * vigia passa a bater um pulso a cada tique: idade da sessao, em que fase
+       * esta, quanto ja custou. Nao interrompe nada, nao decide nada.
+       *
+       * Vai para os DOIS lugares, pelo mesmo motivo do canal de pergunta: o
+       * `vigia.log`, que sobra quando ninguem esta olhando, e o JSONL da
+       * sessao, que a Mikoshi ja segue por `tail -F` e leva ao espelho na hora.
+       */
+      const fases = a.fases || []
+      const feitas = fases.filter((f) => f.estado === 'ok').length
+      const emCurso = fases.find((f) => f.estado === 'em-curso')
+      let idadeMin = null
+      try {
+        const inicio = statSync(join(SESSOES, `${chave}.jsonl`)).birthtimeMs
+        idadeMin = Math.round((Date.now() - inicio) / 60000)
+      } catch {
+        idadeMin = null
+      }
+      const pulso = {
+        event: 'pulso',
+        atividade: a.titulo,
+        estado: a.estado,
+        fase: emCurso ? `${emCurso.numero} — ${emCurso.nome}` : null,
+        fasesOk: feitas,
+        fasesTotal: fases.length,
+        custoUsd: Number((a.custoTotalUsd || 0).toFixed(2)),
+        idadeMin
+      }
+      try {
+        appendFileSync(join(SESSOES, `${chave}.jsonl`), `${JSON.stringify(pulso)}
+`, 'utf8')
+      } catch {
+        // Sem o evento o pulso ainda vai para o log: degradar e melhor que parar.
+      }
+      anotar({ atividade: nome, situacao: 'viva', ...pulso, event: undefined })
       novoEstado[nome] = { tentativas: 0, impressao: impressao(a), em: new Date().toISOString() }
       continue
     }

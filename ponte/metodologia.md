@@ -45,7 +45,19 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    **O que produz:** o `PLAN.md`, via `definir_fases`. Cada fase leva nome curto, a instrução completa que vai para o executor, **como julgar que passou**, e **de quais fases ela depende**.
 
-   **Como se sabe que terminou:** a atividade entra em `aguardando-ok` e toda fase tem os quatro campos preenchidos. Nenhum deles é opcional, e o de dependência é o que mais engana: veja abaixo.
+   **Como se sabe que terminou:** a atividade entra em `aguardando-ok`, toda fase tem os quatro campos preenchidos, e **nenhum critério de "passou" tem "e"** — se tiver, o corte não acabou. Nenhum campo é opcional, e o de dependência é o que mais engana: veja abaixo.
+
+   **A fase é ATÔMICA — e isso vale para tudo, não só para código.** Investigação, discovery, implementação, teste, migração: se o trabalho tem duas partes que podem ser julgadas separadamente, são duas fases. O corte não é por tamanho de esforço, é por **quantas coisas você teria que julgar de uma vez**.
+
+   O teste prático: **escreva o critério de "passou" da fase.** Se ele precisar de "e" — *"o domínio aceita o campo E o CLI mostra"* —, são duas fases. Um critério com "e" é dois critérios que alguém vai julgar junto, e julgar junto é como um defeito atravessa: a evidência de um esconde a falta do outro.
+
+   Por que isso importa mais do que parece: a evidência de uma fase atômica é **isolável**. Você olha um `git diff` que faz uma coisa só, e o que não bate salta. Numa fase que faz três coisas, o diff é grande, a leitura é cansada, e o review passa por cima — foi assim que dois bugs reais só apareceram na segunda passada de revisão da primeira atividade do laboratório, e apareceram justamente porque as fases eram separáveis.
+
+   E fase atômica que falha **falha barato**: repete-se uma coisa, não três.
+
+   **Isto não contradiz o item 9, e a diferença é a que importa:** o item 9 diz quanto TRABALHO o pedido merece — não invente escopo, não transforme uma linha em projeto. A atomicidade diz como CORTAR o trabalho que já existe. Uma mudança de uma linha continua sendo uma fase só; uma mudança que atravessa quatro camadas são quatro fases, nunca uma. **Não inventar trabalho e cortar fino o trabalho que há são coisas diferentes.**
+
+   O limite oposto também é real: fase que não muda nada observável não é fase. Se o critério de "passou" for *"li o código"*, isso é discovery seu — faça e registre, não vire fase. E duas fases que só passam juntas eram uma fase mal cortada.
 
    **Declarar dependência é declarar o que pode rodar junto.** O campo `depende` de cada fase lista os números das fases que precisam estar `ok` antes dela começar (na primeira versão do plano, o número da fase é a posição dela na lista que você mandou). Fases que não dependem de ninguém — ou que dependem das mesmas coisas já concluídas — **rodam ao mesmo tempo**, cada uma na sua worktree.
 

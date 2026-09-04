@@ -113,6 +113,21 @@ type LinhaPonte =
   | { event: 'atividade'; resumo: ResumoAtividade }
   /** Só no canal da arquiteta: ela precisa do Jean e está esperando (§C). */
   | { event: 'pergunta'; id: string; tipo: 'gate-plano' | 'pergunta'; texto: string; em?: string }
+  /**
+   * O PULSO do vigia (2026-09-04): sinal de vida de uma sessão que está
+   * trabalhando. Não vem da sessão — vem do cron, de fora, e por isso existe
+   * mesmo quando ela está ocupada demais para dizer qualquer coisa.
+   */
+  | {
+      event: 'pulso'
+      atividade?: string
+      estado?: string
+      fase?: string | null
+      fasesOk?: number
+      fasesTotal?: number
+      custoUsd?: number
+      idadeMin?: number | null
+    }
   /** Só no canal da arquiteta: a resposta chegou pelo arquivo e ela seguiu. */
   | { event: 'resposta'; id: string; texto: string; aprovado?: boolean }
   /**
@@ -1186,6 +1201,21 @@ export class TrabalhoService {
           this.opts.log.write('arquiteta-sessao', { apelido: projeto.apelido, id: msg.sessionId })
         break
 
+      case 'pulso': {
+        // O PULSO do vigia (2026-09-04): sessão viva e trabalhando fica
+        // invisível entre um evento e outro, e "está acontecendo alguma coisa?"
+        // é pergunta que não deveria custar uma ida ao terminal. Vira linha de
+        // texto no espelho, curta de propósito — pulso que ocupa espaço vira
+        // ruído e ninguém lê os de verdade.
+        const p = msg
+        const onde = p.fase ? `fase ${p.fase}` : `${p.fasesOk ?? 0}/${p.fasesTotal ?? 0} fases`
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'texto',
+          em: Date.now(),
+          texto: `◍ viva há ${p.idadeMin ?? '?'} min · ${onde} · US$ ${(p.custoUsd ?? 0).toFixed(2)}`
+        })
+        break
+      }
       case 'texto':
         // Cap generoso (não os 500 chars da antiga nota de chat) — aqui é
         // painel dedicado, não uma linha entre lembretes e mensagens do sistema.

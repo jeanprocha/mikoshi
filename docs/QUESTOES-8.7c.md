@@ -109,3 +109,82 @@ caso nomeia, sem opinar sobre como ela chegou lá.
 asserte ferramenta quando a ferramenta É a propriedade** (o `review-cego` exige
 `revisar_mudanca` porque o passo é o review; o `paralelo` exige os dois merges
 porque a fusão é a propriedade).
+## O "pedido original" do gate não é o original — 2026-09-03
+
+A 8.7a pôs no gate o pedido do Jean **grudado pela ponte, sem passar pela
+arquiteta**: a metade MEDIDA do conserto, para ele ver a distância entre o que
+pediu e o que ela entendeu.
+
+No primeiro uso no laboratório, o gate mostrou sob o título *"O pedido, como o
+Jean escreveu"* um texto **reescrito**, com um caminho (`~/.tarefas.json`) que
+ele nunca digitou e uma cláusula acrescentada.
+
+A ponte não errou: ela grudou fielmente o que recebeu. Quem parafraseou foi a
+**Mikoshi local** ao chamar `entregar_a_arquiteta` — e ela roda em Haiku, pelo
+roteador de conversa. Ou seja: o literal é literal em relação ao hand-off, e não
+em relação ao Jean. **A garantia furou uma camada acima de onde foi construída.**
+
+Não é inofensivo: a arquiteta escreveu no gate que não tinha aberto "o arquivo
+real do Jean" — preocupada com um arquivo que só existe porque a paráfrase o
+inventou.
+
+Consertos possíveis (nenhum aplicado ainda):
+- a ferramenta `entregar_a_arquiteta` receber a mensagem do Jean **verbatim**,
+  num campo separado do pedido que a Mikoshi redige;
+- ou o app anexar a última mensagem dele ao `pedido.json`, sem passar pelo modelo
+  — o mesmo padrão de "medido, não relatado", agora do lado certo da ponte.
+
+## Não existe teto de TEMPO numa atividade real — 2026-09-04
+
+Os evals têm `limiteMin`: o condutor interrompe e reporta. O vigia cobre sessão
+**morta**. Ninguém cobre sessão **viva e lenta**.
+
+Visto no primeiro aceite no laboratório: 30 minutos, quatro fases `ok`, review em
+curso avançando a ~2 eventos por 45 s. Não estava travada — mas o único freio era
+o Jean reparar e perguntar. Numa noite em que ele estivesse dormindo, rodaria
+pelo tempo que rodasse.
+
+O item 9 do contrato manda ela parar e avisar acima de US$ 5 ou na terceira
+tentativa da mesma fase — os dois são gatilhos de CUSTO e de repetição, e nenhum
+dispara numa sessão que só está demorando.
+
+Possível: o vigia passar a olhar também idade da sessão viva (tmux de pé há mais
+de N minutos sem mudança na impressão da atividade) e escrever uma pergunta em
+vez de matar. Matar é decisão do Jean; avisar não precisa ser.
+
+
+## Resolvidas em 2026-09-04, com correção do Jean
+
+### Teto de custo e de tempo → era problema de VISIBILIDADE, não de limite
+
+Eu tinha anotado "não existe teto de tempo" e "o teto de custo disparou uma vez e
+parou de valer" como buracos a fechar com limites. **Correção do Jean: não há teto
+de custo (consome plano, não créditos) nem de tempo. O que falta é notícia.**
+
+*"Uma coisa é a Mikoshi não dizer nada para mim; outra é a Engenheira ficar mais
+de 10 minutos sem saber se tudo está acontecendo ou não."*
+
+Teto que PARA o trabalho é a resposta errada para uma dúvida que é "está
+acontecendo alguma coisa?". O vigia passou a bater um **pulso** a cada tique nas
+atividades vivas — idade, fase em curso, custo acumulado —, no `vigia.log` e no
+JSONL da sessão, que vira linha no espelho. Ele vem de FORA, do cron: existe
+justamente quando ela está ocupada demais para dizer qualquer coisa.
+
+### A `.IA` do laboratório morrendo no reset → decisão mantida, script consertado
+
+Confirmado pelo Jean: **a `.IA` continua dentro da pasta do projeto e não
+versionada** (G.8 §0.3, decisão de 30/08 reconfirmada). O defeito era do meu
+`--rearmar`, não do lugar da `.IA`.
+
+Duas correções, e a segunda mudou o desenho do laboratório:
+
+1. O reset **arquiva** a `.IA` com carimbo antes de limpar, em vez de apagá-la.
+2. **O exercício bem sucedido é PROMOVIDO para a semente** — código e memória
+   juntos, e a tag `base` avança. Subir só a `.IA` faria a semente documentar um
+   recurso que o código dela não tem, que é a pior contradição possível. E é o
+   desenho que o Jean pediu ao propor o laboratório: *"vamos evoluindo ele nos
+   testes"*.
+
+Resetar continua certo (exercício que herda memória do anterior mede a memória
+herdada — a contaminação do §6.8); o que estava errado era o conhecimento
+**morrer** no reset em vez de graduar.

@@ -111,10 +111,39 @@ function main() {
   }
 
   if (existe && rearmar) {
+    /**
+     * A `.IA` e ARQUIVADA antes de sumir, e nao simplesmente apagada.
+     *
+     * Ela mora dentro do projeto e nao e versionada (decisao da G.8 §0.3,
+     * reconfirmada pelo Jean em 2026-09-04), entao o `git clean -fdx` do reset
+     * leva junto o conhecimento duravel que a arquiteta escreveu durante o
+     * exercicio — e no primeiro aceite ela escreveu coisa boa de verdade
+     * ("filtrar tambem e reordenar").
+     *
+     * Resetar a `.IA` continua certo: exercicio que herda a memoria do anterior
+     * mede a memoria herdada, que e a contaminacao que o benchmark ja cobrou
+     * caro (§6.8). O que estava errado era o conhecimento MORRER no reset. Ele
+     * passa a ser arquivado com carimbo, para eu poder ler depois e decidir o
+     * que merece subir para a SEMENTE — que e onde conhecimento duravel de
+     * verdade deve viver, para o proximo exercicio ja nascer com ele.
+     */
+    const carimbo = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')
+    const destinoIA = `/home/jean/laboratorio-ia/${carimbo}`
+    const arquivou = ssh(
+      `if [ -d ${DESTINO}/.IA ]; then mkdir -p ${destinoIA} && cp -a ${DESTINO}/.IA ${destinoIA}/ && echo ${destinoIA}; else echo NADA; fi`
+    )
+    if (arquivou !== 'NADA') console.log(`.IA do exercício anterior arquivada em ${arquivou}`)
+
     // `git clean -fdx` com o `-x` de propósito: sem ele a `.IA/` (ignorada)
     // sobreviveria com as anotações do teste anterior, e o teste seguinte
     // começaria com memória que não é dele.
-    ssh(`cd ${DESTINO} && git checkout -q base && git reset -q --hard base && git clean -qfdx`)
+    // `checkout master` e nao `checkout base`: `base` e TAG, e checar tag
+    // deixa o repositorio em HEAD destacado. O commit que a proxima atividade
+    // fizer nasceria orfao — recuperavel so pelo reflog, e ninguem procura
+    // reflog seis meses depois. Quem achou foi a propria arquiteta, no primeiro
+    // aceite do laboratorio, e ela recusou consertar por conta: mover branch e
+    // merge, e merge nao e decisao dela.
+    ssh(`cd ${DESTINO} && git checkout -q master && git reset -q --hard base && git clean -qfdx`)
     console.log('árvore devolvida à tag `base`')
   }
 
@@ -131,7 +160,27 @@ function main() {
     // Depois do rearmar os arquivos voltam idênticos ao commit `base`, então
     // não há o que commitar — e é assim que se sabe que o rearmar funcionou.
     const sujo = ssh(`cd ${DESTINO} && git status --short`)
-    console.log(sujo ? `ATENÇÃO: sobrou diferença após rearmar:\n${sujo}` : 'árvore idêntica ao estado zero')
+    /**
+     * A tag `base` AVANCA quando a semente avanca.
+     *
+     * O laboratorio evolui com os exercicios — foi o desenho do Jean ao propo-lo
+     * ("criamos um projeto do zero e vamos evoluindo ele nos testes"). Um
+     * exercicio bem sucedido e promovido para a semente, e o estado zero passa a
+     * inclui-lo: o proximo comeca de onde o anterior parou em vez de
+     * redescobrir o que ja se sabe.
+     *
+     * Sem isto, `--rearmar` reenviaria a semente nova sobre um `base` velho e a
+     * arvore ficaria eternamente suja em relacao a tag — parecendo trabalho
+     * pendente que nao existe.
+     */
+    if (!sujo) {
+      console.log('árvore idêntica ao estado zero')
+    } else {
+      ssh(
+        `cd ${DESTINO} && git add -A && git commit -q -m 'estado zero atualizado a partir da semente' && git tag -f base`
+      )
+      console.log('a semente avançou: commit novo e tag `base` movida')
+    }
   }
 
   console.log(ssh(`cd ${DESTINO} && node testar.mjs`))
