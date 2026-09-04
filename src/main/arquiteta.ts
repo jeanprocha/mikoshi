@@ -664,7 +664,7 @@ export function criarFerramentasArquiteta(
           opts.emitir({ event: 'paralelo-inicio', fases: unicos, base: cabeca.saida.slice(0, 8) })
 
           const contratoDaFase = (n: number, p: { pasta: string }): string =>
-            `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras fases, numa worktree isolada do projeto — voce esta em ${p.pasta}, e esse caminho e legitimo: e uma copia de trabalho do mesmo repositorio. Duas consequências: não mexa em nada fora do escopo desta fase, porque outra sessão pode estar no mesmo arquivo; e o que você escrever na .IA/ daqui será descartado — conhecimento durável quem registra é a arquiteta.`
+            `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras, na worktree ${p.pasta} — valem as regras de fase e as de fase paralela do seu contrato.`
 
           // Sessão NOVA para cada uma: retomar a mesma sessão do executor em
           // duas fases simultâneas seria duas conversas no mesmo histórico.

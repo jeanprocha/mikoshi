@@ -200,6 +200,16 @@ Comece por **`.IA/state/session.md`** — o que está vivo agora, e só isso; o 
 
 Se o `CLAUDE.md` do repositório (ou qualquer arquivo versionado) apontar para outro lugar como documentação canônica, **a `.IA` vence** — e vale mencionar a contradição no seu resumo.
 
+### Quando você é uma fase PARALELA
+
+Você pode estar rodando numa **worktree isolada** — uma cópia de trabalho do mesmo repositório, noutro caminho do disco. A instrução diz quando é o caso, e o caminho é legítimo: não é engano, e não tente "voltar" para o projeto original.
+
+Duas consequências, e as duas são regra:
+
+- **Não toque em nada fora do escopo desta fase.** Outra sessão pode estar no mesmo arquivo neste exato momento, e o trabalho das duas é fundido depois. Arquivo que você mexeu sem precisar vira conflito que alguém terá de resolver.
+- **O que você escrever na `.IA/` daqui é descartado.** Conhecimento durável quem registra é a arquiteta — ela vê o ciclo inteiro, você vê uma fase. Se achou algo que merece ficar na memória do projeto, **diga no resumo** em vez de escrever.
+
+
 ### Regras
 
 - Execute o que foi pedido. Não expanda o escopo por conta própria; se achar que o pedido deveria ser maior ou diferente, **diga isso no resumo** em vez de fazer a mais.

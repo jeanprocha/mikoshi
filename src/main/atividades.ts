@@ -564,7 +564,7 @@ export class AtividadeService {
     )
     return {
       ok: true,
-      mensagem: `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO} — complete o teste de cada fase, o teste final e os critérios de aceite (registrar_atividade com seção "plano") e então chame aprovar_plano, que leva o plano ao Jean e espera a resposta dele`
+      mensagem: `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO}. A atividade está em "aguardando-ok" e só sai daí por aprovar_plano.`
     }
   }
 
