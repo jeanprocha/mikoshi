@@ -848,6 +848,41 @@ Tem gabarito (`node testar.mjs`, 18 casos), `.IA/` completa com arquitetura, est
 Registrado como projeto `laboratorio` na Mikoshi, host `mikoshi`.
 
 
+## 6.11 A regra de lugar: onde cada regra mora — decisão do Jean, 2026-09-04
+
+A pergunta que abriu isto foi dele, e é a certa: **"hoje o `metodologia.md` é a fonte da verdade sobre o processo que a Mikoshi segue?"**
+
+A resposta era **não**, e o motivo dele para consertar antes de qualquer outra coisa é melhor que o meu: *"como eu vou evoluir a metodologia com base nas pesquisas semanais, se a fonte de verdade não é centralizada?"* — a rotina semanal (§6.1) edita o `metodologia.md`. Com metade do processo escrito em descrição de ferramenta, editar o arquivo mudaria o comportamento pela metade, e as duas cópias divergiriam em silêncio.
+
+### Onde as regras estavam
+
+Uma auditoria das dezesseis descrições de ferramenta da arquiteta mostrou seis recitando o método: o `iniciar_atividade` repetia o ciclo inteiro (*"SPEC → plano → fases → review → consolidação"*), o `assumir_atividade` repetia de novo (*"interrogue, registre a SPEC, planeje, peça o ok"*), o `definir_fases` copiava a prosa do item 2, e o `estado_da_atividade` trazia **a frase de abertura do contrato, palavra por palavra**.
+
+E não era hipótese de dano: a §6.7 registra duas regras que ficaram inertes exatamente por viverem num lugar que o mecanismo contradizia — o item 8 prometendo Opus para o plano, e o item 5 mandando revisar sem existir ferramenta de review.
+
+### A regra
+
+| Onde | O que mora ali | Teste |
+|---|---|---|
+| `metodologia.md` | O processo: passos, ordem, critério de fim | descreve um **passo**? |
+| Descrição de ferramenta | O que a chamada faz, o que recusa, e **qual irmã usar quando** | descreve um **parâmetro** ou a mecânica? |
+| Código (`atividades.ts`, `envelope.ts`) | As travas — o que precisa ser **impossível** | precisa ser impossível, não só desaconselhado? |
+| `docs/G8` | O porquê: decisões e histórico | nunca é lido em tempo de execução |
+
+**Prosa persuade, trava impede** — e por isso metodologia e código não são duplicação: são mecanismos diferentes para modos de falha diferentes. A metodologia diz *por que* declarar dependência; o `podeExecutarFase` torna impossível rodar fase cuja dependência não passou. Fundir os dois seria perder um.
+
+**A desambiguação entre ferramentas irmãs FICA na descrição**, e isso é deliberado: é a única regra que precisa estar disponível no instante de escolher a ferramenta, e a orientação da Anthropic é explícita — *"se um engenheiro humano não sabe dizer qual ferramenta usar, o agente também não vai saber"*.
+
+### A fronteira: a Mikoshi local não lê o contrato
+
+Os três contratos são carregados na VPS, pela `ponte-arquiteta.mjs` e pela `ponte-trabalho.mjs`. **A Mikoshi da conversa não os lê** — e isso fica assim, por decisão do Jean.
+
+O enquadramento é dele: *"a Mikoshi local, ao receber a atividade, passa para a arquiteta, que vive na VPS e segue a metodologia. A arquiteta é uma persona da Mikoshi — ela veste o chapéu de arquiteta."*
+
+Com isso, a regra *"quando um pedido vira atividade formal"*, que vive na descrição do `entregar_a_arquiteta`, **não é processo vazando**: é a fronteira do hand-off. A Mikoshi local precisa saber **quando passar o chapéu**, não **como** se trabalha depois de vesti-lo. Dar o contrato a ela custaria 15 KB de método em toda conversa, inclusive quando o Jean pergunta que horas são — e não compraria nada, porque quem executa o método é a persona do outro lado da ponte.
+
+**A centralização é, portanto, completa do lado da VPS e deliberadamente parcial do lado da conversa.** Quem for evoluir o método pela rotina semanal edita um arquivo só; quem for mexer em quando o trabalho começa mexe na fronteira, que é outro assunto.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
@@ -858,8 +893,8 @@ Registrado como projeto `laboratorio` na Mikoshi, host `mikoshi`.
 | 8.3 | ✅ **Contrato de permissão** (§5) — `envelope.ts`: piso, chão e **estacionar**; fim do timeout de 10 min. A decisão passa a ser por ONDE a ação age | ✅ código feito 2026-08-31 (`0606894`), 38 casos de teste. **Testado em uso real** (§5.4.1): chão passa com zero confirmações, piso estaciona com motivo, VPS intacta. Fora de escopo de propósito: enforcement do envelope do `PLAN.md` e o estado `aguardando-jean` |
 | 8.4 | ✅ **Fase A — a sessão se destaca** (§6): tmux na VPS, fluxo de eventos em arquivo, `tail` reconectável, e **o envelope migrando junto** — sem isso a sessão ficaria destacada e parada | ✅ feito 2026-08-31 (`92fc472`). Matar o `tail` com a sessão rodando: o arquivo foi de 16 para 19 linhas e ela terminou sozinha. Reconectar reconstruiu 22 itens sem repetir. Zero `permissao-pedido` no remoto. Arranque real testado com uma sessão que o app não iniciou (§6.2) |
 | 8.4b | ✅ **A arquiteta migra para a VPS** (§0.6.3): ferramentas do ciclo compiladas para la, atividade.json na pasta da atividade, canal de pergunta pelo mesmo JSONL | ✅ feito 2026-08-31 (507e00e, 2b07906). Aceite conjunto com a 8.4 passou inteiro (§6.3): matei o tail e ela seguiu de 71 para 103 linhas sozinha; concluiu, arquivou e commitou sem push |
-| 8.5 | **O trabalho que aparece no meio** (secao 6.4): `definir_fases` passa a aceitar fase nova durante `executando` (sem renumerar nem reescrever fase concluida), e o que serve a outro objetivo vira **sub-atividade vinculada** — do code-review ou do teste de uma fase | acrescentar uma fase com o plano ja aprovado nao mexe no que passou; um achado de outro objetivo vira atividade nova que sabe de quem veio |
-| 8.6 | **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da skill; `claude-especialista.md` nasce. Mais a rotina semanal de duas fontes — auditoria do log da semana + pesquisa externa | 🔸 **primeira metade feita 2026-08-31** (§6.6): os dois documentos moram em `/home/jean/`, lidos pela VPS; editar o arquivo vivo muda o comportamento sem tocar em código, provado com marcador nos dois contratos. **Falta a segunda metade**: a rotina semanal (auditoria do log + pesquisa externa), a proposta de metodologia que espera o ok, o changelog do especialista, e a skill derivada da §0.5 |
+| 8.5 | ✅ **O trabalho que aparece no meio** (§6.4): `acrescentar_fase` para o mesmo objetivo, `registrar_sub_atividade` para outro — e nada do que já rodou é tocado | ✅ feito 2026-08-31 (`bfa94bb`). Provado em uso real várias vezes desde então: no aceite do laboratório, cinco das nove fases nasceram assim |
+| 8.6 | ◐ **Os dois documentos vivos, na VPS** (§0.6, §6.1): `metodologia.md` migra e vira a fonte da verdade do processo; `claude-especialista.md` nasce | ◐ **primeira metade feita** 2026-08-31 (`5cea1e7`) e reforçada pela regra de lugar (§6.11). FALTA a segunda: a rotina semanal de pesquisa que propõe a evolução do método — e ela ficou mais forte, porque a proposta agora pode ser testada contra a suíte e as duas réguas antes do ok do Jean |
 | 8.7a | ✅ **O vigia** (§6.7) — cron na VPS a cada 5 min: atividade parada é retomada sozinha, com teto de 3 tentativas estéreis, e desistir é perguntar pelo canal que já existe. Junto, o conserto de responder para sessão morta | ✅ feito 2026-08-31. Atividade parada fabricada: retomada, executada, review, fase acrescentada, concluída e arquivada — US$ 0,49, sem o Jean em momento nenhum |
 | 8.7a+ | ✅ **O `Agent` fechado e o review de verdade** (§6.7) — `tools: []` na arquiteta, e `revisar_mudanca`: sessão nova + envelope somente leitura + contrato próprio na `metodologia.md` | ✅ feito 2026-08-31. Antes/depois na VPS provou o furo do `Agent`; o review achou um defeito plantado (Node 18 contra a `.IA`, `npm ci` sem `package.json`) e não conseguiu escrever nada |
 | 8.7a++ | ✅ **Os três achados do primeiro ciclo real** (§5.4.2 e §6.7) — o review que era cego e não dizia (`caminhos` obrigatório + cegueira medida), concluir sem consolidar em silêncio (campo `consolidacao`), e dois falsos positivos do envelope (`/dev/null`, `crontab -l`) | ✅ feito 2026-08-31, cada um provado em sessão real na VPS. De quebra: a suíte do envelope passou a existir (60 casos, `npm run test:envelope`) |

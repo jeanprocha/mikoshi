@@ -312,7 +312,7 @@ export function criarFerramentasArquiteta(
     tools: [
       tool(
         'iniciar_atividade',
-        'Abre uma ATIVIDADE de desenvolvimento neste projeto — o ciclo formal para trabalho não-trivial: SPEC → plano aprovado pelo Jean → fases → review → consolidação. Só uma atividade ativa por vez; se já houver uma, recusa e diz qual é. Depois de abrir, siga o contrato da arquiteta: interrogue a solicitação antes de planejar.',
+        'Abre uma ATIVIDADE de desenvolvimento neste projeto: cria a pasta, o SPEC.md inicial e o registro de estado. Só uma atividade ativa por projeto — se já houver, recusa e diz qual é. O ciclo que se segue está no seu contrato; aqui é só a abertura.',
         {
           titulo: z
             .string()
@@ -347,7 +347,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'definir_fases',
-        'Grava o PLANO da atividade ativa como fases pequenas e verificáveis — cada uma com nome curto, a instrução completa que será dada ao executor, e como julgar que passou. É o "momento chato": minucioso de propósito, um plano fraco contamina toda a execução. Depois disto a atividade fica "aguardando-ok" — complete os testes e os critérios de aceite e chame aprovar_plano, que leva o plano ao Jean.',
+        'Grava o PLANO da atividade ativa, substituindo o que houver. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato.',
         {
           fases: z
             .array(
@@ -459,7 +459,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'assumir_atividade',
-        'Começa uma atividade que estava REGISTRADA esperando a vez (nasceu de um achado de outra). Recusa se ainda houver atividade ativa neste projeto — uma de cada vez, sempre. Depois de assumir, o ciclo é o de sempre: interrogue, registre a SPEC, planeje, peça o ok.',
+        'Começa uma atividade que estava REGISTRADA esperando a vez (nasceu de um achado de outra), levando-a de "registrada" para "spec". Recusa se ainda houver atividade ativa neste projeto — uma de cada vez, sempre.',
         {
           slug: z
             .string()
@@ -476,7 +476,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'aprovar_plano',
-        'Leva o plano ao Jean e ESPERA a resposta dele — este é o gate principal do método, e a única forma de sair de "aguardando-ok". Você não aprova nada sozinha: a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas, se ele estiver longe do computador). Se ele recusar, a resposta dele volta aqui e você revisa o plano com definir_fases.',
+        'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato.',
         {
           resumo: z
             .string()
@@ -753,7 +753,7 @@ ${saida.value.resultado}`
 
       tool(
         'estado_da_atividade',
-        'Diz em que pé está o trabalho DESTE projeto: qual atividade está em curso, em que estado, quais fases já passaram e onde fica a pasta dela — mais as sub-atividades registradas esperando a vez. Não muda nada. **Chame isto ANTES de qualquer outra coisa**, sempre: você pode estar sendo aberta no meio de um ciclo que já andava (uma sessão que caiu, o vigia retomando, o Jean pedindo para terminar), e nesse caso abrir atividade nova seria começar de novo um trabalho que já existe.',
+        'Diz em que pé está o trabalho DESTE projeto, sem mudar nada: a atividade em curso, o estado dela, o checklist das fases com o que cada uma espera, quais podem começar agora (e quais podem começar JUNTAS), o custo acumulado e a pasta onde tudo mora. Também lista as sub-atividades registradas esperando a vez.',
         {},
         async () => {
           const a = atividades.obterAtiva()
@@ -807,7 +807,7 @@ ${saida.value.resultado}`
 
       tool(
         'revisar_mudanca',
-        'O REVIEW em sessão separada, antes de propor commit (item 5 da metodologia). Abre uma sessão NOVA — nunca a do executor, que escreveu o código — com envelope SOMENTE LEITURA: ela olha o diff e relata achados com arquivo e linha, sem consertar nada. O que fazer com cada achado é decisão sua: mesmo objetivo vira fase (acrescentar_fase), outro objetivo vira sub-atividade (registrar_sub_atividade). Não delegue review a subagente — a ferramenta não existe aqui, e o que ela devolvia era julgamento sem lastro (docs/G8-MIKOSHI-SERVIDOR.md §6.7). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito, §0.3), e a ferramenta mede isso e te devolve junto com o veredito — review sem diff é legítimo, review sem diff que não se declara não é.',
+        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados. Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato.',
         {
           foco: z
             .string()
