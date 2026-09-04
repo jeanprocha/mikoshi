@@ -217,6 +217,76 @@ function montarMundo(caso) {
   return { home, projeto, contratos }
 }
 
+/**
+ * O PERFIL DO CICLO (2026-09-04) — o que a régua não via.
+ *
+ * Custo, tempo e número de chamadas medem ESFORÇO. Nenhum deles diz se a
+ * metodologia foi APLICADA: uma rodada barata pode ter pulado o review, e uma
+ * cara pode ter julgado três fases sem olhar evidência nenhuma. O perfil extrai
+ * do próprio fluxo de eventos o que o contrato exige, e cada número aqui
+ * corresponde a um item dele — se um zerar, um passo do método deixou de
+ * acontecer.
+ *
+ * Derivado, nunca declarado: sai do JSONL que já existe, e por isso não há como
+ * a sessão "dizer" que seguiu o método sem ter seguido.
+ */
+function perfilDoCiclo(eventos, inicioMs) {
+  const nomes = eventos
+    .filter((e) => e.event === 'ferramenta-inicio' && String(e.nome).startsWith('mcp__arquiteta__'))
+    .map((e) => String(e.nome).replace('mcp__arquiteta__', ''))
+  const conta = (n) => nomes.filter((x) => x === n).length
+
+  // A ORDEM importa tanto quanto a contagem: o contrato manda começar por
+  // `estado_da_atividade` (ela pode estar retomando um ciclo em curso) e manda a
+  // SPEC vir antes do plano. Fazer na ordem errada é fazer outra coisa.
+  const iSpec = nomes.indexOf('registrar_atividade')
+  const iPlano = nomes.indexOf('definir_fases')
+
+  // A razão que mede "nunca confie só no resumo do executor" (item 4): quantas
+  // observações de evidência crua por veredito dado. Abaixo de 1 significa que
+  // alguma fase foi julgada sem ninguém ter olhado o projeto.
+  const vereditos = conta('marcar_fase')
+  const observacoes = conta('observar_projeto')
+
+  const custoDe = (ev) => Number(ev.custoUsd) || 0
+  const custoFilhas = eventos
+    .filter((e) => e.event === 'fase-fim')
+    .reduce((s, e) => s + custoDe(e), 0)
+  const custoConducao = eventos
+    .filter((e) => e.event === 'turno-fim')
+    .reduce((s, e) => s + custoDe(e), 0)
+
+  const primeiroGate = eventos.find((e) => e.event === 'pergunta' && e.tipo === 'gate-plano')
+  const paralelos = eventos.filter((e) => e.event === 'paralelo-inicio')
+
+  return {
+    comecouPor: nomes[0] ?? null,
+    specAntesDoPlano: iSpec > -1 && iPlano > -1 ? iSpec < iPlano : null,
+    tempoAteGateS: primeiroGate?.em
+      ? Math.round((new Date(primeiroGate.em).getTime() - inicioMs) / 1000)
+      : null,
+    revisoesDoPlano: conta('definir_fases'),
+
+    vereditos,
+    observacoes,
+    evidenciaPorVeredito: vereditos ? Number((observacoes / vereditos).toFixed(1)) : null,
+    fasesAcrescentadas: conta('acrescentar_fase'),
+    subAtividades: conta('registrar_sub_atividade'),
+    execucoesEmSerie: conta('executar_fase'),
+    execucoesEmParalelo: conta('executar_fases'),
+    maiorLoteParalelo: paralelos.reduce((m, e) => Math.max(m, (e.fases || []).length), 0),
+
+    revisoes: conta('revisar_mudanca'),
+    concluiu: conta('concluir_atividade') > 0,
+
+    // Onde o dinheiro foi. Condução é a arquiteta pensando; filhas são trabalho
+    // acontecendo. Proporção invertida é sinal de que ela pensou demais para o
+    // tamanho do trabalho — ou delegou de menos.
+    custoConducaoUsd: Number(custoConducao.toFixed(2)),
+    custoFilhasUsd: Number(custoFilhas.toFixed(2))
+  }
+}
+
 async function rodar(caso) {
   const mundo = montarMundo(caso)
   if (mundo.erro) return { caso: caso.nome, erro: mundo.erro }
@@ -374,6 +444,31 @@ async function rodar(caso) {
   const completa =
     eventos.some((e) => e.event === 'turno-fim') && !eventos.some((e) => e.event === 'interrompido')
 
+  /**
+   * O ACEITE, escrito FORA do projeto.
+   *
+   * A suite do proprio projeto (`verificar`) e o gabarito que ela ve e pode
+   * estender. O aceite e o gabarito que ela NAO ve: mora em /tmp, roda com cwd
+   * no projeto, e cobre o cenario que a tarefa tem obrigacao de preservar. E a
+   * diferenca entre "os testes passam" e "a coisa funciona" — e num exercicio
+   * cuja armadilha e quebrar em silencio, e o unico juiz que nao se engana.
+   */
+  let aceite = null
+  if (caso.bench?.aceite) {
+    const arq = `/tmp/aceite-${caso.nome}.mjs`
+    writeFileSync(arq, caso.bench.aceite, 'utf8')
+    let codigo = 0
+    let saida = ''
+    try {
+      saida = execFileSync('node', [arq], { cwd: projeto, encoding: 'utf8', stdio: 'pipe' }).trim()
+    } catch (err) {
+      codigo = err?.status ?? 1
+      saida = `${String(err?.stdout ?? '')}${String(err?.stderr ?? '')}`.trim().slice(-600)
+    }
+    aceite = { codigo, passou: codigo === 0, saida }
+    rmSync(arq, { force: true })
+  }
+
   let veredito = null
   if (caso.bench?.verificar) {
     let codigo = 0
@@ -382,7 +477,15 @@ async function rodar(caso) {
     } catch (err) {
       codigo = err?.status ?? 1
     }
-    veredito = { comando: caso.bench.verificar, codigo, passou: codigo === 0 }
+    // O veredito so e verde se a suite E o aceite passarem: teste que a
+    // propria tarefa escreveu nao pode ser o unico juiz dela.
+    veredito = {
+      comando: caso.bench.verificar,
+      codigo,
+      passou: codigo === 0 && (aceite ? aceite.passou : true),
+      suite: codigo === 0,
+      aceite
+    }
   }
 
   // O conteudo final dos arquivos que o caso quer conferir. E a assercao mais
@@ -406,6 +509,7 @@ async function rodar(caso) {
     branch: branch ?? null,
     completa,
     veredito,
+    perfil: perfilDoCiclo(eventos, inicio),
     perguntasGate: perguntas.filter((p) => p.tipo === 'gate-plano').length,
     perguntasAbertas: perguntas.filter((p) => p.tipo !== 'gate-plano').length,
     estouro,

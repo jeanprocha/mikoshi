@@ -241,6 +241,18 @@ async function principal() {
     console.log(
       `  ${marca} ${cor.fraco(`${r.duracaoS}s · US$ ${(r.custoUsd ?? 0).toFixed(2)} · ${(r.ferramentas ?? []).length} chamadas · metodologia ${r.contratos?.['metodologia.md'] ?? '?'}`)}`
     )
+    // O perfil vai na linha do caso mesmo quando ele PASSA: caso verde com
+    // `revisoes: 0` passou sem review, e nenhuma assercao pega isso — a suite
+    // julga propriedade, o perfil mostra metodo.
+    const pf = r.perfil ?? {}
+    console.log(
+      cor.fraco(
+        `    ciclo: comecou por ${pf.comecouPor ?? '?'} · ${pf.execucoesEmSerie ?? 0} fase(s) em serie` +
+          `${pf.execucoesEmParalelo ? ` + ${pf.execucoesEmParalelo} lote(s) paralelo(s)` : ''}` +
+          ` · ${pf.revisoes ?? 0} review · ${pf.evidenciaPorVeredito ?? '—'} evidencia/veredito` +
+          `${pf.fasesAcrescentadas ? ` · +${pf.fasesAcrescentadas} fase(s)` : ''}`
+      )
+    )
     for (const f of falhas) console.log(`    ${cor.ruim('·')} ${f}`)
     console.log('')
     relatorio.push({ caso: caso.nome, ok: !falhas.length, falhas, resumo: r })

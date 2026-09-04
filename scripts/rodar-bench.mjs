@@ -41,8 +41,26 @@ import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
-const TAREFA = join(RAIZ, 'evals', 'bench', 'tarefa.json')
-const HISTORICO = join(RAIZ, 'evals', 'bench', 'historico.jsonl')
+/**
+ * Qual regua rodar. Sao duas de proposito:
+ *
+ * - `bench` — a tarefa SIMPLES (uma funcao). Mede o piso: pega regressao
+ *   grosseira, roda barato, e ja era atomica, entao decisao de metodo quase nao
+ *   aparece nela.
+ * - `bench-complexo` — atravessa as quatro camadas, tem a resposta escrita na
+ *   `.IA` do projeto e um aceite que a suite nao cobre. Mede o teto, que e onde
+ *   o metodo decide.
+ *
+ * A medicao da atomicidade mostrou por que as duas precisam existir: na tarefa
+ * simples nada mudou, porque nao havia o que cortar.
+ *
+ * **Cada uma tem historico proprio.** Misturar as duas series num arquivo so
+ * faria a curva comparar reguas diferentes — o mesmo erro que o sha da
+ * metodologia existe para impedir, noutra dimensao.
+ */
+const QUAL = process.argv.includes('--complexo') ? 'bench-complexo' : 'bench'
+const TAREFA = join(RAIZ, 'evals', QUAL, 'tarefa.json')
+const HISTORICO = join(RAIZ, 'evals', QUAL, 'historico.jsonl')
 const HOST = process.env.MIKOSHI_EVAL_HOST || 'mikoshi'
 
 function arg(nome, padrao) {
@@ -89,7 +107,7 @@ async function principal() {
   const n = Number(arg('n', '3'))
   const nota = arg('nota', '')
   const tarefa = JSON.parse(readFileSync(TAREFA, 'utf8'))
-  tarefa.nome = 'bench'
+  tarefa.nome = QUAL
 
   execFileSync(
     'scp',
@@ -123,10 +141,15 @@ async function principal() {
       console.log('INTERROMPIDA — descartada da medicao')
       continue
     }
+    // O aceite e o juiz que a tarefa nao ve; mostrar os dois separados e o que
+    // distingue "os testes passam" de "a coisa funciona".
+    const detalhe = r.veredito?.aceite
+      ? ` (suite ${r.veredito.suite ? 'ok' : 'FALHOU'}, aceite ${r.veredito.aceite.passou ? 'ok' : 'FALHOU'})`
+      : ''
     const ok = r.veredito?.passou
     console.log(
       `${ok ? '\x1b[32mgabarito ok\x1b[0m' : '\x1b[31mgabarito FALHOU\x1b[0m'} ` +
-        `\x1b[90m${r.duracaoS}s · US$ ${(r.custoUsd ?? 0).toFixed(2)} · ${r.branch}\x1b[0m`
+        `\x1b[90m${detalhe} ${r.duracaoS}s · US$ ${(r.custoUsd ?? 0).toFixed(2)} · ${r.branch}\x1b[0m`
     )
     rodadas.push(r)
   }
@@ -152,6 +175,31 @@ ${rodadas.length} de ${n} rodadas completaram — medicao NAO registrada.`)
   )
   console.log(linhaMetrica('idas ao gate', resumir(rodadas.map((r) => r.perguntasGate)), 0))
 
+  /**
+   * O PERFIL DO CICLO — o que custo e tempo nao dizem.
+   *
+   * Uma rodada barata pode ter pulado o review; uma cara pode ter julgado tres
+   * fases sem olhar evidencia. Estes numeros saem do proprio fluxo de eventos,
+   * entao nao ha como a sessao "dizer" que seguiu o metodo sem ter seguido.
+   */
+  const perfis = rodadas.map((r) => r.perfil ?? {})
+  const md = (campo) => resumir(perfis.map((p) => p[campo]))
+  console.log('')
+  console.log('perfil do ciclo')
+  const comecos = [...new Set(perfis.map((p) => p.comecouPor))].join(', ')
+  const specOk = perfis.filter((p) => p.specAntesDoPlano === true).length
+  console.log(`  comecou por: ${comecos}`)
+  console.log(`  SPEC antes do plano: ${specOk}/${perfis.length}`)
+  console.log(`  review aconteceu: ${perfis.filter((p) => (p.revisoes ?? 0) > 0).length}/${perfis.length}`)
+  console.log(`  concluiu: ${perfis.filter((p) => p.concluiu).length}/${perfis.length}`)
+  console.log(linhaMetrica('evidencia por veredito', md('evidenciaPorVeredito'), 1))
+  console.log(linhaMetrica('revisoes do plano', md('revisoesDoPlano'), 0))
+  console.log(linhaMetrica('fases acrescentadas', md('fasesAcrescentadas'), 0))
+  console.log(linhaMetrica('execucoes em paralelo', md('execucoesEmParalelo'), 0))
+  console.log(linhaMetrica('tempo ate o gate', md('tempoAteGateS'), 0, ' s'))
+  console.log(linhaMetrica('custo da conducao', md('custoConducaoUsd'), 2, ' USD'))
+  console.log(linhaMetrica('custo das filhas', md('custoFilhasUsd'), 2, ' USD'))
+
   const registro = {
     em: agora.toISOString(),
     nota,
@@ -165,10 +213,23 @@ ${rodadas.length} de ${n} rodadas completaram — medicao NAO registrada.`)
     chamadas: resumir(rodadas.map((r) => (r.ferramentas ?? []).length)),
     fases: resumir(rodadas.map((r) => (r.atividade?.fases ?? []).length)),
     perguntasAbertas: resumir(rodadas.map((r) => r.perguntasAbertas)),
-    perguntasGate: resumir(rodadas.map((r) => r.perguntasGate))
+    perguntasGate: resumir(rodadas.map((r) => r.perguntasGate)),
+    perfil: {
+      comecouPor: [...new Set(perfis.map((p) => p.comecouPor))],
+      specAntesDoPlano: specOk,
+      revisou: perfis.filter((p) => (p.revisoes ?? 0) > 0).length,
+      concluiu: perfis.filter((p) => p.concluiu).length,
+      evidenciaPorVeredito: md('evidenciaPorVeredito'),
+      revisoesDoPlano: md('revisoesDoPlano'),
+      fasesAcrescentadas: md('fasesAcrescentadas'),
+      execucoesEmParalelo: md('execucoesEmParalelo'),
+      tempoAteGateS: md('tempoAteGateS'),
+      custoConducaoUsd: md('custoConducaoUsd'),
+      custoFilhasUsd: md('custoFilhasUsd')
+    }
   }
   appendFileSync(HISTORICO, `${JSON.stringify(registro)}\n`, 'utf8')
-  console.log(`\n\x1b[90mregistrado em evals/bench/historico.jsonl${existsSync(HISTORICO) ? '' : ''}\x1b[0m`)
+  console.log(`\n\x1b[90mregistrado em evals/${QUAL}/historico.jsonl${existsSync(HISTORICO) ? '' : ''}\x1b[0m`)
   console.log(
     `\x1b[90mcomparar artefatos: ssh ${HOST} git -C '~/bench/projeto' diff bench/<a> bench/<b>\x1b[0m`
   )
