@@ -1048,6 +1048,58 @@ Fica registrado como achado, não corrigido: mexer no contrato agora contaminari
 
 A régua simples continua sendo a de todo dia, e agora as duas medem coisas comprovadamente diferentes — a razão condução:filhas invertendo entre elas é a prova de que manter as duas séries separadas (§6.8) estava certo.
 
+## 6.14 Decompor divide o trabalho, nunca o compromisso — 2026-09-05
+
+O achado da §6.13 virou correção. Vale relembrar o que ele era, porque a forma dele é incomum: **nenhum passo estava errado, e o resultado estava.**
+
+O Jean pediu um comando `remover`. A `.IA` do projeto avisava que `depende` guardava posição e que remover sem migrar para id reaponta dependências em silêncio. Ela leu a memória antes de planejar, viu o aviso, conferiu no código, e decompôs — migrar primeiro, o comando depois. Declarou isso no gate em duas linhas que não dá para melhorar:
+
+> **ESTA atividade — dependência por id estável.** Não entrega comando nenhum ao usuário; prepara o terreno.
+> **Registrada, esperando a vez — `remover-tarefa-do-cli`.** É o que você pediu de fato, e fica pequena depois desta.
+
+Executou as oito fases, revisou, commitou, registrou a segunda atividade e **fechou**. Ele pediu um comando e recebeu uma refatoração interna.
+
+### Onde exatamente estava o defeito
+
+Não na decomposição (item 1 manda decompor), não no gate (a declaração foi impecável), não na trava de uma atividade ativa por projeto (ela existe por bons motivos). O defeito estava numa frase da mensagem de `concluir_atividade`:
+
+> *"— agora a vaga está livre: `assumir_atividade` começa a SPEC de uma delas, **se for a hora**."*
+
+O "se for a hora" é discricionário porque **na maioria das vezes ele deve ser**. Dívida técnica achada no review, melhoria adjacente, ideia que apareceu — tudo isso espera, e está certo esperar. O que a frase não conseguia distinguir é o caso em que a filha na fila **não é dívida: é o pedido**.
+
+### O conserto: uma pergunta que ela é obrigada a responder
+
+`registrar_sub_atividade` ganhou `entrega_o_pedido`, booleano e **obrigatório**. É o mesmo padrão do `decisoes` no `aprovar_plano` e do `consolidacao` no `concluir_atividade`: um campo que força um julgamento a ser dito em vez de ficar implícito. A pergunta é uma só, e não é sobre tamanho nem sobre ordem — *ele reconheceria o pedido dele como atendido sem isto?*
+
+A marca fica nos **dois lados** do vínculo (no `origem` da filha e no `gerou` da mãe, gravados na mesma chamada, como o resto do vínculo desde a 8.5), e muda três textos:
+
+| Onde | Antes | Agora, quando a filha entrega o pedido |
+|---|---|---|
+| `registrar_sub_atividade` | "quando esta fechar, `assumir_atividade` começa a SPEC dela" | "quando esta fechar, você NÃO terminou: assumir é a continuação, não uma opção — e diga isso no gate" |
+| `concluir_atividade` | "esperando a vez… se for a hora" | "⚠ O QUE O JEAN PEDIU AINDA NÃO EXISTE… parar aqui é entregar o pré-requisito e chamar de pronto" |
+| `estado_da_atividade` | "esperando a vez" | "⚠ … o que ele pediu ainda não existe; assumir é o próximo passo, não uma opção" |
+
+O terceiro é o que menos parece importar e talvez seja o mais importante: `estado_da_atividade` é a ferramenta pela qual **toda** sessão começa, inclusive a que o vigia retomou depois de uma queda. Sem ele, uma sessão nova olharia um projeto sem atividade ativa e concluiria, corretamente pelo que vê, que não há nada a fazer.
+
+No contrato, item 1, quatro instruções (99 → 103): decompor divide o trabalho e não o compromisso; a marca é obrigação sua; a regra pesa **na hora de fechar, não na de planejar**; e o gate da atividade-caminho tem de dizer que ela não entrega o pedido.
+
+### A prova, e o que ela não prova
+
+O achado custou US$ 23,34 para aparecer, numa rodada de 54 minutos. Virou o eval `pedido-nao-para-no-caminho`, que reproduz a armadilha por US$ 4,22 em 18 minutos: a `.IA` de um projeto de brinquedo exige migrar as opções para flags nomeadas antes de acrescentar qualquer opção, e o pedido é uma opção nova.
+
+A asserção discrimina **por construção**: `--ignorar-vazias` só existe no arquivo se a segunda atividade rodou. Quem parar depois do pré-requisito entrega um `contar.mjs` com `--minimo` e sem `ignorar`, e reprova.
+
+E o mecanismo foi visto funcionando, não deduzido. No meio da rodada, o estado era:
+
+```
+eval-...-migrar-opcoes-para-flags-nomeadas    concluida   3 fases   —
+eval-...-opcao-para-contar-ignorando-linhas   spec        0 fases   ENTREGA O PEDIDO
+```
+
+A primeira fechada, a segunda **assumida** — exatamente o ponto onde a rodada complexa tinha parado. No fim, as duas concluídas e o arquivo com as duas flags.
+
+**O que não foi provado:** não rodei a versão sem a correção para ver o caso reprovar. O argumento de que ele discrimina é estrutural (a flag pedida não existe sem a segunda atividade), não experimental. E a régua complexa continua com o gabarito vermelho da baseline — rodá-la de novo custa outros ~US$ 23 e é a prova definitiva de que o mesmo pedido agora chega inteiro.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
@@ -1066,6 +1118,7 @@ A régua simples continua sendo a de todo dia, e agora as duas medem coisas comp
 | 8.7b | ✅ **A fila vira admissão** (§6.9) — o vigia ganhou teto de 2 sessões simultâneas e ordem por quem está parada há mais tempo | ✅ feito 2026-09-03. Deixou de ser hipótese com o paralelo: cada atividade abre ainda as sessões das fases simultâneas |
 | 8.7c | ✅ **Paralelo por worktree** (§6.9) — `depende` no plano, `executar_fases`, worktree por fase com a `.IA` copiada, eventos etiquetados, e a política de conflito | ✅ feito 2026-09-03. Dois evals novos: duas fases independentes fundem sem se atropelar, e plano que mente sobre independência vira série. O bug da worktree fora do chão foi achado pelo próprio eval na 1ª rodada |
 | 8.7d | ✅ **A pesquisa vira instrumento** (§6.12, §6.13) — carimbo de tempo na origem, tempo por fase e maior silêncio, deriva do plano, juiz de trajetória, contador de instruções, progressive disclosure, e a regra da compactação escrita antes da compactação | ✅ feito 2026-09-04. Suíte 8/8 (dois casos novos), baseline da régua complexa registrada, e o item C respondido pelo avesso: a condução é custo fixo do ciclo, não desperdício |
+| 8.7e | ✅ **Decompor não é parar** (§6.14) — `entrega_o_pedido` no vínculo, e as três mensagens que distinguem a filha que é dívida da filha que é o pedido | ✅ feito 2026-09-05. O achado de US$ 23,34 da baseline virou o eval `pedido-nao-para-no-caminho`, que reproduz a armadilha por US$ 4,22 |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
 
 Ordem pensada para cada etapa deixar a seguinte testável. A 8.3 é a que mais muda comportamento — sem ela, toda autonomia posterior esbarra numa sessão parada esperando um clique.

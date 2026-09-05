@@ -476,10 +476,15 @@ export function criarFerramentasArquiteta(
             .min(10)
             .describe(
               'Por que isto é OUTRO objetivo, e não uma fase desta atividade — e onde o achado apareceu. Vai para a SPEC dela e para o histórico daqui.'
+            ),
+          entrega_o_pedido: z
+            .boolean()
+            .describe(
+              'Sem ESTA atividade, o que o Jean pediu não existe? `true` quando você decompôs o pedido dele e esta é a parte que entrega o resultado que ele nomeou — a atual é o caminho até aqui. `false` para tudo que apareceu no caminho: achado de review, dívida, melhoria adjacente, ideia adjacente. Não é sobre tamanho nem sobre ordem: é sobre se ele reconheceria o pedido dele como atendido sem isto. Item 1 do seu contrato.'
             )
         },
-        async ({ titulo, objetivo, motivo }) => {
-          const r = atividades.registrarSubAtividade(titulo, objetivo, motivo)
+        async ({ titulo, objetivo, motivo, entrega_o_pedido }) => {
+          const r = atividades.registrarSubAtividade(titulo, objetivo, motivo, entrega_o_pedido)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -796,11 +801,23 @@ ${saida.value.resultado}`
         async () => {
           const a = atividades.obterAtiva()
           const registradas = atividades.listarRegistradas()
-          const espera = registradas.length
-            ? `\n\nSub-atividade(s) registrada(s), esperando a vez: ${registradas
-                .map((r) => `"${r.titulo}" (${r.slug})`)
-                .join(', ')} — assumir_atividade começa a SPEC de uma delas quando a vaga estiver livre.`
-            : ''
+          // A mesma separação da conclusão, e aqui ela pesa ainda mais: esta é a
+          // ferramenta pela qual toda sessão começa, inclusive a que o vigia
+          // retomou. Uma sessão que nasce depois de a anterior ter fechado o
+          // pré-requisito precisa saber, na primeira linha que lê, que o pedido
+          // ainda não existe — senão ela olha um projeto sem atividade ativa e
+          // conclui que não há nada a fazer.
+          const nomear = (l: typeof registradas): string =>
+            l.map((r) => `"${r.titulo}" (${r.slug})`).join(', ')
+          const doPedido = registradas.filter((r) => r.origem?.entregaOPedido)
+          const daFila = registradas.filter((r) => !r.origem?.entregaOPedido)
+          const espera =
+            (doPedido.length
+              ? `\n\n⚠ ${nomear(doPedido)} está registrada como A ATIVIDADE QUE ENTREGA O PEDIDO do Jean — o que ele pediu ainda não existe. Se a vaga estiver livre, assumir_atividade é o próximo passo, não uma opção.`
+              : '') +
+            (daFila.length
+              ? `\n\nEsperando a vez (trabalho que apareceu no caminho): ${nomear(daFila)} — assumir_atividade começa a SPEC de uma delas quando a vaga estiver livre.`
+              : '')
           if (!a) {
             return texto(
               `Nenhuma atividade em curso no "${opts.projeto.apelido}". O projeto fica em ${opts.projeto.pasta}.${espera}`

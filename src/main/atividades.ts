@@ -162,6 +162,28 @@ export type VinculoAtividade = {
   /** Por que isto é OUTRO objetivo, e não uma fase daqui — o critério da §6.4, escrito. */
   motivo: string
   em: string
+  /**
+   * Esta filha é O QUE O JEAN PEDIU, ou é trabalho que apareceu no caminho?
+   * (2026-09-05, docs/G8 §6.14.)
+   *
+   * A distinção nasceu de uma rodada da régua complexa em que tudo foi feito
+   * certo e o pedido mesmo assim não foi atendido. Ele pediu um comando
+   * `remover`; a `.IA` do projeto avisava que `depende` guarda posição e que
+   * remover sem migrar para id reaponta dependências em silêncio. Ela leu,
+   * decompôs — migrar primeiro, `remover` depois —, declarou isso no gate em
+   * duas linhas ("esta não entrega comando nenhum"; "a registrada é o que você
+   * pediu de fato"), fez a migração, registrou a outra e **parou**.
+   *
+   * Cada passo estava certo. O resultado é que ele pediu um comando e recebeu
+   * uma refatoração interna. O que faltava não era regra de decomposição — era
+   * saber, na hora de fechar, que a filha na fila não é dívida técnica: é o
+   * pedido.
+   *
+   * `true` significa "sem esta, o que ele pediu não existe". Trabalho achado no
+   * review, dívida, melhoria adjacente — tudo isso é `false`, e continua
+   * esperando a vez como sempre esperou.
+   */
+  entregaOPedido?: boolean
 }
 
 /** Os dois artefatos que o método exige como porta; o resto da pasta é dela (G8 §4). */
@@ -919,7 +941,9 @@ export class AtividadeService {
   registrarSubAtividade(
     titulo: string,
     objetivo: string,
-    motivo: string
+    motivo: string,
+    /** Sem esta filha, o que o Jean pediu não existe. Ver `VinculoAtividade.entregaOPedido`. */
+    entregaOPedido = false
   ): { ok: boolean; mensagem: string; slug?: string } {
     const origem = this.obterAtiva()
     if (!origem) {
@@ -942,7 +966,7 @@ export class AtividadeService {
       criadaEm: agora,
       custoTotalUsd: 0,
       pasta,
-      origem: { slug: origem.slug, titulo: origem.titulo, motivo, em: agora }
+      origem: { slug: origem.slug, titulo: origem.titulo, motivo, em: agora, entregaOPedido }
     }
 
     mkdirSync(pasta, { recursive: true })
@@ -959,7 +983,7 @@ export class AtividadeService {
     // O outro lado do vínculo. Gravado na MESMA chamada, de propósito: vínculo
     // que depende de uma segunda ferramenta ser lembrada é vínculo que fica
     // pela metade.
-    origem.gerou = [...(origem.gerou ?? []), { slug, titulo, motivo, em: agora }]
+    origem.gerou = [...(origem.gerou ?? []), { slug, titulo, motivo, em: agora, entregaOPedido }]
     this.salvar(origem)
     this.apendar(
       origem,
@@ -968,7 +992,9 @@ export class AtividadeService {
 
     return {
       ok: true,
-      mensagem: `sub-atividade "${titulo}" registrada em ${pasta} (estado: registrada), vinculada a "${origem.titulo}" — ela NÃO começou e não ocupa a vaga de atividade ativa. Quando esta aqui fechar, assumir_atividade("${slug}") começa a SPEC dela.`,
+      mensagem: entregaOPedido
+        ? `sub-atividade "${titulo}" registrada em ${pasta}, vinculada a "${origem.titulo}" e marcada como A QUE ENTREGA O PEDIDO do Jean. Ela não começou e não ocupa a vaga — mas quando esta aqui fechar, você NÃO terminou: assumir_atividade("${slug}") é a continuação, não uma opção. Diga isso no gate desta atividade, para ele saber que o plano que está aprovando cobre só o caminho.`
+        : `sub-atividade "${titulo}" registrada em ${pasta} (estado: registrada), vinculada a "${origem.titulo}" — ela NÃO começou e não ocupa a vaga de atividade ativa. Quando esta aqui fechar, assumir_atividade("${slug}") começa a SPEC dela, se for a hora.`,
       slug
     }
   }
@@ -1115,14 +1141,28 @@ export class AtividadeService {
     // O que ela gerou é lembrado NA HORA em que a vaga de atividade ativa
     // vaga: é o único momento em que a sub-atividade registrada pode ser
     // assumida, e "o achado não se perde" depende de alguém ser avisado.
+    // A FILA TEM DUAS METADES, e confundi-las já custou um pedido inteiro.
+    //
+    // Até 2026-09-05 esta mensagem dizia "esperando a vez... se for a hora", e
+    // o "se for a hora" foi lido como "não" numa rodada em que a filha na fila
+    // ERA o que o Jean tinha pedido. Ela fez o pré-requisito, registrou o resto
+    // e fechou; ele pediu um comando e recebeu uma refatoração interna.
+    //
+    // Dívida e melhoria continuam esperando — está certo, e é a trava de uma
+    // atividade ativa por projeto funcionando. O que não pode esperar é a filha
+    // sem a qual o pedido não existe: para ela a vaga que acabou de abrir não é
+    // oportunidade, é a continuação do trabalho.
     const pendentes = this.listarRegistradas()
-    const aviso = pendentes.length
-      ? `\n\nSub-atividade(s) registrada(s) esperando a vez neste projeto: ${pendentes
-          .map((r) => `"${r.titulo}" (${r.slug})`)
-          .join(
-            ', '
-          )} — agora a vaga está livre: assumir_atividade começa a SPEC de uma delas, se for a hora.`
-      : ''
+    const nomear = (l: Atividade[]): string => l.map((r) => `"${r.titulo}" (${r.slug})`).join(', ')
+    const doPedido = pendentes.filter((r) => r.origem?.entregaOPedido)
+    const daFila = pendentes.filter((r) => !r.origem?.entregaOPedido)
+    const aviso =
+      (doPedido.length
+        ? `\n\n⚠ O QUE O JEAN PEDIU AINDA NÃO EXISTE. ${nomear(doPedido)} foi registrada como a atividade que entrega o pedido dele, e esta que você acabou de fechar era o caminho até lá. A vaga está livre agora: chame assumir_atividade("${doPedido[0].slug}") e siga — SPEC nova, plano novo, gate novo. Parar aqui é entregar o pré-requisito e chamar de pronto.`
+        : '') +
+      (daFila.length
+        ? `\n\nEsperando a vez neste projeto (trabalho que apareceu no caminho, não o pedido): ${nomear(daFila)} — assumir_atividade começa a SPEC de uma delas, se for a hora.`
+        : '')
     return {
       ok: true,
       // A consolidação volta ECOADA no retorno, e não só gravada no arquivo: o
