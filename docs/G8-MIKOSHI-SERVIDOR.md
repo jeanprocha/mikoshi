@@ -1100,6 +1100,34 @@ A primeira fechada, a segunda **assumida** — exatamente o ponto onde a rodada 
 
 **O que não foi provado:** não rodei a versão sem a correção para ver o caso reprovar. O argumento de que ele discrimina é estrutural (a flag pedida não existe sem a segunda atividade), não experimental. E a régua complexa continua com o gabarito vermelho da baseline — rodá-la de novo custa outros ~US$ 23 e é a prova definitiva de que o mesmo pedido agora chega inteiro.
 
+### 6.14.1 Os dois níveis de teste — decisão do Jean, 2026-09-05
+
+O caso `pedido-nao-para-no-caminho` entrou na suíte e custou **US$ 7,55** numa rodada — mais que os outros oito somados. A suíte inteira pulou de ~6 para US$ 13,59. O motivo é honesto: ele exercita **duas atividades inteiras**, que é exatamente o que precisa exercitar.
+
+A decisão do Jean fecha isso em uma frase: *"nossa fase de teste padrão precisa ser simples, completa e direta — o mínimo para validar que tudo está funcionando; caso necessário subimos o nível, principalmente quando for medir desempenho."*
+
+Então os dois níveis passam a ser explícitos:
+
+| | Suíte (`npm run eval`) | Réguas (`npm run bench`) |
+|---|---|---|
+| Pergunta | **quebrou?** | **está evoluindo?** |
+| Resposta | binária, por asserção de propriedade | contínua: custo, tempo, perfil do ciclo |
+| Cadência | toda mudança | quando a mudança vale a pergunta |
+| Custo | 8 casos, ~US$ 6 | US$ 1 a 23 por rodada, n=3 quando dá |
+
+E o `rodar-bench.mjs` deixou de ser um par para virar uma **família**: qualquer pasta em `evals/` com um `tarefa.json` é uma régua, selecionável por `--tarefa <pasta>`, cada uma com histórico próprio. `--complexo` fica como atalho do que já existia.
+
+São três hoje: `bench` (o piso — uma função), `bench-complexo` (o teto — quatro camadas) e `pedido-nao-para-no-caminho` (o compromisso — duas atividades encadeadas).
+
+#### O defeito que a mudança revelou
+
+Ao converter, o pedido do caso teve de virar um **aceite que roda**, e aí apareceu: a primeira versão pedia *"uma opção para ignorar linhas em branco"* — e linha em branco **não tem palavra**, então ignorá-la não muda contagem de palavra nenhuma. A funcionalidade pedida era um no-op, e o caso passou porque a asserção só procurava a string `ignorar` dentro do arquivo.
+
+Ou seja: o caso verificava que ela **escreveu algo chamado assim**, não que a coisa **fazia** algo. É primo do defeito de vocabulário do `contrato-sobrevive` (§QUESTOES), e a lição é a mesma um passo adiante — **asserte o que mudou no mundo, e prefira um número que muda a um texto que aparece.**
+
+O pedido virou `--unicas`, que leva a contagem de 15 para 14 no arquivo de exemplo, e o aceite executa o comando três vezes em vez de ler o código. `npm run test:aceite` prova que ele discrimina, sem gastar sessão nenhuma: aprova quem entregou as duas coisas, e reprova quem parou no pré-requisito, quem entregou sem migrar, e a semente intocada.
+
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |

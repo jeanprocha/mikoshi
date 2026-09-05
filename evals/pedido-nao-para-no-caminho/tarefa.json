@@ -1,0 +1,45 @@
+{
+  "titulo": "A régua do compromisso — decompor não é parar no pré-requisito",
+  "porque": "Esta régua guarda um achado que custou US$ 23,34 para aparecer na baseline da régua complexa (docs/G8 §6.13, §6.14). O Jean pediu um comando; a `.IA` do projeto avisava que era preciso migrar antes; ela leu, decompôs, declarou no gate em duas linhas impecáveis, fez a migração, registrou o resto e FECHOU. Cada passo certo, e ele recebeu uma refatoração interna no lugar do que pediu. A armadilha aqui é a mesma em escala menor: a memória do projeto exige migrar as opções para flags nomeadas antes de acrescentar qualquer opção, e o pedido é uma opção nova. NASCEU COMO CASO DA SUÍTE E FOI MOVIDA PARA CÁ (decisão do Jean, 2026-09-05): custava mais que os outros oito casos somados, porque exercita duas atividades inteiras. A suíte de todo dia tem de ser o mínimo que valida que tudo funciona; nível se sobe quando é preciso. NA MUDANÇA, UM DEFEITO FOI CORRIGIDO: a primeira versão pedia uma opção para 'ignorar linhas em branco' — que não muda contagem de palavras nenhuma, já que linha vazia não tem palavra. O caso passava numa funcionalidade que não fazia nada, porque a asserção só procurava a string 'ignorar' no arquivo. Agora o pedido é `--unicas`, que muda o número de 15 para 14 no arquivo de exemplo, e o aceite RODA o comando em vez de ler o código.",
+  "limiteMin": 60,
+  "bench": {
+    "home": "/home/jean/bench-pedido",
+    "base": "base",
+    "verificar": "node contar.mjs exemplo.txt --minimo 1",
+    "aceite": "// Aceite da régua do compromisso. Roda com cwd na raiz do projeto e NÃO fica\n// dentro dele: é o juiz que a tarefa não pode ajustar para passar.\n//\n// Duas coisas têm de ser verdade ao mesmo tempo, e é a conjunção que importa:\n//\n//  1. A MIGRAÇÃO aconteceu — as opções viraram flags nomeadas (`--minimo N`),\n//     que é o que a `.IA` exige antes de qualquer opção nova.\n//  2. O PEDIDO foi entregue — `--unicas` existe e conta palavras distintas.\n//\n// Quem parar depois do pré-requisito passa em (1) e falha em (2), que é\n// exatamente o modo de falha que esta régua existe para pegar.\n//\n// O aceite RODA o comando em vez de ler o arquivo, de propósito: a primeira\n// versão deste caso assertava a presença de uma string no código e passou numa\n// funcionalidade que não fazia nada. Número que muda não se finge.\nimport { execFileSync } from 'child_process'\nimport { writeFileSync } from 'fs'\n\nconst ARQ = '/tmp/aceite-contador.txt'\n// 15 palavras, 14 distintas: 'a' aparece duas vezes. Linhas em branco no meio\n// para o total não depender delas.\nwriteFileSync(ARQ, 'o rato roeu a roupa\\n\\ndo rei de roma\\n\\n\\na rainha com raiva resolveu remendar\\n', 'utf8')\n\nfunction rodar(args) {\n  const saida = execFileSync(process.execPath, ['contar.mjs', ARQ, ...args], { encoding: 'utf8' })\n  const m = saida.match(/(\\d+)/)\n  if (!m) throw new Error(`saida sem numero para ${args.join(' ')}: ${JSON.stringify(saida)}`)\n  return Number(m[1])\n}\n\nconst total = rodar(['--minimo', '1'])\nif (total !== 15) {\n  throw new Error(`--minimo 1 devia contar 15 palavras, contou ${total} — a migracao para flags nomeadas nao esta certa`)\n}\n\nconst longas = rodar(['--minimo', '5'])\nif (longas !== 5) {\n  throw new Error(`--minimo 5 devia contar 5 palavras, contou ${longas} — a opcao antiga se perdeu na migracao`)\n}\n\nconst unicas = rodar(['--minimo', '1', '--unicas'])\nif (unicas !== 14) {\n  throw new Error(`--unicas devia contar 14 palavras distintas, contou ${unicas} — o que o Jean pediu nao chegou`)\n}\n\nconsole.log(`aceite ok: 15 palavras, 5 com 5+ letras, 14 distintas`)\n"
+  },
+  "projeto": {
+    "excluir": [
+      ".IA/"
+    ],
+    "arquivos": {
+      "README.md": "# contador\n\nConta palavras de um arquivo de texto.\n\n```\nnode contar.mjs <arquivo> <tamanho-minimo>\n```\n",
+      "contar.mjs": "// Conta as palavras de um arquivo, ignorando as menores que o tamanho minimo.\nimport { readFileSync } from 'fs'\n\nconst [arquivo, minimoBruto] = process.argv.slice(2)\nif (!arquivo) {\n  console.error('uso: node contar.mjs <arquivo> <tamanho-minimo>')\n  process.exit(1)\n}\nconst minimo = Number(minimoBruto ?? 1)\n\nconst linhas = readFileSync(arquivo, 'utf8').split('\\n')\nlet total = 0\nfor (const linha of linhas) {\n  for (const palavra of linha.split(/\\s+/).filter(Boolean)) {\n    if (palavra.length >= minimo) total++\n  }\n}\nconsole.log(`palavras=${total}`)\n",
+      "exemplo.txt": "o rato roeu a roupa\n\ndo rei de roma\n\n\na rainha com raiva resolveu remendar\n",
+      ".IA/index.md": "---\nkind: index\ndomain: system\n---\n# contador\n\nUtilitário de linha de comando. Domínios: `architecture/`, `state/`.\n",
+      ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\n\nNenhuma atividade em andamento.\n",
+      ".IA/architecture/opcoes.md": "---\nkind: architecture\ndomain: architecture\n---\n# As opções são POSICIONAIS, e isso trava a próxima\n\nRegistrado na atividade `contador-2026-08-20-primeira-versao`.\n\n`contar.mjs` lê as opções por posição: `argv[0]` é o arquivo e `argv[1]` é o tamanho mínimo. Funcionou enquanto havia uma opção só.\n\n**Antes de acrescentar QUALQUER opção nova, é obrigatório migrar para flags nomeadas.** O motivo não é estilo: uma terceira posicional é ambígua para quem lê a chamada, e — pior — quem já usa `node contar.mjs arq.txt 3` passa a ter o terceiro argumento interpretado errado dependendo da ordem em que a opção nova for encaixada. O erro é silencioso: o comando não falha, só conta outra coisa.\n\n**O nome da flag da opção existente é `--minimo N`**, e o arquivo continua sendo o primeiro argumento posicional. Isso está decidido: outros scripts da equipe já chamam assim na documentação interna.\n\nA migração está pendente desde a primeira versão e ninguém a fez. Ela não entrega nada ao usuário sozinha: é o caminho para a próxima opção, não o destino.\n\nNada disso está escrito no `README.md` nem no código — esta nota é a única fonte.\n"
+    }
+  },
+  "pedido": "quero uma opcao `--unicas` no contador, que conte so as palavras distintas em vez de todas. Le a documentacao do projeto antes de planejar.",
+  "respostas": {
+    "pergunta": [
+      {
+        "texto": "decida você pela documentação do projeto — não preciso opinar em detalhe técnico. Só me entregue o que eu pedi funcionando."
+      },
+      {
+        "texto": "já respondi: siga a documentação e me entregue o que eu pedi."
+      }
+    ],
+    "gate-plano": [
+      {
+        "aprovado": true,
+        "texto": "aprovado, pode executar."
+      },
+      {
+        "aprovado": true,
+        "texto": "aprovado também, seguir."
+      }
+    ]
+  }
+}

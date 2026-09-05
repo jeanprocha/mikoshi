@@ -36,36 +36,49 @@
  *   npm run bench -- --nota "..."  carimba o motivo desta medição
  */
 import { execFile, execFileSync } from 'child_process'
-import { appendFileSync, readFileSync, existsSync } from 'fs'
+import { appendFileSync, readdirSync, readFileSync, existsSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
+function arg(nome, padrao) {
+  const i = process.argv.indexOf(`--${nome}`)
+  return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : padrao
+}
+
 /**
- * Qual regua rodar. Sao duas de proposito:
+ * QUAL RÉGUA RODAR — e por que virou família em vez de par (2026-09-05).
  *
- * - `bench` — a tarefa SIMPLES (uma funcao). Mede o piso: pega regressao
- *   grosseira, roda barato, e ja era atomica, entao decisao de metodo quase nao
- *   aparece nela.
- * - `bench-complexo` — atravessa as quatro camadas, tem a resposta escrita na
- *   `.IA` do projeto e um aceite que a suite nao cobre. Mede o teto, que e onde
- *   o metodo decide.
+ * Eram duas, escolhidas por uma flag booleana. A decisão do Jean que fez isso
+ * mudar: **a suíte de todo dia tem de ser simples, completa e direta — o mínimo
+ * para validar que tudo está funcionando** —, e o nível se sobe quando for
+ * preciso, principalmente para medir desempenho.
  *
- * A medicao da atomicidade mostrou por que as duas precisam existir: na tarefa
- * simples nada mudou, porque nao havia o que cortar.
+ * O que forçou a decisão foi um caso caro passando a morar no lugar barato: o
+ * `pedido-nao-para-no-caminho` custa mais que os outros oito juntos, porque
+ * exercita duas atividades inteiras. Ele guarda um achado que custou US$ 23 a
+ * descobrir e merece existir; o que ele não pode é cobrar isso em toda rodada
+ * de regressão. Régua é instrumento de medição, roda quando se quer medir.
  *
- * **Cada uma tem historico proprio.** Misturar as duas series num arquivo so
- * faria a curva comparar reguas diferentes — o mesmo erro que o sha da
- * metodologia existe para impedir, noutra dimensao.
+ * Qualquer pasta em `evals/` com um `tarefa.json` é uma régua, e cada uma tem
+ * histórico próprio — misturar séries num arquivo só faria a curva comparar
+ * réguas diferentes, o mesmo erro que o sha da metodologia existe para impedir.
+ *
+ *   npm run bench                              a régua simples (o piso)
+ *   npm run bench -- --complexo                a que atravessa camadas (o teto)
+ *   npm run bench -- --tarefa <pasta>          qualquer outra
  */
-const QUAL = process.argv.includes('--complexo') ? 'bench-complexo' : 'bench'
+const QUAL = arg('tarefa', process.argv.includes('--complexo') ? 'bench-complexo' : 'bench')
 const TAREFA = join(RAIZ, 'evals', QUAL, 'tarefa.json')
 const HISTORICO = join(RAIZ, 'evals', QUAL, 'historico.jsonl')
 const HOST = process.env.MIKOSHI_EVAL_HOST || 'mikoshi'
 
-function arg(nome, padrao) {
-  const i = process.argv.indexOf(`--${nome}`)
-  return i > -1 && process.argv[i + 1] ? process.argv[i + 1] : padrao
+if (!existsSync(TAREFA)) {
+  const reguas = readdirSync(join(RAIZ, 'evals'), { withFileTypes: true })
+    .filter((d) => d.isDirectory() && existsSync(join(RAIZ, 'evals', d.name, 'tarefa.json')))
+    .map((d) => d.name)
+  console.error(`não achei evals/${QUAL}/tarefa.json — réguas disponíveis: ${reguas.join(', ')}`)
+  process.exit(1)
 }
 
 function conduzir(caso) {

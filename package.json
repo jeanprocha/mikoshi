@@ -17,6 +17,7 @@
     "lint": "eslint --cache .",
     "test:envelope": "node scripts/testar-envelope.mjs",
     "test:perfil": "node scripts/testar-perfil.mjs",
+    "test:aceite": "node scripts/testar-aceite.mjs",
     "contar-instrucoes": "node scripts/contar-instrucoes.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
