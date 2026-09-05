@@ -69,6 +69,9 @@ const mikoshi: MikoshiApi = {
   interromperTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:interromper', apelido)
   },
+  recadoTrabalho: (apelido, texto) => {
+    ipcRenderer.send('trabalho:recado', { apelido, texto })
+  },
   pedirDocAtividade: (apelido, tipo) => {
     ipcRenderer.send('atividade:pedir-doc', { apelido, tipo })
   },

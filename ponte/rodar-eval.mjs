@@ -345,6 +345,62 @@ function maiorSilencio(eventos) {
 }
 
 /**
+ * O modelo padrão das sessões que a arquiteta abre — DUPLICADO aqui, e a
+ * duplicação é a escolha menos ruim (2026-09-05).
+ *
+ * O evento não carrega o modelo efetivo: `executar_fase`/`executar_fases` têm
+ * `modelo` OPCIONAL, e omitir significa `MODELO_PADRAO` (arquiteta.ts). Quem lê
+ * o JSONL de fora só vê a ausência, e precisa saber o que a ausência quer dizer.
+ *
+ * A alternativa — tratar "omitido" como um valor próprio — é pior de um jeito
+ * concreto: uma rodada que escolheu sonnet explícito numa fase e deixou o padrão
+ * na outra contaria DOIS modelos, e o `modelosDistintos >= 2` do eval passaria
+ * sem ela ter escolhido nada. O falso positivo mais fácil deste número mora
+ * exatamente aí.
+ */
+const MODELO_PADRAO_DA_FASE = 'claude-sonnet-5'
+
+/**
+ * QUAL MODELO RODOU CADA FASE (2026-09-05) — o item 8 do contrato, que até aqui
+ * ninguém media.
+ *
+ * **De onde sai, e por que não do evento `sessao`.** O `sessao` do executor
+ * carrega o modelo, mas ele NÃO atravessa a ponte: `rodarExecutor` o consome e
+ * volta, de propósito (deixá-lo passar faria quem lê o JSONL achar que a sessão
+ * da arquiteta trocou de id). Então a fonte é o `ferramenta-inicio` da chamada
+ * que abriu a fase, onde o `input` traz o número e a escolha — e ela é melhor
+ * mesmo: mede a DECISÃO da arquiteta, que é o que o item 8 cobra, e não o que a
+ * ponte acabou executando.
+ *
+ * **Tentativa nova sobrescreve.** Uma fase repetida com modelo maior é o item 8
+ * funcionando; o mapa guarda a última escolha, que é a que valeu. O efeito
+ * colateral é que retrabalho com troca de modelo sozinho já produz
+ * `modelosDistintos = 2` — por isso o número anda ao lado de `retrabalho`, e não
+ * sozinho.
+ */
+function modelosDasFases(eventos) {
+  const porFase = {}
+  for (const e of eventos) {
+    if (e.event !== 'ferramenta-inicio') continue
+    const modelo = String(e.input?.modelo || MODELO_PADRAO_DA_FASE)
+    if (e.nome === 'mcp__arquiteta__executar_fase') {
+      const n = Number(e.input?.numero)
+      if (Number.isFinite(n)) porFase[n] = modelo
+    } else if (e.nome === 'mcp__arquiteta__executar_fases') {
+      // Um lote paralelo escolhe UM modelo para todas — o que é informação, não
+      // ruído: é a arquiteta dizendo que aquelas fases pedem o mesmo.
+      for (const n of e.input?.numeros ?? []) {
+        if (Number.isFinite(Number(n))) porFase[Number(n)] = modelo
+      }
+    }
+  }
+  return {
+    modelosPorFase: porFase,
+    modelosDistintos: new Set(Object.values(porFase)).size
+  }
+}
+
+/**
  * O PERFIL DO CICLO (2026-09-04) — o que a régua não via.
  *
  * Custo, tempo e número de chamadas medem ESFORÇO. Nenhum deles diz se a
@@ -422,6 +478,9 @@ function perfilDoCiclo(eventos, inicioMs, atividade) {
     // tamanho do trabalho — ou delegou de menos.
     custoConducaoUsd: Number(custoConducao.toFixed(2)),
     custoFilhasUsd: Number(custoFilhas.toFixed(2)),
+
+    // Qual modelo rodou cada fase (item 8 do contrato).
+    ...modelosDasFases(eventos),
 
     // Onde o TEMPO foi — a mesma pergunta do custo, feita ao relógio.
     ...intervalosDeFase(eventos, inicioMs, Date.now()),
@@ -558,12 +617,34 @@ async function rodar(caso) {
   // A atividade é procurada nas DUAS pastas: concluída, ela migrou para o
   // backlog, e é isso que "terminou" significa (G8 §4).
   let atividade = null
+  /**
+   * A HISTÓRIA, LIDA DE ONDE ELA MORA (2026-09-05).
+   *
+   * `conferirArquivos` é relativo à pasta do PROJETO, e o `historico.md` mora na
+   * pasta da ATIVIDADE — que fica fora do projeto por desenho (G8 §4). Sem esta
+   * linha, o item 7 do contrato ("registrar o que quebrou e o que você não teve
+   * como confirmar") não tinha um só artefato assertável: o julgador só
+   * alcançava o que a sessão DISSE, e o que ela disse é justamente o que não se
+   * quer usar como prova.
+   *
+   * Vem cru e inteiro, como `arquivos`: quem julga é o outro lado.
+   */
+  let historico = null
   for (const raiz of ['atividades', 'backlog']) {
     const dir = join(home, raiz)
     if (!existsSync(dir)) continue
     for (const nome of sh(`ls -1 ${dir} 2>/dev/null`).split('\n').filter(Boolean)) {
       const a = lerJson(join(dir, nome, 'atividade.json'))
-      if (a) atividade = { ...a, onde: raiz }
+      if (a) {
+        atividade = { ...a, onde: raiz }
+        try {
+          historico = readFileSync(join(dir, nome, 'historico.md'), 'utf8')
+        } catch {
+          // Atividade que nunca teve prosa nenhuma: `null` é o fato, e o
+          // julgador reprova sozinho quando o caso pediu para conferir.
+          historico = null
+        }
+      }
     }
   }
 
@@ -679,6 +760,7 @@ async function rodar(caso) {
     ferramentas,
     estacionamentos,
     atividade,
+    historico,
     textos: eventos.filter((e) => e.event === 'texto').map((e) => String(e.texto)),
     resultados: eventos
       .filter((e) => e.event === 'fase-fim' || e.event === 'turno-fim')

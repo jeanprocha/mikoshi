@@ -39,6 +39,7 @@
  */
 
 import { classificar, PSEUDO_DISPOSITIVO } from './risco'
+import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 
 export type Decisao =
   /** Dentro do chão: passa direto. */
@@ -57,12 +58,26 @@ export type Decisao =
 const GIT_GLOBAIS = String.raw`git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*`
 
 /**
+ * Onde a regra procura o que ela descreve.
+ *
+ * - `texto` — a linha crua inteira, incluindo todos os campos de entrada. É o
+ *   comportamento de sempre, e continua sendo o certo para regra que fala de
+ *   COISA e não de comando: um `.env` citado é um `.env` em qualquer posição.
+ * - `comando` — só o `nome arg1 arg2` de cada segmento, sem encanamento.
+ *   Regras aqui vêm ancoradas em `^`, porque é o nome do comando que interessa.
+ *   Segmento derivado de `bash -c`, de `$(...)` e de `find -exec` também é
+ *   avaliado (ver `comando.ts`), então ancorar não abre o buraco clássico de
+ *   esconder o comando dentro de um argumento.
+ */
+type Escopo = 'texto' | 'comando'
+
+/**
  * O PISO da §5.3: nunca liberado, nem com plano aprovado, nem dentro do chão.
  *
  * Ordem importa só para a QUALIDADE do motivo — `sudo systemctl restart ssh`
  * casa com "sistema" e com "outra máquina"; queremos o primeiro.
  */
-const PISO: Array<{ re: RegExp; motivo: string }> = [
+const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
   // --- Segredos. Primeiro da lista de propósito: `~/.ssh` casaria com a
   // regra de "age em outra máquina" e o motivo sairia errado. Estes estão
   // DENTRO de /home/jean e continuam proibidos pela regra de segredo, não
@@ -87,8 +102,21 @@ const PISO: Array<{ re: RegExp; motivo: string }> = [
   // O `crontab` saiu desta lista e ganhou regra própria logo abaixo: preso
   // aqui, ele levava junto o `crontab -l`, que só lista. Ver o comentário de
   // lá para o preço que isso cobrou.
+  //
+  // A regra virou DUAS, com o mesmo motivo, e a divisão é o escopo. Palavra que
+  // só faz sentido como comando ficou no texto cru (é onde `sudo` escondido
+  // numa forma que ninguém previu ainda é pego); palavra que também é NOME DE
+  // ARQUIVO comum foi ancorada no comando — `passwd`, `chown` e `mount` moram
+  // dentro de `/etc/passwd`, de `chown.log` e de `/proc/mounts`, e era por isso
+  // que `cat /etc/passwd` estacionava pela regra de usuários em vez da regra de
+  // caminho: negação certa pelo motivo errado ensina a sessão a coisa errada.
   {
-    re: /\b(?:sudo|doas|su)\b|\bsystemctl\b|\bservice\s+\S+\s+(?:start|stop|restart|reload|status)\b|\b(?:apt|apt-get|aptitude|dnf|yum|pacman|zypper|snap|dpkg|rpm|brew)\b|\b(?:useradd|usermod|userdel|adduser|deluser|groupadd|passwd|visudo|chown|chmod\s+[0-7]*777)\b|\bsshd\b|\b(?:shutdown|reboot|halt|poweroff)\b|\b(?:mount|umount|mkfs|fdisk|parted|iptables|ufw|ln\s+-s\s+\/(?:etc|usr|bin|sbin|var))\b/i,
+    re: /\b(?:sudo|doas|su)\b|\bsystemctl\b|\bservice\s+\S+\s+(?:start|stop|restart|reload|status)\b|\b(?:apt|apt-get|aptitude|dnf|yum|pacman|zypper|snap|dpkg|rpm|brew)\b|\b(?:useradd|usermod|userdel|adduser|deluser|groupadd|visudo)\b|\bsshd\b|\b(?:shutdown|reboot|halt|poweroff)\b|\b(?:mkfs|fdisk|parted|iptables|ufw)\b/i,
+    motivo: 'mexe no sistema da máquina (serviços, pacotes, usuários) — piso permanente'
+  },
+  {
+    re: /^(?:passwd|chown|chmod\s+[0-7]*777|mount|umount|ln\s+-s\s+\/(?:etc|usr|bin|sbin|var))\b/i,
+    escopo: 'comando',
     motivo: 'mexe no sistema da máquina (serviços, pacotes, usuários) — piso permanente'
   },
 
@@ -104,14 +132,20 @@ const PISO: Array<{ re: RegExp; motivo: string }> = [
    *
    * A regra é fechada ao contrário do resto: casa `crontab` SEMPRE, **menos**
    * quando a invocação inteira é a forma de listar (`-l`, com `-u <usuário>`
-   * opcional de qualquer lado) e termina ali — fim de texto, encadeamento,
-   * redirecionamento ou o `\0` com que o `decidir` emenda os campos de
-   * entrada. Assim `crontab -e`, `crontab -r`, `crontab <arquivo>` e
-   * `crontab -` (que lê a tabela nova da entrada padrão) continuam no piso, e
-   * qualquer forma que ninguém previu cai do lado de barrar.
+   * opcional de qualquer lado). Assim `crontab -e`, `crontab -r`,
+   * `crontab <arquivo>` e `crontab -` (que lê a tabela nova da entrada padrão)
+   * continuam no piso, e qualquer forma que ninguém previu cai do lado de
+   * barrar.
+   *
+   * Com escopo de comando o `$` volta a significar "fim da invocação" de
+   * verdade: antes era preciso enumerar à mão o que podia vir depois
+   * (`[|;&>\n\0]`), porque `crontab -l > x` e `crontab -l | grep` são a mesma
+   * listagem com encanamento em volta. Quem separa isso agora é o tokenizador,
+   * e a regra voltou a falar só do comando.
    */
   {
-    re: /\bcrontab\b(?!\s+(?:-u\s+\S+\s+)?-l\b(?:\s+-u\s+\S+)?\s*(?:$|[|;&>\n\0]))/i,
+    re: /^crontab\b(?!\s+(?:-u\s+\S+\s+)?-l\b(?:\s+-u\s+\S+)?\s*$)/i,
+    escopo: 'comando',
     motivo:
       'instala ou apaga agendamento no cron da máquina (só `crontab -l`, que lista, fica de fora) — piso permanente'
   },
@@ -130,11 +164,18 @@ const PISO: Array<{ re: RegExp; motivo: string }> = [
     motivo: 'envia dados para fora da máquina'
   },
   {
-    re: /\b(?:mail|mailx|sendmail|ssmtp|msmtp)\b|\bSend-(?:MailMessage|SmtpMail)\b/i,
+    re: /^(?:mail|mailx|sendmail|ssmtp|msmtp|Send-(?:MailMessage|SmtpMail))\b/i,
+    escopo: 'comando',
     motivo: 'envia e-mail'
   },
+  // Ancorada no comando, e não no texto: `grep ssh vigia.log` e
+  // `cat notas-sobre-rsync.md` são leitura pura que estacionava como "age em
+  // outra máquina". Quem de fato age em outra máquina é o comando chamado
+  // `ssh` — inclusive quando ele vem por dentro de `bash -c` ou de `xargs`,
+  // que o tokenizador desembrulha justamente para isto.
   {
-    re: /\b(?:ssh|scp|sftp|rsync|ftp)\b/i,
+    re: /^(?:ssh|scp|sftp|rsync|ftp)\b/i,
+    escopo: 'comando',
     motivo: 'age em outra máquina'
   },
 
@@ -164,6 +205,9 @@ const CAMPOS_DE_TEXTO = [
   'filePath',
   'cwd'
 ]
+
+/** Destes dois sai uma LINHA DE SHELL — os outros são caminho e pronto. */
+const CAMPOS_DE_COMANDO = new Set(['command', 'script'])
 
 /**
  * Ferramentas próprias da Mikoshi liberadas: reaproveita o julgamento do
@@ -199,35 +243,52 @@ export function decidir(
 ): Decisao {
   const raiz = normalizar(ctx.raiz)
   const textos: string[] = []
+  /** Candidatos a caminho, na ordem dos campos — a ordem decide o MOTIVO. */
+  const candidatos: string[] = []
+  let segmentos: Segmento[] = []
+
   for (const campo of CAMPOS_DE_TEXTO) {
     const v = entrada[campo]
-    if (typeof v === 'string' && v.trim()) textos.push(v)
+    if (typeof v !== 'string' || !v.trim()) continue
+    textos.push(v)
+    if (CAMPOS_DE_COMANDO.has(campo)) {
+      const segs = tokenizar(semUrl(v))
+      segmentos = segmentos.concat(segs)
+      for (const seg of segs) candidatos.push(...caminhosDoSegmento(seg))
+    } else {
+      // Campo de caminho é caminho: não passa por tokenizador nenhum.
+      candidatos.push(v.trim())
+    }
   }
-  const tudo = textos.join('   ')
+  const tudo = textos.join('   ')
 
-  for (const { re, motivo } of PISO) {
-    if (re.test(tudo)) return { acao: 'estacionar', motivo }
+  for (const { re, motivo, escopo } of PISO) {
+    const bateu = escopo === 'comando' ? segmentos.some((seg) => re.test(seg.linha)) : re.test(tudo)
+    if (bateu) return { acao: 'estacionar', motivo }
   }
 
   // O CHÃO: qualquer caminho absoluto citado precisa estar dentro da raiz.
   // Caminho relativo é dentro por construção — a sessão roda com `cwd` na
   // pasta do projeto —, exceto quando sobe explicitamente com `../`.
-  for (const texto of textos) {
-    for (const bruto of caminhosCitados(texto)) {
-      // `/dev/null` e a família não são lugar: descartar saída não age em
-      // canto nenhum, então "sair do chão" não quer dizer nada aqui. A lista
-      // é fechada no risco.ts — `/dev/sda` NÃO vira chão por isto.
-      if (PSEUDO_DISPOSITIVO.test(bruto)) continue
-      if (subidaRelativa(bruto)) {
-        return {
-          acao: 'estacionar',
-          motivo: `"${bruto}" sobe para fora da pasta de trabalho (${raiz})`
-        }
+  //
+  // Os candidatos vêm do tokenizador, e não mais de uma quebra da linha crua
+  // em pedaços "que parecem caminho": o alvo de um redirecionamento continua
+  // sendo olhado (`> /etc/passwd` estaciona), mas o `2>` e o `2>&1` deixaram
+  // de largar pedaço de encanamento no meio dos caminhos.
+  for (const bruto of candidatos) {
+    // `/dev/null` e a família não são lugar: descartar saída não age em
+    // canto nenhum, então "sair do chão" não quer dizer nada aqui. A lista
+    // é fechada no risco.ts — `/dev/sda` NÃO vira chão por isto.
+    if (PSEUDO_DISPOSITIVO.test(bruto)) continue
+    if (subidaRelativa(bruto)) {
+      return {
+        acao: 'estacionar',
+        motivo: `"${bruto}" sobe para fora da pasta de trabalho (${raiz})`
       }
-      if (!absoluto(bruto)) continue
-      if (!dentro(normalizar(expandirTil(bruto, raiz)), raiz)) {
-        return { acao: 'estacionar', motivo: `"${bruto}" está fora de ${raiz}` }
-      }
+    }
+    if (!absoluto(bruto)) continue
+    if (!dentro(normalizar(expandirTil(bruto, raiz)), raiz)) {
+      return { acao: 'estacionar', motivo: `"${bruto}" está fora de ${raiz}` }
     }
   }
 
@@ -285,22 +346,18 @@ function subidaRelativa(t: string): boolean {
 }
 
 /**
- * Colhe os pedaços do texto que parecem caminho.
+ * Tira os endereços http(s) antes de qualquer análise de caminho.
  *
- * Endereços http(s) saem antes de tudo: `https://algum.lugar/x` tem `/x` no
- * meio e viraria "caminho fora da raiz" — pedir para a sessão estacionar
- * porque o comando cita uma URL seria o `git -C` de novo, com outra roupa.
- * (Enviar dados para uma URL já está no piso; só LER uma não é caminho.)
+ * `https://algum.lugar/x` tem `/x` no meio e viraria "caminho fora da raiz" —
+ * pedir para a sessão estacionar porque o comando cita uma URL seria o `git -C`
+ * de novo, com outra roupa. (Enviar dados para uma URL já está no piso; só LER
+ * uma não é caminho.)
+ *
+ * Sai daqui, e não de dentro do tokenizador, de propósito: URL é assunto da
+ * política, não da gramática do shell.
  */
-function caminhosCitados(texto: string): string[] {
-  const semUrl = texto.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' ')
-  const achados: string[] = []
-  for (const m of semUrl.matchAll(/["']([^"']+)["']/g)) achados.push(m[1].trim())
-  const semAspas = semUrl.replace(/["'][^"']*["']/g, ' ')
-  for (const token of semAspas.split(/[\s=,;|&()<>]+/)) {
-    if (token) achados.push(token)
-  }
-  return achados.filter(Boolean)
+function semUrl(texto: string): string {
+  return texto.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' ')
 }
 
 /** Normaliza separadores e resolve `.`/`..` — sem tocar o disco (o caminho

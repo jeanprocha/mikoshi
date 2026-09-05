@@ -251,6 +251,21 @@ ${rodadas.length} de ${n} rodadas completaram — medicao NAO registrada.`)
   console.log(linhaMetrica('tempo ate o gate', md('tempoAteGateS'), 0, ' s'))
 
   /**
+   * MODELO POR FASE — o item 8 do contrato, que ate 2026-09-05 nao era medido.
+   *
+   * "Escolha por fase, nao por atividade" nao deixa rastro em arquivo nenhum: a
+   * rodada que roda tudo em sonnet e a que pesou cada fase produzem o mesmo
+   * artefato, e so o custo diverge — depois, e sem endereco. Um numero e a lista
+   * do que foi usado: 1 modelo distinto significa que ela escolheu uma vez, no
+   * comeco, e repetiu.
+   */
+  const modelosNasFases = [...new Set(perfis.flatMap((p) => Object.values(p.modelosPorFase ?? {})))]
+  console.log(linhaMetrica('modelos distintos nas fases', md('modelosDistintos'), 0))
+  if (modelosNasFases.length) {
+    console.log(`  modelos usados nas fases: ${modelosNasFases.join(', ')}`)
+  }
+
+  /**
    * ONDE O DINHEIRO E O TEMPO FORAM — o "item C" (docs/G8 §6.12).
    *
    * Condução é a arquiteta pensando: ler o projeto, planejar, julgar evidência.
@@ -308,6 +323,8 @@ ${rodadas.length} de ${n} rodadas completaram — medicao NAO registrada.`)
       retrabalho: md('retrabalho'),
       execucoesEmParalelo: md('execucoesEmParalelo'),
       tempoAteGateS: md('tempoAteGateS'),
+      modelosDistintos: md('modelosDistintos'),
+      modelosNasFases,
       custoConducaoUsd: md('custoConducaoUsd'),
       custoFilhasUsd: md('custoFilhasUsd'),
       razaoConducaoFilhas: resumir(razoes),

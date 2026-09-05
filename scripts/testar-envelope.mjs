@@ -62,17 +62,13 @@ const CASOS = [
     'copia'
   ],
   ['chao: rm de arquivo nomeado guarda copia', bash('rm lixo.txt'), 'copia'],
-  // Documenta um buraco ANTIGO, que este trabalho achou e nao consertou: o
-  // extrairCaminhos do risco.ts descarta token que comeca com "/" (heranca das
-  // chaves do Windows, tipo `/s`), entao caminho absoluto do Linux nunca vira
-  // alvo de copia — a remocao passa, so que sem lixeira. E buraco na PROMESSA
-  // de guardar o original, nao na permissao; consertar mudaria tambem o
-  // caminho local, onde hoje isso vira cartao para o Jean.
-  [
-    'buraco conhecido: rm com caminho absoluto passa SEM copia',
-    bash('rm /home/jean/lixo.txt'),
-    'liberar'
-  ],
+  // Este caso media um BURACO ate 2026-09-05, e agora mede o conserto: o
+  // extrairCaminhos descartava todo token comecado por "/" (heranca das chaves
+  // do Windows, tipo `/s`), entao caminho absoluto do Linux nunca virava alvo
+  // de copia e a remocao passava sem lixeira. Era buraco na PROMESSA de
+  // guardar o original, nao na permissao — e o pior jeito de errar, porque so
+  // aparece quando alguem precisa do arquivo de volta.
+  ['rm com caminho absoluto agora vai para a lixeira', bash('rm /home/jean/lixo.txt'), 'copia'],
   ['chao: til expande para a home remota', bash('ls ~/projetos'), 'liberar'],
 
   ['fora do chao: cat /etc/hosts', bash('cat /etc/hosts'), 'esta fora de /home/jean'],
@@ -82,15 +78,15 @@ const CASOS = [
     'esta fora de /home/jean'
   ],
   ['fora do chao: subir com ../', bash('cat ../../etc/hosts'), 'sobe para fora'],
-  // Outro achado antigo nao consertado: as regras de piso casam a PALAVRA em
-  // qualquer posicao, entao `passwd` dentro de `/etc/passwd` dispara a regra de
-  // usuarios. Estaciona certo, pelo motivo errado — e o mesmo formato afeta
-  // `ssh`/`rsync` citados como argumento (`grep ssh vigia.log`). Consertar pede
-  // ancorar em posicao de comando, que e cirurgia maior que estas duas.
+  // Este tambem media um buraco e agora mede o conserto (secao 6.16): a regra
+  // de usuarios casava `passwd` DENTRO de `/etc/passwd`, entao a negacao saia
+  // certa pelo motivo errado. Com as regras de comando ancoradas no nome, quem
+  // responde e a regra de caminho — que e a verdade sobre o que ha de errado
+  // com `cat ../../etc/passwd`.
   [
-    'buraco conhecido: /etc/passwd casa a regra de usuarios, nao a de caminho',
+    'tokenizacao: /etc/passwd estaciona pela regra de CAMINHO',
     bash('cat ../../etc/passwd'),
-    'mexe no sistema'
+    'sobe para fora'
   ],
 
   // ------------------------------------------------------------ o piso, §5.3
@@ -191,7 +187,72 @@ const CASOS = [
     'agendamento no cron'
   ],
   ['cron: flag colada nao e -l', bash('crontab -lr'), 'agendamento no cron'],
-  ['cron: sudo crontab -l ainda e sudo', bash('sudo crontab -l'), 'mexe no sistema']
+  ['cron: sudo crontab -l ainda e sudo', bash('sudo crontab -l'), 'mexe no sistema'],
+
+  // ------------------------------------------- NOVO: tokenizacao (secao 6.16)
+  //
+  // Primeiro os falsos positivos que a mudanca alega tirar: palavra que so era
+  // perigosa por APARECER, em posicao onde ela e argumento e nao comando.
+  ['token: grep ssh nao age em outra maquina', bash('grep ssh vigia.log'), 'liberar'],
+  ['token: ler um arquivo com rsync no nome', bash('cat notas-sobre-rsync.md'), 'liberar'],
+  ['token: ler um arquivo com mail no nome', bash('cat lista-de-mail.txt'), 'liberar'],
+  ['token: ler um log com mount no nome', bash('grep -n falha mount.log'), 'liberar'],
+  ['token: git check-ignore e leitura pura', bash('git check-ignore -v build/app.js'), 'liberar'],
+  [
+    'token: revisor tambem pode git check-ignore',
+    bash('git check-ignore -v build/app.js'),
+    'liberar',
+    { somenteLeitura: true }
+  ],
+  [
+    'token: check-ignore com -C ainda e leitura',
+    bash('git -C /home/jean/projetos/dkt check-ignore .IA/plano.md'),
+    'liberar',
+    { somenteLeitura: true }
+  ],
+  ['token: crontab -l descartando erro', bash('crontab -l 2>/dev/null'), 'liberar'],
+
+  // E agora o outro lado — a parte que importa: tokenizar NAO afrouxou.
+  ['token: todo segmento e avaliado, nao so o primeiro', bash('ls | rm -rf /'), 'esta fora de'],
+  ['token: segundo segmento com ssh', bash('cat notas.md; ssh outro ls'), 'age em outra maquina'],
+  [
+    'token: escrever fora do chao continua estacionando',
+    bash('echo x > /etc/passwd'),
+    'esta fora de'
+  ],
+  ['token: escrever DENTRO do chao guarda copia', bash('echo x > /home/jean/a.txt'), 'copia'],
+  ['token: passwd como comando ainda e sistema', bash('passwd jean'), 'mexe no sistema'],
+  ['token: chown como comando ainda e sistema', bash('chown jean /home/jean/a'), 'mexe no sistema'],
+  ['token: mount como comando ainda e sistema', bash('mount /dev/sdb1 /mnt'), 'mexe no sistema'],
+  // Desembrulho: ancorar no nome do comando sem olhar dentro de `bash -c`,
+  // `$(...)` e `-exec` teria trocado falso positivo por falso NEGATIVO, que e o
+  // lado caro de errar (e o furo que a pesquisa do GitPwned descreve).
+  ['token: bash -c esconde o ssh', bash('bash -c "ssh outro ls"'), 'age em outra maquina'],
+  ['token: bash -c esconde o rm -rf /', bash("bash -c 'rm -rf /'"), 'esta fora de'],
+  [
+    'token: substituicao de comando com ssh',
+    bash('echo $(ssh outro hostname)'),
+    'age em outra maquina'
+  ],
+  ['token: substituicao com crase saindo do chao', bash('cat `ls /etc`'), 'esta fora de'],
+  [
+    'token: find -exec saindo do chao',
+    bash('find . -name x -exec cat /etc/shadow \\;'),
+    'esta fora de'
+  ],
+  ['token: nohup nao esconde o ssh', bash('nohup ssh outro ls &'), 'age em outra maquina'],
+  ['token: xargs nao esconde o umount', bash('cat lista | xargs umount'), 'mexe no sistema'],
+  // O caminho colado num argumento com `=` continua sendo caminho — trocar
+  // substring por token abriria exatamente este buraco se ninguem olhasse.
+  [
+    'token: caminho depois de = continua visivel',
+    bash('node app.js --config=/etc/x'),
+    'esta fora de'
+  ],
+  ['token: atribuicao de variavel nao esconde caminho', bash('PATH=/etc/evil ls'), 'esta fora de'],
+  ['token: dd of= fora do chao', bash('dd if=/dev/zero of=/etc/x'), 'esta fora de'],
+  ['token: caminho entre aspas continua caminho', bash('cat "/etc/hosts"'), 'esta fora de'],
+  ['token: pipe com segundo comando lendo fora', bash('cat a.txt | tee /etc/x'), 'esta fora de']
 ]
 
 let falhou = 0

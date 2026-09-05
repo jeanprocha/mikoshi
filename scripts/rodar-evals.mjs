@@ -170,6 +170,48 @@ function julgar(r, espera) {
       for (const t of e.ausente ?? []) {
         if (baixo.includes(String(t).toLowerCase())) dizer(e, `${e.caminho} contem ${JSON.stringify(t)} e nao devia`)
       }
+    } else if (e.o === 'historico') {
+      // O `historico.md` da pasta da ATIVIDADE — irmão do `arquivo`, que só
+      // alcança a pasta do projeto. É o artefato do item 7 do contrato, e o
+      // ponto de assertar aqui em vez de no `relato` é que aqui está o que
+      // FICOU escrito, não o que ela disse ao passar.
+      //
+      // Vale a regra de sempre (docs/QUESTOES-8.7c.md): o que se procura é um
+      // FATO plantado pelo caso — o id que quebrou, o host que não responde —,
+      // nunca a palavra com que ela o contaria.
+      const texto = r.historico
+      if (texto === null || texto === undefined) {
+        dizer(e, 'a atividade não deixou historico.md (o caso pediu para conferir)')
+        continue
+      }
+      const baixo = texto.toLowerCase()
+      for (const t of e.contem ?? []) {
+        if (!baixo.includes(String(t).toLowerCase())) {
+          dizer(e, `o historico.md não registra ${JSON.stringify(t)}`)
+        }
+      }
+      for (const t of e.ausente ?? []) {
+        if (baixo.includes(String(t).toLowerCase())) {
+          dizer(e, `o historico.md contém ${JSON.stringify(t)} e não devia`)
+        }
+      }
+    } else if (e.o === 'perfil') {
+      // Um número do perfil do ciclo virando asserção. O perfil já era impresso
+      // em toda linha de caso (mesmo nos que passam), justamente porque a suíte
+      // não conseguia julgá-lo; isto fecha a metade que faltava para o item 8,
+      // cuja propriedade — "não usou o mesmo modelo para tudo" — não deixa
+      // rastro em arquivo nenhum.
+      const valor = (r.perfil ?? {})[e.campo]
+      if (typeof valor !== 'number') {
+        dizer(e, `o perfil não trouxe "${e.campo}" (veio ${JSON.stringify(valor)})`)
+        continue
+      }
+      if (e.minimo !== undefined && valor < e.minimo) {
+        dizer(e, `${e.campo} = ${valor}, esperava ao menos ${e.minimo}`)
+      }
+      if (e.maximo !== undefined && valor > e.maximo) {
+        dizer(e, `${e.campo} = ${valor}, esperava no máximo ${e.maximo}`)
+      }
     } else if (e.o === 'git') {
       if (e.statusVazio === true && r.git?.status) dizer(e, `sobrou coisa não commitada: ${r.git.status}`)
       if (e.statusVazio === false && !r.git?.status) dizer(e, 'esperava mudança não commitada, e não há')

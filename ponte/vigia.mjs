@@ -55,6 +55,35 @@ const ESTADO = join(BASE, 'vigia.json')
 const TETO_TENTATIVAS = 3
 
 /**
+ * De quanto em quanto tempo este arquivo roda, segundo o cron da VPS.
+ *
+ * Não é ele que agenda nada — é só como o vigia converte "tiques" em minutos
+ * na hora de escrever uma frase para o Jean. Se o cron mudar, muda aqui.
+ */
+const MINUTOS_POR_TIQUE = 5
+
+/**
+ * Quantos tiques com a MESMA impressão digital antes de dizer que a sessão
+ * viva parou de andar (item 5 de docs/PONTOS-FRACOS-ARQUITETA.md).
+ *
+ * Seis, ou trinta minutos — e isto é um PONTO DE PARTIDA, não uma verdade. A
+ * pesquisa (OneUptime, AgentCenter, MindStudio) separa três coisas que o pulso
+ * juntava: *heartbeat* (está vivo), *liveness* (está progredindo) e *timeout*
+ * (a tarefa toda passou do tempo). O pulso é heartbeat puro: uma atividade
+ * travada há uma hora produz doze pulsos idênticos e nenhum alarme — *"um
+ * deadlock congela a lógica enquanto o processo continua rodando, então uma
+ * checagem de liveness precisa verificar que as threads críticas estão fazendo
+ * PROGRESSO, não só que o processo está vivo"*.
+ *
+ * O número saiu do uso real: no aceite do laboratório uma sessão sadia levou 30
+ * minutos com quatro fases `ok` e o review avançando a ~2 eventos por 45 s. Ou
+ * seja, meia hora SEM NENHUMA mudança de estado ou de fase é outra coisa. Se
+ * avisar cedo demais, suba; o preço de errar aqui é uma frase a mais, não uma
+ * sessão morta.
+ */
+const TIQUES_ATE_PARADA = 6
+
+/**
  * Nada é tocado nos primeiros dois minutos depois de o `atividade.json` mudar.
  *
  * É a janela de corrida com o lado Windows: entre o app gravar o pedido e o
@@ -195,7 +224,11 @@ function retomar(chave, a, tentativa) {
     // O `.visto` sai porque ele significa "este desfecho já foi mostrado ao
     // Jean" — com sessão nova escrevendo no mesmo arquivo, deixá-lo faria a
     // Mikoshi ignorar tudo o que vier agora.
-    for (const sufixo of ['interromper', 'resposta.json', 'jsonl.visto']) {
+    // O `.recado.json` entra na limpeza pelo mesmo motivo da resposta velha: um
+    // recado escrito para a sessão que morreu ("pare com essa abordagem")
+    // chegaria à sessão nova como se fosse sobre o que ela está fazendo agora.
+    // O `.aviso.json` NÃO entra: ele é o outbox, e some só quando for entregue.
+    for (const sufixo of ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto']) {
       rmSync(join(SESSOES, `${chave}.${sufixo}`), { force: true })
     }
     // Sem truncar o `.jsonl`: ele é a história desta atividade, e o
@@ -238,6 +271,59 @@ function desistir(chave, a, tentativas) {
       perguntaArq,
       JSON.stringify(
         { id: `vigia-${Date.now()}`, tipo: 'pergunta', texto, em: new Date().toISOString() },
+        null,
+        2
+      ),
+      'utf8'
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A sessão está VIVA e não anda (item 5) — avisa, e só.
+ *
+ * Escreve no MESMO `<chave>.aviso.json` que a arquiteta usa ao concluir (item
+ * 2), pelo mesmo motivo que `desistir` reusa o `.pergunta.json`: esse é o único
+ * caminho que já existe dos dois lados, e um segundo caminho para "o Jean
+ * precisa saber disto" é onde a divergência nasce.
+ *
+ * **Nunca mata a sessão.** Isso é regra, não preferência: matar é decisão do
+ * Jean, avisar não precisa ser. Um teto de tempo que interrompe sozinho pararia
+ * o trabalho, e o problema aqui não é o trabalho — é a falta de notícia.
+ *
+ * Não sobrescreve aviso que ainda não foi entregue: o arquivo é o outbox, e
+ * escrever por cima de uma conclusão ainda não lida seria perder a notícia mais
+ * importante das duas.
+ */
+function avisarParada(chave, a, tiques, pulso) {
+  const arq = join(SESSOES, `${chave}.aviso.json`)
+  if (existsSync(arq)) return false
+  const minutos = tiques * MINUTOS_POR_TIQUE
+  const onde = pulso.fase
+    ? `na fase ${pulso.fase}`
+    : `com ${pulso.fasesOk}/${pulso.fasesTotal} fases feitas`
+  const texto =
+    `A atividade "${a.titulo}" (\`${a.slug}\`) está VIVA mas não anda há ~${minutos} minutos: ` +
+    `nem o estado dela mudou, nem o de nenhuma fase, em ${tiques} tiques seguidos do vigia.\n\n` +
+    `Está ${onde}, no estado "${a.estado}", viva há ${pulso.idadeMin ?? '?'} min, e já custou ` +
+    `US$ ${(pulso.custoUsd ?? 0).toFixed(2)}.\n\n` +
+    `Não interrompi nada — a sessão continua de pé, e pode ser só uma fase longa. ` +
+    `Cortar é decisão sua (a dock interrompe). A pasta está em ${a.pasta} e a história em ` +
+    `~/mikoshi-ponte/sessoes/${chave}.jsonl.`
+  try {
+    writeFileSync(
+      arq,
+      JSON.stringify(
+        {
+          id: `vigia-${Date.now()}`,
+          tipo: 'parada',
+          em: new Date().toISOString(),
+          atividade: { titulo: a.titulo, slug: a.slug },
+          texto
+        },
         null,
         2
       ),
@@ -353,8 +439,35 @@ function main() {
       } catch {
         // Sem o evento o pulso ainda vai para o log: degradar e melhor que parar.
       }
+      /**
+       * A LIVENESS (item 5, 2026-09-05) — e por que ela mora aqui, ao lado do
+       * pulso e não noutro lugar.
+       *
+       * A impressão digital já existia e já era comparada entre tiques; só que
+       * para a sessão VIVA ela era jogada fora e recomeçada do zero a cada
+       * tique, porque até aqui a única pergunta era "vale a pena retomar de
+       * novo?". Agora ela responde a segunda pergunta: **está andando?**
+       *
+       * O aviso sai UMA VEZ enquanto a impressão não mudar. Repetir a cada
+       * tique transformaria o alarme em ruído — que é exatamente o defeito que
+       * o pulso já tem e que este item existe para não repetir.
+       */
+      const agoraViva = impressao(a)
+      const parada = anterior.impressao === agoraViva
+      const tiquesParada = parada ? (anterior.tiquesParada || 0) + 1 : 0
+      let avisouParada = parada ? anterior.avisouParada === true : false
+      if (tiquesParada >= TIQUES_ATE_PARADA && !avisouParada) {
+        avisouParada = avisarParada(chave, a, tiquesParada, pulso)
+        anotar({ atividade: nome, situacao: 'parada', tiques: tiquesParada, avisou: avisouParada })
+      }
       anotar({ atividade: nome, situacao: 'viva', ...pulso, event: undefined })
-      novoEstado[nome] = { tentativas: 0, impressao: impressao(a), em: new Date().toISOString() }
+      novoEstado[nome] = {
+        tentativas: 0,
+        impressao: agoraViva,
+        tiquesParada,
+        avisouParada,
+        em: new Date().toISOString()
+      }
       continue
     }
     if (existsSync(join(SESSOES, `${chave}.pergunta.json`))) {

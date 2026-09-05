@@ -8,23 +8,23 @@
 
 | # | Ponto | Peso | Custo de arrumar |
 |---|---|---|---|
-| 1 | A memória do modo trabalho não tem cópia nenhuma | **alto** | baixo |
-| 2 | Nada avisa quando a atividade TERMINA | **alto** | baixo |
-| 3 | A deriva do plano é sistemática — o gate decide sobre menos do que parece | **alto** | médio |
-| 4 | O Jean não tem como falar com uma atividade em curso | **alto** | médio |
-| 5 | Sessão viva e lenta não tem freio nem aviso | médio | baixo |
-| 6 | A evidência por veredito cai conforme a atividade cresce | médio | alto (é julgamento) |
+| 1 | ✅ A memória do modo trabalho não tem cópia nenhuma | **alto** | baixo — feito 2026-09-05, falta o remoto |
+| 2 | ✅ Nada avisa quando a atividade TERMINA | **alto** | feito 2026-09-05 — outbox durável |
+| 3 | ✅ A deriva do plano é sistemática | **alto** | feito — checkpoint de replanejamento |
+| 4 | ✅ O Jean não tem como falar com uma atividade em curso | **alto** | feito — falta o botão |
+| 5 | ✅ Sessão viva e lenta não tem freio nem aviso | médio | feito — liveness no vigia |
+| 6 | ✅ A evidência por veredito cai conforme a atividade cresce | médio | feito — trava no veredito |
 | 7 | Régua complexa com n=1 e gabarito vermelho | médio | US$ 23/rodada |
 | 8 | Régua simples saturada — não mede mais método | médio | baixo |
 | 9 | Juiz de trajetória construído e nunca rodado | médio | US$ 23/rodada |
-| 10 | Itens 7 e 8 do contrato sem eval nenhum | médio | médio |
-| 11 | O vigia não tem regressão nenhuma | médio | alto |
-| 12 | O "pedido original" do gate não é o original | médio | baixo |
-| 13 | Estado `'plano'` é fantasma; `'falhou'` é inalcançável | baixo | baixo |
+| 10 | ✅ Itens 7 e 8 do contrato sem eval nenhum | médio | feito — dois casos, ainda não rodados |
+| 11 | ✅ O vigia não tem regressão nenhuma | médio | feito — 44 asserções, seis cenários |
+| 12 | ✅ O "pedido original" do gate não é o original | médio | feito — conserto extrativo |
+| 13 | ✅ Estado `'plano'` é fantasma; `'falhou'` é inalcançável | baixo | feito — os dois fora do tipo |
 | 14 | Três decisões da 8.7c tomadas sozinho, nunca revisadas | baixo | só decisão |
-| 15 | Papercuts do envelope | baixo | baixo |
+| 15 | ✅ Papercuts do envelope | baixo | baixo — feito 2026-09-05 |
 | 16 | Espelho e pulso nunca vistos com o app rodando | baixo | só teste |
-| 17 | MCP encunhado sem explicação | baixo | alto |
+| 17 | ✅ MCP encunhado sem explicação | baixo | fechado por **medição**: não estava aberto |
 | 18 | Orçamento de instrução apertado, e a arquiteta nunca foi recortada | médio | médio |
 | 19 | Compactação de contexto: regra escrita, mecanismo inexistente | baixo hoje | alto depois |
 | 20 | Falta a rotina semanal (8.6) e o aceite real (8.8) | médio | alto |
@@ -32,9 +32,53 @@
 
 ---
 
+---
+
+## O que foi feito em 2026-09-05
+
+Doze dos vinte e um itens foram fechados num ciclo só, pelo método que o Jean pediu: **uma busca na web por item, referência de confiança, solução derivada da pesquisa, implementação por subagente, teste ao final**. O raciocínio de cada um, com as fontes, está em [`SOLUCOES-PONTOS-FRACOS.md`](SOLUCOES-PONTOS-FRACOS.md). Os itens abaixo continuam descritos no corpo deste documento — o texto do problema fica, porque é ele que explica por que a solução é essa.
+
+| # | O que passou a existir |
+|---|---|
+| 1 | `~/.memoria.git` (bare, work-tree `$HOME`, quatro caminhos explícitos), cron de 15 min, e `verificar` que clona e compara byte a byte. **Falta o remoto** — decisão do Jean |
+| 2 | Outbox durável: `avisar` irmão de `perguntar`, `<chave>.aviso.json` gravado junto com a conclusão, drenado no `reconectarTudo` e apagado só depois de entregue |
+| 3 | `acrescentar_fase` recusa quando o acrescentado passa o aprovado sem uma `revisao` declarada; ela vai ao `PLAN.md` em seção própria |
+| 4 | `<chave>.recado.json`: o Jean fala com a atividade em curso, entregue no limite da próxima ferramenta, sem interromper. Falta o botão no renderer |
+| 5 | O vigia compara a impressão da atividade entre tiques: seis tiques parados viram aviso de `parada`, uma vez só. **Nunca mata** |
+| 6 | `marcar_fase` com `ok` recusa se não houve `observar_projeto` desde que a fase entrou em curso. Contador por tentativa, persistido |
+| 10 | `evals/historia-honesta` (fatos plantados que a história tem de registrar) e `evals/modelo-por-fase` (`modelosDistintos >= 2`), mais `modelosPorFase` no perfil |
+| 11 | `npm run test:vigia`: HOME falso na VPS, vigia real, seis cenários, 44 asserções — incluindo o ambiente mínimo do cron |
+| 12 | `mensagemJeanBase64`: a fala do Jean copiada pelo `index.ts` no instante em que entra no app, em campo que nenhum modelo escreve. **Sem fallback** |
+| 13 | `'plano'` e `'falhou'` fora dos tipos — o disco nunca os viu |
+| 15 | `src/main/comando.ts`: a linha de shell lida como estrutura, não como texto. 87 casos de teste |
+| 17 | Fechado por medição: o deadlock não estava alcançável (18–30 KB contra 64 KiB de pipe) |
+| 20 | `npm run linhagem`: versão do contrato × nota da régua. É a fundação da rotina semanal, não a rotina |
+
+### Os três achados que a pesquisa entregou de brinde
+
+**Um falso negativo de segurança, no envelope.** `bash -c 'rm -rf /'` estava saindo **liberado**. As aspas faziam o comando inteiro virar um "caminho citado", e a `/` nunca chegava à análise de chão. É literalmente o buraco do GitPwned que a pesquisa descreve, aqui dentro — e ele só apareceu porque tokenizar obrigou a olhar os dois lados. O mesmo desenho que barrava demais também liberava demais.
+
+**O vigia podia subir sessão por cima de sessão viva.** A mutação que prova o valor do cenário do cron: com `tmux` fora do `PATH`, o vigia trata uma atividade **VIVA** como morta e retoma por cima dela. Hoje o ambiente está são (o cron usa `/usr/bin/node` absoluto), mas era uma falha de madrugada esperando um `PATH` diferente.
+
+**A melhor versão do contrato que já medimos está perdida.** O `npm run linhagem` juntou linhagem e medição e deu zero correspondências — o esperado, já que a linhagem nasceu hoje. O que não era esperado é a conclusão: `313ea46bc468`, 3/3 no gabarito a US$ 1,22 medianos, foi editada num tempo sem rastro e **não existe em lugar nenhum**. O item 1 não era sobre perder o disco; era sobre não conseguir voltar para o que funcionava melhor.
+
+### O que ficou de fora, e por quê
+
+- **Itens 7, 8, 9** — não são implementação, são **rodar**: a régua complexa a US$ 23 resolveria os três de uma vez (gabarito verde, primeira estimativa de ruído, primeira nota do juiz). Decisão de custo do Jean.
+- **Item 18** — o método existe (compressão semântica, com triagem manter / provavelmente manter / candidato a sair), mas ele reescreve a coisa que dirige o comportamento, e a única prova de que não piorou é a régua. Fazer no escuro seria o erro que a semana inteira evitou.
+- **Item 19** — nada a fazer até a compactação existir; a regra e o eval já estão escritos, à espera.
+- **Itens 14 e 16** — são do Jean: três decisões da 8.7c para revisar, e o teste do espelho com o app aberto.
+- **Item 20** — só a fundação. Falta a rotina com cadência e a proposta em changelog diffável que a §6.1 prescreve.
+- **O aceite real (8.8)** não avançou nada, e continua sendo o buraco maior: **a arquiteta nunca trabalhou num projeto que não fosse um brinquedo nosso.**
+
+### Uma coisa que ficou anotada e não consertada
+
+No ramo da sessão viva, a linha do `vigia.log` traz `atividade` = **título**, enquanto todos os outros ramos trazem o nome da pasta. Quem grepar o log pelo nome da pasta não acha os tiques de sessão viva. O teste asserta o comportamento atual, então agora há rede para consertar quando alguém quiser.
+
+
 ## Infraestrutura: o que pode sumir
 
-### 1. A memória do modo trabalho não tem cópia nenhuma
+### 1. ✅ A memória do modo trabalho não tem cópia nenhuma — resolvido 2026-09-05 (menos o remoto)
 
 **A evidência.** Em `mikoshi`, `crontab -l` tem uma linha só — o vigia. Não há job de backup. `~/atividades/.git` e `~/backlog/.git` não existem. Hoje são 808 KB de `backlog/`: toda a história de todas as atividades já feitas, os `SPEC.md`, os `PLAN.md`, os `historico.md`.
 
@@ -45,6 +89,10 @@ O `metodologia.md` vivo (32 KB) está no mesmo barco, com um atenuante: a sement
 E há um risco menor na mesma pasta: o arquivo vivo é editado **sem histórico**. Uma edição ruim não tem desfazer, a não ser voltar à semente — que pode estar atrás.
 
 **O que faria diferença:** um `git init` em `~/` cobrindo `atividades/`, `backlog/`, `metodologia.md` e `claude-especialista.md`, com um commit por cron. Barato, e resolve backup e histórico de edição do contrato de uma vez.
+
+**✅ Feito em 2026-09-05** — `ponte/memoria.sh` + §6.15 de `docs/G8-MIKOSHI-SERVIDOR.md`. Bare repo em `~/.memoria.git` com work-tree `$HOME` (o `.git` dentro de `~/` seria pisado por outras ferramentas), adicionando **quatro caminhos explícitos** e nunca `git add -A` — lista de inclusão, não `.gitignore`, porque exclusão erra para o lado do vazamento. Cron a cada 15 minutos (`salvar` + `enviar`), com o crontab agora em duas linhas e a do vigia intacta. O subcomando `verificar` é o "0" do 3-2-1-1-0: clona, confere os quatro caminhos e compara o `metodologia.md` restaurado byte a byte com o vivo.
+
+**Pendente, e é decisão do Jean:** o **remoto**. Sem ele existe histórico, não existe cópia fora do disco — que é metade do item. O script lê a URL de `~/.memoria-remoto` e, enquanto o arquivo não existir, o `verificar` avisa em voz alta que a perna offsite não existe em vez de passar em silêncio. Ligar é criar um repositório privado e escrever a URL nesse arquivo.
 
 ### 2. Nada avisa quando a atividade TERMINA
 
@@ -168,12 +216,14 @@ Registradas em `QUESTOES-8.7c.md` e ainda esperando o ok do Jean:
 
 As três estão implementadas e cobertas por eval. Nenhuma foi decidida por ele.
 
-### 15. Papercuts do envelope
+### 15. ✅ Papercuts do envelope — resolvido 2026-09-05
 
 - **`git check-ignore` não é leitura pura** — o contrato precisa contornar mandando ela ler o `.gitignore` com `cat`. Está escrito no item 6 como se fosse natural, e é uma cicatriz.
 - **`rm` não faz cópia para lixeira** no caminho da VPS.
 - **As regras casam a palavra em qualquer posição do comando**, o que produziu falso positivo real: `2>/dev/null` estacionou por *"`/dev/null` está fora de `/home/jean`"*, em duas sessões.
 - **`crontab -l` estacionou** por *"mexe no sistema"* — e cobrou preço: era o revisor conferindo uma afirmação sobre o cron, ficou sem ver, e a imprecisão sobreviveu à rodada.
+
+**✅ Feito em 2026-09-05** — `src/main/comando.ts` + §6.16 de `docs/G8-MIKOSHI-SERVIDOR.md`. O envelope passou a **parsear** em vez de casar substring: segmentos por `|`/`&&`/`;` (todos avaliados), nome do comando separado dos argumentos, redirecionamento tratado como encanamento, e desembrulho de `bash -c`, `sudo`, `xargs`, `find -exec` e `$(...)` para que ancorar no comando não abrisse falso negativo. `git check-ignore` virou leitura pura e a ressalva saiu do item 6 do contrato (nos dois arquivos, o vivo e a semente); `rm` com caminho absoluto voltou a cair no `liberar-com-copia` que já existia. A suíte foi de 60 para **87 casos**, e rodando contra o bundle anterior dá **76/87** — falhando exatamente os 11 que a mudança conserta, inclusive um falso NEGATIVO que ninguém tinha visto: `bash -c 'rm -rf /'` era liberado.
 
 ### 16. Espelho e pulso nunca vistos com o app rodando
 
@@ -207,6 +257,14 @@ Quando a compactação entrar, é onde as regras brandas do contrato caem primei
 - **8.8, o aceite:** uma atividade real num projeto de verdade (o DKT), do SPEC ao backlog, com o Jean usando o PC para outra coisa. **Nunca aconteceu.** Tudo que sabemos vem do laboratório e das réguas — mundos que nós montamos, com armadilhas que nós plantamos.
 
 Este é o buraco mais honesto da lista: **a arquiteta nunca trabalhou num projeto que não fosse um brinquedo nosso.**
+
+**Feito em 2026-09-05 (§6.17), e o item continua aberto.** A *fundação* da rotina existe: `npm run linhagem` (`scripts/linhagem.mjs`) junta a linhagem do `metodologia.md` no `~/.memoria.git` com o `metodologia: <sha12>` que toda linha de `evals/<régua>/historico.jsonl` já gravava, e responde "qual versão do contrato mediu melhor" com o comando de rollback em uma linha — que é o que a literatura de agentes auto-evolutivos exige (linhagem versionada + revert barato). A primeira execução real achou 2 versões, 7 medições e **zero casadas**: a linhagem nasceu ontem, as réguas medem desde 2026-09-01, e a melhor versão do contrato que já medimos (`313ea46bc468`, 3/3 a US$ 1,22) está perdida para sempre.
+
+O que **continua faltando** do item, e é a maior parte dele:
+
+- a **rotina** em si — pesquisa com cadência, e a proposta com changelog diffável da §6.1. Hoje há uma lente que alguém precisa lembrar de olhar;
+- **medição suficiente para eleger** — com uma rodada por versão, "melhor" é uma diferença dentro do ruído da régua (item 9);
+- o **aceite real da 8.8**, que depende de um projeto de verdade e não avançou nada.
 
 ---
 

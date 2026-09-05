@@ -378,9 +378,29 @@ function alimentarFala(evt: MikoshiEvent): void {
 // "como quem fala", para o que será lido em voz alta.
 const MARCADOR_VOZ = ' [voz]'
 
+/**
+ * A MENSAGEM DESTE TURNO, COMO O JEAN A ESCREVEU (item 12 de
+ * docs/PONTOS-FRACOS-ARQUITETA.md).
+ *
+ * Aqui é o último ponto em que o texto dele ainda é o texto dele: daqui para
+ * frente ele entra num turno de modelo, e o que sair do outro lado é
+ * interpretação. Guardar uma cópia agora é o "medido, não relatado" do lado
+ * certo da ponte — e é ela que o `entregar_a_arquiteta` manda ao gate do plano,
+ * num campo que nenhum modelo escreve.
+ *
+ * Turno que NÃO começou com fala dele — a notícia da arquiteta, o arnês de
+ * teste — zera a variável em vez de deixar a mensagem anterior de pé. A
+ * mensagem velha estaria ali por acidente de ordem, e o gate a mostraria com o
+ * título "como o Jean escreveu": mentira mais cara que silêncio.
+ *
+ * O marcador de voz não entra: ele é instrução para ela, não palavra dele.
+ */
+let mensagemDoTurno = ''
+
 function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean'): void {
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
+  mensagemDoTurno = origem === 'jean' ? texto : ''
   registrador?.iniciar(texto, origem)
   // Antes de qualquer text-delta chegar — é o sinal que o HUD usa para "pensando".
   emitToRenderer({ kind: 'turno-iniciado' })
@@ -489,6 +509,30 @@ ${pergunta.texto}`,
         false,
         'arquiteta'
       )
+    },
+    // O outro lado do mesmo canal (item 2 de docs/PONTOS-FRACOS-ARQUITETA.md):
+    // quando ela CONCLUI (ou o vigia vê que a sessão parou de andar), nada
+    // avisava ninguém — a pasta migrava para `~/backlog/` e o Jean só descobria
+    // ao abrir o app e reparar na falta. Segue o `aoPerguntar` à risca, com uma
+    // diferença de propósito: aqui NÃO se espera resposta. É notícia, não gate.
+    aoAvisar: (apelido, aviso) => {
+      const rotulo =
+        aviso.tipo === 'concluida'
+          ? 'concluiu a atividade'
+          : aviso.tipo === 'cancelada'
+            ? 'cancelou a atividade'
+            : 'está parada sem progresso'
+      emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
+      abrirChat()
+      enviarAoAgente(
+        `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" ${rotulo}. ` +
+          `Conte isto ao Jean com as suas palavras, curto. Ele NÃO precisa responder nada — ` +
+          `ninguém está esperando por ele desta vez.
+
+${aviso.texto}`,
+        false,
+        'arquiteta'
+      )
     }
   })
   // Reata o que ficou rodando na VPS enquanto o app estava fechado (etapa 8.4,
@@ -583,7 +627,8 @@ ${pergunta.texto}`,
     contexto,
     projetos,
     trabalho,
-    join(raizProjeto, 'ponte')
+    join(raizProjeto, 'ponte'),
+    () => mensagemDoTurno
   )
 
   /**
@@ -763,6 +808,16 @@ ${pergunta.texto}`,
 
   ipcMain.on('trabalho:interromper', (_event, apelido: string) => {
     if (typeof apelido === 'string' && apelido) trabalho.interromper(apelido)
+  })
+
+  // O RECADO (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md): falar com uma
+  // atividade em curso sem cortá-la. Objeto e não dois argumentos porque o
+  // texto é livre — mesmo formato de 'atividade:pedir-doc', logo abaixo.
+  ipcMain.on('trabalho:recado', (_event, dados: { apelido: string; texto: string }) => {
+    const { apelido, texto } = dados ?? {}
+    if (typeof apelido !== 'string' || !apelido) return
+    if (typeof texto !== 'string' || !texto.trim()) return
+    void trabalho.recado(apelido, texto)
   })
 
   ipcMain.on('trabalho:assumir', (_event, apelido: string) => {

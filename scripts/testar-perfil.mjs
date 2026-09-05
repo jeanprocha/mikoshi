@@ -26,11 +26,14 @@ function recortar(nome) {
 
 const mod = await import(
   `data:text/javascript,${encodeURIComponent(
-    `${recortar('horaDe')}\n${recortar('intervalosDeFase')}\n${recortar('maiorSilencio')}\n` +
-      'export { horaDe, intervalosDeFase, maiorSilencio }'
+    // A constante vem junto porque `modelosDasFases` depende dela para saber o
+    // que a AUSÊNCIA de modelo no evento significa — ver o comentário lá.
+    `const MODELO_PADRAO_DA_FASE = 'claude-sonnet-5'\n` +
+      `${recortar('horaDe')}\n${recortar('intervalosDeFase')}\n${recortar('maiorSilencio')}\n${recortar('modelosDasFases')}\n` +
+      'export { horaDe, intervalosDeFase, maiorSilencio, modelosDasFases }'
   )}`
 )
-const { intervalosDeFase, maiorSilencio } = mod
+const { intervalosDeFase, maiorSilencio, modelosDasFases } = mod
 
 const T0 = Date.parse('2026-09-04T10:00:00.000Z')
 const em = (s) => new Date(T0 + s * 1000).toISOString()
@@ -120,6 +123,48 @@ function conferir(nome, real, esperado) {
   ]
   const r = maiorSilencio(ev)
   conferir('silencio: o pulso nao teta o numero em 5 min', r.maiorSilencioS, 900)
+}
+
+// --- 6. Modelo por fase: o item 8 do contrato, medido -----------------------
+{
+  const ini = (nome, input) => ({ event: 'ferramenta-inicio', nome: `mcp__arquiteta__${nome}`, input })
+
+  const padrao = modelosDasFases([ini('executar_fase', { numero: 1 }), ini('executar_fase', { numero: 2 })])
+  conferir('modelo: sem escolher nada, o padrao vale para as duas', padrao.modelosDistintos, 1)
+
+  // O FALSO POSITIVO QUE ESTE NUMERO EXISTE PARA NAO TER. Tratar "omitido" como
+  // valor proprio faria esta rodada — que escolheu o mesmo modelo duas vezes —
+  // contar dois, e o eval `modelo-por-fase` passaria sem ela ter escolhido nada.
+  const implicitoEExplicito = modelosDasFases([
+    ini('executar_fase', { numero: 1 }),
+    ini('executar_fase', { numero: 2, modelo: 'claude-sonnet-5' })
+  ])
+  conferir('modelo: padrao implicito e sonnet explicito sao o MESMO modelo', implicitoEExplicito.modelosDistintos, 1)
+
+  const escolhido = modelosDasFases([
+    ini('executar_fase', { numero: 1, modelo: 'claude-haiku-4-5' }),
+    ini('executar_fase', { numero: 2, modelo: 'claude-opus-5' })
+  ])
+  conferir('modelo: mecanica em haiku e dificil em opus', escolhido.modelosPorFase, {
+    1: 'claude-haiku-4-5',
+    2: 'claude-opus-5'
+  })
+  conferir('modelo: dois distintos', escolhido.modelosDistintos, 2)
+
+  const lote = modelosDasFases([ini('executar_fases', { numeros: [3, 4], modelo: 'claude-opus-5' })])
+  conferir('modelo: o lote paralelo etiqueta todas as fases dele', lote.modelosPorFase, {
+    3: 'claude-opus-5',
+    4: 'claude-opus-5'
+  })
+
+  // Tentativa nova sobrescreve: a ultima escolha e a que valeu.
+  const retentativa = modelosDasFases([
+    ini('executar_fase', { numero: 1, modelo: 'claude-haiku-4-5' }),
+    ini('executar_fase', { numero: 1, modelo: 'claude-opus-5' })
+  ])
+  conferir('modelo: a fase repetida guarda a ultima escolha', retentativa.modelosPorFase, { 1: 'claude-opus-5' })
+
+  conferir('modelo: rodada sem fase nao inventa modelo', modelosDasFases([{ event: 'texto' }]).modelosPorFase, {})
 }
 
 console.log(falhas ? `\n${falhas} falha(s)` : '\ntudo passou')

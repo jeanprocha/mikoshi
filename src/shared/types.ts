@@ -197,6 +197,13 @@ export type MikoshiApi = {
   pedirEspelhoTrabalho: (apelido: string) => void
   /** Interrompe a sessão de trabalho em andamento — a única ação da dock. */
   interromperTrabalho: (apelido: string) => void
+  /**
+   * Manda um RECADO para a arquiteta que está conduzindo a atividade
+   * (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md): chega anexado ao resultado da
+   * próxima ferramenta que ela chamar, sem cortar o turno. É o meio-termo que
+   * faltava entre responder uma pergunta e matar a sessão.
+   */
+  recadoTrabalho: (apelido: string, texto: string) => void
   /** Pede o conteúdo do doc da atividade ou do overview do discovery (vem via 'atividade-doc'). */
   pedirDocAtividade: (apelido: string, tipo: 'atividade' | 'overview') => void
   /** "Assumir" (docs/G7.8-PALCO.md §7.8.6): fecha os painéis, interrompe a sessão dela se estiver rodando, e abre o terminal retomando a mesma sessão — operar é sair da Mikoshi. */

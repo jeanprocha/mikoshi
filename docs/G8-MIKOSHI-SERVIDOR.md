@@ -779,7 +779,13 @@ O conserto tem as duas metades de sempre. **`estado_da_atividade`** — ferramen
 
 O caso da consolidação ainda cobrou um último ajuste, e é a lei dos campos aplicada ao nosso próprio registro: o `consolidacao` ia para o `historico.md` e **não para o `atividade.json`**. Prosa se lê; propriedade se pergunta. Agora fica nos dois.
 
-**O que a suíte não cobre:** o vigia. Testá-lo exigiria o oposto do isolamento que os casos precisam — ele varre `~/atividades/`, e é justamente de lá que os evals se escondem. Continua provado por uso real (§6.7), e não por regressão.
+**O que a suíte não cobria:** o vigia. Testá-lo parecia exigir o oposto do isolamento que os casos precisam — ele varre `~/atividades/`, e é justamente de lá que os evals se escondem.
+
+**Resolvido em 2026-09-05, e o isolamento estava no próprio arquivo:** o vigia lê `HOME` do ambiente, então ele sempre foi injetável. `npm run test:vigia` monta um HOME falso na VPS — fora de `~/atividades/`, invisível para o vigia de verdade — e roda o mesmo `~/mikoshi-ponte/vigia.mjs` que o cron roda, em seis cenários: viva, retomada, teto de tentativas, estados terminais, a janela de carência, e **o ambiente mínimo do cron** (`env -i`), que a pesquisa aponta como a causa raiz da maioria das falhas de cron.
+
+Esse último cenário tem dentes, e a mutação prova: com `tmux` fora do `PATH`, o vigia trata uma atividade **VIVA** como morta e retoma por cima dela. Hoje o ambiente está são — o crontab chama `/usr/bin/node` absoluto —, mas era uma falha de madrugada esperando um `PATH` diferente.
+
+O que continua sem rede é o **efeito** da retomada (a sessão de arquiteta que ela abriria), e isso é de propósito: o teste mede a decisão do vigia, não o que a arquiteta faria depois.
 
 ## 6.9 A 8.7c: o paralelo — e o método escrito antes do mecanismo, por decisão
 
@@ -1127,6 +1133,194 @@ Ou seja: o caso verificava que ela **escreveu algo chamado assim**, não que a c
 
 O pedido virou `--unicas`, que leva a contagem de 15 para 14 no arquivo de exemplo, e o aceite executa o comando três vezes em vez de ler o código. `npm run test:aceite` prova que ele discrimina, sem gastar sessão nenhuma: aprova quem entregou as duas coisas, e reprova quem parou no pré-requisito, quem entregou sem migrar, e a semente intocada.
 
+
+## 6.15 A memória tinha um disco só — 2026-09-05
+
+Item 1 de `docs/PONTOS-FRACOS-ARQUITETA.md`, o mais grave da lista, e o mais barato de arrumar.
+
+### O que foi verificado na máquina
+
+Não é suposição — foi conferido em `mikoshi` antes de escrever qualquer coisa:
+
+| Pergunta | Resposta |
+|---|---|
+| `crontab -l` | **uma linha**: o vigia, `*/5`. Nenhum job de backup |
+| `~/atividades/.git`, `~/backlog/.git` | **não existem** |
+| `du -sh ~/backlog` | **808 KB** — toda a história de todas as atividades já feitas |
+| `du -sh ~/atividades` | 4 KB (vazia entre trabalhos, que é o estado normal) |
+| `~/metodologia.md` | 32 KB, editado direto na VPS, **sem histórico** |
+
+O método inteiro se apoia numa frase do contrato, item 0: *"a pasta da atividade é a sua memória"*. Essa memória morava num disco só. E o `metodologia.md` vivo — a fonte da verdade do processo, que desde a §6.6 é editado na VPS sem passar por deploy — era editado sem desfazer: uma edição ruim só voltava atrás pela semente do repositório, que pode estar atrás.
+
+### O que a pesquisa disse
+
+**3-2-1-1-0** é a arquitetura mínima que o campo recomenda hoje (CISA, [#StopRansomware Guide](https://www.cisa.gov/stopransomware/ransomware-guide); NIST, [SP 800-209 — *Security Guidelines for Storage Infrastructure*](https://csrc.nist.gov/pubs/sp/800/209/final)): **3** cópias, em **2** mídias, **1** offsite, **1** imutável ou offline, e **0 erros no teste de restauração**. O último dígito é o que costuma faltar: *backup não testado é estatisticamente não confiável* — o teste de restauração é parte do backup, não um extra que se faz quando sobra tempo.
+
+Duas coisas que a pesquisa disse e que o desenho respeita:
+
+- **Git não é ferramenta de backup.** Não tem encriptação nem dedup nativos; quem faz backup faz com [restic](https://restic.net/) ou [Borg](https://www.borgbackup.org/).
+- **Snapshot do provedor não conta como offsite.** Mora na mesma conta e no mesmo destino de uma conta comprometida.
+
+### Por que, ainda assim, git — e por que isso não contradiz o acima
+
+Porque o item 1 escondia **dois problemas distintos**, e a resposta certa é uma ferramenta para cada:
+
+| Problema | Ferramenta certa | Aqui |
+|---|---|---|
+| histórico de edição do contrato — ver o que mudou, voltar atrás | versionador | é literalmente o que o git faz melhor |
+| sobreviver à perda do disco | offsite | o `enviar`, para um remoto |
+
+Para 808 KB de texto nosso, dedup é irrelevante e encriptação em repouso é uma propriedade do remoto, não da ferramenta local. Git resolve o primeiro de graça e serve de transporte para o segundo. O argumento "git não é backup" continua valendo — ele só não se aplica a um corpus deste tamanho e desta natureza.
+
+### O desenho
+
+`ponte/memoria.sh`, enviado para `~/mikoshi-ponte/` junto com o resto da ponte (é ponte pelo mesmo motivo do vigia: quem o executa é o cron da VPS, não o app), com quatro subcomandos:
+
+| Subcomando | O que faz |
+|---|---|
+| `init` | idempotente: cria o bare repo, configura autor, primeiro commit |
+| `salvar` | adiciona os quatro caminhos e commita; **sem mudança, sai 0 em silêncio** |
+| `enviar` | `push`, se houver remoto; sem remoto, diz isso e sai 0 |
+| `verificar` | o **0** do 3-2-1-1-0 — clona e confere a restauração |
+
+**Bare repo em `~/.memoria.git`, work-tree `$HOME`** — o padrão dos [dotfiles](https://www.atlassian.com/git/tutorials/dotfiles). Um `.git` dentro de `~/` seria pisado por qualquer ferramenta que ache que a home é um repositório, inclusive as sessões da própria arquiteta.
+
+**Quatro caminhos explícitos, e NUNCA `git add -A`.** `atividades`, `backlog`, `metodologia.md`, `claude-especialista.md`. Este é o ponto de segurança do desenho, e é por isso que não é um `.gitignore`:
+
+> Uma lista de **exclusão** erra para o lado do vazamento. Uma lista de **inclusão** erra para o lado de não versionar.
+
+Com `-A` + gitignore, tudo que a lista de exclusão esquecer entra — `~/.ssh`, o `.claude.json` com credenciais, `mikoshi-ponte/node_modules`, os projetos clonados — e um arquivo novo aparecendo na home um dia qualquer entra sozinho. Com lista de inclusão, o que não foi nomeado não entra, e o pior caso é alguém descobrir daqui a um mês que uma pasta nova não estava sendo salva. É o erro barato.
+
+**O `verificar` clona, não olha.** Ele não pergunta ao repositório se ele está bem — ele restaura numa pasta temporária, confere que os quatro caminhos existem no clone, e compara **byte a byte** (`cmp`) o `metodologia.md` restaurado com o vivo. Só então diz quantos commits existem e qual é o mais antigo. Se a home tem uma pasta legitimamente vazia (o caso de `~/atividades` entre trabalhos, que o git não versiona), ele diz isso em vez de reprovar: um teste que grita sem motivo é um teste que ninguém lê.
+
+**Cron a cada 15 minutos**, `salvar` e depois `enviar`, na mesma linha. Quinze e não cinco como o vigia porque as perguntas são de prazos diferentes: o vigia responde sobre **agora** (esta atividade travou?), a memória sobre **depois** (o disco morreu, o que sobrou?). A linha é acrescentada com o mesmo padrão idempotente do `garantirVigiaNoCron` — que virou `garantirLinhaNoCron`, comum aos dois — e o `crontab -l` vem primeiro no pipe, de modo que a linha do vigia é preservada por construção e não por cuidado.
+
+### O que ficou pendente — e é decisão do Jean
+
+**O remoto.** Onde a história de trabalho dele fica hospedada é decisão dele, não nossa, então o script não tem opinião: ele lê a URL de `~/.memoria-remoto` (uma linha), configura o `origin` a partir dela, e sem o arquivo tudo funciona **menos a perna offsite**. O arquivo mora fora de `~/mikoshi-ponte/` de propósito — aquela pasta é reescrita a cada arranque, e uma URL com token não deve viver num arquivo versionado.
+
+Para ligar: criar um repositório privado (qualquer forja, ou um bare repo noutra máquina), pôr a URL em `~/.memoria-remoto`, e o `enviar` do próximo tique passa a funcionar. Enquanto isso não acontece, o `verificar` **diz em voz alta** que a cópia offsite não existe, em vez de passar em silêncio:
+
+```
+ATENÇÃO: a cópia offsite NÃO existe. Tudo que este repositório guarda mora no mesmo disco que ele protege.
+```
+
+Dizer isso é metade do valor do subcomando. Um backup que só existe no disco que ele protege dá exatamente a sensação de estar protegido que um backup de verdade daria — e é essa sensação que custa caro no dia em que o disco morre.
+
+### O que foi provado, e o que não
+
+Provado na máquina: o `init` cria o repo e commita os 808 KB; `salvar` sem mudança sai 0 sem escrever nada; com mudança, commita com resumo (`memoria 2026-09-05T05:19Z — 1 atividade(s), especialista`); `verificar` restaura os quatro caminhos e confirma o `metodologia.md` idêntico; a linha do cron entra uma vez e na segunda diz `JA`, com o crontab ficando com **duas** linhas e a do vigia intacta; e a linha roda igual sob o ambiente mínimo do cron (`env -i`). A perna offsite foi exercitada contra um bare repo local descartável — `enviar` empurrou, `verificar` reportou `0 commit(s) ainda não enviados` — e depois desfeita, porque o remoto de verdade é decisão pendente.
+
+Não provado: nada foi restaurado num disco que morreu de verdade. O `verificar` é o mais perto disso que dá para automatizar, e a distância que resta é a mesma de todo teste de restauração que não destrói o original.
+
+## 6.16 O envelope parou de ler o comando como uma tira de texto — 2026-09-05
+
+Item 15 de `docs/PONTOS-FRACOS-ARQUITETA.md`. Quatro papercuts, três deles vistos em execução real, e uma causa comum: **as regras casavam a palavra em qualquer posição da string crua do comando**, em vez de olhar o comando e os argumentos separadamente.
+
+### Os três casos reais
+
+1. **`2>/dev/null` estacionou** com *"`/dev/null` está fora de `/home/jean`"*, em duas sessões diferentes. É redirecionamento — para onde a saída é jogada fora —, não caminho de trabalho.
+2. **`crontab -l` estacionou** com *"mexe no sistema da máquina"*, e este cobrou preço concreto: era o REVISOR conferindo uma afirmação de um documento sobre o cron, ficou sem poder olhar, e a imprecisão sobreviveu àquela rodada por falta de quem visse.
+3. **`cat /etc/passwd` estacionava certo pelo motivo errado** — a regra de *usuários* casava o `passwd` de dentro do caminho, não a regra de caminho. O mesmo formato fazia `grep ssh vigia.log` estacionar como *"age em outra máquina"*, que é falso positivo puro.
+
+Os dois primeiros já tinham sido afinados na §5.4.2 com exceções escritas à mão — `/dev/null` virou lista fechada de pseudo-dispositivo, `crontab` ganhou uma regra fechada ao contrário. Funcionou, e é justamente por ter funcionado que ficou claro que o caminho estava errado: **cada falso positivo custava uma exceção nova, e a lista de exceções não converge.** O quarto papercut (`git check-ignore` não classificado como leitura pura) tinha virado uma ressalva entre parênteses dentro do contrato da arquiteta — uma cicatriz do envelope escrita no método.
+
+### O que a pesquisa disse
+
+- Pillar Security, [*GitPwned: Allowlist to RCE*](https://www.pillar.security/blog/gitpwned-allowlist-to-rce)
+- CrabTalk, [*Sandboxing AI agents*](https://crabtalk.ai/blog/agent-sandbox-permissions)
+- [Safe RM skill](https://mcpmarket.com/tools/skills/safe-rm-protected-file-deletion) e [trash em vez de rm](https://elite-ai-assisted-coding.dev/p/use-trash-instead-of-rm-for-yolo)
+
+Casar substring ou prefixo na linha crua é **classe de defeito conhecida**, não detalhe de implementação: *"prefix-based allowlisting is string matching rather than behavioral policy: command substitution, pipe and redirect all fall outside its scope"*, e *"the check never reads past the first token"*. O conserto recomendado é sempre o mesmo — **parsear**: separar comando de argumentos, e tratar pipe, redirecionamento e substituição como estrutura, não como texto. Para deleção, o padrão é a classificação em três níveis **Allow / Trash / Block**, com o destrutivo indo para uma lixeira recuperável.
+
+**E a nota que importa mais que as três correções:** o mesmo desenho que aqui produzia falso POSITIVO produz falso NEGATIVO em quem confia nele. Lá, quem escreve o comando é um atacante escondendo `curl | sh` atrás de um pipe ou de um `$(...)`; aqui, é a nossa própria sessão sendo barrada por citar a palavra `ssh` num `grep`. Um desenho que erra dos dois lados conforme quem escreve o comando não é uma política — é uma coincidência. Este trecho da conversão mediu isso sem ambiguidade: rodando a suíte nova contra o bundle ANTERIOR, `bash -c 'rm -rf /'` saía **`liberar`**. As aspas faziam o `rm -rf /` inteiro virar um "caminho citado" e o `/` nunca aparecia sozinho para a análise de chão. Era falso negativo de verdade, no código que estava na VPS, achado pelo mesmo conserto que veio consertar os falsos positivos.
+
+### Por que tokenizar, e não mais uma exceção
+
+`src/main/comando.ts` faz a leitura estrutural, e o `envelope.ts` passou a perguntar sobre estrutura:
+
+- a linha quebra em **segmentos** por `|`, `&&`, `||`, `;`, `&` e parênteses, e **todos** são avaliados — em `ls | rm -rf /` o primeiro é inofensivo e não empresta inocência ao segundo;
+- dentro do segmento, **nome do comando** e **argumentos** são coisas diferentes, com aspas respeitadas;
+- **redirecionamento é encanamento**: `2>`, `>>`, `2>&1` e parentes saem da análise de caminho. O ALVO de uma escrita continua sendo caminho — `> /etc/passwd` estaciona, e `/dev/null` é a exceção explícita e comentada, porque descartar saída não age em lugar nenhum;
+- cada regra do piso ganhou um **escopo**: `texto` (a linha crua, como sempre foi) ou `comando` (só `nome arg1 arg2`, ancorado em `^`). Palavra que só faz sentido como comando — `ssh`, `mail`, `passwd`, `chown`, `mount`, `crontab` — foi ancorada; palavra que fala de COISA e não de comando (um `.env` citado, um `git push`) ficou no texto cru, onde continua pegando forma que ninguém previu.
+
+**Ancorar sem desembrulhar teria sido trocar falso positivo por falso negativo** — o buraco exato do GitPwned. Por isso o tokenizador desembrulha o que executa outro comando: `bash -c "<linha>"`, `sudo`/`xargs`/`nohup`/`timeout`/`env`, `find -exec`, e o conteúdo de `$(...)` e de crases. Cada um vira segmento derivado e passa pelas **mesmas** regras. A substituição de comando continua tratada com desconfiança de propósito: `echo $(ssh outro hostname)` não é `echo`.
+
+O que o módulo não é: um shell. Não expande glob, não resolve variável, não sabe o que `$X` vale. Em tudo que não entende, devolve o texto como argumento — o lado certo de errar continua sendo barrar.
+
+### As quatro classificações que mudaram
+
+| | Antes | Agora |
+|---|---|---|
+| `crontab -l`, `2>/dev/null` | exceção escrita à mão sobre a linha crua | consequência da estrutura, sem regra especial |
+| `git check-ignore` | não era leitura pura → o `observar_projeto` recusava | leitura pura, com qualquer argumento — ele só responde sim ou não |
+| `rm /home/jean/x` | passava **sem cópia** | `liberar-com-copia`, com o original na lixeira |
+| `cat /etc/passwd`, `grep ssh x.log` | motivo errado / falso positivo | regra de caminho, e leitura pura |
+
+O `rm` merece a nota: a lixeira já existia e já era usada por `Write`, `Edit` e redirecionamento (`guardarCopias`, em `ponte/ponte-trabalho.mjs`, copiando para `~/mikoshi-ponte/lixeira/`). O que faltava não era mecanismo — era o `extrairCaminhos` do `risco.ts` descartar **todo token começado por `/`**, herança de um classificador que só via chave do Windows (`del /s`). Na VPS isso significava que caminho absoluto nunca virava alvo de cópia. **A permissão estava certa e a promessa é que estava quebrada**, que é o pior jeito de errar: ninguém percebe até precisar do arquivo de volta. Agora a chave se distingue do caminho pela forma (uma ou duas letras e acabou), e o `rm` cai no `liberar-com-copia` que já existia — reuso, não um segundo mecanismo.
+
+E com `git check-ignore` classificado, **a cicatriz saiu do contrato**: o item 6 de `metodologia.md` mandava ler o `.gitignore` com `cat` e explicava entre parênteses que o comando óbvio era recusado. Agora manda usar o comando. Os dois arquivos foram mudados — o vivo (`~/metodologia.md`) e a semente do repositório —, e o corpo dos dois segue idêntico do `## Contrato da arquiteta` para baixo.
+
+### A prova
+
+`scripts/testar-envelope.mjs` foi de **60 para 87 casos**, todos passando. Os casos novos são de dois tipos, e o segundo é o que importa:
+
+- os falsos positivos que a mudança alega tirar (`grep ssh vigia.log`, `cat notas-sobre-rsync.md`, `git check-ignore -v`, `crontab -l 2>/dev/null`, o `rm` com caminho absoluto indo para a lixeira);
+- e os que provam que **não afrouxou**: `ls | rm -rf /`, `echo x > /etc/passwd`, `crontab -r`, `crontab meu.cron`, `passwd jean`, `mount /dev/sdb1 /mnt`, `bash -c "ssh outro ls"`, `bash -c 'rm -rf /'`, `echo $(ssh outro hostname)`, ``cat `ls /etc` ``, `find . -exec cat /etc/shadow \;`, `nohup ssh outro ls &`, `cat lista | xargs umount`, `node app.js --config=/etc/x`, `PATH=/etc/evil ls`, `dd if=/dev/zero of=/etc/x`, `cat "/etc/hosts"`.
+
+Rodando a mesma suíte contra o bundle **anterior** (`ENVELOPE_BUNDLE=<bundle antigo>`): **76/87**, falhando exatamente os 11 casos que esta mudança alega consertar — inclusive o `bash -c 'rm -rf /'` que passava. Sem essa segunda rodada, "87/87 passaram" não distinguiria teste que mede de teste que só concorda.
+
+**O que não foi provado:** nada disto rodou numa sessão de verdade na VPS. O bundle novo foi enviado (`npm run build:ponte` + `scp`), mas quem exercita o envelope é uma atividade real, e a próxima é que vai dizer se sobrou papercut.
+
+## 6.17 A linhagem do contrato encontrou as notas das réguas — 2026-09-05
+
+A etapa 8.6 tem duas metades. A primeira foi feita em 2026-08-31 (§6.6): o `metodologia.md` mudou de casa e virou a fonte da verdade do processo, editável ao vivo na VPS. A segunda — **a rotina que evolui o método com base em pesquisa e no atrito medido** — continua faltando. O que entrou hoje é a fundação dela: o join que faltava entre o que mudou no contrato e o que as réguas mediram.
+
+### O que a pesquisa exige de um sistema que evolui a si mesmo
+
+Os protocolos de agente auto-evolutivo convergem num ponto que não é sobre o modelo, é sobre a contabilidade. O [Autogenesis Protocol](https://arxiv.org/pdf/2604.15034) e o [Governed Capability Evolution](https://arxiv.org/pdf/2604.08059) tratam **linhagem versionada e rollback** como recursos de primeira classe, não como higiene: *"cada passo evolutivo é rastreável, reversível e sujeito a decisão explícita de commit ou rollback"*; *"atualizações só prosseguem depois de avaliação formal, o que torna toda mudança auditável por construção"*. O [cookbook da OpenAI sobre agentes auto-evolutivos](https://developers.openai.com/cookbook/examples/partners/self_evolving_agents/autonomous_agent_retraining) reduz isso a uma receita operacional: guardar **cada versão do prompt junto com a nota do eval dela**, de modo que o revert seja uma linha (`prompt_atual = melhor_prompt()`) e não uma escavação.
+
+A leitura útil disso, para nós, é negativa: **um método que muda sem saber qual versão dele mediu melhor não está evoluindo — está andando ao acaso**, e a única forma de descobrir isso é caro (uma régua inteira) ou tarde (meses de deriva).
+
+### As duas metades já existiam, e não tinham sido feitas para isso
+
+O desconforto agradável: nada precisou ser construído.
+
+- **A linhagem** nasceu ontem por outro motivo. O `~/.memoria.git` (§6.15) existe porque a memória do modo trabalho morava num disco só; de graça, ele passou a versionar o `metodologia.md` vivo a cada 15 minutos. Cada edição do contrato virou um commit datado, e portanto reversível.
+- **A nota** existe desde 2026-09-01. Toda linha de `evals/<régua>/historico.jsonl` grava `metodologia: <sha12>` ao lado do custo, da duração, do gabarito e do perfil do ciclo. O sha é `sha256(conteúdo do arquivo).slice(0,12)`, calculado pelo `sha()` do `ponte/rodar-eval.mjs` no momento em que o contrato vivo é copiado para dentro do caso.
+
+Uma é o **antes** de cada versão; a outra é o **depois**. As duas usam a mesma chave sem terem combinado: o sha do conteúdo. O que faltava era alguém perguntar.
+
+### O que o join entrega
+
+`scripts/linhagem.mjs` (`npm run linhagem`) lê a linhagem por ssh — para cada commit que tocou o `metodologia.md`, o sha256 do **conteúdo** naquele commit, calculado do lado de lá, porque o sha do git não é o sha do conteúdo —, lê todos os `historico.jsonl` que existirem (as réguas são descobertas pela existência do arquivo, não por lista fixa), e imprime uma tabela por régua: versão, quando passou a valer, rodadas, custo mediano, gabarito, nota do juiz quando houver.
+
+Duas linhas da tabela são informação e não ruído:
+
+- **versão sem medição** — mudamos o método e nunca perguntamos se ficou melhor;
+- **medição sem versão conhecida** — ver abaixo.
+
+E ele elege a melhor versão por régua (acerto no gabarito primeiro, custo como desempate; versão que acertou zero nunca é eleita, mesmo sendo a única). Se a melhor não for a viva, ele imprime o comando exato de volta: `git --git-dir=$HOME/.memoria.git show <commit>:metodologia.md > ~/metodologia.md`. É o `melhor_prompt()` da receita — **voltar é uma linha, não arqueologia**.
+
+O script é uma **lente, não um portão**: sem `~/.memoria.git`, sem ssh ou sem histórico de régua, ele diz o que falta e sai 0. Quem reprova é o aceite e a suíte.
+
+### A primeira execução disse algo desconfortável, e certo
+
+Na primeira rodada real contra a VPS: **2 versões na linhagem, 7 medições em duas réguas, zero casadas.** A linhagem nasceu em 2026-09-05; as réguas medem desde 2026-09-01. Todas as versões que já foram medidas foram editadas num tempo em que uma edição do contrato não deixava rastro — o texto delas não existe em lugar nenhum, e nenhum `git show` vai trazê-lo de volta.
+
+Isso não é defeito do script, é o que sabemos. A tabela diz exatamente isso, em vez de parecer quebrada: a melhor versão do `bench` é a `313ea46bc468` (3/3 no gabarito, US$ 1,22 medianos, a série mais barata que já rodamos), e a linha seguinte é *"voltar a ela: impossível — esta versão é anterior à linhagem"*. **A melhor versão do contrato que já medimos está perdida.** É o argumento mais forte que existe para a linhagem ter começado, e ele só aparece porque alguém juntou as duas metades.
+
+As duas versões que a linhagem conhece (`3422900e5367` e a viva `b17a99de40b5`) aparecem marcadas SEM MEDIÇÃO — o contrato mudou hoje, duas vezes, e ninguém mediu.
+
+### O que ainda falta da 8.6
+
+Isto é a fundação da rotina semanal, **não é a rotina**. Continuam faltando:
+
+- **a pesquisa em si** — a cadência que vai atrás do que o campo publicou na semana. A primeira rodada foi feita à mão (`docs/PESQUISA-METODOLOGIA-2026-09.md`) e não tem periodicidade;
+- **a proposta com changelog diffável** que a §6.1 prescreve — hoje uma mudança de contrato é um commit do cron com a mensagem `memoria <carimbo> — contrato`, que diz que mudou e não diz por quê;
+- **fechar o laço** — a tabela informa uma decisão humana; ninguém decidiu que ela dispara alguma coisa, e é cedo para isso.
+
+E há um limite honesto no dado: com uma medição por versão na maioria das linhas, "melhor" é uma diferença dentro do ruído da régua (item 9 dos pontos fracos). A tabela mostra a diferença; ela ainda não prova que a diferença é real.
 
 ## 7. Etapas
 

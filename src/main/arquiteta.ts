@@ -49,6 +49,37 @@ export type Resposta = {
   aprovado?: boolean
 }
 
+/**
+ * O AVISO — irmão da pergunta, e o que faltava do outro lado do ciclo
+ * (item 2 de docs/PONTOS-FRACOS-ARQUITETA.md).
+ *
+ * Quando ela PERGUNTA, o registro sobrevive ao app fechado: a ponte grava um
+ * `<chave>.pergunta.json`, e é por isso que a pergunta aparece quando o Jean
+ * volta. Quando ela CONCLUI, nada equivalente era escrito — a pasta migrava
+ * para `~/backlog/`, o vigia deixava de olhar (atividade concluída é ignorada)
+ * e a atividade fechava com a branch commitada esperando alguém reparar.
+ *
+ * O desenho é o *transactional outbox* (Wolverine, Redis/DEV — ver
+ * docs/SOLUCOES-PONTOS-FRACOS.md §2): o registro durável é escrito JUNTO com a
+ * mudança de estado, não por um observador depois; um despachante separado
+ * entrega; se o processo cai, o registro permanece e é entregue uma vez só.
+ * Por isso o `avisar` é chamado aqui dentro da ferramenta, logo depois de a
+ * conclusão dar certo — e não por alguém varrendo `~/backlog/` mais tarde.
+ */
+export type Aviso = {
+  /**
+   * `parada` não nasce aqui: é o vigia que a escreve, no mesmo arquivo, quando
+   * uma sessão viva passa N tiques sem progresso (item 5). Está no tipo porque
+   * o canal é um só — dois canais para "o Jean precisa saber disto" seria o
+   * segundo caminho que diverge.
+   */
+  tipo: 'concluida' | 'cancelada' | 'parada'
+  /** Título para o Jean reconhecer, slug para achar a pasta. */
+  atividade: { titulo: string; slug: string }
+  /** Curto e legível por ele — é isto que a Mikoshi lhe mostra. */
+  texto: string
+}
+
 /** Um evento para o JSONL da sessão — o mesmo fluxo que a Mikoshi já segue por `tail -F`. */
 export type EmitirEvento = (evt: Record<string, unknown>) => void
 
@@ -94,9 +125,26 @@ export type OpcoesArquiteta = {
   emitir: EmitirEvento
   /** O canal de pergunta (§C): emite o pedido e espera o arquivo de resposta. */
   perguntar: (p: Pergunta) => Promise<Resposta>
+  /**
+   * O canal de AVISO (item 2), irmão do `perguntar`: emite o evento no JSONL E
+   * grava o `<chave>.aviso.json`. Não espera nada — avisar não é perguntar.
+   */
+  avisar: (a: Aviso) => void
+  /**
+   * O RECADO do Jean para uma atividade EM CURSO (item 4).
+   *
+   * Devolve o texto do recado e o CONSOME (apaga o arquivo) — quem consumiu é
+   * quem sabe que consumiu, mesma regra do `.resposta.json`. `null` quando não
+   * há nada esperando, que é o caso quase sempre.
+   *
+   * Opcional porque o bundle e a ponte são dois arquivos que viajam separados
+   * até a VPS: uma ponte anterior a esta etapa não passa a função, e a única
+   * consequência é não haver recado — nada quebra.
+   */
+  recadoPendente?: () => string | null
 }
 
-function texto(t: string): { content: Array<{ type: 'text'; text: string }> } {
+function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
   return { content: [{ type: 'text' as const, text: t }] }
 }
 
@@ -113,7 +161,7 @@ function anexarSituacional(opts: OpcoesArquiteta, chave: string): string {
   return bloco ? `\n\n${bloco}` : ''
 }
 
-function erro(t: string): {
+function blocoErro(t: string): {
   content: Array<{ type: 'text'; text: string }>
   isError: true
 } {
@@ -182,16 +230,40 @@ function rodarExecutor(
       fn()
     }
 
-    proc.stdin?.on('error', () => {})
-    proc.stdin?.end(
-      `${JSON.stringify({
-        cmd: 'iniciar',
-        pedidoBase64: Buffer.from(pedido, 'utf8').toString('base64'),
-        systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
-        ...(somenteLeitura ? { somenteLeitura: true } : {})
-      })}\n`
-    )
-
+    // O LEITOR DE STDOUT VEM ANTES DA ESCRITA NO STDIN, e a ordem é a regra —
+    // não o acaso de quem digitou primeiro (2026-09-05, item 17 de
+    // docs/PONTOS-FRACOS-ARQUITETA.md).
+    //
+    // A regra do deadlock de pipe (Cursor forum; claude-code#35287; tey.sh):
+    // *"escrever mais que o buffer de um pipe no stdin sem ao mesmo tempo ler
+    // stdout e stderr pode causar deadlock"*. Casos reais de servidor MCP stdio
+    // travando com resposta acima de ~8 KB, processo vivo e bloqueado dentro do
+    // `write()`. É a mesma família do que travou a fase 2 da 8.4b — ver o
+    // comentário do `stdio` acima, que fechou a metade do stderr.
+    //
+    // **A outra metade estava aberta no papel e fechada na prática, e vale
+    // registrar por quê, porque a hipótese "o payload não cabe" é verificável e
+    // foi verificada.** Dois motivos independentes, medidos:
+    //
+    //  1. O payload cabe, com folga. Medido com o contrato vivo desta VPS
+    //     (`~/metodologia.md` + `claude-especialista.md`, ambos em base64): a
+    //     linha escrita aqui dá **~18 KB** numa fase em série com 2 KB de
+    //     instrução, **~19 KB** numa fase paralela, e **~30 KB** no pior caso
+    //     realista (revisor, 10 KB de pedido). O buffer do pipe no Linux é de
+    //     64 KiB. Não há escrita que bloqueie porque não há escrita que encha.
+    //  2. E mesmo se enchesse: o stdin de um filho, em Node, é um socket não
+    //     bloqueante — `write()`/`end()` ENFILEIRAM e voltam na hora, sem
+    //     segurar o event loop. O `createInterface` abaixo era registrado no
+    //     MESMO tique síncrono, antes de qualquer I/O acontecer, então o leitor
+    //     já estava lá quando o filho começou a falar.
+    //
+    // Então por que mexer. Porque as duas garantias são acidentais e caem
+    // sozinhas: o contrato mora num `.md` que o Jean edita sem tocar em código
+    // (é o desenho da 8.6), e o dia em que ele dobrar de tamanho — ou em que
+    // alguém puser um `await` entre a escrita e o leitor — a invariante some sem
+    // ninguém notar. Com o leitor anexado primeiro, o pai está drenando stdout
+    // antes de o filho ter o que dizer, e a ordem passa a valer por construção
+    // em vez de por medida.
     createInterface({ input: proc.stdout }).on('line', (linha) => {
       let msg: Record<string, unknown>
       try {
@@ -227,6 +299,17 @@ function rodarExecutor(
       }
       opts.emitir(extra.fase ? { ...msg, fase: extra.fase } : msg)
     })
+
+    // Só AGORA o pedido, com o leitor de stdout já drenando (ver acima).
+    proc.stdin?.on('error', () => {})
+    proc.stdin?.end(
+      `${JSON.stringify({
+        cmd: 'iniciar',
+        pedidoBase64: Buffer.from(pedido, 'utf8').toString('base64'),
+        systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
+        ...(somenteLeitura ? { somenteLeitura: true } : {})
+      })}\n`
+    )
 
     proc.on('error', (err) => finalizar(() => rejectPromise(err)))
     proc.on('exit', (code) =>
@@ -332,6 +415,50 @@ export function criarFerramentasArquiteta(
     // atravessa o JSONL em vez de um `emit` de processo (docs/G7.8-PALCO.md §7.8.5).
     aoMudar: (resumo) => opts.emitir({ event: 'atividade', resumo })
   })
+
+  /**
+   * O LIMITE DE PASSO desta arquitetura (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md).
+   *
+   * O Jean tinha dois canais e nenhum servia para falar com uma atividade em
+   * curso: ou ela pergunta e ele responde (`.resposta.json`, válido só enquanto
+   * há pergunta pendente), ou ele INTERROMPE (`.interromper`, que corta o
+   * turno). Numa atividade de uma hora, ver pelo pulso que o plano cresceu de 3
+   * para 7 fases e discordar dava uma opção só: matar a sessão.
+   *
+   * A pesquisa (claude-code#30492, pydantic-ai-harness#89, Kiro) separa
+   * *steering* — entregue NO MEIO do turno, num limite de passo — de
+   * *follow-up*, entregue depois; e recomenda fila drenada em limites de
+   * iteração, *"sem hard interrupt"*. Aqui o limite de passo natural é o
+   * RETORNO DE FERRAMENTA: é o único ponto em que o texto que ela vai ler a
+   * seguir passa por código nosso, sem custar turno nem cortar nada.
+   *
+   * Um ponto único de propósito: espalhar a checagem por dezesseis ferramentas
+   * é garantir que a décima sétima nasça sem ela.
+   */
+  function entregar<R extends { content: Array<{ type: 'text'; text: string }> }>(r: R): R {
+    let recado: string | null = null
+    try {
+      recado = opts.recadoPendente?.() ?? null
+    } catch {
+      // Recado é extra: nenhuma falha de leitura dele pode derrubar o
+      // resultado de uma ferramenta que já rodou.
+      recado = null
+    }
+    if (!recado) return r
+    const ultimo = r.content[r.content.length - 1]
+    if (!ultimo) return r
+    // Anexado ao resultado, não emitido como evento: ela não "recebe
+    // mensagens" — ela lê o retorno da ferramenta que acabou de chamar, e é
+    // por isso que isto chega sem interromper nada.
+    ultimo.text = `${ultimo.text}\n\n---\n\n📩 **Recado do Jean, chegado agora:** ${recado}`
+    // A entrega vira evento para o espelho poder mostrar que o recado chegou —
+    // sem isso, o Jean escreve e nunca sabe se ela leu.
+    opts.emitir({ event: 'recado-entregue', texto: recado })
+    return r
+  }
+
+  const texto = (t: string): ReturnType<typeof blocoTexto> => entregar(blocoTexto(t))
+  const erro = (t: string): ReturnType<typeof blocoErro> => entregar(blocoErro(t))
 
   return criarServidorEstrito({
     name: 'arquiteta',
@@ -451,10 +578,16 @@ export function criarFerramentasArquiteta(
             .optional()
             .describe(
               'Número da fase depois da qual esta entra. Sem isto, entra no fim. Só é aceito se nada que já rodou vier adiante — a fase nova nunca se mete antes do que já aconteceu.'
+            ),
+          revisao: z
+            .string()
+            .optional()
+            .describe(
+              'Só quando a ferramenta pedir: a releitura do plano, exigida quando o total de fases acrescentadas depois do gate passa o número de fases que o Jean aprovou. Diga se o objetivo da SPEC ainda se sustenta (o que apareceu é caminho para o mesmo alvo) ou se o que apareceu mudou o alvo — e, se mudou, o que mudou. Vai para o PLAN.md em seção própria. Não preencha por precaução: a ferramenta avisa quando é a hora.'
             )
         },
-        async ({ fases, motivo, depois_da }) => {
-          const r = atividades.acrescentarFases(fases, motivo, depois_da)
+        async ({ fases, motivo, depois_da, revisao }) => {
+          const r = atividades.acrescentarFases(fases, motivo, depois_da, revisao)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -965,6 +1098,15 @@ ${saida.value.resultado}`
           }
           opts.emitir({ event: 'ferramenta-inicio', nome: 'observar_projeto', input: { comando } })
           const saida = await observar(opts.projeto.pasta, comando)
+          // Conta para a trava do veredito (item 6, `Fase.observacoesNaTentativa`):
+          // é ESTA ferramenta que destrava `marcar_fase` com "ok", porque é a
+          // única que devolve evidência crua do projeto.
+          //
+          // Contado mesmo quando o comando falha, de propósito: `npm test`
+          // saindo com código 1 é a evidência mais forte que existe de que a
+          // fase não passou. A trava é contra julgar sem olhar, não contra olhar
+          // e ver algo ruim.
+          atividades.registrarObservacao()
           opts.emitir({ event: 'ferramenta-fim', saida: saida.slice(0, 4000), erro: false })
           return texto(saida)
         }
@@ -1009,8 +1151,27 @@ ${saida.value.resultado}`
             )
         },
         async ({ resultado, consolidacao }) => {
+          // Lido ANTES: `concluir` arquiva a pasta e a atividade deixa de ser a
+          // ativa — depois disso não há mais de onde tirar título e slug.
+          const a = atividades.obterAtiva()
           const r = atividades.concluir(resultado, consolidacao)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          if (!r.ok) return erro(r.mensagem)
+          if (a) {
+            // A deriva sai da mensagem que a própria `concluir` montou, em vez
+            // de ser recalculada aqui: recalcular seria o segundo lugar que
+            // declara a mesma coisa e desatualiza (§0.3.2).
+            const deriva = r.mensagem.match(/\*\*Deriva do plano:\*\*[^\n]*/)?.[0] ?? ''
+            opts.avisar({
+              tipo: 'concluida',
+              atividade: { titulo: a.titulo, slug: a.slug },
+              texto:
+                `A atividade **${a.titulo}** foi concluída.\n\n` +
+                `**Consolidação:** ${consolidacao.trim().slice(0, 600)}\n\n` +
+                `**Resultado:** ${resultado.trim().slice(0, 600)}` +
+                (deriva ? `\n\n${deriva}` : '')
+            })
+          }
+          return texto(r.mensagem)
         }
       ),
 
@@ -1021,8 +1182,17 @@ ${saida.value.resultado}`
           motivo: z.string().min(3).describe('Por que foi cancelada.')
         },
         async ({ motivo }) => {
+          const a = atividades.obterAtiva()
           const r = atividades.cancelar(motivo)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          if (!r.ok) return erro(r.mensagem)
+          if (a) {
+            opts.avisar({
+              tipo: 'cancelada',
+              atividade: { titulo: a.titulo, slug: a.slug },
+              texto: `A atividade **${a.titulo}** foi CANCELADA (não concluída).\n\n**Motivo:** ${motivo.trim().slice(0, 600)}`
+            })
+          }
+          return texto(r.mensagem)
         }
       )
     ]

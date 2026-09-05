@@ -54,6 +54,12 @@ type Opcoes = {
    * Este arquivo só sabe que um evento chegou pelo túnel.
    */
   aoPerguntar?: (apelido: string, pergunta: PerguntaDaArquiteta) => void
+  /**
+   * A atividade TERMINOU (ou parou de andar) — item 2 de
+   * docs/PONTOS-FRACOS-ARQUITETA.md. Injetado pelo mesmo motivo do
+   * `aoPerguntar`: alcançar o Jean é assunto do `index.ts`.
+   */
+  aoAvisar?: (apelido: string, aviso: AvisoDaArquiteta) => void
 }
 
 /** Uma pergunta da arquiteta esperando o Jean (etapa 8.4b, §C). */
@@ -62,6 +68,25 @@ export type PerguntaDaArquiteta = {
   /** `gate-plano` é o ok sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
   tipo: 'gate-plano' | 'pergunta'
   texto: string
+  em?: string
+}
+
+/**
+ * Um aviso durável esperando ser entregue ao Jean (item 2).
+ *
+ * Irmão da pergunta, e pelo mesmo desenho: a pergunta sobrevive ao app fechado
+ * porque vira arquivo; a CONCLUSÃO não virava nada, e uma atividade que fechava
+ * com o app fechado só era descoberta quando ele reabria e reparava na falta.
+ *
+ * `concluida`/`cancelada` nascem na própria ferramenta, na VPS; `parada` nasce
+ * no vigia (item 5) e usa o mesmo arquivo de propósito — um canal só para "o
+ * Jean precisa saber disto".
+ */
+export type AvisoDaArquiteta = {
+  id: string
+  tipo: 'concluida' | 'cancelada' | 'parada'
+  texto: string
+  atividade?: { titulo: string; slug: string }
   em?: string
 }
 
@@ -134,6 +159,20 @@ type LinhaPonte = (
     }
   /** Só no canal da arquiteta: a resposta chegou pelo arquivo e ela seguiu. */
   | { event: 'resposta'; id: string; texto: string; aprovado?: boolean }
+  /**
+   * Só no canal da arquiteta (item 2): a atividade terminou. Gêmeo do arquivo
+   * `.aviso.json` — o evento é o que chega na hora quando o app está aberto, o
+   * arquivo é o que sobra quando não está.
+   */
+  | {
+      event: 'aviso'
+      id: string
+      tipo: 'concluida' | 'cancelada' | 'parada'
+      texto: string
+      atividade?: { titulo: string; slug: string }
+    }
+  /** Só no canal da arquiteta (item 4): o recado do Jean foi anexado a um resultado de ferramenta. */
+  | { event: 'recado-entregue'; texto: string }
   /**
    * Só no modo destacado: escrito pelo `rodar-sessao.sh`, SEMPRE, como última
    * linha. É o que diferencia "a sessão acabou" de "o arquivo parou de crescer
@@ -218,6 +257,13 @@ type CaminhosSessao = {
   pergunta: string
   /** Só no canal da arquiteta: onde a resposta dele é depositada. */
   resposta: string
+  /**
+   * Só no canal da arquiteta: o aviso durável de que a atividade terminou (ou
+   * parou de andar) — item 2. Apagado só depois de entregue.
+   */
+  aviso: string
+  /** Só no canal da arquiteta: o recado do Jean para a atividade em curso — item 4. */
+  recado: string
 }
 
 function caminhosSessao(chave: string): CaminhosSessao {
@@ -227,7 +273,9 @@ function caminhosSessao(chave: string): CaminhosSessao {
     interromper: `${SESSOES_REMOTA}/${chave}.interromper`,
     visto: `${SESSOES_REMOTA}/${chave}.jsonl.visto`,
     pergunta: `${SESSOES_REMOTA}/${chave}.pergunta.json`,
-    resposta: `${SESSOES_REMOTA}/${chave}.resposta.json`
+    resposta: `${SESSOES_REMOTA}/${chave}.resposta.json`,
+    aviso: `${SESSOES_REMOTA}/${chave}.aviso.json`,
+    recado: `${SESSOES_REMOTA}/${chave}.recado.json`
   }
 }
 
@@ -305,6 +353,21 @@ export class TrabalhoService {
   private perguntas = new Map<string, PerguntaDaArquiteta>()
   /** Motivo do último estacionamento por projeto — só para reconhecer o eco dele no `ferramenta-fim`. */
   private ultimoEstacionamento = new Map<string, string>()
+  /** Avisos já entregues nesta execução do app (item 2) — ver `entregarAviso`. */
+  private avisosEntregues = new Set<string>()
+  /**
+   * A mensagem literal que abriu a atividade de cada projeto (item 12).
+   *
+   * Serve a UM caso: o relançamento de uma sessão morta (`responderArquiteta`
+   * abaixo), onde o "pedido" é um texto que o próprio app redige e o Jean não
+   * escreveu nada de novo — mas o gate que vier depois ainda é o gate DAQUELA
+   * atividade, e a mensagem que a abriu continua sendo a régua certa.
+   *
+   * Em memória e só nesta execução, de propósito: se o app foi reaberto, o
+   * relançamento vai sem o bloco. Perder o bloco é o degradar aceitável;
+   * ressuscitá-lo de um lugar que não é a boca do Jean, não.
+   */
+  private mensagensDoJean = new Map<string, string>()
 
   constructor(private opts: Opcoes) {}
 
@@ -463,6 +526,11 @@ export class TrabalhoService {
         // O vigia (8.7a). Vai junto com o resto da ponte porque é ponte: quem
         // o executa é o cron da VPS, não o app.
         join(local, 'vigia.mjs'),
+        // A memória (§6.15). Vai junto pelo mesmo motivo do vigia: quem o
+        // executa é o cron da VPS. E o repositório que ele mantém fica FORA
+        // de ~/mikoshi-ponte/ (em ~/.memoria.git), que é reescrito a cada
+        // arranque — o script é ponte, a história não é.
+        join(local, 'memoria.sh'),
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }
@@ -473,7 +541,7 @@ export class TrabalhoService {
         '-o',
         'BatchMode=yes',
         host,
-        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh`
+        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh`
       ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true }
     )
@@ -505,6 +573,7 @@ export class TrabalhoService {
       )
     }
     await this.garantirVigiaNoCron(host)
+    await this.garantirMemoriaNoCron(host)
     this.pontesGarantidas.add(host)
   }
 
@@ -526,9 +595,59 @@ export class TrabalhoService {
    * volta a depender de alguém reparar que uma atividade parou.
    */
   private async garantirVigiaNoCron(host: string): Promise<void> {
-    const linha = `*/5 * * * * /usr/bin/node $HOME/mikoshi-ponte/vigia.mjs >> $HOME/mikoshi-ponte/vigia.log 2>&1`
+    await this.garantirLinhaNoCron(
+      host,
+      'mikoshi-ponte/vigia.mjs',
+      `*/5 * * * * /usr/bin/node $HOME/mikoshi-ponte/vigia.mjs >> $HOME/mikoshi-ponte/vigia.log 2>&1`,
+      'vigia'
+    )
+  }
+
+  /**
+   * Põe a memória (§6.15) no cron do host, se ainda não estiver.
+   *
+   * A cada 15 minutos e não a cada 5 como o vigia: o vigia responde uma
+   * pergunta sobre AGORA (esta atividade travou?), a memória responde uma sobre
+   * DEPOIS (o disco morreu, o que sobrou?). Quinze minutos é a janela de perda
+   * aceitável para texto que alguém escreveu — e é folgada o bastante para o
+   * `salvar` nunca cair em cima do anterior.
+   *
+   * `salvar` e `enviar` na mesma linha, em sequência: são as duas pernas
+   * distintas do 3-2-1-1-0 (versionar aqui, copiar para longe) e não faz
+   * sentido uma sem a outra. Sem remoto configurado o `enviar` sai 0 dizendo
+   * isso, então a linha é a mesma nos dois estados.
+   *
+   * Os dois `>>` vão para o mesmo log e o `salvar` é mudo quando nada mudou,
+   * então o `memoria.log` só cresce quando houve o que dizer.
+   */
+  private async garantirMemoriaNoCron(host: string): Promise<void> {
+    await this.garantirLinhaNoCron(
+      host,
+      'mikoshi-ponte/memoria.sh',
+      `*/15 * * * * /bin/bash $HOME/mikoshi-ponte/memoria.sh salvar >> $HOME/mikoshi-ponte/memoria.log 2>&1; /bin/bash $HOME/mikoshi-ponte/memoria.sh enviar >> $HOME/mikoshi-ponte/memoria.log 2>&1`,
+      'memoria'
+    )
+  }
+
+  /**
+   * O mecanismo comum das duas de cima: ACRESCENTA uma linha ao crontab se
+   * nenhuma linha existente casar com `marca`.
+   *
+   * O `{ crontab -l; echo ... } | crontab -` é o ponto delicado do arquivo
+   * inteiro — ele reescreve o crontab do zero, e perder a linha do vigia aqui
+   * quebraria a retomada de atividade em silêncio. Por isso o `crontab -l` vem
+   * PRIMEIRO no pipe (o que já existe é preservado por construção, não por
+   * cuidado) e o `2>/dev/null` cobre o caso legítimo de crontab vazio, que o
+   * cron reporta como erro.
+   */
+  private async garantirLinhaNoCron(
+    host: string,
+    marca: string,
+    linha: string,
+    rotulo: string
+  ): Promise<void> {
     const script = [
-      `if crontab -l 2>/dev/null | grep -q 'mikoshi-ponte/vigia.mjs'; then echo JA; else`,
+      `if crontab -l 2>/dev/null | grep -q '${marca}'; then echo JA; else`,
       `{ crontab -l 2>/dev/null; echo "${linha}"; } | crontab - && echo INSTALADO || echo FALHOU;`,
       `fi`
     ].join(' ')
@@ -539,9 +658,9 @@ export class TrabalhoService {
         encoding: 'utf8'
       })
       const r = stdout.trim()
-      if (r !== 'JA') this.opts.log.write('vigia-cron', { host, resultado: r })
+      if (r !== 'JA') this.opts.log.write(`${rotulo}-cron`, { host, resultado: r })
     } catch (err) {
-      this.opts.log.write('vigia-cron-falhou', { host, erro: String(err) })
+      this.opts.log.write(`${rotulo}-cron-falhou`, { host, erro: String(err) })
     }
   }
 
@@ -638,7 +757,23 @@ export class TrabalhoService {
      * mesmo tipo lá dentro — sem isso, a arquiteta relançada refaria o gate do
      * plano e ficaria esperando de novo o ok que o Jean acabou de dar.
      */
-    respostaPrevia?: { tipo: 'gate-plano' | 'pergunta'; texto: string; aprovado?: boolean }
+    respostaPrevia?: { tipo: 'gate-plano' | 'pergunta'; texto: string; aprovado?: boolean },
+    /**
+     * A MENSAGEM DO JEAN, LETRA POR LETRA (item 12 de
+     * docs/PONTOS-FRACOS-ARQUITETA.md) — o texto que ele digitou ou falou, tal
+     * como chegou ao app, sem passar por modelo nenhum.
+     *
+     * É outra coisa que o `pedido` acima: aquele é REDIGIDO pela Mikoshi local
+     * (Haiku, pelo roteador) ao chamar `entregar_a_arquiteta`, e no primeiro
+     * uso no laboratório ele já apareceu no gate com um caminho que o Jean
+     * nunca digitou. Aqui não há autor: `index.ts` copia a mensagem do turno e
+     * ela viaja em campo próprio até o gate (`mensagemJeanBase64`).
+     *
+     * Vazio é resposta legítima — turno que não começou com fala dele (a
+     * notícia da arquiteta, o arnês de teste). O gate então sai sem o bloco, em
+     * vez de sair com a paráfrase: ver o comentário em `ponte-arquiteta.mjs`.
+     */
+    mensagemDoJean?: string
   ): Promise<{ resultado: string; custoUsd: number }> {
     if (projeto.host === 'local') {
       throw new Error(
@@ -654,9 +789,14 @@ export class TrabalhoService {
     await this.garantirPonte(projeto.host)
 
     const b64 = (t: string): string => Buffer.from(t, 'utf8').toString('base64')
+    // Quem trouxe a mensagem literal manda; quem não trouxe (o relançamento)
+    // herda a da atividade que já estava em curso — e nunca o `pedido`.
+    const literal = (mensagemDoJean ?? '').trim() || this.mensagensDoJean.get(projeto.apelido) || ''
+    if (literal) this.mensagensDoJean.set(projeto.apelido, literal)
     const abertura = `${JSON.stringify({
       cmd: 'iniciar',
       pedidoBase64: b64(pedido),
+      ...(literal ? { mensagemJeanBase64: b64(literal) } : {}),
       projeto: { apelido: projeto.apelido, pasta: projeto.pasta },
       home: raizDoEnvelope(projeto),
       ...(respostaPrevia ? { respostaPrevia } : {})
@@ -768,6 +908,109 @@ export class TrabalhoService {
   }
 
   /**
+   * O aviso que ficou esperando (item 2), ao lado da `perguntaPendente` e pelo
+   * mesmo motivo dela.
+   *
+   * A pergunta já sobrevivia ao app fechado; a CONCLUSÃO não. A pasta migrava
+   * para `~/backlog/`, o vigia deixava de olhar e a atividade fechava com a
+   * branch commitada esperando alguém reparar. Agora a conclusão grava um
+   * arquivo igualzinho ao da pergunta, e este é o despachante que o drena.
+   */
+  async avisoPendente(projeto: Projeto): Promise<AvisoDaArquiteta | null> {
+    if (projeto.host === 'local') return null
+    const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
+    const { stdout } = await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', projeto.host, `cat ${c.aviso} 2>/dev/null || true`],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
+    ).catch(() => ({ stdout: '' }))
+    try {
+      const a = JSON.parse(stdout)
+      return a && typeof a.texto === 'string' ? (a as AvisoDaArquiteta) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Entrega um aviso ao Jean e SÓ ENTÃO apaga o arquivo — a metade do
+   * *transactional outbox* que faz a entrega ser confirmada em vez de
+   * esperançosa (docs/SOLUCOES-PONTOS-FRACOS.md §2). Se o app morrer no meio,
+   * o arquivo continua lá e a entrega acontece na próxima abertura.
+   *
+   * O `id` guardado é o que impede o outro extremo: o `tail` relê o JSONL
+   * desde a primeira linha ao reconectar, então o evento `aviso` de uma
+   * conclusão já entregue reaparece — e o Jean seria avisado duas vezes da
+   * mesma coisa. Em memória basta: entre duas execuções do app quem manda é o
+   * arquivo, que a esta altura já não existe.
+   */
+  private async entregarAviso(projeto: Projeto, aviso: AvisoDaArquiteta): Promise<void> {
+    if (aviso.id) {
+      if (this.avisosEntregues.has(aviso.id)) return
+      this.avisosEntregues.add(aviso.id)
+    }
+    const rotulo =
+      aviso.tipo === 'concluida' ? '✅' : aviso.tipo === 'cancelada' ? '⊘' : '⚠ sem progresso —'
+    this.registrarNoEspelho(projeto.apelido, {
+      tipo: 'texto',
+      em: quando(aviso),
+      texto: `${rotulo} ${aviso.texto.slice(0, 4000)}`
+    })
+    this.opts.log.write('arquiteta-avisou', {
+      apelido: projeto.apelido,
+      tipo: aviso.tipo,
+      id: aviso.id
+    })
+    this.opts.aoAvisar?.(projeto.apelido, aviso)
+    const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
+    await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, `rm -f ${c.aviso}`], {
+      timeout: SSH_TIMEOUT_MS,
+      windowsHide: true
+    }).catch(() => undefined)
+  }
+
+  /**
+   * O RECADO (item 4): o Jean fala com uma atividade EM CURSO sem cortá-la.
+   *
+   * Até aqui existiam dois canais e nenhum servia: responder só vale enquanto
+   * há pergunta pendente, e interromper mata o turno. Ver pelo pulso que o
+   * plano cresceu de 3 para 7 fases e discordar dava uma opção só — matar a
+   * sessão.
+   *
+   * O arquivo é lido no limite de ferramenta lá na VPS e anexado ao resultado
+   * da próxima ferramenta que ela chamar (*steering*, não interrupção — ver
+   * `entregar` em arquiteta.ts). Aqui é só escrever e contar a história no
+   * espelho: sem isso, o Jean escreve e não fica registro nenhum de que
+   * escreveu.
+   */
+  async recado(apelido: string, texto: string): Promise<boolean> {
+    const corpo = texto.trim()
+    if (!corpo) return false
+    const projeto = this.opts.projetos.obter(apelido)
+    // Recado é sentinela em arquivo na VPS; o caminho local não tem sessão
+    // destacada para receber um.
+    if (!projeto || projeto.host === 'local') return false
+    const c = caminhosSessao(chaveSessao(apelido, 'arquiteta'))
+    try {
+      await this.sshComEntrada(
+        projeto.host,
+        `mkdir -p ${SESSOES_REMOTA} && cat > ${c.recado}`,
+        `${JSON.stringify({ texto: corpo, em: new Date().toISOString() })}\n`
+      )
+    } catch (err) {
+      this.opts.log.write('arquiteta-recado-erro', { apelido, erro: String(err).slice(0, 300) })
+      return false
+    }
+    this.opts.log.write('arquiteta-recado', { apelido, tamanho: corpo.length })
+    this.registrarNoEspelho(apelido, {
+      tipo: 'texto',
+      em: Date.now(),
+      texto: `📩 recado do Jean para a arquiteta (chega na próxima ferramenta):\n\n${corpo.slice(0, 4000)}`
+    })
+    return true
+  }
+
+  /**
    * O caminho LOCAL, inalterado pela 8.4 de propósito.
    *
    * A sessão nasce e morre com o app, conversando por stdio — que é o certo
@@ -876,7 +1119,11 @@ export class TrabalhoService {
       `mkdir -p ${SESSOES_REMOTA}`,
       `if tmux has-session -t '${tmux}' 2>/dev/null; then echo OCUPADO; exit 0; fi`,
       `cat > ${c.pedido}`,
-      `rm -f ${c.interromper} ${c.visto} ${c.pergunta} ${c.resposta}`,
+      // O `.recado.json` entra aqui com a resposta velha, pelo mesmo motivo:
+      // um recado escrito para a sessão anterior ("pare com essa abordagem")
+      // chegaria à sessão nova como se fosse sobre o que ela faz agora. O
+      // `.aviso.json` NÃO entra — ele é o outbox, e some só depois de entregue.
+      `rm -f ${c.interromper} ${c.visto} ${c.pergunta} ${c.resposta} ${c.recado}`,
       `: > ${c.jsonl}`,
       `tmux new-session -d -s '${tmux}' "${PONTE_REMOTA}/${opts.script} ${args}"`,
       `echo OK`
@@ -1200,6 +1447,17 @@ export class TrabalhoService {
       } catch {
         // sem acesso ao host agora: o `reconectar` seguinte tenta de novo
       }
+      // E o desfecho, logo depois (item 2): uma atividade que CONCLUIU com o
+      // app fechado deixa o mesmo tipo de arquivo que uma pergunta parada
+      // deixa. A ordem importa pouco, mas a pergunta vem antes de propósito —
+      // ela é a que ainda bloqueia trabalho.
+      try {
+        const a = await this.avisoPendente(projeto)
+        if (a) await this.entregarAviso(projeto, a)
+      } catch {
+        // idem: o arquivo continua lá, e é o ponto do outbox — a próxima
+        // abertura do app entrega.
+      }
     }
   }
 
@@ -1398,6 +1656,32 @@ export class TrabalhoService {
           tipo: 'texto',
           em: quando(msg),
           texto: `▶ resposta recebida${msg.aprovado ? ' (aprovado)' : ''} — a arquiteta seguiu`
+        })
+        break
+
+      case 'aviso':
+        // O app está aberto e acompanhando: o aviso chega pelo evento, é
+        // entregue na hora e o arquivo é apagado em seguida. Se o app estivesse
+        // fechado, quem entregaria seria o `reconectarTudo` — o mesmo
+        // `entregarAviso`, pelo arquivo. Os dois caminhos, uma entrega só (o
+        // `id` já entregue é o que impede a segunda, na releitura do JSONL).
+        void this.entregarAviso(projeto, {
+          id: msg.id,
+          tipo: msg.tipo,
+          texto: msg.texto,
+          atividade: msg.atividade,
+          em: msg.em
+        })
+        break
+
+      case 'recado-entregue':
+        // A confirmação de leitura do item 4: sem ela, o Jean escreve um
+        // recado e nunca sabe se ela chegou a ver.
+        this.opts.log.write('arquiteta-recado-entregue', { apelido: projeto.apelido })
+        this.registrarNoEspelho(projeto.apelido, {
+          tipo: 'texto',
+          em: quando(msg),
+          texto: '📩 a arquiteta recebeu o recado'
         })
         break
 

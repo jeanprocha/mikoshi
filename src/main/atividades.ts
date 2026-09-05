@@ -10,7 +10,32 @@ import {
 import { dirname, join } from 'path'
 import type { ResumoAtividade } from '../shared/types'
 
-export type EstadoFase = 'pendente' | 'em-curso' | 'ok' | 'falhou'
+/**
+ * Os estados que uma fase REALMENTE tem no disco — e são estes três.
+ *
+ * **`falhou` morava aqui e saiu** (2026-09-05, pela mesma régua de 31/08 que
+ * tirou `review` e `consolidacao` de `EstadoAtividade`: estado declarado que
+ * nenhuma linha atribui é uma segunda história sobre o ciclo, contada ao lado
+ * do código e livre para discordar dele, §0.3.2).
+ *
+ * Nenhum `atividade.json` jamais teve uma fase `falhou`: `marcarFase` com
+ * veredito de falha grava `pendente` e incrementa `tentativa` — de propósito,
+ * porque falha aqui NÃO avança, ela reabre a mesma fase (G7.6 §1, "a tentativa
+ * nova aparece, não se esconde"). Quem quiser saber que algo quebrou pergunta a
+ * `tentativa`, que é o registro verdadeiro, e lê a evidência no `historico.md`.
+ *
+ * **Por que remover em vez de passar a gravar.** Gravar seria mudança de
+ * comportamento — uma fase `falhou` não é `pendente`, então `podeExecutarFase`,
+ * `fasesProntas` e `jaRodou` teriam de aprender o estado novo — e não há
+ * demanda: ninguém reclamou de não conseguir distinguir o que `tentativa` já
+ * distingue. Entre um tipo que mente e uma reforma sem pedido, a mudança menor
+ * é o tipo parar de mentir.
+ *
+ * O veredito de `marcarFase` continua sendo `'ok' | 'falhou'`: aquilo é a
+ * ENTRADA (o julgamento da arquiteta sobre a evidência), não o estado gravado.
+ * Confundir as duas coisas é exatamente o que fez alguém declarar este valor.
+ */
+export type EstadoFase = 'pendente' | 'em-curso' | 'ok'
 
 export type Fase = {
   /**
@@ -77,6 +102,41 @@ export type Fase = {
    * aparecendo no pulso e na conclusão, enquanto ainda dá para intervir.
    */
   acrescentadaEm?: string
+  /**
+   * Quantas vezes a arquiteta OLHOU o projeto desde que esta tentativa começou
+   * (2026-09-05, item 6 de docs/PONTOS-FRACOS-ARQUITETA.md).
+   *
+   * A EVIDÊNCIA que pediu o campo: a densidade de observação por veredito cai
+   * conforme a atividade cresce. Na última suíte, os casos curtos deram 11
+   * observações por veredito (`review-cego`), 7 (`paralelo`), 6,5
+   * (`review-defeito`); os longos deram 3,5 (`gate`), 3,5
+   * (`paralelo-conflito`), 2,8 (o de duas atividades). Ou seja: quanto mais
+   * longa a atividade, MENOS ela olha antes de julgar — exatamente o inverso do
+   * que o risco pede.
+   *
+   * A PESQUISA (arXiv 2604.11978; 2603.29231): *"mesmo uma taxa de erro pequena
+   * por passo se acumula ao longo de passos dependentes, levando agentes de
+   * desempenho confiável em tarefas curtas a falha quase sistemática em
+   * horizontes longos"*. A defesa medida é supervisão DENSA, passo a passo, com
+   * verificação estilo checklist por subobjetivo. O checklist já existe aqui: é
+   * o campo `teste` de cada fase. O que faltava era a trava — `marcarFase` com
+   * veredito `'ok'` recusa enquanto isto for zero.
+   *
+   * POR QUE NO DISCO, e não numa variável da sessão. A sessão da arquiteta pode
+   * cair e ser retomada pelo vigia no meio de uma fase; um contador em memória
+   * voltaria zerado e a trava recusaria um veredito legítimo — falso positivo na
+   * retomada, que é justamente a hora em que ninguém quer discutir com a
+   * ferramenta. Aqui ele atravessa a queda junto com o resto do estado.
+   *
+   * POR TENTATIVA, e não por fase: `marcarFaseEmCurso` zera. Uma fase que falhou
+   * e voltou é trabalho NOVO, e a evidência da tentativa anterior já foi julgada
+   * — reaproveitá-la é exatamente o "julgou sem olhar" que o campo existe para
+   * impedir.
+   *
+   * Ausente conta como zero: fase gravada antes desta mudança nunca ficou
+   * `em-curso` sob a trava, e quando ficar `marcarFaseEmCurso` a inicializa.
+   */
+  observacoesNaTentativa?: number
 }
 
 export type EstadoAtividade =
@@ -91,7 +151,6 @@ export type EstadoAtividade =
    */
   | 'registrada'
   | 'spec'
-  | 'plano'
   | 'aguardando-ok'
   /**
    * Plano aprovado, fases rodando — e é aqui que a atividade fica até fechar.
@@ -111,6 +170,18 @@ export type EstadoAtividade =
    * atinge é uma segunda história sobre o ciclo, contada ao lado do código e
    * livre para discordar dele (§0.3.2). Se um dia a dock precisar mostrar "ela
    * está revisando", isso é feature nova e nasce com quem a escreva.
+   *
+   * **`plano` sobreviveu àquela limpeza e saiu em 2026-09-05**, pela mesma
+   * régua e sem novidade nenhuma: `grep "'plano'"` achava a declaração, a
+   * guarda do `definirFases` — e mais nada. Nenhuma linha jamais o atribuiu, o
+   * disco nunca o viu, e o ciclo real vai de `spec` direto para
+   * `aguardando-ok`, que é `definirFases` gravando o plano. Ele não era um
+   * estado: era o NOME de um passo, o mesmo engano de review e consolidação.
+   *
+   * Isto não é capricho de tipo — é a §0.3.2 outra vez. Um estado inalcançável
+   * convida a chegar nele à mão, e aí a atividade cai numa combinação que
+   * ninguém testou (foi assim que `review`/`consolidacao` fechavam a saída:
+   * aceitos por uma ferramenta, recusados pela outra).
    */
   | 'executando'
   | 'concluida'
@@ -553,7 +624,7 @@ export class AtividadeService {
     // ok: travar aí impedia ela de corrigir o próprio plano depois de reler
     // (aconteceu no 1º teste ponta a ponta da 8.1b). O gate que importa é o do
     // Jean, e ele acontece em aprovar_plano.
-    if (a.estado !== 'spec' && a.estado !== 'plano' && a.estado !== 'aguardando-ok') {
+    if (a.estado !== 'spec' && a.estado !== 'aguardando-ok') {
       return {
         ok: false,
         mensagem: `não dá para redefinir fases no estado "${a.estado}" — o plano já foi aprovado e a execução começou`
@@ -648,11 +719,45 @@ export class AtividadeService {
    * - número nunca é reatribuído (ver `Fase.numero`);
    * - a fase nova não pode ser posta ANTES de nada que já rodou — senão a
    *   ordem passaria a contar uma história que não aconteceu.
+   *
+   * **O CHECKPOINT DE REPLANEJAMENTO** (2026-09-05, item 3 de
+   * docs/PONTOS-FRACOS-ARQUITETA.md). A deriva medida pelo `deriva()` não é
+   * acidente de um caso: na última suíte completa, **7 de 9 casos**
+   * acrescentaram fase depois do gate, e a baseline da régua complexa fechou com
+   * **8 fases aprovadas e 15 executadas** — sete nasceram depois. O gate é o
+   * único ponto onde o Jean decide, e nesse ritmo ele decide sobre um plano que
+   * descreve metade do trabalho.
+   *
+   * A pesquisa (Wire, *agent drift*, arXiv 2602.16844) diz por que isso passa
+   * despercebido de dentro: *"agentes sem checkpoints explícitos de
+   * replanejamento seguem um plano errado com confiança, porque cada passo é
+   * individualmente válido segundo o plano"*. Cada `acrescentar_fase` daqueles
+   * era defensável sozinha — o item 4 do contrato manda acrescentar quando o
+   * teste revela trabalho, e manda bem. O que ninguém fazia era somar.
+   *
+   * E a recomendação dela **não é mais um gate**: *"trate o plano como estado
+   * mutável que precisa ser reavaliado em checkpoints (…) sistemas mais robustos
+   * separam o plano do log de execução e o revisam por agenda, o que torna o
+   * decaimento do plano visível em vez de silencioso"*. A direção do campo é
+   * controle contínuo, não aprovação cerimonial — e o Jean já disse que não quer
+   * fadiga de aprovação.
+   *
+   * Por isso a trava é DELA com ela mesma, não dela com ele: **nada aqui para o
+   * Jean, nada aqui pergunta nada a ninguém.** Quando o acrescentado passa do
+   * aprovado — o plano dobrou de tamanho —, o próximo acréscimo só entra
+   * acompanhado de uma `revisao` em que ela declara se o objetivo da SPEC ainda
+   * se sustenta. Preencheu, passa; e o que ela declarou vai para o `PLAN.md`
+   * como o `motivo` já vai, para o decaimento ficar legível de fora.
+   *
+   * Isto não é burocracia: é a arquiteta obrigada a reler o próprio plano
+   * exatamente uma vez, no ponto em que ele deixou de ser o plano aprovado.
    */
   acrescentarFases(
     fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[] }>,
     motivo: string,
-    depoisDa?: number
+    depoisDa?: number,
+    /** A releitura do plano, exigida só quando o acrescentado passa do aprovado — ver acima. */
+    revisao?: string
   ): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
@@ -667,6 +772,26 @@ export class AtividadeService {
       }
     }
     if (fases.length === 0) return { ok: false, mensagem: 'nada para acrescentar' }
+
+    // O checkpoint (ver o cabeçalho): a conta usa a marca `acrescentadaEm`, que
+    // já existe e é a única que distingue fase do plano aprovado de fase que
+    // nasceu depois. Contando as que ESTA chamada criaria, de propósito: a
+    // decisão precisa ser tomada antes de o plano crescer, não depois.
+    const aprovadas = a.fases.filter((f) => !f.acrescentadaEm).length
+    const acrescentadas = a.fases.length - aprovadas + fases.length
+    const declarada = (revisao ?? '').trim()
+    if (acrescentadas > aprovadas && !declarada) {
+      return {
+        ok: false,
+        mensagem:
+          `checkpoint de replanejamento: o Jean aprovou ${aprovadas} fase(s), e com esta(s) o plano passa a ter ${acrescentadas} acrescentada(s) depois do gate — ` +
+          `mais coisa nasceu no meio do que ele viu. Não é recusa: é a única vez em que você relê o próprio plano.\n\n` +
+          `Chame acrescentar_fase de novo com o campo "revisao" preenchido, dizendo qual dos dois é o caso:\n` +
+          `  (a) o objetivo da SPEC AINDA SE SUSTENTA — o que apareceu é caminho para o mesmo alvo, e a atividade fecha entregando o que ele aprovou; ou\n` +
+          `  (b) o que apareceu MUDOU O ALVO — e aí diga o que mudou, porque continuar acrescentando fase seria entregar outra coisa com o nome da aprovada (o caminho então é perguntar_ao_jean ou registrar_sub_atividade, não crescer mais este plano).\n\n` +
+          `A revisão vai para o PLAN.md em seção própria. Responder honestamente (a) custa duas linhas e o acréscimo passa.`
+      }
+    }
 
     // Onde entra. Sem `depoisDa`, entra no fim — o caso comum: o teste da fase
     // N revelou trabalho que serve ao mesmo objetivo e vem depois.
@@ -721,15 +846,27 @@ export class AtividadeService {
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois
     // vê o plano original, o que apareceu no meio e POR QUE isso é o mesmo
     // objetivo — o critério da §6.4 fica escrito, não implícito.
+    // A revisão vai em SEÇÃO PRÓPRIA, e não embutida no motivo: o motivo
+    // responde "por que esta fase é o mesmo objetivo"; a revisão responde "o
+    // objetivo ainda é o mesmo". São perguntas diferentes, e quem abrir o
+    // PLAN.md daqui a meses procura a segunda para saber onde o plano começou a
+    // decair — enterrada dentro do motivo de uma fase, ela não é achável.
+    const secaoRevisao = declarada
+      ? `\n### Checkpoint de replanejamento — o plano acrescentado passou o aprovado (${aprovadas} aprovadas, ${acrescentadas} acrescentadas)\n\n${declarada}\n`
+      : ''
     this.apendar(
       a,
-      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n\n${lista}\n\n**Checklist completo agora** (na ordem de execução; os números são identidade, não posição):\n\n${this.checklist(a)}\n`,
+      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n${secaoRevisao}\n${lista}\n\n**Checklist completo agora** (na ordem de execução; os números são identidade, não posição):\n\n${this.checklist(a)}\n`,
       ARQUIVO_PLANO
     )
     const numeros = novas.map((f) => f.numero).join(', ')
     return {
       ok: true,
-      mensagem: `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. A atividade segue em "executando".`
+      mensagem:
+        `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. A atividade segue em "executando".` +
+        (declarada
+          ? `\n\nA revisão do plano foi gravada no ${ARQUIVO_PLANO} (${aprovadas} fase(s) aprovadas, ${acrescentadas} acrescentadas depois do gate).`
+          : '')
     }
   }
 
@@ -833,12 +970,52 @@ export class AtividadeService {
     if (!fase) return
     fase.estado = 'em-curso'
     fase.instrucao = instrucao
+    // Zerado A CADA TENTATIVA — ver `Fase.observacoesNaTentativa`. A evidência
+    // da tentativa que falhou já foi julgada; aproveitá-la para aprovar a
+    // seguinte é o "julgou sem olhar" que a trava existe para impedir.
+    fase.observacoesNaTentativa = 0
     this.salvar(a)
     this.avisar(a)
     this.apendar(
       a,
       `\n### Fase ${numero} · tentativa ${fase.tentativa} (${horaAgora()})\n\n**Instrução:** ${instrucao.trim()}\n`
     )
+  }
+
+  /**
+   * Conta que a arquiteta OLHOU o projeto — chamada por `observar_projeto`
+   * (item 6, ver `Fase.observacoesNaTentativa`).
+   *
+   * **Incrementa em TODAS as fases `em-curso`, e a decisão é do paralelo.**
+   * Quando `executar_fases` roda um conjunto, várias fases ficam `em-curso` ao
+   * mesmo tempo e uma observação não pertence claramente a nenhuma: o comando é
+   * um só, e a classe não tem como saber a qual worktree a arquiteta estava
+   * olhando (nem deve inventar — seria um segundo lugar afirmando o que só ela
+   * sabe, §0.3.2). Das saídas possíveis, esta é a defensável:
+   *
+   * - creditar todas assume que ela está colhendo evidência do conjunto, que é
+   *   o que o item 4 do contrato manda fazer de qualquer forma ("colha evidência
+   *   POR FASE"), e o preço do erro é uma trava frouxa demais no paralelo;
+   * - creditar nenhuma travaria o paralelo inteiro sem saída (nenhuma fase
+   *   jamais acumularia observação) — falso positivo garantido;
+   * - creditar "a primeira" ou "a última" seria escolher uma fase por acaso e
+   *   deixar as outras travadas por acaso, que é pior que qualquer das duas.
+   *
+   * A trava é contra julgar sem olhar NADA, não contra distribuir mal o crédito
+   * entre fases simultâneas. No caminho comum (`executar_fase`, uma fase de cada
+   * vez) o crédito é exato.
+   *
+   * Devolve quantas fases foram creditadas — zero é resposta normal (ela pode
+   * estar observando o projeto antes de qualquer fase começar, ou entre fases).
+   */
+  registrarObservacao(): number {
+    const a = this.obterAtiva()
+    if (!a) return 0
+    const emCurso = a.fases.filter((f) => f.estado === 'em-curso')
+    if (!emCurso.length) return 0
+    for (const f of emCurso) f.observacoesNaTentativa = (f.observacoesNaTentativa ?? 0) + 1
+    this.salvar(a)
+    return emCurso.length
   }
 
   /** Guarda o `sessionId` do executor para a fase seguinte retomar a MESMA sessão. */
@@ -886,6 +1063,28 @@ export class AtividadeService {
     if (!fase) return { ok: false, mensagem: `não existe a fase ${numero}` }
     if (fase.estado !== 'em-curso')
       return { ok: false, mensagem: `a fase ${numero} não está em curso` }
+
+    // A TRAVA DA EVIDÊNCIA (item 6 — ver `Fase.observacoesNaTentativa` para a
+    // medição e a pesquisa que a pediram).
+    //
+    // Só no veredito `'ok'`, e é assimétrico de propósito: aprovar sem olhar
+    // deixa um defeito passar e a atividade segue por cima dele; reprovar sem
+    // olhar custa uma tentativa a mais da mesma fase, que é caro mas visível, e
+    // travar a reprovação empurraria para o `ok` quem só quer sair do lugar.
+    //
+    // **Não há exceção para fase cujo `teste` "se responde pelo relato".** O
+    // item 4 do contrato é explícito que o relato do executor não basta — quem
+    // julga é ela, com evidência crua. Uma exceção aqui seria o contrato dizendo
+    // uma coisa e a trava permitindo a outra.
+    if (resultado === 'ok' && !(fase.observacoesNaTentativa ?? 0)) {
+      return {
+        ok: false,
+        mensagem:
+          `você está prestes a aprovar a fase ${numero} ("${fase.nome}") sem ter olhado o projeto nenhuma vez nesta tentativa (v${fase.tentativa}) — o veredito seria sobre o relato do executor, e o item 4 do seu contrato diz que ele não basta.\n\n` +
+          `O teste que VOCÊ escreveu para esta fase: ${fase.teste.trim()}\n\n` +
+          `Rode isso com observar_projeto (o git diff, a saída do comando, o arquivo) e chame marcar_fase de novo com a saída crua na evidência. Se a evidência reprovar, "falhou" continua disponível sem esta trava.`
+      }
+    }
 
     fase.evidencia = evidencia.slice(0, 2000)
     if (resultado === 'ok') {
@@ -1095,7 +1294,10 @@ export class AtividadeService {
         ok: false,
         mensagem: `a fase ${aberta.numero} ainda está em curso — feche-a (marcar_fase) antes de concluir`
       }
-    const pendente = a.fases.find((f) => f.estado === 'pendente' || f.estado === 'falhou')
+    // Só `pendente`: fase que a arquiteta reprovou VOLTA para pendente com a
+    // tentativa somada (ver `EstadoFase`), então o segundo ramo que havia aqui
+    // — `f.estado === 'falhou'` — nunca casou com nada.
+    const pendente = a.fases.find((f) => f.estado === 'pendente')
     if (pendente) {
       return {
         ok: false,

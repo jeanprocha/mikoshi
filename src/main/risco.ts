@@ -171,9 +171,18 @@ const CMDLETS_LEITURA =
  * SEM o flag `i`, e é por isso: com ele, `-C` casaria também o `-c` minúsculo
  * e a exclusão acima viraria letra morta. O custo é `Git Status` com maiúscula
  * cair em confirmação — o lado certo de errar.
+ *
+ * `check-ignore` entrou em 2026-09-05, e ele é o exemplo mais claro do que
+ * custa uma classificação faltando. O comando só RESPONDE se um caminho está
+ * ignorado — não escreve, não muda índice, não toca no `.gitignore`. Faltando
+ * aqui, ele não era `livre`, e por isso o `observar_projeto` (que só executa o
+ * que é `livre`) o recusava; o contrato da arquiteta contornava mandando ela
+ * ler o `.gitignore` e o `.git/info/exclude` com `cat` — uma cicatriz do
+ * classificador escrita no método, entre parênteses, como se fosse natural.
+ * Qualquer argumento serve: o pior que `check-ignore` faz é imprimir "sim".
  */
 const GIT_LEITURA =
-  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|tag\s*$|config\s+--get|count-objects)\b/
+  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|check-ignore|tag\s*$|config\s+--get|count-objects)\b/
 
 /**
  * Abrir um endereço no navegador — `start "https://..."` ou
@@ -466,7 +475,7 @@ function extrairCaminhos(parte: string): string[] {
 
   const semAspas = parte.replace(/["'][^"']*["']/g, ' ')
   for (const token of semAspas.split(/\s+/).slice(1)) {
-    if (!token || token.startsWith('-') || token.startsWith('/')) continue
+
     if (/^\$|^\{|^\(/.test(token)) continue // variável ou expressão: não dá para resolver
     // `2>/dev/null` grudado no fim de um `rm` não é alvo, é descarte de saída
     // — e tem barra, então passaria pelo teste de "parece caminho" abaixo.

@@ -65,7 +65,17 @@ export function criarFerramentas(
    * vivos (8.6). Só o caminho local a usa; o que vale na VPS é
    * `/home/jean/metodologia.md`, lido lá (src/main/metodologia.ts).
    */
-  sementeDir: string
+  sementeDir: string,
+  /**
+   * A mensagem do turno em andamento, como o Jean a escreveu — vazia quando o
+   * turno não começou com fala dele (item 12; ver `index.ts`).
+   *
+   * Ela existe para NÃO passar por aqui: nenhuma ferramenta a recebe como
+   * argumento, porque argumento de ferramenta é texto escrito por um modelo, e
+   * foi justamente por isso que o gate mostrou uma paráfrase no lugar do pedido
+   * dele. Isto é uma leitura direta do que o app tem em mãos.
+   */
+  ultimaMensagemDoJean: () => string
 ) {
   return criarServidorEstrito({
     name: 'mikoshi',
@@ -518,7 +528,17 @@ export function criarFerramentas(
             // Ela não executa nada — ela decide, e é o único julgamento do
             // sistema que ninguém revisa depois. O que se escolhe por
             // atividade é o modelo das sessões que ELA abre.
-            const { resultado } = await trabalho.entregarAArquiteta(projeto, pedido)
+            // O `pedido` é o que ELA redigiu; o quarto argumento é o que o JEAN
+            // digitou, copiado pelo app sem passar por modelo nenhum (item 12).
+            // Os dois viajam, em campos separados: um é o hand-off, o outro é a
+            // régua com que ele mede o hand-off no gate do plano.
+            const { resultado } = await trabalho.entregarAArquiteta(
+              projeto,
+              pedido,
+              undefined,
+              undefined,
+              ultimaMensagemDoJean()
+            )
             return { content: [{ type: 'text' as const, text: resultado }] }
           } catch (err) {
             return {

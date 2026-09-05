@@ -46,3 +46,4 @@ dist-teste/
 .claude/skills/
 evals/.ultima-rodada.json
 tsconfig.node.tsbuildinfo
+tsconfig.web.tsbuildinfo

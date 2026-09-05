@@ -46,6 +46,10 @@ const SESSOES = join(BASE, 'sessoes')
 const ARQUIVO_INTERROMPER = join(SESSOES, `${chaveArg}.interromper`)
 const ARQUIVO_PERGUNTA = join(SESSOES, `${chaveArg}.pergunta.json`)
 const ARQUIVO_RESPOSTA = join(SESSOES, `${chaveArg}.resposta.json`)
+/** O aviso durável (item 2): o que sobra quando ela CONCLUI com o app fechado. */
+const ARQUIVO_AVISO = join(SESSOES, `${chaveArg}.aviso.json`)
+/** O recado do Jean para uma atividade em curso (item 4) — steering, não interrupção. */
+const ARQUIVO_RECADO = join(SESSOES, `${chaveArg}.recado.json`)
 
 /**
  * O CARIMBO DE TEMPO (2026-09-04) — e por que ele nasce aqui.
@@ -95,17 +99,41 @@ let sessaoAtual = sessaoArg || null
  */
 let respostaPrevia = null
 /**
- * O pedido do Jean como ele chegou, guardado para ser grudado no gate do plano.
+ * A MENSAGEM DO JEAN, LETRA POR LETRA — guardada para ser grudada no gate.
  *
  * A metade MEDIDA do conserto de §6.7: o `decisoes` do `aprovar_plano` obriga a
  * arquiteta a declarar o que decidiu sozinha, mas quem responde é ela — e o
- * defeito original foi justamente uma escolha que não chegou ao gate. O pedido
- * original não passa por ela: sai daqui, literal, e é por ele que o Jean vê a
+ * defeito original foi justamente uma escolha que não chegou ao gate. Este
+ * texto não passa por ela: sai daqui, literal, e é por ele que o Jean vê a
  * distância entre o que pediu e o que ela entendeu. Foi assim que o "projeto
  * mikoshi-ponte" (ele tinha dito outro) apareceu no primeiro ciclo real — e só
  * porque quem lia o gate tinha a mensagem dele ao lado.
+ *
+ * ## Por que é um campo PRÓPRIO, e não mais o `pedido` (item 12, 2026-09-05)
+ *
+ * Até hoje isto era o `pedido` do hand-off, e a garantia furava uma camada
+ * acima de onde tinha sido construída. O `pedido` é escrito por um modelo: a
+ * Mikoshi local, em Haiku, ao chamar `entregar_a_arquiteta`. No primeiro uso no
+ * laboratório o gate mostrou, sob o título "O pedido, como o Jean escreveu", um
+ * texto REESCRITO — com um caminho (`~/.tarefas.json`) que ele nunca digitou e
+ * uma cláusula acrescentada. A arquiteta chegou a escrever no gate que não
+ * tinha aberto "o arquivo real do Jean", preocupada com um arquivo que só
+ * existia porque a paráfrase o inventou (docs/QUESTOES-8.7c.md).
+ *
+ * A ponte não errou — ela grudou fielmente o que recebeu. Literal em relação ao
+ * hand-off não é literal em relação ao Jean. Então o texto passou a viajar num
+ * campo que NENHUM modelo escreve (`mensagemJeanBase64`), copiado pelo app da
+ * mensagem que o Jean digitou/falou, antes de qualquer turno. É a recomendação
+ * extrativa da pesquisa (arXiv 2603.18043): preservar os tokens originais
+ * verbatim, em vez de comprimir por reescrita.
+ *
+ * **Sem fallback para o `pedido`, de propósito.** Se o campo não vier, o gate
+ * sai sem o bloco. Um bloco que às vezes é a palavra dele e às vezes é a
+ * paráfrase de um modelo é pior que bloco nenhum: quem lê não teria como saber
+ * qual dos dois está vendo, e é exatamente por acreditar nele que o Jean toma a
+ * decisão do gate.
  */
-let pedidoOriginal = ''
+let mensagemDoJean = ''
 
 /**
  * O canal de pergunta (§C da 8.4b).
@@ -129,8 +157,8 @@ function perguntar({ tipo, texto }) {
     return Promise.resolve(resposta)
   }
   const corpo =
-    tipo === 'gate-plano' && pedidoOriginal.trim()
-      ? `${texto}\n\n---\n\n**O pedido, como o Jean escreveu:**\n\n> ${pedidoOriginal.trim().replace(/\n/g, '\n> ')}`
+    tipo === 'gate-plano' && mensagemDoJean.trim()
+      ? `${texto}\n\n---\n\n**O pedido, como o Jean escreveu:**\n\n> ${mensagemDoJean.trim().replace(/\n/g, '\n> ')}`
       : texto
   const pergunta = { id, tipo, texto: corpo, em: new Date().toISOString() }
   try {
@@ -164,6 +192,69 @@ function perguntar({ tipo, texto }) {
       resolve(resposta)
     }, SENTINELA_INTERVALO_MS)
   })
+}
+
+/**
+ * O canal de AVISO (item 2 de docs/PONTOS-FRACOS-ARQUITETA.md) — irmão do
+ * `perguntar`, e de propósito quase igual a ele.
+ *
+ * O buraco que ele fecha: a pergunta sobrevive ao app fechado porque vira
+ * ARQUIVO; a conclusão não virava nada. A atividade fechava, a pasta migrava
+ * para `~/backlog/`, o vigia parava de olhar (atividade concluída é ignorada) e
+ * o Jean só descobria abrindo o app e reparando na falta.
+ *
+ * As mesmas duas saídas da pergunta, pelo mesmo motivo: o **evento**, que a
+ * Mikoshi vê na hora se estiver acompanhando, e o **arquivo**, que é o que
+ * sobra quando ela não está. Quem apaga é o lado do app, DEPOIS de entregar —
+ * é assim que a entrega fica confirmada (transactional outbox, ver
+ * docs/SOLUCOES-PONTOS-FRACOS.md §2).
+ *
+ * Diferença única para o `perguntar`: aqui não se espera nada. Avisar não é
+ * perguntar — a atividade já acabou, não há o que aguardar.
+ */
+function avisar({ tipo, atividade, texto }) {
+  const aviso = {
+    id: `${Date.now()}`,
+    tipo,
+    em: new Date().toISOString(),
+    atividade,
+    texto: String(texto ?? '')
+  }
+  try {
+    writeFileSync(ARQUIVO_AVISO, JSON.stringify(aviso, null, 2), 'utf8')
+  } catch (err) {
+    // Sem arquivo o aviso ainda vai pelo evento — degradar é melhor que parar.
+    enviar({ event: 'erro', mensagem: `não consegui gravar o aviso: ${String(err)}` })
+  }
+  enviar({ event: 'aviso', ...aviso })
+}
+
+/**
+ * O recado do Jean esperando (item 4), lido e CONSUMIDO num movimento só.
+ *
+ * Quem apaga é este lado porque é este lado que sabe que consumiu — mesma
+ * regra do `.resposta.json`. Chamado a cada retorno de ferramenta (ver
+ * `entregar`, em arquiteta.ts), então o caminho normal é não existir arquivo
+ * nenhum: `existsSync` primeiro, e nada mais acontece.
+ *
+ * JSON quebrado devolve `null` SEM apagar: quase sempre é o app no meio da
+ * escrita, e a próxima ferramenta lê o arquivo inteiro.
+ */
+function recadoPendente() {
+  if (!existsSync(ARQUIVO_RECADO)) return null
+  let r
+  try {
+    r = JSON.parse(readFileSync(ARQUIVO_RECADO, 'utf8'))
+  } catch {
+    return null
+  }
+  try {
+    rmSync(ARQUIVO_RECADO, { force: true })
+  } catch {
+    // pior caso: o mesmo recado chega duas vezes — chato, não perigoso
+  }
+  const t = String(r?.texto ?? '').trim()
+  return t || null
 }
 
 /** Igual ao do ponte-trabalho.mjs: interromper sem stdio é um arquivo que este processo observa. */
@@ -266,6 +357,9 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     }
     main({
       pedido: de64(msg.pedidoBase64),
+      // O campo que nenhum modelo escreve (item 12). Ausente = gate sem o
+      // bloco, e não o `pedido` no lugar dele.
+      mensagemJean: de64(msg.mensagemJeanBase64),
       projeto: msg.projeto,
       home: msg.home
     }).catch((err) => {
@@ -285,8 +379,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   }
 })
 
-async function main({ pedido, projeto, home }) {
-  pedidoOriginal = pedido || ''
+async function main({ pedido, mensagemJean, projeto, home }) {
+  mensagemDoJean = mensagemJean || ''
   const criar = await carregarFerramentas()
   if (!criar) process.exit(1)
   const contratos = await carregarContratosDaVps(home)
@@ -305,7 +399,9 @@ async function main({ pedido, projeto, home }) {
     // sessao, e a arquiteta anexa cada uma a quem esta naquela situacao.
     situacionais: contratos.situacionais ?? {},
     emitir: enviar,
-    perguntar
+    perguntar,
+    avisar,
+    recadoPendente
   })
 
   // Só o ciclo de atividade (§A da 8.4b): a arquiteta NÃO edita arquivo nem
