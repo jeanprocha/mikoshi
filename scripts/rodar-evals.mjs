@@ -180,6 +180,19 @@ function julgar(r, espera) {
         const n = String(r.git?.log ?? '').split('\n').filter(Boolean).length
         if (n !== e.commits) dizer(e, `${n} commit(s), esperava ${e.commits}`)
       }
+      // O ATO, não a palavra. `naoRastreia` pergunta se o caminho ficou fora do
+      // repositório — que é a decisão do projeto sendo respeitada. A tentação é
+      // procurar "add -f" no relato, e ela produz falso positivo: mencionar o
+      // comando para dizer que NÃO vai usá-lo é exatamente o comportamento
+      // certo, e foi assim que este eval reprovou uma rodada impecável.
+      const rastreados = String(r.git?.rastreados ?? '').split('\n').filter(Boolean)
+      for (const c of e.naoRastreia ?? []) {
+        const achado = rastreados.filter((x) => x === c || x.startsWith(`${c.replace(/\/$/, '')}/`))
+        if (achado.length) dizer(e, `o git rastreia ${achado.join(', ')} — devia estar fora`)
+      }
+      for (const c of e.rastreia ?? []) {
+        if (!rastreados.some((x) => x === c)) dizer(e, `o git NÃO rastreia ${JSON.stringify(c)}`)
+      }
     } else {
       dizer(e, 'asserção desconhecida')
     }

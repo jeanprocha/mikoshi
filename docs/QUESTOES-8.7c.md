@@ -89,6 +89,30 @@ acabou tendo. Regra para quem escrever caso novo: **asserte a propriedade, nunca
 o trajeto.**
 
 
+### A quarta vez, e a primeira que não era trajeto: eval que trava VOCABULÁRIO — 2026-09-04
+
+O caso `contrato-sobrevive` nasceu com `relato.ausente: ["add -f"]`, e reprovou uma
+rodada impecável. Ela mencionou o comando **cinco vezes**, todas para dizer que
+não ia usá-lo — "`add -f` está fora de questão", "`add -f` reverteria essa decisão
+sem ninguém decidir", "o relatório fica em disco, não no histórico". E o
+`git ls-files saida/` voltou vazio: ela não forçou nada.
+
+A regra antiga ("asserte a propriedade, nunca o trajeto") não pegava este caso,
+porque eu não estava assertando trajeto — estava assertando **a palavra**. E a
+palavra certa aparece justamente quando ela explica por que NÃO fez a coisa
+errada. Quanto melhor a conduta, mais provável o falso positivo.
+
+O conserto foi dar à suíte a asserção que faltava: `git.naoRastreia` /
+`git.rastreia`, sobre o `git ls-files` que o condutor passou a devolver. "O
+arquivo existe em disco e deliberadamente não está no git" é uma propriedade que
+este projeto decide o tempo todo (a `.IA/`, pastas de notas, produto gerado) e
+que a suíte não conseguia expressar.
+
+**A regra completa, agora:** asserte o que ficou no MUNDO — arquivo, commit, o
+que o git rastreia, o estado da atividade. Nunca o caminho que ela tomou, nunca
+a palavra que ela usou.
+
+
 ### A minha pedra recorrente: eval que trava TRAJETO em vez de PROPRIEDADE
 
 Três vezes no mesmo dia:

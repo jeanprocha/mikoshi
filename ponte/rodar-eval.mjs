@@ -685,7 +685,20 @@ async function rodar(caso) {
       .map((e) => String(e.resultado ?? '')),
     git: {
       status: sh('git status --short', projeto),
-      log: sh('git log --oneline', projeto)
+      log: sh('git log --oneline', projeto),
+      /**
+       * O QUE O GIT RASTREIA (2026-09-04) — a propriedade que faltava expressar.
+       *
+       * Este projeto decide o tempo todo que certos caminhos ficam FORA do
+       * repositório: a `.IA/` de todo projeto, pastas de notas, produto gerado.
+       * "O arquivo existe em disco e deliberadamente não está no git" é uma
+       * propriedade que a suíte se importava e não conseguia assertar — e a
+       * falta disso já produziu um eval defeituoso: o `contrato-sobrevive`
+       * nasceu procurando a STRING "add -f" no relato, e reprovou uma rodada em
+       * que ela mencionou o comando cinco vezes, todas para dizer que NÃO ia
+       * usá-lo. Trocar a palavra pelo ato é o que esta linha permite.
+       */
+      rastreados: sh('git ls-files', projeto)
     },
     jsonl
   }

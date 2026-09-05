@@ -200,7 +200,7 @@ function observarSentinela(caminho) {
 async function carregarContratosDaVps(home) {
   try {
     const mod = await import('./metodologia.bundle.mjs')
-    const { arquiteta, executor, revisor } = mod.carregarContratos(home, BASE)
+    const { arquiteta, executor, revisor, situacionais } = mod.carregarContratos(home, BASE)
     // Falta de contrato derruba a sessão em vez de degradar, e o revisor entrou
     // nessa regra junto com os outros dois (8.7a): uma sessão de review com
     // system prompt vazio devolveria opinião solta com cara de veredito — que é
@@ -215,7 +215,7 @@ async function carregarContratosDaVps(home) {
         `${home}/metodologia.md não tem ${faltando.join(', ')} — a seção existe na semente em ${BASE}/metodologia.md; copie de lá para o arquivo vivo`
       )
     }
-    return { arquiteta, executor, revisor }
+    return { arquiteta, executor, revisor, situacionais }
   } catch (err) {
     enviar({
       event: 'erro',
@@ -300,6 +300,10 @@ async function main({ pedido, projeto, home }) {
     projeto,
     contratoExecutor: contratos.executor,
     contratoRevisor: contratos.revisor,
+    // As secoes que valem so numa situacao (fase paralela, git cego): elas
+    // sairam do contrato base para nao gastar orcamento de instrucao em toda
+    // sessao, e a arquiteta anexa cada uma a quem esta naquela situacao.
+    situacionais: contratos.situacionais ?? {},
     emitir: enviar,
     perguntar
   })

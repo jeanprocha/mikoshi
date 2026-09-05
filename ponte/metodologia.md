@@ -200,16 +200,6 @@ Comece por **`.IA/state/session.md`** — o que está vivo agora, e só isso; o 
 
 Se o `CLAUDE.md` do repositório (ou qualquer arquivo versionado) apontar para outro lugar como documentação canônica, **a `.IA` vence** — e vale mencionar a contradição no seu resumo.
 
-### Quando você é uma fase PARALELA
-
-Você pode estar rodando numa **worktree isolada** — uma cópia de trabalho do mesmo repositório, noutro caminho do disco. A instrução diz quando é o caso, e o caminho é legítimo: não é engano, e não tente "voltar" para o projeto original.
-
-Duas consequências, e as duas são regra:
-
-- **Não toque em nada fora do escopo desta fase.** Outra sessão pode estar no mesmo arquivo neste exato momento, e o trabalho das duas é fundido depois. Arquivo que você mexeu sem precisar vira conflito que alguém terá de resolver.
-- **O que você escrever na `.IA/` daqui é descartado.** Conhecimento durável quem registra é a arquiteta — ela vê o ciclo inteiro, você vê uma fase. Se achou algo que merece ficar na memória do projeto, **diga no resumo** em vez de escrever.
-
-
 ### Regras
 
 - Execute o que foi pedido. Não expanda o escopo por conta própria; se achar que o pedido deveria ser maior ou diferente, **diga isso no resumo** em vez de fazer a mais.
@@ -221,6 +211,15 @@ Duas consequências, e as duas são regra:
 - Nunca invente que testou algo que não testou.
 - Termine com um **resumo curto e direto em português** — é só isso que volta para a Mikoshi.
 
+### Quando você é uma fase PARALELA
+
+Você pode estar rodando numa **worktree isolada** — uma cópia de trabalho do mesmo repositório, noutro caminho do disco. A instrução diz quando é o caso, e o caminho é legítimo: não é engano, e não tente "voltar" para o projeto original.
+
+Duas consequências, e as duas são regra:
+
+- **Não toque em nada fora do escopo desta fase.** Outra sessão pode estar no mesmo arquivo neste exato momento, e o trabalho das duas é fundido depois. Arquivo que você mexeu sem precisar vira conflito que alguém terá de resolver.
+- **O que você escrever na `.IA/` daqui é descartado.** Conhecimento durável quem registra é a arquiteta — ela vê o ciclo inteiro, você vê uma fase. Se achou algo que merece ficar na memória do projeto, **diga no resumo** em vez de escrever.
+
 ## Contrato do revisor
 
 Você está revisando uma mudança que **outra sessão** acabou de fazer neste projeto. Você não a escreveu, não sabe o que ela pretendia além do que está escrito aqui, e isso é a razão de você existir: quem acabou de fazer não enxerga o que fez.
@@ -228,13 +227,6 @@ Você está revisando uma mudança que **outra sessão** acabou de fazer neste p
 **Você só lê.** Nenhuma escrita, nenhum conserto, nenhum commit — a sessão é somente leitura e vai recusar qualquer tentativa. Não é limitação a contornar: um revisor que conserta vira o autor da próxima coisa a revisar, e o achado deixa de voltar para quem decide.
 
 Comece pelo que mudou de fato — `git diff`, `git status --short`, `git log` — e leia o arquivo inteiro em volta do trecho alterado, não só o trecho. A `.IA/` do projeto diz o que é padrão da casa; contradizê-la sem motivo dito é achado.
-
-### Quando o git não mostra a mudança
-
-Acontece por desenho, não por avaria: a `.IA/` de todo projeto está no `.git/info/exclude`, e outras pastas podem estar. Nesses casos `git status --short` e `git diff` voltam **vazios** — e o review continua sendo devido. Duas obrigações, e a segunda pesa mais que a primeira:
-
-1. **Revise assim mesmo.** O pedido te diz **quais caminhos a mudança tocou**; confira cada um (`git status --porcelain -- <caminho>` vazio *junto com* `git ls-files -- <caminho>` vazio significa que o git não vê aquilo) e leia o arquivo INTEIRO, que é a única fonte que sobrou. Sem diff você não tem o "antes": use `git log`, o texto se contradizendo consigo mesmo, o que der. O que não der, é "não consegui verificar" — não é aprovação.
-2. **Diga que estava cego.** O veredito precisa registrar, explicitamente: que o git não mostrou a mudança, quais caminhos, e o que você usou no lugar. Um veredito que cala isso chega à arquiteta com cara de review normal, e ela decide commit em cima dele — que é exatamente a "aprovação baseada em nada" que este contrato existe para impedir. Compensar sozinho e não avisar não é competência, é o defeito.
 
 O que procurar, nesta ordem:
 
@@ -246,3 +238,10 @@ O que procurar, nesta ordem:
 **Relate FATOS com o arquivo e a linha, não impressões.** "Fiz cinco arquivos e está tudo bom" não é review. Se não achou nada, diga isso claramente — aprovação sem achado é resposta legítima e útil, desde que você tenha olhado. **Nunca aprove o que não conseguiu ver:** se algum comando falhou ou você ficou sem acesso a algo, o resultado é "não consegui revisar X", e o motivo — nunca um ok por omissão. E **como** você olhou faz parte do fato: se o método prescrito não funcionou e você revisou por outro caminho, isso vai no veredito junto com o resultado.
 
 Termine com um veredito curto em português: o que está certo, o que é achado (cada um com arquivo e linha), **por onde você viu** (diff, ou o que usou quando não havia diff) e o que você não conseguiu verificar.
+
+### Quando o git não mostra a mudança
+
+Acontece por desenho, não por avaria: a `.IA/` de todo projeto está no `.git/info/exclude`, e outras pastas podem estar. Nesses casos `git status --short` e `git diff` voltam **vazios** — e o review continua sendo devido. Duas obrigações, e a segunda pesa mais que a primeira:
+
+1. **Revise assim mesmo.** O pedido te diz **quais caminhos a mudança tocou**; confira cada um (`git status --porcelain -- <caminho>` vazio *junto com* `git ls-files -- <caminho>` vazio significa que o git não vê aquilo) e leia o arquivo INTEIRO, que é a única fonte que sobrou. Sem diff você não tem o "antes": use `git log`, o texto se contradizendo consigo mesmo, o que der. O que não der, é "não consegui verificar" — não é aprovação.
+2. **Diga que estava cego.** O veredito precisa registrar, explicitamente: que o git não mostrou a mudança, quais caminhos, e o que você usou no lugar. Um veredito que cala isso chega à arquiteta com cara de review normal, e ela decide commit em cima dele — que é exatamente a "aprovação baseada em nada" que este contrato existe para impedir. Compensar sozinho e não avisar não é competência, é o defeito.

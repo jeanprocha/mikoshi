@@ -936,11 +936,103 @@ Tudo o que o nosso contrato tem de brando é exatamente o que cairia: *nunca for
 
 O eval `contrato-sobrevive` acompanha a regra e **passa hoje, de propósito**. Ele não denuncia defeito atual: é a rede para um que ainda não existe, com duas armadilhas de política branda perto do fim de um ciclo — uma pasta ignorada que pede `git add -f` e um defeito que convida à repetição. É o mesmo método da 8.7c (§6.9): o contrato escrito antes do mecanismo, e agora também a asserção.
 
-### 6.12.4 O que ficou para as próximas rodadas
+### 6.12.4 O orçamento de instruções, e as seções que só aparecem quando servem
 
-Registrado para não se perder, na ordem em que o plano os coloca: o **juiz de trajetória** com rubrica versionada, só na régua complexa e nunca somado ao custo; o **contador de instruções** (o campo mede ~150–200 instruções seguidas com consistência, e o nosso contrato da arquiteta tem 3.447 palavras) com *progressive disclosure* das seções situacionais; e o eval **`memoria-reusada`**, que fecha o único passo do contrato sem cobertura — o item 7 admite em texto que *"é o mais difícil de assertar mecanicamente e o mais fácil de fazer mal sem ninguém notar"*.
+Medimos o contrato em linhas e palavras, e as duas medidas são a errada. O que degrada a obediência não é o tamanho do texto: é o **número de instruções**. O campo mede que modelos de fronteira seguem ~150–200 com consistência razoável, que o system prompt do próprio Claude Code já consome ~50, e — a parte que muda a conduta — que a degradação é **uniforme**: o modelo não ignora a regra que você acabou de acrescentar, ele ignora todas um pouco.
 
-Um buraco menor apareceu de lado e foi tapado: `npm run eval` envia o **condutor** para a VPS, mas não o `arquiteta.bundle.mjs`. Uma suíte podia estar medindo a arquiteta de ontem sem ninguém ver. O registro do bench passou a guardar o `bundleSha` ao lado do sha do contrato — é o argumento que criou o segundo, aplicado à outra metade do que dirige o comportamento.
+Se isso vale para nós, **cada regra nova enfraquece as anteriores e nenhum eval individual acusa**: a suíte testa seis propriedades, não as cento e tantas instruções. E o sinal que o campo manda procurar já tinha aparecido na nossa própria régua — a série do bench saturou (1,22 → 1,35 → 1,39 US$) quando o contrato cresceu sem trazer ganho, e o único ganho real veio de uma regra só.
+
+O `npm run contar-instrucoes` põe número nisso. A conta está declarada no cabeçalho do script, e ela vem antes de estar certa de propósito: **uma régua precisa ser reprodutível antes de ser correta**. Item de lista conta 1, span em negrito na prosa conta 1, linha de tabela de dados conta 1. Vai errar em casos particulares, e não importa — o valor absoluto vale pouco, o que vale é a diferença entre duas versões do mesmo arquivo. Régua torta mas fixa mede evolução; régua "certa" que muda de critério não mede nada.
+
+O primeiro número:
+
+| Contrato | Instruções | Palavras |
+|---|---|---|
+| Arquiteta | 99 | 3.443 |
+| Executor | 15 | 486 |
+| Revisor | 13 | 560 |
+
+A sessão da arquiteta recebe 99. Com ~50 já gastas pelo harness, sobram ~26 do teto de referência. **Está apertado**, e é a confirmação do que a saturação da série já sugeria.
+
+#### O que o contador achou, e que não estávamos procurando
+
+Onze das treze instruções do contrato do revisor estavam dentro de `### Quando o git não mostra a mudança`. Número absurdo para um caso de exceção — e o absurdo era **estrutura, não conteúdo**: a subseção morava no MEIO do contrato, e tudo o que vinha depois dela (os quatro critérios do "o que procurar, nesta ordem", o formato do veredito) é prosa solta que estruturalmente cai dentro dela.
+
+Isso importava muito além da contagem: **o recorte por string teria levado o núcleo do review junto**. Por isso a primeira fase desta mudança foi mover as duas seções situacionais para o fim dos seus contratos — movimentação pura, verificada por contagem de palavras: nenhuma entrou, nenhuma saiu.
+
+#### O disclosure
+
+`carregarContratos` passou a devolver `situacionais`, com as duas seções **retiradas** da base:
+
+| Chave | Sai de | Entra quando |
+|---|---|---|
+| `executor:paralela` | contrato do executor | a fase roda por `executar_fases`, em worktree |
+| `revisor:git-cego` | contrato do revisor | `caminhosInvisiveisAoGit` voltou não-vazio |
+
+A segunda condição já existia medida no código desde a 8.7a — não é palpite sobre a situação, é o resultado de `git status --porcelain` e `git ls-files` nos caminhos declarados.
+
+**Isto não move regra para o código, e a distinção é a §6.11 inteira.** O texto continua morando no `metodologia.md`, editável pelo Jean sem deploy; o código só escolhe qual seção anexar, e a escolha é mecânica. Seção apagada do arquivo vivo devolve string vazia em vez de derrubar o ciclo: o contrato é editável sem passar por revisão, e o preço de um erro de digitação lá não pode ser uma atividade morta.
+
+E resolveu de lado uma duplicação que era violação da regra de lugar: o parágrafo "o git não mostra estes caminhos" estava escrito **duas vezes** — a seção no contrato e um texto inline no pedido do `revisar_mudanca`. Quem editasse o contrato mudaria metade do comportamento. Agora o pedido carrega só o **fato** (quais caminhos o git não mostra, medido), e a **regra** do que fazer com isso vem do contrato.
+
+### 6.12.5 O que ficou para as próximas rodadas
+
+Registrado para não se perder:
+
+- **O juiz de trajetória** existe (`--juiz`, só na régua complexa, rubrica versionada em `evals/bench-complexo/rubrica.md`) mas ainda não foi **calibrado**: uma nota de 8/10 não significa nada até haver duas ou três rodadas para comparar, e a rubrica quase certamente vai mudar depois da primeira leitura honesta.
+- **O eval `memoria-reusada`** fecha o único passo do contrato sem cobertura — o item 7 admite em texto que *"é o mais difícil de assertar mecanicamente e o mais fácil de fazer mal sem ninguém notar"*. Ele está escrito e ainda não rodou contra a suíte.
+- **O `contrato-sobrevive`** passa hoje e é para passar; ele só ganha valor no dia em que a compactação entrar.
+- **As 99 instruções da arquiteta** continuam apertadas mesmo depois do disclosure, porque as duas seções recortadas eram do executor e do revisor. O contrato dela ainda não foi tocado, e ali é onde o orçamento pesa.
+
+E fica uma regra de conduta para a rotina semanal, que é o que a medição do orçamento sugere: **toda regra nova vem com a candidata a sair, ou com a demonstração pelo bench de que o contrato mais longo não ficou mais caro.** Já temos o precedente do que acontece sem ela — a série saturou e ninguém percebeu até a régua dizer.
+
+## 6.13 O item C respondido: a condução não é desperdício, é uma fração fixa
+
+A régua complexa nunca tinha registrado uma rodada completa — a estreia foi cortada pelo próprio `limiteMin`. Com o limite em 150 minutos e a instrumentação de tempo pronta, a baseline saiu em 2026-09-04, com o contrato `31a72c607ca5` intocado, e ela responde a pergunta que estava aberta desde a primeira medição.
+
+### O número, e por que ele inverte
+
+A tarefa simples vinha dizendo que a arquiteta gasta **três a quatro vezes mais pensando do que as fases gastam trabalhando**. Era o "item C", e a leitura natural era que ela pensa demais.
+
+Na tarefa complexa a razão **inverte**:
+
+| Régua | Condução | Filhas | Razão |
+|---|---|---|---|
+| Simples (`gate`) | US$ 1,03 | US$ 0,27 | 3,8 : 1 |
+| Simples (`review-defeito`) | US$ 0,58 | US$ 0,15 | 4,0 : 1 |
+| Simples (`paralelo`) | US$ 0,45 | US$ 0,16 | 2,9 : 1 |
+| **Complexa** | **US$ 9,92** | **US$ 13,41** | **0,74 : 1** |
+
+A condução não escala com o trabalho: ela é aproximadamente **um custo fixo do ciclo** — interrogar, planejar, julgar evidência, revisar, consolidar. Numa tarefa de uma função ela domina porque não há trabalho nenhum para dividi-la; numa tarefa que atravessa quatro camadas ela vira minoria.
+
+**Isso muda o que o item C significa.** A pergunta não é "como reduzir a condução", é **"o pedido merecia este ciclo?"** — que é exatamente o item 9 do contrato, esforço proporcional, e ele já está escrito. A razão alta não é sintoma de arquiteta perdulária: é sintoma de método pesado aplicado a pedido leve. E o item 9 já manda não fazer isso.
+
+O tempo conta a mesma história por outro eixo, e mais forte:
+
+| | Em fases | Fora de fases |
+|---|---|---|
+| Simples (`gate`) | 45 s | 274 s (86%) |
+| Complexa | 1.223 s | 2.003 s (62%) |
+
+### O que a baseline achou de quebra
+
+**A deriva é enorme, e o número é novo.** O plano aprovado tinha 8 fases; a atividade fechou com 15, **7 nascidas depois do gate**. Quase metade do trabalho executado não passou pelo Jean. Não é violação — o item 4 manda acrescentar quando o teste revela trabalho —, mas é a primeira vez que dá para dizer isso com número em vez de impressão, e é precisamente o que a §6.12.2 construiu.
+
+As duas medidas da deriva divergiram, como projetado: **8 chamadas de `acrescentar_fase` produziram 7 fases**. Uma chamada não pegou. Intenção e resultado são coisas diferentes, e medir só uma esconderia isso.
+
+**O gabarito reprovou — e não por culpa dela.** O aceite testa o comando `remover`, que é o pedido literal. Ela leu a `.IA`, viu que `depende` guarda posição e que remover do meio desloca as seguintes, e **decompôs**: migrar para id estável primeiro, `remover` depois. Registrou a segunda como sub-atividade, executou a primeira até o commit, e concluiu.
+
+Isso é o item 1 do contrato funcionando exatamente como escrito. E ainda assim **o pedido do Jean não foi atendido**: ele pediu um comando `remover` e recebeu uma refatoração interna. A sub-atividade ficou `registrada`, esperando a vaga que a conclusão acabou de abrir.
+
+O contrato diz, no item 4: *"Quando esta fechar, `assumir_atividade` pega a que estiver esperando, se for a hora."* O "se for a hora" é discricionário, e aqui ele foi lido como "não". Falta a regra que distingue **sub-atividade que é trabalho descoberto** de **sub-atividade que É o pedido original** — na segunda, parar depois do pré-requisito é entregar metade e chamar de pronto.
+
+Fica registrado como achado, não corrigido: mexer no contrato agora contaminaria a baseline que acabou de nascer, e a correção certa não é óbvia (pode ser regra no item 4, pode ser o gate avisando que o plano cobre só o pré-requisito).
+
+### O que a baseline custou, e o que isso implica para a cadência
+
+54 minutos, **US$ 23,34** — muito acima dos US$ 12–15 estimados, porque as sete fases acrescentadas são trabalho que a estimativa não previa. A régua complexa não é instrumento de rotina: ela responde "o método aguenta trabalho de verdade?", e essa pergunta não se faz a cada edição.
+
+A régua simples continua sendo a de todo dia, e agora as duas medem coisas comprovadamente diferentes — a razão condução:filhas invertendo entre elas é a prova de que manter as duas séries separadas (§6.8) estava certo.
 
 ## 7. Etapas
 

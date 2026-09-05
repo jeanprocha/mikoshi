@@ -38,6 +38,27 @@ function extrairSecao(md: string, titulo: string): string {
 }
 
 /**
+ * Recorta uma subsecao `### <titulo>` de dentro de um contrato ja extraido.
+ *
+ * Ela vai ate o proximo `###` ou ate o fim — e por isso as secoes situacionais
+ * foram movidas para o FIM dos seus contratos antes desta mudanca. No meio, o
+ * recorte levaria junto o que vem depois: no contrato do revisor, "O que
+ * procurar, nesta ordem" e prosa solta apos a subsecao do git cego, e cortar
+ * uma teria cortado os quatro criterios centrais do review.
+ */
+function partirSubsecao(contrato: string, titulo: string): { base: string; bloco: string } {
+  const re = new RegExp(`\\n?###\\s*${titulo}\\s*\\n[\\s\\S]*?(?=\\n###\\s|$)`, 'i')
+  const m = contrato.match(re)
+  // Subseção ausente (alguém a apagou do arquivo vivo) não é erro: o contrato
+  // sai inteiro e o pedido sai sem o bloco, em vez de quebrar o ciclo.
+  if (!m) return { base: contrato, bloco: '' }
+  const base = (contrato.slice(0, m.index) + contrato.slice(m.index! + m[0].length))
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return { base, bloco: m[0].trim() }
+}
+
+/**
  * Lê o arquivo vivo, criando-o a partir da semente quando ainda não existe.
  *
  * É aqui que "instalação nova não nasce sem contrato" se resolve: o primeiro
@@ -77,6 +98,27 @@ export type Metodologia = {
    * modelo escolha metade — e a metade que ele escolheria é a de agir.
    */
   revisor: string
+  /**
+   * As secoes que so valem em UMA situacao, recortadas dos contratos acima e
+   * entregues so a quem esta nela (2026-09-04, progressive disclosure).
+   *
+   * POR QUE RECORTAR. O que degrada a obediencia nao e o tamanho do texto, e o
+   * numero de instrucoes: o campo mede ~150-200 seguidas com consistencia
+   * razoavel, com ~50 ja gastas pelo harness, e a degradacao e UNIFORME — o
+   * modelo nao ignora a regra nova, ignora todas um pouco. Cada regra
+   * situacional que fica no contrato base enfraquece as que valem sempre, e
+   * nenhum eval individual acusa isso: a suite testa seis propriedades, nao as
+   * cento e tantas instrucoes (docs/PESQUISA-METODOLOGIA-2026-09.md, ponto 2).
+   *
+   * O TEXTO CONTINUA NO metodologia.md. Isto nao move regra para o codigo — o
+   * codigo so escolhe qual secao anexar, e a escolha e mecanica (esta fase e
+   * paralela? o git enxerga estes caminhos?). A regra de lugar (docs/G8 §6.11)
+   * fica intacta: passos no contrato, mecanica no codigo.
+   *
+   * Chave ausente vale string vazia: se alguem apagar a secao do arquivo vivo,
+   * o pedido sai sem ela em vez de quebrar.
+   */
+  situacionais: Record<string, string>
 }
 
 /**
@@ -101,9 +143,22 @@ export function carregarContratos(vivoDir: string, sementeDir: string): Metodolo
   const anexo = especialista
     ? `\n\n---\n\n# O que o Claude Code sabe fazer\n\nO bloco abaixo é FATO verificável na documentação oficial da Anthropic, não opinião — cada afirmação carrega a URL da fonte. Use-o para escolher o mecanismo certo; se ele não menciona uma capacidade, trate como não confirmada.\n\n${especialista}`
     : ''
+  const executor = partirSubsecao(
+    extrairSecao(md, 'Contrato do executor'),
+    'Quando você é uma fase PARALELA'
+  )
+  const revisor = partirSubsecao(
+    extrairSecao(md, 'Contrato do revisor'),
+    'Quando o git não mostra a mudança'
+  )
+
   return {
     arquiteta: extrairSecao(md, 'Contrato da arquiteta') + anexo,
-    executor: extrairSecao(md, 'Contrato do executor') + anexo,
-    revisor: extrairSecao(md, 'Contrato do revisor') + anexo
+    executor: executor.base + anexo,
+    revisor: revisor.base + anexo,
+    situacionais: {
+      'executor:paralela': executor.bloco,
+      'revisor:git-cego': revisor.bloco
+    }
   }
 }

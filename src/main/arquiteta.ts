@@ -73,6 +73,20 @@ export type OpcoesArquiteta = {
    */
   contratoRevisor: string
   /**
+   * As seções que valem só numa SITUAÇÃO, entregues a quem está nela
+   * (2026-09-04). Chaves: `executor:paralela` e `revisor:git-cego`.
+   *
+   * Elas saíram do contrato base para não gastar orçamento de instrução em toda
+   * sessão: o que degrada a obediência é o NÚMERO de instruções, e a degradação
+   * é uniforme — regra situacional parada no contrato enfraquece as que valem
+   * sempre (docs/PESQUISA-METODOLOGIA-2026-09.md, ponto 2).
+   *
+   * O texto continua morando no `metodologia.md`; aqui só se escolhe qual
+   * anexar, e a escolha é mecânica. Opcional para não quebrar chamador antigo:
+   * ausente, o pedido sai sem o bloco.
+   */
+  situacionais?: Record<string, string>
+  /**
    * Emite no JSONL. É por aqui que o espelho da Mikoshi enxerga o que o
    * EXECUTOR está fazendo: os eventos da sessão-filha são repassados tal e
    * qual, então a dock não sabe (nem precisa saber) que houve uma camada nova.
@@ -84,6 +98,19 @@ export type OpcoesArquiteta = {
 
 function texto(t: string): { content: Array<{ type: 'text'; text: string }> } {
   return { content: [{ type: 'text' as const, text: t }] }
+}
+
+/**
+ * Anexa uma seção situacional do contrato, quando a situação é o caso.
+ *
+ * Devolve string vazia — nunca lança, nunca avisa — se a chave não existir. Uma
+ * seção apagada do arquivo vivo deixa a sessão sem aquele bloco, e é preferível
+ * a derrubar o ciclo: o contrato é editável pelo Jean sem passar por deploy, e
+ * o preço de um erro de digitação lá não pode ser uma atividade morta.
+ */
+function anexarSituacional(opts: OpcoesArquiteta, chave: string): string {
+  const bloco = opts.situacionais?.[chave]?.trim()
+  return bloco ? `\n\n${bloco}` : ''
 }
 
 function erro(t: string): {
@@ -671,7 +698,11 @@ export function criarFerramentasArquiteta(
           opts.emitir({ event: 'paralelo-inicio', fases: unicos, base: cabeca.saida.slice(0, 8) })
 
           const contratoDaFase = (n: number, p: { pasta: string }): string =>
-            `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras, na worktree ${p.pasta} — valem as regras de fase e as de fase paralela do seu contrato.`
+            // A seção da fase paralela é ANEXADA aqui e só aqui: quem roda em
+            // série nunca a recebe, porque para ele ela é ruído que rouba
+            // atenção das regras que valem sempre. O texto continua no
+            // metodologia.md — isto escolhe, não escreve.
+            `${opts.contratoExecutor}${anexarSituacional(opts, 'executor:paralela')}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras, na worktree ${p.pasta} — valem as regras de fase e as de fase paralela do seu contrato.`
 
           // Sessão NOVA para cada uma: retomar a mesma sessão do executor em
           // duas fases simultâneas seria duas conversas no mesmo histórico.
@@ -847,9 +878,14 @@ ${saida.value.resultado}`
               `**Caminhos que ela tocou:** ${lista} — é onde olhar, não o que aconteceu. Confira cada um, e arquivo tocado fora desta lista é achado (item 1 do seu contrato).`
             ]
             if (cegos.length) {
+              // O FATO, e só ele. A REGRA do que fazer quando o git não mostra
+              // mora no contrato (seção situacional, anexada logo abaixo) — até
+              // 2026-09-04 ela estava escrita nos dois lugares, e um parágrafo
+              // aqui repetindo o contrato é a regra de lugar sendo furada:
+              // quem editar o `metodologia.md` mudaria metade do comportamento.
               partes.push(
                 '',
-                `**O git NÃO mostra ${cegos.map((c) => `\`${c}\``).join(', ')}** — medido antes de te chamar: nada em \`git status --porcelain\` nem em \`git ls-files\` para esses caminhos. É o desenho, não avaria: a \`.IA/\` e pastas assim moram no \`.git/info/exclude\`. Não gaste turno atrás de um diff que não existe — leia o arquivo inteiro, que é a fonte que sobrou, e **registre no veredito** que revisou sem diff, quais caminhos e o que usou no lugar.`
+                `**O git NÃO mostra ${cegos.map((c) => `\`${c}\``).join(', ')}** — medido antes de te chamar: nada em \`git status --porcelain\` nem em \`git ls-files\` para esses caminhos. Valem as regras do seu contrato para este caso.`
               )
             } else {
               partes.push(
@@ -864,7 +900,9 @@ ${saida.value.resultado}`
             const r = await rodarExecutor(
               opts,
               partes.join('\n'),
-              opts.contratoRevisor,
+              // A seção do git cego entra SÓ quando ele está cego — e a
+              // condição não é palpite: `cegos` foi medido acima.
+              opts.contratoRevisor + (cegos.length ? anexarSituacional(opts, 'revisor:git-cego') : ''),
               modelo ?? MODELO_PADRAO,
               // Sessão NOVA, sempre — é a coisa toda. Retomar a do executor
               // seria pôr quem escreveu o código para julgá-lo, que é
