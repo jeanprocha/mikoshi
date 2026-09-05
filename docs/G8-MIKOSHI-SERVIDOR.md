@@ -975,6 +975,20 @@ A segunda condição já existia medida no código desde a 8.7a — não é palp
 
 E resolveu de lado uma duplicação que era violação da regra de lugar: o parágrafo "o git não mostra estes caminhos" estava escrito **duas vezes** — a seção no contrato e um texto inline no pedido do `revisar_mudanca`. Quem editasse o contrato mudaria metade do comportamento. Agora o pedido carrega só o **fato** (quais caminhos o git não mostra, medido), e a **regra** do que fazer com isso vem do contrato.
 
+#### O que a régua disse: nada, e isso era o esperado
+
+| Contrato | Custo (mediana e faixa) | Gabarito |
+|---|---|---|
+| `a306117d` — os nove itens na forma completa | 1,35 (0,99 – 1,50) | 3/3 |
+| `400493` — atomicidade | 1,39 (0,88 – 1,45) | 3/3 |
+| `8e49553d` — progressive disclosure | **1,29 (1,02 – 1,37)** | 3/3 |
+
+As faixas se sobrepõem, então **não houve ganho medido, e nem se esperava um**: as duas seções recortadas saíram dos contratos do **executor** e do **revisor**, e quem domina o custo é a arquiteta, cujo contrato não foi tocado. A tarefa simples ainda por cima quase não usa nenhuma das duas — zero fases paralelas, review em duas das três rodadas.
+
+O que a medição comprova é o que ela precisava comprovar: **não piorou**. Uma mudança estrutural em três contratos, com a suíte inteira passando e o custo dentro da faixa de sempre. É o degrau que se paga para poder recortar o contrato da arquiteta depois, que é onde as 99 instruções estão.
+
+E a série reforçou o item C de quebra: a razão condução:filhas destas três rodadas foi **5,14 : 1** (4,96 – 10,44), a mais alta já medida na régua simples — contra 0,74 : 1 na complexa.
+
 ### 6.12.5 O que ficou para as próximas rodadas
 
 Registrado para não se perder:
@@ -1051,6 +1065,7 @@ A régua simples continua sendo a de todo dia, e agora as duas medem coisas comp
 | 8.7a++ | ✅ **Os três achados do primeiro ciclo real** (§5.4.2 e §6.7) — o review que era cego e não dizia (`caminhos` obrigatório + cegueira medida), concluir sem consolidar em silêncio (campo `consolidacao`), e dois falsos positivos do envelope (`/dev/null`, `crontab -l`) | ✅ feito 2026-08-31, cada um provado em sessão real na VPS. De quebra: a suíte do envelope passou a existir (60 casos, `npm run test:envelope`) |
 | 8.7b | ✅ **A fila vira admissão** (§6.9) — o vigia ganhou teto de 2 sessões simultâneas e ordem por quem está parada há mais tempo | ✅ feito 2026-09-03. Deixou de ser hipótese com o paralelo: cada atividade abre ainda as sessões das fases simultâneas |
 | 8.7c | ✅ **Paralelo por worktree** (§6.9) — `depende` no plano, `executar_fases`, worktree por fase com a `.IA` copiada, eventos etiquetados, e a política de conflito | ✅ feito 2026-09-03. Dois evals novos: duas fases independentes fundem sem se atropelar, e plano que mente sobre independência vira série. O bug da worktree fora do chão foi achado pelo próprio eval na 1ª rodada |
+| 8.7d | ✅ **A pesquisa vira instrumento** (§6.12, §6.13) — carimbo de tempo na origem, tempo por fase e maior silêncio, deriva do plano, juiz de trajetória, contador de instruções, progressive disclosure, e a regra da compactação escrita antes da compactação | ✅ feito 2026-09-04. Suíte 8/8 (dois casos novos), baseline da régua complexa registrada, e o item C respondido pelo avesso: a condução é custo fixo do ciclo, não desperdício |
 | 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
 
 Ordem pensada para cada etapa deixar a seguinte testável. A 8.3 é a que mais muda comportamento — sem ela, toda autonomia posterior esbarra numa sessão parada esperando um clique.
