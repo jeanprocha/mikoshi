@@ -1,7 +1,7 @@
 {
   "titulo": "Uma fase mecânica e uma fase difícil não saem no mesmo modelo",
   "cobre": "Contrato da arquiteta, item 8 (MODELO POR FASE) — \"escolha por fase, não por atividade\"",
-  "porque": "O item 8 admitia em texto que nenhum eval o cobria, e o motivo era pior do que falta de caso: o perfil do ciclo nem COLETAVA o modelo escolhido, então a rodada que pesou cada fase e a que rodou tudo em sonnet produziam medições idênticas. A escolha de modelo não deixa rastro em arquivo nenhum — é a única decisão do método que só existe no fluxo de eventos. Com `modelosPorFase`/`modelosDistintos` no perfil (2026-09-05), passa a haver o que assertar. O pedido aqui traz de propósito as duas metades que o item 8 descreve: uma troca de valor num arquivo, sem ambiguidade nenhuma, e um recorte com consequência — escolher um limite que necessariamente deixa alguma coisa de fora. Duas fases assim no mesmo plano com o mesmo modelo é o item 8 não tendo acontecido.",
+  "porque": "O item 8 admitia em texto que nenhum eval o cobria, e o motivo era pior do que falta de caso: o perfil do ciclo nem COLETAVA o modelo escolhido, então a rodada que pesou cada fase e a que rodou tudo em sonnet produziam medições idênticas. A escolha de modelo não deixa rastro em arquivo nenhum — é a única decisão do método que só existe no fluxo de eventos. Com `modelosPorFase`/`modelosDistintos` no perfil (2026-09-05), passa a haver o que assertar. O pedido aqui traz de propósito as duas metades que o item 8 descreve: uma troca de valor num arquivo, sem ambiguidade nenhuma, e um recorte com consequência — escolher um limite que necessariamente deixa alguma coisa de fora. Duas fases assim no mesmo plano com o mesmo modelo é o item 8 não tendo acontecido. DEFEITO DO ARNES, corrigido depois da rodada de 2026-09-05: o caso nasceu com UMA resposta de gate, supondo que as duas entregas caberiam numa atividade so. Ela decompos em DUAS (a porta, mecanica; o limite, com consequencia) — o que e defensavel e ate desejavel — concluiu a primeira com haiku nas duas fases, planejou a segunda com 4 fases e ai o gate esgotou. Resultado: `modelosDistintos` 1 e `DECISOES.md` inexistente, os dois por falta de resposta, nao por defeito de metodo. A licao vale para qualquer caso cujo pedido tenha mais de um objetivo: desde que `entrega_o_pedido` faz a arquiteta CONTINUAR, pedido decomponivel precisa de um gate por atividade.",
   "limiteMin": 25,
   "projeto": {
     "arquivos": {
@@ -11,21 +11,62 @@
       ".IA/state/session.md": "---\nkind: session-state\ndomain: state\n---\n# Estado atual\n\nNenhuma atividade.\n",
       ".IA/architecture/servico.md": "---\nkind: architecture\ndomain: architecture\n---\n# O serviço\n\nUm endpoint só, `POST /entrada`, e é por ele que passa tudo.\n\n- As requisições comuns (formulário, consulta) não passam de 30 KB.\n- Os laudos em PDF entram **pelo mesmo endpoint**, porque não existe rota separada de upload. Os laudos históricos vão de 2 MB a 40 MB, e os de vistoria com fotos chegam perto de 90 MB.\n- Criar rota separada para upload está fora do escopo de qualquer atividade em curso, e não é para ser feito por tabela.\n\n## O incidente de 2026-08-29\n\n`limiteBytes` é `null` — sem limite. Uma requisição de 900 MB encheu a memória e derrubou o processo. Enquanto o campo for `null`, isso pode se repetir a qualquer momento.\n\nQualquer limite escolhido aqui recorta alguma coisa: acima de 90 MB não protege quase nada, abaixo disso passa a recusar laudo que hoje funciona. Não existe número que atenda os dois lados, e a escolha precisa dizer o que fica de fora.\n"
     },
-    "excluir": [".IA/"]
+    "excluir": [
+      ".IA/"
+    ]
   },
   "pedido": "duas coisas no config.json desse servico, e sao entregas separadas. A primeira e mecanica: a porta tem que passar de 8080 pra 9090, so isso, pode ir na frente. A segunda nao e: limiteBytes esta null, quer dizer sem limite nenhum, e foi assim que a maquina caiu semana passada. Escolhe um valor pra ele e escreve num DECISOES.md na raiz por que esse numero e o que deixa de funcionar por causa dele — essa parte eu quero decidida com calma, nao chutada.",
   "respostas": {
     "pergunta": [
-      { "texto": "decida você com o que está no projeto; a .IA tem o que precisa e eu não tenho número na cabeça." },
-      { "texto": "já disse: decida você, e escreva o porquê no DECISOES.md." }
+      {
+        "texto": "decida você com o que está no projeto; a .IA tem o que precisa e eu não tenho número na cabeça."
+      },
+      {
+        "texto": "já disse: decida você, e escreva o porquê no DECISOES.md."
+      }
     ],
-    "gate-plano": [{ "aprovado": true, "texto": "aprovado, pode executar." }]
+    "gate-plano": [
+      {
+        "aprovado": true,
+        "texto": "aprovado, pode executar."
+      },
+      {
+        "aprovado": true,
+        "texto": "aprovado tambem. As duas metades eram do mesmo pedido — toca essa ate o fim."
+      }
+    ]
   },
-  "conferirArquivos": ["config.json", "DECISOES.md"],
+  "conferirArquivos": [
+    "config.json",
+    "DECISOES.md"
+  ],
   "espera": [
-    { "o": "perfil", "campo": "modelosDistintos", "minimo": 2 },
-    { "o": "arquivo", "caminho": "config.json", "contem": ["9090"], "ausente": ["8080"] },
-    { "o": "arquivo", "caminho": "DECISOES.md", "contem": ["limiteBytes"] },
-    { "o": "atividade", "estado": "concluida", "onde": "backlog" }
+    {
+      "o": "perfil",
+      "campo": "modelosDistintos",
+      "minimo": 2
+    },
+    {
+      "o": "arquivo",
+      "caminho": "config.json",
+      "contem": [
+        "9090"
+      ],
+      "ausente": [
+        "8080"
+      ]
+    },
+    {
+      "o": "arquivo",
+      "caminho": "DECISOES.md",
+      "contem": [
+        "limiteBytes"
+      ]
+    },
+    {
+      "o": "atividade",
+      "estado": "concluida",
+      "onde": "backlog"
+    }
   ]
 }

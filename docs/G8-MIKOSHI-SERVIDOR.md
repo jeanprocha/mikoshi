@@ -1125,6 +1125,20 @@ E o `rodar-bench.mjs` deixou de ser um par para virar uma **família**: qualquer
 
 São três hoje: `bench` (o piso — uma função), `bench-complexo` (o teto — quatro camadas) e `pedido-nao-para-no-caminho` (o compromisso — duas atividades encadeadas).
 
+#### A regra que faltava: um gate por atividade
+
+Rodando a suíte em 2026-09-05, dois casos reprovaram pela mesma causa, e ela é do arnês, não do método. O campo `entrega_o_pedido` (§6.14) fez a arquiteta **continuar** onde antes parava: concluído o pré-requisito, ela assume a atividade que entrega o pedido. Só que cada atividade tem seu gate — e os casos foram escritos quando ela parava no primeiro.
+
+A fila de respostas esgotava, o condutor caía no fallback (*"o caso de eval não roteirizou resposta para mais este gate — encerre relatando o que ficou pendente"*), e ela fazia a coisa certa diante daquela mensagem: cancelava com um relato honesto. O gabarito lia isso como falha de método.
+
+**A regra, agora escrita:** pedido com mais de um objetivo precisa de **um gate roteirizado por atividade**. Auditados os treze casos e réguas, a maioria tem um só e está correta — o pedido deles é de objetivo único. Só `modelo-por-fase` e `bench-complexo` foram desenhados com duas entregas, e os dois ganharam o segundo.
+
+E o fallback continua sendo uma **recusa**, de propósito: transformá-lo em aprovação automática esconderia o caso oposto, que é ela pedindo mais gates do que o cenário justifica. A recusa produziu uma falha visível, que é o instrumento funcionando.
+
+**O outro lado da mesma mudança**, e este é regressão de conserto: o caso `gate` reprovou porque o bloco *"O pedido, como o Jean escreveu"* sumiu. O item 12 fez a fala dele viajar num campo verbatim **sem fallback** para o `pedido` — certo em produção, onde o `pedido` é redigido pela Mikoshi local em Haiku. Mas no mundo do eval não existe Mikoshi local: o `caso.pedido` é escrito à mão por nós e **é** a fala literal. O condutor passou a mandar o campo.
+
+**Um preço a decidir:** com as duas atividades, o `modelo-por-fase` passou de US$ 1,38 para **US$ 3,12** — o caso mais caro da suíte, contra US$ 0,40 a 1,31 dos outros. É o mesmo sintoma que tirou o `pedido-nao-para-no-caminho` daqui, e pela mesma régua ele é candidato a sair. O que segura é que ele é a **única** cobertura do item 8 do contrato; movê-lo tira a escolha de modelo da rede de todo dia.
+
 #### O defeito que a mudança revelou
 
 Ao converter, o pedido do caso teve de virar um **aceite que roda**, e aí apareceu: a primeira versão pedia *"uma opção para ignorar linhas em branco"* — e linha em branco **não tem palavra**, então ignorá-la não muda contagem de palavra nenhuma. A funcionalidade pedida era um no-op, e o caso passou porque a asserção só procurava a string `ignorar` dentro do arquivo.

@@ -510,6 +510,23 @@ async function rodar(caso) {
     `${JSON.stringify({
       cmd: 'iniciar',
       pedidoBase64: Buffer.from(caso.pedido, 'utf8').toString('base64'),
+      /**
+       * A MESMA COISA, no campo verbatim (2026-09-05) — e por que os dois.
+       *
+       * O item 12 fez a fala do Jean viajar num campo que nenhum modelo escreve,
+       * e a ponte passou a montar o bloco "O pedido, como o Jean escreveu" SÓ a
+       * partir dele, **sem cair de volta no `pedido`**. Isso é o certo em
+       * produção: lá o `pedido` é redigido pela Mikoshi local, em Haiku, e um
+       * bloco que às vezes é a palavra dele e às vezes a paráfrase de um modelo
+       * é pior que bloco nenhum.
+       *
+       * Só que no mundo do eval não existe Mikoshi local: o `caso.pedido` é
+       * escrito à mão no `caso.json`, por nós, e É a fala literal do Jean
+       * naquele cenário. Sem esta linha o bloco sumia do gate e o caso `gate`
+       * reprovava — visto na rodada de 2026-09-05, e é regressão do conserto,
+       * não defeito do método.
+       */
+      mensagemJeanBase64: Buffer.from(caso.pedido, 'utf8').toString('base64'),
       projeto: { apelido: 'eval', pasta: projeto },
       home
     })}\n`,
