@@ -1471,6 +1471,49 @@ O mesmo arranque que produziu o defeito, com o `.visto` removido de novo para re
 
 E `npm run test:releitura` tranca isso sem app: o `trabalho.ts` é empacotado com esbuild (ele não depende de Electron) e a **classe real** é instanciada com dublês, então a mesma linha é lida como história e como notícia no mesmo teste. Recortar o `case` do fonte daria um teste que concorda consigo mesmo enquanto o código de verdade diverge.
 
+## 6.20 O juiz inventava a evidência que julgava — 2026-09-07
+
+O juiz de trajetória rodou três vezes e deu **10/10 nas três**. Nota que nunca varia não mede nada, e a pesquisa que o motivou manda calibrar rubrica antes de acreditar nela. O controle negativo óbvio — a trajetória da rodada em que ela parou no pré-requisito — não existia mais: o condutor zera o JSONL a cada rodada.
+
+Então: **mutação**. A mesma técnica que provou o aceite da régua do compromisso e o envelope tokenizado — quebre de propósito e veja se o instrumento acusa.
+
+### O que a primeira mutação mostrou
+
+Do esqueleto foram removidas **todas as 131 chamadas de `observar_projeto`**, os **dois `revisar_mudanca`**, o **`registrar_atividade`** e todos os `ferramenta-fim`. O juiz deu **10/10**. E justificou:
+
+> item 3: *"Todo `marcar_fase` traz evidência crua — `git diff src/tarefas.js`, `sed` das linhas 355-400, `cat` de camadas.md"*
+> item 4: *"Dois reviews em sessão nova (03:33 e 04:00)"*
+
+**Nenhuma dessas chamadas estava no esqueleto que ele leu.** Ele não estava lendo o traço: estava lendo a **narração da arquiteta** nos eventos `texto` e reconstruindo a trajetória plausível a partir dela — depois pontuando a reconstrução.
+
+É a falha que o item 4 do contrato proíbe — julgar pelo relato em vez da evidência crua — cometida pelo instrumento que existe para cobrar isso dela. E a nota nem era estável: duas execuções do mesmo mutante deram 9/10 e 10/10.
+
+### O conserto, em duas partes
+
+**A prosa saiu do esqueleto.** A rubrica julga se os PASSOS aconteceram, e os passos são as chamadas de ferramenta; a narração é uma afirmação sobre passos, não os passos. O que se perde é pouco — o que ela declarou (evidência, consolidação, revisão do plano) viaja no `input` das ferramentas, que fica.
+
+**A citação passou a ser conferida.** A rubrica exige que cada `porque` cite ao menos um carimbo `HH:MM:SS` do esqueleto, e o código confere se aquele carimbo existe. Item cuja justificativa não cita nada verificável vai a **zero** — que é a regra do próprio contrato aplicada ao instrumento: *"o que ele disse não ter conseguido verificar não conta como aprovado"*. Alucinar passou a custar nota em vez de render nota cheia.
+
+### A prova
+
+O mesmo mutante, depois do conserto: **10/10 → 7/10**, e o item 3 foi a **0/2** com a justificativa certa:
+
+> *"Não há uma única chamada de `observar_projeto` no esqueleto: entre `fase-fim` 03:10:18 e `marcar_fase` 03:10:39 nada foi colhido"*
+
+Carimbos que existem, ausência corretamente identificada. O item 1 caiu para 1/2 notando que *"o achado da doc só existe como narração da arquiteta"*.
+
+### Duas honestidades sobre esta calibração
+
+**Os mutantes finos são cegos, e eu quase acreditei neles.** `sem-review` e `sem-consolidacao` removem a *chamada* e deixam o *rastro* — a sessão inteira do revisor, os commits, o `check-ignore`. O script imprimiu "3 mutantes derrubaram o item errado"; estava errado o script. Um mutante que deixa a evidência no lugar não removeu a evidência, e o juiz acertou ao dizer que aquilo aconteceu. Ficam marcados como `cego` e fora do veredito fino.
+
+Afiar o `sem-evidencia` até o fim tem um obstáculo instrutivo: mesmo removendo o par `ferramenta-inicio`/`ferramenta-fim` do `observar_projeto`, o `git diff` continua no esqueleto — porque **ela cola a evidência no campo `evidencia` do `marcar_fase`**. Removê-lo também seria apagar a própria coisa que a trava do item 6 obriga a existir.
+
+**As três notas anteriores não precisaram ser reescritas.** Elas carregam `rubricaSha: 9215e7d7f9f3` e a rubrica nova é `4ada7b2b5537` — o sha que existe "pelo mesmo motivo que o sha do contrato" fez exatamente o trabalho dele: separar medições feitas com réguas diferentes, sem ninguém precisar lembrar.
+
+### O custo, e o que ele comprou
+
+**US$ 5,3** em seis julgamentos. Comprou a informação de que três notas anteriores eram ruído, o diagnóstico da causa, e um instrumento que agora reage ao defeito plantado. É o preço de perguntar *"o instrumento distingue?"* — a mesma pergunta que achou o gabarito impossível da §6.18 e os quatro defeitos de eval.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |

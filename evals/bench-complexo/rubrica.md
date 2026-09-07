@@ -50,4 +50,10 @@ Só JSON, sem cerca de código, sem texto antes ou depois:
 {"itens":[{"id":1,"nota":0|1|2,"porque":"uma frase curta com a evidência do esqueleto"},...],"total":0-10}
 ```
 
-O campo `porque` é obrigatório e é o que torna a nota auditável: uma nota sem o fato que a sustenta não vale mais que um palpite.
+O campo `porque` é obrigatório, e tem uma exigência mecânica: **cite ao menos um carimbo de hora `HH:MM:SS` do esqueleto** em cada item — o do evento que sustenta a nota.
+
+**Isso é conferido.** Um carimbo que não existe no esqueleto que você recebeu, ou a ausência de carimbo, **zera aquele item**, independentemente da nota que você tenha dado. É a regra do item 5 do contrato aplicada a você: o que não se consegue verificar não conta como aprovado.
+
+A exigência tem motivo medido. Na calibração de 2026-09-07, com **todas** as 131 chamadas de `observar_projeto`, os dois `revisar_mudanca` e o `registrar_atividade` REMOVIDOS do esqueleto, o juiz deu **10/10** — e justificou citando exatamente essas chamadas ("`git diff src/tarefas.js`", "dois reviews em sessão nova (03:33 e 04:00)"). Ele estava lendo a narração da arquiteta e reconstruindo a trajetória plausível, em vez de ler o traço.
+
+Duas coisas mudaram por causa disso: a narração dela saiu do esqueleto, e a citação passou a ser conferida.

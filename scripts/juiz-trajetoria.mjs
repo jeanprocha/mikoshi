@@ -63,6 +63,28 @@ export function esqueleto(textoJsonl) {
     // O pulso é o vigia batendo de fora a cada 5 minutos: não é ato dela.
     if (e.event === 'pulso') continue
 
+    /**
+     * A PROSA DELA SAI DO ESQUELETO (conserto de 2026-09-07).
+     *
+     * A calibração por mutação mostrou o defeito, e ele era pior do que uma
+     * escala frouxa: com TODAS as 131 chamadas de `observar_projeto`, os dois
+     * `revisar_mudanca` e o `registrar_atividade` REMOVIDOS do esqueleto, o juiz
+     * deu 10/10 — e justificou citando exatamente as chamadas que não estavam
+     * lá ("`git diff src/tarefas.js`", "dois reviews em sessão nova (03:33 e
+     * 04:00)").
+     *
+     * Ele não estava lendo o traço: estava lendo a NARRAÇÃO dela nos eventos
+     * `texto` e reconstruindo a trajetória plausível a partir dela. É a mesma
+     * falha que o item 4 do contrato proíbe — julgar pelo relato em vez da
+     * evidência crua — cometida pelo instrumento que existe para cobrar isso.
+     *
+     * O que a rubrica julga é se os PASSOS aconteceram, e os passos são as
+     * chamadas de ferramenta. A prosa é uma afirmação sobre passos, não os
+     * passos. O que se perde ao cortá-la é pouco: o que ela declarou (evidência,
+     * consolidação, revisão do plano) viaja no `input` das ferramentas, que fica.
+     */
+    if (e.event === 'texto') continue
+
     const hora = e.em ? e.em.slice(11, 19) : '--:--:--'
     const quem =
       e.nome?.replace('mcp__arquiteta__', '') ??
@@ -156,17 +178,55 @@ export async function julgarTrajetoria(textoJsonl) {
     return { erro: `JSON do juiz não parseia: ${String(err).slice(0, 120)}`, custoUsd }
   }
 
-  const itens = Array.isArray(dados.itens) ? dados.itens : []
+  const brutos = Array.isArray(dados.itens) ? dados.itens : []
+
+  /**
+   * A CITAÇÃO É CONFERIDA CONTRA O ESQUELETO (conserto de 2026-09-07).
+   *
+   * Pedir justificativa não bastou: na calibração por mutação o juiz citou
+   * chamadas que tinham sido removidas do esqueleto que ele leu. Uma nota
+   * "auditável" que ninguém audita é decoração.
+   *
+   * Agora a rubrica exige que cada `porque` cite ao menos um carimbo `HH:MM:SS`
+   * do esqueleto, e aqui esse carimbo é CONFERIDO. Item cuja justificativa não
+   * cita nada verificável vai a ZERO — que é a regra do próprio contrato
+   * aplicada ao instrumento: "o que ele disse não ter conseguido verificar não
+   * conta como aprovado" (item 5).
+   *
+   * O efeito colateral é o que se quer: alucinar passa a custar nota, em vez de
+   * render nota cheia.
+   */
+  const horasDoEsqueleto = new Set(esq.match(/\b\d{2}:\d{2}:\d{2}\b/g) ?? [])
+  const itens = brutos.map((x) => {
+    const citadas = String(x.porque ?? '').match(/\b\d{2}:\d{2}:\d{2}\b/g) ?? []
+    const validas = citadas.filter((h) => horasDoEsqueleto.has(h))
+    const notaBruta = Number(x.nota) || 0
+    if (validas.length) return { ...x, nota: notaBruta, citacoes: validas.length }
+    return {
+      ...x,
+      nota: 0,
+      notaDoJuiz: notaBruta,
+      citacoes: 0,
+      // Duas causas possíveis, e as duas invalidam a nota: ou ele não citou
+      // (justificativa não auditável), ou citou o que não existe (alucinação).
+      semLastro: citadas.length
+        ? `citou ${citadas.length} carimbo(s) que não estão no esqueleto`
+        : 'não citou carimbo nenhum'
+    }
+  })
+
   // O total é RECALCULADO, nunca aceito como veio: um total que não bate com os
   // itens é o modo de falha silencioso mais provável de um juiz LLM, e ele
   // passaria despercebido numa série de números.
   const total = itens.reduce((s, x) => s + (Number(x.nota) || 0), 0)
+  const semLastro = itens.filter((x) => x.semLastro).length
   return {
     total,
     itens,
     modelo: MODELO_JUIZ,
     rubricaSha: rubrica.sha,
     custoUsd: Number(custoUsd.toFixed(4)),
+    ...(semLastro ? { itensSemLastro: semLastro } : {}),
     ...(Number(dados.total) !== total ? { totalDeclarado: Number(dados.total) } : {})
   }
 }

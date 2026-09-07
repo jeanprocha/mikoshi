@@ -16,7 +16,7 @@
 | 6 | ✅ A evidência por veredito cai conforme a atividade cresce | médio | feito — trava no veredito |
 | 7 | ◐ Régua complexa com n=1 e gabarito vermelho | médio | gabarito VERDE 2026-09-07; ainda n=1 válido, ~US$ 32/rodada |
 | 8 | Régua simples saturada — não mede mais método | médio | baixo |
-| 9 | ◐ Juiz de trajetória construído e nunca rodado | médio | rodou 3x — e deu 10/10 nas três: não discrimina |
+| 9 | ✅ Juiz de trajetória construído e nunca rodado | médio | calibrado 2026-09-07 por mutação — ele inventava a evidência; as 3 notas velhas são ruído |
 | 10 | ✅ Itens 7 e 8 do contrato sem eval nenhum | médio | feito — dois casos, ainda não rodados |
 | 11 | ✅ O vigia não tem regressão nenhuma | médio | feito — 44 asserções, seis cenários |
 | 12 | ✅ O "pedido original" do gate não é o original | médio | feito — conserto extrativo |
