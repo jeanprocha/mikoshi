@@ -1336,6 +1336,55 @@ Isto é a fundação da rotina semanal, **não é a rotina**. Continuam faltando
 
 E há um limite honesto no dado: com uma medição por versão na maioria das linhas, "melhor" é uma diferença dentro do ruído da régua (item 9 dos pontos fracos). A tabela mostra a diferença; ela ainda não prova que a diferença é real.
 
+## 6.18 O gabarito que nunca pôde passar — 2026-09-06
+
+Três rodadas da régua complexa, **US$ 64**, todas com `gabarito 0/1`. Eu expliquei as duas primeiras pelo contexto e as duas explicações estavam erradas.
+
+### O defeito
+
+O `aceite` da `bench-complexo` começava assim:
+
+```js
+import { carregar, gravar } from './src/armazenamento.js'
+```
+
+O condutor escreve o aceite em `/tmp/aceite-<caso>.mjs` e o roda com `cwd` na raiz do projeto — de propósito, porque ele é *"o juiz que a tarefa não pode ajustar para passar"*. Só que **ESM resolve import relativo ao arquivo do módulo, não ao cwd**. O import procurava `/tmp/src/armazenamento.js` e morria com `ERR_MODULE_NOT_FOUND`, sempre, desde o dia em que este aceite foi escrito.
+
+O gabarito era **estruturalmente impossível**. Nada que a arquiteta fizesse produziria verde.
+
+### Como isso passou por mim duas vezes
+
+O condutor guarda `veredito.aceite.saida` — o erro estava gravado nas três rodadas. Eu li `passou: false` e expliquei pelo contexto:
+
+| rodada | o que eu disse | o que era |
+|---|---|---|
+| 1 (§6.13) | "ela parou no pré-requisito" | verdade, **e** o aceite estava quebrado |
+| 2 (§6.14) | "a fila de gates esgotou" | verdade, **e** o aceite estava quebrado |
+| 3 | — | ela concluiu as duas atividades, `remover` existe, e ainda reprovou |
+
+As duas primeiras explicações eram fatos reais que eu confundi com a causa. **É o defeito que o item 4 do contrato proíbe** — julgar pelo relato em vez da evidência crua — cometido por mim, no instrumento que existe para cobrar isso dela.
+
+A terceira rodada foi o que quebrou o padrão: ela fez tudo, e o número não mudou. Um resultado que não se move quando a entrada muda não está medindo a entrada.
+
+### O conserto, e a prova
+
+Os imports viraram dinâmicos, resolvidos pelo `cwd`:
+
+```js
+const doProjeto = async (rel) => import(pathToFileURL(resolve(process.cwd(), rel)).href)
+const { carregar, gravar } = await doProjeto('src/armazenamento.js')
+```
+
+E a prova é retroativa e de graça: rodando o aceite consertado contra **o projeto que a rodada 3 deixou**, ele imprime `aceite ok: a dependencia sobreviveu a remocao` e sai 0. **A rodada 3 teria sido verde.** O gabarito reprovava o instrumento, não ela.
+
+Auditadas as outras réguas: a do compromisso não tem import relativo (ela executa o CLI por `execFileSync` em vez de importar o domínio), e por isso sempre funcionou — passou de primeira na estreia.
+
+### A regra que fica
+
+**Instrumento escondido paga o preço de estar escondido.** O aceite mora fora do projeto para a tarefa não poder ajustá-lo, e essa mesma distância quebra qualquer caminho relativo. Aceite que precisa do domínio do projeto resolve pelo `cwd`, explicitamente; ou, melhor ainda, fala com o produto pela interface dele (executando o CLI), como o da régua do compromisso faz.
+
+E a regra de leitura, que é a mesma do item 4 do contrato: **`passou: false` não é diagnóstico.** O condutor guarda a saída — leia a saída.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
