@@ -1385,6 +1385,55 @@ Auditadas as outras réguas: a do compromisso não tem import relativo (ela exec
 
 E a regra de leitura, que é a mesma do item 4 do contrato: **`passou: false` não é diagnóstico.** O condutor guarda a saída — leia a saída.
 
+## 6.19 História não cobra: a releitura que reentregava perguntas velhas — 2026-09-06
+
+Este apareceu porque o app foi **rodado**. Os itens 2a, 2b e 2c estavam verificados por teste seco; subir o app para conferir o aviso de conclusão mostrou outra coisa no log do arranque:
+
+```
+trabalho-reconectado: 2      arquiteta-perguntou: 4
+trabalho-espelho-item: 606   user-message: 5
+```
+
+**Quatro perguntas do laboratório, de uma sessão de dois dias antes, reentregues como se fossem novas** — cada uma empurrando uma mensagem para a Mikoshi e abrindo o chat. O `.jsonl` daquela sessão tinha 580 KB e o `.jsonl.visto` estava zerado, então o `tail -n +1` releu o arquivo inteiro.
+
+### Onde estava, e por que era mais amplo do que parecia
+
+A anotação antiga em `QUESTOES-8.7c.md` chamava isso de "replay do espelho no arranque", como se fosse cosmético. Não é o espelho: é o `reconectar` relendo o JSONL **desde a linha zero** — de propósito, porque é assim que o espelho se reconstrói sem duplicar item (`this.espelhos.delete` e reler). O que pegava carona eram os efeitos que **pedem atenção**: cada `case 'pergunta'` chamava `aoPerguntar`, que é o canal para alcançar o Jean.
+
+E valia para os **dois** ramos do `reconectar`, não só o de sessão terminada. Reconectar a uma sessão **viva** também relê tudo antes de seguir com o `tail -F` — então todo reinício de app com trabalho em curso reentregava o histórico daquela sessão.
+
+### O conserto: a releitura passa a saber que é releitura
+
+O `reconectar` pergunta o `wc -l` **no mesmo comando remoto** que decide o estado — numa segunda ida a sessão pode ter escrito mais linhas, e a fronteira cairia no lugar errado, que é exatamente o defeito. Tudo que já estava escrito é **história**; o que chegar depois pelo `tail -F` é **notícia**. Só notícia cobra.
+
+O que a história continua fazendo: entrar no espelho, entrar no log (marcada com `historico: true`), e resolver o `turno-fim` de uma sessão terminada. **A história continua sendo contada; ela só para de cobrar.**
+
+O que ela deixou de fazer: chamar `aoPerguntar`, entrar no mapa de perguntas, e chamar `entregarAviso`.
+
+### Duas consequências que valiam mais que o barulho
+
+**O mapa de perguntas.** Uma pergunta velha entrando no mapa faria a resposta que o Jean desse à **próxima** chegar com o contexto errado — o "sequestro" que a anotação original descrevia sem saber o mecanismo.
+
+**O arquivo do aviso.** `entregarAviso` apaga o `.aviso.json` da VPS ao terminar. Um aviso histórico no JSONL podia apagar o arquivo de um aviso **ainda pendente** antes de o `avisoPendente` chegar nele — o outbox se autodestruindo por causa da própria história.
+
+### A regra, e ela já existia pela metade
+
+> **O arquivo sentinela é a autoridade sobre o que está pendente; o JSONL é história.**
+
+Uma pergunta que ainda espera resposta existe como `.pergunta.json` e chega pelo `perguntaPendente` do `reconectarTudo` — o caminho **medido**, não o inferido. Eu tinha aplicado exatamente isso ao **aviso** quando o construí, no dia anterior (o `avisosEntregues` por id), e não voltei para olhar o canal antigo. Construir a proteção no mecanismo novo e deixar o velho descoberto é o mesmo descuido do gabarito da §6.18, noutra roupa.
+
+### A prova
+
+O mesmo arranque que produziu o defeito, com o `.visto` removido de novo para recriar a condição:
+
+| | antes | depois |
+|---|---|---|
+| `user-message` | **5** | **0** |
+| perguntas reentregues | 4, como novas | 4, marcadas `historico` — nenhuma cobrou |
+| itens de espelho | 606 | 572 |
+
+E `npm run test:releitura` tranca isso sem app: o `trabalho.ts` é empacotado com esbuild (ele não depende de Electron) e a **classe real** é instanciada com dublês, então a mesma linha é lida como história e como notícia no mesmo teste. Recortar o `case` do fonte daria um teste que concorda consigo mesmo enquanto o código de verdade diverge.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |

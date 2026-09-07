@@ -21,6 +21,8 @@
     "test:avisos": "node scripts/testar-avisos.mjs",
     "test:travas": "node scripts/testar-travas.mjs",
     "test:vigia": "node scripts/testar-vigia.mjs",
+    "test:espelho": "node scripts/testar-espelho.mjs",
+    "test:releitura": "node scripts/testar-releitura.mjs",
     "contar-instrucoes": "node scripts/contar-instrucoes.mjs",
     "linhagem": "node scripts/linhagem.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",

@@ -204,9 +204,37 @@ type LinhaPonte = (
  * quando ele existe e e parseavel; linha velha, `processo-fim` do shell ou
  * carimbo corrompido continuam caindo no comportamento de sempre.
  */
-function quando(msg: { em?: string }): number {
+export function quando(msg: { em?: string }): number {
   const t = msg.em ? Date.parse(msg.em) : Number.NaN
   return Number.isFinite(t) ? t : Date.now()
+}
+
+/**
+ * A linha do PULSO no espelho — sinal de vida de uma sessão que está trabalhando.
+ *
+ * Ela nasceu curta de propósito (2026-09-04): pulso que ocupa espaço vira ruído
+ * e ninguém lê os de verdade. Por isso a DERIVA do plano só aparece quando
+ * existe — atividade que segue o plano aprovado continua com a linha
+ * exatamente como era antes de a deriva ser medida.
+ *
+ * Está aqui fora, e não embutida no `case`, para poder ser exercitada sem subir
+ * o app inteiro (`npm run test:espelho`). O que ela decide — quando o número
+ * aparece e quando cala — é regra, e regra sem rede volta a mentir sozinha.
+ */
+export function linhaDoPulso(p: {
+  fase?: string | null
+  fasesOk?: number
+  fasesTotal?: number
+  acrescentadas?: number
+  retrabalho?: number
+  custoUsd?: number
+  idadeMin?: number | null
+}): string {
+  const onde = p.fase ? `fase ${p.fase}` : `${p.fasesOk ?? 0}/${p.fasesTotal ?? 0} fases`
+  const deriva =
+    (p.acrescentadas ? ` · +${p.acrescentadas} fase${p.acrescentadas > 1 ? 's' : ''}` : '') +
+    (p.retrabalho ? ` · ${p.retrabalho} retrabalho` : '')
+  return `◍ viva há ${p.idadeMin ?? '?'} min · ${onde}${deriva} · US$ ${(p.custoUsd ?? 0).toFixed(2)}`
 }
 /** Itens do espelho por projeto — o suficiente para hidratar um painel recém-aberto sem sobreviver ao reinício do app. */
 const ESPELHO_MAX_ITENS = 200
@@ -1238,7 +1266,17 @@ export class TrabalhoService {
    */
   private seguirArquivo(
     projeto: Projeto,
-    opts: { chave: string; canal: Canal; desdeLinha: number; acompanhar: boolean }
+    opts: {
+      chave: string
+      canal: Canal
+      desdeLinha: number
+      acompanhar: boolean
+      /**
+       * Quantas linhas do arquivo já existiam quando este acompanhamento
+       * começou — tudo até aí é HISTÓRIA, não notícia. Ver `tratarLinha`.
+       */
+      historicoAte?: number
+    }
   ): Promise<{ resultado: string; custoUsd: number }> {
     const apelido = projeto.apelido
     const chave = opts.chave
@@ -1287,7 +1325,9 @@ export class TrabalhoService {
         proc.stderr?.on('data', (d: Buffer) => this.logarStderr(apelido, d))
         createInterface({ input: proc.stdout! }).on('line', (linha) => {
           linhas++
+          const historico = linhas <= (opts.historicoAte ?? 0)
           void this.tratarLinha(projeto, opts.canal, linha, proc, {
+            historico,
             concluir: (resultado, custoUsd) =>
               finalizarUmaVez(() => resolvePromise({ resultado, custoUsd })),
             abortar: (motivo) => finalizarUmaVez(() => rejectPromise(new Error(motivo)))
@@ -1366,14 +1406,21 @@ export class TrabalhoService {
     const chave = chaveSessao(projeto.apelido, canal)
     if (projeto.host === 'local' || this.ativos.has(chave)) return 'nada'
     const c = caminhosSessao(chave)
-    const script = `if tmux has-session -t '${nomeTmux(chave)}' 2>/dev/null; then echo VIVA; elif [ -s ${c.jsonl} ] && [ ! -f ${c.visto} ]; then echo TERMINADA; else echo NADA; fi`
+    // O `wc -l` vem no MESMO comando remoto, e não numa segunda ida: entre
+    // duas conexões a sessão pode escrever mais linhas, e aí a fronteira entre
+    // história e notícia cairia no lugar errado — que é justamente o defeito
+    // que ela existe para consertar.
+    const script = `if tmux has-session -t '${nomeTmux(chave)}' 2>/dev/null; then echo VIVA; elif [ -s ${c.jsonl} ] && [ ! -f ${c.visto} ]; then echo TERMINADA; else echo NADA; fi; wc -l < ${c.jsonl} 2>/dev/null || echo 0`
 
     const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
       timeout: SSH_TIMEOUT_MS,
       windowsHide: true,
       encoding: 'utf8'
-    }).catch(() => ({ stdout: 'NADA' }))
-    const estado = stdout.trim()
+    }).catch(() => ({ stdout: 'NADA\n0' }))
+    const [estado = 'NADA', contagem = '0'] = stdout.trim().split('\n')
+    // Tudo que já estava escrito quando olhamos é história. O que chegar
+    // depois, pelo `tail -F`, é notícia — e só notícia cobra atenção.
+    const historicoAte = Number(String(contagem).trim()) || 0
     if (estado !== 'VIVA' && estado !== 'TERMINADA') return 'nada'
 
     // O arquivo é a verdade; o que estiver no espelho é um pedaço dele.
@@ -1392,7 +1439,7 @@ export class TrabalhoService {
     })
 
     const acompanhar = estado === 'VIVA'
-    this.seguirArquivo(projeto, { chave, canal, desdeLinha: 0, acompanhar })
+    this.seguirArquivo(projeto, { chave, canal, desdeLinha: 0, acompanhar, historicoAte })
       .then(({ custoUsd }) =>
         this.opts.log.write('trabalho-reconectado-fim', { apelido: projeto.apelido, custoUsd })
       )
@@ -1469,6 +1516,31 @@ export class TrabalhoService {
     fim: {
       concluir: (texto: string, custoUsd: number) => void
       abortar: (motivo: string) => void
+      /**
+       * ESTA LINHA JÁ EXISTIA quando o acompanhamento começou (2026-09-06).
+       *
+       * Ao reabrir o app, `reconectar` relê o JSONL inteiro desde a linha 0 —
+       * de propósito, porque é assim que o espelho se reconstrói sem duplicar
+       * item. O que ninguém tinha reparado é que os efeitos que PEDEM ATENÇÃO
+       * pegavam carona: cada `pergunta` antiga voltava a chamar `aoPerguntar`,
+       * que empurra uma mensagem para a Mikoshi e abre o chat.
+       *
+       * Medido em 2026-09-06, num arranque comum: **4 perguntas do laboratório
+       * reentregues como se fossem novas**, de uma sessão de dois dias antes,
+       * junto com 606 itens de espelho. O `.jsonl` tinha 580 KB e o `.visto`
+       * estava zerado, então o `tail -n +1` releu tudo.
+       *
+       * A regra que sai disso: **o arquivo sentinela é a autoridade sobre o que
+       * está pendente; o JSONL é história.** Uma pergunta que ainda espera
+       * resposta existe como `.pergunta.json` e chega pelo `perguntaPendente`
+       * do `reconectarTudo` — que é o caminho medido, e não o inferido. Na
+       * releitura, a pergunta vira linha do espelho e nada mais.
+       *
+       * O que NÃO é suprimido: espelho, log, e o `turno-fim` que resolve a
+       * leitura de uma sessão terminada. História continua sendo contada; ela
+       * só para de cobrar.
+       */
+      historico?: boolean
     }
   ): Promise<void> {
     const resolverComResultado = fim.concluir
@@ -1491,24 +1563,10 @@ export class TrabalhoService {
         break
 
       case 'pulso': {
-        // O PULSO do vigia (2026-09-04): sessão viva e trabalhando fica
-        // invisível entre um evento e outro, e "está acontecendo alguma coisa?"
-        // é pergunta que não deveria custar uma ida ao terminal. Vira linha de
-        // texto no espelho, curta de propósito — pulso que ocupa espaço vira
-        // ruído e ninguém lê os de verdade.
-        const p = msg
-        const onde = p.fase ? `fase ${p.fase}` : `${p.fasesOk ?? 0}/${p.fasesTotal ?? 0} fases`
-        // A DERIVA só aparece quando existe. O plano aprovado versus o
-        // executado é o número que faltava ao Jean (§6.12), mas pulso que
-        // cresce vira ruído e ninguém lê os de verdade — atividade que segue o
-        // plano aprovado continua com a linha exatamente como era antes.
-        const deriva =
-          (p.acrescentadas ? ` · +${p.acrescentadas} fase${p.acrescentadas > 1 ? 's' : ''}` : '') +
-          (p.retrabalho ? ` · ${p.retrabalho} retrabalho` : '')
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
           em: quando(msg),
-          texto: `◍ viva há ${p.idadeMin ?? '?'} min · ${onde}${deriva} · US$ ${(p.custoUsd ?? 0).toFixed(2)}`
+          texto: linhaDoPulso(msg)
         })
         break
       }
@@ -1634,18 +1692,26 @@ export class TrabalhoService {
           texto: msg.texto,
           em: msg.em
         }
-        this.perguntas.set(projeto.apelido, pergunta)
         this.opts.log.write('arquiteta-perguntou', {
           apelido: projeto.apelido,
           tipo: msg.tipo,
-          id: msg.id
+          id: msg.id,
+          ...(fim.historico ? { historico: true } : {})
         })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
           em: quando(msg),
           texto: `⏸ esperando o Jean — ${msg.tipo === 'gate-plano' ? 'ok do plano' : 'pergunta'}:\n\n${msg.texto.slice(0, 4000)}`
         })
-        this.opts.aoPerguntar?.(projeto.apelido, pergunta)
+        // Na releitura a pergunta é HISTÓRIA: vira linha do espelho e para aí.
+        // Quem ainda espera resposta existe como arquivo sentinela e chega pelo
+        // `perguntaPendente` do `reconectarTudo` — o caminho medido. O mapa
+        // também só é preenchido lá, senão uma pergunta velha sequestraria a
+        // resposta que o Jean der à próxima.
+        if (!fim.historico) {
+          this.perguntas.set(projeto.apelido, pergunta)
+          this.opts.aoPerguntar?.(projeto.apelido, pergunta)
+        }
         break
       }
 
@@ -1663,15 +1729,29 @@ export class TrabalhoService {
         // O app está aberto e acompanhando: o aviso chega pelo evento, é
         // entregue na hora e o arquivo é apagado em seguida. Se o app estivesse
         // fechado, quem entregaria seria o `reconectarTudo` — o mesmo
-        // `entregarAviso`, pelo arquivo. Os dois caminhos, uma entrega só (o
-        // `id` já entregue é o que impede a segunda, na releitura do JSONL).
-        void this.entregarAviso(projeto, {
-          id: msg.id,
-          tipo: msg.tipo,
-          texto: msg.texto,
-          atividade: msg.atividade,
-          em: msg.em
-        })
+        // `entregarAviso`, pelo arquivo.
+        //
+        // Na RELEITURA, não. Aviso antigo no JSONL é notícia velha, e entregá-lo
+        // teria um custo pior que o barulho: `entregarAviso` apaga o
+        // `.aviso.json` da VPS ao terminar, então um aviso histórico poderia
+        // apagar o arquivo de um aviso AINDA PENDENTE antes de o
+        // `avisoPendente` chegar nele. O `id` já entregue segura a duplicata
+        // dentro de uma execução; isto segura a releitura entre execuções.
+        if (!fim.historico) {
+          void this.entregarAviso(projeto, {
+            id: msg.id,
+            tipo: msg.tipo,
+            texto: msg.texto,
+            atividade: msg.atividade,
+            em: msg.em
+          })
+        } else {
+          this.registrarNoEspelho(projeto.apelido, {
+            tipo: 'texto',
+            em: quando(msg),
+            texto: `${msg.tipo === 'concluida' ? '✅' : msg.tipo === 'cancelada' ? '⊘' : '⚠'} ${String(msg.texto ?? '').slice(0, 4000)}`
+          })
+        }
         break
 
       case 'recado-entregue':

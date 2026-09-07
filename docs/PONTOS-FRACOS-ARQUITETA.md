@@ -23,7 +23,7 @@
 | 13 | ✅ Estado `'plano'` é fantasma; `'falhou'` é inalcançável | baixo | feito — os dois fora do tipo |
 | 14 | Três decisões da 8.7c tomadas sozinho, nunca revisadas | baixo | só decisão |
 | 15 | ✅ Papercuts do envelope | baixo | baixo — feito 2026-09-05 |
-| 16 | Espelho e pulso nunca vistos com o app rodando | baixo | só teste |
+| 16 | ✅ Espelho e pulso nunca vistos com o app rodando | baixo | feito 2026-09-06 — e achou o replay |
 | 17 | ✅ MCP encunhado sem explicação | baixo | fechado por **medição**: não estava aberto |
 | 18 | Orçamento de instrução apertado, e a arquiteta nunca foi recortada | médio | médio |
 | 19 | Compactação de contexto: regra escrita, mecanismo inexistente | baixo hoje | alto depois |
@@ -70,6 +70,13 @@ Doze dos vinte e um itens foram fechados num ciclo só, pelo método que o Jean 
 - **Itens 14 e 16** — são do Jean: três decisões da 8.7c para revisar, e o teste do espelho com o app aberto.
 - **Item 20** — só a fundação. Falta a rotina com cadência e a proposta em changelog diffável que a §6.1 prescreve.
 - **O aceite real (8.8)** não avançou nada, e continua sendo o buraco maior: **a arquiteta nunca trabalhou num projeto que não fosse um brinquedo nosso.**
+
+
+### Uma coisa que rodar o app achou, e que não estava na lista
+
+O item 16 era "só testar". Testar achou um defeito de peso: no arranque, o `reconectar` relia o JSONL inteiro e **reentregava perguntas antigas como se fossem novas** — quatro delas, de uma sessão de dois dias antes, cada uma empurrando uma mensagem para a Mikoshi e abrindo o chat. Corrigido no mesmo dia ([§6.19](G8-MIKOSHI-SERVIDOR.md)): a releitura passou a saber que é releitura, e história deixou de cobrar.
+
+E a lição repete a da §6.18: eu tinha construído a proteção por id no canal **novo** (o aviso) no dia anterior, e não voltei para olhar o **antigo** (a pergunta). Construir a rede no mecanismo que está na mão e deixar o vizinho descoberto já é padrão, não acidente.
 
 ### Uma coisa que ficou anotada e não consertada
 
