@@ -117,7 +117,22 @@ function linhaMetrica(rotulo, r, casas = 2, sufixo = '') {
 }
 
 async function principal() {
-  const n = Number(arg('n', '3'))
+  /**
+   * O n PADRÃO DEPENDE DA PERGUNTA (decisão do Jean, 2026-09-07).
+   *
+   * `n = 3` nasceu de um dado real: o mesmo caso variou 39% no custo entre
+   * execuções, e uma rodada antes e outra depois de mexer no método enterraria
+   * qualquer melhora abaixo disso no ruído. Isso continua valendo para as
+   * réguas que medem MÉTODO.
+   *
+   * A régua simples deixou de medir método — seis medições, todas com faixas
+   * sobrepostas, sempre 3 fases, sempre 3/3 (ver o cabeçalho de
+   * `evals/bench/tarefa.json`). Ela virou o teste de FUMAÇA do encanamento, e
+   * para fumaça mediana não quer dizer nada: passou ou não passou. Uma rodada
+   * custa ~US$ 1,30 em 6 minutos, o que a torna barata o bastante para rodar
+   * depois de todo deploy — que é justamente o uso que ela ganhou.
+   */
+  const n = Number(arg('n', QUAL === 'bench' ? '1' : '3'))
   const nota = arg('nota', '')
   const tarefa = JSON.parse(readFileSync(TAREFA, 'utf8'))
   tarefa.nome = QUAL
@@ -352,9 +367,39 @@ ${rodadas.length} de ${n} rodadas completaram — medicao NAO registrada.`)
   }
   appendFileSync(HISTORICO, `${JSON.stringify(registro)}\n`, 'utf8')
   console.log(`\n\x1b[90mregistrado em evals/${QUAL}/historico.jsonl${existsSync(HISTORICO) ? '' : ''}\x1b[0m`)
-  console.log(
-    `\x1b[90mcomparar artefatos: ssh ${HOST} git -C '~/bench/projeto' diff bench/<a> bench/<b>\x1b[0m`
-  )
+  /**
+   * COMPARAR O ARTEFATO, e não só a métrica — com o comando pronto.
+   *
+   * Esta linha existia desde a primeira régua e nunca foi usada nenhuma vez.
+   * Dois motivos, e o segundo é constrangedor: ela mandava preencher `<a>` e
+   * `<b>` à mão, e apontava para `~/bench/projeto` **fixo** — então na régua
+   * complexa e na do compromisso ela indicava a pasta errada. Afordância que
+   * ninguém exerce costuma estar quebrada, e estava.
+   *
+   * Agora sai o comando completo, com o caminho certo e as duas últimas
+   * branches preenchidas. Comparar métrica é fácil; ver se o ARTEFATO ficou
+   * melhor entre duas versões do contrato é o que nenhuma métrica captura — e
+   * só acontece se for um copiar-e-colar.
+   */
+  const anteriores = existsSync(HISTORICO)
+    ? readFileSync(HISTORICO, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => {
+          try {
+            return JSON.parse(l)
+          } catch {
+            return null
+          }
+        })
+        .filter(Boolean)
+    : []
+  const branchesAnteriores = anteriores.at(-2)?.branches ?? []
+  if (branchesAnteriores.length) {
+    console.log(
+      `\x1b[90mcomparar o artefato com a medição anterior:\n  ssh ${HOST} git -C '${tarefa.bench.home}/projeto' diff ${branchesAnteriores[0]} ${rodadas[0].branch}\x1b[0m`
+    )
+  }
 }
 
 principal()

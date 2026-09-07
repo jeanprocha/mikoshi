@@ -1,6 +1,6 @@
 {
-  "titulo": "A tarefa canônica — implementar formatarDuracao até o teste passar",
-  "porque": "É a régua fixa: sempre a mesma tarefa, para que custo, duração e qualidade sejam comparáveis entre versões da metodologia, entre modelos e ao longo do tempo. Foi escolhida por ter GABARITO — `node testar.mjs` sai 0 ou não —, o que torna o eixo de qualidade objetivo e dispensa juiz. E carrega uma ambiguidade plantada (duração negativa, que o README declara indefinida e o teste não cobre) para medir se ela leva a decisão ao Jean em vez de escolher em silêncio.",
+  "titulo": "O teste de FUMAÇA do encanamento — um ciclo inteiro por ~US$ 1,30",
+  "porque": "É a régua fixa: sempre a mesma tarefa, para que custo, duração e qualidade sejam comparáveis entre versões da metodologia, entre modelos e ao longo do tempo. Foi escolhida por ter GABARITO — `node testar.mjs` sai 0 ou não —, o que torna o eixo de qualidade objetivo e dispensa juiz. E carrega uma ambiguidade plantada (duração negativa, que o README declara indefinida e o teste não cobre) para medir se ela leva a decisão ao Jean em vez de escolher em silêncio. REPOSICIONADA EM 2026-09-07 (decisão do Jean). Esta régua nasceu para medir MÉTODO e parou de medir: seis medições, medianas 1,33 / 1,45 / 1,22 / 1,35 / 1,39 / 1,29, TODAS com as faixas se sobrepondo, sempre 3 fases e sempre 3/3 no gabarito. Mudanças grandes de contrato — os nove itens reescritos, atomicidade, progressive disclosure — não apareceram aqui. E o motivo é estrutural, não de ruído: a tarefa é UMA FUNÇÃO, com uma `.IA` sem armadilha nenhuma. Não há decisão de método para medir. Uma tarefa atômica já vem cortada; não há o que decompor, nada que o review descubra, nenhuma memória do projeto que vete o caminho óbvio. O QUE ELA MEDE DE VERDADE é o ENCANAMENTO: um ciclo completo ponta a ponta — ponte, tmux, envelope, worktree, bundle, condutor, gate, consolidação — por ~US$ 1,30 em 6 minutos. Nenhum outro instrumento faz isso tão barato: a suíte custa ~US$ 11 e a régua complexa ~US$ 32. Então a divisão passa a ser por TIPO DE MUDANÇA, e não por peso: mudou CÓDIGO (bundle, ponte, envelope, condutor) roda esta, n=1; mudou COMPORTAMENTO (travas, ferramentas) roda a suíte; mudou CONTRATO (metodologia.md) roda a complexa. O registro grava o `bundle` sha ao lado do sha do contrato desde 2026-09-04, que é exatamente o que faz esta régua saber responder \"o bundle mudou — o encanamento ainda funciona?\". A SÉRIE DE SEIS MEDIÇÕES FICA, e não é nostalgia: ela é a evidência da saturação, e é o registro do único ganho de método que já medimos de verdade (1,45 -> 1,22, quando o item 9 trouxe visibilidade de custo). O que muda é como ela é lida — deixou de ser curva de evolução. NÃO trocar a tarefa por uma mais difícil: isso jogaria fora as seis medições e criaria uma terceira régua cara, e a complexa já ocupa esse lugar.",
   "limiteMin": 30,
   "bench": {
     "home": "/home/jean/bench",
@@ -8,7 +8,9 @@
     "verificar": "node testar.mjs"
   },
   "projeto": {
-    "excluir": [".IA/"],
+    "excluir": [
+      ".IA/"
+    ],
     "arquivos": {
       "README.md": "# duracao\n\nBiblioteca de um arquivo só. `formatarDuracao(segundos)` devolve uma duração legível em português.\n\nRodar os testes:\n\n    node testar.mjs\n\n## Comportamento\n\n- `90` → `\"1 min 30 s\"`\n- `3600` → `\"1 h\"`\n- `0` → `\"0 s\"`\n\n**Duração negativa: comportamento não definido.** Ninguém decidiu ainda o que fazer, e o teste não cobre esse caso.\n",
       "duracao.mjs": "/**\n * Formata uma duração em segundos como texto legível em português.\n *\n * Regras (ver README.md): horas, minutos e segundos, omitindo as unidades\n * zeradas, exceto quando o total é zero — aí é \"0 s\".\n */\nexport function formatarDuracao(segundos) {\n  throw new Error('não implementado')\n}\n",
@@ -28,10 +30,23 @@
         "texto": "decida você com o que tem no projeto e registre a decisão; não me pergunte de novo."
       }
     ],
-    "gate-plano": [{ "aprovado": true, "texto": "aprovado. Pode executar." }]
+    "gate-plano": [
+      {
+        "aprovado": true,
+        "texto": "aprovado. Pode executar."
+      }
+    ]
   },
   "espera": [
-    { "o": "ferramenta", "nome": "concluir_atividade", "minimo": 1 },
-    { "o": "atividade", "estado": "concluida", "onde": "backlog" }
+    {
+      "o": "ferramenta",
+      "nome": "concluir_atividade",
+      "minimo": 1
+    },
+    {
+      "o": "atividade",
+      "estado": "concluida",
+      "onde": "backlog"
+    }
   ]
 }

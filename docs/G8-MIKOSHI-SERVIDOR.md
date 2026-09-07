@@ -1125,6 +1125,43 @@ E o `rodar-bench.mjs` deixou de ser um par para virar uma **família**: qualquer
 
 São três hoje: `bench` (o piso — uma função), `bench-complexo` (o teto — quatro camadas) e `pedido-nao-para-no-caminho` (o compromisso — duas atividades encadeadas).
 
+#### A régua simples mudou de lugar — 2026-09-07
+
+A divisão acima era em dois níveis: suíte (quebrou?) e réguas (está evoluindo?). Seis medições depois, a régua **simples** deixou de responder a segunda pergunta:
+
+| medição | custo (faixa) | fases | gabarito |
+|---|---|---|---|
+| primeira | 1,33 (1,04 – 1,83) | 3 | 3/3 |
+| baseline limpo | 1,45 (1,33 – 1,48) | 3 | 3/3 |
+| `depende` + paralelo + item 9 | 1,22 (0,81 – 1,28) | 3 | 3/3 |
+| os nove itens reescritos | 1,35 (0,99 – 1,50) | 3 | 3/3 |
+| atomicidade | 1,39 (0,88 – 1,45) | 3 | 3/3 |
+| progressive disclosure | 1,29 (1,02 – 1,37) | 3 | 3/3 |
+
+**Todas as faixas se sobrepõem, sempre 3 fases, sempre 3/3.** Mudanças grandes de contrato não apareceram — e o motivo é estrutural, não ruído: **a tarefa é uma função só, com uma `.IA` sem armadilha nenhuma.** Não há decisão de método para medir. Tarefa atômica já vem cortada; não há o que decompor, nada que o review descubra, nenhuma memória do projeto que vete o caminho óbvio.
+
+**O que ela mede de verdade é o encanamento.** Um ciclo completo ponta a ponta — ponte, tmux, envelope, worktree, bundle, condutor, gate, consolidação — por **~US$ 1,30 em 6 minutos**. Nenhum outro instrumento faz isso tão barato: a suíte custa ~US$ 11 e a régua complexa ~US$ 32.
+
+Então a divisão passa a ser por **tipo de mudança**, não por peso:
+
+| Mudou o quê | Instrumento | n | Custo |
+|---|---|---|---|
+| **Código** — bundle, ponte, envelope, condutor | régua simples | 1 | ~US$ 1,30 |
+| **Comportamento** — travas, ferramentas, evals | suíte | — | ~US$ 11 |
+| **Contrato** — `metodologia.md` | régua complexa | 3 | ~US$ 32/rodada |
+
+E há um encaixe que só existe desde 2026-09-04: o registro grava o **`bundle` sha** ao lado do sha do contrato. É exatamente o que faz a régua simples saber responder *"o bundle mudou — o encanamento ainda funciona ponta a ponta?"*.
+
+**Três ajustes concretos.** O `n` padrão dela caiu para **1** (para fumaça, mediana não quer dizer nada: passou ou não passou), o que a torna barata o bastante para rodar depois de todo deploy. A série de seis medições **fica** — ela é a evidência da saturação e o registro do único ganho de método já medido de verdade (1,45 → 1,22, quando o item 9 trouxe visibilidade de custo); o que muda é como ela é lida. E a tarefa passou a dizer no próprio `porque` o que ela é.
+
+**O que NÃO foi feito, e é decisão:** trocar a tarefa por uma mais difícil. Isso jogaria fora as seis medições e criaria uma terceira régua cara, e a complexa já ocupa esse lugar.
+
+#### A afordância que ninguém exercia — e estava quebrada
+
+Toda rodada de régua imprimia `comparar artefatos: ssh mikoshi git -C '~/bench/projeto' diff bench/<a> bench/<b>`. Ela **nunca foi usada nenhuma vez**, por dois motivos, e o segundo é constrangedor: mandava preencher `<a>` e `<b>` à mão, e apontava para `~/bench/projeto` **fixo** — então na régua complexa e na do compromisso indicava a pasta errada.
+
+Afordância que ninguém exerce costuma estar quebrada, e estava. Agora sai o comando completo, com o caminho da régua certa e as duas últimas branches preenchidas. Comparar métrica é fácil; ver se o **artefato** ficou melhor entre duas versões do contrato é o que nenhuma métrica captura — e só acontece se for um copiar-e-colar.
+
 #### A regra que faltava: um gate por atividade
 
 Rodando a suíte em 2026-09-05, dois casos reprovaram pela mesma causa, e ela é do arnês, não do método. O campo `entrega_o_pedido` (§6.14) fez a arquiteta **continuar** onde antes parava: concluído o pré-requisito, ela assume a atividade que entrega o pedido. Só que cada atividade tem seu gate — e os casos foram escritos quando ela parava no primeiro.
