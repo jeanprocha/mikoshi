@@ -73,7 +73,7 @@ export type Aviso = {
    * o canal é um só — dois canais para "o Jean precisa saber disto" seria o
    * segundo caminho que diverge.
    */
-  tipo: 'concluida' | 'cancelada' | 'parada'
+  tipo: 'concluida' | 'cancelada' | 'parada' | 'conflito'
   /** Título para o Jean reconhecer, slug para achar a pasta. */
   atividade: { titulo: string; slug: string }
   /** Curto e legível por ele — é isto que a Mikoshi lhe mostra. */
@@ -878,7 +878,17 @@ export function criarFerramentasArquiteta(
             // de uma fase que entregou — foi assim que uma fase falhou em
             // silencio no primeiro eval do paralelo.
             const mudou = git(pasta, ['status', '--porcelain']).saida
-            git(pasta, ['commit', '-m', `fase ${fase.numero} (paralela)`, '--allow-empty'])
+            // O NOME da fase entra na mensagem (revisão de 2026-09-06): quem
+            // abrir `git log --all` durante um conflito precisa entender o que
+            // está vendo sem ir ao `PLAN.md`. O commit some no merge, mas é
+            // exatamente durante o conflito — quando ele NÃO some — que alguém
+            // vai lê-lo.
+            git(pasta, [
+              'commit',
+              '-m',
+              `fase ${fase.numero} (paralela): ${fase.nome}`,
+              '--allow-empty'
+            ])
             if (!mudou) {
               relato.push(
                 `**Fase ${fase.numero}** — NAO MUDOU NADA no projeto (o commit da worktree saiu vazio). O merge dela nao traz nada; trate como fase que nao entregou e leia o relato abaixo antes de marcar.
@@ -906,7 +916,40 @@ ${saida.value.resultado}`
             relato.push(`**Fase ${fase.numero}** — fundida.\n\n${saida.value.resultado}`)
           }
 
+          // A `.IA` DESCARTADA DEIXA DE SER SILENCIOSA (revisão de 2026-09-06).
+          //
+          // A cópia da `.IA` na worktree é de LEITURA: o que a fase escrever
+          // nela morre com a worktree, de propósito — conhecimento durável quem
+          // redige é a arquiteta (item 7), e duas fases paralelas produziriam
+          // duas versões divergentes sem forma de conciliar.
+          //
+          // O que estava errado não era o descarte: era ele acontecer sem
+          // ninguém saber. O contrato manda a fase dizer no resumo em vez de
+          // escrever, mas contrato é prosa e prosa se esquece — e a assimetria
+          // incomodava, porque no caso simétrico (o git não mostra a mudança) a
+          // gente MEDE e entrega ao revisor uma linha que ele não consegue
+          // omitir. Aqui confiávamos.
+          //
+          // `diff -rq` é barato e responde a pergunta que ninguém tinha: com que
+          // frequência isto acontece. Se nunca acender, a regra estava certa e o
+          // aviso sobra. Se acender sempre, a decisão está errada e o número diz.
+          const escreveramNaIA: number[] = []
           for (const { pasta, fase } of preparadas) {
+            const iaOriginal = join(opts.projeto.pasta, '.IA')
+            const iaDaFase = join(pasta, '.IA')
+            if (existsSync(iaOriginal) && existsSync(iaDaFase)) {
+              // `--no-index` compara duas pastas quaisquer, fora do controle do
+              // git — que é o caso, já que a `.IA` é ignorada. Ele sai != 0
+              // quando há diferença, então é a SAÍDA que interessa, não o `ok`.
+              const d = git(opts.projeto.pasta, [
+                'diff',
+                '--no-index',
+                '--name-only',
+                iaOriginal,
+                iaDaFase
+              ])
+              if (d.saida.trim()) escreveramNaIA.push(fase.numero)
+            }
             const r = git(opts.projeto.pasta, ['worktree', 'remove', '--force', pasta])
             if (!r.ok) {
               opts.emitir({
@@ -921,8 +964,29 @@ ${saida.value.resultado}`
           const aviso = conflitos.length
             ? `\n\n**${conflitos.length} fase(s) colidiram no merge (${conflitos.join(', ')}).** Você declarou independentes fases que não eram. Colha o conflito como evidência e crie uma fase de RESOLUÇÃO com acrescentar_fase, com os dois lados na instrução. Se o MESMO par colidir de novo depois disso, não crie outra fase de resolução: volte ao gate, porque aí o defeito é do plano, e replanejar é decisão do Jean.`
             : ''
+          const notaIA = escreveramNaIA.length
+            ? `\n\n**A(s) fase(s) ${escreveramNaIA.join(', ')} escreveram na \`.IA/\` da worktree, e isso foi DESCARTADO** — é o desenho (item 7: conhecimento durável quem redige é você). Mas descartado sem você saber seria perda silenciosa, então fica dito: leia o resumo delas procurando o que elas queriam registrar, e escreva você, se merecer ficar.`
+            : ''
+
+          // O CONFLITO PASSA A ALCANÇAR O JEAN JÁ NA PRIMEIRA VEZ (decisão dele,
+          // 2026-09-06). O limiar de escalada continua sendo DUAS colisões do
+          // mesmo par — colisão mecânica é comum e não merece um gate. O que
+          // mudou é que a primeira deixou de ser invisível: ela virava uma fase
+          // acrescentada indistinguível das outras na deriva.
+          //
+          // Vai pelo canal do aviso (item 2), que sobrevive ao app fechado e não
+          // espera resposta. Quando esta regra foi escrita esse canal não
+          // existia, e "voltar ao gate" era a única forma de alcançá-lo.
+          if (conflitos.length) {
+            const a = atividades.obterAtiva()
+            opts.avisar?.({
+              tipo: 'conflito',
+              atividade: { titulo: a?.titulo ?? '(sem título)', slug: a?.slug ?? '' },
+              texto: `As fases ${conflitos.join(' e ')} colidiram no merge — elas foram aprovadas no plano como independentes. A arquiteta vai resolver com uma fase nova; se o mesmo par colidir de novo, ela volta ao gate.`
+            })
+          }
           return texto(
-            `${relato.join('\n\n---\n\n')}${aviso}\n\n(Isto é o RELATO de cada executor — colha evidência POR FASE com observar_projeto antes de marcar_fase. O git diff do conjunto inteiro não diz qual fase fez o quê.)`
+            `${relato.join('\n\n---\n\n')}${aviso}${notaIA}\n\n(Isto é o RELATO de cada executor — colha evidência POR FASE com observar_projeto antes de marcar_fase. O git diff do conjunto inteiro não diz qual fase fez o quê.)`
           )
         }
       ),

@@ -84,7 +84,7 @@ export type PerguntaDaArquiteta = {
  */
 export type AvisoDaArquiteta = {
   id: string
-  tipo: 'concluida' | 'cancelada' | 'parada'
+  tipo: 'concluida' | 'cancelada' | 'parada' | 'conflito'
   texto: string
   atividade?: { titulo: string; slug: string }
   em?: string
@@ -167,7 +167,7 @@ type LinhaPonte = (
   | {
       event: 'aviso'
       id: string
-      tipo: 'concluida' | 'cancelada' | 'parada'
+      tipo: 'concluida' | 'cancelada' | 'parada' | 'conflito'
       texto: string
       atividade?: { titulo: string; slug: string }
     }
@@ -978,7 +978,13 @@ export class TrabalhoService {
       this.avisosEntregues.add(aviso.id)
     }
     const rotulo =
-      aviso.tipo === 'concluida' ? '✅' : aviso.tipo === 'cancelada' ? '⊘' : '⚠ sem progresso —'
+      aviso.tipo === 'concluida'
+        ? '✅'
+        : aviso.tipo === 'cancelada'
+          ? '⊘'
+          : aviso.tipo === 'conflito'
+            ? '⚔ conflito no merge —'
+            : '⚠ sem progresso —'
     this.registrarNoEspelho(projeto.apelido, {
       tipo: 'texto',
       em: quando(aviso),

@@ -4,7 +4,12 @@
 > parou o trabalho; tudo aqui precisa de decisão do Jean **antes de a Mikoshi
 > voltar a rodar atividade real**.
 
-## Decisões que eu tomei sozinho (revisar)
+## Decisões que eu tomei sozinho — REVISADAS pelo Jean em 2026-09-06
+
+As três foram apresentadas uma a uma, com recomendação, e as três foram
+**mantidas com ajuste**. O padrão que saiu da revisão é o mesmo nos dois
+primeiros casos, e vale como regra: **o problema nunca era a decisão, era ela
+acontecer em silêncio.**
 
 ### 1. Conflito de merge entre fases paralelas vira FASE NOVA
 
@@ -16,6 +21,20 @@ A regra: conflito → o merge para, a arquiteta colhe o conflito como evidência
 cria uma fase de resolução com `acrescentar_fase`. **Duas vezes no mesmo par de
 fases → volta ao gate**, porque aí o defeito é o plano ter mentido sobre
 independência, e isso é decisão de plano, não de execução.
+
+**Revisada e MANTIDA, com um acréscimo (2026-09-06).** O limiar de duas está
+certo: colisão mecânica é comum e não merece um gate — e o Jean já disse que não
+quer fadiga de aprovação. O que estava errado é a PRIMEIRA colisão ser invisível:
+ela virava uma fase acrescentada indistinguível das outras na deriva.
+
+Agora ela dispara um **aviso** (item 2 dos pontos fracos), do tipo `conflito`.
+Quando esta regra foi escrita esse canal não existia, e "voltar ao gate" era a
+única forma de alcançar o Jean; hoje dá para contar sem parar nada. É notícia,
+não pedido — ela já vai resolver com a fase nova.
+
+E vale registrar o que a revisão não conseguiu responder: **em nenhuma rodada
+até hoje um par colidiu duas vezes.** O caminho de escalada existe, está coberto
+pelo eval `paralelo-conflito`, e nunca disparou em uso real.
 
 ### 2. `.IA/` na worktree é cópia de LEITURA; o que a fase escrever nela é descartado
 
@@ -29,12 +48,49 @@ Escolhi: copia para ler, descarta o que for escrito lá. É coerente com o item 
 do contrato ("quem redige a história é você, não o executor"). O risco é uma
 fase que legitimamente precise anotar algo na `.IA` perder isso em silêncio.
 
+**Revisada e MANTIDA, com medição (2026-09-06).** O descarte está certo — fundir
+conhecimento durável automaticamente é pior, e a arquiteta é quem vê o ciclo
+inteiro. O que estava errado era ninguém saber que houve descarte.
+
+Havia uma assimetria que incomodava: no caso simétrico — o git não mostra a
+mudança — a ferramenta **mede** e entrega ao revisor uma linha que ele não
+consegue omitir (`caminhosInvisiveisAoGit`). Aqui a gente confiava na prosa do
+contrato, que manda a fase dizer no resumo em vez de escrever.
+
+Agora, antes de desfazer a worktree, um `git diff --no-index` compara a `.IA`
+dela com a original. Se a fase escreveu, o relato diz quais fases e manda a
+arquiteta ler o resumo delas procurando o que queriam registrar.
+
+Isso responde de graça a pergunta que ninguém tinha: **com que frequência isto
+acontece.** Nunca foi medido. Se em três meses não acender, a regra estava certa
+e o aviso sobra; se acender sempre, a decisão está errada e o número dirá.
+
 ### 3. A worktree commita sozinha
 
 Merge precisa de commit, e o contrato do executor proíbe commitar sem instrução.
 Resolvi com um commit MECÂNICO feito pela ferramenta (não pelo executor) na
 branch da fase, só para o merge existir. A consolidação de verdade continua
 sendo da arquiteta, no fim.
+
+**Revisada e MANTIDA (2026-09-06) — e aqui a revisão corrigiu a MINHA anotação,
+não o código.** Eu tinha registrado "polui o histórico" sem verificar a vida útil
+do commit. Três coisas que olhar de novo mostrou:
+
+1. O commit vive numa branch de worktree **descartada depois do merge**. Ele não
+   chega ao repositório do time.
+2. A alternativa que eu tinha listado — `--squash` — é **pior**, não empatada:
+   sem commit por fase, a evidência de qual fase entregou o quê some do
+   histórico, e é exatamente ela que o eval `paralelo` usa (`git logContem
+   ["funde a fase 1", "funde a fase 2"]`) para provar que as duas metades
+   chegaram.
+3. O commit mecânico **respeita** o contrato em vez de contorná-lo: o executor
+   continua proibido de commitar; quem commita é a máquina, para viabilizar um
+   mecanismo que ele nem sabe que existe.
+
+O único ajuste foi a **mensagem**, que passou a levar o nome da fase
+(`fase 3 (paralela): Migrar o domínio`). O commit some no merge — mas é
+justamente durante um conflito, quando ele NÃO some, que alguém vai lê-lo no
+`git log --all`.
 
 ## Achados durante a construção (já corrigidos, mas vale saber)
 

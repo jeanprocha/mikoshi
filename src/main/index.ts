@@ -521,7 +521,12 @@ ${pergunta.texto}`,
           ? 'concluiu a atividade'
           : aviso.tipo === 'cancelada'
             ? 'cancelou a atividade'
-            : 'está parada sem progresso'
+            : aviso.tipo === 'conflito'
+              ? // Notícia, não pedido: ela já vai resolver com uma fase nova. O
+                // Jean fica sabendo que aprovou como independentes duas fases
+                // que não eram — antes, isso só aparecia diluído na deriva.
+                'teve duas fases colidindo no merge'
+              : 'está parada sem progresso'
       emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
       abrirChat()
       enviarAoAgente(

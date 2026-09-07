@@ -21,7 +21,7 @@
 | 11 | ✅ O vigia não tem regressão nenhuma | médio | feito — 44 asserções, seis cenários |
 | 12 | ✅ O "pedido original" do gate não é o original | médio | feito — conserto extrativo |
 | 13 | ✅ Estado `'plano'` é fantasma; `'falhou'` é inalcançável | baixo | feito — os dois fora do tipo |
-| 14 | Três decisões da 8.7c tomadas sozinho, nunca revisadas | baixo | só decisão |
+| 14 | ✅ Três decisões da 8.7c tomadas sozinho, nunca revisadas | baixo | revisadas 2026-09-06 — as três mantidas com ajuste |
 | 15 | ✅ Papercuts do envelope | baixo | baixo — feito 2026-09-05 |
 | 16 | ✅ Espelho e pulso nunca vistos com o app rodando | baixo | feito 2026-09-06 — e achou o replay |
 | 17 | ✅ MCP encunhado sem explicação | baixo | fechado por **medição**: não estava aberto |
