@@ -69,7 +69,7 @@ Doze dos vinte e um itens foram fechados num ciclo só, pelo método que o Jean 
 - **Item 19** — nada a fazer até a compactação existir; a regra e o eval já estão escritos, à espera.
 - **Itens 14 e 16** — são do Jean: três decisões da 8.7c para revisar, e o teste do espelho com o app aberto.
 - **Item 20** — só a fundação. Falta a rotina com cadência e a proposta em changelog diffável que a §6.1 prescreve.
-- **O aceite real (8.8)** não avançou nada, e continua sendo o buraco maior: **a arquiteta nunca trabalhou num projeto que não fosse um brinquedo nosso.**
+- **O aceite real (8.8)** não avançou nada, e continua sendo o buraco maior: **a arquiteta nunca trabalhou num projeto que não fosse um brinquedo nosso.** Em 2026-09-07 o Jean decidiu que, se vamos trabalhar no DKT, o ambiente é configurado direito — banco e VPN. O que isso reverte, o que já estava planejado e o que ainda precisa de resposta estão em [G8.8-AMBIENTE-DKT.md](G8.8-AMBIENTE-DKT.md).
 
 
 ### Uma coisa que rodar o app achou, e que não estava na lista
