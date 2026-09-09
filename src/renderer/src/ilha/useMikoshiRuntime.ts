@@ -110,7 +110,12 @@ export function useMikoshiRuntime(): {
     gravadorRef.current = g
   }
   if (!reprodutorRef.current) {
-    reprodutorRef.current = new Reprodutor(setFalando)
+    // G.10.3 (docs/G10-CONVERSA.md §10.3): o segundo callback avisa o main
+    // qual sentença tocou até o fim — o transporte (IPC ou WS) é quem sabe
+    // levar isso até `src/main/index.ts`, este hook só encaminha.
+    reprodutorRef.current = new Reprodutor(setFalando, (turnoId, sentenca) =>
+      transporteIpc.sentencaTocada(turnoId, sentenca)
+    )
   }
   if (!ouvinteRef.current) {
     ouvinteRef.current = new OuvinteDoPc(setNivelPc)
@@ -248,10 +253,10 @@ export function useMikoshiRuntime(): {
           void alternarGravacao()
           break
         case 'voz-audio':
-          reprodutorRef.current?.enfileirar(base64ParaBuffer(evt.audioBase64))
+          reprodutorRef.current?.enfileirar(base64ParaBuffer(evt.audioBase64), evt.turnoId, evt.sentenca)
           break
         case 'voz-silenciar':
-          reprodutorRef.current?.silenciar()
+          reprodutorRef.current?.silenciar(evt.turnoCortado)
           break
         case 'voz-transcrito-parcial':
           setTranscritoParcial(evt.texto)

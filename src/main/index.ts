@@ -45,6 +45,7 @@ import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
 import { TunelCabine } from './tunelCabine'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
+import { FalaOuvida } from './falaOuvida'
 // [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
 import type { MikoshiEvent, ResumoAtividade } from '../shared/types'
 import { ServidorMesa, type ManipuladorCanal } from './mesa'
@@ -115,6 +116,19 @@ let divisor = new DivisorDeSentencas()
 let mudo = false
 let tray: Tray | null = null
 let saindoDeVerdade = false
+// O que foi REALMENTE ouvido, por turno (G.10.3, docs/G10-CONVERSA.md §10.3)
+// — ver falaOuvida.ts para o porquê.
+const falaOuvida = new FalaOuvida()
+/**
+ * A nota que `cortar()` deixa para a PRÓXIMA pergunta, quando o corte
+ * aconteceu antes do modelo saber que foi cortado (G.10.3). Uso único: o
+ * `linhaDeContexto` de `criarAgente()`, mais abaixo, lê e zera — o Agent SDK
+ * não tem como editar uma mensagem já enviada na sessão (investigado contra
+ * `sdk.d.ts`: `rewindFiles` só desfaz ARQUIVOS, não texto de conversa), então
+ * o caminho é o mesmo hook `UserPromptSubmit` que `contexto.linhaParaTurno()`
+ * já usa — não um mecanismo novo e frágil por cima da sessão.
+ */
+let notaDeInterrupcaoPendente: string | null = null
 
 /**
  * A janela principal virou a ilha (docs/G7.7-OVERLAY.md): cobre a tela toda,
@@ -413,7 +427,10 @@ async function falar(texto: string, turnoId: string): Promise<void> {
   if (mudo || !voz?.pronto || contexto?.discreto) return
   try {
     const { audio, format } = await voz.falar(texto, turnoId)
-    emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format })
+    // turnoId + sentenca (G.10.1/G.10.3): o reprodutor usa o primeiro para
+    // recusar áudio de um turno já cortado, e devolve o segundo quando esta
+    // sentença tocar até o fim (ver reprodutor.ts, useMikoshiRuntime.ts).
+    emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format, turnoId, sentenca: texto })
     if (marcosVoz) {
       const m = marcosVoz
       marcosVoz = null
@@ -458,8 +475,10 @@ let sentencasFaladas = 0
 function falarSentenca(sentenca: string): void {
   sentencasFaladas++
   if (sentencasFaladas < MAX_SENTENCAS_FALADAS) {
+    falaOuvida.gerou(turnoDeVozAtual) // G.10.3: só conta o que de fato vai para falar()
     void falar(sentenca, turnoDeVozAtual)
   } else if (sentencasFaladas === MAX_SENTENCAS_FALADAS) {
+    falaOuvida.gerou(turnoDeVozAtual)
     void falar('O resto está no chat.', turnoDeVozAtual)
   }
 }
@@ -476,7 +495,61 @@ function alimentarFala(evt: MikoshiEvent): void {
     const resto = divisor.finalizar()
     if (resto) falarSentenca(resto)
     sentencasFaladas = 0
+    // G.10.3: sem corte, a contabilidade "geradas vs ouvidas" deste turno não
+    // serve para mais nada — só cresceria para sempre (um turnoId novo por
+    // turno, pela vida do processo; mesmo cuidado do comentário de
+    // `filasFala` em voice.ts). O atraso dá tempo da ÚLTIMA sentença (o
+    // `resto` acima, se houver) terminar a viagem até o TTS e voltar
+    // confirmada pelo reprodutor — limpar na hora faria ela reaparecer
+    // sozinha no mapa um instante depois, por um aviso atrasado.
+    const turnoQueTerminou = turnoDeVozAtual
+    setTimeout(() => falaOuvida.esquecer(turnoQueTerminou), 15_000)
   }
+}
+
+/**
+ * O CORTE (G.10.1 + G.10.3, docs/G10-CONVERSA.md §10.1/§10.3) — os três
+ * jeitos de interromper (nome, Ctrl+Alt+P, botão) convergem AQUI, e só
+ * aqui: uma função só para os três, para nunca existir um quarto caminho
+ * que esqueça um dos passos (§0.3.2 — nunca um segundo lugar declarando a
+ * mesma verdade).
+ *
+ * Até 2026-09-09 (achado do G.10 §3a) só o Ctrl+Alt+P e o botão chamavam
+ * `agent.interrupt()`; o barge-in por nome só mandava `voz-silenciar` — o
+ * turno do modelo seguia rodando por trás, o divisor seguia fechando
+ * sentenças, e a Mikoshi voltava a falar sozinha alguns segundos depois de
+ * ter sido cortada.
+ *
+ * Ordem importa:
+ * 1. Corta o MODELO primeiro — para de gerar mais texto para falar.
+ * 2. Descarta o fragmento pendente do divisor SEM falar (`finalizar()` é
+ *    chamado só pelo efeito colateral de limpar o buffer; o retorno dele é
+ *    ignorado de propósito — é o que impede a última sentença incompleta
+ *    de escapar pela boca dela depois do corte já ter sido anunciado).
+ * 3. Lê o que foi EFETIVAMENTE ouvido daquele turno (`falaOuvida.cortar`,
+ *    que também esquece a contabilidade — depois do corte ela não serve
+ *    para nada) e, se sobrou algo gerado que ele não ouviu por completo,
+ *    guarda a nota para a PRÓXIMA pergunta (consumida uma vez em
+ *    `criarAgente`, `linhaDeContexto`, mais abaixo).
+ * 4. Só então avisa o renderer — com o `turnoId` cortado — para o
+ *    REPRODUTOR (não só o main) recusar áudio daquele turno que ainda
+ *    esteja a caminho (10.1: `silenciar()` sozinho não deixava marca
+ *    persistente; ver reprodutor.ts).
+ */
+function cortar(motivo: 'nome' | 'panico' | 'botao'): void {
+  const turnoId = turnoDeVozAtual
+  void agent?.interrupt()
+  divisor.finalizar() // descarta o fragmento pendente — o retorno NUNCA é falado
+  const { geradas, ouvidas, ultimaOuvida } = falaOuvida.cortar(turnoId)
+  if (geradas > 0) {
+    auditoria.write('fala-interrompida', { motivo, turnoId, geradas, ouvidas, ultimaOuvida })
+    if (ouvidas < geradas) {
+      notaDeInterrupcaoPendente = ultimaOuvida
+        ? `sua resposta anterior foi interrompida; o Jean ouviu só até: «${ultimaOuvida}»`
+        : 'sua resposta anterior foi interrompida antes de o Jean ouvir qualquer parte dela'
+    }
+  }
+  emitToRenderer({ kind: 'voz-silenciar', turnoCortado: turnoId })
 }
 
 /**
@@ -1033,7 +1106,20 @@ ${aviso.texto}`,
       resumeSessionId,
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
-      linhaDeContexto: () => contexto?.linhaParaTurno() ?? '',
+      // G.10.3 (docs/G10-CONVERSA.md §10.3): acrescenta, uso único, a nota de
+      // que a resposta anterior foi cortada e até onde o Jean ouviu — o
+      // MESMO hook que já injeta "[agora: ...]" (`contexto.linhaParaTurno`),
+      // porque o Agent SDK não tem como editar a mensagem já enviada na
+      // sessão (ver o comentário de `notaDeInterrupcaoPendente`). Zera na
+      // leitura: a nota vale só para a PERGUNTA seguinte ao corte, nunca
+      // para as de depois.
+      linhaDeContexto: () => {
+        const base = contexto?.linhaParaTurno() ?? ''
+        if (!notaDeInterrupcaoPendente) return base
+        const nota = notaDeInterrupcaoPendente
+        notaDeInterrupcaoPendente = null
+        return base ? `${base} [${nota}]` : `[${nota}]`
+      },
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
       emit: (evt) => {
         registrador?.observar(evt)
@@ -1091,13 +1177,11 @@ ${aviso.texto}`,
   // agente, a fala e uma gravacao que porventura esteja rolando no renderer.
   const registrouPanico = globalShortcut.register('CommandOrControl+Alt+P', () => {
     auditoria.write('panico')
-    void agent?.interrupt()
+    cortar('panico')
     trabalho.interromperTudo()
     // Encerrar a sessão de controle é o mais urgente aqui: interromper o
     // turno não impediria uma ação de mouse/teclado já autorizada de seguir.
     computador?.encerrarSessao('pânico')
-    divisor.finalizar()
-    emitToRenderer({ kind: 'voz-silenciar' })
     emitToRenderer({ kind: 'panico' })
   })
   if (!registrouPanico) {
@@ -1363,7 +1447,7 @@ ${aviso.texto}`,
         if (!chamou) return
 
         emitToRenderer({ kind: 'acordou' }) // o HUD pulsa o "oi?" independente do que vier a seguir
-        emitToRenderer({ kind: 'voz-silenciar' }) // barge-in: cala na hora
+        cortar('nome') // barge-in: corta o modelo de verdade, não só a fala (G.10.1)
         const encerrar = !comando || ehEncerramento(comando)
 
         if (duranteFala && encerrar) {
@@ -1409,6 +1493,15 @@ ${aviso.texto}`,
       definirMudo(payload === true)
     },
 
+    // G.10.3 (docs/G10-CONVERSA.md §10.3): só o REPRODUTOR sabe se uma
+    // sentença tocou até o FIM — este canal é a única fonte dessa verdade
+    // (§0.3.2, nunca duplicada aqui no main). Só-local: a mesa nunca monta
+    // um Reprodutor (useMikoshiRuntime.ts é exclusivo da Ilha).
+    'voz:sentenca-tocada': (payload) => {
+      const { turnoId, sentenca } = (payload ?? {}) as { turnoId?: string; sentenca?: string }
+      if (typeof turnoId === 'string' && typeof sentenca === 'string') falaOuvida.ouviu(turnoId, sentenca)
+    },
+
     'chat:send': (payload) => {
       const text = payload as string
       if (typeof text !== 'string' || !text.trim()) return
@@ -1433,10 +1526,8 @@ ${aviso.texto}`,
     },
 
     'chat:interrupt': () => {
-      void agent?.interrupt()
+      cortar('botao')
       computador?.encerrarSessao('turno interrompido')
-      divisor.finalizar() // descarta o texto pendente: não falar o que foi cortado
-      emitToRenderer({ kind: 'voz-silenciar' })
     },
 
     'chat:nova-conversa': () => void comecarNovaConversa()
@@ -1452,6 +1543,7 @@ ${aviso.texto}`,
     'voz:audio-parcial',
     'voz:ambiente',
     'voz:pc-capturado',
+    'voz:sentenca-tocada',
     'config:autostart',
     'config:pedir-autostart',
     'trabalho:assumir-cabine'

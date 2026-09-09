@@ -27,6 +27,9 @@ const mikoshi: MikoshiApi = {
   definirMudo: (mudo) => {
     ipcRenderer.send('voz:mudo', mudo)
   },
+  sentencaTocada: (turnoId, sentenca) => {
+    ipcRenderer.send('voz:sentenca-tocada', { turnoId, sentenca })
+  },
   novaConversa: () => {
     ipcRenderer.send('chat:nova-conversa')
   },

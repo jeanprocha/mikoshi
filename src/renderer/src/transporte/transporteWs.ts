@@ -17,6 +17,9 @@ const CANAL = {
   enviarAmbiente: 'voz:ambiente',
   responderCapturaPc: 'voz:pc-capturado',
   definirMudo: 'voz:mudo',
+  // soLocal no servidor (a mesa nunca monta um Reprodutor — useMikoshiRuntime.ts
+  // é exclusivo da Ilha) — implementado só para o tipo `Transporte` ficar completo.
+  sentencaTocada: 'voz:sentenca-tocada',
   novaConversa: 'chat:nova-conversa',
   pedirAutostart: 'config:pedir-autostart',
   definirAutostart: 'config:autostart',
@@ -187,6 +190,7 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     responderCapturaPc: (id, pcm) =>
       enviar(CANAL.responderCapturaPc, { id, pcm: pcm ? bufferParaBase64(pcm) : null }),
     definirMudo: (mudo) => enviar(CANAL.definirMudo, mudo),
+    sentencaTocada: (turnoId, sentenca) => enviar(CANAL.sentencaTocada, { turnoId, sentenca }),
     novaConversa: () => enviar(CANAL.novaConversa),
     pedirAutostart: () => enviar(CANAL.pedirAutostart),
     definirAutostart: (ligado) => enviar(CANAL.definirAutostart, ligado),

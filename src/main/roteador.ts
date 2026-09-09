@@ -134,7 +134,83 @@ const PEDIU_RAPIDO = /\b(?:r[áa]pido|resumid[oa]|resposta\s+curta|s[óo]\s+me\s
 const MULTIPLOS_PASSOS =
   /\b(?:daqui\s+a|em\s+\d+\s+(?:minuto|hora|dia)|depois\s+(?:de|que)|primeiro.*(?:depois|ent[ãa]o)|e\s+(?:depois|ent[ãa]o)\b|compar|entre\s+.*\s+e\s+|calcul|quanto\s+(?:tempo|falta)|diferen[çc]a\s+entre)/i
 
-export type Palpite = { complexidade: Complexidade; motivo: string; fixado: boolean }
+/**
+ * O ESFORÇO (G.10.4, docs/G10-CONVERSA.md §10.4) — o roteador já escolhia o
+ * MODELO pela complexidade; até 2026-09-09 nada escolhia o esforço, e todo
+ * turno rodava no padrão do SDK (esforço alto, raciocínio adaptativo). O
+ * achado do G.10 §2 mediu 2,1 a 3,3 s até o primeiro token, e 80% dessa
+ * espera é o modelo pensando antes de dizer "bom dia" — pagar reflexão alta
+ * numa conversa falada é o oposto do que uma resposta rápida pede.
+ *
+ * `EffortLevel` do SDK aceita mais tiers (`xhigh`, `max`) que este mapa não
+ * usa — os três bastam para acompanhar `Complexidade`, e usar só três é o
+ * que faz a tabela abaixo ficar auditável de cabeça.
+ */
+export type Esforco = 'low' | 'medium' | 'high'
+
+const ESFORCO_POR_COMPLEXIDADE: Record<Complexidade, Esforco> = {
+  baixa: 'low',
+  media: 'medium',
+  alta: 'high'
+}
+
+const ORDEM_ESFORCO: Esforco[] = ['low', 'medium', 'high']
+
+/**
+ * Turno por voz PUXA O ESFORÇO PARA BAIXO um tier (decisão do Jean, §10.4):
+ * "latência percebida vale mais que profundidade numa conversa falada". Um
+ * turno de texto usa o esforço cheio da complexidade; um turno por voz nunca
+ * passa de 'medium', mesmo numa tarefa 'alta' — ela ainda escala para o Opus
+ * (a FERRAMENTA continua correta), só pensa mais rápido antes de responder.
+ * `baixa` já está no piso ('low') e não desce mais — não existe tier abaixo.
+ */
+export function esforcoDe(complexidade: Complexidade, porVoz: boolean): Esforco {
+  const base = ESFORCO_POR_COMPLEXIDADE[complexidade]
+  if (!porVoz) return base
+  const idx = ORDEM_ESFORCO.indexOf(base)
+  return ORDEM_ESFORCO[Math.max(0, idx - 1)]
+}
+
+/**
+ * Nem todo modelo aceita o parâmetro `effort` — achado do G.10 (2026-09-09):
+ * o Haiku 4.5 RECUSA a chamada com erro quando ele é enviado. O SDK expõe
+ * `ModelInfo.supportsEffort` (sdk.d.ts), mas só em runtime, por uma chamada
+ * de rede (`query.supportedModels()`) que não dá para fazer ANTES de montar
+ * as opções de `query()` sem atrasar todo turno — o próprio problema que a
+ * 10.4 existe para resolver. Por isso a lista aqui é ESTÁTICA e por
+ * confirmação, não por suposição (falha fechada, mesmo espírito do
+ * `risco.ts`): Sonnet 5 e Opus 5 entram porque são os ÚNICOS outros modelos
+ * que `MODELO_POR_COMPLEXIDADE` usa — excluir os dois também deixaria a
+ * 10.4 inteira sem efeito prático, já que 'baixa' (Haiku) nunca aceitaria o
+ * parâmetro de qualquer jeito. Um modelo novo que entrar no roteador algum
+ * dia começa DE FORA desta lista, por desenho — precisa ser confirmado e
+ * acrescentado de propósito, nunca herdar suporte por semelhança de nome.
+ */
+const MODELOS_COM_EFFORT = new Set(['claude-sonnet-5', 'claude-opus-5'])
+
+export function modeloAceitaEsforco(modelo: string): boolean {
+  return MODELOS_COM_EFFORT.has(modelo)
+}
+
+/** Modelo + esforço para uma complexidade — uma verdade só (§0.3.2), usada tanto no palpite inicial quanto na escalada por ferramenta (agent.ts). `esforco` já sai `null` quando o modelo não aceita o parâmetro. */
+export function decidirRoteamento(
+  complexidade: Complexidade,
+  porVoz: boolean
+): { modelo: string; esforco: Esforco | null } {
+  const modelo = modeloDe(complexidade)
+  const esforco = modeloAceitaEsforco(modelo) ? esforcoDe(complexidade, porVoz) : null
+  return { modelo, esforco }
+}
+
+/**
+ * O marcador que `index.ts` (`MARCADOR_VOZ`) grudou no fim do texto quando a
+ * pergunta foi dita em voz alta — mesma regex que já stripava o marcador
+ * aqui dentro antes da 10.4, agora também a fonte de `porVoz` (ver o
+ * comentário de `palpitarComplexidade`).
+ */
+const MARCADOR_VOZ_SUFIXO = /\s*\[voz\]\s*$/
+
+export type Palpite = { complexidade: Complexidade; motivo: string; fixado: boolean; porVoz: boolean }
 
 function escaparRegex(texto: string): string {
   return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -177,15 +253,22 @@ function mencionaProjeto(texto: string, apelidos: string[]): string | null {
  *
  * `fixado` marca o caso em que o Jean pediu o modelo explicitamente; aí a
  * escalada por ferramenta não deve mexer.
+ *
+ * `porVoz` (G.10.4) é lido do MESMO marcador que já era stripado aqui antes
+ * de qualquer análise (`MARCADOR_VOZ` de index.ts, ` [voz]` no fim do texto)
+ * — uma verdade só (§0.3.2): em vez de index.ts guardar à parte "isto veio
+ * por voz" e o roteador reconhecer o marcador para outra coisa (removê-lo do
+ * texto), esta função lê o mesmo marcador nos dois sentidos.
  */
 export function palpitarComplexidade(texto: string, apelidosDeProjetos: string[] = []): Palpite {
-  const t = texto.replace(/\s*\[voz\]\s*$/, '').trim()
+  const porVoz = MARCADOR_VOZ_SUFIXO.test(texto)
+  const t = texto.replace(MARCADOR_VOZ_SUFIXO, '').trim()
 
   if (PEDIU_CAPRICHO.test(t)) {
-    return { complexidade: 'alta', motivo: 'o Jean pediu capricho', fixado: true }
+    return { complexidade: 'alta', motivo: 'o Jean pediu capricho', fixado: true, porVoz }
   }
   if (PEDIU_RAPIDO.test(t)) {
-    return { complexidade: 'baixa', motivo: 'o Jean pediu rapidez', fixado: true }
+    return { complexidade: 'baixa', motivo: 'o Jean pediu rapidez', fixado: true, porVoz }
   }
   // Delegação a projeto registrado VENCE os sinais técnicos de propósito:
   // "cria um componente no dkt" menciona código, mas quem vai criar é o
@@ -194,18 +277,23 @@ export function palpitarComplexidade(texto: string, apelidosDeProjetos: string[]
   // o caso raro de ela resolver agir localmente em vez de delegar.
   const projeto = mencionaProjeto(t, apelidosDeProjetos)
   if (projeto) {
-    return { complexidade: 'baixa', motivo: `delega ao projeto "${projeto}" (o executor pensa)`, fixado: false }
+    return {
+      complexidade: 'baixa',
+      motivo: `delega ao projeto "${projeto}" (o executor pensa)`,
+      fixado: false,
+      porVoz
+    }
   }
   if (SINAIS_TECNICOS.test(t)) {
-    return { complexidade: 'media', motivo: 'menciona código', fixado: false }
+    return { complexidade: 'media', motivo: 'menciona código', fixado: false, porVoz }
   }
   // "projeto", "função", "teste" sozinhos são palavra de conversa. Só valem
   // como sinal forte acompanhados de um verbo de ação.
   if (SUBSTANTIVO_FRACO.test(t) && VERBO_DE_ACAO.test(t)) {
-    return { complexidade: 'media', motivo: 'pede ação sobre o projeto', fixado: false }
+    return { complexidade: 'media', motivo: 'pede ação sobre o projeto', fixado: false, porVoz }
   }
   if (MULTIPLOS_PASSOS.test(t)) {
-    return { complexidade: 'media', motivo: 'exige passo intermediário', fixado: false }
+    return { complexidade: 'media', motivo: 'exige passo intermediário', fixado: false, porVoz }
   }
-  return { complexidade: 'baixa', motivo: 'padrão leve, sobe se precisar', fixado: false }
+  return { complexidade: 'baixa', motivo: 'padrão leve, sobe se precisar', fixado: false, porVoz }
 }

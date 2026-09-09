@@ -79,8 +79,26 @@ export type MikoshiEvent =
    * final). A barra de voz mostra em cinza; nunca vira mensagem no chat.
    */
   | { kind: 'voz-transcrito-parcial'; texto: string }
-  | { kind: 'voz-audio'; audioBase64: string; formato: string }
-  | { kind: 'voz-silenciar' }
+  /**
+   * `turnoId` (G.10.1, docs/G10-CONVERSA.md §10.1) é o mesmo id de
+   * `voice.ts`/`filasFala` — reusado, não um segundo identificador
+   * (§0.3.2): é o que deixa o Reprodutor recusar áudio de um turno já
+   * cortado mesmo que ele chegue DEPOIS do 'voz-silenciar' (a viagem
+   * main→sidecar→renderer é assíncrona). `sentenca` (G.10.3, §10.3) é o
+   * texto que este áudio fala — o Reprodutor devolve ao main, pelo canal
+   * 'voz:sentenca-tocada', qual foi a última que tocou até o FIM; sem
+   * carregar o texto aqui não haveria como ele dizer qual.
+   */
+  | { kind: 'voz-audio'; audioBase64: string; formato: string; turnoId: string; sentenca: string }
+  /**
+   * `turnoCortado` (G.10.1), quando presente, é o `turnoId` que acabou de
+   * ser interrompido — liga o MODO CORTADO POR TURNO no Reprodutor (áudio
+   * daquele turno específico passa a ser recusado, ver reprodutor.ts).
+   * Ausente nos usos que não são um CORTE de verdade (mudo, nova conversa):
+   * aí é só "para o que estiver tocando e esvazia a fila", sem marcar
+   * turno nenhum.
+   */
+  | { kind: 'voz-silenciar'; turnoCortado?: string }
   /** A Mikoshi pediu para escutar o PC (ferramenta `ouvir_o_pc`). */
   | { kind: 'voz-capturar-pc'; id: string; segundos: number }
   /** Um sentido dela ligou/desligou — para o indicador na UI. */
@@ -212,6 +230,13 @@ export type MikoshiApi = {
   responderCapturaPc: (id: string, pcm: ArrayBuffer | null) => void
   /** Liga/desliga a fala da Mikoshi. */
   definirMudo: (mudo: boolean) => void
+  /**
+   * G.10.3 (docs/G10-CONVERSA.md §10.3): o Reprodutor confirma que UMA
+   * sentença tocou até o FIM (nunca a que foi cortada no meio — ver
+   * reprodutor.ts). Só-local (CANAIS_SO_LOCAIS em index.ts): a mesa nunca
+   * monta um Reprodutor (useMikoshiRuntime.ts é exclusivo da Ilha).
+   */
+  sentencaTocada: (turnoId: string, sentenca: string) => void
   /** Encerra a sessão atual do agente; a memória em arquivo continua intacta. */
   novaConversa: () => void
   /** Pede o estado atual de "iniciar com o Windows" (vem via evento 'autostart'). */

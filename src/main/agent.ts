@@ -17,13 +17,30 @@ import { secaoDaPersona } from './persona'
 import { classificar, tornarNaoBloqueante } from './risco'
 import {
   complexidadeDaFerramenta,
+  decidirRoteamento,
   maiorComplexidade,
-  modeloDe,
   palpitarComplexidade,
-  type Complexidade
+  type Complexidade,
+  type Esforco
 } from './roteador'
 
 const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
+
+/**
+ * G.10.4 (docs/G10-CONVERSA.md §10.4) mexeu em `effort`, e deliberadamente
+ * NÃO em `thinking`/`maxThinkingTokens`. O SDK documenta que `effort`
+ * "Works with adaptive thinking to guide thinking depth" (sdk.d.ts,
+ * `Options.effort`) — ou seja, baixar o esforço já reduz o raciocínio sem
+ * precisar tocar no `thinking` separadamente. Forçar `thinking: {type:
+ * 'disabled'}` por cima disso é o tipo de mudança que o Jean pediu para
+ * tratar com cuidado (§0 do G10-CONVERSA.md, "errar aqui quebra turno"): o
+ * SDK marca `maxThinkingTokens` como deprecated e avisa que em modelos como
+ * Opus 4.6 ele passou a ser só on/off, o que sugere comportamento por
+ * modelo que este arquivo não tem como confirmar sem rodar contra a API de
+ * verdade — e um turno de voz que quebra por um parâmetro mal combinado
+ * custa mais do que os milissegundos que `thinking` sozinho economizaria
+ * depois que `effort` já está baixo. Fica como está.
+ */
 
 /**
  * Modelo fixo, quando o Jean quer um só.
@@ -184,7 +201,18 @@ export class AgentService {
   /** Complexidade do turno em andamento — sobe, nunca desce (ver roteador.ts). */
   private complexidadeAtual: Complexidade = 'media'
   private modeloAtual = MODELO_PADRAO
+  /** `null` = sem `effort` explícito (modelo não aceita, ou ainda não roteado — ver roteador.ts, `modeloAceitaEsforco`). */
+  private esforcoAtual: Esforco | null = null
   private modeloFixadoPeloJean = false
+  /**
+   * G.10.4 (docs/G10-CONVERSA.md §10.4): o turno é por voz? Lido do MESMO
+   * marcador ` [voz]` que `palpitarComplexidade` já reconhecia (ver
+   * `Palpite.porVoz`, roteador.ts) — guardado aqui porque a escalada por
+   * FERRAMENTA (`rotearPelaFerramenta`) acontece no meio do turno, sem
+   * acesso ao texto original, mas precisa saber se ainda vale puxar o
+   * esforço para baixo.
+   */
+  private porVozAtual = false
   /** Troca de modelo em voo: a mensagem só pode sair depois que ela terminar. */
   private trocaPendente: Promise<void> = Promise.resolve()
   /** Acumulado que o SDK já reportou nesta sessão — a base do delta por turno. */
@@ -222,7 +250,8 @@ export class AgentService {
     const palpite = palpitarComplexidade(texto, this.opts.apelidosDeProjetos?.() ?? [])
     this.complexidadeAtual = palpite.complexidade
     this.modeloFixadoPeloJean = palpite.fixado
-    this.trocaPendente = this.aplicarModelo(modeloDe(palpite.complexidade), palpite.motivo)
+    this.porVozAtual = palpite.porVoz
+    this.trocaPendente = this.aplicarRoteamento(palpite.complexidade, palpite.motivo)
   }
 
   /**
@@ -235,21 +264,40 @@ export class AgentService {
     const nova = maiorComplexidade(this.complexidadeAtual, complexidadeDaFerramenta(ferramenta))
     if (nova === this.complexidadeAtual) return
     this.complexidadeAtual = nova
-    this.trocaPendente = this.aplicarModelo(modeloDe(nova), `vai usar ${ferramenta}`)
+    this.trocaPendente = this.aplicarRoteamento(nova, `vai usar ${ferramenta}`)
   }
 
-  private async aplicarModelo(modelo: string, motivo: string): Promise<void> {
-    if (modelo === this.modeloAtual) return
+  /**
+   * Troca MODELO e ESFORÇO juntos (G.10.4, docs/G10-CONVERSA.md §10.4) — a
+   * mesma decisão, nunca dois lugares (§0.3.2): `decidirRoteamento`
+   * (roteador.ts) é quem sabe o mapa complexidade→modelo→esforço, e também
+   * qual modelo aceita o parâmetro `effort` (Haiku 4.5 não aceita e retorna
+   * erro — achado do G.10, 2026-09-09). Como a tabela de modelo por
+   * complexidade só sobe e é estritamente crescente, um `esforco` diferente
+   * do atual SEMPRE vem acompanhado de um `modelo` diferente também — não
+   * existe "só o esforço mudou" dentro do mesmo turno.
+   */
+  private async aplicarRoteamento(complexidade: Complexidade, motivo: string): Promise<void> {
+    const { modelo, esforco } = decidirRoteamento(complexidade, this.porVozAtual)
+    if (modelo === this.modeloAtual && esforco === this.esforcoAtual) return
     const anterior = this.modeloAtual
     this.modeloAtual = modelo
-    this.log.write('roteador', { de: anterior, para: modelo, motivo })
+    this.esforcoAtual = esforco
+    this.log.write('roteador', { de: anterior, para: modelo, motivo, esforco, porVoz: this.porVozAtual })
     this.opts.emit({ kind: 'modelo-trocado', modelo, motivo })
-    // Sessão ainda não iniciou: o modelo entra direto nas opções do query().
+    // Sessão ainda não iniciou: modelo e esforço entram direto nas opções do query().
     if (!this.q) return
     try {
       await this.q.setModel(modelo)
+      // `applyFlagSettings` é o caminho mid-sessão para `effort` — mesmo
+      // padrão de `setModel` para o modelo (sdk.d.ts, `Query.applyFlagSettings`,
+      // campo `effortLevel`). `null` limpa um esforço explícito anterior;
+      // nunca deveria ser preciso aqui (a escalada só sobe, e uma vez que o
+      // turno saiu de 'baixa'/Haiku ele não volta), mas é o valor correto se
+      // algum dia acontecer.
+      await this.q.applyFlagSettings({ effortLevel: esforco })
     } catch (err) {
-      this.log.write('roteador-erro', { modelo, erro: String(err) })
+      this.log.write('roteador-erro', { modelo, esforco, erro: String(err) })
     }
   }
 
@@ -428,6 +476,11 @@ export class AgentService {
       prompt: this.userMessages(),
       options: {
         model: this.modeloAtual,
+        // G.10.4: `effort` só entra quando `aplicarRoteamento` já confirmou
+        // que `this.modeloAtual` aceita o parâmetro — omitir a chave (em vez
+        // de mandar `undefined`) é o mesmo cuidado de `mcpServers` um pouco
+        // abaixo neste mesmo objeto.
+        ...(this.esforcoAtual ? { effort: this.esforcoAtual } : {}),
         cwd: this.opts.workspaceDir,
         systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria, persona),
         includePartialMessages: true,

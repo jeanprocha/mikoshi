@@ -3,19 +3,61 @@
  *
  * O TTS entrega uma sentença por vez; a fila garante que toquem em ordem,
  * sem sobreposição, e que um barge-in silencie tudo na hora.
+ *
+ * G.10.1 (docs/G10-CONVERSA.md §10.1) acrescentou o MODO CORTADO POR TURNO:
+ * até 2026-09-09, `silenciar()` esvaziava a fila e parava o que estava
+ * tocando, mas não deixava marca nenhuma — um áudio que já estivesse a
+ * caminho do main para o renderer (a viagem passa por sidecar Python e IPC,
+ * nada disso é instantâneo) ainda era enfileirado e tocava alguns segundos
+ * DEPOIS do corte, como se ela tivesse voltado a falar sozinha. Agora
+ * `silenciar(turnoId)` marca aquele turno como cortado, e `enfileirar`
+ * recusa qualquer áudio que chegue depois com o MESMO `turnoId` — um turno
+ * NOVO (id diferente, ver `novoTurnoDeVoz` em index.ts) nunca é afetado, o
+ * que é o que mantém o "Oi?" do wake word e a resposta do turno seguinte
+ * funcionando normalmente depois de um corte.
+ *
+ * G.10.3 (§10.3) acrescentou o aviso de volta: quando uma sentença termina
+ * de tocar POR CONTA PRÓPRIA (nunca quando é cortada à força), `tocar()`
+ * chama `onSentencaTocada` — é como o main fica sabendo o que foi
+ * REALMENTE ouvido, para truncar o que o modelo acredita ter dito.
  */
+
+/** Um item da fila: o áudio, o turno a que pertence (10.1) e o texto que fala (10.3). */
+type ItemFala = { audio: ArrayBuffer; turnoId: string; sentenca: string }
 
 export class Reprodutor {
   private contexto: AudioContext | null = null
-  private fila: ArrayBuffer[] = []
+  private fila: ItemFala[] = []
   private tocandoAgora: AudioBufferSourceNode | null = null
+  /**
+   * `true` só entre o `.stop()` forçado (dentro de `silenciar`) e o
+   * `onended` que ele dispara. A Web Audio API não distingue "acabou
+   * sozinho" de "mandaram parar" — os dois disparam `onended` — então esta
+   * flag é o que permite `tocar()` saber qual dos dois foi, para nunca
+   * reportar como "ouvida" uma sentença que foi cortada no meio.
+   */
+  private paradaForcada = false
   private ocupado = false
   private mudo = false
+  /**
+   * O `turnoId` do último corte (10.1) — `enfileirar` recusa áudio deste
+   * turno específico a partir daqui. `null` = nenhum corte pendente.
+   */
+  private turnoCortado: string | null = null
   /** Só para o HUD ler o nível da fala dela — não afeta o áudio (ver amostrar()). */
   private analyser: AnalyserNode | null = null
   private dadosFreq: Uint8Array<ArrayBuffer> | null = null
 
-  constructor(private onFalandoMudou: (falando: boolean) => void) {}
+  constructor(
+    private onFalandoMudou: (falando: boolean) => void,
+    /**
+     * G.10.3: avisa que uma sentença tocou até o FIM. Opcional porque o
+     * teste seco (`scripts/testar-barge-in.mjs`) e qualquer uso que não
+     * precise da confirmação (nenhum hoje, mas o tipo não deveria obrigar)
+     * podem construir o Reprodutor sem ele.
+     */
+    private onSentencaTocada?: (turnoId: string, sentenca: string) => void
+  ) {}
 
   get falando(): boolean {
     return this.ocupado
@@ -26,16 +68,28 @@ export class Reprodutor {
     if (mudo) this.silenciar()
   }
 
-  enfileirar(audio: ArrayBuffer): void {
+  /** Recusa áudio do turno cortado (10.1); turno NOVO (id diferente) sempre passa. */
+  enfileirar(audio: ArrayBuffer, turnoId: string, sentenca: string): void {
     if (this.mudo) return
-    this.fila.push(audio)
+    if (turnoId === this.turnoCortado) return
+    this.fila.push({ audio, turnoId, sentenca })
     if (!this.ocupado) void this.consumir()
   }
 
-  /** Corta a fala imediatamente e esvazia a fila (barge-in, mudo, interromper). */
-  silenciar(): void {
+  /**
+   * Corta a fala imediatamente e esvazia a fila (barge-in, mudo, interromper).
+   *
+   * `turnoId`, quando informado, é o turno que está sendo cortado de
+   * verdade (10.1) — liga a recusa em `enfileirar` para aquele id
+   * especificamente. Omitir (mudo, nova conversa) só para o áudio atual e
+   * esvazia a fila, sem marcar nenhum turno como cortado — não há turno
+   * "voltando sozinho" nesses casos, então não há nada para recusar depois.
+   */
+  silenciar(turnoId?: string): void {
+    if (turnoId !== undefined) this.turnoCortado = turnoId
     this.fila = []
     if (this.tocandoAgora) {
+      this.paradaForcada = true
       try {
         this.tocandoAgora.stop()
       } catch {
@@ -54,9 +108,9 @@ export class Reprodutor {
     this.onFalandoMudou(true)
 
     while (this.fila.length > 0 && !this.mudo) {
-      const dados = this.fila.shift()!
+      const item = this.fila.shift()!
       try {
-        await this.tocar(dados)
+        await this.tocar(item)
       } catch {
         // um trecho corrompido não pode travar a fila
       }
@@ -66,7 +120,7 @@ export class Reprodutor {
     this.onFalandoMudou(false)
   }
 
-  private async tocar(dados: ArrayBuffer): Promise<void> {
+  private async tocar(item: ItemFala): Promise<void> {
     this.contexto ??= new AudioContext()
     if (this.contexto.state === 'suspended') await this.contexto.resume()
     if (!this.analyser) {
@@ -76,13 +130,19 @@ export class Reprodutor {
       this.dadosFreq = new Uint8Array(this.analyser.frequencyBinCount)
     }
 
-    const buffer = await this.contexto.decodeAudioData(dados.slice(0))
+    const buffer = await this.contexto.decodeAudioData(item.audio.slice(0))
     return new Promise<void>((resolve) => {
       const fonte = this.contexto!.createBufferSource()
       fonte.buffer = buffer
       fonte.connect(this.analyser!)
+      this.paradaForcada = false
       fonte.onended = () => {
         if (this.tocandoAgora === fonte) this.tocandoAgora = null
+        // Só conta como "ouvida" (10.3) quando terminou por conta própria —
+        // um corte também dispara onended (comentário da classe), e
+        // reportar aquela sentença como ouvida mentiria para o modelo
+        // sobre o que o Jean realmente escutou.
+        if (!this.paradaForcada) this.onSentencaTocada?.(item.turnoId, item.sentenca)
         resolve()
       }
       this.tocandoAgora = fonte
