@@ -599,6 +599,13 @@ export class TrabalhoService {
     const ambienteMjs = join(local, 'ambiente.mjs')
     const vpnSh = join(local, 'vpn.sh')
     const consultaPhp = join(local, 'consulta.php')
+    // A cabine (docs/G9-CABINE.md, item 9.2): script hand-written, como
+    // `vpn.sh` acima — não há `.ts` para compilar, é infraestrutura de shell
+    // pura. `cabine-prova.mjs` roda à mão na VPS (não por systemd nem cron),
+    // então não entra na lista de `chmod +x` nem no cron — só precisa estar
+    // lá quando o Jean, ou uma sessão futura, quiser provar a cabine de novo.
+    const cabineSh = join(local, 'cabine.sh')
+    const cabineProva = join(local, 'cabine-prova.mjs')
     // Falha ALTA e explicada, nunca silenciosa: sem o envelope a sessão
     // destacada subiria sem juiz de permissão, e sem o bundle da arquiteta ela
     // subiria sem ferramenta nenhuma. `npm run build:ponte` roda sozinho no
@@ -656,6 +663,9 @@ export class TrabalhoService {
         // de ~/mikoshi-ponte/ (em ~/.memoria.git), que é reescrito a cada
         // arranque — o script é ponte, a história não é.
         join(local, 'memoria.sh'),
+        // A cabine (9.2) — ver o comentário de `cabineSh` acima.
+        cabineSh,
+        cabineProva,
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }
@@ -666,7 +676,7 @@ export class TrabalhoService {
         '-o',
         'BatchMode=yes',
         host,
-        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh ${PONTE_REMOTA}/vpn.sh`
+        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh ${PONTE_REMOTA}/vpn.sh ${PONTE_REMOTA}/cabine.sh`
       ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true }
     )
