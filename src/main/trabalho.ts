@@ -110,10 +110,20 @@ export type PerguntaDaArquiteta = {
  * `concluida`/`cancelada` nascem na própria ferramenta, na VPS; `parada` nasce
  * no vigia (item 5) e usa o mesmo arquivo de propósito — um canal só para "o
  * Jean precisa saber disto".
+ *
+ * `vigia-agora`/`vigia-pausa`/`vigia-suspeita` (docs/G9-CABINE.md §4 9.4 —
+ * Fase 5 do G.9) são o MESMO tipo, reusado de propósito: são os três avisos
+ * que a triagem dos vigias (`ponte/vigias/triagem.mjs`) produz depois de
+ * decidir se uma novidade (e-mail, WhatsApp, saúde do DKT) merece interromper
+ * o Jean agora ou entrar no relato da próxima pausa — e `suspeita` é o caso do
+ * §5: uma mensagem de terceiro com instrução para a Mikoshi, neutralizada,
+ * nunca promovida a "agora". Entram aqui em vez de ganharem um tipo/canal
+ * próprios porque a entrega (voz respeitando modo discreto, represada se
+ * ocioso) É a mesma — ver `seguirVigias`/`entregarAvisoDeVigia` abaixo.
  */
 export type AvisoDaArquiteta = {
   id: string
-  tipo: 'concluida' | 'cancelada' | 'parada' | 'conflito'
+  tipo: 'concluida' | 'cancelada' | 'parada' | 'conflito' | 'vigia-agora' | 'vigia-pausa' | 'vigia-suspeita'
   texto: string
   atividade?: { titulo: string; slug: string }
   em?: string
@@ -281,6 +291,19 @@ const PONTE_REMOTA = '~/mikoshi-ponte'
 const SESSOES_REMOTA = `${PONTE_REMOTA}/sessoes`
 
 /**
+ * OS VIGIAS (docs/G9-CABINE.md §4 9.4 — Fase 5 do G.9): host único, fora do
+ * conceito de "projeto" que domina o resto deste arquivo — eles rodam no
+ * cron da VPS, sempre, e não em nome de nenhum projeto do Jean. Mesmo padrão
+ * de variável de `cabine.ts`/`tunelCabine.ts` (`CABINE_SSH_HOST`): útil para
+ * apontar a um host de teste sem tocar código.
+ */
+const HOST_VIGIAS = process.env.VIGIAS_SSH_HOST || 'mikoshi'
+/** Onde `ponte/vigias/rodar.mjs` escreve o outbox — UM arquivo, para TODOS os vigias (ver `seguirVigias`). */
+const VIGIAS_AVISOS_REMOTO = `${PONTE_REMOTA}/vigias/avisos.jsonl`
+/** Quantas linhas do outbox já foram ENTREGUES — o cursor do `tail`, guardado na própria VPS (mesmo espírito do `.jsonl.visto`). */
+const VIGIAS_ENTREGUES_REMOTO = `${VIGIAS_AVISOS_REMOTO}.entregues`
+
+/**
  * Nome previsível de sessão tmux e de arquivo a partir do apelido — previsível
  * é requisito, não conveniência: é por ele que a Mikoshi reencontra um
  * trabalho que ela não iniciou nesta execução do app (reconectar, §6 Fase A),
@@ -439,6 +462,9 @@ export class TrabalhoService {
    * seria o "segundo lugar declarando a mesma verdade" que a §0.3.2 proíbe.
    */
   readonly cabine: CabineService
+
+  /** Trava de `seguirVigias` — chamado uma vez, no primeiro `garantirPonte` bem-sucedido (ver o comentário do método). */
+  private tailVigiasIniciado = false
 
   constructor(private opts: Opcoes) {
     this.cabine = new CabineService({ log: opts.log, emit: opts.emit })
@@ -638,6 +664,14 @@ export class TrabalhoService {
     const bundleConversa = join(local, 'conversa.bundle.mjs')
     const conversaMjs = join(local, 'conversa.mjs')
     const conversaSh = join(local, 'conversa.sh')
+    // OS VIGIAS (docs/G9-CABINE.md §4 9.4 — Fase 5 do G.9): pasta inteira,
+    // hand-written em JS puro (como `ambiente.mjs`/`cabine.mjs` — não há
+    // `.ts` para compilar aqui, é orquestração de cron, não lógica que a
+    // arquiteta ou o envelope precisem reusar). Copiada com `scp -r` (abaixo,
+    // depois do bloco principal) porque precisa virar SUBPASTA
+    // `~/mikoshi-ponte/vigias/`, e o `scp` principal copia tudo achatado para
+    // `${PONTE_REMOTA}/`.
+    const vigiasDir = join(local, 'vigias')
     // A cópia de `out/renderer` (a UI da mesa, compilada pelo `npm run
     // build`) é OPCIONAL de propósito: nem toda etapa de desenvolvimento
     // roda o build do renderer antes de subir a ponte, e sem essa pasta a
@@ -757,6 +791,28 @@ export class TrabalhoService {
       })
     }
 
+    // OS VIGIAS: `scp -r` da pasta inteira — ela é pequena (poucos arquivos
+    // `.mjs` + um `.md`) e reescrita a cada deploy, como o resto da ponte.
+    // NUNCA toca `~/mikoshi-vigias/` (o lado VIVO: `config.json`, estado de
+    // cada vigia, token do Google) — só `${PONTE_REMOTA}/vigias/`, onde mora
+    // o CÓDIGO. `rm -rf` antes evita lixo de um arquivo removido numa versão
+    // anterior sobrevivendo ao deploy (o mesmo cuidado do bloco do renderer).
+    await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', host, `rm -rf ${PONTE_REMOTA}/vigias`],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+    )
+    await execFileAsync(
+      'scp',
+      ['-o', 'BatchMode=yes', '-r', vigiasDir, `${host}:${PONTE_REMOTA}/vigias`],
+      { timeout: SCP_TIMEOUT_MS, windowsHide: true }
+    )
+    await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', host, `chmod +x ${PONTE_REMOTA}/vigias/rodar.mjs`],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+    )
+
     const { stdout } = await execFileAsync(
       'ssh',
       [
@@ -784,8 +840,40 @@ export class TrabalhoService {
       )
     }
     await this.garantirVigiaNoCron(host)
+    await this.garantirVigiasNoCron(host)
     await this.garantirMemoriaNoCron(host)
     this.pontesGarantidas.add(host)
+    // O acompanhamento do outbox dos vigias (ver `seguirVigias` abaixo) começa
+    // aqui, e não no construtor: o construtor roda para QUALQUER instância de
+    // `TrabalhoService` — inclusive as de teste seco (`scripts/testar-
+    // releitura.mjs`, que fabrica uma com `projetos: { listar: () => [] }`) —
+    // e abrir um `ssh` de verdade contra `HOST_VIGIAS` como efeito colateral
+    // de construir o objeto tornaria esse teste dependente de rede, e pior:
+    // numa máquina com acesso real à VPS, ele passaria a AVANÇAR o cursor de
+    // entrega de avisos de verdade sem nenhum Jean do outro lado para vê-los.
+    // `garantirPonte` só roda quando o app de fato usa um projeto remoto —
+    // sinal muito mais seguro de "isto é uso real" — e `tailVigiasIniciado`
+    // garante que o tail sobe uma vez só, não importa quantos hosts passem
+    // por aqui.
+    void this.seguirVigias()
+  }
+
+  /**
+   * Põe `ponte/vigias/rodar.mjs` (docs/G9-CABINE.md §4 9.4 — Fase 5) no cron
+   * do host, do MESMO jeito que `garantirVigiaNoCron` já faz para o vigia da
+   * arquiteta — cron e não processo nosso, pelo mesmo motivo (§0.3.2: uma
+   * regra, um lugar). A cada 5 minutos, igual: é o intervalo que o plano fixa
+   * para todos os vigias, e não há razão para variar por canal ainda — se um
+   * dia o WhatsApp precisar de outro ritmo, ele decide isso sozinho dentro de
+   * `observar()` (ex.: só agir a cada N tiques), sem mexer no cron.
+   */
+  private async garantirVigiasNoCron(host: string): Promise<void> {
+    await this.garantirLinhaNoCron(
+      host,
+      'mikoshi-ponte/vigias/rodar.mjs',
+      `*/5 * * * * /usr/bin/node $HOME/mikoshi-ponte/vigias/rodar.mjs >> $HOME/mikoshi-ponte/logs/vigias-cron.log 2>&1`,
+      'vigias'
+    )
   }
 
   /**
@@ -1184,6 +1272,145 @@ export class TrabalhoService {
       timeout: SSH_TIMEOUT_MS,
       windowsHide: true
     }).catch(() => undefined)
+  }
+
+  /**
+   * O OUTBOX DOS VIGIAS (docs/G9-CABINE.md §4 9.4 — Fase 5 do G.9): um
+   * `tail -F` de UM arquivo só, `ponte/vigias/rodar.mjs` no lado da VPS,
+   * compartilhado por TODOS os vigias — ao contrário do resto deste arquivo,
+   * que segue sessão POR PROJETO (`chaveSessao`, `caminhosSessao`). Os vigias
+   * não têm projeto: eles rodam no cron da VPS o dia inteiro, então o canal
+   * de entrega também precisa existir fora do conceito de projeto.
+   *
+   * Reusa a MESMA forma de reconexão de `seguirArquivo`/`reconectar` acima —
+   * reabre com espera fixa e desiste depois de `RECONEXAO_MAX`, sem nunca
+   * derrubar o app por causa disto — mas não é a mesma função: não há
+   * `chave`/`tmux` para verificar "a sessão ainda existe" (o outbox não
+   * termina nunca, ele só cresce), e a posição de leitura é o próprio cursor
+   * do outbox (`VIGIAS_ENTREGUES_REMOTO`), não uma pergunta ou uma sessão.
+   *
+   * O cursor mora NA VPS (e não em memória, nem num arquivo do lado do
+   * Windows) pelo mesmo motivo do `.jsonl.visto`: se o Jean fechar o app por
+   * duas horas, os avisos escritos nesse intervalo não podem nem reaparecer
+   * do zero a cada reabertura (reentrega infinita) nem sumir (outbox que
+   * finge que entregou sem ninguém ter visto) — o número de linhas já lidas
+   * é a única verdade que precisa sobreviver ao app fechado, e ela sobrevive
+   * onde o outbox mesmo está.
+   */
+  private async seguirVigias(): Promise<void> {
+    if (this.tailVigiasIniciado) return
+    this.tailVigiasIniciado = true
+
+    const { stdout } = await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', HOST_VIGIAS, `cat ${VIGIAS_ENTREGUES_REMOTO} 2>/dev/null || echo 0`],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
+    ).catch(() => ({ stdout: '0' }))
+    let linhas = Number(String(stdout).trim()) || 0
+    let reaberturas = 0
+
+    const marcarEntregue = (n: number): void => {
+      // Perder esta marca (VPS caiu no meio, SSH falhou) só reentrega no
+      // próximo boot — pior caso é um aviso repetido, nunca um silenciado.
+      void execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', HOST_VIGIAS, `echo ${n} > ${VIGIAS_ENTREGUES_REMOTO}`],
+        { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+      ).catch(() => undefined)
+    }
+
+    const abrir = (): void => {
+      const proc = spawn(
+        'ssh',
+        [
+          '-o',
+          'BatchMode=yes',
+          '-o',
+          'ServerAliveInterval=30',
+          HOST_VIGIAS,
+          // `mkdir -p`/`touch`: o outbox só existe depois do primeiro tique do
+          // cron — sem isto, o primeiro `tail -F` antes do vigia rodar uma vez
+          // falharia com "arquivo não encontrado" e cairia direto na reconexão.
+          `mkdir -p $(dirname ${VIGIAS_AVISOS_REMOTO}) && touch ${VIGIAS_AVISOS_REMOTO} && tail -n +${linhas + 1} -F ${VIGIAS_AVISOS_REMOTO}`
+        ],
+        { windowsHide: true }
+      )
+      proc.stderr?.on('data', (d: Buffer) => this.logarStderr('vigias', d))
+      createInterface({ input: proc.stdout! }).on('line', (linha) => {
+        linhas++
+        try {
+          this.entregarAvisoDeVigia(JSON.parse(linha))
+        } catch {
+          // linha corrompida (escrita no meio de um append): conta como lida
+          // e segue — travar o outbox inteiro numa linha ruim é pior do que
+          // perder aquele um aviso.
+        }
+        marcarEntregue(linhas)
+      })
+
+      let jaTratouQueda = false
+      const queda = (motivo: string): void => {
+        if (jaTratouQueda) return
+        jaTratouQueda = true
+        if (++reaberturas > RECONEXAO_MAX) {
+          this.opts.log.write('vigias-tail-desistiu', { motivo, reaberturas })
+          return
+        }
+        this.opts.log.write('vigias-tail-reconectando', { motivo, tentativa: reaberturas })
+        setTimeout(abrir, RECONEXAO_ESPERA_MS)
+      }
+      proc.on('error', (err) => queda(String(err)))
+      proc.on('exit', (code) => queda(`o tail dos vigias encerrou (código ${code})`))
+    }
+    abrir()
+  }
+
+  /** O rótulo de cada urgência da triagem dos vigias — ver o comentário de `AvisoDaArquiteta` acima. */
+  private static readonly ROTULO_VIGIA: Record<string, string> = {
+    agora: '🔔',
+    pausa: '🕰',
+    suspeita: '🛡'
+  }
+
+  /**
+   * Entrega UM aviso do outbox dos vigias — irmã de `entregarAviso`, mas sem
+   * ssh nenhum no fim: não há arquivo por item para apagar (o outbox é
+   * append-only), quem confirma a entrega é o cursor que `seguirVigias`
+   * já avança linha a linha.
+   *
+   * `apelido: 'vigias'` é uma chave de espelho sintética — não existe projeto
+   * nenhum chamado assim, é só o balde onde este canal aparece no painel
+   * (`Espelho.tsx` não sabe, e não precisa saber, a diferença).
+   */
+  private entregarAvisoDeVigia(v: {
+    id?: string
+    tipo?: string
+    canal?: string
+    de?: string
+    titulo?: string
+    resumo?: string
+    em?: string
+  }): void {
+    if (!v || typeof v.resumo !== 'string') return
+    if (v.id) {
+      if (this.avisosEntregues.has(v.id)) return
+      this.avisosEntregues.add(v.id)
+    }
+    const rotulo = TrabalhoService.ROTULO_VIGIA[v.tipo ?? ''] ?? '•'
+    const cabecalho = [v.canal, v.de, v.titulo].filter(Boolean).join(' · ')
+    const texto = `${rotulo} ${cabecalho ? `${cabecalho}: ` : ''}${v.resumo}`.slice(0, 4000)
+    const aviso: AvisoDaArquiteta = {
+      id: v.id ?? `vig-${Date.now()}`,
+      tipo: v.tipo === 'agora' ? 'vigia-agora' : v.tipo === 'suspeita' ? 'vigia-suspeita' : 'vigia-pausa',
+      texto,
+      em: v.em
+    }
+    this.registrarNoEspelho('vigias', { tipo: 'texto', em: quando(aviso), texto })
+    this.opts.log.write('vigia-avisou', { tipo: v.tipo, canal: v.canal, id: v.id })
+    // Mesmo canal de entrega da arquiteta (voz respeitando modo discreto,
+    // represado se ocioso) — ver o comentário de `AvisoDaArquiteta`: o ganho
+    // desta etapa é reusar, não reimplementar essa política.
+    this.opts.aoAvisar?.('vigias', aviso)
   }
 
   /**
