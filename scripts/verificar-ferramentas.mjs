@@ -50,67 +50,10 @@ if (orfas.length) {
 }
 console.log(falhou ? '\nFALHOU (Mikoshi)' : '\nOK — toda ferramenta da Mikoshi foi classificada de proposito')
 
-/**
- * Segunda conferencia, irmã da de cima: a mesma doenca ja apareceu do lado
- * da arquiteta, e duas vezes.
- *
- * 1. `entregar_a_arquiteta` foi criada e esquecida na lista `permitidas` de
- *    ponte-arquiteta.mjs — derrubou o primeiro aceite da etapa 8.4b.
- * 2. `consultar_ambiente` foi criada, registrada em risco.ts e coberta por
- *    65 asserções secas, e ESQUECIDA na mesma lista `permitidas`. No primeiro
- *    uso real (2026-09-08) a arquiteta levou 100% de recusa e travou.
- *
- * Nos dois casos o comentario acima da lista, em MAIUSCULAS, ja avisava que
- * ferramenta nova nasce negada — e o aviso nao impediu nada, porque nenhum
- * teste conferia essa lista de fato. E por isso que existe esta conferencia.
- */
-const arquitetaSrc = readFileSync('src/main/arquiteta.ts', 'utf8')
-const ponteSrc = readFileSync('ponte/ponte-arquiteta.mjs', 'utf8')
-
-// Nomes declarados em arquiteta.ts: tool('nome', ...) — mesmo formato de
-// declaracao usado em ferramentas.ts, mesmo regex.
-const declaradasArquiteta = [
-  ...arquitetaSrc.matchAll(/^\s{6}tool\(\s*\n?\s*'([a-z_]+)'/gm)
-].map((m) => `mcp__arquiteta__${m[1]}`)
-
-// A lista `permitidas` em ponte-arquiteta.mjs: nomes crus, sem prefixo — o
-// `.map((n) => \`mcp__arquiteta__${n}\`)` no fim da propria lista e quem
-// aplica o prefixo em tempo de execucao.
-const blocoPonte = ponteSrc.match(/const permitidas = \[([\s\S]*?)\]\.map/)
-const permitidasArquiteta = blocoPonte
-  ? [...blocoPonte[1].matchAll(/'([a-z_]+)'/g)].map((m) => `mcp__arquiteta__${m[1]}`)
-  : []
-
-/** Ferramentas da arquiteta que DEVEM ficar fora de `permitidas` — decisao consciente. */
-const NEGADAS_DE_PROPOSITO_ARQUITETA = []
-
-const naoClassificadasArquiteta = declaradasArquiteta.filter(
-  (f) => !permitidasArquiteta.includes(f) && !NEGADAS_DE_PROPOSITO_ARQUITETA.includes(f)
-)
-const orfasArquiteta = permitidasArquiteta.filter((f) => !declaradasArquiteta.includes(f))
-
-console.log(`\nferramentas declaradas (arquiteta): ${declaradasArquiteta.length}`)
-console.log(`permitidas em ponte-arquiteta.mjs: ${permitidasArquiteta.length}`)
-
-if (naoClassificadasArquiteta.length) {
-  falhou = true
-  console.log(
-    '\nERRO — ferramentas da arquiteta declaradas em arquiteta.ts e AUSENTES de `permitidas` em ponte-arquiteta.mjs (a arquiteta vai levar recusa a cada chamada):'
-  )
-  for (const f of naoClassificadasArquiteta) console.log(`  - ${f.replace('mcp__arquiteta__', '')}`)
-  console.log('  Acrescente o nome a lista `permitidas` em ponte/ponte-arquiteta.mjs.')
-}
-if (orfasArquiteta.length) {
-  falhou = true
-  console.log(
-    '\nERRO — nomes em `permitidas` (ponte-arquiteta.mjs) que nao correspondem a nenhuma ferramenta declarada em arquiteta.ts (lista podre — remocao ou erro de digitacao):'
-  )
-  for (const f of orfasArquiteta) console.log(`  - ${f.replace('mcp__arquiteta__', '')}`)
-}
-console.log(
-  naoClassificadasArquiteta.length || orfasArquiteta.length
-    ? '\nFALHOU (arquiteta)'
-    : '\nOK — toda ferramenta da arquiteta foi classificada de proposito'
-)
+// A mesma pergunta do lado da arquiteta (arquiteta.ts vs a lista `permitidas`
+// de ponte-arquiteta.mjs) é `npm run test:permitidas` (scripts/verificar-permitidas.mjs).
+// São duas listas sem nada em comum além do formato, escritas em arquivos e
+// momentos diferentes; manter os dois testes num só arquivo seria o segundo
+// lugar declarando a mesma verdade, que a regra do projeto (§0.3.2) proíbe.
 
 process.exit(falhou ? 1 : 0)

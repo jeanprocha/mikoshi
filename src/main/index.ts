@@ -33,6 +33,7 @@ import { RegistradorDeTurno, type Origem } from './turno'
 import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
+import { carregarPersona, frasesDeReconhecimento, sortearFrase } from './persona'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
@@ -50,6 +51,8 @@ const memoriaDir = join(baseDir, 'memoria')
 const ferramentasDir = join(baseDir, 'ferramentas')
 /** Raiz do repositório — onde ficam o sidecar de voz e os scripts de launcher. */
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
+/** Onde mora a semente de `ponte/` dentro do app (metodologia, persona). */
+const sementeDir = join(raizProjeto, 'ponte')
 const estadoPath = join(baseDir, 'estado.json')
 const lembretesPath = join(baseDir, 'lembretes.json')
 // [orb hiberna — 7.8.2] const hudConfigPath = join(baseDir, 'hud.json')
@@ -374,6 +377,60 @@ function alimentarFala(evt: MikoshiEvent): void {
   }
 }
 
+// --- Reconhecimento imediato (etapa 9.8 item 1, docs/G9-CABINE.md §4 9.8) ---
+// Um turno por voz que dispara uma ferramenta e ainda não disse nada solta
+// uma frase curta da persona enquanto espera ("deixa eu ver"), para não
+// parecer que ela sumiu. Custo zero, sensação de presença. No máximo uma
+// por turno, e nunca a mesma duas vezes seguidas (sortearFrase, persona.ts).
+let turnoAtualPorVoz = false
+let reconhecimentoFaladoNesteTurno = false
+let reconhecimentoTimer: ReturnType<typeof setTimeout> | null = null
+let ultimaFraseReconhecimento: string | null = null
+const ATRASO_RECONHECIMENTO_MS = 900
+
+function limparTimerReconhecimento(): void {
+  if (reconhecimentoTimer) {
+    clearTimeout(reconhecimentoTimer)
+    reconhecimentoTimer = null
+  }
+}
+
+/**
+ * Alimentada pelo mesmo trio de eventos que já chega em `alimentarFala`
+ * (tool-start, text-delta, e por tabela block-done). O block-done não cancela
+ * nada aqui: ele marca o fim do BLOCO que descreve a chamada da ferramenta,
+ * não o fim da execução dela. Cancelar nele apagaria o timer segundos antes
+ * de a ferramenta responder de verdade, e a frase nunca sairia.
+ */
+function reconhecimentoImediato(evt: MikoshiEvent): void {
+  if (evt.kind === 'tool-start') {
+    if (!turnoAtualPorVoz || reconhecimentoFaladoNesteTurno) return
+    limparTimerReconhecimento()
+    reconhecimentoTimer = setTimeout(() => {
+      reconhecimentoTimer = null
+      // Reconferido na hora de falar, não só ao agendar: modo discreto, mudo
+      // ou uma frase já dita por outro caminho podem ter mudado nesse meio
+      // segundo.
+      if (reconhecimentoFaladoNesteTurno || sentencasFaladas > 0) return
+      if (mudo || !voz?.pronto || contexto?.discreto) return
+      const persona = carregarPersona(baseDir, sementeDir, auditoria)
+      const frase = sortearFrase(frasesDeReconhecimento(persona), ultimaFraseReconhecimento)
+      if (!frase) return
+      ultimaFraseReconhecimento = frase
+      reconhecimentoFaladoNesteTurno = true
+      auditoria.write('reconhecimento-falado', { frase })
+      // Nota discreta no chat (não é resposta da assistente) + a mesma fala
+      // que qualquer sentença normal, pelo caminho voice.falar → voz-audio.
+      emitToRenderer({ kind: 'nota', texto: frase })
+      void falar(frase)
+    }, ATRASO_RECONHECIMENTO_MS)
+  } else if (evt.kind === 'text-delta' || evt.kind === 'turn-done' || evt.kind === 'error') {
+    // Ela já está respondendo, ou o turno acabou: a ferramenta não demorou o
+    // bastante para valer a frase de espera.
+    limparTimerReconhecimento()
+  }
+}
+
 // Mensagens ditas levam um marcador: o system prompt pede resposta curta,
 // "como quem fala", para o que será lido em voz alta.
 const MARCADOR_VOZ = ' [voz]'
@@ -401,6 +458,9 @@ function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean')
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
   mensagemDoTurno = origem === 'jean' ? texto : ''
+  turnoAtualPorVoz = porVoz
+  reconhecimentoFaladoNesteTurno = false
+  limparTimerReconhecimento()
   registrador?.iniciar(texto, origem)
   // Antes de qualquer text-delta chegar — é o sinal que o HUD usa para "pensando".
   emitToRenderer({ kind: 'turno-iniciado' })
@@ -632,7 +692,7 @@ ${aviso.texto}`,
     contexto,
     projetos,
     trabalho,
-    join(raizProjeto, 'ponte'),
+    sementeDir,
     () => mensagemDoTurno
   )
 
@@ -648,6 +708,7 @@ ${aviso.texto}`,
       logDir,
       lixeira,
       memoria,
+      persona: () => carregarPersona(baseDir, sementeDir, auditoria),
       resumeSessionId,
       mcpServers: { mikoshi: ferramentas, ...custom },
       onSessionId: (id) => estadoSessao.salvar(id),
@@ -656,6 +717,7 @@ ${aviso.texto}`,
       emit: (evt) => {
         registrador?.observar(evt)
         alimentarFala(evt)
+        reconhecimentoImediato(evt)
         emitToRenderer(evt)
       }
     })

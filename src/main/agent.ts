@@ -35,13 +35,14 @@ const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
 const MODELO_FIXO = process.env.MIKOSHI_MODEL
 const MODELO_PADRAO = MODELO_FIXO || 'claude-sonnet-5'
 
-function systemPrompt(workspaceDir: string, blocoMemoria: string): string {
+export function systemPrompt(workspaceDir: string, blocoMemoria: string, persona: string): string {
   // Sibling de workspaceDir (~/Mikoshi/ferramentas) — calculado, não fixo,
   // para nunca destoar de onde o index.ts realmente escaneia.
   const ferramentasDir = join(dirname(workspaceDir), 'ferramentas')
   return `Você é a Mikoshi, assistente pessoal de IA que roda no computador Windows do Jean.
 
-- Converse sempre em português brasileiro, com tom natural e direto.
+${persona}
+
 - Você tem ferramentas para executar comandos, ler/escrever arquivos e pesquisar na web. Use-as quando ajudarem, sem pedir permissão no texto — o aplicativo já mostra a confirmação ao Jean quando necessário.
 - Seu treinamento tem uma data de corte, e hoje é depois dela. Antes de responder "não sei" ou "meus dados são antigos" para algo que pode ter mudado — notícia, pessoa pública, eleição, versão de software, preço, resultado de jogo, qualquer fato do mundo real recente — PESQUISE na web primeiro. Só diga que não encontrou depois de tentar buscar, nunca antes.
 
@@ -135,6 +136,13 @@ type AgentServiceOptions = {
   lixeira?: Lixeira
   /** Memória de longo prazo — o bloco entra no system prompt de cada sessão. */
   memoria?: MemoriaService
+  /**
+   * O jeito dela de falar (etapa 9.1, docs/G9-CABINE.md §4 9.1) — lido a
+   * cada sessão nova do SDK, como a memória: o Jean edita
+   * `~/Mikoshi/persona.md` e a mudança entra no próximo turno, sem reabrir
+   * o app.
+   */
+  persona?: () => string
   /** Retoma esta sessão do SDK em vez de começar do zero (mesmo dia). */
   resumeSessionId?: string | null
   /** Chamado a cada novo session_id — para persistir e permitir retomar depois. */
@@ -394,12 +402,13 @@ export class AgentService {
 
   private start(): void {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
+    const persona = this.opts.persona?.() ?? ''
     this.q = query({
       prompt: this.userMessages(),
       options: {
         model: this.modeloAtual,
         cwd: this.opts.workspaceDir,
-        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria),
+        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria, persona),
         includePartialMessages: true,
         permissionMode: 'default',
         canUseTool: this.canUseTool,
