@@ -13,7 +13,13 @@
  */
 
 const TAXA = 16000
-const SILENCIO_MS = 800
+// Fase 8a (docs/G9-CABINE.md §4 9.8 item 2, transcrição parcial): antes era
+// 800ms. Com a transcrição parcial aquecendo a GPU e adiantando a maior
+// parte do texto ENQUANTO o Jean ainda fala, o custo de fechar cedo demais
+// caiu — o que sobra depois do silêncio é só a cauda (~1,5s), não a fala
+// inteira. O risco de um corte falso no meio de uma frase vira histerese
+// (FATOR_SUSTENTAR abaixo), não um silêncio maior.
+const SILENCIO_MS = 450
 const MAX_MS = 30_000
 const MIN_FALA_MS = 300
 
@@ -24,6 +30,16 @@ const MIN_FALA_MS = 300
 const CALIBRAGEM_MS = 250
 const PISO_ABSOLUTO = 0.02
 const FATOR_SOBRE_RUIDO = 3
+// Histerese (fase 8a): limiar mais baixo para CONTINUAR contando como fala
+// depois que ela já começou — sem isto, o SILENCIO_MS menor cortaria no fim
+// de palavra (fricativa, respiração) mais frequentemente. Detectar o INÍCIO
+// da fala continua exigindo o limiar cheio (FATOR_SOBRE_RUIDO), para não
+// abrir gravação com qualquer ruído.
+const FATOR_SUSTENTAR = 1.6
+
+// Fase 8a: de quanto em quanto tempo um pedaço da fala em andamento (modo
+// explícito) sai para o sidecar aquecer a transcrição antes do fim da fala.
+const PEDACO_PARCIAL_MS = 1000
 
 // Sem nenhuma fala detectada, encerra sozinho e descarta — evita mandar
 // silêncio (ou o áudio de um vídeo) para transcrever.
@@ -56,6 +72,13 @@ export class Gravador {
   private houveFala = false
   private quadrosDeFala = 0
 
+  // Fase 8a: identifica os pedaços de uma mesma gravação para o protocolo
+  // parcial (voz:audio-parcial); `ultimoParcialEm`/`indicePedacoParcial`
+  // marcam até onde `pedacos` já foi mandado.
+  private idAtual = ''
+  private ultimoParcialEm = 0
+  private indicePedacoParcial = 0
+
   private escuta = false
   private ruidoAmbiente = 0
   private preRolo: Float32Array[] = []
@@ -71,10 +94,22 @@ export class Gravador {
      * simplicidade do worklet atual, que só entrega o quadro de amostras.
      */
     private onNivel: (rms: number, bandas: { grave: number; agudo: number }) => void,
-    /** Gravação explícita encerrada (null = nada aproveitável). */
-    private onFim: (pcm16: ArrayBuffer | null) => void,
+    /**
+     * Gravação explícita encerrada (null = nada aproveitável). `info.id`
+     * agrupa esta gravação e qualquer pedaço parcial já mandado dela;
+     * `info.guardaMs` é quanto o detector esperou depois do último som antes
+     * de decidir que a fala acabou (fase 8a, log de latência em index.ts).
+     */
+    private onFim: (pcm16: ArrayBuffer | null, info: { id: string; guardaMs: number }) => void,
     /** Frase captada pela escuta contínua. */
-    private onFala: (pcm16: ArrayBuffer) => void
+    private onFala: (pcm16: ArrayBuffer) => void,
+    /**
+     * Fase 8a (docs/G9-CABINE.md §4 9.8 item 2): pedaço de ~1s da fala em
+     * andamento (só no modo explícito) — aquece a transcrição antes do fim
+     * da fala. Opcional: sem ele, o gravador simplesmente não faz pedaços
+     * (só manda o áudio inteiro no fim, como sempre).
+     */
+    private onParcial?: (id: string, pcm16: ArrayBuffer) => void
   ) {}
 
   /** Há uma gravação explícita em andamento? */
@@ -206,7 +241,11 @@ export class Gravador {
       return
     }
 
-    const limiar = Math.max(PISO_ABSOLUTO, this.ruidoBase * FATOR_SOBRE_RUIDO)
+    // Histerese: detectar o INÍCIO da fala exige o limiar cheio; uma vez
+    // falando, um limiar mais baixo já basta para CONTINUAR contando como
+    // fala (fim de palavra, respiração) — ver FATOR_SUSTENTAR.
+    const fator = this.houveFala ? FATOR_SUSTENTAR : FATOR_SOBRE_RUIDO
+    const limiar = Math.max(PISO_ABSOLUTO, this.ruidoBase * fator)
     if (rms > limiar) {
       this.ultimoSomEm = agora
       this.houveFala = true
@@ -219,9 +258,36 @@ export class Gravador {
       return
     }
 
+    if (this.modo === 'explicito' && agora - this.ultimoParcialEm >= PEDACO_PARCIAL_MS) {
+      this.enviarParcial(agora)
+    }
+
     const falouTempoSuficiente = decorrido > MIN_FALA_MS
     const silenciouDemais = agora - this.ultimoSomEm > SILENCIO_MS
     if (falouTempoSuficiente && silenciouDemais) this.parar()
+  }
+
+  /**
+   * Fase 8a: manda o que foi dito desde o último pedaço (não a fala
+   * inteira de novo) — é o que deixa o sidecar aquecendo em paralelo ao
+   * Jean ainda falando, em vez de só no fim.
+   */
+  private enviarParcial(agora: number): void {
+    this.ultimoParcialEm = agora
+    const novos = this.pedacos.slice(this.indicePedacoParcial)
+    this.indicePedacoParcial = this.pedacos.length
+    if (novos.length === 0 || !this.onParcial) return
+
+    const total = novos.reduce((n, p) => n + p.length, 0)
+    const pcm = new Int16Array(total)
+    let pos = 0
+    for (const p of novos) {
+      for (let i = 0; i < p.length; i++) {
+        const v = Math.max(-1, Math.min(1, p[i]))
+        pcm[pos++] = v < 0 ? v * 0x8000 : v * 0x7fff
+      }
+    }
+    this.onParcial(this.idAtual, pcm.buffer)
   }
 
   /**
@@ -256,14 +322,18 @@ export class Gravador {
     this.ruidoBase = modo === 'ambiente' ? this.ruidoAmbiente : 0
     this.inicioEm = performance.now()
     this.ultimoSomEm = this.inicioEm
+    this.idAtual = crypto.randomUUID()
+    this.ultimoParcialEm = this.inicioEm
+    this.indicePedacoParcial = semente.length
     this.timer = window.setTimeout(() => this.parar(), MAX_MS)
   }
 
   /** Encerra sem entregar áudio (nada dito, ou só ruído de fundo). */
   private descartar(): void {
     const modo = this.modo
+    const id = this.idAtual
     this.cancelar()
-    if (modo === 'explicito') this.onFim(null)
+    if (modo === 'explicito') this.onFim(null, { id, guardaMs: 0 })
   }
 
   /** Gravação explícita (Ctrl+Espaço / botão). Interrompe captura ambiente em curso. */
@@ -281,6 +351,12 @@ export class Gravador {
   parar(): void {
     if (!this.gravando) return
     const modo = this.modo
+    const id = this.idAtual
+    // Quanto o detector esperou depois do último som antes de decidir que a
+    // fala acabou (fase 8a, log 'voz-latencia' em index.ts) — só tem sentido
+    // quando foi o silêncio que decidiu parar; em `MAX_MS`/parada manual é
+    // um número solto, mas não atrapalha (não é usado nesses casos).
+    const guardaMs = Math.round(performance.now() - this.ultimoSomEm)
     this.gravando = false
     if (this.timer !== null) {
       clearTimeout(this.timer)
@@ -293,7 +369,7 @@ export class Gravador {
     const soRuido = modo === 'ambiente' && this.quadrosDeFala < MIN_QUADROS_FALA_AMBIENTE
     if (curtaDemais || soRuido) {
       this.pedacos = []
-      if (modo === 'explicito') this.onFim(null)
+      if (modo === 'explicito') this.onFim(null, { id, guardaMs })
       return
     }
 
@@ -312,7 +388,7 @@ export class Gravador {
     }
 
     if (modo === 'ambiente') this.onFala(pcm.buffer)
-    else this.onFim(pcm.buffer)
+    else this.onFim(pcm.buffer, { id, guardaMs })
   }
 
   cancelar(): void {

@@ -46,6 +46,8 @@ export function useMikoshiRuntime(): {
   nivelPc: number
   mudo: boolean
   sentido: string | null
+  /** Fase 8a (docs/G9-CABINE.md §4 9.8 item 2): prévia da fala em andamento, para a barra de voz mostrar em cinza. */
+  transcritoParcial: string
   alternarGravacao: () => Promise<void>
   alternarProcessamento: (ligado: boolean) => Promise<void>
   alternarEscuta: () => Promise<void>
@@ -67,6 +69,7 @@ export function useMikoshiRuntime(): {
   const [nivelPc, setNivelPc] = useState(0)
   const [mudo, setMudo] = useState(false)
   const [sentido, setSentido] = useState<string | null>(null)
+  const [transcritoParcial, setTranscritoParcial] = useState('')
 
   const gravadorRef = useRef<Gravador | null>(null)
   const reprodutorRef = useRef<Reprodutor | null>(null)
@@ -74,17 +77,33 @@ export function useMikoshiRuntime(): {
   // [orb hiberna — 7.8.2] const nivelHudRef = useRef({ nivel: 0, grave: 0, agudo: 0 })
 
   if (!gravadorRef.current) {
+    // Fase 8a (docs/G9-CABINE.md §4 9.8 item 2): o protocolo de pedaços é só
+    // do transporte IPC (a mesa não tem microfone, nunca chama isto) — mas
+    // ainda assim feature-detectamos o método em vez de assumir, porque é
+    // exatamente essa checagem que decide o fallback quando o transporte não
+    // reconhece `enviarAudioParcial` (ver comentário do tipo em types.ts).
+    const suportaParcial = typeof transporteIpc.enviarAudioParcial === 'function'
     const g = new Gravador(
       // [orb hiberna — 7.8.2] o 2º parâmetro (bandas) alimentava só o orb.
       (rms) => {
         setNivel(rms)
       },
-      (pcm) => {
+      (pcm, info) => {
         setGravando(false)
         setNivel(0)
-        if (pcm) transporteIpc.enviarAudio(pcm)
+        setTranscritoParcial('')
+        if (!pcm) return
+        // O bloco final já é o áudio INTEIRO (o gravador acumula do jeito de
+        // sempre) — por isso funciona mesmo que nenhum pedaço parcial tenha
+        // saído antes (fala curta) ou que o sidecar não suporte o comando
+        // novo (voice.ts cai sozinho para a passada única, ver voice.ts).
+        if (suportaParcial) transporteIpc.enviarAudioParcial(info.id, pcm, true, info.guardaMs)
+        else transporteIpc.enviarAudio(pcm) // caminho antigo: transporte sem o método novo
       },
-      (pcm) => transporteIpc.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false)
+      (pcm) => transporteIpc.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false),
+      suportaParcial
+        ? (id, pcmParcial) => transporteIpc.enviarAudioParcial(id, pcmParcial, false)
+        : undefined
     )
     const salvo = localStorage.getItem(CHAVE_MIC)
     if (salvo) void g.definirDispositivo(salvo).catch(() => {})
@@ -234,6 +253,14 @@ export function useMikoshiRuntime(): {
         case 'voz-silenciar':
           reprodutorRef.current?.silenciar()
           break
+        case 'voz-transcrito-parcial':
+          setTranscritoParcial(evt.texto)
+          break
+        case 'voz-transcrito':
+          // Chegou a definitiva (ou "não entendi"): a prévia em cinza não
+          // tem mais o que mostrar — quem trata a mensagem em si é o App.
+          setTranscritoParcial('')
+          break
         case 'voz-capturar-pc': {
           const { id, segundos } = evt
           void ouvinteRef.current
@@ -266,6 +293,7 @@ export function useMikoshiRuntime(): {
     nivelPc,
     mudo,
     sentido,
+    transcritoParcial,
     alternarGravacao,
     alternarProcessamento,
     alternarEscuta,

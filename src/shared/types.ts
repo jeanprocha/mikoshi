@@ -72,6 +72,13 @@ export type MikoshiEvent =
   | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
   | { kind: 'voz-alternar-gravacao' }
   | { kind: 'voz-transcrito'; texto: string }
+  /**
+   * Prévia da fala em andamento (docs/G9-CABINE.md §4 9.8 item 2, fase 8a) —
+   * melhor esforço do sidecar sobre o áudio acumulado até agora, nunca a
+   * transcrição definitiva (essa só sai em 'voz-transcrito', no bloco
+   * final). A barra de voz mostra em cinza; nunca vira mensagem no chat.
+   */
+  | { kind: 'voz-transcrito-parcial'; texto: string }
   | { kind: 'voz-audio'; audioBase64: string; formato: string }
   | { kind: 'voz-silenciar' }
   /** A Mikoshi pediu para escutar o PC (ferramenta `ouvir_o_pc`). */
@@ -182,6 +189,19 @@ export type MikoshiApi = {
 
   /** Áudio gravado (PCM16 16 kHz mono) → transcreve e envia ao agente. */
   enviarAudio: (pcm: ArrayBuffer) => void
+  /**
+   * Fase 8a (docs/G9-CABINE.md §4 9.8 item 2): o mesmo áudio de `enviarAudio`,
+   * mandado em pedaços de ~1s enquanto o Jean ainda fala (`final: false`,
+   * `id` agrupa os pedaços da mesma fala) e um bloco final (`final: true`,
+   * com o ÁUDIO INTEIRO — o gravador já o acumula do mesmo jeito de sempre)
+   * quando o detector de silêncio fecha. `guardaMs` (só no bloco final) é
+   * quanto tempo o detector esperou depois do último som antes de decidir
+   * que a fala acabou — existe só para o log de latência, ver `index.ts`.
+   * Ela existe para o sidecar aquecer a transcrição ANTES do fim da fala; o
+   * caminho antigo (`enviarAudio`) continua servindo de fallback quando o
+   * transporte não implementa este método (ver `gravador.ts`/`useMikoshiRuntime.ts`).
+   */
+  enviarAudioParcial: (id: string, pcm: ArrayBuffer, final: boolean, guardaMs?: number) => void
   /**
    * Frase captada pela escuta contínua. O main transcreve e só age se ela
    * começava com "Mikoshi"; `duranteFala` endurece o critério enquanto a

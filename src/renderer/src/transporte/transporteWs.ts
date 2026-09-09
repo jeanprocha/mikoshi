@@ -13,6 +13,7 @@ const CANAL = {
   respondTool: 'chat:tool-response',
   interrupt: 'chat:interrupt',
   enviarAudio: 'voz:audio',
+  enviarAudioParcial: 'voz:audio-parcial',
   enviarAmbiente: 'voz:ambiente',
   responderCapturaPc: 'voz:pc-capturado',
   definirMudo: 'voz:mudo',
@@ -175,10 +176,12 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     send: (text) => enviar(CANAL.send, text),
     respondTool: (id, approved) => enviar(CANAL.respondTool, { id, approved }),
     interrupt: () => enviar(CANAL.interrupt),
-    // enviarAudio/enviarAmbiente/responderCapturaPc: soLocal no servidor (a
-    // mesa não tem microfone) — implementados para o tipo fechar, mas nunca
-    // deveriam ser chamados a partir da UI da mesa.
+    // enviarAudio/enviarAudioParcial/enviarAmbiente/responderCapturaPc:
+    // soLocal no servidor (a mesa não tem microfone) — implementados para o
+    // tipo fechar, mas nunca deveriam ser chamados a partir da UI da mesa.
     enviarAudio: (pcm) => enviar(CANAL.enviarAudio, bufferParaBase64(pcm)),
+    enviarAudioParcial: (id, pcm, final, guardaMs) =>
+      enviar(CANAL.enviarAudioParcial, { id, pcm: bufferParaBase64(pcm), final, guardaMs }),
     enviarAmbiente: (pcm, duranteFala) =>
       enviar(CANAL.enviarAmbiente, { pcm: bufferParaBase64(pcm), duranteFala }),
     responderCapturaPc: (id, pcm) =>

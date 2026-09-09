@@ -280,6 +280,7 @@ function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | n
               sentido={runtime.sentido}
               nivelPc={runtime.nivelPc}
               escuta={runtime.escuta}
+              transcritoParcial={runtime.transcritoParcial}
               onAlternarGravacao={() => void runtime.alternarGravacao()}
               onAlternarMudo={runtime.alternarMudo}
               onAlternarEscuta={() => void runtime.alternarEscuta()}

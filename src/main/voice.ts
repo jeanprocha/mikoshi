@@ -26,6 +26,20 @@ type Pendente = {
   timer: NodeJS.Timeout
 }
 
+/**
+ * Uma fala em transcrição parcial (fase 8a, docs/G9-CABINE.md §4 9.8 item
+ * 2). `falhou` é a trava de segurança: um pedaço que dá erro (sidecar
+ * antigo sem `transcribe_partial`, sessão perdida, o que for) marca a
+ * sessão e, dali em diante, todo pedaço — inclusive o final — ignora o
+ * protocolo incremental e usa `transcrever()` (a passada única de sempre).
+ * Sem isso, um erro no meio da fala derrubaria a fala inteira em vez de só
+ * desistir do ganho de latência.
+ */
+type SessaoParcial = { falhou: boolean }
+
+/** Resultado de um pedaço: `parcial` nos pedaços em andamento, `texto` só no bloco final. */
+export type TranscricaoParcial = { parcial?: string; texto?: string }
+
 export type VoiceStatus =
   | { estado: 'parado' }
   | { estado: 'carregando' }
@@ -36,6 +50,13 @@ type Opcoes = {
   raizProjeto: string
   log: AuditLog
   onStatus: (s: VoiceStatus) => void
+  /**
+   * Só para o teste seco (`scripts/testar-voz-parcial.mjs`): substitui o
+   * comando/script derivados de `raizProjeto` por um sidecar falso (fala o
+   * mesmo protocolo JSONL, sem GPU nem modelo). Ausente em produção — a
+   * Mikoshi sempre sobe o `voice/sidecar.py` de verdade.
+   */
+  comandoSidecar?: { comando: string; script: string }
 }
 
 /**
@@ -51,6 +72,13 @@ export class VoiceService {
   private proximoId = 1
   private booting: Promise<void> | null = null
   private status: VoiceStatus = { estado: 'parado' }
+  private sessoesParciais = new Map<string, SessaoParcial>()
+  // Serializa as chamadas de uma MESMA sessão (audioId): o despacho do main
+  // não espera um pedaço terminar antes de aceitar o próximo (`void
+  // despacho[canal](payload)`), e dois pedaços da mesma fala fora de ordem
+  // corromperiam o buffer que o sidecar mantém por sessão. Sessões
+  // DIFERENTES continuam paralelas — cada uma tem sua própria fila.
+  private filasParciais = new Map<string, Promise<TranscricaoParcial>>()
 
   constructor(private opts: Opcoes) {}
 
@@ -69,7 +97,7 @@ export class VoiceService {
     if (this.booting) return this.booting
 
     this.booting = new Promise<void>((resolve, reject) => {
-      const script = join(this.opts.raizProjeto, 'voice', 'sidecar.py')
+      const script = this.opts.comandoSidecar?.script ?? join(this.opts.raizProjeto, 'voice', 'sidecar.py')
       if (!existsSync(script)) {
         const msg = `sidecar não encontrado em ${script}`
         this.definirStatus({ estado: 'erro', mensagem: msg })
@@ -80,8 +108,9 @@ export class VoiceService {
       this.definirStatus({ estado: 'carregando' })
       this.opts.log.write('voz-iniciando', { script })
 
-      const proc = spawn(this.caminhoPython(), [script], {
-        cwd: join(this.opts.raizProjeto, 'voice'),
+      const comando = this.opts.comandoSidecar?.comando ?? this.caminhoPython()
+      const proc = spawn(comando, [script], {
+        cwd: this.opts.comandoSidecar ? process.cwd() : join(this.opts.raizProjeto, 'voice'),
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' }
       })
@@ -159,6 +188,13 @@ export class VoiceService {
       p.reject(erro)
     }
     this.pendentes.clear()
+    // O sidecar que reiniciar não tem mais o buffer de nenhuma sessão parcial
+    // em andamento: seguir mandando pedaços para um `id` velho só acumularia
+    // erro atrás de erro. `sessao.falhou` cairia sozinho no primeiro pedaço
+    // (o `enviar` já rejeita sem sidecar), mas limpar aqui evita o estado
+    // órfão enquanto o novo sidecar sobe.
+    this.sessoesParciais.clear()
+    this.filasParciais.clear()
     this.proc = null
     this.leitor?.close()
     this.leitor = null
@@ -186,6 +222,61 @@ export class VoiceService {
     const r = await this.enviar({ cmd: 'transcribe', audio: audioBase64 })
     if (!r.ok) throw new Error(r.erro ?? 'falha ao transcrever')
     return (r.text ?? '').trim()
+  }
+
+  /**
+   * Fase 8a: um pedaço de uma fala em andamento. `id` agrupa os pedaços da
+   * MESMA fala (o `Gravador` gera um por gravação); `final` diz se este é
+   * o bloco de fechamento — nesse caso `base64` já é o ÁUDIO INTEIRO (o
+   * gravador acumula do jeito de sempre), então mesmo sem nenhum pedaço
+   * anterior a transcrição sai correta.
+   *
+   * Delega ao sidecar (`transcribe_partial`) enquanto a sessão não falhou;
+   * a partir do primeiro erro, ignora o sidecar e usa `transcrever()` (a
+   * passada única de sempre) — ver `SessaoParcial`.
+   */
+  async transcreverParcial(id: string, base64: string, final: boolean): Promise<TranscricaoParcial> {
+    const anterior = this.filasParciais.get(id) ?? Promise.resolve<TranscricaoParcial>({})
+    const tarefa = anterior.then(
+      () => this.transcreverParcialOrdenado(id, base64, final),
+      () => this.transcreverParcialOrdenado(id, base64, final) // pedaço anterior rejeitou: este não herda o erro
+    )
+    if (final) {
+      // Nada mais deste `id` vem depois do bloco final: libera a fila para
+      // não vazar memória numa sessão de voz que fica o dia todo aberta.
+      void tarefa.finally(() => {
+        if (this.filasParciais.get(id) === tarefa) this.filasParciais.delete(id)
+      })
+    } else {
+      this.filasParciais.set(id, tarefa)
+    }
+    return tarefa
+  }
+
+  private async transcreverParcialOrdenado(
+    id: string,
+    base64: string,
+    final: boolean
+  ): Promise<TranscricaoParcial> {
+    const sessao = this.sessoesParciais.get(id) ?? { falhou: false }
+    this.sessoesParciais.set(id, sessao)
+    if (final) this.sessoesParciais.delete(id)
+
+    if (!sessao.falhou) {
+      try {
+        const r = await this.enviar({ cmd: 'transcribe_partial', audioId: id, audio: base64, final })
+        if (!r.ok) throw new Error(r.erro ?? 'falha na transcrição parcial')
+        return final ? { texto: String(r.text ?? '').trim() } : { parcial: String(r.parcial ?? '').trim() }
+      } catch {
+        sessao.falhou = true // dali pra frente (inclusive este pedaço, se não for o final): caminho antigo
+      }
+    }
+
+    // Caminho antigo: só faz sentido no bloco final (é o único que carrega
+    // o áudio inteiro) — um pedaço parcial perdido não tem com o que ajudar
+    // e não é prejuízo: o bloco final ainda chega inteiro.
+    if (!final) return {}
+    return { texto: await this.transcrever(base64) }
   }
 
   /** Texto → áudio (base64) para o renderer tocar. */

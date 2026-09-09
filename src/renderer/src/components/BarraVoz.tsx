@@ -14,6 +14,8 @@ type Props = {
   nivelPc: number
   /** Escuta contínua ligada: ela acorda ao ouvir "Mikoshi". */
   escuta: boolean
+  /** Fase 8a (docs/G9-CABINE.md §4 9.8 item 2): prévia da fala em andamento — melhor esforço, nunca a transcrição definitiva. */
+  transcritoParcial?: string
   onAlternarGravacao: () => void
   onAlternarMudo: () => void
   onAlternarEscuta: () => void
@@ -32,6 +34,7 @@ function BarraVoz({
   sentido,
   nivelPc,
   escuta,
+  transcritoParcial,
   onAlternarGravacao,
   onAlternarMudo,
   onAlternarEscuta,
@@ -86,6 +89,16 @@ function BarraVoz({
         <span>{rotulo}</span>
         {gravando && <span className="flex items-end gap-0.5">{barras}</span>}
       </button>
+
+      {/* Fase 8a: prévia da fala em andamento — melhor esforço do sidecar,
+          por isso em cinza (a transcrição definitiva vira mensagem no chat,
+          não aqui). Some sozinha quando a definitiva chega ou a gravação
+          para (runtime zera transcritoParcial nos dois casos). */}
+      {gravando && transcritoParcial && (
+        <span className="max-w-[16rem] truncate italic text-zinc-500" title={transcritoParcial}>
+          {transcritoParcial}
+        </span>
+      )}
 
       {/* Wake word: escuta contínua local. Visível e desligável a um clique —
           um microfone sempre aberto precisa de um sinal claro de que está. */}
