@@ -11,11 +11,13 @@ import {
   screen,
   session
 } from 'electron'
+import { query } from '@anthropic-ai/claude-agent-sdk'
 import { existsSync, mkdirSync, rmSync } from 'fs'
 import { dirname, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
+import { BriefingManha } from './briefingManha'
 import { configurarAutenticacao, type ModoAuth } from './env'
 import { AuditLog } from './logger'
 import { detectarChamado, normalizar } from './chamado'
@@ -24,6 +26,7 @@ import { EstadoSessao } from './estadoSessao'
 import { ComputadorService } from './computador'
 import { ContextoService } from './contexto'
 import { criarFerramentas } from './ferramentas'
+import { foiVoltaDeOciosidadeLonga, IniciativasService, montarRelatoDaVolta } from './iniciativas'
 import { ArnesTestes } from './arnesTestes'
 // [orb hiberna — 7.8.2] import { HudService } from './hud'
 import { OverlaySpikeService } from './overlaySpike'
@@ -38,11 +41,12 @@ import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
 import { MiniaturaCabineService } from './miniaturaCabine'
+import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
 import { TunelCabine } from './tunelCabine'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
 // [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
-import type { MikoshiEvent } from '../shared/types'
+import type { MikoshiEvent, ResumoAtividade } from '../shared/types'
 import { ServidorMesa, type ManipuladorCanal } from './mesa'
 
 // Tudo que a Mikoshi gera em runtime mora em ~/Mikoshi (fora do repositório).
@@ -62,6 +66,23 @@ const lembretesPath = join(baseDir, 'lembretes.json')
 const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
 
+// UMA MENTE (docs/G9-CABINE.md §3, Fase 6/7a do G.9) — a VPS que espelha
+// memória e persona é a mesma que a cabine/conversa usam (sincronizarMente.ts,
+// conversa.ts, ponte/conversa.mjs). Mesmo alias e mesma variável de ambiente
+// de `cabine.ts`/`tunelCabine.ts`: é a MESMA VPS, não uma segunda.
+const HOST_MENTE = process.env.CABINE_SSH_HOST || 'mikoshi'
+const MEMORIA_REMOTA = '~/mikoshi-conversa/memoria'
+const PERSONA_REMOTA_DIR = '~/mikoshi-conversa'
+
+// INICIATIVA (docs/G9-CABINE.md §4 9.6) — quanto tempo parado conta como
+// "ele voltou de uma ausência longa" (dispara o "enquanto você não estava").
+// Uma ida ao banheiro (2-3 min, já coberta por `linhaParaTurno`) não deveria
+// virar relato; vinte minutos é o número que o próprio plano usa (§1, cena
+// das 16:10).
+const LIMIAR_VOLTA_MS = 20 * 60_000
+/** Marca "ele mexeu de novo" — folga sobre o intervalo de poll (15 s) para não confundir uma pausa curta entre polls com "nunca ficou ocioso". */
+const LIMIAR_ATIVO_MS = 5_000
+
 let mainWindow: BrowserWindow | null = null
 /** O servidor da mesa (docs/G9-CABINE.md §4 9.5) — null até `app.whenReady()` montar o despacho. */
 let mesa: ServidorMesa | null = null
@@ -76,6 +97,15 @@ let contexto: ContextoService | null = null
 let miniaturaCabine: MiniaturaCabineService | null = null
 /** O túnel SSH para o noVNC (docs/G9-CABINE.md §4 9.3, "assumir a cabine") — morto no `before-quit`. */
 let tunelCabine: TunelCabine | null = null
+/**
+ * O último checklist que a arquiteta anunciou, capturado do MESMO funil que
+ * `emitToRenderer` já é para todo `MikoshiEvent` (ver o comentário dela) —
+ * sem isto o briefing da manhã não teria como saber o estado da atividade
+ * sem duplicar o que `TrabalhoService` já guarda (proibido pela §0.3.2:
+ * nunca um segundo lugar declarando a mesma verdade). `trabalho.pedirAtividade()`
+ * reemite o resumo atual sob demanda; aqui só se guarda o último visto.
+ */
+let ultimaAtividadeResumo: ResumoAtividade = null
 /** Como a Mikoshi se autentica — definido no boot (ver env.ts). */
 let modoAuth: ModoAuth = 'nenhum'
 /** Avisos de lembrete calados pelo modo discreto — falam quando ele acaba (docs/G5 §1.3). */
@@ -192,6 +222,10 @@ function createWindow(): void {
  * trio, é o que garante "todo evento", não só os de turno do agente.
  */
 function emitToRenderer(evt: MikoshiEvent): void {
+  // Guarda o último checklist da arquiteta (docs/G9-CABINE.md §4 9.7) — o
+  // briefing da manhã lê `ultimaAtividadeResumo` depois de chamar
+  // `trabalho.pedirAtividade()`, que reemite este mesmo evento sob demanda.
+  if (evt.kind === 'atividade') ultimaAtividadeResumo = evt.resumo
   mainWindow?.webContents.send('mikoshi:event', evt)
   // [orb hiberna — 7.8.2] hud?.emitir(evt)
   mesa?.notificar(evt)
@@ -337,23 +371,45 @@ function atualizarTray(): void {
  * síntese não interrompa a resposta — a Mikoshi segue, só não fala aquele
  * trecho.
  */
-// Critério da Fase 1 ("~2 s"): do áudio da pergunta chegar ao main até a
-// primeira frase da resposta estar sintetizada. Somar a janela de silêncio
-// (~800 ms) que o gravador espera antes de fechar a fala do Jean.
-let perguntaPorVozEm = 0
+// --- Latência da voz (fase 8a, docs/G9-CABINE.md §4 9.8 item 2) ---
+// Um registro 'voz-latencia' por turno falado, com os pontos que compõem o
+// critério da Fase 1 ("~2 s"): fim da fala → texto → primeiro token do
+// modelo → primeira sentença pronta → áudio sintetizado. `marcosVoz` nasce
+// no bloco final de 'voz:audio-parcial' (ou em 'voz:audio'/'voz:ambiente',
+// os dois caminhos mais antigos) e morre na primeira vez que `falar()`
+// entrega áudio — dali pra frente é o mesmo `perguntaPorVozEm` de antes,
+// só que um registro só em vez de um por campo (§0.3.2: nunca duplicar a
+// mesma verdade). O que falta para medir o critério inteiro (não é isto que
+// falta, é decisão de escopo): o instante em que o RENDERER começa a TOCAR
+// o áudio — exigiria um evento de volta do `Reprodutor`, fora do escopo da
+// 8a; fica estimado no relatório da fase a partir do tamanho do MP3.
+type MarcosVoz = {
+  fimFalaEm: number
+  guardaMs?: number
+  textoProntoEm?: number
+  primeiroTokenEm?: number
+  primeiraSentencaEm?: number
+}
+let marcosVoz: MarcosVoz | null = null
 
 async function falar(texto: string): Promise<void> {
   if (mudo || !voz?.pronto || contexto?.discreto) return
   try {
     const { audio, format } = await voz.falar(texto)
     emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format })
-    if (perguntaPorVozEm) {
-      const ms = Date.now() - perguntaPorVozEm
-      perguntaPorVozEm = 0
-      auditoria.write('latencia-voz', {
-        ms_apos_silencio: ms,
-        silencio_ms: 800,
-        total_ms: ms + 800
+    if (marcosVoz) {
+      const m = marcosVoz
+      marcosVoz = null
+      const agora = Date.now()
+      auditoria.write('voz-latencia', {
+        guarda_ms: m.guardaMs ?? null, // (a) medido no gravador.ts — null nos caminhos que não mandam (voz:audio/voz:ambiente)
+        stt_ms: m.textoProntoEm !== undefined ? m.textoProntoEm - m.fimFalaEm : null, // (b)
+        ate_primeiro_token_ms: m.primeiroTokenEm !== undefined ? m.primeiroTokenEm - m.fimFalaEm : null, // (c)
+        ate_primeira_sentenca_ms: m.primeiraSentencaEm !== undefined ? m.primeiraSentencaEm - m.fimFalaEm : null, // (d)
+        // (e) aproximado: do texto da 1ª sentença pronto até o áudio sintetizado (inclui o tempo de rede do IPC, desprezível no mesmo processo)
+        tts_ms: agora - (m.primeiraSentencaEm ?? m.textoProntoEm ?? m.fimFalaEm),
+        // fim da fala → áudio pronto para tocar; (f) início real da reprodução no renderer não é medido aqui
+        total_ate_audio_pronto_ms: agora - m.fimFalaEm
       })
     }
   } catch {
@@ -385,11 +441,61 @@ function falarSentenca(sentenca: string): void {
 /** Encaminha o texto em streaming para o TTS, sentença a sentença. */
 function alimentarFala(evt: MikoshiEvent): void {
   if (evt.kind === 'text-delta') {
-    for (const sentenca of divisor.adicionar(evt.text)) falarSentenca(sentenca)
+    if (marcosVoz && marcosVoz.primeiroTokenEm === undefined) marcosVoz.primeiroTokenEm = Date.now()
+    for (const sentenca of divisor.adicionar(evt.text)) {
+      if (marcosVoz && marcosVoz.primeiraSentencaEm === undefined) marcosVoz.primeiraSentencaEm = Date.now()
+      falarSentenca(sentenca)
+    }
   } else if (evt.kind === 'turn-done' || evt.kind === 'error') {
     const resto = divisor.finalizar()
     if (resto) falarSentenca(resto)
     sentencasFaladas = 0
+  }
+}
+
+/**
+ * FALA POR CONTA PRÓPRIA (docs/G9-CABINE.md §4 9.6/9.7) — o relato da volta
+ * e o briefing da manhã já chegam aqui com o texto PRONTO (composto por um
+ * Haiku barato ou por concatenação, ver `iniciativas.ts`/`briefingManha.ts`),
+ * então não abrem um turno de verdade no `AgentService` (que gastaria o
+ * modelo do roteador por uma frase). Em vez disso, entram no MESMO cano que
+ * qualquer resposta dela — `text-delta` + `turn-done` é o que `App.tsx` já
+ * lê como um balão "assistant" no chat, e `alimentarFala` é o que já faz a
+ * divisão em sentenças e o TTS. Sem isto ela ficaria muda (ou invisível no
+ * chat) toda vez que fala sem ter sido chamada.
+ */
+function falarComoAssistente(texto: string): void {
+  divisor = new DivisorDeSentencas()
+  sentencasFaladas = 0
+  const delta: MikoshiEvent = { kind: 'text-delta', text: texto }
+  alimentarFala(delta)
+  emitToRenderer(delta)
+  const fim: MikoshiEvent = { kind: 'turn-done', costUsd: 0, custoDoTurno: 0, durationMs: 0, isError: false }
+  alimentarFala(fim)
+  emitToRenderer(fim)
+  abrirChat()
+}
+
+/**
+ * Uma sincronização de "uma mente" (docs/G9-CABINE.md §3, Fase 6/7a) — chamada
+ * uma vez no boot (sem bloquear: SSH pode estar fora do ar) e, depois, uma
+ * vez por escrita de memória, com debounce (`memoria.aoEscrever`, ver o
+ * comentário de `sincronizarMente.criarDisparoComDebounce`). Erro de SSH vira
+ * log e nada mais — a Mikoshi local continua funcionando com a memória que já
+ * tem; é a VPS que fica desatualizada até a próxima tentativa.
+ */
+async function dispararSincronizacaoMente(): Promise<void> {
+  try {
+    await sincronizarMente({
+      memoriaLocal: memoriaDir,
+      personaLocalDir: baseDir,
+      host: HOST_MENTE,
+      memoriaRemota: MEMORIA_REMOTA,
+      personaRemotaDir: PERSONA_REMOTA_DIR,
+      log: auditoria
+    })
+  } catch (err) {
+    auditoria.write('mente-erro', { erro: String(err) })
   }
 }
 
@@ -555,7 +661,19 @@ app.whenReady().then(async () => {
   })
 
   const lixeira = new Lixeira(backupDir)
-  const memoria = new MemoriaService(memoriaDir)
+  // Cada escrita (lembrar/esquecer/anotar_procedimento) agenda "uma mente"
+  // (docs/G9-CABINE.md §3, Fase 6) daqui a 5s — debounce porque várias
+  // escritas do mesmo turno não deveriam virar uma sincronização cada.
+  const memoria = new MemoriaService(
+    memoriaDir,
+    criarDisparoComDebounce(() => void dispararSincronizacaoMente(), 5000)
+  )
+  // Iniciativa com orçamento (docs/G9-CABINE.md §4 9.6) — diário e fila da
+  // volta, em disco (~/Mikoshi/iniciativas/), sobrevivendo a reinício.
+  const iniciativas = new IniciativasService({ baseDir, log: auditoria })
+  // O briefing da manhã (docs/G9-CABINE.md §4 9.7) — mesmo padrão de
+  // ReflexaoDiaria (Haiku barato, estado marcado ANTES da chamada).
+  const briefing = new BriefingManha({ iniciativas, log: auditoria })
   // Projetos que ela trabalha pelo Claude Code (G.7) — registro + .IA por projeto.
   const projetos = new ProjetosService(baseDir, auditoria)
   // A ponte (docs/G7-MODO-TRABALHO.md §2/§7.3): sessões de trabalho remotas.
@@ -622,6 +740,137 @@ ${aviso.texto}`,
   // Sem `await`: são idas ao servidor, e nada da abertura depende delas.
   void trabalho.reconectarTudo()
 
+  // Primeira sincronização de "uma mente" do dia (docs/G9-CABINE.md §3, Fase
+  // 6) — sem `await`: SSH fora do ar não pode travar o boot, e o log
+  // `mente-erro`/`mente-sincronizada` já conta o que aconteceu.
+  void dispararSincronizacaoMente()
+
+  /**
+   * O aviso que ficou esperando na VPS (`TrabalhoService.avisoPendente`, já
+   * público — item 2 de docs/PONTOS-FRACOS-ARQUITETA.md), traduzido para uma
+   * frase por projeto. Usada tanto pelo relato da volta (item 3 da 9.6) quanto
+   * pelo briefing da manhã (9.7) — os dois precisam saber "o que aconteceu que
+   * o Jean ainda não viu", e a arquiteta na VPS é uma dessas fontes. Não marca
+   * nada como entregue (isso é `TrabalhoService.entregarAviso`, privado, e já
+   * roda sozinho pelo `aoAvisar` acima assim que o `tail -F` vir o evento) —
+   * aqui é só uma leitura extra, então o mesmo aviso pode aparecer duas vezes
+   * (uma no relato, outra pelo canal de sempre) até a arquiteta apagar o
+   * arquivo remoto. Aceitável: repetir uma notícia é bem mais barato que
+   * perder uma.
+   */
+  async function coletarAvisosRepresados(): Promise<string[]> {
+    const avisos: string[] = []
+    for (const projeto of projetos.listar()) {
+      if (projeto.host === 'local') continue
+      try {
+        const aviso = await trabalho.avisoPendente(projeto)
+        if (aviso) avisos.push(`[${projeto.apelido}] ${aviso.texto}`)
+      } catch {
+        // sem acesso ao host agora — não impede o resto do relato
+      }
+    }
+    return avisos
+  }
+
+  /**
+   * O "enquanto você não estava" (docs/G9-CABINE.md §1, §4 9.6, item 3) —
+   * disparado pela ociosidade longa terminando ou pela reunião acabando (ver
+   * o laço de ociosidade e `onMudancaDiscreto`, abaixo). Passa pelo MESMO
+   * teto de interrupções de qualquer outra iniciativa: se o teto já estourou
+   * ou ela está discreta, os itens voltam para a fila em vez de se perderem —
+   * a próxima volta tenta de novo.
+   */
+  async function tentarRelatoDaVolta(motivo: string): Promise<void> {
+    const daFila = iniciativas.relatoDaVolta()
+    const avisos = await coletarAvisosRepresados()
+    const itens = [...daFila, ...avisos]
+    if (itens.length === 0) return
+
+    const discreto = contexto?.discreto ?? false
+    if (!iniciativas.podeInterromper(discreto)) {
+      // Não é hora: devolve para a fila em vez de descartar — a próxima
+      // volta (ou o próximo teto liberado) tenta de novo.
+      for (const item of itens) iniciativas.guardarParaAVolta(item)
+      auditoria.write('relato-da-volta-represado', { motivo, itens: itens.length, discreto })
+      return
+    }
+
+    const texto = await montarRelatoDaVolta(itens, async (lista) => {
+      const prompt =
+        `Itens que aconteceram enquanto o Jean esteve ausente:\n${lista.map((i) => `- ${i}`).join('\n')}\n\n` +
+        'Resuma em no máximo duas frases curtas, no tom de quem está contando rápido o que aconteceu. ' +
+        'Sem introdução, direto ao ponto.'
+      const q = query({ prompt, options: { model: 'claude-haiku-4-5', maxTurns: 1, permissionMode: 'default' } })
+      let resultado = ''
+      for await (const msg of q) {
+        if (msg.type === 'result') resultado = msg.subtype === 'success' ? msg.result : ''
+      }
+      return resultado
+    })
+    if (!texto) return
+
+    iniciativas.registrarInterrupcao(`relato-da-volta: ${motivo}`)
+    iniciativas.anotar({ oQue: 'contei o que aconteceu enquanto você não estava', porQue: motivo })
+    auditoria.write('relato-da-volta', { motivo, itens: itens.length })
+    falarComoAssistente(`Enquanto você não estava: ${texto}`)
+  }
+
+  /**
+   * O briefing da manhã (docs/G9-CABINE.md §4 9.7, item 4) — tentado a cada
+   * "voltou a mexer" (ver o laço de ociosidade abaixo); `briefing.tentar()`
+   * decide sozinho se é hora (depois das 5h, uma vez por dia) e só então
+   * `coletar` roda de verdade (evita SSH/disco à toa no resto do dia).
+   */
+  async function tentarBriefingDaManha(): Promise<void> {
+    const texto = await briefing.tentar(async () => {
+      const hojeISO = new Date().toDateString()
+      trabalho.pedirAtividade() // reemite 'atividade' — atualiza ultimaAtividadeResumo na hora
+      const resumo = ultimaAtividadeResumo
+      return {
+        lembretesDeHoje: lembretes
+          .listar()
+          .filter((l) => new Date(l.quando).toDateString() === hojeISO)
+          .map((l) => l.texto),
+        atividadeArquiteta: resumo ? `${resumo.projeto}: ${resumo.titulo} — ${resumo.estado}` : null,
+        avisosRepresados: await coletarAvisosRepresados(),
+        paraAmanha: reflexao?.lerParaAmanha() ?? ''
+      }
+    })
+    if (!texto) return // não era hora ainda, ou já falou hoje
+
+    if (contexto?.discreto) {
+      // Discreta agora (reunião logo de manhã, por exemplo): não perde o
+      // briefing, só adia — entra na fila e sai junto do próximo relato da
+      // volta.
+      iniciativas.guardarParaAVolta(texto)
+      auditoria.write('briefing-represado')
+      return
+    }
+    falarComoAssistente(texto)
+  }
+
+  // Ociosidade longa terminando (docs/G9-CABINE.md §4 9.6/9.7): o
+  // `ContextoService` mede `ociosoHaMs` num timer próprio, mas só chama
+  // `onMudanca` quando janela/mídia/reunião mudam — ociosidade sozinha nunca
+  // dispara aquele callback (ver contexto.ts). Este laço, com o MESMO
+  // intervalo do poll interno dele, é quem detecta a TRANSIÇÃO "estava
+  // ocioso, agora não está mais" — o sinal tanto da "volta" quanto da
+  // "primeira atividade do dia" (briefing).
+  let idleAnterior = 0
+  setInterval(() => {
+    const ocioso = contexto?.atual().ociosoHaMs ?? 0
+    if (foiVoltaDeOciosidadeLonga(idleAnterior, ocioso, LIMIAR_VOLTA_MS, LIMIAR_ATIVO_MS)) {
+      void tentarRelatoDaVolta('ociosidade')
+    }
+    // "Voltou a mexer" (mesmo sem ter ficado ausente 20 min) é também o
+    // gatilho da "primeira atividade do dia" (9.7) — checagem mais frouxa
+    // que a da volta, só a transição, sem exigir os 20 min.
+    if (idleAnterior >= LIMIAR_ATIVO_MS && ocioso < LIMIAR_ATIVO_MS) {
+      void tentarBriefingDaManha()
+    }
+    idleAnterior = ocioso
+  }, 15_000)
+
   // A miniatura ao vivo da cabine (docs/G9-CABINE.md §4 9.3, Fase 4 do G.9):
   // usa o MESMO `trabalho.cabine` que as ferramentas dela chamam — nenhum
   // segundo cliente SSH. Fica parada (custo zero) até a vitrine ou a mesa
@@ -658,7 +907,14 @@ ${aviso.texto}`,
     // (docs/G7.7-OVERLAY.md §4). Não remover a opção do ContextoService.
     onMudancaTelaCheia: () => {},
     onMudancaDiscreto: (discreto) => {
-      if (!discreto) void falarRepresados()
+      if (!discreto) {
+        void falarRepresados()
+        // Discreto vira falso quando reunião OU tela cheia terminam — o
+        // "enquanto você não estava" (docs/G9-CABINE.md §4 9.6, item 3) só
+        // faz sentido se havia algo represado; `tentarRelatoDaVolta` sai sem
+        // fazer nada quando a fila e os avisos estão vazios.
+        void tentarRelatoDaVolta('reuniao')
+      }
     },
     onMudanca: (ctx) =>
       emitToRenderer({
@@ -706,6 +962,14 @@ ${aviso.texto}`,
   })
   lembretes.iniciar()
 
+  // O CASO COMUM: o Jean abre o app já sentado ao teclado — não há transição
+  // "estava ocioso, agora não está" para o laço de ociosidade detectar
+  // (`idleAnterior` começa em 0, ver acima). Uma tentativa direta aqui, já
+  // com `lembretes`/`trabalho`/`reflexao` prontos, cobre exatamente esse
+  // caso; `briefing.tentar()` decide sozinho se é hora e se já rodou hoje,
+  // então chamar aqui não arrisca falar duas vezes.
+  void tentarBriefingDaManha()
+
   const ferramentas = criarFerramentas(
     percepcao,
     lixeira,
@@ -721,7 +985,8 @@ ${aviso.texto}`,
     projetos,
     trabalho,
     sementeDir,
-    () => mensagemDoTurno
+    () => mensagemDoTurno,
+    iniciativas
   )
 
   /**
@@ -976,14 +1241,19 @@ ${aviso.texto}`,
     },
 
     // --- Voz — soLocal: sentidos do PC do Jean, a mesa não tem microfone ---
+    // Caminho antigo (fallback quando o transporte não tem
+    // `enviarAudioParcial`, ver types.ts): uma transcrição só, sobre o
+    // áudio inteiro. Continua existindo tal como sempre foi.
     'voz:audio': async (payload) => {
       const pcm = payload as Uint8Array
       if (!voz?.pronto || !pcm?.byteLength) return
-      perguntaPorVozEm = Date.now()
+      marcosVoz = { fimFalaEm: Date.now() }
       try {
         const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
+        if (marcosVoz) marcosVoz.textoProntoEm = Date.now()
         if (!texto) {
           emitToRenderer({ kind: 'voz-transcrito', texto: '' })
+          marcosVoz = null
           return
         }
         // Logo depois de "Mikoshi" → "Oi?" (ou de um barge-in), um "ok"/"nada"
@@ -992,12 +1262,58 @@ ${aviso.texto}`,
         ultimoDespertarEm = 0
         if (recemDespertou && ehEncerramento(texto)) {
           emitToRenderer({ kind: 'nota', texto: '⏹ ok' })
+          marcosVoz = null
           return
         }
         emitToRenderer({ kind: 'voz-transcrito', texto })
         enviarAoAgente(texto, true)
       } catch (err) {
+        marcosVoz = null
         emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
+      }
+    },
+
+    // Fase 8a (docs/G9-CABINE.md §4 9.8 item 2): pedaços da mesma fala
+    // enquanto o Jean ainda fala (`final: false`, aquece o sidecar e alimenta
+    // a prévia em cinza da barra de voz) e o bloco final (`final: true`, com
+    // o ÁUDIO INTEIRO — o gravador.ts já acumula assim) que dispara a mesma
+    // sequência de sempre (voz-transcrito → enviarAoAgente). `voice.ts`
+    // decide sozinho se usa o sidecar novo ou cai para a passada única.
+    'voz:audio-parcial': async (payload) => {
+      const { id, pcm, final, guardaMs } = (payload ?? {}) as {
+        id?: string
+        pcm?: Uint8Array
+        final?: boolean
+        guardaMs?: number
+      }
+      if (!voz?.pronto || typeof id !== 'string' || !pcm?.byteLength) return
+      if (final) marcosVoz = { fimFalaEm: Date.now(), guardaMs }
+      try {
+        const r = await voz.transcreverParcial(id, Buffer.from(pcm).toString('base64'), final === true)
+        if (!final) {
+          if (r.parcial) emitToRenderer({ kind: 'voz-transcrito-parcial', texto: r.parcial })
+          return
+        }
+        if (marcosVoz) marcosVoz.textoProntoEm = Date.now()
+        const texto = (r.texto ?? '').trim()
+        if (!texto) {
+          emitToRenderer({ kind: 'voz-transcrito', texto: '' })
+          marcosVoz = null
+          return
+        }
+        const recemDespertou = Date.now() - ultimoDespertarEm < JANELA_DESPERTAR_MS
+        ultimoDespertarEm = 0
+        if (recemDespertou && ehEncerramento(texto)) {
+          emitToRenderer({ kind: 'nota', texto: '⏹ ok' })
+          marcosVoz = null
+          return
+        }
+        emitToRenderer({ kind: 'voz-transcrito', texto })
+        enviarAoAgente(texto, true)
+      } catch (err) {
+        marcosVoz = null
+        if (final) emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
+        // pedaço parcial que falha não vira erro na UI: o bloco final ainda chega
       }
     },
 
@@ -1044,7 +1360,11 @@ ${aviso.texto}`,
         }
         if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
 
-        perguntaPorVozEm = Date.now()
+        // Sem `guardaMs`/`textoProntoEm`: aqui o texto já saiu transcrito
+        // ANTES deste ponto (é o detector de chamado que decide se vira
+        // pergunta) — não tem um "fim da fala" isolado da transcrição para
+        // medir a etapa (b) separada. Fica só o resto do turno.
+        marcosVoz = { fimFalaEm: Date.now() }
         emitToRenderer({ kind: 'voz-transcrito', texto: comando })
         enviarAoAgente(comando, true)
       } catch {
@@ -1101,6 +1421,7 @@ ${aviso.texto}`,
     'janela:focar-chat',
     'janela:desfocar-chat',
     'voz:audio',
+    'voz:audio-parcial',
     'voz:ambiente',
     'voz:pc-capturado',
     'config:autostart',

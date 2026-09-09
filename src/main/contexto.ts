@@ -148,7 +148,10 @@ export class ContextoService {
       partes.push(`${this.ctx.midia.app}: "${this.ctx.midia.titulo ?? ''}${artista}"`)
     }
     if (this.ctx.ociosoHaMs > 2 * 60_000) {
-      partes.push(`parado há ${Math.round(this.ctx.ociosoHaMs / 60_000)} min`)
+      // "Jean ausente há X min" (etapa 9.6, docs/G9-CABINE.md §4 9.6, item 5):
+      // é o sinal que ela usa para saber se vale a pena mencionar algo que
+      // aconteceu sem ele, ou represar para quando ele voltar.
+      partes.push(`Jean ausente há ${Math.round(this.ctx.ociosoHaMs / 60_000)} min`)
     }
     return partes.length ? `[agora: ${partes.join(' · ')}]` : ''
   }

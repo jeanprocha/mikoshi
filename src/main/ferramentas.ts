@@ -8,6 +8,7 @@ import type { ContextoService } from './contexto'
 import { criarServidorEstrito } from './ferramentaEstrita'
 import { criarFerramentasCabine, type ConfirmarNaCabine } from './ferramentasCabine'
 import { criarFerramentasMemoria } from './ferramentasMemoria'
+import type { IniciativasService } from './iniciativas'
 import type { Lembretes } from './lembretes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
@@ -90,7 +91,9 @@ export function criarFerramentas(
    * foi justamente por isso que o gate mostrou uma paráfrase no lugar do pedido
    * dele. Isto é uma leitura direta do que o app tem em mãos.
    */
-  ultimaMensagemDoJean: () => string
+  ultimaMensagemDoJean: () => string,
+  /** Iniciativa com orçamento (docs/G9-CABINE.md §4 9.6) — diário e fila da volta. */
+  iniciativas: IniciativasService
 ) {
   // A CABINE (docs/G9-CABINE.md, item 9.2 — Fase 3 do G.9; ferramentas
   // extraídas para ferramentasCabine.ts na Fase 7a): o computador DELA na
@@ -907,6 +910,44 @@ export function criarFerramentas(
               }
             ]
           }
+        }
+      ),
+
+      // INICIATIVA COM ORÇAMENTO (docs/G9-CABINE.md, item 9.6 — Fase 6 do
+      // G.9): o diário do que ela faz sem ser pedida, e a fila do que ela
+      // guarda para contar quando o Jean voltar. O system prompt (agent.ts,
+      // seção INICIATIVA) explica quando chamar cada uma.
+      tool(
+        'anotar_iniciativa',
+        'Registra no diário dela (~/Mikoshi/iniciativas/<data>.md) algo que você fez POR CONTA PRÓPRIA, sem o Jean ter pedido naquele momento — ler algo relevante, preparar um rascunho, rodar uma verificação, organizar um arquivo. Chame logo depois de agir, com o quê e o porquê. Não é confirmação nem pedido de permissão: é só o registro que deixa o Jean confiar mais (ou menos) em você.',
+        {
+          oQue: z.string().min(2).describe('O que você fez, em poucas palavras (ex.: "revisei o PLAN.md da fase 2").'),
+          porQue: z
+            .string()
+            .min(2)
+            .describe('Por que valia a pena fazer sem perguntar antes (ex.: "o erro já tinha aparecido três vezes").'),
+          resultado: z.string().optional().describe('O que saiu disso, se já souber (opcional).')
+        },
+        async ({ oQue, porQue, resultado }) => {
+          iniciativas.anotar({ oQue, porQue, resultado })
+          return {
+            content: [{ type: 'text' as const, text: `Anotado no diário de iniciativas: ${oQue}.` }]
+          }
+        }
+      ),
+
+      tool(
+        'guardar_para_a_volta',
+        'Guarda uma frase para contar ao Jean de uma vez, quando ele voltar — use quando algo aconteceu (uma novidade, um aviso, o resultado de algo que você investigou) e ele está ausente (ocioso há um tempo) ou em reunião, então não é hora de interromper. Ela mesma entrega isto, junto de qualquer outra coisa acumulada, na primeira fala de "enquanto você não estava".',
+        {
+          texto: z
+            .string()
+            .min(2)
+            .describe('A frase pronta para contar depois, na sua voz (ex.: "o deploy da homologação passou").')
+        },
+        async ({ texto }) => {
+          iniciativas.guardarParaAVolta(texto)
+          return { content: [{ type: 'text' as const, text: 'Guardado para quando o Jean voltar.' }] }
         }
       ),
 

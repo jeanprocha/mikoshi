@@ -135,7 +135,17 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   'mcp__mikoshi__teclar_na_cabine',
   'mcp__mikoshi__rolar_cabine',
   'mcp__mikoshi__ler_pagina_da_cabine',
-  'mcp__mikoshi__abas_da_cabine'
+  'mcp__mikoshi__abas_da_cabine',
+
+  // INICIATIVA (docs/G9-CABINE.md, item 9.6 — Fase 6 do G.9): as duas
+  // ferramentas nascem livres pelo mesmo motivo de `lembrar`/`esquecer`
+  // acima — só escrevem no diário dela (`~/Mikoshi/iniciativas/`), nunca no
+  // mundo. `anotar_iniciativa` é o registro de algo que ela já fez; pedir
+  // confirmação para CONTAR o que fez (depois do fato) não protegeria nada,
+  // só ensinaria o Jean a clicar sem ler. `guardar_para_a_volta` é ainda
+  // mais inofensiva: só enfileira texto para ela mesma contar depois.
+  'mcp__mikoshi__anotar_iniciativa',
+  'mcp__mikoshi__guardar_para_a_volta'
 ])
 
 const FERRAMENTAS_DE_ARQUIVO = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
