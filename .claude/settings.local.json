@@ -1,4 +1,11 @@
 {
+  "permissions": {
+    "allow": [
+      "PowerShell(npm run typecheck 2>&1)",
+      "Skill(claude-api)",
+      "Skill(claude-api:*)"
+    ]
+  },
   "hooks": {
     "PostToolUse": [
       {
@@ -26,10 +33,5 @@
       }
     ]
   },
-  "description": "Impeccable design detector: immediate-tier checks after Edit/Write on UI files, full-rule deep pass on Stop.",
-  "permissions": {
-    "allow": [
-      "PowerShell(npm run typecheck 2>&1)"
-    ]
-  }
+  "description": "Impeccable design detector: immediate-tier checks after Edit/Write on UI files, full-rule deep pass on Stop."
 }

@@ -196,7 +196,29 @@ export type Atividade = {
   fases: Fase[]
   criadaEm: string
   concluidaEm?: string
+  /**
+   * O custo das FASES (sessões-filhas de `executar_fase`/`executar_fases`) —
+   * NÃO o custo total da atividade, apesar do nome. O nome ficou porque há
+   * atividade gravada em disco com este campo e renomear quebraria a leitura
+   * dela; mas o "total" no nome era parte do defeito (docs/G8.8-LEVANTAMENTO
+   * — item 9 do contrato): o turno da própria arquiteta (a condução) NÃO
+   * entra aqui — ver `custoConducaoUsd`, e `src/main/custos.ts` para o
+   * porquê disso ter ficado invisível até esta etapa.
+   */
   custoTotalUsd: number
+  /**
+   * O custo ESTIMADO da condução — o turno da própria arquiteta, separado do
+   * custo das fases (ver o comentário de `custoTotalUsd`). Default 0:
+   * atividade gravada antes desta etapa não tem o campo no disco, e `?? 0`
+   * na leitura trata isso como "condução não medida ainda", que é a verdade
+   * sobre ela — não zero gasto, mas zero REGISTRO.
+   *
+   * ATRIBUÍDO, não somado — ver `registrarCustoConducao`: a estimativa é um
+   * TOTAL acumulado do turno (soma de `usage` de cada mensagem `assistant`),
+   * não um incremento por chamada. Somar aqui contaria o mesmo turno várias
+   * vezes.
+   */
+  custoConducaoUsd?: number
   /**
    * Sessão do SDK que o EXECUTOR está usando neste projeto — o `--resume` que
    * faz as fases acumularem contexto do repo (docs/G7.6-ATIVIDADES.md §0.3).
@@ -224,6 +246,38 @@ export type Atividade = {
    * o que commitar. Preenchido por `concluir` — ver o comentário lá.
    */
   consolidacao?: string
+  /**
+   * O ambiente do DKT (docs/G8.8-AMBIENTE-DKT.md) de onde este trabalho
+   * partiu, quando `iniciar_atividade` o recebeu — o nome bate com uma chave
+   * de `.IA/environment/ambientes.json` do projeto (`src/main/ambientes.ts`,
+   * `lerAmbientes`).
+   *
+   * Ausente é o caso comum: atividade sem ligação com homolog/prod, cuja base
+   * continua sendo a branch atual do clone — comportamento de sempre, e
+   * deliberadamente inalterado (Fase 6 do G.8.8a: sem isto, nada no ciclo
+   * muda, para o laboratório e os evals não mudarem de comportamento).
+   */
+  ambiente?: string
+  /**
+   * O nome de branch ESCOLHIDO pela arquiteta em `iniciar_atividade` —
+   * ajuste do G.8.8a: o padrão de nome de branch é do PROJETO, não da
+   * Mikoshi (o Jean recusou o prefixo fixo `mikoshi/<slug>` num repositório
+   * de terceiros). Quando o ambiente declara `convencaoBranch`
+   * (`ambientes.ts`), este campo precisa vir preenchido seguindo aquela
+   * convenção — `criarBranchDaAtividade` recusa a criação sem ele. Sem
+   * `convencaoBranch` no ambiente, este campo é opcional e, se ausente, a
+   * branch nasce como `mikoshi/<slug>` (comportamento de sempre).
+   */
+  branchPedida?: string
+  /**
+   * A branch DE FATO criada a partir da BASE do `ambiente` — só existe
+   * depois de `aprovar_plano` aprovado, e só quando `ambiente` foi dado (ver
+   * o comentário lá para o porquê da ordem: git primeiro, estado muda
+   * depois). Ausente com `ambiente` presente significa "ainda não aprovou o
+   * plano". O nome é `branchPedida` quando ela veio informada, ou
+   * `mikoshi/<slug>` quando o projeto não declara `convencaoBranch`.
+   */
+  branch?: string
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -322,6 +376,24 @@ export type OpcoesAtividade = {
 }
 
 /**
+ * "_a definir_", "a combinar" e afins não são resposta — são o campo em
+ * branco fingindo de preenchido (o defeito medido em 2026-09-08: o `PLAN.md`
+ * nascia com `## Teste final` e `## Critérios de aceite` assim, e nada nunca
+ * as trocava). `min(10)` do schema zod sozinho não pega: "_a definir_" tem 11
+ * caracteres — por isso a recusa mora aqui também, no código que roda mesmo
+ * quando a chamada não passa pela validação do schema. Normaliza tirando
+ * `_`/`*` das pontas antes de comparar, porque é assim que o marcador chega
+ * em markdown.
+ */
+export function ehMarcadorDeIndefinicao(s: string): boolean {
+  const normalizado = s
+    .trim()
+    .toLowerCase()
+    .replace(/^[_*\s]+|[_*\s]+$/g, '')
+  return ['a definir', 'a combinar', 'tbd', '-'].includes(normalizado)
+}
+
+/**
  * Conduz o ciclo de uma atividade (docs/G7.6-ATIVIDADES.md): as ferramentas
  * são os trilhos — cada transição de estado tem uma trava aqui, para que o
  * rigor da metodologia não dependa só de o modelo se comportar.
@@ -352,6 +424,8 @@ export class AtividadeService {
       projeto: a.apelido,
       titulo: a.titulo,
       estado: a.estado,
+      ...(a.ambiente ? { ambiente: a.ambiente } : {}),
+      ...(a.branch ? { branch: a.branch } : {}),
       fases: a.fases.map((f) => ({
         numero: f.numero,
         nome: f.nome,
@@ -552,10 +626,21 @@ export class AtividadeService {
     return { slug, pasta: join(this.raizAtividades, slug) }
   }
 
-  /** Abre uma atividade nova. Recusa se já houver uma ativa para o projeto (uma de cada vez, de propósito). */
+  /**
+   * Abre uma atividade nova. Recusa se já houver uma ativa para o projeto (uma
+   * de cada vez, de propósito).
+   *
+   * `ambiente` já chega VALIDADO por quem chamou (a ferramenta, contra
+   * `lerAmbientes`) — esta classe não lê `ambientes.json` porque não sabe a
+   * pasta do projeto além de `opts.projeto.pasta`, que ela já tem, mas
+   * validar aqui duplicaria a checagem que a ferramenta já fez. Ver
+   * `criarFerramentasArquiteta` em `arquiteta.ts`.
+   */
   iniciar(
     titulo: string,
-    objetivo: string
+    objetivo: string,
+    ambiente?: string,
+    branchPedida?: string
   ): { ok: boolean; mensagem: string; atividade?: Atividade } {
     if (!existsSync(join(this.opts.projeto.pasta, '.IA'))) {
       return {
@@ -582,7 +667,9 @@ export class AtividadeService {
       fases: [],
       criadaEm: new Date().toISOString(),
       custoTotalUsd: 0,
-      pasta
+      pasta,
+      ...(ambiente ? { ambiente } : {}),
+      ...(branchPedida ? { branchPedida } : {})
     }
 
     mkdirSync(pasta, { recursive: true })
@@ -597,7 +684,11 @@ export class AtividadeService {
     this.marcarNoSession(atividade, true)
     return {
       ok: true,
-      mensagem: `atividade "${titulo}" aberta (estado: spec) — pasta em ${pasta}`,
+      mensagem:
+        `atividade "${titulo}" aberta (estado: spec) — pasta em ${pasta}` +
+        (ambiente
+          ? `. Ambiente declarado: "${ambiente}" — quando o plano for aprovado, a branch da atividade nasce da base daquele ambiente${branchPedida ? ` com o nome \`${branchPedida}\`` : ''}.`
+          : ''),
       atividade
     }
   }
@@ -613,7 +704,9 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[] }>
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[] }>,
+    testeFinal: string,
+    criteriosAceite: string
   ): {
     ok: boolean
     mensagem: string
@@ -631,6 +724,29 @@ export class AtividadeService {
       }
     }
     if (fases.length === 0) return { ok: false, mensagem: 'o plano precisa de pelo menos uma fase' }
+    // O "pronto" da atividade (defeito medido em 2026-09-08): o schema zod já
+    // barra vazio e marcador, mas a recusa mora aqui de novo porque é o
+    // código que roda de fato, e não só o que o schema descreve. Repetida
+    // para os dois campos porque o erro de um não pode esconder o do outro.
+    for (const [campo, valor] of [
+      ['teste final', testeFinal],
+      ['critérios de aceite', criteriosAceite]
+    ] as const) {
+      // `typeof` antes de `.trim()`: campo AUSENTE precisa cair na mesma
+      // recusa que campo vazio, não estourar um TypeError. Quem chama nem
+      // sempre passa pelo schema zod — `scripts/testar-avisos.mjs` chama o
+      // handler direto, e uma ponte antiga na VPS pode mandar a chamada sem
+      // os campos novos. Erro de tipo no meio de uma ferramenta MCP volta
+      // para a arquiteta como stack trace, que é a pior forma de dizer "faltou
+      // preencher um campo".
+      const texto = typeof valor === 'string' ? valor.trim() : ''
+      if (texto.length < 10 || ehMarcadorDeIndefinicao(texto)) {
+        return {
+          ok: false,
+          mensagem: `o ${campo} da atividade não pode ficar "${texto || '(vazio)'}" — "_a definir_", "a combinar" e afins não são resposta: se você ainda não sabe dizer, o corte do trabalho não acabou, e isso é conversa para o gate, não um campo em branco`
+        }
+      }
+    }
     const revisao = a.fases.length > 0
 
     // O número da fase é a posição na lista que ela mandou — e é por isso que
@@ -673,7 +789,7 @@ export class AtividadeService {
     // troca fazem parte da história.
     this.apendar(
       a,
-      `\n## Plano${revisao ? ' — revisão' : ''} (${horaAgora()})\n\n${checklist}\n\n## Teste final\n\n_a definir_\n\n## Critérios de aceite\n\n_a definir_\n`,
+      `\n## Plano${revisao ? ' — revisão' : ''} (${horaAgora()})\n\n${checklist}\n\n## Teste final\n\n${testeFinal.trim()}\n\n## Critérios de aceite\n\n${criteriosAceite.trim()}\n`,
       ARQUIVO_PLANO
     )
     return {
@@ -968,6 +1084,9 @@ export class AtividadeService {
     if (!a) return
     const fase = a.fases.find((f) => f.numero === numero)
     if (!fase) return
+    // Capturada ANTES da sobrescrita: é o texto que o Jean aprovou no gate, e
+    // é contra ele que compara para saber se o disparo trocou a instrução.
+    const instrucaoAprovada = fase.instrucao
     fase.estado = 'em-curso'
     fase.instrucao = instrucao
     // Zerado A CADA TENTATIVA — ver `Fase.observacoesNaTentativa`. A evidência
@@ -980,6 +1099,18 @@ export class AtividadeService {
       a,
       `\n### Fase ${numero} · tentativa ${fase.tentativa} (${horaAgora()})\n\n**Instrução:** ${instrucao.trim()}\n`
     )
+    // O PLAN.md é o que o Jean leu e aprovou — não é reescrito. Quando o
+    // disparo troca a instrução da fase, o texto aprovado fica intacto ali e
+    // esta é a marca de que a que RODOU foi outra (o defeito medido em
+    // 2026-09-08: uma trava de 360 minutos virou 1440 no disparo e o PLAN.md
+    // continuou dizendo 360 para sempre).
+    if (instrucao.trim() !== instrucaoAprovada.trim()) {
+      this.apendar(
+        a,
+        `\n### Fase ${numero} · instrução trocada no disparo (${horaAgora()})\n\nO plano aprovado dizia:\n\n${instrucaoAprovada.trim()}\n\nO que de fato rodou:\n\n${instrucao.trim()}\n`,
+        ARQUIVO_PLANO
+      )
+    }
   }
 
   /**
@@ -1026,11 +1157,43 @@ export class AtividadeService {
     this.salvar(a)
   }
 
-  /** Soma o custo da sessão que rodou a fase — a atividade acumula o próprio total. */
+  /**
+   * Grava a branch `mikoshi/<slug>` criada a partir da base do `ambiente`
+   * (Fase 6 do G.8.8a) — chamada por `aprovar_plano` DEPOIS de o `git
+   * checkout -B` já ter dado certo (ver `criarBranchDaAtividade` em
+   * `arquiteta.ts`). Esta classe não roda `git`: quem executa o comando e só
+   * chama isto no sucesso é quem tem o helper `git()`.
+   */
+  gravarBranch(branch: string): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.branch = branch
+    this.salvar(a)
+  }
+
+  /** Soma o custo da sessão que rodou a fase — a atividade acumula o próprio total (das FASES, ver `custoTotalUsd`). */
   somarCusto(custoUsd: number): void {
     const a = this.obterAtiva()
     if (!a || custoUsd <= 0) return
     a.custoTotalUsd += custoUsd
+    this.salvar(a)
+  }
+
+  /**
+   * Registra a estimativa do custo de CONDUÇÃO — o turno da própria
+   * arquiteta (ver `custos.ts` e o comentário de `custoConducaoUsd`).
+   *
+   * ATRIBUI, não incrementa — ao contrário de `somarCusto`. A diferença é o
+   * que cada chamador tem em mãos: `somarCusto` recebe o custo de UMA
+   * sessão-filha que acabou de terminar (soma faz sentido, cada fase é um
+   * incremento novo); aqui `usd` já é o TOTAL acumulado do turno inteiro até
+   * agora, vindo de `custoDaConducaoUsd()` — somar aqui contaria o mesmo
+   * turno em cima de si mesmo a cada chamada.
+   */
+  registrarCustoConducao(usd: number): void {
+    const a = this.obterAtiva()
+    if (!a || usd < 0) return
+    a.custoConducaoUsd = usd
     this.salvar(a)
   }
 
@@ -1330,9 +1493,18 @@ export class AtividadeService {
     // A consolidação vem ANTES do resultado, e em seção própria: quem abrir o
     // `historico.md` daqui a meses procura "o que foi commitado nisto aqui" —
     // enterrar essa frase dentro do resumo final é como ela se perdia antes.
+    // As TRÊS parcelas, nunca só o total (ver o comentário de
+    // `custoTotalUsd`): fases + condução = total, e a soma escrita aqui, não
+    // recalculada por quem lê meses depois, é a mesma lei do §0.3.2 aplicada
+    // ao próprio número. `custoConducaoUsd` ausente (atividade antiga, ou
+    // condução nunca registrada) conta como 0 e aparece como tal — visível,
+    // não escondido atrás de um total que parece completo.
+    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const totalUsd = a.custoTotalUsd + conducaoUsd
     this.apendar(
       a,
-      `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n${this.deriva(a)}\n\n**Custo total da atividade:** US$ ${a.custoTotalUsd.toFixed(4)}\n`
+      `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n${this.deriva(a)}\n\n` +
+        `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
     )
 
     // SAI do session.md em vez de virar um "concluída" ali: o arquivo de

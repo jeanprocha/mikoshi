@@ -1,0 +1,579 @@
+/**
+ * A suite do modelo de ambientes do DKT (docs/G8.8-AMBIENTE-DKT.md,
+ * docs/G8.8-LEVANTAMENTO.md — Fase 2 do plano G.8.8a).
+ *
+ * Mesmo princípio do `testar-envelope.mjs`: o alvo é o BUNDLE
+ * (`ponte/ambientes.bundle.mjs`), não o `.ts` — é o bundle que vai para a VPS
+ * pela ponte, e o `ambientes.ts` embrulha o `envelope.ts` inteiro dentro
+ * (`comandoRemotoPermitido` chama `decidir` de lá), então rodar contra o
+ * bundle também prova que os dois compilam juntos.
+ *
+ * Fixture: uma pasta de projeto TEMPORÁRIA, com `.IA/environment/
+ * ambientes.json` e `.env.ambientes` de mentira — nunca os valores reais do
+ * DKT (que, na data desta suíte, ainda nem existem — ver G8.8-LEVANTAMENTO.md
+ * §4/§6).
+ *
+ *   npm run test:ambientes
+ */
+import { execSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { resolve, join } from 'node:path'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+
+const bundle = process.env.AMBIENTES_BUNDLE
+if (!bundle) {
+  execSync('npm run --silent build:ponte:ambientes', { stdio: 'inherit' })
+}
+
+const { lerAmbientes, lerCredenciais, guardaSql, comandoRemotoPermitido } = await import(
+  pathToFileURL(resolve(bundle ?? 'ponte/ambientes.bundle.mjs')).href
+)
+
+let total = 0
+let falhou = 0
+const conferir = (rotulo, ok, detalhe) => {
+  total++
+  if (!ok) {
+    falhou++
+    console.log(`FALHOU  ${rotulo}${detalhe ? `\n        ${detalhe}` : ''}`)
+  }
+}
+
+/** Os motivos têm acento e o console do Windows nem sempre; comparar sem. */
+function semAcento(t) {
+  return t.normalize('NFD').replace(/[̀-ͯ]/g, '')
+}
+
+// ------------------------------------------------------------- a fixture
+const projeto = mkdtempSync(join(tmpdir(), 'ambientes-dkt-'))
+mkdirSync(join(projeto, '.IA', 'environment'), { recursive: true })
+
+const AMBIENTES_JSON = {
+  homologacao: {
+    host: 'dkt-homologacao',
+    pasta: '/var/www/br',
+    branchBase: 'develop',
+    banco: { credencial: 'HOMOLOGACAO_DB' },
+    leituraExtra: ['/var/log/nginx']
+  },
+  producao: {
+    host: 'dkt-producao',
+    pasta: '/var/www/br',
+    branchBase: 'master',
+    leituraExtra: ['/var/log/nginx']
+  }
+}
+writeFileSync(
+  join(projeto, '.IA', 'environment', 'ambientes.json'),
+  JSON.stringify(AMBIENTES_JSON, null, 2)
+)
+writeFileSync(
+  join(projeto, '.env.ambientes'),
+  [
+    'VPN_USUARIO=sfa_gw',
+    'VPN_SENHA=segredo-de-mentira',
+    'HOMOLOGACAO_DB_HOST=db-fixture',
+    'HOMOLOGACAO_DB_PORT=1433',
+    'HOMOLOGACAO_DB_NAME=SFA_WEB_DESENV_FIXTURE',
+    'HOMOLOGACAO_DB_USER=usuario-fixture',
+    'HOMOLOGACAO_DB_PASS=senha-fixture-nao-e-real',
+    '# comentário e linha em branco abaixo não quebram o parser',
+    ''
+  ].join('\n')
+)
+
+try {
+  // --------------------------------------------------------- lerAmbientes
+  {
+    const ambientes = lerAmbientes(projeto)
+    conferir(
+      'lerAmbientes: le homologacao e producao',
+      ambientes.homologacao?.host === 'dkt-homologacao' && ambientes.producao?.branchBase === 'master',
+      JSON.stringify(ambientes)
+    )
+    conferir(
+      'lerAmbientes: producao sem banco (so leitura, sem consulta SQL direta)',
+      ambientes.producao.banco === undefined
+    )
+    conferir(
+      'lerAmbientes: homologacao carrega o nome da credencial, nao o valor',
+      ambientes.homologacao.banco?.credencial === 'HOMOLOGACAO_DB'
+    )
+    conferir(
+      'lerAmbientes: leituraExtra chega como lista',
+      Array.isArray(ambientes.homologacao.leituraExtra) &&
+        ambientes.homologacao.leituraExtra[0] === '/var/log/nginx'
+    )
+  }
+
+  // pasta sem ambientes.json: erro claro em PT-BR, nao excecao muda
+  {
+    const semArquivo = mkdtempSync(join(tmpdir(), 'ambientes-vazio-'))
+    try {
+      lerAmbientes(semArquivo)
+      conferir('lerAmbientes: pasta sem arquivo lanca erro', false, 'nao lancou')
+    } catch (e) {
+      conferir(
+        'lerAmbientes: pasta sem arquivo lanca erro claro',
+        /não encontrei/.test(e.message) && /ambientes\.json/.test(e.message),
+        e.message
+      )
+    }
+    rmSync(semArquivo, { recursive: true, force: true })
+  }
+
+  // schema invalido: falta campo obrigatorio
+  {
+    const invalido = mkdtempSync(join(tmpdir(), 'ambientes-invalido-'))
+    mkdirSync(join(invalido, '.IA', 'environment'), { recursive: true })
+    writeFileSync(
+      join(invalido, '.IA', 'environment', 'ambientes.json'),
+      JSON.stringify({ homologacao: { host: 'x' } })
+    )
+    try {
+      lerAmbientes(invalido)
+      conferir('lerAmbientes: schema invalido lanca erro', false, 'nao lancou')
+    } catch (e) {
+      conferir(
+        'lerAmbientes: schema invalido aponta o campo que falta',
+        /pasta/.test(e.message),
+        e.message
+      )
+    }
+    rmSync(invalido, { recursive: true, force: true })
+  }
+
+  // --------------------------------------------------------- lerCredenciais
+  {
+    const cred = lerCredenciais(projeto)
+    conferir(
+      'lerCredenciais: le todas as chaves esperadas',
+      cred.VPN_USUARIO === 'sfa_gw' &&
+        cred.VPN_SENHA === 'segredo-de-mentira' &&
+        cred.HOMOLOGACAO_DB_HOST === 'db-fixture' &&
+        cred.HOMOLOGACAO_DB_PORT === '1433' &&
+        cred.HOMOLOGACAO_DB_NAME === 'SFA_WEB_DESENV_FIXTURE' &&
+        cred.HOMOLOGACAO_DB_USER === 'usuario-fixture' &&
+        cred.HOMOLOGACAO_DB_PASS === 'senha-fixture-nao-e-real',
+      'faltou alguma chave (valores nao impressos de proposito)'
+    )
+    // Nota: este teste NUNCA imprime os valores lidos, so compara booleano —
+    // "nunca exibir valor de segredo" vale ate na propria suite.
+  }
+  {
+    const semEnv = mkdtempSync(join(tmpdir(), 'ambientes-sem-env-'))
+    try {
+      lerCredenciais(semEnv)
+      conferir('lerCredenciais: sem .env.ambientes lanca erro', false, 'nao lancou')
+    } catch (e) {
+      conferir(
+        'lerCredenciais: sem .env.ambientes lanca erro claro',
+        /não encontrei/.test(e.message) && /\.env\.ambientes/.test(e.message),
+        e.message
+      )
+    }
+    rmSync(semEnv, { recursive: true, force: true })
+  }
+
+  // --------------------------------------------------------------- guardaSql
+  //
+  // Endurecida na revisão de 2026-09-07 (docs/G8.8-AMBIENTE-DKT.md): a
+  // credencial de homologação é db_owner (escrita plena), então esta guarda
+  // deixou de ser cinto de segurança redundante e passou a ser a única
+  // trava. Um caso por regra nova, junto dos antigos.
+  {
+    const casos = [
+      // --- aceitos: TOP presente no SELECT final, sem nada proibido
+      ['SELECT TOP 10 * FROM portal_updates', true],
+      ['  select top 5 id, nome from usuarios  ', true],
+      ['WITH cte AS (SELECT 1 AS x) SELECT TOP 5 * FROM cte', true],
+      ['SELECT DISTINCT TOP 20 nome FROM usuarios', true],
+      // --- já cobertos antes desta revisão
+      ['DELETE FROM usuarios', false],
+      ['SELECT 1; DROP TABLE usuarios', false],
+      ['EXEC xp_cmdshell \'dir\'', false],
+      ['UPDATE usuarios SET nome = 1', false],
+      ['', false],
+      // --- sem TOP: agora recusado (antes era aceito)
+      ['SELECT id, nome FROM usuarios', false],
+      ['WITH cte AS (SELECT 1 AS x) SELECT * FROM cte', false],
+      // --- TOP só dentro de subconsulta não conta para o SELECT final
+      ['SELECT * FROM usuarios WHERE id IN (SELECT TOP 5 id FROM outros)', false],
+      // --- comentário de linha
+      ['SELECT TOP 10 * FROM usuarios -- comentario', false],
+      // --- comentário de bloco
+      ['SELECT TOP 10 /* comentario */ * FROM usuarios', false],
+      // --- INTO cria tabela
+      ['SELECT TOP 10 * INTO nova_tabela FROM usuarios', false],
+      // --- ; em posição final (não só no meio)
+      ['SELECT TOP 10 * FROM usuarios;', false],
+      // --- palavras novas da lista ampliada
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = MERGE', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = GRANT', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = REVOKE', false],
+      ['SELECT TOP 10 nome, DENY FROM usuarios', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = BACKUP', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = RESTORE', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = SHUTDOWN', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = RECONFIGURE', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = DBCC', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = KILL', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = WAITFOR', false],
+      ['SELECT TOP 10 * FROM OPENROWSET(\'x\', \'y\', \'z\')', false],
+      ['SELECT TOP 10 * FROM OPENQUERY(linkedserver, \'select 1\')', false],
+      ['SELECT TOP 10 * FROM OPENDATASOURCE(\'x\', \'y\')', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = BULK', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = CREATE', false],
+      ['SELECT TOP 10 * FROM usuarios WHERE nome = USE', false],
+      // --- tamanho máximo
+      [`SELECT TOP 10 ${'a'.repeat(4100)} FROM usuarios`, false]
+    ]
+    for (const [query, esperadoOk] of casos) {
+      const r = guardaSql(query)
+      conferir(
+        `guardaSql: ${JSON.stringify(query.length > 80 ? query.slice(0, 80) + '…' : query)} -> ${esperadoOk ? 'aceita' : 'recusa'}`,
+        r.ok === esperadoOk,
+        JSON.stringify(r).slice(0, 300)
+      )
+    }
+    // Cada recusa tem que vir com motivo específico, nunca genérico.
+    const generico = guardaSql('DELETE FROM x')
+    conferir(
+      'guardaSql: motivo de recusa nunca é genérico ("recusado" cru)',
+      generico.ok === false && generico.motivo !== 'recusado' && generico.motivo.length > 10,
+      JSON.stringify(generico)
+    )
+  }
+
+  // ------------------------------------------------- comandoRemotoPermitido
+  {
+    const homolog = lerAmbientes(projeto).homologacao
+    const casos = [
+      ['cat .env', 'estacionar', 'toca segredo'],
+      ['sudo tail -n 50 storage/logs/laravel.log', 'estacionar', 'mexe no sistema'],
+      ['rm storage/logs/laravel.log', 'estacionar', null],
+      ['tail -n 200 storage/logs/laravel.log', 'liberar', null],
+      ['php artisan about', 'liberar', null]
+    ]
+    for (const [comandoTeste, esperadoAcao, trechoMotivo] of casos) {
+      const d = comandoRemotoPermitido(homolog, comandoTeste)
+      const acaoOk = esperadoAcao === 'liberar' ? d.acao === 'liberar' : d.acao === 'estacionar'
+      const motivoOk = trechoMotivo ? d.acao === 'estacionar' && semAcento(d.motivo).includes(trechoMotivo) : true
+      conferir(
+        `comandoRemotoPermitido: "${comandoTeste}" -> ${esperadoAcao}`,
+        acaoOk && motivoOk,
+        JSON.stringify(d)
+      )
+    }
+  }
+
+  // ------------------------------------------------------- ponte/ambiente.mjs
+  //
+  // Dublês de `ssh`, `php` e `sudo` no PATH — nunca a rede real, nunca o
+  // vpn.sh de verdade (que precisa de `snx`/systemd, inexistentes nesta
+  // máquina de desenvolvimento). O que se prova aqui é o CÓDIGO desta ponte:
+  // truncamento, timeout, e que nenhum segredo sai por stdout/stderr/JSON —
+  // não o comportamento de rede real, que só existe na VPS (ver relatório).
+  {
+    const fakesDir = mkdtempSync(join(tmpdir(), 'ambiente-dubles-'))
+
+    /**
+     * Escreve um dublê `<nome>.mjs`. Não é executado direto (nem POSIX nem
+     * Windows tratam `.mjs` como executável) — `ambiente.mjs` reconhece a
+     * extensão e roda com `node <caminho> <args...>` sozinho
+     * (`normalizarComando`), o que funciona igual nos dois SOs sem depender
+     * de PATH, PATHEXT nem shebang.
+     */
+    function criarDuble(nome, corpoJs) {
+      const caminho = join(fakesDir, `${nome}.mjs`)
+      writeFileSync(caminho, corpoJs)
+      return caminho
+    }
+
+    // ssh: o script (último argv) manda no comportamento — nunca o host, que
+    // nem existe de verdade (ambientes.json da fixture usa hosts de mentira).
+    const caminhoSsh = criarDuble(
+      'ssh',
+      `
+      const script = process.argv[process.argv.length - 1] || ''
+      if (script === 'hostname') { process.stdout.write('fake-host\\n'); process.exit(0) }
+      if (script.includes('FAKESSH_LENTO')) {
+        setTimeout(() => { process.stdout.write('nunca deveria sair\\n'); process.exit(0) }, 5000)
+      } else if (script.includes('FAKESSH_GRANDE')) {
+        process.stdout.write('L'.repeat(300000)); process.exit(0)
+      } else if (script.includes('FAKESSH_FALHA')) {
+        process.stderr.write('falha simulada do dublê\\n'); process.exit(3)
+      } else {
+        process.stdout.write('SAIDA: ' + script + '\\n'); process.exit(0)
+      }
+      `
+    )
+
+    // php: argv = [node, php-fake.mjs, consulta.php, pastaProjeto, credencial, queryBase64].
+    // Nunca lê .env.ambientes de verdade — só decide pelo conteúdo da query,
+    // decodificada, que já passou pela guardaSql antes de chegar aqui.
+    const caminhoPhp = criarDuble(
+      'php',
+      `
+      const queryB64 = process.argv[5] || ''
+      const query = Buffer.from(queryB64, 'base64').toString('utf8')
+      function responder(obj) { process.stdout.write(JSON.stringify(obj) + '\\n') }
+      if (query.includes('FAKEPHP_LENTO')) {
+        setTimeout(() => { responder({ ok: true, linhas: [], truncado: false }); process.exit(0) }, 5000)
+      } else if (query.includes('FAKEPHP_FALHA')) {
+        responder({ ok: false, erro: 'a consulta falhou (dublê)' }); process.exit(1)
+      } else if (query.includes('FAKEPHP_MUITAS_LINHAS')) {
+        const linhas = Array.from({ length: 600 }, (_, i) => ({ n: i }))
+        responder({ ok: true, linhas: linhas.slice(0, 500), truncado: true })
+      } else {
+        responder({ ok: true, linhas: [{ ok: 1 }], truncado: false })
+      }
+      `
+    )
+
+    // sudo: só existe para `vpn.sh subir`/`descer` (nunca `estado`, que roda
+    // sem sudo). Desde a Fase 4 `vpn.sh subir` não recebe credencial nenhuma
+    // por STDIN (o `/etc/snx-rs/dkt.conf` da VPS já tem usuário/senha
+    // embutidos) — o dublê só confirma que NADA chega por STDIN e responde
+    // "conectada"/"desconectada" conforme o subcomando (último argv).
+    const caminhoSudo = criarDuble(
+      'sudo',
+      `
+      let entrada = ''
+      process.stdin.on('data', (d) => (entrada += d))
+      process.stdin.on('end', () => {
+        const subcomando = process.argv[process.argv.length - 1] || ''
+        if (process.env.FAKE_SUDO_FALHA === '1') {
+          process.stderr.write('nao consegui conectar (dublê)\\n')
+          process.exit(1)
+        }
+        // Prova que NENHUM byte chega por STDIN nesta chamada (Fase 4: sem
+        // credencial nenhuma passando por aqui).
+        if (entrada.length > 0) {
+          process.stderr.write('dublê recebeu ' + entrada.length + ' byte(s) por STDIN — nao deveria receber nenhum\\n')
+          process.exit(1)
+        }
+        process.stdout.write((subcomando === 'descer' ? 'desconectada' : 'conectada') + ' (dublê)\\n')
+        process.exit(0)
+      })
+      `
+    )
+
+    // Timeouts encurtados só para o teste do relógio não segurar a suíte —
+    // o valor de produção (60s) é o default quando a variável não existe. TEM
+    // que ser setada ANTES do import: `ambiente.mjs` lê a env var uma vez só,
+    // na carga do módulo (ESM é avaliado uma vez e fica em cache).
+    process.env.AMBIENTE_TIMEOUT_COMANDO_MS = '2000'
+    // Caminho ABSOLUTO dos dublês, não PATH: esta máquina de desenvolvimento
+    // (Windows) já tem `sudo.exe` (nativo do Windows 11) e `ssh.exe`
+    // (Git/OpenSSH) de verdade, então um dublê PATH-based perderia sempre
+    // para eles. Apontar direto para o dublê é o que sobra — `ambiente.mjs`
+    // reconhece a extensão `.mjs` e roda com `node` (`normalizarComando`),
+    // então nem precisa de PATHEXT nem de shell (ver relatório da Fase 3).
+    process.env.AMBIENTE_SUDO_CMD = caminhoSudo
+    process.env.AMBIENTE_SSH_CMD = caminhoSsh
+    process.env.AMBIENTE_PHP_CMD = caminhoPhp
+
+    const { estado, vpnSubir, vpnDescer, comando, sql } = await import(
+      pathToFileURL(resolve('ponte/ambiente.mjs')).href
+    )
+
+    try {
+      // --- comando(): sucesso passa direto e prova o `cd` para a pasta do ambiente
+      {
+        const r = await comando(projeto, 'homologacao', 'tail -n 200 storage/logs/laravel.log')
+        conferir(
+          'ambiente.mjs comando(): sucesso — passa pela VPN (dublê) e roda por SSH (dublê)',
+          r.ok === true && r.saida.includes('/var/www/br') && r.saida.includes('tail -n 200'),
+          JSON.stringify(r)
+        )
+      }
+
+      // --- comando(): recusado pelo envelope ANTES de qualquer SSH/VPN
+      {
+        const r = await comando(projeto, 'homologacao', 'cat .env')
+        conferir(
+          'ambiente.mjs comando(): recusado (.env) nunca chega a subir VPN nem a rodar SSH',
+          r.ok === false && semAcento(r.saida).includes('recusado') && semAcento(r.saida).includes('toca segredo'),
+          JSON.stringify(r)
+        )
+      }
+
+      // --- comando(): ambiente inexistente
+      {
+        const r = await comando(projeto, 'inexistente', 'echo oi')
+        conferir(
+          'ambiente.mjs comando(): ambiente desconhecido devolve mensagem clara com as opcoes',
+          r.ok === false && r.saida.includes('inexistente') && r.saida.includes('homologacao'),
+          JSON.stringify(r)
+        )
+      }
+
+      // --- comando(): saída truncada em 200 KB, mantendo o FIM
+      {
+        const r = await comando(projeto, 'homologacao', 'echo FAKESSH_GRANDE')
+        const cabe = Buffer.byteLength(r.saida, 'utf8') <= 200 * 1024
+        conferir(
+          'ambiente.mjs comando(): saida grande vem truncada, cabendo no limite de 200 KB',
+          r.truncado === true && cabe,
+          `bytes=${Buffer.byteLength(r.saida, 'utf8')} truncado=${r.truncado}`
+        )
+      }
+
+      // --- comando(): timeout não trava a suíte e devolve mensagem clara
+      {
+        const antes = Date.now()
+        const r = await comando(projeto, 'homologacao', 'echo FAKESSH_LENTO')
+        const duracao = Date.now() - antes
+        conferir(
+          'ambiente.mjs comando(): comando que nao termina a tempo e cortado, sem travar',
+          r.ok === false && duracao < 5000 && /2000ms|não terminou/.test(r.saida),
+          `duracao=${duracao}ms saida=${JSON.stringify(r.saida).slice(0, 200)}`
+        )
+      }
+
+      // --- sql(): sucesso devolve as linhas do banco (dublê do php)
+      {
+        const r = await sql(projeto, 'homologacao', 'SELECT TOP 1 * FROM portal_updates')
+        conferir(
+          'ambiente.mjs sql(): sucesso devolve as linhas em JSON',
+          r.ok === true && r.saida.includes('"ok":1'),
+          JSON.stringify(r)
+        )
+      }
+
+      // --- sql(): recusado pela guarda ANTES de rodar o php
+      {
+        const r = await sql(projeto, 'homologacao', 'DELETE FROM usuarios')
+        conferir(
+          'ambiente.mjs sql(): recusado por guardaSql nunca chega a rodar o php',
+          r.ok === false && semAcento(r.saida).includes('recusado'),
+          JSON.stringify(r)
+        )
+      }
+
+      // --- sql(): ambiente sem banco (produção)
+      {
+        const r = await sql(projeto, 'producao', 'SELECT 1')
+        conferir(
+          'ambiente.mjs sql(): ambiente sem banco (producao) recusa com mensagem clara',
+          r.ok === false && semAcento(r.saida).includes('nao tem banco'),
+          JSON.stringify(r)
+        )
+      }
+
+      // --- sql(): resultado grande vem marcado truncado (o php dublê já corta em 500)
+      {
+        const r = await sql(projeto, 'homologacao', "SELECT TOP 600 'FAKEPHP_MUITAS_LINHAS' AS marca")
+        conferir('ambiente.mjs sql(): resultado com mais de 500 linhas vem truncado', r.truncado === true, JSON.stringify(r))
+      }
+
+      // --- O SEGREDO NUNCA APARECE NA SAÍDA ---
+      //
+      // Desde a Fase 4 `vpnSubir()` não lê mais VPN_USUARIO/VPN_SENHA (o
+      // `/etc/snx-rs/dkt.conf` da VPS já tem as duas embutidas) — o dublê de
+      // sudo nem aceita bytes por STDIN (falha se receber algo, ver acima).
+      // Este bloco confere, ainda assim, que a fixture "segredo-de-mentira"
+      // (que existe em `.env.ambientes` só porque `lerCredenciais` é uma
+      // função genérica testada à parte) nunca escapa em NENHUM resultado.
+      {
+        const resultados = await Promise.all([
+          vpnSubir(),
+          comando(projeto, 'homologacao', 'tail -n 5 storage/logs/laravel.log'),
+          sql(projeto, 'homologacao', 'SELECT 1')
+        ])
+        const tudo = JSON.stringify(resultados)
+        conferir(
+          'ambiente.mjs: o segredo (VPN_SENHA) nunca aparece em nenhuma saida',
+          !tudo.includes('segredo-de-mentira'),
+          '(nao mostrando o valor aqui de proposito, so o veredito)'
+        )
+        conferir(
+          'ambiente.mjs vpnSubir(): dublê de sudo confirma "conectada" sem receber nada por stdin',
+          resultados[0].ok === true && resultados[0].saida.includes('conectada'),
+          JSON.stringify(resultados[0])
+        )
+      }
+
+      // --- vpnDescer(): também passa pelo dublê de sudo, sem argumento nenhum de credencial
+      {
+        const r = await vpnDescer()
+        conferir('ambiente.mjs vpnDescer(): roda o dublê de sudo e devolve ok', r.ok === true, JSON.stringify(r))
+      }
+
+      // --- comando()/sql(): ao fim de uma operação, a VPN é derrubada de
+      // novo (Fase 4 — "sobe, opera, desce, sempre"). Neste ambiente de
+      // teste `vpn.sh estado` (chamado direto, sem dublê) sempre falha, e
+      // `comVpn` trata isso como "não estava de pé" — então o dublê de
+      // `descer` É chamado ao fim de toda operação. Não dá para observar o
+      // efeito de rede real aqui (não existe de verdade nesta máquina); o
+      // que se prova é que a chamada de derrubada acontece e não quebra o
+      // resultado da operação (ver relatório para a prova ao vivo na VPS).
+      {
+        const r = await comando(projeto, 'homologacao', 'php artisan about')
+        conferir(
+          'ambiente.mjs comando(): ciclo sobe-opera-desce nao quebra o resultado da operacao',
+          r.ok === true,
+          JSON.stringify(r)
+        )
+      }
+
+      // --- vpnSubir(): quando o "sudo"/vpn.sh falha, o motivo chega e nada trava
+      {
+        process.env.FAKE_SUDO_FALHA = '1'
+        const r = await comando(projeto, 'homologacao', 'echo oi')
+        delete process.env.FAKE_SUDO_FALHA
+        conferir(
+          'ambiente.mjs comando(): VPN que nao sobe barra o comando com mensagem clara (sem tentar SSH)',
+          r.ok === false && semAcento(r.saida).includes('VPN nao subiu'),
+          JSON.stringify(r)
+        )
+      }
+
+      // --- estado(): a checagem de VPN usa `vpn.sh estado` DIRETO (sem
+      // sudo, sem override — só `subir`/`descer` passam por
+      // AMBIENTE_SUDO_CMD). Nesta máquina de desenvolvimento não há
+      // `snx`/systemd nem como rodar um `.sh` — não há como fingir isso de
+      // forma honesta sem a VPS de verdade (ver relatório). O que se prova
+      // aqui é que essa falha REAL não derruba a chamada nem vaza stack cru.
+      {
+        const r = await estado(projeto)
+        conferir(
+          'ambiente.mjs estado(): VPN "caida" (sem vpn.sh real nesta máquina) nao derruba a chamada',
+          r.ok === true && typeof r.saida === 'string' && r.saida.length > 0,
+          r.saida
+        )
+        conferir(
+          'ambiente.mjs estado(): lista os dois ambientes do ambientes.json',
+          r.saida.includes('homologacao') && r.saida.includes('producao'),
+          r.saida
+        )
+        // Regressão real encontrada na VPS (2026-09-07): o "ping" interno ao
+        // banco (`estado()` chamando `sqlSemVpn` com uma consulta fixa)
+        // esqueceu de levar TOP depois que guardaSql passou a exigi-lo — a
+        // guarda rejeitava a PRÓPRIA consulta de saúde do estado(). O dublê
+        // de php aceita qualquer coisa que não contenha os marcadores
+        // especiais, então este caso prova que a consulta interna SOBREVIVE
+        // à guarda (nunca aparece como "recusado:" na saída de homologacao).
+        conferir(
+          'ambiente.mjs estado(): o ping interno ao banco nao e recusado pela propria guardaSql',
+          !r.saida.includes('homologacao.banco: não responde — recusado'),
+          r.saida
+        )
+      }
+    } finally {
+      delete process.env.AMBIENTE_TIMEOUT_COMANDO_MS
+      delete process.env.AMBIENTE_SUDO_CMD
+      delete process.env.AMBIENTE_SSH_CMD
+      delete process.env.AMBIENTE_PHP_CMD
+      delete process.env.FAKE_SUDO_FALHA
+      rmSync(fakesDir, { recursive: true, force: true })
+    }
+  }
+} finally {
+  rmSync(projeto, { recursive: true, force: true })
+}
+
+console.log(`${total - falhou}/${total} casos passaram`)
+if (falhou) process.exit(1)

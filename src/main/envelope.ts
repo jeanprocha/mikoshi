@@ -88,8 +88,18 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
   },
 
   // --- Publicação.
+  //
+  // `git push` SAIU desta lista (decisão do Jean, G8.8.8b): a branch da
+  // atividade agora é publicada ao concluir (`concluir_atividade`), porque é
+  // assim que ele testa fora desta máquina. `svn dcommit` não tem essa
+  // exceção — publica direto no tronco de um repositório centralizado, sem o
+  // conceito de "branch da atividade", e continua no piso sem condição.
+  // A avaliação de QUAL `git push` sai do piso é feita à parte, mais abaixo
+  // (`avaliarGitPush`), porque depende de ARGUMENTOS (destino, flags) que uma
+  // regex de piso não consegue julgar sem ficar ilegível — e de contexto
+  // (branch atual, base do ambiente) que só o chamador tem.
   {
-    re: new RegExp(String.raw`\b${GIT_GLOBAIS}(?:push|svn\s+dcommit)\b`, 'i'),
+    re: new RegExp(String.raw`\b${GIT_GLOBAIS}svn\s+dcommit\b`, 'i'),
     motivo: 'publica commits num repositório remoto — só o Jean empurra'
   },
   {
@@ -195,6 +205,139 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
   }
 ]
 
+/**
+ * "Destino de conexão fora da máquina" (G8.8-AMBIENTE-DKT §"as três razões
+ * pelas quais a VPN foi barrada", razão 1 — raio de dano): o envelope só
+ * sabia raciocinar sobre CAMINHO e COMANDO, não sobre para onde uma conexão
+ * de rede vai. Um `sqlcmd -S 10.0.0.5 -Q "DROP TABLE x"` não toca nenhum
+ * arquivo fora do chão e passaria batido — mas o banco que ele risca não é o
+ * contêiner descartável da VPS, é um servidor de outra pessoa.
+ *
+ * Escopo `comando`, ancorado no NOME do cliente — `sqlcmd`, `bcp`, `mysql`,
+ * `psql`, `mssql-cli`, `tsql` são os clientes de linha de comando que
+ * conectam a um banco por endereço. `localhost`/`127.0.0.1`/`::1` continuam
+ * liberados (é a própria VPS), e `mssql` é o nome do contêiner descartável
+ * do plano (Metade A do G8.8-AMBIENTE-DKT) — conectar nele não é "ambiente
+ * compartilhado", é o chão de teste local. Qualquer outro valor de
+ * `-S`/`-h`/`--host`/`--server` estaciona: banco fora desta máquina só se
+ * alcança pela ferramenta `consultar_ambiente`, nunca pelo shell direto.
+ */
+const CLIENTE_BANCO_REMOTO = /^(?:sqlcmd|bcp|mysql|psql|mssql-cli|tsql)\b/i
+const FLAG_HOST_BANCO = /(?:-S|-h|--host|--server)\s*[= ]\s*("[^"]*"|'[^']*'|\S+)/i
+const HOST_DESTA_MAQUINA = /^(?:localhost|127\.0\.0\.1|::1|mssql)$/i
+
+function conectaBancoForaDaMaquina(linhaDoSegmento: string): boolean {
+  if (!CLIENTE_BANCO_REMOTO.test(linhaDoSegmento)) return false
+  const m = linhaDoSegmento.match(FLAG_HOST_BANCO)
+  if (!m) return false
+  const valor = m[1].replace(/^["']|["']$/g, '')
+  return !HOST_DESTA_MAQUINA.test(valor)
+}
+
+/**
+ * A publicação da branch da atividade (decisão do Jean, G8.8.8b — ver
+ * docs/G8-MIKOSHI-SERVIDOR.md §5.3).
+ *
+ * Sai do piso: `git push <remote> <branch>` quando `<branch>` não é
+ * `master`, `develop` nem a `branchBase` do ambiente desta atividade.
+ * Continua no piso: tudo que publica DIRETO na base (por nome, por refspec
+ * ou por HEAD estando numa base), tudo que reescreve ou apaga história
+ * publicada, e todo push que não diz explicitamente para onde vai — porque
+ * "explícito" é a única forma que este código consegue julgar; o upstream
+ * configurado é invisível para quem só lê a linha de comando.
+ *
+ * `git merge` ganha a mesma trava, mas por um caminho mais simples: não há
+ * "argumento perigoso" a procurar, só a pergunta "em que branch eu estou". Se
+ * for `master` ou `develop`, é a branch entrando nelas — o passo manual do
+ * Jean — e nem `branchBase` entra aqui: mesclar `develop` DENTRO da branch da
+ * atividade (`git merge develop` estando nela) é o caso comum que a decisão
+ * do Jean libera por nome, e ele não é `master` nem `develop`.
+ */
+const NOMES_BASE_FIXOS = ['master', 'develop']
+
+/** Opções globais do git em forma de ARGUMENTOS (o `GIT_GLOBAIS` acima é a mesma lista em regex, para casar a linha crua). */
+function pularGlobaisGit(args: string[]): string[] {
+  let i = 0
+  while (i < args.length) {
+    const a = args[i]
+    if (a === '-C' || a === '--git-dir' || a === '--work-tree') {
+      i += 2
+      continue
+    }
+    if (/^--git-dir=/.test(a) || /^--work-tree=/.test(a) || a === '--no-pager' || a === '--no-replace-objects' || a === '-P') {
+      i += 1
+      continue
+    }
+    break
+  }
+  return args.slice(i)
+}
+
+/** Argumentos do `push`, sem os globais e sem o `git`/`push` — ou `null` quando o segmento não é `git push`. */
+function argumentosDoGitPush(seg: Segmento): string[] | null {
+  if (!/^git$/i.test(seg.nome)) return null
+  const resto = pularGlobaisGit(seg.argumentos)
+  if (!resto.length || !/^push$/i.test(resto[0])) return null
+  return resto.slice(1)
+}
+
+function ehGitMerge(seg: Segmento): boolean {
+  if (!/^git$/i.test(seg.nome)) return false
+  const resto = pularGlobaisGit(seg.argumentos)
+  return resto.length > 0 && /^merge$/i.test(resto[0])
+}
+
+const FLAG_PUSH_FORCE = /^(?:--force|-f|--force-with-lease(?:=.*)?|--force-if-includes)$/i
+const FLAG_PUSH_AMPLO = /^(?:--all|--mirror|--tags)$/i
+
+type ContextoPush = { branchAtual?: string; branchBase?: string }
+
+/** O destino de UM refspec (`origem:destino`, `HEAD`, ou só `branch`) — `null` quando é deleção (origem vazia, `:branch`). */
+function destinoDoRefspec(rs: string, ctx: ContextoPush): string | null {
+  const doisPontos = rs.indexOf(':')
+  if (doisPontos < 0) {
+    // "HEAD" sozinho publica a branch atual com o mesmo nome dela. Sem saber
+    // qual é a branch atual, não dá para dizer que é segura — e não dizer é o
+    // mesmo que dizer que não é: o `??` cai para um nome que nenhuma base usa,
+    // então só bloqueia quando `branchAtual` prova que é uma base.
+    return rs === 'HEAD' ? (ctx.branchAtual ?? '(branch atual desconhecida)') : rs
+  }
+  const origem = rs.slice(0, doisPontos)
+  const destino = rs.slice(doisPontos + 1)
+  if (origem === '') return null // ":branch" — deleção da branch no remoto
+  return destino === 'HEAD' ? (ctx.branchAtual ?? '(branch atual desconhecida)') : destino
+}
+
+/** `null` quando o push pode passar; motivo quando ele fica no piso. */
+function avaliarGitPush(args: string[], ctx: ContextoPush): string | null {
+  if (args.some((a) => FLAG_PUSH_FORCE.test(a))) {
+    return '`push --force`/`-f`/`--force-with-lease` — reescreve história já publicada, e isso é irreversível para quem puxou antes — piso permanente'
+  }
+  if (args.some((a) => FLAG_PUSH_AMPLO.test(a))) {
+    return '`push --all`/`--mirror`/`--tags` — publica mais do que a branch da atividade — piso permanente'
+  }
+
+  const posicionais = args.filter((a) => !a.startsWith('-'))
+  // Sem remoto, ou remoto sem refspec nenhum: o destino depende do upstream
+  // configurado (`push.default`), que pode apontar para develop — e isso não
+  // é "explícito", é ADIVINHADO. Fica no piso mesmo sem prova de que é ruim.
+  if (posicionais.length < 2) {
+    return 'push sem branch explícita — o destino real depende do upstream configurado, que pode ser master/develop/a base do ambiente — piso permanente'
+  }
+
+  const protegidas = new Set([...NOMES_BASE_FIXOS, ...(ctx.branchBase ? [ctx.branchBase] : [])])
+  for (const rs of posicionais.slice(1)) {
+    const destino = destinoDoRefspec(rs, ctx)
+    if (destino === null) {
+      return `refspec de deleção ("${rs}") — apaga uma branch no remoto — piso permanente`
+    }
+    if (protegidas.has(destino)) {
+      return `publica em "${destino}" — só a branch da atividade sai daqui; master/develop/a base do ambiente entram só pela mão do Jean — piso permanente`
+    }
+  }
+  return null
+}
+
 /** Campos de entrada que podem carregar caminho ou comando. */
 const CAMPOS_DE_TEXTO = [
   'command',
@@ -239,6 +382,31 @@ export function decidir(
      * é o classificador respondendo a pergunta para a qual ele foi feito.
      */
     somenteLeitura?: boolean
+    /**
+     * Raízes ADICIONAIS de leitura, fora de `ctx.raiz` (G8.8-AMBIENTE-DKT: o
+     * `leituraExtra` de um ambiente, ex.: `/var/log/nginx`). Checadas no
+     * mesmo laço do chão — um caminho fora de `raiz` mas dentro de uma
+     * destas não estaciona por "fora da raiz". Não muda nenhuma outra regra:
+     * o piso (segredo, sistema, publicação…) continua valendo do mesmo jeito
+     * dentro delas.
+     */
+    raizesExtras?: string[]
+    /**
+     * Branch em que o repositório está agora, quando o chamador sabe dizer
+     * (G8.8.8b) — resolve `git push origin HEAD` (publica a atual, com o
+     * mesmo nome) e decide `git merge` estando em `master`/`develop`. Sem
+     * isto, `HEAD` não bate nome de base nenhum (fica de fora do piso) e
+     * `git merge` nunca é bloqueado por este motivo — o chamador que não sabe
+     * a branch atual está deixando esta trava específica de fora, não pedindo
+     * para ela liberar tudo.
+     */
+    branchAtual?: string
+    /**
+     * A `branchBase` do ambiente desta atividade (`src/main/ambientes.ts`),
+     * quando há uma — mais um nome que entra na lista de "só o Jean publica
+     * aqui", além de `master`/`develop` que valem sempre.
+     */
+    branchBase?: string
   }
 ): Decisao {
   const raiz = normalizar(ctx.raiz)
@@ -267,6 +435,33 @@ export function decidir(
     if (bateu) return { acao: 'estacionar', motivo }
   }
 
+  if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha))) {
+    return {
+      acao: 'estacionar',
+      motivo: 'conecta num banco fora desta máquina — ambiente compartilhado é só pela consultar_ambiente'
+    }
+  }
+
+  // git push / git merge — ver o comentário de `avaliarGitPush` acima.
+  const ctxPush: ContextoPush = { branchAtual: ctx.branchAtual, branchBase: ctx.branchBase }
+  for (const seg of segmentos) {
+    const argsPush = argumentosDoGitPush(seg)
+    if (argsPush) {
+      const motivo = avaliarGitPush(argsPush, ctxPush)
+      if (motivo) return { acao: 'estacionar', motivo }
+    }
+  }
+  if (
+    ctx.branchAtual &&
+    NOMES_BASE_FIXOS.includes(ctx.branchAtual) &&
+    segmentos.some((seg) => ehGitMerge(seg))
+  ) {
+    return {
+      acao: 'estacionar',
+      motivo: `merge estando em "${ctx.branchAtual}" — é a branch entrando nela, e esse passo é sempre manual, do Jean — piso permanente`
+    }
+  }
+
   // O CHÃO: qualquer caminho absoluto citado precisa estar dentro da raiz.
   // Caminho relativo é dentro por construção — a sessão roda com `cwd` na
   // pasta do projeto —, exceto quando sobe explicitamente com `../`.
@@ -287,9 +482,11 @@ export function decidir(
       }
     }
     if (!absoluto(bruto)) continue
-    if (!dentro(normalizar(expandirTil(bruto, raiz)), raiz)) {
-      return { acao: 'estacionar', motivo: `"${bruto}" está fora de ${raiz}` }
-    }
+    const alvo = normalizar(expandirTil(bruto, raiz))
+    if (dentro(alvo, raiz)) continue
+    const numaExtra = (ctx.raizesExtras ?? []).some((extra) => dentro(alvo, normalizar(extra)))
+    if (numaExtra) continue
+    return { acao: 'estacionar', motivo: `"${bruto}" está fora de ${raiz}` }
   }
 
   // Ferramenta da Mikoshi (ou de MCP qualquer) que o risco.ts não nomeou:

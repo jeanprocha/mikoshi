@@ -29,6 +29,10 @@ export type ResumoAtividade = {
   projeto: string
   titulo: string
   estado: string
+  /** O ambiente do DKT (docs/G8.8-AMBIENTE-DKT.md) de onde esta atividade partiu, quando houve um. */
+  ambiente?: string
+  /** A branch `mikoshi/<slug>` criada a partir da base do ambiente — só depois do plano aprovado. */
+  branch?: string
   fases: Array<{
     numero: number
     nome: string

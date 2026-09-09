@@ -32,6 +32,12 @@ function DockAtividade({ atividade, rodando, onInterromper }: Props): React.JSX.
         <p className="mikoshi-mono ilha-dock-estado">
           [{atividade.projeto}] · {atividade.estado}
         </p>
+        {atividade.ambiente && (
+          <p className="mikoshi-mono ilha-dock-estado">
+            ambiente: {atividade.ambiente}
+            {atividade.branch ? ` · branch: ${atividade.branch}` : ' · branch ainda não criada'}
+          </p>
+        )}
       </div>
 
       <div className="ilha-dock-secao">

@@ -312,21 +312,27 @@ Hoje ação irreversível vira cartão e **para a sessão até o Jean responder*
 |---|---|---|
 | Onde | arquivos reais do Jean | um **clone** descartável |
 | Em quê | working tree | **branch da atividade** |
-| Sai da máquina? | podia | `push` nunca é automático |
+| Sai da máquina? | podia | a branch da atividade publica sozinha ao concluir (§5.7); `master`/`develop`/a base do ambiente, nunca |
 | Desfazer | lixeira | `git checkout .` |
 
 O setup **já é contenção**. Uma Mikoshi que estraga tudo dentro de `/home/jean/projetos/dkt`, numa branch não publicada, não destruiu nada — perdeu tempo.
+
+> **Isto mudou em 2026-09-08 (§5.7):** a branch da atividade passou a ser publicada ao concluir. O pior caso deixou de ser "uma branch não publicada" e passou a ser "uma branch publicada que ninguém mergeou" — leia §5.7 antes de confiar nesta frase.
 
 Daí a conclusão que guia o resto: **pedir confirmação para editar arquivo dentro do projeto é teatro de segurança.** Custa a atenção do Jean sem comprar risco — e atenção gasta à toa é exatamente o que ensina alguém a clicar "permitir" sem ler, transformando o mecanismo em enfeite.
 
 ### 5.3 O contrato
 
 **Piso permanente — nunca liberado, nem com plano aprovado:**
-- `git push` e qualquer publicação
+- `git push` para `master`, `develop` ou a base do ambiente (por nome ou por refspec), `--force`/`--all`/`--mirror`/`--tags`, push sem branch explícita, refspec de deleção, e `git merge` estando em `master`/`develop` — **desde 2026-09-08 (§5.7)** a branch da própria atividade, por nome explícito, sai desta lista: publica sozinha ao concluir
+- qualquer OUTRA publicação (`npm publish`, `docker push`, `gh pr create`…)
 - qualquer coisa **fora** de `/home/jean`
 - sistema da VPS: serviços, pacotes globais, usuários, `sshd`
 - enviar dados para fora (POST, e-mail, upload)
 - segredos: ler ou escrever `.env`, chaves (`~/.ssh`), credenciais (`~/.claude/.credentials.json`)
+- **escrever em ambiente compartilhado (homolog/prod) — sempre o Jean** (regra da 8.8a, §7): a ferramenta `consultar_ambiente` que alcança os servidores da DKT roda com `somenteLeitura: true` sempre, sem exceção de plano aprovado — é o destino de conexão, não o comando, que decide
+
+**A regra do destino de conexão** (8.8a): o envelope decidia até aqui só por caminho de arquivo e tipo de comando. Com `consultar_ambiente` (`src/main/ambientes.ts`), um comando **remoto** contra outra máquina (SSH em homologação/produção do DKT, consulta SQL num banco de terceiro) é avaliado como leitura pura, com chão restrito à pasta daquele ambiente (`ambiente.pasta`) mais `leituraExtra` — nunca o chão livre de `/home/jean`. A ferramenta não sabe "banco descartável" de "banco compartilhado" por regra geral; sabe porque este caminho específico (SSH para fora da VPS) é sempre `somenteLeitura`, incondicionalmente.
 
 **Chão livre — `/home/jean` inteiro, na branch da atividade:** editar, criar, apagar, rodar teste, rodar build, instalar dependência **do projeto**. Sem cartão. O raio de explosão justifica.
 
@@ -338,7 +344,7 @@ Daí a conclusão que guia o resto: **pedir confirmação para editar arquivo de
 
 **Fora do envelope → estaciona e pergunta**, indefinidamente. O **timeout de 10 minutos deixa de existir** — nada é negado por silêncio, e nenhuma atividade é cancelada por demora. O servidor segue com as outras.
 
-**Commit é livre na branch da atividade** — commit local não publica nada e dá histórico de qualidade. **`push` e merge continuam sendo decisão do Jean**, sempre, à parte. (Isto substitui o gate "commit único com seu ok" da [G.7.6 §1](G7.6-ATIVIDADES.md): o ok migra do commit para o `PLAN.md`, que é onde ele decide de verdade.)
+**Commit é livre na branch da atividade** — commit local não publica nada e dá histórico de qualidade. **A publicação da branch da atividade passou a ser automática ao concluir (§5.7, 2026-09-08); o merge em `master`/`develop` continua sendo decisão do Jean**, sempre, à parte. (Isto substitui o gate "commit único com seu ok" da [G.7.6 §1](G7.6-ATIVIDADES.md): o ok migra do commit para o `PLAN.md`, que é onde ele decide de verdade.)
 
 ### 5.4 O que foi construído, e o que ficou de fora — 2026-08-31
 
@@ -413,6 +419,16 @@ A tentação a recusar aqui era a simétrica: se tudo virasse neutro, o problema
 O classificador continua sendo o motor, mas responde uma pergunta diferente: em vez de *"dá para desfazer?"*, **"isto está dentro do envelope desta atividade?"**. A classificação de reversibilidade vira **entrada** dessa decisão, não a decisão.
 
 Efeito colateral bem-vindo: some a pressão de o classificador acertar cada comando bash. Um `find` exótico dentro da pasta do projeto passa por **onde** age, não por o classificador reconhecê-lo — o que desarma a lição 1 de §2.1 sem precisar caçar cada falso positivo.
+
+### 5.7 A branch da atividade passa a ser publicada — decidido 2026-09-08 (G8.8.8b)
+
+**A premissa do §5.2 mudou, e precisa ser corrigida aqui, não só no código.** Até esta decisão, "o pior caso é um clone descartável numa branch não publicada" (§5.2) era verdade porque `push` era piso incondicional (§5.3) — nada saía da VPS sozinho. Isso obrigava o Jean a receber trabalho pronto por `git bundle`, porque a máquina dele não alcança a VPS diretamente. Ele decidiu que `concluir_atividade` publica a branch da atividade (`git push -u origin <branch>`) sozinha, porque é assim que ele testa no Linux dele.
+
+**A nova fronteira, para não haver dúvida:** o pior caso deixa de ser "um clone descartável numa branch não publicada" e passa a ser **uma branch publicada que ninguém mergeou**. Ainda é um caso barato — nenhum código chega a `master`/`develop` sem o Jean decidir isso à mão —, mas não é mais "nada saiu daqui": uma branch ruim FICA visível no remoto até alguém (ele) apagar ou corrigir. O raio de explosão do §5.2 cresceu um degrau; continua contido, porque o que continua impossível é exatamente o que fazia a VPS perigosa — código entrando em produção sem revisão humana.
+
+**O que saiu do piso, e o que ficou:** `git push <remote> <branch>` deixa de ser piso incondicional quando `<branch>` não é `master`, `develop`, nem a `branchBase` do ambiente da atividade. Continuam no piso, sempre: push para essas três (por nome ou por refspec), `--force`/`-f`/`--force-with-lease`, `--all`/`--mirror`/`--tags`, push sem branch explícita (o upstream configurado pode apontar para uma delas), refspec de deleção, e `git merge` estando em `master`/`develop` — é a branch entrando nelas, o passo que continua sendo só do Jean. Implementado em `src/main/envelope.ts` (`avaliarGitPush`/`ehGitMerge`) e testado em `scripts/testar-envelope.mjs`, um caso por linha desta lista.
+
+**O que NÃO mudou:** o merge em `master`/`develop` continua inteiramente manual, e trazer a base PARA DENTRO da branch da atividade (`git merge develop` estando nela) continua liberado — é o item 6 da metodologia revisado, não um item novo.
 
 ## 6. Fase A e Fase B
 
@@ -1514,6 +1530,29 @@ Afiar o `sem-evidencia` até o fim tem um obstáculo instrutivo: mesmo removendo
 
 **US$ 5,3** em seis julgamentos. Comprou a informação de que três notas anteriores eram ruído, o diagnóstico da causa, e um instrumento que agora reage ao defeito plantado. É o preço de perguntar *"o instrumento distingue?"* — a mesma pergunta que achou o gabarito impossível da §6.18 e os quatro defeitos de eval.
 
+## 6.21 A 8.8a: banco e VPN — decisão do Jean, 2026-09-07
+
+Dezesseis dos vinte e um pontos fracos fechados (§6.20 e antes), e a última barreira antes do aceite real (8.8) era o `docs/G8.8-AMBIENTE-DKT.md`: sem banco alcançável e sem VPN, quase toda tarefa útil do DKT esbarrava em "não dá para testar contra dado real". O Jean decidiu configurar os dois, e o plano G.8.8a rodou em cinco fases técnicas (levantamento, `ambientes.json`, banco descartável, VPN sob demanda, acesso de homologação) mais esta, a documentação.
+
+**O que mudou de fato**, com detalhe completo em `docs/G8.8-AMBIENTE-DKT.md`:
+
+- Um contêiner SQL Server 2022 descartável na VPS (`dkt_portal`, só `127.0.0.1:1433`) reconstrói o schema do portal a partir das 35 migrations — nenhuma falhou, e só uma das dez falhas do `php artisan test` é de ERP de verdade (a view `app.blade.php` sem tratar `SELECT * FROM MOEDA`).
+- A VPN da DKT roda na VPS via `snx-rs` (não o `snx` oficial, que pede senha em prompt), com a regra do Jean de **derrubar ao fim de cada operação** — subir ≈ 530 ms, descer ≈ 50 ms, medido, não estimado. O homem-morto (`systemd-run`, 5 min) virou rede de segurança, não mecanismo principal.
+- Homologação é alcançável de verdade: `10.120.35.128` / `srvsfadesenv01.dkt.local`, usuário `admin` (sem privilégio), `/var/www/html/chaus`, branch `develop`. Produção segue sem host — dado que só o Jean tem, e que ele não passou.
+- `consultar_ambiente` (`src/main/ambientes.ts`) reaproveita o mesmo envelope da sessão de trabalho, sempre com `somenteLeitura: true` — a regra nova do §5.3 é que o **destino da conexão**, não o comando, decide isso.
+
+**O que fica registrado como risco aceito, não resolvido:** o túnel usa `ignore-server-cert=true` porque o certificado do gateway da DKT é autoassinado e o CN não bate com o hostname (`hostname mismatch` ao tentar validar) — não há como validar direito, e o TLS fica sem verificação de identidade do servidor. E o banco de homologação **ainda não é consultável**: falta o Jean criar o login `db_datareader`; a credencial que existe (`SFA_HML`) é `db_owner`, incompatível com o desenho de ferramenta só-leitura — por isso `ambientes.json` não declara `banco` para `homologacao` hoje.
+
+Duas honestidades sobre a terceira razão que barrava a VPN (`.IA/environment/access.md` do DKT): "um IP da Hostinger dentro da rede da DKT não é decisão só do Jean" nunca foi um problema técnico, e continua não sendo — o Jean resolveu conversando com quem responde pela rede da DKT, fora do alcance de qualquer trabalho de código. E a segunda razão ("uso desassistido significa guardar a senha") não desapareceu: a VPS guarda, sim, uma credencial corporativa da DKT hoje (`/etc/snx-rs/dkt.conf`, root, 600) — isso é o que o Jean decidiu aceitar, não uma objeção que o código tenha resolvido.
+
+## 6.22 A lista `permitidas` esqueceu a mesma ferramenta duas vezes — 08/09/2026
+
+O aceite real da 8.8 (`docs/G8.8-AMBIENTE-DKT.md` §8.8) começou com **100% de recusa** em `consultar_ambiente` — comando e SQL, tudo, "Fora do papel da arquiteta". A ferramenta existia, registrada em `src/main/risco.ts`, passava em 65 asserções secas e funcionava chamada por linha de comando. Faltava numa única lista: a constante `permitidas` de `ponte/ponte-arquiteta.mjs`, que é o que vira `allowedTools` no SDK.
+
+É a **segunda vez**. A primeira foi o `entregar_a_arquiteta` derrubando o 1º aceite da 8.4b (§6.3). O comentário que registra essa reincidência já estava escrito, em maiúsculas, três linhas acima da própria lista, desde a primeira vez — e não impediu nada, porque **nenhum teste compara as duas listas**. Quatro dias de instrumentos verdes (suítes secas, evals, réguas, o juiz calibrado) não pegaram o que o primeiro uso real pegou em três minutos, de novo.
+
+Corrigido em campo: `consultar_ambiente` entrou em `permitidas`, com um segundo comentário registrando a reincidência. Fica escrita aqui a suíte que faltou escrever nas duas vezes — proposta, não implementada, em `docs/G8.8-AMBIENTE-DKT.md` §8.8: comparar por conjunto os nomes de ferramenta declarados em `src/main/arquiteta.ts` contra os nomes citados em `permitidas`, falhando em qualquer divergência nos dois sentidos. Custo baixo, comparação de duas listas de string sem subir sessão nenhuma.
+
 ## 7. Etapas
 
 | # | Etapa | Entrega verificável |
@@ -1533,7 +1572,8 @@ Afiar o `sem-evidencia` até o fim tem um obstáculo instrutivo: mesmo removendo
 | 8.7c | ✅ **Paralelo por worktree** (§6.9) — `depende` no plano, `executar_fases`, worktree por fase com a `.IA` copiada, eventos etiquetados, e a política de conflito | ✅ feito 2026-09-03. Dois evals novos: duas fases independentes fundem sem se atropelar, e plano que mente sobre independência vira série. O bug da worktree fora do chão foi achado pelo próprio eval na 1ª rodada |
 | 8.7d | ✅ **A pesquisa vira instrumento** (§6.12, §6.13) — carimbo de tempo na origem, tempo por fase e maior silêncio, deriva do plano, juiz de trajetória, contador de instruções, progressive disclosure, e a regra da compactação escrita antes da compactação | ✅ feito 2026-09-04. Suíte 8/8 (dois casos novos), baseline da régua complexa registrada, e o item C respondido pelo avesso: a condução é custo fixo do ciclo, não desperdício |
 | 8.7e | ✅ **Decompor não é parar** (§6.14) — `entrega_o_pedido` no vínculo, e as três mensagens que distinguem a filha que é dívida da filha que é o pedido | ✅ feito 2026-09-05. O achado de US$ 23,34 da baseline virou o eval `pedido-nao-para-no-caminho`, que reproduz a armadilha por US$ 4,22 |
-| 8.8 | **Aceite** — uma atividade real no `dkt`, do SPEC ao backlog, com o Jean usando o PC para outra coisa | o relato aqui, com custo e o que quebrou |
+| 8.8a | ✅ **Os três ambientes do DKT ao alcance da Mikoshi** (`docs/G8.8-AMBIENTE-DKT.md`, §6.21) — banco descartável do portal em contêiner, VPN sob demanda na VPS (`snx-rs`, sobe→opera→desce, homem-morto como rede de segurança), `consultar_ambiente` só-leitura contra homologação | ✅ feito 2026-09-07. Homologação alcançável de verdade (`10.120.35.128`, usuário `admin`), 35 migrations do portal rodaram sem falha, `php artisan test` 30/10/16. Produção segue sem host — o Jean não passou. Risco aceito e registrado: `ignore-server-cert=true` no túnel |
+| 8.8 | ✅ **Aceite real** — uma atividade real no `dkt` (carga de CPU no banco de homologação), do SPEC ao backlog, com o Jean usando o PC para outra coisa | ✅ feito 08/09/2026, US$ 31,70, ~1h20. Ela chegou sozinha à mesma causa raiz do diagnóstico independente do Jean e achou três coisas que ele não tinha; branch e 2 commits limpos, `18 failed / 88 passed` igual à baseline, zero escrita em servidor. **E a primeira tentativa levou 100% de recusa em `consultar_ambiente`** — mesmo defeito que derrubou o 1º aceite da 8.4b, a lista `permitidas` esquecida de novo. Relato completo em `docs/G8.8-AMBIENTE-DKT.md` §8.8 |
 
 Ordem pensada para cada etapa deixar a seguinte testável. A 8.3 é a que mais muda comportamento — sem ela, toda autonomia posterior esbarra numa sessão parada esperando um clique.
 

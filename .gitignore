@@ -20,6 +20,11 @@ ponte/arquiteta.bundle.mjs
 # motivo — mas note que a SEMENTE (`ponte/metodologia.md` e
 # `ponte/claude-especialista.md`) É versionada: ela é a fonte, não o derivado.
 ponte/metodologia.bundle.mjs
+# O modelo dos ambientes do DKT compilado para a VPS (Fase 2/3 do G.8.8a).
+# Derivado de src/main/ambientes.ts (que embrulha o envelope.ts inteiro) —
+# mesmo motivo dos três acima. `ambiente.mjs`, `vpn.sh` e `consulta.php` NÃO
+# entram aqui: são hand-written, não gerados do TS, e SÃO versionados.
+ponte/ambientes.bundle.mjs
 
 # nunca versionar segredos nem dados de execução da Mikoshi
 .env

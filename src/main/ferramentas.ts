@@ -13,6 +13,7 @@ import type { MemoriaService } from './memoria'
 import type { PercepcaoService } from './percepcao'
 import type { ProjetosService } from './projetos'
 import { trabalharNoProjeto } from './subagenteProjeto'
+import { MODELO_ARQUITETA_CAPRICHO } from './trabalho'
 import type { TrabalhoService } from './trabalho'
 
 /**
@@ -28,7 +29,8 @@ Investigue:
 3. Como rodar localmente (script de dev, comandos, variáveis de ambiente necessárias — olhe .env.example se existir).
 4. Dependências externas (banco de dados, filas, APIs externas, VPN necessária).
 5. Como rodar os testes.
-6. Qualquer coisa incomum que valha registrar.
+6. Se existe .IA/environment/ambientes.json (docs/G8.8-AMBIENTE-DKT.md) — projeto com homologação/produção alcançáveis só-leitura pela ferramenta consultar_ambiente, separado do ambiente de trabalho normal.
+7. Qualquer coisa incomum que valha registrar.
 
 Responda em português, em markdown, com estas seções exatas: "## Stack", "## Estrutura", "## Como rodar localmente", "## Dependências externas", "## Testes", "## Observações".
 
@@ -257,7 +259,7 @@ export function criarFerramentas(
 
       tool(
         'registrar_projeto',
-        'Registra (ou atualiza) um projeto que o Jean vai trabalhar pela Mikoshi: apelido curto, em qual máquina ele executa e o caminho da pasta lá. Depois de registrar, a verificação confere por SSH (ou no disco, se local) que a pasta existe e se há documentação legada (.setup-boss ou docs/.IA) a importar no onboarding. Use quando o Jean apresentar um projeto novo ou corrigir host/pasta de um existente.',
+        'Registra (ou atualiza) um projeto que o Jean vai trabalhar pela Mikoshi: apelido curto, em qual máquina ele executa e o caminho da pasta lá. Depois de registrar, a verificação confere por SSH (ou no disco, se local) que a pasta existe e se há documentação legada (.setup-boss ou docs/.IA) a importar no onboarding. Use quando o Jean apresentar um projeto novo ou corrigir host/pasta de um existente. Se o projeto tiver outros ambientes compartilhados (homologação, produção) além desta pasta, isso vai em `.IA/environment/ambientes.json` (docs/G8.8-AMBIENTE-DKT.md) — este registro é só da pasta que a Mikoshi trabalha, não daqueles.',
         {
           apelido: z.string().min(2).describe('Nome curto do projeto, ex.: "dkt". Minúsculas.'),
           host: z
@@ -275,7 +277,9 @@ export function criarFerramentas(
           notas: z
             .string()
             .optional()
-            .describe('Uma linha livre, ex.: "Laravel + Vue, precisa de VPN".')
+            .describe(
+              'Uma linha livre, ex.: "Laravel + Vue, precisa de VPN" ou "tem homologação/produção em .IA/environment/ambientes.json".'
+            )
         },
         async ({ apelido, host, pasta, notas }) => {
           const projeto = projetos.registrar(apelido, host, pasta, notas)
@@ -403,10 +407,10 @@ export function criarFerramentas(
             .min(3)
             .describe('O que fazer nesse projeto, em uma frase clara e completa.'),
           modelo: z
-            .enum(['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5', 'claude-fable-5'])
+            .enum(['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5', 'claude-fable-5-1'])
             .optional()
             .describe(
-              'Só para sessão REMOTA (projeto registrado noutra máquina). Modelo da sessão de trabalho — padrão sonnet. Suba para opus/fable em tarefa complexa, revisão de código, ou se o Jean pedir capricho; desça para haiku em busca/leitura simples.'
+              'Só para sessão REMOTA (projeto registrado noutra máquina). Modelo da sessão de trabalho — padrão sonnet. Suba para opus/fable 5.1 em tarefa complexa, revisão de código, ou se o Jean pedir capricho; desça para haiku em busca/leitura simples.'
             )
         },
         async ({ pasta, pedido, modelo }) => {
@@ -447,6 +451,60 @@ export function criarFerramentas(
               contrato: executor
             })
             return { content: [{ type: 'text' as const, text: resumo }] }
+          } catch (err) {
+            return {
+              content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }],
+              isError: true
+            }
+          }
+        }
+      ),
+
+      tool(
+        'consultar_ambiente',
+        'Consulta HOMOLOGAÇÃO ou PRODUÇÃO do DKT — SÓ LEITURA (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do G.8.8a). "comando" roda um comando de leitura por SSH na pasta daquele ambiente; "sql" roda uma consulta (só SELECT/WITH, sem ";", sem comentário, com TOP obrigatório) no banco dele, quando existe (produção normalmente não tem). NUNCA escreve nada: são servidores COMPARTILHADOS com o time do DKT, e o deploy lá é sempre decisão do Jean. Desde 2026-09-07 a credencial de banco de homologação é a mesma da aplicação (db_owner, escrita plena) — quem impede escrita é só esta ferramenta, não o servidor; uma consulta recusada NÃO tem contorno, corrija o que o motivo apontou. Os nomes válidos de "ambiente" estão em `.IA/environment/ambientes.json` do projeto. Quando a evidência precisa de algo fora do alcance (ex.: `/var/log/nginx/`, que pede sudo) — NUNCA tente sudo nem elevação por aqui: formule o pedido para o Jean (comando exato e por quê) e pare aí.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto (veja listar_projetos) — precisa ser remoto.'),
+          ambiente: z
+            .string()
+            .min(1)
+            .describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao", "producao").'),
+          tipo: z
+            .enum(['comando', 'sql'])
+            .describe('"comando" roda um comando de leitura por SSH; "sql" roda uma consulta no banco.'),
+          texto: z
+            .string()
+            .min(1)
+            .describe(
+              'O comando de leitura (ex.: "tail -n 100 storage/logs/laravel.log") ou a consulta SQL (SELECT/WITH, uma instrução só, sem ";").'
+            )
+        },
+        async ({ apelido, ambiente, tipo, texto }) => {
+          const projeto = projetos.obter(apelido)
+          if (!projeto) {
+            return {
+              content: [{ type: 'text' as const, text: `Projeto "${apelido}" não registrado.` }],
+              isError: true
+            }
+          }
+          if (projeto.host === 'local') {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `"${apelido}" é um projeto local — consultar_ambiente é só para projeto remoto (é lá que existe VPN e alcance aos servidores do DKT).`
+                }
+              ],
+              isError: true
+            }
+          }
+          try {
+            const r = await trabalho.consultarAmbiente(projeto, ambiente, tipo, texto)
+            const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
+            return {
+              content: [{ type: 'text' as const, text: `${r.saida}${cauda}` }],
+              isError: !r.ok
+            }
           } catch (err) {
             return {
               content: [{ type: 'text' as const, text: `Não consegui: ${String(err)}` }],
@@ -509,9 +567,15 @@ export function criarFerramentas(
             .min(10)
             .describe(
               'O pedido do Jean, com o contexto que ele deu — na íntegra e em português. Não recorte nem resuma: quem interroga a solicitação é ela.'
+            ),
+          capricho: z
+            .boolean()
+            .optional()
+            .describe(
+              'Sobe a arquiteta de Opus para Fable 5.1 NESTA atividade — nunca desce, e não é escolha livre de modelo (ver MODELO_ARQUITETA em trabalho.ts). Use em atividade que atravessa o projeto inteiro, frente nova sem desenho ainda definido, ou quando o Jean pedir capricho com as palavras dele. Custa o dobro do padrão (Fable 5.1 é US$ 10 / US$ 50 por milhão de tokens de entrada/saída, contra US$ 5 / US$ 25 de Opus).'
             )
         },
-        async ({ apelido, pedido }) => {
+        async ({ apelido, pedido, capricho }) => {
           const projeto = projetos.obter(apelido)
           if (!projeto) {
             return {
@@ -523,19 +587,22 @@ export function criarFerramentas(
             // Os contratos NÃO vão daqui desde a 8.6: os dois documentos vivos
             // moram na VPS e a ponte da arquiteta os lê de lá (§0.6). O
             // hand-off leva o pedido e os dados do projeto, e só.
-            // Sem escolher modelo aqui, de propósito: a arquiteta é SEMPRE
-            // Opus (decisão do Jean, ver `MODELO_ARQUITETA` em trabalho.ts).
-            // Ela não executa nada — ela decide, e é o único julgamento do
-            // sistema que ninguém revisa depois. O que se escolhe por
-            // atividade é o modelo das sessões que ELA abre.
-            // O `pedido` é o que ELA redigiu; o quarto argumento é o que o JEAN
+            // Sem escolher modelo livremente aqui, de propósito: a arquiteta é
+            // Opus por padrão (decisão do Jean, ver `MODELO_ARQUITETA` em
+            // trabalho.ts). Ela não executa nada — ela decide, e é o único
+            // julgamento do sistema que ninguém revisa depois. O que se
+            // escolhe por atividade é o modelo das sessões que ELA abre —
+            // e, agora, só para CIMA, se o Jean pedir capricho: o único
+            // desvio permitido é `MODELO_ARQUITETA_CAPRICHO`, nunca um modelo
+            // arbitrário nem um modelo mais fraco.
+            // O `pedido` é o que ELA redigiu; o quinto argumento é o que o JEAN
             // digitou, copiado pelo app sem passar por modelo nenhum (item 12).
             // Os dois viajam, em campos separados: um é o hand-off, o outro é a
             // régua com que ele mede o hand-off no gate do plano.
             const { resultado } = await trabalho.entregarAArquiteta(
               projeto,
               pedido,
-              undefined,
+              capricho ? MODELO_ARQUITETA_CAPRICHO : undefined,
               undefined,
               ultimaMensagemDoJean()
             )

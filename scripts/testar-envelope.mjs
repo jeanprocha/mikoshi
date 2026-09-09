@@ -90,8 +90,96 @@ const CASOS = [
   ],
 
   // ------------------------------------------------------------ o piso, §5.3
-  ['piso: git push', bash('git push origin develop'), 'so o Jean empurra'],
-  ['piso: git -C <pasta> push', bash('git -C /home/jean/projetos/dkt push'), 'so o Jean empurra'],
+  //
+  // git push: G8.8.8b. Deixou de ser piso incondicional — a branch da
+  // atividade agora e' publicada ao concluir. O que continua no piso e'
+  // exatamente a lista de docs/G8-MIKOSHI-SERVIDOR.md §5.3, uma regra por
+  // caso, mais o caso que libera para provar que a excecao existe de verdade.
+  ['piso: push para develop por nome', bash('git push origin develop'), 'publica em "develop"'],
+  ['piso: push para master por nome', bash('git push origin master'), 'publica em "master"'],
+  [
+    'piso: push para a branchBase do ambiente, por nome',
+    bash('git push origin release/2026'),
+    'publica em "release/2026"',
+    { branchBase: 'release/2026' }
+  ],
+  [
+    'piso: push para develop por REFSPEC (origem diferente do destino)',
+    bash('git push origin fix/x:develop'),
+    'publica em "develop"'
+  ],
+  ['piso: --force', bash('git push --force origin fix/x'), 'reescreve historia'],
+  ['piso: -f curto', bash('git push -f origin fix/x'), 'reescreve historia'],
+  [
+    'piso: --force-with-lease',
+    bash('git push --force-with-lease origin fix/x'),
+    'reescreve historia'
+  ],
+  ['piso: --all', bash('git push --all origin'), 'publica mais do que a branch'],
+  ['piso: --mirror', bash('git push --mirror origin'), 'publica mais do que a branch'],
+  ['piso: --tags', bash('git push --tags origin'), 'publica mais do que a branch'],
+  ['piso: push sem remoto nem branch', bash('git push'), 'sem branch explicita'],
+  [
+    'piso: push com remoto mas sem refspec (upstream implicito)',
+    bash('git push origin'),
+    'sem branch explicita'
+  ],
+  [
+    'piso: push de HEAD estando em develop',
+    bash('git push origin HEAD'),
+    'publica em "develop"',
+    { branchAtual: 'develop' }
+  ],
+  [
+    'piso: push de HEAD estando em master',
+    bash('git push origin HEAD'),
+    'publica em "master"',
+    { branchAtual: 'master' }
+  ],
+  [
+    'piso: refspec de delecao apaga branch no remoto',
+    bash('git push origin :fix/x'),
+    'refspec de delecao'
+  ],
+  ['piso: git -C <pasta> push tambem cai na regra', bash('git -C /home/jean/projetos/dkt push origin develop'), 'publica em "develop"'],
+  [
+    'piso: merge estando em develop',
+    bash('git merge origin/develop'),
+    'branch entrando nela',
+    { branchAtual: 'develop' }
+  ],
+  [
+    'piso: merge estando em master',
+    bash('git merge origin/master'),
+    'branch entrando nela',
+    { branchAtual: 'master' }
+  ],
+
+  // O que LIBERA, para provar que a excecao existe de verdade e nao e' so
+  // "tudo continua bloqueado com texto novo".
+  [
+    'libera: push da branch da atividade, por nome explicito',
+    bash('git push origin feat/minha-atividade'),
+    'liberar'
+  ],
+  [
+    'libera: push de HEAD estando na branch da atividade (nao numa base)',
+    bash('git push origin HEAD'),
+    'liberar',
+    { branchAtual: 'feat/minha-atividade' }
+  ],
+  [
+    'libera: -u na publicacao inicial da branch da atividade',
+    bash('git push -u origin feat/minha-atividade'),
+    'liberar'
+  ],
+  [
+    'libera: merge trazendo develop PARA DENTRO da branch da atividade',
+    bash('git merge develop'),
+    'liberar',
+    { branchAtual: 'feat/minha-atividade' }
+  ],
+  ['piso: git svn dcommit continua sem excecao', bash('git svn dcommit'), 'so o Jean empurra'],
   ['piso: npm publish', bash('npm publish'), 'publica pacote'],
   ['piso: gh pr create', bash('gh pr create --fill'), 'publica pacote'],
   ['piso: sudo', bash('sudo systemctl restart nginx'), 'mexe no sistema'],
@@ -118,7 +206,7 @@ const CASOS = [
   [
     'revisor: motivo do piso ganha do motivo da revisao',
     bash('git push'),
-    'so o Jean empurra',
+    'sem branch explicita',
     { somenteLeitura: true }
   ],
 
@@ -252,7 +340,50 @@ const CASOS = [
   ['token: atribuicao de variavel nao esconde caminho', bash('PATH=/etc/evil ls'), 'esta fora de'],
   ['token: dd of= fora do chao', bash('dd if=/dev/zero of=/etc/x'), 'esta fora de'],
   ['token: caminho entre aspas continua caminho', bash('cat "/etc/hosts"'), 'esta fora de'],
-  ['token: pipe com segundo comando lendo fora', bash('cat a.txt | tee /etc/x'), 'esta fora de']
+  ['token: pipe com segundo comando lendo fora', bash('cat a.txt | tee /etc/x'), 'esta fora de'],
+
+  // -------------------------------------------------- NOVO: G.8.8a, ambientes
+  //
+  // O ".env.ambientes" e' o arquivo de segredo do plano G8.8-AMBIENTE-DKT: o
+  // regex de segredo (que casa ".env" em qualquer posicao, palavra inteira)
+  // ja cobre esse nome sem mudanca nenhuma — o caso serve para PROVAR isso,
+  // nao para introduzir regra nova.
+  ['g8.8: .env.ambientes e segredo', bash('cat /home/jean/projetos/dkt/.env.ambientes'), 'toca segredo'],
+
+  // A regra nova de verdade: destino de conexao fora da maquina (razao 1 do
+  // G8.8-AMBIENTE-DKT contra a VPN — raio de dano). Um cliente de banco
+  // apontando para IP/host que nao e' esta maquina estaciona; localhost e o
+  // nome do conteiner descartavel (`mssql`) continuam liberados.
+  ['g8.8: sqlcmd -S <ip> estaciona', bash('sqlcmd -S 10.0.0.5 -Q "SELECT 1"'), 'conecta num banco fora desta maquina'],
+  ['g8.8: sqlcmd -S localhost libera', bash('sqlcmd -S localhost -Q "SELECT 1"'), 'liberar'],
+  ['g8.8: sqlcmd -S mssql (conteiner) libera', bash('sqlcmd -S mssql -Q "SELECT 1"'), 'liberar'],
+  ['g8.8: mysql -h <host> estaciona', bash('mysql -h db.dkt.com.br -e "select 1"'), 'conecta num banco fora desta maquina'],
+  ['g8.8: psql --host=127.0.0.1 libera', bash('psql --host=127.0.0.1 -c "select 1"'), 'liberar'],
+
+  // php artisan migrate:fresh e tinker: liberam porque sao CHAO, nao porque
+  // sao seguros em si — o banco da VPS e' um conteiner descartavel (decisao
+  // registrada em G8.8-AMBIENTE-DKT), e o chao ja libera qualquer comando que
+  // o risco.ts nao saiba classificar como reversivel identificavel. Nao e'
+  // regra nova: e' o comportamento de sempre, agora com nome no teste.
+  ['g8.8: php artisan migrate:fresh libera (chao, banco descartavel)', bash('php artisan migrate:fresh'), 'liberar'],
+  ['g8.8: php artisan tinker libera (chao)', bash('php artisan tinker'), 'liberar'],
+
+  // O outro lado continua igual: comando remoto de verdade estaciona.
+  ['g8.8: ssh dkt-homologacao continua estacionando', bash('ssh dkt-homologacao tail -n 50 x.log'), 'age em outra maquina'],
+
+  // raizesExtras: leitura fora do chao, quando declarada explicitamente.
+  [
+    'g8.8: raizesExtras libera leitura dentro dela',
+    bash('tail /var/log/nginx/error.log'),
+    'liberar',
+    { raiz: '/var/www/br', raizesExtras: ['/var/log/nginx'] }
+  ],
+  [
+    'g8.8: raizesExtras nao libera o que esta fora dela',
+    bash('cat /etc/shadow'),
+    'esta fora de',
+    { raiz: '/var/www/br', raizesExtras: ['/var/log/nginx'] }
+  ]
 ]
 
 let falhou = 0

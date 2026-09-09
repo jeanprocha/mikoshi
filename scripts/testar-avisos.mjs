@@ -296,7 +296,11 @@ async function parteConclusao() {
         teste: 'nada a testar, é teste seco',
         depende: []
       }
-    ]
+    ],
+    // Obrigatórios desde 2026-09-08 — o plano não nasce mais sem um "pronto"
+    // da atividade inteira (definirFases recusa vazio e recusa marcador).
+    teste_final: 'o aviso durável aparece no disco depois de concluir_atividade',
+    criterios_aceite: 'o canal de aviso entrega uma vez só e não reescreve o arquivo'
   })
   await chamar('aprovar_plano', {
     resumo: 'uma fase só, que não faz nada — isto é um teste seco do canal de aviso',

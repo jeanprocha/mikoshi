@@ -1,0 +1,332 @@
+/**
+ * O modelo dos três ambientes do DKT (docs/G8.8-AMBIENTE-DKT.md,
+ * docs/G8.8-LEVANTAMENTO.md) — Fase 2 do plano G.8.8a.
+ *
+ * Dois arquivos vivem na VPS, dentro do projeto DKT, os dois FORA do git:
+ *
+ * - `.IA/environment/ambientes.json` — sem segredo, legível pela agente.
+ *   Descreve homologação e produção: onde ficam (`host` do `~/.ssh/config`,
+ *   `pasta`), qual branch é a base, e (quando existe) o NOME da credencial de
+ *   banco a procurar em `.env.ambientes`. `banco` ausente é o caso de
+ *   produção: sem consulta SQL direta.
+ * - `.env.ambientes` — segredos, escritos só pelo Jean (nunca pela agente).
+ *   `VPN_USUARIO`/`VPN_SENHA` e `HOMOLOGACAO_DB_*`. O regex de segredo do
+ *   piso do envelope (`\.env\b`) já casa este nome — quem lê os VALORES é o
+ *   script da ponte que implementa a ferramenta `consultar_ambiente`, um
+ *   processo fora da sessão sandboxed; esta função só existe para ele chamar.
+ *
+ * Os valores REAIS de `host`/`pasta` ainda não existem (docs/G8.8-LEVANTAMENTO
+ * .md §4/§6): faltam os aliases SSH e a autorização de chave nos servidores da
+ * DKT. Isso não bloqueia este arquivo — aqui os valores só aparecem em
+ * fixtures de teste (`scripts/testar-ambientes.mjs`).
+ */
+import { existsSync, readFileSync } from 'fs'
+import { join } from 'path'
+import { decidir, type Decisao } from './envelope'
+
+export type Ambiente = {
+  /** Alias do `~/.ssh/config` da VPS. */
+  host: string
+  /** Pasta do projeto naquele servidor. */
+  pasta: string
+  /** Branch que aquele ambiente reflete (`develop`, `master`). */
+  branchBase: string
+  /**
+   * Ausente = sem consulta SQL direta (produção). Presente = nome da chave em
+   * `.env.ambientes` que guarda `HOST/PORT/NAME/USER/PASS` daquele banco.
+   */
+  banco?: { credencial: string }
+  /** Raízes adicionais de LEITURA fora de `pasta` (ex.: `/var/log/nginx`). */
+  leituraExtra?: string[]
+  /**
+   * Como este PROJETO nomeia branch — texto curto, em prosa, para a arquiteta
+   * ler (G.8.8a, ajuste do nome fixo `mikoshi/<slug>`). Ex.: "feat/<slug> para
+   * funcionalidade, fix/<slug> para correção, slug em kebab-case".
+   *
+   * Opcional: ausente é o comportamento de sempre — `criarBranchDaAtividade`
+   * (arquiteta.ts) usa `mikoshi/<slug>` como antes, e o laboratório e os evals
+   * que não declaram este campo não mudam de comportamento. Presente, a
+   * criação da branch passa a EXIGIR que `iniciar_atividade` tenha recebido o
+   * nome escolhido pela arquiteta seguindo esta convenção — ver o comentário
+   * de `criarBranchDaAtividade`.
+   */
+  convencaoBranch?: string
+}
+
+export type Ambientes = Record<string, Ambiente>
+
+/**
+ * Lê e valida `.IA/environment/ambientes.json` dentro da pasta do projeto.
+ *
+ * Falha com mensagem clara em PT-BR quando o arquivo não existe ou o schema
+ * está errado — a agente nunca deveria seguir com um ambiente meio-lido.
+ */
+export function lerAmbientes(pastaProjeto: string): Ambientes {
+  const caminho = join(pastaProjeto, '.IA', 'environment', 'ambientes.json')
+  if (!existsSync(caminho)) {
+    throw new Error(
+      `não encontrei ${caminho} — crie o arquivo descrevendo os ambientes (homologação/produção) antes de consultar`
+    )
+  }
+
+  let bruto: unknown
+  try {
+    bruto = JSON.parse(readFileSync(caminho, 'utf8'))
+  } catch (erro) {
+    throw new Error(`${caminho} não é um JSON válido: ${(erro as Error).message}`)
+  }
+
+  if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) {
+    throw new Error(`${caminho} precisa ser um objeto com um ambiente por chave (ex.: "homologacao")`)
+  }
+
+  const ambientes: Ambientes = {}
+  for (const [nome, valor] of Object.entries(bruto as Record<string, unknown>)) {
+    ambientes[nome] = validarAmbiente(caminho, nome, valor)
+  }
+  return ambientes
+}
+
+function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambiente {
+  if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) {
+    throw new Error(`${caminho}: o ambiente "${nome}" precisa ser um objeto`)
+  }
+  const v = valor as Record<string, unknown>
+
+  for (const campo of ['host', 'pasta', 'branchBase'] as const) {
+    if (typeof v[campo] !== 'string' || !v[campo].trim()) {
+      throw new Error(`${caminho}: o ambiente "${nome}" precisa do campo "${campo}" (string não vazia)`)
+    }
+  }
+
+  let banco: Ambiente['banco']
+  if (v.banco !== undefined) {
+    const b = v.banco
+    if (typeof b !== 'object' || b === null || typeof (b as Record<string, unknown>).credencial !== 'string') {
+      throw new Error(`${caminho}: o ambiente "${nome}".banco precisa ter "credencial" (string)`)
+    }
+    banco = { credencial: (b as Record<string, unknown>).credencial as string }
+  }
+
+  let leituraExtra: string[] | undefined
+  if (v.leituraExtra !== undefined) {
+    if (!Array.isArray(v.leituraExtra) || v.leituraExtra.some((x) => typeof x !== 'string')) {
+      throw new Error(`${caminho}: o ambiente "${nome}".leituraExtra precisa ser uma lista de strings`)
+    }
+    leituraExtra = v.leituraExtra as string[]
+  }
+
+  let convencaoBranch: string | undefined
+  if (v.convencaoBranch !== undefined) {
+    if (typeof v.convencaoBranch !== 'string' || !v.convencaoBranch.trim()) {
+      throw new Error(`${caminho}: o ambiente "${nome}".convencaoBranch precisa ser uma string não vazia`)
+    }
+    convencaoBranch = v.convencaoBranch
+  }
+
+  return {
+    host: v.host as string,
+    pasta: v.pasta as string,
+    branchBase: v.branchBase as string,
+    ...(banco ? { banco } : {}),
+    ...(leituraExtra ? { leituraExtra } : {}),
+    ...(convencaoBranch ? { convencaoBranch } : {})
+  }
+}
+
+/**
+ * Lê `.env.ambientes` (segredos, escritos só pelo Jean) da RAIZ do projeto —
+ * não de dentro de `.IA` (que guarda só o que é seguro ler).
+ *
+ * NUNCA loga valor: quem chama esta função é responsável por não imprimir o
+ * retorno em lugar nenhum (log, saída de teste, espelho).
+ */
+export function lerCredenciais(pastaProjeto: string): Record<string, string> {
+  const caminho = join(pastaProjeto, '.env.ambientes')
+  if (!existsSync(caminho)) {
+    throw new Error(
+      `não encontrei ${caminho} — o Jean precisa criar esse arquivo com as credenciais (a agente não escreve segredo)`
+    )
+  }
+  const texto = readFileSync(caminho, 'utf8')
+  const credenciais: Record<string, string> = {}
+  for (const linhaBruta of texto.split(/\r?\n/)) {
+    const linha = linhaBruta.trim()
+    if (!linha || linha.startsWith('#')) continue
+    const igual = linha.indexOf('=')
+    if (igual === -1) continue
+    const chave = linha.slice(0, igual).trim()
+    if (!chave) continue
+    const valor = linha
+      .slice(igual + 1)
+      .trim()
+      .replace(/^['"]|['"]$/g, '')
+    credenciais[chave] = valor
+  }
+  return credenciais
+}
+
+/**
+ * Tamanho máximo de uma consulta (em caracteres). Decisão de 2026-09-07
+ * (G8.8-AMBIENTE-DKT.md): a credencial de homologação usada por
+ * `consultar_ambiente` (`SFA_HML`) é `db_owner` — escrita plena — porque é a
+ * mesma que a própria aplicação usa. O servidor não impede escrita nenhuma;
+ * só esta guarda (e a cópia dela em `ponte/consulta.php`) impede. Por isso o
+ * teto é apertado: 4000 caracteres é generoso para uma consulta de leitura
+ * legítima (várias colunas, vários JOINs) e pequeno o bastante para tornar
+ * inviável esconder uma carga útil grande dentro de uma consulta "válida"
+ * (encoding, união de centenas de literais, etc.).
+ */
+const LIMITE_TAMANHO_SQL = 4000
+
+/**
+ * Palavras que nunca podem aparecer numa consulta — cobre escrita (INSERT/
+ * UPDATE/DELETE/DROP/ALTER/TRUNCATE/MERGE), permissão (GRANT/REVOKE/DENY),
+ * administração do servidor (BACKUP/RESTORE/SHUTDOWN/RECONFIGURE/DBCC/KILL),
+ * side-channel de tempo (WAITFOR) e acesso a outra fonte de dados
+ * (OPENROWSET/OPENQUERY/OPENDATASOURCE/BULK) — um SELECT pode ler de outro
+ * servidor via essas funções, o que foge de "banco de homologação, leitura".
+ * `CREATE`/`USE`/`EXEC`/`EXECUTE` fecham o resto do espaço de escrita e de
+ * troca de contexto.
+ */
+const PALAVRAS_PROIBIDAS = [
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'DROP',
+  'ALTER',
+  'TRUNCATE',
+  'MERGE',
+  'GRANT',
+  'REVOKE',
+  'DENY',
+  'BACKUP',
+  'RESTORE',
+  'SHUTDOWN',
+  'RECONFIGURE',
+  'DBCC',
+  'KILL',
+  'WAITFOR',
+  'OPENROWSET',
+  'OPENQUERY',
+  'OPENDATASOURCE',
+  'BULK',
+  'CREATE',
+  'USE',
+  'EXEC',
+  'EXECUTE'
+]
+
+/**
+ * Profundidade de parênteses em cada posição de `q` — usado só para achar o
+ * SELECT de nível 0 (fora de qualquer parêntese), que é o que de fato
+ * determina quantas linhas voltam. Um `TOP` dentro de uma CTE ou de uma
+ * subconsulta não limita a consulta inteira; só o TOP do SELECT final conta.
+ */
+function profundidadeParenteses(q: string): number[] {
+  const prof: number[] = new Array(q.length)
+  let d = 0
+  for (let i = 0; i < q.length; i++) {
+    const c = q[i]
+    if (c === '(') {
+      prof[i] = d
+      d++
+    } else if (c === ')') {
+      d--
+      prof[i] = d
+    } else {
+      prof[i] = d
+    }
+  }
+  return prof
+}
+
+/** Índice de início do último `SELECT` que está no nível 0 de parênteses. */
+function indiceSelectFinal(q: string): number {
+  const prof = profundidadeParenteses(q)
+  const re = /\bSELECT\b/gi
+  let m: RegExpExecArray | null
+  let ultimo = 0
+  while ((m = re.exec(q))) {
+    if (prof[m.index] === 0) ultimo = m.index
+  }
+  return ultimo
+}
+
+/**
+ * A guarda de consulta SQL da ferramenta `consultar_ambiente`: uma instrução
+ * só, começando com `SELECT` ou `WITH`, sem `;`, sem comentário, sem `INTO`,
+ * sem palavra de escrita/execução/administração, com limite de tamanho e com
+ * `TOP` obrigatório no SELECT final. Só de leitura — é o desenho inteiro do
+ * G8.8-AMBIENTE-DKT (ferramenta read-only sobre um banco compartilhado onde,
+ * desde 2026-09-07, a credencial em si TEM permissão de escrita — ver
+ * `LIMITE_TAMANHO_SQL` acima).
+ *
+ * Cada recusa devolve um motivo específico: quem lê é a arquiteta, que
+ * precisa saber exatamente o que corrigir na consulta, não só que ela foi
+ * recusada.
+ */
+export function guardaSql(query: string): { ok: true } | { ok: false; motivo: string } {
+  const q = query.trim()
+  if (!q) return { ok: false, motivo: 'consulta vazia' }
+  if (q.length > LIMITE_TAMANHO_SQL) {
+    return {
+      ok: false,
+      motivo: `consulta longa demais (${q.length} caracteres, limite ${LIMITE_TAMANHO_SQL}) — encurte ou quebre em consultas menores`
+    }
+  }
+  if (q.includes(';')) {
+    return { ok: false, motivo: 'só uma instrução por consulta — sem ";" em posição nenhuma' }
+  }
+  if (q.includes('--')) {
+    return { ok: false, motivo: 'usa comentário de linha ("--") — recusada, comentário esconde carga útil da análise' }
+  }
+  if (q.includes('/*') || q.includes('*/')) {
+    return { ok: false, motivo: 'usa comentário de bloco ("/* */") — recusada, comentário esconde carga útil da análise' }
+  }
+  if (!/^(?:SELECT|WITH)\b/i.test(q)) {
+    return { ok: false, motivo: 'só SELECT ou WITH — a consulta é sempre de leitura' }
+  }
+  if (/\bINTO\b/i.test(q)) {
+    return { ok: false, motivo: 'usa INTO — "SELECT ... INTO tabela" cria tabela, isso é escrita, não leitura' }
+  }
+  for (const palavra of PALAVRAS_PROIBIDAS) {
+    if (new RegExp(`\\b${palavra}\\b`, 'i').test(q)) {
+      return { ok: false, motivo: `usa palavra proibida de escrita/administração ("${palavra}") — recusada` }
+    }
+  }
+  if (/\bsp_\w*/i.test(q)) {
+    return { ok: false, motivo: 'chama stored procedure (prefixo "sp_") — recusada, procedure pode escrever' }
+  }
+  if (/\bxp_\w*/i.test(q)) {
+    return { ok: false, motivo: 'chama procedure estendida (prefixo "xp_") — recusada, pode executar fora do banco' }
+  }
+  const inicioFinal = indiceSelectFinal(q)
+  const trechoFinal = q.slice(inicioFinal)
+  if (!/^SELECT\s+(?:DISTINCT\s+|ALL\s+)?TOP\s+\d+\b/i.test(trechoFinal)) {
+    return {
+      ok: false,
+      motivo: 'sem TOP no SELECT final — toda consulta precisa de um limite de linhas explícito nesse SELECT (ex.: "SELECT TOP 100 ...")'
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * Decide se um comando remoto (SSH num dos servidores do DKT) pode rodar,
+ * reaproveitando o MESMO envelope da sessão de trabalho (§5 de
+ * G8-MIKOSHI-SERVIDOR.md): chão = `ambiente.pasta`, raízes extras de leitura =
+ * `ambiente.leituraExtra`, e `somenteLeitura: true` sempre — homologação e
+ * produção são ambientes compartilhados, nunca chão de escrita da Mikoshi.
+ */
+export function comandoRemotoPermitido(ambiente: Ambiente, comando: string): Decisao {
+  return decidir(
+    'Bash',
+    { command: comando },
+    {
+      raiz: ambiente.pasta,
+      raizesExtras: ambiente.leituraExtra,
+      somenteLeitura: true
+    }
+  )
+}

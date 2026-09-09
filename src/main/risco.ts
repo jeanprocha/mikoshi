@@ -66,22 +66,30 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // Escreve só em ~/Mikoshi/projetos/; a sessão remota que ela orquestra já
   // passa pelo mesmo canUseTool/risco.ts de qualquer sessão de trabalho.
   'mcp__mikoshi__discovery_projeto',
-  // Ciclo de atividades (G.7.6): as quatro que só escrevem em
-  // ~/Mikoshi/projetos/<apelido>/ (estado da atividade + o .md da história).
-  'mcp__mikoshi__iniciar_atividade',
-  'mcp__mikoshi__registrar_atividade',
-  'mcp__mikoshi__definir_fases',
-  'mcp__mikoshi__aprovar_plano',
-  'mcp__mikoshi__marcar_fase',
-  'mcp__mikoshi__concluir_atividade',
-  'mcp__mikoshi__cancelar_atividade',
-  // executar_fase roda a MESMA ponte de trabalhar_no_projeto — a sessão lá
-  // dentro passa pelo canUseTool/risco.ts de sempre, ação por ação.
-  'mcp__mikoshi__executar_fase',
-  // observar_projeto só executa depois de o PRÓPRIO comando ser classificado
-  // livre por este arquivo (ver ferramentas.ts) — dupla trava, não confia
-  // só na ferramenta estar na lista.
-  'mcp__mikoshi__observar_projeto',
+  // O CICLO DE ATIVIDADES SAIU DAQUI, e as nove entradas que ficaram no lugar
+  // dele foram removidas em 2026-09-08.
+  //
+  // `iniciar_atividade`, `registrar_atividade`, `definir_fases`,
+  // `aprovar_plano`, `marcar_fase`, `concluir_atividade`,
+  // `cancelar_atividade`, `executar_fase` e `observar_projeto` eram
+  // ferramentas da Mikoshi local no G.7.6. Na 8.4b (commit 507e00e) o ciclo
+  // migrou para a VPS e elas viraram `mcp__arquiteta__*`, declaradas em
+  // `src/main/arquiteta.ts` e liberadas pela lista `permitidas` da
+  // `ponte/ponte-arquiteta.mjs` — não por este arquivo. Os nove nomes
+  // continuaram aqui por dois meses liberando ferramentas que não existiam
+  // mais.
+  //
+  // Nada quebrou, porque a entrada de uma ferramenta inexistente não é
+  // consultada por ninguém. É justamente esse o problema: lista que não tem
+  // quem confira só é lida quando alguém procura outra coisa. Quem achou foi
+  // o `scripts/verificar-ferramentas.mjs`, na primeira vez que ele rodou —
+  // ele existia desde sempre e não estava no `package.json`.
+
+  // consultar_ambiente (Fase 3 do G.8.8a): é leitura por desenho, e dupla
+  // trava igual ao observar_projeto — `comandoRemotoPermitido`/`guardaSql`
+  // (src/main/ambientes.ts) recusam antes de qualquer SSH ou SQL rodar contra
+  // homologação/produção, servidores COMPARTILHADOS do DKT.
+  'mcp__mikoshi__consultar_ambiente',
   // Trabalhar num projeto não é livre por si: a sessão lá dentro roda o
   // MESMO classificador, e cada ação dela pede confirmação se for
   // irreversível. Pedir permissão duas vezes (para abrir e para agir) só
@@ -150,7 +158,7 @@ export const PSEUDO_DISPOSITIVO =
  * sobreviveu à rodada porque ninguém conseguiu olhar).
  */
 const LEITURA_PURA =
-  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|curl\s+-[sIL]*\s*(?:https?:\/\/\S+)?$)\b/i
+  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|curl\s+-[sIL]*\s*(?:https?:\/\/\S+)?$|php\s+(?:-v|--version|artisan\s+(?:about|--version|list|env|route:list|config:show|migrate:status))\s*$)\b/i
 
 const CMDLETS_LEITURA =
   /^(?:Get-\w+|Test-Path|Select-\w+|Where-Object|Measure-\w+|Format-\w+|Out-String|Resolve-Path|Split-Path|Join-Path|Convert(?:From|To)-\w+|Compare-Object|Write-(?:Output|Host))\b/i
@@ -254,6 +262,16 @@ const CHAMADA_ESTATICA_LEITURA =
  * ou destroem em escala. Precisam do Jean.
  */
 const IRREVERSIVEL: Array<{ re: RegExp; motivo: string }> = [
+  // `git push` continua IRREVERSÍVEL aqui, sem condição — revisado em
+  // G8.8.8b (2026-09-08) e mantido de propósito. Esta lista alimenta o
+  // cartão de confirmação do caminho LOCAL (Windows do Jean, sessão avulsa):
+  // ele decide na hora, então "pergunte sempre" continua certo — a exceção
+  // que a G8.8.8b abriu é só no `envelope.ts`, para a sessão REMOTA e
+  // autônoma da VPS, que não tem ninguém para perguntar (docs/G8-MIKOSHI-
+  // SERVIDOR.md §5.7). As duas regras respondem perguntas diferentes: aqui é
+  // "isto precisa do clique dele?" (sim, sempre, no Windows); lá é "isto está
+  // dentro do que esta atividade pode fazer sozinha?" (às vezes, e agora
+  // depende do destino).
   { re: /\bgit\s+push\b/i, motivo: 'publica commits num repositório remoto' },
   { re: /\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)/i, motivo: 'descarta alterações sem cópia' },
   { re: /\bnpm\s+(?:publish|unpublish)\b/i, motivo: 'publica pacote' },

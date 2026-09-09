@@ -13,6 +13,12 @@ const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 15_000
 const SCP_TIMEOUT_MS = 30_000
 const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
+/**
+ * `consultar_ambiente` pode subir VPN (até ~45s, ambiente.mjs) e rodar um
+ * comando remoto (até 60s) OU uma consulta SQL (até 60s) — folga generosa em
+ * cima da soma para o SSH em si não ser o primeiro a estourar.
+ */
+const CONSULTAR_AMBIENTE_TIMEOUT_MS = 2 * 60_000
 // O CONFIRMATION_TIMEOUT_MS de 10 min saiu daqui na 8.3: com o envelope
 // (docs/G8-MIKOSHI-SERVIDOR.md §5) nada mais ESPERA por uma resposta, então
 // não há mais o que expirar — e nada é negado por silêncio.
@@ -21,22 +27,44 @@ const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
 const MODELO_PADRAO = 'claude-sonnet-5'
 
 /**
- * A ARQUITETA é sempre Opus — decisão do Jean, 2026-08-31.
+ * A ARQUITETA é sempre Opus por padrão — decisão do Jean, 2026-08-31.
  *
- * Não é parâmetro, e a diferença importa: ela não executa nada: **ela decide.**
- * Escreve a SPEC, quebra o trabalho em fases, julga a evidência de cada uma e
- * escolhe o modelo de cada sessão-filha. É o único lugar do sistema onde um
- * julgamento errado não é pego por ninguém depois — as fases têm teste, o
- * código tem review, o plano tem o gate; o critério dela não tem revisor.
+ * Não é um parâmetro genérico, e a diferença importa: ela não executa nada:
+ * **ela decide.** Escreve a SPEC, quebra o trabalho em fases, julga a
+ * evidência de cada uma e escolhe o modelo de cada sessão-filha. É o único
+ * lugar do sistema onde um julgamento errado não é pego por ninguém depois —
+ * as fases têm teste, o código tem review, o plano tem o gate; o critério
+ * dela não tem revisor.
  *
- * Custa: a condução de uma atividade real ficou em US$ 0,80 em Sonnet, e em
- * Opus fica em alguns dólares. É gasto escolhido, e fica escrito aqui para não
+ * A regra que isso protege é contra ECONOMIZAR nesse julgamento — trocá-lo por
+ * um modelo mais barato e mais fraco sem ninguém notar, porque não há quem
+ * revise para notar. Por isso não existe (e não deve existir) um parâmetro
+ * que abaixe a arquiteta para Sonnet ou Haiku: reabriria exatamente esse
+ * buraco.
+ *
+ * Subir é outra história — serve à MESMA regra, não a fere: gastar mais para
+ * ter mais capacidade no julgamento que ninguém revisa é o oposto de
+ * economizar nele. Por isso `entregar_a_arquiteta` aceita um `capricho`
+ * booleano (ferramentas.ts) que troca este padrão por
+ * `MODELO_ARQUITETA_CAPRICHO` numa atividade específica — nunca o inverso, e
+ * nunca uma escolha livre de modelo.
+ *
+ * Custa: a condução de uma atividade real ficou em US$ 0,80 em Sonnet, em
+ * Opus fica em alguns dólares (US$ 5 / US$ 25 por milhão de tokens de
+ * entrada/saída) — e em Fable 5.1 (US$ 10 / US$ 50, o dobro de Opus) o
+ * capricho custa o que custa. É gasto escolhido, e fica escrito aqui para não
  * virar surpresa em fatura.
  *
  * O que continua sendo escolha DELA é o modelo das sessões que ela abre
  * (`executar_fase`, `revisar_mudanca`) — trabalho, não julgamento.
  */
 const MODELO_ARQUITETA = 'claude-opus-5'
+
+/**
+ * O capricho da arquiteta (ver comentário de `MODELO_ARQUITETA` acima) — só
+ * para cima, só este modelo, só quando o Jean pede pelas palavras dele.
+ */
+export const MODELO_ARQUITETA_CAPRICHO = 'claude-fable-5-1'
 
 type Opcoes = {
   /** Raiz do repositório da Mikoshi — onde mora ponte/ponte-trabalho.mjs (mesmo padrão de raizProjeto em index.ts). */
@@ -459,6 +487,61 @@ export class TrabalhoService {
   }
 
   /**
+   * A ferramenta `consultar_ambiente` LOCAL (docs/G8.8-AMBIENTE-DKT.md, Fase 3
+   * do G.8.8a) — mesmo padrão do `observar` logo abaixo: um comando cru, só
+   * que desta vez rodado pela ponte `ambiente.mjs` na máquina do projeto, que
+   * é quem sabe onde ficam homologação/produção (`.IA/environment/
+   * ambientes.json`) e quem sobe a VPN quando precisa.
+   *
+   * Só existe para projeto REMOTO: a ponte lê `ambientes.json`/`.env.ambientes`
+   * de DENTRO da pasta do projeto, e um projeto `host: 'local'` não tem VPN
+   * nem servidor de homologação/produção alcançável por SSH a partir daqui —
+   * recusa antes de tentar qualquer coisa.
+   */
+  async consultarAmbiente(
+    projeto: Projeto,
+    ambiente: string,
+    tipo: 'comando' | 'sql',
+    texto: string
+  ): Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }> {
+    if (projeto.host === 'local') {
+      throw new Error(
+        'consultar_ambiente é só para projeto remoto (SSH) — este projeto é local e não tem VPN nem servidor de homologação/produção alcançável daqui'
+      )
+    }
+    await this.garantirPonte(projeto.host)
+    const script = [
+      `node ${PONTE_REMOTA}/ambiente.mjs`,
+      `'${escaparAspaSimples(projeto.pasta)}'`,
+      tipo,
+      `'${escaparAspaSimples(ambiente)}'`,
+      `'${escaparAspaSimples(texto)}'`
+    ].join(' ')
+    const { stdout, stderr } = await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', projeto.host, script],
+      { timeout: CONSULTAR_AMBIENTE_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
+    ).catch((err) => ({ stdout: '', stderr: String(err) }))
+    // A saída de `ambiente.mjs` é UMA linha de JSON (`{ ok, saida, truncado,
+    // duracaoMs }`) — se não vier JSON, o SSH falhou antes de a ponte rodar
+    // (host inalcançável, ponte não copiada, etc.), e isso vira "ok: false"
+    // com o que saiu, sem nunca lançar stack cru para quem chamou.
+    const bruto = (stdout + stderr).trim()
+    try {
+      const linha = bruto.split('\n').filter(Boolean).pop() ?? bruto
+      const json = JSON.parse(linha) as { ok?: unknown; saida?: unknown; truncado?: unknown; duracaoMs?: unknown }
+      return {
+        ok: json.ok === true,
+        saida: typeof json.saida === 'string' ? json.saida : bruto || '(sem saída)',
+        truncado: json.truncado === true,
+        duracaoMs: typeof json.duracaoMs === 'number' ? json.duracaoMs : 0
+      }
+    } catch {
+      return { ok: false, saida: bruto || '(sem saída)', truncado: false, duracaoMs: 0 }
+    }
+  }
+
+  /**
    * Roda um comando cru (não uma sessão de agente) na máquina do projeto —
    * a evidência que a arquiteta colhe entre fases (docs/G7.6-ATIVIDADES.md
    * §0.1/§1: "afirmação de IA não é evidência"). Quem decide se o comando é
@@ -508,6 +591,14 @@ export class TrabalhoService {
     const bundle = join(local, 'envelope.bundle.mjs')
     const bundleArquiteta = join(local, 'arquiteta.bundle.mjs')
     const bundleMetodologia = join(local, 'metodologia.bundle.mjs')
+    // O modelo dos ambientes do DKT (Fase 3 do G.8.8a): o bundle é gerado de
+    // src/main/ambientes.ts, e `ambiente.mjs`/`vpn.sh`/`consulta.php` são
+    // hand-written em `ponte/` — a CLI que importa o bundle e faz VPN/SSH/SQL
+    // de verdade (docs/G8.8-AMBIENTE-DKT.md).
+    const bundleAmbientes = join(local, 'ambientes.bundle.mjs')
+    const ambienteMjs = join(local, 'ambiente.mjs')
+    const vpnSh = join(local, 'vpn.sh')
+    const consultaPhp = join(local, 'consulta.php')
     // Falha ALTA e explicada, nunca silenciosa: sem o envelope a sessão
     // destacada subiria sem juiz de permissão, e sem o bundle da arquiteta ela
     // subiria sem ferramenta nenhuma. `npm run build:ponte` roda sozinho no
@@ -516,7 +607,8 @@ export class TrabalhoService {
     for (const [caminho, origem] of [
       [bundle, 'src/main/envelope.ts'],
       [bundleArquiteta, 'src/main/arquiteta.ts'],
-      [bundleMetodologia, 'src/main/metodologia.ts']
+      [bundleMetodologia, 'src/main/metodologia.ts'],
+      [bundleAmbientes, 'src/main/ambientes.ts']
     ]) {
       if (!existsSync(caminho)) {
         throw new Error(
@@ -544,6 +636,11 @@ export class TrabalhoService {
         bundle,
         bundleArquiteta,
         bundleMetodologia,
+        bundleAmbientes,
+        // O modelo dos ambientes do DKT (Fase 3 do G.8.8a): CLI + VPN + SQL.
+        ambienteMjs,
+        vpnSh,
+        consultaPhp,
         // A SEMENTE dos dois documentos vivos (8.6). Vai para
         // ~/mikoshi-ponte/, não para /home/jean/ — quem copia para o lugar
         // vivo é o `carregarContratos`, e só quando ele ainda não existe.
@@ -569,7 +666,7 @@ export class TrabalhoService {
         '-o',
         'BatchMode=yes',
         host,
-        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh`
+        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh ${PONTE_REMOTA}/vpn.sh`
       ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true }
     )

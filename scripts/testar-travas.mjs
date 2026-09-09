@@ -31,9 +31,29 @@
  *     ferramenta RECUSA pedindo `revisao` — dizendo os dois números — e com a
  *     revisão preenchida o acréscimo entra e a declaração vai para o `PLAN.md`
  *     em seção própria.
+ *  5. **A branch da atividade (Fase 6 do G.8.8a, docs/G8.8-AMBIENTE-DKT.md).**
+ *     Com `ambiente` declarado em `iniciar_atividade`, `aprovar_plano` cria
+ *     `mikoshi/<slug>` a partir de `origin/<branchBase do ambiente>` — não da
+ *     branch que estava em curso. Árvore suja RECUSA a criação, citando o que
+ *     está sujo. Sem `ambiente`, nada de `git` roda: a base continua sendo a
+ *     branch atual, como sempre foi.
+ *  6. **A convenção de nome de branch do projeto** (ajuste pós-Fase 6: o Jean
+ *     recusou o prefixo fixo `mikoshi/<slug>` — "não tem porque mudar, colocar
+ *     Mikoshi"). `branch` informada em `iniciar_atividade` é usada tal e qual
+ *     na criação. Ambiente com `convencaoBranch` e sem `branch` informada
+ *     RECUSA já em `iniciar_atividade` (a convenção aparece na recusa) e, se
+ *     driblado, RECUSA de novo em `aprovar_plano`. Ambiente sem
+ *     `convencaoBranch` mantém `mikoshi/<slug>`. Nome de branch inválido
+ *     (espaço, `..`, começando em `/`) é recusado na hora.
+ *
+ * Os testes 5 e 6 montam um repositório git de verdade (um `origin` local com
+ * `master` e `develop`, e um clone que é a pasta do projeto) porque a trava
+ * que eles provam É comando de `git` — não dá para provar "nasceu da branch
+ * certa" sem um repositório para perguntar.
  *
  * Rode com `npm run test:travas`.
  */
+import { execFileSync } from 'child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -86,6 +106,85 @@ function laboratorio() {
   return { base, chamar, estado, plano, limpar: () => rmSync(base, { recursive: true, force: true }) }
 }
 
+/**
+ * Um laboratório com git DE VERDADE: um `origin` bare com `master` e
+ * `develop`, e um clone (a pasta do projeto) que parte de `master` — igual ao
+ * DKT (docs/G8.8-AMBIENTE-DKT.md: produção = `master`, homologação =
+ * `develop`). `.IA/environment/ambientes.json` nasce dentro do clone, do jeito
+ * que `lerAmbientes` (src/main/ambientes.ts) espera.
+ */
+function laboratorioGit(extraAmbientes = {}) {
+  const raiz = mkdtempSync(join(tmpdir(), 'mikoshi-travas-git-'))
+  const origem = join(raiz, 'origin.git')
+  const pastaProjeto = join(raiz, 'projeto')
+  const git = (args) => execFileSync('git', args, { cwd: pastaProjeto, encoding: 'utf8' }).trim()
+
+  mkdirSync(origem, { recursive: true })
+  execFileSync('git', ['init', '--bare', '-b', 'master'], { cwd: origem })
+
+  mkdirSync(pastaProjeto, { recursive: true })
+  git(['init', '-b', 'master'])
+  git(['config', 'user.email', 'teste@mikoshi.local'])
+  git(['config', 'user.name', 'Teste'])
+  writeFileSync(join(pastaProjeto, 'README.md'), '# projeto\n', 'utf8')
+  // A `.IA/` é excluída do git de propósito (ver caminhosInvisiveisAoGit) — em
+  // qualquer projeto de verdade ela já está no .gitignore antes de
+  // ambientes.json existir. Sem isto aqui, o `.IA/environment/ambientes.json`
+  // criado abaixo apareceria como sujeira NÃO relacionada ao teste.
+  writeFileSync(join(pastaProjeto, '.gitignore'), '.IA/\n', 'utf8')
+  git(['add', '.'])
+  git(['commit', '-m', 'inicial'])
+  git(['remote', 'add', 'origin', origem])
+  git(['push', 'origin', 'master'])
+  git(['checkout', '-b', 'develop'])
+  writeFileSync(join(pastaProjeto, 'DEV.md'), 'dev\n', 'utf8')
+  git(['add', '.'])
+  git(['commit', '-m', 'develop'])
+  git(['push', 'origin', 'develop'])
+  git(['checkout', 'master'])
+
+  mkdirSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true })
+  writeFileSync(
+    join(pastaProjeto, '.IA', 'environment', 'ambientes.json'),
+    JSON.stringify(
+      {
+        homologacao: {
+          host: 'dkt-homolog',
+          pasta: '/home/deploy/dkt',
+          branchBase: 'develop',
+          ...(extraAmbientes.homologacao ?? {})
+        },
+        producao: {
+          host: 'dkt-producao',
+          pasta: '/home/deploy/dkt',
+          branchBase: 'master',
+          ...(extraAmbientes.producao ?? {})
+        }
+      },
+      null,
+      2
+    ),
+    'utf8'
+  )
+
+  // `home` é a raiz do laboratório (onde nascem atividades/), e NÃO a pasta do
+  // projeto — igual à VPS de verdade, onde /home/jean e o clone do DKT são
+  // pastas diferentes.
+  const servidor = criarFerramentasArquiteta({
+    home: raiz,
+    base: raiz,
+    projeto: { apelido: 'teste-travas-git', pasta: pastaProjeto },
+    contratoExecutor: '',
+    contratoRevisor: '',
+    emitir: () => {},
+    perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
+    avisar: () => {}
+  })
+  const chamar = async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  return { raiz, pastaProjeto, chamar, git, limpar: () => rmSync(raiz, { recursive: true, force: true }) }
+}
+
 const fase = (nome, teste) => ({
   nome,
   instrucao: `não faz nada, é teste seco: ${nome}`,
@@ -93,13 +192,21 @@ const fase = (nome, teste) => ({
   depende: []
 })
 
+// O "pronto" da atividade — obrigatório em definir_fases desde 2026-09-08.
+// Reaproveitado pelas partes que não estão testando ESTE campo, para não
+// repetir o mesmo texto em sete lugares.
+const PLANO_PRONTO = {
+  teste_final: 'roda o teste seco inteiro e confere que nenhuma trava foi burlada',
+  criterios_aceite: 'as duas travas do ciclo seguem valendo depois da mudança'
+}
+
 /** Abre e aprova um plano com as fases dadas — o ponto de partida das duas travas. */
 async function atividadeExecutando(lab, fases) {
   await lab.chamar('iniciar_atividade', {
     titulo: 'Travas do ciclo',
     objetivo: 'provar as duas travas sem abrir sessão de modelo'
   })
-  await lab.chamar('definir_fases', { fases })
+  await lab.chamar('definir_fases', { fases, ...PLANO_PRONTO })
   await lab.chamar('aprovar_plano', {
     resumo: 'plano de teste seco — nenhuma fase faz nada',
     decisoes: 'nada'
@@ -266,10 +373,339 @@ async function parteCheckpoint() {
   }
 }
 
+async function parteAmbienteCriaBranch() {
+  console.log('\n5) aprovar_plano com ambiente "producao" cria a branch a partir de origin/master (Fase 6 do G.8.8a)')
+  const lab = laboratorioGit()
+  try {
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Corrigir X visto em produção',
+      objetivo: 'consertar o que quebrou em produção',
+      ambiente: 'producao'
+    })
+    await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    ok('a resposta confirma a branch criada', /Branch da atividade criada/.test(aprovado), aprovado.slice(0, 400))
+
+    const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    ok('a branch atual segue o padrão mikoshi/<slug>', /^mikoshi\//.test(branchAtual), branchAtual)
+
+    const baseMaster = lab.git(['rev-parse', 'origin/master'])
+    const head = lab.git(['rev-parse', 'HEAD'])
+    ok('a branch nasceu do commit de origin/master (produção)', head === baseMaster, `HEAD=${head} origin/master=${baseMaster}`)
+
+    const baseDevelop = lab.git(['rev-parse', 'origin/develop'])
+    ok('e não do de origin/develop (homologação)', head !== baseDevelop, `HEAD=${head} origin/develop=${baseDevelop}`)
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteArvoreSujaRecusa() {
+  console.log('\n6) árvore suja recusa a criação da branch, citando o que está sujo (Fase 6 do G.8.8a)')
+  const lab = laboratorioGit()
+  try {
+    writeFileSync(join(lab.pastaProjeto, 'sujeira.txt'), 'não commitado\n', 'utf8')
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Corrigir Y visto em homologação',
+      objetivo: 'consertar o que quebrou em homologação',
+      ambiente: 'homologacao'
+    })
+    await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+    const recusa = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    ok('a recusa cita a árvore suja', /árvore do projeto tem mudança não commitada/.test(recusa), recusa.slice(0, 300))
+    ok('a recusa mostra O QUE está sujo, não só que está', recusa.includes('sujeira.txt'), recusa)
+
+    const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    ok('nenhuma branch foi criada — continua em master', branchAtual === 'master', branchAtual)
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteSemAmbienteNaoMexeEmBranch() {
+  console.log('\n7) sem ambiente, aprovar_plano não mexe em branch nenhuma (comportamento de sempre, deliberado)')
+  const lab = laboratorioGit()
+  try {
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Tarefa comum, sem DKT nenhum',
+      objetivo: 'trabalho qualquer, sem ligação com ambiente'
+    })
+    await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    ok('aprovou sem mencionar branch nenhuma', !/Branch da atividade criada/.test(aprovado), aprovado.slice(0, 300))
+
+    const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    ok('a branch continua sendo a que já estava (master)', branchAtual === 'master', branchAtual)
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteAmbienteInvalidoRecusaNaAbertura() {
+  console.log('\n8) iniciar_atividade recusa ambiente que não existe em ambientes.json')
+  const lab = laboratorioGit()
+  try {
+    const recusa = await lab.chamar('iniciar_atividade', {
+      titulo: 'Atividade com ambiente errado',
+      objetivo: 'testar a validação do nome do ambiente',
+      ambiente: 'inexistente'
+    })
+    ok(
+      'recusa e lista os ambientes válidos deste projeto',
+      /não existe/.test(recusa) && /homologacao/.test(recusa) && /producao/.test(recusa),
+      recusa
+    )
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteBranchInformadaEUsadaTalQual() {
+  console.log('\n9) branch informada em iniciar_atividade é usada tal e qual na criação (ajuste pós-Fase 6)')
+  const lab = laboratorioGit()
+  try {
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Editar cliente',
+      objetivo: 'corrigir a edição de cliente',
+      ambiente: 'producao',
+      branch: 'fix/edicao-cliente'
+    })
+    await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    ok('a resposta confirma a branch pedida', aprovado.includes('fix/edicao-cliente'), aprovado.slice(0, 400))
+
+    const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    ok('a branch atual é exatamente a informada, sem prefixo mikoshi/', branchAtual === 'fix/edicao-cliente', branchAtual)
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteConvencaoSemBranchRecusaNaAbertura() {
+  console.log('\n10) ambiente com convencaoBranch e sem "branch" recusa já em iniciar_atividade')
+  const lab = laboratorioGit({
+    producao: { convencaoBranch: 'feat/<slug> para funcionalidade, fix/<slug> para correção, slug em kebab-case' }
+  })
+  try {
+    const recusa = await lab.chamar('iniciar_atividade', {
+      titulo: 'Corrigir X visto em produção',
+      objetivo: 'consertar o que quebrou em produção',
+      ambiente: 'producao'
+    })
+    ok('a recusa cita a convenção do projeto', recusa.includes('feat/<slug> para funcionalidade'), recusa)
+
+    const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    ok('nenhuma atividade chegou a existir, nem branch nenhuma', branchAtual === 'master', branchAtual)
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteConvencaoSemBranchRecusaNaAprovacaoTambem() {
+  console.log(
+    '\n11) mesmo tendo aberto SEM convenção declarada, se ela aparecer em ambientes.json antes do gate, aprovar_plano recusa de novo (defesa em profundidade, não só a trava de iniciar_atividade)'
+  )
+  const lab = laboratorioGit()
+  try {
+    // Abre normalmente — a convenção ainda não existe em ambientes.json neste
+    // instante, então iniciar_atividade não tinha como recusar.
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Corrigir X visto em produção',
+      objetivo: 'consertar o que quebrou em produção',
+      ambiente: 'producao'
+    })
+    await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+
+    // Alguém (o Jean) escreveu a convenção no ambientes.json do projeto
+    // DEPOIS da abertura, ainda antes do gate — cenário real: atividade aberta
+    // antes de o projeto ganhar `convencaoBranch`. `criarBranchDaAtividade` lê
+    // o arquivo de novo neste momento, então precisa recusar por si, sem
+    // depender da trava de iniciar_atividade.
+    const caminhoAmbientes = join(lab.pastaProjeto, '.IA', 'environment', 'ambientes.json')
+    const ambientes = JSON.parse(readFileSync(caminhoAmbientes, 'utf8'))
+    ambientes.producao.convencaoBranch = 'feat/<slug> para funcionalidade, fix/<slug> para correção'
+    writeFileSync(caminhoAmbientes, JSON.stringify(ambientes, null, 2), 'utf8')
+
+    const recusa = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    ok('aprovar_plano recusa citando a convenção', recusa.includes('feat/<slug> para funcionalidade'), recusa.slice(0, 400))
+
+    const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    ok('nenhuma branch foi criada — continua em master', branchAtual === 'master', branchAtual)
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteSemConvencaoMantemMikoshi() {
+  console.log('\n12) ambiente sem convencaoBranch mantém mikoshi/<slug> mesmo com o campo novo existindo no schema')
+  const lab = laboratorioGit()
+  try {
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Corrigir Z visto em homologação',
+      objetivo: 'consertar o que quebrou em homologação',
+      ambiente: 'homologacao'
+    })
+    await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    ok('a resposta confirma a branch criada', /Branch da atividade criada/.test(aprovado), aprovado.slice(0, 400))
+
+    const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
+    ok('a branch segue mikoshi/<slug>, como antes', /^mikoshi\//.test(branchAtual), branchAtual)
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteNomeDeBranchInvalidoRecusado() {
+  console.log('\n13) nome de branch inválido é recusado (entrada que vai direto num git checkout -B)')
+  const lab = laboratorioGit()
+  try {
+    const comEspaco = await lab.chamar('iniciar_atividade', {
+      titulo: 'Nome ruim 1',
+      objetivo: 'testar validação de nome de branch',
+      branch: 'feat/tem espaco'
+    })
+    ok('recusa nome com espaço', comEspaco.includes('inválida'), comEspaco)
+
+    const comPontoPonto = await lab.chamar('iniciar_atividade', {
+      titulo: 'Nome ruim 2',
+      objetivo: 'testar validação de nome de branch',
+      branch: 'feat/..oculto'
+    })
+    ok('recusa nome com ".."', comPontoPonto.includes('inválida'), comPontoPonto)
+
+    const comecaComBarra = await lab.chamar('iniciar_atividade', {
+      titulo: 'Nome ruim 3',
+      objetivo: 'testar validação de nome de branch',
+      branch: '/feat/x'
+    })
+    ok('recusa nome começando com "/"', comecaComBarra.includes('inválida'), comecaComBarra)
+
+    ok('nenhuma das três abriu atividade', lab.git(['rev-parse', '--abbrev-ref', 'HEAD']) === 'master')
+  } finally {
+    lab.limpar()
+  }
+}
+
+/**
+ * O "pronto" da atividade (defeito medido em 2026-09-08, docs/G8.8-LEVANTAMENTO.md):
+ * `definir_fases` exige `teste_final` e `criterios_aceite`, recusa vazio e
+ * marcador de indefinição, e o `PLAN.md` gravado carrega os dois textos — sem
+ * a string `_a definir_` sobrando de brinde.
+ */
+async function parteTesteFinalObrigatorio() {
+  console.log('\n7) definir_fases exige teste_final e criterios_aceite, e recusa marcador de indefinição')
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Pronto da atividade',
+      objetivo: 'provar que o plano não nasce mais com _a definir_'
+    })
+
+    const semNada = await lab.chamar('definir_fases', {
+      fases: [fase('a única', 'nada a testar, é teste seco')],
+      teste_final: '',
+      criterios_aceite: ''
+    })
+    ok('vazio é recusado, dizendo por quê', /teste final.*não pode ficar|corte do trabalho não acabou/i.test(semNada), semNada.slice(0, 300))
+
+    const comMarcador = await lab.chamar('definir_fases', {
+      fases: [fase('a única', 'nada a testar, é teste seco')],
+      teste_final: '_a definir_',
+      criterios_aceite: 'critério de verdade, escrito por extenso, sem marcador'
+    })
+    ok(
+      'o marcador "_a definir_" é recusado mesmo passando de 10 caracteres',
+      /fingindo de preenchido|corte do trabalho não acabou/i.test(comMarcador),
+      comMarcador.slice(0, 300)
+    )
+
+    const soCriterios = await lab.chamar('definir_fases', {
+      fases: [fase('a única', 'nada a testar, é teste seco')],
+      teste_final: 'roda o comando X e confere a saída Y',
+      criterios_aceite: 'a combinar'
+    })
+    ok(
+      '"a combinar" em criterios_aceite também é recusado, com o motivo',
+      /fingindo de preenchido|corte do trabalho não acabou/i.test(soCriterios),
+      soCriterios.slice(0, 300)
+    )
+
+    const testeFinal = 'roda `npm test` de ponta a ponta e confere que os dois cenários passam'
+    const criterios = 'o Jean consegue repetir o fluxo descrito na SPEC sem erro'
+    const passou = await lab.chamar('definir_fases', {
+      fases: [fase('a única', 'nada a testar, é teste seco')],
+      teste_final: testeFinal,
+      criterios_aceite: criterios
+    })
+    ok('com os dois preenchidos de verdade, o plano é gravado', /plano.*gravado/.test(passou), passou.slice(0, 200))
+
+    const md = lab.plano()
+    ok('o PLAN.md contém o teste final escrito', md.includes(testeFinal), md)
+    ok('o PLAN.md contém os critérios de aceite escritos', md.includes(criterios), md)
+    ok('o PLAN.md NÃO contém mais "_a definir_"', !md.includes('_a definir_'), md)
+  } finally {
+    lab.limpar()
+  }
+}
+
+/**
+ * O plano aprovado não muda de texto por baixo (defeito medido em
+ * 2026-09-08): quando `executar_fase` manda uma `instrucao` diferente da que
+ * está no plano, `marcarFaseEmCurso` apenda o registro da troca no `PLAN.md`.
+ * Instrução igual — o caso comum — não escreve nada a mais.
+ */
+async function parteInstrucaoTrocadaNoDisparo() {
+  console.log('\n8) instrução trocada no disparo fica registrada no PLAN.md — igual não escreve nada')
+  const lab = laboratorio()
+  try {
+    await atividadeExecutando(lab, [fase('a única', 'nada a testar, é teste seco')])
+
+    const antes = lab.plano().length
+    await lab.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+    const depoisIgual = lab.plano().length
+    ok('instrução IGUAL à do plano não muda o tamanho do PLAN.md (o disparo normal vai para o histórico, não para o plano)', depoisIgual === antes, `antes=${antes} depois=${depoisIgual}`)
+    const mdIgual = lab.plano()
+    ok('sem "instrução trocada" quando a instrução não mudou', !mdIgual.includes('instrução trocada no disparo'), mdIgual.slice(-400))
+
+    // Reabre a fase para poder disparar de novo com instrução diferente —
+    // marcar_fase "falhou" devolve para pendente sem exigir evidência (trava 1).
+    await lab.chamar('marcar_fase', {
+      numero: 1,
+      resultado: 'falhou',
+      evidencia: 'saída crua qualquer, é teste seco',
+      achados: 'nada'
+    })
+    const tamanhoAntesDaTroca = lab.plano().length
+    await lab.chamar('executar_fase', {
+      numero: 1,
+      instrucao: 'instrução AJUSTADA no disparo, diferente da que está no plano — 1440 minutos, não 360',
+      modelo: 'claude-haiku-5'
+    })
+    const md = lab.plano()
+    ok('instrução DIFERENTE apenda o registro da troca', md.includes('instrução trocada no disparo'), md.slice(-600))
+    ok('o registro traz o texto que rodou de fato', md.includes('1440 minutos, não 360'), md.slice(-600))
+    ok('o PLAN.md cresceu com a troca', md.length > tamanhoAntesDaTroca)
+  } finally {
+    lab.limpar()
+  }
+}
+
 console.log('Teste seco das travas do ciclo (nenhuma sessão de modelo é aberta)')
 await parteEvidencia()
 await parteFalhaERetentativa()
 await parteParalelo()
 await parteCheckpoint()
+await parteAmbienteCriaBranch()
+await parteArvoreSujaRecusa()
+await parteSemAmbienteNaoMexeEmBranch()
+await parteAmbienteInvalidoRecusaNaAbertura()
+await parteBranchInformadaEUsadaTalQual()
+await parteConvencaoSemBranchRecusaNaAbertura()
+await parteConvencaoSemBranchRecusaNaAprovacaoTambem()
+await parteSemConvencaoMantemMikoshi()
+await parteNomeDeBranchInvalidoRecusado()
+await parteTesteFinalObrigatorio()
+await parteInstrucaoTrocadaNoDisparo()
 console.log(`\n${falhas ? `✗ ${falhas} falha(s)` : '✓ tudo passou'}`)
 process.exit(falhas ? 1 : 0)

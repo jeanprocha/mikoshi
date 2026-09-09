@@ -325,7 +325,12 @@ async function carregarFerramentas() {
     if (typeof mod.criarFerramentasArquiteta !== 'function') {
       throw new Error('bundle sem `criarFerramentasArquiteta`')
     }
-    return mod.criarFerramentasArquiteta
+    // `estimarCustoUsd` vem do MESMO import — nunca um segundo `import()`
+    // separado para a mesma função (src/main/custos.ts, reexportada por
+    // arquiteta.ts). Ausente numa ponte/bundle antigos: `null` aqui e a
+    // estimativa de condução fica indisponível, sem derrubar nada (ver o uso
+    // em `main()`).
+    return { criar: mod.criarFerramentasArquiteta, estimarCustoUsd: mod.estimarCustoUsd ?? null }
   } catch (err) {
     enviar({
       event: 'erro',
@@ -381,12 +386,33 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
 
 async function main({ pedido, mensagemJean, projeto, home }) {
   mensagemDoJean = mensagemJean || ''
-  const criar = await carregarFerramentas()
-  if (!criar) process.exit(1)
+  const ferramentas = await carregarFerramentas()
+  if (!ferramentas) process.exit(1)
+  const { criar, estimarCustoUsd } = ferramentas
   const contratos = await carregarContratosDaVps(home)
   if (!contratos) process.exit(1)
   const systemPrompt = contratos.arquiteta
   observarSentinela(ARQUIVO_INTERROMPER)
+
+  // ACUMULADOR DA ESTIMATIVA DE CONDUÇÃO (src/main/custos.ts) — somado a
+  // cada mensagem `assistant` do turno, abaixo no `for await`. `modeloDoTurno`
+  // vem do `system:init` (mesmo `msg.model` que já alimentava o evento
+  // `sessao`) porque é o único lugar em que o SDK diz qual modelo está
+  // rodando; `usoAcumulado` soma os quatro campos de `usage` de CADA
+  // mensagem — não é a mensagem mais recente, é o turno inteiro até agora.
+  let modeloDoTurno = null
+  const usoAcumulado = {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0
+  }
+  // `null` quando o bundle não trouxe `estimarCustoUsd` (ponte antiga) — e
+  // `custoDaConducaoUsd` fica de fora do objeto de opções nesse caso, o que
+  // faz `estado_da_atividade` mostrar só as fases, como sempre mostrou.
+  const custoDaConducaoUsd = estimarCustoUsd
+    ? () => (modeloDoTurno ? estimarCustoUsd(modeloDoTurno, usoAcumulado) : 0)
+    : null
 
   const servidor = criar({
     home,
@@ -401,7 +427,8 @@ async function main({ pedido, mensagemJean, projeto, home }) {
     emitir: enviar,
     perguntar,
     avisar,
-    recadoPendente
+    recadoPendente,
+    ...(custoDaConducaoUsd ? { custoDaConducaoUsd } : {})
   })
 
   // Só o ciclo de atividade (§A da 8.4b): a arquiteta NÃO edita arquivo nem
@@ -437,6 +464,12 @@ async function main({ pedido, mensagemJean, projeto, home }) {
     // nenhum caminho.
     'revisar_mudanca',
     'observar_projeto',
+    // A leitura dos ambientes do projeto (G.8.8a): logs e SELECT em
+    // homologacao/producao, sempre so-leitura. Precisa estar NOMEADA aqui pelo
+    // mesmo motivo das de cima, e o 1o aceite da 8.8a provou de novo que o
+    // aviso nao basta: a ferramenta nasceu registrada no risco.ts e ESQUECIDA
+    // nesta lista, e a arquiteta levou 100% de recusa no primeiro uso real.
+    'consultar_ambiente',
     'marcar_fase',
     'concluir_atividade',
     'cancelar_atividade'
@@ -510,8 +543,20 @@ async function main({ pedido, mensagemJean, projeto, home }) {
     if (msg.type === 'system' && msg.subtype === 'init') {
       sessionId = msg.session_id
       sessaoAtual = sessionId
+      modeloDoTurno = msg.model
       enviar({ event: 'sessao', sessionId, modelo: msg.model })
     } else if (msg.type === 'assistant') {
+      // ACUMULA o `usage` de CADA mensagem — não substitui: o SDK manda o
+      // uso da chamada de API que gerou ESTA mensagem, não um total corrido,
+      // e uma condução de várias idas e voltas faz várias chamadas no mesmo
+      // turno (ver `custos.ts` para por que isto precisa existir).
+      const uso = msg.message?.usage
+      if (uso) {
+        usoAcumulado.input_tokens += uso.input_tokens ?? 0
+        usoAcumulado.output_tokens += uso.output_tokens ?? 0
+        usoAcumulado.cache_creation_input_tokens += uso.cache_creation_input_tokens ?? 0
+        usoAcumulado.cache_read_input_tokens += uso.cache_read_input_tokens ?? 0
+      }
       for (const bloco of msg.message?.content ?? []) {
         if (bloco.type === 'text' && bloco.text) enviar({ event: 'texto', texto: bloco.text })
         else if (bloco.type === 'tool_use')
@@ -531,6 +576,16 @@ async function main({ pedido, mensagemJean, projeto, home }) {
     }
   }
 
+  // `custoUsd` AQUI é o REAL — `total_cost_usd` do `result`, único ponto do
+  // SDK que o entrega. NÃO trocamos este evento pela estimativa: `turno-fim`
+  // continua sendo o número exato de sempre, porque é dele que o histórico
+  // de custo já existente depende. A estimativa de `usoAcumulado` (acima) é
+  // OUTRO número, vivo, lido por `estado_da_atividade` DURANTE o turno — os
+  // dois convivem de propósito, e se divergirem não é bug desta ponte: um é
+  // estimativa de tabela de preço, o outro é o que a API realmente cobrou
+  // (cache, desconto por lote, o preço do dia podem diferir da tabela em
+  // custos.ts). A divergência é informação para calibrar a tabela, não
+  // defeito para caçar aqui.
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
   process.exit(0)
 }

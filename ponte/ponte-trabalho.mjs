@@ -37,6 +37,7 @@
 import { createInterface } from 'readline'
 import { basename, join } from 'path'
 import { copyFileSync, existsSync, mkdirSync, rmSync } from 'fs'
+import { execSync } from 'child_process'
 import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
@@ -45,7 +46,14 @@ const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 /** De quanto em quanto tempo o modo destacado olha o arquivo sentinela de interrupção. */
 const SENTINELA_INTERVALO_MS = 700
 
-const [, , modeloArg, sessaoArg, raizArg, sentinelaArg] = process.argv
+// `branchBaseArg` é NOVO (G8.8.8b — publicação da branch da atividade): vem
+// SÓ de `rodarExecutor` (arquiteta.ts), numa posição depois de `sentinelaArg`
+// para não colidir com quem chama esta ponte pelo `rodar-sessao.sh` (que
+// nunca manda este argumento e por isso segue `undefined`, sem mudar nada
+// para sessão avulsa). É a `branchBase` do ambiente desta atividade
+// (`src/main/ambientes.ts`) — mais um nome, além de master/develop, que
+// `git push`/`git merge` não alcançam sozinhos.
+const [, , modeloArg, sessaoArg, raizArg, sentinelaArg, branchBaseArg] = process.argv
 
 /** Modo destacado: quem manda o `raiz` do envelope é a Mikoshi, e é o único jeito de ele existir. */
 const raizEnvelope = raizArg || ''
@@ -231,6 +239,26 @@ let decidirLocalmente = null
 let somenteLeitura = false
 
 /**
+ * A branch atual do repositório em `cwd` — só quando o comando TEM CARA de
+ * `git push`/`git merge` (G8.8.8b, `avaliarGitPush`/`ehGitMerge` em
+ * envelope.ts). Rodar `git rev-parse` a cada chamada de ferramenta seria
+ * gasto para nada: a imensa maioria não é git, e o próprio `decidir` já sabe
+ * ignorar `branchAtual` quando ele não vem — este filtro aqui é só para não
+ * pagar o processo extra à toa. Falha muda (`cwd` fora de um repo git,
+ * timeout) devolve `undefined`: o envelope trata a ausência como "não sei
+ * dizer que é seguro", nunca como "pode".
+ */
+function branchAtualSeRelevante(input) {
+  const cru = typeof input?.command === 'string' ? input.command : typeof input?.script === 'string' ? input.script : ''
+  if (!/\bgit\b[^|;&\n]*\b(?:push|merge)\b/i.test(cru)) return undefined
+  try {
+    return execSync('git rev-parse --abbrev-ref HEAD', { encoding: 'utf8', timeout: 5000 }).trim()
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Modo destacado: decide aqui, na hora, sem perguntar a ninguém.
  *
  * A mensagem de negação é a MESMA que a Mikoshi montava (trabalho.ts) — a
@@ -239,7 +267,9 @@ let somenteLeitura = false
 function decidirNaVps(toolName, input) {
   const decisao = decidirLocalmente(toolName, input ?? {}, {
     raiz: raizEnvelope,
-    somenteLeitura
+    somenteLeitura,
+    branchAtual: branchAtualSeRelevante(input),
+    branchBase: branchBaseArg || undefined
   })
   const guardados =
     decisao.acao === 'liberar-com-copia' ? guardarCopias(decisao.caminhos ?? []) : 0

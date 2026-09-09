@@ -1,0 +1,450 @@
+#!/usr/bin/env node
+/**
+ * A ponte dos TRÊS AMBIENTES do DKT (docs/G8.8-AMBIENTE-DKT.md,
+ * docs/G8.8-LEVANTAMENTO.md — Fase 3 do plano G.8.8a).
+ *
+ * Um só caminho para homologação/produção: este arquivo é a ÚNICA coisa que
+ * sobe VPN, faz SSH nos servidores do DKT e consulta o banco deles. Dois
+ * pontos de entrada, uma implementação:
+ *
+ *  - a ferramenta `consultar_ambiente` da ARQUITETA (src/main/arquiteta.ts),
+ *    que já roda dentro da VPS, importa as funções abaixo e chama em
+ *    processo — sem SSH nenhum, ela já está na máquina certa;
+ *  - a ferramenta homônima da Mikoshi LOCAL (src/main/ferramentas.ts, via
+ *    trabalho.ts) chama por `ssh mikoshi node ~/mikoshi-ponte/ambiente.mjs
+ *    <pastaProjeto> <subcomando> ...` — o bloco de CLI no fim deste arquivo.
+ *
+ * Nunca roda direto contra homologação/produção sem passar por
+ * `comandoRemotoPermitido`/`guardaSql` (de `ambientes.bundle.mjs`, gerado de
+ * src/main/ambientes.ts por `npm run build:ponte`): a mesma guarda vale nos
+ * dois pontos de entrada.
+ *
+ * NENHUM SEGREDO sai por stdout, stderr ou no JSON de retorno — nem a string
+ * de conexão do banco. `.env.ambientes` é lido só pelo `consulta.php` (para o
+ * SQL); a VPN não passa mais credencial nenhuma por aqui — desde a Fase 4 o
+ * `/etc/snx-rs/dkt.conf` da VPS já tem usuário/senha embutidos (gerados uma
+ * vez, fora deste caminho), então `vpn.sh subir` não recebe nada por STDIN.
+ *
+ * A REGRA DA FASE 4 (G.8.8a): a VPN não fica de pé — cada operação que
+ * precisa alcançar homologação/produção sobe a VPN, faz UMA coisa, e
+ * derruba, sempre (mesmo se a operação falhar). Se a VPN já estava de pé
+ * quando a chamada começou (alguém subiu à mão), ela é deixada como estava —
+ * quem subiu, derruba. Ver `comVpn` abaixo.
+ */
+import { execFile, spawn } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { lerAmbientes, guardaSql, comandoRemotoPermitido } from './ambientes.bundle.mjs'
+
+const AQUI = dirname(fileURLToPath(import.meta.url))
+const VPN_SH = process.env.AMBIENTE_VPN_SH || join(AQUI, 'vpn.sh')
+const CONSULTA_PHP = process.env.AMBIENTE_CONSULTA_PHP || join(AQUI, 'consulta.php')
+/**
+ * Nome/caminho de `ssh` e `php` — override só para teste
+ * (`scripts/testar-ambientes.mjs`). Em produção (VPS, Linux) nunca setadas, e
+ * o valor continua sendo o binário do sistema resolvido pelo PATH.
+ *
+ * Por que existe: nesta máquina de desenvolvimento (Windows) já existem um
+ * `ssh.exe` real (Git/OpenSSH) e um `sudo.exe` nativo do próprio Windows —
+ * e a busca por PATH no Windows resolve por EXTENSÃO antes de por
+ * DIRETÓRIO (checa .exe em toda pasta do PATH antes de olhar .cmd em
+ * qualquer pasta), então um dublê `ssh.cmd`/`sudo.cmd` num diretório
+ * PREPENDED ao PATH ainda perde para o `.exe` real que já estava lá.
+ * Testável só apontando para o dublê por caminho absoluto.
+ */
+const SSH_CMD = process.env.AMBIENTE_SSH_CMD || 'ssh'
+const PHP_CMD = process.env.AMBIENTE_PHP_CMD || 'php'
+
+/**
+ * Um dublê de teste pode ser um `.mjs`/`.js` (não um executável de verdade,
+ * em nenhum SO): quando é, spawna o `node` deste processo com o script como
+ * primeiro argumento, em vez de tentar rodar o arquivo direto — o que
+ * funciona igual em Windows e Linux, sem precisar de shell nem de PATHEXT.
+ * Em produção `cmd` é sempre `ssh`/`php`/`sudo` do sistema, e esta função
+ * devolve exatamente o que entrou.
+ */
+function normalizarComando(cmd, args) {
+  if (/\.m?js$/i.test(cmd)) return { cmd: process.execPath, args: [cmd, ...args] }
+  return { cmd, args }
+}
+
+/** Comando é leitura, mas alcança outra máquina — 60s é generoso sem ser eterno. */
+const TIMEOUT_COMANDO_MS = Number(process.env.AMBIENTE_TIMEOUT_COMANDO_MS) || 60_000
+/** Subir/derrubar VPN é mais lento que um comando comum, mas também não pode travar para sempre. */
+const TIMEOUT_VPN_MS = Number(process.env.AMBIENTE_TIMEOUT_VPN_MS) || 45_000
+/** 200 KB — o bastante para um log útil, pouco o bastante para não estourar o JSONL. */
+const LIMITE_SAIDA = 200 * 1024
+
+function agora() {
+  return Date.now()
+}
+
+/**
+ * Mantém só as ÚLTIMAS linhas até caber no limite — é o fim de um comando ou
+ * log longo que carrega a informação (o erro, o resultado), não o começo.
+ */
+function truncarNoFim(texto, limite = LIMITE_SAIDA) {
+  const buf = Buffer.from(texto, 'utf8')
+  if (buf.length <= limite) return { saida: texto, truncado: false }
+  const cauda = buf.subarray(buf.length - limite)
+  // Corta na fronteira de linha mais próxima, para não abrir com meio-caractere/meia-linha.
+  const texto2 = cauda.toString('utf8')
+  const nl = texto2.indexOf('\n')
+  return { saida: nl >= 0 && nl < texto2.length - 1 ? texto2.slice(nl + 1) : texto2, truncado: true }
+}
+
+function execFileP(cmdBruto, argsBrutos, opts = {}) {
+  const { cmd, args } = normalizarComando(cmdBruto, argsBrutos)
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      args,
+      { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, ...opts },
+      (err, stdout, stderr) => {
+        resolve({
+          codigo: err && typeof err.code === 'number' ? err.code : err ? -1 : 0,
+          matou: Boolean(err && err.killed),
+          stdout: stdout ?? '',
+          stderr: stderr ?? '',
+          erroSpawn: err && !('code' in err) ? err : null
+        })
+      }
+    )
+  })
+}
+
+/**
+ * Roda `vpn.sh <subcomando>`. Nenhum segredo passa por aqui (a Fase 4 tirou
+ * a credencial da VPN deste caminho — ela já mora em `/etc/snx-rs/dkt.conf`
+ * na VPS), mas o parâmetro `stdin` continua existindo para o caso de um
+ * subcomando futuro precisar — nunca em argv, onde apareceria em `ps`/log.
+ *
+ * `subir`/`descer` mexem na rede da máquina e passam por `sudo -n` (a VPS já
+ * tem sudo sem senha para o usuário — docs/G8.8-LEVANTAMENTO.md §1.3). `estado`
+ * só lê e não precisa de root.
+ */
+function rodarVpnSh(subcomando, { stdin, timeout = TIMEOUT_VPN_MS } = {}) {
+  const usaSudo = subcomando === 'subir' || subcomando === 'descer'
+  // Override só para teste (`scripts/testar-ambientes.mjs`): esta máquina de
+  // desenvolvimento é Windows e alguns Windows já trazem um `sudo.exe`
+  // próprio, que resolve pelo PATH ANTES do dublê — dando o comando certo
+  // por caminho absoluto o teste deixa de depender de quem mais está no
+  // PATH. Em produção (VPS, Linux) a variável nunca é setada e o valor
+  // continua sendo o `sudo` do sistema.
+  const cmdBruto = usaSudo ? process.env.AMBIENTE_SUDO_CMD || 'sudo' : VPN_SH
+  const argsBrutos = usaSudo ? ['-n', VPN_SH, subcomando] : [subcomando]
+  const { cmd, args } = normalizarComando(cmdBruto, argsBrutos)
+  return new Promise((resolve) => {
+    let proc
+    try {
+      proc = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    } catch (e) {
+      resolve({ codigo: -1, stdout: '', stderr: String(e?.message ?? e) })
+      return
+    }
+    let out = ''
+    let err = ''
+    let resolvido = false
+    const finalizar = (r) => {
+      if (resolvido) return
+      resolvido = true
+      clearTimeout(t)
+      resolve(r)
+    }
+    const t = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL')
+      } catch {
+        // já pode ter morrido
+      }
+      finalizar({ codigo: -1, stdout: out, stderr: `${err}\n(vpn.sh ${subcomando} não terminou em ${timeout}ms)`.trim() })
+    }, timeout)
+    proc.stdout?.on('data', (d) => (out += d))
+    proc.stderr?.on('data', (d) => (err += d))
+    proc.on('close', (codigo) => finalizar({ codigo: codigo ?? -1, stdout: out, stderr: err }))
+    proc.on('error', (e) => finalizar({ codigo: -1, stdout: out, stderr: String(e?.message ?? e) }))
+    if (stdin !== undefined) proc.stdin?.write(stdin)
+    proc.stdin?.end()
+  })
+}
+
+/**
+ * Sobe a VPN (ou confirma que já está de pé) e rearma o homem-morto. Não
+ * recebe mais credencial nenhuma — `/etc/snx-rs/dkt.conf`, na VPS, já tem
+ * usuário/senha embutidos (Fase 4).
+ */
+export async function vpnSubir() {
+  const inicio = agora()
+  const r = await rodarVpnSh('subir')
+  const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
+  return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
+}
+
+export async function vpnDescer() {
+  const inicio = agora()
+  const r = await rodarVpnSh('descer')
+  const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
+  return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
+}
+
+/** `vpn.sh estado` cru — usado só para decidir se ALGUÉM já tinha subido a VPN antes desta chamada. */
+async function vpnJaConectada() {
+  const r = await rodarVpnSh('estado')
+  // Não dá para confirmar (código != 0, ou saída inesperada): assume que
+  // NÃO estava de pé — pior caso é uma derrubada redundante no fim (`vpn.sh
+  // descer` já é idempotente), o que é seguro; o contrário (assumir "já
+  // estava de pé" por engano) deixaria a VPN esquecida no ar.
+  return r.codigo === 0 && r.stdout.trim() === 'conectada'
+}
+
+/**
+ * O ciclo inteiro da Fase 4: sobe a VPN (se preciso), roda `operar()`, e
+ * derruba no fim — SEMPRE, mesmo se `operar()` lançar ou devolver falha.
+ * Exceção: se a VPN já estava de pé quando a chamada começou (alguém subiu
+ * à mão), ela fica de pé — quem subiu, derruba.
+ *
+ * `operar()` só roda quando a VPN sobe; se não sobe, devolve o motivo da
+ * subida sem tentar nada.
+ */
+async function comVpn(operar) {
+  const jaEstavaDePe = await vpnJaConectada()
+  const subida = await vpnSubir()
+  if (!subida.ok) {
+    return { ok: false, saida: `VPN não subiu: ${subida.saida}`, truncado: false, duracaoMs: subida.duracaoMs }
+  }
+  try {
+    return await operar()
+  } finally {
+    if (!jaEstavaDePe) await vpnDescer()
+  }
+}
+
+/**
+ * VPN sobe? servidores respondem `hostname`? banco (quando existe) responde
+ * `SELECT 1`? Precisa da VPN de pé para alcançar os hosts do DKT (IP
+ * privado, só existe atrás do túnel) — por isso passa pelo mesmo ciclo
+ * sobe→opera→desce das outras operações (Fase 4).
+ */
+export async function estado(pastaProjeto) {
+  const inicio = agora()
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { ok: false, saida: `não consegui ler os ambientes: ${e.message}`, truncado: false, duracaoMs: agora() - inicio }
+  }
+
+  const resultado = await comVpn(async () => {
+    const partes = []
+    for (const [nome, amb] of Object.entries(ambientes)) {
+      const r = await execFileP(
+        SSH_CMD,
+        ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', amb.host, 'hostname'],
+        { timeout: 15_000 }
+      )
+      partes.push(
+        r.codigo === 0
+          ? `${nome} (${amb.host}): responde — ${r.stdout.trim()}`
+          : `${nome} (${amb.host}): não responde (${(r.stderr || r.stdout).trim().slice(0, 200) || `código ${r.codigo}`})`
+      )
+      if (amb.banco) {
+        // TOP é obrigatório desde o endurecimento de 2026-09-07 (guardaSql) —
+        // até este "ping" ao banco precisa satisfazer a guarda.
+        const sqlR = await sqlSemVpn(pastaProjeto, nome, amb, 'SELECT TOP 1 1 AS ok')
+        partes.push(`${nome}.banco: ${sqlR.ok ? 'responde' : `não responde — ${sqlR.saida}`}`)
+      }
+    }
+    return { ok: true, saida: partes.join('\n'), truncado: false, duracaoMs: 0 }
+  })
+
+  const { saida, truncado } = truncarNoFim(resultado.saida)
+  return { ok: resultado.ok, saida, truncado: truncado || resultado.truncado, duracaoMs: agora() - inicio }
+}
+
+/**
+ * Roda um comando de LEITURA num dos ambientes, via SSH — atrás do MESMO
+ * envelope da sessão de trabalho (`comandoRemotoPermitido`, que já força
+ * `somenteLeitura: true` e o chão de `ambiente.pasta`/`leituraExtra`). Sobe a
+ * VPN, roda, derruba — sempre (Fase 4, `comVpn`).
+ */
+export async function comando(pastaProjeto, nomeAmbiente, cmd) {
+  const inicio = agora()
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { ok: false, saida: `não consegui ler os ambientes: ${e.message}`, truncado: false, duracaoMs: agora() - inicio }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) {
+    return {
+      ok: false,
+      saida: `ambiente "${nomeAmbiente}" não existe em ambientes.json (opções: ${Object.keys(ambientes).join(', ') || '(nenhuma)'})`,
+      truncado: false,
+      duracaoMs: agora() - inicio
+    }
+  }
+
+  const decisao = comandoRemotoPermitido(amb, cmd)
+  if (decisao.acao === 'estacionar') {
+    return { ok: false, saida: `recusado: ${decisao.motivo}`, truncado: false, duracaoMs: agora() - inicio }
+  }
+
+  const resultado = await comVpn(async () => {
+    const script = `cd '${amb.pasta.replace(/'/g, "'\\''")}' && ${cmd}`
+    const r = await execFileP(
+      SSH_CMD,
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', amb.host, script],
+      { timeout: TIMEOUT_COMANDO_MS }
+    )
+    const bruta = `${r.stdout}${r.stderr}`.trim()
+    const { saida, truncado } = truncarNoFim(
+      bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_COMANDO_MS}ms)` : '(sem saída)')
+    )
+    return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
+  })
+
+  return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+/**
+ * A consulta SQL propriamente dita, via `consulta.php` (que lê
+ * `.env.ambientes` sozinho — o segredo nunca passa por este processo nem
+ * pelo argv do PHP) — SEM subir/derrubar VPN. Usada por `sql()` (que
+ * embrulha isto em `comVpn`) e por `estado()` (que já está dentro de um
+ * `comVpn` próprio ao checar vários ambientes de uma vez — subir a VPN de
+ * novo para cada banco seria redundante).
+ */
+async function sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query) {
+  if (!amb.banco) {
+    return {
+      ok: false,
+      saida: `ambiente "${nomeAmbiente}" não tem banco configurado para consulta direta (é o caso esperado de produção — G8.8-AMBIENTE-DKT.md)`,
+      truncado: false
+    }
+  }
+
+  const guarda = guardaSql(query)
+  if (!guarda.ok) {
+    return { ok: false, saida: `recusado: ${guarda.motivo}`, truncado: false }
+  }
+
+  const queryB64 = Buffer.from(query, 'utf8').toString('base64')
+  const r = await execFileP(PHP_CMD, [CONSULTA_PHP, pastaProjeto, amb.banco.credencial, queryB64], {
+    timeout: TIMEOUT_COMANDO_MS
+  })
+  if (r.matou) {
+    return { ok: false, saida: `(a consulta não terminou em ${TIMEOUT_COMANDO_MS}ms)`, truncado: false }
+  }
+
+  let resposta
+  try {
+    resposta = JSON.parse(r.stdout.trim())
+  } catch {
+    // Nunca ecoa `r.stderr` cru: em tese não deveria carregar segredo (o
+    // consulta.php não imprime a DSN nem a senha), mas defesa em profundidade
+    // — um stack trace do PHP é a última coisa que deveria ir para o Jean.
+    return {
+      ok: false,
+      saida: 'a consulta falhou e não devolveu um JSON válido — confira se o PHP e o driver sqlsrv estão instalados',
+      truncado: false
+    }
+  }
+  if (!resposta.ok) {
+    return { ok: false, saida: String(resposta.erro ?? 'a consulta falhou'), truncado: false }
+  }
+  const { saida, truncado } = truncarNoFim(JSON.stringify(resposta.linhas ?? []))
+  return { ok: true, saida, truncado: truncado || Boolean(resposta.truncado) }
+}
+
+/**
+ * Roda uma consulta SQL só de leitura num dos ambientes. Sobe a VPN, roda,
+ * derruba — sempre (Fase 4, `comVpn`).
+ */
+export async function sql(pastaProjeto, nomeAmbiente, query) {
+  const inicio = agora()
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { ok: false, saida: `não consegui ler os ambientes: ${e.message}`, truncado: false, duracaoMs: agora() - inicio }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) {
+    return {
+      ok: false,
+      saida: `ambiente "${nomeAmbiente}" não existe em ambientes.json (opções: ${Object.keys(ambientes).join(', ') || '(nenhuma)'})`,
+      truncado: false,
+      duracaoMs: agora() - inicio
+    }
+  }
+  if (!amb.banco) {
+    return {
+      ok: false,
+      saida: `ambiente "${nomeAmbiente}" não tem banco configurado para consulta direta (é o caso esperado de produção — G8.8-AMBIENTE-DKT.md)`,
+      truncado: false,
+      duracaoMs: agora() - inicio
+    }
+  }
+
+  const guarda = guardaSql(query)
+  if (!guarda.ok) {
+    return { ok: false, saida: `recusado: ${guarda.motivo}`, truncado: false, duracaoMs: agora() - inicio }
+  }
+
+  const resultado = await comVpn(() => sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query))
+  return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+// ----------------------------------------------------------------- CLI
+//
+// `node ambiente.mjs <pastaProjeto> estado`
+// `node ambiente.mjs <pastaProjeto> vpn subir|descer`
+// `node ambiente.mjs <pastaProjeto> comando <ambiente> <cmd...>`
+// `node ambiente.mjs <pastaProjeto> sql <ambiente> <query...>`
+//
+// Sempre imprime UMA linha de JSON `{ ok, saida, truncado, duracaoMs }` no
+// stdout e sai com código 0 (ok) ou 1 (recusado/falhou) — nunca stack trace
+// cru, mesmo em erro inesperado.
+async function main() {
+  const [, , pastaProjeto, subcomando, ...resto] = process.argv
+  if (!pastaProjeto || !subcomando) {
+    process.stdout.write(
+      `${JSON.stringify({
+        ok: false,
+        saida: 'uso: ambiente.mjs <pastaProjeto> estado|vpn|comando|sql ...',
+        truncado: false,
+        duracaoMs: 0
+      })}\n`
+    )
+    process.exit(2)
+  }
+
+  let resultado
+  try {
+    if (subcomando === 'estado') {
+      resultado = await estado(pastaProjeto)
+    } else if (subcomando === 'vpn') {
+      resultado = resto[0] === 'descer' ? await vpnDescer() : await vpnSubir(pastaProjeto)
+    } else if (subcomando === 'comando') {
+      const [nomeAmbiente, ...partesCmd] = resto
+      resultado = await comando(pastaProjeto, nomeAmbiente, partesCmd.join(' '))
+    } else if (subcomando === 'sql') {
+      const [nomeAmbiente, ...partesQuery] = resto
+      resultado = await sql(pastaProjeto, nomeAmbiente, partesQuery.join(' '))
+    } else {
+      resultado = { ok: false, saida: `subcomando desconhecido: "${subcomando}"`, truncado: false, duracaoMs: 0 }
+    }
+  } catch (e) {
+    resultado = { ok: false, saida: `erro inesperado: ${e?.message ?? String(e)}`, truncado: false, duracaoMs: 0 }
+  }
+
+  process.stdout.write(`${JSON.stringify(resultado)}\n`)
+  process.exit(resultado.ok ? 0 : 1)
+}
+
+// Só dispara a CLI quando o arquivo é executado diretamente — a arquiteta
+// importa as funções acima (`import('./ambiente.mjs')`) e nunca cai aqui.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main()
+}

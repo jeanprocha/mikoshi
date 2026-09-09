@@ -1,12 +1,26 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
-import { cpSync, existsSync, rmSync } from 'fs'
+import { cpSync, existsSync, readFileSync, rmSync } from 'fs'
 import { createInterface } from 'readline'
 import { join } from 'path'
 import { z } from 'zod'
-import { AtividadeService, type Fase, type ProjetoDaArquiteta } from './atividades'
+import {
+  AtividadeService,
+  ehMarcadorDeIndefinicao,
+  type Atividade,
+  type Fase,
+  type ProjetoDaArquiteta
+} from './atividades'
+import { lerAmbientes } from './ambientes'
 import { criarServidorEstrito } from './ferramentaEstrita'
 import { classificar } from './risco'
+import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
+
+// Reexportado para o bundle da ponte carregar junto (`arquiteta.bundle.mjs`
+// é o único `import()` dinâmico que `ponte-arquiteta.mjs` já faz — ver o
+// comentário lá) e para `scripts/testar-custo.mjs` importar do mesmo lugar
+// que a VPS usa de verdade, e não de um segundo caminho de carregamento.
+export { estimarCustoUsd, PRECOS_USD_POR_MILHAO, ehMarcadorDeIndefinicao }
 
 /**
  * As ferramentas da ARQUITETA — o ciclo de atividade rodando DENTRO da VPS
@@ -32,10 +46,26 @@ import { classificar } from './risco'
 
 /** Modelo padrão de uma fase — o mesmo ponto de partida de sempre. */
 const MODELO_PADRAO = 'claude-sonnet-5'
+/**
+ * Modelo padrão do REVISOR — um degrau acima do executor (item 8 da
+ * metodologia): sessão nova com o mesmo modelo repete o mesmo ponto cego, e
+ * "olhos frescos" (item 5) inclui o modelo, não só a sessão.
+ */
+const MODELO_REVISOR = 'claude-opus-5'
+
+/**
+ * Caminho da ponte dos ambientes do DKT (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do
+ * G.8.8a) — mora numa variável e não num literal dentro do `import()` de
+ * propósito: ver o comentário em `consultar_ambiente`.
+ */
+const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
 const OBSERVAR_TIMEOUT_MS = 60_000
 
-const MODELOS = ['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5', 'claude-fable-5'] as const
+// Sem o Fable: quem usa MODELOS é executor e revisor, e nenhum dos dois
+// decide desenho (item 8). O Fable da arquiteta entra por outro caminho
+// (`entregar_a_arquiteta`, pedido do Jean), não pela escolha de uma fase.
+const MODELOS = ['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5'] as const
 
 export type Pergunta = {
   /** `gate-plano` é o ok do Jean sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
@@ -142,6 +172,17 @@ export type OpcoesArquiteta = {
    * consequência é não haver recado — nada quebra.
    */
   recadoPendente?: () => string | null
+  /**
+   * A ESTIMATIVA ao vivo do custo da condução deste turno (item 9 do
+   * contrato — ver `custos.ts` para o porquê). `ponte-arquiteta.mjs` acumula
+   * o `usage` de cada mensagem `assistant` do turno e devolve, aqui, o custo
+   * estimado até AGORA — o `total_cost_usd` real só existe no fim do turno.
+   *
+   * Opcional, no mesmo espírito de `situacionais`: uma ponte anterior a esta
+   * etapa não passa a função, e a única consequência é `estado_da_atividade`
+   * mostrar só o custo das fases, como sempre mostrou — nada quebra.
+   */
+  custoDaConducaoUsd?: () => number
 }
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
@@ -193,7 +234,16 @@ function rodarExecutor(
    * fases simultâneas viram uma sopa no mesmo JSONL — o espelho fica ilegível e,
    * pior, a arquiteta julgaria evidência misturada.
    */
-  extra: { cwd?: string; fase?: number } = {}
+  extra: { cwd?: string; fase?: number } = {},
+  /**
+   * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
+   * branch da atividade), quando há uma. Vai como argumento posicional NOVO,
+   * depois do da sentinela (que este caminho nunca usa — é `''`) para não
+   * colidir com quem chama `ponte-trabalho.mjs` por `rodar-sessao.sh`, que
+   * segue mandando 4 argumentos e por isso nunca vê este. Sem ela, `git
+   * push`/`git merge` continuam avaliados só contra `master`/`develop`.
+   */
+  branchBase?: string
 ): Promise<{ resultado: string; custoUsd: number; sessionId: string | null }> {
   return new Promise((resolvePromise, rejectPromise) => {
     const proc = spawn(
@@ -206,7 +256,9 @@ function rodarExecutor(
         // permissão é o envelope compilado, aqui na VPS, sem perguntar a
         // ninguém (docs/G8-MIKOSHI-SERVIDOR.md §5). Sem isto a fase pararia
         // esperando resposta de um app que pode nem estar aberto.
-        opts.home
+        opts.home,
+        '',
+        branchBase ?? ''
       ],
       {
         cwd: extra.cwd ?? opts.projeto.pasta,
@@ -405,6 +457,203 @@ function pastaWorktree(home: string, numero: number): string {
   return join(home, 'worktrees', `fase-${numero}`)
 }
 
+/**
+ * Valida um nome de branch antes de ele ir direto num `git checkout -B` —
+ * entrada que, sem checagem, deixaria a arquiteta (ou o projeto, via
+ * `convencaoBranch`) escrever qualquer coisa num comando de git. Devolve o
+ * MOTIVO da recusa, ou `null` quando o nome está ok.
+ *
+ * A regra é deliberadamente estreita: minúsculas, dígitos e `/ . _ -`, sem
+ * espaço (git aceita, mas quebra scripts que citam a branch sem aspas), sem
+ * `..` (git recusa mesmo, mas a mensagem daqui é mais clara), sem começar ou
+ * terminar em `/` (git também recusa) e um teto de tamanho generoso o
+ * bastante para `feat/<slug-longo>` e curto o bastante para não ser um jeito
+ * de esconder outra coisa dentro do nome.
+ */
+function validarNomeDeBranch(branch: string): string | null {
+  const b = branch.trim()
+  if (!b) return 'nome vazio'
+  if (b.length > 200) return `nome longo demais (${b.length} caracteres, limite 200)`
+  if (b !== branch) return 'espaço no início ou no fim'
+  if (/\s/.test(b)) return 'contém espaço — nome de branch não pode ter espaço'
+  if (b.includes('..')) return 'contém ".." — proibido em nome de branch'
+  if (b.startsWith('/') || b.endsWith('/')) return 'não pode começar nem terminar em "/"'
+  if (!/^[a-z0-9/._-]+$/.test(b)) {
+    return 'só letras minúsculas, dígitos, "/", ".", "_" e "-" são aceitos'
+  }
+  return null
+}
+
+/**
+ * Cria a branch da atividade a partir da BASE do `ambiente` — Fase 6 do
+ * G.8.8a (docs/G8.8-AMBIENTE-DKT.md), ajustada depois: o Jean recusou o
+ * prefixo fixo `mikoshi/<slug>` num repositório de terceiros ("o nome da
+ * branch precisa manter o padrão das outras, não tem porque mudar, colocar
+ * Mikoshi") — a convenção de nome é do PROJETO, não desta ferramenta.
+ *
+ * Precedência do nome, nesta ordem:
+ *
+ *  1. `a.branchPedida` — o que a arquiteta escolheu em `iniciar_atividade`.
+ *     Sempre que presente, é o que se usa, tenha o ambiente convenção
+ *     declarada ou não.
+ *  2. Sem `branchPedida` e o ambiente declara `convencaoBranch`: RECUSA.
+ *     Melhor parar aqui do que criar uma branch fora do padrão num
+ *     repositório que não é nosso — a ferramenta já devolveu a convenção na
+ *     abertura da atividade (`iniciar_atividade`), então chegar aqui sem
+ *     nome é a arquiteta tê-la ignorado.
+ *  3. Sem `branchPedida` e sem `convencaoBranch`: `mikoshi/<slug>`, como
+ *     sempre foi — nenhum projeto que não declarou convenção nenhuma muda de
+ *     comportamento.
+ *
+ * Chamada por `aprovar_plano` DEPOIS de o Jean ter aprovado, e ANTES de
+ * `atividades.aprovarPlano()` mudar o estado: se o git falhar aqui (árvore
+ * suja, sem rede, ambiente sumiu do `ambientes.json`), a atividade continua
+ * em "aguardando-ok" e nada fica pela metade — em vez de "aprovada, mas sem a
+ * branch que ela pediu".
+ *
+ * SEM `ambiente`: devolve sucesso vazio na hora — nada de `git` roda, e é o
+ * que mantém o laboratório e os evals de antes desta fase se comportando
+ * igual (deliberado, ver o comentário de `Atividade.ambiente`).
+ */
+function criarBranchDaAtividade(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade
+): { ok: true; mensagem: string } | { ok: false; mensagem: string } {
+  if (!a.ambiente) return { ok: true, mensagem: '' }
+
+  let ambientes: ReturnType<typeof lerAmbientes>
+  try {
+    ambientes = lerAmbientes(opts.projeto.pasta)
+  } catch (err) {
+    return {
+      ok: false,
+      mensagem: `não consegui ler os ambientes deste projeto para criar a branch: ${String(err)}`
+    }
+  }
+  const amb = ambientes[a.ambiente]
+  if (!amb) {
+    return {
+      ok: false,
+      mensagem: `o ambiente "${a.ambiente}" desta atividade não existe mais em ambientes.json — os configurados são: ${Object.keys(ambientes).join(', ') || '(nenhum)'}`
+    }
+  }
+
+  let branch: string
+  if (a.branchPedida) {
+    const invalido = validarNomeDeBranch(a.branchPedida)
+    if (invalido) {
+      return { ok: false, mensagem: `a branch pedida "${a.branchPedida}" é inválida: ${invalido}` }
+    }
+    branch = a.branchPedida.trim()
+  } else if (amb.convencaoBranch) {
+    return {
+      ok: false,
+      mensagem: `o ambiente "${a.ambiente}" declara uma convenção de nome de branch neste projeto: "${amb.convencaoBranch}" — mas iniciar_atividade não recebeu "branch" nenhuma. Melhor parar aqui do que criar a branch fora do padrão: chame iniciar_atividade de novo (ou registre a branch por outro meio) com um nome seguindo essa convenção.`
+    }
+  } else {
+    branch = `mikoshi/${a.slug}`
+  }
+
+  const fetch = git(opts.projeto.pasta, ['fetch', 'origin', amb.branchBase])
+  if (!fetch.ok) {
+    return {
+      ok: false,
+      mensagem: `não consegui "git fetch origin ${amb.branchBase}": ${fetch.saida}`
+    }
+  }
+
+  // A árvore precisa estar limpa ANTES de trocar de branch — senão o
+  // checkout arrastaria (ou perderia) mudança de outra coisa para dentro da
+  // branch da atividade. A mensagem cita O QUE está sujo, não só que está.
+  const sujo = git(opts.projeto.pasta, ['status', '--porcelain'])
+  if (sujo.ok && sujo.saida) {
+    return {
+      ok: false,
+      mensagem:
+        `a árvore do projeto tem mudança não commitada — a branch da atividade nasce de origin/${amb.branchBase} limpa, e criar sobre árvore suja misturaria isso com o que está pendente:\n\n${sujo.saida}\n\nResolva (commit, stash ou descarte) e chame aprovar_plano de novo.`
+    }
+  }
+
+  const checkout = git(opts.projeto.pasta, ['checkout', '-B', branch, `origin/${amb.branchBase}`])
+  if (!checkout.ok) {
+    return {
+      ok: false,
+      mensagem: `não consegui criar a branch ${branch} a partir de origin/${amb.branchBase}: ${checkout.saida}`
+    }
+  }
+  atividades.gravarBranch(branch)
+  return {
+    ok: true,
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de origin/${amb.branchBase} (ambiente: ${a.ambiente}).`
+  }
+}
+
+/**
+ * A `branchBase` do ambiente desta atividade, para a fase que vai rodar
+ * (G8.8.8b) — `undefined` quando a atividade não tem `ambiente` ou quando o
+ * `ambientes.json` não existe mais/mudou; nesses casos a fase ainda roda,
+ * só que `git push`/`git merge` ficam sem esta proteção A MAIS (master e
+ * develop continuam protegidos incondicionalmente, sempre).
+ */
+function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | undefined {
+  if (!a.ambiente) return undefined
+  try {
+    return lerAmbientes(opts.projeto.pasta)[a.ambiente]?.branchBase
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * O bloco de ambiente/branch/base que `estado_da_atividade` e
+ * `concluir_atividade` mostram IGUAL — extraído para não haver dois textos
+ * que podem divergir (§0.3.2). Vazio quando a atividade não tem `ambiente`.
+ */
+function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
+  if (!a.ambiente) return ''
+  let bloco = `\nAmbiente: ${a.ambiente}${
+    a.branch ? ` · branch: \`${a.branch}\`` : ' (branch ainda não criada — aprove o plano)'
+  }`
+  try {
+    const ambientes = lerAmbientes(opts.projeto.pasta)
+    const amb = ambientes[a.ambiente]
+    if (amb) {
+      bloco += ` · base: origin/${amb.branchBase}`
+      if (a.branch) {
+        const log = git(opts.projeto.pasta, ['log', '--oneline', `origin/${amb.branchBase}..HEAD`])
+        bloco += `\nCommits à frente de origin/${amb.branchBase}:\n${log.saida || '(nenhum ainda)'}`
+      }
+    } else {
+      bloco += ` (o ambiente sumiu de ambientes.json)`
+    }
+  } catch (err) {
+    bloco += `\n(não consegui ler ambientes.json: ${String(err)})`
+  }
+  return bloco
+}
+
+/**
+ * O roteiro de deploy do projeto (`.IA/environment/deploy.md`), lido só como
+ * TEXTO — nunca executado. Nasce na Fase 7 do G.8.8a e por isso ainda não
+ * existe em projeto nenhum: a ausência tem mensagem clara, não é erro. Deploy
+ * é sempre decisão do Jean (docs/G8.8-AMBIENTE-DKT.md); esta função não roda
+ * comando nenhum, só devolve o que está escrito lá.
+ */
+function lerRoteiroDeploy(pastaProjeto: string): string {
+  const caminho = join(pastaProjeto, '.IA', 'environment', 'deploy.md')
+  if (!existsSync(caminho)) {
+    return `**Roteiro de deploy:** ainda não existe ${caminho} neste projeto — quando ele existir, o texto aparece aqui igual a este. Deploy continua sendo sempre do Jean, nunca desta atividade.`
+  }
+  let conteudo: string
+  try {
+    conteudo = readFileSync(caminho, 'utf8').trim()
+  } catch (err) {
+    return `**Roteiro de deploy:** não consegui ler ${caminho}: ${String(err)}`
+  }
+  return `**Roteiro de deploy** (de \`${caminho}\`, só leitura — quem executa é o Jean):\n\n${conteudo}`
+}
+
 export function criarFerramentasArquiteta(
   opts: OpcoesArquiteta
 ): ReturnType<typeof criarServidorEstrito> {
@@ -466,7 +715,7 @@ export function criarFerramentasArquiteta(
     tools: [
       tool(
         'iniciar_atividade',
-        'Abre uma ATIVIDADE de desenvolvimento neste projeto: cria a pasta, o SPEC.md inicial e o registro de estado. Só uma atividade ativa por projeto — se já houver, recusa e diz qual é. O ciclo que se segue está no seu contrato; aqui é só a abertura.',
+        'Abre uma ATIVIDADE de desenvolvimento neste projeto: cria a pasta, o SPEC.md inicial e o registro de estado. Só uma atividade ativa por projeto — se já houver, recusa e diz qual é. O ciclo que se segue está no seu contrato; aqui é só a abertura. Se o problema foi relatado em HOMOLOGAÇÃO ou PRODUÇÃO, declare "ambiente" — quando o plano for aprovado, a branch da atividade nasce da base daquele ambiente (G.8.8a), em vez de partir de onde o clone estiver.',
         {
           titulo: z
             .string()
@@ -475,10 +724,50 @@ export function criarFerramentasArquiteta(
           objetivo: z
             .string()
             .min(10)
-            .describe('O que se busca com isso e por quê — o objetivo, não o como.')
+            .describe('O que se busca com isso e por quê — o objetivo, não o como.'),
+          ambiente: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              'Nome do ambiente de onde este trabalho partiu — "homologacao" ou "producao", como estão em .IA/environment/ambientes.json deste projeto (consultar_ambiente usa os mesmos nomes). Preencha quando o motivo da atividade é um problema visto lá: a branch nasce da BASE daquele ambiente quando o plano for aprovado. Sem isto, nada muda — a base continua sendo a branch atual do clone, como sempre foi.'
+            ),
+          branch: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é "mikoshi/<slug>" — isto era um nome fixo da ferramenta, e cada repositório real já tem o padrão dele). Se `.IA/environment/ambientes.json` deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "mikoshi/<slug>" (comportamento de sempre). Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
+            )
         },
-        async ({ titulo, objetivo }) => {
-          const r = atividades.iniciar(titulo, objetivo)
+        async ({ titulo, objetivo, ambiente, branch }) => {
+          if (ambiente !== undefined) {
+            let ambientes: ReturnType<typeof lerAmbientes>
+            try {
+              ambientes = lerAmbientes(opts.projeto.pasta)
+            } catch (err) {
+              return erro(`não consegui ler os ambientes deste projeto: ${String(err)}`)
+            }
+            const amb = ambientes[ambiente]
+            if (!amb) {
+              return erro(
+                `ambiente "${ambiente}" não existe — os configurados em ambientes.json são: ${Object.keys(ambientes).join(', ') || '(nenhum)'}`
+              )
+            }
+            // A convenção aparece AQUI, na recusa ou na abertura — é o único
+            // ponto em que ela ainda não escolheu o nome, então é onde o texto
+            // do projeto precisa estar na frente dela.
+            if (amb.convencaoBranch && !branch) {
+              return erro(
+                `o ambiente "${ambiente}" declara uma convenção de nome de branch neste projeto: "${amb.convencaoBranch}" — preencha "branch" seguindo essa convenção e chame de novo.`
+              )
+            }
+          }
+          if (branch !== undefined) {
+            const invalido = validarNomeDeBranch(branch)
+            if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
+          }
+          const r = atividades.iniciar(titulo, objetivo, ambiente, branch)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -529,10 +818,30 @@ export function criarFerramentasArquiteta(
                   )
               })
             )
-            .min(1)
+            .min(1),
+          teste_final: z
+            .string()
+            .min(10)
+            .refine(
+              (s) => !ehMarcadorDeIndefinicao(s),
+              'não é "como saber que a atividade terminou" — é o campo em branco fingindo de preenchido. Se você ainda não sabe dizer, o corte do trabalho não acabou; leve a dúvida para o gate, não deixe o campo assim.'
+            )
+            .describe(
+              'COMO saber que a ATIVIDADE INTEIRA terminou — não a soma dos testes das fases, e sim a verificação de ponta a ponta que confirma que o objetivo da SPEC foi entregue. É o que você roda ou observa depois da última fase para dizer "pronto". "_a definir_", "a combinar" e equivalentes são recusados: se você não sabe responder, o corte não acabou.'
+            ),
+          criterios_aceite: z
+            .string()
+            .min(10)
+            .refine(
+              (s) => !ehMarcadorDeIndefinicao(s),
+              'não é um critério de aceite — é o campo em branco fingindo de preenchido. Se você ainda não sabe dizer, o corte do trabalho não acabou; leve a dúvida para o gate, não deixe o campo assim.'
+            )
+            .describe(
+              'O que o Jean está aprovando quando aprova este plano: o resultado que precisa ser verdade para a atividade valer como entregue — não repita os testes das fases, diga o que ele vai cobrar depois. "_a definir_", "a combinar" e equivalentes são recusados pelo mesmo motivo do `teste_final`.'
+            )
         },
-        async ({ fases }) => {
-          const r = atividades.definirFases(fases)
+        async ({ fases, teste_final, criterios_aceite }) => {
+          const r = atividades.definirFases(fases, teste_final, criterios_aceite)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -676,9 +985,14 @@ export function criarFerramentasArquiteta(
               `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo.`
             )
           }
+          // A branch nasce ANTES de a atividade virar "executando" (ver o
+          // comentário de criarBranchDaAtividade): se o git falhar, o estado
+          // continua "aguardando-ok" e nada fica pela metade.
+          const branchResultado = criarBranchDaAtividade(opts, atividades, a)
+          if (!branchResultado.ok) return erro(branchResultado.mensagem)
           const r = atividades.aprovarPlano()
           return r.ok
-            ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}`)
+            ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}`)
             : erro(r.mensagem)
         }
       ),
@@ -714,7 +1028,7 @@ export function criarFerramentasArquiteta(
             .enum(MODELOS)
             .optional()
             .describe(
-              'Modelo desta fase — padrão sonnet; haiku só para o trivial de 1-2 passos; opus para review; fable se o Jean pedir capricho.'
+              'Modelo desta fase — padrão sonnet; haiku só para o trivial de 1-2 passos; opus quando a instrução exige escolher entre abordagens que o plano não fechou, ou quando é a segunda tentativa da mesma fase (item 8 da metodologia).'
             )
         },
         async ({ numero, instrucao, modelo }) => {
@@ -739,7 +1053,8 @@ export function criarFerramentasArquiteta(
               // duas fases simultâneas. Mas quem lê o JSONL depois precisa
               // parear início e fim de fase para saber quanto cada uma durou, e
               // com metade dos caminhos etiquetados seriam dois parsers.
-              { fase: numero }
+              { fase: numero },
+              branchBaseDaAtividade(opts, check.atividade)
             )
             atividades.somarCusto(r.custoUsd)
             atividades.gravarSessaoExecutor(r.sessionId)
@@ -844,6 +1159,8 @@ export function criarFerramentasArquiteta(
 
           // Sessão NOVA para cada uma: retomar a mesma sessão do executor em
           // duas fases simultâneas seria duas conversas no mesmo histórico.
+          const atividadeAtiva = atividades.obterAtiva()
+          const branchBase = atividadeAtiva ? branchBaseDaAtividade(opts, atividadeAtiva) : undefined
           const saidas = await Promise.allSettled(
             preparadas.map((p) =>
               rodarExecutor(
@@ -853,7 +1170,8 @@ export function criarFerramentasArquiteta(
                 modelo ?? MODELO_PADRAO,
                 null,
                 false,
-                { cwd: p.pasta, fase: p.fase.numero }
+                { cwd: p.pasta, fase: p.fase.numero },
+                branchBase
               )
             )
           )
@@ -1043,15 +1361,29 @@ ${saida.value.resultado}`
                 : motivoDeQuemNao.length
                   ? `\n\nNenhuma fase pode começar: ${motivoDeQuemNao.join('; ')}.`
                   : ''
+          // O custo acumulado aparece AQUI porque este e o unico lugar que ela
+          // le todo turno. Gravado num campo do atividade.json que ninguem
+          // abre, ele existia e nunca era lido (item 9 do contrato).
+          //
+          // TRÊS PARCELAS, NUNCA SÓ UMA (ver custos.ts). `custoTotalUsd` é só
+          // o custo das FASES (sessões-filhas) — o custo da CONDUÇÃO, o
+          // turno da própria arquiteta, não entrava em lugar nenhum que ela
+          // pudesse ler, e chegou a ser mais da metade do gasto real medido
+          // (US$ 16,88 de condução contra US$ 31,70 de fases). Sem
+          // `custoDaConducaoUsd` (ponte antiga) mostra só as fases, como
+          // sempre mostrou — nada quebra.
+          const conducaoUsd = opts.custoDaConducaoUsd?.() ?? null
+          const totalUsd = a.custoTotalUsd + (conducaoUsd ?? 0)
+          const linhaCusto =
+            conducaoUsd === null
+              ? `Custo ate agora: US$ ${a.custoTotalUsd.toFixed(2)} (fases)`
+              : `Custo ate agora: US$ ${totalUsd.toFixed(2)} — fases US$ ${a.custoTotalUsd.toFixed(2)} + conducao ~US$ ${conducaoUsd.toFixed(2)} (estimada)`
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
               `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.\n` +
-              `Objetivo: ${a.objetivo}\n` +
-              // O custo acumulado aparece AQUI porque este e o unico lugar que
-              // ela le todo turno. Gravado num campo do atividade.json que
-              // ninguem abre, ele existia e nunca era lido (item 9 do contrato).
-              `Custo ate agora: US$ ${a.custoTotalUsd.toFixed(2)}\n\nFases:\n${fases}${agora}${espera}\n\n` +
+              `Objetivo: ${a.objetivo}${infoAmbiente(opts, a)}\n` +
+              `${linhaCusto}\n\nFases:\n${fases}${agora}${espera}\n\n` +
               `Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`
           )
         }
@@ -1059,7 +1391,7 @@ ${saida.value.resultado}`
 
       tool(
         'revisar_mudanca',
-        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados. Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato.',
+        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados. Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato. Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha); "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, e a ferramenta ignora qualquer outro que você mandar.',
         {
           foco: z
             .string()
@@ -1073,14 +1405,32 @@ ${saida.value.resultado}`
             .describe(
               'Os caminhos que a fase tocou, relativos à raiz do projeto (ex.: ["notas/VIGIA.md", "src/main/risco.ts"]). VOCÊ sabe quais são — escreveu a instrução da fase e colheu a evidência; o revisor não. Isto é onde olhar, não um relato do que mudou: ele confere cada um, e arquivo tocado fora da lista continua sendo achado dele. A ferramenta também usa a lista para medir, antes de te devolver o veredito, se o git enxerga esses caminhos.'
             ),
+          tipo: z
+            .enum(['fase', 'final'])
+            .describe(
+              '"fase" — review de UMA fase, no meio da execução; siga a régua do degrau (item 8) para o campo `modelo`. "final" — o review da atividade INTEIRA, o que vem antes de propor commit (item 5): este é sempre Opus, sem exceção — qualquer `modelo` que você mandar junto é ignorado, e a ferramenta diz isso na resposta.'
+            ),
           modelo: z
             .enum(MODELOS)
             .optional()
-            .describe('Modelo do revisor — padrão sonnet, que é o do item 8 da metodologia.')
+            .describe(
+              'Modelo do revisor — só vale para `tipo: "fase"`. Padrão opus, um degrau acima do padrão do executor (item 8 da metodologia): olhos frescos inclui o modelo, não só a sessão nova. Em `tipo: "final"` este campo é ignorado — o final é sempre Opus.'
+            )
         },
-        async ({ foco, caminhos, modelo }) => {
+        async ({ foco, caminhos, tipo, modelo }) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          // O final NUNCA é rebaixável (decisão do Jean, G8.8.8b): silêncio
+          // aqui vira exatamente o defeito que a decisão nomeou — "pedi
+          // sonnet e achei que rodou sonnet". Por isso o aviso só existe
+          // quando `modelo` foi de fato mandado E é diferente de Opus; pedir
+          // Opus explicitamente no final não gera aviso nenhum, porque nada
+          // foi ignorado.
+          const modeloEfetivo = tipo === 'final' ? MODELO_REVISOR : (modelo ?? MODELO_REVISOR)
+          const avisoModeloIgnorado =
+            tipo === 'final' && modelo && modelo !== MODELO_REVISOR
+              ? `\n\n[Você pediu o modelo "${modelo}" para este review, mas é o review FINAL da atividade — ele é sempre Opus, sem exceção (item 5/8 da metodologia), e o pedido foi ignorado.]`
+              : ''
           try {
             const cegos = await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)
             const lista = caminhos.map((c) => `\`${c}\``).join(', ')
@@ -1117,7 +1467,7 @@ ${saida.value.resultado}`
               // A seção do git cego entra SÓ quando ele está cego — e a
               // condição não é palpite: `cegos` foi medido acima.
               opts.contratoRevisor + (cegos.length ? anexarSituacional(opts, 'revisor:git-cego') : ''),
-              modelo ?? MODELO_PADRAO,
+              modeloEfetivo,
               // Sessão NOVA, sempre — é a coisa toda. Retomar a do executor
               // seria pôr quem escreveu o código para julgá-lo, que é
               // exatamente o que o item 5 existe para evitar.
@@ -1134,7 +1484,7 @@ ${saida.value.resultado}`
               ? `\n\n[Cobertura do git, medida por esta ferramenta: ${cegos.join(', ')} — o git não mostra. O revisor NÃO teve diff desses caminhos, tenha ele dito isso ou não; leu o arquivo como está hoje, sem o "antes". Se o veredito acima não registra isso, ele está incompleto.]`
               : ''
             return texto(
-              `${r.resultado}${cobertura}\n\n(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira registrar_sub_atividade; e o que ele disse não ter conseguido verificar não conta como aprovado.)`
+              `${r.resultado}${cobertura}${avisoModeloIgnorado}\n\n(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira registrar_sub_atividade; e o que ele disse não ter conseguido verificar não conta como aprovado.)`
             )
           } catch (err) {
             return erro(`Não consegui rodar o review: ${String(err)}`)
@@ -1177,6 +1527,61 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'consultar_ambiente',
+        'Consulta HOMOLOGAÇÃO ou PRODUÇÃO do DKT — SÓ LEITURA (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do G.8.8a). "comando" roda um comando de leitura por SSH na pasta daquele ambiente; "sql" roda uma consulta (só SELECT/WITH, sem ";", sem comentário, com TOP obrigatório) no banco dele, quando existe. NUNCA escreve nada: homologação e produção são servidores COMPARTILHADOS com o time do DKT, e o deploy lá é sempre decisão do Jean, nunca sua. Desde 2026-09-07 a credencial de banco de homologação é a mesma da aplicação (db_owner, escrita plena) — quem impede escrita é só esta ferramenta, não o servidor, então uma consulta recusada por ela NÃO tem contorno (não tente reescrever para burlar; corrija o que o motivo da recusa apontou). Os nomes válidos de "ambiente" estão em `.IA/environment/ambientes.json` deste projeto — errar o nome devolve a lista do que existe. Quando a evidência que você precisa está fora do alcance desta ferramenta (ex.: `/var/log/nginx/`, que pede sudo e `admin` não tem) — NUNCA tente rodar `sudo` nem qualquer comando de elevação por aqui: formule o pedido para o Jean (o comando exato que precisa, e por quê) e pare aí.',
+        {
+          ambiente: z
+            .string()
+            .min(1)
+            .describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao", "producao").'),
+          tipo: z
+            .enum(['comando', 'sql'])
+            .describe(
+              '"comando" roda um comando de leitura por SSH; "sql" roda uma consulta no banco (só ambientes com banco configurado — produção normalmente não tem).'
+            ),
+          texto: z
+            .string()
+            .min(1)
+            .describe(
+              'O comando de leitura (ex.: "tail -n 100 storage/logs/laravel.log") ou a consulta SQL (SELECT/WITH, uma instrução só, sem ";").'
+            )
+        },
+        async ({ ambiente, tipo, texto: consultaTexto }) => {
+          opts.emitir({
+            event: 'ferramenta-inicio',
+            nome: 'consultar_ambiente',
+            input: { ambiente, tipo, texto: consultaTexto }
+          })
+          let r: { ok: boolean; saida: string; truncado: boolean; duracaoMs: number }
+          try {
+            // Caminho de import NÃO-LITERAL de propósito: `ambiente.mjs` mora em
+            // `ponte/`, não é gerado do TS e não existe em src/main — um
+            // literal aqui faria o esbuild tentar (e falhar) resolvê-lo em
+            // tempo de build. Assim ele vira uma chamada dinâmica de verdade,
+            // resolvida em runtime relativa a este bundle (que chega em
+            // ~/mikoshi-ponte/ pelo mesmo scp que leva o ambiente.mjs —
+            // garantirPonte, trabalho.ts).
+            const mod = await import(CAMINHO_AMBIENTE_MJS)
+            r =
+              tipo === 'sql'
+                ? await mod.sql(opts.projeto.pasta, ambiente, consultaTexto)
+                : await mod.comando(opts.projeto.pasta, ambiente, consultaTexto)
+          } catch (err) {
+            const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
+            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            return erro(mensagem)
+          }
+          // Mesma trava do observar_projeto: consultar um ambiente também é
+          // colher evidência real, não confiar em relato.
+          atividades.registrarObservacao()
+          const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
+          const corpo = `${r.saida}${cauda}`
+          opts.emitir({ event: 'ferramenta-fim', saida: corpo.slice(0, 4000), erro: !r.ok })
+          return r.ok ? texto(corpo) : erro(corpo)
+        }
+      ),
+
+      tool(
         'marcar_fase',
         'Registra o veredito de uma fase — SEMPRE baseado em evidência que você colheu (observar_projeto), nunca só no relato do executor. "falhou" NÃO avança: abre uma nova tentativa da MESMA fase (visível no checklist, não escondida).',
         {
@@ -1211,13 +1616,41 @@ ${saida.value.resultado}`
             .string()
             .min(1)
             .describe(
-              'O que aconteceu na consolidação (item 6): o que você commitou — branch e mensagem —, ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Não commitar é resposta legítima; concluir sem dizer nada sobre isso, não. Diga também se rodou a suíte/verify e o que ela deu. `push` e merge nunca entram aqui: publicar é decisão do Jean, à parte.'
+              'O que aconteceu na consolidação (item 6): o que você commitou — branch e mensagem —, ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Não commitar é resposta legítima; concluir sem dizer nada sobre isso, não. Diga também se rodou a suíte/verify e o que ela deu. A PUBLICAÇÃO da branch da atividade (`git push`) acontece sozinha ao chamar esta ferramenta — não descreva isso aqui, o resultado dela vai anexado à sua resposta. O que continua sendo só do Jean é o merge em master/develop: isso não entra aqui.'
             )
         },
         async ({ resultado, consolidacao }) => {
           // Lido ANTES: `concluir` arquiva a pasta e a atividade deixa de ser a
           // ativa — depois disso não há mais de onde tirar título e slug.
           const a = atividades.obterAtiva()
+          // A condução entra no registro ANTES de fechar, para o historico.md
+          // fechar com o número certo (ver custos.ts) — é a última estimativa
+          // que existe antes do total_cost_usd real do fim do turno, então é
+          // a melhor que temos na hora de escrever a história.
+          const conducaoUsd = opts.custoDaConducaoUsd?.()
+          if (a && conducaoUsd !== undefined) {
+            atividades.registrarCustoConducao(conducaoUsd)
+          }
+
+          // A branch da atividade é PUBLICADA ao concluir (decisão do Jean,
+          // G8.8.8b) — é assim que ele testa fora desta máquina. O que
+          // continua sendo dele, sempre à parte, é o MERGE em master/develop
+          // (item 6 da metodologia revisado). Só existe branch para publicar
+          // quando a atividade tem `ambiente` (§ criarBranchDaAtividade); sem
+          // isso não há o que fazer aqui, e não é erro.
+          //
+          // Falha é RELATADA, nunca engolida: sem rede ou sem permissão no
+          // remoto não pode virar uma conclusão muda sobre o fato de que a
+          // branch não saiu desta máquina — é exatamente o silêncio que a
+          // decisão do Jean proíbe.
+          let publicacao = ''
+          if (a?.branch) {
+            const push = git(opts.projeto.pasta, ['push', '-u', 'origin', a.branch])
+            publicacao = push.ok
+              ? `\n\n**Publicação:** \`git push -u origin ${a.branch}\` — ${push.saida || 'ok'}`
+              : `\n\n**Publicação:** ⚠ FALHOU — \`git push -u origin ${a.branch}\`: ${push.saida || '(sem saída)'}. O merge em master/develop continua sendo do Jean, mas ele não consegue testar isto fora desta máquina até a publicação funcionar; relate isto sem tentar de novo sozinha se a causa não for óbvia (rede, credencial).`
+          }
+
           const r = atividades.concluir(resultado, consolidacao)
           if (!r.ok) return erro(r.mensagem)
           if (a) {
@@ -1232,10 +1665,14 @@ ${saida.value.resultado}`
                 `A atividade **${a.titulo}** foi concluída.\n\n` +
                 `**Consolidação:** ${consolidacao.trim().slice(0, 600)}\n\n` +
                 `**Resultado:** ${resultado.trim().slice(0, 600)}` +
-                (deriva ? `\n\n${deriva}` : '')
+                (deriva ? `\n\n${deriva}` : '') +
+                publicacao
             })
           }
-          return texto(r.mensagem)
+          // O resumo termina com ambiente/branch/base (quando há) e o roteiro
+          // de deploy — sempre TEXTO, nunca executado (Fase 6 do G.8.8a).
+          const extra = `${a ? infoAmbiente(opts, a) : ''}${publicacao}\n\n${lerRoteiroDeploy(opts.projeto.pasta)}`
+          return texto(`${r.mensagem}${extra}`)
         }
       ),
 
