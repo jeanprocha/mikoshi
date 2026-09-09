@@ -3,6 +3,8 @@ import App from '../App'
 import DockAtividade from '../ilha/DockAtividade'
 import Espelho from '../ilha/Espelho'
 import ToolCard from '../components/ToolCard'
+import MiniaturaCabine from '../components/MiniaturaCabine'
+import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useVitrine } from '../ilha/useVitrine'
 import { useTrabalho } from '../ilha/useTrabalho'
 import { TransporteProvider } from '../transporte/TransporteProvider'
@@ -143,6 +145,7 @@ function MesaAutenticada({ onTokenRecusado }: { onTokenRecusado: () => void }): 
   const [modelo, setModelo] = useState<string | null>(null)
   const vitrine = useVitrine()
   const trabalho = useTrabalho()
+  const cabine = useCabineMiniatura()
 
   useEffect(() => {
     return transporte.onEvent((evt) => {
@@ -150,6 +153,24 @@ function MesaAutenticada({ onTokenRecusado }: { onTokenRecusado: () => void }): 
       else if (evt.kind === 'session-init') setModelo(evt.model)
       else if (evt.kind === 'modelo-trocado') setModelo(evt.modelo)
     })
+  }, [transporte])
+
+  // A mesa conta como consumidor da miniatura (docs/G9-CABINE.md §4 9.3)
+  // enquanto a ABA está visível, não enquanto o componente está montado — a
+  // mesa fica aberta o dia inteiro numa aba do navegador do Jean, então é a
+  // visibilidade dela (minimizada, outra aba na frente) que decide se vale
+  // pagar o SSH da cabine, não o React desmontar (o que só aconteceria ao
+  // fechar a aba de vez, tarde demais para avisar o servidor educadamente).
+  useEffect(() => {
+    function avisar(): void {
+      transporte.observarCabine(document.visibilityState === 'visible')
+    }
+    avisar()
+    document.addEventListener('visibilitychange', avisar)
+    return () => {
+      document.removeEventListener('visibilitychange', avisar)
+      transporte.observarCabine(false)
+    }
   }, [transporte])
 
   // Token recusado (fechamento 4401, ver transporteWs.ts): não adianta
@@ -176,6 +197,7 @@ function MesaAutenticada({ onTokenRecusado }: { onTokenRecusado: () => void }): 
 
       <div className="mesa-colunas">
         <aside className="mesa-coluna mesa-esquerda">
+          <MiniaturaCabine quadro={cabine} />
           {trabalho.apelido ? (
             <Espelho
               apelido={trabalho.apelido}

@@ -66,7 +66,20 @@ export class MemoriaService {
   private diarioDir: string
   private procDir: string
 
-  constructor(raiz: string) {
+  /**
+   * `aoEscrever` é o gancho de "uma mente" (docs/G9-CABINE.md, Fase 7a, item
+   * 4): quem monta o app (`index.ts`) pode passar
+   * `sincronizarMente.criarDisparoComDebounce(...)` aqui para toda escrita
+   * (`lembrar`/`esquecer`/`anotarProcedimento`) agendar uma sincronização com
+   * a VPS, sem que `memoria.ts` precise saber o que é SSH ou o que é a
+   * conversa — só chama o callback. Opcional e sem efeito quando ausente,
+   * para não quebrar quem já instancia `new MemoriaService(raiz)` sem o
+   * segundo argumento.
+   */
+  constructor(
+    raiz: string,
+    private aoEscrever?: () => void
+  ) {
     this.perfilPath = join(raiz, 'perfil.md')
     this.diarioDir = join(raiz, 'diario')
     this.procDir = join(raiz, 'procedimentos')
@@ -155,6 +168,7 @@ export class MemoriaService {
     const linha = `- ${fato.trim()}\n`
     if (categoria === 'perfil') {
       appendFileSync(this.perfilPath, linha, 'utf8')
+      this.aoEscrever?.()
       return { arquivo: this.perfilPath }
     }
     const caminho = this.diarioPath(hojeISO())
@@ -162,6 +176,7 @@ export class MemoriaService {
       writeFileSync(caminho, `# ${hojeISO()}\n\n`, 'utf8')
     }
     appendFileSync(caminho, `- [${horaAgora()}] ${fato.trim()}\n`, 'utf8')
+    this.aoEscrever?.()
     return { arquivo: caminho }
   }
 
@@ -186,6 +201,7 @@ export class MemoriaService {
         tocados.push(caminho)
       }
     }
+    if (removidas > 0) this.aoEscrever?.()
     return { ok: removidas > 0, removidas, arquivos: tocados }
   }
 
@@ -209,6 +225,7 @@ export class MemoriaService {
     const caminho = join(this.procDir, `${slug}.md`)
     const conteudo = `# ${nome}\n\n${descricao.trim()}\n\n## Passos\n\n${passos.trim()}\n`
     writeFileSync(caminho, conteudo, 'utf8')
+    this.aoEscrever?.()
     return { arquivo: caminho, slug }
   }
 

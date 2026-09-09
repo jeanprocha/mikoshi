@@ -1,4 +1,7 @@
+import { useEffect } from 'react'
 import ToolCard from '../components/ToolCard'
+import MiniaturaCabine from '../components/MiniaturaCabine'
+import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useTransporte } from '../transporte/useTransporte'
 import type { EstadoVitrine } from './useVitrine'
 
@@ -23,7 +26,18 @@ function nomeCurto(ferramenta: string): string {
  */
 function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
   const transporte = useTransporte()
+  const cabine = useCabineMiniatura()
   const temPendencia = vitrine.pendencias.length > 0 || vitrine.lembrete != null
+
+  // A vitrine só existe montada enquanto o Jean está com o mouse em cima
+  // (`Ilha.tsx` desmonta ao sair do hover) — então mount/unmount JÁ É o par
+  // certo de "abriu"/"fechou" que docs/G9-CABINE.md §4 9.3 pede para o canal
+  // `cabine:observar`. Sem consumidor, `MiniaturaCabineService` não gasta
+  // um SSH sequer.
+  useEffect(() => {
+    transporte.observarCabine(true)
+    return () => transporte.observarCabine(false)
+  }, [transporte])
 
   return (
     <div
@@ -66,6 +80,13 @@ function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
           </p>
         )}
       </section>
+
+      {cabine && (
+        <section className="ilha-vitrine-zona">
+          <h2 className="ilha-vitrine-titulo">A CABINE</h2>
+          <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
+        </section>
+      )}
 
       {vitrine.atividade && (
         <section className="ilha-vitrine-zona">

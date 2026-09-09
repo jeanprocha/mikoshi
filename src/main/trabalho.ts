@@ -629,6 +629,21 @@ export class TrabalhoService {
     // "isto parece um segredo" que `computador.ts` já usa no PC do Jean.
     const cabineMjs = join(local, 'cabine.mjs')
     const bundleSegredo = join(local, 'segredo.bundle.mjs')
+    // A CONVERSA NA VPS (Fase 7a): `mesa.bundle.mjs` é o MESMO servidor da
+    // mesa que o app usa localmente (src/main/mesa.ts, sem mudança — ele já
+    // recebia `baseDir`/`diretorioEstatico` por parâmetro); `conversa.mjs`
+    // (hand-written, como `ambiente.mjs`) é quem sobe as duas metades sob
+    // `systemd --user` (`conversa.sh`, ao lado de `cabine.sh`).
+    const bundleMesa = join(local, 'mesa.bundle.mjs')
+    const bundleConversa = join(local, 'conversa.bundle.mjs')
+    const conversaMjs = join(local, 'conversa.mjs')
+    const conversaSh = join(local, 'conversa.sh')
+    // A cópia de `out/renderer` (a UI da mesa, compilada pelo `npm run
+    // build`) é OPCIONAL de propósito: nem toda etapa de desenvolvimento
+    // roda o build do renderer antes de subir a ponte, e sem essa pasta a
+    // conversa da VPS ainda funciona por WebSocket puro (só a página HTML
+    // que falta). `existsSync` decide se o bloco de cópia roda, mais abaixo.
+    const outRendererDir = join(this.opts.raizProjeto, 'out', 'renderer')
     // Falha ALTA e explicada, nunca silenciosa: sem o envelope a sessão
     // destacada subiria sem juiz de permissão, e sem o bundle da arquiteta ela
     // subiria sem ferramenta nenhuma. `npm run build:ponte` roda sozinho no
@@ -639,7 +654,9 @@ export class TrabalhoService {
       [bundleArquiteta, 'src/main/arquiteta.ts'],
       [bundleMetodologia, 'src/main/metodologia.ts'],
       [bundleAmbientes, 'src/main/ambientes.ts'],
-      [bundleSegredo, 'src/main/segredo.ts']
+      [bundleSegredo, 'src/main/segredo.ts'],
+      [bundleMesa, 'src/main/mesa.ts'],
+      [bundleConversa, 'src/main/conversa.ts']
     ]) {
       if (!existsSync(caminho)) {
         throw new Error(
@@ -692,6 +709,11 @@ export class TrabalhoService {
         cabineProva,
         cabineMjs,
         bundleSegredo,
+        // A conversa na VPS (Fase 7a) — ver o comentário acima.
+        bundleMesa,
+        bundleConversa,
+        conversaMjs,
+        conversaSh,
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }
@@ -702,10 +724,38 @@ export class TrabalhoService {
         '-o',
         'BatchMode=yes',
         host,
-        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh ${PONTE_REMOTA}/vpn.sh ${PONTE_REMOTA}/cabine.sh`
+        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh ${PONTE_REMOTA}/vpn.sh ${PONTE_REMOTA}/cabine.sh ${PONTE_REMOTA}/conversa.sh`
       ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true }
     )
+
+    // A cópia de `out/renderer` (Fase 7a, item 2) — só quando existe
+    // localmente (ver o comentário de `outRendererDir` acima). `scp -r`
+    // manda a pasta inteira com o nome `renderer`; o `mv` por SSH é o que a
+    // deixa com o nome que `conversa.mjs` espera (`~/mikoshi-ponte/mesa`) —
+    // evita a ambiguidade de `scp -r origem/. destino/` (o comportamento do
+    // trailing `/.` varia entre implementações de scp).
+    if (existsSync(outRendererDir)) {
+      await execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', host, `rm -rf ${PONTE_REMOTA}/renderer`],
+        { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+      )
+      await execFileAsync(
+        'scp',
+        ['-o', 'BatchMode=yes', '-r', outRendererDir, `${host}:${PONTE_REMOTA}/renderer`],
+        { timeout: Math.max(SCP_TIMEOUT_MS, 120_000), windowsHide: true }
+      )
+      await execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', host, `rm -rf ${PONTE_REMOTA}/mesa && mv ${PONTE_REMOTA}/renderer ${PONTE_REMOTA}/mesa`],
+        { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+      )
+    } else {
+      this.opts.log.write('ponte-sem-renderer', {
+        motivo: `${outRendererDir} não existe — rode 'npm run build' antes para a mesa da VPS servir a UI`
+      })
+    }
 
     const { stdout } = await execFileAsync(
       'ssh',

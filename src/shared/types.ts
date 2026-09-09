@@ -150,6 +150,25 @@ export type MikoshiEvent =
    * para pintar a faixa do topo; a Ilha (transporte IPC) nunca o recebe.
    */
   | { kind: 'transporte'; estado: 'conectado' | 'desconectado' | 'recusado' }
+  /**
+   * Miniatura ao vivo da cabine (docs/G9-CABINE.md §4 9.3) — 320px por
+   * padrão, a cada ~2s enquanto há consumidor (a vitrine aberta ou a mesa
+   * visível) e a cabine não está ociosa. `ausente: true` é o sinal de "parei
+   * de mandar quadro, a cabine está ociosa" (ver `src/main/miniaturaCabine.ts`)
+   * — sem ele a UI teria de inventar um timeout próprio para saber quando
+   * sumir com a imagem congelada em vez de ler o mesmo dado que decidiu parar.
+   */
+  | { kind: 'cabine-miniatura'; ausente: true }
+  | {
+      kind: 'cabine-miniatura'
+      ausente?: false
+      jpegBase64: string
+      largura: number
+      altura: number
+      url: string
+      titulo: string
+      em: number
+    }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -210,6 +229,24 @@ export type MikoshiApi = {
   pedirDocAtividade: (apelido: string, tipo: 'atividade' | 'overview') => void
   /** "Assumir" (docs/G7.8-PALCO.md §7.8.6): fecha os painéis, interrompe a sessão dela se estiver rodando, e abre o terminal retomando a mesma sessão — operar é sair da Mikoshi. */
   assumirTrabalho: (apelido: string) => void
+
+  // --- A cabine (docs/G9-CABINE.md §4 9.3) ---
+  /**
+   * A vitrine aberta ou a mesa visível chamam isto para dizer que alguém
+   * está olhando — é o que liga/desliga o laço de `MiniaturaCabineService`
+   * do lado do main (custo zero sem consumidor). Cada lado manda o par
+   * certo: `true` ao montar/ficar visível, `false` ao desmontar/ficar
+   * oculto.
+   */
+  observarCabine: (ativo: boolean) => void
+  /**
+   * "Assumir a cabine" (docs/G9-CABINE.md §4 9.3): só a Ilha implementa de
+   * verdade (precisa de `shell.openExternal` do Electron) — a mesa mostra
+   * "assumir pelo PC" em vez de expor este botão, porque o túnel SSH que
+   * abre o noVNC é sempre o do PC do Jean, nunca o do navegador de onde a
+   * mesa é servida.
+   */
+  assumirCabine: () => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */

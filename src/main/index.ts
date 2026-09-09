@@ -37,6 +37,8 @@ import { carregarPersona, frasesDeReconhecimento, sortearFrase } from './persona
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
+import { MiniaturaCabineService } from './miniaturaCabine'
+import { TunelCabine } from './tunelCabine'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
 // [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
@@ -70,6 +72,10 @@ let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
 let reflexao: ReflexaoDiaria | null = null
 let contexto: ContextoService | null = null
+/** A miniatura ao vivo da cabine (docs/G9-CABINE.md §4 9.3) — null até `app.whenReady()` ligar o laço. */
+let miniaturaCabine: MiniaturaCabineService | null = null
+/** O túnel SSH para o noVNC (docs/G9-CABINE.md §4 9.3, "assumir a cabine") — morto no `before-quit`. */
+let tunelCabine: TunelCabine | null = null
 /** Como a Mikoshi se autentica — definido no boot (ver env.ts). */
 let modoAuth: ModoAuth = 'nenhum'
 /** Avisos de lembrete calados pelo modo discreto — falam quando ele acaba (docs/G5 §1.3). */
@@ -615,6 +621,18 @@ ${aviso.texto}`,
   // abrir a Mikoshi tem que ser reencontrar o trabalho, não perdê-lo de vista.
   // Sem `await`: são idas ao servidor, e nada da abertura depende delas.
   void trabalho.reconectarTudo()
+
+  // A miniatura ao vivo da cabine (docs/G9-CABINE.md §4 9.3, Fase 4 do G.9):
+  // usa o MESMO `trabalho.cabine` que as ferramentas dela chamam — nenhum
+  // segundo cliente SSH. Fica parada (custo zero) até a vitrine ou a mesa
+  // avisarem, pelo canal `cabine:observar`, que alguém está olhando.
+  miniaturaCabine = new MiniaturaCabineService({
+    cabine: trabalho.cabine,
+    emit: emitToRenderer,
+    log: auditoria
+  })
+  tunelCabine = new TunelCabine({ log: auditoria })
+
   const estadoSessao = new EstadoSessao(estadoPath)
 
   // Bloco F: ao fim do dia, promove fatos do diário para o perfil sozinha —
@@ -911,6 +929,27 @@ ${aviso.texto}`,
       if (typeof payload === 'string' && payload) void trabalho.assumir(payload)
     },
 
+    // --- A cabine (docs/G9-CABINE.md §4 9.3) ---
+    // Permitido pelo WS (não é só-local): a vitrine manda pelo IPC, a mesa
+    // pelo WebSocket quando a aba fica visível/oculta — os dois caem no
+    // mesmo contador de `MiniaturaCabineService.observar`.
+    'cabine:observar': (payload) => {
+      miniaturaCabine?.observar(payload === true)
+    },
+
+    // Só-local (ver CANAIS_SO_LOCAIS abaixo): precisa de `shell.openExternal`,
+    // que só existe dentro do Electron. Garante o túnel SSH (reaproveitado se
+    // já vivo) e só então abre o noVNC — com uma folga curta na primeira vez,
+    // para o `ssh -N -L` terminar o handshake antes do navegador tentar.
+    'trabalho:assumir-cabine': () => {
+      const abriuAgora = tunelCabine?.garantir() ?? false
+      const abrirNoVnc = (): void => {
+        shell.openExternal('http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale')
+      }
+      if (abriuAgora) setTimeout(abrirNoVnc, 1000)
+      else abrirNoVnc()
+    },
+
     // async porque a .IA do projeto pode morar noutra máquina (G.8 §0.3):
     // ler o doc da atividade passou a ser ida por SSH, não leitura de disco.
     'atividade:pedir-doc': async (payload) => {
@@ -1065,7 +1104,8 @@ ${aviso.texto}`,
     'voz:ambiente',
     'voz:pc-capturado',
     'config:autostart',
-    'config:pedir-autostart'
+    'config:pedir-autostart',
+    'trabalho:assumir-cabine'
   ])
 
   for (const canal of Object.keys(despacho)) {
@@ -1110,6 +1150,9 @@ ${aviso.texto}`,
 
 app.on('before-quit', () => {
   saindoDeVerdade = true
+  // O túnel do noVNC (docs/G9-CABINE.md §4 9.3) — um `ssh -N` órfão não
+  // serve para nada sem o resto do Mikoshi de pé.
+  tunelCabine?.encerrar()
 })
 
 app.on('will-quit', () => {
@@ -1118,6 +1161,7 @@ app.on('will-quit', () => {
   reflexao?.parar()
   contexto?.parar()
   mesa?.parar()
+  miniaturaCabine?.destruir()
 })
 
 app.on('window-all-closed', () => {

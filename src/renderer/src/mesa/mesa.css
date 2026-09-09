@@ -98,6 +98,20 @@
   overflow-y: auto;
 }
 
+/* A miniatura da cabine (docs/G9-CABINE.md §4 9.3) entra ACIMA do Espelho,
+   sem herdar o `height:100%` que o Espelho precisa para preencher a coluna
+   inteira — só o último filho estica; a miniatura fica do tamanho do
+   próprio conteúdo. */
+.mesa-esquerda {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mesa-esquerda > *:last-child {
+  flex: 1;
+  min-height: 0;
+}
+
 .mesa-direita {
   display: flex;
   flex-direction: column;

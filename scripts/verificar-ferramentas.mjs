@@ -13,11 +13,27 @@
  */
 import { readFileSync } from 'fs'
 
-const ferramentasSrc = readFileSync('src/main/ferramentas.ts', 'utf8')
 const riscoSrc = readFileSync('src/main/risco.ts', 'utf8')
 
-// Nomes declarados em ferramentas.ts: tool('nome', ...)
-const declaradas = [...ferramentasSrc.matchAll(/^\s{6}tool\(\s*\n?\s*'([a-z_]+)'/gm)].map(
+/**
+ * Desde 2026-09-09 (docs/G9-CABINE.md, Fase 7a) oito ferramentas da cabine e
+ * três de memória saíram de `ferramentas.ts` para `ferramentasCabine.ts` e
+ * `ferramentasMemoria.ts` — a conversa que roda na VPS reaproveita as mesmas
+ * (não duplica, §0.3.2). Este script precisa ler os TRÊS arquivos para achar
+ * toda `tool('nome', ...)` que `ferramentas.ts` acaba registrando, direto ou
+ * por spread (`...criarFerramentasCabine(...)`). A indentação deixou de ser
+ * fixa em 6 espaços (os dois arquivos novos indentam a 4), então o padrão
+ * não ancora mais na coluna — só exige que `tool(` comece uma linha.
+ */
+const ARQUIVOS_COM_FERRAMENTAS = [
+  'src/main/ferramentas.ts',
+  'src/main/ferramentasCabine.ts',
+  'src/main/ferramentasMemoria.ts'
+]
+const fontesFerramentas = ARQUIVOS_COM_FERRAMENTAS.map((f) => readFileSync(f, 'utf8')).join('\n')
+
+// Nomes declarados nos três arquivos: tool('nome', ...)
+const declaradas = [...fontesFerramentas.matchAll(/^\s*tool\(\s*\n?\s*'([a-z_]+)'/gm)].map(
   (m) => `mcp__mikoshi__${m[1]}`
 )
 

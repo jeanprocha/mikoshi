@@ -29,7 +29,12 @@ const CANAL = {
   interromperTrabalho: 'trabalho:interromper',
   recadoTrabalho: 'trabalho:recado',
   pedirDocAtividade: 'atividade:pedir-doc',
-  assumirTrabalho: 'trabalho:assumir'
+  assumirTrabalho: 'trabalho:assumir',
+  observarCabine: 'cabine:observar',
+  // soLocal no servidor (precisa de `shell.openExternal`) — implementado
+  // aqui só para o tipo `Transporte` ficar completo; a mesa nunca chama isto
+  // (mostra "assumir pelo PC" em vez do botão, ver `MiniaturaCabine.tsx`).
+  assumirCabine: 'trabalho:assumir-cabine'
 } as const
 
 /** ArrayBuffer não atravessa `JSON.stringify` — vira base64, como o preload já faz com Uint8Array no bridge do Electron. */
@@ -193,6 +198,8 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     recadoTrabalho: (apelido, texto) => enviar(CANAL.recadoTrabalho, { apelido, texto }),
     pedirDocAtividade: (apelido, tipo) => enviar(CANAL.pedirDocAtividade, { apelido, tipo }),
     assumirTrabalho: (apelido) => enviar(CANAL.assumirTrabalho, apelido),
+    observarCabine: (ativo) => enviar(CANAL.observarCabine, ativo),
+    assumirCabine: () => enviar(CANAL.assumirCabine),
     onEvent: (cb) => {
       ouvintes.add(cb)
       return () => ouvintes.delete(cb)

@@ -66,6 +66,12 @@ const mikoshi: MikoshiApi = {
   assumirTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:assumir', apelido)
   },
+  observarCabine: (ativo) => {
+    ipcRenderer.send('cabine:observar', ativo)
+  },
+  assumirCabine: () => {
+    ipcRenderer.send('trabalho:assumir-cabine')
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)

@@ -189,6 +189,69 @@
   color: #f2c94c;
 }
 
+/* A miniatura da cabine (docs/G9-CABINE.md §4 9.3) — compartilhada pela
+   vitrine (`Vitrine.tsx`) e pela mesa (`Mesa.tsx`, que importa este
+   arquivo). Moldura plana em Grafite (Regra do Plano por Padrão do
+   DESIGN.md); o pulso é o único movimento, e só quando um quadro novo chega. */
+.cabine-miniatura {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cabine-miniatura-moldura {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  padding: 0;
+  border: 1px solid #27272a;
+  border-radius: 8px;
+  overflow: hidden;
+  background: transparent;
+  line-height: 0;
+}
+button.cabine-miniatura-moldura {
+  cursor: pointer;
+}
+.cabine-miniatura-img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+/* O "está ao vivo agora": um anel ciano que aparece e desaparece em meio
+   segundo, remontado (via `key`) a cada quadro novo — nunca decoração
+   contínua, só o instante em que um quadro de verdade chegou. */
+.cabine-miniatura-pulso {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  animation: cabine-pulso-quadro 500ms ease-out;
+}
+@keyframes cabine-pulso-quadro {
+  0% {
+    box-shadow: inset 0 0 0 2px rgba(56, 195, 245, 0.55);
+  }
+  100% {
+    box-shadow: inset 0 0 0 2px rgba(56, 195, 245, 0);
+  }
+}
+.cabine-miniatura-rotulo {
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  color: #71717a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+.cabine-miniatura-assumir {
+  margin: 0;
+  font-size: 10px;
+  color: #52525b;
+}
+
 /* As pastilhas de fase, na linguagem do DESIGN.md (Verde Feito / Dourado de
    Trabalho a 18% — não os emerald/amber do Tailwind, dívida anotada lá). */
 .ilha-vitrine-fases {

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import type { MikoshiEvent } from '../shared/types'
-import { registrar } from './confirmacoes'
+import type { AlvoClique, ClienteCabine, RespostaClique } from './ferramentasCabine'
 import type { AuditLog } from './logger'
 
 /**
@@ -9,10 +9,15 @@ import type { AuditLog } from './logger'
  * A cabine é o computador DELA na VPS (Xvfb + Chromium persistente, ver
  * `ponte/cabine.mjs`). Este arquivo não sabe nada de Electron de propósito —
  * é chamado de dentro de `ferramentas.ts`/`trabalho.ts`, que já são o main
- * process, mas nada aqui importa `electron`: só `child_process` e os mesmos
- * dois colaboradores que `computador.ts` usa para o PC do Jean
- * (`confirmacoes.ts` e `AuditLog`), nenhum dos dois com dependência de
- * Electron.
+ * process, mas nada aqui importa `electron`: só `child_process` e `AuditLog`
+ * (`./logger`), sem dependência de Electron.
+ *
+ * Desde a Fase 7a do G.9 (docs/G9-CABINE.md, "a conversa na VPS", 2026-09-09)
+ * este arquivo não decide mais COMO confirmar um clique perigoso — só REPORTA
+ * que precisa (ver o comentário de `CabineService` abaixo e
+ * `ferramentasCabine.ts`), porque agora existem dois hospedeiros possíveis
+ * (o PC, com o cartão de sempre; a conversa na VPS, com a pergunta pela
+ * mesa) e só a camada de cima sabe qual dos dois é.
  *
  * ## Por que SSH a cada chamada, e não um túnel `-L` persistente
  *
@@ -46,8 +51,6 @@ const TIMEOUT_PADRAO_MS = 20_000
 /** `ver`/`navegar` esperam o Chromium carregar página — folga maior. */
 const TIMEOUT_LONGO_MS = 35_000
 
-const CONFIRMACAO_TIMEOUT_MS = 5 * 60_000
-
 /** As únicas rotas que o daemon expõe — nunca formar o endpoint a partir de texto livre. */
 const ROTAS = [
   'ver',
@@ -62,11 +65,6 @@ const ROTAS = [
 ] as const
 type Rota = (typeof ROTAS)[number]
 
-export type AlvoClique =
-  | { x: number; y: number }
-  | { seletor: string }
-  | { texto: string }
-
 export type RespostaDaemon = { ok: boolean; erro?: string; [chave: string]: unknown }
 
 /** Injetável para teste (`scripts/testar-cabine.mjs`): substitui o transporte SSH por uma chamada direta ao daemon falso. */
@@ -74,6 +72,15 @@ export type ChamarDaemon = (rota: Rota, corpo: Record<string, unknown>) => Promi
 
 export type DepsCabine = {
   log: AuditLog
+  /**
+   * Não é mais usado AQUI DENTRO desde a Fase 7a (o `tool-request` do clique
+   * perigoso agora nasce em `ferramentas.ts`, via `confirmar` injetado em
+   * `criarFerramentasCabine`) — mas continua fazendo parte do contrato
+   * porque `trabalho.ts` (fora do escopo desta etapa) monta este objeto com
+   * `{ log: opts.log, emit: opts.emit }`, e os dois já vinham do mesmo lugar
+   * que o resto do app usa para emitir evento. Removê-lo exigiria mexer em
+   * `trabalho.ts`, que não é desta entrega.
+   */
   emit: (evt: MikoshiEvent) => void
   /** Só para teste seco — produção sempre usa o SSH real (default abaixo). */
   chamar?: ChamarDaemon
@@ -165,10 +172,25 @@ async function chamarPorSsh(rota: Rota, corpo: Record<string, unknown>, timeoutM
  * persistente que ela opera sozinha, para tudo que é navegador, contas e
  * pesquisa — o PC do Jean (`ComputadorService`) continua sendo só para o
  * desktop LOCAL dele.
+ *
+ * `implements ClienteCabine`: este é o lado SSH do porto definido em
+ * `ferramentasCabine.ts` (Fase 7a do G.9) — usado pelo app no Windows, que
+ * fala com o daemon da VPS a distância. `ClienteCabineLocal` é o outro lado,
+ * HTTP direto, usado pela conversa que já roda NA VPS. As oito ferramentas
+ * MCP (`ver_cabine`, `clicar_na_cabine`, ...) não sabem qual dos dois estão
+ * chamando — só enxergam `ClienteCabine`.
+ *
+ * Até 2026-09-09 `clicar` decidia sozinho COMO perguntar ao Jean quando o
+ * alvo parecia perigoso (a fila de `confirmacoes.ts` + o evento
+ * `tool-request`, os únicos que fazem sentido dentro do Electron no PC dele).
+ * Isso presumia um único hospedeiro. Agora `clicar` só REPORTA
+ * `precisaConfirmacao` (o daemon já diz isso) e devolve — quem decide COMO
+ * confirmar é a camada de cima (`criarFerramentasCabine`, via `confirmar`
+ * injetado), porque só ela sabe se está rodando no PC (cartão de sempre) ou
+ * na VPS (pergunta pela mesa, item 3 da Fase 7a).
  */
-export class CabineService {
+export class CabineService implements ClienteCabine {
   private chamar: ChamarDaemon
-  private proximoId = 1
 
   constructor(private deps: DepsCabine) {
     this.chamar = deps.chamar ?? ((rota, corpo) => chamarPorSsh(rota, corpo, TIMEOUT_PADRAO_MS))
@@ -193,30 +215,24 @@ export class CabineService {
   }
 
   /**
-   * Clica na cabine. Se o daemon disser que o alvo parece "enviar, publicar,
-   * pagar..." (docs/G9-CABINE.md §5), abre o MESMO cartão de confirmação que
-   * `controlar_o_pc` usa no PC do Jean e só repete o clique se ele aprovar —
-   * é o botão "enviar" continuando dele, mesmo a cabine sendo dela.
+   * Clica na cabine. Quando o daemon reconhece que o alvo parece "enviar,
+   * publicar, pagar..." (docs/G9-CABINE.md §5), devolve `precisaConfirmacao`
+   * SEM clicar — quem decide como perguntar ao Jean e como refazer a chamada
+   * com `confirmado: true` é `criarFerramentasCabine` (ferramentasCabine.ts),
+   * não este cliente (ver o comentário da classe acima).
    */
-  async clicar(alvo: AlvoClique): Promise<{ ok: boolean; mensagem: string }> {
-    let r = await this.chamar('clicar', alvo as unknown as Record<string, unknown>)
+  async clicar(alvo: AlvoClique, confirmado = false): Promise<RespostaClique> {
+    const corpo = { ...(alvo as unknown as Record<string, unknown>), ...(confirmado ? { confirmado: true } : {}) }
+    const r = await this.chamar('clicar', corpo)
     if (!r.ok) return { ok: false, mensagem: r.erro ?? 'não consegui clicar.' }
-
     if (r.precisaConfirmacao) {
-      const alvoTexto = String(r.alvo ?? '(alvo sem texto identificado)')
-      const aprovado = await this.confirmar(
-        'clicar_na_cabine',
-        alvo as unknown as Record<string, unknown>,
-        `🖱 Clicar em "${alvoTexto}" na cabine`,
-        `este alvo parece mandar, publicar ou pagar algo — a cabine é dela, mas isso é decisão sua`
-      )
-      if (!aprovado) {
-        return { ok: false, mensagem: `O Jean não autorizou o clique em "${alvoTexto}" — nada foi feito.` }
+      return {
+        ok: true,
+        mensagem: 'este clique precisa da confirmação do Jean.',
+        precisaConfirmacao: true,
+        alvoTexto: String(r.alvo ?? '(alvo sem texto identificado)')
       }
-      r = await this.chamar('clicar', { ...(alvo as unknown as Record<string, unknown>), confirmado: true })
-      if (!r.ok) return { ok: false, mensagem: r.erro ?? 'não consegui clicar.' }
     }
-
     return { ok: true, mensagem: String(r.mensagem ?? 'Cliquei.') }
   }
 
@@ -268,40 +284,5 @@ export class CabineService {
   private chamarLongo(rota: Rota, corpo: Record<string, unknown>): Promise<RespostaDaemon> {
     if (this.deps.chamar) return this.deps.chamar(rota, corpo)
     return chamarPorSsh(rota, corpo, TIMEOUT_LONGO_MS)
-  }
-
-  /** O mesmo cartão de confirmação que `computador.ts` usa (docs/G9-CABINE.md §5). */
-  private async confirmar(
-    toolName: string,
-    input: Record<string, unknown>,
-    displayName: string,
-    motivo: string
-  ): Promise<boolean> {
-    const id = `cabine-${this.proximoId++}`
-    this.deps.log.write('cabine-confirmacao-pedido', { id, toolName, input })
-    this.deps.emit({
-      kind: 'tool-request',
-      request: { id, toolName, input, displayName, description: motivo, motivo }
-    })
-
-    const aprovado = await new Promise<boolean>((resolve) => {
-      // `cancelar` só é CHAMADO dentro de `settle`, nunca antes — por isso dá
-      // para declará-lo com `const` mesmo sendo referenciado (via closure)
-      // por uma função definida antes dele: `settle` só roda depois que
-      // `registrar()` já devolveu, seja pelo timeout (agendado só na linha
-      // seguinte) seja pela resposta do Jean (que não pode chegar antes de
-      // `registrar` ter sido chamado).
-      const settle = (v: boolean): void => {
-        cancelar()
-        clearTimeout(temporizador)
-        resolve(v)
-      }
-      const cancelar = registrar(id, settle)
-      const temporizador = setTimeout(() => settle(false), CONFIRMACAO_TIMEOUT_MS)
-    })
-
-    this.deps.log.write('cabine-confirmacao-decisao', { id, toolName, aprovado })
-    this.deps.emit({ kind: 'tool-resolved', id, approved: aprovado })
-    return aprovado
   }
 }
