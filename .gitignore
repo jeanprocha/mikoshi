@@ -35,6 +35,7 @@ memoria/
 # sidecar de voz: ambiente, modelos e áudio são pesados e reprodutíveis
 voice/.venv/
 voice/.venv-qwen/
+voice/.venv-chatterbox/
 voice/modelos/
 voice/samples/
 __pycache__/
