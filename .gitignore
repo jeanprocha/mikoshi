@@ -57,3 +57,7 @@ tsconfig.web.tsbuildinfo
 # A heuristica de segredo compilada para a VPS (G.9.2, cabine.mjs importa). Derivado de src/main/segredo.ts, mesmo motivo dos bundles acima.
 ponte/segredo.bundle.mjs
 dist-teste-manual/
+
+# A mesa e a conversa compiladas para a VPS (G.9.5b). Derivados de src/main/mesa.ts e conversa.ts.
+ponte/mesa.bundle.mjs
+ponte/conversa.bundle.mjs
