@@ -37,12 +37,24 @@
  * sentido no Electron do PC (`voz:*`, `janela:*`, `autostart`) simplesmente
  * não têm entrada aqui — `ServidorMesa` já loga e ignora canal desconhecido
  * (`mesa-canal-desconhecido`), sem derrubar a conexão.
+ *
+ * A TERCEIRA metade, Fase 7b (docs/G9-CABINE.md §4 9.5 "Servir e
+ * proteger"): `Autenticacao` (`ponte/autenticacao.bundle.mjs`, de
+ * `src/main/autenticacao.ts`) planta dois ganchos na MESMA `ServidorMesa` —
+ * `tratarRota` (as rotas `/auth/*`, inclusive `GET /auth/estado`) e
+ * `autenticar` (o cookie de sessão da passkey, aceito no upgrade do
+ * WebSocket ALÉM do token, nunca no lugar dele). Sem
+ * `~/mikoshi-conversa/dominio.txt` a passkey fica desligada sozinha —
+ * `Autenticacao.estado()` devolve `{ passkey: false }`, o gancho `autenticar`
+ * nunca aprova nada, e a mesa da VPS continua exatamente como na Fase 7a:
+ * só o token.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ServidorMesa } from './mesa.bundle.mjs'
 import { criarConversaService, responder } from './conversa.bundle.mjs'
+import { Autenticacao } from './autenticacao.bundle.mjs'
 
 const HOME = process.env.HOME || homedir()
 const BASE = join(HOME, 'mikoshi-conversa')
@@ -144,18 +156,34 @@ const despacho = {
   }
 }
 
+// A autenticação (Fase 7b) mora em `~/mikoshi-conversa` — o MESMO `baseDir`
+// da mesa, porque `dominio.txt`/`passkeys.json`/`sessoes.json`/
+// `sessao-segredo` são exatamente os arquivos que o LEIA-ME-MESA.md pede
+// para o Jean olhar quando quiser revogar ou reconfigurar, e não há por que
+// espalhar isso numa segunda pasta.
+const autenticacao = new Autenticacao({ baseDir: BASE, log: { write: log } })
+
 mesa = new ServidorMesa({
   baseDir: BASE,
   diretorioEstatico: MESA_ESTATICO_DIR,
   despacho,
   canaisSoLocais: new Set(),
-  log: { write: log }
+  log: { write: log },
+  autenticar: (req) => autenticacao.autenticar(req),
+  tratarRota: (req, res) => autenticacao.manipular(req, res)
 })
 mesa.iniciar()
 
 if (!existsSync(MESA_ESTATICO_DIR)) {
   log('conversa-aviso', {
     mensagem: `${MESA_ESTATICO_DIR} não existe — a mesa da VPS vai responder 404 para a página, mas o WebSocket funciona. Rode 'npm run build' no repositório e reimplante a ponte para servir a UI.`
+  })
+}
+
+if (!autenticacao.estado().passkey) {
+  log('passkey-desligada-sem-dominio', {
+    mensagem:
+      'sem ~/mikoshi-conversa/dominio.txt — a mesa da VPS só aceita token, como antes da Fase 7b. Veja ponte/LEIA-ME-MESA.md para apontar um domínio.'
   })
 }
 

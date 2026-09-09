@@ -239,6 +239,52 @@
   cursor: default;
 }
 
+/* O campo servidor (Fase 7b, docs/G9-CABINE.md §4 9.5, "o bolso") — o
+   mesmo cartão de login, um campo a mais no topo, discreto (fonte
+   monoespaçada pequena, sem destaque de cor) porque na maioria das visitas
+   ninguém precisa mexer nele: o padrão (`location.host`) já está certo. */
+.mesa-login-servidor {
+  display: flex;
+}
+.mesa-login-input-servidor {
+  flex: 1;
+  font-size: 12px;
+  padding: 8px 12px;
+  color: #a1a1aa;
+}
+
+/* Botão secundário ("cadastrar passkey"): mesma forma do botão primário,
+   fundo transparente com borda — ação menos frequente, não deveria competir
+   visualmente com "entrar". */
+.mesa-login-botao-secundario {
+  background: transparent;
+  border: 1px solid #3f3f46;
+  color: #d4d4d8;
+}
+.mesa-login-botao-secundario:hover {
+  background: #27272a;
+}
+
+.mesa-login-cadastro {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid #27272a;
+}
+
+.mesa-login-mensagem {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.mesa-login-mensagem-erro {
+  color: #ff8130;
+}
+.mesa-login-mensagem-aviso {
+  color: #34d17b;
+}
+
 /* Abaixo de ~960px as três colunas não cabem lado a lado — empilha o chat
    primeiro (é o que importa mais) e o espelho/pendências vêm depois, cada
    um com uma altura própria em vez de disputar 100% de uma coluna que não

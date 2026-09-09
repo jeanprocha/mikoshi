@@ -690,7 +690,8 @@ export class TrabalhoService {
       [bundleAmbientes, 'src/main/ambientes.ts'],
       [bundleSegredo, 'src/main/segredo.ts'],
       [bundleMesa, 'src/main/mesa.ts'],
-      [bundleConversa, 'src/main/conversa.ts']
+      [bundleConversa, 'src/main/conversa.ts'],
+      [join(local, 'autenticacao.bundle.mjs'), 'src/main/autenticacao.ts']
     ]) {
       if (!existsSync(caminho)) {
         throw new Error(
@@ -748,6 +749,15 @@ export class TrabalhoService {
         bundleConversa,
         conversaMjs,
         conversaSh,
+        // A porta na internet (Fase 7b): o bundle da autenticação (passkey,
+        // sessão assinada) que `conversa.mjs` importa, o CLI que gera o
+        // código de cadastro, e o modelo do Caddyfile que `conversa.sh
+        // caddy-instalar` preenche com o domínio. Nenhum dos três abre porta
+        // sozinho — sem `~/mikoshi-conversa/dominio.txt` a passkey fica
+        // desligada e o Caddy fica instalado mas inativo.
+        join(local, 'autenticacao.bundle.mjs'),
+        join(local, 'cadastrar-passkey.mjs'),
+        join(local, 'Caddyfile'),
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }
@@ -758,7 +768,7 @@ export class TrabalhoService {
         '-o',
         'BatchMode=yes',
         host,
-        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh ${PONTE_REMOTA}/vpn.sh ${PONTE_REMOTA}/cabine.sh ${PONTE_REMOTA}/conversa.sh`
+        `chmod +x ${PONTE_REMOTA}/rodar-sessao.sh ${PONTE_REMOTA}/rodar-arquiteta.sh ${PONTE_REMOTA}/memoria.sh ${PONTE_REMOTA}/vpn.sh ${PONTE_REMOTA}/cabine.sh ${PONTE_REMOTA}/conversa.sh ${PONTE_REMOTA}/cadastrar-passkey.mjs`
       ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true }
     )

@@ -6,10 +6,16 @@
     <title>Mikoshi · Mesa</title>
     <!-- Servida pelo servidor da mesa (src/main/mesa.ts, docs/G9-CABINE.md
          §4 9.5) — sem contextBridge, sem ipcRenderer: é uma página de
-         navegador comum, não uma janela do Electron. -->
+         navegador comum, não uma janela do Electron. `connect-src` inclui
+         `http:`/`https:` (não só `'self'`) desde a Fase 7b: o bolso
+         (Capacitor) serve este MESMO arquivo de uma origem local e fala com
+         o campo "servidor" (a VPS) por HTTP/WS — origem diferente da que
+         serviu a página. Quem decide qual servidor é confiável continua
+         sendo o Jean, digitando o host; o CSP só evita injeção de script
+         (`script-src 'self'`), não amarra o destino da rede. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss: http: https:"
     />
   </head>
 

@@ -43,6 +43,32 @@ export type ConfigMesa = {
   log: { write: (evento: string, dados?: Record<string, unknown>) => void }
   /** Só o teste seco passa isto (0 = porta efêmera escolhida pelo SO). */
   porta?: number
+  /**
+   * Prefixo de URL sob o qual os arquivos estáticos respondem (Fase 7b,
+   * docs/G9-CABINE.md §4 9.5). Ausente = `'/'`, o comportamento de sempre.
+   * Existe para `ponte/conversa.mjs` poder plugar `/auth/*` (via
+   * `tratarRota`, abaixo) sem depender de nenhuma coincidência de nomes de
+   * arquivo dentro de `diretorioEstatico` — hoje nenhum dos dois lados
+   * (PC, VPS sem domínio) precisa mudar o padrão.
+   */
+  caminhoEstatico?: string
+  /**
+   * Gancho de autenticação por sessão (Fase 7b) — chamado no upgrade do
+   * WebSocket quando o `?token=` da URL não bateu. Ausente = comportamento
+   * de sempre (só o token decide). Presente = mais uma porta de entrada
+   * ALÉM do token, nunca no lugar dele (o PC nunca configura isto; só
+   * `ponte/conversa.mjs`, com `Autenticacao.autenticar` de
+   * `src/main/autenticacao.ts`, valida o cookie de sessão da passkey).
+   */
+  autenticar?: (req: IncomingMessage) => boolean | Promise<boolean>
+  /**
+   * Rotas extra tratadas ANTES do arquivo estático (Fase 7b): devolve
+   * `true` quando tratou a requisição (a mesa não tenta servir arquivo
+   * nenhum) — é como `ponte/conversa.mjs` planta `/auth/*` no MESMO
+   * servidor HTTP da mesa, sem abrir uma segunda porta (mesma decisão de
+   * "Caddy único" da 9.5, agora um nível abaixo).
+   */
+  tratarRota?: (req: IncomingMessage, res: ServerResponse) => boolean | Promise<boolean>
 }
 
 const TABELA_MIME: Record<string, string> = {
@@ -117,18 +143,19 @@ export class ServidorMesa {
         socket.destroy()
         return
       }
-      const token = url.searchParams.get('token')
-      if (token !== this.token) {
-        // Completa o handshake só para poder fechar com um código PRÓPRIO
-        // (4401) — destruir o socket cru não deixa o cliente distinguir
-        // "token errado" de "servidor fora do ar".
-        this.wss!.handleUpgrade(req, socket, head, (ws) => {
-          this.cfg.log.write('mesa-token-invalido')
-          ws.close(4401, 'token invalido')
-        })
-        return
-      }
-      this.wss!.handleUpgrade(req, socket, head, (ws) => this.aoConectar(ws))
+      void this.autorizarUpgrade(req, url).then((autorizado) => {
+        if (!autorizado) {
+          // Completa o handshake só para poder fechar com um código PRÓPRIO
+          // (4401) — destruir o socket cru não deixa o cliente distinguir
+          // "token errado" de "servidor fora do ar".
+          this.wss!.handleUpgrade(req, socket, head, (ws) => {
+            this.cfg.log.write('mesa-token-invalido')
+            ws.close(4401, 'token invalido')
+          })
+          return
+        }
+        this.wss!.handleUpgrade(req, socket, head, (ws) => this.aoConectar(ws))
+      })
     })
 
     this.servidorHttp.on('error', (err) => this.cfg.log.write('mesa-erro', { erro: String(err) }))
@@ -188,6 +215,22 @@ export class ServidorMesa {
     }
   }
 
+  /**
+   * Token válido OU (Fase 7b) o gancho `autenticar` aprovando — nunca o
+   * segundo NO LUGAR do primeiro quando ele falta (`cfg.autenticar`
+   * ausente = só token, o comportamento de sempre no PC do Jean).
+   */
+  private async autorizarUpgrade(req: IncomingMessage, url: URL): Promise<boolean> {
+    if (url.searchParams.get('token') === this.token) return true
+    if (!this.cfg.autenticar) return false
+    try {
+      return await this.cfg.autenticar(req)
+    } catch (err) {
+      this.cfg.log.write('mesa-erro', { erro: String(err) })
+      return false
+    }
+  }
+
   private aoConectar(ws: WebSocket): void {
     // Pede a atividade FRESCA pelo mesmo despacho que a Ilha usa ao montar
     // (`atividade:pedir-ativa`) — sincroniza o cache antes de montar a
@@ -239,13 +282,31 @@ export class ServidorMesa {
     void manipulador(msg.payload)
   }
 
-  private atenderHttp(req: IncomingMessage, res: ServerResponse): void {
+  private async atenderHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // Rotas extra (Fase 7b: `/auth/*` plantado por `ponte/conversa.mjs`)
+    // ANTES de qualquer outra coisa — inclusive antes do filtro de método,
+    // porque `/auth/registrar/opcoes` e companhia são POST.
+    if (this.cfg.tratarRota) {
+      try {
+        if (await this.cfg.tratarRota(req, res)) return
+      } catch (err) {
+        this.cfg.log.write('mesa-erro', { erro: String(err) })
+        if (!res.headersSent) res.writeHead(500).end()
+        return
+      }
+    }
     if (req.method !== 'GET') {
       res.writeHead(405).end()
       return
     }
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const relativo = url.pathname === '/' ? 'mesa.html' : url.pathname.replace(/^\/+/, '')
+    const prefixo = this.cfg.caminhoEstatico ?? '/'
+    if (prefixo !== '/' && !url.pathname.startsWith(prefixo)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('não encontrado')
+      return
+    }
+    const semPrefixo = prefixo === '/' ? url.pathname : url.pathname.slice(prefixo.length) || '/'
+    const relativo = semPrefixo === '/' ? 'mesa.html' : semPrefixo.replace(/^\/+/, '')
     const caminho = join(this.cfg.diretorioEstatico, relativo)
     // Guarda contra `../../etc/passwt`-like: o caminho resolvido tem de
     // continuar dentro da pasta estática.

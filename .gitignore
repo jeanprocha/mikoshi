@@ -61,3 +61,13 @@ dist-teste-manual/
 # A mesa e a conversa compiladas para a VPS (G.9.5b). Derivados de src/main/mesa.ts e conversa.ts.
 ponte/mesa.bundle.mjs
 ponte/conversa.bundle.mjs
+# A autenticação compilada para a VPS (Fase 7b, docs/G9-CABINE.md §4 9.5).
+# Derivado de src/main/autenticacao.ts, mesmo motivo dos bundles acima.
+ponte/autenticacao.bundle.mjs
+
+# O bolso — projeto Android nativo gerado por `npx cap add android`
+# (docs/G9-CABINE.md §4 9.5, "o bolso"): é derivado de `bolso/capacitor.config.ts`
+# + `out/renderer`, reconstrutível a qualquer hora com `npx cap sync android`.
+# `bolso/package.json`, `capacitor.config.ts` e o LEIA-ME SÃO versionados.
+bolso/android/
+bolso/node_modules/

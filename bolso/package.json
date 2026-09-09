@@ -1,0 +1,16 @@
+{
+  "name": "mikoshi-bolso",
+  "version": "1.0.0",
+  "private": true,
+  "description": "O bolso (docs/G9-CABINE.md §4 9.5) — a mesa embrulhada em Capacitor para virar um APK. Pasta PRÓPRIA (não entra nas dependencies do app do PC) porque o Capacitor e o projeto Android que ele gera não têm nada a ver com o Electron.",
+  "scripts": {
+    "preparar": "node preparar-www.mjs",
+    "sync": "npm run preparar && npx cap sync android",
+    "abrir": "npx cap open android"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.5.1",
+    "@capacitor/cli": "^8.5.1",
+    "@capacitor/core": "^8.5.1"
+  }
+}

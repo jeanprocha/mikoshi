@@ -1,0 +1,38 @@
+# Mikoshi — Caddy na frente da mesa (docs/G9-CABINE.md §4 9.5 "Servir e
+# proteger", Fase 7b).
+#
+# `conversa.sh caddy-instalar` copia este arquivo para /etc/caddy/Caddyfile
+# TAL COMO está — quem preenche {$MIKOSHI_DOMINIO} é o PRÓPRIO Caddy, lendo a
+# variável de ambiente do processo (um override de systemd em
+# /etc/systemd/system/caddy.service.d/override.conf, escrito pelo mesmo
+# comando, só quando ~/mikoshi-conversa/dominio.txt existe). Sem sed, sem
+# envsubst: é o mecanismo nativo do adaptador do Caddyfile
+# (https://caddyserver.com/docs/caddyfile/concepts#environment-variables).
+#
+# Sem domínio configurado, `caddy-instalar` NÃO escreve o override — o
+# processo do Caddy sobe sem a variável, o adaptador falha ao carregar este
+# arquivo, e o Caddy fica instalado mas sem site nenhum habilitado (a regra
+# do plano: nunca abrir porta nem servir nada sem o Jean ter apontado um
+# domínio).
+{$MIKOSHI_DOMINIO} {
+	encode gzip
+
+	# HSTS: depois da primeira visita por HTTPS, o navegador nem tenta HTTP
+	# de novo por um ano. no-sniff: o navegador não deve adivinhar um
+	# Content-Type diferente do que a mesa declarou. frame-deny: a mesa nunca
+	# deveria carregar dentro de um <iframe> de outro site — não há motivo
+	# legítimo, e um clickjacking custaria caro aqui: é a tela que aprova ou
+	# nega um envio em nome do Jean.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+	}
+
+	# A mesma porta que `ServidorMesa` (src/main/mesa.ts, via
+	# `ponte/conversa.mjs`) escuta em 127.0.0.1 — HTTP estático, `/auth/*` e o
+	# upgrade de WebSocket saem do MESMO host aqui também. O `reverse_proxy`
+	# do Caddy encaminha upgrade de conexão automaticamente, sem diretiva
+	# extra nenhuma (é o comportamento padrão dele para WebSocket).
+	reverse_proxy 127.0.0.1:47822
+}
