@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ResumoAtividade, ResumoContexto, ToolRequest } from '../../shared/types'
 import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
+import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
 import BarraVoz from './components/BarraVoz'
@@ -17,22 +18,32 @@ type ChatItem =
 let nextId = 1
 
 type Props = {
-  runtime: MikoshiRuntime
+  /**
+   * Ausente na mesa (docs/G9-CABINE.md §4 9.5): microfone, escuta contínua e
+   * captura do PC são exclusivos do Electron (useMikoshiRuntime.ts fala com
+   * `navigator.mediaDevices`, que não existe do lado de fora). Sem `runtime`,
+   * a barra de voz do cabeçalho simplesmente não é desenhada — o resto do
+   * chat (histórico, envio, ferramentas) é o MESMO código para os dois
+   * hospedeiros, e é essa reutilização que faz a 9.5 não duplicar `App.tsx`.
+   */
+  runtime?: MikoshiRuntime
   /** false: o componente segue montado (o áudio não pode parar), só não desenha nada. */
   visivel: boolean
-  /** ⚙ no cabeçalho — os ajustes moram no palco, ao lado do chat (docs/G7.8-PALCO.md §7.8.4). */
-  onAbrirAjustes: () => void
+  /** ⚙ no cabeçalho — os ajustes moram no palco, ao lado do chat (docs/G7.8-PALCO.md §7.8.4). Não existe na mesa (sem runtime, sem ajustes de microfone). */
+  onAbrirAjustes?: () => void
 }
 
 /**
- * O painel de chat da ilha (docs/G7.7-OVERLAY.md) — antes era a janela
- * inteira do console; agora é só o conteúdo, posicionado pela Ilha. Quando
+ * O painel de chat — reaproveitado tanto pela ilha (docs/G7.7-OVERLAY.md,
+ * `runtime` presente, transporte IPC) quanto pela mesa (docs/G9-CABINE.md §4
+ * 9.5, sem `runtime`, transporte WebSocket via `useTransporte()`). Quando
  * `visivel` é false continua montado (retorna null), porque só o áudio
  * (runtime, num hook à parte) precisa sobreviver ao chat fechado — o
  * histórico da conversa pode perfeitamente ser recriado ao reabrir, mas o
  * INSTANTE de reabrir com a tela em branco pareceria um bug.
  */
 function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | null {
+  const transporte = useTransporte()
   const [items, setItems] = useState<ChatItem[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -50,7 +61,7 @@ function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | n
   const [atividade, setAtividade] = useState<ResumoAtividade>(null)
 
   useEffect(() => {
-    const unsubscribe = window.mikoshi.onEvent((evt) => {
+    const unsubscribe = transporte.onEvent((evt) => {
       switch (evt.kind) {
         case 'session-init':
           setModel(evt.model)
@@ -212,7 +223,7 @@ function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | n
           break
       }
     })
-    window.mikoshi.pedirContexto()
+    transporte.pedirContexto()
     return unsubscribe
   }, [])
 
@@ -227,11 +238,11 @@ function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | n
     setDraft('')
     setBusy(true)
 
-    window.mikoshi.send(text)
+    transporte.send(text)
   }
 
   function respondTool(id: string, approved: boolean): void {
-    window.mikoshi.respondTool(id, approved)
+    transporte.respondTool(id, approved)
   }
 
   function novaConversa(): void {
@@ -239,7 +250,7 @@ function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | n
     // isto só encerra a sessão de conversa atual. A limpeza da tela em si
     // vem do evento 'nova-conversa' (main → onEvent acima), que é a mesma
     // via usada pelo arnês de testes — uma fonte só de verdade.
-    window.mikoshi.novaConversa()
+    transporte.novaConversa()
   }
 
   if (!visivel) return null
@@ -252,24 +263,30 @@ function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | n
             MIKOSHI
           </h1>
         </div>
-        <div className="relative flex items-center">
-          <BarraVoz
-            estado={runtime.vozEstado}
-            detalhe={runtime.micErro ?? runtime.vozDetalhe}
-            micErro={runtime.micErro}
-            gravando={runtime.gravando}
-            falando={runtime.falando}
-            nivel={runtime.nivel}
-            mudo={runtime.mudo}
-            sentido={runtime.sentido}
-            nivelPc={runtime.nivelPc}
-            escuta={runtime.escuta}
-            onAlternarGravacao={() => void runtime.alternarGravacao()}
-            onAlternarMudo={runtime.alternarMudo}
-            onAlternarEscuta={() => void runtime.alternarEscuta()}
-            onAbrirConfig={onAbrirAjustes}
-          />
-        </div>
+        {/* Ausente na mesa (sem `runtime` — ver comentário do tipo Props):
+            microfone, escuta contínua e captura do PC são sentidos do PC do
+            Jean, não da mesa (docs/G9-CABINE.md §4 9.5 — "nada de microfone,
+            nada de hover de janela"). */}
+        {runtime && onAbrirAjustes && (
+          <div className="relative flex items-center">
+            <BarraVoz
+              estado={runtime.vozEstado}
+              detalhe={runtime.micErro ?? runtime.vozDetalhe}
+              micErro={runtime.micErro}
+              gravando={runtime.gravando}
+              falando={runtime.falando}
+              nivel={runtime.nivel}
+              mudo={runtime.mudo}
+              sentido={runtime.sentido}
+              nivelPc={runtime.nivelPc}
+              escuta={runtime.escuta}
+              onAlternarGravacao={() => void runtime.alternarGravacao()}
+              onAlternarMudo={runtime.alternarMudo}
+              onAlternarEscuta={() => void runtime.alternarEscuta()}
+              onAbrirConfig={onAbrirAjustes}
+            />
+          </div>
+        )}
         <div className="mikoshi-anel-achatado flex items-center gap-0.5 px-1 py-0.5">
           <button
             onClick={novaConversa}
@@ -402,7 +419,7 @@ function App({ runtime, visivel, onAbrirAjustes }: Props): React.JSX.Element | n
         {busy && (
           <div className="mx-auto mb-2 flex max-w-3xl justify-center">
             <button
-              onClick={() => window.mikoshi.interrupt()}
+              onClick={() => transporte.interrupt()}
               className="rounded-full border border-red-900 bg-red-950/60 px-3.5 py-1 text-xs text-red-300 hover:bg-red-900/60"
             >
               ⏹ interromper

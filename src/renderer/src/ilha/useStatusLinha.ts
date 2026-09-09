@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useTransporte } from '../transporte/useTransporte'
 import type { MikoshiRuntime } from './useMikoshiRuntime'
 
 export type CorLinha = 'ciano' | 'cinza' | 'verde' | 'laranja' | 'vermelho' | 'dourado'
@@ -30,6 +31,7 @@ const DURACAO_ERRO_MS = 1800
  * hibernar do orb (7.7.5) não leva isto junto.
  */
 export function useStatusLinha(runtime: MikoshiRuntime): StatusLinha {
+  const transporte = useTransporte()
   const [pendentes, setPendentes] = useState(0)
   const [ocupado, setOcupado] = useState(false)
   const [trabalhando, setTrabalhando] = useState(false)
@@ -46,7 +48,7 @@ export function useStatusLinha(runtime: MikoshiRuntime): StatusLinha {
   }, [ateErro, ateFinalizou, agora])
 
   useEffect(() => {
-    return window.mikoshi.onEvent((evt) => {
+    return transporte.onEvent((evt) => {
       switch (evt.kind) {
         case 'turno-iniciado':
           setOcupado(true)
@@ -82,7 +84,7 @@ export function useStatusLinha(runtime: MikoshiRuntime): StatusLinha {
           break
       }
     })
-  }, [])
+  }, [transporte])
 
   const emErro = agora < ateErro
   const emFinalizou = agora < ateFinalizou

@@ -30,7 +30,11 @@ export default defineConfig({
         // [orb hiberna — 7.8.2] hud.html saiu do build junto com o preload —
         // é o que remove o custo real (nada de hud/** é compilado).
         input: {
-          index: resolve('src/renderer/index.html')
+          index: resolve('src/renderer/index.html'),
+          // A mesa (docs/G9-CABINE.md §4 9.5) — servida por `src/main/mesa.ts`,
+          // não pelo Electron. Sem preload nem contextBridge: por isso não tem
+          // entrada equivalente no bloco `preload` acima.
+          mesa: resolve('src/renderer/mesa.html')
           // hud: resolve('src/renderer/hud.html')
         }
       }

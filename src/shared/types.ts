@@ -142,6 +142,14 @@ export type MikoshiEvent =
       tipo: 'atividade' | 'overview'
       markdown: string | null
     }
+  /**
+   * Estado da conexão com o servidor da mesa (docs/G9-CABINE.md §4 9.5) —
+   * evento SINTÉTICO, criado pelo `transporteWs.ts` no próprio renderer, não
+   * emitido pelo main: o IPC nunca desconecta (é o mesmo processo), então só
+   * a implementação WebSocket do transporte produz este evento. A mesa usa
+   * para pintar a faixa do topo; a Ilha (transporte IPC) nunca o recebe.
+   */
+  | { kind: 'transporte'; estado: 'conectado' | 'desconectado' | 'recusado' }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -175,16 +183,6 @@ export type MikoshiApi = {
   pedirContexto: () => void
   /** Toggle de privacidade do G.5 — só muda quando o Jean decide. */
   definirContexto: (ligado: boolean) => void
-
-  // --- Espelhados para o HUD (janela de presença) ---
-  /** Captura de microfone ligou/desligou — o HUD mostra "escutando". */
-  avisarOuvindo: (ativo: boolean) => void
-  /** Reprodução da fala dela ligou/desligou — o HUD mostra "falando". */
-  avisarFalando: (ativo: boolean) => void
-  /** Escuta contínua (wake word) ligou/desligou. */
-  avisarEscutaContinua: (ligado: boolean) => void
-  /** Sinal de áudio ao vivo (mic ou fala dela, o que estiver ativo agora) para o orb reagir. */
-  enviarSinalHud: (sinal: SinalAudio) => void
 
   // --- A ilha (docs/G7.7-OVERLAY.md): a janela principal virou overlay ---
   /** true = mouse sobre o gatilho/dropdown/chat: a janela deixa de ser clique-através. */

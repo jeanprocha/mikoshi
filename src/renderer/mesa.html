@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mikoshi · Mesa</title>
+    <!-- Servida pelo servidor da mesa (src/main/mesa.ts, docs/G9-CABINE.md
+         §4 9.5) — sem contextBridge, sem ipcRenderer: é uma página de
+         navegador comum, não uma janela do Electron. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:"
+    />
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/mesa/main.tsx"></script>
+  </body>
+</html>

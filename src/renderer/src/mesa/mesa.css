@@ -1,0 +1,244 @@
+/* A mesa (docs/G9-CABINE.md §4 9.5) — mesma paleta e tipografia do DESIGN.md
+   (Vazio, Carvão, Grafite, Ciano de Sinal, Rajdhani/Share Tech Mono), mas
+   layout de PÁGINA de navegador, não de overlay: três colunas em vez de um
+   painel flutuando sobre o desktop de outra pessoa. Self-contida como
+   ilha.css: nada daqui é pensado para vazar para a ilha.
+
+   Import: precisa vir DEPOIS de `ilha.css` no arquivo que a carrega, porque
+   os seletores de override de `.ilha-espelho`/`.ilha-dock` abaixo dependem
+   de vencer a especificidade das regras de lá (ambas com um único seletor
+   de classe — quem carrega por último no CSS ganha o empate). */
+
+.mesa-fundo {
+  min-height: 100vh;
+  background: #09090b;
+  color: #f4f4f5;
+  font-family: 'Rajdhani', system-ui, 'Segoe UI', sans-serif;
+}
+
+.mesa-mono {
+  font-family: 'Share Tech Mono', monospace;
+}
+
+.mesa-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+/* A faixa do topo (docs/G9-CABINE.md §4 9.5: "uma faixa no topo com o
+   estado da conexão e o modelo") — o mesmo papel do anel achatado do
+   cabeçalho do chat, só que para o hospedeiro inteiro, não para uma
+   conversa. */
+.mesa-faixa {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 20px;
+  border-bottom: 1px solid #27272a;
+  background: rgba(24, 24, 27, 0.6);
+}
+
+.mesa-faixa-nome {
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  color: #38c3f5;
+}
+
+.mesa-faixa-conexao {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+}
+.mesa-faixa-ponto {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+/* As mesmas três cores de MikoshiEvent['transporte'] — verde é "vivo",
+   laranja é "esperando" (a mesma leitura de "esperando você" da vitrine),
+   cinza-ocioso é neutro. Nenhuma delas usa vermelho: perder a conexão da
+   mesa não é um alarme do produto, é uma rede caindo. */
+.mesa-faixa-conexao-conectado {
+  color: #34d17b;
+}
+.mesa-faixa-conexao-desconectado {
+  color: #ff8130;
+}
+.mesa-faixa-conexao-recusado {
+  color: #52525b;
+}
+
+.mesa-faixa-modelo {
+  margin-left: auto;
+  font-size: 12px;
+  color: #a1a1aa;
+}
+
+.mesa-colunas {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(280px, 420px) minmax(480px, 1fr) minmax(260px, 340px);
+  gap: 16px;
+  padding: 16px;
+  min-height: 0;
+}
+
+.mesa-coluna {
+  min-height: 0;
+  min-width: 0;
+}
+
+.mesa-esquerda,
+.mesa-direita {
+  overflow-y: auto;
+}
+
+.mesa-direita {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mesa-centro {
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+}
+
+/* Reaproveita `Espelho`/`DockAtividade` da ilha (docs/G7.8-PALCO.md §7.8.5)
+   tal como são — cor, tipografia e conteúdo intactos — só a GEOMETRIA muda:
+   lá são painéis `fixed` flutuando sobre o desktop; aqui são o corpo de uma
+   coluna de página normal. Mudar onde o painel ANCORA não é o mesmo que
+   mudar o que ele É (a Regra da Âncora Única do DESIGN.md fala de onde a
+   Mikoshi nasce na tela do PC — a mesa é outro hospedeiro, outra tela). */
+.mesa-esquerda .ilha-espelho,
+.mesa-direita .ilha-dock {
+  position: static;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+}
+
+.mesa-vazio {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 120px;
+  border-radius: 16px;
+  border: 1px solid #27272a;
+  background: rgba(9, 9, 11, 0.6);
+  color: #52525b;
+  font-size: 14px;
+  text-align: center;
+  padding: 16px;
+}
+
+.mesa-pendencias {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid #27272a;
+  background: rgba(9, 9, 11, 0.95);
+}
+.mesa-pendencias-titulo {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #71717a;
+}
+
+/* Login: mesma superfície do cartão de confirmação (Carvão, borda Grafite,
+   raio 16px de painel), centralizada — a única tela da mesa sem as três
+   colunas. */
+.mesa-login {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 20px;
+}
+.mesa-login-cartao {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 100%);
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid #27272a;
+  background: #18181b;
+}
+.mesa-login-titulo {
+  margin: 0;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 18px;
+  letter-spacing: 0.025em;
+  color: #38c3f5;
+}
+.mesa-login-texto {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #a1a1aa;
+}
+.mesa-login-texto code {
+  font-family: 'Share Tech Mono', monospace;
+  color: #d4d4d8;
+}
+.mesa-login-input {
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid #27272a;
+  background: #09090b;
+  color: #f4f4f5;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 14px;
+  outline: none;
+}
+.mesa-login-input:focus {
+  border-color: #0e7490;
+}
+.mesa-login-botao {
+  padding: 10px 16px;
+  border: none;
+  border-radius: 12px;
+  background: #0e7490;
+  color: #ffffff;
+  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.mesa-login-botao:hover {
+  background: #0891b2;
+}
+.mesa-login-botao:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Abaixo de ~960px as três colunas não cabem lado a lado — empilha o chat
+   primeiro (é o que importa mais) e o espelho/pendências vêm depois, cada
+   um com uma altura própria em vez de disputar 100% de uma coluna que não
+   existe mais. */
+@media (max-width: 960px) {
+  .mesa-colunas {
+    grid-template-columns: 1fr;
+    grid-auto-rows: min-content;
+  }
+  .mesa-centro {
+    order: -1;
+    min-height: 70vh;
+  }
+  .mesa-esquerda .ilha-espelho {
+    height: 480px;
+  }
+}

@@ -1,4 +1,5 @@
 import ToolCard from '../components/ToolCard'
+import { useTransporte } from '../transporte/useTransporte'
 import type { EstadoVitrine } from './useVitrine'
 
 type Props = {
@@ -21,6 +22,7 @@ function nomeCurto(ferramenta: string): string {
  * aprovar lá são o mesmo gesto pela mesma via (respondTool).
  */
 function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
+  const transporte = useTransporte()
   const temPendencia = vitrine.pendencias.length > 0 || vitrine.lembrete != null
 
   return (
@@ -37,7 +39,7 @@ function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
               key={p.request.id}
               request={p.request}
               state={p.estado}
-              onRespond={(id, approved) => window.mikoshi.respondTool(id, approved)}
+              onRespond={(id, approved) => transporte.respondTool(id, approved)}
             />
           ))}
           {vitrine.lembrete && <p className="ilha-vitrine-lembrete">⏰ {vitrine.lembrete}</p>}

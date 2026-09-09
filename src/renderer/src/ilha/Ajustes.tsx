@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import SeletorMicrofone from '../components/SeletorMicrofone'
+import { useTransporte } from '../transporte/useTransporte'
 import type { MikoshiRuntime } from './useMikoshiRuntime'
 
 type Props = {
@@ -17,6 +18,7 @@ type Props = {
  * verdade, cada consumidor só lê o que precisa.
  */
 function Ajustes({ runtime, onFechar }: Props): React.JSX.Element {
+  const transporte = useTransporte()
   const [autostart, setAutostart] = useState(false)
   const [percebendoContexto, setPercebendoContexto] = useState(true)
 
@@ -25,14 +27,14 @@ function Ajustes({ runtime, onFechar }: Props): React.JSX.Element {
   }, [runtime])
 
   useEffect(() => {
-    const unsubscribe = window.mikoshi.onEvent((evt) => {
+    const unsubscribe = transporte.onEvent((evt) => {
       if (evt.kind === 'autostart') setAutostart(evt.ligado)
       else if (evt.kind === 'contexto-percebendo') setPercebendoContexto(evt.ligado)
     })
-    window.mikoshi.pedirAutostart()
-    window.mikoshi.pedirContexto()
+    transporte.pedirAutostart()
+    transporte.pedirContexto()
     return unsubscribe
-  }, [])
+  }, [transporte])
 
   return (
     <div className="mikoshi-materializar ilha-ajustes">
@@ -62,7 +64,7 @@ function Ajustes({ runtime, onFechar }: Props): React.JSX.Element {
             <input
               type="checkbox"
               checked={autostart}
-              onChange={(e) => window.mikoshi.definirAutostart(e.target.checked)}
+              onChange={(e) => transporte.definirAutostart(e.target.checked)}
             />
             iniciar com o Windows
           </label>
@@ -73,7 +75,7 @@ function Ajustes({ runtime, onFechar }: Props): React.JSX.Element {
             <input
               type="checkbox"
               checked={percebendoContexto}
-              onChange={(e) => window.mikoshi.definirContexto(e.target.checked)}
+              onChange={(e) => transporte.definirContexto(e.target.checked)}
             />
             ela percebe o PC
           </label>

@@ -8,6 +8,7 @@ import { useMikoshiRuntime } from './useMikoshiRuntime'
 import { useStatusLinha } from './useStatusLinha'
 import { useVitrine } from './useVitrine'
 import { useTrabalho } from './useTrabalho'
+import { transporteIpc } from '../transporte/transporteIpc'
 import './ilha.css'
 
 type Modo = 'repouso' | 'vitrine' | 'palco'
@@ -43,7 +44,7 @@ export default function Ilha(): React.JSX.Element {
   // vitrine/dock cegas até a próxima transição de fase (evento 'atividade'
   // só é emitido em mudança, nunca no boot).
   useEffect(() => {
-    window.mikoshi.pedirAtividadeAtiva()
+    transporteIpc.pedirAtividadeAtiva()
   }, [])
 
   // Migalha para o log (docs/G7.8-PALCO.md §7.8.5): o Jean tem content
@@ -59,18 +60,18 @@ export default function Ilha(): React.JSX.Element {
   // clique no orb, lembrete). Fechado: volta a ser clique-através.
   useEffect(() => {
     if (modo === 'palco') {
-      window.mikoshi.definirHoverJanela(true)
-      window.mikoshi.focarChat()
+      transporteIpc.definirHoverJanela(true)
+      transporteIpc.focarChat()
     } else if (modo === 'repouso') {
-      window.mikoshi.definirHoverJanela(false)
-      window.mikoshi.desfocarChat()
+      transporteIpc.definirHoverJanela(false)
+      transporteIpc.desfocarChat()
     }
     // 'vitrine' é controlada pelo hover do próprio gatilho, não por aqui.
   }, [modo])
 
   // Pedido de fora (bandeja, orb, lembrete) para abrir o palco.
   useEffect(() => {
-    return window.mikoshi.onEvent((evt) => {
+    return transporteIpc.onEvent((evt) => {
       if (evt.kind === 'abrir-chat') setModo('palco')
     })
   }, [])
@@ -88,14 +89,14 @@ export default function Ilha(): React.JSX.Element {
   }, [modo, ajustesAberto])
 
   function aoEntrarNaZona(): void {
-    if (modo !== 'palco') window.mikoshi.definirHoverJanela(true)
+    if (modo !== 'palco') transporteIpc.definirHoverJanela(true)
   }
 
   function aoSairDaZona(): void {
     if (modo === 'vitrine') setModo('repouso')
     // Em 'palco', sair só volta o clique-através fora da ilha (o painel
     // continua aberto — só Esc/véu/botão fecha, decisão do Jean).
-    if (modo !== 'palco') window.mikoshi.definirHoverJanela(false)
+    if (modo !== 'palco') transporteIpc.definirHoverJanela(false)
   }
 
   function abrirVitrine(): void {

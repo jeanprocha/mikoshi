@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ItemTrabalho } from '../../../shared/types'
+import { useTransporte } from '../transporte/useTransporte'
 
 export type EstadoTrabalho = {
   /** O projeto que o espelho está acompanhando agora — null = nada rodou ainda nesta sessão da ilha. */
@@ -34,6 +35,7 @@ export type EstadoTrabalho = {
  * sempre cresce).
  */
 export function useTrabalho(): EstadoTrabalho {
+  const transporte = useTransporte()
   const [apelido, setApelido] = useState<string | null>(null)
   const [itens, setItens] = useState<ItemTrabalho[]>([])
   const [doc, setDoc] = useState<string | null>(null)
@@ -50,12 +52,12 @@ export function useTrabalho(): EstadoTrabalho {
     setItens([])
     setDoc(null)
     setOverview(null)
-    window.mikoshi.pedirEspelhoTrabalho(novoApelido)
-    window.mikoshi.pedirDocAtividade(novoApelido, 'atividade')
+    transporte.pedirEspelhoTrabalho(novoApelido)
+    transporte.pedirDocAtividade(novoApelido, 'atividade')
   }
 
   useEffect(() => {
-    return window.mikoshi.onEvent((evt) => {
+    return transporte.onEvent((evt) => {
       switch (evt.kind) {
         case 'trabalho':
           console.info(`[obs] trabalho:evento apelido=${evt.apelido} tipo=${evt.item.tipo}`)
@@ -79,12 +81,12 @@ export function useTrabalho(): EstadoTrabalho {
             assumir(evt.resumo.projeto)
             // O .md é append-only: qualquer transição de fase o fez crescer.
             if (evt.resumo.projeto === apelidoRef.current)
-              window.mikoshi.pedirDocAtividade(evt.resumo.projeto, 'atividade')
+              transporte.pedirDocAtividade(evt.resumo.projeto, 'atividade')
           }
           break
       }
     })
-  }, [])
+  }, [transporte])
 
   const ultimo = itens[itens.length - 1]
   // 'estacionado' NÃO entra nesta lista: o envelope negar uma ferramenta não
@@ -98,15 +100,15 @@ export function useTrabalho(): EstadoTrabalho {
     doc,
     overview,
     pedirOverview: () => {
-      if (apelido) window.mikoshi.pedirDocAtividade(apelido, 'overview')
+      if (apelido) transporte.pedirDocAtividade(apelido, 'overview')
     },
     interromper: () => {
-      if (apelido) window.mikoshi.interromperTrabalho(apelido)
+      if (apelido) transporte.interromperTrabalho(apelido)
     },
     assumirTerminal: () => {
       if (apelido) {
         console.info(`[obs] trabalho:assumir apelido=${apelido}`)
-        window.mikoshi.assumirTrabalho(apelido)
+        transporte.assumirTrabalho(apelido)
       }
     },
     rodando

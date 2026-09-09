@@ -6,11 +6,12 @@
   "author": "Jean",
   "scripts": {
     "format": "prettier --write .",
-    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:ambientes && npm run build:ponte:arquiteta && npm run build:ponte:metodologia",
+    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:ambientes && npm run build:ponte:arquiteta && npm run build:ponte:metodologia && npm run build:ponte:segredo",
     "build:ponte:envelope": "esbuild src/main/envelope.ts --bundle --format=esm --platform=node --outfile=ponte/envelope.bundle.mjs",
     "build:ponte:ambientes": "esbuild src/main/ambientes.ts --bundle --format=esm --platform=node --outfile=ponte/ambientes.bundle.mjs",
     "build:ponte:metodologia": "esbuild src/main/metodologia.ts --bundle --format=esm --platform=node --outfile=ponte/metodologia.bundle.mjs",
     "build:ponte:arquiteta": "esbuild src/main/arquiteta.ts --bundle --format=esm --platform=node --external:@anthropic-ai/claude-agent-sdk --external:zod --outfile=ponte/arquiteta.bundle.mjs",
+    "build:ponte:segredo": "esbuild src/main/segredo.ts --bundle --format=esm --platform=node --outfile=ponte/segredo.bundle.mjs",
     "predev": "npm run build:ponte",
     "prebuild": "npm run build:ponte",
     "eval": "node scripts/rodar-evals.mjs",
@@ -30,6 +31,8 @@
     "test:espelho": "node scripts/testar-espelho.mjs",
     "test:releitura": "node scripts/testar-releitura.mjs",
     "test:cabine-sh": "node scripts/testar-cabine-sh.mjs",
+    "test:cabine": "node scripts/testar-cabine.mjs",
+    "test:transporte": "node scripts/testar-transporte.mjs",
     "contar-instrucoes": "node scripts/contar-instrucoes.mjs",
     "linhagem": "node scripts/linhagem.mjs",
     "calibrar-juiz": "node scripts/calibrar-juiz.mjs",
@@ -52,7 +55,8 @@
     "@fontsource/rajdhani": "^5.3.0",
     "@fontsource/share-tech-mono": "^5.3.0",
     "@nut-tree-fork/nut-js": "^4.2.6",
-    "react-markdown": "^10.1.0"
+    "react-markdown": "^10.1.0",
+    "ws": "^8.21.3"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
@@ -62,6 +66,7 @@
     "@types/node": "^22.19.1",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.1.1",
     "electron": "^39.2.6",
     "electron-builder": "^26.0.12",

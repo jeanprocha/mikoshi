@@ -4,6 +4,10 @@ import type { VozEstado } from '../../../shared/types'
 import { Gravador } from '../audio/gravador'
 import { Reprodutor } from '../audio/reprodutor'
 import { OuvinteDoPc } from '../audio/ouvinteDoPc'
+// Microfone, escuta contínua e captura do PC são sentidos exclusivos do
+// Electron (docs/G9-CABINE.md §4 9.5) — este hook nunca roda na mesa, então
+// fala com o transporte IPC direto, sem passar pelo TransporteProvider.
+import { transporteIpc } from '../transporte/transporteIpc'
 
 const CHAVE_MIC = 'mikoshi.microfone'
 const CHAVE_PROC = 'mikoshi.processamento'
@@ -78,9 +82,9 @@ export function useMikoshiRuntime(): {
       (pcm) => {
         setGravando(false)
         setNivel(0)
-        if (pcm) window.mikoshi.enviarAudio(pcm)
+        if (pcm) transporteIpc.enviarAudio(pcm)
       },
-      (pcm) => window.mikoshi.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false)
+      (pcm) => transporteIpc.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false)
     )
     const salvo = localStorage.getItem(CHAVE_MIC)
     if (salvo) void g.definirDispositivo(salvo).catch(() => {})
@@ -155,7 +159,7 @@ export function useMikoshiRuntime(): {
     setMudo((antes) => {
       const novo = !antes
       reprodutorRef.current?.definirMudo(novo)
-      window.mikoshi.definirMudo(novo)
+      transporteIpc.definirMudo(novo)
       return novo
     })
   }
@@ -215,7 +219,7 @@ export function useMikoshiRuntime(): {
   // Eventos que dizem respeito só ao áudio — o resto (chat/sessão/atividade)
   // fica com o App, que assina o mesmo onEvent separadamente.
   useEffect(() => {
-    const unsubscribe = window.mikoshi.onEvent((evt) => {
+    const unsubscribe = transporteIpc.onEvent((evt) => {
       switch (evt.kind) {
         case 'voz-status':
           setVozEstado(evt.estado)
@@ -234,8 +238,8 @@ export function useMikoshiRuntime(): {
           const { id, segundos } = evt
           void ouvinteRef.current
             ?.capturar(segundos)
-            .then((pcm) => window.mikoshi.responderCapturaPc(id, pcm))
-            .catch(() => window.mikoshi.responderCapturaPc(id, null))
+            .then((pcm) => transporteIpc.responderCapturaPc(id, pcm))
+            .catch(() => transporteIpc.responderCapturaPc(id, null))
           break
         }
         case 'percepcao':

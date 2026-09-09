@@ -1,0 +1,206 @@
+import type { MikoshiEvent } from '../../../shared/types'
+import type { Transporte } from './tipo'
+
+/**
+ * O mesmo nome de canal que `src/preload/index.ts` usa no `ipcRenderer.send`
+ * e que `src/main/index.ts` registra no mapa `despacho` (docs/G9-CABINE.md
+ * §4 9.5, entrega 2) — uma verdade só (§0.3.2): o IPC manda para o canal, o
+ * WS manda o MESMO nome de canal dentro de `{ tipo: 'comando', canal, ... }`,
+ * e os dois caem no mesmo `despacho[canal]` do lado do main.
+ */
+const CANAL = {
+  send: 'chat:send',
+  respondTool: 'chat:tool-response',
+  interrupt: 'chat:interrupt',
+  enviarAudio: 'voz:audio',
+  enviarAmbiente: 'voz:ambiente',
+  responderCapturaPc: 'voz:pc-capturado',
+  definirMudo: 'voz:mudo',
+  novaConversa: 'chat:nova-conversa',
+  pedirAutostart: 'config:pedir-autostart',
+  definirAutostart: 'config:autostart',
+  pedirContexto: 'config:pedir-contexto',
+  definirContexto: 'config:contexto',
+  definirHoverJanela: 'janela:hover',
+  focarChat: 'janela:focar-chat',
+  desfocarChat: 'janela:desfocar-chat',
+  pedirAtividadeAtiva: 'atividade:pedir-ativa',
+  pedirEspelhoTrabalho: 'trabalho:pedir-espelho',
+  interromperTrabalho: 'trabalho:interromper',
+  recadoTrabalho: 'trabalho:recado',
+  pedirDocAtividade: 'atividade:pedir-doc',
+  assumirTrabalho: 'trabalho:assumir'
+} as const
+
+/** ArrayBuffer não atravessa `JSON.stringify` — vira base64, como o preload já faz com Uint8Array no bridge do Electron. */
+function bufferParaBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf)
+  let binario = ''
+  for (const b of bytes) binario += String.fromCharCode(b)
+  return btoa(binario)
+}
+
+const RECONEXAO_MS_INICIAL = 500
+const RECONEXAO_MS_MAXIMO = 15_000
+
+export type OpcoesTransporteWs = {
+  /** Ex.: `ws://127.0.0.1:47822/ws?token=...` — o token já embutido na URL. */
+  url: string
+}
+
+/**
+ * Implementação do transporte por WebSocket (docs/G9-CABINE.md §4 9.5) —
+ * fala com `src/main/mesa.ts`. Três coisas que o IPC nunca precisou por ser
+ * dentro do mesmo processo:
+ *
+ * 1. **Fila de envio enquanto desconectado.** A mesa pode reabrir o painel
+ *    (ou o Jean pode mandar uma mensagem) no instante entre a queda e a
+ *    reconexão — os comandos esperam na fila e saem em ordem assim que o
+ *    socket reabre, em vez de se perderem.
+ * 2. **Reconexão com backoff exponencial** (500 ms → dobra a cada queda →
+ *    teto de 15 s): a VPS ou o PC podem reiniciar sem o Jean estar olhando a
+ *    mesa naquele instante; tentar de novo sem descanso só afogaria o
+ *    servidor voltando.
+ * 3. **O evento sintético `transporte`.** Não existe no IPC (o processo não
+ *    desconecta de si mesmo) — é como a faixa do topo da mesa sabe pintar
+ *    conectado/desconectado/recusado.
+ *
+ * `estado-inicial` (o que o servidor manda ao aceitar a conexão, ver
+ * `mesa.ts`) é traduzido para os MESMOS eventos que o resto do app já sabe
+ * ler (`session-init`, `atividade`, `tool-request`) — nenhum hook
+ * (`useVitrine`, `useTrabalho`, `App`) precisa saber que existe um caminho de
+ * hidratação diferente do de sempre.
+ *
+ * Devolve o transporte com um método extra, `fechar`, fora da forma de
+ * `Transporte` — não é algo que a UI chama (o WS deveria durar a vida da
+ * aba), mas o teste seco (`scripts/testar-transporte.mjs`) precisa encerrar
+ * a conexão de propósito sem deixar o processo do Node pendurado, e o
+ * `TransporteProvider` chama no cleanup do efeito ao desmontar.
+ */
+export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fechar: () => void } {
+  let ws: WebSocket | null = null
+  let fechadoDeProposito = false
+  let tentativas = 0
+  let timerReconexao: ReturnType<typeof setTimeout> | null = null
+  const fila: Array<{ canal: string; payload?: unknown }> = []
+  const ouvintes = new Set<(evt: MikoshiEvent) => void>()
+
+  function emitirLocal(evt: MikoshiEvent): void {
+    for (const cb of ouvintes) cb(evt)
+  }
+
+  function enviarBruto(canal: string, payload?: unknown): void {
+    ws!.send(JSON.stringify({ tipo: 'comando', canal, payload }))
+  }
+
+  function esvaziarFila(): void {
+    while (fila.length > 0) {
+      const cmd = fila.shift()!
+      enviarBruto(cmd.canal, cmd.payload)
+    }
+  }
+
+  function agendarReconexao(): void {
+    if (fechadoDeProposito || timerReconexao) return
+    const espera = Math.min(RECONEXAO_MS_INICIAL * 2 ** tentativas, RECONEXAO_MS_MAXIMO)
+    tentativas++
+    timerReconexao = setTimeout(() => {
+      timerReconexao = null
+      conectar()
+    }, espera)
+  }
+
+  function conectar(): void {
+    if (fechadoDeProposito) return
+    const socket = new WebSocket(opts.url)
+    ws = socket
+
+    socket.addEventListener('open', () => {
+      tentativas = 0
+      emitirLocal({ kind: 'transporte', estado: 'conectado' })
+      esvaziarFila()
+    })
+
+    socket.addEventListener('message', (ev) => {
+      let msg: Record<string, unknown>
+      try {
+        msg = JSON.parse(String(ev.data))
+      } catch {
+        return // mensagem malformada não derruba a conexão
+      }
+      if (msg.tipo === 'evento') {
+        emitirLocal(msg.evento as MikoshiEvent)
+      } else if (msg.tipo === 'estado-inicial') {
+        if (typeof msg.modelo === 'string') emitirLocal({ kind: 'session-init', model: msg.modelo })
+        if ('atividade' in msg)
+          emitirLocal({
+            kind: 'atividade',
+            resumo: msg.atividade as Extract<MikoshiEvent, { kind: 'atividade' }>['resumo']
+          })
+        const pendencias = Array.isArray(msg.pendencias) ? msg.pendencias : []
+        for (const request of pendencias) emitirLocal({ kind: 'tool-request', request })
+      }
+    })
+
+    socket.addEventListener('close', (ev) => {
+      ws = null
+      if (ev.code === 4401) {
+        // Token recusado: reconectar sem um token novo só bateria na mesma
+        // porta de novo. Quem decide um token novo é a tela de login da mesa.
+        emitirLocal({ kind: 'transporte', estado: 'recusado' })
+        return
+      }
+      emitirLocal({ kind: 'transporte', estado: 'desconectado' })
+      agendarReconexao()
+    })
+
+    // 'error' sempre vem seguido de 'close' no WebSocket padrão — a
+    // reconexão já é tratada lá; aqui só evita um unhandled error no console.
+    socket.addEventListener('error', () => {})
+  }
+
+  function enviar(canal: string, payload?: unknown): void {
+    if (ws && ws.readyState === WebSocket.OPEN) enviarBruto(canal, payload)
+    else fila.push({ canal, payload })
+  }
+
+  conectar()
+
+  return {
+    send: (text) => enviar(CANAL.send, text),
+    respondTool: (id, approved) => enviar(CANAL.respondTool, { id, approved }),
+    interrupt: () => enviar(CANAL.interrupt),
+    // enviarAudio/enviarAmbiente/responderCapturaPc: soLocal no servidor (a
+    // mesa não tem microfone) — implementados para o tipo fechar, mas nunca
+    // deveriam ser chamados a partir da UI da mesa.
+    enviarAudio: (pcm) => enviar(CANAL.enviarAudio, bufferParaBase64(pcm)),
+    enviarAmbiente: (pcm, duranteFala) =>
+      enviar(CANAL.enviarAmbiente, { pcm: bufferParaBase64(pcm), duranteFala }),
+    responderCapturaPc: (id, pcm) =>
+      enviar(CANAL.responderCapturaPc, { id, pcm: pcm ? bufferParaBase64(pcm) : null }),
+    definirMudo: (mudo) => enviar(CANAL.definirMudo, mudo),
+    novaConversa: () => enviar(CANAL.novaConversa),
+    pedirAutostart: () => enviar(CANAL.pedirAutostart),
+    definirAutostart: (ligado) => enviar(CANAL.definirAutostart, ligado),
+    pedirContexto: () => enviar(CANAL.pedirContexto),
+    definirContexto: (ligado) => enviar(CANAL.definirContexto, ligado),
+    definirHoverJanela: (hover) => enviar(CANAL.definirHoverJanela, hover),
+    focarChat: () => enviar(CANAL.focarChat),
+    desfocarChat: () => enviar(CANAL.desfocarChat),
+    pedirAtividadeAtiva: () => enviar(CANAL.pedirAtividadeAtiva),
+    pedirEspelhoTrabalho: (apelido) => enviar(CANAL.pedirEspelhoTrabalho, apelido),
+    interromperTrabalho: (apelido) => enviar(CANAL.interromperTrabalho, apelido),
+    recadoTrabalho: (apelido, texto) => enviar(CANAL.recadoTrabalho, { apelido, texto }),
+    pedirDocAtividade: (apelido, tipo) => enviar(CANAL.pedirDocAtividade, { apelido, tipo }),
+    assumirTrabalho: (apelido) => enviar(CANAL.assumirTrabalho, apelido),
+    onEvent: (cb) => {
+      ouvintes.add(cb)
+      return () => ouvintes.delete(cb)
+    },
+    fechar: () => {
+      fechadoDeProposito = true
+      if (timerReconexao) clearTimeout(timerReconexao)
+      ws?.close()
+    }
+  }
+}

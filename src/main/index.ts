@@ -41,6 +41,7 @@ import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
 // [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
 import type { MikoshiEvent } from '../shared/types'
+import { ServidorMesa, type ManipuladorCanal } from './mesa'
 
 // Tudo que a Mikoshi gera em runtime mora em ~/Mikoshi (fora do repositório).
 const baseDir = join(app.getPath('home'), 'Mikoshi')
@@ -60,6 +61,8 @@ const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
 
 let mainWindow: BrowserWindow | null = null
+/** O servidor da mesa (docs/G9-CABINE.md §4 9.5) — null até `app.whenReady()` montar o despacho. */
+let mesa: ServidorMesa | null = null
 let agent: AgentService | null = null
 let voz: VoiceService | null = null
 let percepcao: PercepcaoService | null = null
@@ -174,11 +177,18 @@ function createWindow(): void {
 /**
  * Manda o evento para a ilha. Espelhava também para o HUD (docs/G1-HUD.md)
  * até o orb hibernar (docs/G7.8-PALCO.md §7.8.2) — a linha da ilha assumiu
- * a leitura de estado de relance.
+ * a leitura de estado de relance. Desde a 9.5 (docs/G9-CABINE.md §4) espelha
+ * também para a mesa: este é o ÚNICO funil por onde todo `MikoshiEvent` já
+ * passava antes de existir um segundo hospedeiro — inclusive os eventos
+ * `'trabalho'`/`'trabalho-espelho'` que o `TrabalhoService` emite direto
+ * (não passam pelo trio observador/fala/reconhecimento de `criarAgente`), e
+ * que a mesa também precisa para o Espelho. Plugar aqui, e não naquele
+ * trio, é o que garante "todo evento", não só os de turno do agente.
  */
 function emitToRenderer(evt: MikoshiEvent): void {
   mainWindow?.webContents.send('mikoshi:event', evt)
   // [orb hiberna — 7.8.2] hud?.emitir(evt)
+  mesa?.notificar(evt)
 }
 
 /**
@@ -787,243 +797,6 @@ ${aviso.texto}`,
     })
   }
 
-  ipcMain.on('config:pedir-autostart', () => {
-    emitToRenderer({ kind: 'autostart', ligado: autostartLigado() })
-  })
-
-  ipcMain.on('config:autostart', (_event, ligado: boolean) => {
-    definirAutostart(ligado === true)
-  })
-
-  ipcMain.on('config:pedir-contexto', () => {
-    emitToRenderer({ kind: 'contexto-percebendo', ligado: contexto?.percebendo ?? true })
-  })
-
-  ipcMain.on('config:contexto', (_event, ligado: boolean) => {
-    if (ligado === true) contexto?.retomar()
-    else contexto?.pausar()
-    auditoria.write('contexto-percebendo', { ligado: ligado === true })
-    emitToRenderer({ kind: 'contexto-percebendo', ligado: ligado === true })
-  })
-
-  // [orb hiberna — 7.8.2] Espelhados para o HUD (docs/G1-HUD.md) — sem
-  // consumidor com o orb hibernado (docs/G7.8-PALCO.md §7.8.2).
-  // ipcMain.on('estado:ouvindo', (_event, ativo: boolean) => {
-  //   emitToRenderer({ kind: 'ouvindo-voce', ativo: ativo === true })
-  // })
-  //
-  // ipcMain.on('estado:falando', (_event, ativo: boolean) => {
-  //   emitToRenderer({ kind: 'falando-mikoshi', ativo: ativo === true })
-  // })
-  //
-  // ipcMain.on('estado:escuta-continua', (_event, ligado: boolean) => {
-  //   emitToRenderer({ kind: 'escuta-continua', ligado: ligado === true })
-  // })
-  //
-  // ipcMain.on('hud:sinal', (_event, sinal: SinalAudio) => {
-  //   hud?.enviarSinal(sinal)
-  // })
-  //
-  // ipcMain.on('hud:hover', (_event, hover: boolean) => {
-  //   hud?.definirHover(hover === true)
-  // })
-  //
-  // ipcMain.on('hud:arrastar', (_event, dx: number, dy: number) => {
-  //   hud?.arrastar(dx, dy)
-  // })
-  //
-  // ipcMain.on('hud:soltar-arraste', () => {
-  //   hud?.agendarSalvar()
-  // })
-  //
-  // ipcMain.on('hud:abrir-console', () => {
-  //   hud?.abrirConsole()
-  // })
-
-  // --- A ilha (docs/G7.7-OVERLAY.md) ---
-  ipcMain.on('janela:hover', (_event, hover: boolean) => {
-    mainWindow?.setIgnoreMouseEvents(hover !== true, { forward: true })
-  })
-
-  ipcMain.on('janela:focar-chat', () => {
-    mainWindow?.setFocusable(true)
-    mainWindow?.focus()
-    agendarMedicaoPalco()
-  })
-
-  ipcMain.on('janela:desfocar-chat', () => {
-    mainWindow?.blur()
-    mainWindow?.setFocusable(false)
-    if (medicaoPalcoAgendada) {
-      clearTimeout(medicaoPalcoAgendada)
-      medicaoPalcoAgendada = null
-    }
-  })
-
-  // --- Espelhos do modo trabalho (docs/G7.8-PALCO.md §7.8.5) ---
-  // O checklist não vem mais de disco local (8.4b): o `atividade.json` mora na
-  // VPS, junto da pasta da atividade. O que a UI recebe é o último resumo que a
-  // arquiteta anunciou pelo JSONL — e reconectar relê o arquivo desde a
-  // primeira linha, então o reflexo se refaz sozinho ao reabrir o app.
-  ipcMain.on('atividade:pedir-ativa', () => {
-    trabalho.pedirAtividade()
-  })
-
-  ipcMain.on('trabalho:pedir-espelho', (_event, apelido: string) => {
-    if (typeof apelido === 'string' && apelido) trabalho.pedirEspelho(apelido)
-  })
-
-  ipcMain.on('trabalho:interromper', (_event, apelido: string) => {
-    if (typeof apelido === 'string' && apelido) trabalho.interromper(apelido)
-  })
-
-  // O RECADO (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md): falar com uma
-  // atividade em curso sem cortá-la. Objeto e não dois argumentos porque o
-  // texto é livre — mesmo formato de 'atividade:pedir-doc', logo abaixo.
-  ipcMain.on('trabalho:recado', (_event, dados: { apelido: string; texto: string }) => {
-    const { apelido, texto } = dados ?? {}
-    if (typeof apelido !== 'string' || !apelido) return
-    if (typeof texto !== 'string' || !texto.trim()) return
-    void trabalho.recado(apelido, texto)
-  })
-
-  ipcMain.on('trabalho:assumir', (_event, apelido: string) => {
-    if (typeof apelido === 'string' && apelido) void trabalho.assumir(apelido)
-  })
-
-  ipcMain.on(
-    'atividade:pedir-doc',
-    // async porque a .IA do projeto pode morar noutra máquina (G.8 §0.3):
-    // ler o doc da atividade passou a ser ida por SSH, não leitura de disco.
-    async (_event, dados: { apelido: string; tipo: 'atividade' | 'overview' }) => {
-      const { apelido, tipo } = dados ?? {}
-      if (typeof apelido !== 'string' || !apelido) return
-      const projeto = projetos.obter(apelido)
-      const markdown = !projeto
-        ? null
-        : tipo === 'overview'
-          ? await projetos.lerIA(projeto, 'architecture/overview.md')
-          : // A pasta da atividade viva é `~/atividades/<apelido>-*` na máquina
-            // do projeto (G8 §4). Sem AtividadeService local para consultar, a
-            // pasta é a verdade — mesma regra que a arquiteta usa lá.
-            await projetos.lerDocAtividadeViva(projeto)
-      emitToRenderer({
-        kind: 'atividade-doc',
-        apelido,
-        tipo: tipo === 'overview' ? 'overview' : 'atividade',
-        markdown
-      })
-    }
-  )
-
-  ipcMain.on('voz:audio', async (_event, pcm: Uint8Array) => {
-    if (!voz?.pronto || !pcm?.byteLength) return
-    perguntaPorVozEm = Date.now()
-    try {
-      const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
-      if (!texto) {
-        emitToRenderer({ kind: 'voz-transcrito', texto: '' })
-        return
-      }
-      // Logo depois de "Mikoshi" → "Oi?" (ou de um barge-in), um "ok"/"nada"
-      // é só o Jean encerrando — não vira pergunta.
-      const recemDespertou = Date.now() - ultimoDespertarEm < JANELA_DESPERTAR_MS
-      ultimoDespertarEm = 0
-      if (recemDespertou && ehEncerramento(texto)) {
-        emitToRenderer({ kind: 'nota', texto: '⏹ ok' })
-        return
-      }
-      emitToRenderer({ kind: 'voz-transcrito', texto })
-      enviarAoAgente(texto, true)
-    } catch (err) {
-      emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
-    }
-  })
-
-  // Escuta contínua (wake word): cada frase captada vem para cá. Só vira ação
-  // se começava com "Mikoshi"; o resto é descartado sem registro — é conversa
-  // do Jean com outras pessoas, não com ela.
-  ipcMain.on('voz:ambiente', async (_event, dados: { pcm: Uint8Array; duranteFala: boolean }) => {
-    const { pcm, duranteFala } = dados ?? {}
-    if (!voz?.pronto || !pcm?.byteLength) return
-    try {
-      const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
-      if (!texto) return
-      // Enquanto ela fala (e a voz dela pode voltar pelo microfone), o nome
-      // tem de ser a primeira palavra.
-      const { chamou, comando } = detectarChamado(texto, duranteFala ? 0 : 4)
-      if (!chamou) return
-
-      emitToRenderer({ kind: 'acordou' }) // o HUD pulsa o "oi?" independente do que vier a seguir
-      emitToRenderer({ kind: 'voz-silenciar' }) // barge-in: cala na hora
-      const encerrar = !comando || ehEncerramento(comando)
-
-      if (duranteFala && encerrar) {
-        // Ela estava falando e o Jean chamou: o que ele quer é que ela pare.
-        // Sem "Oi?" — cala e abre a escuta em silêncio, caso venha um pedido.
-        auditoria.write('chamado', { comando: comando || '(interrompeu)', duranteFala: true })
-        ultimoDespertarEm = Date.now()
-        emitToRenderer({ kind: 'nota', texto: '⏹' })
-        if (!comando) setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 300)
-        return
-      }
-
-      auditoria.write('chamado', { comando: comando || '(só o nome)' })
-
-      if (!comando) {
-        // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso dá
-        // tempo de o "Oi?" terminar antes de o microfone abrir.
-        ultimoDespertarEm = Date.now()
-        void falar('Oi?')
-        setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
-        return
-      }
-      if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
-
-      perguntaPorVozEm = Date.now()
-      emitToRenderer({ kind: 'voz-transcrito', texto: comando })
-      enviarAoAgente(comando, true)
-    } catch {
-      // a escuta ambiente nunca vira erro na UI
-    }
-  })
-
-  ipcMain.on('voz:pc-capturado', (_event, dados: { id: string; pcm: Uint8Array | null }) => {
-    percepcao?.entregarAudio(dados.id, dados.pcm ? Buffer.from(dados.pcm) : null)
-  })
-
-  ipcMain.on('voz:mudo', (_event, valor: boolean) => {
-    definirMudo(valor === true)
-  })
-
-  ipcMain.on('chat:send', (_event, text: string) => {
-    if (typeof text !== 'string' || !text.trim()) return
-    if (modoAuth === 'nenhum') {
-      emitToRenderer({
-        kind: 'error',
-        message:
-          'Sem autenticação: gere um token do plano com `claude setup-token` e salve em ~/Mikoshi/assinatura-token.txt (ou defina ANTHROPIC_API_KEY), e reabra o aplicativo.'
-      })
-      return
-    }
-    enviarAoAgente(text, false)
-  })
-
-  ipcMain.on('chat:tool-response', (_event, payload: { id: string; approved: boolean }) => {
-    if (payload && typeof payload.id === 'string') {
-      // Roteado pela central de confirmações — atende tanto o agente
-      // principal quanto qualquer subagente de projeto em andamento.
-      responderConfirmacao(payload.id, payload.approved === true)
-    }
-  })
-
-  ipcMain.on('chat:interrupt', () => {
-    void agent?.interrupt()
-    computador?.encerrarSessao('turno interrompido')
-    divisor.finalizar() // descarta o texto pendente: não falar o que foi cortado
-    emitToRenderer({ kind: 'voz-silenciar' })
-  })
-
   /**
    * Zera a conversa em curso (a memória de longo prazo continua intacta).
    *
@@ -1031,9 +804,12 @@ ${aviso.texto}`,
    * sem começar limpo, cada rodada do roteiro herdava a anterior e a Mikoshi
    * respondia "já fiz isso antes" — o que é o comportamento CERTO dela, mas
    * transformava a medição em lixo. Duas rodadas iguais têm que ser iguais.
+   *
+   * Declaração de função (não `const`): referenciada pelo `despacho` logo
+   * abaixo antes desta linha do arquivo — uma declaração de função é
+   * hoisted inteira (corpo incluso), um arrow em `const` cairia na zona
+   * morta temporal.
    */
-  // Declaração de função (não `const`): o arnês é montado antes daqui, e um
-  // arrow em `const` cairia na zona morta temporal.
   async function comecarNovaConversa(): Promise<void> {
     emitToRenderer({ kind: 'voz-silenciar' })
     divisor = new DivisorDeSentencas()
@@ -1053,7 +829,269 @@ ${aviso.texto}`,
     })
   }
 
-  ipcMain.on('chat:nova-conversa', () => void comecarNovaConversa())
+  /**
+   * O despacho único (docs/G9-CABINE.md §4 9.5, entrega 2): cada canal que
+   * antes só existia como `ipcMain.on(canal, ...)` vira uma entrada aqui,
+   * registrada UMA vez logo abaixo — o IPC e o WebSocket da mesa (`mesa.ts`)
+   * chamam o MESMO `despacho[canal]`, então uma ferramenta nova ou uma regra
+   * de negócio só é escrita num lugar (§0.3.2: nunca um segundo lugar que
+   * declara a mesma verdade). O `payload` chega como `unknown` porque o WS
+   * não tem o tipo do TypeScript do lado de cá — cada handler faz a mesma
+   * checagem de forma que já fazia lendo o argumento do `ipcMain.on`.
+   */
+  const despacho: Record<string, ManipuladorCanal> = {
+    'config:pedir-autostart': () => {
+      emitToRenderer({ kind: 'autostart', ligado: autostartLigado() })
+    },
+
+    'config:autostart': (payload) => {
+      definirAutostart(payload === true)
+    },
+
+    'config:pedir-contexto': () => {
+      emitToRenderer({ kind: 'contexto-percebendo', ligado: contexto?.percebendo ?? true })
+    },
+
+    'config:contexto': (payload) => {
+      const ligado = payload === true
+      if (ligado) contexto?.retomar()
+      else contexto?.pausar()
+      auditoria.write('contexto-percebendo', { ligado })
+      emitToRenderer({ kind: 'contexto-percebendo', ligado })
+    },
+
+    // --- A ilha (docs/G7.7-OVERLAY.md) — soLocal: não existe fora do Electron ---
+    'janela:hover': (payload) => {
+      mainWindow?.setIgnoreMouseEvents(payload !== true, { forward: true })
+    },
+
+    'janela:focar-chat': () => {
+      mainWindow?.setFocusable(true)
+      mainWindow?.focus()
+      agendarMedicaoPalco()
+    },
+
+    'janela:desfocar-chat': () => {
+      mainWindow?.blur()
+      mainWindow?.setFocusable(false)
+      if (medicaoPalcoAgendada) {
+        clearTimeout(medicaoPalcoAgendada)
+        medicaoPalcoAgendada = null
+      }
+    },
+
+    // --- Espelhos do modo trabalho (docs/G7.8-PALCO.md §7.8.5) ---
+    // O checklist não vem mais de disco local (8.4b): o `atividade.json` mora na
+    // VPS, junto da pasta da atividade. O que a UI recebe é o último resumo que a
+    // arquiteta anunciou pelo JSONL — e reconectar relê o arquivo desde a
+    // primeira linha, então o reflexo se refaz sozinho ao reabrir o app.
+    'atividade:pedir-ativa': () => {
+      trabalho.pedirAtividade()
+    },
+
+    'trabalho:pedir-espelho': (payload) => {
+      if (typeof payload === 'string' && payload) trabalho.pedirEspelho(payload)
+    },
+
+    'trabalho:interromper': (payload) => {
+      if (typeof payload === 'string' && payload) trabalho.interromper(payload)
+    },
+
+    // O RECADO (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md): falar com uma
+    // atividade em curso sem cortá-la. Objeto e não dois argumentos porque o
+    // texto é livre — mesmo formato de 'atividade:pedir-doc', logo abaixo.
+    'trabalho:recado': (payload) => {
+      const { apelido, texto } = (payload ?? {}) as { apelido?: string; texto?: string }
+      if (typeof apelido !== 'string' || !apelido) return
+      if (typeof texto !== 'string' || !texto.trim()) return
+      void trabalho.recado(apelido, texto)
+    },
+
+    'trabalho:assumir': (payload) => {
+      if (typeof payload === 'string' && payload) void trabalho.assumir(payload)
+    },
+
+    // async porque a .IA do projeto pode morar noutra máquina (G.8 §0.3):
+    // ler o doc da atividade passou a ser ida por SSH, não leitura de disco.
+    'atividade:pedir-doc': async (payload) => {
+      const { apelido, tipo } = (payload ?? {}) as {
+        apelido?: string
+        tipo?: 'atividade' | 'overview'
+      }
+      if (typeof apelido !== 'string' || !apelido) return
+      const projeto = projetos.obter(apelido)
+      const markdown = !projeto
+        ? null
+        : tipo === 'overview'
+          ? await projetos.lerIA(projeto, 'architecture/overview.md')
+          : // A pasta da atividade viva é `~/atividades/<apelido>-*` na máquina
+            // do projeto (G8 §4). Sem AtividadeService local para consultar, a
+            // pasta é a verdade — mesma regra que a arquiteta usa lá.
+            await projetos.lerDocAtividadeViva(projeto)
+      emitToRenderer({
+        kind: 'atividade-doc',
+        apelido,
+        tipo: tipo === 'overview' ? 'overview' : 'atividade',
+        markdown
+      })
+    },
+
+    // --- Voz — soLocal: sentidos do PC do Jean, a mesa não tem microfone ---
+    'voz:audio': async (payload) => {
+      const pcm = payload as Uint8Array
+      if (!voz?.pronto || !pcm?.byteLength) return
+      perguntaPorVozEm = Date.now()
+      try {
+        const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
+        if (!texto) {
+          emitToRenderer({ kind: 'voz-transcrito', texto: '' })
+          return
+        }
+        // Logo depois de "Mikoshi" → "Oi?" (ou de um barge-in), um "ok"/"nada"
+        // é só o Jean encerrando — não vira pergunta.
+        const recemDespertou = Date.now() - ultimoDespertarEm < JANELA_DESPERTAR_MS
+        ultimoDespertarEm = 0
+        if (recemDespertou && ehEncerramento(texto)) {
+          emitToRenderer({ kind: 'nota', texto: '⏹ ok' })
+          return
+        }
+        emitToRenderer({ kind: 'voz-transcrito', texto })
+        enviarAoAgente(texto, true)
+      } catch (err) {
+        emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
+      }
+    },
+
+    // Escuta contínua (wake word): cada frase captada vem para cá. Só vira ação
+    // se começava com "Mikoshi"; o resto é descartado sem registro — é conversa
+    // do Jean com outras pessoas, não com ela.
+    'voz:ambiente': async (payload) => {
+      const { pcm, duranteFala } = (payload ?? {}) as {
+        pcm?: Uint8Array
+        duranteFala?: boolean
+      }
+      if (!voz?.pronto || !pcm?.byteLength) return
+      try {
+        const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
+        if (!texto) return
+        // Enquanto ela fala (e a voz dela pode voltar pelo microfone), o nome
+        // tem de ser a primeira palavra.
+        const { chamou, comando } = detectarChamado(texto, duranteFala ? 0 : 4)
+        if (!chamou) return
+
+        emitToRenderer({ kind: 'acordou' }) // o HUD pulsa o "oi?" independente do que vier a seguir
+        emitToRenderer({ kind: 'voz-silenciar' }) // barge-in: cala na hora
+        const encerrar = !comando || ehEncerramento(comando)
+
+        if (duranteFala && encerrar) {
+          // Ela estava falando e o Jean chamou: o que ele quer é que ela pare.
+          // Sem "Oi?" — cala e abre a escuta em silêncio, caso venha um pedido.
+          auditoria.write('chamado', { comando: comando || '(interrompeu)', duranteFala: true })
+          ultimoDespertarEm = Date.now()
+          emitToRenderer({ kind: 'nota', texto: '⏹' })
+          if (!comando) setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 300)
+          return
+        }
+
+        auditoria.write('chamado', { comando: comando || '(só o nome)' })
+
+        if (!comando) {
+          // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso dá
+          // tempo de o "Oi?" terminar antes de o microfone abrir.
+          ultimoDespertarEm = Date.now()
+          void falar('Oi?')
+          setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
+          return
+        }
+        if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
+
+        perguntaPorVozEm = Date.now()
+        emitToRenderer({ kind: 'voz-transcrito', texto: comando })
+        enviarAoAgente(comando, true)
+      } catch {
+        // a escuta ambiente nunca vira erro na UI
+      }
+    },
+
+    'voz:pc-capturado': (payload) => {
+      const dados = (payload ?? {}) as { id: string; pcm: Uint8Array | null }
+      percepcao?.entregarAudio(dados.id, dados.pcm ? Buffer.from(dados.pcm) : null)
+    },
+
+    'voz:mudo': (payload) => {
+      definirMudo(payload === true)
+    },
+
+    'chat:send': (payload) => {
+      const text = payload as string
+      if (typeof text !== 'string' || !text.trim()) return
+      if (modoAuth === 'nenhum') {
+        emitToRenderer({
+          kind: 'error',
+          message:
+            'Sem autenticação: gere um token do plano com `claude setup-token` e salve em ~/Mikoshi/assinatura-token.txt (ou defina ANTHROPIC_API_KEY), e reabra o aplicativo.'
+        })
+        return
+      }
+      enviarAoAgente(text, false)
+    },
+
+    'chat:tool-response': (payload) => {
+      const dados = payload as { id: string; approved: boolean } | undefined
+      if (dados && typeof dados.id === 'string') {
+        // Roteado pela central de confirmações — atende tanto o agente
+        // principal quanto qualquer subagente de projeto em andamento.
+        responderConfirmacao(dados.id, dados.approved === true)
+      }
+    },
+
+    'chat:interrupt': () => {
+      void agent?.interrupt()
+      computador?.encerrarSessao('turno interrompido')
+      divisor.finalizar() // descarta o texto pendente: não falar o que foi cortado
+      emitToRenderer({ kind: 'voz-silenciar' })
+    },
+
+    'chat:nova-conversa': () => void comecarNovaConversa()
+  }
+
+  // Canais que só fazem sentido dentro do Electron — a mesa (`mesa.ts`)
+  // recusa com o log 'mesa-canal-recusado' em vez de chamar `despacho[canal]`.
+  const CANAIS_SO_LOCAIS = new Set([
+    'janela:hover',
+    'janela:focar-chat',
+    'janela:desfocar-chat',
+    'voz:audio',
+    'voz:ambiente',
+    'voz:pc-capturado',
+    'config:autostart',
+    'config:pedir-autostart'
+  ])
+
+  for (const canal of Object.keys(despacho)) {
+    ipcMain.on(canal, (_event, payload) => {
+      void despacho[canal](payload)
+    })
+  }
+
+  // O servidor da mesa (docs/G9-CABINE.md §4 9.5, Fase 2): sempre ligado, só
+  // em loopback — o custo é zero enquanto ninguém conecta e é o Jean quem
+  // decide abrir a porta 47822 (mesma decisão já tomada para o arnês, 47821).
+  // `pastaMesaEstatica` usa o MESMO caminho que `createWindow()` usa para
+  // `loadFile` (só muda a extensão do arquivo servido): em produção é
+  // `out/renderer` de verdade; em dev, exige `npm run build` ao menos uma
+  // vez — a mesa não faz proxy para o Vite dev server, fora do escopo desta
+  // fase (a ilha em dev usa `ELECTRON_RENDERER_URL`, caminho que a mesa não
+  // tem como imitar sem um proxy HTTP dedicado).
+  const pastaMesaEstatica = join(__dirname, '../renderer')
+  mesa = new ServidorMesa({
+    baseDir,
+    diretorioEstatico: pastaMesaEstatica,
+    despacho,
+    canaisSoLocais: CANAIS_SO_LOCAIS,
+    log: auditoria
+  })
+  mesa.iniciar()
 
   createWindow()
   criarTray()
@@ -1079,6 +1117,7 @@ app.on('will-quit', () => {
   voz?.parar()
   reflexao?.parar()
   contexto?.parar()
+  mesa?.parar()
 })
 
 app.on('window-all-closed', () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ResumoAtividade, ToolRequest } from '../../../shared/types'
+import { useTransporte } from '../transporte/useTransporte'
 
 /** Cartão resolvido mostra ✓/✗ este tempo antes de sair da vitrine. */
 const REMOCAO_RESOLVIDO_MS = 1200
@@ -35,6 +36,7 @@ export type EstadoVitrine = {
  * e vitrine e chat reagem ao MESMO evento.
  */
 export function useVitrine(): EstadoVitrine {
+  const transporte = useTransporte()
   const [pendencias, setPendencias] = useState<Pendencia[]>([])
   const [ferramenta, setFerramenta] = useState<string | null>(null)
   const [modelo, setModelo] = useState<string | null>(null)
@@ -49,7 +51,7 @@ export function useVitrine(): EstadoVitrine {
       timers.current.push(setTimeout(fn, ms))
     }
 
-    const unsubscribe = window.mikoshi.onEvent((evt) => {
+    const unsubscribe = transporte.onEvent((evt) => {
       switch (evt.kind) {
         case 'tool-request':
           setPendencias((prev) => [...prev, { request: evt.request, estado: 'pending' }])
@@ -117,7 +119,7 @@ export function useVitrine(): EstadoVitrine {
       timers.current.forEach(clearTimeout)
       timers.current = []
     }
-  }, [])
+  }, [transporte])
 
   return { pendencias, ferramenta, modelo, motivoModelo, lembrete, atividade, discreto }
 }
