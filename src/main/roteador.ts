@@ -163,10 +163,21 @@ const ORDEM_ESFORCO: Esforco[] = ['low', 'medium', 'high']
  * passa de 'medium', mesmo numa tarefa 'alta' — ela ainda escala para o Opus
  * (a FERRAMENTA continua correta), só pensa mais rápido antes de responder.
  * `baixa` já está no piso ('low') e não desce mais — não existe tier abaixo.
+ *
+ * `urgente` (G.10.6, docs/G10-CONVERSA.md §10.6, estágio 2 da escuta
+ * permanente) é "o nome dela foi dito" — o próprio Jean chamando, não
+ * conversa pega de raspão pelo microfone. O pedido era "o roteador recebe
+ * um degrau a mais de esforço": em vez de inventar um QUARTO tier acima de
+ * 'high' (que não existe — `ORDEM_ESFORCO` já é o teto), o degrau a mais é
+ * relativo ao que um turno por voz normal receberia — `urgente` simplesmente
+ * DESLIGA o puxão para baixo do parágrafo acima, devolvendo o esforço cheio
+ * da complexidade. Continua no máximo igual ao de um turno de TEXTO da mesma
+ * complexidade, nunca mais que isso: "prioridade" não é desculpa para gastar
+ * mais do que ela gastaria escrevendo a mesma pergunta.
  */
-export function esforcoDe(complexidade: Complexidade, porVoz: boolean): Esforco {
+export function esforcoDe(complexidade: Complexidade, porVoz: boolean, urgente = false): Esforco {
   const base = ESFORCO_POR_COMPLEXIDADE[complexidade]
-  if (!porVoz) return base
+  if (!porVoz || urgente) return base
   const idx = ORDEM_ESFORCO.indexOf(base)
   return ORDEM_ESFORCO[Math.max(0, idx - 1)]
 }
@@ -192,13 +203,14 @@ export function modeloAceitaEsforco(modelo: string): boolean {
   return MODELOS_COM_EFFORT.has(modelo)
 }
 
-/** Modelo + esforço para uma complexidade — uma verdade só (§0.3.2), usada tanto no palpite inicial quanto na escalada por ferramenta (agent.ts). `esforco` já sai `null` quando o modelo não aceita o parâmetro. */
+/** Modelo + esforço para uma complexidade — uma verdade só (§0.3.2), usada tanto no palpite inicial quanto na escalada por ferramenta (agent.ts). `esforco` já sai `null` quando o modelo não aceita o parâmetro. `urgente` repassa para `esforcoDe` (G.10.6). */
 export function decidirRoteamento(
   complexidade: Complexidade,
-  porVoz: boolean
+  porVoz: boolean,
+  urgente = false
 ): { modelo: string; esforco: Esforco | null } {
   const modelo = modeloDe(complexidade)
-  const esforco = modeloAceitaEsforco(modelo) ? esforcoDe(complexidade, porVoz) : null
+  const esforco = modeloAceitaEsforco(modelo) ? esforcoDe(complexidade, porVoz, urgente) : null
   return { modelo, esforco }
 }
 
@@ -210,7 +222,25 @@ export function decidirRoteamento(
  */
 const MARCADOR_VOZ_SUFIXO = /\s*\[voz\]\s*$/
 
-export type Palpite = { complexidade: Complexidade; motivo: string; fixado: boolean; porVoz: boolean }
+/**
+ * O marcador que `index.ts` (`MARCADOR_URGENTE`) grudou DEPOIS de
+ * `MARCADOR_VOZ` (G.10.6, docs/G10-CONVERSA.md §10.6, estágio 2): "o nome
+ * dela foi dito". Sempre acompanha `MARCADOR_VOZ` na prática — a escuta
+ * permanente só marca urgência num turno que já é por voz — mas os dois são
+ * lidos e removidos de forma independente aqui, pela mesma razão de sempre
+ * (§0.3.2): um dia alguém pode querer marcar urgência sem o marcador de voz,
+ * e a stripagem não deveria depender da ordem em que os dois foram colados.
+ */
+const MARCADOR_URGENTE_SUFIXO = /\s*\[urgente\]\s*$/
+
+export type Palpite = {
+  complexidade: Complexidade
+  motivo: string
+  fixado: boolean
+  porVoz: boolean
+  /** G.10.6: o nome dela foi dito — vira "um degrau a mais de esforço" (ver `esforcoDe`). */
+  urgente: boolean
+}
 
 function escaparRegex(texto: string): string {
   return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -258,17 +288,20 @@ function mencionaProjeto(texto: string, apelidos: string[]): string | null {
  * de qualquer análise (`MARCADOR_VOZ` de index.ts, ` [voz]` no fim do texto)
  * — uma verdade só (§0.3.2): em vez de index.ts guardar à parte "isto veio
  * por voz" e o roteador reconhecer o marcador para outra coisa (removê-lo do
- * texto), esta função lê o mesmo marcador nos dois sentidos.
+ * texto), esta função lê o mesmo marcador nos dois sentidos. `urgente`
+ * (G.10.6) é o mesmo esquema para ` [urgente]`.
  */
 export function palpitarComplexidade(texto: string, apelidosDeProjetos: string[] = []): Palpite {
-  const porVoz = MARCADOR_VOZ_SUFIXO.test(texto)
-  const t = texto.replace(MARCADOR_VOZ_SUFIXO, '').trim()
+  const urgente = MARCADOR_URGENTE_SUFIXO.test(texto)
+  const semUrgente = texto.replace(MARCADOR_URGENTE_SUFIXO, '')
+  const porVoz = MARCADOR_VOZ_SUFIXO.test(semUrgente)
+  const t = semUrgente.replace(MARCADOR_VOZ_SUFIXO, '').trim()
 
   if (PEDIU_CAPRICHO.test(t)) {
-    return { complexidade: 'alta', motivo: 'o Jean pediu capricho', fixado: true, porVoz }
+    return { complexidade: 'alta', motivo: 'o Jean pediu capricho', fixado: true, porVoz, urgente }
   }
   if (PEDIU_RAPIDO.test(t)) {
-    return { complexidade: 'baixa', motivo: 'o Jean pediu rapidez', fixado: true, porVoz }
+    return { complexidade: 'baixa', motivo: 'o Jean pediu rapidez', fixado: true, porVoz, urgente }
   }
   // Delegação a projeto registrado VENCE os sinais técnicos de propósito:
   // "cria um componente no dkt" menciona código, mas quem vai criar é o
@@ -281,19 +314,20 @@ export function palpitarComplexidade(texto: string, apelidosDeProjetos: string[]
       complexidade: 'baixa',
       motivo: `delega ao projeto "${projeto}" (o executor pensa)`,
       fixado: false,
-      porVoz
+      porVoz,
+      urgente
     }
   }
   if (SINAIS_TECNICOS.test(t)) {
-    return { complexidade: 'media', motivo: 'menciona código', fixado: false, porVoz }
+    return { complexidade: 'media', motivo: 'menciona código', fixado: false, porVoz, urgente }
   }
   // "projeto", "função", "teste" sozinhos são palavra de conversa. Só valem
   // como sinal forte acompanhados de um verbo de ação.
   if (SUBSTANTIVO_FRACO.test(t) && VERBO_DE_ACAO.test(t)) {
-    return { complexidade: 'media', motivo: 'pede ação sobre o projeto', fixado: false, porVoz }
+    return { complexidade: 'media', motivo: 'pede ação sobre o projeto', fixado: false, porVoz, urgente }
   }
   if (MULTIPLOS_PASSOS.test(t)) {
-    return { complexidade: 'media', motivo: 'exige passo intermediário', fixado: false, porVoz }
+    return { complexidade: 'media', motivo: 'exige passo intermediário', fixado: false, porVoz, urgente }
   }
-  return { complexidade: 'baixa', motivo: 'padrão leve, sobe se precisar', fixado: false, porVoz }
+  return { complexidade: 'baixa', motivo: 'padrão leve, sobe se precisar', fixado: false, porVoz, urgente }
 }

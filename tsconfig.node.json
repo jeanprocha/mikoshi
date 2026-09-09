@@ -3,6 +3,17 @@
   "include": ["electron.vite.config.*", "src/main/**/*", "src/preload/**/*", "src/shared/**/*"],
   "compilerOptions": {
     "composite": true,
-    "types": ["electron-vite/node"]
+    "types": ["electron-vite/node"],
+    // G.10.6 (docs/G10-CONVERSA.md §10.6): `src/main/escuta.ts` reusa a
+    // `ehSuspeita` de `ponte/vigias/triagem.mjs` (JS puro, roda direto na
+    // VPS sem build — nunca teve `.d.ts`) em vez de duplicar a mesma regex
+    // (§0.3.2). Sem `allowJs`, o TypeScript recusa até resolver o módulo
+    // ("Cannot find module"); com ele e sem `checkJs` (que fica desligado,
+    // padrão), o arquivo importado não é tipado (funções saem `any`, e
+    // `noImplicitAny` já é `false` na base) nem checado — só RESOLVIDO, o
+    // suficiente para o import compilar. `ponte/**` continua fora de
+    // `include`: isto não passa a type-checar o resto da pasta, só o que
+    // algum arquivo do main de fato importar.
+    "allowJs": true
   }
 }

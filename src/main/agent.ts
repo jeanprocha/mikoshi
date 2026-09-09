@@ -213,6 +213,8 @@ export class AgentService {
    * esforço para baixo.
    */
   private porVozAtual = false
+  /** G.10.6 (docs/G10-CONVERSA.md §10.6, estágio 2): o nome dela foi dito — mesmo padrão de `porVozAtual`, guardado para a escalada por ferramenta continuar sabendo. */
+  private urgenteAtual = false
   /** Troca de modelo em voo: a mensagem só pode sair depois que ela terminar. */
   private trocaPendente: Promise<void> = Promise.resolve()
   /** Acumulado que o SDK já reportou nesta sessão — a base do delta por turno. */
@@ -251,6 +253,7 @@ export class AgentService {
     this.complexidadeAtual = palpite.complexidade
     this.modeloFixadoPeloJean = palpite.fixado
     this.porVozAtual = palpite.porVoz
+    this.urgenteAtual = palpite.urgente
     this.trocaPendente = this.aplicarRoteamento(palpite.complexidade, palpite.motivo)
   }
 
@@ -278,12 +281,19 @@ export class AgentService {
    * existe "só o esforço mudou" dentro do mesmo turno.
    */
   private async aplicarRoteamento(complexidade: Complexidade, motivo: string): Promise<void> {
-    const { modelo, esforco } = decidirRoteamento(complexidade, this.porVozAtual)
+    const { modelo, esforco } = decidirRoteamento(complexidade, this.porVozAtual, this.urgenteAtual)
     if (modelo === this.modeloAtual && esforco === this.esforcoAtual) return
     const anterior = this.modeloAtual
     this.modeloAtual = modelo
     this.esforcoAtual = esforco
-    this.log.write('roteador', { de: anterior, para: modelo, motivo, esforco, porVoz: this.porVozAtual })
+    this.log.write('roteador', {
+      de: anterior,
+      para: modelo,
+      motivo,
+      esforco,
+      porVoz: this.porVozAtual,
+      urgente: this.urgenteAtual
+    })
     this.opts.emit({ kind: 'modelo-trocado', modelo, motivo })
     // Sessão ainda não iniciou: modelo e esforço entram direto nas opções do query().
     if (!this.q) return

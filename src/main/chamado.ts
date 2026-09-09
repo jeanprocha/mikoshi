@@ -55,7 +55,11 @@ export function normalizar(texto: string): string {
     .trim()
 }
 
-function levenshtein(a: string, b: string): number {
+// Exportado (não só uso interno): a 10.6 (escuta.ts) reusa a MESMA distância
+// para comparar a transcrição com o que ela acabou de falar (filtro de eco,
+// estágio 1) — sem isto, o filtro reimplementaria a mesma conta de novo
+// (§0.3.2, nunca uma segunda verdade sobre "quão parecidas duas frases são").
+export function levenshtein(a: string, b: string): number {
   const m = a.length
   const n = b.length
   const linha = Array.from({ length: n + 1 }, (_, j) => j)

@@ -46,6 +46,7 @@ import { TunelCabine } from './tunelCabine'
 import { DivisorDeSentencas } from './sentencas'
 import { VoiceService } from './voice'
 import { FalaOuvida } from './falaOuvida'
+import { EscutaService } from './escuta'
 // [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
 import type { MikoshiEvent, ResumoAtividade } from '../shared/types'
 import { ServidorMesa, type ManipuladorCanal } from './mesa'
@@ -94,6 +95,8 @@ let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
 let reflexao: ReflexaoDiaria | null = null
 let contexto: ContextoService | null = null
+/** A escuta permanente (G.10.6, docs/G10-CONVERSA.md §10.6) — null até `app.whenReady()` ligar. */
+let escuta: EscutaService | null = null
 /** A miniatura ao vivo da cabine (docs/G9-CABINE.md §4 9.3) — null até `app.whenReady()` ligar o laço. */
 let miniaturaCabine: MiniaturaCabineService | null = null
 /** O túnel SSH para o noVNC (docs/G9-CABINE.md §4 9.3, "assumir a cabine") — morto no `before-quit`. */
@@ -463,7 +466,10 @@ async function falar(texto: string, turnoId: string): Promise<void> {
 async function falarRepresados(): Promise<void> {
   const pendentes = lembretesRepresados.splice(0, lembretesRepresados.length)
   const turnoId = novoTurnoDeVoz()
-  for (const aviso of pendentes) await falar(aviso, turnoId)
+  for (const aviso of pendentes) {
+    escuta?.registrarFalaIniciada(aviso, Date.now())
+    await falar(aviso, turnoId)
+  }
 }
 
 // Rede de segurança para respostas longas: depois de algumas frases faladas,
@@ -476,9 +482,14 @@ function falarSentenca(sentenca: string): void {
   sentencasFaladas++
   if (sentencasFaladas < MAX_SENTENCAS_FALADAS) {
     falaOuvida.gerou(turnoDeVozAtual) // G.10.3: só conta o que de fato vai para falar()
+    // G.10.6 (docs/G10-CONVERSA.md §10.6, estágio 1): o MESMO texto que vai
+    // para o TTS alimenta o filtro de eco da escuta permanente — nunca uma
+    // terceira cópia do que ela disse (ver escuta.ts, comentário do topo).
+    escuta?.registrarFalaIniciada(sentenca, Date.now())
     void falar(sentenca, turnoDeVozAtual)
   } else if (sentencasFaladas === MAX_SENTENCAS_FALADAS) {
     falaOuvida.gerou(turnoDeVozAtual)
+    escuta?.registrarFalaIniciada('O resto está no chat.', Date.now())
     void falar('O resto está no chat.', turnoDeVozAtual)
   }
 }
@@ -644,6 +655,7 @@ function reconhecimentoImediato(evt: MikoshiEvent): void {
       // Nota discreta no chat (não é resposta da assistente) + a mesma fala
       // que qualquer sentença normal, pelo caminho voice.falar → voz-audio.
       emitToRenderer({ kind: 'nota', texto: frase })
+      escuta?.registrarFalaIniciada(frase, Date.now())
       void falar(frase, turnoDeVozAtual)
     }, ATRASO_RECONHECIMENTO_MS)
   } else if (evt.kind === 'text-delta' || evt.kind === 'turn-done' || evt.kind === 'error') {
@@ -656,6 +668,11 @@ function reconhecimentoImediato(evt: MikoshiEvent): void {
 // Mensagens ditas levam um marcador: o system prompt pede resposta curta,
 // "como quem fala", para o que será lido em voz alta.
 const MARCADOR_VOZ = ' [voz]'
+// G.10.6 (docs/G10-CONVERSA.md §10.6, estágio 2): o nome dela foi dito — o
+// roteador (roteador.ts, `esforcoDe`) lê este marcador para não puxar o
+// esforço para baixo neste turno. Sempre colado DEPOIS de MARCADOR_VOZ (ver
+// enviarAoAgente) — os dois são stripados de forma independente lá dentro.
+const MARCADOR_URGENTE = ' [urgente]'
 
 /**
  * A MENSAGEM DESTE TURNO, COMO O JEAN A ESCREVEU (item 12 de
@@ -676,7 +693,7 @@ const MARCADOR_VOZ = ' [voz]'
  */
 let mensagemDoTurno = ''
 
-function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean'): void {
+function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean', urgente = false): void {
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
   novoTurnoDeVoz()
@@ -687,7 +704,8 @@ function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean')
   registrador?.iniciar(texto, origem)
   // Antes de qualquer text-delta chegar — é o sinal que o HUD usa para "pensando".
   emitToRenderer({ kind: 'turno-iniciado' })
-  agent?.send(porVoz ? texto + MARCADOR_VOZ : texto)
+  const marcado = porVoz ? texto + MARCADOR_VOZ + (urgente ? MARCADOR_URGENTE : '') : texto
+  agent?.send(marcado)
 }
 
 // "ok", "chega", "deixa": o Jean encerrando o assunto — não é pedido.
@@ -1058,10 +1076,29 @@ ${aviso.texto}`,
       // inteiro para um lembrete é mais do que o G7.7 pediu, mas preserva o
       // comportamento de antes até a linha existir.
       abrirChat()
+      escuta?.registrarFalaIniciada(aviso, Date.now())
       void falar(aviso, novoTurnoDeVoz())
     }
   })
   lembretes.iniciar()
+
+  // A ESCUTA PERMANENTE (G.10.6, docs/G10-CONVERSA.md §10.6) — depois de
+  // `iniciativas` (teto de interrupções, diário, fila da volta) e `lembretes`
+  // (a ação silenciosa "lembrete" chama `lembretes.criar` de verdade, não uma
+  // segunda implementação).
+  escuta = new EscutaService({
+    iniciativas,
+    log: auditoria,
+    criarLembrete: (quandoISO, texto) => {
+      const r = lembretes.criar(new Date(quandoISO), texto)
+      if (!r.ok) auditoria.write('escuta-lembrete-erro', { motivo: r.mensagem, texto })
+    }
+  })
+  // "Custo medido" (item 6 da entrega): mesmo sem uma frase sequer na última
+  // hora, a hora parcial ainda é logada — senão um dia quieto simplesmente
+  // não aparece no log nenhum, e o Jean não teria como distinguir "ligada e
+  // quieta" de "não estava ligada".
+  setInterval(() => escuta?.flushMetricas(), 60 * 60_000)
 
   // O CASO COMUM: o Jean abre o app já sentado ao teclado — não há transição
   // "estava ocioso, agora não está" para o laço de ociosidade detectar
@@ -1114,11 +1151,17 @@ ${aviso.texto}`,
       // leitura: a nota vale só para a PERGUNTA seguinte ao corte, nunca
       // para as de depois.
       linhaDeContexto: () => {
-        const base = contexto?.linhaParaTurno() ?? ''
-        if (!notaDeInterrupcaoPendente) return base
+        // G.10.6 (docs/G10-CONVERSA.md §10.6, item 3): o que ela ouviu sem
+        // responder (pensando alto, ou de terceiros) entra ANTES da nota de
+        // interrupção — a ordem não importa para o modelo, mas manter a
+        // nota por último é o que já valia antes desta peça existir.
+        const comEscuta = [contexto?.linhaParaTurno() ?? '', escuta?.contextoParaProximoTurno() ?? '']
+          .filter(Boolean)
+          .join(' ')
+        if (!notaDeInterrupcaoPendente) return comEscuta
         const nota = notaDeInterrupcaoPendente
         notaDeInterrupcaoPendente = null
-        return base ? `${base} [${nota}]` : `[${nota}]`
+        return comEscuta ? `${comEscuta} [${nota}]` : `[${nota}]`
       },
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
       emit: (evt) => {
@@ -1429,30 +1472,38 @@ ${aviso.texto}`,
       }
     },
 
-    // Escuta contínua (wake word): cada frase captada vem para cá. Só vira ação
-    // se começava com "Mikoshi"; o resto é descartado sem registro — é conversa
-    // do Jean com outras pessoas, não com ela.
+    // Escuta contínua (G.10.6, docs/G10-CONVERSA.md §10.6): cada frase
+    // captada vem para cá. ENQUANTO ELA FALA (`duranteFala`), a guarda de
+    // sempre continua sem mudança — só o nome, na primeira palavra, conta
+    // (10.8, "qualquer fala cala ela", é a etapa seguinte e depende desta
+    // aqui estar de pé; ver o comentário "ESCOPO" no topo de escuta.ts).
+    // FORA disso, quem decide é `EscutaService.processar`: o nome continua
+    // prioridade, mas a ausência dele não descarta mais nada — vira
+    // triagem, memória curta, e às vezes ação silenciosa.
     'voz:ambiente': async (payload) => {
       const { pcm, duranteFala } = (payload ?? {}) as {
         pcm?: Uint8Array
         duranteFala?: boolean
       }
-      if (!voz?.pronto || !pcm?.byteLength) return
+      if (!voz?.pronto || !pcm?.byteLength || !escuta) return
+      // `mudo` (item 5 da entrega da 10.6): o mesmo botão que já cala a VOZ
+      // agora também desliga a escuta permanente inteira — reusa o controle
+      // que já existe em vez de um quarto botão, e evita cobrar Haiku à toa
+      // enquanto o Jean quis silêncio de verdade (não só "sem áudio saindo").
+      if (mudo) return
       try {
         const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
         if (!texto) return
-        // Enquanto ela fala (e a voz dela pode voltar pelo microfone), o nome
-        // tem de ser a primeira palavra.
-        const { chamou, comando } = detectarChamado(texto, duranteFala ? 0 : 4)
-        if (!chamou) return
 
-        emitToRenderer({ kind: 'acordou' }) // o HUD pulsa o "oi?" independente do que vier a seguir
-        cortar('nome') // barge-in: corta o modelo de verdade, não só a fala (G.10.1)
-        const encerrar = !comando || ehEncerramento(comando)
-
-        if (duranteFala && encerrar) {
-          // Ela estava falando e o Jean chamou: o que ele quer é que ela pare.
-          // Sem "Oi?" — cala e abre a escuta em silêncio, caso venha um pedido.
+        if (duranteFala) {
+          // Enquanto ela fala (e a voz dela pode voltar pelo microfone), o
+          // nome tem de ser a primeira palavra — a mesma guarda de sempre,
+          // fora do pipeline de estágios (senão o estágio 1 compararia a
+          // própria fala em andamento contra si mesma, tarde demais).
+          const { chamou, comando } = detectarChamado(texto, 0)
+          if (!chamou) return
+          emitToRenderer({ kind: 'acordou' })
+          cortar('nome') // barge-in: corta o modelo de verdade, não só a fala (G.10.1)
           auditoria.write('chamado', { comando: comando || '(interrompeu)', duranteFala: true })
           ultimoDespertarEm = Date.now()
           emitToRenderer({ kind: 'nota', texto: '⏹' })
@@ -1460,25 +1511,46 @@ ${aviso.texto}`,
           return
         }
 
-        auditoria.write('chamado', { comando: comando || '(só o nome)' })
+        const decisao = await escuta.processar(texto, Date.now(), contexto?.discreto ?? false)
+        if (decisao.tipo === 'nada') return
 
-        if (!comando) {
-          // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso dá
-          // tempo de o "Oi?" terminar antes de o microfone abrir.
-          ultimoDespertarEm = Date.now()
-          void falar('Oi?', novoTurnoDeVoz())
-          setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
+        if (decisao.urgente) {
+          // Estágio 2: o nome foi dito — mesmo comportamento de sempre
+          // (acordar, cortar o que estava falando, "Oi?" se só o nome).
+          emitToRenderer({ kind: 'acordou' })
+          cortar('nome')
+          const comando = decisao.texto
+          const encerrar = !comando || ehEncerramento(comando)
+          auditoria.write('chamado', { comando: comando || '(só o nome)' })
+
+          if (!comando) {
+            // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso
+            // dá tempo de o "Oi?" terminar antes de o microfone abrir.
+            ultimoDespertarEm = Date.now()
+            void falar('Oi?', novoTurnoDeVoz())
+            setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
+            return
+          }
+          if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
+
+          // Sem `guardaMs`/`textoProntoEm`: aqui o texto já saiu transcrito
+          // ANTES deste ponto — não tem um "fim da fala" isolado da
+          // transcrição para medir a etapa (b) separada. Fica só o resto.
+          marcosVoz = { fimFalaEm: Date.now() }
+          emitToRenderer({ kind: 'voz-transcrito', texto: comando })
+          enviarAoAgente(comando, true, 'jean', true) // urgente: um degrau a mais de esforço (roteador.ts)
           return
         }
-        if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
 
-        // Sem `guardaMs`/`textoProntoEm`: aqui o texto já saiu transcrito
-        // ANTES deste ponto (é o detector de chamado que decide se vira
-        // pergunta) — não tem um "fim da fala" isolado da transcrição para
-        // medir a etapa (b) separada. Fica só o resto do turno.
+        // Estágio 3, classe `para-ela` sem nome: vira turno normal, sem
+        // "Oi?" nem corte — ela não foi chamada, é conversa que a triagem
+        // reconheceu como dirigida a ela mesmo assim. Em modo discreto ou
+        // com o teto de interrupções estourado, `escuta.processar` já
+        // devolveu 'nada' (foi para a fila da volta) — chegar até aqui já
+        // significa que ela pode falar.
         marcosVoz = { fimFalaEm: Date.now() }
-        emitToRenderer({ kind: 'voz-transcrito', texto: comando })
-        enviarAoAgente(comando, true)
+        emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
+        enviarAoAgente(decisao.texto, true)
       } catch {
         // a escuta ambiente nunca vira erro na UI
       }
@@ -1499,7 +1571,12 @@ ${aviso.texto}`,
     // um Reprodutor (useMikoshiRuntime.ts é exclusivo da Ilha).
     'voz:sentenca-tocada': (payload) => {
       const { turnoId, sentenca } = (payload ?? {}) as { turnoId?: string; sentenca?: string }
-      if (typeof turnoId === 'string' && typeof sentenca === 'string') falaOuvida.ouviu(turnoId, sentenca)
+      if (typeof turnoId === 'string' && typeof sentenca === 'string') {
+        falaOuvida.ouviu(turnoId, sentenca)
+        // G.10.6: fecha a janela de eco daquela sentença — a partir daqui,
+        // só a folga curta (FOLGA_ECO_MS em escuta.ts) ainda conta como dela.
+        escuta?.registrarFalaConfirmada(sentenca, Date.now())
+      }
     },
 
     'chat:send': (payload) => {
