@@ -1,6 +1,7 @@
 import type { MikoshiEvent } from '../shared/types'
 import { registrar } from './confirmacoes'
 import type { AuditLog } from './logger'
+import { pareceSegredo } from './segredo'
 
 const CONFIRMACAO_TIMEOUT_MS = 5 * 60_000
 
@@ -8,20 +9,10 @@ const CONFIRMACAO_TIMEOUT_MS = 5 * 60_000
 const SESSAO_DURACAO_MS = 5 * 60_000
 const SESSAO_MAX_ACOES = 60
 
-/**
- * Texto que a Mikoshi NÃO deve digitar em lugar nenhum.
- *
- * Não é para adivinhar em que campo ela está (isso seria frágil e daria falsa
- * segurança) — é para que credenciais nunca saiam dela para o teclado, mesmo
- * que apareçam no contexto por engano. Se o Jean precisa digitar uma senha,
- * ele digita.
- */
-const PARECE_SEGREDO: Array<{ re: RegExp; motivo: string }> = [
-  { re: /\b(?:sk-ant-|sk-|ghp_|gho_|github_pat_|xox[baprs]-|AKIA|ASIA)[A-Za-z0-9_-]{8,}/, motivo: 'parece uma chave de API ou token' },
-  { re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/, motivo: 'é uma chave privada' },
-  { re: /\b(?:\d[ -]?){13,19}\b/, motivo: 'parece um número de cartão' },
-  { re: /\b(?:senha|password|passwd|pwd)\s*[:=]\s*\S+/i, motivo: 'parece conter uma senha' }
-]
+// A heurística "isto parece um segredo" saiu daqui em 2026-09-09 e virou
+// `./segredo.ts` — a cabine (G.9, item 9.2) precisa da MESMA regra para
+// recusar digitar credencial na VPS, e um daemon Node puro lá não importa
+// este arquivo (Electron-side). Ver o comentário de topo de `segredo.ts`.
 
 export type DepsComputador = {
   log: AuditLog
@@ -167,7 +158,7 @@ export class ComputadorService {
   }
 
   async digitar(texto: string): Promise<string> {
-    const suspeita = PARECE_SEGREDO.find((s) => s.re.test(texto))
+    const suspeita = pareceSegredo(texto)
     if (suspeita) {
       this.deps.log.write('controle-digitacao-recusada', { motivo: suspeita.motivo })
       throw new Error(

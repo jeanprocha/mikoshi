@@ -70,16 +70,21 @@
 # argumento já é o único que ele abre) — o `-allow` cobre exatamente o salto
 # que sobrou exposto.
 #
-# ## Por que o Chromium NÃO sobe por `systemd --user` aqui
+# ## O Chromium AGORA sobe por `systemd --user` — pela unidade `cabine-chromium`
 #
-# `cabine-xvfb`, `cabine-wm`, `cabine-vnc` e `cabine-novnc` são serviços de
-# INFRAESTRUTURA: sobem sempre, sem opinião sobre o que a Mikoshi está
-# fazendo. O Chromium é diferente — ele precisa ser um `persistent context`
-# do Playwright, aberto e fechado pelo MESMO PROCESSO Node que depois vai
-# clicar e navegar nele (é assim que o Playwright preserva a referência à
-# página entre as chamadas de ferramenta). Isso é o daemon da cabine, que é
-# a próxima fase deste plano — por ora, `cabine-prova.mjs` abre e fecha um
-# Chromium à mão, uma vez, só para provar que o desktop funciona.
+# Esta seção dizia o oposto até a Fase 3 do G.9 (2026-09-09): "o Chromium
+# precisa ser um `persistent context` aberto e fechado pelo MESMO PROCESSO
+# Node que depois vai clicar e navegar nele — isso é o daemon da cabine, que
+# é a próxima fase deste plano". A próxima fase chegou: `ponte/cabine.mjs` é
+# esse processo — ele abre o `persistent context` do Playwright na subida e
+# fica de pé o dia inteiro servindo uma API HTTP em 127.0.0.1:47830, então
+# ELE é o "mesmo processo" que a objeção original pedia, não o `cabine.sh`.
+# Supervisioná-lo por `systemd --user` (Restart=on-failure) é exatamente o
+# que faz o item 9.2 acontecer de verdade ("reabre o Chromium se ele
+# morrer"): se o daemon cair, o systemd reabre o processo, que reabre o
+# Chromium no MESMO perfil em disco (`~/cabine/perfil`) — as sessões logadas
+# sobrevivem, só a aba solta se perde. `cabine-prova.mjs` continua existindo
+# para provar o desktop à mão, sem subir o daemon nem depender de rede.
 #
 # ## Idempotência
 #
@@ -91,8 +96,9 @@
 #   cabine.sh instalar   — pacotes apt, perfil do Chromium, unidades systemd,
 #                           linger. Só aqui mexe em pacote e em disco fora de
 #                           ~/cabine.
-#   cabine.sh subir       — inicia as quatro unidades (Xvfb, WM, VNC, noVNC).
-#   cabine.sh descer      — para as quatro, na ordem inversa.
+#   cabine.sh subir       — inicia as cinco unidades (Xvfb, WM, VNC, noVNC,
+#                           o daemon).
+#   cabine.sh descer      — para as cinco, na ordem inversa.
 #   cabine.sh status      — uma linha por unidade + portas escutando.
 #   cabine.sh medir       — RAM (MB) e CPU (%) somadas dos processos da
 #                           cabine, uma linha de JSON.
@@ -108,7 +114,9 @@ PONTE_DIR="${HOME}/mikoshi-ponte"
 UNIDADES_DIR="${HOME}/.config/systemd/user"
 NOVNC_WEB="/usr/share/novnc"
 
-UNIDADES=(cabine-xvfb cabine-wm cabine-vnc cabine-novnc)
+PORTA_DAEMON="47830"
+
+UNIDADES=(cabine-xvfb cabine-wm cabine-vnc cabine-novnc cabine-chromium)
 
 acao="${1:-}"
 
@@ -254,6 +262,26 @@ RestartSec=2
 [Install]
 WantedBy=default.target
 UNIDADE
+
+  cat > "${UNIDADES_DIR}/cabine-chromium.service" <<UNIDADE
+[Unit]
+Description=Cabine da Mikoshi — daemon do Chromium e API HTTP (127.0.0.1:${PORTA_DAEMON})
+Requires=cabine-xvfb.service
+After=cabine-xvfb.service cabine-wm.service
+
+[Service]
+Type=simple
+Environment=DISPLAY=${DISPLAY_CABINE}
+WorkingDirectory=${PONTE_DIR}
+# node resolvido pelo PATH da unidade de usuário — a mesma coisa que
+# rodar-sessao.sh e rodar-arquiteta.sh já assumem para o resto da ponte.
+ExecStart=/usr/bin/env node ${PONTE_DIR}/cabine.mjs
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+UNIDADE
 }
 
 # ---------------------------------------------------------------- subir/descer
@@ -270,9 +298,10 @@ cmd_subir() {
 }
 
 cmd_descer() {
-  # ordem inversa da subida: noVNC e VNC primeiro (quem depende), Xvfb por
-  # último (quem os outros dependem dele).
-  systemctl --user stop cabine-novnc.service cabine-vnc.service cabine-wm.service cabine-xvfb.service
+  # ordem inversa da subida: o daemon primeiro (ele é quem mais depende de
+  # todo o resto de pé), depois noVNC e VNC, Xvfb por último (quem os outros
+  # dependem dele).
+  systemctl --user stop cabine-chromium.service cabine-novnc.service cabine-vnc.service cabine-wm.service cabine-xvfb.service
   cmd_status
 }
 
@@ -285,7 +314,7 @@ cmd_status() {
     echo "${unidade}: ${estado}"
   done
   echo "portas escutando:"
-  if ss -ltn 2>/dev/null | grep -E ":(${PORTA_VNC}|${PORTA_NOVNC})\b"; then
+  if ss -ltn 2>/dev/null | grep -E ":(${PORTA_VNC}|${PORTA_NOVNC}|${PORTA_DAEMON})\b"; then
     :
   else
     echo "  nenhuma porta da cabine escutando"
@@ -298,10 +327,10 @@ cmd_status() {
 # um painel de custo) poder ler sem parser de texto solto.
 cmd_medir() {
   # O mesmo padrão em quatro processos de infraestrutura + o Chromium do
-  # Playwright, que aparece no `ps` com `--user-data-dir=.../cabine/perfil`
-  # na linha de comando mesmo sem estar sob systemd (é assim que a prova de
-  # vida também entra na medição).
-  local padrao="Xvfb ${DISPLAY_CABINE}|/usr/bin/openbox|x11vnc .*${PORTA_VNC}|websockify .*${PORTA_NOVNC}|cabine/perfil"
+  # Playwright (aberto pelo daemon, `cabine.mjs`) e o próprio processo Node
+  # do daemon, que aparecem no `ps` com `cabine/perfil` e `cabine.mjs` na
+  # linha de comando.
+  local padrao="Xvfb ${DISPLAY_CABINE}|/usr/bin/openbox|x11vnc .*${PORTA_VNC}|websockify .*${PORTA_NOVNC}|cabine/perfil|cabine\.mjs"
   local linhas
   linhas=$(ps -eo rss,pcpu,cmd --no-headers 2>/dev/null | grep -E "${padrao}" | grep -v grep || true)
 

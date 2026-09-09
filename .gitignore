@@ -53,3 +53,7 @@ dist-teste/
 evals/.ultima-rodada.json
 tsconfig.node.tsbuildinfo
 tsconfig.web.tsbuildinfo
+
+# A heuristica de segredo compilada para a VPS (G.9.2, cabine.mjs importa). Derivado de src/main/segredo.ts, mesmo motivo dos bundles acima.
+ponte/segredo.bundle.mjs
+dist-teste-manual/

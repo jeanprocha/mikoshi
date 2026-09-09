@@ -4,6 +4,7 @@ import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
 import type { ItemTrabalho, MikoshiEvent, ResumoAtividade } from '../shared/types'
+import { CabineService } from './cabine'
 import { decidir } from './envelope'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
@@ -425,7 +426,23 @@ export class TrabalhoService {
    */
   private mensagensDoJean = new Map<string, string>()
 
-  constructor(private opts: Opcoes) {}
+  /**
+   * A cabine (docs/G9-CABINE.md, item 9.2) — o computador DELA na VPS.
+   *
+   * Instanciada aqui, e não recebida por parâmetro, de propósito: ela só
+   * precisa de `log`/`emit`, que `TrabalhoService` já tem em `opts` — dar a
+   * ela um construtor próprio evitou acrescentar um parâmetro a
+   * `criarFerramentas`/`new TrabalhoService({...})` (ambos em `index.ts`,
+   * que nesta fase do G.9 é editado por outra frente em paralelo). `public
+   * readonly` porque quem usa é `ferramentas.ts`, através do `trabalho` que
+   * já chega lá — um segundo canal para a mesma coisa (getter, evento...)
+   * seria o "segundo lugar declarando a mesma verdade" que a §0.3.2 proíbe.
+   */
+  readonly cabine: CabineService
+
+  constructor(private opts: Opcoes) {
+    this.cabine = new CabineService({ log: opts.log, emit: opts.emit })
+  }
 
   /**
    * Empurra um item para o espelho de um projeto e avisa o renderer — as
@@ -606,6 +623,12 @@ export class TrabalhoService {
     // lá quando o Jean, ou uma sessão futura, quiser provar a cabine de novo.
     const cabineSh = join(local, 'cabine.sh')
     const cabineProva = join(local, 'cabine-prova.mjs')
+    // O daemon da cabine (9.2, Fase 3): hand-written em JS puro, como
+    // `ambiente.mjs` — não há `.ts` para compilar. Importa
+    // `segredo.bundle.mjs` (abaixo) para não duplicar a heurística de
+    // "isto parece um segredo" que `computador.ts` já usa no PC do Jean.
+    const cabineMjs = join(local, 'cabine.mjs')
+    const bundleSegredo = join(local, 'segredo.bundle.mjs')
     // Falha ALTA e explicada, nunca silenciosa: sem o envelope a sessão
     // destacada subiria sem juiz de permissão, e sem o bundle da arquiteta ela
     // subiria sem ferramenta nenhuma. `npm run build:ponte` roda sozinho no
@@ -615,7 +638,8 @@ export class TrabalhoService {
       [bundle, 'src/main/envelope.ts'],
       [bundleArquiteta, 'src/main/arquiteta.ts'],
       [bundleMetodologia, 'src/main/metodologia.ts'],
-      [bundleAmbientes, 'src/main/ambientes.ts']
+      [bundleAmbientes, 'src/main/ambientes.ts'],
+      [bundleSegredo, 'src/main/segredo.ts']
     ]) {
       if (!existsSync(caminho)) {
         throw new Error(
@@ -663,9 +687,11 @@ export class TrabalhoService {
         // de ~/mikoshi-ponte/ (em ~/.memoria.git), que é reescrito a cada
         // arranque — o script é ponte, a história não é.
         join(local, 'memoria.sh'),
-        // A cabine (9.2) — ver o comentário de `cabineSh` acima.
+        // A cabine (9.2) — ver o comentário de `cabineSh`/`cabineMjs` acima.
         cabineSh,
         cabineProva,
+        cabineMjs,
+        bundleSegredo,
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }

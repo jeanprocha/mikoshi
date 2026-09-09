@@ -117,7 +117,25 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   'mcp__mikoshi__teclar',
   // A própria abertura de sessão pergunta ao Jean; classificá-la como
   // irreversível faria o app perguntar duas vezes pela mesma coisa.
-  'mcp__mikoshi__controlar_o_pc'
+  'mcp__mikoshi__controlar_o_pc',
+
+  // A CABINE (docs/G9-CABINE.md, item 9.2 — Fase 3 do G.9): o computador
+  // DELA na VPS, não o do Jean. Livres pelo MESMO argumento de
+  // `mover_mouse`/`clicar`/`digitar`/`teclar` acima — mas aqui a trava não é
+  // uma sessão que o Jean autoriza uma vez: é o DAEMON (`ponte/cabine.mjs`)
+  // reconhecendo, a cada clique, se o alvo parece "enviar/publicar/pagar"
+  // (§5) e recusando digitar segredo sozinho — e `cabine.ts` (o cliente)
+  // mostra o cartão de confirmação só quando o daemon pede. Ferramenta livre
+  // não quer dizer sem trava; quer dizer que a trava não é UM cartão por
+  // chamada.
+  'mcp__mikoshi__ver_cabine',
+  'mcp__mikoshi__navegar_na_cabine',
+  'mcp__mikoshi__clicar_na_cabine',
+  'mcp__mikoshi__digitar_na_cabine',
+  'mcp__mikoshi__teclar_na_cabine',
+  'mcp__mikoshi__rolar_cabine',
+  'mcp__mikoshi__ler_pagina_da_cabine',
+  'mcp__mikoshi__abas_da_cabine'
 ])
 
 const FERRAMENTAS_DE_ARQUIVO = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
