@@ -4,7 +4,26 @@
 >
 > **Critério de aceite:** (1) o pai do Jean manda mensagem no WhatsApp; a Mikoshi avisa por voz no PC (ou pelo celular, se ele não estiver no PC); ele diz "responde que vou domingo"; ela envia pela cabine e confirma o que enviou — sem o Jean abrir nada; (2) durante uma tarefa dela no navegador da cabine, o Jean continua usando o PC normalmente, e pode espiar o que ela vê pela vitrine; (3) ao sentar de manhã ele ouve um briefing de vinte segundos que ela montou sozinha; (4) existe `~/Mikoshi/iniciativas/<data>.md` contando o que ela fez por conta própria no dia; (5) nada foi enviado em nome dele sem uma frase dele autorizando aquilo, e a suíte seca prova a regra.
 
-**Status:** planejado em 2026-09-09, a partir de três frases do Jean (§0). Nada implementado. O companion no celular já estava no G.4 (item 4) e no G.6 como bot do Telegram — o Jean trocou por interface própria (mesa + bolso, §4 9.5); o WhatsApp por computer use já era o caminho aceito desde o `PLANEJAMENTO.md`. Este plano os reúne num lugar só e muda **onde** eles acontecem.
+**Status:** planejado em 2026-09-09, a partir de três frases do Jean (§0), e **implementado no mesmo dia** em doze commits (`b6f89ef` a `b728024`), por subagentes em fases, com o Jean fora da mesa. Nada foi testado no app ainda; tudo passou por typecheck, build e vinte suítes secas.
+
+**Onde está agora (2026-09-09, fim do dia):**
+
+| Etapa | Estado | O que provou |
+|---|---|---|
+| 9.1 persona | ✅ | `~/Mikoshi/persona.md` nasce da semente e nunca é sobrescrito; 16 provas |
+| 9.2 cabine | ✅ | 5 unidades `systemd --user` na VPS; Chromium residente custa ~1,16 GB; o clique em "enviar" trava até o cartão |
+| 9.3 miniatura | ✅ | só pede quadro com consumidor e cabine ativa; clique abre o noVNC por túnel |
+| 9.4 vigias | ✅ (Google em esqueleto) | cron de 5 min; WhatsApp caiu em "não vinculado"; DKT leu 28 erros e virou linha de base |
+| 9.5 mesa e bolso | ✅ (sem domínio) | mesa local em 127.0.0.1:47822; conversa na VPS respondeu "pronto"; passkey desligada até `dominio.txt`; Caddy instalado e inativo; `bolso/` gera a pasta Android sem SDK |
+| 9.6 iniciativa | ✅ | teto de 3/h, diário, "enquanto você não estava" |
+| 9.7 briefing | ✅ | uma vez por dia, depois das 5h, estado antes do Haiku |
+| 9.8.1 reconhecimento | ✅ | frase curta aos 900 ms de ferramenta, uma por turno |
+| 9.8.2 transcrição parcial | ✅ com limite | cauda em ~170 ms contra ~250 ms; 1 em 3 frases errou a última palavra curta (documentado em `sidecar.py`) |
+| 9.8.3 voz com emoção | ❌ medido e recusado | Qwen3-TTS 0.6B leva 1,4 a 17 s por frase sem flash-attn; a Kokoro fica |
+
+Telegram ficou de fora por decisão do Jean. O que só ele pode fazer está na §7, e a lista cresceu com o que a implementação descobriu: vincular o WhatsApp pelo noVNC, autorizar o Google, preencher `sempreMeAvisa`, apontar o domínio, liberar 80/443 no ufw, cadastrar a passkey no celular, gerar o keystore do APK, e decidir o plano da VPS com o número real (cabine + conversa: 1,7 GB de 7,9).
+
+Antes disso, o plano dizia: nada implementado. O companion no celular já estava no G.4 (item 4) e no G.6 como bot do Telegram — o Jean trocou por interface própria (mesa + bolso, §4 9.5); o WhatsApp por computer use já era o caminho aceito desde o `PLANEJAMENTO.md`. Este plano os reúne num lugar só e muda **onde** eles acontecem.
 
 ## 0. As três frases do Jean
 
