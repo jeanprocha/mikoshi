@@ -184,9 +184,13 @@ export const PSEUDO_DISPOSITIVO =
  * ficava sem conferir o cron mesmo depois de o piso do envelope liberar
  * (visto em campo em 2026-08-31: a imprecisão do documento sobre o cron
  * sobreviveu à rodada porque ninguém conseguiu olhar).
+ *
+ * `curl` de GET NÃO mora aqui: tem sintaxe própria (aspas na URL, `2>&1`
+ * opcional) que colide com o `\b` que fecha esta lista inteira — ver
+ * `CURL_LEITURA` mais abaixo, com o achado de campo que motivou a separação.
  */
 const LEITURA_PURA =
-  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|curl\s+-[sIL]*\s*(?:https?:\/\/\S+)?$|php\s+(?:-v|--version|artisan\s+(?:about|--version|list|env|route:list|config:show|migrate:status))\s*$)\b/i
+  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|php\s+(?:-v|--version|artisan\s+(?:about|--version|list|env|route:list|config:show|migrate:status))\s*$)\b/i
 
 const CMDLETS_LEITURA =
   /^(?:Get-\w+|Test-Path|Select-\w+|Where-Object|Measure-\w+|Format-\w+|Out-String|Resolve-Path|Split-Path|Join-Path|Convert(?:From|To)-\w+|Compare-Object|Write-(?:Output|Host))\b/i
@@ -233,6 +237,33 @@ const GIT_LEITURA =
  */
 const ABRE_URL_NO_NAVEGADOR =
   /^(?:start|Start-Process)\s+(?:""\s+)?(?:(?:chrome|msedge|firefox|brave|opera|iexplore|explorer)\s+)?["']?https?:\/\/[^\s"';|&]+["']?\s*$/i
+
+/**
+ * `curl` de GET: só observa uma URL, mesmo argumento já usado para liberar
+ * `WebFetch`/`WebSearch` de cara (nem passam pelo classificador). Regex
+ * PRÓPRIA, fora de `LEITURA_PURA`, por dois motivos:
+ *
+ * 1. Sintaxe: a URL pode vir entre aspas (comum, porque a query tem `?` e
+ *    `&`, que o shell interpretaria sem elas) e pode ter um `2>&1` no fim.
+ * 2. O `\b` que fecha `LEITURA_PURA` quebra bem no meio dessa sintaxe: uma
+ *    aspa de fechamento é não-palavra, e não-palavra seguida do fim da
+ *    string NÃO é fronteira de palavra — então `curl -sIL "https://x"`, sem
+ *    nada depois da aspa, reprovava o `\b` mesmo com o resto do casamento
+ *    certo.
+ *
+ * Achado em campo em 2026-09-09: o Jean pediu por voz "me fala sobre a
+ * escalação da seleção brasileira", a Mikoshi tentou `curl -s
+ * "https://www.google.com/search?q=..." 2>&1 | head -20`, e o classificador
+ * devolveu "não consigo garantir que dê para desfazer este comando" para uma
+ * consulta só de leitura — o `$` de então exigia URL sem aspas e nada depois
+ * dela. Escrevendo o teste de regressão (`scripts/testar-risco.mjs`) apareceu
+ * o segundo problema, do `\b`: o caso real passava porque o `2>&1` termina em
+ * dígito (fronteira por acaso), mas `curl -sIL "https://x"` sozinho não.
+ *
+ * `-d`/`-X POST`/`--upload-file` etc. continuam fora: são pegos antes, na
+ * lista `IRREVERSIVEL`.
+ */
+const CURL_LEITURA = /^curl\s+-[sIL]*\s*["']?(?:https?:\/\/[^\s"']+)?["']?\s*(?:2>&1)?$/i
 
 /**
  * Programas que só ABREM uma janela para ver/editar algo.
@@ -506,6 +537,7 @@ function ehLeitura(trecho: string): boolean {
     GIT_LEITURA.test(t) ||
     CHAMADA_ESTATICA_LEITURA.test(t) ||
     ABRE_URL_NO_NAVEGADOR.test(t) ||
+    CURL_LEITURA.test(t) ||
     PROGRAMAS_GRAFICOS.test(t) ||
     // `start "" notepad "a.txt"` — a forma já reescrita, que também precisa
     // ser reconhecida quando o comando volta a passar pelo classificador.

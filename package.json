@@ -21,6 +21,7 @@
     "bench": "node scripts/rodar-bench.mjs",
     "lint": "eslint --cache .",
     "test:envelope": "node scripts/testar-envelope.mjs",
+    "test:risco": "node scripts/testar-risco.mjs",
     "test:ferramentas": "node scripts/verificar-ferramentas.mjs",
     "test:permitidas": "node scripts/verificar-permitidas.mjs",
     "test:persona": "node scripts/testar-persona.mjs",
