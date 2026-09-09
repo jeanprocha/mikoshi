@@ -328,6 +328,8 @@ class Sidecar:
         # Node (voice.ts) já serializa por audioId antes de mandar, esta
         # trava é só a segunda linha de defesa (barata, um dict pequeno).
         self._trava_sessoes = threading.Lock()
+        # Trava da síntese — ver o comentário de `_sintetizar_serializado`.
+        self._trava_tts = threading.Lock()
 
     def motor_tts(self, engine: str) -> Any:
         """Instancia sob demanda: não paga o custo da engine que o Jean não usa."""
@@ -339,6 +341,46 @@ class Sidecar:
             else:
                 self.tts[engine] = TTSKokoro(VOZ_KOKORO)
         return self.tts[engine]
+
+    def _sintetizar_serializado(self, motor: Any, texto: str) -> bytes:
+        """Só uma síntese por vez — causa raiz de um bug provado na GPU (auditoria
+        de 2026-09-09, `docs/G9-CABINE.md` §4 9.9): com `self.pool` (3 threads)
+        chamando `TTSKokoro.sintetizar` ao mesmo tempo para sentenças em rajada
+        (`falarSentenca` em index.ts manda `void falar(sentenca)` sem esperar a
+        anterior), a ORDEM de entrega saiu embaralhada (mandado 1..6, chegou
+        2,3,1,4,5,6 numa rodada e 1,3,2,4,6,5 noutra) e uma sentença MORREU com
+        `RuntimeError: number of lines in input and output must be equal, we
+        have: input=3, output=4` — as duas vêm de duas threads pisando no MESMO
+        `KPipeline` (`TTSKokoro.__init__` guarda uma única instância reusada por
+        todas as chamadas; a lib não promete thread-safety nela). Serializado, o
+        mesmo experimento (6 sentenças): zero erros, ordem correta.
+
+        `TTSPiper` entra na trava também: embora `onnxruntime` tolere chamadas
+        concorrentes de `session.run`, `PiperVoice.phonemize` guarda cache de
+        fonemizador em `self` via `setattr` (chinês/hebraico/japonês) sem trava
+        própria, e o próprio caminho de espeak (o do PT-BR) já precisa de UM
+        lock global dentro da lib (`_ESPEAK_PHONEMIZER_LOCK`, ver
+        `piper/voice.py`) — sinal de que o autor não considera concorrência seu
+        problema resolvido. Não vale a pena confiar em sorte com um motor que a
+        própria lib trata como sensível.
+
+        `TTSEdge` fica DE FORA de propósito (motor comprovadamente sem estado
+        compartilhado): `sintetizar` só lê `self.nome_voz` (string imutável,
+        nunca escrita depois do `__init__`) e cria um `edge_tts.Communicate` NOVO
+        a cada chamada — não há nada para uma segunda chamada corromper.
+        Serializar ele junto não mudaria corretude, só faria fila de rede (I/O)
+        sem necessidade.
+
+        STT (`transcribe`/`transcribe_partial`) não passa por esta trava: é
+        outro motor (faster-whisper), sem estado em comum com o TTS — travar os
+        dois juntos destruiria o ganho de latência da transcrição parcial (fase
+        8a, docs/G9-CABINE.md §4 9.8 item 2), que depende de STT e TTS rodando
+        em paralelo (ela ouve enquanto ainda fala, e vice-versa).
+        """
+        if isinstance(motor, TTSEdge):
+            return motor.sintetizar(texto)
+        with self._trava_tts:
+            return motor.sintetizar(texto)
 
     def tratar(self, req: dict[str, Any]) -> None:
         rid = req.get("id")
@@ -403,7 +445,7 @@ class Sidecar:
                     responder({"id": rid, "ok": False, "erro": "texto vazio"})
                     return
                 motor = self.motor_tts(req.get("engine") or ENGINE_PADRAO)
-                audio = motor.sintetizar(texto)
+                audio = self._sintetizar_serializado(motor, texto)
                 responder(
                     {
                         "id": rid,
@@ -425,7 +467,7 @@ class Sidecar:
         """Carrega e exercita a engine padrão: sem isso, a 1ª fala custaria ~2 s."""
         t0 = time.perf_counter()
         try:
-            self.motor_tts(ENGINE_PADRAO).sintetizar("Pronta.")
+            self._sintetizar_serializado(self.motor_tts(ENGINE_PADRAO), "Pronta.")
         except Exception as err:  # noqa: BLE001
             log(f"aquecimento do TTS falhou: {type(err).__name__}: {err}")
         return (time.perf_counter() - t0) * 1000

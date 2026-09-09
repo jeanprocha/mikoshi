@@ -79,6 +79,19 @@ export class VoiceService {
   // corromperiam o buffer que o sidecar mantém por sessão. Sessões
   // DIFERENTES continuam paralelas — cada uma tem sua própria fila.
   private filasParciais = new Map<string, Promise<TranscricaoParcial>>()
+  // Mesmo padrão, para `falar()` (G.9.9, docs/G9-CABINE.md §4 9.9): o
+  // `index.ts` manda cada sentença com `void falar(sentenca)`, sem esperar a
+  // anterior terminar. O sidecar agora serializa a SÍNTESE (sidecar.py,
+  // `_sintetizar_serializado`) — isso evita a corrupção do pipeline do
+  // Kokoro, mas não garante ORDEM: o `ThreadPoolExecutor` do lado Python não
+  // promete servir as requisições na ordem de chegada, então a resposta da
+  // sentença 2 podia voltar (e ser emitida ao renderer) antes da 1. Por
+  // `turnoId` (uma sequência de fala — resposta do agente, fala por conta
+  // própria, ou uma frase solta, ver index.ts): cada chamada só manda a
+  // PRÓXIMA requisição ao sidecar depois que a anterior da MESMA sequência
+  // respondeu, garantindo que o evento `voz-audio` chegue ao renderer na
+  // ordem de geração. Sequências (turnoId) DIFERENTES continuam paralelas.
+  private filasFala = new Map<string, Promise<unknown>>()
 
   constructor(private opts: Opcoes) {}
 
@@ -195,6 +208,7 @@ export class VoiceService {
     // órfão enquanto o novo sidecar sobe.
     this.sessoesParciais.clear()
     this.filasParciais.clear()
+    this.filasFala.clear()
     this.proc = null
     this.leitor?.close()
     this.leitor = null
@@ -279,8 +293,37 @@ export class VoiceService {
     return { texto: await this.transcrever(base64) }
   }
 
-  /** Texto → áudio (base64) para o renderer tocar. */
-  async falar(texto: string): Promise<{ audio: string; format: string }> {
+  /**
+   * Texto → áudio (base64) para o renderer tocar, em fila FIFO por
+   * `turnoId` (G.9.9) — ver o comentário de `filasFala`. Sem `turnoId`,
+   * cai numa fila só ('_solto'), para chamadas soltas de qualquer jeito
+   * não corromperem a ordem umas das outras.
+   *
+   * Uma síntese que falhe não trava a fila: a próxima sentença da mesma
+   * sequência é tentada mesmo assim (a fila guarda uma cópia que nunca
+   * rejeita — `silenciosa`, abaixo); o ERRO desta chamada específica ainda
+   * chega a QUEM CHAMOU (a `tarefa` retornada), que é quem decide o que
+   * fazer com ele (index.ts grava 'voz-fala-erro' e segue em silêncio).
+   */
+  async falar(texto: string, turnoId = '_solto'): Promise<{ audio: string; format: string }> {
+    const anterior = this.filasFala.get(turnoId) ?? Promise.resolve()
+    const tarefa = anterior.then(
+      () => this.falarOrdenado(texto),
+      () => this.falarOrdenado(texto) // a fala anterior da fila rejeitou: esta não herda o erro
+    )
+    const silenciosa = tarefa.catch(() => undefined)
+    this.filasFala.set(turnoId, silenciosa)
+    // Sem um sinal explícito de "fim de sequência" (diferente de
+    // `filasParciais`, que tem `final`): libera a entrada da Map quando
+    // ESTA é a última pendente daquele turnoId, senão ela cresceria para
+    // sempre (um turnoId novo por turno de conversa, pela vida do processo).
+    void silenciosa.finally(() => {
+      if (this.filasFala.get(turnoId) === silenciosa) this.filasFala.delete(turnoId)
+    })
+    return tarefa
+  }
+
+  private async falarOrdenado(texto: string): Promise<{ audio: string; format: string }> {
     const r = await this.enviar({ cmd: 'speak', text: texto })
     if (!r.ok || !r.audio) throw new Error(r.erro ?? 'falha ao sintetizar')
     return { audio: r.audio, format: r.format ?? 'wav' }

@@ -392,10 +392,27 @@ type MarcosVoz = {
 }
 let marcosVoz: MarcosVoz | null = null
 
-async function falar(texto: string): Promise<void> {
+// Fila FIFO por SEQUÊNCIA de fala (G.9.9, docs/G9-CABINE.md §4 9.9) — não
+// confundir com o turno de TEXTO do RegistradorDeTurno. Cada vez que uma
+// sequência nova de fala começa (resposta do agente, fala por conta
+// própria, um aviso solto), ganha um `turnoId` novo; as sentenças daquela
+// MESMA sequência (falarSentenca) compartilham o id vigente. `voz.falar`
+// usa isto para enfileirar por id (voice.ts, `filasFala`) — sem isso, a
+// ordem de entrega do evento 'voz-audio' ao renderer podia sair diferente
+// da ordem de geração das sentenças mesmo com o sidecar serializado (o
+// ThreadPoolExecutor do lado Python não promete responder na ordem de
+// chegada).
+let proximoTurnoDeVoz = 1
+let turnoDeVozAtual = '0'
+function novoTurnoDeVoz(): string {
+  turnoDeVozAtual = String(proximoTurnoDeVoz++)
+  return turnoDeVozAtual
+}
+
+async function falar(texto: string, turnoId: string): Promise<void> {
   if (mudo || !voz?.pronto || contexto?.discreto) return
   try {
-    const { audio, format } = await voz.falar(texto)
+    const { audio, format } = await voz.falar(texto, turnoId)
     emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format })
     if (marcosVoz) {
       const m = marcosVoz
@@ -412,15 +429,24 @@ async function falar(texto: string): Promise<void> {
         total_ate_audio_pronto_ms: agora - m.fimFalaEm
       })
     }
-  } catch {
-    // silêncio é melhor que travar o turno
+  } catch (err) {
+    // Até 2026-09-09 (auditoria do G.9.9) este catch engolia TUDO sem
+    // registrar nada — uma sentença podia morrer na concorrência do sidecar
+    // (RuntimeError do Kokoro, ver sidecar.py) e não sobrava rastro nenhum.
+    // O comportamento VISÍVEL continua o mesmo (silêncio é melhor que
+    // travar o turno por uma fala que falhou); só deixa de ser invisível.
+    auditoria.write('voz-fala-erro', {
+      erro: err instanceof Error ? err.message : String(err),
+      trecho: texto.slice(0, 80)
+    })
   }
 }
 
 /** Fala em sequência o que ficou represado durante o modo discreto (docs/G5 §1.3). */
 async function falarRepresados(): Promise<void> {
   const pendentes = lembretesRepresados.splice(0, lembretesRepresados.length)
-  for (const aviso of pendentes) await falar(aviso)
+  const turnoId = novoTurnoDeVoz()
+  for (const aviso of pendentes) await falar(aviso, turnoId)
 }
 
 // Rede de segurança para respostas longas: depois de algumas frases faladas,
@@ -432,9 +458,9 @@ let sentencasFaladas = 0
 function falarSentenca(sentenca: string): void {
   sentencasFaladas++
   if (sentencasFaladas < MAX_SENTENCAS_FALADAS) {
-    void falar(sentenca)
+    void falar(sentenca, turnoDeVozAtual)
   } else if (sentencasFaladas === MAX_SENTENCAS_FALADAS) {
-    void falar('O resto está no chat.')
+    void falar('O resto está no chat.', turnoDeVozAtual)
   }
 }
 
@@ -467,6 +493,7 @@ function alimentarFala(evt: MikoshiEvent): void {
 function falarComoAssistente(texto: string): void {
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
+  novoTurnoDeVoz()
   const delta: MikoshiEvent = { kind: 'text-delta', text: texto }
   alimentarFala(delta)
   emitToRenderer(delta)
@@ -544,7 +571,7 @@ function reconhecimentoImediato(evt: MikoshiEvent): void {
       // Nota discreta no chat (não é resposta da assistente) + a mesma fala
       // que qualquer sentença normal, pelo caminho voice.falar → voz-audio.
       emitToRenderer({ kind: 'nota', texto: frase })
-      void falar(frase)
+      void falar(frase, turnoDeVozAtual)
     }, ATRASO_RECONHECIMENTO_MS)
   } else if (evt.kind === 'text-delta' || evt.kind === 'turn-done' || evt.kind === 'error') {
     // Ela já está respondendo, ou o turno acabou: a ferramenta não demorou o
@@ -579,6 +606,7 @@ let mensagemDoTurno = ''
 function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean'): void {
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
+  novoTurnoDeVoz()
   mensagemDoTurno = origem === 'jean' ? texto : ''
   turnoAtualPorVoz = porVoz
   reconhecimentoFaladoNesteTurno = false
@@ -957,7 +985,7 @@ ${aviso.texto}`,
       // inteiro para um lembrete é mais do que o G7.7 pediu, mas preserva o
       // comportamento de antes até a linha existir.
       abrirChat()
-      void falar(aviso)
+      void falar(aviso, novoTurnoDeVoz())
     }
   })
   lembretes.iniciar()
@@ -1354,7 +1382,7 @@ ${aviso.texto}`,
           // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso dá
           // tempo de o "Oi?" terminar antes de o microfone abrir.
           ultimoDespertarEm = Date.now()
-          void falar('Oi?')
+          void falar('Oi?', novoTurnoDeVoz())
           setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
           return
         }

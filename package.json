@@ -39,6 +39,7 @@
     "test:cabine": "node scripts/testar-cabine.mjs",
     "test:transporte": "node scripts/testar-transporte.mjs",
     "test:voz-parcial": "node scripts/testar-voz-parcial.mjs",
+    "test:fila-fala": "node scripts/testar-fila-fala.mjs",
     "test:miniatura": "node scripts/testar-miniatura.mjs",
     "test:conversa": "node scripts/testar-conversa.mjs",
     "test:autenticacao": "node scripts/testar-autenticacao.mjs",
