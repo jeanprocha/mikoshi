@@ -145,6 +145,20 @@ O compromisso escrito no `PRODUCT.md` é que **o áudio do microfone não sai da
 4. **Especulação (10.9)** gasta tokens em turnos descartados.
 5. **ElevenLabs**, se escolhido (§5).
 
+## 6a. O que o primeiro uso real mediu (2026-09-09, 23:00 às 23:07)
+
+Sessão de sete minutos do Jean depois de 10.1, 10.2, 10.3, 10.4 e 10.6b entrarem. Dezesseis frases faladas, nenhuma com o nome dela. Os números abaixo saíram de `~/Mikoshi/logs/2026-09-09.jsonl` e **corrigem a ordem deste plano**.
+
+**A escuta permanente está resolvida.** As dezesseis frases passaram, nenhuma descartada, e o `total_ms` de `escuta-decisao` é idêntico ao `stt_ms` em todas elas (191 a 255 ms). O estágio de escuta não acrescenta nada em cima da transcrição, e o atraso de um minuto relatado antes era a triagem, que saiu.
+
+**A 10.4 não teve efeito, e o log explica por quê.** Todo turno por voz começa com o roteador indo de Sonnet para Haiku (`padrão leve`) com `esforco: null`, porque o Haiku 4.5 rejeita o parâmetro e está de fora da lista de propósito. A subida para Sonnet com `esforco: "low"` só acontece no meio do turno, quando ela decide usar uma ferramenta, e a essa altura o primeiro token já saiu. Mediana de `ate_primeiro_token_ms` em 13 turnos: **2906 ms**, contra ~2850 ms de antes (amostra de 4). É empate, não piora. A mudança está correta e simplesmente não toca o caminho comum.
+
+**O gargalo é o contexto, e ele cresce sem limite dentro da sessão.** O `cacheLido` por turno, na ordem: 27k, 59k, 59k, 96k, 96k, 62k, 63k, **193k**, 131k, 103k, 66k, 68k, 68k, 69k. Os tokens novos por turno ficam entre 10 e 28. Para responder "que horas são" ela relê até 193 mil tokens antes da primeira palavra. O turno de 193k levou 15,6 s no total; o de 27k levou 3,7 s.
+
+**Consequência para a ordem:** a **10.5 (podar o contexto) sobe para o topo**, à frente de tudo que sobrou. É a única mudança que os números apontam como capaz de tirar segundos do tempo de resposta. A 10.4 fica como está, correta e inócua, até a poda expor se ela passa a valer.
+
+**Achado menor, a investigar junto:** cada turno faz **duas trocas de modelo**, uma para baixo no começo e outra para cima no meio, e o código espera a troca terminar antes de mandar a mensagem (`trocaPendente` em `agent.ts`). Vale medir se a troca em si custa tempo.
+
 ## 7. Ordem e o que depende do Jean
 
 **Ordem:** 10.2 → 10.1 → 10.3 → 10.4 → 10.5 → 10.6 → 10.7 → 10.8 → 10.9 → 10.10, com 10.11 entrando quando o Jean decidir de ouvido. Os três primeiros são conserto e vêm antes de qualquer coisa. A 10.4 é a mais barata do lote e a que mais corta latência. A 10.6 é o pedido dele e depende de 10.1 e 10.2 estarem de pé, senão a escuta permanente amplifica os dois defeitos.
