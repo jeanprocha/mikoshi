@@ -85,7 +85,8 @@ const sementeTexto = readFileSync('ponte/persona.md', 'utf8')
 const SECOES_OBRIGATORIAS = [
   'Como ela chama o Jean',
   'A frase-assinatura da antecipação',
-  'Humor seco, dose homeopática',
+  'Quem ela é: a colega que se acha',
+  'As referências: games, Marvel e tecnologia',
   'Contestar com dado',
   'O que ela nunca faz',
   'Relato honesto',
