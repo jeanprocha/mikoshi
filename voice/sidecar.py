@@ -85,6 +85,32 @@ VOZ_KOKORO = os.environ.get("MIKOSHI_KOKORO_VOICE", "pf_dora")
 VOZ_PIPER = os.environ.get("MIKOSHI_PIPER_VOICE", "pt_BR-faber-medium")
 VOZ_EDGE = os.environ.get("MIKOSHI_EDGE_VOICE", "pt-BR-FranciscaNeural")
 
+# Ajuste de voz decidido pelo Jean de ouvido em 2026-09-09 (`voice/ajustar_kokoro.py`,
+# `voice/samples/ajustes-kokoro/`): mais lenta e com um pouco de outro timbre por
+# cima da base. Os dois parâmetros abaixo alimentam só a TTSKokoro.
+#
+# MIKOSHI_KOKORO_SPEED — `speed` de `KPipeline.__call__` (float). Padrão 0.85
+# (a Kokoro em si, sem tocar em texto: ver assinatura real em ajustar_kokoro.py).
+_veloc_env = os.environ.get("MIKOSHI_KOKORO_SPEED")
+if _veloc_env:
+    try:
+        VELOCIDADE_KOKORO = float(_veloc_env)
+    except ValueError:
+        log_boot = f"MIKOSHI_KOKORO_SPEED inválida ({_veloc_env!r}); usando 0.85"
+        print(log_boot, file=sys.stderr, flush=True)
+        VELOCIDADE_KOKORO = 0.85
+else:
+    VELOCIDADE_KOKORO = 0.85
+
+# MIKOSHI_KOKORO_MIX — formato "voz:peso", ex. "af_nova:0.15": soma o tensor
+# dessa voz, com esse peso, sobre a base `MIKOSHI_KOKORO_VOICE`/VOZ_KOKORO (que
+# fica com o peso restante, 1 - peso). Padrão "af_nova:0.15" — a mistura que o
+# Jean escolheu de ouvido (85% pf_dora + 15% af_nova). Para voltar à pf_dora
+# pura, apague o CONTEÚDO da variável (deixe vazia): sem voz extra, sem tensor
+# para somar, sem mistura.
+MISTURA_KOKORO_PADRAO = "af_nova:0.15"
+MISTURA_KOKORO = os.environ.get("MIKOSHI_KOKORO_MIX", MISTURA_KOKORO_PADRAO).strip()
+
 _escrita = threading.Lock()
 
 
@@ -243,7 +269,28 @@ class STT:
 
 
 class TTSKokoro:
-    """Voz da Mikoshi: Kokoro/Dora na GPU — feminina, PT-BR, offline."""
+    """Voz da Mikoshi: Kokoro/Dora na GPU — feminina, PT-BR, offline.
+
+    Desde 2026-09-09 (`voice/ajustar_kokoro.py`, decisão de ouvido do Jean):
+    velocidade reduzida (`VELOCIDADE_KOKORO`, padrão 0.85) e uma mistura de
+    voz por cima da base (`MISTURA_KOKORO`, padrão 85% pf_dora + 15% af_nova).
+    O texto continua CRU — o Jean decidiu não normalizar número/hora/sigla/
+    inglês (não tocar em `paraFala()`/`sentencas.ts`).
+
+    O tensor da mistura é carregado e somado UMA VEZ aqui no `__init__`
+    (`self.voz` fica pronto para uso, seja `torch.Tensor` ou string) — nunca
+    por frase: `sintetizar` só lê `self.voz` e `self.speed`, ambos fixados na
+    construção. `motor_tts` (Sidecar) já cacheia uma única instância desta
+    classe por processo, então isso já era verdade antes desta mudança; aqui
+    é só reforçado porque agora há um carregamento de rede (hf_hub_download)
+    que seria bem mais caro repetir a cada `speak`.
+
+    Falha segura: se o tensor da mistura não carregar (voz não baixada, rede
+    fora, formato do arquivo mudou), `_resolver_voz` cai para a voz base PURA
+    e a Mikoshi continua falando — com o timbre antigo, não muda. Uma Mikoshi
+    muda (exceção subindo, sidecar não sobe) é bem pior que uma Mikoshi
+    falando com a voz de antes.
+    """
 
     formato = "wav"
 
@@ -251,7 +298,6 @@ class TTSKokoro:
         import torch
         from kokoro import KPipeline
 
-        self.voz = voz
         self.dispositivo = "cuda" if torch.cuda.is_available() else "cpu"
         if self.dispositivo == "cpu":
             log("Kokoro sem GPU: a síntese ficará ~10x mais lenta")
@@ -260,12 +306,52 @@ class TTSKokoro:
             repo_id="hexgrad/Kokoro-82M",
             device=self.dispositivo,
         )
+        self.speed = VELOCIDADE_KOKORO
+        # self.voz vira o tensor pronto (mistura) ou a string da voz pura —
+        # resolvido aqui, uma vez, nunca em `sintetizar`.
+        self.voz = self._resolver_voz(voz)
+
+    @staticmethod
+    def _carregar_tensor_voz(nome: str):
+        """Baixa (ou lê do cache local do huggingface_hub) o tensor de UMA voz."""
+        import torch
+        from huggingface_hub import hf_hub_download
+
+        caminho = hf_hub_download(repo_id="hexgrad/Kokoro-82M", filename=f"voices/{nome}.pt")
+        return torch.load(caminho, weights_only=True)
+
+    def _resolver_voz(self, base: str):
+        """Monta a voz final a partir de `MISTURA_KOKORO` ("voz:peso") — ou
+        devolve `base` pura se a variável estiver vazia ou se algo falhar ao
+        carregar. `KPipeline.load_voice` aceita tanto uma string (nome de voz
+        conhecida) quanto um `torch.FloatTensor` já pronto (devolve ele sem
+        tocar) — por isso `self.voz` pode ser das duas formas."""
+        if not MISTURA_KOKORO:
+            log(f"TTS Kokoro: MIKOSHI_KOKORO_MIX vazia — voz pura '{base}'")
+            return base
+        try:
+            nome_extra, peso_txt = MISTURA_KOKORO.split(":", 1)
+            nome_extra = nome_extra.strip()
+            peso_extra = float(peso_txt.strip())
+            if not nome_extra or not (0.0 < peso_extra < 1.0):
+                raise ValueError(f"formato esperado 'voz:peso' com peso em (0,1), veio {MISTURA_KOKORO!r}")
+            tensor_base = self._carregar_tensor_voz(base)
+            tensor_extra = self._carregar_tensor_voz(nome_extra)
+            mistura = tensor_base * (1.0 - peso_extra) + tensor_extra * peso_extra
+            log(f"TTS Kokoro: voz = mistura '{base}' {1 - peso_extra:.2f} + '{nome_extra}' {peso_extra:.2f}")
+            return mistura
+        except Exception as err:  # noqa: BLE001 — qualquer falha aqui não pode derrubar a voz
+            log(
+                f"TTS Kokoro: mistura '{MISTURA_KOKORO}' falhou ao carregar "
+                f"({type(err).__name__}: {err}) — caindo para voz pura '{base}'"
+            )
+            return base
 
     def sintetizar(self, texto: str) -> bytes:
         import numpy as np
         import soundfile as sf
 
-        trechos = [audio for _, _, audio in self.pipeline(texto, voice=self.voz)]
+        trechos = [audio for _, _, audio in self.pipeline(texto, voice=self.voz, speed=self.speed)]
         if not trechos:
             raise RuntimeError("Kokoro não gerou áudio")
         junto = np.concatenate(trechos) if len(trechos) > 1 else trechos[0]
