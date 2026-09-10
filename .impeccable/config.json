@@ -44,6 +44,15 @@
         "value": "rgba(127, 29, 29, 0.6)",
         "createdAt": "2026-08-26T08:23:31.893Z",
         "reason": "red-900/60 do Tailwind (hover), mesmo padrão do botão ⏹ interromper existente em App.tsx"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "voice/samples/comparativo-chatterbox/ouvir.html"
+        ],
+        "createdAt": "2026-09-10T01:48:12.777Z",
+        "reason": "A pagina segue a regua do DESIGN.md do projeto (18/14/12/10), que e densa de proposito ('densidade do sistema', repouso e ausencia). Aumentar o contraste entre passos aqui divergiria do design system do app. Decisao minha, nao do Jean."
       }
     ]
   }
