@@ -15,7 +15,7 @@
 | 5 | ✅ Sessão viva e lenta não tem freio nem aviso | médio | feito — liveness no vigia |
 | 6 | ✅ A evidência por veredito cai conforme a atividade cresce | médio | feito — trava no veredito |
 | 7 | ◐ Régua complexa com n=1 e gabarito vermelho | médio | gabarito VERDE 2026-09-07; ainda n=1 válido, ~US$ 32/rodada |
-| 8 | Régua simples saturada — não mede mais método | médio | baixo |
+| 8 | ✅ Régua simples saturada — não mede mais método | médio | `evals/bench-metodo` construída 2026-09-10, gabarito provado a mão — nunca rodada contra modelo |
 | 9 | ✅ Juiz de trajetória construído e nunca rodado | médio | calibrado 2026-09-07 por mutação — ele inventava a evidência; as 3 notas velhas são ruído |
 | 10 | ✅ Itens 7 e 8 do contrato sem eval nenhum | médio | feito — dois casos, ainda não rodados |
 | 11 | ✅ O vigia não tem regressão nenhuma | médio | feito — 44 asserções, seis cenários |
@@ -25,9 +25,9 @@
 | 15 | ✅ Papercuts do envelope | baixo | baixo — feito 2026-09-05 |
 | 16 | ✅ Espelho e pulso nunca vistos com o app rodando | baixo | feito 2026-09-06 — e achou o replay |
 | 17 | ✅ MCP encunhado sem explicação | baixo | fechado por **medição**: não estava aberto |
-| 18 | Orçamento de instrução apertado, e a arquiteta nunca foi recortada | médio | médio |
+| 18 | ✅ Orçamento de instrução apertado, e a arquiteta nunca foi recortada | médio | recortada 2026-09-10: 113 → 102 fora de situação; falta migrar para o arquivo vivo na VPS |
 | 19 | ✅ Compactação de contexto: regra escrita, mecanismo inexistente | baixo hoje | ligado 2026-09-10 — nunca exercitado numa atividade real de horas |
-| 20 | Falta a rotina semanal (8.6) e o aceite real (8.8) | médio | alto |
+| 20 | ✅ Falta a rotina semanal (8.6) e o aceite real (8.8) | médio | aceite real em 08/09; rotina construída 2026-09-10 — falta instalar no cron da VPS |
 | 21 | Os instrumentos são menos provados que a coisa medida | médio | contínuo |
 
 ---
