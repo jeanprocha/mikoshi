@@ -42,6 +42,7 @@ import type {
   CanUseTool,
   HookJSONOutput,
   Query,
+  SDKCompactBoundaryMessage,
   SDKMessage,
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk'
@@ -68,6 +69,32 @@ export { responder } from './confirmacoes'
 
 /** `MIKOSHI_MODEL` continua sendo a válvula de escape do Jean, igual em `agent.ts`. */
 const MODELO_PADRAO = process.env.MIKOSHI_MODEL || 'claude-sonnet-5'
+
+/**
+ * G.10.5 estendida à conversa da VPS (item 19 de docs/PONTOS-FRACOS-ARQUITETA.md
+ * é sobre a arquiteta, mas o buraco — "estoura em vez de degradar" — é o
+ * MESMO aqui: nenhuma das duas ligava `autoCompactEnabled`; confirmado por
+ * `grep` antes de mexer.
+ *
+ * A JANELA REUSA o número de `agent.ts` (`JANELA_AUTOCOMPACT`, 80 mil), e não
+ * é preguiça — é a mesma conta, porque é a MESMA forma de sessão: esta classe
+ * chama `systemPrompt()` do `agent.ts` (a MESMA função, mesmo bloco de
+ * persona/memória) e conversa por turnos curtos como o PC, ao contrário da
+ * arquiteta (`ponte-arquiteta.mjs`), que lê evidência crua — git diff, log de
+ * comando — em blocos que só ela recebe. O conjunto de ferramentas aqui é
+ * MENOR que o do PC (onze do `mikoshi` + três embutidas, sem Bash/Write/Edit,
+ * sem sentidos, sem projetos — ver `PERMITIDAS` acima), então o custo fixo por
+ * turno (o que sobra depois que a poda remove HISTÓRICO, não a base) tende a
+ * ficar ABAIXO dos 27k medidos no PC, nunca acima — 80k continua acima do
+ * custo fixo por essa mesma razão.
+ *
+ * NÃO MEDIDO AO VIVO nesta classe especificamente (a medição de 27k-193k do
+ * G.10 §6a foi feita no PC, com `agent.ts`) — reusar o número é a aposta
+ * estrutural de cima, não uma telemetria própria. Se uma sessão real da VPS
+ * um dia mostrar turnos caros antes dos 80k, o ajuste é aqui, com a medição
+ * ao lado (mesmo padrão do comentário de `JANELA_AUTOCOMPACT` em agent.ts).
+ */
+const JANELA_AUTOCOMPACT_CONVERSA_VPS = 80_000
 
 /** Mesmo timeout de `agent.ts`/`ferramentas.ts` para qualquer confirmação: 10 minutos. */
 const CONFIRMATION_TIMEOUT_MS_PADRAO = 10 * 60_000
@@ -354,6 +381,15 @@ export class ConversaService {
         // `ponte-arquiteta.mjs` (§6.7).
         disallowedTools: SUBAGENTES,
         mcpServers: { mikoshi: servidor },
+        // Item 19 (ver o comentário de `JANELA_AUTOCOMPACT_CONVERSA_VPS`
+        // acima): liga a poda automática do SDK, igual a `agent.ts`.
+        // `precomputeCompactionEnabled` calcula o resumo em segundo plano
+        // ANTES de precisar dele, pelo mesmo motivo de lá.
+        settings: {
+          autoCompactEnabled: true,
+          autoCompactWindow: JANELA_AUTOCOMPACT_CONVERSA_VPS,
+          precomputeCompactionEnabled: true
+        },
         hooks: { PreToolUse: [{ hooks: [this.preToolUse] }] },
         ...(this.sessionIdAtual ? { resume: this.sessionIdAtual } : {})
       }
@@ -373,6 +409,39 @@ export class ConversaService {
   }
 
   /**
+   * G.10.5 aqui também (item 19): mesmo defeito que `agent.ts` tinha antes da
+   * 10.5 — `handle()` ignorava qualquer `subtype` de `'system'` que não fosse
+   * `'init'`, então uma compactação automática já rodando por padrão no SDK
+   * não deixaria rastro nenhum no log desta sessão. `raboPreservado` é a
+   * MESMA checagem de `agent.ts`: `preserved_segment`/`preserved_messages`
+   * ausentes os dois quer dizer que a compactação resumiu a conversa
+   * INTEIRA — sem isto, "o que o Jean falou há dois minutos" pode ter virado
+   * resumo em vez de ficar palavra por palavra, e o app não pode engolir
+   * isso calado. Reimplementado aqui em vez de extraído de `agent.ts` pelo
+   * mesmo motivo do resto da tradução (ver o comentário de topo do arquivo):
+   * `AgentService.handle()` mistura a tradução com efeito colateral de outras
+   * responsabilidades da classe que esta não tem (roteador, custo por sessão).
+   */
+  private registrarContextoPodado(msg: SDKCompactBoundaryMessage): void {
+    const meta = msg.compact_metadata
+    const tokensAntes = meta.pre_tokens
+    const tokensDepois = meta.post_tokens ?? null
+    const tokensRemovidos = tokensDepois !== null ? tokensAntes - tokensDepois : null
+    const raboPreservado = meta.preserved_segment !== undefined || meta.preserved_messages !== undefined
+    this.log.write('contexto-podado', {
+      gatilho: meta.trigger,
+      tokensAntes,
+      tokensDepois,
+      tokensRemovidos,
+      duracaoMs: meta.duration_ms,
+      raboPreservado
+    })
+    if (!raboPreservado) {
+      this.log.write('contexto-podado-resumiu-tudo', { gatilho: meta.trigger, tokensAntes })
+    }
+  }
+
+  /**
    * A tradução mínima (ver o comentário de topo do arquivo): os mesmos seis
    * `kind` que `agent.ts` produz para os mesmos tipos de mensagem do SDK.
    */
@@ -384,6 +453,8 @@ export class ConversaService {
           this.opts.onSessionId?.(msg.session_id)
           this.log.write('session-init', { sessionId: msg.session_id, model: msg.model, cwd: msg.cwd })
           this.opts.emit({ kind: 'session-init', model: msg.model })
+        } else if (msg.subtype === 'compact_boundary') {
+          this.registrarContextoPodado(msg)
         }
         break
 

@@ -46,6 +46,7 @@
     "test:barge-in": "node scripts/testar-barge-in.mjs",
     "test:esforco": "node scripts/testar-esforco.mjs",
     "test:poda": "node scripts/testar-poda.mjs",
+    "test:poda-arquiteta": "node scripts/testar-poda-arquiteta.mjs",
     "test:miniatura": "node scripts/testar-miniatura.mjs",
     "test:conversa": "node scripts/testar-conversa.mjs",
     "test:autenticacao": "node scripts/testar-autenticacao.mjs",

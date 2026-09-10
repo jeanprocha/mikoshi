@@ -183,6 +183,44 @@ export type OpcoesArquiteta = {
    * mostrar só o custo das fases, como sempre mostrou — nada quebra.
    */
   custoDaConducaoUsd?: () => number
+  /**
+   * O contexto desta sessão foi compactado e RESUMIU TUDO — item 3 do pedido
+   * de 2026-09-10 (docs/PONTOS-FRACOS-ARQUITETA.md item 19).
+   *
+   * POR QUE ISTO NÃO É A DEFESA PRINCIPAL. A defesa já existe e é estrutural,
+   * não depende desta função nem de a arquiteta "lembrar" de nada: toda
+   * ferramenta que muda ou lê o ciclo (`marcarFase`, `aprovarPlano`,
+   * `obterAtiva`...) grava/relê `atividade.json`/`PLAN.md`/`historico.md` NO
+   * DISCO a cada chamada (atividades.ts — `salvar()`/`lerEstado()` fazem
+   * `writeFileSync`/`JSON.parse(readFileSync(...))` sem cache em memória
+   * nenhum). `estado_da_atividade` já termina toda resposta com "Leia a
+   * pasta antes de agir: o que você decidiu antes está escrito lá, não
+   * aqui" — com compactação ou sem. Uma compactação que vira resumo não
+   * apaga uma linha do disco: o plano aprovado e a evidência de cada fase
+   * sobrevivem intactos, porque nunca dependeram da conversa para existir.
+   *
+   * O QUE ESTA FUNÇÃO REFORÇA. O resumo pode, mesmo assim, ser convincente o
+   * bastante para a arquiteta ACREDITAR que já sabe o estado e pular a
+   * releitura — um resumo bem escrito é exatamente o tipo de atalho que
+   * substitui checar de novo por lembrar errado. `ponte-arquiteta.mjs`
+   * chama esta função depois de registrar um `compact_boundary` sem
+   * `preserved_segment`/`preserved_messages` (a doc do SDK: "Unset when
+   * compaction summarizes everything") — `true` UMA VEZ, consumida pela
+   * PRÓXIMA chamada de QUALQUER ferramenta, não só `estado_da_atividade`:
+   * o ponto de injeção é `entregar()`, o mesmo canal do `recadoPendente`
+   * (item 4) — "um ponto único de propósito: espalhar a checagem por
+   * dezesseis ferramentas é garantir que a décima sétima nasça sem ela"
+   * (comentário de `entregar()`, logo abaixo). Sem isto, o aviso só
+   * apareceria SE a próxima chamada fosse por acaso `estado_da_atividade` —
+   * e depois de um resumo convincente é justamente quando ela pode pular
+   * essa chamada e ir direto para `marcar_fase`.
+   *
+   * Opcional, mesmo espírito de `recadoPendente`/`custoDaConducaoUsd`: uma
+   * ponte anterior a esta etapa não passa a função, e a única consequência
+   * é nunca aparecer o aviso extra — a defesa estrutural (disco) continua
+   * de pé sem ele.
+   */
+  contextoFoiPodado?: () => boolean
 }
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
@@ -693,16 +731,40 @@ export function criarFerramentasArquiteta(
       // resultado de uma ferramenta que já rodou.
       recado = null
     }
-    if (!recado) return r
-    const ultimo = r.content[r.content.length - 1]
-    if (!ultimo) return r
-    // Anexado ao resultado, não emitido como evento: ela não "recebe
-    // mensagens" — ela lê o retorno da ferramenta que acabou de chamar, e é
-    // por isso que isto chega sem interromper nada.
-    ultimo.text = `${ultimo.text}\n\n---\n\n📩 **Recado do Jean, chegado agora:** ${recado}`
-    // A entrega vira evento para o espelho poder mostrar que o recado chegou —
-    // sem isso, o Jean escreve e nunca sabe se ela leu.
-    opts.emitir({ event: 'recado-entregue', texto: recado })
+    if (recado) {
+      const ultimo = r.content[r.content.length - 1]
+      if (ultimo) {
+        // Anexado ao resultado, não emitido como evento: ela não "recebe
+        // mensagens" — ela lê o retorno da ferramenta que acabou de chamar, e
+        // é por isso que isto chega sem interromper nada.
+        ultimo.text = `${ultimo.text}\n\n---\n\n📩 **Recado do Jean, chegado agora:** ${recado}`
+        // A entrega vira evento para o espelho poder mostrar que o recado chegou —
+        // sem isso, o Jean escreve e nunca sabe se ela leu.
+        opts.emitir({ event: 'recado-entregue', texto: recado })
+      }
+    }
+
+    // O reforço do item 3 (ver o comentário de `contextoFoiPodado` em
+    // `OpcoesArquiteta`): mesmo ponto único de injeção do recado, mesmo
+    // motivo — um resumo de compactação pode convencer a arquiteta de que
+    // ela já sabe o estado, e o aviso precisa chegar na PRÓXIMA ferramenta
+    // que ela chamar, qualquer que seja, não só `estado_da_atividade`.
+    let compactado = false
+    try {
+      compactado = opts.contextoFoiPodado?.() ?? false
+    } catch {
+      // Reforço é extra: falha ao consultar não pode derrubar um resultado
+      // que já rodou (mesmo raciocínio do `recado`, acima).
+      compactado = false
+    }
+    if (compactado) {
+      const ultimo = r.content[r.content.length - 1]
+      if (ultimo) {
+        ultimo.text = `${ultimo.text}\n\n---\n\n⚠️ **O contexto desta sessão foi compactado e RESUMIU TUDO** (sem preservar o trecho recente) — antes de confiar no que você lembra ter decidido, releia SPEC.md/PLAN.md/historico.md na pasta da atividade: é ali que a decisão real está gravada, não no que sobrou da conversa.`
+        opts.emitir({ event: 'contexto-podado-avisado' })
+      }
+    }
+
     return r
   }
 

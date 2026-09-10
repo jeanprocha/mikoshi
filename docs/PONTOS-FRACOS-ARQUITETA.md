@@ -26,7 +26,7 @@
 | 16 | ✅ Espelho e pulso nunca vistos com o app rodando | baixo | feito 2026-09-06 — e achou o replay |
 | 17 | ✅ MCP encunhado sem explicação | baixo | fechado por **medição**: não estava aberto |
 | 18 | Orçamento de instrução apertado, e a arquiteta nunca foi recortada | médio | médio |
-| 19 | Compactação de contexto: regra escrita, mecanismo inexistente | baixo hoje | alto depois |
+| 19 | ✅ Compactação de contexto: regra escrita, mecanismo inexistente | baixo hoje | ligado 2026-09-10 — nunca exercitado numa atividade real de horas |
 | 20 | Falta a rotina semanal (8.6) e o aceite real (8.8) | médio | alto |
 | 21 | Os instrumentos são menos provados que a coisa medida | médio | contínuo |
 
@@ -258,11 +258,19 @@ O progressive disclosure da §6.12.4 recortou seções do **executor** e do **re
 
 A regra que escrevemos (*"toda regra nova vem com a candidata a sair, ou com a demonstração pelo bench de que não ficou mais caro"*) foi cumprida uma vez e ainda não virou hábito.
 
-### 19. Compactação de contexto: a regra existe, o mecanismo não
+### 19. ✅ Compactação de contexto: a regra existe, o mecanismo não — ligado 2026-09-10
 
-A regra está escrita (§6.12.3: *"nenhuma compactação entra sem o contrato inteiro reinjetado depois dela"*) e o eval `contrato-sobrevive` passa vazio, de propósito. **Não compactamos hoje** — o que significa que uma atividade longa demais simplesmente estoura, em vez de degradar.
+A regra estava escrita (§6.12.3: *"nenhuma compactação entra sem o contrato inteiro reinjetado depois dela"*) e o eval `contrato-sobrevive` passava vazio, de propósito. Até 2026-09-10 **não compactávamos** — uma atividade longa demais simplesmente estourava, em vez de degradar.
 
-Quando a compactação entrar, é onde as regras brandas do contrato caem primeiro (o paper mede ~50 pontos), e são justamente as que nasceram de defeito real.
+**O que mudou.** `ponte/ponte-arquiteta.mjs` liga `Options.settings` (`autoCompactEnabled`/`autoCompactWindow`/`precomputeCompactionEnabled`) na janela `JANELA_AUTOCOMPACT_ARQUITETA` (60 mil tokens — não os 80 mil de `agent.ts`/`conversa.ts`: a arquiteta lê evidência crua, git diff e log de comando, que enche o contexto mais rápido, e o custo de estourar é a atividade inteira, não um turno lento; a conta por extenso está no comentário de cima de `JANELA_AUTOCOMPACT_ARQUITETA`). O `subtype: 'compact_boundary'`, que antes `main()` ignorava em silêncio, agora vira `contexto-podado` no JSONL (antes/depois/removido/se o rabo recente sobreviveu) e, quando a compactação resume TUDO sem preservar nada, um alerta separado (`contexto-podado-resumiu-tudo`).
+
+**A regra do §6.12.3 ("contrato reinjetado") na prática já era cumprida pela forma como o SDK funciona**: o `systemPrompt` viaja em `Options` a cada `query()`, fora do histórico que a compactação resume — não é algo que este mecanismo precisou construir.
+
+**A investigação que faltava** (item 3 do pedido de 2026-09-10): se a compactação resumir o trecho com o plano aprovado ou a evidência de uma fase, o que quebra? Resposta, com evidência: **nada — o estado que importa mora em disco, não na conversa.** `AtividadeService.obterAtiva()`/`lerEstado()` (`src/main/atividades.ts:452-473` e `:495-507`) fazem `readdirSync`/`JSON.parse(readFileSync(...))` do zero em TODA chamada, sem cache em memória nenhum; `salvar()`/`apendar()` (mesmo arquivo, `:509-511` e a partir de `:515`) gravam com `writeFileSync` a cada mutação. `estado_da_atividade` já fecha toda resposta com "Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui" (`src/main/arquiteta.ts`). Uma compactação que vira resumo não apaga uma linha do disco.
+
+O risco real não é perda de dado — é a arquiteta **confiar num resumo convincente** e pular a releitura. Por isso o reforço: quando a compactação resume tudo, a PRÓXIMA chamada de qualquer ferramenta (`entregar()`, o mesmo ponto único do canal de recado) chega com um aviso anexado mandando reler `SPEC.md`/`PLAN.md`/`historico.md`, consumido uma vez só. Provado seco em `scripts/testar-poda-arquiteta.mjs` (`npm run test:poda-arquiteta`).
+
+**O que ainda não está provado**: nada disto rodou numa atividade real de horas — nem a janela de 60 mil (estimativa por contagem de caracteres, não telemetria: a única medição de verdade que existe é a do PC, `agent.ts`, G.10 §6a), nem a compactação disparando de fato em produção. Quando isso acontecer, o ajuste é no comentário de `JANELA_AUTOCOMPACT_ARQUITETA`, com a medição ao lado — mesmo padrão que `agent.ts` já segue.
 
 ### 20. Falta a rotina semanal (8.6) e o aceite real (8.8)
 
@@ -289,4 +297,4 @@ O que **continua faltando** do item, e é a maior parte dele:
 4. **Canal de recado** (item 4) — o que falta para ele poder intervir sem matar.
 5. **O aceite real no DKT** (item 20) — é o único que responde se tudo isso funciona fora do laboratório.
 
-Os itens 13, 14 e 15 são baratos e podem entrar em qualquer semana. O item 18 espera a próxima mudança de contrato. O item 19 espera a compactação existir.
+Os itens 13, 14 e 15 são baratos e podem entrar em qualquer semana. O item 18 espera a próxima mudança de contrato. O item 19 está ligado desde 2026-09-10 e espera uma atividade real de horas para a janela e o reforço serem exercitados de verdade, não só em teste seco.

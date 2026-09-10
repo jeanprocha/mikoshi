@@ -1,0 +1,347 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO da poda de contexto DA ARQUITETA (item 19,
+ * docs/PONTOS-FRACOS-ARQUITETA.md) — `ponte/ponte-arquiteta.mjs` +
+ * `src/main/arquiteta.ts`.
+ *
+ * Irmão de `scripts/testar-poda.mjs` (a mesma prova para `src/main/agent.ts`,
+ * G.10.5), mas a arquiteta tem DUAS coisas que a sessão do PC não tem, e as
+ * duas são provadas aqui:
+ *
+ *  - uma JANELA PRÓPRIA (`JANELA_AUTOCOMPACT_ARQUITETA`, 60 mil — não reusa os
+ *    80 mil de `agent.ts`, ver o comentário dela em `ponte-arquiteta.mjs`);
+ *  - um REFORÇO que `agent.ts`/`conversa.ts` não precisam: quando a
+ *    compactação resume A SESSÃO INTEIRA sem preservar rabo nenhum, a próxima
+ *    ferramenta que a arquiteta chamar carrega um aviso anexado (item 3 do
+ *    pedido de 2026-09-10) — porque o estado que importa (o plano aprovado, a
+ *    evidência de cada fase) mora em disco (`atividade.json`/`PLAN.md`/
+ *    `historico.md`, `src/main/atividades.ts`), não na conversa, mas um
+ *    resumo convincente pode fazer a arquiteta ACREDITAR que já sabe o
+ *    estado e pular a releitura. Ver o comentário de `contextoFoiPodado` em
+ *    `OpcoesArquiteta` (`src/main/arquiteta.ts`) para a defesa completa.
+ *
+ * Sem rede, sem modelo: `query()` é injetável em `main()`
+ * (`ponte/ponte-arquiteta.mjs` exporta `main` só para este teste — produção
+ * continua entrando pelo `createInterface(...).on('line', ...)`, que não
+ * passa `queryFn`/`ferramentas`/`contratos`/`sair`), mesmo padrão que
+ * `src/main/conversa.ts`/`agent.ts` já usam (`ConversaServiceOptions.queryFn`/
+ * `AgentServiceOptions.queryFn`). `sair` também é injetável, e é o motivo de
+ * `main()` não derrubar o processo do TESTE: em produção `main()` é o corpo
+ * inteiro de um `node` de vida curta (um turno, um processo, `process.exit`
+ * no fim); aqui vários turnos rodam no mesmo processo `node
+ * scripts/testar-poda-arquiteta.mjs`.
+ *
+ * `ponte/ponte-arquiteta.mjs` já é `.mjs` puro (não passa por esbuild para ir
+ * para a VPS — é ele mesmo que roda lá), então importamos direto. Só
+ * `src/main/arquiteta.ts` (TypeScript) precisa de bundle, e usamos o MESMO
+ * truque de `scripts/testar-travas.mjs`: `servidor.instance._registeredTools[nome]
+ * .handler(args, {})` chama a ferramenta de verdade sem montar sessão nenhuma.
+ *
+ * O que prova, em ordem:
+ *  (1) a janela configurada (`configCompactacao()`) liga `autoCompactEnabled`/
+ *      `precomputeCompactionEnabled` e fica nos 60 mil documentados no
+ *      comentário — acima do custo fixo estimado (14-15 mil) e bem abaixo do
+ *      teto de 200 mil.
+ *  (2) `compact_boundary` PARCIAL (preserva rabo) vira `contexto-podado` com
+ *      antes/depois/removido corretos, sem o alerta.
+ *  (3) `compact_boundary` que resume TUDO dispara `contexto-podado-resumiu-tudo`.
+ *  (4) a MITIGAÇÃO do item 3: o rastreador liga depois do alerta, a PRÓXIMA
+ *      chamada de QUALQUER ferramenta da arquiteta (`estado_da_atividade`,
+ *      aqui) chega com o aviso anexado e o evento `contexto-podado-avisado`,
+ *      e a chamada SEGUINTE — já consumido — não leva mais nada.
+ *  (5) `main()` de ponta a ponta: liga a compactação nas `options` que chegam
+ *      em `queryFn`, e os eventos de poda saem no stdout da sessão (o canal
+ *      real que `enviar()` usa, não um log em arquivo).
+ *
+ * Rode com `npm run test:poda-arquiteta`.
+ */
+import { buildSync } from 'esbuild'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const DIST_TESTE = join(process.cwd(), 'dist-teste')
+mkdirSync(DIST_TESTE, { recursive: true })
+
+function bundlar(entrada, externos = []) {
+  const dir = mkdtempSync(join(DIST_TESTE, 'poda-arquiteta-'))
+  const outfile = join(dir, 'bundle.mjs')
+  buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', external: externos, outfile })
+  return outfile
+}
+
+const { configCompactacao, traduzirContextoPodado, criarRastreadorDeCompactacao, main } = await import(
+  pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href
+)
+const { criarFerramentasArquiteta } = await import(
+  pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
+)
+
+let falhou = 0
+async function verificar(nome, fn) {
+  try {
+    await fn()
+    console.log(`OK   - ${nome}`)
+  } catch (err) {
+    falhou++
+    console.log(`ERRO - ${nome}`)
+    console.log(`       ${err.stack ?? err.message}`)
+  }
+}
+function assert(condicao, mensagem) {
+  if (!condicao) throw new Error(mensagem)
+}
+function esperar(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+async function esperarAte(fn, { timeoutMs = 4000, passoMs = 10 } = {}) {
+  const fim = Date.now() + timeoutMs
+  while (Date.now() < fim) {
+    const v = fn()
+    if (v) return v
+    await esperar(passoMs)
+  }
+  throw new Error('timeout esperando condição')
+}
+function novaPastaTemp(prefixo) {
+  return mkdtempSync(join(tmpdir(), prefixo))
+}
+
+/**
+ * Laboratório da arquiteta de verdade (mesmo formato de `testar-travas.mjs`):
+ * HOME temporário, sem atividade nenhuma — basta para `estado_da_atividade`,
+ * a ferramenta mais simples e a que qualquer sessão chama primeiro.
+ */
+function laboratorioArquiteta(extra = {}) {
+  const home = novaPastaTemp('mikoshi-poda-arquiteta-')
+  const eventos = []
+  const servidor = criarFerramentasArquiteta({
+    home,
+    base: home,
+    projeto: { apelido: 'teste-poda-arquiteta', pasta: home, host: 'local' },
+    contratoExecutor: '',
+    contratoRevisor: '',
+    emitir: (e) => eventos.push(e),
+    perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
+    avisar: () => {},
+    ...extra
+  })
+  const chamar = async (nome, args = {}) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  return { home, eventos, chamar, limpar: () => rmSync(home, { recursive: true, force: true }) }
+}
+
+/** Dublê de `Query`: captura as opções passadas a `queryFn` e entrega as mensagens escritas à mão. */
+function criarQueryFalsa(mensagens) {
+  let optionsCapturadas
+  const queryFn = (config) => {
+    optionsCapturadas = config.options
+    return {
+      [Symbol.asyncIterator]: async function* () {
+        for (const m of mensagens) yield m
+      },
+      interrupt: async () => {},
+      return: async () => {}
+    }
+  }
+  return { queryFn, optionsCapturadas: () => optionsCapturadas }
+}
+
+/** Captura tudo que `enviar()` escreve em `process.stdout.write` — o canal real da ponte, não um arquivo. */
+async function capturarStdout(fn) {
+  const linhas = []
+  const original = process.stdout.write.bind(process.stdout)
+  process.stdout.write = (chunk) => {
+    linhas.push(String(chunk))
+    return true
+  }
+  try {
+    await fn()
+  } finally {
+    process.stdout.write = original
+  }
+  return linhas
+    .join('')
+    .split('\n')
+    .filter((l) => l.trim().length > 0)
+    .map((l) => JSON.parse(l))
+}
+
+const msgInit = (sessionId = 's-teste') => ({
+  type: 'system',
+  subtype: 'init',
+  session_id: sessionId,
+  model: 'claude-sonnet-5',
+  cwd: '/x'
+})
+const msgResult = (sessionId = 's-teste') => ({
+  type: 'result',
+  subtype: 'success',
+  session_id: sessionId,
+  total_cost_usd: 0.02,
+  duration_ms: 100,
+  is_error: false
+})
+
+// ---------------------------------------------------------------------- 1
+await verificar('(1) configCompactacao() liga autoCompact com a janela própria da arquiteta (60 mil)', () => {
+  const s = configCompactacao()
+  assert(s.autoCompactEnabled === true, 'autoCompactEnabled deveria ser true')
+  assert(s.precomputeCompactionEnabled === true, 'precomputeCompactionEnabled deveria ser true')
+  assert(typeof s.autoCompactWindow === 'number', 'autoCompactWindow deveria ser um número')
+  assert(s.autoCompactWindow === 60_000, `autoCompactWindow deveria ser 60 mil (o número documentado no comentário), veio ${s.autoCompactWindow}`)
+  assert(
+    s.autoCompactWindow > 15_000 && s.autoCompactWindow < 200_000,
+    `autoCompactWindow (${s.autoCompactWindow}) deveria ficar acima do custo fixo estimado (14-15 mil) e abaixo do teto do modelo (200 mil)`
+  )
+  assert(
+    s.autoCompactWindow !== 80_000,
+    'a arquiteta lê evidência crua (diff/log) e o custo de estourar é a atividade inteira — não deveria reusar cegamente a janela de agent.ts/conversa.ts'
+  )
+})
+
+// ---------------------------------------------------------------------- 2
+await verificar('(2) compact_boundary PARCIAL vira contexto-podado com antes/depois/removido corretos, sem alerta', () => {
+  const { evento, alerta } = traduzirContextoPodado({
+    trigger: 'auto',
+    pre_tokens: 120_000,
+    post_tokens: 38_000,
+    duration_ms: 700,
+    preserved_messages: { anchor_uuid: 'a1', uuids: ['u1', 'u2'] }
+  })
+  assert(evento.event === 'contexto-podado', `event inesperado: ${evento.event}`)
+  assert(evento.gatilho === 'auto', `gatilho inesperado: ${evento.gatilho}`)
+  assert(evento.tokensAntes === 120_000, `tokensAntes inesperado: ${evento.tokensAntes}`)
+  assert(evento.tokensDepois === 38_000, `tokensDepois inesperado: ${evento.tokensDepois}`)
+  assert(evento.tokensRemovidos === 82_000, `tokensRemovidos inesperado: ${evento.tokensRemovidos}`)
+  assert(evento.duracaoMs === 700, `duracaoMs inesperado: ${evento.duracaoMs}`)
+  assert(evento.raboPreservado === true, 'raboPreservado deveria ser true (preserved_messages veio preenchido)')
+  assert(alerta === null, 'não deveria gerar alerta numa poda parcial')
+})
+
+// ---------------------------------------------------------------------- 3
+await verificar('(3) compact_boundary que resume TUDO dispara o alerta contexto-podado-resumiu-tudo', () => {
+  const { evento, alerta } = traduzirContextoPodado({
+    trigger: 'manual',
+    pre_tokens: 61_000
+    // sem post_tokens, sem preserved_segment, sem preserved_messages — o caso
+    // que a doc do SDK descreve como "resume tudo".
+  })
+  assert(evento.raboPreservado === false, 'raboPreservado deveria ser false')
+  assert(evento.tokensDepois === null, 'tokensDepois deveria ser null sem post_tokens')
+  assert(evento.tokensRemovidos === null, 'tokensRemovidos deveria ser null sem post_tokens')
+  assert(alerta !== null, 'deveria gerar o alerta de "resumiu tudo"')
+  assert(alerta.event === 'contexto-podado-resumiu-tudo', `event do alerta inesperado: ${alerta.event}`)
+  assert(alerta.gatilho === 'manual', `gatilho do alerta inesperado: ${alerta.gatilho}`)
+  assert(alerta.tokensAntes === 61_000, `tokensAntes do alerta inesperado: ${alerta.tokensAntes}`)
+})
+
+// ---------------------------------------------------------------------- 4
+await verificar(
+  '(4) a mitigação do item 3: depois de "resumiu tudo", a PRÓXIMA ferramenta chega com o aviso e o evento, a seguinte não',
+  async () => {
+    const rastreador = criarRastreadorDeCompactacao()
+    assert(rastreador.contextoFoiPodado() === false, 'sem compactação nenhuma, contextoFoiPodado() deveria ser false')
+
+    // Uma poda PARCIAL não liga o rastreador — só "resumiu tudo" é grave o
+    // bastante para precisar do reforço (ver o comentário de `contextoFoiPodado`).
+    const parcial = traduzirContextoPodado({ trigger: 'auto', pre_tokens: 100_000, post_tokens: 30_000, preserved_segment: {} })
+    rastreador.marcarSeResumiuTudo(parcial.alerta)
+    assert(rastreador.contextoFoiPodado() === false, 'poda parcial não deveria ligar o rastreador')
+
+    const tudo = traduzirContextoPodado({ trigger: 'auto', pre_tokens: 61_000 })
+    rastreador.marcarSeResumiuTudo(tudo.alerta)
+
+    // O rastreador ligado é passado a `criarFerramentasArquiteta` exatamente
+    // como `main()` faz (`contextoFoiPodado: rastreadorCompactacao.contextoFoiPodado`)
+    // — é o encanamento de ponta a ponta, não só a função isolada.
+    const lab = laboratorioArquiteta({ contextoFoiPodado: rastreador.contextoFoiPodado })
+    try {
+      const primeira = await lab.chamar('estado_da_atividade')
+      assert(
+        primeira.includes('RESUMIU TUDO') && primeira.includes('SPEC.md/PLAN.md/historico.md'),
+        `a primeira chamada depois da poda deveria carregar o aviso, veio:\n${primeira}`
+      )
+      assert(
+        lab.eventos.some((e) => e.event === 'contexto-podado-avisado'),
+        'deveria ter emitido contexto-podado-avisado na primeira chamada'
+      )
+
+      const segunda = await lab.chamar('estado_da_atividade')
+      assert(!segunda.includes('RESUMIU TUDO'), `a segunda chamada NÃO deveria repetir o aviso (já consumido), veio:\n${segunda}`)
+      assert(
+        lab.eventos.filter((e) => e.event === 'contexto-podado-avisado').length === 1,
+        'contexto-podado-avisado deveria ter disparado só uma vez (consumido pela primeira ferramenta)'
+      )
+    } finally {
+      lab.limpar()
+    }
+
+    // Sem `contextoFoiPodado` nenhum (ponte anterior a esta etapa, ver o
+    // comentário do campo em OpcoesArquiteta): nada quebra, nenhum aviso aparece.
+    const labSemMitigacao = laboratorioArquiteta()
+    try {
+      const texto = await labSemMitigacao.chamar('estado_da_atividade')
+      assert(!texto.includes('RESUMIU TUDO'), 'sem contextoFoiPodado nenhum aviso deveria aparecer')
+    } finally {
+      labSemMitigacao.limpar()
+    }
+  }
+)
+
+// ---------------------------------------------------------------------- 5
+await verificar('(5) main() liga a compactação nas options de queryFn e os eventos de poda saem no stdout da sessão', async () => {
+  const { queryFn, optionsCapturadas } = criarQueryFalsa([
+    msgInit('s-poda-arquiteta'),
+    {
+      type: 'system',
+      subtype: 'compact_boundary',
+      session_id: 's-poda-arquiteta',
+      uuid: 'u-cb-1',
+      compact_metadata: { trigger: 'auto', pre_tokens: 61_000 }
+    },
+    msgResult('s-poda-arquiteta')
+  ])
+
+  const linhas = await capturarStdout(async () => {
+    await main({
+      pedido: 'faça o de sempre',
+      mensagemJean: 'faça o de sempre',
+      projeto: { apelido: 'teste', pasta: '/x', host: 'local' },
+      home: '/home/jean',
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+      sair: () => {} // não derruba o processo do teste — ver o comentário de `sair` em ponte-arquiteta.mjs
+    })
+  })
+
+  const options = optionsCapturadas()
+  assert(options.settings, 'options.settings deveria existir')
+  assert(options.settings.autoCompactEnabled === true, 'autoCompactEnabled deveria ser true nas options reais de queryFn')
+  assert(options.settings.autoCompactWindow === 60_000, `autoCompactWindow deveria ser 60 mil, veio ${options.settings.autoCompactWindow}`)
+  assert(options.settings.precomputeCompactionEnabled === true, 'precomputeCompactionEnabled deveria ser true')
+
+  const podas = linhas.filter((l) => l.event === 'contexto-podado')
+  assert(podas.length === 1, `esperava 1 evento contexto-podado no stdout, veio ${podas.length}: ${JSON.stringify(linhas)}`)
+  assert(podas[0].tokensAntes === 61_000, `tokensAntes inesperado: ${podas[0].tokensAntes}`)
+  assert(podas[0].raboPreservado === false, 'raboPreservado deveria ser false')
+  assert(typeof podas[0].em === 'string', 'o evento deveria ter o carimbo `em` que enviar() aplica (mesmo ponto único de todos os eventos da ponte)')
+
+  const alertas = linhas.filter((l) => l.event === 'contexto-podado-resumiu-tudo')
+  assert(alertas.length === 1, `esperava 1 alerta no stdout, veio ${alertas.length}`)
+
+  const fim = linhas.find((l) => l.event === 'turno-fim')
+  assert(fim, 'turno-fim deveria ter sido emitido — main() não deveria travar depois de compact_boundary')
+  assert(fim.subtype === 'success', `turno-fim deveria ter terminado em success, veio ${fim.subtype}`)
+})
+
+rmSync(DIST_TESTE, { recursive: true, force: true })
+
+if (falhou > 0) {
+  console.log(`\nFALHOU: ${falhou} caso(s)`)
+  process.exit(1)
+}
+console.log('\nOK: autoCompact da arquiteta com janela própria, contexto-podado com antes/depois corretos, alerta de "resumiu tudo", e o aviso de reforço entregue uma vez só na ferramenta seguinte')
+process.exit(0)

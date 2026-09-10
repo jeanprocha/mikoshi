@@ -39,6 +39,146 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 /** De quanto em quanto tempo olhamos os arquivos sentinela (interrupção e resposta do Jean). */
 const SENTINELA_INTERVALO_MS = 700
 
+/**
+ * ITEM 19 (docs/PONTOS-FRACOS-ARQUITETA.md): "compactação de contexto — a
+ * regra existe, o mecanismo não". Confirmado por `grep` antes de mexer: nem
+ * aqui, nem em `src/main/arquiteta.ts`, nem em `src/main/conversa.ts` havia
+ * `autoCompactEnabled`/`autoCompactWindow` nenhum — uma atividade longa
+ * ESTOURA hoje em vez de degradar. O mecanismo que faltava é o mesmo da
+ * G.10.5 (`src/main/agent.ts`, `JANELA_AUTOCOMPACT`, resolvido no commit
+ * `179ad11` do mesmo dia): `Options.settings` aceita `autoCompactEnabled`/
+ * `autoCompactWindow`/`precomputeCompactionEnabled` (sdk.d.ts:7642,7415,7646),
+ * a compactação é suffix-preserving (`SDKCompactBoundaryMessage.compact_metadata
+ * .preserved_segment`/`preserved_messages`, sdk.d.ts:3159-3184), e não existe
+ * `clearToolUses`/`contextManagement` neste SDK (zero ocorrências, conferido
+ * de novo aqui, não só copiado do comentário de lá).
+ *
+ * A JANELA AQUI NÃO REUSA o número de `agent.ts` (80 mil) — o critério é
+ * outro, e é o motivo do item 19 ter sido escrito para a arquiteta separado
+ * do resto: ela lê EVIDÊNCIA CRUA (`observar_projeto`/`revisar_mudanca` rodam
+ * `git diff`/log de comando pelo `execFile` de `observar()`, com `maxBuffer:
+ * 4 * 1024 * 1024` — um ÚNICO retorno de ferramenta pode ser gigante, ao
+ * contrário de qualquer ferramenta da conversa local ou desta ponte de chat,
+ * que devolvem texto curto), e o custo de estourar não é um turno lento — é
+ * a ATIVIDADE INTEIRA perdida, porque não há como retomar uma sessão que
+ * morreu de contexto cheio no meio de uma fase (poderia ser horas de
+ * trabalho, contra os "sete minutos" que motivaram a 10.5).
+ *
+ * A CONTA (estimativa por contagem de caracteres, NÃO por telemetria — este
+ * mecanismo nunca rodou numa atividade real de horas; ver o item 19 do
+ * `docs/PONTOS-FRACOS-ARQUITETA.md` atualizado por esta mudança):
+ *  - O CUSTO FIXO por turno é o `systemPrompt` (só "## Contrato da
+ *    arquiteta" de `metodologia.md` — 26.024 caracteres nas linhas 25-217 da
+ *    semente em `ponte/metodologia.md`, medido com `wc -c`; o contrato do
+ *    executor e o do revisor NÃO entram aqui, só na sessão-FILHA de cada
+ *    fase/review) mais os ~17 esquemas de ferramenta que `criarFerramentasArquiteta`
+ *    registra (`src/main/arquiteta.ts`) — descrições longas de propósito
+ *    (cada uma é a única instrução que a arquiteta tem para aquela
+ *    ferramenta). A ~4 caracteres por token (proporção usual para
+ *    português/markdown), a conta fica por volta de 14-15 mil tokens fixos
+ *    ANTES de qualquer evidência entrar — mais alto que os 27 mil medidos no
+ *    PC (`agent.ts`) não seriam por acaso: lá o número é medido de verdade;
+ *    aqui é estimado, e a estimativa É menor porque a arquiteta não carrega
+ *    ferramentas de sentidos/memória/projetos que o PC carrega.
+ *  - O TETO é a janela de contexto do modelo — 200 mil tokens é o valor
+ *    documentado publicamente pela Anthropic para os modelos Claude atuais
+ *    (não confirmado neste `sdk.d.ts`, que não declara um default de
+ *    `contextWindow` por modelo — por isso "documentado publicamente", não
+ *    "conferido no arquivo", e é a diferença que este comentário está
+ *    marcando de propósito, no mesmo espírito de "confira você mesmo antes
+ *    de usar"). Passar disso é o estouro que o item 19 descreve.
+ *  - ERRAR PARA O LADO CONSERVADOR: o custo de compactar cedo demais aqui é
+ *    perder um pouco de contexto recente ainda descartável; o custo de
+ *    compactar tarde demais é a atividade inteira. Por isso a janela fica
+ *    numa fração BEM menor do teto do que os ~80 mil de `agent.ts` (que são
+ *    ~40% da zona patológica medida de 193 mil) — 60 mil é ~30% dos 200 mil,
+ *    de propósito mais folgado.
+ *  - 60 mil ainda fica claramente acima do custo fixo estimado (14-15 mil) —
+ *    não compacta a cada chamada trivial — e dá margem para uma evidência de
+ *    tamanho médio (um diff de algumas dezenas de milhares de tokens) ainda
+ *    caber num turno sem estourar antes do próximo ciclo de compactação.
+ *
+ * Quando esta ponte tiver rodado de verdade numa atividade de horas, o
+ * ajuste é AQUI, com a medição ao lado — mesmo padrão do comentário de
+ * `JANELA_AUTOCOMPACT` em `agent.ts`, que este comentário imitou de
+ * propósito em vez de inventar um formato novo.
+ */
+const JANELA_AUTOCOMPACT_ARQUITETA = 60_000
+
+/** O objeto `settings` de `query()` — extraído para o teste seco conferir sem montar toda a sessão (`scripts/testar-poda-arquiteta.mjs`). */
+export function configCompactacao() {
+  return {
+    autoCompactEnabled: true,
+    autoCompactWindow: JANELA_AUTOCOMPACT_ARQUITETA,
+    // Calcula o resumo em segundo plano ANTES de precisar dele — sem isto, o
+    // turno que cruza a janela pagaria a chamada de resumo em cima da
+    // evidência que está processando, o oposto do que este mecanismo quer.
+    precomputeCompactionEnabled: true
+  }
+}
+
+/**
+ * Traduz `compact_metadata` (a mensagem `compact_boundary` do SDK) nos
+ * eventos que vão para o JSONL da sessão — pura, sem I/O, para o teste seco
+ * conferir sem rodar `main()` inteiro.
+ *
+ * Espelha `registrarContextoPodado` de `agent.ts` (mesma checagem de
+ * `raboPreservado`, mesmo par de eventos) — reimplementado aqui em vez de
+ * importado de lá pelo mesmo motivo de sempre nesta ponte: este arquivo
+ * bundla sozinho para a VPS, sem depender de `agent.ts` (que tem outras
+ * responsabilidades — roteador, Electron-adjacent — que esta ponte não
+ * carrega).
+ */
+export function traduzirContextoPodado(meta) {
+  const tokensAntes = meta.pre_tokens
+  const tokensDepois = meta.post_tokens ?? null
+  const tokensRemovidos = tokensDepois !== null ? tokensAntes - tokensDepois : null
+  const raboPreservado = meta.preserved_segment !== undefined || meta.preserved_messages !== undefined
+  const evento = {
+    event: 'contexto-podado',
+    gatilho: meta.trigger,
+    tokensAntes,
+    tokensDepois,
+    tokensRemovidos,
+    duracaoMs: meta.duration_ms,
+    raboPreservado
+  }
+  const alerta = raboPreservado
+    ? null
+    : { event: 'contexto-podado-resumiu-tudo', gatilho: meta.trigger, tokensAntes }
+  return { evento, alerta }
+}
+
+/**
+ * O RASTREADOR DA COMPACTAÇÃO — a metade "reforço" do item 3 do pedido de
+ * 2026-09-10 (ver o comentário de `contextoFoiPodado` em
+ * `src/main/arquiteta.ts`, `OpcoesArquiteta`, para a defesa PRINCIPAL: o
+ * estado real mora no disco, atividade.json/PLAN.md/historico.md, e nenhuma
+ * compactação apaga isso).
+ *
+ * Fica ligado depois de um `compact_boundary` que RESUMIU TUDO (o `alerta`
+ * de `traduzirContextoPodado` não é `null`) e é CONSUMIDO pela primeira
+ * chamada de ferramenta seguinte — `contextoFoiPodado()` devolve o valor e
+ * desliga, mesma regra de "quem consumiu é quem sabe que consumiu" que
+ * `recadoPendente`/`.recado.json` já seguem nesta ponte (ver `recadoPendente`,
+ * mais abaixo). Uma função só, não um objeto com campo público, para a única forma
+ * de ligar ser passando por `marcarSeResumiuTudo` — ninguém liga sem passar
+ * por uma compactação de verdade.
+ */
+export function criarRastreadorDeCompactacao() {
+  let pendente = false
+  return {
+    marcarSeResumiuTudo(alerta) {
+      if (alerta) pendente = true
+    },
+    contextoFoiPodado() {
+      const v = pendente
+      pendente = false
+      return v
+    }
+  }
+}
+
 const [, , modeloArg, sessaoArg, chaveArg] = process.argv
 
 const BASE = join(process.env.HOME || '', 'mikoshi-ponte')
@@ -384,15 +524,47 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   }
 })
 
-async function main({ pedido, mensagemJean, projeto, home }) {
+/**
+ * `queryFn`/`ferramentas`/`contratos`/`sair` são injetáveis — mesmo padrão de
+ * `AgentServiceOptions.queryFn`/`ConversaServiceOptions.queryFn`
+ * (`src/main/agent.ts`/`conversa.ts`) — e existem só para
+ * `scripts/testar-poda-arquiteta.mjs`: sem eles, produção continua chamando
+ * `query()` de verdade, carregando ferramentas/contratos dos bundles e do
+ * `metodologia.md` na VPS, e derrubando o PROCESSO no fim do turno — exatamente
+ * como antes desta mudança. O teste passa os quatro para rodar `main()` inteiro
+ * sem rede, sem modelo, sem depender de
+ * `ponte/arquiteta.bundle.mjs`/`ponte/metodologia.bundle.mjs` já estarem
+ * construídos, E sem `process.exit()` matar o processo do TESTE no meio dele —
+ * `main()` é escrita para um `node` de vida curta (um turno, um processo), e o
+ * teste seco roda vários turnos no mesmo processo `node scripts/testar-poda-arquiteta.mjs`.
+ */
+export async function main({
+  pedido,
+  mensagemJean,
+  projeto,
+  home,
+  queryFn = query,
+  ferramentas: ferramentasInjetadas,
+  contratos: contratosInjetados,
+  sair = (codigo) => process.exit(codigo)
+}) {
   mensagemDoJean = mensagemJean || ''
-  const ferramentas = await carregarFerramentas()
-  if (!ferramentas) process.exit(1)
+  const ferramentas = ferramentasInjetadas ?? (await carregarFerramentas())
+  if (!ferramentas) {
+    sair(1)
+    return
+  }
   const { criar, estimarCustoUsd } = ferramentas
-  const contratos = await carregarContratosDaVps(home)
-  if (!contratos) process.exit(1)
+  const contratos = contratosInjetados ?? (await carregarContratosDaVps(home))
+  if (!contratos) {
+    sair(1)
+    return
+  }
   const systemPrompt = contratos.arquiteta
   observarSentinela(ARQUIVO_INTERROMPER)
+
+  // O reforço do item 3 (ver `criarRastreadorDeCompactacao`, acima).
+  const rastreadorCompactacao = criarRastreadorDeCompactacao()
 
   // ACUMULADOR DA ESTIMATIVA DE CONDUÇÃO (src/main/custos.ts) — somado a
   // cada mensagem `assistant` do turno, abaixo no `for await`. `modeloDoTurno`
@@ -428,6 +600,7 @@ async function main({ pedido, mensagemJean, projeto, home }) {
     perguntar,
     avisar,
     recadoPendente,
+    contextoFoiPodado: rastreadorCompactacao.contextoFoiPodado,
     ...(custoDaConducaoUsd ? { custoDaConducaoUsd } : {})
   })
 
@@ -506,12 +679,15 @@ async function main({ pedido, mensagemJean, projeto, home }) {
     return { behavior: 'deny', message: `Fora do papel da arquiteta: ${motivo}.` }
   }
 
-  queryAtual = query({
+  queryAtual = queryFn({
     prompt: pedido,
     options: {
       ...(modeloArg ? { model: modeloArg } : {}),
       ...(systemPrompt ? { systemPrompt } : {}),
       mcpServers: { arquiteta: servidor },
+      // Item 19 (ver o comentário de `JANELA_AUTOCOMPACT_ARQUITETA`, no topo
+      // do arquivo, para a conta): liga a poda automática do SDK.
+      settings: configCompactacao(),
       // A porta ZERO, e a única que fecha de verdade: `tools: []` esvazia o
       // conjunto BASE de embutidas — nenhuma nasce, então não há o que negar
       // depois. As ferramentas de `mcpServers` não passam por aqui e
@@ -567,6 +743,17 @@ async function main({ pedido, mensagemJean, projeto, home }) {
             input: bloco.input
           })
       }
+    } else if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
+      // Item 19: até esta mudança, `handle()` — aqui, este `for await` —
+      // ignorava qualquer `subtype` de sistema que não fosse `'init'`. Se o
+      // SDK já compactasse sozinho por algum default, nada disto teria
+      // aparecido no log. `traduzirContextoPodado`/`criarRastreadorDeCompactacao`
+      // estão no topo do arquivo, puros, para o teste seco conferir sem
+      // montar sessão nenhuma.
+      const { evento, alerta } = traduzirContextoPodado(msg.compact_metadata)
+      enviar(evento)
+      if (alerta) enviar(alerta)
+      rastreadorCompactacao.marcarSeResumiuTudo(alerta)
     } else if (msg.type === 'result') {
       subtype = msg.subtype
       resultadoTexto =
@@ -587,5 +774,5 @@ async function main({ pedido, mensagemJean, projeto, home }) {
   // custos.ts). A divergência é informação para calibrar a tabela, não
   // defeito para caçar aqui.
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
-  process.exit(0)
+  sair(0)
 }
