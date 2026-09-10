@@ -95,21 +95,24 @@ VOZ_PIPER = os.environ.get("MIKOSHI_PIPER_VOICE", "pt_BR-faber-medium")
 VOZ_EDGE = os.environ.get("MIKOSHI_EDGE_VOICE", "pt-BR-FranciscaNeural")
 
 # Ajuste de voz decidido pelo Jean de ouvido em 2026-09-09 (`voice/ajustar_kokoro.py`,
-# `voice/samples/ajustes-kokoro/`): mais lenta e com um pouco de outro timbre por
-# cima da base. Os dois parâmetros abaixo alimentam só a TTSKokoro.
+# `voice/samples/ajustes-kokoro/`): mistura de timbre por cima da base. Os dois
+# parâmetros abaixo alimentam só a TTSKokoro.
 #
-# MIKOSHI_KOKORO_SPEED — `speed` de `KPipeline.__call__` (float). Padrão 0.85
+# MIKOSHI_KOKORO_SPEED — `speed` de `KPipeline.__call__` (float). Padrão 1.0
 # (a Kokoro em si, sem tocar em texto: ver assinatura real em ajustar_kokoro.py).
+# 0.85 foi testado (`voice/ajustar_kokoro.py`) e recusado de ouvido pelo Jean
+# em 2026-09-10 — mantém só a mistura de timbre, a velocidade volta ao padrão.
+# Não "recuperar" o 0.85 achando que foi esquecimento.
 _veloc_env = os.environ.get("MIKOSHI_KOKORO_SPEED")
 if _veloc_env:
     try:
         VELOCIDADE_KOKORO = float(_veloc_env)
     except ValueError:
-        log_boot = f"MIKOSHI_KOKORO_SPEED inválida ({_veloc_env!r}); usando 0.85"
+        log_boot = f"MIKOSHI_KOKORO_SPEED inválida ({_veloc_env!r}); usando 1.0"
         print(log_boot, file=sys.stderr, flush=True)
-        VELOCIDADE_KOKORO = 0.85
+        VELOCIDADE_KOKORO = 1.0
 else:
-    VELOCIDADE_KOKORO = 0.85
+    VELOCIDADE_KOKORO = 1.0
 
 # MIKOSHI_KOKORO_MIX — formato "voz:peso", ex. "af_nova:0.15": soma o tensor
 # dessa voz, com esse peso, sobre a base `MIKOSHI_KOKORO_VOICE`/VOZ_KOKORO (que
@@ -447,8 +450,10 @@ class TTSKokoro:
     """Voz da Mikoshi: Kokoro/Dora na GPU — feminina, PT-BR, offline.
 
     Desde 2026-09-09 (`voice/ajustar_kokoro.py`, decisão de ouvido do Jean):
-    velocidade reduzida (`VELOCIDADE_KOKORO`, padrão 0.85) e uma mistura de
-    voz por cima da base (`MISTURA_KOKORO`, padrão 85% pf_dora + 15% af_nova).
+    uma mistura de voz por cima da base (`MISTURA_KOKORO`, padrão 85%
+    pf_dora + 15% af_nova). A velocidade (`VELOCIDADE_KOKORO`) foi reduzida
+    para 0.85 nessa mesma decisão, mas voltou ao padrão 1.0 em 2026-09-10 —
+    o Jean testou 0.85 de ouvido e não gostou; só a mistura de timbre ficou.
     O texto continua CRU — o Jean decidiu não normalizar número/hora/sigla/
     inglês (não tocar em `paraFala()`/`sentencas.ts`).
 

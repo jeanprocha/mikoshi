@@ -78,6 +78,30 @@ export function secaoDaPersona(persona: string, titulo: string): string {
 }
 
 /**
+ * Lista os títulos de seção "## <título>" pela ordem em que aparecem no
+ * texto. Mesma marcação de seção que `secaoDaPersona` usa para achar onde
+ * uma seção TERMINA — aqui é só para enumerar QUAIS seções existem, sem
+ * saber os nomes de antemão. `###` (subseção) não conta: a persona não tem
+ * hoje, e se vier a ter, uma subseção não é uma seção nova para o
+ * migrador tratar sozinha.
+ *
+ * Criada em 2026-09-10 para `scripts/persona.mjs` (o migrador da persona:
+ * acrescenta ao arquivo vivo do Jean só as seções que a semente tem e ele
+ * não tem ainda) — sem isto, o migrador teria que reimplementar a marcação
+ * de seção por conta própria, a duplicação que este arquivo já evita para
+ * `secaoDaPersona` (ver o comentário dela).
+ */
+export function titulosDeSecoes(texto: string): string[] {
+  const titulos: string[] = []
+  const re = /^##(?!#)\s+(.+?)\s*$/gm
+  let m: RegExpExecArray | null
+  while ((m = re.exec(texto))) {
+    titulos.push(m[1].trim())
+  }
+  return titulos
+}
+
+/**
  * As frases curtas da seção "## Reconhecimento imediato" (etapa 9.8 item 1,
  * ver reconhecimentoImediato em index.ts), uma por linha de lista `- `.
  */
