@@ -185,17 +185,36 @@ export function esforcoDe(complexidade: Complexidade, porVoz: boolean, urgente =
 /**
  * Nem todo modelo aceita o parâmetro `effort` — achado do G.10 (2026-09-09):
  * o Haiku 4.5 RECUSA a chamada com erro quando ele é enviado. O SDK expõe
- * `ModelInfo.supportsEffort` (sdk.d.ts), mas só em runtime, por uma chamada
- * de rede (`query.supportedModels()`) que não dá para fazer ANTES de montar
- * as opções de `query()` sem atrasar todo turno — o próprio problema que a
- * 10.4 existe para resolver. Por isso a lista aqui é ESTÁTICA e por
- * confirmação, não por suposição (falha fechada, mesmo espírito do
- * `risco.ts`): Sonnet 5 e Opus 5 entram porque são os ÚNICOS outros modelos
- * que `MODELO_POR_COMPLEXIDADE` usa — excluir os dois também deixaria a
- * 10.4 inteira sem efeito prático, já que 'baixa' (Haiku) nunca aceitaria o
- * parâmetro de qualquer jeito. Um modelo novo que entrar no roteador algum
- * dia começa DE FORA desta lista, por desenho — precisa ser confirmado e
- * acrescentado de propósito, nunca herdar suporte por semelhança de nome.
+ * essa informação de verdade — `ModelInfo.supportsEffort`/
+ * `supportedEffortLevels` (`node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts:1271`,
+ * pacote 0.3.238) — mas só em runtime, por `Query.supportedModels()`
+ * (sdk.d.ts:2528), um control request que exige uma `Query` já existindo.
+ * `palpitarComplexidade`/`decidirRoteamento` decidem o roteamento do
+ * PRIMEIRO turno antes de qualquer `Query` existir (agent.ts,
+ * `rotearPeloTexto`) — não é que a chamada seria lenta, é que a informação
+ * literalmente não existe ainda nesse instante. E mesmo depois que a sessão
+ * existe, `roteador.ts` continua de propósito sem importar o SDK nem nada
+ * assíncrono (é por isso que `scripts/testar-esforco.mjs` bundla e chama
+ * estas funções direto, sem rede, sem modelo) — buscar em runtime aqui
+ * significaria ou tornar o roteador impuro, ou fazer o caminho quente
+ * esperar por um control request, a mesma espera que a 10.4 existe para
+ * cortar.
+ *
+ * Testado e confirmado: nenhum dos dois jeitos dá para fazer sem piorar o
+ * que já foi consertado. A lista fica ESTÁTICA e por confirmação, não por
+ * suposição (falha fechada, mesmo espírito do `risco.ts`): Sonnet 5 e Opus 5
+ * entram porque são os ÚNICOS outros modelos que `MODELO_POR_COMPLEXIDADE`
+ * usa — excluir os dois também deixaria a 10.4 inteira sem efeito prático,
+ * já que 'baixa' (Haiku) nunca aceitaria o parâmetro de qualquer jeito. Um
+ * modelo novo que entrar no roteador algum dia começa DE FORA desta lista,
+ * por desenho — precisa ser confirmado e acrescentado de propósito, nunca
+ * herdar suporte por semelhança de nome.
+ *
+ * O meio-termo que NÃO exige tornar o roteador impuro: `agent.ts`
+ * (`verificarDerivaDeEsforco`) pergunta ao SDK uma vez, DEPOIS que a sessão
+ * já iniciou, só para CONFERIR esta lista contra `ModelInfo.supportsEffort`
+ * — nunca para decidir. Uma divergência vira `roteador-deriva-esforco` no
+ * log, em vez de a lista aqui ficar errada em silêncio.
  */
 const MODELOS_COM_EFFORT = new Set(['claude-sonnet-5', 'claude-opus-5'])
 

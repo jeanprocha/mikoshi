@@ -4,6 +4,7 @@ import type {
   HookJSONOutput,
   McpServerConfig,
   Query,
+  SDKCompactBoundaryMessage,
   SDKMessage,
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk'
@@ -19,6 +20,8 @@ import {
   complexidadeDaFerramenta,
   decidirRoteamento,
   maiorComplexidade,
+  modeloAceitaEsforco,
+  modeloDe,
   palpitarComplexidade,
   type Complexidade,
   type Esforco
@@ -41,6 +44,54 @@ const CONFIRMATION_TIMEOUT_MS = 10 * 60_000
  * custa mais do que os milissegundos que `thinking` sozinho economizaria
  * depois que `effort` já está baixo. Fica como está.
  */
+
+/**
+ * G.10.5 (docs/G10-CONVERSA.md §10.5, medido na §6a): o `cacheLido` por
+ * turno numa sessão real de sete minutos foi 27k, 59k, 59k, 96k, 96k, 62k,
+ * 63k, **193k**, 131k, 103k, 66k, 68k, 68k, 69k — o turno de 193k levou
+ * 15,6 s contra 3,7 s do de 27k. A sessão persiste o dia inteiro
+ * (`estadoSessao.ts` retoma pelo mesmo `session_id`), então o histórico só
+ * cresce.
+ *
+ * Investigado no pacote instalado (`@anthropic-ai/claude-agent-sdk`
+ * 0.3.238, `node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts`) antes de
+ * escolher o caminho:
+ * - `clearToolUses`, `contextManagement`/`context_management`: ZERO
+ *   ocorrências no arquivo inteiro. Não existe "limpar resultado de
+ *   ferramenta antigo" isolado neste SDK — não é omissão, é ausência
+ *   confirmada por busca.
+ * - `Query` (sdk.d.ts:2387-2701) não tem `compact()`: os únicos métodos
+ *   relacionados a contexto são `getContextUsage()` (sdk.d.ts:2547, só
+ *   LÊ o tamanho) e `applyFlagSettings()` (sdk.d.ts:2481, muda config).
+ * - `Options.settings` (sdk.d.ts:1979) aceita um objeto `Settings` inline,
+ *   e `Settings` tem `autoCompactEnabled` (sdk.d.ts:7642),
+ *   `autoCompactWindow` (sdk.d.ts:7415) e `precomputeCompactionEnabled`
+ *   (sdk.d.ts:7646) — compactação automática É real e É configurável por
+ *   sessão. É o caminho mais direto que o SDK de fato expõe, então é o
+ *   escolhido (a alternativa mais invasiva, sessão mais curta, nem chega a
+ *   ser necessária).
+ * - A compactação é "suffix-preserving": `SDKCompactBoundaryMessage`
+ *   (sdk.d.ts:3159) carrega `compact_metadata.preserved_segment`/
+ *   `preserved_messages` (sdk.d.ts:3173-3184) com a parte RECENTE mantida
+ *   intacta — só o que vem antes dela vira resumo. É por isso que este
+ *   caminho não quebra a continuidade que o Jean espera (o requisito da
+ *   tarefa): "o que ele falou há dois minutos" fica no rabo preservado,
+ *   não no trecho resumido. `registrarContextoPodado()` confere isso a
+ *   cada poda em vez de confiar cego — ver o comentário lá.
+ *
+ * `JANELA_AUTOCOMPACT` (em tokens, é contra isso que o SDK compara o
+ * tamanho atual do contexto — mesma unidade de `SDKContextUsage.total_tokens`,
+ * sdk.d.ts:3197) fica ACIMA do custo fixo que todo turno paga mesmo vazio
+ * (27k no primeiro turno da sessão — system prompt + ferramentas + persona
+ * + memória, cacheado; a poda não reduz isso, porque poda HISTÓRICO, não a
+ * base) e BEM ABAIXO da zona patológica que gerou o turno de 15,6 s
+ * (131k-193k). Não existe no SDK um parâmetro "mantenha as últimas N
+ * mensagens" — só o gatilho por tamanho — então este número é a melhor
+ * aproximação: generoso o bastante para guardar vários minutos de conversa
+ * de verdade sem podar a cada turno, apertado o bastante para nunca deixar
+ * o contexto chegar perto de 193k de novo.
+ */
+const JANELA_AUTOCOMPACT = 80_000
 
 /**
  * Modelo fixo, quando o Jean quer um só.
@@ -193,6 +244,8 @@ type AgentServiceOptions = {
   linhaDeContexto?: () => string
   /** Apelidos dos projetos registrados — mencionar um deles no pedido marca o turno como DESPACHO (Haiku): quem pensa é o executor na ponte, pela assinatura (roteador.ts). */
   apelidosDeProjetos?: () => string[]
+  /** Injetável para teste seco (`scripts/testar-poda.mjs`): substitui `query()` do SDK por um dublê — mesmo padrão de `ConversaServiceOptions.queryFn` em conversa.ts. */
+  queryFn?: typeof query
 }
 
 export class AgentService {
@@ -223,10 +276,12 @@ export class AgentService {
   private trocaPendente: Promise<void> = Promise.resolve()
   /** Acumulado que o SDK já reportou nesta sessão — a base do delta por turno. */
   private custoAcumuladoSessao = 0
+  private queryFn: typeof query
 
   constructor(private opts: AgentServiceOptions) {
     this.log = new AuditLog(opts.logDir)
     this.sessionIdAtual = opts.resumeSessionId ?? null
+    this.queryFn = opts.queryFn ?? query
   }
 
   /** Caminho relativo do comando é relativo à pasta de trabalho do agente. */
@@ -301,17 +356,82 @@ export class AgentService {
     this.opts.emit({ kind: 'modelo-trocado', modelo, motivo })
     // Sessão ainda não iniciou: modelo e esforço entram direto nas opções do query().
     if (!this.q) return
+    const q = this.q
+    /**
+     * G.10 §6a ("achado menor"): todo turno de voz faz DUAS trocas de
+     * modelo (Sonnet→Haiku no palpite inicial, Haiku→Sonnet no meio quando
+     * a ferramenta é decidida), e `trocaPendente` (`userMessages()`) espera
+     * a troca terminar antes de mandar a mensagem — ou seja, o tempo daqui
+     * é latência de VERDADE somada ao turno, não custo escondido em algum
+     * outro lugar. `setModel` (sdk.d.ts:2435) e `applyFlagSettings`
+     * (sdk.d.ts:2481) são dois control requests INDEPENDENTES — nenhum lê
+     * o resultado do outro — então rodar em paralelo em vez de sequencial
+     * (como estava) corta o tempo de troca sem mudar o comportamento: as
+     * duas ainda terminam, e `trocaPendente` continua esperando as duas.
+     * O log `troca-modelo` é o que deixa o Jean medir se isso importou de
+     * verdade no app dele, em vez de só confiar na teoria.
+     */
+    const inicio = Date.now()
     try {
-      await this.q.setModel(modelo)
-      // `applyFlagSettings` é o caminho mid-sessão para `effort` — mesmo
-      // padrão de `setModel` para o modelo (sdk.d.ts, `Query.applyFlagSettings`,
-      // campo `effortLevel`). `null` limpa um esforço explícito anterior;
-      // nunca deveria ser preciso aqui (a escalada só sobe, e uma vez que o
-      // turno saiu de 'baixa'/Haiku ele não volta), mas é o valor correto se
-      // algum dia acontecer.
-      await this.q.applyFlagSettings({ effortLevel: esforco })
+      await Promise.all([
+        q.setModel(modelo),
+        // `null` limpa um esforço explícito anterior; nunca deveria ser
+        // preciso aqui (a escalada só sobe, e uma vez que o turno saiu de
+        // 'baixa'/Haiku ele não volta), mas é o valor correto se algum dia
+        // acontecer.
+        q.applyFlagSettings({ effortLevel: esforco })
+      ])
     } catch (err) {
       this.log.write('roteador-erro', { modelo, esforco, erro: String(err) })
+    } finally {
+      this.log.write('troca-modelo', { de: anterior, para: modelo, esforco, duracaoMs: Date.now() - inicio })
+    }
+  }
+
+  /**
+   * Entrega 2 da tarefa: `modeloAceitaEsforco` (roteador.ts) é uma lista
+   * ESTÁTICA que duplica `ModelInfo.supportsEffort`/`supportedEffortLevels`
+   * (sdk.d.ts:1271) — o SDK expõe essa informação de verdade, só que em
+   * runtime, por `Query.supportedModels()` (sdk.d.ts:2528), que exige uma
+   * sessão já iniciada. `rotearPeloTexto` decide o modelo/esforço do
+   * PRIMEIRO turno antes de qualquer `Query` existir — não tem como
+   * perguntar ao SDK ali, a informação simplesmente não existe ainda nesse
+   * momento (não é limitação de implementação, é ordem de eventos). Depois
+   * que a sessão existe, `supportedModels()` é uma chamada de rede ao
+   * subprocesso; chamar isso de forma síncrona dentro do caminho de
+   * roteamento (que `decidirRoteamento`/`palpitarComplexidade` mantêm
+   * puro de propósito, ver roteador.ts e testar-esforco.mjs) reintroduziria
+   * exatamente a espera que a 10.4 existe para cortar.
+   *
+   * O meio-termo que dá para fazer sem violar nenhuma das duas coisas:
+   * perguntar ao SDK uma vez, DEPOIS que a sessão inicia, só para
+   * CONFERIR — nunca para decidir. Se `supportsEffort` do SDK discordar da
+   * lista estática (`MODELOS_COM_EFFORT`), fica no log — é a diferença
+   * entre a lista ficar errada em silêncio (§0.3.2: seria uma segunda
+   * verdade se descolando da primeira sem ninguém notar) e alguém
+   * descobrir pelo log antes de o Jean sentir um erro de `effort` no app.
+   */
+  private async verificarDerivaDeEsforco(): Promise<void> {
+    if (!this.q) return
+    try {
+      const modelos = await this.q.supportedModels()
+      for (const complexidade of ['baixa', 'media', 'alta'] as const) {
+        const nome = modeloDe(complexidade)
+        const info = modelos.find((m) => m.value === nome || m.resolvedModel === nome)
+        if (!info) continue
+        const sdkDiz = info.supportsEffort ?? false
+        const listaEstatica = modeloAceitaEsforco(nome)
+        if (sdkDiz !== listaEstatica) {
+          this.log.write('roteador-deriva-esforco', {
+            modelo: nome,
+            listaEstatica,
+            sdkRuntime: sdkDiz,
+            supportedEffortLevels: info.supportedEffortLevels
+          })
+        }
+      }
+    } catch {
+      // telemetria best-effort — nunca deve derrubar a sessão por isto
     }
   }
 
@@ -486,7 +606,7 @@ export class AgentService {
   private start(): void {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
     const persona = this.opts.persona?.() ?? ''
-    this.q = query({
+    this.q = this.queryFn({
       prompt: this.userMessages(),
       options: {
         model: this.modeloAtual,
@@ -502,6 +622,16 @@ export class AgentService {
         canUseTool: this.canUseTool,
         ...(this.sessionIdAtual ? { resume: this.sessionIdAtual } : {}),
         ...(this.opts.mcpServers ? { mcpServers: this.opts.mcpServers } : {}),
+        // G.10.5 (ver comentário de JANELA_AUTOCOMPACT acima): liga a poda
+        // automática do próprio SDK para esta sessão. `precomputeCompactionEnabled`
+        // calcula o resumo em segundo plano ANTES de precisar dele — sem
+        // isso, o turno que cruza `autoCompactWindow` pagaria a chamada de
+        // resumo em cima da resposta dele, o oposto do que a 10.5 quer.
+        settings: {
+          autoCompactEnabled: true,
+          autoCompactWindow: JANELA_AUTOCOMPACT,
+          precomputeCompactionEnabled: true
+        },
         hooks: {
           PreToolUse: [{ hooks: [this.preToolUse] }],
           UserPromptSubmit: [{ hooks: [this.userPromptSubmit] }]
@@ -523,6 +653,48 @@ export class AgentService {
     }
   }
 
+  /**
+   * G.10.5: o SDK manda esta mensagem toda vez que compacta (manual ou
+   * automático — `compact_metadata.trigger`, sdk.d.ts:3163), mas até agora
+   * `handle()` ignorava qualquer `subtype` de `'system'` que não fosse
+   * `'init'` — o `break` mudo era exatamente o tipo de buraco que teria
+   * escondido uma poda automática já acontecendo por padrão no SDK, sem
+   * nada disso aparecer no log de auditoria (o requisito da tarefa: "logue
+   * por turno o tamanho antes e depois, para o número aparecer no log dele
+   * como apareceu o problema").
+   *
+   * `raboPreservado` é a checagem que ESTE código faz, não o SDK: confere
+   * se `preserved_segment`/`preserved_messages` (sdk.d.ts:3173-3184) veio
+   * preenchido. A doc do SDK é explícita — "Unset when compaction
+   * summarizes everything (no messagesToKeep)" — então a ausência dos dois
+   * campos quer dizer que a compactação resumiu a conversa INTEIRA, sem
+   * deixar nada recente verbatim. Isso não é necessariamente um bug do
+   * SDK, mas é informação que o app não pode engolir calado: é o caso em
+   * que "o que o Jean falou há dois minutos" pode ter virado resumo em vez
+   * de ficar palavra por palavra — exatamente o risco de regressão que a
+   * tarefa pediu para não correr sem avisar. Por isso sai num evento de
+   * log separado (`contexto-podado-resumiu-tudo`) em vez de se perder como
+   * só mais um campo dentro de `contexto-podado`.
+   */
+  private registrarContextoPodado(msg: SDKCompactBoundaryMessage): void {
+    const meta = msg.compact_metadata
+    const tokensAntes = meta.pre_tokens
+    const tokensDepois = meta.post_tokens ?? null
+    const tokensRemovidos = tokensDepois !== null ? tokensAntes - tokensDepois : null
+    const raboPreservado = meta.preserved_segment !== undefined || meta.preserved_messages !== undefined
+    this.log.write('contexto-podado', {
+      gatilho: meta.trigger,
+      tokensAntes,
+      tokensDepois,
+      tokensRemovidos,
+      duracaoMs: meta.duration_ms,
+      raboPreservado
+    })
+    if (!raboPreservado) {
+      this.log.write('contexto-podado-resumiu-tudo', { gatilho: meta.trigger, tokensAntes })
+    }
+  }
+
   private handle(msg: SDKMessage): void {
     switch (msg.type) {
       case 'system':
@@ -541,6 +713,10 @@ export class AgentService {
             cwd: msg.cwd
           })
           this.opts.emit({ kind: 'session-init', model: msg.model })
+          // Best-effort, não bloqueia o turno (ver o comentário do método).
+          void this.verificarDerivaDeEsforco()
+        } else if (msg.subtype === 'compact_boundary') {
+          this.registrarContextoPodado(msg)
         }
         break
 
