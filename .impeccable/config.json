@@ -53,6 +53,15 @@
         ],
         "createdAt": "2026-09-10T01:48:12.777Z",
         "reason": "A pagina segue a regua do DESIGN.md do projeto (18/14/12/10), que e densa de proposito ('densidade do sistema', repouso e ausencia). Aumentar o contraste entre passos aqui divergiria do design system do app. Decisao minha, nao do Jean."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "voice/samples/ajustes-kokoro/ouvir.html"
+        ],
+        "createdAt": "2026-09-10T02:32:34.513Z",
+        "reason": "Mesma razao da pagina irma do comparativo-chatterbox: segue a regua do DESIGN.md (18/14/12/10), densa por decisao do sistema. Decisao minha, nao do Jean."
       }
     ]
   }
