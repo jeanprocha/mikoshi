@@ -21,7 +21,7 @@ import { BriefingManha } from './briefingManha'
 import { criarBuscaGoogle } from './buscaGoogle'
 import { configurarAutenticacao, type ModoAuth } from './env'
 import { AuditLog } from './logger'
-import { detectarChamado, normalizar } from './chamado'
+import { normalizar } from './chamado'
 import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
 import { ComputadorService } from './computador'
@@ -523,11 +523,12 @@ function alimentarFala(evt: MikoshiEvent): void {
 }
 
 /**
- * O CORTE (G.10.1 + G.10.3, docs/G10-CONVERSA.md §10.1/§10.3) — os três
- * jeitos de interromper (nome, Ctrl+Alt+P, botão) convergem AQUI, e só
- * aqui: uma função só para os três, para nunca existir um quarto caminho
- * que esqueça um dos passos (§0.3.2 — nunca um segundo lugar declarando a
- * mesma verdade).
+ * O CORTE (G.10.1 + G.10.3 + G.10.8, docs/G10-CONVERSA.md §10.1/§10.3/§10.8)
+ * — os quatro jeitos de interromper (nome, Ctrl+Alt+P, botão, e agora
+ * qualquer fala dele enquanto ela fala — G.10.8, full-duplex) convergem
+ * AQUI, e só aqui: uma função só para os quatro, para nunca existir um
+ * quinto caminho que esqueça um dos passos (§0.3.2 — nunca um segundo lugar
+ * declarando a mesma verdade).
  *
  * Até 2026-09-09 (achado do G.10 §3a) só o Ctrl+Alt+P e o botão chamavam
  * `agent.interrupt()`; o barge-in por nome só mandava `voz-silenciar` — o
@@ -551,7 +552,7 @@ function alimentarFala(evt: MikoshiEvent): void {
  *    esteja a caminho (10.1: `silenciar()` sozinho não deixava marca
  *    persistente; ver reprodutor.ts).
  */
-function cortar(motivo: 'nome' | 'panico' | 'botao'): void {
+function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala'): void {
   const turnoId = turnoDeVozAtual
   void agent?.interrupt()
   divisor.finalizar() // descarta o fragmento pendente — o retorno NUNCA é falado
@@ -1466,13 +1467,15 @@ ${aviso.texto}`,
     },
 
     // Escuta contínua (reescrita de 2026-09-09, ver o comentário no topo de
-    // escuta.ts): cada frase captada vem para cá. ENQUANTO ELA FALA
-    // (`duranteFala`), a guarda de sempre continua sem mudança — só o nome,
-    // na primeira palavra, conta (10.8, "qualquer fala cala ela", é a etapa
-    // seguinte e depende desta aqui estar de pé; ver o comentário "ESCOPO" no
-    // topo de escuta.ts). FORA disso, quem decide é `EscutaService.processar`
-    // — sem triagem: o nome só decide o texto do comando e a urgência: o
-    // resto vira turno direto.
+    // escuta.ts): cada frase captada vem para cá. G.10.8 (docs/G10-CONVERSA.md
+    // §10.8, full-duplex): `duranteFala` deixou de restringir a uma guarda
+    // separada (só o nome, na primeira palavra) — agora passa pelo MESMO
+    // `EscutaService.processar` do caminho normal (filtro de eco incluído:
+    // ver o comentário "ESCOPO" no topo de escuta.ts, atualizado nesta
+    // entrega) e QUALQUER turno que sobrar dos filtros a interrompe, não só
+    // o nome. O nome continua decidindo só duas coisas — nunca "se ela
+    // ouve": o texto do comando e a urgência (`decisao.urgente`, um degrau a
+    // mais de esforço no roteador).
     'voz:ambiente': async (payload) => {
       const { pcm, duranteFala } = (payload ?? {}) as {
         pcm?: Uint8Array
@@ -1497,60 +1500,53 @@ ${aviso.texto}`,
         const sttMs = Date.now() - antesDaTranscricao
         if (!texto) return
 
-        if (duranteFala) {
-          // Enquanto ela fala (e a voz dela pode voltar pelo microfone), o
-          // nome tem de ser a primeira palavra — a mesma guarda de sempre,
-          // fora do filtro de eco de escuta.ts (senão ele compararia a
-          // própria fala em andamento contra si mesma, tarde demais).
-          const { chamou, comando } = detectarChamado(texto, 0)
-          if (!chamou) return
-          emitToRenderer({ kind: 'acordou' })
-          cortar('nome') // barge-in: corta o modelo de verdade, não só a fala (G.10.1)
-          auditoria.write('chamado', { comando: comando || '(interrompeu)', duranteFala: true })
-          ultimoDespertarEm = Date.now()
-          emitToRenderer({ kind: 'nota', texto: '⏹' })
-          if (!comando) setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 300)
-          return
-        }
-
         const decisao = await escuta.processar(texto, Date.now(), contexto?.discreto ?? false, {
           chegadaMs,
           sttMs
         })
         if (decisao.tipo === 'nada') return
 
-        if (decisao.urgente) {
-          // O nome foi dito — mesmo comportamento de sempre (acordar, cortar
-          // o que estava falando, "Oi?" se só o nome).
-          emitToRenderer({ kind: 'acordou' })
-          cortar('nome')
-          const comando = decisao.texto
-          const encerrar = !comando || ehEncerramento(comando)
-          auditoria.write('chamado', { comando: comando || '(só o nome)' })
+        // G.10.8: enquanto ela fala, QUALQUER turno a interrompe — não só
+        // quando o nome foi dito. Fora de `duranteFala`, o corte continua
+        // condicionado ao nome (`decisao.urgente`), como sempre — ele não a
+        // chamou, mas decidiu falar com ela sem cortar nada é a regra (ver o
+        // comentário grande em escuta.ts).
+        if (duranteFala || decisao.urgente) {
+          // 'acordou' (o pulso "oi?" do HUD) é do NOME — só dispara quando
+          // foi ele quem decidiu interromper (decisao.urgente), não para um
+          // barge-in sem nome durante a fala.
+          if (decisao.urgente) emitToRenderer({ kind: 'acordou' })
+          cortar(decisao.urgente ? 'nome' : 'fala') // reusa o corte da G.10.1 — não um segundo caminho (ver o comentário de cortar())
+          // '⏹' só faz sentido quando havia mesmo algo tocando para cortar.
+          if (duranteFala) emitToRenderer({ kind: 'nota', texto: '⏹' })
+          auditoria.write('chamado', {
+            comando: decisao.texto || '(só o nome)',
+            duranteFala,
+            urgente: decisao.urgente
+          })
 
-          if (!comando) {
-            // Só "Mikoshi": responde e abre a escuta para o pedido. O atraso
-            // dá tempo de o "Oi?" terminar antes de o microfone abrir.
+          if (!decisao.texto) {
+            // Só "Mikoshi" (só existe quando urgente: sem o nome não há como
+            // o comando sair vazio — ver EscutaService.processar): responde
+            // e abre a escuta para o pedido. O atraso dá tempo de o "Oi?"
+            // terminar antes de o microfone abrir.
             ultimoDespertarEm = Date.now()
             void falar('Oi?', novoTurnoDeVoz())
             setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
             return
           }
-          if (encerrar) return // "Mikoshi, chega" com ela já calada: nada a fazer
+          if (ehEncerramento(decisao.texto)) return // "chega"/"ok" com ela já cortada: nada a fazer
 
-          // Sem `guardaMs`/`textoProntoEm`: aqui o texto já saiu transcrito
-          // ANTES deste ponto — não tem um "fim da fala" isolado da
-          // transcrição para medir a etapa (b) separada. Fica só o resto.
           marcosVoz = { fimFalaEm: Date.now() }
-          emitToRenderer({ kind: 'voz-transcrito', texto: comando })
-          enviarAoAgente(comando, true, 'jean', true) // urgente: um degrau a mais de esforço (roteador.ts)
+          emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
+          enviarAoAgente(decisao.texto, true, 'jean', decisao.urgente) // urgente: um degrau a mais de esforço (roteador.ts)
           return
         }
 
-        // Sem nome: vira turno normal, sem "Oi?" nem corte — ele não a
-        // chamou, mas decidiu falar com ela é a regra agora (ver o
-        // comentário grande em escuta.ts: não existe mais teto de
-        // interrupções neste caminho, nem triagem para negar).
+        // Sem nome e ela não estava falando: vira turno normal, sem "Oi?"
+        // nem corte — ele não a chamou, mas decidiu falar com ela é a regra
+        // agora (não existe mais teto de interrupções neste caminho, nem
+        // triagem para negar).
         marcosVoz = { fimFalaEm: Date.now() }
         emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
         enviarAoAgente(decisao.texto, true)
@@ -1634,6 +1630,22 @@ ${aviso.texto}`,
       void despacho[canal](payload)
     })
   }
+
+  // G.10.7 (docs/G10-CONVERSA.md §10.7, fim de turno semântico): o ÚNICO
+  // canal do protocolo que devolve RESPOSTA — por isso `ipcMain.handle`
+  // (correlacionado pelo próprio `invoke`), não o `despacho`/`ipcMain.on`
+  // genérico acima (que só manda e empurra a resposta depois, por um evento
+  // separado). `gravador.ts` (via `perguntarFimDeTurno`, preload) precisa da
+  // resposta ANTES de decidir se corta a gravação, dentro do laço síncrono
+  // do worklet — ver o comentário do tipo em `types.ts`. Só-local por
+  // natureza (a mesa não implementa `perguntarFimDeTurno`): não entra em
+  // `despacho` nem em `CANAIS_SO_LOCAIS`, que existem só para os canais que
+  // ESSE loop registra.
+  ipcMain.handle('voz:fim-de-turno', async (_event, payload) => {
+    const pcm = payload as Uint8Array
+    if (!voz?.pronto || !pcm?.byteLength) throw new Error('sidecar indisponível')
+    return voz.perguntarFimDeTurno(Buffer.from(pcm).toString('base64'))
+  })
 
   // O servidor da mesa (docs/G9-CABINE.md §4 9.5, Fase 2): sempre ligado, só
   // em loopback — o custo é zero enquanto ninguém conecta e é o Jean quem

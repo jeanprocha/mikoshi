@@ -83,6 +83,10 @@ export function useMikoshiRuntime(): {
     // exatamente essa checagem que decide o fallback quando o transporte não
     // reconhece `enviarAudioParcial` (ver comentário do tipo em types.ts).
     const suportaParcial = typeof transporteIpc.enviarAudioParcial === 'function'
+    // G.10.7 (docs/G10-CONVERSA.md §10.7): idem — só a Ilha (IPC) implementa
+    // `perguntarFimDeTurno` (ver o comentário do tipo em types.ts); a mesa
+    // (WS) não tem sidecar por perto para perguntar.
+    const suportaFimDeTurno = typeof transporteIpc.perguntarFimDeTurno === 'function'
     const g = new Gravador(
       // [orb hiberna — 7.8.2] o 2º parâmetro (bandas) alimentava só o orb.
       (rms) => {
@@ -103,7 +107,8 @@ export function useMikoshiRuntime(): {
       (pcm) => transporteIpc.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false),
       suportaParcial
         ? (id, pcmParcial) => transporteIpc.enviarAudioParcial(id, pcmParcial, false)
-        : undefined
+        : undefined,
+      suportaFimDeTurno ? (pcm) => transporteIpc.perguntarFimDeTurno!(pcm) : undefined
     )
     const salvo = localStorage.getItem(CHAVE_MIC)
     if (salvo) void g.definirDispositivo(salvo).catch(() => {})

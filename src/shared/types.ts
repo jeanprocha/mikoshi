@@ -226,6 +226,24 @@ export type MikoshiApi = {
    * própria Mikoshi está falando.
    */
   enviarAmbiente: (pcm: ArrayBuffer, duranteFala: boolean) => void
+  /**
+   * G.10.7 (docs/G10-CONVERSA.md §10.7, fim de turno semântico): pergunta ao
+   * Smart Turn v2 (sidecar) se a CAUDA da fala acumulada até agora (últimos
+   * ~8s — `gravador.ts` decide a janela) parece terminada. Único método
+   * deste contrato que devolve uma RESPOSTA (`ipcRenderer.invoke`) em vez de
+   * mandar e seguir: todo o resto do protocolo é fila/evento porque o main
+   * empurra a resposta depois, de volta pelo `onEvent` (ex.:
+   * `voz-transcrito-parcial`) — mas `gravador.ts` precisa da resposta ANTES
+   * de decidir se corta a gravação, dentro do laço síncrono do worklet;
+   * esperar um evento correlacionado por id chegaria ao mesmo resultado com
+   * mais peça móvel. REJEITA (não resolve `false`) quando o modelo não
+   * carregou no sidecar ou a chamada falhou — é o sinal que `gravador.ts`
+   * usa para cair no comportamento antigo (só energia, `SILENCIO_MS`).
+   * Opcional: só a Ilha (IPC) implementa — a mesa (WS) não tem um sidecar
+   * por perto para perguntar (mesmo motivo de `enviarAudio`/`voz:ambiente`
+   * serem só-locais, ver CANAIS_SO_LOCAIS em index.ts).
+   */
+  perguntarFimDeTurno?: (pcm: ArrayBuffer) => Promise<boolean>
   /** Devolve ao main o áudio do PC que a Mikoshi pediu para escutar. */
   responderCapturaPc: (id: string, pcm: ArrayBuffer | null) => void
   /** Liga/desliga a fala da Mikoshi. */

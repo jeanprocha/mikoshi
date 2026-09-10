@@ -38,9 +38,11 @@ import { detectarChamado, levenshtein, normalizar } from './chamado'
  *     cópia do que ela disse).
  *  2. FRAGMENTO SEM CONTEÚDO e TRANSCRIÇÃO INCOERENTE (custo zero). Evita
  *     turno vazio ou alucinação do Whisper em ruído/música.
- *  3. A GUARDA `duranteFala` (ver o comentário "ESCOPO" mais abaixo) — não
- *     é deste arquivo, mas o motivo de por que `processar` nunca é chamado
- *     enquanto ela fala continua o mesmo.
+ *  3. `duranteFala` (ver o comentário "ESCOPO" mais abaixo) — não é mais uma
+ *     guarda que IMPEDE `processar` de rodar enquanto ela fala (era assim
+ *     até a G.10.8); hoje só decide, em `index.ts`, se um turno vira
+ *     INTERRUPÇÃO (`cortar()`) ou turno normal — a decisão em si continua
+ *     sendo só deste arquivo, dos mesmos filtros.
  *
  * O QUE ENTRA DE NOVO nesta reescrita:
  *
@@ -67,8 +69,23 @@ const ESTIMATIVA_DURACAO_FALA_MS = 8000
 /** Poda `falasDela` bem depois da maior janela de eco possível — não é "uma terceira cópia do que ela disse" (ver comentário do topo): é só o suficiente para comparar o eco, e morre sozinho em segundos. */
 const MARGEM_RETENCAO_FALA_MS = ESTIMATIVA_DURACAO_FALA_MS + FOLGA_ECO_MS + 5_000
 
-/** Acima disto, duas transcrições contam como "a mesma frase" (pequena variação de grafia do Whisper é normal, ver chamado.ts). */
-const LIMIAR_SIMILARIDADE_ECO = 0.72
+/**
+ * Acima disto, duas transcrições contam como "a mesma frase" (pequena
+ * variação de grafia do Whisper é normal, ver chamado.ts).
+ *
+ * Era 0,72 até a G.10.8 (docs/G10-CONVERSA.md §10.8, full-duplex) medir
+ * contra a voz de PRODUÇÃO de hoje (mistura af_nova:0,15 sobre pf_dora,
+ * velocidade 0,85 — sidecar.py, decisão de ouvido do Jean em 2026-09-09):
+ * `voice/_medir_eco_voz_nova.py`, 10 frases típicas sintetizadas e
+ * transcritas de volta pelo mesmo Whisper do sidecar — 9 saíram com
+ * similaridade 0,966-1,000, mas "Mikoshi, que horas são?" voltou "Mikoshi e
+ * que oração?" (0,714), ABAIXO do limiar antigo. Por isso 0,65: folga real
+ * sobre o pior caso medido (0,714 − 0,65 ≈ 0,06), sem abrir mão de filtrar
+ * fala genuinamente diferente — o teto continua alto o bastante porque quem
+ * de fato protege contra falso positivo é a JANELA DE TEMPO de `ehVozDela`
+ * (a folga curta depois do fim da fala dela), não este número sozinho.
+ */
+const LIMIAR_SIMILARIDADE_ECO = 0.65
 
 const MIN_CARACTERES_UTEIS = 4
 /** Interjeições e muletas que sozinhas não carregam pedido nenhum — distinto do ENCHIMENTO de chamado.ts (aquele tolera prefixo antes do nome; este decide se a frase INTEIRA está vazia). */
@@ -298,11 +315,12 @@ export class EscutaService {
   }
 
   /**
-   * O ponto de entrada único: uma frase transcrita pela escuta ambiente,
-   * fora da janela em que ela mesma estava falando (index.ts só chama isto
-   * quando `duranteFala` é falso — ver o comentário "ESCOPO" abaixo). Devolve
-   * o que `index.ts` deve fazer: nada, ou um turno (com o texto já sem o
-   * nome, se veio com ele, e a urgência decidida).
+   * O ponto de entrada único: uma frase transcrita pela escuta ambiente —
+   * COM ou SEM ela estando falando no momento (G.10.8, ver o comentário
+   * "ESCOPO" abaixo: `index.ts` chama isto sempre, `duranteFala` só decide
+   * se um turno vira INTERRUPÇÃO). Devolve o que `index.ts` deve fazer:
+   * nada, ou um turno (com o texto já sem o nome, se veio com ele, e a
+   * urgência decidida).
    *
    * `tempos`, quando o chamador consegue medir (ver `TemposEscuta`), alimenta
    * o log de instrumentação E a checagem de frase velha (`LIMITE_IDADE_MS`).
@@ -364,12 +382,21 @@ export class EscutaService {
   }
 }
 
-// ESCOPO — o que este arquivo NÃO faz: nada de barge-in (G.10.8, "qualquer
-// fala cala ela" — a próxima etapa, que depende desta estar de pé). Enquanto
-// ela está falando, `index.ts` continua chamando `detectarChamado` direto
-// (maxPosicao 0, só o nome como primeira palavra) SEM passar por este
-// módulo — chamar `processar` nesse momento faria o filtro de eco comparar a
-// própria fala em andamento contra si mesma, tarde demais (a janela de eco de
-// `ehVozDela` conta a partir de quando `falar()` foi chamado, não de quando o
-// áudio já devia ter terminado de tocar). `index.ts` só chama `processar`
-// quando `duranteFala` é falso.
+// ESCOPO — G.10.8 (docs/G10-CONVERSA.md §10.8, full-duplex, 2026-09-10):
+// ATÉ AQUI, este comentário dizia que `processar` nunca era chamado enquanto
+// ela fala — `index.ts` usava `detectarChamado` direto (maxPosicao 0, só o
+// nome como primeira palavra), por medo de o filtro de eco comparar a
+// própria fala em andamento contra si mesma tarde demais. Investigando para
+// esta entrega: a janela de `ehVozDela` (`FOLGA_ECO_MS` depois do fim
+// ESTIMADO ou confirmado da fala, `ESTIMATIVA_DURACAO_FALA_MS` quando ainda
+// não confirmou) já cobre com folga o caso de chamar `processar` NO MEIO da
+// fala dela — o "agora" de uma transcrição que chega enquanto ela ainda fala
+// está sempre dentro dessa janela, nunca depois. O medo original era sobre a
+// FOLGA DE SIMILARIDADE, não sobre a janela de tempo — e essa folga foi
+// medida e apertada nesta mesma entrega (`LIMIAR_SIMILARIDADE_ECO`, ver a
+// constante e `voice/_medir_eco_voz_nova.py`, contra a voz de produção de
+// hoje). Por isso `index.ts` (`voz:ambiente`) agora chama `processar` SEMPRE
+// — com `duranteFala` ou sem —, e qualquer turno que sobrar dos filtros
+// interrompe ela (`cortar()`) quando `duranteFala` for verdadeiro. Este
+// arquivo continua sem saber nada de interrupção (isso é do `index.ts`,
+// `cortar()`) — só filtra, do mesmo jeito, os dois casos.

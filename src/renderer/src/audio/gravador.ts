@@ -2,7 +2,15 @@
  * Captura do microfone em PCM16 16 kHz mono — formato que o Whisper espera.
  *
  * Usa AudioWorklet (roda na thread de áudio, não trava a UI) e detecta fim de
- * fala por energia do sinal: o silêncio encerra a gravação sozinho.
+ * fala HÍBRIDO (G.10.7, docs/G10-CONVERSA.md §10.7): a energia continua
+ * sendo o gatilho barato — um silêncio CURTO (SILENCIO_CURTO_MS) é só a
+ * pergunta "talvez ele tenha terminado?" — mas quem decide de verdade é o
+ * Smart Turn v2 (sidecar, `detectorFimDeTurno`, injetado pelo chamador via
+ * IPC): "sim" corta, "não" continua gravando até o PRÓXIMO silêncio. Um teto
+ * absoluto (TETO_ESPERA_SEMANTICA_MS) nunca deixa a espera travar. Sem
+ * detector injetado, ou se ele falhar uma vez nesta gravação, cai
+ * inteiramente no comportamento antigo — só energia, SILENCIO_MS — a voz
+ * nunca pode parar de funcionar por causa disto.
  *
  * Dois modos:
  * - explícito: o Jean aperta Ctrl+Espaço (ou o botão) e fala.
@@ -22,6 +30,27 @@ const TAXA = 16000
 const SILENCIO_MS = 450
 const MAX_MS = 30_000
 const MIN_FALA_MS = 300
+
+// G.10.7 (fim de turno semântico): o silêncio CURTO que dispara a pergunta
+// ao Smart Turn v2 — bem mais curto que SILENCIO_MS porque não é mais quem
+// decide sozinho, só o gatilho barato para perguntar "talvez tenha
+// terminado?". Baixo o bastante para não atrasar uma resposta óbvia, alto o
+// bastante para não perguntar a cada respiração.
+const SILENCIO_CURTO_MS = 200
+// Teto absoluto de espera pela resposta semântica, medido do ÚLTIMO SOM
+// (mesma referência de SILENCIO_MS/SILENCIO_CURTO_MS) — mesmo que o modelo
+// insista que a fala não terminou, corta depois disto. Nunca deixa o Jean
+// "preso" esperando uma resposta que não vem; dá até 2s de pausa real (mais
+// que o dobro do SILENCIO_MS de hoje) antes de decidir sozinha que ele
+// acabou — número escolhido para cobrir uma pausa de "deixa eu pensar"
+// comum sem parecer que ela travou.
+const TETO_ESPERA_SEMANTICA_MS = 2000
+// Janela de áudio mandada ao detector semântico — só a CAUDA da fala, não a
+// fala inteira: mesmo padrão default do Smart Turn v2 upstream (pipecat
+// `BaseSmartTurn.max_duration_secs = 8.0`), o tamanho de janela que o
+// modelo foi de fato treinado/avaliado para receber; mandar mais não ajuda
+// (o fim está sempre no fim) e só infla o IPC numa fala longa.
+const JANELA_SEMANTICA_S = 8
 
 // Um microfone condensador aberto capta o som das caixas do PC. Em vez de um
 // limiar fixo, medimos o ruído de fundo e só tratamos como fala o que o supera
@@ -67,7 +96,7 @@ export class Gravador {
   private modo: Modo = 'explicito'
   private ultimoSomEm = 0
   private inicioEm = 0
-  private timer: number | null = null
+  private timer: ReturnType<typeof setTimeout> | null = null
   private ruidoBase = 0
   private houveFala = false
   private quadrosDeFala = 0
@@ -85,6 +114,18 @@ export class Gravador {
 
   private deviceId: string | null = null
   private processamento = false
+
+  // G.10.7 (fim de turno semântico) — estado da pergunta ao detector:
+  // `perguntandoSemantico` evita perguntar duas vezes em paralelo;
+  // `silencioJaPerguntado` evita perguntar de novo dentro do MESMO silêncio
+  // depois de uma resposta "não terminou" (só pergunta de novo no PRÓXIMO
+  // silêncio, depois de nova fala) — reseta sempre que chega som real, em
+  // `receber()`; `detectorFalhou` desliga o detector pelo resto DESTA
+  // gravação assim que ele falhar uma vez (comecarCaptura zera para a
+  // próxima) — ver o comentário grande no topo do arquivo.
+  private perguntandoSemantico = false
+  private silencioJaPerguntado = false
+  private detectorFalhou = false
 
   constructor(
     /**
@@ -109,7 +150,18 @@ export class Gravador {
      * da fala. Opcional: sem ele, o gravador simplesmente não faz pedaços
      * (só manda o áudio inteiro no fim, como sempre).
      */
-    private onParcial?: (id: string, pcm16: ArrayBuffer) => void
+    private onParcial?: (id: string, pcm16: ArrayBuffer) => void,
+    /**
+     * G.10.7 (docs/G10-CONVERSA.md §10.7): pergunta se a fala acumulada até
+     * agora parece terminada — `true` corta, `false` continua gravando até
+     * o próximo silêncio. REJEITAR (não resolver `false`) é o sinal de
+     * "detector indisponível" — a partir daí esta gravação cai inteira para
+     * o comportamento por energia (SILENCIO_MS). Opcional: sem ele, o
+     * gravador nunca pergunta nada — sempre o comportamento de sempre (é o
+     * que o teste seco, `scripts/testar-fim-de-turno.mjs`, injeta com um
+     * detector falso, sem GPU nem sidecar).
+     */
+    private detectorFimDeTurno?: (pcm16: ArrayBuffer) => Promise<boolean>
   ) {}
 
   /** Há uma gravação explícita em andamento? */
@@ -250,6 +302,10 @@ export class Gravador {
       this.ultimoSomEm = agora
       this.houveFala = true
       this.quadrosDeFala++
+      // G.10.7: som real de novo — o silêncio anterior (se houve pergunta e
+      // resposta "não terminou") acabou; um silêncio FUTURO é um silêncio
+      // NOVO e pode perguntar de novo.
+      this.silencioJaPerguntado = false
     }
 
     if (!this.houveFala) {
@@ -262,9 +318,96 @@ export class Gravador {
       this.enviarParcial(agora)
     }
 
-    const falouTempoSuficiente = decorrido > MIN_FALA_MS
-    const silenciouDemais = agora - this.ultimoSomEm > SILENCIO_MS
-    if (falouTempoSuficiente && silenciouDemais) this.parar()
+    if (!(decorrido > MIN_FALA_MS)) return
+    this.avaliarFimDeFala(agora)
+  }
+
+  /**
+   * G.10.7 — o coração do desenho híbrido. Chamado a cada quadro, uma vez
+   * que já falou tempo suficiente (`MIN_FALA_MS`). Ordem das checagens
+   * importa: o teto absoluto vem ANTES de tudo (nunca trava, aconteça o que
+   * acontecer com o detector); sem detector (ou já tendo falhado nesta
+   * gravação), cai direto no caminho de sempre — só energia.
+   */
+  private avaliarFimDeFala(agora: number): void {
+    const silencioMs = agora - this.ultimoSomEm
+
+    // Teto absoluto: não importa o que o detector semântico esteja dizendo
+    // (ou não tenha respondido ainda) — nunca espera além disto.
+    if (silencioMs > TETO_ESPERA_SEMANTICA_MS) {
+      this.parar()
+      return
+    }
+
+    if (!this.detectorFimDeTurno || this.detectorFalhou) {
+      // Caminho de sempre: só energia, o SILENCIO_MS original.
+      if (silencioMs > SILENCIO_MS) this.parar()
+      return
+    }
+
+    // Detector disponível: o silêncio CURTO é só o gatilho para perguntar —
+    // nunca decide sozinho. Uma pergunta por silêncio (silencioJaPerguntado);
+    // a próxima só depois de nova fala (resetado em `receber`, acima).
+    if (silencioMs > SILENCIO_CURTO_MS && !this.perguntandoSemantico && !this.silencioJaPerguntado) {
+      this.silencioJaPerguntado = true
+      this.perguntarSemantico()
+    }
+  }
+
+  /**
+   * Pergunta ao detector se a fala parece terminada. Fire-and-forget do
+   * ponto de vista de `receber()` — a gravação continua correndo (mais
+   * quadros chegam) enquanto a resposta viaja pelo IPC/sidecar.
+   */
+  private perguntarSemantico(): void {
+    this.perguntandoSemantico = true
+    const somNoMomentoDaPergunta = this.ultimoSomEm
+    const pcm = this.montarJanelaSemantica()
+    this.detectorFimDeTurno!(pcm)
+      .then((completo) => {
+        this.perguntandoSemantico = false
+        if (!this.gravando) return
+        // Chegou som novo enquanto a resposta viajava: ela é sobre um
+        // silêncio que já não existe mais — ignora (o próximo silêncio,
+        // se houver, pergunta de novo).
+        if (this.ultimoSomEm !== somNoMomentoDaPergunta) return
+        if (completo) this.parar()
+        // completo === false: nada a fazer — o teto absoluto e um eventual
+        // próximo silêncio (depois de nova fala) cuidam do resto.
+      })
+      .catch(() => {
+        // Falha do detector (modelo indisponível, IPC caiu, timeout): cai
+        // para o comportamento por energia pelo resto DESTA gravação — a
+        // voz nunca pode parar de funcionar por causa disto.
+        this.perguntandoSemantico = false
+        this.detectorFalhou = true
+      })
+  }
+
+  /** Últimos ~JANELA_SEMANTICA_S segundos de `pedacos`, em PCM16 — o Smart Turn v2 olha só a CAUDA da fala (ver a constante). */
+  private montarJanelaSemantica(): ArrayBuffer {
+    const alvoAmostras = JANELA_SEMANTICA_S * TAXA
+    let total = 0
+    let inicio = this.pedacos.length
+    while (inicio > 0 && total < alvoAmostras) {
+      inicio--
+      total += this.pedacos[inicio].length
+    }
+    return Gravador.paraPcm16(this.pedacos.slice(inicio))
+  }
+
+  /** Float32 (-1..1) → PCM16 — a mesma conversão de sempre, num único lugar (parar/enviarParcial/montarJanelaSemantica usavam cópias soltas dela). */
+  private static paraPcm16(pedacos: Float32Array[]): ArrayBuffer {
+    const total = pedacos.reduce((n, p) => n + p.length, 0)
+    const pcm = new Int16Array(total)
+    let pos = 0
+    for (const p of pedacos) {
+      for (let i = 0; i < p.length; i++) {
+        const v = Math.max(-1, Math.min(1, p[i]))
+        pcm[pos++] = v < 0 ? v * 0x8000 : v * 0x7fff
+      }
+    }
+    return pcm.buffer
   }
 
   /**
@@ -277,17 +420,7 @@ export class Gravador {
     const novos = this.pedacos.slice(this.indicePedacoParcial)
     this.indicePedacoParcial = this.pedacos.length
     if (novos.length === 0 || !this.onParcial) return
-
-    const total = novos.reduce((n, p) => n + p.length, 0)
-    const pcm = new Int16Array(total)
-    let pos = 0
-    for (const p of novos) {
-      for (let i = 0; i < p.length; i++) {
-        const v = Math.max(-1, Math.min(1, p[i]))
-        pcm[pos++] = v < 0 ? v * 0x8000 : v * 0x7fff
-      }
-    }
-    this.onParcial(this.idAtual, pcm.buffer)
+    this.onParcial(this.idAtual, Gravador.paraPcm16(novos))
   }
 
   /**
@@ -325,7 +458,14 @@ export class Gravador {
     this.idAtual = crypto.randomUUID()
     this.ultimoParcialEm = this.inicioEm
     this.indicePedacoParcial = semente.length
-    this.timer = window.setTimeout(() => this.parar(), MAX_MS)
+    // G.10.7: uma gravação nova começa sem nenhum histórico de pergunta
+    // semântica — mesmo que o detector tenha falhado na gravação ANTERIOR,
+    // esta ganha uma chance nova (uma falha transitória não desliga o
+    // detector para sempre, só para o resto de uma gravação).
+    this.perguntandoSemantico = false
+    this.silencioJaPerguntado = false
+    this.detectorFalhou = false
+    this.timer = setTimeout(() => this.parar(), MAX_MS)
   }
 
   /** Encerra sem entregar áudio (nada dito, ou só ruído de fundo). */
@@ -373,22 +513,11 @@ export class Gravador {
       return
     }
 
-    const junto = new Float32Array(total)
-    let pos = 0
-    for (const p of this.pedacos) {
-      junto.set(p, pos)
-      pos += p.length
-    }
+    const pcm = Gravador.paraPcm16(this.pedacos)
     this.pedacos = []
 
-    const pcm = new Int16Array(total)
-    for (let i = 0; i < total; i++) {
-      const v = Math.max(-1, Math.min(1, junto[i]))
-      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff
-    }
-
-    if (modo === 'ambiente') this.onFala(pcm.buffer)
-    else this.onFim(pcm.buffer, { id, guardaMs })
+    if (modo === 'ambiente') this.onFala(pcm)
+    else this.onFim(pcm, { id, guardaMs })
   }
 
   cancelar(): void {

@@ -34,6 +34,13 @@
  *     descarte), com os campos certos (`comNome`, `tamanho`, `stt_ms`,
  *     `total_ms`) e SEM o texto integral — só os 40 primeiros caracteres,
  *     e só quando descartada.
+ *  9. G.10.8 (full-duplex, docs/G10-CONVERSA.md §10.8): o filtro de eco
+ *     reconhece a voz de PRODUÇÃO de hoje (mistura af_nova:0,15 sobre
+ *     pf_dora, velocidade 0,85) mesmo no pior caso medido de verdade —
+ *     `voice/_medir_eco_voz_nova.py`, 2026-09-10 — em que o Whisper
+ *     transcreveu "Mikoshi, que horas são?" como "Mikoshi e que oração?"
+ *     (similaridade real 0,714). É por isso que `LIMIAR_SIMILARIDADE_ECO`
+ *     caiu de 0,72 para 0,65 nesta entrega.
  *
  * Rode com `npm run test:escuta`.
  */
@@ -284,6 +291,39 @@ await verificar('(8) escuta-decisao sai em todos os caminhos, com os campos cert
   assert(motivos.includes('incoerente'), `esperava um 'incoerente': ${JSON.stringify(motivos)}`)
 })
 
+// ============================================================ 9) eco contra a voz nova (G.10.8)
+await verificar(
+  '(9) filtro de eco reconhece a voz de produção de hoje mesmo no pior caso medido (voice/_medir_eco_voz_nova.py)',
+  async () => {
+    const escuta = new EscutaService({})
+
+    // Caso REAL medido em 2026-09-10 contra a voz de produção (mistura
+    // af_nova:0,15 sobre pf_dora, velocidade 0,85, sidecar.py): o Whisper
+    // (mesmo modelo do sidecar) transcreveu a própria fala dela errado o
+    // bastante para quase escapar do filtro — similaridade real 0,714,
+    // ACIMA do limiar antigo (0,72) só por pouco a menos, e seria perdida
+    // (o Whisper erra tipicamente PARA MENOS, não para mais — ver o
+    // comentário de LIMIAR_SIMILARIDADE_ECO em escuta.ts).
+    const original = 'Mikoshi, que horas são?'
+    const transcritoDeVolta = 'Mikoshi e que oração?' // o que o Whisper realmente devolveu
+
+    escuta.registrarFalaIniciada(original, 1000)
+    escuta.registrarFalaConfirmada(original, 1800) // fala curta, termina rápido
+
+    const r = await escuta.processar(transcritoDeVolta, 2200) // dentro da folga curta (FOLGA_ECO_MS)
+    assert(
+      r.tipo === 'nada',
+      `o filtro deveria reconhecer o pior caso medido como eco (similaridade real 0,714) — veio ${JSON.stringify(r)}. Se isto falhar, LIMIAR_SIMILARIDADE_ECO subiu de novo sem remedir contra a voz atual.`
+    )
+
+    // Continua discriminando fala genuinamente diferente: mesmo "horário"
+    // sendo um tema parecido, um pedido real dele (com o nome, fora da
+    // janela de eco) não pode ser engolido pelo limiar mais folgado.
+    const r2 = await escuta.processar('Mikoshi, que horas são em Tóquio agora', 30_000)
+    assert(r2.tipo === 'turno' && r2.urgente === true, `esperava um turno urgente, veio ${JSON.stringify(r2)}`)
+  }
+)
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 if (falhou > 0) {
@@ -291,5 +331,5 @@ if (falhou > 0) {
   process.exit(1)
 }
 console.log(
-  '\nOK: escuta permanente — cinco perguntas seguidas viram cinco turnos, eco filtrado, teto de interrupções nunca consultado, discreto e frase velha descartados, nome sobe esforço, escuta-decisao correta em todos os caminhos'
+  '\nOK: escuta permanente — cinco perguntas seguidas viram cinco turnos, eco filtrado (inclusive contra a voz nova, G.10.8), teto de interrupções nunca consultado, discreto e frase velha descartados, nome sobe esforço, escuta-decisao correta em todos os caminhos'
 )

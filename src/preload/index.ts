@@ -21,6 +21,10 @@ const mikoshi: MikoshiApi = {
   enviarAmbiente: (pcm, duranteFala) => {
     ipcRenderer.send('voz:ambiente', { pcm: new Uint8Array(pcm), duranteFala })
   },
+  // G.10.7: único `invoke` do preload (ver o comentário do tipo em
+  // types.ts) — o main usa `ipcMain.handle`, não o `despacho`/`ipcMain.on`
+  // genérico que trata todo o resto (main/index.ts).
+  perguntarFimDeTurno: (pcm) => ipcRenderer.invoke('voz:fim-de-turno', new Uint8Array(pcm)),
   responderCapturaPc: (id, pcm) => {
     ipcRenderer.send('voz:pc-capturado', { id, pcm: pcm ? new Uint8Array(pcm) : null })
   },

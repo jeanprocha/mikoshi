@@ -17,6 +17,9 @@ type Resposta = {
   ms?: number
   event?: string
   device?: string
+  /** G.10.7 (fim de turno semântico) — só em respostas de `end_of_turn`. */
+  completo?: boolean
+  probabilidade?: number
   [k: string]: unknown
 }
 
@@ -291,6 +294,22 @@ export class VoiceService {
     // e não é prejuízo: o bloco final ainda chega inteiro.
     if (!final) return {}
     return { texto: await this.transcrever(base64) }
+  }
+
+  /**
+   * G.10.7 (docs/G10-CONVERSA.md §10.7): pergunta ao Smart Turn v2 se a
+   * CAUDA da fala acumulada até agora (gravador.ts decide a janela, ~8s)
+   * parece terminada. Sem fila por sessão como `transcreverParcial` — cada
+   * pergunta é independente, não pertence a uma sequência que precise sair
+   * em ordem (o chamador em `index.ts` já correlaciona pelo `invoke`).
+   * REJEITA (não resolve `false`) quando o sidecar não tem o modelo
+   * carregado ou a chamada falha — `gravador.ts` trata a rejeição como
+   * "detector indisponível" e cai para o comportamento por energia.
+   */
+  async perguntarFimDeTurno(audioBase64: string): Promise<boolean> {
+    const r = await this.enviar({ cmd: 'end_of_turn', audio: audioBase64 })
+    if (!r.ok) throw new Error(r.erro ?? 'falha ao avaliar fim de turno')
+    return r.completo === true
   }
 
   /**

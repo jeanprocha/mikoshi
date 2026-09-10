@@ -50,6 +50,7 @@
     "test:mente": "node scripts/testar-mente.mjs",
     "test:iniciativas": "node scripts/testar-iniciativas.mjs",
     "test:escuta": "node scripts/testar-escuta.mjs",
+    "test:fim-de-turno": "node scripts/testar-fim-de-turno.mjs",
     "contar-instrucoes": "node scripts/contar-instrucoes.mjs",
     "linhagem": "node scripts/linhagem.mjs",
     "calibrar-juiz": "node scripts/calibrar-juiz.mjs",
