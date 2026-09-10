@@ -12,6 +12,11 @@ function inputPreview(input: Record<string, unknown>): string {
     const content = typeof input.content === 'string' ? `\n\n${input.content}` : ''
     return `${input.file_path}${content}`
   }
+  // enviar_ao_claude_code: o texto é o que importa decidir — vem primeiro e
+  // sem aspas de JSON no meio, o alvo (sessionId) só como referência abaixo.
+  if (typeof input.mensagem === 'string' && typeof input.sessionId === 'string') {
+    return `${input.mensagem}\n\n(sessão: ${input.sessionId})`
+  }
   return JSON.stringify(input, null, 2)
 }
 

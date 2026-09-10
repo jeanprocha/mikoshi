@@ -42,7 +42,14 @@ const bloco = riscoSrc.match(/FERRAMENTAS_MIKOSHI_LIVRES = new Set\(\[([\s\S]*?)
 const livres = bloco ? [...bloco[1].matchAll(/'(mcp__mikoshi__[a-z_]+)'/g)].map((m) => m[1]) : []
 
 /** Ferramentas que DEVEM pedir confirmacao — decisao consciente, nao esquecimento. */
-const CONFIRMAM_DE_PROPOSITO = []
+const CONFIRMAM_DE_PROPOSITO = [
+  // enviar_ao_claude_code entrega uma mensagem numa sessao de agente com
+  // plenos poderes na maquina do Jean (le, edita, roda comando) — nao tem
+  // como desfazer. Fica de fora de FERRAMENTAS_MIKOSHI_LIVRES de proposito
+  // (ver o comentario la, e claudeCode.ts) para sempre pedir o cartao,
+  // mostrando o texto exato antes de sair.
+  'mcp__mikoshi__enviar_ao_claude_code'
+]
 
 const naoClassificadas = declaradas.filter(
   (f) => !livres.includes(f) && !CONFIRMAM_DE_PROPOSITO.includes(f)

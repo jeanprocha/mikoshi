@@ -145,7 +145,20 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // só ensinaria o Jean a clicar sem ler. `guardar_para_a_volta` é ainda
   // mais inofensiva: só enfileira texto para ela mesma contar depois.
   'mcp__mikoshi__anotar_iniciativa',
-  'mcp__mikoshi__guardar_para_a_volta'
+  'mcp__mikoshi__guardar_para_a_volta',
+
+  // Falar com o Claude Code que o Jean já tem aberto (investigação de
+  // 2026-09-09, docs do relatório da tarefa): `listar_sessoes_claude_code`
+  // só roda `claude agents --json` — leitura pura, mesmo argumento de
+  // `listar_projetos`. `enviar_ao_claude_code` fica de propósito FORA desta
+  // lista: ela entrega uma mensagem numa sessão de agente com plenos
+  // poderes na máquina do Jean (lê, edita, roda comando — o que qualquer
+  // sessão do Claude Code faz), e isso não tem como desfazer. Sem entrada
+  // aqui, cai no padrão de `classificar` (linha abaixo: ferramenta
+  // `mcp__mikoshi__` desconhecida = irreversível) e sempre pede o cartão de
+  // confirmação, mostrando o texto exato — que é o comportamento certo, e
+  // não um esquecimento.
+  'mcp__mikoshi__listar_sessoes_claude_code'
 ])
 
 const FERRAMENTAS_DE_ARQUIVO = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
