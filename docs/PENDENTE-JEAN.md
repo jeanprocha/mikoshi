@@ -1,0 +1,63 @@
+# O que sobrou para o Jean
+
+> Lista viva do que **só ele pode fazer**, acumulada na sessão de 2026-09-09/10 (G.9 inteiro, G.10 inteiro, e os itens 8, 18, 19 e 20 dos pontos fracos da arquiteta). Tudo que não depende dele já está implementado, testado a seco e commitado. Risque o que for fazendo.
+
+## 1. Testar no app (fecha pela janela e reabre — nunca mate o processo)
+
+Mudou o processo principal e o de voz, então nada disso vale sem reabrir.
+
+- [ ] **Ouvir a voz nova antes de reabrir**: `start voice/samples/voz-nova/ouvir.html`. São nove frases em três versões: a de hoje, só a mistura, e a combinação final (mistura `af_nova` 0,15 + velocidade 0,85). Se a combinação desagradar, `MIKOSHI_KOKORO_MIX=""` volta para a `pf_dora` pura sem build.
+- [ ] **Cinco perguntas seguidas sem dizer o nome dela** → esperar cinco respostas. É o caso exato que falhou quando o teto de interrupções estava no lugar errado.
+- [ ] **Falar "Mikoshi" no meio de uma resposta longa e ficar 30 segundos em silêncio** → ela não pode voltar a falar sozinha. Repetir com Ctrl+Alt+P e com o botão de parar.
+- [ ] **Perguntar "o que você tinha acabado de dizer?" logo depois de cortar** → ela deve reconhecer só o que você ouviu de fato.
+- [ ] **Pausar no meio de uma frase para pensar** ("deixa eu ver aqui... ãhn...") → ela não pode cortar durante a pausa. É o fim de turno semântico funcionando.
+- [ ] **Falar por cima dela sem dizer o nome** → ela cala na hora e trata o que você disse como pergunta nova.
+- [ ] **Frase com pausa no meio** ("abre o navegador... [pausa] ...e pesquisa sobre gatos") → a resposta deve chegar visivelmente mais cedo. É a especulação disparando na pausa.
+- [ ] **Mudar o final depois da pausa** ("que horas são..." pausa "...em Tóquio") → ela não pode falar a resposta errada por cima.
+
+## 2. Testar sem reabrir (basta pedir "nova conversa")
+
+- [ ] **Pergunta factual atual** ("quando é o próximo jogo do Athletico?") → ela deve usar o Google de verdade e citar fonte e data. A mesma pergunta que ela errou agora traz o site oficial e a ESPN.
+- [ ] **Claude Code**: abra um `claude` num terminal, peça a ela para listar as sessões e mandar mensagem para aquela. Ela avisa a limitação antes e pede confirmação. A mensagem só aparece quando você retomar a sessão (`claude --resume`).
+
+## 3. Colar à mão (a semente nunca sobrescreve o seu arquivo vivo)
+
+Isso é contrato do projeto, não esquecimento: `~/Mikoshi/persona.md` e `/home/jean/metodologia.md` são seus, e a máquina nunca os reescreve.
+
+- [ ] **`## Backchannel`** de `ponte/persona.md` → `~/Mikoshi/persona.md`. **Sem isso o backchannel nasce mudo**, de propósito.
+- [ ] **`## Quando falar`** de `ponte/persona.md` → idem (é a regra da escuta permanente).
+- [ ] **O contrato recortado** → `/home/jean/metodologia.md` na VPS. Veja o diff antes, sem aplicar nada: `node scripts/contar-instrucoes.mjs --diff-vps`.
+
+## 4. Contas, chaves e domínio
+
+- [ ] **Vincular o WhatsApp** na cabine pelo noVNC: `ssh -L 6080:127.0.0.1:6080 mikoshi`, depois `http://127.0.0.1:6080/vnc.html`. Até lá o vigia avisa "não vinculado" uma vez por dia.
+- [ ] **Autorizar o Google** (Gmail + Agenda) para os vigias: passo a passo em `ponte/vigias/LEIA-ME.md`, token em `~/mikoshi-vigias/google-token.json` na VPS.
+- [ ] **Preencher `sempreMeAvisa`** em `~/mikoshi-vigias/config.json` (pai, chefe, cliente). Hoje está vazio.
+- [ ] **Domínio para a mesa e o bolso** funcionarem fora de casa: passo a passo em `ponte/LEIA-ME-MESA.md` (domínio → `dominio.txt` → Caddy → `sudo ufw allow 80,443/tcp` → `conversa.sh cadastrar-passkey`).
+- [ ] **Keystore e APK** do bolso: `bolso/LEIA-ME.md`.
+- [ ] **Instalar a rotina semanal de pesquisa** no cron da VPS. Está pronta e não instalei de propósito; o comando está no relatório e no molde de `ponte/vigias`.
+- [ ] **A chave da Serper ficou no histórico do chat.** Não é urgente e a conta é sua, mas se quiser higienizar, revogar e trocar `~/Mikoshi/serper-token.txt` leva segundos.
+
+## 5. Decisões que custam dinheiro ou aceitam risco
+
+- [ ] **Rodar a régua nova** (`npm run bench -- --tarefa bench-metodo`). Estimativa **estrutural, não medida**: US$1,60 a 2,20. Ela nunca rodou contra modelo nenhum.
+- [ ] **Degrau da VPS.** Com cabine e conversa de pé ela usa 1,7 GB de 7,9. Não é urgente; decida com esse número.
+- [ ] **Os riscos da §6 do `docs/G9-CABINE.md`**, item a item: contas logadas numa VPS, Instagram podendo banir, e a privacidade de quem te manda mensagem sem saber que uma IA lê.
+
+## 6. Decisões de gosto e escopo (nenhuma urgente)
+
+- [ ] **O mudo hoje desliga a escuta inteira**, não só a voz. Foi reuso de botão em vez de criar um quarto controle. Separar?
+- [ ] **A exceção de design** das três páginas de audição está registrada arquivo por arquivo. Ampliar para a pasta de amostras inteira?
+- [ ] **No contrato recortado**, "sem commit" e "arquivo ignorado" ficaram numa seção só. Separar?
+- [ ] **Redundância** entre o contrato e a descrição da ferramenta `aprovar_plano` (o campo `decisoes` aparece quase igual nos dois). Encolher o contrato?
+- [ ] **Segunda rodada mais agressiva do recorte**: converter as nove fases em cabeçalhos permitiria cortar fases inteiras, mas muda a estrutura do documento. É sua organização.
+
+## 7. Observar em uso, e me contar
+
+- [ ] **`contexto-podado-resumiu-tudo`** no log. Se aparecer, a compactação resumiu tudo sem preservar o trecho recente, e ela perdeu memória de curto prazo. É o alerta mais importante da lista.
+- [ ] **A compactação da arquiteta nunca foi exercitada numa atividade real de horas.** Só disparou em teste seco. Na primeira atividade longa, confira se `contexto-podado` aparece e se a janela de 60 mil está certa.
+- [ ] **O desperdício da especulação** (evento `especulacao` no log, com dólares reais). Se for alto, `MIKOSHI_ESPECULACAO=0` desliga sem build.
+- [ ] **O backchannel sem fone**: o áudio dele pode vazar pelo microfone e virar palavra extra na transcrição. Mitigado com interjeições de uma palavra, não resolvido. `MIKOSHI_BACKCHANNEL=0` desliga.
+- [ ] **Se ela começar a responder a si mesma**, é o filtro de eco: o limiar foi medido contra a voz nova e baixado para 0,65, mas a voz mudou hoje e o full-duplex é novo.
+- [ ] **`npm run test:situacionais` na VPS**: três sub-casos ficam pulados no Windows por dependerem de `/bin/sh`.
+- [ ] **O vigia do DKT leu 28 linhas de erro** no log de homologação na primeira passada e virou linha de base. Confira se esse nível é normal lá.
