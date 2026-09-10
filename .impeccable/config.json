@@ -62,6 +62,15 @@
         ],
         "createdAt": "2026-09-10T02:32:34.513Z",
         "reason": "Mesma razao da pagina irma do comparativo-chatterbox: segue a regua do DESIGN.md (18/14/12/10), densa por decisao do sistema. Decisao minha, nao do Jean."
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "voice/samples/voz-nova/ouvir.html"
+        ],
+        "createdAt": "2026-09-10T02:50:44.407Z",
+        "reason": "Terceira pagina de audicao com o mesmo molde: segue a regua do DESIGN.md (18/14/12/10), densa por decisao do sistema. Decisao minha, nao do Jean."
       }
     ]
   }
