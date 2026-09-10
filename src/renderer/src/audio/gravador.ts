@@ -20,12 +20,28 @@
  *   Whisper local reconhece o nome.
  *
  * G.10.9/G.10.10 (docs/G10-CONVERSA.md §10.9/§10.10) acrescentaram dois
- * CALLBACKS, os dois só no modo EXPLÍCITO (ver os comentários deles):
- * `onParcial` já existia (fase 8a) e agora também alimenta a decisão de
- * ESPECULAR um turno adiantado (`especulacao.ts`, chamado de index.ts, não
- * daqui — este arquivo só entrega o texto parcial, não decide nada sobre
- * turno); e `onBackchannel`, novo, PEDE um "mm-hmm" quando o Smart Turn v2
- * confirma que ele ainda não terminou de falar (`considerarBackchannel`).
+ * CALLBACKS: `onParcial` já existia (fase 8a) e agora também alimenta a
+ * decisão de ESPECULAR um turno adiantado (`especulacao.ts`, chamado de
+ * index.ts, não daqui — este arquivo só entrega o texto parcial, não decide
+ * nada sobre turno); e `onBackchannel`, novo, PEDE um "mm-hmm" quando o Smart
+ * Turn v2 confirma que ele ainda não terminou de falar
+ * (`considerarBackchannel`) — este continua só no modo EXPLÍCITO (ver o
+ * comentário dele).
+ *
+ * G.10.11 (docs/G10-CONVERSA.md §10.11, achado do log real de 2026-09-10: o
+ * Jean usa a escuta permanente, não Ctrl+Espaço, e G.10.9/G.10.10 nunca o
+ * alcançavam): `onParcial` passou a disparar nos DOIS modos — guardado, no
+ * ambiente, por um mínimo de voz REAL (`MIN_QUADROS_FALA_AMBIENTE`, o MESMO
+ * guard que já decidia "isto é ruído ou fala?" no fim da captura — reusado,
+ * não um segundo limiar inventado) antes do primeiro pedaço sair, para não
+ * gastar STT em ruído/clique que o filtro de fim de captura descartaria de
+ * qualquer jeito. `onFala` (o bloco final do modo ambiente) agora carrega
+ * `id`/`guardaMs` — o MESMO `id` desta gravação (index.ts usa para casar com
+ * os pedaços parciais e fechar a especulação) e o MESMO campo `guardaMs` que
+ * já existia só no explícito (o log `voz-latencia` mentia por omissão para
+ * quem só usa a escuta contínua). A DECISÃO de especular sobre um pedaço do
+ * ambiente (filtros de eco/vazio/incoerente/discreto antes de virar turno) é
+ * toda de `index.ts`/`escuta.ts` — este arquivo continua só entregando áudio.
  */
 
 const TAXA = 16000
@@ -170,15 +186,24 @@ export class Gravador {
      * de decidir que a fala acabou (fase 8a, log de latência em index.ts).
      */
     private onFim: (pcm16: ArrayBuffer | null, info: { id: string; guardaMs: number }) => void,
-    /** Frase captada pela escuta contínua. */
-    private onFala: (pcm16: ArrayBuffer) => void,
+    /**
+     * Frase captada pela escuta contínua. `info.id`/`info.guardaMs` (G.10.11)
+     * espelham `onFim`: o mesmo `id` desta gravação (casa com qualquer pedaço
+     * parcial já mandado dela) e quanto o detector esperou depois do último
+     * som — antes só existia no explícito, ver o comentário do topo.
+     */
+    private onFala: (pcm16: ArrayBuffer, info: { id: string; guardaMs: number }) => void,
     /**
      * Fase 8a (docs/G9-CABINE.md §4 9.8 item 2): pedaço de ~1s da fala em
-     * andamento (só no modo explícito) — aquece a transcrição antes do fim
-     * da fala. Opcional: sem ele, o gravador simplesmente não faz pedaços
-     * (só manda o áudio inteiro no fim, como sempre).
+     * andamento — aquece a transcrição antes do fim da fala. G.10.11: agora
+     * dispara nos dois modos (guardado no ambiente, ver o comentário do topo
+     * do arquivo); `ambiente` diz a `index.ts` de qual modo este pedaço veio
+     * (ele decide passar ou não pelos filtros de eco/vazio/incoerente/discreto
+     * antes de especular — este arquivo não sabe nada disso). Opcional: sem
+     * ele, o gravador simplesmente não faz pedaços (só manda o áudio inteiro
+     * no fim, como sempre).
      */
-    private onParcial?: (id: string, pcm16: ArrayBuffer) => void,
+    private onParcial?: (id: string, pcm16: ArrayBuffer, ambiente: boolean) => void,
     /**
      * G.10.7 (docs/G10-CONVERSA.md §10.7): pergunta se a fala acumulada até
      * agora parece terminada — `true` corta, `false` continua gravando até
@@ -353,7 +378,14 @@ export class Gravador {
       return
     }
 
-    if (this.modo === 'explicito' && agora - this.ultimoParcialEm >= PEDACO_PARCIAL_MS) {
+    // G.10.11: no ambiente, só começa a mandar pedaço depois de
+    // MIN_QUADROS_FALA_AMBIENTE de voz REAL (o mesmo guard que `parar()` já
+    // usa para separar fala de ruído, ver `soRuido` mais abaixo) — sem isto,
+    // qualquer clique/respiração que cruzasse o limiar abriria uma sessão de
+    // transcrição parcial no sidecar (custo de GPU) para algo que o filtro de
+    // fim de captura ia descartar de qualquer jeito.
+    const podeParcial = this.modo === 'explicito' || this.quadrosDeFala >= MIN_QUADROS_FALA_AMBIENTE
+    if (podeParcial && agora - this.ultimoParcialEm >= PEDACO_PARCIAL_MS) {
       this.enviarParcial(agora)
     }
 
@@ -498,7 +530,7 @@ export class Gravador {
     const novos = this.pedacos.slice(this.indicePedacoParcial)
     this.indicePedacoParcial = this.pedacos.length
     if (novos.length === 0 || !this.onParcial) return
-    this.onParcial(this.idAtual, Gravador.paraPcm16(novos))
+    this.onParcial(this.idAtual, Gravador.paraPcm16(novos), this.modo === 'ambiente')
   }
 
   /**
@@ -597,7 +629,7 @@ export class Gravador {
     const pcm = Gravador.paraPcm16(this.pedacos)
     this.pedacos = []
 
-    if (modo === 'ambiente') this.onFala(pcm)
+    if (modo === 'ambiente') this.onFala(pcm, { id, guardaMs })
     else this.onFim(pcm, { id, guardaMs })
   }
 

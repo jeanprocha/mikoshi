@@ -21,7 +21,7 @@ import { BriefingManha } from './briefingManha'
 import { criarBuscaGoogle } from './buscaGoogle'
 import { configurarAutenticacao, type ModoAuth } from './env'
 import { AuditLog } from './logger'
-import { normalizar } from './chamado'
+import { normalizar, detectarChamado } from './chamado'
 import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
 import { ComputadorService } from './computador'
@@ -609,12 +609,23 @@ let especulacaoCancelamentoPendente: {
   tamanhoEspeculado: number
   tamanhoAoCancelar: number
   tempoAteCancelarMs: number
+  // G.10.11: de qual modo veio a especulação cancelada — sem isto o log de
+  // desperdício não distingue "Ctrl+Espaço errou a especulação" de "a escuta
+  // contínua errou", e é exatamente essa distinção que o Jean precisa para
+  // decidir se o custo novo do ambiente compensa (ver o comentário grande
+  // no topo de 'voz:audio-parcial'/'voz:ambiente').
+  origem: 'explicito' | 'ambiente'
 } | null = null
 
 /** O que já foi mandado ao agente estava errado — corta (reusa `cortar()`, nunca um segundo caminho) e guarda o que falta para medir o custo real. */
-function cancelarEspeculacao(tamanhoEspeculado: number, tamanhoAoCancelar: number, tempoAteCancelarMs: number): void {
+function cancelarEspeculacao(
+  tamanhoEspeculado: number,
+  tamanhoAoCancelar: number,
+  tempoAteCancelarMs: number,
+  origem: 'explicito' | 'ambiente' = 'explicito'
+): void {
   cortar('especulacao')
-  especulacaoCancelamentoPendente = { tamanhoEspeculado, tamanhoAoCancelar, tempoAteCancelarMs }
+  especulacaoCancelamentoPendente = { tamanhoEspeculado, tamanhoAoCancelar, tempoAteCancelarMs, origem }
 }
 
 /**
@@ -632,7 +643,8 @@ function medirDesperdicioEspeculacao(evt: MikoshiEvent): void {
     tamanhoEspeculado: pendente.tamanhoEspeculado,
     tamanhoAoCancelar: pendente.tamanhoAoCancelar,
     tempoAteCancelarMs: pendente.tempoAteCancelarMs,
-    custoDoTurnoUsd: evt.custoDoTurno
+    custoDoTurnoUsd: evt.custoDoTurno,
+    origem: pendente.origem
   })
 }
 
@@ -1567,13 +1579,22 @@ ${aviso.texto}`,
     // sequência de sempre (voz-transcrito → enviarAoAgente). `voice.ts`
     // decide sozinho se usa o sidecar novo ou cai para a passada única.
     'voz:audio-parcial': async (payload) => {
-      const { id, pcm, final, guardaMs } = (payload ?? {}) as {
+      const { id, pcm, final, guardaMs, ambiente } = (payload ?? {}) as {
         id?: string
         pcm?: Uint8Array
         final?: boolean
         guardaMs?: number
+        ambiente?: boolean
       }
       if (!voz?.pronto || typeof id !== 'string' || !pcm?.byteLength) return
+      // G.10.11: pedaço parcial vindo do modo AMBIENTE (nunca `final` — o
+      // bloco final do ambiente chega por 'voz:ambiente', ver o comentário
+      // lá) — duas guardas de CUSTO antes de gastar STT num pedaço que só
+      // serve para especular: `mudo` já desliga a escuta inteira (mesma
+      // guarda de 'voz:ambiente'), e sem `ESPECULACAO_LIGADA` não há nada que
+      // este pedaço possa disparar — "MIKOSHI_ESPECULACAO=0 desliga tudo"
+      // inclui o custo NOVO desta entrega, não só o disparo em si.
+      if (ambiente && (mudo || !ESPECULACAO_LIGADA)) return
       if (final) marcosVoz = { fimFalaEm: Date.now(), guardaMs }
       try {
         const r = await voz.transcreverParcial(id, Buffer.from(pcm).toString('base64'), final === true)
@@ -1582,16 +1603,61 @@ ${aviso.texto}`,
             emitToRenderer({ kind: 'voz-transcrito-parcial', texto: r.parcial })
             // G.10.9 (docs/G10-CONVERSA.md §10.9): o texto fixado estabilizou
             // (ou mudou, cancelando o que estava em voo) — ver especulacao.ts.
+            // ESPECULACAO_LIGADA já foi checada acima para `ambiente`; para o
+            // explícito ainda checa aqui (comportamento de sempre).
             if (ESPECULACAO_LIGADA) {
               const resultadoParcial = especulacao.avaliarParcial(id, r.parcial)
               if (resultadoParcial.tipo === 'disparar') {
-                enviarAoAgente(resultadoParcial.texto, true)
-                auditoria.write('especulacao', { resultado: 'disparada', tamanho: resultadoParcial.texto.length })
+                if (ambiente) {
+                  // G.10.11 — o risco real desta entrega: no ambiente, o texto
+                  // especulado ainda não passou por NENHUM filtro (a
+                  // especulação em si só olha estabilidade/tamanho). Sem isto,
+                  // o eco da própria voz dela (cancelador de eco desligado de
+                  // propósito, ver escuta.ts) especularia turno em cima de si
+                  // mesma — o laço exato que o filtro de eco existe para
+                  // impedir. `filtrarParcial` reusa os MESMOS filtros baratos
+                  // de `EscutaService.processar` (eco/vazio/incoerente/
+                  // discreto), sem gravar um segundo 'escuta-decisao' (ver o
+                  // comentário dela em escuta.ts).
+                  const motivo = escuta?.filtrarParcial(resultadoParcial.texto, Date.now(), contexto?.discreto ?? false)
+                  if (!escuta || motivo) {
+                    especulacao.descartar(id)
+                    auditoria.write('especulacao', {
+                      resultado: 'filtrada',
+                      motivo: motivo ?? 'sem-escuta',
+                      tamanho: resultadoParcial.texto.length,
+                      origem: 'ambiente'
+                    })
+                  } else {
+                    // Passou nos filtros: o nome, se veio, só decide texto do
+                    // comando e urgência — nunca "se ela ouve" (mesma regra de
+                    // escuta.ts). Sem `cortar()` antes: ao contrário do
+                    // explícito (silenciado no início de `iniciar()`), o
+                    // ambiente não sabe se ela está falando agora — decisão de
+                    // escopo, ver o comentário do commit; o bloco final
+                    // ('voz:ambiente') continua sendo quem trata o barge-in de
+                    // verdade quando a especulação não bate.
+                    const { chamou, comando } = detectarChamado(resultadoParcial.texto)
+                    const textoDisparo = chamou ? comando : resultadoParcial.texto
+                    marcosVoz = { fimFalaEm: Date.now() }
+                    emitToRenderer({ kind: 'voz-transcrito', texto: textoDisparo })
+                    enviarAoAgente(textoDisparo, true, 'jean', chamou)
+                    auditoria.write('especulacao', {
+                      resultado: 'disparada',
+                      tamanho: textoDisparo.length,
+                      origem: 'ambiente'
+                    })
+                  }
+                } else {
+                  enviarAoAgente(resultadoParcial.texto, true)
+                  auditoria.write('especulacao', { resultado: 'disparada', tamanho: resultadoParcial.texto.length })
+                }
               } else if (resultadoParcial.tipo === 'cancelar') {
                 cancelarEspeculacao(
                   resultadoParcial.textoAnterior.length,
                   r.parcial.length,
-                  resultadoParcial.tempoAteCancelarMs
+                  resultadoParcial.tempoAteCancelarMs,
+                  ambiente ? 'ambiente' : 'explicito'
                 )
               }
             }
@@ -1673,11 +1739,13 @@ ${aviso.texto}`,
     // ouve": o texto do comando e a urgência (`decisao.urgente`, um degrau a
     // mais de esforço no roteador).
     'voz:ambiente': async (payload) => {
-      const { pcm, duranteFala } = (payload ?? {}) as {
+      const { pcm, duranteFala, id, guardaMs } = (payload ?? {}) as {
         pcm?: Uint8Array
         duranteFala?: boolean
+        id?: string
+        guardaMs?: number
       }
-      if (!voz?.pronto || !pcm?.byteLength || !escuta) return
+      if (!voz?.pronto || !pcm?.byteLength || !escuta || typeof id !== 'string') return
       // `mudo`: o mesmo botão que já cala a VOZ agora também desliga a
       // escuta permanente inteira — reusa o controle que já existe em vez de
       // um quarto botão, e evita transcrever à toa enquanto o Jean quis
@@ -1692,8 +1760,52 @@ ${aviso.texto}`,
       const chegadaMs = Date.now()
       try {
         const antesDaTranscricao = Date.now()
-        const texto = await voz.transcrever(Buffer.from(pcm).toString('base64'))
+        // G.10.11: `transcreverParcial(id, ..., true)` no lugar de
+        // `transcrever()` — MESMO texto de sempre (sem sessão parcial aberta
+        // para este `id`, o sidecar cai sozinho na passada única, ver
+        // `transcreverParcialOrdenado` em voice.ts), mas agora FECHA a sessão
+        // incremental que os pedaços parciais da especulação (mais acima,
+        // 'voz:audio-parcial') possam ter aberto para este MESMO `id`. Sem
+        // isto, toda frase do ambiente que ganhasse especulação vazaria uma
+        // entrada em `sessoesParciais` (voice.ts) para sempre — a Mikoshi
+        // roda o dia todo, não é um custo que se paga uma vez só.
+        const r = await voz.transcreverParcial(id, Buffer.from(pcm).toString('base64'), true)
         const sttMs = Date.now() - antesDaTranscricao
+        const texto = (r.texto ?? '').trim()
+
+        // G.10.11: resolve qualquer especulação DESTA MESMA fala (o mesmo
+        // `id`) ANTES de checar se o texto veio vazio — um final vazio
+        // (silêncio puro depois do parcial) TAMBÉM cancela uma especulação em
+        // voo (`resolverFinal` trata isso, ver o teste 5c de
+        // testar-especulacao.mjs); resolver DEPOIS do `if (!texto) return`
+        // deixaria um turno especulado errado tocando sem nunca ser cortado.
+        // Mesmo padrão de 'voz:audio-parcial' (G.10.9): 'aproveitada' quer
+        // dizer que um turno adiantado já está rodando com este MESMO texto
+        // (não manda de novo, e não corta — cortar agora cortaria o turno
+        // CERTO, não um errado); 'cancelada' já cortou o turno especulado
+        // errado (dentro de `cancelarEspeculacao`), e o texto CERTO segue
+        // pelo caminho normal abaixo, como se não houvesse especulação
+        // nenhuma.
+        const resultadoEspeculacao: ResultadoFinal = ESPECULACAO_LIGADA
+          ? especulacao.resolverFinal(id, texto)
+          : { tipo: 'sem-especulacao' }
+        const aproveitada = resultadoEspeculacao.tipo === 'aproveitada'
+        if (resultadoEspeculacao.tipo === 'aproveitada') {
+          auditoria.write('especulacao', {
+            resultado: 'aproveitada',
+            tamanho: texto.length,
+            ganhoMs: resultadoEspeculacao.ganhoMs,
+            origem: 'ambiente'
+          })
+        } else if (resultadoEspeculacao.tipo === 'cancelada') {
+          cancelarEspeculacao(
+            resultadoEspeculacao.textoEspeculado.length,
+            texto.length,
+            resultadoEspeculacao.tempoAteCancelarMs,
+            'ambiente'
+          )
+        }
+
         if (!texto) return
 
         const decisao = await escuta.processar(texto, Date.now(), contexto?.discreto ?? false, {
@@ -1706,8 +1818,11 @@ ${aviso.texto}`,
         // quando o nome foi dito. Fora de `duranteFala`, o corte continua
         // condicionado ao nome (`decisao.urgente`), como sempre — ele não a
         // chamou, mas decidiu falar com ela sem cortar nada é a regra (ver o
-        // comentário grande em escuta.ts).
-        if (duranteFala || decisao.urgente) {
+        // comentário grande em escuta.ts). G.10.11: NUNCA corta quando
+        // `aproveitada` — o turno em voo É este mesmo turno certo (cortar
+        // aqui cortaria a resposta que estamos prestes a aproveitar, não uma
+        // errada).
+        if (!aproveitada && (duranteFala || decisao.urgente)) {
           // 'acordou' (o pulso "oi?" do HUD) é do NOME — só dispara quando
           // foi ele quem decidiu interromper (decisao.urgente), não para um
           // barge-in sem nome durante a fala.
@@ -1733,21 +1848,34 @@ ${aviso.texto}`,
           }
           if (ehEncerramento(decisao.texto)) return // "chega"/"ok" com ela já cortada: nada a fazer
 
-          marcosVoz = { fimFalaEm: Date.now() }
+          marcosVoz = { fimFalaEm: Date.now(), guardaMs }
           emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
           enviarAoAgente(decisao.texto, true, 'jean', decisao.urgente) // urgente: um degrau a mais de esforço (roteador.ts)
           return
         }
 
-        // Sem nome e ela não estava falando: vira turno normal, sem "Oi?"
-        // nem corte — ele não a chamou, mas decidiu falar com ela é a regra
-        // agora (não existe mais teto de interrupções neste caminho, nem
-        // triagem para negar).
-        marcosVoz = { fimFalaEm: Date.now() }
+        // Sem nome e ela não estava falando (ou 'aproveitada', ver acima):
+        // vira turno normal, sem "Oi?" nem corte — ele não a chamou, mas
+        // decidiu falar com ela é a regra agora (não existe mais teto de
+        // interrupções neste caminho, nem triagem para negar).
+        marcosVoz = { fimFalaEm: Date.now(), guardaMs }
         emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
-        enviarAoAgente(decisao.texto, true)
+        // 'aproveitada': não manda de novo — o turno especulado já está
+        // rodando com este MESMO texto (mesma regra de 'voz:audio-parcial').
+        if (!aproveitada) enviarAoAgente(decisao.texto, true)
       } catch {
-        // a escuta ambiente nunca vira erro na UI
+        // a escuta ambiente nunca vira erro na UI — mas se a transcrição do
+        // bloco final falhou (sidecar caiu no meio) e havia especulação desta
+        // MESMA fala em voo, ela fica pendurada para sempre sem isto (nunca
+        // mais chega um 'resolverFinal' para este `id`). Mesmo cuidado do
+        // catch de 'voz:audio-parcial' (G.10.9) — sem falar nada na UI.
+        if (ESPECULACAO_LIGADA) {
+          const pendente = especulacao.emVooAgora
+          if (pendente?.audioId === id) {
+            especulacao.descartar(id)
+            cancelarEspeculacao(pendente.texto.length, 0, Date.now() - pendente.iniciadoEm, 'ambiente')
+          }
+        }
       }
     },
 

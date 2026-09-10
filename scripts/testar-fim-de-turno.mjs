@@ -181,6 +181,51 @@ function calibrar(enviarQuadro) {
   enviarQuadro(320, QUADRO_BAIXO)
 }
 
+/**
+ * G.10.11 (docs/G10-CONVERSA.md §10.11): monta um Gravador com a ESCUTA
+ * ligada (`ligarEscuta()`, não `iniciar()` — este é o caminho AMBIENTE, não
+ * o explícito) e devolve `enviarQuadro`/`ultimaFala` (o bloco final do
+ * ambiente, `onFala`) junto com `parciais` (cada pedaço que `onParcial`
+ * recebeu, com o `ambiente` que o gravador marcou).
+ */
+async function montarGravadorAmbiente() {
+  relogio = 0
+  ultimoNoFalso = null
+  let ultimaFala = undefined
+  const parciais = []
+  const g = new Gravador(
+    () => {}, // onNivel
+    () => {}, // onFim (modo explícito, não usado neste teste)
+    (pcm, info) => {
+      ultimaFala = { pcm, info }
+    }, // onFala
+    (id, pcm, ambiente) => {
+      parciais.push({ id, pcm, ambiente })
+    }, // onParcial
+    undefined // sem detector semântico — cai no comportamento por energia (SILENCIO_MS)
+  )
+  await g.ligarEscuta()
+  const no = ultimoNoFalso
+  assert(no?.port?.onmessage, 'AudioWorkletNode falso não capturou o onmessage — ligarEscuta() não rodou como esperado')
+
+  const enviarQuadro = (deltaMs, q) => {
+    const n = Math.max(1, Math.round(deltaMs / MS_POR_QUADRO))
+    for (let i = 0; i < n; i++) {
+      relogio += MS_POR_QUADRO
+      no.port.onmessage({ data: q })
+    }
+  }
+  return { g, enviarQuadro, ultimaFala: () => ultimaFala, parciais }
+}
+
+// Estabelece o piso de ruído do ambiente (`ruidoAmbiente`, em `vigiar()`)
+// ANTES de qualquer fala — sem isto o primeiro quadro alto já dispara a
+// captura contra um piso zerado, o que também funcionaria, mas não é
+// realista (o piso real do ambiente nunca é zero).
+function calibrarAmbiente(enviarQuadro) {
+  enviarQuadro(160, QUADRO_BAIXO)
+}
+
 // ============================================================ 1) "não terminou" continua, e pergunta de novo no próximo silêncio
 await verificar('"não terminou": continua gravando, e pergunta de novo só no PRÓXIMO silêncio', async () => {
   const { pendentes, chamadas, fn } = detectorControlavel()
@@ -303,6 +348,76 @@ await verificar('sem detector injetado: comportamento de sempre (só energia), n
   assert(fim !== undefined, 'deveria cortar por energia quando nenhum detector foi injetado')
 })
 
+// ============================================================ 6) G.10.11: modo ambiente reporta guardaMs (o mesmo campo do explícito)
+await verificar(
+  '(6) modo ambiente: onFala reporta guardaMs e id, e os pedaços parciais (se houver) carregam o MESMO id',
+  async () => {
+    const { enviarQuadro, ultimaFala, parciais } = await montarGravadorAmbiente()
+
+    calibrarAmbiente(enviarQuadro)
+    enviarQuadro(1100, QUADRO_ALTO) // fala sustentada — cruza MIN_QUADROS_FALA_AMBIENTE e PEDACO_PARCIAL_MS de sobra
+    enviarQuadro(500, QUADRO_BAIXO) // silêncio além de SILENCIO_MS (450ms) — encerra
+
+    const fala = ultimaFala()
+    assert(fala !== undefined, 'onFala deveria ter sido chamado — mais de MIN_QUADROS_FALA_AMBIENTE de voz real')
+    assert(typeof fala.info.id === 'string' && fala.info.id.length > 0, `id deveria ser uma string não vazia: ${JSON.stringify(fala.info)}`)
+    assert(
+      typeof fala.info.guardaMs === 'number' && fala.info.guardaMs >= 400,
+      `guardaMs deveria ser um número perto de SILENCIO_MS (450), veio ${JSON.stringify(fala.info)} — antes desta entrega (G.10.11) o ambiente nunca mandava isto, e o log 'voz-latencia' mentia por omissão para quem só usa a escuta contínua`
+    )
+
+    // Fala sustentada de 1100ms deveria ter mandado ao menos um pedaço
+    // parcial (PEDACO_PARCIAL_MS=1000ms) — todos marcados `ambiente: true` e
+    // com o MESMO id do bloco final.
+    assert(parciais.length > 0, 'uma fala de 1100ms deveria ter mandado pelo menos um pedaço parcial')
+    for (const p of parciais) {
+      assert(p.ambiente === true, `pedaço do modo ambiente deveria vir com ambiente:true, veio ${JSON.stringify(p)}`)
+      assert(p.id === fala.info.id, `pedaço parcial deveria ter o MESMO id do bloco final: ${p.id} !== ${fala.info.id}`)
+    }
+  }
+)
+
+// ============================================================ 7) G.10.11: pedaço parcial no ambiente só depois do mínimo de voz real
+await verificar(
+  '(7) modo ambiente: pedaço parcial só sai depois de MIN_QUADROS_FALA_AMBIENTE de voz real, mesmo com o tempo (PEDACO_PARCIAL_MS) já vencido',
+  async () => {
+    const { enviarQuadro, ultimaFala, parciais } = await montarGravadorAmbiente()
+
+    calibrarAmbiente(enviarQuadro)
+    // Dispara a captura com um pingo de "voz" (2 quadros) — cenário de
+    // ruído intermitente (ventilador, clique) que cruza o limiar de vez em
+    // quando sem nunca ser fala de verdade.
+    enviarQuadro(16, QUADRO_ALTO)
+    // Mais 4 rajadas curtas (2 quadros cada = 8 no total, +1 da primeira =
+    // 9 quadros de "fala"), cada uma seguida de silêncio ABAIXO de
+    // SILENCIO_MS (450ms) para nunca encerrar a captura — o relógio total
+    // passa de PEDACO_PARCIAL_MS (1000ms) bem antes de a voz real
+    // acumular MIN_QUADROS_FALA_AMBIENTE (25).
+    for (let i = 0; i < 4; i++) {
+      enviarQuadro(16, QUADRO_ALTO)
+      enviarQuadro(300, QUADRO_BAIXO)
+    }
+    assert(
+      parciais.length === 0,
+      `mais de 1000ms já se passaram, mas só ~9 quadros de voz real — não deveria ter mandado pedaço ainda: ${JSON.stringify(parciais)}`
+    )
+
+    // Agora sim, voz sustentada o bastante para cruzar MIN_QUADROS_FALA_AMBIENTE.
+    enviarQuadro(128, QUADRO_ALTO)
+    assert(parciais.length > 0, 'depois de cruzar MIN_QUADROS_FALA_AMBIENTE de voz real, deveria ter mandado o pedaço')
+    assert(parciais.every((p) => p.ambiente === true), `todo pedaço daqui deveria vir com ambiente:true: ${JSON.stringify(parciais)}`)
+
+    // E o bloco final, quando a captura encerrar, casa pelo MESMO id.
+    enviarQuadro(500, QUADRO_BAIXO)
+    const fala = ultimaFala()
+    assert(fala !== undefined, 'a captura tinha voz real o bastante para não ser descartada como ruído')
+    assert(
+      parciais.every((p) => p.id === fala.info.id),
+      'todo pedaço parcial deveria compartilhar o id do bloco final desta MESMA gravação'
+    )
+  }
+)
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 if (falhou > 0) {
@@ -310,5 +425,5 @@ if (falhou > 0) {
   process.exit(1)
 }
 console.log(
-  '\nOK: fim de turno híbrido — "não terminou" continua e pergunta de novo no próximo silêncio, "terminou" corta, teto absoluto corta mesmo sem resposta, falha do detector cai para energia, e sem detector é o comportamento de sempre'
+  '\nOK: fim de turno híbrido — "não terminou" continua e pergunta de novo no próximo silêncio, "terminou" corta, teto absoluto corta mesmo sem resposta, falha do detector cai para energia, sem detector é o comportamento de sempre, e (G.10.11) o modo ambiente reporta guardaMs/id e só manda pedaço parcial depois do mínimo de voz real'
 )

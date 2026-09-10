@@ -324,6 +324,57 @@ await verificar(
   }
 )
 
+// ============================================================ 10) filtrarParcial (G.10.11 — especulação no ambiente)
+await verificar(
+  '(10) filtrarParcial: os mesmos filtros baratos de processar (eco/vazio/incoerente/discreto), sem checar idade nem gravar escuta-decisao',
+  async () => {
+    const { eventos, log } = novoLog()
+    const escuta = new EscutaService({ log })
+
+    // Eco: mesma janela/limiar de `processar` — reusa `ehVozDela` de verdade,
+    // não uma cópia da lógica.
+    const original = 'sentenca dela para o teste de eco parcial'
+    escuta.registrarFalaIniciada(original, 1000)
+    escuta.registrarFalaConfirmada(original, 2000)
+    const motivoEco = escuta.filtrarParcial('sentenca dela pra o teste de eco parcial', 2500, false)
+    assert(motivoEco === 'eco', `esperava 'eco', veio ${JSON.stringify(motivoEco)}`)
+
+    // Vazio e incoerente: mesmos filtros de sempre.
+    assert(escuta.filtrarParcial('e', 3000, false) === 'vazia', 'fragmento sem conteúdo deveria dar "vazia"')
+    assert(
+      escuta.filtrarParcial('legal legal legal legal muito legal', 3000, false) === 'incoerente',
+      'transcrição incoerente deveria dar "incoerente"'
+    )
+
+    // Discreto sem nome: mesma exceção de `processar`.
+    assert(
+      escuta.filtrarParcial('sera que ja saiu a nova versao do driver', 3000, true) === 'discreto-sem-nome',
+      'discreto sem nome deveria dar "discreto-sem-nome"'
+    )
+    assert(
+      escuta.filtrarParcial('Mikoshi, que horas sao', 3000, true) === null,
+      'discreto COM nome deveria passar (null)'
+    )
+
+    // Passa: um pedido normal, fora da janela de eco, sem discreto.
+    assert(
+      escuta.filtrarParcial('um pedido normal e comprido o bastante', 3000, false) === null,
+      'pedido normal deveria passar (null)'
+    )
+
+    // NÃO checa frase velha: um texto "de agora" (a fala ainda está
+    // acontecendo) nunca é filtrado por idade, mesmo que fosse able a checar.
+    // (filtrarParcial nem recebe `tempos`/`chegadaMs` — só prova que a
+    // assinatura não tem como aplicar essa checagem.)
+    assert(escuta.filtrarParcial.length === 3, 'filtrarParcial não deveria aceitar um 4º parâmetro de tempos/idade')
+
+    // NÃO grava escuta-decisao: nenhuma das chamadas acima deixou rastro no
+    // log — esse evento continua sendo "um por FRASE OUVIDA" (a final).
+    const decisoes = eventos.filter((e) => e.evento === 'escuta-decisao')
+    assert(decisoes.length === 0, `filtrarParcial não deveria gravar 'escuta-decisao', veio ${decisoes.length}`)
+  }
+)
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 if (falhou > 0) {
@@ -331,5 +382,5 @@ if (falhou > 0) {
   process.exit(1)
 }
 console.log(
-  '\nOK: escuta permanente — cinco perguntas seguidas viram cinco turnos, eco filtrado (inclusive contra a voz nova, G.10.8), teto de interrupções nunca consultado, discreto e frase velha descartados, nome sobe esforço, escuta-decisao correta em todos os caminhos'
+  '\nOK: escuta permanente — cinco perguntas seguidas viram cinco turnos, eco filtrado (inclusive contra a voz nova, G.10.8), teto de interrupções nunca consultado, discreto e frase velha descartados, nome sobe esforço, escuta-decisao correta em todos os caminhos, filtrarParcial (G.10.11) reusa os mesmos filtros sem checar idade nem duplicar o log'
 )

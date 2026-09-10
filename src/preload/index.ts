@@ -15,11 +15,11 @@ const mikoshi: MikoshiApi = {
     // Uint8Array atravessa o bridge; ArrayBuffer cru não.
     ipcRenderer.send('voz:audio', new Uint8Array(pcm))
   },
-  enviarAudioParcial: (id, pcm, final, guardaMs) => {
-    ipcRenderer.send('voz:audio-parcial', { id, pcm: new Uint8Array(pcm), final, guardaMs })
+  enviarAudioParcial: (id, pcm, final, guardaMs, ambiente) => {
+    ipcRenderer.send('voz:audio-parcial', { id, pcm: new Uint8Array(pcm), final, guardaMs, ambiente })
   },
-  enviarAmbiente: (pcm, duranteFala) => {
-    ipcRenderer.send('voz:ambiente', { pcm: new Uint8Array(pcm), duranteFala })
+  enviarAmbiente: (pcm, duranteFala, id, guardaMs) => {
+    ipcRenderer.send('voz:ambiente', { pcm: new Uint8Array(pcm), duranteFala, id, guardaMs })
   },
   // G.10.7: único `invoke` do preload (ver o comentário do tipo em
   // types.ts) — o main usa `ipcMain.handle`, não o `despacho`/`ipcMain.on`

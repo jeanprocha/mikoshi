@@ -34,6 +34,17 @@
  *     cancelar, tempo até cancelar, custo real do turno interrompido) sai
  *     com os campos certos — mesma forma de `medirDesperdicioEspeculacao`
  *     em index.ts.
+ *  8. G.10.11 (docs/G10-CONVERSA.md §10.11, especulação estendida ao modo
+ *     AMBIENTE): reimplementação FIEL do trecho de `index.ts`
+ *     ('voz:audio-parcial', ramo `ambiente`) que decide o que fazer com um
+ *     `resultadoParcial.tipo === 'disparar'` vindo do ambiente — passa pelos
+ *     MESMOS filtros de `EscutaService.filtrarParcial` (eco/vazio/
+ *     incoerente/discreto) ANTES de virar turno. O caso que NÃO PODE
+ *     FALHAR: o eco da própria voz dela nunca dispara um turno adiantado —
+ *     e a especulação em voo é descartada, não fica pendurada. Se este
+ *     trecho de index.ts um dia parar de seguir esta sequência, é o
+ *     comentário dele E este teste que precisam mudar juntos (mesmo
+ *     cuidado do item 4/`cortar()`, acima).
  *
  * Rode com `npm run test:especulacao`.
  */
@@ -98,6 +109,7 @@ globalThis.AudioContext = FakeAudioContext
 const { EspeculacaoDeTurno } = await import(pathToFileURL(bundlar('src/main/especulacao.ts')).href)
 const { normalizar } = await import(pathToFileURL(bundlar('src/main/chamado.ts')).href)
 const { Reprodutor } = await import(pathToFileURL(bundlar('src/renderer/src/audio/reprodutor.ts')).href)
+const { EscutaService } = await import(pathToFileURL(bundlar('src/main/escuta.ts')).href)
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -346,6 +358,115 @@ await verificar('(7) o log de desperdício sai com os campos certos (tamanho esp
   assert(log.custoDoTurnoUsd === 0.0031, JSON.stringify(log))
 })
 
+// ============================================================ 8) G.10.11 — especulação no ambiente passa pelos filtros da escuta
+/**
+ * Reimplementação FIEL do ramo `ambiente` de 'voz:audio-parcial' em
+ * `src/main/index.ts` (ver o comentário dela lá — "o risco real desta
+ * entrega"): quando a especulação decide `disparar`, o texto passa por
+ * `EscutaService.filtrarParcial` ANTES de virar turno. Filtrado: descarta a
+ * especulação (`especulacao.descartar`), nunca manda nada. Passou: dispara.
+ */
+function processarDisparoAmbiente(escuta, especulacao, id, textoParcial, discreto, agoraMs) {
+  const motivo = escuta.filtrarParcial(textoParcial, agoraMs, discreto)
+  if (motivo) {
+    especulacao.descartar(id)
+    return { tipo: 'filtrada', motivo }
+  }
+  return { tipo: 'disparada', texto: textoParcial }
+}
+
+await verificar(
+  '(8a) o eco da própria voz dela NUNCA vira especulação no ambiente — o caso que não pode falhar',
+  () => {
+    const escuta = new EscutaService({})
+    const { especulacao } = novaEspeculacao()
+
+    // Ela acabou de falar esta sentença (registrada pelo MESMO caminho de
+    // sempre, falarSentenca→registrarFalaIniciada/Confirmada em index.ts).
+    const falaDela = 'o deploy passou e o review achou um teste frouxo, tudo certo por aqui'
+    escuta.registrarFalaIniciada(falaDela, 1000)
+    escuta.registrarFalaConfirmada(falaDela, 2500)
+
+    // O eco dela voltando pelo microfone (cancelador de eco desligado de
+    // propósito, ver escuta.ts) — pequena variação de transcrição, dentro da
+    // janela de eco (FOLGA_ECO_MS depois do fim confirmado).
+    const eco = 'o deploy passou e o revio achou um teste frouxo, tudo certo por aqui'
+    const r1 = especulacao.avaliarParcial('fala-eco', eco)
+    assert(r1.tipo === 'nada', 'primeiro pedaço não deveria disparar sozinho')
+    const r2 = especulacao.avaliarParcial('fala-eco', eco)
+    assert(r2.tipo === 'disparar', `o texto estabilizou e é grande o bastante — a ESPECULAÇÃO em si dispara: ${JSON.stringify(r2)}`)
+
+    // É AQUI que o filtro da escuta precisa pegar — dentro da janela de eco.
+    const resultado = processarDisparoAmbiente(escuta, especulacao, 'fala-eco', r2.texto, false, 2800)
+    assert(
+      resultado.tipo === 'filtrada' && resultado.motivo === 'eco',
+      `o eco NUNCA deveria virar turno adiantado — esperava filtrada/eco, veio ${JSON.stringify(resultado)}`
+    )
+
+    // E a especulação não fica pendurada: nada "em voo" para este id — se o
+    // bloco final chegasse depois, resolverFinal não encontraria nada.
+    assert(especulacao.emVooAgora === null, 'a especulação filtrada deveria ter sido descartada, não deixada em voo')
+    const final = especulacao.resolverFinal('fala-eco', eco)
+    assert(final.tipo === 'sem-especulacao', `esperava sem-especulacao depois do descarte: ${JSON.stringify(final)}`)
+  }
+)
+
+await verificar('(8b) fragmento vazio e transcrição incoerente também são filtrados antes de virar turno adiantado', () => {
+  const escuta = new EscutaService({})
+
+  const { especulacao: especVazia } = novaEspeculacao()
+  // "e ai tudo bem com voce hoje" é só enchimento — mas precisa de 12+
+  // caracteres para a ESPECULAÇÃO disparar; uma frase de puro enchimento
+  // ainda conta como "sem conteúdo" para o filtro da escuta.
+  const vazio = 'e ai e ai e ai e ai e ai'
+  especVazia.avaliarParcial('fala-vazia', vazio)
+  const dispVazio = especVazia.avaliarParcial('fala-vazia', vazio)
+  assert(dispVazio.tipo === 'disparar', 'a especulação em si deveria disparar (estabilizou, tamanho ok)')
+  const resVazio = processarDisparoAmbiente(escuta, especVazia, 'fala-vazia', dispVazio.texto, false, 1000)
+  assert(resVazio.tipo === 'filtrada' && resVazio.motivo === 'vazia', `esperava filtrada/vazia: ${JSON.stringify(resVazio)}`)
+
+  const { especulacao: especIncoerente } = novaEspeculacao()
+  const incoerente = 'legal legal legal legal muito legal mesmo'
+  especIncoerente.avaliarParcial('fala-incoerente', incoerente)
+  const dispIncoerente = especIncoerente.avaliarParcial('fala-incoerente', incoerente)
+  assert(dispIncoerente.tipo === 'disparar', 'a especulação em si deveria disparar (estabilizou, tamanho ok)')
+  const resIncoerente = processarDisparoAmbiente(escuta, especIncoerente, 'fala-incoerente', dispIncoerente.texto, false, 1000)
+  assert(
+    resIncoerente.tipo === 'filtrada' && resIncoerente.motivo === 'incoerente',
+    `esperava filtrada/incoerente: ${JSON.stringify(resIncoerente)}`
+  )
+})
+
+await verificar('(8c) modo discreto sem nome também é filtrado antes de virar turno adiantado', () => {
+  const escuta = new EscutaService({})
+  const { especulacao } = novaEspeculacao()
+
+  const semNome = 'sera que ja saiu a nova versao do driver da gpu'
+  especulacao.avaliarParcial('fala-discreta', semNome)
+  const disparo = especulacao.avaliarParcial('fala-discreta', semNome)
+  assert(disparo.tipo === 'disparar', 'a especulação em si deveria disparar')
+  const resultado = processarDisparoAmbiente(escuta, especulacao, 'fala-discreta', disparo.texto, true, 1000)
+  assert(
+    resultado.tipo === 'filtrada' && resultado.motivo === 'discreto-sem-nome',
+    `discreto sem nome deveria ser filtrado: ${JSON.stringify(resultado)}`
+  )
+})
+
+await verificar('(8d) fala real do ambiente (fora da janela de eco, sem discreto) passa os filtros e dispara', () => {
+  const escuta = new EscutaService({})
+  const { especulacao } = novaEspeculacao()
+
+  const falaReal = 'abre o navegador e pesquisa qual e a previsao do tempo'
+  especulacao.avaliarParcial('fala-real', falaReal)
+  const disparo = especulacao.avaliarParcial('fala-real', falaReal)
+  assert(disparo.tipo === 'disparar', 'a especulação em si deveria disparar')
+  const resultado = processarDisparoAmbiente(escuta, especulacao, 'fala-real', disparo.texto, false, 1000)
+  assert(
+    resultado.tipo === 'disparada' && resultado.texto === falaReal,
+    `fala real deveria passar os filtros e disparar: ${JSON.stringify(resultado)}`
+  )
+})
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 if (falhou > 0) {
@@ -353,5 +474,5 @@ if (falhou > 0) {
   process.exit(1)
 }
 console.log(
-  '\nOK: especulação — texto estável dispara, texto que muda cancela, frase curta não especula, cancelado nunca vira fala, aproveitada/cancelada resolvidas certo, falas não se misturam, log de desperdício correto'
+  '\nOK: especulação — texto estável dispara, texto que muda cancela, frase curta não especula, cancelado nunca vira fala, aproveitada/cancelada resolvidas certo, falas não se misturam, log de desperdício correto, e (G.10.11) no ambiente o eco/vazio/incoerente/discreto são filtrados antes de virar turno adiantado — o eco NUNCA especula'
 )

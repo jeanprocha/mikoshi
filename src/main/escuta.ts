@@ -315,6 +315,36 @@ export class EscutaService {
   }
 
   /**
+   * G.10.11 (docs/G10-CONVERSA.md §10.11) — os MESMOS filtros baratos de
+   * `processar` (eco, fragmento vazio, incoerente, modo discreto sem nome),
+   * aplicados a um texto PARCIAL de uma fala do modo AMBIENTE que ainda está
+   * ACONTECENDO (a especulação, `especulacao.ts`, via index.ts). É o risco
+   * real de estender a especulação ao ambiente: sem isto, um texto parcial
+   * que é só o ECO da própria voz dela (o cancelador de eco do Chromium está
+   * desligado de propósito, ver o comentário do topo do arquivo) dispararia
+   * um turno adiantado em cima de si mesma — exatamente o laço que o filtro
+   * de eco existe para impedir.
+   *
+   * Duas diferenças de propósito para `processar`, as duas de propósito:
+   *  - NÃO checa frase velha (`LIMITE_IDADE_MS`): não faz sentido para um
+   *    texto de uma fala que ainda está em andamento agora mesmo.
+   *  - NÃO grava `escuta-decisao`: esse log é "um evento por FRASE OUVIDA"
+   *    (ver o comentário do topo do arquivo) — a frase final, quando chegar,
+   *    ainda passa por `processar` e loga do jeito de sempre; logar aqui
+   *    também duplicaria o evento para a MESMA frase, só que fatiada.
+   *
+   * Devolve só o motivo (ou `null` se passou) — quem decide o que fazer com
+   * isso (descartar a especulação, seguir sem disparar) é o chamador.
+   */
+  filtrarParcial(texto: string, agoraMs: number, discreto: boolean): MotivoDescarte | null {
+    if (ehVozDela(texto, this.falasDela, agoraMs)) return 'eco'
+    if (ehFragmentoSemConteudo(texto)) return 'vazia'
+    if (pareceIncoerente(texto)) return 'incoerente'
+    if (EXCECAO_DISCRETO_SO_NOME && discreto && !detectarChamado(texto).chamou) return 'discreto-sem-nome'
+    return null
+  }
+
+  /**
    * O ponto de entrada único: uma frase transcrita pela escuta ambiente —
    * COM ou SEM ela estando falando no momento (G.10.8, ver o comentário
    * "ESCOPO" abaixo: `index.ts` chama isto sempre, `duranteFala` só decide

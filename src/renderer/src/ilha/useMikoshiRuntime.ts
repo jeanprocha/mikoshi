@@ -108,9 +108,17 @@ export function useMikoshiRuntime(): {
         if (suportaParcial) transporteIpc.enviarAudioParcial(info.id, pcm, true, info.guardaMs)
         else transporteIpc.enviarAudio(pcm) // caminho antigo: transporte sem o método novo
       },
-      (pcm) => transporteIpc.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false),
+      // G.10.11: `info.id`/`info.guardaMs` espelham o bloco final explícito
+      // (ver o comentário de `onFala` em gravador.ts) — o main usa o `id`
+      // para casar com pedaço parcial já mandado (fecha a sessão incremental
+      // do sidecar e resolve qualquer especulação em voo) e `guardaMs` para
+      // o MESMO log de latência que já existia só no explícito.
+      (pcm, info) => transporteIpc.enviarAmbiente(pcm, reprodutorRef.current?.falando ?? false, info.id, info.guardaMs),
+      // G.10.11: `ambiente` (3º argumento, sempre presente agora — ver o
+      // comentário de `onParcial` em gravador.ts) diz ao main de qual modo
+      // este pedaço veio; ele decide se/como especular a partir disso.
       suportaParcial
-        ? (id, pcmParcial) => transporteIpc.enviarAudioParcial(id, pcmParcial, false)
+        ? (id, pcmParcial, ambiente) => transporteIpc.enviarAudioParcial(id, pcmParcial, false, undefined, ambiente)
         : undefined,
       suportaFimDeTurno ? (pcm) => transporteIpc.perguntarFimDeTurno!(pcm) : undefined,
       // G.10.10: o único estado que só o RENDERER sabe (ela já estar

@@ -218,14 +218,31 @@ export type MikoshiApi = {
    * Ela existe para o sidecar aquecer a transcrição ANTES do fim da fala; o
    * caminho antigo (`enviarAudio`) continua servindo de fallback quando o
    * transporte não implementa este método (ver `gravador.ts`/`useMikoshiRuntime.ts`).
+   *
+   * `ambiente` (G.10.11, docs/G10-CONVERSA.md §10.11): os pedaços desta MESMA
+   * fala vieram da escuta CONTÍNUA, não de Ctrl+Espaço — `gravador.ts` agora
+   * manda pedaço parcial nos dois modos (antes só explícito), guardado por um
+   * mínimo de voz real (`MIN_QUADROS_FALA_AMBIENTE`) para não gastar STT em
+   * ruído. O main usa esta marca para decidir SE especula (`ESPECULACAO_LIGADA`
+   * cala o custo inteiro quando desligada) e, ao disparar, passar o texto
+   * pelos MESMOS filtros de `escuta.ts` (eco/vazio/incoerente/discreto) antes
+   * de virar turno — ver o comentário grande em `index.ts` ('voz:audio-parcial').
+   * `undefined`/`false` (o padrão, inclusive no bloco final explícito de
+   * `onFim`) é o comportamento de sempre.
    */
-  enviarAudioParcial: (id: string, pcm: ArrayBuffer, final: boolean, guardaMs?: number) => void
+  enviarAudioParcial: (id: string, pcm: ArrayBuffer, final: boolean, guardaMs?: number, ambiente?: boolean) => void
   /**
    * Frase captada pela escuta contínua. O main transcreve e só age se ela
    * começava com "Mikoshi"; `duranteFala` endurece o critério enquanto a
-   * própria Mikoshi está falando.
+   * própria Mikoshi está falando. `id`/`guardaMs` (G.10.11): o MESMO `id` da
+   * gravação (agrupa qualquer pedaço parcial já mandado dela, ver
+   * `enviarAudioParcial` acima — fecha a sessão incremental do sidecar, se
+   * alguma foi aberta) e o MESMO campo `guardaMs` do bloco final explícito
+   * (quanto o detector esperou depois do último som) — antes só existia no
+   * caminho explícito, e o log `voz-latencia` mentia por omissão para quem só
+   * usa a escuta contínua (achado do log real de 2026-09-10).
    */
-  enviarAmbiente: (pcm: ArrayBuffer, duranteFala: boolean) => void
+  enviarAmbiente: (pcm: ArrayBuffer, duranteFala: boolean, id: string, guardaMs: number) => void
   /**
    * G.10.7 (docs/G10-CONVERSA.md §10.7, fim de turno semântico): pergunta ao
    * Smart Turn v2 (sidecar) se a CAUDA da fala acumulada até agora (últimos
