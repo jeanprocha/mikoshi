@@ -59,6 +59,69 @@ function partirSubsecao(contrato: string, titulo: string): { base: string; bloco
 }
 
 /**
+ * `partirSubsecao`, repetida para VÁRIOS títulos do mesmo contrato (2026-09-10,
+ * item 18 do PONTOS-FRACOS-ARQUITETA).
+ *
+ * O executor e o revisor tinham uma seção situacional cada; o contrato da
+ * arquiteta — o maior dos três, e o único que nunca tinha sido recortado —
+ * tem quatro (homolog, fase paralela, recusa no gate, pendência de
+ * consolidação). Cada `partirSubsecao` já devolve a base SEM aquele bloco, e
+ * como a extração é por título (não por posição), aplicar uma de cada vez
+ * sobre a base anterior funciona não importa a ordem dos títulos na lista:
+ * cada `###` só encontra o próprio bloco, nunca o de outro título já
+ * removido.
+ */
+function partirSubsecoes(
+  contrato: string,
+  titulos: string[]
+): { base: string; blocos: Record<string, string> } {
+  let base = contrato
+  const blocos: Record<string, string> = {}
+  for (const titulo of titulos) {
+    const r = partirSubsecao(base, titulo)
+    base = r.base
+    blocos[titulo] = r.bloco
+  }
+  return { base, blocos }
+}
+
+/**
+ * As seções situacionais recortadas de DENTRO do contrato da arquiteta
+ * (2026-09-10, item 18 do PONTOS-FRACOS-ARQUITETA.md) — chave que
+ * `carregarContratos` devolve em `situacionais` → título exato do `###` no
+ * `metodologia.md`. A chave é o que o chamador (quem constrói o system
+ * prompt de cada turno, ou anexa a um resultado de ferramenta) usa para pedir
+ * o bloco certo na hora certa; o título é só o que liga a chave ao texto.
+ *
+ * Por que estas quatro, e não outras: das nove fases do contrato, só estas
+ * têm um GATILHO detectável antes de a fase começar — o pedido menciona
+ * homolog/prod, `executar_fases` está rodando fases em paralelo,
+ * `aprovar_plano` voltou com recusa, `observar_projeto`/`git status` mostrou
+ * nada para commitar ou um caminho ignorado. As outras cinco fases (SPEC,
+ * PLANO, EXECUÇÃO em série, REVIEW, HISTÓRIA, MODELO, esforço proporcional)
+ * acontecem em toda atividade, sem exceção — cortá-las não economizaria
+ * orçamento no caso comum, só tiraria delas quem precisa na hora comum.
+ */
+export const TITULOS_SITUACIONAIS_ARQUITETA: Record<string, string> = {
+  'arquiteta:homolog': 'Pedido sobre um problema relatado em homolog ou produção',
+  'arquiteta:paralela': 'Executando fases em paralelo',
+  'arquiteta:gate-recusa': 'Quando o gate recusa o plano',
+  'arquiteta:consolidacao-pendencia': 'Quando não há commit, ou um arquivo está ignorado'
+}
+
+/**
+ * Os títulos `###` do executor e do revisor (8.7a) — já existiam como string
+ * literal solta nas duas chamadas de `partirSubsecao`, dentro de
+ * `carregarContratos`. Exportados aqui (2026-09-10) para não duplicar a lista
+ * em `scripts/contar-instrucoes.mjs`: o script importa estas constantes do
+ * bundle para saber quais `###` são situacionais e não contá-las na conta de
+ * "o que a sessão recebe sempre" — sem isso, cada seção situacional nova
+ * teria que ser ensinada aos dois arquivos, e um dos dois ia ficar para trás.
+ */
+export const TITULO_SITUACIONAL_EXECUTOR = 'Quando você é uma fase PARALELA'
+export const TITULO_SITUACIONAL_REVISOR = 'Quando o git não mostra a mudança'
+
+/**
  * Lê o arquivo vivo, criando-o a partir da semente quando ainda não existe.
  *
  * É aqui que "instalação nova não nasce sem contrato" se resolve: o primeiro
@@ -117,6 +180,16 @@ export type Metodologia = {
    *
    * Chave ausente vale string vazia: se alguem apagar a secao do arquivo vivo,
    * o pedido sai sem ela em vez de quebrar.
+   *
+   * Chaves de hoje: `executor:paralela`, `revisor:git-cego` (8.7a) e, desde
+   * 2026-09-10 (item 18 do PONTOS-FRACOS-ARQUITETA.md), quatro recortadas do
+   * contrato da arquiteta — `arquiteta:homolog`, `arquiteta:paralela`,
+   * `arquiteta:gate-recusa`, `arquiteta:consolidacao-pendencia` (ver
+   * `TITULOS_SITUACIONAIS_ARQUITETA`, acima). Este arquivo só extrai e
+   * nomeia os blocos; QUEM anexa cada um, e no momento certo, é quem monta o
+   * system prompt do turno da arquiteta ou o resultado da ferramenta
+   * correspondente — isso não mora aqui, do mesmo jeito que anexar
+   * `executor:paralela` não mora aqui (é `ponte-arquiteta.mjs` quem decide).
    */
   situacionais: Record<string, string>
 }
@@ -143,22 +216,29 @@ export function carregarContratos(vivoDir: string, sementeDir: string): Metodolo
   const anexo = especialista
     ? `\n\n---\n\n# O que o Claude Code sabe fazer\n\nO bloco abaixo é FATO verificável na documentação oficial da Anthropic, não opinião — cada afirmação carrega a URL da fonte. Use-o para escolher o mecanismo certo; se ele não menciona uma capacidade, trate como não confirmada.\n\n${especialista}`
     : ''
-  const executor = partirSubsecao(
-    extrairSecao(md, 'Contrato do executor'),
-    'Quando você é uma fase PARALELA'
+  const executor = partirSubsecao(extrairSecao(md, 'Contrato do executor'), TITULO_SITUACIONAL_EXECUTOR)
+  const revisor = partirSubsecao(extrairSecao(md, 'Contrato do revisor'), TITULO_SITUACIONAL_REVISOR)
+  const arquiteta = partirSubsecoes(
+    extrairSecao(md, 'Contrato da arquiteta'),
+    Object.values(TITULOS_SITUACIONAIS_ARQUITETA)
   )
-  const revisor = partirSubsecao(
-    extrairSecao(md, 'Contrato do revisor'),
-    'Quando o git não mostra a mudança'
-  )
+  // Chave → bloco: TITULOS_SITUACIONAIS_ARQUITETA guarda chave → título; o
+  // que `partirSubsecoes` devolve é título → bloco. Uma chave cujo título não
+  // existe mais no arquivo vivo (alguém apagou a seção) cai no mesmo caso já
+  // tratado por `partirSubsecao`: bloco vazio, nunca erro.
+  const situacionaisArquiteta: Record<string, string> = {}
+  for (const [chave, titulo] of Object.entries(TITULOS_SITUACIONAIS_ARQUITETA)) {
+    situacionaisArquiteta[chave] = arquiteta.blocos[titulo] ?? ''
+  }
 
   return {
-    arquiteta: extrairSecao(md, 'Contrato da arquiteta') + anexo,
+    arquiteta: arquiteta.base + anexo,
     executor: executor.base + anexo,
     revisor: revisor.base + anexo,
     situacionais: {
       'executor:paralela': executor.bloco,
-      'revisor:git-cego': revisor.bloco
+      'revisor:git-cego': revisor.bloco,
+      ...situacionaisArquiteta
     }
   }
 }

@@ -67,6 +67,19 @@ const OBSERVAR_TIMEOUT_MS = 60_000
 // (`entregar_a_arquiteta`, pedido do Jean), não pela escolha de uma fase.
 const MODELOS = ['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5'] as const
 
+/**
+ * Pistas de que uma atividade nasce de um problema visto em HOMOLOG/PRODUÇÃO
+ * (2026-09-10, item 18 do PONTOS-FRACOS-ARQUITETA.md — liga `arquiteta:homolog`).
+ *
+ * Heurística de texto, não certeza — o sinal certo é o campo `ambiente` de
+ * `iniciar_atividade` (quem preenche é a própria arquiteta, de propósito).
+ * Este regex é o reforço para o caso em que ela ainda NÃO preencheu: é
+ * exatamente esse caso que a seção situacional existe para evitar ("colha
+ * evidência com consultar_ambiente antes do SPEC, e abra com `ambiente`").
+ * "produto"/"reproduzir" não casam — falta o "ção"/"çao" depois de "produ".
+ */
+const RE_HOMOLOG = /homolog|produ[cç][aã]o|\bprod\b/i
+
 export type Pergunta = {
   /** `gate-plano` é o ok do Jean sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
   tipo: 'gate-plano' | 'pergunta'
@@ -464,6 +477,26 @@ async function caminhosInvisiveisAoGit(pasta: string, caminhos: string[]): Promi
 }
 
 /**
+ * Os caminhos que vêm depois de " -- " num comando de git escrito pela
+ * arquiteta (ex.: "git status --short -- notas/VIGIA.md" → ["notas/VIGIA.md"]).
+ *
+ * Só existe para dar um candidato real a `caminhosInvisiveisAoGit` dentro de
+ * `observar_projeto` (item 18, `arquiteta:consolidacao-pendencia`): sem a
+ * arquiteta ter apontado ELA MESMA um caminho, não há o que medir — inventar
+ * um caminho para checar seria o gatilho frágil que o pedido pediu para não
+ * criar. Vazio quando o comando não usa "--", que é o caso comum.
+ */
+function caminhosApósDoisTracos(comando: string): string[] {
+  const i = comando.indexOf(' -- ')
+  if (i === -1) return []
+  return comando
+    .slice(i + 4)
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+}
+
+/**
  * Roda um comando de git na pasta dada e devolve saída + código.
  *
  * Síncrono de propósito: as operações de worktree e merge são rápidas e
@@ -771,6 +804,53 @@ export function criarFerramentasArquiteta(
   const texto = (t: string): ReturnType<typeof blocoTexto> => entregar(blocoTexto(t))
   const erro = (t: string): ReturnType<typeof blocoErro> => entregar(blocoErro(t))
 
+  /**
+   * "Uma vez só por situação" para as quatro seções situacionais da arquiteta
+   * (2026-09-10, item 18 do PONTOS-FRACOS-ARQUITETA.md) — chave da situação →
+   * slugs de atividade que já a receberam. O molde é o aviso de compactação
+   * (`contextoFoiPodado`, acima): lá quem garante o "uma vez" é quem PRODUZ o
+   * sinal (a ponte consome a flag e volta a `false`); aqui não há produtor
+   * externo — a situação é detectada aqui dentro, de novo a cada chamada — e
+   * por isso o "uma vez" precisa de memória própria. Por SLUG, não global: a
+   * mesma sessão pode viver várias atividades (uma concluída, outra aberta
+   * a seguir), e cada atividade que entra numa situação merece o bloco de
+   * novo — é conhecimento novo para ELA, não repetição da anterior.
+   *
+   * Vive no fecho de `criarFerramentasArquiteta`, então dura o processo da
+   * arquiteta (um `ponte-arquiteta.mjs` por sessão): reiniciar o processo
+   * esquece o que já foi avisado, e está certo esquecer — sessão nova é
+   * contexto novo, do mesmo jeito que `contextoFoiPodado` também zera.
+   */
+  const jaAvisadaSituacao: Record<string, Set<string>> = {}
+  function primeiraVez(chave: string, slug: string | undefined | null): boolean {
+    if (!slug) return false
+    const vistos = (jaAvisadaSituacao[chave] ??= new Set<string>())
+    if (vistos.has(slug)) return false
+    vistos.add(slug)
+    return true
+  }
+
+  /**
+   * Anexa uma seção situacional ao RETORNO de uma ferramenta da própria
+   * arquiteta — irmã de `anexarSituacional`, que anexa ao CONTRATO de uma
+   * sub-sessão (executor/revisor). Reusa `anexarSituacional` para o texto (é
+   * ele quem sabe ler `opts.situacionais` e devolver vazio quando a chave
+   * some do arquivo vivo); o que muda aqui é ONDE o texto entra — no último
+   * bloco do `content`, igual ao recado do Jean e ao aviso de compactação
+   * dentro de `entregar()`, acima. Dois mecanismos de anexar teria sido o
+   * segundo caminho que o pedido pediu para não abrir.
+   */
+  function comSituacional<R extends { content: Array<{ type: 'text'; text: string }> }>(
+    r: R,
+    chave: string
+  ): R {
+    const bloco = anexarSituacional(opts, chave)
+    if (!bloco) return r
+    const ultimo = r.content[r.content.length - 1]
+    if (ultimo) ultimo.text = `${ultimo.text}${bloco}`
+    return r
+  }
+
   return criarServidorEstrito({
     name: 'arquiteta',
     version: '0.1.0',
@@ -830,7 +910,16 @@ export function criarFerramentasArquiteta(
             if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
           }
           const r = atividades.iniciar(titulo, objetivo, ambiente, branch)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          if (!r.ok) return erro(r.mensagem)
+          const resultado = texto(r.mensagem)
+          // Situação `arquiteta:homolog` (item 18): revelada AQUI, na abertura,
+          // por dois sinais — `ambiente` preenchido (o sinal certo, ela mesma
+          // já declarou) ou o título/objetivo mencionando homolog/produção (o
+          // reforço, para quando ela ainda não preencheu — ver RE_HOMOLOG).
+          const eHomolog = ambiente !== undefined || RE_HOMOLOG.test(`${titulo} ${objetivo}`)
+          return eHomolog && primeiraVez('arquiteta:homolog', r.atividade?.slug)
+            ? comSituacional(resultado, 'arquiteta:homolog')
+            : resultado
         }
       ),
 
@@ -846,7 +935,16 @@ export function criarFerramentasArquiteta(
         },
         async ({ secao, texto: corpo }) => {
           const r = atividades.registrar(secao, corpo)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          if (!r.ok) return erro(r.mensagem)
+          const resultado = texto(r.mensagem)
+          // Segundo ponto onde `arquiteta:homolog` pode se revelar (item 18):
+          // a menção pode só aparecer quando ela registra a SPEC, não na
+          // abertura — mesmo texto, mesmo regex, mesma trava de "uma vez".
+          if (!RE_HOMOLOG.test(`${secao} ${corpo}`)) return resultado
+          const slug = atividades.obterAtiva()?.slug
+          return primeiraVez('arquiteta:homolog', slug)
+            ? comSituacional(resultado, 'arquiteta:homolog')
+            : resultado
         }
       ),
 
@@ -1043,9 +1141,18 @@ export function criarFerramentasArquiteta(
             texto: `${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}`
           })
           if (resposta.aprovado !== true) {
-            return texto(
+            const resultado = texto(
               `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo.`
             )
+            // Situação `arquiteta:gate-recusa` (item 18): revelada aqui — a
+            // recusa acabou de voltar. Uma vez por atividade: se o mesmo
+            // plano voltar a ser recusado depois de revisado, ela já sabe a
+            // regra ("SPEC e PLANO são LOOPS"); repetir o bloco a cada volta
+            // não ensina nada novo, só rouba orçamento das regras que valem
+            // sempre.
+            return primeiraVez('arquiteta:gate-recusa', a.slug)
+              ? comSituacional(resultado, 'arquiteta:gate-recusa')
+              : resultado
           }
           // A branch nasce ANTES de a atividade virar "executando" (ver o
           // comentário de criarBranchDaAtividade): se o git falhar, o estado
@@ -1365,9 +1472,16 @@ ${saida.value.resultado}`
               texto: `As fases ${conflitos.join(' e ')} colidiram no merge — elas foram aprovadas no plano como independentes. A arquiteta vai resolver com uma fase nova; se o mesmo par colidir de novo, ela volta ao gate.`
             })
           }
-          return texto(
+          const resultado = texto(
             `${relato.join('\n\n---\n\n')}${aviso}${notaIA}\n\n(Isto é o RELATO de cada executor — colha evidência POR FASE com observar_projeto antes de marcar_fase. O git diff do conjunto inteiro não diz qual fase fez o quê.)`
           )
+          // Situação `arquiteta:paralela` (item 18): revelada aqui — chegar
+          // até este ponto É a prova de que fases rodaram em paralelo nesta
+          // atividade. Uma vez por atividade: a segunda leva de fases
+          // paralelas do mesmo trabalho não precisa reouvir a regra.
+          return primeiraVez('arquiteta:paralela', atividadeAtiva?.slug)
+            ? comSituacional(resultado, 'arquiteta:paralela')
+            : resultado
         }
       ),
 
@@ -1584,7 +1698,36 @@ ${saida.value.resultado}`
           // e ver algo ruim.
           atividades.registrarObservacao()
           opts.emitir({ event: 'ferramenta-fim', saida: saida.slice(0, 4000), erro: false })
-          return texto(saida)
+          const resultado = texto(saida)
+
+          // Situação `arquiteta:consolidacao-pendencia` (item 18): revelada
+          // aqui quando a própria arquiteta checa o git e ele NÃO mostra o que
+          // ela esperava — dois sinais, os dois medidos, nenhum presumido:
+          //
+          //  1. Ela rodou `git status` e ele não voltou nada (`observar`
+          //     devolve o literal "(sem saída)" quando stdout+stderr vêm
+          //     vazios) — "não há o que commitar" na cara.
+          //  2. Ela apontou um caminho explícito (depois de "--") num
+          //     `git status`, e esse caminho é invisível ao git — mesma
+          //     medição que já serve o revisor (`caminhosInvisiveisAoGit`,
+          //     reusada, não duplicada).
+          //
+          // Sem essas duas condições não há sinal: um `cat` ou um `npm test`
+          // não fala de consolidação, e forçar a situação ali seria o
+          // gatilho frágil que o pedido pediu para não inventar.
+          const ehGitStatus = /^git\s+status\b/i.test(comando.trim())
+          let situacao = ehGitStatus && saida === '(sem saída)'
+          if (!situacao && ehGitStatus) {
+            const caminhos = caminhosApósDoisTracos(comando)
+            if (caminhos.length) {
+              situacao = (await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)).length > 0
+            }
+          }
+          if (!situacao) return resultado
+          const slug = atividades.obterAtiva()?.slug
+          return primeiraVez('arquiteta:consolidacao-pendencia', slug)
+            ? comSituacional(resultado, 'arquiteta:consolidacao-pendencia')
+            : resultado
         }
       ),
 
@@ -1734,7 +1877,47 @@ ${saida.value.resultado}`
           // O resumo termina com ambiente/branch/base (quando há) e o roteiro
           // de deploy — sempre TEXTO, nunca executado (Fase 6 do G.8.8a).
           const extra = `${a ? infoAmbiente(opts, a) : ''}${publicacao}\n\n${lerRoteiroDeploy(opts.projeto.pasta)}`
-          return texto(`${r.mensagem}${extra}`)
+          const respostaFinal = texto(`${r.mensagem}${extra}`)
+
+          // Situação `arquiteta:consolidacao-pendencia` (item 18): medida
+          // aqui, mecanicamente — nunca presumida do texto que ela escreveu em
+          // `consolidacao`, pelo mesmo motivo de `caminhosInvisiveisAoGit`:
+          // medir, não confiar em relato. Duas formas de medir, e a escolha
+          // entre elas importa:
+          //
+          //  - COM branch de ambiente (`a.branch`): conta os commits entre a
+          //    BASE do ambiente e a branch da atividade — zero é o sinal sem
+          //    ambiguidade de que nada foi commitado, porque a branch nasceu
+          //    exatamente dali (`criarBranchDaAtividade`, em `aprovar_plano`).
+          //    NÃO usa `git status` aqui: árvore limpa também é o resultado
+          //    normal de quem JÁ commitou tudo — confundir os dois faria esta
+          //    seção aparecer em toda conclusão bem-sucedida, o oposto de
+          //    "situacional".
+          //  - SEM branch de ambiente (atividade comum, sem isolamento): não
+          //    há uma base para medir "o que ESTA atividade commitou"
+          //    separado do histórico do projeto, então cai no que o próprio
+          //    contrato recomenda conferir — `git status --porcelain` vazio.
+          //    Aqui a ambiguidade (árvore limpa por já ter commitado tudo vs.
+          //    por não haver nada versionável) é real; é exatamente o que a
+          //    seção situacional existe para a arquiteta resolver, olhando.
+          let semNadaParaCommitar = false
+          if (a?.branch) {
+            const base = branchBaseDaAtividade(opts, a)
+            if (base) {
+              const aFrente = git(opts.projeto.pasta, [
+                'rev-list',
+                '--count',
+                `origin/${base}..${a.branch}`
+              ])
+              semNadaParaCommitar = aFrente.ok && aFrente.saida.trim() === '0'
+            }
+          } else {
+            const statusFinal = git(opts.projeto.pasta, ['status', '--porcelain'])
+            semNadaParaCommitar = statusFinal.ok && !statusFinal.saida
+          }
+          return semNadaParaCommitar && primeiraVez('arquiteta:consolidacao-pendencia', a?.slug)
+            ? comSituacional(respostaFinal, 'arquiteta:consolidacao-pendencia')
+            : respostaFinal
         }
       ),
 
