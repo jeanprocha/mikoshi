@@ -38,6 +38,8 @@ import { carregarFerramentasCustom } from './ferramentasCustom'
 import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { carregarPersona, frasesDeReconhecimento, sortearFrase } from './persona'
+import { EspeculacaoDeTurno, type ResultadoFinal } from './especulacao'
+import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
@@ -551,8 +553,16 @@ function alimentarFala(evt: MikoshiEvent): void {
  *    REPRODUTOR (não só o main) recusar áudio daquele turno que ainda
  *    esteja a caminho (10.1: `silenciar()` sozinho não deixava marca
  *    persistente; ver reprodutor.ts).
+ *
+ * 'especulacao' (G.10.9, docs/G10-CONVERSA.md §10.9): um turno adiantado que
+ * saiu errado (o texto mudou, ou o final não bateu com o que foi
+ * especulado) passa pela MESMA função — nunca um segundo mecanismo de
+ * interrupção. É o que garante, de graça, que uma especulação cancelada
+ * nunca termina de falar (o modo cortado por turno do reprodutor recusa o
+ * áudio que ainda estiver a caminho) mesmo que ela já tenha começado a
+ * sintetizar/tocar quando o cancelamento chega.
  */
-function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala'): void {
+function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): void {
   const turnoId = turnoDeVozAtual
   void agent?.interrupt()
   divisor.finalizar() // descarta o fragmento pendente — o retorno NUNCA é falado
@@ -566,6 +576,133 @@ function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala'): void {
     }
   }
   emitToRenderer({ kind: 'voz-silenciar', turnoCortado: turnoId })
+}
+
+// --- Especulação (G.10.9, docs/G10-CONVERSA.md §10.9) ----------------------
+// "Começar a pensar antes de ele terminar". O ESTADO e a DECISÃO de quando
+// especular moram em especulacao.ts (testável sem Electron, ver o comentário
+// do arquivo) — aqui só o fiação com o resto do app: mandar o turno de
+// verdade, cortar quando sair errado, e medir o desperdício.
+//
+// Liga por padrão; MIKOSHI_ESPECULACAO=0 desliga sem rebuildar (mesmo
+// padrão de MIKOSHI_MODEL/MIKOSHI_USAR_API, env.ts) — feature nova o
+// bastante (um turno disparado ANTES de ele confirmar que terminou de
+// falar) para merecer uma saída rápida enquanto o Jean mede se compensa no
+// uso real, sem precisar editar código.
+const ESPECULACAO_LIGADA = process.env.MIKOSHI_ESPECULACAO !== '0'
+const especulacao = new EspeculacaoDeTurno({ normalizar })
+
+/**
+ * Guardado no momento do CANCELAMENTO e consumido pelo próximo 'turn-done'
+ * que chegar (`medirDesperdicioEspeculacao`, ligada no MESMO funil `emit` de
+ * `criarAgente` que já processa todo evento do turno) — é o único jeito de
+ * medir o desperdício em CUSTO REAL, não estimado: o turno interrompido
+ * ainda emite 'turn-done' com o `custoDoTurno` do que já tinha sido gerado
+ * até `agent.interrupt()` (ver agent.ts, `handle()`, case 'result',
+ * `wasInterrupted`). Como só existe UM turno de cada vez nesta sessão (um
+ * `Query` só, ver agent.ts `consume()`/`userMessages()`), o 'turn-done'
+ * seguinte a um cancelamento É, sempre, o do turno cancelado — a mesma
+ * suposição de ordem estrita que `marcosVoz`/`turnoDeVozAtual` já fazem no
+ * resto deste arquivo.
+ */
+let especulacaoCancelamentoPendente: {
+  tamanhoEspeculado: number
+  tamanhoAoCancelar: number
+  tempoAteCancelarMs: number
+} | null = null
+
+/** O que já foi mandado ao agente estava errado — corta (reusa `cortar()`, nunca um segundo caminho) e guarda o que falta para medir o custo real. */
+function cancelarEspeculacao(tamanhoEspeculado: number, tamanhoAoCancelar: number, tempoAteCancelarMs: number): void {
+  cortar('especulacao')
+  especulacaoCancelamentoPendente = { tamanhoEspeculado, tamanhoAoCancelar, tempoAteCancelarMs }
+}
+
+/**
+ * Fecha o log 'especulacao' de uma especulação CANCELADA com o custo real do
+ * turno interrompido. Ligada no mesmo funil `emit` que já processa
+ * `alimentarFala`/`reconhecimentoImediato` para todo evento do agente (ver
+ * `criarAgente`, mais abaixo) — nunca um segundo lugar escutando 'turn-done'.
+ */
+function medirDesperdicioEspeculacao(evt: MikoshiEvent): void {
+  if (evt.kind !== 'turn-done' || !especulacaoCancelamentoPendente) return
+  const pendente = especulacaoCancelamentoPendente
+  especulacaoCancelamentoPendente = null
+  auditoria.write('especulacao', {
+    resultado: 'cancelada',
+    tamanhoEspeculado: pendente.tamanhoEspeculado,
+    tamanhoAoCancelar: pendente.tamanhoAoCancelar,
+    tempoAteCancelarMs: pendente.tempoAteCancelarMs,
+    custoDoTurnoUsd: evt.custoDoTurno
+  })
+}
+
+// --- Backchannel (G.10.10, docs/G10-CONVERSA.md §10.10) --------------------
+// Um "mm-hmm" curto enquanto ele ainda fala uma frase longa. O GATILHO
+// (tempo de fala + "ainda não terminou" do Smart Turn v2) mora em
+// gravador.ts — ele não sabe nada de mudo/discreto/persona, só PEDE
+// (`onBackchannel`, ver useMikoshiRuntime.ts). A DECISÃO (mudo, discreto,
+// qual frase) é pura, em backchannel.ts (`decidirBackchannel`) — mesmo
+// motivo de especulacao.ts: testável sem subir o Electron.
+//
+// Liga por padrão; MIKOSHI_BACKCHANNEL=0 desliga sem rebuildar (mesmo
+// padrão de ESPECULACAO_LIGADA acima) — outra fala nova dela (por cima
+// dele, sem ele ter pedido nada) que vale medir antes de virar permanente.
+const BACKCHANNEL_LIGADO = process.env.MIKOSHI_BACKCHANNEL !== '0'
+let proximoBackchannelId = 1
+let ultimaFraseBackchannel: string | null = null
+
+/**
+ * Fala a interjeição — chamada pelo canal 'voz:backchannel' (só-local, ver
+ * CANAIS_SO_LOCAIS), pedido pelo gravador.ts via useMikoshiRuntime.ts. O
+ * renderer já filtrou o único estado que só ELE sabe (ela já estar falando
+ * agora — ver o comentário em useMikoshiRuntime.ts); mudo e discreto são
+ * checados aqui, fonte de verdade (`decidirBackchannel`).
+ *
+ * De propósito NÃO passa por `enviarAoAgente`/`novoTurnoDeVoz`: um
+ * backchannel nunca é um turno, e reatribuir `turnoDeVozAtual` aqui trocaria
+ * o dono das sentenças que uma especulação (G.10.9) ou uma resposta normal
+ * ainda estejam gerando em paralelo. Ganha um id só seu, fora da fila por
+ * turno de voice.ts (mesmo espírito do turnoId '_solto' que `voice.falar`
+ * já usa para chamadas soltas).
+ *
+ * LIMITE HONESTO (risco aceito, não resolvido — o mesmo espírito do "TTS
+ * lendo frase truncada" registrado no commit da 10.7/10.8): o cancelamento
+ * de eco do Chromium está desligado de propósito (mesmo motivo de sempre,
+ * ver o topo de escuta.ts) — se o Jean não estiver de fone, este áudio pode
+ * vazar de volta pelo microfone ENQUANTO ele ainda fala, e entrar como uma
+ * palavra a mais dentro da MESMA transcrição (STT por bloco único — não há
+ * como recortar um trecho de PCM no meio, fora do escopo desta entrega). A
+ * mitigação é a escolha das frases: interjeições de uma palavra só ("hum",
+ * "sei") quase nunca mudam o sentido de um comando mesmo se grudarem no
+ * meio dele. E o caso comum nem tem caminho de vazamento: ele "trabalha
+ * sozinho e de fone" (ver o topo de escuta.ts) — a voz sai direto no ouvido
+ * dele, nunca passa pelo ar até o microfone.
+ */
+async function falarBackchannel(): Promise<void> {
+  if (!voz?.pronto) return
+  const persona = carregarPersona(baseDir, sementeDir, auditoria)
+  const decisao = decidirBackchannel({
+    ligado: BACKCHANNEL_LIGADO,
+    mudo,
+    vozPronta: voz.pronto,
+    discreto: contexto?.discreto ?? false,
+    persona,
+    ultimaFrase: ultimaFraseBackchannel
+  })
+  if (!decisao.falar) return
+  ultimaFraseBackchannel = decisao.frase
+  const turnoId = `backchannel-${proximoBackchannelId++}`
+  escuta?.registrarFalaIniciada(decisao.frase, Date.now()) // o MESMO texto que vai para o TTS alimenta o filtro de eco — nunca uma cópia nova
+  try {
+    const { audio, format } = await voz.falar(decisao.frase, turnoId)
+    emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format, turnoId, sentenca: decisao.frase })
+    auditoria.write('backchannel', { frase: decisao.frase })
+  } catch (err) {
+    auditoria.write('voz-fala-erro', {
+      erro: err instanceof Error ? err.message : String(err),
+      trecho: decisao.frase.slice(0, 80)
+    })
+  }
 }
 
 /**
@@ -1162,6 +1299,7 @@ ${aviso.texto}`,
         registrador?.observar(evt)
         alimentarFala(evt)
         reconhecimentoImediato(evt)
+        medirDesperdicioEspeculacao(evt) // G.10.9: fecha o log 'especulacao' cancelada com o custo real do turno interrompido
         emitToRenderer(evt)
       }
     })
@@ -1440,11 +1578,52 @@ ${aviso.texto}`,
       try {
         const r = await voz.transcreverParcial(id, Buffer.from(pcm).toString('base64'), final === true)
         if (!final) {
-          if (r.parcial) emitToRenderer({ kind: 'voz-transcrito-parcial', texto: r.parcial })
+          if (r.parcial) {
+            emitToRenderer({ kind: 'voz-transcrito-parcial', texto: r.parcial })
+            // G.10.9 (docs/G10-CONVERSA.md §10.9): o texto fixado estabilizou
+            // (ou mudou, cancelando o que estava em voo) — ver especulacao.ts.
+            if (ESPECULACAO_LIGADA) {
+              const resultadoParcial = especulacao.avaliarParcial(id, r.parcial)
+              if (resultadoParcial.tipo === 'disparar') {
+                enviarAoAgente(resultadoParcial.texto, true)
+                auditoria.write('especulacao', { resultado: 'disparada', tamanho: resultadoParcial.texto.length })
+              } else if (resultadoParcial.tipo === 'cancelar') {
+                cancelarEspeculacao(
+                  resultadoParcial.textoAnterior.length,
+                  r.parcial.length,
+                  resultadoParcial.tempoAteCancelarMs
+                )
+              }
+            }
+          }
           return
         }
         if (marcosVoz) marcosVoz.textoProntoEm = Date.now()
         const texto = (r.texto ?? '').trim()
+
+        // G.10.9: resolve qualquer especulação DESTA MESMA fala antes de
+        // decidir o que fazer com o texto final. 'aproveitada' quer dizer
+        // que o turno já está rodando (não manda de novo); 'cancelada' já
+        // cortou o turno errado (dentro de `cancelarEspeculacao`), e o texto
+        // CERTO segue pelo caminho normal logo abaixo, como se não houvesse
+        // especulação nenhuma.
+        const resultadoEspeculacao: ResultadoFinal = ESPECULACAO_LIGADA
+          ? especulacao.resolverFinal(id, texto)
+          : { tipo: 'sem-especulacao' }
+        if (resultadoEspeculacao.tipo === 'aproveitada') {
+          auditoria.write('especulacao', {
+            resultado: 'aproveitada',
+            tamanho: texto.length,
+            ganhoMs: resultadoEspeculacao.ganhoMs
+          })
+        } else if (resultadoEspeculacao.tipo === 'cancelada') {
+          cancelarEspeculacao(
+            resultadoEspeculacao.textoEspeculado.length,
+            texto.length,
+            resultadoEspeculacao.tempoAteCancelarMs
+          )
+        }
+
         if (!texto) {
           emitToRenderer({ kind: 'voz-transcrito', texto: '' })
           marcosVoz = null
@@ -1458,10 +1637,27 @@ ${aviso.texto}`,
           return
         }
         emitToRenderer({ kind: 'voz-transcrito', texto })
-        enviarAoAgente(texto, true)
+        // 'aproveitada': não manda de novo — o turno especulado já está
+        // rodando com este MESMO texto. Qualquer outro caso (sem
+        // especulação, ou cancelada — já foi cortada acima) segue como
+        // sempre.
+        if (resultadoEspeculacao.tipo !== 'aproveitada') enviarAoAgente(texto, true)
       } catch (err) {
         marcosVoz = null
-        if (final) emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
+        if (final) {
+          // G.10.9: a transcrição do bloco final falhou — se havia
+          // especulação desta fala em voo, não há como confirmar se ela
+          // acertou. Mais seguro cancelar (calar o que já estava rodando)
+          // do que deixar uma resposta não confirmada escapar pela boca dela.
+          if (ESPECULACAO_LIGADA) {
+            const pendente = especulacao.emVooAgora
+            if (pendente?.audioId === id) {
+              especulacao.descartar(id)
+              cancelarEspeculacao(pendente.texto.length, 0, Date.now() - pendente.iniciadoEm)
+            }
+          }
+          emitToRenderer({ kind: 'error', message: `Voz: ${String(err)}` })
+        }
         // pedaço parcial que falha não vira erro na UI: o bloco final ainda chega
       }
     },
@@ -1555,6 +1751,14 @@ ${aviso.texto}`,
       }
     },
 
+    // G.10.10 (docs/G10-CONVERSA.md §10.10): o gravador.ts (via
+    // useMikoshiRuntime.ts) já filtrou o único estado que só ele sabe (ela
+    // já estar falando) — aqui é onde mudo/discreto/persona decidem de
+    // verdade (ver `falarBackchannel`).
+    'voz:backchannel': () => {
+      void falarBackchannel()
+    },
+
     'voz:pc-capturado': (payload) => {
       const dados = (payload ?? {}) as { id: string; pcm: Uint8Array | null }
       percepcao?.entregarAudio(dados.id, dados.pcm ? Buffer.from(dados.pcm) : null)
@@ -1618,6 +1822,7 @@ ${aviso.texto}`,
     'voz:audio',
     'voz:audio-parcial',
     'voz:ambiente',
+    'voz:backchannel',
     'voz:pc-capturado',
     'voz:sentenca-tocada',
     'config:autostart',

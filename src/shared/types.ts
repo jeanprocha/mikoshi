@@ -244,6 +244,18 @@ export type MikoshiApi = {
    * serem só-locais, ver CANAIS_SO_LOCAIS em index.ts).
    */
   perguntarFimDeTurno?: (pcm: ArrayBuffer) => Promise<boolean>
+  /**
+   * G.10.10 (docs/G10-CONVERSA.md §10.10, backchannel): pede um "mm-hmm"
+   * curto — o gravador.ts já decidiu QUANDO vale a pena pedir (tempo de
+   * fala + o Smart Turn v2 confirmando que ele ainda não terminou); quem
+   * recebe (`falarBackchannel`, index.ts) decide SE de verdade fala (mudo,
+   * discreto, qual frase da persona). Sem resposta — dispara e segue, como
+   * `enviarAmbiente`: se a Mikoshi ficar calada desta vez (mudo, discreto,
+   * sem frase na persona), não há nada para o chamador fazer com isso.
+   * Opcional: só a Ilha (IPC) implementa — mesmo motivo de
+   * `perguntarFimDeTurno` (a mesa não tem sidecar/persona por perto).
+   */
+  pedirBackchannel?: () => void
   /** Devolve ao main o áudio do PC que a Mikoshi pediu para escutar. */
   responderCapturaPc: (id: string, pcm: ArrayBuffer | null) => void
   /** Liga/desliga a fala da Mikoshi. */

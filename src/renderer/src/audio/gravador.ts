@@ -18,6 +18,14 @@
  *   quando surge fala, captura a frase inteira e entrega para o main decidir
  *   se começava com "Mikoshi". É a wake word — sem serviço externo: o próprio
  *   Whisper local reconhece o nome.
+ *
+ * G.10.9/G.10.10 (docs/G10-CONVERSA.md §10.9/§10.10) acrescentaram dois
+ * CALLBACKS, os dois só no modo EXPLÍCITO (ver os comentários deles):
+ * `onParcial` já existia (fase 8a) e agora também alimenta a decisão de
+ * ESPECULAR um turno adiantado (`especulacao.ts`, chamado de index.ts, não
+ * daqui — este arquivo só entrega o texto parcial, não decide nada sobre
+ * turno); e `onBackchannel`, novo, PEDE um "mm-hmm" quando o Smart Turn v2
+ * confirma que ele ainda não terminou de falar (`considerarBackchannel`).
  */
 
 const TAXA = 16000
@@ -69,6 +77,19 @@ const FATOR_SUSTENTAR = 1.6
 // Fase 8a: de quanto em quanto tempo um pedaço da fala em andamento (modo
 // explícito) sai para o sidecar aquecer a transcrição antes do fim da fala.
 const PEDACO_PARCIAL_MS = 1000
+
+// G.10.10 (docs/G10-CONVERSA.md §10.10, backchannel): tempo mínimo de fala
+// (contado do INÍCIO desta gravação, não do último som) antes de um "mm-hmm"
+// valer a pena — frase curta não precisa de incentivo. Mais que o dobro do
+// TETO_ESPERA_SEMANTICA_MS (2s) de puro silêncio: a conta é "tempo falado o
+// bastante para ele notar o silêncio dela e se perguntar se ainda está
+// sendo ouvido", não um número medido (isso só se prova ao vivo).
+const BACKCHANNEL_MIN_FALA_MS = 4000
+// Intervalo mínimo entre dois backchannels SEGUIDOS — de falas DIFERENTES,
+// não só desta: sem isto, uma sequência de frases longas uma atrás da outra
+// viraria um "hum" a cada uma, o tique que a persona já evita para o humor
+// ("não escala e não vira hábito", ponte/persona.md). Generoso de propósito.
+const BACKCHANNEL_INTERVALO_MIN_MS = 20_000
 
 // Sem nenhuma fala detectada, encerra sozinho e descarta — evita mandar
 // silêncio (ou o áudio de um vídeo) para transcrever.
@@ -127,6 +148,13 @@ export class Gravador {
   private silencioJaPerguntado = false
   private detectorFalhou = false
 
+  // G.10.10 (backchannel) — `backchannelDisparadoNestaFala` é o teto de UM
+  // por fala, resetado a cada `comecarCaptura`; `ultimoBackchannelEm` NÃO é
+  // resetado por fala de propósito — é o que faz o intervalo mínimo valer
+  // ENTRE falas diferentes, não só dentro de uma (ver BACKCHANNEL_INTERVALO_MIN_MS).
+  private backchannelDisparadoNestaFala = false
+  private ultimoBackchannelEm = -Infinity
+
   constructor(
     /**
      * `bandas` é um proxy BARATO de grave/agudo (taxa de cruzamento por
@@ -161,7 +189,18 @@ export class Gravador {
      * que o teste seco, `scripts/testar-fim-de-turno.mjs`, injeta com um
      * detector falso, sem GPU nem sidecar).
      */
-    private detectorFimDeTurno?: (pcm16: ArrayBuffer) => Promise<boolean>
+    private detectorFimDeTurno?: (pcm16: ArrayBuffer) => Promise<boolean>,
+    /**
+     * G.10.10 (docs/G10-CONVERSA.md §10.10): PEDE um backchannel — não fala
+     * nada sozinho. Este arquivo só decide QUANDO (tempo de fala + o Smart
+     * Turn v2 dizendo "ainda não terminou", ver `considerarBackchannel`);
+     * quem decide SE de verdade vira áudio (mudo, discreto, ela já estar
+     * falando) é quem recebe o pedido (useMikoshiRuntime.ts/index.ts) — este
+     * arquivo não sabe nada disso. Opcional: sem ele, nenhum backchannel é
+     * pedido (é o que o teste seco, `scripts/testar-backchannel.mjs`,
+     * confere sem injetar nada).
+     */
+    private onBackchannel?: () => void
   ) {}
 
   /** Há uma gravação explícita em andamento? */
@@ -371,9 +410,15 @@ export class Gravador {
         // silêncio que já não existe mais — ignora (o próximo silêncio,
         // se houver, pergunta de novo).
         if (this.ultimoSomEm !== somNoMomentoDaPergunta) return
-        if (completo) this.parar()
-        // completo === false: nada a fazer — o teto absoluto e um eventual
-        // próximo silêncio (depois de nova fala) cuidam do resto.
+        if (completo) {
+          this.parar()
+          return
+        }
+        // G.10.10: "não terminou" é exatamente o sinal que o backchannel
+        // espera — ela SABE (não chuta) que ele ainda está falando. O teto
+        // absoluto e um eventual próximo silêncio continuam cuidando do
+        // resto.
+        this.considerarBackchannel()
       })
       .catch(() => {
         // Falha do detector (modelo indisponível, IPC caiu, timeout): cai
@@ -382,6 +427,39 @@ export class Gravador {
         this.perguntandoSemantico = false
         this.detectorFalhou = true
       })
+  }
+
+  /**
+   * G.10.10 (docs/G10-CONVERSA.md §10.10) — chamado só quando o Smart Turn
+   * v2 acabou de confirmar "não terminou" (ver `perguntarSemantico`, acima).
+   *
+   * Escopo: só a fala EXPLÍCITA (Ctrl+Espaço) — mesmo escopo de 10.9
+   * (especulacao.ts). Na escuta AMBIENTE ainda não se sabe se aquela fala é
+   * PARA ELA (vídeo, outra pessoa, ele pensando alto); um "mm-hmm" em cima
+   * disso seria exatamente o que a persona já proíbe ("Quando falar",
+   * ponte/persona.md: "o que ela nunca faz aqui: responder a uma fala que
+   * claramente não é dele").
+   *
+   * Critério de disparo: tempo de fala (do INÍCIO desta gravação) já passou
+   * de `BACKCHANNEL_MIN_FALA_MS` E o intervalo desde o ÚLTIMO backchannel —
+   * de QUALQUER fala, não só desta — passou de
+   * `BACKCHANNEL_INTERVALO_MIN_MS`. Teto PRÓPRIO por fala:
+   * `backchannelDisparadoNestaFala` garante no máximo um.
+   *
+   * Só PEDE (`onBackchannel`) — quem decide se vira áudio de verdade
+   * (mudo, discreto, ela já estar falando) é quem recebe o pedido; este
+   * arquivo não sabe nada disso, mesma separação de sempre entre captura e
+   * decisão de negócio.
+   */
+  private considerarBackchannel(): void {
+    if (this.modo !== 'explicito') return
+    if (!this.onBackchannel || this.backchannelDisparadoNestaFala) return
+    const agora = performance.now()
+    if (agora - this.inicioEm < BACKCHANNEL_MIN_FALA_MS) return
+    if (agora - this.ultimoBackchannelEm < BACKCHANNEL_INTERVALO_MIN_MS) return
+    this.backchannelDisparadoNestaFala = true
+    this.ultimoBackchannelEm = agora
+    this.onBackchannel()
   }
 
   /** Últimos ~JANELA_SEMANTICA_S segundos de `pedacos`, em PCM16 — o Smart Turn v2 olha só a CAUDA da fala (ver a constante). */
@@ -465,6 +543,9 @@ export class Gravador {
     this.perguntandoSemantico = false
     this.silencioJaPerguntado = false
     this.detectorFalhou = false
+    // G.10.10: teto de UM backchannel por fala — `ultimoBackchannelEm` NÃO
+    // reseta aqui de propósito (ver o comentário do campo, mais acima).
+    this.backchannelDisparadoNestaFala = false
     this.timer = setTimeout(() => this.parar(), MAX_MS)
   }
 

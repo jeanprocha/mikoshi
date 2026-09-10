@@ -25,6 +25,10 @@ const mikoshi: MikoshiApi = {
   // types.ts) — o main usa `ipcMain.handle`, não o `despacho`/`ipcMain.on`
   // genérico que trata todo o resto (main/index.ts).
   perguntarFimDeTurno: (pcm) => ipcRenderer.invoke('voz:fim-de-turno', new Uint8Array(pcm)),
+  // G.10.10: sem resposta — dispara e segue, como enviarAmbiente/enviarAudio.
+  pedirBackchannel: () => {
+    ipcRenderer.send('voz:backchannel')
+  },
   responderCapturaPc: (id, pcm) => {
     ipcRenderer.send('voz:pc-capturado', { id, pcm: pcm ? new Uint8Array(pcm) : null })
   },

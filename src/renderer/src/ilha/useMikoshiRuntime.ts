@@ -87,6 +87,10 @@ export function useMikoshiRuntime(): {
     // `perguntarFimDeTurno` (ver o comentário do tipo em types.ts); a mesa
     // (WS) não tem sidecar por perto para perguntar.
     const suportaFimDeTurno = typeof transporteIpc.perguntarFimDeTurno === 'function'
+    // G.10.10 (docs/G10-CONVERSA.md §10.10): idem — só a Ilha (IPC) tem o
+    // sidecar/persona por perto para decidir e falar um backchannel (ver o
+    // comentário do tipo em types.ts).
+    const suportaBackchannel = typeof transporteIpc.pedirBackchannel === 'function'
     const g = new Gravador(
       // [orb hiberna — 7.8.2] o 2º parâmetro (bandas) alimentava só o orb.
       (rms) => {
@@ -108,7 +112,23 @@ export function useMikoshiRuntime(): {
       suportaParcial
         ? (id, pcmParcial) => transporteIpc.enviarAudioParcial(id, pcmParcial, false)
         : undefined,
-      suportaFimDeTurno ? (pcm) => transporteIpc.perguntarFimDeTurno!(pcm) : undefined
+      suportaFimDeTurno ? (pcm) => transporteIpc.perguntarFimDeTurno!(pcm) : undefined,
+      // G.10.10: o único estado que só o RENDERER sabe (ela já estar
+      // falando agora, `Reprodutor.falando`) é checado AQUI, antes de pedir
+      // ao main — que não tem esse estado (ver o comentário de
+      // `falarBackchannel` em index.ts). mudo/discreto são checados lá,
+      // fonte de verdade: NÃO checados aqui via `useState` (`mudo`, mais
+      // abaixo) de propósito — este `Gravador` é criado uma vez só (o `if
+      // (!gravadorRef.current)` acima), e um valor de estado capturado nesse
+      // instante ficaria congelado no que era quando a ilha abriu, nunca
+      // acompanhando um toggle depois. `reprodutorRef.current` não tem esse
+      // problema: é uma ref, sempre lida ao vivo na hora da chamada.
+      suportaBackchannel
+        ? () => {
+            if (reprodutorRef.current?.falando) return
+            transporteIpc.pedirBackchannel!()
+          }
+        : undefined
     )
     const salvo = localStorage.getItem(CHAVE_MIC)
     if (salvo) void g.definirDispositivo(salvo).catch(() => {})
