@@ -6,7 +6,7 @@
 
 Mudou o processo principal e o de voz, então nada disso vale sem reabrir.
 
-- [ ] **Ouvir a voz nova antes de reabrir**: `start voice/samples/voz-nova/ouvir.html`. São nove frases em três versões: a de hoje, só a mistura, e a combinação final (mistura `af_nova` 0,15 + velocidade 0,85). Se a combinação desagradar, `MIKOSHI_KOKORO_MIX=""` volta para a `pf_dora` pura sem build.
+- [ ] **Ouvir a voz nova antes de reabrir**: `start voice/samples/voz-nova/ouvir.html`. São nove frases em três versões: a de hoje, só a mistura, e a combinação final (mistura `af_nova` 0,15, velocidade 1,0). Se a combinação desagradar, `MIKOSHI_KOKORO_MIX=""` volta para a `pf_dora` pura sem build.
 - [ ] **Cinco perguntas seguidas sem dizer o nome dela** → esperar cinco respostas. É o caso exato que falhou quando o teto de interrupções estava no lugar errado.
 - [ ] **Falar "Mikoshi" no meio de uma resposta longa e ficar 30 segundos em silêncio** → ela não pode voltar a falar sozinha. Repetir com Ctrl+Alt+P e com o botão de parar.
 - [ ] **Perguntar "o que você tinha acabado de dizer?" logo depois de cortar** → ela deve reconhecer só o que você ouviu de fato.
@@ -24,8 +24,13 @@ Mudou o processo principal e o de voz, então nada disso vale sem reabrir.
 
 Isso é contrato do projeto, não esquecimento: `~/Mikoshi/persona.md` e `/home/jean/metodologia.md` são seus, e a máquina nunca os reescreve.
 
-- [ ] **`## Backchannel`** de `ponte/persona.md` → `~/Mikoshi/persona.md`. **Sem isso o backchannel nasce mudo**, de propósito.
-- [ ] **`## Quando falar`** de `ponte/persona.md` → idem (é a regra da escuta permanente).
+- [ ] **A persona nova chega por um comando, não por colagem.** São quatro seções esperando: a personalidade nova (a colega que se acha, e as referências de game, Marvel e técnica), `## Quando falar` e `## Backchannel`.
+
+  ```bash
+  npm run persona -- --diff
+  ```
+
+  Mostra seção por seção o que a semente tem e o seu arquivo vivo não tem, sem alterar nada. Depois de olhar, `npm run persona -- --aplicar` acrescenta só o que falta, faz backup antes, e **nunca toca no que você editou** (seção que existe nos dois com texto diferente aparece no diff e fica como está, porque a decisão é sua). Sem isso, o backchannel continua mudo e a personalidade nova não vale.
 - [ ] **O contrato recortado** → `/home/jean/metodologia.md` na VPS. Veja o diff antes, sem aplicar nada: `node scripts/contar-instrucoes.mjs --diff-vps`.
 
 ## 4. Contas, chaves e domínio
