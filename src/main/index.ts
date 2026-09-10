@@ -18,6 +18,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
 import { BriefingManha } from './briefingManha'
+import { criarBuscaGoogle } from './buscaGoogle'
 import { configurarAutenticacao, type ModoAuth } from './env'
 import { AuditLog } from './logger'
 import { detectarChamado, normalizar } from './chamado'
@@ -67,6 +68,9 @@ const lembretesPath = join(baseDir, 'lembretes.json')
 // [orb hiberna — 7.8.2] const hudConfigPath = join(baseDir, 'hud.json')
 const tokenTestePath = join(baseDir, 'teste-token.txt')
 const auditoria = new AuditLog(logDir)
+// buscar_no_google (incidente do Athletico Paranaense, 2026-09-09): a chave
+// vive em ~/Mikoshi/serper-token.txt, lida uma vez por `buscaGoogle.ts`.
+const buscaGoogle = criarBuscaGoogle({ baseDir, log: auditoria })
 
 // UMA MENTE (docs/G9-CABINE.md §3, Fase 6/7a do G.9) — a VPS que espelha
 // memória e persona é a mesma que a cabine/conversa usam (sincronizarMente.ts,
@@ -1114,7 +1118,8 @@ ${aviso.texto}`,
     trabalho,
     sementeDir,
     () => mensagemDoTurno,
-    iniciativas
+    iniciativas,
+    buscaGoogle
   )
 
   /**

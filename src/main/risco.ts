@@ -158,7 +158,16 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // `mcp__mikoshi__` desconhecida = irreversível) e sempre pede o cartão de
   // confirmação, mostrando o texto exato — que é o comportamento certo, e
   // não um esquecimento.
-  'mcp__mikoshi__listar_sessoes_claude_code'
+  'mcp__mikoshi__listar_sessoes_claude_code',
+
+  // buscar_no_google (2026-09-09, docs do incidente do Athletico Paranaense):
+  // leitura pura, mesmo argumento de WebSearch/WebFetch em FERRAMENTAS_LIVRES
+  // — consulta a serper.dev e devolve o resultado; nunca escreve nada, nem
+  // aqui nem do lado de fora. Nativa (não é custom em ~/Mikoshi/ferramentas/)
+  // porque é capacidade permanente da Mikoshi, não algo que ela inventou em
+  // runtime — por isso mora aqui, versionada e classificada, como qualquer
+  // outra ferramenta desta lista.
+  'mcp__mikoshi__buscar_no_google'
 ])
 
 const FERRAMENTAS_DE_ARQUIVO = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])

@@ -2,6 +2,7 @@ import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { basename } from 'path'
 import { z } from 'zod'
 import type { MikoshiEvent } from '../shared/types'
+import type { ServicoBuscaGoogle } from './buscaGoogle'
 import { enviarAoClaudeCode, listarSessoesClaudeCode } from './claudeCode'
 import type { ComputadorService } from './computador'
 import { registrar } from './confirmacoes'
@@ -94,7 +95,9 @@ export function criarFerramentas(
    */
   ultimaMensagemDoJean: () => string,
   /** Iniciativa com orçamento (docs/G9-CABINE.md §4 9.6) — diário e fila da volta. */
-  iniciativas: IniciativasService
+  iniciativas: IniciativasService,
+  /** Google de verdade via serper.dev (buscaGoogle.ts) — o incidente do Athletico Paranaense. */
+  buscaGoogle: ServicoBuscaGoogle
 ) {
   // A CABINE (docs/G9-CABINE.md, item 9.2 — Fase 3 do G.9; ferramentas
   // extraídas para ferramentasCabine.ts na Fase 7a): o computador DELA na
@@ -1015,6 +1018,28 @@ export function criarFerramentas(
         async ({ texto }) => {
           iniciativas.guardarParaAVolta(texto)
           return { content: [{ type: 'text' as const, text: 'Guardado para quando o Jean voltar.' }] }
+        }
+      ),
+
+      tool(
+        'buscar_no_google',
+        'Busca o resultado REAL do Google (via serper.dev — não é um resumo nem uma aproximação). Prefira esta ferramenta a WebSearch para pergunta FACTUAL sobre o mundo real: resultado de jogo, data de evento, preço, versão de software, quem é alguém, notícia recente. WebSearch continua valendo para pesquisa ampla/exploratória e como reserva se esta falhar (ela mesma avisa quando isso acontece). A resposta traz a "resposta direta" do Google no topo quando existir, e a data de cada resultado quando o Google souber — confira sempre se a fonte fala do mesmo assunto perguntado antes de afirmar algo.',
+        {
+          consulta: z
+            .string()
+            .min(2)
+            .describe('O que buscar, como uma busca de verdade no Google (não uma pergunta em linguagem natural longa).'),
+          numero: z
+            .number()
+            .int()
+            .min(1)
+            .max(20)
+            .optional()
+            .describe('Quantos resultados trazer. Padrão 8 — só suba se a primeira busca não bastar.')
+        },
+        async ({ consulta, numero }) => {
+          const texto = await buscaGoogle.buscar(consulta, numero)
+          return { content: [{ type: 'text' as const, text: texto }] }
         }
       ),
 
