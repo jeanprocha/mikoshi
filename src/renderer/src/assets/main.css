@@ -3,6 +3,41 @@
 @import '@fontsource/rajdhani/600.css';
 @import '@fontsource/share-tech-mono/400.css';
 
+/* G.11 (docs/G11-LINHA-DE-PASSOS.md §2): a matéria do painel de máquina.
+   Fonte única dos tokens — ilha, chat e mesa leem daqui. */
+:root {
+  --mk-vazio: #0c0c0e;
+  --mk-mostrador: #0a0a0b;
+  --mk-painel: #1a1a1c;
+  --mk-painel-borda: #2a2a2e;
+  --mk-tecla: #232326;
+  --mk-tecla-borda: #2f2f33;
+  --mk-tecla-sombra: #141416;
+  --mk-cartao: #141416;
+  --mk-ferro: #3f3f46;
+  --mk-ocioso: #52525b;
+  --mk-discreto: #71717a;
+  --mk-rotulo: #a1a1aa;
+  --mk-prata: #d4d4d8;
+  --mk-texto: #f4f4f5;
+  --mk-ciano: #38c3f5;
+  --mk-ciano-claro: #7df0ff;
+  --mk-ciano-solido: #0e7490;
+  --mk-ciano-fundo: #0a4f5f;
+  --mk-verde: #34d17b;
+  --mk-laranja: #ff8130;
+  --mk-laranja-fundo: #a24d14;
+  --mk-vermelho: #ff3b3b;
+  --mk-dourado: #f2c94c;
+  --mk-veu: rgba(0, 0, 0, 0.55);
+  --mk-raio-painel: 6px;
+  --mk-raio-tecla: 4px;
+  --mk-raio-mostrador: 3px;
+  --mk-raio-balao: 12px;
+  --mk-prosa: 'Rajdhani', system-ui, 'Segoe UI', sans-serif;
+  --mk-dado: 'Share Tech Mono', ui-monospace, Consolas, monospace;
+}
+
 html,
 body,
 #root {

@@ -1,32 +1,49 @@
 ---
 name: Mikoshi
-description: A camada de sobreposição de uma assistente que mora no PC — invisível até ter algo a dizer.
+description: A camada de sobreposição de uma assistente que mora no PC — um painel de máquina que só aparece quando é chamado.
 colors:
   veu: "rgba(0, 0, 0, 0.55)"
   ciano-sinal: "#38c3f5"
   ciano-claro: "#7df0ff"
   ciano-solido: "#0e7490"
-  ciano-solido-hover: "#0891b2"
+  ciano-fundo: "#0a4f5f"
   verde-feito: "#34d17b"
   laranja-espera: "#ff8130"
+  laranja-fundo: "#a24d14"
   vermelho-alarme: "#ff3b3b"
   dourado-trabalho: "#f2c94c"
-  vazio: "#09090b"
-  carvao: "#18181b"
-  grafite: "#27272a"
+  vazio: "#0c0c0e"
+  mostrador: "#0a0a0b"
+  painel: "#1a1a1c"
+  painel-borda: "#2a2a2e"
+  tecla: "#232326"
+  tecla-borda: "#2f2f33"
+  tecla-sombra: "#141416"
+  cartao: "#141416"
+  campo: "#0f0f11"
+  pendencia-borda: "#4a3018"
   ferro: "#3f3f46"
   cinza-ocioso: "#52525b"
   cinza-discreto: "#71717a"
   cinza-rotulo: "#a1a1aa"
   prata: "#d4d4d8"
   texto: "#f4f4f5"
+  balao-fundo: "rgba(56, 195, 245, 0.14)"
+  balao-borda: "rgba(56, 195, 245, 0.28)"
+  balao-texto: "#e6f8ff"
 typography:
-  display:
+  mostrador:
     fontFamily: "Share Tech Mono, monospace"
-    fontSize: "18px"
+    fontSize: "22px"
     fontWeight: 400
     lineHeight: 1.2
-    letterSpacing: "0.025em"
+    letterSpacing: "0.12em"
+  fala:
+    fontFamily: "Rajdhani, system-ui, Segoe UI, sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.55
+    letterSpacing: "normal"
   title:
     fontFamily: "Rajdhani, system-ui, Segoe UI, sans-serif"
     fontSize: "14px"
@@ -37,39 +54,45 @@ typography:
     fontFamily: "Rajdhani, system-ui, Segoe UI, sans-serif"
     fontSize: "14px"
     fontWeight: 400
-    lineHeight: 1.625
+    lineHeight: 1.5
     letterSpacing: "normal"
   label:
     fontFamily: "Rajdhani, system-ui, Segoe UI, sans-serif"
-    fontSize: "12px"
+    fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.4
     letterSpacing: "normal"
-  data:
+  pin:
     fontFamily: "Share Tech Mono, monospace"
     fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.4
-    letterSpacing: "0.025em"
-  micro:
+    letterSpacing: "0.04em"
+  chave:
+    fontFamily: "Share Tech Mono, monospace"
+    fontSize: "11px"
+    fontWeight: 400
+    lineHeight: 1.2
+    letterSpacing: "0.08em"
+  serigrafia:
     fontFamily: "Share Tech Mono, monospace"
     fontSize: "10px"
     fontWeight: 400
     lineHeight: 1.2
-    letterSpacing: "0.1em"
+    letterSpacing: "0.14em"
 rounded:
-  sm: "6px"
-  md: "8px"
-  lg: "10px"
-  xl: "12px"
-  painel: "16px"
-  pilula: "9999px"
+  mostrador: "3px"
+  tecla: "4px"
+  painel: "6px"
+  balao: "12px"
 spacing:
   xs: "4px"
   sm: "8px"
   md: "12px"
+  calha: "14px"
   lg: "16px"
   xl: "20px"
+  margem-palco: "48px"
 components:
   status-line:
     backgroundColor: "{colors.ciano-sinal}"
@@ -80,53 +103,88 @@ components:
     width: "320px"
     height: "3px"
   painel:
-    backgroundColor: "{colors.vazio}"
+    backgroundColor: "{colors.painel}"
+    borderColor: "{colors.painel-borda}"
     textColor: "{colors.texto}"
     rounded: "{rounded.painel}"
-    padding: "{spacing.sm}"
-  dropdown-item:
-    backgroundColor: "{colors.grafite}"
+    padding: "12px 14px"
+  cartao:
+    backgroundColor: "{colors.cartao}"
+    borderColor: "{colors.painel-borda}"
+    rounded: "{rounded.tecla}"
+    padding: "12px 14px"
+  tecla:
+    backgroundColor: "{colors.tecla}"
+    borderColor: "{colors.tecla-borda}"
+    textColor: "{colors.ferro}"
+    rounded: "{rounded.tecla}"
+    height: "44px"
+  tecla-ok:
+    backgroundColor: "#1d2a22"
+    borderColor: "#2c4a37"
+    textColor: "{colors.verde-feito}"
+  tecla-curso:
+    backgroundColor: "#2e2913"
+    borderColor: "#6b5a1c"
+    textColor: "{colors.dourado-trabalho}"
+  chave:
+    backgroundColor: "{colors.tecla}"
+    borderColor: "{colors.tecla-borda}"
     textColor: "{colors.prata}"
-    typography: "{typography.title}"
-    rounded: "{rounded.lg}"
-    padding: "10px 14px"
-  dropdown-item-ativo:
-    backgroundColor: "{colors.ciano-sinal}"
-    textColor: "{colors.ciano-claro}"
-    rounded: "{rounded.lg}"
-    padding: "10px 14px"
-  button-primary:
+    typography: "{typography.chave}"
+    rounded: "{rounded.tecla}"
+    padding: "7px 14px"
+  chave-primaria:
+    backgroundColor: "{colors.laranja-espera}"
+    textColor: "#1a0d04"
+    typography: "{typography.chave}"
+    rounded: "{rounded.tecla}"
+    padding: "7px 14px"
+  chave-acao:
     backgroundColor: "{colors.ciano-solido}"
     textColor: "#ffffff"
     typography: "{typography.title}"
-    rounded: "{rounded.xl}"
+    rounded: "{rounded.tecla}"
     padding: "10px 16px"
-  button-primary-hover:
-    backgroundColor: "{colors.ciano-solido-hover}"
-  button-ghost:
-    textColor: "{colors.cinza-discreto}"
-    typography: "{typography.label}"
-    rounded: "{rounded.pilula}"
-    padding: "4px 10px"
-  button-ghost-hover:
-    backgroundColor: "{colors.grafite}"
-    textColor: "{colors.prata}"
-  input-field:
-    backgroundColor: "{colors.carvao}"
+  chave-perigo:
+    backgroundColor: "#2a1a1a"
+    borderColor: "#4a2222"
+    textColor: "#fca5a5"
+    typography: "{typography.chave}"
+    rounded: "{rounded.tecla}"
+    padding: "7px 14px"
+  campo:
+    backgroundColor: "{colors.campo}"
+    borderColor: "{colors.painel-borda}"
     textColor: "{colors.texto}"
     typography: "{typography.body}"
-    rounded: "{rounded.xl}"
-    padding: "10px 16px"
-  tool-card:
-    backgroundColor: "{colors.carvao}"
-    textColor: "{colors.prata}"
-    rounded: "{rounded.md}"
-    padding: "{spacing.md}"
-  chip-data:
-    textColor: "{colors.cinza-rotulo}"
-    typography: "{typography.data}"
-    rounded: "{rounded.pilula}"
+    rounded: "{rounded.tecla}"
+    padding: "10px 14px"
+  mostrador:
+    backgroundColor: "{colors.mostrador}"
+    borderColor: "{colors.painel-borda}"
+    textColor: "{colors.vermelho-alarme}"
+    typography: "{typography.mostrador}"
+    rounded: "{rounded.mostrador}"
     padding: "4px 10px"
+  led:
+    backgroundColor: "{colors.painel-borda}"
+    width: "8px"
+    height: "8px"
+    rounded: "9999px"
+  balao:
+    backgroundColor: "{colors.balao-fundo}"
+    borderColor: "{colors.balao-borda}"
+    textColor: "{colors.balao-texto}"
+    typography: "{typography.fala}"
+    rounded: "{rounded.balao}"
+    padding: "9px 13px"
+  serigrafia:
+    textColor: "{colors.texto}"
+    typography: "{typography.serigrafia}"
+  pin:
+    textColor: "{colors.cinza-ocioso}"
+    typography: "{typography.pin}"
 ---
 
 # Design System: Mikoshi
