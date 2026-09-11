@@ -24,6 +24,8 @@ import {
 } from './components/IconesConversas'
 import { IconePorTipo } from './ilha/documentos/IconesDocumento'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
+import { usePalcoRedimensionavel } from './ilha/palco/usePalcoRedimensionavel'
+import AlcaRedimensionar from './ilha/palco/AlcaRedimensionar'
 
 /** Quantas conversas abertas nesta sessão do app cabem na fileira de abas (item 7, G.13). */
 const ABAS_MAX = 6
@@ -284,16 +286,20 @@ function App({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const errosDeAnexo = validarAnexos(anexosPendentes)
   const haAnexoInvalido = errosDeAnexo.some((e) => e !== null)
-  // G.13 §7 fase B: a largura da aba TERMINAL da dock é `min(720px, 58%)` do
-  // CARD inteiro (não só da coluna de mensagens) — medida aqui porque o CSS
-  // sozinho não dá: `.mk-dock-lateral` é o próprio elemento cuja largura
-  // está animando (0 → alvo) via `transition: width`, então uma % nele
-  // (ou no filho `.mk-dock-lateral-inner`) giraria atrás de um alvo que
-  // muda quadro a quadro. Medindo o card (estável — só a dock se move) e
-  // aplicando o pixel já calculado, a transição funciona exatamente como a
-  // das outras abas (mesma propriedade, 160ms).
+  // G.13 §7 fase B: a largura da dock precisa ser medida em px, não em % —
+  // `.mk-dock-lateral` é o próprio elemento cuja largura está animando
+  // (0 → alvo) via `transition: width`, então uma % nele (ou no filho
+  // `.mk-dock-lateral-inner`) giraria atrás de um alvo que muda quadro a
+  // quadro. Medindo o card (estável — só a dock se move) e aplicando o pixel
+  // já calculado, a transição funciona exatamente como a das outras abas
+  // (mesma propriedade, 160ms). G.14 onda 2, achado #51/#52
+  // (docs/G14-AUDITORIA.md): a largura em si não é mais fixa — vem de
+  // `usePalcoRedimensionavel` (a mesma dupla clamp/persistir que `Ilha.tsx`
+  // usa para esquerda/trilho/cabine, uma instância PRÓPRIA aqui porque o
+  // `App` também roda na mesa, sem a Ilha por perto).
   const cardRef = useRef<HTMLDivElement>(null)
   const [larguraCard, setLarguraCard] = useState(0)
+  const palcoDock = usePalcoRedimensionavel()
 
   // --- Conversas (G.13 item 7, docs/G13-PALCO-NO-USO-REAL.md §Onda 3) ---
   const [conversas, setConversas] = useState<ConversaResumo[]>([])
@@ -703,9 +709,22 @@ function App({
   if (!visivel) return null
 
   const haPendencia = items.some((i) => i.kind === 'tool' && i.state === 'pending')
-  // 340 (o mínimo das outras abas) evita a dock ficar mais ESTREITA que elas
-  // enquanto `larguraCard` ainda não foi medida (primeiro render).
-  const larguraDockTerminal = Math.max(340, Math.min(720, larguraCard * 0.58 || 720))
+  // G.14 onda 2, achado #51/#52 (docs/G14-AUDITORIA.md;
+  // docs/G14-REVISAO-DO-FRONTEND.md §2 item 2): a dock nunca passa de 70%
+  // do card (o teto de `palcoDock.tamanhos.dock` sozinho, 280-900 em
+  // `tamanhos.ts`, não sabe do card — o card pode ser mais estreito que
+  // 900px). 900 de sobra enquanto `larguraCard` ainda não foi medido
+  // (primeiro render) — maior que o teto de 900 do próprio campo, então não
+  // aperta nada.
+  const larguraDockMaxima = larguraCard > 0 ? Math.round(larguraCard * 0.7) : 900
+  const larguraDockPersistida = Math.min(palcoDock.tamanhos.dock, larguraDockMaxima)
+  // A aba TERMINAL continua com um PISO próprio por cima disso — `min(720px,
+  // 58%)` do card já era o mínimo confortável para o xterm; agora ele só
+  // ENTRA em jogo se for maior que o que o Jean arrastou (`Math.max`), nunca
+  // menor — "a largura passa a ser `max(persistida, mínimo do terminal)`".
+  const minimoTerminal = Math.max(340, Math.min(720, larguraCard * 0.58 || 720))
+  const larguraDockTerminal = Math.max(larguraDockPersistida, minimoTerminal)
+  const larguraDockAlvo = abaDock === 'terminal' ? larguraDockTerminal : larguraDockPersistida
 
   return (
     <div
@@ -1211,23 +1230,43 @@ function App({
 
         {/* A dock lateral (o pedido do Jean): conversas/avisos/o agora, cada
           uma uma aba — padrão fechada (`abaDock` null), a largura anima
-          entre 0 e 340px (ilha.css/main.css: `.mk-dock-lateral`). Abre
-          DENTRO do card, ao lado da coluna do chat (que encolhe, `min-w-0`
-          acima) — nunca por cima dela. Sempre montada (não só quando
-          `abaDock` existe) para a transição de largura ter algo para animar
-          ao fechar; o conteúdo em si só é montado com uma aba selecionada. */}
+          entre 0 e o tamanho aberto (ilha.css/main.css: `.mk-dock-lateral`).
+          Abre DENTRO do card, ao lado da coluna do chat (que encolhe,
+          `min-w-0` acima) — nunca por cima dela. Sempre montada (não só
+          quando `abaDock` existe) para a transição de largura ter algo para
+          animar ao fechar; o conteúdo em si só é montado com uma aba
+          selecionada. G.14 onda 2, achado #52: a largura ABERTA não é mais
+          o 340px fixo da classe — `larguraDockAlvo` (persistida, com o teto
+          de 70% do card e o piso extra da aba TERMINAL, ambos calculados
+          acima) — por isso o `style` inline entra sempre que a dock está
+          aberta agora, não só na aba terminal. */}
         <aside
           className={`mk-dock-lateral ${abaDock ? 'mk-dock-lateral-aberta' : ''}`}
-          // A aba TERMINAL pede mais espaço que as outras 340px fixos (ver o
-          // comentário de `larguraDockTerminal` acima) — `style` inline em vez
-          // de classe: sobrepõe `.mk-dock-lateral-aberta{width:340px}` sem
-          // guerra de especificidade, e SOME sozinho (volta ao 340px da
-          // classe) assim que `abaDock` deixa de ser 'terminal'.
-          style={abaDock === 'terminal' ? { width: larguraDockTerminal } : undefined}
+          style={abaDock ? { width: larguraDockAlvo } : undefined}
         >
+          {/* (iv) achado #51/#52: a borda esquerda da dock — arrastar para a
+              esquerda alarga (mesmo sentido do trilho, que também fica à
+              direita do que redimensiona). Só existe com a dock aberta:
+              fechada, a dock mede 0px e não há o que segurar. */}
+          {abaDock && (
+            <AlcaRedimensionar
+              eixo="x"
+              rotulo="a dock do chat"
+              campo="dock"
+              sinal={-1}
+              obterBase={() => larguraDockAlvo}
+              aoArrastar={(campo, valorBrutoPx) =>
+                palcoDock.aoArrastar(campo, Math.min(valorBrutoPx, larguraDockMaxima))
+              }
+              aoSoltar={palcoDock.aoSoltar}
+              aoRedefinir={palcoDock.aoRedefinir}
+              arrastando={palcoDock.arrastando === 'dock'}
+              className="ilha-alca-dock"
+            />
+          )}
           <div
             className="mk-dock-lateral-inner"
-            style={abaDock === 'terminal' ? { width: larguraDockTerminal } : undefined}
+            style={abaDock ? { width: larguraDockAlvo } : undefined}
           >
             {abaDock && (
               <>
@@ -1274,6 +1313,14 @@ const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal',
 /** Rótulo da seção "sem grupo" — nunca uma `tag` de verdade, só a chave interna de agrupamento local. */
 const SEM_GRUPO = '__sem_grupo__'
 
+/** G.14 onda 2, achados #54-57 (docs/G14-AUDITORIA.md): o tipo próprio do
+ * `dataTransfer` — não `text/plain` (que qualquer coisa arrastada de fora
+ * também preenche, inclusive um pedaço de texto selecionado sem querer) —
+ * assim `onDragOver` sabe, sem ler o `dataTransfer` (que o navegador só
+ * deixa ler de verdade no `drop`), se o que está passando por cima é UMA
+ * CONVERSA desta lista. */
+const TIPO_ARRASTO_CONVERSA = 'application/x-mikoshi-conversa'
+
 type PropsListaDeConversas = {
   conversas: ConversaResumo[]
   ativa: string | null
@@ -1307,6 +1354,15 @@ function ListaDeConversas({
   const [tituloDraft, setTituloDraft] = useState('')
   const [movendoGrupo, setMovendoGrupo] = useState<string | null>(null)
   const [grupoNovoDraft, setGrupoNovoDraft] = useState('')
+  // G.14 onda 2, achados #54-57: `arrastando` é o sessionId sendo arrastado
+  // agora (posto no `dragstart`, único jeito confiável de saber o GRUPO de
+  // origem durante o `dragover` — o navegador só deixa ler o `dataTransfer`
+  // de verdade no `drop`). `alvoSobre` é a chave do grupo (ou `SEM_GRUPO`)
+  // destacada — só um por vez, `dragleave` de um cabeçalho limpa só se ele
+  // ainda for o alvo (evita a corrida "entrou no próximo antes do dragleave
+  // do anterior chegar").
+  const [arrastando, setArrastando] = useState<string | null>(null)
+  const [alvoSobre, setAlvoSobre] = useState<string | null>(null)
 
   const grupos = new Map<string, ConversaResumo[]>()
   for (const c of conversas) {
@@ -1346,6 +1402,51 @@ function ListaDeConversas({
     setRenomeando(null)
   }
 
+  /** O grupo (ou `SEM_GRUPO`) de quem está sendo arrastado agora — só existe
+   * com um arrasto em andamento; usado para "soltar no PRÓPRIO grupo não
+   * chama nada" sem precisar ler o `dataTransfer` durante o `dragover`. */
+  function grupoDoArrastando(): string | null {
+    if (arrastando == null) return null
+    const c = conversas.find((x) => x.sessionId === arrastando)
+    return c ? (c.grupo ?? SEM_GRUPO) : null
+  }
+
+  function aoIniciarArrastoDaConversa(e: React.DragEvent<HTMLDivElement>, c: ConversaResumo): void {
+    e.dataTransfer.setData(TIPO_ARRASTO_CONVERSA, c.sessionId)
+    e.dataTransfer.effectAllowed = 'move'
+    setArrastando(c.sessionId)
+  }
+
+  /** Cancelar (Esc, soltar fora de um alvo válido) dispara `dragend` sempre
+   * — é o único evento garantido no fim de um arrasto HTML5, soltura válida
+   * inclusa (o `drop` já limpa os dois estados também, então isto aqui é
+   * redundante nesse caso e o ÚNICO jeito de limpar no caso de cancelamento). */
+  function aoTerminarArrastoDaConversa(): void {
+    setArrastando(null)
+    setAlvoSobre(null)
+  }
+
+  function aoPassarArrastoSobreGrupo(e: React.DragEvent<HTMLElement>, chave: string): void {
+    if (!e.dataTransfer.types.includes(TIPO_ARRASTO_CONVERSA)) return
+    e.preventDefault() // sem isto o navegador recusa o `drop` (comportamento padrão: não é uma zona de soltura)
+    e.dataTransfer.dropEffect = 'move'
+    setAlvoSobre(chave === grupoDoArrastando() ? null : chave)
+  }
+
+  function aoSairDoGrupo(chave: string): void {
+    setAlvoSobre((atual) => (atual === chave ? null : atual))
+  }
+
+  function aoSoltarNoGrupo(e: React.DragEvent<HTMLElement>, chave: string): void {
+    e.preventDefault()
+    const sessionId = e.dataTransfer.getData(TIPO_ARRASTO_CONVERSA)
+    setAlvoSobre(null)
+    setArrastando(null)
+    if (!sessionId) return
+    if (chave === grupoDoArrastando()) return // soltar no próprio grupo não chama nada
+    onAgrupar(sessionId, chave === SEM_GRUPO ? null : chave)
+  }
+
   return (
     <div className="mikoshi-materializar">
       {conversas.length === 0 && (
@@ -1360,7 +1461,13 @@ function ListaDeConversas({
         const rotulo = chave === SEM_GRUPO ? 'sem grupo' : chave
         return (
           <div key={chave} className="mb-1">
-            <button className="mk-lista-grupo-cabecalho" onClick={() => alternarGrupo(chave)}>
+            <button
+              className={`mk-lista-grupo-cabecalho ${alvoSobre === chave ? 'mk-lista-grupo-cabecalho-alvo' : ''}`}
+              onClick={() => alternarGrupo(chave)}
+              onDragOver={(e) => aoPassarArrastoSobreGrupo(e, chave)}
+              onDragLeave={() => aoSairDoGrupo(chave)}
+              onDrop={(e) => aoSoltarNoGrupo(e, chave)}
+            >
               <IconeSeta
                 className={`mk-lista-grupo-seta ${fechado ? 'mk-lista-grupo-seta-fechada' : ''}`}
               />
@@ -1376,8 +1483,11 @@ function ListaDeConversas({
               itensDoGrupo.map((c) => (
                 <div
                   key={c.sessionId}
+                  draggable
                   className={`mk-lista-item ${c.sessionId === ativa ? 'mk-lista-item-ativa' : ''}`}
                   onClick={() => renomeando !== c.sessionId && onAbrir(c.sessionId)}
+                  onDragStart={(e) => aoIniciarArrastoDaConversa(e, c)}
+                  onDragEnd={aoTerminarArrastoDaConversa}
                 >
                   <div className="flex min-w-0 flex-1 flex-col">
                     {renomeando === c.sessionId ? (
@@ -1481,6 +1591,7 @@ function ListaDeConversas({
                           </button>
                           <button
                             className="mk-lista-item-menu-opcao"
+                            title="alternativa por teclado ao arrastar a conversa até um grupo"
                             onClick={() => {
                               setGrupoNovoDraft('')
                               setMovendoGrupo(c.sessionId)

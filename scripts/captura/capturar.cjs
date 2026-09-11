@@ -82,6 +82,52 @@ async function anexar(win, arquivos) {
   return ok
 }
 
+// G.14 onda 2, achados #54-57 (docs/G14-AUDITORIA.md; App.tsx,
+// `ListaDeConversas`): arrasta uma linha de conversa por cima de um
+// cabeçalho de grupo — o mesmo truque de `anexar` (acima): um `DataTransfer`
+// DE VERDADE, construído em script, e eventos nativos disparados no
+// elemento (React ouve pela delegação normal, não precisa de nada especial
+// no componente). Só `dragstart`+`dragover` — nunca `drop` — porque a foto
+// quer PROVAR o destaque ciano "isto vai receber a conversa", não a troca
+// de grupo em si (essa já é coberta pelo teste automatizado de
+// `App.tsx`/`onAgrupar`, fora do escopo desta captura visual). Duas
+// chamadas de `executeJavaScript` (não uma só com os dois `dispatchEvent`
+// em sequência): a alça de estado (`arrastando`) que decide se o alvo é o
+// PRÓPRIO grupo só existe depois que o React processa o `dragstart` — sem a
+// folga entre as duas, o `dragover` leria o estado de ANTES do arrasto
+// começar.
+async function arrastarConversaParaGrupo(win, textoConversa, textoGrupoAlvo) {
+  const iniciado = await win.webContents.executeJavaScript(`
+    (function(){
+      const linha = [...document.querySelectorAll('.mk-lista-item')].find(
+        (e) => e.textContent.includes(${JSON.stringify(textoConversa)})
+      );
+      if (!linha) return false;
+      const dt = new DataTransfer();
+      dt.setData('application/x-mikoshi-conversa', 'x');
+      window.__mikoshiArrastoTeste = dt;
+      linha.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return true;
+    })();
+  `)
+  console.log('conversas:arrasto:iniciado', textoConversa, iniciado)
+  if (!iniciado) return false
+  await dormir(150) // folga para o React aplicar o estado do dragstart antes do dragover ler
+  const passouPorCima = await win.webContents.executeJavaScript(`
+    (function(){
+      const cabecalho = [...document.querySelectorAll('.mk-lista-grupo-cabecalho')].find(
+        (e) => e.textContent.includes(${JSON.stringify(textoGrupoAlvo)})
+      );
+      const dt = window.__mikoshiArrastoTeste;
+      if (!cabecalho || !dt) return false;
+      cabecalho.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      return true;
+    })();
+  `)
+  console.log('conversas:arrasto:sobreGrupo', textoGrupoAlvo, passouPorCima)
+  return passouPorCima
+}
+
 // Um PNG 1×1 de verdade (bytes reais, não texto inventado) — pequeno o
 // bastante para não pesar a captura, válido o bastante para desenhar a
 // miniatura de 40px da ficha e do balão. Um PDF fake (só os bytes que
@@ -440,6 +486,82 @@ app.whenReady().then(async () => {
       ])
       await dormir(400)
       await foto(win, `${cena}-anexos`)
+    }
+
+    // G.14 onda 2, achados #51-53 (docs/G14-AUDITORIA.md;
+    // docs/G14-REVISAO-DO-FRONTEND.md §2 item 2): os tamanhos do palco
+    // arrastados — em vez de simular o arrasto pixel a pixel (o que a foto
+    // precisa provar é que os NÚMEROS persistidos mudam a grade, não o
+    // gesto em si — isso o Jean prova no app), injeta
+    // `localStorage['mikoshi.palco.tamanhos']` direto e RECARREGA: o hook
+    // (`usePalcoRedimensionavel.ts`) só lê a chave no primeiro render.
+    // `cabine: null` de propósito — a altura da cabine é a única das quatro
+    // sem um número para conferir numa captura estática além do próprio
+    // recorte da imagem, então esta cena fica só com as três que dão para
+    // MEDIR na foto (esquerda/trilho/dock).
+    await win.webContents.executeJavaScript(
+      `localStorage.setItem('mikoshi.palco.tamanhos', ${JSON.stringify(
+        JSON.stringify({ versao: 1, esquerda: 520, trilho: 360, cabine: null, dock: 520 })
+      )})`
+    )
+    await win.loadURL(`http://127.0.0.1:47899/index.html?cena=${cena}`)
+    await dormir(3500) // o roteiro do stub termina em ~2s, de novo — a página é NOVA depois do reload
+    // Hover no fio de novo (mesmo gesto do início do script — a página
+    // recarregada volta ao modo 'repouso'; sem passar pela vitrine, "abrir a
+    // Mikoshi" não existe na árvore ainda).
+    await mover(win, 960, 5)
+    await mover(win, 960, 1)
+    await dormir(900)
+    const abrirDeNovo = await rectPorTexto(win, 'abrir a Mikoshi')
+    console.log('redimensionado:abrir', abrirDeNovo)
+    if (abrirDeNovo) {
+      await clicar(win, abrirDeNovo.x + abrirDeNovo.w / 2, abrirDeNovo.y + abrirDeNovo.h / 2)
+      await dormir(1000)
+
+      // Seleciona 'laboratorio' — sem seleção a coluna esquerda nem monta
+      // (G.13 §6), e é ela que teria "buraco" na grade se `gradePalco`
+      // (Ilha.tsx) não tivesse pego a largura persistida direito.
+      const linhaLabDeNovo = await rectPorTexto(win, 'laboratorio')
+      console.log('redimensionado:laboratorio', linhaLabDeNovo)
+      if (linhaLabDeNovo) {
+        await clicar(
+          win,
+          linhaLabDeNovo.x + linhaLabDeNovo.w / 2,
+          linhaLabDeNovo.y + linhaLabDeNovo.h / 2
+        )
+        await dormir(400)
+      }
+
+      // Abre a dock em CONVERSAS — a largura dela (520px persistidos) é a
+      // terceira coluna que a foto precisa provar, ao lado de
+      // esquerda/trilho.
+      const iconeConversasDeNovo = await rectPorTitle(win, 'conversas')
+      console.log('redimensionado:conversas', iconeConversasDeNovo)
+      if (iconeConversasDeNovo) {
+        await clicar(
+          win,
+          iconeConversasDeNovo.x + iconeConversasDeNovo.w / 2,
+          iconeConversasDeNovo.y + iconeConversasDeNovo.h / 2
+        )
+        await dormir(400)
+      }
+
+      await foto(win, `${cena}-palco-redimensionado`)
+
+      // G.14 onda 2, achados #54-57: uma conversa do grupo DKT arrastada
+      // por cima do cabeçalho "sem grupo" (grupo DIFERENTE do dela — o
+      // destaque só teria por que aparecer nesse caso; soltar no PRÓPRIO
+      // grupo não faz nada, `App.tsx`). A dock de conversas já está aberta
+      // do passo acima — reaproveita.
+      const arrastou = await arrastarConversaParaGrupo(
+        win,
+        'Última tarefa feita na DKT',
+        'SEM GRUPO'
+      )
+      if (arrastou) {
+        await dormir(200)
+        await foto(win, `${cena}-dock-conversas-arrasto`)
+      }
     }
   }
   app.quit()

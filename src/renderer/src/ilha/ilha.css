@@ -577,6 +577,73 @@ button.cabine-miniatura-moldura {
 }
 
 /* ==========================================================================
+   As alças de redimensionar (G.14 onda 2, achados #51/#52,
+   docs/G14-REVISAO-DO-FRONTEND.md §2 item 2): finas, invisíveis em
+   repouso — só um filete ciano no hover/arrasto (mesmo vocabulário do
+   filete de seleção, `--mk-ciano`; `.mk-lista-item-ativa`,
+   `.mk-aba-ativa` em main.css). `AlcaRedimensionar.tsx` desenha o
+   `role="separator"`/`aria-orientation`/pointer-capture; aqui só a
+   geometria e a cor. As três de dentro da ilha (esquerda↔chat,
+   chat↔trilho, cabine↔espelho) usam estas classes; a quarta (borda da
+   dock do chat) mora em `main.css`, perto de `.mk-dock-lateral`.
+   ========================================================================== */
+.ilha-alca {
+  position: absolute;
+  z-index: 5;
+  background: transparent;
+  transition: background 120ms ease;
+}
+.ilha-alca:hover,
+.ilha-alca-arrastando {
+  background: var(--mk-ciano);
+}
+.ilha-alca-x {
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.ilha-alca-y {
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  touch-action: none;
+}
+/* (i) borda direita da coluna esquerda — `.ilha-esquerda` abaixo já é
+   `position: relative`. Fora da caixa (right negativo): a coluna do meio
+   (chat) começa logo ali, a alça mora no vão entre as duas. */
+.ilha-alca-esquerda {
+  right: -9px;
+}
+/* (ii) borda esquerda do trilho — mesmo raciocínio, espelhado. */
+.ilha-alca-trilho {
+  left: -9px;
+}
+/* (iii) entre a cabine e o espelho — item de FLEX próprio (não absoluto: é
+   a altura da cabine que empurra o espelho, não o contrário), dentro de
+   `.ilha-esquerda`. */
+.ilha-alca-cabine {
+  position: relative;
+  flex: none;
+  height: 6px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+/* Enquanto QUALQUER alça do palco está em arrasto (classe no `<body>`,
+   `AlcaRedimensionar.tsx`): desliga toda transição — sem isto o painel corre
+   atrás do ponteiro em vez de acompanhar o pixel exato — e tira a seleção
+   de texto (arrastar rápido não pode "pintar" a tela). Sem escopo a
+   `.ilha-zona`: a dock (achado #52 iv) também existe na mesa (Mesa.tsx),
+   fora da ilha inteira — `App.tsx` usa a mesma classe/hook. */
+body.mikoshi-arrastando-palco * {
+  transition: none !important;
+  user-select: none !important;
+}
+
+/* ==========================================================================
    Esquerda: a cabine e o espelho (Ilha.tsx) — G.13 §6: só existe com uma
    atividade SELECIONADA no card acima (`gradePalco`, Ilha.tsx, só inclui a
    área "esquerda" quando há seleção OU os ajustes estão abertos). A cabine
@@ -597,6 +664,31 @@ button.cabine-miniatura-moldura {
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px 14px;
+}
+/* Achado #52/#53: com um valor arrastado (não mais "proporção da imagem"),
+   a cabine ganha uma ALTURA fixa (`style`, Ilha.tsx) e precisa parar de
+   crescer com a imagem — a moldura vira flex e a imagem passa a preencher o
+   espaço disponível (`object-fit: contain`) em vez de ditar a própria
+   altura. Sem valor arrastado, esta classe nem entra (Ilha.tsx só a aplica
+   com `palco.tamanhos.cabine != null`) e o comportamento de sempre segue
+   intocado. */
+.ilha-cabine-redimensionada {
+  overflow: hidden;
+}
+.ilha-cabine-redimensionada .cabine-miniatura {
+  flex: 1;
+  min-height: 0;
+}
+.ilha-cabine-redimensionada .cabine-miniatura-moldura {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  max-width: none;
+}
+.ilha-cabine-redimensionada .cabine-miniatura-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 .ilha-cabine-cabecalho {
   display: flex;

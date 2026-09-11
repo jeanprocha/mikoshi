@@ -484,12 +484,25 @@ body {
   text-align: left;
   cursor: pointer;
   color: var(--mk-discreto);
+  transition:
+    background 120ms ease,
+    box-shadow 120ms ease;
 }
 .mk-lista-grupo-seta {
   transition: transform 0.12s ease;
 }
 .mk-lista-grupo-seta-fechada {
   transform: rotate(-90deg);
+}
+/* G.14 onda 2, achados #54-57 (docs/G14-AUDITORIA.md;
+   docs/G14-REVISAO-DO-FRONTEND.md §2 item 5): o alvo de soltura enquanto uma
+   conversa está sendo arrastada por cima (`alvoSobre`, App.tsx) — mesmo
+   vocabulário de `.mk-lista-item-ativa` abaixo (fundo Tecla + filete ciano à
+   esquerda), porque "isto vai receber a conversa" é a mesma ideia de "isto
+   já está selecionado". */
+.mk-lista-grupo-cabecalho-alvo {
+  background: var(--mk-tecla);
+  box-shadow: inset 2px 0 0 var(--mk-ciano);
 }
 
 .mk-lista-item {
@@ -499,7 +512,13 @@ body {
   gap: 8px;
   padding: 8px 8px 8px 14px;
   border-radius: var(--mk-raio-tecla);
-  cursor: pointer;
+  /* `grab`/`grabbing` (não `pointer`, achados #54-57): a linha é arrastável
+     para dentro de um grupo — a mãozinha fechada no clique avisa disso antes
+     mesmo do arrasto começar. */
+  cursor: grab;
+}
+.mk-lista-item:active {
+  cursor: grabbing;
 }
 .mk-lista-item:hover {
   background: var(--mk-tecla);
@@ -546,6 +565,7 @@ body {
    conversa (DESIGN.md "Don't abrir nada sozinho na tela").
    ========================================================================== */
 .mk-dock-lateral {
+  position: relative; /* âncora da alça (iv), abaixo — a largura em si vem do `style` inline de App.tsx agora (G.14 onda 2, achado #52) */
   flex: none;
   width: 0;
   overflow: hidden;
@@ -564,6 +584,15 @@ body {
   .mk-dock-lateral {
     transition: none;
   }
+}
+/* (iv) achado #51/#52: a borda esquerda da dock — as classes de base
+   (`.ilha-alca`/`.ilha-alca-x`, o filete ciano no hover/arrasto,
+   `cursor: col-resize`) moram em `ilha.css`, carregado tanto pela ilha
+   quanto pela mesa (`Mesa.tsx` importa os dois). `left: 0` (não negativo,
+   ao contrário de `.ilha-alca-esquerda`/`.ilha-alca-trilho`): `overflow:
+   hidden` acima recortaria uma alça parcialmente fora da caixa. */
+.ilha-alca-dock {
+  left: 0;
 }
 /* Largura fixa por dentro do clipe de fora: sem isto, o texto reflui e
    aperta durante os 160ms da transição em vez de só ser revelado. */

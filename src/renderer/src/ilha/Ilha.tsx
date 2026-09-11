@@ -23,6 +23,8 @@ import { useAtividades } from './useAtividades'
 import { useRelogioDeFase } from './useRelogioDeFase'
 import { useTransporte } from '../transporte/useTransporte'
 import { transporteIpc } from '../transporte/transporteIpc'
+import { usePalcoRedimensionavel } from './palco/usePalcoRedimensionavel'
+import AlcaRedimensionar from './palco/AlcaRedimensionar'
 import './ilha.css'
 
 type Modo = 'repouso' | 'vitrine' | 'palco'
@@ -39,22 +41,29 @@ type Modo = 'repouso' | 'vitrine' | 'palco'
  * um no lugar certo. A fileira do card de atividades usa o mesmo truque do
  * G.11 (`fases fases fases`, uma área repetida span-a a linha inteira,
  * qualquer que seja o número de colunas do corpo).
+ *
+ * G.14 onda 2, achado #51 (docs/G14-AUDITORIA.md): `larguraEsquerda`/
+ * `larguraTrilho` eram 380/416 fixos — agora vêm de
+ * `usePalcoRedimensionavel` (`ilha/palco/`), arrastáveis pelas alças que
+ * `Ilha.tsx` desenha nas bordas das próprias colunas.
  */
 function gradePalco(
   temFases: boolean,
   temEsquerda: boolean,
-  temTrilho: boolean
+  temTrilho: boolean,
+  larguraEsquerda: number,
+  larguraTrilho: number
 ): React.CSSProperties {
   const colunas: string[] = []
   const corpo: string[] = []
   if (temEsquerda) {
-    colunas.push('380px')
+    colunas.push(`${larguraEsquerda}px`)
     corpo.push('esquerda')
   }
   colunas.push('minmax(0, 1fr)')
   corpo.push('chat')
   if (temTrilho) {
-    colunas.push('416px')
+    colunas.push(`${larguraTrilho}px`)
     corpo.push('trilho')
   }
   const linhaCorpo = corpo.join(' ')
@@ -111,6 +120,17 @@ export default function Ilha(): React.JSX.Element {
   const transporte = useTransporte()
   const cabine = useCabineMiniatura()
   const zonaRef = useRef<HTMLDivElement>(null)
+  // G.14 onda 2, achados #51-53 (docs/G14-AUDITORIA.md): os três tamanhos
+  // que esta coluna do palco arrasta (esquerda, trilho, altura da cabine) —
+  // a dock do chat tem o quarto, numa instância PRÓPRIA do mesmo hook
+  // dentro de `App.tsx` (ver o comentário de `salvarCampo` em
+  // `usePalcoRedimensionavel.ts` sobre por que duas instâncias não brigam
+  // pelo mesmo `localStorage`). `cabineRef` mede a altura ATUAL da cabine no
+  // instante em que a alça (iii) é pressionada — é como a alça sabe de onde
+  // partir mesmo quando `palco.tamanhos.cabine` ainda é `null` (proporção
+  // da imagem, sem número nenhum salvo).
+  const palco = usePalcoRedimensionavel()
+  const cabineRef = useRef<HTMLDivElement>(null)
 
   // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): os gates do plano abertos —
   // chamado uma vez aqui, descido por Context (`ContextoPlano`) para as três
@@ -275,52 +295,62 @@ export default function Ilha(): React.JSX.Element {
 
   return (
     <ContextoPlano.Provider value={plano}>
-    <ContextoAbrirDocumento.Provider value={abrirDocumento}>
-    <div className="ilha-raiz">
-      <div
-        ref={zonaRef}
-        className={['ilha-zona', `ilha-zona-${modo}`].join(' ')}
-        // G.13 §6: `gridTemplateAreas`/`gridTemplateColumns`/`gridTemplateRows`
-        // calculados por `gradePalco` (acima) — três colunas possíveis
-        // (esquerda/chat/trilho), cada uma presente ou não, e a fileira de
-        // atividades por cima span-ando o que existir. Só faz sentido com o
-        // palco aberto; nos outros modos a zona é a régua de 320×2 de sempre.
-        style={modo === 'palco' ? gradePalco(temFases, temEsquerda, temTrilho) : undefined}
-        onMouseEnter={aoEntrarNaZona}
-        onMouseLeave={aoSairDaZona}
-      >
-        {modo !== 'palco' && (
-          <div className="ilha-gatilho" onMouseEnter={abrirVitrine} title={status.rotulo}>
-            <span
-              className={[
-                'ilha-gatilho-barra',
-                `ilha-cor-${status.cor}`,
-                modo === 'vitrine' ? 'ilha-gatilho-barra-ativa' : '',
-                status.pulsante ? 'ilha-linha-pulsante' : '',
-                status.intenso ? 'ilha-linha-intensa' : ''
-              ]
-                .filter(Boolean)
-                .join(' ')}
-            />
-          </div>
-        )}
+      <ContextoAbrirDocumento.Provider value={abrirDocumento}>
+        <div className="ilha-raiz">
+          <div
+            ref={zonaRef}
+            className={['ilha-zona', `ilha-zona-${modo}`].join(' ')}
+            // G.13 §6: `gridTemplateAreas`/`gridTemplateColumns`/`gridTemplateRows`
+            // calculados por `gradePalco` (acima) — três colunas possíveis
+            // (esquerda/chat/trilho), cada uma presente ou não, e a fileira de
+            // atividades por cima span-ando o que existir. Só faz sentido com o
+            // palco aberto; nos outros modos a zona é a régua de 320×2 de sempre.
+            style={
+              modo === 'palco'
+                ? gradePalco(
+                    temFases,
+                    temEsquerda,
+                    temTrilho,
+                    palco.tamanhos.esquerda,
+                    palco.tamanhos.trilho
+                  )
+                : undefined
+            }
+            onMouseEnter={aoEntrarNaZona}
+            onMouseLeave={aoSairDaZona}
+          >
+            {modo !== 'palco' && (
+              <div className="ilha-gatilho" onMouseEnter={abrirVitrine} title={status.rotulo}>
+                <span
+                  className={[
+                    'ilha-gatilho-barra',
+                    `ilha-cor-${status.cor}`,
+                    modo === 'vitrine' ? 'ilha-gatilho-barra-ativa' : '',
+                    status.pulsante ? 'ilha-linha-pulsante' : '',
+                    status.intenso ? 'ilha-linha-intensa' : ''
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                />
+              </div>
+            )}
 
-        {modo === 'vitrine' && (
-          <Vitrine
-            vitrine={vitrine}
-            rotuloStatus={status.rotulo}
-            corStatus={status.cor}
-            onAbrir={abrirPalco}
-          />
-        )}
+            {modo === 'vitrine' && (
+              <Vitrine
+                vitrine={vitrine}
+                rotuloStatus={status.rotulo}
+                corStatus={status.cor}
+                onAbrir={abrirPalco}
+              />
+            )}
 
-        {/* O véu (docs/G7.8-PALCO.md §7.8.3): escurece o desktop sem tocá-lo
+            {/* O véu (docs/G7.8-PALCO.md §7.8.3): escurece o desktop sem tocá-lo
             (só opacity — não usa mikoshi-materializar, que borra e escala).
             Irmão da coluna de chat (abaixo), não ancestral: clicar na coluna
             nunca borbulha até aqui, então fechar só acontece fora dela. */}
-        {modo === 'palco' && <div className="ilha-veu" onClick={fecharPalco} />}
+            {modo === 'palco' && <div className="ilha-veu" onClick={fecharPalco} />}
 
-        {/* A grade do palco (docs/G11-LINHA-DE-PASSOS.md §3; G.13 §6): o
+            {/* A grade do palco (docs/G11-LINHA-DE-PASSOS.md §3; G.13 §6): o
             card de atividades, a coluna esquerda, o chat (abaixo) e o
             trilho são todos filhos diretos de `ilha-zona-palco`, cada um
             dizendo em que ÁREA entra pela própria classe (`grid-area`, ver
@@ -329,66 +359,135 @@ export default function Ilha(): React.JSX.Element {
             teclas apagadas ocupava o topo o dia inteiro (queixa #6 do
             Jean); virou também a lista recolhida com a contagem e uma linha
             por atividade, expandindo na selecionada. */}
-        {modo === 'palco' && temFases && (
-          <CardAtividades
-            atividades={atividades}
-            selecionada={selecionada}
-            onSelecionar={selecionarAtividade}
-            onAssumir={assumirAtividade}
-          />
-        )}
+            {modo === 'palco' && temFases && (
+              <CardAtividades
+                atividades={atividades}
+                selecionada={selecionada}
+                onSelecionar={selecionarAtividade}
+                onAssumir={assumirAtividade}
+              />
+            )}
 
-        {/* Esquerda: a cabine (só com quadro) e o espelho — G.13 §6: a
+            {/* Esquerda: a cabine (só com quadro) e o espelho — G.13 §6: a
             coluna inteira só existe com uma atividade SELECIONADA no card
             acima (antes bastava o palco estar aberto). Mesmo canto dos
             ajustes; quando os dois disputam o lugar, ajustes pinta por cima
             (a ordem no DOM decide, sem precisar de z-index). */}
-        {modo === 'palco' && selecionada != null && (
-          <div className="ilha-esquerda">
-            {cabine && (
-              <div className="mk-painel ilha-cabine">
-                <div className="ilha-cabine-cabecalho">
-                  <span className="mk-serigrafia">cabine</span>
-                  <span className="ilha-cabine-selo">
-                    <span className="mk-led mk-led-ciano" />
-                    <span className="mk-pin">ao vivo</span>
-                  </span>
-                </div>
-                <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
-              </div>
-            )}
-            {/* G.13 §6: apelido vem da SELEÇÃO, não mais do próprio Espelho
+            {modo === 'palco' && selecionada != null && (
+              <div className="ilha-esquerda">
+                {/* (i) achado #52: a borda direita da coluna — arrastar alarga
+                a esquerda e encolhe o chat. `obterBase` lê o tamanho ATUAL
+                (já clampado), não precisa medir o DOM: ao contrário da
+                cabine, esta coluna sempre tem um número (nunca "auto"). */}
+                <AlcaRedimensionar
+                  eixo="x"
+                  rotulo="a coluna esquerda"
+                  campo="esquerda"
+                  sinal={1}
+                  obterBase={() => palco.tamanhos.esquerda}
+                  aoArrastar={palco.aoArrastar}
+                  aoSoltar={palco.aoSoltar}
+                  aoRedefinir={palco.aoRedefinir}
+                  arrastando={palco.arrastando === 'esquerda'}
+                  className="ilha-alca-esquerda"
+                />
+                {cabine && (
+                  <div
+                    ref={cabineRef}
+                    className={[
+                      'mk-painel',
+                      'ilha-cabine',
+                      palco.tamanhos.cabine != null ? 'ilha-cabine-redimensionada' : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    style={
+                      palco.tamanhos.cabine != null ? { height: palco.tamanhos.cabine } : undefined
+                    }
+                  >
+                    <div className="ilha-cabine-cabecalho">
+                      <span className="mk-serigrafia">cabine</span>
+                      <span className="ilha-cabine-selo">
+                        <span className="mk-led mk-led-ciano" />
+                        <span className="mk-pin">ao vivo</span>
+                      </span>
+                    </div>
+                    <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
+                  </div>
+                )}
+                {/* (iii) achado #52/#53: entre a cabine e o espelho — só existe
+                junto com a cabine (sem cabine não há o que dividir).
+                `obterBase` mede a altura RENDERIZADA no instante do
+                `pointerdown`: é o único jeito de saber de onde partir
+                quando `palco.tamanhos.cabine` ainda é `null` (a cabine no
+                tamanho "proporção da imagem", sem número nenhum salvo). */}
+                {cabine && (
+                  <AlcaRedimensionar
+                    eixo="y"
+                    rotulo="a altura da cabine"
+                    campo="cabine"
+                    sinal={1}
+                    obterBase={() => cabineRef.current?.getBoundingClientRect().height ?? 240}
+                    aoArrastar={palco.aoArrastar}
+                    aoSoltar={palco.aoSoltar}
+                    aoRedefinir={palco.aoRedefinir}
+                    arrastando={palco.arrastando === 'cabine'}
+                    className="ilha-alca-cabine"
+                  />
+                )}
+                {/* G.13 §6: apelido vem da SELEÇÃO, não mais do próprio Espelho
                   descobrindo sozinho; a aba VPS e o "assumir" saíram daqui —
                   VPS virou aba da dock do chat, assumir foi para o card de
                   atividades. */}
-            <Espelho
-              apelido={selecionada}
-              trabalho={trabalho}
-              mostrarVps={false}
-              mostrarAssumir={false}
-              mostrarListaDocumentos
-            />
-          </div>
-        )}
+                <Espelho
+                  apelido={selecionada}
+                  trabalho={trabalho}
+                  mostrarVps={false}
+                  mostrarAssumir={false}
+                  mostrarListaDocumentos
+                />
+              </div>
+            )}
 
-        {modo === 'palco' && ajustesAberto && (
-          <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
-        )}
+            {modo === 'palco' && ajustesAberto && (
+              <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
+            )}
 
-        {/* Direita: o trilho — só PENDÊNCIAS agora. O AGORA e AVISOS
+            {/* Direita: o trilho — só PENDÊNCIAS agora. O AGORA e AVISOS
             viraram abas da dock lateral do próprio card do chat (mais perto
             de onde o Jean já está olhando); por isso o trilho só monta com
             pendência de verdade — sem ela a coluna inteira some (a área
             "trilho" nem entra em `gradePalco`, acima). */}
-        {modo === 'palco' && temTrilho && <Trilho vitrine={vitrine} />}
+            {modo === 'palco' && temTrilho && (
+              <Trilho
+                vitrine={vitrine}
+                // (ii) achado #52: a borda ESQUERDA do trilho — arrastar para a
+                // esquerda alarga o trilho (`sinal={-1}`: mesmo eixo x da
+                // esquerda, sentido oposto).
+                alca={
+                  <AlcaRedimensionar
+                    eixo="x"
+                    rotulo="o trilho"
+                    campo="trilho"
+                    sinal={-1}
+                    obterBase={() => palco.tamanhos.trilho}
+                    aoArrastar={palco.aoArrastar}
+                    aoSoltar={palco.aoSoltar}
+                    aoRedefinir={palco.aoRedefinir}
+                    arrastando={palco.arrastando === 'trilho'}
+                    className="ilha-alca-trilho"
+                  />
+                }
+              />
+            )}
 
-        {/* `key` fixo: sem ele, o div do gatilho/dropdown/véu aparecendo e
+            {/* `key` fixo: sem ele, o div do gatilho/dropdown/véu aparecendo e
             sumindo antes deste na árvore desloca o índice dele a cada troca
             de modo, e o React (sem key) reconcilia por posição — remontaria
             o <App> e apagaria o histórico da conversa toda vez que o palco
             fechasse. Com a key, o React sabe que é sempre o MESMO nó. */}
-        <div key="chat" className={`ilha-chat ${modo === 'palco' ? 'ilha-chat-palco' : ''}`}>
-          {/* O botão flutuante saiu daqui (docs/G11 §3): a chave "fechar"
+            <div key="chat" className={`ilha-chat ${modo === 'palco' ? 'ilha-chat-palco' : ''}`}>
+              {/* O botão flutuante saiu daqui (docs/G11 §3): a chave "fechar"
               agora mora no cabeçalho do próprio App, ao lado de MIKOSHI
               (App.tsx, Agente B). PENDÊNCIAS também saiu do fluxo do chat —
               `pendenciasForaDoChat` avisa o App para só deixar o marcador de
@@ -396,63 +495,63 @@ export default function Ilha(): React.JSX.Element {
               o conteúdo das abas avisos/o agora — ele mesmo não sabe montar
               PainelAvisos/PainelAgora (a mesa não tem runtime nem esses
               hooks), só recebe prontos daqui. */}
-          <App
-            runtime={runtime}
-            visivel={modo === 'palco'}
-            pendenciasForaDoChat={true}
-            dock={{
-              agora: (
-                <PainelAgora
-                  vitrine={vitrine}
-                  rotuloStatus={status.rotulo}
-                  corStatus={status.cor}
-                  tempo={relogio.tempo}
-                  rodando={trabalho.rodando}
-                  onInterromper={trabalho.interromper}
-                  runtime={runtime}
-                  onAbrirAjustes={() => setAjustesAberto((v) => !v)}
-                  onFechar={fecharPalco}
-                />
-              ),
-              avisos: {
-                conteudo: <PainelAvisos avisos={vitrine.avisos} />,
-                ems: vitrine.avisos.map((a) => a.em)
-              },
-              // G.13 item 3 (docs/G13-PALCO-NO-USO-REAL.md §7): quarta aba —
-              // os arquivos da VPS, à mão com ou sem atividade selecionada
-              // (canal só-local, a mesa não recebe esta prop).
-              vps: <ExploradorVps />,
-              // G.13 §7 fase B: quinta aba — o terminal embutido (local +
-              // VPS, cada um um pseudo-terminal de verdade). Canal só-local,
-              // mesmo motivo de `vps` acima — a mesa não recebe esta prop.
-              terminal: <PainelTerminal />
-            }}
-            // G.13 §8: as abas de documento do card MIKOSHI — a lista e a
-            // ativa vêm do estado desta função; o visualizador em si
-            // (`VisualizadorDocumento`) só é montado com uma aba ativa, e só
-            // ele fala com o canal `vps:ler-documento`. A mesa não recebe
-            // esta prop: sem os canais da VPS, não tem como abrir nada.
-            documentos={{
-              abertos: documentosAbertos,
-              ativo: documentoAtivo,
-              onFocar: focarDocumento,
-              onFechar: fecharDocumento,
-              onVoltarConversa: voltarParaConversa,
-              conteudo: documentoAtivo && (
-                <VisualizadorDocumento
-                  caminho={documentoAtivo}
-                  nome={
-                    documentosAbertos.find((d) => d.caminho === documentoAtivo)?.nome ??
-                    documentoAtivo
-                  }
-                />
-              )
-            }}
-          />
+              <App
+                runtime={runtime}
+                visivel={modo === 'palco'}
+                pendenciasForaDoChat={true}
+                dock={{
+                  agora: (
+                    <PainelAgora
+                      vitrine={vitrine}
+                      rotuloStatus={status.rotulo}
+                      corStatus={status.cor}
+                      tempo={relogio.tempo}
+                      rodando={trabalho.rodando}
+                      onInterromper={trabalho.interromper}
+                      runtime={runtime}
+                      onAbrirAjustes={() => setAjustesAberto((v) => !v)}
+                      onFechar={fecharPalco}
+                    />
+                  ),
+                  avisos: {
+                    conteudo: <PainelAvisos avisos={vitrine.avisos} />,
+                    ems: vitrine.avisos.map((a) => a.em)
+                  },
+                  // G.13 item 3 (docs/G13-PALCO-NO-USO-REAL.md §7): quarta aba —
+                  // os arquivos da VPS, à mão com ou sem atividade selecionada
+                  // (canal só-local, a mesa não recebe esta prop).
+                  vps: <ExploradorVps />,
+                  // G.13 §7 fase B: quinta aba — o terminal embutido (local +
+                  // VPS, cada um um pseudo-terminal de verdade). Canal só-local,
+                  // mesmo motivo de `vps` acima — a mesa não recebe esta prop.
+                  terminal: <PainelTerminal />
+                }}
+                // G.13 §8: as abas de documento do card MIKOSHI — a lista e a
+                // ativa vêm do estado desta função; o visualizador em si
+                // (`VisualizadorDocumento`) só é montado com uma aba ativa, e só
+                // ele fala com o canal `vps:ler-documento`. A mesa não recebe
+                // esta prop: sem os canais da VPS, não tem como abrir nada.
+                documentos={{
+                  abertos: documentosAbertos,
+                  ativo: documentoAtivo,
+                  onFocar: focarDocumento,
+                  onFechar: fecharDocumento,
+                  onVoltarConversa: voltarParaConversa,
+                  conteudo: documentoAtivo && (
+                    <VisualizadorDocumento
+                      caminho={documentoAtivo}
+                      nome={
+                        documentosAbertos.find((d) => d.caminho === documentoAtivo)?.nome ??
+                        documentoAtivo
+                      }
+                    />
+                  )
+                }}
+              />
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
-    </ContextoAbrirDocumento.Provider>
+      </ContextoAbrirDocumento.Provider>
     </ContextoPlano.Provider>
   )
 }
