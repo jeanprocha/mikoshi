@@ -37,7 +37,21 @@ mkdirSync(DIST_TESTE, { recursive: true })
 function bundlar(entrada) {
   const dir = mkdtempSync(join(DIST_TESTE, 'mente-'))
   const outfile = join(dir, 'bundle.mjs')
-  buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', outfile })
+  // G.15 (a): `sincronizarMente.ts` agora importa `ServicoSsh` (sshVps.ts,
+  // que usa o pacote `ssh2`) — `ssh2` fica EXTERNO ao bundle porque tem
+  // `require()` dinâmico interno (`lib/agent.js`, resolvendo `net` por
+  // condição de runtime) que o shim de `require` do esbuild não sabe
+  // resolver quando embutido no bundle. Externo, `ssh2` continua sendo
+  // achado pela resolução normal do Node (`dist-teste/.../bundle.mjs` está
+  // dentro do repo, então a busca sobe até `node_modules/ssh2`).
+  buildSync({
+    entryPoints: [entrada],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile,
+    external: ['ssh2']
+  })
   return outfile
 }
 
@@ -89,7 +103,10 @@ await verificar('arquivo só de um lado é copiado para o outro', async () => {
     const r = await sincronizar(ladoDiretorio('A', dirA), ladoDiretorio('B', dirB), log)
     assert(r.copiadosParaB === 1, `esperava 1 cópia para B, veio ${r.copiadosParaB}`)
     assert(r.copiadosParaA === 0, `não deveria copiar nada para A, veio ${r.copiadosParaA}`)
-    assert(readFileSync(join(dirB, 'so-em-a.md'), 'utf8') === 'conteúdo de A', 'conteúdo não bateu em B')
+    assert(
+      readFileSync(join(dirB, 'so-em-a.md'), 'utf8') === 'conteúdo de A',
+      'conteúdo não bateu em B'
+    )
   } finally {
     rmSync(dirA, { recursive: true, force: true })
     rmSync(dirB, { recursive: true, force: true })
@@ -105,8 +122,14 @@ await verificar('mais recente vence: A mais novo sobrescreve B', async () => {
     escreverComMtime(join(dirB, 'perfil.md'), 'versão velha (B)', AGORA - 60_000)
     const r = await sincronizar(ladoDiretorio('A', dirA), ladoDiretorio('B', dirB))
     assert(r.copiadosParaB === 1, `esperava cópia para B, veio ${JSON.stringify(r)}`)
-    assert(readFileSync(join(dirB, 'perfil.md'), 'utf8') === 'versão nova (A)', 'B deveria ter recebido a versão de A')
-    assert(readFileSync(join(dirA, 'perfil.md'), 'utf8') === 'versão nova (A)', 'A não deveria ter mudado')
+    assert(
+      readFileSync(join(dirB, 'perfil.md'), 'utf8') === 'versão nova (A)',
+      'B deveria ter recebido a versão de A'
+    )
+    assert(
+      readFileSync(join(dirA, 'perfil.md'), 'utf8') === 'versão nova (A)',
+      'A não deveria ter mudado'
+    )
   } finally {
     rmSync(dirA, { recursive: true, force: true })
     rmSync(dirB, { recursive: true, force: true })
@@ -122,8 +145,14 @@ await verificar('mais recente vence: B mais novo sobrescreve A (o outro sentido)
     escreverComMtime(join(dirB, 'perfil.md'), 'versão nova (B)', AGORA)
     const r = await sincronizar(ladoDiretorio('A', dirA), ladoDiretorio('B', dirB))
     assert(r.copiadosParaA === 1, `esperava cópia para A, veio ${JSON.stringify(r)}`)
-    assert(readFileSync(join(dirA, 'perfil.md'), 'utf8') === 'versão nova (B)', 'A deveria ter recebido a versão de B')
-    assert(readFileSync(join(dirB, 'perfil.md'), 'utf8') === 'versão nova (B)', 'B não deveria ter mudado')
+    assert(
+      readFileSync(join(dirA, 'perfil.md'), 'utf8') === 'versão nova (B)',
+      'A deveria ter recebido a versão de B'
+    )
+    assert(
+      readFileSync(join(dirB, 'perfil.md'), 'utf8') === 'versão nova (B)',
+      'B não deveria ter mudado'
+    )
   } finally {
     rmSync(dirA, { recursive: true, force: true })
     rmSync(dirB, { recursive: true, force: true })
@@ -138,7 +167,10 @@ await verificar('apagar de um lado NÃO apaga do outro (só copia, nunca deleta)
     // Primeiro os dois lados ficam iguais (uma sincronização normal).
     escreverComMtime(join(dirA, 'diario/2026-09-09.md'), 'o que aconteceu hoje', AGORA - 120_000)
     await sincronizar(ladoDiretorio('A', dirA), ladoDiretorio('B', dirB))
-    assert(readFileSync(join(dirB, 'diario/2026-09-09.md'), 'utf8') === 'o que aconteceu hoje', 'sincronização inicial falhou')
+    assert(
+      readFileSync(join(dirB, 'diario/2026-09-09.md'), 'utf8') === 'o que aconteceu hoje',
+      'sincronização inicial falhou'
+    )
 
     // Agora simula o Jean apagando o diário de um lado (ex.: limpando a pasta local).
     rmSync(join(dirA, 'diario/2026-09-09.md'), { force: true })
@@ -164,25 +196,42 @@ await verificar('apagar de um lado NÃO apaga do outro (só copia, nunca deleta)
 })
 
 // ---------------------------------------------------------------------- 5
-await verificar('mtimes iguais (empate): não copia em nenhum sentido, e registra o empate', async () => {
-  const dirA = novaPasta()
-  const dirB = novaPasta()
-  try {
-    escreverComMtime(join(dirA, 'persona.md'), 'texto A', AGORA)
-    escreverComMtime(join(dirB, 'persona.md'), 'texto B', AGORA)
-    const { linhas, log } = novoLog()
-    const r = await sincronizar(ladoDiretorio('A', dirA), ladoDiretorio('B', dirB), log)
-    assert(r.copiadosParaA === 0 && r.copiadosParaB === 0, `empate não deveria copiar nada, veio ${JSON.stringify(r)}`)
-    assert(r.empates.includes('persona.md'), 'o empate deveria listar persona.md')
-    assert(readFileSync(join(dirA, 'persona.md'), 'utf8') === 'texto A', 'A não deveria ter mudado no empate')
-    assert(readFileSync(join(dirB, 'persona.md'), 'utf8') === 'texto B', 'B não deveria ter mudado no empate')
-    assert(linhas.some((l) => l.evento === 'mente-conflito-empate'), 'deveria ter logado mente-conflito-empate')
-  } finally {
-    rmSync(dirA, { recursive: true, force: true })
-    rmSync(dirB, { recursive: true, force: true })
+await verificar(
+  'mtimes iguais (empate): não copia em nenhum sentido, e registra o empate',
+  async () => {
+    const dirA = novaPasta()
+    const dirB = novaPasta()
+    try {
+      escreverComMtime(join(dirA, 'persona.md'), 'texto A', AGORA)
+      escreverComMtime(join(dirB, 'persona.md'), 'texto B', AGORA)
+      const { linhas, log } = novoLog()
+      const r = await sincronizar(ladoDiretorio('A', dirA), ladoDiretorio('B', dirB), log)
+      assert(
+        r.copiadosParaA === 0 && r.copiadosParaB === 0,
+        `empate não deveria copiar nada, veio ${JSON.stringify(r)}`
+      )
+      assert(r.empates.includes('persona.md'), 'o empate deveria listar persona.md')
+      assert(
+        readFileSync(join(dirA, 'persona.md'), 'utf8') === 'texto A',
+        'A não deveria ter mudado no empate'
+      )
+      assert(
+        readFileSync(join(dirB, 'persona.md'), 'utf8') === 'texto B',
+        'B não deveria ter mudado no empate'
+      )
+      assert(
+        linhas.some((l) => l.evento === 'mente-conflito-empate'),
+        'deveria ter logado mente-conflito-empate'
+      )
+    } finally {
+      rmSync(dirA, { recursive: true, force: true })
+      rmSync(dirB, { recursive: true, force: true })
+    }
   }
-})
+)
 
 rmSync(DIST_TESTE, { recursive: true, force: true })
-console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: sincronização de mente íntegra')
+console.log(
+  falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: sincronização de mente íntegra'
+)
 process.exit(falhou ? 1 : 0)

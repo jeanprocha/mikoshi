@@ -22,6 +22,7 @@ import { promisify } from 'util'
 import type { EntradaVps } from '../shared/types'
 import { categoriaDoDocumento, nomeDoCaminho, tetoDoDocumento } from '../shared/documentos'
 import type { Projeto } from './projetos'
+import { servicoSshPadrao } from './sshVps'
 
 const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 10_000
@@ -526,22 +527,25 @@ export type ResultadoLeituraVps = {
   erro?: string
 }
 
-/** Uma ida SSH: lista uma pasta sob `/home/jean`. Caminho inválido ou falha de SSH viram `erro`, nunca exceção. */
+/**
+ * Uma ida SSH: lista uma pasta sob `/home/jean`. Caminho inválido ou falha de
+ * SSH viram `erro`, nunca exceção.
+ *
+ * G.15 (a) — docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6: sobre a conexão
+ * persistente (`ServicoSsh`, `sshVps.ts`) em vez de um `ssh.exe` por
+ * listagem. `servicoSshPadrao()` — este arquivo é feito de funções livres
+ * chamadas de `index.ts` fora do ponto de instanciação (território desta
+ * etapa) — ver o comentário do topo de `sshVps.ts`.
+ */
 export async function listarVps(host: string, caminho: string): Promise<ResultadoListagemVps> {
   if (!caminhoVpsValido(caminho)) {
     return { caminho, entradas: [], erro: `caminho inválido ou fora de ${RAIZ}: "${caminho}"` }
   }
   try {
-    const { stdout } = await execFileAsync(
-      'ssh',
-      ['-o', 'BatchMode=yes', host, construirScriptListagem(caminho)],
-      {
-        timeout: SSH_TIMEOUT_MS,
-        windowsHide: true,
-        encoding: 'utf8',
-        maxBuffer: MAX_BUFFER
-      }
-    )
+    const { stdout } = await servicoSshPadrao().executar(host, construirScriptListagem(caminho), {
+      timeoutMs: SSH_TIMEOUT_MS,
+      maxBuffer: MAX_BUFFER
+    })
     const { real, resto } = separarReal(stdout)
     if (!real) return { caminho, entradas: [], erro: 'essa pasta não existe' }
     if (!caminhoVpsValido(real)) {
@@ -557,7 +561,12 @@ export async function listarVps(host: string, caminho: string): Promise<Resultad
   }
 }
 
-/** Uma ida SSH: lê um arquivo sob `/home/jean`. Caminho inválido ou falha de SSH viram `erro`, nunca exceção. */
+/**
+ * Uma ida SSH: lê um arquivo sob `/home/jean`. Caminho inválido ou falha de
+ * SSH viram `erro`, nunca exceção.
+ *
+ * G.15 (a) — mesma migração de `listarVps` acima, ver o comentário lá.
+ */
 export async function lerArquivoVps(host: string, caminho: string): Promise<ResultadoLeituraVps> {
   if (!caminhoVpsValido(caminho)) {
     return {
@@ -570,16 +579,10 @@ export async function lerArquivoVps(host: string, caminho: string): Promise<Resu
     }
   }
   try {
-    const { stdout } = await execFileAsync(
-      'ssh',
-      ['-o', 'BatchMode=yes', host, construirScriptLeitura(caminho)],
-      {
-        timeout: SSH_TIMEOUT_MS,
-        windowsHide: true,
-        encoding: 'utf8',
-        maxBuffer: MAX_BUFFER
-      }
-    )
+    const { stdout } = await servicoSshPadrao().executar(host, construirScriptLeitura(caminho), {
+      timeoutMs: SSH_TIMEOUT_MS,
+      maxBuffer: MAX_BUFFER
+    })
     const { real, resto } = separarReal(stdout)
     const vazio = { caminho, conteudo: null, tamanho: 0, truncado: false, binario: false }
     if (!real) return { ...vazio, erro: 'esse arquivo não existe' }

@@ -23,12 +23,19 @@
  */
 import { execFileSync } from 'child_process'
 import { mkdtempSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { pathToFileURL, fileURLToPath } from 'url'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
-const tmp = mkdtempSync(join(tmpdir(), 'releitura-'))
+// DENTRO de node_modules/ (já ignorado pelo git), não em os.tmpdir(): desde
+// que trabalho.ts passou a importar `./sshVps` (G.15, alavanca (a) — ssh2
+// como dependência de verdade), o bundle ESM precisa resolver `ssh2` como
+// pacote EXTERNO em tempo de execução, e a resolução de specifier nu do Node
+// sobe os ancestrais do arquivo procurando um `node_modules/<pacote>` — um
+// tmp fora da árvore do projeto nunca encontraria `ssh2` (achado corrigindo
+// este teste em G.15 (d), 2026-09-11; ver o mesmo comentário em
+// testar-aviso-direto.mjs).
+const tmp = mkdtempSync(join(RAIZ, 'node_modules', '.tmp-releitura-'))
 const bundle = join(tmp, 'trabalho.mjs')
 
 execFileSync(
@@ -39,6 +46,8 @@ execFileSync(
     '--bundle',
     '--format=esm',
     '--platform=node',
+    // ssh2 é dependência de verdade de `./sshVps` — nada aqui usa SSH real.
+    '--external:ssh2',
     `--outfile=${bundle}`
   ],
   { stdio: 'pipe', shell: process.platform === 'win32' }

@@ -40,43 +40,28 @@
  * mesmo arquivo no mesmo segundo) para não valer a complexidade.
  */
 import { readFileSync, statSync, writeFileSync, utimesSync, mkdirSync, readdirSync } from 'node:fs'
-import { execFile, spawn } from 'node:child_process'
 import { join, relative } from 'node:path'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
+import { servicoSshPadrao } from './sshVps'
 
 /**
- * `execFile` (a versão async/promisify) não tem opção `input` — só
- * `execFileSync`/`spawnSync` escrevem no stdin de um comando síncrono. Para
- * mandar o conteúdo do arquivo (em base64) para dentro do `ssh` sem
- * atravessar a linha de comando (a mesma razão de `cabine.ts`), a escrita
- * usa `spawn` e grava no stdin manualmente — igual ao `sshExec` de lá.
+ * G.15 (a) — docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6: escrita por SSH, hoje
+ * sobre a conexão persistente (`ServicoSsh.executar`, `sshVps.ts`) em vez de
+ * um `ssh.exe` novo por sincronização. `servicoSshPadrao()` (não injeção por
+ * parâmetro) porque `sincronizarMente()` é chamada de dentro de
+ * `dispararSincronizacaoMente` em `index.ts` — fora do território desta
+ * etapa (só a INSTANCIAÇÃO do serviço é). Continua mandando o conteúdo pelo
+ * "stdin" do comando (agora o `entrada` de `executar`) e nunca pela linha de
+ * comando — a mesma razão de sempre: um `session.md` grande estoura o limite
+ * do Windows.
  */
 function sshComEntrada(host: string, comando: string, entrada: string, timeoutMs: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, comando], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true
+  return servicoSshPadrao()
+    .executar(host, comando, { entrada, timeoutMs })
+    .then(({ codigo, stderr }) => {
+      if (codigo !== 0) {
+        throw new Error(`ssh saiu com código ${codigo}: ${stderr.trim().slice(0, 300)}`)
+      }
     })
-    let stderr = ''
-    const temporizador = setTimeout(() => {
-      proc.kill('SIGKILL')
-      reject(new Error(`a VPS não respondeu em ${timeoutMs}ms ao gravar (${stderr.trim().slice(0, 300)})`))
-    }, timeoutMs)
-    proc.stderr?.on('data', (d) => (stderr += d))
-    proc.on('error', (err) => {
-      clearTimeout(temporizador)
-      reject(err)
-    })
-    proc.on('close', (codigo) => {
-      clearTimeout(temporizador)
-      if (codigo === 0) resolve()
-      else reject(new Error(`ssh saiu com código ${codigo}: ${stderr.trim().slice(0, 300)}`))
-    })
-    proc.stdin?.write(entrada)
-    proc.stdin?.end()
-  })
 }
 
 /** Diferença de mtime dentro desta janela conta como empate (ver o comentário do topo). */
@@ -240,9 +225,8 @@ export function ladoDiretorio(nome: string, raiz: string, somenteArquivos?: stri
  */
 export function ladoRemoto(nome: string, host: string, raizRemota: string, somenteArquivos?: string[]): LadoSincronizacao {
   async function ssh(comando: string): Promise<string> {
-    const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, comando], {
-      timeout: SSH_TIMEOUT_MS,
-      windowsHide: true,
+    const { stdout } = await servicoSshPadrao().executar(host, comando, {
+      timeoutMs: SSH_TIMEOUT_MS,
       maxBuffer: 64 * 1024 * 1024
     })
     return stdout

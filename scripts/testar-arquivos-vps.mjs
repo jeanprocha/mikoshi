@@ -32,13 +32,19 @@ const dir = mkdtempSync(join(DIST_TESTE, 'arquivos-vps-'))
 
 function bundlar(entrada, nome) {
   const outfile = join(dir, `${nome}.mjs`)
+  // G.15 (a): `arquivosVps.ts` agora importa `servicoSshPadrao` (sshVps.ts,
+  // que usa o pacote `ssh2`) — `ssh2` fica EXTERNO ao bundle: tem
+  // `require()` dinâmico interno (`lib/agent.js`) que o shim de `require`
+  // do esbuild não resolve quando embutido. Externo, continua achado pela
+  // resolução normal do Node (o bundle mora dentro do repo).
   buildSync({
     entryPoints: [entrada],
     bundle: true,
     format: 'esm',
     platform: 'node',
     outfile,
-    logLevel: 'error'
+    logLevel: 'error',
+    external: ['ssh2']
   })
   return outfile
 }
@@ -50,7 +56,9 @@ const {
   construirScriptLeitura,
   interpretarLeitura,
   hostVps,
-  TETO_LEITURA_VPS, separarReal } = await import(pathToFileURL(bundlar('src/main/arquivosVps.ts', 'arquivos-vps')).href)
+  TETO_LEITURA_VPS,
+  separarReal
+} = await import(pathToFileURL(bundlar('src/main/arquivosVps.ts', 'arquivos-vps')).href)
 
 let falhas = 0
 function ok(condicao, descricao) {
@@ -214,13 +222,17 @@ console.log('\n5. hostVps — acha "mikoshi" no registro, cai no fallback sem el
 
 console.log('\nLink simbólico: o caminho real volta na primeira linha e é validado de novo')
 {
-  const saida = '#--MIKOSHI-VPS-REAL--#/home/jean/projetos/dkt/README.md\n1234\n#--MIKOSHI-VPS-CONTEUDO--#abc'
+  const saida =
+    '#--MIKOSHI-VPS-REAL--#/home/jean/projetos/dkt/README.md\n1234\n#--MIKOSHI-VPS-CONTEUDO--#abc'
   const { real, resto } = separarReal(saida)
   ok(real === '/home/jean/projetos/dkt/README.md', 'o caminho real sai da primeira linha')
   ok(resto.startsWith('1234'), 'o resto começa depois dessa linha')
   ok(separarReal('#--MIKOSHI-VPS-REAL--#\n').real === '', 'real vazio quando o caminho não existe')
   ok(!caminhoVpsValido('/etc/passwd'), 'um link que resolve para /etc é recusado')
-  ok(!caminhoVpsValido('/home/jean/.ssh/id_ed25519'), 'um link que resolve para dentro de .ssh é recusado')
+  ok(
+    !caminhoVpsValido('/home/jean/.ssh/id_ed25519'),
+    'um link que resolve para dentro de .ssh é recusado'
+  )
 }
 
 rmSync(dir, { recursive: true, force: true })

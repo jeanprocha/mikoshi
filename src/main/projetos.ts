@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'child_process'
+import { execFile } from 'child_process'
 import {
   appendFileSync,
   cpSync,
@@ -23,6 +23,7 @@ import {
   type LeituraDeAtividade
 } from './historicoProjeto'
 import type { AuditLog } from './logger'
+import type { ServicoSsh } from './sshVps'
 
 const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 10_000
@@ -60,31 +61,22 @@ function citarRemoto(caminho: string): string {
 /**
  * Roda um comando por SSH entregando o conteúdo pelo STDIN.
  *
- * Não usa `execFileAsync` porque o conteúdo não pode ir no comando: um
- * `session.md` de 100 KB estoura o limite de linha de comando do Windows — a
- * mesma pedra em que a G.7.6 tropeçou passando o system prompt por argv
- * (docs/G7-MODO-TRABALHO.md §2).
+ * O conteúdo não pode ir no comando: um `session.md` de 100 KB estoura o
+ * limite de linha de comando do Windows — a mesma pedra em que a G.7.6
+ * tropeçou passando o system prompt por argv (docs/G7-MODO-TRABALHO.md §2).
+ *
+ * G.15 (a) — docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6: sobre a conexão
+ * persistente (`servicoSsh`, injetado no construtor de `ProjetosService`)
+ * em vez de um `ssh.exe` novo por escrita.
  */
-function rodarComStdin(host: string, comando: string, conteudo: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn('ssh', ['-o', 'BatchMode=yes', host, comando], { windowsHide: true })
-    let erro = ''
-    const timer = setTimeout(() => {
-      proc.kill()
-      reject(new Error(`escrita por SSH em "${host}" passou de ${SSH_ESCRITA_TIMEOUT_MS}ms`))
-    }, SSH_ESCRITA_TIMEOUT_MS)
-    proc.stderr?.on('data', (d) => (erro += String(d)))
-    proc.on('error', (err) => {
-      clearTimeout(timer)
-      reject(err)
-    })
-    proc.on('close', (code) => {
-      clearTimeout(timer)
-      if (code === 0) resolve()
-      else reject(new Error(`ssh saiu com ${code}: ${erro.trim().slice(0, 300)}`))
-    })
-    proc.stdin?.end(conteudo, 'utf8')
-  })
+function rodarComStdin(servicoSsh: ServicoSsh, host: string, comando: string, conteudo: string): Promise<void> {
+  return servicoSsh.executar(host, comando, { entrada: conteudo, timeoutMs: SSH_ESCRITA_TIMEOUT_MS }).then(
+    ({ codigo, stderr }) => {
+      if (codigo !== 0) {
+        throw new Error(`ssh saiu com ${codigo}: ${stderr.trim().slice(0, 300)}`)
+      }
+    }
+  )
 }
 
 export type Projeto = {
@@ -133,7 +125,9 @@ export class ProjetosService {
 
   constructor(
     baseDir: string,
-    private log: AuditLog
+    private log: AuditLog,
+    /** G.15 (a): a conexão SSH persistente — injetada como `log`/`projetos` já são em outros serviços (ver `sshVps.ts`). */
+    private servicoSsh: ServicoSsh
   ) {
     this.raiz = join(baseDir, 'projetos')
     mkdirSync(this.raiz, { recursive: true })
@@ -184,7 +178,13 @@ export class ProjetosService {
     }
   }
 
-  /** Lê um arquivo na máquina do projeto (caminho já no formato do host). `null` se não der. */
+  /**
+   * Lê um arquivo na máquina do projeto (caminho já no formato do host).
+   * `null` se não der.
+   *
+   * G.15 (a) — docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6: sobre a conexão
+   * persistente (`this.servicoSsh`) em vez de um `ssh.exe` por leitura.
+   */
   async lerNoHost(projeto: Projeto, caminho: string): Promise<string | null> {
     if (projeto.host === 'local') {
       try {
@@ -194,16 +194,10 @@ export class ProjetosService {
       }
     }
     try {
-      const { stdout } = await execFileAsync(
-        'ssh',
-        ['-o', 'BatchMode=yes', projeto.host, `cat ${citarRemoto(caminho)}`],
-        {
-          timeout: SSH_TIMEOUT_MS,
-          windowsHide: true,
-          encoding: 'utf8',
-          maxBuffer: 20 * 1024 * 1024
-        }
-      )
+      const { stdout } = await this.servicoSsh.executar(projeto.host, `cat ${citarRemoto(caminho)}`, {
+        timeoutMs: SSH_TIMEOUT_MS,
+        maxBuffer: 20 * 1024 * 1024
+      })
       return stdout
     } catch {
       return null
@@ -232,6 +226,7 @@ export class ProjetosService {
     const pasta = caminhoPosix.dirname(caminho)
     const redir = modo === 'acrescentar' ? '>>' : '>'
     await rodarComStdin(
+      this.servicoSsh,
       projeto.host,
       `mkdir -p ${citarRemoto(pasta)} && cat ${redir} ${citarRemoto(caminho)}`,
       conteudo
