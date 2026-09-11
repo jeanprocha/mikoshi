@@ -2352,10 +2352,11 @@ export class TrabalhoService {
       // Espelho de pasta avulsa (chaveado pelo nome da pasta, sem registro
       // — ver ferramentas.ts): sem projeto registrado não há host/sessão
       // para reabrir. Limitação conhecida, dita no plano da 7.8.6.
-      this.opts.emit({
-        kind: 'nota',
-        texto: `Não consigo assumir "${apelido}": não é um projeto registrado (registre com registrar_projeto para o assumir funcionar).`
-      })
+      const texto = `Não consigo assumir "${apelido}": não é um projeto registrado (registre com registrar_projeto para o assumir funcionar).`
+      this.opts.emit({ kind: 'nota', texto })
+      // G.13 item 2 (docs/G13-PALCO-NO-USO-REAL.md): falha que ele precisa
+      // ver no card AVISOS, não só passar no chat.
+      this.opts.emit({ kind: 'aviso', tipo: 'erro', texto, apelido, em: Date.now() })
       return
     }
 
@@ -2389,10 +2390,9 @@ export class TrabalhoService {
     const proc = spawn('wt.exe', args, { detached: true, stdio: 'ignore' })
     proc.on('error', (err) => {
       this.opts.log.write('trabalho-assumir-erro', { apelido, erro: String(err) })
-      this.opts.emit({
-        kind: 'nota',
-        texto: `Não consegui abrir o terminal para "${apelido}": ${String(err)}`
-      })
+      const texto = `Não consegui abrir o terminal para "${apelido}": ${String(err)}`
+      this.opts.emit({ kind: 'nota', texto })
+      this.opts.emit({ kind: 'aviso', tipo: 'erro', texto: texto.slice(0, 160), apelido, em: Date.now() })
     })
     proc.unref()
 

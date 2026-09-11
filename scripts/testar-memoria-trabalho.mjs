@@ -71,6 +71,9 @@ const {
   construirScriptLeituraAtividade,
   interpretarSaidaLeituraAtividade,
   truncarConteudoDeAtividade,
+  construirScriptDocumentosAtividade,
+  interpretarDocumentosAtividade,
+  formatarDocumentosAtividade,
   formatarSecaoProjetos,
   primeiraFrase
 } = historico
@@ -373,6 +376,53 @@ console.log('\n20. atualizarMemoriaDeTrabalho — SSH indisponível ou exceção
   ok(logsExcecao.length === 1 && logsExcecao[0].evento === 'memoria-projeto-erro', 'exceção dentro da busca: também vira log, sem lançar')
 
   ok(true, 'nenhuma das duas chamadas acima lançou (chegamos até aqui)')
+}
+
+console.log('\n21. construirScriptDocumentosAtividade/interpretarDocumentosAtividade/formatarDocumentosAtividade (G.13 item 10)')
+{
+  let lancou = false
+  try {
+    construirScriptDocumentosAtividade('X maiúsculo inválido')
+  } catch {
+    lancou = true
+  }
+  ok(lancou, 'slug inválido: lança, nunca monta o script')
+
+  const script = construirScriptDocumentosAtividade('dkt-2026-09-10-refazer-onboarding')
+  ok(script.includes('$HOME/atividades/dkt-2026-09-10-refazer-onboarding/SPEC.md'), 'lê SPEC.md da pasta da atividade')
+  ok(script.includes('$HOME/atividades/dkt-2026-09-10-refazer-onboarding/PLAN.md'), 'lê PLAN.md da mesma pasta')
+  ok(script.includes('$HOME/atividades/dkt-2026-09-10-refazer-onboarding/historico.md'), 'lê historico.md da mesma pasta')
+  ok(!script.includes('backlog'), 'nunca olha ~/backlog — a viva mora só em ~/atividades')
+
+  // A saída bruta que o script acima produziria: as três marcas, na ordem, cada `cat` podendo ter falhado (vazio).
+  const saidaCompleta = [
+    '#--MIKOSHI-SPEC--#',
+    '# SPEC\n\nObjetivo: testar o montador.',
+    '#--MIKOSHI-PLANO--#',
+    '# Plano\n\n1. fase única',
+    '#--MIKOSHI-DOC-HIST--#',
+    '## 2026-09-10\n\nComeçou.'
+  ].join('\n')
+  const docs = interpretarDocumentosAtividade(saidaCompleta)
+  ok(docs.spec === '# SPEC\n\nObjetivo: testar o montador.', `spec interpretado: ${JSON.stringify(docs.spec)}`)
+  ok(docs.plano === '# Plano\n\n1. fase única', `plano interpretado: ${JSON.stringify(docs.plano)}`)
+  ok(docs.historico === '## 2026-09-10\n\nComeçou.', `histórico interpretado: ${JSON.stringify(docs.historico)}`)
+
+  const md = formatarDocumentosAtividade(docs)
+  ok(md.includes('## SPEC') && md.includes('## Plano') && md.includes('## Histórico'), 'markdown com as três seções')
+  ok(md.indexOf('## SPEC') < md.indexOf('## Plano') && md.indexOf('## Plano') < md.indexOf('## Histórico'), 'na ordem SPEC, Plano, Histórico')
+
+  // O caso do log de 2026-09-10, 23:37 (item 10 da lista do Jean): atividade
+  // no gate do plano — SPEC e plano escritos, historico.md ainda não nasceu.
+  const saidaSemHistorico = ['#--MIKOSHI-SPEC--#', 'spec aqui', '#--MIKOSHI-PLANO--#', 'plano aqui', '#--MIKOSHI-DOC-HIST--#', ''].join('\n')
+  const docsSemHistorico = interpretarDocumentosAtividade(saidaSemHistorico)
+  ok(docsSemHistorico.historico === '', 'historico.md ausente: string vazia, não erro')
+  const mdSemHistorico = formatarDocumentosAtividade(docsSemHistorico)
+  ok(mdSemHistorico.includes('## SPEC') && mdSemHistorico.includes('## Plano') && !mdSemHistorico.includes('## Histórico'), 'sem histórico: só as duas seções que existem')
+
+  // Atividade recém-criada: nem SPEC, nem plano, nem histórico ainda.
+  const docsVazios = interpretarDocumentosAtividade('#--MIKOSHI-SPEC--#\n#--MIKOSHI-PLANO--#\n#--MIKOSHI-DOC-HIST--#\n')
+  ok(formatarDocumentosAtividade(docsVazios) === null, 'os três vazios: markdown null')
 }
 
 rmSync(dir, { recursive: true, force: true })

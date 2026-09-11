@@ -44,7 +44,8 @@ import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
-import { formatarSecaoProjetos } from './historicoProjeto'
+import { formatarDocumentosAtividade, formatarSecaoProjetos, interpretarHistoricoBruto } from './historicoProjeto'
+import { hostVps, lerArquivoVps, listarVps } from './arquivosVps'
 import { atualizarMemoriaDeTrabalho } from './memoriaTrabalho'
 import { MiniaturaCabineService } from './miniaturaCabine'
 import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
@@ -279,6 +280,9 @@ function abrirChat(): void {
 
 /** Evita medir duas vezes se o Jean fechar e reabrir o palco rapidinho. */
 let medicaoPalcoAgendada: ReturnType<typeof setTimeout> | null = null
+
+/** G.13 item 3: só registra 'janela:hover' quando o valor MUDA — sem isto o log vira ruído (o renderer manda a cada movimento do mouse). */
+let ultimoHoverJanela: boolean | null = null
 
 /**
  * Custo do palco aberto (docs/G7.8-PALCO.md §7.8.3) — critério de aceite é
@@ -676,6 +680,22 @@ function acompanharTurno(evt: MikoshiEvent): void {
 }
 
 /**
+ * G.13 item 2 (docs/G13-PALCO-NO-USO-REAL.md): erro de turno DE VERDADE vira
+ * `aviso` — não um turno interrompido pelo Jean (`agent.ts` já filtra isso:
+ * `isError: msg.is_error && !wasInterrompido`, ver o comentário de
+ * `'result'` em `agent.ts`), e sim algo que ele precisa ver. Ligada no MESMO
+ * funil `emit` de `criarAgente` que já processa todo evento do agente —
+ * nunca um segundo lugar escutando 'turn-done'/'error'.
+ */
+function emitirAvisoDeErroDeTurno(evt: MikoshiEvent): void {
+  if (evt.kind === 'turn-done' && evt.isError) {
+    emitToRenderer({ kind: 'aviso', tipo: 'erro', texto: (evt.errorText ?? 'o turno terminou com erro').slice(0, 160), em: Date.now() })
+  } else if (evt.kind === 'error') {
+    emitToRenderer({ kind: 'aviso', tipo: 'erro', texto: evt.message.slice(0, 160), em: Date.now() })
+  }
+}
+
+/**
  * Guardado no momento do CANCELAMENTO e consumido pelo próximo 'turn-done'
  * que chegar (`medirDesperdicioEspeculacao`, ligada no MESMO funil `emit` de
  * `criarAgente` que já processa todo evento do turno) — é o único jeito de
@@ -1051,6 +1071,9 @@ app.whenReady().then(async () => {
     aoPerguntar: (apelido, pergunta) => {
       const rotulo = pergunta.tipo === 'gate-plano' ? 'quer o seu ok no plano' : 'tem uma pergunta'
       emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
+      // G.13 item 2 (docs/G13-PALCO-NO-USO-REAL.md): a MESMA notícia, curta e
+      // humana, pelo canal que o card AVISOS lê — a `nota` acima é só o chat.
+      emitToRenderer({ kind: 'aviso', tipo: 'arquiteta', texto: `A arquiteta do ${apelido} ${rotulo}`, apelido, em: Date.now() })
       abrirChat()
       enviarAoAgente(
         `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" parou e ${rotulo}. ` +
@@ -1080,6 +1103,17 @@ ${pergunta.texto}`,
                 'teve duas fases colidindo no merge'
               : 'está parada sem progresso'
       emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
+      // G.13 item 2: `vigia-*` vira tipo 'vigia' no card AVISOS; o resto
+      // (concluida/cancelada/parada/conflito) é 'arquiteta' — a mesma
+      // régua do plano. O título da atividade entra quando há um, para o
+      // card não ficar só com o apelido do projeto.
+      emitToRenderer({
+        kind: 'aviso',
+        tipo: aviso.tipo.startsWith('vigia') ? 'vigia' : 'arquiteta',
+        texto: `A arquiteta do ${apelido} ${rotulo}${aviso.atividade?.titulo ? ` — ${aviso.atividade.titulo}` : ''}`,
+        apelido,
+        em: Date.now()
+      })
       abrirChat()
       enviarAoAgente(
         `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" ${rotulo}. ` +
@@ -1336,6 +1370,10 @@ ${aviso.texto}`,
         : `Lembrete: ${l.texto}`
       emitToRenderer({ kind: 'lembrete-disparado', texto: l.texto })
       emitToRenderer({ kind: 'nota', texto: `⏰ ${aviso}` })
+      // G.13 item 2: o card AVISOS do palco lê ESTE canal, não a `nota` de
+      // cima (essa é o recado do chat) — `texto` já vem pronto (com o prefixo
+      // "atrasado" quando é o caso, montado acima).
+      emitToRenderer({ kind: 'aviso', tipo: 'lembrete', texto: aviso, em: Date.now() })
       // Em reunião/tela cheia, o lembrete ainda aparece no HUD e no console
       // (acima) — só a voz espera: represa e fala quando o discreto acabar.
       if (contexto?.discreto) {
@@ -1433,6 +1471,7 @@ ${aviso.texto}`,
         alimentarFala(evt)
         reconhecimentoImediato(evt)
         medirDesperdicioEspeculacao(evt) // G.10.9: fecha o log 'especulacao' cancelada com o custo real do turno interrompido
+        emitirAvisoDeErroDeTurno(evt) // G.13 item 2: erro de turno de verdade vira card no AVISOS
         emitToRenderer(evt)
       }
     })
@@ -1493,11 +1532,11 @@ ${aviso.texto}`,
     emitToRenderer({ kind: 'panico' })
   })
   if (!registrouPanico) {
-    emitToRenderer({
-      kind: 'nota',
-      texto:
-        '⚠ não consegui registrar o atalho de pânico (Ctrl+Alt+P) — outro programa já usa essa combinação'
-    })
+    const texto = '⚠ não consegui registrar o atalho de pânico (Ctrl+Alt+P) — outro programa já usa essa combinação'
+    emitToRenderer({ kind: 'nota', texto })
+    // G.13 item 2: uma falha que ele precisa VER, não só uma nota que passa
+    // no chat — sem o atalho, Ctrl+Alt+P simplesmente não faz nada.
+    emitToRenderer({ kind: 'aviso', tipo: 'erro', texto, em: Date.now() })
   }
 
   /**
@@ -1565,18 +1604,37 @@ ${aviso.texto}`,
 
     // --- A ilha (docs/G7.7-OVERLAY.md) — soLocal: não existe fora do Electron ---
     'janela:hover': (payload) => {
-      mainWindow?.setIgnoreMouseEvents(payload !== true, { forward: true })
+      const hover = payload === true
+      mainWindow?.setIgnoreMouseEvents(!hover, { forward: true })
+      // Só quando MUDA — o renderer manda isto a cada movimento do mouse
+      // sobre a zona; logar todo disparo afogaria a auditoria sem dizer nada
+      // que o valor anterior já não dissesse.
+      if (hover !== ultimoHoverJanela) {
+        ultimoHoverJanela = hover
+        auditoria.write('janela', { acao: 'hover', hover })
+      }
     },
 
     'janela:focar-chat': () => {
       mainWindow?.setFocusable(true)
       mainWindow?.focus()
+      auditoria.write('janela', { acao: 'focar-chat', focusable: mainWindow?.isFocusable() ?? null })
       agendarMedicaoPalco()
     },
 
     'janela:desfocar-chat': () => {
       mainWindow?.blur()
       mainWindow?.setFocusable(false)
+      // G.13 item 3 (docs/G13-PALCO-NO-USO-REAL.md): no Windows, alternar
+      // `focusable` numa janela transparente com clique-através
+      // (`setIgnoreMouseEvents(true, { forward: true })`) costuma DERRUBAR o
+      // repasse de mouse — o log de 2026-09-10 mostra a vitrine abrindo e
+      // fechando seis vezes seguidas sem o clique chegar depois da primeira
+      // vez que o palco fechava. Reafirmar aqui, logo depois do
+      // `setFocusable(false)`, é o que faz a vitrine continuar clicável da
+      // segunda abertura em diante.
+      mainWindow?.setIgnoreMouseEvents(true, { forward: true })
+      auditoria.write('janela', { acao: 'desfocar-chat', focusable: mainWindow?.isFocusable() ?? null })
       if (medicaoPalcoAgendada) {
         clearTimeout(medicaoPalcoAgendada)
         medicaoPalcoAgendada = null
@@ -1644,19 +1702,67 @@ ${aviso.texto}`,
       }
       if (typeof apelido !== 'string' || !apelido) return
       const projeto = projetos.obter(apelido)
-      const markdown = !projeto
-        ? null
-        : tipo === 'overview'
-          ? await projetos.lerIA(projeto, 'architecture/overview.md')
-          : // A pasta da atividade viva é `~/atividades/<apelido>-*` na máquina
-            // do projeto (G8 §4). Sem AtividadeService local para consultar, a
-            // pasta é a verdade — mesma regra que a arquiteta usa lá.
-            await projetos.lerDocAtividadeViva(projeto)
+
+      if (tipo === 'overview') {
+        const markdown = projeto ? await projetos.lerIA(projeto, 'architecture/overview.md') : null
+        emitToRenderer({ kind: 'atividade-doc', apelido, tipo: 'overview', markdown })
+        return
+      }
+
+      // G.13 item 10 (docs/G13-PALCO-NO-USO-REAL.md): acha a viva do MESMO
+      // jeito que `historico_do_projeto` — não mais a primeira pasta em
+      // ordem alfabética, que podia pegar uma sub-atividade "registrada" em
+      // vez da viva de verdade — e lê SPEC.md/PLAN.md/historico.md DESSA
+      // pasta específica.
+      const bruto = projeto ? await projetos.buscarHistoricoBruto(projeto) : null
+      const viva = bruto ? interpretarHistoricoBruto(bruto, apelido).viva : null
+      const docs = projeto && viva ? await projetos.lerDocumentosDeAtividade(projeto, viva.slug) : null
       emitToRenderer({
         kind: 'atividade-doc',
         apelido,
-        tipo: tipo === 'overview' ? 'overview' : 'atividade',
-        markdown
+        tipo: 'atividade',
+        markdown: docs ? formatarDocumentosAtividade(docs) : null,
+        ...(viva ? { slug: viva.slug } : {}),
+        ...(docs
+          ? {
+              partes: {
+                ...(docs.spec ? { spec: docs.spec } : {}),
+                ...(docs.plano ? { plano: docs.plano } : {}),
+                ...(docs.historico ? { historico: docs.historico } : {})
+              }
+            }
+          : {})
+      })
+    },
+
+    // --- Arquivos da VPS (G.13, docs/G13-PALCO-NO-USO-REAL.md item 9) ---
+    // Só-leitura, sob /home/jean (arquivosVps.ts valida ANTES de qualquer
+    // caminho virar comando remoto). soLocal (CANAIS_SO_LOCAIS abaixo): nunca
+    // pela mesa na web — arquivos do PC do Jean não atravessam a rede.
+    'vps:listar': async (payload) => {
+      const caminho = typeof payload === 'string' ? payload : ''
+      if (!caminho) return
+      const r = await listarVps(hostVps(projetos.listar()), caminho)
+      emitToRenderer({
+        kind: 'vps-listagem',
+        caminho: r.caminho,
+        entradas: r.entradas,
+        ...(r.erro ? { erro: r.erro } : {})
+      })
+    },
+
+    'vps:ler': async (payload) => {
+      const caminho = typeof payload === 'string' ? payload : ''
+      if (!caminho) return
+      const r = await lerArquivoVps(hostVps(projetos.listar()), caminho)
+      emitToRenderer({
+        kind: 'vps-arquivo',
+        caminho: r.caminho,
+        conteudo: r.conteudo,
+        tamanho: r.tamanho,
+        truncado: r.truncado,
+        binario: r.binario,
+        ...(r.erro ? { erro: r.erro } : {})
       })
     },
 
@@ -2097,7 +2203,11 @@ ${aviso.texto}`,
     'voz:sentenca-tocada',
     'config:autostart',
     'config:pedir-autostart',
-    'trabalho:assumir-cabine'
+    'trabalho:assumir-cabine',
+    // G.13 item 9: arquivos do PC do Jean (a VPS dele) nunca atravessam a
+    // mesa na web — só o app local pode listar/ler.
+    'vps:listar',
+    'vps:ler'
   ])
 
   for (const canal of Object.keys(despacho)) {

@@ -67,6 +67,18 @@ export type ItemTrabalho =
   | { tipo: 'estacionado'; em: number; ferramenta: string; motivo: string }
   | { tipo: 'erro'; em: number; mensagem: string }
 
+/**
+ * Uma entrada da listagem de uma pasta na VPS (G.13, item 9) — o `find
+ * -printf` de `src/main/arquivosVps.ts` devolve tipo/tamanho/data/nome numa
+ * linha só, por entrada.
+ */
+export type EntradaVps = {
+  nome: string
+  tipo: 'pasta' | 'arquivo' | 'link'
+  tamanho: number
+  modificadoEm: string
+}
+
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
   | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
@@ -107,6 +119,16 @@ export type MikoshiEvent =
   | { kind: 'backup-feito'; arquivos: string[] }
   /** Aviso discreto no chat (ex.: "⏹" quando ela é interrompida). */
   | { kind: 'nota'; texto: string }
+  /**
+   * G.13 (docs/G13-PALCO-NO-USO-REAL.md, item 2): o card AVISOS do palco lia
+   * TODO `nota` — recado do chat (reconhecimento falado, "nova conversa",
+   * "ok") que não é aviso nenhum. Este evento é o canal SEPARADO, só para o
+   * que precisa aparecer ali: lembrete disparado, a arquiteta perguntando ou
+   * avisando (concluiu, cancelou, parou, conflito no merge), o vigia, e um
+   * erro de turno de verdade. `nota` continua existindo do jeito que sempre
+   * foi — o chat ainda usa.
+   */
+  | { kind: 'aviso'; tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'; texto: string; apelido?: string; em: number }
   /**
    * O roteador trocou de modelo no meio da conversa (ver roteador.ts).
    * `esforco` (G.11, docs/G11-LINHA-DE-PASSOS.md §3) é o `this.esforcoAtual`
@@ -184,12 +206,27 @@ export type MikoshiEvent =
   | { kind: 'trabalho'; apelido: string; item: ItemTrabalho }
   /** Resposta a `pedirEspelhoTrabalho` — hidrata o painel com o que já aconteceu. */
   | { kind: 'trabalho-espelho'; apelido: string; itens: ItemTrabalho[] }
-  /** Resposta a `pedirDocAtividade` — o `.md` (ou o overview do discovery) renderizado. */
+  /**
+   * Resposta a `pedirDocAtividade` — o `.md` (ou o overview do discovery)
+   * renderizado. `markdown` continua preenchido para compatibilidade (mesa,
+   * Espelho atual — G.12.2): para `tipo: 'atividade'`, junta `## SPEC`,
+   * `## Plano` e `## Histórico` (só as seções que existirem); `null` quando
+   * não há atividade viva nem nenhum dos três arquivos.
+   *
+   * `slug`/`partes` (G.13, onda 2 — DOCUMENTO passa a mostrar SPEC e plano
+   * separados, não só o `historico.md`, ver docs/G13-PALCO-NO-USO-REAL.md
+   * item 10): a atividade viva é achada do MESMO jeito que
+   * `historico_do_projeto` (`interpretarHistoricoBruto`), não mais pela
+   * primeira pasta em ordem alfabética — com sub-atividades "registrada"
+   * convivendo na VPS, a ordem alfabética podia pegar a pasta errada.
+   */
   | {
       kind: 'atividade-doc'
       apelido: string
       tipo: 'atividade' | 'overview'
       markdown: string | null
+      slug?: string
+      partes?: { spec?: string; plano?: string; historico?: string }
     }
   /**
    * Estado da conexão com o servidor da mesa (docs/G9-CABINE.md §4 9.5) —
@@ -217,6 +254,27 @@ export type MikoshiEvent =
       url: string
       titulo: string
       em: number
+    }
+  /**
+   * Resposta a `listarVps` (G.13, docs/G13-PALCO-NO-USO-REAL.md item 9) —
+   * só-leitura, só sob `/home/jean` na VPS (ver `src/main/arquivosVps.ts`).
+   * `erro` preenchido (caminho inválido, falha de SSH) nunca vira exceção —
+   * `entradas` some vazio junto.
+   */
+  | { kind: 'vps-listagem'; caminho: string; entradas: EntradaVps[]; erro?: string }
+  /**
+   * Resposta a `lerArquivoVps`. `conteudo: null` quando é binário
+   * (`binario: true`) ou quando a leitura falhou (`erro` preenchido);
+   * `truncado: true` quando o arquivo passou do teto (512 KB).
+   */
+  | {
+      kind: 'vps-arquivo'
+      caminho: string
+      conteudo: string | null
+      tamanho: number
+      truncado: boolean
+      binario: boolean
+      erro?: string
     }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
@@ -369,6 +427,16 @@ export type MikoshiApi = {
    * mesa é servida.
    */
   assumirCabine: () => void
+
+  // --- Arquivos da VPS (G.13, docs/G13-PALCO-NO-USO-REAL.md item 9) ---
+  /**
+   * Pede a listagem de uma pasta sob `/home/jean` na VPS (vem via
+   * `vps-listagem`). Só-local (CANAIS_SO_LOCAIS em index.ts): nunca pela mesa
+   * na web — arquivos do PC do Jean não atravessam a rede sem ele decidir.
+   */
+  listarVps: (caminho: string) => void
+  /** Pede o conteúdo de um arquivo sob `/home/jean` na VPS (vem via `vps-arquivo`). Só-local, mesmo motivo de `listarVps`. */
+  lerArquivoVps: (caminho: string) => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */

@@ -86,6 +86,12 @@ const mikoshi: MikoshiApi = {
   assumirCabine: () => {
     ipcRenderer.send('trabalho:assumir-cabine')
   },
+  listarVps: (caminho) => {
+    ipcRenderer.send('vps:listar', caminho)
+  },
+  lerArquivoVps: (caminho) => {
+    ipcRenderer.send('vps:ler', caminho)
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)

@@ -38,7 +38,13 @@ const CANAL = {
   // soLocal no servidor (precisa de `shell.openExternal`) — implementado
   // aqui só para o tipo `Transporte` ficar completo; a mesa nunca chama isto
   // (mostra "assumir pelo PC" em vez do botão, ver `MiniaturaCabine.tsx`).
-  assumirCabine: 'trabalho:assumir-cabine'
+  assumirCabine: 'trabalho:assumir-cabine',
+  // soLocal no servidor (G.13, docs/G13-PALCO-NO-USO-REAL.md item 9): o
+  // servidor recusa pelo `CANAIS_SO_LOCAIS` de `index.ts` — arquivos do PC do
+  // Jean nunca atravessam a mesa na web. Implementado aqui só para o tipo
+  // `Transporte` ficar completo.
+  listarVps: 'vps:listar',
+  lerArquivoVps: 'vps:ler'
 } as const
 
 /** ArrayBuffer não atravessa `JSON.stringify` — vira base64, como o preload já faz com Uint8Array no bridge do Electron. */
@@ -207,6 +213,8 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     assumirTrabalho: (apelido) => enviar(CANAL.assumirTrabalho, apelido),
     observarCabine: (ativo) => enviar(CANAL.observarCabine, ativo),
     assumirCabine: () => enviar(CANAL.assumirCabine),
+    listarVps: (caminho) => enviar(CANAL.listarVps, caminho),
+    lerArquivoVps: (caminho) => enviar(CANAL.lerArquivoVps, caminho),
     onEvent: (cb) => {
       ouvintes.add(cb)
       return () => ouvintes.delete(cb)

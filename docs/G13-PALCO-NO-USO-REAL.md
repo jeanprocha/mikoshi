@@ -1,0 +1,66 @@
+# Mikoshi — G.13: o palco no uso real
+
+> O G.11 desenhou o palco; o primeiro dia de uso mostrou onde ele atrapalha. Esta rodada corrige três bugs, enxuga o que não diz nada, põe os controles num lugar só e acrescenta o que falta para trabalhar de verdade por ali: conversas separadas e os arquivos da VPS à mão.
+
+**Status:** planejado em 2026-09-11, a partir da lista do Jean e do log de `2026-09-10.jsonl` (23:37 a 23:57).
+
+## 1. A lista do Jean, com o diagnóstico
+
+| # | O que ele disse | O que o log e o código mostram | Onda |
+|---|---|---|---|
+| 1 | "Abrir Mikoshi" na vitrine não funciona a partir da segunda vez | Entre 23:39 e 23:41 a vitrine abriu e fechou seis vezes sem chegar ao palco. Ao fechar o palco, `desfocarChat` faz `blur()` + `setFocusable(false)`; a janela nasceu `focusable: false` e a primeira abertura acontece antes desse primeiro "desfocar". No Windows, alternar `focusable` numa janela transparente com clique-através costuma desligar o repasse do mouse. | 1 (A, B) |
+| 2 | Card AVISOS mostra mensagens que não fazem sentido | O Trilho empilha todo evento `nota`: "Deixa eu confirmar." (reconhecimento falado), "🧹 nova conversa", "⏹ ok", "🧠 anotei", "🔄 retomando". Nota é recado do chat, não aviso. | 1 (A, B) |
+| 3 | Barra de contexto no card "modelo" não diz nada | É a régua de tokens da sessão (G.11). Instrumentação, não decisão. | 1 (B) |
+| 4 | Centralizar em O AGORA: ouvindo, falando, dispositivo, nova conversa, fechar | Hoje esses controles moram no cabeçalho do chat (`BarraVoz`) e em Ajustes. | 1 (B) + 2 (C) |
+| 5 | Chat: balões com dia e hora embaixo; tags de ferramentas e ações nas falas dela; tirar a coluna da esquerda | A coluna de 132px (turno, modelo, ferramentas, duração) é o "pin" do G.11. | 2 (C) |
+| 6 | Card de fases só quando houver atividade acompanhada | Sem atividade, a fileira de 16 teclas apagadas ocupa o topo o dia inteiro. | 1 (B) |
+| 7 | Lista de conversas com grupos e abas, como o app do Claude Code | Hoje há uma sessão só (`AgentService`, `resumeSessionId`); o histórico da tela vive em memória no `App.tsx`. Viável: cada conversa guarda o `sessionId` do SDK e o próprio histórico; trocar de aba retoma a sessão. | 3 (E) |
+| 8 | Aba EXECUÇÃO: CSS e feedback que diga algo para ele | Das 210 linhas da sessão, 120 eram chamada de ferramenta e 56 saída crua; só 33 eram texto dela. | 2 (D) |
+| 9 | Aba VPS para navegar pelos arquivos e abrir num visualizador | Não existe listagem remota hoje. Viável só-leitura por SSH (mesmo caminho do G.12), com visualizador de markdown e código. | 1 (A) + 2 (D) |
+| 10 | Arquiteta apresentou o plano na EXECUÇÃO; DOCUMENTO vazio, deveria ter SPEC e plano | A aba lê só o `historico.md` da PRIMEIRA pasta `~/atividades/dkt-*` em ordem alfabética. No planejamento ele não existe (`tamanho=0` duas vezes no log), e com várias pastas vivas pode pegar a errada. SPEC e plano estão em `SPEC.md` e `PLAN.md`. | 1 (A) + 2 (D) |
+| 11 | Com a atividade no gate do plano, as fases estão todas cinza | Não é dado errado: o ciclo é `spec → aguardando-ok → executando`, e no `aguardando-ok` nenhuma fase começou. A fileira só sabe desenhar fases, não as etapas antes delas. | 1 (B) |
+
+## 2. As peças
+
+### Onda 1 — processo principal (A) e palco (B), em paralelo
+
+**A — contratos e processo principal**
+- **Evento `aviso`** `{ kind: 'aviso'; tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'; texto; apelido?; em }`, emitido só onde importa: lembrete disparado, Arquiteta perguntou (gate do plano, pergunta), Arquiteta avisou (concluída, cancelada, parada, conflito), vigia, erro de turno e falhas que ele precisa ver (assumir, atalho de pânico). As `nota` continuam indo para o chat.
+- **Documentos da atividade viva:** `atividade:pedir-doc` acha a viva do mesmo jeito que o G.12 (`interpretarHistoricoBruto`) e lê `SPEC.md`, `PLAN.md` e `historico.md` numa ida SSH; o evento `atividade-doc` ganha `slug` e `partes`.
+- **Abrir:** depois de `setFocusable(false)`, reativa `setIgnoreMouseEvents(true, { forward: true })`; migalhas no log para separar "o clique não chegou" de "o mouse saiu da zona".
+- **Arquivos da VPS (servidor):** canais só-locais `vps:listar` e `vps:ler` (nunca pela mesa na web), eventos `vps-listagem` e `vps-arquivo`. Só leitura, sob `/home/jean`, sem `..`, caminho entre aspas no shell; bloqueia `.ssh`, `.gnupg`, chaves e arquivos de token; teto de tamanho e detecção de binário.
+
+**B — o palco**
+- **Fases:** o card só aparece com atividade acompanhada (nem concluída, nem cancelada, nem só registrada). Antes das fases, as etapas **SPEC** e **plano**; no `aguardando-ok`, a tecla do plano acesa com "esperando o seu ok".
+- **O AGORA vira a central:** estado e há quanto tempo, instrução da fase, ferramenta e modelo, e as chaves — ouvindo, voz (muda/ligada), falar, dispositivo (abre ajustes), nova conversa, fechar. O card da régua sai.
+- **AVISOS:** só eventos `aviso`, com LED pelo tipo, projeto e hora.
+- **Abrir:** o botão da vitrine responde no pressionar, com migalha no log.
+
+### Onda 2 — chat (C) e painel da esquerda (D)
+- **C — chat:** cabeçalho sem os controles de voz (foram para O AGORA); balão do Jean com dia e hora embaixo; fala dela com rodapé de dia e hora, modelo e etiquetas das ferramentas e ações com nome legível; sai a coluna da esquerda.
+- **D — esquerda:** EXECUÇÃO legível (o texto da Arquiteta e do executor em destaque; ferramentas agrupadas numa linha só, com nome humano; saídas recolhidas, abrem no clique; o que é telemetria interna não aparece); DOCUMENTO com SPEC, plano e histórico em seções; aba **VPS** com árvore de pastas e visualizador (markdown renderizado, código em mono).
+
+### Onda 3 — conversas (E)
+Em cima do cadastro de sessões que o próprio Agent SDK já mantém (0.3.238), sem armazenamento paralelo:
+- **Lista:** `listSessions({ dir: workspaceDir })` devolve, por sessão, `summary` (título automático), `customTitle` (o que ele renomear), `tag`, `firstPrompt`, `createdAt` e `lastModified`.
+- **Grupos:** a `tag` da sessão é o grupo (`tagSession`), uma por conversa — o mesmo modelo do Claude Code. Renomear é `renameSession`; apagar, `deleteSession`.
+- **Histórico ao trocar de aba:** `getSessionMessages(sessionId, { dir })`, convertido nos itens do chat — tirando o que é instrução para ela e não fala dele (`[voz]`, `[urgente]`, os turnos sintéticos `[arquiteta:…]` viram aviso, e a linha de contexto injetada por turno).
+- **Trocar de conversa:** o mesmo caminho da "nova conversa" (`agent.destruir()` + `criarAgente(sessionId)` + `estadoSessao.salvar`), cortando fala e turno em andamento antes.
+- **Abas no topo do chat** para as conversas abertas nesta sessão do app; a **lista com grupos** abre num painel lateral do próprio chat.
+- Uma conversa ativa por vez: a voz sempre vai para a aba aberta.
+- **Pegadinha medida (2026-09-11):** no Windows, `listSessions` e `getSessionMessages` só acham as sessões com o `dir` em barras normais (`C:/Users/pierr/Mikoshi/workspace`). Com barra invertida os dois voltam vazios, sem erro. Com barra normal, `listSessions` trouxe a sessão de hoje com título ("Tá me ouvindo") e `getSessionMessages` as mensagens reais, com os marcadores `[voz]` que a conversão precisa tirar.
+
+## 3. Decisões tomadas sem o Jean (dá para mudar)
+- **Uma conversa ativa por vez.** Conversas em paralelo rodando sozinhas ficam de fora.
+- **Grupos são rótulos que ele cria** (arrasta ou escolhe no menu da conversa), como no Claude Code.
+- **Arquivos da VPS: só leitura, só pelo app no PC.** Nada de edição, nada pela mesa na web; `.ssh`, chaves e tokens nunca aparecem. O `.env` dos projetos aparece — é config dele, na tela dele.
+- **O que é aviso:** lembrete, Arquiteta, vigia e erro. O resto continua como recado discreto no chat.
+
+## 4. Roteiro de teste (depois das três ondas)
+1. Abrir e fechar o palco pela vitrine cinco vezes seguidas → abre todas.
+2. Sem atividade: nenhum card de fases no topo. Com atividade no gate do plano: SPEC acesa, plano "esperando o seu ok".
+3. AVISOS: pedir um lembrete para daqui a 1 minuto → aparece lá. Dizer "nova conversa" → não aparece.
+4. O AGORA: desligar e ligar a escuta, calar a voz, trocar o microfone, nova conversa e fechar, tudo dali.
+5. Chat: toda mensagem com dia e hora; as dela com as ferramentas que usou.
+6. Esquerda: DOCUMENTO com SPEC e plano de uma atividade em planejamento; EXECUÇÃO sem saída crua aberta; aba VPS navegando `~/projetos/dkt` e abrindo um `.md`.
+7. Conversas: criar duas, pôr num grupo, alternar pelas abas; cada uma mantém o próprio histórico depois de reabrir o app.

@@ -69,9 +69,9 @@ const MARCA_BACKLOG = '#--MIKOSHI-BACKLOG--#'
  *
  * `for d in "$HOME"/atividades/<apelido>-*` sem match nenhum deixa `d` com o
  * padrão literal (glob não expandiu); `[ -d "$d" ] || continue` descarta esse
- * caso sem precisar de `2>/dev/null || true` como em `lerDocAtividadeViva`
- * (projetos.ts) — aqui o loop PRECISA rodar mesmo com zero pastas, porque tem
- * mais coisa depois dele no mesmo script.
+ * caso sem precisar de `2>/dev/null || true` como os `cat` deste arquivo
+ * fazem — aqui o loop PRECISA rodar mesmo com zero pastas, porque tem mais
+ * coisa depois dele no mesmo script.
  *
  * `apelido` chega já validado por `apelidoValido` — quem chama nunca deveria
  * montar este script com um valor cru.
@@ -356,6 +356,65 @@ export function truncarConteudoDeAtividade(
     texto: `${conteudo.slice(0, limite)}\n\n[…truncado — o arquivo tem ${conteudo.length} caracteres…]`,
     truncado: true
   }
+}
+
+// --- G.13 item 10 (docs/G13-PALCO-NO-USO-REAL.md): SPEC.md + PLAN.md +
+// historico.md da atividade VIVA, numa ida SSH só — o que a aba DOCUMENTO do
+// palco lê. Antes disto, `atividade:pedir-doc` (index.ts) lia só o
+// `historico.md` da primeira pasta `~/atividades/<apelido>-*` em ordem
+// alfabética: vazio durante o planejamento (o `historico.md` só nasce depois
+// da primeira fase) e, com sub-atividades "registrada" convivendo (achado na
+// VPS, ver o comentário no topo do arquivo), podia pegar a pasta errada. Quem
+// chama acha a viva do MESMO jeito que `historico_do_projeto`
+// (`buscarHistoricoBruto` + `interpretarHistoricoBruto`, acima) e só então
+// pede os três arquivos DESSA pasta especificamente — a viva mora sempre em
+// `~/atividades/<slug>` (nunca em `~/backlog`: `interpretarHistoricoBruto` só
+// promove a "viva" uma pasta de dentro de `~/atividades`).
+
+const MARCA_SPEC = '#--MIKOSHI-SPEC--#'
+const MARCA_PLANO = '#--MIKOSHI-PLANO--#'
+const MARCA_HISTORICO = '#--MIKOSHI-DOC-HIST--#'
+
+/**
+ * `slug` já chega validado (é o `slug` que `interpretarHistoricoBruto`
+ * devolveu) — a checagem aqui é defesa em profundidade, mesma régua de
+ * `construirScriptHistorico`/`construirScriptLeituraAtividade`: quem monta
+ * script remoto nunca confia cegamente em quem chamou.
+ */
+export function construirScriptDocumentosAtividade(slug: string): string {
+  if (!slugValido(slug)) throw new Error(`slug inválido para script remoto: "${slug}"`)
+  return [
+    `echo '${MARCA_SPEC}'`,
+    `cat "$HOME/atividades/${slug}/SPEC.md" 2>/dev/null`,
+    `echo '${MARCA_PLANO}'`,
+    `cat "$HOME/atividades/${slug}/PLAN.md" 2>/dev/null`,
+    `echo '${MARCA_HISTORICO}'`,
+    `cat "$HOME/atividades/${slug}/historico.md" 2>/dev/null`
+  ].join('\n')
+}
+
+export type DocumentosAtividade = { spec: string; plano: string; historico: string }
+
+/** Desfaz `construirScriptDocumentosAtividade` — arquivo ausente (`cat` falhou) vira string vazia, nunca erro. */
+export function interpretarDocumentosAtividade(saida: string): DocumentosAtividade {
+  const [, apósSpec = ''] = saida.split(MARCA_SPEC)
+  const [specBruto = '', apósPlano = ''] = apósSpec.split(MARCA_PLANO)
+  const [planoBruto = '', historicoBruto = ''] = apósPlano.split(MARCA_HISTORICO)
+  return { spec: specBruto.trim(), plano: planoBruto.trim(), historico: historicoBruto.trim() }
+}
+
+/**
+ * O `markdown` do evento `atividade-doc` (compatibilidade — mesa, Espelho
+ * atual): `## SPEC`, `## Plano`, `## Histórico`, só as seções que existirem.
+ * `null` quando os três vieram vazios (nem SPEC, nem plano, nem histórico
+ * ainda — atividade recém-criada, antes da primeira escrita).
+ */
+export function formatarDocumentosAtividade(docs: DocumentosAtividade): string | null {
+  const partes: string[] = []
+  if (docs.spec) partes.push(`## SPEC\n\n${docs.spec}`)
+  if (docs.plano) partes.push(`## Plano\n\n${docs.plano}`)
+  if (docs.historico) partes.push(`## Histórico\n\n${docs.historico}`)
+  return partes.length > 0 ? partes.join('\n\n') : null
 }
 
 // --- 12.1: a seção PROJETOS do system prompt ---

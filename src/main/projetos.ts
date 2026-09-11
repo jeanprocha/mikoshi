@@ -13,10 +13,13 @@ import { tmpdir } from 'os'
 import { dirname, join, posix as caminhoPosix } from 'path'
 import { promisify } from 'util'
 import {
+  construirScriptDocumentosAtividade,
   construirScriptHistorico,
   construirScriptLeituraAtividade,
+  interpretarDocumentosAtividade,
   interpretarSaidaLeituraAtividade,
   type ArquivoDeAtividade,
+  type DocumentosAtividade,
   type LeituraDeAtividade
 } from './historicoProjeto'
 import type { AuditLog } from './logger'
@@ -251,33 +254,6 @@ export class ProjetosService {
   }
 
   /**
-   * O `historico.md` da atividade VIVA do projeto, na máquina dele.
-   *
-   * A busca é pela PASTA (`~/atividades/<apelido>-*`) e não por um registro,
-   * porque desde a 8.4b o `atividade.json` mora dentro da pasta e a Mikoshi
-   * local não conduz mais o ciclo — ela não tem como saber o slug sem olhar.
-   * Comando cru (e não `lerNoHost`) justamente porque o caminho precisa ser
-   * resolvido pelo shell de lá, e `lerNoHost` aspa tudo, de propósito.
-   */
-  async lerDocAtividadeViva(projeto: Projeto): Promise<string | null> {
-    if (projeto.host === 'local') return null
-    // O apelido é sanitizado no registro (`normalizar`: minúsculas, sem
-    // espaço), então não há metacaractere a escapar no glob.
-    const script = `p=$(ls -d "$HOME"/atividades/${projeto.apelido}-* 2>/dev/null | head -1); [ -n "$p" ] && cat "$p/historico.md" 2>/dev/null || true`
-    try {
-      const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
-        timeout: SSH_TIMEOUT_MS,
-        windowsHide: true,
-        encoding: 'utf8',
-        maxBuffer: 20 * 1024 * 1024
-      })
-      return stdout.trim() ? stdout : null
-    } catch {
-      return null
-    }
-  }
-
-  /**
    * G.12.2 (docs/G12-MEMORIA-DO-TRABALHO.md §12.2): UMA ida SSH que traz a(s)
    * pasta(s) de `~/atividades/<apelido>-*` e `~/backlog/<apelido>-*` — quem
    * interpreta o texto bruto é `interpretarHistoricoBruto`
@@ -319,6 +295,28 @@ export class ProjetosService {
         { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }
       )
       return interpretarSaidaLeituraAtividade(stdout)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * G.13 (docs/G13-PALCO-NO-USO-REAL.md, item 10): `SPEC.md`/`PLAN.md`/
+   * `historico.md` da pasta de atividade `slug` em `~/atividades`, numa ida
+   * SSH só (`construirScriptDocumentosAtividade`). Quem chama já sabe que
+   * `slug` é o da atividade VIVA (achada por `interpretarHistoricoBruto`,
+   * como `historico_do_projeto`) — este método não escolhe pasta nenhuma, só
+   * lê a que foi pedida.
+   */
+  async lerDocumentosDeAtividade(projeto: Projeto, slug: string): Promise<DocumentosAtividade | null> {
+    if (projeto.host === 'local') return null
+    try {
+      const { stdout } = await execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', projeto.host, construirScriptDocumentosAtividade(slug)],
+        { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }
+      )
+      return interpretarDocumentosAtividade(stdout)
     } catch {
       return null
     }
