@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import SeletorMicrofone from '../components/SeletorMicrofone'
+import { IconeFechar } from '../components/Icones'
 import { useTransporte } from '../transporte/useTransporte'
 import type { MikoshiRuntime } from './useMikoshiRuntime'
 
@@ -39,7 +40,7 @@ function Ajustes({ runtime, onFechar }: Props): React.JSX.Element {
   return (
     <div className="mikoshi-materializar ilha-ajustes">
       <button className="ilha-chat-fechar" onClick={onFechar} title="Fechar (Esc)">
-        ✕
+        <IconeFechar />
       </button>
       <h2 className="mikoshi-mono ilha-ajustes-titulo">AJUSTES</h2>
 

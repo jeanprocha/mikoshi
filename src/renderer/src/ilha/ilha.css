@@ -592,6 +592,10 @@ button.cabine-miniatura-moldura {
   width: 100%;
   height: 100%;
   min-height: 0;
+  /* Só vertical: um nome de microfone comprido (webcam com id) alargava o
+     painel e trazia uma barra horizontal no rodapé (captura de 2026-09-10).
+     O nome quebra/corta dentro do botão em vez de empurrar o painel. */
+  overflow-x: hidden;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -650,8 +654,10 @@ button.cabine-miniatura-moldura {
    G.11 §3), mas Ajustes.tsx continua com o próprio ✕ no canto. */
 .ilha-chat-fechar {
   position: absolute;
-  top: -10px;
-  right: -10px;
+  /* Dentro do painel, não fora: o `overflow` do painel de ajustes cortava o
+     botão quando ele saía 10px para fora do canto (captura de 2026-09-10). */
+  top: 8px;
+  right: 8px;
   z-index: 1;
   display: flex;
   align-items: center;

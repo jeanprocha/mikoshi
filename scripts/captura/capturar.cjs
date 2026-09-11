@@ -44,6 +44,11 @@ async function rect(win, seletor) {
     `(()=>{const e=document.querySelector(${JSON.stringify(seletor)});if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`
   )
 }
+async function rectPorTitle(win, title) {
+  return win.webContents.executeJavaScript(
+    `(()=>{const e=document.querySelector('[title=' + JSON.stringify(${JSON.stringify(title)}) + ']');if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`
+  )
+}
 async function rectPorTexto(win, texto) {
   return win.webContents.executeJavaScript(
     `(()=>{const t=${JSON.stringify(texto)};const e=[...document.querySelectorAll('button,span,div,p')].find(n=>n.children.length===0&&n.textContent.trim()===t);if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`
@@ -85,6 +90,18 @@ app.whenReady().then(async () => {
       await clicar(win, permitir.x + permitir.w / 2, permitir.y + permitir.h / 2)
       await dormir(600)
       await foto(win, `${cena}-palco-permitido`)
+    }
+
+    // O painel de ajustes (a engrenagem da barra de voz).
+    const ajustes = await rectPorTitle(win, 'Escolher microfone')
+    console.log('ajustes', ajustes)
+    if (ajustes) {
+      await clicar(win, ajustes.x + ajustes.w / 2, ajustes.y + ajustes.h / 2)
+      await dormir(800)
+      await foto(win, `${cena}-palco-ajustes`)
+      const fechar = await rect(win, '.ilha-ajustes .ilha-chat-fechar')
+      if (fechar) await clicar(win, fechar.x + fechar.w / 2, fechar.y + fechar.h / 2)
+      await dormir(400)
     }
 
     // Foco por teclado no campo, e um texto digitado.

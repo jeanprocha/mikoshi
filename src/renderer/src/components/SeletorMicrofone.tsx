@@ -48,7 +48,7 @@ function SeletorMicrofone({
             <button
               key={d.deviceId}
               onClick={() => onEscolher(d.deviceId)}
-              className={`rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+              className={`truncate rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                 ativo
                   ? 'bg-cyan-950 text-cyan-200 ring-1 ring-cyan-800'
                   : 'text-zinc-400 hover:bg-zinc-800'
