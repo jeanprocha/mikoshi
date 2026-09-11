@@ -39,12 +39,20 @@
 .ilha-zona-vitrine {
   width: 500px;
 }
-/* O palco (docs/G7.8-PALCO.md §7.8.3, geometria nova em G.11 §3): a zona
-   vira o próprio container da grade — 380 / centro / 416, calha 14px,
-   margem 48px (o mockup aprovado, Main.dc.html). O véu e os painéis do
-   palco são todos filhos DIRETOS dela; véu e Ajustes são `position: fixed`
-   (saem do fluxo da grade por conta própria), os demais são itens de
-   verdade, cada um dizendo em que coluna/linha entra pela própria classe. */
+/* O palco (docs/G7.8-PALCO.md §7.8.3, geometria nova em G.11 §3; G.13 §6,
+   docs/G13-PALCO-NO-USO-REAL.md §6): a zona vira o próprio container da
+   grade — 380 / centro / 416, calha 14px, margem 48px (o mockup aprovado,
+   Main.dc.html), mas agora DUAS colunas podem sumir (a esquerda, além do
+   trilho que já sumia desde §5) e não só a última — remover uma coluna do
+   MEIO quebraria os índices fixos que os itens usavam antes (`grid-column:
+   2`/`3` deixariam de bater assim que a esquerda sumisse). Por isso
+   `grid-template-columns`/`-rows`/`-areas` são calculados em JS
+   (`gradePalco`, Ilha.tsx) e aplicados por `style` inline — cada item aqui
+   embaixo só diz o NOME da própria área (`grid-area`), nunca um índice, e
+   por isso continua no lugar certo qualquer que seja a combinação de
+   colunas presentes. O véu e Ajustes ficam de fora desta explicação: o véu
+   é `position: fixed` (sai do fluxo da grade por conta própria) e Ajustes
+   reusa a MESMA área que a esquerda (`esquerda`, ver o comentário lá). */
 .ilha-zona-palco {
   position: fixed;
   inset: 0;
@@ -52,35 +60,9 @@
   height: auto;
   align-items: stretch;
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr) 416px;
-  grid-template-rows: auto 1fr;
   gap: 14px;
   padding: 48px;
   box-sizing: border-box;
-}
-/* G.13 §2 item 1: sem atividade acompanhada, `LinhaDePassos` não é montada
-   (Ilha.tsx) — a linha 1 ("auto") ficaria sem conteúdo nenhum, mas o `gap`
-   de 14px entre as duas linhas continuaria abrindo um buraco vazio no topo.
-   Este modificador tira a linha 1 da grade (uma linha só, "1fr") e sobe
-   esquerda/chat/trilho/ajustes para ela — as três colunas ocupam a altura
-   inteira, sem buraco. */
-.ilha-zona-palco-sem-fases {
-  grid-template-rows: 1fr;
-}
-.ilha-zona-palco-sem-fases .ilha-esquerda,
-.ilha-zona-palco-sem-fases .ilha-chat-palco,
-.ilha-zona-palco-sem-fases .ilha-ajustes,
-.ilha-zona-palco-sem-fases .ilha-trilho {
-  grid-row: 1;
-}
-/* O trilho agora só existe com pendência (O AGORA e AVISOS foram para a
-   dock do próprio chat) — sem ele a terceira coluna (416px) vira uma faixa
-   vazia se a grade não souber que ele sumiu. Duas colunas só, o chat
-   (minmax 1fr) toma o espaço que sobra. Combina com
-   `.ilha-zona-palco-sem-fases` (as duas juntas: sem fases E sem trilho é só
-   mais uma combinação de classes, cada uma cuidando do próprio eixo). */
-.ilha-zona-palco-sem-trilho {
-  grid-template-columns: 380px minmax(0, 1fr);
 }
 
 .ilha-gatilho {
@@ -358,12 +340,12 @@ button.cabine-miniatura-moldura {
   margin-top: 8px;
 }
 
-/* A coluna do palco (G.11 §3): agora é só mais um item da grade de
-   `.ilha-zona-palco` — coluna do centro, linha 2. O App preenche com
-   h-full; sem `position: fixed` aqui, é a própria grade quem posiciona. */
+/* A coluna do palco (G.11 §3; G.13 §6): mais um item da grade de
+   `.ilha-zona-palco` — a área "chat" (`gradePalco`, Ilha.tsx), que nunca
+   some (as duas que podem sumir são "esquerda" e "trilho"). O App preenche
+   com h-full; sem `position: fixed` aqui, é a própria grade quem posiciona. */
 .ilha-chat-palco {
-  grid-column: 2;
-  grid-row: 2;
+  grid-area: chat;
   /* O véu é `position: fixed` e irmão destes itens: sem posicionamento, um
      item estático pintaria ATRÁS dele e todo clique iria para o véu (e
      fecharia o palco). Achado na captura headless de 2026-09-10 — PERMITIR
@@ -376,18 +358,87 @@ button.cabine-miniatura-moldura {
 }
 
 /* ==========================================================================
-   A fileira de passos (docs/G11-LINHA-DE-PASSOS.md §3, `LinhaDePassos.tsx`)
-   — a única linha ininterrupta do topo do palco, atravessando as três
-   colunas da grade.
+   O card das atividades (G.13 §6, docs/G13-PALCO-NO-USO-REAL.md §6,
+   `CardAtividades.tsx`) — era só a fileira de passos (G.11 §3); agora
+   recolhido é a lista de quem está em andamento, e expande na selecionada
+   mostrando a MESMA fileira de etapas+fases de sempre (`.ilha-passos-*`
+   abaixo, reaproveitadas por `LinhaDePassos.tsx` como conteúdo interno, sem
+   `mk-painel` próprio — a moldura agora é deste card). Atravessa o topo
+   inteiro do palco (área "fases", repetida por coluna em `gradePalco`).
    ========================================================================== */
-.ilha-passos {
-  grid-column: 1 / -1;
-  grid-row: 1;
+.ilha-atividades {
+  grid-area: fases;
   position: relative; /* acima do véu — ver .ilha-chat-palco */
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   padding: 12px 18px 14px;
+}
+
+.ilha-atividades-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ilha-atividades-contagem {
+  padding: 0 2px;
+}
+.ilha-atividades-linha {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+.ilha-atividades-linha:hover {
+  border-color: var(--mk-ciano);
+}
+.ilha-atividades-linha-ativa {
+  background: var(--mk-cartao);
+  border-color: var(--mk-ciano);
+  box-shadow: inset 2px 0 0 var(--mk-ciano);
+}
+.ilha-atividades-projeto {
+  flex: none;
+  text-transform: uppercase;
+}
+.ilha-atividades-titulo {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  color: var(--mk-texto);
+}
+.ilha-atividades-etapa {
+  flex: none;
+}
+.ilha-atividades-assumir {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* O conteúdo expandido (`LinhaDePassos.tsx`) — a mesma fileira de sempre,
+   agora aninhada dentro do card em vez de ser o card inteiro; a linha
+   separa a lista de cima do corpo expandido. */
+.ilha-passos-corpo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--mk-painel-borda);
 }
 .ilha-passos-cabecalho {
   display: flex;
@@ -424,13 +475,15 @@ button.cabine-miniatura-moldura {
 }
 
 /* ==========================================================================
-   Esquerda: a cabine e o espelho (Ilha.tsx). A cabine é montada ali mesmo;
-   o espelho é o componente `Espelho.tsx` (usado também pela mesa) — por
-   isso as classes `.ilha-espelho*` seguem existindo abaixo.
+   Esquerda: a cabine e o espelho (Ilha.tsx) — G.13 §6: só existe com uma
+   atividade SELECIONADA no card acima (`gradePalco`, Ilha.tsx, só inclui a
+   área "esquerda" quando há seleção OU os ajustes estão abertos). A cabine
+   é montada ali mesmo; o espelho é o componente `Espelho.tsx` (usado também
+   pela mesa) — por isso as classes `.ilha-espelho*` seguem existindo
+   abaixo.
    ========================================================================== */
 .ilha-esquerda {
-  grid-column: 1;
-  grid-row: 2;
+  grid-area: esquerda;
   position: relative; /* acima do véu — ver .ilha-chat-palco */
   display: flex;
   flex-direction: column;
@@ -605,14 +658,16 @@ button.cabine-miniatura-moldura {
 
 /* ==========================================================================
    O painel de ajustes (docs/G7.8-PALCO.md §7.8.4, `Ajustes.tsx`) — mesma
-   célula da grade que `.ilha-esquerda` (grid-column 1, grid-row 2): os dois
-   são itens irmãos do MESMO container CSS Grid, então basta a ordem no DOM
-   (Ajustes entra depois) para ele pintar por cima, sem z-index.
+   área da grade que `.ilha-esquerda` (área "esquerda"): os dois são itens
+   irmãos do MESMO container CSS Grid, então basta a ordem no DOM (Ajustes
+   entra depois) para ele pintar por cima, sem z-index. G.13 §6: Ajustes
+   conta para `temEsquerda` em `gradePalco` (Ilha.tsx) mesmo sem atividade
+   selecionada — senão abrir ajustes sozinho abriria um painel de largura
+   zero (a área "esquerda" não existiria na grade).
    ========================================================================== */
 .ilha-ajustes {
   position: relative;
-  grid-column: 1;
-  grid-row: 2;
+  grid-area: esquerda;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -782,13 +837,13 @@ button.cabine-miniatura-moldura {
 
 /* ==========================================================================
    O trilho (docs/G11-LINHA-DE-PASSOS.md §3, `Trilho.tsx`) — a coluna
-   direita do palco: PENDÊNCIAS, O AGORA, AVISOS, a régua. `.ilha-trilho`
-   já é o item de grade (coluna 3, linha 2); as quatro seções empilham
-   dentro em flex.
+   direita do palco: só PENDÊNCIAS agora (O AGORA e AVISOS viraram abas da
+   dock do chat). `.ilha-trilho` é o item de grade da área "trilho"
+   (`gradePalco`, Ilha.tsx — só existe com pendência de verdade); a seção
+   empilha dentro em flex.
    ========================================================================== */
 .ilha-trilho {
-  grid-column: 3;
-  grid-row: 2;
+  grid-area: trilho;
   position: relative; /* acima do véu — ver .ilha-chat-palco */
   display: flex;
   flex-direction: column;

@@ -87,6 +87,23 @@ app.whenReady().then(async () => {
     await dormir(1200)
     await foto(win, `${cena}-palco`)
 
+    // O card de atividades (G.13 §6, docs/G13-PALCO-NO-USO-REAL.md §6):
+    // recolhido é o padrão (a lista, sem seleção); clicar na linha do
+    // 'laboratorio' expande a fileira DELA e faz a esquerda (cabine +
+    // Espelho) aparecer — só existe com seleção agora.
+    await foto(win, `${cena}-atividades`)
+    const linhaLaboratorio = await rectPorTexto(win, 'laboratorio')
+    console.log('atividades:laboratorio', linhaLaboratorio)
+    if (linhaLaboratorio) {
+      await clicar(
+        win,
+        linhaLaboratorio.x + linhaLaboratorio.w / 2,
+        linhaLaboratorio.y + linhaLaboratorio.h / 2
+      )
+      await dormir(400)
+      await foto(win, `${cena}-atividade-selecionada`)
+    }
+
     const permitir = await rectPorTexto(win, 'PERMITIR')
     console.log('permitir', permitir)
     if (permitir) {
@@ -145,6 +162,19 @@ app.whenReady().then(async () => {
       await clicar(win, iconeAgora.x + iconeAgora.w / 2, iconeAgora.y + iconeAgora.h / 2)
       await dormir(300)
       await foto(win, `${cena}-dock-recolhida`)
+    }
+
+    // A quarta aba — VPS (G.13 item 3, docs/G13-PALCO-NO-USO-REAL.md §7):
+    // os arquivos, à mão com ou sem atividade selecionada. Abre e fecha de
+    // novo (mesmo ícone), devolvendo a dock ao estado recolhido.
+    const iconeVps = await rectPorTitle(win, 'vps')
+    console.log('dock:vps', iconeVps)
+    if (iconeVps) {
+      await clicar(win, iconeVps.x + iconeVps.w / 2, iconeVps.y + iconeVps.h / 2)
+      await dormir(400)
+      await foto(win, `${cena}-dock-vps`)
+      await clicar(win, iconeVps.x + iconeVps.w / 2, iconeVps.y + iconeVps.h / 2)
+      await dormir(200)
     }
 
     // Foco por teclado no campo, e um texto digitado.

@@ -3,22 +3,59 @@ import App from '../App'
 import Vitrine from './Vitrine'
 import Ajustes from './Ajustes'
 import Espelho from './Espelho'
-import LinhaDePassos from './LinhaDePassos'
+import CardAtividades from './CardAtividades'
 import Trilho from './Trilho'
 import PainelAgora from './PainelAgora'
 import PainelAvisos from './PainelAvisos'
+import ExploradorVps from './vps/ExploradorVps'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
 import { useStatusLinha } from './useStatusLinha'
 import { useVitrine } from './useVitrine'
 import { useTrabalho } from './useTrabalho'
+import { useAtividades } from './useAtividades'
 import { useRelogioDeFase } from './useRelogioDeFase'
 import { useTransporte } from '../transporte/useTransporte'
 import { transporteIpc } from '../transporte/transporteIpc'
 import './ilha.css'
 
 type Modo = 'repouso' | 'vitrine' | 'palco'
+
+/**
+ * G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): a grade do palco (380 /
+ * centro / 416) ganhou uma segunda coluna que pode sumir (a esquerda, além
+ * do trilho que já sumia desde §5) — remover uma coluna do MEIO da grade
+ * quebraria os índices fixos que `.ilha-chat-palco`/`.ilha-trilho` usavam
+ * antes (`grid-column: 2`/`3` deixariam de bater com a coluna certa assim
+ * que a esquerda sumisse). `grid-template-areas` não tem esse problema: cada
+ * item recebe um NOME (`grid-area`, em ilha.css), não um índice, então
+ * qualquer combinação de colunas presentes/ausentes continua colocando cada
+ * um no lugar certo. A fileira do card de atividades usa o mesmo truque do
+ * G.11 (`fases fases fases`, uma área repetida span-a a linha inteira,
+ * qualquer que seja o número de colunas do corpo).
+ */
+function gradePalco(temFases: boolean, temEsquerda: boolean, temTrilho: boolean): React.CSSProperties {
+  const colunas: string[] = []
+  const corpo: string[] = []
+  if (temEsquerda) {
+    colunas.push('380px')
+    corpo.push('esquerda')
+  }
+  colunas.push('minmax(0, 1fr)')
+  corpo.push('chat')
+  if (temTrilho) {
+    colunas.push('416px')
+    corpo.push('trilho')
+  }
+  const linhaCorpo = corpo.join(' ')
+  const linhaFases = corpo.map(() => 'fases').join(' ')
+  return {
+    gridTemplateColumns: colunas.join(' '),
+    gridTemplateRows: temFases ? 'auto 1fr' : '1fr',
+    gridTemplateAreas: temFases ? `"${linhaFases}" "${linhaCorpo}"` : `"${linhaCorpo}"`
+  }
+}
 
 /**
  * A ilha (docs/G7.7-OVERLAY.md): a janela principal agora cobre a tela
@@ -39,12 +76,24 @@ export default function Ilha(): React.JSX.Element {
   const runtime = useMikoshiRuntime()
   const status = useStatusLinha(runtime)
   const vitrine = useVitrine()
-  // O modo trabalho (docs/G7.8-PALCO.md §7.8.5): o espelho (esquerda)
-  // descobre sozinho qual projeto acompanhar — inclusive fora de uma
-  // atividade (discovery/trabalhar_no_projeto avulsos rodam pela ponte sem
-  // abrir atividade nenhuma). O Trilho (direita) é mais estrito: PENDÊNCIAS/
-  // O AGORA leem de useVitrine/useTrabalho direto, sem depender do espelho.
-  const trabalho = useTrabalho()
+  // O card das atividades (G.13 §6, docs/G13-PALCO-NO-USO-REAL.md §6): a
+  // lista inteira de quem está em andamento — a seleção (qual linha está
+  // expandida) mora AQUI, na Ilha, porque governa duas coisas ao mesmo
+  // tempo: o próprio card (`CardAtividades`) e a coluna esquerda inteira
+  // (Espelho), que agora é dela.
+  const atividades = useAtividades()
+  const [selecaoBruta, setSelecaoBruta] = useState<string | null>(null)
+  // Se a selecionada sumir da lista (concluiu, cancelou, ela mesma decidiu
+  // parar de acompanhar), desseleciona — derivado no próprio render, não
+  // num efeito com `setState` (cascata evitável: o valor já pode ser
+  // calculado a partir do que chegou neste render, sem esperar o próximo).
+  const selecionada =
+    selecaoBruta != null && atividades.some((a) => a.projeto === selecaoBruta) ? selecaoBruta : null
+  // O modo trabalho (docs/G7.8-PALCO.md §7.8.5): agora é a atividade
+  // SELECIONADA quem manda (`apelidoForcado`, G.13 §6) — sem seleção, o
+  // Espelho nem monta (ver `.ilha-esquerda` abaixo), então não há
+  // descoberta automática para fazer aqui como a mesa ainda faz.
+  const trabalho = useTrabalho(selecionada)
   // Um relógio só (docs/G11-LINHA-DE-PASSOS.md §3): chamado aqui, uma vez,
   // e descido por prop tanto para a LinhaDePassos (o mostrador) quanto para
   // o Trilho ("há mm:ss" de O AGORA) — duas leituras da MESMA contagem, não
@@ -140,33 +189,42 @@ export default function Ilha(): React.JSX.Element {
     setAjustesAberto(false)
   }
 
-  // G.13 §2 item 1: o card de fases só existe com atividade ACOMPANHADA —
-  // nem concluída, nem cancelada, nem só registrada (essas três não têm
-  // fase nenhuma para mostrar, e "registrada" nem é a atividade ativa do
-  // projeto). Sem ele, a grade do palco precisa subir as três colunas para
-  // ocupar a linha 1 também (ver `.ilha-zona-palco-sem-fases` em ilha.css) —
-  // senão sobra um buraco de `gap` onde a fileira estaria.
-  const atividadeAcompanhada =
-    vitrine.atividade != null &&
-    vitrine.atividade.estado !== 'concluida' &&
-    vitrine.atividade.estado !== 'cancelada' &&
-    vitrine.atividade.estado !== 'registrada'
+  function selecionarAtividade(projeto: string): void {
+    // Clicar de novo na já selecionada recolhe (G.13 §6).
+    setSelecaoBruta((atual) => (atual === projeto ? null : projeto))
+  }
+
+  function assumirAtividade(projeto: string): void {
+    // "assumir" (docs/G7.8-PALCO.md §7.8.6): fecha o palco e abre o
+    // terminal retomando a mesma sessão — antes era um botão do Espelho,
+    // agora mora no card de atividades (G.13 §6).
+    transporte.assumirTrabalho(projeto)
+    fecharPalco()
+  }
+
+  // G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): o card das atividades só
+  // existe com pelo menos uma em andamento; a coluna esquerda (cabine +
+  // Espelho) só existe com uma SELECIONADA — dois eixos independentes da
+  // grade do palco, calculados aqui e traduzidos em `gridTemplateAreas` por
+  // `gradePalco` (abaixo). O painel de ajustes reusa a mesma coluna da
+  // esquerda (`grid-area: esquerda` em ilha.css) mesmo sem seleção — por
+  // isso ele também conta para `temEsquerda`, senão abrir ajustes sem
+  // atividade selecionada abriria um painel de largura zero.
+  const temFases = atividades.length > 0
+  const temEsquerda = selecionada != null || ajustesAberto
+  const temTrilho = vitrine.pendencias.length > 0
 
   return (
     <div className="ilha-raiz">
       <div
         ref={zonaRef}
-        className={[
-          'ilha-zona',
-          `ilha-zona-${modo}`,
-          modo === 'palco' && !atividadeAcompanhada ? 'ilha-zona-palco-sem-fases' : '',
-          // O trilho só monta com pendência de verdade (ver o comentário
-          // perto do <Trilho> abaixo) — sem ele a terceira coluna da grade
-          // precisa sumir também, senão sobra uma faixa vazia de 416px.
-          modo === 'palco' && vitrine.pendencias.length === 0 ? 'ilha-zona-palco-sem-trilho' : ''
-        ]
-          .filter(Boolean)
-          .join(' ')}
+        className={['ilha-zona', `ilha-zona-${modo}`].join(' ')}
+        // G.13 §6: `gridTemplateAreas`/`gridTemplateColumns`/`gridTemplateRows`
+        // calculados por `gradePalco` (acima) — três colunas possíveis
+        // (esquerda/chat/trilho), cada uma presente ou não, e a fileira de
+        // atividades por cima span-ando o que existir. Só faz sentido com o
+        // palco aberto; nos outros modos a zona é a régua de 320×2 de sempre.
+        style={modo === 'palco' ? gradePalco(temFases, temEsquerda, temTrilho) : undefined}
         onMouseEnter={aoEntrarNaZona}
         onMouseLeave={aoSairDaZona}
       >
@@ -201,25 +259,32 @@ export default function Ilha(): React.JSX.Element {
             nunca borbulha até aqui, então fechar só acontece fora dela. */}
         {modo === 'palco' && <div className="ilha-veu" onClick={fecharPalco} />}
 
-        {/* A grade do palco (docs/G11-LINHA-DE-PASSOS.md §3): `ilha-zona-palco`
-            vira o próprio container CSS Grid (380 / centro / 416, calha 14,
-            margem 48 — ver ilha.css) — a fileira de passos, a coluna
-            esquerda, o chat (abaixo) e o trilho são todos filhos diretos
-            dela, cada um dizendo em que célula entra pela própria classe.
-            G.13 §2 item 1: só monta com atividade ACOMPANHADA — sem isso a
-            fileira de 16 teclas apagadas ocupava o topo o dia inteiro
-            (queixa #6 do Jean); `ilha-zona-palco-sem-fases` (acima) cuida do
-            resto da grade quando ela não está aqui. */}
-        {modo === 'palco' && atividadeAcompanhada && (
-          <LinhaDePassos atividade={vitrine.atividade} tempo={relogio.tempo} />
+        {/* A grade do palco (docs/G11-LINHA-DE-PASSOS.md §3; G.13 §6): o
+            card de atividades, a coluna esquerda, o chat (abaixo) e o
+            trilho são todos filhos diretos de `ilha-zona-palco`, cada um
+            dizendo em que ÁREA entra pela própria classe (`grid-area`, ver
+            `gradePalco` acima e ilha.css). G.13 §6: o card só monta com
+            PELO MENOS UMA atividade em andamento — sem isso a fileira de 16
+            teclas apagadas ocupava o topo o dia inteiro (queixa #6 do
+            Jean); virou também a lista recolhida com a contagem e uma linha
+            por atividade, expandindo na selecionada. */}
+        {modo === 'palco' && temFases && (
+          <CardAtividades
+            atividades={atividades}
+            selecionada={selecionada}
+            onSelecionar={selecionarAtividade}
+            atividadeDoRelogio={vitrine.atividade}
+            tempo={relogio.tempo}
+            onAssumir={assumirAtividade}
+          />
         )}
 
-        {/* Esquerda: a cabine (só com quadro) e o espelho (só com sessão) —
-            mesmo canto dos ajustes; quando os dois disputam o lugar, ajustes
-            pinta por cima (a ordem no DOM decide, sem precisar de z-index).
-            O espelho aparece com QUALQUER sessão de trabalho (discovery
-            avulso inclusive). */}
-        {modo === 'palco' && (
+        {/* Esquerda: a cabine (só com quadro) e o espelho — G.13 §6: a
+            coluna inteira só existe com uma atividade SELECIONADA no card
+            acima (antes bastava o palco estar aberto). Mesmo canto dos
+            ajustes; quando os dois disputam o lugar, ajustes pinta por cima
+            (a ordem no DOM decide, sem precisar de z-index). */}
+        {modo === 'palco' && selecionada != null && (
           <div className="ilha-esquerda">
             {cabine && (
               <div className="mk-painel ilha-cabine">
@@ -233,13 +298,15 @@ export default function Ilha(): React.JSX.Element {
                 <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
               </div>
             )}
+              {/* G.13 §6: apelido vem da SELEÇÃO, não mais do próprio Espelho
+                  descobrindo sozinho; a aba VPS e o "assumir" saíram daqui —
+                  VPS virou aba da dock do chat, assumir foi para o card de
+                  atividades. */}
               <Espelho
-                apelido={trabalho.apelido}
+                apelido={selecionada}
                 trabalho={trabalho}
-                onAssumir={() => {
-                  trabalho.assumirTerminal()
-                  fecharPalco()
-                }}
+                mostrarVps={false}
+                mostrarAssumir={false}
               />
           </div>
         )}
@@ -251,9 +318,9 @@ export default function Ilha(): React.JSX.Element {
         {/* Direita: o trilho — só PENDÊNCIAS agora. O AGORA e AVISOS
             viraram abas da dock lateral do próprio card do chat (mais perto
             de onde o Jean já está olhando); por isso o trilho só monta com
-            pendência de verdade — sem ela a coluna inteira some
-            (`ilha-zona-palco-sem-trilho` em ilha.css cuida da grade). */}
-        {modo === 'palco' && vitrine.pendencias.length > 0 && <Trilho vitrine={vitrine} />}
+            pendência de verdade — sem ela a coluna inteira some (a área
+            "trilho" nem entra em `gradePalco`, acima). */}
+        {modo === 'palco' && temTrilho && <Trilho vitrine={vitrine} />}
 
         {/* `key` fixo: sem ele, o div do gatilho/dropdown/véu aparecendo e
             sumindo antes deste na árvore desloca o índice dele a cada troca
@@ -290,7 +357,11 @@ export default function Ilha(): React.JSX.Element {
               avisos: {
                 conteudo: <PainelAvisos avisos={vitrine.avisos} />,
                 ems: vitrine.avisos.map((a) => a.em)
-              }
+              },
+              // G.13 item 3 (docs/G13-PALCO-NO-USO-REAL.md §7): quarta aba —
+              // os arquivos da VPS, à mão com ou sem atividade selecionada
+              // (canal só-local, a mesa não recebe esta prop).
+              vps: <ExploradorVps />
             }}
           />
         </div>

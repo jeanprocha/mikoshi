@@ -8,14 +8,27 @@ import type { EstadoTrabalho } from './useTrabalho'
 import ExploradorVps from './vps/ExploradorVps'
 import './espelho.css'
 
+/**
+ * G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): DISCOVERY saiu de vista — "por
+ * hora" (o código continua aqui, só a aba não aparece). Uma constante, não
+ * um `if` espalhado: religar é trocar este valor.
+ */
+const MOSTRAR_DISCOVERY = false
+
 type Props = {
-  /** `null`: nenhuma sessão de trabalho ainda — o painel fica só com a aba VPS (G.13: os arquivos têm de estar à mão sem atividade rodando). */
+  /** `null`: nenhuma sessão de trabalho ainda (a mesa) ou nenhuma atividade selecionada (a ilha, G.13 §6) — o painel fica só com a aba VPS quando ela existe. */
   apelido: string | null
   trabalho: EstadoTrabalho
-  /** Fecha o palco inteiro e abre o terminal — decisão de fora (Ilha.tsx), o espelho só avisa que foi clicado. */
-  onAssumir: () => void
-  /** A aba VPS só existe no app do PC (`listarVps`/`lerArquivoVps` são canais só-locais) — a mesa passa `false`. */
+  /** Fecha o palco inteiro e abre o terminal — decisão de fora (Ilha.tsx), o espelho só avisa que foi clicado. Só chamado quando `mostrarAssumir` é true. */
+  onAssumir?: () => void
+  /** A aba VPS só existe no app do PC (`listarVps`/`lerArquivoVps` são canais só-locais) — a mesa passa `false`. G.13 §6: a ilha também passa `false` agora — a VPS virou aba da dock do chat (item 3). */
   mostrarVps?: boolean
+  /**
+   * G.13 §6: "assumir" mudou de casa — na ilha agora mora no card de
+   * atividades (`CardAtividades.tsx`), não mais aqui. A mesa não tinha outro
+   * lugar para ele: continua com o botão de sempre (default `true`).
+   */
+  mostrarAssumir?: boolean
 }
 
 type Aba = 'execucao' | 'documento' | 'discovery' | 'vps'
@@ -343,7 +356,13 @@ function AbaDocumento({ trabalho }: { trabalho: EstadoTrabalho }): React.JSX.Ele
  * o que a Mikoshi está fazendo com as ferramentas reais, sem oferecer edição
  * direta (princípio 1 do produto — ela media, ele não opera).
  */
-function Espelho({ apelido, trabalho, onAssumir, mostrarVps = true }: Props): React.JSX.Element {
+function Espelho({
+  apelido,
+  trabalho,
+  onAssumir,
+  mostrarVps = true,
+  mostrarAssumir = true
+}: Props): React.JSX.Element {
   const [aba, setAba] = useState<Aba>('execucao')
   // Sem sessão, as abas do trabalho não têm o que mostrar: derivado, não
   // estado — quando uma sessão começa, EXECUÇÃO volta sozinha.
@@ -402,12 +421,14 @@ function Espelho({ apelido, trabalho, onAssumir, mostrarVps = true }: Props): Re
         >
           DOCUMENTO
         </button>
+        {MOSTRAR_DISCOVERY && (
         <button
           className={`mk-espelho-aba ${abaEfetiva === 'discovery' ? 'mk-espelho-aba-ativa' : ''}`}
           onClick={abrirDiscovery}
         >
           DISCOVERY
         </button>
+        )}
           </>
         )}
         {mostrarVps && (
@@ -418,7 +439,7 @@ function Espelho({ apelido, trabalho, onAssumir, mostrarVps = true }: Props): Re
             VPS
           </button>
         )}
-        {apelido && (
+        {mostrarAssumir && apelido && (
         <button
           className="mk-espelho-assumir"
           onClick={onAssumir}

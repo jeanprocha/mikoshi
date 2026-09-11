@@ -76,3 +76,18 @@ export function IconeSino(props: Props): React.JSX.Element {
     </Svg>
   )
 }
+
+/**
+ * Abre a dock de VPS (G.13, docs/G13-PALCO-NO-USO-REAL.md §7) — um servidor
+ * remoto: uma torre com duas ranhuras e a antena de conexão, não um HD local.
+ */
+export function IconeVps(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <rect x="2.5" y="2.2" width="11" height="4.6" rx="1" />
+      <rect x="2.5" y="9.2" width="11" height="4.6" rx="1" />
+      <path d="M5 4.5h.01M5 11.5h.01" />
+      <path d="M8 2.2V.8" />
+    </Svg>
+  )
+}

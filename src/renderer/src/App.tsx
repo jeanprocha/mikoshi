@@ -10,7 +10,8 @@ import {
   IconeMais,
   IconeMenu,
   IconeSeta,
-  IconeSino
+  IconeSino,
+  IconeVps
 } from './components/IconesConversas'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
 
@@ -191,6 +192,14 @@ type Props = {
       /** O `em` de cada aviso da vitrine — só o necessário para o selo de não lidos (comparado a `vistoAte`, estado local deste componente). */
       ems: number[]
     }
+    /**
+     * G.13 item 3 (docs/G13-PALCO-NO-USO-REAL.md §7): a quarta aba da dock —
+     * o navegador de arquivos da VPS (`ExploradorVps`), à mão com ou sem
+     * atividade selecionada. Só a Ilha passa (canais só-locais, ver
+     * `transporte/tipo.ts`); a mesa não, e sem a prop o ícone nem aparece —
+     * mesma regra de `agora`/`avisos`.
+     */
+    vps?: React.ReactNode
   }
 }
 
@@ -220,7 +229,7 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   // --- A dock lateral: conversas/avisos/o agora, cada uma uma aba. Fechada
   // por padrão; selecionar a aba já aberta fecha de novo (o pedido do Jean:
   // "se não tem nenhuma selecionada, ela se fecha"). ---
-  const [abaDock, setAbaDock] = useState<'conversas' | 'avisos' | 'agora' | null>(null)
+  const [abaDock, setAbaDock] = useState<'conversas' | 'avisos' | 'agora' | 'vps' | null>(null)
   /** O instante até onde os avisos já foram vistos — o selo do sino conta só o que chegou depois disso. */
   const [vistoAte, setVistoAte] = useState(0)
   const emsAvisos = dock?.avisos?.ems ?? []
@@ -235,15 +244,15 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   // abaixo): o assinante de eventos monta uma vez só (deps `[]`) e precisa
   // saber, no instante em que uma conversa abre, se a dock estava na aba
   // avisos SEM ler um `abaDock` velho de fechadura (stale closure).
-  const abaDockRef = useRef<'conversas' | 'avisos' | 'agora' | null>(null)
+  const abaDockRef = useRef<'conversas' | 'avisos' | 'agora' | 'vps' | null>(null)
 
-  function definirAbaDock(aba: 'conversas' | 'avisos' | 'agora' | null): void {
+  function definirAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps' | null): void {
     if (abaDockRef.current === 'avisos' && aba !== 'avisos') setVistoAte(Date.now())
     abaDockRef.current = aba
     setAbaDock(aba)
   }
 
-  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'agora'): void {
+  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps'): void {
     definirAbaDock(abaDockRef.current === aba ? null : aba)
   }
 
@@ -606,6 +615,16 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
               <IconeAjustes />
             </button>
           )}
+          {dock?.vps && (
+            <button
+              onClick={() => alternarAbaDock('vps')}
+              className="mk-chave mk-chave-fantasma flex items-center"
+              style={{ padding: '6px', color: abaDock === 'vps' ? 'var(--mk-ciano)' : undefined }}
+              title="vps"
+            >
+              <IconeVps />
+            </button>
+          )}
         </div>
       </header>
 
@@ -808,6 +827,7 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
                 )}
                 {abaDock === 'avisos' && dock?.avisos?.conteudo}
                 {abaDock === 'agora' && dock?.agora}
+                {abaDock === 'vps' && dock?.vps}
               </div>
             </>
           )}
@@ -819,10 +839,11 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
 }
 
 /** A serigrafia do cabeçalho da dock, uma por aba (App.tsx, a dock lateral). */
-const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'agora', string> = {
+const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'agora' | 'vps', string> = {
   conversas: 'CONVERSAS',
   avisos: 'AVISOS',
-  agora: 'O AGORA'
+  agora: 'O AGORA',
+  vps: 'VPS'
 }
 
 /** Rótulo da seção "sem grupo" — nunca uma `tag` de verdade, só a chave interna de agrupamento local. */

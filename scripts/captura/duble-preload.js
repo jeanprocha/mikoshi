@@ -41,6 +41,10 @@
     pedirAtividadeAtiva: () => {
       if (cena === 'trabalho') emitir({ kind: 'atividade', resumo: atividade() })
     },
+    // G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): o card de atividades —
+    // duas em andamento na cena 'trabalho' (dkt esperando o ok do plano,
+    // laboratorio rodando fase), nenhuma na cena 'vazia'.
+    pedirAtividades: () => emitir({ kind: 'atividades', lista: cena === 'trabalho' ? atividadesLista() : [] }),
     pedirEspelhoTrabalho: (apelido) => emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
     interromperTrabalho: nada,
     recadoTrabalho: nada,
@@ -117,6 +121,27 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         { numero: 5, nome: 'consolidar', estado: 'pendente', tentativa: 1 }
       ]
     }
+  }
+
+  // G.13 §6: a lista de `pedirAtividades` — dkt no gate do plano (a mesma
+  // de `atividade()`, "esperando o seu ok") e laboratorio rodando uma fase,
+  // para o card mostrar as duas cores de LED (laranja/dourado) e a fileira
+  // expandida ter algo em curso de verdade quando selecionada.
+  function atividadesLista() {
+    return [
+      atividade(),
+      {
+        projeto: 'laboratorio',
+        titulo: 'zerar o cache de sessão',
+        estado: 'executando',
+        ambiente: 'homolog',
+        fases: [
+          { numero: 1, nome: 'medir', estado: 'ok', tentativa: 1 },
+          { numero: 2, nome: 'limpar', estado: 'em-curso', tentativa: 1, instrucao: 'Zerar o cache de sessão em homologação e medir de novo.' },
+          { numero: 3, nome: 'validar', estado: 'pendente', tentativa: 1 }
+        ]
+      }
+    ]
   }
 
   function itensTrabalho() {
