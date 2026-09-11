@@ -80,10 +80,37 @@ const MODELOS = ['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5'] as cons
  */
 const RE_HOMOLOG = /homolog|produ[cç][aã]o|\bprod\b/i
 
+/**
+ * G.15 (d), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: a descrição do campo
+ * `fraseParaOJean`, IGUAL nas quatro ferramentas que param a arquiteta
+ * esperando o Jean ou o avisam (`aprovar_plano`, `perguntar_ao_jean`,
+ * `concluir_atividade`, `cancelar_atividade`) — texto único, de propósito
+ * (§0.3.2: dois textos quase iguais é o segundo lugar que desatualiza).
+ *
+ * Decisão do Jean (2026-09-11): "sempre que ela for entrar numa fase que
+ * precisa de ação minha, ela já gera a frase que precisa ser passada para
+ * mim" — em vez de a Mikoshi gastar um turno de modelo só para parafrasear
+ * um aviso de template (o achado do §3(d) do documento: ~2,3-2,7s medianos
+ * por notificação, o maior número medido nele). Quem escreve a frase agora é
+ * a PRÓPRIA arquiteta, no mesmo instante em que decide parar — ela é quem
+ * tem o contexto fresco, não um segundo modelo lendo o resumo depois.
+ */
+const DESCRICAO_FRASE_PARA_O_JEAN =
+  'A frase que a Mikoshi vai FALAR ao Jean, em voz alta, no instante em que você parar — uma ou duas frases, na primeira pessoa como se fosse a Mikoshi falando dele para ele (\'A arquiteta do DKT terminou o plano e quer o seu ok: são cinco fases, sem nada decidido por conta própria.\'), sem markdown, sem jargão de ferramenta, com o essencial que ele precisa saber ANTES de abrir o plano.'
+
 export type Pergunta = {
   /** `gate-plano` é o ok do Jean sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
   tipo: 'gate-plano' | 'pergunta'
   texto: string
+  /**
+   * G.15 (d): a frase que a Mikoshi FALA na hora, sem passar pelo modelo —
+   * redigida pela arquiteta junto com `aprovar_plano`/`perguntar_ao_jean`
+   * (campo `fraseParaOJean`, ver os schemas mais abaixo). Opcional porque uma
+   * sessão em curso no bundle ANTERIOR a esta mudança não a manda — ver o
+   * comentário de `aoPerguntar` em index.ts sobre o banco de frases que cobre
+   * essa ausência.
+   */
+  frase?: string
 }
 
 export type Resposta = {
@@ -121,6 +148,14 @@ export type Aviso = {
   atividade: { titulo: string; slug: string }
   /** Curto e legível por ele — é isto que a Mikoshi lhe mostra. */
   texto: string
+  /**
+   * G.15 (d): a mesma ideia da `Pergunta.frase` acima, para o lado do AVISO —
+   * `concluir_atividade`/`cancelar_atividade` mandam a delas (campo
+   * `fraseParaOJean`); `parada` (o vigia) e `conflito` (`executar_fases`)
+   * nunca mandam, porque não há modelo redigindo naquele instante — o banco
+   * de frases de `aoAvisar` cobre os dois.
+   */
+  frase?: string
 }
 
 /** Um evento para o JSONL da sessão — o mesmo fluxo que a Mikoshi já segue por `tail -F`. */
@@ -1123,9 +1158,10 @@ export function criarFerramentasArquiteta(
             .min(3)
             .describe(
               'O que você decidiu SOZINHA — e é a pergunta mais importante deste gate. O que escolheu sem ele ter pedido (uma tecnologia, um recorte, um arquivo a mais ou a menos), o que interpretou de um pedido ambíguo, e principalmente o que você TIROU do método (pular o review, não testar algo, juntar duas fases). "Nada" é resposta legítima quando o plano é literalmente o que ele pediu. O que não pode é ele aprovar sem saber o que você resolveu por conta própria.'
-            )
+            ),
+          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
         },
-        async ({ resumo, decisoes }) => {
+        async ({ resumo, decisoes, fraseParaOJean }) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           if (a.estado !== 'aguardando-ok') {
@@ -1138,7 +1174,8 @@ export function criarFerramentasArquiteta(
           // dizer treina o Jean a não procurá-la (§6.7).
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
-            texto: `${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}`
+            texto: `${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}`,
+            frase: fraseParaOJean
           })
           if (resposta.aprovado !== true) {
             const resultado = texto(
@@ -1175,10 +1212,15 @@ export function criarFerramentasArquiteta(
             .min(10)
             .describe(
               'A pergunta, em português, com o contexto mínimo para ele responder sem abrir nada — e as opções, se houver.'
-            )
+            ),
+          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
         },
-        async ({ pergunta }) => {
-          const resposta = await opts.perguntar({ tipo: 'pergunta', texto: pergunta })
+        async ({ pergunta, fraseParaOJean }) => {
+          const resposta = await opts.perguntar({
+            tipo: 'pergunta',
+            texto: pergunta,
+            frase: fraseParaOJean
+          })
           return texto(`O Jean respondeu:\n\n${resposta.texto}`)
         }
       ),
@@ -1822,9 +1864,10 @@ ${saida.value.resultado}`
             .min(1)
             .describe(
               'O que aconteceu na consolidação (item 6): o que você commitou — branch e mensagem —, ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Não commitar é resposta legítima; concluir sem dizer nada sobre isso, não. Diga também se rodou a suíte/verify e o que ela deu. A PUBLICAÇÃO da branch da atividade (`git push`) acontece sozinha ao chamar esta ferramenta — não descreva isso aqui, o resultado dela vai anexado à sua resposta. O que continua sendo só do Jean é o merge em master/develop: isso não entra aqui.'
-            )
+            ),
+          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
         },
-        async ({ resultado, consolidacao }) => {
+        async ({ resultado, consolidacao, fraseParaOJean }) => {
           // Lido ANTES: `concluir` arquiva a pasta e a atividade deixa de ser a
           // ativa — depois disso não há mais de onde tirar título e slug.
           const a = atividades.obterAtiva()
@@ -1871,7 +1914,8 @@ ${saida.value.resultado}`
                 `**Consolidação:** ${consolidacao.trim().slice(0, 600)}\n\n` +
                 `**Resultado:** ${resultado.trim().slice(0, 600)}` +
                 (deriva ? `\n\n${deriva}` : '') +
-                publicacao
+                publicacao,
+              frase: fraseParaOJean
             })
           }
           // O resumo termina com ambiente/branch/base (quando há) e o roteiro
@@ -1925,9 +1969,10 @@ ${saida.value.resultado}`
         'cancelar_atividade',
         'Encerra a atividade ativa SEM concluir — use quando o Jean desistir ou redirecionar para outra coisa. A história do que foi tentado fica registrada, não é apagada.',
         {
-          motivo: z.string().min(3).describe('Por que foi cancelada.')
+          motivo: z.string().min(3).describe('Por que foi cancelada.'),
+          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
         },
-        async ({ motivo }) => {
+        async ({ motivo, fraseParaOJean }) => {
           const a = atividades.obterAtiva()
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
@@ -1935,7 +1980,8 @@ ${saida.value.resultado}`
             opts.avisar({
               tipo: 'cancelada',
               atividade: { titulo: a.titulo, slug: a.slug },
-              texto: `A atividade **${a.titulo}** foi CANCELADA (não concluída).\n\n**Motivo:** ${motivo.trim().slice(0, 600)}`
+              texto: `A atividade **${a.titulo}** foi CANCELADA (não concluída).\n\n**Motivo:** ${motivo.trim().slice(0, 600)}`,
+              frase: fraseParaOJean
             })
           }
           return texto(r.mensagem)

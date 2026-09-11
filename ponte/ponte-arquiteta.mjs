@@ -32,12 +32,22 @@
  * executa.
  */
 import { createInterface } from 'readline'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
 import { join } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
-/** De quanto em quanto tempo olhamos os arquivos sentinela (interrupção e resposta do Jean). */
-const SENTINELA_INTERVALO_MS = 700
+/**
+ * G.15 (g), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: até aqui os arquivos
+ * sentinela (a resposta do Jean, o pedido de interromper) só eram vistos por
+ * `setInterval` de 700 ms — até 700 ms de espera, ~350 ms em média, em cada
+ * ida (o achado do §1.C/§3(g) do documento). Agora `watch()` (fs.watch) na
+ * PASTA reage assim que o arquivo é criado — o `write` do lado da Mikoshi
+ * dispara o evento quase na hora (dezenas de ms, o RTT de rede). O poll
+ * continua, só que BEM mais espaçado: é a rede de segurança para o caso (raro,
+ * a VPS aqui é disco local) de `fs.watch` perder um evento, não o caminho
+ * principal.
+ */
+const POLL_DE_RESERVA_MS = 5000
 
 /**
  * ITEM 19 (docs/PONTOS-FRACOS-ARQUITETA.md): "compactação de contexto — a
@@ -287,7 +297,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto }) {
+function perguntar({ tipo, texto, frase }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -300,7 +310,12 @@ function perguntar({ tipo, texto }) {
     tipo === 'gate-plano' && mensagemDoJean.trim()
       ? `${texto}\n\n---\n\n**O pedido, como o Jean escreveu:**\n\n> ${mensagemDoJean.trim().replace(/\n/g, '\n> ')}`
       : texto
-  const pergunta = { id, tipo, texto: corpo, em: new Date().toISOString() }
+  // G.15 (d): `frase` viaja ao lado do `texto` completo — é o que o PC fala
+  // na hora, sem turno de modelo (ver o comentário de `Pergunta.frase` em
+  // arquiteta.ts). `...(frase ? { frase } : {})` porque um bundle ANTERIOR a
+  // esta mudança nunca manda o campo, e `frase: undefined` viraria uma chave
+  // vazia no JSON em vez de simplesmente não existir.
+  const pergunta = { id, tipo, texto: corpo, ...(frase ? { frase } : {}), em: new Date().toISOString() }
   try {
     // A resposta de uma pergunta anterior que ficou para trás envenenaria
     // esta: some antes de perguntar.
@@ -313,24 +328,44 @@ function perguntar({ tipo, texto }) {
   enviar({ event: 'pergunta', ...pergunta })
 
   return new Promise((resolve) => {
-    const timer = setInterval(() => {
-      if (!existsSync(ARQUIVO_RESPOSTA)) return
+    let resolvido = false
+    // G.15 (g): fs.watch na pasta reage assim que `.resposta.json` aparece; o
+    // poll de 5s abaixo é só a reserva (ver o comentário de POLL_DE_RESERVA_MS).
+    let watcher = null
+    try {
+      if (existsSync(SESSOES)) watcher = watch(SESSOES, () => tentarLer())
+    } catch {
+      // sem watch (pasta sumiu, FS sem suporte): sobra o poll de reserva
+    }
+    const poll = setInterval(() => tentarLer(), POLL_DE_RESERVA_MS)
+    poll.unref()
+    function parar() {
+      clearInterval(poll)
+      try {
+        watcher?.close()
+      } catch {
+        // já fechado ou nunca abriu — sem consequência
+      }
+    }
+    function tentarLer() {
+      if (resolvido || !existsSync(ARQUIVO_RESPOSTA)) return
       let r
       try {
         r = JSON.parse(readFileSync(ARQUIVO_RESPOSTA, 'utf8'))
       } catch {
-        return // escrita no meio: tenta de novo no próximo tique
+        return // escrita no meio: tenta de novo no próximo evento/tique
       }
       // Resposta de OUTRA pergunta (o Jean respondeu tarde a algo já resolvido)
       // não pode ser lida como resposta desta.
       if (r.id && r.id !== id) return
-      clearInterval(timer)
+      resolvido = true
+      parar()
       rmSync(ARQUIVO_RESPOSTA, { force: true })
       rmSync(ARQUIVO_PERGUNTA, { force: true })
       const resposta = { texto: String(r.texto ?? ''), aprovado: r.aprovado === true }
       enviar({ event: 'resposta', id, tipo, ...resposta })
       resolve(resposta)
-    }, SENTINELA_INTERVALO_MS)
+    }
   })
 }
 
@@ -352,13 +387,17 @@ function perguntar({ tipo, texto }) {
  * Diferença única para o `perguntar`: aqui não se espera nada. Avisar não é
  * perguntar — a atividade já acabou, não há o que aguardar.
  */
-function avisar({ tipo, atividade, texto }) {
+function avisar({ tipo, atividade, texto, frase }) {
   const aviso = {
     id: `${Date.now()}`,
     tipo,
     em: new Date().toISOString(),
     atividade,
-    texto: String(texto ?? '')
+    texto: String(texto ?? ''),
+    // G.15 (d): mesma regra da `pergunta` acima — só entra a chave quando
+    // veio frase de verdade (`concluir_atividade`/`cancelar_atividade`, que
+    // agora a exigem); `parada`/`conflito` nunca mandam.
+    ...(frase ? { frase } : {})
   }
   try {
     writeFileSync(ARQUIVO_AVISO, JSON.stringify(aviso, null, 2), 'utf8')
@@ -397,9 +436,29 @@ function recadoPendente() {
   return t || null
 }
 
-/** Igual ao do ponte-trabalho.mjs: interromper sem stdio é um arquivo que este processo observa. */
+/**
+ * Igual ao do ponte-trabalho.mjs: interromper sem stdio é um arquivo que este
+ * processo observa.
+ *
+ * G.15 (g): `fs.watch` na pasta de sessões reage assim que o arquivo aparece
+ * — o poll de `POLL_DE_RESERVA_MS` continua, só que como reserva (ver o
+ * comentário da constante, no topo).
+ */
 function observarSentinela(caminho) {
-  const timer = setInterval(() => {
+  // Nunca para de observar (nem no watch, nem no poll) — igual ao
+  // comportamento de sempre: a mesma sessão pode ser interrompida mais de
+  // uma vez ao longo da vida do processo (uma por fase, por exemplo).
+  try {
+    if (existsSync(SESSOES)) {
+      const watcher = watch(SESSOES, () => tentar())
+      watcher.unref?.()
+    }
+  } catch {
+    // sem watch (pasta sumiu, FS sem suporte): sobra o poll de reserva
+  }
+  const poll = setInterval(() => tentar(), POLL_DE_RESERVA_MS)
+  poll.unref()
+  function tentar() {
     if (!existsSync(caminho)) return
     try {
       rmSync(caminho, { force: true })
@@ -409,8 +468,7 @@ function observarSentinela(caminho) {
     foiInterrompido = true
     enviar({ event: 'interrompido' })
     queryAtual?.interrupt().catch(() => {})
-  }, SENTINELA_INTERVALO_MS)
-  timer.unref()
+  }
 }
 
 /**

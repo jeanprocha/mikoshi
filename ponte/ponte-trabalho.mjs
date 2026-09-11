@@ -35,16 +35,22 @@
  * SSH inteiro no modo local) — o SDK usa `process.cwd()` sozinho.
  */
 import { createInterface } from 'readline'
-import { basename, join } from 'path'
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'fs'
+import { basename, dirname, join } from 'path'
+import { copyFileSync, existsSync, mkdirSync, rmSync, watch } from 'fs'
 import { execSync } from 'child_process'
 import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
-/** De quanto em quanto tempo o modo destacado olha o arquivo sentinela de interrupção. */
-const SENTINELA_INTERVALO_MS = 700
+/**
+ * G.15 (g), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5 (mesma constante e
+ * mesmo motivo do `ponte-arquiteta.mjs`): o arquivo sentinela do interromper
+ * era visto só por `setInterval` de 700ms. Agora `watch()` (fs.watch) na
+ * pasta reage assim que o arquivo é criado; o poll, bem mais espaçado, fica
+ * de reserva para o caso raro de o watch perder o evento.
+ */
+const POLL_DE_RESERVA_MS = 5000
 
 // `branchBaseArg` é NOVO (G8.8.8b — publicação da branch da atividade): vem
 // SÓ de `rodarExecutor` (arquiteta.ts), numa posição depois de `sentinelaArg`
@@ -152,9 +158,29 @@ function guardarCopias(caminhos) {
  * `interrupt()` do SDK encerra o turno de verdade, que é o que "interromper"
  * sempre significou aqui. O arquivo ainda é inspecionável (`ls sessoes/`) e
  * quem apaga é este lado, o que serve de confirmação de que o sinal chegou.
+ *
+ * G.15 (g): `fs.watch` na pasta do arquivo (`dirname(caminho)`) reage assim
+ * que ele é criado — o poll de `POLL_DE_RESERVA_MS` continua rodando, só que
+ * como reserva (ver o comentário da constante). Nunca para de observar, nem
+ * o watch nem o poll: a mesma sessão pode ser interrompida mais de uma vez.
  */
 function observarSentinela(caminho) {
-  const timer = setInterval(() => {
+  const pasta = dirname(caminho)
+  try {
+    // Nunca lança o watch sobre uma pasta que ainda não existe — `fs.watch`
+    // joga ENOENT nessa hora. `mkdir -p ${SESSOES_REMOTA}` já roda antes de
+    // esta ponte subir (trabalho.ts, `garantirPonte`/`executarDestacado`),
+    // mas o `existsSync` aqui é a rede de segurança mesmo assim.
+    if (existsSync(pasta)) {
+      const watcher = watch(pasta, () => tentar())
+      watcher.unref?.()
+    }
+  } catch {
+    // sem watch (pasta sumiu, FS sem suporte): sobra o poll de reserva
+  }
+  const poll = setInterval(() => tentar(), POLL_DE_RESERVA_MS)
+  poll.unref() // nunca segura o processo vivo por conta própria
+  function tentar() {
     if (!existsSync(caminho)) return
     try {
       rmSync(caminho, { force: true })
@@ -164,8 +190,7 @@ function observarSentinela(caminho) {
     foiInterrompido = true
     enviar({ event: 'interrompido' })
     queryAtual?.interrupt().catch(() => {})
-  }, SENTINELA_INTERVALO_MS)
-  timer.unref() // nunca segura o processo vivo por conta própria
+  }
 }
 
 createInterface({ input: process.stdin }).on('line', (linha) => {
