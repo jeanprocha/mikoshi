@@ -426,6 +426,10 @@ export class AtividadeService {
       estado: a.estado,
       ...(a.ambiente ? { ambiente: a.ambiente } : {}),
       ...(a.branch ? { branch: a.branch } : {}),
+      // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): a pasta da atividade em
+      // ~/atividades/<slug> — é por ele que a tela abre o PLAN.md de verdade
+      // na hora de aprovar/reprovar o plano.
+      slug: a.slug,
       fases: a.fases.map((f) => ({
         numero: f.numero,
         nome: f.nome,

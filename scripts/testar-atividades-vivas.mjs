@@ -20,6 +20,10 @@
  *     viram chave no resumo.
  *  10. `escolherAtividadeViva`: a mais recente entre duas vivas, `null` com
  *      só `registrada`, e o mesmo `ESTADOS_VIVOS` do mapa por cima.
+ *  11. `slug` (G.13 §9, docs/G13-PALCO-NO-USO-REAL.md §9): vem do
+ *      `atividade.json` quando presente, ausente (nenhuma chave) quando não
+ *      — mesma régua de `ambiente`/`branch` acima. É por ele que a tela abre
+ *      o `PLAN.md` de verdade na hora de aprovar/reprovar o plano.
  *
  * Rode com `npm run test:atividades-vivas`.
  */
@@ -341,6 +345,35 @@ console.log('\n10. escolherAtividadeViva — a mais recente entre as vivas, ESTA
       `estado "${estado}" é elegível para escolha`
     )
   }
+}
+
+console.log('\n11. slug (G.13 §9) — vem do atividade.json quando presente, ausente quando não')
+{
+  const [semSlug] = interpretarAtividadesVivas(
+    registroViva(
+      '/home/jean/atividades/dkt-2026-09-11-sem-slug-no-json',
+      '{"titulo":"Sem slug no json","estado":"aguardando-ok","fases":[]}'
+    ),
+    'dkt'
+  )
+  ok(!('slug' in semSlug.resumo), 'sem slug no json: a chave nem aparece no resumo')
+
+  const [comSlug] = interpretarAtividadesVivas(
+    registroViva(
+      '/home/jean/atividades/dkt-2026-09-11-com-slug-no-json',
+      JSON.stringify({
+        titulo: 'Com slug no json',
+        estado: 'aguardando-ok',
+        fases: [],
+        slug: 'dkt-2026-09-11-com-slug-no-json'
+      })
+    ),
+    'dkt'
+  )
+  ok(
+    comSlug.resumo.slug === 'dkt-2026-09-11-com-slug-no-json',
+    `com slug no json: a chave chega intacta — "${comSlug.resumo.slug}"`
+  )
 }
 
 rmSync(dir, { recursive: true, force: true })

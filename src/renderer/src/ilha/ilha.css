@@ -450,14 +450,20 @@ button.cabine-miniatura-moldura {
   align-items: baseline;
   gap: 14px;
 }
-.ilha-passos-tempo {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 .ilha-passos-fileira {
   display: flex;
   gap: 6px;
+}
+/* G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): a tecla PLANO piscando vira
+   `<button>` quando dá para abrir o `PLAN.md` — só cursor e realce ciano no
+   hover/foco (a cor de "isto responde"); o glow dourado de "em curso"
+   continua sendo do estado, não deste modificador. */
+.ilha-passos-tecla-clicavel {
+  cursor: pointer;
+}
+.ilha-passos-tecla-clicavel:hover,
+.ilha-passos-tecla-clicavel:focus-visible {
+  border-color: var(--mk-ciano);
 }
 .ilha-passos-nomes {
   display: flex;
@@ -964,6 +970,13 @@ button.cabine-miniatura-moldura {
 }
 .ilha-trilho-aviso-texto-erro {
   color: var(--mk-laranja);
+}
+/* G.13 §9: a chave fantasma "ver o plano" do aviso do gate — nasce sem
+   fundo (DESIGN.md "Chave fantasma"), alinhada à esquerda do corpo do
+   aviso, não da linha inteira (o LED fica de fora). */
+.ilha-trilho-aviso-acao {
+  align-self: flex-start;
+  margin-top: 2px;
 }
 
 .ilha-trilho-regua-item {

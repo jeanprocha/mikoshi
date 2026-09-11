@@ -1,7 +1,6 @@
 import type { ResumoAtividade } from '../../../shared/types'
 import LinhaDePassos from './LinhaDePassos'
 import { rotuloEtapa } from './etapas'
-import { IconeAssumir } from '../components/Icones'
 
 type Atividade = NonNullable<ResumoAtividade>
 
@@ -10,15 +9,7 @@ type Props = {
   /** O `projeto` da linha selecionada — `null` é o padrão: "nenhuma vem selecionada sozinha" (G.13 §6). */
   selecionada: string | null
   onSelecionar: (projeto: string) => void
-  /**
-   * A atividade que o relógio (`useRelogioDeFase`, chamado uma vez em
-   * `Ilha.tsx`) está cronometrando agora — o mesmo evento `atividade` único,
-   * a última anunciada. Só quando é a MESMA da selecionada o mostrador de
-   * tempo aparece; senão `LinhaDePassos` esconde o bloco inteiro.
-   */
-  atividadeDoRelogio: ResumoAtividade
-  tempo: string
-  /** "assumir" (docs/G7.8-PALCO.md §7.8.6): fecha o palco e abre o terminal — decisão de fora (`Ilha.tsx`), este card só avisa qual projeto. */
+  /** "assumir" (docs/G7.8-PALCO.md §7.8.6): fecha o palco e abre o terminal — decisão de fora (`Ilha.tsx`), este card só avisa qual projeto. G.13 §9: a chave em si mora agora no cabeçalho de `LinhaDePassos`, no lugar do mostrador de tempo. */
   onAssumir: (projeto: string) => void
 }
 
@@ -33,23 +24,8 @@ type Props = {
  * topo, a linha selecionada destacada; clicar de novo recolhe — isso é
  * decidido por quem chama (`Ilha.tsx`, onde vive o estado da seleção).
  */
-function CardAtividades({
-  atividades,
-  selecionada,
-  onSelecionar,
-  atividadeDoRelogio,
-  tempo,
-  onAssumir
-}: Props): React.JSX.Element {
+function CardAtividades({ atividades, selecionada, onSelecionar, onAssumir }: Props): React.JSX.Element {
   const atividadeSelecionada = atividades.find((a) => a.projeto === selecionada) ?? null
-  // Chave por projeto+título (`ResumoAtividade` não tem id melhor) — é a
-  // mesma atividade que `useRelogioDeFase` está contando só quando os dois
-  // batem.
-  const mostrarTempo =
-    atividadeSelecionada != null &&
-    atividadeDoRelogio != null &&
-    atividadeDoRelogio.projeto === atividadeSelecionada.projeto &&
-    atividadeDoRelogio.titulo === atividadeSelecionada.titulo
 
   const contagem =
     atividades.length === 1
@@ -83,16 +59,10 @@ function CardAtividades({
       </div>
 
       {atividadeSelecionada && (
-        <>
-          <LinhaDePassos atividade={atividadeSelecionada} tempo={tempo} mostrarTempo={mostrarTempo} />
-          <button
-            className="mk-chave ilha-atividades-assumir"
-            onClick={() => onAssumir(atividadeSelecionada.projeto)}
-            title="Fecha o palco e abre o terminal retomando a mesma sessão — a partir daqui, você opera."
-          >
-            <IconeAssumir /> assumir
-          </button>
-        </>
+        <LinhaDePassos
+          atividade={atividadeSelecionada}
+          onAssumir={() => onAssumir(atividadeSelecionada.projeto)}
+        />
       )}
     </div>
   )

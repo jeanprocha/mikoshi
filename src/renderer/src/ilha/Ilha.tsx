@@ -11,6 +11,8 @@ import ExploradorVps from './vps/ExploradorVps'
 import PainelTerminal from './terminal/PainelTerminal'
 import { ContextoAbrirDocumento } from './documentos/contextoDocumentos'
 import VisualizadorDocumento from './documentos/VisualizadorDocumento'
+import { ContextoPlano } from './plano/contextoPlano'
+import { useGatesDoPlano } from './plano/useGatesDoPlano'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
@@ -109,6 +111,14 @@ export default function Ilha(): React.JSX.Element {
   const transporte = useTransporte()
   const cabine = useCabineMiniatura()
   const zonaRef = useRef<HTMLDivElement>(null)
+
+  // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): os gates do plano abertos —
+  // chamado uma vez aqui, descido por Context (`ContextoPlano`) para as três
+  // portas que precisam da MESMA lista (a tecla PLANO em `LinhaDePassos`, a
+  // chave "ver o plano" em `PainelAvisos`, a barra de decisão do
+  // visualizador de documento) — nenhuma delas é descendente direta da
+  // outra, mesmo raciocínio de `ContextoAbrirDocumento` abaixo.
+  const plano = useGatesDoPlano()
 
   // --- Abas de documento (G.13 §8, docs/G13-PALCO-NO-USO-REAL.md §8) ---
   // O estado mora aqui (não em App.tsx, que também serve a mesa) porque só
@@ -264,6 +274,7 @@ export default function Ilha(): React.JSX.Element {
   const temTrilho = vitrine.pendencias.length > 0
 
   return (
+    <ContextoPlano.Provider value={plano}>
     <ContextoAbrirDocumento.Provider value={abrirDocumento}>
     <div className="ilha-raiz">
       <div
@@ -323,8 +334,6 @@ export default function Ilha(): React.JSX.Element {
             atividades={atividades}
             selecionada={selecionada}
             onSelecionar={selecionarAtividade}
-            atividadeDoRelogio={vitrine.atividade}
-            tempo={relogio.tempo}
             onAssumir={assumirAtividade}
           />
         )}
@@ -444,5 +453,6 @@ export default function Ilha(): React.JSX.Element {
       </div>
     </div>
     </ContextoAbrirDocumento.Provider>
+    </ContextoPlano.Provider>
   )
 }

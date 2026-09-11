@@ -796,6 +796,23 @@ export function criarFerramentas(
               isError: true
             }
           }
+          // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o Jean já pode ter
+          // decidido esta MESMA pergunta pela tela (canal
+          // `arquiteta:decidir-plano`, index.ts) — a resposta já foi
+          // depositada, mas `perguntas`/`.pergunta.json` só são limpos
+          // quando o ECO da VPS chega, e isso é assíncrono. Sem esta
+          // checagem, chamar a ferramenta na janela entre o depósito e o eco
+          // depositaria uma SEGUNDA resposta por cima da primeira.
+          if (trabalho.foiDecididoPelaTela(apelido, pendente.id)) {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: 'O Jean já decidiu isso pela tela — a resposta já foi entregue à arquiteta.'
+                }
+              ]
+            }
+          }
           if (pendente.tipo === 'gate-plano' && aprovado === undefined) {
             return {
               content: [

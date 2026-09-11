@@ -3,7 +3,7 @@ import { existsSync } from 'fs'
 import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
-import type { ItemTrabalho, MikoshiEvent, ResumoAtividade } from '../shared/types'
+import type { GateDoPlano, ItemTrabalho, MikoshiEvent, ResumoAtividade } from '../shared/types'
 import {
   aplicarResumoAtividade,
   construirScriptAtividadesVivas,
@@ -291,6 +291,64 @@ export function linhaDoPulso(p: {
     (p.retrabalho ? ` · ${p.retrabalho} retrabalho` : '')
   return `◍ viva há ${p.idadeMin ?? '?'} min · ${onde}${deriva} · US$ ${(p.custoUsd ?? 0).toFixed(2)}`
 }
+/**
+ * G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9, "Aprovar o plano pela tela"):
+ * valida o payload de `arquiteta:decidir-plano` ANTES de qualquer ida à VPS
+ * — pura, sem Electron, para poder ser provada a seco
+ * (`scripts/testar-memoria-trabalho.mjs`) sem depender do canal IPC de
+ * verdade. `apelido` registrado é responsabilidade de quem chama
+ * (`index.ts`, via `projetos.obter`) — aqui só a forma do payload em si.
+ *
+ * `textoFinal` já sai pronto para o depósito: o texto do Jean, aparado, ou
+ * "Aprovado pela tela." quando ele aprovou sem escrever nada (reprovar
+ * exige comentário — é o que a arquiteta usa para revisar o plano, e por
+ * isso nunca cai no texto padrão).
+ */
+export function validarDecisaoDoPlano(
+  decisao: unknown,
+  texto: unknown
+):
+  | { ok: true; decisao: 'aprovar' | 'reprovar'; textoFinal: string }
+  | { ok: false; erro: string } {
+  if (decisao !== 'aprovar' && decisao !== 'reprovar') {
+    return { ok: false, erro: 'decisão inválida — precisa ser "aprovar" ou "reprovar"' }
+  }
+  if (typeof texto !== 'string' || texto.length > 4000) {
+    return { ok: false, erro: 'comentário inválido — até 4000 caracteres' }
+  }
+  const textoJean = texto.trim()
+  if (decisao === 'reprovar' && !textoJean) {
+    return {
+      ok: false,
+      erro: 'reprovar exige um comentário — é o que a arquiteta usa para revisar o plano'
+    }
+  }
+  return { ok: true, decisao, textoFinal: textoJean || 'Aprovado pela tela.' }
+}
+
+/**
+ * G.13 §9: o turno sintético injetado na conversa da Mikoshi depois de uma
+ * decisão pela TELA — o mesmo `enviarAoAgente` de `aoPerguntar`/`aoAvisar`
+ * (index.ts), só que aqui o texto é montado à parte para poder ser provado a
+ * seco. Diz a ela para NÃO chamar `responder_a_arquiteta` de novo (a
+ * resposta já foi depositada) e pede UMA frase, não um parágrafo — quem
+ * decide se ela é falada em voz alta é o resto do turno de sempre, mas o
+ * pedido de brevidade está aqui, no texto que ela lê.
+ */
+export function turnoSinteticoDecisaoDoPlano(
+  apelido: string,
+  decisao: 'aprovar' | 'reprovar',
+  textoFinal: string
+): string {
+  const partePedido =
+    decisao === 'reprovar' ? ` Se ele reprovou, o que ele pediu foi: ${textoFinal}.` : ''
+  return (
+    `[arquiteta:${apelido}] O Jean acabou de ${decisao} o plano pela tela, e a resposta já foi ` +
+    `entregue à arquiteta. NÃO chame responder_a_arquiteta.${partePedido} Diga a ele em uma ` +
+    `frase que ela segue de onde parou.`
+  )
+}
+
 /** Itens do espelho por projeto — o suficiente para hidratar um painel recém-aberto sem sobreviver ao reinício do app. */
 const ESPELHO_MAX_ITENS = 200
 
@@ -466,6 +524,19 @@ export class TrabalhoService {
   private ultimaSincronizacaoAtividadesVivas = 0
   /** Pergunta parada por projeto (§C) — o que a UI e a conversa precisam ver. */
   private perguntas = new Map<string, PerguntaDaArquiteta>()
+  /**
+   * G.13 §9: apelido → id da pergunta `gate-plano` que a TELA já decidiu
+   * (`decidirPlano`, chamado pelo canal `arquiteta:decidir-plano` em
+   * index.ts). `responderArquiteta` deposita a resposta, mas só apaga
+   * `perguntas` quando o ECO da VPS chega (`case 'resposta'`, mais abaixo) —
+   * entre o depósito e o eco, `perguntas` continua com a MESMA pergunta.
+   * Sem este mapa, `gatesDoPlano()` mostraria o gate como aberto de novo por
+   * alguns segundos, e a ferramenta `responder_a_arquiteta` (ferramentas.ts)
+   * depositaria uma segunda resposta por cima se o modelo chamasse antes do
+   * eco. Limpo quando o eco chega (`case 'resposta'`) — uma pergunta NOVA
+   * para o mesmo projeto tem outro id, então nunca é confundida com esta.
+   */
+  private decisoesPelaTela = new Map<string, string>()
   /** Motivo do último estacionamento por projeto — só para reconhecer o eco dele no `ferramenta-fim`. */
   private ultimoEstacionamento = new Map<string, string>()
   /** Avisos já entregues nesta execução do app (item 2) — ver `entregarAviso`. */
@@ -637,6 +708,65 @@ export class TrabalhoService {
   /** A pergunta parada de um projeto, se houver (§C). */
   perguntaEmAberto(apelido: string): PerguntaDaArquiteta | null {
     return this.perguntas.get(apelido) ?? null
+  }
+
+  /**
+   * G.13 §9: os gates do plano ABERTOS, um por projeto — a lista que viaja
+   * no evento `gates-do-plano`. Filtra `perguntas` por `tipo === 'gate-plano'`
+   * e completa `slug`/`titulo` com o que `atividadesVivas` já souber daquele
+   * projeto (pode não saber ainda — a sincronização por SSH é assíncrona;
+   * ver o comentário de `emitirGates` sobre o disparo depois dela).
+   *
+   * Exclui o que a TELA já decidiu (`decisoesPelaTela`) mesmo que o eco da
+   * VPS ainda não tenha limpado `perguntas` — sem isto o card AVISOS
+   * mostraria o gate como aberto por alguns segundos depois de decidido.
+   */
+  gatesDoPlano(): GateDoPlano[] {
+    const gates: GateDoPlano[] = []
+    for (const [apelido, pergunta] of this.perguntas) {
+      if (pergunta.tipo !== 'gate-plano') continue
+      if (this.decisoesPelaTela.get(apelido) === pergunta.id) continue
+      const viva = this.atividadesVivas.get(apelido)
+      gates.push({
+        apelido,
+        texto: pergunta.texto,
+        ...(pergunta.em ? { em: pergunta.em } : {}),
+        ...(viva?.slug ? { slug: viva.slug } : {}),
+        ...(viva?.titulo ? { titulo: viva.titulo } : {})
+      })
+    }
+    return gates.sort((a, b) => a.apelido.localeCompare(b.apelido))
+  }
+
+  /**
+   * Emite `gates-do-plano` com o estado ATUAL de `gatesDoPlano()` — chamado
+   * de todo lugar onde `perguntas` muda (os dois `.set` do gatilho de
+   * `aoPerguntar`, os `.delete` de `responderArquiteta`/`case 'resposta'`) e
+   * pelo canal `arquiteta:pedir-gates` (index.ts), que hidrata a tela ao
+   * abrir o palco.
+   */
+  emitirGates(): void {
+    this.opts.emit({ kind: 'gates-do-plano', gates: this.gatesDoPlano() })
+  }
+
+  /**
+   * G.13 §9: marca que a TELA decidiu a pergunta `perguntaId` do projeto
+   * `apelido` — chamado pelo canal `arquiteta:decidir-plano` (index.ts) logo
+   * depois de `responderArquiteta` ter depositado a resposta. Ver o
+   * comentário de `decisoesPelaTela`.
+   */
+  marcarDecididoPelaTela(apelido: string, perguntaId: string): void {
+    this.decisoesPelaTela.set(apelido, perguntaId)
+  }
+
+  /**
+   * G.13 §9: true quando a TELA já decidiu esta pergunta — é a checagem que
+   * `responder_a_arquiteta` (ferramentas.ts) faz antes de depositar, para
+   * não responder duas vezes (uma pela tela, outra pelo modelo por cima) na
+   * janela entre o depósito e o eco da VPS confirmando. Ver `decisoesPelaTela`.
+   */
+  foiDecididoPelaTela(apelido: string, perguntaId: string): boolean {
+    return this.decisoesPelaTela.get(apelido) === perguntaId
   }
 
   /**
@@ -1292,6 +1422,11 @@ export class TrabalhoService {
         { timeout: SSH_TIMEOUT_MS, windowsHide: true }
       ).catch(() => undefined)
       this.perguntas.delete(projeto.apelido)
+      // G.13 §9: a mesma pergunta que saiu do mapa não é mais um gate aberto
+      // — o card AVISOS/a tela precisam saber na hora, não só na próxima
+      // sincronização.
+      this.decisoesPelaTela.delete(projeto.apelido)
+      this.emitirGates()
 
       const tipo = pendente?.tipo ?? 'pergunta'
       await this.entregarAArquiteta(
@@ -2049,10 +2184,14 @@ export class TrabalhoService {
           // pergunta feita com o app fechado chegaria sem contexto nenhum
           // (visível na 8.7a, ao relançar a sessão morta com a resposta).
           this.perguntas.set(projeto.apelido, p)
+          // G.13 §9: emite com o que já tem (sem slug, se a sincronização
+          // abaixo ainda não voltou) e de novo quando ela voltar — o slug
+          // pode chegar depois da pergunta (ver o comentário de `emitirGates`).
+          this.emitirGates()
           // G.13 §6: o mesmo gatilho de `case 'pergunta'` abaixo — reabrir o
           // app achando uma pergunta parada É o caso do bug original (o
           // gate do plano sobrevivendo ao app fechado).
-          void this.sincronizarAtividadesVivas(projeto.apelido)
+          void this.sincronizarAtividadesVivas(projeto.apelido).then(() => this.emitirGates())
           this.opts.aoPerguntar?.(projeto.apelido, p)
         }
       } catch {
@@ -2285,12 +2424,15 @@ export class TrabalhoService {
         // resposta que o Jean der à próxima.
         if (!fim.historico) {
           this.perguntas.set(projeto.apelido, pergunta)
+          // G.13 §9: idem ao `reconectarTudo` — emite já, e de novo quando o
+          // slug chegar da sincronização (abaixo).
+          this.emitirGates()
           // G.13 §6 (o bug original): o gate do plano é exatamente esta
           // pergunta — a sessão executora não está rodando, então sem isto
           // o mapa por projeto ficaria vazio até a próxima linha `atividade`
           // (que pode nunca vir, se a atividade morrer aqui). Dispara e não
           // espera: a pergunta não pode esperar uma ida SSH para aparecer.
-          void this.sincronizarAtividadesVivas(projeto.apelido)
+          void this.sincronizarAtividadesVivas(projeto.apelido).then(() => this.emitirGates())
           this.opts.aoPerguntar?.(projeto.apelido, pergunta)
         }
         break
@@ -2298,6 +2440,12 @@ export class TrabalhoService {
 
       case 'resposta':
         this.perguntas.delete(projeto.apelido)
+        // G.13 §9: o ECO da VPS — é aqui que uma decisão pela tela termina
+        // de ser confirmada (ver `decisoesPelaTela`), e é aqui que o gate
+        // realmente sai da lista, não importa se a resposta veio pela
+        // conversa ou pela tela.
+        this.decisoesPelaTela.delete(projeto.apelido)
+        this.emitirGates()
         this.opts.log.write('arquiteta-seguiu', { apelido: projeto.apelido, id: msg.id })
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',

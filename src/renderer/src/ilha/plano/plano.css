@@ -1,0 +1,52 @@
+/* ==========================================================================
+   G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9) — "Aprovar o plano pela tela":
+   a barra de decisão do visualizador de documento (`BarraDecisaoPlano.tsx`).
+   Só tokens `--mk-*` (DESIGN.md), mesma régua de `documentos/documentos.css`.
+   ========================================================================== */
+
+/* Rodapé FIXO da área do visualizador (`mk-documento`, flex-column): um
+   irmão de `.mk-documento-corpo` (`flex: 1; overflow-y: auto`) que nunca
+   encolhe — o corpo rola por baixo, a barra fica no lugar. */
+.mk-plano-barra {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--mk-painel-borda);
+  background: var(--mk-painel);
+}
+
+.mk-plano-barra-cabecalho {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mk-plano-barra-resumo {
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.mk-plano-barra-campo {
+  width: 100%;
+  min-height: 48px;
+  resize: vertical;
+}
+/* Reprovar com o campo vazio não envia — destaca em vez de travar mudo. */
+.mk-plano-barra-campo-vazio {
+  border-color: var(--mk-laranja);
+}
+
+.mk-plano-barra-chaves {
+  display: flex;
+  gap: 8px;
+}
+
+/* Decidido: a barra inteira vira uma linha, como o ✓ permitido do cartão de confirmação. */
+.mk-plano-barra-entregue {
+  flex-direction: row;
+  justify-content: center;
+  padding: 10px 14px;
+}

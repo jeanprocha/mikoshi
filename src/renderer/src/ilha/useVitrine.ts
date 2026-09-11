@@ -28,6 +28,8 @@ export type Aviso = {
   tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'
   /** O apelido do projeto, quando o aviso partiu de uma atividade. */
   apelido?: string
+  /** G.13 §9: quando o aviso é o gate do plano, `PainelAvisos.tsx` mostra a chave fantasma "ver o plano". */
+  acao?: 'gate-plano'
 }
 
 export type EstadoVitrine = {
@@ -163,7 +165,13 @@ export function useVitrine(): EstadoVitrine {
         // isto foi escrito (contrato do Agente A, onda 1) — typecheck aponta
         // o erro até ele declarar a variante; o formato é o do plano.
         case 'aviso':
-          empilharAviso({ em: evt.em, texto: evt.texto, tipo: evt.tipo, apelido: evt.apelido })
+          empilharAviso({
+            em: evt.em,
+            texto: evt.texto,
+            tipo: evt.tipo,
+            apelido: evt.apelido,
+            acao: evt.acao
+          })
           break
       }
     })

@@ -155,6 +155,12 @@ export function interpretarAtividadesVivas(saida: string, apelido: string): Item
       estado: j.estado,
       ...(typeof j.ambiente === 'string' ? { ambiente: j.ambiente } : {}),
       ...(typeof j.branch === 'string' ? { branch: j.branch } : {}),
+      // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o slug vem do PRÓPRIO
+      // atividade.json quando presente — o mesmo campo que `AtividadeService.
+      // resumo` (atividades.ts) grava sempre, só que aqui a pasta em si já
+      // carrega a informação (o nome dela É o slug) e o JSON pode não repetir
+      // o campo em versões antigas escritas antes desta rodada.
+      ...(typeof j.slug === 'string' ? { slug: j.slug } : {}),
       fases
     }
     itens.push({ resumo, criadaEm: typeof j.criadaEm === 'string' ? j.criadaEm : null })
