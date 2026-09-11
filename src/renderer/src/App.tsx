@@ -815,12 +815,17 @@ function App({
           >
             <IconeMais />
           </button>
+          {/* G.14 onda 1, achado #31: a aba ativa da dock mudava só a cor do
+              ícone — a linha de baixo faz o mesmo fundo Tecla que
+              `.mk-chave-fantasma:hover` já usa, só que fixo enquanto a aba
+              está aberta (estilo inline vence a classe, mesma propriedade). */}
           <button
             onClick={() => alternarAbaDock('conversas')}
             className="mk-chave mk-chave-fantasma flex items-center"
             style={{
               padding: '6px',
-              color: abaDock === 'conversas' ? 'var(--mk-ciano)' : undefined
+              color: abaDock === 'conversas' ? 'var(--mk-ciano)' : undefined,
+              background: abaDock === 'conversas' ? 'var(--mk-tecla)' : undefined
             }}
             title="conversas"
           >
@@ -832,7 +837,8 @@ function App({
               className="mk-chave mk-chave-fantasma relative flex items-center"
               style={{
                 padding: '6px',
-                color: abaDock === 'avisos' ? 'var(--mk-ciano)' : undefined
+                color: abaDock === 'avisos' ? 'var(--mk-ciano)' : undefined,
+                background: abaDock === 'avisos' ? 'var(--mk-tecla)' : undefined
               }}
               title="avisos"
             >
@@ -846,7 +852,11 @@ function App({
             <button
               onClick={() => alternarAbaDock('agora')}
               className="mk-chave mk-chave-fantasma flex items-center"
-              style={{ padding: '6px', color: abaDock === 'agora' ? 'var(--mk-ciano)' : undefined }}
+              style={{
+                padding: '6px',
+                color: abaDock === 'agora' ? 'var(--mk-ciano)' : undefined,
+                background: abaDock === 'agora' ? 'var(--mk-tecla)' : undefined
+              }}
               title="o agora"
             >
               <IconeAjustes />
@@ -856,7 +866,11 @@ function App({
             <button
               onClick={() => alternarAbaDock('vps')}
               className="mk-chave mk-chave-fantasma flex items-center"
-              style={{ padding: '6px', color: abaDock === 'vps' ? 'var(--mk-ciano)' : undefined }}
+              style={{
+                padding: '6px',
+                color: abaDock === 'vps' ? 'var(--mk-ciano)' : undefined,
+                background: abaDock === 'vps' ? 'var(--mk-tecla)' : undefined
+              }}
               title="vps"
             >
               <IconeVps />
@@ -868,7 +882,8 @@ function App({
               className="mk-chave mk-chave-fantasma flex items-center"
               style={{
                 padding: '6px',
-                color: abaDock === 'terminal' ? 'var(--mk-ciano)' : undefined
+                color: abaDock === 'terminal' ? 'var(--mk-ciano)' : undefined,
+                background: abaDock === 'terminal' ? 'var(--mk-tecla)' : undefined
               }}
               title="terminal"
             >
@@ -1007,12 +1022,19 @@ function App({
                               : item.state === 'approved'
                                 ? '✓ permitido'
                                 : '✗ negado'
+                          // G.14 onda 1, achado #69: "✗ negado" unificado em
+                          // Branco de Serigrafia — o MESMO tom do selo
+                          // equivalente no ToolCard (achado #22 media esse
+                          // marcador em Cinza Ocioso, 2,03:1 sobre o painel;
+                          // reprova, e "negado" não é leitura de segunda
+                          // ordem, é o desfecho da linha).
                           const cor =
                             item.state === 'pending'
                               ? 'var(--mk-laranja)'
                               : item.state === 'approved'
                                 ? 'var(--mk-verde)'
-                                : 'var(--mk-ocioso)'
+                                : 'var(--mk-branco-serigrafia)'
+                          const opacidadeCor = item.state === 'denied' ? 0.8 : 1
                           return (
                             <div
                               key={item.id}
@@ -1021,7 +1043,10 @@ function App({
                               <span
                                 className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
                               />
-                              <span className="mk-pin" style={{ color: cor, fontSize: '12px' }}>
+                              <span
+                                className="mk-pin"
+                                style={{ color: cor, opacity: opacidadeCor, fontSize: '12px' }}
+                              >
                                 {rotulo}
                               </span>
                             </div>
@@ -1075,6 +1100,7 @@ function App({
                     <button
                       onClick={() => transporte.interrupt()}
                       className="mk-chave mk-chave-perigo flex items-center gap-1.5"
+                      title="Interrompe o turno em andamento — o que ela já fez fica, o resto para agora"
                     >
                       <IconeParar />
                       interromper
@@ -1173,6 +1199,7 @@ function App({
                       (!draft.trim() && anexosPendentes.length === 0) || busy || haAnexoInvalido
                     }
                     className="mk-chave mk-chave-acao"
+                    title="Enviar a mensagem (Enter)"
                   >
                     Enviar
                   </button>

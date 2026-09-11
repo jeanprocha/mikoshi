@@ -20,6 +20,11 @@
   --mk-rotulo: #a1a1aa;
   --mk-prata: #d4d4d8;
   --mk-texto: #f4f4f5;
+  /* G.14 onda 1, achado #69: faltava um token para o Branco de Serigrafia —
+     só existia como hex literal dentro de `.mk-serigrafia`. Agora os dois
+     lugares que precisam da MESMA cor ("✗ negado" no chat e no cartão de
+     confirmação) leem do mesmo lugar. */
+  --mk-branco-serigrafia: #e4e4e7;
   --mk-ciano: #38c3f5;
   --mk-ciano-claro: #7df0ff;
   --mk-ciano-solido: #0e7490;
@@ -107,6 +112,16 @@ body {
 .mikoshi-materializar {
   animation: mikoshi-materializar 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+/* G.14 onda 1, achado #67: o `prefers-reduced-motion` só cobria a dock
+   lateral — todo item que entra em cena materializando (mensagem, cartão,
+   aba) ficava de fora. Sem animação, o item nasce direto no estado final
+   (opacidade 1, sem escala/blur) — `both` garantia esse estado só enquanto a
+   animação corria. */
+@media (prefers-reduced-motion: reduce) {
+  .mikoshi-materializar {
+    animation: none;
+  }
+}
 
 /* ==========================================================================
    G.11 §2/§3 (docs/G11-LINHA-DE-PASSOS.md): o painel de máquina. Fonte única
@@ -128,7 +143,7 @@ body {
   font-family: var(--mk-dado);
   font-size: 10px;
   letter-spacing: 0.14em;
-  color: #e4e4e7;
+  color: var(--mk-branco-serigrafia);
   text-transform: uppercase;
   opacity: 0.8;
 }
@@ -333,7 +348,10 @@ body {
   padding: 10px 14px;
 }
 .mk-campo::placeholder {
-  color: var(--mk-ocioso);
+  /* G.14 onda 1, achado #18: Cinza Ocioso sobre o campo (#0f0f11) media
+     2,48:1 — reprova WCAG (mínimo 4,5:1). Cinza Rótulo já é o tom que o pin
+     usa pelo mesmo motivo (DESIGN.md "Do"); aqui sobe de 2,48 para 7,47:1. */
+  color: var(--mk-rotulo);
 }
 .mk-campo:focus {
   outline: none;
@@ -374,15 +392,31 @@ body {
   flex: none;
   max-width: 160px;
 }
+/* G.14 onda 1, achado #32: a aba inativa não tinha nenhuma affordance de
+   hover — só a ativa se distinguia, e só por estado. `:not(.mk-aba-ativa)`
+   evita competir com o fundo Tecla que a ativa já carrega. */
+.mk-aba:not(.mk-aba-ativa):hover {
+  background: var(--mk-tecla);
+}
+/* G.14 onda 1, achados #34–36: antes só o fundo (Tecla) e o texto (Prata)
+   mudavam — a caixa quase não se destacava do painel (~1,04:1). O filete
+   ciano na base é o mesmo vocabulário de `.mk-lista-item-ativa` (a linha
+   selecionada na lista de conversas, abaixo) e o texto sobe para Texto
+   (#f4f4f5, a cor de conteúdo real, não de rótulo). Vale para as duas
+   famílias de aba desta fileira — conversa e documento — porque as duas
+   usam a MESMA classe. */
 .mk-aba-ativa {
   background: var(--mk-tecla);
   border-color: var(--mk-tecla-borda);
+  box-shadow: inset 0 -2px 0 var(--mk-ciano);
 }
 .mk-aba-titulo {
   font-family: var(--mk-dado);
   font-size: 11px;
   letter-spacing: 0.02em;
-  color: var(--mk-discreto);
+  /* G.14 onda 1, achado #24: Cinza Discreto sobre o painel media 3,60:1,
+     abaixo do mínimo para texto <18px — sobe para Cinza Rótulo (7,47:1). */
+  color: var(--mk-rotulo);
   background: none;
   border: none;
   padding: 0;
@@ -393,7 +427,7 @@ body {
   max-width: 120px;
 }
 .mk-aba-ativa .mk-aba-titulo {
-  color: var(--mk-prata);
+  color: var(--mk-texto);
 }
 .mk-aba-fechar {
   display: flex;
@@ -680,4 +714,25 @@ body {
   flex: none;
   object-fit: cover;
   border-radius: var(--mk-raio-tecla);
+}
+
+/* ==========================================================================
+   G.14 onda 1, achados #27–29: não havia regra global de cursor — cada
+   classe clicável declarava a própria (20+ ocorrências), e pelo menos uma
+   esqueceu (`SeletorMicrofone`, achado #27). Fica no FIM do arquivo de
+   propósito: com a mesma especificidade de uma classe (`.mk-aba-titulo`
+   etc.), quem vem depois no CSS vence — só assim `:disabled` consegue
+   vencer um `cursor: pointer` de classe declarado mais acima (achado #29: a
+   aba de documento ativa é `disabled` e não podia ficar com mãozinha).
+   Qualquer `<seletor>:disabled { cursor: ... }` mais específico que já
+   exista (ex.: `.mk-chave:disabled`, acima) continua valendo — especifi-
+   cidade maior sempre vence, esteja onde estiver no arquivo.
+   ========================================================================== */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+label:has(input[type='checkbox']) {
+  cursor: pointer;
+}
+:disabled {
+  cursor: default;
 }

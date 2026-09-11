@@ -70,8 +70,14 @@ function DockAtividade({ atividade, rodando, onInterromper }: Props): React.JSX.
         </div>
       )}
 
+      {/* G.14 onda 1, achado #48: sem title — mesma consequência do
+          "interromper" de O AGORA (PainelAgora.tsx), aqui na mesa. */}
       {rodando && (
-        <button className="mk-chave mk-chave-perigo ilha-dock-interromper" onClick={onInterromper}>
+        <button
+          className="mk-chave mk-chave-perigo ilha-dock-interromper"
+          onClick={onInterromper}
+          title="Interrompe o trabalho em andamento — o que ela já fez fica, o resto para agora"
+        >
           interromper trabalho
         </button>
       )}

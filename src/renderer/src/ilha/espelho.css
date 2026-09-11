@@ -32,7 +32,11 @@
   font-family: var(--mk-dado);
   font-size: 11px;
   letter-spacing: 0.08em;
-  color: var(--mk-ocioso);
+  /* G.14 onda 1, achado #22: Cinza Ocioso sobre o painel media 2,25:1 —
+     reprova; a aba inativa é navegação (EXECUÇÃO/DOCUMENTO), não um "nada
+     aqui ainda", então sobe para Cinza Rótulo (7,47:1) como as outras abas
+     de estado (`.mk-espelho-aba-ativa` já é ciano). */
+  color: var(--mk-rotulo);
   cursor: pointer;
   transition:
     color 120ms ease,
@@ -51,7 +55,8 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 5px;
+  /* G.14 onda 1, achado #72: 5px não é múltiplo da escala 4/8/12/16/20. */
+  gap: 4px;
   margin-left: auto;
   padding: 10px 14px;
   border: none;
@@ -83,7 +88,8 @@
   margin-top: 16px;
   text-align: center;
   font-size: 14px;
-  color: var(--mk-ocioso);
+  /* G.14 onda 1, achado #22: mesma correção da aba — Ocioso reprovava. */
+  color: var(--mk-rotulo);
 }
 
 /* --- EXECUÇÃO (item 1) --- */
@@ -121,7 +127,8 @@
   color: var(--mk-verde);
 }
 .mk-espelho-estacionado {
-  color: var(--mk-discreto);
+  /* G.14 onda 1, achado #22: mesma correção — Ocioso reprovava (2,25:1). */
+  color: var(--mk-rotulo);
 }
 .mk-espelho-erro {
   color: var(--mk-vermelho);

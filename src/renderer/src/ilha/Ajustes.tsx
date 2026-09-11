@@ -46,7 +46,10 @@ function Ajustes({ runtime, onFechar }: Props): React.JSX.Element {
 
       <div className="ilha-ajustes-corpo">
         <section className="ilha-ajustes-secao">
-          <h3 className="mikoshi-mono ilha-ajustes-secao-titulo">MICROFONE</h3>
+          {/* G.14 onda 1, achado #23: título de seção discreta agora é
+              `.mk-serigrafia` de verdade — Branco de Serigrafia em vez de
+              Cinza Ocioso (2,25:1, reprovava). */}
+          <h3 className="mk-serigrafia ilha-ajustes-secao-titulo">MICROFONE</h3>
           <SeletorMicrofone
             atual={runtime.micAtivo}
             nivel={runtime.nivel}
@@ -57,7 +60,7 @@ function Ajustes({ runtime, onFechar }: Props): React.JSX.Element {
         </section>
 
         <section className="ilha-ajustes-secao">
-          <h3 className="mikoshi-mono ilha-ajustes-secao-titulo">SISTEMA</h3>
+          <h3 className="mk-serigrafia ilha-ajustes-secao-titulo">SISTEMA</h3>
           <label
             title="Abrir a Mikoshi sozinha quando o Windows ligar. Desligado por padrão — só muda se você marcar."
             className="ilha-ajustes-opcao"

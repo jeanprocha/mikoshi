@@ -75,15 +75,23 @@ function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
         {preview}
       </pre>
 
+      {/* G.14 onda 1, achados #43/#44: os dois botões que decidem o pedido
+          não diziam a consequência — o Jean tinha que ler o cartão inteiro
+          para saber o que cada um faz. */}
       {state === 'pending' && (
         <div className="flex gap-2">
           <button
             onClick={() => onRespond(request.id, true)}
             className="mk-chave mk-chave-primaria"
+            title="Permitir — ela executa isto agora"
           >
             PERMITIR
           </button>
-          <button onClick={() => onRespond(request.id, false)} className="mk-chave">
+          <button
+            onClick={() => onRespond(request.id, false)}
+            className="mk-chave"
+            title="Negar — ela não executa e segue sem isto"
+          >
             NEGAR
           </button>
         </div>

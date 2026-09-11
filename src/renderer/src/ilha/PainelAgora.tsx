@@ -77,10 +77,13 @@ function PainelAgora({
         {frase}
       </p>
       {agoraPin && <p className="mk-pin ilha-trilho-agora-dado">{agoraPin}</p>}
+      {/* G.14 onda 1, achado #47: sem title — não dizia o que "interromper"
+          de fato faz (para o turno, não desfaz o que já rodou). */}
       {rodando && (
         <button
           className="mk-chave mk-chave-perigo ilha-trilho-interromper"
           onClick={onInterromper}
+          title="Interrompe o turno em andamento — o que ela já fez fica, o resto para agora"
         >
           interromper
         </button>

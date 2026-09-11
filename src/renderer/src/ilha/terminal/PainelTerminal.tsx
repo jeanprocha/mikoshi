@@ -329,7 +329,18 @@ function SessaoTerminalView({ tipo, ativo, info }: PropsSessao): React.JSX.Eleme
           <span className="ilha-terminal-faixa-texto">
             {tipo === 'local' ? 'shell local' : `ssh · vps`}
           </span>
-          <button className="mk-chave mk-chave-perigo" onClick={encerrar}>
+          {/* G.14 onda 1, achado #49: sem title — "encerrar" mata a sessão de
+              verdade (DESIGN.md: "fechar a aba não mata a sessão; fechar a
+              sessão ou o app, sim"), diferente de só fechar a aba. */}
+          <button
+            className="mk-chave mk-chave-perigo"
+            onClick={encerrar}
+            title={
+              tipo === 'local'
+                ? 'Encerrar o terminal local — fecha o shell de verdade, não só esta aba'
+                : 'Encerrar a sessão SSH com a VPS — fecha a conexão de verdade, não só esta aba'
+            }
+          >
             encerrar
           </button>
         </div>
