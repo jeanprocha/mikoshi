@@ -600,6 +600,21 @@ export class Gravador {
     this.comecarCaptura('explicito')
   }
 
+  /**
+   * 2026-09-10: o Jean está no meio de uma frase AGORA — captura aberta com
+   * voz de verdade (no ambiente, o mesmo `MIN_QUADROS_FALA_AMBIENTE` que
+   * separa fala de ruído em `parar`). O reprodutor pergunta isto antes de
+   * começar uma resposta (`esperarVez`, reprodutor.ts).
+   */
+  get falaDoJeanEmCurso(): boolean {
+    return this.gravando && (this.modo === 'explicito' || this.quadrosDeFala >= MIN_QUADROS_FALA_AMBIENTE)
+  }
+
+  /** `performance.now()` do começo da captura atual — separa fala que começou com ela calada do eco da própria voz dela. */
+  get capturaIniciadaEm(): number {
+    return this.inicioEm
+  }
+
   /** Encerra e entrega o áudio; no modo explícito devolve null se não houve fala. */
   parar(): void {
     if (!this.gravando) return

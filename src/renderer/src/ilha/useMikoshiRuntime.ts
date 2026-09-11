@@ -146,8 +146,18 @@ export function useMikoshiRuntime(): {
     // G.10.3 (docs/G10-CONVERSA.md §10.3): o segundo callback avisa o main
     // qual sentença tocou até o fim — o transporte (IPC ou WS) é quem sabe
     // levar isso até `src/main/index.ts`, este hook só encaminha.
-    reprodutorRef.current = new Reprodutor(setFalando, (turnoId, sentenca) =>
-      transporteIpc.sentencaTocada(turnoId, sentenca)
+    reprodutorRef.current = new Reprodutor(
+      setFalando,
+      (turnoId, sentenca) => transporteIpc.sentencaTocada(turnoId, sentenca),
+      // 2026-09-10 ("ela continua me cortando"): não começa uma resposta com
+      // o Jean no meio de uma frase. Só vale para captura que COMEÇOU depois
+      // de ela se calar — a que começou durante a fala dela é o eco da própria
+      // voz (sem cancelador de eco, ver escuta.ts), e esperar por ela a
+      // travaria entre uma resposta e a próxima.
+      (parouDeFalarEm) => {
+        const g = gravadorRef.current
+        return !!g && g.falaDoJeanEmCurso && g.capturaIniciadaEm > parouDeFalarEm + 300
+      }
     )
   }
   if (!ouvinteRef.current) {

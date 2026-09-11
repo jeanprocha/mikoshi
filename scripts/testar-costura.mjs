@@ -40,7 +40,7 @@ function bundlar(entrada, nome) {
   return outfile
 }
 
-const { CosturaDeFala, pareceInacabada, JANELA_COSTURA_MS } = await import(
+const { CosturaDeFala, pareceInacabada, JANELA_COSTURA_MS, deveEmendarNoTurnoAnterior, JANELA_CONTINUACAO_MS } = await import(
   pathToFileURL(bundlar('src/main/costura.ts', 'costura')).href
 )
 const { EspeculacaoDeTurno } = await import(pathToFileURL(bundlar('src/main/especulacao.ts', 'especulacao')).href)
@@ -198,6 +198,18 @@ console.log('\n10. Três fragmentos com hesitação viram uma fala só')
   costura.entregar('se chama backup', false, 249)
   ok(enviadas.length === 1 && enviadas[0].texto === 'Dentro da VPS tem uma pasta que se chama backup', `«${enviadas[0]?.texto}»`)
   ok(enviadas[0]?.pedacos === 3 && enviadas[0]?.guardaMs === 249, '3 pedaços, guarda do último')
+}
+
+console.log('\n11. Continuação: frase completa + respiro + frase seguinte (log 22:41:12)')
+{
+  const base = { msDesdeAEntrega: 1500, mesmoTurno: true, turnoEmCurso: true, usouFerramenta: false, geradas: 0, ouvidas: 0 }
+  ok(deveEmendarNoTurnoAnterior(base) === true, 'turno ainda pensando, nada ouvido: emenda')
+  ok(deveEmendarNoTurnoAnterior({ ...base, turnoEmCurso: false, geradas: 1 }) === true, 'turno terminou mas a resposta está esperando a vez: emenda')
+  ok(deveEmendarNoTurnoAnterior({ ...base, turnoEmCurso: false, geradas: 0 }) === false, 'turno terminou sem nada a falar: não emenda')
+  ok(deveEmendarNoTurnoAnterior({ ...base, ouvidas: 1 }) === false, 'ele já ouviu parte da resposta: conversa nova')
+  ok(deveEmendarNoTurnoAnterior({ ...base, usouFerramenta: true }) === false, 'ela já chamou ferramenta: não recomeça trabalho')
+  ok(deveEmendarNoTurnoAnterior({ ...base, mesmoTurno: false }) === false, 'outro turno começou no meio: não emenda')
+  ok(deveEmendarNoTurnoAnterior({ ...base, msDesdeAEntrega: JANELA_CONTINUACAO_MS + 1 }) === false, 'tempo demais: não emenda')
 }
 
 rmSync(dir, { recursive: true, force: true })

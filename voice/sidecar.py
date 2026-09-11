@@ -52,10 +52,33 @@ DLLS = cuda_dlls.registrar()
 
 import numpy as np  # noqa: E402
 
+from texto_parcial import eco_da_dica, fala_rapida_demais, juntar_fixado_e_cauda  # noqa: E402
+
 BASE = Path(__file__).parent
 MODELOS = BASE / "modelos"
 
 MODELO_STT = os.environ.get("MIKOSHI_STT_MODEL", "large-v3-turbo")
+
+
+def _montar_dica_stt() -> str:
+    """A dica (`initial_prompt`) do Whisper, com o vocabulário que ele não conhece.
+
+    2026-09-10: "DKT" saía "peita", "DHT", "dica te" — e ela não achava o
+    projeto porque não ouvia o nome dele. Os apelidos vêm das pastas de
+    `~/Mikoshi/projetos` (siglas curtas em maiúsculas, como são ditas; nomes
+    com hífen ficam de fora, ninguém fala "projeto-capacidade" em voz alta).
+    Lido uma vez ao subir: projeto novo entra na dica no próximo boot da voz.
+    """
+    base = "Conversa em português com a assistente Mikoshi."
+    try:
+        nomes = sorted(p.name for p in (Path.home() / "Mikoshi" / "projetos").iterdir() if p.is_dir())
+    except OSError:
+        nomes = []
+    termos = [n.upper() if len(n) <= 4 else n for n in nomes if n.isalnum()] + ["VPS", "backlog"]
+    return f"{base} Termos: {', '.join(termos)}."
+
+
+DICA_STT = _montar_dica_stt()
 
 # Fase 8a (docs/G9-CABINE.md §4 9.8 item 2, transcrição parcial). Medido em
 # voice/_medir_parcial.py (2026-09-09, large-v3-turbo/GPU, 2 frases de 4-5s):
@@ -198,9 +221,13 @@ class STT:
             # curto de sempre. "Mikoshi" não existe no vocabulário comum: sem
             # a dica padrão o modelo transcreve "Nikuxi", "Micoshi" e afins.
             condition_on_previous_text=bool(prompt),
-            initial_prompt=prompt or "Conversa em português com a assistente Mikoshi.",
+            initial_prompt=prompt or DICA_STT,
         )
-        return " ".join(s.text.strip() for s in segmentos).strip()
+        texto = " ".join(s.text.strip() for s in segmentos).strip()
+        # Ruído curto transcrito como a própria dica: não é fala (texto_parcial.py).
+        if not prompt and eco_da_dica(texto, DICA_STT):
+            return ""
+        return texto
 
     def _transcrever_com_palavras(self, audio: np.ndarray) -> list:
         """Como `_transcrever_array`, mas com o timestamp de cada palavra —
@@ -213,7 +240,7 @@ class STT:
             vad_filter=True,
             word_timestamps=True,
             condition_on_previous_text=False,
-            initial_prompt="Conversa em português com a assistente Mikoshi.",
+            initial_prompt=DICA_STT,
         )
         palavras = []
         for seg in segmentos:
@@ -252,7 +279,17 @@ class STT:
                     texto = sessao.fixado
                 else:
                     texto_cauda = self._transcrever_array(cauda, prompt=sessao.fixado)
-                    texto = f"{sessao.fixado} {texto_cauda}".strip()
+                    # 2026-09-10: com cauda curta o Whisper às vezes devolve
+                    # o próprio prompt ("feita e eu quero que você me diga...
+                    # feita na") — a emenda tira o trecho repetido.
+                    texto = juntar_fixado_e_cauda(sessao.fixado, texto_cauda)
+            # Rede de segurança: mais palavras do que cabem no áudio é texto
+            # repetido que a emenda não pegou — refaz numa passada única, a
+            # fonte de verdade de sempre (custa ~0,5 s só nesse caso).
+            if fala_rapida_demais(texto, len(audio_total) / 16000):
+                sys.stderr.write(f"transcricao repetida descartada ({len(texto.split())} palavras); passada unica\n")
+                sys.stderr.flush()
+                texto = self._transcrever_array(audio_total)
             return {"text": texto}
 
         sessao.pcm.extend(pcm16)

@@ -39,7 +39,7 @@ import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { carregarPersona, frasesDeReconhecimento, sortearFrase } from './persona'
 import { EspeculacaoDeTurno, type ResultadoFinal } from './especulacao'
-import { CosturaDeFala, pareceInacabada } from './costura'
+import { CosturaDeFala, deveEmendarNoTurnoAnterior, pareceInacabada } from './costura'
 import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
@@ -581,12 +581,16 @@ function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): v
   // turno depois de ele mandar parar. Barge-in ('fala'/'nome') NÃO descarta:
   // é justamente o caso em que o pedaço seguinte vai ser emendado.
   if (motivo === 'panico' || motivo === 'botao') {
+    ultimaEntregaAmbiente = null
     const descartado = costura.descartar()
     if (descartado) auditoria.write('costura', { acao: 'descartada', motivo, tamanho: descartado.length })
   }
   void agent?.interrupt()
   divisor.finalizar() // descarta o fragmento pendente — o retorno NUNCA é falado
   const { geradas, ouvidas, ultimaOuvida } = falaOuvida.cortar(turnoId)
+  // Continuação (costura.ts): parte da resposta já foi ouvida — a próxima
+  // frase dele é conversa nova, nunca emenda na pergunta anterior.
+  if (ouvidas > 0 && ultimaEntregaAmbiente?.turnoId === turnoId) ultimaEntregaAmbiente = null
   if (geradas > 0) {
     auditoria.write('fala-interrompida', { motivo, turnoId, geradas, ouvidas, ultimaOuvida })
     if (ouvidas < geradas) {
@@ -618,12 +622,42 @@ const especulacao = new EspeculacaoDeTurno({ normalizar, podeDisparar: (texto) =
 // uma janela curta e é emendada no pedaço seguinte. Toda frase ambiente que
 // vira turno passa por `entregarFrase` — o turno de verdade só sai no
 // `onEnviar`.
+/** A última frase ambiente que virou turno — a continuação (costura.ts) emenda nela a frase seguinte enquanto nada da resposta foi ouvido. */
+let ultimaEntregaAmbiente: { texto: string; urgente: boolean; em: number; turnoId: string } | null = null
+/** Turno do agente rodando agora: de `enviarAoAgente` até `turn-done`/`error` (ver `acompanharTurno`). */
+let turnoEmCurso = false
+/** O turno atual já chamou ferramenta — emendar aí recomeçaria trabalho em andamento, não completaria uma frase. */
+let ferramentaNesteTurno = false
+
 const costura = new CosturaDeFala({
   onEnviar: ({ texto, urgente, guardaMs, pedacos, motivo }) => {
     if (motivo !== 'direta') auditoria.write('costura', { acao: motivo, pedacos, tamanho: texto.length })
+    let final = texto
+    let finalUrgente = urgente
+    const anterior = ultimaEntregaAmbiente
+    if (anterior) {
+      const { geradas, ouvidas } = falaOuvida.consultar(anterior.turnoId)
+      const emendar = deveEmendarNoTurnoAnterior({
+        msDesdeAEntrega: Date.now() - anterior.em,
+        mesmoTurno: anterior.turnoId === turnoDeVozAtual,
+        turnoEmCurso,
+        usouFerramenta: ferramentaNesteTurno,
+        geradas,
+        ouvidas
+      })
+      if (emendar) {
+        // Ele continuou antes de ouvir qualquer coisa da resposta: ela era
+        // para meia ideia. Corta e manda as duas frases juntas.
+        cortar('fala')
+        final = `${anterior.texto} ${texto}`
+        finalUrgente = urgente || anterior.urgente
+        auditoria.write('costura', { acao: 'continuacao', tamanho: final.length, geradas, turnoEmCurso })
+      }
+    }
     marcosVoz = { fimFalaEm: Date.now(), guardaMs }
     emitToRenderer({ kind: 'voz-transcrito', texto })
-    enviarAoAgente(texto, true, 'jean', urgente)
+    enviarAoAgente(final, true, 'jean', finalUrgente)
+    ultimaEntregaAmbiente = { texto: final, urgente: finalUrgente, em: Date.now(), turnoId: turnoDeVozAtual }
   }
 })
 
@@ -631,6 +665,12 @@ function entregarFrase(texto: string, urgente: boolean, guardaMs?: number): void
   if (costura.entregar(texto, urgente, guardaMs) === 'segurada') {
     auditoria.write('costura', { acao: 'segurou', tamanho: texto.length, fim: texto.slice(-24) })
   }
+}
+
+/** O que a continuação precisa saber do turno em andamento — alimentado pelo mesmo `emit` de todo evento do agente. */
+function acompanharTurno(evt: MikoshiEvent): void {
+  if (evt.kind === 'tool-start') ferramentaNesteTurno = true
+  else if (evt.kind === 'turn-done' || evt.kind === 'error') turnoEmCurso = false
 }
 
 /**
@@ -889,6 +929,8 @@ const MARCADOR_URGENTE = ' [urgente]'
 let mensagemDoTurno = ''
 
 function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean', urgente = false): void {
+  turnoEmCurso = true
+  ferramentaNesteTurno = false
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
   novoTurnoDeVoz()
@@ -1350,6 +1392,7 @@ ${aviso.texto}`,
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
       emit: (evt) => {
         registrador?.observar(evt)
+        acompanharTurno(evt)
         alimentarFala(evt)
         reconhecimentoImediato(evt)
         medirDesperdicioEspeculacao(evt) // G.10.9: fecha o log 'especulacao' cancelada com o custo real do turno interrompido

@@ -162,3 +162,35 @@ export class CosturaDeFala {
     this.onEnviar({ texto: p.texto, urgente: p.urgente, guardaMs: p.guardaMs, pedacos: p.pedacos, motivo: 'janela' })
   }
 }
+
+/**
+ * A continuação (2026-09-10, segunda rodada). A costura só segura frase que
+ * PARECE inacabada; o log das 22:41 mostrou o outro jeito de cortar: frase
+ * completa ("...os projetos têm uma pasta backup"), um respiro, e a seguinte
+ * ("E são as tarefas que já foram feitas."). A resposta à primeira começou a
+ * tocar em cima da segunda.
+ *
+ * O reprodutor já não começa a falar com ele no meio de uma frase
+ * (`esperarVez`); isto decide o passo seguinte — quando a frase nova chega e
+ * NADA da resposta anterior foi ouvido, a resposta era para meia ideia:
+ * `index.ts` corta o turno e manda as duas frases juntas. Nunca emenda se já
+ * houve ferramenta no turno (seria recomeçar trabalho em andamento), se
+ * outro turno começou no meio, ou se passou tempo demais.
+ */
+export const JANELA_CONTINUACAO_MS = 15_000
+
+export type EstadoTurnoAnterior = {
+  msDesdeAEntrega: number
+  /** Nenhum turno novo (nem fala solta dela, como lembrete) começou desde a frase anterior. */
+  mesmoTurno: boolean
+  turnoEmCurso: boolean
+  usouFerramenta: boolean
+  geradas: number
+  ouvidas: number
+}
+
+export function deveEmendarNoTurnoAnterior(e: EstadoTurnoAnterior): boolean {
+  if (!e.mesmoTurno || e.usouFerramenta || e.ouvidas > 0) return false
+  if (e.msDesdeAEntrega > JANELA_CONTINUACAO_MS) return false
+  return e.turnoEmCurso || e.geradas > 0
+}

@@ -47,6 +47,11 @@ export class FalaOuvida {
     this.ultimaOuvida.set(turnoId, sentenca)
   }
 
+  /** Só leitura, sem esquecer (2026-09-10): quanto do turno já foi gerado e ouvido — decide se a frase seguinte do Jean ainda emenda na anterior (costura.ts). */
+  consultar(turnoId: string): { geradas: number; ouvidas: number } {
+    return { geradas: this.geradas.get(turnoId) ?? 0, ouvidas: this.ouvidas.get(turnoId) ?? 0 }
+  }
+
   /**
    * O corte (10.1): devolve o que foi efetivamente ouvido daquele turno e
    * esquece a contabilidade — depois do corte, aquele turnoId nunca mais

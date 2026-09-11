@@ -178,6 +178,16 @@ Relato do Jean: *"a Mikoshi não deixa eu terminar a frase, fica me cortando"*. 
 
 **O que ficou de fora, de propósito:** mexer no `LIMIAR` (0,5, `sidecar.py`) ou no `SILENCIO_CURTO_MS` (200 ms, `gravador.ts`) sem dado. A costura só consegue atrasar um turno, nunca inventar um; o limiar muda o detector para todas as frases. A próxima rodada lê as probabilidades gravadas nos cortes que ainda escaparem.
 
+### Segunda rodada (2026-09-10, 22:39 a 22:41)
+
+**O texto dobrado era da transcrição, não da costura.** "…feita e eu quero que você me diga… feita na dica te" tinha 30 palavras em 4,9 s de áudio. No bloco final o sidecar decodifica só a cauda, com o texto já fixado como dica, e com cauda curta o Whisper devolveu a própria dica. `voice/texto_parcial.py` tira o trecho repetido e, se ainda sobrar mais palavra do que cabe no áudio, refaz numa passada única.
+
+**"DKT" virava "peita", "DHT", "dica te".** A dica do Whisper passa a levar os apelidos de `~/Mikoshi/projetos`, mais "VPS" e "backlog".
+
+**O corte agora era outro.** Frase completa, um respiro, frase seguinte: a resposta à primeira ("Fica anotado.") tocou em cima da segunda (22:41:12 a 22:41:17). O reprodutor não começa uma resposta com o Jean no meio de uma frase (espera até 6 s). E quando a frase nova chega sem nada da resposta ter sido ouvido nem ferramenta chamada, o main corta e manda as duas juntas (`costura` com `acao: "continuacao"`).
+
+**O detector não é o vilão desta rodada.** As decisões de "terminou" vieram com probabilidade de 0,89 a 0,97 em frases que de fato tinham terminado. O limiar fica em 0,5.
+
 ## 7. Ordem e o que depende do Jean
 
 **Ordem:** 10.2 → 10.1 → 10.3 → 10.4 → 10.5 → 10.6 → 10.7 → 10.8 → 10.9 → 10.10, com 10.11 entrando quando o Jean decidir de ouvido. Os três primeiros são conserto e vêm antes de qualquer coisa. A 10.4 é a mais barata do lote e a que mais corta latência. A 10.6 é o pedido dele e depende de 10.1 e 10.2 estarem de pé, senão a escuta permanente amplifica os dois defeitos.

@@ -25,6 +25,14 @@
 /** Um item da fila: o áudio, o turno a que pertence (10.1) e o texto que fala (10.3). */
 type ItemFala = { audio: ArrayBuffer; turnoId: string; sentenca: string }
 
+/**
+ * A vez (2026-09-10, "ela continua me cortando"): antes de COMEÇAR uma
+ * resposta, o reprodutor espera o Jean terminar a frase que estiver no meio.
+ * Teto para ruído que pareça fala (vídeo, outra pessoa) nunca calá-la.
+ */
+const ESPERA_VEZ_MAX_MS = 6000
+const ESPERA_VEZ_PASSO_MS = 50
+
 export class Reprodutor {
   private contexto: AudioContext | null = null
   private fila: ItemFala[] = []
@@ -38,6 +46,12 @@ export class Reprodutor {
    */
   private paradaForcada = false
   private ocupado = false
+  /** Dentro de `consumir`, esperando a vez (ver `esperarVez`) — ainda não começou a falar. */
+  private aguardandoVez = false
+  /** Muda a cada `silenciar`: o consumidor que estava esperando a vez descobre que foi cortado e morre. */
+  private epoca = 0
+  /** `performance.now()` da última vez que ela parou de falar (0 = nunca falou) — vai para `esperarVez`, que separa com isto uma fala nova do Jean do eco da própria voz dela. */
+  private paradoEm = 0
   private mudo = false
   /**
    * O `turnoId` do último corte (10.1) — `enfileirar` recusa áudio deste
@@ -56,13 +70,21 @@ export class Reprodutor {
      * precise da confirmação (nenhum hoje, mas o tipo não deveria obrigar)
      * podem construir o Reprodutor sem ele.
      */
-    private onSentencaTocada?: (turnoId: string, sentenca: string) => void
+    private onSentencaTocada?: (turnoId: string, sentenca: string) => void,
+    /**
+     * 2026-09-10: devolve true enquanto o Jean está no meio de uma frase
+     * (useMikoshiRuntime.ts decide, com o gravador; recebe quando ela parou
+     * de falar pela última vez). Consultado só antes de
+     * COMEÇAR a falar — nunca entre sentenças da mesma resposta, onde o que o
+     * microfone ouve é o eco dela. Opcional: sem ele, fala na hora.
+     */
+    private esperarVez?: (parouDeFalarEm: number) => boolean
   ) {}
 
+  /** Esperando a vez ainda não é falar: o main não pode tratar a frase do Jean como interrupção de uma resposta que nem começou. */
   get falando(): boolean {
-    return this.ocupado
+    return this.ocupado && !this.aguardandoVez
   }
-
   definirMudo(mudo: boolean): void {
     this.mudo = mudo
     if (mudo) this.silenciar()
@@ -86,6 +108,7 @@ export class Reprodutor {
    * "voltando sozinho" nesses casos, então não há nada para recusar depois.
    */
   silenciar(turnoId?: string): void {
+    this.epoca++
     if (turnoId !== undefined) this.turnoCortado = turnoId
     this.fila = []
     if (this.tocandoAgora) {
@@ -98,13 +121,31 @@ export class Reprodutor {
       this.tocandoAgora = null
     }
     if (this.ocupado) {
+      const jaAvisou = !this.aguardandoVez
       this.ocupado = false
-      this.onFalandoMudou(false)
+      this.aguardandoVez = false
+      if (jaAvisou) {
+        this.paradoEm = performance.now()
+        this.onFalandoMudou(false)
+      }
     }
   }
 
   private async consumir(): Promise<void> {
     this.ocupado = true
+    if (this.esperarVez) {
+      const epoca = this.epoca
+      this.aguardandoVez = true
+      await this.aguardarVez(epoca)
+      // Cortado (ou mudo) durante a espera: `silenciar` já zerou o estado, e
+      // um consumidor novo pode estar rodando — este morre aqui.
+      if (epoca !== this.epoca) return
+      this.aguardandoVez = false
+      if (this.fila.length === 0 || this.mudo) {
+        this.ocupado = false
+        return
+      }
+    }
     this.onFalandoMudou(true)
 
     while (this.fila.length > 0 && !this.mudo) {
@@ -117,7 +158,15 @@ export class Reprodutor {
     }
 
     this.ocupado = false
+    this.paradoEm = performance.now()
     this.onFalandoMudou(false)
+  }
+
+  private async aguardarVez(epoca: number): Promise<void> {
+    const inicio = Date.now()
+    while (epoca === this.epoca && this.esperarVez?.(this.paradoEm) && Date.now() - inicio < ESPERA_VEZ_MAX_MS) {
+      await new Promise((r) => setTimeout(r, ESPERA_VEZ_PASSO_MS))
+    }
   }
 
   private async tocar(item: ItemFala): Promise<void> {
