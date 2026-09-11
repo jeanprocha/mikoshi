@@ -206,6 +206,16 @@ export type TipoTerminal = 'local' | 'vps'
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
   | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
+  /**
+   * G.14 §7 — escuta depois do reload (docs/G14-REVISAO-DO-FRONTEND.md §7):
+   * aditivo — antes o `mudo` do main (`src/main/index.ts`, bandeja ou
+   * `voz:mudo`) só chegava ao renderer de rebote, via `voz-silenciar` quando
+   * LIGAVA (nunca ao desligar, e nunca de novo depois de um reload). Este
+   * evento é a fonte de verdade explícita do toggle em si — `definirMudo`
+   * emite sempre, nos dois sentidos, e `did-finish-load` reemite o valor
+   * atual para um renderer recém-nascido.
+   */
+  | { kind: 'voz-mudo'; mudo: boolean }
   | { kind: 'voz-alternar-gravacao' }
   | { kind: 'voz-transcrito'; texto: string }
   /**
@@ -668,6 +678,17 @@ export type MikoshiApi = {
    * `perguntarFimDeTurno` (a mesa não tem sidecar/persona por perto).
    */
   pedirBackchannel?: () => void
+  /**
+   * G.14 §7 — escuta depois do reload (docs/G14-REVISAO-DO-FRONTEND.md §7):
+   * cinto e suspensório do item (2) — `did-finish-load` (main) já reemite
+   * 'voz-status' sozinho depois de um reload, mas este canal cobre qualquer
+   * montagem tardia deste hook (`useMikoshiRuntime.ts`, chamado no mount).
+   * Resposta é o MESMO evento 'voz-status' de sempre, nenhum formato novo.
+   * Opcional: só a Ilha (IPC) implementa — mesmo motivo de
+   * `perguntarFimDeTurno`/`pedirBackchannel` (a mesa não tem sidecar de voz
+   * por perto; ver CANAIS_SO_LOCAIS em index.ts).
+   */
+  pedirVozStatus?: () => void
   /**
    * G.13 §7 fase B (docs/G13-PALCO-NO-USO-REAL.md) — fallback de área de
    * transferência via `clipboard` do Electron, para quando

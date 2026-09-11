@@ -40,6 +40,17 @@ export function useMikoshiRuntime(): {
   micAtivo: string | null
   processamento: boolean
   escuta: boolean
+  /**
+   * G.14 §7 — escuta depois do reload (docs/G14-REVISAO-DO-FRONTEND.md §7):
+   * `escuta` acima é a PREFERÊNCIA (o que o Jean pediu, salva em
+   * localStorage) — `escutaAtiva` é o estado REAL do `Gravador`
+   * (`gravador.escutando`). As duas podiam divergir sem a tela avisar: o
+   * efeito abaixo (`vozEstado`/`escuta`) desliga a escuta de verdade sempre
+   * que a voz não está pronta, mas `escuta` continuava `true` — depois de um
+   * reload (regressão de hoje) a chave "ouvindo" ficava marcada com o
+   * `Gravador` mudo. `Configuracao.tsx` usa as duas para nunca mentir.
+   */
+  escutaAtiva: boolean
   gravando: boolean
   falando: boolean
   nivel: number
@@ -63,6 +74,10 @@ export function useMikoshiRuntime(): {
     () => localStorage.getItem(CHAVE_PROC) === 'true'
   )
   const [escuta, setEscuta] = useState(() => localStorage.getItem(CHAVE_ESCUTA) === 'true')
+  // G.14 §7 — escuta depois do reload: começa falso e só sobe a `true`
+  // depois de `gravador.ligarEscuta()` resolver de verdade (ver o efeito
+  // `[vozEstado, escuta]` e `alternarEscuta` abaixo) — nunca otimista.
+  const [escutaAtiva, setEscutaAtiva] = useState(false)
   const [gravando, setGravando] = useState(false)
   const [falando, setFalando] = useState(false)
   const [nivel, setNivel] = useState(0)
@@ -201,11 +216,16 @@ export function useMikoshiRuntime(): {
       if (ligar) await gravador.ligarEscuta()
       else gravador.desligarEscuta()
       setEscuta(ligar)
+      // G.14 §7: lida do `Gravador` DEPOIS da chamada acima — nunca otimista
+      // (`ligarEscuta` pode ter resolvido sem o microfone pegar, e aí
+      // `escutando` já reflete isso, não o `ligar` que pedimos).
+      setEscutaAtiva(gravador.escutando)
       localStorage.setItem(CHAVE_ESCUTA, String(ligar))
       setMicErro(undefined)
       setMicAtivo(gravador.dispositivoAtivo())
     } catch (err) {
       setMicErro(String(err))
+      setEscutaAtiva(gravador.escutando)
     }
   }, [])
 
@@ -249,9 +269,17 @@ export function useMikoshiRuntime(): {
   useEffect(() => {
     const gravador = gravadorRef.current!
     if (vozEstado === 'pronto' && escuta) {
-      gravador.ligarEscuta().catch((err) => setMicErro(String(err)))
+      gravador
+        .ligarEscuta()
+        // G.14 §7: `escutaAtiva` segue o `Gravador` de verdade, não a
+        // preferência — é o que faz a chave "ouvindo" (Configuracao.tsx)
+        // parar de mentir quando a voz ainda não respondeu (ou nunca vai:
+        // sidecar caído) depois de um reload.
+        .then(() => setEscutaAtiva(gravador.escutando))
+        .catch((err) => setMicErro(String(err)))
     } else if (vozEstado !== 'pronto') {
       gravador.desligarEscuta()
+      setEscutaAtiva(gravador.escutando)
     }
   }, [vozEstado, escuta])
 
@@ -292,6 +320,13 @@ export function useMikoshiRuntime(): {
           setVozEstado(evt.estado)
           setVozDetalhe(evt.detalhe)
           break
+        case 'voz-mudo':
+          // G.14 §7: a mesma fonte de verdade explícita tanto para o toggle
+          // da própria UI (eco do main, idempotente) quanto para a bandeja
+          // ou um reload (`did-finish-load`, index.ts) — sem isto o `mudo`
+          // deste hook só mudava quando a PRÓPRIA aba chamava `alternarMudo`.
+          setMudo(evt.mudo)
+          break
         case 'voz-alternar-gravacao':
           void alternarGravacao()
           break
@@ -325,6 +360,12 @@ export function useMikoshiRuntime(): {
           break
       }
     })
+    // G.14 §7 — escuta depois do reload: cinto e suspensório — o
+    // `did-finish-load` do main (index.ts) já reemite 'voz-status' sozinho
+    // depois de um reload, mas este pedido cobre qualquer montagem tardia
+    // deste hook que o reload não explique. `?.`: só a Ilha (IPC) implementa
+    // (ver o comentário do tipo em shared/types.ts).
+    transporteIpc.pedirVozStatus?.()
     return unsubscribe
   }, [alternarGravacao])
 
@@ -335,6 +376,7 @@ export function useMikoshiRuntime(): {
     micAtivo,
     processamento,
     escuta,
+    escutaAtiva,
     gravando,
     falando,
     nivel,

@@ -94,7 +94,7 @@ import { MiniaturaCabineService } from './miniaturaCabine'
 import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
 import { TunelCabine } from './tunelCabine'
 import { DivisorDeSentencas } from './sentencas'
-import { VoiceService } from './voice'
+import { VoiceService, type VoiceStatus } from './voice'
 import { FalaOuvida } from './falaOuvida'
 import { EscutaService } from './escuta'
 // [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
@@ -304,6 +304,48 @@ function createWindow(): void {
   mainWindow.webContents.on('responsive', () => {
     auditoria.write('console-processo-recuperou')
   })
+  // G.14 §7 — escuta depois do reload (docs/G14-REVISAO-DO-FRONTEND.md §7):
+  // a raiz do bug de hoje. Vários pedaços do estado "de boot" (achado do
+  // Jean, 2026-09-10/11) só são mandados ao renderer QUANDO MUDAM — a
+  // Mikoshi sabe que sidecar está pronto, ou que está muda, ou qual sessão
+  // está rodando, mas nada disso é reenviado sozinho. Isso é invisível
+  // enquanto a janela é sempre a MESMA (o caso normal), mas `soltarJanela`
+  // (render-process-gone/unresponsive/memória/pânico/Ctrl+Alt+Shift+M) faz
+  // `webContents.reload()` — o renderer novo nasce sem ter recebido NENHUMA
+  // dessas emissões, e passa a mentir na tela (ex.: `vozEstado` preso no
+  // `useState` inicial 'parado', a escuta contínua fica desligada de
+  // verdade enquanto a chave continua mostrando ligada — log real de hoje,
+  // dois 'renderer-recarregado' às 18:39 e zero 'fim-de-turno' depois).
+  // `did-finish-load` roda em TODO load bem-sucedido (o primeiro também, não
+  // só reload) — reemitir aqui é idempotente nesse caso (o renderer acabou
+  // de nascer com os mesmos valores padrão), então não precisa distinguir os
+  // dois casos para decidir SE reemite.
+  //
+  // O que NÃO está aqui, de propósito: gates-do-plano, atividades,
+  // atividade-ativa, conversas, terminais, autostart, contexto-percebendo e
+  // preferências. Todos eles já são pedidos pelo PRÓPRIO renderer dentro de
+  // um `useEffect` de montagem (`useGatesDoPlano.ts`, `useAtividades.ts`,
+  // `Ilha.tsx`, `App.tsx`, `useTerminais.ts`, `Configuracao.tsx`) — e
+  // `webContents.reload()` remonta a árvore React inteira, então esses
+  // `useEffect` disparam de novo sozinhos a cada reload, sem precisar de
+  // nenhum empurrão do main. `percepcao` fica de fora também, mas por outro
+  // motivo: é transiente por natureza (um sentido fica `ativo` só enquanto a
+  // ferramenta MCP correspondente está em curso, segundos), sem um "estado
+  // atual" persistente para reenviar — o próximo uso da ferramenta já emite
+  // de novo.
+  mainWindow.webContents.on('did-finish-load', () => {
+    const motivo = motivoUltimoRecarregamento
+    motivoUltimoRecarregamento = 'boot'
+    const statusVoz = voz?.estadoAtual ?? { estado: 'parado' }
+    emitToRenderer(eventoVozStatus(statusVoz))
+    emitToRenderer({ kind: 'voz-mudo', mudo })
+    // Só existe sessão de verdade depois do primeiro 'system/init' do SDK
+    // (ver agent.ts) — sem isto, uma janela nascida ANTES do agente concluir
+    // o boot receberia um 'session-init' com o modelo padrão como se fosse
+    // real.
+    if (agent?.sessionId) emitToRenderer({ kind: 'session-init', model: agent.modelo })
+    auditoria.write('renderer-rehidratado', { motivo, voz: statusVoz.estado })
+  })
   mainWindow.webContents.on('console-message', (evt) => {
     if (evt.level === 'error' || evt.level === 'warning') {
       auditoria.write('console-erro-js', {
@@ -374,6 +416,29 @@ function emitToRenderer(evt: MikoshiEvent): void {
 function emitSoJanela(evt: MikoshiEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('mikoshi:event', evt)
+  }
+}
+
+/**
+ * G.14 §7 — escuta depois do reload (docs/G14-REVISAO-DO-FRONTEND.md §7):
+ * monta o MESMO evento 'voz-status' a partir de um `VoiceStatus`, para o
+ * `onStatus` do sidecar (a cada mudança) e o `did-finish-load` da janela (um
+ * renderer recém-nascido, que perdeu qualquer emissão anterior — é a raiz do
+ * bug: `voz.onStatus` só dispara em TRANSIÇÃO, então um reload sem transição
+ * nenhuma depois dele nunca recebia nada, e `vozEstado` no renderer ficava
+ * parado no valor inicial 'parado' para sempre) usarem a MESMA fórmula do
+ * `detalhe` — nunca duas contas divergindo do mesmo `VoiceStatus`.
+ */
+function eventoVozStatus(s: VoiceStatus): MikoshiEvent {
+  return {
+    kind: 'voz-status',
+    estado: s.estado,
+    detalhe:
+      s.estado === 'pronto'
+        ? `${s.engine} · ${s.device}`
+        : s.estado === 'erro'
+          ? s.mensagem
+          : undefined
   }
 }
 
@@ -479,6 +544,19 @@ function pararAmostragemPalco(): void {
 }
 
 /**
+ * G.14 §7 — escuta depois do reload: o motivo do ÚLTIMO reload pedido por
+ * `soltarJanela`, para o `did-finish-load` que vem em seguida (registrado em
+ * `createWindow`, escopo diferente da chamada de `.reload()` abaixo) saber
+ * SE aquele load é um boot normal ('boot', o valor de repouso) ou uma
+ * rehidratação depois de um crash/travamento/pânico — vira o campo `motivo`
+ * de `auditoria.write('renderer-rehidratado', ...)`. Consumido (e devolvido
+ * a 'boot') pelo próprio `did-finish-load` assim que lido, então um segundo
+ * load sem `soltarJanela` no meio (ex.: F5 manual em dev) não herda um
+ * motivo velho.
+ */
+let motivoUltimoRecarregamento: MotivoSoltarJanela | 'boot' = 'boot'
+
+/**
  * G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7) — a saída de emergência da
  * janela: janela transparente + tela inteira + alwaysOnTop + focável é um
  * vidro invisível travando o mouse do PC inteiro assim que o renderer para
@@ -513,6 +591,7 @@ function soltarJanela(motivo: MotivoSoltarJanela): void {
   if (recarregar) {
     setTimeout(() => {
       if (!mainWindow || mainWindow.isDestroyed()) return
+      motivoUltimoRecarregamento = motivo
       mainWindow.webContents.reload()
       auditoria.write('renderer-recarregado', { motivo })
     }, 500)
@@ -523,6 +602,12 @@ function soltarJanela(motivo: MotivoSoltarJanela): void {
 function definirMudo(valor: boolean): void {
   mudo = valor
   if (mudo) emitToRenderer({ kind: 'voz-silenciar' })
+  // G.14 §7 — escuta depois do reload: antes só ligar mandava algo
+  // ('voz-silenciar', que é sobre PARAR a fala em curso, não sobre o toggle
+  // em si) — desligar não emitia nada, e nenhum dos dois chegava a uma
+  // janela recém-nascida (reload) ou a quem não iniciou o toggle (bandeja).
+  // 'voz-mudo' é a fonte de verdade explícita do estado, nos dois sentidos.
+  emitToRenderer({ kind: 'voz-mudo', mudo })
   atualizarTray()
 }
 
@@ -1324,17 +1409,7 @@ app.whenReady().then(async () => {
   voz = new VoiceService({
     raizProjeto,
     log: new AuditLog(logDir),
-    onStatus: (s) =>
-      emitToRenderer({
-        kind: 'voz-status',
-        estado: s.estado,
-        detalhe:
-          s.estado === 'pronto'
-            ? `${s.engine} · ${s.device}`
-            : s.estado === 'erro'
-              ? s.mensagem
-              : undefined
-      })
+    onStatus: (s) => emitToRenderer(eventoVozStatus(s))
   })
   void voz.iniciar().catch(() => {
     // status de erro já foi emitido; nada a fazer aqui
@@ -2987,6 +3062,13 @@ ${aviso.texto}`,
       definirMudo(payload === true)
     },
 
+    // G.14 §7 — escuta depois do reload: cinto e suspensório do
+    // `did-finish-load` (createWindow) — cobre qualquer montagem tardia de
+    // `useMikoshiRuntime.ts` que o reload não explique.
+    'voz:pedir-status': () => {
+      emitToRenderer(eventoVozStatus(voz?.estadoAtual ?? { estado: 'parado' }))
+    },
+
     // G.10.3 (docs/G10-CONVERSA.md §10.3): só o REPRODUTOR sabe se uma
     // sentença tocou até o FIM — este canal é a única fonte dessa verdade
     // (§0.3.2, nunca duplicada aqui no main). Só-local: a mesa nunca monta
@@ -3073,6 +3155,7 @@ ${aviso.texto}`,
     'voz:backchannel',
     'voz:pc-capturado',
     'voz:sentenca-tocada',
+    'voz:pedir-status',
     'config:autostart',
     'config:pedir-autostart',
     'trabalho:assumir-cabine',

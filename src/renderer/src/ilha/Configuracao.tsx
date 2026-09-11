@@ -66,17 +66,29 @@ function Configuracao({ runtime }: Props): React.JSX.Element {
         <div className="ilha-config-chaves">
           <button
             onClick={() => void runtime.alternarEscuta()}
-            className={`mk-chave flex items-center gap-1.5 ${runtime.escuta ? '' : 'mk-chave-fantasma'}`}
+            // G.14 §7 — escuta depois do reload: marcada só quando a
+            // PREFERÊNCIA e o `Gravador` de verdade batem — antes bastava a
+            // preferência (`localStorage`), e um reload que deixasse a
+            // escuta contínua desligada de verdade (regressão de hoje) ainda
+            // mostrava a chave ligada.
+            className={`mk-chave flex items-center gap-1.5 ${runtime.escuta && runtime.escutaAtiva ? '' : 'mk-chave-fantasma'}`}
             title={
-              runtime.escuta
+              runtime.escuta && runtime.escutaAtiva
                 ? 'Escuta contínua ligada: ela acorda ao ouvir "Mikoshi". Clique para desligar.'
-                : 'Ligar a escuta contínua: ela acorda ao ouvir "Mikoshi".'
+                : runtime.escuta
+                  ? 'Escuta contínua pedida, mas a voz ainda não respondeu — liga sozinha assim que ela ficar pronta.'
+                  : 'Ligar a escuta contínua: ela acorda ao ouvir "Mikoshi".'
             }
           >
-            <span className={runtime.escuta ? 'mk-led mk-led-verde' : 'mk-led'} />
+            <span className={runtime.escuta && runtime.escutaAtiva ? 'mk-led mk-led-verde' : 'mk-led'} />
             <IconeEscuta />
             <span>ouvindo (escuta contínua)</span>
           </button>
+          {/* G.14 §7: fora do botão (não dentro) — `.ilha-config-chaves` já
+              tem `flex-wrap: wrap`, então este pin cai para a linha de baixo
+              sozinho em vez de alargar a chave e arriscar rolagem horizontal
+              no painel (G.11 §DESIGN). */}
+          {runtime.escuta && !runtime.escutaAtiva && <span className="mk-pin">esperando a voz…</span>}
 
           <button
             onClick={runtime.alternarMudo}

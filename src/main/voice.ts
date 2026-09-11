@@ -102,6 +102,18 @@ export class VoiceService {
     return this.status.estado === 'pronto'
   }
 
+  /**
+   * G.14 §7 — escuta depois do reload (docs/G14-REVISAO-DO-FRONTEND.md §7):
+   * `onStatus` (opts) só dispara nas TRANSIÇÕES de `definirStatus` — uma
+   * janela nascida depois desse ponto (reload do renderer) nunca recebeu
+   * nenhuma. `index.ts` usa este getter em `did-finish-load` para reemitir o
+   * estado ATUAL, sem esperar a PRÓXIMA transição (que pode nunca vir, se o
+   * sidecar já estiver parado no estado que vai ficar).
+   */
+  get estadoAtual(): VoiceStatus {
+    return this.status
+  }
+
   private caminhoPython(): string {
     const venv = join(this.opts.raizProjeto, 'voice', '.venv', 'Scripts', 'python.exe')
     return existsSync(venv) ? venv : 'python'

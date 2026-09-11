@@ -39,6 +39,11 @@ const mikoshi: MikoshiApi = {
   pedirBackchannel: () => {
     ipcRenderer.send('voz:backchannel')
   },
+  // G.14 §7 — escuta depois do reload: sem resposta direta — a resposta
+  // chega pelo mesmo 'voz-status' de sempre, via onEvent.
+  pedirVozStatus: () => {
+    ipcRenderer.send('voz:pedir-status')
+  },
   // G.13 §7 fase B: fallback de área de transferência — só o terminal
   // embutido chama, quando `navigator.clipboard` falhou primeiro.
   lerAreaDeTransferencia: () => clipboard.readText(),

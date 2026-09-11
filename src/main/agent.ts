@@ -353,6 +353,20 @@ export class AgentService {
     return this.sessionIdAtual
   }
 
+  /**
+   * G.14 §7 — escuta depois do reload (docs/G14-REVISAO-DO-FRONTEND.md §7):
+   * `index.ts` usa isto em `did-finish-load` para reemitir 'session-init'
+   * (o `msg.model` do `system/init` do SDK) a uma janela recém-nascida — sem
+   * isto, o modelo mostrado no pin de cada resposta (`App.tsx`/`hud/estados.ts`)
+   * ficava indefinido até a PRÓXIMA sessão nova, que pode nunca vir no mesmo
+   * dia (a sessão de hoje é RETOMADA, não recriada). `mesa.ts` já faz o
+   * mesmo cache para o `estado-inicial` da mesa (WS) — este getter é o
+   * equivalente do lado do agente, para a Ilha (IPC).
+   */
+  get modelo(): string {
+    return this.modeloAtual
+  }
+
   /** Caminho relativo do comando é relativo à pasta de trabalho do agente. */
   private resolver(caminho: string): string {
     return isAbsolute(caminho) ? caminho : resolve(this.opts.workspaceDir, caminho)

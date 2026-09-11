@@ -15,6 +15,16 @@
 //      renderer religou) — e, ao simular o Jean voltando o mouse para a
 //      zona (o equivalente a 'janela:hover'), a janela fica interativa nos
 //      testes de novo (setFocusable(true) chamado com sucesso).
+//   5. G.14 §7 — escuta depois do reload: o `did-finish-load` do main
+//      (src/main/index.ts, criado nesta rodada) escreve
+//      'renderer-rehidratado' com `voz` presente — a prova de que o
+//      renderer que nasce do reload em (3) RECEBE de novo o estado que só
+//      saía uma vez (o bug de hoje: `vozEstado` preso no valor inicial
+//      depois de um reload, escuta contínua desligada de verdade com a
+//      chave da tela mostrando ligada). REIMPLEMENTADO aqui de forma
+//      mínima (mesmo espírito da `soltarJanela` acima: sem o app inteiro
+//      importado, não há `VoiceService` de verdade por perto) — o que se
+//      prova é a LIGAÇÃO `did-finish-load` → log, não o sidecar de voz.
 //
 // Uso: node_modules/electron/dist/electron.exe scripts/captura/provar-recuperacao.cjs
 const { app, BrowserWindow, screen } = require('electron')
@@ -64,6 +74,11 @@ app.whenReady().then(async () => {
 
   let janelaSolta = false
   let ultimoMotivo = null
+  // G.14 §7: mesmo padrão de `motivoUltimoRecarregamento` em src/main/index.ts
+  // — setado antes do `.reload()`, lido e devolvido a 'boot' pelo PRÓPRIO
+  // `did-finish-load` assim que o lê.
+  let motivoUltimoRecarregamento = 'boot'
+  const rehidratacoes = []
 
   function soltarJanela(motivo) {
     if (win.isDestroyed()) return
@@ -77,6 +92,7 @@ app.whenReady().then(async () => {
     if (recarregar) {
       setTimeout(() => {
         if (win.isDestroyed()) return
+        motivoUltimoRecarregamento = motivo
         win.webContents.reload()
         log('renderer-recarregado', { motivo })
       }, 500)
@@ -89,6 +105,18 @@ app.whenReady().then(async () => {
   })
   win.webContents.on('did-finish-load', () => {
     log('renderer-vivo-de-novo', { url: win.webContents.getURL() })
+    // G.14 §7 — escuta depois do reload: o equivalente mínimo do handler que
+    // src/main/index.ts registra em `createWindow()`. Sem `VoiceService` real
+    // aqui (janela `data:` isolada, sem o app importado) — `voz: 'parado'`
+    // fica fixo, mas o que a prova precisa é a LIGAÇÃO em si: todo
+    // `did-finish-load` (primeiro load incluso) grava UMA linha
+    // 'renderer-rehidratado' com `voz` presente, e o `motivo` do reload mais
+    // recente (ou 'boot' se não houve nenhum).
+    const motivo = motivoUltimoRecarregamento
+    motivoUltimoRecarregamento = 'boot'
+    const voz = 'parado'
+    log('renderer-rehidratado', { motivo, voz })
+    rehidratacoes.push({ motivo, voz })
   })
 
   await win.loadURL('data:text/html,<html><body>ola</body></html>')
@@ -116,7 +144,22 @@ app.whenReady().then(async () => {
     .catch(() => false)
   console.log(`--- confirmando: o renderer recarregado responde a JS = ${respondeuDeNovo} ---`)
 
-  const ok = janelaSolta && ultimoMotivo === 'render-process-gone' && win.isFocusable() && respondeuDeNovo
+  // G.14 §7 — escuta depois do reload: duas rehidratações esperadas — o
+  // primeiro load ('boot') e o reload depois do crash ('render-process-gone')
+  // — nem uma a mais (duplicação por load) nem uma a menos (did-finish-load
+  // não religado depois do reload).
+  console.log(`--- confirmando: rehidratações = ${JSON.stringify(rehidratacoes)} ---`)
+  const rehidratacaoDoReload = rehidratacoes.find((r) => r.motivo === 'render-process-gone')
+  const semDuplicar = rehidratacoes.length === 2
+
+  const ok =
+    janelaSolta &&
+    ultimoMotivo === 'render-process-gone' &&
+    win.isFocusable() &&
+    respondeuDeNovo &&
+    !!rehidratacaoDoReload &&
+    rehidratacaoDoReload.voz != null &&
+    semDuplicar
   console.log(`\nRESULTADO prova-recuperacao ok=${ok}`)
   app.quit()
 })
