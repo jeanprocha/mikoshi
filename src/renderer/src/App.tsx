@@ -4,8 +4,14 @@ import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
 import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
-import { IconeFechar, IconeMicrofone, IconeParar } from './components/Icones'
-import { IconeConversas, IconeMais, IconeMenu, IconeSeta } from './components/IconesConversas'
+import { IconeAjustes, IconeFechar, IconeMicrofone, IconeParar } from './components/Icones'
+import {
+  IconeConversas,
+  IconeMais,
+  IconeMenu,
+  IconeSeta,
+  IconeSino
+} from './components/IconesConversas'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
 
 /** Quantas conversas abertas nesta sessão do app cabem na fileira de abas (item 7, G.13). */
@@ -165,13 +171,6 @@ type Props = {
   /** false: o componente segue montado (o áudio não pode parar), só não desenha nada. */
   visivel: boolean
   /**
-   * O botão de ajustes — não mora mais no cabeçalho do chat (G.13 item 1: a
-   * chave "dispositivo" foi para O AGORA, que chama Ajustes por conta
-   * própria). Continua aceita aqui, opcional, porque a Ilha ainda passa —
-   * simplesmente não é lida por este componente.
-   */
-  onAbrirAjustes?: () => void
-  /**
    * G.11 (docs/G11-LINHA-DE-PASSOS.md §3): a Ilha passa `true` — o cartão de
    * confirmação mora no painel PENDÊNCIAS do trilho, não no fluxo do chat.
    * A mesa não passa nada: sem trilho lá, o `ToolCard` continua inline, como
@@ -179,11 +178,20 @@ type Props = {
    */
   pendenciasForaDoChat?: boolean
   /**
-   * A chave "fechar" — não mora mais no cabeçalho do chat (G.13 item 1: foi
-   * para O AGORA). Continua aceita aqui, opcional, porque a Ilha ainda
-   * passa — simplesmente não é lida por este componente.
+   * O conteúdo das abas avisos/o agora da dock lateral — pronto, vindo de
+   * fora. A Ilha monta `PainelAgora`/`PainelAvisos` (precisam de `runtime` e
+   * dos hooks da ilha, que este componente não tem) e passa aqui; a mesa não
+   * passa nada, e sem a prop só o ícone "conversas" aparece no cabeçalho —
+   * a dock nunca fica com uma aba sem conteúdo nenhum atrás dela.
    */
-  onFechar?: () => void
+  dock?: {
+    agora?: React.ReactNode
+    avisos?: {
+      conteudo: React.ReactNode
+      /** O `em` de cada aviso da vitrine — só o necessário para o selo de não lidos (comparado a `vistoAte`, estado local deste componente). */
+      ems: number[]
+    }
+  }
 }
 
 /**
@@ -195,7 +203,7 @@ type Props = {
  * histórico da conversa pode perfeitamente ser recriado ao reabrir, mas o
  * INSTANTE de reabrir com a tela em branco pareceria um bug.
  */
-function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Element | null {
+function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX.Element | null {
   const transporte = useTransporte()
   const [items, setItems] = useState<ChatItem[]>([])
   const [draft, setDraft] = useState('')
@@ -208,7 +216,36 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
   const [conversaAtiva, setConversaAtiva] = useState<string | null>(null)
   /** As conversas abertas nesta sessão do app — a ativa entra sozinha (evento `conversas`); o Jean acrescenta mais pela lista. Teto de `ABAS_MAX`: a mais antiga cai fora quando uma nova nasce. */
   const [abasAbertas, setAbasAbertas] = useState<string[]>([])
-  const [listaAberta, setListaAberta] = useState(false)
+
+  // --- A dock lateral: conversas/avisos/o agora, cada uma uma aba. Fechada
+  // por padrão; selecionar a aba já aberta fecha de novo (o pedido do Jean:
+  // "se não tem nenhuma selecionada, ela se fecha"). ---
+  const [abaDock, setAbaDock] = useState<'conversas' | 'avisos' | 'agora' | null>(null)
+  /** O instante até onde os avisos já foram vistos — o selo do sino conta só o que chegou depois disso. */
+  const [vistoAte, setVistoAte] = useState(0)
+  const emsAvisos = dock?.avisos?.ems ?? []
+  // Com a aba avisos aberta o selo fica sempre em 0 — é como um aviso que
+  // chega nesse instante "já nasce visto" sem precisar de nenhum efeito
+  // reagindo à lista. `vistoAte` só entra quando ela fecha (`definirAbaDock`
+  // abaixo), e cobre o que chegou enquanto ela esteve aberta.
+  const avisosNaoLidos =
+    abaDock === 'avisos' ? 0 : emsAvisos.filter((em) => em > vistoAte).length
+
+  // Espelha `abaDock` num ref (mesmo motivo de `modeloRef`/`esforcoRef` mais
+  // abaixo): o assinante de eventos monta uma vez só (deps `[]`) e precisa
+  // saber, no instante em que uma conversa abre, se a dock estava na aba
+  // avisos SEM ler um `abaDock` velho de fechadura (stale closure).
+  const abaDockRef = useRef<'conversas' | 'avisos' | 'agora' | null>(null)
+
+  function definirAbaDock(aba: 'conversas' | 'avisos' | 'agora' | null): void {
+    if (abaDockRef.current === 'avisos' && aba !== 'avisos') setVistoAte(Date.now())
+    abaDockRef.current = aba
+    setAbaDock(aba)
+  }
+
+  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'agora'): void {
+    definirAbaDock(abaDockRef.current === aba ? null : aba)
+  }
 
   // Refs (não state): lidos DENTRO do handler de eventos, registrado uma vez
   // só no mount (deps `[]`) — um `useState` lido direto ali leria sempre o
@@ -314,7 +351,7 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
           setItems(converterItensDeHistorico(evt.itens).slice(-ITENS_MAX))
           setBusy(false)
           setActivity(null)
-          setListaAberta(false)
+          definirAbaDock(null)
           break
 
         case 'backup-feito':
@@ -478,11 +515,12 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
     <div className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden">
       {/* G.13 item 1 (docs/G13-PALCO-NO-USO-REAL.md): ouvindo/voz/falar/
           dispositivo/nova conversa/fechar mudaram de casa para o card O
-          AGORA, no trilho (Agente B) — aqui fica só a identidade (MIKOSHI) e
-          o único estado que este painel ainda precisa avisar sozinho: há
-          pendência esperando o Jean. O espaço à direita (item 7) é a fileira
-          de abas — as conversas abertas nesta sessão do app — e as chaves
-          "+" (nova conversa) e "conversas" (a lista com grupos). */}
+          AGORA — aqui fica só a identidade (MIKOSHI) e o único estado que
+          este painel ainda precisa avisar sozinho: há pendência esperando o
+          Jean. O espaço à direita (item 7) é a fileira de abas — as
+          conversas abertas nesta sessão do app —, a chave "+" (nova
+          conversa) e os três ícones que abrem a dock lateral: conversas,
+          avisos (o sino, com o selo de não lidos) e o agora. */}
       <header
         className="flex items-center gap-3 px-5 py-3"
         style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
@@ -538,17 +576,41 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
             <IconeMais />
           </button>
           <button
-            onClick={() => setListaAberta((v) => !v)}
+            onClick={() => alternarAbaDock('conversas')}
             className="mk-chave mk-chave-fantasma flex items-center"
-            style={{ padding: '6px', color: listaAberta ? 'var(--mk-ciano)' : undefined }}
+            style={{ padding: '6px', color: abaDock === 'conversas' ? 'var(--mk-ciano)' : undefined }}
             title="conversas"
           >
             <IconeConversas />
           </button>
+          {dock?.avisos && (
+            <button
+              onClick={() => alternarAbaDock('avisos')}
+              className="mk-chave mk-chave-fantasma relative flex items-center"
+              style={{ padding: '6px', color: abaDock === 'avisos' ? 'var(--mk-ciano)' : undefined }}
+              title="avisos"
+            >
+              <IconeSino />
+              {avisosNaoLidos > 0 && (
+                <span className="mk-selo-aviso">{avisosNaoLidos > 9 ? '9+' : avisosNaoLidos}</span>
+              )}
+            </button>
+          )}
+          {dock?.agora && (
+            <button
+              onClick={() => alternarAbaDock('agora')}
+              className="mk-chave mk-chave-fantasma flex items-center"
+              style={{ padding: '6px', color: abaDock === 'agora' ? 'var(--mk-ciano)' : undefined }}
+              title="o agora"
+            >
+              <IconeAjustes />
+            </button>
+          )}
         </div>
       </header>
 
-      <div className="relative flex flex-1 flex-col overflow-hidden">
+      <div className="flex flex-1 overflow-hidden">
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         <main className="flex-1 overflow-y-auto px-5 py-4">
           <div className="mx-auto flex max-w-3xl flex-col gap-4">
             {items.length === 0 && (
@@ -716,23 +778,51 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
             </button>
           </div>
         </footer>
+      </div>
 
-        {/* G.13 item 7: a lista por cima do CORPO do chat (main + footer) —
-          o cabeçalho (as abas, "+", "conversas") continua visível e
-          clicável para fechar de novo. */}
-        {listaAberta && (
-          <ListaDeConversas
-            conversas={conversas}
-            ativa={conversaAtiva}
-            onFechar={() => setListaAberta(false)}
-            onAbrir={(sessionId) => transporte.abrirConversa(sessionId)}
-            onRenomear={(sessionId, titulo) => transporte.renomearConversa(sessionId, titulo)}
-            onAgrupar={(sessionId, grupo) => transporte.agruparConversa(sessionId, grupo)}
-          />
-        )}
+      {/* A dock lateral (o pedido do Jean): conversas/avisos/o agora, cada
+          uma uma aba — padrão fechada (`abaDock` null), a largura anima
+          entre 0 e 340px (ilha.css/main.css: `.mk-dock-lateral`). Abre
+          DENTRO do card, ao lado da coluna do chat (que encolhe, `min-w-0`
+          acima) — nunca por cima dela. Sempre montada (não só quando
+          `abaDock` existe) para a transição de largura ter algo para animar
+          ao fechar; o conteúdo em si só é montado com uma aba selecionada. */}
+      <aside className={`mk-dock-lateral ${abaDock ? 'mk-dock-lateral-aberta' : ''}`}>
+        <div className="mk-dock-lateral-inner">
+          {abaDock && (
+            <>
+              <div className="mk-dock-lateral-cabecalho">
+                <span className="mk-serigrafia" style={{ opacity: 1 }}>
+                  {ROTULO_DOCK[abaDock]}
+                </span>
+              </div>
+              <div className="mk-dock-lateral-corpo">
+                {abaDock === 'conversas' && (
+                  <ListaDeConversas
+                    conversas={conversas}
+                    ativa={conversaAtiva}
+                    onAbrir={(sessionId) => transporte.abrirConversa(sessionId)}
+                    onRenomear={(sessionId, titulo) => transporte.renomearConversa(sessionId, titulo)}
+                    onAgrupar={(sessionId, grupo) => transporte.agruparConversa(sessionId, grupo)}
+                  />
+                )}
+                {abaDock === 'avisos' && dock?.avisos?.conteudo}
+                {abaDock === 'agora' && dock?.agora}
+              </div>
+            </>
+          )}
+        </div>
+      </aside>
       </div>
     </div>
   )
+}
+
+/** A serigrafia do cabeçalho da dock, uma por aba (App.tsx, a dock lateral). */
+const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'agora', string> = {
+  conversas: 'CONVERSAS',
+  avisos: 'AVISOS',
+  agora: 'O AGORA'
 }
 
 /** Rótulo da seção "sem grupo" — nunca uma `tag` de verdade, só a chave interna de agrupamento local. */
@@ -741,7 +831,6 @@ const SEM_GRUPO = '__sem_grupo__'
 type PropsListaDeConversas = {
   conversas: ConversaResumo[]
   ativa: string | null
-  onFechar: () => void
   onAbrir: (sessionId: string) => void
   onRenomear: (sessionId: string, titulo: string) => void
   onAgrupar: (sessionId: string, grupo: string | null) => void
@@ -754,11 +843,14 @@ type PropsListaDeConversas = {
  * mover para grupo). Componente próprio (não inline no `App`) porque o
  * estado de UI — grupo recolhido, menu aberto, campo de renomear/novo grupo
  * — é todo local a ESTE painel, sem nada que o resto do chat precise saber.
+ * O pedido do Jean: virou o CONTEÚDO da aba "conversas" da dock lateral —
+ * sem cabeçalho nem "fechar" próprios (a dock já desenha os dois por cima
+ * de qualquer aba selecionada) e sem `position: absolute` (não cobre mais
+ * o corpo do chat).
  */
 function ListaDeConversas({
   conversas,
   ativa,
-  onFechar,
   onAbrir,
   onRenomear,
   onAgrupar
@@ -809,31 +901,12 @@ function ListaDeConversas({
   }
 
   return (
-    <div className="mk-lista-conversas mikoshi-materializar">
-      <div
-        className="flex items-center gap-3 px-5 py-3"
-        style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
-      >
-        <h2 className="mk-serigrafia" style={{ fontSize: '12px', opacity: 1 }}>
-          CONVERSAS
-        </h2>
-        <div className="flex-1" />
-        <button
-          onClick={onFechar}
-          className="mk-chave mk-chave-fantasma flex items-center"
-          style={{ padding: '6px' }}
-          title="fechar a lista"
-        >
-          <IconeFechar />
-        </button>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-3 py-2">
-        {conversas.length === 0 && (
-          <p className="mk-pin mt-10 text-center" style={{ fontSize: '13px' }}>
-            nenhuma conversa ainda
-          </p>
-        )}
+    <div className="mikoshi-materializar">
+      {conversas.length === 0 && (
+        <p className="mk-pin mt-10 text-center" style={{ fontSize: '13px' }}>
+          nenhuma conversa ainda
+        </p>
+      )}
 
         {nomesDeGrupo.map((chave) => {
           const itensDoGrupo = grupos.get(chave) ?? []
@@ -978,7 +1051,6 @@ function ListaDeConversas({
             </div>
           )
         })}
-      </div>
     </div>
   )
 }

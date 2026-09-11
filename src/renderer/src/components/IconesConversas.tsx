@@ -66,3 +66,13 @@ export function IconeMenu(props: Props): React.JSX.Element {
     </Svg>
   )
 }
+
+/** Abre a dock de avisos — o sino, com o selo de não lidos desenhado por quem usa. */
+export function IconeSino(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M8 2.2a3.6 3.6 0 0 0-3.6 3.6c0 3-1.2 3.9-1.2 4.6h9.6c0-.7-1.2-1.6-1.2-4.6A3.6 3.6 0 0 0 8 2.2Z" />
+      <path d="M6.6 12.9a1.4 1.4 0 0 0 2.8 0" />
+    </Svg>
+  )
+}

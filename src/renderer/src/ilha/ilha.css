@@ -73,6 +73,15 @@
 .ilha-zona-palco-sem-fases .ilha-trilho {
   grid-row: 1;
 }
+/* O trilho agora só existe com pendência (O AGORA e AVISOS foram para a
+   dock do próprio chat) — sem ele a terceira coluna (416px) vira uma faixa
+   vazia se a grade não souber que ele sumiu. Duas colunas só, o chat
+   (minmax 1fr) toma o espaço que sobra. Combina com
+   `.ilha-zona-palco-sem-fases` (as duas juntas: sem fases E sem trilho é só
+   mais uma combinação de classes, cada uma cuidando do próprio eixo). */
+.ilha-zona-palco-sem-trilho {
+  grid-template-columns: 380px minmax(0, 1fr);
+}
 
 .ilha-gatilho {
   display: flex;

@@ -99,5 +99,16 @@ O Jean:
 
 **Decisões tomadas sem o Jean (dá para mudar):**
 - **"Em execução"** é a atividade escrevendo a SPEC, esperando o ok do plano ou rodando fases (`spec`, `aguardando-ok`, `executando`). Registrada, concluída e cancelada não entram.
-- **A aba VPS** continua na esquerda, e abre na pasta do projeto da atividade selecionada. Sem atividade selecionada, ela não aparece — se o Jean quiser os arquivos sempre à mão, ela vira uma quarta aba da dock do chat.
+- **A aba VPS** sai da esquerda e vira a **quarta aba da dock do chat** (decisão do Jean, 2026-09-11) — os arquivos ficam à mão com ou sem atividade selecionada. Na mesa (web) ela não aparece: os canais da VPS são só do app do PC.
 - Com uma atividade só em andamento, ela **não** vem selecionada sozinha: o card começa recolhido, como ele descreveu.
+
+## 7. A dock do chat ganha VPS e Terminal (2026-09-11)
+
+O Jean: "Coloca a VPS como quarta aba da dock do chat." E, logo depois: "E uma aba nova na dock do chat — terminal, onde tem opção de abrir um terminal já conectado à VPS."
+
+**O desenho:**
+- **VPS:** o navegador de arquivos sai do painel da esquerda e vira aba da dock (ícone depois de O AGORA). Fica à mão com ou sem atividade.
+- **Terminal:** a aba lista opções de abertura; cada uma abre o **Windows Terminal já conectado por SSH à VPS** — na home, na pasta de cada projeto registrado, ou entrando numa sessão tmux viva da Arquiteta ou do executor. É o mesmo caminho do "assumir" (`wt.exe` + `ssh`, `TrabalhoService.assumir`).
+- As duas só aparecem no app do PC; a mesa (web) não abre terminal nem lê arquivos da VPS.
+
+**Decisão tomada sem o Jean (dá para mudar):** o terminal abre **fora** da Mikoshi, no Windows Terminal. Um terminal embutido na própria dock exigiria um módulo nativo (`node-pty`) recompilado para o Electron e um emulador na tela — é outra entrega, maior; fica registrado como possibilidade.

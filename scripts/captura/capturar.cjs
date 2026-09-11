@@ -98,7 +98,37 @@ app.whenReady().then(async () => {
       await foto(win, `${cena}-palco-permitido`)
     }
 
-    // O painel de ajustes (a engrenagem da barra de voz).
+    // A dock lateral do card do chat (o pedido do Jean): três ícones no
+    // cabeçalho — conversas/avisos/o agora — cada um abrindo a mesma dock à
+    // direita, por dentro do card. Clica pelos `title` exatos que App.tsx
+    // desenha ("conversas"/"avisos"/"o agora"); uma foto por aba, e uma
+    // última depois de clicar de novo no ícone já ativo (recolhe).
+    const iconeConversas = await rectPorTitle(win, 'conversas')
+    console.log('dock:conversas', iconeConversas)
+    if (iconeConversas) {
+      await clicar(win, iconeConversas.x + iconeConversas.w / 2, iconeConversas.y + iconeConversas.h / 2)
+      await dormir(300)
+      await foto(win, `${cena}-dock-conversas`)
+    }
+
+    const iconeAvisos = await rectPorTitle(win, 'avisos')
+    console.log('dock:avisos', iconeAvisos)
+    if (iconeAvisos) {
+      await clicar(win, iconeAvisos.x + iconeAvisos.w / 2, iconeAvisos.y + iconeAvisos.h / 2)
+      await dormir(300)
+      await foto(win, `${cena}-dock-avisos`)
+    }
+
+    const iconeAgora = await rectPorTitle(win, 'o agora')
+    console.log('dock:o agora', iconeAgora)
+    if (iconeAgora) {
+      await clicar(win, iconeAgora.x + iconeAgora.w / 2, iconeAgora.y + iconeAgora.h / 2)
+      await dormir(300)
+      await foto(win, `${cena}-dock-agora`)
+    }
+
+    // O painel de ajustes (a engrenagem da barra de voz) — mora dentro da
+    // aba "o agora" da dock, que já está aberta pelo passo acima.
     const ajustes = await rectPorTitle(win, 'Escolher microfone')
     console.log('ajustes', ajustes)
     if (ajustes) {
@@ -108,6 +138,13 @@ app.whenReady().then(async () => {
       const fechar = await rect(win, '.ilha-ajustes .ilha-chat-fechar')
       if (fechar) await clicar(win, fechar.x + fechar.w / 2, fechar.y + fechar.h / 2)
       await dormir(400)
+    }
+
+    // Clicar de novo no ícone já ativo ("o agora") recolhe a dock.
+    if (iconeAgora) {
+      await clicar(win, iconeAgora.x + iconeAgora.w / 2, iconeAgora.y + iconeAgora.h / 2)
+      await dormir(300)
+      await foto(win, `${cena}-dock-recolhida`)
     }
 
     // Foco por teclado no campo, e um texto digitado.

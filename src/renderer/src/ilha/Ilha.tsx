@@ -5,6 +5,8 @@ import Ajustes from './Ajustes'
 import Espelho from './Espelho'
 import LinhaDePassos from './LinhaDePassos'
 import Trilho from './Trilho'
+import PainelAgora from './PainelAgora'
+import PainelAvisos from './PainelAvisos'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
@@ -157,7 +159,11 @@ export default function Ilha(): React.JSX.Element {
         className={[
           'ilha-zona',
           `ilha-zona-${modo}`,
-          modo === 'palco' && !atividadeAcompanhada ? 'ilha-zona-palco-sem-fases' : ''
+          modo === 'palco' && !atividadeAcompanhada ? 'ilha-zona-palco-sem-fases' : '',
+          // O trilho só monta com pendência de verdade (ver o comentário
+          // perto do <Trilho> abaixo) — sem ele a terceira coluna da grade
+          // precisa sumir também, senão sobra uma faixa vazia de 416px.
+          modo === 'palco' && vitrine.pendencias.length === 0 ? 'ilha-zona-palco-sem-trilho' : ''
         ]
           .filter(Boolean)
           .join(' ')}
@@ -242,25 +248,12 @@ export default function Ilha(): React.JSX.Element {
           <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
         )}
 
-        {/* Direita: o trilho — PENDÊNCIAS, O AGORA (agora a central de
-            controles: ouvindo/voz/falar/dispositivo/nova conversa/fechar —
-            G.13 §2 item 3) e AVISOS. A régua de modelo/contexto saiu; o
-            modelo mudou de casa para o pin de O AGORA. Substitui a dock de
-            fases antiga: a fileira de passos já mostra o checklist lá em
-            cima, o trilho só precisa da instrução em curso. */}
-        {modo === 'palco' && (
-          <Trilho
-            vitrine={vitrine}
-            rotuloStatus={status.rotulo}
-            corStatus={status.cor}
-            tempo={relogio.tempo}
-            rodando={trabalho.rodando}
-            onInterromper={trabalho.interromper}
-            runtime={runtime}
-            onAbrirAjustes={() => setAjustesAberto((v) => !v)}
-            onFechar={fecharPalco}
-          />
-        )}
+        {/* Direita: o trilho — só PENDÊNCIAS agora. O AGORA e AVISOS
+            viraram abas da dock lateral do próprio card do chat (mais perto
+            de onde o Jean já está olhando); por isso o trilho só monta com
+            pendência de verdade — sem ela a coluna inteira some
+            (`ilha-zona-palco-sem-trilho` em ilha.css cuida da grade). */}
+        {modo === 'palco' && vitrine.pendencias.length > 0 && <Trilho vitrine={vitrine} />}
 
         {/* `key` fixo: sem ele, o div do gatilho/dropdown/véu aparecendo e
             sumindo antes deste na árvore desloca o índice dele a cada troca
@@ -272,13 +265,33 @@ export default function Ilha(): React.JSX.Element {
               agora mora no cabeçalho do próprio App, ao lado de MIKOSHI
               (App.tsx, Agente B). PENDÊNCIAS também saiu do fluxo do chat —
               `pendenciasForaDoChat` avisa o App para só deixar o marcador de
-              uma linha, o cartão de verdade mora no Trilho. */}
+              uma linha, o cartão de verdade mora no Trilho. `dock` dá ao App
+              o conteúdo das abas avisos/o agora — ele mesmo não sabe montar
+              PainelAvisos/PainelAgora (a mesa não tem runtime nem esses
+              hooks), só recebe prontos daqui. */}
           <App
             runtime={runtime}
             visivel={modo === 'palco'}
-            onAbrirAjustes={() => setAjustesAberto((v) => !v)}
-            onFechar={fecharPalco}
             pendenciasForaDoChat={true}
+            dock={{
+              agora: (
+                <PainelAgora
+                  vitrine={vitrine}
+                  rotuloStatus={status.rotulo}
+                  corStatus={status.cor}
+                  tempo={relogio.tempo}
+                  rodando={trabalho.rodando}
+                  onInterromper={trabalho.interromper}
+                  runtime={runtime}
+                  onAbrirAjustes={() => setAjustesAberto((v) => !v)}
+                  onFechar={fecharPalco}
+                />
+              ),
+              avisos: {
+                conteudo: <PainelAvisos avisos={vitrine.avisos} />,
+                ems: vitrine.avisos.map((a) => a.em)
+              }
+            }}
           />
         </div>
       </div>
