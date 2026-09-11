@@ -317,6 +317,27 @@ const ARQUIVO_PLANO = 'PLAN.md'
 /** Onde cai a narrativa que não é SPEC nem plano. */
 const ARQUIVO_HISTORICO = 'historico.md'
 /**
+ * O veredito do review — final ou por fase — na pasta da atividade (G.13
+ * §13, docs/G13-PALCO-NO-USO-REAL.md §13): "o code review final também deve
+ * gerar um documento". Antes, o veredito do revisor só sobrevivia como
+ * prosa solta no `historico.md` — o único jeito de reler era rolar a
+ * história inteira até achar o parágrafo certo. Terceiro artefato da pasta,
+ * ao lado de SPEC/PLAN, mas NÃO um dos dois obrigatórios (§4): uma atividade
+ * pode nunca ter passado por review de fase, e o final só existe depois que
+ * `revisar_mudanca` roda pelo menos uma vez.
+ */
+const ARQUIVO_REVIEW = 'REVIEW.md'
+/**
+ * Chave do bloco marcado (mesmo desenho de `blocoMarcado`, abaixo) que
+ * envolve o review FINAL dentro do `REVIEW.md`. Uma segunda chamada com
+ * `tipo: 'final'` (a atividade voltou ao review depois de corrigir um
+ * achado) precisa SUBSTITUIR o veredito anterior, não empilhar um segundo
+ * `# Review final —` no mesmo arquivo; o marcador é o que permite achar e
+ * trocar só esse bloco, sem tocar nas seções de review de FASE que vivem
+ * fora dele.
+ */
+const MARCADOR_REVIEW_FINAL = 'review-final'
+/**
  * O estado vivo, DENTRO da pasta da atividade (etapa 8.4b).
  *
  * Antes morava em `~/Mikoshi/projetos/<apelido>/atividade.json`, no Windows do
@@ -526,12 +547,17 @@ export class AtividadeService {
    * Para qual arquivo da pasta vai um trecho de narrativa.
    *
    * `SPEC.md` e `PLAN.md` são os dois obrigatórios porque o método depende
-   * deles como porta (G8 §4) — o resto vira `historico.md`.
+   * deles como porta (G8 §4) — o resto vira `historico.md`. `REVIEW.md`
+   * entra aqui (G.13 §13) para "review"/"achado" na seção também caírem no
+   * mesmo arquivo do veredito — é assim que `registrar_atividade` grava
+   * "O que a Arquiteta decidiu com cada achado" no FIM do `REVIEW.md`, e não
+   * solto no `historico.md` como antes.
    */
   private arquivoDaSecao(secao: string): string {
     const s = secao.toLowerCase()
     if (s.includes('spec')) return ARQUIVO_SPEC
     if (s.startsWith('plano') || s.startsWith('plan')) return ARQUIVO_PLANO
+    if (s.includes('review') || s.includes('achado')) return ARQUIVO_REVIEW
     return ARQUIVO_HISTORICO
   }
 
@@ -704,6 +730,95 @@ export class AtividadeService {
     const arquivo = this.arquivoDaSecao(secao)
     this.apendar(a, `\n## ${secao} (${horaAgora()})\n\n${texto.trim()}\n`, arquivo)
     return { ok: true, mensagem: `registrado em ${arquivo}` }
+  }
+
+  /**
+   * Grava o veredito de um review no `REVIEW.md` da atividade (G.13 §13) —
+   * único lugar que ESCREVE o arquivo: a ferramenta `revisar_mudanca`
+   * (arquiteta.ts) nunca toca nele direto, mesma régua de `registrar` para
+   * SPEC/PLAN. `conteudo` chega pronto (a prosa que a ferramenta compôs a
+   * partir do pedido, dos caminhos, da cobertura medida pelo git e do
+   * veredito íntegro do revisor) — esta função só decide ONDE ele entra.
+   *
+   * `tipo: 'fase'` ACRESCENTA uma seção `## Review da fase N`, uma por
+   * chamada, sempre ACIMA do bloco do review final (se já existir um) — "o
+   * documento conta a história inteira" mesmo que uma fase seja reaberta
+   * depois de o final já ter rodado uma vez.
+   *
+   * `tipo: 'final'` é o review da ATIVIDADE INTEIRA (item 5 do contrato,
+   * sempre antes de propor commit): o bloco fica marcado (mesmo desenho do
+   * `blocoMarcado` usado no `session.md`/`backlog.md`, mas sem engolir erro
+   * de escrita — aqui o arquivo É a fonte da verdade, não conveniência) para
+   * uma SEGUNDA chamada — a atividade voltou ao review depois de corrigir um
+   * achado — SUBSTITUIR o veredito anterior em vez de empilhar dois
+   * `# Review final —` no mesmo arquivo.
+   */
+  registrarReview(
+    tipo: 'fase' | 'final',
+    fase: number | undefined,
+    conteudo: string
+  ): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const caminho = join(a.pasta, ARQUIVO_REVIEW)
+    if (tipo === 'fase') {
+      const secao = `## Review da fase ${fase ?? '?'} (${hojeISO()} ${horaAgora()})\n\n${conteudo.trim()}\n`
+      this.inserirAcimaDoReviewFinal(caminho, secao)
+      return {
+        ok: true,
+        mensagem: `registrado em ${ARQUIVO_REVIEW} (review da fase ${fase ?? '?'})`
+      }
+    }
+    const bloco = `# Review final — ${a.titulo} (${hojeISO()} ${horaAgora()})\n\n${conteudo.trim()}\n`
+    this.trocarBlocoNoFim(caminho, MARCADOR_REVIEW_FINAL, bloco)
+    return { ok: true, mensagem: `registrado em ${ARQUIVO_REVIEW} (review final)` }
+  }
+
+  /**
+   * Insere `secao` (uma seção de review de FASE) imediatamente ANTES do
+   * bloco marcado do review final, quando ele já existe — senão só
+   * acrescenta no fim, igual a `apendar`. É o que garante a ordem do §13:
+   * fases acima, final sempre por último no arquivo.
+   */
+  private inserirAcimaDoReviewFinal(caminho: string, secao: string): void {
+    const abre = `<!-- ${MARCADOR_REVIEW_FINAL} -->`
+    let atual = ''
+    try {
+      atual = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
+    } catch {
+      atual = ''
+    }
+    mkdirSync(dirname(caminho), { recursive: true })
+    const idx = atual.indexOf(abre)
+    if (idx === -1) {
+      appendFileSync(caminho, secao.endsWith('\n') ? secao : `${secao}\n`, 'utf8')
+      return
+    }
+    const antes = atual.slice(0, idx).trimEnd()
+    const resto = atual.slice(idx)
+    writeFileSync(caminho, `${antes ? `${antes}\n\n` : ''}${secao.trim()}\n\n${resto}`, 'utf8')
+  }
+
+  /**
+   * Troca (ou cria) um bloco marcado por `chave` no FIM do arquivo —
+   * variante de `blocoMarcado` (abaixo) para artefato que É a fonte da
+   * verdade: aquele engole erro de escrita de propósito (session.md e
+   * backlog.md são conveniência); este propaga, porque um `REVIEW.md` que
+   * parece gravado e não foi é pior que a ferramenta falhar na cara da
+   * arquiteta.
+   */
+  private trocarBlocoNoFim(caminho: string, chave: string, conteudo: string): void {
+    const abre = `<!-- ${chave} -->`
+    const fecha = `<!-- /${chave} -->`
+    let atual = ''
+    try {
+      atual = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
+    } catch {
+      atual = ''
+    }
+    const semBloco = atual.replace(new RegExp(`\\n*${abre}[\\s\\S]*?${fecha}\\n*`, 'g'), '\n')
+    mkdirSync(dirname(caminho), { recursive: true })
+    writeFileSync(caminho, `${semBloco.trimEnd()}\n\n${abre}\n${conteudo}\n${fecha}\n`, 'utf8')
   }
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */

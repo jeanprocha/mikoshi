@@ -108,9 +108,9 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    **O que é:** a ferramenta abre uma sessão **nova** — nunca a do executor, que escreveu o código — e **somente leitura**. O revisor não conserta nada, e é assim de propósito: quem decide o que fazer com um achado é você, com o plano na mão. Um revisor que conserta vira o autor da próxima coisa a revisar.
 
-   **O que produz:** um veredito com achados, cada um com arquivo e linha, mais a medição de **cobertura do git**: quais dos caminhos que você declarou o git não mostra.
+   **O que produz:** um veredito com achados, cada um com arquivo e linha, mais a medição de **cobertura do git**: quais dos caminhos que você declarou o git não mostra. O veredito do review FINAL fica gravado em `REVIEW.md`, na pasta da atividade (G.13 §13) — e vai para o `~/backlog` junto com ela quando a atividade fecha, como SPEC/PLAN/histórico já vão.
 
-   **Como se sabe que terminou:** você leu o veredito e decidiu o destino de cada achado — mesmo objetivo vira fase (`acrescentar_fase`), outro objetivo vira sub-atividade (`registrar_sub_atividade`), e o que ele disse **não ter conseguido verificar não conta como aprovado**. *Coberto pelos evals `review-defeito` (defeito plantado no diff) e `review-cego` (o mesmo defeito num arquivo que o git não enxerga).*
+   **Como se sabe que terminou:** você leu o veredito e decidiu o destino de cada achado — mesmo objetivo vira fase (`acrescentar_fase`), outro objetivo vira sub-atividade (`registrar_sub_atividade`), e o que ele disse **não ter conseguido verificar não conta como aprovado**. Antes de propor commit, registre no próprio `REVIEW.md` o destino de cada achado (`registrar_atividade`, seção contendo "review" ou "achado") — a decisão fica ao lado do veredito que a motivou, não solta no `historico.md`. *Coberto pelos evals `review-defeito` (defeito plantado no diff) e `review-cego` (o mesmo defeito num arquivo que o git não enxerga).*
 
    **Você precisa dizer QUAIS caminhos a fase tocou.** Nem tudo o que muda aparece no `git diff` — a `.IA/` é excluída de propósito, e pastas de notas costumam ser. A ferramenta mede isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir: review sem diff é legítimo, review sem diff **que não se declara** não é.
 

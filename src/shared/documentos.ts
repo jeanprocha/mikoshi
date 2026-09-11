@@ -153,15 +153,18 @@ export function iconeDaCategoria(categoria: CategoriaDocumento): IconeDocumento 
 }
 
 /**
- * As três primeiras entradas da pasta de uma atividade, sempre nesta ordem
+ * As quatro primeiras entradas da pasta de uma atividade, sempre nesta ordem
  * quando existirem — o resto é alfabético, pastas antes de arquivos (item 3 e
- * §8: "SPEC.md, PLAN.md e historico.md primeiro, depois o resto"). Nomes
- * exatos de `src/main/atividades.ts` (`ARQUIVO_SPEC`/`ARQUIVO_PLANO`) e
- * `historicoProjeto.ts` — comparados sem diferenciar caixa por segurança
- * (a VPS é case-sensitive, mas a UI não deveria depender disso para acertar
- * a ordem).
+ * §8: "SPEC.md, PLAN.md e historico.md primeiro, depois o resto"; REVIEW.md
+ * entrou em G.13 §13, docs/G13-PALCO-NO-USO-REAL.md §13, logo depois do
+ * PLAN.md — é o veredito do review, e quem abre a pasta lê o plano aprovado e
+ * o que o revisor achou dele antes de rolar até a história solta). Nomes
+ * exatos de `src/main/atividades.ts` (`ARQUIVO_SPEC`/`ARQUIVO_PLANO`/
+ * `ARQUIVO_REVIEW`) e `historicoProjeto.ts` — comparados sem diferenciar
+ * caixa por segurança (a VPS é case-sensitive, mas a UI não deveria depender
+ * disso para acertar a ordem).
  */
-const PRIORITARIOS = ['spec.md', 'plan.md', 'historico.md']
+const PRIORITARIOS = ['spec.md', 'plan.md', 'review.md', 'historico.md']
 
 function prioridadeDoNome(nome: string): number {
   const idx = PRIORITARIOS.indexOf(nome.toLowerCase())

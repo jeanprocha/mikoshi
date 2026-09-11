@@ -1609,7 +1609,7 @@ ${saida.value.resultado}`
 
       tool(
         'revisar_mudanca',
-        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados. Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato. Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha); "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, e a ferramenta ignora qualquer outro que você mandar.',
+        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica).',
         {
           foco: z
             .string()
@@ -1633,9 +1633,17 @@ ${saida.value.resultado}`
             .optional()
             .describe(
               'Modelo do revisor — só vale para `tipo: "fase"`. Padrão opus, um degrau acima do padrão do executor (item 8 da metodologia): olhos frescos inclui o modelo, não só a sessão nova. Em `tipo: "final"` este campo é ignorado — o final é sempre Opus.'
+            ),
+          fase: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe(
+              'Obrigatório em `tipo: "fase"`: o número dela, o mesmo do PLAN.md — é o que dá título à seção no REVIEW.md ("Review da fase N"). Pode haver mais de uma fase em-curso ao mesmo tempo (execução paralela), então a ferramenta não adivinha: sem este número, um review de fase é recusado. Ignorado em `tipo: "final"`.'
             )
         },
-        async ({ foco, caminhos, tipo, modelo }) => {
+        async ({ foco, caminhos, tipo, modelo, fase }) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           // O final NUNCA é rebaixável (decisão do Jean, G8.8.8b): silêncio
@@ -1649,6 +1657,15 @@ ${saida.value.resultado}`
             tipo === 'final' && modelo && modelo !== MODELO_REVISOR
               ? `\n\n[Você pediu o modelo "${modelo}" para este review, mas é o review FINAL da atividade — ele é sempre Opus, sem exceção (item 5/8 da metodologia), e o pedido foi ignorado.]`
               : ''
+          // G.13 §13: a seção de fase no REVIEW.md precisa do número — e com
+          // execução paralela (item 8.7c) pode haver mais de uma fase
+          // em-curso ao mesmo tempo, então não há como adivinhar qual é
+          // esta. Falha ANTES de gastar a sessão do revisor, não depois.
+          if (tipo === 'fase' && fase === undefined) {
+            return erro(
+              'review de fase precisa do número dela (`fase`) — é o que dá título à seção no REVIEW.md, e com mais de uma fase em-curso ao mesmo tempo a ferramenta não adivinha qual é esta.'
+            )
+          }
           try {
             const cegos = await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)
             const lista = caminhos.map((c) => `\`${c}\``).join(', ')
@@ -1701,8 +1718,41 @@ ${saida.value.resultado}`
             const cobertura = cegos.length
               ? `\n\n[Cobertura do git, medida por esta ferramenta: ${cegos.join(', ')} — o git não mostra. O revisor NÃO teve diff desses caminhos, tenha ele dito isso ou não; leu o arquivo como está hoje, sem o "antes". Se o veredito acima não registra isso, ele está incompleto.]`
               : ''
+            // G.13 §13 (docs/G13-PALCO-NO-USO-REAL.md §13): o veredito
+            // íntegro vira documento, não só prosa que passa pela conversa e
+            // só sobra resumida no historico.md. `registrarReview` decide
+            // ONDE (REVIEW.md, seção de fase ou bloco final) — esta
+            // ferramenta só compõe o conteúdo, nunca escreve o arquivo
+            // direto (mesma régua de `registrar_atividade` para SPEC/PLAN).
+            const coberturaDoc = cegos.length
+              ? `O git NÃO mostra: ${cegos.map((c) => `\`${c}\``).join(', ')} — medido antes do review. O revisor NÃO teve diff desses caminhos, tenha dito isso ou não; leu o arquivo como está hoje, sem o "antes".`
+              : 'O git enxerga todos os caminhos declarados — o revisor partiu do diff de verdade.'
+            const corpoReview = [
+              `**Modelo do revisor:** ${modeloEfetivo}`,
+              `**Tipo:** ${tipo === 'final' ? 'final — a atividade inteira, antes de propor commit (item 5 do contrato)' : `fase — fase ${fase}`}`,
+              '',
+              '## O que ela deveria ter feito',
+              '',
+              foco.trim(),
+              '',
+              '## Caminhos declarados como tocados',
+              '',
+              lista,
+              '',
+              '## Cobertura medida pelo git',
+              '',
+              coberturaDoc,
+              '',
+              '## Veredito do revisor',
+              '',
+              r.resultado.trim()
+            ].join('\n')
+            const gravado = atividades.registrarReview(tipo, tipo === 'fase' ? fase : undefined, corpoReview)
+            const notaReview = gravado.ok
+              ? `\n\n[Gravado em REVIEW.md, na pasta da atividade: ${gravado.mensagem}.]`
+              : `\n\n[NÃO consegui gravar em REVIEW.md: ${gravado.mensagem} — o veredito acima é a única cópia deste review.]`
             return texto(
-              `${r.resultado}${cobertura}${avisoModeloIgnorado}\n\n(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira registrar_sub_atividade; e o que ele disse não ter conseguido verificar não conta como aprovado.)`
+              `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}\n\n(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira registrar_sub_atividade; e o que ele disse não ter conseguido verificar não conta como aprovado. O que você decidir com cada achado, registre no próprio REVIEW.md — registrar_atividade com secao "O que a Arquiteta decidiu com cada achado" cai lá, não no historico.md.)`
             )
           } catch (err) {
             return erro(`Não consegui rodar o review: ${String(err)}`)
