@@ -87,6 +87,24 @@
       emitir({ kind: 'vps-arquivo', caminho, conteudo: `# DKT
 
 Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, binario: false }),
+    // G.13 §7 fase B (docs/G13-PALCO-NO-USO-REAL.md): a quinta aba — o
+    // terminal embutido. `abrirTerminal` responde com uma sessão já viva
+    // (sem isso o xterm ficaria numa tela em branco na foto) e um prompt
+    // falso de PowerShell colorido (ANSI de verdade), para provar que o
+    // xterm está desenhando célula por célula e não só recebendo texto cru.
+    abrirTerminal: (tipo) => {
+      emitir({ kind: 'terminal-estado', tipo, vivo: true, buffer: '' })
+      const prompt = 'PS C:\\Users\\jean> '
+      const linha1 = '\x1b[92mOK\x1b[0m  build passou em 1.8s\r\n'
+      const linha2 = '\x1b[91mERRO\x1b[0m 2 testes falharam em auth.spec.ts\r\n'
+      emitir({ kind: 'terminal-saida', tipo, dados: `${prompt}npm test\r\n${linha1}${linha2}${prompt}` })
+    },
+    escreverTerminal: nada,
+    redimensionarTerminal: nada,
+    fecharTerminal: (tipo) => emitir({ kind: 'terminal-estado', tipo, vivo: false, codigoSaida: 0 }),
+    consultarTerminais: nada,
+    lerAreaDeTransferencia: () => '',
+    escreverAreaDeTransferencia: nada,
     onEvent: (cb) => {
       ouvintes.add(cb)
       return () => ouvintes.delete(cb)

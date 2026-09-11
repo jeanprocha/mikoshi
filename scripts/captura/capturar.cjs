@@ -177,6 +177,22 @@ app.whenReady().then(async () => {
       await dormir(200)
     }
 
+    // A quinta aba — TERMINAL (G.13 §7 fase B, docs/G13-PALCO-NO-USO-REAL.md):
+    // duas opções internas (local/vps), cada uma um pseudo-terminal de
+    // verdade. O dublê responde `abrirTerminal` com uma sessão já viva e uma
+    // saída com prompt falso colorido (ANSI), para o xterm desenhar algo na
+    // foto — e a dock fica mais larga que as outras abas (min(720px, 58%)
+    // do card de chat).
+    const iconeTerminal = await rectPorTitle(win, 'terminal')
+    console.log('dock:terminal', iconeTerminal)
+    if (iconeTerminal) {
+      await clicar(win, iconeTerminal.x + iconeTerminal.w / 2, iconeTerminal.y + iconeTerminal.h / 2)
+      await dormir(600)
+      await foto(win, `${cena}-dock-terminal`)
+      await clicar(win, iconeTerminal.x + iconeTerminal.w / 2, iconeTerminal.y + iconeTerminal.h / 2)
+      await dormir(200)
+    }
+
     // Foco por teclado no campo, e um texto digitado.
     const campo = await rect(win, 'textarea')
     if (campo) {

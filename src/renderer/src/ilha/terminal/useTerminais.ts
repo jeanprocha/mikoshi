@@ -41,7 +41,7 @@ export function useTerminais(): EstadoTerminais {
   const [vps, setVps] = useState<InfoSessaoTerminal>(SESSAO_INICIAL)
 
   useEffect(() => {
-    return transporte.onEvent((evt) => {
+    const unsubscribe = transporte.onEvent((evt) => {
       if (evt.kind !== 'terminal-estado') return
       const proximo: InfoSessaoTerminal = {
         estado: evt.vivo ? 'vivo' : 'encerrado',
@@ -51,6 +51,13 @@ export function useTerminais(): EstadoTerminais {
       if (evt.tipo === 'local') setLocal(proximo)
       else setVps(proximo)
     })
+    // G.13 §7 fase B: este hook (e o `PainelTerminal` inteiro) remonta toda
+    // vez que a aba TERMINAL da dock fecha e reabre, ou troca para outra aba
+    // e volta — sem pedir de novo, uma sessão VPS que continua viva no main
+    // (mas cuja aba de dentro nem chegou a montar ainda, ver `criadas` em
+    // `PainelTerminal.tsx`) ficaria com o LED apagado até o Jean clicar nela.
+    transporte.consultarTerminais()
+    return unsubscribe
   }, [transporte])
 
   return { local, vps }

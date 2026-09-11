@@ -453,6 +453,21 @@ export type MikoshiApi = {
    * `perguntarFimDeTurno` (a mesa não tem sidecar/persona por perto).
    */
   pedirBackchannel?: () => void
+  /**
+   * G.13 §7 fase B (docs/G13-PALCO-NO-USO-REAL.md) — fallback de área de
+   * transferência via `clipboard` do Electron, para quando
+   * `navigator.clipboard` falha dentro do `BrowserWindow` (permissão negada,
+   * contexto sem gesto do usuário reconhecido). Só o terminal embutido usa
+   * (Ctrl+C/Ctrl+Shift+C/Ctrl+Shift+V/clique direito, `PainelTerminal.tsx`).
+   * SÍNCRONO (ao contrário de `navigator.clipboard`, que é Promise) — é a
+   * própria API do Electron. Opcional: só a Ilha (preload) implementa — a
+   * mesa roda num navegador comum, sem `clipboard` nativo do Electron por
+   * perto, e usa só `navigator.clipboard` mesmo (sem fallback; de todo jeito
+   * a mesa nunca monta o terminal).
+   */
+  lerAreaDeTransferencia?: () => string
+  /** Ver `lerAreaDeTransferencia`. */
+  escreverAreaDeTransferencia?: (texto: string) => void
   /** Devolve ao main o áudio do PC que a Mikoshi pediu para escutar. */
   responderCapturaPc: (id: string, pcm: ArrayBuffer | null) => void
   /** Liga/desliga a fala da Mikoshi. */
@@ -561,6 +576,15 @@ export type MikoshiApi = {
   redimensionarTerminal: (tipo: TipoTerminal, cols: number, rows: number) => void
   /** Mata a sessão — fechar só a ABA (desmontar o componente) não chama isto. Só-local. */
   fecharTerminal: (tipo: TipoTerminal) => void
+  /**
+   * G.13 §7 fase B: pede `terminal-estado` (sem buffer) de cada sessão que
+   * já existiu — a dock remonta `PainelTerminal` toda vez que a aba
+   * fecha/reabre ou troca para outra aba, e sem isto o LED de uma sessão
+   * ainda viva no main voltava para "nunca aberta" nesse remonte.
+   * `PainelTerminal` chama uma vez no mount. Só-local, mesmo motivo dos
+   * outros métodos de terminal.
+   */
+  consultarTerminais: () => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */

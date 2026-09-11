@@ -60,7 +60,8 @@ const CANAL = {
   abrirTerminal: 'terminal:abrir',
   escreverTerminal: 'terminal:escrever',
   redimensionarTerminal: 'terminal:redimensionar',
-  fecharTerminal: 'terminal:fechar'
+  fecharTerminal: 'terminal:fechar',
+  consultarTerminais: 'terminal:consultar'
 } as const
 
 /** ArrayBuffer não atravessa `JSON.stringify` — vira base64, como o preload já faz com Uint8Array no bridge do Electron. */
@@ -246,6 +247,7 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     redimensionarTerminal: (tipo, cols, rows) =>
       enviar(CANAL.redimensionarTerminal, { tipo, cols, rows }),
     fecharTerminal: (tipo) => enviar(CANAL.fecharTerminal, { tipo }),
+    consultarTerminais: () => enviar(CANAL.consultarTerminais),
     onEvent: (cb) => {
       ouvintes.add(cb)
       return () => ouvintes.delete(cb)

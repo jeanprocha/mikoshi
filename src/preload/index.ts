@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { clipboard, contextBridge, ipcRenderer } from 'electron'
 import type { MikoshiApi, MikoshiEvent } from '../shared/types'
 
 const mikoshi: MikoshiApi = {
@@ -34,6 +34,12 @@ const mikoshi: MikoshiApi = {
   // G.10.10: sem resposta — dispara e segue, como enviarAmbiente/enviarAudio.
   pedirBackchannel: () => {
     ipcRenderer.send('voz:backchannel')
+  },
+  // G.13 §7 fase B: fallback de área de transferência — só o terminal
+  // embutido chama, quando `navigator.clipboard` falhou primeiro.
+  lerAreaDeTransferencia: () => clipboard.readText(),
+  escreverAreaDeTransferencia: (texto) => {
+    clipboard.writeText(texto)
   },
   responderCapturaPc: (id, pcm) => {
     ipcRenderer.send('voz:pc-capturado', { id, pcm: pcm ? new Uint8Array(pcm) : null })
@@ -124,6 +130,9 @@ const mikoshi: MikoshiApi = {
   },
   fecharTerminal: (tipo) => {
     ipcRenderer.send('terminal:fechar', { tipo })
+  },
+  consultarTerminais: () => {
+    ipcRenderer.send('terminal:consultar')
   },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)

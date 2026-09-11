@@ -8,6 +8,7 @@ import Trilho from './Trilho'
 import PainelAgora from './PainelAgora'
 import PainelAvisos from './PainelAvisos'
 import ExploradorVps from './vps/ExploradorVps'
+import PainelTerminal from './terminal/PainelTerminal'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
@@ -35,7 +36,11 @@ type Modo = 'repouso' | 'vitrine' | 'palco'
  * G.11 (`fases fases fases`, uma área repetida span-a a linha inteira,
  * qualquer que seja o número de colunas do corpo).
  */
-function gradePalco(temFases: boolean, temEsquerda: boolean, temTrilho: boolean): React.CSSProperties {
+function gradePalco(
+  temFases: boolean,
+  temEsquerda: boolean,
+  temTrilho: boolean
+): React.CSSProperties {
   const colunas: string[] = []
   const corpo: string[] = []
   if (temEsquerda) {
@@ -151,9 +156,15 @@ export default function Ilha(): React.JSX.Element {
 
   // Esc em camadas: com os ajustes abertos, o primeiro Esc fecha só eles —
   // o palco (e o chat por trás) continuam. Só o Esc seguinte fecha o palco.
+  // G.13 §7 fase B: o ÚNICO listener global de teclado do renderer inteiro
+  // (procurado em todo `src/renderer/src`, .ts e .tsx) — por isso é o único
+  // que precisava da guarda abaixo. Esc dentro do terminal embutido é tecla
+  // de verdade (sair do modo de inserção do vim, por exemplo): um evento
+  // nascido dentro de `.xterm` nunca fecha o palco/ajustes.
   useEffect(() => {
     function aoTeclado(e: KeyboardEvent): void {
       if (e.key !== 'Escape' || modo !== 'palco') return
+      if (e.target instanceof Element && e.target.closest('.xterm')) return
       if (ajustesAberto) setAjustesAberto(false)
       else setModo('repouso')
     }
@@ -298,16 +309,16 @@ export default function Ilha(): React.JSX.Element {
                 <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
               </div>
             )}
-              {/* G.13 §6: apelido vem da SELEÇÃO, não mais do próprio Espelho
+            {/* G.13 §6: apelido vem da SELEÇÃO, não mais do próprio Espelho
                   descobrindo sozinho; a aba VPS e o "assumir" saíram daqui —
                   VPS virou aba da dock do chat, assumir foi para o card de
                   atividades. */}
-              <Espelho
-                apelido={selecionada}
-                trabalho={trabalho}
-                mostrarVps={false}
-                mostrarAssumir={false}
-              />
+            <Espelho
+              apelido={selecionada}
+              trabalho={trabalho}
+              mostrarVps={false}
+              mostrarAssumir={false}
+            />
           </div>
         )}
 
@@ -361,7 +372,11 @@ export default function Ilha(): React.JSX.Element {
               // G.13 item 3 (docs/G13-PALCO-NO-USO-REAL.md §7): quarta aba —
               // os arquivos da VPS, à mão com ou sem atividade selecionada
               // (canal só-local, a mesa não recebe esta prop).
-              vps: <ExploradorVps />
+              vps: <ExploradorVps />,
+              // G.13 §7 fase B: quinta aba — o terminal embutido (local +
+              // VPS, cada um um pseudo-terminal de verdade). Canal só-local,
+              // mesmo motivo de `vps` acima — a mesa não recebe esta prop.
+              terminal: <PainelTerminal />
             }}
           />
         </div>

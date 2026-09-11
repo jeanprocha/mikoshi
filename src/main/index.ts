@@ -1991,6 +1991,22 @@ ${aviso.texto}`,
       if (!payloadFecharValido(payload)) return
       terminais?.fechar(payload.tipo)
     },
+    // G.13 §7 fase B: sem payload — devolve `terminal-estado` (sem buffer)
+    // de cada sessão que já existiu, para o LED da dock não voltar para
+    // "nunca aberta" só porque a aba fechou e reabriu (o processo pode
+    // continuar vivo no main o tempo todo). `PainelTerminal` pede isto uma
+    // vez no mount.
+    'terminal:consultar': () => {
+      if (!terminais) return
+      for (const s of terminais.estadoConhecido()) {
+        emitSoJanela({
+          kind: 'terminal-estado',
+          tipo: s.tipo,
+          vivo: s.vivo,
+          ...(s.codigoSaida !== undefined ? { codigoSaida: s.codigoSaida } : {})
+        })
+      }
+    },
 
     // --- Conversas (G.13, docs/G13-PALCO-NO-USO-REAL.md item 7) ---
     // Não é soLocal: valem pela mesa também — é o Jean autenticado ali
@@ -2509,7 +2525,8 @@ ${aviso.texto}`,
     'terminal:abrir',
     'terminal:escrever',
     'terminal:redimensionar',
-    'terminal:fechar'
+    'terminal:fechar',
+    'terminal:consultar'
   ])
 
   for (const canal of Object.keys(despacho)) {

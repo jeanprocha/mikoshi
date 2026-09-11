@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { TipoTerminal } from '../../../../shared/types'
+import type { Transporte } from '../../transporte/tipo'
 import { useTransporte } from '../../transporte/useTransporte'
 import { useTerminais, type InfoSessaoTerminal } from './useTerminais'
 import './terminal.css'
@@ -96,6 +97,37 @@ function tituloSessao(info: InfoSessaoTerminal): string {
   return 'nunca aberta'
 }
 
+/**
+ * Copiar/colar (G.13 §7 fase B): `navigator.clipboard` primeiro; o fallback
+ * do Electron (`transporte.lerAreaDeTransferencia`/`escreverAreaDeTransferencia`,
+ * preload) só entra se ele falhar (permissão negada, contexto sem gesto do
+ * usuário reconhecido — pode acontecer dentro de um `BrowserWindow`
+ * `transparent`/`alwaysOnTop` como este).
+ *
+ * Ctrl+V, Ctrl+Shift+V e o clique direito colam por aqui, com o paste
+ * nativo da textarea do xterm cancelado (ver o handler de teclas abaixo) —
+ * um caminho só, para nunca colar duas vezes.
+ */
+async function lerAreaDeTransferencia(transporte: Transporte): Promise<string> {
+  try {
+    const texto = await navigator.clipboard.readText()
+    if (texto) return texto
+  } catch {
+    // navigator.clipboard falhou — cai no fallback do Electron abaixo.
+  }
+  return transporte.lerAreaDeTransferencia?.() ?? ''
+}
+
+async function escreverAreaDeTransferencia(transporte: Transporte, texto: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(texto)
+    return
+  } catch {
+    // idem — fallback do Electron.
+  }
+  transporte.escreverAreaDeTransferencia?.(texto)
+}
+
 type PropsSessao = {
   tipo: TipoTerminal
   ativo: boolean
@@ -139,6 +171,60 @@ function SessaoTerminalView({ tipo, ativo, info }: PropsSessao): React.JSX.Eleme
 
     term.onData((dados) => transporte.escreverTerminal(tipo, dados))
 
+    // Copiar/colar (item 3c, G.13 §7 fase B) — ver o comentário grande de
+    // `lerAreaDeTransferencia`/`escreverAreaDeTransferencia` acima.
+    term.attachCustomKeyEventHandler((e) => {
+      // xterm chama este handler no keydown E no keyup — sem o filtro, cada
+      // combinação (e cada cópia) dispararia duas vezes.
+      if (e.type !== 'keydown') return true
+      if (!e.ctrlKey || e.altKey || e.metaKey) return true
+      const tecla = e.key.toLowerCase()
+
+      // Ctrl+Shift+C: copia sempre — a convenção de todo terminal, porque
+      // Ctrl+C sozinho já é SIGINT (abaixo).
+      if (e.shiftKey && tecla === 'c') {
+        const selecao = term.getSelection()
+        if (selecao) void escreverAreaDeTransferencia(transporte, selecao)
+        return false
+      }
+
+      // Ctrl+C: com seleção, copia e LIMPA a seleção — não interrompe nada,
+      // igual ao Windows Terminal. Sem seleção, segue pro shell como o
+      // Ctrl+C de sempre (SIGINT).
+      if (!e.shiftKey && tecla === 'c') {
+        const selecao = term.getSelection()
+        if (!selecao) return true
+        void escreverAreaDeTransferencia(transporte, selecao)
+        term.clearSelection()
+        return false
+      }
+
+      // Ctrl+V e Ctrl+Shift+V: colam sempre, por aqui e só por aqui. Deixado
+      // ao xterm, Ctrl+V vira o caractere ^V para o shell: o PowerShell local
+      // cola mesmo assim (o PSReadLine trata ^V como colar), mas o bash da VPS
+      // entende "inserir literal" e não cola nada. O `preventDefault` cancela
+      // o paste nativo da textarea do xterm, senão colaria duas vezes.
+      if (tecla === 'v') {
+        e.preventDefault()
+        void lerAreaDeTransferencia(transporte).then((texto) => {
+          if (texto) term.paste(texto)
+        })
+        return false
+      }
+
+      return true
+    })
+
+    // Clique direito cola — convenção de terminal no Windows; este
+    // componente não tem menu de contexto próprio para atrapalhar.
+    function aoContextMenu(e: MouseEvent): void {
+      e.preventDefault()
+      void lerAreaDeTransferencia(transporte).then((texto) => {
+        if (texto) term.paste(texto)
+      })
+    }
+    container.addEventListener('contextmenu', aoContextMenu)
+
     // O container pode nascer com largura 0 (a dock ainda terminando a
     // transição de abrir) — mede só depois do próximo frame.
     let vivo = true
@@ -150,6 +236,7 @@ function SessaoTerminalView({ tipo, ativo, info }: PropsSessao): React.JSX.Eleme
 
     return () => {
       vivo = false
+      container.removeEventListener('contextmenu', aoContextMenu)
       term.dispose()
       termRef.current = null
       fitRef.current = null

@@ -371,6 +371,7 @@ Uma gaveta lateral **dentro** do card MIKOSHI, à direita da conversa — não u
 - **O AGORA:** o estado dela agora (LED na cor do fio, `há mm:ss`, a instrução da fase ou o rótulo de status) e todos os controles que antes se espalhavam pelo cabeçalho — ouvindo, falando, dispositivo, nova conversa, fechar. A chave `interromper` aparece aqui quando algo está rodando.
 - **AVISOS:** só lembrete, aviso da Arquiteta e erro — com hora, LED dourado para lembrete e vermelho para erro. Ruído de sistema não entra.
 - **VPS:** o explorador de arquivos da VPS, só leitura: atalhos `projetos`/`atividades`/`backlog`, caminho clicável, lista com tamanho e data, e o visualizador. Nunca mostra `.ssh`, `.gnupg`, chaves ou tokens. Só existe no app local, nunca na mesa.
+- **terminal:** duas opções internas lado a lado, `local` (PowerShell do PC) e `vps` (`ssh` para a VPS), cada uma com um LED (verde viva, apagado nunca aberta/encerrada, vermelho erro). Cada uma é um terminal de verdade (xterm.js sobre um pseudo-terminal no processo principal), pintado com os tokens da ilha sobre fundo Mostrador, e fica montada ao trocar de opção para não perder a rolagem. Rodapé em pin com `shell local`/`ssh · vps` e a chave de perigo `encerrar`; encerrada, `abrir de novo`. É a única aba mais larga que 340px: `min(720px, 58%)` do card, porque um terminal com 40 colunas não serve. Fechar a aba não mata a sessão; fechar a sessão ou o app, sim. Só no app local; nada do que passa por ali vai para o log ou para a mesa.
 
 ### Vitrine
 

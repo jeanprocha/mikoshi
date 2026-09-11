@@ -11,6 +11,7 @@ import {
   IconeMenu,
   IconeSeta,
   IconeSino,
+  IconeTerminal,
   IconeVps
 } from './components/IconesConversas'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
@@ -200,6 +201,13 @@ type Props = {
      * mesma regra de `agora`/`avisos`.
      */
     vps?: React.ReactNode
+    /**
+     * G.13 §7 fase B (docs/G13-PALCO-NO-USO-REAL.md): a quinta aba da dock —
+     * o terminal embutido (`PainelTerminal`, local + VPS, cada um um
+     * pseudo-terminal de verdade). Mesma regra de `vps`: só a Ilha passa
+     * (canais só-locais), a mesa nunca vê o ícone.
+     */
+    terminal?: React.ReactNode
   }
 }
 
@@ -219,6 +227,16 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   const [busy, setBusy] = useState(false)
   const [activity, setActivity] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+  // G.13 §7 fase B: a largura da aba TERMINAL da dock é `min(720px, 58%)` do
+  // CARD inteiro (não só da coluna de mensagens) — medida aqui porque o CSS
+  // sozinho não dá: `.mk-dock-lateral` é o próprio elemento cuja largura
+  // está animando (0 → alvo) via `transition: width`, então uma % nele
+  // (ou no filho `.mk-dock-lateral-inner`) giraria atrás de um alvo que
+  // muda quadro a quadro. Medindo o card (estável — só a dock se move) e
+  // aplicando o pixel já calculado, a transição funciona exatamente como a
+  // das outras abas (mesma propriedade, 160ms).
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [larguraCard, setLarguraCard] = useState(0)
 
   // --- Conversas (G.13 item 7, docs/G13-PALCO-NO-USO-REAL.md §Onda 3) ---
   const [conversas, setConversas] = useState<ConversaResumo[]>([])
@@ -229,7 +247,9 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   // --- A dock lateral: conversas/avisos/o agora, cada uma uma aba. Fechada
   // por padrão; selecionar a aba já aberta fecha de novo (o pedido do Jean:
   // "se não tem nenhuma selecionada, ela se fecha"). ---
-  const [abaDock, setAbaDock] = useState<'conversas' | 'avisos' | 'agora' | 'vps' | null>(null)
+  const [abaDock, setAbaDock] = useState<
+    'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal' | null
+  >(null)
   /** O instante até onde os avisos já foram vistos — o selo do sino conta só o que chegou depois disso. */
   const [vistoAte, setVistoAte] = useState(0)
   const emsAvisos = dock?.avisos?.ems ?? []
@@ -237,22 +257,21 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   // chega nesse instante "já nasce visto" sem precisar de nenhum efeito
   // reagindo à lista. `vistoAte` só entra quando ela fecha (`definirAbaDock`
   // abaixo), e cobre o que chegou enquanto ela esteve aberta.
-  const avisosNaoLidos =
-    abaDock === 'avisos' ? 0 : emsAvisos.filter((em) => em > vistoAte).length
+  const avisosNaoLidos = abaDock === 'avisos' ? 0 : emsAvisos.filter((em) => em > vistoAte).length
 
   // Espelha `abaDock` num ref (mesmo motivo de `modeloRef`/`esforcoRef` mais
   // abaixo): o assinante de eventos monta uma vez só (deps `[]`) e precisa
   // saber, no instante em que uma conversa abre, se a dock estava na aba
   // avisos SEM ler um `abaDock` velho de fechadura (stale closure).
-  const abaDockRef = useRef<'conversas' | 'avisos' | 'agora' | 'vps' | null>(null)
+  const abaDockRef = useRef<'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal' | null>(null)
 
-  function definirAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps' | null): void {
+  function definirAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal' | null): void {
     if (abaDockRef.current === 'avisos' && aba !== 'avisos') setVistoAte(Date.now())
     abaDockRef.current = aba
     setAbaDock(aba)
   }
 
-  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps'): void {
+  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal'): void {
     definirAbaDock(abaDockRef.current === aba ? null : aba)
   }
 
@@ -502,6 +521,20 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
     if (visivel) bottomRef.current?.scrollIntoView()
   }, [items, activity, visivel])
 
+  // Mede o card para a largura da aba TERMINAL (ver o comentário de
+  // `larguraCard` acima) — ResizeObserver, não uma medição única: o palco
+  // pode reabrir numa resolução de tela diferente.
+  useEffect(() => {
+    const el = cardRef.current
+    if (!el) return
+    const observer = new ResizeObserver((entries) => {
+      const largura = entries[0]?.contentRect.width
+      if (largura) setLarguraCard(largura)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   function send(): void {
     const text = draft.trim()
     if (!text || busy) return
@@ -519,9 +552,15 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   if (!visivel) return null
 
   const haPendencia = items.some((i) => i.kind === 'tool' && i.state === 'pending')
+  // 340 (o mínimo das outras abas) evita a dock ficar mais ESTREITA que elas
+  // enquanto `larguraCard` ainda não foi medida (primeiro render).
+  const larguraDockTerminal = Math.max(340, Math.min(720, larguraCard * 0.58 || 720))
 
   return (
-    <div className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden">
+    <div
+      ref={cardRef}
+      className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden"
+    >
       {/* G.13 item 1 (docs/G13-PALCO-NO-USO-REAL.md): ouvindo/voz/falar/
           dispositivo/nova conversa/fechar mudaram de casa para o card O
           AGORA — aqui fica só a identidade (MIKOSHI) e o único estado que
@@ -587,7 +626,10 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
           <button
             onClick={() => alternarAbaDock('conversas')}
             className="mk-chave mk-chave-fantasma flex items-center"
-            style={{ padding: '6px', color: abaDock === 'conversas' ? 'var(--mk-ciano)' : undefined }}
+            style={{
+              padding: '6px',
+              color: abaDock === 'conversas' ? 'var(--mk-ciano)' : undefined
+            }}
             title="conversas"
           >
             <IconeConversas />
@@ -596,7 +638,10 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
             <button
               onClick={() => alternarAbaDock('avisos')}
               className="mk-chave mk-chave-fantasma relative flex items-center"
-              style={{ padding: '6px', color: abaDock === 'avisos' ? 'var(--mk-ciano)' : undefined }}
+              style={{
+                padding: '6px',
+                color: abaDock === 'avisos' ? 'var(--mk-ciano)' : undefined
+              }}
               title="avisos"
             >
               <IconeSino />
@@ -625,225 +670,262 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
               <IconeVps />
             </button>
           )}
+          {dock?.terminal && (
+            <button
+              onClick={() => alternarAbaDock('terminal')}
+              className="mk-chave mk-chave-fantasma flex items-center"
+              style={{
+                padding: '6px',
+                color: abaDock === 'terminal' ? 'var(--mk-ciano)' : undefined
+              }}
+              title="terminal"
+            >
+              <IconeTerminal />
+            </button>
+          )}
         </div>
       </header>
 
       <div className="flex flex-1 overflow-hidden">
         <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        <main className="flex-1 overflow-y-auto px-5 py-4">
-          <div className="mx-auto flex max-w-3xl flex-col gap-4">
-            {items.length === 0 && (
-              <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
-                diga &quot;Mikoshi&quot; ou escreva aqui
-              </p>
-            )}
+          <main className="flex-1 overflow-y-auto px-5 py-4">
+            <div className="mx-auto flex max-w-3xl flex-col gap-4">
+              {items.length === 0 && (
+                <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
+                  diga &quot;Mikoshi&quot; ou escreva aqui
+                </p>
+              )}
 
-            {items.map((item) => {
-              switch (item.kind) {
-                case 'user':
-                  // Item 3 (G.13): o balão dele, com dia e hora embaixo,
-                  // discreto e alinhado à direita como o próprio balão.
-                  return (
-                    <div
-                      key={item.id}
-                      className="mikoshi-materializar flex flex-col items-end gap-1"
-                    >
-                      <div className="mk-balao flex items-start gap-1.5 whitespace-pre-wrap">
-                        {item.porVoz && (
-                          <span style={{ opacity: 0.6, marginTop: '2px' }}>
-                            <IconeMicrofone />
-                          </span>
-                        )}
-                        <span>{item.text}</span>
-                      </div>
-                      {item.em != null && (
-                        <span className="mk-pin" style={{ fontSize: '11px' }}>
-                          {formatarDiaHora(item.em)}
-                        </span>
-                      )}
-                    </div>
-                  )
-                case 'assistant': {
-                  // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
-                  // Painel), não um balão com rabicho — a coluna de 132px do
-                  // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
-                  // a mesma leitura de máquina agora é um rodapé de uma linha
-                  // só, embaixo da prosa.
-                  const etiquetas = etiquetasFerramentas(item.ferramentas)
-                  const rodape = [formatarDiaHora(item.em), item.modelo?.replace(/^claude-/, '')]
-                    .filter((v): v is string => !!v)
-                    .concat(etiquetas)
-                  return (
-                    <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
-                      <div className="mk-fala">
-                        <Markdown text={item.text} />
-                        {!item.done && (
-                          <span className="animate-pulse" style={{ color: 'var(--mk-ciano)' }}>
-                            ▍
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
-                        style={{ fontSize: '11px' }}
-                      >
-                        {rodape.map((parte, i) => (
-                          <span key={i}>
-                            {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                            {parte}
-                          </span>
-                        ))}
-                        {item.duracaoMs != null && (
-                          <span style={{ opacity: 0.6 }}>
-                            {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                            {formatDuracao(item.duracaoMs)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )
-                }
-                case 'tool':
-                  if (pendenciasForaDoChat) {
-                    const rotulo =
-                      item.state === 'pending'
-                        ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
-                        : item.state === 'approved'
-                          ? '✓ permitido'
-                          : '✗ negado'
-                    const cor =
-                      item.state === 'pending'
-                        ? 'var(--mk-laranja)'
-                        : item.state === 'approved'
-                          ? 'var(--mk-verde)'
-                          : 'var(--mk-ocioso)'
+              {items.map((item) => {
+                switch (item.kind) {
+                  case 'user':
+                    // Item 3 (G.13): o balão dele, com dia e hora embaixo,
+                    // discreto e alinhado à direita como o próprio balão.
                     return (
-                      <div key={item.id} className="mikoshi-materializar flex items-center gap-2.5">
-                        <span
-                          className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
-                        />
-                        <span className="mk-pin" style={{ color: cor, fontSize: '12px' }}>
-                          {rotulo}
-                        </span>
+                      <div
+                        key={item.id}
+                        className="mikoshi-materializar flex flex-col items-end gap-1"
+                      >
+                        <div className="mk-balao flex items-start gap-1.5 whitespace-pre-wrap">
+                          {item.porVoz && (
+                            <span style={{ opacity: 0.6, marginTop: '2px' }}>
+                              <IconeMicrofone />
+                            </span>
+                          )}
+                          <span>{item.text}</span>
+                        </div>
+                        {item.em != null && (
+                          <span className="mk-pin" style={{ fontSize: '11px' }}>
+                            {formatarDiaHora(item.em)}
+                          </span>
+                        )}
+                      </div>
+                    )
+                  case 'assistant': {
+                    // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
+                    // Painel), não um balão com rabicho — a coluna de 132px do
+                    // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
+                    // a mesma leitura de máquina agora é um rodapé de uma linha
+                    // só, embaixo da prosa.
+                    const etiquetas = etiquetasFerramentas(item.ferramentas)
+                    const rodape = [formatarDiaHora(item.em), item.modelo?.replace(/^claude-/, '')]
+                      .filter((v): v is string => !!v)
+                      .concat(etiquetas)
+                    return (
+                      <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
+                        <div className="mk-fala">
+                          <Markdown text={item.text} />
+                          {!item.done && (
+                            <span className="animate-pulse" style={{ color: 'var(--mk-ciano)' }}>
+                              ▍
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
+                          style={{ fontSize: '11px' }}
+                        >
+                          {rodape.map((parte, i) => (
+                            <span key={i}>
+                              {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                              {parte}
+                            </span>
+                          ))}
+                          {item.duracaoMs != null && (
+                            <span style={{ opacity: 0.6 }}>
+                              {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                              {formatDuracao(item.duracaoMs)}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     )
                   }
-                  return (
-                    <div key={item.id} className="mikoshi-materializar">
-                      <ToolCard request={item.request} state={item.state} onRespond={respondTool} />
-                    </div>
-                  )
-                case 'note':
-                  // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
-                  return (
-                    <p
-                      key={item.id}
-                      className="mk-pin mikoshi-materializar text-center"
-                      style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
-                    >
-                      {item.em != null && <span style={{ opacity: 0.6 }}>{hora(item.em)} · </span>}
-                      {item.text}
-                    </p>
-                  )
-              }
-            })}
+                  case 'tool':
+                    if (pendenciasForaDoChat) {
+                      const rotulo =
+                        item.state === 'pending'
+                          ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
+                          : item.state === 'approved'
+                            ? '✓ permitido'
+                            : '✗ negado'
+                      const cor =
+                        item.state === 'pending'
+                          ? 'var(--mk-laranja)'
+                          : item.state === 'approved'
+                            ? 'var(--mk-verde)'
+                            : 'var(--mk-ocioso)'
+                      return (
+                        <div
+                          key={item.id}
+                          className="mikoshi-materializar flex items-center gap-2.5"
+                        >
+                          <span
+                            className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
+                          />
+                          <span className="mk-pin" style={{ color: cor, fontSize: '12px' }}>
+                            {rotulo}
+                          </span>
+                        </div>
+                      )
+                    }
+                    return (
+                      <div key={item.id} className="mikoshi-materializar">
+                        <ToolCard
+                          request={item.request}
+                          state={item.state}
+                          onRespond={respondTool}
+                        />
+                      </div>
+                    )
+                  case 'note':
+                    // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
+                    return (
+                      <p
+                        key={item.id}
+                        className="mk-pin mikoshi-materializar text-center"
+                        style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
+                      >
+                        {item.em != null && (
+                          <span style={{ opacity: 0.6 }}>{hora(item.em)} · </span>
+                        )}
+                        {item.text}
+                      </p>
+                    )
+                }
+              })}
 
-            {busy && activity && (
-              <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
-            )}
-            {busy && !activity && items[items.length - 1]?.kind === 'user' && (
-              <p className="mk-pin animate-pulse">pensando…</p>
-            )}
-            <div ref={bottomRef} />
-          </div>
-        </main>
+              {busy && activity && (
+                <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
+              )}
+              {busy && !activity && items[items.length - 1]?.kind === 'user' && (
+                <p className="mk-pin animate-pulse">pensando…</p>
+              )}
+              <div ref={bottomRef} />
+            </div>
+          </main>
 
-        <footer className="px-5 py-3" style={{ borderTop: '1px solid var(--mk-painel-borda)' }}>
-          {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
+          <footer className="px-5 py-3" style={{ borderTop: '1px solid var(--mk-painel-borda)' }}>
+            {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
             com os dois no mesmo ponto, um duplo clique no envio interrompia o
             próprio turno. */}
-          {busy && (
-            <div className="mx-auto mb-2 flex max-w-3xl justify-center">
+            {busy && (
+              <div className="mx-auto mb-2 flex max-w-3xl justify-center">
+                <button
+                  onClick={() => transporte.interrupt()}
+                  className="mk-chave mk-chave-perigo flex items-center gap-1.5"
+                >
+                  <IconeParar />
+                  interromper
+                </button>
+              </div>
+            )}
+            <div className="mx-auto flex max-w-3xl items-end gap-3">
+              {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
+              <textarea
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    send()
+                  }
+                }}
+                rows={Math.min(4, draft.split('\n').length)}
+                placeholder="fale, ou escreva aqui"
+                className="mk-campo flex-1 resize-none"
+              />
               <button
-                onClick={() => transporte.interrupt()}
-                className="mk-chave mk-chave-perigo flex items-center gap-1.5"
+                onClick={send}
+                disabled={!draft.trim() || busy}
+                className="mk-chave mk-chave-acao"
               >
-                <IconeParar />
-                interromper
+                Enviar
               </button>
             </div>
-          )}
-          <div className="mx-auto flex max-w-3xl items-end gap-3">
-            {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  send()
-                }
-              }}
-              rows={Math.min(4, draft.split('\n').length)}
-              placeholder="fale, ou escreva aqui"
-              className="mk-campo flex-1 resize-none"
-            />
-            <button
-              onClick={send}
-              disabled={!draft.trim() || busy}
-              className="mk-chave mk-chave-acao"
-            >
-              Enviar
-            </button>
-          </div>
-        </footer>
-      </div>
+          </footer>
+        </div>
 
-      {/* A dock lateral (o pedido do Jean): conversas/avisos/o agora, cada
+        {/* A dock lateral (o pedido do Jean): conversas/avisos/o agora, cada
           uma uma aba — padrão fechada (`abaDock` null), a largura anima
           entre 0 e 340px (ilha.css/main.css: `.mk-dock-lateral`). Abre
           DENTRO do card, ao lado da coluna do chat (que encolhe, `min-w-0`
           acima) — nunca por cima dela. Sempre montada (não só quando
           `abaDock` existe) para a transição de largura ter algo para animar
           ao fechar; o conteúdo em si só é montado com uma aba selecionada. */}
-      <aside className={`mk-dock-lateral ${abaDock ? 'mk-dock-lateral-aberta' : ''}`}>
-        <div className="mk-dock-lateral-inner">
-          {abaDock && (
-            <>
-              <div className="mk-dock-lateral-cabecalho">
-                <span className="mk-serigrafia" style={{ opacity: 1 }}>
-                  {ROTULO_DOCK[abaDock]}
-                </span>
-              </div>
-              <div className="mk-dock-lateral-corpo">
-                {abaDock === 'conversas' && (
-                  <ListaDeConversas
-                    conversas={conversas}
-                    ativa={conversaAtiva}
-                    onAbrir={(sessionId) => transporte.abrirConversa(sessionId)}
-                    onRenomear={(sessionId, titulo) => transporte.renomearConversa(sessionId, titulo)}
-                    onAgrupar={(sessionId, grupo) => transporte.agruparConversa(sessionId, grupo)}
-                  />
-                )}
-                {abaDock === 'avisos' && dock?.avisos?.conteudo}
-                {abaDock === 'agora' && dock?.agora}
-                {abaDock === 'vps' && dock?.vps}
-              </div>
-            </>
-          )}
-        </div>
-      </aside>
+        <aside
+          className={`mk-dock-lateral ${abaDock ? 'mk-dock-lateral-aberta' : ''}`}
+          // A aba TERMINAL pede mais espaço que as outras 340px fixos (ver o
+          // comentário de `larguraDockTerminal` acima) — `style` inline em vez
+          // de classe: sobrepõe `.mk-dock-lateral-aberta{width:340px}` sem
+          // guerra de especificidade, e SOME sozinho (volta ao 340px da
+          // classe) assim que `abaDock` deixa de ser 'terminal'.
+          style={abaDock === 'terminal' ? { width: larguraDockTerminal } : undefined}
+        >
+          <div
+            className="mk-dock-lateral-inner"
+            style={abaDock === 'terminal' ? { width: larguraDockTerminal } : undefined}
+          >
+            {abaDock && (
+              <>
+                <div className="mk-dock-lateral-cabecalho">
+                  <span className="mk-serigrafia" style={{ opacity: 1 }}>
+                    {ROTULO_DOCK[abaDock]}
+                  </span>
+                </div>
+                <div className="mk-dock-lateral-corpo">
+                  {abaDock === 'conversas' && (
+                    <ListaDeConversas
+                      conversas={conversas}
+                      ativa={conversaAtiva}
+                      onAbrir={(sessionId) => transporte.abrirConversa(sessionId)}
+                      onRenomear={(sessionId, titulo) =>
+                        transporte.renomearConversa(sessionId, titulo)
+                      }
+                      onAgrupar={(sessionId, grupo) => transporte.agruparConversa(sessionId, grupo)}
+                    />
+                  )}
+                  {abaDock === 'avisos' && dock?.avisos?.conteudo}
+                  {abaDock === 'agora' && dock?.agora}
+                  {abaDock === 'vps' && dock?.vps}
+                  {abaDock === 'terminal' && dock?.terminal}
+                </div>
+              </>
+            )}
+          </div>
+        </aside>
       </div>
     </div>
   )
 }
 
 /** A serigrafia do cabeçalho da dock, uma por aba (App.tsx, a dock lateral). */
-const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'agora' | 'vps', string> = {
+const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal', string> = {
   conversas: 'CONVERSAS',
   avisos: 'AVISOS',
   agora: 'O AGORA',
-  vps: 'VPS'
+  vps: 'VPS',
+  terminal: 'TERMINAL'
 }
 
 /** Rótulo da seção "sem grupo" — nunca uma `tag` de verdade, só a chave interna de agrupamento local. */
@@ -929,149 +1011,149 @@ function ListaDeConversas({
         </p>
       )}
 
-        {nomesDeGrupo.map((chave) => {
-          const itensDoGrupo = grupos.get(chave) ?? []
-          const fechado = gruposFechados.has(chave)
-          const rotulo = chave === SEM_GRUPO ? 'sem grupo' : chave
-          return (
-            <div key={chave} className="mb-1">
-              <button className="mk-lista-grupo-cabecalho" onClick={() => alternarGrupo(chave)}>
-                <IconeSeta
-                  className={`mk-lista-grupo-seta ${fechado ? 'mk-lista-grupo-seta-fechada' : ''}`}
-                />
-                <span className="mk-serigrafia" style={{ fontSize: '10px' }}>
-                  {rotulo.toUpperCase()}
-                </span>
-                <span className="mk-pin" style={{ fontSize: '10px' }}>
-                  {itensDoGrupo.length}
-                </span>
-              </button>
+      {nomesDeGrupo.map((chave) => {
+        const itensDoGrupo = grupos.get(chave) ?? []
+        const fechado = gruposFechados.has(chave)
+        const rotulo = chave === SEM_GRUPO ? 'sem grupo' : chave
+        return (
+          <div key={chave} className="mb-1">
+            <button className="mk-lista-grupo-cabecalho" onClick={() => alternarGrupo(chave)}>
+              <IconeSeta
+                className={`mk-lista-grupo-seta ${fechado ? 'mk-lista-grupo-seta-fechada' : ''}`}
+              />
+              <span className="mk-serigrafia" style={{ fontSize: '10px' }}>
+                {rotulo.toUpperCase()}
+              </span>
+              <span className="mk-pin" style={{ fontSize: '10px' }}>
+                {itensDoGrupo.length}
+              </span>
+            </button>
 
-              {!fechado &&
-                itensDoGrupo.map((c) => (
-                  <div
-                    key={c.sessionId}
-                    className={`mk-lista-item ${c.sessionId === ativa ? 'mk-lista-item-ativa' : ''}`}
-                    onClick={() => renomeando !== c.sessionId && onAbrir(c.sessionId)}
-                  >
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      {renomeando === c.sessionId ? (
-                        <input
-                          autoFocus
-                          className="mk-campo"
-                          style={{ padding: '4px 8px', fontSize: '13px' }}
-                          value={tituloDraft}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setTituloDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') confirmarRenomear(c.sessionId)
-                            if (e.key === 'Escape') setRenomeando(null)
-                          }}
-                          onBlur={() => confirmarRenomear(c.sessionId)}
-                        />
-                      ) : (
-                        <span
-                          className="overflow-hidden text-ellipsis whitespace-nowrap"
-                          style={{ fontSize: '14px', color: 'var(--mk-texto)' }}
-                        >
-                          {c.titulo}
-                        </span>
-                      )}
-                      <span className="mk-pin" style={{ fontSize: '11px' }}>
-                        {haQuanto(c.atualizadaEm)}
-                      </span>
-                    </div>
-
-                    <button
-                      className="mk-chave mk-chave-fantasma flex items-center"
-                      style={{ padding: '4px' }}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setMovendoGrupo(null)
-                        setMenuAberto((prev) => (prev === c.sessionId ? null : c.sessionId))
-                      }}
-                      title="opções"
-                    >
-                      <IconeMenu />
-                    </button>
-
-                    {menuAberto === c.sessionId && (
-                      <div
-                        className="mk-cartao mk-lista-item-menu"
+            {!fechado &&
+              itensDoGrupo.map((c) => (
+                <div
+                  key={c.sessionId}
+                  className={`mk-lista-item ${c.sessionId === ativa ? 'mk-lista-item-ativa' : ''}`}
+                  onClick={() => renomeando !== c.sessionId && onAbrir(c.sessionId)}
+                >
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    {renomeando === c.sessionId ? (
+                      <input
+                        autoFocus
+                        className="mk-campo"
+                        style={{ padding: '4px 8px', fontSize: '13px' }}
+                        value={tituloDraft}
                         onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setTituloDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') confirmarRenomear(c.sessionId)
+                          if (e.key === 'Escape') setRenomeando(null)
+                        }}
+                        onBlur={() => confirmarRenomear(c.sessionId)}
+                      />
+                    ) : (
+                      <span
+                        className="overflow-hidden text-ellipsis whitespace-nowrap"
+                        style={{ fontSize: '14px', color: 'var(--mk-texto)' }}
                       >
-                        {movendoGrupo === c.sessionId ? (
-                          <>
-                            {gruposExistentes.map((g) => (
-                              <button
-                                key={g}
-                                className="mk-lista-item-menu-opcao"
-                                onClick={() => {
-                                  onAgrupar(c.sessionId, g)
-                                  setMenuAberto(null)
-                                  setMovendoGrupo(null)
-                                }}
-                              >
-                                {g}
-                              </button>
-                            ))}
-                            <div className="flex items-center gap-1 px-1 py-1">
-                              <input
-                                autoFocus
-                                className="mk-campo flex-1"
-                                style={{ padding: '4px 6px', fontSize: '12px' }}
-                                placeholder="novo grupo…"
-                                value={grupoNovoDraft}
-                                onChange={(e) => setGrupoNovoDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' && grupoNovoDraft.trim()) {
-                                    onAgrupar(c.sessionId, grupoNovoDraft.trim())
-                                    setGrupoNovoDraft('')
-                                    setMenuAberto(null)
-                                    setMovendoGrupo(null)
-                                  }
-                                }}
-                              />
-                            </div>
-                            {c.grupo && (
-                              <button
-                                className="mk-lista-item-menu-opcao"
-                                onClick={() => {
-                                  onAgrupar(c.sessionId, null)
-                                  setMenuAberto(null)
-                                  setMovendoGrupo(null)
-                                }}
-                              >
-                                tirar do grupo
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <>
+                        {c.titulo}
+                      </span>
+                    )}
+                    <span className="mk-pin" style={{ fontSize: '11px' }}>
+                      {haQuanto(c.atualizadaEm)}
+                    </span>
+                  </div>
+
+                  <button
+                    className="mk-chave mk-chave-fantasma flex items-center"
+                    style={{ padding: '4px' }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setMovendoGrupo(null)
+                      setMenuAberto((prev) => (prev === c.sessionId ? null : c.sessionId))
+                    }}
+                    title="opções"
+                  >
+                    <IconeMenu />
+                  </button>
+
+                  {menuAberto === c.sessionId && (
+                    <div
+                      className="mk-cartao mk-lista-item-menu"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {movendoGrupo === c.sessionId ? (
+                        <>
+                          {gruposExistentes.map((g) => (
                             <button
+                              key={g}
                               className="mk-lista-item-menu-opcao"
-                              onClick={() => iniciarRenomear(c)}
+                              onClick={() => {
+                                onAgrupar(c.sessionId, g)
+                                setMenuAberto(null)
+                                setMovendoGrupo(null)
+                              }}
                             >
-                              renomear
+                              {g}
                             </button>
+                          ))}
+                          <div className="flex items-center gap-1 px-1 py-1">
+                            <input
+                              autoFocus
+                              className="mk-campo flex-1"
+                              style={{ padding: '4px 6px', fontSize: '12px' }}
+                              placeholder="novo grupo…"
+                              value={grupoNovoDraft}
+                              onChange={(e) => setGrupoNovoDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && grupoNovoDraft.trim()) {
+                                  onAgrupar(c.sessionId, grupoNovoDraft.trim())
+                                  setGrupoNovoDraft('')
+                                  setMenuAberto(null)
+                                  setMovendoGrupo(null)
+                                }
+                              }}
+                            />
+                          </div>
+                          {c.grupo && (
                             <button
                               className="mk-lista-item-menu-opcao"
                               onClick={() => {
-                                setGrupoNovoDraft('')
-                                setMovendoGrupo(c.sessionId)
+                                onAgrupar(c.sessionId, null)
+                                setMenuAberto(null)
+                                setMovendoGrupo(null)
                               }}
                             >
-                              mover para grupo…
+                              tirar do grupo
                             </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-            </div>
-          )
-        })}
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            className="mk-lista-item-menu-opcao"
+                            onClick={() => iniciarRenomear(c)}
+                          >
+                            renomear
+                          </button>
+                          <button
+                            className="mk-lista-item-menu-opcao"
+                            onClick={() => {
+                              setGrupoNovoDraft('')
+                              setMovendoGrupo(c.sessionId)
+                            }}
+                          >
+                            mover para grupo…
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+          </div>
+        )
+      })}
     </div>
   )
 }

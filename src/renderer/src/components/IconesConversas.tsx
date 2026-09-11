@@ -91,3 +91,17 @@ export function IconeVps(props: Props): React.JSX.Element {
     </Svg>
   )
 }
+
+/**
+ * Abre a dock de TERMINAL (G.13 §7 fase B, docs/G13-PALCO-NO-USO-REAL.md) —
+ * o prompt `>_`, sem moldura de tela: o mesmo traço econômico dos vizinhos
+ * (menu, seta) — não uma janela de terminal em miniatura.
+ */
+export function IconeTerminal(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M3 4.5l4 3.5-4 3.5" />
+      <path d="M9 12.5h4" />
+    </Svg>
+  )
+}

@@ -23,6 +23,10 @@
  *     ignora sessão morta e engole a corrida (`resize` lançando); fechar
  *     mata; saída do processo (`onExit`) vira estado não-vivo com código;
  *     `encerrarTudo` mata as duas; `spawn` lançando vira `erro`, não exceção.
+ *  6. Processo antigo que ainda fala (bytes ou `onExit` tardios) depois de a
+ *     sessão renascer não suja nem mata a sessão nova do mesmo tipo.
+ *  7. `estadoConhecido` (G.13 §7 fase B — `terminal:consultar`): só sessões
+ *     que já existiram, sem buffer.
  *
  * Rode com `npm run test:terminais`.
  */
@@ -63,6 +67,18 @@ const {
   TETO_ESCRITA,
   JANELA_COALESCENCIA_MS
 } = await import(pathToFileURL(bundlar('src/main/terminais.ts', 'terminais')).href)
+
+function criarGerente(overrides = {}) {
+  return new GerenciadorTerminais({
+    spawnPty: () => criarPtyDuble().pty,
+    pastaUsuario: 'C:/Users/jean',
+    hostVps: () => 'mikoshi',
+    envBase: { PATH: dir },
+    onSaida: () => {},
+    onEstado: () => {},
+    ...overrides
+  })
+}
 
 let falhas = 0
 function ok(condicao, descricao) {
@@ -367,6 +383,28 @@ console.log('\n6. Processo antigo que ainda fala depois de a sessão renascer')
   ok(gerente.estado('local').vivo, 'um onExit tardio do antigo não mata a sessão nova')
   gerente.abrir('local', 80, 24)
   ok(!(estados.at(-1)?.buffer ?? '').includes('bytes-tardios'), 'e não entram no buffer reapresentado')
+  gerente.encerrarTudo()
+}
+
+console.log('\n7. estadoConhecido — só sessões que já existiram, sem buffer')
+{
+  const gerente = criarGerente()
+  ok(gerente.estadoConhecido().length === 0, 'nada aberto ainda: lista vazia (não inventa "nunca aberta")')
+
+  gerente.abrir('local', 80, 24)
+  const s1 = gerente.estadoConhecido()
+  ok(s1.length === 1 && s1[0].tipo === 'local' && s1[0].vivo === true, `só local, vivo: ${JSON.stringify(s1)}`)
+  ok(!('buffer' in s1[0]), 'sem buffer — terminal:consultar nunca reidrata conteúdo')
+
+  gerente.abrir('vps', 80, 24)
+  gerente.fechar('vps')
+  const s2 = gerente.estadoConhecido()
+  ok(s2.length === 2, 'as duas aparecem depois de abrir as duas')
+  const vps = s2.find((s) => s.tipo === 'vps')
+  ok(vps?.vivo === false && vps?.codigoSaida === 0, `vps encerrada aparece com o código: ${JSON.stringify(vps)}`)
+  const local = s2.find((s) => s.tipo === 'local')
+  ok(local?.vivo === true, 'local continua vivo, sem mexer no que já não mudou')
+
   gerente.encerrarTudo()
 }
 

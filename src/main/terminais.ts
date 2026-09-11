@@ -196,6 +196,27 @@ export class GerenciadorTerminais {
     return { vivo: s?.vivo ?? false, codigoSaida: s?.codigoSaida }
   }
 
+  /**
+   * Uma entrada por sessão que JÁ EXISTIU (`abrir` foi chamado ao menos uma
+   * vez) — nunca inventa uma entrada para um `tipo` nunca aberto, ao
+   * contrário de `estado()` acima, que devolve `{vivo:false}` tanto para
+   * "nunca aberto" quanto para "encerrado" (a distinção não importava para
+   * quem só queria saber "está vivo agora?"). Usado por `terminal:consultar`
+   * (G.13 §7 fase B, docs/G13-PALCO-NO-USO-REAL.md): a dock lateral do chat
+   * remonta o painel toda vez que a aba fecha e reabre (ou troca para outra
+   * aba e volta) — sem isto o LED de uma sessão que continua viva no main
+   * voltava para "nunca aberta" na hora de reabrir a aba, mesmo sem o
+   * processo ter morrido. Sem buffer: só estado, nunca conteúdo — `abrir`
+   * continua sendo o único caminho para reidratar o que a sessão escreveu.
+   */
+  estadoConhecido(): Array<{ tipo: TipoTerminal; vivo: boolean; codigoSaida?: number }> {
+    return [...this.sessoes.entries()].map(([tipo, s]) => ({
+      tipo,
+      vivo: s.vivo,
+      codigoSaida: s.codigoSaida
+    }))
+  }
+
   abrir(tipo: TipoTerminal, cols: number, rows: number): void {
     if (!tipoTerminalValido(tipo) || !dimensaoValida(cols) || !dimensaoValida(rows)) return
     const s = this.sessao(tipo)
