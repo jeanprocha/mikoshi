@@ -52,3 +52,43 @@ O que esperar de cada etapa está na §2; o comentário para reprovar o plano es
 
 ## 4. O que anotar durante o teste
 Cada "esperar" que não bater é um achado para a próxima rodada. Os pontos que mais interessam: a frase falada no gate (bastou? soou natural?), o tempo entre a Arquiteta parar e você ser avisado, se o plano refeito honrou o comentário, e o que faltou no `REVIEW.md` e no backlog.
+
+## 5. Instrumentação
+
+Regra do Jean que vale aqui: "no Windows, o mais leve possível; medição só na VPS." Por isso a instrumentação inteira é LOG — linhas com campos a mais em eventos que já existiam, ou eventos novos baratos nos saltos do fluxo (`~/Mikoshi/logs/<data>.jsonl`, `AuditLog` — `src/main/logger.ts`). Nenhum timer novo, nenhum poll novo. Nunca loga o TEXTO do pedido, da pergunta, do comentário ou da frase — só tamanhos, tipos, ids e horas. Quem MONTA a linha do tempo e confere o roteiro é um script à parte, `scripts/validar-fluxo.mjs`, sob demanda — o mesmo desenho de `scripts/analisar-turnos.mjs` (G.15 0).
+
+### Os 13 saltos e o evento de cada um
+
+| # | Salto | Evento | Onde |
+|---|---|---|---|
+| 1 | pedido chegou | `fluxo-pedido` (novo) — `apelido`, `tamanhoPedido` | `ferramentas.ts`, `entregar_a_arquiteta` |
+| 2 | sessão da Arquiteta subiu | `arquiteta-sessao` (já existia) — `apelido`, `id` | `trabalho.ts`, `case 'sessao'` (canal arquiteta) |
+| 3 | transição do resumo | `fluxo-atividade` (novo) — `apelido`, `slug`, `estado`, `fases`, `faseEmCurso`, `tentativa` | `trabalho.ts`, `case 'atividade'` |
+| 4 | SPEC.md / PLAN.md | `fluxo-spec` / `fluxo-plano` (novos, `gateN`) — mesma transição `spec → aguardando-ok` | `trabalho.ts`, `case 'atividade'` (reusa `novosEventos` de `diferencaDeResumos`, sem duplicar a lógica) |
+| 5 | pergunta chegou ao PC | `arquiteta-perguntou` (enriquecido) — + `em` (VPS), `chegouEm` (PC), `temFrase` | `trabalho.ts`, `case 'pergunta'` |
+| 6 | a Mikoshi FALOU a frase | `fluxo-frase-falada` (novo) — `apelido`, `tipo`, `atrasoMs`, `fonte: 'arquiteta'\|'banco'`, `silenciada` | `index.ts`, `aoPerguntar`/`aoAvisar` |
+| 7 | gate na tela | `ui-observado` (`[obs] gate:aberto apelido=<apelido> slug=<slug ou ->`, virado evento por `index.ts`) | `BarraDecisaoPlano.tsx`, no mount |
+| 8 | decisão (aprovar/reprovar) | `fluxo-decisao` (novo) — `apelido`, `decisao`, `tamanhoComentario`, `atrasoDesdePerguntaMs`, `via: 'tela'\|'voz'` | `index.ts` (`arquiteta:decidir-plano`) e `ferramentas.ts` (`responder_a_arquiteta`) |
+| 9 | Arquiteta leu a resposta | `arquiteta-seguiu` (enriquecido) — + `em` (VPS, já carimbado por `enviar()` na ponte — nada mudou do lado da VPS) | `trabalho.ts`, `case 'resposta'` |
+| 10 | plano refeito (gate ≥ 2) | `fluxo-plano-refeito` (novo) — `apelido`, `slug`, `gateN` | `trabalho.ts`, `case 'atividade'` (mesmo laço do salto 4) |
+| 11 | fase iniciada/concluída/reaberta | `fluxo-fase` (novo) — `apelido`, `slug`, `tipo`, `numero`, `tentativa` | `trabalho.ts`, `case 'atividade'` (mesmo laço) |
+| 12 | review final | `fluxo-review` (novo) — `apelido`, `slug` (só quando `revisar_mudanca` roda com `tipo: 'final'`) | `trabalho.ts`, `case 'ferramenta-inicio'` (canal arquiteta) |
+| 13 | conclusão / backlog / memória | `arquiteta-avisou` (enriquecido, + `slug`/`em`), `fluxo-backlog` (novo), `fluxo-memoria` (novo, + `apelido`/`arquivo`) | `trabalho.ts` (`entregarAviso`, `sincronizarAtividadesVivasDeUmProjeto`), `memoriaTrabalho.ts` |
+
+O custo do salto 13 não vem do `aviso` em si (`concluir_atividade`/`cancelar_atividade` não carregam `custoUsd`) — sai do `trabalho-turno-fim` mais próximo do mesmo `apelido`, que já loga `custoUsd` desde antes do G.16; o validador só olha os dois lado a lado na tabela.
+
+`ponte/ponte-arquiteta.mjs` **não precisou mudar**: todo `enviar()` já carimba `em` (o instante do fato, na VPS) em toda mensagem por padrão, então o salto 9 só precisou ler `msg.em`, que já viajava. Como nada foi tocado na ponte, **esta parte do G.16 não depende de reimplantação na VPS** — só de reabrir a Mikoshi com o `main` novo (item da §3 que ainda vale é o das OUTRAS frentes: `REVIEW.md`, o marcador de assumida).
+
+### O salto 7 (gate na tela) — fechado (2026-09-11, mudança à parte)
+
+O roteiro (G16, no pedido original) sugeria uma linha `console.info('[obs] gate:aberto apelido=…')` em `BarraDecisaoPlano.tsx` — permitido por ser renderer e ser só log. A rodada que escreveu o resto desta instrumentação trabalhou sob um território fechado (`src/main/index.ts`, `trabalho.ts`, `ferramentas.ts`, `memoriaTrabalho.ts`, `ponte/ponte-arquiteta.mjs`, mais os dois scripts novos e o `package.json`) para não colidir com as outras duas frentes rodando em paralelo (assumir/devolver, `REVIEW.md`) — `BarraDecisaoPlano.tsx` ficou de fora, e `scripts/validar-fluxo.mjs` cobria a ausência com um PROXY: considerava o gate "visível" no instante em que `arquiteta-perguntou` (tipo `gate-plano`) chegava — um limite inferior honesto, mas que não provava que a barra MONTOU de fato.
+
+Numa mudança à parte, `BarraDecisaoPlano.tsx` ganhou um `useEffect` no mount: `console.info('[obs] gate:aberto apelido=<apelido> slug=<slug ou ->')` (`gate.slug` vem de `GateDoPlano`, `-` quando ausente). `index.ts` (`console-message`) já convertia qualquer `[obs] ...` em `ui-observado` com `mensagem` — nada mudou ali. `scripts/validar-fluxo.mjs` passou a procurar `ui-observado` com `mensagem` começando por `gate:aberto apelido=<apelido>` como prova PRIMÁRIA do salto 7 (o monte de fato, não só a pergunta chegando); o proxy antigo (`arquiteta-perguntou` tipo `gate-plano`) continua valendo como fallback só para log de ANTES desta instrumentação, onde o `[obs]` nunca existiu. `ui-observado` não carrega `apelido` próprio (o evento do Electron só entrega o texto) — `filtrarLinhaDoTempo` casa pelo apelido DENTRO da `mensagem`. Provado por `scripts/testar-validar-fluxo.mjs`.
+
+### O validador — `npm run validar:fluxo -- <apelido> [AAAA-MM-DD] [--desde HH:MM] [--vps]`
+
+`scripts/validar-fluxo.mjs`: lê o log do dia, filtra pelo `apelido` (e por `--desde`, se dado), monta a linha do tempo dos eventos acima em ordem e imprime (a) uma tabela — hora e Δ desde o evento anterior — e (b) os 11 itens do roteiro §2 com ✓/✗ (pedido→atividade em <60s; SPEC antes do plano; frase do gate com atraso <3s e fonte `'arquiteta'`; gate visível na tela (`[obs] gate:aberto`, com o proxy antigo só de fallback para log sem a instrumentação); reprovar com comentário; plano refeito depois; aprovar; ≥1 fase concluída; review final; concluída; memória gravada). Sai `1` se algum item do roteiro falhar (ou, com `--vps`, se o backlog remoto não bater). Com `--vps`, faz UMA checagem só-leitura (`ls`/`cat` por `ssh -o BatchMode=yes mikoshi`) da pasta `~/backlog/<slug>` — nunca `node testar.mjs`. Sem dependência nova. `scripts/testar-validar-fluxo.mjs` (`npm run test:validar-fluxo`) prova a montagem e o checklist contra fixtures sintéticos, sem SSH nem app de verdade.
+
+### Status (2026-09-11, esta rodada)
+
+Implementado e provado a seco (`npm run test:validar-fluxo`, mais `test:gate-do-plano`/`test:aviso-direto`/`test:memoria-trabalho`/`test:linha-do-tempo` continuam verdes, `typecheck:node` e `electron-vite build` passam). Rodado contra o log real de hoje: para `dkt` monta a tabela do que já aconteceu (sessões, perguntas, avisos antigos) e marca ✗ nos 11 itens porque o log de hoje não tem NENHUM salto desta instrumentação nova (é tudo anterior a ela) — sem quebrar, como esperado; para `laboratorio` diz "nada deste apelido hoje" — a atividade do §1 ainda não foi pedida. **Ainda não foi testado ao vivo** contra uma atividade real conduzida com este código no ar — isso só acontece quando o Jean rodar o roteiro da §2. O salto 7 (gate na tela) foi fechado numa mudança à parte em 2026-09-11 — ver a nota logo abaixo da tabela.

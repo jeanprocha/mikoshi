@@ -77,7 +77,12 @@ export async function atualizarMemoriaDeTrabalho(
       viva,
       concluidas: concluidas.slice(0, CONCLUIDAS_NO_ARQUIVO)
     })
-    deps.memoria.escreverArquivoDeProjeto(apelido, conteudo)
+    const { arquivo } = deps.memoria.escreverArquivoDeProjeto(apelido, conteudo)
+    // G.16 (docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §5, salto 13): a
+    // memória do trabalho gravou sozinha — sem isto não havia como o
+    // validador confirmar que `atualizarMemoriaDeTrabalho` realmente rodou
+    // até o fim (só os erros eram logados, nunca o sucesso).
+    deps.log.write('fluxo-memoria', { apelido, arquivo })
   } catch (err) {
     deps.log.write('memoria-projeto-erro', { apelido, erro: String(err) })
   }

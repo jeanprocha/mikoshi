@@ -50,6 +50,18 @@ function BarraDecisaoPlano({ gate }: Props): React.JSX.Element {
     })
   }, [transporte, gate.apelido])
 
+  // G.16 §5, salto 7 ("gate na tela") — docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md:
+  // até aqui o validador só tinha um PROXY (a pergunta chegando ao PC), que
+  // prova um limite inferior mas não que a barra MONTOU de fato. `[obs]` é a
+  // migalha que `index.ts` (`console-message`) já sabe converter em
+  // `ui-observado` — mesma técnica que outras telas já usam, nenhum canal
+  // novo. Uma vez por MONTAGEM (a `key={gate.apelido}` de
+  // `VisualizadorDocumento.tsx` já garante isso: gate novo é componente
+  // novo), nunca por re-render.
+  useEffect(() => {
+    console.info(`[obs] gate:aberto apelido=${gate.apelido} slug=${gate.slug ?? '-'}`)
+  }, [gate.apelido, gate.slug])
+
   function decidir(decisao: 'aprovar' | 'reprovar'): void {
     const texto = comentario.trim()
     if (decisao === 'reprovar' && !texto) {
