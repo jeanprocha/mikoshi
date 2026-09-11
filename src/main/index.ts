@@ -25,6 +25,13 @@ import { AuditLog } from './logger'
 import { normalizar, detectarChamado } from './chamado'
 import { responder as responderConfirmacao } from './confirmacoes'
 import { EstadoSessao } from './estadoSessao'
+import {
+  PreferenciasService,
+  camposTravadosPorEnv,
+  modeloEfetivo,
+  especulacaoEfetiva,
+  backchannelEfetivo
+} from './preferencias'
 import { ComputadorService } from './computador'
 import { ContextoService } from './contexto'
 import { criarFerramentas } from './ferramentas'
@@ -106,7 +113,16 @@ const estadoPath = join(baseDir, 'estado.json')
 const lembretesPath = join(baseDir, 'lembretes.json')
 // [orb hiberna — 7.8.2] const hudConfigPath = join(baseDir, 'hud.json')
 const tokenTestePath = join(baseDir, 'teste-token.txt')
+/** G.14 onda 3 (docs/G14-AUDITORIA.md §11c): modelo/especulação/backchannel — o resto do que O AGORA e Ajustes controlavam (escuta, mudo, microfone, autostart, contexto) já tinha lugar; estes três só existiam como env var. */
+const preferenciasPath = join(baseDir, 'preferencias.json')
+const preferencias = new PreferenciasService(preferenciasPath)
 const auditoria = new AuditLog(logDir)
+// A env var sempre venceu (válvula de escape do Jean) — isto só deixa uma
+// marca no log de que uma preferência gravada está sendo ignorada agora,
+// para não virar mistério ("mudei na tela e não fez efeito nenhum").
+for (const [campo, travado] of Object.entries(camposTravadosPorEnv())) {
+  if (travado) auditoria.write('preferencia-ignorada-por-env', { campo })
+}
 // buscar_no_google (incidente do Athletico Paranaense, 2026-09-09): a chave
 // vive em ~/Mikoshi/serper-token.txt, lida uma vez por `buscaGoogle.ts`.
 const buscaGoogle = criarBuscaGoogle({ baseDir, log: auditoria })
@@ -411,6 +427,15 @@ function autostartLigado(): boolean {
   return existsSync(caminhoAtalhoInicializar())
 }
 
+/** G.14 onda 3: emite o par (preferências gravadas, campos travados por env) — a UI desenha travado com `title` explicando, nunca deixa o Jean mudar algo que a env var vai ignorar de qualquer jeito. */
+function emitPreferencias(): void {
+  emitToRenderer({
+    kind: 'preferencias',
+    preferencias: preferencias.atual(),
+    travados: camposTravadosPorEnv()
+  })
+}
+
 /** Só muda quando o Jean pede pela UI — nunca sozinho. */
 function definirAutostart(ligado: boolean): void {
   const atalho = caminhoAtalhoInicializar()
@@ -697,7 +722,12 @@ function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): v
 // bastante (um turno disparado ANTES de ele confirmar que terminou de
 // falar) para merecer uma saída rápida enquanto o Jean mede se compensa no
 // uso real, sem precisar editar código.
-const ESPECULACAO_LIGADA = process.env.MIKOSHI_ESPECULACAO !== '0'
+//
+// G.14 onda 3: agora também controlável pela aba CONFIGURAÇÃO
+// (`config:preferencias`) — `let`, não `const`, porque o canal recomputa este
+// valor em runtime (`especulacaoEfetiva`, preferencias.ts) sem reiniciar a
+// sessão; a env var continua acima disso tudo quando definida.
+let especulacaoLigada = especulacaoEfetiva(preferencias.atual())
 const especulacao = new EspeculacaoDeTurno({
   normalizar,
   podeDisparar: (texto) => !pareceInacabada(texto)
@@ -868,9 +898,10 @@ function medirDesperdicioEspeculacao(evt: MikoshiEvent): void {
 // motivo de especulacao.ts: testável sem subir o Electron.
 //
 // Liga por padrão; MIKOSHI_BACKCHANNEL=0 desliga sem rebuildar (mesmo
-// padrão de ESPECULACAO_LIGADA acima) — outra fala nova dela (por cima
+// padrão de especulacaoLigada acima) — outra fala nova dela (por cima
 // dele, sem ele ter pedido nada) que vale medir antes de virar permanente.
-const BACKCHANNEL_LIGADO = process.env.MIKOSHI_BACKCHANNEL !== '0'
+// G.14 onda 3: idem, `let` — a aba CONFIGURAÇÃO recomputa em runtime.
+let backchannelLigado = backchannelEfetivo(preferencias.atual())
 let proximoBackchannelId = 1
 let ultimaFraseBackchannel: string | null = null
 
@@ -905,7 +936,7 @@ async function falarBackchannel(): Promise<void> {
   if (!voz?.pronto) return
   const persona = carregarPersona(baseDir, sementeDir, auditoria)
   const decisao = decidirBackchannel({
-    ligado: BACKCHANNEL_LIGADO,
+    ligado: backchannelLigado,
     mudo,
     vozPronta: voz.pronto,
     discreto: contexto?.discreto ?? false,
@@ -1665,6 +1696,13 @@ ${aviso.texto}`,
       // memória e a persona, para um projeto registrado no meio do dia já
       // aparecer na próxima conversa sem reabrir o app.
       resumoProjetos: () => formatarSecaoProjetos(projetos.listar()),
+      // G.14 onda 3 (docs/G14-AUDITORIA.md §11c): o modelo fixo da aba
+      // CONFIGURAÇÃO (ou de MIKOSHI_MODEL, que continua mandando por cima —
+      // ver `modeloEfetivo`, preferencias.ts). Lido a CADA turno
+      // (`rotearPeloTexto` chama isto dentro de `send()`), não uma vez só no
+      // boot — é o que faz o Jean trocar de modelo na tela valer a partir do
+      // PRÓXIMO turno, sem reiniciar a sessão.
+      modeloFixo: () => modeloEfetivo(preferencias.atual()),
       emit: (evt) => {
         registrador?.observar(evt)
         acompanharTurno(evt)
@@ -1841,6 +1879,33 @@ ${aviso.texto}`,
       else contexto?.pausar()
       auditoria.write('contexto-percebendo', { ligado })
       emitToRenderer({ kind: 'contexto-percebendo', ligado })
+    },
+
+    // G.14 onda 3 (docs/G14-AUDITORIA.md §11c): a aba CONFIGURAÇÃO, seção
+    // CONVERSA. Não é só-local (CANAIS_SO_LOCAIS abaixo não integra) — vale
+    // pela mesa também.
+    'config:pedir-preferencias': () => {
+      emitPreferencias()
+    },
+
+    'config:preferencias': (payload) => {
+      if (!payload || typeof payload !== 'object') return
+      const p = payload as Record<string, unknown>
+      const parcial: Parameters<PreferenciasService['definir']>[0] = {}
+      if (p.modelo === 'auto' || p.modelo === 'haiku' || p.modelo === 'sonnet' || p.modelo === 'opus')
+        parcial.modelo = p.modelo
+      if (typeof p.especulacao === 'boolean') parcial.especulacao = p.especulacao
+      if (typeof p.backchannel === 'boolean') parcial.backchannel = p.backchannel
+      const novas = preferencias.definir(parcial)
+      // especulação/backchannel valem NA HORA (lidas ao vivo em cada ponto de
+      // checagem, ver o comentário de `especulacaoLigada`/`backchannelLigado`
+      // acima); o modelo fixo vale a partir do PRÓXIMO turno — `agent.ts`
+      // (`rotearPeloTexto`) lê `modeloEfetivo(preferencias.atual())` a cada
+      // `send()`, nenhum passo extra aqui.
+      especulacaoLigada = especulacaoEfetiva(novas)
+      backchannelLigado = backchannelEfetivo(novas)
+      auditoria.write('preferencias-alteradas', { ...novas })
+      emitPreferencias()
     },
 
     // --- A ilha (docs/G7.7-OVERLAY.md) — soLocal: não existe fora do Electron ---
@@ -2354,10 +2419,10 @@ ${aviso.texto}`,
       // bloco final do ambiente chega por 'voz:ambiente', ver o comentário
       // lá) — duas guardas de CUSTO antes de gastar STT num pedaço que só
       // serve para especular: `mudo` já desliga a escuta inteira (mesma
-      // guarda de 'voz:ambiente'), e sem `ESPECULACAO_LIGADA` não há nada que
+      // guarda de 'voz:ambiente'), e sem `especulacaoLigada` não há nada que
       // este pedaço possa disparar — "MIKOSHI_ESPECULACAO=0 desliga tudo"
       // inclui o custo NOVO desta entrega, não só o disparo em si.
-      if (ambiente && (mudo || !ESPECULACAO_LIGADA)) return
+      if (ambiente && (mudo || !especulacaoLigada)) return
       if (final) marcosVoz = { fimFalaEm: Date.now(), guardaMs }
       try {
         const r = await voz.transcreverParcial(
@@ -2370,9 +2435,9 @@ ${aviso.texto}`,
             emitToRenderer({ kind: 'voz-transcrito-parcial', texto: r.parcial })
             // G.10.9 (docs/G10-CONVERSA.md §10.9): o texto fixado estabilizou
             // (ou mudou, cancelando o que estava em voo) — ver especulacao.ts.
-            // ESPECULACAO_LIGADA já foi checada acima para `ambiente`; para o
+            // especulacaoLigada já foi checada acima para `ambiente`; para o
             // explícito ainda checa aqui (comportamento de sempre).
-            if (ESPECULACAO_LIGADA) {
+            if (especulacaoLigada) {
               const resultadoParcial = especulacao.avaliarParcial(id, r.parcial)
               if (resultadoParcial.tipo === 'disparar') {
                 if (ambiente) {
@@ -2452,7 +2517,7 @@ ${aviso.texto}`,
         // cortou o turno errado (dentro de `cancelarEspeculacao`), e o texto
         // CERTO segue pelo caminho normal logo abaixo, como se não houvesse
         // especulação nenhuma.
-        const resultadoEspeculacao: ResultadoFinal = ESPECULACAO_LIGADA
+        const resultadoEspeculacao: ResultadoFinal = especulacaoLigada
           ? especulacao.resolverFinal(id, texto)
           : { tipo: 'sem-especulacao' }
         if (resultadoEspeculacao.tipo === 'aproveitada') {
@@ -2494,7 +2559,7 @@ ${aviso.texto}`,
           // especulação desta fala em voo, não há como confirmar se ela
           // acertou. Mais seguro cancelar (calar o que já estava rodando)
           // do que deixar uma resposta não confirmada escapar pela boca dela.
-          if (ESPECULACAO_LIGADA) {
+          if (especulacaoLigada) {
             const pendente = especulacao.emVooAgora
             if (pendente?.audioId === id) {
               especulacao.descartar(id)
@@ -2568,7 +2633,7 @@ ${aviso.texto}`,
         // errado (dentro de `cancelarEspeculacao`), e o texto CERTO segue
         // pelo caminho normal abaixo, como se não houvesse especulação
         // nenhuma.
-        const resultadoEspeculacao: ResultadoFinal = ESPECULACAO_LIGADA
+        const resultadoEspeculacao: ResultadoFinal = especulacaoLigada
           ? especulacao.resolverFinal(id, texto)
           : { tipo: 'sem-especulacao' }
         const aproveitada = resultadoEspeculacao.tipo === 'aproveitada'
@@ -2660,7 +2725,7 @@ ${aviso.texto}`,
         // MESMA fala em voo, ela fica pendurada para sempre sem isto (nunca
         // mais chega um 'resolverFinal' para este `id`). Mesmo cuidado do
         // catch de 'voz:audio-parcial' (G.10.9) — sem falar nada na UI.
-        if (ESPECULACAO_LIGADA) {
+        if (especulacaoLigada) {
           const pendente = especulacao.emVooAgora
           if (pendente?.audioId === id) {
             especulacao.descartar(id)

@@ -8,6 +8,23 @@
   const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
   const cena = new URLSearchParams(location.search).get('cena') || 'trabalho'
   const nada = () => {}
+  // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 7): `?travado=modelo`
+  // simula o Jean com `MIKOSHI_MODEL` definida — o `<select>` de modelo da
+  // aba CONFIGURAÇÃO nasce desabilitado, com `title` explicando por quê. Sem
+  // o parâmetro, os três campos (modelo/especulação/backchannel) nascem
+  // livres — as duas cenas que `capturar.cjs` precisa para
+  // `trabalho-dock-configuracao.png` (travado) e `vazia-dock-configuracao.png`
+  // (livre).
+  const modeloTravadoPorEnv = new URLSearchParams(location.search).get('travado') === 'modelo'
+  let preferenciasAtuais = {
+    versao: 1,
+    modelo: modeloTravadoPorEnv ? 'sonnet' : 'auto',
+    especulacao: true,
+    backchannel: true
+  }
+  function travadosAtuais() {
+    return { modelo: modeloTravadoPorEnv, especulacao: false, backchannel: false }
+  }
 
   // G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): a pasta da atividade viva
   // "dkt" — mesmo projeto/título de `atividade()`, abaixo. `RAIZ_ATIVIDADES`
@@ -71,6 +88,21 @@
         resumo: { programa: 'Code.exe', titulo: 'mikoshi', discreto: false, emReuniao: false }
       }),
     definirContexto: nada,
+    // G.14 onda 3: a seção CONVERSA da aba CONFIGURAÇÃO — `definirPreferencias`
+    // respeita `travadosAtuais()` (nunca muda um campo travado, mesmo que
+    // chamado) e reemite o par inteiro, do mesmo jeito que `index.ts` faz.
+    pedirPreferencias: () =>
+      emitir({ kind: 'preferencias', preferencias: preferenciasAtuais, travados: travadosAtuais() }),
+    definirPreferencias: (parcial) => {
+      console.info('[stub] definirPreferencias', parcial)
+      const travados = travadosAtuais()
+      const proximo = { ...preferenciasAtuais }
+      if ('modelo' in parcial && !travados.modelo) proximo.modelo = parcial.modelo
+      if ('especulacao' in parcial && !travados.especulacao) proximo.especulacao = parcial.especulacao
+      if ('backchannel' in parcial && !travados.backchannel) proximo.backchannel = parcial.backchannel
+      preferenciasAtuais = proximo
+      emitir({ kind: 'preferencias', preferencias: preferenciasAtuais, travados })
+    },
     definirHoverJanela: nada,
     focarChat: nada,
     desfocarChat: nada,
@@ -280,25 +312,40 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     }
   }
 
+  // G.13 §6: uma atividade rodando fase de verdade (usada pela lista de
+  // `pedirAtividades`, abaixo, E pela captura da faixa "ao vivo" do
+  // cabeçalho — `window.__mikoshiForcarFaseEmCurso`, G.14 onda 3).
+  function laboratorioEmCurso() {
+    return {
+      projeto: 'laboratorio',
+      titulo: 'zerar o cache de sessão',
+      estado: 'executando',
+      ambiente: 'homolog',
+      fases: [
+        { numero: 1, nome: 'medir', estado: 'ok', tentativa: 1 },
+        { numero: 2, nome: 'limpar', estado: 'em-curso', tentativa: 1, instrucao: 'Zerar o cache de sessão em homologação e medir de novo.' },
+        { numero: 3, nome: 'validar', estado: 'pendente', tentativa: 1 }
+      ]
+    }
+  }
+
   // G.13 §6: a lista de `pedirAtividades` — dkt no gate do plano (a mesma
   // de `atividade()`, "esperando o seu ok") e laboratorio rodando uma fase,
   // para o card mostrar as duas cores de LED (laranja/dourado) e a fileira
   // expandida ter algo em curso de verdade quando selecionada.
   function atividadesLista() {
-    return [
-      atividade(),
-      {
-        projeto: 'laboratorio',
-        titulo: 'zerar o cache de sessão',
-        estado: 'executando',
-        ambiente: 'homolog',
-        fases: [
-          { numero: 1, nome: 'medir', estado: 'ok', tentativa: 1 },
-          { numero: 2, nome: 'limpar', estado: 'em-curso', tentativa: 1, instrucao: 'Zerar o cache de sessão em homologação e medir de novo.' },
-          { numero: 3, nome: 'validar', estado: 'pendente', tentativa: 1 }
-        ]
-      }
-    ]
+    return [atividade(), laboratorioEmCurso()]
+  }
+
+  // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): chamado pela
+  // captura headless (`capturar.cjs`) para a foto `*-cabecalho-ao-vivo.png`
+  // — emite `laboratorioEmCurso()` como a atividade ÚNICA (`vitrine.atividade`,
+  // o que a faixa "ao vivo" do cabeçalho lê), sem mexer em `atividade()`
+  // (dkt, "aguardando-ok"/todas as fases pendentes) — aquele é o cenário do
+  // gate do plano (`${cena}-plano-*`), e as duas atividades são
+  // independentes (`atividades`, plural, vs. `atividade`, singular).
+  window.__mikoshiForcarFaseEmCurso = () => {
+    emitir({ kind: 'atividade', resumo: laboratorioEmCurso() })
   }
 
   // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): 8 eventos sintéticos da

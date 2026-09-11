@@ -29,8 +29,18 @@ const DURACAO_ERRO_MS = 1800
  * mesmo vocabulário de eventos, mas um consumidor diferente com prioridades
  * e durações próprias — a ilha e o orb podem evoluir sem se atropelar, e o
  * hibernar do orb (7.7.5) não leva isto junto.
+ *
+ * G.14 onda 3 (docs/G14-AUDITORIA.md §11): `runtime` agora é um `Pick` (e
+ * opcional) — a mesa (`Mesa.tsx`) monta a MESMA faixa "ao vivo" do cabeçalho
+ * do chat (App.tsx) que a Ilha monta, mas não tem microfone
+ * (`useMikoshiRuntime` é exclusivo do Electron, docs/G9-CABINE.md §4 9.5).
+ * Sem `runtime`, `falando`/`gravando`/`escuta` contam como `false` — a mesa
+ * nunca lê "falando"/"ouvindo você" na própria linha de status, só o que os
+ * outros estados (pendência, erro, trabalho) já cobrem.
  */
-export function useStatusLinha(runtime: MikoshiRuntime): StatusLinha {
+export function useStatusLinha(
+  runtime?: Pick<MikoshiRuntime, 'falando' | 'gravando' | 'escuta'>
+): StatusLinha {
   const transporte = useTransporte()
   const [pendentes, setPendentes] = useState(0)
   const [ocupado, setOcupado] = useState(false)
@@ -94,8 +104,9 @@ export function useStatusLinha(runtime: MikoshiRuntime): StatusLinha {
   if (pendentes > 0)
     return { cor: 'laranja', pulsante: true, intenso: true, rotulo: 'esperando você' }
   if (emFinalizou) return { cor: 'verde', pulsante: true, intenso: false, rotulo: 'finalizou' }
-  if (runtime.falando) return { cor: corDeFundo, pulsante: true, intenso: false, rotulo: 'falando' }
-  if (runtime.gravando)
+  if (runtime?.falando)
+    return { cor: corDeFundo, pulsante: true, intenso: false, rotulo: 'falando' }
+  if (runtime?.gravando)
     return { cor: corDeFundo, pulsante: false, intenso: true, rotulo: 'ouvindo você' }
   if (ocupado)
     return {
@@ -106,6 +117,6 @@ export function useStatusLinha(runtime: MikoshiRuntime): StatusLinha {
     }
   if (trabalhando)
     return { cor: 'dourado', pulsante: false, intenso: false, rotulo: 'modo trabalho' }
-  if (runtime.escuta) return { cor: 'ciano', pulsante: false, intenso: false, rotulo: 'ouvindo' }
+  if (runtime?.escuta) return { cor: 'ciano', pulsante: false, intenso: false, rotulo: 'ouvindo' }
   return { cor: 'cinza', pulsante: false, intenso: false, rotulo: 'ociosa' }
 }

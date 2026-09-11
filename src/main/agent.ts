@@ -255,6 +255,18 @@ type AgentServiceOptions = {
   resumoProjetos?: () => string
   /** Injetável para teste seco (`scripts/testar-poda.mjs`): substitui `query()` do SDK por um dublê — mesmo padrão de `ConversaServiceOptions.queryFn` em conversa.ts. */
   queryFn?: typeof query
+  /**
+   * G.14 onda 3 (docs/G14-AUDITORIA.md §11c): o modelo fixo da aba
+   * CONFIGURAÇÃO (`preferencias.ts`, `modeloEfetivo`) — `null`/ausente quando
+   * é 'automático' (o roteador decide). Chamado a cada `send()` (dentro de
+   * `rotearPeloTexto`), nunca lido uma vez só: é o que deixa o Jean trocar de
+   * modelo na tela valer a partir do PRÓXIMO turno, sem reiniciar a sessão.
+   * `MIKOSHI_MODEL` (`MODELO_FIXO`, constante do módulo) continua funcionando
+   * sozinho quando este hook não é passado (compatibilidade com quem chama
+   * `AgentService` sem preferências — `scripts/testar-poda.mjs` e outros
+   * testes secos).
+   */
+  modeloFixo?: () => string | null
 }
 
 export class AgentService {
@@ -343,11 +355,18 @@ export class AgentService {
    *
    * Antes de aplicar o palpite, confere o teto do orçamento: passado de 90%
    * do mês, a escolha do roteador não importa — trava no Haiku (decisão do
-   * Jean, 2026-08-22). `MIKOSHI_MODEL` continua sendo a válvula de escape
-   * fora disso tudo, porque é uma decisão explícita e pontual do Jean.
+   * Jean, 2026-08-22). O modelo fixo (`MIKOSHI_MODEL` ou a preferência da aba
+   * CONFIGURAÇÃO, `this.opts.modeloFixo` — env sempre vence, ver
+   * `modeloEfetivo` em preferencias.ts) continua sendo a válvula de escape
+   * fora disso tudo, porque é uma decisão explícita do Jean.
    */
   private rotearPeloTexto(texto: string): void {
-    if (MODELO_FIXO) return
+    const fixo = this.opts.modeloFixo?.() ?? MODELO_FIXO ?? null
+    if (fixo) {
+      this.modeloFixadoPeloJean = true
+      this.trocaPendente = this.forcarModelo(fixo)
+      return
+    }
     const palpite = palpitarComplexidade(texto, this.opts.apelidosDeProjetos?.() ?? [])
     this.complexidadeAtual = palpite.complexidade
     this.modeloFixadoPeloJean = palpite.fixado
@@ -359,14 +378,54 @@ export class AgentService {
   /**
    * Escalada durante o turno: a ferramenta que ela decidiu usar diz a
    * dificuldade real da tarefa. Só sobe — descer no meio deixaria a resposta
-   * incoerente com o que já foi escrito.
+   * incoerente com o que já foi escrito. `modeloFixadoPeloJean` já cobre os
+   * dois jeitos de fixar o modelo (env ou preferência — ver `rotearPeloTexto`
+   * acima) e o "pediu capricho"/"pediu rapidez" de `palpitarComplexidade`.
    */
   private rotearPelaFerramenta(ferramenta: string): void {
-    if (MODELO_FIXO || this.modeloFixadoPeloJean) return
+    if (this.modeloFixadoPeloJean) return
     const nova = maiorComplexidade(this.complexidadeAtual, complexidadeDaFerramenta(ferramenta))
     if (nova === this.complexidadeAtual) return
     this.complexidadeAtual = nova
     this.trocaPendente = this.aplicarRoteamento(nova, `vai usar ${ferramenta}`)
+  }
+
+  /**
+   * Troca para um modelo FIXO (nunca decidido por `decidirRoteamento` — o
+   * Jean escolheu, ponto): mesmo mecanismo de troca a quente de
+   * `aplicarRoteamento` (`q.setModel`, log `troca-modelo`), mas sem esforço
+   * explícito algum — o mesmo comportamento que `MIKOSHI_MODEL` sempre teve
+   * (nunca aplicou `effort`, ver o comentário antigo de `MODELO_FIXO`). Só
+   * mexe se o modelo mudou de verdade — evita um `setModel` redundante a
+   * cada mensagem enquanto o Jean conversa com o mesmo modelo fixo.
+   */
+  private async forcarModelo(modelo: string): Promise<void> {
+    if (modelo === this.modeloAtual) return
+    const anterior = this.modeloAtual
+    this.modeloAtual = modelo
+    this.esforcoAtual = null
+    this.log.write('roteador', {
+      de: anterior,
+      para: modelo,
+      motivo: 'modelo fixo (env ou preferência do Jean)',
+      esforco: null
+    })
+    this.opts.emit({
+      kind: 'modelo-trocado',
+      modelo,
+      motivo: 'modelo fixo (env ou preferência do Jean)',
+      esforco: null
+    })
+    if (!this.q) return
+    const q = this.q
+    const inicio = Date.now()
+    try {
+      await q.setModel(modelo)
+    } catch (err) {
+      this.log.write('roteador-erro', { modelo, esforco: null, erro: String(err) })
+    } finally {
+      this.log.write('troca-modelo', { de: anterior, para: modelo, esforco: null, duracaoMs: Date.now() - inicio })
+    }
   }
 
   /**

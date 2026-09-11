@@ -36,58 +36,60 @@ function SeletorMicrofone({
 
   return (
     <div>
-      {erro && <p className="mb-2 text-xs text-red-400">{erro}</p>}
+      {/* G.14 onda 3, achado #64: reescrito com tokens `--mk-*` — era o único
+          componente do sistema ainda em zinc/cyan cru do Tailwind. */}
+      {erro && (
+        <p className="mk-pin mb-2" style={{ color: 'var(--mk-vermelho)' }}>
+          {erro}
+        </p>
+      )}
 
-      <div className="mb-3 flex flex-col gap-1">
-        {dispositivos.length === 0 && (
-          <p className="text-xs text-zinc-500">nenhum microfone encontrado</p>
-        )}
+      <div className="ilha-config-mic-lista">
+        {dispositivos.length === 0 && <p className="mk-pin">nenhum microfone encontrado</p>}
         {dispositivos.map((d) => {
           const ativo = atual ? d.label === atual : d.deviceId === 'default'
           return (
             <button
               key={d.deviceId}
               onClick={() => onEscolher(d.deviceId)}
-              className={`truncate rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                ativo
-                  ? 'bg-cyan-950 text-cyan-200 ring-1 ring-cyan-800'
-                  : 'text-zinc-400 hover:bg-zinc-800'
-              }`}
+              className={`ilha-config-mic-item ${ativo ? 'ilha-config-mic-item-ativo' : ''}`}
+              title={ativo ? 'microfone atual' : 'usar este microfone'}
             >
-              {ativo && <span className="mr-1">●</span>}
-              {d.label || `dispositivo ${d.deviceId.slice(0, 8)}`}
+              <span className={ativo ? 'mk-led mk-led-ciano' : 'mk-led'} />
+              <span className="ilha-config-mic-item-nome">
+                {d.label || `dispositivo ${d.deviceId.slice(0, 8)}`}
+              </span>
             </button>
           )
         })}
       </div>
 
-      <div>
-        <p className="mb-1 text-xs text-zinc-500">
+      <div className="ilha-config-mic-medidor-bloco">
+        <p className="ilha-config-texto">
           Fale para testar — a barra tem que se mexer (e ficar parada quando só o PC estiver
           tocando):
         </p>
-        <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
+        <div className="ilha-config-mic-medidor">
           <div
-            className={`h-full transition-all duration-75 ${
-              preenchido > 8 ? 'bg-cyan-500' : 'bg-zinc-600'
-            }`}
-            style={{ width: `${preenchido}%` }}
+            className="ilha-config-mic-medidor-preenchido"
+            style={{
+              width: `${preenchido}%`,
+              background: preenchido > 8 ? 'var(--mk-ciano)' : 'var(--mk-ocioso)'
+            }}
           />
         </div>
       </div>
 
-      <label className="mt-3 flex cursor-pointer items-start gap-2 border-t border-zinc-800 pt-2.5">
+      <label className="ilha-config-opcao ilha-config-mic-processamento" title="Desligado é o recomendado com fone: o cancelador de eco usa o som do PC como referência e pode deixá-lo entrar na gravação.">
         <input
           type="checkbox"
           checked={processamento}
           onChange={(e) => onAlternarProcessamento(e.target.checked)}
-          className="mt-0.5"
         />
-        <span className="text-xs leading-snug text-zinc-400">
-          Processamento do Chromium (eco, ruído, ganho)
-          <span className="block text-zinc-600">
-            Desligado é o recomendado com fone: o cancelador de eco usa o som do PC como referência
-            e pode deixá-lo entrar na gravação.
+        <span>
+          processamento do Chromium (eco, ruído, ganho)
+          <span className="ilha-config-mic-processamento-nota">
+            desligado é o recomendado com fone
           </span>
         </span>
       </label>

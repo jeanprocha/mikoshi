@@ -81,7 +81,8 @@
   background: var(--mk-mostrador);
   border: 1px solid var(--mk-painel-borda);
   font-family: var(--mk-dado);
-  font-size: 12.5px;
+  /* G.14 onda 3, achado #37-41: 12,5px não tem papel na escala — mono/leitura de máquina, degrau Pin. */
+  font-size: 11px;
   line-height: 1.5;
   color: var(--mk-rotulo);
   white-space: pre;

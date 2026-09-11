@@ -63,7 +63,9 @@
   border-left: 1px solid var(--mk-painel-borda);
   background: transparent;
   font-family: var(--mk-prosa);
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: 12px não tem papel na escala — prosa curta
+     sobe para o degrau Label (13px). */
+  font-size: 13px;
   color: var(--mk-discreto);
   cursor: pointer;
   transition:
@@ -191,7 +193,8 @@
   cursor: default;
 }
 .mk-espelho-chamada-texto {
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: prosa curta (nome/argumentos da chamada) — degrau Label. */
+  font-size: 13px;
   color: var(--mk-ciano);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -204,7 +207,8 @@
   border-radius: var(--mk-raio-tecla);
   background: var(--mk-mostrador);
   font-family: var(--mk-dado);
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: mono/leitura de máquina (saída de comando) — degrau Pin. */
+  font-size: 11px;
   color: var(--mk-rotulo);
   white-space: pre-wrap;
   overflow-x: auto;

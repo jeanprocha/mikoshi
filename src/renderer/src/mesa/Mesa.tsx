@@ -7,6 +7,9 @@ import ToolCard from '../components/ToolCard'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useVitrine } from '../ilha/useVitrine'
+import { useStatusLinha } from '../ilha/useStatusLinha'
+import { useRelogioDeFase } from '../ilha/useRelogioDeFase'
+import { montarFaixaAoVivo } from '../ilha/faixaAoVivo'
 import { useTrabalho } from '../ilha/useTrabalho'
 import { TransporteProvider } from '../transporte/TransporteProvider'
 import { useTransporte } from '../transporte/useTransporte'
@@ -413,6 +416,14 @@ function MesaAutenticada({ onRecusado }: { onRecusado: () => void }): React.JSX.
   const vitrine = useVitrine()
   const trabalho = useTrabalho()
   const cabine = useCabineMiniatura()
+  // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao
+  // vivo" do cabeçalho do chat (App.tsx) vale "na mesa também" — os MESMOS
+  // hooks que a Ilha usa (sem `runtime`: a mesa não tem microfone,
+  // `useStatusLinha` aceita a ausência — ver o comentário lá) e a MESMA
+  // fórmula (`faixaAoVivo.ts`), nunca uma segunda conta.
+  const status = useStatusLinha()
+  const relogio = useRelogioDeFase()
+  const faixaAoVivo = montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio.tempo)
 
   useEffect(() => {
     return transporte.onEvent((evt) => {
@@ -484,7 +495,7 @@ function MesaAutenticada({ onRecusado }: { onRecusado: () => void }): React.JSX.
         </aside>
 
         <main className="mesa-coluna mesa-centro">
-          <App visivel />
+          <App visivel agora={faixaAoVivo} />
         </main>
 
         <aside className="mesa-coluna mesa-direita">

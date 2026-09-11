@@ -446,6 +446,52 @@ body {
   background: var(--mk-tecla-borda);
   color: var(--mk-prata);
 }
+/* G.14 onda 3, achado #33: conferido — a fileira de abas rola em
+   `overflow-x-auto` (App.tsx), que o CSS força a `overflow-y: auto` também
+   (as duas ficam não-`visible` juntas); o anel de foco global (1px + 1px de
+   offset, `main.css:73-79`) num botão de 16×16 quase colado à borda direita
+   da aba ficava cortado por esse `auto` vertical. O anel some para DENTRO da
+   própria caixa só aqui — os outros controles (maiores, ou longe da borda
+   rolável) continuam com o offset padrão. */
+.mk-aba-fechar:focus-visible {
+  outline-offset: -1px;
+}
+
+/* G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao vivo"
+   do cabeçalho do chat — o que a aba O AGORA (agora CONFIGURAÇÃO) desenhava
+   sai de trás de um clique. Uma linha só, trunca em vez de empurrar a
+   fileira de abas para fora (`min-width: 0` + `overflow: hidden` no
+   próprio flex do cabeçalho — App.tsx). Vale na Ilha e na mesa (`agora` é a
+   mesma prop nos dois, `faixaAoVivo.ts`). */
+.ilha-faixa-ao-vivo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 360px;
+  overflow: hidden;
+}
+.ilha-faixa-ao-vivo-tempo {
+  flex: none;
+  white-space: nowrap;
+}
+.ilha-faixa-ao-vivo-frase {
+  min-width: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  color: var(--mk-texto);
+}
+.ilha-faixa-ao-vivo-pin {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
 
 /* G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): as abas de DOCUMENTO entram na
    MESMA fileira das de conversa (`.mk-aba` acima, sem duplicar nada) — só o

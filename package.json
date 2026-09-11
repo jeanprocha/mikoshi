@@ -72,6 +72,7 @@
     "test:situacionais": "node scripts/testar-situacionais.mjs",
     "test:contraste": "node scripts/testar-contraste.mjs",
     "test:tamanhos-palco": "node scripts/testar-tamanhos-palco.mjs",
+    "test:preferencias": "node scripts/testar-preferencias.mjs",
     "contar-instrucoes": "node scripts/contar-instrucoes.mjs",
     "persona": "node scripts/persona.mjs",
     "linhagem": "node scripts/linhagem.mjs",

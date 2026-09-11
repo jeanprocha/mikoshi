@@ -26,6 +26,7 @@ import { IconePorTipo } from './ilha/documentos/IconesDocumento'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
 import { usePalcoRedimensionavel } from './ilha/palco/usePalcoRedimensionavel'
 import AlcaRedimensionar from './ilha/palco/AlcaRedimensionar'
+import { ledDoStatus, type FaixaAoVivo } from './ilha/faixaAoVivo'
 
 /** Quantas conversas abertas nesta sessão do app cabem na fileira de abas (item 7, G.13). */
 const ABAS_MAX = 6
@@ -189,11 +190,13 @@ type Props = {
    * captura do PC são exclusivos do Electron (useMikoshiRuntime.ts fala com
    * `navigator.mediaDevices`, que não existe do lado de fora). Desde o G.13
    * (docs/G13-PALCO-NO-USO-REAL.md, item 1) os controles de voz saíram do
-   * cabeçalho para o card O AGORA do trilho (Agente B) — `runtime` continua
-   * aceito aqui só porque o rodapé ainda precisa dele para o `Medidor` de
-   * nível. O resto do chat (histórico, envio, ferramentas) é o MESMO código
-   * para os dois hospedeiros, e é essa reutilização que faz a 9.5 não
-   * duplicar `App.tsx`.
+   * cabeçalho para o card O AGORA do trilho; desde o G.14 onda 3
+   * (docs/G14-REVISAO-DO-FRONTEND.md §2 item 7) O AGORA virou CONFIGURAÇÃO e
+   * "falar" voltou ao cabeçalho como ícone fantasma — é por isso que
+   * `runtime` volta a ser lido diretamente aqui (o `Medidor` do rodapé já
+   * precisava dele). O resto do chat (histórico, envio, ferramentas) é o
+   * MESMO código para os dois hospedeiros, e é essa reutilização que faz a
+   * 9.5 não duplicar `App.tsx`.
    */
   runtime?: MikoshiRuntime
   /** false: o componente segue montado (o áudio não pode parar), só não desenha nada. */
@@ -206,14 +209,38 @@ type Props = {
    */
   pendenciasForaDoChat?: boolean
   /**
-   * O conteúdo das abas avisos/o agora da dock lateral — pronto, vindo de
-   * fora. A Ilha monta `PainelAgora`/`PainelAvisos` (precisam de `runtime` e
-   * dos hooks da ilha, que este componente não tem) e passa aqui; a mesa não
-   * passa nada, e sem a prop só o ícone "conversas" aparece no cabeçalho —
-   * a dock nunca fica com uma aba sem conteúdo nenhum atrás dela.
+   * G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1;
+   * docs/G14-AUDITORIA.md §11): a faixa "ao vivo" do cabeçalho — LED na cor
+   * do status, "há mm:ss", a frase da fase em curso (ou o rótulo de status)
+   * e o pin ferramenta·modelo·esforço. O que `PainelAgora.tsx` desenhava
+   * dentro da aba O AGORA da dock; agora é lido de relance sem clique
+   * nenhum, ao lado do wordmark MIKOSHI. A Ilha monta com
+   * `faixaAoVivo.ts#montarFaixaAoVivo` (vitrine/status/relógio, que só ela
+   * tem os hooks para calcular); a mesa monta a MESMA função com os próprios
+   * `useVitrine`/`useStatusLinha`/`useRelogioDeFase` (`Mesa.tsx`) — os dois
+   * lados leem a MESMA fórmula, nunca duas contas separadas (§0.3.2).
+   * Ausente: a faixa não desenha nada (não deveria acontecer nos dois
+   * hospedeiros de verdade, mas o componente não trava sem ela).
+   */
+  agora?: FaixaAoVivo
+  /**
+   * G.14 onda 3: fechar vira ícone fantasma no cabeçalho (achado §11a — "some
+   * o botão duplicado", o de dentro da antiga PainelAgora). Só a Ilha passa
+   * (`fecharPalco`, Ilha.tsx) — a mesa é uma página persistente, sem "fechar"
+   * que faça sentido (sair da mesa é fechar a aba do navegador).
+   */
+  onFechar?: () => void
+  /**
+   * O conteúdo das abas avisos/configuração da dock lateral — pronto, vindo
+   * de fora. A Ilha monta `Configuracao`/`PainelAvisos` (precisam de
+   * `runtime` e dos hooks da ilha, que este componente não tem) e passa
+   * aqui; a mesa não passa nada, e sem a prop só o ícone "conversas" aparece
+   * no cabeçalho — a dock nunca fica com uma aba sem conteúdo nenhum atrás
+   * dela.
    */
   dock?: {
-    agora?: React.ReactNode
+    /** G.14 onda 3: era `agora` (O AGORA) — a aba virou CONFIGURAÇÃO (`Configuracao.tsx`), ícone engrenagem mantido. */
+    configuracao?: React.ReactNode
     avisos?: {
       conteudo: React.ReactNode
       /** O `em` de cada aviso da vitrine — só o necessário para o selo de não lidos (comparado a `vistoAte`, estado local deste componente). */
@@ -270,6 +297,8 @@ function App({
   runtime,
   visivel,
   pendenciasForaDoChat,
+  agora,
+  onFechar,
   dock,
   documentos
 }: Props): React.JSX.Element | null {
@@ -311,7 +340,7 @@ function App({
   // por padrão; selecionar a aba já aberta fecha de novo (o pedido do Jean:
   // "se não tem nenhuma selecionada, ela se fecha"). ---
   const [abaDock, setAbaDock] = useState<
-    'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal' | null
+    'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal' | null
   >(null)
   /** O instante até onde os avisos já foram vistos — o selo do sino conta só o que chegou depois disso. */
   const [vistoAte, setVistoAte] = useState(0)
@@ -326,15 +355,15 @@ function App({
   // abaixo): o assinante de eventos monta uma vez só (deps `[]`) e precisa
   // saber, no instante em que uma conversa abre, se a dock estava na aba
   // avisos SEM ler um `abaDock` velho de fechadura (stale closure).
-  const abaDockRef = useRef<'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal' | null>(null)
+  const abaDockRef = useRef<'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal' | null>(null)
 
-  function definirAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal' | null): void {
+  function definirAbaDock(aba: 'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal' | null): void {
     if (abaDockRef.current === 'avisos' && aba !== 'avisos') setVistoAte(Date.now())
     abaDockRef.current = aba
     setAbaDock(aba)
   }
 
-  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal'): void {
+  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal'): void {
     definirAbaDock(abaDockRef.current === aba ? null : aba)
   }
 
@@ -731,23 +760,22 @@ function App({
       ref={cardRef}
       className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden"
     >
-      {/* G.13 item 1 (docs/G13-PALCO-NO-USO-REAL.md): ouvindo/voz/falar/
-          dispositivo/nova conversa/fechar mudaram de casa para o card O
-          AGORA — aqui fica só a identidade (MIKOSHI) e o único estado que
-          este painel ainda precisa avisar sozinho: há pendência esperando o
-          Jean. O espaço à direita (item 7) é a fileira de abas — as
-          conversas abertas nesta sessão do app —, a chave "+" (nova
-          conversa) e os três ícones que abrem a dock lateral: conversas,
-          avisos (o sino, com o selo de não lidos) e o agora. */}
+      {/* G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1/2): a
+          identidade (MIKOSHI) e o estado que este painel ainda avisa sozinho
+          (pendência), a faixa "ao vivo" (LED de status + há mm:ss + frase +
+          pin — o que a aba O AGORA desenhava, agora sempre visível), e à
+          direita a fileira de abas — conversas abertas, "+" (nova conversa),
+          os ícones da dock (conversas/avisos/configuração/vps/terminal) e,
+          por fim, falar/fechar como ícones fantasma. */}
       <header
         className="flex items-center gap-3 px-5 py-3"
         style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
       >
-        <div className="flex items-center gap-2">
-          <h1
-            className="mk-serigrafia"
-            style={{ fontSize: '12px', opacity: 1, color: 'var(--mk-ciano)' }}
-          >
+        <div className="flex items-center gap-2" style={{ flex: 'none' }}>
+          {/* G.14 onda 3, achado #37-41: o wordmark volta ao degrau serigrafia
+              (10px, `.mk-serigrafia`) — o `fontSize: '12px'` inline vencia a
+              classe e destoava da escala. */}
+          <h1 className="mk-serigrafia" style={{ opacity: 1, color: 'var(--mk-ciano)' }}>
             MIKOSHI
           </h1>
           <span
@@ -755,6 +783,18 @@ function App({
             title={haPendencia ? 'há um pedido esperando sua confirmação' : 'sem pendências'}
           />
         </div>
+
+        {/* G.14 onda 3, item 1: a faixa "ao vivo" — compacta, uma linha,
+            trunca (nunca empurra as abas para fora). `title` repete a frase
+            inteira para quando ela for truncada. */}
+        {agora && (
+          <div className="ilha-faixa-ao-vivo" title={agora.frase}>
+            <span className={ledDoStatus(agora.cor)} />
+            <span className="mk-pin ilha-faixa-ao-vivo-tempo">há {agora.tempo}</span>
+            <span className="ilha-faixa-ao-vivo-frase">{agora.frase}</span>
+            {agora.pin && <span className="mk-pin ilha-faixa-ao-vivo-pin">{agora.pin}</span>}
+          </div>
+        )}
         <div className="flex flex-1 items-center justify-end gap-2 overflow-hidden">
           <div className="flex items-center gap-1 overflow-x-auto">
             {abasAbertas.map((sessionId) => {
@@ -867,16 +907,16 @@ function App({
               )}
             </button>
           )}
-          {dock?.agora && (
+          {dock?.configuracao && (
             <button
-              onClick={() => alternarAbaDock('agora')}
+              onClick={() => alternarAbaDock('configuracao')}
               className="mk-chave mk-chave-fantasma flex items-center"
               style={{
                 padding: '6px',
-                color: abaDock === 'agora' ? 'var(--mk-ciano)' : undefined,
-                background: abaDock === 'agora' ? 'var(--mk-tecla)' : undefined
+                color: abaDock === 'configuracao' ? 'var(--mk-ciano)' : undefined,
+                background: abaDock === 'configuracao' ? 'var(--mk-tecla)' : undefined
               }}
-              title="o agora"
+              title="configuração"
             >
               <IconeAjustes />
             </button>
@@ -907,6 +947,32 @@ function App({
               title="terminal"
             >
               <IconeTerminal />
+            </button>
+          )}
+          {/* G.14 onda 3, item 2: falar (push-to-talk) e fechar viram ícones
+              fantasma no cabeçalho — o botão duplicado de "fechar" e o de
+              "nova conversa" que moravam na antiga aba O AGORA saíram (nova
+              conversa já era ícone aqui em cima; interromper continua só no
+              rodapé do chat). `runtime` ausente na mesa (sem microfone);
+              `onFechar` ausente na mesa (página persistente, sem "fechar"). */}
+          {runtime && (
+            <button
+              onClick={() => void runtime.alternarGravacao()}
+              className="mk-chave mk-chave-fantasma flex items-center"
+              style={{ padding: '6px', color: runtime.gravando ? 'var(--mk-ciano)' : undefined }}
+              title="Falar — push-to-talk (Ctrl+Espaço)"
+            >
+              <IconeMicrofone />
+            </button>
+          )}
+          {onFechar && (
+            <button
+              onClick={onFechar}
+              className="mk-chave mk-chave-fantasma flex items-center"
+              style={{ padding: '6px' }}
+              title="Fechar a Mikoshi (Esc)"
+            >
+              <IconeFechar />
             </button>
           )}
         </div>
@@ -1062,9 +1128,10 @@ function App({
                               <span
                                 className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
                               />
+                              {/* G.14 onda 3, achado #37-41: mk-pin já é o degrau Pin (11px) — o `fontSize: '12px'` inline destoava da escala. */}
                               <span
                                 className="mk-pin"
-                                style={{ color: cor, opacity: opacidadeCor, fontSize: '12px' }}
+                                style={{ color: cor, opacity: opacidadeCor }}
                               >
                                 {rotulo}
                               </span>
@@ -1288,7 +1355,7 @@ function App({
                     />
                   )}
                   {abaDock === 'avisos' && dock?.avisos?.conteudo}
-                  {abaDock === 'agora' && dock?.agora}
+                  {abaDock === 'configuracao' && dock?.configuracao}
                   {abaDock === 'vps' && dock?.vps}
                   {abaDock === 'terminal' && dock?.terminal}
                 </div>
@@ -1302,10 +1369,10 @@ function App({
 }
 
 /** A serigrafia do cabeçalho da dock, uma por aba (App.tsx, a dock lateral). */
-const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'agora' | 'vps' | 'terminal', string> = {
+const ROTULO_DOCK: Record<'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal', string> = {
   conversas: 'CONVERSAS',
   avisos: 'AVISOS',
-  agora: 'O AGORA',
+  configuracao: 'CONFIGURAÇÃO',
   vps: 'VPS',
   terminal: 'TERMINAL'
 }
@@ -1554,7 +1621,8 @@ function ListaDeConversas({
                             <input
                               autoFocus
                               className="mk-campo flex-1"
-                              style={{ padding: '4px 6px', fontSize: '12px' }}
+                              // G.14 onda 3, achado #37-41: prosa curta (nome de grupo) — degrau Label, igual ao campo de renomear logo acima.
+                              style={{ padding: '4px 6px', fontSize: '13px' }}
                               placeholder="novo grupo…"
                               value={grupoNovoDraft}
                               onChange={(e) => setGrupoNovoDraft(e.target.value)}

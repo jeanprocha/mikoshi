@@ -69,6 +69,12 @@ const mikoshi: MikoshiApi = {
   definirContexto: (ligado) => {
     ipcRenderer.send('config:contexto', ligado)
   },
+  pedirPreferencias: () => {
+    ipcRenderer.send('config:pedir-preferencias')
+  },
+  definirPreferencias: (parcial) => {
+    ipcRenderer.send('config:preferencias', parcial)
+  },
   definirHoverJanela: (hover) => {
     ipcRenderer.send('janela:hover', hover)
   },

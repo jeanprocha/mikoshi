@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import App from '../App'
 import Vitrine from './Vitrine'
-import Ajustes from './Ajustes'
 import Espelho from './Espelho'
 import CardAtividades from './CardAtividades'
 import Trilho from './Trilho'
-import PainelAgora from './PainelAgora'
+import Configuracao from './Configuracao'
 import PainelAvisos from './PainelAvisos'
 import ExploradorVps from './vps/ExploradorVps'
 import PainelTerminal from './terminal/PainelTerminal'
@@ -21,6 +20,7 @@ import { useVitrine } from './useVitrine'
 import { useTrabalho } from './useTrabalho'
 import { useAtividades } from './useAtividades'
 import { useRelogioDeFase } from './useRelogioDeFase'
+import { montarFaixaAoVivo } from './faixaAoVivo'
 import { useTransporte } from '../transporte/useTransporte'
 import { transporteIpc } from '../transporte/transporteIpc'
 import { usePalcoRedimensionavel } from './palco/usePalcoRedimensionavel'
@@ -90,7 +90,6 @@ function gradePalco(
  */
 export default function Ilha(): React.JSX.Element {
   const [modo, setModo] = useState<Modo>('repouso')
-  const [ajustesAberto, setAjustesAberto] = useState(false)
   const runtime = useMikoshiRuntime()
   const status = useStatusLinha(runtime)
   const vitrine = useVitrine()
@@ -222,23 +221,24 @@ export default function Ilha(): React.JSX.Element {
     })
   }, [])
 
-  // Esc em camadas: com os ajustes abertos, o primeiro Esc fecha só eles —
-  // o palco (e o chat por trás) continuam. Só o Esc seguinte fecha o palco.
-  // G.13 §7 fase B: o ÚNICO listener global de teclado do renderer inteiro
-  // (procurado em todo `src/renderer/src`, .ts e .tsx) — por isso é o único
-  // que precisava da guarda abaixo. Esc dentro do terminal embutido é tecla
-  // de verdade (sair do modo de inserção do vim, por exemplo): um evento
-  // nascido dentro de `.xterm` nunca fecha o palco/ajustes.
+  // Esc fecha o palco. G.13 §7 fase B: o ÚNICO listener global de teclado do
+  // renderer inteiro (procurado em todo `src/renderer/src`, .ts e .tsx) —
+  // por isso é o único que precisava da guarda abaixo. Esc dentro do
+  // terminal embutido é tecla de verdade (sair do modo de inserção do vim,
+  // por exemplo): um evento nascido dentro de `.xterm` nunca fecha o palco.
+  // G.14 onda 3: o painel de ajustes que abria uma segunda camada de Esc
+  // (fechar só ele, primeiro) saiu — CONFIGURAÇÃO é uma aba da dock, fecha
+  // como qualquer outra (clicar no ícone de novo, ou o Esc daqui, que fecha
+  // o palco inteiro).
   useEffect(() => {
     function aoTeclado(e: KeyboardEvent): void {
       if (e.key !== 'Escape' || modo !== 'palco') return
       if (e.target instanceof Element && e.target.closest('.xterm')) return
-      if (ajustesAberto) setAjustesAberto(false)
-      else setModo('repouso')
+      setModo('repouso')
     }
     window.addEventListener('keydown', aoTeclado)
     return () => window.removeEventListener('keydown', aoTeclado)
-  }, [modo, ajustesAberto])
+  }, [modo])
 
   function aoEntrarNaZona(): void {
     if (modo !== 'palco') transporteIpc.definirHoverJanela(true)
@@ -265,7 +265,6 @@ export default function Ilha(): React.JSX.Element {
 
   function fecharPalco(): void {
     setModo('repouso')
-    setAjustesAberto(false)
   }
 
   function selecionarAtividade(projeto: string): void {
@@ -285,13 +284,16 @@ export default function Ilha(): React.JSX.Element {
   // existe com pelo menos uma em andamento; a coluna esquerda (cabine +
   // Espelho) só existe com uma SELECIONADA — dois eixos independentes da
   // grade do palco, calculados aqui e traduzidos em `gridTemplateAreas` por
-  // `gradePalco` (abaixo). O painel de ajustes reusa a mesma coluna da
-  // esquerda (`grid-area: esquerda` em ilha.css) mesmo sem seleção — por
-  // isso ele também conta para `temEsquerda`, senão abrir ajustes sem
-  // atividade selecionada abriria um painel de largura zero.
+  // `gradePalco` (abaixo). G.14 onda 3: o painel de ajustes que também
+  // reusava esta coluna saiu (virou a aba CONFIGURAÇÃO da dock do chat, sem
+  // área própria na grade) — `temEsquerda` volta a depender só da seleção.
   const temFases = atividades.length > 0
-  const temEsquerda = selecionada != null || ajustesAberto
+  const temEsquerda = selecionada != null
   const temTrilho = vitrine.pendencias.length > 0
+  // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao
+  // vivo" do cabeçalho do chat — uma única fórmula (`faixaAoVivo.ts`), que a
+  // mesa também chama com os próprios hooks (`Mesa.tsx`).
+  const faixaAoVivo = montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio.tempo)
 
   return (
     <ContextoPlano.Provider value={plano}>
@@ -449,10 +451,6 @@ export default function Ilha(): React.JSX.Element {
               </div>
             )}
 
-            {modo === 'palco' && ajustesAberto && (
-              <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
-            )}
-
             {/* Direita: o trilho — só PENDÊNCIAS agora. O AGORA e AVISOS
             viraram abas da dock lateral do próprio card do chat (mais perto
             de onde o Jean já está olhando); por isso o trilho só monta com
@@ -487,32 +485,25 @@ export default function Ilha(): React.JSX.Element {
             o <App> e apagaria o histórico da conversa toda vez que o palco
             fechasse. Com a key, o React sabe que é sempre o MESMO nó. */}
             <div key="chat" className={`ilha-chat ${modo === 'palco' ? 'ilha-chat-palco' : ''}`}>
-              {/* O botão flutuante saiu daqui (docs/G11 §3): a chave "fechar"
-              agora mora no cabeçalho do próprio App, ao lado de MIKOSHI
-              (App.tsx, Agente B). PENDÊNCIAS também saiu do fluxo do chat —
-              `pendenciasForaDoChat` avisa o App para só deixar o marcador de
-              uma linha, o cartão de verdade mora no Trilho. `dock` dá ao App
-              o conteúdo das abas avisos/o agora — ele mesmo não sabe montar
-              PainelAvisos/PainelAgora (a mesa não tem runtime nem esses
+              {/* O botão flutuante saiu daqui desde o G.11 §3; G.14 onda 3: a
+              chave "fechar" volta a ser passada por prop (`onFechar`, ícone
+              fantasma no cabeçalho do próprio App) — o corpo da antiga
+              PainelAgora virou a faixa `agora` (estado, sempre visível) mais
+              a aba CONFIGURAÇÃO (`Configuracao`, o que se configura).
+              PENDÊNCIAS também saiu do fluxo do chat — `pendenciasForaDoChat`
+              avisa o App para só deixar o marcador de uma linha, o cartão de
+              verdade mora no Trilho. `dock` dá ao App o conteúdo das abas
+              avisos/configuração — ele mesmo não sabe montar
+              PainelAvisos/Configuracao (a mesa não tem runtime nem esses
               hooks), só recebe prontos daqui. */}
               <App
                 runtime={runtime}
                 visivel={modo === 'palco'}
                 pendenciasForaDoChat={true}
+                agora={faixaAoVivo}
+                onFechar={fecharPalco}
                 dock={{
-                  agora: (
-                    <PainelAgora
-                      vitrine={vitrine}
-                      rotuloStatus={status.rotulo}
-                      corStatus={status.cor}
-                      tempo={relogio.tempo}
-                      rodando={trabalho.rodando}
-                      onInterromper={trabalho.interromper}
-                      runtime={runtime}
-                      onAbrirAjustes={() => setAjustesAberto((v) => !v)}
-                      onFechar={fecharPalco}
-                    />
-                  ),
+                  configuracao: <Configuracao runtime={runtime} />,
                   avisos: {
                     conteudo: <PainelAvisos avisos={vitrine.avisos} />,
                     ems: vitrine.avisos.map((a) => a.em)

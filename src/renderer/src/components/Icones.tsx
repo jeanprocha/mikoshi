@@ -27,7 +27,7 @@ function Svg({ children, ...props }: Props & { children: React.ReactNode }): Rea
   )
 }
 
-/** Falar — o balão do Jean quando veio por voz, e o botão de gravar da BarraVoz. */
+/** Falar — o balão do Jean quando veio por voz, e a chave "falar" do cabeçalho do chat (App.tsx). */
 export function IconeMicrofone(props: Props): React.JSX.Element {
   return (
     <Svg {...props}>

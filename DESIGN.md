@@ -236,13 +236,13 @@ Estas quatro existem para serem lidas de relance numa faixa de 2px, do outro lad
 
 - **Véu** (`rgba(0, 0, 0, 0.55)`): o palco (`docs/G7.8-PALCO.md` §7.8.3) escurece o desktop atrás dele com esta cor — só opacidade, sem `backdrop-filter`. O desktop continua reconhecível por trás.
 - **Vazio** (`#0c0c0e`) e **Mostrador** (`#0a0a0b`): os dois tons mais escuros do sistema — fundo do mostrador de sete segmentos e do `<pre>` de comando cru no cartão de confirmação. Abaixo deles só há o desktop.
-- **Carvão de Painel** (`#1a1a1c`) com borda **`#2a2a2e`**: todo painel — o chat inteiro (com a dock lateral dentro dele), o espelho, os ajustes, o trilho, o card de atividades. É a superfície-mãe do sistema.
+- **Carvão de Painel** (`#1a1a1c`) com borda **`#2a2a2e`**: todo painel — o chat inteiro (com a dock lateral dentro dele, inclusive a aba CONFIGURAÇÃO), o espelho, o trilho, o card de atividades. É a superfície-mãe do sistema.
 - **Tecla** (`#232326`) com borda **`#2f2f33`** e sombra-que-afunda **`#141416`**: o corpo de toda tecla/chave em repouso. A cor `#141416` também é o fundo do cartão dentro de um painel já rotulado (`--mk-cartao`).
 - **Ferro** (`#3f3f46`): o número apagado de uma tecla vazia na fileira de passos, a barra de rolagem.
 - **Cinza Ocioso** (`#52525b`): LED apagado, fase pendente, campo de confirmação sem uso. Reservado a estados de "nada aqui ainda" — não é mais a cor de texto de leitura secundária (ver a correção abaixo), e desde o G.14 §1 (2026-09-11) não é mais placeholder nenhum: o placeholder do campo também subiu para Cinza Rótulo (media 2,48:1 sobre o campo — reprovava).
 - **Cinza Discreto** (`#71717a`): rótulo de controle em repouso quando o controle é grande o bastante ou é só ícone (`.mk-chave-fantasma`, ≥3:1 aceito) — nunca mais título de seção ou aba de texto pequeno: media 3,60:1 sobre o painel e reprovava como AJUSTES/DOCK/aba de conversa/número de página do pdf o usavam (G.14 §1, achados #23/#24/#26, 2026-09-11). Essas subiram para Cinza Rótulo, ou para Branco de Serigrafia quando o rótulo é de seção (`.mk-serigrafia`).
 - **Cinza Rótulo** (`#a1a1aa`): a cor do **pin** — a leitura de máquina de segunda ordem ao lado de cada resposta (turno, modelo, ferramenta, duração) e de cada linha do trilho. Corrigido em 2026-09-10: o pin nasceu em Cinza Ocioso e mediu 2,4:1 de contraste sobre o painel — ilegível a um braço de distância. Subiu para Cinza Rótulo.
-- **Branco de Serigrafia** (`#e4e4e7`, a 0,8 de opacidade): a cor do rótulo serigrafado (`.mk-serigrafia`) — `FASES`, `PENDÊNCIAS`, `O AGORA`, `AVISOS`, `VPS`. Deliberadamente mais frio e mais apagado que Texto — é rótulo gravado na chapa, não conteúdo.
+- **Branco de Serigrafia** (`#e4e4e7`, a 0,8 de opacidade): a cor do rótulo serigrafado (`.mk-serigrafia`) — `FASES`, `PENDÊNCIAS`, `CONFIGURAÇÃO`, `AVISOS`, `VPS`. Deliberadamente mais frio e mais apagado que Texto — é rótulo gravado na chapa, não conteúdo.
 - **Prata** (`#d4d4d8`): texto de chave/botão, descrição do cartão de confirmação.
 - **Texto** (`#f4f4f5`): corpo de texto e resposta dela — a cor mais "branca" do sistema, reservada a conteúdo real, nunca a rótulo.
 
@@ -266,11 +266,11 @@ Estas quatro existem para serem lidas de relance numa faixa de 2px, do outro lad
 - **Mostrador** (Share Tech Mono, 400, 22px, `letter-spacing 0.12em`, sempre vermelho): só o tempo — da fase em curso ou do turno aberto. Fundo próprio (`#0a0a0b`), nunca solto sobre painel.
 - **Fala** (Rajdhani, 400, 15px, `line-height 1.55`): a resposta dela, no bloco de fala, e a fala do Jean no balão. Coluna limitada a `max-w-3xl`.
 - **Title** (Rajdhani, 600, 14px): o rótulo da chave de ação primária (Enviar) e títulos dentro da resposta em markdown.
-- **Body** (Rajdhani, 400, 14px): o campo de texto do rodapé, os textos de descrição do cartão de confirmação, a prosa dos painéis de ajustes/espelho/dock.
+- **Body** (Rajdhani, 400, 14px): o campo de texto do rodapé, os textos de descrição do cartão de confirmação, a prosa dos painéis de espelho/dock (inclusive CONFIGURAÇÃO).
 - **Label** (Rajdhani, 400, 13px): rótulos de prosa nessa escala, fora da leitura de máquina em mono.
 - **Pin** (Share Tech Mono, 400, 11px, `letter-spacing 0.04em`, Cinza Rótulo): a leitura de máquina de segunda ordem — turno, modelo · esforço, nome de ferramenta, duração do turno, "há mm:ss", timestamps. Sempre `tabular-nums`.
 - **Chave** (Share Tech Mono, 400, 11px, `letter-spacing 0.08em`): o rótulo de toda tecla exceto Enviar (que usa Title/Rajdhani, porque é rótulo de ação de conversa, não leitura de máquina).
-- **Serigrafia** (Share Tech Mono, 400, 10px, `letter-spacing 0.14em`, CAIXA ALTA, Branco de Serigrafia a 0,8 de opacidade): cabeçalho de cada seção do painel — `FASES`, `PENDÊNCIAS`, `O AGORA`, `AVISOS`, `VPS`, `AJUSTES`, `MICROFONE`, `SISTEMA` — e o wordmark `MIKOSHI` (esse, em ciano).
+- **Serigrafia** (Share Tech Mono, 400, 10px, `letter-spacing 0.14em`, CAIXA ALTA, Branco de Serigrafia a 0,8 de opacidade): cabeçalho de cada seção do painel — `FASES`, `PENDÊNCIAS`, `CONFIGURAÇÃO`, `AVISOS`, `VPS`, `ESCUTA`, `MICROFONE`, `SISTEMA`, `CONVERSA` — e o wordmark `MIKOSHI` (esse, em ciano).
 
 ### Named Rules
 
@@ -318,7 +318,7 @@ A sombra escura (cast shadow) continua reservada a uma única coisa: dizer que u
 ### Shadow Vocabulary
 
 - **Painel flutuante** (`box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5)`): a vitrine que abre no hover do fio. A única sombra escura desenhada à mão do sistema.
-- **Realce de painel** (`box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04)`): em todo `.mk-painel`, `.ilha-espelho` e `.ilha-ajustes` — o topo pegando luz, não uma borda.
+- **Realce de painel** (`box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04)`): em todo `.mk-painel` e `.ilha-espelho` — o topo pegando luz, não uma borda.
 - **Glow de LED** (`box-shadow: 0 0 8px <cor a 0.8>`): em `.mk-led-verde/ciano/laranja/dourado/vermelho`. O único brilho colorido do sistema fora da linha e da tecla.
 - **Glow de tecla concluída** (`box-shadow: 0 0 8px rgba(52, 209, 123, 0.35)`) e **glow de tecla em curso** (`box-shadow: 0 0 14px rgba(242, 201, 76, 0.65), inset 0 0 0 1px rgba(242, 201, 76, 0.5)`): na fileira de passos e na vitrine compacta.
 - **Brilho do mostrador** (`text-shadow: 0 0 6px rgba(255, 59, 59, 0.6)`): no `.mk-mostrador`, sempre.
@@ -362,7 +362,7 @@ G.14 §3: o que era a fileira de passos — dezesseis teclas sempre visíveis, a
 - **Ponto** (`.ilha-trilha-ponto`, círculo de 12px): concluído verde com glow de 8px (o mesmo glow do LED); em curso dourado pulsando (`ilha-respirar`, 2s travado no relógio real, `prefers-reduced-motion` desligando a animação); pendente apagado (Ferro sobre borda de painel — não mais Ferro sobre Tecla, que era o par ilegível). Nunca a forma de um controle comum (DESIGN.md Shapes) — só o ponto PLANO ganha `<button>`.
 - **Etapas antes das fases:** `S` (SPEC) e `P` (PLANO) abrem a trilha; no gate do plano, SPEC já está verde e PLANO dourado pulsando — a trilha nunca fica toda apagada com uma atividade viva. **G.13 §9, preservado na G.14:** no gate do plano, o ponto PLANO pulsando vira `<button>` (`title` "esperando o seu ok — abrir o plano") e abre o `PLAN.md` da atividade numa aba de documento — só quando dá para achar a pasta (o `slug` da atividade ou, na falta dele, o do gate); sem nenhum dos dois o ponto continua inerte, sem cursor de clique.
 - **Tentativa > 1:** o nome embaixo do ponto ganha um `v2` ao lado, em Cinza Rótulo (era `3·v2` dentro da tecla).
-- O cabeçalho serigrafado e a chave `assumir` que moravam aqui (G.13 §9) subiram para o cabeçalho único do Card de Atividades, acima — o tempo continua só na aba O AGORA da dock.
+- O cabeçalho serigrafado e a chave `assumir` que moravam aqui (G.13 §9) subiram para o cabeçalho único do Card de Atividades, acima — o tempo (`há mm:ss`) continua só na faixa "ao vivo" do cabeçalho do chat (G.14 onda 3, ver Dock do Chat).
 
 ### Trilho (componente-assinatura)
 
@@ -370,7 +370,7 @@ A coluna direita do palco (416px), e só com pendência: desde o G.13 ela carreg
 
 - **PENDÊNCIAS:** só existe quando há pelo menos uma — borda de painel em `#4a3018`, título serigrafado em laranja, LED laranja + `N esperando você`. Contém os `ToolCard` pendentes na íntegra (o único lugar do palco onde o cartão de confirmação aparece — no chat, com `pendenciasForaDoChat`, sobra só um marcador de uma linha).
 
-O AGORA e AVISOS moravam aqui até o G.13 e viraram abas da dock do chat; a régua de modelo/contexto saiu do palco.
+O AGORA e AVISOS moravam aqui até o G.13 e viraram abas da dock do chat; a régua de modelo/contexto saiu do palco. G.14 onda 3: O AGORA virou CONFIGURAÇÃO (ver Dock do Chat) — o estado que a aba mostrava foi para a faixa "ao vivo" do cabeçalho.
 
 ### Linha do Tempo
 
@@ -383,10 +383,16 @@ G.13 §11 (`docs/G13-PALCO-NO-USO-REAL.md` §11, 2026-09-11): a aba que era EXEC
 
 ### Dock do Chat
 
-Uma gaveta lateral **dentro** do card MIKOSHI, à direita da conversa — não uma tela por cima (G.13, pedido do Jean em 2026-09-11). Os ícones moram no cabeçalho do chat, ao lado da aba da conversa: conversas, o sino (AVISOS, com o número de não lidos num LED laranja), a engrenagem (O AGORA) e a VPS. A dock nasce fechada (`width: 0`); clicar num ícone abre a aba dele (340px, borda esquerda de painel, transição de largura, desligada em `prefers-reduced-motion`); clicar no ícone da aba aberta recolhe. Abrir AVISOS marca tudo como visto.
+Uma gaveta lateral **dentro** do card MIKOSHI, à direita da conversa — não uma tela por cima (G.13, pedido do Jean em 2026-09-11). Os ícones moram no cabeçalho do chat, ao lado da aba da conversa: conversas, o sino (AVISOS, com o número de não lidos num LED laranja), a engrenagem (CONFIGURAÇÃO), a VPS e o terminal. A dock nasce fechada (`width: 0`); clicar num ícone abre a aba dele (340px, borda esquerda de painel, transição de largura, desligada em `prefers-reduced-motion`); clicar no ícone da aba aberta recolhe. Abrir AVISOS marca tudo como visto.
+
+G.14 onda 3 (`docs/G14-REVISAO-DO-FRONTEND.md` §2 item 7; `docs/G14-AUDITORIA.md` §11, 2026-09-11): O AGORA virou **CONFIGURAÇÃO** — pedido do Jean, "mudar para configuração, ajustar melhor as coisas ali e avaliar as opções que essa aba pode ter". O que era ESTADO (LED, `há mm:ss`, a frase da fase em curso, o pin ferramenta·modelo·esforço) saiu da aba e foi para a **faixa "ao vivo"** do cabeçalho do chat, ao lado do wordmark MIKOSHI — sempre visível, sem clique, compacta (uma linha, com `title` na frase truncada), vale na Ilha e na mesa (`agora`, a mesma prop de `dock`; `faixaAoVivo.ts` é a fórmula única que os dois hospedeiros chamam). `interromper` continua só no rodapé do chat (o de dentro da antiga O AGORA saiu — duplicado); `nova conversa` já era ícone no cabeçalho (idem); `falar` (push-to-talk, mesmo ícone/estado de antes — ciano enquanto grava) e `fechar` viraram ícones fantasma no cabeçalho, ao lado dos existentes. O painel lateral próprio `Ajustes.tsx` também some — o que ele desenhava (MICROFONE, SISTEMA) funde com o corpo da aba.
 
 - **conversas:** a lista de conversas do SDK, com grupos e abas para alternar. G.14 onda 2 (achados #54-57, `docs/G14-AUDITORIA.md`; pedido do Jean, 2026-09-11: "conseguir arrastar conversas para dentro de grupo"): cada linha é arrastável (HTML5 DnD nativo, tipo próprio `application/x-mikoshi-conversa` — nunca `text/plain`, que qualquer seleção de texto também preenche), cursor `grab`/`grabbing`. Soltar sobre o cabeçalho de um grupo (ou sobre "sem grupo") agrupa/desagrupa; o alvo sob o arrasto ganha o mesmo destaque da linha selecionada (`inset 2px 0 0 var(--mk-ciano)` + fundo Tecla). Soltar no PRÓPRIO grupo não faz nada. Cancelar (Esc, soltar fora) limpa o destaque. O menu "mover para grupo…" da linha continua — a alternativa por teclado. Funciona também na mesa (DnD é do navegador, não do Electron).
-- **O AGORA:** o estado dela agora (LED na cor do fio, `há mm:ss`, a instrução da fase ou o rótulo de status) e todos os controles que antes se espalhavam pelo cabeçalho — ouvindo, falando, dispositivo, nova conversa, fechar. A chave `interromper` aparece aqui quando algo está rodando.
+- **CONFIGURAÇÃO** (`Configuracao.tsx`, G.14 onda 3): quatro seções serigrafadas, só a Ilha monta (a mesa não tem microfone):
+  - **ESCUTA:** "ouvindo" (escuta contínua) e "voz" (mudo) como **chaves com estado** — corpo Tecla + LED aceso quando ligada, `mk-chave-fantasma` quando não (mesmo par que já existia, só de casa nova); push-to-talk é só texto explicativo do atalho real (`Ctrl+Espaço`, `globalShortcut` em `src/main/index.ts`) — não é uma chave, é um gesto de teclado sempre ativo.
+  - **MICROFONE:** o `SeletorMicrofone` inteiro — lista de dispositivos (LED marca o ativo), medidor de nível (barra reta, raio de Tecla — sem pílula), checkbox de processamento do Chromium. G.14 onda 3, achado #64: reescrito em tokens `--mk-*` (era o único componente ainda em zinc/cyan cru do Tailwind).
+  - **SISTEMA:** iniciar com o Windows, ela percebe o PC — os mesmos dois toggles que `Ajustes.tsx` desenhava.
+  - **CONVERSA** (novo, §11c): um **seletor de modelo** (`<select>` nativo, tokens de campo — automático/haiku/sonnet/opus) e dois toggles ("responder antes de eu terminar de falar" = especulação; "confirmações curtas enquanto eu falo" = backchannel). As três eram só env var (`MIKOSHI_MODEL`/`MIKOSHI_ESPECULACAO`/`MIKOSHI_BACKCHANNEL`) — persistidas agora em `~/Mikoshi/preferencias.json` (`src/main/preferencias.ts`), com a env var ainda por cima quando definida: o campo trava (`disabled`, opacidade 0,5) com `title` explicando por quê. Modelo fixo vale a partir do PRÓXIMO turno; especulação/backchannel valem na hora.
 - **AVISOS:** só lembrete, aviso da Arquiteta e erro — com hora, LED dourado para lembrete e vermelho para erro. Ruído de sistema não entra. G.13 §9: o aviso do gate do plano ganha a chave fantasma `ver o plano`, que abre o `PLAN.md` da atividade na mesma aba de documento que a tecla PLANO da fileira (mesmo caminho, mesma condição de ter um `slug` para achar a pasta).
 - **VPS:** o explorador de arquivos da VPS, só leitura: atalhos `projetos`/`atividades`/`backlog`, caminho clicável, lista com tamanho e data. Clicar num arquivo abre uma aba de documento no card (ver Abas de Documento). Nunca mostra `.ssh`, `.gnupg`, chaves ou tokens. Só existe no app local, nunca na mesa.
 - **terminal:** duas opções internas lado a lado, `local` (PowerShell do PC) e `vps` (`ssh` para a VPS), cada uma com um LED (verde viva, apagado nunca aberta/encerrada, vermelho erro). Cada uma é um terminal de verdade (xterm.js sobre um pseudo-terminal no processo principal), pintado com os tokens da ilha sobre fundo Mostrador, e fica montada ao trocar de opção para não perder a rolagem. Rodapé em pin com `shell local`/`ssh · vps` e a chave de perigo `encerrar`; encerrada, `abrir de novo`. É a única aba mais larga que 340px: `min(720px, 58%)` do card, porque um terminal com 40 colunas não serve. Fechar a aba não mata a sessão; fechar a sessão ou o app, sim. Só no app local; nada do que passa por ali vai para o log ou para a mesa.
@@ -400,8 +406,9 @@ O painel que a Mikoshi abre no hover do fio — leitura e decisão, zero configu
 - **Chave** (`.mk-chave`): a base — corpo Tecla (`#232326`/`#2f2f33`), texto Prata, mono 11px. Toda tecla afunda no clique (ver Shapes).
 - **Ação primária** (Enviar, `.mk-chave-acao`): Ciano Sólido, texto branco, rótulo em Title/Rajdhani (não mono — é rótulo de conversa, não leitura de máquina). Existe uma por tela.
 - **Primária de confirmação** (PERMITIR, `.mk-chave-primaria`): Laranja de Espera, texto `#1a0d04`.
-- **Perigo** (interromper, `.mk-chave-perigo`): corpo vermelho-escuro (`#2a1a1a`/`#4a2222`), texto `#fca5a5`. Fica acima do campo no chat, ou dentro da aba O AGORA da dock — nunca no lugar do Enviar.
-- **Fantasma** (`.mk-chave-fantasma`): sem fundo nem borda até o hover — o cabeçalho inteiro do chat (nova conversa, fechar, ajustes) nasce assim.
+- **Perigo** (interromper, `.mk-chave-perigo`): corpo vermelho-escuro (`#2a1a1a`/`#4a2222`), texto `#fca5a5`. Fica acima do campo no chat — nunca no lugar do Enviar. G.14 onda 3: o duplicado que morava na antiga aba O AGORA saiu; só existe mais aqui.
+- **Fantasma** (`.mk-chave-fantasma`): sem fundo nem borda até o hover — o cabeçalho inteiro do chat nasce assim (nova conversa, conversas/avisos/CONFIGURAÇÃO/vps/terminal, e desde o G.14 onda 3 também falar e fechar).
+- **Chave com estado** (ESCUTA, `Configuracao.tsx`, G.14 onda 3): a mesma `.mk-chave`, mas o próprio ESTADO decide a variante — ligada é o corpo cheio (com um LED aceso ao lado), desligada é `.mk-chave-fantasma`. Nenhuma classe nova: é a combinação de duas que já existiam, nunca as duas ao mesmo tempo na mesma chave.
 - **Aba** (`.mk-aba`/`.mk-aba-ativa`): seletor de estado, não ação — nunca afunda como as outras chaves. G.14 §1 (achados #32/#34–36, 2026-09-11): a inativa ganhou hover (`.mk-aba:not(.mk-aba-ativa):hover`, fundo Tecla); a ativa, além do fundo Tecla que já tinha, ganhou um filete `box-shadow: inset 0 -2px 0 var(--mk-ciano)` na base — o mesmo vocabulário de `.mk-lista-item-ativa` — e o texto subiu de Prata para Texto. Vale para as duas famílias que reaproveitam a MESMA classe: aba de conversa e aba de documento (Abas de Documento, abaixo).
 
 Regra global de cursor (`assets/main.css`, G.14 §1, achado #28, 2026-09-11): `button:not(:disabled)`, `[role='button']:not([aria-disabled='true'])` e `label:has(input[type='checkbox'])` ganham `cursor: pointer`; `:disabled`, `cursor: default` — antes cada classe declarava (ou esquecia de declarar, achado #27) o próprio cursor.
@@ -418,8 +425,9 @@ O cartão de confirmação — o momento em que ela para e espera uma decisão. 
 ### Inputs
 
 - **Campo de texto** (`.mk-campo`): fundo `#0f0f11`, borda de painel, raio 4px, placeholder em Cinza Rótulo (era Cinza Ocioso — 2,48:1 sobre o campo, reprovava; corrigido no G.14 §1, achado #18, 2026-09-11). O foco troca a borda para Ciano de Sinal — sem anel, sem glow, sem deslocamento.
-- **Medidor de nível** (rodapé do chat): seis barras de 4px de largura, alturas fixas, verdes conforme o nível de voz — apagadas (borda de painel) em repouso.
-- **Caixas de seleção** (Ajustes): nativas, 12×12px, dentro de um `<label>` inteiro clicável.
+- **Medidor de nível** (rodapé do chat, e o mesmo desenho — barra reta, raio de Tecla — no medidor do microfone dentro de CONFIGURAÇÃO): barras/barra verdes conforme o nível de voz, apagadas (borda de painel/Tecla) em repouso.
+- **Caixas de seleção** (CONFIGURAÇÃO — ESCUTA/SISTEMA/CONVERSA): nativas, 12×12px, dentro de um `<label>` inteiro clicável.
+- **Seletor de modelo** (`<select>` nativo, `.ilha-config-select`, G.14 onda 3): corpo Tecla, texto Prata, mono 11px — a mesma matéria de campo do resto do sistema, só com as opções nativas do navegador em vez de um dropdown desenhado. `:disabled` (travado por env) cai para opacidade 0,5, `cursor: default` — a regra global de cursor já cobre o resto.
 
 ### LED
 

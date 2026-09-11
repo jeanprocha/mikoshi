@@ -15,6 +15,23 @@ export type ToolRequest = {
 
 export type VozEstado = 'parado' | 'carregando' | 'pronto' | 'erro'
 
+/**
+ * G.14 onda 3 (docs/G14-AUDITORIA.md §11c) — as preferências que hoje só
+ * existiam como env var, agora com controle na aba CONFIGURAÇÃO. Espelha
+ * `Preferencias` de `src/main/preferencias.ts` — uma verdade só (§0.3.2), este
+ * tipo existe aqui só porque `shared/types.ts` é o contrato entre main e
+ * renderer, e `preferencias.ts` (main) importaria `electron` transitivamente
+ * se o tipo morasse só lá. `'auto'` é o roteador decidindo por turno (padrão).
+ */
+export type ModeloPreferido = 'auto' | 'haiku' | 'sonnet' | 'opus'
+
+export type Preferencias = {
+  versao: 1
+  modelo: ModeloPreferido
+  especulacao: boolean
+  backchannel: boolean
+}
+
 /** Snapshot do que está acontecendo no PC agora — ver contexto.ts (G.5). */
 export type ResumoContexto = {
   programa: string | null
@@ -274,6 +291,18 @@ export type MikoshiEvent =
   | { kind: 'panico' }
   /** Estado atual de "iniciar com o Windows" — reportado no boot e após mudança. */
   | { kind: 'autostart'; ligado: boolean }
+  /**
+   * G.14 onda 3 — resposta a `pedirPreferencias`, e reemitido depois de
+   * `definirPreferencias`. `travados` diz quais campos a env var está
+   * mandando AGORA (`MIKOSHI_MODEL`/`MIKOSHI_ESPECULACAO`/`MIKOSHI_BACKCHANNEL`)
+   * — a aba CONFIGURAÇÃO desabilita esses controles com um `title` explicando
+   * por quê, em vez de deixar o Jean mudar algo que a env var vai ignorar.
+   */
+  | {
+      kind: 'preferencias'
+      preferencias: Preferencias
+      travados: { modelo: boolean; especulacao: boolean; backchannel: boolean }
+    }
   | { kind: 'text-delta'; text: string }
   | { kind: 'block-done' }
   | { kind: 'tool-start'; toolName: string }
@@ -632,6 +661,10 @@ export type MikoshiApi = {
   pedirContexto: () => void
   /** Toggle de privacidade do G.5 — só muda quando o Jean decide. */
   definirContexto: (ligado: boolean) => void
+  /** G.14 onda 3: pede o estado atual das preferências CONVERSA (vem via 'preferencias'). Vale pela mesa também. */
+  pedirPreferencias: () => void
+  /** Set parcial — só os campos presentes mudam. `modelo` vale a partir do PRÓXIMO turno; especulação/backchannel valem na hora. Vem via 'preferencias'. */
+  definirPreferencias: (parcial: Partial<Pick<Preferencias, 'modelo' | 'especulacao' | 'backchannel'>>) => void
 
   // --- A ilha (docs/G7.7-OVERLAY.md): a janela principal virou overlay ---
   /** true = mouse sobre o gatilho/dropdown/chat: a janela deixa de ser clique-através. */

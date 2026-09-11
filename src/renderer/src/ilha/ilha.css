@@ -197,7 +197,8 @@
   color: var(--mk-prata);
 }
 .ilha-vitrine-ferramenta {
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: prosa curta — degrau Label. */
+  font-size: 13px;
   color: var(--mk-ciano);
 }
 .ilha-vitrine-lembrete {
@@ -731,7 +732,8 @@ body.mikoshi-arrastando-palco * {
   border-left: 1px solid var(--mk-painel-borda);
   background: transparent;
   font-family: var(--mk-prosa);
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: prosa curta — degrau Label. */
+  font-size: 13px;
   color: var(--mk-discreto);
   cursor: pointer;
   transition:
@@ -760,7 +762,8 @@ body.mikoshi-arrastando-palco * {
 }
 
 .ilha-espelho-nota {
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: prosa curta — degrau Label. */
+  font-size: 13px;
   color: var(--mk-discreto);
 }
 .ilha-espelho-fim {
@@ -797,7 +800,8 @@ body.mikoshi-arrastando-palco * {
 
 .ilha-espelho-comando {
   margin-top: 4px;
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: prosa curta — degrau Label. */
+  font-size: 13px;
   color: var(--mk-ciano);
 }
 .ilha-espelho-hora {
@@ -810,7 +814,8 @@ body.mikoshi-arrastando-palco * {
   border-radius: var(--mk-raio-tecla);
   background: var(--mk-mostrador);
   font-family: var(--mk-dado);
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: mono/leitura de máquina (saída de comando) — degrau Pin. */
+  font-size: 11px;
   color: var(--mk-rotulo);
   white-space: pre-wrap;
   overflow-x: auto;
@@ -822,66 +827,27 @@ body.mikoshi-arrastando-palco * {
 }
 
 /* ==========================================================================
-   O painel de ajustes (docs/G7.8-PALCO.md §7.8.4, `Ajustes.tsx`) — mesma
-   área da grade que `.ilha-esquerda` (área "esquerda"): os dois são itens
-   irmãos do MESMO container CSS Grid, então basta a ordem no DOM (Ajustes
-   entra depois) para ele pintar por cima, sem z-index. G.13 §6: Ajustes
-   conta para `temEsquerda` em `gradePalco` (Ilha.tsx) mesmo sem atividade
-   selecionada — senão abrir ajustes sozinho abriria um painel de largura
-   zero (a área "esquerda" não existiria na grade).
+   A aba CONFIGURAÇÃO da dock do chat (G.14 onda 3, docs/G14-AUDITORIA.md
+   §11; docs/G14-REVISAO-DO-FRONTEND.md §2 item 7 — `Configuracao.tsx`, no
+   corpo de `.mk-dock-lateral-corpo`, App.tsx). Some o painel lateral próprio
+   que existia aqui (`.ilha-ajustes`) — o que ele desenhava (microfone,
+   sistema) funde com o que morava em `PainelAgora.tsx` (escuta, voz) e ganha
+   a seção CONVERSA — tudo dentro da MESMA dock que já desenha
+   conversas/avisos/vps/terminal, sem painel próprio nem botão "fechar"
+   próprio (a dock já tem os dois).
    ========================================================================== */
-.ilha-ajustes {
-  position: relative;
-  grid-area: esquerda;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  /* Só vertical: um nome de microfone comprido (webcam com id) alargava o
-     painel e trazia uma barra horizontal no rodapé (captura de 2026-09-10).
-     O nome quebra/corta dentro do botão em vez de empurrar o painel. */
-  overflow-x: hidden;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--mk-raio-painel);
-  border: 1px solid var(--mk-painel-borda);
-  background: var(--mk-painel);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  padding: 14px;
-}
-
-/* G.14 onda 1, achado #24: Cinza Discreto sobre o painel media 3,60:1 —
-   sobe para Cinza Rótulo (7,47:1). Continua sem ser `.mk-serigrafia`: essa
-   troca (achado #23) é só para os títulos de SEÇÃO abaixo. */
-.ilha-ajustes-titulo {
-  margin: 0 0 12px;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: var(--mk-rotulo);
-}
-
-.ilha-ajustes-corpo {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.ilha-ajustes-secao {
+.ilha-config-secao {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-
-/* G.14 onda 1, achado #23: Cinza Ocioso sobre o painel media 2,25:1 —
-   reprova. Em vez de só trocar o tom, adota `.mk-serigrafia` de verdade
-   (Ajustes.tsx passa a somar a classe) — mesmo rótulo serigrafado que
-   FASES/PENDÊNCIAS/AVISOS já usam; aqui sobra só o espaçamento vertical que
-   é próprio desta seção. */
-.ilha-ajustes-secao-titulo {
-  margin: 0;
+.ilha-config-secao + .ilha-config-secao {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--mk-painel-borda);
 }
 
-.ilha-ajustes-opcao {
+.ilha-config-opcao {
   display: flex;
   cursor: pointer;
   align-items: center;
@@ -890,38 +856,119 @@ body.mikoshi-arrastando-palco * {
   font-size: 14px;
   color: var(--mk-rotulo);
 }
-.ilha-ajustes-opcao:hover {
+.ilha-config-opcao:hover {
   color: var(--mk-prata);
 }
-.ilha-ajustes-opcao input {
+.ilha-config-opcao input {
   width: 12px;
   height: 12px;
 }
 
-/* O botão "fechar" (✕) do painel de ajustes — o único lugar que ainda usa
-   este nome: em Ilha.tsx a chave fechar mudou de casa (cabeçalho do App,
-   G.11 §3), mas Ajustes.tsx continua com o próprio ✕ no canto. */
-.ilha-chat-fechar {
-  position: absolute;
-  /* Dentro do painel, não fora: o `overflow` do painel de ajustes cortava o
-     botão quando ele saía 10px para fora do canto (captura de 2026-09-10). */
-  top: 8px;
-  right: 8px;
-  z-index: 1;
+/* ESCUTA/CONVERSA: "ouvindo"/"voz" são chaves com estado (mesmo molde de
+   `.mk-chave`/`.mk-chave-fantasma`, LED embutido) — texto explicativo do
+   atalho de push-to-talk ao lado, nunca um terceiro toggle (Ctrl+Espaço não
+   liga/desliga nada, é um gesto). */
+.ilha-config-chaves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ilha-config-texto {
+  margin: 0;
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mk-discreto);
+}
+.ilha-config-texto strong {
+  color: var(--mk-rotulo);
+  font-weight: 600;
+}
+
+/* CONVERSA (§11c): o seletor de modelo — mesma matéria de campo do resto do
+   sistema (`.mk-campo`), só com `<select>` nativo em vez de texto livre. */
+.ilha-config-campo {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--mk-raio-tecla);
-  background: var(--mk-tecla);
-  border: 1px solid var(--mk-tecla-borda);
-  color: var(--mk-rotulo);
-  font-size: 12px;
+  justify-content: space-between;
+  gap: 8px;
 }
-.ilha-chat-fechar:hover {
-  color: var(--mk-texto);
-  border-color: var(--mk-ciano);
+.ilha-config-select {
+  padding: 6px 8px;
+  border-radius: var(--mk-raio-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  background: var(--mk-tecla);
+  color: var(--mk-prata);
+  font-family: var(--mk-dado);
+  font-size: 11px;
+}
+.ilha-config-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* MICROFONE (achado #64): `SeletorMicrofone.tsx` reescrito em `--mk-*` — a
+   lista de dispositivos vira chave fantasma com LED (mesmo vocabulário de
+   `.mk-chave-fantasma`, mas com o LED marcando o ativo em vez de cor de
+   texto) e o medidor de nível reusa a régua de barras do Shapes/Elevation. */
+.ilha-config-mic-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.ilha-config-mic-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  color: var(--mk-discreto);
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ilha-config-mic-item:hover {
+  background: var(--mk-tecla);
+  color: var(--mk-prata);
+}
+.ilha-config-mic-item-ativo {
+  color: var(--mk-ciano-claro);
+}
+.ilha-config-mic-item-nome {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ilha-config-mic-medidor-bloco {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ilha-config-mic-medidor {
+  /* Sem raio de pílula (DESIGN.md: "a pílula saiu do sistema no G.11") — barra reta, raio de Tecla. */
+  height: 6px;
+  border-radius: var(--mk-raio-tecla);
+  overflow: hidden;
+  background: var(--mk-tecla);
+}
+.ilha-config-mic-medidor-preenchido {
+  height: 100%;
+  transition: width 75ms linear;
+}
+.ilha-config-mic-processamento {
+  align-items: flex-start;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--mk-painel-borda);
+  font-size: 13px;
+}
+.ilha-config-mic-processamento-nota {
+  display: block;
+  color: var(--mk-discreto);
 }
 
 /* ==========================================================================
@@ -1059,40 +1106,6 @@ body.mikoshi-arrastando-palco * {
   gap: 10px;
 }
 
-.ilha-trilho-agora-frase {
-  margin: 0;
-  font-family: var(--mk-prosa);
-  font-size: 15px;
-  color: var(--mk-texto);
-}
-.ilha-trilho-agora-dado {
-  margin: 0;
-}
-.ilha-trilho-interromper {
-  align-self: flex-start;
-  margin-top: 4px;
-}
-
-/* G.13 §2: O AGORA vira a central de controles — a mesma fileira de chaves
-   que morava na BarraVoz do cabeçalho do chat, agora aqui. `flex-wrap`
-   porque 416px não cabe seis chaves com rótulo numa linha só sem apertar. */
-.ilha-trilho-controles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--mk-painel-borda);
-}
-/* O nome do dispositivo pode ser comprido (webcam com id) — trunca em vez de
-   esticar a chave e quebrar a fileira. */
-.ilha-trilho-controle-dispositivo-nome {
-  max-width: 108px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .ilha-trilho-avisos-vazio {
   margin: 4px 0 0;
   font-family: var(--mk-prosa);
@@ -1182,7 +1195,11 @@ body.mikoshi-arrastando-palco * {
   background: var(--mk-laranja);
 }
 .ilha-trilho-regua-tokens {
-  font-size: 12px;
+  /* G.14 onda 3, achado #37-41: mono/leitura de máquina — degrau Pin. Nota:
+     `.ilha-trilho-regua*` (esta e as vizinhas) ficou órfã desde que a régua
+     de modelo/contexto saiu do palco (G.13 — ver DESIGN.md "Trilho"); fora
+     do escopo desta rodada remover o bloco inteiro, só a escala aqui. */
+  font-size: 11px;
   color: var(--mk-rotulo);
 }
 .ilha-trilho-regua-tokens-alerta {

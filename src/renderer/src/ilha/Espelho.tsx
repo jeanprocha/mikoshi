@@ -110,7 +110,14 @@ function AbaDocumento({ trabalho }: { trabalho: EstadoTrabalho }): React.JSX.Ele
   return (
     <div className="mk-espelho-documento">
       <div className="mk-espelho-documento-cabecalho">
-        {trabalho.slug && <span className="mk-pin mk-espelho-slug">{trabalho.slug}</span>}
+        {/* G.14 onda 3, achado #68: o slug pode passar da largura truncada por
+            `text-overflow: ellipsis` (`.mk-espelho-slug`, espelho.css) — sem
+            `title` não havia como o Jean ler o nome inteiro da pasta. */}
+        {trabalho.slug && (
+          <span className="mk-pin mk-espelho-slug" title={trabalho.slug}>
+            {trabalho.slug}
+          </span>
+        )}
         <button className="mk-chave mk-espelho-documento-atualizar" onClick={trabalho.atualizarDoc}>
           atualizar
         </button>

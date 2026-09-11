@@ -1,0 +1,203 @@
+import { useEffect, useState } from 'react'
+import SeletorMicrofone from '../components/SeletorMicrofone'
+import { IconeEscuta, IconeMudo, IconeSom } from '../components/Icones'
+import { useTransporte } from '../transporte/useTransporte'
+import type { MikoshiRuntime } from './useMikoshiRuntime'
+import type { ModeloPreferido, Preferencias } from '../../../shared/types'
+
+type Props = {
+  runtime: MikoshiRuntime
+}
+
+const MODELOS: Array<{ valor: ModeloPreferido; rotulo: string }> = [
+  { valor: 'auto', rotulo: 'automático' },
+  { valor: 'haiku', rotulo: 'haiku' },
+  { valor: 'sonnet', rotulo: 'sonnet' },
+  { valor: 'opus', rotulo: 'opus' }
+]
+
+const TRAVADOS_PADRAO = { modelo: false, especulacao: false, backchannel: false }
+
+/**
+ * O corpo da aba CONFIGURAÇÃO da dock lateral do chat (G.14 onda 3,
+ * docs/G14-REVISAO-DO-FRONTEND.md §2 item 7; docs/G14-AUDITORIA.md §11): a
+ * fusão do que morava em `PainelAgora.tsx` (ouvindo/voz — o que era
+ * ESTADO+ação saiu para o cabeçalho, ver `App.tsx`/`faixaAoVivo.ts`) com o
+ * que morava no painel lateral `Ajustes.tsx` (microfone, sistema), mais a
+ * seção nova CONVERSA (§11c): as três chaves que só existiam como env var
+ * (`MIKOSHI_MODEL`/`MIKOSHI_ESPECULACAO`/`MIKOSHI_BACKCHANNEL`) ganham
+ * controle aqui.
+ *
+ * Só a Ilha monta esta aba (`runtime` obrigatório) — a mesa não tem
+ * microfone (docs/G9-CABINE.md §4 9.5) e hoje não recebe `dock` nenhum do
+ * `App.tsx` (só a faixa "ao vivo" do cabeçalho, que É comum às duas — ver
+ * `Mesa.tsx`).
+ */
+function Configuracao({ runtime }: Props): React.JSX.Element {
+  const transporte = useTransporte()
+  const [autostart, setAutostart] = useState(false)
+  const [percebendoContexto, setPercebendoContexto] = useState(true)
+  const [preferencias, setPreferencias] = useState<Preferencias | null>(null)
+  const [travados, setTravados] = useState(TRAVADOS_PADRAO)
+
+  useEffect(() => {
+    void runtime.prepararSeletor()
+  }, [runtime])
+
+  useEffect(() => {
+    const unsubscribe = transporte.onEvent((evt) => {
+      if (evt.kind === 'autostart') setAutostart(evt.ligado)
+      else if (evt.kind === 'contexto-percebendo') setPercebendoContexto(evt.ligado)
+      else if (evt.kind === 'preferencias') {
+        setPreferencias(evt.preferencias)
+        setTravados(evt.travados)
+      }
+    })
+    transporte.pedirAutostart()
+    transporte.pedirContexto()
+    transporte.pedirPreferencias()
+    return unsubscribe
+  }, [transporte])
+
+  return (
+    <div className="mikoshi-materializar">
+      <section className="ilha-config-secao">
+        <h3 className="mk-serigrafia">ESCUTA</h3>
+        <div className="ilha-config-chaves">
+          <button
+            onClick={() => void runtime.alternarEscuta()}
+            className={`mk-chave flex items-center gap-1.5 ${runtime.escuta ? '' : 'mk-chave-fantasma'}`}
+            title={
+              runtime.escuta
+                ? 'Escuta contínua ligada: ela acorda ao ouvir "Mikoshi". Clique para desligar.'
+                : 'Ligar a escuta contínua: ela acorda ao ouvir "Mikoshi".'
+            }
+          >
+            <span className={runtime.escuta ? 'mk-led mk-led-verde' : 'mk-led'} />
+            <IconeEscuta />
+            <span>ouvindo (escuta contínua)</span>
+          </button>
+
+          <button
+            onClick={runtime.alternarMudo}
+            className={`mk-chave flex items-center gap-1.5 ${runtime.mudo ? 'mk-chave-fantasma' : ''}`}
+            title={runtime.mudo ? 'Voz silenciada. Clique para ativar.' : 'Voz ativa. Clique para silenciar.'}
+          >
+            <span className={runtime.mudo ? 'mk-led' : 'mk-led mk-led-verde'} />
+            {runtime.mudo ? <IconeMudo /> : <IconeSom />}
+            <span>voz{runtime.mudo ? ' (muda)' : ''}</span>
+          </button>
+        </div>
+        {/* Push-to-talk NÃO é uma chave — é um gesto de teclado, sempre
+            ativo; o atalho real (globalShortcut, `src/main/index.ts`,
+            `CommandOrControl+Space`) é o mesmo texto que o botão "falar" do
+            cabeçalho já usa no `title`. */}
+        <p className="ilha-config-texto">
+          push-to-talk: segure a fala com <strong>Ctrl+Espaço</strong>, em qualquer lugar do
+          Windows — a chave &quot;falar&quot; no cabeçalho faz o mesmo.
+        </p>
+      </section>
+
+      <section className="ilha-config-secao">
+        <h3 className="mk-serigrafia">MICROFONE</h3>
+        <SeletorMicrofone
+          atual={runtime.micAtivo}
+          nivel={runtime.nivel}
+          processamento={runtime.processamento}
+          onEscolher={(id) => void runtime.escolherMicrofone(id)}
+          onAlternarProcessamento={(v) => void runtime.alternarProcessamento(v)}
+        />
+      </section>
+
+      <section className="ilha-config-secao">
+        <h3 className="mk-serigrafia">SISTEMA</h3>
+        <label
+          title="Abrir a Mikoshi sozinha quando o Windows ligar. Desligado por padrão — só muda se você marcar."
+          className="ilha-config-opcao"
+        >
+          <input
+            type="checkbox"
+            checked={autostart}
+            onChange={(e) => transporte.definirAutostart(e.target.checked)}
+          />
+          iniciar com o Windows
+        </label>
+        <label
+          title="Ela percebe janela em foco, o que está tocando e se você está em reunião — entra no turno sem virar ferramenta. Desligar não apaga nada, só congela o que ela já sabia."
+          className="ilha-config-opcao"
+        >
+          <input
+            type="checkbox"
+            checked={percebendoContexto}
+            onChange={(e) => transporte.definirContexto(e.target.checked)}
+          />
+          ela percebe o PC
+        </label>
+      </section>
+
+      {/* CONVERSA (G.14 onda 3, docs/G14-AUDITORIA.md §11c): só desenha
+          depois que a resposta a `pedirPreferencias` chega — sem isto o
+          `<select>` nasceria mostrando 'auto' por um instante mesmo quando o
+          arquivo grava outro modelo (pisca errado antes de corrigir). */}
+      {preferencias && (
+        <section className="ilha-config-secao">
+          <h3 className="mk-serigrafia">CONVERSA</h3>
+          <div className="ilha-config-campo">
+            <span className="mk-pin">modelo</span>
+            <select
+              className="ilha-config-select"
+              value={preferencias.modelo}
+              disabled={travados.modelo}
+              title={
+                travados.modelo
+                  ? 'Travado pela variável de ambiente MIKOSHI_MODEL — mude-a (ou remova) para liberar este controle.'
+                  : 'automático: o roteador escolhe por turno, pela complexidade do pedido. Um modelo fixo vale a partir da PRÓXIMA mensagem.'
+              }
+              onChange={(e) => transporte.definirPreferencias({ modelo: e.target.value as ModeloPreferido })}
+            >
+              {MODELOS.map((m) => (
+                <option key={m.valor} value={m.valor}>
+                  {m.rotulo}
+                </option>
+              ))}
+            </select>
+          </div>
+          <label
+            className="ilha-config-opcao"
+            title={
+              travados.especulacao
+                ? 'Travado pela variável de ambiente MIKOSHI_ESPECULACAO.'
+                : 'Ela começa a pensar assim que a sua frase falada já parece completa, em vez de esperar a confirmação de silêncio — resposta mais rápida, às vezes descartada se você continuar falando.'
+            }
+          >
+            <input
+              type="checkbox"
+              checked={preferencias.especulacao}
+              disabled={travados.especulacao}
+              onChange={(e) => transporte.definirPreferencias({ especulacao: e.target.checked })}
+            />
+            responder antes de eu terminar de falar
+          </label>
+          <label
+            className="ilha-config-opcao"
+            title={
+              travados.backchannel
+                ? 'Travado pela variável de ambiente MIKOSHI_BACKCHANNEL.'
+                : 'Um "hum"/"sei" curto enquanto você ainda fala uma frase longa — só um sinal de que ela está ouvindo, nunca uma resposta de verdade.'
+            }
+          >
+            <input
+              type="checkbox"
+              checked={preferencias.backchannel}
+              disabled={travados.backchannel}
+              onChange={(e) => transporte.definirPreferencias({ backchannel: e.target.checked })}
+            />
+            confirmações curtas enquanto eu falo
+          </label>
+        </section>
+      )}
+    </div>
+  )
+}
+
+export default Configuracao

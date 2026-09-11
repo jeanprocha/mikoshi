@@ -17,6 +17,12 @@ const fs = require('fs')
 
 const cena = process.argv[2] || 'trabalho'
 const saida = process.argv[3] || __dirname
+// G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 7): 4º argumento
+// opcional — 'travado' simula o Jean com MIKOSHI_MODEL definida
+// (`?travado=modelo`, duble-preload.js) para a foto do `<select>` de modelo
+// desabilitado na aba CONFIGURAÇÃO. Só muda o nome DAQUELA foto — o resto do
+// roteiro (repouso, vitrine, palco, atividades…) é o mesmo de sempre.
+const travado = process.argv[4] === 'travado'
 app.setPath('userData', path.join(saida, 'userData-captura'))
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -155,7 +161,9 @@ app.whenReady().then(async () => {
       console.log('[renderer:erro]', (e.message ?? '').slice(0, 300))
   })
   win.webContents.on('render-process-gone', (_e, d) => console.log('[renderer:caiu]', d.reason))
-  await win.loadURL(`http://127.0.0.1:47899/index.html?cena=${cena}`)
+  await win.loadURL(
+    `http://127.0.0.1:47899/index.html?cena=${cena}${travado ? '&travado=modelo' : ''}`
+  )
   await dormir(3500) // o roteiro do stub termina em ~2s
   await foto(win, `${cena}-repouso`)
 
@@ -171,6 +179,19 @@ app.whenReady().then(async () => {
     await clicar(win, abrir.x + abrir.w / 2, abrir.y + abrir.h / 2)
     await dormir(1200)
     await foto(win, `${cena}-palco`)
+
+    // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao
+    // vivo" do cabeçalho do chat — LED + "há mm:ss" + a frase da fase em
+    // curso + o pin. Força uma atividade com fase em-curso de verdade
+    // (`window.__mikoshiForcarFaseEmCurso`, duble-preload.js) para a foto
+    // não mostrar só o rótulo de status genérico ("ociosa").
+    if (cena === 'trabalho') {
+      await win.webContents.executeJavaScript(
+        'window.__mikoshiForcarFaseEmCurso && window.__mikoshiForcarFaseEmCurso()'
+      )
+      await dormir(1300) // o relógio da fase (useRelogioDeFase) soma pelo menos 1s antes da foto
+      await foto(win, `${cena}-cabecalho-ao-vivo`)
+    }
 
     // O card de atividades (G.13 §6, docs/G13-PALCO-NO-USO-REAL.md §6):
     // recolhido é o padrão (a lista, sem seleção); clicar na linha do
@@ -326,11 +347,11 @@ app.whenReady().then(async () => {
       await foto(win, `${cena}-palco-permitido`)
     }
 
-    // A dock lateral do card do chat (o pedido do Jean): três ícones no
-    // cabeçalho — conversas/avisos/o agora — cada um abrindo a mesma dock à
-    // direita, por dentro do card. Clica pelos `title` exatos que App.tsx
-    // desenha ("conversas"/"avisos"/"o agora"); uma foto por aba, e uma
-    // última depois de clicar de novo no ícone já ativo (recolhe).
+    // A dock lateral do card do chat (o pedido do Jean): quatro/cinco ícones
+    // no cabeçalho — conversas/avisos/configuração(/vps/terminal) — cada um
+    // abrindo a mesma dock à direita, por dentro do card. Clica pelos
+    // `title` exatos que App.tsx desenha; uma foto por aba, e uma última
+    // depois de clicar de novo no ícone já ativo (recolhe).
     const iconeConversas = await rectPorTitle(win, 'conversas')
     console.log('dock:conversas', iconeConversas)
     if (iconeConversas) {
@@ -351,30 +372,39 @@ app.whenReady().then(async () => {
       await foto(win, `${cena}-dock-avisos`)
     }
 
-    const iconeAgora = await rectPorTitle(win, 'o agora')
-    console.log('dock:o agora', iconeAgora)
-    if (iconeAgora) {
-      await clicar(win, iconeAgora.x + iconeAgora.w / 2, iconeAgora.y + iconeAgora.h / 2)
-      await dormir(300)
-      await foto(win, `${cena}-dock-agora`)
+    // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 7): O AGORA virou
+    // CONFIGURAÇÃO — engrenagem, mesma posição, corpo fundido (ESCUTA,
+    // MICROFONE, SISTEMA, CONVERSA) sem painel/clique extra nenhum: o que
+    // era a aba `${cena}-palco-ajustes` (o painel lateral próprio) não
+    // existe mais, MICROFONE já mora aqui dentro. `travado` renomeia esta
+    // foto (o `<select>` de modelo nasce desabilitado, `duble-preload.js`).
+    const iconeConfiguracao = await rectPorTitle(win, 'configuração')
+    console.log('dock:configuração', iconeConfiguracao)
+    if (iconeConfiguracao) {
+      await clicar(
+        win,
+        iconeConfiguracao.x + iconeConfiguracao.w / 2,
+        iconeConfiguracao.y + iconeConfiguracao.h / 2
+      )
+      await dormir(500) // pedirPreferencias()/pedirAutostart()/pedirContexto() respondem via evento — dá tempo de chegar
+      // ESCUTA + MICROFONE (a lista de dispositivos do dublê) já enchem a
+      // dock antes de CONVERSA aparecer — rola até o fim para a foto provar
+      // o `<select>` de modelo (travado ou livre) e os dois toggles, não só
+      // o topo do painel.
+      await win.webContents.executeJavaScript(
+        `(() => { const c = document.querySelector('.mk-dock-lateral-corpo'); if (c) c.scrollTop = c.scrollHeight })()`
+      )
+      await dormir(200)
+      await foto(win, `${cena}-dock-configuracao${travado ? '-travada' : ''}`)
     }
 
-    // O painel de ajustes (a engrenagem da barra de voz) — mora dentro da
-    // aba "o agora" da dock, que já está aberta pelo passo acima.
-    const ajustes = await rectPorTitle(win, 'Escolher microfone')
-    console.log('ajustes', ajustes)
-    if (ajustes) {
-      await clicar(win, ajustes.x + ajustes.w / 2, ajustes.y + ajustes.h / 2)
-      await dormir(800)
-      await foto(win, `${cena}-palco-ajustes`)
-      const fechar = await rect(win, '.ilha-ajustes .ilha-chat-fechar')
-      if (fechar) await clicar(win, fechar.x + fechar.w / 2, fechar.y + fechar.h / 2)
-      await dormir(400)
-    }
-
-    // Clicar de novo no ícone já ativo ("o agora") recolhe a dock.
-    if (iconeAgora) {
-      await clicar(win, iconeAgora.x + iconeAgora.w / 2, iconeAgora.y + iconeAgora.h / 2)
+    // Clicar de novo no ícone já ativo (CONFIGURAÇÃO) recolhe a dock.
+    if (iconeConfiguracao) {
+      await clicar(
+        win,
+        iconeConfiguracao.x + iconeConfiguracao.w / 2,
+        iconeConfiguracao.y + iconeConfiguracao.h / 2
+      )
       await dormir(300)
       await foto(win, `${cena}-dock-recolhida`)
     }
@@ -504,7 +534,9 @@ app.whenReady().then(async () => {
         JSON.stringify({ versao: 1, esquerda: 520, trilho: 360, cabine: null, dock: 520 })
       )})`
     )
-    await win.loadURL(`http://127.0.0.1:47899/index.html?cena=${cena}`)
+    await win.loadURL(
+    `http://127.0.0.1:47899/index.html?cena=${cena}${travado ? '&travado=modelo' : ''}`
+  )
     await dormir(3500) // o roteiro do stub termina em ~2s, de novo — a página é NOVA depois do reload
     // Hover no fio de novo (mesmo gesto do início do script — a página
     // recarregada volta ao modo 'repouso'; sem passar pela vitrine, "abrir a

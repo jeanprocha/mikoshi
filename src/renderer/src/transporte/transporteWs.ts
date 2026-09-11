@@ -25,6 +25,10 @@ const CANAL = {
   definirAutostart: 'config:autostart',
   pedirContexto: 'config:pedir-contexto',
   definirContexto: 'config:contexto',
+  // G.14 onda 3: não é soLocal — a preferência CONVERSA vale pela mesa também
+  // (só o microfone é exclusivo de cada lado).
+  pedirPreferencias: 'config:pedir-preferencias',
+  definirPreferencias: 'config:preferencias',
   definirHoverJanela: 'janela:hover',
   focarChat: 'janela:focar-chat',
   desfocarChat: 'janela:desfocar-chat',
@@ -244,6 +248,8 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     definirAutostart: (ligado) => enviar(CANAL.definirAutostart, ligado),
     pedirContexto: () => enviar(CANAL.pedirContexto),
     definirContexto: (ligado) => enviar(CANAL.definirContexto, ligado),
+    pedirPreferencias: () => enviar(CANAL.pedirPreferencias),
+    definirPreferencias: (parcial) => enviar(CANAL.definirPreferencias, parcial),
     definirHoverJanela: (hover) => enviar(CANAL.definirHoverJanela, hover),
     focarChat: () => enviar(CANAL.focarChat),
     desfocarChat: () => enviar(CANAL.desfocarChat),
