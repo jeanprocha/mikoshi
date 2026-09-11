@@ -6,6 +6,9 @@
 
 Mudou o processo principal e o de voz, então nada disso vale sem reabrir.
 
+- [ ] **G.14 §7 — o incidente do OOM (2026-09-11), o mais importante desta lista.** A partir de agora, subir a Mikoshi é `npm run iniciar` (build de produção + roda — o atalho `scripts/iniciar-mikoshi.vbs` já foi trocado para isto), nunca `npm run dev` para uso do dia a dia — `dev` continua existindo só para quando eu estiver mexendo no código com você olhando ao vivo. Dois testes:
+  1. **Deixe o palco aberto uns 15 minutos** (não precisa fazer nada, só deixar aberto) e depois olhe `~/Mikoshi/logs/<data>.jsonl` procurando `palco-desempenho` — esperar: a `memoriaMB` estável (não subindo sem parar), uma linha a cada ~2 minutos.
+  2. **Ctrl+Alt+Shift+M** ("me solta") — esperar: a janela solta o mouse na hora (você consegue clicar em qualquer coisa atrás dela) e o palco recarrega sozinho, voltando ao fio de 2px. Serve para quando a janela travar o mouse do jeito que travou no incidente — agora não devia mais acontecer, mas esta é a saída de emergência caso aconteça de novo por outro motivo.
 - [ ] **Ouvir a voz nova antes de reabrir**: `start voice/samples/voz-nova/ouvir.html`. São nove frases em três versões: a de hoje, só a mistura, e a combinação final (mistura `af_nova` 0,15, velocidade 1,0). Se a combinação desagradar, `MIKOSHI_KOKORO_MIX=""` volta para a `pf_dora` pura sem build.
 - [ ] **Cinco perguntas seguidas sem dizer o nome dela** → esperar cinco respostas. É o caso exato que falhou quando o teto de interrupções estava no lugar errado.
 - [ ] **Falar "Mikoshi" no meio de uma resposta longa e ficar 30 segundos em silêncio** → ela não pode voltar a falar sozinha. Repetir com Ctrl+Alt+P e com o botão de parar.

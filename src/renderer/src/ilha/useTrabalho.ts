@@ -5,6 +5,17 @@ import { useTransporte } from '../transporte/useTransporte'
 /** As três seções do documento (G.13, docs/G13-PALCO-NO-USO-REAL.md item 10) — só as que existirem chegam preenchidas. */
 export type PartesDoc = { spec?: string; plano?: string; historico?: string }
 
+/**
+ * G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7): `itens` empilhava sem teto
+ * enquanto uma sessão remota ficava rodando com o espelho aberto — cada
+ * evento `trabalho` (texto/ferramenta/saída) virava `[...prev, evt.item]`
+ * para sempre, sem cortar. Mesmo teto de espírito que `ITENS_MAX` (App.tsx)
+ * e `AVISOS_MAX` (useVitrine.ts): a lista continua útil por muito mais
+ * tempo do que qualquer sessão de verdade dura, e ainda assim não cresce
+ * para sempre num palco esquecido aberto.
+ */
+const ITENS_TRABALHO_MAX = 500
+
 export type EstadoTrabalho = {
   /** O projeto que o espelho está acompanhando agora — null = nada rodou ainda nesta sessão da ilha. */
   apelido: string | null
@@ -117,7 +128,13 @@ export function useTrabalho(apelidoForcado?: string | null): EstadoTrabalho {
           // Em modo forçado, quem decide qual projeto é o próprio parâmetro —
           // nunca reassume sozinho num 'inicio' de outro projeto.
           if (forcadoRef.current === undefined && evt.item.tipo === 'inicio') assumir(evt.apelido)
-          if (evt.apelido === apelidoRef.current) setItens((prev) => [...prev, evt.item])
+          if (evt.apelido === apelidoRef.current)
+            setItens((prev) => {
+              const proximo = [...prev, evt.item]
+              return proximo.length > ITENS_TRABALHO_MAX
+                ? proximo.slice(proximo.length - ITENS_TRABALHO_MAX)
+                : proximo
+            })
           break
         case 'trabalho-espelho':
           console.info(`[obs] trabalho:hidratou apelido=${evt.apelido} itens=${evt.itens.length}`)

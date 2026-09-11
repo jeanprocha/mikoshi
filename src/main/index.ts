@@ -95,6 +95,7 @@ import type { Anexo, MikoshiEvent, ResumoAtividade } from '../shared/types'
 import { ServidorMesa, type ManipuladorCanal } from './mesa'
 import { guardarAnexos, montarBlocos } from './anexos'
 import { tamanhoBase64, validarAnexos } from '../shared/anexos'
+import { acaoDeSoltar, decidirPorMemoria, type MotivoSoltarJanela } from './zeladorMemoria'
 
 // Tudo que a Mikoshi gera em runtime mora em ~/Mikoshi (fora do repositório).
 const baseDir = join(app.getPath('home'), 'Mikoshi')
@@ -278,6 +279,23 @@ function createWindow(): void {
       reason: details.reason,
       exitCode: details.exitCode
     })
+    // G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7) — o incidente de
+    // 2026-09-11: até esta rodada, só o log era escrito aqui. A janela
+    // continuava focável e sem `setIgnoreMouseEvents` — um renderer morto
+    // virava um vidro invisível travando o mouse do PC inteiro (transparente
+    // + tela cheia + alwaysOnTop). `soltarJanela` é a saída de emergência.
+    soltarJanela('render-process-gone')
+  })
+  // G.14 §7: um renderer que PAROU DE RESPONDER (não morreu — pode voltar
+  // sozinho) é o mesmo risco para o mouse do PC enquanto durar. Solta a
+  // janela sem recarregar (`acaoDeSoltar`) — se ele se recuperar, o hover
+  // volta a abrir a interatividade sozinho (ver o comentário do `emitToRenderer({kind:'panico'})` dentro de `soltarJanela`).
+  mainWindow.webContents.on('unresponsive', () => {
+    auditoria.write('console-processo-nao-responde')
+    soltarJanela('unresponsive')
+  })
+  mainWindow.webContents.on('responsive', () => {
+    auditoria.write('console-processo-recuperou')
   })
   mainWindow.webContents.on('console-message', (evt) => {
     if (evt.level === 'error' || evt.level === 'warning') {
@@ -362,33 +380,136 @@ function abrirChat(): void {
   emitToRenderer({ kind: 'abrir-chat' })
 }
 
-/** Evita medir duas vezes se o Jean fechar e reabrir o palco rapidinho. */
-let medicaoPalcoAgendada: ReturnType<typeof setTimeout> | null = null
+/** O `setInterval` do vigia de memória — só existe enquanto o palco está aberto. */
+let amostragemPalco: ReturnType<typeof setInterval> | null = null
+/** Quantas amostras desde a última linha `palco-desempenho` no log —
+ * agir nos limiares é a cada amostra, mas ESCREVER no log é mais devagar
+ * (ver o comentário de `AMOSTRAS_POR_LOG`). */
+let amostrasDesdeLog = 0
 
 /** G.13 item 3: só registra 'janela:hover' quando o valor MUDA — sem isto o log vira ruído (o renderer manda a cada movimento do mouse). */
 let ultimoHoverJanela: boolean | null = null
 
 /**
- * Custo do palco aberto (docs/G7.8-PALCO.md §7.8.3) — critério de aceite é
- * "medido, não estimado", mesmo espírito do `registrarMetricas` do HUD
- * (hud.ts). Uma amostra ~5s depois de focar dá tempo do véu/coluna
- * estabilizarem antes de medir.
+ * O vigia de memória do palco (docs/G7.8-PALCO.md §7.8.3; G.14 §7,
+ * docs/G14-REVISAO-DO-FRONTEND.md §7) — a ÚNICA medição de desempenho que
+ * fica rodando no Windows do Jean (decisão dele, 2026-09-11: "essas medições
+ * de performance precisam rodar/existir apenas na VPS com as tarefas da
+ * Arquiteta; aqui no Windows precisa ser o mais leve possível" — ver o topo
+ * da §7 do doc). Até esta rodada, isto era uma medição ÚNICA (`setTimeout`
+ * de 5s, cancelada ao desfocar) a cada 'janela:focar-chat' — o incidente de
+ * 2026-09-11 mostrou o renderer subindo de 978 MB (15:24) a 12 834 MB
+ * (15:47) com o palco aberto o tempo todo, e a auditoria sem amostra
+ * nenhuma entre uma abertura e a próxima para avisar antes do OOM (16:16).
+ *
+ * Agora: uma amostra a cada `INTERVALO_AMOSTRA_PALCO_MS` ENQUANTO o palco
+ * continuar aberto — os LIMIARES (`decidirPorMemoria`, zeladorMemoria.ts)
+ * são checados em TODA amostra (uma janela que passou de 6 GB não pode
+ * esperar o próximo log para ser solta), mas a LINHA `palco-desempenho` no
+ * log só é escrita a cada `AMOSTRAS_POR_LOG` — 2 minutos, não 30s: o Jean só
+ * precisa da curva de memória ao longo do tempo, não uma amostra a cada
+ * 30s no arquivo.
  */
-function agendarMedicaoPalco(): void {
-  if (medicaoPalcoAgendada || !mainWindow) return
-  medicaoPalcoAgendada = setTimeout(() => {
-    medicaoPalcoAgendada = null
-    // Mesmo achado do `emitToRenderer`: `mainWindow` nunca vira `null`, e o
-    // timer de 5s pode disparar depois de a janela ter sido fechada.
-    if (!mainWindow || mainWindow.isDestroyed()) return
-    const pid = mainWindow.webContents.getOSProcessId()
-    const proc = app.getAppMetrics().find((p) => p.pid === pid)
-    if (!proc) return
+const INTERVALO_AMOSTRA_PALCO_MS = 30_000
+/** 30s × 4 = 2min. */
+const AMOSTRAS_POR_LOG = 4
+
+function medirPalco(): void {
+  // Mesmo achado do `emitToRenderer`: `mainWindow` nunca vira `null`, e o
+  // timer pode disparar depois de a janela ter sido fechada.
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  // `app.getAppMetrics()` varre todos os processos do Electron (main, gpu,
+  // o renderer, utilitários) — nesta app são poucos (raramente mais que
+  // 4-5), e chamado a cada 30s o custo é irrelevante; a alternativa
+  // (`process.getProcessMemoryInfo()` chamado DENTRO do renderer, via
+  // preload, com um canal IPC próprio só para isto) trocaria uma leitura
+  // síncrona já barata por uma ida e volta nova — não vale a complexidade
+  // para economizar uma amostra a cada meio minuto. `cpuPct` vem do MESMO
+  // objeto (`proc.cpu`), sem custo extra — por isso continua.
+  const pid = mainWindow.webContents.getOSProcessId()
+  const proc = app.getAppMetrics().find((p) => p.pid === pid)
+  if (!proc) return
+  const memoriaMB = proc.memory ? Math.round(proc.memory.workingSetSize / 1024) : null
+  amostrasDesdeLog++
+  if (amostrasDesdeLog >= AMOSTRAS_POR_LOG) {
+    amostrasDesdeLog = 0
     auditoria.write('palco-desempenho', {
       cpuPct: Number(proc.cpu.percentCPUUsage.toFixed(1)),
-      memoriaMB: proc.memory ? Math.round(proc.memory.workingSetSize / 1024) : null
+      memoriaMB
     })
-  }, 5000)
+  }
+  const decisao = decidirPorMemoria(memoriaMB)
+  if (decisao === 'nada') return
+  // O aviso/soltura em si NÃO espera o throttle acima — é raro por natureza
+  // (só acontece acima de um limiar), não precisa de mais uma régua de
+  // cadência por cima.
+  auditoria.write('palco-memoria-alta', { memoriaMB, acao: decisao })
+  if (decisao === 'avisar') {
+    // O zelador do renderer (zeladorUserTiming.ts) limpa o User Timing na
+    // hora ao receber isto — não espera o próprio ciclo de 5s.
+    emitToRenderer({ kind: 'memoria-alta', memoriaMB: memoriaMB as number })
+    return
+  }
+  // 'soltar': melhor perder o palco que travar o mouse do PC inteiro — o
+  // incidente de 2026-09-11 chegou a 12 834 MB antes do Chromium matar o
+  // processo sozinho; isto age bem antes disso.
+  soltarJanela('memoria')
+}
+
+/** Chamado em 'janela:focar-chat' — nenhum vigia corre com o palco fechado. */
+function iniciarAmostragemPalco(): void {
+  if (amostragemPalco || !mainWindow) return
+  amostrasDesdeLog = 0
+  amostragemPalco = setInterval(medirPalco, INTERVALO_AMOSTRA_PALCO_MS)
+}
+
+/** Chamado em 'janela:desfocar-chat' e por `soltarJanela`. */
+function pararAmostragemPalco(): void {
+  if (amostragemPalco) {
+    clearInterval(amostragemPalco)
+    amostragemPalco = null
+  }
+}
+
+/**
+ * G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7) — a saída de emergência da
+ * janela: janela transparente + tela inteira + alwaysOnTop + focável é um
+ * vidro invisível travando o mouse do PC inteiro assim que o renderer para
+ * de responder por qualquer motivo. Vive no processo PRINCIPAL — funciona
+ * mesmo com o renderer morto, porque não depende de nenhum JS do lado de
+ * lá. Chamada por: 'render-process-gone', 'unresponsive', o atalho de
+ * pânico (Ctrl+Alt+P), o atalho "me solta" (Ctrl+Alt+Shift+M), e o vigia de
+ * memória (`medirPalco`, acima de `MEMORIA_SOLTAR_MB`).
+ */
+function soltarJanela(motivo: MotivoSoltarJanela): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.setIgnoreMouseEvents(true, { forward: true })
+  mainWindow.setFocusable(false)
+  mainWindow.blur()
+  // Zera o estado interno de "palco aberto"/hover que o main mantinha —
+  // sem isto, o PRÓXIMO 'janela:hover' comparava contra um valor de antes
+  // da janela ter sido solta.
+  ultimoHoverJanela = null
+  pararAmostragemPalco()
+  auditoria.write('janela-solta', { motivo })
+  const { recarregar } = acaoDeSoltar(motivo)
+  // 'unresponsive': o renderer continua vivo (não houve reload) — sem isto,
+  // um travamento que se recupera sozinho fica com a janela presa: `modo`
+  // (Ilha.tsx) continua 'palco', e o gatilho de hover só reage quando `modo`
+  // MUDA (useEffect com dep `[modo]`), então nada re-envia
+  // 'janela:hover'/'janela:focar-chat' até o app fechar o palco de verdade.
+  // Mandar 'panico' é o que fecha o palco (Ilha.tsx, G.14 §7) e devolve o
+  // app ao repouso — o único estado em que o hover reabre a interatividade
+  // sozinho. Electron enfileira `webContents.send` mesmo com o processo
+  // ocupado; chega assim que ele volta a responder.
+  if (motivo === 'unresponsive') emitToRenderer({ kind: 'panico' })
+  if (recarregar) {
+    setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      mainWindow.webContents.reload()
+      auditoria.write('renderer-recarregado', { motivo })
+    }, 500)
+  }
 }
 
 /** Liga/desliga a fala da Mikoshi — usado pelo toggle da UI e pelo menu da bandeja. */
@@ -1774,12 +1895,22 @@ ${aviso.texto}`,
   // Botao de panico (SS7): mata qualquer execucao em andamento — o turno do
   // agente, a fala e uma gravacao que porventura esteja rolando no renderer.
   const registrouPanico = globalShortcut.register('CommandOrControl+Alt+P', () => {
+    // G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7) — ANTES do resto: é a
+    // saída de emergência que funciona mesmo com o renderer morto ou
+    // travado (soltarJanela vive no main, não depende de JS do renderer). O
+    // resto do pânico (cortar turno, encerrar sessão de controle) só faz
+    // sentido com o renderer vivo — mas não custa nada tentar de qualquer
+    // jeito, os `?.`/guardas de cada um já cobrem o renderer morto.
+    soltarJanela('panico')
     auditoria.write('panico')
     cortar('panico')
     trabalho.interromperTudo()
     // Encerrar a sessão de controle é o mais urgente aqui: interromper o
     // turno não impediria uma ação de mouse/teclado já autorizada de seguir.
     computador?.encerrarSessao('pânico')
+    // Se o renderer estiver vivo, ela fecha o palco (Ilha.tsx, G.14 §7,
+    // novo case de 'panico') — o mesmo que `soltarJanela('panico')` já
+    // fez no lado do main.
     emitToRenderer({ kind: 'panico' })
   })
   if (!registrouPanico) {
@@ -1788,6 +1919,24 @@ ${aviso.texto}`,
     emitToRenderer({ kind: 'nota', texto })
     // G.13 item 2: uma falha que ele precisa VER, não só uma nota que passa
     // no chat — sem o atalho, Ctrl+Alt+P simplesmente não faz nada.
+    emitToRenderer({ kind: 'aviso', tipo: 'erro', texto, em: Date.now() })
+  }
+
+  // "Me solta" (G.14 §7, docs/G14-REVISAO-DO-FRONTEND.md §7) — dedicado só a
+  // isto: solta a janela e recarrega o renderer, sem tocar em turno/voz/
+  // sessão de controle (isso é o pânico, Ctrl+Alt+P, acima). Para quando o
+  // palco vira um vidro invisível travando o mouse e nem o pânico ajuda
+  // (renderer morto de vez, ou travado a ponto de nem `soltarJanela`
+  // sozinho já ter resolvido) — Ctrl+Alt+Shift+M sempre recarrega, ao
+  // contrário do pânico.
+  const registrouMeSolta = globalShortcut.register('CommandOrControl+Alt+Shift+M', () => {
+    auditoria.write('atalho-me-solta')
+    soltarJanela('atalho')
+  })
+  if (!registrouMeSolta) {
+    const texto =
+      '⚠ não consegui registrar o atalho "me solta" (Ctrl+Alt+Shift+M) — outro programa já usa essa combinação'
+    emitToRenderer({ kind: 'nota', texto })
     emitToRenderer({ kind: 'aviso', tipo: 'erro', texto, em: Date.now() })
   }
 
@@ -1928,7 +2077,7 @@ ${aviso.texto}`,
         acao: 'focar-chat',
         focusable: mainWindow?.isFocusable() ?? null
       })
-      agendarMedicaoPalco()
+      iniciarAmostragemPalco()
     },
 
     'janela:desfocar-chat': () => {
@@ -1947,10 +2096,7 @@ ${aviso.texto}`,
         acao: 'desfocar-chat',
         focusable: mainWindow?.isFocusable() ?? null
       })
-      if (medicaoPalcoAgendada) {
-        clearTimeout(medicaoPalcoAgendada)
-        medicaoPalcoAgendada = null
-      }
+      pararAmostragemPalco()
     },
 
     // --- Espelhos do modo trabalho (docs/G7.8-PALCO.md §7.8.5) ---

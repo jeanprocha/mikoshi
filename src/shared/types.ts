@@ -262,6 +262,16 @@ export type MikoshiEvent =
       acao?: 'gate-plano'
     }
   /**
+   * G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7) — o vigia de memória do
+   * palco (`index.ts#medirPalco`, `MEMORIA_AVISO_MB`) viu o renderer passar
+   * de 2,5 GB. O zelador do renderer (`zeladorUserTiming.ts`,
+   * `useZeladorMemoriaAlta`) limpa o User Timing NA HORA ao receber isto,
+   * fora do ciclo normal de 2s, e loga um `console.warn`. Só um aviso — o
+   * palco continua de pé (`MEMORIA_SOLTAR_MB`, bem mais alto, é quem decide
+   * soltar a janela).
+   */
+  | { kind: 'memoria-alta'; memoriaMB: number }
+  /**
    * G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md): os gates do plano abertos —
    * a lista INTEIRA de perguntas `gate-plano` da arquiteta esperando o Jean,
    * uma por projeto. Emitida quando uma pergunta chega, em resposta a

@@ -79,3 +79,102 @@ As três ondas num roteiro só — vale para o app de verdade (`npm run dev`, ou
 ## 6. Verificação seca (para referência, não substitui o roteiro acima)
 
 `npm run test:preferencias` (novo), `test:contraste`, `test:tamanhos-palco`, `test:linha-do-tempo`, `test:gate-do-plano`, `test:conversas`, `npm run typecheck`, `npx eslint` nos arquivos tocados, `npx electron-vite build` — todos verdes antes de pedir este roteiro ao Jean.
+
+## 7. §7 — OOM do renderer (2026-09-11)
+
+**Uso diário passa a ser `npm run iniciar`** (typecheck + build de produção fresco + `electron-vite preview --skipBuild`, o mesmo `electron ./out/main/index.js` de sempre — `scripts/iniciar-mikoshi.vbs` já foi trocado para isto). `npm run dev` continua existindo, só para quando o Jean está vendo o código mudar ao vivo comigo. Decisão dele, no meio desta rodada: "essas medições de performance precisam rodar/existir apenas na VPS com as tarefas da Arquiteta; aqui no Windows precisa ser o mais leve possível."
+
+### 7.1 O incidente
+
+`~/Mikoshi/logs/2026-09-11.jsonl`: `palco-desempenho` mostra o renderer com 978 MB às 15:24, 8751 MB às 15:36, 12834 MB às 15:47 (palco aberto desde 15:24, reaberto 15:46:58 e nunca "desfocado" depois). Às 16:16:07 `console-erro-js`: "Uncaught DataCloneError: Failed to execute 'measure' on 'Performance': Data cannot be cloned, out of memory" e "Uncaught Error: Should not already be working."; às 16:16:21 `console-processo-morreu` `{reason:"oom", exitCode:-536870904}`. Entre 16:06 e 16:16 não houve ação do Jean — só o app parado com o palco aberto.
+
+### 7.2 Diagnóstico (confirmado, com duas correções)
+
+**Confirmado:** o `react-dom` de DESENVOLVIMENTO (19.2.8 nesta rodada — a versão exata muda com o tempo, mas o mecanismo é o mesmo; `node_modules/react-dom/cjs/react-dom-client.development.js`) chama `performance.mark`/`performance.measure` a cada render, atrás de `supportsUserTiming` — 17 chamadas no bundle, contadas com `grep -c "performance.measure\|performance.mark"` num bundle isolado (§7.4, prova A). O Chromium não tem teto para quantas entradas ficam na memória — só saem com `performance.clearMarks`/`clearMeasures`. `useRelogioDeFase` era chamado direto em `Ilha.tsx`/`Mesa.tsx` com um `setInterval` de 1s formatando "mm:ss"; como o resultado (`faixaAoVivo`) descia por prop para `App`, **o app inteiro re-renderizava a cada segundo** — o chat, a lista de atividades, tudo — multiplicando os renders por render-dom-dev sem teto nenhum.
+
+**Duas correções ao que a investigação original assumiu** (marcadas "confira" — conferidas contra o código de verdade, não contra a suposição):
+
+1. **O amostrador `palco-desempenho` NÃO era um `setInterval` de 5s** — era um `setTimeout` de 5s DISPARADO A CADA `'janela:focar-chat'` (index.ts, antiga `agendarMedicaoPalco`), cancelado em `'janela:desfocar-chat'`. Com o palco aberto continuamente (sem nenhum `desfocar-chat` no meio), a auditoria só ganhava UMA amostra por abertura — é por isso que o log tinha só três pontos (15:24/15:36/15:47) em vez de uma curva densa, e por isso ninguém viu o crescimento chegando antes das 16:16. (A causa das três amostras em ~23 minutos com o palco supostamente aberto o tempo todo não foi totalmente reconstituída — possivelmente `focar-chat` recebeu mais de uma chamada por algum caminho de hover/reentrada; não muda o diagnóstico nem a correção.)
+2. **`emitToRenderer({kind:'panico'})` NÃO fechava o palco** — `App.tsx` só zerava `busy`/`activity` e postava a nota "pânico — tudo interrompido"; `Ilha.tsx` não tinha (e nunca teve) um case para `'panico'` no assinante de `abrir-chat`. Isto importa porque a correção do item 2 (`soltarJanela`) solta a janela no nível do SISTEMA OPERACIONAL (ignora mouse, tira foco) — sem o palco fechar também no nível do REACT (`modo` voltar a `'repouso'`), a próxima vez que o mouse entrasse na zona não reabriria a interatividade (o `useEffect` que reenvia `'janela:hover'`/`'janela:focar-chat'` só dispara quando `modo` MUDA, e ele já estava em `'palco'`) — a janela ficaria visualmente aberta e travada ao mesmo tempo, um segundo jeito (menor, mas real) de repetir o incidente. Corrigido: `Ilha.tsx` ganhou um case `'panico'` que fecha o palco de verdade (`useEffect` de `transporteIpc.onEvent`, perto de `'abrir-chat'`).
+
+### 7.3 A correção
+
+**1. Estancar o vazamento (renderer).**
+
+- **1a — o zelador** (`src/renderer/src/observabilidade/zeladorUserTiming.ts`, chamado em `main.tsx` e `mesa/main.tsx`): um `setInterval` de 5s que limpa `performance.mark`/`measure` SE houver alguma coisa a limpar. Deliberadamente mínimo, por decisão do Jean — sem avisos periódicos, sem limiar de "acumulou demais": em produção (o uso diário, ver acima) é sempre um no-op, porque o react-dom de produção nunca escreve nada aqui; em dev é a rede de segurança. `useZeladorMemoriaAlta` (mesmo arquivo, chamado em `Ilha.tsx`/`Mesa.tsx`) escuta o evento `memoria-alta` do main (item 3) e limpa na hora, sem esperar o próprio ciclo de 5s.
+- **1b — a faixa "ao vivo" ganhou relógio próprio.** `useRelogioDeFase.ts` não tem mais `setInterval`/`setState` de tick nenhum — devolve só `{ inicio, correndo }` (quando a contagem começou, se está correndo), sem formatar nada. Quem soma o "há mm:ss" é `components/FaixaAoVivo.tsx`, um componente NOVO com o PRÓPRIO `useState`+`setInterval` de 1s, isolado pela fronteira de re-render do React — `App`/`Ilha`/`Mesa` nunca mais re-renderizam por causa do segundo que passou (prova em 7.4, item D — delta de renders = 0 em 5s com o relógio correndo). `faixaAoVivo.ts#montarFaixaAoVivo` passou a receber o `RelogioFase` inteiro (não mais uma string `tempo` já formatada); `Ilha.tsx`/`Mesa.tsx` calculam o objeto com `useMemo`, nas deps só os campos que a fórmula de fato lê (`vitrine.atividade`/`ferramenta`/`modelo`/`esforco`, `status.rotulo`/`cor`, `relogio.inicio`/`correndo`) — nunca os objetos `vitrine`/`status` inteiros (que são novos a cada render dos próprios hooks), senão `App` receberia uma prop de identidade nova em todo render da Ilha por qualquer motivo, mesmo sem nada ter mudado de verdade.
+- **1c — outros acumuladores, conferidos:**
+  - **`useTrabalho.ts` (o espelho): ACUMULAVA sem teto** — `case 'trabalho': setItens((prev) => [...prev, evt.item])` empilhava para sempre enquanto uma sessão remota ficasse rodando com o espelho aberto. Corrigido: teto `ITENS_TRABALHO_MAX = 500`, mesmo espírito de `ITENS_MAX` (App.tsx) e `AVISOS_MAX` (useVitrine.ts).
+  - **`useCabineMiniatura.ts` (a miniatura da cabine): estava certo** — `setQuadro({...})` SUBSTITUI o quadro anterior a cada evento `cabine-miniatura`, nunca concatena.
+  - **`useLinhaDoTempo.ts` (a lista `linha-do-tempo`): estava certo** — `setEventos(evt.eventos)` recebe a lista JÁ mesclada e completa do main (debounce de 300ms, `linhaDoTempo.ts#mesclar` no main), e TROCA o estado inteiro — não concatena.
+
+**2. Nunca mais travar o PC (main).** `src/main/zeladorMemoria.ts` (novo, sem `import` de `electron` — bundlável e testável a seco, `scripts/testar-zelador-memoria.mjs`) tem a lógica pura: `decidirPorMemoria(memoriaMB)` (`'nada' | 'avisar' | 'soltar'`) e `acaoDeSoltar(motivo)` (quem recarrega). `src/main/index.ts` ganhou `soltarJanela(motivo)`: `setIgnoreMouseEvents(true, {forward:true})`, `setFocusable(false)`, `blur()`, zera `ultimoHoverJanela`, para o vigia (`pararAmostragemPalco`), grava `auditoria.write('janela-solta', {motivo})` e, quando `acaoDeSoltar(motivo).recarregar` (render-process-gone / atalho / memória), recarrega 500ms depois com `renderer-recarregado` no log.
+
+- `mainWindow.webContents.on('render-process-gone', ...)` e `on('unresponsive', ...)` (novo — não existia) chamam `soltarJanela` com o motivo certo; `on('responsive', ...)` (novo) só loga a recuperação. Para `'unresponsive'` (o renderer não morreu, pode voltar sozinho), `soltarJanela` também manda `{kind:'panico'}` — é o que fecha o palco no lado do React quando ele voltar a responder (ver 7.2, correção 2).
+- Ctrl+Alt+P (pânico) chama `soltarJanela('panico')` ANTES do resto — funciona mesmo com o renderer morto, porque vive só no main. Continua mandando `{kind:'panico'}` para o renderer (se vivo) como antes.
+- Ctrl+Alt+Shift+M ("me solta", NOVO) — `soltarJanela('atalho')`, que sempre recarrega. Loga se o registro do atalho falhar, mesmo padrão do pânico.
+
+**3. Vigiar a memória (main) — a ÚNICA medição de desempenho que fica no Windows do Jean** (decisão dele, ver o topo desta §7). O amostrador antigo (`agendarMedicaoPalco`) era um `setTimeout` único por abertura (ver 7.2); virou `iniciarAmostragemPalco`/`pararAmostragemPalco`/`medirPalco` (index.ts): um `setInterval` de 30s ENQUANTO o palco está aberto (`'janela:focar-chat'`/`'janela:desfocar-chat'`). Os LIMIARES são checados em toda amostra (uma janela que passou de 6 GB não espera o log); a LINHA `palco-desempenho` no arquivo só é escrita a cada 4 amostras (2 minutos, não 30s — o Jean só precisa da curva ao longo do tempo). `MEMORIA_AVISO_MB = 2500`: `emitToRenderer({kind:'memoria-alta', memoriaMB})` (o zelador do renderer limpa na hora). `MEMORIA_SOLTAR_MB = 6000` (o incidente chegou a 12 834 — a régua fica bem abaixo, com folga para agir antes): `soltarJanela('memoria')` + recarrega. `memoria-alta` é um contrato aditivo novo em `src/shared/types.ts`.
+
+`app.getAppMetrics()` varre todos os processos do Electron — poucos nesta app (raramente mais que 4-5), e a 30s o custo é irrelevante; considerei trocar por `process.getProcessMemoryInfo()` chamado DENTRO do renderer (via um canal IPC novo), mas isso trocaria uma leitura síncrona já barata por uma ida e volta nova, sem ganho que justifique a complexidade — mantido `getAppMetrics()`. `cpuPct` continua no log: vem do MESMO objeto que a memória (`proc.cpu`), sem custo extra.
+
+**Outras medições de desempenho no renderer/main, revisadas:**
+- `src/main/hud.ts#registrarMetricas` — existe no arquivo, mas o `HudService` nunca é instanciado (`// [orb hiberna — 7.8.2] hud.criar()`, comentado desde o G.7.8.2). Não roda. Nada a fazer.
+- `src/main/overlaySpike.ts#registrarMetricas`/`performance.now()` — só ativa com `MIKOSHI_SPIKE_OVERLAY=1` (nunca setada em uso normal); o próprio arquivo se descreve como "Spike descartável da 7.7.1... nunca entra sozinho". Não roda em uso normal. Deixado como está — mexer em código de spike é fora do escopo desta correção.
+- `src/main/miniaturaCabine.ts#registrarCusto` (`miniatura-custo`) — telemetria de um recurso DIFERENTE (tamanho/tempo do JPEG da cabine), não do loop de render; fica — mede uma feature separada, não duplica o vigia.
+- `performance.now()` em `audio/reprodutor.ts`, `audio/gravador.ts`, `hud/Hud.tsx` — uso FUNCIONAL (janelas de guarda contra eco, cadência do laço de desenho do orb), não telemetria periódica logada; a duração do turno no pin da resposta é a mesma categoria — informação de uso, não instrumentação de desempenho. Ficam.
+- O orb (`hud/Hud.tsx`, `hud/main.tsx`) nem entra no build: `hud.html`/`hud` saíram das entradas do Vite (`electron.vite.config.ts`, comentado desde 7.8.2) — o arquivo existe, mas não é compilado.
+
+### 7.4 A prova (captura headless — sem tocar o app do Jean)
+
+Todas as medições rodaram num Electron SEPARADO (`node_modules/electron/dist/electron.exe`, `userData` próprio), nunca no app do Jean.
+
+**A — o mecanismo, confirmado.** Um componente isolado (`dist-teste/ticker.jsx`, descartável — um `<div>` com uma lista de 20 itens, re-renderizando a cada 1s, exatamente o padrão que `Ilha.tsx`/`Mesa.tsx` tinham ANTES da correção) bundlado com o react-dom de DESENVOLVIMENTO via esbuild `--define NODE_ENV=development` (sem depender de `npm run dev`/servidor nenhum — `dist-teste/bundlar-ticker.mjs`): **17 ocorrências** de `performance.measure`/`performance.mark` no bundle (bate com a investigação original). Medido 30s com `scripts/captura/medir-vazamento-dev.cjs`:
+
+| | measures em t=0s | measures em t=30s |
+|---|---|---|
+| **sem o zelador** (`--zelador-desligado` equivalente) | 3 | **24** — cresce sem teto |
+| **com o zelador** (limpeza a cada 5s) | 2 | **2** — plano |
+
+**B — produção, limpa.** `grep -c "performance\.measure\|performance\.mark" out/renderer/assets/*.js` no bundle de produção (`npm run iniciar`/`electron-vite build`) → **0** ocorrências (o react-dom de produção nunca chama isto). Medido 30s com o palco aberto e uma fase em curso forçada (`scripts/captura/medir-memoria.cjs`, cena `trabalho`):
+
+| | measures | heap usado |
+|---|---|---|
+| **t=0s** | 0 | 8 MB |
+| **t=30s** | 0 | 7 MB |
+
+**C — consumo de verdade, em produção** (`scripts/captura/medir-memoria.cjs`, mesma cena):
+
+| | heap usado |
+|---|---|
+| **repouso** (fio de 2px, palco fechado, 30s) | 7 → 6 MB |
+| **palco aberto 5 min** (fase em curso forçada, relógio correndo) | 8 → 8 MB, plano — nenhum crescimento nos 300s |
+
+**D — o contador de renders (item 1b), instrumento temporário.** Uma linha em `App.tsx` incrementando `window.__mikoshiAppRenders` a cada render (removida depois desta prova — nunca ficou no código final). Com o relógio de fase correndo, 5s de espera: **81 → 81 renders (delta = 0)**. Antes da correção, o mesmo período forçaria ~5 renders de `App` só pelo tick do relógio (um por segundo) — a prova confirma que o tick não força mais NENHUM render de `App`/`Ilha`/`Mesa`.
+
+**E — a recuperação da janela (item 2), sem tocar o app do Jean.** `scripts/captura/provar-recuperacao.cjs`: uma janela nas MESMAS condições do incidente (transparent + frame:false + alwaysOnTop + focusable), `webContents.forcefullyCrashRenderer()` com o "palco aberto" (focável, recebendo mouse). Log da captura:
+
+```
+[log] console-processo-morreu {"reason":"crashed"}
+[log] janela-solta {"motivo":"render-process-gone"}
+[log] renderer-recarregado {"motivo":"render-process-gone"}
+[log] renderer-vivo-de-novo {...}
+--- focusable depois de soltar = false (esperado: false) ---
+--- o renderer recarregado responde a JS = true ---
+RESULTADO prova-recuperacao ok=true
+```
+
+`soltarJanela` usa a MESMA `acaoDeSoltar` de `src/main/zeladorMemoria.ts` (bundlada, não reescrita à mão) — a prova roda a lógica de verdade, não uma cópia. Depois do reload, simular o mouse voltando à zona (`setFocusable(true)`) devolve a janela ao estado interativo — o mesmo caminho que `'janela:hover'` usa no app de verdade.
+
+**Suítes secas:** `npm run test:zelador-memoria` (novo, 18 verificações — os limiares e quem recarrega), `test:contraste` (25/25), `test:tamanhos-palco`, `test:linha-do-tempo`, `test:preferencias` — todos verdes. `npm run typecheck` — 0 erros. `npx eslint` nos arquivos tocados — 0 erros NOVOS (2 erros `react-hooks/refs` pré-existentes em `Mesa.tsx:390/399`, fora do que esta rodada tocou; os milhares de avisos "Delete `␍`" são CRLF pré-existente em vários arquivos do repositório nesta máquina — `core.autocrlf=true`, documentado no próprio `.gitattributes` — não introduzido por esta rodada). `npx electron-vite build` — verde, 0 `performance.measure`/`mark` no bundle de produção (prova B).
+
+### 7.5 Arquivos
+
+**Novos:** `src/main/zeladorMemoria.ts`, `src/renderer/src/observabilidade/zeladorUserTiming.ts`, `src/renderer/src/components/FaixaAoVivo.tsx`, `scripts/testar-zelador-memoria.mjs`, `scripts/captura/medir-memoria.cjs`, `scripts/captura/medir-vazamento-dev.cjs`, `scripts/captura/provar-recuperacao.cjs`.
+
+**Tocados:** `src/main/index.ts` (soltarJanela, o vigia novo, render-process-gone/unresponsive/responsive, Ctrl+Alt+P, Ctrl+Alt+Shift+M), `src/shared/types.ts` (`memoria-alta`), `src/renderer/src/main.tsx`/`mesa/main.tsx` (zelador), `src/renderer/src/ilha/useRelogioDeFase.ts` (sem tick), `src/renderer/src/ilha/faixaAoVivo.ts` (recebe `RelogioFase`), `src/renderer/src/App.tsx` (usa `FaixaAoVivoView`), `src/renderer/src/ilha/Ilha.tsx` (useMemo, useZeladorMemoriaAlta, case `'panico'`), `src/renderer/src/mesa/Mesa.tsx` (useMemo, useZeladorMemoriaAlta), `src/renderer/src/ilha/useTrabalho.ts` (teto), `package.json` (`npm run iniciar`), `scripts/iniciar-mikoshi.vbs` (usa `npm run iniciar`).
+
+### 7.6 Roteiro de teste do Jean (também no topo de `docs/PENDENTE-JEAN.md`)
+
+1. Suba a Mikoshi como sempre (o atalho já usa `npm run iniciar`). Deixe o palco aberto uns 15 minutos sem fazer nada. Olhe `~/Mikoshi/logs/<hoje>.jsonl` procurando `palco-desempenho` — esperar: `memoriaMB` estável, uma linha a cada ~2 minutos.
+2. Ctrl+Alt+Shift+M ("me solta") — esperar: a janela solta o mouse na hora (dá para clicar em qualquer coisa atrás dela) e o palco recarrega sozinho, voltando ao fio de 2px.

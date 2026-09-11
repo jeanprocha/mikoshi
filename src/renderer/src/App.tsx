@@ -26,7 +26,8 @@ import { IconePorTipo } from './ilha/documentos/IconesDocumento'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
 import { usePalcoRedimensionavel } from './ilha/palco/usePalcoRedimensionavel'
 import AlcaRedimensionar from './ilha/palco/AlcaRedimensionar'
-import { ledDoStatus, type FaixaAoVivo } from './ilha/faixaAoVivo'
+import type { FaixaAoVivo } from './ilha/faixaAoVivo'
+import FaixaAoVivoView from './components/FaixaAoVivo'
 
 /** Quantas conversas abertas nesta sessão do app cabem na fileira de abas (item 7, G.13). */
 const ABAS_MAX = 6
@@ -786,15 +787,12 @@ function App({
 
         {/* G.14 onda 3, item 1: a faixa "ao vivo" — compacta, uma linha,
             trunca (nunca empurra as abas para fora). `title` repete a frase
-            inteira para quando ela for truncada. */}
-        {agora && (
-          <div className="ilha-faixa-ao-vivo" title={agora.frase}>
-            <span className={ledDoStatus(agora.cor)} />
-            <span className="mk-pin ilha-faixa-ao-vivo-tempo">há {agora.tempo}</span>
-            <span className="ilha-faixa-ao-vivo-frase">{agora.frase}</span>
-            {agora.pin && <span className="mk-pin ilha-faixa-ao-vivo-pin">{agora.pin}</span>}
-          </div>
-        )}
+            inteira para quando ela for truncada. G.14 §7
+            (docs/G14-REVISAO-DO-FRONTEND.md §7): o "há mm:ss" tem relógio
+            PRÓPRIO dentro de `FaixaAoVivoView` — este componente (`App`)
+            nunca re-renderiza por causa do tick, só quando `agora` de fato
+            muda (fase nova, status novo). */}
+        {agora && <FaixaAoVivoView dados={agora} />}
         <div className="flex flex-1 items-center justify-end gap-2 overflow-hidden">
           <div className="flex items-center gap-1 overflow-x-auto">
             {abasAbertas.map((sessionId) => {

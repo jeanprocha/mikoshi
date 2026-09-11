@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import App from '../App'
 import Vitrine from './Vitrine'
 import Espelho from './Espelho'
@@ -21,6 +21,7 @@ import { useTrabalho } from './useTrabalho'
 import { useAtividades } from './useAtividades'
 import { useRelogioDeFase } from './useRelogioDeFase'
 import { montarFaixaAoVivo } from './faixaAoVivo'
+import { useZeladorMemoriaAlta } from '../observabilidade/zeladorUserTiming'
 import { useTransporte } from '../transporte/useTransporte'
 import { transporteIpc } from '../transporte/transporteIpc'
 import { usePalcoRedimensionavel } from './palco/usePalcoRedimensionavel'
@@ -93,6 +94,9 @@ export default function Ilha(): React.JSX.Element {
   const runtime = useMikoshiRuntime()
   const status = useStatusLinha(runtime)
   const vitrine = useVitrine()
+  // G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7): limpa o User Timing na
+  // hora quando o main avisa que a memória do renderer passou de 2,5 GB.
+  useZeladorMemoriaAlta()
   // O card das atividades (G.13 §6, docs/G13-PALCO-NO-USO-REAL.md §6): a
   // lista inteira de quem está em andamento — a seleção (qual linha está
   // expandida) mora AQUI, na Ilha, porque governa duas coisas ao mesmo
@@ -218,6 +222,16 @@ export default function Ilha(): React.JSX.Element {
   useEffect(() => {
     return transporteIpc.onEvent((evt) => {
       if (evt.kind === 'abrir-chat') setModo('palco')
+      // G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7): pânico — pelo Ctrl+
+      // Alt+P ou pelo main soltando a janela (`soltarJanela`, index.ts, um
+      // renderer que travou e voltou a responder) — fecha o palco de
+      // verdade. Sem isto, `modo` continuava 'palco' enquanto o main já
+      // tinha devolvido a janela ao repouso (ignorando o mouse, sem foco):
+      // o useEffect abaixo só reenvia 'janela:hover'/'janela:focar-chat'
+      // quando `modo` MUDA, então a janela ficava visualmente aberta e
+      // travada ao mesmo tempo — o mesmo tipo de trava que o incidente do
+      // OOM causou, só que por um caminho diferente.
+      else if (evt.kind === 'panico') setModo('repouso')
     })
   }, [])
 
@@ -293,7 +307,26 @@ export default function Ilha(): React.JSX.Element {
   // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao
   // vivo" do cabeçalho do chat — uma única fórmula (`faixaAoVivo.ts`), que a
   // mesa também chama com os próprios hooks (`Mesa.tsx`).
-  const faixaAoVivo = montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio.tempo)
+  //
+  // G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7): `useMemo` — as deps são só
+  // os campos que `montarFaixaAoVivo` de fato lê, nunca `vitrine`/`status`
+  // inteiros (objetos novos a cada render dos próprios hooks). Sem isto,
+  // `App` receberia um `agora` de identidade nova em TODO render da Ilha
+  // (por qualquer motivo — um clique em outra aba, por exemplo), mesmo sem
+  // nenhum dos valores ter mudado de verdade.
+  const faixaAoVivo = useMemo(
+    () => montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio),
+    [
+      vitrine.atividade,
+      vitrine.ferramenta,
+      vitrine.modelo,
+      vitrine.esforco,
+      status.rotulo,
+      status.cor,
+      relogio.inicio,
+      relogio.correndo
+    ]
+  )
 
   return (
     <ContextoPlano.Provider value={plano}>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import App from '../App'
 import DockAtividade from '../ilha/DockAtividade'
@@ -10,6 +10,7 @@ import { useVitrine } from '../ilha/useVitrine'
 import { useStatusLinha } from '../ilha/useStatusLinha'
 import { useRelogioDeFase } from '../ilha/useRelogioDeFase'
 import { montarFaixaAoVivo } from '../ilha/faixaAoVivo'
+import { useZeladorMemoriaAlta } from '../observabilidade/zeladorUserTiming'
 import { useTrabalho } from '../ilha/useTrabalho'
 import { TransporteProvider } from '../transporte/TransporteProvider'
 import { useTransporte } from '../transporte/useTransporte'
@@ -423,7 +424,25 @@ function MesaAutenticada({ onRecusado }: { onRecusado: () => void }): React.JSX.
   // fórmula (`faixaAoVivo.ts`), nunca uma segunda conta.
   const status = useStatusLinha()
   const relogio = useRelogioDeFase()
-  const faixaAoVivo = montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio.tempo)
+  // G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7): mesmo `useMemo` da Ilha —
+  // deps nos campos de verdade lidos por `montarFaixaAoVivo`, não nos
+  // objetos inteiros (`vitrine`/`status`, novos a cada render dos hooks).
+  const faixaAoVivo = useMemo(
+    () => montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio),
+    [
+      vitrine.atividade,
+      vitrine.ferramenta,
+      vitrine.modelo,
+      vitrine.esforco,
+      status.rotulo,
+      status.cor,
+      relogio.inicio,
+      relogio.correndo
+    ]
+  )
+  // Limpa o User Timing na hora quando o main avisa memória alta — mesma
+  // função que a ilha chama (ver o comentário em `zeladorUserTiming.ts`).
+  useZeladorMemoriaAlta()
 
   useEffect(() => {
     return transporte.onEvent((evt) => {
