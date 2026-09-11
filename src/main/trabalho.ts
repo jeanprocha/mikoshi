@@ -6,6 +6,9 @@ import { promisify } from 'util'
 import type { ItemTrabalho, MikoshiEvent, ResumoAtividade } from '../shared/types'
 import {
   aplicarResumoAtividade,
+  construirScriptAtividadesVivas,
+  escolherAtividadeViva,
+  interpretarAtividadesVivas,
   listaDeAtividadesVivas,
   MAPA_VAZIO,
   type MapaAtividadesVivas
@@ -19,6 +22,13 @@ import type { Projeto, ProjetosService } from './projetos'
 const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 15_000
 const SCP_TIMEOUT_MS = 30_000
+/**
+ * O teto de `pedirAtividades` (G.13 §6, correção do card FASES sumido no
+ * gate do plano) — o card remonta várias vezes seguidas (troca de aba, o
+ * painel reabrindo) e cada remontagem pede a lista; sem teto, cada uma
+ * dispararia uma ida SSH por projeto remoto, à toa.
+ */
+const ATIVIDADES_VIVAS_INTERVALO_MS = 30_000
 const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
 /**
  * `consultar_ambiente` pode subir VPN (até ~45s, ambiente.mjs) e rodar um
@@ -445,6 +455,15 @@ export class TrabalhoService {
    * resultado e se emite.
    */
   private atividadesVivas: MapaAtividadesVivas = MAPA_VAZIO
+  /**
+   * Sincronizações de `atividadesVivas` em andamento, por projeto (G.13 §6)
+   * — uma ida SSH de cada vez por projeto: se o boot, um aviso da arquiteta
+   * e `pedirAtividades` pedirem sincronizar o MESMO projeto ao mesmo tempo,
+   * os três reaproveitam a mesma promessa em vez de abrir três conexões.
+   */
+  private sincronizacoesAtividadesVivas = new Map<string, Promise<void>>()
+  /** Instante da última sincronização COMPLETA (todos os projetos) disparada por `pedirAtividades` — o teto de `ATIVIDADES_VIVAS_INTERVALO_MS`. */
+  private ultimaSincronizacaoAtividadesVivas = 0
   /** Pergunta parada por projeto (§C) — o que a UI e a conversa precisam ver. */
   private perguntas = new Map<string, PerguntaDaArquiteta>()
   /** Motivo do último estacionamento por projeto — só para reconhecer o eco dele no `ferramenta-fim`. */
@@ -521,9 +540,98 @@ export class TrabalhoService {
     this.opts.emit({ kind: 'atividade', resumo: this.atividadeAtiva })
   }
 
-  /** Chamado pelo IPC (e pela mesa, ao conectar) — a lista inteira de atividades vivas, uma por projeto. */
+  /**
+   * Chamado pelo IPC (e pela mesa, ao conectar) — a lista inteira de
+   * atividades vivas, uma por projeto. Emite o mapa que já tem NA HORA (não
+   * espera a VPS) e, se a última sincronização completa foi há mais de
+   * `ATIVIDADES_VIVAS_INTERVALO_MS`, dispara uma nova em segundo plano — é
+   * assim que o card se refaz sozinho depois de reabrir o app no meio do
+   * gate do plano (G.13 §6), sem o Jean precisar fazer nada.
+   *
+   * O instante é guardado ANTES de disparar (otimista), não depois de
+   * terminar: `CardAtividades` remonta várias vezes seguidas (troca de aba),
+   * e sem isso cada remontagem no meio de uma ida SSH ainda em curso
+   * disparava outra.
+   */
   pedirAtividades(): void {
     this.opts.emit({ kind: 'atividades', lista: listaDeAtividadesVivas(this.atividadesVivas) })
+    const agora = Date.now()
+    if (agora - this.ultimaSincronizacaoAtividadesVivas > ATIVIDADES_VIVAS_INTERVALO_MS) {
+      this.ultimaSincronizacaoAtividadesVivas = agora
+      void this.sincronizarAtividadesVivas()
+    }
+  }
+
+  /**
+   * Vai buscar na VPS o estado REAL das atividades vivas de cada projeto
+   * (G.13 §6, correção de 2026-09-11: o card FASES sumia no gate do plano —
+   * ver o comentário no topo de `atividadesVivas.ts`) e atualiza o mapa por
+   * projeto de acordo.
+   *
+   * Sem `apelido`, sincroniza TODOS os projetos remotos; com um `apelido`,
+   * só aquele — é o caminho mais barato para o boot (todos) e para os
+   * gatilhos pontuais (`aoPerguntar`/`entregarAviso`, um projeto só).
+   * `host === 'local'` fica de fora: não há SSH para projeto local, e o
+   * `atividade.json` dele nunca escapa do JSONL local mesmo assim.
+   */
+  async sincronizarAtividadesVivas(apelido?: string): Promise<void> {
+    const projetos = (apelido ? [this.opts.projetos.obter(apelido)] : this.opts.projetos.listar()).filter(
+      (p): p is Projeto => !!p && p.host !== 'local'
+    )
+    await Promise.all(projetos.map((p) => this.sincronizarAtividadesVivasDeUmProjeto(p)))
+  }
+
+  /**
+   * A ida por UM projeto — dedupicada (ver `sincronizacoesAtividadesVivas`
+   * acima) e sem NUNCA lançar: falha de SSH vira log e o mapa fica como
+   * estava, a mesma régua do resto deste arquivo para trabalho em segundo
+   * plano que não pode virar nota de erro na tela.
+   */
+  private sincronizarAtividadesVivasDeUmProjeto(projeto: Projeto): Promise<void> {
+    const emAndamento = this.sincronizacoesAtividadesVivas.get(projeto.apelido)
+    if (emAndamento) return emAndamento
+
+    const promessa = (async (): Promise<void> => {
+      try {
+        const script = construirScriptAtividadesVivas(projeto.apelido)
+        const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
+          timeout: SSH_TIMEOUT_MS,
+          windowsHide: true,
+          encoding: 'utf8'
+        })
+        const itens = interpretarAtividadesVivas(stdout, projeto.apelido)
+        const escolhida = escolherAtividadeViva(itens)
+
+        const antes = listaDeAtividadesVivas(this.atividadesVivas)
+        this.atividadesVivas = aplicarResumoAtividade(this.atividadesVivas, projeto.apelido, escolhida)
+        const depois = listaDeAtividadesVivas(this.atividadesVivas)
+        if (JSON.stringify(depois) !== JSON.stringify(antes)) {
+          this.opts.emit({ kind: 'atividades', lista: depois })
+        }
+
+        // G.13 §6: se `atividadeAtiva` (o reflexo de sempre — vitrine, HUD,
+        // relógio de fase) ainda não tinha nada e a VPS mostra uma atividade
+        // viva, preenche e emite para os dois a verem. NUNCA sobrescreve uma
+        // `atividadeAtiva` que o JSONL já preencheu — quem lê linha por linha
+        // é sempre mais atual do que uma varredura periódica.
+        if (!this.atividadeAtiva && escolhida) {
+          this.atividadeAtiva = escolhida
+          this.opts.emit({ kind: 'atividade', resumo: escolhida })
+        } else if (!escolhida && this.atividadeAtiva?.projeto === projeto.apelido) {
+          // O outro lado: a VPS diz que este projeto não tem mais atividade
+          // viva (concluída ou cancelada sem linha no JSONL, com a executora
+          // parada) — a vitrine não pode seguir mostrando uma que acabou.
+          this.atividadeAtiva = null
+          this.opts.emit({ kind: 'atividade', resumo: null })
+        }
+      } catch (erro) {
+        this.opts.log.write('atividades-vivas-erro', { apelido: projeto.apelido, erro: String(erro).slice(0, 300) })
+      }
+    })().finally(() => {
+      this.sincronizacoesAtividadesVivas.delete(projeto.apelido)
+    })
+    this.sincronizacoesAtividadesVivas.set(projeto.apelido, promessa)
+    return promessa
   }
 
   /** A pergunta parada de um projeto, se houver (§C). */
@@ -1297,6 +1405,11 @@ export class TrabalhoService {
       tipo: aviso.tipo,
       id: aviso.id
     })
+    // G.13 §6: antes de avisar o Jean, atualiza o mapa por projeto com o que
+    // a VPS diz agora — mesmo motivo do gatilho em `aoPerguntar` (o gate do
+    // plano) e mesma régua: dispara e não espera, o aviso não pode esperar
+    // uma ida SSH para ser entregue.
+    void this.sincronizarAtividadesVivas(projeto.apelido)
     this.opts.aoAvisar?.(projeto.apelido, aviso)
     const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
     await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, `rm -f ${c.aviso}`], {
@@ -1936,6 +2049,10 @@ export class TrabalhoService {
           // pergunta feita com o app fechado chegaria sem contexto nenhum
           // (visível na 8.7a, ao relançar a sessão morta com a resposta).
           this.perguntas.set(projeto.apelido, p)
+          // G.13 §6: o mesmo gatilho de `case 'pergunta'` abaixo — reabrir o
+          // app achando uma pergunta parada É o caso do bug original (o
+          // gate do plano sobrevivendo ao app fechado).
+          void this.sincronizarAtividadesVivas(projeto.apelido)
           this.opts.aoPerguntar?.(projeto.apelido, p)
         }
       } catch {
@@ -2168,6 +2285,12 @@ export class TrabalhoService {
         // resposta que o Jean der à próxima.
         if (!fim.historico) {
           this.perguntas.set(projeto.apelido, pergunta)
+          // G.13 §6 (o bug original): o gate do plano é exatamente esta
+          // pergunta — a sessão executora não está rodando, então sem isto
+          // o mapa por projeto ficaria vazio até a próxima linha `atividade`
+          // (que pode nunca vir, se a atividade morrer aqui). Dispara e não
+          // espera: a pergunta não pode esperar uma ida SSH para aparecer.
+          void this.sincronizarAtividadesVivas(projeto.apelido)
           this.opts.aoPerguntar?.(projeto.apelido, pergunta)
         }
         break

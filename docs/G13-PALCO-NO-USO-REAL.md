@@ -102,6 +102,8 @@ O Jean:
 - **A aba VPS** sai da esquerda e vira a **quarta aba da dock do chat** (decisão do Jean, 2026-09-11) — os arquivos ficam à mão com ou sem atividade selecionada. Na mesa (web) ela não aparece: os canais da VPS são só do app do PC.
 - Com uma atividade só em andamento, ela **não** vem selecionada sozinha: o card começa recolhido, como ele descreveu.
 
+**Status (2026-09-11): bug do card FASES sumido no gate do plano, corrigido.** O Jean reabriu o app às 07:51 e ouviu "a arquiteta do dkt está esperando seu ok no plano", mas o card FASES não apareceu — o mapa `TrabalhoService.atividadesVivas` só era alimentado por `case 'atividade'` (uma linha do JSONL da sessão EXECUTORA), e no gate do plano só a arquiteta está rodando, não o executor. Correção: `sincronizarAtividadesVivas` (trabalho.ts) vai buscar o `atividade.json` real na VPS por SSH — no boot (`setTimeout` de 3s em index.ts), antes de `aoPerguntar`/`entregarAviso` avisarem o Jean, e sob demanda em `pedirAtividades` (teto de 30s, o card remonta várias vezes). As peças puras (`construirScriptAtividadesVivas`/`interpretarAtividadesVivas`/`escolherAtividadeViva`) moram em `atividadesVivas.ts`, ao lado da regra de quem entra/sai do mapa — provado seco (`npm run test:atividades-vivas`) e contra a VPS de verdade, só leitura: achou as três `registrada` do dkt (`fases: []`, corretamente fora do mapa) e escolheu a `aguardando-ok` ("Análise da quantidade zerada que anula a coluna Valor Prod - ICMS").
+
 ## 7. A dock do chat ganha VPS e Terminal (2026-09-11)
 
 O Jean: "Coloca a VPS como quarta aba da dock do chat." E, logo depois: "E uma aba nova na dock do chat — terminal, onde tem opção de abrir um terminal já conectado à VPS."

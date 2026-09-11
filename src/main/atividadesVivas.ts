@@ -11,6 +11,7 @@
  * chegou. Quem chama (`trabalho.ts`) é quem decide o que fazer com o
  * resultado — guardar como o próximo estado e emitir.
  */
+import { apelidoValido } from './historicoProjeto'
 import type { ResumoAtividade } from '../shared/types'
 
 /** O `ResumoAtividade` sem o `| null` — o que de fato mora no mapa e na lista. */
@@ -61,4 +62,118 @@ export function aplicarResumoAtividade(
 /** A lista do mapa, ordenada por projeto — a forma que atravessa o evento `atividades`. */
 export function listaDeAtividadesVivas(mapa: MapaAtividadesVivas): Resumo[] {
   return [...mapa.values()].sort((a, b) => a.projeto.localeCompare(b.projeto))
+}
+
+// --- O bug do card sumido no gate do plano (2026-09-11) ---
+//
+// O mapa acima só é ALIMENTADO por `case 'atividade'` em trabalho.ts, quando
+// uma linha `atividade` do JSONL da sessão EXECUTORA é lida pelo `tail`. No
+// gate do plano ("aguardando o ok") a sessão executora não está rodando —
+// só a arquiteta, esperando o Jean — então reabrir o app depois disso não
+// traz linha `atividade` nenhuma, o mapa fica vazio, e o card FASES some
+// mesmo com a nota "a arquiteta está esperando seu ok" no chat (a pergunta
+// chega por outro caminho, `aoPerguntar`, que não passa por aqui).
+//
+// A correção é ir buscar o estado real na VPS em vez de esperar o JSONL
+// contar: as três peças abaixo (script + interpretação + escolha) são o
+// espelho, em leitura direta de `atividade.json`, do que `case 'atividade'`
+// faria se a linha tivesse chegado. Puras como o resto do arquivo — quem
+// faz a ida por SSH e decide quando chamar é `TrabalhoService.
+// sincronizarAtividadesVivas` (trabalho.ts).
+
+const MARCA_PASTA_VIVA = '#--MIKOSHI-VIVA-PASTA--#'
+const MARCA_JSON_VIVA = '#--MIKOSHI-VIVA-JSON--#'
+const MARCA_FIM_VIVA = '#--MIKOSHI-VIVA-FIM--#'
+
+/**
+ * O script de UMA ida SSH: lê o `atividade.json` de TODA pasta
+ * `~/atividades/<apelido>-*` — pode haver mais de uma (sub-atividades
+ * "registrada" convivendo com a viva de verdade, o mesmo achado de
+ * `construirScriptHistorico` em historicoProjeto.ts, cujo molde este segue).
+ *
+ * Só `~/atividades`, nunca `~/backlog`: uma atividade viva, por definição,
+ * ainda não fechou — `historicoProjeto.ts` é quem cuida do que já fechou.
+ *
+ * `apelido` entra cru no shell remoto — `apelidoValido` é a defesa em
+ * profundidade de sempre (boot e avisos da arquiteta chegam aqui com o
+ * apelido do registro, não digitado por ninguém, mas o montador não confia
+ * em quem chama mesmo assim).
+ */
+export function construirScriptAtividadesVivas(apelido: string): string {
+  if (!apelidoValido(apelido)) throw new Error(`apelido inválido para script remoto: "${apelido}"`)
+  return (
+    `for d in "$HOME"/atividades/${apelido}-*; do [ -d "$d" ] || continue; ` +
+    `echo '${MARCA_PASTA_VIVA}'"$d"; ` +
+    `echo '${MARCA_JSON_VIVA}'; cat "$d/atividade.json" 2>/dev/null; ` +
+    `echo '${MARCA_FIM_VIVA}'; done`
+  )
+}
+
+/** Uma pasta interpretada, com o instante em que nasceu — a régua de "mais recente" de `escolherAtividadeViva`. */
+type ItemAtividadeViva = { resumo: Resumo; criadaEm: string | null }
+
+/**
+ * Desfaz `construirScriptAtividadesVivas` e já interpreta cada `atividade.json`
+ * — o resumo que sai daqui espelha EXATAMENTE `AtividadeService.resumo`
+ * (atividades.ts): mesmos campos, mesma regra de `instrucao` só na fase
+ * `em-curso`. Duplicado de propósito, não importado de lá — `atividades.ts`
+ * usa `fs`/`child_process` (roda DENTRO da VPS) e este arquivo continua puro.
+ *
+ * Nunca lança: pasta sem `atividade.json`, JSON truncado/corrompido, ou JSON
+ * sem os campos mínimos (`titulo`/`estado` string, `fases` array) — tudo
+ * isso é descartado em silêncio, a mesma régua de `interpretarRegistro` em
+ * historicoProjeto.ts. Uma pasta ruim no meio não pode esconder as boas.
+ */
+export function interpretarAtividadesVivas(saida: string, apelido: string): ItemAtividadeViva[] {
+  const itens: ItemAtividadeViva[] = []
+  for (const parte of saida.split(MARCA_PASTA_VIVA).slice(1)) {
+    const semFim = parte.split(MARCA_FIM_VIVA)[0] ?? ''
+    const [, jsonBruto = ''] = semFim.split(MARCA_JSON_VIVA)
+    const texto = jsonBruto.trim()
+    if (!texto) continue
+    let j: Record<string, unknown>
+    try {
+      j = JSON.parse(texto) as Record<string, unknown>
+    } catch {
+      continue // atividade.json truncado/corrompido — descarta esta pasta, segue para a próxima
+    }
+    if (typeof j.titulo !== 'string' || typeof j.estado !== 'string' || !Array.isArray(j.fases))
+      continue
+
+    const fases = (j.fases as Array<Record<string, unknown>>).map((f) => ({
+      numero: f.numero as number,
+      nome: f.nome as string,
+      estado: f.estado as string,
+      tentativa: f.tentativa as number,
+      // Mesma linha de `AtividadeService.resumo`: só na fase em curso.
+      instrucao: f.estado === 'em-curso' ? (f.instrucao as string) : undefined
+    }))
+
+    const resumo: Resumo = {
+      projeto: apelido,
+      titulo: j.titulo,
+      estado: j.estado,
+      ...(typeof j.ambiente === 'string' ? { ambiente: j.ambiente } : {}),
+      ...(typeof j.branch === 'string' ? { branch: j.branch } : {}),
+      fases
+    }
+    itens.push({ resumo, criadaEm: typeof j.criadaEm === 'string' ? j.criadaEm : null })
+  }
+  return itens
+}
+
+/**
+ * Entre as pastas interpretadas, qual é "a viva" deste projeto — mesma régua
+ * de `ESTADOS_VIVOS` acima (o mapa continua sendo UM por projeto). Mais de
+ * uma pasta viva ao mesmo tempo não deveria acontecer (a trava de
+ * `AtividadeService.iniciar` recusa abrir uma segunda), mas se acontecer,
+ * `criadaEm` mais recente ganha — a mesma ideia de "o que está de pé agora",
+ * não "o que foi achado primeiro na varredura".
+ */
+export function escolherAtividadeViva(itens: ItemAtividadeViva[]): Resumo | null {
+  const vivos = itens.filter((it) => ESTADOS_VIVOS.has(it.resumo.estado))
+  if (vivos.length === 0) return null
+  return vivos.reduce((maisRecente, atual) =>
+    (atual.criadaEm ?? '') > (maisRecente.criadaEm ?? '') ? atual : maisRecente
+  ).resumo
 }

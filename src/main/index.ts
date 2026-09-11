@@ -1276,6 +1276,15 @@ ${aviso.texto}`,
       }
     }
   })
+  // G.13 §6, correção de 2026-09-11: o mapa de atividades vivas por projeto
+  // só era alimentado pelo JSONL (`case 'atividade'`), e no gate do plano a
+  // sessão executora não está rodando — reabrir o app ali deixava o card
+  // FASES vazio mesmo com a arquiteta esperando o ok (ver o comentário no
+  // topo de `atividadesVivas.ts`). Uma sincronização de boot cobre esse
+  // caso mesmo antes de qualquer aviso/pergunta chegar. Atraso curto e sem
+  // `await` — vai por SSH, e nada da subida do app pode esperar por ela;
+  // `aoPerguntar`/`entregarAviso` (trabalho.ts) cobrem o resto do ciclo.
+  setTimeout(() => void trabalho.sincronizarAtividadesVivas(), 3000)
   // Reata o que ficou rodando na VPS enquanto o app estava fechado (etapa 8.4,
   // docs/G8-MIKOSHI-SERVIDOR.md §6): a sessão destacada sobrevive ao app, então
   // abrir a Mikoshi tem que ser reencontrar o trabalho, não perdê-lo de vista.
