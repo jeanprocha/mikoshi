@@ -249,7 +249,17 @@ function emitToRenderer(evt: MikoshiEvent): void {
   // briefing da manhã lê `ultimaAtividadeResumo` depois de chamar
   // `trabalho.pedirAtividade()`, que reemite este mesmo evento sob demanda.
   if (evt.kind === 'atividade') ultimaAtividadeResumo = evt.resumo
-  mainWindow?.webContents.send('mikoshi:event', evt)
+  // `mainWindow` nunca vira `null` (não há reatribuição no `closed`), então
+  // o `?.` sozinho não protege nada — ele segue apontando para uma janela
+  // JÁ destruída depois do fechamento. `voz.parar()` (`will-quit`) e o
+  // `exit` do sidecar chamam `onStatus` → aqui, e `.webContents` numa
+  // janela destruída lança "Object has been destroyed", travando o
+  // encerramento no meio (achado pelo Jean, 2026-09-10: a caixa de erro
+  // sempre aparecia duas vezes ao fechar). `isDestroyed()` é o único
+  // membro seguro de chamar depois da destruição.
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('mikoshi:event', evt)
+  }
   // [orb hiberna — 7.8.2] hud?.emitir(evt)
   mesa?.notificar(evt)
 }
@@ -277,7 +287,9 @@ function agendarMedicaoPalco(): void {
   if (medicaoPalcoAgendada || !mainWindow) return
   medicaoPalcoAgendada = setTimeout(() => {
     medicaoPalcoAgendada = null
-    if (!mainWindow) return
+    // Mesmo achado do `emitToRenderer`: `mainWindow` nunca vira `null`, e o
+    // timer de 5s pode disparar depois de a janela ter sido fechada.
+    if (!mainWindow || mainWindow.isDestroyed()) return
     const pid = mainWindow.webContents.getOSProcessId()
     const proc = app.getAppMetrics().find((p) => p.pid === pid)
     if (!proc) return
