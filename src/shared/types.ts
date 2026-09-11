@@ -107,8 +107,21 @@ export type MikoshiEvent =
   | { kind: 'backup-feito'; arquivos: string[] }
   /** Aviso discreto no chat (ex.: "⏹" quando ela é interrompida). */
   | { kind: 'nota'; texto: string }
-  /** O roteador trocou de modelo no meio da conversa (ver roteador.ts). */
-  | { kind: 'modelo-trocado'; modelo: string; motivo: string }
+  /**
+   * O roteador trocou de modelo no meio da conversa (ver roteador.ts).
+   * `esforco` (G.11, docs/G11-LINHA-DE-PASSOS.md §3) é o `this.esforcoAtual`
+   * de `agent.ts` NO MOMENTO desta troca — o pin de cada resposta mostra
+   * "modelo · esforço" juntos porque a tabela do roteador só sobe (um
+   * `esforco` diferente sempre vem com um `modelo` diferente também, nunca
+   * os dois trocando em telas separadas). `null` é Haiku 4.5, que não aceita
+   * o parâmetro (ver o comentário de `aplicarRoteamento` em agent.ts).
+   */
+  | {
+      kind: 'modelo-trocado'
+      modelo: string
+      motivo: string
+      esforco: 'low' | 'medium' | 'high' | null
+    }
   /** Ctrl+Alt+P: mata qualquer execução em andamento (turno, fala, gravação). */
   | { kind: 'panico' }
   /** Estado atual de "iniciar com o Windows" — reportado no boot e após mudança. */
@@ -129,6 +142,17 @@ export type MikoshiEvent =
       errorText?: string
     }
   | { kind: 'error'; message: string }
+  /**
+   * G.11 (docs/G11-LINHA-DE-PASSOS.md §3): o quanto do contexto da sessão já
+   * está ocupado, para a régua do trilho (Agente A, `Trilho.tsx`). Emitido
+   * por `agent.ts` logo depois de `turn-done`, via `q.getContextUsage()` do
+   * SDK (`sdk.d.ts` → `SDKControlGetContextUsageResponse`) — best-effort:
+   * some quando a chamada falha, a régua fica com os blocos apagados.
+   * `tokens` é `totalTokens`; `janela` é `JANELA_AUTOCOMPACT` (o mesmo
+   * limite contra o qual a poda automática já compara, não o `maxTokens` cru
+   * do modelo — é essa janela que decide quando a Mikoshi esquece).
+   */
+  | { kind: 'uso-contexto'; tokens: number; janela: number }
   /** Mensagem enviada ao agente (texto, voz ou teste) — o HUD mostra "pensando" a partir daqui, antes do primeiro token. */
   | { kind: 'turno-iniciado' }
   /** Ouviu o próprio nome na escuta contínua — o pulso de "oi?" do HUD. */
@@ -230,7 +254,13 @@ export type MikoshiApi = {
    * `undefined`/`false` (o padrão, inclusive no bloco final explícito de
    * `onFim`) é o comportamento de sempre.
    */
-  enviarAudioParcial: (id: string, pcm: ArrayBuffer, final: boolean, guardaMs?: number, ambiente?: boolean) => void
+  enviarAudioParcial: (
+    id: string,
+    pcm: ArrayBuffer,
+    final: boolean,
+    guardaMs?: number,
+    ambiente?: boolean
+  ) => void
   /**
    * Frase captada pela escuta contínua. O main transcreve e só age se ela
    * começava com "Mikoshi"; `duranteFala` endurece o critério enquanto a

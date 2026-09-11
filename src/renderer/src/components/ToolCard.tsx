@@ -21,70 +21,69 @@ function inputPreview(input: Record<string, unknown>): string {
 }
 
 /**
- * As MESMAS cores da linha da ilha (DESIGN.md → "A Regra Uma Cor, Um
- * Significado"): a partir da 7.7.4 o hover na linha laranja revela este
- * cartão, então os dois precisam ser a mesma coisa se abrindo — laranja
- * #ff8130 é "esperando você" na linha e aqui, verde #34d17b é "deu certo"
- * nos dois. Antes daqui ficavam âmbar #ffa62b e esmeralda #10b981, o que
- * daria dois alaranjados e dois verdes lado a lado na mesma tela.
- * Mantém-se do G1 a borda superior fina (o "arco" do anel) e o mono para
- * dado, não prosa.
+ * G.11 (docs/G11-LINHA-DE-PASSOS.md §3): matéria de cartão-em-painel — o
+ * cartão agora vive DENTRO do painel PENDÊNCIAS do trilho (Agente A), que já
+ * carrega a serigrafia e o LED laranja. A borda superior de 2px colorida do
+ * G1 sai por isso: não precisa mais se apresentar sozinho. As MESMAS cores
+ * de sempre continuam valendo (DESIGN.md → "A Regra Uma Cor, Um
+ * Significado"): laranja é "esperando você", verde é "deu certo".
  */
 function ToolCard({ request, state, onRespond }: Props): React.JSX.Element {
   const preview = inputPreview(request.input)
-  const acento = state === 'pending' ? '#ff8130' : state === 'approved' ? '#34d17b' : '#52525b'
 
   return (
-    <div
-      className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-3"
-      style={{ borderTop: `2px solid ${acento}` }}
-    >
+    <div className="mk-cartao flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
-        <span className="mikoshi-mono text-xs font-medium tracking-wide text-zinc-200">
-          {(request.displayName ?? request.toolName).toUpperCase()}
+        <span className="mk-serigrafia" style={{ color: 'var(--mk-laranja)', opacity: 1 }}>
+          {request.displayName ?? request.toolName}
         </span>
         {state === 'approved' && (
-          <span className="mikoshi-mono text-[10px] tracking-widest text-[#34d17b]">
-            ✓ PERMITIDO
+          <span className="mk-serigrafia" style={{ color: 'var(--mk-verde)', opacity: 1 }}>
+            ✓ permitido
           </span>
         )}
-        {state === 'denied' && (
-          <span className="mikoshi-mono text-[10px] tracking-widest text-zinc-500">✗ NEGADO</span>
-        )}
+        {state === 'denied' && <span className="mk-serigrafia">✗ negado</span>}
       </div>
 
       {/* A explicação do que o comando faz vem primeiro e legível: o Jean
           nega o que não entende, e decifrar PowerShell não é tarefa dele. */}
-      {request.description && <p className="mt-1.5 text-sm text-zinc-300">{request.description}</p>}
-      {request.title && !request.description && (
-        <p className="mt-1 text-xs text-zinc-400">{request.title}</p>
+      {request.description && (
+        <p className="text-sm text-[var(--mk-prata)]">{request.description}</p>
       )}
+      {request.title && !request.description && <p className="mk-pin">{request.title}</p>}
 
       {/* Só chega aqui o que não dá para desfazer — dizer por quê ajuda o
           Jean a decidir sem precisar ler o comando inteiro. */}
       {request.motivo && state === 'pending' && (
-        <p className="mt-1.5 flex items-start gap-1.5 text-xs text-[#ff8130]/90">
-          <span>⚠</span>
-          <span>Não dá para desfazer: {request.motivo}.</span>
+        <p className="text-xs" style={{ color: 'var(--mk-laranja)' }}>
+          Não dá para desfazer: {request.motivo}.
         </p>
       )}
 
-      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-950 p-2.5 font-mono text-xs text-zinc-300">
+      <pre
+        className="max-h-48 overflow-auto whitespace-pre-wrap text-xs"
+        style={{
+          margin: 0,
+          padding: '8px 10px',
+          background: 'var(--mk-mostrador)',
+          border: '1px solid var(--mk-painel-borda)',
+          borderRadius: 'var(--mk-raio-mostrador)',
+          color: 'var(--mk-rotulo)',
+          fontFamily: 'var(--mk-dado)'
+        }}
+      >
         {preview}
       </pre>
 
       {state === 'pending' && (
-        <div className="mt-2.5 flex gap-2">
+        <div className="flex gap-2">
           <button
             onClick={() => onRespond(request.id, true)}
-            className="mikoshi-mono rounded-md bg-[#ff8130]/90 px-3.5 py-1.5 text-xs font-medium tracking-wide text-[#1c1206] hover:bg-[#ff8130]"
+            className="mk-chave mk-chave-primaria"
           >
             PERMITIR
           </button>
-          <button
-            onClick={() => onRespond(request.id, false)}
-            className="mikoshi-mono rounded-md border border-zinc-700 px-3.5 py-1.5 text-xs tracking-wide text-zinc-300 hover:bg-zinc-800"
-          >
+          <button onClick={() => onRespond(request.id, false)} className="mk-chave">
             NEGAR
           </button>
         </div>

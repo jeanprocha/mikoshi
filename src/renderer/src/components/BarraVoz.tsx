@@ -1,4 +1,13 @@
 import type { VozEstado } from '../../../shared/types'
+import {
+  IconeAjustes,
+  IconeMicrofone,
+  IconeEscuta,
+  IconeMonitor,
+  IconeMudo,
+  IconeOlho,
+  IconeSom
+} from './Icones'
 
 type Props = {
   estado: VozEstado
@@ -65,37 +74,42 @@ function BarraVoz({
     return (
       <span
         key={i}
-        className={`w-0.5 rounded-full transition-all ${aceso ? 'bg-cyan-400' : 'bg-zinc-700'}`}
-        style={{ height: `${6 + i * 3}px` }}
+        className="w-0.5 rounded-full transition-all"
+        style={{
+          height: `${6 + i * 3}px`,
+          background: aceso ? 'var(--mk-ciano)' : 'var(--mk-tecla-borda)'
+        }}
       />
     )
   })
 
   return (
-    <div className="flex items-center gap-3 text-xs">
+    <div className="mk-pin flex items-center gap-2" style={{ fontSize: '12px' }}>
       <button
         onClick={onAlternarGravacao}
         disabled={!pronto}
-        title={pronto ? 'Falar (Ctrl+Espaço)' : detalhe ?? 'Voz indisponível'}
-        className={`flex items-center gap-2 rounded-full px-3 py-1.5 transition-colors ${
+        title={pronto ? 'Falar (Ctrl+Espaço)' : (detalhe ?? 'Voz indisponível')}
+        className={
           gravando
-            ? 'bg-red-900/70 text-red-200 ring-1 ring-red-700'
-            : pronto
-              ? 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
-              : 'bg-zinc-900 text-zinc-600'
-        }`}
+            ? 'mk-chave mk-chave-perigo flex items-center gap-1.5'
+            : 'mk-chave flex items-center gap-1.5'
+        }
       >
-        <span className={gravando ? 'animate-pulse' : ''}>{gravando ? '🔴' : '🎙'}</span>
+        <IconeMicrofone />
         <span>{rotulo}</span>
         {gravando && <span className="flex items-end gap-0.5">{barras}</span>}
       </button>
 
       {/* Fase 8a: prévia da fala em andamento — melhor esforço do sidecar,
-          por isso em cinza (a transcrição definitiva vira mensagem no chat,
+          por isso discreta (a transcrição definitiva vira mensagem no chat,
           não aqui). Some sozinha quando a definitiva chega ou a gravação
           para (runtime zera transcritoParcial nos dois casos). */}
       {gravando && transcritoParcial && (
-        <span className="max-w-[16rem] truncate italic text-zinc-500" title={transcritoParcial}>
+        <span
+          className="max-w-[16rem] truncate italic"
+          style={{ color: 'var(--mk-discreto)' }}
+          title={transcritoParcial}
+        >
           {transcritoParcial}
         </span>
       )}
@@ -110,42 +124,42 @@ function BarraVoz({
             ? 'Escuta contínua ligada: ela acorda ao ouvir "Mikoshi". Clique para desligar.'
             : 'Ligar a escuta contínua: ela acorda ao ouvir "Mikoshi".'
         }
-        className={`rounded-full px-2.5 py-1 transition-colors ${
-          escuta
-            ? 'bg-cyan-950/70 text-cyan-200 ring-1 ring-cyan-700'
-            : pronto
-              ? 'text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300'
-              : 'text-zinc-700'
-        }`}
+        className={escuta ? 'mk-chave' : 'mk-chave mk-chave-fantasma'}
+        style={escuta ? { color: 'var(--mk-ciano-claro)' } : undefined}
       >
-        👂
+        <IconeEscuta />
       </button>
 
       {pronto && (
         <button
           onClick={onAlternarMudo}
           title={mudo ? 'Ativar a fala' : 'Silenciar a fala'}
-          className="rounded-full px-2 py-1 text-zinc-400 hover:bg-zinc-800"
+          className="mk-chave mk-chave-fantasma"
         >
-          {mudo ? '🔇' : '🔊'}
+          {mudo ? <IconeMudo /> : <IconeSom />}
         </button>
       )}
 
       {/* Aparece só enquanto a Mikoshi usa um sentido — ela decide sozinha
           quando usar, então o Jean precisa ver acontecendo. */}
       {sentido && (
-        <span className="flex items-center gap-1.5 rounded-full bg-violet-950/70 px-2.5 py-1 text-violet-200 ring-1 ring-violet-700">
-          <span className="animate-pulse">{sentido.includes('tela') ? '👁' : '🖥'}</span>
+        <span
+          className="mk-chave flex items-center gap-1.5"
+          style={{ background: 'transparent', color: 'var(--mk-ciano-claro)' }}
+        >
+          {sentido.includes('tela') ? <IconeOlho /> : <IconeMonitor />}
           <span>{sentido}</span>
           {sentido.includes('PC') && (
             <span className="flex items-end gap-0.5">
               {[0, 1, 2].map((i) => (
                 <span
                   key={i}
-                  className={`w-0.5 rounded-full ${
-                    nivelPc > (i + 1) * 0.02 ? 'bg-violet-300' : 'bg-violet-900'
-                  }`}
-                  style={{ height: `${5 + i * 3}px` }}
+                  className="w-0.5 rounded-full"
+                  style={{
+                    height: `${5 + i * 3}px`,
+                    background:
+                      nivelPc > (i + 1) * 0.02 ? 'var(--mk-ciano-claro)' : 'var(--mk-tecla-borda)'
+                  }}
                 />
               ))}
             </span>
@@ -156,13 +170,17 @@ function BarraVoz({
       <button
         onClick={onAbrirConfig}
         title="Escolher microfone"
-        className="rounded-full px-2 py-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-300"
+        className="mk-chave mk-chave-fantasma"
       >
-        ⚙
+        <IconeAjustes />
       </button>
 
       {(estado === 'erro' || micErro) && detalhe && (
-        <span className="max-w-[20rem] truncate text-zinc-600" title={detalhe}>
+        <span
+          className="max-w-[20rem] truncate"
+          style={{ color: 'var(--mk-ferro)' }}
+          title={detalhe}
+        >
           {detalhe}
         </span>
       )}

@@ -108,6 +108,9 @@ export class ServidorMesa {
    * `tool-resolved` que já atravessam `emitToRenderer` têm o dado completo.
    */
   private modelo: string | null = null
+  /** G.11 (docs/G11-LINHA-DE-PASSOS.md §3): a régua da mesa acompanha o mesmo par modelo·esforço do pin do chat. */
+  private esforco: 'low' | 'medium' | 'high' | null = null
+  private usoContexto: { tokens: number; janela: number } | null = null
   private atividade: ResumoAtividade = null
   private pendentes = new Map<string, ToolRequest>()
   private porta_ = 0
@@ -197,6 +200,10 @@ export class ServidorMesa {
         break
       case 'modelo-trocado':
         this.modelo = evento.modelo
+        this.esforco = evento.esforco
+        break
+      case 'uso-contexto':
+        this.usoContexto = { tokens: evento.tokens, janela: evento.janela }
         break
       case 'atividade':
         this.atividade = evento.resumo
@@ -242,6 +249,8 @@ export class ServidorMesa {
     const estadoInicial = {
       tipo: 'estado-inicial' as const,
       modelo: this.modelo,
+      esforco: this.esforco,
+      usoContexto: this.usoContexto,
       atividade: this.atividade,
       pendencias: [...this.pendentes.values()]
     }

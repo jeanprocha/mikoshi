@@ -55,12 +55,34 @@ body {
   /* Mesma família do HUD (docs/G1-HUD.md §2.5) — o chat é o painel da mesma
      presença, não uma janela à parte com estilo próprio. */
   font-family: 'Rajdhani', system-ui, 'Segoe UI', sans-serif;
+  /* G.11 §0 FINISH: o cursor de digitação é ciano em todo campo, não o
+     padrão do SO — a mesma cor de sinal em outro lugar da tela. */
+  caret-color: var(--mk-ciano);
+}
+
+/* G.11 §0 FINISH: seleção de texto em ciano a 30%, nunca o azul do SO. */
+::selection {
+  background: rgba(56, 195, 245, 0.3);
+}
+
+/* G.11 §0 FINISH: anel de foco de teclado de 1px ciano — nunca o azul do
+   Chromium. `:focus-visible` só acende por teclado (Tab), não por clique de
+   mouse, então um clique num botão não deixa anel nenhum para trás. */
+:focus-visible {
+  outline: 1px solid var(--mk-ciano);
+  outline-offset: 1px;
+}
+:focus:not(:focus-visible) {
+  outline: none;
 }
 
 /* Dado, não prosa: chips de modelo/orçamento e o custo no rodapé — a mesma
-   tipografia mono que os anéis do HUD usam para o mesmo tipo de informação. */
+   tipografia mono que os anéis do HUD usam para o mesmo tipo de informação.
+   `tabular-nums` (G.11 §0 FINISH) também aqui: um número que muda a cada
+   segundo (o mostrador, o pin) não pode empurrar o texto ao lado dele. */
 .mikoshi-mono {
   font-family: 'Share Tech Mono', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 /* "Partículas se juntando" (docs/G1-HUD.md) reinterpretado para DOM: o
@@ -86,37 +108,238 @@ body {
   animation: mikoshi-materializar 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* O cabeçalho é o mesmo anel do HUD, achatado numa tira — não uma fileira
-   solta de botões (docs/G1-HUD.md §2.1: "a mesma coisa viva muda de humor",
-   não elementos soltos com estilo próprio). Uma borda-gradiente fina no
-   lugar do anel externo, e divisores no lugar dos ticks entre segmentos. */
-.mikoshi-anel-achatado {
-  position: relative;
-  border-radius: 9999px;
-  background: rgba(24, 24, 27, 0.5);
+/* ==========================================================================
+   G.11 §2/§3 (docs/G11-LINHA-DE-PASSOS.md): o painel de máquina. Fonte única
+   destas classes — ilha, chat (App.tsx) e mesa leem daqui. Os valores
+   reproduzem, ao pixel, o mockup aprovado pelo Jean (Main.dc.html).
+   ========================================================================== */
+
+/* A superfície: carvão fosco, borda de 1px, um fiapo de luz por cima —
+   nunca sombra (DESIGN.md "A Regra do Plano por Padrão"). */
+.mk-painel {
+  background: var(--mk-painel);
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-painel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
-.mikoshi-anel-achatado::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(90deg, transparent, rgba(56, 195, 245, 0.4), transparent);
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
+
+/* O rótulo serigrafado: mono caixa-alta, espaçado, nunca prosa. */
+.mk-serigrafia {
+  font-family: var(--mk-dado);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: #e4e4e7;
+  text-transform: uppercase;
+  opacity: 0.8;
 }
-.mikoshi-anel-divisor {
-  width: 1px;
-  align-self: stretch;
-  margin: 6px 0;
-  background: linear-gradient(to bottom, transparent, rgba(113, 113, 122, 0.5), transparent);
+
+/* O pin: leitura de máquina de segunda ordem (turno, modelo, tentativa,
+   timestamp) — sempre mono, sempre discreto até o dado importar. */
+.mk-pin {
+  font-family: var(--mk-dado);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  /* Cinza Rótulo, não Ocioso: a 12px sobre o carvão, o ocioso dava 2,4:1 e
+     o Jean não leria "plano aprovado 12:04" a um metro da tela. */
+  color: var(--mk-rotulo);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A prosa da fala dela — Rajdhani, nunca mono (DESIGN.md "Mono é Dado"). */
+.mk-fala {
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--mk-texto);
+}
+
+/* O balão: só a fala do Jean ganha um (DESIGN.md "Don't... balão para as
+   respostas dela"). Canto inferior direito quebrado — aponta para quem
+   falou. */
+.mk-balao {
+  font-size: 15px;
+  line-height: 1.5;
+  color: #e6f8ff;
+  background: rgba(56, 195, 245, 0.14);
+  border: 1px solid rgba(56, 195, 245, 0.28);
+  border-radius: 12px 12px 4px 12px;
+  padding: 9px 13px;
+  max-width: 78%;
+  align-self: flex-end;
+}
+
+/* A tecla: uma de dezesseis na fileira de fases (Agente A), ou uma de seis
+   no medidor de nível do rodapé do chat. Apagada é convite; acesa é LED —
+   nunca decoração (DESIGN.md G1 §2: "se algo se move é porque está dizendo
+   algo"). */
+.mk-tecla {
+  flex: 1 1 0;
+  height: 44px;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  border-bottom: 3px solid var(--mk-tecla-sombra);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 5px;
+  font-family: var(--mk-dado);
+  font-size: 10px;
+  color: var(--mk-ferro);
+}
+.mk-tecla-ok {
+  background: #1d2a22;
+  border-color: #2c4a37;
+  color: var(--mk-verde);
+  box-shadow: 0 0 8px rgba(52, 209, 123, 0.35);
+}
+.mk-tecla-curso {
+  background: #2e2913;
+  border-color: #6b5a1c;
+  color: var(--mk-dourado);
+  box-shadow:
+    0 0 14px rgba(242, 201, 76, 0.65),
+    inset 0 0 0 1px rgba(242, 201, 76, 0.5);
+}
+
+/* O LED: o único brilho do sistema. Apagado por padrão; uma cor, um
+   significado (DESIGN.md "A Regra Uma Cor, Um Significado"). */
+.mk-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mk-painel-borda);
+  flex: none;
+  display: inline-block;
+}
+.mk-led-verde {
+  background: var(--mk-verde);
+  box-shadow: 0 0 8px rgba(52, 209, 123, 0.8);
+}
+.mk-led-ciano {
+  background: var(--mk-ciano);
+  box-shadow: 0 0 8px rgba(56, 195, 245, 0.8);
+}
+.mk-led-laranja {
+  background: var(--mk-laranja);
+  box-shadow: 0 0 8px rgba(255, 129, 48, 0.8);
+}
+.mk-led-dourado {
+  background: var(--mk-dourado);
+  box-shadow: 0 0 8px rgba(242, 201, 76, 0.8);
+}
+.mk-led-vermelho {
+  background: var(--mk-vermelho);
+  box-shadow: 0 0 8px rgba(255, 59, 59, 0.8);
+}
+
+/* O mostrador de sete segmentos: só para tempo, sempre vermelho. */
+.mk-mostrador {
+  font-family: var(--mk-dado);
+  font-size: 22px;
+  letter-spacing: 0.12em;
+  color: var(--mk-vermelho);
+  background: var(--mk-mostrador);
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-mostrador);
+  padding: 4px 10px;
+  text-shadow: 0 0 6px rgba(255, 59, 59, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A chave: borda inferior de 3px que "afunda" ao ser pressionada — o único
+   feedback de clique do sistema (G.11 §0 FINISH). */
+.mk-chave {
+  font-family: var(--mk-dado);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  padding: 7px 14px;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  border-bottom: 3px solid var(--mk-tecla-sombra);
+  color: var(--mk-prata);
+  cursor: pointer;
+  transition: transform 0.08s ease;
+}
+.mk-chave:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.mk-chave:active:not(:disabled) {
+  border-bottom-width: 1px;
+  transform: translateY(2px);
+}
+/* PERMITIR — laranja de espera, a mesma cor da linha quando algo aguarda o Jean. */
+.mk-chave-primaria {
+  background: var(--mk-laranja);
+  border: 1px solid var(--mk-laranja);
+  border-bottom: 3px solid var(--mk-laranja-fundo);
+  color: #1a0d04;
+}
+/* Enviar — ciano sólido, o único preenchimento saturado do sistema, um por
+   tela. Rótulo em Rajdhani/600 (typography.title do DESIGN.md), não mono:
+   é um rótulo de botão, não leitura de máquina. */
+.mk-chave-acao {
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: normal;
+  padding: 10px 16px;
+  background: var(--mk-ciano-solido);
+  border: 1px solid var(--mk-ciano-solido);
+  border-bottom: 3px solid var(--mk-ciano-fundo);
+  color: #fff;
+}
+/* interromper — a única chave vermelha, sempre acima do campo, nunca no
+   lugar do Enviar. */
+.mk-chave-perigo {
+  background: #2a1a1a;
+  border: 1px solid #4a2222;
+  border-bottom: 3px solid var(--mk-tecla-sombra);
+  color: #fca5a5;
+}
+/* Fantasma: sem fundo até o hover — o cabeçalho inteiro do chat nasce assim. */
+.mk-chave-fantasma {
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 3px solid transparent;
+  color: var(--mk-discreto);
+}
+.mk-chave-fantasma:hover:not(:disabled) {
+  background: var(--mk-tecla);
+  border-color: var(--mk-tecla-borda);
+  border-bottom-color: var(--mk-tecla-sombra);
+  color: var(--mk-prata);
+}
+
+/* O campo de texto do rodapé. */
+.mk-campo {
+  background: #0f0f11;
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-tecla);
+  color: var(--mk-texto);
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  padding: 10px 14px;
+}
+.mk-campo::placeholder {
+  color: var(--mk-ocioso);
+}
+.mk-campo:focus {
+  outline: none;
+  border-color: var(--mk-ciano);
+}
+
+/* Um cartão dentro de um painel já rotulado (o corpo do ToolCard em
+   PENDÊNCIAS) — um tom mais escuro que o painel que o cerca. */
+.mk-cartao {
+  background: var(--mk-cartao);
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-tecla);
+  padding: 12px 14px;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #3f3f46 transparent;
+  scrollbar-color: var(--mk-ferro) transparent;
 }

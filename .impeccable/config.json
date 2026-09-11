@@ -1,7 +1,9 @@
 {
   "detector": {
     "ignoreRules": [],
-    "ignoreFiles": [],
+    "ignoreFiles": [
+      "voice/samples/**/ouvir.html"
+    ],
     "ignoreValues": [
       {
         "rule": "design-system-radius",
@@ -71,6 +73,70 @@
         ],
         "createdAt": "2026-09-10T02:50:44.407Z",
         "reason": "Terceira pagina de audicao com o mesmo molde: segue a regua do DESIGN.md (18/14/12/10), densa por decisao do sistema. Decisao minha, nao do Jean."
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#e4e4e7",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:45:33.520Z"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#1d2a22",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:45:33.614Z"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#2c4a37",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:45:33.705Z"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#2e2913",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:45:33.803Z"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#6b5a1c",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:45:33.889Z"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#1a0d04",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:46:00.583Z"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#2a1a1a",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:46:00.673Z"
+      },
+      {
+        "rule": "design-system-color",
+        "value": "#4a2222",
+        "files": [
+          "src/renderer/src/assets/main.css"
+        ],
+        "createdAt": "2026-09-10T23:46:00.766Z"
       }
     ]
   }

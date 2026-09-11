@@ -353,7 +353,7 @@ export class AgentService {
       porVoz: this.porVozAtual,
       urgente: this.urgenteAtual
     })
-    this.opts.emit({ kind: 'modelo-trocado', modelo, motivo })
+    this.opts.emit({ kind: 'modelo-trocado', modelo, motivo, esforco })
     // Sessão ainda não iniciou: modelo e esforço entram direto nas opções do query().
     if (!this.q) return
     const q = this.q
@@ -773,11 +773,33 @@ export class AgentService {
           isError: msg.is_error && !wasInterrupted,
           errorText
         })
+        void this.emitirUsoContexto()
         break
       }
 
       default:
         break
+    }
+  }
+
+  /**
+   * G.11 (docs/G11-LINHA-DE-PASSOS.md §3): alimenta a régua de contexto do
+   * trilho (Agente A, `Trilho.tsx`) — best-effort, chamado depois de cada
+   * `turn-done`. `getContextUsage` é EXPERIMENTAL no SDK (sdk.d.ts:2547,
+   * o nome pode mudar) e pode não existir em sessões antigas restauradas de
+   * um SDK anterior; por isso o `?.` e o `try/catch` — uma régua sem dado
+   * (a UI mostra blocos apagados) é um preço aceitável, um turno quebrado
+   * por telemetria não é.
+   */
+  private async emitirUsoContexto(): Promise<void> {
+    const q = this.q
+    if (!q?.getContextUsage) return
+    try {
+      const uso = await q.getContextUsage()
+      this.log.write('uso-contexto', { tokens: uso.totalTokens, janela: JANELA_AUTOCOMPACT })
+      this.opts.emit({ kind: 'uso-contexto', tokens: uso.totalTokens, janela: JANELA_AUTOCOMPACT })
+    } catch (err) {
+      this.log.write('uso-contexto-erro', { erro: String(err) })
     }
   }
 }

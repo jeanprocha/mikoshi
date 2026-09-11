@@ -1,7 +1,12 @@
-/* A ilha (docs/G7.7-OVERLAY.md) — mesma linguagem visual do G1 (Rajdhani,
-   ciano, o "anel achatado" do cabeçalho), aplicada ao overlay que substituiu
-   o console de janela e o orb. Self-contida como hud.css: nada daqui
-   vaza para fora da própria ilha. */
+/* A ilha (docs/G7.7-OVERLAY.md) — reescrita para a matéria de G.11
+   (docs/G11-LINHA-DE-PASSOS.md): painel de máquina (carvão fosco,
+   serigrafia, LED como único brilho) no lugar do vidro/pílula do G7.8. O
+   fio e o gatilho (zona "ilha-cor-*"/"ilha-linha-*"/"ilha-gatilho*") são
+   INTOCADOS — a Regra dos 2px é lei medida (achado do Jean, 2026-08-25).
+   Self-contida como antes: nada daqui vaza para fora da própria ilha, mas
+   agora ela lê os tokens `--mk-*` e as utilitárias `.mk-*` de
+   `assets/main.css` (fonte única dos dois, Agente B) em vez de definir a
+   própria paleta. */
 
 .ilha-raiz {
   position: fixed;
@@ -24,7 +29,9 @@
    sem lacuna), e o que faz a zona crescer para caber o painel de chat.
    O repouso é deliberadamente rente à borda (2px, quase invisível): jogando
    em borderless, um gatilho de 10px já bastava para roubar cliques perto do
-   topo da tela (achado do Jean, 2026-08-25) — só a borda mesma evita isso. */
+   topo da tela (achado do Jean, 2026-08-25) — só a borda mesma evita isso.
+   ZERO MUDANÇA nesta seção (fio/gatilho): geometria e cor são as mesmas de
+   sempre, G.11 não toca aqui. */
 .ilha-zona-repouso {
   width: 320px;
   height: 2px;
@@ -32,15 +39,24 @@
 .ilha-zona-vitrine {
   width: 500px;
 }
-/* O palco (docs/G7.8-PALCO.md §7.8.3): a zona vira a tela inteira — o véu
-   e a coluna do chat são posicionados por conta própria (fixed), não pela
-   zona flex de antes. */
+/* O palco (docs/G7.8-PALCO.md §7.8.3, geometria nova em G.11 §3): a zona
+   vira o próprio container da grade — 380 / centro / 416, calha 14px,
+   margem 48px (o mockup aprovado, Main.dc.html). O véu e os painéis do
+   palco são todos filhos DIRETOS dela; véu e Ajustes são `position: fixed`
+   (saem do fluxo da grade por conta própria), os demais são itens de
+   verdade, cada um dizendo em que coluna/linha entra pela própria classe. */
 .ilha-zona-palco {
   position: fixed;
   inset: 0;
   width: auto;
   height: auto;
   align-items: stretch;
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr) 416px;
+  grid-template-rows: auto 1fr;
+  gap: 14px;
+  padding: 48px;
+  box-sizing: border-box;
 }
 
 .ilha-gatilho {
@@ -53,7 +69,8 @@
 
 /* Esquema de cor da linha (docs/G7.7-OVERLAY.md §3, decidido com o Jean em
    2026-08-25): matiz = tipo de situação, .ilha-linha-pulsante = urgência,
-   .ilha-linha-intensa = discrição — nunca a mesma cor para coisas diferentes. */
+   .ilha-linha-intensa = discrição — nunca a mesma cor para coisas diferentes.
+   ZERO MUDANÇA (fio/gatilho). */
 .ilha-cor-ciano {
   --linha-cor: #38c3f5;
 }
@@ -112,56 +129,47 @@
   }
 }
 
-/* A vitrine (docs/G7.8-PALCO.md §6): leitura e decisão, zero configuração.
-   Mesma matéria do painel de chat (Vazio a 94%, raio 16, a borda-gradiente
-   ciano caindo do topo) — é o fio se abrindo, não um menu à parte. */
+/* ==========================================================================
+   A vitrine (docs/G11-LINHA-DE-PASSOS.md §3): a gaveta que abre no hover do
+   fio — leitura e decisão, zero configuração. Matéria de painel de máquina
+   agora (raio 6, carvão, serigrafia) em vez do vidro/pílula do G7.8.
+   ========================================================================== */
 .ilha-vitrine {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 460px;
+  width: 320px;
   margin-top: 8px;
-  border-radius: 16px;
-  background: rgba(9, 9, 11, 0.94);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  padding: 4px;
+  gap: 2px;
 }
 /* Com cartão de confirmação dentro, o <pre> do comando precisa respirar. */
 .ilha-vitrine-larga {
-  width: 480px;
-}
-.ilha-vitrine::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(180deg, rgba(56, 195, 245, 0.5), transparent 60%);
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
+  width: 340px;
 }
 
 .ilha-vitrine-zona {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 14px;
+  padding: 10px 12px;
 }
 .ilha-vitrine-zona + .ilha-vitrine-zona {
-  border-top: 1px solid rgba(39, 39, 42, 0.8);
+  border-top: 1px solid var(--mk-painel-borda);
+}
+.ilha-vitrine-zona-pendencias {
+  gap: 8px;
 }
 
-/* Cabeçalho de zona: mono, caixa alta curta — dado, não prosa. */
-.ilha-vitrine-titulo {
-  margin: 0;
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 10px;
-  font-weight: 400;
-  letter-spacing: 0.1em;
-  color: #71717a;
+.ilha-vitrine-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ilha-vitrine-titulo-laranja {
+  color: var(--mk-laranja);
+  opacity: 1;
 }
 
 .ilha-vitrine-agora {
@@ -169,30 +177,46 @@
   align-items: baseline;
   gap: 10px;
   margin: 0;
-  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-family: var(--mk-prosa);
   font-size: 14px;
-  color: #d4d4d8;
+  color: var(--mk-prata);
 }
 .ilha-vitrine-ferramenta {
   font-size: 12px;
-  color: #38c3f5;
-}
-.ilha-vitrine-dado {
-  margin: 0;
-  font-size: 12px;
-  color: #a1a1aa;
+  color: var(--mk-ciano);
 }
 .ilha-vitrine-lembrete {
   margin: 0;
-  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-family: var(--mk-prosa);
   font-size: 14px;
-  color: #f2c94c;
+  color: var(--mk-dourado);
 }
 
-/* A miniatura da cabine (docs/G9-CABINE.md §4 9.3) — compartilhada pela
-   vitrine (`Vitrine.tsx`) e pela mesa (`Mesa.tsx`, que importa este
-   arquivo). Moldura plana em Grafite (Regra do Plano por Padrão do
-   DESIGN.md); o pulso é o único movimento, e só quando um quadro novo chega. */
+/* As fases da atividade, versão compacta (a mesma fileira grande mora na
+   LinhaDePassos do palco) — mesmas `.mk-tecla`, só mais baixa. */
+.ilha-vitrine-fases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ilha-vitrine-fase {
+  flex: 0 0 28px;
+  height: 28px;
+  font-size: 10px;
+}
+
+/* A única ação da vitrine — largura total, como um botão de painel. */
+.ilha-vitrine-abrir {
+  width: 100%;
+  margin-top: 2px;
+}
+
+/* ==========================================================================
+   A miniatura da cabine (docs/G9-CABINE.md §4 9.3) — compartilhada pela
+   vitrine, pela ilha (Ilha.tsx) e pela mesa (Mesa.tsx). Moldura em matéria
+   de painel: borda de tecla, raio de mostrador — não mais o raio 8 do G7.8.
+   O pulso continua o único movimento, e só quando um quadro novo chega.
+   ========================================================================== */
 .cabine-miniatura {
   display: flex;
   flex-direction: column;
@@ -204,8 +228,8 @@
   width: 100%;
   max-width: 320px;
   padding: 0;
-  border: 1px solid #27272a;
-  border-radius: 8px;
+  border: 1px solid var(--mk-tecla-borda);
+  border-radius: var(--mk-raio-mostrador);
   overflow: hidden;
   background: transparent;
   line-height: 0;
@@ -240,7 +264,7 @@ button.cabine-miniatura-moldura {
   margin: 0;
   font-size: 10px;
   letter-spacing: 0.05em;
-  color: #71717a;
+  color: var(--mk-discreto);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -249,30 +273,24 @@ button.cabine-miniatura-moldura {
 .cabine-miniatura-assumir {
   margin: 0;
   font-size: 10px;
-  color: #52525b;
+  color: var(--mk-ocioso);
 }
 
-/* As pastilhas de fase, na linguagem do DESIGN.md (Verde Feito / Dourado de
-   Trabalho a 18% — não os emerald/amber do Tailwind, dívida anotada lá). */
-.ilha-vitrine-fases {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
+/* Legado: nomes mantidos por compatibilidade — ninguém mais referencia
+   estas classes depois da troca para `.mk-tecla` em Vitrine.tsx/
+   DockAtividade.tsx (docs/G11 §3), mas o nome continua existindo. */
 .ilha-fase {
   padding: 2px 8px;
-  border-radius: 9999px;
-  background: #27272a;
-  color: #52525b;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-tecla);
+  color: var(--mk-ocioso);
   font-size: 12px;
 }
 .ilha-fase-ok {
-  background: rgba(52, 209, 123, 0.18);
-  color: #34d17b;
+  color: var(--mk-verde);
 }
 .ilha-fase-curso {
-  background: rgba(242, 201, 76, 0.18);
-  color: #f2c94c;
+  color: var(--mk-dourado);
   animation: ilha-respirar 2s ease-in-out infinite;
 }
 @keyframes ilha-respirar {
@@ -284,35 +302,21 @@ button.cabine-miniatura-moldura {
     opacity: 0.5;
   }
 }
-
-/* A única ação da vitrine — fantasma até o hover, como todo controle. */
-.ilha-vitrine-abrir {
-  margin: 4px;
-  padding: 8px;
-  border: none;
-  border-top: 1px solid rgba(39, 39, 42, 0.8);
-  border-radius: 0 0 12px 12px;
-  background: transparent;
-  font-family: 'Rajdhani', system-ui, sans-serif;
-  font-size: 12px;
-  color: #71717a;
-  cursor: pointer;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-.ilha-vitrine-abrir:hover {
-  background: rgba(56, 195, 245, 0.12);
-  color: #d4d4d8;
+/* A luz-guia da tecla em curso (LinhaDePassos, Vitrine, DockAtividade):
+   trava no mesmo relógio de 2s — a ÚNICA outra coisa que se move no palco
+   além da cabine (G.11 §0 FORM). */
+.ilha-passo-pulsar {
+  animation: ilha-respirar 2s ease-in-out infinite;
 }
 
 /* O véu do palco (docs/G7.8-PALCO.md §7.8.3): só escurece, sem blur — a
    4060 Ti não paga desfoque de tela inteira por um efeito que o Jean nem
-   pediu. Decisão do Jean: clicar aqui fecha (Esc e ✕ continuam valendo). */
+   pediu. Decisão do Jean: clicar aqui fecha (Esc e ✕ continuam valendo).
+   ZERO MUDANÇA. */
 .ilha-veu {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--mk-veu);
   cursor: default;
   animation: ilha-veu-entrar 200ms ease-out both;
 }
@@ -330,41 +334,279 @@ button.cabine-miniatura-moldura {
   margin-top: 8px;
 }
 
-/* A coluna do palco: alta e central, ancorada por top/bottom (não por
-   altura fixa) — o App preenche com h-full. 48px de margem em cima/embaixo
-   deixa espaço já reservado para os painéis/dock da 7.8.5 entrarem ao lado
-   sem re-layout. */
+/* A coluna do palco (G.11 §3): agora é só mais um item da grade de
+   `.ilha-zona-palco` — coluna do centro, linha 2. O App preenche com
+   h-full; sem `position: fixed` aqui, é a própria grade quem posiciona. */
 .ilha-chat-palco {
-  position: fixed;
-  top: 48px;
-  bottom: 48px;
-  left: 50%;
-  transform: translateX(-50%);
+  grid-column: 2;
+  grid-row: 2;
+  /* O véu é `position: fixed` e irmão destes itens: sem posicionamento, um
+     item estático pintaria ATRÁS dele e todo clique iria para o véu (e
+     fecharia o palco). Achado na captura headless de 2026-09-10 — PERMITIR
+     fechava a Mikoshi. */
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
   margin-top: 0;
 }
 
-/* O painel de ajustes (docs/G7.8-PALCO.md §7.8.4): mesma matéria da coluna
-   do palco, ancorado à esquerda — a direita fica livre para a dock da
-   7.8.5. Ajusta com o chat ainda visível, por isso é irmão dele, não um
-   modal por cima. */
-.ilha-ajustes {
-  position: fixed;
-  top: 48px;
-  bottom: 48px;
-  left: 48px;
-  width: 320px;
+/* ==========================================================================
+   A fileira de passos (docs/G11-LINHA-DE-PASSOS.md §3, `LinhaDePassos.tsx`)
+   — a única linha ininterrupta do topo do palco, atravessando as três
+   colunas da grade.
+   ========================================================================== */
+.ilha-passos {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  position: relative; /* acima do véu — ver .ilha-chat-palco */
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 18px 14px;
+}
+.ilha-passos-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ilha-passos-info {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+.ilha-passos-tempo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ilha-passos-fileira {
+  display: flex;
+  gap: 6px;
+}
+.ilha-passos-nomes {
+  display: flex;
+  gap: 6px;
+}
+.ilha-passos-nome {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+.ilha-passos-nome-curso {
+  color: var(--mk-dourado);
+}
+
+/* ==========================================================================
+   Esquerda: a cabine e o espelho (Ilha.tsx). A cabine é montada ali mesmo;
+   o espelho é o componente `Espelho.tsx` (usado também pela mesa) — por
+   isso as classes `.ilha-espelho*` seguem existindo abaixo.
+   ========================================================================== */
+.ilha-esquerda {
+  grid-column: 1;
+  grid-row: 2;
+  position: relative; /* acima do véu — ver .ilha-chat-palco */
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+.ilha-cabine {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+}
+.ilha-cabine-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ilha-cabine-selo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   O espelho de trabalho (docs/G7.8-PALCO.md §7.8.5, `Espelho.tsx`) — na
+   ilha, um painel que preenche a coluna esquerda (`.ilha-esquerda` acima
+   dita o tamanho); na mesa, `mesa.css` sobrescreve a geometria para caber
+   na própria coluna dela (position:static/100%). Matéria de painel: carvão,
+   borda de painel, raio 6 — não mais o vidro/raio-16 do G7.8.
+   ========================================================================== */
+.ilha-espelho {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--mk-raio-painel);
+  border: 1px solid var(--mk-painel-borda);
+  background: var(--mk-painel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.ilha-espelho-abas {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--mk-painel-borda);
+}
+.ilha-espelho-aba {
+  flex: 1;
+  padding: 10px 8px 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-family: var(--mk-dado);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--mk-ocioso);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+.ilha-espelho-aba:hover {
+  color: var(--mk-rotulo);
+  background: var(--mk-tecla);
+}
+.ilha-espelho-aba-ativa {
+  color: var(--mk-ciano);
+  border-bottom-color: var(--mk-ciano);
+}
+
+/* "Assumir" (docs/G7.8-PALCO.md §7.8.6) — a única ação do espelho, fora da
+   fileira de abas de propósito: navegar entre EXECUÇÃO/DOCUMENTO/DISCOVERY
+   é uma coisa, sair da Mikoshi para operar é outra. */
+.ilha-espelho-assumir {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 10px 14px;
+  border: none;
+  border-left: 1px solid var(--mk-painel-borda);
+  background: transparent;
+  font-family: var(--mk-prosa);
+  font-size: 12px;
+  color: var(--mk-discreto);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+.ilha-espelho-assumir:hover {
+  color: var(--mk-ciano);
+  background: var(--mk-tecla);
+}
+
+.ilha-espelho-corpo {
+  flex: 1;
   overflow-y: auto;
-  border-radius: 16px;
-  border: 1px solid #27272a;
-  background: rgba(9, 9, 11, 0.95);
-  padding: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ilha-espelho-vazio {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--mk-ocioso);
+}
+
+.ilha-espelho-nota {
+  font-size: 12px;
+  color: var(--mk-discreto);
+}
+.ilha-espelho-fim {
+  color: var(--mk-verde);
+}
+.ilha-espelho-erro {
+  color: var(--mk-vermelho);
+}
+
+/* Estacionamento (docs/G8-MIKOSHI-SERVIDOR.md §5): o envelope negou e a
+   sessão seguiu — informação, não falha. Cinza Ocioso é a cor que o DESIGN.md
+   já dá ao "negado" do cartão de confirmação; nenhum matiz novo entra aqui,
+   e nada que não seja erro fica vermelho. O selo é mono/caixa-alta curto (o
+   mesmo ✗ NEGADO do cartão) e o motivo vem em prosa logo ao lado, porque o
+   motivo é a única coisa útil da linha. */
+.ilha-espelho-estacionado {
+  padding-left: 8px;
+  border-left: 2px solid var(--mk-ocioso);
+  color: var(--mk-ocioso);
+}
+.ilha-espelho-selo {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--mk-discreto);
+}
+.ilha-espelho-motivo {
+  color: var(--mk-rotulo);
+}
+
+.ilha-espelho-texto {
+  font-size: 14px;
+  color: var(--mk-prata);
+}
+
+.ilha-espelho-comando {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--mk-ciano);
+}
+.ilha-espelho-hora {
+  color: var(--mk-ocioso);
+}
+
+.ilha-espelho-saida {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-mostrador);
+  font-family: var(--mk-dado);
+  font-size: 12px;
+  color: var(--mk-rotulo);
+  white-space: pre-wrap;
+  overflow-x: auto;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ilha-espelho-saida-erro {
+  color: var(--mk-laranja);
+}
+
+/* ==========================================================================
+   O painel de ajustes (docs/G7.8-PALCO.md §7.8.4, `Ajustes.tsx`) — mesma
+   célula da grade que `.ilha-esquerda` (grid-column 1, grid-row 2): os dois
+   são itens irmãos do MESMO container CSS Grid, então basta a ordem no DOM
+   (Ajustes entra depois) para ele pintar por cima, sem z-index.
+   ========================================================================== */
+.ilha-ajustes {
+  position: relative;
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--mk-raio-painel);
+  border: 1px solid var(--mk-painel-borda);
+  background: var(--mk-painel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  padding: 14px;
 }
 
 .ilha-ajustes-titulo {
   margin: 0 0 12px;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  color: #71717a;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--mk-discreto);
 }
 
 .ilha-ajustes-corpo {
@@ -381,9 +623,9 @@ button.cabine-miniatura-moldura {
 
 .ilha-ajustes-secao-titulo {
   margin: 0;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  color: #52525b;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--mk-ocioso);
 }
 
 .ilha-ajustes-opcao {
@@ -391,193 +633,67 @@ button.cabine-miniatura-moldura {
   cursor: pointer;
   align-items: center;
   gap: 8px;
-  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-family: var(--mk-prosa);
   font-size: 14px;
-  color: #a1a1aa;
+  color: var(--mk-rotulo);
 }
 .ilha-ajustes-opcao:hover {
-  color: #d4d4d8;
+  color: var(--mk-prata);
 }
 .ilha-ajustes-opcao input {
   width: 12px;
   height: 12px;
 }
 
-/* O espelho de trabalho (docs/G7.8-PALCO.md §7.8.5): mesmo canto dos
-   ajustes (left:48px) — quando os dois disputam o lugar, quem entrou depois
-   no DOM pinta por cima, sem precisar de z-index. Mais largo que os
-   ajustes: precisa caber comando + saída em mono sem quebrar toda hora. */
-.ilha-espelho {
-  position: fixed;
-  top: 48px;
-  bottom: 48px;
-  left: 48px;
-  width: 420px;
+/* O botão "fechar" (✕) do painel de ajustes — o único lugar que ainda usa
+   este nome: em Ilha.tsx a chave fechar mudou de casa (cabeçalho do App,
+   G.11 §3), mas Ajustes.tsx continua com o próprio ✕ no canto. */
+.ilha-chat-fechar {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  z-index: 1;
   display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid #27272a;
-  background: rgba(9, 9, 11, 0.95);
-}
-
-.ilha-espelho-abas {
-  display: flex;
-  flex-shrink: 0;
-  border-bottom: 1px solid #27272a;
-}
-.ilha-espelho-aba {
-  flex: 1;
-  padding: 10px 8px;
-  border: none;
-  background: transparent;
-  font-family: 'Share Tech Mono', monospace;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  color: var(--mk-rotulo);
   font-size: 12px;
-  letter-spacing: 0.1em;
-  color: #52525b;
-  cursor: pointer;
-  transition:
-    color 120ms ease,
-    background 120ms ease;
 }
-.ilha-espelho-aba:hover {
-  color: #a1a1aa;
-  background: rgba(39, 39, 42, 0.5);
-}
-.ilha-espelho-aba-ativa {
-  color: #38c3f5;
-  box-shadow: inset 0 -2px 0 #38c3f5;
+.ilha-chat-fechar:hover {
+  color: var(--mk-texto);
+  border-color: var(--mk-ciano);
 }
 
-/* "Assumir" (docs/G7.8-PALCO.md §7.8.6) — a única ação do espelho, fora da
-   fileira de abas de propósito: navegar entre EXECUÇÃO/DOCUMENTO/DISCOVERY
-   é uma coisa, sair da Mikoshi para operar é outra. */
-.ilha-espelho-assumir {
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 10px 14px;
-  border: none;
-  border-left: 1px solid #27272a;
-  background: transparent;
-  font-family: 'Rajdhani', system-ui, sans-serif;
-  font-size: 12px;
-  color: #71717a;
-  cursor: pointer;
-  transition:
-    color 120ms ease,
-    background 120ms ease;
-}
-.ilha-espelho-assumir:hover {
-  color: #38c3f5;
-  background: rgba(56, 195, 245, 0.12);
-}
-
-.ilha-espelho-corpo {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ilha-espelho-vazio {
-  margin-top: 16px;
-  text-align: center;
-  font-size: 14px;
-  color: #52525b;
-}
-
-.ilha-espelho-nota {
-  font-size: 12px;
-  color: #71717a;
-}
-.ilha-espelho-fim {
-  color: #34d17b;
-}
-.ilha-espelho-erro {
-  color: #ff3b3b;
-}
-
-/* Estacionamento (docs/G8-MIKOSHI-SERVIDOR.md §5): o envelope negou e a
-   sessão seguiu — informação, não falha. Cinza Ocioso é a cor que o DESIGN.md
-   já dá ao "negado" do cartão de confirmação; nenhum matiz novo entra aqui,
-   e nada que não seja erro fica vermelho. O selo é mono/caixa-alta curto (o
-   mesmo ✗ NEGADO do cartão) e o motivo vem em prosa logo ao lado, porque o
-   motivo é a única coisa útil da linha. */
-.ilha-espelho-estacionado {
-  padding-left: 8px;
-  /* O cartão de confirmação marca o estado com 2px na cor dele (DESIGN.md ›
-     Shapes); numa linha do espelho o mesmo traço vira borda esquerda. É o que
-     impede a correção virar o problema oposto: sem cor de alarme a linha
-     ficaria indistinguível de uma nota qualquer, e um estacionamento tem de
-     ser ACHÁVEL rolando o painel. */
-  border-left: 2px solid #52525b;
-  color: #52525b;
-}
-.ilha-espelho-selo {
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  color: #71717a;
-}
-.ilha-espelho-motivo {
-  color: #a1a1aa;
-}
-
-.ilha-espelho-texto {
-  font-size: 14px;
-  color: #d4d4d8;
-}
-
-.ilha-espelho-comando {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #38c3f5;
-}
-.ilha-espelho-hora {
-  color: #52525b;
-}
-
-.ilha-espelho-saida {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: #09090b;
-  font-family: 'Share Tech Mono', monospace;
-  font-size: 12px;
-  color: #a1a1aa;
-  white-space: pre-wrap;
-  overflow-x: auto;
-  max-height: 240px;
-  overflow-y: auto;
-}
-.ilha-espelho-saida-erro {
-  color: #ff8130;
-}
-
-/* A dock de atividade (docs/G7.8-PALCO.md §7.8.5): simétrica aos ajustes,
-   no canto direito — checklist de fases + a instrução da que está em curso. */
+/* ==========================================================================
+   A dock de atividade (docs/G7.8-PALCO.md §7.8.5, `DockAtividade.tsx`) —
+   saiu do palco em G.11 (a fileira de passos e o Trilho tomam o lugar dela
+   lá), mas continua servindo a mesa (`Mesa.tsx`), que não tem fileira de
+   passos própria. Matéria de painel, sem `position: fixed` própria — a mesa
+   já dita a geometria via `mesa.css`.
+   ========================================================================== */
 .ilha-dock {
-  position: fixed;
-  top: 48px;
-  bottom: 48px;
-  right: 48px;
-  width: 320px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 20px;
-  border-radius: 16px;
-  border: 1px solid #27272a;
-  background: rgba(9, 9, 11, 0.95);
-  padding: 16px;
+  height: 100%;
+  overflow-y: auto;
+  border-radius: var(--mk-raio-painel);
+  border: 1px solid var(--mk-painel-borda);
+  background: var(--mk-painel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  padding: 14px;
 }
 
 .ilha-dock-titulo {
   margin: 0;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  color: #71717a;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--mk-discreto);
 }
 
 .ilha-dock-secao {
@@ -588,22 +704,17 @@ button.cabine-miniatura-moldura {
 
 .ilha-dock-nome {
   margin: 0;
-  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-family: var(--mk-prosa);
   font-size: 14px;
   font-weight: 600;
-  color: #f4f4f5;
-}
-.ilha-dock-estado {
-  margin: 0;
-  font-size: 12px;
-  color: #a1a1aa;
+  color: var(--mk-texto);
 }
 
 .ilha-dock-secao-titulo {
   margin: 0;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  color: #52525b;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--mk-ocioso);
 }
 
 .ilha-dock-fases {
@@ -616,53 +727,176 @@ button.cabine-miniatura-moldura {
   align-items: center;
   gap: 8px;
 }
+.ilha-dock-fase-tecla {
+  flex: 0 0 32px;
+  height: 32px;
+  font-size: 10px;
+}
 .ilha-dock-fase-nome {
-  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-family: var(--mk-prosa);
   font-size: 14px;
-  color: #d4d4d8;
+  color: var(--mk-prata);
 }
 
 .ilha-dock-instrucao {
   margin: 0;
-  font-family: 'Rajdhani', system-ui, sans-serif;
+  font-family: var(--mk-prosa);
   font-size: 14px;
   line-height: 1.5;
-  color: #a1a1aa;
+  color: var(--mk-rotulo);
 }
 
 .ilha-dock-interromper {
   margin-top: auto;
-  padding: 8px 14px;
-  border: 1px solid #7f1d1d;
-  border-radius: 9999px;
-  background: rgba(69, 10, 10, 0.6);
-  font-family: 'Rajdhani', system-ui, sans-serif;
-  font-size: 12px;
-  color: #fca5a5;
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-.ilha-dock-interromper:hover {
-  background: rgba(127, 29, 29, 0.6);
 }
 
-.ilha-chat-fechar {
-  position: absolute;
-  top: -10px;
-  right: -10px;
-  z-index: 1;
+/* ==========================================================================
+   O trilho (docs/G11-LINHA-DE-PASSOS.md §3, `Trilho.tsx`) — a coluna
+   direita do palco: PENDÊNCIAS, O AGORA, AVISOS, a régua. `.ilha-trilho`
+   já é o item de grade (coluna 3, linha 2); as quatro seções empilham
+   dentro em flex.
+   ========================================================================== */
+.ilha-trilho {
+  grid-column: 3;
+  grid-row: 2;
+  position: relative; /* acima do véu — ver .ilha-chat-palco */
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+.ilha-trilho-painel {
+  gap: 8px;
+  padding: 12px 14px 14px;
+}
+.ilha-trilho-pendencias {
+  border-color: #4a3018;
+  gap: 10px;
+}
+.ilha-trilho-avisos {
+  flex: 1;
+  min-height: 0;
+  gap: 4px;
+}
+.ilha-trilho-regua {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+}
+
+.ilha-trilho-cabecalho {
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 9999px;
-  background: rgba(24, 24, 27, 0.9);
-  border: 1px solid rgba(63, 63, 70, 0.8);
-  color: #a1a1aa;
-  font-size: 12px;
+  justify-content: space-between;
 }
-.ilha-chat-fechar:hover {
-  color: #fff;
-  border-color: rgba(56, 195, 245, 0.5);
+.ilha-trilho-titulo-laranja {
+  color: var(--mk-laranja);
+  opacity: 1;
+}
+.ilha-trilho-selo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ilha-trilho-cartoes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ilha-trilho-agora-frase {
+  margin: 0;
+  font-family: var(--mk-prosa);
+  font-size: 15px;
+  color: var(--mk-texto);
+}
+.ilha-trilho-agora-dado {
+  margin: 0;
+}
+.ilha-trilho-interromper {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.ilha-trilho-avisos-corpo {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ilha-trilho-aviso {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--mk-tecla);
+}
+.ilha-trilho-aviso:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.ilha-trilho-aviso-led {
+  margin-top: 5px;
+}
+.ilha-trilho-aviso-corpo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ilha-trilho-aviso-texto {
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  color: var(--mk-texto);
+}
+.ilha-trilho-aviso-texto-erro {
+  color: var(--mk-laranja);
+}
+
+.ilha-trilho-regua-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ilha-trilho-regua-modelo {
+  font-size: 13px;
+  color: var(--mk-texto);
+}
+.ilha-trilho-regua-divisor {
+  width: 1px;
+  height: 16px;
+  background: var(--mk-painel-borda);
+}
+.ilha-trilho-regua-contexto {
+  flex: 1;
+}
+.ilha-trilho-regua-barra {
+  display: flex;
+  gap: 2px;
+  flex: 1;
+}
+.ilha-trilho-regua-bloco {
+  flex: 1;
+  height: 8px;
+  background: var(--mk-painel-borda);
+}
+/* Como um VU: a cor é da POSIÇÃO do bloco (6 verdes, 2 dourados, 2 laranja),
+   e o nível decide quantos acendem — assim a barra diz "estamos em 85%" sem
+   pintar tudo de laranja. */
+.ilha-trilho-regua-bloco-aceso:nth-child(-n + 6) {
+  background: var(--mk-verde);
+}
+.ilha-trilho-regua-bloco-aceso:nth-child(n + 7) {
+  background: var(--mk-dourado);
+}
+.ilha-trilho-regua-bloco-aceso:nth-child(n + 9) {
+  background: var(--mk-laranja);
+}
+.ilha-trilho-regua-tokens {
+  font-size: 12px;
+  color: var(--mk-rotulo);
+}
+.ilha-trilho-regua-tokens-alerta {
+  color: var(--mk-laranja);
 }

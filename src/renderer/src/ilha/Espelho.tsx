@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ItemTrabalho } from '../../../shared/types'
 import Markdown from '../components/Markdown'
+import { IconeAssumir } from '../components/Icones'
 
 type Props = {
   apelido: string
@@ -132,7 +133,7 @@ function Espelho({ apelido, trabalho, onAssumir }: Props): React.JSX.Element {
           onClick={onAssumir}
           title="Fecha os painéis e abre o terminal retomando a mesma sessão — a partir daqui, você opera."
         >
-          🤝 assumir
+          <IconeAssumir /> assumir
         </button>
       </div>
 

@@ -3,12 +3,14 @@ import ToolCard from '../components/ToolCard'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useTransporte } from '../transporte/useTransporte'
+import type { CorLinha } from './useStatusLinha'
 import type { EstadoVitrine } from './useVitrine'
 
 type Props = {
   vitrine: EstadoVitrine
   /** O rótulo do useStatusLinha — a mesma frase que o title do fio mostra. */
   rotuloStatus: string
+  corStatus: CorLinha
   onAbrir: () => void
 }
 
@@ -17,14 +19,21 @@ function nomeCurto(ferramenta: string): string {
   return ferramenta.replace(/^mcp__.*?__/, '')
 }
 
+/** `CorLinha` → o modificador `.mk-led-*`. 'cinza' fica sem modificador (apagado). */
+function ledDoStatus(cor: CorLinha): string {
+  return cor === 'cinza' ? 'mk-led' : `mk-led mk-led-${cor}`
+}
+
 /**
- * A vitrine (docs/G7.8-PALCO.md §6): o hover no fio responde "o que está
- * acontecendo e o que você precisa decidir" — leitura e decisão, zero
+ * A vitrine (docs/G11-LINHA-DE-PASSOS.md §3): o hover no fio responde "o que
+ * está acontecendo e o que você precisa decidir" — leitura e decisão, zero
  * configuração. Ordem fixa, urgência primeiro: pendências → o agora →
- * atividade. O ToolCard é o MESMO componente do chat: aprovar aqui e
- * aprovar lá são o mesmo gesto pela mesma via (respondTool).
+ * cabine → atividade. Matéria de painel de máquina, não mais o vidro/pílula
+ * do G7.8 — mesmo conteúdo, mesma ordem, outra pele. O ToolCard é o MESMO
+ * componente do chat: aprovar aqui e aprovar lá são o mesmo gesto pela
+ * mesma via (respondTool).
  */
-function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
+function Vitrine({ vitrine, rotuloStatus, corStatus, onAbrir }: Props): React.JSX.Element {
   const transporte = useTransporte()
   const cabine = useCabineMiniatura()
   const temPendencia = vitrine.pendencias.length > 0 || vitrine.lembrete != null
@@ -40,14 +49,10 @@ function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
   }, [transporte])
 
   return (
-    <div
-      className={`mikoshi-materializar ilha-vitrine ${
-        vitrine.pendencias.length > 0 ? 'ilha-vitrine-larga' : ''
-      }`}
-    >
+    <div className={`mikoshi-materializar mk-painel ilha-vitrine ${temPendencia ? 'ilha-vitrine-larga' : ''}`}>
       {temPendencia && (
-        <section className="ilha-vitrine-zona">
-          <h2 className="ilha-vitrine-titulo">PENDÊNCIAS</h2>
+        <section className="ilha-vitrine-zona ilha-vitrine-zona-pendencias">
+          <h2 className="mk-serigrafia ilha-vitrine-titulo-laranja">PENDÊNCIAS</h2>
           {vitrine.pendencias.map((p) => (
             <ToolCard
               key={p.request.id}
@@ -56,26 +61,28 @@ function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
               onRespond={(id, approved) => transporte.respondTool(id, approved)}
             />
           ))}
-          {vitrine.lembrete && <p className="ilha-vitrine-lembrete">⏰ {vitrine.lembrete}</p>}
+          {vitrine.lembrete && <p className="ilha-vitrine-lembrete">{vitrine.lembrete}</p>}
         </section>
       )}
 
       <section className="ilha-vitrine-zona">
-        <h2 className="ilha-vitrine-titulo">O AGORA</h2>
+        <div className="ilha-vitrine-cabecalho">
+          <h2 className="mk-serigrafia">O AGORA</h2>
+          <span className={ledDoStatus(corStatus)} />
+        </div>
         <p className="ilha-vitrine-agora">
           {rotuloStatus}
           {vitrine.ferramenta && (
-            <span className="mikoshi-mono ilha-vitrine-ferramenta">
-              ⚙ {nomeCurto(vitrine.ferramenta)}
-            </span>
+            <span className="mikoshi-mono ilha-vitrine-ferramenta">{nomeCurto(vitrine.ferramenta)}</span>
           )}
         </p>
         {(vitrine.modelo || vitrine.discreto) && (
           <p
-            className="mikoshi-mono ilha-vitrine-dado"
+            className="mk-pin"
             title={vitrine.motivoModelo ? `escolhido porque: ${vitrine.motivoModelo}` : undefined}
           >
             {vitrine.modelo?.replace(/^claude-/, '')}
+            {vitrine.esforco && ` · ${vitrine.esforco}`}
             {vitrine.discreto && ' · discreto'}
           </p>
         )}
@@ -83,15 +90,15 @@ function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
 
       {cabine && (
         <section className="ilha-vitrine-zona">
-          <h2 className="ilha-vitrine-titulo">A CABINE</h2>
+          <h2 className="mk-serigrafia">A CABINE</h2>
           <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
         </section>
       )}
 
       {vitrine.atividade && (
         <section className="ilha-vitrine-zona">
-          <h2 className="ilha-vitrine-titulo">ATIVIDADE</h2>
-          <p className="mikoshi-mono ilha-vitrine-dado">
+          <h2 className="mk-serigrafia">ATIVIDADE</h2>
+          <p className="mk-pin">
             [{vitrine.atividade.projeto}] {vitrine.atividade.titulo} · {vitrine.atividade.estado}
           </p>
           <div className="ilha-vitrine-fases">
@@ -99,11 +106,11 @@ function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
               <span
                 key={f.numero}
                 title={`${f.numero}. ${f.nome}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}`}
-                className={`mikoshi-mono ilha-fase ${
+                className={`mk-tecla ilha-vitrine-fase ${
                   f.estado === 'ok'
-                    ? 'ilha-fase-ok'
+                    ? 'mk-tecla-ok'
                     : f.estado === 'em-curso'
-                      ? 'ilha-fase-curso'
+                      ? 'mk-tecla-curso ilha-passo-pulsar'
                       : ''
                 }`}
               >
@@ -115,7 +122,7 @@ function Vitrine({ vitrine, rotuloStatus, onAbrir }: Props): React.JSX.Element {
         </section>
       )}
 
-      <button className="ilha-vitrine-abrir" onClick={onAbrir}>
+      <button className="mk-chave ilha-vitrine-abrir" onClick={onAbrir}>
         abrir a Mikoshi
       </button>
     </div>

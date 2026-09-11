@@ -6,10 +6,19 @@ import { useTransporte } from '../transporte/useTransporte'
 const REMOCAO_RESOLVIDO_MS = 1200
 /** Lembrete disparado não fica para sempre na vitrine. */
 const LEMBRETE_VISIVEL_MS = 60_000
+/** AVISOS (docs/G11-LINHA-DE-PASSOS.md §3, Trilho) mostra só os últimos 8. */
+const AVISOS_MAX = 8
 
 export type Pendencia = {
   request: ToolRequest
   estado: 'pending' | 'approved' | 'denied'
+}
+
+/** Um item represado no Trilho (G.11 §3): lembrete, nota, ou nota de erro. */
+export type Aviso = {
+  em: number
+  texto: string
+  tipo: 'lembrete' | 'nota' | 'erro'
 }
 
 export type EstadoVitrine = {
@@ -20,11 +29,20 @@ export type EstadoVitrine = {
   modelo: string | null
   /** Por que o roteador escolheu este modelo — vira o title do chip. */
   motivoModelo?: string
+  /**
+   * G.11 §3: esforço do modelo atual ('low'/'medium'/'high' ou null), para
+   * o pin de O AGORA (Trilho). Vem de `modelo-trocado.esforco`.
+   */
+  esforco: 'low' | 'medium' | 'high' | null
   /** Último lembrete disparado, por até 60s. */
   lembrete: string | null
+  /** Os últimos 8 avisos (lembrete/nota/erro) represados — o Trilho lê daqui. */
+  avisos: Aviso[]
   atividade: ResumoAtividade
   /** Modo discreto (reunião/tela cheia) — a voz dela está calada. */
   discreto: boolean
+  /** G.11 §3: uso de contexto da sessão, para a régua do Trilho — vem do evento `uso-contexto`. */
+  usoContexto: { tokens: number; janela: number } | null
 }
 
 /**
@@ -41,14 +59,22 @@ export function useVitrine(): EstadoVitrine {
   const [ferramenta, setFerramenta] = useState<string | null>(null)
   const [modelo, setModelo] = useState<string | null>(null)
   const [motivoModelo, setMotivoModelo] = useState<string>()
+  const [esforco, setEsforco] = useState<'low' | 'medium' | 'high' | null>(null)
   const [lembrete, setLembrete] = useState<string | null>(null)
+  const [avisos, setAvisos] = useState<Aviso[]>([])
   const [atividade, setAtividade] = useState<ResumoAtividade>(null)
   const [discreto, setDiscreto] = useState(false)
+  const [usoContexto, setUsoContexto] = useState<{ tokens: number; janela: number } | null>(null)
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
 
   useEffect(() => {
     function agendar(fn: () => void, ms: number): void {
       timers.current.push(setTimeout(fn, ms))
+    }
+
+    /** Empilha um aviso novo na frente, cortado nos últimos AVISOS_MAX. */
+    function empilharAviso(texto: string, tipo: Aviso['tipo']): void {
+      setAvisos((prev) => [{ em: Date.now(), texto, tipo }, ...prev].slice(0, AVISOS_MAX))
     }
 
     const unsubscribe = transporte.onEvent((evt) => {
@@ -77,7 +103,6 @@ export function useVitrine(): EstadoVitrine {
           break
 
         case 'turn-done':
-        case 'error':
           setFerramenta(null)
           break
 
@@ -94,14 +119,27 @@ export function useVitrine(): EstadoVitrine {
         case 'modelo-trocado':
           setModelo(evt.modelo)
           setMotivoModelo(evt.motivo)
+          setEsforco(evt.esforco)
           break
 
         case 'lembrete-disparado':
           setLembrete(evt.texto)
+          empilharAviso(evt.texto, 'lembrete')
           agendar(
             () => setLembrete((atual) => (atual === evt.texto ? null : atual)),
             LEMBRETE_VISIVEL_MS
           )
+          break
+
+        case 'nota':
+          empilharAviso(evt.texto, 'nota')
+          break
+
+        case 'error':
+          // Também zera a ferramenta em uso — um turno que termina em erro
+          // não deixa "usando X…" pendurado no pin de O AGORA.
+          setFerramenta(null)
+          empilharAviso(evt.message, 'erro')
           break
 
         case 'atividade':
@@ -110,6 +148,10 @@ export function useVitrine(): EstadoVitrine {
 
         case 'contexto':
           setDiscreto(evt.resumo.discreto)
+          break
+
+        case 'uso-contexto':
+          setUsoContexto({ tokens: evt.tokens, janela: evt.janela })
           break
       }
     })
@@ -121,5 +163,16 @@ export function useVitrine(): EstadoVitrine {
     }
   }, [transporte])
 
-  return { pendencias, ferramenta, modelo, motivoModelo, lembrete, atividade, discreto }
+  return {
+    pendencias,
+    ferramenta,
+    modelo,
+    motivoModelo,
+    esforco,
+    lembrete,
+    avisos,
+    atividade,
+    discreto,
+    usoContexto
+  }
 }

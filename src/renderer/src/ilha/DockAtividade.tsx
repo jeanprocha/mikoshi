@@ -24,16 +24,16 @@ function DockAtividade({ atividade, rodando, onInterromper }: Props): React.JSX.
   }, [atividade.projeto, atividade.estado, atividade.fases.length, emCurso?.numero])
 
   return (
-    <div className="mikoshi-materializar ilha-dock">
-      <h2 className="mikoshi-mono ilha-dock-titulo">ATIVIDADE</h2>
+    <div className="mikoshi-materializar mk-painel ilha-dock">
+      <h2 className="mk-serigrafia ilha-dock-titulo">ATIVIDADE</h2>
 
       <div className="ilha-dock-secao">
         <p className="ilha-dock-nome">{atividade.titulo}</p>
-        <p className="mikoshi-mono ilha-dock-estado">
+        <p className="mk-pin">
           [{atividade.projeto}] · {atividade.estado}
         </p>
         {atividade.ambiente && (
-          <p className="mikoshi-mono ilha-dock-estado">
+          <p className="mk-pin">
             ambiente: {atividade.ambiente}
             {atividade.branch ? ` · branch: ${atividade.branch}` : ' · branch ainda não criada'}
           </p>
@@ -41,16 +41,16 @@ function DockAtividade({ atividade, rodando, onInterromper }: Props): React.JSX.
       </div>
 
       <div className="ilha-dock-secao">
-        <h3 className="mikoshi-mono ilha-dock-secao-titulo">FASES</h3>
+        <h3 className="mk-serigrafia ilha-dock-secao-titulo">FASES</h3>
         <div className="ilha-dock-fases">
           {atividade.fases.map((f) => (
             <div key={f.numero} className="ilha-dock-fase-linha">
               <span
-                className={`mikoshi-mono ilha-fase ${
+                className={`mk-tecla ilha-dock-fase-tecla ${
                   f.estado === 'ok'
-                    ? 'ilha-fase-ok'
+                    ? 'mk-tecla-ok'
                     : f.estado === 'em-curso'
-                      ? 'ilha-fase-curso'
+                      ? 'mk-tecla-curso ilha-passo-pulsar'
                       : ''
                 }`}
               >
@@ -65,14 +65,14 @@ function DockAtividade({ atividade, rodando, onInterromper }: Props): React.JSX.
 
       {emCurso?.instrucao && (
         <div className="ilha-dock-secao">
-          <h3 className="mikoshi-mono ilha-dock-secao-titulo">FASE {emCurso.numero} · INSTRUÇÃO</h3>
+          <h3 className="mk-serigrafia ilha-dock-secao-titulo">FASE {emCurso.numero} · INSTRUÇÃO</h3>
           <p className="ilha-dock-instrucao">{emCurso.instrucao}</p>
         </div>
       )}
 
       {rodando && (
-        <button className="ilha-dock-interromper" onClick={onInterromper}>
-          ⏹ interromper trabalho
+        <button className="mk-chave mk-chave-perigo ilha-dock-interromper" onClick={onInterromper}>
+          interromper trabalho
         </button>
       )}
     </div>

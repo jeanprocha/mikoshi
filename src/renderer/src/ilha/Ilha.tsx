@@ -3,11 +3,16 @@ import App from '../App'
 import Vitrine from './Vitrine'
 import Ajustes from './Ajustes'
 import Espelho from './Espelho'
-import DockAtividade from './DockAtividade'
+import LinhaDePassos from './LinhaDePassos'
+import Trilho from './Trilho'
+import MiniaturaCabine from '../components/MiniaturaCabine'
+import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
 import { useStatusLinha } from './useStatusLinha'
 import { useVitrine } from './useVitrine'
 import { useTrabalho } from './useTrabalho'
+import { useRelogioDeFase } from './useRelogioDeFase'
+import { useTransporte } from '../transporte/useTransporte'
 import { transporteIpc } from '../transporte/transporteIpc'
 import './ilha.css'
 
@@ -35,10 +40,27 @@ export default function Ilha(): React.JSX.Element {
   // O modo trabalho (docs/G7.8-PALCO.md §7.8.5): o espelho (esquerda)
   // descobre sozinho qual projeto acompanhar — inclusive fora de uma
   // atividade (discovery/trabalhar_no_projeto avulsos rodam pela ponte sem
-  // abrir atividade nenhuma). A dock (direita) é mais estrita: só existe
-  // com atividade ativa de verdade (fases, checklist).
+  // abrir atividade nenhuma). O Trilho (direita) é mais estrito: PENDÊNCIAS/
+  // O AGORA leem de useVitrine/useTrabalho direto, sem depender do espelho.
   const trabalho = useTrabalho()
+  // Um relógio só (docs/G11-LINHA-DE-PASSOS.md §3): chamado aqui, uma vez,
+  // e descido por prop tanto para a LinhaDePassos (o mostrador) quanto para
+  // o Trilho ("há mm:ss" de O AGORA) — duas leituras da MESMA contagem, não
+  // dois `setInterval` em paralelo.
+  const relogio = useRelogioDeFase()
+  const transporte = useTransporte()
+  const cabine = useCabineMiniatura()
   const zonaRef = useRef<HTMLDivElement>(null)
+
+  // A miniatura da cabine no palco (docs/G9-CABINE.md §4 9.3): a vitrine
+  // já cuida do próprio ciclo (monta/desmonta com o hover); o palco precisa
+  // do seu — sem isto, a cabine ficaria muda assim que o Jean abrisse o
+  // painel de chat (a Vitrine desmonta ao trocar de modo).
+  useEffect(() => {
+    if (modo !== 'palco') return
+    transporte.observarCabine(true)
+    return () => transporte.observarCabine(false)
+  }, [modo, transporte])
 
   // Sem isto, reabrir o app com uma atividade em andamento deixava a
   // vitrine/dock cegas até a próxima transição de fase (evento 'atividade'
@@ -137,7 +159,12 @@ export default function Ilha(): React.JSX.Element {
         )}
 
         {modo === 'vitrine' && (
-          <Vitrine vitrine={vitrine} rotuloStatus={status.rotulo} onAbrir={abrirPalco} />
+          <Vitrine
+            vitrine={vitrine}
+            rotuloStatus={status.rotulo}
+            corStatus={status.cor}
+            onAbrir={abrirPalco}
+          />
         )}
 
         {/* O véu (docs/G7.8-PALCO.md §7.8.3): escurece o desktop sem tocá-lo
@@ -146,30 +173,59 @@ export default function Ilha(): React.JSX.Element {
             nunca borbulha até aqui, então fechar só acontece fora dela. */}
         {modo === 'palco' && <div className="ilha-veu" onClick={fecharPalco} />}
 
-        {/* O modo trabalho (docs/G7.8-PALCO.md §7.8.5): espelho à esquerda —
+        {/* A grade do palco (docs/G11-LINHA-DE-PASSOS.md §3): `ilha-zona-palco`
+            vira o próprio container CSS Grid (380 / centro / 416, calha 14,
+            margem 48 — ver ilha.css) — a fileira de passos, a coluna
+            esquerda, o chat (abaixo) e o trilho são todos filhos diretos
+            dela, cada um dizendo em que célula entra pela própria classe. */}
+        {modo === 'palco' && <LinhaDePassos atividade={vitrine.atividade} tempo={relogio.tempo} />}
+
+        {/* Esquerda: a cabine (só com quadro) e o espelho (só com sessão) —
             mesmo canto dos ajustes; quando os dois disputam o lugar, ajustes
             pinta por cima (a ordem no DOM decide, sem precisar de z-index).
             O espelho aparece com QUALQUER sessão de trabalho (discovery
-            avulso inclusive); a dock, à direita, só com atividade de
-            verdade (fases/checklist). */}
-        {modo === 'palco' && trabalho.apelido && (
-          <Espelho
-            apelido={trabalho.apelido}
-            trabalho={trabalho}
-            onAssumir={() => {
-              trabalho.assumirTerminal()
-              fecharPalco()
-            }}
-          />
+            avulso inclusive). */}
+        {modo === 'palco' && (cabine || trabalho.apelido) && (
+          <div className="ilha-esquerda">
+            {cabine && (
+              <div className="mk-painel ilha-cabine">
+                <div className="ilha-cabine-cabecalho">
+                  <span className="mk-serigrafia">cabine</span>
+                  <span className="ilha-cabine-selo">
+                    <span className="mk-led mk-led-ciano" />
+                    <span className="mk-pin">ao vivo</span>
+                  </span>
+                </div>
+                <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
+              </div>
+            )}
+            {trabalho.apelido && (
+              <Espelho
+                apelido={trabalho.apelido}
+                trabalho={trabalho}
+                onAssumir={() => {
+                  trabalho.assumirTerminal()
+                  fecharPalco()
+                }}
+              />
+            )}
+          </div>
         )}
 
         {modo === 'palco' && ajustesAberto && (
           <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
         )}
 
-        {modo === 'palco' && vitrine.atividade && (
-          <DockAtividade
-            atividade={vitrine.atividade}
+        {/* Direita: o trilho — PENDÊNCIAS, O AGORA, AVISOS e a régua (G.11
+            §3). Substitui a dock de fases antiga: a fileira de passos já
+            mostra o checklist lá em cima, o trilho só precisa da instrução
+            em curso e do botão de interromper. */}
+        {modo === 'palco' && (
+          <Trilho
+            vitrine={vitrine}
+            rotuloStatus={status.rotulo}
+            corStatus={status.cor}
+            tempo={relogio.tempo}
             rodando={trabalho.rodando}
             onInterromper={trabalho.interromper}
           />
@@ -181,15 +237,17 @@ export default function Ilha(): React.JSX.Element {
             o <App> e apagaria o histórico da conversa toda vez que o palco
             fechasse. Com a key, o React sabe que é sempre o MESMO nó. */}
         <div key="chat" className={`ilha-chat ${modo === 'palco' ? 'ilha-chat-palco' : ''}`}>
-          {modo === 'palco' && (
-            <button className="ilha-chat-fechar" onClick={fecharPalco} title="Fechar (Esc)">
-              ✕
-            </button>
-          )}
+          {/* O botão flutuante saiu daqui (docs/G11 §3): a chave "fechar"
+              agora mora no cabeçalho do próprio App, ao lado de MIKOSHI
+              (App.tsx, Agente B). PENDÊNCIAS também saiu do fluxo do chat —
+              `pendenciasForaDoChat` avisa o App para só deixar o marcador de
+              uma linha, o cartão de verdade mora no Trilho. */}
           <App
             runtime={runtime}
             visivel={modo === 'palco'}
             onAbrirAjustes={() => setAjustesAberto((v) => !v)}
+            onFechar={fecharPalco}
+            pendenciasForaDoChat={true}
           />
         </div>
       </div>
