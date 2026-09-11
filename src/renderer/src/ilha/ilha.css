@@ -122,6 +122,15 @@
 .ilha-linha-pulsante {
   animation: ilha-pulso 1.1s ease-in-out infinite;
 }
+/* G.14 onda 1, achado #67: o `prefers-reduced-motion` só cobria a dock
+   lateral (assets/main.css) — o fio de 2px, que fica na tela o dia inteiro,
+   ficava de fora. Sem animação, a linha volta ao estado parado do keyframe
+   0%/100% (mesma cor a 55%, 2px) — continua avisando, só sem piscar. */
+@media (prefers-reduced-motion: reduce) {
+  .ilha-linha-pulsante {
+    animation: none;
+  }
+}
 @keyframes ilha-pulso {
   0%,
   100% {
@@ -258,6 +267,15 @@ button.cabine-miniatura-moldura {
   pointer-events: none;
   animation: cabine-pulso-quadro 500ms ease-out;
 }
+/* G.14 onda 1, achado #67: faltava aqui — o anel "está ao vivo agora"
+   remonta a cada quadro novo da cabine (várias vezes por segundo). Sem
+   animação, o anel simplesmente não aparece; o quadro em si já mudou, que é
+   a informação que importa. */
+@media (prefers-reduced-motion: reduce) {
+  .cabine-miniatura-pulso {
+    animation: none;
+  }
+}
 @keyframes cabine-pulso-quadro {
   0% {
     box-shadow: inset 0 0 0 2px rgba(56, 195, 245, 0.55);
@@ -282,23 +300,6 @@ button.cabine-miniatura-moldura {
   color: var(--mk-ocioso);
 }
 
-/* Legado: nomes mantidos por compatibilidade — ninguém mais referencia
-   estas classes depois da troca para `.mk-tecla` em Vitrine.tsx/
-   DockAtividade.tsx (docs/G11 §3), mas o nome continua existindo. */
-.ilha-fase {
-  padding: 2px 8px;
-  border-radius: var(--mk-raio-tecla);
-  background: var(--mk-tecla);
-  color: var(--mk-ocioso);
-  font-size: 12px;
-}
-.ilha-fase-ok {
-  color: var(--mk-verde);
-}
-.ilha-fase-curso {
-  color: var(--mk-dourado);
-  animation: ilha-respirar 2s ease-in-out infinite;
-}
 @keyframes ilha-respirar {
   0%,
   100% {
@@ -313,6 +314,15 @@ button.cabine-miniatura-moldura {
    além da cabine (G.11 §0 FORM). */
 .ilha-passo-pulsar {
   animation: ilha-respirar 2s ease-in-out infinite;
+}
+/* G.14 onda 1, achado #70 (mesmo motivo do #67): a luz-guia da fase em curso
+   — Vitrine, DockAtividade (mesa) e a fileira de etapas S/P — não checava
+   `prefers-reduced-motion`. Parada, ela some no pendente/verde no
+   concluído; a fase em curso continua legível pela cor dourada sozinha. */
+@media (prefers-reduced-motion: reduce) {
+  .ilha-passo-pulsar {
+    animation: none;
+  }
 }
 
 /* O véu do palco (docs/G7.8-PALCO.md §7.8.3): só escurece, sem blur — a
@@ -332,6 +342,14 @@ button.cabine-miniatura-moldura {
   }
   to {
     opacity: 1;
+  }
+}
+/* G.14 onda 1, achado #67: sem animação o véu nasce direto opaco (o `both`
+   só segurava opacidade 0 enquanto a animação corria) — abrir o palco fica
+   instantâneo em vez de esmaecer. */
+@media (prefers-reduced-motion: reduce) {
+  .ilha-veu {
+    animation: none;
   }
 }
 
@@ -359,51 +377,67 @@ button.cabine-miniatura-moldura {
 
 /* ==========================================================================
    O card das atividades (G.13 §6, docs/G13-PALCO-NO-USO-REAL.md §6,
-   `CardAtividades.tsx`) — era só a fileira de passos (G.11 §3); agora
-   recolhido é a lista de quem está em andamento, e expande na selecionada
-   mostrando a MESMA fileira de etapas+fases de sempre (`.ilha-passos-*`
-   abaixo, reaproveitadas por `LinhaDePassos.tsx` como conteúdo interno, sem
-   `mk-painel` próprio — a moldura agora é deste card). Atravessa o topo
-   inteiro do palco (área "fases", repetida por coluna em `gradePalco`).
+   `CardAtividades.tsx`) — repaginado na G.14 §3 (docs/G14-REVISAO-DO-
+   FRONTEND.md §3 "O card FASES, minimalista"): recolhido é a lista de quem
+   está em andamento, e expande na selecionada mostrando a trilha de pontos
+   DELA (`.ilha-trilha-*` abaixo, `TrilhaDeFases.tsx`) em vez da antiga
+   fileira de dezesseis teclas. Atravessa o topo inteiro do palco (área
+   "fases", repetida por coluna em `gradePalco`).
    ========================================================================== */
 .ilha-atividades {
   grid-area: fases;
   position: relative; /* acima do véu — ver .ilha-chat-palco */
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 18px 14px;
+  padding: 10px 16px 12px;
 }
 
+/* G.14 §3: um cabeçalho só — a G.13 desenhava este (`FASES · N atividades`)
+   E outro dentro da fileira expandida (`FASES · <projeto> · <título>`,
+   G14-AUDITORIA #58); o segundo cabeçalho some, `assumir` mora só aqui
+   agora, e só aparece com uma atividade selecionada. */
+.ilha-atividades-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 8px;
+}
+.ilha-atividades-assumir {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* G.14 §3: linhas mais leves — sem fundo nem borda de tecla, ~36px cada
+   (era ~34–36px, G14-AUDITORIA #60, e continua perto do alvo). O hover
+   ganha só o fundo Cartão (não mais borda ciano — o filete da linha ativa,
+   abaixo, já é o vocabulário de seleção); nada acontece na linha em repouso
+   além do LED, do pin do projeto, do título e da etapa. */
 .ilha-atividades-lista {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-.ilha-atividades-contagem {
-  padding: 0 2px;
 }
 .ilha-atividades-linha {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 10px;
+  height: 36px;
+  padding: 0 8px;
   border-radius: var(--mk-raio-tecla);
-  background: var(--mk-tecla);
-  border: 1px solid var(--mk-tecla-borda);
+  background: transparent;
+  border: none;
   text-align: left;
   cursor: pointer;
-  transition:
-    border-color 120ms ease,
-    background 120ms ease;
+  transition: background 120ms ease;
 }
 .ilha-atividades-linha:hover {
-  border-color: var(--mk-ciano);
+  background: var(--mk-cartao);
 }
+/* A selecionada: filete ciano de 2px à esquerda — o mesmo vocabulário da
+   aba de conversa ativa e do alvo de soltura da dock (G.14 §2 itens 4-5). */
 .ilha-atividades-linha-ativa {
   background: var(--mk-cartao);
-  border-color: var(--mk-ciano);
   box-shadow: inset 2px 0 0 var(--mk-ciano);
 }
 .ilha-atividades-projeto {
@@ -418,66 +452,128 @@ button.cabine-miniatura-moldura {
   white-space: nowrap;
   font-family: var(--mk-prosa);
   font-size: 14px;
+  /* Prata em repouso, Texto só na selecionada (logo abaixo) — a linha
+     recolhida é mais discreta de propósito; quem chama atenção é o filete. */
+  color: var(--mk-prata);
+}
+.ilha-atividades-linha-ativa .ilha-atividades-titulo {
   color: var(--mk-texto);
 }
 .ilha-atividades-etapa {
   flex: none;
 }
-.ilha-atividades-assumir {
-  align-self: flex-start;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 
-/* O conteúdo expandido (`LinhaDePassos.tsx`) — a mesma fileira de sempre,
-   agora aninhada dentro do card em vez de ser o card inteiro; a linha
-   separa a lista de cima do corpo expandido. */
-.ilha-passos-corpo {
+/* ==========================================================================
+   A trilha de fases da selecionada (`TrilhaDeFases.tsx`, G.14 §3) — uma
+   linha fina atravessando o card, um ponto por etapa/fase que EXISTE (nunca
+   uma casa vazia, G14-AUDITORIA #59/#61), com o nome de cada uma embaixo.
+   ========================================================================== */
+.ilha-trilha {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 8px;
+  margin-top: 2px;
+  padding-top: 10px;
   border-top: 1px solid var(--mk-painel-borda);
 }
-.ilha-passos-cabecalho {
+/* O título da selecionada + a etapa em linguagem humana, numa linha de
+   prosa só — sem serigrafia (G.14 §3: a serigrafia do card já basta). */
+.ilha-trilha-titulo {
+  margin: 0;
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  color: var(--mk-texto);
+}
+.ilha-trilha-titulo-etapa {
+  color: var(--mk-rotulo);
+}
+
+/* A linha fina + os pontos: cada ponto é uma coluna de largura igual
+   (`flex: 1 1 0`, a mesma estrutura da fileira de nomes abaixo), para o
+   ponto e o nome ficarem centralizados um sobre o outro qualquer que seja
+   o número de pontos. */
+.ilha-trilha-linha {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  height: 16px;
 }
-.ilha-passos-info {
+.ilha-trilha-linha::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--mk-painel-borda);
+  transform: translateY(-50%);
+}
+.ilha-trilha-ponto-coluna {
+  position: relative;
+  flex: 1 1 0;
   display: flex;
-  align-items: baseline;
-  gap: 14px;
+  align-items: center;
+  justify-content: center;
 }
-.ilha-passos-fileira {
-  display: flex;
-  gap: 6px;
+/* O ponto: círculo de 12px sobre a linha — concluído verde (glow de 8px, o
+   mesmo do LED), em curso dourado pulsando, pendente apagado (Ferro sobre
+   borda de painel). Nunca a forma de um controle comum (DESIGN.md Shapes) —
+   só o de PLANO ganha `<button>`, quando dá para abrir o PLAN.md (G.13 §9). */
+.ilha-trilha-ponto {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--mk-ferro);
+  border: 1px solid var(--mk-painel-borda);
+  cursor: default;
 }
-/* G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): a tecla PLANO piscando vira
-   `<button>` quando dá para abrir o `PLAN.md` — só cursor e realce ciano no
-   hover/foco (a cor de "isto responde"); o glow dourado de "em curso"
-   continua sendo do estado, não deste modificador. */
-.ilha-passos-tecla-clicavel {
+.ilha-trilha-ponto-ok {
+  background: var(--mk-verde);
+  border-color: var(--mk-verde);
+  box-shadow: 0 0 8px rgba(52, 209, 123, 0.8);
+}
+.ilha-trilha-ponto-curso {
+  background: var(--mk-dourado);
+  border-color: var(--mk-dourado);
+  box-shadow: 0 0 8px rgba(242, 201, 76, 0.8);
+  animation: ilha-respirar 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ilha-trilha-ponto-curso {
+    animation: none;
+  }
+}
+.ilha-trilha-ponto-clicavel {
   cursor: pointer;
 }
-.ilha-passos-tecla-clicavel:hover,
-.ilha-passos-tecla-clicavel:focus-visible {
-  border-color: var(--mk-ciano);
+.ilha-trilha-ponto-clicavel:hover,
+.ilha-trilha-ponto-clicavel:focus-visible {
+  box-shadow:
+    0 0 8px rgba(242, 201, 76, 0.8),
+    0 0 0 2px var(--mk-ciano);
 }
-.ilha-passos-nomes {
+
+/* A fileira de nomes, embaixo dos pontos — mesma estrutura de colunas
+   iguais; o em curso ganha a cor dourada (o mesmo tema da fileira antiga). */
+.ilha-trilha-nomes {
   display: flex;
-  gap: 6px;
 }
-.ilha-passos-nome {
+.ilha-trilha-nome {
   flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: center;
 }
-.ilha-passos-nome-curso {
+.ilha-trilha-nome-curso {
   color: var(--mk-dourado);
+}
+/* Tentativa > 1 (G.14 §3): um pequeno "v2" ao lado do nome. */
+.ilha-trilha-versao {
+  color: var(--mk-rotulo);
 }
 
 /* ==========================================================================
@@ -530,35 +626,6 @@ button.cabine-miniatura-moldura {
   border: 1px solid var(--mk-painel-borda);
   background: var(--mk-painel);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-
-.ilha-espelho-abas {
-  display: flex;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--mk-painel-borda);
-}
-.ilha-espelho-aba {
-  flex: 1;
-  padding: 10px 8px 8px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  font-family: var(--mk-dado);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--mk-ocioso);
-  cursor: pointer;
-  transition:
-    color 120ms ease,
-    background 120ms ease;
-}
-.ilha-espelho-aba:hover {
-  color: var(--mk-rotulo);
-  background: var(--mk-tecla);
-}
-.ilha-espelho-aba-ativa {
-  color: var(--mk-ciano);
-  border-bottom-color: var(--mk-ciano);
 }
 
 /* "Assumir" (docs/G7.8-PALCO.md §7.8.6) — a única ação do espelho, fora da
@@ -691,11 +758,14 @@ button.cabine-miniatura-moldura {
   padding: 14px;
 }
 
+/* G.14 onda 1, achado #24: Cinza Discreto sobre o painel media 3,60:1 —
+   sobe para Cinza Rótulo (7,47:1). Continua sem ser `.mk-serigrafia`: essa
+   troca (achado #23) é só para os títulos de SEÇÃO abaixo. */
 .ilha-ajustes-titulo {
   margin: 0 0 12px;
   font-size: 10px;
   letter-spacing: 0.14em;
-  color: var(--mk-discreto);
+  color: var(--mk-rotulo);
 }
 
 .ilha-ajustes-corpo {
@@ -710,11 +780,13 @@ button.cabine-miniatura-moldura {
   gap: 8px;
 }
 
+/* G.14 onda 1, achado #23: Cinza Ocioso sobre o painel media 2,25:1 —
+   reprova. Em vez de só trocar o tom, adota `.mk-serigrafia` de verdade
+   (Ajustes.tsx passa a somar a classe) — mesmo rótulo serigrafado que
+   FASES/PENDÊNCIAS/AVISOS já usam; aqui sobra só o espaçamento vertical que
+   é próprio desta seção. */
 .ilha-ajustes-secao-titulo {
   margin: 0;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: var(--mk-ocioso);
 }
 
 .ilha-ajustes-opcao {
@@ -780,11 +852,13 @@ button.cabine-miniatura-moldura {
   padding: 14px;
 }
 
+/* G.14 onda 1, achado #23: `DockAtividade.tsx` já soma `.mk-serigrafia` a
+   estas duas classes na marcação — as propriedades daqui embaixo (cor
+   Discreto/Ocioso, tipografia própria) competiam com ela em especificidade
+   igual e venciam por ordem no arquivo, deixando a serigrafia sem efeito.
+   Sobra só o espaçamento vertical, que é layout, não tipografia. */
 .ilha-dock-titulo {
   margin: 0;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: var(--mk-discreto);
 }
 
 .ilha-dock-secao {
@@ -803,9 +877,6 @@ button.cabine-miniatura-moldura {
 
 .ilha-dock-secao-titulo {
   margin: 0;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: var(--mk-ocioso);
 }
 
 .ilha-dock-fases {

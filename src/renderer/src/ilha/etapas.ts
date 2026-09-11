@@ -38,3 +38,26 @@ export function classeDaEtapa(estado: string, etapa: 'spec' | 'plano'): string {
   if (estado === 'spec') return ''
   return estado === 'aguardando-ok' ? 'mk-tecla-curso ilha-passo-pulsar' : 'mk-tecla-ok'
 }
+
+/** O estado de um ponto da trilha — só três, a mesma régua de sempre. */
+export type EstadoPonto = 'ok' | 'curso' | 'pendente'
+
+/**
+ * G.14 §3 (docs/G14-REVISAO-DO-FRONTEND.md): o estado de etapa (SPEC ou
+ * plano) em forma de PONTO, não de tecla — a trilha de fases não desenha
+ * `.mk-tecla-*` (isso ficou só para a Vitrine e a dock da mesa, que mantêm a
+ * fileira de teclas antiga por decisão desta rodada). Mesma régua de
+ * `classeDaEtapa`, devolvendo o nome do estado em vez do nome da classe.
+ */
+export function estadoDaEtapa(estado: string, etapa: 'spec' | 'plano'): EstadoPonto {
+  if (etapa === 'spec') return estado === 'spec' ? 'curso' : 'ok'
+  if (estado === 'spec') return 'pendente'
+  return estado === 'aguardando-ok' ? 'curso' : 'ok'
+}
+
+/** O estado de uma fase, já pronto para virar ponto (o campo `estado` de `ResumoAtividade['fases']` usa os mesmos três nomes, exceto 'em-curso'). */
+export function estadoDoPonto(estadoFase: string): EstadoPonto {
+  if (estadoFase === 'ok') return 'ok'
+  if (estadoFase === 'em-curso') return 'curso'
+  return 'pendente'
+}
