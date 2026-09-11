@@ -1,0 +1,197 @@
+import type { SVGProps } from 'react'
+import { useState } from 'react'
+import type { EventoDaLinhaDoTempo } from '../../../../shared/types'
+import Markdown from '../../components/Markdown'
+import { nomeAcao, nomeCurto } from '../../components/nomesFerramentas'
+import type { EstadoTrabalho } from '../useTrabalho'
+import FluxoBruto from './FluxoBruto'
+import { useLinhaDoTempo } from './useLinhaDoTempo'
+import './linhaDoTempo.css'
+
+/** Duplicado localmente — mesmo motivo do `IconeSeta` de `FluxoBruto.tsx`. */
+function IconeSeta({
+  aberto,
+  ...props
+}: SVGProps<SVGSVGElement> & { aberto: boolean }): React.JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="10"
+      height="10"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ transform: aberto ? 'rotate(90deg)' : 'none', transition: 'transform 120ms ease' }}
+      {...props}
+    >
+      <path d="M5 2.5 10.5 8 5 13.5" />
+    </svg>
+  )
+}
+
+function hora(em: number): string {
+  const d = new Date(em)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
+ * A cor do LED por tipo de evento (G.13 §11) — verde para o que terminou
+ * bem, dourado para o que está em curso agora, laranja para o que espera o
+ * Jean, vermelho para o que não passou, apagado (a classe base `.mk-led`
+ * sozinha) para o resto — registro e anotação não são nem bons nem ruins,
+ * só aconteceram.
+ */
+function classeDoLed(tipo: EventoDaLinhaDoTempo['tipo']): string {
+  switch (tipo) {
+    case 'concluida':
+    case 'fase-concluida':
+    case 'plano-aprovado':
+      return 'mk-led mk-led-verde'
+    case 'fase-iniciada':
+    case 'agora':
+      return 'mk-led mk-led-dourado'
+    case 'pergunta':
+    case 'plano-proposto':
+      return 'mk-led mk-led-laranja'
+    case 'cancelada':
+    case 'fase-reaberta':
+      return 'mk-led mk-led-vermelho'
+    default:
+      return 'mk-led'
+  }
+}
+
+/** O nó `agora` não vem com frase pronta do main quando é uma ferramenta — o nome humano nasce aqui (`components/nomesFerramentas.ts`, o mesmo mapa do resto da ilha). */
+function textoDeAgora(evento: Extract<EventoDaLinhaDoTempo, { tipo: 'agora' }>): string {
+  if (evento.ferramenta) {
+    const chave = nomeCurto(evento.ferramenta.nome)
+    return nomeAcao(chave, 1) ?? chave.replace(/_/g, ' ')
+  }
+  return evento.texto ?? 'trabalhando…'
+}
+
+function NoLinhaDoTempo({
+  evento,
+  ultimo,
+  trabalho,
+  apelido
+}: {
+  evento: EventoDaLinhaDoTempo
+  ultimo: boolean
+  trabalho: EstadoTrabalho
+  apelido: string
+}): React.JSX.Element {
+  const [aberto, setAberto] = useState(false)
+  // "Fase concluída e anotação abrem (clique) o detalhe" (G.13 §11) — os
+  // outros tipos não têm o que mostrar a mais do que a própria frase.
+  const abrivel = evento.tipo === 'fase-concluida' || evento.tipo === 'anotacao'
+  const ehAgora = evento.tipo === 'agora'
+
+  return (
+    <div className="mk-linha-tempo-no">
+      <div className="mk-linha-tempo-trilho" aria-hidden="true">
+        <span className={classeDoLed(evento.tipo)} />
+        {!ultimo && <span className="mk-linha-tempo-fio" />}
+      </div>
+      <div className="mk-linha-tempo-corpo">
+        <button
+          className="mk-linha-tempo-linha"
+          onClick={() => abrivel && setAberto((v) => !v)}
+          disabled={!abrivel}
+        >
+          {abrivel && <IconeSeta aberto={aberto} />}
+          <span className="mk-linha-tempo-frase">
+            {ehAgora ? textoDeAgora(evento) : evento.texto}
+          </span>
+          <span className="mk-pin mk-linha-tempo-hora">{hora(evento.em)}</span>
+        </button>
+
+        {aberto && evento.tipo === 'fase-concluida' && (
+          <div className="mk-linha-tempo-detalhe">
+            {evento.evidencia ? (
+              <Markdown text={evento.evidencia} />
+            ) : (
+              <p className="mk-espelho-vazio">sem evidência disponível aqui</p>
+            )}
+          </div>
+        )}
+
+        {aberto && evento.tipo === 'anotacao' && (
+          <div className="mk-linha-tempo-detalhe">
+            <Markdown text={evento.corpo || evento.titulo} />
+          </div>
+        )}
+
+        {/* O fluxo bruto não some (G.13 §11) — vira o corpo do último nó
+            `agora`, recolhido, atrás desta chave fantasma. */}
+        {ehAgora && <FluxoBrutoRecolhido trabalho={trabalho} apelido={apelido} />}
+      </div>
+    </div>
+  )
+}
+
+function FluxoBrutoRecolhido({
+  trabalho,
+  apelido
+}: {
+  trabalho: EstadoTrabalho
+  apelido: string
+}): React.JSX.Element {
+  const [aberto, setAberto] = useState(false)
+  return (
+    <div className="mk-linha-tempo-fluxo-bruto">
+      <button
+        className="mk-chave mk-chave-fantasma mk-linha-tempo-ver-tudo"
+        onClick={() => setAberto((v) => !v)}
+      >
+        {aberto ? 'esconder o fluxo de hoje' : 'ver tudo'}
+      </button>
+      {aberto && (
+        <div className="mk-linha-tempo-fluxo-bruto-corpo">
+          <FluxoBruto trabalho={trabalho} apelido={apelido} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A LINHA DO TEMPO de uma atividade (G.13 §11, docs/G13-PALCO-NO-USO-REAL.md
+ * §11) — o que substitui o fluxo bruto como conteúdo padrão da aba (que
+ * mudou de nome, EXECUÇÃO → LINHA DO TEMPO, em `Espelho.tsx`). Fato, não
+ * fala: cada nó é uma transição de verdade (spec escrita, plano aprovado,
+ * fase concluída, pergunta, anotação da Arquiteta), derivada sem inventar
+ * nada — ver `src/main/linhaDoTempo.ts`.
+ */
+function LinhaDoTempo({
+  apelido,
+  trabalho
+}: {
+  apelido: string
+  trabalho: EstadoTrabalho
+}): React.JSX.Element {
+  const { eventos } = useLinhaDoTempo(apelido)
+
+  if (eventos.length === 0) {
+    return <p className="mk-espelho-vazio">nada ainda — a Arquiteta ainda não começou</p>
+  }
+
+  return (
+    <div className="mk-linha-tempo">
+      {eventos.map((evento, i) => (
+        <NoLinhaDoTempo
+          key={`${evento.tipo}-${evento.em}`}
+          evento={evento}
+          ultimo={i === eventos.length - 1}
+          trabalho={trabalho}
+          apelido={apelido}
+        />
+      ))}
+    </div>
+  )
+}
+
+export default LinhaDoTempo

@@ -93,6 +93,9 @@ const mikoshi: MikoshiApi = {
   pedirEspelhoTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:pedir-espelho', apelido)
   },
+  pedirLinhaDoTempo: (apelido) => {
+    ipcRenderer.send('trabalho:pedir-linha-do-tempo', apelido)
+  },
   interromperTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:interromper', apelido)
   },

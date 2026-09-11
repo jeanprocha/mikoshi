@@ -82,6 +82,12 @@
     // laboratorio rodando fase), nenhuma na cena 'vazia'.
     pedirAtividades: () => emitir({ kind: 'atividades', lista: cena === 'trabalho' ? atividadesLista() : [] }),
     pedirEspelhoTrabalho: (apelido) => emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
+    // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): a LINHA DO TEMPO — só a
+    // dkt tem eventos sintéticos (8, cobrindo os tipos que a captura prova);
+    // qualquer outro apelido (laboratorio, por ex.) volta vazio, e a tela
+    // mostra "nada ainda — a Arquiteta ainda não começou".
+    pedirLinhaDoTempo: (apelido) =>
+      emitir({ kind: 'linha-do-tempo', apelido, eventos: apelido === 'dkt' ? eventosLinhaDoTempo() : [] }),
     interromperTrabalho: nada,
     recadoTrabalho: nada,
     // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano aberto do
@@ -292,6 +298,44 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
           { numero: 3, nome: 'validar', estado: 'pendente', tentativa: 1 }
         ]
       }
+    ]
+  }
+
+  // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): 8 eventos sintéticos da
+  // dkt, cobrindo os tipos que a captura `trabalho-linha-do-tempo.png` prova
+  // — registrada, spec, plano proposto, pergunta, aprovada, fase 1
+  // concluída, fase 2 iniciada, agora (o último, dourado, junto com o fluxo
+  // bruto recolhido atrás de "ver tudo" — mesmos itens de `itensTrabalho()`).
+  function eventosLinhaDoTempo() {
+    const t = Date.now() - 4 * 3600e3
+    return [
+      { tipo: 'registrada', em: t, texto: 'atividade registrada' },
+      { tipo: 'spec-escrita', em: t + 5 * 60e3, texto: 'SPEC escrita' },
+      { tipo: 'plano-proposto', em: t + 12 * 60e3, texto: 'propôs o plano' },
+      { tipo: 'pergunta', em: t + 13 * 60e3, texto: 'pediu o seu ok no plano' },
+      {
+        tipo: 'resposta',
+        em: t + 20 * 60e3,
+        texto: 'você aprovou: «Aprovado pela tela.»',
+        aprovado: true
+      },
+      {
+        tipo: 'fase-concluida',
+        em: t + 55 * 60e3,
+        numero: 1,
+        nome: 'medir',
+        tentativa: 1,
+        texto: 'fase 1 · medir — concluída (1ª tentativa)'
+      },
+      {
+        tipo: 'fase-iniciada',
+        em: t + 58 * 60e3,
+        numero: 2,
+        nome: 'índice',
+        tentativa: 1,
+        texto: 'fase 2 · índice — iniciada (1ª tentativa)'
+      },
+      { tipo: 'agora', em: Date.now() - 12000, texto: 'Criando índice em `pedidos.cliente_id`…' }
     ]
   }
 

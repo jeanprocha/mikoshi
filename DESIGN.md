@@ -196,7 +196,7 @@ components:
 
 A Mikoshi não tem janela. Ela tem um fio de 2 pixels no topo da tela, rente à borda, que existe o dia inteiro por cima de tudo o que o Jean está fazendo — código, jogo, vídeo, reunião. Isso não mudou no G.11 (`docs/G11-LINHA-DE-PASSOS.md`, 2026-09-10): o fio continua o sistema visual inteiro reduzido à sua menor forma possível, e continua intocado — zero mudança de geometria ou cor. O que mudou é a matéria de que o resto é feito. Onde antes tudo era vidro escuro flutuando (raio 16, borda-gradiente ciano, pílula), agora é **painel de máquina**: carvão fosco (`#1a1a1c`), borda de 1px, serigrafia branca em Share Tech Mono caixa-alta, e o LED de 8px como único ponto de brilho da interface. É a mesma presença, escondida atrás de outro material — o rack de um instrumento, não a vitrine de uma loja.
 
-A metáfora que organiza o palco inteiro é a bateria eletrônica: o Jean opera a Mikoshi de longe, por voz, e o que ele precisa ver de relance é *em que passo estamos, quanto tempo esse passo está levando, e o que está esperando a minha mão* (THESIS, G11 §0). Por isso a fileira de dezesseis teclas — as fases de uma atividade do modo trabalho — atravessa o topo inteiro do palco como a única linha ininterrupta da tela, com um mostrador de sete segmentos vermelho contando o tempo ao lado. Custo e voz saem de cena: são instrumentação, não decisão, e o Jean pediu explicitamente que saíssem (2026-09-10): *"custo hoje e voz são informações que não precisam estar disponíveis assim; dá para usar melhor essa parte da tela."* A coluna que antes carregava esses chips virou o **trilho**. O uso real (G.13, `docs/G13-PALCO-NO-USO-REAL.md`, 2026-09-10/11) enxugou o palco mais uma vez: o trilho ficou só com PENDÊNCIAS, a régua de modelo/contexto saiu ("isso não me diz nada"), O AGORA e AVISOS viraram abas de uma **dock lateral dentro do card do chat**, e a fileira de fases só existe quando há atividade em andamento — dentro do **card de atividades**, que nasce recolhido numa lista e expande as fases da atividade que o Jean selecionar.
+O que organiza o palco inteiro é sempre a mesma pergunta: o Jean opera a Mikoshi de longe, por voz, e o que ele precisa ver de relance é *em que passo estamos, quanto tempo esse passo está levando, e o que está esperando a minha mão* (THESIS, G11 §0). A resposta do G.11 foi a bateria eletrônica — uma fileira de dezesseis teclas atravessando o topo inteiro do palco, com um mostrador de sete segmentos vermelho contando o tempo ao lado; a G.14 (`docs/G14-REVISAO-DO-FRONTEND.md` §3, 2026-09-11) trocou essa resposta por outra mais leve: uma **trilha de pontos**, não uma bateria — a fase de uma atividade do modo trabalho é um ponto que existe ou não existe, nunca uma tecla apagada "de convite" (ver Card de Atividades, mais abaixo). Custo e voz saem de cena: são instrumentação, não decisão, e o Jean pediu explicitamente que saíssem (2026-09-10): *"custo hoje e voz são informações que não precisam estar disponíveis assim; dá para usar melhor essa parte da tela."* A coluna que antes carregava esses chips virou o **trilho**. O uso real (G.13, `docs/G13-PALCO-NO-USO-REAL.md`, 2026-09-10/11) enxugou o palco mais uma vez: o trilho ficou só com PENDÊNCIAS, a régua de modelo/contexto saiu ("isso não me diz nada"), O AGORA e AVISOS viraram abas de uma **dock lateral dentro do card do chat**, e a fileira de fases só existe quando há atividade em andamento — dentro do **card de atividades**, que nasce recolhido numa lista e expande as fases da atividade que o Jean selecionar.
 
 A densidade do sistema continua a mesma: quase nada é visível em repouso, e o que aparece aparece por invocação. A herança do HUD permanece — Rajdhani condensada para prosa, Share Tech Mono para dado, o ciano como cor de sinal — mas o vocabulário de forma trocou de vidro/pílula para metal/tecla: cada controle agora é uma tecla física com borda inferior de 3px que afunda ao ser pressionada, o único feedback de clique do sistema.
 
@@ -227,10 +227,10 @@ Uma base neutra fria quase preta, atravessada por uma família de cores de estad
 
 Estas quatro existem para serem lidas de relance numa faixa de 2px, do outro lado da sala, ou numa tecla de 44px na fileira de passos. Por isso cada matiz está deliberadamente longe das vizinhas.
 
-- **Verde Feito** (`#34d17b`): turno em andamento (fixo) e turno recém-concluído (pulsando ~2,5s) na linha; fase concluída (`.mk-tecla-ok`) na fileira de passos; o selo `✓ permitido` do cartão de confirmação e do marcador de pendência no chat.
+- **Verde Feito** (`#34d17b`): turno em andamento (fixo) e turno recém-concluído (pulsando ~2,5s) na linha; fase concluída — `.ilha-trilha-ponto-ok` na trilha de fases do card de atividades (G.14 §3), `.mk-tecla-ok` na versão compacta da vitrine e na mesa; o selo `✓ permitido` do cartão de confirmação e do marcador de pendência no chat.
 - **Laranja de Espera** (`#ff8130`): há uma confirmação pendente. A única categoria autorizada a interromper o olhar — pulsante e intensa ao mesmo tempo na linha. Também o título do painel PENDÊNCIAS no trilho e na vitrine, o LED de pendência no cabeçalho do chat, o contador de avisos não lidos no sino da dock, o LED de uma atividade que espera o ok do Jean (`aguardando-ok`) no card de atividades, e a chave PERMITIR.
 - **Vermelho de Alarme** (`#ff3b3b`): erro ou pânico (`Ctrl+Alt+P`) na linha; a cor fixa do mostrador de sete segmentos (`.mk-mostrador`), sempre — não é um estado, é a identidade visual de "isto é tempo".
-- **Dourado de Trabalho** (`#f2c94c`): fase em curso na fileira de passos (`.mk-tecla-curso`, pulsando com `ilha-respirar`), nome da fase ativa na linha de nomes abaixo da fileira, LED de uma atividade em trabalho (`spec`/`executando`) no card de atividades, LED de aviso do tipo "lembrete" na aba AVISOS. Continua sendo tema, não estado — re-tinge ociosa, fazendo-algo e falando enquanto durar uma atividade de modo trabalho.
+- **Dourado de Trabalho** (`#f2c94c`): fase em curso — `.ilha-trilha-ponto-curso` na trilha de fases do card de atividades (G.14 §3), `.mk-tecla-curso` na vitrine e na mesa, ambos pulsando com `ilha-respirar` — nome da fase ativa na linha de nomes abaixo da trilha, LED de uma atividade em trabalho (`spec`/`executando`) no card de atividades, LED de aviso do tipo "lembrete" na aba AVISOS. Continua sendo tema, não estado — re-tinge ociosa, fazendo-algo e falando enquanto durar uma atividade de modo trabalho.
 
 ### Neutral
 
@@ -239,8 +239,8 @@ Estas quatro existem para serem lidas de relance numa faixa de 2px, do outro lad
 - **Carvão de Painel** (`#1a1a1c`) com borda **`#2a2a2e`**: todo painel — o chat inteiro (com a dock lateral dentro dele), o espelho, os ajustes, o trilho, o card de atividades. É a superfície-mãe do sistema.
 - **Tecla** (`#232326`) com borda **`#2f2f33`** e sombra-que-afunda **`#141416`**: o corpo de toda tecla/chave em repouso. A cor `#141416` também é o fundo do cartão dentro de um painel já rotulado (`--mk-cartao`).
 - **Ferro** (`#3f3f46`): o número apagado de uma tecla vazia na fileira de passos, a barra de rolagem.
-- **Cinza Ocioso** (`#52525b`): LED apagado, fase pendente, campo de confirmação sem uso. Reservado a estados de "nada aqui ainda" — não é mais a cor de texto de leitura secundária (ver a correção abaixo).
-- **Cinza Discreto** (`#71717a`): rótulo de controle em repouso, título de seção discreta (AJUSTES, DOCK).
+- **Cinza Ocioso** (`#52525b`): LED apagado, fase pendente, campo de confirmação sem uso. Reservado a estados de "nada aqui ainda" — não é mais a cor de texto de leitura secundária (ver a correção abaixo), e desde o G.14 §1 (2026-09-11) não é mais placeholder nenhum: o placeholder do campo também subiu para Cinza Rótulo (media 2,48:1 sobre o campo — reprovava).
+- **Cinza Discreto** (`#71717a`): rótulo de controle em repouso quando o controle é grande o bastante ou é só ícone (`.mk-chave-fantasma`, ≥3:1 aceito) — nunca mais título de seção ou aba de texto pequeno: media 3,60:1 sobre o painel e reprovava como AJUSTES/DOCK/aba de conversa/número de página do pdf o usavam (G.14 §1, achados #23/#24/#26, 2026-09-11). Essas subiram para Cinza Rótulo, ou para Branco de Serigrafia quando o rótulo é de seção (`.mk-serigrafia`).
 - **Cinza Rótulo** (`#a1a1aa`): a cor do **pin** — a leitura de máquina de segunda ordem ao lado de cada resposta (turno, modelo, ferramenta, duração) e de cada linha do trilho. Corrigido em 2026-09-10: o pin nasceu em Cinza Ocioso e mediu 2,4:1 de contraste sobre o painel — ilegível a um braço de distância. Subiu para Cinza Rótulo.
 - **Branco de Serigrafia** (`#e4e4e7`, a 0,8 de opacidade): a cor do rótulo serigrafado (`.mk-serigrafia`) — `FASES`, `PENDÊNCIAS`, `O AGORA`, `AVISOS`, `VPS`. Deliberadamente mais frio e mais apagado que Texto — é rótulo gravado na chapa, não conteúdo.
 - **Prata** (`#d4d4d8`): texto de chave/botão, descrição do cartão de confirmação.
@@ -339,21 +339,21 @@ Bordas são sempre 1px na borda de painel (`#2a2a2e`) ou de tecla (`#2f2f33`). O
 
 ### Card de Atividades (componente-assinatura)
 
-A primeira linha do palco, atravessando as três colunas — e só quando existe pelo menos uma atividade em andamento (`spec`, `aguardando-ok` ou `executando`, em qualquer projeto). Sem atividade, nem o card nem a coluna esquerda existem (G.13 §6).
+A primeira linha do palco, atravessando as três colunas — e só quando existe pelo menos uma atividade em andamento (`spec`, `aguardando-ok` ou `executando`, em qualquer projeto). Sem atividade, nem o card nem a coluna esquerda existem (G.13 §6). Repaginado na G.14 §3 (`docs/G14-REVISAO-DO-FRONTEND.md` §3 "O card FASES, minimalista", 2026-09-11): o card que pesava dezesseis teclas mesmo com três fases (G14-AUDITORIA §9) virou um cabeçalho, uma lista leve e uma trilha.
 
-- **Recolhido (o padrão):** serigrafia `FASES · N atividades em andamento` e uma linha por atividade — LED (laranja se espera o ok do Jean, dourado se está trabalhando), o projeto em pin caixa-alta, o título em prosa truncado, a etapa em linguagem humana à direita (`rotuloEtapa`: "esperando o seu ok no plano", "fase 2 de 3"). Cada linha é uma tecla rasa (fundo Tecla, raio 4) com borda ciano no hover. Nenhuma vem selecionada sozinha.
-- **Selecionada:** a linha ganha fundo Cartão, borda ciano e um filete de 2px à esquerda; abaixo da lista, que continua em cima, abre a fileira de passos DAQUELA atividade. Clicar na mesma linha recolhe; clicar em outra troca. A coluna esquerda (EXECUÇÃO e DOCUMENTO) passa a mostrar a atividade selecionada.
-- **A chave `assumir`** mora no cabeçalho da fileira expandida (ver Fileira de Passos) — G.13 §9: saiu do rodapé do card e tomou o lugar do antigo mostrador de tempo.
+- **Um cabeçalho só:** serigrafia `FASES · N atividades em andamento` à esquerda; a chave `assumir`, só quando há uma atividade selecionada, à direita. O segundo cabeçalho serigrafado que a fileira desenhava por baixo dela mesma (`FASES · <projeto> · <título>`, G14-AUDITORIA #58) some — não sobrava razão para dois.
+- **Recolhido (o padrão):** uma linha de ~36px por atividade, sem fundo nem borda de tecla — LED (laranja se espera o ok do Jean, dourado se está trabalhando), o projeto em pin caixa-alta, o título em prosa truncado em Prata, a etapa em linguagem humana à direita (`rotuloEtapa`: "esperando o seu ok no plano", "fase 2 de 3"). O hover só troca o fundo para Cartão — sem borda. Nenhuma vem selecionada sozinha.
+- **Selecionada:** fundo Cartão e um filete ciano de 2px à esquerda (`inset 2px 0 0 var(--mk-ciano)`, o mesmo vocabulário da aba de conversa ativa e do alvo de soltura da dock); o título sobe de Prata para Texto. Abaixo da lista, que continua em cima, abre a trilha de fases DAQUELA atividade (ver Trilha de Fases). Clicar na mesma linha recolhe; clicar em outra troca. A coluna esquerda (LINHA DO TEMPO e DOCUMENTO — ver Linha do Tempo, abaixo) passa a mostrar a atividade selecionada.
+- **Altura:** recolhido cabe em cabeçalho + ~36px por atividade; expandido acrescenta a trilha inteira (título de prosa + linha de pontos + nomes) — menos da metade da altura da fileira de dezesseis teclas que existia antes.
 
-### Fileira de Passos
+### Trilha de Fases
 
-A fileira de fases da atividade selecionada, dentro do card de atividades. Dezesseis teclas sempre visíveis (mais, se a atividade tiver mais fases — `flex: 1 1 0` deixa a fileira encolher em vez de quebrar linha); as fases preenchem as primeiras, o resto fica apagado e sem número, um convite mudo. Abaixo da fileira, uma segunda linha com o nome de cada fase truncado por `text-overflow`, a fase em curso em dourado.
+G.14 §3: o que era a fileira de passos — dezesseis teclas sempre visíveis, a maioria apagada e sem número quando a atividade tinha poucas fases (G14-AUDITORIA #59/#61, e o pior contraste medido no sistema: Ferro sobre Tecla a 1,50:1, achado #20) — virou uma **trilha**: uma linha fina de 1px (Painel-borda) atravessando o card, com um ponto por etapa/fase que EXISTE de verdade, nunca uma casa vazia (resolve #20/#21 "de graça", como já previa a G14-AUDITORIA). Acima da trilha, o título da atividade selecionada + a etapa em linguagem humana (`rotuloEtapa`), numa única linha de prosa, sem serigrafia — a serigrafia do cabeçalho do card já basta. Abaixo dos pontos, o nome de cada um, truncado por `text-overflow`, o em curso em dourado.
 
-- **Cabeçalho:** serigrafia `FASES · <projeto> · <título>` e a etapa em pin à esquerda; a chave `assumir` à direita (G.13 §9 — no lugar de `TEMPO DA FASE`/`TEMPO DO TURNO` + o mostrador de sete segmentos, que saíram daqui; o tempo continua só na aba O AGORA da dock).
-- **Etapas antes das fases:** `S` (SPEC) e `P` (PLANO) abrem a fileira; no gate do plano, SPEC já está acesa e PLANO espera — a fileira nunca fica toda cinza com uma atividade viva. **G.13 §9:** no gate do plano, a tecla PLANO piscando vira `<button>` (`title` "esperando o seu ok — abrir o plano") e abre o `PLAN.md` da atividade numa aba de documento — só quando dá para achar a pasta (o `slug` da atividade ou, na falta dele, o do gate); sem nenhum dos dois a tecla continua inerte.
-- **Tecla concluída:** `.mk-tecla-ok`, verde, glow de 8px.
-- **Tecla em curso:** `.mk-tecla-curso` + `.ilha-passo-pulsar`, dourada, glow de 14px, pulsando em 2s travado no relógio real — a única outra coisa que se move no palco além do pulso "ao vivo" da cabine.
-- **Tentativa > 1:** a tecla mostra `3·v2` em vez de só `3`; o `title` do elemento sempre carrega número, nome e tentativa por extenso.
+- **Ponto** (`.ilha-trilha-ponto`, círculo de 12px): concluído verde com glow de 8px (o mesmo glow do LED); em curso dourado pulsando (`ilha-respirar`, 2s travado no relógio real, `prefers-reduced-motion` desligando a animação); pendente apagado (Ferro sobre borda de painel — não mais Ferro sobre Tecla, que era o par ilegível). Nunca a forma de um controle comum (DESIGN.md Shapes) — só o ponto PLANO ganha `<button>`.
+- **Etapas antes das fases:** `S` (SPEC) e `P` (PLANO) abrem a trilha; no gate do plano, SPEC já está verde e PLANO dourado pulsando — a trilha nunca fica toda apagada com uma atividade viva. **G.13 §9, preservado na G.14:** no gate do plano, o ponto PLANO pulsando vira `<button>` (`title` "esperando o seu ok — abrir o plano") e abre o `PLAN.md` da atividade numa aba de documento — só quando dá para achar a pasta (o `slug` da atividade ou, na falta dele, o do gate); sem nenhum dos dois o ponto continua inerte, sem cursor de clique.
+- **Tentativa > 1:** o nome embaixo do ponto ganha um `v2` ao lado, em Cinza Rótulo (era `3·v2` dentro da tecla).
+- O cabeçalho serigrafado e a chave `assumir` que moravam aqui (G.13 §9) subiram para o cabeçalho único do Card de Atividades, acima — o tempo continua só na aba O AGORA da dock.
 
 ### Trilho (componente-assinatura)
 
@@ -362,6 +362,15 @@ A coluna direita do palco (416px), e só com pendência: desde o G.13 ela carreg
 - **PENDÊNCIAS:** só existe quando há pelo menos uma — borda de painel em `#4a3018`, título serigrafado em laranja, LED laranja + `N esperando você`. Contém os `ToolCard` pendentes na íntegra (o único lugar do palco onde o cartão de confirmação aparece — no chat, com `pendenciasForaDoChat`, sobra só um marcador de uma linha).
 
 O AGORA e AVISOS moravam aqui até o G.13 e viraram abas da dock do chat; a régua de modelo/contexto saiu do palco.
+
+### Linha do Tempo
+
+G.13 §11 (`docs/G13-PALCO-NO-USO-REAL.md` §11, 2026-09-11): a aba que era EXECUÇÃO, na coluna esquerda do espelho — o Jean pediu "um card que mostra o timeline da atividade, ação por ação". A aba trocou de rótulo (só o rótulo — o identificador interno continua `'execucao'`) e o que ela desenha deixou de ser o fluxo bruto da sessão (texto/ferramenta/saída, na ordem em que a ponte manda — **156 textos, 120 ferramentas, 56 saídas num dia só**, medido nesta rodada) para virar uma lista de FATOS: transição de estado da atividade, pergunta/resposta do gate, anotação da Arquiteta.
+
+- **Cada nó:** um LED de 8px numa linha vertical fina e contínua (`--mk-painel-borda`, 1px) à esquerda — verde para concluída/fase concluída/plano aprovado, dourado para fase iniciada/o nó "agora", laranja para pergunta/plano proposto, vermelho para cancelada/fase reaberta, apagado (a cor de repouso do LED) para registro e anotação. À direita, a hora em pin e a frase pronta ("fase 2 · criar índice — concluída (1ª tentativa)", "pediu o seu ok no plano", "você aprovou: «…»", "anotou: Medições da duração real").
+- **Fase concluída e anotação** abrem no clique (seta de acordeão, o mesmo `IconeSeta` de 10px do resto do espelho) — a evidência da tentativa, quando o resumo trouxer, ou o corpo da anotação.
+- **O último nó, "agora":** só existe com sessão rodando — o último texto/ferramenta do espelho, mesmo nome humano de sempre (`components/nomesFerramentas.ts`). É a ÚNICA ponte com o fluxo bruto: atrás dele, recolhida, uma chave fantasma `ver tudo` abre o fluxo inteiro de hoje (o mesmo desenho que a aba tinha antes desta rodada, intocado).
+- **Vazio:** "nada ainda — a Arquiteta ainda não começou", mesmo tom de `mk-espelho-vazio`.
 
 ### Dock do Chat
 
@@ -384,19 +393,22 @@ O painel que a Mikoshi abre no hover do fio — leitura e decisão, zero configu
 - **Primária de confirmação** (PERMITIR, `.mk-chave-primaria`): Laranja de Espera, texto `#1a0d04`.
 - **Perigo** (interromper, `.mk-chave-perigo`): corpo vermelho-escuro (`#2a1a1a`/`#4a2222`), texto `#fca5a5`. Fica acima do campo no chat, ou dentro da aba O AGORA da dock — nunca no lugar do Enviar.
 - **Fantasma** (`.mk-chave-fantasma`): sem fundo nem borda até o hover — o cabeçalho inteiro do chat (nova conversa, fechar, ajustes) nasce assim.
+- **Aba** (`.mk-aba`/`.mk-aba-ativa`): seletor de estado, não ação — nunca afunda como as outras chaves. G.14 §1 (achados #32/#34–36, 2026-09-11): a inativa ganhou hover (`.mk-aba:not(.mk-aba-ativa):hover`, fundo Tecla); a ativa, além do fundo Tecla que já tinha, ganhou um filete `box-shadow: inset 0 -2px 0 var(--mk-ciano)` na base — o mesmo vocabulário de `.mk-lista-item-ativa` — e o texto subiu de Prata para Texto. Vale para as duas famílias que reaproveitam a MESMA classe: aba de conversa e aba de documento (Abas de Documento, abaixo).
+
+Regra global de cursor (`assets/main.css`, G.14 §1, achado #28, 2026-09-11): `button:not(:disabled)`, `[role='button']:not([aria-disabled='true'])` e `label:has(input[type='checkbox'])` ganham `cursor: pointer`; `:disabled`, `cursor: default` — antes cada classe declarava (ou esquecia de declarar, achado #27) o próprio cursor.
 
 ### Tool Card
 
 O cartão de confirmação — o momento em que ela para e espera uma decisão. Vive dentro de um painel PENDÊNCIAS já rotulado (trilho ou vitrine) ou, na mesa, sozinho no fluxo do chat.
 
 - **Forma:** raio 4px (Tecla), fundo Cartão (`#141416`), borda de painel, 12px de padding. Sem borda superior colorida — essa responsabilidade agora é do painel que o envolve.
-- **Estados:** pendente = título em laranja; permitido = selo `✓ permitido` verde; negado = selo `✗ negado` (Cinza Ocioso, sem cor de leitura).
+- **Estados:** pendente = título em laranja; permitido = selo `✓ permitido` verde; negado = selo `✗ negado` em Branco de Serigrafia (era Cinza Ocioso no chat — 2,03:1, reprovava — e já Serigrafia no cartão; unificado no G.14 §1, achado #69, 2026-09-11).
 - **Ordem de leitura, obrigatória:** nome da ferramenta em serigrafia laranja → a explicação em prosa do que aquilo faz → o aviso "não dá para desfazer" com o motivo, em laranja → só então o comando cru num `<pre>` em mono sobre fundo Mostrador, `max-h-48`, rolável.
 - **No chat, com `pendenciasForaDoChat`:** um marcador de uma linha (LED + pin) — `pediu a sua confirmação · em PENDÊNCIAS, à direita` → `✓ permitido` / `✗ negado`.
 
 ### Inputs
 
-- **Campo de texto** (`.mk-campo`): fundo `#0f0f11`, borda de painel, raio 4px, placeholder em Cinza Ocioso. O foco troca a borda para Ciano de Sinal — sem anel, sem glow, sem deslocamento.
+- **Campo de texto** (`.mk-campo`): fundo `#0f0f11`, borda de painel, raio 4px, placeholder em Cinza Rótulo (era Cinza Ocioso — 2,48:1 sobre o campo, reprovava; corrigido no G.14 §1, achado #18, 2026-09-11). O foco troca a borda para Ciano de Sinal — sem anel, sem glow, sem deslocamento.
 - **Medidor de nível** (rodapé do chat): seis barras de 4px de largura, alturas fixas, verdes conforme o nível de voz — apagadas (borda de painel) em repouso.
 - **Caixas de seleção** (Ajustes): nativas, 12×12px, dentro de um `<label>` inteiro clicável.
 
@@ -436,6 +448,7 @@ SVG inline, um só molde: `viewBox 0 0 16 16`, traço único de 1.5px, `currentC
 - **Do** dar `title` a todo controle que tem consequência — o Jean decide sem abrir documentação.
 - **Do** usar `mikoshi-materializar` (0,32s, `cubic-bezier(0.16, 1, 0.3, 1)`) para tudo que entra em cena. Fade plano não existe aqui.
 - **Do** medir antes de afirmar que algo é leve. O overlay em repouso custa ~87 MB e 0–1% de CPU porque isso foi medido, não estimado.
+- **Do** deixar a regra global de cursor decidir (`assets/main.css`, G.14 §1, 2026-09-11): mãozinha em todo `button`/`[role=button]` habilitado e em todo `label` de checkbox, seta em todo `:disabled` — não declare `cursor` de novo por classe a não ser que precise de uma EXCEÇÃO à regra.
 
 ### Don't:
 

@@ -1986,6 +1986,13 @@ ${aviso.texto}`,
       if (typeof payload === 'string' && payload) trabalho.pedirEspelho(payload)
     },
 
+    // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): a LINHA DO TEMPO de uma
+    // atividade. Não é só-local (CANAIS_SO_LOCAIS abaixo não integra) — vale
+    // pela mesa também, mesmo motivo de 'trabalho:pedir-espelho'.
+    'trabalho:pedir-linha-do-tempo': (payload) => {
+      if (typeof payload === 'string' && payload) void trabalho.pedirLinhaDoTempo(payload)
+    },
+
     'trabalho:interromper': (payload) => {
       if (typeof payload === 'string' && payload) trabalho.interromper(payload)
     },

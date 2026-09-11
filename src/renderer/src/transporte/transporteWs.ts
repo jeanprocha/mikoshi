@@ -35,6 +35,8 @@ const CANAL = {
   pedirGatesDoPlano: 'arquiteta:pedir-gates',
   decidirPlano: 'arquiteta:decidir-plano',
   pedirEspelhoTrabalho: 'trabalho:pedir-espelho',
+  // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): idem — vale pela mesa.
+  pedirLinhaDoTempo: 'trabalho:pedir-linha-do-tempo',
   interromperTrabalho: 'trabalho:interromper',
   recadoTrabalho: 'trabalho:recado',
   pedirDocAtividade: 'atividade:pedir-doc',
@@ -251,6 +253,7 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     decidirPlano: (apelido, decisao, texto) =>
       enviar(CANAL.decidirPlano, { apelido, decisao, texto }),
     pedirEspelhoTrabalho: (apelido) => enviar(CANAL.pedirEspelhoTrabalho, apelido),
+    pedirLinhaDoTempo: (apelido) => enviar(CANAL.pedirLinhaDoTempo, apelido),
     interromperTrabalho: (apelido) => enviar(CANAL.interromperTrabalho, apelido),
     recadoTrabalho: (apelido, texto) => enviar(CANAL.recadoTrabalho, { apelido, texto }),
     pedirDocAtividade: (apelido, tipo) => enviar(CANAL.pedirDocAtividade, { apelido, tipo }),

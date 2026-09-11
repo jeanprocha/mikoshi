@@ -142,6 +142,23 @@ app.whenReady().then(async () => {
     if (linhaDkt) {
       await clicar(win, linhaDkt.x + linhaDkt.w / 2, linhaDkt.y + linhaDkt.h / 2)
       await dormir(400)
+
+      // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): LINHA DO TEMPO é a aba
+      // padrão do espelho ao selecionar uma atividade — a dkt do dublê tem 8
+      // eventos sintéticos (registrada, spec, plano proposto, pergunta,
+      // aprovada, fase 1 concluída, fase 2 iniciada, agora).
+      const abaLinhaDoTempo = await rectPorTexto(win, 'LINHA DO TEMPO')
+      console.log('linha-do-tempo:aba', abaLinhaDoTempo)
+      if (abaLinhaDoTempo) {
+        await clicar(
+          win,
+          abaLinhaDoTempo.x + abaLinhaDoTempo.w / 2,
+          abaLinhaDoTempo.y + abaLinhaDoTempo.h / 2
+        )
+        await dormir(500)
+        await foto(win, `${cena}-linha-do-tempo`)
+      }
+
       await foto(win, `${cena}-plano-tecla`)
 
       const teclaPlano = await rectPorTitle(win, 'esperando o seu ok — abrir o plano')

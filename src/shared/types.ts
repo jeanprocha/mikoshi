@@ -85,6 +85,52 @@ export type ItemTrabalho =
   | { tipo: 'erro'; em: number; mensagem: string }
 
 /**
+ * G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11) — um evento da LINHA DO TEMPO
+ * de uma atividade: fato, não fala. Derivado, nunca inventado, por
+ * `src/main/linhaDoTempo.ts` (puro) a partir de três fontes que já existiam
+ * (transição de `ResumoAtividade`, pergunta/resposta do canal da arquiteta,
+ * anotação em `historico.md`) mais um quarto nó dinâmico (`agora`, só quando
+ * há sessão rodando). `texto` já vem pronto para a tela — a frase humana que
+ * `LinhaDoTempo.tsx` mostra ao lado do LED e da hora; a ÚNICA exceção é
+ * `agora` com `ferramenta` preenchida, cujo nome humano nasce no RENDERER
+ * (`components/nomesFerramentas.ts`), não aqui — main não duplica aquele mapa.
+ *
+ * `em` é sempre `Date.now()`-like (ms desde a época), a mesma unidade de
+ * `ItemTrabalho.em` — nunca string ISO, para as duas listas ordenarem pela
+ * mesma régua sem conversão.
+ */
+export type EventoDaLinhaDoTempo =
+  | { tipo: 'registrada'; em: number; texto: string }
+  | { tipo: 'spec-escrita'; em: number; texto: string }
+  | { tipo: 'plano-proposto'; em: number; texto: string }
+  | { tipo: 'plano-aprovado'; em: number; texto: string }
+  | { tipo: 'fase-iniciada'; em: number; texto: string; numero: number; nome: string; tentativa: number }
+  | {
+      tipo: 'fase-concluida'
+      em: number
+      texto: string
+      numero: number
+      nome: string
+      tentativa: number
+      /** Do resumo, quando houver — hoje `ResumoAtividade` não carrega evidência, então fica ausente (ver G13-PALCO-NO-USO-REAL.md §11). */
+      evidencia?: string
+    }
+  | { tipo: 'fase-reaberta'; em: number; texto: string; numero: number; nome: string; tentativa: number }
+  | { tipo: 'concluida'; em: number; texto: string }
+  | { tipo: 'cancelada'; em: number; texto: string }
+  | { tipo: 'pergunta'; em: number; texto: string }
+  | { tipo: 'resposta'; em: number; texto: string; aprovado?: boolean }
+  /** `historico.md`, `## Título (hh:mm)`: `titulo` sem a hora, `corpo` as duas primeiras linhas não-vazias. */
+  | { tipo: 'anotacao'; em: number; texto: string; titulo: string; corpo: string }
+  /**
+   * O nó dinâmico: o último item do espelho enquanto uma sessão está
+   * rodando. `texto` preenchido quando o item era `tipo: 'texto'`;
+   * `ferramenta` preenchido quando era `tipo: 'ferramenta'` (o nome humano
+   * nasce no renderer — ver o comentário do tipo acima).
+   */
+  | { tipo: 'agora'; em: number; texto?: string; ferramenta?: { nome: string; input: Record<string, unknown> } }
+
+/**
  * Uma entrada da listagem de uma pasta na VPS (G.13, item 9) — o `find
  * -printf` de `src/main/arquivosVps.ts` devolve tipo/tamanho/data/nome numa
  * linha só, por entrada.
@@ -295,6 +341,13 @@ export type MikoshiEvent =
   | { kind: 'trabalho'; apelido: string; item: ItemTrabalho }
   /** Resposta a `pedirEspelhoTrabalho` — hidrata o painel com o que já aconteceu. */
   | { kind: 'trabalho-espelho'; apelido: string; itens: ItemTrabalho[] }
+  /**
+   * G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11) — resposta a
+   * `pedirLinhaDoTempo`, e reemitido (com debounce de 300ms) a cada evento
+   * novo do JSONL daquele projeto. `eventos` já vem mesclado e ordenado
+   * (`src/main/linhaDoTempo.ts#mesclar`) — a tela só desenha.
+   */
+  | { kind: 'linha-do-tempo'; apelido: string; eventos: EventoDaLinhaDoTempo[] }
   /**
    * Resposta a `pedirDocAtividade` — o `.md` (ou o overview do discovery)
    * renderizado. `markdown` continua preenchido para compatibilidade (mesa,
@@ -606,6 +659,13 @@ export type MikoshiApi = {
   decidirPlano: (apelido: string, decisao: 'aprovar' | 'reprovar', texto: string) => void
   /** Pede o buffer já acumulado do espelho de um projeto (vem via 'trabalho-espelho'). */
   pedirEspelhoTrabalho: (apelido: string) => void
+  /**
+   * G.13 §11: pede a LINHA DO TEMPO de uma atividade (vem via
+   * `linha-do-tempo`) — chamado ao abrir a aba, e reemitido sozinho a cada
+   * evento novo do projeto (não precisa ser chamado de novo por polling).
+   * Vale pela mesa também, mesmo motivo de `pedirEspelhoTrabalho`.
+   */
+  pedirLinhaDoTempo: (apelido: string) => void
   /** Interrompe a sessão de trabalho em andamento — a única ação da dock. */
   interromperTrabalho: (apelido: string) => void
   /**

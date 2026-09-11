@@ -3,7 +3,13 @@ import { existsSync } from 'fs'
 import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
-import type { GateDoPlano, ItemTrabalho, MikoshiEvent, ResumoAtividade } from '../shared/types'
+import type {
+  EventoDaLinhaDoTempo,
+  GateDoPlano,
+  ItemTrabalho,
+  MikoshiEvent,
+  ResumoAtividade
+} from '../shared/types'
 import {
   aplicarResumoAtividade,
   construirScriptAtividadesVivas,
@@ -15,6 +21,7 @@ import {
 } from './atividadesVivas'
 import { CabineService } from './cabine'
 import { decidir } from './envelope'
+import { diferencaDeResumos, eventosDoHistorico, mesclar } from './linhaDoTempo'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { Projeto, ProjetosService } from './projetos'
@@ -29,6 +36,15 @@ const SCP_TIMEOUT_MS = 30_000
  * dispararia uma ida SSH por projeto remoto, à toa.
  */
 const ATIVIDADES_VIVAS_INTERVALO_MS = 30_000
+/**
+ * G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): debounce entre um evento
+ * novo do JSONL que muda a linha do tempo e a reemissão dela — uma linha
+ * `atividade` pode produzir mais de um evento de uma vez (fase concluída E
+ * fase seguinte iniciada), e sem debounce cada um dispararia uma emissão.
+ */
+const LINHA_DO_TEMPO_DEBOUNCE_MS = 300
+/** G.13 §11: teto de releitura do `historico.md` por `pedirLinhaDoTempo` — mesmo espírito de `ATIVIDADES_VIVAS_INTERVALO_MS`, uma ida SSH a cada 30s no máximo, não uma por clique/evento. */
+const HISTORICO_LINHA_DO_TEMPO_INTERVALO_MS = 30_000
 const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
 /**
  * `consultar_ambiente` pode subir VPN (até ~45s, ambiente.mjs) e rodar um
@@ -352,6 +368,22 @@ export function turnoSinteticoDecisaoDoPlano(
 /** Itens do espelho por projeto — o suficiente para hidratar um painel recém-aberto sem sobreviver ao reinício do app. */
 const ESPELHO_MAX_ITENS = 200
 
+/**
+ * G.13 §11: `AAAA-MM-DD` extraído do slug `<apelido>-AAAA-MM-DD-...` — a
+ * data da PASTA da atividade, que `eventosDoHistorico` (linhaDoTempo.ts)
+ * usa para completar a hora que o cabeçalho do `historico.md` carrega
+ * sozinho. Duplica `extrairDataDoSlug` (historicoProjeto.ts, privada e fora
+ * do território desta rodada) de propósito — mesma régua de pequena
+ * duplicação que `AtividadeService.resumo`/`interpretarAtividadesVivas` já
+ * praticam entre si (ver o comentário desta última).
+ */
+function dataDoSlug(slug: string, apelido: string): string | null {
+  const prefixo = `${apelido}-`
+  if (!slug.startsWith(prefixo)) return null
+  const m = slug.slice(prefixo.length).match(/^(\d{4}-\d{2}-\d{2})-/)
+  return m ? m[1] : null
+}
+
 function escaparAspaSimples(texto: string): string {
   // 'texto' com aspa simples embutida -> 'antes'\''depois' (padrão POSIX).
   return texto.replace(/'/g, `'\\''`)
@@ -522,6 +554,29 @@ export class TrabalhoService {
   private sincronizacoesAtividadesVivas = new Map<string, Promise<void>>()
   /** Instante da última sincronização COMPLETA (todos os projetos) disparada por `pedirAtividades` — o teto de `ATIVIDADES_VIVAS_INTERVALO_MS`. */
   private ultimaSincronizacaoAtividadesVivas = 0
+  /**
+   * G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11) — os eventos da LINHA DO
+   * TEMPO derivados do JSONL de cada projeto (diff de resumo + pergunta/
+   * resposta, ver `tratarLinha`). Reconstruída do ZERO a cada reconexão — o
+   * `tail` relê o arquivo desde a linha 0 (mesmo padrão de `espelhos`
+   * acima) — e não duplica porque a chave de `mesclar` (linhaDoTempo.ts) é
+   * estável.
+   */
+  private eventosLinhaDoTempo = new Map<string, EventoDaLinhaDoTempo[]>()
+  /**
+   * O último `ResumoAtividade` visto POR PROJETO — a ponta "antes" de
+   * `diferencaDeResumos`. Separado de `atividadeAtiva` (que só guarda o
+   * último de QUALQUER projeto) de propósito: comparar o resumo do dkt com
+   * o último resumo visto, que pode ter sido do laboratorio, produziria
+   * transições que nunca aconteceram.
+   */
+  private ultimoResumoLinhaDoTempo = new Map<string, ResumoAtividade>()
+  /** Cache do `historico.md` por projeto — teto de leitura em `eventosDoHistoricoDeUmProjeto`. */
+  private historicoLinhaDoTempo = new Map<string, string>()
+  private ultimaLeituraHistoricoLinhaDoTempo = new Map<string, number>()
+  /** O timer do debounce de `agendarLinhaDoTempo`, por projeto. */
+  private temporizadoresLinhaDoTempo = new Map<string, NodeJS.Timeout>()
+
   /** Pergunta parada por projeto (§C) — o que a UI e a conversa precisam ver. */
   private perguntas = new Map<string, PerguntaDaArquiteta>()
   /**
@@ -609,6 +664,102 @@ export class TrabalhoService {
   /** Chamado pelo IPC quando a dock abre — o checklist que a arquiteta anunciou por último. */
   pedirAtividade(): void {
     this.opts.emit({ kind: 'atividade', resumo: this.atividadeAtiva })
+  }
+
+  /**
+   * G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11) — a LINHA DO TEMPO de UMA
+   * atividade: junta os eventos já derivados do JSONL
+   * (`eventosLinhaDoTempo`), as anotações do `historico.md` (sob o teto de
+   * `eventosDoHistoricoDeUmProjeto`) e o nó `agora` (só com sessão rodando),
+   * mescla (`linhaDoTempo.ts#mesclar`, estável, sem duplicar) e emite.
+   *
+   * Chamado pelo IPC quando a aba abre (`pedirLinhaDoTempo`, index.ts) e de
+   * novo, com debounce, a cada evento novo do JSONL daquele projeto
+   * (`agendarLinhaDoTempo`, abaixo) — a tela nunca precisa perguntar de novo
+   * sozinha.
+   */
+  async pedirLinhaDoTempo(apelido: string): Promise<void> {
+    const eventosJsonl = this.eventosLinhaDoTempo.get(apelido) ?? []
+    const eventosHistorico = await this.eventosDoHistoricoDeUmProjeto(apelido)
+    const agora = this.eventoAgoraDeUmProjeto(apelido)
+    const eventos = mesclar(eventosJsonl, eventosHistorico, agora ? [agora] : [])
+    this.opts.emit({ kind: 'linha-do-tempo', apelido, eventos })
+  }
+
+  /** O debounce de 300ms entre um evento novo do JSONL e a reemissão da linha do tempo — ver `LINHA_DO_TEMPO_DEBOUNCE_MS`. */
+  private agendarLinhaDoTempo(apelido: string): void {
+    const existente = this.temporizadoresLinhaDoTempo.get(apelido)
+    if (existente) clearTimeout(existente)
+    const t = setTimeout(() => {
+      this.temporizadoresLinhaDoTempo.delete(apelido)
+      void this.pedirLinhaDoTempo(apelido)
+    }, LINHA_DO_TEMPO_DEBOUNCE_MS)
+    this.temporizadoresLinhaDoTempo.set(apelido, t)
+  }
+
+  /**
+   * As anotações de `historico.md` de UM projeto — só remoto (mesmo motivo
+   * de `lerDocumentosDeAtividade`: projeto local não tem pasta de atividade
+   * na VPS), só quando já se sabe o slug da atividade viva
+   * (`atividadesVivas`, alimentado por `sincronizarAtividadesVivas`/`case
+   * 'atividade'` — pode não saber ainda, mesma ressalva de `gatesDoPlano`).
+   *
+   * Sob o teto de `HISTORICO_LINHA_DO_TEMPO_INTERVALO_MS`: fora da janela,
+   * reusa o cache em vez de outra ida SSH — o mesmo espírito de
+   * `sincronizarAtividadesVivas`, uma ida por vez, nunca uma por clique.
+   */
+  private async eventosDoHistoricoDeUmProjeto(apelido: string): Promise<EventoDaLinhaDoTempo[]> {
+    const projeto = this.opts.projetos.obter(apelido)
+    if (!projeto || projeto.host === 'local') return []
+    const slug = this.atividadesVivas.get(apelido)?.slug
+    if (!slug) return []
+    const dataBase = dataDoSlug(slug, apelido)
+    if (!dataBase) return []
+
+    const agora = Date.now()
+    const ultimaLeitura = this.ultimaLeituraHistoricoLinhaDoTempo.get(apelido) ?? 0
+    if (agora - ultimaLeitura > HISTORICO_LINHA_DO_TEMPO_INTERVALO_MS) {
+      this.ultimaLeituraHistoricoLinhaDoTempo.set(apelido, agora)
+      try {
+        const docs = await this.opts.projetos.lerDocumentosDeAtividade(projeto, slug)
+        this.historicoLinhaDoTempo.set(apelido, docs?.historico ?? '')
+      } catch (erro) {
+        this.opts.log.write('linha-do-tempo-historico-erro', {
+          apelido,
+          erro: String(erro).slice(0, 300)
+        })
+      }
+    }
+    return eventosDoHistorico(this.historicoLinhaDoTempo.get(apelido) ?? '', dataBase)
+  }
+
+  /**
+   * O nó `agora` de um projeto — só quando há sessão rodando (executor OU
+   * arquiteta; `sessaoRodando` cobre os dois canais e o caminho local, onde
+   * `ativos` é chaveado só pelo apelido cru). `null` sem sessão, ou se o
+   * espelho ainda não tem nenhum item de texto/ferramenta (ex.: só 'inicio'
+   * até agora).
+   */
+  private eventoAgoraDeUmProjeto(apelido: string): EventoDaLinhaDoTempo | null {
+    if (!this.sessaoRodando(apelido)) return null
+    const itens = this.espelhos.get(apelido) ?? []
+    for (let i = itens.length - 1; i >= 0; i--) {
+      const item = itens[i]
+      if (item.tipo === 'texto') return { tipo: 'agora', em: item.em, texto: item.texto }
+      if (item.tipo === 'ferramenta') {
+        return { tipo: 'agora', em: item.em, ferramenta: { nome: item.nome, input: item.input } }
+      }
+    }
+    return null
+  }
+
+  /** `ativos` é chaveado de dois jeitos (chaveSessao no destacado, apelido cru no local) — checa os três para não perder nenhum. */
+  private sessaoRodando(apelido: string): boolean {
+    return (
+      this.ativos.has(apelido) ||
+      this.ativos.has(chaveSessao(apelido, 'executor')) ||
+      this.ativos.has(chaveSessao(apelido, 'arquiteta'))
+    )
   }
 
   /**
@@ -2378,7 +2529,20 @@ export class TrabalhoService {
         })
         break
 
-      case 'atividade':
+      case 'atividade': {
+        // G.13 §11: a diferença contra o ÚLTIMO resumo visto DESTE projeto —
+        // não `fim.historico`-gated, de propósito: reler o JSONL do começo é
+        // exatamente como `eventosLinhaDoTempo` se reconstrói sem duplicar
+        // (a chave de `mesclar` é estável, ver linhaDoTempo.ts).
+        const antesLinhaDoTempo = this.ultimoResumoLinhaDoTempo.get(projeto.apelido) ?? null
+        const novosEventos = diferencaDeResumos(antesLinhaDoTempo, msg.resumo, quando(msg))
+        this.ultimoResumoLinhaDoTempo.set(projeto.apelido, msg.resumo)
+        if (novosEventos.length > 0) {
+          const listaAtual = this.eventosLinhaDoTempo.get(projeto.apelido) ?? []
+          this.eventosLinhaDoTempo.set(projeto.apelido, mesclar(listaAtual, novosEventos))
+          this.agendarLinhaDoTempo(projeto.apelido)
+        }
+
         // A dock e o microtexto do HUD (G.7.6 etapa 7.6.4) continuam ouvindo o
         // MESMO evento de sempre — só que agora ele nasce na VPS e chega pelo
         // JSONL, em vez de sair de um serviço local. A UI não sabe da diferença.
@@ -2396,6 +2560,7 @@ export class TrabalhoService {
         )
         this.opts.emit({ kind: 'atividades', lista: listaDeAtividadesVivas(this.atividadesVivas) })
         break
+      }
 
       case 'pergunta': {
         // O canal de pergunta (§C). A arquiteta está PARADA esperando — e
@@ -2412,6 +2577,22 @@ export class TrabalhoService {
           id: msg.id,
           ...(fim.historico ? { historico: true } : {})
         })
+        // G.13 §11: entra na linha do tempo MESMO na releitura — ali é
+        // história, não pendência viva (o `if (!fim.historico)` abaixo é
+        // sobre `perguntas`/`aoPerguntar`, que são outra coisa).
+        {
+          const eventoPergunta: EventoDaLinhaDoTempo = {
+            tipo: 'pergunta',
+            em: quando(msg),
+            texto:
+              msg.tipo === 'gate-plano'
+                ? 'pediu o seu ok no plano'
+                : `perguntou: «${msg.texto.slice(0, 300)}»`
+          }
+          const listaPergunta = this.eventosLinhaDoTempo.get(projeto.apelido) ?? []
+          this.eventosLinhaDoTempo.set(projeto.apelido, mesclar(listaPergunta, [eventoPergunta]))
+          this.agendarLinhaDoTempo(projeto.apelido)
+        }
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
           em: quando(msg),
@@ -2438,7 +2619,7 @@ export class TrabalhoService {
         break
       }
 
-      case 'resposta':
+      case 'resposta': {
         this.perguntas.delete(projeto.apelido)
         // G.13 §9: o ECO da VPS — é aqui que uma decisão pela tela termina
         // de ser confirmada (ver `decisoesPelaTela`), e é aqui que o gate
@@ -2447,12 +2628,28 @@ export class TrabalhoService {
         this.decisoesPelaTela.delete(projeto.apelido)
         this.emitirGates()
         this.opts.log.write('arquiteta-seguiu', { apelido: projeto.apelido, id: msg.id })
+        // G.13 §11: idem à pergunta — sempre entra, mesmo na releitura.
+        const eventoResposta: EventoDaLinhaDoTempo = {
+          tipo: 'resposta',
+          em: quando(msg),
+          texto:
+            msg.aprovado === true
+              ? `você aprovou: «${msg.texto.slice(0, 300)}»`
+              : msg.aprovado === false
+                ? `você reprovou: «${msg.texto.slice(0, 300)}»`
+                : `você respondeu: «${msg.texto.slice(0, 300)}»`,
+          ...(msg.aprovado !== undefined ? { aprovado: msg.aprovado } : {})
+        }
+        const listaResposta = this.eventosLinhaDoTempo.get(projeto.apelido) ?? []
+        this.eventosLinhaDoTempo.set(projeto.apelido, mesclar(listaResposta, [eventoResposta]))
+        this.agendarLinhaDoTempo(projeto.apelido)
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
           em: quando(msg),
           texto: `▶ resposta recebida${msg.aprovado ? ' (aprovado)' : ''} — a arquiteta seguiu`
         })
         break
+      }
 
       case 'aviso':
         // O app está aberto e acompanhando: o aviso chega pelo evento, é
