@@ -160,11 +160,69 @@ const REGEX_ARQUITETA = /^\[arquiteta:([^\]]+)\]/
  */
 const TEXTO_INTERROMPIDO_PELO_SDK = '[Request interrupted by user]'
 
-/** Um bloco de conteúdo de mensagem (`message.content[number]`) — o SDK tipa `message` como `unknown`; esta é a forma mínima que este arquivo precisa ler. */
-type BlocoDeConteudo = { type?: unknown; text?: unknown; name?: unknown }
+/** Um bloco de conteúdo de mensagem (`message.content[number]`) — o SDK tipa `message` como `unknown`; esta é a forma mínima que este arquivo precisa ler. `source.media_type` (G.13 §10): o mime real de um bloco `image`/`document`, para o anexo reconstruído no histórico. */
+type BlocoDeConteudo = {
+  type?: unknown
+  text?: unknown
+  name?: unknown
+  source?: { media_type?: unknown }
+}
 
 function blocosDe(conteudo: unknown): BlocoDeConteudo[] {
   return Array.isArray(conteudo) ? (conteudo as BlocoDeConteudo[]) : []
+}
+
+/**
+ * G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): o prefixo que `montarBlocos`
+ * (`main/anexos.ts`) usa em TODO bloco de texto de anexo (embutido ou só o
+ * link) — é por ele que o histórico reconhece "isto não é a fala do Jean,
+ * é a linha do anexo" e some da prosa.
+ */
+const REGEX_ANEXO_TEXTO = /^Anexo «([^»]+)»/
+
+/** `source.media_type` de um bloco `image`/`document`, ou `padrao` quando ausente (histórico antigo, ou fonte que não é base64). */
+function mimeDoBloco(bloco: BlocoDeConteudo, padrao: string): string {
+  const mt = bloco.source?.media_type
+  return typeof mt === 'string' ? mt : padrao
+}
+
+/**
+ * G.13 §10: separa o TEXTO de verdade dos blocos que são anexo, dentro do
+ * `content` array de uma mensagem `user` — um bloco `text` cujo texto começa
+ * com "Anexo «" nunca é fala do Jean (some da prosa, vira uma entrada de
+ * `anexos` pelo nome entre aspas); um bloco `image`/`document` não carrega
+ * nome nenhum (a Messages API não tem esse campo), por isso o rótulo
+ * genérico `[imagem]`/`[pdf]` — a mesma convenção que `App.tsx` usa para uma
+ * ficha "só de nome" no histórico retomado.
+ */
+function blocosParaTextoEAnexos(blocos: BlocoDeConteudo[]): {
+  texto: string
+  anexos: Array<{ nome: string; mime: string }>
+} {
+  const textos: string[] = []
+  const anexos: Array<{ nome: string; mime: string }> = []
+  for (const bloco of blocos) {
+    if (bloco.type === 'text' && typeof bloco.text === 'string') {
+      const doAnexo = bloco.text.match(REGEX_ANEXO_TEXTO)
+      if (doAnexo) {
+        // Mime não sobrevive no texto embutido/link — só o nome. `App.tsx`
+        // só desenha o nome na ficha do histórico retomado, então isso não
+        // perde nada que a tela mostraria de qualquer jeito.
+        anexos.push({ nome: doAnexo[1], mime: '' })
+      } else {
+        textos.push(bloco.text)
+      }
+      continue
+    }
+    if (bloco.type === 'image') {
+      anexos.push({ nome: '[imagem]', mime: mimeDoBloco(bloco, 'image/*') })
+      continue
+    }
+    if (bloco.type === 'document') {
+      anexos.push({ nome: '[pdf]', mime: mimeDoBloco(bloco, 'application/pdf') })
+    }
+  }
+  return { texto: textos.join(''), anexos }
 }
 
 /** 'mcp__mikoshi__ver_a_tela' → 'ver_a_tela' — mesmo corte de `components/nomesFerramentas.ts` (`nomeCurto`), duplicado aqui porque aquele módulo é do renderer e este é do main (fronteira de processo, não de regra de negócio: é uma linha de regex). */
@@ -173,22 +231,26 @@ function nomeCurtoDeFerramenta(nome: string): string {
 }
 
 /**
- * O texto de uma mensagem `user` (string OU array de blocos) → o que vale a
- * pena mostrar, ou `null` quando não sobra nada (só `tool_result`, só o
- * aviso sintético de interrupção, ou vazio depois de limpar).
+ * O texto E os anexos (G.13 §10) de uma mensagem `user` (string OU array de
+ * blocos) → o que vale a pena mostrar, ou `null` quando não sobra nada (só
+ * `tool_result`, só o aviso sintético de interrupção, ou vazio depois de
+ * limpar E sem nenhum anexo — texto vazio COM anexo ainda vale, "texto vazio
+ * com anexo também envia" é a mesma regra do envio original, G.13 §10).
  */
-function textoDeMensagemDoJean(conteudo: unknown): string | null {
+function textoEAnexosDoJean(
+  conteudo: unknown
+): { texto: string; anexos: Array<{ nome: string; mime: string }> } | null {
   if (typeof conteudo === 'string') {
     const t = conteudo.trim()
-    return t && t !== TEXTO_INTERROMPIDO_PELO_SDK ? conteudo : null
+    return t && t !== TEXTO_INTERROMPIDO_PELO_SDK ? { texto: conteudo, anexos: [] } : null
   }
   const blocos = blocosDe(conteudo)
   if (blocos.length === 0) return null
-  const textos = blocos
-    .filter((b) => b.type === 'text' && typeof b.text === 'string')
-    .map((b) => b.text as string)
-  const juntos = textos.join('').trim()
-  return juntos && juntos !== TEXTO_INTERROMPIDO_PELO_SDK ? textos.join('') : null
+  const { texto, anexos } = blocosParaTextoEAnexos(blocos)
+  const textoLimpo = texto.trim()
+  if (textoLimpo === TEXTO_INTERROMPIDO_PELO_SDK) return null
+  if (!textoLimpo && anexos.length === 0) return null
+  return { texto, anexos }
 }
 
 /** Uma entrada mínima de `SessionMessage` — só o que este arquivo lê (evita depender do tipo completo do SDK em quem monta fixtures de teste). */
@@ -242,8 +304,9 @@ export function paraItensDeHistorico(
     if (msg.type === 'user') {
       fecharMikoshi()
       const conteudo = (msg.message as { content?: unknown } | undefined)?.content
-      const texto = textoDeMensagemDoJean(conteudo)
-      if (texto === null) continue
+      const resultado = textoEAnexosDoJean(conteudo)
+      if (resultado === null) continue
+      const { texto, anexos } = resultado
 
       const arquiteta = texto.match(REGEX_ARQUITETA)
       if (arquiteta) {
@@ -252,8 +315,15 @@ export function paraItensDeHistorico(
       }
 
       const limpo = limparMarcadoresDeVoz(texto)
-      if (limpo.texto.trim())
-        itens.push({ tipo: 'jean', texto: limpo.texto, porVoz: limpo.porVoz, em })
+      if (limpo.texto.trim() || anexos.length > 0)
+        itens.push({
+          tipo: 'jean',
+          texto: limpo.texto,
+          porVoz: limpo.porVoz,
+          em,
+          // G.13 §10: só entra quando existe — `ItemDeHistorico` (shared/types.ts) marca opcional de propósito.
+          ...(anexos.length > 0 ? { anexos } : {})
+        })
       continue
     }
 

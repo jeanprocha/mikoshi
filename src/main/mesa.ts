@@ -140,6 +140,11 @@ export class ServidorMesa {
     }
 
     this.servidorHttp = createServer((req, res) => this.atenderHttp(req, res))
+    // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): um anexo pela mesa viaja
+    // em base64 dentro da mesma mensagem WS de `chat:send` — conferido contra
+    // o teto de payload do pacote `ws`: o padrão dele já é 100 MiB
+    // (`node_modules/ws/lib/websocket-server.js`), acima dos 64 MB que a
+    // tarefa pedia como piso, então nenhuma mudança era necessária aqui.
     this.wss = new WebSocketServer({ noServer: true })
 
     this.servidorHttp.on('upgrade', (req, socket, head) => {

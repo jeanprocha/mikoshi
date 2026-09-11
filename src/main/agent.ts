@@ -8,6 +8,7 @@ import type {
   SDKMessage,
   SDKUserMessage
 } from '@anthropic-ai/claude-agent-sdk'
+import type { ContentBlockParam } from '@anthropic-ai/sdk/resources'
 import { dirname, isAbsolute, join, resolve } from 'path'
 import type { MikoshiEvent } from '../shared/types'
 import { registrar } from './confirmacoes'
@@ -258,7 +259,13 @@ type AgentServiceOptions = {
 
 export class AgentService {
   private q: Query | null = null
-  private queue: string[] = []
+  /**
+   * G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): cada item guarda o texto E
+   * os blocos extras (anexo), quando houve — `userMessages()` monta `content`
+   * como string no caminho de sempre (`blocos` ausente/vazio) e como array só
+   * quando existe anexo, sem mudar nada do fluxo sem anexo.
+   */
+  private queue: Array<{ texto: string; blocos?: ContentBlockParam[] }> = []
   private wake: (() => void) | null = null
   private interrupted = false
   private log: AuditLog
@@ -308,10 +315,24 @@ export class AgentService {
     return isAbsolute(caminho) ? caminho : resolve(this.opts.workspaceDir, caminho)
   }
 
-  send(text: string): void {
-    this.log.write('user-message', { text })
+  /**
+   * G.13 §10: `blocosExtras` são os blocos de anexo já montados
+   * (`montarBlocos` em `main/anexos.ts`) — ausente/vazio é o caminho de
+   * sempre (mensagem só texto). `anexosParaLog` é SÓ metadado (nome, mime,
+   * tamanho) para o log `user-message`: nunca o `base64` — o pedido explícito
+   * da tarefa ("o log guarda nome, tipo e tamanho, nunca o conteúdo").
+   */
+  send(
+    text: string,
+    blocosExtras?: ContentBlockParam[],
+    anexosParaLog?: Array<{ nome: string; mime: string; tamanho: number }>
+  ): void {
+    this.log.write(
+      'user-message',
+      anexosParaLog && anexosParaLog.length > 0 ? { text, anexos: anexosParaLog } : { text }
+    )
     this.rotearPeloTexto(text)
-    this.queue.push(text)
+    this.queue.push({ texto: text, blocos: blocosExtras })
     this.wake?.()
     if (!this.q) this.start()
   }
@@ -488,14 +509,16 @@ export class AgentService {
         })
         this.wake = null
       }
-      const text = this.queue.shift()!
+      const { texto, blocos } = this.queue.shift()!
       // O setModel() e assincrono, mas a mensagem saia na hora: dava para a
       // pergunta chegar no modelo ANTIGO e o roteamento nao valer nada no
       // primeiro turno. Aqui a ordem fica garantida.
       await this.trocaPendente
       yield {
         type: 'user',
-        message: { role: 'user', content: text },
+        // G.13 §10: array de blocos SÓ quando há anexo — sem anexo, `content`
+        // continua string pura, o caminho de sempre, intocado.
+        message: { role: 'user', content: blocos && blocos.length > 0 ? blocos : texto },
         parent_tool_use_id: null
       }
     }
