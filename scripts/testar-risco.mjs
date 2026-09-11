@@ -29,6 +29,7 @@ import { buildSync } from 'esbuild'
 import { mkdirSync, mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 // dist-teste/ já está no .gitignore, reservado para saída descartável de teste
 // (mesmo motivo de testar-persona.mjs: o bundle precisa morar dentro do
@@ -44,6 +45,7 @@ function bundlar(entrada) {
     bundle: true,
     format: 'esm',
     platform: 'node',
+    external: EXTERNOS_DE_TESTE,
     outfile
   })
   return outfile

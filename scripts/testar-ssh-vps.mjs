@@ -48,6 +48,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -57,7 +58,8 @@ function bundlar(entrada, nome) {
   const outfile = join(dirBundle, `${nome}.mjs`)
   // `ssh2` externo — ver o comentário igual em testar-mente.mjs/
   // testar-arquivos-vps.mjs: `require()` dinâmico interno que o shim do
-  // esbuild não resolve quando embutido no bundle.
+  // esbuild não resolve quando embutido no bundle. Vem de
+  // `EXTERNOS_DE_TESTE` agora (`scripts/lib/externos-de-teste.mjs`).
   buildSync({
     entryPoints: [entrada],
     bundle: true,
@@ -65,7 +67,7 @@ function bundlar(entrada, nome) {
     platform: 'node',
     outfile,
     logLevel: 'error',
-    external: ['ssh2']
+    external: EXTERNOS_DE_TESTE
   })
   return outfile
 }

@@ -30,6 +30,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -43,14 +44,15 @@ function bundlar(entrada) {
   // condição de runtime) que o shim de `require` do esbuild não sabe
   // resolver quando embutido no bundle. Externo, `ssh2` continua sendo
   // achado pela resolução normal do Node (`dist-teste/.../bundle.mjs` está
-  // dentro do repo, então a busca sobe até `node_modules/ssh2`).
+  // dentro do repo, então a busca sobe até `node_modules/ssh2`). Vem de
+  // `EXTERNOS_DE_TESTE` agora (`scripts/lib/externos-de-teste.mjs`).
   buildSync({
     entryPoints: [entrada],
     bundle: true,
     format: 'esm',
     platform: 'node',
     outfile,
-    external: ['ssh2']
+    external: EXTERNOS_DE_TESTE
   })
   return outfile
 }

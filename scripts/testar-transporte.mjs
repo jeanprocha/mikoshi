@@ -27,6 +27,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { WebSocketServer } from 'ws'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -42,7 +43,7 @@ function bundlar(entrada, externos = []) {
     bundle: true,
     format: 'esm',
     platform: 'node',
-    external: externos,
+    external: [...externos, ...EXTERNOS_DE_TESTE],
     outfile
   })
   return outfile

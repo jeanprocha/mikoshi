@@ -400,13 +400,13 @@ export function criarFerramentas(
 
       tool(
         'ler_atividade',
-        'Lê um arquivo (SPEC.md, PLAN.md ou historico.md) de UMA atividade específica de um projeto — procura primeiro em ~/atividades (viva) e depois em ~/backlog (concluída). Use quando o Jean quiser o DETALHE de uma atividade que historico_do_projeto já te mostrou (o "slug" que aparece lá). Conteúdo longo vem truncado em ~12 mil caracteres.',
+        'Lê um arquivo (SPEC.md, PLAN.md, historico.md ou REVIEW.md) de UMA atividade específica de um projeto — procura primeiro em ~/atividades (viva) e depois em ~/backlog (concluída). Use quando o Jean quiser o DETALHE de uma atividade que historico_do_projeto já te mostrou (o "slug" que aparece lá). REVIEW.md é o veredito do review de fase e do review final, e o que a Arquiteta decidiu com cada achado. Conteúdo longo vem truncado em ~12 mil caracteres.',
         {
           slug: z
             .string()
             .min(3)
             .describe('O slug da atividade, como aparece em historico_do_projeto (ex.: "dkt-2026-09-08-alto-consumo-de-cpu").'),
-          arquivo: z.enum(['SPEC.md', 'PLAN.md', 'historico.md']).describe('Qual dos três arquivos ler.')
+          arquivo: z.enum(['SPEC.md', 'PLAN.md', 'historico.md', 'REVIEW.md']).describe('Qual dos quatro arquivos ler.')
         },
         async ({ slug, arquivo }) => {
           if (!slugValido(slug)) {
@@ -714,6 +714,10 @@ export function criarFerramentas(
               isError: true
             }
           }
+          // G.16 (docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §5, salto 1): o
+          // pedido chegou — só tamanho, nunca o texto (não é para logar o que
+          // o Jean escreveu, é para medir QUANDO cada salto do fluxo aconteceu).
+          log.write('fluxo-pedido', { apelido, tamanhoPedido: pedido.length })
           try {
             // Os contratos NÃO vão daqui desde a 8.6: os dois documentos vivos
             // moram na VPS e a ponte da arquiteta os lê de lá (§0.6). O
@@ -823,6 +827,20 @@ export function criarFerramentas(
               ],
               isError: true
             }
+          }
+          // G.16 §5, salto 8: a mesma decisão que `plano-decidido-na-tela`
+          // (index.ts) audita quando vem pela TELA — aqui é o caminho por
+          // VOZ/texto no chat. Só para o gate do plano (é o "esperar" do
+          // roteiro §2.4/§2.5); uma `pergunta` comum não é uma decisão de
+          // plano e não teria `aprovado` para contar como aprovar/reprovar.
+          if (pendente.tipo === 'gate-plano') {
+            log.write('fluxo-decisao', {
+              apelido,
+              decisao: aprovado ? 'aprovar' : 'reprovar',
+              tamanhoComentario: resposta.length,
+              atrasoDesdePerguntaMs: pendente.em ? Date.now() - Date.parse(pendente.em) : null,
+              via: 'voz'
+            })
           }
           try {
             await trabalho.responderArquiteta(projeto, {

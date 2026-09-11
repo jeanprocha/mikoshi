@@ -32,6 +32,7 @@ import { buildSync } from 'esbuild'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -45,7 +46,7 @@ function bundlar(entrada, nome) {
     format: 'esm',
     platform: 'node',
     // `fs`/`node:fs` continuam nativos — só o módulo em si é bundlado.
-    external: ['node:fs', 'fs'],
+    external: ['node:fs', 'fs', ...EXTERNOS_DE_TESTE],
     outfile,
     logLevel: 'error'
   })

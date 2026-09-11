@@ -29,6 +29,7 @@ import { buildSync } from 'esbuild'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -36,7 +37,15 @@ const dir = mkdtempSync(join(DIST_TESTE, 'costura-'))
 
 function bundlar(entrada, nome) {
   const outfile = join(dir, `${nome}.mjs`)
-  buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'error' })
+  buildSync({
+    entryPoints: [entrada],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    external: EXTERNOS_DE_TESTE,
+    outfile,
+    logLevel: 'error'
+  })
   return outfile
 }
 

@@ -46,6 +46,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -58,6 +59,13 @@ function bundlar(entrada, nome) {
     bundle: true,
     format: 'esm',
     platform: 'node',
+    // `arquivosVps.ts` importa `sshVps.ts` → `ssh2` (CommonJS com `require`
+    // dinâmico) — sem isto o bundle crasha em runtime com "Dynamic require
+    // of 'net' is not supported" (achado em 2026-09-11, mesmo defeito que
+    // `testar-arquivos-vps.mjs` já evitava). `EXTERNOS_DE_TESTE`
+    // (`scripts/lib/externos-de-teste.mjs`) é a lista que todo script que
+    // bundla `src/main/**` usa agora.
+    external: EXTERNOS_DE_TESTE,
     outfile,
     logLevel: 'error'
   })

@@ -31,6 +31,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -43,7 +44,7 @@ function bundlar(entrada, nome, externos = []) {
     bundle: true,
     format: 'esm',
     platform: 'node',
-    external: externos,
+    external: [...externos, ...EXTERNOS_DE_TESTE],
     outfile,
     logLevel: 'error'
   })
@@ -327,7 +328,15 @@ console.log('\n18. atualizarMemoriaDeTrabalho — o diário e o arquivo projetos
 
   ok(diario.length === 1 && diario[0].categoria === 'diario' && diario[0].fato === '[dkt] concluída: X — Y', 'gravou a linha do diário')
   ok(!!arquivos.dkt && arquivos.dkt.includes('Feito ontem'), 'regravou memoria/projetos/dkt.md com a atividade concluída')
-  ok(logs.length === 0, 'sem erro: nenhum log de erro')
+  // G.16 (docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §5, salto 13): sucesso
+  // agora grava UM log próprio (`fluxo-memoria`, com apelido e arquivo) — o
+  // que este teste prova é que não sobra nenhum log de ERRO, não mais
+  // "nenhum log nenhum".
+  ok(logs.every((l) => !l.evento.endsWith('-erro')), 'sem erro: nenhum log de erro')
+  ok(
+    logs.length === 1 && logs[0].evento === 'fluxo-memoria' && logs[0].dados.apelido === 'dkt' && logs[0].dados.arquivo === 'memoria/projetos/dkt.md',
+    'grava fluxo-memoria com apelido e arquivo'
+  )
 }
 
 console.log('\n19. atualizarMemoriaDeTrabalho — projeto local não tenta SSH nenhum')

@@ -25,6 +25,7 @@ import { buildSync } from 'esbuild'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -36,7 +37,9 @@ function bundlar(entrada, nome) {
   // que usa o pacote `ssh2`) — `ssh2` fica EXTERNO ao bundle: tem
   // `require()` dinâmico interno (`lib/agent.js`) que o shim de `require`
   // do esbuild não resolve quando embutido. Externo, continua achado pela
-  // resolução normal do Node (o bundle mora dentro do repo).
+  // resolução normal do Node (o bundle mora dentro do repo). Vem de
+  // `EXTERNOS_DE_TESTE` agora (`scripts/lib/externos-de-teste.mjs`) — a
+  // mesma lista que todo script que bundla `src/main/**` usa.
   buildSync({
     entryPoints: [entrada],
     bundle: true,
@@ -44,7 +47,7 @@ function bundlar(entrada, nome) {
     platform: 'node',
     outfile,
     logLevel: 'error',
-    external: ['ssh2']
+    external: EXTERNOS_DE_TESTE
   })
   return outfile
 }

@@ -295,20 +295,33 @@ export function formatarArquivoDeMemoriaDoProjeto(input: {
   return linhas.join('\n') + '\n'
 }
 
-// --- 12.2b: ler_atividade — SPEC.md/PLAN.md/historico.md de uma atividade específica ---
+// --- 12.2b: ler_atividade — SPEC.md/PLAN.md/historico.md/REVIEW.md de uma atividade específica ---
 
-export type ArquivoDeAtividade = 'SPEC.md' | 'PLAN.md' | 'historico.md'
+/**
+ * `REVIEW.md` entrou aqui em G.13 §13 (docs/G13-PALCO-NO-USO-REAL.md §13):
+ * o veredito do review — de fase ou final — agora vira arquivo na pasta da
+ * atividade (`src/main/atividades.ts#registrarReview`), e é um documento tão
+ * válido quanto os outros três para quem lê a atividade de fora. Atividade
+ * antiga sem review nenhum continua sem o arquivo — o `cat` abaixo devolve
+ * vazio, mesmo caso de uma atividade sem `historico.md` ainda.
+ */
+export type ArquivoDeAtividade = 'SPEC.md' | 'PLAN.md' | 'historico.md' | 'REVIEW.md'
 
 /**
  * Monta o script de UMA ida SSH: tenta `~/atividades/<slug>/<arquivo>`
  * primeiro (a viva), depois `~/backlog/<slug>/<arquivo>`. `slug` e `arquivo`
  * chegam validados — `slug` por `slugValido`, `arquivo` pelo enum do zod na
- * ferramenta (só três valores fixos possíveis).
+ * ferramenta (só quatro valores fixos possíveis).
  */
 export function construirScriptLeituraAtividade(slug: string, arquivo: ArquivoDeAtividade): string {
   // Mesma defesa de `construirScriptHistorico`: slug e arquivo entram crus no shell remoto.
   if (!slugValido(slug)) throw new Error(`slug inválido para script remoto: "${slug}"`)
-  if (arquivo !== 'SPEC.md' && arquivo !== 'PLAN.md' && arquivo !== 'historico.md') {
+  if (
+    arquivo !== 'SPEC.md' &&
+    arquivo !== 'PLAN.md' &&
+    arquivo !== 'historico.md' &&
+    arquivo !== 'REVIEW.md'
+  ) {
     throw new Error(`arquivo de atividade inválido: "${arquivo}"`)
   }
   return [
@@ -454,6 +467,6 @@ export function formatarSecaoProjetos(
     'PROJETOS\n' +
     '"a VPS" é o host "mikoshi" — quando o Jean disser "a VPS", é isto, sem precisar explicar.\n' +
     linhas.join('\n') +
-    '\n\nPara "última tarefa", "o que foi feito" ou "o que a arquiteta fez" num destes projetos, use historico_do_projeto — NUNCA git, NUNCA a sessão do executor: quem sabe o que ela fez de verdade é o backlog, não o repositório. Para o detalhe de uma atividade específica (SPEC, plano, histórico completo), use ler_atividade.'
+    '\n\nPara "última tarefa", "o que foi feito" ou "o que a arquiteta fez" num destes projetos, use historico_do_projeto — NUNCA git, NUNCA a sessão do executor: quem sabe o que ela fez de verdade é o backlog, não o repositório. Para o detalhe de uma atividade específica (SPEC, plano, review ou histórico completo), use ler_atividade.'
   )
 }

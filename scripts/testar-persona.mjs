@@ -32,6 +32,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 // O bundle tem de morar DENTRO do repositório, não em `os.tmpdir()`: node
 // resolve um `external` do esbuild subindo diretórios a partir do arquivo que
@@ -51,7 +52,7 @@ function bundlar(entrada, externos = []) {
     bundle: true,
     format: 'esm',
     platform: 'node',
-    external: externos,
+    external: [...externos, ...EXTERNOS_DE_TESTE],
     outfile
   })
   return outfile
