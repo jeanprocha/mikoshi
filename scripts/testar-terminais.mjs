@@ -23,6 +23,11 @@
  *     ignora sessão morta e engole a corrida (`resize` lançando); fechar
  *     mata; saída do processo (`onExit`) vira estado não-vivo com código;
  *     `encerrarTudo` mata as duas; `spawn` lançando vira `erro`, não exceção.
+ *  5b. G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — `comandoInicial` de
+ *     "assumir": sessão `vps` NOVA nasce com o comando como terceiro
+ *     argumento do `ssh.exe`; sessão `vps` já VIVA recebe o comando por
+ *     `escrever` (a linha entra no pty, não um `ssh.exe` novo); `tipo:
+ *     'local'` ignora `comandoInicial` (não é o terminal da arquiteta).
  *  6. Processo antigo que ainda fala (bytes ou `onExit` tardios) depois de a
  *     sessão renascer não suja nem mata a sessão nova do mesmo tipo.
  *  7. `estadoConhecido` (G.13 §7 fase B — `terminal:consultar`): só sessões
@@ -34,6 +39,7 @@ import { buildSync } from 'esbuild'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, delimiter } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -46,6 +52,7 @@ function bundlar(entrada, nome) {
     bundle: true,
     format: 'esm',
     platform: 'node',
+    external: EXTERNOS_DE_TESTE,
     outfile,
     logLevel: 'error'
   })
@@ -350,6 +357,96 @@ function criarPtyDuble() {
   gerente.encerrarTudo()
   ok(duble4.morto === true, 'encerrarTudo mata a sessão vps')
   ok(dublesCriados[2].duble.morto === true, 'encerrarTudo mata também a sessão local')
+}
+
+console.log("\n5b. G.13 §12 — comandoInicial de \"assumir\"")
+{
+  const COMANDO = "cd '/home/jean/projetos/dkt' && claude --resume 'x'; exec bash -l"
+
+  // Sessão vps NOVA: o comando entra como terceiro argumento do ssh.exe —
+  // é o `ssh host <comando>` que faz o shell remoto EXECUTAR aquilo assim
+  // que a conexão abre, antes de cair no `exec bash -l` do próprio comando.
+  {
+    const dublesCriados = []
+    const spawnPty = (arquivo, args, opcoes) => {
+      const d = criarPtyDuble()
+      dublesCriados.push({ arquivo, args, opcoes, duble: d })
+      return d.pty
+    }
+    const gerente = new GerenciadorTerminais({
+      spawnPty,
+      pastaUsuario: 'C:/Users/jean',
+      hostVps: () => 'mikoshi',
+      envBase: { PATH: dir },
+      onSaida: () => {},
+      onEstado: () => {}
+    })
+
+    gerente.abrir('vps', 80, 24, COMANDO)
+    ok(dublesCriados.length === 1, 'sessão vps nova: um processo só')
+    ok(
+      dublesCriados[0].arquivo === 'ssh.exe' &&
+        JSON.stringify(dublesCriados[0].args) === JSON.stringify(['-tt', 'mikoshi', COMANDO]),
+      `ssh.exe recebe [-tt, host, comando]: ${JSON.stringify(dublesCriados[0].args)}`
+    )
+  }
+
+  // Sessão local: `comandoInicial` é ignorado — o terminal local não é o
+  // caminho de "assumir" (só a vps retoma a sessão da arquiteta).
+  {
+    const dublesCriados = []
+    const spawnPty = (arquivo, args, opcoes) => {
+      const d = criarPtyDuble()
+      dublesCriados.push({ arquivo, args, opcoes, duble: d })
+      return d.pty
+    }
+    const gerente = new GerenciadorTerminais({
+      spawnPty,
+      pastaUsuario: 'C:/Users/jean',
+      hostVps: () => 'mikoshi',
+      envBase: { PATH: dir },
+      onSaida: () => {},
+      onEstado: () => {}
+    })
+
+    gerente.abrir('local', 80, 24, COMANDO)
+    ok(
+      dublesCriados[0].arquivo === 'powershell.exe' && !dublesCriados[0].args.includes(COMANDO),
+      'tipo local: comandoInicial não entra nos args do shell local'
+    )
+  }
+
+  // Sessão vps JÁ VIVA: o comando é DIGITADO nela (escrever), sem abrir um
+  // segundo ssh.exe — é o caso comum na prática (o Jean já tinha a aba
+  // TERMINAL aberta quando clicou "assumir").
+  {
+    const dublesCriados = []
+    const escritas = []
+    const spawnPty = (arquivo, args, opcoes) => {
+      const d = criarPtyDuble()
+      dublesCriados.push({ arquivo, args, opcoes, duble: d })
+      return d.pty
+    }
+    const gerente = new GerenciadorTerminais({
+      spawnPty,
+      pastaUsuario: 'C:/Users/jean',
+      hostVps: () => 'mikoshi',
+      envBase: { PATH: dir },
+      onSaida: () => {},
+      onEstado: (_tipo, estado) => {
+        // `escrever` não passa por `onSaida` (é ENTRADA, não saída do pty)
+        // — capturado direto no dublê do pty, abaixo.
+        void estado
+      }
+    })
+
+    gerente.abrir('vps', 80, 24) // já viva, sem comando
+    dublesCriados[0].duble.pty.write = (d) => escritas.push(d) // intercepta a escrita
+
+    gerente.abrir('vps', 80, 24, COMANDO) // "assumir" com a sessão já de pé
+    ok(dublesCriados.length === 1, 'sessão já viva: NÃO abre um segundo ssh.exe')
+    ok(escritas.includes(`${COMANDO}\n`), `o comando foi digitado na sessão viva: ${JSON.stringify(escritas)}`)
+  }
 }
 
 console.log('\n6. Processo antigo que ainda fala depois de a sessão renascer')

@@ -138,6 +138,21 @@ export function IconeAssumir(props: Props): React.JSX.Element {
   )
 }
 
+/**
+ * Devolver (G.13 §12, docs/G13-PALCO-NO-USO-REAL.md §12) — o inverso de
+ * Assumir: mesmo vocabulário (a moldura + a seta), espelhado — a seta SAI
+ * da moldura, devolvendo o volante para a arquiteta, em vez de entrar nela.
+ */
+export function IconeDevolver(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M14.2 8H6.8" />
+      <path d="M9.8 4.8 6.8 8l3 3.2" />
+      <path d="M5 2.5H2.3a.8.8 0 0 0-.8.8v9.4a.8.8 0 0 0 .8.8H5" />
+    </Svg>
+  )
+}
+
 /** Interromper — o quadrado de parada, sem preenchimento (traço único, como todo ícone daqui). */
 export function IconeParar(props: Props): React.JSX.Element {
   return (

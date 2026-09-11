@@ -7,6 +7,7 @@ import type { TipoTerminal } from '../../../../shared/types'
 import type { Transporte } from '../../transporte/tipo'
 import { useTransporte } from '../../transporte/useTransporte'
 import { useTerminais, type InfoSessaoTerminal } from './useTerminais'
+import type { PedidoAssumir } from './useAssumirPedido'
 import './terminal.css'
 
 /**
@@ -132,15 +133,24 @@ type PropsSessao = {
   tipo: TipoTerminal
   ativo: boolean
   info: InfoSessaoTerminal
+  /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — só para `tipo: 'vps'`:
+   * o apelido do "assumir" que esta MONTAGEM está abrindo, se houver. Lido
+   * só no mount (mesmo efeito `[]`-dep de sempre) — é a `key` de
+   * `PainelTerminal` (`chaveVps`) que garante que uma montagem NOVA nasce
+   * a cada "assumir" novo, mesmo com a sessão `vps` já viva/já criada.
+   */
+  apelidoAssumir?: string | null
 }
 
 /**
  * Uma sessão — cria o `Terminal` do xterm.js no mount (que só acontece na
- * primeira vez que `PainelTerminal` escolhe esta aba, ver `criadas` abaixo)
- * e nunca desmonta enquanto o painel inteiro existir; `ativo` só alterna
- * `hidden`.
+ * primeira vez que `PainelTerminal` escolhe esta aba, ver `criadas` abaixo,
+ * OU quando o §12 força uma montagem nova por "assumir" — ver a `key` da
+ * sessão `vps` em `PainelTerminal`) e nunca desmonta enquanto o painel
+ * inteiro existir; `ativo` só alterna `hidden`.
  */
-function SessaoTerminalView({ tipo, ativo, info }: PropsSessao): React.JSX.Element {
+function SessaoTerminalView({ tipo, ativo, info, apelidoAssumir }: PropsSessao): React.JSX.Element {
   const transporte = useTransporte()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -231,7 +241,16 @@ function SessaoTerminalView({ tipo, ativo, info }: PropsSessao): React.JSX.Eleme
     requestAnimationFrame(() => {
       if (!vivo) return
       fit.fit()
-      transporte.abrirTerminal(tipo, term.cols, term.rows)
+      // G.13 §12: `apelidoAssumir` só vem preenchido quando ESTA montagem
+      // nasceu de um "assumir" (a `key` do pai garante isso) — o main
+      // resolve o comando de verdade a partir do registro, este componente
+      // só carrega o apelido adiante.
+      transporte.abrirTerminal(
+        tipo,
+        term.cols,
+        term.rows,
+        apelidoAssumir ? { assumir: apelidoAssumir } : undefined
+      )
     })
 
     return () => {
@@ -241,8 +260,10 @@ function SessaoTerminalView({ tipo, ativo, info }: PropsSessao): React.JSX.Eleme
       termRef.current = null
       fitRef.current = null
     }
-    // Só no mount — `tipo` é fixo pela vida deste componente (a key do pai
-    // já garante isso), e `transporte` não muda depois do primeiro render.
+    // Só no mount — `tipo`/`apelidoAssumir` são fixos pela vida deste
+    // componente (a key do pai garante isso; ver o comentário de
+    // `PainelTerminal` sobre `chaveVps`), e `transporte` não muda depois do
+    // primeiro render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -349,13 +370,55 @@ function SessaoTerminalView({ tipo, ativo, info }: PropsSessao): React.JSX.Eleme
   )
 }
 
-function PainelTerminal(): React.JSX.Element {
+type PropsPainelTerminal = {
+  /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — "assumir": quando vem
+   * preenchido, a aba `vps` nasce (ou remonta) já retomando a sessão da
+   * arquiteta. `Ilha.tsx` monta com `useAssumirPedido()`; a mesa (`Mesa.tsx`)
+   * nem monta `PainelTerminal` — o terminal é só-local.
+   */
+  assumirPedido?: PedidoAssumir | null
+}
+
+function PainelTerminal({ assumirPedido }: PropsPainelTerminal): React.JSX.Element {
   const terminais = useTerminais()
-  const [abaAtiva, setAbaAtiva] = useState<TipoTerminal>('local')
-  // 'local' já nasce criada — é a opção padrão ao abrir a aba (mesmo espírito
-  // de `ExploradorVps`, que já lista a pasta inicial no próprio mount); 'vps'
-  // só nasce na primeira vez que o Jean clica nela.
-  const [criadas, setCriadas] = useState<TipoTerminal[]>(['local'])
+  // G.13 §12: com um "assumir" já em mãos no PRIMEIRO render (a dock acabou
+  // de abrir por causa dele — ver `App.tsx`, case 'assumir-pronto'), a aba
+  // já nasce em `vps`, criada. Sem ele, o padrão de sempre: 'local' criada,
+  // 'vps' só na primeira vez que o Jean clica.
+  const [abaAtiva, setAbaAtiva] = useState<TipoTerminal>(assumirPedido ? 'vps' : 'local')
+  const [criadas, setCriadas] = useState<TipoTerminal[]>(assumirPedido ? ['local', 'vps'] : ['local'])
+
+  /**
+   * G.13 §12 — a `key` (e o apelido) da sessão `vps` ATUAL: estado que só
+   * AVANÇA quando `assumirPedido.nonce` muda de verdade, ajustado AQUI, no
+   * corpo do render (o padrão que os próprios docs do React descrevem para
+   * "guardar informação de renders anteriores" — nunca um `useEffect`
+   * comum para isto, que só rodaria DEPOIS de uma tela sem o comando).
+   * Necessário porque `SessaoTerminalView` só chama `abrirTerminal` no
+   * MOUNT — se o Jean já estava com a aba TERMINAL aberta (a sessão `vps`
+   * já montada) e clica "assumir" de novo, ou num projeto diferente,
+   * trocar a `key` é o que força o React a desmontar aquela instância e
+   * montar uma nova, que então chama `abrirTerminal` com o apelido NOVO.
+   * Por que estado, e não um ref: refs não podem ser lidos/escritos
+   * durante o render (regra do próprio React) — e é durante o render que
+   * a `key` de `criadas.map`, abaixo, precisa do valor.
+   * "Só avança": depois que `Ilha.tsx` limpa `assumirPedido` de volta para
+   * `null` (pouco depois, de propósito), a condição abaixo não bate mais
+   * (`assumirPedido` vira falso) e o estado fica como estava — nunca volta
+   * a um valor de repouso que remontaria a sessão à toa, pelo PRÓPRIO
+   * assumir que acabou de tratar.
+   */
+  const [chaveInfo, setChaveInfo] = useState<{ nonce: number; apelido: string | null }>(() => ({
+    nonce: assumirPedido?.nonce ?? 0,
+    apelido: assumirPedido?.apelido ?? null
+  }))
+  if (assumirPedido && assumirPedido.nonce !== chaveInfo.nonce) {
+    setChaveInfo({ nonce: assumirPedido.nonce, apelido: assumirPedido.apelido })
+    setAbaAtiva('vps')
+    setCriadas((atual) => (atual.includes('vps') ? atual : [...atual, 'vps']))
+  }
+  const chaveVps = `vps-${chaveInfo.nonce}`
 
   function selecionar(tipo: TipoTerminal): void {
     setAbaAtiva(tipo)
@@ -381,10 +444,11 @@ function PainelTerminal(): React.JSX.Element {
       <div className="ilha-terminal-corpo">
         {criadas.map((tipo) => (
           <SessaoTerminalView
-            key={tipo}
+            key={tipo === 'vps' ? chaveVps : tipo}
             tipo={tipo}
             ativo={tipo === abaAtiva}
             info={terminais[tipo]}
+            apelidoAssumir={tipo === 'vps' ? chaveInfo.apelido : null}
           />
         ))}
       </div>

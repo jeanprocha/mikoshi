@@ -87,6 +87,17 @@ export type Projeto = {
   notas?: string
   /** Última sessão de trabalho do SDK neste projeto — para o resume (G.7 §2). */
   sessaoId?: string | null
+  /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — a última sessão do SDK
+   * que a ARQUITETA anunciou neste projeto (canal `arquiteta`, evento
+   * `sessao`), ao lado de `sessaoId` acima (o do EXECUTOR). É o que
+   * "assumir" usa para montar `claude --resume <id>` no terminal embutido
+   * — persistido para sobreviver a reabrir o app; `TrabalhoService` também
+   * guarda uma cópia em memória (`sessoesArquiteta`), alimentada pelo
+   * mesmo evento e atualizada de novo sempre que a ponte reemitir `sessao`
+   * ao reconectar.
+   */
+  sessaoArquitetaId?: string | null
   registradoEm: string
 }
 
@@ -396,6 +407,14 @@ export class ProjetosService {
     const projeto = this.obter(apelido)
     if (!projeto) return
     projeto.sessaoId = sessaoId
+    writeFileSync(this.caminhoJson(projeto.apelido), JSON.stringify(projeto, null, 2), 'utf8')
+  }
+
+  /** G.13 §12: o gêmeo de `atualizarSessao` acima, para a sessão da ARQUITETA (`sessaoArquitetaId`). */
+  atualizarSessaoArquiteta(apelido: string, sessaoArquitetaId: string | null): void {
+    const projeto = this.obter(apelido)
+    if (!projeto) return
+    projeto.sessaoArquitetaId = sessaoArquitetaId
     writeFileSync(this.caminhoJson(projeto.apelido), JSON.stringify(projeto, null, 2), 'utf8')
   }
 

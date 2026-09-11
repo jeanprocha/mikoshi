@@ -378,6 +378,24 @@ function main() {
     const chave = chaveArquiteta(a.apelido)
     const anterior = estado[nome] || { tentativas: 0, impressao: '' }
 
+    /**
+     * ASSUMIDA (G.13 §12, docs/G13-PALCO-NO-USO-REAL.md §12) — o Jean
+     * pausou esta arquiteta pela Mikoshi e está no terminal embutido, na
+     * MESMA sessão. `TrabalhoService.assumir` já pausa ANTES de escrever
+     * este marcador, então a tmux desta chave normalmente já está morta
+     * quando ele aparece — sem esta checagem, o próximo tique trataria
+     * isso como "parada" e chamaria `retomar()`, subindo uma SEGUNDA
+     * arquiteta para dirigir a mesma sessão que o Jean está usando à mão
+     * (a regra do §12: "dois processos nunca dirigem a mesma sessão ao
+     * mesmo tempo"). `devolver` apaga o arquivo antes de relançar, então o
+     * vigia só volta a agir depois que o Jean sai de verdade.
+     */
+    if (existsSync(join(SESSOES, `${chave}.assumida`))) {
+      novoEstado[nome] = { ...anterior, impressao: impressao(a), em: new Date().toISOString() }
+      anotar({ atividade: nome, estado: a.estado, situacao: 'assumida' })
+      continue
+    }
+
     if (tmuxVivo(`mikoshi-${chave}`)) {
       /**
        * O PULSO (2026-09-04, decisao do Jean).

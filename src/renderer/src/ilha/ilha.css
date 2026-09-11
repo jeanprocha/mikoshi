@@ -463,6 +463,14 @@ button.cabine-miniatura-moldura {
 .ilha-atividades-etapa {
   flex: none;
 }
+/* G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12): o pin "assumida por você" —
+   dourado, o mesmo tom do LED "em curso" (Uma Cor, Um Significado: dourado
+   já é "em andamento AGORA", e assumida é exatamente isso, só que pelo
+   Jean em vez da arquiteta). */
+.ilha-atividades-assumida {
+  flex: none;
+  color: var(--mk-dourado);
+}
 
 /* ==========================================================================
    A trilha de fases da selecionada (`TrilhaDeFases.tsx`, G.14 §3) — uma

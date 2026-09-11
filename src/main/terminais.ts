@@ -217,15 +217,31 @@ export class GerenciadorTerminais {
     }))
   }
 
-  abrir(tipo: TipoTerminal, cols: number, rows: number): void {
+  /**
+   * `comandoInicial` (G.13 §12, docs/G13-PALCO-NO-USO-REAL.md §12) — só faz
+   * sentido para `tipo: 'vps'` ("assumir": abrir já dentro do `claude
+   * --resume` da arquiteta). MONTADO por quem chama (`index.ts`, a partir
+   * do registro — nunca cru do renderer, ver o comentário de
+   * `abrirTerminal` em `shared/types.ts`); este arquivo só decide COMO
+   * entregar: se a sessão já está viva, `escrever` a linha nela (é o nosso
+   * próprio shell, ela reage como qualquer comando digitado); se não,
+   * entra como um argumento a mais do `ssh.exe`, e o SHELL REMOTO (que
+   * herda `-tt`) executa e depois cai para dentro de `exec bash -l` — o
+   * comando em si já carrega esse `exec` (ver `construirComandoAssumir` em
+   * `trabalho.ts`), então este arquivo não precisa saber disso.
+   */
+  abrir(tipo: TipoTerminal, cols: number, rows: number, comandoInicial?: string): void {
     if (!tipoTerminalValido(tipo) || !dimensaoValida(cols) || !dimensaoValida(rows)) return
     const s = this.sessao(tipo)
 
     if (s.vivo && s.pty) {
       // Já vivo: não abre um segundo processo — só devolve o estado e o
       // buffer acumulado, para a aba (recém-montada, ou o renderer inteiro
-      // recarregado) reapresentar a tela sem perder nada.
+      // recarregado) reapresentar a tela sem perder nada. G.13 §12: com um
+      // comando de "assumir" em mãos, digita ele na sessão que já existe —
+      // mesmo padrão de qualquer entrada vinda do teclado do Jean.
       this.opts.onEstado(tipo, { vivo: true, buffer: s.buffer })
+      if (comandoInicial && tipo === 'vps') this.escrever(tipo, `${comandoInicial}\n`)
       return
     }
 
@@ -233,7 +249,12 @@ export class GerenciadorTerminais {
     const { comando, args } =
       tipo === 'local'
         ? acharShellLocal(this.opts.envBase)
-        : { comando: 'ssh.exe', args: ['-tt', this.opts.hostVps()] }
+        : {
+            comando: 'ssh.exe',
+            args: comandoInicial
+              ? ['-tt', this.opts.hostVps(), comandoInicial]
+              : ['-tt', this.opts.hostVps()]
+          }
 
     let pty: IPty
     try {
