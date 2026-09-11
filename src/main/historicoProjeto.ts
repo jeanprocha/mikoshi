@@ -383,13 +383,17 @@ const MARCA_HISTORICO = '#--MIKOSHI-DOC-HIST--#'
  */
 export function construirScriptDocumentosAtividade(slug: string): string {
   if (!slugValido(slug)) throw new Error(`slug inválido para script remoto: "${slug}"`)
+  // `|| true` em cada `cat`: arquivo ausente é o caso normal (no gate do plano
+  // o `historico.md` ainda não nasceu), e o `ssh` devolve o código do ÚLTIMO
+  // comando — um `cat` falhando no fim fazia o `execFile` rejeitar e jogava
+  // fora o SPEC e o PLAN já lidos (achado de 2026-09-11: aba DOCUMENTO vazia).
   return [
     `echo '${MARCA_SPEC}'`,
-    `cat "$HOME/atividades/${slug}/SPEC.md" 2>/dev/null`,
+    `cat "$HOME/atividades/${slug}/SPEC.md" 2>/dev/null || true`,
     `echo '${MARCA_PLANO}'`,
-    `cat "$HOME/atividades/${slug}/PLAN.md" 2>/dev/null`,
+    `cat "$HOME/atividades/${slug}/PLAN.md" 2>/dev/null || true`,
     `echo '${MARCA_HISTORICO}'`,
-    `cat "$HOME/atividades/${slug}/historico.md" 2>/dev/null`
+    `cat "$HOME/atividades/${slug}/historico.md" 2>/dev/null || true`
   ].join('\n')
 }
 

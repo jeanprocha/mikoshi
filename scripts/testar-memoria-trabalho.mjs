@@ -27,7 +27,8 @@
  * Rode com `npm run test:memoria-trabalho`.
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -423,6 +424,29 @@ console.log('\n21. construirScriptDocumentosAtividade/interpretarDocumentosAtivi
   // Atividade recém-criada: nem SPEC, nem plano, nem histórico ainda.
   const docsVazios = interpretarDocumentosAtividade('#--MIKOSHI-SPEC--#\n#--MIKOSHI-PLANO--#\n#--MIKOSHI-DOC-HIST--#\n')
   ok(formatarDocumentosAtividade(docsVazios) === null, 'os três vazios: markdown null')
+
+  // O bug de 2026-09-11 (aba DOCUMENTO vazia no gate do plano): o parser acima
+  // sempre soube lidar com historico.md ausente, mas o SCRIPT terminava com um
+  // `cat` falhando, o ssh devolvia código 1 e o execFile rejeitava antes de
+  // qualquer parser ver a saída. Aqui o script roda de verdade num `sh`.
+  const linhasCat = script.split('\n').filter((l) => l.startsWith('cat '))
+  ok(linhasCat.length === 3 && linhasCat.every((l) => l.endsWith('|| true')), 'todo `cat` do script termina em `|| true`')
+  const casaFalsa = mkdtempSync(join(dir, 'home-')).replace(/\\/g, '/')
+  const slugGate = 'dkt-2026-09-11-gate-do-plano'
+  mkdirSync(join(casaFalsa, 'atividades', slugGate), { recursive: true })
+  writeFileSync(join(casaFalsa, 'atividades', slugGate, 'SPEC.md'), '# SPEC do gate')
+  writeFileSync(join(casaFalsa, 'atividades', slugGate, 'PLAN.md'), '# PLAN do gate')
+  const rodada = spawnSync('sh', ['-c', construirScriptDocumentosAtividade(slugGate)], {
+    encoding: 'utf8',
+    env: { ...process.env, HOME: casaFalsa }
+  })
+  if (rodada.error) {
+    console.log(`  - (sem \`sh\` neste ambiente, prova de execução pulada: ${rodada.error.code})`)
+  } else {
+    ok(rodada.status === 0, `sem historico.md o script sai com 0 (saiu ${rodada.status})`)
+    const docsGate = interpretarDocumentosAtividade(rodada.stdout)
+    ok(docsGate.spec === '# SPEC do gate' && docsGate.plano === '# PLAN do gate', 'SPEC e PLAN chegam inteiros')
+  }
 }
 
 rmSync(dir, { recursive: true, force: true })
