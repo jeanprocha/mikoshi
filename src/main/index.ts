@@ -39,6 +39,7 @@ import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { carregarPersona, frasesDeReconhecimento, sortearFrase } from './persona'
 import { EspeculacaoDeTurno, type ResultadoFinal } from './especulacao'
+import { CosturaDeFala, pareceInacabada } from './costura'
 import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
@@ -576,6 +577,13 @@ function alimentarFala(evt: MikoshiEvent): void {
  */
 function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): void {
   const turnoId = turnoDeVozAtual
+  // Pânico/botão: o que estava segurado para costura morre junto — nunca vira
+  // turno depois de ele mandar parar. Barge-in ('fala'/'nome') NÃO descarta:
+  // é justamente o caso em que o pedaço seguinte vai ser emendado.
+  if (motivo === 'panico' || motivo === 'botao') {
+    const descartado = costura.descartar()
+    if (descartado) auditoria.write('costura', { acao: 'descartada', motivo, tamanho: descartado.length })
+  }
   void agent?.interrupt()
   divisor.finalizar() // descarta o fragmento pendente — o retorno NUNCA é falado
   const { geradas, ouvidas, ultimaOuvida } = falaOuvida.cortar(turnoId)
@@ -602,7 +610,28 @@ function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): v
 // falar) para merecer uma saída rápida enquanto o Jean mede se compensa no
 // uso real, sem precisar editar código.
 const ESPECULACAO_LIGADA = process.env.MIKOSHI_ESPECULACAO !== '0'
-const especulacao = new EspeculacaoDeTurno({ normalizar })
+const especulacao = new EspeculacaoDeTurno({ normalizar, podeDisparar: (texto) => !pareceInacabada(texto) })
+
+// --- Costura (2026-09-10, costura.ts) ----------------------------------------
+// "A Mikoshi não deixa eu terminar a frase": uma frase da escuta ambiente que
+// termina parecendo inacabada ("tem uma pasta chamada...") fica segurada por
+// uma janela curta e é emendada no pedaço seguinte. Toda frase ambiente que
+// vira turno passa por `entregarFrase` — o turno de verdade só sai no
+// `onEnviar`.
+const costura = new CosturaDeFala({
+  onEnviar: ({ texto, urgente, guardaMs, pedacos, motivo }) => {
+    if (motivo !== 'direta') auditoria.write('costura', { acao: motivo, pedacos, tamanho: texto.length })
+    marcosVoz = { fimFalaEm: Date.now(), guardaMs }
+    emitToRenderer({ kind: 'voz-transcrito', texto })
+    enviarAoAgente(texto, true, 'jean', urgente)
+  }
+})
+
+function entregarFrase(texto: string, urgente: boolean, guardaMs?: number): void {
+  if (costura.entregar(texto, urgente, guardaMs) === 'segurada') {
+    auditoria.write('costura', { acao: 'segurou', tamanho: texto.length, fim: texto.slice(-24) })
+  }
+}
 
 /**
  * Guardado no momento do CANCELAMENTO e consumido pelo próximo 'turn-done'
@@ -1599,6 +1628,10 @@ ${aviso.texto}`,
         ambiente?: boolean
       }
       if (!voz?.pronto || typeof id !== 'string' || !pcm?.byteLength) return
+      // Costura: um pedaço de fala AMBIENTE chegando é a prova de que ele
+      // voltou a falar — estica a janela do que estiver segurado. Antes da
+      // guarda de custo abaixo: sinalizar é de graça.
+      if (ambiente && !final) costura.sinalDeFala()
       // G.10.11: pedaço parcial vindo do modo AMBIENTE (nunca `final` — o
       // bloco final do ambiente chega por 'voz:ambiente', ver o comentário
       // lá) — duas guardas de CUSTO antes de gastar STT num pedaço que só
@@ -1631,7 +1664,12 @@ ${aviso.texto}`,
                   // de `EscutaService.processar` (eco/vazio/incoerente/
                   // discreto), sem gravar um segundo 'escuta-decisao' (ver o
                   // comentário dela em escuta.ts).
-                  const motivo = escuta?.filtrarParcial(resultadoParcial.texto, Date.now(), contexto?.discreto ?? false)
+                  // Costura: com um fragmento anterior segurado, especular só
+                  // este pedaço mandaria a frase pela metade — o bloco final
+                  // é quem emenda os dois.
+                  const motivo = costura.segurando
+                    ? 'costura'
+                    : escuta?.filtrarParcial(resultadoParcial.texto, Date.now(), contexto?.discreto ?? false)
                   if (!escuta || motivo) {
                     especulacao.descartar(id)
                     auditoria.write('especulacao', {
@@ -1770,6 +1808,9 @@ ${aviso.texto}`,
       // tocar o renderer. Alimenta o log `escuta-decisao` e a checagem de
       // frase velha (`LIMITE_IDADE_MS`).
       const chegadaMs = Date.now()
+      // Costura: o bloco final chegou — a transcrição dele leva ~0,7s, e a
+      // janela do que estiver segurado não pode esgotar enquanto isso.
+      costura.sinalDeFala()
       try {
         const antesDaTranscricao = Date.now()
         // G.10.11: `transcreverParcial(id, ..., true)` no lugar de
@@ -1853,16 +1894,20 @@ ${aviso.texto}`,
             // o comando sair vazio — ver EscutaService.processar): responde
             // e abre a escuta para o pedido. O atraso dá tempo de o "Oi?"
             // terminar antes de o microfone abrir.
+            costura.descartar() // o pedido recomeça pela gravação explícita: o que estava segurado não vale mais
             ultimoDespertarEm = Date.now()
             void falar('Oi?', novoTurnoDeVoz())
             setTimeout(() => emitToRenderer({ kind: 'voz-alternar-gravacao' }), 700)
             return
           }
-          if (ehEncerramento(decisao.texto)) return // "chega"/"ok" com ela já cortada: nada a fazer
+          if (ehEncerramento(decisao.texto)) {
+            costura.descartar() // "chega"/"ok" com ela já cortada: nada a fazer, nem com o que estava segurado
+            return
+          }
 
-          marcosVoz = { fimFalaEm: Date.now(), guardaMs }
-          emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
-          enviarAoAgente(decisao.texto, true, 'jean', decisao.urgente) // urgente: um degrau a mais de esforço (roteador.ts)
+          // Pela costura: ela já foi cortada acima, então se o texto parece
+          // inacabado ela espera o resto calada, em vez de responder ao meio.
+          entregarFrase(decisao.texto, decisao.urgente, guardaMs) // urgente: um degrau a mais de esforço (roteador.ts)
           return
         }
 
@@ -1870,11 +1915,16 @@ ${aviso.texto}`,
         // vira turno normal, sem "Oi?" nem corte — ele não a chamou, mas
         // decidiu falar com ela é a regra agora (não existe mais teto de
         // interrupções neste caminho, nem triagem para negar).
-        marcosVoz = { fimFalaEm: Date.now(), guardaMs }
-        emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
-        // 'aproveitada': não manda de novo — o turno especulado já está
-        // rodando com este MESMO texto (mesma regra de 'voz:audio-parcial').
-        if (!aproveitada) enviarAoAgente(decisao.texto, true)
+        if (aproveitada) {
+          // 'aproveitada': não manda de novo — o turno especulado já está
+          // rodando com este MESMO texto (mesma regra de 'voz:audio-parcial').
+          // Não passa pela costura: a especulação nunca dispara sobre texto
+          // inacabado nem com algo segurado.
+          marcosVoz = { fimFalaEm: Date.now(), guardaMs }
+          emitToRenderer({ kind: 'voz-transcrito', texto: decisao.texto })
+          return
+        }
+        entregarFrase(decisao.texto, false, guardaMs)
       } catch {
         // a escuta ambiente nunca vira erro na UI — mas se a transcrição do
         // bloco final falhou (sidecar caiu no meio) e havia especulação desta
@@ -1989,7 +2039,17 @@ ${aviso.texto}`,
   ipcMain.handle('voz:fim-de-turno', async (_event, payload) => {
     const pcm = payload as Uint8Array
     if (!voz?.pronto || !pcm?.byteLength) throw new Error('sidecar indisponível')
-    return voz.perguntarFimDeTurno(Buffer.from(pcm).toString('base64'))
+    const r = await voz.perguntarFimDeTurno(Buffer.from(pcm).toString('base64'))
+    // 2026-09-10: sem a probabilidade no log não dava para saber se o corte
+    // no meio da frase era o Smart Turn errando ou o `LIMIAR` (0,5, sidecar.py)
+    // frouxo demais para PT-BR — este é o dado para calibrar.
+    auditoria.write('fim-de-turno', {
+      completo: r.completo,
+      probabilidade: r.probabilidade == null ? null : Math.round(r.probabilidade * 1000) / 1000,
+      ms: r.ms,
+      audioMs: Math.round(pcm.byteLength / 32)
+    })
+    return r.completo
   })
 
   // O servidor da mesa (docs/G9-CABINE.md §4 9.5, Fase 2): sempre ligado, só

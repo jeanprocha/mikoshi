@@ -47,6 +47,13 @@ type Opcoes = {
   normalizar: (texto: string) => string
   /** Abaixo disto (caracteres), o texto fixado não dispara — ver o comentário do arquivo. */
   minCaracteres?: number
+  /**
+   * 2026-09-10 (costura.ts): um texto estável que ainda assim PARECE
+   * inacabado ("tem uma pasta chamada...") não dispara — era a pausa de
+   * hesitação do Jean virando turno. Opcional: sem ele, qualquer texto
+   * estável dispara (o comportamento de antes).
+   */
+  podeDisparar?: (texto: string) => boolean
   /** Injetável para teste; produção usa `Date.now`. */
   agora?: () => number
 }
@@ -58,11 +65,13 @@ export class EspeculacaoDeTurno {
   /** O último pedaço parcial visto desta fala — dois pedaços SEGUIDOS com o mesmo texto é o que conta como "estabilizou". */
   private ultimoParcialEstavel: { audioId: string; texto: string } | null = null
   private readonly minCaracteres: number
+  private readonly podeDisparar: (texto: string) => boolean
   private readonly normalizarTexto: (t: string) => string
   private readonly agora: () => number
 
   constructor(opts: Opcoes) {
     this.minCaracteres = opts.minCaracteres ?? MIN_CARACTERES_PADRAO
+    this.podeDisparar = opts.podeDisparar ?? (() => true)
     this.normalizarTexto = opts.normalizar
     this.agora = opts.agora ?? Date.now
   }
@@ -107,6 +116,9 @@ export class EspeculacaoDeTurno {
       this.normalizarTexto(this.ultimoParcialEstavel.texto) === this.normalizarTexto(texto)
     ) {
       if (texto.length < this.minCaracteres) return { tipo: 'nada' }
+      // Estável, mas pendurado: pausa de hesitação, não fim — sem `emVoo`,
+      // nada fica para `resolverFinal` julgar (ver `podeDisparar`).
+      if (!this.podeDisparar(texto)) return { tipo: 'nada' }
       this.emVoo = { audioId, texto, iniciadoEm: this.agora() }
       return { tipo: 'disparar', texto }
     }

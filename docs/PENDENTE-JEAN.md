@@ -15,6 +15,7 @@ Mudou o processo principal e o de voz, então nada disso vale sem reabrir.
 - [ ] **Frase com pausa no meio** ("abre o navegador... [pausa] ...e pesquisa sobre gatos") → a resposta deve chegar visivelmente mais cedo. É a especulação disparando na pausa.
 - [ ] **Mudar o final depois da pausa** ("que horas são..." pausa "...em Tóquio") → ela não pode falar a resposta errada por cima.
 - [ ] **A repaginada (G.11, Linha de Passos)** — roteiro completo em `docs/G11-LINHA-DE-PASSOS.md` §4. O essencial: o fio continua 2px em repouso (clique no jogo perto do topo continua indo para o jogo); hover abre a vitrine como painel de máquina; "abrir a Mikoshi" mostra a fileira de 16 teclas no topo, o chat no centro e o trilho à direita (PENDÊNCIAS / O AGORA / AVISOS / régua); uma confirmação aparece em PENDÊNCIAS, e PERMITIR afunda ao clicar; com atividade do DKT, as teclas acendem e o mostrador conta o tempo da fase. Tudo foi inspecionado em captura headless (`scripts/captura`), nunca no app — o que só você vê: o véu sobre o SEU desktop, a cabine real, e como fica no seu monitor.
+- [ ] **Falar com pausa no meio da frase** ("dentro da VPS tem uma... [pausa de 1 a 2 s] ...pasta chamada backup") → ela espera calada e responde à frase inteira, num turno só. No log aparece `costura` com `acao: "costurada"`. Terminar de propósito em reticências ("sei lá...") → ela responde uns 3 s depois, não antes. Se ainda cortar, me avise: o log agora grava a probabilidade de cada corte (`fim-de-turno`).
 
 ## 2. Testar sem reabrir (basta pedir "nova conversa")
 

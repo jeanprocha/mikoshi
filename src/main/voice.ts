@@ -306,10 +306,18 @@ export class VoiceService {
    * carregado ou a chamada falha — `gravador.ts` trata a rejeição como
    * "detector indisponível" e cai para o comportamento por energia.
    */
-  async perguntarFimDeTurno(audioBase64: string): Promise<boolean> {
+  async perguntarFimDeTurno(
+    audioBase64: string
+  ): Promise<{ completo: boolean; probabilidade: number | null; ms: number | null }> {
     const r = await this.enviar({ cmd: 'end_of_turn', audio: audioBase64 })
     if (!r.ok) throw new Error(r.erro ?? 'falha ao avaliar fim de turno')
-    return r.completo === true
+    // A probabilidade volta junto (2026-09-10): é o dado que faltava para
+    // calibrar `LIMIAR` em sidecar.py — `index.ts` grava cada decisão.
+    return {
+      completo: r.completo === true,
+      probabilidade: typeof r.probabilidade === 'number' ? r.probabilidade : null,
+      ms: typeof r.ms === 'number' ? r.ms : null
+    }
   }
 
   /**

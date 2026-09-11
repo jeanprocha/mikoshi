@@ -159,6 +159,25 @@ Sessão de sete minutos do Jean depois de 10.1, 10.2, 10.3, 10.4 e 10.6b entrare
 
 **Achado menor, a investigar junto:** cada turno faz **duas trocas de modelo**, uma para baixo no começo e outra para cima no meio, e o código espera a troca terminar antes de mandar a mensagem (`trocaPendente` em `agent.ts`). Vale medir se a troca em si custa tempo.
 
+## 6b. O corte no meio da frase (2026-09-10, 22:25)
+
+Relato do Jean: *"a Mikoshi não deixa eu terminar a frase, fica me cortando"*. Os números saíram de `~/Mikoshi/logs/2026-09-10.jsonl`, 22:25:25 a 22:25:45.
+
+**Cada pedaço de uma frase com pausa virou um turno.** "Dentro da VPS tem uma...", "Tem uma pasta chamada...", "Dentro da dentro da VPS": todos fechados com `guarda_ms` de 244 a 250. O Smart Turn v2 disse "terminou" já no primeiro silêncio de 200 ms.
+
+**Isso vira um laço.** O pedaço vira turno, ela responde algo curto ("Continua.", "Estou aqui, fala à vontade."), ele retoma, o barge-in corta ela, e o pedaço seguinte vira outro turno. Terminou com ele dizendo "você está me cortando, espera aí".
+
+**A especulação no ambiente (10.11) somou.** Disparou sobre "Dentro da VPS..." e gerou "Continua." em 593 ms.
+
+**O sinal estava de graça.** O Whisper escreveu "..." no fim de todo pedaço inacabado.
+
+**O que entrou:**
+- `costura.ts`: texto que termina parecendo inacabado ("..." ou palavra funcional como "da", "uma", "que") fica segurado até 3 s contados do último sinal de fala, e é emendado no pedaço seguinte. Se a janela esgota, segue sozinho. Pânico, botão, "chega" e "Mikoshi" sozinho descartam o que estava segurado.
+- A especulação não dispara sobre texto inacabado, nem no ambiente enquanto há algo segurado.
+- Evento `fim-de-turno` no log, com a probabilidade de cada decisão do Smart Turn.
+
+**O que ficou de fora, de propósito:** mexer no `LIMIAR` (0,5, `sidecar.py`) ou no `SILENCIO_CURTO_MS` (200 ms, `gravador.ts`) sem dado. A costura só consegue atrasar um turno, nunca inventar um; o limiar muda o detector para todas as frases. A próxima rodada lê as probabilidades gravadas nos cortes que ainda escaparem.
+
 ## 7. Ordem e o que depende do Jean
 
 **Ordem:** 10.2 → 10.1 → 10.3 → 10.4 → 10.5 → 10.6 → 10.7 → 10.8 → 10.9 → 10.10, com 10.11 entrando quando o Jean decidir de ouvido. Os três primeiros são conserto e vêm antes de qualquer coisa. A 10.4 é a mais barata do lote e a que mais corta latência. A 10.6 é o pedido dele e depende de 10.1 e 10.2 estarem de pé, senão a escuta permanente amplifica os dois defeitos.

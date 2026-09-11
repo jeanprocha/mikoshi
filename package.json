@@ -56,6 +56,7 @@
     "test:escuta": "node scripts/testar-escuta.mjs",
     "test:fim-de-turno": "node scripts/testar-fim-de-turno.mjs",
     "test:especulacao": "node scripts/testar-especulacao.mjs",
+    "test:costura": "node scripts/testar-costura.mjs",
     "test:backchannel": "node scripts/testar-backchannel.mjs",
     "test:metodologia": "node scripts/testar-metodologia.mjs",
     "test:situacionais": "node scripts/testar-situacionais.mjs",
