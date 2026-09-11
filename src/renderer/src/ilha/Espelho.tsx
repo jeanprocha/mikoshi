@@ -9,7 +9,8 @@ import ExploradorVps from './vps/ExploradorVps'
 import './espelho.css'
 
 type Props = {
-  apelido: string
+  /** `null`: nenhuma sessão de trabalho ainda — o painel fica só com a aba VPS (G.13: os arquivos têm de estar à mão sem atividade rodando). */
+  apelido: string | null
   trabalho: EstadoTrabalho
   /** Fecha o palco inteiro e abre o terminal — decisão de fora (Ilha.tsx), o espelho só avisa que foi clicado. */
   onAssumir: () => void
@@ -344,6 +345,9 @@ function AbaDocumento({ trabalho }: { trabalho: EstadoTrabalho }): React.JSX.Ele
  */
 function Espelho({ apelido, trabalho, onAssumir, mostrarVps = true }: Props): React.JSX.Element {
   const [aba, setAba] = useState<Aba>('execucao')
+  // Sem sessão, as abas do trabalho não têm o que mostrar: derivado, não
+  // estado — quando uma sessão começa, EXECUÇÃO volta sozinha.
+  const abaEfetiva: Aba = !apelido && mostrarVps ? 'vps' : aba
   const corpoRef = useRef<HTMLDivElement>(null)
   // Em ref, não em state: só o clique num item novo em EXECUÇÃO lê isto —
   // não precisa re-renderizar o painel a cada scroll do Jean.
@@ -384,32 +388,37 @@ function Espelho({ apelido, trabalho, onAssumir, mostrarVps = true }: Props): Re
   return (
     <div className="mikoshi-materializar ilha-espelho">
       <div className="mk-espelho-abas">
+        {apelido && (
+          <>
         <button
-          className={`mk-espelho-aba ${aba === 'execucao' ? 'mk-espelho-aba-ativa' : ''}`}
+          className={`mk-espelho-aba ${abaEfetiva === 'execucao' ? 'mk-espelho-aba-ativa' : ''}`}
           onClick={abrirExecucao}
         >
           EXECUÇÃO
         </button>
         <button
-          className={`mk-espelho-aba ${aba === 'documento' ? 'mk-espelho-aba-ativa' : ''}`}
+          className={`mk-espelho-aba ${abaEfetiva === 'documento' ? 'mk-espelho-aba-ativa' : ''}`}
           onClick={() => setAba('documento')}
         >
           DOCUMENTO
         </button>
         <button
-          className={`mk-espelho-aba ${aba === 'discovery' ? 'mk-espelho-aba-ativa' : ''}`}
+          className={`mk-espelho-aba ${abaEfetiva === 'discovery' ? 'mk-espelho-aba-ativa' : ''}`}
           onClick={abrirDiscovery}
         >
           DISCOVERY
         </button>
+          </>
+        )}
         {mostrarVps && (
           <button
-            className={`mk-espelho-aba ${aba === 'vps' ? 'mk-espelho-aba-ativa' : ''}`}
+            className={`mk-espelho-aba ${abaEfetiva === 'vps' ? 'mk-espelho-aba-ativa' : ''}`}
             onClick={() => setAba('vps')}
           >
             VPS
           </button>
         )}
+        {apelido && (
         <button
           className="mk-espelho-assumir"
           onClick={onAssumir}
@@ -417,21 +426,22 @@ function Espelho({ apelido, trabalho, onAssumir, mostrarVps = true }: Props): Re
         >
           <IconeAssumir /> assumir
         </button>
+        )}
       </div>
 
       <div className="mk-espelho-corpo" ref={corpoRef} onScroll={aoRolarCorpo}>
-        {aba === 'execucao' && <ListaExecucao trabalho={trabalho} apelido={apelido} />}
+        {abaEfetiva === 'execucao' && apelido && <ListaExecucao trabalho={trabalho} apelido={apelido} />}
 
-        {aba === 'documento' && <AbaDocumento trabalho={trabalho} />}
+        {abaEfetiva === 'documento' && <AbaDocumento trabalho={trabalho} />}
 
-        {aba === 'discovery' &&
+        {abaEfetiva === 'discovery' &&
           (trabalho.overview ? (
             <Markdown text={trabalho.overview} />
           ) : (
             <p className="mk-espelho-vazio">sem discovery rodado neste projeto</p>
           ))}
 
-        {aba === 'vps' && mostrarVps && <ExploradorVps />}
+        {abaEfetiva === 'vps' && mostrarVps && <ExploradorVps />}
       </div>
     </div>
   )

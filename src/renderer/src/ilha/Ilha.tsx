@@ -213,7 +213,7 @@ export default function Ilha(): React.JSX.Element {
             pinta por cima (a ordem no DOM decide, sem precisar de z-index).
             O espelho aparece com QUALQUER sessão de trabalho (discovery
             avulso inclusive). */}
-        {modo === 'palco' && (cabine || trabalho.apelido) && (
+        {modo === 'palco' && (
           <div className="ilha-esquerda">
             {cabine && (
               <div className="mk-painel ilha-cabine">
@@ -227,7 +227,6 @@ export default function Ilha(): React.JSX.Element {
                 <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
               </div>
             )}
-            {trabalho.apelido && (
               <Espelho
                 apelido={trabalho.apelido}
                 trabalho={trabalho}
@@ -236,7 +235,6 @@ export default function Ilha(): React.JSX.Element {
                   fecharPalco()
                 }}
               />
-            )}
           </div>
         )}
 

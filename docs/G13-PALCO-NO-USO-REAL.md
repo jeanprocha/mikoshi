@@ -2,7 +2,14 @@
 
 > O G.11 desenhou o palco; o primeiro dia de uso mostrou onde ele atrapalha. Esta rodada corrige três bugs, enxuga o que não diz nada, põe os controles num lugar só e acrescenta o que falta para trabalhar de verdade por ali: conversas separadas e os arquivos da VPS à mão.
 
-**Status:** planejado em 2026-09-11, a partir da lista do Jean e do log de `2026-09-10.jsonl` (23:37 a 23:57).
+**Status:** implementado em 2026-09-11 nas três ondas e inspecionado em captura headless (cenas com e sem atividade); falta o teste do Jean no app (§4). Commits: `11fb4f6` (processo principal), `530fdee` (segurança), `5ac2c00` (chat e esquerda), `28266dd` (palco), `d033b61` + `dfca3d0` (conversas) e o das correções da inspeção.
+
+O que mudou em relação ao plano, e por quê:
+- **Aba VPS sem atividade.** A primeira captura mostrou que, sem sessão de trabalho, o painel da esquerda sumia inteiro — e com ele os arquivos. Agora ele fica sempre no palco; sem sessão, só com a aba VPS.
+- **Segurança, achado revisando o visualizador.** Um link clicado no conteúdo navegava a própria janela da ilha (que tem o IPC da Mikoshi) para fora, e `openExternal` aceitava qualquer esquema. Agora nada navega a janela e só `http`, `https` e `mailto` saem. E o servidor de arquivos resolve o caminho real na VPS, para um link simbólico não escapar das regras.
+- **Etiquetas sumidas no chat.** O rodapé das falas saía sem as ferramentas: o ref era lido dentro do updater do `setItems`, que o React roda depois — um `turno-iniciado` que chegasse antes zerava a lista. Os refs agora são lidos na chegada do evento.
+- **Troca de conversa.** Em fila (clique duplo deixava um agente a mais vivo) e sem vazar a nota de "resposta interrompida" para a outra conversa.
+- **Vitrine.** Mostra as etapas SPEC e plano e o rótulo humano, com a mesma régua da fileira (`ilha/etapas.ts`).
 
 ## 1. A lista do Jean, com o diagnóstico
 

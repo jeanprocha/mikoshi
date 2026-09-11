@@ -1,4 +1,5 @@
 import type { ResumoAtividade } from '../../../shared/types'
+import { classeDaEtapa, rotuloEtapa } from './etapas'
 
 type Props = {
   atividade: ResumoAtividade
@@ -19,33 +20,7 @@ type Tile = {
   titulo?: string
 }
 
-/**
- * O pin do cabeçalho em linguagem humana (G.13, docs/G13-PALCO-NO-USO-REAL.md
- * §1 achado #11, §2): o ciclo real de uma atividade é
- * `spec → aguardando-ok → executando` — no gate do plano nenhuma fase
- * começou ainda, e mostrar o `estado` cru ali ("aguardando-ok") era a mesma
- * fileira toda cinza que o Jean viu e não entendeu ("não é dado errado", diz
- * o plano — a fileira só sabia desenhar fases, não as etapas antes delas).
- */
-function rotuloEtapa(atividade: NonNullable<ResumoAtividade>): string {
-  switch (atividade.estado) {
-    case 'spec':
-      return 'escrevendo a SPEC'
-    case 'aguardando-ok':
-      return 'esperando o seu ok no plano'
-    case 'executando': {
-      const emCurso = atividade.fases.find((f) => f.estado === 'em-curso')
-      const total = atividade.fases.length
-      if (!total) return 'executando'
-      return emCurso ? `fase ${emCurso.numero} de ${total}` : `fase de ${total}`
-    }
-    default:
-      // Outros estados (registrada/concluída/cancelada) nunca chegam aqui —
-      // `Ilha.tsx` só monta este card com atividade acompanhada (G.13 §2
-      // item 1). Sobrevive como rede de segurança, não caminho esperado.
-      return atividade.estado
-  }
-}
+
 
 /**
  * A fileira de passos (docs/G11-LINHA-DE-PASSOS.md §3, Agente A; etapas
@@ -68,19 +43,14 @@ function LinhaDePassos({ atividade, tempo }: Props): React.JSX.Element {
   const etapaSpec: Tile = {
     chave: 'etapa-spec',
     rotulo: 'S',
-    classe: atividade?.estado === 'spec' ? 'mk-tecla-curso ilha-passo-pulsar' : 'mk-tecla-ok',
+    classe: classeDaEtapa(atividade?.estado ?? '', 'spec'),
     nome: 'SPEC',
     titulo: atividade?.estado === 'spec' ? 'escrevendo a SPEC' : 'SPEC escrita'
   }
   const etapaPlano: Tile = {
     chave: 'etapa-plano',
     rotulo: 'P',
-    classe:
-      atividade?.estado === 'spec'
-        ? ''
-        : atividade?.estado === 'aguardando-ok'
-          ? 'mk-tecla-curso ilha-passo-pulsar'
-          : 'mk-tecla-ok',
+    classe: classeDaEtapa(atividade?.estado ?? '', 'plano'),
     nome: atividade?.estado === 'aguardando-ok' ? 'aprovar plano' : 'PLANO',
     titulo:
       atividade?.estado === 'aguardando-ok'

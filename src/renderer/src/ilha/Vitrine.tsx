@@ -1,3 +1,4 @@
+import { classeDaEtapa, rotuloEtapa } from './etapas'
 import { useEffect } from 'react'
 import ToolCard from '../components/ToolCard'
 import MiniaturaCabine from '../components/MiniaturaCabine'
@@ -99,9 +100,18 @@ function Vitrine({ vitrine, rotuloStatus, corStatus, onAbrir }: Props): React.JS
         <section className="ilha-vitrine-zona">
           <h2 className="mk-serigrafia">ATIVIDADE</h2>
           <p className="mk-pin">
-            [{vitrine.atividade.projeto}] {vitrine.atividade.titulo} · {vitrine.atividade.estado}
+            [{vitrine.atividade.projeto}] {vitrine.atividade.titulo} · {rotuloEtapa(vitrine.atividade)}
           </p>
           <div className="ilha-vitrine-fases">
+            {(['spec', 'plano'] as const).map((etapa) => (
+              <span
+                key={etapa}
+                title={etapa === 'spec' ? 'SPEC' : 'plano'}
+                className={`mk-tecla ilha-vitrine-fase ${classeDaEtapa(vitrine.atividade?.estado ?? '', etapa)}`}
+              >
+                {etapa === 'spec' ? 'S' : 'P'}
+              </span>
+            ))}
             {vitrine.atividade.fases.map((f) => (
               <span
                 key={f.numero}

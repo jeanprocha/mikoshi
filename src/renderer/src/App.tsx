@@ -222,6 +222,13 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
 
   useEffect(() => {
     const unsubscribe = transporte.onEvent((evt) => {
+      // Lidos AGORA, na chegada do evento — nunca dentro de um updater do
+      // setItems: o React roda o updater depois, e um `turno-iniciado` que
+      // chegasse antes zerava as ferramentas do turno (G.13, achado na
+      // captura: rodapé das falas sem etiqueta nenhuma).
+      const ferramentasNoEvento = [...ferramentasTurnoRef.current]
+      const modeloNoEvento = modeloRef.current
+      const esforcoNoEvento = esforcoRef.current
       switch (evt.kind) {
         case 'session-init':
           modeloRef.current = evt.model
@@ -336,9 +343,9 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
                 kind: 'assistant',
                 text: evt.text,
                 done: false,
-                modelo: modeloRef.current,
-                esforco: esforcoRef.current,
-                ferramentas: [...ferramentasTurnoRef.current],
+                modelo: modeloNoEvento,
+                esforco: esforcoNoEvento,
+                ferramentas: ferramentasNoEvento,
                 em: Date.now()
               }
             ]
@@ -400,7 +407,7 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
                 {
                   ...last,
                   done: true,
-                  ferramentas: [...ferramentasTurnoRef.current],
+                  ferramentas: ferramentasNoEvento,
                   duracaoMs: evt.durationMs
                 }
               ]
