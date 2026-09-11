@@ -1674,12 +1674,28 @@ ${aviso.texto}`,
    * hoisted inteira (corpo incluso), um arrow em `const` cairia na zona
    * morta temporal.
    */
+  /**
+   * Trocar de conversa e começar uma nova destroem e recriam o agente. Dois
+   * pedidos seguidos (clique duplo numa aba) se atropelavam entre o
+   * `destruir()` e o `criarAgente()` e deixavam um agente a mais vivo, com o
+   * subprocesso vazando. Tudo que troca de sessão passa por esta fila.
+   */
+  let filaDeTroca: Promise<unknown> = Promise.resolve()
+  function emFila<T>(fn: () => Promise<T>): Promise<T> {
+    const vez = filaDeTroca.then(fn, fn)
+    filaDeTroca = vez.catch(() => {})
+    return vez
+  }
+
   async function comecarNovaConversa(): Promise<void> {
     emitToRenderer({ kind: 'voz-silenciar' })
     divisor = new DivisorDeSentencas()
     sentencasFaladas = 0
     computador?.encerrarSessao('nova conversa')
     await agent?.destruir()
+    // O corte guarda "sua resposta anterior foi interrompida" para a PRÓXIMA
+    // pergunta — que agora cai numa conversa onde isso não faz sentido.
+    notaDeInterrupcaoPendente = null
     estadoSessao.limpar()
     agent = await criarAgente(null)
     // O botão do console já limpa a tela sozinho (otimista), mas o arnês de
@@ -1907,6 +1923,7 @@ ${aviso.texto}`,
     'conversas:abrir': async (payload) => {
       const sessionId = typeof payload === 'string' ? payload : ''
       if (!sessionIdValido(sessionId)) return
+      await emFila(async () => {
       if (agent?.sessionId === sessionId) {
         // Já é a ativa: só reemite o histórico, sem destruir/recriar nada.
         const itens = await abrirConversaSdk(
@@ -1923,11 +1940,13 @@ ${aviso.texto}`,
       cortar('botao')
       computador?.encerrarSessao('troca de conversa')
       await agent?.destruir()
+      notaDeInterrupcaoPendente = null // mesmo motivo de comecarNovaConversa
       agent = await criarAgente(sessionId)
       estadoSessao.salvar(sessionId)
       const itens = await abrirConversaSdk(sessionId, workspaceDir, app.getPath('home'), auditoria)
       emitToRenderer({ kind: 'conversa-aberta', sessionId, itens })
       await emitirListaDeConversas()
+      })
     },
 
     'conversas:renomear': async (payload) => {
@@ -2386,7 +2405,7 @@ ${aviso.texto}`,
       computador?.encerrarSessao('turno interrompido')
     },
 
-    'chat:nova-conversa': () => void comecarNovaConversa()
+    'chat:nova-conversa': () => void emFila(comecarNovaConversa)
   }
 
   // Canais que só fazem sentido dentro do Electron — a mesa (`mesa.ts`)
