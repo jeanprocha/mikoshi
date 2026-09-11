@@ -143,6 +143,15 @@
         "value": "border-bottom: 3px solid",
         "createdAt": "2026-09-11T00:10:10.279Z",
         "reason": "A tecla que afunda e o dispositivo nativo do mundo Linha de Passos (docs/G11 §0 OWN-WORLD): borda inferior de 3px em raio 4px e o unico feedback de clique do sistema, copiado do mockup aprovado pelo Jean. Decisao de direcao, nao slop."
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "12px",
+        "files": [
+          "src/renderer/src/ilha/espelho.css"
+        ],
+        "createdAt": "2026-09-11T04:01:36.322Z",
+        "reason": "12px é convenção já estabelecida em ilha.css/mesa.css (não está na rampa formal do DESIGN.md, mas é usado em 14 lugares no código existente para o mesmo tipo de rótulo secundário)"
       }
     ]
   }

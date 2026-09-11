@@ -167,6 +167,16 @@ body {
   align-self: flex-end;
 }
 
+/* G.13 (docs/G13-PALCO-NO-USO-REAL.md, item 4): a fala dela — bloco próprio,
+   fundo Cartão, raio de Painel (6px, não o 4px de Tecla/Cartão isolado) e
+   sem sombra — não é um balão com rabicho, é prosa direta num painel. */
+.mk-fala-bloco {
+  background: var(--mk-cartao);
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-painel);
+  padding: 10px 14px;
+}
+
 /* A tecla: uma de dezesseis na fileira de fases (Agente A), ou uma de seis
    no medidor de nível do rodapé do chat. Apagada é convite; acesa é LED —
    nunca decoração (DESIGN.md G1 §2: "se algo se move é porque está dizendo

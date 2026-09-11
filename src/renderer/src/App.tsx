@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ResumoContexto, ToolRequest } from '../../shared/types'
+import type { ToolRequest } from '../../shared/types'
 import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
 import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
-import BarraVoz from './components/BarraVoz'
-import { IconeFechar, IconeMicrofone, IconeParar, IconeVassoura } from './components/Icones'
+import { IconeMicrofone, IconeParar } from './components/Icones'
+import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
 
 /** Cap defensivo: sessões de voz longas nunca disparam 'nova-conversa'. */
 const ITENS_MAX = 400
@@ -14,47 +14,106 @@ const ITENS_MAX = 400
 type Esforco = 'low' | 'medium' | 'high' | null
 
 type ChatItem =
-  | { id: number; kind: 'user'; text: string; porVoz?: boolean }
+  | { id: number; kind: 'user'; text: string; porVoz?: boolean; em: number }
   | {
       id: number
       kind: 'assistant'
       text: string
       done: boolean
-      /** O pin ao lado da resposta (G.11 §3): leitura de máquina do turno que a gerou. */
-      turno: number
       modelo: string | null
       esforco: Esforco
+      /** Nome curto de cada ferramenta usada no turno, na ordem das chamadas — o rodapé (item 4) agrupa em etiquetas via `nomesFerramentas.ts`. */
       ferramentas: string[]
       duracaoMs?: number
+      /** G.13 item 5: quando o item nasceu — dá o "hoje 23:41"/"ontem 21:10" do rodapé. */
+      em: number
     }
-  | { id: number; kind: 'tool'; request: ToolRequest; state: 'pending' | 'approved' | 'denied' }
-  | { id: number; kind: 'note'; text: string; error?: boolean }
+  | {
+      id: number
+      kind: 'tool'
+      request: ToolRequest
+      state: 'pending' | 'approved' | 'denied'
+      em: number
+    }
+  | { id: number; kind: 'note'; text: string; error?: boolean; em: number }
 
 let nextId = 1
-
-/** 'mcp__mikoshi__executar_fase' → 'executar_fase' — o prefixo é encanamento (mesmo corte de Espelho.tsx). */
-function nomeCurto(ferramenta: string): string {
-  return ferramenta.replace(/^mcp__.*?__/, '')
-}
 
 /** 2100 → "2,1s" — vírgula decimal, não ponto (G.11 §3, o pin da resposta). */
 function formatDuracao(ms: number): string {
   return `${(ms / 1000).toFixed(1).replace('.', ',')}s`
 }
 
+/** hh:mm com zero à esquerda — usado pelas notas discretas (G.13 item 5). */
+function hora(em: number): string {
+  const d = new Date(em)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
+ * "hoje 23:41" / "ontem 21:10" / "10/09 21:10" — o dia e hora embaixo do
+ * balão do Jean (item 3) e no rodapé da fala dela (item 4). Compara pelo
+ * calendário local, não por 24h corridas: 23h59 de ontem para 00h01 de hoje
+ * já é "ontem"/"hoje", não "há 2 minutos".
+ */
+function formatarDiaHora(em: number): string {
+  const d = new Date(em)
+  const agora = new Date()
+  const mesmoDia = (a: Date, b: Date): boolean =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  if (mesmoDia(d, agora)) return `hoje ${hora(em)}`
+  const ontem = new Date(agora)
+  ontem.setDate(ontem.getDate() - 1)
+  if (mesmoDia(d, ontem)) return `ontem ${hora(em)}`
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${hora(em)}`
+}
+
+/**
+ * "pesquisou no Google · leu a atividade (4×)" vira duas etiquetas
+ * separadas, não uma frase só — uma por ferramenta distinta usada no turno,
+ * na ordem em que apareceu primeiro, com contagem quando repetiu (item 4).
+ * `ToolSearch` nunca aparece: `nomeAcao` devolve `null` para ela.
+ */
+function etiquetasFerramentas(ferramentas: string[]): string[] {
+  const ordem: string[] = []
+  const contagem = new Map<string, number>()
+  for (const f of ferramentas) {
+    if (!contagem.has(f)) ordem.push(f)
+    contagem.set(f, (contagem.get(f) ?? 0) + 1)
+  }
+  const etiquetas: string[] = []
+  for (const chave of ordem) {
+    const nome = nomeAcao(chave, contagem.get(chave) ?? 1)
+    if (nome) etiquetas.push(nome)
+  }
+  return etiquetas
+}
+
 type Props = {
   /**
    * Ausente na mesa (docs/G9-CABINE.md §4 9.5): microfone, escuta contínua e
    * captura do PC são exclusivos do Electron (useMikoshiRuntime.ts fala com
-   * `navigator.mediaDevices`, que não existe do lado de fora). Sem `runtime`,
-   * a barra de voz do cabeçalho simplesmente não é desenhada — o resto do
-   * chat (histórico, envio, ferramentas) é o MESMO código para os dois
-   * hospedeiros, e é essa reutilização que faz a 9.5 não duplicar `App.tsx`.
+   * `navigator.mediaDevices`, que não existe do lado de fora). Desde o G.13
+   * (docs/G13-PALCO-NO-USO-REAL.md, item 1) os controles de voz saíram do
+   * cabeçalho para o card O AGORA do trilho (Agente B) — `runtime` continua
+   * aceito aqui só porque o rodapé ainda precisa dele para o `Medidor` de
+   * nível. O resto do chat (histórico, envio, ferramentas) é o MESMO código
+   * para os dois hospedeiros, e é essa reutilização que faz a 9.5 não
+   * duplicar `App.tsx`.
    */
   runtime?: MikoshiRuntime
   /** false: o componente segue montado (o áudio não pode parar), só não desenha nada. */
   visivel: boolean
-  /** O botão de ajustes no cabeçalho — os ajustes moram no palco, ao lado do chat (docs/G7.8-PALCO.md §7.8.4). Não existe na mesa (sem runtime, sem ajustes de microfone). */
+  /**
+   * O botão de ajustes — não mora mais no cabeçalho do chat (G.13 item 1: a
+   * chave "dispositivo" foi para O AGORA, que chama Ajustes por conta
+   * própria). Continua aceita aqui, opcional, porque a Ilha ainda passa —
+   * simplesmente não é lida por este componente.
+   */
   onAbrirAjustes?: () => void
   /**
    * G.11 (docs/G11-LINHA-DE-PASSOS.md §3): a Ilha passa `true` — o cartão de
@@ -63,7 +122,11 @@ type Props = {
    * sempre foi (docs/G9-CABINE.md §4 9.5).
    */
   pendenciasForaDoChat?: boolean
-  /** A chave "fechar" do cabeçalho — só existe quando alguém de fora sabe fechar o palco (a Ilha). A mesa não passa nada: lá o chat não fecha. */
+  /**
+   * A chave "fechar" — não mora mais no cabeçalho do chat (G.13 item 1: foi
+   * para O AGORA). Continua aceita aqui, opcional, porque a Ilha ainda
+   * passa — simplesmente não é lida por este componente.
+   */
   onFechar?: () => void
 }
 
@@ -76,34 +139,20 @@ type Props = {
  * histórico da conversa pode perfeitamente ser recriado ao reabrir, mas o
  * INSTANTE de reabrir com a tela em branco pareceria um bug.
  */
-function App({
-  runtime,
-  visivel,
-  onAbrirAjustes,
-  pendenciasForaDoChat,
-  onFechar
-}: Props): React.JSX.Element | null {
+function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Element | null {
   const transporte = useTransporte()
   const [items, setItems] = useState<ChatItem[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [activity, setActivity] = useState<string | null>(null)
-  const [turno, setTurno] = useState(0)
   const bottomRef = useRef<HTMLDivElement>(null)
-
-  // O LED discreto (abaixo) continua aqui — o checkbox que liga/desliga "ela
-  // percebe o PC" mudou de casa (docs/G7.8-PALCO.md §7.8.4), mas o cabeçalho
-  // ainda precisa saber se ela está em modo discreto agora.
-  const [contexto, setContexto] = useState<ResumoContexto | null>(null)
-  const [percebendoContexto, setPercebendoContexto] = useState(true)
 
   // Refs (não state): lidos DENTRO do handler de eventos, registrado uma vez
   // só no mount (deps `[]`) — um `useState` lido direto ali leria sempre o
   // valor do primeiro render (stale closure). O pin de cada resposta (G.11
-  // §3) precisa do modelo/esforço/turno NO INSTANTE em que ela respondeu,
-  // não do mais recente — por isso nem viram `useState`: nenhum chip global
-  // precisa re-renderizar quando mudam, só o balão que nasce depois.
-  const turnoRef = useRef(0)
+  // §3) precisa do modelo/esforço NO INSTANTE em que ela respondeu, não do
+  // mais recente — por isso nem viram `useState`: nenhum chip global precisa
+  // re-renderizar quando mudam, só o balão que nasce depois.
   const modeloRef = useRef<string | null>(null)
   const esforcoRef = useRef<Esforco>(null)
   const ferramentasTurnoRef = useRef<string[]>([])
@@ -127,16 +176,14 @@ function App({
           break
 
         case 'turno-iniciado':
-          turnoRef.current += 1
           ferramentasTurnoRef.current = []
-          setTurno(turnoRef.current)
           break
 
         case 'voz-transcrito':
           if (evt.texto) {
             setItems((prev) => [
               ...prev,
-              { id: nextId++, kind: 'user', text: evt.texto, porVoz: true }
+              { id: nextId++, kind: 'user', text: evt.texto, porVoz: true, em: Date.now() }
             ])
             setBusy(true)
           } else {
@@ -145,13 +192,19 @@ function App({
             setItems((prev) => {
               const ultimo = prev[prev.length - 1]
               if (ultimo?.kind === 'note' && ultimo.text.startsWith('não entendi')) return prev
-              return [...prev, { id: nextId++, kind: 'note', text: 'não entendi — tente de novo' }]
+              return [
+                ...prev,
+                { id: nextId++, kind: 'note', text: 'não entendi — tente de novo', em: Date.now() }
+              ]
             })
           }
           break
 
         case 'nota':
-          setItems((prev) => [...prev, { id: nextId++, kind: 'note', text: evt.texto }])
+          setItems((prev) => [
+            ...prev,
+            { id: nextId++, kind: 'note', text: evt.texto, em: Date.now() }
+          ])
           break
 
         case 'panico':
@@ -161,7 +214,7 @@ function App({
           setActivity(null)
           setItems((prev) => [
             ...prev,
-            { id: nextId++, kind: 'note', text: 'pânico — tudo interrompido' }
+            { id: nextId++, kind: 'note', text: 'pânico — tudo interrompido', em: Date.now() }
           ])
           break
 
@@ -171,21 +224,14 @@ function App({
           setActivity(null)
           break
 
-        case 'contexto':
-          setContexto(evt.resumo)
-          break
-
-        case 'contexto-percebendo':
-          setPercebendoContexto(evt.ligado)
-          break
-
         case 'backup-feito':
           setItems((prev) => [
             ...prev,
             {
               id: nextId++,
               kind: 'note',
-              text: `cópia guardada de ${evt.arquivos.map((a) => a.split(/[\\/]/).pop()).join(', ')}`
+              text: `cópia guardada de ${evt.arquivos.map((a) => a.split(/[\\/]/).pop()).join(', ')}`,
+              em: Date.now()
             }
           ])
           break
@@ -204,10 +250,10 @@ function App({
                 kind: 'assistant',
                 text: evt.text,
                 done: false,
-                turno: turnoRef.current,
                 modelo: modeloRef.current,
                 esforco: esforcoRef.current,
-                ferramentas: [...ferramentasTurnoRef.current]
+                ferramentas: [...ferramentasTurnoRef.current],
+                em: Date.now()
               }
             ]
           })
@@ -238,7 +284,7 @@ function App({
         case 'tool-request':
           setItems((prev) => [
             ...prev,
-            { id: nextId++, kind: 'tool', request: evt.request, state: 'pending' }
+            { id: nextId++, kind: 'tool', request: evt.request, state: 'pending', em: Date.now() }
           ])
           break
 
@@ -280,7 +326,8 @@ function App({
                   id: nextId++,
                   kind: 'note',
                   text: evt.isError ? `Turno encerrado: ${evt.errorText}` : 'interrompido',
-                  error: evt.isError
+                  error: evt.isError,
+                  em: Date.now()
                 }
               ]
             }
@@ -296,12 +343,11 @@ function App({
           setActivity(null)
           setItems((prev) => [
             ...prev,
-            { id: nextId++, kind: 'note', text: evt.message, error: true }
+            { id: nextId++, kind: 'note', text: evt.message, error: true, em: Date.now() }
           ])
           break
       }
     })
-    transporte.pedirContexto()
     return unsubscribe
   }, [])
 
@@ -312,7 +358,7 @@ function App({
   function send(): void {
     const text = draft.trim()
     if (!text || busy) return
-    setItems((prev) => [...prev, { id: nextId++, kind: 'user', text }])
+    setItems((prev) => [...prev, { id: nextId++, kind: 'user', text, em: Date.now() }])
     setDraft('')
     setBusy(true)
 
@@ -323,90 +369,35 @@ function App({
     transporte.respondTool(id, approved)
   }
 
-  function novaConversa(): void {
-    // A memória em arquivo (perfil, diário, procedimentos) não é afetada —
-    // isto só encerra a sessão de conversa atual. A limpeza da tela em si
-    // vem do evento 'nova-conversa' (main → onEvent acima), que é a mesma
-    // via usada pelo arnês de testes — uma fonte só de verdade.
-    transporte.novaConversa()
-  }
-
   if (!visivel) return null
 
   const haPendencia = items.some((i) => i.kind === 'tool' && i.state === 'pending')
-  // Modo discreto só importa quando ela está de fato percebendo o PC — sem
-  // isso um "discreto" desligado ainda mostraria o LED aceso de um estado
-  // que ela já não está lendo (mesma guarda que o antigo chip do cabeçalho).
-  const discreto = percebendoContexto && !!contexto?.discreto
 
   return (
     <div className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden">
+      {/* G.13 item 1 (docs/G13-PALCO-NO-USO-REAL.md): ouvindo/voz/falar/
+          dispositivo/nova conversa/fechar mudaram de casa para o card O
+          AGORA, no trilho (Agente B) — aqui fica só a identidade (MIKOSHI) e
+          o único estado que este painel ainda precisa avisar sozinho: há
+          pendência esperando o Jean. O espaço à direita fica reservado —
+          é onde a próxima rodada põe as abas de conversa (item 7 do plano). */}
       <header
-        className="flex items-center justify-between gap-4 px-5 py-3"
+        className="flex items-center gap-3 px-5 py-3"
         style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
       >
-        <div className="flex items-baseline gap-3">
+        <div className="flex items-center gap-2">
           <h1
             className="mk-serigrafia"
             style={{ fontSize: '12px', opacity: 1, color: 'var(--mk-ciano)' }}
           >
             MIKOSHI
           </h1>
-          {turno > 0 && <span className="mk-pin">turno {turno}</span>}
-        </div>
-
-        {/* Ausente na mesa (sem `runtime` — ver comentário do tipo Props):
-            microfone, escuta contínua e captura do PC são sentidos do PC do
-            Jean, não da mesa (docs/G9-CABINE.md §4 9.5 — "nada de microfone,
-            nada de hover de janela"). */}
-        {runtime && onAbrirAjustes && (
-          <BarraVoz
-            estado={runtime.vozEstado}
-            detalhe={runtime.micErro ?? runtime.vozDetalhe}
-            micErro={runtime.micErro}
-            gravando={runtime.gravando}
-            falando={runtime.falando}
-            nivel={runtime.nivel}
-            mudo={runtime.mudo}
-            sentido={runtime.sentido}
-            nivelPc={runtime.nivelPc}
-            escuta={runtime.escuta}
-            transcritoParcial={runtime.transcritoParcial}
-            onAlternarGravacao={() => void runtime.alternarGravacao()}
-            onAlternarMudo={runtime.alternarMudo}
-            onAlternarEscuta={() => void runtime.alternarEscuta()}
-            onAbrirConfig={onAbrirAjustes}
+          <span
+            className={`mk-led ${haPendencia ? 'mk-led-laranja' : ''}`}
+            title={haPendencia ? 'há um pedido esperando sua confirmação' : 'sem pendências'}
           />
-        )}
-
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-1.5">
-            <span className={`mk-led ${runtime?.escuta ? 'mk-led-verde' : ''}`} />
-            <span className="mk-serigrafia">escuta</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className={`mk-led ${discreto ? 'mk-led-dourado' : ''}`} />
-            <span className="mk-serigrafia">discreto</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className={`mk-led ${haPendencia ? 'mk-led-laranja' : ''}`} />
-            <span className="mk-serigrafia">pendência</span>
-          </div>
-
-          <button
-            onClick={novaConversa}
-            title="Começa uma conversa nova. A memória (perfil, diário, procedimentos) continua intacta."
-            className="mk-chave mk-chave-fantasma flex items-center gap-1.5"
-          >
-            <IconeVassoura />
-            nova conversa
-          </button>
-          {onFechar && (
-            <button onClick={onFechar} title="Fechar" className="mk-chave mk-chave-fantasma">
-              <IconeFechar />
-            </button>
-          )}
         </div>
+        <div className="flex-1" />
       </header>
 
       <main className="flex-1 overflow-y-auto px-5 py-4">
@@ -420,8 +411,10 @@ function App({
           {items.map((item) => {
             switch (item.kind) {
               case 'user':
+                // Item 3 (G.13): o balão dele, com dia e hora embaixo,
+                // discreto e alinhado à direita como o próprio balão.
                 return (
-                  <div key={item.id} className="mikoshi-materializar flex justify-end">
+                  <div key={item.id} className="mikoshi-materializar flex flex-col items-end gap-1">
                     <div className="mk-balao flex items-start gap-1.5 whitespace-pre-wrap">
                       {item.porVoz && (
                         <span style={{ opacity: 0.6, marginTop: '2px' }}>
@@ -430,28 +423,24 @@ function App({
                       )}
                       <span>{item.text}</span>
                     </div>
+                    <span className="mk-pin" style={{ fontSize: '11px' }}>
+                      {formatarDiaHora(item.em)}
+                    </span>
                   </div>
                 )
-              case 'assistant':
+              case 'assistant': {
+                // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
+                // Painel), não um balão com rabicho — a coluna de 132px do
+                // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
+                // a mesma leitura de máquina agora é um rodapé de uma linha
+                // só, embaixo da prosa.
+                const etiquetas = etiquetasFerramentas(item.ferramentas)
+                const rodape = [formatarDiaHora(item.em), item.modelo?.replace(/^claude-/, '')]
+                  .filter((v): v is string => !!v)
+                  .concat(etiquetas)
                 return (
-                  <div key={item.id} className="mikoshi-materializar flex gap-4">
-                    <div
-                      className="mk-pin flex flex-none flex-col gap-0.5"
-                      style={{ width: '132px', paddingTop: '3px' }}
-                    >
-                      <span style={{ color: 'var(--mk-ciano)' }}>{item.turno}</span>
-                      {item.modelo && (
-                        <span>
-                          {item.modelo.replace(/^claude-/, '')}
-                          {item.esforco ? ` · ${item.esforco}` : ''}
-                        </span>
-                      )}
-                      {item.ferramentas.slice(0, 3).map((f, i) => (
-                        <span key={i}>{f}</span>
-                      ))}
-                      {item.duracaoMs != null && <span>{formatDuracao(item.duracaoMs)}</span>}
-                    </div>
-                    <div className="mk-fala min-w-0 flex-1">
+                  <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
+                    <div className="mk-fala">
                       <Markdown text={item.text} />
                       {!item.done && (
                         <span className="animate-pulse" style={{ color: 'var(--mk-ciano)' }}>
@@ -459,8 +448,26 @@ function App({
                         </span>
                       )}
                     </div>
+                    <div
+                      className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
+                      style={{ fontSize: '11px' }}
+                    >
+                      {rodape.map((parte, i) => (
+                        <span key={i}>
+                          {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                          {parte}
+                        </span>
+                      ))}
+                      {item.duracaoMs != null && (
+                        <span style={{ opacity: 0.6 }}>
+                          {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                          {formatDuracao(item.duracaoMs)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )
+              }
               case 'tool':
                 if (pendenciasForaDoChat) {
                   const rotulo =
@@ -476,11 +483,7 @@ function App({
                         ? 'var(--mk-verde)'
                         : 'var(--mk-ocioso)'
                   return (
-                    <div
-                      key={item.id}
-                      className="mikoshi-materializar flex items-center gap-2.5"
-                      style={{ marginLeft: '148px' }}
-                    >
+                    <div key={item.id} className="mikoshi-materializar flex items-center gap-2.5">
                       <span
                         className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
                       />
@@ -496,13 +499,14 @@ function App({
                   </div>
                 )
               case 'note':
+                // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
                 return (
                   <p
                     key={item.id}
                     className="mk-pin mikoshi-materializar text-center"
                     style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
                   >
-                    {item.text}
+                    <span style={{ opacity: 0.6 }}>{hora(item.em)}</span> · {item.text}
                   </p>
                 )
             }
@@ -564,7 +568,7 @@ function App({
 /**
  * O medidor de nível do rodapé (G.11 §3): seis barras de 4px, verdes
  * conforme `runtime.nivel` — apagadas em repouso, sem sidecar próprio (é a
- * mesma amostra que a BarraVoz do cabeçalho já lê).
+ * mesma amostra que O AGORA, no trilho, também lê).
  */
 function Medidor({ nivel, ativo }: { nivel: number; ativo: boolean }): React.JSX.Element {
   const alturas = [6, 10, 14, 18, 13, 8]

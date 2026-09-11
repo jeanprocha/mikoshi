@@ -2,14 +2,24 @@ import { useEffect, useRef, useState } from 'react'
 import type { ItemTrabalho } from '../../../shared/types'
 import { useTransporte } from '../transporte/useTransporte'
 
+/** As três seções do documento (G.13, docs/G13-PALCO-NO-USO-REAL.md item 10) — só as que existirem chegam preenchidas. */
+export type PartesDoc = { spec?: string; plano?: string; historico?: string }
+
 export type EstadoTrabalho = {
   /** O projeto que o espelho está acompanhando agora — null = nada rodou ainda nesta sessão da ilha. */
   apelido: string | null
   itens: ItemTrabalho[]
+  /** O `.md` inteiro (SPEC+Plano+Histórico já juntos) — mantido por compatibilidade (a mesa, G.12.2). */
   doc: string | null
+  /** O slug da pasta de atividade viva por trás do `doc` atual — discreto, no topo da aba DOCUMENTO. */
+  slug: string | null
+  /** SPEC/plano/histórico separados (G.13 item 10) — a aba DOCUMENTO mostra em seções, não o `.md` cru. */
+  partes: PartesDoc | null
   overview: string | null
   /** Chama sob demanda — a aba DISCOVERY só existe se o Jean clicar nela. */
   pedirOverview: () => void
+  /** A chave "atualizar" da aba DOCUMENTO — repete o mesmo pedido (o `.md` é append-only, sempre pode ter crescido). */
+  atualizarDoc: () => void
   interromper: () => void
   /** "Assumir" (docs/G7.8-PALCO.md §7.8.6) — fecha os painéis dela e abre o terminal retomando a mesma sessão. */
   assumirTerminal: () => void
@@ -39,6 +49,8 @@ export function useTrabalho(): EstadoTrabalho {
   const [apelido, setApelido] = useState<string | null>(null)
   const [itens, setItens] = useState<ItemTrabalho[]>([])
   const [doc, setDoc] = useState<string | null>(null)
+  const [slug, setSlug] = useState<string | null>(null)
+  const [partes, setPartes] = useState<PartesDoc | null>(null)
   const [overview, setOverview] = useState<string | null>(null)
   const apelidoRef = useRef(apelido)
 
@@ -51,6 +63,8 @@ export function useTrabalho(): EstadoTrabalho {
     setApelido(novoApelido)
     setItens([])
     setDoc(null)
+    setSlug(null)
+    setPartes(null)
     setOverview(null)
     transporte.pedirEspelhoTrabalho(novoApelido)
     transporte.pedirDocAtividade(novoApelido, 'atividade')
@@ -73,8 +87,13 @@ export function useTrabalho(): EstadoTrabalho {
             `[obs] trabalho:doc apelido=${evt.apelido} tipo=${evt.tipo} tamanho=${evt.markdown?.length ?? 0}`
           )
           if (evt.apelido !== apelidoRef.current) break
-          if (evt.tipo === 'atividade') setDoc(evt.markdown)
-          else setOverview(evt.markdown)
+          if (evt.tipo === 'atividade') {
+            setDoc(evt.markdown)
+            setSlug(evt.slug ?? null)
+            setPartes(evt.partes ?? null)
+          } else {
+            setOverview(evt.markdown)
+          }
           break
         case 'atividade':
           if (evt.resumo) {
@@ -98,9 +117,14 @@ export function useTrabalho(): EstadoTrabalho {
     apelido,
     itens,
     doc,
+    slug,
+    partes,
     overview,
     pedirOverview: () => {
       if (apelido) transporte.pedirDocAtividade(apelido, 'overview')
+    },
+    atualizarDoc: () => {
+      if (apelido) transporte.pedirDocAtividade(apelido, 'atividade')
     },
     interromper: () => {
       if (apelido) transporte.interromperTrabalho(apelido)

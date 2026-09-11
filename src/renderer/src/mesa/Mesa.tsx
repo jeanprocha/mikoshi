@@ -472,6 +472,9 @@ function MesaAutenticada({ onRecusado }: { onRecusado: () => void }): React.JSX.
               apelido={trabalho.apelido}
               trabalho={trabalho}
               onAssumir={trabalho.assumirTerminal}
+              // Arquivos da VPS são canal só-local (G.13, item 9) — a mesa
+              // na web nunca lista/lê o disco do PC do Jean pela rede.
+              mostrarVps={false}
             />
           ) : (
             <div className="mesa-vazio">

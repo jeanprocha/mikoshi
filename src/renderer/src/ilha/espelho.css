@@ -1,0 +1,405 @@
+/* ==========================================================================
+   O espelho de trabalho (G.13, docs/G13-PALCO-NO-USO-REAL.md itens 8-10) —
+   painel da esquerda do palco: EXECUÇÃO / DOCUMENTO / DISCOVERY / VPS.
+   Fonte única destas classes — a antiga `.ilha-espelho-*` de `ilha.css`
+   segue existindo (Agente D não mexe naquele arquivo) mas não é mais usada
+   por este componente; tudo aqui embaixo é `.mk-espelho-*`, novo, para não
+   disputar cascata com o que ficou para trás. A geometria do painel em si
+   (flex, overflow, borda, fundo) continua vindo de `.ilha-espelho`
+   (`ilha.css`/`mesa.css`) — este componente mantém essa classe no elemento
+   raiz de propósito, é o que faz caber tanto na ilha quanto na mesa sem
+   duplicar a moldura aqui.
+
+   Tokens: só `--mk-*` (DESIGN.md) — nenhuma cor literal nova. Raio 4-6px
+   (`--mk-raio-tecla`/`--mk-raio-painel`), sem sombra escura em controle
+   nenhum. Foco de teclado: nenhum reset de `outline` aqui — o anel ciano de
+   `:focus-visible` (assets/main.css) já cobre todo `<button>` deste arquivo.
+   ========================================================================== */
+
+/* --- Abas + assumir --- */
+
+.mk-espelho-abas {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--mk-painel-borda);
+}
+.mk-espelho-aba {
+  flex: 1;
+  padding: 10px 8px 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-family: var(--mk-dado);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--mk-ocioso);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+.mk-espelho-aba:hover {
+  color: var(--mk-rotulo);
+  background: var(--mk-tecla);
+}
+.mk-espelho-aba-ativa {
+  color: var(--mk-ciano);
+  border-bottom-color: var(--mk-ciano);
+}
+
+.mk-espelho-assumir {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 10px 14px;
+  border: none;
+  border-left: 1px solid var(--mk-painel-borda);
+  background: transparent;
+  font-family: var(--mk-prosa);
+  font-size: 12px;
+  color: var(--mk-discreto);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+.mk-espelho-assumir:hover {
+  color: var(--mk-ciano);
+  background: var(--mk-tecla);
+}
+
+/* --- O corpo: um scroll só, compartilhado pelas quatro abas --- */
+
+.mk-espelho-corpo {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+}
+
+.mk-espelho-vazio {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--mk-ocioso);
+}
+
+/* --- EXECUÇÃO (item 1) --- */
+
+.mk-espelho-execucao {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mk-espelho-hora {
+  margin-right: 6px;
+}
+
+/* 'inicio': um separador fino com a hora — nunca um bloco de texto. */
+.mk-espelho-separador {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.mk-espelho-separador-linha {
+  flex: 1;
+  height: 1px;
+  background: var(--mk-painel-borda);
+}
+
+/* 'texto': o protagonista da aba — prosa em destaque, hora discreta ao lado. */
+.mk-espelho-texto {
+  font-size: 14px;
+  color: var(--mk-texto);
+}
+
+.mk-espelho-fim {
+  color: var(--mk-verde);
+}
+.mk-espelho-estacionado {
+  color: var(--mk-discreto);
+}
+.mk-espelho-erro {
+  color: var(--mk-vermelho);
+}
+
+/* Ferramentas seguidas → uma linha de resumo, abre no clique. */
+.mk-espelho-grupo {
+  display: flex;
+  flex-direction: column;
+}
+.mk-espelho-grupo-resumo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  color: var(--mk-rotulo);
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.mk-espelho-grupo-resumo:hover {
+  background: var(--mk-tecla);
+  color: var(--mk-prata);
+}
+
+.mk-espelho-grupo-detalhe {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 4px 18px;
+  padding-left: 10px;
+  border-left: 1px solid var(--mk-painel-borda);
+}
+
+.mk-espelho-chamada {
+  display: flex;
+  flex-direction: column;
+}
+.mk-espelho-chamada-linha {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  margin: 0 -6px;
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.mk-espelho-chamada-linha:hover:not(:disabled) {
+  background: var(--mk-tecla);
+}
+.mk-espelho-chamada-linha:disabled {
+  cursor: default;
+}
+.mk-espelho-chamada-texto {
+  font-size: 12px;
+  color: var(--mk-ciano);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mk-espelho-saida {
+  margin: 2px 0 2px 0;
+  padding: 8px 10px;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-mostrador);
+  font-family: var(--mk-dado);
+  font-size: 12px;
+  color: var(--mk-rotulo);
+  white-space: pre-wrap;
+  overflow-x: auto;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.mk-espelho-saida-erro {
+  color: var(--mk-laranja);
+}
+
+/* --- DOCUMENTO (item 2) --- */
+
+.mk-espelho-documento {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mk-espelho-documento-cabecalho {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mk-espelho-slug {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mk-espelho-documento-atualizar {
+  margin-left: auto;
+}
+
+.mk-espelho-secao {
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-tecla);
+  overflow: hidden;
+}
+.mk-espelho-secao-cabecalho {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: var(--mk-tecla);
+  cursor: pointer;
+  text-align: left;
+}
+.mk-espelho-secao-cabecalho:hover {
+  background: var(--mk-tecla-borda);
+}
+.mk-espelho-secao-corpo {
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+/* --- Aba VPS (item 3) --- */
+
+.mk-espelho-vps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mk-espelho-vps-atalhos {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mk-espelho-vps-trilha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--mk-dado);
+  font-size: 11px;
+}
+.mk-espelho-vps-trilha-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.mk-espelho-vps-trilha-segmento {
+  padding: 2px 4px;
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  color: var(--mk-rotulo);
+  font-family: var(--mk-dado);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mk-espelho-vps-trilha-segmento:hover:not(:disabled) {
+  background: var(--mk-tecla);
+  color: var(--mk-ciano);
+}
+.mk-espelho-vps-trilha-segmento:disabled {
+  color: var(--mk-texto);
+  cursor: default;
+}
+.mk-espelho-vps-trilha-sep {
+  color: var(--mk-ferro);
+}
+
+.mk-espelho-vps-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mk-espelho-vps-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  color: var(--mk-prata);
+  cursor: pointer;
+  text-align: left;
+}
+.mk-espelho-vps-item:hover {
+  background: var(--mk-tecla);
+}
+.mk-espelho-vps-item-icone {
+  flex: none;
+  color: var(--mk-discreto);
+}
+.mk-espelho-vps-item-nome {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.mk-espelho-vps-item-tamanho,
+.mk-espelho-vps-item-data {
+  flex: none;
+}
+
+/* --- Visualizador de arquivo (item 3) --- */
+
+.mk-espelho-vps-arquivo {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+}
+.mk-espelho-vps-arquivo-cabecalho {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.mk-espelho-vps-arquivo-nome {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mk-espelho-vps-arquivo-corpo {
+  flex: 1;
+  min-height: 0;
+}
+
+.mk-espelho-vps-aviso {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--mk-discreto);
+}
+
+/* Código: número de linha fixo, texto rolando na horizontal por DENTRO da
+   própria caixa — a coluna de 380px do espelho nunca ganha uma barra
+   horizontal própria por causa de um arquivo com linha comprida. */
+.mk-espelho-vps-codigo-rolagem {
+  overflow-x: auto;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-mostrador);
+}
+.mk-espelho-vps-codigo {
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 100%;
+  padding: 8px 0;
+  font-family: var(--mk-dado);
+  font-size: 12px;
+}
+.mk-espelho-vps-codigo-linha {
+  display: flex;
+  padding: 0 10px;
+}
+.mk-espelho-vps-codigo-num {
+  flex: none;
+  width: 3.2em;
+  padding-right: 10px;
+  text-align: right;
+  color: var(--mk-ferro);
+  user-select: none;
+}
+.mk-espelho-vps-codigo-texto {
+  white-space: pre;
+  color: var(--mk-rotulo);
+}
