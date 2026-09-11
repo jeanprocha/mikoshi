@@ -82,7 +82,7 @@ As três ondas num roteiro só — vale para o app de verdade (`npm run dev`, ou
 
 ## 7. §7 — OOM do renderer (2026-09-11)
 
-**Uso diário passa a ser `npm run iniciar`** (typecheck + build de produção fresco + `electron-vite preview --skipBuild`, o mesmo `electron ./out/main/index.js` de sempre — `scripts/iniciar-mikoshi.vbs` já foi trocado para isto). `npm run dev` continua existindo, só para quando o Jean está vendo o código mudar ao vivo comigo. Decisão dele, no meio desta rodada: "essas medições de performance precisam rodar/existir apenas na VPS com as tarefas da Arquiteta; aqui no Windows precisa ser o mais leve possível."
+**Uso diário passa a ser `npm run iniciar`** (build da ponte + build de produção fresco + `electron-vite preview --skipBuild`, sem typecheck — isso é régua de commit, não de abrir o app; o mesmo `electron ./out/main/index.js` de sempre — `scripts/iniciar-mikoshi.vbs` já foi trocado para isto). `npm run dev` continua existindo, só para quando o Jean está vendo o código mudar ao vivo comigo. Decisão dele, no meio desta rodada: "essas medições de performance precisam rodar/existir apenas na VPS com as tarefas da Arquiteta; aqui no Windows precisa ser o mais leve possível."
 
 ### 7.1 O incidente
 
