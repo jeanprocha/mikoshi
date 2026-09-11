@@ -61,6 +61,13 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // Onboarding só lê o projeto (SSH/scp) e escreve em ~/Mikoshi/projetos/ —
   // nunca no próprio projeto.
   'mcp__mikoshi__onboarding_projeto',
+  // historico_do_projeto/ler_atividade (G.12.2, docs/G12-MEMORIA-DO-TRABALHO.md):
+  // uma ida SSH cada, sempre `cat`/`tail` de ~/atividades e ~/backlog — leitura
+  // pura, mesmo argumento de lerDocAtividadeViva/consultar_ambiente. `apelido` e
+  // `slug` passam por regex estrita (historicoProjeto.ts) antes de qualquer
+  // comando remoto ser montado, então não há texto de modelo cru no shell.
+  'mcp__mikoshi__historico_do_projeto',
+  'mcp__mikoshi__ler_atividade',
   // Só envia um sinal de parada — nunca escreve nem executa nada.
   'mcp__mikoshi__interromper_trabalho',
   // Escreve só em ~/Mikoshi/projetos/; a sessão remota que ela orquestra já

@@ -10,6 +10,8 @@ import { basename, join } from 'path'
 
 const MAX_CARACTERES_BLOCO = 16_000 // ~4 mil tokens
 const DIAS_DE_DIARIO = 3
+/** Teto da seção de memória do trabalho (G.12.3) — curta por construção (um arquivo por projeto, uma linha por atividade), mas com teto próprio para vários projetos não estourarem sozinhos o bloco inteiro. */
+const MAX_CARACTERES_PROJETOS = 4_000
 
 const PERFIL_INICIAL = `# Perfil do Jean
 
@@ -60,11 +62,15 @@ export type ResultadoEsquecer = { ok: boolean; removidas: number; arquivos: stri
  * perfil.md   — quem é o Jean, a máquina, preferências (cresce por bullets).
  * diario/     — um arquivo por dia, o que aconteceu/foi aprendido.
  * procedimentos/ — passo a passo de tarefas ensinadas, um arquivo por tarefa.
+ * projetos/   — a memória do trabalho (G.12.3): um `<apelido>.md` por projeto
+ *               remoto, regravado sozinho a cada aviso da arquiteta — não é
+ *               o modelo quem escreve aqui (ver memoriaTrabalho.ts).
  */
 export class MemoriaService {
   private perfilPath: string
   private diarioDir: string
   private procDir: string
+  private projetosDir: string
 
   /**
    * `aoEscrever` é o gancho de "uma mente" (docs/G9-CABINE.md, Fase 7a, item
@@ -83,8 +89,10 @@ export class MemoriaService {
     this.perfilPath = join(raiz, 'perfil.md')
     this.diarioDir = join(raiz, 'diario')
     this.procDir = join(raiz, 'procedimentos')
+    this.projetosDir = join(raiz, 'projetos')
     mkdirSync(this.diarioDir, { recursive: true })
     mkdirSync(this.procDir, { recursive: true })
+    mkdirSync(this.projetosDir, { recursive: true })
     if (!existsSync(this.perfilPath)) writeFileSync(this.perfilPath, PERFIL_INICIAL, 'utf8')
   }
 
@@ -132,18 +140,64 @@ export class MemoriaService {
         : '### Procedimentos conhecidos (leia o arquivo com sua ferramenta de leitura quando o assunto aparecer)\n' +
           procedimentos.map((p) => `- ${p.nome}: ${p.descricao} (arquivo: ${p.caminho})`).join('\n')
 
-    let bloco = [CABECALHO_MEMORIA, secaoPerfil, secaoDiario, secaoProcedimentos]
+    const secaoProjetos = this.carregarSecaoDeProjetos()
+
+    let bloco = [CABECALHO_MEMORIA, secaoPerfil, secaoDiario, secaoProcedimentos, secaoProjetos]
       .filter(Boolean)
       .join('\n\n')
 
     if (bloco.length > MAX_CARACTERES_BLOCO) {
-      // Primeiro corte: solta o diário, fica só perfil + índice de procedimentos.
-      bloco = [CABECALHO_MEMORIA, secaoPerfil, secaoProcedimentos].filter(Boolean).join('\n\n')
+      // Primeiro corte: solta o diário, fica perfil + índice de procedimentos + memória do trabalho.
+      bloco = [CABECALHO_MEMORIA, secaoPerfil, secaoProcedimentos, secaoProjetos].filter(Boolean).join('\n\n')
     }
     if (bloco.length > MAX_CARACTERES_BLOCO) {
       bloco = bloco.slice(0, MAX_CARACTERES_BLOCO) + '\n\n[…memória truncada por tamanho…]'
     }
     return bloco
+  }
+
+  /**
+   * G.12.3: `memoria/projetos/*.md` — a atividade viva e as últimas
+   * concluídas de cada projeto remoto, regravadas sozinhas a cada aviso da
+   * arquiteta (memoriaTrabalho.ts). Curto por construção; ainda assim tem
+   * teto próprio (`MAX_CARACTERES_PROJETOS`) para vários projetos não
+   * estourarem sozinhos o corte do bloco inteiro.
+   */
+  private carregarSecaoDeProjetos(): string {
+    const arquivos = this.listarArquivosDeProjeto()
+    if (arquivos.length === 0) return ''
+    let secao =
+      '### Memória do trabalho por projeto (regravada sozinha — não é o que você anotou com lembrar)\n' +
+      arquivos.map((a) => a.conteudo).join('\n')
+    if (secao.length > MAX_CARACTERES_PROJETOS) {
+      secao = secao.slice(0, MAX_CARACTERES_PROJETOS) + '\n[…memória do trabalho truncada por tamanho…]'
+    }
+    return secao
+  }
+
+  private listarArquivosDeProjeto(): Array<{ apelido: string; conteudo: string }> {
+    let arquivos: string[] = []
+    try {
+      arquivos = readdirSync(this.projetosDir).filter((f) => f.endsWith('.md'))
+    } catch {
+      return []
+    }
+    return arquivos
+      .sort()
+      .map((f) => ({ apelido: basename(f, '.md'), conteudo: this.lerSeExiste(join(this.projetosDir, f)) }))
+      .filter((a) => a.conteudo)
+  }
+
+  /** Regrava (por inteiro) a memória do trabalho de um projeto — chamado só por memoriaTrabalho.ts, nunca pelo modelo. */
+  escreverArquivoDeProjeto(apelido: string, conteudo: string): { arquivo: string } {
+    const caminho = join(this.projetosDir, `${apelido}.md`)
+    // Sem mudança, sem escrita: o boot regrava todo projeto remoto, e cada
+    // escrita dispara a sincronização com a VPS (`aoEscrever`) — regravar o
+    // mesmo texto só geraria idas SSH à toa.
+    if (existsSync(caminho) && readFileSync(caminho, 'utf8') === conteudo) return { arquivo: caminho }
+    writeFileSync(caminho, conteudo, 'utf8')
+    this.aoEscrever?.()
+    return { arquivo: caminho }
   }
 
   private ultimosDiasComDiario(qtd: number): Array<{ data: string; conteudo: string }> {

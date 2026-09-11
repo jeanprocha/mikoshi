@@ -10,10 +10,21 @@ import type { ContextoService } from './contexto'
 import { criarServidorEstrito } from './ferramentaEstrita'
 import { criarFerramentasCabine, type ConfirmarNaCabine } from './ferramentasCabine'
 import { criarFerramentasMemoria } from './ferramentasMemoria'
+import {
+  acharApelidoDoSlug,
+  apelidoValido,
+  clamparQuantas,
+  formatarHistoricoDoProjeto,
+  interpretarHistoricoBruto,
+  slugValido,
+  truncarConteudoDeAtividade,
+  type ArquivoDeAtividade
+} from './historicoProjeto'
 import type { IniciativasService } from './iniciativas'
 import type { Lembretes } from './lembretes'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
+import { atualizarMemoriaDeTrabalho } from './memoriaTrabalho'
 import { carregarContratos } from './metodologia'
 import type { MemoriaService } from './memoria'
 import type { PercepcaoService } from './percepcao'
@@ -337,6 +348,116 @@ export function criarFerramentas(
       ),
 
       tool(
+        'historico_do_projeto',
+        'Conta o que já foi feito num projeto: a atividade VIVA agora (título, estado, fase em curso) e as últimas atividades CONCLUÍDAS, mais recente primeiro — lidas de ~/atividades e ~/backlog na VPS. Use SEMPRE que o Jean perguntar "qual foi a última tarefa", "o que foi feito", "o que a arquiteta fez" ou algo parecido num projeto — NUNCA olhe git nem abra uma sessão no executor para responder isso: quem sabe o histórico de verdade é o backlog, e git log conta commits, não atividades. Só funciona para projeto remoto (é lá que existem ~/atividades e ~/backlog); projeto local não tem essa história.',
+        {
+          apelido: z.string().min(2).describe('Apelido do projeto registrado (veja listar_projetos).'),
+          quantas: z
+            .number()
+            .int()
+            .min(1)
+            .max(20)
+            .optional()
+            .describe('Quantas atividades concluídas trazer, da mais recente. Padrão 5, teto 20.')
+        },
+        async ({ apelido, quantas }) => {
+          if (!apelidoValido(apelido)) {
+            return {
+              content: [{ type: 'text' as const, text: `apelido inválido: "${apelido}" — só minúsculas, dígitos e hífen.` }],
+              isError: true
+            }
+          }
+          const projeto = projetos.obter(apelido)
+          if (!projeto) {
+            return { content: [{ type: 'text' as const, text: `Projeto "${apelido}" não registrado.` }], isError: true }
+          }
+          if (projeto.host === 'local') {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `"${apelido}" é um projeto local — atividades e histórico de trabalho (~/atividades, ~/backlog) só existem em projetos que rodam na VPS. Não há o que contar aqui.`
+                }
+              ]
+            }
+          }
+          const bruto = await projetos.buscarHistoricoBruto(projeto)
+          if (bruto === null) {
+            return {
+              content: [{ type: 'text' as const, text: `Não consegui acessar "${projeto.host}" por SSH agora.` }],
+              isError: true
+            }
+          }
+          const { viva, concluidas } = interpretarHistoricoBruto(bruto, apelido)
+          const texto = formatarHistoricoDoProjeto({
+            apelido,
+            viva,
+            concluidas: concluidas.slice(0, clamparQuantas(quantas))
+          })
+          return { content: [{ type: 'text' as const, text: texto }] }
+        }
+      ),
+
+      tool(
+        'ler_atividade',
+        'Lê um arquivo (SPEC.md, PLAN.md ou historico.md) de UMA atividade específica de um projeto — procura primeiro em ~/atividades (viva) e depois em ~/backlog (concluída). Use quando o Jean quiser o DETALHE de uma atividade que historico_do_projeto já te mostrou (o "slug" que aparece lá). Conteúdo longo vem truncado em ~12 mil caracteres.',
+        {
+          slug: z
+            .string()
+            .min(3)
+            .describe('O slug da atividade, como aparece em historico_do_projeto (ex.: "dkt-2026-09-08-alto-consumo-de-cpu").'),
+          arquivo: z.enum(['SPEC.md', 'PLAN.md', 'historico.md']).describe('Qual dos três arquivos ler.')
+        },
+        async ({ slug, arquivo }) => {
+          if (!slugValido(slug)) {
+            return {
+              content: [{ type: 'text' as const, text: `slug inválido: "${slug}" — só minúsculas, dígitos e hífen.` }],
+              isError: true
+            }
+          }
+          const apelido = acharApelidoDoSlug(slug, projetos.listar().map((p) => p.apelido))
+          if (!apelido) {
+            return {
+              content: [
+                { type: 'text' as const, text: `Não achei projeto registrado cujo apelido bata com o slug "${slug}".` }
+              ],
+              isError: true
+            }
+          }
+          const projeto = projetos.obter(apelido)
+          if (!projeto || projeto.host === 'local') {
+            return {
+              content: [
+                { type: 'text' as const, text: `"${apelido}" é um projeto local — atividades só existem em projetos na VPS.` }
+              ]
+            }
+          }
+          const achado = await projetos.lerArquivoDeAtividade(projeto, slug, arquivo as ArquivoDeAtividade)
+          if (!achado) {
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Não achei "${arquivo}" da atividade "${slug}" nem em ~/atividades nem em ~/backlog de "${projeto.host}".`
+                }
+              ],
+              isError: true
+            }
+          }
+          const { texto, truncado } = truncarConteudoDeAtividade(achado.conteudo)
+          const origem = achado.origem === 'viva' ? 'atividade viva' : 'backlog (concluída)'
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: `Lido de ${achado.pasta}/${arquivo} (${origem})${truncado ? ' — truncado' : ''}:\n\n${texto}`
+              }
+            ]
+          }
+        }
+      ),
+
+      tool(
         'onboarding_projeto',
         'Traz a documentação de um projeto registrado para cá: se ele já tem uma camada legada (.setup-boss ou docs/.IA), importa e reorganiza; senão, cria o esqueleto vazio de documentação. Só lê o projeto (por SSH ou disco) — não abre sessão nenhuma nele. Use quando o Jean pedir "faça o onboarding" de um projeto, ou quando registrar_projeto/listar_projetos mostrar que um projeto ainda não tem .IA aqui. Se já existir .IA para o apelido, recusa — avise o Jean que precisa apagar antes para refazer.',
         {
@@ -615,6 +736,15 @@ export function criarFerramentas(
               capricho ? MODELO_ARQUITETA_CAPRICHO : undefined,
               undefined,
               ultimaMensagemDoJean()
+            )
+            // G.12.3: registra a entrega sozinha — diário + memoria/projetos/<apelido>.md
+            // — sem depender de a Mikoshi lembrar de chamar `lembrar`. Nunca lança
+            // (memoriaTrabalho.ts trata a própria falha); `void` porque a resposta ao
+            // Jean não deveria esperar por uma ida SSH extra.
+            void atualizarMemoriaDeTrabalho(
+              { projetos, memoria, log },
+              apelido,
+              `[${apelido}] entregue à arquiteta: ${pedido.replace(/\s+/g, ' ').trim().slice(0, 160)}`
             )
             return { content: [{ type: 'text' as const, text: resultado }] }
           } catch (err) {

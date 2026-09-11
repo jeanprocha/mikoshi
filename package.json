@@ -52,6 +52,7 @@
     "test:conversa": "node scripts/testar-conversa.mjs",
     "test:autenticacao": "node scripts/testar-autenticacao.mjs",
     "test:mente": "node scripts/testar-mente.mjs",
+    "test:memoria-trabalho": "node scripts/testar-memoria-trabalho.mjs",
     "test:iniciativas": "node scripts/testar-iniciativas.mjs",
     "test:escuta": "node scripts/testar-escuta.mjs",
     "test:fim-de-turno": "node scripts/testar-fim-de-turno.mjs",

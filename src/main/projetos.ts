@@ -12,6 +12,13 @@ import {
 import { tmpdir } from 'os'
 import { dirname, join, posix as caminhoPosix } from 'path'
 import { promisify } from 'util'
+import {
+  construirScriptHistorico,
+  construirScriptLeituraAtividade,
+  interpretarSaidaLeituraAtividade,
+  type ArquivoDeAtividade,
+  type LeituraDeAtividade
+} from './historicoProjeto'
 import type { AuditLog } from './logger'
 
 const execFileAsync = promisify(execFile)
@@ -265,6 +272,53 @@ export class ProjetosService {
         maxBuffer: 20 * 1024 * 1024
       })
       return stdout.trim() ? stdout : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * G.12.2 (docs/G12-MEMORIA-DO-TRABALHO.md §12.2): UMA ida SSH que traz a(s)
+   * pasta(s) de `~/atividades/<apelido>-*` e `~/backlog/<apelido>-*` — quem
+   * interpreta o texto bruto é `interpretarHistoricoBruto`
+   * (historicoProjeto.ts), função pura, para o teste seco não precisar de
+   * SSH. `null` só quando não deu para falar com o host (SSH fora do ar,
+   * timeout) — pasta vazia dos dois lados é resultado válido (script sempre
+   * roda, mesmo sem match nenhum, ver `construirScriptHistorico`).
+   */
+  async buscarHistoricoBruto(projeto: Projeto): Promise<string | null> {
+    if (projeto.host === 'local') return null
+    try {
+      const { stdout } = await execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', projeto.host, construirScriptHistorico(projeto.apelido)],
+        { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }
+      )
+      return stdout
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * G.12.2: `SPEC.md`/`PLAN.md`/`historico.md` de UMA atividade — viva
+   * primeiro, backlog depois, a mesma ida SSH (`construirScriptLeituraAtividade`).
+   * `slug` já chega validado por `slugValido` (historicoProjeto.ts) — quem
+   * chama nunca deveria montar este script com um valor cru do modelo.
+   */
+  async lerArquivoDeAtividade(
+    projeto: Projeto,
+    slug: string,
+    arquivo: ArquivoDeAtividade
+  ): Promise<LeituraDeAtividade | null> {
+    if (projeto.host === 'local') return null
+    try {
+      const { stdout } = await execFileAsync(
+        'ssh',
+        ['-o', 'BatchMode=yes', projeto.host, construirScriptLeituraAtividade(slug, arquivo)],
+        { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }
+      )
+      return interpretarSaidaLeituraAtividade(stdout)
     } catch {
       return null
     }

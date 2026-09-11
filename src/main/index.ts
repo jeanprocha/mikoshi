@@ -44,6 +44,8 @@ import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
+import { formatarSecaoProjetos } from './historicoProjeto'
+import { atualizarMemoriaDeTrabalho } from './memoriaTrabalho'
 import { MiniaturaCabineService } from './miniaturaCabine'
 import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
 import { TunelCabine } from './tunelCabine'
@@ -1088,6 +1090,22 @@ ${aviso.texto}`,
         false,
         'arquiteta'
       )
+      // G.12.3 (docs/G12-MEMORIA-DO-TRABALHO.md §12.3): a memória do trabalho
+      // grava sozinha aqui — diário + memoria/projetos/<apelido>.md — sem
+      // depender de a Mikoshi lembrar de anotar depois de contar a novidade.
+      // `parada`/`vigia-*` ficam de fora de propósito: não são fim de
+      // atividade, e regravar o arquivo neles não traria nada novo.
+      if (aviso.tipo === 'concluida' || aviso.tipo === 'cancelada' || aviso.tipo === 'conflito') {
+        const rotuloDiario =
+          aviso.tipo === 'concluida' ? 'concluída' : aviso.tipo === 'cancelada' ? 'cancelada' : 'conflito no merge'
+        const titulo = aviso.atividade?.titulo ?? '(sem título)'
+        const resultadoCurto = aviso.texto.replace(/\s+/g, ' ').trim().slice(0, 160)
+        void atualizarMemoriaDeTrabalho(
+          { projetos, memoria, log: auditoria },
+          apelido,
+          `[${apelido}] ${rotuloDiario}: ${titulo} — ${resultadoCurto}`
+        )
+      }
     }
   })
   // Reata o que ficou rodando na VPS enquanto o app estava fechado (etapa 8.4,
@@ -1095,6 +1113,21 @@ ${aviso.texto}`,
   // abrir a Mikoshi tem que ser reencontrar o trabalho, não perdê-lo de vista.
   // Sem `await`: são idas ao servidor, e nada da abertura depende delas.
   void trabalho.reconectarTudo()
+
+  // G.12.3: no boot, atualiza `~/Mikoshi/memoria/projetos/<apelido>.md` de
+  // cada projeto remoto — sem `linhaDiario` (não é notícia, é só a memória
+  // ficar em dia com o que aconteceu enquanto o app estava fechado). Atraso
+  // inicial para não competir com o resto do boot por SSH, e escalonado por
+  // projeto para não abrir várias conexões de uma vez — nenhum `await` aqui,
+  // então nada disto atrasa a subida do app.
+  setTimeout(() => {
+    let atraso = 0
+    for (const projeto of projetos.listar()) {
+      if (projeto.host === 'local') continue
+      atraso += 5000
+      setTimeout(() => void atualizarMemoriaDeTrabalho({ projetos, memoria, log: auditoria }, projeto.apelido), atraso)
+    }
+  }, 20_000)
 
   // Primeira sincronização de "uma mente" do dia (docs/G9-CABINE.md §3, Fase
   // 6) — sem `await`: SSH fora do ar não pode travar o boot, e o log
@@ -1390,6 +1423,10 @@ ${aviso.texto}`,
         return linha ? `${linha} [${nota}]` : `[${nota}]`
       },
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
+      // G.12.1: a seção PROJETOS do prompt — lida a cada sessão nova, como a
+      // memória e a persona, para um projeto registrado no meio do dia já
+      // aparecer na próxima conversa sem reabrir o app.
+      resumoProjetos: () => formatarSecaoProjetos(projetos.listar()),
       emit: (evt) => {
         registrador?.observar(evt)
         acompanharTurno(evt)

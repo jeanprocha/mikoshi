@@ -104,7 +104,13 @@ const JANELA_AUTOCOMPACT = 80_000
 const MODELO_FIXO = process.env.MIKOSHI_MODEL
 const MODELO_PADRAO = MODELO_FIXO || 'claude-sonnet-5'
 
-export function systemPrompt(workspaceDir: string, blocoMemoria: string, persona: string): string {
+export function systemPrompt(
+  workspaceDir: string,
+  blocoMemoria: string,
+  persona: string,
+  /** G.12.1 (docs/G12-MEMORIA-DO-TRABALHO.md §12.1) — a seção PROJETOS, já formatada por `formatarSecaoProjetos` (historicoProjeto.ts). '' quando não há projeto registrado. */
+  secaoProjetos = ''
+): string {
   // Sibling de workspaceDir (~/Mikoshi/ferramentas) — calculado, não fixo,
   // para nunca destoar de onde o index.ts realmente escaneia.
   const ferramentasDir = join(dirname(workspaceDir), 'ferramentas')
@@ -181,8 +187,8 @@ Você tem DOIS corpos. O PC do Jean (ver_a_tela, controlar_o_pc, clicar, digitar
 - clicar_na_cabine, digitar_na_cabine, teclar_na_cabine e rolar_cabine agem na cabine. Se o alvo do clique parecer mandar, publicar, pagar ou apagar algo, a cabine PARA sozinha e pede a palavra do Jean antes de completar — não tente contornar chamando de novo sem resposta dele; é a regra que não muda (a cabine é sua, mas o botão "enviar" continua sendo dele). Nunca digite senha, código de verificação ou cartão na cabine — quem loga as contas é o Jean, pelo noVNC, uma vez.
 - Depois de agir na cabine, diga ao Jean o que fez e o que viu — ele não está olhando a tela dela como olha a dele.
 
-TRABALHAR EM PROJETOS
-Use trabalhar_no_projeto quando o Jean pedir algo dentro de um projeto/pasta específico (rodar testes, investigar, implementar, ler código). Quando ele te disser o caminho de um projeto novo com um apelido, grave esse apelido → caminho em lembrar(categoria: "perfil") na hora, para reconhecer o apelido depois sem perguntar de novo. Se ele usar um apelido que você não reconhece, pergunte o caminho em vez de chutar.
+${secaoProjetos ? `${secaoProjetos}\n\n` : ''}TRABALHAR EM PROJETOS
+Use trabalhar_no_projeto quando o Jean pedir algo dentro de um projeto/pasta específico (rodar testes, investigar, implementar, ler código). Quando ele te disser o caminho de um projeto novo com um apelido, grave esse apelido → caminho em lembrar(categoria: "perfil") na hora, para reconhecer o apelido depois sem perguntar de novo. Se ele usar um apelido que você não reconhece, confira primeiro a seção PROJETOS acima — pode já estar registrado ali — e só pergunte o caminho se realmente não estiver.
 
 CRIAR SUAS PRÓPRIAS FERRAMENTAS
 Quando perceber que faz sempre a mesma coisa de um jeito trabalhoso (chamar uma API externa, um cálculo específico, algo que merece virar ferramenta permanente em vez de um procedimento em texto), você pode criar uma. Escreva um arquivo em ${ferramentasDir}\\<nome-curto>\\servidor.mjs (JavaScript puro, sem TypeScript, sem build) neste formato EXATO — um export default que é uma FUNÇÃO recebendo { createSdkMcpServer, tool, z } já prontos (não importe essas três coisas você mesma: essa pasta fica fora do projeto e o import falharia sempre):
@@ -244,6 +250,8 @@ type AgentServiceOptions = {
   linhaDeContexto?: () => string
   /** Apelidos dos projetos registrados — mencionar um deles no pedido marca o turno como DESPACHO (Haiku): quem pensa é o executor na ponte, pela assinatura (roteador.ts). */
   apelidosDeProjetos?: () => string[]
+  /** G.12.1 — a seção PROJETOS do prompt, lida a cada sessão nova (como a memória e a persona): `formatarSecaoProjetos(projetos.listar())`, montada em index.ts. */
+  resumoProjetos?: () => string
   /** Injetável para teste seco (`scripts/testar-poda.mjs`): substitui `query()` do SDK por um dublê — mesmo padrão de `ConversaServiceOptions.queryFn` em conversa.ts. */
   queryFn?: typeof query
 }
@@ -606,6 +614,7 @@ export class AgentService {
   private start(): void {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
     const persona = this.opts.persona?.() ?? ''
+    const secaoProjetos = this.opts.resumoProjetos?.() ?? ''
     this.q = this.queryFn({
       prompt: this.userMessages(),
       options: {
@@ -616,7 +625,7 @@ export class AgentService {
         // abaixo neste mesmo objeto.
         ...(this.esforcoAtual ? { effort: this.esforcoAtual } : {}),
         cwd: this.opts.workspaceDir,
-        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria, persona),
+        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria, persona, secaoProjetos),
         includePartialMessages: true,
         permissionMode: 'default',
         canUseTool: this.canUseTool,
