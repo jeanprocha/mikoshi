@@ -20,6 +20,7 @@ O Jean (2026-09-11): "Revisar todo o frontend da Mikoshi, os cards, os botões, 
 | 4 | Marcar a aba de conversa aberta | `App.tsx`, `.mk-aba-ativa` | Hoje a diferença é fraca. Proposta: fundo Cartão, texto em Texto (não Prata), e um filete ciano de 2px na base — o mesmo vocabulário da linha de atividade selecionada. |
 | 5 | Arrastar conversa para um grupo | `PainelConversas` (dock) | Arrastar uma conversa e soltar sobre o cabeçalho de um grupo chama `agruparConversa`; soltar em "sem grupo" tira do grupo; alvo de soltura destacado em ciano enquanto arrasta. Teclado: um menu "mover para…" na linha, para não depender só do arrasto. |
 | 6 | FASES minimalista | `CardAtividades.tsx`, `LinhaDePassos.tsx` | Ver §3. |
+| 7 | O AGORA vira CONFIGURAÇÃO | `PainelAgora.tsx`, Ajustes | Pedido do Jean (2026-09-11): "mudar para configuração, ajustar melhor as coisas ali e avaliar as opções que essa aba pode ter". O que é estado (LED, há mm:ss, instrução da fase, ferramenta·modelo) sai da aba e vai para onde já se lê estado — o cabeçalho do chat; a aba fica só com o que se configura: escuta, voz, dispositivo, e o que o painel Ajustes carrega hoje, fundido aqui. As opções novas saem da auditoria (§1, item 11): o que já existe como configuração no processo principal e ainda não tem controle na tela. |
 
 ## 3. O card FASES, minimalista
 
