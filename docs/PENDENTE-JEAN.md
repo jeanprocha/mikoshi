@@ -49,7 +49,7 @@ Isso é contrato do projeto, não esquecimento: `~/Mikoshi/persona.md` e `/home/
   ```
 
   Mostra seção por seção o que a semente tem e o seu arquivo vivo não tem, sem alterar nada. Depois de olhar, `npm run persona -- --aplicar` acrescenta só o que falta, faz backup antes, e **nunca toca no que você editou** (seção que existe nos dois com texto diferente aparece no diff e fica como está, porque a decisão é sua). Sem isso, o backchannel continua mudo e a personalidade nova não vale.
-- [ ] **O contrato recortado** → `/home/jean/metodologia.md` na VPS. Veja o diff antes, sem aplicar nada: `node scripts/contar-instrucoes.mjs --diff-vps`.
+- [x] **O contrato recortado** → aplicado em `/home/jean/metodologia.md` na VPS em 2026-09-11 (backup em `~/metodologia.md.bak-2026-09-11`), com o ok do Jean; a semente em `~/mikoshi-ponte/metodologia.md` está igual ao vivo. `node scripts/contar-instrucoes.mjs --diff-vps` deve sair limpo (tirando fim de linha).
 
 ## 4. Contas, chaves e domínio
 
