@@ -25,6 +25,7 @@ import { diferencaDeResumos, eventosDoHistorico, mesclar } from './linhaDoTempo'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { Projeto, ProjetosService } from './projetos'
+import { RECONEXAO_MAX, backoffReconexao, type ServicoSsh } from './sshVps'
 
 const execFileAsync = promisify(execFile)
 const SSH_TIMEOUT_MS = 15_000
@@ -107,6 +108,8 @@ type Opcoes = {
   emit: (evt: MikoshiEvent) => void
   /** Backup para projeto LOCAL (mesma lixeira da conversa principal — o caminho já é do Windows). */
   lixeira: Lixeira
+  /** G.15 (a), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6: a conexão SSH persistente — substitui `execFileAsync('ssh', …)`/`spawn('ssh', …)`/`sshComEntrada` nos pontos migrados (ver o §6 do doc para a lista). */
+  servicoSsh: ServicoSsh
   /**
    * A arquiteta na VPS quer falar com o Jean (etapa 8.4b, §C).
    *
@@ -130,6 +133,15 @@ export type PerguntaDaArquiteta = {
   tipo: 'gate-plano' | 'pergunta'
   texto: string
   em?: string
+  /**
+   * G.15 (d), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: a frase que a
+   * arquiteta redigiu (campo `fraseParaOJean` de `aprovar_plano`/
+   * `perguntar_ao_jean`, arquiteta.ts) para a Mikoshi FALAR na hora, sem
+   * turno de modelo. Ausente numa sessão que ainda roda o bundle ANTERIOR a
+   * esta mudança — `aoPerguntar` (index.ts) cobre a ausência com um banco de
+   * frases fixas por tipo.
+   */
+  frase?: string
 }
 
 /**
@@ -159,6 +171,14 @@ export type AvisoDaArquiteta = {
   texto: string
   atividade?: { titulo: string; slug: string }
   em?: string
+  /**
+   * G.15 (d): a mesma ideia da `PerguntaDaArquiteta.frase` acima, do lado do
+   * aviso — `concluir_atividade`/`cancelar_atividade` mandam a delas;
+   * `parada` (o vigia) e `conflito` nunca mandam, porque não há modelo
+   * redigindo naquele instante — `aoAvisar` (index.ts) usa o banco de frases
+   * fixas nesses casos, e também quando falta por sessão antiga.
+   */
+  frase?: string
 }
 
 type LinhaPonte = (
@@ -208,7 +228,15 @@ type LinhaPonte = (
   /** Só no canal da arquiteta: o checklist mudou — é o que a dock mostra. */
   | { event: 'atividade'; resumo: ResumoAtividade }
   /** Só no canal da arquiteta: ela precisa do Jean e está esperando (§C). */
-  | { event: 'pergunta'; id: string; tipo: 'gate-plano' | 'pergunta'; texto: string; em?: string }
+  | {
+      event: 'pergunta'
+      id: string
+      tipo: 'gate-plano' | 'pergunta'
+      texto: string
+      em?: string
+      /** G.15 (d): a frase para falar na hora — ver o comentário de `PerguntaDaArquiteta.frase`. */
+      frase?: string
+    }
   /**
    * O PULSO do vigia (2026-09-04): sinal de vida de uma sessão que está
    * trabalhando. Não vem da sessão — vem do cron, de fora, e por isso existe
@@ -241,6 +269,8 @@ type LinhaPonte = (
       tipo: 'concluida' | 'cancelada' | 'parada' | 'conflito'
       texto: string
       atividade?: { titulo: string; slug: string }
+      /** G.15 (d): a frase para falar na hora — ver o comentário de `AvisoDaArquiteta.frase`. */
+      frase?: string
     }
   /** Só no canal da arquiteta (item 4): o recado do Jean foi anexado a um resultado de ferramenta. */
   | { event: 'recado-entregue'; texto: string }
@@ -465,10 +495,15 @@ function caminhosSessao(chave: string): CaminhosSessao {
   }
 }
 
-/** Espera antes de reabrir o `tail` que caiu com a sessão remota ainda viva. */
-const RECONEXAO_ESPERA_MS = 3000
-/** Teto de reaberturas seguidas — rede fora do ar não vira laço infinito de ssh. */
-const RECONEXAO_MAX = 40
+// G.15 (h), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6: a espera antes de
+// reabrir o `tail` que caiu (com a sessão remota ainda viva) e o teto de
+// reaberturas seguidas vieram de `sshVps.ts` — `RECONEXAO_MAX` (import
+// acima) e `backoffReconexao(tentativa)` trocaram o antigo
+// `RECONEXAO_ESPERA_MS` fixo (3000 ms) por um backoff exponencial com
+// jitter e teto de 15s, e o próprio `RECONEXAO_MAX` caiu de 40 para 12 —
+// ver o comentário de `backoffReconexao` em `sshVps.ts` para a conta de
+// por que o tempo até desistir fica na mesma ordem de grandeza com menos
+// tentativas.
 
 /**
  * O chão de uma sessão (docs/G8-MIKOSHI-SERVIDOR.md §5.3).
@@ -816,10 +851,9 @@ export class TrabalhoService {
     const promessa = (async (): Promise<void> => {
       try {
         const script = construirScriptAtividadesVivas(projeto.apelido)
-        const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
-          timeout: SSH_TIMEOUT_MS,
-          windowsHide: true,
-          encoding: 'utf8'
+        // G.15 (a): sobre a conexão persistente.
+        const { stdout } = await this.opts.servicoSsh.executar(projeto.host, script, {
+          timeoutMs: SSH_TIMEOUT_MS
         })
         const itens = interpretarAtividadesVivas(stdout, projeto.apelido)
         const escolhida = escolherAtividadeViva(itens)
@@ -1567,11 +1601,10 @@ export class TrabalhoService {
       // A pergunta e qualquer resposta velha somem: quem vai ouvir esta é a
       // sessão nova, pelo `respostaPrevia`, e deixar o arquivo de pergunta para
       // trás faria o vigia achar que ainda há alguém esperando o Jean.
-      await execFileAsync(
-        'ssh',
-        ['-o', 'BatchMode=yes', projeto.host, `rm -f ${c.pergunta} ${c.resposta}`],
-        { timeout: SSH_TIMEOUT_MS, windowsHide: true }
-      ).catch(() => undefined)
+      // G.15 (a): sobre a conexão persistente.
+      await this.opts.servicoSsh
+        .executar(projeto.host, `rm -f ${c.pergunta} ${c.resposta}`, { timeoutMs: SSH_TIMEOUT_MS })
+        .catch(() => undefined)
       this.perguntas.delete(projeto.apelido)
       // G.13 §9: a mesma pergunta que saiu do mapa não é mais um gate aberto
       // — o card AVISOS/a tela precisam saber na hora, não só na próxima
@@ -1618,11 +1651,10 @@ export class TrabalhoService {
   async perguntaPendente(projeto: Projeto): Promise<PerguntaDaArquiteta | null> {
     if (projeto.host === 'local') return null
     const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
-    const { stdout } = await execFileAsync(
-      'ssh',
-      ['-o', 'BatchMode=yes', projeto.host, `cat ${c.pergunta} 2>/dev/null || true`],
-      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
-    ).catch(() => ({ stdout: '' }))
+    // G.15 (a): sobre a conexão persistente.
+    const { stdout } = await this.opts.servicoSsh
+      .executar(projeto.host, `cat ${c.pergunta} 2>/dev/null || true`, { timeoutMs: SSH_TIMEOUT_MS })
+      .catch(() => ({ stdout: '' }))
     try {
       const p = JSON.parse(stdout)
       return p && typeof p.texto === 'string' ? (p as PerguntaDaArquiteta) : null
@@ -1643,11 +1675,10 @@ export class TrabalhoService {
   async avisoPendente(projeto: Projeto): Promise<AvisoDaArquiteta | null> {
     if (projeto.host === 'local') return null
     const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
-    const { stdout } = await execFileAsync(
-      'ssh',
-      ['-o', 'BatchMode=yes', projeto.host, `cat ${c.aviso} 2>/dev/null || true`],
-      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
-    ).catch(() => ({ stdout: '' }))
+    // G.15 (a): sobre a conexão persistente.
+    const { stdout } = await this.opts.servicoSsh
+      .executar(projeto.host, `cat ${c.aviso} 2>/dev/null || true`, { timeoutMs: SSH_TIMEOUT_MS })
+      .catch(() => ({ stdout: '' }))
     try {
       const a = JSON.parse(stdout)
       return a && typeof a.texto === 'string' ? (a as AvisoDaArquiteta) : null
@@ -1698,10 +1729,10 @@ export class TrabalhoService {
     void this.sincronizarAtividadesVivas(projeto.apelido)
     this.opts.aoAvisar?.(projeto.apelido, aviso)
     const c = caminhosSessao(chaveSessao(projeto.apelido, 'arquiteta'))
-    await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, `rm -f ${c.aviso}`], {
-      timeout: SSH_TIMEOUT_MS,
-      windowsHide: true
-    }).catch(() => undefined)
+    // G.15 (a): sobre a conexão persistente.
+    await this.opts.servicoSsh
+      .executar(projeto.host, `rm -f ${c.aviso}`, { timeoutMs: SSH_TIMEOUT_MS })
+      .catch(() => undefined)
   }
 
   /**
@@ -1731,22 +1762,20 @@ export class TrabalhoService {
     if (this.tailVigiasIniciado) return
     this.tailVigiasIniciado = true
 
-    const { stdout } = await execFileAsync(
-      'ssh',
-      ['-o', 'BatchMode=yes', HOST_VIGIAS, `cat ${VIGIAS_ENTREGUES_REMOTO} 2>/dev/null || echo 0`],
-      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
-    ).catch(() => ({ stdout: '0' }))
+    // G.15 (a): sobre a conexão persistente.
+    const { stdout } = await this.opts.servicoSsh
+      .executar(HOST_VIGIAS, `cat ${VIGIAS_ENTREGUES_REMOTO} 2>/dev/null || echo 0`, { timeoutMs: SSH_TIMEOUT_MS })
+      .catch(() => ({ stdout: '0' }))
     let linhas = Number(String(stdout).trim()) || 0
     let reaberturas = 0
 
     const marcarEntregue = (n: number): void => {
       // Perder esta marca (VPS caiu no meio, SSH falhou) só reentrega no
       // próximo boot — pior caso é um aviso repetido, nunca um silenciado.
-      void execFileAsync(
-        'ssh',
-        ['-o', 'BatchMode=yes', HOST_VIGIAS, `echo ${n} > ${VIGIAS_ENTREGUES_REMOTO}`],
-        { timeout: SSH_TIMEOUT_MS, windowsHide: true }
-      ).catch(() => undefined)
+      // G.15 (a): sobre a conexão persistente.
+      void this.opts.servicoSsh
+        .executar(HOST_VIGIAS, `echo ${n} > ${VIGIAS_ENTREGUES_REMOTO}`, { timeoutMs: SSH_TIMEOUT_MS })
+        .catch(() => undefined)
     }
 
     const abrir = (): void => {
@@ -1786,8 +1815,9 @@ export class TrabalhoService {
           this.opts.log.write('vigias-tail-desistiu', { motivo, reaberturas })
           return
         }
-        this.opts.log.write('vigias-tail-reconectando', { motivo, tentativa: reaberturas })
-        setTimeout(abrir, RECONEXAO_ESPERA_MS)
+        const esperaMs = backoffReconexao(reaberturas)
+        this.opts.log.write('vigias-tail-reconectando', { motivo, tentativa: reaberturas, esperaMs })
+        setTimeout(abrir, esperaMs)
       }
       proc.on('error', (err) => queda(String(err)))
       proc.on('exit', (code) => queda(`o tail dos vigias encerrou (código ${code})`))
@@ -2082,23 +2112,28 @@ export class TrabalhoService {
     if (texto) this.opts.log.write('trabalho-stderr', { apelido, texto: texto.slice(0, 1000) })
   }
 
-  /** `ssh host <script>` com o stdin alimentado por nós — o jeito de mandar KBs sem tocar na linha de comando. */
-  private sshComEntrada(host: string, script: string, entrada: string): Promise<string> {
-    return new Promise<string>((resolvePromise, rejectPromise) => {
-      const proc = spawn('ssh', ['-o', 'BatchMode=yes', host, script], { windowsHide: true })
-      let stdout = ''
-      let stderr = ''
-      proc.stdout?.on('data', (d: Buffer) => (stdout += d.toString()))
-      proc.stderr?.on('data', (d: Buffer) => (stderr += d.toString()))
-      proc.on('error', rejectPromise)
-      proc.on('close', (code) => {
-        if (code === 0) resolvePromise(stdout)
-        else rejectPromise(new Error(`ssh saiu com ${code}: ${(stderr || stdout).slice(0, 500)}`))
-      })
-      // EPIPE quando o script já decidiu OCUPADO e nem chegou no `cat`: não é erro nosso.
-      proc.stdin?.on('error', () => {})
-      proc.stdin?.end(entrada)
+  /**
+   * `ssh host <script>` com o stdin alimentado por nós — o jeito de mandar
+   * KBs sem tocar na linha de comando.
+   *
+   * G.15 (a), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6: sobre a conexão
+   * persistente (`this.opts.servicoSsh`) em vez de um `ssh.exe` novo por
+   * chamada — é o ponto central migrado (`responderArquiteta`,
+   * `executarDestacado`/`entregarAArquiteta` e `recado` chamam este método,
+   * então os três ganham de uma vez só). `SCP_TIMEOUT_MS` como teto — o
+   * `spawn` de antes não tinha teto nenhum, e o pedido que passa por aqui
+   * pode carregar dezenas de KB (`pedidoBase64`); 30s é folga generosa sobre
+   * o que uma escrita de stdin sobre conexão já viva leva de verdade.
+   */
+  private async sshComEntrada(host: string, script: string, entrada: string): Promise<string> {
+    const { stdout, stderr, codigo } = await this.opts.servicoSsh.executar(host, script, {
+      entrada,
+      timeoutMs: SCP_TIMEOUT_MS
     })
+    if (codigo !== 0) {
+      throw new Error(`ssh saiu com ${codigo}: ${(stderr || stdout).slice(0, 500)}`)
+    }
+    return stdout
   }
 
   /**
@@ -2208,28 +2243,24 @@ export class TrabalhoService {
           )
           return
         }
-        this.opts.log.write('trabalho-reconectando', { apelido, tentativa: reaberturas, motivo })
+        const esperaMs = backoffReconexao(reaberturas)
+        this.opts.log.write('trabalho-reconectando', { apelido, tentativa: reaberturas, motivo, esperaMs })
         setTimeout(() => {
           if (!finalizado) abrirTail()
-        }, RECONEXAO_ESPERA_MS)
+        }, esperaMs)
       }
 
       abrirTail()
     })
   }
 
-  /** A sessão tmux daquela chave ainda existe na máquina do projeto? */
+  /** A sessão tmux daquela chave ainda existe na máquina do projeto? G.15 (a): sobre a conexão persistente. */
   private async sessaoViva(projeto: Projeto, chave: string): Promise<boolean> {
     if (projeto.host === 'local') return false
-    const { stdout } = await execFileAsync(
-      'ssh',
-      [
-        '-o',
-        'BatchMode=yes',
-        projeto.host,
-        `tmux has-session -t '${nomeTmux(chave)}' 2>/dev/null && echo VIVA || echo MORTA`
-      ],
-      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8' }
+    const { stdout } = await this.opts.servicoSsh.executar(
+      projeto.host,
+      `tmux has-session -t '${nomeTmux(chave)}' 2>/dev/null && echo VIVA || echo MORTA`,
+      { timeoutMs: SSH_TIMEOUT_MS }
     )
     return stdout.trim() === 'VIVA'
   }
@@ -2258,11 +2289,10 @@ export class TrabalhoService {
     // que ela existe para consertar.
     const script = `if tmux has-session -t '${nomeTmux(chave)}' 2>/dev/null; then echo VIVA; elif [ -s ${c.jsonl} ] && [ ! -f ${c.visto} ]; then echo TERMINADA; else echo NADA; fi; wc -l < ${c.jsonl} 2>/dev/null || echo 0`
 
-    const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, script], {
-      timeout: SSH_TIMEOUT_MS,
-      windowsHide: true,
-      encoding: 'utf8'
-    }).catch(() => ({ stdout: 'NADA\n0' }))
+    // G.15 (a): sobre a conexão persistente.
+    const { stdout } = await this.opts.servicoSsh
+      .executar(projeto.host, script, { timeoutMs: SSH_TIMEOUT_MS })
+      .catch(() => ({ stdout: 'NADA\n0', stderr: '', codigo: null }))
     const [estado = 'NADA', contagem = '0'] = stdout.trim().split('\n')
     // Tudo que já estava escrito quando olhamos é história. O que chegar
     // depois, pelo `tail -F`, é notícia — e só notícia cobra atenção.
@@ -2296,10 +2326,10 @@ export class TrabalhoService {
         })
       )
       .finally(() => {
-        void execFileAsync('ssh', ['-o', 'BatchMode=yes', projeto.host, `touch ${c.visto}`], {
-          timeout: SSH_TIMEOUT_MS,
-          windowsHide: true
-        }).catch(() => {})
+        // G.15 (a): sobre a conexão persistente.
+        void this.opts.servicoSsh
+          .executar(projeto.host, `touch ${c.visto}`, { timeoutMs: SSH_TIMEOUT_MS })
+          .catch(() => {})
       })
 
     return estado === 'VIVA' ? 'viva' : 'terminada'
@@ -2569,7 +2599,11 @@ export class TrabalhoService {
           id: msg.id,
           tipo: msg.tipo,
           texto: msg.texto,
-          em: msg.em
+          em: msg.em,
+          // G.15 (d): ausente numa sessão que ainda roda o bundle anterior —
+          // `aoPerguntar` (index.ts) sabe cobrir a ausência com o banco de
+          // frases fixas.
+          ...(msg.frase ? { frase: msg.frase } : {})
         }
         this.opts.log.write('arquiteta-perguntou', {
           apelido: projeto.apelido,
@@ -2669,7 +2703,9 @@ export class TrabalhoService {
             tipo: msg.tipo,
             texto: msg.texto,
             atividade: msg.atividade,
-            em: msg.em
+            em: msg.em,
+            // G.15 (d): idem ao `case 'pergunta'` acima.
+            ...(msg.frase ? { frase: msg.frase } : {})
           })
         } else {
           this.registrarNoEspelho(projeto.apelido, {
@@ -2809,15 +2845,11 @@ export class TrabalhoService {
   private async pedirParadaRemota(projeto: Projeto, chave: string): Promise<void> {
     const c = caminhosSessao(chave)
     try {
-      await execFileAsync(
-        'ssh',
-        [
-          '-o',
-          'BatchMode=yes',
-          projeto.host,
-          `mkdir -p ${SESSOES_REMOTA} && touch ${c.interromper}`
-        ],
-        { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+      // G.15 (a): sobre a conexão persistente.
+      await this.opts.servicoSsh.executar(
+        projeto.host,
+        `mkdir -p ${SESSOES_REMOTA} && touch ${c.interromper}`,
+        { timeoutMs: SSH_TIMEOUT_MS }
       )
     } catch (err) {
       this.opts.log.write('trabalho-interromper-erro', {

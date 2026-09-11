@@ -148,7 +148,82 @@ Não é decisão minha — só a ordem que eu seguiria, pelo par ganho/custo:
 
 ---
 
+## 5. Execução — (d) a Arquiteta escreve a frase
+
+Decisão do Jean (2026-09-11), respondendo ao efeito colateral que o §3(d) apontava ("perde a paráfrase 'com as suas próprias palavras'"): "aceito o aviso da Arquiteta sem passar pelo modelo — e não tem como ajustar isso nela? Sempre que ela for entrar numa fase que precisa de ação minha, ela já gera a frase que precisa ser passada para mim." Ou seja: não um banco de frases fixas como ÚNICA saída, mas a própria arquiteta redigindo a frase, no instante em que decide parar — ela tem o contexto fresco; um banco por tipo fica de RESERVA, para quando não há frase nenhuma (sessão presa a um bundle anterior, ou os dois avisos que nunca tiveram modelo redigindo por perto).
+
+### O desenho
+
+1. **A Arquiteta escreve a frase.** As ferramentas que param esperando o Jean ou o avisam ganham um campo obrigatório `fraseParaOJean` (zod `string().min(15).max(240)`): `aprovar_plano` (o gate), `perguntar_ao_jean`, `concluir_atividade` e `cancelar_atividade`. A descrição do campo pede a frase em primeira pessoa, como se fosse a Mikoshi falando — sem markdown, sem jargão de ferramenta, com o essencial ANTES de abrir o plano/a pergunta. Ela viaja no JSON da pergunta/aviso (`frase`), ao lado do `texto` completo, e a ponte (`ponte-arquiteta.mjs`) leva o campo junto de `perguntar()`/`avisar()` até o `.pergunta.json`/`.aviso.json`. `parada` (o vigia de sessão sem progresso) e `conflito` (montado em código dentro de `executar_fases`) nunca mandam `fraseParaOJean` — não há modelo redigindo naquele instante — e caem no banco fixo.
+
+2. **O PC fala na hora, sem turno do modelo.** `aoPerguntar`/`aoAvisar` (`index.ts`) não chamam mais `enviarAoAgente(...)` para os seis tipos cobertos (`gate-plano`, `pergunta`, `concluida`, `cancelada`, `parada`, `conflito`): chamam `falar(frase, novoTurnoDeVoz())` direto, respeitando discreto/mudo pela MESMA régua dos lembretes (`canalDeFala()`, represando em `lembretesRepresados` durante reunião/tela cheia e soltando em `falarRepresados()` quando acaba — `falar()` confere `mudo` por conta própria nos dois braços). A `nota` do chat leva a frase curta; o texto completo por extenso vai para a aba AVISOS (`kind: 'aviso'`), que já existia para isto — não foi criado um tipo de item de chat "recolhido" novo porque nenhum já existente cobria essa forma, e o próprio item previa esse meio-termo. A triagem dos VIGIAS (`vigia-agora`/`vigia-pausa`/`vigia-suspeita`, G9-CABINE §4 9.4 — e-mail, WhatsApp, saúde do DKT) fica de fora desta etapa: nunca teve `fraseParaOJean` porque não há ferramenta da arquiteta ali, é um cron na VPS — continua pelo turno sintético de sempre.
+
+3. **O modelo fica sabendo pelo próximo turno, não por um turno próprio.** `linhaDeContexto` (dentro de `criarAgente`, `index.ts`) passa a incluir, enquanto houver pergunta aberta (`trabalho.gatesDoPlano()` para os gates, `trabalho.perguntaEmAberto(apelido)` de cada projeto para as perguntas comuns), uma linha por pergunta: "PERGUNTA ABERTA da arquiteta do `<apelido>` (`<tipo>`): `<texto até 600 chars>`. Se o Jean responder a isto, chame responder_a_arquiteta." A linha some sozinha quando a pergunta é respondida — `gatesDoPlano()` já exclui o que a TELA decidiu (mesmo antes do eco da VPS), e `perguntaEmAberto` limpa no `case 'resposta'` de `tratarLinha`. A montagem em si (o banco de frases, a linha de contexto, a decisão fala-direto-vs-represa) foi extraída pura para `src/main/fraseDaArquiteta.ts` — sem Electron, testável sozinha, no mesmo espírito de `costura.ts`/`especulacao.ts`.
+
+4. **Na VPS, `fs.watch` em vez de sleep** (a metade de (g) que toca os dois arquivos que esta etapa já estava mexendo): `perguntar()` em `ponte-arquiteta.mjs` e `observarSentinela()` (nos dois arquivos, `ponte-arquiteta.mjs` e `ponte-trabalho.mjs`) trocaram o `setInterval` de 700 ms fixo por `fs.watch` na pasta de sessões, reagindo assim que o arquivo aparece — o poll continua, só que como RESERVA a 5 s (`fs.watch` pode perder evento em alguns FS; a VPS aqui é disco local, risco baixo). Nunca lança o watch sobre uma pasta que ainda não existe (`existsSync` antes) — a pasta já nasce de um `mkdir -p ${SESSOES_REMOTA}` anterior (`trabalho.ts`, `garantirPonte`/`executarDestacado`), então na prática o `existsSync` é rede de segurança, não o caminho normal.
+
+5. **Compatibilidade.** Sessões da Arquiteta já em curso na VPS continuam no bundle ANTERIOR até reiniciar (`.pergunta.json`/`.aviso.json` sem `frase`) — o PC aceita: `pergunta.frase ?? sortearFraseDoBanco(...)` e `aviso.frase ?? sortearFraseDoBanco(...)` cobrem a ausência sem nunca chamar o modelo. **Passo de implantação manual (NÃO executado por esta atividade — decisão do Jean/coordenador, o `scp` da ponte é sempre manual):**
+
+   ```
+   npm run build:ponte
+   scp ponte/*.bundle.mjs ponte/ponte-arquiteta.mjs ponte/ponte-trabalho.mjs mikoshi:~/mikoshi-ponte/
+   ```
+
+### Território e o que ficou de fora
+
+Esta etapa mexeu em `src/main/arquiteta.ts` (schemas), `ponte/ponte-arquiteta.mjs` e `ponte/ponte-trabalho.mjs` (não-bundle), `src/main/index.ts` só em `aoPerguntar`/`aoAvisar`/`linhaDeContexto`, `src/main/trabalho.ts` só nos tipos `PerguntaDaArquiteta`/`AvisoDaArquiteta` e onde eles são lidos do JSON, `src/shared/types.ts` (aditivo — na prática não precisou de mudança nova: `GateDoPlano`/`MikoshiEvent.aviso` já tinham os campos necessários) e um arquivo novo, `src/main/fraseDaArquiteta.ts`. (a) SSH persistente e o resto de (g) (fora dos dois arquivos acima) são de outra frente, em paralelo — não tocados aqui.
+
+### Status
+
+Implementado e verificado nesta máquina (`npm run build:ponte`, `npm run typecheck`, `npx electron-vite build`, `npm run test:aviso-direto` — teste seco novo —, `test:gate-do-plano`, `test:memoria-trabalho`, `test:releitura`, todos passando; `npx eslint` sem erro nos arquivos tocados). **Não testado no app** — falta o roteiro do Jean: rodar uma atividade de verdade na VPS até um gate/aviso e ouvir a Mikoshi falar a frase sem esperar um turno, e confirmar que a implantação manual (passo 5 acima) não foi feita por esta atividade.
+
+---
+
+## 6. Execução — (a) conexão persistente
+
+*(plano escrito antes de mexer em código — autorizado pelo Jean em 2026-09-11; o resultado medido fica no fim desta seção.)*
+
+**O desenho:** `src/main/sshVps.ts` (novo) — `ServicoSsh`, uma conexão SSH viva por host sobre `ssh2` (1.17.0, Node puro, sem `cpu-features`/`nan` — as duas dependências nativas opcionais do pacote não entram na instalação). `executar(host, script, { entrada?, timeoutMs?, maxBuffer? })` abre a conexão na primeira chamada, mantém, e cada comando vira um canal `exec` sobre ela (custo ~RTT, não ~375 ms de handshake). Keepalive (15 s / 3 faltas), reconexão com backoff exponencial + jitter (1 s → 15 s de teto) e fila de comandos com teto (rejeita com erro claro se a fila encher durante uma reconexão longa). `fluxo(host, comando)` (o equivalente ao `tail -F`) existe e é testado, mas não está ligado ao `trabalho.ts` nesta rodada — ver "o que ficou de fora" abaixo.
+
+**Identidade e segurança:** `~/.ssh/config` e `~/.ssh/known_hosts` são lidos por um parser mínimo próprio (`analisarSshConfig`/`analisarKnownHosts`, funções puras, testadas com texto fixo) — nada de perguntar ao `ssh.exe`. Autenticação só por chave (`IdentityFile` do config, ou `id_ed25519`/`id_rsa` na ordem do OpenSSH — nunca senha, nunca agente, o mesmo `BatchMode=yes` de sempre, só que por construção). A identidade do HOST nunca é aceita às cegas: sem uma entrada em `known_hosts` para o host, a conexão recusa antes de tentar — a mesma régua que impede `StrictHostKeyChecking=no` hoje.
+
+**Os 12 pontos do §3(a), como saíram de verdade:**
+
+| Arquivo | Migrado para `ServicoSsh.executar` | Ficou em `ssh.exe`/`scp` |
+|---|---|---|
+| `trabalho.ts` | `sincronizarAtividadesVivasDeUmProjeto`, `responderArquiteta` (as duas idas — a de escrita normal e a limpeza de sessão morta), `perguntaPendente`, `avisoPendente`, `entregarAviso` (limpeza do `.aviso.json`), `recado`, `executarDestacado`/`entregarAArquiteta` (abertura da sessão destacada — o `sshComEntrada` central, agora um wrapper fino sobre `ServicoSsh`), `sessaoViva`, `reconectar` (status + `touch .visto`), `pedirParadaRemota` (o sentinela do `interromper`), `seguirVigias` (leitura/escrita do cursor do outbox) | `garantirPonte` (provisionamento: `mkdir`/`scp`/`chmod`/`npm install`/cron — roda pouquíssimas vezes por host, não é o gargalo medido no §1B), o `tail -F` de `seguirArquivo` E o de `seguirVigias` (ver abaixo), o terminal embutido (`ssh -tt`, território de `terminais.ts`) e o `assumir` (`wt.exe`) |
+| `arquivosVps.ts` | `listarVps`, `lerArquivoVps` | `lerDocumentoVps`, `statDocumentoParaDownload`, `baixarDocumentoVps` (o download é streaming direto para disco — ficou fora desta rodada por escopo, não por incompatibilidade técnica) |
+| `projetos.ts` | `lerNoHost`, `escreverNoHost` (via `rodarComStdin`) — os dois primitivos genéricos, usados por `lerIA`/`escreverIA` e pelo `onboarding` | `arrumarNoHost`, `buscarHistoricoBruto`, `lerArquivoDeAtividade`, `lerDocumentosDeAtividade`, `verificar`, `empurrarIA` |
+| `sincronizarMente.ts` | `ladoRemoto` inteiro — o `ssh()` de leitura/listagem E o `sshComEntrada` de escrita, os dois pontos que o `§3(a)` já contava | — |
+
+A tabela saiu mais generosa que a contagem original do §3(a) em `trabalho.ts` (o "6" contava por FUNÇÃO beneficiada, não por chamada — `responderArquiteta` sozinha tem duas idas SSH, por exemplo) — dobrei a régua para "toda ida SSH avulsa de uso corrente", excluindo só provisionamento (`garantirPonte`, roda raramente) e os dois `tail -F` (decisão deliberada, ver abaixo). `arquivosVps.ts`/`projetos.ts` ficaram mais conservadores de propósito: só os pontos que a prova real (abaixo) mede byte a byte, ou os dois primitivos mais genéricos — o resto continua em `ssh.exe` e pode migrar depois sem redesenhar nada (é o mesmo `ServicoSsh`).
+
+**O que ficou de fora, e por quê:** os dois `tail -F` (o da sessão destacada em `trabalho.ts#seguirArquivo`, e o do outbox dos vigias em `seguirVigias`) continuam em `spawn('ssh', …)`. `ServicoSsh.fluxo()` existe e tem canal `exec` de vida longa testado (`scripts/testar-ssh-vps.mjs`), mas plugar os DOIS `tail -F` de verdade — que hoje têm sua própria lógica de "a sessão continua viva?" (`sessaoViva`) entrelaçada com a reconexão — é o ponto mais sensível de todo o §3(a) (o próprio doc já apontava isso: "a conexão única cair derruba todos os canais de uma vez"), e não coube com segurança nesta rodada. A alavanca (h) (backoff exponencial + jitter + teto na reconexão do tail) entrou de qualquer jeito, useable independente da migração — ver abaixo.
+
+**A alavanca (h), de brinde:** `RECONEXAO_ESPERA_MS` fixo (3000 ms) virou `backoffReconexao()` (exportado de `sshVps.ts`, reusado por `seguirArquivo` E `seguirVigias`): 1 s → 2 s → 4 s → 8 s → 15 s (teto), com jitter de 50%-100% do nominal. `RECONEXAO_MAX` caiu de 40 para 12 — com o backoff fixo, 40 tentativas eram até 120 s no pior caso; com o novo, 12 tentativas somam até ~135 s nominais (o jitter só reduz) — mesma ordem de grandeza até desistir, com menos handshakes tentados à toa.
+
+**Números — antes/depois, prova real contra a VPS (só leitura, medida agora, 2026-09-11):**
+
+Rodada com `ServicoSsh`/`listarVps`/`lerArquivoVps` bundlados por esbuild (`ssh2` externo, resolvido do `node_modules` do repo — o mesmo caminho que `electron-vite build` usa) e executados sob o Node do próprio Electron (`ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron.exe`), contra `mikoshi` de verdade:
+
+| Comando | `ssh.exe` (mediana, medido de novo agora) | `ServicoSsh` (mediana) | Ganho |
+|---|---|---|---|
+| `true` | 406,8 ms (10×) | **87,7 ms** (10×; min 85,7, max 462,7 — o máximo é a 1ª chamada, pagando o handshake da conexão) | ~4,6× |
+| `cat` (mesmo arquivo do §1B) | ~402,5 ms (§1B) | **86,5 ms** (10×; min 84,0, max 88,6 — SEM a cauda do handshake, porque a conexão já estava de pé) | ~4,7× |
+
+O ganho por comando ficou MENOR que os "~12 ms de RTT" que o §3(a) projetava — a diferença (~75-85 ms) é o protocolo SSH em si por cima do TCP já aberto: abrir um canal `exec` novo é `CHANNEL_OPEN` → `CHANNEL_OPEN_CONFIRMATION` → `CHANNEL_REQUEST` (exec) → `CHANNEL_SUCCESS` → dados → `CHANNEL_EOF`/`CLOSE`, uma troca de várias mensagens SSH mesmo sem handshake de criptografia novo — a cada uma pagando o RTT de 12 ms medido no §1B. Ainda assim, ~87 ms contra ~400-407 ms é o ganho real: cada ida SSH avulsa (responder à arquiteta, ler um documento, checar uma pergunta pendente) fica ~4,6× mais rápida, todo dia.
+
+`lerArquivoVps`/`listarVps` (migrados) bateram byte a byte / entrada a entrada com o mesmo comando rodado por `ssh.exe` direto (arquivo de 1.345 bytes; listagem de `/home/jean`, 34 entradas depois de descontar os bloqueados por `caminhoVpsValido`).
+
+A reconexão foi provada DE VERDADE: `cliente.destroy()` no `ssh2.Client` interno (o mesmo efeito de a rede cair ou a VPS reiniciar), esperada a detecção, e um `executar()` novo — `ssh-conectado → ssh-caiu → ssh-conectado` no log, terminando em 136 ms, sem nenhuma intervenção manual.
+
+**Status: concluído.** Doze (e mais alguns, ver a nota acima da tabela) pontos migrados, `npm run test:ssh-vps` novo com 45 verificações (parsers, fila, backoff, timeout, stdin, fechar/reconectar — tudo com dublê), `test:arquivos-vps`/`test:mente`/`test:memoria-trabalho`/`test:releitura`/`test:atividades-vivas`/`test:gate-do-plano` continuam passando (os dois últimos sem precisar de `servicoSsh` — não exercitam os métodos migrados), `npm run typecheck` e `npx eslint` limpos nos arquivos tocados, `npx electron-vite build` confirma `ssh2` externalizado em `out/main/index.js` (um `require("ssh2")` só, nada do shim de `require` dinâmico do esbuild). Ficou de fora: os dois `tail -F` (documentado acima) — `ServicoSsh.fluxo()` está pronto para quando alguém migrar isso também.
+
+---
+
 ## Apêndice — comandos e scripts usados (para repetir depois)
+
+> Nota (G.15 (a), 2026-09-11): o cabeçalho "## Apêndice" tinha sumido daqui numa edição anterior desta mesma tarde (o conteúdo abaixo ficou órfão, sem título, entre as seções §6 e §7) — restaurado agora. O conteúdo em si não mudou.
 
 **Estatísticas dos logs (Node, sem dependências):**
 ```js
@@ -204,3 +279,44 @@ ssh -o BatchMode=yes mikoshi "grep -oE '^### .*\([0-9]{1,2}:[0-9]{2}\)' '/home/j
 - `ponte/ponte-trabalho.mjs:47` (mesma constante)
 - `src/main/mesa.ts:24` (porta 47822, PC); `ponte/conversa.sh:29` (porta 47822, VPS)
 - `src/main/arquiteta.ts:48,54` (`MODELO_PADRAO`/`MODELO_REVISOR`)
+
+---
+
+## 7. Execução — (0) instrumentação do contexto
+
+*(pedido pelo Jean em 2026-09-11: "faça a instrumentação" — da hipótese que ficou em aberto no §3(h)/§2 item 1: o tempo até o 1º token do modelo é o maior gargalo do documento inteiro (mediana 2,3–2,5 s, p90 5,5 s em haiku, até 19 s em opus), e `uso-contexto.tokens` (mediana ~50.900 de 80.000) é candidato razoável para explicar a cauda longa — mas o log de antes não tinha como emparelhar tamanho de contexto com latência DO MESMO turno.)*
+
+Decisão do Jean, de uma sessão anterior (histórico do projeto): medição de desempenho só na VPS; no Windows, o mais leve possível. Por isso esta rodada é **SÓ LOG** — campos a mais em eventos que já existiam (`turno`, `uso-contexto`, `turn-result`, `roteador`), **nenhum timer novo**, nenhum custo mensurável a mais no app rodando. Todo `Date.now()` novo está em cima de um callback que já disparava de qualquer jeito (o primeiro `stream_event` de conteúdo, o dequeue da mensagem, o hook `UserPromptSubmit`) — nunca um `setInterval`/`setTimeout` a mais. Quem soma, tira mediana/p90 e correlaciona é `scripts/analisar-turnos.mjs`, rodado à mão, fora do processo da Mikoshi.
+
+### 7.1 O id comum: `turnoId`
+
+Antes, `turno` (turno.ts), `uso-contexto` e `roteador` (agent.ts) eram linhas soltas no JSONL, sem nada que os ligasse ao MESMO turno — o próprio doc apontava isso como o motivo de não ter isolado a hipótese por medição própria (§3h). A correção reaproveita um id que já existia e já era único por turno: `novoTurnoDeVoz()` (`src/main/index.ts`), que o pipeline de voz (G.10.1) já usa para não misturar áudio de turnos diferentes. `enviarAoAgente()` (`index.ts:1231`) agora guarda o valor de retorno e passa para `registrador.iniciar(texto, origem, turnoId)` (`turno.ts:90`) e para `agent.send(texto, blocos, anexos, turnoId, inicioTurnoEm)` (`agent.ts:337`, novo 4º/5º parâmetro, opcional — todo `.send(texto)` de teste continua compilando sem tocar). Dentro de `AgentService`, o id viaja pela FILA (`queue`, `agent.ts:280`), não por um campo solto na classe — uma mensagem pode ser enfileirada antes da anterior terminar, e só `userMessages()` (`agent.ts:614`), ao desenfileirar de verdade, deveria trocar o "turno em andamento" (`turnoIdAtual`). `forcarModelo`/`aplicarRoteamento` (`agent.ts:402,441`) passam o mesmo id para o log `roteador`; `emitirUsoContexto` (`agent.ts:1055`) captura `turnoIdAtual` ANTES do `await` (é best-effort e assíncrono — sem isso, um turno rápido demais correria atrás e pegaria o id do PRÓXIMO turno).
+
+### 7.2 Tempo até o 1º token: `primeiroTokenMs`/`primeiraFerramentaMs`
+
+Os dois instantes já existiam em pontos diferentes do código — só faltava subtrair. `inicioTurnoEm` nasce em `enviarAoAgente()` (`index.ts:1262`), logo depois de `emitToRenderer({kind:'turno-iniciado'})` (o mesmo sinal que o HUD já usa para "pensando"). O primeiro conteúdo do turno (texto OU ferramenta) é marcado em `marcarPrimeiroConteudo()` (`agent.ts:912`), chamado do `stream_event` (`content_block_delta`/`text_delta` e `content_block_start`/`tool_use`) — só na PRIMEIRA vez por turno (`primeiroConteudoEm` é resetado a cada dequeue, `agent.ts:628`). No `result` do SDK, a subtração vira `primeiroTokenMs` (e `primeiraFerramentaMs`, só presente quando o primeiro conteúdo foi uma ferramenta, sem preâmbulo em texto — `agent.ts:985`), gravada em `turn-result` **e** em `turn-done` — este último é o que carrega o dado até `turno.ts`, porque `RegistradorDeTurno` só enxerga o que passa por `MikoshiEvent` (`emit: (evt) => registrador?.observar(evt)`, index.ts).
+
+### 7.3 Os quatro tokens do `result`, agora também no `turno`
+
+`entrada`/`saida`/`cacheEscrito`/`cacheLido` (`usage.input_tokens`/`output_tokens`/`cache_creation_input_tokens`/`cache_read_input_tokens` do SDK) já eram gravados em `turn-result` desde o G.10.5 — só que numa linha separada de `turno`, o registro humano-legível (pergunta/resposta/ferramentas/custo) que serve de unidade principal de análise. Agora os quatro viajam pelo mesmo `turn-done` até `turno.ts` (`finalizar()`, `turno.ts:137`) e ficam DENTRO do registro `turno`. `cacheLido` é a peça que decide a hipótese: se ele é alto e o 1º token ainda demora, o problema não é o TAMANHO do prompt — é outra coisa (rede, fila do próprio processo do Claude Code, etc.); se é baixo, o cache não está pegando e o prefixo do prompt está instável turno a turno.
+
+### 7.4 Anatomia do prompt, uma vez por sessão
+
+`registrarAnatomiaDoPrompt()` (`agent.ts:824`), chamado uma vez dentro de `start()` (uma vez por sessão de verdade do SDK — `start()` só roda de novo depois que a sessão anterior morre), grava o evento `prompt-anatomia` com o tamanho em CARACTERES de cada parte que `systemPrompt()` já monta: o total, o bloco de memória (e — via `MemoriaService.tamanhosDoBloco()`, `memoria.ts:160`, um método SÓ DE LEITURA, não muda nada do que `carregarBloco()` já fazia — perfil/diário/procedimentos/projetos SEPARADOS), a persona, a seção PROJETOS, o número de servidores MCP (`mikoshi` + ferramentas custom — servidores, não ferramentas individuais: o SDK não expõe a lista de tools antes da sessão existir, mesma limitação já documentada em `verificarDerivaDeEsforco`), e uma ESTIMATIVA de tokens (chars/3,5, dita explicitamente como aproximada no próprio campo — nunca a contagem real do tokenizer). `regrasFixasChars` é o resto do prompt depois de tirar as três partes interpoladas — a diferença, não uma medição direta (não tem como isolar o texto fixo sem duplicar `systemPrompt()` ali). Por turno, `contextoChars` (tamanho da `linhaDeContexto()` daquele turno, capturado no hook `UserPromptSubmit`, `agent.ts:767`) entra no `turno` — é o que muda a cada turno, ao contrário do resto do prompt, que é praticamente fixo dentro da sessão.
+
+### 7.5 `scripts/analisar-turnos.mjs`
+
+Roda fora do app, sem dependência nova (`node scripts/analisar-turnos.mjs` ou `npm run analisar:turnos -- [AAAA-MM-DD]`, padrão hoje). Lê `~/Mikoshi/logs/<data>.jsonl`, junta `turno` com `uso-contexto`/`roteador` do MESMO `turnoId` (`juntarPorTurno`), e imprime: (1) por modelo, N e mediana/p90 de `primeiroTokenMs`/`duracaoMs`; (2) a proporção de turnos com cache hit e a razão `cacheLido/entrada` mediana; (3) a correlação entre tokens (entrada, cache lido, e `contextoTotalTokens` do `uso-contexto`) e `primeiroTokenMs` — Spearman (rho, por RANK, não por valor — não supõe reta) mais uma tabela de buckets, para ver a tendência sem confiar só num coeficiente; (4) a anatomia do prompt da sessão; e (5) uma leitura automática da régua de decisão abaixo. Testado (`scripts/testar-analisar-turnos.mjs`, `npm run test:analisar-turnos`) contra amostras de estatística conhecida de cabeça, contra um fixture sintético com relação crescente construída de propósito (prova que o script DETECTARIA a correlação se ela existisse), e contra um log no formato de ANTES desta instrumentação (nenhum campo novo) — os três passam, e o terceiro confirma que o script não quebra nem imprime `NaN`/`undefined`, só avisa "sem dados… ainda" com elegância. Rodado contra os logs reais de 2026-09-10 e 2026-09-11 (antes de qualquer turno gerado com esta instrumentação): lê os dois sem erro, mostra N/mediana/p90 de `duracaoMs` por modelo (compatível com a tabela do §1A), e diz corretamente "sem dados de primeiro token/tokens/cache ainda" em todas as seções que dependem dos campos novos.
+
+### A régua de decisão da alavanca 0
+
+Aplicada automaticamente pelo script (`regraDeDecisao`), a partir da razão `cacheLido/entrada` (mediana) e de `primeiroTokenMs` (mediana geral):
+
+- **Sem dado de token/cache ainda** → precisa rodar a Mikoshi com esta instrumentação primeiro (nenhum turno de antes de 2026-09-11 tem os campos novos).
+- **`cacheLido/entrada` < 50% na mediana** → o cache NÃO está pegando. A alavanca é **estabilizar o PREFIXO do prompt** — algo cedo no system prompt ou no início do contexto está mudando turno a turno e invalidando o cache inteiro atrás daquele ponto (candidatos a investigar: `linhaDeContexto()`/`additionalContext`, que entra ANTES da mensagem do turno mas depois do prefixo cacheável; ou o bloco de memória mudando com frequência).
+- **`cacheLido/entrada` ≥ 50% mas `primeiroTokenMs` (mediana) > 2 s** → o cache pega, mas o 1º token ainda demora. A alavanca é o **TAMANHO do que muda por turno** (a parte NÃO cacheada — a mensagem do Jean, `additionalContext`, o histórico recente que ainda não foi podado), não o prefixo fixo.
+- **`cacheLido/entrada` ≥ 50% e `primeiroTokenMs` (mediana) ≤ 2 s** → neste recorte, "tamanho do contexto" não parece ser o gargalo — a instrumentação existe, mas a hipótese não se sustentou; olhar as outras alavancas do §3/§4 (SSH persistente, notificação da arquiteta sem modelo).
+
+### Status
+
+**Feito, testado a seco, não testado com o modelo real** (decisão explícita da tarefa: "NÃO faça prova com o modelo real, custa dinheiro"). `npm run typecheck`, `npx eslint` nos arquivos tocados (0 erros — só os avisos de fim de linha CRLF que já existiam no repo inteiro, em arquivos não tocados por esta tarefa também), `npx electron-vite build` e `npm run test:memoria-trabalho` passam depois da mudança; `npm run test:poda` e `npm run test:esforco` (que exercitam `AgentService`/roteador de perto) também. `npm run test:analisar-turnos` prova a matemática do script. Falta o único teste que só o Jean pode fazer: usar a Mikoshi de verdade por um dia (voz e texto, alguns turnos com ferramenta) e rodar `npm run analisar:turnos` — é o item que foi para `docs/PENDENTE-JEAN.md` §7.

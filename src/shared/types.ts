@@ -327,6 +327,33 @@ export type MikoshiEvent =
       durationMs: number
       isError: boolean
       errorText?: string
+      /**
+       * G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7) — instrumentação
+       * SÓ-LOG da hipótese "o tempo até o 1º token depende do tamanho do
+       * contexto por turno" (achado §3 h do doc). Todos os campos abaixo são
+       * opcionais e best-effort: nascem em `agent.ts` (`handle()`), viajam
+       * por este MESMO evento até `turno.ts` (`RegistradorDeTurno.observar`)
+       * para irem juntos no registro `turno` do log — é a forma mais simples
+       * de fazer o dado chegar lá sem um segundo canal, já que o registrador
+       * só enxerga o que passa por `MikoshiEvent`.
+       *
+       * `turnoId` é o mesmo id de `novoTurnoDeVoz()` (index.ts) — o "id
+       * comum" que falta hoje para juntar `turno`/`uso-contexto`/`roteador`/
+       * `turn-result` do MESMO turno no log (sem ele não dá para
+       * correlacionar tokens com latência, achado do doc).
+       */
+      turnoId?: string
+      /** Instante do primeiro conteúdo do turno (texto OU ferramenta) menos o instante de `enviarAoAgente` (`turno-iniciado`) — a métrica central da hipótese "alavanca 0". */
+      primeiroTokenMs?: number
+      /** Igual a `primeiroTokenMs`, só presente quando o PRIMEIRO conteúdo foi uma chamada de ferramenta (sem preâmbulo em texto) — distingue "pensando o que responder" de "decidindo qual ferramenta chamar". */
+      primeiraFerramentaMs?: number
+      /** `usage.input_tokens`/`output_tokens`/`cache_creation_input_tokens`/`cache_read_input_tokens` do `result` do SDK — os mesmos 4 já gravados em `turn-result`, repetidos aqui para o registro `turno` não depender de outra linha do log. `cacheLido` é a peça-chave: alto e o 1º token ainda demora, o problema não é o tamanho do prompt. */
+      entrada?: number
+      saida?: number
+      cacheEscrito?: number
+      cacheLido?: number
+      /** Tamanho em caracteres da `linhaDeContexto()` deste turno (hook `UserPromptSubmit`) — estimativa de tokens é chars/3,5, feita pelo script de análise, nunca aqui. */
+      contextoChars?: number
     }
   | { kind: 'error'; message: string }
   /**
@@ -339,7 +366,13 @@ export type MikoshiEvent =
    * limite contra o qual a poda automática já compara, não o `maxTokens` cru
    * do modelo — é essa janela que decide quando a Mikoshi esquece).
    */
-  | { kind: 'uso-contexto'; tokens: number; janela: number }
+  | {
+      kind: 'uso-contexto'
+      tokens: number
+      janela: number
+      /** G.15 (0) — mesmo `turnoId` de `turn-done`, para correlacionar no log (ver comentário de `turn-done` acima). */
+      turnoId?: string
+    }
   /** Mensagem enviada ao agente (texto, voz ou teste) — o HUD mostra "pensando" a partir daqui, antes do primeiro token. */
   | { kind: 'turno-iniciado' }
   /** Ouviu o próprio nome na escuta contínua — o pulso de "oi?" do HUD. */

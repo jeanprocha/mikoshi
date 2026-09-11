@@ -83,3 +83,4 @@ Isso é contrato do projeto, não esquecimento: `~/Mikoshi/persona.md` e `/home/
 - [ ] **Se ela começar a responder a si mesma**, é o filtro de eco: o limiar foi medido contra a voz nova e baixado para 0,65, mas a voz mudou hoje e o full-duplex é novo.
 - [ ] **`npm run test:situacionais` na VPS**: três sub-casos ficam pulados no Windows por dependerem de `/bin/sh`.
 - [ ] **O vigia do DKT leu 28 linhas de erro** no log de homologação na primeira passada e virou linha de base. Confira se esse nível é normal lá.
+- [ ] **G.15 (0) — instrumentação do contexto** (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7): depois de um dia de uso normal (voz e texto, alguns turnos com ferramenta), rode `npm run analisar:turnos` e me mande a saída — é o que confirma ou derruba a hipótese "o tamanho do contexto por turno é o que segura o 1º token do modelo" e diz qual das duas metades da alavanca 0 vale a pena mexer (estabilizar o prefixo do prompt, ou cortar o que muda por turno).

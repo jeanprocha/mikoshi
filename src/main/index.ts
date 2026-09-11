@@ -52,6 +52,13 @@ import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService, turnoSinteticoDecisaoDoPlano, validarDecisaoDoPlano } from './trabalho'
+import { ServicoSsh, definirServicoSshPadrao, fecharServicoSshPadrao } from './sshVps'
+import {
+  canalDeFala,
+  linhaDePerguntaAberta,
+  sortearFraseDoBanco,
+  type PerguntaAbertaParaContexto
+} from './fraseDaArquiteta'
 import {
   formatarDocumentosAtividade,
   formatarSecaoProjetos,
@@ -1239,15 +1246,22 @@ function enviarAoAgente(
   ferramentaNesteTurno = false
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
-  novoTurnoDeVoz()
+  // G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7): o `turnoId` que
+  // faltava para correlacionar `turno`/`uso-contexto`/`roteador`/`turn-result`
+  // do MESMO turno no log — reaproveitado de `novoTurnoDeVoz()` (já existia,
+  // já é único por turno; §0.3.2 pede não criar um segundo id).
+  const turnoId = novoTurnoDeVoz()
   const textoParaRegistro = texto + resumoDeAnexos(anexos)
   mensagemDoTurno = origem === 'jean' ? textoParaRegistro : ''
   turnoAtualPorVoz = porVoz
   reconhecimentoFaladoNesteTurno = false
   limparTimerReconhecimento()
-  registrador?.iniciar(textoParaRegistro, origem)
+  registrador?.iniciar(textoParaRegistro, origem, turnoId)
   // Antes de qualquer text-delta chegar — é o sinal que o HUD usa para "pensando".
   emitToRenderer({ kind: 'turno-iniciado' })
+  // G.15 (0): instante de ENVIAR ao agente — a base de `primeiroTokenMs`
+  // (agent.ts soma o delta até o primeiro conteúdo do turno).
+  const inicioTurnoEm = Date.now()
   const marcado = porVoz ? texto + MARCADOR_VOZ + (urgente ? MARCADOR_URGENTE : '') : texto
   if (anexos && anexos.length > 0) {
     // G.13 §10: cópia em disco primeiro (o caminho entra nos blocos, para ela
@@ -1257,10 +1271,12 @@ function enviarAoAgente(
     agent?.send(
       marcado,
       blocos,
-      anexos.map((a) => ({ nome: a.nome, mime: a.mime, tamanho: a.tamanho }))
+      anexos.map((a) => ({ nome: a.nome, mime: a.mime, tamanho: a.tamanho })),
+      turnoId,
+      inicioTurnoEm
     )
   } else {
-    agent?.send(marcado)
+    agent?.send(marcado, undefined, undefined, turnoId, inicioTurnoEm)
   }
 }
 
@@ -1349,8 +1365,18 @@ app.whenReady().then(async () => {
   // O briefing da manhã (docs/G9-CABINE.md §4 9.7) — mesmo padrão de
   // ReflexaoDiaria (Haiku barato, estado marcado ANTES da chamada).
   const briefing = new BriefingManha({ iniciativas, log: auditoria })
+  // G.15 (a), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §6 (autorizado pelo Jean
+  // em 2026-09-11): a conexão SSH persistente com a VPS — uma por host,
+  // aberta na primeira ida e mantida, no lugar de um `ssh.exe` novo por
+  // comando (~375 ms de handshake medidos no §1B do doc). Instanciada aqui,
+  // uma vez, e injetada em quem recebe por construtor
+  // (`ProjetosService`/`TrabalhoService`); `arquivosVps.ts`/
+  // `sincronizarMente.ts` (funções livres, chamadas fora deste ponto) usam o
+  // padrão compartilhado (`definirServicoSshPadrao`, ver `sshVps.ts`).
+  const servicoSsh = new ServicoSsh({ log: auditoria })
+  definirServicoSshPadrao(servicoSsh)
   // Projetos que ela trabalha pelo Claude Code (G.7) — registro + .IA por projeto.
-  const projetos = new ProjetosService(baseDir, auditoria)
+  const projetos = new ProjetosService(baseDir, auditoria, servicoSsh)
   // Terminal embutido na dock do chat (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md)
   // — duas sessões (local/vps) por pseudo-terminal. `emitSoJanela`, nunca
   // `emitToRenderer`: bytes de um shell não podem passar pela mesa na web
@@ -1377,20 +1403,37 @@ app.whenReady().then(async () => {
     projetos,
     lixeira,
     emit: emitToRenderer,
+    // G.15 (a): a mesma conexão persistente instanciada acima.
+    servicoSsh,
     // A arquiteta mora na VPS desde a 8.4b e não tem como falar com o Jean
     // sozinha — "alcançar o Jean" é papel da Mikoshi local (§0.6.3: ela vira
-    // interface, roteadora e MENSAGEIRA). Aqui a pergunta vira nota no chat e
-    // um turno da conversa, que é o que faz ele ver mesmo se estiver noutra
-    // coisa. Ela continua parada esperando; nada expira.
+    // interface, roteadora e MENSAGEIRA).
+    //
+    // G.15 (d), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5 (decisão do Jean,
+    // 2026-09-11): até aqui, a pergunta virava nota no chat E um turno
+    // SINTÉTICO da conversa (`enviarAoAgente`, abaixo) — pagando de novo a
+    // mesma distribuição de latência de um turno de voz (mediana ~2,3-2,7s,
+    // p90 pode passar de 5s) só para parafrasear um aviso de template.
+    // Agora quem escreve a frase é a PRÓPRIA arquiteta, no instante em que
+    // decide parar (`fraseParaOJean`, arquiteta.ts — `aprovar_plano`/
+    // `perguntar_ao_jean`) — o PC só FALA, sem turno nenhum. A pergunta
+    // continua parada esperando; nada expira.
     aoPerguntar: (apelido, pergunta) => {
-      const rotulo = pergunta.tipo === 'gate-plano' ? 'quer o seu ok no plano' : 'tem uma pergunta'
-      emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
-      // G.13 item 2 (docs/G13-PALCO-NO-USO-REAL.md): a MESMA notícia, curta e
-      // humana, pelo canal que o card AVISOS lê — a `nota` acima é só o chat.
+      // Sem `frase` (sessão presa a um bundle anterior a esta etapa): o
+      // banco fixo por tipo cobre a ausência — nunca chama o modelo para
+      // isso (ver o comentário de `sortearFraseDoBanco`).
+      const frase = pergunta.frase ?? sortearFraseDoBanco(pergunta.tipo, apelido)
+      // O item de chat "recolhido" que a §5 item 2 pede não existe como tipo
+      // à parte (checado: `ChatItem`/`MikoshiEvent` em shared/types.ts não
+      // têm um "texto completo, escondido atrás da frase curta") — cai no
+      // meio-termo que o próprio item 2 prevê: a `nota` leva a frase curta
+      // para o chat, e o texto por extenso vai para a aba AVISOS logo
+      // abaixo, que já existe para isto.
+      emitToRenderer({ kind: 'nota', texto: frase })
       emitToRenderer({
         kind: 'aviso',
         tipo: 'arquiteta',
-        texto: `A arquiteta do ${apelido} ${rotulo}`,
+        texto: pergunta.texto.slice(0, 4000),
         apelido,
         em: Date.now(),
         // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano ganha
@@ -1399,55 +1442,76 @@ app.whenReady().then(async () => {
         ...(pergunta.tipo === 'gate-plano' ? { acao: 'gate-plano' as const } : {})
       })
       abrirChat()
-      enviarAoAgente(
-        `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" parou e ${rotulo}. ` +
-          `Mostre isto ao Jean com as suas palavras e ESPERE a resposta dele — não responda por ele. ` +
-          `Quando ele responder, chame responder_a_arquiteta.
-
-${pergunta.texto}`,
-        false,
-        'arquiteta'
-      )
+      // G.15 (d) item 2: fala na hora, ou represa para quando o discreto
+      // acabar — a MESMA régua dos lembretes (`onMudancaDiscreto`/
+      // `falarRepresados`, mais abaixo). `falar()` confere `mudo` por conta
+      // própria nos dois braços, então não se repete a checagem aqui.
+      if (canalDeFala(contexto?.discreto ?? false) === 'represar') {
+        lembretesRepresados.push(frase)
+      } else {
+        escuta?.registrarFalaIniciada(frase, Date.now())
+        void falar(frase, novoTurnoDeVoz())
+      }
+      // O modelo fica sabendo no PRÓXIMO turno, não por um turno próprio —
+      // `linhaDeContexto` (criarAgente, mais abaixo) inclui a pergunta
+      // aberta enquanto ela existir (item 3 do §5).
     },
     // O outro lado do mesmo canal (item 2 de docs/PONTOS-FRACOS-ARQUITETA.md):
-    // quando ela CONCLUI (ou o vigia vê que a sessão parou de andar), nada
-    // avisava ninguém — a pasta migrava para `~/backlog/` e o Jean só descobria
-    // ao abrir o app e reparar na falta. Segue o `aoPerguntar` à risca, com uma
-    // diferença de propósito: aqui NÃO se espera resposta. É notícia, não gate.
+    // quando ela CONCLUI (ou fica sem progresso), nada avisava ninguém — a
+    // pasta migrava para `~/backlog/` e o Jean só descobria ao abrir o app e
+    // reparar na falta. Segue o `aoPerguntar` à risca, com uma diferença de
+    // propósito: aqui NÃO se espera resposta. É notícia, não gate.
     aoAvisar: (apelido, aviso) => {
-      const rotulo =
-        aviso.tipo === 'concluida'
-          ? 'concluiu a atividade'
-          : aviso.tipo === 'cancelada'
-            ? 'cancelou a atividade'
-            : aviso.tipo === 'conflito'
-              ? // Notícia, não pedido: ela já vai resolver com uma fase nova. O
-                // Jean fica sabendo que aprovou como independentes duas fases
-                // que não eram — antes, isso só aparecia diluído na deriva.
-                'teve duas fases colidindo no merge'
-              : 'está parada sem progresso'
-      emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
-      // G.13 item 2: `vigia-*` vira tipo 'vigia' no card AVISOS; o resto
-      // (concluida/cancelada/parada/conflito) é 'arquiteta' — a mesma
-      // régua do plano. O título da atividade entra quando há um, para o
-      // card não ficar só com o apelido do projeto.
+      // A triagem dos VIGIAS (vigia-agora/pausa/suspeita, G9-CABINE §4 9.4 —
+      // e-mail, WhatsApp, saúde do DKT) é outro assunto: nunca teve
+      // `fraseParaOJean` (não há ferramenta da arquiteta ali, é um cron na
+      // VPS), então G.15 (d) não a alcança — continua pelo turno sintético
+      // de sempre, sem entrar no banco de frases (que só cobre os seis tipos
+      // de `arquiteta.ts`, ver `TipoDeFraseDaArquiteta`).
+      if (aviso.tipo === 'vigia-agora' || aviso.tipo === 'vigia-pausa' || aviso.tipo === 'vigia-suspeita') {
+        const rotuloVigia = 'está parada sem progresso'
+        emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotuloVigia}` })
+        emitToRenderer({
+          kind: 'aviso',
+          tipo: 'vigia',
+          texto: `A arquiteta do ${apelido} ${rotuloVigia}${aviso.atividade?.titulo ? ` — ${aviso.atividade.titulo}` : ''}`,
+          apelido,
+          em: Date.now()
+        })
+        abrirChat()
+        enviarAoAgente(
+          `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" ${rotuloVigia}. ` +
+            `Conte isto ao Jean com as suas palavras, curto. Ele NÃO precisa responder nada — ` +
+            `ninguém está esperando por ele desta vez.
+
+${aviso.texto}`,
+          false,
+          'arquiteta'
+        )
+        return
+      }
+      // Sem `frase` (sessão presa a um bundle anterior, ou os tipos que
+      // nunca tiveram modelo redigindo — `parada`, escrita pelo vigia de
+      // sessão sem progresso, e `conflito`, montada em código dentro de
+      // `executar_fases`): o banco fixo cobre.
+      const frase = aviso.frase ?? sortearFraseDoBanco(aviso.tipo, apelido)
+      emitToRenderer({ kind: 'nota', texto: frase })
+      // O texto completo (o que ela escreveu de verdade) vai para a aba
+      // AVISOS — mesma régua do `aoPerguntar` acima.
       emitToRenderer({
         kind: 'aviso',
-        tipo: aviso.tipo.startsWith('vigia') ? 'vigia' : 'arquiteta',
-        texto: `A arquiteta do ${apelido} ${rotulo}${aviso.atividade?.titulo ? ` — ${aviso.atividade.titulo}` : ''}`,
+        tipo: 'arquiteta',
+        texto: aviso.texto.slice(0, 4000),
         apelido,
         em: Date.now()
       })
       abrirChat()
-      enviarAoAgente(
-        `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" ${rotulo}. ` +
-          `Conte isto ao Jean com as suas palavras, curto. Ele NÃO precisa responder nada — ` +
-          `ninguém está esperando por ele desta vez.
-
-${aviso.texto}`,
-        false,
-        'arquiteta'
-      )
+      if (canalDeFala(contexto?.discreto ?? false) === 'represar') {
+        lembretesRepresados.push(frase)
+      } else {
+        escuta?.registrarFalaIniciada(frase, Date.now())
+        void falar(frase, novoTurnoDeVoz())
+      }
       // G.12.3 (docs/G12-MEMORIA-DO-TRABALHO.md §12.3): a memória do trabalho
       // grava sozinha aqui — diário + memoria/projetos/<apelido>.md — sem
       // depender de a Mikoshi lembrar de anotar depois de contar a novidade.
@@ -1806,11 +1870,31 @@ ${aviso.texto}`,
         // fala do Jean agora vira turno, então o histórico da CONVERSA já é
         // a memória — não existe mais "o que ela ouviu sem responder" para
         // arrastar para o próximo turno.
-        const linha = contexto?.linhaParaTurno() ?? ''
-        if (!notaDeInterrupcaoPendente) return linha
-        const nota = notaDeInterrupcaoPendente
-        notaDeInterrupcaoPendente = null
-        return linha ? `${linha} [${nota}]` : `[${nota}]`
+        let linha = contexto?.linhaParaTurno() ?? ''
+        if (notaDeInterrupcaoPendente) {
+          const nota = notaDeInterrupcaoPendente
+          notaDeInterrupcaoPendente = null
+          linha = linha ? `${linha} [${nota}]` : `[${nota}]`
+        }
+        // G.15 (d) item 3, docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: enquanto
+        // houver pergunta/gate aberto da arquiteta, o modelo já chega sabendo
+        // no PRÓXIMO turno — sem gastar um turno síncrono só para descobrir
+        // (o `aoPerguntar` acima não manda mais turno nenhum). Some sozinha
+        // quando a pergunta é respondida: `gatesDoPlano()` já exclui o que a
+        // TELA decidiu (mesmo antes do eco da VPS), e `perguntaEmAberto`
+        // limpa no `case 'resposta'` (trabalho.ts) — os dois lados por onde
+        // uma resposta chega.
+        const abertas: PerguntaAbertaParaContexto[] = trabalho
+          .gatesDoPlano()
+          .map((g) => ({ apelido: g.apelido, tipo: 'gate-plano' as const, texto: g.texto }))
+        for (const apelido of projetos.listar().map((p) => p.apelido)) {
+          const pergunta = trabalho.perguntaEmAberto(apelido)
+          if (pergunta && pergunta.tipo === 'pergunta') {
+            abertas.push({ apelido, tipo: 'pergunta', texto: pergunta.texto })
+          }
+        }
+        const linhaPergunta = linhaDePerguntaAberta(abertas)
+        return linhaPergunta ? (linha ? `${linha} ${linhaPergunta}` : linhaPergunta) : linha
       },
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
       // G.12.1: a seção PROJETOS do prompt — lida a cada sessão nova, como a
@@ -3097,6 +3181,10 @@ app.on('will-quit', () => {
   // o app morrem juntos nesta arquitetura, ver o comentário de `mainWindow`
   // em `emitToRenderer`, então não há um segundo gatilho de "só a janela").
   terminais?.encerrarTudo()
+  // G.15 (a): fecha a(s) conexão(ões) SSH persistente(s) — sem isto o
+  // processo do Electron poderia ficar preso esperando um socket TCP vivo
+  // encerrar sozinho.
+  fecharServicoSshPadrao()
 })
 
 app.on('window-all-closed', () => {
