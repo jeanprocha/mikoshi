@@ -4,12 +4,13 @@ import { useState } from 'react'
  * `texto`/`codigo`/`html`: mono, com rolagem (item 6 do plano, §8) — `html`
  * SEMPRE como código-fonte, nunca renderizado (é este mesmo componente que
  * `VisualizadorDocumento.tsx` usa para a categoria `html`, junto de `texto`
- * e `codigo`). "Quebra de linha opcional" é a única interação: nasce
- * desligada (código real costuma ler melhor com a linha inteira visível e
- * rolando para o lado) e o Jean liga quando quiser.
+ * e `codigo`). "Quebra de linha opcional" é a única interação — nasce
+ * LIGADA agora (G.13 §8 fase 2, pedido do Jean: sem isto uma linha comprida
+ * virava rolagem lateral em vez de dar para ler de relance) e o Jean desliga
+ * quando preferir a linha inteira visível, rolando para o lado.
  */
 function DocTexto({ texto }: { texto: string }): React.JSX.Element {
-  const [quebrar, setQuebrar] = useState(false)
+  const [quebrar, setQuebrar] = useState(true)
 
   return (
     <div className="mk-documento-texto">

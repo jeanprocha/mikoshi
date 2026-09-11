@@ -34,6 +34,13 @@
 .mk-documento-tamanho {
   flex: none;
 }
+/* G.13 §8 fase 2: "baixando…"/"salvo em Downloads"/a mensagem de erro do
+   download, entre o tamanho e a chave `baixar` — nunca espreme para dar
+   lugar ao caminho (que é quem cede, com `text-overflow: ellipsis` acima). */
+.mk-documento-download-estado {
+  flex: none;
+  white-space: nowrap;
+}
 
 .mk-documento-corpo {
   flex: 1;
@@ -82,7 +89,10 @@
 }
 .mk-documento-pre-quebrada {
   white-space: pre-wrap;
-  word-break: break-word;
+  /* `anywhere`, não só `break-word` (G.13 §8 fase 2): uma string sem espaço
+     nenhum — base64, URL, hash — tem que quebrar mesmo no meio da palavra;
+     é o que garante ZERO rolagem horizontal, mesmo num valor de JSON gigante. */
+  overflow-wrap: anywhere;
   overflow-x: hidden;
 }
 

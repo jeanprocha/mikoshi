@@ -15,7 +15,9 @@
  * `.gnupg`, chave nem token — mesmo que o Jean peça, o caminho nunca chega a
  * virar comando remoto. `.env` de projeto passa — é config dele, na tela dele.
  */
-import { execFile } from 'child_process'
+import { execFile, spawn } from 'child_process'
+import { createWriteStream } from 'fs'
+import { rename, unlink } from 'fs/promises'
 import { promisify } from 'util'
 import type { EntradaVps } from '../shared/types'
 import { categoriaDoDocumento, nomeDoCaminho, tetoDoDocumento } from '../shared/documentos'
@@ -340,6 +342,171 @@ export async function lerDocumentoVps(
   } catch (err) {
     return { ...vazio, erro: String(err).slice(0, 300) }
   }
+}
+
+// --- Baixar documento (G.13 §8 fase 2, docs/G13-PALCO-NO-USO-REAL.md §8) ---
+// Duas idas SSH, de propósito. A primeira (`statDocumentoParaDownload`) só
+// resolve o real e MEDE o tamanho — mesma dupla `scriptResolverReal` + `stat`
+// de `construirScriptLeituraDocumento`, mas sem `base64`: decide SE dá para
+// baixar (existe, dentro de /home/jean, cabe no teto de 500 MB) ANTES de
+// mover um byte. A segunda (`baixarDocumentoVps`) é o `cat` de verdade, por
+// `spawn` — não `execFileAsync` — com o stdout ligado direto num
+// `fs.createWriteStream`: um arquivo de até 500 MB nunca poderia passar pelo
+// `maxBuffer` de um `execFileAsync` (e não devia — seria segurar tudo na RAM
+// do main só para escrever de uma vez depois).
+
+/** Teto de TRANSFERÊNCIA — bem maior que o teto de LEITURA para a tela (`tetoDoDocumento`, texto 2 MB/binário 20 MB): baixar não desenha nada, só grava em disco. */
+export const TETO_DOWNLOAD_DOCUMENTO = 500 * 1024 * 1024
+
+const MARCA_TAMANHO_DOWNLOAD = '#--MIKOSHI-VPS-DOWNLOAD-TAMANHO--#'
+
+/** Resolve `$r` (o real) e mede o tamanho — nada de `cat`/`base64` aqui, é só a decisão "dá ou não dá". */
+export function construirScriptStatParaDownload(caminho: string): string {
+  if (!caminhoVpsValido(caminho)) throw new Error(`caminho VPS inválido: "${caminho}"`)
+  const c = citarCaminhoVps(caminho)
+  return `${scriptResolverReal(c)}
+t=$(stat -c %s -- "$r" 2>/dev/null) || t=-1
+echo '${MARCA_TAMANHO_DOWNLOAD}'"$t"`
+}
+
+export type StatParaDownload = { real: string; tamanho: number }
+
+/**
+ * Desfaz `construirScriptStatParaDownload`. `real` vazio: arquivo não existe
+ * (`separarReal` já filtra o que cai fora de `/home/jean`). `tamanho: -1`
+ * com `real` preenchido: o `stat` falhou mesmo com o real resolvido (raro —
+ * o arquivo sumiu entre o `realpath` e o `stat`).
+ */
+export function interpretarStatParaDownload(saida: string): StatParaDownload {
+  const { real, resto } = separarReal(saida)
+  if (!real) return { real: '', tamanho: -1 }
+  const idx = resto.indexOf(MARCA_TAMANHO_DOWNLOAD)
+  if (idx === -1) return { real, tamanho: -1 }
+  const tamanho = Number(resto.slice(idx + MARCA_TAMANHO_DOWNLOAD.length).trim())
+  return { real, tamanho: Number.isFinite(tamanho) ? tamanho : -1 }
+}
+
+/**
+ * O script da SEGUNDA ida: só o `cat` do caminho REAL — uma linha, sem
+ * marca nenhuma, porque desta vez o stdout INTEIRO é o arquivo (vai direto
+ * para um `fs.createWriteStream`, nunca é interpretado como texto). Só
+ * chamada com um `caminhoReal` que já veio de `statDocumentoParaDownload`
+ * (portanto já resolvido por `realpath -e` E revalidado por
+ * `caminhoVpsValido` no Node) — `caminhoVpsValido` aqui dentro é só o
+ * cinto-e-suspensório de sempre, nunca a primeira linha de defesa.
+ */
+export function construirScriptCatDocumento(caminhoReal: string): string {
+  if (!caminhoVpsValido(caminhoReal)) throw new Error(`caminho VPS inválido: "${caminhoReal}"`)
+  return `cat -- ${citarCaminhoVps(caminhoReal)}`
+}
+
+export type ResultadoStatParaDownload = { real: string; tamanho: number; erro?: string }
+
+/**
+ * Uma ida SSH: resolve o real e mede — nunca lança, `erro` cobre caminho
+ * inválido, arquivo inexistente, `stat` falhou e "grande demais". Exportada
+ * (G.13 §8 fase 2, decisão do Jean: "os downloads precisam ter a janela de
+ * 'salvar como'") porque `main/index.ts` chama ESTA função direto, sozinha,
+ * ANTES de abrir `dialog.showSaveDialog` — nunca abre a janela para depois
+ * falhar; `baixarDocumentoVps`, abaixo, chama de novo quando o Jean já
+ * escolheu o destino (revalida, não confia no resultado desta primeira ida).
+ */
+export async function statDocumentoParaDownload(
+  host: string,
+  caminho: string
+): Promise<ResultadoStatParaDownload> {
+  if (!caminhoVpsValido(caminho)) {
+    return { real: '', tamanho: -1, erro: `caminho inválido ou fora de ${RAIZ}: "${caminho}"` }
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', host, construirScriptStatParaDownload(caminho)],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: MAX_BUFFER }
+    )
+    const r = interpretarStatParaDownload(stdout)
+    if (!r.real) return { real: '', tamanho: -1, erro: 'esse arquivo não existe' }
+    if (!caminhoVpsValido(r.real)) {
+      return { real: '', tamanho: -1, erro: 'esse arquivo aponta para fora do que dá para abrir aqui' }
+    }
+    if (r.tamanho < 0) return { real: r.real, tamanho: -1, erro: 'não foi possível ler o tamanho deste arquivo' }
+    if (r.tamanho > TETO_DOWNLOAD_DOCUMENTO) {
+      return { real: r.real, tamanho: r.tamanho, erro: 'grande demais para baixar por aqui' }
+    }
+    return { real: r.real, tamanho: r.tamanho }
+  } catch (err) {
+    return { real: '', tamanho: -1, erro: String(err).slice(0, 300) }
+  }
+}
+
+export type ResultadoDownloadVps = { tamanho: number; destino?: string; erro?: string }
+
+/**
+ * Baixa `caminho` (sob `/home/jean`) inteiro para `destino`, em disco —
+ * streaming, `.part` ao lado do destino final enquanto transfere (mesmo
+ * hábito de um navegador): sai 0 e sem erro de escrita → renomeia para o
+ * destino; qualquer outra coisa → apaga o `.part` e devolve `erro`. Quem
+ * chama (`main/index.ts`) decide `destino` ANTES (pasta Downloads +
+ * `nomeSeguroNoWindows`/`nomeLivre`, `downloads.ts`) e emite `vps-download`
+ * antes/depois desta função — ela não emite nada sozinha, só transfere.
+ */
+export async function baixarDocumentoVps(
+  host: string,
+  caminho: string,
+  destino: string
+): Promise<ResultadoDownloadVps> {
+  const statResultado = await statDocumentoParaDownload(host, caminho)
+  if (statResultado.erro) return { tamanho: statResultado.tamanho, erro: statResultado.erro }
+
+  const parcial = `${destino}.part`
+  let script: string
+  try {
+    script = construirScriptCatDocumento(statResultado.real)
+  } catch (err) {
+    return { tamanho: statResultado.tamanho, erro: String(err).slice(0, 300) }
+  }
+
+  return new Promise((resolve) => {
+    const proc = spawn('ssh', ['-o', 'BatchMode=yes', host, script], { windowsHide: true })
+    const arquivo = createWriteStream(parcial)
+    let erroEscrita: string | null = null
+    let erroProcesso: string | null = null
+    let stderr = ''
+
+    proc.stdout.pipe(arquivo)
+    proc.stderr?.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8').slice(0, 300)
+    })
+    arquivo.on('error', (err) => {
+      erroEscrita = String(err).slice(0, 300)
+      proc.kill()
+    })
+    proc.on('error', (err) => {
+      erroProcesso = String(err).slice(0, 300)
+    })
+
+    proc.on('close', (codigo) => {
+      arquivo.close(() => {
+        void (async () => {
+          if (codigo === 0 && !erroEscrita && !erroProcesso) {
+            try {
+              await rename(parcial, destino)
+              resolve({ tamanho: statResultado.tamanho, destino })
+            } catch (err) {
+              await unlink(parcial).catch(() => {})
+              resolve({ tamanho: statResultado.tamanho, erro: String(err).slice(0, 300) })
+            }
+          } else {
+            await unlink(parcial).catch(() => {})
+            resolve({
+              tamanho: statResultado.tamanho,
+              erro: erroEscrita ?? erroProcesso ?? (stderr.trim() || `ssh saiu com código ${codigo}`)
+            })
+          }
+        })()
+      })
+    })
+  })
 }
 
 // --- O host, e o lado que fala SSH de verdade ---

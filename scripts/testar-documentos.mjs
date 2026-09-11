@@ -29,6 +29,15 @@
  *  6. O script RODA num `sh` de verdade — arquivo inexistente sai 0 (não
  *     rejeita), arquivo real abaixo do teto lê certo, arquivo real acima do
  *     teto não manda conteúdo.
+ *  7. `nomeSeguroNoWindows` (G.13 §8 fase 2, `main/downloads.ts`): caracteres
+ *     proibidos, ponto/espaço final, nomes reservados (CON, LPT1…), limite de
+ *     180 caracteres preservando extensão, nome vazio.
+ *  8. `nomeLivre`: primeiro `nome (N).ext` livre, colisões seguidas.
+ *  9. `destinoPermitido`: só um destino salvo nesta sessão.
+ *  10. `construirScriptStatParaDownload`/`construirScriptCatDocumento`
+ *     (`main/arquivosVps.ts`): mesma recusa de caminho fora de `/home/jean`,
+ *     `.ssh`, `id_*` do bloco 4 — o script de download nunca monta fora da
+ *     régua de segurança.
  *
  * Rode com `npm run test:documentos`.
  */
@@ -72,8 +81,14 @@ const {
   caminhoVpsValido,
   construirScriptLeituraDocumento,
   construirCorpoLeituraDocumento,
-  interpretarLeituraDocumento
+  interpretarLeituraDocumento,
+  construirScriptStatParaDownload,
+  construirScriptCatDocumento
 } = await import(pathToFileURL(bundlar('src/main/arquivosVps.ts', 'arquivos-vps-doc')).href)
+
+const { nomeSeguroNoWindows, nomeLivre, destinoPermitido } = await import(
+  pathToFileURL(bundlar('src/main/downloads.ts', 'downloads')).href
+)
 
 let falhas = 0
 function ok(condicao, descricao) {
@@ -291,6 +306,105 @@ console.log('\n6. O script RODA de verdade num `sh` — stat/base64 falhando nã
     ok(interpretadoC.base64 === null, 'sem conteúdo — passou do teto')
     ok(interpretadoC.grandeDemais === true, 'grandeDemais true')
   }
+}
+
+console.log('\n7. nomeSeguroNoWindows — caracteres proibidos, ponto final, reservados, limite, vazio')
+{
+  ok(nomeSeguroNoWindows('relatorio.pdf') === 'relatorio.pdf', 'nome normal passa direto')
+  ok(
+    nomeSeguroNoWindows('a<b>c:d"e/f\\g|h?i*j.txt') === 'abcdefghij.txt',
+    `caracteres proibidos somem: ${nomeSeguroNoWindows('a<b>c:d"e/f\\g|h?i*j.txt')}`
+  )
+  ok(
+    nomeSeguroNoWindows('nome.txt') === 'nome.txt',
+    'caracteres de controle somem'
+  )
+  ok(nomeSeguroNoWindows('nome final...   ') === 'nome final', 'ponto e espaço do fim somem')
+  ok(nomeSeguroNoWindows('') === 'documento', 'vazio vira "documento"')
+  ok(nomeSeguroNoWindows('<>:"/\\|?*') === 'documento', 'só caractere proibido também vira "documento"')
+
+  for (const reservado of ['CON', 'con', 'PRN', 'AUX', 'NUL', 'COM1', 'com9', 'LPT1', 'lpt9']) {
+    ok(
+      nomeSeguroNoWindows(`${reservado}.txt`) === `_${reservado}.txt`,
+      `reservado "${reservado}.txt" ganha _ na frente: ${nomeSeguroNoWindows(`${reservado}.txt`)}`
+    )
+    ok(
+      nomeSeguroNoWindows(reservado) === `_${reservado}`,
+      `reservado sem extensão também: ${nomeSeguroNoWindows(reservado)}`
+    )
+  }
+  // Não-reservado que só COMEÇA com um nome reservado não é bloqueado.
+  ok(nomeSeguroNoWindows('CONFIG.txt') === 'CONFIG.txt', 'CONFIG.txt não é CON — passa direto')
+
+  const nomeGigante = `${'a'.repeat(300)}.txt`
+  const resultado = nomeSeguroNoWindows(nomeGigante)
+  ok(resultado.length === 180, `300 caracteres com extensão corta para 180: ${resultado.length}`)
+  ok(resultado.endsWith('.txt'), `extensão preservada no corte: "${resultado.slice(-10)}"`)
+}
+
+console.log('\n8. nomeLivre — primeiro "nome (N).ext" livre, colisões seguidas')
+{
+  const existentes = new Set(['/downloads/relatorio.pdf', '/downloads/relatorio (1).pdf'])
+  const existe = (c) => existentes.has(c.replace(/\\/g, '/'))
+
+  const semColisao = nomeLivre('/downloads', 'unico.txt', existe).replace(/\\/g, '/')
+  ok(semColisao === '/downloads/unico.txt', `sem colisão, nome original: ${semColisao}`)
+
+  const comColisoesSeguidas = nomeLivre('/downloads', 'relatorio.pdf', existe).replace(/\\/g, '/')
+  ok(
+    comColisoesSeguidas === '/downloads/relatorio (2).pdf',
+    `pula (1) já ocupado, acha (2): ${comColisoesSeguidas}`
+  )
+
+  // `existe` injetado como Set em memória — nenhum `fs` de verdade tocado.
+  const semExtensao = nomeLivre('/downloads', 'sem-extensao', () => false).replace(/\\/g, '/')
+  ok(semExtensao === '/downloads/sem-extensao', 'nome sem extensão também funciona')
+}
+
+console.log('\n9. destinoPermitido — só um destino salvo nesta sessão')
+{
+  const salvos = new Set(['/downloads/SPEC.md'])
+  ok(destinoPermitido('/downloads/SPEC.md', salvos) === true, 'destino salvo é permitido')
+  ok(destinoPermitido('/downloads/outro.md', salvos) === false, 'destino não salvo é recusado')
+  ok(destinoPermitido('', salvos) === false, 'string vazia é recusada')
+  ok(destinoPermitido('/etc/passwd', salvos) === false, 'caminho inventado é recusado, mesmo fora de /home/jean')
+}
+
+console.log('\n10. construirScriptStatParaDownload / construirScriptCatDocumento — mesma recusa de caminho de sempre')
+{
+  for (const c of [
+    '/etc/passwd',
+    '../etc/passwd',
+    '/home/jean/../etc/passwd',
+    '/home/jean/.ssh/id_rsa',
+    '/home/jean/backup/id_ed25519',
+    ''
+  ]) {
+    let lancouStat = false
+    try {
+      construirScriptStatParaDownload(c)
+    } catch {
+      lancouStat = true
+    }
+    ok(lancouStat, `construirScriptStatParaDownload recusa: "${c}"`)
+
+    let lancouCat = false
+    try {
+      construirScriptCatDocumento(c)
+    } catch {
+      lancouCat = true
+    }
+    ok(lancouCat, `construirScriptCatDocumento recusa: "${c}"`)
+  }
+
+  const caminhoOk = '/home/jean/atividades/x/SPEC.md'
+  const scriptStat = construirScriptStatParaDownload(caminhoOk)
+  ok(scriptStat.includes(`'${caminhoOk}'`), 'stat: caminho aspado no script')
+  ok(scriptStat.includes('stat -c %s'), 'stat: contém o stat de tamanho')
+  ok(!scriptStat.includes('base64'), 'stat: nunca transfere conteúdo, só mede')
+
+  const scriptCat = construirScriptCatDocumento(caminhoOk)
+  ok(scriptCat === `cat -- '${caminhoOk}'`, `cat: script mínimo, uma linha só: ${scriptCat}`)
 }
 
 ok(existsSync(dir), 'diretório de bundle existiu durante o teste') // sanidade — some no rmSync abaixo.
