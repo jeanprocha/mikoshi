@@ -108,6 +108,14 @@ export type ItemDeHistorico =
   | { tipo: 'mikoshi'; texto: string; ferramentas: string[]; em: number | null }
   | { tipo: 'nota'; texto: string; em: number | null }
 
+/**
+ * G.13 §7 (docs/G13-PALCO-NO-USO-REAL.md) — as duas sessões da aba TERMINAL
+ * da dock do chat: `local` é o shell do PC (`pwsh.exe`/`powershell.exe`),
+ * `vps` é `ssh -tt` para a VPS. Só estas duas — `src/main/terminais.ts`
+ * chaveia por este tipo, então um terceiro valor não tem onde morar.
+ */
+export type TipoTerminal = 'local' | 'vps'
+
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
   | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
@@ -334,6 +342,32 @@ export type MikoshiEvent =
    * por este conteúdo, do mesmo jeito que `nova-conversa` os zera.
    */
   | { kind: 'conversa-aberta'; sessionId: string; itens: ItemDeHistorico[] }
+  /**
+   * G.13 §7 (docs/G13-PALCO-NO-USO-REAL.md) — um pedaço de saída de uma
+   * sessão de terminal embutido (xterm.js escreve `dados` direto). Vem já
+   * COALESCIDO por `src/main/terminais.ts` (pedaços chegando em rajada viram
+   * uma mensagem só a cada ~8ms) — sem isto, um `ls` colorido ou um `cat`
+   * grande inundaria o IPC. Nunca passa por `emitToRenderer`/`mesa`: bytes de
+   * um shell (inclusive senhas digitadas) não atravessam a rede — só a
+   * janela local recebe (ver o comentário de `emitSoJanela` em `index.ts`).
+   */
+  | { kind: 'terminal-saida'; tipo: TipoTerminal; dados: string }
+  /**
+   * Resposta a `abrirTerminal`/`fecharTerminal`, e emitido sozinho quando o
+   * processo do pty sai. `buffer` (o anel acumulado, teto ~256 KB) só vem
+   * preenchido na resposta a `abrir` — é a rehidratação da aba ao remontar
+   * ou do renderer inteiro ao recarregar; `erro` vem preenchido quando o
+   * `spawn` do pty falhou (ex.: `ssh.exe` ausente do PATH). Mesmo canal
+   * só-janela de `terminal-saida`.
+   */
+  | {
+      kind: 'terminal-estado'
+      tipo: TipoTerminal
+      vivo: boolean
+      codigoSaida?: number
+      buffer?: string
+      erro?: string
+    }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -511,6 +545,22 @@ export type MikoshiApi = {
   renomearConversa: (sessionId: string, titulo: string) => void
   /** Põe/tira a conversa de um grupo (`tagSession` do SDK, `null` tira) — reemite `conversas`. */
   agruparConversa: (sessionId: string, grupo: string | null) => void
+
+  // --- Terminal embutido (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md) ---
+  /**
+   * Abre a sessão `tipo` (cria o pty se ainda não existe; se já está viva,
+   * só reemite o estado com o buffer acumulado) — vem via `terminal-estado`.
+   * `cols`/`rows` são a medida do terminal no instante do clique na aba.
+   * Só-local (CANAIS_SO_LOCAIS em index.ts): a mesa na web nunca abre nem vê
+   * terminal — bytes de um shell do PC do Jean não atravessam a rede.
+   */
+  abrirTerminal: (tipo: TipoTerminal, cols: number, rows: number) => void
+  /** Manda o que foi digitado/colado para o pty. Só-local, mesmo motivo de `abrirTerminal`. */
+  escreverTerminal: (tipo: TipoTerminal, dados: string) => void
+  /** Redimensiona o pty (ResizeObserver + fit do xterm decidem quando). Só-local. */
+  redimensionarTerminal: (tipo: TipoTerminal, cols: number, rows: number) => void
+  /** Mata a sessão — fechar só a ABA (desmontar o componente) não chama isto. Só-local. */
+  fecharTerminal: (tipo: TipoTerminal) => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */

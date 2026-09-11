@@ -52,7 +52,15 @@ const CANAL = {
   listarConversas: 'conversas:listar',
   abrirConversa: 'conversas:abrir',
   renomearConversa: 'conversas:renomear',
-  agruparConversa: 'conversas:agrupar'
+  agruparConversa: 'conversas:agrupar',
+  // soLocal no servidor (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md): o terminal
+  // embutido nunca fala com a mesa na web — o servidor recusa pelo
+  // `CANAIS_SO_LOCAIS` de `index.ts`. Implementado aqui só para o tipo
+  // `Transporte` ficar completo.
+  abrirTerminal: 'terminal:abrir',
+  escreverTerminal: 'terminal:escrever',
+  redimensionarTerminal: 'terminal:redimensionar',
+  fecharTerminal: 'terminal:fechar'
 } as const
 
 /** ArrayBuffer não atravessa `JSON.stringify` — vira base64, como o preload já faz com Uint8Array no bridge do Electron. */
@@ -233,6 +241,11 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     abrirConversa: (sessionId) => enviar(CANAL.abrirConversa, sessionId),
     renomearConversa: (sessionId, titulo) => enviar(CANAL.renomearConversa, { sessionId, titulo }),
     agruparConversa: (sessionId, grupo) => enviar(CANAL.agruparConversa, { sessionId, grupo }),
+    abrirTerminal: (tipo, cols, rows) => enviar(CANAL.abrirTerminal, { tipo, cols, rows }),
+    escreverTerminal: (tipo, dados) => enviar(CANAL.escreverTerminal, { tipo, dados }),
+    redimensionarTerminal: (tipo, cols, rows) =>
+      enviar(CANAL.redimensionarTerminal, { tipo, cols, rows }),
+    fecharTerminal: (tipo) => enviar(CANAL.fecharTerminal, { tipo }),
     onEvent: (cb) => {
       ouvintes.add(cb)
       return () => ouvintes.delete(cb)

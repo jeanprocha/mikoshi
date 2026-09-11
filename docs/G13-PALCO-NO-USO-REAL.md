@@ -111,4 +111,11 @@ O Jean: "Coloca a VPS como quarta aba da dock do chat." E, logo depois: "E uma a
 - **Terminal:** a aba lista opções de abertura; cada uma abre o **Windows Terminal já conectado por SSH à VPS** — na home, na pasta de cada projeto registrado, ou entrando numa sessão tmux viva da Arquiteta ou do executor. É o mesmo caminho do "assumir" (`wt.exe` + `ssh`, `TrabalhoService.assumir`).
 - As duas só aparecem no app do PC; a mesa (web) não abre terminal nem lê arquivos da VPS.
 
-**Decisão tomada sem o Jean (dá para mudar):** o terminal abre **fora** da Mikoshi, no Windows Terminal. Um terminal embutido na própria dock exigiria um módulo nativo (`node-pty`) recompilado para o Electron e um emulador na tela — é outra entrega, maior; fica registrado como possibilidade.
+**Corrigido pelo Jean (2026-09-11):** "Terminal dentro da DOCK, igual a opção AVISOS — ao abrir a dock tem duas opções internas, terminal local e terminal VPS." O lançador do Windows Terminal foi cancelado antes de entrar.
+
+**O desenho do terminal embutido:**
+- A aba **terminal** da dock tem duas opções internas: **local** (o shell do PC) e **VPS** (`ssh` para o host da VPS). Cada uma é um terminal de verdade dentro da dock, desenhado com `xterm.js`.
+- O processo principal abre um pseudo-terminal por sessão com `node-pty` (ConPTY no Windows) — sem ele, o shell local não tem cursor, cores nem programas interativos — e troca bytes e tamanho com a tela pelo IPC. Só no app do PC, nunca pela mesa na web.
+- Fechar a aba não mata a sessão; fechar a sessão (ou o app) mata o processo.
+
+**Status (2026-09-11): fase A implementada (main + painel isolado), falta plugar na dock.** `src/main/terminais.ts` (o gerenciador, com `spawn` injetável), `src/main/index.ts` (IPC `terminal:*`, `CANAIS_SO_LOCAIS`, `emitSoJanela` — a saída do terminal nunca passa por `mesa?.notificar`), `src/shared/types.ts`/`src/preload/index.ts`/`src/renderer/src/transporte/transporteWs.ts` (contrato aditivo), e `src/renderer/src/ilha/terminal/{PainelTerminal.tsx,useTerminais.ts,terminal.css}` (o componente, `<PainelTerminal />` sem props). Provado de verdade com `@lydell/node-pty@1.2.0-beta.15` + `@xterm/xterm@6.0.0` + `@xterm/addon-fit@0.11.0` rodando `ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron.exe scripts/provar-terminais.mjs` (local e VPS, só `echo`/`stty size`/`exit`). Falta a fase B: o ícone/aba na dock do chat (`App.tsx`) e a captura headless.

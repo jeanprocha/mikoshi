@@ -1,0 +1,101 @@
+/* G.13 §7 (docs/G13-PALCO-NO-USO-REAL.md) — o terminal embutido na aba
+   TERMINAL da dock do chat. Arquivo PRÓPRIO, não `ilha.css`: outro agente
+   edita `ilha.css`/Trilho/Espelho ao mesmo tempo nesta rodada (fase A do
+   plano) — nenhuma classe daqui é usada fora de `PainelTerminal.tsx`, então
+   um arquivo à parte evita os dois mexerem na mesma folha. Reaproveita os
+   tokens `--mk-*` e as utilitárias `.mk-chave`/`.mk-led`/`.mk-pin` de
+   `assets/main.css`, como todo o resto da ilha. */
+
+.ilha-terminal {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+
+/* As duas opções internas (Corrigido pelo Jean, 2026-09-11 — "igual a opção
+   AVISOS, ao abrir a dock tem duas opções internas"): lado a lado, largura
+   igual, cada uma com o próprio LED de estado (`mk-led`, ver `ledSessao` em
+   PainelTerminal.tsx). */
+.ilha-terminal-opcoes {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ilha-terminal-opcao {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* O corpo é `position: relative` para as duas sessões (`.ilha-terminal-sessao`,
+   uma por `TipoTerminal`) empilharem por cima uma da outra — a que não está
+   ativa fica `hidden`, nunca desmontada (preserva a rolagem do xterm ao
+   trocar Local↔VPS, G.13 §7). */
+.ilha-terminal-corpo {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-mostrador);
+  border: 1px solid var(--mk-painel-borda);
+  overflow: hidden;
+}
+
+.ilha-terminal-sessao {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* O próprio xterm.js desenha dentro deste elemento (`term.open(container)`)
+   — o padding é o "respiro" do terminal dentro da moldura escura, mesmo
+   princípio do `<pre>` de comando cru do cartão de confirmação. */
+.ilha-terminal-xterm {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px;
+}
+
+/* A faixa discreta do rodapé — "sessão encerrada (código N)" + abrir de
+   novo, ou o rótulo da sessão viva + encerrar. Nunca as duas ao mesmo tempo. */
+.ilha-terminal-faixa {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--mk-painel-borda);
+  background: var(--mk-cartao);
+}
+.ilha-terminal-faixa-texto {
+  font-family: var(--mk-dado);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--mk-rotulo);
+}
+.ilha-terminal-faixa-erro {
+  color: var(--mk-laranja);
+}
+
+/* Erro de spawn (ex.: `ssh.exe` ausente do PATH) — mensagem no LUGAR do
+   terminal, não só uma faixa embaixo de uma tela vazia. O `<div>` do xterm
+   continua montado por baixo (ver PainelTerminal.tsx), só escondido. */
+.ilha-terminal-erro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 20px;
+  text-align: center;
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  color: var(--mk-laranja);
+}

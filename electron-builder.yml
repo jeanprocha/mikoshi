@@ -11,6 +11,10 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
+  # G.13 §7 (docs/G13-PALCO-NO-USO-REAL.md) — o terminal embutido: o binário
+  # nativo do pseudo-terminal (`@lydell/node-pty-win32-x64`, um
+  # optionalDependency de `@lydell/node-pty`) não roda de dentro do asar.
+  - node_modules/@lydell/**
 win:
   executableName: mikoshi
 nsis:

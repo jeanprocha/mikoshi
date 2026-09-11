@@ -50,6 +50,14 @@ import {
   interpretarHistoricoBruto
 } from './historicoProjeto'
 import { hostVps, lerArquivoVps, listarVps } from './arquivosVps'
+import { spawn as spawnPty } from '@lydell/node-pty'
+import {
+  GerenciadorTerminais,
+  payloadAbrirValido,
+  payloadEscreverValido,
+  payloadFecharValido,
+  payloadRedimensionarValido
+} from './terminais'
 import {
   abrirConversa as abrirConversaSdk,
   agruparConversa as agruparConversaSdk,
@@ -122,6 +130,8 @@ let escuta: EscutaService | null = null
 let miniaturaCabine: MiniaturaCabineService | null = null
 /** O túnel SSH para o noVNC (docs/G9-CABINE.md §4 9.3, "assumir a cabine") — morto no `before-quit`. */
 let tunelCabine: TunelCabine | null = null
+/** O terminal embutido (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md) — null até `app.whenReady()` montar o despacho; morto no `will-quit`. */
+let terminais: GerenciadorTerminais | null = null
 /**
  * O último checklist que a arquiteta anunciou, capturado do MESMO funil que
  * `emitToRenderer` já é para todo `MikoshiEvent` (ver o comentário dela) —
@@ -292,6 +302,20 @@ function emitToRenderer(evt: MikoshiEvent): void {
   }
   // [orb hiberna — 7.8.2] hud?.emitir(evt)
   mesa?.notificar(evt)
+}
+
+/**
+ * G.13 §7 (docs/G13-PALCO-NO-USO-REAL.md) — a mesma guarda de
+ * `emitToRenderer` contra "Object has been destroyed", mas SEM o
+ * `mesa?.notificar(evt)`: a saída de um terminal embutido (inclusive senha
+ * digitada, conteúdo de arquivo lido com `cat`) não pode atravessar a rede
+ * pela mesa. Só os eventos `terminal-saida`/`terminal-estado` usam esta
+ * função — todo o resto do app continua em `emitToRenderer`.
+ */
+function emitSoJanela(evt: MikoshiEvent): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('mikoshi:event', evt)
+  }
 }
 
 /**
@@ -1137,6 +1161,23 @@ app.whenReady().then(async () => {
   const briefing = new BriefingManha({ iniciativas, log: auditoria })
   // Projetos que ela trabalha pelo Claude Code (G.7) — registro + .IA por projeto.
   const projetos = new ProjetosService(baseDir, auditoria)
+  // Terminal embutido na dock do chat (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md)
+  // — duas sessões (local/vps) por pseudo-terminal. `emitSoJanela`, nunca
+  // `emitToRenderer`: bytes de um shell não podem passar pela mesa na web
+  // (ver o comentário da função e CANAIS_SO_LOCAIS abaixo).
+  terminais = new GerenciadorTerminais({
+    spawnPty,
+    pastaUsuario: app.getPath('home'),
+    hostVps: () => hostVps(projetos.listar()),
+    envBase: process.env,
+    onSaida: (tipo, dados) => emitSoJanela({ kind: 'terminal-saida', tipo, dados }),
+    onEstado: (tipo, estado) => {
+      if (!estado.vivo && estado.codigoSaida !== undefined) {
+        auditoria.write('terminal-encerrado', { tipo, codigoSaida: estado.codigoSaida })
+      }
+      emitSoJanela({ kind: 'terminal-estado', tipo, ...estado })
+    }
+  })
   // A ponte (docs/G7-MODO-TRABALHO.md §2/§7.3): sessões de trabalho remotas.
   // O consumo dela é da ASSINATURA (claude logado por OAuth na máquina do
   // projeto), não da API — por isso não recebe o orçamento (ver trabalho.ts).
@@ -1922,6 +1963,35 @@ ${aviso.texto}`,
       })
     },
 
+    // --- Terminal embutido (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md) ---
+    // Payload cru do IPC (`unknown`) — as quatro validações são função pura
+    // exportada de `terminais.ts` (mesmo padrão de `arquivosVps.ts`):
+    // payload malformado (tipo desconhecido, cols/rows fora de 2..500,
+    // dados não-string) é recusa SILENCIOSA, nunca exceção. soLocal
+    // (CANAIS_SO_LOCAIS abaixo): nunca pela mesa na web.
+    'terminal:abrir': (payload) => {
+      if (!payloadAbrirValido(payload)) return
+      // Só registra quando nasce um processo: reabrir a aba com a sessão viva
+      // é só reapresentar a tela, não um terminal novo.
+      if (terminais && !terminais.estado(payload.tipo).vivo) {
+        auditoria.write('terminal-aberto', { tipo: payload.tipo })
+      }
+      terminais?.abrir(payload.tipo, payload.cols, payload.rows)
+    },
+    'terminal:escrever': (payload) => {
+      if (!payloadEscreverValido(payload)) return
+      // NUNCA logar `dados` — é exatamente onde uma senha digitada passaria.
+      terminais?.escrever(payload.tipo, payload.dados)
+    },
+    'terminal:redimensionar': (payload) => {
+      if (!payloadRedimensionarValido(payload)) return
+      terminais?.redimensionar(payload.tipo, payload.cols, payload.rows)
+    },
+    'terminal:fechar': (payload) => {
+      if (!payloadFecharValido(payload)) return
+      terminais?.fechar(payload.tipo)
+    },
+
     // --- Conversas (G.13, docs/G13-PALCO-NO-USO-REAL.md item 7) ---
     // Não é soLocal: valem pela mesa também — é o Jean autenticado ali
     // também (ver CANAIS_SO_LOCAIS abaixo, que estes quatro NÃO integram).
@@ -2433,7 +2503,13 @@ ${aviso.texto}`,
     // G.13 item 9: arquivos do PC do Jean (a VPS dele) nunca atravessam a
     // mesa na web — só o app local pode listar/ler.
     'vps:listar',
-    'vps:ler'
+    'vps:ler',
+    // G.13 §7: o terminal embutido (bytes de um shell, inclusive senha
+    // digitada) nunca atravessa a mesa na web — só o app local.
+    'terminal:abrir',
+    'terminal:escrever',
+    'terminal:redimensionar',
+    'terminal:fechar'
   ])
 
   for (const canal of Object.keys(despacho)) {
@@ -2516,6 +2592,11 @@ app.on('will-quit', () => {
   contexto?.parar()
   mesa?.parar()
   miniaturaCabine?.destruir()
+  // G.13 §7: nenhum pty deve sobreviver ao app — mesmo lugar onde o resto
+  // dos serviços de fundo já faz sua limpeza de saída (a janela principal e
+  // o app morrem juntos nesta arquitetura, ver o comentário de `mainWindow`
+  // em `emitToRenderer`, então não há um segundo gatilho de "só a janela").
+  terminais?.encerrarTudo()
 })
 
 app.on('window-all-closed', () => {

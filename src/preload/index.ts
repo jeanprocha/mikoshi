@@ -113,6 +113,18 @@ const mikoshi: MikoshiApi = {
   agruparConversa: (sessionId, grupo) => {
     ipcRenderer.send('conversas:agrupar', { sessionId, grupo })
   },
+  abrirTerminal: (tipo, cols, rows) => {
+    ipcRenderer.send('terminal:abrir', { tipo, cols, rows })
+  },
+  escreverTerminal: (tipo, dados) => {
+    ipcRenderer.send('terminal:escrever', { tipo, dados })
+  },
+  redimensionarTerminal: (tipo, cols, rows) => {
+    ipcRenderer.send('terminal:redimensionar', { tipo, cols, rows })
+  },
+  fecharTerminal: (tipo) => {
+    ipcRenderer.send('terminal:fechar', { tipo })
+  },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
     ipcRenderer.on('mikoshi:event', listener)
