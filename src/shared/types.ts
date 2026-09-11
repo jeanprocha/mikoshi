@@ -24,6 +24,21 @@ export type ResumoContexto = {
   emReuniao: boolean
 }
 
+/**
+ * Um gate do plano aberto (G.13 §9): a arquiteta do projeto `apelido` parou
+ * e espera o ok do Jean sobre o `PLAN.md`. `texto` é o resumo que ela
+ * escreveu ao pedir (`aprovar_plano`, arquiteta.ts) — o que a tela mostra ao
+ * lado das chaves de decisão; `slug` aponta a pasta da atividade, para abrir
+ * o `PLAN.md` de verdade.
+ */
+export type GateDoPlano = {
+  apelido: string
+  slug?: string
+  titulo?: string
+  texto: string
+  em?: string
+}
+
 /** Snapshot da atividade ativa num projeto — ver atividades.ts (G.7.6). */
 export type ResumoAtividade = {
   projeto: string
@@ -33,6 +48,8 @@ export type ResumoAtividade = {
   ambiente?: string
   /** A branch `mikoshi/<slug>` criada a partir da base do ambiente — só depois do plano aprovado. */
   branch?: string
+  /** A pasta da atividade em `~/atividades/<slug>` (G.13 §9) — é por ele que a tela abre o `PLAN.md` na hora de aprovar. */
+  slug?: string
   fases: Array<{
     numero: number
     nome: string
@@ -171,7 +188,20 @@ export type MikoshiEvent =
       texto: string
       apelido?: string
       em: number
+      /** G.13 §9: quando o aviso é o gate do plano, a aba AVISOS mostra a chave "ver o plano". */
+      acao?: 'gate-plano'
     }
+  /**
+   * G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md): os gates do plano abertos —
+   * a lista INTEIRA de perguntas `gate-plano` da arquiteta esperando o Jean,
+   * uma por projeto. Emitida quando uma pergunta chega, em resposta a
+   * `pedirGatesDoPlano`, e de novo (sem o projeto) depois de `decidirPlano`.
+   * Vale pela mesa também — decidir o plano é do Jean autenticado onde
+   * estiver.
+   */
+  | { kind: 'gates-do-plano'; gates: GateDoPlano[] }
+  /** Resposta a `decidirPlano` — `ok` quando a resposta foi depositada para a arquiteta; `erro` em PT-BR quando não deu. */
+  | { kind: 'plano-decidido'; apelido: string; ok: boolean; erro?: string }
   /**
    * O roteador trocou de modelo no meio da conversa (ver roteador.ts).
    * `esforco` (G.11, docs/G11-LINHA-DE-PASSOS.md §3) é o `this.esforcoAtual`
@@ -520,6 +550,17 @@ export type MikoshiApi = {
   pedirAtividadeAtiva: () => void
   /** Pede a lista inteira de atividades vivas, uma por projeto (vem via `atividades`). Vale pela mesa também. */
   pedirAtividades: () => void
+  /** G.13 §9: pede os gates do plano abertos (vem via `gates-do-plano`). Vale pela mesa também. */
+  pedirGatesDoPlano: () => void
+  /**
+   * G.13 §9: a decisão do Jean sobre o plano, pela tela — o MESMO depósito
+   * que `responder_a_arquiteta` usa quando ele decide pela conversa
+   * (`TrabalhoService.responderArquiteta`). `aprovar` põe a arquiteta para
+   * executar; `reprovar` faz ela revisar o plano com o `texto` e pedir o ok
+   * de novo (por isso o texto é obrigatório ao reprovar). Vem via
+   * `plano-decidido`.
+   */
+  decidirPlano: (apelido: string, decisao: 'aprovar' | 'reprovar', texto: string) => void
   /** Pede o buffer já acumulado do espelho de um projeto (vem via 'trabalho-espelho'). */
   pedirEspelhoTrabalho: (apelido: string) => void
   /** Interrompe a sessão de trabalho em andamento — a única ação da dock. */
