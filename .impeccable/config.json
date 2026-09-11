@@ -137,6 +137,12 @@
           "src/renderer/src/assets/main.css"
         ],
         "createdAt": "2026-09-10T23:46:00.766Z"
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "border-bottom: 3px solid",
+        "createdAt": "2026-09-11T00:10:10.279Z",
+        "reason": "A tecla que afunda e o dispositivo nativo do mundo Linha de Passos (docs/G11 §0 OWN-WORLD): borda inferior de 3px em raio 4px e o unico feedback de clique do sistema, copiado do mockup aprovado pelo Jean. Decisao de direcao, nao slop."
       }
     ]
   }

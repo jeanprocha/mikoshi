@@ -102,3 +102,9 @@ O mockup de referência com todos os valores medidos: `Main.dc.html` no canvas (
 5. Com uma atividade do DKT em curso: as teclas acendem (verde as feitas, dourada pulsando a atual), o mostrador conta o tempo da fase, O AGORA mostra a instrução da fase e a chave interromper; o espelho à esquerda.
 6. Esc fecha tudo; o fio continua 2px; cliques no jogo perto do topo continuam indo para o jogo.
 7. Mesa (`https://…/mesa`): abre, conversa, cartão inline continua funcionando.
+
+## 5. Como a inspeção foi feita (sem tocar no app aberto)
+
+O Jean estava com a Mikoshi aberta, e matar o Electron quebra o áudio até reiniciar o Windows. A inspeção rodou num **Electron à parte, headless**, apontado para o bundle real (`npx electron-vite build` → `out/renderer`) servido por HTTP com `scripts/captura/duble-preload.js` no lugar do `window.mikoshi` (roteiro sintético: três turnos, uma pendência, atividade do DKT na fase 3, cabine, espelho). `scripts/captura/capturar.cjs` tira as fotos de repouso, vitrine, palco, hover e clique em PERMITIR, e foco no campo. As capturas ficam em `.impeccable/review/` (ignorado pelo git).
+
+O que a primeira rodada pegou, e foi corrigido antes do commit: os itens da grade do palco pintavam **atrás** do véu (`position: fixed` irmão de itens estáticos) — PERMITIR fechava o palco; o pin a 2,4:1 de contraste; a régua de contexto toda laranja em vez de VU; "tempo da fase" sem fase; um rodapé em AVISOS prometendo represados que o renderer não recebe.

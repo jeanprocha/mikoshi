@@ -1,0 +1,174 @@
+// Dublê do `window.mikoshi` (o preload) para olhar a ilha fora do app, com
+// dados de demonstração SINTÉTICOS — nada aqui é conversa real do Jean.
+// ?cena=vazia → palco sem atividade; padrão → cena de trabalho completa.
+// Lido por scripts/captura/capturar.cjs (ver o cabeçalho lá).
+(function () {
+  const ouvintes = new Set()
+  const emitir = (evt) => ouvintes.forEach((cb) => cb(evt))
+  const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
+  const cena = new URLSearchParams(location.search).get('cena') || 'trabalho'
+  const nada = () => {}
+
+  window.mikoshi = {
+    send: (text) => {
+      console.info('[stub] send', text)
+      roteiroResposta(text)
+    },
+    respondTool: (id, approved) => {
+      emitir({ kind: 'tool-resolved', id, approved })
+    },
+    interrupt: nada,
+    enviarAudio: nada,
+    enviarAudioParcial: nada,
+    enviarAmbiente: nada,
+    perguntarFimDeTurno: async () => ({ fim: true }),
+    pedirBackchannel: nada,
+    responderCapturaPc: nada,
+    definirMudo: nada,
+    sentencaTocada: nada,
+    novaConversa: () => emitir({ kind: 'nova-conversa' }),
+    pedirAutostart: () => emitir({ kind: 'autostart', ligado: false }),
+    definirAutostart: nada,
+    pedirContexto: () =>
+      emitir({
+        kind: 'contexto',
+        resumo: { programa: 'Code.exe', titulo: 'mikoshi', discreto: false, emReuniao: false }
+      }),
+    definirContexto: nada,
+    definirHoverJanela: nada,
+    focarChat: nada,
+    desfocarChat: nada,
+    pedirAtividadeAtiva: () => {
+      if (cena === 'trabalho') emitir({ kind: 'atividade', resumo: atividade() })
+    },
+    pedirEspelhoTrabalho: (apelido) => emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
+    interromperTrabalho: nada,
+    recadoTrabalho: nada,
+    pedirDocAtividade: (apelido, tipo) =>
+      emitir({ kind: 'atividade-doc', apelido, tipo, markdown: '# relatório de vendas lento\n\n## Fase 3 · migrar\n\nCriar índice em `pedidos.cliente_id`.' }),
+    assumirTrabalho: nada,
+    observarCabine: async (ativo) => {
+      if (!ativo || cena !== 'trabalho') return
+      const b64 = await jpegBase64()
+      emitir({ kind: 'cabine-miniatura', jpegBase64: b64, largura: 640, altura: 360, url: 'https://ge.globo.com/futebol/times/athletico-pr/', titulo: 'ge.globo.com · agenda do Athletico-PR', em: Date.now() })
+    },
+    assumirCabine: nada,
+    onEvent: (cb) => {
+      ouvintes.add(cb)
+      return () => ouvintes.delete(cb)
+    }
+  }
+
+  let jpegCache = null
+  async function jpegBase64() {
+    if (jpegCache) return jpegCache
+    const r = await fetch('./cabine-ver.jpg')
+    const buf = await r.arrayBuffer()
+    let s = ''
+    new Uint8Array(buf).forEach((b) => (s += String.fromCharCode(b)))
+    jpegCache = btoa(s)
+    return jpegCache
+  }
+
+  function atividade() {
+    return {
+      projeto: 'dkt',
+      titulo: 'relatório de vendas lento',
+      estado: 'em execução · plano aprovado 12:04',
+      ambiente: 'homolog',
+      branch: 'mikoshi/relatorio-vendas',
+      fases: [
+        { numero: 1, nome: 'medir', estado: 'ok', tentativa: 1 },
+        { numero: 2, nome: 'índice', estado: 'ok', tentativa: 1 },
+        { numero: 3, nome: 'migrar', estado: 'em-curso', tentativa: 1, instrucao: 'Migrar o índice em homologação e medir o relatório de novo com o mesmo filtro de 90 dias.' },
+        { numero: 4, nome: 'review', estado: 'pendente', tentativa: 1 },
+        { numero: 5, nome: 'consolidar', estado: 'pendente', tentativa: 1 }
+      ]
+    }
+  }
+
+  function itensTrabalho() {
+    const t = Date.now()
+    return [
+      { tipo: 'inicio', em: t - 120000, texto: 'sessão da arquiteta retomada em [dkt]' },
+      { tipo: 'ferramenta', em: t - 100000, nome: 'mcp__mikoshi__observar_projeto', input: {} },
+      { tipo: 'ferramenta', em: t - 80000, nome: 'mcp__mikoshi__consultar_ambiente', input: { ambiente: 'homolog' } },
+      { tipo: 'saida', em: t - 79000, texto: 'homolog · 28 erros no log · linha de base', erro: false },
+      { tipo: 'estacionado', em: t - 60000, ferramenta: 'mcp__mikoshi__executar_comando', motivo: 'o envelope só permite leitura fora da branch' },
+      { tipo: 'ferramenta', em: t - 20000, nome: 'mcp__mikoshi__executar_fase', input: { fase: 3 } },
+      { tipo: 'texto', em: t - 12000, texto: 'Criando índice em `pedidos.cliente_id`…' }
+    ]
+  }
+
+  async function falar(texto) {
+    for (const parte of texto.split(/(?<=\s)/)) {
+      emitir({ kind: 'text-delta', text: parte })
+      await dormir(8)
+    }
+    emitir({ kind: 'block-done' })
+  }
+
+  async function roteiroResposta(texto) {
+    emitir({ kind: 'turno-iniciado' })
+    await dormir(300)
+    await falar('Anotado. Isso eu resolvo antes de você terminar o café — e olha que o café é rápido.')
+    emitir({ kind: 'turn-done', costUsd: 0, custoDoTurno: 0.002, durationMs: 1200, isError: false })
+  }
+
+  async function roteiro() {
+    await dormir(200)
+    emitir({ kind: 'session-init', model: 'claude-sonnet-5' })
+    emitir({ kind: 'modelo-trocado', modelo: 'claude-sonnet-5', motivo: 'pergunta factual com busca', esforco: 'low' })
+    emitir({ kind: 'escuta-continua', ligado: true })
+    emitir({ kind: 'voz-status', estado: 'pronto' })
+
+    // Turno 1
+    emitir({ kind: 'turno-iniciado' })
+    emitir({ kind: 'voz-transcrito', texto: 'Pesquisa pra mim quanto tempo demora de carro de Curitiba até Foz do Iguaçu.' })
+    await dormir(150)
+    emitir({ kind: 'tool-start', toolName: 'mcp__mikoshi__buscar_no_google' })
+    await dormir(150)
+    await falar('Cerca de 638 km, umas 7 horas de carro pela BR-277. Menos que uma run completa de Elden Ring, mais que um episódio do Loki.')
+    emitir({ kind: 'turn-done', costUsd: 0.01, custoDoTurno: 0.01, durationMs: 2100, isError: false })
+    emitir({ kind: 'uso-contexto', tokens: 41200, janela: 80000 })
+
+    // Turno 2
+    emitir({ kind: 'turno-iniciado' })
+    emitir({ kind: 'voz-transcrito', texto: 'E o próximo jogo do Athletico?' })
+    await dormir(150)
+    emitir({ kind: 'tool-start', toolName: 'mcp__mikoshi__buscar_no_google' })
+    emitir({ kind: 'tool-start', toolName: 'mcp__mikoshi__cabine_navegar' })
+    await dormir(150)
+    await falar('Athletico e Coritiba, dia 11, no Couto Pereira. O site oficial e a ESPN batem.')
+    emitir({ kind: 'turn-done', costUsd: 0.02, custoDoTurno: 0.01, durationMs: 3300, isError: false })
+    emitir({ kind: 'uso-contexto', tokens: 68000, janela: 80000 })
+
+    // Turno 3, pendente
+    emitir({ kind: 'modelo-trocado', modelo: 'claude-haiku-4-5', motivo: 'repasse simples', esforco: null })
+    emitir({ kind: 'turno-iniciado' })
+    emitir({ kind: 'voz-transcrito', texto: 'Manda pro Claude Code avaliar os logs de hoje.' })
+    await dormir(150)
+    await falar('Vou mandar para a sessão «Visão Geral do Projeto». Ela só vê quando você retomar.')
+    emitir({
+      kind: 'tool-request',
+      request: {
+        id: 'req-1',
+        toolName: 'mcp__mikoshi__enviar_ao_claude_code',
+        displayName: 'Enviar ao Claude Code',
+        description: 'Manda uma mensagem para a sua sessão do Claude Code «Visão Geral do Projeto» e devolve a resposta dela.',
+        motivo: 'essa sessão tem permissão de mexer na sua máquina',
+        input: { mensagem: 'avaliar os logs de hoje em ~/Mikoshi/logs/2026-09-10.jsonl e apontar o que quebrou', sessionId: '0a7ac414' }
+      }
+    })
+
+    emitir({ kind: 'lembrete-disparado', texto: 'Ligar para o contador às 15h' })
+    emitir({ kind: 'nota', texto: 'cópia guardada de agent.ts' })
+
+    if (cena === 'trabalho') {
+      emitir({ kind: 'atividade', resumo: atividade() })
+      emitir({ kind: 'trabalho', apelido: 'dkt', item: { tipo: 'inicio', em: Date.now() - 120000, texto: 'sessão da arquiteta retomada em [dkt]' } })
+    }
+  }
+
+  window.addEventListener('load', () => void roteiro())
+})()

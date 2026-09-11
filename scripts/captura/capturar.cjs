@@ -1,0 +1,100 @@
+// Captura a ilha em 1920×1080 num Electron SEPARADO (userData próprio, sem
+// bandeja, sem sidecar, sem IPC) — nunca o app que o Jean está usando. É o
+// que permitiu inspecionar a repaginada G.11 sem `npm run dev` (2026-09-10):
+// o bundle real (`out/renderer`) servido por HTTP com `duble-preload.js` no
+// lugar do `window.mikoshi`, tocando um roteiro de eventos sintéticos.
+//
+// Uso (ver docs/G11-LINHA-DE-PASSOS.md §5):
+//   1. npx electron-vite build
+//   2. copiar out/renderer/* para uma pasta de preview, injetar
+//      <script src="./duble-preload.js"></script> ANTES do <script type=module>
+//      do index.html, e servir a pasta: python -m http.server 47899 --bind 127.0.0.1
+//   3. node_modules/electron/dist/electron.exe scripts/captura/capturar.cjs <trabalho|vazia> <pasta-de-saida>
+// Gera: <cena>-repouso/-vitrine/-palco/-palco-hover-permitir/-palco-permitido/-palco-campo-foco.png
+const { app, BrowserWindow } = require('electron')
+const path = require('path')
+const fs = require('fs')
+
+const cena = process.argv[2] || 'trabalho'
+const saida = process.argv[3] || __dirname
+app.setPath('userData', path.join(saida, 'userData-captura'))
+
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function foto(win, nome) {
+  const img = await win.webContents.capturePage()
+  fs.writeFileSync(path.join(saida, `${nome}.png`), img.toPNG())
+  console.log('foto', nome)
+}
+
+async function mover(win, x, y) {
+  win.webContents.sendInputEvent({ type: 'mouseMove', x, y })
+  await dormir(80)
+}
+async function clicar(win, x, y) {
+  await mover(win, x, y)
+  win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
+  await dormir(40)
+  win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
+  await dormir(500)
+}
+
+async function rect(win, seletor) {
+  return win.webContents.executeJavaScript(
+    `(()=>{const e=document.querySelector(${JSON.stringify(seletor)});if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`
+  )
+}
+async function rectPorTexto(win, texto) {
+  return win.webContents.executeJavaScript(
+    `(()=>{const t=${JSON.stringify(texto)};const e=[...document.querySelectorAll('button,span,div,p')].find(n=>n.children.length===0&&n.textContent.trim()===t);if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`
+  )
+}
+
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({
+    width: 1920,
+    height: 1080,
+    show: false,
+    frame: false,
+    webPreferences: { offscreen: true, backgroundThrottling: false }
+  })
+  win.webContents.setFrameRate(30)
+  await win.loadURL(`http://127.0.0.1:47899/index.html?cena=${cena}`)
+  await dormir(3500) // o roteiro do stub termina em ~2s
+  await foto(win, `${cena}-repouso`)
+
+  // Hover no fio: a zona é 320×2 no topo central.
+  await mover(win, 960, 5)
+  await mover(win, 960, 1)
+  await dormir(900)
+  await foto(win, `${cena}-vitrine`)
+
+  const abrir = await rectPorTexto(win, 'abrir a Mikoshi')
+  console.log('abrir', abrir)
+  if (abrir) {
+    await clicar(win, abrir.x + abrir.w / 2, abrir.y + abrir.h / 2)
+    await dormir(1200)
+    await foto(win, `${cena}-palco`)
+
+    const permitir = await rectPorTexto(win, 'PERMITIR')
+    console.log('permitir', permitir)
+    if (permitir) {
+      await mover(win, permitir.x + permitir.w / 2, permitir.y + permitir.h / 2)
+      await dormir(200)
+      await foto(win, `${cena}-palco-hover-permitir`)
+      await clicar(win, permitir.x + permitir.w / 2, permitir.y + permitir.h / 2)
+      await dormir(600)
+      await foto(win, `${cena}-palco-permitido`)
+    }
+
+    // Foco por teclado no campo, e um texto digitado.
+    const campo = await rect(win, 'textarea')
+    if (campo) {
+      await clicar(win, campo.x + 40, campo.y + campo.h / 2)
+      win.webContents.sendInputEvent({ type: 'char', keyCode: 'O' })
+      await dormir(300)
+      await foto(win, `${cena}-palco-campo-foco`)
+    }
+  }
+  app.quit()
+})

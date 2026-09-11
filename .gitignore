@@ -72,3 +72,6 @@ ponte/autenticacao.bundle.mjs
 # `bolso/package.json`, `capacitor.config.ts` e o LEIA-ME SÃO versionados.
 bolso/android/
 bolso/node_modules/
+
+# capturas da revisao de acabamento (impeccable): geradas por scripts/captura, pesadas e reproduziveis
+.impeccable/review/
