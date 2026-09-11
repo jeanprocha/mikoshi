@@ -277,7 +277,20 @@ export class AgentService {
    * como string no caminho de sempre (`blocos` ausente/vazio) e como array só
    * quando existe anexo, sem mudar nada do fluxo sem anexo.
    */
-  private queue: Array<{ texto: string; blocos?: ContentBlockParam[] }> = []
+  private queue: Array<{
+    texto: string
+    blocos?: ContentBlockParam[]
+    /**
+     * G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7): id do turno (o
+     * mesmo `novoTurnoDeVoz()` de index.ts) e o instante de
+     * `enviarAoAgente()` — carregados NA FILA (não só num campo solto da
+     * classe) porque uma mensagem pode ser enfileirada antes de a anterior
+     * terminar; só `userMessages()`, ao desenfileirar de verdade, deveria
+     * atualizar `turnoIdAtual`/`inicioTurnoEm`.
+     */
+    turnoId?: string
+    inicioEm?: number
+  }> = []
   private wake: (() => void) | null = null
   private interrupted = false
   private log: AuditLog
@@ -304,6 +317,24 @@ export class AgentService {
   /** Acumulado que o SDK já reportou nesta sessão — a base do delta por turno. */
   private custoAcumuladoSessao = 0
   private queryFn: typeof query
+
+  /**
+   * G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7) — instrumentação
+   * SÓ-LOG da hipótese "tempo até o 1º token depende do tamanho do contexto
+   * por turno": nenhum destes cinco campos liga um timer novo, todos são
+   * `Date.now()` guardado uma vez em pontos que já disparam (dequeue da
+   * mensagem, primeiro `stream_event` de conteúdo, hook `UserPromptSubmit`).
+   */
+  /** Id do turno em andamento (o mesmo `novoTurnoDeVoz()` de index.ts) — `null` antes do primeiro turno, ou quando quem chamou `send()` não passou um (arnês de teste antigo). */
+  private turnoIdAtual: string | null = null
+  /** Instante de `enviarAoAgente()` para o turno em andamento — a base de `primeiroTokenMs`. */
+  private inicioTurnoEm: number | null = null
+  /** Instante do primeiro conteúdo (texto OU ferramenta) do turno em andamento — zerado a cada novo turno em `userMessages()`. */
+  private primeiroConteudoEm: number | null = null
+  /** Como acima, só quando o primeiro conteúdo foi uma ferramenta (ver `marcarPrimeiroConteudo`). */
+  private primeiraFerramentaEm: number | null = null
+  /** Tamanho em caracteres da `linhaDeContexto()` do turno em andamento (hook `UserPromptSubmit`) — vai para o log `turno` como `contextoChars`. */
+  private contextoCharsAtual: number | null = null
 
   constructor(private opts: AgentServiceOptions) {
     this.log = new AuditLog(opts.logDir)
@@ -337,14 +368,23 @@ export class AgentService {
   send(
     text: string,
     blocosExtras?: ContentBlockParam[],
-    anexosParaLog?: Array<{ nome: string; mime: string; tamanho: number }>
+    anexosParaLog?: Array<{ nome: string; mime: string; tamanho: number }>,
+    /**
+     * G.15 (0): id do turno e instante de envio, vindos de `enviarAoAgente()`
+     * (index.ts) — o mesmo `turnoId` de `novoTurnoDeVoz()`. Opcionais e sem
+     * efeito quando ausentes (arnês de teste antigo, `scripts/testar-poda.mjs`
+     * e outros que chamam `send(texto)` sozinho): o log só fica sem
+     * correlação para aquele turno, nunca quebra.
+     */
+    turnoId?: string,
+    inicioEm?: number
   ): void {
     this.log.write(
       'user-message',
       anexosParaLog && anexosParaLog.length > 0 ? { text, anexos: anexosParaLog } : { text }
     )
-    this.rotearPeloTexto(text)
-    this.queue.push({ texto: text, blocos: blocosExtras })
+    this.rotearPeloTexto(text, turnoId)
+    this.queue.push({ texto: text, blocos: blocosExtras, turnoId, inicioEm })
     this.wake?.()
     if (!this.q) this.start()
   }
@@ -360,11 +400,11 @@ export class AgentService {
    * `modeloEfetivo` em preferencias.ts) continua sendo a válvula de escape
    * fora disso tudo, porque é uma decisão explícita do Jean.
    */
-  private rotearPeloTexto(texto: string): void {
+  private rotearPeloTexto(texto: string, turnoId?: string): void {
     const fixo = this.opts.modeloFixo?.() ?? MODELO_FIXO ?? null
     if (fixo) {
       this.modeloFixadoPeloJean = true
-      this.trocaPendente = this.forcarModelo(fixo)
+      this.trocaPendente = this.forcarModelo(fixo, turnoId)
       return
     }
     const palpite = palpitarComplexidade(texto, this.opts.apelidosDeProjetos?.() ?? [])
@@ -372,7 +412,7 @@ export class AgentService {
     this.modeloFixadoPeloJean = palpite.fixado
     this.porVozAtual = palpite.porVoz
     this.urgenteAtual = palpite.urgente
-    this.trocaPendente = this.aplicarRoteamento(palpite.complexidade, palpite.motivo)
+    this.trocaPendente = this.aplicarRoteamento(palpite.complexidade, palpite.motivo, turnoId)
   }
 
   /**
@@ -387,7 +427,11 @@ export class AgentService {
     const nova = maiorComplexidade(this.complexidadeAtual, complexidadeDaFerramenta(ferramenta))
     if (nova === this.complexidadeAtual) return
     this.complexidadeAtual = nova
-    this.trocaPendente = this.aplicarRoteamento(nova, `vai usar ${ferramenta}`)
+    this.trocaPendente = this.aplicarRoteamento(
+      nova,
+      `vai usar ${ferramenta}`,
+      this.turnoIdAtual ?? undefined
+    )
   }
 
   /**
@@ -399,7 +443,7 @@ export class AgentService {
    * mexe se o modelo mudou de verdade — evita um `setModel` redundante a
    * cada mensagem enquanto o Jean conversa com o mesmo modelo fixo.
    */
-  private async forcarModelo(modelo: string): Promise<void> {
+  private async forcarModelo(modelo: string, turnoId?: string): Promise<void> {
     if (modelo === this.modeloAtual) return
     const anterior = this.modeloAtual
     this.modeloAtual = modelo
@@ -408,7 +452,9 @@ export class AgentService {
       de: anterior,
       para: modelo,
       motivo: 'modelo fixo (env ou preferência do Jean)',
-      esforco: null
+      esforco: null,
+      // G.15 (0): liga esta troca ao 'turno'/'uso-contexto'/'turn-result' do mesmo turno.
+      turnoId
     })
     this.opts.emit({
       kind: 'modelo-trocado',
@@ -438,7 +484,11 @@ export class AgentService {
    * do atual SEMPRE vem acompanhado de um `modelo` diferente também — não
    * existe "só o esforço mudou" dentro do mesmo turno.
    */
-  private async aplicarRoteamento(complexidade: Complexidade, motivo: string): Promise<void> {
+  private async aplicarRoteamento(
+    complexidade: Complexidade,
+    motivo: string,
+    turnoId?: string
+  ): Promise<void> {
     const { modelo, esforco } = decidirRoteamento(complexidade, this.porVozAtual, this.urgenteAtual)
     if (modelo === this.modeloAtual && esforco === this.esforcoAtual) return
     const anterior = this.modeloAtual
@@ -450,7 +500,9 @@ export class AgentService {
       motivo,
       esforco,
       porVoz: this.porVozAtual,
-      urgente: this.urgenteAtual
+      urgente: this.urgenteAtual,
+      // G.15 (0): liga esta troca ao 'turno'/'uso-contexto'/'turn-result' do mesmo turno.
+      turnoId
     })
     this.opts.emit({ kind: 'modelo-trocado', modelo, motivo, esforco })
     // Sessão ainda não iniciou: modelo e esforço entram direto nas opções do query().
@@ -568,11 +620,21 @@ export class AgentService {
         })
         this.wake = null
       }
-      const { texto, blocos } = this.queue.shift()!
+      const { texto, blocos, turnoId, inicioEm } = this.queue.shift()!
       // O setModel() e assincrono, mas a mensagem saia na hora: dava para a
       // pergunta chegar no modelo ANTIGO e o roteamento nao valer nada no
       // primeiro turno. Aqui a ordem fica garantida.
       await this.trocaPendente
+      // G.15 (0): SÓ agora (desenfileirando de verdade) é a hora certa de
+      // atualizar o turno "em andamento" — atualizar isto em send() correria
+      // o risco de um segundo `send()` enfileirado sobrescrever o id/instante
+      // do turno que ainda está sendo respondido. Reseta também os
+      // marcadores de "primeiro conteúdo": sem isto, um turno rápido
+      // herdaria o timestamp do turno anterior.
+      this.turnoIdAtual = turnoId ?? null
+      this.inicioTurnoEm = inicioEm ?? null
+      this.primeiroConteudoEm = null
+      this.primeiraFerramentaEm = null
       yield {
         type: 'user',
         // G.13 §10: array de blocos SÓ quando há anexo — sem anexo, `content`
@@ -702,6 +764,11 @@ export class AgentService {
    */
   private userPromptSubmit = async (): Promise<HookJSONOutput> => {
     const linha = this.opts.linhaDeContexto?.() ?? ''
+    // G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7, item 4): tamanho em
+    // caracteres do que entra por turno via additionalContext — vai para o
+    // log 'turno' como `contextoChars`. Só leitura do que já existia (`linha`
+    // já era calculada aqui); nenhuma chamada nova.
+    this.contextoCharsAtual = linha.length
     if (!linha) return { continue: true }
     return {
       continue: true,
@@ -713,6 +780,11 @@ export class AgentService {
     const blocoMemoria = this.opts.memoria?.carregarBloco() ?? ''
     const persona = this.opts.persona?.() ?? ''
     const secaoProjetos = this.opts.resumoProjetos?.() ?? ''
+    const prompt = systemPrompt(this.opts.workspaceDir, blocoMemoria, persona, secaoProjetos)
+    // G.15 (0): anatomia do prompt, uma vez por sessão de verdade do SDK —
+    // start() só roda de novo depois de a sessão anterior morrer (erro, fim,
+    // ou destruir() do "nova conversa"), nunca a cada turno.
+    this.registrarAnatomiaDoPrompt(prompt, blocoMemoria, persona, secaoProjetos)
     this.q = this.queryFn({
       prompt: this.userMessages(),
       options: {
@@ -723,7 +795,7 @@ export class AgentService {
         // abaixo neste mesmo objeto.
         ...(this.esforcoAtual ? { effort: this.esforcoAtual } : {}),
         cwd: this.opts.workspaceDir,
-        systemPrompt: systemPrompt(this.opts.workspaceDir, blocoMemoria, persona, secaoProjetos),
+        systemPrompt: prompt,
         includePartialMessages: true,
         permissionMode: 'default',
         canUseTool: this.canUseTool,
@@ -746,6 +818,39 @@ export class AgentService {
       }
     })
     void this.consume(this.q)
+  }
+
+  /**
+   * G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7, item 4): anatomia do
+   * prompt, uma vez por sessão — SÓ tamanhos em caracteres, nenhuma chamada
+   * nova (as quatro partes já foram calculadas em `start()` para montar o
+   * `systemPrompt`; isto só mede o que já existia). `regrasFixasChars` é o
+   * que sobra do prompt depois de tirar as três partes interpoladas — não
+   * tem como medir o texto fixo isolado sem duplicar `systemPrompt()` aqui,
+   * então é a diferença, não uma contagem direta. `estimativaTokensPrompt`
+   * é chars/3,5 — uma aproximação grosseira (não é o tokenizer de verdade),
+   * dita explicitamente no campo ao lado para quem ler o log não confundir
+   * com contagem real.
+   */
+  private registrarAnatomiaDoPrompt(
+    prompt: string,
+    blocoMemoria: string,
+    persona: string,
+    secaoProjetos: string
+  ): void {
+    this.log.write('prompt-anatomia', {
+      promptTotalChars: prompt.length,
+      regrasFixasChars: prompt.length - blocoMemoria.length - persona.length - secaoProjetos.length,
+      blocoMemoriaChars: blocoMemoria.length,
+      // Só leitura (memoria.ts, `tamanhosDoBloco`) — perfil/diário/procedimentos/projetos separados quando há MemoriaService; null sem ela.
+      blocoMemoriaPartes: this.opts.memoria?.tamanhosDoBloco() ?? null,
+      personaChars: persona.length,
+      secaoProjetosChars: secaoProjetos.length,
+      // Conta SERVIDORES mcp (ex.: 'mikoshi' + ferramentas custom), não ferramentas individuais — o SDK não devolve essa lista antes da sessão existir (mesma limitação documentada em `verificarDerivaDeEsforco`).
+      numServidoresMcp: Object.keys(this.opts.mcpServers ?? {}).length,
+      estimativaTokensPrompt: Math.round(prompt.length / 3.5),
+      nota: 'estimativa: tokens ~= caracteres / 3,5 (aproximado, não é o tokenizer real); numServidoresMcp conta servidores MCP, não ferramentas'
+    })
   }
 
   private async consume(q: Query): Promise<void> {
@@ -803,6 +908,23 @@ export class AgentService {
     }
   }
 
+  /**
+   * G.15 (0): guarda o instante do PRIMEIRO conteúdo do turno (texto OU
+   * ferramenta) — um `Date.now()` a mais em cima de um evento que já
+   * dispara, nenhum timer novo. Só grava na primeira vez: `primeiroConteudoEm`
+   * fica `null` só entre turnos (zerado em `userMessages()` ao desenfileirar
+   * a próxima mensagem). `ehFerramenta` marca também `primeiraFerramentaEm`
+   * quando o primeiro conteúdo foi uma chamada de ferramenta sem preâmbulo
+   * em texto — o par ajuda a distinguir, no log, "pensando o que responder"
+   * de "decidindo qual ferramenta chamar".
+   */
+  private marcarPrimeiroConteudo(ehFerramenta: boolean): void {
+    if (this.primeiroConteudoEm !== null) return
+    const agora = Date.now()
+    this.primeiroConteudoEm = agora
+    if (ehFerramenta) this.primeiraFerramentaEm = agora
+  }
+
   private handle(msg: SDKMessage): void {
     switch (msg.type) {
       case 'system':
@@ -832,8 +954,10 @@ export class AgentService {
         if (msg.parent_tool_use_id) break // subagentes não vão para a UI
         const ev = msg.event
         if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+          this.marcarPrimeiroConteudo(false)
           this.opts.emit({ kind: 'text-delta', text: ev.delta.text })
         } else if (ev.type === 'content_block_start' && ev.content_block.type === 'tool_use') {
+          this.marcarPrimeiroConteudo(true)
           this.opts.emit({ kind: 'tool-start', toolName: ev.content_block.name })
         } else if (ev.type === 'message_stop') {
           this.opts.emit({ kind: 'block-done' })
@@ -858,6 +982,21 @@ export class AgentService {
             ? custoAcumulado - this.custoAcumuladoSessao
             : custoAcumulado
         this.custoAcumuladoSessao = custoAcumulado
+        // G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7, item 2): os
+        // dois instantes já existiam (`inicioTurnoEm`, guardado em
+        // `enviarAoAgente`/`userMessages`; `primeiroConteudoEm`, guardado em
+        // `marcarPrimeiroConteudo` ao primeiro `stream_event` de conteúdo) —
+        // aqui só a subtração, nenhum `Date.now()` novo.
+        const primeiroTokenMs =
+          this.inicioTurnoEm !== null && this.primeiroConteudoEm !== null
+            ? this.primeiroConteudoEm - this.inicioTurnoEm
+            : undefined
+        const primeiraFerramentaMs =
+          this.inicioTurnoEm !== null && this.primeiraFerramentaEm !== null
+            ? this.primeiraFerramentaEm - this.inicioTurnoEm
+            : undefined
+        const turnoId = this.turnoIdAtual ?? undefined
+        const contextoChars = this.contextoCharsAtual ?? undefined
         this.log.write('turn-result', {
           sessionId: msg.session_id,
           subtype: msg.subtype,
@@ -871,7 +1010,12 @@ export class AgentService {
           entrada: msg.usage?.input_tokens,
           saida: msg.usage?.output_tokens,
           cacheEscrito: msg.usage?.cache_creation_input_tokens,
-          cacheLido: msg.usage?.cache_read_input_tokens
+          cacheLido: msg.usage?.cache_read_input_tokens,
+          // G.15 (0) — liga esta linha ao 'turno'/'uso-contexto'/'roteador' do mesmo turno.
+          turnoId,
+          primeiroTokenMs,
+          primeiraFerramentaMs,
+          contextoChars
         })
         this.opts.emit({
           kind: 'turn-done',
@@ -879,7 +1023,16 @@ export class AgentService {
           custoDoTurno,
           durationMs: msg.duration_ms,
           isError: msg.is_error && !wasInterrupted,
-          errorText
+          errorText,
+          // G.15 (0): viaja por este MESMO evento até turno.ts (RegistradorDeTurno.observar), que só enxerga o que passa por MikoshiEvent.
+          turnoId,
+          primeiroTokenMs,
+          primeiraFerramentaMs,
+          entrada: msg.usage?.input_tokens,
+          saida: msg.usage?.output_tokens,
+          cacheEscrito: msg.usage?.cache_creation_input_tokens,
+          cacheLido: msg.usage?.cache_read_input_tokens,
+          contextoChars
         })
         void this.emitirUsoContexto()
         break
@@ -902,12 +1055,17 @@ export class AgentService {
   private async emitirUsoContexto(): Promise<void> {
     const q = this.q
     if (!q?.getContextUsage) return
+    // G.15 (0): capturado ANTES do await — por ser best-effort e assíncrono,
+    // o PRÓXIMO turno pode já ter desenfileirado (e trocado `turnoIdAtual`)
+    // antes de `getContextUsage()` responder; sem isto o registro correria o
+    // risco de sair com o id do turno errado.
+    const turnoId = this.turnoIdAtual ?? undefined
     try {
       const uso = await q.getContextUsage()
-      this.log.write('uso-contexto', { tokens: uso.totalTokens, janela: JANELA_AUTOCOMPACT })
-      this.opts.emit({ kind: 'uso-contexto', tokens: uso.totalTokens, janela: JANELA_AUTOCOMPACT })
+      this.log.write('uso-contexto', { tokens: uso.totalTokens, janela: JANELA_AUTOCOMPACT, turnoId })
+      this.opts.emit({ kind: 'uso-contexto', tokens: uso.totalTokens, janela: JANELA_AUTOCOMPACT, turnoId })
     } catch (err) {
-      this.log.write('uso-contexto-erro', { erro: String(err) })
+      this.log.write('uso-contexto-erro', { erro: String(err), turnoId })
     }
   }
 }

@@ -24,6 +24,28 @@ export type ResumoTurno = {
   custoDoTurno: number
   duracaoMs: number
   erro?: string
+  /**
+   * G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7) — instrumentação
+   * SÓ-LOG da hipótese "o tempo até o 1º token depende do tamanho do
+   * contexto por turno": todos os campos abaixo chegam pelo MESMO evento
+   * `turn-done` que já alimentava `finalizar()` (ver `observar()`) — nenhum
+   * campo novo é lido de outro lugar, nenhum timer novo. `turnoId` é o
+   * mesmo id de `novoTurnoDeVoz()` (index.ts) — o que permite juntar esta
+   * linha com `uso-contexto`/`roteador`/`turn-result` do MESMO turno no log
+   * (achado §3 h do doc: sem id comum não dá para correlacionar).
+   */
+  turnoId?: string
+  /** Instante do primeiro conteúdo do turno (texto OU ferramenta) menos o instante de `enviarAoAgente` — a métrica central da hipótese. */
+  primeiroTokenMs?: number
+  /** Igual a `primeiroTokenMs`, só presente quando o PRIMEIRO conteúdo foi uma chamada de ferramenta. */
+  primeiraFerramentaMs?: number
+  /** `usage.input_tokens`/`output_tokens`/`cache_creation_input_tokens`/`cache_read_input_tokens` do `result` do SDK. `cacheLido` é a peça-chave: alto e o 1º token ainda demora, o problema não é o tamanho do prompt. */
+  entrada?: number
+  saida?: number
+  cacheEscrito?: number
+  cacheLido?: number
+  /** Tamanho em caracteres da `linhaDeContexto()` deste turno — estimativa de tokens (chars/3,5) fica por conta do script de análise. */
+  contextoChars?: number
 }
 
 type Espera = {
@@ -54,6 +76,8 @@ export class RegistradorDeTurno {
     confirmacoesPedidas: number
     confirmacoesNegadas: number
     inicioEm: number
+    /** G.15 (0) — guardado aqui como reserva: `finalizar()` prefere o `turnoId` que vem no próprio evento `turn-done` (o mesmo turno que gerou os tempos/tokens), mas um `error` sem `turn-done` não carrega nada, então cai neste. */
+    turnoId?: string
   } | null = null
   private modelo = '?'
   private esperas: Espera[] = []
@@ -63,7 +87,8 @@ export class RegistradorDeTurno {
     private aoFinalizar?: (r: ResumoTurno) => void
   ) {}
 
-  iniciar(pergunta: string, origem: Origem): void {
+  /** `turnoId` (G.15 (0)) é o mesmo id de `novoTurnoDeVoz()` (index.ts) — opcional para não quebrar quem ainda chama `iniciar(pergunta, origem)` sem ele. */
+  iniciar(pergunta: string, origem: Origem, turnoId?: string): void {
     this.atual = {
       origem,
       pergunta,
@@ -71,7 +96,8 @@ export class RegistradorDeTurno {
       ferramentas: [],
       confirmacoesPedidas: 0,
       confirmacoesNegadas: 0,
-      inicioEm: Date.now()
+      inicioEm: Date.now(),
+      turnoId
     }
   }
 
@@ -107,7 +133,19 @@ export class RegistradorDeTurno {
           evt.costUsd,
           evt.custoDoTurno,
           evt.durationMs,
-          evt.isError ? evt.errorText : undefined
+          evt.isError ? evt.errorText : undefined,
+          // G.15 (0): os campos novos vêm todos no MESMO evento — nada de
+          // reler outra linha do log ou abrir um segundo canal.
+          {
+            turnoId: evt.turnoId,
+            primeiroTokenMs: evt.primeiroTokenMs,
+            primeiraFerramentaMs: evt.primeiraFerramentaMs,
+            entrada: evt.entrada,
+            saida: evt.saida,
+            cacheEscrito: evt.cacheEscrito,
+            cacheLido: evt.cacheLido,
+            contextoChars: evt.contextoChars
+          }
         )
         break
       case 'error':
@@ -120,7 +158,18 @@ export class RegistradorDeTurno {
     custoUsd: number,
     custoDoTurno: number,
     duracaoMs: number,
-    erro?: string
+    erro?: string,
+    /** G.15 (0) — best-effort, ausente no caminho de erro (que não passa por `turn-done`). */
+    extra?: {
+      turnoId?: string
+      primeiroTokenMs?: number
+      primeiraFerramentaMs?: number
+      entrada?: number
+      saida?: number
+      cacheEscrito?: number
+      cacheLido?: number
+      contextoChars?: number
+    }
   ): void {
     if (!this.atual) return
     const resumo: ResumoTurno = {
@@ -134,6 +183,19 @@ export class RegistradorDeTurno {
       custoUsd,
       custoDoTurno,
       duracaoMs,
+      // Prefere o turnoId do evento (o mesmo turno que gerou os tempos/tokens
+      // abaixo); cai para o de `iniciar()` só quando o evento não trouxe um
+      // (ex.: caminho de 'error', que não passa por 'turn-done').
+      turnoId: extra?.turnoId ?? this.atual.turnoId,
+      ...(extra?.primeiroTokenMs !== undefined ? { primeiroTokenMs: extra.primeiroTokenMs } : {}),
+      ...(extra?.primeiraFerramentaMs !== undefined
+        ? { primeiraFerramentaMs: extra.primeiraFerramentaMs }
+        : {}),
+      ...(extra?.entrada !== undefined ? { entrada: extra.entrada } : {}),
+      ...(extra?.saida !== undefined ? { saida: extra.saida } : {}),
+      ...(extra?.cacheEscrito !== undefined ? { cacheEscrito: extra.cacheEscrito } : {}),
+      ...(extra?.cacheLido !== undefined ? { cacheLido: extra.cacheLido } : {}),
+      ...(extra?.contextoChars !== undefined ? { contextoChars: extra.contextoChars } : {}),
       ...(erro ? { erro } : {})
     }
     this.atual = null

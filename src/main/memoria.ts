@@ -157,6 +157,37 @@ export class MemoriaService {
   }
 
   /**
+   * G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7, item 4): tamanho em
+   * CARACTERES de cada parte que `carregarBloco()` junta — só leitura, não
+   * muda nada do que é montado ou gravado. Existe para a anatomia do prompt
+   * (`agent.ts`, `registrarAnatomiaDoPrompt`) poder mostrar perfil/diário/
+   * procedimentos/projetos SEPARADOS em vez de só o total do bloco — é a
+   * diferença entre "o bloco de memória cresceu" e "o DIÁRIO é que cresceu"
+   * no log. `procedimentos` mede só o índice (nome+descrição) que de fato
+   * entra no prompt — o passo a passo em si só é lido sob demanda pelo
+   * modelo, não mora aqui.
+   */
+  tamanhosDoBloco(): {
+    perfil: number
+    diario: number
+    procedimentos: number
+    projetos: number
+  } {
+    return {
+      perfil: this.lerSeExiste(this.perfilPath).length,
+      diario: this.ultimosDiasComDiario(DIAS_DE_DIARIO).reduce(
+        (soma, d) => soma + d.conteudo.length,
+        0
+      ),
+      procedimentos: this.listarProcedimentos().reduce(
+        (soma, p) => soma + p.nome.length + p.descricao.length,
+        0
+      ),
+      projetos: this.carregarSecaoDeProjetos().length
+    }
+  }
+
+  /**
    * G.12.3: `memoria/projetos/*.md` — a atividade viva e as últimas
    * concluídas de cada projeto remoto, regravadas sozinhas a cada aviso da
    * arquiteta (memoriaTrabalho.ts). Curto por construção; ainda assim tem
