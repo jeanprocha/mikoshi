@@ -6,7 +6,7 @@ import { useTransporte } from '../transporte/useTransporte'
 const REMOCAO_RESOLVIDO_MS = 1200
 /** Lembrete disparado não fica para sempre na vitrine. */
 const LEMBRETE_VISIVEL_MS = 60_000
-/** AVISOS (docs/G11-LINHA-DE-PASSOS.md §3, Trilho) mostra só os últimos 8. */
+/** AVISOS (docs/G13-PALCO-NO-USO-REAL.md §2, Trilho) mostra só os últimos 8. */
 const AVISOS_MAX = 8
 
 export type Pendencia = {
@@ -14,11 +14,20 @@ export type Pendencia = {
   estado: 'pending' | 'approved' | 'denied'
 }
 
-/** Um item represado no Trilho (G.11 §3): lembrete, nota, ou nota de erro. */
+/**
+ * Um item represado no Trilho (G.13, docs/G13-PALCO-NO-USO-REAL.md §2): só o
+ * que o evento `aviso` do Agente A manda — lembrete disparado, a Arquiteta
+ * perguntando ou avisando, o vigia, e erro/falha que o Jean precisa ver.
+ * `nota` (recado do chat) e `error` cru NÃO viram aviso mais — empilhavam
+ * "🧹 nova conversa"/"Deixa eu confirmar." sem fazer sentido nenhum (a queixa
+ * #2 do Jean em 2026-09-10).
+ */
 export type Aviso = {
   em: number
   texto: string
-  tipo: 'lembrete' | 'nota' | 'erro'
+  tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'
+  /** O apelido do projeto, quando o aviso partiu de uma atividade. */
+  apelido?: string
 }
 
 export type EstadoVitrine = {
@@ -36,13 +45,11 @@ export type EstadoVitrine = {
   esforco: 'low' | 'medium' | 'high' | null
   /** Último lembrete disparado, por até 60s. */
   lembrete: string | null
-  /** Os últimos 8 avisos (lembrete/nota/erro) represados — o Trilho lê daqui. */
+  /** Os últimos 8 avisos (lembrete/arquiteta/vigia/erro) represados — o Trilho lê daqui. */
   avisos: Aviso[]
   atividade: ResumoAtividade
   /** Modo discreto (reunião/tela cheia) — a voz dela está calada. */
   discreto: boolean
-  /** G.11 §3: uso de contexto da sessão, para a régua do Trilho — vem do evento `uso-contexto`. */
-  usoContexto: { tokens: number; janela: number } | null
 }
 
 /**
@@ -64,7 +71,6 @@ export function useVitrine(): EstadoVitrine {
   const [avisos, setAvisos] = useState<Aviso[]>([])
   const [atividade, setAtividade] = useState<ResumoAtividade>(null)
   const [discreto, setDiscreto] = useState(false)
-  const [usoContexto, setUsoContexto] = useState<{ tokens: number; janela: number } | null>(null)
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
 
   useEffect(() => {
@@ -73,8 +79,8 @@ export function useVitrine(): EstadoVitrine {
     }
 
     /** Empilha um aviso novo na frente, cortado nos últimos AVISOS_MAX. */
-    function empilharAviso(texto: string, tipo: Aviso['tipo']): void {
-      setAvisos((prev) => [{ em: Date.now(), texto, tipo }, ...prev].slice(0, AVISOS_MAX))
+    function empilharAviso(av: Aviso): void {
+      setAvisos((prev) => [av, ...prev].slice(0, AVISOS_MAX))
     }
 
     const unsubscribe = transporte.onEvent((evt) => {
@@ -123,23 +129,23 @@ export function useVitrine(): EstadoVitrine {
           break
 
         case 'lembrete-disparado':
+          // A pilha AVISOS (G.13 §2) não empilha mais daqui — é o evento
+          // `aviso` (tipo 'lembrete', emitido pelo main no mesmo instante)
+          // que faz isso agora. Este estado continua só para o balão de 60s
+          // da vitrine (`vitrine.lembrete`).
           setLembrete(evt.texto)
-          empilharAviso(evt.texto, 'lembrete')
           agendar(
             () => setLembrete((atual) => (atual === evt.texto ? null : atual)),
             LEMBRETE_VISIVEL_MS
           )
           break
 
-        case 'nota':
-          empilharAviso(evt.texto, 'nota')
-          break
-
         case 'error':
           // Também zera a ferramenta em uso — um turno que termina em erro
-          // não deixa "usando X…" pendurado no pin de O AGORA.
+          // não deixa "usando X…" pendurado no pin de O AGORA. O erro em si
+          // não empilha mais aqui (G.13 §2) — quem decide se vira AVISO é o
+          // main, via `aviso` (tipo 'erro').
           setFerramenta(null)
-          empilharAviso(evt.message, 'erro')
           break
 
         case 'atividade':
@@ -150,8 +156,14 @@ export function useVitrine(): EstadoVitrine {
           setDiscreto(evt.resumo.discreto)
           break
 
-        case 'uso-contexto':
-          setUsoContexto({ tokens: evt.tokens, janela: evt.janela })
+        // G.13 (docs/G13-PALCO-NO-USO-REAL.md §2): AVISOS curados — só o que
+        // o evento `aviso` do Agente A manda (lembrete, Arquiteta, vigia,
+        // erro que importa), nunca mais `nota`/`error` crus. `evt.kind ===
+        // 'aviso'` ainda não existe em `shared/types.ts` no momento em que
+        // isto foi escrito (contrato do Agente A, onda 1) — typecheck aponta
+        // o erro até ele declarar a variante; o formato é o do plano.
+        case 'aviso':
+          empilharAviso({ em: evt.em, texto: evt.texto, tipo: evt.tipo, apelido: evt.apelido })
           break
       }
     })
@@ -172,7 +184,6 @@ export function useVitrine(): EstadoVitrine {
     lembrete,
     avisos,
     atividade,
-    discreto,
-    usoContexto
+    discreto
   }
 }

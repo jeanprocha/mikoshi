@@ -1,6 +1,16 @@
 import ToolCard from '../components/ToolCard'
+import {
+  IconeAjustes,
+  IconeEscuta,
+  IconeFechar,
+  IconeMicrofone,
+  IconeMudo,
+  IconeSom,
+  IconeVassoura
+} from '../components/Icones'
 import { useTransporte } from '../transporte/useTransporte'
 import type { CorLinha } from './useStatusLinha'
+import type { MikoshiRuntime } from './useMikoshiRuntime'
 import type { EstadoVitrine } from './useVitrine'
 
 type Props = {
@@ -12,6 +22,12 @@ type Props = {
   tempo: string
   rodando: boolean
   onInterromper: () => void
+  /** G.13 (docs/G13-PALCO-NO-USO-REAL.md §2): O AGORA virou a central de
+   * controles — precisa do runtime (microfone/voz) e dos dois gestos que só
+   * a Ilha sabe fazer (abrir os ajustes, fechar o palco). */
+  runtime: MikoshiRuntime
+  onAbrirAjustes: () => void
+  onFechar: () => void
 }
 
 /** 'mcp__mikoshi__ver_a_tela' → 'ver_a_tela' — o prefixo é encanamento. */
@@ -25,24 +41,36 @@ function hora(em: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** `em` recente (< 60s) mostra "agora" — a hora exata só importa depois disso. */
+function horaAviso(em: number): string {
+  return Date.now() - em < 60_000 ? 'agora' : hora(em)
+}
+
 /** `CorLinha` do useStatusLinha → o modificador `.mk-led-*`. 'cinza' fica sem modificador (apagado). */
 function ledDoStatus(cor: CorLinha): string {
   return cor === 'cinza' ? 'mk-led' : `mk-led mk-led-${cor}`
 }
 
-const LED_AVISO: Record<'lembrete' | 'nota' | 'erro', string> = {
-  lembrete: 'mk-led mk-led-dourado',
-  nota: 'mk-led',
+/**
+ * G.13 §2: erro pede vermelho (é o único dono da cor); lembrete pede laranja
+ * — é a categoria que quer a atenção do Jean, a mesma cor de PENDÊNCIAS;
+ * arquiteta e vigia (ela contando o que está fazendo, não pedindo nada) ficam
+ * em dourado, o tom de "trabalho acontecendo".
+ */
+const LED_AVISO: Record<'lembrete' | 'arquiteta' | 'vigia' | 'erro', string> = {
+  lembrete: 'mk-led mk-led-laranja',
+  arquiteta: 'mk-led mk-led-dourado',
+  vigia: 'mk-led mk-led-dourado',
   erro: 'mk-led mk-led-vermelho'
 }
 
 /**
- * O trilho (docs/G11-LINHA-DE-PASSOS.md §3, Agente A): a coluna direita do
- * palco — o que precisa do Jean (PENDÊNCIAS), o que ela está fazendo agora
- * (O AGORA), o que ficou represado (AVISOS) e a régua de máquina (modelo +
- * contexto). Custo e voz não moram aqui — são instrumentação, ficam no log
- * e na mesa (nota do Jean, 2026-09-10). Leitura, não configuração: a única
- * ação é PERMITIR/NEGAR (dentro do ToolCard) e interromper.
+ * O trilho (docs/G11-LINHA-DE-PASSOS.md §3; virou central de controles no
+ * G.13 §2): a coluna direita do palco — o que precisa do Jean (PENDÊNCIAS),
+ * o que ela está fazendo agora e os controles de voz/conversa (O AGORA), o
+ * que ficou represado (AVISOS). A régua de modelo/contexto saiu (G.13 §1
+ * item 3: "instrumentação, não decisão" — o Jean pediu) — o modelo mudou de
+ * casa para o pin de O AGORA, que já carregava `modelo · esforço`.
  */
 function Trilho({
   vitrine,
@@ -50,7 +78,10 @@ function Trilho({
   corStatus,
   tempo,
   rodando,
-  onInterromper
+  onInterromper,
+  runtime,
+  onAbrirAjustes,
+  onFechar
 }: Props): React.JSX.Element {
   const transporte = useTransporte()
   const emCurso = vitrine.atividade?.fases.find((f) => f.estado === 'em-curso')
@@ -64,13 +95,6 @@ function Trilho({
   ]
     .filter(Boolean)
     .join(' · ')
-
-  const pctContexto = vitrine.usoContexto ? vitrine.usoContexto.tokens / vitrine.usoContexto.janela : null
-  const blocosAcesos = pctContexto != null ? Math.min(10, Math.round(pctContexto * 10)) : 0
-  const corBloco =
-    pctContexto == null ? null : pctContexto < 0.6 ? 'verde' : pctContexto < 0.8 ? 'dourado' : 'laranja'
-  const tokensRotulo =
-    vitrine.usoContexto != null ? `${Math.round(vitrine.usoContexto.tokens / 1000)}k` : '—'
 
   return (
     <div className="ilha-trilho">
@@ -111,6 +135,81 @@ function Trilho({
             interromper
           </button>
         )}
+
+        {/* G.13 §2: O AGORA vira a central de controles — os mesmos gestos
+            que a BarraVoz do cabeçalho do chat já fazia (não editada aqui;
+            ela sai do cabeçalho na onda 2, Agente C), agora ao lado da
+            instrução da fase, sem precisar rolar até o rodapé do chat. */}
+        <div className="ilha-trilho-controles">
+          <button
+            onClick={() => void runtime.alternarEscuta()}
+            className={`mk-chave flex items-center gap-1.5 ${runtime.escuta ? '' : 'mk-chave-fantasma'}`}
+            title={
+              runtime.escuta
+                ? 'Escuta contínua ligada: ela acorda ao ouvir "Mikoshi". Clique para desligar.'
+                : 'Ligar a escuta contínua: ela acorda ao ouvir "Mikoshi".'
+            }
+          >
+            <span className={runtime.escuta ? 'mk-led mk-led-verde' : 'mk-led'} />
+            <IconeEscuta />
+            <span>ouvindo</span>
+          </button>
+
+          <button
+            onClick={runtime.alternarMudo}
+            className="mk-chave mk-chave-fantasma flex items-center gap-1.5"
+            title={runtime.mudo ? 'Ativar a fala' : 'Silenciar a fala'}
+          >
+            {runtime.mudo ? <IconeMudo /> : <IconeSom />}
+            <span>voz</span>
+          </button>
+
+          <button
+            onClick={() => void runtime.alternarGravacao()}
+            className={
+              runtime.gravando
+                ? 'mk-chave mk-chave-perigo flex items-center gap-1.5'
+                : 'mk-chave flex items-center gap-1.5'
+            }
+            title="Falar — push-to-talk (Ctrl+Espaço)"
+          >
+            <IconeMicrofone />
+            <span>{runtime.gravando ? 'ouvindo…' : 'falar'}</span>
+          </button>
+
+          <button
+            onClick={onAbrirAjustes}
+            className="mk-chave mk-chave-fantasma flex items-center gap-1.5 ilha-trilho-controle-dispositivo"
+            title={
+              runtime.micAtivo
+                ? `Microfone atual: ${runtime.micAtivo}. Clique para abrir os ajustes.`
+                : 'Escolher microfone — abre os ajustes.'
+            }
+          >
+            <IconeAjustes />
+            <span className="ilha-trilho-controle-dispositivo-nome">
+              {runtime.micAtivo ?? 'dispositivo'}
+            </span>
+          </button>
+
+          <button
+            onClick={() => transporte.novaConversa()}
+            className="mk-chave mk-chave-fantasma flex items-center gap-1.5"
+            title="Começar uma conversa nova — encerra a sessão atual; a memória em arquivo continua intacta."
+          >
+            <IconeVassoura />
+            <span>nova conversa</span>
+          </button>
+
+          <button
+            onClick={onFechar}
+            className="mk-chave mk-chave-fantasma flex items-center gap-1.5"
+            title="Fechar a Mikoshi (Esc)"
+          >
+            <IconeFechar />
+            <span>fechar</span>
+          </button>
+        </div>
       </section>
 
       <section className="mk-painel ilha-trilho-painel ilha-trilho-avisos">
@@ -121,43 +220,20 @@ function Trilho({
           </span>
         </div>
         <div className="ilha-trilho-avisos-corpo">
+          {vitrine.avisos.length === 0 && (
+            <p className="ilha-trilho-avisos-vazio">nada por enquanto</p>
+          )}
           {vitrine.avisos.map((a, i) => (
             <div key={i} className="ilha-trilho-aviso">
               <span className={`${LED_AVISO[a.tipo]} ilha-trilho-aviso-led`} />
               <div className="ilha-trilho-aviso-corpo">
-                <span
-                  className={`ilha-trilho-aviso-texto ${a.tipo === 'erro' ? 'ilha-trilho-aviso-texto-erro' : ''}`}
-                >
-                  {a.texto}
+                <span className="ilha-trilho-aviso-texto">{a.texto}</span>
+                <span className="mk-pin">
+                  {a.apelido ? `${a.apelido} · ${horaAviso(a.em)}` : horaAviso(a.em)}
                 </span>
-                <span className="mk-pin">{hora(a.em)}</span>
               </div>
             </div>
           ))}
-        </div>
-      </section>
-
-      <section className="mk-painel ilha-trilho-painel ilha-trilho-regua">
-        <div className="ilha-trilho-regua-item">
-          <span className="mk-serigrafia">modelo</span>
-          <span className="mikoshi-mono ilha-trilho-regua-modelo">
-            {vitrine.modelo?.replace(/^claude-/, '') ?? '—'}
-          </span>
-        </div>
-        <div className="ilha-trilho-regua-divisor" />
-        <div className="ilha-trilho-regua-item ilha-trilho-regua-contexto">
-          <span className="mk-serigrafia">contexto</span>
-          <div className="ilha-trilho-regua-barra">
-            {Array.from({ length: 10 }, (_, i) => (
-              <span
-                key={i}
-                className={`ilha-trilho-regua-bloco ${i < blocosAcesos ? 'ilha-trilho-regua-bloco-aceso' : ''}`}
-              />
-            ))}
-          </div>
-          <span className={`mikoshi-mono ilha-trilho-regua-tokens ${corBloco === 'laranja' ? 'ilha-trilho-regua-tokens-alerta' : ''}`}>
-            {tokensRotulo}
-          </span>
         </div>
       </section>
     </div>

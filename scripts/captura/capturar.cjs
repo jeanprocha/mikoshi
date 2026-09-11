@@ -64,6 +64,12 @@ app.whenReady().then(async () => {
     webPreferences: { offscreen: true, backgroundThrottling: false }
   })
   win.webContents.setFrameRate(30)
+  // Erro no renderer derruba a árvore React inteira sem aviso na foto — imprime.
+  win.webContents.on('console-message', (e) => {
+    const nivel = e.level ?? e
+    if (nivel === 'error' || nivel === 3) console.log('[renderer:erro]', (e.message ?? '').slice(0, 300))
+  })
+  win.webContents.on('render-process-gone', (_e, d) => console.log('[renderer:caiu]', d.reason))
   await win.loadURL(`http://127.0.0.1:47899/index.html?cena=${cena}`)
   await dormir(3500) // o roteiro do stub termina em ~2s
   await foto(win, `${cena}-repouso`)

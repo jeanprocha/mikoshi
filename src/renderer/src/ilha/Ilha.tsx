@@ -115,6 +115,10 @@ export default function Ilha(): React.JSX.Element {
   }
 
   function aoSairDaZona(): void {
+    // Migalha para o log (G.13 §2 item 5): separa "o clique não chegou" de
+    // "o mouse saiu da zona" na auditoria do bug "abrir a Mikoshi não
+    // funciona a partir da segunda vez" (docs/G13-PALCO-NO-USO-REAL.md §1).
+    console.info(`[obs] ilha:zona-saiu modo=${modo}`)
     if (modo === 'vitrine') setModo('repouso')
     // Em 'palco', sair só volta o clique-através fora da ilha (o painel
     // continua aberto — só Esc/véu/botão fecha, decisão do Jean).
@@ -134,11 +138,29 @@ export default function Ilha(): React.JSX.Element {
     setAjustesAberto(false)
   }
 
+  // G.13 §2 item 1: o card de fases só existe com atividade ACOMPANHADA —
+  // nem concluída, nem cancelada, nem só registrada (essas três não têm
+  // fase nenhuma para mostrar, e "registrada" nem é a atividade ativa do
+  // projeto). Sem ele, a grade do palco precisa subir as três colunas para
+  // ocupar a linha 1 também (ver `.ilha-zona-palco-sem-fases` em ilha.css) —
+  // senão sobra um buraco de `gap` onde a fileira estaria.
+  const atividadeAcompanhada =
+    vitrine.atividade != null &&
+    vitrine.atividade.estado !== 'concluida' &&
+    vitrine.atividade.estado !== 'cancelada' &&
+    vitrine.atividade.estado !== 'registrada'
+
   return (
     <div className="ilha-raiz">
       <div
         ref={zonaRef}
-        className={`ilha-zona ilha-zona-${modo}`}
+        className={[
+          'ilha-zona',
+          `ilha-zona-${modo}`,
+          modo === 'palco' && !atividadeAcompanhada ? 'ilha-zona-palco-sem-fases' : ''
+        ]
+          .filter(Boolean)
+          .join(' ')}
         onMouseEnter={aoEntrarNaZona}
         onMouseLeave={aoSairDaZona}
       >
@@ -177,8 +199,14 @@ export default function Ilha(): React.JSX.Element {
             vira o próprio container CSS Grid (380 / centro / 416, calha 14,
             margem 48 — ver ilha.css) — a fileira de passos, a coluna
             esquerda, o chat (abaixo) e o trilho são todos filhos diretos
-            dela, cada um dizendo em que célula entra pela própria classe. */}
-        {modo === 'palco' && <LinhaDePassos atividade={vitrine.atividade} tempo={relogio.tempo} />}
+            dela, cada um dizendo em que célula entra pela própria classe.
+            G.13 §2 item 1: só monta com atividade ACOMPANHADA — sem isso a
+            fileira de 16 teclas apagadas ocupava o topo o dia inteiro
+            (queixa #6 do Jean); `ilha-zona-palco-sem-fases` (acima) cuida do
+            resto da grade quando ela não está aqui. */}
+        {modo === 'palco' && atividadeAcompanhada && (
+          <LinhaDePassos atividade={vitrine.atividade} tempo={relogio.tempo} />
+        )}
 
         {/* Esquerda: a cabine (só com quadro) e o espelho (só com sessão) —
             mesmo canto dos ajustes; quando os dois disputam o lugar, ajustes
@@ -216,10 +244,12 @@ export default function Ilha(): React.JSX.Element {
           <Ajustes runtime={runtime} onFechar={() => setAjustesAberto(false)} />
         )}
 
-        {/* Direita: o trilho — PENDÊNCIAS, O AGORA, AVISOS e a régua (G.11
-            §3). Substitui a dock de fases antiga: a fileira de passos já
-            mostra o checklist lá em cima, o trilho só precisa da instrução
-            em curso e do botão de interromper. */}
+        {/* Direita: o trilho — PENDÊNCIAS, O AGORA (agora a central de
+            controles: ouvindo/voz/falar/dispositivo/nova conversa/fechar —
+            G.13 §2 item 3) e AVISOS. A régua de modelo/contexto saiu; o
+            modelo mudou de casa para o pin de O AGORA. Substitui a dock de
+            fases antiga: a fileira de passos já mostra o checklist lá em
+            cima, o trilho só precisa da instrução em curso. */}
         {modo === 'palco' && (
           <Trilho
             vitrine={vitrine}
@@ -228,6 +258,9 @@ export default function Ilha(): React.JSX.Element {
             tempo={relogio.tempo}
             rodando={trabalho.rodando}
             onInterromper={trabalho.interromper}
+            runtime={runtime}
+            onAbrirAjustes={() => setAjustesAberto((v) => !v)}
+            onFechar={fecharPalco}
           />
         )}
 

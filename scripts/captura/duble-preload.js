@@ -53,6 +53,36 @@
       emitir({ kind: 'cabine-miniatura', jpegBase64: b64, largura: 640, altura: 360, url: 'https://ge.globo.com/futebol/times/athletico-pr/', titulo: 'ge.globo.com · agenda do Athletico-PR', em: Date.now() })
     },
     assumirCabine: nada,
+    // G.13: abas de conversa e a aba VPS — sem estes o App lançava ao montar
+    // (`listarConversas` no mount) e a árvore React inteira não aparecia.
+    listarConversas: () =>
+      emitir({
+        kind: 'conversas',
+        ativa: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+        lista: [
+          { sessionId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', titulo: 'Coluna zerada no pedido da DKT', grupo: 'DKT', criadaEm: Date.now() - 3600e3, atualizadaEm: Date.now() - 60e3 },
+          { sessionId: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb', titulo: 'Última tarefa feita na DKT', grupo: 'DKT', criadaEm: Date.now() - 7200e3, atualizadaEm: Date.now() - 1800e3 },
+          { sessionId: 'cccccccc-3333-4333-8333-cccccccccccc', titulo: 'Quanto tempo até Foz do Iguaçu', grupo: null, criadaEm: Date.now() - 86400e3, atualizadaEm: Date.now() - 80000e3 }
+        ]
+      }),
+    abrirConversa: nada,
+    renomearConversa: nada,
+    agruparConversa: nada,
+    listarVps: (caminho) =>
+      emitir({
+        kind: 'vps-listagem',
+        caminho,
+        entradas: [
+          { nome: '.IA', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-10T22:10' },
+          { nome: 'app', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-08T11:02' },
+          { nome: 'README.md', tipo: 'arquivo', tamanho: 2310, modificadoEm: '2026-08-30T09:45' },
+          { nome: '.env', tipo: 'arquivo', tamanho: 812, modificadoEm: '2026-09-07T16:20' }
+        ]
+      }),
+    lerArquivoVps: (caminho) =>
+      emitir({ kind: 'vps-arquivo', caminho, conteudo: `# DKT
+
+Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, binario: false }),
     onEvent: (cb) => {
       ouvintes.add(cb)
       return () => ouvintes.delete(cb)
@@ -70,17 +100,19 @@
     return jpegCache
   }
 
+  // G.13 §2 (achado #11): a atividade parada no gate do plano — `aguardando-ok`,
+  // todas as fases ainda `pendente`. É o cenário que a fileira desenhava toda
+  // cinza antes das etapas SPEC/PLANO existirem (a queixa #11 do Jean).
   function atividade() {
     return {
       projeto: 'dkt',
       titulo: 'relatório de vendas lento',
-      estado: 'em execução · plano aprovado 12:04',
+      estado: 'aguardando-ok',
       ambiente: 'homolog',
-      branch: 'mikoshi/relatorio-vendas',
       fases: [
-        { numero: 1, nome: 'medir', estado: 'ok', tentativa: 1 },
-        { numero: 2, nome: 'índice', estado: 'ok', tentativa: 1 },
-        { numero: 3, nome: 'migrar', estado: 'em-curso', tentativa: 1, instrucao: 'Migrar o índice em homologação e medir o relatório de novo com o mesmo filtro de 90 dias.' },
+        { numero: 1, nome: 'medir', estado: 'pendente', tentativa: 1 },
+        { numero: 2, nome: 'índice', estado: 'pendente', tentativa: 1 },
+        { numero: 3, nome: 'migrar', estado: 'pendente', tentativa: 1, instrucao: 'Migrar o índice em homologação e medir o relatório de novo com o mesmo filtro de 90 dias.' },
         { numero: 4, nome: 'review', estado: 'pendente', tentativa: 1 },
         { numero: 5, nome: 'consolidar', estado: 'pendente', tentativa: 1 }
       ]
@@ -161,8 +193,22 @@
       }
     })
 
+    // G.13 §2 item 4: só o evento `aviso` empilha em AVISOS agora — dois de
+    // verdade (lembrete, arquiteta) e três `nota` cruas que NÃO devem
+    // aparecer lá (a queixa #2 do Jean: "🧹 nova conversa"/"Deixa eu
+    // confirmar." empilhadas sem fazer sentido).
     emitir({ kind: 'lembrete-disparado', texto: 'Ligar para o contador às 15h' })
+    emitir({ kind: 'aviso', tipo: 'lembrete', texto: 'Ligar para o contador às 15h', em: Date.now() })
+    emitir({
+      kind: 'aviso',
+      tipo: 'arquiteta',
+      texto: 'A Arquiteta perguntou: posso migrar o índice em homologação?',
+      apelido: 'dkt',
+      em: Date.now()
+    })
     emitir({ kind: 'nota', texto: 'cópia guardada de agent.ts' })
+    emitir({ kind: 'nota', texto: '🧹 nova conversa' })
+    emitir({ kind: 'nota', texto: 'Deixa eu confirmar.' })
 
     if (cena === 'trabalho') {
       emitir({ kind: 'atividade', resumo: atividade() })

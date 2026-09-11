@@ -58,6 +58,21 @@
   padding: 48px;
   box-sizing: border-box;
 }
+/* G.13 §2 item 1: sem atividade acompanhada, `LinhaDePassos` não é montada
+   (Ilha.tsx) — a linha 1 ("auto") ficaria sem conteúdo nenhum, mas o `gap`
+   de 14px entre as duas linhas continuaria abrindo um buraco vazio no topo.
+   Este modificador tira a linha 1 da grade (uma linha só, "1fr") e sobe
+   esquerda/chat/trilho/ajustes para ela — as três colunas ocupam a altura
+   inteira, sem buraco. */
+.ilha-zona-palco-sem-fases {
+  grid-template-rows: 1fr;
+}
+.ilha-zona-palco-sem-fases .ilha-esquerda,
+.ilha-zona-palco-sem-fases .ilha-chat-palco,
+.ilha-zona-palco-sem-fases .ilha-ajustes,
+.ilha-zona-palco-sem-fases .ilha-trilho {
+  grid-row: 1;
+}
 
 .ilha-gatilho {
   display: flex;
@@ -823,6 +838,33 @@ button.cabine-miniatura-moldura {
 .ilha-trilho-interromper {
   align-self: flex-start;
   margin-top: 4px;
+}
+
+/* G.13 §2: O AGORA vira a central de controles — a mesma fileira de chaves
+   que morava na BarraVoz do cabeçalho do chat, agora aqui. `flex-wrap`
+   porque 416px não cabe seis chaves com rótulo numa linha só sem apertar. */
+.ilha-trilho-controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--mk-painel-borda);
+}
+/* O nome do dispositivo pode ser comprido (webcam com id) — trunca em vez de
+   esticar a chave e quebrar a fileira. */
+.ilha-trilho-controle-dispositivo-nome {
+  max-width: 108px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ilha-trilho-avisos-vazio {
+  margin: 4px 0 0;
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  color: var(--mk-ocioso);
 }
 
 .ilha-trilho-avisos-corpo {

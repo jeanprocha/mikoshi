@@ -122,7 +122,20 @@ function Vitrine({ vitrine, rotuloStatus, corStatus, onAbrir }: Props): React.JS
         </section>
       )}
 
-      <button className="mk-chave ilha-vitrine-abrir" onClick={onAbrir}>
+      {/* G.13 §1 achado #1 / §2 item 5: `onPointerDown`, não `onClick` — o
+          clique exige pressionar E soltar no MESMO elemento enquanto a
+          janela troca de `focusable`/clique-através (a causa provável, do
+          lado do main, é do Agente A); migalha no log para separar "o
+          clique não chegou" de "o mouse saiu da zona" (achado de
+          2026-09-10, entre 23:39 e 23:41: seis aberturas sem chegar ao
+          palco). */}
+      <button
+        className="mk-chave ilha-vitrine-abrir"
+        onPointerDown={() => {
+          console.info('[obs] vitrine:abrir-pressionado')
+          onAbrir()
+        }}
+      >
         abrir a Mikoshi
       </button>
     </div>
