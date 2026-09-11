@@ -4,6 +4,12 @@ import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
 import type { ItemTrabalho, MikoshiEvent, ResumoAtividade } from '../shared/types'
+import {
+  aplicarResumoAtividade,
+  listaDeAtividadesVivas,
+  MAPA_VAZIO,
+  type MapaAtividadesVivas
+} from './atividadesVivas'
 import { CabineService } from './cabine'
 import { decidir } from './envelope'
 import type { AuditLog } from './logger'
@@ -429,6 +435,16 @@ export class TrabalhoService {
    * reflexo se refaz sozinho — e é por isso que ele pode viver em memória.
    */
   private atividadeAtiva: ResumoAtividade = null
+  /**
+   * Uma atividade viva POR PROJETO (G.13, docs/G13-PALCO-NO-USO-REAL.md §6) —
+   * ao lado de `atividadeAtiva` acima, não no lugar dela: a vitrine, o HUD, o
+   * relógio de fase e a linha de status continuam lendo o evento `atividade`
+   * (a última anunciada, de qualquer projeto); o card FASES novo é quem lê
+   * `atividades` (a lista inteira). A regra de quem entra/sai do mapa mora em
+   * `atividadesVivas.ts`, pura e testável sem Electron — aqui só se guarda o
+   * resultado e se emite.
+   */
+  private atividadesVivas: MapaAtividadesVivas = MAPA_VAZIO
   /** Pergunta parada por projeto (§C) — o que a UI e a conversa precisam ver. */
   private perguntas = new Map<string, PerguntaDaArquiteta>()
   /** Motivo do último estacionamento por projeto — só para reconhecer o eco dele no `ferramenta-fim`. */
@@ -503,6 +519,11 @@ export class TrabalhoService {
   /** Chamado pelo IPC quando a dock abre — o checklist que a arquiteta anunciou por último. */
   pedirAtividade(): void {
     this.opts.emit({ kind: 'atividade', resumo: this.atividadeAtiva })
+  }
+
+  /** Chamado pelo IPC (e pela mesa, ao conectar) — a lista inteira de atividades vivas, uma por projeto. */
+  pedirAtividades(): void {
+    this.opts.emit({ kind: 'atividades', lista: listaDeAtividadesVivas(this.atividadesVivas) })
   }
 
   /** A pergunta parada de um projeto, se houver (§C). */
@@ -2107,6 +2128,17 @@ export class TrabalhoService {
         // JSONL, em vez de sair de um serviço local. A UI não sabe da diferença.
         this.atividadeAtiva = msg.resumo
         this.opts.emit({ kind: 'atividade', resumo: msg.resumo })
+        // G.13 §6: o mapa por projeto, ao lado do reflexo de sempre acima —
+        // `projeto.apelido` é o apelido de QUEM está sendo lido neste `tail`
+        // (este método roda uma vez por linha do JSONL de UM projeto só), e é
+        // a chave certa mesmo quando `msg.resumo` é `null` e não carrega
+        // projeto nenhum para descobrir sozinho.
+        this.atividadesVivas = aplicarResumoAtividade(
+          this.atividadesVivas,
+          projeto.apelido,
+          msg.resumo
+        )
+        this.opts.emit({ kind: 'atividades', lista: listaDeAtividadesVivas(this.atividadesVivas) })
         break
 
       case 'pergunta': {

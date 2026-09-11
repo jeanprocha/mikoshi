@@ -29,6 +29,7 @@ const CANAL = {
   focarChat: 'janela:focar-chat',
   desfocarChat: 'janela:desfocar-chat',
   pedirAtividadeAtiva: 'atividade:pedir-ativa',
+  pedirAtividades: 'atividades:pedir',
   pedirEspelhoTrabalho: 'trabalho:pedir-espelho',
   interromperTrabalho: 'trabalho:interromper',
   recadoTrabalho: 'trabalho:recado',
@@ -159,6 +160,11 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
             kind: 'atividade',
             resumo: msg.atividade as Extract<MikoshiEvent, { kind: 'atividade' }>['resumo']
           })
+        if (Array.isArray(msg.atividades))
+          emitirLocal({
+            kind: 'atividades',
+            lista: msg.atividades as Extract<MikoshiEvent, { kind: 'atividades' }>['lista']
+          })
         const pendencias = Array.isArray(msg.pendencias) ? msg.pendencias : []
         for (const request of pendencias) emitirLocal({ kind: 'tool-request', request })
       }
@@ -213,6 +219,7 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     focarChat: () => enviar(CANAL.focarChat),
     desfocarChat: () => enviar(CANAL.desfocarChat),
     pedirAtividadeAtiva: () => enviar(CANAL.pedirAtividadeAtiva),
+    pedirAtividades: () => enviar(CANAL.pedirAtividades),
     pedirEspelhoTrabalho: (apelido) => enviar(CANAL.pedirEspelhoTrabalho, apelido),
     interromperTrabalho: (apelido) => enviar(CANAL.interromperTrabalho, apelido),
     recadoTrabalho: (apelido, texto) => enviar(CANAL.recadoTrabalho, { apelido, texto }),

@@ -71,6 +71,9 @@ const mikoshi: MikoshiApi = {
   pedirAtividadeAtiva: () => {
     ipcRenderer.send('atividade:pedir-ativa')
   },
+  pedirAtividades: () => {
+    ipcRenderer.send('atividades:pedir')
+  },
   pedirEspelhoTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:pedir-espelho', apelido)
   },

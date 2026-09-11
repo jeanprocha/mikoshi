@@ -1798,6 +1798,13 @@ ${aviso.texto}`,
       trabalho.pedirAtividade()
     },
 
+    // G.13 §6: a lista inteira de atividades vivas, uma por projeto — vale
+    // também pela mesa (não entra em CANAIS_SO_LOCAIS abaixo), porque o card
+    // FASES novo existe lá tanto quanto na ilha.
+    'atividades:pedir': () => {
+      trabalho.pedirAtividades()
+    },
+
     'trabalho:pedir-espelho': (payload) => {
       if (typeof payload === 'string' && payload) trabalho.pedirEspelho(payload)
     },

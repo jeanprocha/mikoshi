@@ -112,6 +112,8 @@ export class ServidorMesa {
   private esforco: 'low' | 'medium' | 'high' | null = null
   private usoContexto: { tokens: number; janela: number } | null = null
   private atividade: ResumoAtividade = null
+  /** G.13 §6: a lista de atividades vivas, uma por projeto — ao lado do `atividade` de cima, mesmo motivo dele (`trabalho.ts`). */
+  private atividades: NonNullable<ResumoAtividade>[] = []
   private pendentes = new Map<string, ToolRequest>()
   private porta_ = 0
 
@@ -208,6 +210,9 @@ export class ServidorMesa {
       case 'atividade':
         this.atividade = evento.resumo
         break
+      case 'atividades':
+        this.atividades = evento.lista
+        break
       case 'tool-request':
         this.pendentes.set(evento.request.id, evento.request)
         break
@@ -245,6 +250,10 @@ export class ServidorMesa {
     // Síncrono (`TrabalhoService.pedirAtividade` emite na hora), então
     // `this.atividade` já reflete a chamada quando a linha de baixo roda.
     void this.cfg.despacho['atividade:pedir-ativa']?.()
+    // G.13 §6: o mesmo cuidado para a lista inteira — um cliente que conecta
+    // depois de todas as transições já terem acontecido não pode ficar sem o
+    // card FASES só porque chegou tarde.
+    void this.cfg.despacho['atividades:pedir']?.()
 
     const estadoInicial = {
       tipo: 'estado-inicial' as const,
@@ -252,6 +261,7 @@ export class ServidorMesa {
       esforco: this.esforco,
       usoContexto: this.usoContexto,
       atividade: this.atividade,
+      atividades: this.atividades,
       pendencias: [...this.pendentes.values()]
     }
     ws.send(JSON.stringify(estadoInicial))

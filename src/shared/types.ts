@@ -235,6 +235,15 @@ export type MikoshiEvent =
   | { kind: 'contexto-percebendo'; ligado: boolean }
   /** Atividade (G.7.6) mudou de estado ou de fase — null quando nenhuma está ativa. */
   | { kind: 'atividade'; resumo: ResumoAtividade }
+  /**
+   * Uma atividade viva POR PROJETO (G.13, docs/G13-PALCO-NO-USO-REAL.md §6) —
+   * ao contrário de `atividade` acima (só a última anunciada, de qualquer
+   * projeto), esta é a lista INTEIRA de quem está em andamento agora: SPEC
+   * sendo escrita, esperando o ok do plano, ou rodando fases. Um projeto sai
+   * da lista quando conclui, cancela, ou fica só registrado (ver
+   * `src/main/atividadesVivas.ts`).
+   */
+  | { kind: 'atividades'; lista: NonNullable<ResumoAtividade>[] }
   /** Pedido de fora da UI (bandeja, orb, lembrete) para abrir o painel de chat da ilha. */
   | { kind: 'abrir-chat' }
   /** Um item novo no espelho de trabalho de um projeto (docs/G7.8-PALCO.md §7.8.5). */
@@ -443,6 +452,8 @@ export type MikoshiApi = {
   // --- Espelhos do modo trabalho (docs/G7.8-PALCO.md §7.8.5) ---
   /** Pede o resumo da atividade já ativa em disco — sem isto, reabrir o app com uma atividade em andamento deixava a UI cega até a próxima transição. */
   pedirAtividadeAtiva: () => void
+  /** Pede a lista inteira de atividades vivas, uma por projeto (vem via `atividades`). Vale pela mesa também. */
+  pedirAtividades: () => void
   /** Pede o buffer já acumulado do espelho de um projeto (vem via 'trabalho-espelho'). */
   pedirEspelhoTrabalho: (apelido: string) => void
   /** Interrompe a sessão de trabalho em andamento — a única ação da dock. */

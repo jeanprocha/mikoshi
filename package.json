@@ -37,6 +37,7 @@
     "test:vigias": "node scripts/testar-vigias.mjs",
     "test:pesquisa": "node scripts/testar-pesquisa.mjs",
     "test:espelho": "node scripts/testar-espelho.mjs",
+    "test:atividades-vivas": "node scripts/testar-atividades-vivas.mjs",
     "test:releitura": "node scripts/testar-releitura.mjs",
     "test:cabine-sh": "node scripts/testar-cabine-sh.mjs",
     "test:cabine": "node scripts/testar-cabine.mjs",

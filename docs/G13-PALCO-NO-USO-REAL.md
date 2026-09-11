@@ -71,3 +71,33 @@ Em cima do cadastro de sessões que o próprio Agent SDK já mantém (0.3.238), 
 5. Chat: toda mensagem com dia e hora; as dela com as ferramentas que usou.
 6. Esquerda: DOCUMENTO com SPEC e plano de uma atividade em planejamento; EXECUÇÃO sem saída crua aberta; aba VPS navegando `~/projetos/dkt` e abrindo um `.md`.
 7. Conversas: criar duas, pôr num grupo, alternar pelas abas; cada uma mantém o próprio histórico depois de reabrir o app.
+
+## 5. Depois da primeira rodada: a dock lateral do chat (2026-09-11)
+
+O Jean, sobre o palco já construído:
+
+> "Os cards O AGORA e AVISOS viram botões dentro do card Mikoshi, ao lado do conversas. O aviso é um sino, com os números de quantos avisos não lidos, e um de configuração, que daí é O AGORA. Os 2 abrem lateralmente dentro do card Mikoshi mesmo, na direita, como se fosse uma DOCK lateral. O conversas, mesma coisa — não precisa ser uma tela que cobre tudo. […] A DOCK é padrão fechada, qualquer botão é uma aba dessa DOCK, igual o da esquerda. […] Se não tem nenhuma selecionada, ela se fecha/se recolhe."
+
+**O desenho:**
+- Três ícones no cabeçalho do chat, à direita das abas de conversa: **conversas**, **avisos** (sino com o número de não lidos) e **O AGORA** (engrenagem).
+- Cada ícone é uma aba de uma dock à direita, dentro do card: fechada por padrão; clicar abre a aba; clicar de novo na aba ativa recolhe a dock. Nada cobre a conversa — a coluna das mensagens encolhe ao lado.
+- A lista de conversas deixa de abrir por cima do chat e passa a morar na aba **conversas**.
+- **Não lido** é o aviso que chegou depois da última vez que a aba de avisos foi aberta.
+
+**Decisão tomada sem o Jean (dá para mudar):** com O AGORA e AVISOS no chat, a coluna da direita do palco fica só com **PENDÊNCIAS**, e ela só aparece quando há algo esperando o ok dele; no resto do tempo o chat ocupa a largura. Na mesa (web), só o ícone de conversas aparece, porque O AGORA e os avisos dependem do app no PC.
+
+## 6. FASES e a esquerda vinculadas a uma atividade selecionada (2026-09-11)
+
+O Jean:
+
+> "Elas só vão aparecer se eu tiver uma Atividade em execução e selecionada. O card FASES vai ter um comportamento a mais: ele inicia recolhido, uma lista pequena ali em cima — lista as atividades em execução, um feedback rápido de quantas atividades, projeto, status — e eu posso selecionar uma delas. Ao fazer isso aí sim o card expande e mostra as fases da atividade selecionada; a lista se mantém lá em cima. O card da esquerda só aparece caso tenha uma atividade selecionada; aí tudo o que aparece nele, EXECUÇÃO e DOCUMENTOS, é vinculado a essa atividade. Nesse card vamos remover a opção DISCOVERY — mantenha ela escondida por hora. O botão assumir vai para o card superior de FASES."
+
+**O desenho:**
+- O processo principal passa a guardar **uma atividade viva por projeto** (hoje guarda só a última anunciada) e manda a lista inteira para a tela.
+- **FASES** só existe com pelo menos uma atividade em andamento. Recolhido: a contagem e uma linha por atividade (projeto, título, etapa em linguagem humana). Selecionar uma expande a fileira de fases dela, com a lista ainda no topo; clicar de novo na selecionada recolhe. **Assumir** mora aqui e vale para a selecionada.
+- **A esquerda** só existe com uma atividade selecionada, e EXECUÇÃO e DOCUMENTO são dela. DISCOVERY fica escondida (o código continua lá).
+
+**Decisões tomadas sem o Jean (dá para mudar):**
+- **"Em execução"** é a atividade escrevendo a SPEC, esperando o ok do plano ou rodando fases (`spec`, `aguardando-ok`, `executando`). Registrada, concluída e cancelada não entram.
+- **A aba VPS** continua na esquerda, e abre na pasta do projeto da atividade selecionada. Sem atividade selecionada, ela não aparece — se o Jean quiser os arquivos sempre à mão, ela vira uma quarta aba da dock do chat.
+- Com uma atividade só em andamento, ela **não** vem selecionada sozinha: o card começa recolhido, como ele descreveu.
