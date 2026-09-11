@@ -50,6 +50,7 @@
     "test:poda-arquiteta": "node scripts/testar-poda-arquiteta.mjs",
     "test:miniatura": "node scripts/testar-miniatura.mjs",
     "test:conversa": "node scripts/testar-conversa.mjs",
+    "test:conversas": "node scripts/testar-conversas.mjs",
     "test:autenticacao": "node scripts/testar-autenticacao.mjs",
     "test:mente": "node scripts/testar-mente.mjs",
     "test:memoria-trabalho": "node scripts/testar-memoria-trabalho.mjs",

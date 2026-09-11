@@ -292,6 +292,17 @@ export class AgentService {
     this.queryFn = opts.queryFn ?? query
   }
 
+  /**
+   * O `session_id` do SDK que este agente está rodando agora, ou `null`
+   * antes do primeiro `system/init` (ou depois de `destruir()`). G.13 item 7
+   * (docs/G13-PALCO-NO-USO-REAL.md §Onda 3): `conversas:listar` usa isto para
+   * marcar qual aba é a ativa — antes não havia jeito de ler
+   * `sessionIdAtual` de fora da classe.
+   */
+  get sessionId(): string | null {
+    return this.sessionIdAtual
+  }
+
   /** Caminho relativo do comando é relativo à pasta de trabalho do agente. */
   private resolver(caminho: string): string {
     return isAbsolute(caminho) ? caminho : resolve(this.opts.workspaceDir, caminho)
@@ -392,7 +403,12 @@ export class AgentService {
     } catch (err) {
       this.log.write('roteador-erro', { modelo, esforco, erro: String(err) })
     } finally {
-      this.log.write('troca-modelo', { de: anterior, para: modelo, esforco, duracaoMs: Date.now() - inicio })
+      this.log.write('troca-modelo', {
+        de: anterior,
+        para: modelo,
+        esforco,
+        duracaoMs: Date.now() - inicio
+      })
     }
   }
 
@@ -690,7 +706,8 @@ export class AgentService {
     const tokensAntes = meta.pre_tokens
     const tokensDepois = meta.post_tokens ?? null
     const tokensRemovidos = tokensDepois !== null ? tokensAntes - tokensDepois : null
-    const raboPreservado = meta.preserved_segment !== undefined || meta.preserved_messages !== undefined
+    const raboPreservado =
+      meta.preserved_segment !== undefined || meta.preserved_messages !== undefined
     this.log.write('contexto-podado', {
       gatilho: meta.trigger,
       tokensAntes,

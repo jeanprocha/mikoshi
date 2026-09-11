@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ToolRequest } from '../../shared/types'
+import type { ConversaResumo, ItemDeHistorico, ToolRequest } from '../../shared/types'
 import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
 import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
-import { IconeMicrofone, IconeParar } from './components/Icones'
+import { IconeFechar, IconeMicrofone, IconeParar } from './components/Icones'
+import { IconeConversas, IconeMais, IconeMenu, IconeSeta } from './components/IconesConversas'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
+
+/** Quantas conversas abertas nesta sessão do app cabem na fileira de abas (item 7, G.13). */
+const ABAS_MAX = 6
 
 /** Cap defensivo: sessões de voz longas nunca disparam 'nova-conversa'. */
 const ITENS_MAX = 400
@@ -14,7 +18,14 @@ const ITENS_MAX = 400
 type Esforco = 'low' | 'medium' | 'high' | null
 
 type ChatItem =
-  | { id: number; kind: 'user'; text: string; porVoz?: boolean; em: number }
+  | {
+      id: number
+      kind: 'user'
+      text: string
+      porVoz?: boolean
+      /** `null` só numa conversa retomada (item 7) cuja transcrição não tinha o timestamp — melhor esforço, nunca inventado. */
+      em: number | null
+    }
   | {
       id: number
       kind: 'assistant'
@@ -25,8 +36,8 @@ type ChatItem =
       /** Nome curto de cada ferramenta usada no turno, na ordem das chamadas — o rodapé (item 4) agrupa em etiquetas via `nomesFerramentas.ts`. */
       ferramentas: string[]
       duracaoMs?: number
-      /** G.13 item 5: quando o item nasceu — dá o "hoje 23:41"/"ontem 21:10" do rodapé. */
-      em: number
+      /** G.13 item 5: quando o item nasceu — dá o "hoje 23:41"/"ontem 21:10" do rodapé. `null`, ver o comentário de `kind: 'user'`. */
+      em: number | null
     }
   | {
       id: number
@@ -35,7 +46,7 @@ type ChatItem =
       state: 'pending' | 'approved' | 'denied'
       em: number
     }
-  | { id: number; kind: 'note'; text: string; error?: boolean; em: number }
+  | { id: number; kind: 'note'; text: string; error?: boolean; em: number | null }
 
 let nextId = 1
 
@@ -44,8 +55,9 @@ function formatDuracao(ms: number): string {
   return `${(ms / 1000).toFixed(1).replace('.', ',')}s`
 }
 
-/** hh:mm com zero à esquerda — usado pelas notas discretas (G.13 item 5). */
-function hora(em: number): string {
+/** hh:mm com zero à esquerda — usado pelas notas discretas (G.13 item 5). `null` (item 7: conversa retomada sem timestamp) devolve string vazia. */
+function hora(em: number | null): string {
+  if (em == null) return ''
   const d = new Date(em)
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
@@ -55,9 +67,10 @@ function hora(em: number): string {
  * "hoje 23:41" / "ontem 21:10" / "10/09 21:10" — o dia e hora embaixo do
  * balão do Jean (item 3) e no rodapé da fala dela (item 4). Compara pelo
  * calendário local, não por 24h corridas: 23h59 de ontem para 00h01 de hoje
- * já é "ontem"/"hoje", não "há 2 minutos".
+ * já é "ontem"/"hoje", não "há 2 minutos". `null`, ver o comentário de `hora`.
  */
-function formatarDiaHora(em: number): string {
+function formatarDiaHora(em: number | null): string {
+  if (em == null) return ''
   const d = new Date(em)
   const agora = new Date()
   const mesmoDia = (a: Date, b: Date): boolean =>
@@ -70,6 +83,49 @@ function formatarDiaHora(em: number): string {
   if (mesmoDia(d, ontem)) return `ontem ${hora(em)}`
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${hora(em)}`
+}
+
+/**
+ * "há 2 min" / "há 3 h" / "hoje 21:10" (24h+) — a segunda linha de cada
+ * conversa na lista (item 7): perto o bastante para contar em minutos/horas,
+ * longe o bastante para virar a mesma leitura dia+hora do resto do chat.
+ */
+function haQuanto(em: number): string {
+  const diffMin = Math.floor((Date.now() - em) / 60_000)
+  if (diffMin < 1) return 'agora'
+  if (diffMin < 60) return `há ${diffMin} min`
+  const diffH = Math.floor(diffMin / 60)
+  if (diffH < 24) return `há ${diffH} h`
+  return formatarDiaHora(em)
+}
+
+/**
+ * `ItemDeHistorico[]` (o que `conversas.ts` converteu da transcrição real,
+ * item 7) → `ChatItem[]` (a forma que este componente já sabe desenhar).
+ * `ferramentas` do item `mikoshi` já chega em nome curto — mesma convenção
+ * de `ferramentasTurnoRef` ao vivo (ver `nomeCurtoDeFerramenta` em
+ * `src/main/conversas.ts`) — por isso passa direto para `etiquetasFerramentas`.
+ */
+function converterItensDeHistorico(itens: ItemDeHistorico[]): ChatItem[] {
+  return itens.map((item) => {
+    switch (item.tipo) {
+      case 'jean':
+        return { id: nextId++, kind: 'user', text: item.texto, porVoz: item.porVoz, em: item.em }
+      case 'mikoshi':
+        return {
+          id: nextId++,
+          kind: 'assistant',
+          text: item.texto,
+          done: true,
+          modelo: null,
+          esforco: null,
+          ferramentas: item.ferramentas,
+          em: item.em
+        }
+      case 'nota':
+        return { id: nextId++, kind: 'note', text: item.texto, em: item.em }
+    }
+  })
 }
 
 /**
@@ -147,6 +203,13 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
   const [activity, setActivity] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
+  // --- Conversas (G.13 item 7, docs/G13-PALCO-NO-USO-REAL.md §Onda 3) ---
+  const [conversas, setConversas] = useState<ConversaResumo[]>([])
+  const [conversaAtiva, setConversaAtiva] = useState<string | null>(null)
+  /** As conversas abertas nesta sessão do app — a ativa entra sozinha (evento `conversas`); o Jean acrescenta mais pela lista. Teto de `ABAS_MAX`: a mais antiga cai fora quando uma nova nasce. */
+  const [abasAbertas, setAbasAbertas] = useState<string[]>([])
+  const [listaAberta, setListaAberta] = useState(false)
+
   // Refs (não state): lidos DENTRO do handler de eventos, registrado uma vez
   // só no mount (deps `[]`) — um `useState` lido direto ali leria sempre o
   // valor do primeiro render (stale closure). O pin de cada resposta (G.11
@@ -222,6 +285,29 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
           setItems([])
           setBusy(false)
           setActivity(null)
+          break
+
+        case 'conversas':
+          setConversas(evt.lista)
+          setConversaAtiva(evt.ativa)
+          if (evt.ativa) {
+            const ativa = evt.ativa
+            setAbasAbertas((prev) => {
+              if (prev.includes(ativa)) return prev
+              const proxima = [...prev, ativa]
+              // A mais antiga (não a ativa, que acabou de entrar) cai fora —
+              // "fechar a aba só tira da barra, não apaga nada" vale aqui
+              // também: a conversa continua existindo, só sai da fileira.
+              return proxima.length > ABAS_MAX ? proxima.slice(proxima.length - ABAS_MAX) : proxima
+            })
+          }
+          break
+
+        case 'conversa-aberta':
+          setItems(converterItensDeHistorico(evt.itens).slice(-ITENS_MAX))
+          setBusy(false)
+          setActivity(null)
+          setListaAberta(false)
           break
 
         case 'backup-feito':
@@ -351,6 +437,14 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
     return unsubscribe
   }, [])
 
+  // G.13 item 7: pede o cadastro de conversas ao montar — sem isto a
+  // fileira de abas e a lista ficavam vazias até o Jean abrir a lista à
+  // toa (o evento 'conversas' só chega sozinho depois de nova-conversa/um
+  // session_id novo, não no boot do painel).
+  useEffect(() => {
+    transporte.listarConversas()
+  }, [])
+
   useEffect(() => {
     if (visivel) bottomRef.current?.scrollIntoView()
   }, [items, activity, visivel])
@@ -379,8 +473,9 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
           dispositivo/nova conversa/fechar mudaram de casa para o card O
           AGORA, no trilho (Agente B) — aqui fica só a identidade (MIKOSHI) e
           o único estado que este painel ainda precisa avisar sozinho: há
-          pendência esperando o Jean. O espaço à direita fica reservado —
-          é onde a próxima rodada põe as abas de conversa (item 7 do plano). */}
+          pendência esperando o Jean. O espaço à direita (item 7) é a fileira
+          de abas — as conversas abertas nesta sessão do app — e as chaves
+          "+" (nova conversa) e "conversas" (a lista com grupos). */}
       <header
         className="flex items-center gap-3 px-5 py-3"
         style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
@@ -397,170 +492,486 @@ function App({ runtime, visivel, pendenciasForaDoChat }: Props): React.JSX.Eleme
             title={haPendencia ? 'há um pedido esperando sua confirmação' : 'sem pendências'}
           />
         </div>
-        <div className="flex-1" />
+        <div className="flex flex-1 items-center justify-end gap-2 overflow-hidden">
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {abasAbertas.map((sessionId) => {
+              const conversa = conversas.find((c) => c.sessionId === sessionId)
+              const titulo = conversa?.titulo ?? 'conversa'
+              const ativa = sessionId === conversaAtiva
+              return (
+                <div
+                  key={sessionId}
+                  className={`mk-aba ${ativa ? 'mk-aba-ativa' : ''}`}
+                  title={titulo}
+                >
+                  <button
+                    className="mk-aba-titulo"
+                    onClick={() => transporte.abrirConversa(sessionId)}
+                    disabled={ativa}
+                  >
+                    {titulo}
+                  </button>
+                  <button
+                    className="mk-aba-fechar"
+                    onClick={() => setAbasAbertas((prev) => prev.filter((id) => id !== sessionId))}
+                    title="fechar aba (a conversa continua existindo)"
+                  >
+                    <IconeFechar width={9} height={9} />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+          <button
+            onClick={() => transporte.novaConversa()}
+            className="mk-chave mk-chave-fantasma flex items-center"
+            style={{ padding: '6px' }}
+            title="nova conversa"
+          >
+            <IconeMais />
+          </button>
+          <button
+            onClick={() => setListaAberta((v) => !v)}
+            className="mk-chave mk-chave-fantasma flex items-center"
+            style={{ padding: '6px', color: listaAberta ? 'var(--mk-ciano)' : undefined }}
+            title="conversas"
+          >
+            <IconeConversas />
+          </button>
+        </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto px-5 py-4">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4">
-          {items.length === 0 && (
-            <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
-              diga &quot;Mikoshi&quot; ou escreva aqui
-            </p>
-          )}
+      <div className="relative flex flex-1 flex-col overflow-hidden">
+        <main className="flex-1 overflow-y-auto px-5 py-4">
+          <div className="mx-auto flex max-w-3xl flex-col gap-4">
+            {items.length === 0 && (
+              <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
+                diga &quot;Mikoshi&quot; ou escreva aqui
+              </p>
+            )}
 
-          {items.map((item) => {
-            switch (item.kind) {
-              case 'user':
-                // Item 3 (G.13): o balão dele, com dia e hora embaixo,
-                // discreto e alinhado à direita como o próprio balão.
-                return (
-                  <div key={item.id} className="mikoshi-materializar flex flex-col items-end gap-1">
-                    <div className="mk-balao flex items-start gap-1.5 whitespace-pre-wrap">
-                      {item.porVoz && (
-                        <span style={{ opacity: 0.6, marginTop: '2px' }}>
-                          <IconeMicrofone />
-                        </span>
-                      )}
-                      <span>{item.text}</span>
-                    </div>
-                    <span className="mk-pin" style={{ fontSize: '11px' }}>
-                      {formatarDiaHora(item.em)}
-                    </span>
-                  </div>
-                )
-              case 'assistant': {
-                // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
-                // Painel), não um balão com rabicho — a coluna de 132px do
-                // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
-                // a mesma leitura de máquina agora é um rodapé de uma linha
-                // só, embaixo da prosa.
-                const etiquetas = etiquetasFerramentas(item.ferramentas)
-                const rodape = [formatarDiaHora(item.em), item.modelo?.replace(/^claude-/, '')]
-                  .filter((v): v is string => !!v)
-                  .concat(etiquetas)
-                return (
-                  <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
-                    <div className="mk-fala">
-                      <Markdown text={item.text} />
-                      {!item.done && (
-                        <span className="animate-pulse" style={{ color: 'var(--mk-ciano)' }}>
-                          ▍
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
-                      style={{ fontSize: '11px' }}
-                    >
-                      {rodape.map((parte, i) => (
-                        <span key={i}>
-                          {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                          {parte}
-                        </span>
-                      ))}
-                      {item.duracaoMs != null && (
-                        <span style={{ opacity: 0.6 }}>
-                          {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                          {formatDuracao(item.duracaoMs)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                )
-              }
-              case 'tool':
-                if (pendenciasForaDoChat) {
-                  const rotulo =
-                    item.state === 'pending'
-                      ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
-                      : item.state === 'approved'
-                        ? '✓ permitido'
-                        : '✗ negado'
-                  const cor =
-                    item.state === 'pending'
-                      ? 'var(--mk-laranja)'
-                      : item.state === 'approved'
-                        ? 'var(--mk-verde)'
-                        : 'var(--mk-ocioso)'
+            {items.map((item) => {
+              switch (item.kind) {
+                case 'user':
+                  // Item 3 (G.13): o balão dele, com dia e hora embaixo,
+                  // discreto e alinhado à direita como o próprio balão.
                   return (
-                    <div key={item.id} className="mikoshi-materializar flex items-center gap-2.5">
-                      <span
-                        className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
-                      />
-                      <span className="mk-pin" style={{ color: cor, fontSize: '12px' }}>
-                        {rotulo}
-                      </span>
+                    <div
+                      key={item.id}
+                      className="mikoshi-materializar flex flex-col items-end gap-1"
+                    >
+                      <div className="mk-balao flex items-start gap-1.5 whitespace-pre-wrap">
+                        {item.porVoz && (
+                          <span style={{ opacity: 0.6, marginTop: '2px' }}>
+                            <IconeMicrofone />
+                          </span>
+                        )}
+                        <span>{item.text}</span>
+                      </div>
+                      {item.em != null && (
+                        <span className="mk-pin" style={{ fontSize: '11px' }}>
+                          {formatarDiaHora(item.em)}
+                        </span>
+                      )}
+                    </div>
+                  )
+                case 'assistant': {
+                  // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
+                  // Painel), não um balão com rabicho — a coluna de 132px do
+                  // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
+                  // a mesma leitura de máquina agora é um rodapé de uma linha
+                  // só, embaixo da prosa.
+                  const etiquetas = etiquetasFerramentas(item.ferramentas)
+                  const rodape = [formatarDiaHora(item.em), item.modelo?.replace(/^claude-/, '')]
+                    .filter((v): v is string => !!v)
+                    .concat(etiquetas)
+                  return (
+                    <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
+                      <div className="mk-fala">
+                        <Markdown text={item.text} />
+                        {!item.done && (
+                          <span className="animate-pulse" style={{ color: 'var(--mk-ciano)' }}>
+                            ▍
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
+                        style={{ fontSize: '11px' }}
+                      >
+                        {rodape.map((parte, i) => (
+                          <span key={i}>
+                            {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                            {parte}
+                          </span>
+                        ))}
+                        {item.duracaoMs != null && (
+                          <span style={{ opacity: 0.6 }}>
+                            {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                            {formatDuracao(item.duracaoMs)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   )
                 }
-                return (
-                  <div key={item.id} className="mikoshi-materializar">
-                    <ToolCard request={item.request} state={item.state} onRespond={respondTool} />
-                  </div>
-                )
-              case 'note':
-                // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
-                return (
-                  <p
-                    key={item.id}
-                    className="mk-pin mikoshi-materializar text-center"
-                    style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
-                  >
-                    <span style={{ opacity: 0.6 }}>{hora(item.em)}</span> · {item.text}
-                  </p>
-                )
-            }
-          })}
+                case 'tool':
+                  if (pendenciasForaDoChat) {
+                    const rotulo =
+                      item.state === 'pending'
+                        ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
+                        : item.state === 'approved'
+                          ? '✓ permitido'
+                          : '✗ negado'
+                    const cor =
+                      item.state === 'pending'
+                        ? 'var(--mk-laranja)'
+                        : item.state === 'approved'
+                          ? 'var(--mk-verde)'
+                          : 'var(--mk-ocioso)'
+                    return (
+                      <div key={item.id} className="mikoshi-materializar flex items-center gap-2.5">
+                        <span
+                          className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
+                        />
+                        <span className="mk-pin" style={{ color: cor, fontSize: '12px' }}>
+                          {rotulo}
+                        </span>
+                      </div>
+                    )
+                  }
+                  return (
+                    <div key={item.id} className="mikoshi-materializar">
+                      <ToolCard request={item.request} state={item.state} onRespond={respondTool} />
+                    </div>
+                  )
+                case 'note':
+                  // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
+                  return (
+                    <p
+                      key={item.id}
+                      className="mk-pin mikoshi-materializar text-center"
+                      style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
+                    >
+                      {item.em != null && <span style={{ opacity: 0.6 }}>{hora(item.em)} · </span>}
+                      {item.text}
+                    </p>
+                  )
+              }
+            })}
 
-          {busy && activity && (
-            <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
-          )}
-          {busy && !activity && items[items.length - 1]?.kind === 'user' && (
-            <p className="mk-pin animate-pulse">pensando…</p>
-          )}
-          <div ref={bottomRef} />
-        </div>
-      </main>
+            {busy && activity && (
+              <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
+            )}
+            {busy && !activity && items[items.length - 1]?.kind === 'user' && (
+              <p className="mk-pin animate-pulse">pensando…</p>
+            )}
+            <div ref={bottomRef} />
+          </div>
+        </main>
 
-      <footer className="px-5 py-3" style={{ borderTop: '1px solid var(--mk-painel-borda)' }}>
-        {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
+        <footer className="px-5 py-3" style={{ borderTop: '1px solid var(--mk-painel-borda)' }}>
+          {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
             com os dois no mesmo ponto, um duplo clique no envio interrompia o
             próprio turno. */}
-        {busy && (
-          <div className="mx-auto mb-2 flex max-w-3xl justify-center">
+          {busy && (
+            <div className="mx-auto mb-2 flex max-w-3xl justify-center">
+              <button
+                onClick={() => transporte.interrupt()}
+                className="mk-chave mk-chave-perigo flex items-center gap-1.5"
+              >
+                <IconeParar />
+                interromper
+              </button>
+            </div>
+          )}
+          <div className="mx-auto flex max-w-3xl items-end gap-3">
+            {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  send()
+                }
+              }}
+              rows={Math.min(4, draft.split('\n').length)}
+              placeholder="fale, ou escreva aqui"
+              className="mk-campo flex-1 resize-none"
+            />
             <button
-              onClick={() => transporte.interrupt()}
-              className="mk-chave mk-chave-perigo flex items-center gap-1.5"
+              onClick={send}
+              disabled={!draft.trim() || busy}
+              className="mk-chave mk-chave-acao"
             >
-              <IconeParar />
-              interromper
+              Enviar
             </button>
           </div>
-        )}
-        <div className="mx-auto flex max-w-3xl items-end gap-3">
-          {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                send()
-              }
-            }}
-            rows={Math.min(4, draft.split('\n').length)}
-            placeholder="fale, ou escreva aqui"
-            className="mk-campo flex-1 resize-none"
+        </footer>
+
+        {/* G.13 item 7: a lista por cima do CORPO do chat (main + footer) —
+          o cabeçalho (as abas, "+", "conversas") continua visível e
+          clicável para fechar de novo. */}
+        {listaAberta && (
+          <ListaDeConversas
+            conversas={conversas}
+            ativa={conversaAtiva}
+            onFechar={() => setListaAberta(false)}
+            onAbrir={(sessionId) => transporte.abrirConversa(sessionId)}
+            onRenomear={(sessionId, titulo) => transporte.renomearConversa(sessionId, titulo)}
+            onAgrupar={(sessionId, grupo) => transporte.agruparConversa(sessionId, grupo)}
           />
-          <button
-            onClick={send}
-            disabled={!draft.trim() || busy}
-            className="mk-chave mk-chave-acao"
-          >
-            Enviar
-          </button>
-        </div>
-      </footer>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Rótulo da seção "sem grupo" — nunca uma `tag` de verdade, só a chave interna de agrupamento local. */
+const SEM_GRUPO = '__sem_grupo__'
+
+type PropsListaDeConversas = {
+  conversas: ConversaResumo[]
+  ativa: string | null
+  onFechar: () => void
+  onAbrir: (sessionId: string) => void
+  onRenomear: (sessionId: string, titulo: string) => void
+  onAgrupar: (sessionId: string, grupo: string | null) => void
+}
+
+/**
+ * G.13 item 7 (docs/G13-PALCO-NO-USO-REAL.md §Onda 3): a lista com grupos,
+ * "igual ao app Claude Code" — seções recolhíveis, "sem grupo" por último,
+ * cada conversa com título e "há 2 h"/data, menu por conversa (renomear,
+ * mover para grupo). Componente próprio (não inline no `App`) porque o
+ * estado de UI — grupo recolhido, menu aberto, campo de renomear/novo grupo
+ * — é todo local a ESTE painel, sem nada que o resto do chat precise saber.
+ */
+function ListaDeConversas({
+  conversas,
+  ativa,
+  onFechar,
+  onAbrir,
+  onRenomear,
+  onAgrupar
+}: PropsListaDeConversas): React.JSX.Element {
+  const [gruposFechados, setGruposFechados] = useState<Set<string>>(new Set())
+  const [menuAberto, setMenuAberto] = useState<string | null>(null)
+  const [renomeando, setRenomeando] = useState<string | null>(null)
+  const [tituloDraft, setTituloDraft] = useState('')
+  const [movendoGrupo, setMovendoGrupo] = useState<string | null>(null)
+  const [grupoNovoDraft, setGrupoNovoDraft] = useState('')
+
+  const grupos = new Map<string, ConversaResumo[]>()
+  for (const c of conversas) {
+    const chave = c.grupo ?? SEM_GRUPO
+    const lista = grupos.get(chave)
+    if (lista) lista.push(c)
+    else grupos.set(chave, [c])
+  }
+  const nomesDeGrupo = [...grupos.keys()]
+    .filter((g) => g !== SEM_GRUPO)
+    .sort((a, b) => a.localeCompare(b))
+  if (grupos.has(SEM_GRUPO)) nomesDeGrupo.push(SEM_GRUPO)
+
+  const gruposExistentes = [
+    ...new Set(conversas.map((c) => c.grupo).filter((g): g is string => !!g))
+  ].sort((a, b) => a.localeCompare(b))
+
+  function alternarGrupo(chave: string): void {
+    setGruposFechados((prev) => {
+      const proximo = new Set(prev)
+      if (proximo.has(chave)) proximo.delete(chave)
+      else proximo.add(chave)
+      return proximo
+    })
+  }
+
+  function iniciarRenomear(c: ConversaResumo): void {
+    setMenuAberto(null)
+    setMovendoGrupo(null)
+    setRenomeando(c.sessionId)
+    setTituloDraft(c.titulo)
+  }
+
+  function confirmarRenomear(sessionId: string): void {
+    const titulo = tituloDraft.trim()
+    if (titulo) onRenomear(sessionId, titulo)
+    setRenomeando(null)
+  }
+
+  return (
+    <div className="mk-lista-conversas mikoshi-materializar">
+      <div
+        className="flex items-center gap-3 px-5 py-3"
+        style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
+      >
+        <h2 className="mk-serigrafia" style={{ fontSize: '12px', opacity: 1 }}>
+          CONVERSAS
+        </h2>
+        <div className="flex-1" />
+        <button
+          onClick={onFechar}
+          className="mk-chave mk-chave-fantasma flex items-center"
+          style={{ padding: '6px' }}
+          title="fechar a lista"
+        >
+          <IconeFechar />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-3 py-2">
+        {conversas.length === 0 && (
+          <p className="mk-pin mt-10 text-center" style={{ fontSize: '13px' }}>
+            nenhuma conversa ainda
+          </p>
+        )}
+
+        {nomesDeGrupo.map((chave) => {
+          const itensDoGrupo = grupos.get(chave) ?? []
+          const fechado = gruposFechados.has(chave)
+          const rotulo = chave === SEM_GRUPO ? 'sem grupo' : chave
+          return (
+            <div key={chave} className="mb-1">
+              <button className="mk-lista-grupo-cabecalho" onClick={() => alternarGrupo(chave)}>
+                <IconeSeta
+                  className={`mk-lista-grupo-seta ${fechado ? 'mk-lista-grupo-seta-fechada' : ''}`}
+                />
+                <span className="mk-serigrafia" style={{ fontSize: '10px' }}>
+                  {rotulo.toUpperCase()}
+                </span>
+                <span className="mk-pin" style={{ fontSize: '10px' }}>
+                  {itensDoGrupo.length}
+                </span>
+              </button>
+
+              {!fechado &&
+                itensDoGrupo.map((c) => (
+                  <div
+                    key={c.sessionId}
+                    className={`mk-lista-item ${c.sessionId === ativa ? 'mk-lista-item-ativa' : ''}`}
+                    onClick={() => renomeando !== c.sessionId && onAbrir(c.sessionId)}
+                  >
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      {renomeando === c.sessionId ? (
+                        <input
+                          autoFocus
+                          className="mk-campo"
+                          style={{ padding: '4px 8px', fontSize: '13px' }}
+                          value={tituloDraft}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setTituloDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') confirmarRenomear(c.sessionId)
+                            if (e.key === 'Escape') setRenomeando(null)
+                          }}
+                          onBlur={() => confirmarRenomear(c.sessionId)}
+                        />
+                      ) : (
+                        <span
+                          className="overflow-hidden text-ellipsis whitespace-nowrap"
+                          style={{ fontSize: '14px', color: 'var(--mk-texto)' }}
+                        >
+                          {c.titulo}
+                        </span>
+                      )}
+                      <span className="mk-pin" style={{ fontSize: '11px' }}>
+                        {haQuanto(c.atualizadaEm)}
+                      </span>
+                    </div>
+
+                    <button
+                      className="mk-chave mk-chave-fantasma flex items-center"
+                      style={{ padding: '4px' }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setMovendoGrupo(null)
+                        setMenuAberto((prev) => (prev === c.sessionId ? null : c.sessionId))
+                      }}
+                      title="opções"
+                    >
+                      <IconeMenu />
+                    </button>
+
+                    {menuAberto === c.sessionId && (
+                      <div
+                        className="mk-cartao mk-lista-item-menu"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {movendoGrupo === c.sessionId ? (
+                          <>
+                            {gruposExistentes.map((g) => (
+                              <button
+                                key={g}
+                                className="mk-lista-item-menu-opcao"
+                                onClick={() => {
+                                  onAgrupar(c.sessionId, g)
+                                  setMenuAberto(null)
+                                  setMovendoGrupo(null)
+                                }}
+                              >
+                                {g}
+                              </button>
+                            ))}
+                            <div className="flex items-center gap-1 px-1 py-1">
+                              <input
+                                autoFocus
+                                className="mk-campo flex-1"
+                                style={{ padding: '4px 6px', fontSize: '12px' }}
+                                placeholder="novo grupo…"
+                                value={grupoNovoDraft}
+                                onChange={(e) => setGrupoNovoDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && grupoNovoDraft.trim()) {
+                                    onAgrupar(c.sessionId, grupoNovoDraft.trim())
+                                    setGrupoNovoDraft('')
+                                    setMenuAberto(null)
+                                    setMovendoGrupo(null)
+                                  }
+                                }}
+                              />
+                            </div>
+                            {c.grupo && (
+                              <button
+                                className="mk-lista-item-menu-opcao"
+                                onClick={() => {
+                                  onAgrupar(c.sessionId, null)
+                                  setMenuAberto(null)
+                                  setMovendoGrupo(null)
+                                }}
+                              >
+                                tirar do grupo
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              className="mk-lista-item-menu-opcao"
+                              onClick={() => iniciarRenomear(c)}
+                            >
+                              renomear
+                            </button>
+                            <button
+                              className="mk-lista-item-menu-opcao"
+                              onClick={() => {
+                                setGrupoNovoDraft('')
+                                setMovendoGrupo(c.sessionId)
+                              }}
+                            >
+                              mover para grupo…
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

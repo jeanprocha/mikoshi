@@ -79,6 +79,35 @@ export type EntradaVps = {
   modificadoEm: string
 }
 
+/**
+ * Uma conversa do cadastro que o próprio Agent SDK mantém (G.13, item 7 —
+ * `docs/G13-PALCO-NO-USO-REAL.md`, Onda 3), convertida de `SDKSessionInfo`
+ * por `src/main/conversas.ts`. `grupo` é a `tag` da sessão (mesmo modelo do
+ * Claude Code — uma por conversa); `criadaEm` vem de `createdAt`, que o SDK
+ * só preenche quando consegue extrair do primeiro registro do transcript
+ * (por isso `| null`, nunca um valor inventado).
+ */
+export type ConversaResumo = {
+  sessionId: string
+  titulo: string
+  grupo: string | null
+  criadaEm: number | null
+  atualizadaEm: number
+}
+
+/**
+ * Um item da conversa retomada (G.13, item 7), convertido de
+ * `SessionMessage[]` por `src/main/conversas.ts` — a mesma forma que
+ * `App.tsx` já sabe desenhar (balão do Jean, fala dela com etiquetas de
+ * ferramenta, nota discreta), só que reidratada do disco em vez de vivida ao
+ * vivo. `em: null` quando a transcrição não tinha o `uuid` no mapa de
+ * timestamps (melhor esforço, ver `src/main/conversas.ts`).
+ */
+export type ItemDeHistorico =
+  | { tipo: 'jean'; texto: string; porVoz: boolean; em: number | null }
+  | { tipo: 'mikoshi'; texto: string; ferramentas: string[]; em: number | null }
+  | { tipo: 'nota'; texto: string; em: number | null }
+
 export type MikoshiEvent =
   | { kind: 'session-init'; model: string }
   | { kind: 'voz-status'; estado: VozEstado; detalhe?: string }
@@ -128,7 +157,13 @@ export type MikoshiEvent =
    * erro de turno de verdade. `nota` continua existindo do jeito que sempre
    * foi — o chat ainda usa.
    */
-  | { kind: 'aviso'; tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'; texto: string; apelido?: string; em: number }
+  | {
+      kind: 'aviso'
+      tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'
+      texto: string
+      apelido?: string
+      em: number
+    }
   /**
    * O roteador trocou de modelo no meio da conversa (ver roteador.ts).
    * `esforco` (G.11, docs/G11-LINHA-DE-PASSOS.md §3) é o `this.esforcoAtual`
@@ -276,6 +311,20 @@ export type MikoshiEvent =
       binario: boolean
       erro?: string
     }
+  /**
+   * Resposta a `listarConversas` (G.13, item 7) — o cadastro de sessões do
+   * SDK, já ordenado por `atualizadaEm` desc. `ativa` é o `sessionId` do
+   * agente AGORA (`null` só no instante entre destruir o agente antigo e o
+   * novo terminar de nascer); reemitido depois de `nova-conversa` e de um
+   * `session-init` para a aba nova aparecer sem o Jean pedir de novo.
+   */
+  | { kind: 'conversas'; lista: ConversaResumo[]; ativa: string | null }
+  /**
+   * Resposta a `abrirConversa` — o histórico convertido (`ItemDeHistorico[]`)
+   * da sessão que acabou de virar a ativa. `App.tsx` troca os itens do chat
+   * por este conteúdo, do mesmo jeito que `nova-conversa` os zera.
+   */
+  | { kind: 'conversa-aberta'; sessionId: string; itens: ItemDeHistorico[] }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -437,6 +486,20 @@ export type MikoshiApi = {
   listarVps: (caminho: string) => void
   /** Pede o conteúdo de um arquivo sob `/home/jean` na VPS (vem via `vps-arquivo`). Só-local, mesmo motivo de `listarVps`. */
   lerArquivoVps: (caminho: string) => void
+
+  // --- Conversas (G.13, docs/G13-PALCO-NO-USO-REAL.md item 7) ---
+  /** Pede o cadastro de conversas (vem via `conversas`). Vale pela mesa também — é o Jean autenticado. */
+  listarConversas: () => void
+  /**
+   * Troca a conversa ativa: se `sessionId` já é a ativa, só reemite o
+   * histórico; senão corta fala/turno em andamento e retoma essa sessão do
+   * SDK (vem via `conversa-aberta`, seguido de `conversas` atualizada).
+   */
+  abrirConversa: (sessionId: string) => void
+  /** Renomeia a conversa (`renameSession` do SDK) — reemite `conversas`. */
+  renomearConversa: (sessionId: string, titulo: string) => void
+  /** Põe/tira a conversa de um grupo (`tagSession` do SDK, `null` tira) — reemite `conversas`. */
+  agruparConversa: (sessionId: string, grupo: string | null) => void
 }
 
 /** API exposta só na janela do HUD (overlay) — deliberadamente menor que MikoshiApi. */

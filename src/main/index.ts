@@ -44,8 +44,19 @@ import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
 import { TrabalhoService } from './trabalho'
-import { formatarDocumentosAtividade, formatarSecaoProjetos, interpretarHistoricoBruto } from './historicoProjeto'
+import {
+  formatarDocumentosAtividade,
+  formatarSecaoProjetos,
+  interpretarHistoricoBruto
+} from './historicoProjeto'
 import { hostVps, lerArquivoVps, listarVps } from './arquivosVps'
+import {
+  abrirConversa as abrirConversaSdk,
+  agruparConversa as agruparConversaSdk,
+  listarConversas as listarConversasSdk,
+  renomearConversa as renomearConversaSdk,
+  sessionIdValido
+} from './conversas'
 import { atualizarMemoriaDeTrabalho } from './memoriaTrabalho'
 import { MiniaturaCabineService } from './miniaturaCabine'
 import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
@@ -473,7 +484,13 @@ async function falar(texto: string, turnoId: string): Promise<void> {
     // turnoId + sentenca (G.10.1/G.10.3): o reprodutor usa o primeiro para
     // recusar áudio de um turno já cortado, e devolve o segundo quando esta
     // sentença tocar até o fim (ver reprodutor.ts, useMikoshiRuntime.ts).
-    emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format, turnoId, sentenca: texto })
+    emitToRenderer({
+      kind: 'voz-audio',
+      audioBase64: audio,
+      formato: format,
+      turnoId,
+      sentenca: texto
+    })
     if (marcosVoz) {
       const m = marcosVoz
       marcosVoz = null
@@ -481,8 +498,10 @@ async function falar(texto: string, turnoId: string): Promise<void> {
       auditoria.write('voz-latencia', {
         guarda_ms: m.guardaMs ?? null, // (a) medido no gravador.ts — null nos caminhos que não mandam (voz:audio/voz:ambiente)
         stt_ms: m.textoProntoEm !== undefined ? m.textoProntoEm - m.fimFalaEm : null, // (b)
-        ate_primeiro_token_ms: m.primeiroTokenEm !== undefined ? m.primeiroTokenEm - m.fimFalaEm : null, // (c)
-        ate_primeira_sentenca_ms: m.primeiraSentencaEm !== undefined ? m.primeiraSentencaEm - m.fimFalaEm : null, // (d)
+        ate_primeiro_token_ms:
+          m.primeiroTokenEm !== undefined ? m.primeiroTokenEm - m.fimFalaEm : null, // (c)
+        ate_primeira_sentenca_ms:
+          m.primeiraSentencaEm !== undefined ? m.primeiraSentencaEm - m.fimFalaEm : null, // (d)
         // (e) aproximado: do texto da 1ª sentença pronto até o áudio sintetizado (inclui o tempo de rede do IPC, desprezível no mesmo processo)
         tts_ms: agora - (m.primeiraSentencaEm ?? m.textoProntoEm ?? m.fimFalaEm),
         // fim da fala → áudio pronto para tocar; (f) início real da reprodução no renderer não é medido aqui
@@ -539,7 +558,8 @@ function alimentarFala(evt: MikoshiEvent): void {
   if (evt.kind === 'text-delta') {
     if (marcosVoz && marcosVoz.primeiroTokenEm === undefined) marcosVoz.primeiroTokenEm = Date.now()
     for (const sentenca of divisor.adicionar(evt.text)) {
-      if (marcosVoz && marcosVoz.primeiraSentencaEm === undefined) marcosVoz.primeiraSentencaEm = Date.now()
+      if (marcosVoz && marcosVoz.primeiraSentencaEm === undefined)
+        marcosVoz.primeiraSentencaEm = Date.now()
       falarSentenca(sentenca)
     }
   } else if (evt.kind === 'turn-done' || evt.kind === 'error') {
@@ -604,7 +624,8 @@ function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): v
   if (motivo === 'panico' || motivo === 'botao') {
     ultimaEntregaAmbiente = null
     const descartado = costura.descartar()
-    if (descartado) auditoria.write('costura', { acao: 'descartada', motivo, tamanho: descartado.length })
+    if (descartado)
+      auditoria.write('costura', { acao: 'descartada', motivo, tamanho: descartado.length })
   }
   void agent?.interrupt()
   divisor.finalizar() // descarta o fragmento pendente — o retorno NUNCA é falado
@@ -635,7 +656,10 @@ function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): v
 // falar) para merecer uma saída rápida enquanto o Jean mede se compensa no
 // uso real, sem precisar editar código.
 const ESPECULACAO_LIGADA = process.env.MIKOSHI_ESPECULACAO !== '0'
-const especulacao = new EspeculacaoDeTurno({ normalizar, podeDisparar: (texto) => !pareceInacabada(texto) })
+const especulacao = new EspeculacaoDeTurno({
+  normalizar,
+  podeDisparar: (texto) => !pareceInacabada(texto)
+})
 
 // --- Costura (2026-09-10, costura.ts) ----------------------------------------
 // "A Mikoshi não deixa eu terminar a frase": uma frase da escuta ambiente que
@@ -644,7 +668,8 @@ const especulacao = new EspeculacaoDeTurno({ normalizar, podeDisparar: (texto) =
 // vira turno passa por `entregarFrase` — o turno de verdade só sai no
 // `onEnviar`.
 /** A última frase ambiente que virou turno — a continuação (costura.ts) emenda nela a frase seguinte enquanto nada da resposta foi ouvido. */
-let ultimaEntregaAmbiente: { texto: string; urgente: boolean; em: number; turnoId: string } | null = null
+let ultimaEntregaAmbiente: { texto: string; urgente: boolean; em: number; turnoId: string } | null =
+  null
 /** Turno do agente rodando agora: de `enviarAoAgente` até `turn-done`/`error` (ver `acompanharTurno`). */
 let turnoEmCurso = false
 /** O turno atual já chamou ferramenta — emendar aí recomeçaria trabalho em andamento, não completaria uma frase. */
@@ -652,7 +677,8 @@ let ferramentaNesteTurno = false
 
 const costura = new CosturaDeFala({
   onEnviar: ({ texto, urgente, guardaMs, pedacos, motivo }) => {
-    if (motivo !== 'direta') auditoria.write('costura', { acao: motivo, pedacos, tamanho: texto.length })
+    if (motivo !== 'direta')
+      auditoria.write('costura', { acao: motivo, pedacos, tamanho: texto.length })
     let final = texto
     let finalUrgente = urgente
     const anterior = ultimaEntregaAmbiente
@@ -672,13 +698,23 @@ const costura = new CosturaDeFala({
         cortar('fala')
         final = `${anterior.texto} ${texto}`
         finalUrgente = urgente || anterior.urgente
-        auditoria.write('costura', { acao: 'continuacao', tamanho: final.length, geradas, turnoEmCurso })
+        auditoria.write('costura', {
+          acao: 'continuacao',
+          tamanho: final.length,
+          geradas,
+          turnoEmCurso
+        })
       }
     }
     marcosVoz = { fimFalaEm: Date.now(), guardaMs }
     emitToRenderer({ kind: 'voz-transcrito', texto })
     enviarAoAgente(final, true, 'jean', finalUrgente)
-    ultimaEntregaAmbiente = { texto: final, urgente: finalUrgente, em: Date.now(), turnoId: turnoDeVozAtual }
+    ultimaEntregaAmbiente = {
+      texto: final,
+      urgente: finalUrgente,
+      em: Date.now(),
+      turnoId: turnoDeVozAtual
+    }
   }
 })
 
@@ -704,9 +740,19 @@ function acompanharTurno(evt: MikoshiEvent): void {
  */
 function emitirAvisoDeErroDeTurno(evt: MikoshiEvent): void {
   if (evt.kind === 'turn-done' && evt.isError) {
-    emitToRenderer({ kind: 'aviso', tipo: 'erro', texto: (evt.errorText ?? 'o turno terminou com erro').slice(0, 160), em: Date.now() })
+    emitToRenderer({
+      kind: 'aviso',
+      tipo: 'erro',
+      texto: (evt.errorText ?? 'o turno terminou com erro').slice(0, 160),
+      em: Date.now()
+    })
   } else if (evt.kind === 'error') {
-    emitToRenderer({ kind: 'aviso', tipo: 'erro', texto: evt.message.slice(0, 160), em: Date.now() })
+    emitToRenderer({
+      kind: 'aviso',
+      tipo: 'erro',
+      texto: evt.message.slice(0, 160),
+      em: Date.now()
+    })
   }
 }
 
@@ -743,7 +789,12 @@ function cancelarEspeculacao(
   origem: 'explicito' | 'ambiente' = 'explicito'
 ): void {
   cortar('especulacao')
-  especulacaoCancelamentoPendente = { tamanhoEspeculado, tamanhoAoCancelar, tempoAteCancelarMs, origem }
+  especulacaoCancelamentoPendente = {
+    tamanhoEspeculado,
+    tamanhoAoCancelar,
+    tempoAteCancelarMs,
+    origem
+  }
 }
 
 /**
@@ -825,7 +876,13 @@ async function falarBackchannel(): Promise<void> {
   escuta?.registrarFalaIniciada(decisao.frase, Date.now()) // o MESMO texto que vai para o TTS alimenta o filtro de eco — nunca uma cópia nova
   try {
     const { audio, format } = await voz.falar(decisao.frase, turnoId)
-    emitToRenderer({ kind: 'voz-audio', audioBase64: audio, formato: format, turnoId, sentenca: decisao.frase })
+    emitToRenderer({
+      kind: 'voz-audio',
+      audioBase64: audio,
+      formato: format,
+      turnoId,
+      sentenca: decisao.frase
+    })
     auditoria.write('backchannel', { frase: decisao.frase })
   } catch (err) {
     auditoria.write('voz-fala-erro', {
@@ -853,7 +910,13 @@ function falarComoAssistente(texto: string): void {
   const delta: MikoshiEvent = { kind: 'text-delta', text: texto }
   alimentarFala(delta)
   emitToRenderer(delta)
-  const fim: MikoshiEvent = { kind: 'turn-done', costUsd: 0, custoDoTurno: 0, durationMs: 0, isError: false }
+  const fim: MikoshiEvent = {
+    kind: 'turn-done',
+    costUsd: 0,
+    custoDoTurno: 0,
+    durationMs: 0,
+    isError: false
+  }
   alimentarFala(fim)
   emitToRenderer(fim)
   abrirChat()
@@ -965,7 +1028,12 @@ const MARCADOR_URGENTE = ' [urgente]'
  */
 let mensagemDoTurno = ''
 
-function enviarAoAgente(texto: string, porVoz: boolean, origem: Origem = 'jean', urgente = false): void {
+function enviarAoAgente(
+  texto: string,
+  porVoz: boolean,
+  origem: Origem = 'jean',
+  urgente = false
+): void {
   turnoEmCurso = true
   ferramentaNesteTurno = false
   divisor = new DivisorDeSentencas()
@@ -1088,7 +1156,13 @@ app.whenReady().then(async () => {
       emitToRenderer({ kind: 'nota', texto: `🏗 a arquiteta do "${apelido}" ${rotulo}` })
       // G.13 item 2 (docs/G13-PALCO-NO-USO-REAL.md): a MESMA notícia, curta e
       // humana, pelo canal que o card AVISOS lê — a `nota` acima é só o chat.
-      emitToRenderer({ kind: 'aviso', tipo: 'arquiteta', texto: `A arquiteta do ${apelido} ${rotulo}`, apelido, em: Date.now() })
+      emitToRenderer({
+        kind: 'aviso',
+        tipo: 'arquiteta',
+        texto: `A arquiteta do ${apelido} ${rotulo}`,
+        apelido,
+        em: Date.now()
+      })
       abrirChat()
       enviarAoAgente(
         `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" parou e ${rotulo}. ` +
@@ -1146,7 +1220,11 @@ ${aviso.texto}`,
       // atividade, e regravar o arquivo neles não traria nada novo.
       if (aviso.tipo === 'concluida' || aviso.tipo === 'cancelada' || aviso.tipo === 'conflito') {
         const rotuloDiario =
-          aviso.tipo === 'concluida' ? 'concluída' : aviso.tipo === 'cancelada' ? 'cancelada' : 'conflito no merge'
+          aviso.tipo === 'concluida'
+            ? 'concluída'
+            : aviso.tipo === 'cancelada'
+              ? 'cancelada'
+              : 'conflito no merge'
         const titulo = aviso.atividade?.titulo ?? '(sem título)'
         const resultadoCurto = aviso.texto.replace(/\s+/g, ' ').trim().slice(0, 160)
         void atualizarMemoriaDeTrabalho(
@@ -1174,7 +1252,11 @@ ${aviso.texto}`,
     for (const projeto of projetos.listar()) {
       if (projeto.host === 'local') continue
       atraso += 5000
-      setTimeout(() => void atualizarMemoriaDeTrabalho({ projetos, memoria, log: auditoria }, projeto.apelido), atraso)
+      setTimeout(
+        () =>
+          void atualizarMemoriaDeTrabalho({ projetos, memoria, log: auditoria }, projeto.apelido),
+        atraso
+      )
     }
   }, 20_000)
 
@@ -1238,7 +1320,10 @@ ${aviso.texto}`,
         `Itens que aconteceram enquanto o Jean esteve ausente:\n${lista.map((i) => `- ${i}`).join('\n')}\n\n` +
         'Resuma em no máximo duas frases curtas, no tom de quem está contando rápido o que aconteceu. ' +
         'Sem introdução, direto ao ponto.'
-      const q = query({ prompt, options: { model: 'claude-haiku-4-5', maxTurns: 1, permissionMode: 'default' } })
+      const q = query({
+        prompt,
+        options: { model: 'claude-haiku-4-5', maxTurns: 1, permissionMode: 'default' }
+      })
       let resultado = ''
       for await (const msg of q) {
         if (msg.type === 'result') resultado = msg.subtype === 'success' ? msg.result : ''
@@ -1269,7 +1354,9 @@ ${aviso.texto}`,
           .listar()
           .filter((l) => new Date(l.quando).toDateString() === hojeISO)
           .map((l) => l.texto),
-        atividadeArquiteta: resumo ? `${resumo.projeto}: ${resumo.titulo} — ${resumo.estado}` : null,
+        atividadeArquiteta: resumo
+          ? `${resumo.projeto}: ${resumo.titulo} — ${resumo.estado}`
+          : null,
         avisosRepresados: await coletarAvisosRepresados(),
         paraAmanha: reflexao?.lerParaAmanha() ?? ''
       }
@@ -1456,7 +1543,13 @@ ${aviso.texto}`,
       persona: () => carregarPersona(baseDir, sementeDir, auditoria),
       resumeSessionId,
       mcpServers: { mikoshi: ferramentas, ...custom },
-      onSessionId: (id) => estadoSessao.salvar(id),
+      onSessionId: (id) => {
+        estadoSessao.salvar(id)
+        // G.13 item 7: um session_id novo (primeira mensagem de uma conversa
+        // nunca aberta antes) só aparece na lista quando isto dispara — sem
+        // reemitir aqui, a aba ficava esperando o Jean pedir de novo.
+        void emitirListaDeConversas()
+      },
       // G.10.3 (docs/G10-CONVERSA.md §10.3): acrescenta, uso único, a nota de
       // que a resposta anterior foi cortada e até onde o Jean ouviu — o
       // MESMO hook que já injeta "[agora: ...]" (`contexto.linhaParaTurno`),
@@ -1490,6 +1583,19 @@ ${aviso.texto}`,
         emitToRenderer(evt)
       }
     })
+  }
+
+  /**
+   * G.13 item 7 (docs/G13-PALCO-NO-USO-REAL.md §Onda 3): o cadastro de
+   * conversas do SDK, reemitido pela aba nova aparecer sem o Jean pedir de
+   * novo — depois de 'nova-conversa' e sempre que um session_id novo nasce
+   * (`onSessionId`, dentro de `criarAgente` acima). `ativa` é o
+   * `agent.sessionId` NO INSTANTE do envio, não um valor guardado à parte
+   * (o getter de `AgentService` é a única fonte de verdade).
+   */
+  async function emitirListaDeConversas(): Promise<void> {
+    const lista = await listarConversasSdk(workspaceDir, auditoria)
+    emitToRenderer({ kind: 'conversas', lista, ativa: agent?.sessionId ?? null })
   }
 
   // Um registro por turno (pergunta, resposta, ferramentas, custo) — é o que
@@ -1547,7 +1653,8 @@ ${aviso.texto}`,
     emitToRenderer({ kind: 'panico' })
   })
   if (!registrouPanico) {
-    const texto = '⚠ não consegui registrar o atalho de pânico (Ctrl+Alt+P) — outro programa já usa essa combinação'
+    const texto =
+      '⚠ não consegui registrar o atalho de pânico (Ctrl+Alt+P) — outro programa já usa essa combinação'
     emitToRenderer({ kind: 'nota', texto })
     // G.13 item 2: uma falha que ele precisa VER, não só uma nota que passa
     // no chat — sem o atalho, Ctrl+Alt+P simplesmente não faz nada.
@@ -1584,6 +1691,10 @@ ${aviso.texto}`,
       kind: 'nota',
       texto: '🧹 nova conversa (ela ainda lembra de tudo na memória)'
     })
+    // G.13 item 7: a aba/lista de conversas precisa saber que a ativa virou
+    // "nenhuma ainda" (o session_id só nasce no primeiro envio — ver
+    // onSessionId em criarAgente) sem esperar o Jean abrir a lista.
+    await emitirListaDeConversas()
   }
 
   /**
@@ -1633,7 +1744,10 @@ ${aviso.texto}`,
     'janela:focar-chat': () => {
       mainWindow?.setFocusable(true)
       mainWindow?.focus()
-      auditoria.write('janela', { acao: 'focar-chat', focusable: mainWindow?.isFocusable() ?? null })
+      auditoria.write('janela', {
+        acao: 'focar-chat',
+        focusable: mainWindow?.isFocusable() ?? null
+      })
       agendarMedicaoPalco()
     },
 
@@ -1649,7 +1763,10 @@ ${aviso.texto}`,
       // `setFocusable(false)`, é o que faz a vitrine continuar clicável da
       // segunda abertura em diante.
       mainWindow?.setIgnoreMouseEvents(true, { forward: true })
-      auditoria.write('janela', { acao: 'desfocar-chat', focusable: mainWindow?.isFocusable() ?? null })
+      auditoria.write('janela', {
+        acao: 'desfocar-chat',
+        focusable: mainWindow?.isFocusable() ?? null
+      })
       if (medicaoPalcoAgendada) {
         clearTimeout(medicaoPalcoAgendada)
         medicaoPalcoAgendada = null
@@ -1731,7 +1848,8 @@ ${aviso.texto}`,
       // pasta específica.
       const bruto = projeto ? await projetos.buscarHistoricoBruto(projeto) : null
       const viva = bruto ? interpretarHistoricoBruto(bruto, apelido).viva : null
-      const docs = projeto && viva ? await projetos.lerDocumentosDeAtividade(projeto, viva.slug) : null
+      const docs =
+        projeto && viva ? await projetos.lerDocumentosDeAtividade(projeto, viva.slug) : null
       emitToRenderer({
         kind: 'atividade-doc',
         apelido,
@@ -1779,6 +1897,57 @@ ${aviso.texto}`,
         binario: r.binario,
         ...(r.erro ? { erro: r.erro } : {})
       })
+    },
+
+    // --- Conversas (G.13, docs/G13-PALCO-NO-USO-REAL.md item 7) ---
+    // Não é soLocal: valem pela mesa também — é o Jean autenticado ali
+    // também (ver CANAIS_SO_LOCAIS abaixo, que estes quatro NÃO integram).
+    'conversas:listar': () => void emitirListaDeConversas(),
+
+    'conversas:abrir': async (payload) => {
+      const sessionId = typeof payload === 'string' ? payload : ''
+      if (!sessionIdValido(sessionId)) return
+      if (agent?.sessionId === sessionId) {
+        // Já é a ativa: só reemite o histórico, sem destruir/recriar nada.
+        const itens = await abrirConversaSdk(
+          sessionId,
+          workspaceDir,
+          app.getPath('home'),
+          auditoria
+        )
+        emitToRenderer({ kind: 'conversa-aberta', sessionId, itens })
+        return
+      }
+      // Mesmo corte de "nova conversa": fala e turno em andamento não podem
+      // sobreviver à troca de sessão por baixo dos pés.
+      cortar('botao')
+      computador?.encerrarSessao('troca de conversa')
+      await agent?.destruir()
+      agent = await criarAgente(sessionId)
+      estadoSessao.salvar(sessionId)
+      const itens = await abrirConversaSdk(sessionId, workspaceDir, app.getPath('home'), auditoria)
+      emitToRenderer({ kind: 'conversa-aberta', sessionId, itens })
+      await emitirListaDeConversas()
+    },
+
+    'conversas:renomear': async (payload) => {
+      const { sessionId, titulo } = (payload ?? {}) as { sessionId?: string; titulo?: string }
+      if (!sessionIdValido(sessionId) || typeof titulo !== 'string' || !titulo.trim()) return
+      await renomearConversaSdk(sessionId, titulo.trim(), workspaceDir, auditoria)
+      await emitirListaDeConversas()
+    },
+
+    'conversas:agrupar': async (payload) => {
+      const { sessionId, grupo } = (payload ?? {}) as { sessionId?: string; grupo?: string | null }
+      if (!sessionIdValido(sessionId)) return
+      if (grupo !== null && typeof grupo !== 'string') return
+      await agruparConversaSdk(
+        sessionId,
+        grupo && grupo.trim() ? grupo.trim() : null,
+        workspaceDir,
+        auditoria
+      )
+      await emitirListaDeConversas()
     },
 
     // --- Voz — soLocal: sentidos do PC do Jean, a mesa não tem microfone ---
@@ -1843,7 +2012,11 @@ ${aviso.texto}`,
       if (ambiente && (mudo || !ESPECULACAO_LIGADA)) return
       if (final) marcosVoz = { fimFalaEm: Date.now(), guardaMs }
       try {
-        const r = await voz.transcreverParcial(id, Buffer.from(pcm).toString('base64'), final === true)
+        const r = await voz.transcreverParcial(
+          id,
+          Buffer.from(pcm).toString('base64'),
+          final === true
+        )
         if (!final) {
           if (r.parcial) {
             emitToRenderer({ kind: 'voz-transcrito-parcial', texto: r.parcial })
@@ -1870,7 +2043,11 @@ ${aviso.texto}`,
                   // é quem emenda os dois.
                   const motivo = costura.segurando
                     ? 'costura'
-                    : escuta?.filtrarParcial(resultadoParcial.texto, Date.now(), contexto?.discreto ?? false)
+                    : escuta?.filtrarParcial(
+                        resultadoParcial.texto,
+                        Date.now(),
+                        contexto?.discreto ?? false
+                      )
                   if (!escuta || motivo) {
                     especulacao.descartar(id)
                     auditoria.write('especulacao', {
@@ -1901,7 +2078,10 @@ ${aviso.texto}`,
                   }
                 } else {
                   enviarAoAgente(resultadoParcial.texto, true)
-                  auditoria.write('especulacao', { resultado: 'disparada', tamanho: resultadoParcial.texto.length })
+                  auditoria.write('especulacao', {
+                    resultado: 'disparada',
+                    tamanho: resultadoParcial.texto.length
+                  })
                 }
               } else if (resultadoParcial.tipo === 'cancelar') {
                 cancelarEspeculacao(
@@ -2136,7 +2316,12 @@ ${aviso.texto}`,
           const pendente = especulacao.emVooAgora
           if (pendente?.audioId === id) {
             especulacao.descartar(id)
-            cancelarEspeculacao(pendente.texto.length, 0, Date.now() - pendente.iniciadoEm, 'ambiente')
+            cancelarEspeculacao(
+              pendente.texto.length,
+              0,
+              Date.now() - pendente.iniciadoEm,
+              'ambiente'
+            )
           }
         }
       }

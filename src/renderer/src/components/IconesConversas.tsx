@@ -1,0 +1,68 @@
+/**
+ * G.13 item 7 (docs/G13-PALCO-NO-USO-REAL.md §Onda 3, Agente E — lista de
+ * conversas com abas e grupos). Mesmo molde de `components/Icones.tsx`
+ * (SVG 16×16, traço único de 1.5px, `currentColor`, sem preenchimento) —
+ * duplicado aqui, não importado de lá, porque `Icones.tsx` é do Agente B
+ * (regra dura desta rodada: não tocar nos arquivos do outro agente).
+ */
+import type { SVGProps } from 'react'
+
+type Props = SVGProps<SVGSVGElement>
+
+function Svg({ children, ...props }: Props & { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      {children}
+    </svg>
+  )
+}
+
+/** Nova conversa — a chave "+" ao lado das abas. */
+export function IconeMais(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M8 2.5v11M2.5 8h11" />
+    </Svg>
+  )
+}
+
+/** Abre a lista de conversas — três linhas, a de cima mais curta (grupo recolhido). */
+export function IconeConversas(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M2.5 4.5h7M2.5 8h11M2.5 11.5h7" />
+    </Svg>
+  )
+}
+
+/** Chevron de seção recolhível — aponta para baixo aberto, gira -90° fechado (CSS de quem usa). */
+export function IconeSeta(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M4 6l4 4 4-4" />
+    </Svg>
+  )
+}
+
+/**
+ * Menu de uma conversa (renomear, mover de grupo) — três pontos verticais.
+ * Sem preenchimento (DESIGN.md, ícones): cada ponto é um traço de
+ * comprimento zero com ponta arredondada, não um `<circle>` cheio.
+ */
+export function IconeMenu(props: Props): React.JSX.Element {
+  return (
+    <Svg strokeWidth="2.4" {...props}>
+      <path d="M8 3.2h.01M8 8h.01M8 12.8h.01" />
+    </Svg>
+  )
+}

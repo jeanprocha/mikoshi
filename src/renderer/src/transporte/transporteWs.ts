@@ -44,7 +44,14 @@ const CANAL = {
   // Jean nunca atravessam a mesa na web. Implementado aqui só para o tipo
   // `Transporte` ficar completo.
   listarVps: 'vps:listar',
-  lerArquivoVps: 'vps:ler'
+  lerArquivoVps: 'vps:ler',
+  // G.13 item 7 (docs/G13-PALCO-NO-USO-REAL.md, Onda 3): não é soLocal — o
+  // main não integra estes quatro em CANAIS_SO_LOCAIS (index.ts), então a
+  // mesa também troca de conversa, renomeia e agrupa.
+  listarConversas: 'conversas:listar',
+  abrirConversa: 'conversas:abrir',
+  renomearConversa: 'conversas:renomear',
+  agruparConversa: 'conversas:agrupar'
 } as const
 
 /** ArrayBuffer não atravessa `JSON.stringify` — vira base64, como o preload já faz com Uint8Array no bridge do Electron. */
@@ -215,6 +222,10 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     assumirCabine: () => enviar(CANAL.assumirCabine),
     listarVps: (caminho) => enviar(CANAL.listarVps, caminho),
     lerArquivoVps: (caminho) => enviar(CANAL.lerArquivoVps, caminho),
+    listarConversas: () => enviar(CANAL.listarConversas),
+    abrirConversa: (sessionId) => enviar(CANAL.abrirConversa, sessionId),
+    renomearConversa: (sessionId, titulo) => enviar(CANAL.renomearConversa, { sessionId, titulo }),
+    agruparConversa: (sessionId, grupo) => enviar(CANAL.agruparConversa, { sessionId, grupo }),
     onEvent: (cb) => {
       ouvintes.add(cb)
       return () => ouvintes.delete(cb)

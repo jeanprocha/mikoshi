@@ -353,3 +353,138 @@ body {
   scrollbar-width: thin;
   scrollbar-color: var(--mk-ferro) transparent;
 }
+
+/* ==========================================================================
+   G.13 item 7 (docs/G13-PALCO-NO-USO-REAL.md §Onda 3, Agente E): as abas de
+   conversa no cabeçalho do chat e a lista com grupos, aberta por cima do
+   corpo. Acréscimo puro — nada acima deste bloco muda.
+   ========================================================================== */
+
+/* Uma aba: sem a borda-que-afunda de 3px da chave normal — não é uma ação,
+   é um seletor de estado; a ativa se distingue por cor, não por afundar. */
+.mk-aba {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 2px 0 10px;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  border: 1px solid transparent;
+  flex: none;
+  max-width: 160px;
+}
+.mk-aba-ativa {
+  background: var(--mk-tecla);
+  border-color: var(--mk-tecla-borda);
+}
+.mk-aba-titulo {
+  font-family: var(--mk-dado);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--mk-discreto);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+.mk-aba-ativa .mk-aba-titulo {
+  color: var(--mk-prata);
+}
+.mk-aba-fechar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: none;
+  border: none;
+  color: var(--mk-ocioso);
+  cursor: pointer;
+  flex: none;
+}
+.mk-aba-fechar:hover {
+  background: var(--mk-tecla-borda);
+  color: var(--mk-prata);
+}
+
+/* A lista de conversas: painel por cima do CORPO do chat (nunca da tela
+   inteira — DESIGN.md "Don't abrir nada sozinho na tela"; este só abre pelo
+   botão "conversas" no cabeçalho, que continua visível). */
+.mk-lista-conversas {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--mk-painel);
+}
+
+.mk-lista-grupo-cabecalho {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px;
+  background: none;
+  border: none;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: var(--mk-discreto);
+}
+.mk-lista-grupo-seta {
+  transition: transform 0.12s ease;
+}
+.mk-lista-grupo-seta-fechada {
+  transform: rotate(-90deg);
+}
+
+.mk-lista-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--mk-raio-tecla);
+  cursor: pointer;
+}
+.mk-lista-item:hover {
+  background: var(--mk-tecla);
+}
+.mk-lista-item-ativa {
+  background: var(--mk-tecla);
+  box-shadow: inset 2px 0 0 var(--mk-ciano);
+}
+.mk-lista-item-menu {
+  position: absolute;
+  right: 8px;
+  top: calc(100% - 4px);
+  z-index: 6;
+  min-width: 180px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mk-lista-item-menu-opcao {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--mk-raio-tecla);
+  background: none;
+  border: none;
+  color: var(--mk-prata);
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.mk-lista-item-menu-opcao:hover {
+  background: var(--mk-tecla);
+}

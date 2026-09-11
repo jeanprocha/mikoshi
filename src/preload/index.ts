@@ -16,7 +16,13 @@ const mikoshi: MikoshiApi = {
     ipcRenderer.send('voz:audio', new Uint8Array(pcm))
   },
   enviarAudioParcial: (id, pcm, final, guardaMs, ambiente) => {
-    ipcRenderer.send('voz:audio-parcial', { id, pcm: new Uint8Array(pcm), final, guardaMs, ambiente })
+    ipcRenderer.send('voz:audio-parcial', {
+      id,
+      pcm: new Uint8Array(pcm),
+      final,
+      guardaMs,
+      ambiente
+    })
   },
   enviarAmbiente: (pcm, duranteFala, id, guardaMs) => {
     ipcRenderer.send('voz:ambiente', { pcm: new Uint8Array(pcm), duranteFala, id, guardaMs })
@@ -91,6 +97,18 @@ const mikoshi: MikoshiApi = {
   },
   lerArquivoVps: (caminho) => {
     ipcRenderer.send('vps:ler', caminho)
+  },
+  listarConversas: () => {
+    ipcRenderer.send('conversas:listar')
+  },
+  abrirConversa: (sessionId) => {
+    ipcRenderer.send('conversas:abrir', sessionId)
+  },
+  renomearConversa: (sessionId, titulo) => {
+    ipcRenderer.send('conversas:renomear', { sessionId, titulo })
+  },
+  agruparConversa: (sessionId, grupo) => {
+    ipcRenderer.send('conversas:agrupar', { sessionId, grupo })
   },
   onEvent: (cb) => {
     const listener = (_: unknown, evt: MikoshiEvent): void => cb(evt)
