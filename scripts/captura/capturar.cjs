@@ -55,6 +55,44 @@ async function rectPorTexto(win, texto) {
   )
 }
 
+// G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): põe arquivo(s) de verdade no
+// `<input type="file" hidden>` sem diálogo nenhum — `DataTransfer`/`File` são
+// construtíveis em script, e atribuir a `.files` + disparar `change` é o
+// mesmo caminho que o clique no clipe dispara de verdade (App.tsx só ouve
+// `onChange`). `arquivos`: `[{ nome, tipo, base64 }]`.
+async function anexar(win, arquivos) {
+  const ok = await win.webContents.executeJavaScript(`
+    (function(){
+      const arquivos = ${JSON.stringify(arquivos)};
+      const dt = new DataTransfer();
+      for (const a of arquivos) {
+        const bin = atob(a.base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        dt.items.add(new File([bytes], a.nome, { type: a.tipo }));
+      }
+      const input = document.querySelector('input[type="file"]');
+      if (!input) return false;
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })();
+  `)
+  console.log('anexar', ok, arquivos.map((a) => a.nome).join(', '))
+  return ok
+}
+
+// Um PNG 1×1 de verdade (bytes reais, não texto inventado) — pequeno o
+// bastante para não pesar a captura, válido o bastante para desenhar a
+// miniatura de 40px da ficha e do balão. Um PDF fake (só os bytes que
+// caracterizam a extensão) — a ficha do anexo nunca renderiza o conteúdo do
+// pdf, só ícone + nome + tamanho, então não precisa ser um PDF de verdade.
+const PNG_1X1_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const PDF_FAKE_BASE64 = Buffer.from('%PDF-1.4\n%captura headless G.13 §10\n%%EOF').toString(
+  'base64'
+)
+
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1920,
@@ -67,7 +105,8 @@ app.whenReady().then(async () => {
   // Erro no renderer derruba a árvore React inteira sem aviso na foto — imprime.
   win.webContents.on('console-message', (e) => {
     const nivel = e.level ?? e
-    if (nivel === 'error' || nivel === 3) console.log('[renderer:erro]', (e.message ?? '').slice(0, 300))
+    if (nivel === 'error' || nivel === 3)
+      console.log('[renderer:erro]', (e.message ?? '').slice(0, 300))
   })
   win.webContents.on('render-process-gone', (_e, d) => console.log('[renderer:caiu]', d.reason))
   await win.loadURL(`http://127.0.0.1:47899/index.html?cena=${cena}`)
@@ -92,6 +131,49 @@ app.whenReady().then(async () => {
     // 'laboratorio' expande a fileira DELA e faz a esquerda (cabine +
     // Espelho) aparecer — só existe com seleção agora.
     await foto(win, `${cena}-atividades`)
+
+    // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): "Aprovar o plano pela
+    // tela" — seleciona 'dkt' (o gate do plano aberto, `duble-preload.js`)
+    // e prova as três portas: a tecla PLANO piscando (clicável, com o
+    // `assumir` no lugar do antigo mostrador de tempo), a barra de decisão
+    // no PLAN.md aberto por ela, e o estado depois de aprovar.
+    const linhaDkt = await rectPorTexto(win, 'dkt')
+    console.log('atividades:dkt', linhaDkt)
+    if (linhaDkt) {
+      await clicar(win, linhaDkt.x + linhaDkt.w / 2, linhaDkt.y + linhaDkt.h / 2)
+      await dormir(400)
+      await foto(win, `${cena}-plano-tecla`)
+
+      const teclaPlano = await rectPorTitle(win, 'esperando o seu ok — abrir o plano')
+      console.log('plano:tecla', teclaPlano)
+      if (teclaPlano) {
+        await clicar(win, teclaPlano.x + teclaPlano.w / 2, teclaPlano.y + teclaPlano.h / 2)
+        await dormir(500)
+        await foto(win, `${cena}-plano-barra`)
+
+        const aprovar = await rectPorTexto(win, 'aprovar')
+        console.log('plano:aprovar', aprovar)
+        if (aprovar) {
+          await clicar(win, aprovar.x + aprovar.w / 2, aprovar.y + aprovar.h / 2)
+          await dormir(500)
+          await foto(win, `${cena}-plano-decidido`)
+        }
+
+        // Volta para a conversa (mesmo motivo dos outros blocos de
+        // documento, abaixo): sem isto o campo de texto do rodapé ficaria
+        // escondido atrás da aba do PLAN.md pelo resto da captura.
+        const abaConversaPlano = await rectPorTexto(win, 'Coluna zerada no pedido da DKT')
+        if (abaConversaPlano) {
+          await clicar(
+            win,
+            abaConversaPlano.x + abaConversaPlano.w / 2,
+            abaConversaPlano.y + abaConversaPlano.h / 2
+          )
+          await dormir(300)
+        }
+      }
+    }
+
     const linhaLaboratorio = await rectPorTexto(win, 'laboratorio')
     console.log('atividades:laboratorio', linhaLaboratorio)
     if (linhaLaboratorio) {
@@ -130,6 +212,21 @@ app.whenReady().then(async () => {
         }
 
         await abrirArquivoDaLista('SPEC.md', 'md', 500)
+
+        // G.13 §8 fase 2: baixar — a chave no cabeçalho do visualizador, à
+        // esquerda de "atualizar". O dublê (`duble-preload.js`) responde
+        // `baixarDocumentoVps` com `'baixando'` e, depois de uma folga,
+        // `'concluido'` — a foto prova o cabeçalho com `baixar`, `salvo em
+        // Downloads` e a chave fantasma `mostrar na pasta`, tudo na mesma
+        // aba SPEC.md que já está aberta.
+        const botaoBaixar = await rectPorTexto(win, 'baixar')
+        console.log('documento:baixar', botaoBaixar)
+        if (botaoBaixar) {
+          await clicar(win, botaoBaixar.x + botaoBaixar.w / 2, botaoBaixar.y + botaoBaixar.h / 2)
+          await dormir(1100) // o dublê emite 'concluido' 700ms depois de 'baixando'
+          await foto(win, `${cena}-documento-baixado`)
+        }
+
         // pdf.js (worker + primeira página) e mammoth+DOMPurify (docx) são
         // `React.lazy` — a primeira abertura de cada tipo espera o chunk
         // carregar, por isso a folga maior nestas duas.
@@ -137,6 +234,12 @@ app.whenReady().then(async () => {
         await abrirArquivoDaLista('proposta.docx', 'docx', 2000)
         await abrirArquivoDaLista('captura.png', 'imagem', 600)
         await abrirArquivoDaLista('diagrama.svg', 'svg', 600)
+
+        // G.13 §8 fase 2: `dados.json` tem uma string de 400 caracteres sem
+        // espaço e um objeto bem aninhado — prova que a quebra de linha
+        // (ligada por padrão, sem opção de desligar em json) nunca deixa
+        // rolagem horizontal aparecer.
+        await abrirArquivoDaLista('dados.json', 'json-longo', 600)
 
         // Volta para a conversa (clicar na aba dela, já aberta desde o
         // boot) — sem isto o campo de texto do rodapé (step de baixo)
@@ -168,7 +271,11 @@ app.whenReady().then(async () => {
     const iconeConversas = await rectPorTitle(win, 'conversas')
     console.log('dock:conversas', iconeConversas)
     if (iconeConversas) {
-      await clicar(win, iconeConversas.x + iconeConversas.w / 2, iconeConversas.y + iconeConversas.h / 2)
+      await clicar(
+        win,
+        iconeConversas.x + iconeConversas.w / 2,
+        iconeConversas.y + iconeConversas.h / 2
+      )
       await dormir(300)
       await foto(win, `${cena}-dock-conversas`)
     }
@@ -254,10 +361,18 @@ app.whenReady().then(async () => {
     const iconeTerminal = await rectPorTitle(win, 'terminal')
     console.log('dock:terminal', iconeTerminal)
     if (iconeTerminal) {
-      await clicar(win, iconeTerminal.x + iconeTerminal.w / 2, iconeTerminal.y + iconeTerminal.h / 2)
+      await clicar(
+        win,
+        iconeTerminal.x + iconeTerminal.w / 2,
+        iconeTerminal.y + iconeTerminal.h / 2
+      )
       await dormir(600)
       await foto(win, `${cena}-dock-terminal`)
-      await clicar(win, iconeTerminal.x + iconeTerminal.w / 2, iconeTerminal.y + iconeTerminal.h / 2)
+      await clicar(
+        win,
+        iconeTerminal.x + iconeTerminal.w / 2,
+        iconeTerminal.y + iconeTerminal.h / 2
+      )
       await dormir(200)
     }
 
@@ -268,6 +383,46 @@ app.whenReady().then(async () => {
       win.webContents.sendInputEvent({ type: 'char', keyCode: 'O' })
       await dormir(300)
       await foto(win, `${cena}-palco-campo-foco`)
+      // Limpa o "O" digitado acima — a cena de anexos (abaixo) quer o campo
+      // vazio de verdade ("texto vazio com anexo também envia", G.13 §10).
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' })
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' })
+      await dormir(100)
+    }
+
+    // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): "Anexos na conversa" —
+    // primeiro um anexo (imagem) mandado de verdade, sem texto nenhum, vira
+    // o balão já enviado com a miniatura; depois duas fichas NOVAS (um print
+    // e um pdf) ficam pendentes acima do campo, sem enviar — as duas coisas
+    // juntas na mesma foto (`${cena}-anexos.png`). "nova conversa" primeiro:
+    // o roteiro sintético acima termina com um `tool-request` sem resolver
+    // (turno 3 fica pendente de propósito, para a foto de PENDÊNCIAS) — sem
+    // zerar, `busy` continuaria travado e o Enviar não faria nada.
+    const novaConversa = await rectPorTitle(win, 'nova conversa')
+    if (novaConversa) {
+      await clicar(win, novaConversa.x + novaConversa.w / 2, novaConversa.y + novaConversa.h / 2)
+      await dormir(300)
+    }
+    const clipe = await rectPorTitle(win, 'anexar')
+    console.log('anexos:clipe', clipe)
+    if (clipe) {
+      await anexar(win, [{ nome: 'diagrama.png', tipo: 'image/png', base64: PNG_1X1_BASE64 }])
+      await dormir(400)
+      await foto(win, `${cena}-anexos-ficha-pendente`)
+
+      const enviar = await rectPorTexto(win, 'Enviar')
+      console.log('anexos:enviar', enviar)
+      if (enviar) {
+        await clicar(win, enviar.x + enviar.w / 2, enviar.y + enviar.h / 2)
+        await dormir(500)
+      }
+
+      await anexar(win, [
+        { nome: 'print-2026-09-11-090512.png', tipo: 'image/png', base64: PNG_1X1_BASE64 },
+        { nome: 'relatorio.pdf', tipo: 'application/pdf', base64: PDF_FAKE_BASE64 }
+      ])
+      await dormir(400)
+      await foto(win, `${cena}-anexos`)
     }
   }
   app.quit()

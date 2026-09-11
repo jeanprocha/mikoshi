@@ -2,6 +2,7 @@ import {
   app,
   shell,
   BrowserWindow,
+  dialog,
   Menu,
   Tray,
   desktopCapturer,
@@ -43,13 +44,22 @@ import { CosturaDeFala, deveEmendarNoTurnoAnterior, pareceInacabada } from './co
 import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
-import { TrabalhoService } from './trabalho'
+import { TrabalhoService, turnoSinteticoDecisaoDoPlano, validarDecisaoDoPlano } from './trabalho'
 import {
   formatarDocumentosAtividade,
   formatarSecaoProjetos,
   interpretarHistoricoBruto
 } from './historicoProjeto'
-import { hostVps, lerArquivoVps, lerDocumentoVps, listarVps } from './arquivosVps'
+import {
+  baixarDocumentoVps,
+  hostVps,
+  lerArquivoVps,
+  lerDocumentoVps,
+  listarVps,
+  statDocumentoParaDownload
+} from './arquivosVps'
+import { destinoPermitido, nomeSeguroNoWindows } from './downloads'
+import { nomeDoCaminho } from '../shared/documentos'
 import { spawn as spawnPty } from '@lydell/node-pty'
 import {
   GerenciadorTerminais,
@@ -74,8 +84,10 @@ import { VoiceService } from './voice'
 import { FalaOuvida } from './falaOuvida'
 import { EscutaService } from './escuta'
 // [orb hiberna — 7.8.2] SinalAudio só era usado pelo canal 'hud:sinal'
-import type { MikoshiEvent, ResumoAtividade } from '../shared/types'
+import type { Anexo, MikoshiEvent, ResumoAtividade } from '../shared/types'
 import { ServidorMesa, type ManipuladorCanal } from './mesa'
+import { guardarAnexos, montarBlocos } from './anexos'
+import { tamanhoBase64, validarAnexos } from '../shared/anexos'
 
 // Tudo que a Mikoshi gera em runtime mora em ~/Mikoshi (fora do repositório).
 const baseDir = join(app.getPath('home'), 'Mikoshi')
@@ -84,6 +96,8 @@ const logDir = join(baseDir, 'logs')
 const backupDir = join(baseDir, 'backup')
 const memoriaDir = join(baseDir, 'memoria')
 const ferramentasDir = join(baseDir, 'ferramentas')
+/** G.13 §10: onde cada anexo enviado na conversa ganha uma cópia — `AAAA-MM-DD/hhmmss-<nome seguro>` (ver `main/anexos.ts`). */
+const anexosDir = join(baseDir, 'anexos')
 /** Raiz do repositório — onde ficam o sidecar de voz e os scripts de launcher. */
 const raizProjeto = is.dev ? process.cwd() : join(app.getAppPath(), '..')
 /** Onde mora a semente de `ponte/` dentro do app (metodologia, persona). */
@@ -1056,26 +1070,46 @@ const MARCADOR_URGENTE = ' [urgente]'
  */
 let mensagemDoTurno = ''
 
+/** G.13 §10: " [anexos: a.png, b.pdf]" — o resumo que entra no diário/memória (registrador/mensagemDoTurno) DEPOIS do texto, nunca no que vai para o modelo (esse recebe os blocos de verdade, ver `montarBlocos`). Vazio sem anexo — nada muda no caminho de sempre. */
+function resumoDeAnexos(anexos?: Anexo[]): string {
+  if (!anexos || anexos.length === 0) return ''
+  return ` [anexos: ${anexos.map((a) => a.nome).join(', ')}]`
+}
+
 function enviarAoAgente(
   texto: string,
   porVoz: boolean,
   origem: Origem = 'jean',
-  urgente = false
+  urgente = false,
+  anexos?: Anexo[]
 ): void {
   turnoEmCurso = true
   ferramentaNesteTurno = false
   divisor = new DivisorDeSentencas()
   sentencasFaladas = 0
   novoTurnoDeVoz()
-  mensagemDoTurno = origem === 'jean' ? texto : ''
+  const textoParaRegistro = texto + resumoDeAnexos(anexos)
+  mensagemDoTurno = origem === 'jean' ? textoParaRegistro : ''
   turnoAtualPorVoz = porVoz
   reconhecimentoFaladoNesteTurno = false
   limparTimerReconhecimento()
-  registrador?.iniciar(texto, origem)
+  registrador?.iniciar(textoParaRegistro, origem)
   // Antes de qualquer text-delta chegar — é o sinal que o HUD usa para "pensando".
   emitToRenderer({ kind: 'turno-iniciado' })
   const marcado = porVoz ? texto + MARCADOR_VOZ + (urgente ? MARCADOR_URGENTE : '') : texto
-  agent?.send(marcado)
+  if (anexos && anexos.length > 0) {
+    // G.13 §10: cópia em disco primeiro (o caminho entra nos blocos, para ela
+    // poder voltar ao arquivo depois), só então os blocos e o envio.
+    const guardados = guardarAnexos(anexosDir, anexos, new Date())
+    const blocos = montarBlocos(marcado, guardados)
+    agent?.send(
+      marcado,
+      blocos,
+      anexos.map((a) => ({ nome: a.nome, mime: a.mime, tamanho: a.tamanho }))
+    )
+  } else {
+    agent?.send(marcado)
+  }
 }
 
 // "ok", "chega", "deixa": o Jean encerrando o assunto — não é pedido.
@@ -1206,7 +1240,11 @@ app.whenReady().then(async () => {
         tipo: 'arquiteta',
         texto: `A arquiteta do ${apelido} ${rotulo}`,
         apelido,
-        em: Date.now()
+        em: Date.now(),
+        // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano ganha
+        // a chave "ver o plano" no card AVISOS — as outras perguntas não têm
+        // um PLAN.md para abrir.
+        ...(pergunta.tipo === 'gate-plano' ? { acao: 'gate-plano' as const } : {})
       })
       abrirChat()
       enviarAoAgente(
@@ -1777,6 +1815,13 @@ ${aviso.texto}`,
    * não tem o tipo do TypeScript do lado de cá — cada handler faz a mesma
    * checagem de forma que já fazia lendo o argumento do `ipcMain.on`.
    */
+  // G.13 §8 fase 2: os destinos que `vps:baixar-documento` já salvou NESTA
+  // sessão — `vps:mostrar-download` (abaixo) só aceita um `destino` que
+  // passou por aqui (`destinoPermitido`, `main/downloads.ts`), nunca um
+  // caminho arbitrário mandado pelo renderer. Some com o processo — abas de
+  // documento também não sobrevivem a fechar o app (mesma decisão do plano).
+  const destinosBaixados = new Set<string>()
+
   const despacho: Record<string, ManipuladorCanal> = {
     'config:pedir-autostart': () => {
       emitToRenderer({ kind: 'autostart', ligado: autostartLigado() })
@@ -1857,6 +1902,84 @@ ${aviso.texto}`,
     // FASES novo existe lá tanto quanto na ilha.
     'atividades:pedir': () => {
       trabalho.pedirAtividades()
+    },
+
+    // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): hidrata a tela com os
+    // gates do plano abertos ao abrir o palco — vale pela mesa também (não
+    // entra em CANAIS_SO_LOCAIS abaixo), os dois lados leem o mesmo
+    // `gates-do-plano`.
+    'arquiteta:pedir-gates': () => {
+      trabalho.emitirGates()
+    },
+
+    // G.13 §9: o Jean decide o gate do plano PELA TELA — o MESMO depósito
+    // que a ferramenta `responder_a_arquiteta` (ferramentas.ts) faz quando
+    // ele decide pela conversa: mesma busca de pergunta (`perguntaEmAberto`
+    // ?? `perguntaPendente`), mesmo `trabalho.responderArquiteta`. Não é
+    // só-local (CANAIS_SO_LOCAIS abaixo não integra): decidir pela tela vale
+    // pela mesa também, como as conversas (§9, "decisões tomadas sem o Jean").
+    'arquiteta:decidir-plano': async (payload) => {
+      const { apelido, decisao, texto } = (payload ?? {}) as {
+        apelido?: string
+        decisao?: string
+        texto?: string
+      }
+      if (typeof apelido !== 'string' || !apelido) return
+      const projeto = projetos.obter(apelido)
+      if (!projeto) return
+
+      const validado = validarDecisaoDoPlano(decisao, texto)
+      if (!validado.ok) {
+        emitToRenderer({ kind: 'plano-decidido', apelido, ok: false, erro: validado.erro })
+        return
+      }
+      const { decisao: decisaoValida, textoFinal } = validado
+
+      const pendente =
+        trabalho.perguntaEmAberto(apelido) ?? (await trabalho.perguntaPendente(projeto))
+      if (!pendente || pendente.tipo !== 'gate-plano') {
+        emitToRenderer({
+          kind: 'plano-decidido',
+          apelido,
+          ok: false,
+          erro: 'a arquiteta não está esperando o ok de plano nenhum'
+        })
+        return
+      }
+
+      try {
+        await trabalho.responderArquiteta(projeto, {
+          id: pendente.id,
+          texto: textoFinal,
+          aprovado: decisaoValida === 'aprovar'
+        })
+        // Marca ANTES do eco da VPS chegar — é o que impede
+        // `responder_a_arquiteta` de depositar de novo por cima se o modelo
+        // chamar a ferramenta na janela entre o depósito e o eco (ver o
+        // comentário de `decisoesPelaTela` em trabalho.ts).
+        trabalho.marcarDecididoPelaTela(apelido, pendente.id)
+        trabalho.emitirGates()
+        auditoria.write('plano-decidido-na-tela', { apelido, decisao: decisaoValida })
+        void trabalho.sincronizarAtividadesVivas(apelido)
+        emitToRenderer({ kind: 'plano-decidido', apelido, ok: true })
+        // Um turno sintético, do MESMO jeito que `aoPerguntar`/`aoAvisar`
+        // acima — mas sem `abrirChat()`: o Jean já está olhando a tela que
+        // acabou de decidir, a janela não precisa pular à frente por cima
+        // disso. `porVoz: false`, como os dois irmãos — e o próprio texto
+        // pede UMA frase, não um parágrafo para ser falado em voz alta.
+        enviarAoAgente(
+          turnoSinteticoDecisaoDoPlano(apelido, decisaoValida, textoFinal),
+          false,
+          'arquiteta'
+        )
+      } catch (err) {
+        emitToRenderer({
+          kind: 'plano-decidido',
+          apelido,
+          ok: false,
+          erro: `não consegui entregar a decisão à arquiteta: ${String(err)}`
+        })
+      }
     },
 
     'trabalho:pedir-espelho': (payload) => {
@@ -2006,6 +2129,67 @@ ${aviso.texto}`,
         base64: r.base64,
         ...(r.erro ? { erro: r.erro } : {})
       })
+    },
+
+    // G.13 §8 fase 2: baixa o documento — com a janela "salvar como" do
+    // Windows (decisão do Jean, revista depois do brief original: "os
+    // downloads precisam ter a janela de 'salvar como'"). `'baixando'` sai
+    // ANTES de qualquer trabalho (feedback imediato na aba); depois disso
+    // `statDocumentoParaDownload` (arquivosVps.ts) faz a ÚNICA coisa que
+    // decide se a janela abre: existe, está dentro de `/home/jean`, cabe no
+    // teto de 500 MB. Só com um "sim" daquela função é que
+    // `dialog.showSaveDialog` aparece — nunca antes, para não abrir uma
+    // janela que ia falhar de qualquer jeito logo depois. Cancelar a janela
+    // (`canceled`/sem `filePath`) volta ao estado `'ocioso'` da aba, sem
+    // mensagem de erro nenhuma — não é uma falha, foi o Jean desistindo.
+    // `nomeSeguroNoWindows` só decide o NOME sugerido dentro da janela
+    // (`defaultPath`); quem decide a pasta e pode renomear é o Jean, por
+    // isso `nomeLivre` (que resolveria colisão sozinho) saiu deste fluxo —
+    // continua existindo e testada (`downloads.ts`/`testar-documentos.mjs`)
+    // para quem precisar de novo de um fluxo sem janela.
+    'vps:baixar-documento': async (payload) => {
+      const caminho = typeof payload === 'string' ? payload : ''
+      if (!caminho) return
+      emitSoJanela({ kind: 'vps-download', caminho, estado: 'baixando' })
+
+      const host = hostVps(projetos.listar())
+      const statResultado = await statDocumentoParaDownload(host, caminho)
+      if (statResultado.erro) {
+        emitSoJanela({ kind: 'vps-download', caminho, estado: 'erro', erro: statResultado.erro })
+        return
+      }
+
+      const nomeSeguro = nomeSeguroNoWindows(nomeDoCaminho(caminho))
+      const opcoesSalvar = {
+        title: 'Salvar documento',
+        defaultPath: join(app.getPath('downloads'), nomeSeguro)
+      }
+      const escolha =
+        mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showSaveDialog(mainWindow, opcoesSalvar)
+          : await dialog.showSaveDialog(opcoesSalvar)
+      if (escolha.canceled || !escolha.filePath) {
+        emitSoJanela({ kind: 'vps-download', caminho, estado: 'cancelado' })
+        return
+      }
+
+      const r = await baixarDocumentoVps(host, caminho, escolha.filePath)
+      if (r.erro) {
+        emitSoJanela({ kind: 'vps-download', caminho, estado: 'erro', erro: r.erro })
+        return
+      }
+      destinosBaixados.add(r.destino!)
+      emitSoJanela({ kind: 'vps-download', caminho, estado: 'concluido', destino: r.destino })
+    },
+
+    // G.13 §8 fase 2: `shell.showItemInFolder` — NUNCA `shell.openPath`,
+    // porque mostrar na pasta não é abrir nem executar o que foi baixado.
+    // `destinoPermitido` recusa em silêncio qualquer caminho que não passou
+    // por `vps:baixar-documento` nesta sessão (`destinosBaixados`, acima).
+    'vps:mostrar-download': (payload) => {
+      const { destino } = (payload ?? {}) as { destino?: string }
+      if (typeof destino !== 'string' || !destinoPermitido(destino, destinosBaixados)) return
+      shell.showItemInFolder(destino)
     },
 
     // --- Terminal embutido (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md) ---
@@ -2515,9 +2699,24 @@ ${aviso.texto}`,
       }
     },
 
+    // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): `payload` continua
+    // aceitando string pura (compatibilidade — voz e o arnês de testes
+    // mandam assim) OU `{ texto, anexos }`, quando o Jean anexou algo pela
+    // tela (o clipe ou colar um print).
     'chat:send': (payload) => {
-      const text = payload as string
-      if (typeof text !== 'string' || !text.trim()) return
+      const comoObjeto =
+        typeof payload === 'object' && payload !== null
+          ? (payload as { texto?: unknown; anexos?: unknown })
+          : null
+      const text =
+        typeof payload === 'string'
+          ? payload
+          : typeof comoObjeto?.texto === 'string'
+            ? comoObjeto.texto
+            : ''
+      const anexosBrutos: Anexo[] =
+        comoObjeto && Array.isArray(comoObjeto.anexos) ? (comoObjeto.anexos as Anexo[]) : []
+      if (!text.trim() && anexosBrutos.length === 0) return
       if (modoAuth === 'nenhum') {
         emitToRenderer({
           kind: 'error',
@@ -2526,7 +2725,21 @@ ${aviso.texto}`,
         })
         return
       }
-      enviarAoAgente(text, false)
+      if (anexosBrutos.length === 0) {
+        enviarAoAgente(text, false)
+        return
+      }
+      // Nunca confia no que o renderer já validou (o pedido explícito da
+      // tarefa): recalcula o tamanho de VERDADE a partir do base64 — o
+      // `tamanho` declarado podia estar errado ou forjado — e roda
+      // `validarAnexos` de novo, aqui do lado do main.
+      const anexos = anexosBrutos.map((a) => ({ ...a, tamanho: tamanhoBase64(a.base64) }))
+      const motivos = validarAnexos(anexos).filter((e): e is string => e !== null)
+      if (motivos.length > 0) {
+        emitToRenderer({ kind: 'error', message: `anexo recusado: ${motivos.join('; ')}` })
+        return
+      }
+      enviarAoAgente(text, false, 'jean', false, anexos)
     },
 
     'chat:tool-response': (payload) => {
@@ -2568,6 +2781,10 @@ ${aviso.texto}`,
     // G.13 §8: mesmo motivo — abrir um documento numa aba do chat é ida SSH
     // que só o app local pode pedir.
     'vps:ler-documento',
+    // G.13 §8 fase 2: mesmo motivo — baixar para a pasta Downloads do
+    // Windows e mostrar na pasta são coisa do PC do Jean.
+    'vps:baixar-documento',
+    'vps:mostrar-download',
     // G.13 §7: o terminal embutido (bytes de um shell, inclusive senha
     // digitada) nunca atravessa a mesa na web — só o app local.
     'terminal:abrir',

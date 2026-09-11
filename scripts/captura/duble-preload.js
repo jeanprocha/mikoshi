@@ -22,8 +22,19 @@
       { nome: 'relatorio.pdf', tipo: 'arquivo', tamanho: 668, modificadoEm: '2026-09-11T09:00' },
       { nome: 'proposta.docx', tipo: 'arquivo', tamanho: 4095, modificadoEm: '2026-09-11T09:05' },
       { nome: 'captura.png', tipo: 'arquivo', tamanho: 130, modificadoEm: '2026-09-11T09:10' },
-      { nome: 'diagrama.svg', tipo: 'arquivo', tamanho: 285, modificadoEm: '2026-09-11T09:15' }
+      { nome: 'diagrama.svg', tipo: 'arquivo', tamanho: 285, modificadoEm: '2026-09-11T09:15' },
+      // G.13 §8 fase 2: json de propósito com uma linha enorme — prova a
+      // quebra de linha (`trabalho-documento-json-longo.png`, capturar.cjs).
+      { nome: 'dados.json', tipo: 'arquivo', tamanho: 520, modificadoEm: '2026-09-11T09:20' }
     ]
+  }
+
+  // G.13 §8 fase 2: uma string de 400 caracteres SEM espaço nenhum (o caso
+  // que rolagem horizontal escondia) e um objeto bem aninhado — o que
+  // `dados.json`, acima, devolve em `lerDocumentoVps`.
+  const JSON_LONGO = {
+    descricaoSemEspaco: 'x'.repeat(400),
+    aninhado: { nivel1: { nivel2: { nivel3: { valor: 'bem fundo', lista: [1, 2, 3, 4, 5] } } } }
   }
 
   let fixturesCache = null
@@ -73,6 +84,15 @@
     pedirEspelhoTrabalho: (apelido) => emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
     interromperTrabalho: nada,
     recadoTrabalho: nada,
+    // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano aberto do
+    // dkt — a tecla PLANO (LinhaDePassos), a chave "ver o plano" (AVISOS) e
+    // a barra de decisão (VisualizadorDocumento) leem daqui.
+    pedirGatesDoPlano: () =>
+      emitir({ kind: 'gates-do-plano', gates: cena === 'trabalho' ? [gateDoPlano()] : [] }),
+    decidirPlano: (apelido, decisao, texto) => {
+      console.info('[stub] decidirPlano', apelido, decisao, texto)
+      emitir({ kind: 'plano-decidido', apelido, ok: true })
+    },
     // G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): `slug` é o que faz a aba
     // DOCUMENTO (agora uma lista) saber que pasta pedir em `listarVps` —
     // sem ele `ListaDocumentos` (`ilha/documentos/`) fica presa em "nenhuma
@@ -145,6 +165,11 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
         return
       }
+      if (nome === 'dados.json') {
+        const texto = JSON.stringify(JSON_LONGO)
+        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        return
+      }
       // A aba VPS da dock abre pelo mesmo caminho (§8) — README.md é o
       // arquivo que já aparece na listagem genérica de `listarVps` acima.
       if (nome === 'README.md') {
@@ -162,6 +187,24 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         emitir({ kind: 'vps-documento', caminho, nome, tamanho: 0, base64: null, erro: 'esse arquivo não existe' })
       }
     },
+    // G.13 §8 fase 2: baixar — responde `'baixando'` e, depois de uma folga
+    // (para a foto pegar o estado intermediário se quiser), `'concluido'`
+    // com um `destino` fixo de mentira (nunca grava nada de verdade aqui —
+    // é só o dublê da captura headless). `mostrarDownloadNaPasta` não abre
+    // nada de verdade fora do Electron real: só loga.
+    baixarDocumentoVps: (caminho) => {
+      emitir({ kind: 'vps-download', caminho, estado: 'baixando' })
+      setTimeout(() => {
+        emitir({
+          kind: 'vps-download',
+          caminho,
+          estado: 'concluido',
+          destino: 'C:\\Users\\jean\\Downloads\\SPEC.md'
+        })
+      }, 700)
+    },
+    mostrarDownloadNaPasta: (destino) => console.info('[stub] mostrarDownloadNaPasta', destino),
+
     // G.13 §7 fase B (docs/G13-PALCO-NO-USO-REAL.md): a quinta aba — o
     // terminal embutido. `abrirTerminal` responde com uma sessão já viva
     // (sem isso o xterm ficaria numa tela em branco na foto) e um prompt
@@ -206,6 +249,9 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
       titulo: 'relatório de vendas lento',
       estado: 'aguardando-ok',
       ambiente: 'homolog',
+      // G.13 §9: é por ele que a tecla PLANO acha o `PLAN.md` — o mesmo
+      // slug de `SLUG_ATIVIDADE`/`gateDoPlano()`, abaixo.
+      slug: SLUG_ATIVIDADE,
       fases: [
         { numero: 1, nome: 'medir', estado: 'pendente', tentativa: 1 },
         { numero: 2, nome: 'índice', estado: 'pendente', tentativa: 1 },
@@ -213,6 +259,18 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         { numero: 4, nome: 'review', estado: 'pendente', tentativa: 1 },
         { numero: 5, nome: 'consolidar', estado: 'pendente', tentativa: 1 }
       ]
+    }
+  }
+
+  // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano aberto do
+  // dkt — mesmo `apelido`/`slug` de `atividade()`, para a tecla PLANO, a
+  // chave "ver o plano" e a barra de decisão terem o que abrir/mostrar.
+  function gateDoPlano() {
+    return {
+      apelido: 'dkt',
+      slug: SLUG_ATIVIDADE,
+      titulo: 'relatório de vendas lento',
+      texto: 'Resumo do plano...\n\n---\n\n**O que eu decidi por conta própria:** nada.'
     }
   }
 
@@ -322,7 +380,10 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
       tipo: 'arquiteta',
       texto: 'A Arquiteta perguntou: posso migrar o índice em homologação?',
       apelido: 'dkt',
-      em: Date.now()
+      em: Date.now(),
+      // G.13 §9: prova a chave fantasma "ver o plano" em AVISOS — o mesmo
+      // gate de `gateDoPlano()`, achado pelo apelido 'dkt'.
+      acao: 'gate-plano'
     })
     emitir({ kind: 'nota', texto: 'cópia guardada de agent.ts' })
     emitir({ kind: 'nota', texto: '🧹 nova conversa' })

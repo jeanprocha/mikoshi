@@ -30,6 +30,10 @@ const CANAL = {
   desfocarChat: 'janela:desfocar-chat',
   pedirAtividadeAtiva: 'atividade:pedir-ativa',
   pedirAtividades: 'atividades:pedir',
+  // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): não é soLocal — decidir o
+  // plano pela tela vale pela mesa também, como as conversas.
+  pedirGatesDoPlano: 'arquiteta:pedir-gates',
+  decidirPlano: 'arquiteta:decidir-plano',
   pedirEspelhoTrabalho: 'trabalho:pedir-espelho',
   interromperTrabalho: 'trabalho:interromper',
   recadoTrabalho: 'trabalho:recado',
@@ -50,6 +54,11 @@ const CANAL = {
   // app local pede. Implementado aqui só para o tipo `Transporte` ficar
   // completo.
   lerDocumentoVps: 'vps:ler-documento',
+  // G.13 §8 fase 2: mesmo motivo — baixar para a pasta Downloads do Windows
+  // é coisa do PC do Jean. Implementados aqui só para o tipo `Transporte`
+  // ficar completo.
+  baixarDocumentoVps: 'vps:baixar-documento',
+  mostrarDownloadNaPasta: 'vps:mostrar-download',
   // G.13 item 7 (docs/G13-PALCO-NO-USO-REAL.md, Onda 3): não é soLocal — o
   // main não integra estes quatro em CANAIS_SO_LOCAIS (index.ts), então a
   // mesa também troca de conversa, renomeia e agrupa.
@@ -208,7 +217,12 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
   conectar()
 
   return {
-    send: (text) => enviar(CANAL.send, text),
+    // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): mesma forma de payload
+    // que o preload manda por IPC — string pura sem anexo, `{ texto, anexos }`
+    // com um (a mesa também vale para anexo: "colar e escolher arquivo são
+    // do navegador").
+    send: (text, anexos) =>
+      enviar(CANAL.send, anexos && anexos.length > 0 ? { texto: text, anexos } : text),
     respondTool: (id, approved) => enviar(CANAL.respondTool, { id, approved }),
     interrupt: () => enviar(CANAL.interrupt),
     // enviarAudio/enviarAudioParcial/enviarAmbiente/responderCapturaPc:
@@ -233,6 +247,9 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     desfocarChat: () => enviar(CANAL.desfocarChat),
     pedirAtividadeAtiva: () => enviar(CANAL.pedirAtividadeAtiva),
     pedirAtividades: () => enviar(CANAL.pedirAtividades),
+    pedirGatesDoPlano: () => enviar(CANAL.pedirGatesDoPlano),
+    decidirPlano: (apelido, decisao, texto) =>
+      enviar(CANAL.decidirPlano, { apelido, decisao, texto }),
     pedirEspelhoTrabalho: (apelido) => enviar(CANAL.pedirEspelhoTrabalho, apelido),
     interromperTrabalho: (apelido) => enviar(CANAL.interromperTrabalho, apelido),
     recadoTrabalho: (apelido, texto) => enviar(CANAL.recadoTrabalho, { apelido, texto }),
@@ -243,6 +260,8 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     listarVps: (caminho) => enviar(CANAL.listarVps, caminho),
     lerArquivoVps: (caminho) => enviar(CANAL.lerArquivoVps, caminho),
     lerDocumentoVps: (caminho) => enviar(CANAL.lerDocumentoVps, caminho),
+    baixarDocumentoVps: (caminho) => enviar(CANAL.baixarDocumentoVps, caminho),
+    mostrarDownloadNaPasta: (destino) => enviar(CANAL.mostrarDownloadNaPasta, destino),
     listarConversas: () => enviar(CANAL.listarConversas),
     abrirConversa: (sessionId) => enviar(CANAL.abrirConversa, sessionId),
     renomearConversa: (sessionId, titulo) => enviar(CANAL.renomearConversa, { sessionId, titulo }),

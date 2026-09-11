@@ -146,3 +146,31 @@ export function IconeParar(props: Props): React.JSX.Element {
     </Svg>
   )
 }
+
+/**
+ * Baixar — a seta descendo até a bandeja, o ícone universal de download
+ * (G.13 §8 fase 2, `VisualizadorDocumento.tsx`). A chave `baixar` do
+ * cabeçalho do visualizador de documento é a única que usa este ícone.
+ */
+export function IconeBaixar(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M8 2v7.6" />
+      <path d="M4.8 7 8 10.2 11.2 7" />
+      <path d="M2.5 12.5h11" />
+    </Svg>
+  )
+}
+
+/**
+ * Anexar — o clipe clássico, um só traço (G.13 §10, `docs/G13-PALCO-NO-USO-REAL.md`
+ * §10). A chave fantasma à esquerda do campo, no rodapé do chat: abre a
+ * janela de escolher arquivo.
+ */
+export function IconeAnexar(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M14.29 7.37 8.16 13.5a4 4 0 0 1-5.66-5.66l6.13-6.13a2.67 2.67 0 0 1 3.77 3.77l-6.13 6.13a1.33 1.33 0 0 1-1.89-1.89l5.66-5.65" />
+    </Svg>
+  )
+}

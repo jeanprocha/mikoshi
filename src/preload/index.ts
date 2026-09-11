@@ -2,8 +2,12 @@ import { clipboard, contextBridge, ipcRenderer } from 'electron'
 import type { MikoshiApi, MikoshiEvent } from '../shared/types'
 
 const mikoshi: MikoshiApi = {
-  send: (text) => {
-    ipcRenderer.send('chat:send', text)
+  // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): sem anexo, manda a string
+  // pura de sempre — só vira `{ texto, anexos }` quando há algum, para não
+  // mudar a forma do payload no caminho sem anexo (compatibilidade com o
+  // arnês de testes, que já manda string).
+  send: (text, anexos) => {
+    ipcRenderer.send('chat:send', anexos && anexos.length > 0 ? { texto: text, anexos } : text)
   },
   respondTool: (id, approved) => {
     ipcRenderer.send('chat:tool-response', { id, approved })
@@ -80,6 +84,12 @@ const mikoshi: MikoshiApi = {
   pedirAtividades: () => {
     ipcRenderer.send('atividades:pedir')
   },
+  pedirGatesDoPlano: () => {
+    ipcRenderer.send('arquiteta:pedir-gates')
+  },
+  decidirPlano: (apelido, decisao, texto) => {
+    ipcRenderer.send('arquiteta:decidir-plano', { apelido, decisao, texto })
+  },
   pedirEspelhoTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:pedir-espelho', apelido)
   },
@@ -109,6 +119,12 @@ const mikoshi: MikoshiApi = {
   },
   lerDocumentoVps: (caminho) => {
     ipcRenderer.send('vps:ler-documento', caminho)
+  },
+  baixarDocumentoVps: (caminho) => {
+    ipcRenderer.send('vps:baixar-documento', caminho)
+  },
+  mostrarDownloadNaPasta: (destino) => {
+    ipcRenderer.send('vps:mostrar-download', destino)
   },
   listarConversas: () => {
     ipcRenderer.send('conversas:listar')

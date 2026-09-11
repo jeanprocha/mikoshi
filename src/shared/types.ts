@@ -387,17 +387,18 @@ export type MikoshiEvent =
    * `baixarDocumentoVps`: até dois disparos por download, sempre com o mesmo
    * `caminho` de quem pediu (o visualizador casa pelo caminho, mesmo padrão
    * de `vps-documento`). `'baixando'` assim que o main começa (antes de
-   * qualquer byte transferido); depois, `'concluido'` com `destino` — o
-   * caminho final salvo na pasta Downloads do Windows (`main/downloads.ts`
-   * decidiu o nome, já livre de colisão) — ou `'erro'` com a mensagem em
-   * PT-BR (`src/main/arquivosVps.ts#baixarDocumentoVps`). Nunca pela mesa:
+   * abrir a janela "salvar como" — só abre depois de confirmar que o
+   * arquivo existe e cabe no teto); depois, `'concluido'` com `destino` — o
+   * caminho que o Jean escolheu na janela — ou `'erro'` com a mensagem em
+   * PT-BR (`src/main/arquivosVps.ts#baixarDocumentoVps`); `'cancelado'`
+   * quando ele fecha a janela sem escolher (não é erro). Nunca pela mesa:
    * mesma guarda de `vps-documento` (`emitSoJanela`, nunca `emitToRenderer`)
    * — arquivo do PC do Jean não atravessa a rede.
    */
   | {
       kind: 'vps-download'
       caminho: string
-      estado: 'baixando' | 'concluido' | 'erro'
+      estado: 'baixando' | 'concluido' | 'erro' | 'cancelado'
       destino?: string
       erro?: string
     }
@@ -655,11 +656,13 @@ export type MikoshiApi = {
   lerDocumentoVps: (caminho: string) => void
   /**
    * G.13 §8 fase 2 (docs/G13-PALCO-NO-USO-REAL.md §8): baixa o documento
-   * inteiro para a pasta Downloads do Windows — como um navegador, sem
-   * janela de "salvar como" (vem via `vps-download`, dois disparos:
-   * `'baixando'` e depois `'concluido'`/`'erro'`). Só-local, mesmo motivo de
-   * `lerDocumentoVps`; funciona também para um documento sem visualizador ou
-   * maior que o teto de leitura — o download não passa pelo teto da tela.
+   * inteiro — abre a janela "salvar como" do Windows (decisão do Jean),
+   * sugerindo a pasta Downloads e um nome seguro; vem via `vps-download`,
+   * até dois disparos: `'baixando'` e depois `'concluido'`/`'erro'`/
+   * `'cancelado'` (o Jean fechou a janela sem escolher). Só-local, mesmo
+   * motivo de `lerDocumentoVps`; funciona também para um documento sem
+   * visualizador ou maior que o teto de leitura — o download não passa pelo
+   * teto da tela.
    */
   baixarDocumentoVps: (caminho: string) => void
   /**

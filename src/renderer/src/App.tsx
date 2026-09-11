@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ConversaResumo, ItemDeHistorico, ToolRequest } from '../../shared/types'
+import type { Anexo, ConversaResumo, ItemDeHistorico, ToolRequest } from '../../shared/types'
 import { categoriaDoDocumento, iconeDaCategoria } from '../../shared/documentos'
+import { categoriaDoAnexo, formatarTamanho, validarAnexos } from '../../shared/anexos'
 import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
 import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
 import Markdown from './components/Markdown'
-import { IconeAjustes, IconeFechar, IconeMicrofone, IconeParar } from './components/Icones'
+import {
+  IconeAjustes,
+  IconeAnexar,
+  IconeFechar,
+  IconeMicrofone,
+  IconeParar
+} from './components/Icones'
 import {
   IconeConversas,
   IconeMais,
@@ -35,6 +42,13 @@ type ChatItem =
       porVoz?: boolean
       /** `null` só numa conversa retomada (item 7) cuja transcrição não tinha o timestamp — melhor esforço, nunca inventado. */
       em: number | null
+      /**
+       * G.13 §10: as fichas do balão. `miniatura` (data URL) só existe
+       * quando enviado NESTA sessão e é imagem — o histórico retomado
+       * (`converterItensDeHistorico`) só tem nome/mime, "a ficha só de
+       * nome" que a §10 pede.
+       */
+      anexos?: Array<{ nome: string; mime: string; miniatura?: string }>
     }
   | {
       id: number
@@ -120,7 +134,15 @@ function converterItensDeHistorico(itens: ItemDeHistorico[]): ChatItem[] {
   return itens.map((item) => {
     switch (item.tipo) {
       case 'jean':
-        return { id: nextId++, kind: 'user', text: item.texto, porVoz: item.porVoz, em: item.em }
+        return {
+          id: nextId++,
+          kind: 'user',
+          text: item.texto,
+          porVoz: item.porVoz,
+          em: item.em,
+          // G.13 §10: histórico retomado — só nome/mime, nunca miniatura (o conteúdo não volta do histórico).
+          ...(item.anexos && item.anexos.length > 0 ? { anexos: item.anexos } : {})
+        }
       case 'mikoshi':
         return {
           id: nextId++,
@@ -242,13 +264,26 @@ type Props = {
  * histórico da conversa pode perfeitamente ser recriado ao reabrir, mas o
  * INSTANTE de reabrir com a tela em branco pareceria um bug.
  */
-function App({ runtime, visivel, pendenciasForaDoChat, dock, documentos }: Props): React.JSX.Element | null {
+function App({
+  runtime,
+  visivel,
+  pendenciasForaDoChat,
+  dock,
+  documentos
+}: Props): React.JSX.Element | null {
   const transporte = useTransporte()
   const [items, setItems] = useState<ChatItem[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [activity, setActivity] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+  // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): a fila de anexos pendentes
+  // — a chave fantasma e o `onPaste` do campo alimentam o mesmo estado; o
+  // Enviar lê `anexosPendentes` junto do texto, e limpa os dois juntos.
+  const [anexosPendentes, setAnexosPendentes] = useState<Anexo[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const errosDeAnexo = validarAnexos(anexosPendentes)
+  const haAnexoInvalido = errosDeAnexo.some((e) => e !== null)
   // G.13 §7 fase B: a largura da aba TERMINAL da dock é `min(720px, 58%)` do
   // CARD inteiro (não só da coluna de mensagens) — medida aqui porque o CSS
   // sozinho não dá: `.mk-dock-lateral` é o próprio elemento cuja largura
@@ -577,14 +612,88 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock, documentos }: Props
     return () => observer.disconnect()
   }, [])
 
+  /** `File` → `Anexo` (G.13 §10): lê em base64 no renderer (`FileReader`) — o main nunca vê um `<input type=file>`. */
+  function lerArquivoComoAnexo(arquivo: File): Promise<Anexo> {
+    return new Promise((resolve, reject) => {
+      const leitor = new FileReader()
+      leitor.onload = () => {
+        const resultado = leitor.result
+        if (typeof resultado !== 'string') {
+          reject(new Error('leitura falhou'))
+          return
+        }
+        // "data:image/png;base64,AAAA..." → só a parte depois da vírgula.
+        const virgula = resultado.indexOf(',')
+        resolve({
+          nome: arquivo.name,
+          mime: arquivo.type || 'application/octet-stream',
+          tamanho: arquivo.size,
+          base64: virgula >= 0 ? resultado.slice(virgula + 1) : resultado
+        })
+      }
+      leitor.onerror = () => reject(leitor.error ?? new Error('leitura falhou'))
+      leitor.readAsDataURL(arquivo)
+    })
+  }
+
+  /** A chave clipe e o `onPaste` do campo caem aqui — lê tudo em paralelo e acrescenta à fila (nunca substitui). */
+  async function adicionarAosAnexosPendentes(arquivos: FileList | File[]): Promise<void> {
+    const lista = Array.from(arquivos)
+    if (lista.length === 0) return
+    const lidos = await Promise.all(lista.map(lerArquivoComoAnexo))
+    setAnexosPendentes((prev) => [...prev, ...lidos])
+  }
+
+  function removerAnexoPendente(indice: number): void {
+    setAnexosPendentes((prev) => prev.filter((_, i) => i !== indice))
+  }
+
+  /** Um print colado no campo vira anexo — texto colado continua colando normalmente (G.13 §10). */
+  function onColarNoCampo(e: React.ClipboardEvent<HTMLTextAreaElement>): void {
+    const itensClipboard = e.clipboardData?.items
+    if (!itensClipboard) return
+    const imagens: File[] = []
+    for (const item of itensClipboard) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const arquivo = item.getAsFile()
+        if (arquivo) imagens.push(arquivo)
+      }
+    }
+    if (imagens.length === 0) return // sem imagem no que foi colado: deixa o paste de texto de sempre acontecer
+    e.preventDefault()
+    const agora = new Date()
+    const pad = (n: number): string => String(n).padStart(2, '0')
+    const carimbo = `${agora.getFullYear()}-${pad(agora.getMonth() + 1)}-${pad(agora.getDate())}-${pad(agora.getHours())}${pad(agora.getMinutes())}${pad(agora.getSeconds())}`
+    const renomeados = imagens.map(
+      (img, i) =>
+        new File([img], `print-${carimbo}${i > 0 ? `-${i + 1}` : ''}.png`, { type: img.type })
+    )
+    void adicionarAosAnexosPendentes(renomeados)
+  }
+
   function send(): void {
     const text = draft.trim()
-    if (!text || busy) return
-    setItems((prev) => [...prev, { id: nextId++, kind: 'user', text, em: Date.now() }])
+    const temAnexo = anexosPendentes.length > 0
+    if ((!text && !temAnexo) || busy || haAnexoInvalido) return
+    const fichas = temAnexo
+      ? anexosPendentes.map((a) => ({
+          nome: a.nome,
+          mime: a.mime,
+          // Miniatura só para imagem — o resto da ficha do balão é ícone + nome (ver o render abaixo).
+          ...(categoriaDoAnexo(a.mime, a.nome) === 'imagem'
+            ? { miniatura: `data:${a.mime};base64,${a.base64}` }
+            : {})
+        }))
+      : undefined
+    setItems((prev) => [
+      ...prev,
+      { id: nextId++, kind: 'user', text, em: Date.now(), ...(fichas ? { anexos: fichas } : {}) }
+    ])
     setDraft('')
+    setAnexosPendentes([])
     setBusy(true)
 
-    transporte.send(text)
+    transporte.send(text, temAnexo ? anexosPendentes : undefined)
   }
 
   function respondTool(id: string, approved: boolean): void {
@@ -783,182 +892,292 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock, documentos }: Props
             documentos.conteudo
           ) : (
             <>
-          <main className="flex-1 overflow-y-auto px-5 py-4">
-            <div className="mx-auto flex max-w-3xl flex-col gap-4">
-              {items.length === 0 && (
-                <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
-                  diga &quot;Mikoshi&quot; ou escreva aqui
-                </p>
-              )}
+              <main className="flex-1 overflow-y-auto px-5 py-4">
+                <div className="mx-auto flex max-w-3xl flex-col gap-4">
+                  {items.length === 0 && (
+                    <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
+                      diga &quot;Mikoshi&quot; ou escreva aqui
+                    </p>
+                  )}
 
-              {items.map((item) => {
-                switch (item.kind) {
-                  case 'user':
-                    // Item 3 (G.13): o balão dele, com dia e hora embaixo,
-                    // discreto e alinhado à direita como o próprio balão.
-                    return (
-                      <div
-                        key={item.id}
-                        className="mikoshi-materializar flex flex-col items-end gap-1"
-                      >
-                        <div className="mk-balao flex items-start gap-1.5 whitespace-pre-wrap">
-                          {item.porVoz && (
-                            <span style={{ opacity: 0.6, marginTop: '2px' }}>
-                              <IconeMicrofone />
-                            </span>
-                          )}
-                          <span>{item.text}</span>
-                        </div>
-                        {item.em != null && (
-                          <span className="mk-pin" style={{ fontSize: '11px' }}>
-                            {formatarDiaHora(item.em)}
-                          </span>
-                        )}
-                      </div>
-                    )
-                  case 'assistant': {
-                    // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
-                    // Painel), não um balão com rabicho — a coluna de 132px do
-                    // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
-                    // a mesma leitura de máquina agora é um rodapé de uma linha
-                    // só, embaixo da prosa.
-                    const etiquetas = etiquetasFerramentas(item.ferramentas)
-                    const rodape = [formatarDiaHora(item.em), item.modelo?.replace(/^claude-/, '')]
-                      .filter((v): v is string => !!v)
-                      .concat(etiquetas)
-                    return (
-                      <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
-                        <div className="mk-fala">
-                          <Markdown text={item.text} />
-                          {!item.done && (
-                            <span className="animate-pulse" style={{ color: 'var(--mk-ciano)' }}>
-                              ▍
-                            </span>
-                          )}
-                        </div>
-                        <div
-                          className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
-                          style={{ fontSize: '11px' }}
-                        >
-                          {rodape.map((parte, i) => (
-                            <span key={i}>
-                              {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                              {parte}
-                            </span>
-                          ))}
-                          {item.duracaoMs != null && (
-                            <span style={{ opacity: 0.6 }}>
-                              {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                              {formatDuracao(item.duracaoMs)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  }
-                  case 'tool':
-                    if (pendenciasForaDoChat) {
-                      const rotulo =
-                        item.state === 'pending'
-                          ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
-                          : item.state === 'approved'
-                            ? '✓ permitido'
-                            : '✗ negado'
-                      const cor =
-                        item.state === 'pending'
-                          ? 'var(--mk-laranja)'
-                          : item.state === 'approved'
-                            ? 'var(--mk-verde)'
-                            : 'var(--mk-ocioso)'
-                      return (
-                        <div
-                          key={item.id}
-                          className="mikoshi-materializar flex items-center gap-2.5"
-                        >
-                          <span
-                            className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
-                          />
-                          <span className="mk-pin" style={{ color: cor, fontSize: '12px' }}>
-                            {rotulo}
-                          </span>
-                        </div>
-                      )
+                  {items.map((item) => {
+                    switch (item.kind) {
+                      case 'user':
+                        // Item 3 (G.13): o balão dele, com dia e hora embaixo,
+                        // discreto e alinhado à direita como o próprio balão.
+                        return (
+                          <div
+                            key={item.id}
+                            className="mikoshi-materializar flex flex-col items-end gap-1"
+                          >
+                            <div className="mk-balao flex flex-col gap-1.5 whitespace-pre-wrap">
+                              {item.text && (
+                                <div className="flex items-start gap-1.5">
+                                  {item.porVoz && (
+                                    <span style={{ opacity: 0.6, marginTop: '2px' }}>
+                                      <IconeMicrofone />
+                                    </span>
+                                  )}
+                                  <span>{item.text}</span>
+                                </div>
+                              )}
+                              {/* G.13 §10: as fichas dos anexos — miniatura quando veio com uma
+                              (enviado nesta sessão, imagem), ícone da categoria quando não. */}
+                              {item.anexos && item.anexos.length > 0 && (
+                                <div className="mk-anexos-balao">
+                                  {item.anexos.map((anexo, i) => (
+                                    <div key={i} className="mk-anexo-balao-item">
+                                      {anexo.miniatura ? (
+                                        <img
+                                          src={anexo.miniatura}
+                                          alt=""
+                                          className="mk-anexo-balao-miniatura"
+                                        />
+                                      ) : (
+                                        <IconePorTipo
+                                          tipo={iconeDaCategoria(categoriaDoDocumento(anexo.nome))}
+                                        />
+                                      )}
+                                      <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                        {anexo.nome}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            {item.em != null && (
+                              <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                {formatarDiaHora(item.em)}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      case 'assistant': {
+                        // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
+                        // Painel), não um balão com rabicho — a coluna de 132px do
+                        // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
+                        // a mesma leitura de máquina agora é um rodapé de uma linha
+                        // só, embaixo da prosa.
+                        const etiquetas = etiquetasFerramentas(item.ferramentas)
+                        const rodape = [
+                          formatarDiaHora(item.em),
+                          item.modelo?.replace(/^claude-/, '')
+                        ]
+                          .filter((v): v is string => !!v)
+                          .concat(etiquetas)
+                        return (
+                          <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
+                            <div className="mk-fala">
+                              <Markdown text={item.text} />
+                              {!item.done && (
+                                <span
+                                  className="animate-pulse"
+                                  style={{ color: 'var(--mk-ciano)' }}
+                                >
+                                  ▍
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
+                              style={{ fontSize: '11px' }}
+                            >
+                              {rodape.map((parte, i) => (
+                                <span key={i}>
+                                  {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                                  {parte}
+                                </span>
+                              ))}
+                              {item.duracaoMs != null && (
+                                <span style={{ opacity: 0.6 }}>
+                                  {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                                  {formatDuracao(item.duracaoMs)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      }
+                      case 'tool':
+                        if (pendenciasForaDoChat) {
+                          const rotulo =
+                            item.state === 'pending'
+                              ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
+                              : item.state === 'approved'
+                                ? '✓ permitido'
+                                : '✗ negado'
+                          const cor =
+                            item.state === 'pending'
+                              ? 'var(--mk-laranja)'
+                              : item.state === 'approved'
+                                ? 'var(--mk-verde)'
+                                : 'var(--mk-ocioso)'
+                          return (
+                            <div
+                              key={item.id}
+                              className="mikoshi-materializar flex items-center gap-2.5"
+                            >
+                              <span
+                                className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
+                              />
+                              <span className="mk-pin" style={{ color: cor, fontSize: '12px' }}>
+                                {rotulo}
+                              </span>
+                            </div>
+                          )
+                        }
+                        return (
+                          <div key={item.id} className="mikoshi-materializar">
+                            <ToolCard
+                              request={item.request}
+                              state={item.state}
+                              onRespond={respondTool}
+                            />
+                          </div>
+                        )
+                      case 'note':
+                        // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
+                        return (
+                          <p
+                            key={item.id}
+                            className="mk-pin mikoshi-materializar text-center"
+                            style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
+                          >
+                            {item.em != null && (
+                              <span style={{ opacity: 0.6 }}>{hora(item.em)} · </span>
+                            )}
+                            {item.text}
+                          </p>
+                        )
                     }
-                    return (
-                      <div key={item.id} className="mikoshi-materializar">
-                        <ToolCard
-                          request={item.request}
-                          state={item.state}
-                          onRespond={respondTool}
-                        />
-                      </div>
-                    )
-                  case 'note':
-                    // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
-                    return (
-                      <p
-                        key={item.id}
-                        className="mk-pin mikoshi-materializar text-center"
-                        style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
-                      >
-                        {item.em != null && (
-                          <span style={{ opacity: 0.6 }}>{hora(item.em)} · </span>
-                        )}
-                        {item.text}
-                      </p>
-                    )
-                }
-              })}
+                  })}
 
-              {busy && activity && (
-                <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
-              )}
-              {busy && !activity && items[items.length - 1]?.kind === 'user' && (
-                <p className="mk-pin animate-pulse">pensando…</p>
-              )}
-              <div ref={bottomRef} />
-            </div>
-          </main>
+                  {busy && activity && (
+                    <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
+                  )}
+                  {busy && !activity && items[items.length - 1]?.kind === 'user' && (
+                    <p className="mk-pin animate-pulse">pensando…</p>
+                  )}
+                  <div ref={bottomRef} />
+                </div>
+              </main>
 
-          <footer className="px-5 py-3" style={{ borderTop: '1px solid var(--mk-painel-borda)' }}>
-            {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
+              <footer
+                className="px-5 py-3"
+                style={{ borderTop: '1px solid var(--mk-painel-borda)' }}
+              >
+                {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
             com os dois no mesmo ponto, um duplo clique no envio interrompia o
             próprio turno. */}
-            {busy && (
-              <div className="mx-auto mb-2 flex max-w-3xl justify-center">
-                <button
-                  onClick={() => transporte.interrupt()}
-                  className="mk-chave mk-chave-perigo flex items-center gap-1.5"
-                >
-                  <IconeParar />
-                  interromper
-                </button>
-              </div>
-            )}
-            <div className="mx-auto flex max-w-3xl items-end gap-3">
-              {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
-              <textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault()
-                    send()
-                  }
-                }}
-                rows={Math.min(4, draft.split('\n').length)}
-                placeholder="fale, ou escreva aqui"
-                className="mk-campo flex-1 resize-none"
-              />
-              <button
-                onClick={send}
-                disabled={!draft.trim() || busy}
-                className="mk-chave mk-chave-acao"
-              >
-                Enviar
-              </button>
-            </div>
-          </footer>
+                {busy && (
+                  <div className="mx-auto mb-2 flex max-w-3xl justify-center">
+                    <button
+                      onClick={() => transporte.interrupt()}
+                      className="mk-chave mk-chave-perigo flex items-center gap-1.5"
+                    >
+                      <IconeParar />
+                      interromper
+                    </button>
+                  </div>
+                )}
+                {/* G.13 §10: a fila de anexos pendentes — fichas acima do campo,
+                miniatura para imagem, ícone+nome para o resto, tamanho em
+                pin, "×" para tirar. Ficha inválida (teto passado, ou além do
+                décimo lugar) mostra o motivo e bloqueia o Enviar. */}
+                {anexosPendentes.length > 0 && (
+                  <div className="mx-auto mb-2 max-w-3xl">
+                    <div className="mk-anexos-pendentes">
+                      {anexosPendentes.map((anexo, i) => {
+                        const erro = errosDeAnexo[i]
+                        const ehImagem = categoriaDoAnexo(anexo.mime, anexo.nome) === 'imagem'
+                        return (
+                          <div
+                            key={i}
+                            className={`mk-ficha-anexo ${erro ? 'mk-ficha-anexo-invalida' : ''}`}
+                            title={erro ?? anexo.nome}
+                          >
+                            {ehImagem ? (
+                              <img
+                                src={`data:${anexo.mime};base64,${anexo.base64}`}
+                                alt=""
+                                className="mk-ficha-anexo-miniatura"
+                              />
+                            ) : (
+                              <span className="mk-ficha-anexo-icone">
+                                <IconePorTipo
+                                  tipo={iconeDaCategoria(categoriaDoDocumento(anexo.nome))}
+                                />
+                              </span>
+                            )}
+                            <span className="mk-ficha-anexo-info">
+                              <span className="mk-ficha-anexo-nome">{anexo.nome}</span>
+                              <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                {erro ? (
+                                  <span className="mk-ficha-anexo-erro">{erro}</span>
+                                ) : (
+                                  formatarTamanho(anexo.tamanho)
+                                )}
+                              </span>
+                            </span>
+                            <button
+                              onClick={() => removerAnexoPendente(i)}
+                              className="mk-ficha-anexo-remover"
+                              title="tirar"
+                            >
+                              <IconeFechar width={9} height={9} />
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="mx-auto flex max-w-3xl items-end gap-3">
+                  {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      if (e.target.files) void adicionarAosAnexosPendentes(e.target.files)
+                      e.target.value = ''
+                    }}
+                  />
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="mk-chave mk-chave-fantasma flex items-center"
+                    style={{ padding: '10px' }}
+                    title="anexar"
+                  >
+                    <IconeAnexar />
+                  </button>
+                  <textarea
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault()
+                        send()
+                      }
+                    }}
+                    onPaste={onColarNoCampo}
+                    rows={Math.min(4, draft.split('\n').length)}
+                    placeholder="fale, ou escreva aqui"
+                    className="mk-campo flex-1 resize-none"
+                  />
+                  <button
+                    onClick={send}
+                    disabled={
+                      (!draft.trim() && anexosPendentes.length === 0) || busy || haAnexoInvalido
+                    }
+                    className="mk-chave mk-chave-acao"
+                  >
+                    Enviar
+                  </button>
+                </div>
+              </footer>
             </>
           )}
         </div>

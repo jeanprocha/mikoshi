@@ -573,3 +573,111 @@ body {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+/* ==========================================================================
+   G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): anexos na conversa — a fila
+   de fichas pendentes acima do campo, e as mesmas fichas (só de leitura)
+   dentro do balão do Jean e no histórico retomado. Acréscimo puro — nada
+   acima deste bloco muda.
+   ========================================================================== */
+
+/* A fila de fichas pendentes, acima do campo — uma tecla rasa por anexo. */
+.mk-anexos-pendentes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.mk-ficha-anexo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  padding: 6px 8px;
+  background: var(--mk-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  border-radius: var(--mk-raio-tecla);
+}
+/* Ficha que passou do teto (ou do décimo lugar) — mesma borda de alerta do
+   painel PENDÊNCIAS, nunca vermelho (não é erro fatal, é "tire ou troque"). */
+.mk-ficha-anexo-invalida {
+  border-color: var(--mk-laranja-fundo);
+}
+
+.mk-ficha-anexo-miniatura {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-mostrador);
+}
+.mk-ficha-anexo-icone {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mk-discreto);
+  background: var(--mk-mostrador);
+  border-radius: var(--mk-raio-tecla);
+}
+
+.mk-ficha-anexo-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mk-ficha-anexo-nome {
+  font-size: 13px;
+  color: var(--mk-texto);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+.mk-ficha-anexo-erro {
+  color: var(--mk-laranja);
+}
+
+.mk-ficha-anexo-remover {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  color: var(--mk-discreto);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.mk-ficha-anexo-remover:hover {
+  color: var(--mk-texto);
+  background: var(--mk-tecla-borda);
+}
+
+/* As mesmas fichas, só de leitura, dentro do balão do Jean e no histórico
+   retomado (sem miniatura ali — "o balão com as fichas só de nome"). */
+.mk-anexos-balao {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.mk-anexo-balao-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mk-anexo-balao-miniatura {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  object-fit: cover;
+  border-radius: var(--mk-raio-tecla);
+}

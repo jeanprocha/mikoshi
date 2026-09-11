@@ -1,9 +1,13 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import type { CategoriaDocumento } from '../../../../shared/documentos'
 import { categoriaDoDocumento } from '../../../../shared/documentos'
+import { IconeBaixar } from '../../components/Icones'
 import { useTransporte } from '../../transporte/useTransporte'
 import { tamanhoLegivel } from '../vps/formato'
 import { base64ParaBytes, base64ParaTexto } from './decodificar'
+import { usePlano } from '../plano/usePlano'
+import { gatePorCaminho } from '../plano/gatePorCaminho'
+import BarraDecisaoPlano from '../plano/BarraDecisaoPlano'
 import DocMarkdown from './visualizadores/DocMarkdown'
 import DocTexto from './visualizadores/DocTexto'
 import DocJson from './visualizadores/DocJson'
@@ -26,6 +30,20 @@ type Props = {
 }
 
 type EstadoLeitura = { tamanho: number; base64: string | null; erro?: string }
+
+/**
+ * G.13 §8 fase 2 — o estado do download, todo dirigido por evento
+ * (`vps-download`), nunca setado otimista no clique: o dublê da captura
+ * headless (`scripts/captura/duble-preload.js`) responde `'baixando'` e só
+ * depois `'concluido'`, e a UI precisa reagir a ESSA sequência, não a uma
+ * suposição local — é o mesmo motivo do `estado`/`carregando` de leitura,
+ * acima, que também só mudam quando o evento chega.
+ */
+type EstadoDownload =
+  | { fase: 'ocioso' }
+  | { fase: 'baixando' }
+  | { fase: 'concluido'; destino: string }
+  | { fase: 'erro'; mensagem: string }
 
 function ConteudoPorCategoria({
   categoria,
@@ -73,19 +91,38 @@ function ConteudoPorCategoria({
 /**
  * O visualizador de uma aba de documento (G.13 §8,
  * docs/G13-PALCO-NO-USO-REAL.md §8) — cabeçalho fino com o caminho em pin,
- * tamanho e a chave "atualizar"; corpo rolável com um visualizador por
- * categoria (`ConteudoPorCategoria`, acima). Só isto: sem editor, sem
- * cursor — mesmo princípio do Espelho (`Espelho.tsx`), ela media, ele não
- * opera. Pede o conteúdo sob demanda a cada `caminho` novo (troca de aba,
- * ou reabrir a mesma depois de fechada) e casa a resposta pelo caminho
- * pedido — o mesmo padrão de `vps/useVps.ts`.
+ * tamanho, a chave "baixar" e a chave "atualizar"; corpo rolável com um
+ * visualizador por categoria (`ConteudoPorCategoria`, acima). Só isto: sem
+ * editor, sem cursor — mesmo princípio do Espelho (`Espelho.tsx`), ela
+ * media, ele não opera. Pede o conteúdo sob demanda a cada `caminho` novo
+ * (troca de aba, ou reabrir a mesma depois de fechada) e casa a resposta
+ * pelo caminho pedido — o mesmo padrão de `vps/useVps.ts`.
+ *
+ * O cabeçalho (e a chave `baixar` dentro dele) é o MESMO para qualquer
+ * estado do corpo — carregando, erro, "grande demais", "sem visualizador
+ * para este tipo ainda" ou conteúdo normal — porque só ele fica fora do
+ * `switch` de `ConteudoPorCategoria`. É assim que baixar funciona também
+ * para um documento sem visualizador ou maior que o teto de leitura para a
+ * tela (G.13 §8 fase 2): o download nunca passa pelo teto do visualizador,
+ * só pelo teto de TRANSFERÊNCIA (500 MB, `arquivosVps.ts`).
  */
 function VisualizadorDocumento({ caminho, nome }: Props): React.JSX.Element {
   const transporte = useTransporte()
   const categoria = categoriaDoDocumento(nome)
   const [estado, setEstado] = useState<EstadoLeitura | null>(null)
   const [carregando, setCarregando] = useState(true)
+  const [download, setDownload] = useState<EstadoDownload>({ fase: 'ocioso' })
   const caminhoRef = useRef(caminho)
+
+  // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): "qualquer aba de documento
+  // que seja o PLAN.md de uma atividade com gate aberto mostra, no rodapé,
+  // a barra de decisão" — vale para o PLAN.md aberto pela lista DOCUMENTO
+  // ou pela aba VPS da dock (é o MESMO visualizador, este componente).
+  // `gatePorCaminho` casa pelo `slug` do gate (ou pelo apelido no início do
+  // slug do caminho, sem `slug`) — nunca pelo `nome` sozinho, que também
+  // bateria com um `PLAN.md` fora de `/home/jean/atividades/<slug>/`.
+  const plano = usePlano()
+  const gate = gatePorCaminho(plano.gates, caminho)
 
   function pedir(): void {
     caminhoRef.current = caminho
@@ -94,24 +131,43 @@ function VisualizadorDocumento({ caminho, nome }: Props): React.JSX.Element {
     transporte.lerDocumentoVps(caminho)
   }
 
+  function baixar(): void {
+    transporte.baixarDocumentoVps(caminho)
+  }
+
   // O assinante entra ANTES do efeito que chama `pedir()`, logo abaixo —
-  // `transporte.lerDocumentoVps` pode responder SÍNCRONO (a captura
-  // headless, `duble-preload.js`, responde assim), e um evento emitido
-  // antes de existir alguém ouvindo se perde (mesmo achado de
-  // `documentos/useListaDocumentos.ts`: os dois efeitos moram no MESMO
-  // componente, então a ORDEM de declaração decide quem roda primeiro).
+  // `transporte.lerDocumentoVps`/`transporte.baixarDocumentoVps` podem
+  // responder SÍNCRONO (a captura headless, `duble-preload.js`, responde
+  // assim), e um evento emitido antes de existir alguém ouvindo se perde
+  // (mesmo achado de `documentos/useListaDocumentos.ts`: os dois efeitos
+  // moram no MESMO componente, então a ORDEM de declaração decide quem roda
+  // primeiro).
   useEffect(() => {
     return transporte.onEvent((evt) => {
-      if (evt.kind !== 'vps-documento') return
-      if (evt.caminho !== caminhoRef.current) return
-      setEstado(evt)
-      setCarregando(false)
+      if (evt.kind === 'vps-documento') {
+        if (evt.caminho !== caminhoRef.current) return
+        setEstado(evt)
+        setCarregando(false)
+      } else if (evt.kind === 'vps-download') {
+        if (evt.caminho !== caminhoRef.current) return
+        if (evt.estado === 'baixando') setDownload({ fase: 'baixando' })
+        else if (evt.estado === 'concluido') setDownload({ fase: 'concluido', destino: evt.destino ?? '' })
+        // Cancelar a janela "salvar como" não é erro — o Jean desistiu, a
+        // aba só volta ao estado de antes de clicar em "baixar".
+        else if (evt.estado === 'cancelado') setDownload({ fase: 'ocioso' })
+        else setDownload({ fase: 'erro', mensagem: evt.erro ?? 'não deu para baixar' })
+      }
     })
   }, [transporte])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- "reseta e pede": `pedir` chama `transporte.lerDocumentoVps`, uma chamada externa de verdade — mesmo formato de `vps/useVps.ts#irPara`/`documentos/useListaDocumentos.ts`.
     pedir()
+    // Trocar de aba não deveria carregar o "salvo" do documento anterior —
+    // só o clique em "atualizar" (que não passa por aqui, chama `pedir`
+    // direto) preserva o estado do download em curso.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDownload({ fase: 'ocioso' })
     // Só quando o CAMINHO muda — `pedir` é recriada a cada render, mas só
     // precisa disparar de novo com um caminho novo ou com o clique em
     // "atualizar" (que já chama `pedir` direto).
@@ -127,6 +183,35 @@ function VisualizadorDocumento({ caminho, nome }: Props): React.JSX.Element {
         {estado && estado.tamanho > 0 && (
           <span className="mk-pin mk-documento-tamanho">{tamanhoLegivel(estado.tamanho)}</span>
         )}
+        {download.fase === 'baixando' && (
+          <span className="mk-pin mk-documento-download-estado">baixando…</span>
+        )}
+        {download.fase === 'concluido' && (
+          <>
+            <span className="mk-pin mk-documento-download-estado">salvo</span>
+            <button
+              className="mk-chave mk-chave-fantasma"
+              onClick={() => transporte.mostrarDownloadNaPasta(download.destino)}
+              title={`mostra "${download.destino}" na pasta`}
+            >
+              mostrar na pasta
+            </button>
+          </>
+        )}
+        {download.fase === 'erro' && (
+          <span className="mk-pin mk-documento-download-estado mk-espelho-erro">
+            {download.mensagem}
+          </span>
+        )}
+        <button
+          className="mk-chave flex items-center gap-1.5"
+          onClick={baixar}
+          disabled={download.fase === 'baixando'}
+          title="baixa este arquivo — abre a janela para escolher onde salvar"
+        >
+          <IconeBaixar />
+          <span>baixar</span>
+        </button>
         <button className="mk-chave" onClick={pedir} title="lê o arquivo de novo">
           atualizar
         </button>
@@ -150,6 +235,12 @@ function VisualizadorDocumento({ caminho, nome }: Props): React.JSX.Element {
           />
         )}
       </div>
+
+      {/* `key`: trocar de gate (outro projeto) precisa REMONTAR a barra, não
+          só receber uma prop nova — é o que zera `comentario`/`estado`
+          internos sem precisar de um `useEffect` de reset (ver o comentário
+          em `BarraDecisaoPlano.tsx`). */}
+      {gate && <BarraDecisaoPlano key={gate.apelido} gate={gate} />}
     </div>
   )
 }
