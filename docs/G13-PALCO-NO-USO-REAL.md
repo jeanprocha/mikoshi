@@ -171,3 +171,15 @@ O Jean: "A atividade ativa está na fase de aprovar plano, precisa ter alguma ma
 **Decisões tomadas sem o Jean (dá para mudar):**
 - "Comentar" é o campo de texto da barra, não uma terceira chave: a Arquiteta fica parada até uma decisão, então um comentário sem decisão não destrava nada — ele viaja junto com aprovar ou reprovar.
 - Decidir pela tela vale pela mesa (web) também, como as conversas; abrir o `PLAN.md` em aba continua só no app do PC.
+
+## 10. Anexos na conversa (2026-09-11)
+
+O Jean: "Na conversa principal, eu ter capacidade de anexar — então tem que ter o botão de anexar que abre a tela de busca. E eu conseguir colar na conversa um print e ele fica como anexo."
+
+**O desenho:**
+- **Duas entradas, uma fila:** o clipe ao lado do campo abre a janela de escolher arquivo (várias de uma vez); colar no campo com uma imagem na área de transferência vira anexo. Os anexos pendentes aparecem como fichas acima do campo — miniatura para imagem, ícone e nome para o resto, `×` para tirar — e saem junto com o texto no Enviar (texto vazio com anexo também envia).
+- **O que o modelo recebe:** a mensagem deixa de ser só texto e vira blocos — imagem (`png`, `jpg`, `gif`, `webp`) como bloco de imagem; `pdf` como bloco de documento; texto, markdown, código, json e csv embutidos como texto com o nome do arquivo; o resto (docx, xlsx, zip…) vira só uma linha "anexo «nome» guardado em <caminho>" para ela abrir com as ferramentas se quiser.
+- **Cópia em disco:** cada anexo é gravado em `~/Mikoshi/anexos/AAAA-MM-DD/<hora>-<nome seguro>`, e o caminho vai na mensagem — assim ela pode voltar ao arquivo depois, e o histórico da conversa mostra o nome.
+- **Tetos:** imagem até 5 MB, PDF até 30 MB, texto até 200 KB, dez anexos por mensagem. Acima disso a ficha avisa e não envia.
+- **No chat:** o balão do Jean mostra as fichas dos anexos; ao retomar uma conversa, o histórico mostra os nomes. O log guarda nome, tipo e tamanho, nunca o conteúdo.
+- Vale pela mesa (web) também: colar e escolher arquivo são do navegador.

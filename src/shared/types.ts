@@ -121,7 +121,14 @@ export type ConversaResumo = {
  * timestamps (melhor esforço, ver `src/main/conversas.ts`).
  */
 export type ItemDeHistorico =
-  | { tipo: 'jean'; texto: string; porVoz: boolean; em: number | null }
+  | {
+      tipo: 'jean'
+      texto: string
+      porVoz: boolean
+      em: number | null
+      /** G.13 §10: os anexos que foram junto (só nome e tipo — o conteúdo não volta do histórico). */
+      anexos?: Array<{ nome: string; mime: string }>
+    }
   | { tipo: 'mikoshi'; texto: string; ferramentas: string[]; em: number | null }
   | { tipo: 'nota'; texto: string; em: number | null }
 
@@ -376,6 +383,25 @@ export type MikoshiEvent =
       erro?: string
     }
   /**
+   * G.13 §8 fase 2 (docs/G13-PALCO-NO-USO-REAL.md §8) — resposta a
+   * `baixarDocumentoVps`: até dois disparos por download, sempre com o mesmo
+   * `caminho` de quem pediu (o visualizador casa pelo caminho, mesmo padrão
+   * de `vps-documento`). `'baixando'` assim que o main começa (antes de
+   * qualquer byte transferido); depois, `'concluido'` com `destino` — o
+   * caminho final salvo na pasta Downloads do Windows (`main/downloads.ts`
+   * decidiu o nome, já livre de colisão) — ou `'erro'` com a mensagem em
+   * PT-BR (`src/main/arquivosVps.ts#baixarDocumentoVps`). Nunca pela mesa:
+   * mesma guarda de `vps-documento` (`emitSoJanela`, nunca `emitToRenderer`)
+   * — arquivo do PC do Jean não atravessa a rede.
+   */
+  | {
+      kind: 'vps-download'
+      caminho: string
+      estado: 'baixando' | 'concluido' | 'erro'
+      destino?: string
+      erro?: string
+    }
+  /**
    * Resposta a `listarConversas` (G.13, item 7) — o cadastro de sessões do
    * SDK, já ordenado por `atualizadaEm` desc. `ativa` é o `sessionId` do
    * agente AGORA (`null` só no instante entre destruir o agente antigo e o
@@ -419,8 +445,24 @@ export type MikoshiEvent =
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
 
+/**
+ * G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md): um anexo da fala do Jean —
+ * um print colado no campo ou um arquivo escolhido pelo clipe. Viaja em
+ * base64 junto com o texto; o processo principal decide como vira bloco
+ * da mensagem ao modelo (imagem, documento PDF ou texto embutido) e
+ * guarda uma cópia em `~/Mikoshi/anexos/`.
+ */
+export type Anexo = {
+  nome: string
+  /** O MIME que o navegador/leitor informou (`image/png`, `application/pdf`, `text/markdown`…). */
+  mime: string
+  tamanho: number
+  base64: string
+}
+
 export type MikoshiApi = {
-  send: (text: string) => void
+  /** `anexos` (G.13 §10): prints e arquivos que acompanham o texto — pode vir vazio ou ausente. */
+  send: (text: string, anexos?: Anexo[]) => void
   respondTool: (id: string, approved: boolean) => void
   interrupt: () => void
   /** Registra o listener e devolve a função de cleanup. */
@@ -611,6 +653,23 @@ export type MikoshiApi = {
    * Só-local, mesmo motivo de `listarVps`/`lerArquivoVps`.
    */
   lerDocumentoVps: (caminho: string) => void
+  /**
+   * G.13 §8 fase 2 (docs/G13-PALCO-NO-USO-REAL.md §8): baixa o documento
+   * inteiro para a pasta Downloads do Windows — como um navegador, sem
+   * janela de "salvar como" (vem via `vps-download`, dois disparos:
+   * `'baixando'` e depois `'concluido'`/`'erro'`). Só-local, mesmo motivo de
+   * `lerDocumentoVps`; funciona também para um documento sem visualizador ou
+   * maior que o teto de leitura — o download não passa pelo teto da tela.
+   */
+  baixarDocumentoVps: (caminho: string) => void
+  /**
+   * G.13 §8 fase 2: `shell.showItemInFolder` no arquivo já baixado — NUNCA
+   * `shell.openPath` (mostrar na pasta, não abrir/executar o que foi
+   * baixado). O main só aceita um `destino` que ele mesmo salvou nesta
+   * sessão (`destinoPermitido`, `main/downloads.ts`) — qualquer outro
+   * caminho é recusado em silêncio. Só-local, mesmo motivo de `lerDocumentoVps`.
+   */
+  mostrarDownloadNaPasta: (destino: string) => void
 
   // --- Conversas (G.13, docs/G13-PALCO-NO-USO-REAL.md item 7) ---
   /** Pede o cadastro de conversas (vem via `conversas`). Vale pela mesa também — é o Jean autenticado. */
