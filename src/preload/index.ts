@@ -119,6 +119,9 @@ const mikoshi: MikoshiApi = {
   assumirTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:assumir', apelido)
   },
+  devolverTrabalho: (apelido) => {
+    ipcRenderer.send('trabalho:devolver', apelido)
+  },
   observarCabine: (ativo) => {
     ipcRenderer.send('cabine:observar', ativo)
   },
@@ -152,8 +155,8 @@ const mikoshi: MikoshiApi = {
   agruparConversa: (sessionId, grupo) => {
     ipcRenderer.send('conversas:agrupar', { sessionId, grupo })
   },
-  abrirTerminal: (tipo, cols, rows) => {
-    ipcRenderer.send('terminal:abrir', { tipo, cols, rows })
+  abrirTerminal: (tipo, cols, rows, opts) => {
+    ipcRenderer.send('terminal:abrir', { tipo, cols, rows, ...(opts ? { assumir: opts.assumir } : {}) })
   },
   escreverTerminal: (tipo, dados) => {
     ipcRenderer.send('terminal:escrever', { tipo, dados })

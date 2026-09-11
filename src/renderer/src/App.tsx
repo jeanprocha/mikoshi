@@ -491,6 +491,15 @@ function App({
           documentosRef.current?.onVoltarConversa()
           break
 
+        case 'assumir-pronto':
+          // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12): abre a dock na
+          // aba TERMINAL — `PainelTerminal` (assinatura própria do MESMO
+          // evento, `useAssumirPedido.ts`) é quem seleciona a opção `vps`
+          // e manda o comando de retomar. Com erro (sem sessão conhecida,
+          // ou projeto não registrado), não abre nada — a regra do §12.
+          if (!evt.erro) definirAbaDock('terminal')
+          break
+
         case 'backup-feito':
           setItems((prev) => [
             ...prev,

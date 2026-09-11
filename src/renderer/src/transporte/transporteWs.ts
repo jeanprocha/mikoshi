@@ -45,6 +45,7 @@ const CANAL = {
   recadoTrabalho: 'trabalho:recado',
   pedirDocAtividade: 'atividade:pedir-doc',
   assumirTrabalho: 'trabalho:assumir',
+  devolverTrabalho: 'trabalho:devolver',
   observarCabine: 'cabine:observar',
   // soLocal no servidor (precisa de `shell.openExternal`) — implementado
   // aqui só para o tipo `Transporte` ficar completo; a mesa nunca chama isto
@@ -264,6 +265,7 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     recadoTrabalho: (apelido, texto) => enviar(CANAL.recadoTrabalho, { apelido, texto }),
     pedirDocAtividade: (apelido, tipo) => enviar(CANAL.pedirDocAtividade, { apelido, tipo }),
     assumirTrabalho: (apelido) => enviar(CANAL.assumirTrabalho, apelido),
+    devolverTrabalho: (apelido) => enviar(CANAL.devolverTrabalho, apelido),
     observarCabine: (ativo) => enviar(CANAL.observarCabine, ativo),
     assumirCabine: () => enviar(CANAL.assumirCabine),
     listarVps: (caminho) => enviar(CANAL.listarVps, caminho),
@@ -275,7 +277,13 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     abrirConversa: (sessionId) => enviar(CANAL.abrirConversa, sessionId),
     renomearConversa: (sessionId, titulo) => enviar(CANAL.renomearConversa, { sessionId, titulo }),
     agruparConversa: (sessionId, grupo) => enviar(CANAL.agruparConversa, { sessionId, grupo }),
-    abrirTerminal: (tipo, cols, rows) => enviar(CANAL.abrirTerminal, { tipo, cols, rows }),
+    // G.13 §12: `opts.assumir` NUNCA chega até o servidor de verdade — o
+    // canal é só-local no `mesa.ts` (bytes de terminal do PC do Jean não
+    // atravessam a rede) — mas o parâmetro precisa existir aqui só para a
+    // forma bater com `MikoshiApi`; a mesa nunca tem `PainelTerminal` para
+    // chamar isto com `opts` preenchido de verdade.
+    abrirTerminal: (tipo, cols, rows, opts) =>
+      enviar(CANAL.abrirTerminal, { tipo, cols, rows, ...(opts ? { assumir: opts.assumir } : {}) }),
     escreverTerminal: (tipo, dados) => enviar(CANAL.escreverTerminal, { tipo, dados }),
     redimensionarTerminal: (tipo, cols, rows) =>
       enviar(CANAL.redimensionarTerminal, { tipo, cols, rows }),

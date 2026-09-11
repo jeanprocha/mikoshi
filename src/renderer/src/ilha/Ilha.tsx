@@ -19,6 +19,7 @@ import { useStatusLinha } from './useStatusLinha'
 import { useVitrine } from './useVitrine'
 import { useTrabalho } from './useTrabalho'
 import { useAtividades } from './useAtividades'
+import { useAssumirPedido } from './terminal/useAssumirPedido'
 import { useRelogioDeFase } from './useRelogioDeFase'
 import { montarFaixaAoVivo } from './faixaAoVivo'
 import { useZeladorMemoriaAlta } from '../observabilidade/zeladorUserTiming'
@@ -103,6 +104,10 @@ export default function Ilha(): React.JSX.Element {
   // tempo: o próprio card (`CardAtividades`) e a coluna esquerda inteira
   // (Espelho), que agora é dela.
   const atividades = useAtividades()
+  // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12): qual "assumir" o
+  // terminal embutido deve abrir — `PainelTerminal` consome, `App.tsx`
+  // (assinatura própria do MESMO evento) decide abrir a dock.
+  const assumirPedido = useAssumirPedido()
   const [selecaoBruta, setSelecaoBruta] = useState<string | null>(null)
   // Se a selecionada sumir da lista (concluiu, cancelou, ela mesma decidiu
   // parar de acompanhar), desseleciona — derivado no próprio render, não
@@ -287,11 +292,21 @@ export default function Ilha(): React.JSX.Element {
   }
 
   function assumirAtividade(projeto: string): void {
-    // "assumir" (docs/G7.8-PALCO.md §7.8.6): fecha o palco e abre o
-    // terminal retomando a mesma sessão — antes era um botão do Espelho,
-    // agora mora no card de atividades (G.13 §6).
+    // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12): reescrito — antes
+    // fechava o palco e abria o Windows Terminal (`wt.exe`) fora da
+    // Mikoshi, retomando a sessão do EXECUTOR. Agora o terminal é o
+    // EMBUTIDO da própria dock: fechar o palco aqui esconderia o painel
+    // que acabou de abrir. A resposta (`assumir-pronto`) é quem decide se
+    // dá para abrir — ver `useAssumirPedido.ts` e `App.tsx`
+    // (`case 'assumir-pronto'`).
     transporte.assumirTrabalho(projeto)
-    fecharPalco()
+  }
+
+  function devolverAtividade(projeto: string): void {
+    // G.13 §12 — o inverso: sai do terminal embutido e relança a
+    // arquiteta. Sem efeito local nenhum aqui: o card reage sozinho ao
+    // `atividades` que `trabalho.devolver` reemite sem `assumida`.
+    transporte.devolverTrabalho(projeto)
   }
 
   // G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): o card das atividades só
@@ -400,6 +415,7 @@ export default function Ilha(): React.JSX.Element {
                 selecionada={selecionada}
                 onSelecionar={selecionarAtividade}
                 onAssumir={assumirAtividade}
+                onDevolver={devolverAtividade}
               />
             )}
 
@@ -548,7 +564,9 @@ export default function Ilha(): React.JSX.Element {
                   // G.13 §7 fase B: quinta aba — o terminal embutido (local +
                   // VPS, cada um um pseudo-terminal de verdade). Canal só-local,
                   // mesmo motivo de `vps` acima — a mesa não recebe esta prop.
-                  terminal: <PainelTerminal />
+                  // G.13 §12: `assumirPedido` é quem faz a aba `vps` nascer já
+                  // dentro da sessão da arquiteta.
+                  terminal: <PainelTerminal assumirPedido={assumirPedido} />
                 }}
                 // G.13 §8: as abas de documento do card MIKOSHI — a lista e a
                 // ativa vêm do estado desta função; o visualizador em si

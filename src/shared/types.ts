@@ -67,6 +67,15 @@ export type ResumoAtividade = {
   branch?: string
   /** A pasta da atividade em `~/atividades/<slug>` (G.13 §9) — é por ele que a tela abre o `PLAN.md` na hora de aprovar. */
   slug?: string
+  /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12): o Jean assumiu esta
+   * atividade — a arquiteta está pausada e ele está no terminal embutido,
+   * na MESMA sessão dela. Aditivo, calculado no emissor (`TrabalhoService`,
+   * a partir do Set `assumidas`) — nunca persistido junto do resumo em si.
+   * O card FASES usa para o pin "assumida por você" e para trocar a chave
+   * `assumir` por `devolver`.
+   */
+  assumida?: boolean
   fases: Array<{
     numero: number
     nome: string
@@ -577,6 +586,23 @@ export type MikoshiEvent =
       buffer?: string
       erro?: string
     }
+  /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — resposta a `assumirTrabalho`:
+   * a arquiteta foi pausada (ou já não estava rodando) e a sessão dela é
+   * conhecida — o renderer abre a dock na aba TERMINAL, opção `vps`, e
+   * chama `abrirTerminal('vps', cols, rows, { assumir: apelido })`.
+   * `erro` vem preenchido (sem `sessaoId`) quando não dá para assumir —
+   * projeto não registrado, ou a sessão da arquiteta ainda desconhecida
+   * (item 2d do §12: nada abre nesse caso).
+   */
+  | { kind: 'assumir-pronto'; apelido: string; sessaoId?: string; erro?: string }
+  /**
+   * G.13 §12 — resposta a `devolverTrabalho`: o marcador `assumida` saiu, a
+   * arquiteta foi relançada em modo autônomo na mesma sessão, e o resumo da
+   * atividade já reemitiu (`atividades`) sem `assumida`. Só confirmação —
+   * o card já reage ao `atividades` sozinho.
+   */
+  | { kind: 'devolvido'; apelido: string }
 
 /** Sinal de áudio ao vivo para o HUD — nível geral e um corte grave/agudo bem simples (não é FFT: ver gravador.ts). */
 export type SinalAudio = { nivel: number; grave: number; agudo: number }
@@ -774,8 +800,25 @@ export type MikoshiApi = {
   recadoTrabalho: (apelido: string, texto: string) => void
   /** Pede o conteúdo do doc da atividade ou do overview do discovery (vem via 'atividade-doc'). */
   pedirDocAtividade: (apelido: string, tipo: 'atividade' | 'overview') => void
-  /** "Assumir" (docs/G7.8-PALCO.md §7.8.6): fecha os painéis, interrompe a sessão dela se estiver rodando, e abre o terminal retomando a mesma sessão — operar é sair da Mikoshi. */
+  /**
+   * "Assumir" (G.13 §12, docs/G13-PALCO-NO-USO-REAL.md §12) — pausa a
+   * arquiteta (sem cancelar a atividade) e prepara a MESMA sessão dela
+   * para o terminal embutido; a resposta chega por `assumir-pronto`, e é
+   * ela (não esta chamada) que diz se dá para abrir. Reescrito nesta
+   * rodada: antes abria o Windows Terminal (`wt.exe`) retomando a sessão
+   * do EXECUTOR — a saída consciente do princípio 1 ("dentro da Mikoshi
+   * nunca se opera") virou "operar sem sair da Mikoshi", com a mesma
+   * sessão da arquiteta, no terminal da própria dock.
+   */
   assumirTrabalho: (apelido: string) => void
+  /**
+   * "Devolver" (G.13 §12) — a chave que troca de lugar com `assumir`
+   * enquanto a atividade está assumida: sai do `claude` no terminal
+   * embutido (se a sessão vps estiver viva), tira o marcador `assumida` e
+   * relança a arquiteta em modo autônomo na mesma sessão. Resposta por
+   * `devolvido`.
+   */
+  devolverTrabalho: (apelido: string) => void
 
   // --- A cabine (docs/G9-CABINE.md §4 9.3) ---
   /**
@@ -852,8 +895,19 @@ export type MikoshiApi = {
    * `cols`/`rows` são a medida do terminal no instante do clique na aba.
    * Só-local (CANAIS_SO_LOCAIS em index.ts): a mesa na web nunca abre nem vê
    * terminal — bytes de um shell do PC do Jean não atravessam a rede.
+   *
+   * G.13 §12: o quarto argumento, opcional, é o "assumir" — só o APELIDO
+   * do projeto, nunca o comando em si (o comando nasce no main, a partir
+   * do registro, com o id de sessão validado como UUID e a pasta escapada
+   * — ver `TrabalhoService.comandoAssumir`). Vale só para `tipo: 'vps'`;
+   * chamado depois de `assumir-pronto` chegar sem erro.
    */
-  abrirTerminal: (tipo: TipoTerminal, cols: number, rows: number) => void
+  abrirTerminal: (
+    tipo: TipoTerminal,
+    cols: number,
+    rows: number,
+    opts?: { assumir: string }
+  ) => void
   /** Manda o que foi digitado/colado para o pty. Só-local, mesmo motivo de `abrirTerminal`. */
   escreverTerminal: (tipo: TipoTerminal, dados: string) => void
   /** Redimensiona o pty (ResizeObserver + fit do xterm decidem quando). Só-local. */

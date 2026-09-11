@@ -256,6 +256,56 @@ app.whenReady().then(async () => {
           await dormir(300)
         }
       }
+
+      // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — "assumir": a chave
+      // no cabeçalho do card (só existe com dkt ainda selecionada, que
+      // continua sendo o caso aqui). O dublê responde `assumir-pronto`
+      // (`duble-preload.js`), o que faz o App abrir a dock na aba TERMINAL
+      // sozinho, e `PainelTerminal` nascer já na opção `vps`, mandando
+      // `abrirTerminal('vps', …, {assumir:'dkt'})` — o dublê devolve um
+      // prompt falso do `claude --resume` "retomando" a sessão da
+      // arquiteta. Folga maior que as outras: dois roundtrips do dublê
+      // (assumir-pronto → abaDock, e o mount do xterm → abrirTerminal →
+      // terminal-saida) mais o CSS de abrir a dock.
+      const chaveAssumir = await rectPorTitle(
+        win,
+        'Pausa a arquiteta e abre a sessão dela no terminal — a partir daqui, você opera.'
+      )
+      console.log('atividades:assumir', chaveAssumir)
+      if (chaveAssumir) {
+        await clicar(win, chaveAssumir.x + chaveAssumir.w / 2, chaveAssumir.y + chaveAssumir.h / 2)
+        await dormir(900)
+        await foto(win, `${cena}-assumida`)
+
+        // devolver — a mesma chave, virada: prova que o botão alterna e que
+        // `devolverTrabalho` (dublê) reemite a lista sem `assumida`.
+        const chaveDevolver = await rectPorTitle(
+          win,
+          'Sai do terminal e relança a arquiteta de onde parou.'
+        )
+        console.log('atividades:devolver', chaveDevolver)
+        if (chaveDevolver) {
+          await clicar(
+            win,
+            chaveDevolver.x + chaveDevolver.w / 2,
+            chaveDevolver.y + chaveDevolver.h / 2
+          )
+          await dormir(400)
+        }
+
+        // Fecha a dock de novo (mesmo ícone que abriu) — sem isto ela fica
+        // aberta na aba TERMINAL pelo resto da captura, cobrindo o que as
+        // cenas seguintes (laboratorio, VPS, documentos) querem mostrar.
+        const iconeTerminalAberto = await rectPorTitle(win, 'terminal')
+        if (iconeTerminalAberto) {
+          await clicar(
+            win,
+            iconeTerminalAberto.x + iconeTerminalAberto.w / 2,
+            iconeTerminalAberto.y + iconeTerminalAberto.h / 2
+          )
+          await dormir(200)
+        }
+      }
     }
 
     const linhaLaboratorio = await rectPorTexto(win, 'laboratorio')

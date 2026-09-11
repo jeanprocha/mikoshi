@@ -1521,7 +1521,22 @@ app.whenReady().then(async () => {
       // acabar — a MESMA régua dos lembretes (`onMudancaDiscreto`/
       // `falarRepresados`, mais abaixo). `falar()` confere `mudo` por conta
       // própria nos dois braços, então não se repete a checagem aqui.
-      if (canalDeFala(contexto?.discreto ?? false) === 'represar') {
+      const represada = canalDeFala(contexto?.discreto ?? false) === 'represar'
+      // G.16 (docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §5, salto 6): o
+      // "esperar" do §2.3 é que a frase saia em ~1s depois de a Arquiteta
+      // parar, sem passar pelo modelo — `atrasoMs` é exatamente essa conta, e
+      // `fonte` diz se veio dela (`fraseParaOJean`) ou do banco fixo
+      // (sessão presa a um bundle anterior). `silenciada` cobre os dois jeitos
+      // de não soar agora (`mudo`, checado dentro de `falar()`, e `discreto`
+      // — que aqui vira represar).
+      auditoria.write('fluxo-frase-falada', {
+        apelido,
+        tipo: pergunta.tipo,
+        atrasoMs: pergunta.em ? Date.now() - Date.parse(pergunta.em) : null,
+        fonte: pergunta.frase ? 'arquiteta' : 'banco',
+        silenciada: mudo || represada
+      })
+      if (represada) {
         lembretesRepresados.push(frase)
       } else {
         escuta?.registrarFalaIniciada(frase, Date.now())
@@ -1581,7 +1596,18 @@ ${aviso.texto}`,
         em: Date.now()
       })
       abrirChat()
-      if (canalDeFala(contexto?.discreto ?? false) === 'represar') {
+      const represada = canalDeFala(contexto?.discreto ?? false) === 'represar'
+      // G.16 §5, salto 6 (o lado do aviso — concluída/cancelada/parada/
+      // conflito): mesmo campo do `aoPerguntar` acima, aqui sem `pergunta.em`
+      // — `aviso.em` é o carimbo equivalente, da VPS.
+      auditoria.write('fluxo-frase-falada', {
+        apelido,
+        tipo: aviso.tipo,
+        atrasoMs: aviso.em ? Date.now() - Date.parse(aviso.em) : null,
+        fonte: aviso.frase ? 'arquiteta' : 'banco',
+        silenciada: mudo || represada
+      })
+      if (represada) {
         lembretesRepresados.push(frase)
       } else {
         escuta?.registrarFalaIniciada(frase, Date.now())
@@ -1607,6 +1633,16 @@ ${aviso.texto}`,
           `[${apelido}] ${rotuloDiario}: ${titulo} — ${resultadoCurto}`
         )
       }
+    },
+    // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — "devolver" manda
+    // `/exit` para a sessão vps do terminal embutido antes de relançar a
+    // arquiteta; `terminais` já nasceu acima (linha do próprio
+    // `GerenciadorTerminais`). `vivo()`/`escrever()` em vez do objeto
+    // inteiro: `TrabalhoService` não precisa saber de pty, buffer nem do
+    // resto do gerenciador — só destas duas coisas.
+    terminalVps: {
+      vivo: () => terminais?.estado('vps').vivo ?? false,
+      escrever: (dados) => terminais?.escrever('vps', dados)
     }
   })
   // G.13 §6, correção de 2026-09-11: o mapa de atividades vivas por projeto
@@ -2330,6 +2366,18 @@ ${aviso.texto}`,
         trabalho.marcarDecididoPelaTela(apelido, pendente.id)
         trabalho.emitirGates()
         auditoria.write('plano-decidido-na-tela', { apelido, decisao: decisaoValida })
+        // G.16 (docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §5, salto 8): o
+        // mesmo evento que `responder_a_arquiteta` (ferramentas.ts) escreve
+        // para o caminho por VOZ, aqui para o caminho pela TELA —
+        // `tamanhoComentario` nunca o texto, e `atrasoDesdePerguntaMs` é o
+        // "esperar" do §2.4 (reprovar leva a um plano refeito em 1–3 min).
+        auditoria.write('fluxo-decisao', {
+          apelido,
+          decisao: decisaoValida,
+          tamanhoComentario: textoFinal.length,
+          atrasoDesdePerguntaMs: pendente.em ? Date.now() - Date.parse(pendente.em) : null,
+          via: 'tela'
+        })
         void trabalho.sincronizarAtividadesVivas(apelido)
         emitToRenderer({ kind: 'plano-decidido', apelido, ok: true })
         // Um turno sintético, do MESMO jeito que `aoPerguntar`/`aoAvisar`
@@ -2379,6 +2427,13 @@ ${aviso.texto}`,
 
     'trabalho:assumir': (payload) => {
       if (typeof payload === 'string' && payload) void trabalho.assumir(payload)
+    },
+    // G.13 §12: gêmeo de `trabalho:assumir` — sai do terminal, tira o
+    // marcador e relança a arquiteta. Só-local, mesmo motivo do irmão (ver
+    // CANAIS_SO_LOCAIS abaixo): "devolver" é inseparável do terminal
+    // embutido, que a mesa nunca vê.
+    'trabalho:devolver': (payload) => {
+      if (typeof payload === 'string' && payload) void trabalho.devolver(payload)
     },
 
     // --- A cabine (docs/G9-CABINE.md §4 9.3) ---
@@ -2582,7 +2637,19 @@ ${aviso.texto}`,
       if (terminais && !terminais.estado(payload.tipo).vivo) {
         auditoria.write('terminal-aberto', { tipo: payload.tipo })
       }
-      terminais?.abrir(payload.tipo, payload.cols, payload.rows)
+      // G.13 §12: `assumir`, quando vem, é só o APELIDO — o renderer nunca
+      // manda comando nenhum (ver o comentário de `abrirTerminal` em
+      // shared/types.ts). O comando de verdade nasce AQUI, a partir do
+      // registro (`trabalho.comandoAssumir`, que valida o id de sessão
+      // como UUID e escapa a pasta) — vale só para `tipo: 'vps'`; sem
+      // apelido conhecido ou sem sessão da arquiteta, `comandoAssumir`
+      // devolve `null` e `abrir` segue sem comando nenhum, do jeito de sempre.
+      const apelidoAssumir = (payload as { assumir?: unknown }).assumir
+      const comandoInicial =
+        payload.tipo === 'vps' && typeof apelidoAssumir === 'string' && apelidoAssumir
+          ? (trabalho.comandoAssumir(apelidoAssumir) ?? undefined)
+          : undefined
+      terminais?.abrir(payload.tipo, payload.cols, payload.rows, comandoInicial)
     },
     'terminal:escrever': (payload) => {
       if (!payloadEscreverValido(payload)) return
@@ -3176,7 +3243,14 @@ ${aviso.texto}`,
     'terminal:escrever',
     'terminal:redimensionar',
     'terminal:fechar',
-    'terminal:consultar'
+    'terminal:consultar',
+    // G.13 §12: "assumir"/"devolver" são inseparáveis do terminal embutido
+    // (abrem/saem dele) — mesmo motivo do bloco acima. Antes desta rodada
+    // `trabalho:assumir` NÃO estava aqui (achado revisando o §12: o
+    // `wt.exe` de antes era local por natureza, mas o canal em si não
+    // impedia a mesa de pedir); os dois entram juntos agora.
+    'trabalho:assumir',
+    'trabalho:devolver'
   ])
 
   for (const canal of Object.keys(despacho)) {

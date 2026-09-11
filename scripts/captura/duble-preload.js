@@ -30,6 +30,12 @@
   // "dkt" — mesmo projeto/título de `atividade()`, abaixo. `RAIZ_ATIVIDADES`
   // é a mesma raiz que `ilha/documentos/useListaDocumentos.ts` monta.
   const SLUG_ATIVIDADE = 'dkt-2026-09-11-relatorio-de-vendas-lento'
+  // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — "assumir": o id de sessão
+  // fixo que `assumirTrabalho`/`abrirTerminal` combinam para simular a MESMA
+  // sessão da arquiteta sendo retomada no terminal embutido, e o flag que
+  // `atividade()` lê para carimbar `assumida: true` depois do clique.
+  const SESSAO_ARQUITETA_DKT = 'aeb82a7d-1c41-4745-ae89-2a9bd58f25e6'
+  let dktAssumida = false
   const RAIZ_ATIVIDADES = '/home/jean/atividades'
 
   function entradasDocumento() {
@@ -143,7 +149,25 @@
         markdown: '# relatório de vendas lento\n\n## Fase 3 · migrar\n\nCriar índice em `pedidos.cliente_id`.',
         ...(tipo === 'atividade' ? { slug: SLUG_ATIVIDADE } : {})
       }),
-    assumirTrabalho: nada,
+    // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — "assumir"/"devolver":
+    // responde como o `TrabalhoService` de verdade responderia depois de
+    // pausar a arquiteta (ou relançá-la) — `assumir-pronto` sem erro, com a
+    // MESMA sessão que `abrirTerminal` usa para o prompt falso do `claude`
+    // logo abaixo — e reemite `atividades` com/sem `assumida`, para a linha
+    // do card e a chave do cabeçalho (assumir↔devolver) reagirem sem
+    // precisar de outro gatilho.
+    assumirTrabalho: (apelido) => {
+      if (apelido !== 'dkt') return
+      dktAssumida = true
+      emitir({ kind: 'assumir-pronto', apelido, sessaoId: SESSAO_ARQUITETA_DKT })
+      emitir({ kind: 'atividades', lista: atividadesLista() })
+    },
+    devolverTrabalho: (apelido) => {
+      if (apelido !== 'dkt') return
+      dktAssumida = false
+      emitir({ kind: 'devolvido', apelido })
+      emitir({ kind: 'atividades', lista: atividadesLista() })
+    },
     observarCabine: async (ativo) => {
       if (!ativo || cena !== 'trabalho') return
       const b64 = await jpegBase64()
@@ -248,8 +272,25 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     // (sem isso o xterm ficaria numa tela em branco na foto) e um prompt
     // falso de PowerShell colorido (ANSI de verdade), para provar que o
     // xterm está desenhando célula por célula e não só recebendo texto cru.
-    abrirTerminal: (tipo) => {
+    //
+    // G.13 §12: `opts.assumir` (só em `tipo: 'vps'`) é o "assumir" — o
+    // prompt falso vira um `claude --resume` de verdade retomando a MESMA
+    // sessão que `assumirTrabalho` combinou acima, para a captura provar
+    // que a dock abre já dentro do Claude Code da arquiteta, não num shell
+    // vazio.
+    abrirTerminal: (tipo, _cols, _rows, opts) => {
       emitir({ kind: 'terminal-estado', tipo, vivo: true, buffer: '' })
+      if (tipo === 'vps' && opts && opts.assumir) {
+        const prompt = 'jean@srv1789218:~/projetos/dkt$ '
+        const cabecalho = `\x1b[36m›\x1b[0m Claude Code · sessão retomada (${SESSAO_ARQUITETA_DKT.slice(0, 8)}…)\r\n`
+        const linha = '\x1b[2mLendo SPEC.md, PLAN.md e historico.md da atividade…\x1b[0m\r\n'
+        emitir({
+          kind: 'terminal-saida',
+          tipo,
+          dados: `${prompt}claude --resume '${SESSAO_ARQUITETA_DKT}'\r\n${cabecalho}${linha}${prompt}`
+        })
+        return
+      }
       const prompt = 'PS C:\\Users\\jean> '
       const linha1 = '\x1b[92mOK\x1b[0m  build passou em 1.8s\r\n'
       const linha2 = '\x1b[91mERRO\x1b[0m 2 testes falharam em auth.spec.ts\r\n'
@@ -290,6 +331,11 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
       // G.13 §9: é por ele que a tecla PLANO acha o `PLAN.md` — o mesmo
       // slug de `SLUG_ATIVIDADE`/`gateDoPlano()`, abaixo.
       slug: SLUG_ATIVIDADE,
+      // G.13 §12: aditivo, só depois do clique em "assumir" (ver
+      // `assumirTrabalho`/`devolverTrabalho` acima) — o pin "assumida por
+      // você" e a troca da chave do cabeçalho (assumir↔devolver) dependem
+      // disto.
+      ...(dktAssumida ? { assumida: true } : {}),
       fases: [
         { numero: 1, nome: 'medir', estado: 'pendente', tentativa: 1 },
         { numero: 2, nome: 'índice', estado: 'pendente', tentativa: 1 },

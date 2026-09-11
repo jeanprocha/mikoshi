@@ -20,6 +20,7 @@ import {
   type MapaAtividadesVivas
 } from './atividadesVivas'
 import { CabineService } from './cabine'
+import { sessionIdValido } from './conversas'
 import { decidir } from './envelope'
 import { diferencaDeResumos, eventosDoHistorico, mesclar } from './linhaDoTempo'
 import type { AuditLog } from './logger'
@@ -124,6 +125,19 @@ type Opcoes = {
    * `aoPerguntar`: alcançar o Jean é assunto do `index.ts`.
    */
   aoAvisar?: (apelido: string, aviso: AvisoDaArquiteta) => void
+  /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — a sessão `vps` do
+   * terminal embutido (`src/main/terminais.ts`), injetada pelo mesmo
+   * motivo de `aoPerguntar`/`aoAvisar`: "o terminal" é assunto do
+   * `index.ts` (é lá que `GerenciadorTerminais` nasce), e este arquivo só
+   * precisa mandar `/exit` para ela em `devolver` — nunca gerenciar um pty.
+   * Ausente (mesa/web, ou testes que não montam terminal nenhum): `devolver`
+   * pula o passo 1 e vai direto para tirar o marcador e relançar.
+   */
+  terminalVps?: {
+    vivo: () => boolean
+    escrever: (dados: string) => void
+  }
 }
 
 /** Uma pergunta da arquiteta esperando o Jean (etapa 8.4b, §C). */
@@ -414,9 +428,29 @@ function dataDoSlug(slug: string, apelido: string): string | null {
   return m ? m[1] : null
 }
 
-function escaparAspaSimples(texto: string): string {
+export function escaparAspaSimples(texto: string): string {
   // 'texto' com aspa simples embutida -> 'antes'\''depois' (padrão POSIX).
   return texto.replace(/'/g, `'\\''`)
+}
+
+/**
+ * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — o comando exato que o
+ * terminal embutido abre para "assumir": entra na pasta do projeto e
+ * retoma, pelo Claude Code de VERDADE (não o SDK), a MESMA sessão que a
+ * arquiteta estava conduzindo; `exec bash -l` no fim é o que faz `/exit`
+ * (devolver, mais abaixo) cair de volta num shell comum, em vez de fechar
+ * a sessão SSH inteira.
+ *
+ * Pura e EXPORTADA de propósito — `scripts/testar-assumir.mjs` prova o
+ * escape de aspa simples na pasta e a validação do id de sessão sem
+ * precisar de SSH nem de um `Projeto` de verdade. `sessaoArquitetaId`
+ * nunca entra sem passar por `sessionIdValido` (mesma régua de UUID de
+ * `conversas.ts`) — é o que impede um texto cru (de um registro corrompido,
+ * por exemplo) virar argumento de shell.
+ */
+export function construirComandoAssumir(pasta: string, sessaoArquitetaId: string): string | null {
+  if (!sessionIdValido(sessaoArquitetaId)) return null
+  return `cd '${escaparAspaSimples(pasta)}' && claude --resume '${sessaoArquitetaId}'; exec bash -l`
 }
 
 /** Chão da §5.3 quando a pasta do projeto não revela outro home. */
@@ -480,6 +514,16 @@ type CaminhosSessao = {
   aviso: string
   /** Só no canal da arquiteta: o recado do Jean para a atividade em curso — item 4. */
   recado: string
+  /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — só no canal da
+   * arquiteta: o marcador que diz "o Jean assumiu esta sessão pelo
+   * terminal" (`{ em, por: 'jean' }`). É o que `ponte/vigia.mjs` respeita
+   * (não avisa "parada sem progresso" nem retoma sozinho enquanto ele
+   * existir — vale só depois de implantar a ponte, ver o comentário no
+   * topo dela) — e a MESMA verdade que `TrabalhoService.assumidas` guarda
+   * em memória do lado do Windows.
+   */
+  assumida: string
 }
 
 function caminhosSessao(chave: string): CaminhosSessao {
@@ -491,7 +535,8 @@ function caminhosSessao(chave: string): CaminhosSessao {
     pergunta: `${SESSOES_REMOTA}/${chave}.pergunta.json`,
     resposta: `${SESSOES_REMOTA}/${chave}.resposta.json`,
     aviso: `${SESSOES_REMOTA}/${chave}.aviso.json`,
-    recado: `${SESSOES_REMOTA}/${chave}.recado.json`
+    recado: `${SESSOES_REMOTA}/${chave}.recado.json`,
+    assumida: `${SESSOES_REMOTA}/${chave}.assumida`
   }
 }
 
@@ -646,6 +691,28 @@ export class TrabalhoService {
   private mensagensDoJean = new Map<string, string>()
 
   /**
+   * G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — a última sessão do SDK
+   * que a ARQUITETA anunciou, POR PROJETO (`case 'sessao'`, canal
+   * `arquiteta`, em `tratarLinha`) — o que "assumir" usa para montar
+   * `claude --resume <id>`. Alimentado a cada `sessao` (inclusive na
+   * releitura de uma sessão viva, que reemite o próprio evento) e
+   * persistido em paralelo no registro (`projetos.atualizarSessaoArquiteta`)
+   * para sobreviver a reabrir o app; este mapa em memória é só o caminho
+   * quente — `sessaoArquiteta()` cai para o registro quando o mapa ainda
+   * não sabe (app acabou de abrir, ponte não reemitiu `sessao` ainda).
+   */
+  private sessoesArquiteta = new Map<string, string>()
+  /**
+   * G.13 §12 — apelidos cuja atividade está ASSUMIDA agora: a arquiteta
+   * pausada, o Jean no terminal embutido, na mesma sessão dela. Em
+   * memória (mesmo molde de `mensagensDoJean` acima): reabrir o app perde
+   * a marca daqui, mas não o marcador de verdade (`<chave>.assumida` na
+   * VPS, que é quem o vigia lê) — um "assumida" que sobrevive a fechar o
+   * app é trabalho futuro, se fizer falta.
+   */
+  private assumidas = new Set<string>()
+
+  /**
    * A cabine (docs/G9-CABINE.md, item 9.2) — o computador DELA na VPS.
    *
    * Instanciada aqui, e não recebida por parâmetro, de propósito: ela só
@@ -798,6 +865,51 @@ export class TrabalhoService {
   }
 
   /**
+   * G.13 §12 — a sessão da arquiteta que "assumir" reabre: o mapa em
+   * memória primeiro (alimentado por `case 'sessao'`, o caminho quente),
+   * o registro depois (sobrevive a reabrir o app antes de a ponte
+   * reemitir `sessao` de novo). `null` quando nenhum dos dois sabe.
+   */
+  private sessaoArquiteta(apelido: string): string | null {
+    return this.sessoesArquiteta.get(apelido) ?? this.opts.projetos.obter(apelido)?.sessaoArquitetaId ?? null
+  }
+
+  /**
+   * G.13 §12 — o comando que o terminal embutido abre para "assumir",
+   * MONTADO AQUI (nunca no renderer, que só manda o apelido): resolve o
+   * projeto e a sessão da arquiteta a partir do registro/memória e delega
+   * o escape/validação para `construirComandoAssumir` (pura, testável sem
+   * `Projeto` nenhum). `null` cobre os dois jeitos de não dar — projeto não
+   * registrado, ou sessão da arquiteta ainda desconhecida — sem distinguir
+   * um do outro: quem precisa da distinção é `assumir()`, que já checou
+   * antes de chegar aqui.
+   */
+  comandoAssumir(apelido: string): string | null {
+    const projeto = this.opts.projetos.obter(apelido)
+    const sessaoId = this.sessaoArquiteta(apelido)
+    if (!projeto || !sessaoId) return null
+    return construirComandoAssumir(projeto.pasta, sessaoId)
+  }
+
+  /**
+   * G.13 §12 — carimba `assumida: true` em cada atividade cujo apelido está
+   * no Set `assumidas`, e emite `atividades`. ÚNICO lugar que faz essa
+   * mistura: os três pontos que emitiam `{kind:'atividades', lista: ...}`
+   * direto (o boot, o eco do resumo por linha, a sincronização de
+   * `atividadesVivas`) passam a chamar este método — nunca o `emit` cru —
+   * senão o card veria o pin "assumida por você" sumir sempre que a lista
+   * se refizesse por qualquer OUTRO motivo (uma fase avançando, por
+   * exemplo) sem passar por aqui.
+   */
+  private emitirAtividades(lista: NonNullable<ResumoAtividade>[]): void {
+    const comAssumida =
+      this.assumidas.size === 0
+        ? lista
+        : lista.map((a) => (this.assumidas.has(a.projeto) ? { ...a, assumida: true } : a))
+    this.opts.emit({ kind: 'atividades', lista: comAssumida })
+  }
+
+  /**
    * Chamado pelo IPC (e pela mesa, ao conectar) — a lista inteira de
    * atividades vivas, uma por projeto. Emite o mapa que já tem NA HORA (não
    * espera a VPS) e, se a última sincronização completa foi há mais de
@@ -811,7 +923,7 @@ export class TrabalhoService {
    * disparava outra.
    */
   pedirAtividades(): void {
-    this.opts.emit({ kind: 'atividades', lista: listaDeAtividadesVivas(this.atividadesVivas) })
+    this.emitirAtividades(listaDeAtividadesVivas(this.atividadesVivas))
     const agora = Date.now()
     if (agora - this.ultimaSincronizacaoAtividadesVivas > ATIVIDADES_VIVAS_INTERVALO_MS) {
       this.ultimaSincronizacaoAtividadesVivas = agora
@@ -858,11 +970,19 @@ export class TrabalhoService {
         const itens = interpretarAtividadesVivas(stdout, projeto.apelido)
         const escolhida = escolherAtividadeViva(itens)
 
+        const antesViva = this.atividadesVivas.get(projeto.apelido)
         const antes = listaDeAtividadesVivas(this.atividadesVivas)
         this.atividadesVivas = aplicarResumoAtividade(this.atividadesVivas, projeto.apelido, escolhida)
         const depois = listaDeAtividadesVivas(this.atividadesVivas)
+        // G.16 §5, salto 13 (o outro lado): a pasta que estava viva em
+        // `~/atividades` deixou de existir nesta varredura — sinal de que
+        // migrou para `~/backlog` (concluída ou cancelada sem a linha
+        // `atividade` correspondente ter chegado pelo JSONL).
+        if (!escolhida && antesViva) {
+          this.opts.log.write('fluxo-backlog', { apelido: projeto.apelido, slug: antesViva.slug })
+        }
         if (JSON.stringify(depois) !== JSON.stringify(antes)) {
-          this.opts.emit({ kind: 'atividades', lista: depois })
+          this.emitirAtividades(depois)
         }
 
         // G.13 §6: se `atividadeAtiva` (o reflexo de sempre — vitrine, HUD,
@@ -1720,7 +1840,14 @@ export class TrabalhoService {
     this.opts.log.write('arquiteta-avisou', {
       apelido: projeto.apelido,
       tipo: aviso.tipo,
-      id: aviso.id
+      id: aviso.id,
+      // G.16 §5, salto 13: `slug`/`em` a mais para o validador achar a
+      // conclusão/cancelamento sem precisar casar pelo texto — o custo fica
+      // no `trabalho-turno-fim` mais próximo (mesmo apelido), que já loga
+      // `custoUsd`; a atividade não termina o processo no mesmo instante do
+      // aviso, então não há um `custoUsd` pronto para carregar aqui.
+      slug: aviso.atividade?.slug,
+      em: aviso.em ?? null
     })
     // G.13 §6: antes de avisar o Jean, atualiza o mapa por projeto com o que
     // a VPS diz agora — mesmo motivo do gatilho em `aoPerguntar` (o gate do
@@ -2437,13 +2564,22 @@ export class TrabalhoService {
 
     switch (msg.event) {
       case 'sessao':
-        // Só o canal do executor grava no `projeto.json`: é dele o `sessaoId`
-        // que o `--resume` e o `assumir` (G7.8 §7.8.6) usam para reabrir a
-        // sessão que mexeu no código. O da arquiteta é outra coisa — mora no
-        // `atividade.json`, ao lado da atividade que ela conduz.
-        if (canal === 'executor') this.opts.projetos.atualizarSessao(projeto.apelido, msg.sessionId)
-        else
+        // O executor grava `sessaoId` (o `--resume` do modo trabalho avulso,
+        // G.7 §2); a arquiteta grava `sessaoArquitetaId` — campo IRMÃO, não o
+        // mesmo (G.13 §12): é ESTE que "assumir" usa para abrir o terminal
+        // embutido já dentro da sessão dela. Os dois em `projeto.json`
+        // (`ProjetosService`), e o da arquiteta também em memória
+        // (`sessoesArquiteta`) — o caminho quente que `sessaoArquiteta()`
+        // lê primeiro; o registro é só o que sobrevive a reabrir o app.
+        // Na releitura de uma sessão viva a ponte reemite o MESMO `sessao`
+        // — os dois lugares atualizam de novo, sem custo extra.
+        if (canal === 'executor') {
+          this.opts.projetos.atualizarSessao(projeto.apelido, msg.sessionId)
+        } else {
+          this.sessoesArquiteta.set(projeto.apelido, msg.sessionId)
+          this.opts.projetos.atualizarSessaoArquiteta(projeto.apelido, msg.sessionId)
           this.opts.log.write('arquiteta-sessao', { apelido: projeto.apelido, id: msg.sessionId })
+        }
         break
 
       case 'pulso': {
@@ -2465,6 +2601,15 @@ export class TrabalhoService {
         break
 
       case 'ferramenta-inicio':
+        // G.16 §5, salto 12: o review FINAL (Opus, só-leitura) começou —
+        // `revisar_mudanca` também roda por FASE (`tipo: 'fase'`), então só
+        // conta quando é o final que antecede a conclusão (arquiteta.ts).
+        if (canal === 'arquiteta' && msg.nome === 'revisar_mudanca' && msg.input?.tipo === 'final') {
+          this.opts.log.write('fluxo-review', {
+            apelido: projeto.apelido,
+            slug: this.atividadesVivas.get(projeto.apelido)?.slug
+          })
+        }
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'ferramenta',
           em: quando(msg),
@@ -2569,8 +2714,59 @@ export class TrabalhoService {
         this.ultimoResumoLinhaDoTempo.set(projeto.apelido, msg.resumo)
         if (novosEventos.length > 0) {
           const listaAtual = this.eventosLinhaDoTempo.get(projeto.apelido) ?? []
-          this.eventosLinhaDoTempo.set(projeto.apelido, mesclar(listaAtual, novosEventos))
+          const listaNova = mesclar(listaAtual, novosEventos)
+          this.eventosLinhaDoTempo.set(projeto.apelido, listaNova)
           this.agendarLinhaDoTempo(projeto.apelido)
+
+          // G.16 (docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §5): uma linha
+          // de log por salto do fluxo (3, 4, 10, 11) — derivada dos MESMOS
+          // eventos que a linha do tempo acabou de calcular, sem duplicar a
+          // lógica de `diferencaDeResumos`. Nunca loga o TEXTO do resumo, só
+          // estado/tamanhos/ids.
+          if (msg.resumo) {
+            const faseEmCurso = msg.resumo.fases.find((f) => f.estado === 'em-curso')
+            this.opts.log.write('fluxo-atividade', {
+              apelido: projeto.apelido,
+              slug: msg.resumo.slug,
+              estado: msg.resumo.estado,
+              fases: msg.resumo.fases.length,
+              faseEmCurso: faseEmCurso?.numero ?? null,
+              tentativa: faseEmCurso?.tentativa ?? null
+            })
+          }
+          for (const evento of novosEventos) {
+            if (evento.tipo === 'spec-escrita') {
+              // A MESMA transição (spec → aguardando-ok) também propõe o
+              // plano — ver o comentário de `diferencaDeResumos` — por isso
+              // 'fluxo-plano' sai do PRÓXIMO evento do laço, não deste.
+              this.opts.log.write('fluxo-spec', { apelido: projeto.apelido, slug: msg.resumo?.slug })
+            } else if (evento.tipo === 'plano-proposto') {
+              // gateN pela contagem de 'plano-proposto' já acumulados na
+              // própria linha do tempo do projeto — sem Map novo só para
+              // contar: a lista mesclada já é a fonte única disto.
+              const gateN = listaNova.filter((e) => e.tipo === 'plano-proposto').length
+              this.opts.log.write('fluxo-plano', { apelido: projeto.apelido, slug: msg.resumo?.slug, gateN })
+              if (gateN >= 2) {
+                this.opts.log.write('fluxo-plano-refeito', {
+                  apelido: projeto.apelido,
+                  slug: msg.resumo?.slug,
+                  gateN
+                })
+              }
+            } else if (
+              evento.tipo === 'fase-iniciada' ||
+              evento.tipo === 'fase-concluida' ||
+              evento.tipo === 'fase-reaberta'
+            ) {
+              this.opts.log.write('fluxo-fase', {
+                apelido: projeto.apelido,
+                slug: msg.resumo?.slug,
+                tipo: evento.tipo,
+                numero: evento.numero,
+                tentativa: evento.tentativa
+              })
+            }
+          }
         }
 
         // A dock e o microtexto do HUD (G.7.6 etapa 7.6.4) continuam ouvindo o
@@ -2588,7 +2784,7 @@ export class TrabalhoService {
           projeto.apelido,
           msg.resumo
         )
-        this.opts.emit({ kind: 'atividades', lista: listaDeAtividadesVivas(this.atividadesVivas) })
+        this.emitirAtividades(listaDeAtividadesVivas(this.atividadesVivas))
         break
       }
 
@@ -2609,6 +2805,14 @@ export class TrabalhoService {
           apelido: projeto.apelido,
           tipo: msg.tipo,
           id: msg.id,
+          // G.16 §5, salto 5: a pergunta chegou ao PC — `em` é o carimbo da
+          // VPS (`quando(msg)`/`msg.em`), `chegouEm` é o relógio do PC agora,
+          // e a diferença entre os dois é o que o validador soma ao atraso da
+          // fala (salto 6). `temFrase` diz se `aoPerguntar` vai falar a frase
+          // da própria arquiteta ou cair no banco fixo.
+          em: msg.em ?? null,
+          chegouEm: new Date().toISOString(),
+          temFrase: !!msg.frase,
           ...(fim.historico ? { historico: true } : {})
         })
         // G.13 §11: entra na linha do tempo MESMO na releitura — ali é
@@ -2661,7 +2865,12 @@ export class TrabalhoService {
         // conversa ou pela tela.
         this.decisoesPelaTela.delete(projeto.apelido)
         this.emitirGates()
-        this.opts.log.write('arquiteta-seguiu', { apelido: projeto.apelido, id: msg.id })
+        // G.16 §5, salto 9: a Arquiteta LEU a resposta — `em` é o carimbo da
+        // VPS no instante em que `tentarLer()` (ponte-arquiteta.mjs) resolveu
+        // a promessa e mandou este evento (todo `enviar()` já carimba `em`
+        // por padrão, ver `quando()` acima), então nada novo precisou ser
+        // adicionado do lado da ponte.
+        this.opts.log.write('arquiteta-seguiu', { apelido: projeto.apelido, id: msg.id, em: msg.em ?? null })
         // G.13 §11: idem à pergunta — sempre entra, mesmo na releitura.
         const eventoResposta: EventoDaLinhaDoTempo = {
           tipo: 'resposta',
@@ -2871,72 +3080,203 @@ export class TrabalhoService {
   }
 
   /**
-   * "Assumir" (docs/G7.8-PALCO.md §7.8.6) — a saída consciente do princípio
-   * 1 do produto: dentro da Mikoshi nunca se opera, só se acompanha; operar
-   * é sair dela. Fecha uma sessão em andamento (se houver — sem duas mãos
-   * na mesma sessão) e abre o Windows Terminal retomando a MESMA sessão do
-   * SDK que ela estava conduzindo (`claude --resume`), na pasta do projeto
-   * — local ou por SSH.
+   * G.13 §12 — espera até `timeoutMs` a sessão tmux da `chave` sair
+   * sozinha (o sentinela de `pedirParadaRemota` some do disco e a ponte
+   * fecha limpo, escrevendo `turno-fim`). Sai cedo assim que ela morrer;
+   * devolve `false` se o teto bater com ela ainda viva — é quem chama
+   * (`assumir`) que decide o `tmux kill-session` a partir daí.
+   */
+  private async esperarSessaoSair(projeto: Projeto, chave: string, timeoutMs: number): Promise<boolean> {
+    const PASSO_MS = 1000
+    const tentativas = Math.max(1, Math.ceil(timeoutMs / PASSO_MS))
+    for (let i = 0; i < tentativas; i++) {
+      if (!(await this.sessaoViva(projeto, chave).catch(() => false))) return true
+      await new Promise((resolve) => setTimeout(resolve, PASSO_MS))
+    }
+    return !(await this.sessaoViva(projeto, chave).catch(() => false))
+  }
+
+  /**
+   * G.13 §12 (b) — o marcador que `ponte/vigia.mjs` respeita (só depois de
+   * implantar a ponte com esta mudança: até lá, o arquivo é escrito do
+   * mesmo jeito, mas nada na VPS ainda o lê). Nunca lança: falhar em
+   * escrever o marcador não deveria impedir o Jean de assumir — o pior
+   * caso é o vigia continuar sem saber, não a sessão travar.
+   */
+  private async escreverMarcadorAssumida(projeto: Projeto, chave: string): Promise<void> {
+    if (projeto.host === 'local') return
+    const c = caminhosSessao(chave)
+    const corpo = `${JSON.stringify({ em: new Date().toISOString(), por: 'jean' })}\n`
+    try {
+      await this.sshComEntrada(projeto.host, `mkdir -p ${SESSOES_REMOTA} && cat > ${c.assumida}`, corpo)
+    } catch (err) {
+      this.opts.log.write('trabalho-assumir-marcador-erro', {
+        apelido: projeto.apelido,
+        erro: String(err).slice(0, 300)
+      })
+    }
+  }
+
+  /** G.13 §12 (4) — o gêmeo de `escreverMarcadorAssumida`, chamado por `devolver`. */
+  private async apagarMarcadorAssumida(projeto: Projeto, chave: string): Promise<void> {
+    if (projeto.host === 'local') return
+    const c = caminhosSessao(chave)
+    try {
+      await this.opts.servicoSsh
+        .executar(projeto.host, `rm -f ${c.assumida}`, { timeoutMs: SSH_TIMEOUT_MS })
+        .catch(() => undefined)
+    } catch (err) {
+      this.opts.log.write('trabalho-devolver-marcador-erro', {
+        apelido: projeto.apelido,
+        erro: String(err).slice(0, 300)
+      })
+    }
+  }
+
+  /**
+   * "Assumir" (G.13 §12, docs/G13-PALCO-NO-USO-REAL.md §12) — reescrito
+   * nesta rodada: a versão anterior (docs/G7.8-PALCO.md §7.8.6) abria o
+   * Windows Terminal (`wt.exe`), FORA da Mikoshi, retomando a sessão do
+   * EXECUTOR — que nunca foi a sessão que conduz a atividade. Agora:
+   * pausa a ARQUITETA sem cancelar a atividade (o mesmo sentinela de
+   * `interromper`, nunca `tmux kill-session` direto — só como último
+   * recurso, se ela não sair a tempo) e prepara a MESMA sessão dela para o
+   * terminal EMBUTIDO — "dentro da Mikoshi nunca se opera" vira "operar
+   * sem sair da Mikoshi", na própria dock.
+   *
+   * Não abre nada sozinho: devolve por `assumir-pronto`, e é o renderer
+   * quem chama `abrirTerminal('vps', cols, rows, {assumir: apelido})` —
+   * o comando de verdade nasce no main (`comandoAssumir`), a partir do
+   * registro, nunca do renderer (o §12 é explícito nisso).
    */
   async assumir(apelido: string): Promise<void> {
     const projeto = this.opts.projetos.obter(apelido)
     if (!projeto) {
       // Espelho de pasta avulsa (chaveado pelo nome da pasta, sem registro
       // — ver ferramentas.ts): sem projeto registrado não há host/sessão
-      // para reabrir. Limitação conhecida, dita no plano da 7.8.6.
+      // para reabrir.
       const texto = `Não consigo assumir "${apelido}": não é um projeto registrado (registre com registrar_projeto para o assumir funcionar).`
       this.opts.emit({ kind: 'nota', texto })
       // G.13 item 2 (docs/G13-PALCO-NO-USO-REAL.md): falha que ele precisa
       // ver no card AVISOS, não só passar no chat.
       this.opts.emit({ kind: 'aviso', tipo: 'erro', texto, apelido, em: Date.now() })
+      this.opts.emit({ kind: 'assumir-pronto', apelido, erro: texto })
       return
     }
 
-    const procAtivo = this.ativos.get(chaveSessao(apelido))
-    if (procAtivo) {
-      this.interromper(apelido)
-      await new Promise<void>((resolveEspera) => {
-        const timer = setTimeout(resolveEspera, 8000)
-        procAtivo.once('exit', () => {
-          clearTimeout(timer)
-          resolveEspera()
-        })
-      })
+    const sessaoId = this.sessaoArquiteta(apelido)
+    if (!sessaoId || !sessionIdValido(sessaoId)) {
+      // G.13 §12 item 2d: nada abre — nem pausa, nem terminal. Acontece
+      // sobretudo ANTES da primeira vez que a arquiteta roda neste projeto
+      // depois desta rodada (a ponte antiga não persistia esta sessão).
+      const erro = 'ainda não sei a sessão da arquiteta deste projeto'
+      this.opts.log.write('trabalho-assumir-sem-sessao', { apelido })
+      this.opts.emit({ kind: 'assumir-pronto', apelido, erro })
+      return
     }
 
-    // Reler: o `sessaoId` pode ter sido atualizado pela sessão que acabou de encerrar.
-    const projetoAtualizado = this.opts.projetos.obter(apelido) ?? projeto
-    const sessaoId = projetoAtualizado.sessaoId
-    const comandoClaude = sessaoId ? `claude --resume '${sessaoId}'` : 'claude'
+    const chave = chaveSessao(apelido, 'arquiteta')
+    if (projeto.host !== 'local' && (await this.sessaoViva(projeto, chave).catch(() => false))) {
+      // (a) pausa SEM cancelar — espera ela sair de verdade antes de
+      // seguir: dois processos nunca dirigem a mesma sessão ao mesmo tempo
+      // (regra do §12), e só depois de ela estar fora é seguro o Jean
+      // pegar o volante.
+      await this.pedirParadaRemota(projeto, chave)
+      const saiu = await this.esperarSessaoSair(projeto, chave, 10_000)
+      if (!saiu) {
+        await this.opts.servicoSsh
+          .executar(projeto.host, `tmux kill-session -t '${nomeTmux(chave)}' 2>/dev/null || true`, {
+            timeoutMs: SSH_TIMEOUT_MS
+          })
+          .catch((err) =>
+            this.opts.log.write('trabalho-assumir-kill-erro', {
+              apelido,
+              erro: String(err).slice(0, 300)
+            })
+          )
+      }
+    }
 
-    const args =
-      projetoAtualizado.host === 'local'
-        ? ['-d', projetoAtualizado.pasta, 'cmd', '/k', comandoClaude]
-        : [
-            'ssh',
-            '-t',
-            projetoAtualizado.host,
-            `cd '${escaparAspaSimples(projetoAtualizado.pasta)}' && ${comandoClaude} ; exec $SHELL`
-          ]
+    // (b) o marcador que o vigia respeita (implantação da ponte à parte).
+    await this.escreverMarcadorAssumida(projeto, chave)
 
-    const proc = spawn('wt.exe', args, { detached: true, stdio: 'ignore' })
-    proc.on('error', (err) => {
-      this.opts.log.write('trabalho-assumir-erro', { apelido, erro: String(err) })
-      const texto = `Não consegui abrir o terminal para "${apelido}": ${String(err)}`
-      this.opts.emit({ kind: 'nota', texto })
-      this.opts.emit({ kind: 'aviso', tipo: 'erro', texto: texto.slice(0, 160), apelido, em: Date.now() })
-    })
-    proc.unref()
-
+    // (c) o card mostra "assumida por você" sem esperar o próximo evento
+    // natural da lista (uma fase avançando, por exemplo — que pode nunca
+    // vir, já que é exatamente isso que está pausado agora).
+    this.assumidas.add(apelido)
     this.registrarNoEspelho(apelido, {
       tipo: 'texto',
       em: Date.now(),
       texto: '🤝 assumido pelo Jean — sessão aberta no terminal'
     })
-    this.opts.log.write('trabalho-assumido', {
-      apelido,
-      host: projetoAtualizado.host,
-      retomando: Boolean(sessaoId)
-    })
+    this.opts.log.write('trabalho-assumido', { apelido, sessaoId })
+    this.emitirAtividades(listaDeAtividadesVivas(this.atividadesVivas))
+    this.opts.emit({ kind: 'assumir-pronto', apelido, sessaoId })
+  }
+
+  /**
+   * "Devolver" (G.13 §12) — o inverso de `assumir`: sai do `claude` no
+   * terminal embutido, tira o marcador, e relança a arquiteta em modo
+   * AUTÔNOMO na mesma sessão — pela mesma rota que já relança uma sessão
+   * morta (`entregarAArquiteta`, o caminho que `responderArquiteta` usa
+   * quando a sessão que perguntou não está mais de pé), só que sem
+   * `respostaPrevia` (devolver não é resposta a pergunta nenhuma — é só
+   * "volte a trabalhar sozinha").
+   *
+   * A ordem dos quatro passos É a regra do §12 ("dois processos nunca
+   * dirigem a mesma sessão ao mesmo tempo"): sair do terminal SEMPRE antes
+   * de relançar, nunca em paralelo.
+   */
+  async devolver(apelido: string): Promise<void> {
+    const projeto = this.opts.projetos.obter(apelido)
+    if (!projeto) return
+    if (!this.assumidas.has(apelido)) {
+      // Nada para devolver — protege contra um clique/replay duplicado
+      // relançando uma arquiteta que ninguém pausou.
+      this.opts.log.write('trabalho-devolver-nao-assumida', { apelido })
+      return
+    }
+    const chave = chaveSessao(apelido, 'arquiteta')
+
+    // (1) sai do claude no terminal embutido, se a sessão vps estiver viva
+    // — `terminalVps` é injetado por `index.ts` (o pty é dele, não nosso);
+    // sem ele (mesa, testes sem terminal) este passo só não existe.
+    if (this.opts.terminalVps?.vivo()) {
+      this.opts.terminalVps.escrever('/exit\n')
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+    }
+
+    // (2) tira o marcador ANTES de relançar — senão o vigia ficaria calado
+    // achando que o Jean segue no volante mesmo depois de ele ter saído.
+    await this.apagarMarcadorAssumida(projeto, chave)
+
+    // (3) relança em modo autônomo. `entregarAArquiteta` não passa
+    // `--resume` de verdade para o SDK (a memória é a pasta da atividade —
+    // ver o comentário grande do método) — mas é a MESMA rota que já
+    // relança uma sessão morta, que é o que o §12 pede.
+    try {
+      await this.entregarAArquiteta(
+        projeto,
+        'O Jean assumiu esta sessão por um tempo pelo terminal e acabou de devolver. Releia a ' +
+          'pasta da atividade (SPEC.md, PLAN.md, historico.md e atividade.json) e continue de onde ' +
+          'ela estiver — se estava esperando o ok dele, peça de novo com aprovar_plano.'
+      )
+    } catch (err) {
+      this.opts.log.write('trabalho-devolver-erro', { apelido, erro: String(err).slice(0, 300) })
+      const texto = `Não consegui relançar a arquiteta de "${apelido}" depois de devolver: ${String(err).slice(0, 200)}`
+      this.opts.emit({ kind: 'nota', texto })
+      this.opts.emit({
+        kind: 'aviso',
+        tipo: 'erro',
+        texto: texto.slice(0, 160),
+        apelido,
+        em: Date.now()
+      })
+    }
+
+    // (4)
+    this.assumidas.delete(apelido)
+    this.emitirAtividades(listaDeAtividadesVivas(this.atividadesVivas))
+    this.opts.emit({ kind: 'devolvido', apelido })
   }
 }
