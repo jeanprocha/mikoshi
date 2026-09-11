@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ConversaResumo, ItemDeHistorico, ToolRequest } from '../../shared/types'
+import { categoriaDoDocumento, iconeDaCategoria } from '../../shared/documentos'
 import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
 import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
@@ -14,6 +15,7 @@ import {
   IconeTerminal,
   IconeVps
 } from './components/IconesConversas'
+import { IconePorTipo } from './ilha/documentos/IconesDocumento'
 import { nomeAcao, nomeCurto } from './components/nomesFerramentas'
 
 /** Quantas conversas abertas nesta sessão do app cabem na fileira de abas (item 7, G.13). */
@@ -209,6 +211,26 @@ type Props = {
      */
     terminal?: React.ReactNode
   }
+  /**
+   * G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): "DOCUMENTO vira lista; o
+   * documento abre numa aba do chat". O ESTADO (quais abas, qual está
+   * ativa) mora na Ilha — ela é quem sabe montar o visualizador certo
+   * (precisa dos canais só-locais da VPS) — e desce aqui como prop, no
+   * mesmo molde de `dock` acima. A mesa não passa nada: sem a prop, nenhuma
+   * aba de documento aparece e o chat funciona exatamente como sempre.
+   */
+  documentos?: {
+    abertos: Array<{ caminho: string; nome: string }>
+    /** O caminho do documento com a aba ativa — `null` quando o chat está em foco. */
+    ativo: string | null
+    onFocar: (caminho: string) => void
+    /** Fechar a aba ativa volta para a conversa (a Ilha zera `ativo` quando o caminho fechado era o ativo). */
+    onFechar: (caminho: string) => void
+    /** Clicar numa aba de conversa (ou abrir/começar uma) volta ao chat — chamado daqui, nunca decidido pela Ilha sozinha. */
+    onVoltarConversa: () => void
+    /** O visualizador do documento ativo, já montado (`VisualizadorDocumento`) — `null` quando `ativo` é `null`, mas aí este componente nem olha para cá. */
+    conteudo: React.ReactNode
+  }
 }
 
 /**
@@ -220,7 +242,7 @@ type Props = {
  * histórico da conversa pode perfeitamente ser recriado ao reabrir, mas o
  * INSTANTE de reabrir com a tela em branco pareceria um bug.
  */
-function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX.Element | null {
+function App({ runtime, visivel, pendenciasForaDoChat, dock, documentos }: Props): React.JSX.Element | null {
   const transporte = useTransporte()
   const [items, setItems] = useState<ChatItem[]>([])
   const [draft, setDraft] = useState('')
@@ -284,6 +306,13 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   const modeloRef = useRef<string | null>(null)
   const esforcoRef = useRef<Esforco>(null)
   const ferramentasTurnoRef = useRef<string[]>([])
+  // G.13 §8: mesmo motivo de `abaDockRef` — o assinante de `onEvent` monta
+  // uma vez só (deps `[]`) e precisa chamar `onVoltarConversa` da prop ATUAL
+  // ao trocar de conversa, sem ler uma `documentos` velha de fechadura.
+  const documentosRef = useRef(documentos)
+  useEffect(() => {
+    documentosRef.current = documentos
+  }, [documentos])
 
   useEffect(() => {
     const unsubscribe = transporte.onEvent((evt) => {
@@ -357,6 +386,10 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
           setItems([])
           setBusy(false)
           setActivity(null)
+          // G.13 §8: nova conversa também volta do documento para o chat —
+          // não faria sentido nascer uma conversa vazia atrás de uma aba de
+          // documento ainda aberta.
+          documentosRef.current?.onVoltarConversa()
           break
 
         case 'conversas':
@@ -380,6 +413,11 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
           setBusy(false)
           setActivity(null)
           definirAbaDock(null)
+          // G.13 §8: trocar de conversa volta para o chat — mesma regra do
+          // clique numa aba de conversa (§8: "clicar numa aba de conversa
+          // volta ao chat"), coberta aqui também para a retomada por voz e
+          // pela lista da dock, não só pelo clique direto na aba.
+          documentosRef.current?.onVoltarConversa()
           break
 
         case 'backup-feito':
@@ -518,8 +556,12 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
   }, [])
 
   useEffect(() => {
-    if (visivel) bottomRef.current?.scrollIntoView()
-  }, [items, activity, visivel])
+    // G.13 §8: `documentos?.ativo` entra nas deps para o "voltar para a
+    // conversa" (fechar/trocar de aba de documento) recolocar a rolagem no
+    // fim — sem isto o chat reaparecia parado onde a rolagem tinha ficado
+    // da última vez que esteve visível, em vez de na última mensagem.
+    if (visivel && !documentos?.ativo) bottomRef.current?.scrollIntoView()
+  }, [items, activity, visivel, documentos?.ativo])
 
   // Mede o card para a largura da aba TERMINAL (ver o comentário de
   // `larguraCard` acima) — ResizeObserver, não uma medição única: o palco
@@ -594,13 +636,19 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
               return (
                 <div
                   key={sessionId}
-                  className={`mk-aba ${ativa ? 'mk-aba-ativa' : ''}`}
+                  className={`mk-aba ${ativa && !documentos?.ativo ? 'mk-aba-ativa' : ''}`}
                   title={titulo}
                 >
                   <button
                     className="mk-aba-titulo"
-                    onClick={() => transporte.abrirConversa(sessionId)}
-                    disabled={ativa}
+                    // G.13 §8: clicar na aba da conversa JÁ ativa, com um
+                    // documento aberto por cima, volta para o chat — não
+                    // pede a mesma sessão de novo, só troca o que está à
+                    // mostra. Numa conversa diferente, o pedido de sempre
+                    // (o retorno ao chat acontece no evento `conversa-aberta`).
+                    onClick={() =>
+                      ativa ? documentos?.onVoltarConversa() : transporte.abrirConversa(sessionId)
+                    }
                   >
                     {titulo}
                   </button>
@@ -608,6 +656,41 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
                     className="mk-aba-fechar"
                     onClick={() => setAbasAbertas((prev) => prev.filter((id) => id !== sessionId))}
                     title="fechar aba (a conversa continua existindo)"
+                  >
+                    <IconeFechar width={9} height={9} />
+                  </button>
+                </div>
+              )
+            })}
+
+            {documentos && documentos.abertos.length > 0 && abasAbertas.length > 0 && (
+              <span className="mk-abas-separador" />
+            )}
+
+            {/* G.13 §8: as abas de documento — ícone da categoria, nome
+                truncado, `title` com o caminho inteiro e "×". A ativa troca
+                a área das mensagens pelo visualizador (ver mais abaixo). */}
+            {documentos?.abertos.map((doc) => {
+              const ativa = doc.caminho === documentos.ativo
+              const tipoIcone = iconeDaCategoria(categoriaDoDocumento(doc.nome))
+              return (
+                <div
+                  key={doc.caminho}
+                  className={`mk-aba ${ativa ? 'mk-aba-ativa' : ''}`}
+                  title={doc.caminho}
+                >
+                  <button
+                    className="mk-aba-titulo mk-aba-titulo-documento"
+                    onClick={() => documentos.onFocar(doc.caminho)}
+                    disabled={ativa}
+                  >
+                    <IconePorTipo tipo={tipoIcone} className="mk-aba-documento-icone" />
+                    <span className="mk-aba-documento-nome">{doc.nome}</span>
+                  </button>
+                  <button
+                    className="mk-aba-fechar"
+                    onClick={() => documentos.onFechar(doc.caminho)}
+                    title="fechar aba de documento"
                   >
                     <IconeFechar width={9} height={9} />
                   </button>
@@ -688,6 +771,18 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
 
       <div className="flex flex-1 overflow-hidden">
         <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* G.13 §8: com uma aba de documento ativa, o visualizador toma o
+              lugar INTEIRO da coluna do chat — mensagens e rodapé de
+              entrada somem juntos (§8: "a área das mensagens E o rodapé de
+              entrada dão lugar ao visualizador"); a dock continua do lado
+              de fora deste `div`, intocada. O histórico (`items`) mora no
+              state deste componente, não no DOM do `main` — trocar para o
+              visualizador e voltar não perde nada da conversa, só a posição
+              da rolagem (o `useEffect` de `bottomRef` já recoloca no fim). */}
+          {documentos?.ativo ? (
+            documentos.conteudo
+          ) : (
+            <>
           <main className="flex-1 overflow-y-auto px-5 py-4">
             <div className="mx-auto flex max-w-3xl flex-col gap-4">
               {items.length === 0 && (
@@ -864,6 +959,8 @@ function App({ runtime, visivel, pendenciasForaDoChat, dock }: Props): React.JSX
               </button>
             </div>
           </footer>
+            </>
+          )}
         </div>
 
         {/* A dock lateral (o pedido do Jean): conversas/avisos/o agora, cada

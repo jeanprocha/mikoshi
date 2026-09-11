@@ -1,0 +1,247 @@
+/* ==========================================================================
+   G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8) — o visualizador de uma aba de
+   documento do card MIKOSHI (`VisualizadorDocumento.tsx` e
+   `visualizadores/*.tsx`). Só tokens `--mk-*` (DESIGN.md), raio 4-6px, sem
+   sombra escura em nada daqui dentro — a mesma régua de `espelho.css`. As
+   abas em si (fileira do cabeçalho, junto das de conversa) reaproveitam
+   `.mk-aba`/`.mk-aba-ativa`/`.mk-aba-titulo`/`.mk-aba-fechar`
+   (`assets/main.css`) sem CSS novo — só o ícone entra a mais, dentro do
+   mesmo layout.
+   ========================================================================== */
+
+.mk-documento {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.mk-documento-cabecalho {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--mk-painel-borda);
+}
+.mk-documento-caminho {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mk-documento-tamanho {
+  flex: none;
+}
+
+.mk-documento-corpo {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+.mk-documento-erro-cartao {
+  margin-top: 8px;
+}
+
+/* --- markdown --- */
+.mk-documento-prosa {
+  max-width: 48rem;
+  margin: 0 auto;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--mk-texto);
+}
+
+/* --- texto / código / html (sempre código-fonte) --- */
+.mk-documento-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mk-documento-texto-quebrar {
+  align-self: flex-start;
+}
+.mk-documento-pre,
+.mk-documento-csv-envolucro {
+  border-radius: var(--mk-raio-tecla);
+}
+.mk-documento-pre {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--mk-mostrador);
+  border: 1px solid var(--mk-painel-borda);
+  font-family: var(--mk-dado);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mk-rotulo);
+  white-space: pre;
+  overflow-x: auto;
+}
+.mk-documento-pre-quebrada {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: hidden;
+}
+
+/* --- csv --- */
+.mk-documento-csv-envolucro {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mk-documento-csv-aviso {
+  color: var(--mk-discreto);
+}
+.mk-documento-csv-rolagem {
+  overflow: auto;
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-tecla);
+  max-height: 100%;
+}
+table.mk-documento-csv {
+  border-collapse: collapse;
+  width: 100%;
+  font-family: var(--mk-dado);
+  font-size: 11px;
+}
+.mk-documento-csv th,
+.mk-documento-csv td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--mk-painel-borda);
+  text-align: left;
+  white-space: nowrap;
+}
+.mk-documento-csv thead th {
+  position: sticky;
+  top: 0;
+  background: var(--mk-tecla);
+  color: var(--mk-rotulo);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+.mk-documento-csv tbody td {
+  color: var(--mk-prata);
+}
+
+/* --- imagem / svg --- */
+.mk-documento-imagem-fundo {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+  border-radius: var(--mk-raio-tecla);
+  /* Xadrez discreto — só para "isto tem transparência", nunca decoração viva. */
+  background-image:
+    linear-gradient(45deg, #232326 25%, transparent 25%),
+    linear-gradient(-45deg, #232326 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #232326 75%),
+    linear-gradient(-45deg, transparent 75%, #232326 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  background-color: var(--mk-mostrador);
+}
+.mk-documento-imagem {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--mk-raio-tecla);
+}
+
+/* --- pdf --- */
+.mk-documento-pdf {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.mk-documento-pdf-pagina {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 48rem;
+}
+.mk-documento-pdf-pagina canvas {
+  width: 100%;
+  height: auto;
+  background: #fff;
+  border: 1px solid var(--mk-painel-borda);
+  border-radius: var(--mk-raio-tecla);
+}
+.mk-documento-pdf-numero {
+  color: var(--mk-discreto);
+}
+
+/* --- docx (mammoth → HTML sanitizado) --- */
+.mk-documento-docx {
+  max-width: 48rem;
+  margin: 0 auto;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--mk-texto);
+}
+.mk-documento-docx h1,
+.mk-documento-docx h2,
+.mk-documento-docx h3 {
+  margin: 0 0 10px;
+  font-weight: 600;
+  color: var(--mk-texto);
+}
+.mk-documento-docx p {
+  margin: 0 0 10px;
+}
+/* O reset do Tailwind zera `list-style` — sem isto a lista do docx saía sem
+   marcador nenhum, parecendo parágrafos recuados (achado na captura). */
+.mk-documento-docx ul,
+.mk-documento-docx ol {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+.mk-documento-docx ul {
+  list-style: disc;
+}
+.mk-documento-docx ol {
+  list-style: decimal;
+}
+.mk-documento-docx li {
+  margin-bottom: 4px;
+}
+.mk-documento-docx table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.mk-documento-docx th,
+.mk-documento-docx td {
+  border: 1px solid var(--mk-painel-borda);
+  padding: 6px 10px;
+  text-align: left;
+}
+.mk-documento-docx a {
+  color: var(--mk-ciano);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mk-documento-docx img {
+  max-width: 100%;
+}
+
+/* --- outro --- */
+.mk-documento-outro {
+  max-width: 360px;
+  margin: 24px auto 0;
+  text-align: center;
+}
+.mk-documento-outro-nome {
+  font-size: 14px;
+  color: var(--mk-texto);
+  overflow-wrap: break-word;
+  margin-bottom: 4px;
+}

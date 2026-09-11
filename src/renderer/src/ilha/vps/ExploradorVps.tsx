@@ -2,8 +2,8 @@ import { useEffect } from 'react'
 import type { SVGProps } from 'react'
 import type { EntradaVps } from '../../../../shared/types'
 import { RAIZ_VPS, useVps } from './useVps'
-import VisualizadorArquivo from './VisualizadorArquivo'
 import { dataCurta, tamanhoLegivel } from './formato'
+import { useAbrirDocumento } from '../documentos/useAbrirDocumento'
 
 /** Mesmo molde de `components/Icones.tsx` (16×16, traço 1.5, `currentColor`, sem preenchimento) — local porque este arquivo é do Agente D e `Icones.tsx` não é (G.13, ver o combinado do trabalho). */
 function Svg({
@@ -61,10 +61,15 @@ const ATALHOS = ['projetos', 'atividades', 'backlog'] as const
 
 /**
  * A aba VPS (G.13, docs/G13-PALCO-NO-USO-REAL.md item 9) — navegar
- * `/home/jean` na VPS e abrir um arquivo no visualizador embutido. Só existe
- * no app do PC: `listarVps`/`lerArquivoVps` são canais só-locais
+ * `/home/jean` na VPS. Só existe no app do PC: `listarVps` é canal só-local
  * (`transporte/tipo.ts`), e a mesa nunca monta este componente (`Espelho`
  * recebe `mostrarVps={false}` da mesa).
+ *
+ * G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): clicar num arquivo abre uma
+ * aba de documento do card MIKOSHI (`useAbrirDocumento`), não mais o
+ * visualizador estreito que morava aqui dentro (`VisualizadorArquivo.tsx`,
+ * removido — "existir um visualizador só", decisão tomada sem o Jean no
+ * plano, item 8).
  *
  * A primeira listagem só é pedida quando este componente MONTA — a aba VPS
  * do Jean começa em EXECUÇÃO, e listar a VPS sem ele ter clicado em nada
@@ -73,23 +78,13 @@ const ATALHOS = ['projetos', 'atividades', 'backlog'] as const
  */
 function ExploradorVps(): React.JSX.Element {
   const vps = useVps()
+  const abrirDocumento = useAbrirDocumento()
 
   useEffect(() => {
     vps.irPara(vps.caminho)
     // Só na primeira montagem — `irPara` já atualiza `vps.caminho` sozinho depois.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  if (vps.arquivoAberto) {
-    return (
-      <VisualizadorArquivo
-        caminho={vps.arquivoAberto}
-        arquivo={vps.arquivo}
-        carregando={vps.carregandoArquivo}
-        onVoltar={vps.voltarPasta}
-      />
-    )
-  }
 
   const itens: ItemLista[] = (vps.entradas ?? []).map((entrada) => ({
     entrada,
@@ -136,7 +131,7 @@ function ExploradorVps(): React.JSX.Element {
               key={entrada.nome}
               className="mk-espelho-vps-item"
               onClick={() =>
-                entrada.tipo === 'pasta' ? vps.irPara(caminho) : vps.abrirArquivo(caminho)
+                entrada.tipo === 'pasta' ? vps.irPara(caminho) : abrirDocumento(caminho, entrada.nome)
               }
               title={caminho}
             >

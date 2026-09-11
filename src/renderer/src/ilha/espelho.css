@@ -253,6 +253,20 @@
   font-size: 14px;
 }
 
+/* --- DOCUMENTO vira lista (G.13 §8, docs/G13-PALCO-NO-USO-REAL.md §8) ---
+   Reaproveita `.mk-espelho-vps-item*` (a mesma linha "ícone · nome ·
+   tamanho · data" do explorador da dock) — só o wrapper e o "voltar" são
+   novos. */
+.mk-documentos-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mk-documentos-lista-voltar {
+  align-self: flex-start;
+  margin-bottom: 6px;
+}
+
 /* --- Aba VPS (item 3) --- */
 
 .mk-espelho-vps {
@@ -339,67 +353,10 @@
   flex: none;
 }
 
-/* --- Visualizador de arquivo (item 3) --- */
-
-.mk-espelho-vps-arquivo {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  height: 100%;
-  min-height: 0;
-}
-.mk-espelho-vps-arquivo-cabecalho {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-.mk-espelho-vps-arquivo-nome {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mk-espelho-vps-arquivo-corpo {
-  flex: 1;
-  min-height: 0;
-}
-
-.mk-espelho-vps-aviso {
-  margin-bottom: 8px;
-  font-size: 12px;
-  color: var(--mk-discreto);
-}
-
-/* Código: número de linha fixo, texto rolando na horizontal por DENTRO da
-   própria caixa — a coluna de 380px do espelho nunca ganha uma barra
-   horizontal própria por causa de um arquivo com linha comprida. */
-.mk-espelho-vps-codigo-rolagem {
-  overflow-x: auto;
-  border-radius: var(--mk-raio-tecla);
-  background: var(--mk-mostrador);
-}
-.mk-espelho-vps-codigo {
-  display: flex;
-  flex-direction: column;
-  width: max-content;
-  min-width: 100%;
-  padding: 8px 0;
-  font-family: var(--mk-dado);
-  font-size: 12px;
-}
-.mk-espelho-vps-codigo-linha {
-  display: flex;
-  padding: 0 10px;
-}
-.mk-espelho-vps-codigo-num {
-  flex: none;
-  width: 3.2em;
-  padding-right: 10px;
-  text-align: right;
-  color: var(--mk-ferro);
-  user-select: none;
-}
-.mk-espelho-vps-codigo-texto {
-  white-space: pre;
-  color: var(--mk-rotulo);
-}
+/* O visualizador de arquivo estreito que morava aqui (item 3, "Visualizador
+   de arquivo") saiu no G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8) — abrir um
+   arquivo agora é uma aba de documento do card MIKOSHI
+   (`ilha/documentos/VisualizadorDocumento.tsx`), não mais esta caixa dentro
+   da própria aba VPS. `VisualizadorArquivo.tsx` foi removido; as classes
+   `.mk-espelho-vps-arquivo*`/`.mk-espelho-vps-codigo*`/`.mk-espelho-vps-aviso`
+   foram junto, sem uso nenhum sobrando. */

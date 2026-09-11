@@ -413,6 +413,32 @@ body {
   color: var(--mk-prata);
 }
 
+/* G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): as abas de DOCUMENTO entram na
+   MESMA fileira das de conversa (`.mk-aba` acima, sem duplicar nada) — só o
+   ícone da categoria e a separação visual das duas famílias são novos. */
+.mk-abas-separador {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 2px;
+  background: var(--mk-painel-borda);
+  flex: none;
+}
+.mk-aba-titulo-documento {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+.mk-aba-documento-icone {
+  flex: none;
+}
+.mk-aba-documento-nome {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .mk-lista-grupo-cabecalho {
   display: flex;
   align-items: center;

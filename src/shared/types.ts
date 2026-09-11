@@ -329,6 +329,23 @@ export type MikoshiEvent =
       erro?: string
     }
   /**
+   * Resposta a `lerDocumentoVps` (G.13 §8, docs/G13-PALCO-NO-USO-REAL.md §8)
+   * — o conteúdo de uma aba de documento do card MIKOSHI, sempre em base64
+   * (texto ou binário — quem decodifica é o visualizador de cada categoria,
+   * `ilha/documentos/`). `base64: null` quando `erro` está preenchido
+   * (caminho inválido, arquivo inexistente ou maior que o teto da categoria —
+   * `shared/documentos.ts#tetoDoDocumento`); `tamanho` vem preenchido mesmo
+   * no caso "grande demais", para o cabeçalho mostrar o tamanho de verdade.
+   */
+  | {
+      kind: 'vps-documento'
+      caminho: string
+      nome: string
+      tamanho: number
+      base64: string | null
+      erro?: string
+    }
+  /**
    * Resposta a `listarConversas` (G.13, item 7) — o cadastro de sessões do
    * SDK, já ordenado por `atualizadaEm` desc. `ativa` é o `sessionId` do
    * agente AGORA (`null` só no instante entre destruir o agente antigo e o
@@ -546,6 +563,13 @@ export type MikoshiApi = {
   listarVps: (caminho: string) => void
   /** Pede o conteúdo de um arquivo sob `/home/jean` na VPS (vem via `vps-arquivo`). Só-local, mesmo motivo de `listarVps`. */
   lerArquivoVps: (caminho: string) => void
+  /**
+   * G.13 §8: pede o conteúdo de um documento para abrir numa aba do card
+   * MIKOSHI (vem via `vps-documento`) — o teto depende da categoria do
+   * arquivo, decidida no main (`lerDocumentoVps`/`shared/documentos.ts`).
+   * Só-local, mesmo motivo de `listarVps`/`lerArquivoVps`.
+   */
+  lerDocumentoVps: (caminho: string) => void
 
   // --- Conversas (G.13, docs/G13-PALCO-NO-USO-REAL.md item 7) ---
   /** Pede o cadastro de conversas (vem via `conversas`). Vale pela mesa também — é o Jean autenticado. */

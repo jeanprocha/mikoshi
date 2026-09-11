@@ -18,6 +18,7 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import type { EntradaVps } from '../shared/types'
+import { categoriaDoDocumento, nomeDoCaminho, tetoDoDocumento } from '../shared/documentos'
 import type { Projeto } from './projetos'
 
 const execFileAsync = promisify(execFile)
@@ -206,6 +207,141 @@ export function interpretarLeitura(saida: string, teto = TETO_LEITURA_VPS): Leit
   }
 }
 
+// --- Ler documento (G.13 §8, docs/G13-PALCO-NO-USO-REAL.md §8) ---
+// A aba de documento do card MIKOSHI: mesma validação/resolução de caminho
+// real acima, mas o teto depende da CATEGORIA (texto 2 MB, binário 20 MB —
+// `shared/documentos.ts`), e o tamanho é consultado ANTES de transferir —
+// "grande demais" nunca manda o conteúdo, só o tamanho.
+
+const MAX_BUFFER_DOCUMENTO = 32 * 1024 * 1024
+
+const MARCA_TAMANHO_DOC = '#--MIKOSHI-VPS-DOC-TAMANHO--#'
+const MARCA_CONTEUDO_DOC = '#--MIKOSHI-VPS-DOC-CONTEUDO--#'
+
+/**
+ * A parte do script que roda DEPOIS de `$r` já resolvido e validado por
+ * `scriptResolverReal` (dentro de `construirScriptLeituraDocumento`, abaixo)
+ * — separada só para `scripts/testar-documentos.mjs` rodar num `sh` de
+ * verdade sem precisar de um `/home/jean` real no disco (o caso 21 de
+ * `testar-memoria-trabalho.mjs` conseguia isso com `$HOME`, mas os scripts
+ * desta VPS citam o caminho já resolvido, literal, não uma variável — não
+ * dá para redirecionar por env var). Esta função não valida caminho nenhum:
+ * é responsabilidade de quem chama (`construirScriptLeituraDocumento`, ou o
+ * teste, com um `$r` de laboratório) garantir que `"$r"` é seguro.
+ *
+ * `stat` primeiro, sempre — só faz o `base64` (que pode ser um arquivo
+ * binário de até 20 MB) quando o tamanho já visto cabe no `teto`. Mesmo
+ * cuidado de `historicoProjeto.ts#construirScriptDocumentosAtividade`
+ * (commit `e97396a`): o `ssh` devolve o código de saída do ÚLTIMO comando, e
+ * um `stat`/`base64` que falhasse sem `|| true`/sem `if` guardando-o jogaria
+ * fora tudo que já tinha sido lido antes (`execFile` rejeita em qualquer
+ * saída != 0). Aqui o `if` cuida disso sozinho: sem `else`, uma condição
+ * falsa também sai 0 — não precisa de `|| true` extra.
+ */
+export function construirCorpoLeituraDocumento(teto: number): string {
+  return `t=$(stat -c %s -- "$r" 2>/dev/null) || t=-1
+echo '${MARCA_TAMANHO_DOC}'"$t"
+if [ "$t" -ge 0 ] && [ "$t" -le ${teto} ]; then
+  echo '${MARCA_CONTEUDO_DOC}'
+  base64 -w0 -- "$r" 2>/dev/null || true
+fi`
+}
+
+export function construirScriptLeituraDocumento(caminho: string, teto: number): string {
+  if (!caminhoVpsValido(caminho)) throw new Error(`caminho VPS inválido: "${caminho}"`)
+  const c = citarCaminhoVps(caminho)
+  return `${scriptResolverReal(c)}
+${construirCorpoLeituraDocumento(teto)}`
+}
+
+export type LeituraDocumentoVps = {
+  /** -1: `stat` falhou (arquivo sumiu entre o `realpath` e o `stat`, ou sem permissão) — nunca o tamanho de um arquivo de verdade. */
+  tamanho: number
+  base64: string | null
+  /** `tamanho` passou do teto — `base64` continua `null` de propósito (o script nem tentou ler o conteúdo). */
+  grandeDemais: boolean
+}
+
+/** Desfaz `construirScriptLeituraDocumento`. */
+export function interpretarLeituraDocumento(saida: string, teto: number): LeituraDocumentoVps {
+  const idxTamanho = saida.indexOf(MARCA_TAMANHO_DOC)
+  if (idxTamanho === -1) return { tamanho: -1, base64: null, grandeDemais: false }
+
+  const apósTamanho = saida.slice(idxTamanho + MARCA_TAMANHO_DOC.length)
+  const idxConteudo = apósTamanho.indexOf(MARCA_CONTEUDO_DOC)
+  const textoTamanho = (idxConteudo === -1 ? apósTamanho : apósTamanho.slice(0, idxConteudo))
+    .split('\n')[0]
+    .trim()
+  const tamanhoBruto = Number(textoTamanho)
+  const tamanho = Number.isFinite(tamanhoBruto) ? tamanhoBruto : -1
+
+  if (idxConteudo === -1) {
+    // Sem a marca de conteúdo: ou o `stat` falhou (`tamanho` -1) ou passou do teto.
+    return { tamanho, base64: null, grandeDemais: tamanho >= 0 && tamanho > teto }
+  }
+  const base64 = apósTamanho.slice(idxConteudo + MARCA_CONTEUDO_DOC.length).trim()
+  return { tamanho, base64, grandeDemais: false }
+}
+
+export type ResultadoLeituraDocumentoVps = {
+  caminho: string
+  nome: string
+  tamanho: number
+  base64: string | null
+  erro?: string
+}
+
+/**
+ * Uma ida SSH: lê um documento sob `/home/jean`, com o teto certo para a
+ * CATEGORIA do nome do arquivo (`categoriaDoDocumento`/`tetoDoDocumento`,
+ * `shared/documentos.ts`) — nunca lança, `erro` cobre caminho inválido,
+ * arquivo inexistente, tamanho ilegível e "grande demais".
+ */
+export async function lerDocumentoVps(
+  host: string,
+  caminho: string
+): Promise<ResultadoLeituraDocumentoVps> {
+  const nome = nomeDoCaminho(caminho)
+  const vazio = { caminho, nome, tamanho: 0, base64: null }
+  if (!caminhoVpsValido(caminho)) {
+    return { ...vazio, erro: `caminho inválido ou fora de ${RAIZ}: "${caminho}"` }
+  }
+  const teto = tetoDoDocumento(categoriaDoDocumento(nome))
+  try {
+    const { stdout } = await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', host, construirScriptLeituraDocumento(caminho, teto)],
+      {
+        timeout: SSH_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'utf8',
+        maxBuffer: MAX_BUFFER_DOCUMENTO
+      }
+    )
+    const { real, resto } = separarReal(stdout)
+    if (!real) return { ...vazio, erro: 'esse arquivo não existe' }
+    if (!caminhoVpsValido(real)) {
+      return { ...vazio, erro: 'esse arquivo aponta para fora do que dá para abrir aqui' }
+    }
+    const lido = interpretarLeituraDocumento(resto, teto)
+    if (lido.tamanho < 0) {
+      return { ...vazio, erro: 'não foi possível ler o tamanho deste arquivo' }
+    }
+    if (lido.grandeDemais) {
+      return {
+        caminho,
+        nome,
+        tamanho: lido.tamanho,
+        base64: null,
+        erro: 'grande demais para abrir aqui'
+      }
+    }
+    return { caminho, nome, tamanho: lido.tamanho, base64: lido.base64 }
+  } catch (err) {
+    return { ...vazio, erro: String(err).slice(0, 300) }
+  }
+}
+
 // --- O host, e o lado que fala SSH de verdade ---
 
 /** O host da VPS entre os projetos registrados — fallback 'mikoshi' quando nenhum projeto usa esse host ainda (o alias continua sendo o certo). */
@@ -242,7 +378,11 @@ export async function listarVps(host: string, caminho: string): Promise<Resultad
     const { real, resto } = separarReal(stdout)
     if (!real) return { caminho, entradas: [], erro: 'essa pasta não existe' }
     if (!caminhoVpsValido(real)) {
-      return { caminho, entradas: [], erro: 'esse caminho aponta para fora do que dá para abrir aqui' }
+      return {
+        caminho,
+        entradas: [],
+        erro: 'esse caminho aponta para fora do que dá para abrir aqui'
+      }
     }
     return { caminho, entradas: interpretarListagem(resto) }
   } catch (err) {
@@ -276,7 +416,8 @@ export async function lerArquivoVps(host: string, caminho: string): Promise<Resu
     const { real, resto } = separarReal(stdout)
     const vazio = { caminho, conteudo: null, tamanho: 0, truncado: false, binario: false }
     if (!real) return { ...vazio, erro: 'esse arquivo não existe' }
-    if (!caminhoVpsValido(real)) return { ...vazio, erro: 'esse arquivo aponta para fora do que dá para abrir aqui' }
+    if (!caminhoVpsValido(real))
+      return { ...vazio, erro: 'esse arquivo aponta para fora do que dá para abrir aqui' }
     return { caminho, ...interpretarLeitura(resto) }
   } catch (err) {
     return {

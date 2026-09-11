@@ -49,7 +49,7 @@ import {
   formatarSecaoProjetos,
   interpretarHistoricoBruto
 } from './historicoProjeto'
-import { hostVps, lerArquivoVps, listarVps } from './arquivosVps'
+import { hostVps, lerArquivoVps, lerDocumentoVps, listarVps } from './arquivosVps'
 import { spawn as spawnPty } from '@lydell/node-pty'
 import {
   GerenciadorTerminais,
@@ -307,10 +307,14 @@ function emitToRenderer(evt: MikoshiEvent): void {
 /**
  * G.13 §7 (docs/G13-PALCO-NO-USO-REAL.md) — a mesma guarda de
  * `emitToRenderer` contra "Object has been destroyed", mas SEM o
- * `mesa?.notificar(evt)`: a saída de um terminal embutido (inclusive senha
- * digitada, conteúdo de arquivo lido com `cat`) não pode atravessar a rede
- * pela mesa. Só os eventos `terminal-saida`/`terminal-estado` usam esta
- * função — todo o resto do app continua em `emitToRenderer`.
+ * `mesa?.notificar(evt)`: bytes de um terminal embutido (inclusive senha
+ * digitada) ou conteúdo de arquivo do PC do Jean não podem atravessar a rede
+ * pela mesa. `terminal-saida`/`terminal-estado` (§7) e, desde o §8,
+ * `vps-listagem`/`vps-arquivo`/`vps-documento` usam esta função — todo o
+ * resto do app continua em `emitToRenderer`. (Achado do §8: os três últimos
+ * usavam `emitToRenderer` até esta rodada — o canal de PEDIR já era
+ * só-local, `CANAIS_SO_LOCAIS` abaixo, mas a RESPOSTA vazava para a mesa
+ * mesmo assim; ver o comentário em `'vps:listar'`.)
  */
 function emitSoJanela(evt: MikoshiEvent): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1945,11 +1949,23 @@ ${aviso.texto}`,
     // Só-leitura, sob /home/jean (arquivosVps.ts valida ANTES de qualquer
     // caminho virar comando remoto). soLocal (CANAIS_SO_LOCAIS abaixo): nunca
     // pela mesa na web — arquivos do PC do Jean não atravessam a rede.
+    //
+    // G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8, item 1 da verificação): os
+    // três `emit` abaixo eram `emitToRenderer` — que também faz
+    // `mesa?.notificar(evt)` (ver o comentário da função). `vps:listar`/
+    // `vps:ler` já estavam em `CANAIS_SO_LOCAIS` (a mesa nunca CONSEGUE pedir
+    // uma listagem/leitura), mas isso só impede o PEDIDO de entrar pela mesa —
+    // a RESPOSTA, uma vez calculada aqui, saía por `emitToRenderer` e
+    // atravessava para qualquer cliente da mesa já conectado mesmo assim
+    // (achado nesta rodada: o comentário de `caminhoVpsValido` prometia
+    // "nunca pela mesa na web", mas o evento saía por ela). Os três canais de
+    // documento/VPS usam `emitSoJanela` agora — a mesma guarda que o
+    // terminal embutido já usava para não vazar bytes de shell.
     'vps:listar': async (payload) => {
       const caminho = typeof payload === 'string' ? payload : ''
       if (!caminho) return
       const r = await listarVps(hostVps(projetos.listar()), caminho)
-      emitToRenderer({
+      emitSoJanela({
         kind: 'vps-listagem',
         caminho: r.caminho,
         entradas: r.entradas,
@@ -1961,13 +1977,33 @@ ${aviso.texto}`,
       const caminho = typeof payload === 'string' ? payload : ''
       if (!caminho) return
       const r = await lerArquivoVps(hostVps(projetos.listar()), caminho)
-      emitToRenderer({
+      emitSoJanela({
         kind: 'vps-arquivo',
         caminho: r.caminho,
         conteudo: r.conteudo,
         tamanho: r.tamanho,
         truncado: r.truncado,
         binario: r.binario,
+        ...(r.erro ? { erro: r.erro } : {})
+      })
+    },
+
+    // G.13 §8: a aba de documento do card MIKOSHI — abre `.md`/código/`.pdf`/
+    // `.docx`/imagem/`.svg`/etc. da VPS numa aba do chat, não mais só a lista
+    // (DOCUMENTO na esquerda virou lista; ver `ListaDocumentos.tsx`). Mesma
+    // régua de segurança de `vps:ler` (arquivosVps.ts valida o caminho e
+    // resolve o real antes de qualquer coisa) — só o teto muda por CATEGORIA
+    // (`lerDocumentoVps`/`shared/documentos.ts`: texto 2 MB, binário 20 MB).
+    'vps:ler-documento': async (payload) => {
+      const caminho = typeof payload === 'string' ? payload : ''
+      if (!caminho) return
+      const r = await lerDocumentoVps(hostVps(projetos.listar()), caminho)
+      emitSoJanela({
+        kind: 'vps-documento',
+        caminho: r.caminho,
+        nome: r.nome,
+        tamanho: r.tamanho,
+        base64: r.base64,
         ...(r.erro ? { erro: r.erro } : {})
       })
     },
@@ -2529,6 +2565,9 @@ ${aviso.texto}`,
     // mesa na web — só o app local pode listar/ler.
     'vps:listar',
     'vps:ler',
+    // G.13 §8: mesmo motivo — abrir um documento numa aba do chat é ida SSH
+    // que só o app local pode pedir.
+    'vps:ler-documento',
     // G.13 §7: o terminal embutido (bytes de um shell, inclusive senha
     // digitada) nunca atravessa a mesa na web — só o app local.
     'terminal:abrir',

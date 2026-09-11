@@ -6,6 +6,7 @@ import { IconeAssumir } from '../components/Icones'
 import { nomeAcao, nomeCurto } from '../components/nomesFerramentas'
 import type { EstadoTrabalho } from './useTrabalho'
 import ExploradorVps from './vps/ExploradorVps'
+import ListaDocumentos from './documentos/ListaDocumentos'
 import './espelho.css'
 
 /**
@@ -29,6 +30,16 @@ type Props = {
    * lugar para ele: continua com o botão de sempre (default `true`).
    */
   mostrarAssumir?: boolean
+  /**
+   * G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): "DOCUMENTO vira lista; o
+   * documento abre numa aba do chat" — só na ilha (`true`), que tem os
+   * canais da VPS e o contexto de abrir aba (`ContextoAbrirDocumento`,
+   * `Ilha.tsx`). A mesa não passa nada (`undefined`/`false`): DOCUMENTO
+   * continua mostrando SPEC/plano/histórico inline, como sempre foi — ela
+   * não tem `listarVps`/`lerDocumentoVps` (canais só-locais) nem onde abrir
+   * uma aba de documento.
+   */
+  mostrarListaDocumentos?: boolean
 }
 
 type Aba = 'execucao' | 'documento' | 'discovery' | 'vps'
@@ -361,7 +372,8 @@ function Espelho({
   trabalho,
   onAssumir,
   mostrarVps = true,
-  mostrarAssumir = true
+  mostrarAssumir = true,
+  mostrarListaDocumentos = false
 }: Props): React.JSX.Element {
   const [aba, setAba] = useState<Aba>('execucao')
   // Sem sessão, as abas do trabalho não têm o que mostrar: derivado, não
@@ -453,7 +465,12 @@ function Espelho({
       <div className="mk-espelho-corpo" ref={corpoRef} onScroll={aoRolarCorpo}>
         {abaEfetiva === 'execucao' && apelido && <ListaExecucao trabalho={trabalho} apelido={apelido} />}
 
-        {abaEfetiva === 'documento' && <AbaDocumento trabalho={trabalho} />}
+        {abaEfetiva === 'documento' &&
+          (mostrarListaDocumentos && apelido ? (
+            <ListaDocumentos apelido={apelido} slug={trabalho.slug} />
+          ) : (
+            <AbaDocumento trabalho={trabalho} />
+          ))}
 
         {abaEfetiva === 'discovery' &&
           (trabalho.overview ? (

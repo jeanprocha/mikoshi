@@ -9,6 +9,31 @@
   const cena = new URLSearchParams(location.search).get('cena') || 'trabalho'
   const nada = () => {}
 
+  // G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): a pasta da atividade viva
+  // "dkt" — mesmo projeto/título de `atividade()`, abaixo. `RAIZ_ATIVIDADES`
+  // é a mesma raiz que `ilha/documentos/useListaDocumentos.ts` monta.
+  const SLUG_ATIVIDADE = 'dkt-2026-09-11-relatorio-de-vendas-lento'
+  const RAIZ_ATIVIDADES = '/home/jean/atividades'
+
+  function entradasDocumento() {
+    return [
+      { nome: 'SPEC.md', tipo: 'arquivo', tamanho: 210, modificadoEm: '2026-09-11T08:00' },
+      { nome: 'PLAN.md', tipo: 'arquivo', tamanho: 180, modificadoEm: '2026-09-11T08:20' },
+      { nome: 'relatorio.pdf', tipo: 'arquivo', tamanho: 668, modificadoEm: '2026-09-11T09:00' },
+      { nome: 'proposta.docx', tipo: 'arquivo', tamanho: 4095, modificadoEm: '2026-09-11T09:05' },
+      { nome: 'captura.png', tipo: 'arquivo', tamanho: 130, modificadoEm: '2026-09-11T09:10' },
+      { nome: 'diagrama.svg', tipo: 'arquivo', tamanho: 285, modificadoEm: '2026-09-11T09:15' }
+    ]
+  }
+
+  let fixturesCache = null
+  async function fixturesBase64() {
+    if (fixturesCache) return fixturesCache
+    const r = await fetch('./fixtures/fixtures-base64.json')
+    fixturesCache = await r.json()
+    return fixturesCache
+  }
+
   window.mikoshi = {
     send: (text) => {
       console.info('[stub] send', text)
@@ -48,8 +73,18 @@
     pedirEspelhoTrabalho: (apelido) => emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
     interromperTrabalho: nada,
     recadoTrabalho: nada,
+    // G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): `slug` é o que faz a aba
+    // DOCUMENTO (agora uma lista) saber que pasta pedir em `listarVps` —
+    // sem ele `ListaDocumentos` (`ilha/documentos/`) fica presa em "nenhuma
+    // atividade em andamento". O mesmo slug que `SLUG_ATIVIDADE` usa abaixo.
     pedirDocAtividade: (apelido, tipo) =>
-      emitir({ kind: 'atividade-doc', apelido, tipo, markdown: '# relatório de vendas lento\n\n## Fase 3 · migrar\n\nCriar índice em `pedidos.cliente_id`.' }),
+      emitir({
+        kind: 'atividade-doc',
+        apelido,
+        tipo,
+        markdown: '# relatório de vendas lento\n\n## Fase 3 · migrar\n\nCriar índice em `pedidos.cliente_id`.',
+        ...(tipo === 'atividade' ? { slug: SLUG_ATIVIDADE } : {})
+      }),
     assumirTrabalho: nada,
     observarCabine: async (ativo) => {
       if (!ativo || cena !== 'trabalho') return
@@ -72,21 +107,61 @@
     abrirConversa: nada,
     renomearConversa: nada,
     agruparConversa: nada,
+    // G.13 §8: a pasta da atividade viva (`/home/jean/atividades/<slug>`)
+    // devolve a lista que a captura headless prova — SPEC/PLAN e mais um de
+    // cada tipo "rico" (pdf/docx/imagem/svg); qualquer outro caminho
+    // continua com a listagem genérica de sempre (a aba VPS da dock).
     listarVps: (caminho) =>
       emitir({
         kind: 'vps-listagem',
         caminho,
-        entradas: [
-          { nome: '.IA', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-10T22:10' },
-          { nome: 'app', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-08T11:02' },
-          { nome: 'README.md', tipo: 'arquivo', tamanho: 2310, modificadoEm: '2026-08-30T09:45' },
-          { nome: '.env', tipo: 'arquivo', tamanho: 812, modificadoEm: '2026-09-07T16:20' }
-        ]
+        entradas:
+          caminho === `${RAIZ_ATIVIDADES}/${SLUG_ATIVIDADE}`
+            ? entradasDocumento()
+            : [
+                { nome: '.IA', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-10T22:10' },
+                { nome: 'app', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-08T11:02' },
+                { nome: 'README.md', tipo: 'arquivo', tamanho: 2310, modificadoEm: '2026-08-30T09:45' },
+                { nome: '.env', tipo: 'arquivo', tamanho: 812, modificadoEm: '2026-09-07T16:20' }
+              ]
       }),
     lerArquivoVps: (caminho) =>
       emitir({ kind: 'vps-arquivo', caminho, conteudo: `# DKT
 
 Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, binario: false }),
+    // G.13 §8: o conteúdo de uma aba de documento — SPEC/PLAN em markdown
+    // sintético; os quatro "ricos" vêm de `./fixtures/fixtures-base64.json`
+    // (PDF de uma página, docx com título/parágrafo/lista/tabela, PNG 8×8,
+    // SVG simples — todos arquivos DE VERDADE, gerados fora deste stub).
+    lerDocumentoVps: async (caminho) => {
+      const nome = caminho.split('/').pop()
+      if (nome === 'SPEC.md') {
+        const texto = '# SPEC — relatório de vendas lento\n\nO relatório de pedidos leva mais de 40s para carregar em homologação com o filtro dos últimos 90 dias.\n'
+        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        return
+      }
+      if (nome === 'PLAN.md') {
+        const texto = '# Plano\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n3. migrar e medir de novo\n4. revisão\n5. consolidar\n'
+        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        return
+      }
+      // A aba VPS da dock abre pelo mesmo caminho (§8) — README.md é o
+      // arquivo que já aparece na listagem genérica de `listarVps` acima.
+      if (nome === 'README.md') {
+        const texto = '# DKT\n\nPortal de pedidos. Laravel + Vue 3 + Inertia.\n'
+        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        return
+      }
+      const fixtures = await fixturesBase64()
+      const base64 = fixtures[nome]
+      if (base64) {
+        // `atob` mede em caracteres UTF-16, mas o base64 aqui só carrega
+        // bytes (0-255) — `.length` do binário decodificado é o tamanho real.
+        emitir({ kind: 'vps-documento', caminho, nome, tamanho: atob(base64).length, base64 })
+      } else {
+        emitir({ kind: 'vps-documento', caminho, nome, tamanho: 0, base64: null, erro: 'esse arquivo não existe' })
+      }
+    },
     // G.13 §7 fase B (docs/G13-PALCO-NO-USO-REAL.md): a quinta aba — o
     // terminal embutido. `abrirTerminal` responde com uma sessão já viva
     // (sem isso o xterm ficaria numa tela em branco na foto) e um prompt

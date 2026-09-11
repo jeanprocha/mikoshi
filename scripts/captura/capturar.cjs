@@ -104,6 +104,51 @@ app.whenReady().then(async () => {
       await foto(win, `${cena}-atividade-selecionada`)
     }
 
+    // G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): DOCUMENTO virou lista (na
+    // coluna esquerda, dentro do Espelho) e clicar num arquivo abre uma aba
+    // do card MIKOSHI — a lista fica de pé na esquerda o tempo todo (só a
+    // coluna do chat troca), então dá para clicar em cada arquivo em
+    // sequência sem voltar à lista entre um e outro. `duble-preload.js`
+    // responde `/home/jean/atividades/<slug>` com SPEC/PLAN e mais um de
+    // cada tipo rico (pdf/docx/imagem/svg), servidos de `./fixtures/`
+    // (arquivos DE VERDADE, não texto inventado).
+    if (linhaLaboratorio) {
+      const abaDocumento = await rectPorTexto(win, 'DOCUMENTO')
+      console.log('espelho:documento', abaDocumento)
+      if (abaDocumento) {
+        await clicar(win, abaDocumento.x + abaDocumento.w / 2, abaDocumento.y + abaDocumento.h / 2)
+        await dormir(500)
+        await foto(win, `${cena}-documento-lista`)
+
+        const abrirArquivoDaLista = async (nomeArquivo, sufixoCena, esperaMs) => {
+          const linha = await rectPorTexto(win, nomeArquivo)
+          console.log('documento:arquivo', nomeArquivo, linha)
+          if (!linha) return
+          await clicar(win, linha.x + linha.w / 2, linha.y + linha.h / 2)
+          await dormir(esperaMs)
+          await foto(win, `${cena}-documento-${sufixoCena}`)
+        }
+
+        await abrirArquivoDaLista('SPEC.md', 'md', 500)
+        // pdf.js (worker + primeira página) e mammoth+DOMPurify (docx) são
+        // `React.lazy` — a primeira abertura de cada tipo espera o chunk
+        // carregar, por isso a folga maior nestas duas.
+        await abrirArquivoDaLista('relatorio.pdf', 'pdf', 2000)
+        await abrirArquivoDaLista('proposta.docx', 'docx', 2000)
+        await abrirArquivoDaLista('captura.png', 'imagem', 600)
+        await abrirArquivoDaLista('diagrama.svg', 'svg', 600)
+
+        // Volta para a conversa (clicar na aba dela, já aberta desde o
+        // boot) — sem isto o campo de texto do rodapé (step de baixo)
+        // continuaria escondido atrás da última aba de documento.
+        const abaConversa = await rectPorTexto(win, 'Coluna zerada no pedido da DKT')
+        if (abaConversa) {
+          await clicar(win, abaConversa.x + abaConversa.w / 2, abaConversa.y + abaConversa.h / 2)
+          await dormir(300)
+        }
+      }
+    }
+
     const permitir = await rectPorTexto(win, 'PERMITIR')
     console.log('permitir', permitir)
     if (permitir) {
@@ -173,6 +218,29 @@ app.whenReady().then(async () => {
       await clicar(win, iconeVps.x + iconeVps.w / 2, iconeVps.y + iconeVps.h / 2)
       await dormir(400)
       await foto(win, `${cena}-dock-vps`)
+
+      // G.13 §8 (docs/G13-PALCO-NO-USO-REAL.md §8): "a aba VPS da dock abre
+      // arquivo pelo mesmo caminho [que DOCUMENTO], em vez do visualizador
+      // estreito de hoje" — clica um arquivo da listagem (README.md, sempre
+      // presente na resposta sintética de `listarVps`) e confirma que abre
+      // como aba do card MIKOSHI, com a dock VPS ainda aberta ao lado.
+      const linhaReadme = await rectPorTexto(win, 'README.md')
+      console.log('vps:readme', linhaReadme)
+      if (linhaReadme) {
+        await clicar(win, linhaReadme.x + linhaReadme.w / 2, linhaReadme.y + linhaReadme.h / 2)
+        await dormir(500)
+        await foto(win, `${cena}-dock-vps-documento`)
+
+        // Volta ao chat (mesmo motivo do bloco DOCUMENTO, acima): sem isto o
+        // campo de texto do rodapé (step de baixo) ficaria escondido atrás
+        // da aba de documento para o resto da captura.
+        const abaConversa = await rectPorTexto(win, 'Coluna zerada no pedido da DKT')
+        if (abaConversa) {
+          await clicar(win, abaConversa.x + abaConversa.w / 2, abaConversa.y + abaConversa.h / 2)
+          await dormir(300)
+        }
+      }
+
       await clicar(win, iconeVps.x + iconeVps.w / 2, iconeVps.y + iconeVps.h / 2)
       await dormir(200)
     }

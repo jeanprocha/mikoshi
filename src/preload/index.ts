@@ -107,6 +107,9 @@ const mikoshi: MikoshiApi = {
   lerArquivoVps: (caminho) => {
     ipcRenderer.send('vps:ler', caminho)
   },
+  lerDocumentoVps: (caminho) => {
+    ipcRenderer.send('vps:ler-documento', caminho)
+  },
   listarConversas: () => {
     ipcRenderer.send('conversas:listar')
   },

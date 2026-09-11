@@ -370,7 +370,7 @@ Uma gaveta lateral **dentro** do card MIKOSHI, à direita da conversa — não u
 - **conversas:** a lista de conversas do SDK, com grupos e abas para alternar.
 - **O AGORA:** o estado dela agora (LED na cor do fio, `há mm:ss`, a instrução da fase ou o rótulo de status) e todos os controles que antes se espalhavam pelo cabeçalho — ouvindo, falando, dispositivo, nova conversa, fechar. A chave `interromper` aparece aqui quando algo está rodando.
 - **AVISOS:** só lembrete, aviso da Arquiteta e erro — com hora, LED dourado para lembrete e vermelho para erro. Ruído de sistema não entra.
-- **VPS:** o explorador de arquivos da VPS, só leitura: atalhos `projetos`/`atividades`/`backlog`, caminho clicável, lista com tamanho e data, e o visualizador. Nunca mostra `.ssh`, `.gnupg`, chaves ou tokens. Só existe no app local, nunca na mesa.
+- **VPS:** o explorador de arquivos da VPS, só leitura: atalhos `projetos`/`atividades`/`backlog`, caminho clicável, lista com tamanho e data. Clicar num arquivo abre uma aba de documento no card (ver Abas de Documento). Nunca mostra `.ssh`, `.gnupg`, chaves ou tokens. Só existe no app local, nunca na mesa.
 - **terminal:** duas opções internas lado a lado, `local` (PowerShell do PC) e `vps` (`ssh` para a VPS), cada uma com um LED (verde viva, apagado nunca aberta/encerrada, vermelho erro). Cada uma é um terminal de verdade (xterm.js sobre um pseudo-terminal no processo principal), pintado com os tokens da ilha sobre fundo Mostrador, e fica montada ao trocar de opção para não perder a rolagem. Rodapé em pin com `shell local`/`ssh · vps` e a chave de perigo `encerrar`; encerrada, `abrir de novo`. É a única aba mais larga que 340px: `min(720px, 58%)` do card, porque um terminal com 40 colunas não serve. Fechar a aba não mata a sessão; fechar a sessão ou o app, sim. Só no app local; nada do que passa por ali vai para o log ou para a mesa.
 
 ### Vitrine
@@ -409,6 +409,15 @@ O único ponto de brilho verdadeiro do sistema — 8px, circular, apagado (borda
 A fala do Jean ganha o balão — ciano a 14% de fundo, borda ciano a 28%, raio 12px com o canto inferior direito quebrado a 4px (`12px 12px 4px 12px`), alinhado à direita, até 78% de largura. Quando a fala veio por voz, carrega o ícone de microfone desenhado. Embaixo, alinhado à direita, o pin com dia e hora (`hoje 07:15`).
 
 A resposta dela ganha, desde o G.13, um **bloco de fala** (`.mk-fala-bloco`) — e não um balão: fundo Cartão (`#141416`), borda de painel, raio 6 (Painel), padding 10/14, sem rabicho, sem sombra, sem cor. É prosa num painel pequeno, não bolha de aplicativo de chat. O rodapé do bloco é o pin: `dia hora · modelo · o que ela usou (em linguagem humana: "pesquisou no Google", "cabine navegar") · duração`.
+
+### Abas de Documento
+
+Um documento aberto (da aba DOCUMENTO da atividade ou da aba VPS da dock) vira uma aba no cabeçalho do card MIKOSHI, na mesma fileira das abas de conversa: ícone do tipo, nome em mono truncado, `title` com o caminho inteiro e `×`. A aba ativa troca a área das mensagens e o rodapé de entrada pelo visualizador; a dock continua ao lado, e clicar numa conversa volta ao chat. Abrir de novo um documento já aberto só foca a aba dele. As abas não sobrevivem a fechar o app.
+
+- **Cabeçalho do visualizador:** o caminho em pin, o tamanho e a chave `atualizar`.
+- **Por tipo:** Markdown com o desenho da fala dela (coluna `max-w-3xl`); texto, código e `html` em mono sobre Mostrador (html sempre como código-fonte, nunca renderizado); `json` indentado; `csv` em tabela mono 11px com cabeçalho fixo; imagem e `svg` como `<img>` sobre xadrez discreto (o svg nunca entra inline); `pdf` em páginas brancas desenhadas sob demanda; `docx` convertido e limpo, com a tipografia de prosa da ilha, listas com marcador e tabela com borda de painel; o resto, um cartão "sem visualizador para este tipo ainda".
+- **Tetos:** texto até 2 MB, binário até 20 MB; acima disso, um cartão com o tamanho.
+- A aba DOCUMENTO da esquerda é só a lista (SPEC, PLAN e histórico primeiro); nada é desenhado nela.
 
 ### Ícones
 

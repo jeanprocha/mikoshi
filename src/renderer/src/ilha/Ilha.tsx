@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import App from '../App'
 import Vitrine from './Vitrine'
 import Ajustes from './Ajustes'
@@ -9,6 +9,8 @@ import PainelAgora from './PainelAgora'
 import PainelAvisos from './PainelAvisos'
 import ExploradorVps from './vps/ExploradorVps'
 import PainelTerminal from './terminal/PainelTerminal'
+import { ContextoAbrirDocumento } from './documentos/contextoDocumentos'
+import VisualizadorDocumento from './documentos/VisualizadorDocumento'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
@@ -107,6 +109,42 @@ export default function Ilha(): React.JSX.Element {
   const transporte = useTransporte()
   const cabine = useCabineMiniatura()
   const zonaRef = useRef<HTMLDivElement>(null)
+
+  // --- Abas de documento (G.13 §8, docs/G13-PALCO-NO-USO-REAL.md §8) ---
+  // O estado mora aqui (não em App.tsx, que também serve a mesa) porque só
+  // a Ilha tem os canais da VPS para montar o visualizador. `abrirDocumento`
+  // desce por Context (`ContextoAbrirDocumento`) para a lista DOCUMENTO
+  // (`Espelho.tsx`) e o explorador da dock (`vps/ExploradorVps.tsx`) — os
+  // dois são IRMÃOS de `App.tsx` aqui embaixo, não descendentes dele; o
+  // resto (lista de abas, qual está ativa, o visualizador já montado) desce
+  // para `App.tsx` como prop `documentos`, no mesmo molde de `dock`.
+  const [documentosAbertos, setDocumentosAbertos] = useState<
+    Array<{ caminho: string; nome: string }>
+  >([])
+  const [documentoAtivo, setDocumentoAtivo] = useState<string | null>(null)
+
+  const abrirDocumento = useCallback((caminho: string, nome: string) => {
+    // Abrir um já aberto só foca (§8) — nunca duplica a aba.
+    setDocumentosAbertos((prev) =>
+      prev.some((d) => d.caminho === caminho) ? prev : [...prev, { caminho, nome }]
+    )
+    setDocumentoAtivo(caminho)
+  }, [])
+
+  function focarDocumento(caminho: string): void {
+    setDocumentoAtivo(caminho)
+  }
+
+  function fecharDocumento(caminho: string): void {
+    setDocumentosAbertos((prev) => prev.filter((d) => d.caminho !== caminho))
+    // Fechar a ATIVA volta para a conversa (§8); fechar outra aba não mexe
+    // em qual está em foco.
+    setDocumentoAtivo((atual) => (atual === caminho ? null : atual))
+  }
+
+  function voltarParaConversa(): void {
+    setDocumentoAtivo(null)
+  }
 
   // A miniatura da cabine no palco (docs/G9-CABINE.md §4 9.3): a vitrine
   // já cuida do próprio ciclo (monta/desmonta com o hover); o palco precisa
@@ -226,6 +264,7 @@ export default function Ilha(): React.JSX.Element {
   const temTrilho = vitrine.pendencias.length > 0
 
   return (
+    <ContextoAbrirDocumento.Provider value={abrirDocumento}>
     <div className="ilha-raiz">
       <div
         ref={zonaRef}
@@ -318,6 +357,7 @@ export default function Ilha(): React.JSX.Element {
               trabalho={trabalho}
               mostrarVps={false}
               mostrarAssumir={false}
+              mostrarListaDocumentos
             />
           </div>
         )}
@@ -378,9 +418,31 @@ export default function Ilha(): React.JSX.Element {
               // mesmo motivo de `vps` acima — a mesa não recebe esta prop.
               terminal: <PainelTerminal />
             }}
+            // G.13 §8: as abas de documento do card MIKOSHI — a lista e a
+            // ativa vêm do estado desta função; o visualizador em si
+            // (`VisualizadorDocumento`) só é montado com uma aba ativa, e só
+            // ele fala com o canal `vps:ler-documento`. A mesa não recebe
+            // esta prop: sem os canais da VPS, não tem como abrir nada.
+            documentos={{
+              abertos: documentosAbertos,
+              ativo: documentoAtivo,
+              onFocar: focarDocumento,
+              onFechar: fecharDocumento,
+              onVoltarConversa: voltarParaConversa,
+              conteudo: documentoAtivo && (
+                <VisualizadorDocumento
+                  caminho={documentoAtivo}
+                  nome={
+                    documentosAbertos.find((d) => d.caminho === documentoAtivo)?.nome ??
+                    documentoAtivo
+                  }
+                />
+              )
+            }}
           />
         </div>
       </div>
     </div>
+    </ContextoAbrirDocumento.Provider>
   )
 }

@@ -1,6 +1,6 @@
 /** Funções puras de formatação para a aba VPS — sem estado, fáceis de testar isoladas. */
 
-/** `2048` → `"2 KB"`; `900` → `"900 B"`. Só até MB — nada na VPS que passa por aqui é maior que o teto de leitura (512 KB) ou uma listagem de pasta. */
+/** `2048` → `"2 KB"`; `900` → `"900 B"`; qualquer coisa maior vira MB com uma casa decimal — cobre a listagem (sem teto) e a leitura de documento (G.13 §8, até 20 MB de binário). Reaproveitada por `ilha/documentos/` — não é exclusiva da aba VPS apesar do comentário do arquivo. */
 export function tamanhoLegivel(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '—'
   if (bytes < 1024) return `${bytes} B`
@@ -16,8 +16,3 @@ export function dataCurta(modificadoEm: string): string {
   return `${dia}/${mes} ${hora}:${minuto}`
 }
 
-/** O último segmento de um caminho POSIX — `"/home/jean/projetos/dkt"` → `"dkt"`. */
-export function nomeBase(caminho: string): string {
-  const partes = caminho.split('/').filter(Boolean)
-  return partes[partes.length - 1] ?? caminho
-}
