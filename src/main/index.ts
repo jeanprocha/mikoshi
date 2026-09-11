@@ -196,9 +196,24 @@ function createWindow(): void {
     e.preventDefault()
   })
 
+  // Só http(s) e mailto saem para o navegador: `shell.openExternal` aceita
+  // qualquer esquema (file:, ms-msdt: e afins abrem programa no Windows), e o
+  // que chega aqui pode vir de texto que ninguém revisou — a resposta dela ou,
+  // desde o G.13, um .md qualquer lido da VPS.
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^(https?:|mailto:)/i.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+
+  // Um link comum clicado no conteúdo (sem target) navegaria a PRÓPRIA janela
+  // da ilha para fora — e essa janela carrega o preload com `window.mikoshi`,
+  // ou seja, uma página externa ganharia o IPC da Mikoshi. Nada navega esta
+  // janela: o link abre no navegador. Âncora na mesma página segue livre.
+  mainWindow.webContents.on('will-navigate', (evento, url) => {
+    const atual = mainWindow?.webContents.getURL() ?? ''
+    if (url.split('#')[0] === atual.split('#')[0]) return
+    evento.preventDefault()
+    if (/^(https?:|mailto:)/i.test(url)) void shell.openExternal(url)
   })
 
   // Sem isto, um crash do console é invisível: a janela some, e o log não
