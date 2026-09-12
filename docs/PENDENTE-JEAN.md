@@ -52,7 +52,7 @@ Isso é contrato do projeto, não esquecimento: `~/Mikoshi/persona.md` e `/home/
 
   Mostra seção por seção o que a semente tem e o seu arquivo vivo não tem, sem alterar nada. Depois de olhar, `npm run persona -- --aplicar` acrescenta só o que falta, faz backup antes, e **nunca toca no que você editou** (seção que existe nos dois com texto diferente aparece no diff e fica como está, porque a decisão é sua). Sem isso, o backchannel continua mudo e a personalidade nova não vale.
 - [x] **O contrato recortado** → aplicado em `/home/jean/metodologia.md` na VPS em 2026-09-11 (backup em `~/metodologia.md.bak-2026-09-11`), com o ok do Jean; a semente em `~/mikoshi-ponte/metodologia.md` está igual ao vivo. `node scripts/contar-instrucoes.mjs --diff-vps` deve sair limpo (tirando fim de linha).
-- [ ] **Aplicar na VPS a metodologia com a regra "antes da pedida, só o que a pedida exige" (G.17 §J.4):** `ponte/metodologia.md` é a semente; o vivo `/home/jean/metodologia.md` muda só com o seu ok, com backup `~/metodologia.md.bak-<data>` — me diga "ok" e eu aplico.
+- [x] **Aplicar na VPS a metodologia com a regra "antes da pedida, só o que a pedida exige" (G.17 §J.4)** — feito 2026-09-12 com o ok do Jean; backup `~/metodologia.md.bak-2026-09-12-d`, hash conferido igual à semente: `ponte/metodologia.md` é a semente; o vivo `/home/jean/metodologia.md` muda só com o seu ok, com backup `~/metodologia.md.bak-<data>` — me diga "ok" e eu aplico.
 
 ## 4. Contas, chaves e domínio
 
