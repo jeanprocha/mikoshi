@@ -22,6 +22,11 @@
  *  4. `mudouDeAtividade` (G.17 §J.1, docs/G17-DECISOES-NA-CONVERSA.md §J.1) —
  *     slugs diferentes é troca de atividade; mesmo slug não é; `antes`/
  *     `depois` nulo ou sem `slug` (JSONL antigo) nunca é troca.
+ *  5. `eventosDeAtividadeFechada` (G.18, docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md
+ *     §1.3) — `concluidaEm` válido gera o evento de fechamento no FIM da
+ *     lista; `estado: 'cancelada'` vira `cancelada`, qualquer outro vira
+ *     `concluida`; `concluidaEm` null/inválido não gera evento nenhum; sem
+ *     `historico` (ou sem `dataBase`) sobra só o evento de fechamento.
  *
  * Rode com `npm run test:linha-do-tempo`.
  */
@@ -49,9 +54,8 @@ function bundlar(entrada, nome) {
   return outfile
 }
 
-const { diferencaDeResumos, eventosDoHistorico, mesclar, mudouDeAtividade } = await import(
-  pathToFileURL(bundlar('src/main/linhaDoTempo.ts', 'linha-do-tempo')).href
-)
+const { diferencaDeResumos, eventosDoHistorico, mesclar, mudouDeAtividade, eventosDeAtividadeFechada } =
+  await import(pathToFileURL(bundlar('src/main/linhaDoTempo.ts', 'linha-do-tempo')).href)
 
 let falhas = 0
 function ok(condicao, descricao) {
@@ -359,6 +363,66 @@ console.log('\n4. mudouDeAtividade — G.17 §J.1: a linha do tempo é DA ATIVID
     mudouDeAtividade(resumoComSlug('dkt-2026-09-12-numeracao'), resumo('executando')) === false,
     '"depois" sem slug (JSONL antigo): idem'
   )
+}
+
+// =============================================================================
+console.log('\n5. eventosDeAtividadeFechada — G.18 §1.3: a linha do tempo de uma atividade do backlog')
+// =============================================================================
+{
+  const HISTORICO_CURTO = `## Só uma anotação (00:10)
+
+Corpo da anotação.
+`
+  const dataBase = '2026-09-11'
+
+  const comConcluida = eventosDeAtividadeFechada(
+    HISTORICO_CURTO,
+    dataBase,
+    'concluida',
+    '2026-09-11T05:00:00.000Z'
+  )
+  ok(comConcluida.length === 2, `historico + fechamento: 2 eventos — achou ${comConcluida.length}`)
+  ok(
+    comConcluida[comConcluida.length - 1].tipo === 'concluida' &&
+      comConcluida[comConcluida.length - 1].texto === 'atividade concluída',
+    `o evento de fechamento vem no FIM da lista — "${comConcluida[comConcluida.length - 1]?.tipo}"`
+  )
+  ok(
+    comConcluida[comConcluida.length - 1].em === Date.parse('2026-09-11T05:00:00.000Z'),
+    'o "em" do fechamento é o concluidaEm parseado, não a hora do historico'
+  )
+
+  const comCancelada = eventosDeAtividadeFechada(
+    '',
+    null,
+    'cancelada',
+    '2026-09-11T05:00:00.000Z'
+  )
+  ok(
+    comCancelada.length === 1 && comCancelada[0].tipo === 'cancelada',
+    `estado "cancelada": vira o evento "cancelada" — achou "${comCancelada[0]?.tipo}"`
+  )
+
+  const semConcluidaEm = eventosDeAtividadeFechada(HISTORICO_CURTO, dataBase, 'concluida', null)
+  ok(
+    semConcluidaEm.length === 1 && semConcluidaEm[0].tipo === 'anotacao',
+    'concluidaEm null: nenhum evento de fechamento — só o que o historico trouxe'
+  )
+
+  const concluidaEmInvalido = eventosDeAtividadeFechada(HISTORICO_CURTO, dataBase, 'concluida', 'não é uma data')
+  ok(
+    concluidaEmInvalido.length === 1 && concluidaEmInvalido[0].tipo === 'anotacao',
+    'concluidaEm que não parseia: idem, nenhum evento de fechamento'
+  )
+
+  const semHistorico = eventosDeAtividadeFechada('', null, 'concluida', '2026-09-11T05:00:00.000Z')
+  ok(
+    semHistorico.length === 1 && semHistorico[0].tipo === 'concluida',
+    'sem historico (e sem dataBase): sobra só o evento de fechamento'
+  )
+
+  const semHistoricoNemFechamento = eventosDeAtividadeFechada('', null, 'concluida', null)
+  ok(semHistoricoNemFechamento.length === 0, 'sem historico e sem concluidaEm: lista vazia')
 }
 
 rmSync(dir, { recursive: true, force: true })

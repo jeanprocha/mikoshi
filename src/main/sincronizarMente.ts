@@ -284,8 +284,21 @@ export async function sincronizarMente(opts: {
   host: string
   memoriaRemota: string
   personaRemotaDir: string
+  /**
+   * G.19 (docs/G19-ASSUNTOS.md §1.3) — o par `~/Mikoshi/assuntos` ↔
+   * `~/mikoshi-conversa/assuntos`, mesmo mecanismo de memória/persona.
+   * Opcional: ausente (ou só um dos dois) não sincroniza assuntos — é o que
+   * deixa a assinatura de quem já chama esta função sem os dois campos novos
+   * intacta, e cobre o caso de hoje (só o PC escreve; a VPS ainda não lê).
+   */
+  assuntosLocal?: string
+  assuntosRemota?: string
   log?: LogSincronizacao
-}): Promise<{ memoria: ResultadoSincronizacao; persona: ResultadoSincronizacao }> {
+}): Promise<{
+  memoria: ResultadoSincronizacao
+  persona: ResultadoSincronizacao
+  assuntos?: ResultadoSincronizacao
+}> {
   const memoria = await sincronizar(
     ladoDiretorio('local:memoria', opts.memoriaLocal),
     ladoRemoto('vps:memoria', opts.host, opts.memoriaRemota),
@@ -296,7 +309,13 @@ export async function sincronizarMente(opts: {
     ladoRemoto('vps:persona', opts.host, opts.personaRemotaDir, ['persona.md']),
     opts.log
   )
-  return { memoria, persona }
+  if (!opts.assuntosLocal || !opts.assuntosRemota) return { memoria, persona }
+  const assuntos = await sincronizar(
+    ladoDiretorio('local:assuntos', opts.assuntosLocal),
+    ladoRemoto('vps:assuntos', opts.host, opts.assuntosRemota),
+    opts.log
+  )
+  return { memoria, persona, assuntos }
 }
 
 /**

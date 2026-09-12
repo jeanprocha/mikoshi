@@ -68,6 +68,13 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // montado, então não há texto de modelo cru no shell.
   'mcp__mikoshi__historico_do_projeto',
   'mcp__mikoshi__ler_atividade',
+  // Assuntos (G.19, docs/G19-ASSUNTOS.md): só escrevem em ~/Mikoshi/assuntos/ —
+  // fora de qualquer repo, e o fechamento chama o Haiku para resumir, nunca um comando.
+  'mcp__mikoshi__abrir_assunto',
+  'mcp__mikoshi__fechar_assunto',
+  'mcp__mikoshi__memoria_da_categoria',
+  'mcp__mikoshi__renomear_assunto',
+  'mcp__mikoshi__mover_assunto',
   // Só envia um sinal de parada — nunca escreve nem executa nada.
   'mcp__mikoshi__interromper_trabalho',
   // Escreve só em ~/Mikoshi/projetos/; a sessão remota que ela orquestra já

@@ -24,8 +24,14 @@ function lerDoLocalStorage(): TamanhosPalco {
  * MESMO objeto no `localStorage`; se cada instância gravasse o próprio
  * estado inteiro, a mais recente apagaria um campo que a outra tinha acabado
  * de mudar (a esquerda salvando por cima de um `dock` que o Jean tinha
- * acabado de arrastar, por exemplo). Reler antes de escrever evita a corrida. */
-function salvarCampo(campo: CampoPalco, valor: TamanhosPalco[CampoPalco]): void {
+ * acabado de arrastar, por exemplo). Reler antes de escrever evita a corrida.
+ *
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1): genérico em
+ * `keyof TamanhosPalco`, não mais só `CampoPalco` — `esquerdaRecolhida`
+ * (um booleano, não um campo com alça/limites) grava pelo MESMO caminho de
+ * releitura, `alternarRecolhida` abaixo.
+ */
+function salvarCampo<K extends keyof TamanhosPalco>(campo: K, valor: TamanhosPalco[K]): void {
   try {
     const atual = lerDoLocalStorage()
     const proximo = { ...atual, [campo]: valor }
@@ -56,6 +62,13 @@ export function usePalcoRedimensionavel(): {
   aoArrastar: (campo: CampoPalco, valorBrutoPx: number) => void
   aoSoltar: (campo: CampoPalco) => void
   aoRedefinir: (campo: CampoPalco) => void
+  /** G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1) — atalho para
+   * `tamanhos.esquerdaRecolhida`: a dock lateral de atividade está no
+   * trilho de 44px (`true`) ou expandida (`false`, o padrão). */
+  recolhida: boolean
+  /** Alterna `esquerdaRecolhida` e grava na hora (não há "arrasto" para
+   * segurar até soltar — é um clique só). */
+  alternarRecolhida: () => void
 } {
   const [tamanhos, setTamanhos] = useState<TamanhosPalco>(lerDoLocalStorage)
   const [arrastando, setArrastando] = useState<CampoPalco | null>(null)
@@ -81,5 +94,21 @@ export function usePalcoRedimensionavel(): {
     })
   }, [])
 
-  return { tamanhos, arrastando, aoArrastar, aoSoltar, aoRedefinir }
+  const alternarRecolhida = useCallback((): void => {
+    setTamanhos((prev) => {
+      const proximo = !prev.esquerdaRecolhida
+      salvarCampo('esquerdaRecolhida', proximo)
+      return { ...prev, esquerdaRecolhida: proximo }
+    })
+  }, [])
+
+  return {
+    tamanhos,
+    arrastando,
+    aoArrastar,
+    aoSoltar,
+    aoRedefinir,
+    recolhida: tamanhos.esquerdaRecolhida,
+    alternarRecolhida
+  }
 }

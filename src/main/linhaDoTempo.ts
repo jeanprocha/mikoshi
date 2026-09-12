@@ -240,3 +240,41 @@ export function mudouDeAtividade(antes: ResumoAtividade, depois: ResumoAtividade
   if (typeof antes.slug !== 'string' || typeof depois.slug !== 'string') return false
   return antes.slug !== depois.slug
 }
+
+/**
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3) — a linha do tempo de uma
+ * atividade FECHADA (do backlog), para o seletor da dock lateral: sem JSONL
+ * (a sessão já acabou) e sem nó `agora`, só o que sobrevive em disco —
+ * `historico.md` e o `atividade.json` da pasta.
+ *
+ * `eventosDoHistorico(historico, dataBase)` quando há `dataBase` (a data da
+ * PASTA, extraída do slug por quem chama — `dataDoSlug`, trabalho.ts); sem
+ * ela, nenhuma anotação tem como ganhar hora (o cabeçalho só carrega
+ * `hh:mm`), então esta função não inventa uma data e devolve só o
+ * fechamento. Mais um evento `concluida`/`cancelada` (`estado === 'cancelada'`
+ * decide qual) no instante `concluidaEm`, só quando essa string PARSEIA
+ * (`Date.parse`) — `concluidaEm` ausente ou inválido não produz evento
+ * nenhum, mesma régua de "nunca inventar fato" do resto deste arquivo.
+ *
+ * Passa por `mesclar` como as outras fontes — o evento de fechamento cai no
+ * lugar certo da ordem (normalmente no FIM, por ser o último acontecimento
+ * da atividade) e nunca duplica se `pedirLinhaDoTempo` (trabalho.ts) chamar
+ * de novo com os mesmos dados.
+ */
+export function eventosDeAtividadeFechada(
+  historico: string,
+  dataBase: string | null,
+  estado: string,
+  concluidaEm: string | null
+): EventoDaLinhaDoTempo[] {
+  const eventosHistorico = dataBase ? eventosDoHistorico(historico, dataBase) : []
+  const em = concluidaEm ? Date.parse(concluidaEm) : NaN
+  const eventoFechamento: EventoDaLinhaDoTempo[] = Number.isFinite(em)
+    ? [
+        estado === 'cancelada'
+          ? { tipo: 'cancelada' as const, em, texto: 'atividade cancelada' }
+          : { tipo: 'concluida' as const, em, texto: 'atividade concluída' }
+      ]
+    : []
+  return mesclar(eventosHistorico, eventoFechamento)
+}

@@ -112,8 +112,30 @@ const mikoshi: MikoshiApi = {
   pedirEspelhoTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:pedir-espelho', apelido)
   },
-  pedirLinhaDoTempo: (apelido) => {
-    ipcRenderer.send('trabalho:pedir-linha-do-tempo', apelido)
+  pedirLinhaDoTempo: (apelido, slug) => {
+    ipcRenderer.send('trabalho:pedir-linha-do-tempo', slug ? { apelido, slug } : apelido)
+  },
+  pedirBacklog: () => {
+    ipcRenderer.send('trabalho:pedir-backlog')
+  },
+  // G.19 (docs/G19-ASSUNTOS.md §2.5): os seis canais da barra ASSUNTOS.
+  listarAssuntos: () => {
+    ipcRenderer.send('assuntos:listar')
+  },
+  abrirAssunto: (id) => {
+    ipcRenderer.send('assuntos:abrir', id)
+  },
+  fecharAssunto: (id) => {
+    ipcRenderer.send('assuntos:fechar', id)
+  },
+  criarAssunto: (categoria, titulo) => {
+    ipcRenderer.send('assuntos:criar', { categoria, titulo })
+  },
+  renomearAssunto: (id, titulo) => {
+    ipcRenderer.send('assuntos:renomear', { id, titulo })
+  },
+  moverAssunto: (id, categoria) => {
+    ipcRenderer.send('assuntos:mover', { id, categoria })
   },
   interromperTrabalho: (apelido) => {
     ipcRenderer.send('trabalho:interromper', apelido)

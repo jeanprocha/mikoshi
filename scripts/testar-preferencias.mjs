@@ -1,26 +1,34 @@
 #!/usr/bin/env node
 /**
  * TESTE SECO das preferências CONVERSA (G.14 onda 3, docs/G14-AUDITORIA.md
- * §11; docs/G14-REVISAO-DO-FRONTEND.md §2 item 7) — `src/main/preferencias.ts`.
- * Só a lógica PURA (leitura/escrita de `~/Mikoshi/preferencias.json` numa
- * pasta TEMPORÁRIA, nunca a de verdade, e a precedência das env vars), sem
- * subir o Electron — isso fica para o Jean testar no app, ver o roteiro no
- * fim de docs/G14-REVISAO-DO-FRONTEND.md.
+ * §11; docs/G14-REVISAO-DO-FRONTEND.md §2 item 7) e, desde G.19
+ * (docs/G19-ASSUNTOS.md §2.7), dos três números de ASSUNTOS — tudo em
+ * `src/main/preferencias.ts`. Só a lógica PURA (leitura/escrita de
+ * `~/Mikoshi/preferencias.json` numa pasta TEMPORÁRIA, nunca a de verdade, e
+ * a precedência das env vars), sem subir o Electron — isso fica para o Jean
+ * testar no app, ver o roteiro no fim de docs/G14-REVISAO-DO-FRONTEND.md.
  *
  * O que prova, em ordem:
  *  1. Arquivo ausente → `PreferenciasService.atual()` devolve o padrão
- *     (`{ versao: 1, modelo: 'auto', especulacao: true, backchannel: true }`).
+ *     (`versao: 2`, os três de assuntos, e `modelo/especulacao/backchannel`
+ *     de sempre).
  *  2. `definir()` grava no disco — uma instância NOVA, apontando para o
  *     MESMO caminho, lê o que a primeira gravou (não é só cache em memória).
  *  3. `definir()` parcial: só o campo passado muda; os outros ficam como
- *     estavam (mesmo depois de várias chamadas em sequência).
+ *     estavam (mesmo depois de várias chamadas em sequência) — inclusive os
+ *     três de assuntos.
  *  4. Arquivo corrompido (JSON quebrado) → cai no padrão inteiro, sem lançar.
  *  5. Arquivo com um campo de tipo errado → só AQUELE campo cai no padrão;
  *     os vizinhos válidos são preservados (migração campo a campo, não
  *     tudo-ou-nada).
- *  6. Arquivo com `versao` diferente de 1, mas campos válidos → os campos
+ *  6. Arquivo com `versao` diferente de 2, mas campos válidos → os campos
  *     válidos são aproveitados mesmo assim (migração é por CAMPO, não trava
  *     no número da versão — decisão registrada no comentário de `migrar()`).
+ *  6b. Migração de verdade v1 → v2: um arquivo de versão 1 (sem os três
+ *      campos de assuntos) preserva modelo/especulacao/backchannel e ganha
+ *      os três novos no padrão.
+ *  6c. Faixas dos três números de assuntos (1–5, 2–120, 1–60): dentro da
+ *      faixa é preservado, fora cai no padrão daquele campo, fração trunca.
  *  7. Precedência das env vars: `MIKOSHI_MODEL`/`MIKOSHI_ESPECULACAO`/
  *     `MIKOSHI_BACKCHANNEL` definidas vencem a preferência gravada;
  *     ausentes, a preferência gravada vale; `camposTravadosPorEnv()` bate
@@ -69,7 +77,15 @@ function ok(condicao, descricao) {
 const dirDados = mkdtempSync(join(DIST_TESTE, 'dados-'))
 const caminho = join(dirDados, 'preferencias.json')
 
-const PADRAO = { versao: 1, modelo: 'auto', especulacao: true, backchannel: true }
+const PADRAO = {
+  versao: 2,
+  assuntosAbertosMax: 3,
+  assuntoOciosoMin: 10,
+  assuntosRecentesDias: 7,
+  modelo: 'auto',
+  especulacao: true,
+  backchannel: true
+}
 
 console.log('\n1. arquivo ausente → padrão')
 {
@@ -85,11 +101,12 @@ console.log('\n2. definir() grava — uma instância NOVA lê o que a primeira g
   ok(resultado.modelo === 'opus', 'definir() devolve o novo estado')
   ok(existsSync(caminho), 'o arquivo foi criado')
   const bruto = JSON.parse(readFileSync(caminho, 'utf8'))
-  ok(bruto.modelo === 'opus' && bruto.versao === 1, 'o JSON gravado tem o campo certo e versao:1')
+  ok(bruto.modelo === 'opus' && bruto.versao === 2, 'o JSON gravado tem o campo certo e versao:2')
 
   const svc2 = new PreferenciasService(caminho)
   ok(svc2.atual().modelo === 'opus', 'uma instância nova, mesmo caminho, lê "opus" do disco')
   ok(svc2.atual().especulacao === true, 'os campos não tocados continuam no padrão')
+  ok(svc2.atual().assuntosAbertosMax === 3, 'assuntosAbertosMax não tocado continua no padrão (3)')
 }
 
 console.log('\n3. definir() parcial — só o campo passado muda')
@@ -107,6 +124,18 @@ console.log('\n3. definir() parcial — só o campo passado muda')
   ok(
     final.modelo === 'sonnet' && final.especulacao === false && final.backchannel === false,
     'as três chamadas parciais em sequência não se apagam umas às outras'
+  )
+
+  svc.definir({ assuntosAbertosMax: 5 })
+  svc.definir({ assuntoOciosoMin: 20 })
+  const comAssuntos = svc.atual()
+  ok(
+    comAssuntos.assuntosAbertosMax === 5 && comAssuntos.assuntoOciosoMin === 20 && comAssuntos.assuntosRecentesDias === 7,
+    'os três de assuntos aceitam set parcial cada um, sem apagar os vizinhos'
+  )
+  ok(
+    comAssuntos.modelo === 'sonnet' && comAssuntos.especulacao === false && comAssuntos.backchannel === false,
+    'e não apagam o que já estava definido nos campos de CONVERSA'
   )
 }
 
@@ -128,7 +157,15 @@ console.log('\n5. um campo de tipo errado cai no padrão DAQUELE campo, só')
 {
   writeFileSync(
     caminho,
-    JSON.stringify({ versao: 1, modelo: 'haiku', especulacao: 'sim', backchannel: false }),
+    JSON.stringify({
+      versao: 2,
+      assuntosAbertosMax: 4,
+      assuntoOciosoMin: '10',
+      assuntosRecentesDias: 14,
+      modelo: 'haiku',
+      especulacao: 'sim',
+      backchannel: false
+    }),
     'utf8'
   )
   const svc = new PreferenciasService(caminho)
@@ -136,6 +173,9 @@ console.log('\n5. um campo de tipo errado cai no padrão DAQUELE campo, só')
   ok(atual.modelo === 'haiku', 'modelo (válido) é preservado')
   ok(atual.especulacao === true, 'especulacao (string, tipo errado) cai no padrão (true)')
   ok(atual.backchannel === false, 'backchannel (válido) é preservado')
+  ok(atual.assuntosAbertosMax === 4, 'assuntosAbertosMax (válido) é preservado')
+  ok(atual.assuntoOciosoMin === 10, 'assuntoOciosoMin (string, tipo errado) cai no padrão (10)')
+  ok(atual.assuntosRecentesDias === 14, 'assuntosRecentesDias (válido) é preservado')
 }
 
 console.log('\n6. valor de modelo desconhecido cai no padrão; versao diferente não trava a migração')
@@ -147,10 +187,77 @@ console.log('\n6. valor de modelo desconhecido cai no padrão; versao diferente 
   )
   const svc = new PreferenciasService(caminho)
   const atual = svc.atual()
-  ok(atual.versao === 1, 'a versão gravada de volta é sempre 1 (a única que este app entende)')
+  ok(atual.versao === 2, 'a versão gravada de volta é sempre 2 (a única que este app entende)')
   ok(atual.modelo === 'auto', '"gpt-5" não é um ModeloPreferido válido — cai em "auto"')
   ok(atual.especulacao === false, 'especulacao (válida) é aproveitada mesmo com versao:7 no arquivo')
   ok(atual.backchannel === true, 'backchannel (válido) idem — migração é por campo, não por versão')
+  ok(
+    atual.assuntosAbertosMax === 3 && atual.assuntoOciosoMin === 10 && atual.assuntosRecentesDias === 7,
+    'sem os três campos de assuntos no arquivo antigo: caem todos no padrão'
+  )
+}
+
+console.log('\n6b. migração de verdade v1 → v2: preserva modelo/especulacao/backchannel, ganha os três novos no padrão')
+{
+  writeFileSync(
+    caminho,
+    JSON.stringify({ versao: 1, modelo: 'opus', especulacao: false, backchannel: false }),
+    'utf8'
+  )
+  const svc = new PreferenciasService(caminho)
+  const atual = svc.atual()
+  ok(atual.versao === 2, 'versão migrada para 2')
+  ok(
+    atual.modelo === 'opus' && atual.especulacao === false && atual.backchannel === false,
+    'os três campos de v1 são preservados intactos'
+  )
+  ok(
+    atual.assuntosAbertosMax === 3 && atual.assuntoOciosoMin === 10 && atual.assuntosRecentesDias === 7,
+    'os três novos de assuntos nascem no padrão'
+  )
+}
+
+console.log('\n6c. faixas dos três números de assuntos (1–5, 2–120, 1–60)')
+{
+  writeFileSync(
+    caminho,
+    JSON.stringify({
+      versao: 2,
+      assuntosAbertosMax: 0,
+      assuntoOciosoMin: 121,
+      assuntosRecentesDias: 61,
+      modelo: 'auto',
+      especulacao: true,
+      backchannel: true
+    }),
+    'utf8'
+  )
+  let atual = new PreferenciasService(caminho).atual()
+  ok(atual.assuntosAbertosMax === 3, 'assuntosAbertosMax=0 (abaixo de 1): cai no padrão')
+  ok(atual.assuntoOciosoMin === 10, 'assuntoOciosoMin=121 (acima de 120): cai no padrão')
+  ok(atual.assuntosRecentesDias === 7, 'assuntosRecentesDias=61 (acima de 60): cai no padrão')
+
+  writeFileSync(
+    caminho,
+    JSON.stringify({
+      versao: 2,
+      assuntosAbertosMax: 5,
+      assuntoOciosoMin: 2,
+      assuntosRecentesDias: 1,
+      modelo: 'auto',
+      especulacao: true,
+      backchannel: true
+    }),
+    'utf8'
+  )
+  atual = new PreferenciasService(caminho).atual()
+  ok(atual.assuntosAbertosMax === 5, 'assuntosAbertosMax=5 (limite de cima): preservado')
+  ok(atual.assuntoOciosoMin === 2, 'assuntoOciosoMin=2 (limite de baixo): preservado')
+  ok(atual.assuntosRecentesDias === 1, 'assuntosRecentesDias=1 (limite de baixo): preservado')
+
+  const svcFracao = new PreferenciasService(caminho)
+  svcFracao.definir({ assuntosAbertosMax: 3.9 })
+  ok(svcFracao.atual().assuntosAbertosMax === 3, 'fração trunca (3.9 → 3), não arredonda')
 }
 
 console.log('\n7. sem env, a preferência gravada é a que vale')

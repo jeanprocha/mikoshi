@@ -35,8 +35,14 @@
   // não desenha mais nada na tela para a dkt (o card só mostra o pin na
   // linha de quem também está ao vivo, nunca uma linha própria sem LED).
   const parametroMapeadas = new URLSearchParams(location.search).get('mapeadas') === '1'
+  // G.19 (docs/G19-ASSUNTOS.md §2.7): `Preferencias` subiu para `versao: 2`
+  // com os três números da barra ASSUNTOS — mesmos padrões do contrato
+  // (`src/shared/types.ts`): 3 abertos, 10 min de ócio, 7 dias de recentes.
   let preferenciasAtuais = {
-    versao: 1,
+    versao: 2,
+    assuntosAbertosMax: 3,
+    assuntoOciosoMin: 10,
+    assuntosRecentesDias: 7,
     modelo: modeloTravadoPorEnv ? 'sonnet' : 'auto',
     especulacao: true,
     backchannel: true
@@ -115,6 +121,167 @@
     return fixturesCache
   }
 
+  // G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.2/§1.4) — o backlog
+  // sintético para a captura headless da dock lateral de atividade:
+  // 2 projetos (dkt, laboratorio), 3 dias, 5 itens, uma cancelada — já na
+  // ordem que o main devolveria (mais recente primeiro; o front SÓ filtra,
+  // nunca reordena, ver `SeletorBacklog.tsx`).
+  const ITENS_BACKLOG = [
+    {
+      apelido: 'dkt',
+      slug: 'dkt-2026-09-12-corrigir-filtro-de-status',
+      titulo: 'corrigir filtro de status',
+      estado: 'concluida',
+      dataSlug: '2026-09-12',
+      concluidaEm: '2026-09-12T09:40:00.000Z'
+    },
+    {
+      apelido: 'laboratorio',
+      slug: 'laboratorio-2026-09-12-ajustar-ordenacao',
+      titulo: 'ajustar ordenação por prioridade',
+      estado: 'concluida',
+      dataSlug: '2026-09-12',
+      concluidaEm: '2026-09-12T07:15:00.000Z'
+    },
+    {
+      apelido: 'dkt',
+      slug: 'dkt-2026-09-11-relatorio-de-vendas-lento',
+      titulo: 'relatório de vendas lento',
+      estado: 'concluida',
+      dataSlug: '2026-09-11',
+      concluidaEm: '2026-09-11T22:05:00.000Z'
+    },
+    {
+      apelido: 'laboratorio',
+      slug: 'laboratorio-2026-09-11-exportar-csv',
+      titulo: 'exportar CSV com acentuação quebrada',
+      estado: 'cancelada',
+      dataSlug: '2026-09-11',
+      concluidaEm: '2026-09-11T18:30:00.000Z'
+    },
+    {
+      apelido: 'dkt',
+      slug: 'dkt-2026-09-09-corrigir-timezone',
+      titulo: 'corrigir timezone no relatório',
+      estado: 'concluida',
+      dataSlug: '2026-09-09',
+      concluidaEm: '2026-09-09T14:00:00.000Z'
+    }
+  ]
+
+  // G.18 §1.3 — a LINHA DO TEMPO de uma atividade do backlog: fatos
+  // terminando em `concluida`/`cancelada`, SEM o nó `agora` (não há sessão
+  // rodando) — o mesmo que `eventosDeAtividadeFechada` (main, agente M)
+  // devolveria de verdade.
+  function eventosBacklog(item) {
+    const fim = new Date(item.concluidaEm).getTime()
+    const t = fim - 3 * 3600e3
+    return [
+      { tipo: 'registrada', em: t, texto: 'atividade registrada' },
+      { tipo: 'spec-escrita', em: t + 5 * 60e3, texto: 'SPEC escrita' },
+      { tipo: 'plano-aprovado', em: t + 15 * 60e3, texto: 'plano aprovado' },
+      {
+        tipo: 'fase-concluida',
+        em: t + 90 * 60e3,
+        numero: 1,
+        nome: 'corrigir',
+        tentativa: 1,
+        texto: `fase 1 · corrigir — concluída (1ª tentativa)`
+      },
+      item.estado === 'cancelada'
+        ? { tipo: 'cancelada', em: fim, texto: 'atividade cancelada' }
+        : { tipo: 'concluida', em: fim, texto: 'atividade concluída' }
+    ]
+  }
+
+  // G.19 (docs/G19-ASSUNTOS.md §3.1) — a barra ASSUNTOS: 3 categorias (uma
+  // automática, `dkt`, nascida de projeto; duas manuais) e 6 recentes
+  // sintéticos cobrindo os três marcadores (LED cheio = aberto+foco, LED
+  // vazado = aberto, ponto discreto = só recente) e a régua de tempo do
+  // rodapé (min/h/ontem/dias). Mutável: abrir/fechar/criar/renomear/mover
+  // reescrevem estas listas e reemitem — mesmo espírito de `dktAssumida`
+  // acima, sem persistir nada além da vida da janela da captura.
+  const MIN = 60e3
+  const HORA = 3600e3
+  const DIA = 24 * HORA
+  const haOffset = (ms) => new Date(Date.now() - ms).toISOString()
+
+  let assuntosCategorias = [
+    { nome: 'PESSOAL', automatica: false, total: 20 },
+    { nome: 'dkt', automatica: true, total: 5 },
+    { nome: 'REIN', automatica: false, total: 3 }
+  ]
+
+  let assuntosRecentes = [
+    {
+      id: 'melhorar-meu-curriculo-2026-09-12',
+      categoria: 'PESSOAL',
+      titulo: 'Melhorar meu currículo',
+      criadoEm: haOffset(20 * MIN),
+      tocadoEm: haOffset(12 * MIN),
+      aberto: true,
+      foco: true
+    },
+    {
+      id: 'plano-de-treino-2026-09-12',
+      categoria: 'PESSOAL',
+      titulo: 'Plano de treino',
+      criadoEm: haOffset(2 * HORA),
+      tocadoEm: haOffset(40 * MIN),
+      aberto: true,
+      foco: false
+    },
+    {
+      id: 'visual-da-home-2026-09-12',
+      categoria: 'dkt',
+      titulo: 'Visual da home',
+      criadoEm: haOffset(5 * HORA),
+      tocadoEm: haOffset(3 * HORA),
+      aberto: false,
+      foco: false
+    },
+    {
+      id: 'erro-variaveis-no-email-2026-09-11',
+      categoria: 'dkt',
+      titulo: 'Erro variáveis no email',
+      criadoEm: haOffset(DIA + 2 * HORA),
+      tocadoEm: haOffset(DIA),
+      aberto: false,
+      foco: false
+    },
+    {
+      id: 'osfield-2026-09-10',
+      categoria: 'REIN',
+      titulo: 'osField',
+      criadoEm: haOffset(2 * DIA + 3 * HORA),
+      tocadoEm: haOffset(2 * DIA),
+      aberto: false,
+      foco: false
+    },
+    {
+      id: 'mapeamento-do-banco-2026-09-07',
+      categoria: 'REIN',
+      titulo: 'Mapeamento do banco',
+      criadoEm: haOffset(5 * DIA + 4 * HORA),
+      tocadoEm: haOffset(5 * DIA),
+      aberto: false,
+      foco: false
+    }
+  ]
+
+  function emitirAssuntos() {
+    emitir({ kind: 'assuntos', categorias: assuntosCategorias, recentes: assuntosRecentes })
+  }
+
+  function achaOuCriaCategoriaDeAssunto(nome) {
+    let cat = assuntosCategorias.find((c) => c.nome === nome)
+    if (!cat) {
+      cat = { nome, automatica: false, total: 0 }
+      assuntosCategorias.push(cat)
+    }
+    return cat
+  }
+
   window.mikoshi = {
     send: (text) => {
       console.info('[stub] send', text)
@@ -153,6 +320,13 @@
       if ('modelo' in parcial && !travados.modelo) proximo.modelo = parcial.modelo
       if ('especulacao' in parcial && !travados.especulacao) proximo.especulacao = parcial.especulacao
       if ('backchannel' in parcial && !travados.backchannel) proximo.backchannel = parcial.backchannel
+      // G.19 §2.7/§3.3 — os três números da barra ASSUNTOS: nenhum é
+      // travado por env (não existe variável para eles), por isso sem
+      // checagem de `travados` aqui.
+      if ('assuntosAbertosMax' in parcial) proximo.assuntosAbertosMax = parcial.assuntosAbertosMax
+      if ('assuntoOciosoMin' in parcial) proximo.assuntoOciosoMin = parcial.assuntoOciosoMin
+      if ('assuntosRecentesDias' in parcial)
+        proximo.assuntosRecentesDias = parcial.assuntosRecentesDias
       preferenciasAtuais = proximo
       emitir({ kind: 'preferencias', preferencias: preferenciasAtuais, travados })
     },
@@ -176,8 +350,23 @@
     // dkt tem eventos sintéticos (8, cobrindo os tipos que a captura prova);
     // qualquer outro apelido (laboratorio, por ex.) volta vazio, e a tela
     // mostra "nada ainda — a Arquiteta ainda não começou".
-    pedirLinhaDoTempo: (apelido) =>
-      emitir({ kind: 'linha-do-tempo', apelido, eventos: apelido === 'dkt' ? eventosLinhaDoTempo() : [] }),
+    //
+    // G.18 §1.3 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3): com `slug`, é
+    // uma atividade do backlog — casa em `ITENS_BACKLOG` por apelido+slug e
+    // devolve `eventosBacklog(item)` (sem o nó `agora`), carregando o
+    // `slug` de volta no evento (o contrato pede isso sempre que o pedido
+    // veio com slug).
+    pedirLinhaDoTempo: (apelido, slug) => {
+      if (slug) {
+        const item = ITENS_BACKLOG.find((i) => i.apelido === apelido && i.slug === slug)
+        emitir({ kind: 'linha-do-tempo', apelido, slug, eventos: item ? eventosBacklog(item) : [] })
+        return
+      }
+      emitir({ kind: 'linha-do-tempo', apelido, eventos: apelido === 'dkt' ? eventosLinhaDoTempo() : [] })
+    },
+    // G.18 §1.4 — o backlog sintético inteiro, sem cache (o dublê não
+    // precisa simular os 60s do main).
+    pedirBacklog: () => emitir({ kind: 'backlog', itens: ITENS_BACKLOG }),
     interromperTrabalho: nada,
     recadoTrabalho: nada,
     // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano aberto do
@@ -261,6 +450,73 @@
     abrirConversa: nada,
     renomearConversa: nada,
     agruparConversa: nada,
+    // G.19 (docs/G19-ASSUNTOS.md §2.5/§3.1) — os canais da barra ASSUNTOS,
+    // no-ops que reescrevem `assuntosRecentes`/`assuntosCategorias` (acima)
+    // e reemitem `assuntos`, do mesmo jeito que o main faria depois de cada
+    // mudança (o evento sai sozinho a cada mudança, não só em resposta a
+    // `listar`).
+    listarAssuntos: () => emitirAssuntos(),
+    abrirAssunto: (id) => {
+      console.info('[stub] abrirAssunto', id)
+      const item = assuntosRecentes.find((i) => i.id === id)
+      if (item) {
+        assuntosRecentes.forEach((i) => (i.foco = false))
+        item.aberto = true
+        item.foco = true
+        item.tocadoEm = new Date().toISOString()
+      }
+      emitirAssuntos()
+    },
+    fecharAssunto: (id) => {
+      console.info('[stub] fecharAssunto', id)
+      const item = assuntosRecentes.find((i) => i.id === id)
+      if (item) {
+        item.aberto = false
+        item.foco = false
+      }
+      emitirAssuntos()
+    },
+    criarAssunto: (categoria, titulo) => {
+      console.info('[stub] criarAssunto', categoria, titulo)
+      const cat = achaOuCriaCategoriaDeAssunto(categoria)
+      cat.total += 1
+      assuntosRecentes.forEach((i) => (i.foco = false))
+      const agora = new Date().toISOString()
+      const slug = titulo
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+      assuntosRecentes.unshift({
+        id: `${slug}-${agora.slice(0, 10)}`,
+        categoria,
+        titulo,
+        criadoEm: agora,
+        tocadoEm: agora,
+        aberto: true,
+        foco: true
+      })
+      emitirAssuntos()
+    },
+    renomearAssunto: (id, titulo) => {
+      console.info('[stub] renomearAssunto', id, titulo)
+      const item = assuntosRecentes.find((i) => i.id === id)
+      if (item) item.titulo = titulo
+      emitirAssuntos()
+    },
+    moverAssunto: (id, categoria) => {
+      console.info('[stub] moverAssunto', id, categoria)
+      const item = assuntosRecentes.find((i) => i.id === id)
+      if (item && item.categoria !== categoria) {
+        const antiga = assuntosCategorias.find((c) => c.nome === item.categoria)
+        if (antiga) antiga.total = Math.max(0, antiga.total - 1)
+        const nova = achaOuCriaCategoriaDeAssunto(categoria)
+        nova.total += 1
+        item.categoria = categoria
+      }
+      emitirAssuntos()
+    },
     // G.13 §8: a pasta da atividade viva (`/home/jean/atividades/<slug>`)
     // devolve a lista que a captura headless prova — SPEC/PLAN e mais um de
     // cada tipo "rico" (pdf/docx/imagem/svg); qualquer outro caminho

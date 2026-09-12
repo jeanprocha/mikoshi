@@ -6,6 +6,7 @@ import { promisify } from 'util'
 import type {
   EventoDaLinhaDoTempo,
   GateDoPlano,
+  ItemDoBacklog,
   ItemTrabalho,
   MikoshiEvent,
   OpcaoDaArquiteta,
@@ -25,7 +26,14 @@ import {
 import { CabineService } from './cabine'
 import { sessionIdValido } from './conversas'
 import { decidir } from './envelope'
-import { diferencaDeResumos, eventosDoHistorico, mesclar, mudouDeAtividade } from './linhaDoTempo'
+import { interpretarBacklog, ordenarBacklog, slugValido } from './historicoProjeto'
+import {
+  diferencaDeResumos,
+  eventosDeAtividadeFechada,
+  eventosDoHistorico,
+  mesclar,
+  mudouDeAtividade
+} from './linhaDoTempo'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { Projeto, ProjetosService } from './projetos'
@@ -50,6 +58,8 @@ const ATIVIDADES_VIVAS_INTERVALO_MS = 30_000
 const LINHA_DO_TEMPO_DEBOUNCE_MS = 300
 /** G.13 §11: teto de releitura do `historico.md` por `pedirLinhaDoTempo` — mesmo espírito de `ATIVIDADES_VIVAS_INTERVALO_MS`, uma ida SSH a cada 30s no máximo, não uma por clique/evento. */
 const HISTORICO_LINHA_DO_TEMPO_INTERVALO_MS = 30_000
+/** G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4): cache de `pedirBacklog` — uma ida SSH por host a cada 60s no máximo, não uma toda vez que o seletor da dock abre. */
+const BACKLOG_CACHE_MS = 60_000
 const NPM_INSTALL_TIMEOUT_MS = 3 * 60_000
 /**
  * `consultar_ambiente` pode subir VPN (até ~45s, ambiente.mjs) e rodar um
@@ -764,6 +774,16 @@ export class TrabalhoService {
   private ultimaLeituraHistoricoLinhaDoTempo = new Map<string, number>()
   /** O timer do debounce de `agendarLinhaDoTempo`, por projeto. */
   private temporizadoresLinhaDoTempo = new Map<string, NodeJS.Timeout>()
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4) — o backlog inteiro
+   * (todos os projetos, todos os hosts), sob o teto de `BACKLOG_CACHE_MS`.
+   * `pedirLinhaDoTempo` também consulta aqui (sem forçar SSH novo) para achar
+   * `estado`/`concluidaEm` de uma atividade fechada — se o Jean nunca abriu o
+   * seletor de backlog ainda, o cache está vazio e a linha do tempo cai no
+   * padrão (`estado: 'concluida'`, `concluidaEm: null`), como o §1.3 do doc
+   * prevê.
+   */
+  private backlogCache: { itens: ItemDoBacklog[]; em: number } | null = null
 
   /** Pergunta parada por projeto (§C) — o que a UI e a conversa precisam ver. */
   private perguntas = new Map<string, PerguntaDaArquiteta>()
@@ -903,13 +923,107 @@ export class TrabalhoService {
    * novo, com debounce, a cada evento novo do JSONL daquele projeto
    * (`agendarLinhaDoTempo`, abaixo) — a tela nunca precisa perguntar de novo
    * sozinha.
+   *
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3) — `slug` opcional: sem
+   * ele, ou com o MESMO slug da viva atual daquele apelido
+   * (`atividadesVivas.get(apelido)?.slug`), é exatamente o comportamento de
+   * sempre (acima), só que o evento carrega `slug` de volta quando o pedido
+   * veio com um. Um slug DIFERENTE é uma atividade FECHADA (do backlog): lê
+   * o `historico.md` dela por `lerDocumentosDeAtividade` (que já procura em
+   * `~/atividades` e depois `~/backlog`), pega `estado`/`concluidaEm` do
+   * cache de `pedirBacklog` quando o item já foi visto (senão assume
+   * `'concluida'`/`null` — o padrão do §1.3 do doc) e monta os eventos com
+   * `eventosDeAtividadeFechada` (linhaDoTempo.ts) — SEM tocar nos mapas da
+   * viva (`eventosLinhaDoTempo`/`ultimoResumoLinhaDoTempo`/
+   * `historicoLinhaDoTempo`), que continuam sendo só da atividade em
+   * andamento. `slugValido` corre ANTES de qualquer SSH — um slug inválido
+   * nunca vira comando remoto, só uma lista vazia.
    */
-  async pedirLinhaDoTempo(apelido: string): Promise<void> {
-    const eventosJsonl = this.eventosLinhaDoTempo.get(apelido) ?? []
-    const eventosHistorico = await this.eventosDoHistoricoDeUmProjeto(apelido)
-    const agora = this.eventoAgoraDeUmProjeto(apelido)
-    const eventos = mesclar(eventosJsonl, eventosHistorico, agora ? [agora] : [])
-    this.opts.emit({ kind: 'linha-do-tempo', apelido, eventos })
+  async pedirLinhaDoTempo(apelido: string, slug?: string): Promise<void> {
+    const slugDaViva = this.atividadesVivas.get(apelido)?.slug
+    if (slug === undefined || slug === slugDaViva) {
+      const eventosJsonl = this.eventosLinhaDoTempo.get(apelido) ?? []
+      const eventosHistorico = await this.eventosDoHistoricoDeUmProjeto(apelido)
+      const agora = this.eventoAgoraDeUmProjeto(apelido)
+      const eventos = mesclar(eventosJsonl, eventosHistorico, agora ? [agora] : [])
+      this.opts.emit(
+        slug === undefined
+          ? { kind: 'linha-do-tempo', apelido, eventos }
+          : { kind: 'linha-do-tempo', apelido, slug, eventos }
+      )
+      return
+    }
+
+    if (!slugValido(slug)) {
+      this.opts.emit({ kind: 'linha-do-tempo', apelido, slug, eventos: [] })
+      return
+    }
+    const projeto = this.opts.projetos.obter(apelido)
+    if (!projeto || projeto.host === 'local') {
+      this.opts.emit({ kind: 'linha-do-tempo', apelido, slug, eventos: [] })
+      return
+    }
+
+    const docs = await this.opts.projetos.lerDocumentosDeAtividade(projeto, slug).catch(() => null)
+    const itemBacklog = this.backlogCache?.itens.find((i) => i.apelido === apelido && i.slug === slug)
+    const eventos = eventosDeAtividadeFechada(
+      docs?.historico ?? '',
+      dataDoSlug(slug, apelido),
+      itemBacklog?.estado ?? 'concluida',
+      itemBacklog?.concluidaEm ?? null
+    )
+    this.opts.emit({ kind: 'linha-do-tempo', apelido, slug, eventos })
+  }
+
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4) — TODA atividade
+   * fechada (`~/backlog/*`) dos hosts remotos distintos dos projetos
+   * registrados (`ProjetosService.hostsRemotos`), uma ida SSH por HOST (não
+   * por projeto — `construirScriptBacklog` já lê o backlog inteiro daquele
+   * host de uma vez). Cache de `BACKLOG_CACHE_MS`: dentro da janela, reemite
+   * o que já tem — chamado toda vez que o seletor da dock abre, não é para
+   * abrir uma conexão nova a cada clique.
+   *
+   * Um host que falha (SSH fora do ar) contribui lista vazia, sem derrubar
+   * os outros; só quando TODOS falham é que o evento carrega `erro` — um
+   * host bom entre hosts ruins ainda mostra o que deu para ler.
+   */
+  async pedirBacklog(): Promise<void> {
+    const agora = Date.now()
+    if (this.backlogCache && agora - this.backlogCache.em < BACKLOG_CACHE_MS) {
+      this.opts.emit({ kind: 'backlog', itens: this.backlogCache.itens })
+      return
+    }
+
+    const inicio = Date.now()
+    const hosts = this.opts.projetos.hostsRemotos()
+    if (hosts.length === 0) {
+      this.backlogCache = { itens: [], em: agora }
+      this.opts.emit({ kind: 'backlog', itens: [] })
+      return
+    }
+
+    const projetos = this.opts.projetos.listar()
+    let algumHostRespondeu = false
+    const listasPorHost = await Promise.all(
+      hosts.map(async (host) => {
+        const apelidosDoHost = projetos.filter((p) => p.host === host).map((p) => p.apelido)
+        const bruto = await this.opts.projetos.buscarBacklogBruto(host)
+        if (bruto === null) return []
+        algumHostRespondeu = true
+        return interpretarBacklog(bruto, apelidosDoHost)
+      })
+    )
+    const itens = ordenarBacklog(listasPorHost.flat())
+    this.opts.log.write('backlog-lido', { hosts: hosts.length, itens: itens.length, ms: Date.now() - inicio })
+
+    if (!algumHostRespondeu) {
+      this.backlogCache = { itens: [], em: agora }
+      this.opts.emit({ kind: 'backlog', itens: [], erro: 'não deu para ler o backlog na VPS' })
+      return
+    }
+    this.backlogCache = { itens, em: agora }
+    this.opts.emit({ kind: 'backlog', itens })
   }
 
   /** O debounce de 300ms entre um evento novo do JSONL e a reemissão da linha do tempo — ver `LINHA_DO_TEMPO_DEBOUNCE_MS`. */

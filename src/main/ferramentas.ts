@@ -2,6 +2,7 @@ import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { basename } from 'path'
 import { z } from 'zod'
 import type { MikoshiEvent } from '../shared/types'
+import type { AssuntosService } from './assuntos'
 import type { ServicoBuscaGoogle } from './buscaGoogle'
 import { enviarAoClaudeCode, listarSessoesClaudeCode } from './claudeCode'
 import type { ComputadorService } from './computador'
@@ -108,7 +109,9 @@ export function criarFerramentas(
   /** Iniciativa com orçamento (docs/G9-CABINE.md §4 9.6) — diário e fila da volta. */
   iniciativas: IniciativasService,
   /** Google de verdade via serper.dev (buscaGoogle.ts) — o incidente do Athletico Paranaense. */
-  buscaGoogle: ServicoBuscaGoogle
+  buscaGoogle: ServicoBuscaGoogle,
+  /** G.19 (docs/G19-ASSUNTOS.md) — abrir/fechar/renomear/mover assunto e a memória da categoria. */
+  assuntos: AssuntosService
 ) {
   // A CABINE (docs/G9-CABINE.md, item 9.2 — Fase 3 do G.9; ferramentas
   // extraídas para ferramentasCabine.ts na Fase 7a): o computador DELA na
@@ -277,6 +280,111 @@ export function criarFerramentas(
       // nome/descrição/comportamento; os dois lados só trocam a instância de
       // `MemoriaService`.
       ...criarFerramentasMemoria(memoria, onMemoria),
+
+      // ASSUNTOS (G.19, docs/G19-ASSUNTOS.md §2.2) — a peça central é
+      // abrir_assunto: é ela quem "carrega o contexto" de outro tema para
+      // dentro da conversa única, sem trocar de sessão nenhuma. As outras
+      // quatro são o ajuste fino (fechar antes do ócio, ver a memória de uma
+      // categoria inteira, corrigir título/categoria depois da primeira troca).
+      tool(
+        'abrir_assunto',
+        'Abre (ou cria, se ainda não existir) um ASSUNTO e carrega o contexto dele para dentro desta MESMA conversa — o texto que ela devolve É o "lembrar do que vocês já tinham falado sobre isso". Chame assim que perceber que o Jean mudou de assunto ou começou um novo — um projeto, uma tarefa pessoal, um plano — sem perguntar antes, sem anunciar por voz (o app já mostra uma linha discreta no chat). Categoria é livre; para um projeto registrado, use o apelido dele. Título curto e concreto ("Melhorar meu currículo"), nunca genérico ("conversa sobre currículo"). Um assunto com esse título já existente na categoria é REABERTO, não duplicado; se já estava aberto, só vira foco (a resposta não repete o pacote, para não gastar contexto à toa). NÃO chame para pergunta solta que não é assunto nenhum ("que horas são", "toca uma música").',
+        {
+          categoria: z
+            .string()
+            .min(1)
+            .describe('Nome da categoria — livre (ex.: "PESSOAL"), ou o apelido de um projeto registrado.'),
+          titulo: z.string().min(2).describe('Título curto e concreto do assunto.'),
+          id: z
+            .string()
+            .optional()
+            .describe('O id do assunto, quando você já sabe (veio da lista de recentes) — evita procurar por título.')
+        },
+        async ({ categoria, titulo, id }) => {
+          const r = await assuntos.abrir({ categoria, titulo, id }, 'ferramenta')
+          if (r.jaAberto) {
+            return {
+              content: [
+                { type: 'text' as const, text: `${r.categoria} · ${r.titulo} já estava aberto — em foco agora.` }
+              ]
+            }
+          }
+          return {
+            content: [{ type: 'text' as const, text: r.pacote ?? '(assunto aberto, sem conteúdo anterior)' }]
+          }
+        }
+      ),
+
+      tool(
+        'fechar_assunto',
+        'Fecha um assunto que está aberto agora na conversa — ela resume o que foi falado e guarda uma linha na memória da categoria. Use quando o Jean disser que aquele assunto terminou ("pronto, isso já era", "resolvido", "pode fechar"). Não precisa chamar para um assunto que só ficou parado: o app fecha sozinho os que passam muito tempo sem fala.',
+        {
+          id: z.string().min(1).describe('O id do assunto (veio de abrir_assunto ou da lista de recentes).')
+        },
+        async ({ id }) => {
+          const antes = assuntos.listar().recentes.find((a) => a.id === id)
+          if (!antes?.aberto) {
+            return {
+              content: [{ type: 'text' as const, text: 'Esse assunto não está aberto agora.' }],
+              isError: true
+            }
+          }
+          await assuntos.fechar(id, 'ferramenta')
+          return { content: [{ type: 'text' as const, text: `Fechado: ${antes.categoria} · ${antes.titulo}.` }] }
+        }
+      ),
+
+      tool(
+        'memoria_da_categoria',
+        'Devolve a memória inteira de uma categoria de assuntos — uma linha por assunto já fechado nela, a mais recente em cima. Use quando o Jean perguntar algo do tipo "o que já falamos sobre PESSOAL?" ou quiser um retrospecto de um tema inteiro, não só do assunto de agora (para isso, o pacote que abrir_assunto já devolveu basta).',
+        {
+          categoria: z.string().min(1).describe('Nome da categoria (veja a lista de assuntos na tela, ou pergunte ao Jean).')
+        },
+        async ({ categoria }) => {
+          const md = assuntos.lerCategoriaCompleta(categoria)
+          if (!md) {
+            return {
+              content: [{ type: 'text' as const, text: `Não achei a categoria "${categoria}".` }],
+              isError: true
+            }
+          }
+          return { content: [{ type: 'text' as const, text: md }] }
+        }
+      ),
+
+      tool(
+        'renomear_assunto',
+        'Muda o título de um assunto já existente — use quando o título que você batizou na criação ficar ruim depois da primeira troca, ou o Jean pedir para renomear.',
+        {
+          id: z.string().min(1).describe('O id do assunto.'),
+          titulo: z.string().min(2).describe('O novo título, curto e concreto.')
+        },
+        async ({ id, titulo }) => {
+          const ok = assuntos.renomear(id, titulo)
+          return {
+            content: [
+              { type: 'text' as const, text: ok ? `Renomeado para "${titulo}".` : 'Não achei esse assunto.' }
+            ],
+            ...(ok ? {} : { isError: true })
+          }
+        }
+      ),
+
+      tool(
+        'mover_assunto',
+        'Move um assunto para outra categoria (nova ou existente) — use quando o Jean pedir, ou quando perceber que a categoria escolhida na criação não fazia sentido.',
+        {
+          id: z.string().min(1).describe('O id do assunto.'),
+          categoria: z.string().min(1).describe('A categoria de destino — livre, ou o apelido de um projeto.')
+        },
+        async ({ id, categoria }) => {
+          const ok = assuntos.mover(id, categoria)
+          return {
+            content: [{ type: 'text' as const, text: ok ? `Movido para "${categoria}".` : 'Não achei esse assunto.' }],
+            ...(ok ? {} : { isError: true })
+          }
+        }
+      ),
 
       tool(
         'registrar_projeto',

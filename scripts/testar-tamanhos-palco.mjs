@@ -28,6 +28,14 @@
  *  11. `cabine` numérico válido é preservado (clampado).
  *  12. `serializarTamanhosPalco` + `lerTamanhosPalco` fazem ida e volta sem
  *      perder nada, para um objeto já válido.
+ *  13. G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1): um objeto
+ *      `versao: 1` de verdade (o Jean já tinha arrastado os tamanhos dele)
+ *      MIGRA para `versao: 2` somando `esquerdaRecolhida: false` — os
+ *      campos antigos são preservados, não caem no padrão inteiro.
+ *  14. Um objeto `versao: 2` é lido normalmente, `esquerdaRecolhida`
+ *      incluído.
+ *  15. `esquerdaRecolhida` com um valor que não é booleano cai em `false`
+ *      — os campos numéricos vizinhos continuam preservados.
  *
  * Rode com `npm run test:tamanhos-palco`.
  */
@@ -104,14 +112,14 @@ ok(
   'volta o padrão sem lançar'
 )
 
-console.log('\n5. versão diferente de 1')
+console.log('\n5. versão desconhecida (nem 1, nem 2)')
 ok(
   JSON.stringify(
     lerTamanhosPalco(
-      JSON.stringify({ versao: 2, esquerda: 500, trilho: 500, cabine: null, dock: 500 })
+      JSON.stringify({ versao: 3, esquerda: 500, trilho: 500, cabine: null, dock: 500 })
     )
   ) === JSON.stringify(PADRAO_TAMANHOS_PALCO),
-  'volta o padrão inteiro (não tenta migrar campo a campo entre versões)'
+  'volta o padrão inteiro (só 1 migra para 2 — uma versão futura desconhecida não tenta migrar campo a campo)'
 )
 
 console.log('\n6. sem a chave versao')
@@ -124,7 +132,14 @@ ok(
 console.log('\n7. um campo corrompido (tipo errado) não derruba os outros')
 {
   const lido = lerTamanhosPalco(
-    JSON.stringify({ versao: 1, esquerda: 'quatrocentos', trilho: 500, cabine: null, dock: 300 })
+    JSON.stringify({
+      versao: 2,
+      esquerda: 'quatrocentos',
+      trilho: 500,
+      cabine: null,
+      dock: 300,
+      esquerdaRecolhida: false
+    })
   )
   ok(lido.esquerda === PADRAO_TAMANHOS_PALCO.esquerda, 'esquerda (string) cai no padrão')
   ok(lido.trilho === 500, 'trilho (válido) é preservado')
@@ -135,7 +150,14 @@ console.log('\n7. um campo corrompido (tipo errado) não derruba os outros')
 console.log('\n8. um campo numérico fora da faixa é clampado, não descartado')
 {
   const lido = lerTamanhosPalco(
-    JSON.stringify({ versao: 1, esquerda: 99999, trilho: -50, cabine: null, dock: 340 })
+    JSON.stringify({
+      versao: 2,
+      esquerda: 99999,
+      trilho: -50,
+      cabine: null,
+      dock: 340,
+      esquerdaRecolhida: false
+    })
   )
   ok(lido.esquerda === LIMITES_TAMANHOS_PALCO.esquerda[1], 'esquerda: 99999 → o máximo (620)')
   ok(lido.trilho === LIMITES_TAMANHOS_PALCO.trilho[0], 'trilho: -50 → o mínimo (320)')
@@ -144,7 +166,14 @@ console.log('\n8. um campo numérico fora da faixa é clampado, não descartado'
 console.log('\n9. cabine: null é válido (altura natural), não corrompido')
 {
   const lido = lerTamanhosPalco(
-    JSON.stringify({ versao: 1, esquerda: 400, trilho: 400, cabine: null, dock: 340 })
+    JSON.stringify({
+      versao: 2,
+      esquerda: 400,
+      trilho: 400,
+      cabine: null,
+      dock: 340,
+      esquerdaRecolhida: false
+    })
   )
   ok(lido.cabine === null, 'cabine permanece null')
 }
@@ -152,7 +181,14 @@ console.log('\n9. cabine: null é válido (altura natural), não corrompido')
 console.log('\n10. cabine com valor não-numérico vira null')
 for (const valorRuim of ['auto', {}, [1, 2], true]) {
   const lido = lerTamanhosPalco(
-    JSON.stringify({ versao: 1, esquerda: 400, trilho: 400, cabine: valorRuim, dock: 340 })
+    JSON.stringify({
+      versao: 2,
+      esquerda: 400,
+      trilho: 400,
+      cabine: valorRuim,
+      dock: 340,
+      esquerdaRecolhida: false
+    })
   )
   ok(
     lido.cabine === null,
@@ -163,11 +199,25 @@ for (const valorRuim of ['auto', {}, [1, 2], true]) {
 console.log('\n11. cabine numérico válido é preservado (clampado)')
 {
   const lido = lerTamanhosPalco(
-    JSON.stringify({ versao: 1, esquerda: 400, trilho: 400, cabine: 250, dock: 340 })
+    JSON.stringify({
+      versao: 2,
+      esquerda: 400,
+      trilho: 400,
+      cabine: 250,
+      dock: 340,
+      esquerdaRecolhida: false
+    })
   )
   ok(lido.cabine === 250, 'cabine: 250 (dentro da faixa) passa direto')
   const foraDaFaixa = lerTamanhosPalco(
-    JSON.stringify({ versao: 1, esquerda: 400, trilho: 400, cabine: 9999, dock: 340 })
+    JSON.stringify({
+      versao: 2,
+      esquerda: 400,
+      trilho: 400,
+      cabine: 9999,
+      dock: 340,
+      esquerdaRecolhida: false
+    })
   )
   ok(
     foraDaFaixa.cabine === LIMITES_TAMANHOS_PALCO.cabine[1],
@@ -177,7 +227,7 @@ console.log('\n11. cabine numérico válido é preservado (clampado)')
 
 console.log('\n12. serializar + ler faz ida e volta sem perder nada')
 {
-  const original = { versao: 1, esquerda: 520, trilho: 360, cabine: 200, dock: 520 }
+  const original = { versao: 2, esquerda: 520, trilho: 360, cabine: 200, dock: 520, esquerdaRecolhida: true }
   const lido = lerTamanhosPalco(serializarTamanhosPalco(original))
   ok(JSON.stringify(lido) === JSON.stringify(original), 'objeto idêntico depois da volta')
 
@@ -185,12 +235,55 @@ console.log('\n12. serializar + ler faz ida e volta sem perder nada')
   // esquerda 520 / trilho 360 / dock 520 — os mesmos números que
   // `scripts/captura/capturar.cjs` injeta antes de
   // `trabalho-palco-redimensionado.png`.
-  const daCaptura = { versao: 1, esquerda: 520, trilho: 360, cabine: null, dock: 520 }
+  const daCaptura = {
+    versao: 2,
+    esquerda: 520,
+    trilho: 360,
+    cabine: null,
+    dock: 520,
+    esquerdaRecolhida: false
+  }
   const lidoDaCaptura = lerTamanhosPalco(serializarTamanhosPalco(daCaptura))
   ok(
     JSON.stringify(lidoDaCaptura) === JSON.stringify(daCaptura),
     'o preset da captura headless sobrevive à volta intacto'
   )
+}
+
+console.log('\n13. G.18: v1 válido migra para v2 somando esquerdaRecolhida: false')
+{
+  const v1 = { versao: 1, esquerda: 420, trilho: 380, cabine: 260, dock: 400 }
+  const lido = lerTamanhosPalco(JSON.stringify(v1))
+  ok(lido.versao === 2, 'a versão migrada é 2')
+  ok(lido.esquerda === 420, 'esquerda preservada')
+  ok(lido.trilho === 380, 'trilho preservado')
+  ok(lido.cabine === 260, 'cabine preservada')
+  ok(lido.dock === 400, 'dock preservado')
+  ok(lido.esquerdaRecolhida === false, 'esquerdaRecolhida nasce false (não existia em v1)')
+}
+
+console.log('\n14. G.18: v2 é lido normalmente, esquerdaRecolhida incluído')
+{
+  const lidoRecolhida = lerTamanhosPalco(
+    JSON.stringify({ versao: 2, esquerda: 380, trilho: 416, cabine: null, dock: 340, esquerdaRecolhida: true })
+  )
+  ok(lidoRecolhida.esquerdaRecolhida === true, 'esquerdaRecolhida: true é preservado')
+  const lidoExpandida = lerTamanhosPalco(
+    JSON.stringify({ versao: 2, esquerda: 380, trilho: 416, cabine: null, dock: 340, esquerdaRecolhida: false })
+  )
+  ok(lidoExpandida.esquerdaRecolhida === false, 'esquerdaRecolhida: false é preservado')
+}
+
+console.log('\n15. G.18: esquerdaRecolhida com valor inválido cai em false')
+for (const valorRuim of ['sim', 1, null, {}, [true]]) {
+  const lido = lerTamanhosPalco(
+    JSON.stringify({ versao: 2, esquerda: 400, trilho: 400, cabine: null, dock: 340, esquerdaRecolhida: valorRuim })
+  )
+  ok(
+    lido.esquerdaRecolhida === false,
+    `esquerdaRecolhida: ${JSON.stringify(valorRuim)} → false (nunca um booleano inventado diferente)`
+  )
+  ok(lido.esquerda === 400, `esquerdaRecolhida corrompido não derruba esquerda (${JSON.stringify(valorRuim)})`)
 }
 
 rmSync(dir, { recursive: true, force: true })

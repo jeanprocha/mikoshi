@@ -20,7 +20,31 @@ export type CamposTravados = {
   backchannel: boolean
 }
 
-const PADRAO: Preferencias = { versao: 1, modelo: 'auto', especulacao: true, backchannel: true }
+/**
+ * G.19 (docs/G19-ASSUNTOS.md §2.7): `versao` sobe para 2 com os três números
+ * ajustáveis na aba CONFIGURAÇÃO — quantos assuntos ficam abertos ao mesmo
+ * tempo, depois de quantos minutos sem fala um assunto fecha sozinho, e
+ * quantos dias um assunto tocado continua aparecendo na lista da tela.
+ * `migrar()` (abaixo) preenche os três com o padrão em qualquer arquivo de
+ * versão anterior — os campos antigos (modelo/especulacao/backchannel) são
+ * preservados normalmente, campo a campo, como sempre.
+ */
+const PADRAO: Preferencias = {
+  versao: 2,
+  assuntosAbertosMax: 3,
+  assuntoOciosoMin: 10,
+  assuntosRecentesDias: 7,
+  modelo: 'auto',
+  especulacao: true,
+  backchannel: true
+}
+
+/** Um inteiro dentro de [min, max] — qualquer outra coisa (tipo errado, fora da faixa, fração) cai no padrão daquele campo. */
+function numeroNaFaixa(v: unknown, min: number, max: number, padrao: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return padrao
+  const inteiro = Math.trunc(v)
+  return inteiro >= min && inteiro <= max ? inteiro : padrao
+}
 
 /** `Preferencias.modelo` (exceto 'auto') → o nome de modelo que `agent.ts`/`roteador.ts` reconhecem — mesmos três que `MODELO_POR_COMPLEXIDADE` (roteador.ts) usa, nunca um quarto nome inventado aqui. */
 const NOME_DO_MODELO: Record<Exclude<ModeloPreferido, 'auto'>, string> = {
@@ -43,7 +67,10 @@ function ehModeloValido(v: unknown): v is ModeloPreferido {
 function migrar(dados: unknown): Preferencias {
   const d = (dados && typeof dados === 'object' ? dados : {}) as Record<string, unknown>
   return {
-    versao: 1,
+    versao: 2,
+    assuntosAbertosMax: numeroNaFaixa(d.assuntosAbertosMax, 1, 5, PADRAO.assuntosAbertosMax),
+    assuntoOciosoMin: numeroNaFaixa(d.assuntoOciosoMin, 2, 120, PADRAO.assuntoOciosoMin),
+    assuntosRecentesDias: numeroNaFaixa(d.assuntosRecentesDias, 1, 60, PADRAO.assuntosRecentesDias),
     modelo: ehModeloValido(d.modelo) ? d.modelo : PADRAO.modelo,
     especulacao: typeof d.especulacao === 'boolean' ? d.especulacao : PADRAO.especulacao,
     backchannel: typeof d.backchannel === 'boolean' ? d.backchannel : PADRAO.backchannel

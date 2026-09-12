@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import App from '../App'
 import Vitrine from './Vitrine'
-import Espelho from './Espelho'
 import CardAtividades from './CardAtividades'
 import Trilho from './Trilho'
 import Configuracao from './Configuracao'
@@ -12,8 +11,9 @@ import { ContextoAbrirDocumento } from './documentos/contextoDocumentos'
 import VisualizadorDocumento from './documentos/VisualizadorDocumento'
 import { ContextoPlano } from './plano/contextoPlano'
 import { useGatesDoPlano } from './plano/useGatesDoPlano'
-import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
+import DockLateral from './dock/DockLateral'
+import { useContextoDaDock } from './dock/useContextoDaDock'
 import { useMikoshiRuntime } from './useMikoshiRuntime'
 import { useStatusLinha } from './useStatusLinha'
 import { useVitrine } from './useVitrine'
@@ -31,37 +31,40 @@ import './ilha.css'
 
 type Modo = 'repouso' | 'vitrine' | 'palco'
 
+/** G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1): a largura do trilho recolhido da dock lateral de atividade — fixa, não arrastável (só a expandida tem alça). */
+const LARGURA_ESQUERDA_RECOLHIDA = 44
+
 /**
  * G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): a grade do palco (380 /
- * centro / 416) ganhou uma segunda coluna que pode sumir (a esquerda, além
- * do trilho que já sumia desde §5) — remover uma coluna do MEIO da grade
- * quebraria os índices fixos que `.ilha-chat-palco`/`.ilha-trilho` usavam
- * antes (`grid-column: 2`/`3` deixariam de bater com a coluna certa assim
- * que a esquerda sumisse). `grid-template-areas` não tem esse problema: cada
- * item recebe um NOME (`grid-area`, em ilha.css), não um índice, então
- * qualquer combinação de colunas presentes/ausentes continua colocando cada
- * um no lugar certo. A fileira do card de atividades usa o mesmo truque do
- * G.11 (`fases fases fases`, uma área repetida span-a a linha inteira,
- * qualquer que seja o número de colunas do corpo).
+ * centro / 416) tem uma coluna que pode sumir (o trilho, desde §5) —
+ * remover uma coluna do MEIO da grade quebraria os índices fixos que
+ * `.ilha-chat-palco`/`.ilha-trilho` usavam antes (`grid-column: 2`/`3`
+ * deixariam de bater com a coluna certa assim que uma vizinha sumisse).
+ * `grid-template-areas` não tem esse problema: cada item recebe um NOME
+ * (`grid-area`, em ilha.css), não um índice, então qualquer combinação de
+ * colunas presentes/ausentes continua colocando cada um no lugar certo. A
+ * fileira do card de atividades usa o mesmo truque do G.11 (`fases fases
+ * fases`, uma área repetida span-a a linha inteira, qualquer que seja o
+ * número de colunas do corpo).
  *
  * G.14 onda 2, achado #51 (docs/G14-AUDITORIA.md): `larguraEsquerda`/
  * `larguraTrilho` eram 380/416 fixos — agora vêm de
  * `usePalcoRedimensionavel` (`ilha/palco/`), arrastáveis pelas alças que
  * `Ilha.tsx` desenha nas bordas das próprias colunas.
+ *
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1): a coluna esquerda
+ * (a dock lateral de atividade) SEMPRE existe no palco agora — o parâmetro
+ * `temEsquerda` sai; `larguraEsquerda` já chega calculada por quem chama
+ * (44px recolhida, `palco.tamanhos.esquerda` expandida).
  */
 function gradePalco(
   temFases: boolean,
-  temEsquerda: boolean,
   temTrilho: boolean,
   larguraEsquerda: number,
   larguraTrilho: number
 ): React.CSSProperties {
-  const colunas: string[] = []
-  const corpo: string[] = []
-  if (temEsquerda) {
-    colunas.push(`${larguraEsquerda}px`)
-    corpo.push('esquerda')
-  }
+  const colunas: string[] = [`${larguraEsquerda}px`]
+  const corpo: string[] = ['esquerda']
   colunas.push('minmax(0, 1fr)')
   corpo.push('chat')
   if (temTrilho) {
@@ -108,17 +111,19 @@ export default function Ilha(): React.JSX.Element {
   // terminal embutido deve abrir — `PainelTerminal` consome, `App.tsx`
   // (assinatura própria do MESMO evento) decide abrir a dock.
   const assumirPedido = useAssumirPedido()
-  const [selecaoBruta, setSelecaoBruta] = useState<string | null>(null)
-  // Se a selecionada sumir da lista (concluiu, cancelou, ela mesma decidiu
-  // parar de acompanhar), desseleciona — derivado no próprio render, não
-  // num efeito com `setState` (cascata evitável: o valor já pode ser
-  // calculado a partir do que chegou neste render, sem esperar o próximo).
+  // G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.2): o contexto da dock
+  // lateral de atividade — nasce de uma linha selecionada aqui no card
+  // FASES (fonte 1) ou do seletor de backlog dentro da própria dock (fonte
+  // 2). `selecionada` (a linha ativa do card) passa a ser DERIVADA do
+  // contexto — nenhum estado próprio de seleção sobra aqui.
+  const contextoDock = useContextoDaDock(atividades)
   const selecionada =
-    selecaoBruta != null && atividades.some((a) => a.projeto === selecaoBruta) ? selecaoBruta : null
+    contextoDock.contexto?.origem === 'viva' ? contextoDock.contexto.apelido : null
   // O modo trabalho (docs/G7.8-PALCO.md §7.8.5): agora é a atividade
-  // SELECIONADA quem manda (`apelidoForcado`, G.13 §6) — sem seleção, o
-  // Espelho nem monta (ver `.ilha-esquerda` abaixo), então não há
-  // descoberta automática para fazer aqui como a mesa ainda faz.
+  // SELECIONADA quem manda (`apelidoForcado`, G.13 §6) — sem seleção
+  // (`null`, contexto `backlog` ou "sem atividade"), fica sem descoberta
+  // automática, como a mesa ainda faz; o Espelho (dentro de `DockLateral`,
+  // G.18) monta sempre, mas só lê `trabalho` de verdade para a viva.
   const trabalho = useTrabalho(selecionada)
   // Um relógio só (docs/G11-LINHA-DE-PASSOS.md §3): chamado aqui, uma vez,
   // e descido por prop tanto para a LinhaDePassos (o mostrador) quanto para
@@ -287,8 +292,15 @@ export default function Ilha(): React.JSX.Element {
   }
 
   function selecionarAtividade(projeto: string): void {
-    // Clicar de novo na já selecionada recolhe (G.13 §6).
-    setSelecaoBruta((atual) => (atual === projeto ? null : projeto))
+    // Clicar de novo na já selecionada recolhe (G.13 §6) — limpa o
+    // contexto da dock; qualquer outra linha vira contexto `viva` novo
+    // (G.18 §1.2: "selecionar de novo no card troca para viva").
+    if (contextoDock.contexto?.origem === 'viva' && contextoDock.contexto.apelido === projeto) {
+      contextoDock.limpar()
+      return
+    }
+    const resumo = atividades.find((a) => a.projeto === projeto)
+    if (resumo) contextoDock.selecionarViva(resumo)
   }
 
   function assumirAtividade(projeto: string): void {
@@ -310,14 +322,11 @@ export default function Ilha(): React.JSX.Element {
   }
 
   // G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): o card das atividades só
-  // existe com pelo menos uma em andamento; a coluna esquerda (cabine +
-  // Espelho) só existe com uma SELECIONADA — dois eixos independentes da
-  // grade do palco, calculados aqui e traduzidos em `gridTemplateAreas` por
-  // `gradePalco` (abaixo). G.14 onda 3: o painel de ajustes que também
-  // reusava esta coluna saiu (virou a aba CONFIGURAÇÃO da dock do chat, sem
-  // área própria na grade) — `temEsquerda` volta a depender só da seleção.
+  // existe com pelo menos uma em andamento. G.18 (docs/G18-DOCK-LATERAL-
+  // DE-ATIVIDADE.md §1.1): a coluna esquerda (a dock lateral de atividade)
+  // deixou de depender de seleção — ela SEMPRE existe no palco agora, só
+  // troca de largura (recolhida 44px / expandida `palco.tamanhos.esquerda`).
   const temFases = atividades.length > 0
-  const temEsquerda = selecionada != null
   const temTrilho = vitrine.pendencias.length > 0
   // G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D): a atividade SELECIONADA
   // (`selecionada`, acima) é quem a faixa "ao vivo" do cabeçalho passa a
@@ -369,9 +378,8 @@ export default function Ilha(): React.JSX.Element {
               modo === 'palco'
                 ? gradePalco(
                     temFases,
-                    temEsquerda,
                     temTrilho,
-                    palco.tamanhos.esquerda,
+                    palco.recolhida ? LARGURA_ESQUERDA_RECOLHIDA : palco.tamanhos.esquerda,
                     palco.tamanhos.trilho
                   )
                 : undefined
@@ -430,83 +438,42 @@ export default function Ilha(): React.JSX.Element {
               />
             )}
 
-            {/* Esquerda: a cabine (só com quadro) e o espelho — G.13 §6: a
-            coluna inteira só existe com uma atividade SELECIONADA no card
-            acima (antes bastava o palco estar aberto). Mesmo canto dos
-            ajustes; quando os dois disputam o lugar, ajustes pinta por cima
-            (a ordem no DOM decide, sem precisar de z-index). */}
-            {modo === 'palco' && selecionada != null && (
-              <div className="ilha-esquerda">
-                {/* (i) achado #52: a borda direita da coluna — arrastar alarga
-                a esquerda e encolhe o chat. `obterBase` lê o tamanho ATUAL
-                (já clampado), não precisa medir o DOM: ao contrário da
-                cabine, esta coluna sempre tem um número (nunca "auto"). */}
-                <AlcaRedimensionar
-                  eixo="x"
-                  rotulo="a coluna esquerda"
-                  campo="esquerda"
-                  sinal={1}
-                  obterBase={() => palco.tamanhos.esquerda}
-                  aoArrastar={palco.aoArrastar}
-                  aoSoltar={palco.aoSoltar}
-                  aoRedefinir={palco.aoRedefinir}
-                  arrastando={palco.arrastando === 'esquerda'}
-                  className="ilha-alca-esquerda"
-                />
-                {cabine && (
-                  <div
-                    ref={cabineRef}
-                    className={[
-                      'mk-painel',
-                      'ilha-cabine',
-                      palco.tamanhos.cabine != null ? 'ilha-cabine-redimensionada' : ''
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    style={
-                      palco.tamanhos.cabine != null ? { height: palco.tamanhos.cabine } : undefined
-                    }
-                  >
-                    <div className="ilha-cabine-cabecalho">
-                      <span className="mk-serigrafia">cabine</span>
-                      <span className="ilha-cabine-selo">
-                        <span className="mk-led mk-led-ciano" />
-                        <span className="mk-pin">ao vivo</span>
-                      </span>
-                    </div>
-                    <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
-                  </div>
-                )}
-                {/* (iii) achado #52/#53: entre a cabine e o espelho — só existe
-                junto com a cabine (sem cabine não há o que dividir).
-                `obterBase` mede a altura RENDERIZADA no instante do
-                `pointerdown`: é o único jeito de saber de onde partir
-                quando `palco.tamanhos.cabine` ainda é `null` (a cabine no
-                tamanho "proporção da imagem", sem número nenhum salvo). */}
-                {cabine && (
+            {/* Esquerda: a dock lateral de atividade (G.18,
+            docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1) — SEMPRE presente no
+            palco agora, em dois estados (recolhida 44px / expandida). Mesmo
+            canto dos ajustes; quando os dois disputam o lugar, ajustes
+            pinta por cima (a ordem no DOM decide, sem precisar de z-index).
+            A alça de arrasto da borda (i) só existe expandida — recolhida,
+            44px é fixo, não arrastável. */}
+            {modo === 'palco' && (
+              <div
+                className={['ilha-esquerda', palco.recolhida ? 'ilha-esquerda-recolhida' : '']
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                {!palco.recolhida && (
                   <AlcaRedimensionar
-                    eixo="y"
-                    rotulo="a altura da cabine"
-                    campo="cabine"
+                    eixo="x"
+                    rotulo="a coluna esquerda"
+                    campo="esquerda"
                     sinal={1}
-                    obterBase={() => cabineRef.current?.getBoundingClientRect().height ?? 240}
+                    obterBase={() => palco.tamanhos.esquerda}
                     aoArrastar={palco.aoArrastar}
                     aoSoltar={palco.aoSoltar}
                     aoRedefinir={palco.aoRedefinir}
-                    arrastando={palco.arrastando === 'cabine'}
-                    className="ilha-alca-cabine"
+                    arrastando={palco.arrastando === 'esquerda'}
+                    className="ilha-alca-esquerda"
                   />
                 )}
-                {/* G.13 §6: apelido vem da SELEÇÃO, não mais do próprio Espelho
-                  descobrindo sozinho; a aba VPS e o "assumir" saíram daqui —
-                  VPS virou aba da dock do chat, assumir foi para o card de
-                  atividades. */}
-                <Espelho
-                  apelido={selecionada}
+                <DockLateral
+                  palco={palco}
+                  contexto={contextoDock.contexto}
+                  onLimparContexto={contextoDock.limpar}
+                  onEscolherBacklog={contextoDock.selecionarDoBacklog}
                   trabalho={trabalho}
-                  mostrarVps={false}
-                  mostrarAssumir={false}
-                  mostrarListaDocumentos
+                  cabine={cabine}
+                  cabineRef={cabineRef}
+                  onAssumirCabine={() => transporte.assumirCabine()}
                 />
               </div>
             )}

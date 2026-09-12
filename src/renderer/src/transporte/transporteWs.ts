@@ -45,6 +45,15 @@ const CANAL = {
   pedirEspelhoTrabalho: 'trabalho:pedir-espelho',
   // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): idem — vale pela mesa.
   pedirLinhaDoTempo: 'trabalho:pedir-linha-do-tempo',
+  // G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4): idem — vale pela mesa.
+  pedirBacklog: 'trabalho:pedir-backlog',
+  // G.19 (docs/G19-ASSUNTOS.md §2.5): não é soLocal — vale pela mesa também.
+  listarAssuntos: 'assuntos:listar',
+  abrirAssunto: 'assuntos:abrir',
+  fecharAssunto: 'assuntos:fechar',
+  criarAssunto: 'assuntos:criar',
+  renomearAssunto: 'assuntos:renomear',
+  moverAssunto: 'assuntos:mover',
   interromperTrabalho: 'trabalho:interromper',
   recadoTrabalho: 'trabalho:recado',
   pedirDocAtividade: 'atividade:pedir-doc',
@@ -271,7 +280,15 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     decidirPlano: (apelido, decisao, texto) =>
       enviar(CANAL.decidirPlano, { apelido, decisao, texto }),
     pedirEspelhoTrabalho: (apelido) => enviar(CANAL.pedirEspelhoTrabalho, apelido),
-    pedirLinhaDoTempo: (apelido) => enviar(CANAL.pedirLinhaDoTempo, apelido),
+    pedirLinhaDoTempo: (apelido, slug) =>
+      enviar(CANAL.pedirLinhaDoTempo, slug ? { apelido, slug } : apelido),
+    pedirBacklog: () => enviar(CANAL.pedirBacklog),
+    listarAssuntos: () => enviar(CANAL.listarAssuntos),
+    abrirAssunto: (id) => enviar(CANAL.abrirAssunto, id),
+    fecharAssunto: (id) => enviar(CANAL.fecharAssunto, id),
+    criarAssunto: (categoria, titulo) => enviar(CANAL.criarAssunto, { categoria, titulo }),
+    renomearAssunto: (id, titulo) => enviar(CANAL.renomearAssunto, { id, titulo }),
+    moverAssunto: (id, categoria) => enviar(CANAL.moverAssunto, { id, categoria }),
     interromperTrabalho: (apelido) => enviar(CANAL.interromperTrabalho, apelido),
     recadoTrabalho: (apelido, texto) => enviar(CANAL.recadoTrabalho, { apelido, texto }),
     pedirDocAtividade: (apelido, tipo) => enviar(CANAL.pedirDocAtividade, { apelido, tipo }),

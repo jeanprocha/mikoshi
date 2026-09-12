@@ -9,6 +9,7 @@ import ListaDocumentos from './documentos/ListaDocumentos'
 // DO TEMPO — o fluxo bruto que morava aqui (tipos/funções/`ListaExecucao`)
 // mudou de casa para `linhaDoTempo/FluxoBruto.tsx`, sem mudar o visual.
 import LinhaDoTempo from './linhaDoTempo/LinhaDoTempo'
+import type { ContextoDaDock } from './dock/useContextoDaDock'
 import './espelho.css'
 
 /**
@@ -42,9 +43,31 @@ type Props = {
    * uma aba de documento.
    */
   mostrarListaDocumentos?: boolean
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3) — o contexto da dock
+   * lateral de atividade: presente (mesmo `null`, "sem atividade") só na
+   * ilha, que agora monta o Espelho SEMPRE (a coluna esquerda não some
+   * mais). `undefined` (o padrão) preserva o comportamento antigo — a mesa,
+   * que continua passando `apelido`/`trabalho` direto e nunca vê as duas
+   * abas com "sem atividade" (ela nem monta o Espelho sem uma sessão, ver
+   * `Mesa.tsx`). Quando presente, `apelido` (a prop de cima) é ignorado —
+   * `contexto?.apelido ?? null` manda.
+   */
+  contexto?: ContextoDaDock
+  /** G.18: a chave `backlog` do estado "sem atividade" — só existe junto de `contexto`. */
+  onAbrirBacklog?: () => void
+  /**
+   * G.18: controla a aba de fora — a dock lateral, para "clicar num ícone
+   * do trilho recolhido expande já naquela aba" (`DockLateral.tsx`). Os
+   * dois vêm juntos ou nenhum: sem eles, a aba continua estado interno de
+   * sempre (a mesa, e a ilha quando a dock não precisa forçar uma).
+   */
+  abaControlada?: Aba
+  onAbaControlada?: (aba: Aba) => void
 }
 
-type Aba = 'execucao' | 'documento' | 'discovery' | 'vps'
+/** G.18: exportado para `DockLateral.tsx` controlar a aba de fora (`abaControlada`/`onAbaControlada`, acima). */
+export type Aba = 'execucao' | 'documento' | 'discovery' | 'vps'
 
 /** Seta de acordeão — local porque `components/Icones.tsx` é de outro agente (G.13). Mesmo molde: 16×16, traço 1.5, `currentColor`. */
 function IconeSeta({
@@ -159,12 +182,37 @@ function Espelho({
   onAssumir,
   mostrarVps = true,
   mostrarAssumir = true,
-  mostrarListaDocumentos = false
+  mostrarListaDocumentos = false,
+  contexto,
+  onAbrirBacklog,
+  abaControlada,
+  onAbaControlada
 }: Props): React.JSX.Element {
-  const [aba, setAba] = useState<Aba>('execucao')
+  const [abaInterna, setAbaInterna] = useState<Aba>('execucao')
+  const aba = abaControlada ?? abaInterna
+  function mudarAba(nova: Aba): void {
+    if (onAbaControlada) onAbaControlada(nova)
+    else setAbaInterna(nova)
+  }
+
+  // G.18: presente (mesmo `null`) só na ilha — `apelido`/`trabalho.slug`
+  // (as props de sempre) saem de cena, o contexto manda. `undefined`
+  // preserva a mesa ao pé da letra.
+  const modoContexto = contexto !== undefined
+  const apelidoEfetivo = modoContexto ? (contexto ? contexto.apelido : null) : apelido
+  // LINHA DO TEMPO só carrega `slug` para a origem `backlog` (G.18 §1.3: "a
+  // viva, como hoje" — `pedirLinhaDoTempo(apelido)`, sem slug).
+  const slugParaLinhaDoTempo =
+    modoContexto && contexto?.origem === 'backlog' ? contexto.slug : undefined
+  const origemParaLinhaDoTempo = modoContexto && contexto ? contexto.origem : undefined
+  // DOCUMENTOS precisa do slug nos dois casos (a raiz muda de pasta pela
+  // origem, não pela presença do slug) — mesa: `trabalho.slug` de sempre.
+  const slugParaDocumentos = modoContexto ? (contexto ? contexto.slug : null) : (trabalho.slug ?? null)
+  const origemParaDocumentos: 'viva' | 'backlog' =
+    modoContexto && contexto?.origem === 'backlog' ? 'backlog' : 'viva'
   // Sem sessão, as abas do trabalho não têm o que mostrar: derivado, não
   // estado — quando uma sessão começa, EXECUÇÃO volta sozinha.
-  const abaEfetiva: Aba = !apelido && mostrarVps ? 'vps' : aba
+  const abaEfetiva: Aba = !apelidoEfetivo && !modoContexto && mostrarVps ? 'vps' : aba
   const corpoRef = useRef<HTMLDivElement>(null)
   // Em ref, não em state: só o clique num item novo em EXECUÇÃO lê isto —
   // não precisa re-renderizar o painel a cada scroll do Jean.
@@ -173,9 +221,9 @@ function Espelho({
   // Migalha para o log — ver Ilha.tsx.
   useEffect(() => {
     console.info(
-      `[obs] espelho:apelido=${apelido} itens=${trabalho.itens.length} rodando=${trabalho.rodando}`
+      `[obs] espelho:apelido=${apelidoEfetivo} itens=${trabalho.itens.length} rodando=${trabalho.rodando}`
     )
-  }, [apelido, trabalho.itens.length, trabalho.rodando])
+  }, [apelidoEfetivo, trabalho.itens.length, trabalho.rodando])
 
   // Item 1 do plano: a rolagem acompanha o fim enquanto o Jean não rolou
   // para cima; se ele rolou, a posição fica onde ele deixou.
@@ -194,18 +242,24 @@ function Espelho({
 
   function abrirExecucao(): void {
     coladoRef.current = true
-    setAba('execucao')
+    mudarAba('execucao')
   }
 
   function abrirDiscovery(): void {
-    setAba('discovery')
+    mudarAba('discovery')
     if (trabalho.overview == null) trabalho.pedirOverview()
   }
+
+  // G.18: na ilha (`modoContexto`), as duas abas SEMPRE aparecem — a coluna
+  // esquerda não some mais sem seleção (§1.1), então mesmo "sem atividade"
+  // o Jean precisa de onde clicar para abrir o backlog. Na mesa
+  // (`!modoContexto`), o comportamento é o de sempre: só com `apelido`.
+  const mostrarAbasDeAtividade = modoContexto || !!apelidoEfetivo
 
   return (
     <div className="mikoshi-materializar ilha-espelho">
       <div className="mk-espelho-abas">
-        {apelido && (
+        {mostrarAbasDeAtividade && (
           <>
         {/* G.13 §11: EXECUÇÃO virou LINHA DO TEMPO — o identificador interno
             da aba ('execucao') não mudou, só o rótulo e o que ela desenha. */}
@@ -215,13 +269,14 @@ function Espelho({
         >
           LINHA DO TEMPO
         </button>
+        {/* G.18: o rótulo virou DOCUMENTOS (plural) — o id interno 'documento' fica. */}
         <button
           className={`mk-espelho-aba ${abaEfetiva === 'documento' ? 'mk-espelho-aba-ativa' : ''}`}
-          onClick={() => setAba('documento')}
+          onClick={() => mudarAba('documento')}
         >
-          DOCUMENTO
+          DOCUMENTOS
         </button>
-        {MOSTRAR_DISCOVERY && (
+        {MOSTRAR_DISCOVERY && apelidoEfetivo && (
         <button
           className={`mk-espelho-aba ${abaEfetiva === 'discovery' ? 'mk-espelho-aba-ativa' : ''}`}
           onClick={abrirDiscovery}
@@ -234,12 +289,12 @@ function Espelho({
         {mostrarVps && (
           <button
             className={`mk-espelho-aba ${abaEfetiva === 'vps' ? 'mk-espelho-aba-ativa' : ''}`}
-            onClick={() => setAba('vps')}
+            onClick={() => mudarAba('vps')}
           >
             VPS
           </button>
         )}
-        {mostrarAssumir && apelido && (
+        {mostrarAssumir && apelidoEfetivo && (
         <button
           className="mk-espelho-assumir"
           onClick={onAssumir}
@@ -251,11 +306,23 @@ function Espelho({
       </div>
 
       <div className="mk-espelho-corpo" ref={corpoRef} onScroll={aoRolarCorpo}>
-        {abaEfetiva === 'execucao' && apelido && <LinhaDoTempo apelido={apelido} trabalho={trabalho} />}
+        {abaEfetiva === 'execucao' &&
+          (apelidoEfetivo ? (
+            <LinhaDoTempo
+              apelido={apelidoEfetivo}
+              slug={slugParaLinhaDoTempo}
+              origem={origemParaLinhaDoTempo}
+              trabalho={trabalho}
+            />
+          ) : (
+            modoContexto && <CorpoSemAtividade onAbrirBacklog={onAbrirBacklog} />
+          ))}
 
         {abaEfetiva === 'documento' &&
-          (mostrarListaDocumentos && apelido ? (
-            <ListaDocumentos apelido={apelido} slug={trabalho.slug} />
+          (mostrarListaDocumentos && apelidoEfetivo ? (
+            <ListaDocumentos apelido={apelidoEfetivo} slug={slugParaDocumentos} origem={origemParaDocumentos} />
+          ) : mostrarListaDocumentos && modoContexto ? (
+            <CorpoSemAtividade onAbrirBacklog={onAbrirBacklog} />
           ) : (
             <AbaDocumento trabalho={trabalho} />
           ))}
@@ -269,6 +336,25 @@ function Espelho({
 
         {abaEfetiva === 'vps' && mostrarVps && <ExploradorVps />}
       </div>
+    </div>
+  )
+}
+
+/**
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3) — "vazia (null): as duas
+ * abas mostram o texto de 'sem atividade' com a chave backlog." Só existe na
+ * ilha (`modoContexto`); a chave só aparece quando quem montou o Espelho
+ * sabe abrir o seletor (`onAbrirBacklog`, sempre presente nesse caso).
+ */
+function CorpoSemAtividade({ onAbrirBacklog }: { onAbrirBacklog?: () => void }): React.JSX.Element {
+  return (
+    <div className="mk-espelho-sem-atividade">
+      <p className="mk-espelho-vazio">sem atividade</p>
+      {onAbrirBacklog && (
+        <button className="mk-chave" onClick={onAbrirBacklog}>
+          backlog
+        </button>
+      )}
     </div>
   )
 }

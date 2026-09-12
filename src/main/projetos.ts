@@ -13,6 +13,7 @@ import { tmpdir } from 'os'
 import { dirname, join, posix as caminhoPosix } from 'path'
 import { promisify } from 'util'
 import {
+  construirScriptBacklog,
   construirScriptDocumentosAtividade,
   construirScriptHistorico,
   construirScriptLeituraAtividade,
@@ -311,6 +312,40 @@ export class ProjetosService {
         { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }
       )
       return interpretarSaidaLeituraAtividade(stdout)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4) — os hosts remotos
+   * distintos entre os projetos registrados (hoje, um: "mikoshi") —
+   * `TrabalhoService.pedirBacklog` roda UMA ida SSH por host aqui, não uma
+   * por projeto: `construirScriptBacklog` já lê `~/backlog` INTEIRO daquele
+   * host de uma vez, então repetir por apelido seria a mesma ida SSH várias
+   * vezes.
+   */
+  hostsRemotos(): string[] {
+    return [...new Set(this.listar().filter((p) => p.host !== 'local').map((p) => p.host))]
+  }
+
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4): UMA ida SSH que traz
+   * `~/backlog/*\/atividade.json` inteiro do host — quem interpreta
+   * (`interpretarBacklog`, historicoProjeto.ts) decide depois a qual projeto
+   * cada pasta pertence. `null` só quando não deu para falar com o host (SSH
+   * fora do ar, timeout) — mesma régua de `buscarHistoricoBruto`: backlog
+   * vazio é resultado válido (o script sempre roda, mesmo sem pasta nenhuma).
+   */
+  async buscarBacklogBruto(host: string): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync('ssh', ['-o', 'BatchMode=yes', host, construirScriptBacklog()], {
+        timeout: SSH_TIMEOUT_MS,
+        windowsHide: true,
+        encoding: 'utf8',
+        maxBuffer: 20 * 1024 * 1024
+      })
+      return stdout
     } catch {
       return null
     }

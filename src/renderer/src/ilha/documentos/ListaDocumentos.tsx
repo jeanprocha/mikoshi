@@ -14,8 +14,10 @@ import { useListaDocumentos } from './useListaDocumentos'
 type Props = {
   /** O projeto da atividade selecionada — usado só para casar o evento `atividade` que recarrega a lista (`useListaDocumentos`). */
   apelido: string
-  /** O slug da pasta de atividade viva (`useTrabalho.ts#slug`) — `null` até `atividade-doc` responder. */
+  /** O slug da pasta — viva (`useTrabalho.ts#slug`, `null` até `atividade-doc` responder) ou do backlog (sempre conhecido de cara, `ItemDoBacklog.slug`). */
   slug: string | null
+  /** G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3): a raiz muda de pasta pela origem — `/home/jean/atividades/<slug>` (viva, o padrão) ou `/home/jean/backlog/<slug>`. */
+  origem?: 'viva' | 'backlog'
 }
 
 /**
@@ -28,8 +30,8 @@ type Props = {
  * layout "ícone · nome · tamanho · data" já existia ali, não precisa de um
  * segundo desenho para a mesma ideia.
  */
-function ListaDocumentos({ apelido, slug }: Props): React.JSX.Element {
-  const lista = useListaDocumentos(apelido, slug)
+function ListaDocumentos({ apelido, slug, origem = 'viva' }: Props): React.JSX.Element {
+  const lista = useListaDocumentos(apelido, slug, origem)
   const abrir = useAbrirDocumento()
 
   if (!slug) {

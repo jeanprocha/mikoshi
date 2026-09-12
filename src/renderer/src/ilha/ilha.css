@@ -714,12 +714,11 @@ body.mikoshi-arrastando-palco * {
 }
 
 /* ==========================================================================
-   Esquerda: a cabine e o espelho (Ilha.tsx) — G.13 §6: só existe com uma
-   atividade SELECIONADA no card acima (`gradePalco`, Ilha.tsx, só inclui a
-   área "esquerda" quando há seleção OU os ajustes estão abertos). A cabine
-   é montada ali mesmo; o espelho é o componente `Espelho.tsx` (usado também
-   pela mesa) — por isso as classes `.ilha-espelho*` seguem existindo
-   abaixo.
+   Esquerda: a dock lateral de atividade (`DockLateral.tsx`, G.18,
+   docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md) — SEMPRE existe no palco agora
+   (§1.1), em dois estados: recolhida (trilho de 44px) e expandida (a
+   cabine, só com quadro, e o espelho — `Espelho.tsx`, usado também pela
+   mesa, daí as classes `.ilha-espelho*` seguirem existindo abaixo).
    ========================================================================== */
 .ilha-esquerda {
   grid-area: esquerda;
@@ -728,6 +727,192 @@ body.mikoshi-arrastando-palco * {
   flex-direction: column;
   gap: 14px;
   min-height: 0;
+}
+.ilha-esquerda-recolhida {
+  gap: 0;
+}
+
+/* --- Recolhida: o trilho de 44px (§1.1) --- */
+.ilha-dock-trilho {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 0;
+  border-radius: var(--mk-raio-painel);
+  border: 1px solid var(--mk-painel-borda);
+  background: var(--mk-painel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.ilha-dock-trilho-icone {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  color: var(--mk-discreto);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+.ilha-dock-trilho-icone:hover {
+  color: var(--mk-rotulo);
+  background: var(--mk-tecla);
+}
+/* O ícone da aba aberta — mesmo vocabulário do ícone ativo da dock do chat
+   (App.tsx: Ciano de Sinal, DESIGN.md par "Ciano de Sinal sobre painel —
+   ícone ativo da dock", já medido em `testar-contraste.mjs`). */
+.ilha-dock-trilho-icone-ativo {
+  color: var(--mk-ciano);
+}
+/* O ícone de expandir, sempre no RODAPÉ do trilho (§1.1) — `margin-top:
+   auto` empurra ele para baixo qualquer que seja a altura da coluna. */
+.ilha-dock-trilho-expandir {
+  margin-top: auto;
+}
+
+/* --- Expandida: cabeçalho + cabine (opcional) + espelho/seletor --- */
+.ilha-dock-expandida {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ilha-dock-cabecalho {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--mk-raio-painel);
+  border: 1px solid var(--mk-painel-borda);
+  background: var(--mk-painel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.ilha-dock-cabecalho-contexto {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.ilha-dock-titulo {
+  margin: 0;
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  color: var(--mk-texto);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ilha-dock-dica {
+  margin: 0;
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  color: var(--mk-rotulo);
+}
+.ilha-dock-selo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ilha-dock-cabecalho-chaves {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --- O seletor de backlog (G.18 §1.2/§1.4, `SeletorBacklog.tsx`) — ocupa o
+   lugar do Espelho quando aberto. Mesma matéria de painel; os pins de
+   filtro reusam `.mk-pin` como controle CLICÁVEL (a única exceção do
+   sistema a "pin não é controle" — DESIGN.md não proíbe, só não previa; o
+   ativo ganha o mesmo filete/fundo da aba ativa, `.mk-espelho-aba-ativa`). */
+.ilha-dock-seletor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: var(--mk-raio-painel);
+  border: 1px solid var(--mk-painel-borda);
+  background: var(--mk-painel);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.ilha-dock-seletor-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ilha-dock-seletor-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ilha-dock-seletor-pin {
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  padding: 3px 6px;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background 120ms ease;
+}
+.ilha-dock-seletor-pin:hover {
+  color: var(--mk-prata);
+  background: var(--mk-tecla);
+}
+.ilha-dock-seletor-pin-ativo {
+  color: var(--mk-ciano);
+  background: var(--mk-cartao);
+}
+.ilha-dock-seletor-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ilha-dock-seletor-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--mk-raio-tecla);
+  background: transparent;
+  color: var(--mk-prata);
+  cursor: pointer;
+  text-align: left;
+}
+.ilha-dock-seletor-item:hover {
+  background: var(--mk-tecla);
+}
+.ilha-dock-seletor-item-data {
+  flex: none;
+}
+.ilha-dock-seletor-item-titulo {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+}
+.ilha-dock-seletor-item-projeto,
+.ilha-dock-seletor-item-estado {
+  flex: none;
+  text-transform: uppercase;
 }
 .ilha-cabine {
   display: flex;

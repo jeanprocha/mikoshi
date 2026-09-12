@@ -19,6 +19,18 @@ const MODELOS: Array<{ valor: ModeloPreferido; rotulo: string }> = [
 const TRAVADOS_PADRAO = { modelo: false, especulacao: false, backchannel: false }
 
 /**
+ * G.19 (docs/G19-ASSUNTOS.md §3.3) — os três campos numéricos gravam por
+ * `definirPreferencias` a cada tecla; o main clampa de novo do lado dele
+ * (§2.7), mas sem clamp AQUI um valor fora da faixa ficaria pisando na tela
+ * até o evento `preferencias` voltar corrigido — feio e, num campo vazio
+ * (`Number('')` é `0`), grava o mínimo em vez de nada.
+ */
+function clampInteiro(valor: number, min: number, max: number): number {
+  if (Number.isNaN(valor)) return min
+  return Math.min(max, Math.max(min, Math.round(valor)))
+}
+
+/**
  * O corpo da aba CONFIGURAÇÃO da dock lateral do chat (G.14 onda 3,
  * docs/G14-REVISAO-DO-FRONTEND.md §2 item 7; docs/G14-AUDITORIA.md §11): a
  * fusão do que morava em `PainelAgora.tsx` (ouvindo/voz — o que era
@@ -80,7 +92,9 @@ function Configuracao({ runtime }: Props): React.JSX.Element {
                   : 'Ligar a escuta contínua: ela acorda ao ouvir "Mikoshi".'
             }
           >
-            <span className={runtime.escuta && runtime.escutaAtiva ? 'mk-led mk-led-verde' : 'mk-led'} />
+            <span
+              className={runtime.escuta && runtime.escutaAtiva ? 'mk-led mk-led-verde' : 'mk-led'}
+            />
             <IconeEscuta />
             <span>ouvindo (escuta contínua)</span>
           </button>
@@ -88,12 +102,18 @@ function Configuracao({ runtime }: Props): React.JSX.Element {
               tem `flex-wrap: wrap`, então este pin cai para a linha de baixo
               sozinho em vez de alargar a chave e arriscar rolagem horizontal
               no painel (G.11 §DESIGN). */}
-          {runtime.escuta && !runtime.escutaAtiva && <span className="mk-pin">esperando a voz…</span>}
+          {runtime.escuta && !runtime.escutaAtiva && (
+            <span className="mk-pin">esperando a voz…</span>
+          )}
 
           <button
             onClick={runtime.alternarMudo}
             className={`mk-chave flex items-center gap-1.5 ${runtime.mudo ? 'mk-chave-fantasma' : ''}`}
-            title={runtime.mudo ? 'Voz silenciada. Clique para ativar.' : 'Voz ativa. Clique para silenciar.'}
+            title={
+              runtime.mudo
+                ? 'Voz silenciada. Clique para ativar.'
+                : 'Voz ativa. Clique para silenciar.'
+            }
           >
             <span className={runtime.mudo ? 'mk-led' : 'mk-led mk-led-verde'} />
             {runtime.mudo ? <IconeMudo /> : <IconeSom />}
@@ -105,8 +125,8 @@ function Configuracao({ runtime }: Props): React.JSX.Element {
             `CommandOrControl+Space`) é o mesmo texto que o botão "falar" do
             cabeçalho já usa no `title`. */}
         <p className="ilha-config-texto">
-          push-to-talk: segure a fala com <strong>Ctrl+Espaço</strong>, em qualquer lugar do
-          Windows — a chave &quot;falar&quot; no cabeçalho faz o mesmo.
+          push-to-talk: segure a fala com <strong>Ctrl+Espaço</strong>, em qualquer lugar do Windows
+          — a chave &quot;falar&quot; no cabeçalho faz o mesmo.
         </p>
       </section>
 
@@ -152,61 +172,128 @@ function Configuracao({ runtime }: Props): React.JSX.Element {
           `<select>` nasceria mostrando 'auto' por um instante mesmo quando o
           arquivo grava outro modelo (pisca errado antes de corrigir). */}
       {preferencias && (
-        <section className="ilha-config-secao">
-          <h3 className="mk-serigrafia">CONVERSA</h3>
-          <div className="ilha-config-campo">
-            <span className="mk-pin">modelo</span>
-            <select
-              className="ilha-config-select"
-              value={preferencias.modelo}
-              disabled={travados.modelo}
+        <>
+          <section className="ilha-config-secao">
+            <h3 className="mk-serigrafia">CONVERSA</h3>
+            <div className="ilha-config-campo">
+              <span className="mk-pin">modelo</span>
+              <select
+                className="ilha-config-select"
+                value={preferencias.modelo}
+                disabled={travados.modelo}
+                title={
+                  travados.modelo
+                    ? 'Travado pela variável de ambiente MIKOSHI_MODEL — mude-a (ou remova) para liberar este controle.'
+                    : 'automático: o roteador escolhe por turno, pela complexidade do pedido. Um modelo fixo vale a partir da PRÓXIMA mensagem.'
+                }
+                onChange={(e) =>
+                  transporte.definirPreferencias({ modelo: e.target.value as ModeloPreferido })
+                }
+              >
+                {MODELOS.map((m) => (
+                  <option key={m.valor} value={m.valor}>
+                    {m.rotulo}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label
+              className="ilha-config-opcao"
               title={
-                travados.modelo
-                  ? 'Travado pela variável de ambiente MIKOSHI_MODEL — mude-a (ou remova) para liberar este controle.'
-                  : 'automático: o roteador escolhe por turno, pela complexidade do pedido. Um modelo fixo vale a partir da PRÓXIMA mensagem.'
+                travados.especulacao
+                  ? 'Travado pela variável de ambiente MIKOSHI_ESPECULACAO.'
+                  : 'Ela começa a pensar assim que a sua frase falada já parece completa, em vez de esperar a confirmação de silêncio — resposta mais rápida, às vezes descartada se você continuar falando.'
               }
-              onChange={(e) => transporte.definirPreferencias({ modelo: e.target.value as ModeloPreferido })}
             >
-              {MODELOS.map((m) => (
-                <option key={m.valor} value={m.valor}>
-                  {m.rotulo}
-                </option>
-              ))}
-            </select>
-          </div>
-          <label
-            className="ilha-config-opcao"
-            title={
-              travados.especulacao
-                ? 'Travado pela variável de ambiente MIKOSHI_ESPECULACAO.'
-                : 'Ela começa a pensar assim que a sua frase falada já parece completa, em vez de esperar a confirmação de silêncio — resposta mais rápida, às vezes descartada se você continuar falando.'
-            }
-          >
-            <input
-              type="checkbox"
-              checked={preferencias.especulacao}
-              disabled={travados.especulacao}
-              onChange={(e) => transporte.definirPreferencias({ especulacao: e.target.checked })}
-            />
-            responder antes de eu terminar de falar
-          </label>
-          <label
-            className="ilha-config-opcao"
-            title={
-              travados.backchannel
-                ? 'Travado pela variável de ambiente MIKOSHI_BACKCHANNEL.'
-                : 'Um "hum"/"sei" curto enquanto você ainda fala uma frase longa — só um sinal de que ela está ouvindo, nunca uma resposta de verdade.'
-            }
-          >
-            <input
-              type="checkbox"
-              checked={preferencias.backchannel}
-              disabled={travados.backchannel}
-              onChange={(e) => transporte.definirPreferencias({ backchannel: e.target.checked })}
-            />
-            confirmações curtas enquanto eu falo
-          </label>
-        </section>
+              <input
+                type="checkbox"
+                checked={preferencias.especulacao}
+                disabled={travados.especulacao}
+                onChange={(e) => transporte.definirPreferencias({ especulacao: e.target.checked })}
+              />
+              responder antes de eu terminar de falar
+            </label>
+            <label
+              className="ilha-config-opcao"
+              title={
+                travados.backchannel
+                  ? 'Travado pela variável de ambiente MIKOSHI_BACKCHANNEL.'
+                  : 'Um "hum"/"sei" curto enquanto você ainda fala uma frase longa — só um sinal de que ela está ouvindo, nunca uma resposta de verdade.'
+              }
+            >
+              <input
+                type="checkbox"
+                checked={preferencias.backchannel}
+                disabled={travados.backchannel}
+                onChange={(e) => transporte.definirPreferencias({ backchannel: e.target.checked })}
+              />
+              confirmações curtas enquanto eu falo
+            </label>
+          </section>
+
+          {/* ASSUNTOS (G.19, docs/G19-ASSUNTOS.md §3.3): os três números que
+            regem a barra ASSUNTOS à esquerda do chat (§2.7 — mesmo objeto
+            `Preferencias`, por isso mora no mesmo bloco `preferencias &&`
+            de CONVERSA, sem pedir nada novo ao transporte). Nenhum é
+            travado por env — não existe variável de ambiente para eles. */}
+          <section className="ilha-config-secao">
+            <h3 className="mk-serigrafia">ASSUNTOS</h3>
+            <div className="ilha-config-campo">
+              <span className="mk-pin">assuntos abertos ao mesmo tempo</span>
+              <input
+                type="number"
+                className="ilha-config-select"
+                style={{ width: '52px' }}
+                min={1}
+                max={5}
+                step={1}
+                value={preferencias.assuntosAbertosMax}
+                title="Quantos assuntos ela mantém carregados no contexto da conversa ao mesmo tempo (1–5; padrão 3). Passou desse teto, o mais parado é fechado para abrir espaço."
+                onChange={(e) =>
+                  transporte.definirPreferencias({
+                    assuntosAbertosMax: clampInteiro(e.target.valueAsNumber, 1, 5)
+                  })
+                }
+              />
+            </div>
+            <div className="ilha-config-campo">
+              <span className="mk-pin">fecha um assunto depois de (min) sem fala</span>
+              <input
+                type="number"
+                className="ilha-config-select"
+                style={{ width: '52px' }}
+                min={2}
+                max={120}
+                step={1}
+                value={preferencias.assuntoOciosoMin}
+                title="Minutos sem nenhuma fala sobre um assunto até ela fechá-lo sozinha, escrevendo o resumo (2–120; padrão 10)."
+                onChange={(e) =>
+                  transporte.definirPreferencias({
+                    assuntoOciosoMin: clampInteiro(e.target.valueAsNumber, 2, 120)
+                  })
+                }
+              />
+            </div>
+            <div className="ilha-config-campo">
+              <span className="mk-pin">mostra na lista os assuntos dos últimos (dias)</span>
+              <input
+                type="number"
+                className="ilha-config-select"
+                style={{ width: '52px' }}
+                min={1}
+                max={60}
+                step={1}
+                value={preferencias.assuntosRecentesDias}
+                title="Quantos dias um assunto tocado continua aparecendo na barra à esquerda do chat (1–60; padrão 7). Passado esse prazo ele só some da lista — continua existindo na categoria."
+                onChange={(e) =>
+                  transporte.definirPreferencias({
+                    assuntosRecentesDias: clampInteiro(e.target.valueAsNumber, 1, 60)
+                  })
+                }
+              />
+            </div>
+          </section>
+        </>
       )}
     </div>
   )

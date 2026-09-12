@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Anexo, ConversaResumo, ItemDeHistorico, ToolRequest } from '../../shared/types'
+import type {
+  Anexo,
+  CategoriaDeAssuntos,
+  ConversaResumo,
+  ItemDeHistorico,
+  ItemDoAssunto,
+  ToolRequest
+} from '../../shared/types'
 import { categoriaDoDocumento, iconeDaCategoria } from '../../shared/documentos'
 import { categoriaDoAnexo, formatarTamanho, validarAnexos } from '../../shared/anexos'
 import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
@@ -7,6 +14,7 @@ import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
 import CartaoDecisao, { type ItemDecisao } from './components/CartaoDecisao'
 import Markdown from './components/Markdown'
+import BarraAssuntos from './components/BarraAssuntos'
 import { usePerguntasAbertas } from './ilha/perguntas/usePerguntasAbertas'
 import { useGatesDoPlano } from './ilha/plano/useGatesDoPlano'
 import { ContextoFocoChat, type AlvoFocoChat } from './ilha/perguntas/contextoFocoChat'
@@ -460,6 +468,35 @@ function App({
     [items]
   )
 
+  // --- Assuntos (G.19, docs/G19-ASSUNTOS.md §3.1) — a barra à esquerda do
+  // chat. `recolhida` persiste em chave PRÓPRIA (`mikoshi.palco.tamanhos` é
+  // de outra rodada em andamento na mesma janela de trabalho); padrão
+  // `false` (falha de leitura — privado ou corrompido — cai no mesmo
+  // padrão, nunca trava o primeiro render). ---
+  const [assuntos, setAssuntos] = useState<{
+    categorias: CategoriaDeAssuntos[]
+    recentes: ItemDoAssunto[]
+  }>({ categorias: [], recentes: [] })
+  const [assuntosRecolhida, setAssuntosRecolhida] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mikoshi.assuntos.recolhida') === 'true'
+    } catch {
+      return false
+    }
+  })
+  function alternarAssuntosRecolhida(): void {
+    setAssuntosRecolhida((atual) => {
+      const proximo = !atual
+      try {
+        localStorage.setItem('mikoshi.assuntos.recolhida', String(proximo))
+      } catch {
+        // privado/corrompido — o estado em memória desta sessão continua valendo, só não sobrevive a um reload.
+      }
+      return proximo
+    })
+  }
+  const assuntoEmFoco = assuntos.recentes.find((i) => i.foco)
+
   // --- Conversas (G.13 item 7, docs/G13-PALCO-NO-USO-REAL.md §Onda 3) ---
   const [conversas, setConversas] = useState<ConversaResumo[]>([])
   const [conversaAtiva, setConversaAtiva] = useState<string | null>(null)
@@ -590,6 +627,10 @@ function App({
           // não faria sentido nascer uma conversa vazia atrás de uma aba de
           // documento ainda aberta.
           documentosRef.current?.onVoltarConversa()
+          break
+
+        case 'assuntos':
+          setAssuntos({ categorias: evt.categorias, recentes: evt.recentes })
           break
 
         case 'conversas':
@@ -762,6 +803,11 @@ function App({
   // session_id novo, não no boot do painel).
   useEffect(() => {
     transporte.listarConversas()
+    // G.19 (docs/G19-ASSUNTOS.md §2.5): mesmo motivo de `listarConversas`
+    // acima — sem isto a barra ficava vazia até o Jean abrir/fechar um
+    // assunto pela conversa (o evento `assuntos` só chega sozinho depois de
+    // uma mudança, não no boot do painel).
+    transporte.listarAssuntos()
   }, [])
 
   useEffect(() => {
@@ -936,7 +982,14 @@ function App({
             PRÓPRIO dentro de `FaixaAoVivoView` — este componente (`App`)
             nunca re-renderiza por causa do tick, só quando `agora` de fato
             muda (fase nova, status novo). */}
-        {agora && <FaixaAoVivoView dados={agora} />}
+        {agora && (
+          <FaixaAoVivoView
+            dados={agora}
+            assuntoFoco={
+              assuntoEmFoco ? `${assuntoEmFoco.categoria.toUpperCase()} · ${assuntoEmFoco.titulo}` : undefined
+            }
+          />
+        )}
         <div className="flex flex-1 items-center justify-end gap-2 overflow-hidden">
           <div className="flex items-center gap-1 overflow-x-auto">
             {abasAbertas.map((sessionId) => {
@@ -1121,6 +1174,28 @@ function App({
       </header>
 
       <div className="flex flex-1 overflow-hidden">
+        {/* G.19 (docs/G19-ASSUNTOS.md §3.1): só na ILHA — a mesa (`Mesa.tsx`)
+            monta `<App visivel agora={...} />` sem `runtime` (sem
+            microfone/escuta no navegador), e é essa mesma ausência que este
+            componente já usa em vários lugares do cabeçalho (linha 1100+)
+            para saber "isto é a ilha". Reaproveitada aqui em vez de uma prop
+            nova: a Ilha (`ilha/Ilha.tsx`) é território de outra rodada
+            (G.18) nesta janela de trabalho. */}
+        {runtime && (
+          <BarraAssuntos
+            categorias={assuntos.categorias}
+            recentes={assuntos.recentes}
+            recolhida={assuntosRecolhida}
+            onAlternarRecolhida={alternarAssuntosRecolhida}
+            onAbrir={(id) => transporte.abrirAssunto(id)}
+            onFechar={(id) => transporte.fecharAssunto(id)}
+            onCriar={(categoria, titulo) => transporte.criarAssunto(categoria, titulo)}
+            onRenomear={(id, titulo) => transporte.renomearAssunto(id, titulo)}
+            onMover={(id, categoria) => transporte.moverAssunto(id, categoria)}
+            onCriarCategoria={(categoria, titulo) => transporte.criarAssunto(categoria, titulo)}
+            haQuanto={haQuanto}
+          />
+        )}
         <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {/* G.13 §8: com uma aba de documento ativa, o visualizador toma o
               lugar INTEIRO da coluna do chat — mensagens e rodapé de

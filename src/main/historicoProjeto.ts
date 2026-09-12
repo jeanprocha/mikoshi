@@ -21,6 +21,7 @@
  * erro — é exatamente o tipo de pasta que este módulo precisa sobreviver.
  */
 
+import type { ItemDoBacklog } from '../shared/types'
 import type { Projeto } from './projetos'
 
 /** Apelido de projeto ou slug de atividade — minúsculas, dígitos e hífen, nada mais. */
@@ -664,4 +665,109 @@ export function formatarSecaoProjetos(
     linhas.join('\n') +
     '\n\nPara "última tarefa", "o que foi feito" ou "o que a arquiteta fez" num destes projetos, use historico_do_projeto — NUNCA git, NUNCA a sessão do executor: quem sabe o que ela fez de verdade é o backlog, não o repositório. Para o detalhe de uma atividade específica (SPEC, plano, review ou histórico completo), use ler_atividade. E para pontos de evolução, dívida, melhorias mapeadas, o que ficou para depois → historico_do_projeto, seção \'mapeado\'; nunca git nem sessão do executor. A memória do projeto lista só as registradas — a dívida solta só vem da ferramenta, então chame historico_do_projeto mesmo que a memória já traga algo mapeado; não responda "um ponto" de cabeça.'
   )
+}
+
+// --- G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4) — o backlog inteiro,
+// de todos os projetos de um host, numa ida SSH só: o seletor "escolha uma
+// atividade do backlog" da dock lateral. Ao contrário de
+// `construirScriptHistorico` (que filtra por `<apelido>-*`, uma ida por
+// projeto), este script percorre TODA `~/backlog/*/` do host de uma vez —
+// quem chama (`ProjetosService.buscarBacklogBruto`, projetos.ts) roda uma
+// ida por HOST distinto, não uma por projeto, e `interpretarBacklog` decide
+// depois a qual projeto cada pasta pertence.
+
+const MARCA_BL_PASTA = '#--MIKOSHI-BL-PASTA--#'
+const MARCA_BL_JSON = '#--MIKOSHI-BL-JSON--#'
+const MARCA_BL_FIM = '#--MIKOSHI-BL-FIM--#'
+
+/**
+ * `for d in "$HOME"/backlog/*\/` (barra final no glob: só casa pasta, nunca
+ * um arquivo solto em `~/backlog`) — `d="${d%/}"` tira a barra final antes de
+ * imprimir, para `interpretarBacklog` extrair o nome da pasta (o slug) pelo
+ * mesmo `split('/').pop()` que o resto deste arquivo já usa. Sem apelido
+ * nenhum entrando no comando — nada aqui vem de fora, então não há o que
+ * `apelidoValido`/`slugValido` precisem validar ANTES desta função rodar
+ * (a defesa em profundidade dos outros `construirScript*` existe porque eles
+ * recebem apelido/slug de fora; este não recebe nada).
+ */
+export function construirScriptBacklog(): string {
+  return (
+    `for d in "$HOME"/backlog/*/; do [ -d "$d" ] || continue; d="\${d%/}"; ` +
+    `echo '${MARCA_BL_PASTA}'"$d"; ` +
+    `echo '${MARCA_BL_JSON}'; cat "$d/atividade.json" 2>/dev/null; ` +
+    `echo '${MARCA_BL_FIM}'; done`
+  )
+}
+
+type RegistroBacklogBruto = { pasta: string; jsonBruto: string }
+
+function extrairRegistrosBacklog(saida: string): RegistroBacklogBruto[] {
+  const registros: RegistroBacklogBruto[] = []
+  for (const parte of saida.split(MARCA_BL_PASTA).slice(1)) {
+    const semFim = parte.split(MARCA_BL_FIM)[0] ?? ''
+    const [pastaLinha, jsonBruto = ''] = semFim.split(MARCA_BL_JSON)
+    registros.push({ pasta: pastaLinha.trim(), jsonBruto: jsonBruto.trim() })
+  }
+  return registros
+}
+
+/**
+ * Desfaz `construirScriptBacklog`: cada pasta vira um `ItemDoBacklog`, ou é
+ * descartada em silêncio (mesma régua de `interpretarRegistro` — pasta
+ * incompleta nunca é erro) quando falta `atividade.json` legível, `titulo`
+ * OU `estado` (os dois têm de ser string), ou o nome da pasta não passa em
+ * `slugValido`.
+ *
+ * `apelido`: o campo `projeto` do JSON vence quando é string E está entre
+ * `apelidosConhecidos` — senão, o apelido conhecido MAIS LONGO cujo prefixo
+ * `<apelido>-` casa o slug (`acharApelidoDoSlug`, já usado por
+ * `historico_do_projeto`) — descarta quando nenhum casa. `dataSlug` sai de
+ * `extrairDataDoSlug`, a MESMA função que `interpretarRegistro` usa (não há
+ * porquê duplicar, as duas moram neste arquivo).
+ */
+export function interpretarBacklog(saida: string, apelidosConhecidos: string[]): ItemDoBacklog[] {
+  const itens: ItemDoBacklog[] = []
+  for (const { pasta, jsonBruto } of extrairRegistrosBacklog(saida)) {
+    if (!jsonBruto) continue
+    let j: Record<string, unknown>
+    try {
+      j = JSON.parse(jsonBruto) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (typeof j.titulo !== 'string' || typeof j.estado !== 'string') continue
+
+    const slug = pasta.split('/').filter(Boolean).pop() ?? ''
+    if (!slugValido(slug)) continue
+
+    const apelido =
+      typeof j.projeto === 'string' && apelidosConhecidos.includes(j.projeto)
+        ? j.projeto
+        : acharApelidoDoSlug(slug, apelidosConhecidos)
+    if (!apelido) continue
+
+    itens.push({
+      apelido,
+      slug,
+      titulo: j.titulo,
+      estado: j.estado,
+      dataSlug: extrairDataDoSlug(slug, apelido),
+      concluidaEm: typeof j.concluidaEm === 'string' ? j.concluidaEm : null
+    })
+  }
+  return ordenarBacklog(itens)
+}
+
+/** Mais recente primeiro: `concluidaEm` desc, depois `dataSlug` desc, depois `slug` desc (desempate estável para quando os dois de cima faltam ou empatam). */
+export function ordenarBacklog(itens: ItemDoBacklog[]): ItemDoBacklog[] {
+  return [...itens].sort((a, b) => {
+    const ca = a.concluidaEm ?? ''
+    const cb = b.concluidaEm ?? ''
+    if (ca !== cb) return ca < cb ? 1 : -1
+    const da = a.dataSlug ?? ''
+    const db = b.dataSlug ?? ''
+    if (da !== db) return da < db ? 1 : -1
+    if (a.slug === b.slug) return 0
+    return a.slug < b.slug ? 1 : -1
+  })
 }

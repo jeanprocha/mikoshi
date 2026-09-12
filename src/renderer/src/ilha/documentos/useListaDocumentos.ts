@@ -3,6 +3,8 @@ import type { EntradaVps } from '../../../../shared/types'
 import { useTransporte } from '../../transporte/useTransporte'
 
 const RAIZ_ATIVIDADES = '/home/jean/atividades'
+/** G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3) — a raiz de uma atividade fechada. */
+const RAIZ_BACKLOG = '/home/jean/backlog'
 
 export type EstadoListaDocumentos = {
   /** `/home/jean/atividades/<slug>[/subcaminho]` — `null` enquanto o slug da atividade viva ainda não chegou (ver `useTrabalho.ts#slug`). */
@@ -31,11 +33,21 @@ export type EstadoListaDocumentos = {
  * Recarrega sozinha quando chega um evento `atividade` do MESMO projeto
  * (§8: "recarrega quando chegar um atividade do mesmo projeto") — a pasta
  * pode ter ganhado um arquivo novo (ex.: `historico.md` nascendo no fim da
- * primeira fase) sem o Jean ter clicado em nada.
+ * primeira fase) sem o Jean ter clicado em nada. G.18 (docs/G18-DOCK-LATERAL-
+ * DE-ATIVIDADE.md §1.3): esse recarregamento automático só vale para
+ * `origem: 'viva'` — uma atividade do backlog já fechou, nada nela muda
+ * sozinho.
+ *
+ * `origem` também decide a RAIZ: `/home/jean/atividades/<slug>` (viva,
+ * o padrão) ou `/home/jean/backlog/<slug>` (backlog).
  */
-export function useListaDocumentos(apelido: string, slug: string | null): EstadoListaDocumentos {
+export function useListaDocumentos(
+  apelido: string,
+  slug: string | null,
+  origem: 'viva' | 'backlog' = 'viva'
+): EstadoListaDocumentos {
   const transporte = useTransporte()
-  const raiz = slug ? `${RAIZ_ATIVIDADES}/${slug}` : null
+  const raiz = slug ? `${origem === 'backlog' ? RAIZ_BACKLOG : RAIZ_ATIVIDADES}/${slug}` : null
   const [subcaminho, setSubcaminho] = useState<string | null>(null)
   const caminho = raiz ? (subcaminho ? `${raiz}/${subcaminho}` : raiz) : null
 
@@ -67,11 +79,16 @@ export function useListaDocumentos(apelido: string, slug: string | null): Estado
         setEntradas(evt.entradas)
         setErro(evt.erro ?? null)
         setCarregando(false)
-      } else if (evt.kind === 'atividade' && evt.resumo?.projeto === apelido && caminhoRef.current) {
+      } else if (
+        evt.kind === 'atividade' &&
+        origem === 'viva' &&
+        evt.resumo?.projeto === apelido &&
+        caminhoRef.current
+      ) {
         transporte.listarVps(caminhoRef.current)
       }
     })
-  }, [transporte, apelido])
+  }, [transporte, apelido, origem])
 
   useEffect(() => {
     caminhoRef.current = caminho

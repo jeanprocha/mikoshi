@@ -180,15 +180,27 @@ function FluxoBrutoRecolhido({
  * fala: cada nó é uma transição de verdade (spec escrita, plano aprovado,
  * fase concluída, pergunta, anotação da Arquiteta), derivada sem inventar
  * nada — ver `src/main/linhaDoTempo.ts`.
+ *
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3) — `slug`/`origem`: uma
+ * atividade do BACKLOG (`origem: 'backlog'`) não tem sessão rodando, então
+ * não mostra o nó `agora` nem o fluxo bruto atrás dele — só a lista de
+ * fatos. `origem` ausente (a mesa, ou a viva na ilha) é o comportamento de
+ * sempre.
  */
 function LinhaDoTempo({
   apelido,
+  slug,
+  origem,
   trabalho
 }: {
   apelido: string
+  slug?: string
+  origem?: 'viva' | 'backlog'
   trabalho: EstadoTrabalho
 }): React.JSX.Element {
-  const { eventos } = useLinhaDoTempo(apelido)
+  const { eventos: eventosBrutos } = useLinhaDoTempo(apelido, slug)
+  const eventos =
+    origem === 'backlog' ? eventosBrutos.filter((e) => e.tipo !== 'agora') : eventosBrutos
 
   if (eventos.length === 0) {
     return <p className="mk-espelho-vazio">nada ainda — a Arquiteta ainda não começou</p>

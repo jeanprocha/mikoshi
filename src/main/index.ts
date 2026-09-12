@@ -18,6 +18,7 @@ import { dirname, join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { AgentService } from './agent'
+import { AssuntosService, linhaDeContextoAssuntos } from './assuntos'
 import { BriefingManha } from './briefingManha'
 import { criarBuscaGoogle } from './buscaGoogle'
 import { configurarAutenticacao, type ModoAuth } from './env'
@@ -121,6 +122,8 @@ const workspaceDir = join(baseDir, 'workspace')
 const logDir = join(baseDir, 'logs')
 const backupDir = join(baseDir, 'backup')
 const memoriaDir = join(baseDir, 'memoria')
+/** G.19 (docs/G19-ASSUNTOS.md) — `~/Mikoshi/assuntos/<categoria>/<id>.md`. */
+const assuntosDir = join(baseDir, 'assuntos')
 const ferramentasDir = join(baseDir, 'ferramentas')
 /** G.13 §10: onde cada anexo enviado na conversa ganha uma cópia — `AAAA-MM-DD/hhmmss-<nome seguro>` (ver `main/anexos.ts`). */
 const anexosDir = join(baseDir, 'anexos')
@@ -153,6 +156,8 @@ const buscaGoogle = criarBuscaGoogle({ baseDir, log: auditoria })
 const HOST_MENTE = process.env.CABINE_SSH_HOST || 'mikoshi'
 const MEMORIA_REMOTA = '~/mikoshi-conversa/memoria'
 const PERSONA_REMOTA_DIR = '~/mikoshi-conversa'
+/** G.19 (docs/G19-ASSUNTOS.md §1.3) — mesmo mecanismo de memória, par próprio. */
+const ASSUNTOS_REMOTA = '~/mikoshi-conversa/assuntos'
 
 // INICIATIVA (docs/G9-CABINE.md §4 9.6) — quanto tempo parado conta como
 // "ele voltou de uma ausência longa" (dispara o "enquanto você não estava").
@@ -171,6 +176,8 @@ let voz: VoiceService | null = null
 let percepcao: PercepcaoService | null = null
 let computador: ComputadorService | null = null
 let registrador: RegistradorDeTurno | null = null
+/** G.19 (docs/G19-ASSUNTOS.md) — null até `app.whenReady()` instanciar; parado no `will-quit`. */
+let assuntos: AssuntosService | null = null
 let reflexao: ReflexaoDiaria | null = null
 let contexto: ContextoService | null = null
 /** A escuta permanente (reescrita de 2026-09-09, ver escuta.ts) — null até `app.whenReady()` ligar. */
@@ -1251,6 +1258,10 @@ async function dispararSincronizacaoMente(): Promise<void> {
       host: HOST_MENTE,
       memoriaRemota: MEMORIA_REMOTA,
       personaRemotaDir: PERSONA_REMOTA_DIR,
+      // G.19 (docs/G19-ASSUNTOS.md §1.3): só o PC escreve nesta rodada — a
+      // VPS ainda não lê, mas o par já sincroniza como o de memória/persona.
+      assuntosLocal: assuntosDir,
+      assuntosRemota: ASSUNTOS_REMOTA,
       log: auditoria
     })
   } catch (err) {
@@ -1467,13 +1478,17 @@ app.whenReady().then(async () => {
   })
 
   const lixeira = new Lixeira(backupDir)
-  // Cada escrita (lembrar/esquecer/anotar_procedimento) agenda "uma mente"
-  // (docs/G9-CABINE.md §3, Fase 6) daqui a 5s — debounce porque várias
-  // escritas do mesmo turno não deveriam virar uma sincronização cada.
-  const memoria = new MemoriaService(
-    memoriaDir,
-    criarDisparoComDebounce(() => void dispararSincronizacaoMente(), 5000)
+  // Cada escrita (lembrar/esquecer/anotar_procedimento — e, desde G.19, cada
+  // mudança de assunto) agenda "uma mente" (docs/G9-CABINE.md §3, Fase 6)
+  // daqui a 5s — debounce porque várias escritas do mesmo turno não deveriam
+  // virar uma sincronização cada. Uma função só, reaproveitada pelos dois
+  // gatilhos (memória e assuntos) — nunca dois debounces disputando a mesma
+  // sincronização.
+  const disparoSincronizacaoDebounced = criarDisparoComDebounce(
+    () => void dispararSincronizacaoMente(),
+    5000
   )
+  const memoria = new MemoriaService(memoriaDir, disparoSincronizacaoDebounced)
   // Iniciativa com orçamento (docs/G9-CABINE.md §4 9.6) — diário e fila da
   // volta, em disco (~/Mikoshi/iniciativas/), sobrevivendo a reinício.
   const iniciativas = new IniciativasService({ baseDir, log: auditoria })
@@ -1492,6 +1507,27 @@ app.whenReady().then(async () => {
   definirServicoSshPadrao(servicoSsh)
   // Projetos que ela trabalha pelo Claude Code (G.7) — registro + .IA por projeto.
   const projetos = new ProjetosService(baseDir, auditoria, servicoSsh)
+
+  // ASSUNTOS (G.19, docs/G19-ASSUNTOS.md) — uma pasta+_categoria.md por
+  // projeto registrado nasce aqui no boot (nunca sobrescreve uma categoria
+  // manual já existente); o relógio de ócio (§2.4) roda a cada 30s enquanto
+  // o app estiver de pé (parado no `will-quit`, ver abaixo). `assuntosService`
+  // (const local) é o que o resto desta função usa direto, sem `?.` — a
+  // variável de módulo `assuntos` (mesmo valor) existe só para o `will-quit`,
+  // que roda fora deste escopo.
+  const assuntosService = new AssuntosService({
+    raiz: assuntosDir,
+    obterPreferencias: () => preferencias.atual(),
+    log: auditoria
+  })
+  assuntos = assuntosService
+  assuntosService.garantirCategoriasAutomaticas(projetos.listar().map((p) => p.apelido))
+  assuntosService.iniciarRelogio()
+  assuntosService.onNota((texto) => emitToRenderer({ kind: 'nota', texto }))
+  assuntosService.onMudanca(({ categorias, recentes }) => {
+    emitToRenderer({ kind: 'assuntos', categorias, recentes })
+    disparoSincronizacaoDebounced()
+  })
   // Terminal embutido na dock do chat (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md)
   // — duas sessões (local/vps) por pseudo-terminal. `emitSoJanela`, nunca
   // `emitToRenderer`: bytes de um shell não podem passar pela mesa na web
@@ -2004,7 +2040,8 @@ ${aviso.texto}`,
     sementeDir,
     () => mensagemDoTurno,
     iniciativas,
-    buscaGoogle
+    buscaGoogle,
+    assuntosService
   )
 
   /**
@@ -2065,7 +2102,26 @@ ${aviso.texto}`,
           }
         }
         const linhaPergunta = linhaDePerguntaAberta(abertas)
-        return linhaPergunta ? (linha ? `${linha} ${linhaPergunta}` : linhaPergunta) : linha
+        if (linhaPergunta) linha = linha ? `${linha} ${linhaPergunta}` : linhaPergunta
+
+        // G.19 (docs/G19-ASSUNTOS.md §2.6): a linha compacta de abertos/
+        // recentes/categorias, e — só quando a TELA acabou de abrir um
+        // assunto (assuntos:abrir, sem turno nenhum para devolver o pacote
+        // como resultado de ferramenta) — o pacote pendente, uma vez só
+        // (mesmo molde de `notaDeInterrupcaoPendente` acima).
+        const { categorias, recentes } = assuntosService.listar()
+        const abertosAssuntos = recentes.filter((a) => a.aberto)
+        const focoAssunto = recentes.find((a) => a.foco)?.id ?? null
+        const linhaAssuntos = linhaDeContextoAssuntos(abertosAssuntos, focoAssunto, recentes, categorias)
+        if (linhaAssuntos) linha = linha ? `${linha} ${linhaAssuntos}` : linhaAssuntos
+
+        const pacotePendenteAssunto = assuntosService.pacotePendente()
+        if (pacotePendenteAssunto) {
+          const nota = `[assunto aberto pela tela — ${pacotePendenteAssunto}]`
+          linha = linha ? `${linha} ${nota}` : nota
+        }
+
+        return linha
       },
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
       // G.12.1: a seção PROJETOS do prompt — lida a cada sessão nova, como a
@@ -2108,7 +2164,12 @@ ${aviso.texto}`,
   // permite comparar modelos com medida em vez de impressão. O custo fica só
   // no log: desde 2026-08-25 a Mikoshi consome o plano da assinatura, não
   // saldo de API, então não há orçamento em dinheiro para controlar.
-  registrador = new RegistradorDeTurno(auditoria)
+  // G.19 (docs/G19-ASSUNTOS.md §2.3): o mesmo ponto onde pergunta+resposta do
+  // turno já são conhecidas — turno sintético (a Arquiteta avisando, a tela
+  // decidindo) NÃO é atribuído, só `origem === 'jean'`.
+  registrador = new RegistradorDeTurno(auditoria, (r) => {
+    if (r.origem === 'jean') assuntosService.atribuirTurno(r.pergunta, r.resposta)
+  })
 
   const sessaoDeHoje = estadoSessao.sessaoParaRetomar()
   agent = await criarAgente(sessaoDeHoje)
@@ -2310,6 +2371,48 @@ ${aviso.texto}`,
       backchannelLigado = backchannelEfetivo(novas)
       auditoria.write('preferencias-alteradas', { ...novas })
       emitPreferencias()
+    },
+
+    // G.19 (docs/G19-ASSUNTOS.md §2.5) — os seis canais da barra ASSUNTOS.
+    // Nenhum é só-local: vale pela mesa também, é o Jean autenticado onde
+    // estiver (mesma régua de conversas/preferências).
+    'assuntos:listar': () => {
+      const { categorias, recentes } = assuntosService.listar()
+      emitToRenderer({ kind: 'assuntos', categorias, recentes })
+    },
+
+    // O pacote (quando existir) não volta aqui — não há turno para devolvê-lo
+    // como resultado de ferramenta; fica em `pacotePendente()`, que
+    // `linhaDeContexto` (criarAgente, acima) consome no PRÓXIMO turno.
+    'assuntos:abrir': (payload) => {
+      if (typeof payload !== 'string' || !payload) return
+      void assuntosService.abrirPelaTela(payload)
+    },
+
+    'assuntos:fechar': (payload) => {
+      if (typeof payload !== 'string' || !payload) return
+      void assuntosService.fechar(payload, 'tela')
+    },
+
+    'assuntos:criar': (payload) => {
+      if (!payload || typeof payload !== 'object') return
+      const p = payload as Record<string, unknown>
+      if (typeof p.categoria !== 'string' || !p.categoria || typeof p.titulo !== 'string' || !p.titulo) return
+      void assuntosService.criar(p.categoria, p.titulo)
+    },
+
+    'assuntos:renomear': (payload) => {
+      if (!payload || typeof payload !== 'object') return
+      const p = payload as Record<string, unknown>
+      if (typeof p.id !== 'string' || !p.id || typeof p.titulo !== 'string' || !p.titulo) return
+      assuntosService.renomear(p.id, p.titulo)
+    },
+
+    'assuntos:mover': (payload) => {
+      if (!payload || typeof payload !== 'object') return
+      const p = payload as Record<string, unknown>
+      if (typeof p.id !== 'string' || !p.id || typeof p.categoria !== 'string' || !p.categoria) return
+      assuntosService.mover(p.id, p.categoria)
     },
 
     // --- A ilha (docs/G7.7-OVERLAY.md) — soLocal: não existe fora do Electron ---
@@ -2557,8 +2660,26 @@ ${aviso.texto}`,
     // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): a LINHA DO TEMPO de uma
     // atividade. Não é só-local (CANAIS_SO_LOCAIS abaixo não integra) — vale
     // pela mesa também, mesmo motivo de 'trabalho:pedir-espelho'.
+    // G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4/§2): o payload passa a
+    // aceitar `{ apelido, slug }` também — uma atividade fechada do backlog.
     'trabalho:pedir-linha-do-tempo': (payload) => {
-      if (typeof payload === 'string' && payload) void trabalho.pedirLinhaDoTempo(payload)
+      if (typeof payload === 'string' && payload) {
+        void trabalho.pedirLinhaDoTempo(payload)
+        return
+      }
+      const { apelido, slug } = (payload ?? {}) as { apelido?: unknown; slug?: unknown }
+      if (typeof apelido === 'string' && apelido && typeof slug === 'string' && slug) {
+        void trabalho.pedirLinhaDoTempo(apelido, slug)
+      }
+    },
+
+    // G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4): a lista de
+    // atividades fechadas de todos os projetos, para o seletor de backlog da
+    // dock lateral. Não é só-local — vale pela mesa também, mesmo motivo de
+    // 'trabalho:pedir-linha-do-tempo' (nada sensível: é o mesmo que
+    // historico_do_projeto já conta).
+    'trabalho:pedir-backlog': () => {
+      void trabalho.pedirBacklog()
     },
 
     'trabalho:interromper': (payload) => {
@@ -3481,6 +3602,7 @@ app.on('will-quit', () => {
   voz?.parar()
   reflexao?.parar()
   contexto?.parar()
+  assuntos?.parar()
   mesa?.parar()
   miniaturaCabine?.destruir()
   // G.13 §7: nenhum pty deve sobreviver ao app — mesmo lugar onde o resto

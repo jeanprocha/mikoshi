@@ -26,7 +26,13 @@ export type VozEstado = 'parado' | 'carregando' | 'pronto' | 'erro'
 export type ModeloPreferido = 'auto' | 'haiku' | 'sonnet' | 'opus'
 
 export type Preferencias = {
-  versao: 1
+  versao: 2
+  /** G.19 — quantos assuntos ela mantém abertos no contexto ao mesmo tempo (1–5; padrão 3). */
+  assuntosAbertosMax: number
+  /** G.19 — minutos sem fala sobre um assunto até o main fechá-lo (2–120; padrão 10). */
+  assuntoOciosoMin: number
+  /** G.19 — dias que um assunto fica na lista da tela depois de tocado (1–60; padrão 7). */
+  assuntosRecentesDias: number
   modelo: ModeloPreferido
   especulacao: boolean
   backchannel: boolean
@@ -150,6 +156,47 @@ export type ItemTrabalho =
  * `ItemTrabalho.em` — nunca string ISO, para as duas listas ordenarem pela
  * mesma régua sem conversão.
  */
+/**
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4) — uma atividade fechada
+ * de `~/backlog/<slug>`, como o seletor da dock lateral a lista. `apelido` é
+ * o projeto (o prefixo `<apelido>-` da pasta, casado contra os projetos
+ * registrados; o campo `projeto` do `atividade.json` vence quando existe).
+ * `estado` é o do `atividade.json` (`concluida`/`cancelada`, ou o que
+ * estiver lá); `dataSlug` é a data da pasta (`AAAA-MM-DD`), `concluidaEm` o
+ * carimbo ISO de fechamento quando o JSON o traz.
+ */
+/**
+ * G.19 (docs/G19-ASSUNTOS.md) — um ASSUNTO: um pacote de contexto dentro da
+ * conversa única da Mikoshi, guardado em `~/Mikoshi/assuntos/<categoria>/<id>.md`.
+ * `aberto` = está carregado no contexto dela agora (no máximo
+ * `assuntosAbertosMax`, ver Preferencias); `foco` = o último aberto ou
+ * mencionado, a quem cada turno é atribuído. `tocadoEm`/`criadoEm` em ISO.
+ * A lista que atravessa o evento `assuntos` só traz os dos últimos
+ * `assuntosRecentesDias`; os mais antigos continuam no disco e na memória
+ * da categoria.
+ */
+export type ItemDoAssunto = {
+  id: string
+  categoria: string
+  titulo: string
+  criadoEm: string
+  tocadoEm: string
+  aberto: boolean
+  foco: boolean
+}
+
+/** G.19 — uma categoria de assuntos (uma pasta em `~/Mikoshi/assuntos/`). `automatica` = nasceu de um projeto registrado. `total` conta TODOS os assuntos dela, não só os recentes. */
+export type CategoriaDeAssuntos = { nome: string; automatica: boolean; total: number }
+
+export type ItemDoBacklog = {
+  apelido: string
+  slug: string
+  titulo: string
+  estado: string
+  dataSlug: string | null
+  concluidaEm: string | null
+}
+
 export type EventoDaLinhaDoTempo =
   | { tipo: 'registrada'; em: number; texto: string }
   | { tipo: 'spec-escrita'; em: number; texto: string }
@@ -502,7 +549,36 @@ export type MikoshiEvent =
    * novo do JSONL daquele projeto. `eventos` já vem mesclado e ordenado
    * (`src/main/linhaDoTempo.ts#mesclar`) — a tela só desenha.
    */
-  | { kind: 'linha-do-tempo'; apelido: string; eventos: EventoDaLinhaDoTempo[] }
+  | {
+      kind: 'linha-do-tempo'
+      apelido: string
+      /**
+       * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.3): preenchido sempre
+       * que o pedido veio com slug (uma atividade do backlog, ou a viva
+       * pedida pelo slug) — a tela casa apelido+slug, para a linha do tempo
+       * de uma atividade fechada nunca se misturar com a da viva do mesmo
+       * projeto. Ausente nos reenvios espontâneos da viva (comportamento de
+       * antes do G.18).
+       */
+      slug?: string
+      eventos: EventoDaLinhaDoTempo[]
+    }
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4) — resposta a
+   * `pedirBacklog`: TODA atividade fechada (`~/backlog/*`) dos hosts remotos
+   * dos projetos registrados, numa ida SSH só por host, mais recente
+   * primeiro. `erro` preenchido (e `itens` vazio) quando não deu para falar
+   * com o host.
+   */
+  | { kind: 'backlog'; itens: ItemDoBacklog[]; erro?: string }
+  /**
+   * G.19 (docs/G19-ASSUNTOS.md) — a lista de assuntos e categorias, emitida
+   * em resposta a `listarAssuntos` e sozinha a cada mudança (abriu, fechou,
+   * trocou o foco, renomeou, moveu, um turno tocou um assunto). `recentes`
+   * já vem filtrada pelos últimos `assuntosRecentesDias` e ordenada por
+   * `tocadoEm` desc; os abertos aparecem nela mesmo que mais antigos.
+   */
+  | { kind: 'assuntos'; categorias: CategoriaDeAssuntos[]; recentes: ItemDoAssunto[] }
   /**
    * Resposta a `pedirDocAtividade` — o `.md` (ou o overview do discovery)
    * renderizado. `markdown` continua preenchido para compatibilidade (mesa,
@@ -818,7 +894,7 @@ export type MikoshiApi = {
   /** G.14 onda 3: pede o estado atual das preferências CONVERSA (vem via 'preferencias'). Vale pela mesa também. */
   pedirPreferencias: () => void
   /** Set parcial — só os campos presentes mudam. `modelo` vale a partir do PRÓXIMO turno; especulação/backchannel valem na hora. Vem via 'preferencias'. */
-  definirPreferencias: (parcial: Partial<Pick<Preferencias, 'modelo' | 'especulacao' | 'backchannel'>>) => void
+  definirPreferencias: (parcial: Partial<Omit<Preferencias, 'versao'>>) => void
 
   // --- A ilha (docs/G7.7-OVERLAY.md): a janela principal virou overlay ---
   /** true = mouse sobre o gatilho/dropdown/chat: a janela deixa de ser clique-através. */
@@ -861,7 +937,24 @@ export type MikoshiApi = {
    * evento novo do projeto (não precisa ser chamado de novo por polling).
    * Vale pela mesa também, mesmo motivo de `pedirEspelhoTrabalho`.
    */
-  pedirLinhaDoTempo: (apelido: string) => void
+  pedirLinhaDoTempo: (apelido: string, slug?: string) => void
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4): pede a lista de
+   * atividades fechadas de todos os projetos (vem via `backlog`) — chamado
+   * quando o seletor de backlog da dock lateral abre. Vale pela mesa também.
+   */
+  pedirBacklog: () => void
+  // --- Assuntos (G.19, docs/G19-ASSUNTOS.md) ---
+  /** Pede a lista (vem via `assuntos`). Vale pela mesa também. */
+  listarAssuntos: () => void
+  /** Abre (carrega no contexto dela) um assunto existente pela tela — o mesmo caminho da ferramenta `abrir_assunto`; o pacote entra no próximo turno. */
+  abrirAssunto: (id: string) => void
+  /** Fecha um assunto aberto agora (resumo por Haiku, memória da categoria), sem esperar o ócio. */
+  fecharAssunto: (id: string) => void
+  /** Cria um assunto novo, já aberto e em foco, numa categoria (nova ou existente). */
+  criarAssunto: (categoria: string, titulo: string) => void
+  renomearAssunto: (id: string, titulo: string) => void
+  moverAssunto: (id: string, categoria: string) => void
   /** Interrompe a sessão de trabalho em andamento — a única ação da dock. */
   interromperTrabalho: (apelido: string) => void
   /**

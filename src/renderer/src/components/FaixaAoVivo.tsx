@@ -10,7 +10,17 @@ function formatar(ms: number): string {
   return `${mm}:${ss}`
 }
 
-type Props = { dados: FaixaAoVivo }
+type Props = {
+  dados: FaixaAoVivo
+  /**
+   * G.19 (docs/G19-ASSUNTOS.md §3.2) — o assunto em foco agora, já formatado
+   * `CATEGORIA · Título` (`App.tsx` monta a partir de `recentes.find(i =>
+   * i.foco)`) — pin extra na faixa "ao vivo", truncado, com `title` inteiro.
+   * Ausente (sem foco, ou a mesa/ilha ainda sem o evento `assuntos`): a
+   * faixa desenha exatamente como antes, sem o pin.
+   */
+  assuntoFoco?: string
+}
 
 /**
  * A faixa "ao vivo" do cabeçalho do chat (`App.tsx`, G.14 onda 3,
@@ -30,7 +40,7 @@ type Props = { dados: FaixaAoVivo }
  * por causa do segundo que passou, só este componente, isolado pela
  * fronteira de re-render do React.
  */
-function FaixaAoVivoView({ dados }: Props): React.JSX.Element {
+function FaixaAoVivoView({ dados, assuntoFoco }: Props): React.JSX.Element {
   const [agora, setAgora] = useState(() => Date.now())
 
   useEffect(() => {
@@ -48,6 +58,11 @@ function FaixaAoVivoView({ dados }: Props): React.JSX.Element {
       <span className="mk-pin ilha-faixa-ao-vivo-tempo">há {tempo}</span>
       <span className="ilha-faixa-ao-vivo-frase">{dados.frase}</span>
       {dados.pin && <span className="mk-pin ilha-faixa-ao-vivo-pin">{dados.pin}</span>}
+      {assuntoFoco && (
+        <span className="mk-pin ilha-faixa-ao-vivo-pin" title={assuntoFoco}>
+          {assuntoFoco}
+        </span>
+      )}
     </div>
   )
 }

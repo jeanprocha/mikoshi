@@ -105,3 +105,20 @@ export function IconeTerminal(props: Props): React.JSX.Element {
     </Svg>
   )
 }
+
+/**
+ * G.19 (docs/G19-ASSUNTOS.md §3.1) — o ícone da barra ASSUNTOS, no trilho de
+ * 36px recolhido e no cabeçalho dela quando expandida. Três linhas, cada uma
+ * um traço curto (o marcador) seguido de um traço longo (o título) — a
+ * mesma estrutura visual de uma linha da barra em miniatura, não as três
+ * linhas cheias de `IconeConversas`. 16×16 por padrão (maior que os vizinhos
+ * de 14×14): é o único ícone que carrega uma coluna inteira sozinho quando
+ * recolhida, sem serigrafia ao lado para dar presença.
+ */
+export function IconeAssuntos(props: Props): React.JSX.Element {
+  return (
+    <Svg width={16} height={16} {...props}>
+      <path d="M3 4.2h1.8M7 4.2h6M3 8h1.8M7 8h6M3 11.8h1.8M7 11.8h6" />
+    </Svg>
+  )
+}

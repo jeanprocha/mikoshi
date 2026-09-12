@@ -189,3 +189,58 @@ export function IconeAnexar(props: Props): React.JSX.Element {
     </Svg>
   )
 }
+
+/**
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1) — a aba LINHA DO TEMPO
+ * no trilho recolhido de 44px da dock lateral de atividade: um relógio
+ * simples, o mesmo vocabulário do resto do sistema (nunca um ícone de
+ * "histórico" com seta circular — é tempo, não desfazer).
+ */
+export function IconeLinhaDoTempoAba(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.8V8l2.6 1.6" />
+    </Svg>
+  )
+}
+
+/**
+ * G.18 — a aba DOCUMENTOS no trilho recolhido: uma folha com o canto
+ * dobrado e duas linhas de texto, o mesmo molde do ícone de documento que
+ * `ilha/documentos/IconesDocumento.tsx` já usa para arquivo genérico.
+ */
+export function IconeDocumentosAba(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 1.8h4.7l2.3 2.3v10.1h-7z" />
+      <path d="M9.2 1.8v2.3h2.3" />
+      <path d="M6 8.6h4M6 10.9h4" />
+    </Svg>
+  )
+}
+
+/**
+ * G.18 — expandir a dock lateral de atividade (o trilho recolhido vira a
+ * coluna de sempre): seta simples apontando para a direita, no rodapé do
+ * trilho.
+ */
+export function IconeExpandirDock(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M6 3.5 10.5 8 6 12.5" />
+    </Svg>
+  )
+}
+
+/**
+ * G.18 — recolher a dock lateral de atividade (a coluna expandida volta ao
+ * trilho de 44px): o espelho da seta de expandir, no cabeçalho da dock.
+ */
+export function IconeRecolherDock(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M10 3.5 5.5 8 10 12.5" />
+    </Svg>
+  )
+}

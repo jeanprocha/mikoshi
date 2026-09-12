@@ -19,7 +19,7 @@ export const CHAVE_TAMANHOS_PALCO = 'mikoshi.palco.tamanhos'
 export type CampoPalco = 'esquerda' | 'trilho' | 'cabine' | 'dock'
 
 export interface TamanhosPalco {
-  versao: 1
+  versao: 2
   esquerda: number
   trilho: number
   /** `null` = altura natural (proporção da imagem da cabine) — o padrão;
@@ -27,16 +27,25 @@ export interface TamanhosPalco {
    * espelho. Um valor VÁLIDO, não um "ainda não migrado". */
   cabine: number | null
   dock: number
+  /**
+   * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1): a dock lateral de
+   * atividade (a antiga coluna esquerda) agora SEMPRE existe no palco, em
+   * dois estados — recolhida (trilho de 44px) ou expandida (`esquerda`
+   * px, acima). Padrão `false`: ela nasce expandida, como a coluna sempre
+   * foi antes desta rodada.
+   */
+  esquerdaRecolhida: boolean
 }
 
 /** Duplo clique na alça volta a isto (docs/G14-REVISAO-DO-FRONTEND.md §2
  * item 2: "380/416/proporção da imagem/340"). */
 export const PADRAO_TAMANHOS_PALCO: TamanhosPalco = {
-  versao: 1,
+  versao: 2,
   esquerda: 380,
   trilho: 416,
   cabine: null,
-  dock: 340
+  dock: 340,
+  esquerdaRecolhida: false
 }
 
 /** `[mínimo, máximo]` em px — docs/G14-AUDITORIA.md #51/#52. O teto de 70%
@@ -78,13 +87,28 @@ function saneiaCabine(valor: unknown): number | null {
   return clampCampoPalco('cabine', valor)
 }
 
+/** `esquerdaRecolhida`: qualquer coisa que não seja um booleano de verdade
+ * cai em `false` (expandida) — não existe um "padrão recolhido" para
+ * inventar; o Jean vê a dock aberta por padrão, como sempre foi. */
+function saneiaBooleano(valor: unknown): boolean {
+  return typeof valor === 'boolean' ? valor : false
+}
+
 /**
  * `localStorage['mikoshi.palco.tamanhos']` (a string bruta, ou `null` se a
  * chave não existe) → um `TamanhosPalco` sempre válido. Qualquer coisa que
  * não seja o objeto esperado — chave ausente, JSON quebrado, versão
- * diferente, campo fora do tipo ou fora dos limites — cai no padrão DAQUELE
- * campo (nunca lança, nunca trava o primeiro render; achado #51 pedia
- * "migração de valor corrompido no localStorage → padrão").
+ * desconhecida, campo fora do tipo ou fora dos limites — cai no padrão
+ * DAQUELE campo (nunca lança, nunca trava o primeiro render; achado #51
+ * pedia "migração de valor corrompido no localStorage → padrão").
+ *
+ * G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1): a versão subiu para 2
+ * com o campo `esquerdaRecolhida` — um objeto `versao: 1` de verdade (o Jean
+ * já tinha arrastado os tamanhos dele antes desta rodada) MIGRA somando o
+ * campo novo (padrão `false`), campo a campo como sempre — não cai no
+ * padrão inteiro só por causa de uma versão antiga porém válida. Qualquer
+ * `versao` que não seja 1 nem 2 é desconhecida e cai no padrão inteiro,
+ * como sempre foi.
  */
 export function lerTamanhosPalco(bruto: string | null): TamanhosPalco {
   if (!bruto) return { ...PADRAO_TAMANHOS_PALCO }
@@ -94,16 +118,26 @@ export function lerTamanhosPalco(bruto: string | null): TamanhosPalco {
   } catch {
     return { ...PADRAO_TAMANHOS_PALCO }
   }
-  if (!obj || typeof obj !== 'object' || (obj as { versao?: unknown }).versao !== 1) {
-    return { ...PADRAO_TAMANHOS_PALCO }
-  }
+  if (!obj || typeof obj !== 'object') return { ...PADRAO_TAMANHOS_PALCO }
   const o = obj as Record<string, unknown>
+  if (o.versao === 1) {
+    return {
+      versao: 2,
+      esquerda: saneiaObrigatorio('esquerda', o.esquerda),
+      trilho: saneiaObrigatorio('trilho', o.trilho),
+      cabine: saneiaCabine(o.cabine),
+      dock: saneiaObrigatorio('dock', o.dock),
+      esquerdaRecolhida: false
+    }
+  }
+  if (o.versao !== 2) return { ...PADRAO_TAMANHOS_PALCO }
   return {
-    versao: 1,
+    versao: 2,
     esquerda: saneiaObrigatorio('esquerda', o.esquerda),
     trilho: saneiaObrigatorio('trilho', o.trilho),
     cabine: saneiaCabine(o.cabine),
-    dock: saneiaObrigatorio('dock', o.dock)
+    dock: saneiaObrigatorio('dock', o.dock),
+    esquerdaRecolhida: saneiaBooleano(o.esquerdaRecolhida)
   }
 }
 
