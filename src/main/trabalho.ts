@@ -2020,24 +2020,43 @@ export class TrabalhoService {
    * `id` é o mesmo id que `index.ts` já mintou para o bloco `ARQUITETA` no
    * chat (`consulta-arquiteta`, `String(Date.now())`) — só entra no log, o
    * texto da pergunta/resposta nunca.
+   *
+   * G.20 §7 (docs/G20-AJUSTES-DE-INTERFACE.md §7): `projeto === null` é o
+   * MODO GERAL — o Jean perguntou `/arquiteta …` e `interpretarComando` não
+   * teve como inferir o projeto. A Arquiteta ainda mora na VPS, então usa o
+   * primeiro host remoto entre os projetos registrados (só para achar a
+   * máquina — ela não lê nada do projeto em si nesse modo: as três
+   * ferramentas ligadas a projeto ficam fechadas, ver `ferramentasPermitidas`
+   * em `ponte/ponte-arquiteta.mjs`), chave própria `arqc-geral` (nunca
+   * disputa com a consulta de um projeto de verdade), e o envelope
+   * `{ apelido: 'geral', pasta: '$HOME' }` — `'$HOME'` nunca casa o regex de
+   * `raizDoEnvelope` (só `/home/<user>` ou `/root`), então `home` cai no
+   * MESMO chão remoto padrão (`CHAO_REMOTO`) que qualquer projeto sem home
+   * discernível já usa: um caminho real na VPS, não a string literal.
    */
   async consultarArquiteta(
-    projeto: Projeto,
+    projeto: Projeto | null,
     pergunta: string,
     id: string
   ): Promise<{ resultado: string; custoUsd: number }> {
-    if (projeto.host === 'local') {
+    if (projeto && projeto.host === 'local') {
       throw new Error(
         `a Arquiteta só existe num projeto da VPS (docs/G8-MIKOSHI-SERVIDOR.md §0.6.1) — "${projeto.apelido}" está registrado como local`
       )
     }
-    const chave = chaveSessao(projeto.apelido, 'arquiteta-consulta')
-    if (this.ativos.has(chave)) {
+    const host = projeto ? projeto.host : this.opts.projetos.hostsRemotos()[0]
+    if (!host) {
       throw new Error(
-        `já tem uma consulta rodando no "${projeto.apelido}" — espere a consulta anterior terminar`
+        'não há projeto remoto registrado — a Arquiteta mora na VPS (docs/G8-MIKOSHI-SERVIDOR.md §0.6.1); registre um projeto remoto antes de consultar sem apelido'
       )
     }
-    await this.garantirPonte(projeto.host)
+    const alvo: Projeto =
+      projeto ?? { apelido: 'geral', host, pasta: '$HOME', registradoEm: new Date().toISOString() }
+    const chave = chaveSessao(alvo.apelido, 'arquiteta-consulta')
+    if (this.ativos.has(chave)) {
+      throw new Error(`já tem uma consulta rodando no "${alvo.apelido}" — espere a consulta anterior terminar`)
+    }
+    await this.garantirPonte(host)
 
     const b64 = (t: string): string => Buffer.from(t, 'utf8').toString('base64')
     const abertura = `${JSON.stringify({
@@ -2051,12 +2070,12 @@ export class TrabalhoService {
       // do plano não existe nela), mas mandá-lo mantém as duas aberturas no
       // mesmo formato.
       mensagemJeanBase64: b64(pergunta),
-      projeto: { apelido: projeto.apelido, pasta: projeto.pasta },
-      home: raizDoEnvelope(projeto)
+      projeto: { apelido: alvo.apelido, pasta: alvo.pasta },
+      home: raizDoEnvelope(alvo)
     })}\n`
 
     const inicioEm = Date.now()
-    const { resultado, custoUsd } = await this.executarDestacado(projeto, {
+    const { resultado, custoUsd } = await this.executarDestacado(alvo, {
       abertura,
       modelo: MODELO_ARQUITETA,
       canal: 'arquiteta-consulta',
@@ -2067,7 +2086,7 @@ export class TrabalhoService {
     // Nunca o texto — só o tamanho e o tempo (mesma régua de privacidade dos
     // outros logs de conversa deste arquivo).
     this.opts.log.write('consulta-arquiteta', {
-      apelido: projeto.apelido,
+      apelido: alvo.apelido,
       id,
       chars: resultado.length,
       ms: Date.now() - inicioEm,

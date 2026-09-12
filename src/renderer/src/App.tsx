@@ -110,7 +110,8 @@ type ChatItem =
        * §4).
        */
       consultaId: string
-      apelido: string
+      /** G.20 §7 (docs/G20-AJUSTES-DE-INTERFACE.md §7): `null` é o MODO GERAL — o pin sai só "ARQUITETA", sem " · apelido". */
+      apelido: string | null
       pergunta: string
       estado: 'pensando' | 'respondeu' | 'erro'
       text: string
@@ -1687,7 +1688,7 @@ function App({
                                   )}
                                 </div>
                                 <div className="mk-pin mt-2" style={{ fontSize: '11px' }}>
-                                  ARQUITETA · {item.apelido}
+                                  {item.apelido ? `ARQUITETA · ${item.apelido}` : 'ARQUITETA'}
                                 </div>
                               </div>
                               {/* G.20 §5.2: a MESMA linha de baixo do bloco da

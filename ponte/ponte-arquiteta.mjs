@@ -232,8 +232,16 @@ const FERRAMENTAS_DE_LEITURA = ['estado_da_atividade', 'observar_projeto', 'cons
  * inicia, não avança fase, não pede aprovação — ver `BLOCO_CONSULTA`, mais
  * abaixo). Qualquer outro valor (`undefined` incluso — o modo de sempre): o
  * ciclo inteiro (§A da 8.4b), leitura e condução juntas.
+ *
+ * `geral` (G.20 §7, docs/G20-AJUSTES-DE-INTERFACE.md §7): a consulta SEM
+ * projeto (`/arquiteta` sem como inferir o apelido, `trabalho.ts` manda
+ * `projeto.apelido === 'geral'`) — as três de leitura são todas ligadas a um
+ * projeto que não existe aqui, então nenhuma MCP nasce. Sobra o que os
+ * builtins do modo consulta já liberam (hoje, nada — `tools: []` fecha as
+ * embutidas nos dois modos, ver `main()`); ignorado quando `modo !== 'consulta'`.
  */
-export function ferramentasPermitidas(modo) {
+export function ferramentasPermitidas(modo, geral = false) {
+  if (modo === 'consulta' && geral) return []
   const nomes =
     modo === 'consulta' ? FERRAMENTAS_DE_LEITURA : [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO]
   return nomes.map((n) => `mcp__arquiteta__${n}`)
@@ -248,6 +256,16 @@ export function ferramentasPermitidas(modo) {
  */
 const BLOCO_CONSULTA =
   'MODO CONSULTA — o Jean te fez uma pergunta direta pelo comando /arquiteta. Responda como a arquiteta deste projeto: visão técnica, do projeto, dos ambientes e do que já foi feito (leia o que precisar). NÃO inicie atividade, NÃO proponha plano, NÃO chame ferramenta do ciclo — só leitura. Responda em markdown, direto, em até ~400 palavras salvo pedido em contrário. Se a pergunta pedir um trabalho de verdade, diga isso em uma frase e pare: ele pede pela Mikoshi.'
+
+/**
+ * G.20 §7 — soma ao `BLOCO_CONSULTA` só quando a consulta é geral
+ * (`projeto.apelido === 'geral'`): sem projeto na mão, a pergunta é sobre a
+ * metodologia/o modo de trabalho, não sobre código — e ela não tem como ler
+ * nada de um projeto que não existe (`ferramentasPermitidas` fecha as três
+ * de leitura ligadas a projeto acima).
+ */
+const BLOCO_CONSULTA_GERAL =
+  ' Esta consulta não é sobre um projeto específico: responda sobre a metodologia, sobre como você trabalha, e diga em uma frase se a resposta mudaria com um projeto na mão.'
 
 const [, , modeloArg, sessaoArg, chaveArg] = process.argv
 
@@ -700,10 +718,19 @@ export async function main({
     sair(1)
     return
   }
+  // G.20 §7: a consulta é GERAL quando `trabalho.ts` mandou o envelope
+  // `{ apelido: 'geral' }` (sem projeto para inferir) — só faz sentido dentro
+  // do modo consulta; um `modo` de condução normal nunca chega com esse
+  // apelido.
+  const ehGeral = modo === 'consulta' && projeto?.apelido === 'geral'
   // G.20 §4: o contrato de sempre continua a base nos dois modos — o bloco
   // de consulta só ACRESCENTA a instrução de não conduzir, nunca substitui a
-  // visão técnica/do projeto que o contrato já dá.
-  const systemPrompt = modo === 'consulta' ? `${contratos.arquiteta}\n\n${BLOCO_CONSULTA}` : contratos.arquiteta
+  // visão técnica/do projeto que o contrato já dá. G.20 §7: geral soma mais
+  // uma frase (`BLOCO_CONSULTA_GERAL`) por cima.
+  const systemPrompt =
+    modo === 'consulta'
+      ? `${contratos.arquiteta}\n\n${BLOCO_CONSULTA}${ehGeral ? BLOCO_CONSULTA_GERAL : ''}`
+      : contratos.arquiteta
   observarSentinela(ARQUIVO_INTERROMPER)
 
   // O reforço do item 3 (ver `criarRastreadorDeCompactacao`, acima).
@@ -753,8 +780,9 @@ export async function main({
   // classificador. Restringir aqui é o que impede a arquiteta de virar mais um
   // executor com outro nome. G.20 §4: em modo consulta, `permitidas` fica só
   // com as três de leitura (`ferramentasPermitidas`, topo do arquivo) — o
-  // MESMO mecanismo de fechar por nome, um degrau mais apertado.
-  const permitidas = ferramentasPermitidas(modo)
+  // MESMO mecanismo de fechar por nome, um degrau mais apertado. G.20 §7: em
+  // consulta GERAL, nem essas três (não há projeto para elas lerem).
+  const permitidas = ferramentasPermitidas(modo, ehGeral)
 
   // As embutidas que abrem SUBAGENTE, negadas pelo nome (§6.7).
   //
@@ -812,9 +840,18 @@ export async function main({
       // retomada), estes dois nomes continuam removidos do contexto do modelo.
       // G.20 §4: em modo consulta, o ciclo inteiro entra aqui TAMBÉM — mesmo
       // cinto e suspensório de sempre: `allowedTools`/`canUseTool` já negam
-      // (a segunda e a terceira porta), `disallowedTools` é a primeira.
+      // (a segunda e a terceira porta), `disallowedTools` é a primeira. G.20
+      // §7: em consulta GERAL as três de leitura entram junto (nenhuma MCP
+      // sobra — `permitidas` já está vazia, `ferramentasPermitidas` acima).
       disallowedTools:
-        modo === 'consulta' ? [...subagentes, ...FERRAMENTAS_DO_CICLO.map((n) => `mcp__arquiteta__${n}`)] : subagentes,
+        modo === 'consulta'
+          ? [
+              ...subagentes,
+              ...(ehGeral ? [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO] : FERRAMENTAS_DO_CICLO).map(
+                (n) => `mcp__arquiteta__${n}`
+              )
+            ]
+          : subagentes,
       allowedTools: permitidas,
       permissionMode: 'default',
       canUseTool,

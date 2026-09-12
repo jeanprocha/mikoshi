@@ -59,6 +59,14 @@
  *      `systemPrompt` que chega a `queryFn` carrega o bloco fixo da consulta,
  *      `allowedTools` fica só com as 3 de leitura, `disallowedTools` leva o
  *      ciclo inteiro, e `maxTurns` é 12 — nada disso aparece sem `modo`.
+ *  (8) G.20 §7 (docs/G20-AJUSTES-DE-INTERFACE.md §7) — consulta GERAL
+ *      (`projeto.apelido === 'geral'`): `ferramentasPermitidas('consulta', true)`
+ *      devolve lista vazia; `main({ modo: 'consulta', projeto: { apelido:
+ *      'geral', … } })` de ponta a ponta — `systemPrompt` carrega a frase de
+ *      `BLOCO_CONSULTA_GERAL` além do bloco de sempre, `allowedTools` fica
+ *      vazio (nenhuma das 3 de leitura, `observar_projeto` incluso), e
+ *      `disallowedTools` leva as 3 de leitura JUNTO com o ciclo — uma
+ *      consulta comum (`apelido !== 'geral'`) continua com as 3 liberadas.
  *
  * Rode com `npm run test:poda-arquiteta`.
  */
@@ -459,6 +467,84 @@ await verificar(
     assert(
       optionsNormais.maxTurns === undefined,
       `sem modo, maxTurns não deveria existir, veio ${optionsNormais.maxTurns}`
+    )
+  }
+)
+
+// ---------------------------------------------------------------------- 8
+await verificar(
+  '(8) G.20 §7 — consulta GERAL: ferramentasPermitidas fecha as 3 de leitura, e main() de ponta a ponta reflete isso',
+  async () => {
+    const vazia = ferramentasPermitidas('consulta', true)
+    assert(
+      Array.isArray(vazia) && vazia.length === 0,
+      `ferramentasPermitidas('consulta', true) deveria devolver lista vazia, veio ${JSON.stringify(vazia)}`
+    )
+    // sem `geral` (ou `geral: false`) continua as 3 de sempre — a mudança não
+    // vazou para a consulta comum.
+    const comum = ferramentasPermitidas('consulta', false)
+    assert(
+      comum.length === 3,
+      `ferramentasPermitidas('consulta', false) deveria continuar com as 3 de leitura, veio ${comum.length}`
+    )
+
+    const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-consulta-geral'), msgResult('s-consulta-geral')])
+    await main({
+      pedido: 'como você conduz uma atividade?',
+      mensagemJean: 'como você conduz uma atividade?',
+      projeto: { apelido: 'geral', pasta: '$HOME', host: 'vps-teste' },
+      home: '/home/jean',
+      modo: 'consulta',
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste da arquiteta', executor: '', revisor: '', situacionais: {} },
+      sair: () => {}
+    })
+    const options = optionsCapturadas()
+    assert(
+      options.systemPrompt.includes('MODO CONSULTA') &&
+        options.systemPrompt.includes('Esta consulta não é sobre um projeto específico'),
+      `systemPrompt deveria carregar o bloco de sempre MAIS a frase da consulta geral, veio:\n${options.systemPrompt}`
+    )
+    assert(
+      options.allowedTools.length === 0,
+      `allowedTools deveria ficar vazio na consulta geral, veio ${JSON.stringify(options.allowedTools)}`
+    )
+    assert(
+      !options.allowedTools.includes('mcp__arquiteta__observar_projeto'),
+      'allowedTools NÃO deveria incluir observar_projeto na consulta geral'
+    )
+    assert(
+      options.disallowedTools.includes('mcp__arquiteta__observar_projeto') &&
+        options.disallowedTools.includes('mcp__arquiteta__estado_da_atividade') &&
+        options.disallowedTools.includes('mcp__arquiteta__consultar_ambiente') &&
+        options.disallowedTools.includes('mcp__arquiteta__iniciar_atividade'),
+      `disallowedTools deveria levar as 3 de leitura JUNTO com o ciclo, veio ${JSON.stringify(options.disallowedTools)}`
+    )
+
+    // Consulta COMUM (apelido de projeto de verdade) não muda: as 3 de
+    // leitura continuam liberadas, a frase da consulta geral não aparece.
+    const projetoComum = criarQueryFalsa([msgInit('s-consulta-projeto'), msgResult('s-consulta-projeto')])
+    await main({
+      pedido: 'revise o commit de ontem',
+      mensagemJean: 'revise o commit de ontem',
+      projeto: { apelido: 'dkt', pasta: '/home/jean/dkt', host: 'vps-teste' },
+      home: '/home/jean',
+      modo: 'consulta',
+      queryFn: projetoComum.queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste da arquiteta', executor: '', revisor: '', situacionais: {} },
+      sair: () => {}
+    })
+    const optionsComuns = projetoComum.optionsCapturadas()
+    assert(
+      !optionsComuns.systemPrompt.includes('Esta consulta não é sobre um projeto específico'),
+      'consulta de um projeto de verdade não deveria carregar a frase da consulta geral'
+    )
+    assert(
+      optionsComuns.allowedTools.length === 3 &&
+        optionsComuns.allowedTools.includes('mcp__arquiteta__observar_projeto'),
+      `consulta de projeto de verdade deveria continuar com as 3 de leitura, veio ${JSON.stringify(optionsComuns.allowedTools)}`
     )
   }
 )

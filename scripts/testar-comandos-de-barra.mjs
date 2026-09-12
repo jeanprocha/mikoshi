@@ -21,10 +21,11 @@
  *  9. Foco presente mas não é um projeto registrado (categoria qualquer):
  *     pula para o próximo critério.
  *  10. Duas atividades vivas (ambíguo): pula para projeto remoto único.
- *  11. Sem nenhum jeito de inferir: `apelido: null` com `motivoSemProjeto`.
+ *  11. Sem nenhum jeito de inferir (G.20 §7): `apelido: null` — modo geral —,
+ *      pergunta preservada, sem `motivoSemProjeto` (o campo não existe mais).
  *  12. Pergunta vazia com apelido resolvido: `perguntaVazia: true`.
- *  13. `/arquiteta` sozinho, sem projeto pra inferir: `motivoSemProjeto` E
- *      `perguntaVazia` juntos.
+ *  13. `/arquiteta` sozinho, sem projeto pra inferir: `apelido: null` E
+ *      `perguntaVazia` juntos (G.20 §7 — modo geral com pergunta vazia).
  *  14. Pergunta com espaço/quebra de linha extra nas pontas: só as pontas são
  *      cortadas, o meio (inclusive quebras de linha) fica intacto.
  *
@@ -187,12 +188,13 @@ console.log('\n10. duas atividades vivas (ambíguo) — pula para projeto remoto
   ok(r?.apelido === 'dkt', `duas atividades vivas não resolve sozinho, cai no remoto único, veio "${r?.apelido}"`)
 }
 
-console.log('\n11. sem nenhum jeito de inferir → apelido null, motivoSemProjeto preenchido')
+console.log('\n11. sem nenhum jeito de inferir → apelido null (G.20 §7: modo geral), pergunta preservada')
 {
   const r = interpretarComando('/arquiteta o que falta?', ctx({ apelidos: ['dkt', 'outro'] }))
   ok(r?.tipo === 'arquiteta', 'tipo arquiteta mesmo sem projeto')
   ok(r?.apelido === null, `apelido null, veio "${r?.apelido}"`)
-  ok(typeof r?.motivoSemProjeto === 'string' && r.motivoSemProjeto.length > 0, 'motivoSemProjeto preenchido')
+  ok(!('motivoSemProjeto' in (r ?? {})), 'motivoSemProjeto não existe mais no resultado')
+  ok(r?.pergunta === 'o que falta?', `pergunta preservada, veio "${r?.pergunta}"`)
   ok(!r?.perguntaVazia, 'perguntaVazia ausente (a pergunta em si não está vazia)')
 }
 
@@ -204,11 +206,11 @@ console.log('\n12. pergunta vazia com apelido resolvido → perguntaVazia: true'
   ok(r?.pergunta === '', `pergunta é string vazia, veio "${r?.pergunta}"`)
 }
 
-console.log('\n13. "/arquiteta" sozinho, sem projeto pra inferir → motivoSemProjeto E perguntaVazia juntos')
+console.log('\n13. "/arquiteta" sozinho, sem projeto pra inferir → apelido null (modo geral) E perguntaVazia juntos')
 {
   const r = interpretarComando('/arquiteta', ctx({ apelidos: ['dkt', 'outro'] }))
   ok(r?.apelido === null, 'apelido null')
-  ok(typeof r?.motivoSemProjeto === 'string', 'motivoSemProjeto preenchido')
+  ok(!('motivoSemProjeto' in (r ?? {})), 'motivoSemProjeto não existe mais no resultado')
   ok(r?.perguntaVazia === true, 'perguntaVazia também true')
 }
 

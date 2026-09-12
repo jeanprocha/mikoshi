@@ -230,9 +230,10 @@ let notaDeInterrupcaoPendente: string | null = null
  * conversa em cima do que a Arquiteta respondeu sem essa consulta nunca ter
  * entrado na transcrição do SDK (a consulta roda numa sessão da PONTE, não na
  * conversa local). `resposta` já vem cortada aos primeiros ~600 chars — o
- * mesmo teto do §4.
+ * mesmo teto do §4. G.20 §7: `apelido: null` é o modo geral — a linha de
+ * contexto diz "(geral)" em vez do apelido.
  */
-let ultimaConsulta: { apelido: string; pergunta: string; resposta: string } | null = null
+let ultimaConsulta: { apelido: string | null; pergunta: string; resposta: string } | null = null
 
 /**
  * A janela principal virou a ilha (docs/G7.7-OVERLAY.md): cobre a tela toda,
@@ -2332,7 +2333,10 @@ ${aviso.texto}`,
         if (ultimaConsulta) {
           const { apelido, pergunta, resposta } = ultimaConsulta
           ultimaConsulta = null
-          const nota = `[o Jean consultou a Arquiteta do ${apelido}: «${pergunta}» — ela respondeu: «${resposta}»]`
+          // G.20 §7: sem apelido (modo geral), a linha diz "(geral)" em vez
+          // de "do <apelido>".
+          const alvo = apelido ? `do ${apelido}` : '(geral)'
+          const nota = `[o Jean consultou a Arquiteta ${alvo}: «${pergunta}» — ela respondeu: «${resposta}»]`
           linha = linha ? `${linha} ${nota}` : nota
         }
 
@@ -3712,24 +3716,21 @@ ${aviso.texto}`,
           emitToRenderer({ kind: 'nota', texto: `comando desconhecido: /${comando.nome}` })
           return
         }
-        if (!comando.apelido) {
-          const apelidos = projetos.listar().map((p) => p.apelido)
-          const lista = apelidos.length > 0 ? apelidos.join(', ') : '(nenhum projeto registrado ainda)'
-          emitToRenderer({
-            kind: 'nota',
-            texto: `diga o projeto: /arquiteta ${apelidos[0] ?? 'apelido'} sua pergunta — projetos: ${lista}`
-          })
-          return
-        }
+        // G.20 §7 (docs/G20-AJUSTES-DE-INTERFACE.md §7): `comando.apelido ===
+        // null` NÃO é mais motivo para negar a consulta — é o modo geral
+        // (`trabalho.consultarArquiteta(null, …)`, abaixo). A nota "diga o
+        // projeto" saiu; "projeto desconhecido" continua (apelido explícito
+        // que não bate com nenhum projeto registrado).
         if (comando.perguntaVazia) {
+          const sufixo = comando.apelido ? ` ${comando.apelido}` : ''
           emitToRenderer({
             kind: 'nota',
-            texto: `diga a pergunta depois do projeto: /arquiteta ${comando.apelido} sua pergunta`
+            texto: `diga a pergunta depois do comando: /arquiteta${sufixo} sua pergunta`
           })
           return
         }
-        const projeto = projetos.obter(comando.apelido)
-        if (!projeto) {
+        const projeto = comando.apelido ? projetos.obter(comando.apelido) : null
+        if (comando.apelido && !projeto) {
           emitToRenderer({ kind: 'nota', texto: `projeto desconhecido: "${comando.apelido}"` })
           return
         }

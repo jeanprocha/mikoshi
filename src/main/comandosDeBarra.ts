@@ -32,19 +32,19 @@ export type ComandoInterpretado =
   | { tipo: 'desconhecido'; nome: string }
   | {
       tipo: 'arquiteta'
+      /**
+       * `null` quando não deu para saber de qual projeto — G.20 §7
+       * (docs/G20-AJUSTES-DE-INTERFACE.md §7): não é mais motivo para negar a
+       * consulta, é o MODO GERAL (a Arquiteta responde sobre a metodologia,
+       * sem projeto na mão). Quem decide o host/chave/abertura desse modo é
+       * `trabalho.consultarArquiteta(null, …)`, não este módulo.
+       */
       apelido: string | null
       pergunta: string
       /**
-       * Preenchido quando não deu para saber de qual projeto — motivo curto,
-       * em PT-BR, para log/depuração; a nota de verdade que aparece no chat
-       * ("diga o projeto: /arquiteta dkt …", com a lista de apelidos) é
-       * montada por `index.ts`, que tem `ctx.apelidos` à mão.
-       */
-      motivoSemProjeto?: string
-      /**
        * A pergunta ficou vazia depois de tirar o comando (e o apelido, se
        * houver um) — nada para mandar à Arquiteta. Pode vir junto de
-       * `motivoSemProjeto` (`/arquiteta` sozinho, sem projeto pra inferir E
+       * `apelido: null` (`/arquiteta` sozinho, sem projeto pra inferir E
        * sem pergunta nenhuma) — os dois são independentes.
        */
       perguntaVazia?: true
@@ -95,11 +95,12 @@ export function interpretarComando(texto: string, ctx: CtxComandos): ComandoInte
   const pergunta = apelidoDito ? restoDepoisDoApelido : resto
 
   if (!apelido) {
+    // G.20 §7: sem como inferir, a consulta roda em modo geral — `apelido:
+    // null` — em vez de pedir o projeto.
     return {
       tipo: 'arquiteta',
       apelido: null,
       pergunta,
-      motivoSemProjeto: 'não deu para saber de qual projeto — diga o apelido logo depois de /arquiteta',
       ...(pergunta ? {} : { perguntaVazia: true as const })
     }
   }

@@ -307,7 +307,8 @@ export type MikoshiEvent =
   | {
       kind: 'consulta-arquiteta'
       id: string
-      apelido: string
+      /** G.20 §7: `null` = consulta GERAL (sem projeto — sobre a metodologia, sobre como ela trabalha); a ponte roda sem pasta de projeto. */
+      apelido: string | null
       pergunta: string
       estado: 'pensando' | 'respondeu' | 'erro'
       texto?: string
