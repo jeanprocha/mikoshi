@@ -21,7 +21,7 @@ O que esperar de cada etapa está na §2; o comentário para reprovar o plano es
 - **Esperar:** em até ~10 s a linha `LABORATORIO · <título> · escrevendo a SPEC` aparece no card FASES (LED dourado). Selecione a linha: a coluna da esquerda abre com LINHA DO TEMPO ("atividade registrada") e DOCUMENTO (a pasta ainda quase vazia).
 
 ### 2.2 SPEC.md — e a pergunta dela
-- **Esperar, provavelmente antes da SPEC fechar:** a Arquiteta pergunta o que o pedido deixou aberto. A pergunta chega como a frase falada (escrita por ela), o aviso no sino, e a barra de decisão? — não: pergunta não é gate; ela aparece na conversa e você responde por voz ou texto para a Mikoshi, que chama `responder_a_arquiteta`. Confira que a frase falada diz a pergunta de um jeito que dá para responder sem abrir nada, e que a linha do tempo ganha "perguntou: …" / "você respondeu: …".
+- **Esperar, provavelmente antes da SPEC fechar:** a Arquiteta pergunta o que o pedido deixou aberto. A pergunta chega como a frase falada (escrita por ela) e o aviso no sino. Pergunta não é gate, então não tem barra de decisão: você responde por voz ou texto para a Mikoshi, que chama `responder_a_arquiteta` (ela sabe do que se trata pela linha de contexto do turno). Confira que a frase falada diz a pergunta de um jeito que dá para responder sem abrir nada, e que a linha do tempo ganha "perguntou: …" / "você respondeu: …".
 - **Esperar:** o ponto `S` da trilha acende verde quando a SPEC fecha; em DOCUMENTO aparece `SPEC.md`; clique — abre na aba de documento. Confira que a SPEC diz o que você pediu (prioridade, os três comportamentos, "média" como padrão, gabarito verde) e nada a mais.
 
 ### 2.3 PLAN.md e a notificação — o ponto importante
