@@ -2,12 +2,22 @@ import { clipboard, contextBridge, ipcRenderer } from 'electron'
 import type { MikoshiApi, MikoshiEvent } from '../shared/types'
 
 const mikoshi: MikoshiApi = {
-  // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): sem anexo, manda a string
-  // pura de sempre — só vira `{ texto, anexos }` quando há algum, para não
-  // mudar a forma do payload no caminho sem anexo (compatibilidade com o
-  // arnês de testes, que já manda string).
-  send: (text, anexos) => {
-    ipcRenderer.send('chat:send', anexos && anexos.length > 0 ? { texto: text, anexos } : text)
+  // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10) + G.20 §3 (docs/G20-AJUSTES-
+  // DE-INTERFACE.md §3): sem anexo nem `respostaA`, manda a string pura de
+  // sempre — só vira `{ texto, anexos?, respostaA? }` quando há um dos dois,
+  // para não mudar a forma do payload no caminho simples (compatibilidade
+  // com o arnês de testes, que já manda string).
+  send: (text, anexos, respostaA) => {
+    const temAnexos = !!anexos && anexos.length > 0
+    if (!temAnexos && !respostaA) {
+      ipcRenderer.send('chat:send', text)
+      return
+    }
+    ipcRenderer.send('chat:send', {
+      texto: text,
+      ...(temAnexos ? { anexos } : {}),
+      ...(respostaA ? { respostaA } : {})
+    })
   },
   respondTool: (id, approved) => {
     ipcRenderer.send('chat:tool-response', { id, approved })
@@ -43,6 +53,14 @@ const mikoshi: MikoshiApi = {
   // chega pelo mesmo 'voz-status' de sempre, via onEvent.
   pedirVozStatus: () => {
     ipcRenderer.send('voz:pedir-status')
+  },
+  // G.20 §3: "ouvir" — lê a fala inteira em voz alta. Só-local, como o
+  // microfone (CANAIS_SO_LOCAIS em index.ts).
+  lerEmVozAlta: (id, texto) => {
+    ipcRenderer.send('voz:ler', { id, texto })
+  },
+  pararLeitura: () => {
+    ipcRenderer.send('voz:parar-leitura')
   },
   // G.13 §7 fase B: fallback de área de transferência — só o terminal
   // embutido chama, quando `navigator.clipboard` falhou primeiro.
@@ -117,6 +135,11 @@ const mikoshi: MikoshiApi = {
   },
   pedirBacklog: () => {
     ipcRenderer.send('trabalho:pedir-backlog')
+  },
+  // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): os apelidos registrados,
+  // para o segundo nível do menu de `/` (vem via 'projetos').
+  listarProjetos: () => {
+    ipcRenderer.send('projetos:listar')
   },
   // G.19 (docs/G19-ASSUNTOS.md §2.5): os seis canais da barra ASSUNTOS.
   listarAssuntos: () => {

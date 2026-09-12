@@ -1,0 +1,100 @@
+/* ==========================================================================
+   G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): o menu de comandos de
+   barra (`/arquiteta`) e o bloco ARQUITETA no chat. Todo o CSS deste agente
+   mora AQUI — não em `assets/main.css` (território de outro agente nesta
+   rodada) — mesmo o que estiliza o bloco ARQUITETA, que não é o popover em
+   si: o nome do arquivo cobre o §4 inteiro, não só o `<MenuDeComandos>`.
+   ========================================================================== */
+
+/* O popover: `.mk-cartao` (fundo Cartão, borda Painel, raio Tecla) já dá o
+   corpo — aqui só o posicionamento ACIMA do campo (`bottom: 100%`, dentro
+   do wrapper `position: relative` que envolve o `<textarea>` em App.tsx) e
+   a lista vertical. `max-height`/`overflow-y`: a lista de apelidos pode
+   crescer além do que cabe sem empurrar o resto da tela. */
+.mk-menu-comandos {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  margin-bottom: 8px;
+  z-index: 10;
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Um item — comando ou apelido, mesma matéria. Botão de largura cheia
+   (nunca uma chave `.mk-chave`: aqui a fileira INTEIRA é o alvo do
+   clique/hover, não um ícone isolado). */
+.mk-menu-comandos-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--mk-raio-tecla);
+  background: none;
+  border: none;
+  color: var(--mk-texto);
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.mk-menu-comandos-item:hover {
+  background: var(--mk-tecla);
+}
+/* O item ativo (seta ↑↓) — MESMO filete/fundo da aba/linha ativas em
+   qualquer outra lista do sistema (`.mk-aba-ativa`, `.mk-lista-item-ativa`
+   em `assets/main.css`): fundo Tecla + filete de 2px em Ciano de Sinal à
+   esquerda. Vence o `:hover` acima por vir depois no arquivo. */
+.mk-menu-comandos-item-ativo {
+  background: var(--mk-tecla);
+  box-shadow: inset 2px 0 0 var(--mk-ciano);
+}
+
+.mk-menu-comandos-nome {
+  color: var(--mk-texto);
+  white-space: nowrap;
+}
+/* A descrição (só nível comando) — Cinza Rótulo, o mesmo par já medido
+   ("pin sobre cartão") em `scripts/testar-contraste.mjs`: nunca Discreto
+   para texto. */
+.mk-menu-comandos-descricao {
+  color: var(--mk-rotulo);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   O bloco ARQUITETA no chat (G.20 §4): o mesmo `.mk-fala-bloco` de
+   `assets/main.css`, só com um filete de 2px à esquerda em Ciano de Sinal —
+   o sinal visual de "isto não é a Mikoshi falando, é a Arquiteta
+   respondendo uma consulta direta".
+   ========================================================================== */
+.mk-fala-arquiteta {
+  box-shadow: inset 2px 0 0 var(--mk-ciano);
+}
+
+/* "a arquiteta está olhando…" — pulsa enquanto pensa (a MESMA classe
+   utilitária `animate-pulse` do Tailwind que o cursor de streaming da fala
+   dela já usa em App.tsx). Cor: Cinza Rótulo sobre Cartão (par já validado
+   em `testar-contraste.mjs`, "pin sobre cartão") — discreta de propósito,
+   ainda não é conteúdo, é estado. */
+.mk-arquiteta-pensando {
+  color: var(--mk-rotulo);
+  font-size: 15px;
+}
+
+/* O texto de erro (VPS fora, projeto local, ponte caiu) — Cinza Rótulo,
+   mesmo par acima; nunca a prosa normal (`.mk-fala`, Texto) porque um erro
+   não é a resposta que o Jean pediu. */
+.mk-arquiteta-erro {
+  color: var(--mk-rotulo);
+  font-size: 15px;
+  line-height: 1.55;
+}

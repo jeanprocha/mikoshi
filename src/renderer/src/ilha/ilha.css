@@ -166,8 +166,8 @@
 .ilha-vitrine-zona {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 4px;
+  padding: 8px 12px;
 }
 .ilha-vitrine-zona + .ilha-vitrine-zona {
   border-top: 1px solid var(--mk-painel-borda);
@@ -187,10 +187,15 @@
   opacity: 1;
 }
 
+/* G.20 §1 (docs/G20-AJUSTES-DE-INTERFACE.md §1): "o agora" virou esta ÚNICA
+   linha — LED + rótulo (+ ferramenta, + `· sem voz`) — sem o cabeçalho O
+   AGORA que morava acima dela; é a mesma linha que carrega "sem novidades"
+   quando não há nada de novo. `align-items: center` (era `baseline`) porque
+   o LED entrou na linha — o mesmo ajuste de `.ilha-faixa-ao-vivo`. */
 .ilha-vitrine-agora {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-family: var(--mk-prosa);
   font-size: 14px;
@@ -200,6 +205,12 @@
   /* G.14 onda 3, achado #37-41: prosa curta — degrau Label. */
   font-size: 13px;
   color: var(--mk-ciano);
+}
+.ilha-vitrine-discreto {
+  /* Cinza Rótulo (não `--mk-discreto`, que reprova 4,5:1 sobre o painel,
+     3,60:1 — DESIGN.md "Cinza Rótulo" já é o token para texto secundário
+     legível). Sem cor de sinal: discreto não é pendência nem alerta. */
+  color: var(--mk-rotulo);
 }
 .ilha-vitrine-lembrete {
   margin: 0;

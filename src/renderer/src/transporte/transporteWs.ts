@@ -47,6 +47,8 @@ const CANAL = {
   pedirLinhaDoTempo: 'trabalho:pedir-linha-do-tempo',
   // G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.4): idem — vale pela mesa.
   pedirBacklog: 'trabalho:pedir-backlog',
+  // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): não é soLocal — vale pela mesa também.
+  listarProjetos: 'projetos:listar',
   // G.19 (docs/G19-ASSUNTOS.md §2.5): não é soLocal — vale pela mesa também.
   listarAssuntos: 'assuntos:listar',
   abrirAssunto: 'assuntos:abrir',
@@ -241,12 +243,24 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
   conectar()
 
   return {
-    // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): mesma forma de payload
-    // que o preload manda por IPC — string pura sem anexo, `{ texto, anexos }`
-    // com um (a mesa também vale para anexo: "colar e escolher arquivo são
-    // do navegador").
-    send: (text, anexos) =>
-      enviar(CANAL.send, anexos && anexos.length > 0 ? { texto: text, anexos } : text),
+    // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10) + G.20 §3 (docs/G20-
+    // AJUSTES-DE-INTERFACE.md §3): mesma forma de payload que o preload
+    // manda por IPC — string pura sem anexo nem `respostaA`, `{ texto,
+    // anexos?, respostaA? }` com um dos dois (a mesa também vale para
+    // "responder": é o Jean clicando na tela, não algo que precise de
+    // sidecar/voz local).
+    send: (text, anexos, respostaA) => {
+      const temAnexos = !!anexos && anexos.length > 0
+      if (!temAnexos && !respostaA) {
+        enviar(CANAL.send, text)
+        return
+      }
+      enviar(CANAL.send, {
+        texto: text,
+        ...(temAnexos ? { anexos } : {}),
+        ...(respostaA ? { respostaA } : {})
+      })
+    },
     respondTool: (id, approved) => enviar(CANAL.respondTool, { id, approved }),
     interrupt: () => enviar(CANAL.interrupt),
     // enviarAudio/enviarAudioParcial/enviarAmbiente/responderCapturaPc:
@@ -283,6 +297,7 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     pedirLinhaDoTempo: (apelido, slug) =>
       enviar(CANAL.pedirLinhaDoTempo, slug ? { apelido, slug } : apelido),
     pedirBacklog: () => enviar(CANAL.pedirBacklog),
+    listarProjetos: () => enviar(CANAL.listarProjetos),
     listarAssuntos: () => enviar(CANAL.listarAssuntos),
     abrirAssunto: (id) => enviar(CANAL.abrirAssunto, id),
     fecharAssunto: (id) => enviar(CANAL.fecharAssunto, id),

@@ -2,7 +2,7 @@
 // dados de demonstração SINTÉTICOS — nada aqui é conversa real do Jean.
 // ?cena=vazia → palco sem atividade; padrão → cena de trabalho completa.
 // Lido por scripts/captura/capturar.cjs (ver o cabeçalho lá).
-(function () {
+;(function () {
   const ouvintes = new Set()
   const emitir = (evt) => ouvintes.forEach((cb) => cb(evt))
   const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -285,6 +285,31 @@
   window.mikoshi = {
     send: (text) => {
       console.info('[stub] send', text)
+      // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — a cena `g20d`
+      // (abaixo) intercepta uma mensagem `/arquiteta …` e responde pelo
+      // canal `consulta-arquiteta`, do jeito que o main faria de verdade —
+      // NUNCA passa por `roteiroResposta` (não é a Mikoshi quem responde).
+      // Só nesta cena: em qualquer outra, `/arquiteta` nunca é digitado
+      // pelo roteiro de ninguém, então isto não muda foto nenhuma já tirada.
+      if (cena === 'g20d' && /^\/arquiteta\b/.test(text)) {
+        const m = /^\/arquiteta\s+(\S+)\s+([\s\S]+)$/.exec(text)
+        const apelido = m ? m[1] : 'dkt'
+        const pergunta = m ? m[2] : text.replace(/^\/arquiteta\s*/, '')
+        const id = `g20d-${Date.now()}`
+        emitir({ kind: 'consulta-arquiteta', id, apelido, pergunta, estado: 'pensando' })
+        setTimeout(() => {
+          emitir({
+            kind: 'consulta-arquiteta',
+            id,
+            apelido,
+            pergunta,
+            estado: 'respondeu',
+            texto:
+              '## Cache de sessão\n\nA sessão fica em memória no processo do main, chaveada pelo `sessionId` do SDK — não há Redis nem arquivo.\n\n- Uma entrada por conversa aberta\n- Expira ao trocar de conversa ou fechar o app\n- `conversas.ts` reidrata do disco quando falta'
+          })
+        }, 900)
+        return
+      }
       roteiroResposta(text)
     },
     respondTool: (id, approved) => {
@@ -312,14 +337,20 @@
     // respeita `travadosAtuais()` (nunca muda um campo travado, mesmo que
     // chamado) e reemite o par inteiro, do mesmo jeito que `index.ts` faz.
     pedirPreferencias: () =>
-      emitir({ kind: 'preferencias', preferencias: preferenciasAtuais, travados: travadosAtuais() }),
+      emitir({
+        kind: 'preferencias',
+        preferencias: preferenciasAtuais,
+        travados: travadosAtuais()
+      }),
     definirPreferencias: (parcial) => {
       console.info('[stub] definirPreferencias', parcial)
       const travados = travadosAtuais()
       const proximo = { ...preferenciasAtuais }
       if ('modelo' in parcial && !travados.modelo) proximo.modelo = parcial.modelo
-      if ('especulacao' in parcial && !travados.especulacao) proximo.especulacao = parcial.especulacao
-      if ('backchannel' in parcial && !travados.backchannel) proximo.backchannel = parcial.backchannel
+      if ('especulacao' in parcial && !travados.especulacao)
+        proximo.especulacao = parcial.especulacao
+      if ('backchannel' in parcial && !travados.backchannel)
+        proximo.backchannel = parcial.backchannel
       // G.19 §2.7/§3.3 — os três números da barra ASSUNTOS: nenhum é
       // travado por env (não existe variável para eles), por isso sem
       // checagem de `travados` aqui.
@@ -345,7 +376,8 @@
         lista: cena === 'trabalho' ? atividadesLista() : [],
         mapeadas: mapeadasCena()
       }),
-    pedirEspelhoTrabalho: (apelido) => emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
+    pedirEspelhoTrabalho: (apelido) =>
+      emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
     // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): a LINHA DO TEMPO — só a
     // dkt tem eventos sintéticos (8, cobrindo os tipos que a captura prova);
     // qualquer outro apelido (laboratorio, por ex.) volta vazio, e a tela
@@ -362,11 +394,21 @@
         emitir({ kind: 'linha-do-tempo', apelido, slug, eventos: item ? eventosBacklog(item) : [] })
         return
       }
-      emitir({ kind: 'linha-do-tempo', apelido, eventos: apelido === 'dkt' ? eventosLinhaDoTempo() : [] })
+      emitir({
+        kind: 'linha-do-tempo',
+        apelido,
+        eventos: apelido === 'dkt' ? eventosLinhaDoTempo() : []
+      })
     },
     // G.18 §1.4 — o backlog sintético inteiro, sem cache (o dublê não
     // precisa simular os 60s do main).
     pedirBacklog: () => emitir({ kind: 'backlog', itens: ITENS_BACKLOG }),
+    // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): os apelidos para o
+    // segundo nível do menu de `/` — `App.tsx` chama isto incondicionalmente
+    // no mount (ao lado de `listarConversas`/`listarAssuntos`), então SEM
+    // este stub TODA cena quebraria ao montar, não só `g20d`. Mesmos dois
+    // apelidos usados em outro lugar deste dublê (`atividadesLista`).
+    listarProjetos: () => emitir({ kind: 'projetos', apelidos: ['dkt', 'laboratorio'] }),
     interromperTrabalho: nada,
     recadoTrabalho: nada,
     // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano aberto do
@@ -387,7 +429,13 @@
     responderPergunta: (apelido, id, resposta) => {
       console.info('[stub] responderPergunta', apelido, id, resposta)
       if (!perguntaAberta || perguntaAberta.apelido !== apelido || perguntaAberta.id !== id) {
-        emitir({ kind: 'pergunta-respondida', apelido, id, ok: false, erro: 'pergunta não encontrada' })
+        emitir({
+          kind: 'pergunta-respondida',
+          apelido,
+          id,
+          ok: false,
+          erro: 'pergunta não encontrada'
+        })
         return
       }
       perguntaAberta = null
@@ -407,7 +455,8 @@
         kind: 'atividade-doc',
         apelido,
         tipo,
-        markdown: '# relatório de vendas lento\n\n## Fase 3 · migrar\n\nCriar índice em `pedidos.cliente_id`.',
+        markdown:
+          '# relatório de vendas lento\n\n## Fase 3 · migrar\n\nCriar índice em `pedidos.cliente_id`.',
         ...(tipo === 'atividade' ? { slug: SLUG_ATIVIDADE } : {})
       }),
     // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12) — "assumir"/"devolver":
@@ -432,7 +481,15 @@
     observarCabine: async (ativo) => {
       if (!ativo || cena !== 'trabalho') return
       const b64 = await jpegBase64()
-      emitir({ kind: 'cabine-miniatura', jpegBase64: b64, largura: 640, altura: 360, url: 'https://ge.globo.com/futebol/times/athletico-pr/', titulo: 'ge.globo.com · agenda do Athletico-PR', em: Date.now() })
+      emitir({
+        kind: 'cabine-miniatura',
+        jpegBase64: b64,
+        largura: 640,
+        altura: 360,
+        url: 'https://ge.globo.com/futebol/times/athletico-pr/',
+        titulo: 'ge.globo.com · agenda do Athletico-PR',
+        em: Date.now()
+      })
     },
     assumirCabine: nada,
     // G.13: abas de conversa e a aba VPS — sem estes o App lançava ao montar
@@ -442,9 +499,27 @@
         kind: 'conversas',
         ativa: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
         lista: [
-          { sessionId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', titulo: 'Coluna zerada no pedido da DKT', grupo: 'DKT', criadaEm: Date.now() - 3600e3, atualizadaEm: Date.now() - 60e3 },
-          { sessionId: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb', titulo: 'Última tarefa feita na DKT', grupo: 'DKT', criadaEm: Date.now() - 7200e3, atualizadaEm: Date.now() - 1800e3 },
-          { sessionId: 'cccccccc-3333-4333-8333-cccccccccccc', titulo: 'Quanto tempo até Foz do Iguaçu', grupo: null, criadaEm: Date.now() - 86400e3, atualizadaEm: Date.now() - 80000e3 }
+          {
+            sessionId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+            titulo: 'Coluna zerada no pedido da DKT',
+            grupo: 'DKT',
+            criadaEm: Date.now() - 3600e3,
+            atualizadaEm: Date.now() - 60e3
+          },
+          {
+            sessionId: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb',
+            titulo: 'Última tarefa feita na DKT',
+            grupo: 'DKT',
+            criadaEm: Date.now() - 7200e3,
+            atualizadaEm: Date.now() - 1800e3
+          },
+          {
+            sessionId: 'cccccccc-3333-4333-8333-cccccccccccc',
+            titulo: 'Quanto tempo até Foz do Iguaçu',
+            grupo: null,
+            criadaEm: Date.now() - 86400e3,
+            atualizadaEm: Date.now() - 80000e3
+          }
         ]
       }),
     abrirConversa: nada,
@@ -531,14 +606,26 @@
             : [
                 { nome: '.IA', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-10T22:10' },
                 { nome: 'app', tipo: 'pasta', tamanho: 4096, modificadoEm: '2026-09-08T11:02' },
-                { nome: 'README.md', tipo: 'arquivo', tamanho: 2310, modificadoEm: '2026-08-30T09:45' },
+                {
+                  nome: 'README.md',
+                  tipo: 'arquivo',
+                  tamanho: 2310,
+                  modificadoEm: '2026-08-30T09:45'
+                },
                 { nome: '.env', tipo: 'arquivo', tamanho: 812, modificadoEm: '2026-09-07T16:20' }
               ]
       }),
     lerArquivoVps: (caminho) =>
-      emitir({ kind: 'vps-arquivo', caminho, conteudo: `# DKT
+      emitir({
+        kind: 'vps-arquivo',
+        caminho,
+        conteudo: `# DKT
 
-Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, binario: false }),
+Portal de pedidos. Laravel + Vue 3 + Inertia.`,
+        tamanho: 52,
+        truncado: false,
+        binario: false
+      }),
     // G.13 §8: o conteúdo de uma aba de documento — SPEC/PLAN em markdown
     // sintético; os quatro "ricos" vêm de `./fixtures/fixtures-base64.json`
     // (PDF de uma página, docx com título/parágrafo/lista/tabela, PNG 8×8,
@@ -546,8 +633,15 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     lerDocumentoVps: async (caminho) => {
       const nome = caminho.split('/').pop()
       if (nome === 'SPEC.md') {
-        const texto = '# SPEC — relatório de vendas lento\n\nO relatório de pedidos leva mais de 40s para carregar em homologação com o filtro dos últimos 90 dias.\n'
-        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        const texto =
+          '# SPEC — relatório de vendas lento\n\nO relatório de pedidos leva mais de 40s para carregar em homologação com o filtro dos últimos 90 dias.\n'
+        emitir({
+          kind: 'vps-documento',
+          caminho,
+          nome,
+          tamanho: texto.length,
+          base64: btoa(unescape(encodeURIComponent(texto)))
+        })
         return
       }
       if (nome === 'PLAN.md') {
@@ -559,19 +653,37 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         // bastante para cada versão ter uma fatia diferente para mostrar.
         const texto =
           '## Plano (00:38)\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n\n## Plano — revisão (00:44)\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n3. migrar e medir de novo\n\n## Plano aprovado pelo Jean (00:49)\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n3. migrar e medir de novo\n4. revisão\n5. consolidar\n\n## Fase acrescentada durante a execução (00:58)\n\n6. medir de novo com o índice novo em produção\n'
-        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        emitir({
+          kind: 'vps-documento',
+          caminho,
+          nome,
+          tamanho: texto.length,
+          base64: btoa(unescape(encodeURIComponent(texto)))
+        })
         return
       }
       if (nome === 'dados.json') {
         const texto = JSON.stringify(JSON_LONGO)
-        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        emitir({
+          kind: 'vps-documento',
+          caminho,
+          nome,
+          tamanho: texto.length,
+          base64: btoa(unescape(encodeURIComponent(texto)))
+        })
         return
       }
       // A aba VPS da dock abre pelo mesmo caminho (§8) — README.md é o
       // arquivo que já aparece na listagem genérica de `listarVps` acima.
       if (nome === 'README.md') {
         const texto = '# DKT\n\nPortal de pedidos. Laravel + Vue 3 + Inertia.\n'
-        emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
+        emitir({
+          kind: 'vps-documento',
+          caminho,
+          nome,
+          tamanho: texto.length,
+          base64: btoa(unescape(encodeURIComponent(texto)))
+        })
         return
       }
       const fixtures = await fixturesBase64()
@@ -581,7 +693,14 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         // bytes (0-255) — `.length` do binário decodificado é o tamanho real.
         emitir({ kind: 'vps-documento', caminho, nome, tamanho: atob(base64).length, base64 })
       } else {
-        emitir({ kind: 'vps-documento', caminho, nome, tamanho: 0, base64: null, erro: 'esse arquivo não existe' })
+        emitir({
+          kind: 'vps-documento',
+          caminho,
+          nome,
+          tamanho: 0,
+          base64: null,
+          erro: 'esse arquivo não existe'
+        })
       }
     },
     // G.13 §8 fase 2: baixar — responde `'baixando'` e, depois de uma folga
@@ -629,11 +748,16 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
       const prompt = 'PS C:\\Users\\jean> '
       const linha1 = '\x1b[92mOK\x1b[0m  build passou em 1.8s\r\n'
       const linha2 = '\x1b[91mERRO\x1b[0m 2 testes falharam em auth.spec.ts\r\n'
-      emitir({ kind: 'terminal-saida', tipo, dados: `${prompt}npm test\r\n${linha1}${linha2}${prompt}` })
+      emitir({
+        kind: 'terminal-saida',
+        tipo,
+        dados: `${prompt}npm test\r\n${linha1}${linha2}${prompt}`
+      })
     },
     escreverTerminal: nada,
     redimensionarTerminal: nada,
-    fecharTerminal: (tipo) => emitir({ kind: 'terminal-estado', tipo, vivo: false, codigoSaida: 0 }),
+    fecharTerminal: (tipo) =>
+      emitir({ kind: 'terminal-estado', tipo, vivo: false, codigoSaida: 0 }),
     consultarTerminais: nada,
     lerAreaDeTransferencia: () => '',
     escreverAreaDeTransferencia: nada,
@@ -674,7 +798,14 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
       fases: [
         { numero: 1, nome: 'medir', estado: 'pendente', tentativa: 1 },
         { numero: 2, nome: 'índice', estado: 'pendente', tentativa: 1 },
-        { numero: 3, nome: 'migrar', estado: 'pendente', tentativa: 1, instrucao: 'Migrar o índice em homologação e medir o relatório de novo com o mesmo filtro de 90 dias.' },
+        {
+          numero: 3,
+          nome: 'migrar',
+          estado: 'pendente',
+          tentativa: 1,
+          instrucao:
+            'Migrar o índice em homologação e medir o relatório de novo com o mesmo filtro de 90 dias.'
+        },
         { numero: 4, nome: 'review', estado: 'pendente', tentativa: 1 },
         { numero: 5, nome: 'consolidar', estado: 'pendente', tentativa: 1 }
       ]
@@ -704,7 +835,13 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
       ambiente: 'homolog',
       fases: [
         { numero: 1, nome: 'medir', estado: 'ok', tentativa: 1 },
-        { numero: 2, nome: 'limpar', estado: 'em-curso', tentativa: 1, instrucao: 'Zerar o cache de sessão em homologação e medir de novo.' },
+        {
+          numero: 2,
+          nome: 'limpar',
+          estado: 'em-curso',
+          tentativa: 1,
+          instrucao: 'Zerar o cache de sessão em homologação e medir de novo.'
+        },
         { numero: 3, nome: 'validar', estado: 'pendente', tentativa: 1 }
       ]
     }
@@ -828,10 +965,30 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     return [
       { tipo: 'inicio', em: t - 120000, texto: 'sessão da arquiteta retomada em [dkt]' },
       { tipo: 'ferramenta', em: t - 100000, nome: 'mcp__mikoshi__observar_projeto', input: {} },
-      { tipo: 'ferramenta', em: t - 80000, nome: 'mcp__mikoshi__consultar_ambiente', input: { ambiente: 'homolog' } },
-      { tipo: 'saida', em: t - 79000, texto: 'homolog · 28 erros no log · linha de base', erro: false },
-      { tipo: 'estacionado', em: t - 60000, ferramenta: 'mcp__mikoshi__executar_comando', motivo: 'o envelope só permite leitura fora da branch' },
-      { tipo: 'ferramenta', em: t - 20000, nome: 'mcp__mikoshi__executar_fase', input: { fase: 3 } },
+      {
+        tipo: 'ferramenta',
+        em: t - 80000,
+        nome: 'mcp__mikoshi__consultar_ambiente',
+        input: { ambiente: 'homolog' }
+      },
+      {
+        tipo: 'saida',
+        em: t - 79000,
+        texto: 'homolog · 28 erros no log · linha de base',
+        erro: false
+      },
+      {
+        tipo: 'estacionado',
+        em: t - 60000,
+        ferramenta: 'mcp__mikoshi__executar_comando',
+        motivo: 'o envelope só permite leitura fora da branch'
+      },
+      {
+        tipo: 'ferramenta',
+        em: t - 20000,
+        nome: 'mcp__mikoshi__executar_fase',
+        input: { fase: 3 }
+      },
       { tipo: 'texto', em: t - 12000, texto: 'Criando índice em `pedidos.cliente_id`…' }
     ]
   }
@@ -847,25 +1004,114 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
   async function roteiroResposta(texto) {
     emitir({ kind: 'turno-iniciado' })
     await dormir(300)
-    await falar('Anotado. Isso eu resolvo antes de você terminar o café — e olha que o café é rápido.')
+    await falar(
+      'Anotado. Isso eu resolvo antes de você terminar o café — e olha que o café é rápido.'
+    )
     emitir({ kind: 'turn-done', costUsd: 0, custoDoTurno: 0.002, durationMs: 1200, isError: false })
   }
 
   async function roteiro() {
+    // G.20 §1 (docs/G20-AJUSTES-DE-INTERFACE.md §1) — duas cenas ISOLADAS,
+    // só para `capturar-g20.cjs`: o roteiro de sempre (abaixo) sempre
+    // termina numa pendência presa (turno 3, tool-request nunca resolvido
+    // por um `tool-resolved`) e um lembrete de 60s — nunca chega a "sem
+    // novidades" de verdade, nem para tempo suficiente com uma ferramenta
+    // rodando para dar tempo de uma foto. Retornam cedo, sem tocar no
+    // roteiro compartilhado abaixo (cena=vazia/trabalho continuam iguais).
+    if (cena === 'vitrine-ociosa') {
+      await dormir(200)
+      emitir({ kind: 'session-init', model: 'claude-sonnet-5' })
+      return
+    }
+    if (cena === 'vitrine-atividade') {
+      await dormir(200)
+      emitir({ kind: 'session-init', model: 'claude-sonnet-5' })
+      // `laboratorioEmCurso()` (G.13 §6, abaixo): já nasce com uma fase
+      // 'em-curso' — a mesma atividade que a faixa "ao vivo" do cabeçalho
+      // usa. Emite `atividade` (não `turno-iniciado`) para o rótulo virar
+      // 'trabalhando' (ciano fixo) em vez de 'fazendo algo' — a prioridade
+      // de `useStatusLinha` olha `ocupado` antes de `trabalhando`, e sem
+      // `turno-iniciado` ele nunca liga.
+      emitir({ kind: 'atividade', resumo: laboratorioEmCurso() })
+      emitir({ kind: 'tool-start', toolName: 'mcp__mikoshi__executar_fase' })
+      return
+    }
+    // G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — cena ISOLADA só para
+    // `capturar-g20c.cjs`: um turno curto e completo (balão do Jean + UMA
+    // fala dela com markdown de verdade — título, lista, negrito — `done`,
+    // com modelo e duração no rodapé) para fotografar a hora fora do bloco,
+    // a barra de ações no hover e a ficha "responder". O roteiro
+    // compartilhado abaixo nunca termina um turno com markdown assim (a
+    // frase de `roteiroResposta` é só prosa corrida), por isso uma cena à
+    // parte em vez de reaproveitar `vazia`/`trabalho`.
+    if (cena === 'g20c') {
+      await dormir(200)
+      emitir({ kind: 'session-init', model: 'claude-sonnet-5' })
+      emitir({
+        kind: 'modelo-trocado',
+        modelo: 'claude-sonnet-5',
+        motivo: 'pergunta direta',
+        esforco: 'low'
+      })
+      emitir({ kind: 'turno-iniciado' })
+      emitir({ kind: 'voz-transcrito', texto: 'Resume o que ficou definido pra fase 2.' })
+      await dormir(150)
+      await falar(
+        '# Fase 2 — índice\n\nFicou assim:\n\n- criar índice em `pedidos.cliente_id`\n- medir de novo em homologação\n- só então migrar\n\n**Nada foi decidido sem você.**'
+      )
+      emitir({
+        kind: 'turn-done',
+        costUsd: 0.01,
+        custoDoTurno: 0.01,
+        durationMs: 2400,
+        isError: false
+      })
+      return
+    }
+    // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — cena ISOLADA só para
+    // `capturar-g20d.cjs`: o chat nasce VAZIO (nenhum turno automático) —
+    // quem fala é o próprio roteiro da captura, digitando `/arquiteta …` no
+    // campo; a resposta sai pelo `send` acima (canal `consulta-arquiteta`),
+    // nunca por aqui. Sem este `return`, o roteiro compartilhado abaixo
+    // (que sempre acaba numa pendência presa, ver o comentário da 'g20c'
+    // acima) rodava por baixo e sujava o chat com 3 blocos alheios antes
+    // da primeira tecla da captura.
+    if (cena === 'g20d') {
+      await dormir(200)
+      emitir({ kind: 'session-init', model: 'claude-sonnet-5' })
+      return
+    }
+
     await dormir(200)
     emitir({ kind: 'session-init', model: 'claude-sonnet-5' })
-    emitir({ kind: 'modelo-trocado', modelo: 'claude-sonnet-5', motivo: 'pergunta factual com busca', esforco: 'low' })
+    emitir({
+      kind: 'modelo-trocado',
+      modelo: 'claude-sonnet-5',
+      motivo: 'pergunta factual com busca',
+      esforco: 'low'
+    })
     emitir({ kind: 'escuta-continua', ligado: true })
     emitir({ kind: 'voz-status', estado: 'pronto' })
 
     // Turno 1
     emitir({ kind: 'turno-iniciado' })
-    emitir({ kind: 'voz-transcrito', texto: 'Pesquisa pra mim quanto tempo demora de carro de Curitiba até Foz do Iguaçu.' })
+    emitir({
+      kind: 'voz-transcrito',
+      texto: 'Pesquisa pra mim quanto tempo demora de carro de Curitiba até Foz do Iguaçu.'
+    })
     await dormir(150)
     emitir({ kind: 'tool-start', toolName: 'mcp__mikoshi__buscar_no_google' })
     await dormir(150)
-    await falar('Cerca de 638 km, umas 7 horas de carro pela BR-277. Menos que uma run completa de Elden Ring, mais que um episódio do Loki.')
-    emitir({ kind: 'turn-done', costUsd: 0.01, custoDoTurno: 0.01, durationMs: 2100, isError: false })
+    await falar(
+      'Cerca de 638 km, umas 7 horas de carro pela BR-277. Menos que uma run completa de Elden Ring, mais que um episódio do Loki.'
+    )
+    emitir({
+      kind: 'turn-done',
+      costUsd: 0.01,
+      custoDoTurno: 0.01,
+      durationMs: 2100,
+      isError: false
+    })
     emitir({ kind: 'uso-contexto', tokens: 41200, janela: 80000 })
 
     // Turno 2
@@ -876,11 +1122,22 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     emitir({ kind: 'tool-start', toolName: 'mcp__mikoshi__cabine_navegar' })
     await dormir(150)
     await falar('Athletico e Coritiba, dia 11, no Couto Pereira. O site oficial e a ESPN batem.')
-    emitir({ kind: 'turn-done', costUsd: 0.02, custoDoTurno: 0.01, durationMs: 3300, isError: false })
+    emitir({
+      kind: 'turn-done',
+      costUsd: 0.02,
+      custoDoTurno: 0.01,
+      durationMs: 3300,
+      isError: false
+    })
     emitir({ kind: 'uso-contexto', tokens: 68000, janela: 80000 })
 
     // Turno 3, pendente
-    emitir({ kind: 'modelo-trocado', modelo: 'claude-haiku-4-5', motivo: 'repasse simples', esforco: null })
+    emitir({
+      kind: 'modelo-trocado',
+      modelo: 'claude-haiku-4-5',
+      motivo: 'repasse simples',
+      esforco: null
+    })
     emitir({ kind: 'turno-iniciado' })
     emitir({ kind: 'voz-transcrito', texto: 'Manda pro Claude Code avaliar os logs de hoje.' })
     await dormir(150)
@@ -891,9 +1148,14 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         id: 'req-1',
         toolName: 'mcp__mikoshi__enviar_ao_claude_code',
         displayName: 'Enviar ao Claude Code',
-        description: 'Manda uma mensagem para a sua sessão do Claude Code «Visão Geral do Projeto» e devolve a resposta dela.',
+        description:
+          'Manda uma mensagem para a sua sessão do Claude Code «Visão Geral do Projeto» e devolve a resposta dela.',
         motivo: 'essa sessão tem permissão de mexer na sua máquina',
-        input: { mensagem: 'avaliar os logs de hoje em ~/Mikoshi/logs/2026-09-10.jsonl e apontar o que quebrou', sessionId: '0a7ac414' }
+        input: {
+          mensagem:
+            'avaliar os logs de hoje em ~/Mikoshi/logs/2026-09-10.jsonl e apontar o que quebrou',
+          sessionId: '0a7ac414'
+        }
       }
     })
 
@@ -902,7 +1164,12 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     // aparecer lá (a queixa #2 do Jean: "🧹 nova conversa"/"Deixa eu
     // confirmar." empilhadas sem fazer sentido).
     emitir({ kind: 'lembrete-disparado', texto: 'Ligar para o contador às 15h' })
-    emitir({ kind: 'aviso', tipo: 'lembrete', texto: 'Ligar para o contador às 15h', em: Date.now() })
+    emitir({
+      kind: 'aviso',
+      tipo: 'lembrete',
+      texto: 'Ligar para o contador às 15h',
+      em: Date.now()
+    })
     emitir({
       kind: 'aviso',
       tipo: 'arquiteta',
@@ -931,7 +1198,15 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
 
     if (cena === 'trabalho') {
       emitir({ kind: 'atividade', resumo: atividade() })
-      emitir({ kind: 'trabalho', apelido: 'dkt', item: { tipo: 'inicio', em: Date.now() - 120000, texto: 'sessão da arquiteta retomada em [dkt]' } })
+      emitir({
+        kind: 'trabalho',
+        apelido: 'dkt',
+        item: {
+          tipo: 'inicio',
+          em: Date.now() - 120000,
+          texto: 'sessão da arquiteta retomada em [dkt]'
+        }
+      })
     }
   }
 

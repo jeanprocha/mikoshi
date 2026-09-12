@@ -33,6 +33,8 @@ export type Preferencias = {
   assuntoOciosoMin: number
   /** G.19 — dias que um assunto fica na lista da tela depois de tocado (1–60; padrão 7). */
   assuntosRecentesDias: number
+  /** G.20 §4 (decisão do Jean): o que o atalho global Ctrl+Espaço faz — abre o menu de comandos (padrão) ou o push-to-talk de antes. */
+  atalhoCtrlEspaco: 'comandos' | 'falar'
   modelo: ModeloPreferido
   especulacao: boolean
   backchannel: boolean
@@ -272,6 +274,8 @@ export type ItemDeHistorico =
       em: number | null
       /** G.13 §10: os anexos que foram junto (só nome e tipo — o conteúdo não volta do histórico). */
       anexos?: Array<{ nome: string; mime: string }>
+      /** G.20 §3: a fala dela que esta mensagem respondeu (o marcador é tirado do texto ao reabrir a conversa). */
+      respostaA?: { trecho: string }
     }
   | { tipo: 'mikoshi'; texto: string; ferramentas: string[]; em: number | null }
   | { tipo: 'nota'; texto: string; em: number | null }
@@ -297,6 +301,21 @@ export type MikoshiEvent =
    * atual para um renderer recém-nascido.
    */
   | { kind: 'voz-mudo'; mudo: boolean }
+  /** G.20 §3: estado da leitura em voz alta pedida pelo alto-falante de uma fala dela (`lerEmVozAlta`). `fim` também quando cortada. */
+  | { kind: 'leitura'; id: string; estado: 'lendo' | 'fim' }
+  /** G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): uma consulta `/arquiteta` — o bloco ARQUITETA no chat nasce em `pensando` e vira `respondeu` (com `texto` em markdown) ou `erro` (com `texto` do erro). */
+  | {
+      kind: 'consulta-arquiteta'
+      id: string
+      apelido: string
+      pergunta: string
+      estado: 'pensando' | 'respondeu' | 'erro'
+      texto?: string
+    }
+  /** G.20 §4: resposta a `listarProjetos` — os apelidos registrados, para o segundo nível do menu de `/`. */
+  | { kind: 'projetos'; apelidos: string[] }
+  /** G.20 §4: o atalho global Ctrl+Espaço foi pressionado — o renderer decide pela preferência `atalhoCtrlEspaco` (menu do `/` ou push-to-talk). Substitui `voz-alternar-gravacao` como emissor do atalho. */
+  | { kind: 'atalho-ctrl-espaco' }
   | { kind: 'voz-alternar-gravacao' }
   | { kind: 'voz-transcrito'; texto: string }
   /**
@@ -764,7 +783,8 @@ export type Anexo = {
 
 export type MikoshiApi = {
   /** `anexos` (G.13 §10): prints e arquivos que acompanham o texto — pode vir vazio ou ausente. */
-  send: (text: string, anexos?: Anexo[]) => void
+  /** G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3): `respostaA` = o Jean clicou "responder" numa fala dela — `trecho` é o começo do texto respondido; o main monta o marcador que o modelo lê. */
+  send: (text: string, anexos?: Anexo[], respostaA?: { trecho: string }) => void
   respondTool: (id: string, approved: boolean) => void
   interrupt: () => void
   /** Registra o listener e devolve a função de cleanup. */
@@ -855,6 +875,10 @@ export type MikoshiApi = {
    * por perto; ver CANAIS_SO_LOCAIS em index.ts).
    */
   pedirVozStatus?: () => void
+  /** G.20 §3: lê a fala inteira em voz alta, sem teto de sentenças e sem respeitar o modo discreto (pedido explícito). Só-local, como o microfone. */
+  lerEmVozAlta?: (id: string, texto: string) => void
+  /** G.20 §3: corta a leitura em andamento (o mesmo corte de sempre). Só-local. */
+  pararLeitura?: () => void
   /**
    * G.13 §7 fase B (docs/G13-PALCO-NO-USO-REAL.md) — fallback de área de
    * transferência via `clipboard` do Electron, para quando
@@ -944,6 +968,8 @@ export type MikoshiApi = {
    * quando o seletor de backlog da dock lateral abre. Vale pela mesa também.
    */
   pedirBacklog: () => void
+  /** G.20 §4: pede os apelidos dos projetos registrados (vem via `projetos`). Vale pela mesa. */
+  listarProjetos: () => void
   // --- Assuntos (G.19, docs/G19-ASSUNTOS.md) ---
   /** Pede a lista (vem via `assuntos`). Vale pela mesa também. */
   listarAssuntos: () => void

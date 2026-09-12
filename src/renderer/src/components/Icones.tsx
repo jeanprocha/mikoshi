@@ -73,11 +73,22 @@ export function IconeMudo(props: Props): React.JSX.Element {
 }
 
 /** Ajustes — a engrenagem. */
+/* G.20 §2 (docs/G20-AJUSTES-DE-INTERFACE.md §2): o "sol" de raios saiu —
+   engrenagem de verdade, corpo (anel) + furo central + 8 dentes retangulares
+   (4 retos, 4 na diagonal via `rotate` em torno do centro 8,8). */
 export function IconeAjustes(props: Props): React.JSX.Element {
   return (
     <Svg {...props}>
-      <circle cx="8" cy="8" r="2.3" />
-      <path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.3 3.7l-1.1 1.1M4.8 11.1l-1.1 1.1M12.3 12.3l-1.1-1.1M4.8 4.9 3.7 3.7" />
+      <circle cx="8" cy="8" r="3.5" />
+      <circle cx="8" cy="8" r="1.4" />
+      <rect x="6.9" y="1.8" width="2.2" height="2" />
+      <rect x="6.9" y="12.2" width="2.2" height="2" />
+      <rect x="1.8" y="6.9" width="2" height="2.2" />
+      <rect x="12.2" y="6.9" width="2" height="2.2" />
+      <rect x="6.9" y="1.8" width="2.2" height="2" transform="rotate(45 8 8)" />
+      <rect x="6.9" y="1.8" width="2.2" height="2" transform="rotate(135 8 8)" />
+      <rect x="6.9" y="1.8" width="2.2" height="2" transform="rotate(225 8 8)" />
+      <rect x="6.9" y="1.8" width="2.2" height="2" transform="rotate(315 8 8)" />
     </Svg>
   )
 }
@@ -241,6 +252,46 @@ export function IconeRecolherDock(props: Props): React.JSX.Element {
   return (
     <Svg {...props}>
       <path d="M10 3.5 5.5 8 10 12.5" />
+    </Svg>
+  )
+}
+
+/**
+ * G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — copiar: duas fichas
+ * sobrepostas, o vocabulário universal de "copiar" — a barra de ações da
+ * fala dela (`App.tsx`, `.mk-fala-acoes`).
+ */
+export function IconeCopiar(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <rect x="5.5" y="5.5" width="8" height="8.5" rx="1.2" />
+      <path d="M3.5 10V4.2a1.2 1.2 0 0 1 1.2-1.2h6.3" />
+    </Svg>
+  )
+}
+
+/**
+ * G.20 §3 — o feedback de "copiado": o mesmo check de sempre, sozinho (sem
+ * círculo em volta — a chave fantasma já dá o contorno).
+ */
+export function IconeCheck(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M3 8.6 6.2 12 13 4.5" />
+    </Svg>
+  )
+}
+
+/**
+ * G.20 §3 — responder: a seta de resposta clássica (curva à esquerda,
+ * linha voltando para a direita) — a mesma leitura do `↩` que a ficha e a
+ * citação no balão do Jean usam como prefixo textual.
+ */
+export function IconeResponder(props: Props): React.JSX.Element {
+  return (
+    <Svg {...props}>
+      <path d="M6.6 4.2 2.5 8l4.1 3.8" />
+      <path d="M2.5 8h7a4 4 0 0 1 4 4v1" />
     </Svg>
   )
 }

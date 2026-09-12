@@ -148,6 +148,32 @@ export function limparMarcadoresDeVoz(textoBruto: string): { texto: string; porV
   return { texto, porVoz }
 }
 
+/**
+ * G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — "responder": quando o
+ * Jean clica "responder" numa fala dela, `chat:send` (index.ts) monta o
+ * texto que vai ao modelo como este marcador + linha em branco + o texto de
+ * verdade. `(.*)` (guloso, não `[^»]*`) porque o PRÓPRIO trecho pode conter
+ * «» (uma citação dentro da citação) — o regex greedy acha o ÚLTIMO `»]`
+ * antes da linha em branco, que é o fechamento de verdade.
+ */
+const REGEX_RESPOSTA_A = /^\[Respondendo diretamente à sua mensagem: «(.*)»\]\n\n/
+
+/**
+ * Tira o marcador de `REGEX_RESPOSTA_A` do INÍCIO do texto e devolve o
+ * `trecho` como `respostaA` — o espelho de `limparMarcadoresDeVoz` (que
+ * tira do FIM), só que este é opcional: a maioria das mensagens não
+ * responde a nada. Os dois marcadores não se atropelam — um mora no início,
+ * o outro no fim — então funcionam juntos, em qualquer combinação.
+ */
+export function extrairRespostaA(textoBruto: string): {
+  texto: string
+  respostaA?: { trecho: string }
+} {
+  const m = textoBruto.match(REGEX_RESPOSTA_A)
+  if (!m) return { texto: textoBruto }
+  return { texto: textoBruto.slice(m[0].length), respostaA: { trecho: m[1] } }
+}
+
 /** `[arquiteta:<apelido>]` no início — o turno sintético que o gate do plano/aviso da arquiteta injeta (index.ts, `entregar_a_arquiteta`/trabalho.ts). Não foi dito por ele. */
 const REGEX_ARQUITETA = /^\[arquiteta:([^\]]+)\]/
 
@@ -314,15 +340,19 @@ export function paraItensDeHistorico(
         continue
       }
 
-      const limpo = limparMarcadoresDeVoz(texto)
+      // G.20 §3: o marcador de "responder" mora no INÍCIO, o de voz/urgente
+      // no FIM — extrai os dois, em qualquer combinação.
+      const { texto: semResposta, respostaA } = extrairRespostaA(texto)
+      const limpo = limparMarcadoresDeVoz(semResposta)
       if (limpo.texto.trim() || anexos.length > 0)
         itens.push({
           tipo: 'jean',
           texto: limpo.texto,
           porVoz: limpo.porVoz,
           em,
-          // G.13 §10: só entra quando existe — `ItemDeHistorico` (shared/types.ts) marca opcional de propósito.
-          ...(anexos.length > 0 ? { anexos } : {})
+          // G.13 §10/G.20 §3: só entram quando existem — `ItemDeHistorico` (shared/types.ts) marca os dois opcionais de propósito.
+          ...(anexos.length > 0 ? { anexos } : {}),
+          ...(respostaA ? { respostaA } : {})
         })
       continue
     }

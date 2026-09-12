@@ -184,8 +184,12 @@ body {
 
 /* G.13 (docs/G13-PALCO-NO-USO-REAL.md, item 4): a fala dela — bloco próprio,
    fundo Cartão, raio de Painel (6px, não o 4px de Tecla/Cartão isolado) e
-   sem sombra — não é um balão com rabicho, é prosa direta num painel. */
+   sem sombra — não é um balão com rabicho, é prosa direta num painel.
+   `position: relative` (G.20 §3, docs/G20-AJUSTES-DE-INTERFACE.md §3): a
+   barra de ações do hover (`.mk-fala-acoes`, abaixo) é `absolute` DENTRO
+   dele — nunca empurra a prosa. */
 .mk-fala-bloco {
+  position: relative;
   background: var(--mk-cartao);
   border: 1px solid var(--mk-painel-borda);
   border-radius: var(--mk-raio-painel);
@@ -802,6 +806,69 @@ body {
   flex: none;
   object-fit: cover;
   border-radius: var(--mk-raio-tecla);
+}
+
+/* ==========================================================================
+   G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3): a barra de ações da fala
+   dela (copiar/responder/ouvir), a ficha "respondendo" acima do campo e a
+   citação no balão do Jean. Acréscimo puro — nada acima deste bloco muda.
+   ========================================================================== */
+
+/* A barra de ações: canto superior direito do bloco, some em repouso — só
+   `.mk-fala-bloco` (position: relative, acima) dá onde ela ancorar sem
+   empurrar a prosa. `:focus-within` (não só `:hover`): um clique que tire o
+   mouse do bloco por um instante (ex.: abrir o menu do navegador) não pode
+   fechar a barra debaixo do próprio clique. */
+.mk-fala-acoes {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  /* Corpo levemente opaco — sem isso a barra nasce em cima da prosa com o
+     MESMO fundo do bloco, ilegível assim que alguma linha passa por baixo. */
+  background: var(--mk-cartao);
+  border-radius: var(--mk-raio-tecla);
+}
+.mk-fala-bloco:hover .mk-fala-acoes,
+.mk-fala-bloco:focus-within .mk-fala-acoes {
+  opacity: 1;
+}
+
+/* A ficha "respondendo" — mesma fileira das de anexo (`.mk-anexos-pendentes`),
+   mesma matéria de tecla rasa (`.mk-ficha-anexo`), só que texto em vez de
+   miniatura/ícone. */
+.mk-resposta-pendente {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+  padding: 6px 8px;
+  background: var(--mk-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  border-radius: var(--mk-raio-tecla);
+}
+.mk-resposta-pendente-texto {
+  font-size: 13px;
+  color: var(--mk-prata);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A citação no balão do Jean — uma linha discreta acima do texto, nunca
+   disputando com ele (Cinza Rótulo, 12px, a mesma cor de leitura de
+   segunda ordem do resto do sistema). */
+.mk-resposta-citacao {
+  font-size: 12px;
+  color: var(--mk-rotulo);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 /* G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D) — trunca a duas linhas; a

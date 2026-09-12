@@ -64,6 +64,7 @@ import {
   turnoSinteticoRespostaPergunta,
   validarDecisaoDoPlano
 } from './trabalho'
+import { interpretarComando, type CtxComandos } from './comandosDeBarra'
 import { ServicoSsh, definirServicoSshPadrao, fecharServicoSshPadrao } from './sshVps'
 import {
   canalDeFala,
@@ -106,6 +107,7 @@ import { MiniaturaCabineService } from './miniaturaCabine'
 import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
 import { TunelCabine } from './tunelCabine'
 import { DivisorDeSentencas } from './sentencas'
+import { markdownParaFala } from './leitura'
 import { VoiceService, type VoiceStatus } from './voice'
 import { FalaOuvida } from './falaOuvida'
 import { EscutaService } from './escuta'
@@ -219,6 +221,18 @@ const falaOuvida = new FalaOuvida()
  * já usa — não um mecanismo novo e frágil por cima da sessão.
  */
 let notaDeInterrupcaoPendente: string | null = null
+
+/**
+ * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): a última consulta
+ * `/arquiteta` respondida — uso único, mesmo molde de
+ * `notaDeInterrupcaoPendente` acima. `linhaDeContexto()` (`criarAgente`, mais
+ * abaixo) lê e zera no PRÓXIMO turno da Mikoshi, para ela poder continuar a
+ * conversa em cima do que a Arquiteta respondeu sem essa consulta nunca ter
+ * entrado na transcrição do SDK (a consulta roda numa sessão da PONTE, não na
+ * conversa local). `resposta` já vem cortada aos primeiros ~600 chars — o
+ * mesmo teto do §4.
+ */
+let ultimaConsulta: { apelido: string; pergunta: string; resposta: string } | null = null
 
 /**
  * A janela principal virou a ilha (docs/G7.7-OVERLAY.md): cobre a tela toda,
@@ -876,6 +890,122 @@ function alimentarFala(evt: MikoshiEvent): void {
   }
 }
 
+// --- Leitura em voz alta (G.20 §3, docs/G20-AJUSTES-DE-INTERFACE.md §3) ----
+// "Ouvir": o alto-falante de uma fala dela lê a mensagem INTEIRA, indiferente
+// do tamanho — de propósito FORA do cano normal (`falar`/`falarSentenca`/
+// `divisor` globais, que pertencem à resposta em streaming do agente): um
+// divisor próprio por leitura, sem o teto de `MAX_SENTENCAS_FALADAS`, e sem
+// checar `contexto?.discreto` (o clique é um pedido explícito do Jean — o
+// mesmo espírito de `falar()`, só que essa checagem específica não se
+// aplica aqui). `mudo` continua valendo: mudo é "cale-se" em qualquer
+// circunstância, inclusive esta.
+let proximaLeituraSeq = 1
+let leituraAtual: {
+  id: string
+  /** `turnoId` PRÓPRIO desta leitura (nunca o `turnoDeVozAtual` da conversa) — passado a `voz.falar`/`voz-audio` para reaproveitar o MESMO mecanismo de fila-por-turno e de corte que a fala normal já usa (voice.ts `filasFala`, reprodutor.ts `turnoCortado`). Único por leitura (não um literal fixo "leitura"): duas leituras em sequência não podem colidir no `turnoCortado` do reprodutor (ver o comentário de `encerrarLeitura`). */
+  turnoVoz: string
+  pendentes: number
+} | null = null
+
+/**
+ * Sintetiza e toca UMA sentença da leitura, pelo MESMO cano que `falar()`
+ * usa para a resposta normal (`voz.falar` → evento `voz-audio` para o
+ * renderer tocar) — só que direto, sem passar por `falar()` (que checa
+ * `contexto?.discreto`, checagem que a leitura ignora de propósito) nem por
+ * `falarSentenca()` (que tem o teto `MAX_SENTENCAS_FALADAS`, que a leitura
+ * também ignora). `mudo`/`voz?.pronto` continuam valendo, mesma guarda de
+ * `falar()`.
+ */
+async function falarSentencaDeLeitura(
+  texto: string,
+  turnoVoz: string
+): Promise<{ audio: string; format: string } | null> {
+  if (mudo || !voz?.pronto) return null
+  try {
+    return await voz.falar(texto, turnoVoz)
+  } catch (err) {
+    auditoria.write('voz-fala-erro', {
+      erro: err instanceof Error ? err.message : String(err),
+      trecho: texto.slice(0, 80)
+    })
+    return null
+  }
+}
+
+/**
+ * Encerra a leitura pendente (se houver) — chamada por `cortar()` (qualquer
+ * motivo: Esc, interromper, botão, fala nova dela — ver o comentário de
+ * `cortar` abaixo), por `comecarNovaConversa()` (que NÃO passa por
+ * `cortar()`, ver o comentário de lá) e por `lerEmVozAlta` (só uma leitura
+ * por vez: começar uma nova corta a anterior primeiro).
+ *
+ * "Cancela o que ainda não foi sintetizado": não existe cancelamento de
+ * verdade no sidecar (`voz.falar` já enviou o pedido) — o que garante que
+ * nada TOQUE depois do corte é o MESMO mecanismo de sempre, `voz-silenciar`
+ * com `turnoCortado` (reprodutor.ts recusa qualquer `voz-audio` daquele
+ * `turnoId` que chegue depois, mesmo o que já estava a caminho). `leituraAtual
+ * = null` antes de emitir corta o efeito colateral do `.then()` de
+ * `lerEmVozAlta` também (ele confere `leituraAtual === estado` antes de
+ * emitir o áudio de qualquer sentença que ainda resolva depois).
+ */
+function encerrarLeitura(motivo: string): void {
+  if (!leituraAtual) return
+  const anterior = leituraAtual
+  leituraAtual = null
+  emitToRenderer({ kind: 'voz-silenciar', turnoCortado: anterior.turnoVoz })
+  emitSoJanela({ kind: 'leitura', id: anterior.id, estado: 'fim' })
+  auditoria.write('leitura-voz', { id: anterior.id, motivo })
+}
+
+/** Canal 'voz:ler' — `markdownParaFala` → `DivisorDeSentencas` PRÓPRIO desta leitura → enfileira TUDO na voz, sob um `turnoId` só seu. */
+function lerEmVozAlta(id: string, texto: string): void {
+  encerrarLeitura('nova-leitura') // só uma leitura por vez
+  const divisorLeitura = new DivisorDeSentencas()
+  const sentencas = divisorLeitura.adicionar(markdownParaFala(texto))
+  const resto = divisorLeitura.finalizar()
+  if (resto) sentencas.push(resto)
+
+  const turnoVoz = `leitura-${proximaLeituraSeq++}`
+  auditoria.write('leitura-voz', { id, sentencas: sentencas.length, chars: texto.length })
+  emitSoJanela({ kind: 'leitura', id, estado: 'lendo' })
+
+  if (sentencas.length === 0) {
+    emitSoJanela({ kind: 'leitura', id, estado: 'fim' })
+    return
+  }
+
+  const estado = { id, turnoVoz, pendentes: sentencas.length }
+  leituraAtual = estado
+  for (const sentenca of sentencas) {
+    void falarSentencaDeLeitura(sentenca, turnoVoz).then((resultado) => {
+      // A leitura foi cortada (ou substituída por outra) antes desta
+      // sentença voltar do sidecar: não toca, não decrementa — `estado` já
+      // não é `leituraAtual`, ninguém mais olha para ele.
+      if (leituraAtual !== estado) return
+      if (resultado) {
+        emitToRenderer({
+          kind: 'voz-audio',
+          audioBase64: resultado.audio,
+          formato: resultado.format,
+          turnoId: turnoVoz,
+          sentenca
+        })
+      }
+      estado.pendentes--
+      if (estado.pendentes === 0) {
+        leituraAtual = null
+        emitSoJanela({ kind: 'leitura', id, estado: 'fim' })
+        auditoria.write('leitura-voz', { id, motivo: 'concluida' })
+      }
+    })
+  }
+}
+
+/** Canal 'voz:parar-leitura' — o MESMO corte de sempre (`cortar()` já encerra a leitura pendente, ver o comentário dela). */
+function pararLeitura(): void {
+  cortar('botao')
+}
+
 /**
  * O CORTE (G.10.1 + G.10.3 + G.10.8, docs/G10-CONVERSA.md §10.1/§10.3/§10.8)
  * — os quatro jeitos de interromper (nome, Ctrl+Alt+P, botão, e agora
@@ -940,6 +1070,11 @@ function cortar(motivo: 'nome' | 'panico' | 'botao' | 'fala' | 'especulacao'): v
     }
   }
   emitToRenderer({ kind: 'voz-silenciar', turnoCortado: turnoId })
+  // G.20 §3: qualquer corte (nome, pânico, botão, fala nova dela,
+  // especulação errada) também encerra uma leitura em voz alta pendente —
+  // nunca um segundo mecanismo de "parar" (ver o comentário de
+  // `encerrarLeitura`). No-op quando não há leitura em andamento.
+  encerrarLeitura(motivo)
 }
 
 // --- Especulação (G.10.9, docs/G10-CONVERSA.md §10.9) ----------------------
@@ -2121,6 +2256,16 @@ ${aviso.texto}`,
           linha = linha ? `${linha} ${nota}` : nota
         }
 
+        // G.20 §4: idem — uma vez só, no turno seguinte à resposta da
+        // consulta `/arquiteta`, para ela poder continuar a conversa em cima
+        // do que a Arquiteta disse.
+        if (ultimaConsulta) {
+          const { apelido, pergunta, resposta } = ultimaConsulta
+          ultimaConsulta = null
+          const nota = `[o Jean consultou a Arquiteta do ${apelido}: «${pergunta}» — ela respondeu: «${resposta}»]`
+          linha = linha ? `${linha} ${nota}` : nota
+        }
+
         return linha
       },
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
@@ -2194,11 +2339,23 @@ ${aviso.texto}`,
   // ligava e desligava a gravação várias vezes seguidas. A janela de guarda
   // transforma o segurar num único disparo.
   let ultimoAtalhoEm = 0
+  // G.20 §4 — "Decisão do Jean" (docs/G20-AJUSTES-DE-INTERFACE.md §4): "tire
+  // o push-to-talk do Ctrl+Espaço de vez, eu não uso essa função". O atalho
+  // passa a abrir o menu do `/` por padrão (`atalhoCtrlEspaco: 'comandos'`,
+  // preferencias.ts) — abre o palco no chat (`abrirChat()`, o mesmo de
+  // sempre) e avisa o renderer com `atalho-ctrl-espaco`, que decide o que
+  // fazer com o campo (inserir `/`, abrir o menu). Só quem marcar `'falar'`
+  // na aba CONFIGURAÇÃO continua com o push-to-talk de antes aqui.
   const registrou = globalShortcut.register('CommandOrControl+Space', () => {
     const agora = Date.now()
     if (agora - ultimoAtalhoEm < 600) return
     ultimoAtalhoEm = agora
-    emitToRenderer({ kind: 'voz-alternar-gravacao' })
+    if (preferencias.atual().atalhoCtrlEspaco === 'falar') {
+      emitToRenderer({ kind: 'voz-alternar-gravacao' })
+      return
+    }
+    abrirChat()
+    emitToRenderer({ kind: 'atalho-ctrl-espaco' })
   })
   if (!registrou) {
     emitToRenderer({
@@ -2286,6 +2443,10 @@ ${aviso.texto}`,
     emitToRenderer({ kind: 'voz-silenciar' })
     divisor = new DivisorDeSentencas()
     sentencasFaladas = 0
+    // G.20 §3: "nova conversa" não passa por `cortar()` (destrói o agente
+    // por baixo, não é um corte de turno) — encerra a leitura pendente aqui,
+    // igual ao resto do estado de voz zerado acima.
+    encerrarLeitura('nova-conversa')
     computador?.encerrarSessao('nova conversa')
     await agent?.destruir()
     // O corte guarda "sua resposta anterior foi interrompida" para a PRÓXIMA
@@ -2306,6 +2467,23 @@ ${aviso.texto}`,
     // "nenhuma ainda" (o session_id só nasce no primeiro envio — ver
     // onSessionId em criarAgente) sem esperar o Jean abrir a lista.
     await emitirListaDeConversas()
+  }
+
+  /**
+   * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): o que `interpretarComando`
+   * (`comandosDeBarra.ts`, puro) precisa para resolver o apelido do comando
+   * `/arquiteta` quando o Jean não o disse — recalculado a cada mensagem
+   * (nunca cacheado: foco/atividade viva mudam entre um envio e outro).
+   */
+  function ctxComandos(): CtxComandos {
+    const listaProjetos = projetos.listar()
+    const focoAssunto = assuntosService.listar().recentes.find((a) => a.foco)?.categoria ?? null
+    return {
+      apelidos: listaProjetos.map((p) => p.apelido),
+      apelidoDoFoco: focoAssunto,
+      apelidosComAtividadeViva: trabalho.apelidosComAtividadeViva(),
+      apelidosRemotos: listaProjetos.filter((p) => p.host !== 'local').map((p) => p.apelido)
+    }
   }
 
   /**
@@ -2471,6 +2649,14 @@ ${aviso.texto}`,
     // FASES novo existe lá tanto quanto na ilha.
     'atividades:pedir': () => {
       trabalho.pedirAtividades()
+    },
+
+    // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): os apelidos registrados,
+    // para o segundo nível do menu de `/` (`/arquiteta ` mostra a lista).
+    // Não é só-local — vale pela mesa também, mesmo motivo de
+    // 'atividades:pedir' logo acima.
+    'projetos:listar': () => {
+      emitToRenderer({ kind: 'projetos', apelidos: projetos.listar().map((p) => p.apelido) })
     },
 
     // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): hidrata a tela com os
@@ -3428,7 +3614,7 @@ ${aviso.texto}`,
     'chat:send': (payload) => {
       const comoObjeto =
         typeof payload === 'object' && payload !== null
-          ? (payload as { texto?: unknown; anexos?: unknown })
+          ? (payload as { texto?: unknown; anexos?: unknown; respostaA?: unknown })
           : null
       const text =
         typeof payload === 'string'
@@ -3439,6 +3625,76 @@ ${aviso.texto}`,
       const anexosBrutos: Anexo[] =
         comoObjeto && Array.isArray(comoObjeto.anexos) ? (comoObjeto.anexos as Anexo[]) : []
       if (!text.trim() && anexosBrutos.length === 0) return
+
+      // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): comandos de barra —
+      // só quando a mensagem COMEÇA com `/` (`interpretarComando` devolve
+      // `null` para qualquer outro texto, e o caminho de sempre segue).
+      // Fica ANTES do `modoAuth`: a consulta fala com a Arquiteta na VPS por
+      // SSH, uma sessão que não depende da autenticação do agente LOCAL.
+      const comando = interpretarComando(text.trim(), ctxComandos())
+      if (comando) {
+        if (comando.tipo === 'desconhecido') {
+          emitToRenderer({ kind: 'nota', texto: `comando desconhecido: /${comando.nome}` })
+          return
+        }
+        if (!comando.apelido) {
+          const apelidos = projetos.listar().map((p) => p.apelido)
+          const lista = apelidos.length > 0 ? apelidos.join(', ') : '(nenhum projeto registrado ainda)'
+          emitToRenderer({
+            kind: 'nota',
+            texto: `diga o projeto: /arquiteta ${apelidos[0] ?? 'apelido'} sua pergunta — projetos: ${lista}`
+          })
+          return
+        }
+        if (comando.perguntaVazia) {
+          emitToRenderer({
+            kind: 'nota',
+            texto: `diga a pergunta depois do projeto: /arquiteta ${comando.apelido} sua pergunta`
+          })
+          return
+        }
+        const projeto = projetos.obter(comando.apelido)
+        if (!projeto) {
+          emitToRenderer({ kind: 'nota', texto: `projeto desconhecido: "${comando.apelido}"` })
+          return
+        }
+        const idConsulta = String(Date.now())
+        const apelidoConsulta = comando.apelido
+        const perguntaConsulta = comando.pergunta
+        emitToRenderer({
+          kind: 'consulta-arquiteta',
+          id: idConsulta,
+          apelido: apelidoConsulta,
+          pergunta: perguntaConsulta,
+          estado: 'pensando'
+        })
+        trabalho
+          .consultarArquiteta(projeto, perguntaConsulta, idConsulta)
+          .then(({ resultado }) => {
+            emitToRenderer({
+              kind: 'consulta-arquiteta',
+              id: idConsulta,
+              apelido: apelidoConsulta,
+              pergunta: perguntaConsulta,
+              estado: 'respondeu',
+              texto: resultado
+            })
+            // G.20 §4: uma vez só, para o próximo turno — ver `linhaDeContexto`.
+            ultimaConsulta = { apelido: apelidoConsulta, pergunta: perguntaConsulta, resposta: resultado.slice(0, 600) }
+          })
+          .catch((err: unknown) => {
+            emitToRenderer({
+              kind: 'consulta-arquiteta',
+              id: idConsulta,
+              apelido: apelidoConsulta,
+              pergunta: perguntaConsulta,
+              estado: 'erro',
+              texto: err instanceof Error ? err.message : String(err)
+            })
+          })
+        return
+      }
+
       if (modoAuth === 'nenhum') {
         emitToRenderer({
           kind: 'error',
@@ -3447,8 +3703,27 @@ ${aviso.texto}`,
         })
         return
       }
+      // G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3): `respostaA` = o Jean
+      // clicou "responder" numa fala dela — só aceita `{ trecho: string }`
+      // com `trecho` não vazio (depois de tirar quebra de linha; a citação é
+      // sempre uma linha só), cortado a 300 chars. O texto que vai ao modelo
+      // ganha o marcador na frente — mesmo espírito de MARCADOR_VOZ (abaixo,
+      // `enviarAoAgente`), reconhecido de volta por `extrairRespostaA`
+      // (conversas.ts) quando a conversa é reaberta.
+      const respostaABruta = comoObjeto?.respostaA
+      let trechoRespostaA: string | undefined
+      if (respostaABruta && typeof respostaABruta === 'object') {
+        const bruto = (respostaABruta as { trecho?: unknown }).trecho
+        if (typeof bruto === 'string') {
+          const semQuebras = bruto.replace(/[\r\n]+/g, ' ').trim()
+          if (semQuebras) trechoRespostaA = semQuebras.slice(0, 300)
+        }
+      }
+      const textoParaAgente = trechoRespostaA
+        ? `[Respondendo diretamente à sua mensagem: «${trechoRespostaA}»]\n\n${text}`
+        : text
       if (anexosBrutos.length === 0) {
-        enviarAoAgente(text, false)
+        enviarAoAgente(textoParaAgente, false)
         return
       }
       // Nunca confia no que o renderer já validou (o pedido explícito da
@@ -3461,7 +3736,21 @@ ${aviso.texto}`,
         emitToRenderer({ kind: 'error', message: `anexo recusado: ${motivos.join('; ')}` })
         return
       }
-      enviarAoAgente(text, false, 'jean', false, anexos)
+      enviarAoAgente(textoParaAgente, false, 'jean', false, anexos)
+    },
+
+    // G.20 §3: o alto-falante de uma fala dela — lê a mensagem INTEIRA em
+    // voz alta. Só-local, como o microfone (CANAIS_SO_LOCAIS abaixo).
+    'voz:ler': (payload) => {
+      const dados = (payload ?? {}) as { id?: unknown; texto?: unknown }
+      if (typeof dados.id !== 'string' || typeof dados.texto !== 'string') return
+      if (!dados.id || dados.texto.length === 0 || dados.texto.length > 20_000) return
+      lerEmVozAlta(dados.id, dados.texto)
+    },
+
+    // G.20 §3: para a leitura em andamento — o mesmo corte de sempre (ver `pararLeitura`).
+    'voz:parar-leitura': () => {
+      pararLeitura()
     },
 
     'chat:tool-response': (payload) => {
@@ -3494,6 +3783,10 @@ ${aviso.texto}`,
     'voz:pc-capturado',
     'voz:sentenca-tocada',
     'voz:pedir-status',
+    // G.20 §3: "ouvir" — a leitura em voz alta é iniciada/parada só pela
+    // Ilha, mesmo motivo do microfone (a mesa nunca monta um Reprodutor).
+    'voz:ler',
+    'voz:parar-leitura',
     'config:autostart',
     'config:pedir-autostart',
     'trabalho:assumir-cabine',

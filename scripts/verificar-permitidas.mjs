@@ -39,17 +39,23 @@ const declaradas = [...arquitetaSrc.matchAll(/^\s{6}tool\(\s*\n?\s*'([a-z_]+)'/g
   (m) => `mcp__arquiteta__${m[1]}`
 )
 
-// A lista `permitidas` em ponte-arquiteta.mjs: nomes crus, sem prefixo. O
-// `.map((n) => \`mcp__arquiteta__${n}\`)` no fim da propria lista e quem
-// aplica o prefixo em tempo de execucao.
-const blocoPermitidas = ponteSrc.match(/const permitidas = \[([\s\S]*?)\]\.map/)
-const permitidas = blocoPermitidas
-  ? [...blocoPermitidas[1].matchAll(/'([a-z_]+)'/g)].map((m) => `mcp__arquiteta__${m[1]}`)
-  : []
+// G.20 §4: a lista fechada virou DUAS constantes em ponte-arquiteta.mjs —
+// `FERRAMENTAS_DO_CICLO` e `FERRAMENTAS_DE_LEITURA` — que `ferramentasPermitidas(modo)`
+// junta (modo normal) ou reduz à leitura (modo consulta), aplicando o prefixo.
+// A união das duas é o que o modo normal libera; é ela que precisa bater com o
+// que `arquiteta.ts` declara.
+function listaDaConstante(nome) {
+  const m = ponteSrc.match(new RegExp('const ' + nome + ' = \\[([\\s\\S]*?)\\]'))
+  return m ? [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => `mcp__arquiteta__${x[1]}`) : null
+}
+const ciclo = listaDaConstante('FERRAMENTAS_DO_CICLO')
+const leitura = listaDaConstante('FERRAMENTAS_DE_LEITURA')
+const blocoPermitidas = ciclo && leitura
+const permitidas = blocoPermitidas ? [...leitura, ...ciclo] : []
 
 if (!blocoPermitidas) {
-  console.log('ERRO: não encontrei a constante `permitidas` em ponte/ponte-arquiteta.mjs')
-  console.log('  O formato esperado é `const permitidas = [...].map(...)`; o arquivo mudou de forma.')
+  console.log('ERRO: não encontrei FERRAMENTAS_DO_CICLO/FERRAMENTAS_DE_LEITURA em ponte/ponte-arquiteta.mjs')
+  console.log('  O formato esperado é `const FERRAMENTAS_DO_CICLO = [...]` e `const FERRAMENTAS_DE_LEITURA = [...]`; o arquivo mudou de forma.')
   process.exit(1)
 }
 

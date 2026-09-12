@@ -84,7 +84,8 @@ const PADRAO = {
   assuntosRecentesDias: 7,
   modelo: 'auto',
   especulacao: true,
-  backchannel: true
+  backchannel: true,
+  atalhoCtrlEspaco: 'comandos'
 }
 
 console.log('\n1. arquivo ausente → padrão')
@@ -334,6 +335,38 @@ console.log('\n8. precedência das env vars')
     !travadosLimpos.modelo && !travadosLimpos.especulacao && !travadosLimpos.backchannel,
     'sem nenhuma das três env vars, camposTravadosPorEnv() devolve os três livres'
   )
+}
+
+console.log('\n9. atalhoCtrlEspaco (G.20 §4 — Decisão do Jean, docs/G20-AJUSTES-DE-INTERFACE.md §4)')
+{
+  writeFileSync(
+    caminho,
+    JSON.stringify({ versao: 1, modelo: 'auto', especulacao: true, backchannel: true }),
+    'utf8'
+  )
+  const semCampo = new PreferenciasService(caminho).atual()
+  ok(semCampo.atalhoCtrlEspaco === 'comandos', 'arquivo de antes deste campo (ausente): cai em "comandos", o padrão')
+
+  const svc = new PreferenciasService(caminho)
+  svc.definir({ atalhoCtrlEspaco: 'falar' })
+  ok(svc.atual().atalhoCtrlEspaco === 'falar', 'definir() aceita "falar" no set parcial')
+  ok(svc.atual().modelo === 'auto', 'definir() parcial de atalhoCtrlEspaco não mexe nos vizinhos')
+
+  writeFileSync(
+    caminho,
+    JSON.stringify({ versao: 2, modelo: 'auto', especulacao: true, backchannel: true, atalhoCtrlEspaco: 'push-to-talk' }),
+    'utf8'
+  )
+  const invalido = new PreferenciasService(caminho).atual()
+  ok(invalido.atalhoCtrlEspaco === 'comandos', 'valor inválido ("push-to-talk", de uma ideia anterior) cai no padrão')
+
+  writeFileSync(
+    caminho,
+    JSON.stringify({ versao: 2, modelo: 'auto', especulacao: true, backchannel: true, atalhoCtrlEspaco: 'falar' }),
+    'utf8'
+  )
+  const preservado = new PreferenciasService(caminho).atual()
+  ok(preservado.atalhoCtrlEspaco === 'falar', '"falar" gravado no disco é preservado pela migração')
 }
 
 rmSync(dirBuild, { recursive: true, force: true })

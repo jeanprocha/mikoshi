@@ -69,6 +69,7 @@ const {
   caminhoTranscricao,
   mapaDeTimestamps,
   limparMarcadoresDeVoz,
+  extrairRespostaA,
   paraItensDeHistorico,
   sessionIdValido
 } = await import(
@@ -205,7 +206,35 @@ console.log('\n6. limparMarcadoresDeVoz')
   )
 }
 
-console.log('\n7. paraItensDeHistorico — a conversão inteira, com fixtures reais')
+console.log('\n7. extrairRespostaA')
+{
+  ok(
+    JSON.stringify(extrairRespostaA('[Respondendo diretamente à sua mensagem: «Trecho dela»]\n\nO que quis dizer?')) ===
+      JSON.stringify({ texto: 'O que quis dizer?', respostaA: { trecho: 'Trecho dela' } }),
+    'marcador no início: tira e devolve o trecho'
+  )
+  ok(
+    JSON.stringify(extrairRespostaA('escrito, sem marcador nenhum')) === JSON.stringify({ texto: 'escrito, sem marcador nenhum' }),
+    'sem marcador: intacto, respostaA ausente (nem `undefined` explícito no objeto)'
+  )
+  {
+    const r = extrairRespostaA(
+      '[Respondendo diretamente à sua mensagem: «ela disse «oi» pra mim»]\n\nEntendi.'
+    )
+    ok(r.texto === 'Entendi.', `trecho com «» DENTRO dele: texto depois do marcador correto — "${r.texto}"`)
+    ok(
+      r.respostaA?.trecho === 'ela disse «oi» pra mim',
+      `trecho com «» dentro capturado inteiro (guloso até o ÚLTIMO »]) — "${r.respostaA?.trecho}"`
+    )
+  }
+  ok(
+    JSON.stringify(extrairRespostaA('[Respondendo diretamente à sua mensagem: «x»] sem linha em branco')) ===
+      JSON.stringify({ texto: '[Respondendo diretamente à sua mensagem: «x»] sem linha em branco' }),
+    'sem a linha em branco depois do marcador: não casa, texto intacto'
+  )
+}
+
+console.log('\n8. paraItensDeHistorico — a conversão inteira, com fixtures reais')
 {
   // Fixture inspirada na transcrição real (2026-09-11) de
   // ~/.claude/projects/C--Users-pierr-Mikoshi-workspace/*.jsonl.
@@ -270,6 +299,24 @@ console.log('\n7. paraItensDeHistorico — a conversão inteira, com fixtures re
         role: 'user',
         content: '[arquiteta:dkt] A arquiteta que conduz a atividade no projeto "dkt" parou e quer o seu ok.'
       }
+    },
+    // G.20 §3: "responder" — o marcador no início, COM [voz] no fim junto.
+    {
+      type: 'user',
+      uuid: 'u6',
+      message: {
+        role: 'user',
+        content: '[Respondendo diretamente à sua mensagem: «São 21h.»]\n\nTem certeza? [voz]'
+      }
+    },
+    // G.20 §3: "responder" sem [voz], e o trecho com «» DENTRO dele.
+    {
+      type: 'user',
+      uuid: 'u7',
+      message: {
+        role: 'user',
+        content: '[Respondendo diretamente à sua mensagem: «ela disse «oi» de novo»]\n\nFaz sentido.'
+      }
     }
   ]
   const timestamps = new Map([
@@ -277,14 +324,16 @@ console.log('\n7. paraItensDeHistorico — a conversão inteira, com fixtures re
     ['a2', 1500],
     ['u2', 2000],
     ['a5', 3000],
-    ['u5', 4000]
+    ['u5', 4000],
+    ['u6', 5000],
+    ['u7', 6000]
     // a1/a3/a4/u3/u4 de propósito sem entrada — cobre o "sem timestamp"
   ])
   const itens = paraItensDeHistorico(mensagens, timestamps)
 
   ok(
-    itens.length === 6,
-    `6 itens sobrevivem (thinking/tool_result/interrupção somem, sem virar item): ${itens.length} — ${JSON.stringify(itens)}`
+    itens.length === 8,
+    `8 itens sobrevivem (thinking/tool_result/interrupção somem, sem virar item): ${itens.length} — ${JSON.stringify(itens)}`
   )
   ok(
     itens[0].tipo === 'jean' && itens[0].texto === 'Tá me ouvindo?' && itens[0].porVoz === true,
@@ -311,9 +360,27 @@ console.log('\n7. paraItensDeHistorico — a conversão inteira, com fixtures re
   ok(itens[4].em === 3000, 'item 5: timestamp pelo mapa (a5)')
   ok(itens[5].tipo === 'nota' && itens[5].texto === 'aviso da arquiteta do dkt', 'item 6: nota da arquiteta')
   ok(itens[5].em === 4000, 'item 6: timestamp pelo mapa')
+  ok(
+    itens[2].respostaA === undefined,
+    'item 3 (Jean sem "responder"): respostaA nunca aparece quando não tem marcador'
+  )
+  ok(
+    itens[6].tipo === 'jean' &&
+      itens[6].texto === 'Tem certeza?' &&
+      itens[6].porVoz === true &&
+      JSON.stringify(itens[6].respostaA) === JSON.stringify({ trecho: 'São 21h.' }),
+    `item 7: "responder" + [voz] juntos, os dois tirados do texto — ${JSON.stringify(itens[6])}`
+  )
+  ok(
+    itens[7].tipo === 'jean' &&
+      itens[7].texto === 'Faz sentido.' &&
+      itens[7].porVoz === false &&
+      JSON.stringify(itens[7].respostaA) === JSON.stringify({ trecho: 'ela disse «oi» de novo' }),
+    `item 8: "responder" sem [voz], trecho com «» dentro capturado inteiro — ${JSON.stringify(itens[7])}`
+  )
 }
 
-console.log('\n8. sessionIdValido')
+console.log('\n9. sessionIdValido')
 {
   for (const v of [
     '00566606-f549-42cd-9391-79f44565ab9f',

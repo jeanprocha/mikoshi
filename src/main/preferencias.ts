@@ -36,7 +36,8 @@ const PADRAO: Preferencias = {
   assuntosRecentesDias: 7,
   modelo: 'auto',
   especulacao: true,
-  backchannel: true
+  backchannel: true,
+  atalhoCtrlEspaco: 'comandos'
 }
 
 /** Um inteiro dentro de [min, max] — qualquer outra coisa (tipo errado, fora da faixa, fração) cai no padrão daquele campo. */
@@ -58,6 +59,17 @@ function ehModeloValido(v: unknown): v is ModeloPreferido {
 }
 
 /**
+ * G.20 §4 — "Decisão do Jean" (docs/G20-AJUSTES-DE-INTERFACE.md §4): tirou o
+ * push-to-talk do Ctrl+Espaço; o atalho agora abre o menu do `/` por padrão,
+ * e só quem marcar `'falar'` na aba CONFIGURAÇÃO volta a ter o push-to-talk
+ * de antes ali. Ausente ou qualquer outra coisa (arquivo de uma versão
+ * anterior a este campo, valor corrompido) cai em `'comandos'`, o padrão.
+ */
+function ehAtalhoValido(v: unknown): v is Preferencias['atalhoCtrlEspaco'] {
+  return v === 'comandos' || v === 'falar'
+}
+
+/**
  * Normaliza qualquer coisa lida do disco (ou vinda de um `set` parcial) para
  * uma `Preferencias` válida — arquivo corrompido (JSON quebrado, tipo errado,
  * campo faltando, `versao` de outra rodada) nunca trava o boot: cada campo
@@ -73,7 +85,8 @@ function migrar(dados: unknown): Preferencias {
     assuntosRecentesDias: numeroNaFaixa(d.assuntosRecentesDias, 1, 60, PADRAO.assuntosRecentesDias),
     modelo: ehModeloValido(d.modelo) ? d.modelo : PADRAO.modelo,
     especulacao: typeof d.especulacao === 'boolean' ? d.especulacao : PADRAO.especulacao,
-    backchannel: typeof d.backchannel === 'boolean' ? d.backchannel : PADRAO.backchannel
+    backchannel: typeof d.backchannel === 'boolean' ? d.backchannel : PADRAO.backchannel,
+    atalhoCtrlEspaco: ehAtalhoValido(d.atalhoCtrlEspaco) ? d.atalhoCtrlEspaco : PADRAO.atalhoCtrlEspaco
   }
 }
 

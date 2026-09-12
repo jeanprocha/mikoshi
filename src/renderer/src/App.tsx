@@ -21,10 +21,17 @@ import { ContextoFocoChat, type AlvoFocoChat } from './ilha/perguntas/contextoFo
 import {
   IconeAjustes,
   IconeAnexar,
+  IconeCheck,
+  IconeCopiar,
   IconeFechar,
   IconeMicrofone,
-  IconeParar
+  IconeParar,
+  IconeResponder,
+  IconeSom
 } from './components/Icones'
+import { trechoParaResposta } from './components/acoesDaFala'
+import { completar, sugestoes, type Comando } from './components/comandos'
+import MenuDeComandos from './components/MenuDeComandos'
 import {
   IconeConversas,
   IconeMais,
@@ -65,6 +72,14 @@ type ChatItem =
        * nome" que a §10 pede.
        */
       anexos?: Array<{ nome: string; mime: string; miniatura?: string }>
+      /**
+       * G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — o Jean clicou
+       * "responder" numa fala dela antes de mandar esta: `trecho` é o que a
+       * citação `↳ «trecho»` mostra acima do texto. Vem de `respostaPendente`
+       * no envio ao vivo, ou de `ItemDeHistorico.respostaA` numa conversa
+       * retomada (`converterItensDeHistorico`, abaixo).
+       */
+      respostaA?: { trecho: string }
     }
   | {
       id: number
@@ -77,6 +92,28 @@ type ChatItem =
       ferramentas: string[]
       duracaoMs?: number
       /** G.13 item 5: quando o item nasceu — dá o "hoje 23:41"/"ontem 21:10" do rodapé. `null`, ver o comentário de `kind: 'user'`. */
+      em: number | null
+    }
+  | {
+      id: number
+      kind: 'arquiteta'
+      /**
+       * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — o bloco ARQUITETA:
+       * `consultaId` é o `id` do evento `consulta-arquiteta` (chave de
+       * dedupe para achar este item de novo quando `pensando` vira
+       * `respondeu`/`erro` — nunca o `ChatItem.id`, que é só desta tela).
+       * Nasce em `pensando` (`text` vazio, "a arquiteta está olhando…" é
+       * desenhado direto no render, não guardado aqui) logo depois da
+       * bolha do Jean com o `/arquiteta …`; nunca entra na transcrição
+       * retomada (`converterItensDeHistorico`) — reabrir a conversa não a
+       * traz de volta, aceito na rodada (docs/G20-AJUSTES-DE-INTERFACE.md
+       * §4).
+       */
+      consultaId: string
+      apelido: string
+      pergunta: string
+      estado: 'pensando' | 'respondeu' | 'erro'
+      text: string
       em: number | null
     }
   | {
@@ -172,7 +209,10 @@ function converterItensDeHistorico(itens: ItemDeHistorico[]): ChatItem[] {
           porVoz: item.porVoz,
           em: item.em,
           // G.13 §10: histórico retomado — só nome/mime, nunca miniatura (o conteúdo não volta do histórico).
-          ...(item.anexos && item.anexos.length > 0 ? { anexos: item.anexos } : {})
+          ...(item.anexos && item.anexos.length > 0 ? { anexos: item.anexos } : {}),
+          // G.20 §3: a citação sobrevive à retomada — o marcador já saiu do
+          // texto do lado do main (`conversas.ts`), `respostaA` é só o que resta.
+          ...(item.respostaA ? { respostaA: item.respostaA } : {})
         }
       case 'mikoshi':
         return {
@@ -343,6 +383,67 @@ function App({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const errosDeAnexo = validarAnexos(anexosPendentes)
   const haAnexoInvalido = errosDeAnexo.some((e) => e !== null)
+  /**
+   * G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — "responder": qual fala
+   * dela o Jean marcou para responder, ficha acima do campo (mesma
+   * linguagem de `anexosPendentes`, uma só por vez — clicar "responder" de
+   * novo troca o alvo, nunca empilha). `id` é o `ChatItem.id` (não sai no
+   * pedido, só decide qual balão dela mostra o botão já apertado — hoje sem
+   * indicação própria, deixado para uma rodada futura); `trecho` é o que
+   * viaja em `respostaA` e o que a ficha/citação mostram.
+   */
+  const [respostaPendente, setRespostaPendente] = useState<{ id: number; trecho: string } | null>(
+    null
+  )
+  /** G.20 §3 — "copiar, formatado": qual balão dela mostra o check por 1,5s depois do clique. */
+  const [copiadoId, setCopiadoId] = useState<number | null>(null)
+  /** G.20 §3 — "ouvir": qual balão dela está sendo lido agora (`case 'leitura'` no `onEvent`, abaixo). Só um por vez — o main já garante isso do lado dele. */
+  const [leituraId, setLeituraId] = useState<number | null>(null)
+  // --- G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): o menu de comandos
+  // de barra (`/arquiteta`) — `apelidos` vem do evento `projetos` (pedido
+  // no mount, junto de `listarConversas`), `menuComandosAberto`/
+  // `comandoAtivo` são o estado do popover (`MenuDeComandos.tsx` não tem
+  // estado próprio, só desenha). `textareaRef`: o Ctrl+Espaço
+  // (`atalho-ctrl-espaco`) e a escolha de um item precisam focar o campo
+  // de volta sem um `id`/seletor — a mesma referência direta que
+  // `documentosRef`/`abaDockRef` usam para escapar de fechadura obsoleta
+  // dentro do assinante de `onEvent` (deps `[]`, montado uma vez só). ---
+  const [apelidos, setApelidos] = useState<string[]>([])
+  const [menuComandosAberto, setMenuComandosAberto] = useState(false)
+  const [comandoAtivo, setComandoAtivo] = useState(0)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const draftRef = useRef(draft)
+  useEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+  /** A sugestão atual — recalculada a cada render (função pura e barata, sem `useMemo`: não há nada caro aqui). `null` fecha o popover. */
+  const sugestaoComando = sugestoes(draft, apelidos)
+  /**
+   * Troca o rascunho E decide o menu no MESMO gesto — "abre sozinho quando
+   * `sugestoes(...)` não é `null` (cada onChange)" do jeito mais direto:
+   * dentro do próprio evento que mudou o texto, não um `useEffect`
+   * observando `draft` (que disparava `setState` de dentro de um efeito só
+   * para espelhar um cálculo que já cabe aqui — o Lint de Regras dos Hooks
+   * reprova isso, e com razão: um efeito é para sincronizar com algo de
+   * FORA do React, não para repetir um cálculo puro). Usada pelo `onChange`
+   * do campo E por `escolherComando` (abaixo) — completar também troca o
+   * rascunho e precisa da mesma decisão (ex.: completar o comando abre o
+   * nível apelido na hora, sem esperar outra tecla).
+   */
+  function definirRascunho(novo: string): void {
+    setDraft(novo)
+    if (sugestoes(novo, apelidos) && novo.startsWith('/')) {
+      setMenuComandosAberto(true)
+      setComandoAtivo(0)
+    } else {
+      setMenuComandosAberto(false)
+    }
+  }
+  /** Clique OU Enter/Tab do campo escolhendo um item — nunca envia. */
+  function escolherComando(item: Comando | string): void {
+    definirRascunho(completar(draft, item))
+    textareaRef.current?.focus()
+  }
   // G.13 §7 fase B: a largura da dock precisa ser medida em px, não em % —
   // `.mk-dock-lateral` é o próprio elemento cuja largura está animando
   // (0 → alvo) via `transition: width`, então uma % nele (ou no filho
@@ -399,7 +500,10 @@ function App({
     // desliga `aberta`.
     setItems((prev) =>
       prev.map((item) =>
-        item.kind === 'decisao' && item.tipo === 'pergunta' && item.aberta && !atuais.has(item.chave)
+        item.kind === 'decisao' &&
+        item.tipo === 'pergunta' &&
+        item.aberta &&
+        !atuais.has(item.chave)
           ? { ...item, aberta: false }
           : item
       )
@@ -427,7 +531,10 @@ function App({
     }
     setItems((prev) =>
       prev.map((item) =>
-        item.kind === 'decisao' && item.tipo === 'gate-plano' && item.aberta && !atuais.has(item.chave)
+        item.kind === 'decisao' &&
+        item.tipo === 'gate-plano' &&
+        item.aberta &&
+        !atuais.has(item.chave)
           ? { ...item, aberta: false }
           : item
       )
@@ -454,7 +561,8 @@ function App({
     (alvo: AlvoFocoChat): void => {
       definirAbaDock(null)
       if (alvo.tipo === 'concluida') return
-      const prefixo = alvo.tipo === 'pergunta' ? `pergunta:${alvo.apelido}:` : `gate:${alvo.apelido}`
+      const prefixo =
+        alvo.tipo === 'pergunta' ? `pergunta:${alvo.apelido}:` : `gate:${alvo.apelido}`
       // O mais recente primeiro: se já havia uma decidida e outra abriu
       // depois para o MESMO apelido, é a nova que importa.
       const item = [...items]
@@ -522,15 +630,21 @@ function App({
   // abaixo): o assinante de eventos monta uma vez só (deps `[]`) e precisa
   // saber, no instante em que uma conversa abre, se a dock estava na aba
   // avisos SEM ler um `abaDock` velho de fechadura (stale closure).
-  const abaDockRef = useRef<'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal' | null>(null)
+  const abaDockRef = useRef<'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal' | null>(
+    null
+  )
 
-  function definirAbaDock(aba: 'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal' | null): void {
+  function definirAbaDock(
+    aba: 'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal' | null
+  ): void {
     if (abaDockRef.current === 'avisos' && aba !== 'avisos') setVistoAte(Date.now())
     abaDockRef.current = aba
     setAbaDock(aba)
   }
 
-  function alternarAbaDock(aba: 'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal'): void {
+  function alternarAbaDock(
+    aba: 'conversas' | 'avisos' | 'configuracao' | 'vps' | 'terminal'
+  ): void {
     definirAbaDock(abaDockRef.current === aba ? null : aba)
   }
 
@@ -608,6 +722,84 @@ function App({
           ])
           break
 
+        // G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — o alto-falante de
+        // uma fala dela: 'lendo' acende o ícone "parar" (ciano) NAQUELE
+        // balão, 'fim' apaga — mas só se for o MESMO id (uma leitura nova
+        // já reemitiu 'lendo' com o id dela antes de qualquer 'fim' da
+        // anterior chegar, então um 'fim' atrasado nunca apaga a leitura
+        // certa por engano).
+        case 'leitura':
+          setLeituraId((atual) => {
+            if (evt.estado === 'lendo') return Number(evt.id)
+            return atual === Number(evt.id) ? null : atual
+          })
+          break
+
+        // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — resposta a
+        // `listarProjetos()` (pedida no mount, abaixo): os apelidos que
+        // alimentam o segundo nível do menu de `/`.
+        case 'projetos':
+          setApelidos(evt.apelidos)
+          break
+
+        // G.20 §4 — uma consulta `/arquiteta`: 'pensando' nasce um item
+        // NOVO logo depois da bolha do Jean (a ordem de chegada garante
+        // isso — o evento só sai depois que o main já processou o
+        // `chat:send`); 'respondeu'/'erro' acham o mesmo item pelo
+        // `consultaId` (o `id` do evento, nunca o `ChatItem.id` — este é
+        // só desta tela) e atualizam no lugar, sem mexer na posição.
+        case 'consulta-arquiteta':
+          setItems((prev) => {
+            if (evt.estado === 'pensando') {
+              return [
+                ...prev,
+                {
+                  id: nextId++,
+                  kind: 'arquiteta',
+                  consultaId: evt.id,
+                  apelido: evt.apelido,
+                  pergunta: evt.pergunta,
+                  estado: 'pensando',
+                  text: '',
+                  em: Date.now()
+                }
+              ]
+            }
+            return prev.map((item) =>
+              item.kind === 'arquiteta' && item.consultaId === evt.id
+                ? { ...item, estado: evt.estado, text: evt.texto ?? '' }
+                : item
+            )
+          })
+          break
+
+        // G.20 §4 (decisão do Jean, mesma seção do doc): o atalho global
+        // Ctrl+Espaço substituiu 'voz-alternar-gravacao' por este evento —
+        // o main já mandou 'abrir-chat' antes (fora do território desta
+        // rodada, tratado em Ilha.tsx/Mesa.tsx), então o palco já deveria
+        // estar aberto e este componente montado; só falta focar o campo e
+        // decidir o que fazer com o rascunho ATUAL — `draftRef` (não
+        // `draft`: este assinante monta uma vez só, deps `[]`, e um
+        // `draft` lido direto aqui seria sempre o do primeiro render).
+        // Rascunho vazio insere `/` (o `useEffect` de `[draft, apelidos]`
+        // abre o menu sozinho quando o estado novo chegar); já começando
+        // com `/`, força a reabertura na hora — sem passar por `/`, um
+        // Esc anterior não reabriria sozinho, porque o rascunho em si não
+        // mudou (mesmos deps, efeito não reroda). Qualquer outro texto:
+        // nada — nunca grava, nunca abre.
+        case 'atalho-ctrl-espaco': {
+          const campo = textareaRef.current
+          if (!campo) break
+          campo.focus()
+          if (draftRef.current === '') {
+            setDraft('/')
+          } else if (draftRef.current.startsWith('/')) {
+            setMenuComandosAberto(true)
+            setComandoAtivo(0)
+          }
+          break
+        }
+
         case 'panico':
           // Ctrl+Alt+P: cala a fala (voz-silenciar chega junto, tratado no
           // runtime), cancela qualquer gravação e destrava a UI na hora.
@@ -623,6 +815,8 @@ function App({
           setItems([])
           setBusy(false)
           setActivity(null)
+          setRespostaPendente(null)
+          setLeituraId(null)
           // G.13 §8: nova conversa também volta do documento para o chat —
           // não faria sentido nascer uma conversa vazia atrás de uma aba de
           // documento ainda aberta.
@@ -653,6 +847,8 @@ function App({
           setItems(converterItensDeHistorico(evt.itens).slice(-ITENS_MAX))
           setBusy(false)
           setActivity(null)
+          setRespostaPendente(null)
+          setLeituraId(null)
           definirAbaDock(null)
           // G.13 §8: trocar de conversa volta para o chat — mesma regra do
           // clique numa aba de conversa (§8: "clicar numa aba de conversa
@@ -808,6 +1004,11 @@ function App({
     // assunto pela conversa (o evento `assuntos` só chega sozinho depois de
     // uma mudança, não no boot do painel).
     transporte.listarAssuntos()
+    // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): mesmo motivo — sem
+    // isto o segundo nível do menu de `/` (os apelidos) ficava vazio até
+    // algo mais pedir a lista de projetos por outro caminho, o que hoje não
+    // acontece.
+    transporte.listarProjetos()
   }, [])
 
   useEffect(() => {
@@ -905,19 +1106,79 @@ function App({
             : {})
         }))
       : undefined
+    // G.20 §3: `respostaA` viaja no MESMO instante — a ficha some junto dos
+    // anexos, e o balão que nasce aqui já carrega a citação (não espera o
+    // evento voltar do main).
+    const respostaA = respostaPendente ? { trecho: respostaPendente.trecho } : undefined
     setItems((prev) => [
       ...prev,
-      { id: nextId++, kind: 'user', text, em: Date.now(), ...(fichas ? { anexos: fichas } : {}) }
+      {
+        id: nextId++,
+        kind: 'user',
+        text,
+        em: Date.now(),
+        ...(fichas ? { anexos: fichas } : {}),
+        ...(respostaA ? { respostaA } : {})
+      }
     ])
     setDraft('')
     setAnexosPendentes([])
+    setRespostaPendente(null)
     setBusy(true)
+    // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): o menu de comandos
+    // fecha ao enviar — `setDraft('')` já dispararia isso sozinho pelo
+    // `useEffect` de `[draft, apelidos]`, mas explícito aqui é mais direto
+    // de ler do que confiar num efeito derivado para o CASO comum (Enviar
+    // limpando o campo).
+    setMenuComandosAberto(false)
 
-    transporte.send(text, temAnexo ? anexosPendentes : undefined)
+    transporte.send(text, temAnexo ? anexosPendentes : undefined, respostaA)
   }
 
   function respondTool(id: string, approved: boolean): void {
     transporte.respondTool(id, approved)
+  }
+
+  /**
+   * G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — "copiar, formatado":
+   * dois sabores de uma vez no clipboard (`text/html` = o próprio HTML
+   * renderizado do bloco, `text/plain` = o markdown original) para colar
+   * rico num editor e cru num campo de texto valer igual. `blocoEl` é o
+   * `.mk-fala-bloco` de onde o clique partiu (`e.currentTarget.closest(...)`
+   * no render abaixo) — sem um `ref` por item, o próprio evento já aponta
+   * para o bloco certo.
+   */
+  async function copiarFala(id: number, texto: string, blocoEl: HTMLElement | null): Promise<void> {
+    try {
+      const falaEl = blocoEl?.querySelector('.mk-fala')
+      if (!falaEl) throw new Error('sem .mk-fala no bloco')
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([`<div>${falaEl.innerHTML}</div>`], { type: 'text/html' }),
+          'text/plain': new Blob([texto], { type: 'text/plain' })
+        })
+      ])
+    } catch {
+      // ClipboardItem ausente, ou a escrita falhou (permissão, formato) —
+      // cai no texto cru, o mesmo caminho de sempre.
+      await navigator.clipboard.writeText(texto).catch(() => {})
+    }
+    setCopiadoId(id)
+    setTimeout(() => setCopiadoId((atual) => (atual === id ? null : atual)), 1500)
+  }
+
+  /** G.20 §3 — "responder": guarda o trecho (função pura em `acoesDaFala.ts`) — a ficha acima do campo e a citação no balão do Jean leem daqui. */
+  function marcarResponder(id: number, texto: string): void {
+    setRespostaPendente({ id, trecho: trechoParaResposta(texto) })
+  }
+
+  /** G.20 §3 — "ouvir": alterna entre pedir a leitura e cortar a que já está rodando NESTE balão — `case 'leitura'` no `onEvent` (acima) é quem de fato liga/desliga `leituraId`. */
+  function alternarLeitura(id: number, texto: string): void {
+    if (leituraId === id) {
+      transporte.pararLeitura?.()
+    } else {
+      transporte.lerEmVozAlta?.(String(id), texto)
+    }
   }
 
   if (!visivel) return null
@@ -951,253 +1212,249 @@ function App({
         ref={cardRef}
         className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden"
       >
-      {/* G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1/2): a
+        {/* G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1/2): a
           identidade (MIKOSHI) e o estado que este painel ainda avisa sozinho
           (pendência), a faixa "ao vivo" (LED de status + há mm:ss + frase +
           pin — o que a aba O AGORA desenhava, agora sempre visível), e à
           direita a fileira de abas — conversas abertas, "+" (nova conversa),
           os ícones da dock (conversas/avisos/configuração/vps/terminal) e,
           por fim, falar/fechar como ícones fantasma. */}
-      <header
-        className="flex items-center gap-3 px-5 py-3"
-        style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
-      >
-        <div className="flex items-center gap-2" style={{ flex: 'none' }}>
-          {/* G.14 onda 3, achado #37-41: o wordmark volta ao degrau serigrafia
+        <header
+          className="flex items-center gap-3 px-5 py-3"
+          style={{ borderBottom: '1px solid var(--mk-painel-borda)' }}
+        >
+          <div className="flex items-center gap-2" style={{ flex: 'none' }}>
+            {/* G.14 onda 3, achado #37-41: o wordmark volta ao degrau serigrafia
               (10px, `.mk-serigrafia`) — o `fontSize: '12px'` inline vencia a
               classe e destoava da escala. */}
-          <h1 className="mk-serigrafia" style={{ opacity: 1, color: 'var(--mk-ciano)' }}>
-            MIKOSHI
-          </h1>
-          <span
-            className={`mk-led ${haPendencia ? 'mk-led-laranja' : ''}`}
-            title={haPendencia ? 'há um pedido esperando sua confirmação' : 'sem pendências'}
-          />
-        </div>
+            <h1 className="mk-serigrafia" style={{ opacity: 1, color: 'var(--mk-ciano)' }}>
+              MIKOSHI
+            </h1>
+            <span
+              className={`mk-led ${haPendencia ? 'mk-led-laranja' : ''}`}
+              title={haPendencia ? 'há um pedido esperando sua confirmação' : 'sem pendências'}
+            />
+          </div>
 
-        {/* G.14 onda 3, item 1: a faixa "ao vivo" — compacta, uma linha,
+          {/* G.14 onda 3, item 1: a faixa "ao vivo" — compacta, uma linha,
             trunca (nunca empurra as abas para fora). `title` repete a frase
             inteira para quando ela for truncada. G.14 §7
             (docs/G14-REVISAO-DO-FRONTEND.md §7): o "há mm:ss" tem relógio
             PRÓPRIO dentro de `FaixaAoVivoView` — este componente (`App`)
             nunca re-renderiza por causa do tick, só quando `agora` de fato
             muda (fase nova, status novo). */}
-        {agora && (
-          <FaixaAoVivoView
-            dados={agora}
-            assuntoFoco={
-              assuntoEmFoco ? `${assuntoEmFoco.categoria.toUpperCase()} · ${assuntoEmFoco.titulo}` : undefined
-            }
-          />
-        )}
-        <div className="flex flex-1 items-center justify-end gap-2 overflow-hidden">
-          <div className="flex items-center gap-1 overflow-x-auto">
-            {abasAbertas.map((sessionId) => {
-              const conversa = conversas.find((c) => c.sessionId === sessionId)
-              const titulo = conversa?.titulo ?? 'conversa'
-              const ativa = sessionId === conversaAtiva
-              return (
-                <div
-                  key={sessionId}
-                  className={`mk-aba ${ativa && !documentos?.ativo ? 'mk-aba-ativa' : ''}`}
-                  title={titulo}
-                >
-                  <button
-                    className="mk-aba-titulo"
-                    // G.13 §8: clicar na aba da conversa JÁ ativa, com um
-                    // documento aberto por cima, volta para o chat — não
-                    // pede a mesma sessão de novo, só troca o que está à
-                    // mostra. Numa conversa diferente, o pedido de sempre
-                    // (o retorno ao chat acontece no evento `conversa-aberta`).
-                    onClick={() =>
-                      ativa ? documentos?.onVoltarConversa() : transporte.abrirConversa(sessionId)
-                    }
+          {agora && (
+            <FaixaAoVivoView
+              dados={agora}
+              assuntoFoco={
+                assuntoEmFoco
+                  ? `${assuntoEmFoco.categoria.toUpperCase()} · ${assuntoEmFoco.titulo}`
+                  : undefined
+              }
+            />
+          )}
+          <div className="flex flex-1 items-center justify-end gap-2 overflow-hidden">
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {abasAbertas.map((sessionId) => {
+                const conversa = conversas.find((c) => c.sessionId === sessionId)
+                const titulo = conversa?.titulo ?? 'conversa'
+                const ativa = sessionId === conversaAtiva
+                return (
+                  <div
+                    key={sessionId}
+                    className={`mk-aba ${ativa && !documentos?.ativo ? 'mk-aba-ativa' : ''}`}
+                    title={titulo}
                   >
-                    {titulo}
-                  </button>
-                  <button
-                    className="mk-aba-fechar"
-                    onClick={() => setAbasAbertas((prev) => prev.filter((id) => id !== sessionId))}
-                    title="fechar aba (a conversa continua existindo)"
-                  >
-                    <IconeFechar width={9} height={9} />
-                  </button>
-                </div>
-              )
-            })}
+                    <button
+                      className="mk-aba-titulo"
+                      // G.13 §8: clicar na aba da conversa JÁ ativa, com um
+                      // documento aberto por cima, volta para o chat — não
+                      // pede a mesma sessão de novo, só troca o que está à
+                      // mostra. Numa conversa diferente, o pedido de sempre
+                      // (o retorno ao chat acontece no evento `conversa-aberta`).
+                      onClick={() =>
+                        ativa ? documentos?.onVoltarConversa() : transporte.abrirConversa(sessionId)
+                      }
+                    >
+                      {titulo}
+                    </button>
+                    <button
+                      className="mk-aba-fechar"
+                      onClick={() =>
+                        setAbasAbertas((prev) => prev.filter((id) => id !== sessionId))
+                      }
+                      title="fechar aba (a conversa continua existindo)"
+                    >
+                      <IconeFechar width={9} height={9} />
+                    </button>
+                  </div>
+                )
+              })}
 
-            {documentos && documentos.abertos.length > 0 && abasAbertas.length > 0 && (
-              <span className="mk-abas-separador" />
-            )}
+              {documentos && documentos.abertos.length > 0 && abasAbertas.length > 0 && (
+                <span className="mk-abas-separador" />
+              )}
 
-            {/* G.13 §8: as abas de documento — ícone da categoria, nome
+              {/* G.13 §8: as abas de documento — ícone da categoria, nome
                 truncado, `title` com o caminho inteiro e "×". A ativa troca
                 a área das mensagens pelo visualizador (ver mais abaixo). */}
-            {documentos?.abertos.map((doc) => {
-              const ativa = doc.caminho === documentos.ativo
-              const tipoIcone = iconeDaCategoria(categoriaDoDocumento(doc.nome))
-              return (
-                <div
-                  key={doc.caminho}
-                  className={`mk-aba ${ativa ? 'mk-aba-ativa' : ''}`}
-                  title={doc.caminho}
-                >
-                  <button
-                    className="mk-aba-titulo mk-aba-titulo-documento"
-                    onClick={() => documentos.onFocar(doc.caminho)}
-                    disabled={ativa}
+              {documentos?.abertos.map((doc) => {
+                const ativa = doc.caminho === documentos.ativo
+                const tipoIcone = iconeDaCategoria(categoriaDoDocumento(doc.nome))
+                return (
+                  <div
+                    key={doc.caminho}
+                    className={`mk-aba ${ativa ? 'mk-aba-ativa' : ''}`}
+                    title={doc.caminho}
                   >
-                    <IconePorTipo tipo={tipoIcone} className="mk-aba-documento-icone" />
-                    <span className="mk-aba-documento-nome">{doc.nome}</span>
-                  </button>
-                  <button
-                    className="mk-aba-fechar"
-                    onClick={() => documentos.onFechar(doc.caminho)}
-                    title="fechar aba de documento"
-                  >
-                    <IconeFechar width={9} height={9} />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-          <button
-            onClick={() => transporte.novaConversa()}
-            className="mk-chave mk-chave-fantasma flex items-center"
-            style={{ padding: '6px' }}
-            title="nova conversa"
-          >
-            <IconeMais />
-          </button>
-          {/* G.14 onda 1, achado #31: a aba ativa da dock mudava só a cor do
+                    <button
+                      className="mk-aba-titulo mk-aba-titulo-documento"
+                      onClick={() => documentos.onFocar(doc.caminho)}
+                      disabled={ativa}
+                    >
+                      <IconePorTipo tipo={tipoIcone} className="mk-aba-documento-icone" />
+                      <span className="mk-aba-documento-nome">{doc.nome}</span>
+                    </button>
+                    <button
+                      className="mk-aba-fechar"
+                      onClick={() => documentos.onFechar(doc.caminho)}
+                      title="fechar aba de documento"
+                    >
+                      <IconeFechar width={9} height={9} />
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+            <button
+              onClick={() => transporte.novaConversa()}
+              className="mk-chave mk-chave-fantasma flex items-center"
+              style={{ padding: '6px' }}
+              title="nova conversa"
+            >
+              <IconeMais />
+            </button>
+            {/* G.14 onda 1, achado #31: a aba ativa da dock mudava só a cor do
               ícone — a linha de baixo faz o mesmo fundo Tecla que
               `.mk-chave-fantasma:hover` já usa, só que fixo enquanto a aba
               está aberta (estilo inline vence a classe, mesma propriedade). */}
-          <button
-            onClick={() => alternarAbaDock('conversas')}
-            className="mk-chave mk-chave-fantasma flex items-center"
-            style={{
-              padding: '6px',
-              color: abaDock === 'conversas' ? 'var(--mk-ciano)' : undefined,
-              background: abaDock === 'conversas' ? 'var(--mk-tecla)' : undefined
-            }}
-            title="conversas"
-          >
-            <IconeConversas />
-          </button>
-          {dock?.avisos && (
             <button
-              onClick={() => alternarAbaDock('avisos')}
-              className="mk-chave mk-chave-fantasma relative flex items-center"
-              style={{
-                padding: '6px',
-                color: abaDock === 'avisos' ? 'var(--mk-ciano)' : undefined,
-                background: abaDock === 'avisos' ? 'var(--mk-tecla)' : undefined
-              }}
-              title="avisos"
-            >
-              <IconeSino />
-              {avisosNaoLidos > 0 && (
-                <span className="mk-selo-aviso">{avisosNaoLidos > 9 ? '9+' : avisosNaoLidos}</span>
-              )}
-            </button>
-          )}
-          {dock?.configuracao && (
-            <button
-              onClick={() => alternarAbaDock('configuracao')}
+              onClick={() => alternarAbaDock('conversas')}
               className="mk-chave mk-chave-fantasma flex items-center"
               style={{
                 padding: '6px',
-                color: abaDock === 'configuracao' ? 'var(--mk-ciano)' : undefined,
-                background: abaDock === 'configuracao' ? 'var(--mk-tecla)' : undefined
+                color: abaDock === 'conversas' ? 'var(--mk-ciano)' : undefined,
+                background: abaDock === 'conversas' ? 'var(--mk-tecla)' : undefined
               }}
-              title="configuração"
+              title="conversas"
             >
-              <IconeAjustes />
+              <IconeConversas />
             </button>
-          )}
-          {dock?.vps && (
-            <button
-              onClick={() => alternarAbaDock('vps')}
-              className="mk-chave mk-chave-fantasma flex items-center"
-              style={{
-                padding: '6px',
-                color: abaDock === 'vps' ? 'var(--mk-ciano)' : undefined,
-                background: abaDock === 'vps' ? 'var(--mk-tecla)' : undefined
-              }}
-              title="vps"
-            >
-              <IconeVps />
-            </button>
-          )}
-          {dock?.terminal && (
-            <button
-              onClick={() => alternarAbaDock('terminal')}
-              className="mk-chave mk-chave-fantasma flex items-center"
-              style={{
-                padding: '6px',
-                color: abaDock === 'terminal' ? 'var(--mk-ciano)' : undefined,
-                background: abaDock === 'terminal' ? 'var(--mk-tecla)' : undefined
-              }}
-              title="terminal"
-            >
-              <IconeTerminal />
-            </button>
-          )}
-          {/* G.14 onda 3, item 2: falar (push-to-talk) e fechar viram ícones
-              fantasma no cabeçalho — o botão duplicado de "fechar" e o de
-              "nova conversa" que moravam na antiga aba O AGORA saíram (nova
-              conversa já era ícone aqui em cima; interromper continua só no
-              rodapé do chat). `runtime` ausente na mesa (sem microfone);
-              `onFechar` ausente na mesa (página persistente, sem "fechar"). */}
-          {runtime && (
-            <button
-              onClick={() => void runtime.alternarGravacao()}
-              className="mk-chave mk-chave-fantasma flex items-center"
-              style={{ padding: '6px', color: runtime.gravando ? 'var(--mk-ciano)' : undefined }}
-              title="Falar — push-to-talk (Ctrl+Espaço)"
-            >
-              <IconeMicrofone />
-            </button>
-          )}
-          {onFechar && (
-            <button
-              onClick={onFechar}
-              className="mk-chave mk-chave-fantasma flex items-center"
-              style={{ padding: '6px' }}
-              title="Fechar a Mikoshi (Esc)"
-            >
-              <IconeFechar />
-            </button>
-          )}
-        </div>
-      </header>
+            {dock?.avisos && (
+              <button
+                onClick={() => alternarAbaDock('avisos')}
+                className="mk-chave mk-chave-fantasma relative flex items-center"
+                style={{
+                  padding: '6px',
+                  color: abaDock === 'avisos' ? 'var(--mk-ciano)' : undefined,
+                  background: abaDock === 'avisos' ? 'var(--mk-tecla)' : undefined
+                }}
+                title="avisos"
+              >
+                <IconeSino />
+                {avisosNaoLidos > 0 && (
+                  <span className="mk-selo-aviso">
+                    {avisosNaoLidos > 9 ? '9+' : avisosNaoLidos}
+                  </span>
+                )}
+              </button>
+            )}
+            {dock?.vps && (
+              <button
+                onClick={() => alternarAbaDock('vps')}
+                className="mk-chave mk-chave-fantasma flex items-center"
+                style={{
+                  padding: '6px',
+                  color: abaDock === 'vps' ? 'var(--mk-ciano)' : undefined,
+                  background: abaDock === 'vps' ? 'var(--mk-tecla)' : undefined
+                }}
+                title="vps"
+              >
+                <IconeVps />
+              </button>
+            )}
+            {dock?.terminal && (
+              <button
+                onClick={() => alternarAbaDock('terminal')}
+                className="mk-chave mk-chave-fantasma flex items-center"
+                style={{
+                  padding: '6px',
+                  color: abaDock === 'terminal' ? 'var(--mk-ciano)' : undefined,
+                  background: abaDock === 'terminal' ? 'var(--mk-tecla)' : undefined
+                }}
+                title="terminal"
+              >
+                <IconeTerminal />
+              </button>
+            )}
+            {dock?.configuracao && (
+              <button
+                onClick={() => alternarAbaDock('configuracao')}
+                className="mk-chave mk-chave-fantasma flex items-center"
+                style={{
+                  padding: '6px',
+                  color: abaDock === 'configuracao' ? 'var(--mk-ciano)' : undefined,
+                  background: abaDock === 'configuracao' ? 'var(--mk-tecla)' : undefined
+                }}
+                title="configuração"
+              >
+                <IconeAjustes />
+              </button>
+            )}
+            {/* G.20 §2 (docs/G20-AJUSTES-DE-INTERFACE.md §2): fechar deixa de
+              ser uma aba fantasma igual às outras — vão maior e borda de
+              chave normal, porque é um botão à parte, não uma opção da dock.
+              O microfone (push-to-talk) saiu daqui e foi para o rodapé do
+              chat, entre o medidor e o clipe de anexar (`onFechar` ausente
+              na mesa — página persistente, sem "fechar"). */}
+            {onFechar && (
+              <button
+                onClick={onFechar}
+                className="mk-chave flex items-center"
+                style={{ padding: '6px', marginLeft: '8px' }}
+                title="Fechar a Mikoshi (Esc)"
+              >
+                <IconeFechar />
+              </button>
+            )}
+          </div>
+        </header>
 
-      <div className="flex flex-1 overflow-hidden">
-        {/* G.19 (docs/G19-ASSUNTOS.md §3.1): só na ILHA — a mesa (`Mesa.tsx`)
+        <div className="flex flex-1 overflow-hidden">
+          {/* G.19 (docs/G19-ASSUNTOS.md §3.1): só na ILHA — a mesa (`Mesa.tsx`)
             monta `<App visivel agora={...} />` sem `runtime` (sem
             microfone/escuta no navegador), e é essa mesma ausência que este
             componente já usa em vários lugares do cabeçalho (linha 1100+)
             para saber "isto é a ilha". Reaproveitada aqui em vez de uma prop
             nova: a Ilha (`ilha/Ilha.tsx`) é território de outra rodada
             (G.18) nesta janela de trabalho. */}
-        {runtime && (
-          <BarraAssuntos
-            categorias={assuntos.categorias}
-            recentes={assuntos.recentes}
-            recolhida={assuntosRecolhida}
-            onAlternarRecolhida={alternarAssuntosRecolhida}
-            onAbrir={(id) => transporte.abrirAssunto(id)}
-            onFechar={(id) => transporte.fecharAssunto(id)}
-            onCriar={(categoria, titulo) => transporte.criarAssunto(categoria, titulo)}
-            onRenomear={(id, titulo) => transporte.renomearAssunto(id, titulo)}
-            onMover={(id, categoria) => transporte.moverAssunto(id, categoria)}
-            onCriarCategoria={(categoria, titulo) => transporte.criarAssunto(categoria, titulo)}
-            haQuanto={haQuanto}
-          />
-        )}
-        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* G.13 §8: com uma aba de documento ativa, o visualizador toma o
+          {runtime && (
+            <BarraAssuntos
+              categorias={assuntos.categorias}
+              recentes={assuntos.recentes}
+              recolhida={assuntosRecolhida}
+              onAlternarRecolhida={alternarAssuntosRecolhida}
+              onAbrir={(id) => transporte.abrirAssunto(id)}
+              onFechar={(id) => transporte.fecharAssunto(id)}
+              onCriar={(categoria, titulo) => transporte.criarAssunto(categoria, titulo)}
+              onRenomear={(id, titulo) => transporte.renomearAssunto(id, titulo)}
+              onMover={(id, categoria) => transporte.moverAssunto(id, categoria)}
+              onCriarCategoria={(categoria, titulo) => transporte.criarAssunto(categoria, titulo)}
+              haQuanto={haQuanto}
+            />
+          )}
+          <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+            {/* G.13 §8: com uma aba de documento ativa, o visualizador toma o
               lugar INTEIRO da coluna do chat — mensagens e rodapé de
               entrada somem juntos (§8: "a área das mensagens E o rodapé de
               entrada dão lugar ao visualizador"); a dock continua do lado
@@ -1205,330 +1462,610 @@ function App({
               state deste componente, não no DOM do `main` — trocar para o
               visualizador e voltar não perde nada da conversa, só a posição
               da rolagem (o `useEffect` de `bottomRef` já recoloca no fim). */}
-          {documentos?.ativo ? (
-            documentos.conteudo
-          ) : (
-            <>
-              <main className="flex-1 overflow-y-auto px-5 py-4">
-                <div className="mx-auto flex max-w-3xl flex-col gap-4">
-                  {items.length === 0 && (
-                    <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
-                      diga &quot;Mikoshi&quot; ou escreva aqui
-                    </p>
-                  )}
+            {documentos?.ativo ? (
+              documentos.conteudo
+            ) : (
+              <>
+                <main className="flex-1 overflow-y-auto px-5 py-4">
+                  <div className="mx-auto flex max-w-3xl flex-col gap-4">
+                    {items.length === 0 && (
+                      <p className="mk-pin mt-16 text-center" style={{ fontSize: '13px' }}>
+                        diga &quot;Mikoshi&quot; ou escreva aqui
+                      </p>
+                    )}
 
-                  {items.map((item) => {
-                    switch (item.kind) {
-                      case 'user':
-                        // Item 3 (G.13): o balão dele, com dia e hora embaixo,
-                        // discreto e alinhado à direita como o próprio balão.
-                        return (
-                          <div
-                            key={item.id}
-                            className="mikoshi-materializar flex flex-col items-end gap-1"
-                          >
-                            <div className="mk-balao flex flex-col gap-1.5 whitespace-pre-wrap">
-                              {item.text && (
-                                <div className="flex items-start gap-1.5">
-                                  {item.porVoz && (
-                                    <span style={{ opacity: 0.6, marginTop: '2px' }}>
-                                      <IconeMicrofone />
-                                    </span>
-                                  )}
-                                  <span>{item.text}</span>
-                                </div>
-                              )}
-                              {/* G.13 §10: as fichas dos anexos — miniatura quando veio com uma
-                              (enviado nesta sessão, imagem), ícone da categoria quando não. */}
-                              {item.anexos && item.anexos.length > 0 && (
-                                <div className="mk-anexos-balao">
-                                  {item.anexos.map((anexo, i) => (
-                                    <div key={i} className="mk-anexo-balao-item">
-                                      {anexo.miniatura ? (
-                                        <img
-                                          src={anexo.miniatura}
-                                          alt=""
-                                          className="mk-anexo-balao-miniatura"
-                                        />
-                                      ) : (
-                                        <IconePorTipo
-                                          tipo={iconeDaCategoria(categoriaDoDocumento(anexo.nome))}
-                                        />
-                                      )}
-                                      <span className="mk-pin" style={{ fontSize: '11px' }}>
-                                        {anexo.nome}
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                            {item.em != null && (
-                              <span className="mk-pin" style={{ fontSize: '11px' }}>
-                                {formatarDiaHora(item.em)}
-                              </span>
-                            )}
-                          </div>
-                        )
-                      case 'assistant': {
-                        // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
-                        // Painel), não um balão com rabicho — a coluna de 132px do
-                        // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
-                        // a mesma leitura de máquina agora é um rodapé de uma linha
-                        // só, embaixo da prosa.
-                        const etiquetas = etiquetasFerramentas(item.ferramentas)
-                        const rodape = [
-                          formatarDiaHora(item.em),
-                          item.modelo?.replace(/^claude-/, '')
-                        ]
-                          .filter((v): v is string => !!v)
-                          .concat(etiquetas)
-                        return (
-                          <div key={item.id} className="mikoshi-materializar mk-fala-bloco">
-                            <div className="mk-fala">
-                              <Markdown text={item.text} />
-                              {!item.done && (
-                                <span
-                                  className="animate-pulse"
-                                  style={{ color: 'var(--mk-ciano)' }}
-                                >
-                                  ▍
-                                </span>
-                              )}
-                            </div>
-                            <div
-                              className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
-                              style={{ fontSize: '11px' }}
-                            >
-                              {rodape.map((parte, i) => (
-                                <span key={i}>
-                                  {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                                  {parte}
-                                </span>
-                              ))}
-                              {item.duracaoMs != null && (
-                                <span style={{ opacity: 0.6 }}>
-                                  {rodape.length > 0 && <span style={{ opacity: 0.5 }}>· </span>}
-                                  {formatDuracao(item.duracaoMs)}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        )
-                      }
-                      case 'tool':
-                        if (pendenciasForaDoChat) {
-                          const rotulo =
-                            item.state === 'pending'
-                              ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
-                              : item.state === 'approved'
-                                ? '✓ permitido'
-                                : '✗ negado'
-                          // G.14 onda 1, achado #69: "✗ negado" unificado em
-                          // Branco de Serigrafia — o MESMO tom do selo
-                          // equivalente no ToolCard (achado #22 media esse
-                          // marcador em Cinza Ocioso, 2,03:1 sobre o painel;
-                          // reprova, e "negado" não é leitura de segunda
-                          // ordem, é o desfecho da linha).
-                          const cor =
-                            item.state === 'pending'
-                              ? 'var(--mk-laranja)'
-                              : item.state === 'approved'
-                                ? 'var(--mk-verde)'
-                                : 'var(--mk-branco-serigrafia)'
-                          const opacidadeCor = item.state === 'denied' ? 0.8 : 1
+                    {items.map((item) => {
+                      switch (item.kind) {
+                        case 'user':
+                          // Item 3 (G.13): o balão dele, com dia e hora embaixo,
+                          // discreto e alinhado à direita como o próprio balão.
                           return (
                             <div
                               key={item.id}
-                              className="mikoshi-materializar flex items-center gap-2.5"
+                              className="mikoshi-materializar flex flex-col items-end gap-1"
                             >
-                              <span
-                                className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
-                              />
-                              {/* G.14 onda 3, achado #37-41: mk-pin já é o degrau Pin (11px) — o `fontSize: '12px'` inline destoava da escala. */}
-                              <span
-                                className="mk-pin"
-                                style={{ color: cor, opacity: opacidadeCor }}
-                              >
-                                {rotulo}
-                              </span>
+                              <div className="mk-balao flex flex-col gap-1.5 whitespace-pre-wrap">
+                                {/* G.20 §3: a citação da fala dela que este balão respondeu — uma linha acima do texto, discreta, nunca disputa com ele. */}
+                                {item.respostaA && (
+                                  <p className="mk-resposta-citacao">↳ «{item.respostaA.trecho}»</p>
+                                )}
+                                {item.text && (
+                                  <div className="flex items-start gap-1.5">
+                                    {item.porVoz && (
+                                      <span style={{ opacity: 0.6, marginTop: '2px' }}>
+                                        <IconeMicrofone />
+                                      </span>
+                                    )}
+                                    <span>{item.text}</span>
+                                  </div>
+                                )}
+                                {/* G.13 §10: as fichas dos anexos — miniatura quando veio com uma
+                              (enviado nesta sessão, imagem), ícone da categoria quando não. */}
+                                {item.anexos && item.anexos.length > 0 && (
+                                  <div className="mk-anexos-balao">
+                                    {item.anexos.map((anexo, i) => (
+                                      <div key={i} className="mk-anexo-balao-item">
+                                        {anexo.miniatura ? (
+                                          <img
+                                            src={anexo.miniatura}
+                                            alt=""
+                                            className="mk-anexo-balao-miniatura"
+                                          />
+                                        ) : (
+                                          <IconePorTipo
+                                            tipo={iconeDaCategoria(
+                                              categoriaDoDocumento(anexo.nome)
+                                            )}
+                                          />
+                                        )}
+                                        <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                          {anexo.nome}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                              {item.em != null && (
+                                <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                  {formatarDiaHora(item.em)}
+                                </span>
+                              )}
+                            </div>
+                          )
+                        case 'assistant': {
+                          // Item 4 (G.13): bloco próprio (fundo Cartão, raio de
+                          // Painel), não um balão com rabicho — a coluna de 132px do
+                          // G.11 (turno/modelo/ferramentas/duração à esquerda) saiu;
+                          // a mesma leitura de máquina agora é um rodapé de uma linha
+                          // só, embaixo da prosa. G.20 §3
+                          // (docs/G20-AJUSTES-DE-INTERFACE.md §3): dia/hora SAIU do
+                          // rodapé — vira um `mk-pin` fora do bloco, abaixo dele
+                          // (espelho do que o balão do Jean já faz à direita); o
+                          // rodapé interno fica só com modelo · etiquetas · duração.
+                          const etiquetas = etiquetasFerramentas(item.ferramentas)
+                          const rodape = [item.modelo?.replace(/^claude-/, '')]
+                            .filter((v): v is string => !!v)
+                            .concat(etiquetas)
+                          return (
+                            <div
+                              key={item.id}
+                              className="mikoshi-materializar flex flex-col items-start gap-1"
+                            >
+                              <div className="mk-fala-bloco">
+                                {/* G.20 §3: a barra de ações no hover do bloco — só
+                              com a fala pronta (`item.done`); nunca durante o
+                              streaming, onde ainda não há o que copiar/responder/
+                              ouvir de verdade. */}
+                                {item.done && (
+                                  <div className="mk-fala-acoes">
+                                    <button
+                                      onClick={(e) =>
+                                        void copiarFala(
+                                          item.id,
+                                          item.text,
+                                          e.currentTarget.closest<HTMLElement>('.mk-fala-bloco')
+                                        )
+                                      }
+                                      className="mk-chave mk-chave-fantasma flex items-center"
+                                      style={{ padding: '5px' }}
+                                      title={
+                                        copiadoId === item.id ? 'copiado' : 'copiar, formatado'
+                                      }
+                                    >
+                                      {copiadoId === item.id ? <IconeCheck /> : <IconeCopiar />}
+                                    </button>
+                                    <button
+                                      onClick={() => marcarResponder(item.id, item.text)}
+                                      className="mk-chave mk-chave-fantasma flex items-center"
+                                      style={{ padding: '5px' }}
+                                      title="responder"
+                                    >
+                                      <IconeResponder />
+                                    </button>
+                                    {/* Ausente na mesa (`transporte.lerEmVozAlta` só existe na ilha, ver types.ts) — ela não tem voz. */}
+                                    {transporte.lerEmVozAlta && (
+                                      <button
+                                        onClick={() => alternarLeitura(item.id, item.text)}
+                                        className="mk-chave mk-chave-fantasma flex items-center"
+                                        style={{
+                                          padding: '5px',
+                                          color:
+                                            leituraId === item.id ? 'var(--mk-ciano)' : undefined
+                                        }}
+                                        title={
+                                          leituraId === item.id
+                                            ? 'parar a leitura'
+                                            : 'ouvir em voz alta'
+                                        }
+                                      >
+                                        {leituraId === item.id ? <IconeParar /> : <IconeSom />}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                                <div className="mk-fala">
+                                  <Markdown text={item.text} />
+                                  {!item.done && (
+                                    <span
+                                      className="animate-pulse"
+                                      style={{ color: 'var(--mk-ciano)' }}
+                                    >
+                                      ▍
+                                    </span>
+                                  )}
+                                </div>
+                                <div
+                                  className="mk-pin mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1"
+                                  style={{ fontSize: '11px' }}
+                                >
+                                  {rodape.map((parte, i) => (
+                                    <span key={i}>
+                                      {i > 0 && <span style={{ opacity: 0.5 }}>· </span>}
+                                      {parte}
+                                    </span>
+                                  ))}
+                                  {item.duracaoMs != null && (
+                                    <span style={{ opacity: 0.6 }}>
+                                      {rodape.length > 0 && (
+                                        <span style={{ opacity: 0.5 }}>· </span>
+                                      )}
+                                      {formatDuracao(item.duracaoMs)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              {item.em != null && (
+                                <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                  {formatarDiaHora(item.em)}
+                                </span>
+                              )}
                             </div>
                           )
                         }
-                        return (
-                          <div key={item.id} className="mikoshi-materializar">
-                            <ToolCard
-                              request={item.request}
-                              state={item.state}
-                              onRespond={respondTool}
-                            />
-                          </div>
-                        )
-                      case 'note':
-                        // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
-                        return (
-                          <p
-                            key={item.id}
-                            className="mk-pin mikoshi-materializar text-center"
-                            style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
-                          >
-                            {item.em != null && (
-                              <span style={{ opacity: 0.6 }}>{hora(item.em)} · </span>
-                            )}
-                            {item.text}
-                          </p>
-                        )
-                      case 'decisao':
-                        // G.17 §A: nasce onde a pergunta/gate chegou, não é
-                        // sticky — só a `ref` para `focarNoChat` (acima)
-                        // achar este nó quando a aba AVISOS mandar "abrir".
-                        return (
-                          <div
-                            key={item.id}
-                            ref={(el) => {
-                              if (el) decisaoRefs.current.set(item.id, el)
-                              else decisaoRefs.current.delete(item.id)
-                            }}
-                            className="mikoshi-materializar"
-                          >
-                            <CartaoDecisao item={item} destacado={item.id === destacadoId} />
-                          </div>
-                        )
-                    }
-                  })}
+                        // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — o
+                        // bloco ARQUITETA: o MESMO `.mk-fala-bloco` da fala
+                        // dela, com o filete `.mk-fala-arquiteta` (Ciano de
+                        // Sinal à esquerda) e o pin do rodapé trocado por
+                        // "ARQUITETA · <apelido>" em vez de modelo/
+                        // ferramentas/duração — ela não usou nenhuma dessas
+                        // (é a Arquiteta respondendo, não um turno da
+                        // Mikoshi). A barra de ações (§3) é a MESMA — só
+                        // aparece com `estado === 'respondeu'` (nunca
+                        // pensando, nunca erro: não há o que copiar/
+                        // responder/ouvir ainda).
+                        case 'arquiteta': {
+                          const pronto = item.estado === 'respondeu'
+                          return (
+                            <div
+                              key={item.id}
+                              className="mikoshi-materializar flex flex-col items-start gap-1"
+                            >
+                              <div className="mk-fala-bloco mk-fala-arquiteta">
+                                {pronto && (
+                                  <div className="mk-fala-acoes">
+                                    <button
+                                      onClick={(e) =>
+                                        void copiarFala(
+                                          item.id,
+                                          item.text,
+                                          e.currentTarget.closest<HTMLElement>('.mk-fala-bloco')
+                                        )
+                                      }
+                                      className="mk-chave mk-chave-fantasma flex items-center"
+                                      style={{ padding: '5px' }}
+                                      title={
+                                        copiadoId === item.id ? 'copiado' : 'copiar, formatado'
+                                      }
+                                    >
+                                      {copiadoId === item.id ? <IconeCheck /> : <IconeCopiar />}
+                                    </button>
+                                    <button
+                                      onClick={() => marcarResponder(item.id, item.text)}
+                                      className="mk-chave mk-chave-fantasma flex items-center"
+                                      style={{ padding: '5px' }}
+                                      title="responder"
+                                    >
+                                      <IconeResponder />
+                                    </button>
+                                    {/* Ausente na mesa, mesmo motivo do bloco da Mikoshi acima. */}
+                                    {transporte.lerEmVozAlta && (
+                                      <button
+                                        onClick={() => alternarLeitura(item.id, item.text)}
+                                        className="mk-chave mk-chave-fantasma flex items-center"
+                                        style={{
+                                          padding: '5px',
+                                          color:
+                                            leituraId === item.id ? 'var(--mk-ciano)' : undefined
+                                        }}
+                                        title={
+                                          leituraId === item.id
+                                            ? 'parar a leitura'
+                                            : 'ouvir em voz alta'
+                                        }
+                                      >
+                                        {leituraId === item.id ? <IconeParar /> : <IconeSom />}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                                <div className="mk-fala">
+                                  {item.estado === 'pensando' && (
+                                    <span className="mk-arquiteta-pensando animate-pulse">
+                                      a arquiteta está olhando…
+                                    </span>
+                                  )}
+                                  {item.estado === 'respondeu' && <Markdown text={item.text} />}
+                                  {item.estado === 'erro' && (
+                                    <p className="mk-arquiteta-erro">{item.text}</p>
+                                  )}
+                                </div>
+                                <div className="mk-pin mt-2" style={{ fontSize: '11px' }}>
+                                  ARQUITETA · {item.apelido}
+                                </div>
+                              </div>
+                              {item.em != null && (
+                                <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                  {formatarDiaHora(item.em)}
+                                </span>
+                              )}
+                            </div>
+                          )
+                        }
+                        case 'tool':
+                          if (pendenciasForaDoChat) {
+                            const rotulo =
+                              item.state === 'pending'
+                                ? 'pediu a sua confirmação · em PENDÊNCIAS, à direita'
+                                : item.state === 'approved'
+                                  ? '✓ permitido'
+                                  : '✗ negado'
+                            // G.14 onda 1, achado #69: "✗ negado" unificado em
+                            // Branco de Serigrafia — o MESMO tom do selo
+                            // equivalente no ToolCard (achado #22 media esse
+                            // marcador em Cinza Ocioso, 2,03:1 sobre o painel;
+                            // reprova, e "negado" não é leitura de segunda
+                            // ordem, é o desfecho da linha).
+                            const cor =
+                              item.state === 'pending'
+                                ? 'var(--mk-laranja)'
+                                : item.state === 'approved'
+                                  ? 'var(--mk-verde)'
+                                  : 'var(--mk-branco-serigrafia)'
+                            const opacidadeCor = item.state === 'denied' ? 0.8 : 1
+                            return (
+                              <div
+                                key={item.id}
+                                className="mikoshi-materializar flex items-center gap-2.5"
+                              >
+                                <span
+                                  className={`mk-led ${item.state === 'pending' ? 'mk-led-laranja' : item.state === 'approved' ? 'mk-led-verde' : ''}`}
+                                />
+                                {/* G.14 onda 3, achado #37-41: mk-pin já é o degrau Pin (11px) — o `fontSize: '12px'` inline destoava da escala. */}
+                                <span
+                                  className="mk-pin"
+                                  style={{ color: cor, opacity: opacidadeCor }}
+                                >
+                                  {rotulo}
+                                </span>
+                              </div>
+                            )
+                          }
+                          return (
+                            <div key={item.id} className="mikoshi-materializar">
+                              <ToolCard
+                                request={item.request}
+                                state={item.state}
+                                onRespond={respondTool}
+                              />
+                            </div>
+                          )
+                        case 'note':
+                          // Item 5 (G.13): linha discreta e centralizada, agora também com a hora.
+                          return (
+                            <p
+                              key={item.id}
+                              className="mk-pin mikoshi-materializar text-center"
+                              style={{ color: item.error ? 'var(--mk-vermelho)' : undefined }}
+                            >
+                              {item.em != null && (
+                                <span style={{ opacity: 0.6 }}>{hora(item.em)} · </span>
+                              )}
+                              {item.text}
+                            </p>
+                          )
+                        case 'decisao':
+                          // G.17 §A: nasce onde a pergunta/gate chegou, não é
+                          // sticky — só a `ref` para `focarNoChat` (acima)
+                          // achar este nó quando a aba AVISOS mandar "abrir".
+                          return (
+                            <div
+                              key={item.id}
+                              ref={(el) => {
+                                if (el) decisaoRefs.current.set(item.id, el)
+                                else decisaoRefs.current.delete(item.id)
+                              }}
+                              className="mikoshi-materializar"
+                            >
+                              <CartaoDecisao item={item} destacado={item.id === destacadoId} />
+                            </div>
+                          )
+                      }
+                    })}
 
-                  {busy && activity && (
-                    <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
-                  )}
-                  {busy && !activity && items[items.length - 1]?.kind === 'user' && (
-                    <p className="mk-pin animate-pulse">pensando…</p>
-                  )}
-                  <div ref={bottomRef} />
-                </div>
-              </main>
+                    {busy && activity && (
+                      <p className="mk-pin animate-pulse">usando {nomeCurto(activity)}…</p>
+                    )}
+                    {busy && !activity && items[items.length - 1]?.kind === 'user' && (
+                      <p className="mk-pin animate-pulse">pensando…</p>
+                    )}
+                    <div ref={bottomRef} />
+                  </div>
+                </main>
 
-              <footer
-                className="px-5 py-3"
-                style={{ borderTop: '1px solid var(--mk-painel-borda)' }}
-              >
-                {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
+                <footer
+                  className="px-5 py-3"
+                  style={{ borderTop: '1px solid var(--mk-painel-borda)' }}
+                >
+                  {/* A chave interromper fica ACIMA do campo, nunca no lugar do Enviar:
             com os dois no mesmo ponto, um duplo clique no envio interrompia o
             próprio turno. */}
-                {busy && (
-                  <div className="mx-auto mb-2 flex max-w-3xl justify-center">
-                    <button
-                      onClick={() => transporte.interrupt()}
-                      className="mk-chave mk-chave-perigo flex items-center gap-1.5"
-                      title="Interrompe o turno em andamento — o que ela já fez fica, o resto para agora"
-                    >
-                      <IconeParar />
-                      interromper
-                    </button>
-                  </div>
-                )}
-                {/* G.13 §10: a fila de anexos pendentes — fichas acima do campo,
+                  {busy && (
+                    <div className="mx-auto mb-2 flex max-w-3xl justify-center">
+                      <button
+                        onClick={() => transporte.interrupt()}
+                        className="mk-chave mk-chave-perigo flex items-center gap-1.5"
+                        title="Interrompe o turno em andamento — o que ela já fez fica, o resto para agora"
+                      >
+                        <IconeParar />
+                        interromper
+                      </button>
+                    </div>
+                  )}
+                  {/* G.13 §10: a fila de anexos pendentes — fichas acima do campo,
                 miniatura para imagem, ícone+nome para o resto, tamanho em
                 pin, "×" para tirar. Ficha inválida (teto passado, ou além do
-                décimo lugar) mostra o motivo e bloqueia o Enviar. */}
-                {anexosPendentes.length > 0 && (
-                  <div className="mx-auto mb-2 max-w-3xl">
-                    <div className="mk-anexos-pendentes">
-                      {anexosPendentes.map((anexo, i) => {
-                        const erro = errosDeAnexo[i]
-                        const ehImagem = categoriaDoAnexo(anexo.mime, anexo.nome) === 'imagem'
-                        return (
-                          <div
-                            key={i}
-                            className={`mk-ficha-anexo ${erro ? 'mk-ficha-anexo-invalida' : ''}`}
-                            title={erro ?? anexo.nome}
-                          >
-                            {ehImagem ? (
-                              <img
-                                src={`data:${anexo.mime};base64,${anexo.base64}`}
-                                alt=""
-                                className="mk-ficha-anexo-miniatura"
-                              />
-                            ) : (
-                              <span className="mk-ficha-anexo-icone">
-                                <IconePorTipo
-                                  tipo={iconeDaCategoria(categoriaDoDocumento(anexo.nome))}
-                                />
-                              </span>
-                            )}
-                            <span className="mk-ficha-anexo-info">
-                              <span className="mk-ficha-anexo-nome">{anexo.nome}</span>
-                              <span className="mk-pin" style={{ fontSize: '11px' }}>
-                                {erro ? (
-                                  <span className="mk-ficha-anexo-erro">{erro}</span>
-                                ) : (
-                                  formatarTamanho(anexo.tamanho)
-                                )}
-                              </span>
+                décimo lugar) mostra o motivo e bloqueia o Enviar. G.20 §3
+                (docs/G20-AJUSTES-DE-INTERFACE.md §3): a ficha "respondendo"
+                mora na MESMA fileira, sempre primeiro — mesma linguagem de
+                ficha, mesmo "×" para tirar. */}
+                  {(anexosPendentes.length > 0 || respostaPendente) && (
+                    <div className="mx-auto mb-2 max-w-3xl">
+                      <div className="mk-anexos-pendentes">
+                        {respostaPendente && (
+                          <div className="mk-resposta-pendente" title={respostaPendente.trecho}>
+                            <span className="mk-resposta-pendente-texto">
+                              ↩ respondendo: «{respostaPendente.trecho}»
                             </span>
                             <button
-                              onClick={() => removerAnexoPendente(i)}
+                              onClick={() => setRespostaPendente(null)}
                               className="mk-ficha-anexo-remover"
                               title="tirar"
                             >
                               <IconeFechar width={9} height={9} />
                             </button>
                           </div>
-                        )
-                      })}
+                        )}
+                        {anexosPendentes.map((anexo, i) => {
+                          const erro = errosDeAnexo[i]
+                          const ehImagem = categoriaDoAnexo(anexo.mime, anexo.nome) === 'imagem'
+                          return (
+                            <div
+                              key={i}
+                              className={`mk-ficha-anexo ${erro ? 'mk-ficha-anexo-invalida' : ''}`}
+                              title={erro ?? anexo.nome}
+                            >
+                              {ehImagem ? (
+                                <img
+                                  src={`data:${anexo.mime};base64,${anexo.base64}`}
+                                  alt=""
+                                  className="mk-ficha-anexo-miniatura"
+                                />
+                              ) : (
+                                <span className="mk-ficha-anexo-icone">
+                                  <IconePorTipo
+                                    tipo={iconeDaCategoria(categoriaDoDocumento(anexo.nome))}
+                                  />
+                                </span>
+                              )}
+                              <span className="mk-ficha-anexo-info">
+                                <span className="mk-ficha-anexo-nome">{anexo.nome}</span>
+                                <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                  {erro ? (
+                                    <span className="mk-ficha-anexo-erro">{erro}</span>
+                                  ) : (
+                                    formatarTamanho(anexo.tamanho)
+                                  )}
+                                </span>
+                              </span>
+                              <button
+                                onClick={() => removerAnexoPendente(i)}
+                                className="mk-ficha-anexo-remover"
+                                title="tirar"
+                              >
+                                <IconeFechar width={9} height={9} />
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>
                     </div>
-                  </div>
-                )}
-                <div className="mx-auto flex max-w-3xl items-end gap-3">
-                  {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                      if (e.target.files) void adicionarAosAnexosPendentes(e.target.files)
-                      e.target.value = ''
-                    }}
-                  />
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="mk-chave mk-chave-fantasma flex items-center"
-                    style={{ padding: '10px' }}
-                    title="anexar"
-                  >
-                    <IconeAnexar />
-                  </button>
-                  <textarea
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault()
-                        send()
-                      }
-                    }}
-                    onPaste={onColarNoCampo}
-                    rows={Math.min(4, draft.split('\n').length)}
-                    placeholder="fale, ou escreva aqui"
-                    className="mk-campo flex-1 resize-none"
-                  />
-                  <button
-                    onClick={send}
-                    disabled={
-                      (!draft.trim() && anexosPendentes.length === 0) || busy || haAnexoInvalido
-                    }
-                    className="mk-chave mk-chave-acao"
-                    title="Enviar a mensagem (Enter)"
-                  >
-                    Enviar
-                  </button>
-                </div>
-              </footer>
-            </>
-          )}
-        </div>
+                  )}
+                  <div className="mx-auto flex max-w-3xl items-end gap-3">
+                    {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
+                    {/* G.20 §2 (docs/G20-AJUSTES-DE-INTERFACE.md §2): o
+                      microfone (push-to-talk) saiu do cabeçalho e mora aqui,
+                      entre o medidor e o clipe de anexar — mesmo botão
+                      fantasma, mesmo `onClick`/`title`, ciano enquanto grava.
+                      Só na ilha (`runtime` presente); a mesa não tem
+                      microfone, como antes. */}
+                    {runtime && (
+                      <button
+                        onClick={() => void runtime.alternarGravacao()}
+                        className="mk-chave mk-chave-fantasma flex items-center"
+                        style={{
+                          padding: '10px',
+                          color: runtime.gravando ? 'var(--mk-ciano)' : undefined
+                        }}
+                        // G.20 §4 (decisão do Jean,
+                        // docs/G20-AJUSTES-DE-INTERFACE.md §4): Ctrl+Espaço
+                        // saiu do título — o atalho global agora depende da
+                        // preferência `atalhoCtrlEspaco` (CONFIGURAÇÃO,
+                        // subseção ESCUTA) e pode não ser mais push-to-talk
+                        // nenhum; este botão continua fazendo a MESMA coisa
+                        // de sempre (só o clique, sem atalho fixo no texto).
+                        title="Falar — push-to-talk"
+                      >
+                        <IconeMicrofone />
+                      </button>
+                    )}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      hidden
+                      onChange={(e) => {
+                        if (e.target.files) void adicionarAosAnexosPendentes(e.target.files)
+                        e.target.value = ''
+                      }}
+                    />
+                    <button
+                      onClick={() => fileInputRef.current?.click()}
+                      className="mk-chave mk-chave-fantasma flex items-center"
+                      style={{ padding: '10px' }}
+                      title="anexar"
+                    >
+                      <IconeAnexar />
+                    </button>
+                    {/* G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4):
+                      `position: relative` só para o popover do menu de
+                      comandos ancorar (`bottom: 100%`) acima do campo, sem
+                      empurrar o resto da fileira do rodapé. */}
+                    <div className="relative flex-1">
+                      <textarea
+                        ref={textareaRef}
+                        value={draft}
+                        onChange={(e) => definirRascunho(e.target.value)}
+                        onKeyDown={(e) => {
+                          // G.20 §4: o menu de comandos tem prioridade sobre
+                          // tudo mais no campo enquanto está aberto — ordem
+                          // pedida pelo Jean: menu aberto → trata a tecla
+                          // dele (nunca chega ao Enter que envia nem ao Esc
+                          // que limpa a ficha "respondendo" no MESMO toque);
+                          // senão, o comportamento de sempre (abaixo).
+                          if (menuComandosAberto && sugestaoComando) {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault()
+                              setComandoAtivo((i) => (i + 1) % sugestaoComando.itens.length)
+                              return
+                            }
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault()
+                              setComandoAtivo(
+                                (i) =>
+                                  (i - 1 + sugestaoComando.itens.length) %
+                                  sugestaoComando.itens.length
+                              )
+                              return
+                            }
+                            if (e.key === 'Enter' || e.key === 'Tab') {
+                              e.preventDefault()
+                              const item = sugestaoComando.itens[comandoAtivo]
+                              if (item !== undefined) escolherComando(item)
+                              return
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              setMenuComandosAberto(false)
+                              return
+                            }
+                            // Qualquer outra tecla (digitar, Backspace…) segue
+                            // para o campo — o rascunho muda, o `useEffect` de
+                            // `[draft, apelidos]` recalcula a sugestão sozinho.
+                          }
 
-        {/* A dock lateral (o pedido do Jean): conversas/avisos/o agora, cada
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault()
+                            send()
+                          }
+                          // G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3): Esc no
+                          // campo limpa a ficha "respondendo" primeiro —
+                          // `stopPropagation` corta o mesmo toque de tecla ANTES
+                          // de chegar num Esc global que feche o palco (se algum
+                          // dia houver um ouvindo em `document`, fora deste
+                          // componente — o campo em si nunca tratava Esc antes
+                          // disto, não há comportamento antigo para preservar
+                          // aqui). Sem ficha pendente, o Esc segue livre.
+                          if (e.key === 'Escape' && respostaPendente) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setRespostaPendente(null)
+                          }
+                        }}
+                        onPaste={onColarNoCampo}
+                        // G.20 §4: perder o foco fecha o menu — um pequeno
+                        // atraso para o `onMouseDown` (não `onClick`, ver
+                        // MenuDeComandos.tsx) do item clicado terminar de
+                        // processar antes; como o `onMouseDown` do item já
+                        // faz `preventDefault` (o foco nunca sai do campo num
+                        // clique nele), este blur normalmente só dispara por
+                        // um motivo de verdade (Tab para fora, clique em
+                        // outro lugar da tela) — o atraso é só cinto e
+                        // suspensório.
+                        onBlur={() => {
+                          window.setTimeout(() => setMenuComandosAberto(false), 150)
+                        }}
+                        rows={Math.min(4, draft.split('\n').length)}
+                        placeholder="fale, ou escreva aqui"
+                        className="mk-campo w-full resize-none"
+                      />
+                      {menuComandosAberto && sugestaoComando && (
+                        <MenuDeComandos
+                          sugestao={sugestaoComando}
+                          ativo={comandoAtivo}
+                          onEscolher={escolherComando}
+                          onFechar={() => setMenuComandosAberto(false)}
+                        />
+                      )}
+                    </div>
+                    <button
+                      onClick={send}
+                      disabled={
+                        (!draft.trim() && anexosPendentes.length === 0) || busy || haAnexoInvalido
+                      }
+                      className="mk-chave mk-chave-acao"
+                      title="Enviar a mensagem (Enter)"
+                    >
+                      Enviar
+                    </button>
+                  </div>
+                </footer>
+              </>
+            )}
+          </div>
+
+          {/* A dock lateral (o pedido do Jean): conversas/avisos/o agora, cada
           uma uma aba — padrão fechada (`abaDock` null), a largura anima
           entre 0 e o tamanho aberto (ilha.css/main.css: `.mk-dock-lateral`).
           Abre DENTRO do card, ao lado da coluna do chat (que encolhe,
@@ -1540,63 +2077,65 @@ function App({
           de 70% do card e o piso extra da aba TERMINAL, ambos calculados
           acima) — por isso o `style` inline entra sempre que a dock está
           aberta agora, não só na aba terminal. */}
-        <aside
-          className={`mk-dock-lateral ${abaDock ? 'mk-dock-lateral-aberta' : ''}`}
-          style={abaDock ? { width: larguraDockAlvo } : undefined}
-        >
-          {/* (iv) achado #51/#52: a borda esquerda da dock — arrastar para a
+          <aside
+            className={`mk-dock-lateral ${abaDock ? 'mk-dock-lateral-aberta' : ''}`}
+            style={abaDock ? { width: larguraDockAlvo } : undefined}
+          >
+            {/* (iv) achado #51/#52: a borda esquerda da dock — arrastar para a
               esquerda alarga (mesmo sentido do trilho, que também fica à
               direita do que redimensiona). Só existe com a dock aberta:
               fechada, a dock mede 0px e não há o que segurar. */}
-          {abaDock && (
-            <AlcaRedimensionar
-              eixo="x"
-              rotulo="a dock do chat"
-              campo="dock"
-              sinal={-1}
-              obterBase={() => larguraDockAlvo}
-              aoArrastar={(campo, valorBrutoPx) =>
-                palcoDock.aoArrastar(campo, Math.min(valorBrutoPx, larguraDockMaxima))
-              }
-              aoSoltar={palcoDock.aoSoltar}
-              aoRedefinir={palcoDock.aoRedefinir}
-              arrastando={palcoDock.arrastando === 'dock'}
-              className="ilha-alca-dock"
-            />
-          )}
-          <div
-            className="mk-dock-lateral-inner"
-            style={abaDock ? { width: larguraDockAlvo } : undefined}
-          >
             {abaDock && (
-              <>
-                <div className="mk-dock-lateral-cabecalho">
-                  <span className="mk-serigrafia" style={{ opacity: 1 }}>
-                    {ROTULO_DOCK[abaDock]}
-                  </span>
-                </div>
-                <div className="mk-dock-lateral-corpo">
-                  {abaDock === 'conversas' && (
-                    <ListaDeConversas
-                      conversas={conversas}
-                      ativa={conversaAtiva}
-                      onAbrir={(sessionId) => transporte.abrirConversa(sessionId)}
-                      onRenomear={(sessionId, titulo) =>
-                        transporte.renomearConversa(sessionId, titulo)
-                      }
-                      onAgrupar={(sessionId, grupo) => transporte.agruparConversa(sessionId, grupo)}
-                    />
-                  )}
-                  {abaDock === 'avisos' && dock?.avisos?.conteudo}
-                  {abaDock === 'configuracao' && dock?.configuracao}
-                  {abaDock === 'vps' && dock?.vps}
-                  {abaDock === 'terminal' && dock?.terminal}
-                </div>
-              </>
+              <AlcaRedimensionar
+                eixo="x"
+                rotulo="a dock do chat"
+                campo="dock"
+                sinal={-1}
+                obterBase={() => larguraDockAlvo}
+                aoArrastar={(campo, valorBrutoPx) =>
+                  palcoDock.aoArrastar(campo, Math.min(valorBrutoPx, larguraDockMaxima))
+                }
+                aoSoltar={palcoDock.aoSoltar}
+                aoRedefinir={palcoDock.aoRedefinir}
+                arrastando={palcoDock.arrastando === 'dock'}
+                className="ilha-alca-dock"
+              />
             )}
-          </div>
-        </aside>
-      </div>
+            <div
+              className="mk-dock-lateral-inner"
+              style={abaDock ? { width: larguraDockAlvo } : undefined}
+            >
+              {abaDock && (
+                <>
+                  <div className="mk-dock-lateral-cabecalho">
+                    <span className="mk-serigrafia" style={{ opacity: 1 }}>
+                      {ROTULO_DOCK[abaDock]}
+                    </span>
+                  </div>
+                  <div className="mk-dock-lateral-corpo">
+                    {abaDock === 'conversas' && (
+                      <ListaDeConversas
+                        conversas={conversas}
+                        ativa={conversaAtiva}
+                        onAbrir={(sessionId) => transporte.abrirConversa(sessionId)}
+                        onRenomear={(sessionId, titulo) =>
+                          transporte.renomearConversa(sessionId, titulo)
+                        }
+                        onAgrupar={(sessionId, grupo) =>
+                          transporte.agruparConversa(sessionId, grupo)
+                        }
+                      />
+                    )}
+                    {abaDock === 'avisos' && dock?.avisos?.conteudo}
+                    {abaDock === 'configuracao' && dock?.configuracao}
+                    {abaDock === 'vps' && dock?.vps}
+                    {abaDock === 'terminal' && dock?.terminal}
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+        </div>
       </div>
     </ContextoFocoChat.Provider>
   )

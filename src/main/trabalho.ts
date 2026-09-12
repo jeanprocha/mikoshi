@@ -597,11 +597,21 @@ const VIGIAS_ENTREGUES_REMOTO = `${VIGIAS_AVISOS_REMOTO}.entregues`
  * fase como processo filho DELA, mas nada impede o Jean de pedir uma
  * investigação avulsa no mesmo projeto enquanto isso.
  */
-export type Canal = 'executor' | 'arquiteta'
+/**
+ * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): `'arquiteta-consulta'` é o
+ * terceiro canal — a consulta avulsa do comando `/arquiteta`, sessão NOVA a
+ * cada pergunta, sem ciclo (`modo: 'consulta'` na ponte). Chave própria
+ * (`arqc-<apelido>`, nunca `arq-<apelido>`) de propósito: PODE rodar ao lado
+ * de uma atividade de verdade da arquiteta no mesmo projeto, porque não
+ * escreve nada — as duas sessões nunca disputam a mesma sessão tmux.
+ */
+export type Canal = 'executor' | 'arquiteta' | 'arquiteta-consulta'
 
 function chaveSessao(apelido: string, canal: Canal = 'executor'): string {
   const k = apelido.replace(/[^A-Za-z0-9._-]/g, '_')
-  return canal === 'arquiteta' ? `arq-${k}` : k
+  if (canal === 'arquiteta') return `arq-${k}`
+  if (canal === 'arquiteta-consulta') return `arqc-${k}`
+  return k
 }
 
 function nomeTmux(chave: string): string {
@@ -1172,6 +1182,16 @@ export class TrabalhoService {
       this.ultimaSincronizacaoAtividadesVivas = agora
       void this.sincronizarAtividadesVivas()
     }
+  }
+
+  /**
+   * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): os apelidos com atividade
+   * viva AGORA (o mapa já em memória, sem ida SSH) — é a segunda régua da
+   * inferência de projeto do comando `/arquiteta` (`comandosDeBarra.ts`),
+   * quando o apelido não veio dito e o foco de assuntos não resolve sozinho.
+   */
+  apelidosComAtividadeViva(): string[] {
+    return [...this.atividadesVivas.keys()]
   }
 
   /**
@@ -1988,6 +2008,75 @@ export class TrabalhoService {
   }
 
   /**
+   * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): a consulta AVULSA do
+   * comando `/arquiteta [apelido] pergunta` — sessão NOVA a cada pergunta,
+   * `modo: 'consulta'` na ponte (só ferramentas de leitura, sem ciclo, ver
+   * `ponte/ponte-arquiteta.mjs`). Ao contrário de `entregarAArquiteta`, esta
+   * ESPERA o turno inteiro (`esperar: true`) — é uma pergunta e resposta, não
+   * um hand-off — e usa a chave `arquiteta-consulta` (`arqc-<apelido>`),
+   * separada da `arquiteta` de verdade: as duas podem rodar ao mesmo tempo no
+   * mesmo projeto porque a consulta não toca em atividade nenhuma.
+   *
+   * `id` é o mesmo id que `index.ts` já mintou para o bloco `ARQUITETA` no
+   * chat (`consulta-arquiteta`, `String(Date.now())`) — só entra no log, o
+   * texto da pergunta/resposta nunca.
+   */
+  async consultarArquiteta(
+    projeto: Projeto,
+    pergunta: string,
+    id: string
+  ): Promise<{ resultado: string; custoUsd: number }> {
+    if (projeto.host === 'local') {
+      throw new Error(
+        `a Arquiteta só existe num projeto da VPS (docs/G8-MIKOSHI-SERVIDOR.md §0.6.1) — "${projeto.apelido}" está registrado como local`
+      )
+    }
+    const chave = chaveSessao(projeto.apelido, 'arquiteta-consulta')
+    if (this.ativos.has(chave)) {
+      throw new Error(
+        `já tem uma consulta rodando no "${projeto.apelido}" — espere a consulta anterior terminar`
+      )
+    }
+    await this.garantirPonte(projeto.host)
+
+    const b64 = (t: string): string => Buffer.from(t, 'utf8').toString('base64')
+    const abertura = `${JSON.stringify({
+      cmd: 'iniciar',
+      modo: 'consulta',
+      pedidoBase64: b64(pergunta),
+      // A mensagem literal do Jean (item 12 de docs/PONTOS-FRACOS-ARQUITETA.md)
+      // é a PRÓPRIA pergunta aqui — não há paráfrase de nenhum modelo entre o
+      // que ele digitou e o que chega à ponte, mesmo espírito de
+      // `entregarAArquiteta`. Em modo consulta ninguém lê este campo (o gate
+      // do plano não existe nela), mas mandá-lo mantém as duas aberturas no
+      // mesmo formato.
+      mensagemJeanBase64: b64(pergunta),
+      projeto: { apelido: projeto.apelido, pasta: projeto.pasta },
+      home: raizDoEnvelope(projeto)
+    })}\n`
+
+    const inicioEm = Date.now()
+    const { resultado, custoUsd } = await this.executarDestacado(projeto, {
+      abertura,
+      modelo: MODELO_ARQUITETA,
+      canal: 'arquiteta-consulta',
+      script: 'rodar-arquiteta.sh',
+      argumentos: [chave, MODELO_ARQUITETA, ''],
+      esperar: true
+    })
+    // Nunca o texto — só o tamanho e o tempo (mesma régua de privacidade dos
+    // outros logs de conversa deste arquivo).
+    this.opts.log.write('consulta-arquiteta', {
+      apelido: projeto.apelido,
+      id,
+      chars: resultado.length,
+      ms: Date.now() - inicioEm,
+      custoUsd
+    })
+    return { resultado, custoUsd }
+  }
+
+  /**
    * Deposita a resposta do Jean para a arquiteta (§C).
    *
    * Arquivo, e não stdin, pelo mesmo motivo do sentinela do `interromper`: a
@@ -2520,9 +2609,11 @@ export class TrabalhoService {
     const rotulo =
       quem === 'arquiteta'
         ? 'a arquiteta assumiu na VPS'
-        : quem === 'retomando'
-          ? 'iniciando, retomando'
-          : 'iniciando'
+        : quem === 'arquiteta-consulta'
+          ? 'a arquiteta está respondendo uma consulta'
+          : quem === 'retomando'
+            ? 'iniciando, retomando'
+            : 'iniciando'
     this.registrarNoEspelho(projeto.apelido, {
       tipo: 'inicio',
       em: Date.now(),
@@ -2881,11 +2972,17 @@ export class TrabalhoService {
         // — os dois lugares atualizam de novo, sem custo extra.
         if (canal === 'executor') {
           this.opts.projetos.atualizarSessao(projeto.apelido, msg.sessionId)
-        } else {
+        } else if (canal === 'arquiteta') {
           this.sessoesArquiteta.set(projeto.apelido, msg.sessionId)
           this.opts.projetos.atualizarSessaoArquiteta(projeto.apelido, msg.sessionId)
           this.opts.log.write('arquiteta-sessao', { apelido: projeto.apelido, id: msg.sessionId })
         }
+        // G.20 §4: 'arquiteta-consulta' não grava nada aqui — cada consulta
+        // é uma sessão EFÊMERA, sem `--resume` (nasce e morre num turno só,
+        // ver `consultarArquiteta`), e gravar o `sessionId` dela por cima do
+        // `sessoesArquiteta`/`atualizarSessaoArquiteta` de verdade quebraria
+        // o "assumir" (G.13 §12): o terminal embutido abriria dentro da
+        // sessão da CONSULTA, não da atividade que o Jean quer assumir.
         break
 
       case 'pulso': {

@@ -189,6 +189,66 @@ export function criarRastreadorDeCompactacao() {
   }
 }
 
+/**
+ * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — as ferramentas do CICLO de
+ * atividade: o que a arquiteta chama para CONDUZIR de verdade (abrir, propor
+ * plano, rodar fase, fechar). Fechada de propósito (§6.3 de
+ * docs/G8-MIKOSHI-SERVIDOR.md): ferramenta nova nasce negada, nunca liberada
+ * por omissão — nomes CURTOS, sem o prefixo `mcp__arquiteta__`
+ * (`ferramentasPermitidas`, abaixo, aplica o prefixo).
+ */
+const FERRAMENTAS_DO_CICLO = [
+  'iniciar_atividade',
+  'registrar_atividade',
+  'definir_fases',
+  'acrescentar_fase',
+  'registrar_sub_atividade',
+  'assumir_atividade',
+  'aprovar_plano',
+  'perguntar_ao_jean',
+  'executar_fase',
+  'executar_fases',
+  'revisar_mudanca',
+  'marcar_fase',
+  'concluir_atividade',
+  'cancelar_atividade'
+]
+
+/**
+ * As três de SÓ LEITURA — nunca mudam nada no projeto nem no estado da
+ * atividade. `revisar_mudanca` NÃO entra aqui apesar de "revisar" soar como
+ * leitura: ela abre uma sessão-filha E grava o veredito em REVIEW.md — é
+ * ciclo, não consulta.
+ */
+const FERRAMENTAS_DE_LEITURA = ['estado_da_atividade', 'observar_projeto', 'consultar_ambiente']
+
+/**
+ * G.20 §4 — as ferramentas MCP liberadas para `allowedTools`, por modo. PURA
+ * (sem `home`/`projeto`/nada por perto), extraída para o teste seco conferir
+ * sem montar sessão nenhuma (`scripts/testar-poda-arquiteta.mjs`).
+ *
+ * `'consulta'`: só as três de leitura — o Jean fez uma pergunta pelo comando
+ * `/arquiteta`, e a arquiteta responde sem tocar em atividade nenhuma (não
+ * inicia, não avança fase, não pede aprovação — ver `BLOCO_CONSULTA`, mais
+ * abaixo). Qualquer outro valor (`undefined` incluso — o modo de sempre): o
+ * ciclo inteiro (§A da 8.4b), leitura e condução juntas.
+ */
+export function ferramentasPermitidas(modo) {
+  const nomes =
+    modo === 'consulta' ? FERRAMENTAS_DE_LEITURA : [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO]
+  return nomes.map((n) => `mcp__arquiteta__${n}`)
+}
+
+/**
+ * G.20 §4 — o bloco fixo que entra no fim do `systemPrompt` só no modo
+ * consulta (`main({ modo: 'consulta' })`). O contrato da arquiteta
+ * (`contratos.arquiteta`) continua o mesmo — este bloco só MUDA o que ela faz
+ * com ele: sem ciclo, sem plano, só a visão técnica que já tem por ler o
+ * projeto.
+ */
+const BLOCO_CONSULTA =
+  'MODO CONSULTA — o Jean te fez uma pergunta direta pelo comando /arquiteta. Responda como a arquiteta deste projeto: visão técnica, do projeto, dos ambientes e do que já foi feito (leia o que precisar). NÃO inicie atividade, NÃO proponha plano, NÃO chame ferramenta do ciclo — só leitura. Responda em markdown, direto, em até ~400 palavras salvo pedido em contrário. Se a pergunta pedir um trabalho de verdade, diga isso em uma frase e pare: ele pede pela Mikoshi.'
+
 const [, , modeloArg, sessaoArg, chaveArg] = process.argv
 
 const BASE = join(process.env.HOME || '', 'mikoshi-ponte')
@@ -578,7 +638,11 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
       // bloco, e não o `pedido` no lugar dele.
       mensagemJean: de64(msg.mensagemJeanBase64),
       projeto: msg.projeto,
-      home: msg.home
+      home: msg.home,
+      // G.20 §4: `modo: 'consulta'` é o comando `/arquiteta` — qualquer outro
+      // valor (inclusive ausente, de um lado Windows que ainda não manda o
+      // campo) é o hand-off de sempre, sem mudança nenhuma.
+      modo: msg.modo === 'consulta' ? 'consulta' : undefined
     }).catch((err) => {
       if (foiInterrompido) {
         enviar({
@@ -615,6 +679,10 @@ export async function main({
   mensagemJean,
   projeto,
   home,
+  // G.20 §4: `'consulta'` é o comando `/arquiteta` — sessão nova, só leitura,
+  // sem ciclo (ver `ferramentasPermitidas`/`BLOCO_CONSULTA`, acima). Qualquer
+  // outro valor é o hand-off de sempre.
+  modo,
   queryFn = query,
   ferramentas: ferramentasInjetadas,
   contratos: contratosInjetados,
@@ -632,7 +700,10 @@ export async function main({
     sair(1)
     return
   }
-  const systemPrompt = contratos.arquiteta
+  // G.20 §4: o contrato de sempre continua a base nos dois modos — o bloco
+  // de consulta só ACRESCENTA a instrução de não conduzir, nunca substitui a
+  // visão técnica/do projeto que o contrato já dá.
+  const systemPrompt = modo === 'consulta' ? `${contratos.arquiteta}\n\n${BLOCO_CONSULTA}` : contratos.arquiteta
   observarSentinela(ARQUIVO_INTERROMPER)
 
   // O reforço do item 3 (ver `criarRastreadorDeCompactacao`, acima).
@@ -680,45 +751,10 @@ export async function main({
   // roda comando por conta própria — quem toca o projeto é o executor, por
   // `executar_fase`, e a evidência vem por `observar_projeto`, que passa pelo
   // classificador. Restringir aqui é o que impede a arquiteta de virar mais um
-  // executor com outro nome.
-  const permitidas = [
-    // A primeira que ela deve chamar, sempre: uma sessão pode nascer no meio de
-    // um ciclo que já andava, e até 2026-09-01 não havia como perguntar isso —
-    // toda ferramenta que consultava a atividade também AGIA. A suíte de evals
-    // achou isso em três casos de quatro.
-    'estado_da_atividade',
-    'iniciar_atividade',
-    'registrar_atividade',
-    'definir_fases',
-    // As três da 8.5. Precisam estar NOMEADAS aqui: a lista abaixo é
-    // fechada, e ferramenta nova nasce negada — foi assim que o
-    // `entregar_a_arquiteta` derrubou o caminho principal no 1º aceite da
-    // 8.4b (docs/G8-MIKOSHI-SERVIDOR.md §6.3).
-    'acrescentar_fase',
-    'registrar_sub_atividade',
-    'assumir_atividade',
-    'aprovar_plano',
-    'perguntar_ao_jean',
-    'executar_fase',
-    // O paralelo da 8.7c: fases independentes ao mesmo tempo, cada uma na sua
-    // worktree. Precisa estar NOMEADA aqui — a lista e fechada e ferramenta
-    // nova nasce negada.
-    'executar_fases',
-    // O review de verdade (8.7a): sessão nova, somente leitura. Entrou junto
-    // com o bloqueio do `Agent` — sem ela a metodologia pediria um passo sem
-    // nenhum caminho.
-    'revisar_mudanca',
-    'observar_projeto',
-    // A leitura dos ambientes do projeto (G.8.8a): logs e SELECT em
-    // homologacao/producao, sempre so-leitura. Precisa estar NOMEADA aqui pelo
-    // mesmo motivo das de cima, e o 1o aceite da 8.8a provou de novo que o
-    // aviso nao basta: a ferramenta nasceu registrada no risco.ts e ESQUECIDA
-    // nesta lista, e a arquiteta levou 100% de recusa no primeiro uso real.
-    'consultar_ambiente',
-    'marcar_fase',
-    'concluir_atividade',
-    'cancelar_atividade'
-  ].map((n) => `mcp__arquiteta__${n}`)
+  // executor com outro nome. G.20 §4: em modo consulta, `permitidas` fica só
+  // com as três de leitura (`ferramentasPermitidas`, topo do arquivo) — o
+  // MESMO mecanismo de fechar por nome, um degrau mais apertado.
+  const permitidas = ferramentasPermitidas(modo)
 
   // As embutidas que abrem SUBAGENTE, negadas pelo nome (§6.7).
   //
@@ -774,10 +810,18 @@ export async function main({
       // Cinto além do suspensório: se um dia `tools` mudar de semântica ou uma
       // embutida voltar por outro caminho (preset, skill, herança de sessão
       // retomada), estes dois nomes continuam removidos do contexto do modelo.
-      disallowedTools: subagentes,
+      // G.20 §4: em modo consulta, o ciclo inteiro entra aqui TAMBÉM — mesmo
+      // cinto e suspensório de sempre: `allowedTools`/`canUseTool` já negam
+      // (a segunda e a terceira porta), `disallowedTools` é a primeira.
+      disallowedTools:
+        modo === 'consulta' ? [...subagentes, ...FERRAMENTAS_DO_CICLO.map((n) => `mcp__arquiteta__${n}`)] : subagentes,
       allowedTools: permitidas,
       permissionMode: 'default',
       canUseTool,
+      // G.20 §4: teto de turnos só na consulta — é pergunta e resposta, não
+      // uma condução que pode legitimamente levar horas (o modo de sempre
+      // não tem teto nenhum, de propósito).
+      ...(modo === 'consulta' ? { maxTurns: 12 } : {}),
       ...(sessaoArg ? { resume: sessaoArg } : {})
     }
   })

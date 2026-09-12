@@ -59,7 +59,9 @@ function FaixaAoVivoView({ dados, assuntoFoco }: Props): React.JSX.Element {
       <span className="ilha-faixa-ao-vivo-frase">{dados.frase}</span>
       {dados.pin && <span className="mk-pin ilha-faixa-ao-vivo-pin">{dados.pin}</span>}
       {assuntoFoco && (
+        // G.19 §I achado da captura / G.20: um separador entre o pin do modelo e o do assunto — sem ele os dois liam como um só ("haiku-4-5 PESSOAL · …").
         <span className="mk-pin ilha-faixa-ao-vivo-pin" title={assuntoFoco}>
+          {dados.pin && <span style={{ opacity: 0.5 }}>· </span>}
           {assuntoFoco}
         </span>
       )}

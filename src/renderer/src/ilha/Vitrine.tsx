@@ -4,6 +4,7 @@ import ToolCard from '../components/ToolCard'
 import MiniaturaCabine from '../components/MiniaturaCabine'
 import { useCabineMiniatura } from '../components/useCabineMiniatura'
 import { useTransporte } from '../transporte/useTransporte'
+import { semNovidades } from './vitrineRegras'
 import type { CorLinha } from './useStatusLinha'
 import type { EstadoVitrine } from './useVitrine'
 
@@ -38,6 +39,13 @@ function Vitrine({ vitrine, rotuloStatus, corStatus, onAbrir }: Props): React.JS
   const transporte = useTransporte()
   const cabine = useCabineMiniatura()
   const temPendencia = vitrine.pendencias.length > 0 || vitrine.lembrete != null
+  const semNovidadesAgora = semNovidades({
+    rotulo: rotuloStatus,
+    ferramenta: vitrine.ferramenta,
+    temPendencia,
+    atividade: vitrine.atividade,
+    cabine
+  })
 
   // A vitrine só existe montada enquanto o Jean está com o mouse em cima
   // (`Ilha.tsx` desmonta ao sair do hover) — então mount/unmount JÁ É o par
@@ -51,85 +59,91 @@ function Vitrine({ vitrine, rotuloStatus, corStatus, onAbrir }: Props): React.JS
 
   return (
     <div className={`mikoshi-materializar mk-painel ilha-vitrine ${temPendencia ? 'ilha-vitrine-larga' : ''}`}>
-      {temPendencia && (
-        <section className="ilha-vitrine-zona ilha-vitrine-zona-pendencias">
-          <h2 className="mk-serigrafia ilha-vitrine-titulo-laranja">PENDÊNCIAS</h2>
-          {vitrine.pendencias.map((p) => (
-            <ToolCard
-              key={p.request.id}
-              request={p.request}
-              state={p.estado}
-              onRespond={(id, approved) => transporte.respondTool(id, approved)}
-            />
-          ))}
-          {vitrine.lembrete && <p className="ilha-vitrine-lembrete">{vitrine.lembrete}</p>}
+      {semNovidadesAgora ? (
+        // G.20 §1 (docs/G20-AJUSTES-DE-INTERFACE.md §1): sem ferramenta,
+        // pendência, lembrete, atividade viva ou quadro da cabine, e o
+        // rótulo é um dos dois estados-padrão (`ouvindo`/`ociosa`) — a
+        // vitrine inteira encolhe para esta linha (LED apagado) + a chave.
+        <section className="ilha-vitrine-zona">
+          <p className="ilha-vitrine-agora">
+            <span className="mk-led" />
+            sem novidades
+          </p>
         </section>
-      )}
-
-      <section className="ilha-vitrine-zona">
-        <div className="ilha-vitrine-cabecalho">
-          <h2 className="mk-serigrafia">O AGORA</h2>
-          <span className={ledDoStatus(corStatus)} />
-        </div>
-        <p className="ilha-vitrine-agora">
-          {rotuloStatus}
-          {vitrine.ferramenta && (
-            <span className="mikoshi-mono ilha-vitrine-ferramenta">{nomeCurto(vitrine.ferramenta)}</span>
+      ) : (
+        <>
+          {temPendencia && (
+            <section className="ilha-vitrine-zona ilha-vitrine-zona-pendencias">
+              <h2 className="mk-serigrafia ilha-vitrine-titulo-laranja">PENDÊNCIAS</h2>
+              {vitrine.pendencias.map((p) => (
+                <ToolCard
+                  key={p.request.id}
+                  request={p.request}
+                  state={p.estado}
+                  onRespond={(id, approved) => transporte.respondTool(id, approved)}
+                />
+              ))}
+              {vitrine.lembrete && <p className="ilha-vitrine-lembrete">{vitrine.lembrete}</p>}
+            </section>
           )}
-        </p>
-        {(vitrine.modelo || vitrine.discreto) && (
-          <p
-            className="mk-pin"
-            title={vitrine.motivoModelo ? `escolhido porque: ${vitrine.motivoModelo}` : undefined}
-          >
-            {vitrine.modelo?.replace(/^claude-/, '')}
-            {vitrine.esforco && ` · ${vitrine.esforco}`}
-            {vitrine.discreto && ' · discreto'}
-          </p>
-        )}
-      </section>
 
-      {cabine && (
-        <section className="ilha-vitrine-zona">
-          <h2 className="mk-serigrafia">A CABINE</h2>
-          <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
-        </section>
-      )}
+          {/* G.20 §1: "o agora" perde o cabeçalho e o pin de modelo/esforço
+              (o modelo já aparece no rodapé de cada fala do chat) — vira
+              UMA linha, LED + rótulo (+ ferramenta em ciano, + `· sem voz`
+              quando `discreto`, porque discreto NÃO é o padrão). */}
+          <section className="ilha-vitrine-zona">
+            <p className="ilha-vitrine-agora">
+              <span className={ledDoStatus(corStatus)} />
+              {rotuloStatus}
+              {vitrine.ferramenta && (
+                <span className="mikoshi-mono ilha-vitrine-ferramenta">{nomeCurto(vitrine.ferramenta)}</span>
+              )}
+              {vitrine.discreto && <span className="ilha-vitrine-discreto"> · sem voz</span>}
+            </p>
+          </section>
 
-      {vitrine.atividade && (
-        <section className="ilha-vitrine-zona">
-          <h2 className="mk-serigrafia">ATIVIDADE</h2>
-          <p className="mk-pin">
-            [{vitrine.atividade.projeto}] {vitrine.atividade.titulo} · {rotuloEtapa(vitrine.atividade)}
-          </p>
-          <div className="ilha-vitrine-fases">
-            {(['spec', 'plano'] as const).map((etapa) => (
-              <span
-                key={etapa}
-                title={etapa === 'spec' ? 'SPEC' : 'plano'}
-                className={`mk-tecla ilha-vitrine-fase ${classeDaEtapa(vitrine.atividade?.estado ?? '', etapa)}`}
-              >
-                {etapa === 'spec' ? 'S' : 'P'}
-              </span>
-            ))}
-            {vitrine.atividade.fases.map((f) => (
-              <span
-                key={f.numero}
-                title={`${f.numero}. ${f.nome}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}`}
-                className={`mk-tecla ilha-vitrine-fase ${
-                  f.estado === 'ok'
-                    ? 'mk-tecla-ok'
-                    : f.estado === 'em-curso'
-                      ? 'mk-tecla-curso ilha-passo-pulsar'
-                      : ''
-                }`}
-              >
-                {f.numero}
-                {f.tentativa > 1 ? `·v${f.tentativa}` : ''}
-              </span>
-            ))}
-          </div>
-        </section>
+          {cabine && (
+            <section className="ilha-vitrine-zona">
+              <h2 className="mk-serigrafia">A CABINE</h2>
+              <MiniaturaCabine quadro={cabine} aoAssumir={() => transporte.assumirCabine()} />
+            </section>
+          )}
+
+          {vitrine.atividade && (
+            <section className="ilha-vitrine-zona">
+              <p className="mk-pin">
+                [{vitrine.atividade.projeto}] {vitrine.atividade.titulo} · {rotuloEtapa(vitrine.atividade)}
+              </p>
+              <div className="ilha-vitrine-fases">
+                {(['spec', 'plano'] as const).map((etapa) => (
+                  <span
+                    key={etapa}
+                    title={etapa === 'spec' ? 'SPEC' : 'plano'}
+                    className={`mk-tecla ilha-vitrine-fase ${classeDaEtapa(vitrine.atividade?.estado ?? '', etapa)}`}
+                  >
+                    {etapa === 'spec' ? 'S' : 'P'}
+                  </span>
+                ))}
+                {vitrine.atividade.fases.map((f) => (
+                  <span
+                    key={f.numero}
+                    title={`${f.numero}. ${f.nome}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}`}
+                    className={`mk-tecla ilha-vitrine-fase ${
+                      f.estado === 'ok'
+                        ? 'mk-tecla-ok'
+                        : f.estado === 'em-curso'
+                          ? 'mk-tecla-curso ilha-passo-pulsar'
+                          : ''
+                    }`}
+                  >
+                    {f.numero}
+                    {f.tentativa > 1 ? `·v${f.tentativa}` : ''}
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
       )}
 
       {/* G.13 §1 achado #1 / §2 item 5: `onPointerDown`, não `onClick` — o

@@ -52,6 +52,13 @@
  *  (5) `main()` de ponta a ponta: liga a compactação nas `options` que chegam
  *      em `queryFn`, e os eventos de poda saem no stdout da sessão (o canal
  *      real que `enviar()` usa, não um log em arquivo).
+ *  (6) G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — `ferramentasPermitidas`:
+ *      sem `modo` (o hand-off de sempre) devolve as 17 ferramentas, ciclo
+ *      incluso; `'consulta'` devolve só as 3 de leitura, sem nenhuma do ciclo.
+ *  (7) G.20 §4 — `main({ modo: 'consulta' })` de ponta a ponta: o
+ *      `systemPrompt` que chega a `queryFn` carrega o bloco fixo da consulta,
+ *      `allowedTools` fica só com as 3 de leitura, `disallowedTools` leva o
+ *      ciclo inteiro, e `maxTurns` é 12 — nada disso aparece sem `modo`.
  *
  * Rode com `npm run test:poda-arquiteta`.
  */
@@ -79,9 +86,8 @@ function bundlar(entrada, externos = []) {
   return outfile
 }
 
-const { configCompactacao, traduzirContextoPodado, criarRastreadorDeCompactacao, main } = await import(
-  pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href
-)
+const { configCompactacao, traduzirContextoPodado, criarRastreadorDeCompactacao, ferramentasPermitidas, main } =
+  await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
 const { criarFerramentasArquiteta } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
@@ -344,6 +350,118 @@ await verificar('(5) main() liga a compactação nas options de queryFn e os eve
   assert(fim, 'turno-fim deveria ter sido emitido — main() não deveria travar depois de compact_boundary')
   assert(fim.subtype === 'success', `turno-fim deveria ter terminado em success, veio ${fim.subtype}`)
 })
+
+// ---------------------------------------------------------------------- 6
+await verificar(
+  '(6) ferramentasPermitidas: sem modo devolve as 17 (ciclo incluso); "consulta" devolve só as 3 de leitura',
+  () => {
+    const cheia = ferramentasPermitidas()
+    assert(cheia.length === 17, `esperava 17 ferramentas sem modo, veio ${cheia.length}: ${JSON.stringify(cheia)}`)
+    assert(
+      cheia.includes('mcp__arquiteta__estado_da_atividade'),
+      'a lista cheia deveria incluir estado_da_atividade (leitura)'
+    )
+    assert(
+      cheia.includes('mcp__arquiteta__iniciar_atividade') && cheia.includes('mcp__arquiteta__executar_fase'),
+      'a lista cheia deveria incluir as ferramentas do ciclo'
+    )
+
+    const consulta = ferramentasPermitidas('consulta')
+    assert(
+      consulta.length === 3,
+      `esperava 3 ferramentas em modo consulta, veio ${consulta.length}: ${JSON.stringify(consulta)}`
+    )
+    for (const nome of [
+      'mcp__arquiteta__estado_da_atividade',
+      'mcp__arquiteta__observar_projeto',
+      'mcp__arquiteta__consultar_ambiente'
+    ]) {
+      assert(consulta.includes(nome), `modo consulta deveria incluir ${nome}`)
+    }
+    for (const nome of [
+      'mcp__arquiteta__iniciar_atividade',
+      'mcp__arquiteta__executar_fase',
+      'mcp__arquiteta__aprovar_plano',
+      'mcp__arquiteta__perguntar_ao_jean',
+      'mcp__arquiteta__revisar_mudanca'
+    ]) {
+      assert(!consulta.includes(nome), `modo consulta NÃO deveria incluir ${nome} (é do ciclo)`)
+    }
+  }
+)
+
+// ---------------------------------------------------------------------- 7
+await verificar(
+  '(7) main({ modo: "consulta" }): systemPrompt com o bloco, allowedTools só leitura, disallowedTools com o ciclo, maxTurns 12',
+  async () => {
+    const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-consulta'), msgResult('s-consulta')])
+
+    await main({
+      pedido: 'como está o ambiente de homologação?',
+      mensagemJean: 'como está o ambiente de homologação?',
+      projeto: { apelido: 'teste', pasta: '/x', host: 'vps-teste' },
+      home: '/home/jean',
+      modo: 'consulta',
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste da arquiteta', executor: '', revisor: '', situacionais: {} },
+      sair: () => {}
+    })
+
+    const options = optionsCapturadas()
+    assert(
+      options.systemPrompt.includes('contrato de teste da arquiteta'),
+      'systemPrompt deveria continuar carregando o contrato de sempre'
+    )
+    assert(
+      options.systemPrompt.includes('MODO CONSULTA'),
+      'systemPrompt deveria carregar o bloco fixo da consulta'
+    )
+    assert(
+      options.allowedTools.length === 3 && options.allowedTools.includes('mcp__arquiteta__estado_da_atividade'),
+      `allowedTools deveria ter só as 3 de leitura, veio ${JSON.stringify(options.allowedTools)}`
+    )
+    assert(
+      !options.allowedTools.includes('mcp__arquiteta__iniciar_atividade'),
+      'allowedTools NÃO deveria incluir iniciar_atividade em modo consulta'
+    )
+    assert(
+      options.disallowedTools.includes('mcp__arquiteta__iniciar_atividade') &&
+        options.disallowedTools.includes('mcp__arquiteta__executar_fase') &&
+        options.disallowedTools.includes('Agent') &&
+        options.disallowedTools.includes('Task'),
+      `disallowedTools deveria levar o ciclo inteiro E os subagentes, veio ${JSON.stringify(options.disallowedTools)}`
+    )
+    assert(options.maxTurns === 12, `maxTurns deveria ser 12 em modo consulta, veio ${options.maxTurns}`)
+
+    // O modo de sempre (sem `modo`) não leva nada disto — nem o bloco, nem o
+    // teto de turnos, nem o ciclo em disallowedTools.
+    const semModo = criarQueryFalsa([msgInit('s-normal'), msgResult('s-normal')])
+    await main({
+      pedido: 'conduza a atividade',
+      mensagemJean: 'conduza a atividade',
+      projeto: { apelido: 'teste', pasta: '/x', host: 'vps-teste' },
+      home: '/home/jean',
+      queryFn: semModo.queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste da arquiteta', executor: '', revisor: '', situacionais: {} },
+      sair: () => {}
+    })
+    const optionsNormais = semModo.optionsCapturadas()
+    assert(
+      !optionsNormais.systemPrompt.includes('MODO CONSULTA'),
+      'sem modo, o systemPrompt NÃO deveria carregar o bloco da consulta'
+    )
+    assert(
+      optionsNormais.allowedTools.length === 17,
+      `sem modo, allowedTools deveria ter as 17 de sempre, veio ${optionsNormais.allowedTools.length}`
+    )
+    assert(
+      optionsNormais.maxTurns === undefined,
+      `sem modo, maxTurns não deveria existir, veio ${optionsNormais.maxTurns}`
+    )
+  }
+)
 
 rmSync(DIST_TESTE, { recursive: true, force: true })
 

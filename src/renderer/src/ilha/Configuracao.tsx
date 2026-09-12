@@ -120,14 +120,38 @@ function Configuracao({ runtime }: Props): React.JSX.Element {
             <span>voz{runtime.mudo ? ' (muda)' : ''}</span>
           </button>
         </div>
-        {/* Push-to-talk NÃO é uma chave — é um gesto de teclado, sempre
-            ativo; o atalho real (globalShortcut, `src/main/index.ts`,
-            `CommandOrControl+Space`) é o mesmo texto que o botão "falar" do
-            cabeçalho já usa no `title`. */}
+        {/* G.20 §4, decisão do Jean (docs/G20-AJUSTES-DE-INTERFACE.md §4):
+            "tire o push-to-talk do Ctrl+Espaço de vez, eu não uso essa
+            função, mas ela pode ser algo na aba de configuração" — o atalho
+            global (globalShortcut, `src/main/index.ts`,
+            `CommandOrControl+Space`) continua existindo, mas agora manda
+            `atalho-ctrl-espaco` e é a PREFERÊNCIA abaixo que decide o que
+            ele faz: abrir o menu de comandos do `/` (padrão) ou o
+            push-to-talk de antes. Push-to-talk em si continua sem ser uma
+            chave — é um gesto de teclado — mas deixou de ter um atalho fixo
+            único: a chave "falar" do rodapé do chat sempre funciona, com ou
+            sem o atalho. */}
         <p className="ilha-config-texto">
-          push-to-talk: segure a fala com <strong>Ctrl+Espaço</strong>, em qualquer lugar do Windows
-          — a chave &quot;falar&quot; no cabeçalho faz o mesmo.
+          Ctrl+Espaço faz o que você escolher abaixo, em qualquer lugar do Windows; a chave
+          &quot;falar&quot; no rodapé do chat sempre funciona como push-to-talk, com ou sem o
+          atalho.
         </p>
+        <div className="ilha-config-campo">
+          <span className="mk-pin">Ctrl+Espaço</span>
+          <select
+            className="ilha-config-select"
+            value={preferencias?.atalhoCtrlEspaco ?? 'comandos'}
+            title="O que o atalho global Ctrl+Espaço faz, em qualquer lugar do Windows."
+            onChange={(e) =>
+              transporte.definirPreferencias({
+                atalhoCtrlEspaco: e.target.value as 'comandos' | 'falar'
+              })
+            }
+          >
+            <option value="comandos">abre o menu de comandos</option>
+            <option value="falar">falar (push-to-talk)</option>
+          </select>
+        </div>
       </section>
 
       <section className="ilha-config-secao">
