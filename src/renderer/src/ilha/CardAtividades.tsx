@@ -64,15 +64,6 @@ function CardAtividades({
       ? '1 atividade em andamento'
       : `${atividades.length} atividades em andamento`
 
-  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I): projeto com registradas
-  // mas SEM nenhuma atividade em andamento não tem linha na lista abaixo —
-  // ganha uma linha própria no cabeçalho, sem LED, só para o Jean ver que tem
-  // coisa esperando mesmo com tudo parado (o caso real da dkt: 4 registradas,
-  // nenhuma viva).
-  const projetosSoMapeados = Object.keys(mapeadas)
-    .filter((apelido) => !atividades.some((a) => a.projeto === apelido))
-    .sort((a, b) => a.localeCompare(b))
-
   return (
     <div
       className={`mk-painel ilha-atividades ${atividadeSelecionada ? 'ilha-atividades-expandida' : ''}`}
@@ -137,20 +128,6 @@ function CardAtividades({
           )
         })}
       </div>
-
-      {/* G.17 §I: projeto com achados mapeados mas SEM nada em andamento —
-          uma linha leve, sem LED (não é "ao vivo"), só para o Jean ver que
-          tem coisa esperando mesmo com tudo parado. */}
-      {projetosSoMapeados.length > 0 && (
-        <div className="ilha-atividades-lista ilha-atividades-so-mapeadas">
-          {projetosSoMapeados.map((apelido) => (
-            <div key={apelido} className="ilha-atividades-linha-mapeada" title={TITULO_MAPEADAS}>
-              <span className="mk-pin ilha-atividades-projeto">{apelido}</span>
-              <span className="mk-pin ilha-atividades-mapeadas">{rotuloMapeadas(mapeadas[apelido])}</span>
-            </div>
-          ))}
-        </div>
-      )}
 
       {atividadeSelecionada && <TrilhaDeFases atividade={atividadeSelecionada} />}
     </div>

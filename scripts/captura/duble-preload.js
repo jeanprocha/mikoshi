@@ -23,15 +23,17 @@
   // continua exatamente a de sempre — nenhuma foto que os outros agentes já
   // tiram da cena 'trabalho' muda.
   const parametroFases = new URLSearchParams(location.search).get('trilha')
-  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — `?mapeadas=1`: a captura
-  // dedicada do pin "N mapeadas" (capturar-g17i.cjs, mesmo espírito isolado
-  // de `?trilha=N` acima). Sem o parâmetro, `atividadesLista`/`pedirAtividades`
-  // continuam EXATAMENTE como antes — dkt aparece com `estado:'aguardando-ok'`
-  // na lista, porque `capturar.cjs` (compartilhado) seleciona "dkt" pelo
-  // texto e clica "assumir" nele; mexer nisso quebraria aquele script. Com o
-  // parâmetro, dkt sai da lista de "ao vivo" (reflete o estado real da VPS em
-  // 2026-09-12: as 4 pastas da dkt são todas `registrada`, nenhuma viva) e
-  // entra só em `mapeadas`.
+  // G.17 §I/J.5 (docs/G17-DECISOES-NA-CONVERSA.md §I, §J.5) — `?mapeadas=1`: a
+  // captura dedicada do pin "N mapeadas" (capturar-g17i.cjs, mesmo espírito
+  // isolado de `?trilha=N` acima). Sem o parâmetro, `atividadesLista`/
+  // `pedirAtividades` continuam EXATAMENTE como antes — dkt aparece com
+  // `estado:'aguardando-ok'` na lista, porque `capturar.cjs` (compartilhado)
+  // seleciona "dkt" pelo texto e clica "assumir" nele; mexer nisso quebraria
+  // aquele script. Com o parâmetro, dkt sai da lista de "ao vivo" (reflete o
+  // estado real da VPS em 2026-09-12: as 4 pastas da dkt são todas
+  // `registrada`, nenhuma viva) e entra só em `mapeadas` — desde J.5, isso
+  // não desenha mais nada na tela para a dkt (o card só mostra o pin na
+  // linha de quem também está ao vivo, nunca uma linha própria sem LED).
   const parametroMapeadas = new URLSearchParams(location.search).get('mapeadas') === '1'
   let preferenciasAtuais = {
     versao: 1,
@@ -504,11 +506,16 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     return lista
   }
 
-  // G.17 §I: `laboratorio` (1 registrada, além da fase que já roda — o pin
-  // fica ao lado da linha dela) e `dkt` (4 registradas, nenhuma viva — vira a
-  // linha de cabeçalho "dkt · 4 mapeadas") — só com `?mapeadas=1`.
+  // G.17 §I/J.5: `laboratorio` (1 registrada, além da fase que já roda — o
+  // pin fica ao lado da linha dela) e `dkt` (4 registradas, nenhuma viva —
+  // desde J.5 não vira linha nenhuma, só fica disponível para quem perguntar
+  // à Mikoshi) — só com `?mapeadas=1`. Não trava em `cena === 'trabalho'`
+  // (diferente de antes) para `?cena=vazia&mapeadas=1` também funcionar: com
+  // `lista` vazia (linha 169) e `mapeadas` preenchido, é exatamente o
+  // cenário que prova que o card FASES não aparece só por causa de achados
+  // mapeados (J.5) — capturado por `capturar-g17i.cjs`.
   function mapeadasCena() {
-    return cena === 'trabalho' && parametroMapeadas ? { laboratorio: 1, dkt: 4 } : {}
+    return parametroMapeadas ? { laboratorio: 1, dkt: 4 } : {}
   }
 
   // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): chamado pela

@@ -159,11 +159,31 @@ O Jean rodou o roteiro: perguntou "quais pontos de evolução já estão mapeado
 
 **Decisão pendente (metodologia, vivo na VPS só com o ok do Jean):** a Arquiteta pode propor "fazer uma registrada antes" quando recebe um pedido novo? Recomendação: não — registrada só começa por pedido explícito ("pega a próxima mapeada", "faz a numeração agora"). Ela pode MENCIONAR que existe uma registrada que toca no assunto, em uma frase, sem virar opção do cartão. Custo real desta rodada: duas atividades e 22 fases (US$ 23,83 na sessão) para um pedido de uma frase.
 
+### J.4 — decisão do Jean (2026-09-12)
+
+"Acho uma boa funcionalidade da Arquiteta, só precisa ser justificada. Exemplo: ela encontrou algo na SPEC e precisa ajustar/preparar algo antes de fazer a tarefa — algo em outro projeto, um método novo na API, no serviço, atualizar pacote. Ela propor uma atividade anterior à original, na minha visão é algo bom; a decisão de fazer é minha."
+
+**Regra que entra na metodologia (`ponte/metodologia.md`, contrato da arquiteta):** propor uma atividade ANTES da pedida só quando a pedida DEPENDE dela — e a opção do cartão precisa dizer a dependência ("sem X, o pedido não fecha porque…"). Uma registrada que só "está esperando a vez" e não é pré-requisito NÃO vira opção: no máximo uma frase de menção. O caso de hoje ("fecho a numeração que já está registrada e só então abro o esconder") é o anti-exemplo — a numeração não era pré-requisito de esconder concluídas. O vivo em `/home/jean/metodologia.md` só muda com o ok do Jean e backup (item em PENDENTE-JEAN).
+
+### J.5 — O card FASES vazio, só com "DKT · 4 mapeadas" (volta atrás em parte do §I)
+
+**Visto (depois do build novo):** "FASES · 0 atividades em andamento / dkt / 4 mapeadas". Sem nenhuma atividade viva, o card existe só para essa linha — e ela parece uma atividade sem ser.
+
+**Correção:** a linha de "projeto só-mapeado" sai. O card FASES só aparece quando há atividade viva (`temFases = atividades.length > 0`, como era antes do §I); o pin `N mapeadas` continua na linha da atividade viva do projeto. Quem quiser saber o que está mapeado com tudo parado pergunta à Mikoshi (J.3). Some também a cena `?mapeadas=1` da captura que só existia para essa linha.
+
+### J.6 — Linha do tempo de uma atividade que acabou de concluir (proposta, decisão do Jean)
+
+**Visto:** com a atividade concluída, o card FASES some e com ele a seleção — não há como abrir a LINHA DO TEMPO (nem DOCUMENTOS, nem o REVIEW.md) da atividade que acabou de fechar.
+
+**Proposta:** o card mantém a última atividade concluída de cada projeto como uma linha "concluída" (LED apagado, etapa "concluída há N min"), selecionável, até uma nova começar naquele projeto ou o Jean dispensar pelo ×. A dock continua funcionando para ela (linha do tempo, documentos lidos de `~/backlog/<slug>`, REVIEW.md). Sem decisão ainda; não implementado.
+
 ### Status
 
 - J.1, J.2(a)(b)(c), J.3: implementados (2026-09-12) por dois agentes Sonnet — `mudouDeAtividade` em linhaDoTempo.ts + zeramento dos quatro mapas em `case 'atividade'` + `historico: true` nos cinco `fluxo-*` relidos; `--slug`, janela por atividade, descarte de releitura e "– não exercitado" no validador; a frase no prompt de PROJETOS. Testes: linha-do-tempo (+6), validar-fluxo (21/21), memoria-trabalho, releitura, atividades-vivas, gate-do-plano verdes; typecheck e build limpos.
 - Validador rodado de novo no log de hoje: `esconder…` (a mais recente) fica 9 ✓ de 10 exercitados + 2 "–"; o único ✗ é "pedido → atividade registrada em <15min" com 4089 s, e é verdadeiro: só existe UM `fluxo-pedido` no dia (01:10:02), porque a `numeracao…` entrou na frente — é o J.4 medido em segundos, não um falso. Com `--slug …numeracao…`: 10 de 10 exercitados ✓.
-- J.4: esperando a decisão do Jean; se "não", a mudança é texto em `ponte/metodologia.md` (item das sub-atividades) e o vivo em `/home/jean/metodologia.md` com backup.
+- J.4: decidido (ver acima) — texto em `ponte/metodologia.md` (item 1 SPEC + meia frase no item 4); vivo na VPS pendente do ok do Jean (PENDENTE-JEAN §3).
+- J.5: feito — card FASES só com atividade viva; captura provou pin na linha viva e card ausente com `lista: []`.
+- J.6: proposta, esperando o Jean.
 
 ## Roteiro de teste (preenchido ao fim)
 

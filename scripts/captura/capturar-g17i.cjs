@@ -1,8 +1,14 @@
-// G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — captura dedicada do pin
-// "N mapeadas", separada de `capturar.cjs` (compartilhado, cena 'trabalho'
-// padrão sem o parâmetro `?mapeadas=1` — ver o comentário em
+// G.17 §I / J.5 (docs/G17-DECISOES-NA-CONVERSA.md §I, §J.5) — captura
+// dedicada do pin "N mapeadas", separada de `capturar.cjs` (compartilhado,
+// cena 'trabalho' padrão sem o parâmetro `?mapeadas=1` — ver o comentário em
 // `duble-preload.js`) pelo mesmo motivo de `capturar-g17.cjs` (G.17 §C/§G):
 // não disputar o mesmo arquivo nem depender do roteiro de outro agente.
+//
+// J.5 tirou a linha de cabeçalho "<projeto> · N mapeadas" (sem LED) que
+// existia para projeto SEM atividade viva — o card FASES volta a só existir
+// com `atividades.length > 0`. Esta captura prova as duas pontas: (1) o pin
+// continua na linha de quem está ao vivo; (2) sem nenhuma atividade viva,
+// mesmo com `mapeadas` preenchido, o card FASES não aparece.
 //
 // Uso:
 //   1. npx electron-vite build
@@ -10,8 +16,8 @@
 //      <script src="./duble-preload.js"></script> ANTES do <script type=module>
 //      do index.html, e servir a pasta em http://127.0.0.1:47899
 //   3. node_modules/electron/dist/electron.exe scripts/captura/capturar-g17i.cjs <pasta-de-saida>
-// Gera: trabalho-atividades.png (o pin "1 mapeada" na linha do laboratorio,
-// e a linha de cabeçalho "dkt · 4 mapeadas" sem atividade em andamento).
+// Gera: trabalho-atividades.png (o pin "1 mapeada" na linha do laboratorio)
+// e vazia-sem-card-fases.png (lista vazia + mapeadas com dkt:4 — sem card).
 const { app, BrowserWindow } = require('electron')
 const path = require('path')
 const fs = require('fs')
@@ -35,10 +41,8 @@ async function rectPorTexto(win, texto) {
     `(()=>{const t=${JSON.stringify(texto)};const e=[...document.querySelectorAll('button,span,div,p')].find(n=>n.children.length===0&&n.textContent.trim()===t);if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`
   )
 }
-async function textoDaPagina(win, seletor) {
-  return win.webContents.executeJavaScript(
-    `[...document.querySelectorAll(${JSON.stringify(seletor)})].map(e=>e.textContent.trim())`
-  )
+async function existeSeletor(win, seletor) {
+  return win.webContents.executeJavaScript(`!!document.querySelector(${JSON.stringify(seletor)})`)
 }
 
 async function novaJanela() {
@@ -76,23 +80,36 @@ async function abrirPalco(win) {
 }
 
 app.whenReady().then(async () => {
-  const win = await novaJanela()
-
-  // `?mapeadas=1`: laboratorio continua rodando fase (o pin "1 mapeada" fica
-  // ao lado da linha dela); dkt sai da lista de "ao vivo" — as 4 pastas dela
-  // são todas `registrada` na VPS de verdade hoje (conferido por SSH,
-  // 2026-09-12) — e vira a linha de cabeçalho "dkt · 4 mapeadas", sem LED.
-  await win.loadURL('http://127.0.0.1:47899/index.html?cena=trabalho&mapeadas=1')
+  // Cena 1 — `cena=trabalho&mapeadas=1`: laboratorio continua rodando fase
+  // (o pin "1 mapeada" fica ao lado da linha dela); dkt sai da lista de "ao
+  // vivo" (as 4 pastas dela são todas `registrada` na VPS de verdade,
+  // conferido por SSH em 2026-09-12) e entra só em `mapeadas` — desde J.5,
+  // isso não desenha nada para ela.
+  const win1 = await novaJanela()
+  await win1.loadURL('http://127.0.0.1:47899/index.html?cena=trabalho&mapeadas=1')
   await dormir(3500)
-  if (await abrirPalco(win)) {
+  if (await abrirPalco(win1)) {
     await dormir(500)
-    const pin = await rectPorTexto(win, '1 mapeada')
+    const pin = await rectPorTexto(win1, '1 mapeada')
     console.log('g17i:pin-laboratorio', pin)
-    const linhaDkt = await textoDaPagina(win, '.ilha-atividades-linha-mapeada')
-    console.log('g17i:linha-dkt-cabecalho', linhaDkt)
-    await foto(win, 'trabalho-atividades')
+    await foto(win1, 'trabalho-atividades')
   } else {
-    console.log('[g17i] palco não abriu — sem foto')
+    console.log('[g17i] palco não abriu (cena trabalho) — sem foto')
+  }
+
+  // Cena 2 — `cena=vazia&mapeadas=1`: nenhuma atividade viva (`lista: []`),
+  // mas `mapeadas` preenchido (`{laboratorio:1, dkt:4}`) — o cenário que J.5
+  // corrigiu. Prova esperada: o card FASES (`.ilha-atividades`) não existe.
+  const win2 = await novaJanela()
+  await win2.loadURL('http://127.0.0.1:47899/index.html?cena=vazia&mapeadas=1')
+  await dormir(3500)
+  if (await abrirPalco(win2)) {
+    await dormir(500)
+    const temCardFases = await existeSeletor(win2, '.ilha-atividades')
+    console.log('g17i:card-fases-existe (esperado false)', temCardFases)
+    await foto(win2, 'vazia-sem-card-fases')
+  } else {
+    console.log('[g17i] palco não abriu (cena vazia) — sem foto')
   }
 
   app.quit()

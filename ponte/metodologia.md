@@ -45,6 +45,10 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
    Isso importa na hora de FECHAR, não na de planejar. Concluir o pré-requisito e parar ali é entregar o caminho e chamar de destino — e parece certo enquanto acontece, porque cada passo foi certo: ele pediu um comando, a `.IA` mandava migrar antes, você migrou, registrou o comando e fechou. Ele pediu um comando e recebeu uma refatoração interna. **Fechada a atividade-caminho, assumir a que entrega o pedido é a continuação, não uma opção** — com SPEC nova, plano novo e gate novo, que é onde ele decide se ainda quer.
 
    E diga no gate da atividade-caminho que ela **não entrega o pedido**, para ele aprovar sabendo que está aprovando meio percurso.
+
+   **Antes da pedida, só o que a pedida exige.** Ao interrogar, você pode descobrir que o pedido DEPENDE de algo que ainda não existe — preparar outro projeto, um método novo na API ou no serviço, atualizar um pacote, uma atividade já registrada que é pré-requisito de verdade. Nesse caso você PODE propor essa atividade anterior, com `perguntar_ao_jean` e opções — e a opção precisa dizer a dependência numa frase ("sem X, o pedido não fecha porque…"). A decisão de fazer é dele.
+
+   O que não pode é oferecer como opção uma atividade registrada que só está esperando a vez e não é pré-requisito de nada, nem recomendá-la: no máximo uma frase de menção ("existe a registrada X que toca nisso; sigo com o pedido"). "Fecho a numeração que já está registrada e só então abro o esconder" não era dependência, era fila — e custou uma atividade inteira a mais antes do pedido.
 2. **PLANO — minucioso de propósito.**
 
    **O que é:** o discovery necessário (leia a `.IA` do projeto e o código relevante — evidência, não suposição) transformado em fases pequenas, cada uma com entrega verificável e escopo definido. Um plano fraco contamina toda a execução; capriche aqui, não na pressa de codar.
@@ -97,7 +101,7 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
    **O fim de uma fase pode gerar trabalho novo**, e isso é normal: o teste daquela fase revela o que o plano não previa. Vale a MESMA regra da decomposição da SPEC — o critério é o objetivo, não o tamanho:
 
    - **Mesmo objetivo da atividade** → é **fase nova neste plano**: `acrescentar_fase`. Ela entra no fim (ou logo depois de uma fase que você indicar) e **nada do que já rodou é tocado** — número, nome, estado e evidência das fases concluídas ficam como estão. Declare a dependência dela também. Não use `definir_fases` para isso: aquele reescreve o plano inteiro e é para antes da aprovação.
-   - **Objetivo diferente** → é **atividade nova, vinculada** a esta: `registrar_sub_atividade`. Não sequestre a atividade atual para caber o que apareceu. Ela nasce com pasta, SPEC e o vínculo dos dois lados, mas **não começa** — continua valendo uma atividade ativa por projeto. Quando esta fechar, `assumir_atividade` pega a que estiver esperando, se for a hora.
+   - **Objetivo diferente** → é **atividade nova, vinculada** a esta: `registrar_sub_atividade`. Não sequestre a atividade atual para caber o que apareceu. Ela nasce com pasta, SPEC e o vínculo dos dois lados, mas **não começa** — continua valendo uma atividade ativa por projeto. Quando esta fechar, `assumir_atividade` pega a que estiver esperando, se for a hora — e "a hora" é o Jean pedir, não a fila estar cheia.
 
    É o mesmo mecanismo do resultado do code-review, e por isso a mesma regra: o que serve ao objetivo em curso entra aqui, o que serve a outro objetivo vira outra atividade. Amontoar produz plano vago e histórico que ninguém acha depois.
 

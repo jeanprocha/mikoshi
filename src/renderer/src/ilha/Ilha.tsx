@@ -316,12 +316,7 @@ export default function Ilha(): React.JSX.Element {
   // `gradePalco` (abaixo). G.14 onda 3: o painel de ajustes que também
   // reusava esta coluna saiu (virou a aba CONFIGURAÇÃO da dock do chat, sem
   // área própria na grade) — `temEsquerda` volta a depender só da seleção.
-  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I): o card também aparece só
-  // por causa de um projeto SEM atividade em andamento, mas com achados
-  // mapeados esperando a vez — é a linha de cabeçalho "<projeto> · N
-  // mapeadas" (sem LED), o caso real da dkt hoje.
-  const temProjetoSoMapeado = Object.keys(mapeadas).some((ap) => !atividades.some((a) => a.projeto === ap))
-  const temFases = atividades.length > 0 || temProjetoSoMapeado
+  const temFases = atividades.length > 0
   const temEsquerda = selecionada != null
   const temTrilho = vitrine.pendencias.length > 0
   // G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D): a atividade SELECIONADA
