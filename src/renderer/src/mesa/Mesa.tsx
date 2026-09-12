@@ -427,8 +427,13 @@ function MesaAutenticada({ onRecusado }: { onRecusado: () => void }): React.JSX.
   // G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7): mesmo `useMemo` da Ilha —
   // deps nos campos de verdade lidos por `montarFaixaAoVivo`, não nos
   // objetos inteiros (`vitrine`/`status`, novos a cada render dos hooks).
+  //
+  // G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D): a mesa não tem seleção
+  // (sem card de várias atividades por aqui) — "a que ela mostra" é a MESMA
+  // `vitrine.atividade` de sempre, só que `montarFaixaAoVivo` agora formata
+  // como "arquiteta · apelido · fase N de M" em vez da `instrucao` crua.
   const faixaAoVivo = useMemo(
-    () => montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio),
+    () => montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio, vitrine.atividade),
     [
       vitrine.atividade,
       vitrine.ferramenta,

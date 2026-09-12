@@ -225,6 +225,19 @@ body {
     0 0 14px rgba(242, 201, 76, 0.65),
     inset 0 0 0 1px rgba(242, 201, 76, 0.5);
 }
+/* G.17 §E (docs/G17-DECISOES-NA-CONVERSA.md §E) — o par laranja de
+   `.mk-tecla-curso`: mesmo desenho (fundo escuro da própria cor, glow,
+   pulso), para o que está "esperando você" e não "em curso de verdade". Hoje
+   só a etapa PLANO em `aguardando-ok` usa (`etapas.ts#classeDaEtapa`) — o
+   dourado fica reservado à etapa/fase que está de fato em progresso. */
+.mk-tecla-aguardando {
+  background: #3a2410;
+  border-color: #8a4a1c;
+  color: var(--mk-laranja);
+  box-shadow:
+    0 0 14px rgba(255, 129, 48, 0.65),
+    inset 0 0 0 1px rgba(255, 129, 48, 0.5);
+}
 
 /* O LED: o único brilho do sistema. Apagado por padrão; uma cor, um
    significado (DESIGN.md "A Regra Uma Cor, Um Significado"). */
@@ -789,6 +802,19 @@ body {
   flex: none;
   object-fit: cover;
   border-radius: var(--mk-raio-tecla);
+}
+
+/* G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D) — trunca a duas linhas; a
+   seta/chave "abrir"/"fechar" ao lado já é o controle (nunca reticências
+   sozinhas sem como expandir). Reaproveitada pela LINHA DO TEMPO
+   (`ilha/linhaDoTempo/LinhaDoTempo.tsx`) e pela aba AVISOS
+   (`ilha/PainelAvisos.tsx`) — texto que ainda chegar longo de um evento
+   antigo nunca estica o painel. */
+.mk-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* ==========================================================================

@@ -319,6 +319,16 @@ export default function Ilha(): React.JSX.Element {
   const temFases = atividades.length > 0
   const temEsquerda = selecionada != null
   const temTrilho = vitrine.pendencias.length > 0
+  // G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D): a atividade SELECIONADA
+  // (`selecionada`, acima) é quem a faixa "ao vivo" do cabeçalho passa a
+  // descrever — não mais `vitrine.atividade` (a última anunciada de
+  // QUALQUER projeto, que nem bate com o que o Jean selecionou no card).
+  // `atividades.find` devolve a MESMA referência do array já memorizado por
+  // `useAtividades` (só troca quando a lista de verdade muda ou a seleção
+  // muda) — por isso entra sozinho como dep do `useMemo` abaixo, no mesmo
+  // espírito do antigo `vitrine.atividade`.
+  const atividadeSelecionada = selecionada ? (atividades.find((a) => a.projeto === selecionada) ?? null) : null
+
   // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao
   // vivo" do cabeçalho do chat — uma única fórmula (`faixaAoVivo.ts`), que a
   // mesa também chama com os próprios hooks (`Mesa.tsx`).
@@ -330,9 +340,9 @@ export default function Ilha(): React.JSX.Element {
   // (por qualquer motivo — um clique em outra aba, por exemplo), mesmo sem
   // nenhum dos valores ter mudado de verdade.
   const faixaAoVivo = useMemo(
-    () => montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio),
+    () => montarFaixaAoVivo(vitrine, status.rotulo, status.cor, relogio, atividadeSelecionada),
     [
-      vitrine.atividade,
+      atividadeSelecionada,
       vitrine.ferramenta,
       vitrine.modelo,
       vitrine.esforco,

@@ -8,6 +8,8 @@ import type {
   GateDoPlano,
   ItemTrabalho,
   MikoshiEvent,
+  OpcaoDaArquiteta,
+  PerguntaAberta,
   ResumoAtividade
 } from '../shared/types'
 import {
@@ -156,6 +158,26 @@ export type PerguntaDaArquiteta = {
    * frases fixas por tipo.
    */
   frase?: string
+  /**
+   * G.17 §A — só em `tipo: 'pergunta'`: as opções que a arquiteta escreveu em
+   * `perguntar_ao_jean` (campo `opcoes`), para o cartão de decisão mostrar
+   * como botões. Ausente quando ela não deu opções (a dúvida não tinha
+   * caminhos claros) ou numa sessão presa a um bundle anterior.
+   */
+  opcoes?: OpcaoDaArquiteta[]
+  /** G.17 §A: o `rotulo` da opção recomendada, quando `opcoes` veio e ela recomendou uma. */
+  recomendacao?: string
+  /**
+   * G.17 §A: slug/título da atividade, quando já conhecidos NO INSTANTE em
+   * que a pergunta chegou — usados só para o `aviso` de `aoPerguntar`
+   * (index.ts) navegar direto ao cartão. `perguntasAbertas()` NÃO lê estes
+   * dois campos: ela recomputa slug/titulo a partir de `atividadesVivas` a
+   * cada chamada, como `gatesDoPlano()` já faz (a sincronização pode
+   * terminar depois da pergunta ter chegado — ver o comentário de
+   * `emitirGates`), então uma leitura estática aqui ficaria desatualizada.
+   */
+  slug?: string
+  titulo?: string
 }
 
 /**
@@ -250,6 +272,9 @@ type LinhaPonte = (
       em?: string
       /** G.15 (d): a frase para falar na hora — ver o comentário de `PerguntaDaArquiteta.frase`. */
       frase?: string
+      /** G.17 §A: as opções/recomendação — ver o comentário de `PerguntaDaArquiteta.opcoes`. */
+      opcoes?: OpcaoDaArquiteta[]
+      recomendacao?: string
     }
   /**
    * O PULSO do vigia (2026-09-04): sinal de vida de uma sessão que está
@@ -270,8 +295,17 @@ type LinhaPonte = (
       custoUsd?: number
       idadeMin?: number | null
     }
-  /** Só no canal da arquiteta: a resposta chegou pelo arquivo e ela seguiu. */
-  | { event: 'resposta'; id: string; texto: string; aprovado?: boolean }
+  /**
+   * Só no canal da arquiteta: a resposta chegou pelo arquivo e ela seguiu.
+   * `tipo` (G.17 §H) é o mesmo `tipo` da `pergunta` respondida — `ponte-
+   * arquiteta.mjs` já manda (`enviar({ event: 'resposta', id, tipo, ... })`
+   * em `perguntar()`), só faltava o tipo declarar o campo; é o que deixa
+   * `case 'resposta'` saber se ESTA resposta foi ao gate do plano sem
+   * depender de `this.perguntas` (que, na releitura pura do JSONL desde a
+   * linha 0, nunca chega a ser preenchido pelas perguntas históricas — ver o
+   * comentário de `case 'pergunta'`).
+   */
+  | { event: 'resposta'; id: string; tipo?: 'gate-plano' | 'pergunta'; texto: string; aprovado?: boolean }
   /**
    * Só no canal da arquiteta (item 2): a atividade terminou. Gêmeo do arquivo
    * `.aviso.json` — o evento é o que chega na hora quando o app está aberto, o
@@ -407,6 +441,71 @@ export function turnoSinteticoDecisaoDoPlano(
     `entregue à arquiteta. NÃO chame responder_a_arquiteta.${partePedido} Diga a ele em uma ` +
     `frase que ela segue de onde parou.`
   )
+}
+
+/**
+ * G.17 §A: a variante de `turnoSinteticoDecisaoDoPlano` para uma pergunta
+ * COMUM respondida pela tela (não o gate do plano) — mesmo papel, mesmo
+ * "NÃO chame responder_a_arquiteta de novo", mesmo pedido de uma frase só;
+ * sem o ramo `aprovar`/`reprovar` porque uma pergunta qualquer não tem essa
+ * dicotomia — só a resposta, que aqui é sempre citada (é o único jeito de a
+ * Mikoshi saber o que dizer sem reabrir o cartão).
+ */
+export function turnoSinteticoRespostaPergunta(apelido: string, textoFinal: string): string {
+  return (
+    `[arquiteta:${apelido}] O Jean acabou de responder a pergunta pela tela, e a resposta já foi ` +
+    `entregue à arquiteta. NÃO chame responder_a_arquiteta. O que ele respondeu: ${textoFinal}. Diga ` +
+    `a ele em uma frase que ela segue de onde parou.`
+  )
+}
+
+/**
+ * G.17 §A: monta o TEXTO FINAL que vai para `responderArquiteta` a partir do
+ * que o Jean escolheu no cartão — pura, sem Electron, para ser provada a
+ * seco (mesmo espírito de `validarDecisaoDoPlano`, acima).
+ *
+ * As três formas, na ordem em que o cartão as produz:
+ *  - só `opcao`: "`<rotulo>` — `<porque>`" (ou só `<rotulo>` quando a opção
+ *    não tem `porque` — o tipo compartilhado marca `porque` opcional).
+ *  - só `texto` (o campo "outro"): o texto, aparado, tal e qual.
+ *  - os dois (escolheu uma opção E completou o campo "outro"): a linha da
+ *    opção seguida do texto dele, como uma frase à parte.
+ *
+ * Recusa quando `opcao` não bate com o `rotulo` de nenhuma das opções da
+ * PERGUNTA (evita depositar uma resposta que não corresponde a botão nenhum
+ * que o Jean viu) e quando não veio nem opção nem texto.
+ */
+export function textoFinalDaRespostaPergunta(
+  pergunta: PerguntaDaArquiteta,
+  opcao: unknown,
+  texto: unknown
+): { ok: true; textoFinal: string } | { ok: false; erro: string } {
+  if (typeof texto !== 'string' || texto.length > 4000) {
+    return { ok: false, erro: 'texto inválido — até 4000 caracteres' }
+  }
+  const textoJean = texto.trim()
+  if (opcao !== undefined) {
+    if (typeof opcao !== 'string' || !opcao) {
+      return { ok: false, erro: '"opcao" inválida' }
+    }
+    const escolhida = pergunta.opcoes?.find((o) => o.rotulo === opcao)
+    if (!escolhida) {
+      const rotulos = (pergunta.opcoes ?? []).map((o) => o.rotulo)
+      return {
+        ok: false,
+        erro: `"opcao" precisa ser igual ao rótulo de uma das opções desta pergunta — recebi "${opcao}" e as opções são: ${rotulos.join(', ') || '(esta pergunta não tem opções)'}`
+      }
+    }
+    const base = escolhida.porque ? `${escolhida.rotulo} — ${escolhida.porque}` : escolhida.rotulo
+    return { ok: true, textoFinal: textoJean ? `${base}. ${textoJean}` : base }
+  }
+  if (!textoJean) {
+    return {
+      ok: false,
+      erro: 'nem opção nem texto — escolha uma das opções ou escreva a resposta no campo "outro"'
+    }
+  }
+  return { ok: true, textoFinal: textoJean }
 }
 
 /** Itens do espelho por projeto — o suficiente para hidratar um painel recém-aberto sem sobreviver ao reinício do app. */
@@ -672,6 +771,22 @@ export class TrabalhoService {
    * para o mesmo projeto tem outro id, então nunca é confundida com esta.
    */
   private decisoesPelaTela = new Map<string, string>()
+  /**
+   * G.17 §H: apelido → a ÚLTIMA decisão sobre o gate do plano DESTE projeto
+   * foi reprovar (`true`) ou não (`false`/ausente) — alimentado em
+   * `case 'resposta'`, consultado em `case 'pergunta'` para saber se o
+   * PRÓXIMO gate-plano que chegar é um plano refeito, sem depender de
+   * transição de estado (ver o comentário de `case 'atividade'` no
+   * `plano-proposto`, e o de `contadorGatesPlano` logo abaixo).
+   */
+  private ultimaDecisaoReprovou = new Map<string, boolean>()
+  /**
+   * G.17 §H: apelido → quantos gates do plano (tipo `gate-plano`) já
+   * passaram por `case 'pergunta'` — o `gateN` de `fluxo-plano-refeito`.
+   * Conta TODO gate (historico incluso) para o número não reiniciar a cada
+   * reconexão — só a decisão de ESCREVER o log é que olha se é ao vivo.
+   */
+  private contadorGatesPlano = new Map<string, number>()
   /** Motivo do último estacionamento por projeto — só para reconhecer o eco dele no `ferramenta-fim`. */
   private ultimoEstacionamento = new Map<string, string>()
   /** Avisos já entregues nesta execução do app (item 2) — ver `entregarAviso`. */
@@ -1052,6 +1167,48 @@ export class TrabalhoService {
    */
   emitirGates(): void {
     this.opts.emit({ kind: 'gates-do-plano', gates: this.gatesDoPlano() })
+  }
+
+  /**
+   * G.17 §A — o irmão de `gatesDoPlano()` para as perguntas COMUNS (tipo
+   * `pergunta`, não o gate do plano): a lista que viaja no evento
+   * `perguntas-abertas`, uma por projeto, para o cartão de decisão no chat.
+   * Mesmo desenho, ponto por ponto: completa `slug`/`titulo` com o que
+   * `atividadesVivas` já souber (idem a ressalva de `gatesDoPlano` — pode
+   * não saber ainda) e exclui o que a TELA já decidiu (`decisoesPelaTela`),
+   * mesmo mapa dos dois tipos — só há uma pergunta pendente por projeto de
+   * cada vez, então reusar o mapa não confunde gate com pergunta comum.
+   */
+  perguntasAbertas(): PerguntaAberta[] {
+    const perguntas: PerguntaAberta[] = []
+    for (const [apelido, pergunta] of this.perguntas) {
+      if (pergunta.tipo !== 'pergunta') continue
+      if (this.decisoesPelaTela.get(apelido) === pergunta.id) continue
+      const viva = this.atividadesVivas.get(apelido)
+      perguntas.push({
+        apelido,
+        id: pergunta.id,
+        texto: pergunta.texto,
+        ...(pergunta.frase ? { frase: pergunta.frase } : {}),
+        ...(pergunta.opcoes ? { opcoes: pergunta.opcoes } : {}),
+        ...(pergunta.recomendacao ? { recomendacao: pergunta.recomendacao } : {}),
+        ...(pergunta.em ? { em: pergunta.em } : {}),
+        ...(viva?.slug ? { slug: viva.slug } : {}),
+        ...(viva?.titulo ? { titulo: viva.titulo } : {})
+      })
+    }
+    return perguntas.sort((a, b) => a.apelido.localeCompare(b.apelido))
+  }
+
+  /**
+   * G.17 §A: emite `perguntas-abertas` com o estado ATUAL de
+   * `perguntasAbertas()` — chamado exatamente nos MESMOS pontos que
+   * `emitirGates()` (§0.3.2: um só gatilho para os dois, nunca dois
+   * mecanismos que podem desalinhar) e pelo canal `arquiteta:pedir-perguntas`
+   * (index.ts), que hidrata a tela ao abrir o palco.
+   */
+  emitirPerguntas(): void {
+    this.opts.emit({ kind: 'perguntas-abertas', perguntas: this.perguntasAbertas() })
   }
 
   /**
@@ -1731,6 +1888,7 @@ export class TrabalhoService {
       // sincronização.
       this.decisoesPelaTela.delete(projeto.apelido)
       this.emitirGates()
+      this.emitirPerguntas() // G.17 §A: mesmo gatilho, para o cartão de pergunta comum.
 
       const tipo = pendente?.tipo ?? 'pergunta'
       await this.entregarAArquiteta(
@@ -2496,11 +2654,21 @@ export class TrabalhoService {
           // abaixo ainda não voltou) e de novo quando ela voltar — o slug
           // pode chegar depois da pergunta (ver o comentário de `emitirGates`).
           this.emitirGates()
+          this.emitirPerguntas() // G.17 §A: mesmo gatilho, para o cartão de pergunta comum.
           // G.13 §6: o mesmo gatilho de `case 'pergunta'` abaixo — reabrir o
           // app achando uma pergunta parada É o caso do bug original (o
           // gate do plano sobrevivendo ao app fechado).
-          void this.sincronizarAtividadesVivas(projeto.apelido).then(() => this.emitirGates())
-          this.opts.aoPerguntar?.(projeto.apelido, p)
+          void this.sincronizarAtividadesVivas(projeto.apelido).then(() => {
+            this.emitirGates()
+            this.emitirPerguntas()
+          })
+          // G.17 §A: idem ao `case 'pergunta'` — slug/titulo se já souber.
+          const vivaReconectada = this.atividadesVivas.get(projeto.apelido)
+          this.opts.aoPerguntar?.(projeto.apelido, {
+            ...p,
+            ...(vivaReconectada?.slug ? { slug: vivaReconectada.slug } : {}),
+            ...(vivaReconectada?.titulo ? { titulo: vivaReconectada.titulo } : {})
+          })
         }
       } catch {
         // sem acesso ao host agora: o `reconectar` seguinte tenta de novo
@@ -2600,14 +2768,30 @@ export class TrabalhoService {
         })
         break
 
-      case 'ferramenta-inicio':
-        // G.16 §5, salto 12: o review FINAL (Opus, só-leitura) começou —
-        // `revisar_mudanca` também roda por FASE (`tipo: 'fase'`), então só
-        // conta quando é o final que antecede a conclusão (arquiteta.ts).
-        if (canal === 'arquiteta' && msg.nome === 'revisar_mudanca' && msg.input?.tipo === 'final') {
+      case 'ferramenta-inicio': {
+        // G.16 §5, salto 12 / G.17 §H: `revisar_mudanca` roda por FASE
+        // (`tipo: 'fase'`) e no FINAL que antecede a conclusão — as duas
+        // chamadas viram log, com o `tipo` do input junto. Antes só o final
+        // era logado, e o validador não tinha como distinguir "não rodou
+        // review nenhum" de "rodou só o de fase" — agora ele decide olhando
+        // o campo, em vez de a INSTRUMENTAÇÃO decidir por ele.
+        //
+        // G.17 §H — achado rodando o validador contra o log de 2026-09-11:
+        // `msg.nome` chega como `mcp__arquiteta__revisar_mudanca` (o nome
+        // COM o prefixo do servidor MCP, não o nome curto da ferramenta) —
+        // `=== 'revisar_mudanca'` nunca batia, então `fluxo-review` NUNCA
+        // foi escrito em produção, nem antes nem depois desta etapa, e o
+        // item 9 do roteiro (§2.6) sempre deu ✗ mesmo com o review final
+        // tendo rodado de verdade. Mesmo corte de `nomeCurtoDeFerramenta`
+        // (conversas.ts) — duplicado aqui de propósito, mesma régua daquele
+        // comentário: renderer e main são processos diferentes, e ali é
+        // regex, não regra de negócio.
+        const nomeCurto = msg.nome.replace(/^mcp__.*?__/, '')
+        if (canal === 'arquiteta' && nomeCurto === 'revisar_mudanca') {
           this.opts.log.write('fluxo-review', {
             apelido: projeto.apelido,
-            slug: this.atividadesVivas.get(projeto.apelido)?.slug
+            slug: this.atividadesVivas.get(projeto.apelido)?.slug,
+            tipo: typeof msg.input?.tipo === 'string' ? msg.input.tipo : null
           })
         }
         this.registrarNoEspelho(projeto.apelido, {
@@ -2617,6 +2801,7 @@ export class TrabalhoService {
           input: msg.input
         })
         break
+      }
 
       case 'ferramenta-fim':
         // Um estacionamento já virou item logo acima; este é o eco dele.
@@ -2745,14 +2930,18 @@ export class TrabalhoService {
               // própria linha do tempo do projeto — sem Map novo só para
               // contar: a lista mesclada já é a fonte única disto.
               const gateN = listaNova.filter((e) => e.tipo === 'plano-proposto').length
+              //
+              // G.17 §H: `fluxo-plano-refeito` NÃO sai mais daqui. O teste do
+              // laboratório (2026-09-11) achou este `gateN >= 2` cego num caso
+              // real — a transição `spec → aguardando-ok` que `diferencaDeResumos`
+              // observa nem sempre se repete quando o gate volta depois de uma
+              // reprovação (o resumo relido pode já chegar em `aguardando-ok`,
+              // sem passar de novo por `spec`, dependendo de quando a sincronização
+              // por SSH pegou o estado). Quem agora decide "isto é um plano
+              // refeito" é o `case 'pergunta'` abaixo, olhando se a ÚLTIMA decisão
+              // foi reprovar — sem depender de transição de estado nenhuma. `gateN`
+              // aqui continua servindo só a `fluxo-plano` (salto 4), sem mudança.
               this.opts.log.write('fluxo-plano', { apelido: projeto.apelido, slug: msg.resumo?.slug, gateN })
-              if (gateN >= 2) {
-                this.opts.log.write('fluxo-plano-refeito', {
-                  apelido: projeto.apelido,
-                  slug: msg.resumo?.slug,
-                  gateN
-                })
-              }
             } else if (
               evento.tipo === 'fase-iniciada' ||
               evento.tipo === 'fase-concluida' ||
@@ -2799,7 +2988,27 @@ export class TrabalhoService {
           // G.15 (d): ausente numa sessão que ainda roda o bundle anterior —
           // `aoPerguntar` (index.ts) sabe cobrir a ausência com o banco de
           // frases fixas.
-          ...(msg.frase ? { frase: msg.frase } : {})
+          ...(msg.frase ? { frase: msg.frase } : {}),
+          // G.17 §A: idem, só em `tipo: 'pergunta'` e só quando ela escreveu.
+          ...(msg.opcoes ? { opcoes: msg.opcoes } : {}),
+          ...(msg.recomendacao ? { recomendacao: msg.recomendacao } : {})
+        }
+        // G.17 §H: `fluxo-plano-refeito` sem depender de transição de estado
+        // (ver o comentário no `case 'atividade'`, no `plano-proposto`) —
+        // conta TODO gate-plano que passa por aqui (historico incluso, para o
+        // número não reiniciar a cada reconexão) e só ESCREVE o log quando
+        // este gate chegou depois de uma reprovação E é um evento AO VIVO
+        // (senão cada reconexão reescreveria a mesma linha no log do dia).
+        if (pergunta.tipo === 'gate-plano') {
+          const numeroGate = (this.contadorGatesPlano.get(projeto.apelido) ?? 0) + 1
+          this.contadorGatesPlano.set(projeto.apelido, numeroGate)
+          if (!fim.historico && this.ultimaDecisaoReprovou.get(projeto.apelido)) {
+            this.opts.log.write('fluxo-plano-refeito', {
+              apelido: projeto.apelido,
+              slug: this.atividadesVivas.get(projeto.apelido)?.slug,
+              gateN: numeroGate
+            })
+          }
         }
         this.opts.log.write('arquiteta-perguntou', {
           apelido: projeto.apelido,
@@ -2846,18 +3055,41 @@ export class TrabalhoService {
           // G.13 §9: idem ao `reconectarTudo` — emite já, e de novo quando o
           // slug chegar da sincronização (abaixo).
           this.emitirGates()
+          this.emitirPerguntas() // G.17 §A: mesmo gatilho, para o cartão de pergunta comum.
           // G.13 §6 (o bug original): o gate do plano é exatamente esta
           // pergunta — a sessão executora não está rodando, então sem isto
           // o mapa por projeto ficaria vazio até a próxima linha `atividade`
           // (que pode nunca vir, se a atividade morrer aqui). Dispara e não
           // espera: a pergunta não pode esperar uma ida SSH para aparecer.
-          void this.sincronizarAtividadesVivas(projeto.apelido).then(() => this.emitirGates())
-          this.opts.aoPerguntar?.(projeto.apelido, pergunta)
+          void this.sincronizarAtividadesVivas(projeto.apelido).then(() => {
+            this.emitirGates()
+            this.emitirPerguntas()
+          })
+          // G.17 §A: `slug`/`titulo`, quando `atividadesVivas` já souber AGORA
+          // — só para o `aviso` (index.ts) montar a chave "abrir" com o slug
+          // certo; `perguntasAbertas()` (acima) não lê estes dois campos e
+          // recomputa sozinha a cada chamada, então não fica desatualizada se
+          // a sincronização acima trouxer o slug DEPOIS deste envio único.
+          const viva = this.atividadesVivas.get(projeto.apelido)
+          this.opts.aoPerguntar?.(projeto.apelido, {
+            ...pergunta,
+            ...(viva?.slug ? { slug: viva.slug } : {}),
+            ...(viva?.titulo ? { titulo: viva.titulo } : {})
+          })
         }
         break
       }
 
       case 'resposta': {
+        // G.17 §H: guarda se ESTA decisão foi reprovar, ANTES de apagar
+        // `perguntas` — é o que `case 'pergunta'` consulta para saber se o
+        // PRÓXIMO gate-plano é um plano refeito. Por `msg.tipo` (o tipo da
+        // PERGUNTA respondida, ver o comentário do `LinhaPonte['resposta']`),
+        // não por `this.perguntas`: roda igual numa releitura pura desde a
+        // linha 0, onde o mapa nunca foi populado pelas perguntas históricas.
+        if (msg.tipo === 'gate-plano') {
+          this.ultimaDecisaoReprovou.set(projeto.apelido, msg.aprovado !== true)
+        }
         this.perguntas.delete(projeto.apelido)
         // G.13 §9: o ECO da VPS — é aqui que uma decisão pela tela termina
         // de ser confirmada (ver `decisoesPelaTela`), e é aqui que o gate
@@ -2865,6 +3097,7 @@ export class TrabalhoService {
         // conversa ou pela tela.
         this.decisoesPelaTela.delete(projeto.apelido)
         this.emitirGates()
+        this.emitirPerguntas() // G.17 §A: mesmo gatilho, para o cartão de pergunta comum.
         // G.16 §5, salto 9: a Arquiteta LEU a resposta — `em` é o carimbo da
         // VPS no instante em que `tentarLer()` (ponte-arquiteta.mjs) resolveu
         // a promessa e mandou este evento (todo `enviar()` já carimba `em`

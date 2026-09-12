@@ -302,8 +302,24 @@ export type MikoshiEvent =
       texto: string
       apelido?: string
       em: number
-      /** G.13 §9: quando o aviso é o gate do plano, a aba AVISOS mostra a chave "ver o plano". */
-      acao?: 'gate-plano'
+      /**
+       * G.13 §9 / G.17 §A: quando o aviso é do canal da Arquiteta, a chave
+       * que a aba AVISOS mostra para navegar até o cartão certo — "ver o
+       * plano" no gate, "ver a pergunta" na dúvida aberta; `concluida` não
+       * tem cartão para abrir (a atividade já fechou), só o rótulo do
+       * desfecho. Ausente nos avisos que não são da Arquiteta (`lembrete`,
+       * `vigia`, `erro`) ou que não cabem nestes três (`cancelada`,
+       * `parada`, `conflito` — sem cartão nem chave própria ainda).
+       */
+      acao?: 'gate-plano' | 'pergunta' | 'concluida'
+      /**
+       * G.17 §A: o id da `PerguntaAberta`/gate que este aviso resume —
+       * junto com `acao`, é o que a tela usa para achar o cartão certo sem
+       * casar por texto. Ausente quando `acao` não vem.
+       */
+      perguntaId?: string
+      /** G.17 §A: o slug da atividade, quando já conhecido — mesmo campo de `GateDoPlano.slug`, pode chegar depois. */
+      slug?: string
     }
   /**
    * G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7) — o vigia de memória do

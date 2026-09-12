@@ -98,6 +98,14 @@ const mikoshi: MikoshiApi = {
   pedirGatesDoPlano: () => {
     ipcRenderer.send('arquiteta:pedir-gates')
   },
+  // G.17 §A: o par de pedirGatesDoPlano/decidirPlano para as perguntas
+  // comuns — mesmo molde dos dois vizinhos.
+  pedirPerguntasAbertas: () => {
+    ipcRenderer.send('arquiteta:pedir-perguntas')
+  },
+  responderPergunta: (apelido, id, resposta) => {
+    ipcRenderer.send('arquiteta:responder-pergunta', { apelido, id, ...resposta })
+  },
   decidirPlano: (apelido, decisao, texto) => {
     ipcRenderer.send('arquiteta:decidir-plano', { apelido, decisao, texto })
   },

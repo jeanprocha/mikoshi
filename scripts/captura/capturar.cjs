@@ -60,6 +60,16 @@ async function rectPorTexto(win, texto) {
     `(()=>{const t=${JSON.stringify(texto)};const e=[...document.querySelectorAll('button,span,div,p')].find(n=>n.children.length===0&&n.textContent.trim()===t);if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`
   )
 }
+// G.17 §A — o cartão de decisão nasce onde a pergunta/gate chegou, dentro
+// do scroll do chat: em vez de rolar o `<main>` até o fim (que esconderia o
+// cartão do gate atrás do da pergunta, ou vice-versa), rola o elemento de
+// texto certo para o CENTRO da tela antes da foto — mesmo achador de
+// `rectPorTexto` (acima), só que chamando `scrollIntoView` em vez de medir.
+async function scrollParaTexto(win, texto) {
+  return win.webContents.executeJavaScript(
+    `(()=>{const t=${JSON.stringify(texto)};const e=[...document.querySelectorAll('button,span,div,p')].find(n=>n.children.length===0&&n.textContent.trim()===t);if(!e)return false;e.scrollIntoView({block:'center'});return true})()`
+  )
+}
 
 // G.13 §10 (docs/G13-PALCO-NO-USO-REAL.md §10): põe arquivo(s) de verdade no
 // `<input type="file" hidden>` sem diálogo nenhum — `DataTransfer`/`File` são
@@ -180,17 +190,77 @@ app.whenReady().then(async () => {
     await dormir(1200)
     await foto(win, `${cena}-palco`)
 
-    // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao
-    // vivo" do cabeçalho do chat — LED + "há mm:ss" + a frase da fase em
-    // curso + o pin. Força uma atividade com fase em-curso de verdade
-    // (`window.__mikoshiForcarFaseEmCurso`, duble-preload.js) para a foto
-    // não mostrar só o rótulo de status genérico ("ociosa").
+    // G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): os cartões de decisão
+    // no chat nascem sozinhos, sem clique nenhum — `App.tsx` já pede
+    // `perguntas-abertas`/`gates-do-plano` ao montar (mesmo antes de "abrir
+    // a Mikoshi": os hooks rodam com o palco fechado também), e o dublê
+    // responde com a pergunta do laboratório (3 opções da SPEC real —
+    // valores/como se define/ordenação) e o gate do plano da dkt.
     if (cena === 'trabalho') {
+      const achouPergunta = await scrollParaTexto(win, 'A ARQUITETA DO LABORATORIO PERGUNTA')
+      console.log('decisao:cartao-pergunta', achouPergunta)
+      if (achouPergunta) {
+        await dormir(300)
+        await foto(win, `${cena}-cartao-pergunta`)
+
+        const responder = await rectPorTexto(win, 'responder')
+        console.log('decisao:responder', responder)
+        if (responder) {
+          await clicar(win, responder.x + responder.w / 2, responder.y + responder.h / 2)
+          await dormir(500)
+          // O cartão recolhe ao responder (G.17 §A) e o chat rola sozinho
+          // para o fim (o `useEffect` de sempre em `App.tsx`) — sem isto a
+          // foto pegaria a base da conversa, não o selo "✓ respondido"
+          // recolhido. A opção pré-selecionada é a recomendada
+          // ('como se define', `duble-preload.js`).
+          const achouRespondido = await scrollParaTexto(win, '✓ respondido: como se define')
+          console.log('decisao:respondido-achado', achouRespondido)
+          await dormir(200)
+          await foto(win, `${cena}-cartao-pergunta-respondido`)
+        }
+      }
+
+      const achouGate = await scrollParaTexto(win, 'ver o plano')
+      console.log('decisao:cartao-gate', achouGate)
+      if (achouGate) {
+        await dormir(300)
+        await foto(win, `${cena}-cartao-gate`)
+      }
+
+      // Volta o chat para o fim — sem isto o resto do roteiro (rodapé,
+      // anexos) fotografaria com a rolagem ainda presa nos cartões acima.
       await win.webContents.executeJavaScript(
-        'window.__mikoshiForcarFaseEmCurso && window.__mikoshiForcarFaseEmCurso()'
+        `(() => { const m = document.querySelector('main'); if (m) m.scrollTop = m.scrollHeight })()`
       )
-      await dormir(1300) // o relógio da fase (useRelogioDeFase) soma pelo menos 1s antes da foto
-      await foto(win, `${cena}-cabecalho-ao-vivo`)
+      await dormir(200)
+    }
+
+    // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): a faixa "ao
+    // vivo" do cabeçalho do chat — LED + "há mm:ss" + a frase + o pin. G.17
+    // §D (docs/G17-DECISOES-NA-CONVERSA.md §D): a frase só fala da fase em
+    // curso com uma atividade SELECIONADA agora — seleciona 'laboratorio'
+    // (a que já nasce com uma fase `em-curso`, `duble-preload.js`), tira a
+    // foto, e desseleciona de novo (clicar na mesma linha recolhe, G.13 §6)
+    // para não atrapalhar o card de atividades recolhido que o resto do
+    // roteiro espera.
+    if (cena === 'trabalho') {
+      const linhaLabParaFaixa = await rectPorTexto(win, 'laboratorio')
+      console.log('cabecalho-ao-vivo:selecionar-laboratorio', linhaLabParaFaixa)
+      if (linhaLabParaFaixa) {
+        await clicar(
+          win,
+          linhaLabParaFaixa.x + linhaLabParaFaixa.w / 2,
+          linhaLabParaFaixa.y + linhaLabParaFaixa.h / 2
+        )
+        await dormir(1300) // o relógio da fase (useRelogioDeFase) soma pelo menos 1s antes da foto
+        await foto(win, `${cena}-cabecalho-ao-vivo`)
+        await clicar(
+          win,
+          linhaLabParaFaixa.x + linhaLabParaFaixa.w / 2,
+          linhaLabParaFaixa.y + linhaLabParaFaixa.h / 2
+        )
+        await dormir(300)
+      }
     }
 
     // O card de atividades (G.13 §6, docs/G13-PALCO-NO-USO-REAL.md §6):

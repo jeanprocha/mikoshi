@@ -37,6 +37,10 @@ const CANAL = {
   // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): não é soLocal — decidir o
   // plano pela tela vale pela mesa também, como as conversas.
   pedirGatesDoPlano: 'arquiteta:pedir-gates',
+  // G.17 §A: o par de pedirGatesDoPlano/decidirPlano para as perguntas
+  // comuns — mesmo molde dos dois vizinhos, vale pela mesa também.
+  pedirPerguntasAbertas: 'arquiteta:pedir-perguntas',
+  responderPergunta: 'arquiteta:responder-pergunta',
   decidirPlano: 'arquiteta:decidir-plano',
   pedirEspelhoTrabalho: 'trabalho:pedir-espelho',
   // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): idem — vale pela mesa.
@@ -257,6 +261,9 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
     pedirAtividadeAtiva: () => enviar(CANAL.pedirAtividadeAtiva),
     pedirAtividades: () => enviar(CANAL.pedirAtividades),
     pedirGatesDoPlano: () => enviar(CANAL.pedirGatesDoPlano),
+    pedirPerguntasAbertas: () => enviar(CANAL.pedirPerguntasAbertas),
+    responderPergunta: (apelido, id, resposta) =>
+      enviar(CANAL.responderPergunta, { apelido, id, ...resposta }),
     decidirPlano: (apelido, decisao, texto) =>
       enviar(CANAL.decidirPlano, { apelido, decisao, texto }),
     pedirEspelhoTrabalho: (apelido) => enviar(CANAL.pedirEspelhoTrabalho, apelido),

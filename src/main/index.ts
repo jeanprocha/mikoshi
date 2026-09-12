@@ -47,11 +47,22 @@ import { Lixeira } from './lixeira'
 import { MemoriaService } from './memoria'
 import { carregarPersona, frasesDeReconhecimento, sortearFrase } from './persona'
 import { EspeculacaoDeTurno, type ResultadoFinal } from './especulacao'
-import { CosturaDeFala, deveEmendarNoTurnoAnterior, pareceInacabada } from './costura'
+import {
+  CosturaDeFala,
+  deveEmendarNoTurnoAnterior,
+  mesclarContinuacao,
+  pareceInacabada
+} from './costura'
 import { decidirBackchannel } from './backchannel'
 import { PercepcaoService } from './percepcao'
 import { ProjetosService } from './projetos'
-import { TrabalhoService, turnoSinteticoDecisaoDoPlano, validarDecisaoDoPlano } from './trabalho'
+import {
+  TrabalhoService,
+  textoFinalDaRespostaPergunta,
+  turnoSinteticoDecisaoDoPlano,
+  turnoSinteticoRespostaPergunta,
+  validarDecisaoDoPlano
+} from './trabalho'
 import { ServicoSsh, definirServicoSshPadrao, fecharServicoSshPadrao } from './sshVps'
 import {
   canalDeFala,
@@ -966,6 +977,12 @@ const costura = new CosturaDeFala({
       auditoria.write('costura', { acao: motivo, pedacos, tamanho: texto.length })
     let final = texto
     let finalUrgente = urgente
+    // G.17 §B: quando emenda, o reenvio reaproveita o turnoId do turno
+    // cortado (ver o parâmetro novo de `enviarAoAgente`) — sem isto ele
+    // mintava um turnoId novo e a mesma pergunta virava DOIS turnos no log
+    // e na Ilha, nunca um só (o achado do 21:35:39/43 em
+    // docs/G17-DECISOES-NA-CONVERSA.md §B).
+    let turnoIdParaEnvio: string | undefined
     const anterior = ultimaEntregaAmbiente
     if (anterior) {
       const { geradas, ouvidas } = falaOuvida.consultar(anterior.turnoId)
@@ -981,8 +998,14 @@ const costura = new CosturaDeFala({
         // Ele continuou antes de ouvir qualquer coisa da resposta: ela era
         // para meia ideia. Corta e manda as duas frases juntas.
         cortar('fala')
-        final = `${anterior.texto} ${texto}`
+        // mesclarContinuacao (costura.ts, G.17 §B): concatena SÓ quando
+        // `texto` é de fato o pedaço novo — se a passada final do sidecar
+        // vier com a fala inteira de novo (comentário de `transcrever_parcial`
+        // final=True, voice/sidecar.py), `texto` já contém `anterior.texto`
+        // como prefixo e é usado como está, sem duplicar a frase.
+        final = mesclarContinuacao(anterior.texto, texto)
         finalUrgente = urgente || anterior.urgente
+        turnoIdParaEnvio = anterior.turnoId
         auditoria.write('costura', {
           acao: 'continuacao',
           tamanho: final.length,
@@ -992,8 +1015,12 @@ const costura = new CosturaDeFala({
       }
     }
     marcosVoz = { fimFalaEm: Date.now(), guardaMs }
-    emitToRenderer({ kind: 'voz-transcrito', texto })
-    enviarAoAgente(final, true, 'jean', finalUrgente)
+    // G.17 §B: manda o texto FINAL (emendado), não só o pedaço deste
+    // envio — sem isto a Ilha mostrava "E precisa de um comando..." sozinho,
+    // como se fosse a fala inteira, em vez da pergunta completa que de fato
+    // foi para o modelo.
+    emitToRenderer({ kind: 'voz-transcrito', texto: final })
+    enviarAoAgente(final, true, 'jean', finalUrgente, undefined, turnoIdParaEnvio)
     ultimaEntregaAmbiente = {
       texto: final,
       urgente: finalUrgente,
@@ -1325,7 +1352,17 @@ function enviarAoAgente(
   porVoz: boolean,
   origem: Origem = 'jean',
   urgente = false,
-  anexos?: Anexo[]
+  anexos?: Anexo[],
+  /**
+   * G.17 §B (docs/G17-DECISOES-NA-CONVERSA.md §B) — a continuação da costura
+   * (`cortar('fala')` + reenvio, ver o bloco "Costura" abaixo) chama de novo
+   * com o texto emendado; sem isto, este reenvio minerava um `turnoId` NOVO
+   * (`novoTurnoDeVoz()`) e o turno cortado a meio virava, no log e na Ilha,
+   * um segundo turno — a query real do Jean 21:35:39/43: "a resposta saiu em
+   * dois turnos". O id é o MESMO de quem foi cortado: mesma pergunta, dita
+   * em dois pedaços, é UM turno só, nunca dois.
+   */
+  turnoIdReaproveitado?: string
 ): void {
   turnoEmCurso = true
   ferramentaNesteTurno = false
@@ -1334,8 +1371,11 @@ function enviarAoAgente(
   // G.15 (0) (docs/G15-VELOCIDADE-DA-COMUNICACAO.md §7): o `turnoId` que
   // faltava para correlacionar `turno`/`uso-contexto`/`roteador`/`turn-result`
   // do MESMO turno no log — reaproveitado de `novoTurnoDeVoz()` (já existia,
-  // já é único por turno; §0.3.2 pede não criar um segundo id).
-  const turnoId = novoTurnoDeVoz()
+  // já é único por turno; §0.3.2 pede não criar um segundo id). G.17 §B: o
+  // reenvio da continuação passa o id de quem foi cortado em vez de mintar
+  // um novo (ver o parâmetro acima).
+  const turnoId = turnoIdReaproveitado ?? novoTurnoDeVoz()
+  if (turnoIdReaproveitado) turnoDeVozAtual = turnoIdReaproveitado
   const textoParaRegistro = texto + resumoDeAnexos(anexos)
   mensagemDoTurno = origem === 'jean' ? textoParaRegistro : ''
   turnoAtualPorVoz = porVoz
@@ -1505,18 +1545,24 @@ app.whenReady().then(async () => {
       // para o chat, e o texto por extenso vai para a aba AVISOS logo
       // abaixo, que já existe para isto.
       emitToRenderer({ kind: 'nota', texto: frase })
+      // G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): AVISOS vira uma LINHA
+      // por evento, sem o texto da pergunta/plano — quem mostra o texto por
+      // extenso é o cartão de decisão (Agente B), aberto pela chave "abrir"
+      // desta linha. `acao`/`perguntaId`/`slug` são o que a tela usa para
+      // achar o cartão certo sem casar por texto.
       emitToRenderer({
         kind: 'aviso',
         tipo: 'arquiteta',
-        texto: pergunta.texto.slice(0, 4000),
+        texto: `a arquiteta do ${apelido} ${pergunta.tipo === 'gate-plano' ? 'quer o seu ok no plano' : 'tem uma pergunta'}`,
         apelido,
         em: Date.now(),
-        // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o gate do plano ganha
-        // a chave "ver o plano" no card AVISOS — as outras perguntas não têm
-        // um PLAN.md para abrir.
-        ...(pergunta.tipo === 'gate-plano' ? { acao: 'gate-plano' as const } : {})
+        acao: pergunta.tipo === 'gate-plano' ? ('gate-plano' as const) : ('pergunta' as const),
+        perguntaId: pergunta.id,
+        ...(pergunta.slug ? { slug: pergunta.slug } : {})
       })
-      abrirChat()
+      // G.17 §A: "nada abre a tela sozinha" (decisão do Jean, 2026-09-11) —
+      // `abrirChat()` SAIU daqui. Fica a frase falada (abaixo), o sino desta
+      // linha em AVISOS e o cartão esperando; quem decide olhar agora é ele.
       // G.15 (d) item 2: fala na hora, ou represa para quando o discreto
       // acabar — a MESMA régua dos lembretes (`onMudancaDiscreto`/
       // `falarRepresados`, mais abaixo). `falar()` confere `mudo` por conta
@@ -1586,16 +1632,30 @@ ${aviso.texto}`,
       // `executar_fases`): o banco fixo cobre.
       const frase = aviso.frase ?? sortearFraseDoBanco(aviso.tipo, apelido)
       emitToRenderer({ kind: 'nota', texto: frase })
-      // O texto completo (o que ela escreveu de verdade) vai para a aba
-      // AVISOS — mesma régua do `aoPerguntar` acima.
-      emitToRenderer({
-        kind: 'aviso',
-        tipo: 'arquiteta',
-        texto: aviso.texto.slice(0, 4000),
-        apelido,
-        em: Date.now()
-      })
-      abrirChat()
+      // G.17 §A: mesma linha curta do `aoPerguntar` acima, em vez do texto
+      // completo — só `concluida` ganha `acao` (as outras três ainda não têm
+      // cartão nem chave própria na tela).
+      {
+        const titulo = aviso.atividade?.titulo
+        const resumo =
+          aviso.tipo === 'concluida'
+            ? `concluiu${titulo ? `: ${titulo}` : ''}`
+            : aviso.tipo === 'cancelada'
+              ? `cancelou${titulo ? `: ${titulo}` : ''}`
+              : aviso.tipo === 'conflito'
+                ? `deu conflito no merge${titulo ? ` — ${titulo}` : ''}`
+                : `está parada sem progresso${titulo ? ` — ${titulo}` : ''}` // 'parada'
+        emitToRenderer({
+          kind: 'aviso',
+          tipo: 'arquiteta',
+          texto: `a arquiteta do ${apelido} ${resumo}`,
+          apelido,
+          em: Date.now(),
+          ...(aviso.tipo === 'concluida' ? { acao: 'concluida' as const } : {}),
+          ...(aviso.atividade?.slug ? { slug: aviso.atividade.slug } : {})
+        })
+      }
+      // G.17 §A: idem `aoPerguntar` — `abrirChat()` SAIU daqui também.
       const represada = canalDeFala(contexto?.discreto ?? false) === 'represar'
       // G.16 §5, salto 6 (o lado do aviso — concluída/cancelada/parada/
       // conflito): mesmo campo do `aoPerguntar` acima, aqui sem `pergunta.em`
@@ -2318,6 +2378,14 @@ ${aviso.texto}`,
       trabalho.emitirGates()
     },
 
+    // G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): o irmão de
+    // 'arquiteta:pedir-gates' para as perguntas COMUNS — hidrata a tela com
+    // os cartões de decisão abertos ao abrir o palco. Vale pela mesa também,
+    // mesmo motivo do gate do plano.
+    'arquiteta:pedir-perguntas': () => {
+      trabalho.emitirPerguntas()
+    },
+
     // G.13 §9: o Jean decide o gate do plano PELA TELA — o MESMO depósito
     // que a ferramenta `responder_a_arquiteta` (ferramentas.ts) faz quando
     // ele decide pela conversa: mesma busca de pergunta (`perguntaEmAberto`
@@ -2396,6 +2464,88 @@ ${aviso.texto}`,
           apelido,
           ok: false,
           erro: `não consegui entregar a decisão à arquiteta: ${String(err)}`
+        })
+      }
+    },
+
+    // G.17 §A: o Jean responde uma pergunta COMUM (não o gate) PELA TELA —
+    // o MESMO depósito que `responder_a_arquiteta` (ferramentas.ts) usa pela
+    // conversa. Payload `{ apelido, id, opcao?, texto }`: `opcao` é o rótulo
+    // do botão escolhido (ausente quando ele só escreveu no campo "outro").
+    // Não é só-local (CANAIS_SO_LOCAIS abaixo não integra) — vale pela mesa
+    // também, mesmo motivo do gate do plano.
+    'arquiteta:responder-pergunta': async (payload) => {
+      const { apelido, id, opcao, texto } = (payload ?? {}) as {
+        apelido?: string
+        id?: string
+        opcao?: string
+        texto?: string
+      }
+      if (typeof apelido !== 'string' || !apelido) return
+      if (typeof id !== 'string' || !id) return
+      const projeto = projetos.obter(apelido)
+      if (!projeto) return
+
+      const pendente =
+        trabalho.perguntaEmAberto(apelido) ?? (await trabalho.perguntaPendente(projeto))
+      // O id PRECISA bater com a pergunta aberta — sem isto, uma resposta
+      // atrasada (o cartão ficou aberto numa aba velha) poderia depositar
+      // texto numa pergunta NOVA que o Jean nunca viu.
+      if (!pendente || pendente.tipo !== 'pergunta' || pendente.id !== id) {
+        emitToRenderer({
+          kind: 'pergunta-respondida',
+          apelido,
+          id,
+          ok: false,
+          erro: 'a arquiteta não está esperando esta pergunta'
+        })
+        return
+      }
+
+      const validado = textoFinalDaRespostaPergunta(pendente, opcao, texto ?? '')
+      if (!validado.ok) {
+        emitToRenderer({ kind: 'pergunta-respondida', apelido, id, ok: false, erro: validado.erro })
+        return
+      }
+      const { textoFinal } = validado
+
+      try {
+        await trabalho.responderArquiteta(projeto, { id, texto: textoFinal })
+        // Marca ANTES do eco da VPS chegar — mesmo motivo de
+        // 'arquiteta:decidir-plano' acima: impede `responder_a_arquiteta` de
+        // depositar de novo por cima se o modelo chamar a ferramenta na
+        // janela entre o depósito e o eco.
+        trabalho.marcarDecididoPelaTela(apelido, id)
+        trabalho.emitirPerguntas()
+        auditoria.write('pergunta-respondida-na-tela', {
+          apelido,
+          id,
+          opcao: !!opcao,
+          tamanhoTexto: textoFinal.length
+        })
+        // G.17 §H: o mesmo `fluxo-decisao` do gate, com `tipo: 'pergunta'` em
+        // vez de `decisao` (uma pergunta comum não tem aprovar/reprovar) —
+        // não entra no checklist de gate do validador, só na tabela (a).
+        auditoria.write('fluxo-decisao', {
+          apelido,
+          tipo: 'pergunta',
+          tamanhoComentario: textoFinal.length,
+          atrasoDesdePerguntaMs: pendente.em ? Date.now() - Date.parse(pendente.em) : null,
+          via: 'tela'
+        })
+        void trabalho.sincronizarAtividadesVivas(apelido)
+        emitToRenderer({ kind: 'pergunta-respondida', apelido, id, ok: true })
+        // Um turno sintético, do MESMO jeito que 'arquiteta:decidir-plano' —
+        // sem `abrirChat()`, pelo mesmo motivo: o Jean já está olhando o
+        // cartão que acabou de responder.
+        enviarAoAgente(turnoSinteticoRespostaPergunta(apelido, textoFinal), false, 'arquiteta')
+      } catch (err) {
+        emitToRenderer({
+          kind: 'pergunta-respondida',
+          apelido,
+          id,
+          ok: false,
+          erro: `não consegui entregar a resposta à arquiteta: ${String(err)}`
         })
       }
     },

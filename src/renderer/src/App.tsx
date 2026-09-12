@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Anexo, ConversaResumo, ItemDeHistorico, ToolRequest } from '../../shared/types'
 import { categoriaDoDocumento, iconeDaCategoria } from '../../shared/documentos'
 import { categoriaDoAnexo, formatarTamanho, validarAnexos } from '../../shared/anexos'
 import type { MikoshiRuntime } from './ilha/useMikoshiRuntime'
 import { useTransporte } from './transporte/useTransporte'
 import ToolCard from './components/ToolCard'
+import CartaoDecisao, { type ItemDecisao } from './components/CartaoDecisao'
 import Markdown from './components/Markdown'
+import { usePerguntasAbertas } from './ilha/perguntas/usePerguntasAbertas'
+import { useGatesDoPlano } from './ilha/plano/useGatesDoPlano'
+import { ContextoFocoChat, type AlvoFocoChat } from './ilha/perguntas/contextoFocoChat'
 import {
   IconeAjustes,
   IconeAnexar,
@@ -75,6 +79,14 @@ type ChatItem =
       em: number
     }
   | { id: number; kind: 'note'; text: string; error?: boolean; em: number | null }
+  /**
+   * G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): o cartão de decisão —
+   * `chave` (`pergunta:<apelido>:<id>` ou `gate:<apelido>`) é a chave de
+   * dedupe usada pelos dois `useEffect`s que hidratam esta lista a partir
+   * de `usePerguntasAbertas`/`useGatesDoPlano` (ver mais abaixo); o resto
+   * dos campos é `ItemDecisao` (`components/CartaoDecisao.tsx`).
+   */
+  | ({ id: number; kind: 'decisao'; chave: string; em: number } & ItemDecisao)
 
 let nextId = 1
 
@@ -118,6 +130,13 @@ function formatarDiaHora(em: number | null): string {
  * conversa na lista (item 7): perto o bastante para contar em minutos/horas,
  * longe o bastante para virar a mesma leitura dia+hora do resto do chat.
  */
+/** `PerguntaAberta.em`/`GateDoPlano.em` (ISO, opcional) → epoch ms — sem data válida, "agora" (nunca inventa uma hora passada). */
+function emNumerico(em?: string): number {
+  if (!em) return Date.now()
+  const t = Date.parse(em)
+  return Number.isNaN(t) ? Date.now() : t
+}
+
 function haQuanto(em: number): string {
   const diffMin = Math.floor((Date.now() - em) / 60_000)
   if (diffMin < 1) return 'agora'
@@ -330,6 +349,116 @@ function App({
   const cardRef = useRef<HTMLDivElement>(null)
   const [larguraCard, setLarguraCard] = useState(0)
   const palcoDock = usePalcoRedimensionavel()
+
+  // --- G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): os cartões de decisão
+  // no chat — perguntas e gates do plano da Arquiteta. Instâncias PRÓPRIAS
+  // de `usePerguntasAbertas`/`useGatesDoPlano` (sem Context: o território
+  // deste agente em `Ilha.tsx`/`Mesa.tsx` é só a faixa "ao vivo", §D — ver o
+  // comentário de `usePerguntasAbertas.ts`). Ilha e mesa montam `App` uma
+  // vez cada, então isto não duplica pedido nenhum além do que já seria um
+  // por hospedeiro — os dois lados escutam o MESMO evento do main. ---
+  const perguntasAbertas = usePerguntasAbertas()
+  const gatesDoPlano = useGatesDoPlano()
+  /** As `chave`s (dedupe) já viradas item na última passada de cada efeito — não é histórico completo: um gate reaberto para o MESMO apelido depois de decidido vira um cartão NOVO (ver os dois efeitos abaixo). */
+  const perguntasVistasRef = useRef<Set<string>>(new Set())
+  const gatesVistosRef = useRef<Set<string>>(new Set())
+  /** Onde cada cartão de decisão está no DOM agora — `focarNoChat` rola/destaca por aqui quando a aba AVISOS manda "abrir". */
+  const decisaoRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+  const [destacadoId, setDestacadoId] = useState<number | null>(null)
+
+  useEffect(() => {
+    const atuais = new Set(perguntasAbertas.perguntas.map((p) => `pergunta:${p.apelido}:${p.id}`))
+    const novas = perguntasAbertas.perguntas.filter(
+      (p) => !perguntasVistasRef.current.has(`pergunta:${p.apelido}:${p.id}`)
+    )
+    if (novas.length > 0) {
+      setItems((prev) => [
+        ...prev,
+        ...novas.map((p) => ({
+          id: nextId++,
+          kind: 'decisao' as const,
+          tipo: 'pergunta' as const,
+          chave: `pergunta:${p.apelido}:${p.id}`,
+          apelido: p.apelido,
+          dados: p,
+          aberta: true,
+          em: emNumerico(p.em)
+        }))
+      ])
+    }
+    // Sumiu da lista sem que ESTE cartão tivesse mandado a resposta — o
+    // Jean respondeu por voz; `CartaoDecisao` decide a frase, aqui só
+    // desliga `aberta`.
+    setItems((prev) =>
+      prev.map((item) =>
+        item.kind === 'decisao' && item.tipo === 'pergunta' && item.aberta && !atuais.has(item.chave)
+          ? { ...item, aberta: false }
+          : item
+      )
+    )
+    perguntasVistasRef.current = atuais
+  }, [perguntasAbertas.perguntas])
+
+  useEffect(() => {
+    const atuais = new Set(gatesDoPlano.gates.map((g) => `gate:${g.apelido}`))
+    const novos = gatesDoPlano.gates.filter((g) => !gatesVistosRef.current.has(`gate:${g.apelido}`))
+    if (novos.length > 0) {
+      setItems((prev) => [
+        ...prev,
+        ...novos.map((g) => ({
+          id: nextId++,
+          kind: 'decisao' as const,
+          tipo: 'gate-plano' as const,
+          chave: `gate:${g.apelido}`,
+          apelido: g.apelido,
+          dados: g,
+          aberta: true,
+          em: emNumerico(g.em)
+        }))
+      ])
+    }
+    setItems((prev) =>
+      prev.map((item) =>
+        item.kind === 'decisao' && item.tipo === 'gate-plano' && item.aberta && !atuais.has(item.chave)
+          ? { ...item, aberta: false }
+          : item
+      )
+    )
+    gatesVistosRef.current = atuais
+  }, [gatesDoPlano.gates])
+
+  /**
+   * G.17 §A — a chave `abrir` de um aviso (`PainelAvisos.tsx`, via
+   * `ContextoFocoChat`) chega aqui: fecha a dock sempre, e para
+   * pergunta/gate rola até o cartão certo e o destaca por 1s. `concluida`
+   * não tem para onde rolar por este agente (a LINHA DO TEMPO é território
+   * combinado de `Ilha.tsx`/`Mesa.tsx`, só a faixa "ao vivo" aqui) — o
+   * fechar a dock já é o fallback descrito em `contextoFocoChat.ts`.
+   */
+  // `useCallback` (não uma função solta): é o valor de um Context.Provider
+  // logo abaixo (`ContextoFocoChat`) — sem isto, o linter do React Compiler
+  // (`react-hooks/purity`) não consegue provar que o `Date.now()` de dentro
+  // de `definirAbaDock` (chamado daqui) nunca roda DURANTE o render, só em
+  // resposta a um clique (o mesmo `definirAbaDock` já é chamado por outros
+  // handlers/efeitos sem essa reclamação — só a referência crua virando
+  // `value` de um Provider é que confundia a análise estática).
+  const focarNoChat = useCallback(
+    (alvo: AlvoFocoChat): void => {
+      definirAbaDock(null)
+      if (alvo.tipo === 'concluida') return
+      const prefixo = alvo.tipo === 'pergunta' ? `pergunta:${alvo.apelido}:` : `gate:${alvo.apelido}`
+      // O mais recente primeiro: se já havia uma decidida e outra abriu
+      // depois para o MESMO apelido, é a nova que importa.
+      const item = [...items]
+        .reverse()
+        .find((i) => i.kind === 'decisao' && i.chave.startsWith(prefixo))
+      if (!item) return
+      decisaoRefs.current.get(item.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setDestacadoId(item.id)
+      setTimeout(() => setDestacadoId((atual) => (atual === item.id ? null : atual)), 1000)
+    },
+    [items]
+  )
 
   // --- Conversas (G.13 item 7, docs/G13-PALCO-NO-USO-REAL.md §Onda 3) ---
   const [conversas, setConversas] = useState<ConversaResumo[]>([])
@@ -766,10 +895,16 @@ function App({
   const larguraDockAlvo = abaDock === 'terminal' ? larguraDockTerminal : larguraDockPersistida
 
   return (
-    <div
-      ref={cardRef}
-      className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden"
-    >
+    // G.17 §A: `PainelAvisos` (via `dock.avisos.conteudo`) nasce em
+    // `Ilha.tsx` mas só entra na árvore aqui dentro (o mesmo truque de
+    // `ContextoAbrirDocumento`/`ContextoPlano`) — o Provider mora neste
+    // componente porque só ele sabe rolar/destacar o próprio chat (ver
+    // `contextoFocoChat.ts`).
+    <ContextoFocoChat.Provider value={focarNoChat}>
+      <div
+        ref={cardRef}
+        className="mk-painel mikoshi-materializar flex h-full w-full flex-col overflow-hidden"
+      >
       {/* G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1/2): a
           identidade (MIKOSHI) e o estado que este painel ainda avisa sozinho
           (pendência), a faixa "ao vivo" (LED de status + há mm:ss + frase +
@@ -1168,6 +1303,22 @@ function App({
                             {item.text}
                           </p>
                         )
+                      case 'decisao':
+                        // G.17 §A: nasce onde a pergunta/gate chegou, não é
+                        // sticky — só a `ref` para `focarNoChat` (acima)
+                        // achar este nó quando a aba AVISOS mandar "abrir".
+                        return (
+                          <div
+                            key={item.id}
+                            ref={(el) => {
+                              if (el) decisaoRefs.current.set(item.id, el)
+                              else decisaoRefs.current.delete(item.id)
+                            }}
+                            className="mikoshi-materializar"
+                          >
+                            <CartaoDecisao item={item} destacado={item.id === destacadoId} />
+                          </div>
+                        )
                     }
                   })}
 
@@ -1371,7 +1522,8 @@ function App({
           </div>
         </aside>
       </div>
-    </div>
+      </div>
+    </ContextoFocoChat.Provider>
   )
 }
 

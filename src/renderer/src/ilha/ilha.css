@@ -497,10 +497,29 @@ button.cabine-miniatura-moldura {
   color: var(--mk-rotulo);
 }
 
+/* G.17 §G (docs/G17-DECISOES-NA-CONVERSA.md §G) — mais de 8 pontos quebra em
+   duas fileiras de tamanho igual (`TrilhaDeFases.tsx`); com 8 ou menos,
+   `.ilha-trilha-fileiras` só tem UMA `.ilha-trilha-fileira` dentro e este
+   nível não aparece na tela — é só o encanamento da grade. */
+.ilha-trilha-fileiras {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* Cada fileira: a própria linha fina + a própria fileira de nomes embaixo —
+   um par independente, para a linha nunca atravessar de uma fileira para a
+   outra ("a linha fina continua contínua em cada fileira", G.17 §G). */
+.ilha-trilha-fileira {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* A linha fina + os pontos: cada ponto é uma coluna de largura igual
    (`flex: 1 1 0`, a mesma estrutura da fileira de nomes abaixo), para o
    ponto e o nome ficarem centralizados um sobre o outro qualquer que seja
-   o número de pontos. */
+   o número de pontos. Começa alinhada à esquerda por construção — é um
+   `flex` comum, sem `justify-content` que a empurraria para o centro. */
 .ilha-trilha-linha {
   position: relative;
   display: flex;
@@ -524,48 +543,80 @@ button.cabine-miniatura-moldura {
   align-items: center;
   justify-content: center;
 }
-/* O ponto: círculo de 12px sobre a linha — concluído verde (glow de 8px, o
-   mesmo do LED), em curso dourado pulsando, pendente apagado (Ferro sobre
-   borda de painel). Nunca a forma de um controle comum (DESIGN.md Shapes) —
-   só o de PLANO ganha `<button>`, quando dá para abrir o PLAN.md (G.13 §9). */
+/* O ponto: círculo de 16px sobre a linha (G.17 §G: cresceu de 12px para
+   caber o número/letra dentro, mono 10px — a escala serigrafada, não a do
+   pin). Concluído verde (glow de 8px, o mesmo do LED); em curso dourado
+   pulsando; esperando você (o ponto PLANO em `aguardando-ok`) laranja
+   pulsando — a mesma categoria de "esperando você" da linha e do LED do
+   card; pendente apagado (Ferro sobre borda de painel). Nunca a forma de um
+   controle comum (DESIGN.md Shapes) — só o de PLANO ganha `<button>`,
+   quando dá para abrir o PLAN.md (G.13 §9). */
 .ilha-trilha-ponto {
   position: relative;
-  width: 12px;
-  height: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border-radius: 50%;
   background: var(--mk-ferro);
   border: 1px solid var(--mk-painel-borda);
   cursor: default;
+  font-family: var(--mk-dado);
+  font-size: 10px;
+  line-height: 1;
+  /* Sobre o fundo escuro (pendente), o número lê em Cinza Rótulo — sobre um
+     preenchimento aceso (ok/curso/aguardando), lê em Vazio (quase preto),
+     abaixo. */
+  color: var(--mk-rotulo);
 }
 .ilha-trilha-ponto-ok {
   background: var(--mk-verde);
   border-color: var(--mk-verde);
   box-shadow: 0 0 8px rgba(52, 209, 123, 0.8);
+  color: var(--mk-vazio);
 }
 .ilha-trilha-ponto-curso {
   background: var(--mk-dourado);
   border-color: var(--mk-dourado);
   box-shadow: 0 0 8px rgba(242, 201, 76, 0.8);
+  color: var(--mk-vazio);
+  animation: ilha-respirar 2s ease-in-out infinite;
+}
+/* G.17 §E: o ponto PLANO em `aguardando-ok` — "esperando você", não "em
+   curso" (o dourado fica só para o que está de fato em progresso agora). */
+.ilha-trilha-ponto-aguardando {
+  background: var(--mk-laranja);
+  border-color: var(--mk-laranja);
+  box-shadow: 0 0 8px rgba(255, 129, 48, 0.8);
+  color: var(--mk-vazio);
   animation: ilha-respirar 2s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ilha-trilha-ponto-curso {
+  .ilha-trilha-ponto-curso,
+  .ilha-trilha-ponto-aguardando {
     animation: none;
   }
 }
 .ilha-trilha-ponto-clicavel {
   cursor: pointer;
 }
+/* Hoje só o ponto PLANO clicável existe, e ele é sempre `aguardando`
+   (laranja) — o anel de foco/hover acompanha essa cor (era dourado antes do
+   G.17 §E, quando o próprio ponto ainda era `curso`). */
 .ilha-trilha-ponto-clicavel:hover,
 .ilha-trilha-ponto-clicavel:focus-visible {
   box-shadow:
-    0 0 8px rgba(242, 201, 76, 0.8),
+    0 0 8px rgba(255, 129, 48, 0.8),
     0 0 0 2px var(--mk-ciano);
 }
 
 /* A fileira de nomes, embaixo dos pontos — mesma estrutura de colunas
-   iguais; o em curso ganha a cor dourada (o mesmo tema da fileira antiga). */
+   iguais. G.17 §G: só é RENDERIZADA (o texto, não a coluna) para S, P, o
+   ponto em curso/aguardando e o ponto sob o mouse (`TrilhaDeFases.tsx#
+   mostraNome`) — os outros ficam com a coluna vazia, do mesmo tamanho, para
+   o alinhamento com a linha de pontos acima nunca quebrar. */
 .ilha-trilha-nomes {
   display: flex;
 }
@@ -579,6 +630,9 @@ button.cabine-miniatura-moldura {
 }
 .ilha-trilha-nome-curso {
   color: var(--mk-dourado);
+}
+.ilha-trilha-nome-aguardando {
+  color: var(--mk-laranja);
 }
 /* Tentativa > 1 (G.14 §3): um pequeno "v2" ao lado do nome. */
 .ilha-trilha-versao {

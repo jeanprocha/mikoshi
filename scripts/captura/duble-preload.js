@@ -16,6 +16,13 @@
   // `trabalho-dock-configuracao.png` (travado) e `vazia-dock-configuracao.png`
   // (livre).
   const modeloTravadoPorEnv = new URLSearchParams(location.search).get('travado') === 'modelo'
+  // G.17 §G (docs/G17-DECISOES-NA-CONVERSA.md §G) — `?trilha=N` acrescenta
+  // UMA atividade sintética de N fases à lista (`atividadesLista`, abaixo),
+  // só para provar a trilha quebrando em duas fileiras com muitos pontos
+  // (captura dedicada, `capturar-trilha.cjs`). Sem o parâmetro, a lista
+  // continua exatamente a de sempre — nenhuma foto que os outros agentes já
+  // tiram da cena 'trabalho' muda.
+  const parametroFases = new URLSearchParams(location.search).get('trilha')
   let preferenciasAtuais = {
     versao: 1,
     modelo: modeloTravadoPorEnv ? 'sonnet' : 'auto',
@@ -37,6 +44,34 @@
   const SESSAO_ARQUITETA_DKT = 'aeb82a7d-1c41-4745-ae89-2a9bd58f25e6'
   let dktAssumida = false
   const RAIZ_ATIVIDADES = '/home/jean/atividades'
+
+  // G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): a pergunta do laboratório
+  // — as TRÊS opções são as da SPEC real do teste do laboratório (G16,
+  // docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md: três níveis de prioridade,
+  // "sem prioridade conta como média", `--por prioridade` ordenando da mais
+  // alta para a mais baixa) — aqui como os TRÊS ASPECTOS que a Arquiteta
+  // ainda precisa fechar com o Jean antes de escrever a fase, não o texto
+  // literal da SPEC. `perguntaAberta` (mutável) vira `null` depois de
+  // respondida — é o que `pedirPerguntasAbertas`/`responderPergunta` leem.
+  let perguntaAberta = {
+    apelido: 'laboratorio',
+    id: 'pergunta-prioridade-1',
+    texto:
+      'Antes de escrever a fase de prioridade, um ponto que a SPEC não deixou claro: o que acontece quando o item não tem prioridade nenhuma definida?',
+    opcoes: [
+      { rotulo: 'valores', porque: 'trata como se fosse "baixa" — a mais neutra das três' },
+      {
+        rotulo: 'como se define',
+        porque: 'obriga escolher alta, média ou baixa ao criar o item — nunca fica em branco'
+      },
+      {
+        rotulo: 'ordenação',
+        porque: 'deixa em branco e ordena por último, depois das três prioridades'
+      }
+    ],
+    recomendacao: 'como se define',
+    em: new Date().toISOString()
+  }
 
   function entradasDocumento() {
     return [
@@ -133,6 +168,26 @@
     // a barra de decisão (VisualizadorDocumento) leem daqui.
     pedirGatesDoPlano: () =>
       emitir({ kind: 'gates-do-plano', gates: cena === 'trabalho' ? [gateDoPlano()] : [] }),
+    // G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A) — o cartão de decisão do
+    // chat: `perguntaAberta` (mutável, declarada acima) é a pergunta do
+    // laboratório, até `responderPergunta` a "consumir". `null` depois de
+    // respondida — a próxima `perguntas-abertas` já sai sem ela, o mesmo
+    // desenho de `pedirGatesDoPlano`/`decidirPlano` (G.13 §9).
+    pedirPerguntasAbertas: () =>
+      emitir({
+        kind: 'perguntas-abertas',
+        perguntas: cena === 'trabalho' && perguntaAberta ? [perguntaAberta] : []
+      }),
+    responderPergunta: (apelido, id, resposta) => {
+      console.info('[stub] responderPergunta', apelido, id, resposta)
+      if (!perguntaAberta || perguntaAberta.apelido !== apelido || perguntaAberta.id !== id) {
+        emitir({ kind: 'pergunta-respondida', apelido, id, ok: false, erro: 'pergunta não encontrada' })
+        return
+      }
+      perguntaAberta = null
+      emitir({ kind: 'pergunta-respondida', apelido, id, ok: true })
+      emitir({ kind: 'perguntas-abertas', perguntas: [] })
+    },
     decidirPlano: (apelido, decisao, texto) => {
       console.info('[stub] decidirPlano', apelido, decisao, texto)
       emitir({ kind: 'plano-decidido', apelido, ok: true })
@@ -223,7 +278,14 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
         return
       }
       if (nome === 'PLAN.md') {
-        const texto = '# Plano\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n3. migrar e medir de novo\n4. revisão\n5. consolidar\n'
+        // G.17 §C (docs/G17-DECISOES-NA-CONVERSA.md §C): quatro cabeçalhos
+        // datados de verdade — v1, revisão, aprovado e uma fase acrescentada
+        // — para a captura `trabalho-plano-versoes.png` provar o seletor de
+        // versões (`DocMarkdown.tsx`) com mais de uma chave. Compacto de
+        // propósito (o PLAN.md real do laboratório tem 1126 linhas) — só o
+        // bastante para cada versão ter uma fatia diferente para mostrar.
+        const texto =
+          '## Plano (00:38)\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n\n## Plano — revisão (00:44)\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n3. migrar e medir de novo\n\n## Plano aprovado pelo Jean (00:49)\n\n1. medir a consulta em homologação\n2. criar índice em `pedidos.cliente_id`\n3. migrar e medir de novo\n4. revisão\n5. consolidar\n\n## Fase acrescentada durante a execução (00:58)\n\n6. medir de novo com o índice novo em produção\n'
         emitir({ kind: 'vps-documento', caminho, nome, tamanho: texto.length, base64: btoa(unescape(encodeURIComponent(texto))) })
         return
       }
@@ -375,12 +437,56 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
     }
   }
 
+  // G.17 §G: uma atividade sintética com `quantidade` fases — metade (e um
+  // pouco) já feita, uma em curso bem no meio, o resto pendente —, só para
+  // a trilha ter algo variado para desenhar com 3/8/12 pontos de fase (mais
+  // S e P: 5/10/14 pontos no total). Nomes de verdade, não "fase 1"/"fase
+  // 2" — o teste quer provar que NOMES não se encavalam, e um nome de
+  // verdade tem tamanho de verdade.
+  const NOMES_DE_FASE = [
+    'medir',
+    'índice',
+    'migrar',
+    'revisão',
+    'consolidar',
+    'testar',
+    'documentar',
+    'revisão de testes',
+    'otimizar',
+    'validar',
+    'publicar',
+    'encerrar'
+  ]
+  function atividadeComFasesDeTeste(quantidade) {
+    const numeroEmCurso = Math.ceil(quantidade / 2)
+    const fases = []
+    for (let i = 1; i <= quantidade; i++) {
+      fases.push({
+        numero: i,
+        nome: NOMES_DE_FASE[(i - 1) % NOMES_DE_FASE.length],
+        estado: i < numeroEmCurso ? 'ok' : i === numeroEmCurso ? 'em-curso' : 'pendente',
+        tentativa: 1
+      })
+    }
+    return {
+      projeto: 'trilha-teste',
+      titulo: `atividade sintética de ${quantidade} fases (G.17 §G)`,
+      estado: 'executando',
+      ambiente: 'homolog',
+      fases
+    }
+  }
+
   // G.13 §6: a lista de `pedirAtividades` — dkt no gate do plano (a mesma
   // de `atividade()`, "esperando o seu ok") e laboratorio rodando uma fase,
-  // para o card mostrar as duas cores de LED (laranja/dourado) e a fileira
-  // expandida ter algo em curso de verdade quando selecionada.
+  // para o card mostrar as duas cores de LED (ciano trabalhando/laranja
+  // esperando você, G.17 §E) e a fileira expandida ter algo em curso de
+  // verdade quando selecionada. `?trilha=N` (G.17 §G) acrescenta a terceira,
+  // sintética, só para a captura dedicada da trilha de muitas fases.
   function atividadesLista() {
-    return [atividade(), laboratorioEmCurso()]
+    const lista = [atividade(), laboratorioEmCurso()]
+    if (parametroFases) lista.push(atividadeComFasesDeTeste(Number(parametroFases)))
+    return lista
   }
 
   // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): chamado pela
@@ -518,9 +624,21 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
       texto: 'A Arquiteta perguntou: posso migrar o índice em homologação?',
       apelido: 'dkt',
       em: Date.now(),
-      // G.13 §9: prova a chave fantasma "ver o plano" em AVISOS — o mesmo
-      // gate de `gateDoPlano()`, achado pelo apelido 'dkt'.
+      // G.13 §9 + G.17 §A: a chave `abrir` em AVISOS — rola até o cartão do
+      // gate no chat (`CartaoDecisao.tsx`), achado pelo apelido 'dkt'.
       acao: 'gate-plano'
+    })
+    // G.17 §A: o segundo tipo de `acao` em AVISOS — `abrir` aqui rola até o
+    // cartão da PERGUNTA (não o gate), achado pelo apelido 'laboratorio'
+    // (`perguntaAberta`, acima) — prova as duas linhas curtas com "abrir"
+    // lado a lado em `trabalho-dock-avisos.png`.
+    emitir({
+      kind: 'aviso',
+      tipo: 'arquiteta',
+      texto: 'A Arquiteta do laboratório tem uma pergunta',
+      apelido: 'laboratorio',
+      em: Date.now(),
+      acao: 'pergunta'
     })
     emitir({ kind: 'nota', texto: 'cópia guardada de agent.ts' })
     emitir({ kind: 'nota', texto: '🧹 nova conversa' })

@@ -70,6 +70,8 @@
     "test:fim-de-turno": "node scripts/testar-fim-de-turno.mjs",
     "test:especulacao": "node scripts/testar-especulacao.mjs",
     "test:costura": "node scripts/testar-costura.mjs",
+    "test:continuacao": "node scripts/testar-continuacao.mjs",
+    "test:turno": "node scripts/testar-turno.mjs",
     "test:vez": "node scripts/testar-vez.mjs",
     "test:backchannel": "node scripts/testar-backchannel.mjs",
     "test:metodologia": "node scripts/testar-metodologia.mjs",
