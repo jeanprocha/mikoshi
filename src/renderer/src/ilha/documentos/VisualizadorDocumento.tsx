@@ -48,17 +48,20 @@ type EstadoDownload =
 function ConteudoPorCategoria({
   categoria,
   nome,
+  caminho,
   tamanho,
   base64
 }: {
   categoria: CategoriaDocumento
   nome: string
+  /** G.17 §C — só o `markdown` usa: é a chave do cache de versões (`cacheVersoes.ts`) e o reset do seletor ao trocar de aba. */
+  caminho: string
   tamanho: number
   base64: string
 }): React.JSX.Element {
   switch (categoria) {
     case 'markdown':
-      return <DocMarkdown texto={base64ParaTexto(base64)} />
+      return <DocMarkdown texto={base64ParaTexto(base64)} nome={nome} caminho={caminho} />
     case 'texto':
     case 'codigo':
     case 'html':
@@ -230,6 +233,7 @@ function VisualizadorDocumento({ caminho, nome }: Props): React.JSX.Element {
           <ConteudoPorCategoria
             categoria={categoria}
             nome={nome}
+            caminho={caminho}
             tamanho={estado.tamanho}
             base64={estado.base64}
           />

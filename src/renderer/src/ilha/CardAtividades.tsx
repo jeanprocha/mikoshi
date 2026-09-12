@@ -85,8 +85,13 @@ function CardAtividades({
               onClick={() => onSelecionar(a.projeto)}
               title={`${a.projeto} · ${a.titulo} · ${rotuloEtapa(a)}`}
             >
+              {/* G.17 §E (docs/G17-DECISOES-NA-CONVERSA.md §E): "modo trabalho"
+                  deixou de acender dourado — `spec`/`executando` (trabalhando
+                  normalmente) é ciano, o mesmo "ela está viva" de sempre;
+                  `aguardando-ok` continua laranja, "esperando você" (a única
+                  categoria que pode interromper o olhar). */}
               <span
-                className={`mk-led ${a.estado === 'aguardando-ok' ? 'mk-led-laranja' : 'mk-led-dourado'}`}
+                className={`mk-led ${a.estado === 'aguardando-ok' ? 'mk-led-laranja' : 'mk-led-ciano'}`}
               />
               <span className="mk-pin ilha-atividades-projeto">{a.projeto}</span>
               <span className="ilha-atividades-titulo">{a.titulo}</span>

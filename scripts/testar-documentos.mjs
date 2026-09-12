@@ -42,7 +42,7 @@
  * Rode com `npm run test:documentos`.
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -80,6 +80,8 @@ const {
   iconeDaCategoria,
   ordenarDocumentosDaAtividade,
   interpretarCsv,
+  versoesDoDocumento,
+  tipoDeVersaoDoDocumento,
   TETO_TEXTO_DOCUMENTO,
   TETO_BINARIO_DOCUMENTO,
   TETO_LINHAS_CSV
@@ -413,6 +415,81 @@ console.log('\n10. construirScriptStatParaDownload / construirScriptCatDocumento
 
   const scriptCat = construirScriptCatDocumento(caminhoOk)
   ok(scriptCat === `cat -- '${caminhoOk}'`, `cat: script mínimo, uma linha só: ${scriptCat}`)
+}
+
+console.log('\n11. versoesDoDocumento (G.17 §C, docs/G17-DECISOES-NA-CONVERSA.md §C) — PLAN.md/SPEC.md reais do laboratório')
+{
+  // Fixture copiada da VPS, só leitura (ssh -o BatchMode=yes mikoshi cat
+  // "$HOME/backlog/laboratorio-2026-09-12-prioridade-nas-tarefas/{PLAN,SPEC}.md"),
+  // não inventada: o PLAN.md real tem 3 versões nomeadas de plano (v1,
+  // revisão, aprovado) mais 4 "Fase acrescentada durante a execução" com o
+  // MESMO texto de cabeçalho e horas diferentes — o caso que quebraria um
+  // parser ingênuo baseado em `indexOf`.
+  const planoReal = readFileSync(join(process.cwd(), 'scripts/fixtures/g17-plan-laboratorio.md'), 'utf8')
+  const specReal = readFileSync(join(process.cwd(), 'scripts/fixtures/g17-spec-laboratorio.md'), 'utf8')
+
+  const versoesPlano = versoesDoDocumento(planoReal, 'PLAN')
+  ok(versoesPlano.length === 8, `PLAN.md real: 7 marcas + atual = 8 versões (achou ${versoesPlano.length})`)
+  ok(
+    versoesPlano
+      .slice(0, 7)
+      .map((v) => `${v.rotulo} ${v.hora}`)
+      .join(' | ') ===
+      'v1 00:38 | revisão 00:44 | aprovado 00:49 | +fase 00:58 | +fase 00:59 | +fase 01:12 | +fase 01:15',
+    `rótulos na ordem certa: ${versoesPlano.map((v) => `${v.rotulo} ${v.hora}`).join(' | ')}`
+  )
+  ok(versoesPlano.at(-1).rotulo === 'atual' && versoesPlano.at(-1).hora === null, 'última versão é sempre "atual", sem hora')
+  ok(
+    versoesPlano.at(-1).inicio === 0 && versoesPlano.at(-1).fim === planoReal.length,
+    '"atual" cobre o arquivo inteiro (item §C: "atual mostra tudo")'
+  )
+  ok(versoesPlano[0].inicio === 0, 'a primeira versão (v1) começa no início do arquivo')
+  // As quatro "+fase" têm o MESMO rótulo mas fatias DIFERENTES — prova que a
+  // varredura usou a posição de cada ocorrência, não `indexOf` (que sempre
+  // acharia a primeira).
+  const fatiasDeFase = versoesPlano.filter((v) => v.rotulo === '+fase')
+  const inicios = new Set(fatiasDeFase.map((v) => v.inicio))
+  ok(fatiasDeFase.length === 4 && inicios.size === 4, 'as 4 versões "+fase" têm início diferente cada uma')
+  // Cada fatia, extraída de verdade, começa pelo PRÓPRIO cabeçalho (exceto a
+  // v1, que herda o que vier antes do primeiro cabeçalho — aqui, nada).
+  for (const v of versoesPlano.slice(1, 7)) {
+    const fatia = planoReal.slice(v.inicio, v.fim)
+    ok(fatia.startsWith('##'), `fatia de "${v.rotulo} ${v.hora}" começa no próprio cabeçalho`)
+  }
+
+  const versoesSpec = versoesDoDocumento(specReal, 'SPEC')
+  ok(versoesSpec.length === 3, `SPEC.md real: 2 marcas + atual = 3 versões (achou ${versoesSpec.length})`)
+  ok(
+    versoesSpec[0].rotulo === 'v1' && versoesSpec[0].hora === '00:37',
+    `primeira versão do SPEC: ${versoesSpec[0].rotulo} ${versoesSpec[0].hora}`
+  )
+  ok(versoesSpec[1].rotulo === 'mudou' && versoesSpec[1].hora === '00:43', `segunda versão do SPEC: ${versoesSpec[1].rotulo} ${versoesSpec[1].hora}`)
+  // O preâmbulo ("# Prioridade nas tarefas" / "## Objetivo") vem ANTES do
+  // primeiro "## SPEC (hh:mm)" no arquivo real — pertence à v1, não a um
+  // limbo sem versão.
+  ok(versoesSpec[0].inicio === 0, 'v1 do SPEC começa no início do arquivo (inclui o preâmbulo "## Objetivo")')
+  const fatiaV1Spec = specReal.slice(versoesSpec[0].inicio, versoesSpec[0].fim)
+  ok(fatiaV1Spec.includes('## Objetivo') && fatiaV1Spec.includes('## SPEC (00:37)'), 'a fatia da v1 do SPEC inclui o preâmbulo inteiro')
+
+  // Tolerante a arquivo sem seções — uma versão só, "atual".
+  const semSecoes = versoesDoDocumento('só um parágrafo qualquer, sem cabeçalho nenhum.', 'PLAN')
+  ok(semSecoes.length === 1 && semSecoes[0].rotulo === 'atual', 'arquivo sem seções: uma versão só, "atual"')
+
+  // Cabeçalho sem hora não é um corte de versão — vira conteúdo comum.
+  const semHora = versoesDoDocumento('## Plano\n\ntexto sem hora nenhuma no cabeçalho.', 'PLAN')
+  ok(semHora.length === 1 && semHora[0].rotulo === 'atual', 'cabeçalho "## Plano" sem (hh:mm): não conta como versão')
+
+  // Um "### " (sub-cabeçalho de fase, ex.: "### Fase 2 · instrução trocada
+  // no disparo") nunca é confundido com o "## " de uma versão nova.
+  const comSubCabecalho = versoesDoDocumento(
+    '## Plano (00:10)\n\n### Fase 2 · instrução trocada no disparo (00:20)\n\ntexto.',
+    'PLAN'
+  )
+  ok(comSubCabecalho.length === 2, '"### " (sub-cabeçalho de fase) não vira uma versão nova') // só v1 + atual
+
+  ok(tipoDeVersaoDoDocumento('PLAN.md') === 'PLAN', 'tipoDeVersaoDoDocumento: PLAN.md')
+  ok(tipoDeVersaoDoDocumento('spec.md') === 'SPEC', 'tipoDeVersaoDoDocumento: spec.md minúsculo também')
+  ok(tipoDeVersaoDoDocumento('historico.md') === null, 'tipoDeVersaoDoDocumento: historico.md não tem versões')
 }
 
 ok(existsSync(dir), 'diretório de bundle existiu durante o teste') // sanidade — some no rmSync abaixo.

@@ -21,9 +21,18 @@ const DURACAO_ERRO_MS = 1800
  * com o Jean em 2026-08-25): matiz = TIPO de situação, pulsar = urgência,
  * intensidade = discrição. Prioridade de empilhamento (só existe uma linha):
  * vermelho > laranja > verde-finalizou > falando > ouvindo-você > fazendo
- * algo > modo trabalho > ociosa. Dourado (modo trabalho) é um TEMA que
- * re-tinge os estados de baixo (ociosa/fazendo algo/falando) — vermelho e
- * laranja nunca são re-tingidos, cor de alerta não muda de roupa.
+ * algo > trabalhando > ociosa.
+ *
+ * G.17 §E (docs/G17-DECISOES-NA-CONVERSA.md §E, 2026-09-11): "modo trabalho"
+ * DEIXOU de ser um TEMA que re-tingia de dourado os estados de baixo
+ * (ociosa/fazendo algo/falando) — o teste do laboratório mostrou o Jean
+ * vendo a linha amarela achando que ela pedia sua mão, quando na verdade era
+ * só a arquiteta trabalhando normalmente (DESIGN.md, "A Regra do Alerta
+ * Intocável"). Trabalhando agora é ciano fixo, a mesma cor de "ela está
+ * viva e disponível" de sempre — dourado sobra só para o ponto da fase EM
+ * CURSO na trilha (`TrilhaDeFases.tsx`/`etapas.ts`) e o LED de lembrete
+ * (`PainelAvisos.tsx`), nunca mais para esta linha. Vermelho e laranja
+ * continuam intocáveis, como sempre.
  *
  * Deliberadamente independente do `MaquinaDeEstados` do HUD (hud/estados.ts):
  * mesmo vocabulário de eventos, mas um consumidor diferente com prioridades
@@ -98,25 +107,21 @@ export function useStatusLinha(
 
   const emErro = agora < ateErro
   const emFinalizou = agora < ateFinalizou
-  const corDeFundo: CorLinha = trabalhando ? 'dourado' : 'ciano'
 
   if (emErro) return { cor: 'vermelho', pulsante: true, intenso: true, rotulo: 'algo deu errado' }
   if (pendentes > 0)
     return { cor: 'laranja', pulsante: true, intenso: true, rotulo: 'esperando você' }
   if (emFinalizou) return { cor: 'verde', pulsante: true, intenso: false, rotulo: 'finalizou' }
-  if (runtime?.falando)
-    return { cor: corDeFundo, pulsante: true, intenso: false, rotulo: 'falando' }
+  if (runtime?.falando) return { cor: 'ciano', pulsante: true, intenso: false, rotulo: 'falando' }
   if (runtime?.gravando)
-    return { cor: corDeFundo, pulsante: false, intenso: true, rotulo: 'ouvindo você' }
-  if (ocupado)
-    return {
-      cor: trabalhando ? 'dourado' : 'verde',
-      pulsante: false,
-      intenso: false,
-      rotulo: 'fazendo algo'
-    }
+    return { cor: 'ciano', pulsante: false, intenso: true, rotulo: 'ouvindo você' }
+  // "fazendo algo" continua verde sempre — trabalhando ou não, não é mais
+  // re-tingido (G.17 §E).
+  if (ocupado) return { cor: 'verde', pulsante: false, intenso: false, rotulo: 'fazendo algo' }
+  // G.17 §E: trabalhando normalmente = ciano fixo, sem pulso e sem
+  // intensidade — o mesmo "ela está viva" de sempre, não um alerta.
   if (trabalhando)
-    return { cor: 'dourado', pulsante: false, intenso: false, rotulo: 'modo trabalho' }
+    return { cor: 'ciano', pulsante: false, intenso: false, rotulo: 'trabalhando' }
   if (runtime?.escuta) return { cor: 'ciano', pulsante: false, intenso: false, rotulo: 'ouvindo' }
   return { cor: 'cinza', pulsante: false, intenso: false, rotulo: 'ociosa' }
 }

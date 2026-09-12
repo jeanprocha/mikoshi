@@ -1,5 +1,12 @@
-import { categoriaDoDocumento, iconeDaCategoria, ordenarDocumentosDaAtividade } from '../../../../shared/documentos'
+import type { EntradaVps } from '../../../../shared/types'
+import {
+  categoriaDoDocumento,
+  iconeDaCategoria,
+  ordenarDocumentosDaAtividade,
+  tipoDeVersaoDoDocumento
+} from '../../../../shared/documentos'
 import { dataCurta, tamanhoLegivel } from '../vps/formato'
+import { useQuantidadeDeVersoesConhecida } from './cacheVersoes'
 import { IconePorTipo } from './IconesDocumento'
 import { useAbrirDocumento } from './useAbrirDocumento'
 import { useListaDocumentos } from './useListaDocumentos'
@@ -47,33 +54,69 @@ function ListaDocumentos({ apelido, slug }: Props): React.JSX.Element {
 
       {!lista.carregando &&
         !lista.erro &&
-        entradas.map((entrada) => {
-          const caminhoEntrada = `${lista.caminho}/${entrada.nome}`
-          const tipoIcone =
-            entrada.tipo === 'pasta' ? 'pasta' : iconeDaCategoria(categoriaDoDocumento(entrada.nome))
-          return (
-            <button
-              key={entrada.nome}
-              className="mk-espelho-vps-item"
-              onClick={() =>
-                entrada.tipo === 'pasta'
-                  ? lista.abrirPasta(entrada.nome)
-                  : abrir(caminhoEntrada, entrada.nome)
-              }
-              title={caminhoEntrada}
-            >
-              <IconePorTipo tipo={tipoIcone} className="mk-espelho-vps-item-icone" />
-              <span className="mk-espelho-vps-item-nome">{entrada.nome}</span>
-              {entrada.tipo !== 'pasta' && (
-                <span className="mk-pin mk-espelho-vps-item-tamanho">
-                  {tamanhoLegivel(entrada.tamanho)}
-                </span>
-              )}
-              <span className="mk-pin mk-espelho-vps-item-data">{dataCurta(entrada.modificadoEm)}</span>
-            </button>
-          )
-        })}
+        entradas.map((entrada) => (
+          <LinhaDocumento
+            key={entrada.nome}
+            caminhoPasta={lista.caminho ?? ''}
+            entrada={entrada}
+            onAbrirPasta={lista.abrirPasta}
+            onAbrirArquivo={abrir}
+          />
+        ))}
     </div>
+  )
+}
+
+type PropsLinha = {
+  caminhoPasta: string
+  entrada: EntradaVps
+  onAbrirPasta: (nome: string) => void
+  onAbrirArquivo: (caminho: string, nome: string) => void
+}
+
+/**
+ * Uma linha da lista — extraída à parte só porque precisa de um Hook
+ * (`useQuantidadeDeVersoesConhecida`) por entrada; chamar Hooks dentro do
+ * `.map` de `ListaDocumentos` violaria a regra dos Hooks (a lista de
+ * entradas pode mudar de tamanho a qualquer recarregamento).
+ *
+ * G.17 §C (docs/G17-DECISOES-NA-CONVERSA.md §C): "a linha de PLAN.md/SPEC.md
+ * mostra `· N versões` em pin quando N > 1" — mas só depois de o documento
+ * já ter sido aberto uma vez nesta sessão (`cacheVersoes.ts`; ler o arquivo
+ * aqui só para contar seria uma leitura de VPS a mais por linha da lista,
+ * sempre, mesmo sem o Jean nunca abrir nada — caro demais para o que a lista
+ * quer ser: uma listagem rápida, não uma segunda leitura de cada arquivo).
+ */
+function LinhaDocumento({
+  caminhoPasta,
+  entrada,
+  onAbrirPasta,
+  onAbrirArquivo
+}: PropsLinha): React.JSX.Element {
+  const caminhoEntrada = `${caminhoPasta}/${entrada.nome}`
+  const tipoIcone =
+    entrada.tipo === 'pasta' ? 'pasta' : iconeDaCategoria(categoriaDoDocumento(entrada.nome))
+  const tipoVersao = entrada.tipo === 'pasta' ? null : tipoDeVersaoDoDocumento(entrada.nome)
+  const quantidadeDeVersoes = useQuantidadeDeVersoesConhecida(tipoVersao ? caminhoEntrada : '')
+
+  return (
+    <button
+      className="mk-espelho-vps-item"
+      onClick={() =>
+        entrada.tipo === 'pasta' ? onAbrirPasta(entrada.nome) : onAbrirArquivo(caminhoEntrada, entrada.nome)
+      }
+      title={caminhoEntrada}
+    >
+      <IconePorTipo tipo={tipoIcone} className="mk-espelho-vps-item-icone" />
+      <span className="mk-espelho-vps-item-nome">{entrada.nome}</span>
+      {tipoVersao && quantidadeDeVersoes != null && quantidadeDeVersoes > 1 && (
+        <span className="mk-pin mk-documentos-lista-versoes">· {quantidadeDeVersoes} versões</span>
+      )}
+      {entrada.tipo !== 'pasta' && (
+        <span className="mk-pin mk-espelho-vps-item-tamanho">{tamanhoLegivel(entrada.tamanho)}</span>
+      )}
+      <span className="mk-pin mk-espelho-vps-item-data">{dataCurta(entrada.modificadoEm)}</span>
+    </button>
   )
 }
 

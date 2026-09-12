@@ -282,3 +282,106 @@ export function interpretarCsv(texto: string, tetoLinhas = TETO_LINHAS_CSV): Tab
     truncado: dados.length > tetoLinhas
   }
 }
+
+// --- G.17 §C (docs/G17-DECISOES-NA-CONVERSA.md §C) — versões do plano/SPEC
+// no arquivo único, com um seletor na tela ------------------------------
+
+/**
+ * `PLAN.md`/`SPEC.md` são um arquivo só, que cresce por cabeçalhos "## ..."
+ * datados — nunca um arquivo por versão. `versoesDoDocumento` fatia esse
+ * arquivo em versões SEM reescrever nada nele: cada versão é só um par de
+ * índices de string (`inicio`/`fim`) apontando para o markdown original.
+ */
+export type VersaoDoDocumento = {
+  /** O rótulo curto de máquina — "v1", "revisão", "aprovado", "+fase", "mudou" ou "atual". A hora, em `hora`, é exibida ao lado (item do plano: "v1 00:38"). */
+  rotulo: string
+  /** `"hh:mm"` extraído do cabeçalho — `null` só para a versão sintética "atual" (o arquivo inteiro, sem hora própria). */
+  hora: string | null
+  /** Índice (inclusive) do primeiro caractere desta versão no markdown recebido. */
+  inicio: number
+  /** Índice (exclusivo) do primeiro caractere que já não pertence mais a esta versão — o começo da próxima, ou o fim do arquivo na última. */
+  fim: number
+}
+
+type PadraoDeVersao = { regex: RegExp; rotulo: string }
+
+/**
+ * Um padrão por cabeçalho reconhecido (item §C do G.17). A hora fica sempre
+ * no MESMO grupo de captura (`(\d{2}:\d{2})`), então o laço que os aplica
+ * (abaixo) não precisa saber qual padrão casou para extrair a hora — só o
+ * rótulo já vem pronto do próprio padrão.
+ */
+const PADROES_POR_TIPO: Record<'PLAN' | 'SPEC', PadraoDeVersao[]> = {
+  PLAN: [
+    { regex: /^## Plano \((\d{2}:\d{2})\)\s*$/, rotulo: 'v1' },
+    { regex: /^## Plano — revisão \((\d{2}:\d{2})\)\s*$/, rotulo: 'revisão' },
+    { regex: /^## Plano aprovado pelo Jean \((\d{2}:\d{2})\)\s*$/, rotulo: 'aprovado' },
+    { regex: /^## Fase acrescentada durante a execução \((\d{2}:\d{2})\)\s*$/, rotulo: '+fase' }
+  ],
+  SPEC: [
+    { regex: /^## SPEC \((\d{2}:\d{2})\)\s*$/, rotulo: 'v1' },
+    // "## SPEC — o que mudou..." varia de texto (o motivo da revisão muda a
+    // cada vez); só a hora entre parênteses no fim é fixa.
+    { regex: /^## SPEC — .+\((\d{2}:\d{2})\)\s*$/, rotulo: 'mudou' }
+  ]
+}
+
+/** "atual" — a versão sintética que sempre existe, mesmo num arquivo sem cabeçalho nenhum (item §C: "tolerante a arquivo sem seções, uma versão só"). */
+const ROTULO_ATUAL = 'atual'
+
+/**
+ * Separa `PLAN.md`/`SPEC.md` em versões datadas (G.17 §C). Puro — não lê
+ * arquivo, não conhece VPS. Nunca lança: um cabeçalho sem hora (`## Plano`,
+ * sem o `(hh:mm)`) simplesmente não casa com nenhum padrão e vira conteúdo
+ * comum, não um corte de versão — o mesmo vale para um sub-cabeçalho "### "
+ * (ex.: "### Fase 2 · instrução trocada no disparo (hh:mm)"), que tem uma
+ * marca a mais e nunca é `"## "` de verdade.
+ *
+ * A varredura é linha a linha somando comprimento (`+1` do `\n` que o
+ * `split` engole) em vez de `texto.indexOf(cabecalho)`: o PLAN.md real do
+ * laboratório repete o MESMO texto de cabeçalho ("Fase acrescentada durante
+ * a execução") várias vezes com horas diferentes — `indexOf` sempre acharia
+ * a primeira ocorrência de novo.
+ */
+export function versoesDoDocumento(markdown: string, tipo: 'PLAN' | 'SPEC'): VersaoDoDocumento[] {
+  const padroes = PADROES_POR_TIPO[tipo]
+  const marcas: { rotulo: string; hora: string; indice: number }[] = []
+
+  const linhas = markdown.split('\n')
+  let indice = 0
+  for (const linha of linhas) {
+    for (const padrao of padroes) {
+      const m = padrao.regex.exec(linha)
+      if (m) {
+        marcas.push({ rotulo: padrao.rotulo, hora: m[1], indice })
+        break // uma linha só pode casar UM padrão — os textos nunca se sobrepõem.
+      }
+    }
+    indice += linha.length + 1
+  }
+
+  // A primeira versão começa no INÍCIO do arquivo, não no próprio cabeçalho
+  // — o `SPEC.md` real do laboratório tem um preâmbulo ("# Prioridade nas
+  // tarefas", "## Objetivo") antes do primeiro "## SPEC (hh:mm)", e esse
+  // preâmbulo é conteúdo da v1, não um limbo sem versão.
+  const versoes: VersaoDoDocumento[] = marcas.map((marca, i) => ({
+    rotulo: marca.rotulo,
+    hora: marca.hora,
+    inicio: i === 0 ? 0 : marca.indice,
+    fim: i + 1 < marcas.length ? marcas[i + 1].indice : markdown.length
+  }))
+
+  // "atual" é sempre o arquivo inteiro, mesmo com zero cabeçalhos achados —
+  // é o padrão da tela (item §C: "Padrão: atual") e a única versão que
+  // existe num arquivo sem seção nenhuma.
+  versoes.push({ rotulo: ROTULO_ATUAL, hora: null, inicio: 0, fim: markdown.length })
+  return versoes
+}
+
+/** `"PLAN.md"`/`"SPEC.md"` (sem diferenciar caixa, mesma régua de `categoriaDoDocumento`) → o tipo que `versoesDoDocumento` entende; qualquer outro nome não tem versões. */
+export function tipoDeVersaoDoDocumento(nome: string): 'PLAN' | 'SPEC' | null {
+  const lower = nome.toLowerCase()
+  if (lower === 'plan.md') return 'PLAN'
+  if (lower === 'spec.md') return 'SPEC'
+  return null
+}
