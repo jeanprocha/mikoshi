@@ -267,6 +267,50 @@ const BLOCO_CONSULTA =
 const BLOCO_CONSULTA_GERAL =
   ' Esta consulta não é sobre um projeto específico: responda sobre a metodologia, sobre como você trabalha, e diga em uma frase se a resposta mudaria com um projeto na mão.'
 
+/**
+ * G.21 §1.4 (docs/G21-EXEC-SPEC-E-PLAN.md §1.4): o prefixo comum aos dois
+ * blocos de `/exec-spec`/`/exec-plan` — "o mesmo começo" que o desenho
+ * descreve. Termina em `registrar_atividade` (a SPEC gravada literal),
+ * porque é dali que os dois modos se separam: `exec-spec` segue a
+ * metodologia normal a partir daí (discovery, `definir_fases`,
+ * `aprovar_plano` — o gate de verdade); `exec-plan` já chega com o plano
+ * pronto e o gate PRÉ-aprovado (ver `blocoExecPlan`, `respostaPrevia` e o
+ * consumo dela em `perguntar()`, acima).
+ */
+const PREFIXO_EXEC =
+  'O Jean entregou uma SPEC PRONTA E APROVADA (abaixo, em JSON). NÃO interrogue, NÃO reescreva e NÃO resuma a SPEC: chame iniciar_atividade com este titulo e este objetivo (e ambiente/branch se vierem), depois registrar_atividade com seção SPEC e o corpo LITERAL.'
+
+/**
+ * `main({ modo: 'exec-spec', documento })` — o hand-off de `/exec-spec`
+ * (G.21 §1.1/§1.4): a Arquiteta abre a atividade com a SPEC do Jean como
+ * está e segue o item 2 da metodologia (discovery, plano, o gate de sempre).
+ */
+export function blocoExecSpec(documento) {
+  return (
+    `${PREFIXO_EXEC} Daí em diante siga o item 2 da metodologia: discovery na .IA e no código, ` +
+    `definir_fases, aprovar_plano — o gate do plano continua sendo dele.\n\n${JSON.stringify(documento, null, 2)}`
+  )
+}
+
+/**
+ * `main({ modo: 'exec-plan', documento, plano })` — o hand-off de
+ * `/exec-plan` (G.21 §1.1/§1.4): a Arquiteta grava a SPEC E o plano
+ * exatamente como o Jean escreveu, e o gate já nasce aprovado — a
+ * `respostaPrevia: { tipo: 'gate-plano', aprovado: true }` que `trabalho.ts`
+ * manda junto é quem faz `aprovar_plano` voltar aprovada na hora (ver
+ * `perguntar()`, acima); este bloco só instrui o CAMPO `decisoes` a refletir
+ * isso.
+ */
+export function blocoExecPlan(documento, plano) {
+  return (
+    `${PREFIXO_EXEC} e chame definir_fases com EXATAMENTE estas fases, teste_final e criterios_aceite ` +
+    `(JSON abaixo), sem acrescentar, tirar ou reescrever. Depois chame aprovar_plano normalmente — a resposta ` +
+    `do Jean já está registrada e volta aprovada na hora; no campo decisoes escreva "nenhuma: SPEC e plano ` +
+    `vieram prontos do Jean". Daí em diante, execução, review e conclusão como sempre.\n\n` +
+    `${JSON.stringify(documento, null, 2)}\n\n${JSON.stringify(plano, null, 2)}`
+  )
+}
+
 const [, , modeloArg, sessaoArg, chaveArg] = process.argv
 
 const BASE = join(process.env.HOME || '', 'mikoshi-ponte')
@@ -643,6 +687,20 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   if (msg.cmd === 'iniciar' && !iniciado) {
     iniciado = true
     const de64 = (b) => (b ? Buffer.from(b, 'base64').toString('utf8') : '')
+    // G.21 §1.4: `documentoBase64`/`planoBase64` são JSON em base64 (o
+    // mesmo `extra.documento`/`{fases,testeFinal,criteriosAceite}` que
+    // `trabalho.entregarAArquiteta` montou) — `null` quando ausentes ou
+    // corrompidos, e `blocoExecSpec`/`blocoExecPlan` recebem o que vier
+    // (produção nunca manda `modo` exec sem o documento junto).
+    const deJson64 = (b) => {
+      const texto = de64(b)
+      if (!texto) return null
+      try {
+        return JSON.parse(texto)
+      } catch {
+        return null
+      }
+    }
     if (msg.respostaPrevia && typeof msg.respostaPrevia.texto === 'string') {
       respostaPrevia = {
         tipo: msg.respostaPrevia.tipo === 'gate-plano' ? 'gate-plano' : 'pergunta',
@@ -650,6 +708,12 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
         aprovado: msg.respostaPrevia.aprovado === true
       }
     }
+    // G.20 §4 / G.21 §1.4: `modo: 'consulta'` é o comando `/arquiteta`;
+    // `'exec-spec'`/`'exec-plan'` é `/exec-spec`/`/exec-plan` (G.21). Qualquer
+    // outro valor (inclusive ausente, de um lado Windows que ainda não manda
+    // o campo) é o hand-off de sempre, sem mudança nenhuma.
+    const modo =
+      msg.modo === 'consulta' || msg.modo === 'exec-spec' || msg.modo === 'exec-plan' ? msg.modo : undefined
     main({
       pedido: de64(msg.pedidoBase64),
       // O campo que nenhum modelo escreve (item 12). Ausente = gate sem o
@@ -657,10 +721,9 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
       mensagemJean: de64(msg.mensagemJeanBase64),
       projeto: msg.projeto,
       home: msg.home,
-      // G.20 §4: `modo: 'consulta'` é o comando `/arquiteta` — qualquer outro
-      // valor (inclusive ausente, de um lado Windows que ainda não manda o
-      // campo) é o hand-off de sempre, sem mudança nenhuma.
-      modo: msg.modo === 'consulta' ? 'consulta' : undefined
+      modo,
+      ...(modo === 'exec-spec' || modo === 'exec-plan' ? { documento: deJson64(msg.documentoBase64) } : {}),
+      ...(modo === 'exec-plan' ? { plano: deJson64(msg.planoBase64) } : {})
     }).catch((err) => {
       if (foiInterrompido) {
         enviar({
@@ -698,9 +761,17 @@ export async function main({
   projeto,
   home,
   // G.20 §4: `'consulta'` é o comando `/arquiteta` — sessão nova, só leitura,
-  // sem ciclo (ver `ferramentasPermitidas`/`BLOCO_CONSULTA`, acima). Qualquer
-  // outro valor é o hand-off de sempre.
+  // sem ciclo (ver `ferramentasPermitidas`/`BLOCO_CONSULTA`, acima). G.21
+  // §1.4: `'exec-spec'`/`'exec-plan'` é `/exec-spec`/`/exec-plan` — ciclo
+  // completo (nada muda em `ferramentasPermitidas`/`disallowedTools`/
+  // `maxTurns`, só o `systemPrompt` ganha o bloco fixo, abaixo), com a SPEC
+  // (e o plano) prontos em `documento`/`plano`. Qualquer outro valor é o
+  // hand-off de sempre.
   modo,
+  // G.21 §1.4: só lidos quando `modo` é `'exec-spec'`/`'exec-plan'` — o
+  // objeto que `blocoExecSpec`/`blocoExecPlan` embutem no `systemPrompt`.
+  documento = null,
+  plano = null,
   queryFn = query,
   ferramentas: ferramentasInjetadas,
   contratos: contratosInjetados,
@@ -730,7 +801,11 @@ export async function main({
   const systemPrompt =
     modo === 'consulta'
       ? `${contratos.arquiteta}\n\n${BLOCO_CONSULTA}${ehGeral ? BLOCO_CONSULTA_GERAL : ''}`
-      : contratos.arquiteta
+      : modo === 'exec-spec'
+        ? `${contratos.arquiteta}\n\n${blocoExecSpec(documento)}`
+        : modo === 'exec-plan'
+          ? `${contratos.arquiteta}\n\n${blocoExecPlan(documento, plano)}`
+          : contratos.arquiteta
   observarSentinela(ARQUIVO_INTERROMPER)
 
   // O reforço do item 3 (ver `criarRastreadorDeCompactacao`, acima).

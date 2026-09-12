@@ -65,6 +65,7 @@ import {
   validarDecisaoDoPlano
 } from './trabalho'
 import { interpretarComando, type CtxComandos } from './comandosDeBarra'
+import { interpretarSpecAprovada, interpretarPlanoAprovado } from './documentosAprovados'
 import { ServicoSsh, definirServicoSshPadrao, fecharServicoSshPadrao } from './sshVps'
 import {
   canalDeFala,
@@ -234,6 +235,16 @@ let notaDeInterrupcaoPendente: string | null = null
  * contexto diz "(geral)" em vez do apelido.
  */
 let ultimaConsulta: { apelido: string | null; pergunta: string; resposta: string } | null = null
+
+/**
+ * G.21 §1.3 (docs/G21-EXEC-SPEC-E-PLAN.md §1.3): a última entrega
+ * `/exec-spec`/`/exec-plan` bem-sucedida — uso único, mesmo molde de
+ * `ultimaConsulta` acima. `linhaDeContexto()` (`criarAgente`, mais abaixo) lê
+ * e zera no PRÓXIMO turno, para a Mikoshi ficar sabendo que o Jean entregou
+ * um documento pronto (a entrega em si não passa por turno nenhum — é
+ * `trabalho.entregarAArquiteta` direto, como a consulta).
+ */
+let ultimaEntregaExec: { apelido: string; comando: 'exec-spec' | 'exec-plan'; titulo: string } | null = null
 
 /**
  * A janela principal virou a ilha (docs/G7.7-OVERLAY.md): cobre a tela toda,
@@ -2340,6 +2351,16 @@ ${aviso.texto}`,
           linha = linha ? `${linha} ${nota}` : nota
         }
 
+        // G.21 §1.3: idem — uma vez só, no turno seguinte a uma entrega
+        // `/exec-spec`/`/exec-plan` bem-sucedida.
+        if (ultimaEntregaExec) {
+          const { apelido, comando, titulo } = ultimaEntregaExec
+          ultimaEntregaExec = null
+          const artefato = comando === 'exec-spec' ? 'uma SPEC' : 'um PLAN'
+          const nota = `[o Jean entregou à Arquiteta do ${apelido} ${artefato} pronto: «${titulo}»]`
+          linha = linha ? `${linha} ${nota}` : nota
+        }
+
         return linha
       },
       apelidosDeProjetos: () => projetos.listar().map((p) => p.apelido),
@@ -3714,6 +3735,129 @@ ${aviso.texto}`,
       if (comando) {
         if (comando.tipo === 'desconhecido') {
           emitToRenderer({ kind: 'nota', texto: `comando desconhecido: /${comando.nome}` })
+          return
+        }
+        // G.21 §1.1/§1.3 (docs/G21-EXEC-SPEC-E-PLAN.md): `/exec-spec [projeto]`
+        // e `/exec-plan [projeto]` — ao contrário de `/arquiteta`, o projeto é
+        // OBRIGATÓRIO (a Arquiteta mora na VPS, e o documento precisa de
+        // alguém para receber) e não há resposta síncrona nenhuma: a entrega
+        // é `trabalho.entregarAArquiteta` direto (o mesmo hand-off do modo
+        // trabalho de sempre), sem voz e sem esperar o turno.
+        if (comando.tipo === 'exec') {
+          if (!comando.apelido) {
+            emitToRenderer({ kind: 'nota', texto: `diga o projeto: /${comando.comando} dkt …` })
+            return
+          }
+          const apelidoExec = comando.apelido
+          const projetoExec = projetos.obter(apelidoExec)
+          if (!projetoExec) {
+            emitToRenderer({ kind: 'nota', texto: `projeto desconhecido: "${apelidoExec}"` })
+            return
+          }
+          // O documento vem do primeiro anexo .md/.txt (mime
+          // text/markdown/text/plain, ou a extensão quando o mime não ajuda
+          // — o mesmo jeito tolerante de `categoriaDoAnexo`) OU do texto
+          // colado abaixo da primeira linha — o anexo VENCE quando os dois
+          // vierem (G.21 §1.1).
+          const anexoDoDocumento = anexosBrutos.find(
+            (a) => a.mime === 'text/markdown' || a.mime === 'text/plain' || /\.(md|txt)$/i.test(a.nome)
+          )
+          const markdown = anexoDoDocumento
+            ? Buffer.from(anexoDoDocumento.base64, 'base64').toString('utf8')
+            : comando.documentoInline
+          if (!markdown.trim()) {
+            const nomeDoc = comando.comando === 'exec-spec' ? 'SPEC.md' : 'PLAN.md'
+            emitToRenderer({
+              kind: 'nota',
+              texto: `cole o ${nomeDoc} abaixo do comando ou anexe o arquivo`
+            })
+            return
+          }
+          const primeiraLinha = text.trim().split('\n')[0] ?? ''
+
+          if (comando.comando === 'exec-spec') {
+            const resultado = interpretarSpecAprovada(markdown)
+            if (!resultado.ok) {
+              emitToRenderer({
+                kind: 'nota',
+                texto: `não entreguei — o SPEC.md tem isto faltando:\n${resultado.faltas.map((f) => `- ${f}`).join('\n')}`
+              })
+              return
+            }
+            const titulo = resultado.titulo
+            trabalho
+              .entregarAArquiteta(
+                projetoExec,
+                `Atividade entregue pronta pelo Jean via /exec-spec: ${titulo}`,
+                undefined,
+                undefined,
+                primeiraLinha,
+                {
+                  modo: 'exec-spec',
+                  documento: {
+                    titulo: resultado.titulo,
+                    objetivo: resultado.objetivo,
+                    corpo: resultado.corpo,
+                    ...(resultado.ambiente ? { ambiente: resultado.ambiente } : {}),
+                    ...(resultado.branch ? { branch: resultado.branch } : {})
+                  }
+                }
+              )
+              .then(() => {
+                emitToRenderer({ kind: 'nota', texto: `↳ entregue à Arquiteta: ${titulo} (${apelidoExec})` })
+                ultimaEntregaExec = { apelido: apelidoExec, comando: 'exec-spec', titulo }
+              })
+              .catch((err: unknown) => {
+                emitToRenderer({ kind: 'nota', texto: err instanceof Error ? err.message : String(err) })
+              })
+            return
+          }
+
+          // comando.comando === 'exec-plan'
+          const resultado = interpretarPlanoAprovado(markdown)
+          if (!resultado.ok) {
+            emitToRenderer({
+              kind: 'nota',
+              texto: `não entreguei — o PLAN.md tem isto faltando:\n${resultado.faltas.map((f) => `- ${f}`).join('\n')}`
+            })
+            return
+          }
+          const tituloPlano = resultado.spec.titulo
+          trabalho
+            .entregarAArquiteta(
+              projetoExec,
+              `Atividade entregue pronta pelo Jean via /exec-plan: ${tituloPlano}`,
+              undefined,
+              // G.21 §1.3: o gate do plano já nasce aprovado — o mesmo
+              // mecanismo de `respostaPrevia`/`aprovar_plano` que já existe
+              // para relançar uma sessão morta (ver `perguntar()` em
+              // `ponte-arquiteta.mjs`), consumido pela PRIMEIRA pergunta do
+              // tipo `gate-plano` — que aqui é a única, porque a sessão é
+              // nova.
+              {
+                tipo: 'gate-plano',
+                texto: 'Plano aprovado pelo Jean antes de começar (/exec-plan).',
+                aprovado: true
+              },
+              primeiraLinha,
+              {
+                modo: 'exec-plan',
+                documento: resultado.spec,
+                fases: resultado.fases,
+                testeFinal: resultado.testeFinal,
+                criteriosAceite: resultado.criteriosAceite
+              }
+            )
+            .then(() => {
+              emitToRenderer({
+                kind: 'nota',
+                texto: `↳ entregue à Arquiteta: ${tituloPlano} (${apelidoExec})`
+              })
+              ultimaEntregaExec = { apelido: apelidoExec, comando: 'exec-plan', titulo: tituloPlano }
+            })
+            .catch((err: unknown) => {
+              emitToRenderer({ kind: 'nota', texto: err instanceof Error ? err.message : String(err) })
+            })
           return
         }
         // G.20 §7 (docs/G20-AJUSTES-DE-INTERFACE.md §7): `comando.apelido ===

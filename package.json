@@ -88,6 +88,7 @@
     "analisar:turnos": "node scripts/analisar-turnos.mjs",
     "test:validar-fluxo": "node scripts/testar-validar-fluxo.mjs",
     "test:comandos-de-barra": "node scripts/testar-comandos-de-barra.mjs",
+    "test:documentos-aprovados": "node scripts/testar-documentos-aprovados.mjs",
     "validar:fluxo": "node scripts/validar-fluxo.mjs",
     "contar-instrucoes": "node scripts/contar-instrucoes.mjs",
     "persona": "node scripts/persona.mjs",
@@ -105,7 +106,8 @@
     "build:win": "npm run build && electron-builder --win",
     "build:mac": "electron-vite build && electron-builder --mac",
     "build:linux": "electron-vite build && electron-builder --linux",
-    "test:comandos": "node scripts/testar-comandos.mjs"
+    "test:comandos": "node scripts/testar-comandos.mjs",
+    "instalar:padrao": "node scripts/instalar-padrao-spec-plan.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.238",

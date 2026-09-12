@@ -10,18 +10,34 @@ export type Comando = {
   usoExemplo: string
 }
 
-/** Por hora só um — a lista cresce aqui, sem tocar em mais nada. */
+/**
+ * G.21 (docs/G21-EXEC-SPEC-E-PLAN.md §1.5) acrescentou `exec-spec` e
+ * `exec-plan` — mesmo nível de apelido que `arquiteta` (o filtro de
+ * `sugestoes`, abaixo, já é genérico por `nome`; nada muda lá). A lista
+ * cresce aqui, sem tocar em mais nada.
+ */
 export const COMANDOS: Comando[] = [
   {
     nome: 'arquiteta',
     descricao: 'consulta a Arquiteta do projeto — visão técnica, VPS, projetos',
     usoExemplo: '/arquiteta dkt como funciona o cache de sessão?'
+  },
+  {
+    nome: 'exec-spec',
+    descricao:
+      'entrega à Arquiteta um SPEC.md pronto — anexe o arquivo ou cole o texto abaixo do comando',
+    usoExemplo: '/exec-spec dkt'
+  },
+  {
+    nome: 'exec-plan',
+    descricao:
+      'entrega à Arquiteta um PLAN.md pronto, com a SPEC dentro — o gate já nasce aprovado',
+    usoExemplo: '/exec-plan dkt'
   }
 ]
 
 export type SugestaoComando =
-  | { nivel: 'comando'; itens: Comando[] }
-  | { nivel: 'apelido'; itens: string[] }
+  { nivel: 'comando'; itens: Comando[] } | { nivel: 'apelido'; itens: string[] }
 
 /**
  * O que mostrar no popover para o rascunho atual — `null` fecha o menu (ou
@@ -41,8 +57,16 @@ export type SugestaoComando =
  * Uma lista de sugestões vazia (nenhum comando bate o prefixo, nenhum
  * apelido bate) também vira `null` — não há popover para mostrar em
  * branco.
+ *
+ * G.21 (docs/G21-EXEC-SPEC-E-PLAN.md §1.5): o menu cobre só a PRIMEIRA
+ * linha do rascunho. Assim que há uma quebra de linha — o Jean colou o
+ * markdown do SPEC/PLAN embaixo do comando (`/exec-spec dkt\n# Título…`)
+ * — o cursor já passou o começo da mensagem que o menu cobre: `null`,
+ * incondicional, antes de qualquer outra checagem. Fecha e não reabre
+ * enquanto houver `\n` no rascunho (Shift+Enter inclusive).
  */
 export function sugestoes(rascunho: string, apelidos: string[]): SugestaoComando | null {
+  if (rascunho.includes('\n')) return null
   if (!rascunho.startsWith('/')) return null
   const semBarra = rascunho.slice(1)
 

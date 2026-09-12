@@ -1,7 +1,8 @@
 /**
  * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): comandos de barra no campo
- * de digitar — por hora só `/arquiteta`. PURA, sem I/O nem Electron, de
- * propósito (`npm run test:comandos-de-barra`, sem subir o app inteiro):
+ * de digitar — `/arquiteta`, e desde G.21 (docs/G21-EXEC-SPEC-E-PLAN.md §1.1)
+ * `/exec-spec`/`/exec-plan`. PURA, sem I/O nem Electron, de propósito
+ * (`npm run test:comandos-de-barra`, sem subir o app inteiro):
  * recebe o texto que o Jean digitou e o que `src/main/index.ts` já sabe
  * sobre projetos/foco/atividades vivas, e devolve O QUE É o comando — quem
  * decide o que FAZER com isso (consultar a Arquiteta de verdade, mostrar uma
@@ -49,6 +50,34 @@ export type ComandoInterpretado =
        */
       perguntaVazia?: true
     }
+  | {
+      tipo: 'exec'
+      /** Qual dos dois — a Arquiteta chama `definir_fases` só no `exec-plan` (G.21 §1.3). */
+      comando: 'exec-spec' | 'exec-plan'
+      /**
+       * G.21 §1.1: AO CONTRÁRIO de `/arquiteta`, aqui o projeto é
+       * OBRIGATÓRIO — a Arquiteta mora na VPS, e sem projeto não há para
+       * onde entregar o documento. `null` só quando não deu para inferir
+       * (ver `motivoSemProjeto`, logo abaixo) — quem decide a `nota` "diga o
+       * projeto" é `index.ts`, este módulo só sinaliza.
+       */
+      apelido: string | null
+      /**
+       * O texto da mensagem depois da PRIMEIRA LINHA — o markdown que o
+       * Jean colou embaixo do comando (G.21 §1.1). Pode vir vazio: quando o
+       * documento chegou por ANEXO em vez de colado, é `index.ts` quem
+       * decide (o anexo vence quando os dois vierem — G.21 §1.1).
+       */
+      documentoInline: string
+      /**
+       * Só existe quando `apelido` é `null` — a mensagem pronta para a
+       * `nota` que `index.ts` mostra ("diga o projeto: /exec-spec dkt …").
+       * Volta a existir aqui porque, ao contrário do modo geral do
+       * `/arquiteta` (G.20 §7), estes dois comandos não têm modo sem
+       * projeto — sem apelido não há como entregar nada.
+       */
+      motivoSemProjeto?: string
+    }
 
 /**
  * A ordem de inferência do §4: a categoria do assunto em foco (se ela for um
@@ -63,6 +92,46 @@ function inferirApelido(ctx: CtxComandos): string | null {
   return null
 }
 
+/**
+ * G.21 §1.1: `/exec-spec [projeto]`/`/exec-plan [projeto]` — a PRIMEIRA
+ * LINHA da mensagem é só o comando (e o apelido, se o Jean o disse); tudo a
+ * partir da SEGUNDA linha é `documentoInline`. Por isso este comando NÃO
+ * reusa o `resto` de `interpretarComando` (que trata QUALQUER espaço,
+ * inclusive quebra de linha, como separador de apelido/pergunta — certo
+ * para `/arquiteta`, errado aqui): a quebra de linha é a fronteira entre
+ * "apelido" e "documento colado", não só mais um espaço.
+ */
+function interpretarComandoExec(
+  texto: string,
+  nomeComando: string,
+  comando: 'exec-spec' | 'exec-plan',
+  ctx: CtxComandos
+): ComandoInterpretado {
+  const quebra = texto.indexOf('\n')
+  const primeiraLinha = quebra === -1 ? texto : texto.slice(0, quebra)
+  const documentoInline = (quebra === -1 ? '' : texto.slice(quebra + 1)).trim()
+  // Tudo na primeira linha depois de "/nome-do-comando" — `nomeComando` tem
+  // o mesmo tamanho (e case) de como o Jean digitou (`corpo.search`, acima),
+  // então `1 + nomeComando.length` pula exatamente "/exec-spec"/"/exec-plan".
+  const restoPrimeiraLinha = primeiraLinha.slice(1 + nomeComando.length).trim()
+  const primeiraPalavra = restoPrimeiraLinha.split(/\s/)[0] ?? ''
+  const apelidoDito = primeiraPalavra
+    ? ctx.apelidos.find((a) => a.toLowerCase() === primeiraPalavra.toLowerCase())
+    : undefined
+
+  const apelido = apelidoDito ?? inferirApelido(ctx)
+  if (!apelido) {
+    return {
+      tipo: 'exec',
+      comando,
+      apelido: null,
+      documentoInline,
+      motivoSemProjeto: `não deu para saber de qual projeto — diga o apelido logo depois de /${comando}`
+    }
+  }
+  return { tipo: 'exec', comando, apelido, documentoInline }
+}
+
 export function interpretarComando(texto: string, ctx: CtxComandos): ComandoInterpretado {
   if (!texto.startsWith('/')) return null
 
@@ -71,10 +140,18 @@ export function interpretarComando(texto: string, ctx: CtxComandos): ComandoInte
   const nomeComando = (fimDoNome === -1 ? corpo : corpo.slice(0, fimDoNome)).trim()
   const resto = (fimDoNome === -1 ? '' : corpo.slice(fimDoNome + 1)).trim()
 
+  const nomeMinusculo = nomeComando.toLowerCase()
+
+  // G.21 §1.1: os dois comandos novos, antes da checagem de `/arquiteta` —
+  // case-insensitive pelo mesmo motivo de sempre (§4: "aceita /Arquiteta").
+  if (nomeMinusculo === 'exec-spec' || nomeMinusculo === 'exec-plan') {
+    return interpretarComandoExec(texto, nomeComando, nomeMinusculo, ctx)
+  }
+
   // Case-insensitive (§4: "aceita /Arquiteta") — só no NOME do comando; o
   // apelido, abaixo, compara contra `ctx.apelidos` (sempre slugs minúsculos,
   // ver `ProjetosService.normalizar`) do mesmo jeito tolerante.
-  if (nomeComando.toLowerCase() !== 'arquiteta') {
+  if (nomeMinusculo !== 'arquiteta') {
     return { tipo: 'desconhecido', nome: nomeComando }
   }
 

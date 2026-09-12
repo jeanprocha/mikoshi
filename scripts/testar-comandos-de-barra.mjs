@@ -29,6 +29,17 @@
  *  14. Pergunta com espaço/quebra de linha extra nas pontas: só as pontas são
  *      cortadas, o meio (inclusive quebras de linha) fica intacto.
  *
+ * G.21 §1.1 (docs/G21-EXEC-SPEC-E-PLAN.md §1.1) — `/exec-spec`/`/exec-plan`:
+ *  15. Apelido explícito na primeira linha: `documentoInline` é só o que vem
+ *      DEPOIS da primeira linha (quebra de linha, não espaço, é a fronteira).
+ *  16. Sem apelido explícito: a MESMA inferência de `/arquiteta` decide.
+ *  17. Sem como inferir: `apelido: null` E `motivoSemProjeto` (ao contrário
+ *      de `/arquiteta`, que não tem mais esse campo — G.20 §7).
+ *  18. `/exec-plan` reconhecido, case-insensitive, com `documentoInline` vazio
+ *      (só o comando, sem nada colado abaixo — o anexo resolve, em `index.ts`).
+ *  19. Documento colado com várias linhas: `documentoInline` preserva as
+ *      quebras de linha internas, só as pontas são cortadas.
+ *
  * Rode com `npm run test:comandos-de-barra`.
  */
 import { buildSync } from 'esbuild'
@@ -221,6 +232,58 @@ console.log('\n14. espaço/quebra de linha nas pontas: só as pontas cortam, o m
   ok(
     r?.pergunta === 'linha um\nlinha dois',
     `pergunta com a quebra de linha do meio preservada, veio "${JSON.stringify(r?.pergunta)}"`
+  )
+}
+
+console.log('\n15. /exec-spec com apelido explícito — documentoInline só a partir da SEGUNDA linha')
+{
+  const texto = '/exec-spec dkt\n# Título da atividade\n\n## Objetivo\nAlgo aqui.\n'
+  const r = interpretarComando(texto, ctx({ apelidos: ['dkt'] }))
+  ok(r?.tipo === 'exec', `tipo "exec", veio "${r?.tipo}"`)
+  ok(r?.comando === 'exec-spec', `comando "exec-spec", veio "${r?.comando}"`)
+  ok(r?.apelido === 'dkt', `apelido "dkt", veio "${r?.apelido}"`)
+  ok(
+    r?.documentoInline === '# Título da atividade\n\n## Objetivo\nAlgo aqui.',
+    `documentoInline só a partir da 2ª linha, veio ${JSON.stringify(r?.documentoInline)}`
+  )
+  ok(!('motivoSemProjeto' in (r ?? {})), 'motivoSemProjeto ausente quando o apelido foi resolvido')
+}
+
+console.log('\n16. /exec-plan sem apelido explícito — a mesma inferência de /arquiteta decide')
+{
+  const texto = '/exec-plan\n# Título\n'
+  const r = interpretarComando(texto, ctx({ apelidos: ['dkt'], apelidosRemotos: ['dkt'] }))
+  ok(r?.tipo === 'exec' && r.comando === 'exec-plan', 'tipo exec, comando exec-plan')
+  ok(r?.apelido === 'dkt', `apelido inferido "dkt" (único remoto), veio "${r?.apelido}"`)
+  ok(r?.documentoInline === '# Título', `documentoInline preservado, veio ${JSON.stringify(r?.documentoInline)}`)
+}
+
+console.log('\n17. /exec-spec sem como inferir → apelido null COM motivoSemProjeto (ao contrário de /arquiteta)')
+{
+  const r = interpretarComando('/exec-spec\n# Título\n', ctx({ apelidos: ['dkt', 'outro'] }))
+  ok(r?.tipo === 'exec', 'tipo exec')
+  ok(r?.apelido === null, `apelido null, veio "${r?.apelido}"`)
+  ok(
+    typeof r?.motivoSemProjeto === 'string' && r.motivoSemProjeto.length > 0,
+    `motivoSemProjeto presente (G.21 §1.1, ao contrário do modo geral de /arquiteta), veio ${JSON.stringify(r?.motivoSemProjeto)}`
+  )
+}
+
+console.log('\n18. /Exec-Plan case-insensitive, sem nada colado abaixo → documentoInline vazio')
+{
+  const r = interpretarComando('/Exec-Plan dkt', ctx({ apelidos: ['dkt'] }))
+  ok(r?.tipo === 'exec' && r.comando === 'exec-plan', `reconhece case-insensitive, veio "${r?.comando}"`)
+  ok(r?.apelido === 'dkt', `apelido "dkt", veio "${r?.apelido}"`)
+  ok(r?.documentoInline === '', `documentoInline vazio (nada colado — o anexo resolve em index.ts), veio "${r?.documentoInline}"`)
+}
+
+console.log('\n19. documento colado com várias linhas — quebras internas preservadas, só as pontas cortadas')
+{
+  const texto = '/exec-spec dkt  \n\n# Título\n\n## Fases\n\n1. **fase um**\n   - instrução: algo\n\n'
+  const r = interpretarComando(texto, ctx({ apelidos: ['dkt'] }))
+  ok(
+    r?.documentoInline === '# Título\n\n## Fases\n\n1. **fase um**\n   - instrução: algo',
+    `quebras internas preservadas, só as pontas cortadas, veio ${JSON.stringify(r?.documentoInline)}`
   )
 }
 

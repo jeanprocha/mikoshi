@@ -1961,7 +1961,25 @@ export class TrabalhoService {
      * notícia da arquiteta, o arnês de teste). O gate então sai sem o bloco, em
      * vez de sair com a paráfrase: ver o comentário em `ponte-arquiteta.mjs`.
      */
-    mensagemDoJean?: string
+    mensagemDoJean?: string,
+    /**
+     * G.21 §1.3 (docs/G21-EXEC-SPEC-E-PLAN.md §1.3): `/exec-spec`/`/exec-plan`
+     * — o Jean já entregou um SPEC.md ou PLAN.md APROVADO (`documentosAprovados.ts`
+     * já validou), e a abertura leva o documento pronto para a Arquiteta
+     * chamar `iniciar_atividade`/`registrar_atividade`/`definir_fases` sem
+     * reinterpretar nada (ver `BLOCO_EXEC_SPEC`/`BLOCO_EXEC_PLAN` em
+     * `ponte-arquiteta.mjs`). ADITIVO e OPCIONAL de propósito: quem não passa
+     * `extra` (o hand-off de sempre, o relançamento de sessão morta) não muda
+     * em nada — `modo`/`documentoBase64`/`planoBase64` só entram na abertura
+     * quando ele existe.
+     */
+    extra?: {
+      modo: 'exec-spec' | 'exec-plan'
+      documento: { titulo: string; objetivo: string; corpo: string; ambiente?: string; branch?: string }
+      fases?: Array<{ nome: string; instrucao: string; teste: string; depende: number[] }>
+      testeFinal?: string
+      criteriosAceite?: string
+    }
   ): Promise<{ resultado: string; custoUsd: number }> {
     if (projeto.host === 'local') {
       throw new Error(
@@ -1987,7 +2005,27 @@ export class TrabalhoService {
       ...(literal ? { mensagemJeanBase64: b64(literal) } : {}),
       projeto: { apelido: projeto.apelido, pasta: projeto.pasta },
       home: raizDoEnvelope(projeto),
-      ...(respostaPrevia ? { respostaPrevia } : {})
+      ...(respostaPrevia ? { respostaPrevia } : {}),
+      // G.21 §1.3: só entra quando `extra` existe (`/exec-spec`/`/exec-plan`)
+      // — o hand-off de sempre e o relançamento de sessão morta não passam
+      // `extra`, então a abertura deles fica IDÊNTICA a antes desta mudança.
+      ...(extra
+        ? {
+            modo: extra.modo,
+            documentoBase64: b64(JSON.stringify(extra.documento)),
+            ...(extra.modo === 'exec-plan'
+              ? {
+                  planoBase64: b64(
+                    JSON.stringify({
+                      fases: extra.fases,
+                      testeFinal: extra.testeFinal,
+                      criteriosAceite: extra.criteriosAceite
+                    })
+                  )
+                }
+              : {})
+          }
+        : {})
     })}\n`
 
     await this.executarDestacado(projeto, {

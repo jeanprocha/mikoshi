@@ -67,6 +67,14 @@
  *      vazio (nenhuma das 3 de leitura, `observar_projeto` incluso), e
  *      `disallowedTools` leva as 3 de leitura JUNTO com o ciclo — uma
  *      consulta comum (`apelido !== 'geral'`) continua com as 3 liberadas.
+ *  (9) G.21 §1.4 (docs/G21-EXEC-SPEC-E-PLAN.md §1.4) — `main({ modo:
+ *      'exec-plan', documento, plano })` de ponta a ponta: o `systemPrompt`
+ *      carrega o bloco fixo (`blocoExecPlan`) com o JSON da SPEC E do plano
+ *      embutidos, `allowedTools` continua com as 17 de sempre (ciclo
+ *      completo — nada muda aí, ao contrário do modo consulta), e `maxTurns`
+ *      não existe (sem teto, o modo normal). `blocoExecSpec` isolada (sem
+ *      `main()`) prova o mesmo para `/exec-spec`: o texto fixo e o JSON da
+ *      SPEC, sem plano nenhum.
  *
  * Rode com `npm run test:poda-arquiteta`.
  */
@@ -94,8 +102,15 @@ function bundlar(entrada, externos = []) {
   return outfile
 }
 
-const { configCompactacao, traduzirContextoPodado, criarRastreadorDeCompactacao, ferramentasPermitidas, main } =
-  await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+const {
+  configCompactacao,
+  traduzirContextoPodado,
+  criarRastreadorDeCompactacao,
+  ferramentasPermitidas,
+  blocoExecSpec,
+  blocoExecPlan,
+  main
+} = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
 const { criarFerramentasArquiteta } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
@@ -546,6 +561,83 @@ await verificar(
         optionsComuns.allowedTools.includes('mcp__arquiteta__observar_projeto'),
       `consulta de projeto de verdade deveria continuar com as 3 de leitura, veio ${JSON.stringify(optionsComuns.allowedTools)}`
     )
+  }
+)
+
+// ---------------------------------------------------------------------- 9
+await verificar(
+  '(9) G.21 §1.4 — main({ modo: "exec-plan" }): systemPrompt com o bloco e o JSON, allowedTools/maxTurns intactos (modo normal)',
+  async () => {
+    const documento = { titulo: 'Aviso de tarefas escondidas', objetivo: 'Avisar quantas ficaram de fora.', corpo: '### Objetivo\n…' }
+    const plano = {
+      fases: [{ nome: 'fase um', instrucao: 'faça algo com pelo menos dez caracteres', teste: 'rode algo e confira', depende: [] }],
+      testeFinal: 'rode tudo e confira à mão',
+      criteriosAceite: 'nada some sem aviso'
+    }
+
+    // blocoExecPlan isolada — o texto fixo e OS DOIS JSONs embutidos.
+    const bloco = blocoExecPlan(documento, plano)
+    assert(bloco.includes('definir_fases'), 'blocoExecPlan deveria instruir a chamar definir_fases')
+    assert(bloco.includes('aprovar_plano'), 'blocoExecPlan deveria instruir a chamar aprovar_plano')
+    assert(
+      bloco.includes('"nenhuma: SPEC e plano vieram prontos do Jean"'),
+      'blocoExecPlan deveria instruir o texto do campo decisoes'
+    )
+    assert(bloco.includes('Aviso de tarefas escondidas'), 'blocoExecPlan deveria embutir o JSON do documento')
+    assert(bloco.includes('rode tudo e confira à mão'), 'blocoExecPlan deveria embutir o JSON do plano (testeFinal)')
+
+    // blocoExecSpec isolada — só o documento, sem plano nenhum.
+    const blocoSpec = blocoExecSpec(documento)
+    assert(blocoSpec.includes('Aviso de tarefas escondidas'), 'blocoExecSpec deveria embutir o JSON do documento')
+    assert(
+      !blocoSpec.includes('EXATAMENTE estas fases'),
+      'blocoExecSpec NÃO deveria instruir "EXATAMENTE estas fases" (isso é só do exec-plan, que já chega com o plano pronto)'
+    )
+    assert(
+      blocoSpec.includes('discovery na .IA e no código'),
+      'blocoExecSpec deveria instruir a seguir o item 2 da metodologia normalmente'
+    )
+
+    // main() de ponta a ponta.
+    const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-exec-plan'), msgResult('s-exec-plan')])
+    await main({
+      pedido: 'Atividade entregue pronta pelo Jean via /exec-plan: Aviso de tarefas escondidas',
+      mensagemJean: '/exec-plan dkt',
+      projeto: { apelido: 'dkt', pasta: '/home/jean/dkt', host: 'vps-teste' },
+      home: '/home/jean',
+      modo: 'exec-plan',
+      documento,
+      plano,
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste da arquiteta', executor: '', revisor: '', situacionais: {} },
+      sair: () => {}
+    })
+
+    const options = optionsCapturadas()
+    assert(
+      options.systemPrompt.includes('contrato de teste da arquiteta'),
+      'systemPrompt deveria continuar carregando o contrato de sempre'
+    )
+    assert(
+      options.systemPrompt.includes('definir_fases com EXATAMENTE estas fases'),
+      'systemPrompt deveria carregar o bloco fixo do exec-plan'
+    )
+    assert(
+      options.systemPrompt.includes('Aviso de tarefas escondidas') && options.systemPrompt.includes('rode tudo e confira à mão'),
+      'systemPrompt deveria carregar os dois JSONs (documento e plano) embutidos'
+    )
+    assert(
+      options.allowedTools.length === 17,
+      `modo exec-plan é ciclo completo (nada muda em allowedTools), esperava 17, veio ${options.allowedTools.length}`
+    )
+    assert(
+      options.disallowedTools.length === 2 &&
+        options.disallowedTools.includes('Agent') &&
+        options.disallowedTools.includes('Task'),
+      `disallowedTools deveria ser só os subagentes (modo normal), veio ${JSON.stringify(options.disallowedTools)}`
+    )
+    assert(options.maxTurns === undefined, `maxTurns não deveria existir no exec-plan (sem teto, modo normal), veio ${options.maxTurns}`)
   }
 )
 
