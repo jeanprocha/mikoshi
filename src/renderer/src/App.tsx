@@ -1124,7 +1124,12 @@ function App({
     setDraft('')
     setAnexosPendentes([])
     setRespostaPendente(null)
-    setBusy(true)
+    // G.20 §6 (docs/G20-AJUSTES-DE-INTERFACE.md §6): um comando de barra (`/arquiteta …`)
+    // NÃO abre turno da Mikoshi — o main responde pelo bloco ARQUITETA (com o
+    // próprio estado) ou por uma `nota`, e nunca manda `turn-done`. Ligar `busy`
+    // aqui deixava Enviar bloqueado e "interromper" visível para sempre (achado
+    // do Jean no primeiro uso real, 2026-09-12).
+    setBusy(!text.startsWith('/'))
     // G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4): o menu de comandos
     // fecha ao enviar — `setDraft('')` já dispararia isso sozinho pelo
     // `useEffect` de `[draft, apelidos]`, mas explícito aqui é mais direto
