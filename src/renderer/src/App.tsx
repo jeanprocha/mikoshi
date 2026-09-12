@@ -1952,9 +1952,8 @@ function App({
                     {runtime && (
                       <button
                         onClick={() => void runtime.alternarGravacao()}
-                        className="mk-chave mk-chave-fantasma flex items-center"
+                        className="mk-chave mk-chave-fantasma mk-rodape-icone"
                         style={{
-                          padding: '10px',
                           color: runtime.gravando ? 'var(--mk-ciano)' : undefined
                         }}
                         // G.20 §4 (decisão do Jean,
@@ -1981,8 +1980,7 @@ function App({
                     />
                     <button
                       onClick={() => fileInputRef.current?.click()}
-                      className="mk-chave mk-chave-fantasma flex items-center"
-                      style={{ padding: '10px' }}
+                      className="mk-chave mk-chave-fantasma mk-rodape-icone"
                       title="anexar"
                     >
                       <IconeAnexar />
@@ -2068,7 +2066,7 @@ function App({
                         }}
                         rows={Math.min(4, draft.split('\n').length)}
                         placeholder="fale, ou escreva aqui"
-                        className="mk-campo w-full resize-none"
+                        className="mk-campo mk-rodape-campo w-full resize-none"
                       />
                       {menuComandosAberto && sugestaoComando && (
                         <MenuDeComandos
@@ -2084,7 +2082,7 @@ function App({
                       disabled={
                         (!draft.trim() && anexosPendentes.length === 0) || busy || haAnexoInvalido
                       }
-                      className="mk-chave mk-chave-acao"
+                      className="mk-chave mk-chave-acao mk-rodape-enviar"
                       title="Enviar a mensagem (Enter)"
                     >
                       Enviar
@@ -2490,22 +2488,28 @@ function ListaDeConversas({
  */
 function Medidor({ nivel, ativo }: { nivel: number; ativo: boolean }): React.JSX.Element {
   const alturas = [6, 10, 14, 18, 13, 8]
+  // G.20 §5.1b (docs/G20-AJUSTES-DE-INTERFACE.md §5.1b): o bloco de fora tem
+  // 40px e centra as barras verticalmente (`items-center`) — antes era um
+  // `paddingBottom` de 11px pensado para o alinhamento antigo pela base, que
+  // subia o medidor assim que a fileira virou `items-center`.
   return (
-    <div className="flex items-end gap-0.5" style={{ height: '18px', paddingBottom: '11px' }}>
-      {alturas.map((altura, i) => {
-        const limite = (i + 1) * 0.02
-        const aceso = ativo && nivel > limite
-        return (
-          <span
-            key={i}
-            style={{
-              width: '4px',
-              height: `${altura}px`,
-              background: aceso ? 'var(--mk-verde)' : 'var(--mk-painel-borda)'
-            }}
-          />
-        )
-      })}
+    <div className="flex items-center" style={{ height: '40px' }}>
+      <div className="flex items-end gap-0.5" style={{ height: '18px' }}>
+        {alturas.map((altura, i) => {
+          const limite = (i + 1) * 0.02
+          const aceso = ativo && nivel > limite
+          return (
+            <span
+              key={i}
+              style={{
+                width: '4px',
+                height: `${altura}px`,
+                background: aceso ? 'var(--mk-verde)' : 'var(--mk-painel-borda)'
+              }}
+            />
+          )
+        })}
+      </div>
     </div>
   )
 }

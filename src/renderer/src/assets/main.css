@@ -332,6 +332,17 @@ body {
   border-bottom: 3px solid var(--mk-ciano-fundo);
   color: #fff;
 }
+/* G.20 §5.1b (docs/G20-AJUSTES-DE-INTERFACE.md §5.1b): o Enviar do rodapé
+   fica com altura fixa de 40px — a mesma do campo, do microfone e do clipe
+   na mesma fileira. `.mk-chave-acao` sozinha (o cartão de decisão também a
+   usa) continua com a altura de sempre; só o rodapé ganha esta classe
+   extra, por cima da borda inferior de 3px (box-sizing: border-box). */
+.mk-rodape-enviar {
+  height: 40px;
+  padding: 0 16px;
+  line-height: 36px;
+  box-sizing: border-box;
+}
 /* interromper — a única chave vermelha, sempre acima do campo, nunca no
    lugar do Enviar. */
 .mk-chave-perigo {
@@ -353,6 +364,17 @@ body {
   border-bottom-color: var(--mk-tecla-sombra);
   color: var(--mk-prata);
 }
+/* G.20 §5.1b: microfone e clipe do rodapé — 40x40 fixos, ícone centrado;
+   mesma altura do campo e do Enviar na mesma fileira. */
+.mk-rodape-icone {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
 
 /* O campo de texto do rodapé. */
 .mk-campo {
@@ -373,6 +395,21 @@ body {
 .mk-campo:focus {
   outline: none;
   border-color: var(--mk-ciano);
+}
+/* G.20 §5.1b: o campo do rodapé (textarea de 1 a 4 linhas) fixa a altura de
+   uma linha em 40px — 10 (padding) + 18 (linha) + 10 (padding) + 2 (borda) —
+   e cresce normalmente a partir da segunda linha (`rows`). `.mk-campo`
+   sozinha (renomear conversa, novo grupo) continua sem isto. */
+.mk-rodape-campo {
+  /* `display: block` — sem isto o `<textarea>` fica `inline-block` (padrão
+     do navegador) dentro do `<div class="relative flex-1">` que o envolve;
+     o espaço fantasma de descendente sob um inline-block infla ESSE div
+     (o item real da fileira flex) para 48px mesmo com o campo em 40px — os
+     outros controles (também 40px) então centralizam 4px mais abaixo. */
+  display: block;
+  line-height: 18px;
+  min-height: 40px;
+  box-sizing: border-box;
 }
 
 /* Um cartão dentro de um painel já rotulado (o corpo do ToolCard em
