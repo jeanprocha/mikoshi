@@ -184,12 +184,12 @@ body {
 
 /* G.13 (docs/G13-PALCO-NO-USO-REAL.md, item 4): a fala dela — bloco próprio,
    fundo Cartão, raio de Painel (6px, não o 4px de Tecla/Cartão isolado) e
-   sem sombra — não é um balão com rabicho, é prosa direta num painel.
-   `position: relative` (G.20 §3, docs/G20-AJUSTES-DE-INTERFACE.md §3): a
-   barra de ações do hover (`.mk-fala-acoes`, abaixo) é `absolute` DENTRO
-   dele — nunca empurra a prosa. */
+   sem sombra — não é um balão com rabicho, é prosa direta num painel. G.20
+   §5.2 (docs/G20-AJUSTES-DE-INTERFACE.md §5.2): a barra de ações morava
+   `absolute` DENTRO deste bloco (por isso o `position: relative` aqui) —
+   agora mora na linha de baixo, fora do bloco, ao lado do `dia hora`
+   (`.mk-fala-linha`, abaixo); o bloco não precisa mais ancorar nada. */
 .mk-fala-bloco {
-  position: relative;
   background: var(--mk-cartao);
   border: 1px solid var(--mk-painel-borda);
   border-radius: var(--mk-raio-painel);
@@ -814,27 +814,35 @@ body {
    citação no balão do Jean. Acréscimo puro — nada acima deste bloco muda.
    ========================================================================== */
 
-/* A barra de ações: canto superior direito do bloco, some em repouso — só
-   `.mk-fala-bloco` (position: relative, acima) dá onde ela ancorar sem
-   empurrar a prosa. `:focus-within` (não só `:hover`): um clique que tire o
-   mouse do bloco por um instante (ex.: abrir o menu do navegador) não pode
-   fechar a barra debaixo do próprio clique. */
+/* G.20 §5.2 (docs/G20-AJUSTES-DE-INTERFACE.md §5.2): a barra de ações saiu
+   de dentro do bloco (onde era `position: absolute`, sobrepondo a prosa) e
+   foi para a linha DE BAIXO, fora do bloco, à esquerda do `dia hora` — as
+   duas coisas (ações + hora) dividem `.mk-fala-linha`, que existe sempre
+   (é onde a hora mora). Só a OPACIDADE dos ícones muda no hover — nada se
+   desloca, por isso o espaço já nasce reservado (sem `position: absolute`,
+   sem alterar largura/altura ao aparecer). */
+.mk-fala-linha {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A barra de ações em si: some em repouso, aparece com o hover/foco do
+   WRAPPER (bloco + linha, `.mk-fala-wrapper` em App.tsx) — não do bloco
+   sozinho, já que ela não mora mais dentro dele. `:focus-within` (não só
+   `:hover`): um clique que tire o mouse do wrapper por um instante (ex.:
+   abrir o menu do navegador) não pode fechar a barra debaixo do próprio
+   clique. Sem fundo próprio agora — ela não sobrepõe mais a prosa, é uma
+   linha comum ao lado da hora. */
 .mk-fala-acoes {
-  position: absolute;
-  top: 6px;
-  right: 8px;
   display: flex;
   align-items: center;
   gap: 2px;
   opacity: 0;
   transition: opacity 120ms ease;
-  /* Corpo levemente opaco — sem isso a barra nasce em cima da prosa com o
-     MESMO fundo do bloco, ilegível assim que alguma linha passa por baixo. */
-  background: var(--mk-cartao);
-  border-radius: var(--mk-raio-tecla);
 }
-.mk-fala-bloco:hover .mk-fala-acoes,
-.mk-fala-bloco:focus-within .mk-fala-acoes {
+.mk-fala-wrapper:hover .mk-fala-acoes,
+.mk-fala-wrapper:focus-within .mk-fala-acoes {
   opacity: 1;
 }
 

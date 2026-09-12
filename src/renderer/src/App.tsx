@@ -1144,9 +1144,11 @@ function App({
    * dois sabores de uma vez no clipboard (`text/html` = o próprio HTML
    * renderizado do bloco, `text/plain` = o markdown original) para colar
    * rico num editor e cru num campo de texto valer igual. `blocoEl` é o
-   * `.mk-fala-bloco` de onde o clique partiu (`e.currentTarget.closest(...)`
+   * `.mk-fala-wrapper` de onde o clique partiu (`e.currentTarget.closest(...)`
    * no render abaixo) — sem um `ref` por item, o próprio evento já aponta
-   * para o bloco certo.
+   * para o par bloco+linha certo; o botão "copiar" mora na linha DE BAIXO
+   * (G.20 §5.2), fora do `.mk-fala-bloco`, por isso sobe até o wrapper que
+   * envolve os dois antes de procurar o `.mk-fala` lá dentro.
    */
   async function copiarFala(id: number, texto: string, blocoEl: HTMLElement | null): Promise<void> {
     try {
@@ -1550,60 +1552,9 @@ function App({
                           return (
                             <div
                               key={item.id}
-                              className="mikoshi-materializar flex flex-col items-start gap-1"
+                              className="mikoshi-materializar mk-fala-wrapper flex flex-col items-start gap-1"
                             >
                               <div className="mk-fala-bloco">
-                                {/* G.20 §3: a barra de ações no hover do bloco — só
-                              com a fala pronta (`item.done`); nunca durante o
-                              streaming, onde ainda não há o que copiar/responder/
-                              ouvir de verdade. */}
-                                {item.done && (
-                                  <div className="mk-fala-acoes">
-                                    <button
-                                      onClick={(e) =>
-                                        void copiarFala(
-                                          item.id,
-                                          item.text,
-                                          e.currentTarget.closest<HTMLElement>('.mk-fala-bloco')
-                                        )
-                                      }
-                                      className="mk-chave mk-chave-fantasma flex items-center"
-                                      style={{ padding: '5px' }}
-                                      title={
-                                        copiadoId === item.id ? 'copiado' : 'copiar, formatado'
-                                      }
-                                    >
-                                      {copiadoId === item.id ? <IconeCheck /> : <IconeCopiar />}
-                                    </button>
-                                    <button
-                                      onClick={() => marcarResponder(item.id, item.text)}
-                                      className="mk-chave mk-chave-fantasma flex items-center"
-                                      style={{ padding: '5px' }}
-                                      title="responder"
-                                    >
-                                      <IconeResponder />
-                                    </button>
-                                    {/* Ausente na mesa (`transporte.lerEmVozAlta` só existe na ilha, ver types.ts) — ela não tem voz. */}
-                                    {transporte.lerEmVozAlta && (
-                                      <button
-                                        onClick={() => alternarLeitura(item.id, item.text)}
-                                        className="mk-chave mk-chave-fantasma flex items-center"
-                                        style={{
-                                          padding: '5px',
-                                          color:
-                                            leituraId === item.id ? 'var(--mk-ciano)' : undefined
-                                        }}
-                                        title={
-                                          leituraId === item.id
-                                            ? 'parar a leitura'
-                                            : 'ouvir em voz alta'
-                                        }
-                                      >
-                                        {leituraId === item.id ? <IconeParar /> : <IconeSom />}
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
                                 <div className="mk-fala">
                                   <Markdown text={item.text} />
                                   {!item.done && (
@@ -1635,10 +1586,67 @@ function App({
                                   )}
                                 </div>
                               </div>
-                              {item.em != null && (
-                                <span className="mk-pin" style={{ fontSize: '11px' }}>
-                                  {formatarDiaHora(item.em)}
-                                </span>
+                              {/* G.20 §5.2: a linha de baixo do bloco — ações
+                              (só com a fala pronta, `item.done`) à ESQUERDA
+                              do `dia hora`. A linha existe sempre que há
+                              hora ou ações a mostrar; os ícones nascem em
+                              opacidade 0 e só aparecem no hover/foco do
+                              wrapper acima (`.mk-fala-wrapper`). */}
+                              {(item.done || item.em != null) && (
+                                <div className="mk-fala-linha">
+                                  {item.done && (
+                                    <div className="mk-fala-acoes">
+                                      <button
+                                        onClick={(e) =>
+                                          void copiarFala(
+                                            item.id,
+                                            item.text,
+                                            e.currentTarget.closest<HTMLElement>('.mk-fala-wrapper')
+                                          )
+                                        }
+                                        className="mk-chave mk-chave-fantasma flex items-center"
+                                        style={{ padding: '5px' }}
+                                        title={
+                                          copiadoId === item.id ? 'copiado' : 'copiar, formatado'
+                                        }
+                                      >
+                                        {copiadoId === item.id ? <IconeCheck /> : <IconeCopiar />}
+                                      </button>
+                                      <button
+                                        onClick={() => marcarResponder(item.id, item.text)}
+                                        className="mk-chave mk-chave-fantasma flex items-center"
+                                        style={{ padding: '5px' }}
+                                        title="responder"
+                                      >
+                                        <IconeResponder />
+                                      </button>
+                                      {/* Ausente na mesa (`transporte.lerEmVozAlta` só existe na ilha, ver types.ts) — ela não tem voz. */}
+                                      {transporte.lerEmVozAlta && (
+                                        <button
+                                          onClick={() => alternarLeitura(item.id, item.text)}
+                                          className="mk-chave mk-chave-fantasma flex items-center"
+                                          style={{
+                                            padding: '5px',
+                                            color:
+                                              leituraId === item.id ? 'var(--mk-ciano)' : undefined
+                                          }}
+                                          title={
+                                            leituraId === item.id
+                                              ? 'parar a leitura'
+                                              : 'ouvir em voz alta'
+                                          }
+                                        >
+                                          {leituraId === item.id ? <IconeParar /> : <IconeSom />}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                  {item.em != null && (
+                                    <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                      {formatarDiaHora(item.em)}
+                                    </span>
+                                  )}
+                                </div>
                               )}
                             </div>
                           )
@@ -1650,65 +1658,18 @@ function App({
                         // "ARQUITETA · <apelido>" em vez de modelo/
                         // ferramentas/duração — ela não usou nenhuma dessas
                         // (é a Arquiteta respondendo, não um turno da
-                        // Mikoshi). A barra de ações (§3) é a MESMA — só
-                        // aparece com `estado === 'respondeu'` (nunca
-                        // pensando, nunca erro: não há o que copiar/
-                        // responder/ouvir ainda).
+                        // Mikoshi). A barra de ações (§5.2, fora do bloco,
+                        // na linha da hora) é a MESMA — só aparece com
+                        // `estado === 'respondeu'` (nunca pensando, nunca
+                        // erro: não há o que copiar/responder/ouvir ainda).
                         case 'arquiteta': {
                           const pronto = item.estado === 'respondeu'
                           return (
                             <div
                               key={item.id}
-                              className="mikoshi-materializar flex flex-col items-start gap-1"
+                              className="mikoshi-materializar mk-fala-wrapper flex flex-col items-start gap-1"
                             >
                               <div className="mk-fala-bloco mk-fala-arquiteta">
-                                {pronto && (
-                                  <div className="mk-fala-acoes">
-                                    <button
-                                      onClick={(e) =>
-                                        void copiarFala(
-                                          item.id,
-                                          item.text,
-                                          e.currentTarget.closest<HTMLElement>('.mk-fala-bloco')
-                                        )
-                                      }
-                                      className="mk-chave mk-chave-fantasma flex items-center"
-                                      style={{ padding: '5px' }}
-                                      title={
-                                        copiadoId === item.id ? 'copiado' : 'copiar, formatado'
-                                      }
-                                    >
-                                      {copiadoId === item.id ? <IconeCheck /> : <IconeCopiar />}
-                                    </button>
-                                    <button
-                                      onClick={() => marcarResponder(item.id, item.text)}
-                                      className="mk-chave mk-chave-fantasma flex items-center"
-                                      style={{ padding: '5px' }}
-                                      title="responder"
-                                    >
-                                      <IconeResponder />
-                                    </button>
-                                    {/* Ausente na mesa, mesmo motivo do bloco da Mikoshi acima. */}
-                                    {transporte.lerEmVozAlta && (
-                                      <button
-                                        onClick={() => alternarLeitura(item.id, item.text)}
-                                        className="mk-chave mk-chave-fantasma flex items-center"
-                                        style={{
-                                          padding: '5px',
-                                          color:
-                                            leituraId === item.id ? 'var(--mk-ciano)' : undefined
-                                        }}
-                                        title={
-                                          leituraId === item.id
-                                            ? 'parar a leitura'
-                                            : 'ouvir em voz alta'
-                                        }
-                                      >
-                                        {leituraId === item.id ? <IconeParar /> : <IconeSom />}
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
                                 <div className="mk-fala">
                                   {item.estado === 'pensando' && (
                                     <span className="mk-arquiteta-pensando animate-pulse">
@@ -1724,10 +1685,65 @@ function App({
                                   ARQUITETA · {item.apelido}
                                 </div>
                               </div>
-                              {item.em != null && (
-                                <span className="mk-pin" style={{ fontSize: '11px' }}>
-                                  {formatarDiaHora(item.em)}
-                                </span>
+                              {/* G.20 §5.2: a MESMA linha de baixo do bloco da
+                              Mikoshi, acima — ações (só `pronto`, i.e.
+                              `estado === 'respondeu'`) à ESQUERDA do `dia
+                              hora`. */}
+                              {(pronto || item.em != null) && (
+                                <div className="mk-fala-linha">
+                                  {pronto && (
+                                    <div className="mk-fala-acoes">
+                                      <button
+                                        onClick={(e) =>
+                                          void copiarFala(
+                                            item.id,
+                                            item.text,
+                                            e.currentTarget.closest<HTMLElement>('.mk-fala-wrapper')
+                                          )
+                                        }
+                                        className="mk-chave mk-chave-fantasma flex items-center"
+                                        style={{ padding: '5px' }}
+                                        title={
+                                          copiadoId === item.id ? 'copiado' : 'copiar, formatado'
+                                        }
+                                      >
+                                        {copiadoId === item.id ? <IconeCheck /> : <IconeCopiar />}
+                                      </button>
+                                      <button
+                                        onClick={() => marcarResponder(item.id, item.text)}
+                                        className="mk-chave mk-chave-fantasma flex items-center"
+                                        style={{ padding: '5px' }}
+                                        title="responder"
+                                      >
+                                        <IconeResponder />
+                                      </button>
+                                      {/* Ausente na mesa, mesmo motivo do bloco da Mikoshi acima. */}
+                                      {transporte.lerEmVozAlta && (
+                                        <button
+                                          onClick={() => alternarLeitura(item.id, item.text)}
+                                          className="mk-chave mk-chave-fantasma flex items-center"
+                                          style={{
+                                            padding: '5px',
+                                            color:
+                                              leituraId === item.id ? 'var(--mk-ciano)' : undefined
+                                          }}
+                                          title={
+                                            leituraId === item.id
+                                              ? 'parar a leitura'
+                                              : 'ouvir em voz alta'
+                                          }
+                                        >
+                                          {leituraId === item.id ? <IconeParar /> : <IconeSom />}
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                  {item.em != null && (
+                                    <span className="mk-pin" style={{ fontSize: '11px' }}>
+                                      {formatarDiaHora(item.em)}
+                                    </span>
+                                  )}
+                                </div>
                               )}
                             </div>
                           )
@@ -1911,14 +1927,28 @@ function App({
                       </div>
                     </div>
                   )}
-                  <div className="mx-auto flex max-w-3xl items-end gap-3">
+                  <div
+                    className={`mx-auto flex max-w-3xl gap-3 ${
+                      draft.split('\n').length <= 1 ? 'items-center' : 'items-end'
+                    }`}
+                  >
+                    {/* G.20 §5.1 (docs/G20-AJUSTES-DE-INTERFACE.md §5.1):
+                      microfone, clipe e medidor eram alinhados pela base
+                      (`items-end`) mesmo com o campo de UMA linha — a
+                      fileira ficava torta porque cada elemento tinha uma
+                      altura diferente da caixa de texto. Com o campo de uma
+                      linha (`rows === 1`) o alinhamento vira `items-center`;
+                      a partir de duas linhas o campo cresce sozinho e volta
+                      à base, como antes. */}
                     {runtime && <Medidor nivel={runtime.nivel} ativo={runtime.gravando} />}
                     {/* G.20 §2 (docs/G20-AJUSTES-DE-INTERFACE.md §2): o
                       microfone (push-to-talk) saiu do cabeçalho e mora aqui,
                       entre o medidor e o clipe de anexar — mesmo botão
                       fantasma, mesmo `onClick`/`title`, ciano enquanto grava.
                       Só na ilha (`runtime` presente); a mesa não tem
-                      microfone, como antes. */}
+                      microfone, como antes. G.20 §5.1: padding idêntico
+                      (10px) ao do clipe de anexar logo abaixo — os dois eram
+                      6px/10px, tamanhos diferentes na mesma fileira. */}
                     {runtime && (
                       <button
                         onClick={() => void runtime.alternarGravacao()}

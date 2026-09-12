@@ -22,12 +22,27 @@ export class DivisorDeSentencas {
   private emCodigo = false
   private silenciado = false
 
+  /**
+   * G.20 §5.3 (docs/G20-AJUSTES-DE-INTERFACE.md §5.3): `separadorDeDetalhes`
+   * (padrão `true`) é o comportamento de sempre — uma linha `---`/`***`/
+   * `___` cala o resto do turno, certo para a fala normal de uma resposta
+   * (o resumo falável termina ali, os detalhes ficam só no chat). A leitura
+   * pedida (`lerEmVozAlta`, index.ts) passa `false`: ali a régua é só
+   * markdown removido por `markdownParaFala` (leitura.ts) — o texto depois
+   * dela continua fazendo parte do que foi pedido para ler.
+   */
+  constructor(private opcoes: { separadorDeDetalhes?: boolean } = {}) {}
+
+  private get separadorDeDetalhesAtivo(): boolean {
+    return this.opcoes.separadorDeDetalhes !== false
+  }
+
   /** Acrescenta um pedaço e devolve as sentenças que fecharam. */
   adicionar(pedaco: string): string[] {
     if (this.silenciado) return []
     this.buffer += pedaco
 
-    const separador = this.buffer.match(SEPARADOR_DETALHES)
+    const separador = this.separadorDeDetalhesAtivo ? this.buffer.match(SEPARADOR_DETALHES) : null
     if (separador && separador.index !== undefined) {
       // Fala o que veio antes do separador e cala o resto do turno.
       this.buffer = this.buffer.slice(0, separador.index)

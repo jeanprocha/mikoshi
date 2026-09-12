@@ -107,7 +107,7 @@ import { MiniaturaCabineService } from './miniaturaCabine'
 import { criarDisparoComDebounce, sincronizarMente } from './sincronizarMente'
 import { TunelCabine } from './tunelCabine'
 import { DivisorDeSentencas } from './sentencas'
-import { markdownParaFala } from './leitura'
+import { markdownParaFala, dividirLongas } from './leitura'
 import { VoiceService, type VoiceStatus } from './voice'
 import { FalaOuvida } from './falaOuvida'
 import { EscutaService } from './escuta'
@@ -900,12 +900,71 @@ function alimentarFala(evt: MikoshiEvent): void {
 // aplica aqui). `mudo` continua valendo: mudo é "cale-se" em qualquer
 // circunstância, inclusive esta.
 let proximaLeituraSeq = 1
+
+/**
+ * G.20 §5.3 (docs/G20-AJUSTES-DE-INTERFACE.md §5.3): uma sentença sintetizada
+ * e mandada para o renderer, aguardando o eco de `'voz:sentenca-tocada'` que
+ * prova que ela TOCOU de verdade — o `timer` é o guarda de 60s que força o
+ * avanço se o eco nunca chegar (renderer travado, IPC perdido), para nunca
+ * prender o ícone da leitura em "lendo" para sempre.
+ */
+type EcoDeSentencaPendente = { texto: string; timer: ReturnType<typeof setTimeout> }
+
 let leituraAtual: {
   id: string
   /** `turnoId` PRÓPRIO desta leitura (nunca o `turnoDeVozAtual` da conversa) — passado a `voz.falar`/`voz-audio` para reaproveitar o MESMO mecanismo de fila-por-turno e de corte que a fala normal já usa (voice.ts `filasFala`, reprodutor.ts `turnoCortado`). Único por leitura (não um literal fixo "leitura"): duas leituras em sequência não podem colidir no `turnoCortado` do reprodutor (ver o comentário de `encerrarLeitura`). */
   turnoVoz: string
+  /**
+   * G.20 §5.3: quantas sentenças ainda não TOCARAM (não mais "ainda não
+   * voltaram do sidecar" — as promessas resolvem em <1s, bem antes do
+   * áudio terminar de tocar, e `fim`/`concluida` saindo ali fazia o ícone
+   * voltar para "ouvir" no meio da leitura). Chega a 0 só quando cada
+   * sentença: tocou até o fim (eco de `'voz:sentenca-tocada'`), o sidecar
+   * não devolveu áudio nenhum (mudo/erro — nada para tocar, conta na
+   * hora), ou o guarda de 60s decidiu que o eco nunca vai chegar.
+   */
   pendentes: number
+  /**
+   * Fila FIFO das sentenças com áudio emitido, aguardando o eco. A síntese
+   * por `turnoVoz` é sequencial (voice.ts `filasFala` encadeia as promessas
+   * por turno) e o reprodutor toca na mesma ordem em que recebe — então o
+   * primeiro eco que chegar para este `turnoVoz` é sempre o da entrada mais
+   * antiga desta fila; nunca é preciso casar por texto.
+   */
+  aguardandoEco: EcoDeSentencaPendente[]
 } | null = null
+
+/** 60s sem eco de "tocada" para uma sentença já sintetizada: nunca prende o ícone da leitura. */
+const TIMEOUT_ECO_LEITURA_MS = 60_000
+
+/** Uma sentença da leitura teve seu destino decidido (tocou, não tinha áudio, ou o guarda de 60s desistiu) — decrementa e, ao chegar a 0, emite `fim` + log `concluida` (G.20 §5.3). */
+function concluirSentencaDeLeitura(estado: NonNullable<typeof leituraAtual>): void {
+  estado.pendentes--
+  if (estado.pendentes > 0) return
+  if (leituraAtual === estado) leituraAtual = null
+  emitSoJanela({ kind: 'leitura', id: estado.id, estado: 'fim' })
+  auditoria.write('leitura-voz', { id: estado.id, motivo: 'concluida' })
+}
+
+/** Áudio emitido para o renderer: agenda o guarda de 60s e entra na fila FIFO de quem está esperando o eco de "tocada". */
+function agendarEcoDeLeitura(estado: NonNullable<typeof leituraAtual>, sentenca: string): void {
+  const pendente = { texto: sentenca } as EcoDeSentencaPendente
+  pendente.timer = setTimeout(() => {
+    const idx = estado.aguardandoEco.indexOf(pendente)
+    if (idx === -1) return // já foi resolvido por um eco de verdade, ou a leitura foi cortada
+    estado.aguardandoEco.splice(idx, 1)
+    auditoria.write('leitura-voz', { id: estado.id, motivo: 'sem-eco' })
+    concluirSentencaDeLeitura(estado)
+  }, TIMEOUT_ECO_LEITURA_MS)
+  estado.aguardandoEco.push(pendente)
+}
+
+/** Eco de `'voz:sentenca-tocada'` para o `turnoVoz` desta leitura: a entrada mais antiga da fila é sempre a certa (ver o comentário de `aguardandoEco`). */
+function avancarEcoDeLeitura(estado: NonNullable<typeof leituraAtual>): void {
+  const pendente = estado.aguardandoEco.shift()
+  if (pendente) clearTimeout(pendente.timer)
+  concluirSentencaDeLeitura(estado)
+}
 
 /**
  * Sintetiza e toca UMA sentença da leitura, pelo MESMO cano que `falar()`
@@ -952,18 +1011,23 @@ function encerrarLeitura(motivo: string): void {
   if (!leituraAtual) return
   const anterior = leituraAtual
   leituraAtual = null
+  // Limpa os guardas de 60s pendentes — sem isto, um que já estava agendado
+  // dispararia depois do corte e escreveria 'sem-eco'/'concluida' para uma
+  // leitura que já não existe mais.
+  for (const pendente of anterior.aguardandoEco) clearTimeout(pendente.timer)
   emitToRenderer({ kind: 'voz-silenciar', turnoCortado: anterior.turnoVoz })
   emitSoJanela({ kind: 'leitura', id: anterior.id, estado: 'fim' })
   auditoria.write('leitura-voz', { id: anterior.id, motivo })
 }
 
-/** Canal 'voz:ler' — `markdownParaFala` → `DivisorDeSentencas` PRÓPRIO desta leitura → enfileira TUDO na voz, sob um `turnoId` só seu. */
+/** Canal 'voz:ler' — `markdownParaFala` → `DivisorDeSentencas` PRÓPRIO desta leitura (sem o separador de detalhes: G.20 §5.3, a leitura lê TUDO, `---` incluso) → `dividirLongas` corta o que ficou grande demais → enfileira TUDO na voz, sob um `turnoId` só seu. */
 function lerEmVozAlta(id: string, texto: string): void {
   encerrarLeitura('nova-leitura') // só uma leitura por vez
-  const divisorLeitura = new DivisorDeSentencas()
-  const sentencas = divisorLeitura.adicionar(markdownParaFala(texto))
+  const divisorLeitura = new DivisorDeSentencas({ separadorDeDetalhes: false })
+  const sentencasBrutas = divisorLeitura.adicionar(markdownParaFala(texto))
   const resto = divisorLeitura.finalizar()
-  if (resto) sentencas.push(resto)
+  if (resto) sentencasBrutas.push(resto)
+  const sentencas = dividirLongas(sentencasBrutas)
 
   const turnoVoz = `leitura-${proximaLeituraSeq++}`
   auditoria.write('leitura-voz', { id, sentencas: sentencas.length, chars: texto.length })
@@ -974,7 +1038,12 @@ function lerEmVozAlta(id: string, texto: string): void {
     return
   }
 
-  const estado = { id, turnoVoz, pendentes: sentencas.length }
+  const estado = {
+    id,
+    turnoVoz,
+    pendentes: sentencas.length,
+    aguardandoEco: [] as EcoDeSentencaPendente[]
+  }
   leituraAtual = estado
   for (const sentenca of sentencas) {
     void falarSentencaDeLeitura(sentenca, turnoVoz).then((resultado) => {
@@ -990,12 +1059,13 @@ function lerEmVozAlta(id: string, texto: string): void {
           turnoId: turnoVoz,
           sentenca
         })
-      }
-      estado.pendentes--
-      if (estado.pendentes === 0) {
-        leituraAtual = null
-        emitSoJanela({ kind: 'leitura', id, estado: 'fim' })
-        auditoria.write('leitura-voz', { id, motivo: 'concluida' })
+        // G.20 §5.3: só conta como decidida quando o eco de "tocada"
+        // chegar (ou o guarda de 60s desistir) — nunca aqui, na síntese.
+        agendarEcoDeLeitura(estado, sentenca)
+      } else {
+        // Sidecar não devolveu áudio (mudo/erro): nada vai tocar, então
+        // nada vai ecoar — conta como decidida na hora, para não prender.
+        concluirSentencaDeLeitura(estado)
       }
     })
   }
@@ -3604,6 +3674,11 @@ ${aviso.texto}`,
         // G.10.6: fecha a janela de eco daquela sentença — a partir daqui,
         // só a folga curta (FOLGA_ECO_MS em escuta.ts) ainda conta como dela.
         escuta?.registrarFalaConfirmada(sentenca, Date.now())
+        // G.20 §5.3: este é o eco que prova que a leitura TOCOU de verdade
+        // (não só foi sintetizada) — ver o comentário de `leituraAtual`.
+        if (leituraAtual && turnoId === leituraAtual.turnoVoz) {
+          avancarEcoDeLeitura(leituraAtual)
+        }
       }
     },
 

@@ -31,6 +31,18 @@ const REGEX_CABECALHO = /^\s{0,3}#{1,6}\s+(.*)$/
 /** Pontuação que já fecha frase — não precisa de ponto final artificial. */
 const TERMINA_FRASE = /[.!?…:;,]$/
 
+/**
+ * Linha de régua horizontal (`---`, `***`, `___`, com espaços em volta) —
+ * G.20 §5.3 (docs/G20-AJUSTES-DE-INTERFACE.md §5.3): na fala isto não
+ * existe, mas antes desta regra a linha sobrevivia até `DivisorDeSentencas`
+ * (`sentencas.ts`), que trata exatamente este padrão como o separador
+ * "resumo falável / detalhes" e calava o resto do turno — errado para a
+ * leitura pedida (o pedido era ler TUDO). Mesmo padrão de três caracteres
+ * que `SEPARADOR_DETALHES` usa em `sentencas.ts`, para as duas regras
+ * nunca discordarem sobre o que É uma régua.
+ */
+const REGEX_REGUA_HORIZONTAL = /^[ \t]*(?:---|\*\*\*|___)[ \t]*$/
+
 function celulasDaLinha(linha: string): string[] {
   return linha
     .split('|')
@@ -82,6 +94,10 @@ export function markdownParaFala(md: string): string {
     for (const linhaBruta of t.split('\n')) {
       let linha = linhaBruta
 
+      // Régua horizontal: some por completo (não vira linha em branco
+      // extra — o colapso de `\n{3,}` mais abaixo cuida do resto).
+      if (REGEX_REGUA_HORIZONTAL.test(linha)) continue
+
       // Blockquote: `>`/`> >` aninhado no início.
       linha = linha.replace(/^(?:\s*>\s?)+/, '')
 
@@ -118,4 +134,58 @@ export function markdownParaFala(md: string): string {
   } catch {
     return ''
   }
+}
+
+/**
+ * Ordem de preferência do corte dentro de `dividirUma`: a ÚLTIMA vírgula
+ * antes do limite; sem vírgula, o último ponto-e-vírgula; sem nenhum dos
+ * dois, o último dois-pontos; sem nenhum dos três, o último espaço — nunca
+ * no meio de uma palavra.
+ */
+const SEPARADORES_DE_CORTE = [',', ';', ':', ' ']
+
+/** Acha onde cortar `texto` para que o pedaço antes do corte caiba em `max`. Devolve o ÍNDICE logo depois do separador escolhido (o separador fica no pedaço de trás, como uma vírgula deveria). */
+function acharCorte(texto: string, max: number): number {
+  const janela = texto.slice(0, max)
+  for (const separador of SEPARADORES_DE_CORTE) {
+    const idx = janela.lastIndexOf(separador)
+    if (idx > 0) return idx + 1
+  }
+  // Sem separador nenhum antes do limite (uma "palavra" gigante, sem
+  // pontuação nem espaço) — nunca corta no meio dela: avança até o
+  // primeiro espaço DEPOIS do limite, ou leva o texto inteiro se não
+  // houver nenhum.
+  const proximoEspaco = texto.indexOf(' ', max)
+  return proximoEspaco === -1 ? texto.length : proximoEspaco + 1
+}
+
+/** Corta UMA sentença longa em pedaços que cabem em `max`, repetidamente. Nunca devolve pedaço vazio. */
+function dividirUma(sentenca: string, max: number): string[] {
+  const pedacos: string[] = []
+  let resto = sentenca.trim()
+  while (resto.length > max) {
+    const corte = acharCorte(resto, max)
+    const pedaco = resto.slice(0, corte).trim()
+    if (pedaco) pedacos.push(pedaco)
+    resto = resto.slice(corte).trim()
+  }
+  if (resto) pedacos.push(resto)
+  return pedacos
+}
+
+/**
+ * G.20 §5.3 (docs/G20-AJUSTES-DE-INTERFACE.md §5.3): sentença acima de
+ * `max` caracteres é cortada na última vírgula, ponto-e-vírgula,
+ * dois-pontos ou espaço antes do limite (nessa ordem de preferência),
+ * repetidamente até caber — um item de lista sem pontuação ("- fulano:
+ * blablabla" de um bloco enorme) não pode virar uma única sentença gigante
+ * para o TTS engasgar. Pura, sem efeito colateral; nunca corta no meio de
+ * uma palavra; nunca devolve pedaço vazio.
+ */
+export function dividirLongas(sentencas: string[], max = 350): string[] {
+  const resultado: string[] = []
+  for (const sentenca of sentencas) {
+    resultado.push(...dividirUma(sentenca, max))
+  }
+  return resultado
 }

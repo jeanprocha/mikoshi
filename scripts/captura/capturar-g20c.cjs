@@ -1,8 +1,10 @@
-// G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — captura dedicada da hora
-// fora do bloco, da barra de ações no hover, da ficha "respondendo" e da
-// citação no balão do Jean, separada de `capturar-g20.cjs`/`capturar-g20b.cjs`
-// pelo mesmo motivo de sempre: não disputar o mesmo arquivo nem depender do
-// roteiro de outro agente (território deste agente: `App.tsx`, `Icones.tsx`
+// G.20 §3/§5 (docs/G20-AJUSTES-DE-INTERFACE.md §3, §5.1, §5.2) — captura
+// dedicada da hora fora do bloco, da barra de ações (agora na linha de
+// baixo, ao lado da hora — G.20 §5.2), do rodapé com os ícones alinhados
+// (G.20 §5.1), da ficha "respondendo" e da citação no balão do Jean,
+// separada de `capturar-g20.cjs`/`capturar-g20b.cjs` pelo mesmo motivo de
+// sempre: não disputar o mesmo arquivo nem depender do roteiro de outro
+// agente (território deste agente: `App.tsx`, `Icones.tsx`
 // (`IconeCopiar`/`IconeCheck`/`IconeResponder`, novos), `acoesDaFala.ts`
 // (novo), `assets/main.css` (só o bloco da fala), `DESIGN.md` (só "Balão e
 // Bloco de Fala"), `scripts/captura/**` — porta própria (47896) para não
@@ -15,14 +17,22 @@
 //
 // Fotos:
 //  1. g20c-completa — a janela inteira, para contexto.
-//  2. g20c-bloco-repouso — o bloco da fala dela em repouso: a barra de ações
-//     invisível, a hora embaixo dele (fora do bloco).
-//  3. g20c-bloco-hover — o mesmo recorte, mouse em cima do bloco: a barra de
-//     ações (copiar/responder/ouvir) aparece no canto superior direito.
-//  4. g20c-ficha-respondendo — depois de clicar "responder": a ficha
+//  2. g20c-bloco-repouso — o WRAPPER (bloco + linha de baixo) em repouso: a
+//     barra de ações invisível, só a hora aparece na linha de baixo.
+//  3. g20c-bloco-hover — o mesmo recorte, mouse em cima do bloco (que
+//     bubbla o `:hover` até o wrapper, G.20 §5.2): a barra de ações
+//     (copiar/responder/ouvir) aparece na linha de baixo, à ESQUERDA da
+//     hora, sem empurrar nada.
+//  4. g20c-rodape-uma-linha — o rodapé com o campo de UMA linha: medidor,
+//     microfone, clipe, campo e Enviar alinhados pelo centro vertical
+//     (G.20 §5.1).
+//  5. g20c-rodape-tres-linhas — o mesmo rodapé com o campo em 3 linhas: os
+//     ícones voltam a alinhar pela base (comportamento antigo, mantido de
+//     propósito).
+//  6. g20c-ficha-respondendo — depois de clicar "responder": a ficha
 //     `↩ respondendo: «trecho»` acima do campo, ao lado de onde as fichas de
 //     anexo apareceriam.
-//  5. g20c-balao-citacao — depois de digitar uma resposta e enviar: o balão
+//  7. g20c-balao-citacao — depois de digitar uma resposta e enviar: o balão
 //     do Jean com a citação `↳ «trecho»` acima do texto.
 //
 // Uso:
@@ -89,6 +99,17 @@ async function digitar(win, texto) {
     win.webContents.sendInputEvent({ type: 'char', keyCode: ch })
     await dormir(15)
   }
+}
+// G.20 §5.1: escreve direto no `<textarea>` do campo via o setter nativo
+// (React só nota a mudança se o `input` vier depois de um setter que NÃO
+// seja o do próprio React) — mais confiável que `digitar` (char a char) para
+// forçar 3 linhas de propósito (quebras de linha reais, não Enter que
+// enviaria a mensagem).
+async function definirCampo(win, texto) {
+  await win.webContents.executeJavaScript(
+    `(()=>{const e=document.querySelector('textarea');if(!e)return false;const setter=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;setter.call(e,${JSON.stringify(texto)});e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`
+  )
+  await dormir(150)
 }
 
 async function novaJanela(partition) {
@@ -171,7 +192,31 @@ app.whenReady().then(async () => {
     console.log('[g20c] .mk-fala-bloco não achado — sem fotos 2/3')
   }
 
-  // Cena 4: clicar "responder" na barra de ações (o mouse já está em cima
+  // Cenas 4 e 5 (G.20 §5.1): o rodapé com o campo de UMA linha e depois com
+  // 3 linhas — a régua pedida é o alinhamento vertical dos quatro elementos
+  // à esquerda do Enviar (medidor/microfone/clipe/campo) mudar de centro
+  // (uma linha) para base (3+ linhas) sem nada mais se mexer.
+  await definirCampo(win, 'uma linha só')
+  const rodapeUmaLinha = await rectPorSeletor(win, 'footer')
+  if (rodapeUmaLinha) {
+    await foto(win, 'g20c-rodape-uma-linha', retanguloComMargem(rodapeUmaLinha, 8))
+  } else {
+    console.log('[g20c] <footer> não achado — sem foto 4 (rodapé, uma linha)')
+  }
+
+  await definirCampo(win, 'linha um\nlinha dois\nlinha três')
+  const rodapeTresLinhas = await rectPorSeletor(win, 'footer')
+  if (rodapeTresLinhas) {
+    await foto(win, 'g20c-rodape-tres-linhas', retanguloComMargem(rodapeTresLinhas, 8))
+  } else {
+    console.log('[g20c] <footer> não achado — sem foto 5 (rodapé, 3 linhas)')
+  }
+
+  // Limpa o campo antes do roteiro de "responder"/"enviar" abaixo — sem
+  // isso, `digitar` (cena 7) só ACRESCENTA caracteres ao que já está lá.
+  await definirCampo(win, '')
+
+  // Cena 6: clicar "responder" na barra de ações (o mouse já está em cima
   // do bloco, da cena 3 — a barra está visível) e fotografar a ficha acima
   // do campo.
   const clicouResponder = await clicarNoSeletor(
@@ -186,10 +231,10 @@ app.whenReady().then(async () => {
       const rect = retanguloComMargem({ x: footer.x, y: footer.y, w: footer.w, h: footer.h }, 8)
       await foto(win, 'g20c-ficha-respondendo', rect)
     } else {
-      console.log('[g20c] <footer> não achado — sem foto 4')
+      console.log('[g20c] <footer> não achado — sem foto 6')
     }
 
-    // Cena 5: digita uma resposta curta e envia — o balão do Jean nasce já
+    // Cena 7: digita uma resposta curta e envia — o balão do Jean nasce já
     // com a citação acima do texto.
     const campo = await rectPorSeletor(win, 'textarea')
     if (campo) {
@@ -209,16 +254,16 @@ app.whenReady().then(async () => {
         if (balaoWrapper) {
           await foto(win, 'g20c-balao-citacao', retanguloComMargem(balaoWrapper, 14))
         } else {
-          console.log('[g20c] balão do Jean não achado depois de enviar — sem foto 5')
+          console.log('[g20c] balão do Jean não achado depois de enviar — sem foto 7')
         }
       } else {
-        console.log('[g20c] chave Enviar não achada/desabilitada — sem foto 5')
+        console.log('[g20c] chave Enviar não achada/desabilitada — sem foto 7')
       }
     } else {
-      console.log('[g20c] <textarea> não achado — sem foto 5')
+      console.log('[g20c] <textarea> não achado — sem foto 7')
     }
   } else {
-    console.log('[g20c] chave "responder" não achada — sem fotos 4/5')
+    console.log('[g20c] chave "responder" não achada — sem fotos 6/7')
   }
 
   app.quit()
