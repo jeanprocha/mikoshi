@@ -271,9 +271,19 @@ export class ProjetosService {
   async buscarHistoricoBruto(projeto: Projeto): Promise<string | null> {
     if (projeto.host === 'local') return null
     try {
+      // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I): o terceiro bloco do
+      // script lê o `.IA/state/backlog.md` do projeto na MESMA ida — o
+      // caminho vem de `caminhoIA` (a mesma fonte de `lerIA`/`escreverIA`),
+      // nunca escrito à mão aqui.
+      const caminhoIaProjeto = this.caminhoIA(projeto).caminho
       const { stdout } = await execFileAsync(
         'ssh',
-        ['-o', 'BatchMode=yes', projeto.host, construirScriptHistorico(projeto.apelido)],
+        [
+          '-o',
+          'BatchMode=yes',
+          projeto.host,
+          construirScriptHistorico(projeto.apelido, caminhoIaProjeto)
+        ],
         { timeout: SSH_TIMEOUT_MS, windowsHide: true, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }
       )
       return stdout

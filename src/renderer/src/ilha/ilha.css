@@ -472,6 +472,29 @@ button.cabine-miniatura-moldura {
   color: var(--mk-dourado);
 }
 
+/* G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — "N mapeadas": Cinza
+   Rótulo (a cor padrão de `.mk-pin`, sem sobrescrever), à esquerda da etapa
+   — dado frio (esperando), não o dado quente que a etapa é. */
+.ilha-atividades-mapeadas {
+  flex: none;
+}
+/* A linha de projeto SEM atividade em andamento, só com achados mapeados —
+   mesma altura/alinhamento da linha viva, sem LED (não é "ao vivo") e sem
+   virar botão (nada para clicar ainda). */
+.ilha-atividades-so-mapeadas {
+  border-top: 1px solid var(--mk-painel-borda);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.ilha-atividades-linha-mapeada {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+}
+
 /* ==========================================================================
    A trilha de fases da selecionada (`TrilhaDeFases.tsx`, G.14 §3) — uma
    linha fina atravessando o card, um ponto por etapa/fase que EXISTE (nunca

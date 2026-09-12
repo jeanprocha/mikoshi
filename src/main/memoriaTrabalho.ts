@@ -71,11 +71,14 @@ export async function atualizarMemoriaDeTrabalho(
       deps.log.write('memoria-projeto-erro', { apelido, motivo: 'ssh indisponível ou sem resposta' })
       return
     }
-    const { viva, concluidas } = interpretarHistoricoBruto(bruto, apelido)
+    const { viva, concluidas, registradas } = interpretarHistoricoBruto(bruto, apelido)
     const conteudo = formatarArquivoDeMemoriaDoProjeto({
       apelido,
       viva,
-      concluidas: concluidas.slice(0, CONCLUIDAS_NO_ARQUIVO)
+      concluidas: concluidas.slice(0, CONCLUIDAS_NO_ARQUIVO),
+      // G.17 §I: achados mapeados esperando a vez também entram na memória de
+      // trabalho — `formatarArquivoDeMemoriaDoProjeto` já tem teto próprio.
+      registradas
     })
     const { arquivo } = deps.memoria.escreverArquivoDeProjeto(apelido, conteudo)
     // G.16 (docs/G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §5, salto 13): a

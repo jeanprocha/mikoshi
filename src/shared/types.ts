@@ -475,7 +475,21 @@ export type MikoshiEvent =
    * da lista quando conclui, cancela, ou fica só registrado (ver
    * `src/main/atividadesVivas.ts`).
    */
-  | { kind: 'atividades'; lista: NonNullable<ResumoAtividade>[] }
+  | {
+      kind: 'atividades'
+      lista: NonNullable<ResumoAtividade>[]
+      /**
+       * G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — quantas atividades
+       * `registrada` (achados que viraram outra atividade, esperando a vez)
+       * cada projeto tem agora, pelo apelido. Aditivo e opcional: um projeto
+       * sem nenhuma registrada nem aparece na chave. Alimenta o pin "N
+       * mapeadas" do card FASES — inclusive para projeto que não tem
+       * atividade em andamento nenhuma (por isso não é um campo dentro de
+       * `ResumoAtividade`: aquele só existe por LINHA da lista, e o caso que
+       * mais importa aqui é o projeto que não tem linha nenhuma).
+       */
+      mapeadas?: Record<string, number>
+    }
   /** Pedido de fora da UI (bandeja, orb, lembrete) para abrir o painel de chat da ilha. */
   | { kind: 'abrir-chat' }
   /** Um item novo no espelho de trabalho de um projeto (docs/G7.8-PALCO.md §7.8.5). */

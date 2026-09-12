@@ -15,6 +15,7 @@ import type {
 import {
   aplicarResumoAtividade,
   construirScriptAtividadesVivas,
+  contarRegistradas,
   escolherAtividadeViva,
   interpretarAtividadesVivas,
   listaDeAtividadesVivas,
@@ -725,6 +726,14 @@ export class TrabalhoService {
    */
   private atividadesVivas: MapaAtividadesVivas = MAPA_VAZIO
   /**
+   * G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — quantas `registrada` cada
+   * projeto tem AGORA, pelo apelido; alimentado na MESMA varredura de
+   * `sincronizarAtividadesVivasDeUmProjeto` (`contarRegistradas`,
+   * atividadesVivas.ts), sem ida SSH extra. Só entra no mapa quem tem 1 ou
+   * mais — `emitirAtividades` lê daqui para montar o `mapeadas` do evento.
+   */
+  private mapeadas = new Map<string, number>()
+  /**
    * Sincronizações de `atividadesVivas` em andamento, por projeto (G.13 §6)
    * — uma ida SSH de cada vez por projeto: se o boot, um aviso da arquiteta
    * e `pedirAtividades` pedirem sincronizar o MESMO projeto ao mesmo tempo,
@@ -1021,7 +1030,12 @@ export class TrabalhoService {
       this.assumidas.size === 0
         ? lista
         : lista.map((a) => (this.assumidas.has(a.projeto) ? { ...a, assumida: true } : a))
-    this.opts.emit({ kind: 'atividades', lista: comAssumida })
+    // G.17 §I: `mapeadas` viaja em TODO envio deste evento, não só quando
+    // mudou — o mesmo espírito de `comAssumida` acima (o card sempre recebe o
+    // estado inteiro, nunca um delta).
+    const mapeadas: Record<string, number> = {}
+    for (const [apelido, n] of this.mapeadas) mapeadas[apelido] = n
+    this.opts.emit({ kind: 'atividades', lista: comAssumida, mapeadas })
   }
 
   /**
@@ -1096,7 +1110,17 @@ export class TrabalhoService {
         if (!escolhida && antesViva) {
           this.opts.log.write('fluxo-backlog', { apelido: projeto.apelido, slug: antesViva.slug })
         }
-        if (JSON.stringify(depois) !== JSON.stringify(antes)) {
+        // G.17 §I: quantas `registrada` esta MESMA varredura achou — sem ida
+        // SSH extra (`itens` já tem todas as pastas). Muda o pin mesmo quando
+        // a lista de vivas (`depois`/`antes`) não mudou nada — é exatamente o
+        // caso do projeto sem nenhuma atividade em andamento (`depois` fica
+        // vazio o tempo todo), que só o `mapeadas` do card consegue mostrar.
+        const registradasAgora = contarRegistradas(itens)
+        const registradasAntes = this.mapeadas.get(projeto.apelido) ?? 0
+        const mapeadasMudou = registradasAgora !== registradasAntes
+        if (registradasAgora > 0) this.mapeadas.set(projeto.apelido, registradasAgora)
+        else this.mapeadas.delete(projeto.apelido)
+        if (JSON.stringify(depois) !== JSON.stringify(antes) || mapeadasMudou) {
           this.emitirAtividades(depois)
         }
 

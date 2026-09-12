@@ -114,6 +114,8 @@ export class ServidorMesa {
   private atividade: ResumoAtividade = null
   /** G.13 §6: a lista de atividades vivas, uma por projeto — ao lado do `atividade` de cima, mesmo motivo dele (`trabalho.ts`). */
   private atividades: NonNullable<ResumoAtividade>[] = []
+  /** G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — espelha o `mapeadas` do evento `atividades`, para a mesa hidratar o pin sem esperar o próximo evento. */
+  private mapeadas: Record<string, number> = {}
   private pendentes = new Map<string, ToolRequest>()
   private porta_ = 0
 
@@ -217,6 +219,7 @@ export class ServidorMesa {
         break
       case 'atividades':
         this.atividades = evento.lista
+        this.mapeadas = evento.mapeadas ?? {}
         break
       case 'tool-request':
         this.pendentes.set(evento.request.id, evento.request)
@@ -267,6 +270,7 @@ export class ServidorMesa {
       usoContexto: this.usoContexto,
       atividade: this.atividade,
       atividades: this.atividades,
+      mapeadas: this.mapeadas,
       pendencias: [...this.pendentes.values()]
     }
     ws.send(JSON.stringify(estadoInicial))

@@ -23,6 +23,16 @@
   // continua exatamente a de sempre — nenhuma foto que os outros agentes já
   // tiram da cena 'trabalho' muda.
   const parametroFases = new URLSearchParams(location.search).get('trilha')
+  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — `?mapeadas=1`: a captura
+  // dedicada do pin "N mapeadas" (capturar-g17i.cjs, mesmo espírito isolado
+  // de `?trilha=N` acima). Sem o parâmetro, `atividadesLista`/`pedirAtividades`
+  // continuam EXATAMENTE como antes — dkt aparece com `estado:'aguardando-ok'`
+  // na lista, porque `capturar.cjs` (compartilhado) seleciona "dkt" pelo
+  // texto e clica "assumir" nele; mexer nisso quebraria aquele script. Com o
+  // parâmetro, dkt sai da lista de "ao vivo" (reflete o estado real da VPS em
+  // 2026-09-12: as 4 pastas da dkt são todas `registrada`, nenhuma viva) e
+  // entra só em `mapeadas`.
+  const parametroMapeadas = new URLSearchParams(location.search).get('mapeadas') === '1'
   let preferenciasAtuais = {
     versao: 1,
     modelo: modeloTravadoPorEnv ? 'sonnet' : 'auto',
@@ -153,7 +163,12 @@
     // G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): o card de atividades —
     // duas em andamento na cena 'trabalho' (dkt esperando o ok do plano,
     // laboratorio rodando fase), nenhuma na cena 'vazia'.
-    pedirAtividades: () => emitir({ kind: 'atividades', lista: cena === 'trabalho' ? atividadesLista() : [] }),
+    pedirAtividades: () =>
+      emitir({
+        kind: 'atividades',
+        lista: cena === 'trabalho' ? atividadesLista() : [],
+        mapeadas: mapeadasCena()
+      }),
     pedirEspelhoTrabalho: (apelido) => emitir({ kind: 'trabalho-espelho', apelido, itens: itensTrabalho() }),
     // G.13 §11 (docs/G13-PALCO-NO-USO-REAL.md §11): a LINHA DO TEMPO — só a
     // dkt tem eventos sintéticos (8, cobrindo os tipos que a captura prova);
@@ -215,13 +230,13 @@
       if (apelido !== 'dkt') return
       dktAssumida = true
       emitir({ kind: 'assumir-pronto', apelido, sessaoId: SESSAO_ARQUITETA_DKT })
-      emitir({ kind: 'atividades', lista: atividadesLista() })
+      emitir({ kind: 'atividades', lista: atividadesLista(), mapeadas: mapeadasCena() })
     },
     devolverTrabalho: (apelido) => {
       if (apelido !== 'dkt') return
       dktAssumida = false
       emitir({ kind: 'devolvido', apelido })
-      emitir({ kind: 'atividades', lista: atividadesLista() })
+      emitir({ kind: 'atividades', lista: atividadesLista(), mapeadas: mapeadasCena() })
     },
     observarCabine: async (ativo) => {
       if (!ativo || cena !== 'trabalho') return
@@ -484,9 +499,16 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`, tamanho: 52, truncado: false, bi
   // verdade quando selecionada. `?trilha=N` (G.17 §G) acrescenta a terceira,
   // sintética, só para a captura dedicada da trilha de muitas fases.
   function atividadesLista() {
-    const lista = [atividade(), laboratorioEmCurso()]
+    const lista = parametroMapeadas ? [laboratorioEmCurso()] : [atividade(), laboratorioEmCurso()]
     if (parametroFases) lista.push(atividadeComFasesDeTeste(Number(parametroFases)))
     return lista
+  }
+
+  // G.17 §I: `laboratorio` (1 registrada, além da fase que já roda — o pin
+  // fica ao lado da linha dela) e `dkt` (4 registradas, nenhuma viva — vira a
+  // linha de cabeçalho "dkt · 4 mapeadas") — só com `?mapeadas=1`.
+  function mapeadasCena() {
+    return cena === 'trabalho' && parametroMapeadas ? { laboratorio: 1, dkt: 4 } : {}
   }
 
   // G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 1): chamado pela

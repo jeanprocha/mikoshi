@@ -7,6 +7,12 @@ type Atividade = NonNullable<ResumoAtividade>
 
 type Props = {
   atividades: Atividade[]
+  /**
+   * G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — quantas `registrada`
+   * (achados que viraram outra atividade, esperando a vez) cada projeto tem
+   * agora, pelo apelido. Aditivo: projeto sem nenhuma nem aparece na chave.
+   */
+  mapeadas: Record<string, number>
   /** O `projeto` da linha selecionada — `null` é o padrão: "nenhuma vem selecionada sozinha" (G.13 §6). */
   selecionada: string | null
   onSelecionar: (projeto: string) => void
@@ -32,8 +38,17 @@ type Props = {
  * trilha de pontos da atividade selecionada (`TrilhaDeFases.tsx`, ex-
  * `LinhaDePassos.tsx`) em vez da fileira de dezesseis teclas antiga.
  */
+/** O rótulo do pin — "1 mapeada"/"N mapeadas". */
+function rotuloMapeadas(n: number): string {
+  return n === 1 ? '1 mapeada' : `${n} mapeadas`
+}
+
+const TITULO_MAPEADAS =
+  'Achados que viraram outra atividade, esperando a vez — pergunte à Mikoshi o que está mapeado.'
+
 function CardAtividades({
   atividades,
+  mapeadas,
   selecionada,
   onSelecionar,
   onAssumir,
@@ -48,6 +63,15 @@ function CardAtividades({
     atividades.length === 1
       ? '1 atividade em andamento'
       : `${atividades.length} atividades em andamento`
+
+  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I): projeto com registradas
+  // mas SEM nenhuma atividade em andamento não tem linha na lista abaixo —
+  // ganha uma linha própria no cabeçalho, sem LED, só para o Jean ver que tem
+  // coisa esperando mesmo com tudo parado (o caso real da dkt: 4 registradas,
+  // nenhuma viva).
+  const projetosSoMapeados = Object.keys(mapeadas)
+    .filter((apelido) => !atividades.some((a) => a.projeto === apelido))
+    .sort((a, b) => a.localeCompare(b))
 
   return (
     <div
@@ -78,6 +102,7 @@ function CardAtividades({
       <div className="ilha-atividades-lista">
         {atividades.map((a) => {
           const ativa = a.projeto === selecionada
+          const nMapeadas = mapeadas[a.projeto]
           return (
             <button
               key={a.projeto}
@@ -98,11 +123,34 @@ function CardAtividades({
               {a.assumida && (
                 <span className="mk-pin ilha-atividades-assumida">assumida por você</span>
               )}
+              {/* G.17 §I: o pin discreto de quem está mapeado, esperando a vez
+                  — à ESQUERDA da etapa, de propósito: a etapa é o dado mais
+                  quente da linha (o que está rodando AGORA) e continua por
+                  último, mais perto da borda. */}
+              {!!nMapeadas && (
+                <span className="mk-pin ilha-atividades-mapeadas" title={TITULO_MAPEADAS}>
+                  {rotuloMapeadas(nMapeadas)}
+                </span>
+              )}
               <span className="mk-pin ilha-atividades-etapa">{rotuloEtapa(a)}</span>
             </button>
           )
         })}
       </div>
+
+      {/* G.17 §I: projeto com achados mapeados mas SEM nada em andamento —
+          uma linha leve, sem LED (não é "ao vivo"), só para o Jean ver que
+          tem coisa esperando mesmo com tudo parado. */}
+      {projetosSoMapeados.length > 0 && (
+        <div className="ilha-atividades-lista ilha-atividades-so-mapeadas">
+          {projetosSoMapeados.map((apelido) => (
+            <div key={apelido} className="ilha-atividades-linha-mapeada" title={TITULO_MAPEADAS}>
+              <span className="mk-pin ilha-atividades-projeto">{apelido}</span>
+              <span className="mk-pin ilha-atividades-mapeadas">{rotuloMapeadas(mapeadas[apelido])}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {atividadeSelecionada && <TrilhaDeFases atividade={atividadeSelecionada} />}
     </div>

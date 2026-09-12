@@ -57,7 +57,8 @@ const {
   MAPA_VAZIO,
   construirScriptAtividadesVivas,
   interpretarAtividadesVivas,
-  escolherAtividadeViva
+  escolherAtividadeViva,
+  contarRegistradas
 } = await import(pathToFileURL(bundlar('src/main/atividadesVivas.ts', 'atividades-vivas')).href)
 
 let falhas = 0
@@ -376,6 +377,53 @@ console.log('\n11. slug (G.13 §9) — vem do atividade.json quando presente, au
     comSlug.resumo.slug === 'dkt-2026-09-11-com-slug-no-json',
     `com slug no json: a chave chega intacta — "${comSlug.resumo.slug}"`
   )
+}
+
+console.log(
+  '\n12. G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — contarRegistradas, contra o formato REAL da dkt (o mesmo do bloco 8: 3 registradas + 1 aguardando-ok)'
+)
+{
+  const bruto = saidaViva([
+    registroViva(
+      '/home/jean/atividades/dkt-2026-09-08-corrigir-total-do-carrinho',
+      '{"titulo":"Corrigir total do carrinho","estado":"registrada","fases":[]}'
+    ),
+    registroViva(
+      '/home/jean/atividades/dkt-2026-09-09-exportar-relatorio-pdf',
+      '{"titulo":"Exportar relatório em PDF","estado":"registrada","fases":[]}'
+    ),
+    registroViva('/home/jean/atividades/dkt-2026-09-10-x-quebrada', '{json truncado'),
+    registroViva(
+      '/home/jean/atividades/dkt-2026-09-10-revisar-permissoes-usuario',
+      '{"titulo":"Revisar permissões de usuário","estado":"registrada","fases":[]}'
+    ),
+    registroViva(
+      '/home/jean/atividades/dkt-2026-09-11-analise-da-quantidade-zerada-que-anula-a-coluna-valor-prod-i',
+      JSON.stringify({
+        titulo: 'Análise da quantidade zerada que anula a coluna valor',
+        estado: 'aguardando-ok',
+        fases: [{ numero: 1, nome: 'Reproduzir o defeito', estado: 'pendente', tentativa: 1 }]
+      })
+    )
+  ])
+  const itens = interpretarAtividadesVivas(bruto, 'dkt')
+  ok(contarRegistradas(itens) === 3, `3 registradas, a "aguardando-ok" e a quebrada não contam: ${contarRegistradas(itens)}`)
+  ok(contarRegistradas([]) === 0, 'lista vazia: zero, não lança')
+
+  // O caso real de HOJE (2026-09-12, SSH só-leitura): as 4 pastas da dkt são
+  // TODAS registrada, nenhuma viva — exatamente o cenário do pin de cabeçalho
+  // "dkt · 4 mapeadas" sem LED (G.17 §I, item 3).
+  const soRegistradas = interpretarAtividadesVivas(
+    saidaViva([
+      registroViva('/home/jean/atividades/dkt-a', '{"titulo":"a","estado":"registrada","fases":[]}'),
+      registroViva('/home/jean/atividades/dkt-b', '{"titulo":"b","estado":"registrada","fases":[]}'),
+      registroViva('/home/jean/atividades/dkt-c', '{"titulo":"c","estado":"registrada","fases":[]}'),
+      registroViva('/home/jean/atividades/dkt-d', '{"titulo":"d","estado":"registrada","fases":[]}')
+    ]),
+    'dkt'
+  )
+  ok(contarRegistradas(soRegistradas) === 4, '4 registradas, nenhuma viva: o pin conta as 4 mesmo com escolherAtividadeViva devolvendo null')
+  ok(escolherAtividadeViva(soRegistradas) === null, 'e a atividade viva continua null, como sempre — os dois convivem sem conflito')
 }
 
 rmSync(dir, { recursive: true, force: true })

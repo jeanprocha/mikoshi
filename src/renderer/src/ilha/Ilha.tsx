@@ -103,7 +103,7 @@ export default function Ilha(): React.JSX.Element {
   // expandida) mora AQUI, na Ilha, porque governa duas coisas ao mesmo
   // tempo: o próprio card (`CardAtividades`) e a coluna esquerda inteira
   // (Espelho), que agora é dela.
-  const atividades = useAtividades()
+  const { lista: atividades, mapeadas } = useAtividades()
   // G.13 §12 (docs/G13-PALCO-NO-USO-REAL.md §12): qual "assumir" o
   // terminal embutido deve abrir — `PainelTerminal` consome, `App.tsx`
   // (assinatura própria do MESMO evento) decide abrir a dock.
@@ -316,7 +316,12 @@ export default function Ilha(): React.JSX.Element {
   // `gradePalco` (abaixo). G.14 onda 3: o painel de ajustes que também
   // reusava esta coluna saiu (virou a aba CONFIGURAÇÃO da dock do chat, sem
   // área própria na grade) — `temEsquerda` volta a depender só da seleção.
-  const temFases = atividades.length > 0
+  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I): o card também aparece só
+  // por causa de um projeto SEM atividade em andamento, mas com achados
+  // mapeados esperando a vez — é a linha de cabeçalho "<projeto> · N
+  // mapeadas" (sem LED), o caso real da dkt hoje.
+  const temProjetoSoMapeado = Object.keys(mapeadas).some((ap) => !atividades.some((a) => a.projeto === ap))
+  const temFases = atividades.length > 0 || temProjetoSoMapeado
   const temEsquerda = selecionada != null
   const temTrilho = vitrine.pendencias.length > 0
   // G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D): a atividade SELECIONADA
@@ -422,6 +427,7 @@ export default function Ilha(): React.JSX.Element {
             {modo === 'palco' && temFases && (
               <CardAtividades
                 atividades={atividades}
+                mapeadas={mapeadas}
                 selecionada={selecionada}
                 onSelecionar={selecionarAtividade}
                 onAssumir={assumirAtividade}

@@ -196,7 +196,11 @@ export function criarTransporteWs(opts: OpcoesTransporteWs): Transporte & { fech
         if (Array.isArray(msg.atividades))
           emitirLocal({
             kind: 'atividades',
-            lista: msg.atividades as Extract<MikoshiEvent, { kind: 'atividades' }>['lista']
+            lista: msg.atividades as Extract<MikoshiEvent, { kind: 'atividades' }>['lista'],
+            // G.17 §I: aditivo — ausente em estado-inicial antigo (mesa
+            // desatualizada) vira objeto vazio, nunca `undefined` explodindo
+            // em algum `Object.entries` do lado da tela.
+            mapeadas: (msg.mapeadas as Record<string, number> | undefined) ?? {}
           })
         const pendencias = Array.isArray(msg.pendencias) ? msg.pendencias : []
         for (const request of pendencias) emitirLocal({ kind: 'tool-request', request })

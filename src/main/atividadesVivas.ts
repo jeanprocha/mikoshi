@@ -183,3 +183,15 @@ export function escolherAtividadeViva(itens: ItemAtividadeViva[]): Resumo | null
     (atual.criadaEm ?? '') > (maisRecente.criadaEm ?? '') ? atual : maisRecente
   ).resumo
 }
+
+/**
+ * G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — o card FASES ganha um pin
+ * de "quantas estão mapeadas": `interpretarAtividadesVivas` já lê TODA pasta
+ * de `~/atividades/<apelido>-*`, viva ou não, nesta MESMA varredura periódica
+ * (`TrabalhoService.sincronizarAtividadesVivas`) — não precisa de ida SSH
+ * nova, só de não jogar fora as `registrada` depois de interpretar, como
+ * `escolherAtividadeViva` já faz de propósito para a atividade viva.
+ */
+export function contarRegistradas(itens: ItemAtividadeViva[]): number {
+  return itens.filter((it) => it.resumo.estado === 'registrada').length
+}

@@ -77,7 +77,13 @@ const {
   interpretarDocumentosAtividade,
   formatarDocumentosAtividade,
   formatarSecaoProjetos,
-  primeiraFrase
+  primeiraFrase,
+  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I) — "o que está mapeado".
+  construirScriptHistorico,
+  caminhoRemotoValido,
+  interpretarRegistradas,
+  extrairDividaSolta,
+  resumirMotivo
 } = historico
 
 let falhas = 0
@@ -97,12 +103,19 @@ const MARCA_JSON = '#--MIKOSHI-JSON--#'
 const MARCA_HIST = '#--MIKOSHI-HIST--#'
 const MARCA_FIM = '#--MIKOSHI-FIM--#'
 const MARCA_BACKLOG = '#--MIKOSHI-BACKLOG--#'
+// G.17 §I: o terceiro marcador — o `.IA/state/backlog.md` cru.
+const MARCA_BACKLOG_IA = '#--MIKOSHI-BACKLOG-IA--#'
 
 function registro(pasta, jsonTexto = '', histTexto = '') {
   return `${MARCA_PASTA}${pasta}\n${MARCA_JSON}\n${jsonTexto}\n${MARCA_HIST}\n${histTexto}\n${MARCA_FIM}\n`
 }
-function saida(vivaRegistros, backlogRegistros) {
-  return vivaRegistros.join('') + `${MARCA_BACKLOG}\n` + backlogRegistros.join('')
+function saida(vivaRegistros, backlogRegistros, backlogIaTexto = '') {
+  return (
+    vivaRegistros.join('') +
+    `${MARCA_BACKLOG}\n` +
+    backlogRegistros.join('') +
+    `${MARCA_BACKLOG_IA}\n${backlogIaTexto}`
+  )
 }
 
 console.log('\n1. parsearSaidaHistorico — o protocolo de marcadores')
@@ -456,6 +469,237 @@ console.log('\n21. construirScriptDocumentosAtividade/interpretarDocumentosAtivi
     const docsGate = interpretarDocumentosAtividade(rodada.stdout)
     ok(docsGate.spec === '# SPEC do gate' && docsGate.plano === '# PLAN do gate', 'SPEC e PLAN chegam inteiros')
   }
+}
+
+console.log('\n22. G.17 §I — construirScriptHistorico: o terceiro bloco (.IA/state/backlog.md)')
+{
+  let lancou = false
+  try {
+    construirScriptHistorico('DKT maiúsculo')
+  } catch {
+    lancou = true
+  }
+  ok(lancou, 'apelido inválido: recusa antes de montar o script, como sempre')
+
+  const semIa = construirScriptHistorico('dkt')
+  ok(semIa.includes(MARCA_BACKLOG_IA), 'sem caminho de .IA: o terceiro bloco ainda existe (marcador presente)')
+  ok(!semIa.includes('backlog.md'), 'sem caminho de .IA: nenhum `cat` de backlog.md é montado')
+
+  const comIa = construirScriptHistorico('laboratorio', '/home/jean/projetos/laboratorio/.IA')
+  ok(
+    comIa.includes(`cat '/home/jean/projetos/laboratorio/.IA/state/backlog.md'`),
+    'com caminho de .IA: cat do backlog.md certo, entre aspas simples'
+  )
+  ok(comIa.includes('|| true'), 'o cat do backlog.md tolera arquivo ausente, como os outros deste script')
+
+  ok(caminhoRemotoValido('/home/jean/projetos/laboratorio/.IA') === true, 'caminho remoto real: válido')
+  ok(caminhoRemotoValido('/home/jean/../etc/passwd') === false, '".." no caminho: inválido')
+  ok(caminhoRemotoValido("/home/jean/x'; rm -rf ~; echo '") === false, 'aspas simples (fuga do shell): inválido')
+  const comIaRuim = construirScriptHistorico('dkt', '/home/jean/../etc/passwd')
+  ok(!comIaRuim.includes('/etc/passwd'), 'caminho de .IA inválido: cai no bloco vazio, nunca entra cru no script')
+}
+
+// --- Fixtures REAIS (G.17 §I): copiadas por SSH só-leitura em 2026-09-12 ---
+// contra o laboratório e a dkt de verdade (ver docs/G17-DECISOES-NA-CONVERSA.md
+// §I) — o MESMO espírito das fixtures do topo deste arquivo (12.2): provar o
+// parser contra dado de produção, não só contra o que o próprio módulo geraria.
+
+// `~/atividades/laboratorio-2026-09-12-numeracao-…/atividade.json` (a única
+// `registrada` do laboratório hoje).
+const JSON_REGISTRADA_LABORATORIO = JSON.stringify({
+  apelido: 'laboratorio',
+  slug: 'laboratorio-2026-09-12-numeracao-da-listagem-filtrada-nao-bate-com-a-posicao-real',
+  titulo: 'Numeracao da listagem filtrada nao bate com a posicao real',
+  objetivo:
+    'Fazer o número impresso pela listagem ser sempre a posição real da tarefa na lista completa, para que o N que o usuário lê na tela seja o mesmo N que ele digita em `concluir N` e `depender N M`. Hoje, com filtro, ele não é.',
+  estado: 'registrada',
+  fases: [],
+  criadaEm: '2026-09-12T00:37:52.278Z',
+  custoTotalUsd: 0,
+  origem: {
+    slug: 'laboratorio-2026-09-12-prioridade-nas-tarefas',
+    titulo: 'Prioridade nas tarefas',
+    motivo:
+      'Achado no discovery desta atividade, lendo `src/formatar.js`. `lista(tarefas, todas)` mapeia a lista JÁ FILTRADA, e a NUMERAÇÃO continuou saindo do índice da lista filtrada. É OUTRO objetivo, anterior a esta atividade.',
+    em: '2026-09-12T00:37:52.278Z',
+    entregaOPedido: false
+  }
+})
+
+// Uma das quatro `registrada` da dkt — `motivo` bem mais longo que 200 chars,
+// de propósito: prova o truncamento de `resumirMotivo` contra texto real.
+const JSON_REGISTRADA_DKT = JSON.stringify({
+  apelido: 'dkt',
+  slug: 'dkt-2026-09-08-baratear-a-rodada-do-sync-para-voltar-a-atualizar-o-dashboar',
+  titulo: 'Baratear a rodada do sync para voltar a atualizar o dashboard mais de uma vez por dia',
+  estado: 'registrada',
+  fases: [],
+  criadaEm: '2026-09-08T11:53:48.163Z',
+  origem: {
+    slug: 'dkt-2026-09-08-alto-consumo-de-cpu-no-banco-de-homologacao-sfa-web-desenv',
+    titulo: 'Alto consumo de CPU no banco de homologação (SFA_WEB_DESENV)',
+    motivo:
+      'Consequência conhecida e aceita da correção feita nesta atividade, que o Jean mandou registrar como trabalho separado. Ao trocar `hourly` por `dailyAt`, a defasagem do faturamento do mês corrente sobe de ~1h para até ~44h (rodada de ~20h somada ao intervalo diário) para os vendedores do INÍCIO da lista, que antes eram de fato reprocessados a cada hora.',
+    em: '2026-09-08T11:53:48.163Z',
+    entregaOPedido: false
+  }
+})
+
+// `.IA/state/backlog.md` do laboratório — íntegro, `cat` por SSH só-leitura.
+const BACKLOG_IA_LABORATORIO = `---
+kind: backlog
+domain: state
+---
+# Dívida conhecida
+
+- \`bin/tarefa.js\` não tem teste próprio: o gabarito cobre as três camadas de
+  baixo, e a porta só é exercitada à mão.
+- Não há comando para editar o título de uma tarefa já criada.
+- \`filtrar\` só aceita um estado por vez.
+- A listagem não ordena tarefas por prioridade; para ordenar sem quebrar
+  \`depende\`, seria preciso migrar de posição para id antes.
+- Não há como filtrar a listagem por prioridade (só por estado).
+- No comando \`nova\`, o título é pego como "o primeiro argumento que não começa
+  com \`--\`"; então passar uma opção antes do título rouba o título — \`nova
+  --prioridade alta "comprar pao"\` cria uma tarefa chamada "alta". É armadilha
+  do parser da porta, não da prioridade (o mesmo vale para \`--prazo\` desde
+  antes).
+- Mesma família da armadilha acima: \`--prioridade\` sem valor nenhum
+  (\`nova "x" --prioridade\`) cria a tarefa como \`media\` em silêncio e sai 0,
+  porque o helper \`opcao\` devolve \`null\` quando não há próximo argumento, e o
+  domínio trata \`null\` como "não declarou". Vale igual para \`--prazo\` e
+  \`--depende\` desde antes da prioridade existir — é semântica do \`opcao\`, não
+  da prioridade, e consertar mexeria nos três comandos.
+
+<!-- sub-atividade:laboratorio-2026-09-12-numeracao-da-listagem-filtrada-nao-bate-com-a-posicao-real -->
+- **Numeracao da listagem filtrada nao bate com a posicao real** (achado durante \`laboratorio-2026-09-12-prioridade-nas-tarefas\`) — Fazer o número impresso pela listagem ser sempre a posição real da tarefa na lista completa, para que o N que o usuário lê na tela seja o mesmo N que ele digita em \`concluir N\` e \`depender N M\`. Hoje, com filtro, ele não é.
+  - registrada, ainda não começou · pasta: \`/home/jean/atividades/laboratorio-2026-09-12-numeracao-da-listagem-filtrada-nao-bate-com-a-posicao-real\`
+<!-- /sub-atividade:laboratorio-2026-09-12-numeracao-da-listagem-filtrada-nao-bate-com-a-posicao-real -->
+`
+
+console.log('\n23. G.17 §I — interpretarRegistradas: a registrada REAL do laboratório e as 4 da dkt')
+{
+  const brutoLab = [
+    registro('/home/jean/atividades/laboratorio-2026-09-12-numeracao-da-listagem-filtrada-nao-bate-com-a-posicao-real', JSON_REGISTRADA_LABORATORIO, '')
+  ]
+  const { viva: vivaBrutaLab } = parsearSaidaHistorico(saida(brutoLab, []))
+  const registradasLab = interpretarRegistradas(vivaBrutaLab, 'laboratorio')
+  ok(registradasLab.length === 1, 'achou a única registrada do laboratório')
+  ok(registradasLab[0].titulo === 'Numeracao da listagem filtrada nao bate com a posicao real', 'título vem do atividade.json')
+  ok(
+    registradasLab[0].origem?.titulo === 'Prioridade nas tarefas' && registradasLab[0].origem?.slug.includes('prioridade-nas-tarefas'),
+    'origem (slug/título) vem do atividade.json'
+  )
+
+  const brutoDkt = [
+    registro('/home/jean/atividades/dkt-2026-09-08-a', '{"estado":"registrada","titulo":"a"}', ''),
+    registro('/home/jean/atividades/dkt-2026-09-08-b', JSON_REGISTRADA_DKT, ''),
+    registro('/home/jean/atividades/dkt-2026-09-11-c', '{"estado":"registrada","titulo":"c"}', ''),
+    // uma viva de verdade no meio — não pode aparecer entre as registradas.
+    registro('/home/jean/atividades/dkt-2026-09-11-viva', '{"estado":"executando","titulo":"A viva"}', ''),
+    registro('/home/jean/atividades/dkt-2026-09-11-d', '{"estado":"registrada","titulo":"d"}', '')
+  ]
+  const { viva: vivaBrutaDkt } = parsearSaidaHistorico(saida(brutoDkt, []))
+  const registradasDkt = interpretarRegistradas(vivaBrutaDkt, 'dkt')
+  ok(registradasDkt.length === 4, `4 registradas da dkt, a viva de verdade ficou de fora: ${registradasDkt.length}`)
+  ok(
+    registradasDkt.every((a) => a.estado === 'registrada'),
+    'nenhuma delas é a "executando"'
+  )
+}
+
+console.log('\n24. G.17 §I — extrairDividaSolta: o backlog.md REAL do laboratório')
+{
+  const itens = extrairDividaSolta(BACKLOG_IA_LABORATORIO)
+  ok(itens.length === 7, `7 linhas soltas de dívida, a sub-atividade NÃO conta: ${itens.length}`)
+  ok(itens.every((i) => !i.includes('sub-atividade')), 'nenhum item carrega o comentário do bloco')
+  ok(!itens.some((i) => i.includes('Numeracao da listagem filtrada')), 'o que está DENTRO do bloco de sub-atividade não vira dívida solta (não duplica com o registrada)')
+  ok(itens[0].startsWith('`bin/tarefa.js` não tem teste próprio'), `primeiro item começa certo: "${itens[0].slice(0, 40)}…"`)
+  ok(
+    itens[0].includes('o gabarito cobre as três camadas de baixo, e a porta só é exercitada à mão.'),
+    'a continuação indentada da mesma linha entra no MESMO item (join com espaço, não quebra)'
+  )
+  ok(
+    itens.some((i) => i.includes('--prioridade') && i.includes('cria a tarefa como') && i.includes('mexeria nos três comandos')),
+    'um item de várias linhas quebradas junta tudo, do início ao fim, numa string só'
+  )
+  ok(
+    itens.every((i) => !i.includes('\n')),
+    'nenhum item carrega quebra de linha — cada um é uma linha só no texto final'
+  )
+
+  ok(extrairDividaSolta('') .length === 0, 'markdown vazio: nenhum item, não lança')
+  ok(extrairDividaSolta('# só um título, sem bullet nenhum\n').length === 0, 'sem bullet nenhum: lista vazia')
+  ok(
+    extrairDividaSolta('<!-- sub-atividade:x -->\n- some\n<!-- /sub-atividade:x -->\n- fica').length === 1 &&
+      extrairDividaSolta('<!-- sub-atividade:x -->\n- some\n<!-- /sub-atividade:x -->\n- fica')[0] === 'fica',
+    'bloco de sub-atividade sintético: some por inteiro, só a linha de fora sobra'
+  )
+}
+
+console.log('\n25. G.17 §I — resumirMotivo: uma linha só, cortada a 200 chars')
+{
+  ok(resumirMotivo('uma frase curta') === 'uma frase curta', 'texto curto: intacto')
+  ok(resumirMotivo('linha um\n\n  linha dois  ') === 'linha um linha dois', 'quebras de linha e espaço duplicado viram um espaço só')
+  const longo = 'x'.repeat(250)
+  const cortado = resumirMotivo(longo)
+  ok(cortado.length === 201 && cortado.endsWith('…'), `corta em 200 + reticências: ${cortado.length} chars`)
+}
+
+console.log('\n26. G.17 §I — formatarHistoricoDoProjeto: a terceira seção "Mapeado, esperando a vez"')
+{
+  const semNada = formatarHistoricoDoProjeto({ apelido: 'laboratorio', viva: null, concluidas: [] })
+  ok(!semNada.includes('Mapeado'), 'sem registradas nem dívida: a terceira seção nem aparece')
+
+  const { viva: vivaBrutaLab } = parsearSaidaHistorico(
+    saida([registro('/home/jean/atividades/laboratorio-x', JSON_REGISTRADA_LABORATORIO, '')], [])
+  )
+  const registradas = interpretarRegistradas(vivaBrutaLab, 'laboratorio')
+  const dividaSolta = extrairDividaSolta(BACKLOG_IA_LABORATORIO)
+  const texto = formatarHistoricoDoProjeto({ apelido: 'laboratorio', viva: null, concluidas: [], registradas, dividaSolta })
+  ok(texto.includes('Mapeado, esperando a vez em "laboratorio"'), 'a seção nasce com o apelido')
+  ok(texto.includes('1 mapeada · 7 linhas de dívida'), `a contagem bate: "${texto.split('\n').find((l) => l.includes('mapeada'))}"`)
+  ok(texto.includes('Numeracao da listagem filtrada'), 'o título da registrada aparece')
+  ok(texto.includes('achado durante "Prioridade nas tarefas"'), 'a origem (de qual atividade veio) aparece')
+  ok(texto.includes(`bin/tarefa.js`), 'a dívida solta também aparece na mesma seção')
+
+  const soDivida = formatarHistoricoDoProjeto({ apelido: 'dkt', viva: null, concluidas: [], dividaSolta: ['uma linha solta'] })
+  ok(soDivida.includes('0 mapeadas · 1 linha de dívida'), 'só dívida, zero registradas: singular/plural corretos nos dois lados')
+}
+
+console.log('\n27. G.17 §I — formatarArquivoDeMemoriaDoProjeto: uma linha por registrada, com teto')
+{
+  const { viva: vivaBrutaDkt } = parsearSaidaHistorico(
+    saida(
+      Array.from({ length: 12 }, (_, i) =>
+        registro(`/home/jean/atividades/dkt-2026-09-08-r${i}`, `{"estado":"registrada","titulo":"Achado ${i}"}`, '')
+      ),
+      []
+    )
+  )
+  const registradas = interpretarRegistradas(vivaBrutaDkt, 'dkt')
+  ok(registradas.length === 12, 'fixture tem 12 registradas')
+  const conteudo = formatarArquivoDeMemoriaDoProjeto({ apelido: 'dkt', viva: null, concluidas: [], registradas })
+  ok(conteudo.includes('Mapeado, esperando a vez:'), 'o cabeçalho da seção aparece')
+  ok(conteudo.includes('- Achado 0') && conteudo.includes('- Achado 9'), 'as 10 primeiras (teto) aparecem')
+  ok(!conteudo.includes('- Achado 10') && !conteudo.includes('- Achado 11'), 'a 11ª e a 12ª não aparecem — o teto segurou')
+  ok(conteudo.includes('e mais 2'), 'o resto vira uma linha de resumo, não desaparece calado')
+
+  const semRegistradas = formatarArquivoDeMemoriaDoProjeto({ apelido: 'dkt', viva: null, concluidas: [] })
+  ok(!semRegistradas.includes('Mapeado'), 'sem registradas (parâmetro nem passado): a seção nem aparece — não quebra quem chamava antes')
+}
+
+console.log('\n28. G.17 §I — formatarSecaoProjetos: a nova frase da regra "mapeado"')
+{
+  const secao = formatarSecaoProjetos([{ apelido: 'laboratorio', host: 'mikoshi', pasta: '/home/jean/projetos/laboratorio' }])
+  ok(
+    secao.includes('pontos de evolução') && secao.includes("seção 'mapeado'"),
+    'a seção PROJETOS ensina a Mikoshi a usar historico_do_projeto para "pontos de evolução"'
+  )
+  ok(
+    (secao.match(/nunca git/gi) ?? []).length >= 1,
+    'a regra de nunca usar git continua valendo também para a pergunta de mapeado'
+  )
 }
 
 rmSync(dir, { recursive: true, force: true })

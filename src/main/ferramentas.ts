@@ -349,7 +349,7 @@ export function criarFerramentas(
 
       tool(
         'historico_do_projeto',
-        'Conta o que já foi feito num projeto: a atividade VIVA agora (título, estado, fase em curso) e as últimas atividades CONCLUÍDAS, mais recente primeiro — lidas de ~/atividades e ~/backlog na VPS. Use SEMPRE que o Jean perguntar "qual foi a última tarefa", "o que foi feito", "o que a arquiteta fez" ou algo parecido num projeto — NUNCA olhe git nem abra uma sessão no executor para responder isso: quem sabe o histórico de verdade é o backlog, e git log conta commits, não atividades. Só funciona para projeto remoto (é lá que existem ~/atividades e ~/backlog); projeto local não tem essa história.',
+        'Conta o que já foi feito num projeto: a atividade VIVA agora (título, estado, fase em curso), as últimas atividades CONCLUÍDAS (mais recente primeiro), e o que está MAPEADO esperando a vez — achados que viraram outra atividade (registrada, ainda não iniciada) mais a dívida solta anotada em .IA/state/backlog.md — lidos de ~/atividades, ~/backlog e a .IA do projeto, numa ida SSH só. Use SEMPRE que o Jean perguntar "qual foi a última tarefa", "o que foi feito", "o que a arquiteta fez", "quais pontos de evolução já estão mapeados", "que dívida tem", "o que ficou para depois" ou algo parecido num projeto — NUNCA olhe git nem abra uma sessão no executor para responder isso: quem sabe o histórico e a dívida de verdade é o backlog, não o repositório. Só funciona para projeto remoto (é lá que existem ~/atividades e ~/backlog); projeto local não tem essa história.',
         {
           apelido: z.string().min(2).describe('Apelido do projeto registrado (veja listar_projetos).'),
           quantas: z
@@ -388,11 +388,13 @@ export function criarFerramentas(
               isError: true
             }
           }
-          const { viva, concluidas } = interpretarHistoricoBruto(bruto, apelido)
+          const { viva, concluidas, registradas, dividaSolta } = interpretarHistoricoBruto(bruto, apelido)
           const texto = formatarHistoricoDoProjeto({
             apelido,
             viva,
-            concluidas: concluidas.slice(0, clamparQuantas(quantas))
+            concluidas: concluidas.slice(0, clamparQuantas(quantas)),
+            registradas,
+            dividaSolta
           })
           return { content: [{ type: 'text' as const, text: texto }] }
         }

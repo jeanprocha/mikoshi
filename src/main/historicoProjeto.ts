@@ -59,6 +59,27 @@ const MARCA_JSON = '#--MIKOSHI-JSON--#'
 const MARCA_HIST = '#--MIKOSHI-HIST--#'
 const MARCA_FIM = '#--MIKOSHI-FIM--#'
 const MARCA_BACKLOG = '#--MIKOSHI-BACKLOG--#'
+/** G.17 §I: a terceira seção — o `.IA/state/backlog.md` do projeto, cru. */
+const MARCA_BACKLOG_IA = '#--MIKOSHI-BACKLOG-IA--#'
+
+/**
+ * G.17 §I: caminho remoto que vai dentro de aspas simples de um `cat` — o
+ * mesmo espírito de `apelidoValido`/`slugValido`, mas para um caminho
+ * inteiro (o de `.IA` de um projeto), não um nome curto. Só o alfabeto de um
+ * path POSIX comum, e nunca `..` — não é o bastante sozinho (aspas simples já
+ * impedem a maior parte de uma injeção), mas é defesa em profundidade barata.
+ */
+const REGEX_CAMINHO_REMOTO = /^[A-Za-z0-9_./-]+$/
+
+export function caminhoRemotoValido(caminho: string): boolean {
+  return (
+    typeof caminho === 'string' &&
+    caminho.length > 0 &&
+    caminho.length <= 500 &&
+    REGEX_CAMINHO_REMOTO.test(caminho) &&
+    !caminho.includes('..')
+  )
+}
 
 /**
  * Monta o script de UMA ida SSH (12.2): lê TODAS as pastas que batem com
@@ -75,8 +96,19 @@ const MARCA_BACKLOG = '#--MIKOSHI-BACKLOG--#'
  *
  * `apelido` chega já validado por `apelidoValido` — quem chama nunca deveria
  * montar este script com um valor cru.
+ *
+ * G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I): `caminhoIaProjeto`, quando
+ * vem (a `.IA` do projeto, de `ProjetosService.caminhoIA`), acrescenta um
+ * TERCEIRO bloco na MESMA ida — um `cat` do `.IA/state/backlog.md` do
+ * projeto, para "o que está mapeado" trazer também a dívida solta que a
+ * Arquiteta escreve fora de qualquer bloco de sub-atividade. As `registrada`
+ * de `~/atividades` (a outra metade do que está mapeado) não precisam de
+ * bloco novo nenhum: o bloco `atividades` acima já traz TODAS as pastas do
+ * projeto — viva, registrada, o que for —, só que `interpretarHistoricoBruto`
+ * descartava as `registrada` depois de ler; `interpretarRegistradas`
+ * (abaixo) lê as MESMAS pastas brutas para recuperá-las.
  */
-export function construirScriptHistorico(apelido: string): string {
+export function construirScriptHistorico(apelido: string, caminhoIaProjeto: string | null = null): string {
   // Defesa em profundidade: o apelido entra cru no shell da VPS. As
   // ferramentas já validam, mas o boot e os avisos da arquiteta chegam aqui
   // com o apelido do registro — o montador não confia em quem chama.
@@ -87,7 +119,15 @@ export function construirScriptHistorico(apelido: string): string {
     `echo '${MARCA_JSON}'; cat "$d/atividade.json" 2>/dev/null; ` +
     `echo '${MARCA_HIST}'; tail -c ${caudaHistorico} "$d/historico.md" 2>/dev/null; ` +
     `echo '${MARCA_FIM}'; done`
-  return `${bloco('atividades', 3000)}\necho '${MARCA_BACKLOG}'\n${bloco('backlog', 1500)}`
+  const blocoBacklogIa =
+    caminhoIaProjeto && caminhoRemotoValido(caminhoIaProjeto)
+      ? `cat '${caminhoIaProjeto}/state/backlog.md' 2>/dev/null || true`
+      : `: # sem .IA remota válida para este projeto`
+  return (
+    `${bloco('atividades', 3000)}\n` +
+    `echo '${MARCA_BACKLOG}'\n${bloco('backlog', 1500)}\n` +
+    `echo '${MARCA_BACKLOG_IA}'\n${blocoBacklogIa}`
+  )
 }
 
 export type RegistroBruto = { pasta: string; jsonBruto: string; historicoBruto: string }
@@ -107,11 +147,28 @@ function extrairRegistros(bloco: string): RegistroBruto[] {
   return registros
 }
 
-/** Desfaz `construirScriptHistorico`: a saída bruta do SSH vira duas listas de pastas. */
-export function parsearSaidaHistorico(saida: string): { viva: RegistroBruto[]; backlog: RegistroBruto[] } {
-  const [parteViva = '', parteBacklog = ''] = saida.split(MARCA_BACKLOG)
-  return { viva: extrairRegistros(parteViva), backlog: extrairRegistros(parteBacklog) }
+/**
+ * Desfaz `construirScriptHistorico`: a saída bruta do SSH vira duas listas de
+ * pastas e o texto cru do `.IA/state/backlog.md` (G.17 §I — `''` quando o
+ * projeto não tinha `.IA` remota, ou o arquivo não existia: mesmo `|| true`
+ * de sempre, nunca vira erro).
+ */
+export function parsearSaidaHistorico(saida: string): {
+  viva: RegistroBruto[]
+  backlog: RegistroBruto[]
+  backlogIaBruto: string
+} {
+  const [parteViva = '', resto = ''] = saida.split(MARCA_BACKLOG)
+  const [parteBacklog = '', parteBacklogIa = ''] = resto.split(MARCA_BACKLOG_IA)
+  return {
+    viva: extrairRegistros(parteViva),
+    backlog: extrairRegistros(parteBacklog),
+    backlogIaBruto: parteBacklogIa.trim()
+  }
 }
+
+/** G.17 §I: de onde uma sub-atividade `registrada` veio — o campo `origem` que `registrarSubAtividade` (atividades.ts) grava no `atividade.json` dela. */
+export type OrigemAtividade = { slug: string; titulo: string; motivo: string }
 
 export type AtividadeInterpretada = {
   slug: string
@@ -124,6 +181,8 @@ export type AtividadeInterpretada = {
   /** As últimas linhas não-vazias do fim do `historico.md`, resumidas — '' quando o arquivo não existe. */
   resumoHistorico: string
   temAtividadeJson: boolean
+  /** G.17 §I: só preenchido quando é uma sub-atividade `registrada` E o `atividade.json` trouxe `origem`. */
+  origem: OrigemAtividade | null
 }
 
 function extrairDataDoSlug(slug: string, apelido: string): string | null {
@@ -163,6 +222,7 @@ export function interpretarRegistro(registro: RegistroBruto, apelido: string): A
   let concluidaEm: string | null = null
   let temAtividadeJson = false
 
+  let origem: OrigemAtividade | null = null
   const jsonTexto = registro.jsonBruto.trim()
   if (jsonTexto) {
     try {
@@ -171,6 +231,15 @@ export function interpretarRegistro(registro: RegistroBruto, apelido: string): A
       if (typeof j.titulo === 'string') titulo = j.titulo
       if (typeof j.estado === 'string') estado = j.estado
       if (typeof j.concluidaEm === 'string') concluidaEm = j.concluidaEm
+      // G.17 §I: `origem` só interessa em forma completa — um objeto pela
+      // metade (slug sem motivo, por ex.) não ajuda o Jean a entender de onde
+      // veio, então fica `null` como se não tivesse vindo.
+      if (j.origem && typeof j.origem === 'object') {
+        const o = j.origem as Record<string, unknown>
+        if (typeof o.slug === 'string' && typeof o.titulo === 'string' && typeof o.motivo === 'string') {
+          origem = { slug: o.slug, titulo: o.titulo, motivo: o.motivo }
+        }
+      }
     } catch {
       // atividade.json presente mas ilegível (truncado, corrompido) — segue com os campos vazios, não derruba a leitura do resto.
     }
@@ -187,7 +256,8 @@ export function interpretarRegistro(registro: RegistroBruto, apelido: string): A
     concluidaEm,
     dataSlug,
     resumoHistorico: resumirHistorico(registro.historicoBruto),
-    temAtividadeJson
+    temAtividadeJson,
+    origem
   }
 }
 
@@ -212,6 +282,75 @@ export function clamparQuantas(n?: number): number {
 const ESTADOS_QUE_NAO_SAO_A_VIVA = new Set(['concluida', 'cancelada', 'registrada'])
 
 /**
+ * G.17 §I: entre as MESMAS pastas brutas de `~/atividades/<apelido>-*` que
+ * `interpretarHistoricoBruto` já lê (uma ida SSH só, nenhuma nova), separa as
+ * `registrada` — achados que viraram outra atividade e estão esperando a vez
+ * (`registrarSubAtividade`, atividades.ts). Mais recente primeiro, mesma
+ * régua de `ordenarConcluidas` (a única data que uma `registrada` tem é a do
+ * slug — ela nunca chega a ganhar `concluidaEm`).
+ */
+export function interpretarRegistradas(vivaBruta: RegistroBruto[], apelido: string): AtividadeInterpretada[] {
+  const todas = vivaBruta.map((r) => interpretarRegistro(r, apelido))
+  return ordenarConcluidas(todas.filter((a) => a.estado === 'registrada'))
+}
+
+const LIMITE_ITEM_DIVIDA = 4000
+
+/**
+ * G.17 §I: as linhas soltas de "# Dívida conhecida" (`.IA/state/backlog.md`)
+ * — a dívida que a Arquiteta anota fora de qualquer sub-atividade registrada.
+ * Remove primeiro os blocos `<!-- sub-atividade:… --> … <!-- /sub-atividade:…
+ * -->` (mesmo par de marcadores que `marcarNoBacklogDoProjeto`, atividades.ts,
+ * escreve): o que está dentro deles já apareceu em `interpretarRegistradas` —
+ * contar de novo aqui duplicaria.
+ *
+ * O resto do arquivo é lido como bullets de markdown: uma linha começando com
+ * `- ` abre um item novo; as linhas seguintes, indentadas ou não, que não
+ * comecem com `- ` são a CONTINUAÇÃO do mesmo item (o `backlog.md` real do
+ * laboratório quebra frases longas assim) — juntadas com espaço, não com
+ * quebra de linha, para o item virar uma linha só no texto final. Uma linha
+ * em branco fecha o item atual. Cabeçalho (`#`) e o front-matter (`---`) do
+ * topo nunca abrem item nenhum (não começam com `- `), então são ignorados
+ * sem tratamento especial.
+ */
+export function extrairDividaSolta(markdown: string): string[] {
+  const semSubAtividades = markdown.replace(
+    /<!--\s*sub-atividade:[^>]*?-->[\s\S]*?<!--\s*\/sub-atividade:[^>]*?-->/g,
+    ''
+  )
+  const itens: string[] = []
+  let atual: string[] | null = null
+  const fechar = (): void => {
+    if (atual && atual.length > 0) {
+      const texto = atual.join(' ').replace(/\s+/g, ' ').trim()
+      if (texto) itens.push(texto.length > LIMITE_ITEM_DIVIDA ? `${texto.slice(0, LIMITE_ITEM_DIVIDA)}…` : texto)
+    }
+    atual = null
+  }
+  for (const linhaBruta of semSubAtividades.split('\n')) {
+    const linha = linhaBruta.trimEnd()
+    const inicioDeItem = linha.match(/^\s*-\s+(.*)$/)
+    if (inicioDeItem) {
+      fechar()
+      atual = [inicioDeItem[1]]
+    } else if (!linha.trim()) {
+      fechar()
+    } else if (atual) {
+      atual.push(linha.trim())
+    }
+    // linha não vazia sem item aberto (cabeçalho, front-matter): ignorada.
+  }
+  fechar()
+  return itens
+}
+
+/** Uma linha só, sem quebra, cortada a `limite` chars — o `motivo` de uma sub-atividade pode ter parágrafos inteiros (o campo é livre em `registrarSubAtividade`). */
+export function resumirMotivo(motivo: string, limite = 200): string {
+  const linha = motivo.replace(/\s+/g, ' ').trim()
+  return linha.length > limite ? `${linha.slice(0, limite)}…` : linha
+}
+
+/**
  * Junta parser + interpretação + a escolha de qual pasta é "a viva" — a
  * MESMA lógica usada tanto por `historico_do_projeto` (a ferramenta) quanto
  * por `atualizarMemoriaDeTrabalho` (memoriaTrabalho.ts, 12.3), para as duas
@@ -219,19 +358,29 @@ const ESTADOS_QUE_NAO_SAO_A_VIVA = new Set(['concluida', 'cancelada', 'registrad
  *
  * `concluidas` sai por inteiro, ordenada — quem chama decide quantas usar
  * (`clamparQuantas` para a ferramenta, um teto fixo para o arquivo de
- * memória).
+ * memória). G.17 §I: `registradas` (achados esperando a vez) e `dividaSolta`
+ * (linhas soltas do `.IA/state/backlog.md`) são os dois lados de "o que está
+ * mapeado" — aditivos, quem não usa (`atualizarMemoriaDeTrabalho` também os
+ * ignora se quiser) continua funcionando exatamente como antes.
  */
 export function interpretarHistoricoBruto(
   bruto: string,
   apelido: string
-): { viva: AtividadeInterpretada | null; concluidas: AtividadeInterpretada[] } {
-  const { viva: vivaBruta, backlog: backlogBruta } = parsearSaidaHistorico(bruto)
+): {
+  viva: AtividadeInterpretada | null
+  concluidas: AtividadeInterpretada[]
+  registradas: AtividadeInterpretada[]
+  dividaSolta: string[]
+} {
+  const { viva: vivaBruta, backlog: backlogBruta, backlogIaBruto } = parsearSaidaHistorico(bruto)
   const vivaCandidatas = vivaBruta
     .map((r) => interpretarRegistro(r, apelido))
     .filter((a) => !ESTADOS_QUE_NAO_SAO_A_VIVA.has(a.estado))
     .sort((a, b) => a.slug.localeCompare(b.slug)) // mesma ordem de obterAtiva (atividades.ts): pastas.sort(), a primeira que sobrar
   const concluidas = ordenarConcluidas(backlogBruta.map((r) => interpretarRegistro(r, apelido)))
-  return { viva: vivaCandidatas[0] ?? null, concluidas }
+  const registradas = interpretarRegistradas(vivaBruta, apelido)
+  const dividaSolta = extrairDividaSolta(backlogIaBruto)
+  return { viva: vivaCandidatas[0] ?? null, concluidas, registradas, dividaSolta }
 }
 
 /** O texto que `historico_do_projeto` devolve ao modelo. */
@@ -239,8 +388,13 @@ export function formatarHistoricoDoProjeto(input: {
   apelido: string
   viva: AtividadeInterpretada | null
   concluidas: AtividadeInterpretada[]
+  /** G.17 §I — opcional: quem não passa (nenhum chamador antigo) só não ganha a terceira seção. */
+  registradas?: AtividadeInterpretada[]
+  dividaSolta?: string[]
 }): string {
   const { apelido, viva, concluidas } = input
+  const registradas = input.registradas ?? []
+  const dividaSolta = input.dividaSolta ?? []
   const partes: string[] = []
 
   partes.push(
@@ -260,6 +414,25 @@ export function formatarHistoricoDoProjeto(input: {
     partes.push(`Últimas ${concluidas.length} concluída(s) em "${apelido}":\n${linhas.join('\n')}`)
   }
 
+  // G.17 §I (docs/G17-DECISOES-NA-CONVERSA.md §I): "quais pontos de evolução
+  // já estão mapeados" — achados que viraram outra atividade (ainda não
+  // começaram) mais a dívida solta que a Arquiteta escreveu fora de qualquer
+  // sub-atividade. Só aparece quando há algo dos dois lados — projeto limpo
+  // não ganha uma seção vazia.
+  if (registradas.length > 0 || dividaSolta.length > 0) {
+    const contagem = `${registradas.length} mapeada${registradas.length === 1 ? '' : 's'} · ${dividaSolta.length} linha${dividaSolta.length === 1 ? '' : 's'} de dívida`
+    const linhasRegistradas = registradas.map((a, i) => {
+      const data = a.dataSlug ?? '(data desconhecida)'
+      const origemTxt = a.origem
+        ? ` — achado durante "${a.origem.titulo}": ${resumirMotivo(a.origem.motivo)}`
+        : ''
+      return `${i + 1}. ${data} — ${a.titulo} (\`${a.slug}\`)${origemTxt}`
+    })
+    const linhasDivida = dividaSolta.map((linha) => `- ${linha}`)
+    const corpo = [...linhasRegistradas, ...linhasDivida].join('\n')
+    partes.push(`Mapeado, esperando a vez em "${apelido}" (${contagem}):\n${corpo}`)
+  }
+
   return partes.join('\n\n')
 }
 
@@ -274,12 +447,18 @@ function rotuloEstadoConcluida(a: AtividadeInterpretada): string {
   return a.estado === 'concluida' || a.estado.startsWith('desconhecido') ? '' : ` (${a.estado})`
 }
 
+/** G.17 §I: teto de quantas `registrada` entram no arquivo de memória — mesmo espírito de `CONCLUIDAS_NO_ARQUIVO` (memoriaTrabalho.ts), só que fixo aqui porque quem chama não pede uma quantidade. */
+const TETO_REGISTRADAS_MEMORIA = 10
+
 export function formatarArquivoDeMemoriaDoProjeto(input: {
   apelido: string
   viva: AtividadeInterpretada | null
   concluidas: AtividadeInterpretada[]
+  /** G.17 §I — opcional: quem não passa (nenhum chamador antigo) só não ganha a seção "mapeado". */
+  registradas?: AtividadeInterpretada[]
 }): string {
   const { apelido, viva, concluidas } = input
+  const registradas = input.registradas ?? []
   const linhas: string[] = [`# ${apelido} — memória do trabalho`, '']
   linhas.push(viva ? `Viva: ${viva.titulo} (${viva.estado})` : 'Viva: nenhuma atividade em andamento agora.')
   linhas.push('')
@@ -290,6 +469,22 @@ export function formatarArquivoDeMemoriaDoProjeto(input: {
     for (const a of concluidas) {
       const data = a.concluidaEm?.slice(0, 10) ?? a.dataSlug ?? '?'
       linhas.push(`- ${data} — ${a.titulo}${rotuloEstadoConcluida(a)}`)
+    }
+  }
+  // G.17 §I: achados mapeados, esperando a vez — a metade de "o que está
+  // mapeado" que nasce de `atividade.json` (a outra metade, a dívida solta do
+  // `.IA/state/backlog.md`, não entra aqui: este arquivo é POR PROJETO E
+  // ALIMENTADO POR `buscarHistoricoBruto`, que já lê a `.IA` certa; manter a
+  // memória compacta pesou mais que repetir a dívida solta em dois lugares).
+  if (registradas.length > 0) {
+    linhas.push('')
+    linhas.push('Mapeado, esperando a vez:')
+    for (const a of registradas.slice(0, TETO_REGISTRADAS_MEMORIA)) {
+      const origemTxt = a.origem ? ` (achado durante "${a.origem.titulo}")` : ''
+      linhas.push(`- ${a.titulo}${origemTxt}`)
+    }
+    if (registradas.length > TETO_REGISTRADAS_MEMORIA) {
+      linhas.push(`- … e mais ${registradas.length - TETO_REGISTRADAS_MEMORIA}`)
     }
   }
   return linhas.join('\n') + '\n'
@@ -467,6 +662,6 @@ export function formatarSecaoProjetos(
     'PROJETOS\n' +
     '"a VPS" é o host "mikoshi" — quando o Jean disser "a VPS", é isto, sem precisar explicar.\n' +
     linhas.join('\n') +
-    '\n\nPara "última tarefa", "o que foi feito" ou "o que a arquiteta fez" num destes projetos, use historico_do_projeto — NUNCA git, NUNCA a sessão do executor: quem sabe o que ela fez de verdade é o backlog, não o repositório. Para o detalhe de uma atividade específica (SPEC, plano, review ou histórico completo), use ler_atividade.'
+    '\n\nPara "última tarefa", "o que foi feito" ou "o que a arquiteta fez" num destes projetos, use historico_do_projeto — NUNCA git, NUNCA a sessão do executor: quem sabe o que ela fez de verdade é o backlog, não o repositório. Para o detalhe de uma atividade específica (SPEC, plano, review ou histórico completo), use ler_atividade. E para pontos de evolução, dívida, melhorias mapeadas, o que ficou para depois → historico_do_projeto, seção \'mapeado\'; nunca git nem sessão do executor.'
   )
 }

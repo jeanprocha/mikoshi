@@ -38,6 +38,7 @@ Mudou o processo principal e o de voz, então nada disso vale sem reabrir.
 
 - [ ] **Pergunta factual atual** ("quando é o próximo jogo do Athletico?") → ela deve usar o Google de verdade e citar fonte e data. A mesma pergunta que ela errou agora traz o site oficial e a ESPN.
 - [ ] **Claude Code**: abra um `claude` num terminal, peça a ela para listar as sessões e mandar mensagem para aquela. Ela avisa a limitação antes e pede confirmação. A mensagem só aparece quando você retomar a sessão (`claude --resume`).
+- [ ] **G.17 §I — "quais pontos de evolução já estão mapeados no laboratorio?"** (docs/G17-DECISOES-NA-CONVERSA.md §I) → num turno só, ela lista a atividade `registrada` que ainda não começou ("Numeracao da listagem filtrada nao bate com a posicao real", achada durante "Prioridade nas tarefas") e as 7 linhas de dívida solta do `.IA/state/backlog.md`, sem olhar git nem abrir sessão no executor. Peça o mesmo para "dkt" → 4 registradas e 26 linhas de dívida. No card FASES (aba palco): a linha da atividade em andamento (se houver uma) ganha o pin `N mapeadas`; um projeto sem nada em andamento mas com registradas (a dkt, hoje) aparece numa linha leve no cabeçalho do card, sem LED — passe o mouse para ver o `title` explicando.
 
 ## 3. Colar à mão (a semente nunca sobrescreve o seu arquivo vivo)
 
