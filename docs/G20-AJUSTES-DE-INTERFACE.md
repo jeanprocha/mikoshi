@@ -79,4 +79,4 @@ Vocabulário (para não confundir): **fio** = a linha de 2px em repouso; **vitri
 
 - Capturas dos §1–§4 conferidas no build final (`captura-out/g20c-*`, `g20d-*`, mais as do §1/§2 pelos agentes). De passagem, o achado pendente do G.19 (pin do assunto em foco colado ao do modelo no cabeçalho) ganhou o separador `·` em `FaixaAoVivo.tsx`.
 - `scripts/verificar-permitidas.mjs` passou a ler as duas constantes novas da ponte (`FERRAMENTAS_DO_CICLO` + `FERRAMENTAS_DE_LEITURA`) em vez da antiga `permitidas`.
-- Todas as suítes `test:*` verdes, typecheck e build limpos. Pendente: deploy de `ponte/ponte-arquiteta.mjs` na VPS (só com o ok do Jean, com backup) — sem ele, `/arquiteta` responde com erro da ponte.
+- Todas as suítes `test:*` verdes, typecheck e build limpos. Deploy de `ponte/ponte-arquiteta.mjs` na VPS feito em 2026-09-12 com o ok do Jean (backup `~/mikoshi-ponte/backup-2026-09-12-d/`, hash conferido, `node --check` ok).
