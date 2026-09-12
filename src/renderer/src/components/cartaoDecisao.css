@@ -1,0 +1,123 @@
+/* ==========================================================================
+   G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A) — o cartão de decisão no
+   chat (`CartaoDecisao.tsx`): a mesma matéria do cartão de confirmação
+   (DESIGN.md "Tool Card" — `.mk-cartao`, raio de Tecla, fundo Cartão), com
+   as opções da pergunta empilhadas em vez de um `<pre>` de comando cru. Só
+   tokens `--mk-*`, fontes só da escala do DESIGN.md.
+   ========================================================================== */
+
+.mk-decisao {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mk-decisao-cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* O texto dela (markdown) — rolável quando longo, nunca empurra o cartão
+   inteiro para fora da tela (mesma altura de `.mk-plano-barra-resumo`). */
+.mk-decisao-texto {
+  max-height: 240px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.mk-decisao-opcoes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Uma opção = uma chave empilhada de largura total — o mesmo corpo/relevo
+   de `.mk-chave` (DESIGN.md "A Regra da Tecla que Afunda"), só que alinhada
+   à esquerda e com duas linhas (rótulo + o porquê em pin). */
+.mk-decisao-opcao {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--mk-raio-tecla);
+  background: var(--mk-tecla);
+  border: 1px solid var(--mk-tecla-borda);
+  border-bottom: 3px solid var(--mk-tecla-sombra);
+  color: var(--mk-prata);
+  text-align: left;
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+}
+.mk-decisao-opcao:active:not(:disabled) {
+  border-bottom-width: 1px;
+  transform: translateY(2px);
+}
+.mk-decisao-opcao:disabled {
+  opacity: 0.6;
+}
+/* Escolhida: o mesmo filete ciano da linha selecionada do Card de
+   Atividades (DESIGN.md) — "escolhida", não "urgente" (laranja já tem dono). */
+.mk-decisao-opcao-selecionada {
+  background: var(--mk-cartao);
+  box-shadow: inset 2px 0 0 var(--mk-ciano);
+  color: var(--mk-texto);
+}
+.mk-decisao-opcao-rotulo {
+  font-weight: 600;
+}
+.mk-decisao-recomendada {
+  color: var(--mk-ciano-claro);
+  font-weight: 400;
+}
+.mk-decisao-porque {
+  color: var(--mk-rotulo);
+}
+
+.mk-decisao-campo {
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+}
+/* Reprovar com o campo vazio não envia — destaca em vez de travar mudo
+   (mesmo desenho de `.mk-plano-barra-campo-vazio`). */
+.mk-decisao-campo-vazio {
+  border-color: var(--mk-laranja);
+}
+
+.mk-decisao-chaves {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Recolhido, depois de respondido/decidido — a mesma linha-selo do ✓ permitido. */
+.mk-decisao-resumo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* G.17 §A: 1s de destaque quando a chave "abrir" de um aviso rola até este
+   cartão (`App.tsx`/`PainelAvisos.tsx`) — um pulso, nunca uma cor nova
+   (a Regra Uma Cor, Um Significado: ciano continua sendo "sinal"). */
+.mk-decisao-destacado {
+  animation: mk-decisao-pulso 1s ease-out;
+}
+@keyframes mk-decisao-pulso {
+  0% {
+    box-shadow: 0 0 0 2px var(--mk-ciano);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mk-decisao-destacado {
+    animation: none;
+  }
+}

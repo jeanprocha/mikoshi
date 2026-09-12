@@ -1,6 +1,8 @@
+import type { ResumoAtividade } from '../../../shared/types'
 import type { CorLinha } from './useStatusLinha'
 import type { EstadoVitrine } from './useVitrine'
 import type { RelogioFase } from './useRelogioDeFase'
+import { rotuloEtapa } from './etapas'
 
 /**
  * G.14 onda 3 (docs/G14-REVISAO-DO-FRONTEND.md §2 item 7;
@@ -41,14 +43,26 @@ export function ledDoStatus(cor: CorLinha): string {
   return cor === 'cinza' ? 'mk-led' : `mk-led mk-led-${cor}`
 }
 
+/**
+ * G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D) — a frase passa a ser sobre
+ * a atividade SELECIONADA, não mais "a última que o `atividade` mirrorou de
+ * qualquer projeto" (`vitrine.atividade`, que nem bate com a seleção do
+ * card — G.13 §6 introduziu várias atividades ao mesmo tempo). Sem seleção,
+ * só o rótulo de status; com ela, `arquiteta · <apelido> · <rotuloEtapa>`
+ * ("escrevendo a SPEC" / "esperando o seu ok no plano" / "fase 3 de 8" — o
+ * MESMO texto que o Card de Atividades já usa, `ilha/etapas.ts`, Agente C).
+ * A `instrucao` da fase em curso sai do cabeçalho por completo — mora só na
+ * trilha (`title` do ponto).
+ */
 export function montarFaixaAoVivo(
   vitrine: EstadoVitrine,
   rotuloStatus: string,
   corStatus: CorLinha,
-  relogio: RelogioFase
+  relogio: RelogioFase,
+  selecionada: NonNullable<ResumoAtividade> | null
 ): FaixaAoVivo {
-  const emCurso = vitrine.atividade?.fases.find((f) => f.estado === 'em-curso')
-  const frase = emCurso?.instrucao || rotuloStatus
+  const emCurso = selecionada?.fases.find((f) => f.estado === 'em-curso')
+  const frase = selecionada ? `arquiteta · ${selecionada.projeto} · ${rotuloEtapa(selecionada)}` : rotuloStatus
   const pin = [
     vitrine.ferramenta && nomeCurto(vitrine.ferramenta),
     vitrine.modelo?.replace(/^claude-/, ''),

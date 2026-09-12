@@ -87,8 +87,20 @@ function NoLinhaDoTempo({
   const [aberto, setAberto] = useState(false)
   // "Fase concluída e anotação abrem (clique) o detalhe" (G.13 §11) — os
   // outros tipos não têm o que mostrar a mais do que a própria frase.
-  const abrivel = evento.tipo === 'fase-concluida' || evento.tipo === 'anotacao'
+  const temDetalhe = evento.tipo === 'fase-concluida' || evento.tipo === 'anotacao'
   const ehAgora = evento.tipo === 'agora'
+  // G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D): pergunta, resposta,
+  // anotação e o nó "agora" truncam a 2 linhas — a MESMA seta de acordeão
+  // vira o "abrir"/"fechar" (`abrivel`, abaixo, agora mais largo que só
+  // `temDetalhe`); os outros tipos já nascem curtos (uma frase pronta do
+  // main) e não precisam de nada disto.
+  const podeTruncar =
+    evento.tipo === 'pergunta' ||
+    evento.tipo === 'resposta' ||
+    evento.tipo === 'anotacao' ||
+    ehAgora
+  const abrivel = temDetalhe || podeTruncar
+  const fraseTexto = ehAgora ? textoDeAgora(evento) : evento.texto
 
   return (
     <div className="mk-linha-tempo-no">
@@ -103,8 +115,11 @@ function NoLinhaDoTempo({
           disabled={!abrivel}
         >
           {abrivel && <IconeSeta aberto={aberto} />}
-          <span className="mk-linha-tempo-frase">
-            {ehAgora ? textoDeAgora(evento) : evento.texto}
+          <span
+            className={`mk-linha-tempo-frase ${podeTruncar && !aberto ? 'mk-clamp-2' : ''}`}
+            title={fraseTexto}
+          >
+            {fraseTexto}
           </span>
           <span className="mk-pin mk-linha-tempo-hora">{hora(evento.em)}</span>
         </button>

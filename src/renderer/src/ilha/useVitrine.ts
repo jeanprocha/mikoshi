@@ -28,8 +28,22 @@ export type Aviso = {
   tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'
   /** O apelido do projeto, quando o aviso partiu de uma atividade. */
   apelido?: string
-  /** G.13 §9: quando o aviso é o gate do plano, `PainelAvisos.tsx` mostra a chave fantasma "ver o plano". */
-  acao?: 'gate-plano'
+  /**
+   * G.13 §9 + G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): quando o aviso
+   * tem uma ação, `PainelAvisos.tsx` mostra a chave `abrir` — `pergunta`/
+   * `gate-plano` rolam até o cartão de decisão correspondente no chat (e o
+   * destacam por 1s); `concluida` abriria a LINHA DO TEMPO do projeto
+   * selecionado (fora do alcance deste agente em `Ilha.tsx`/`Mesa.tsx` —
+   * território combinado, só a faixa "ao vivo" — por isso só fecha a dock
+   * por enquanto).
+   *
+   * Alargado localmente (não em `shared/types.ts`, que só declara
+   * `'gate-plano'` no momento em que isto foi escrito — contrato do Agente
+   * A): a atribuição de `evt.acao` abaixo (`useEffect`, case `'aviso'`) é
+   * de um tipo mais estreito para um mais largo, e sempre típa — nenhum
+   * `as`/cast precisa entrar aqui nem em `PainelAvisos.tsx`.
+   */
+  acao?: 'gate-plano' | 'pergunta' | 'concluida'
 }
 
 export type EstadoVitrine = {

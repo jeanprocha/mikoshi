@@ -1,7 +1,6 @@
+import { useContext } from 'react'
 import type { Aviso } from './useVitrine'
-import { usePlano } from './plano/usePlano'
-import { useAbrirDocumento } from './documentos/useAbrirDocumento'
-import { caminhoDoPlano } from './plano/gatePorCaminho'
+import { ContextoFocoChat } from './perguntas/contextoFocoChat'
 
 type Props = {
   avisos: Aviso[]
@@ -37,10 +36,17 @@ const LED_AVISO: Record<'lembrete' | 'arquiteta' | 'vigia' | 'erro', string> = {
  * a serigrafia "AVISOS" por cima de qualquer aba selecionada; aqui só o
  * corpo. A contagem de não lidos mora no App (compara `em` com `vistoAte`),
  * não aqui — este componente só lista o que a vitrine acumulou.
+ *
+ * G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A): a chave antiga "ver o
+ * plano" virou `abrir`, genérica — em vez de abrir o `PLAN.md` direto
+ * daqui, ela pede para `App.tsx` (via `ContextoFocoChat`) rolar até o
+ * cartão de decisão correspondente no chat e destacá-lo por 1s (o "ver o
+ * plano" de verdade mora DENTRO do cartão do gate agora, `CartaoDecisao.tsx`).
+ * Este painel não precisa mais saber nada de gates/perguntas para isso — só
+ * do `tipo`/`apelido` que o próprio aviso já carrega.
  */
 function PainelAvisos({ avisos }: Props): React.JSX.Element {
-  const plano = usePlano()
-  const abrirDocumento = useAbrirDocumento()
+  const focarNoChat = useContext(ContextoFocoChat)
 
   return (
     <div className="flex flex-col">
@@ -48,35 +54,38 @@ function PainelAvisos({ avisos }: Props): React.JSX.Element {
         {avisos.length > 0 ? `${avisos.length} nesta sessão` : 'nada ainda'}
       </p>
       {avisos.length === 0 && <p className="ilha-trilho-avisos-vazio">nada por enquanto</p>}
-      {avisos.map((a, i) => {
-        // G.13 §9 (docs/G13-PALCO-NO-USO-REAL.md §9): o aviso do gate do
-        // plano ganha a chave "ver o plano" — só quando o gate ainda está
-        // aberto (pode já ter sido decidido por outro caminho) E tem `slug`
-        // (sem ele não dá para achar a pasta do `PLAN.md`, mesma regra da
-        // tecla PLANO em `LinhaDePassos.tsx`).
-        const gate = a.acao === 'gate-plano' && a.apelido ? plano.gateDe(a.apelido) : undefined
-        const slug = gate?.slug
-        return (
-          <div key={i} className="ilha-trilho-aviso">
-            <span className={`${LED_AVISO[a.tipo]} ilha-trilho-aviso-led`} />
-            <div className="ilha-trilho-aviso-corpo">
-              <span className="ilha-trilho-aviso-texto">{a.texto}</span>
-              <span className="mk-pin">
-                {a.apelido ? `${a.apelido} · ${horaAviso(a.em)}` : horaAviso(a.em)}
-              </span>
-              {slug && (
-                <button
-                  className="mk-chave mk-chave-fantasma ilha-trilho-aviso-acao"
-                  onClick={() => abrirDocumento(caminhoDoPlano(slug), 'PLAN.md')}
-                  title="abre o PLAN.md desta atividade"
-                >
-                  ver o plano
-                </button>
-              )}
-            </div>
+      {avisos.map((a, i) => (
+        <div key={i} className="ilha-trilho-aviso">
+          <span className={`${LED_AVISO[a.tipo]} ilha-trilho-aviso-led`} />
+          <div className="ilha-trilho-aviso-corpo">
+            {/* Nada de texto longo (G.17 §A) — se ainda vier de um evento
+                antigo, trunca a 2 linhas em vez de esticar a dock. */}
+            <span className="ilha-trilho-aviso-texto mk-clamp-2">{a.texto}</span>
+            <span className="mk-pin">
+              {a.apelido ? `${a.apelido} · ${horaAviso(a.em)}` : horaAviso(a.em)}
+            </span>
+            {a.acao && focarNoChat && (
+              <button
+                className="mk-chave mk-chave-fantasma ilha-trilho-aviso-acao"
+                onClick={() => {
+                  const acao = a.acao
+                  if (!acao) return
+                  focarNoChat(
+                    acao === 'concluida' ? { tipo: 'concluida' } : { tipo: acao, apelido: a.apelido ?? '' }
+                  )
+                }}
+                title={
+                  a.acao === 'concluida'
+                    ? 'fecha esta dock'
+                    : 'rola até o cartão de decisão, no chat'
+                }
+              >
+                abrir
+              </button>
+            )}
           </div>
-        )
-      })}
+        </div>
+      ))}
     </div>
   )
 }
