@@ -48,6 +48,31 @@ export type ResumoContexto = {
  * lado das chaves de decisão; `slug` aponta a pasta da atividade, para abrir
  * o `PLAN.md` de verdade.
  */
+/**
+ * G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md): uma opção que a Arquiteta
+ * oferece numa pergunta — rótulo curto e o porquê. A tela desenha cada uma
+ * como chave no cartão de decisão; a recomendada vem marcada.
+ */
+export type OpcaoDaArquiteta = { rotulo: string; porque?: string }
+
+/**
+ * G.17 §A — uma pergunta da Arquiteta (tipo 'pergunta', não o gate do plano)
+ * esperando o Jean, com as opções e a recomendação que ela escreveu em
+ * `perguntar_ao_jean`. Sem `opcoes`, o cartão mostra só o texto e o campo.
+ */
+export type PerguntaAberta = {
+  apelido: string
+  id: string
+  texto: string
+  frase?: string
+  opcoes?: OpcaoDaArquiteta[]
+  /** O `rotulo` da opção recomendada, quando ela recomendou uma. */
+  recomendacao?: string
+  em?: string
+  slug?: string
+  titulo?: string
+}
+
 export type GateDoPlano = {
   apelido: string
   slug?: string
@@ -299,6 +324,15 @@ export type MikoshiEvent =
    * estiver.
    */
   | { kind: 'gates-do-plano'; gates: GateDoPlano[] }
+  /**
+   * G.17 §A — as perguntas (tipo 'pergunta') da Arquiteta abertas agora, uma
+   * por projeto, para o cartão de decisão no chat. Emitida quando uma chega,
+   * em resposta a `pedirPerguntasAbertas`, e de novo (sem a respondida)
+   * depois de `responderPergunta`. Vale pela mesa também.
+   */
+  | { kind: 'perguntas-abertas'; perguntas: PerguntaAberta[] }
+  /** Resposta a `responderPergunta` — `ok` quando foi depositada para a arquiteta; `erro` em PT-BR quando não deu. */
+  | { kind: 'pergunta-respondida'; apelido: string; id: string; ok: boolean; erro?: string }
   /** Resposta a `decidirPlano` — `ok` quando a resposta foi depositada para a arquiteta; `erro` em PT-BR quando não deu. */
   | { kind: 'plano-decidido'; apelido: string; ok: boolean; erro?: string }
   /**
@@ -771,6 +805,15 @@ export type MikoshiApi = {
   pedirAtividades: () => void
   /** G.13 §9: pede os gates do plano abertos (vem via `gates-do-plano`). Vale pela mesa também. */
   pedirGatesDoPlano: () => void
+  /** G.17 §A: pede as perguntas abertas da Arquiteta (vem via `perguntas-abertas`). Vale pela mesa também. */
+  pedirPerguntasAbertas: () => void
+  /**
+   * G.17 §A: a resposta do Jean a uma pergunta da Arquiteta, pela tela — o
+   * MESMO depósito de `responder_a_arquiteta`. `opcao` é o rótulo escolhido
+   * (ou ausente, quando ele escreveu "outro"); `texto` é o que ele escreveu
+   * (pode ser vazio se escolheu uma opção). Vem via `pergunta-respondida`.
+   */
+  responderPergunta: (apelido: string, id: string, resposta: { opcao?: string; texto: string }) => void
   /**
    * G.13 §9: a decisão do Jean sobre o plano, pela tela — o MESMO depósito
    * que `responder_a_arquiteta` usa quando ele decide pela conversa
