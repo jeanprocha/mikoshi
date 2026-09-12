@@ -297,7 +297,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto, frase }) {
+function perguntar({ tipo, texto, frase, opcoes, recomendacao }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -315,7 +315,21 @@ function perguntar({ tipo, texto, frase }) {
   // arquiteta.ts). `...(frase ? { frase } : {})` porque um bundle ANTERIOR a
   // esta mudança nunca manda o campo, e `frase: undefined` viraria uma chave
   // vazia no JSON em vez de simplesmente não existir.
-  const pergunta = { id, tipo, texto: corpo, ...(frase ? { frase } : {}), em: new Date().toISOString() }
+  //
+  // G.17 §A: `opcoes`/`recomendacao` seguem o MESMO molde — só em
+  // `perguntar_ao_jean` (nunca em `aprovar_plano`, que não os manda), e
+  // ausentes numa sessão presa a um bundle anterior a esta etapa. Gravados
+  // no `.pergunta.json` e no evento `pergunta` do JSONL, para a tela montar
+  // o cartão com os botões sem precisar voltar até a arquiteta.
+  const pergunta = {
+    id,
+    tipo,
+    texto: corpo,
+    ...(frase ? { frase } : {}),
+    ...(opcoes ? { opcoes } : {}),
+    ...(recomendacao ? { recomendacao } : {}),
+    em: new Date().toISOString()
+  }
   try {
     // A resposta de uma pergunta anterior que ficou para trás envenenaria
     // esta: some antes de perguntar.

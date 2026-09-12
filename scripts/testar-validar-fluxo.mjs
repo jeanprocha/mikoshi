@@ -11,7 +11,7 @@
  *     conta de cabeça.
  *  2. Um log SINTÉTICO com o fluxo inteiro — pedido, SPEC, plano, reprovação
  *     com comentário, plano REFEITO (gate 2), aprovação, fase concluída,
- *     review final, conclusão, backlog e memória — dá os 11 itens do
+ *     review final, conclusão, backlog e memória — dá os 12 itens do
  *     checklist ✓, com os Δ certos entre os saltos principais. Inclui o
  *     `ui-observado` (`[obs] gate:aberto`) do gate 1: o item 4 do checklist
  *     tem que provar o MONTE de fato (não cair no proxy), mesmo com
@@ -29,12 +29,25 @@
  *     (o apelido mora dentro da `mensagem`, não num campo próprio) e não
  *     vaza para o checklist deste apelido; sem nenhum dos dois, cai no ✗
  *     de sempre.
+ *  7. G.17 §H: "plano refeito" bate mesmo SEM o evento `fluxo-plano-refeito`
+ *     no log (a régua nova é direto de `arquiteta-perguntou`/`fluxo-decisao`,
+ *     não depende mais dele) — e falha quando o segundo gate chega ANTES da
+ *     reprovação (não é plano refeito nenhum).
+ *  8. G.17 §H: `desvioRelogioMsDoLog` estimado a partir de vários
+ *     `arquiteta-perguntou` com `em`/`chegouEm`, e o desconto dele vira um
+ *     `atrasoMs` negativo (VPS adiantada) em ✓ no item da frase do gate.
+ *  9. G.17 §H: `fluxo-review` sem `tipo` ou com `tipo: 'fase'` NÃO conta como
+ *     "review final rodou" — só `tipo: 'final'` conta.
+ * 10. G.17 §H: a régua nova do salto 1 — "sessão da Arquiteta em <60s" e
+ *     "atividade registrada em <15min" são dois itens agora, cada um podendo
+ *     falhar independente do outro.
  *
  * Rode com `npm run test:validar-fluxo`.
  */
 import {
   checarBacklogNaVps,
   checarEsperar,
+  desvioRelogioMsDoLog,
   filtrarLinhaDoTempo,
   formatarRelatorio,
   montarTabela,
@@ -105,6 +118,28 @@ function evt(segundosDesdeMeiaNoite, campos) {
   return { ts: `2026-09-11 ${h}:${m}:${s}`, apelido: APELIDO, ...campos }
 }
 
+/**
+ * O EQUIVALENTE em UTC (`em`/`chegouEm`, sempre `Date.toISOString()` na
+ * ponte/index.ts de verdade) do mesmo instante que `evt()` grava como `ts`
+ * LOCAL — construído a partir do MESMO `new Date(...)` sem `Z` que
+ * `parseTs` usa para reler o `ts`. Isto é o que mantém o fixture correto
+ * seja qual for o fuso horário de quem roda o teste: `ts` "09:03:00" e um
+ * `em` escrito à mão como "...T09:03:00Z" só coincidem por acaso numa
+ * máquina em UTC — em qualquer outro fuso (a VPS mora em UTC, o PC do Jean
+ * em America/Sao_Paulo) os dois já nasceriam horas afastados um do outro, o
+ * que quebraria justamente a comparação `em`-contra-`ts` que G.17 §H
+ * introduziu (`checarEsperar` item 6, `plano refeito`). `deltaMs` é o
+ * "atraso" que se quer simular por cima do mesmo instante (latência de
+ * rede, desvio de relógio da VPS).
+ */
+function emISO(segundosDesdeMeiaNoite, deltaMs = 0) {
+  const h = String(Math.floor(segundosDesdeMeiaNoite / 3600)).padStart(2, '0')
+  const m = String(Math.floor((segundosDesdeMeiaNoite % 3600) / 60)).padStart(2, '0')
+  const s = String(Math.floor(segundosDesdeMeiaNoite % 60)).padStart(2, '0')
+  const base = new Date(`2026-09-11T${h}:${m}:${s}`).getTime()
+  return new Date(base + deltaMs).toISOString()
+}
+
 const BASE = 9 * 3600 // 09:00:00
 
 const LOG_COMPLETO = [
@@ -124,8 +159,8 @@ const LOG_COMPLETO = [
     event: 'arquiteta-perguntou',
     tipo: 'gate-plano',
     id: 'q1',
-    em: '2026-09-11T09:02:01.000Z',
-    chegouEm: '2026-09-11T09:02:01.200Z',
+    em: emISO(BASE + 121),
+    chegouEm: emISO(BASE + 121, 200),
     temFrase: true
   }),
   evt(BASE + 122, {
@@ -152,15 +187,15 @@ const LOG_COMPLETO = [
     atrasoDesdePerguntaMs: 58000,
     via: 'tela'
   }),
-  evt(BASE + 185, { event: 'arquiteta-seguiu', id: 'q1', em: '2026-09-11T09:03:05.000Z' }),
+  evt(BASE + 185, { event: 'arquiteta-seguiu', id: 'q1', em: emISO(BASE + 185) }),
   evt(BASE + 270, { event: 'fluxo-plano', slug: SLUG, gateN: 2 }),
   evt(BASE + 270, { event: 'fluxo-plano-refeito', slug: SLUG, gateN: 2 }),
   evt(BASE + 271, {
     event: 'arquiteta-perguntou',
     tipo: 'gate-plano',
     id: 'q2',
-    em: '2026-09-11T09:04:31.000Z',
-    chegouEm: '2026-09-11T09:04:31.150Z',
+    em: emISO(BASE + 271),
+    chegouEm: emISO(BASE + 271, 150),
     temFrase: true
   }),
   evt(BASE + 272, {
@@ -177,7 +212,7 @@ const LOG_COMPLETO = [
     atrasoDesdePerguntaMs: 29000,
     via: 'voz'
   }),
-  evt(BASE + 305, { event: 'arquiteta-seguiu', id: 'q2', em: '2026-09-11T09:05:05.000Z' }),
+  evt(BASE + 305, { event: 'arquiteta-seguiu', id: 'q2', em: emISO(BASE + 305) }),
   evt(BASE + 360, {
     event: 'fluxo-fase',
     slug: SLUG,
@@ -192,13 +227,16 @@ const LOG_COMPLETO = [
     numero: 1,
     tentativa: 1
   }),
-  evt(BASE + 480, { event: 'fluxo-review', slug: SLUG }),
+  // G.17 §H: `tipo: 'final'` — sem ele este evento NÃO conta mais como
+  // "review final rodou" (ver o item 9 de `checarEsperar` e o teste (9) mais
+  // abaixo, que prova a diferença entre 'fase' e 'final').
+  evt(BASE + 480, { event: 'fluxo-review', slug: SLUG, tipo: 'final' }),
   evt(BASE + 540, {
     event: 'arquiteta-avisou',
     tipo: 'concluida',
     id: 'a1',
     slug: SLUG,
-    em: '2026-09-11T09:09:00.000Z'
+    em: emISO(BASE + 540)
   }),
   evt(BASE + 545, {
     event: 'trabalho-turno-fim',
@@ -213,14 +251,17 @@ const LOG_COMPLETO = [
   })
 ]
 
-verificar('log completo (com reprovação + plano refeito): todos os 11 itens do roteiro ✓', () => {
+verificar('log completo (com reprovação + plano refeito): todos os 12 itens do roteiro ✓', () => {
   const linhaDoTempo = filtrarLinhaDoTempo(LOG_COMPLETO, APELIDO)
   assert(
     linhaDoTempo.length === LOG_COMPLETO.length,
     `esperava ${LOG_COMPLETO.length} eventos, veio ${linhaDoTempo.length}`
   )
-  const checklist = checarEsperar(linhaDoTempo)
-  assert(checklist.length === 11, `esperava 11 itens no checklist, veio ${checklist.length}`)
+  const desvio = desvioRelogioMsDoLog(linhaDoTempo)
+  const checklist = checarEsperar(linhaDoTempo, desvio)
+  // G.17 §H: o item 1 do roteiro virou dois (sessão da Arquiteta <60s, e
+  // atividade registrada <15min) — 11 + 1 = 12.
+  assert(checklist.length === 12, `esperava 12 itens no checklist, veio ${checklist.length}`)
   const falhas = checklist.filter((i) => !i.ok)
   assert(falhas.length === 0, `esperava tudo ✓, falharam: ${falhas.map((f) => f.nome).join('; ')}`)
 
@@ -228,6 +269,17 @@ verificar('log completo (com reprovação + plano refeito): todos os 11 itens do
   assert(gate.nome.includes('a barra montou'), 'com ui-observado no log, o item não devia dizer "proxy"')
   assert(!gate.detalhe.includes('(proxy)'), 'o detalhe não devia cair no proxy com o ui-observado presente')
   assert(gate.detalhe.startsWith('gate:aberto apelido=laboratorio'), `detalhe inesperado: ${gate.detalhe}`)
+
+  const sessaoRapida = checklist.find((i) => i.nome.includes('sessão da Arquiteta'))
+  const atividadeRapida = checklist.find((i) => i.nome.includes('atividade registrada em <15min'))
+  assert(sessaoRapida.ok, 'pedido→sessão da Arquiteta deveria ser ✓ (5s)')
+  assert(atividadeRapida.ok, 'pedido→atividade registrada deveria ser ✓ (20s)')
+
+  const planoRefeito = checklist.find((i) => i.nome.includes('plano refeito'))
+  assert(planoRefeito.ok, 'plano refeito (gate 2, depois da reprovação) deveria ser ✓')
+
+  const reviewFinal = checklist.find((i) => i.nome.includes('review final rodou'))
+  assert(reviewFinal.ok, 'review final (tipo=final) deveria ser ✓')
 })
 
 verificar('log completo: os Δ da tabela batem (pedido→atividade=20s, spec→plano=0s)', () => {
@@ -252,13 +304,15 @@ verificar('log completo: os Δ da tabela batem (pedido→atividade=20s, spec→p
 verificar('formatarRelatorio do log completo não imprime NaN nem undefined nos Δ', () => {
   const linhaDoTempo = filtrarLinhaDoTempo(LOG_COMPLETO, APELIDO)
   const tabela = montarTabela(linhaDoTempo)
-  const checklist = checarEsperar(linhaDoTempo)
-  const texto = formatarRelatorio(APELIDO, tabela, checklist, { data: '2026-09-11' })
+  const desvio = desvioRelogioMsDoLog(linhaDoTempo)
+  const checklist = checarEsperar(linhaDoTempo, desvio)
+  const texto = formatarRelatorio(APELIDO, tabela, checklist, { data: '2026-09-11', desvioRelogioMs: desvio })
   assert(!texto.includes('NaN'), 'relatório não deveria ter NaN')
   assert(
-    texto.includes('Todos os 11 itens do roteiro bateram.'),
-    'deveria fechar dizendo que os 11 bateram'
+    texto.includes('Todos os 12 itens do roteiro bateram.'),
+    'deveria fechar dizendo que os 12 bateram'
   )
+  assert(texto.includes('Desvio de relógio estimado'), 'deveria mostrar a linha do desvio de relógio')
 })
 
 // (3) frase vinda do banco + sem gate na tela → os ✗ certos ------------------
@@ -376,6 +430,117 @@ verificar('ui-observado de OUTRO apelido não vaza para o checklist deste apelid
   assert(!gate.ok, 'sem ui-observado nem arquiteta-perguntou DESTE apelido, o item 4 continua ✗')
 })
 
+// (7) G.17 §H: "plano refeito" sem depender de fluxo-plano-refeito nem de
+// transição de estado — direto de arquiteta-perguntou/fluxo-decisao --------
+
+verificar(
+  'plano refeito bate mesmo SEM o evento fluxo-plano-refeito no log (a régua nova não depende dele)',
+  () => {
+    const log = [
+      evt(BASE + 0, { event: 'fluxo-pedido', tamanhoPedido: 90 }),
+      evt(BASE + 121, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q1', em: emISO(BASE + 121) }),
+      evt(BASE + 180, { event: 'fluxo-decisao', decisao: 'reprovar', tamanhoComentario: 20, via: 'voz' }),
+      // Gate 2 chega DEPOIS da reprovação — SEM nenhum 'fluxo-plano-refeito'
+      // neste log (nem 'fluxo-plano', nem transição de estado nenhuma).
+      evt(BASE + 271, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q2', em: emISO(BASE + 271) })
+    ]
+    const linhaDoTempo = filtrarLinhaDoTempo(log, APELIDO)
+    const checklist = checarEsperar(linhaDoTempo)
+    const refeito = checklist.find((i) => i.nome.includes('plano refeito'))
+    assert(refeito.ok, 'deveria achar o gate 2 depois da reprovação mesmo sem fluxo-plano-refeito')
+  }
+)
+
+verificar('plano refeito é ✗ quando o segundo gate chega ANTES da reprovação', () => {
+  const log = [
+    evt(BASE + 0, { event: 'fluxo-pedido', tamanhoPedido: 90 }),
+    evt(BASE + 121, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q1', em: emISO(BASE + 121) }),
+    // Um segundo gate chega ANTES de qualquer reprovação — não é plano
+    // refeito, é só o mesmo gate ainda esperando (ou um bug no log).
+    evt(BASE + 130, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q1b', em: emISO(BASE + 130) }),
+    evt(BASE + 180, { event: 'fluxo-decisao', decisao: 'reprovar', tamanhoComentario: 20, via: 'voz' })
+  ]
+  const linhaDoTempo = filtrarLinhaDoTempo(log, APELIDO)
+  const checklist = checarEsperar(linhaDoTempo)
+  const refeito = checklist.find((i) => i.nome.includes('plano refeito'))
+  assert(!refeito.ok, 'sem gate-plano DEPOIS da reprovação, o item continua ✗')
+})
+
+// (8) G.17 §H: desvioRelogioMsDoLog expõe um atraso de verdade que a VPS
+// adiantada estaria MASCARANDO como rápido demais para ser real ------------
+
+verificar(
+  'desvioRelogioMsDoLog estima o adiantamento da VPS, e o desconto DESMASCARA um atraso real',
+  () => {
+    // A VPS está 3500ms adiantada: `em` sempre chega 3500ms à frente do
+    // `chegouEm` (o PC) — o mesmo padrão medido no laboratório de
+    // 2026-09-11 (~3,5s). Sem isto, um atraso REAL de 6s (bem acima do
+    // limite de 3s) passa medido como `atrasoMs = trueLatency − desvio =
+    // 6000 − 3500 = 2500`, sob o teto de 3000ms — um FALSO ✓ escondendo um
+    // atraso de verdade. Descontar o desvio (`atrasoMs + desvio = 6000`)
+    // é o que revela o atraso real e vira ✗, corretamente.
+    const DESVIO_SIMULADO = 3500
+    const log = [
+      evt(BASE + 0, { event: 'fluxo-pedido', tamanhoPedido: 90 }),
+      evt(BASE + 120, {
+        event: 'arquiteta-perguntou',
+        tipo: 'gate-plano',
+        id: 'q1',
+        em: emISO(BASE + 120, DESVIO_SIMULADO),
+        chegouEm: emISO(BASE + 120)
+      }),
+      evt(BASE + 121, {
+        event: 'arquiteta-perguntou',
+        tipo: 'pergunta',
+        id: 'q2',
+        em: emISO(BASE + 400, DESVIO_SIMULADO),
+        chegouEm: emISO(BASE + 400)
+      }),
+      // O atraso REAL da frase foi 6000ms (ruim, deveria ✗) — mas
+      // `index.ts` mede `Date.now() - Date.parse(pergunta.em)`, e com a VPS
+      // adiantada em 3500ms isso sai 2500ms, sob o teto.
+      evt(BASE + 120, {
+        event: 'fluxo-frase-falada',
+        tipo: 'gate-plano',
+        atrasoMs: 2500,
+        fonte: 'arquiteta',
+        silenciada: false
+      })
+    ]
+    const linhaDoTempo = filtrarLinhaDoTempo(log, APELIDO)
+    const desvio = desvioRelogioMsDoLog(linhaDoTempo)
+    assert(
+      Math.abs(desvio - DESVIO_SIMULADO) < 5,
+      `desvio deveria ficar perto de ${DESVIO_SIMULADO}ms, veio ${desvio}`
+    )
+
+    const semDesconto = checarEsperar(linhaDoTempo, 0)
+    const fraseSemDesconto = semDesconto.find((i) => i.nome.includes('frase do gate falada'))
+    assert(fraseSemDesconto.ok, 'sem desconto, 2500ms < 3000ms passaria (o falso ✓ que o desvio mascara)')
+
+    const comDesconto = checarEsperar(linhaDoTempo, desvio)
+    const fraseComDesconto = comDesconto.find((i) => i.nome.includes('frase do gate falada'))
+    assert(!fraseComDesconto.ok, 'com o desvio descontado, o atraso REAL (6000ms) deveria falhar')
+  }
+)
+
+// (9) G.17 §H: fluxo-review só conta como "final" com tipo: 'final' ---------
+
+verificar('fluxo-review sem tipo (ou tipo "fase") não conta como review final', () => {
+  const semTipo = checarEsperar(
+    filtrarLinhaDoTempo([evt(BASE + 0, { event: 'fluxo-review', slug: SLUG })], APELIDO)
+  )
+  const deFase = checarEsperar(
+    filtrarLinhaDoTempo([evt(BASE + 0, { event: 'fluxo-review', slug: SLUG, tipo: 'fase' })], APELIDO)
+  )
+  const deFinal = checarEsperar(
+    filtrarLinhaDoTempo([evt(BASE + 0, { event: 'fluxo-review', slug: SLUG, tipo: 'final' })], APELIDO)
+  )
+  assert(!semTipo.find((i) => i.nome.includes('review final')).ok, 'sem tipo: ✗')
+  assert(!deFase.find((i) => i.nome.includes('review final')).ok, 'tipo "fase": ✗ (não é o final)')
+  assert(deFinal.find((i) => i.nome.includes('review final')).ok, 'tipo "final": ✓')
+})
+
 // ---------------------------------------------------------------------------
 
 if (falhou > 0) {
@@ -383,7 +548,8 @@ if (falhou > 0) {
   process.exit(1)
 }
 console.log(
-  '\nOK: Δ da tabela corretos, o fluxo completo (com reprovação + plano refeito) dá os 11 itens do roteiro ✓, ' +
+  '\nOK: Δ da tabela corretos, o fluxo completo (com reprovação + plano refeito) dá os 12 itens do roteiro ✓, ' +
     'frase do banco sem gate na tela dá os ✗ certos sem apagar o que já bateu antes, log vazio e apelido errado saem elegantes, ' +
-    'e a checagem da VPS recusa sem slug antes de abrir SSH.'
+    'a checagem da VPS recusa sem slug antes de abrir SSH, "plano refeito" e "review final" não dependem mais de evento/estado ' +
+    'algum específico (G.17 §H), e desvioRelogioMsDoLog corrige o atraso da frase do gate quando a VPS está adiantada.'
 )

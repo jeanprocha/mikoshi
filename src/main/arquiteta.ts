@@ -15,6 +15,9 @@ import { lerAmbientes } from './ambientes'
 import { criarServidorEstrito } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
+// G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
+// oferece ao Jean, mesma forma que a tela e `trabalho.ts` usam.
+import type { OpcaoDaArquiteta } from '../shared/types'
 
 // Reexportado para o bundle da ponte carregar junto (`arquiteta.bundle.mjs`
 // é o único `import()` dinâmico que `ponte-arquiteta.mjs` já faz — ver o
@@ -111,6 +114,21 @@ export type Pergunta = {
    * essa ausência.
    */
   frase?: string
+  /**
+   * G.17 §A (docs/G17-DECISOES-NA-CONVERSA.md §A) — só em `perguntar_ao_jean`:
+   * as 2 a 5 opções que ela escreveu para o Jean ver como botões no cartão de
+   * decisão, cada uma com o `rotulo` curto e o `porque`. Opcional: nem toda
+   * pergunta tem caminhos claros o bastante para virar opção — sem elas, o
+   * cartão mostra só o texto em prosa e o campo livre.
+   */
+  opcoes?: OpcaoDaArquiteta[]
+  /**
+   * G.17 §A: o `rotulo` da opção que ela recomenda, quando recomenda uma —
+   * validado contra `opcoes` na própria ferramenta (`perguntar_ao_jean`)
+   * antes de chegar aqui, então este campo nunca aponta para um rótulo que
+   * não exista.
+   */
+  recomendacao?: string
 }
 
 export type Resposta = {
@@ -1205,21 +1223,63 @@ export function criarFerramentasArquiteta(
 
       tool(
         'perguntar_ao_jean',
-        'Faz uma pergunta ao Jean e ESPERA a resposta. Use quando faltar uma decisão que é dele — uma ambiguidade da SPEC, uma escolha de produto, uma confirmação que nenhuma evidência do repositório responde. A chamada fica parada até ele responder; se ele estiver com a Mikoshi fechada, a pergunta aparece quando ele voltar. Não use para o ok do plano (isso é aprovar_plano) nem para o que você mesma pode descobrir com observar_projeto.',
+        'Faz uma pergunta ao Jean e ESPERA a resposta. Use quando faltar uma decisão que é dele — uma ambiguidade da SPEC, uma escolha de produto, uma confirmação que nenhuma evidência do repositório responde. A chamada fica parada até ele responder; se ele estiver com a Mikoshi fechada, a pergunta aparece quando ele voltar. Não use para o ok do plano (isso é aprovar_plano) nem para o que você mesma pode descobrir com observar_projeto. Ele vai ver um CARTÃO de decisão no chat — a pergunta em prosa, as "opcoes" (se você as escreveu) como botões, a "recomendacao" marcada, e um campo "outro" para ele escrever livre. G.17 §A: sempre que a dúvida tiver caminhos claros, dê as opções e recomende uma — poupa ele de digitar a resposta óbvia.',
         {
           pergunta: z
             .string()
             .min(10)
             .describe(
-              'A pergunta, em português, com o contexto mínimo para ele responder sem abrir nada — e as opções, se houver.'
+              'A pergunta, em português, com o contexto mínimo para ele responder sem abrir nada. Se a dúvida tiver caminhos claros, prefira descrevê-los em "opcoes" (vira botão) em vez de listá-los aqui dentro do texto.'
+            ),
+          opcoes: z
+            .array(
+              z.object({
+                rotulo: z
+                  .string()
+                  .min(2)
+                  .max(40)
+                  .describe('O texto do botão — curto, ex.: "Manter compatibilidade".'),
+                porque: z
+                  .string()
+                  .min(10)
+                  .max(200)
+                  .describe('Por que esta é uma opção razoável — aparece como legenda do botão.')
+              })
+            )
+            .min(2)
+            .max(5)
+            .optional()
+            .describe(
+              'G.17 §A: de 2 a 5 caminhos que ele pode escolher, cada um com "rotulo" (o botão) e "porque" (a legenda). Opcional, mas fortemente sugerido: sempre que a dúvida tiver caminhos claros, dê as opções e recomende uma em "recomendacao" — o cartão que ele vê mostra as duas coisas, e ele ainda pode escrever "outro" livre.'
+            ),
+          recomendacao: z
+            .string()
+            .min(2)
+            .max(40)
+            .optional()
+            .describe(
+              'O "rotulo" (idêntico, letra por letra) da opção de "opcoes" que você recomenda. Só faz sentido junto de "opcoes" — precisa bater com um dos rótulos, ou a chamada é recusada.'
             ),
           fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
         },
-        async ({ pergunta, fraseParaOJean }) => {
+        async ({ pergunta, opcoes, recomendacao, fraseParaOJean }) => {
+          // G.17 §A: a recomendação PRECISA apontar para um rótulo de verdade —
+          // sem isto o cartão marcaria "recomendada" uma opção que não existe,
+          // e o Jean veria um botão em destaque que não bate com texto nenhum.
+          if (recomendacao !== undefined) {
+            const rotulos = (opcoes ?? []).map((o) => o.rotulo)
+            if (!rotulos.includes(recomendacao)) {
+              return erro(
+                `"recomendacao" precisa ser igual, letra por letra, ao "rotulo" de uma das "opcoes" — recebi "${recomendacao}" e ${rotulos.length ? `os rótulos são: ${rotulos.join(', ')}` : 'você não mandou "opcoes" nenhuma'}. Corrija e chame de novo.`
+              )
+            }
+          }
           const resposta = await opts.perguntar({
             tipo: 'pergunta',
             texto: pergunta,
-            frase: fraseParaOJean
+            frase: fraseParaOJean,
+            ...(opcoes ? { opcoes } : {}),
+            ...(recomendacao ? { recomendacao } : {})
           })
           return texto(`O Jean respondeu:\n\n${resposta.texto}`)
         }

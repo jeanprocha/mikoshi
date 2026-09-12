@@ -31,6 +31,17 @@
  *     E `decisoesPelaTela`, e emite `gates-do-plano` vazio.
  *  7. `case 'pergunta'` (via `tratarLinha`) emite `gates-do-plano` NA HORA —
  *     antes mesmo de `sincronizarAtividadesVivas` poder trazer o slug.
+ *  8. G.17 §A — `perguntasAbertas`/`emitirPerguntas`: o irmão de
+ *     `gatesDoPlano`/`emitirGates` para perguntas COMUNS. `opcoes`/
+ *     `recomendacao` chegam intactos do JSON de `pergunta` (`tratarLinha`)
+ *     até `perguntasAbertas()`, só tipo 'pergunta' entra (gate-plano fica
+ *     fora), e a decisão pela tela também os exclui da lista.
+ *  9. G.17 §A — `textoFinalDaRespostaPergunta`: o texto final montado em
+ *     cada caso ("opcao" sozinha, "texto" sozinho, os dois juntos), a
+ *     recusa quando "opcao" não bate com nenhum rótulo da pergunta, e a
+ *     recusa "nem opção nem texto".
+ * 10. G.17 §A — `turnoSinteticoRespostaPergunta`: o turno sintético da
+ *     pergunta comum, irmão de `turnoSinteticoDecisaoDoPlano`.
  *
  * Rode com `npm run test:gate-do-plano`.
  */
@@ -68,9 +79,13 @@ execFileSync(
   { stdio: 'pipe', shell: process.platform === 'win32' }
 )
 
-const { TrabalhoService, validarDecisaoDoPlano, turnoSinteticoDecisaoDoPlano } = await import(
-  pathToFileURL(bundle).href
-)
+const {
+  TrabalhoService,
+  validarDecisaoDoPlano,
+  turnoSinteticoDecisaoDoPlano,
+  turnoSinteticoRespostaPergunta,
+  textoFinalDaRespostaPergunta
+} = await import(pathToFileURL(bundle).href)
 
 let falhas = 0
 function ok(condicao, descricao) {
@@ -310,6 +325,137 @@ console.log('\n7. "case \'pergunta\'" (via tratarLinha) emite gates-do-plano NA 
     gatesEmitidos[0].gates.length === 1 && gatesEmitidos[0].gates[0].apelido === 'testes',
     'o gate do projeto aparece na hora — o slug pode chegar depois, numa emissão seguinte'
   )
+}
+
+// =============================================================================
+console.log('\n8. G.17 §A — perguntasAbertas/emitirPerguntas: o irmão de gatesDoPlano/emitirGates')
+// =============================================================================
+{
+  const { svc, emitidos } = montar()
+  const PERGUNTA_COM_OPCOES = JSON.stringify({
+    event: 'pergunta',
+    id: 'q1',
+    tipo: 'pergunta',
+    texto: 'qual biblioteca de datas?',
+    opcoes: [
+      { rotulo: 'date-fns', porque: 'já é dependência de outro pacote' },
+      { rotulo: 'Temporal nativo', porque: 'sem dependência nova, mas exige polyfill' }
+    ],
+    recomendacao: 'date-fns'
+  })
+  await svc['tratarLinha'](projeto, 'arquiteta', PERGUNTA_COM_OPCOES, null, fimMudo)
+  svc['perguntas'].set('outro', { id: 'g1', tipo: 'gate-plano', texto: 'aprova?' })
+
+  const perguntas = svc.perguntasAbertas()
+  ok(
+    perguntas.length === 1 && perguntas[0].apelido === 'testes',
+    'só a "pergunta" entra — o "gate-plano" de outro projeto fica fora'
+  )
+  ok(
+    JSON.stringify(perguntas[0].opcoes) ===
+      JSON.stringify([
+        { rotulo: 'date-fns', porque: 'já é dependência de outro pacote' },
+        { rotulo: 'Temporal nativo', porque: 'sem dependência nova, mas exige polyfill' }
+      ]),
+    'opcoes chegam intactas do JSON até perguntasAbertas()'
+  )
+  ok(perguntas[0].recomendacao === 'date-fns', 'recomendacao chega intacta')
+
+  svc.emitirPerguntas()
+  const ultimoPerguntas = emitidos.filter((e) => e.kind === 'perguntas-abertas').pop()
+  ok(
+    !!ultimoPerguntas && ultimoPerguntas.perguntas.length === 1,
+    'emitirPerguntas emite perguntas-abertas com o estado atual'
+  )
+
+  // A tela decide (marcarDecididoPelaTela é o MESMO mapa de gatesDoPlano —
+  // reusado de propósito, só uma pergunta pendente por projeto de cada vez).
+  svc.marcarDecididoPelaTela('testes', 'q1')
+  ok(svc.perguntasAbertas().length === 0, 'depois de decidir pela tela: some da lista, como o gate')
+
+  // Uma pergunta SEM opcoes (a maioria dos casos) não quebra nem inventa campo.
+  const { svc: svc2 } = montar()
+  const PERGUNTA_SEM_OPCOES = JSON.stringify({
+    event: 'pergunta',
+    id: 'q2',
+    tipo: 'pergunta',
+    texto: 'pode ser em inglês?'
+  })
+  await svc2['tratarLinha'](projeto, 'arquiteta', PERGUNTA_SEM_OPCOES, null, fimMudo)
+  const semOpcoes = svc2.perguntasAbertas()
+  ok(
+    semOpcoes.length === 1 && !('opcoes' in semOpcoes[0]) && !('recomendacao' in semOpcoes[0]),
+    'sem opcoes/recomendacao no JSON: os campos não aparecem (não viram undefined solto)'
+  )
+}
+
+// =============================================================================
+console.log('\n9. G.17 §A — textoFinalDaRespostaPergunta: o texto final em cada caso')
+// =============================================================================
+{
+  const PERGUNTA = {
+    id: 'q1',
+    tipo: 'pergunta',
+    texto: 'qual biblioteca?',
+    opcoes: [
+      { rotulo: 'date-fns', porque: 'já é dependência de outro pacote' },
+      { rotulo: 'sem porque', porque: undefined }
+    ]
+  }
+
+  const soOpcao = textoFinalDaRespostaPergunta(PERGUNTA, 'date-fns', '')
+  ok(
+    soOpcao.ok && soOpcao.textoFinal === 'date-fns — já é dependência de outro pacote',
+    `só opção: "<rótulo> — <porque>" (achado: ${JSON.stringify(soOpcao)})`
+  )
+
+  const soTexto = textoFinalDaRespostaPergunta(PERGUNTA, undefined, '  usa outra, nenhuma das duas  ')
+  ok(
+    soTexto.ok && soTexto.textoFinal === 'usa outra, nenhuma das duas',
+    `só texto: o texto aparado, tal e qual (achado: ${JSON.stringify(soTexto)})`
+  )
+
+  const osDois = textoFinalDaRespostaPergunta(PERGUNTA, 'date-fns', 'mas confira o tree-shaking')
+  ok(
+    osDois.ok &&
+      osDois.textoFinal === 'date-fns — já é dependência de outro pacote. mas confira o tree-shaking',
+    `os dois: "<rótulo> — <porque>. <texto>" (achado: ${JSON.stringify(osDois)})`
+  )
+
+  const semPorque = textoFinalDaRespostaPergunta(PERGUNTA, 'sem porque', '')
+  ok(
+    semPorque.ok && semPorque.textoFinal === 'sem porque',
+    'opção sem "porque": só o rótulo, sem travessão solto'
+  )
+
+  const opcaoInvalida = textoFinalDaRespostaPergunta(PERGUNTA, 'não existe', '')
+  ok(opcaoInvalida.ok === false, 'opção que não bate com nenhum rótulo: recusada')
+
+  const nemOpcaoNemTexto = textoFinalDaRespostaPergunta(PERGUNTA, undefined, '   ')
+  ok(
+    nemOpcaoNemTexto.ok === false,
+    'nem opção nem texto (só espaço): recusada — "nem opção nem texto"'
+  )
+
+  const textoGrandeDemais = textoFinalDaRespostaPergunta(PERGUNTA, undefined, 'x'.repeat(4001))
+  ok(textoGrandeDemais.ok === false, 'texto acima de 4000 caracteres: recusado')
+}
+
+// =============================================================================
+console.log('\n10. G.17 §A — turnoSinteticoRespostaPergunta: o turno da pergunta comum')
+// =============================================================================
+{
+  const turno = turnoSinteticoRespostaPergunta('dkt', 'date-fns — já é dependência de outro pacote')
+  ok(turno.startsWith('[arquiteta:dkt]'), 'começa com o marcador de origem')
+  ok(
+    turno.includes('NÃO chame responder_a_arquiteta'),
+    'instrui a não responder de novo por cima'
+  )
+  ok(
+    turno.includes('date-fns — já é dependência de outro pacote'),
+    'cita a resposta final, para ela saber o que foi decidido'
+  )
+  ok(turno.includes('em uma frase'), 'pede UMA frase, não um parágrafo falado em voz alta')
 }
 
 rmSync(tmp, { recursive: true, force: true })

@@ -33,14 +33,31 @@
  *      desta instrumentação).
  *   8. fluxo-decisao           (index.ts decidir-plano / ferramentas.ts responder_a_arquiteta)
  *   9. arquiteta-seguiu        (trabalho.ts, case 'resposta', enriquecido)
- *  10. fluxo-plano-refeito     (trabalho.ts, case 'atividade')
+ *  10. fluxo-plano-refeito     (trabalho.ts, case 'pergunta' — G.17 §H: não
+ *      sai mais de `case 'atividade'`. O teste do laboratório de 2026-09-11
+ *      achou a contagem por transição de estado (`gateN` de `plano-proposto`)
+ *      cega num caso real; agora conta `arquiteta-perguntou` tipo `gate-plano`
+ *      cujo `em` é posterior a um `fluxo-decisao decisao=reprovar` — ESTE
+ *      SCRIPT também recomputa o mesmo jeito, direto da linha do tempo, e não
+ *      confia só no evento que `trabalho.ts` escreve, ver `checarEsperar`
+ *      item 6, abaixo)
  *  11. fluxo-fase              (trabalho.ts, case 'atividade')
- *  12. fluxo-review            (trabalho.ts, case 'ferramenta-inicio')
+ *  12. fluxo-review            (trabalho.ts, case 'ferramenta-inicio' — G.17
+ *      §H: loga o `tipo` do input SEMPRE (fase e final), não só o final; este
+ *      script é quem decide que só `tipo=final` conta como "review final
+ *      rodou", ver `checarEsperar` item 9)
  *  13. arquiteta-avisou / fluxo-backlog / fluxo-memoria
  *
  * Roda sem quebrar contra um log SEM nenhum destes eventos ("nada deste
  * apelido hoje", com elegância) — `scripts/testar-validar-fluxo.mjs` prova
  * a montagem da linha do tempo e o checklist contra fixtures sintéticos.
+ *
+ * G.17 §H — RELÓGIO: `desvioRelogioMs` (exportado por `desvioRelogioMsDoLog`)
+ * é a MEDIANA de `em − chegouEm` (VPS menos PC) nos eventos `arquiteta-
+ * perguntou` que carregam os dois — um número positivo é a VPS adiantada. O
+ * relatório mostra o desvio estimado e DESCONTA ele de todo `atrasoMs`/
+ * `atrasoDesdePerguntaMs` exibido na tabela, para um relógio da VPS fora de
+ * sincronia não aparecer como latência de rede que não existiu.
  *
  * Uso: npm run validar:fluxo -- <apelido> [AAAA-MM-DD] [--desde HH:MM] [--vps]
  */
@@ -192,26 +209,83 @@ function algum(eventos, nome, filtro) {
   return primeiro(eventos, nome, filtro) !== null
 }
 
+/** Mediana simples — `null` numa lista vazia. */
+function mediana(numeros) {
+  if (!numeros.length) return null
+  const s = [...numeros].sort((a, b) => a - b)
+  const meio = Math.floor(s.length / 2)
+  return s.length % 2 === 1 ? s[meio] : (s[meio - 1] + s[meio]) / 2
+}
+
 /**
- * `eventos` já filtrados por `filtrarLinhaDoTempo` → os 11 itens do "esperar"
+ * G.17 §H — o DESVIO DE RELÓGIO entre a VPS e o PC, estimado sem depender de
+ * NTP nenhum: `arquiteta-perguntou` carrega os dois carimbos do MESMO
+ * instante (`em`, da VPS; `chegouEm`, do PC no momento em que o evento
+ * chegou) — a diferença `em − chegouEm` é positiva quando a VPS está
+ * ADIANTADA. A MEDIANA (não a média) porque a latência de rede em si varia
+ * evento a evento e pode inflar um outlier; a mediana absorve isso.
+ *
+ * `null` sem nenhum evento com os dois carimbos (log de antes desta
+ * instrumentação, ou nenhum gate/pergunta chegou ainda).
+ */
+export function desvioRelogioMsDoLog(eventos) {
+  const diffs = []
+  for (const e of eventos) {
+    if (e.event !== 'arquiteta-perguntou') continue
+    if (typeof e.em !== 'string' || typeof e.chegouEm !== 'string') continue
+    const em = Date.parse(e.em)
+    const chegouEm = Date.parse(e.chegouEm)
+    if (!Number.isFinite(em) || !Number.isFinite(chegouEm)) continue
+    diffs.push(em - chegouEm)
+  }
+  return mediana(diffs)
+}
+
+/**
+ * `eventos` já filtrados por `filtrarLinhaDoTempo` → os itens do "esperar"
  * do roteiro (G16-VALIDACAO-DO-FLUXO-PELA-MIKOSHI.md §2), cada um com
  * `ok`/`nome`/`detalhe`. TODOS contam para o código de saída — são o próprio
  * roteiro que o Jean vai seguir, não uma lista de "bônus".
+ *
+ * `desvioRelogioMs` (G.17 §H, `desvioRelogioMsDoLog` acima) é OPCIONAL —
+ * `null`/ausente cai no comportamento de sempre (desconto zero), então um log
+ * sem `arquiteta-perguntou.chegouEm` (de antes desta instrumentação) não
+ * muda nada.
  */
-export function checarEsperar(eventos) {
+export function checarEsperar(eventos, desvioRelogioMs = null) {
   const itens = []
+  const desvio = desvioRelogioMs ?? 0
 
-  // 1. pedido → registrada em <60s
+  // 1. pedido → sessão da Arquiteta em <60s, e atividade registrada em <15min
+  //    (G.17 §H: eram um item só, "pedido → registrada em <60s" — o teste do
+  //    laboratório mostrou que os 60s eram apertados demais para a
+  //    ATIVIDADE (SPEC + discovery + plano), e o salto que de fato precisa
+  //    ser rápido é abrir a SESSÃO da arquiteta, não terminar de registrar).
   const pedido = primeiro(eventos, 'fluxo-pedido')
+  const sessaoArquiteta = primeiro(eventos, 'arquiteta-sessao')
   const primeiraAtividade = primeiro(eventos, 'fluxo-atividade')
+  {
+    const okTempo =
+      pedido && sessaoArquiteta && pedido._data && sessaoArquiteta._data
+        ? (sessaoArquiteta._data.getTime() - pedido._data.getTime()) / 1000
+        : null
+    itens.push({
+      nome: '§2.1 pedido → sessão da Arquiteta (arquiteta-sessao) em <60s',
+      ok: okTempo !== null && okTempo >= 0 && okTempo < 60,
+      detalhe:
+        !pedido || !sessaoArquiteta
+          ? 'falta fluxo-pedido ou arquiteta-sessao'
+          : `${okTempo?.toFixed(1)}s`
+    })
+  }
   {
     const okTempo =
       pedido && primeiraAtividade && pedido._data && primeiraAtividade._data
         ? (primeiraAtividade._data.getTime() - pedido._data.getTime()) / 1000
         : null
     itens.push({
-      nome: '§2.1 pedido → atividade registrada em <60s',
-      ok: okTempo !== null && okTempo >= 0 && okTempo < 60,
+      nome: '§2.1 pedido → atividade registrada em <15min',
+      ok: okTempo !== null && okTempo >= 0 && okTempo < 900,
       detalhe:
         !pedido || !primeiraAtividade
           ? 'falta fluxo-pedido ou fluxo-atividade'
@@ -237,20 +311,26 @@ export function checarEsperar(eventos) {
     })
   }
 
-  // 3. frase falada do gate com atraso <3s e fonte 'arquiteta'
+  // 3. frase falada do gate com atraso <3s e fonte 'arquiteta' — o atraso
+  // MEDIDO (`Date.now() - Date.parse(pergunta.em)`, index.ts) mistura o
+  // relógio do PC com o da VPS; G.17 §H desconta `desvioRelogioMs` (a VPS
+  // adiantada faz `atrasoMs` medido sair NEGATIVO, o "achado" original desta
+  // etapa) antes de comparar com os 3000ms.
   {
     const fraseGate = primeiro(eventos, 'fluxo-frase-falada', (e) => e.tipo === 'gate-plano')
+    const atrasoAjustado =
+      typeof fraseGate?.atrasoMs === 'number' ? fraseGate.atrasoMs + desvio : null
     const ok =
       !!fraseGate &&
-      typeof fraseGate.atrasoMs === 'number' &&
-      fraseGate.atrasoMs < 3000 &&
+      atrasoAjustado !== null &&
+      atrasoAjustado < 3000 &&
       fraseGate.fonte === 'arquiteta'
     itens.push({
       nome: "§2.3 frase do gate falada com atraso <3s e fonte 'arquiteta'",
       ok,
       detalhe: !fraseGate
         ? 'falta fluxo-frase-falada (tipo gate-plano)'
-        : `atrasoMs=${fraseGate.atrasoMs} fonte=${fraseGate.fonte} silenciada=${fraseGate.silenciada}`
+        : `atrasoMs=${fraseGate.atrasoMs} (ajustado=${atrasoAjustado}, desvioRelogioMs=${desvio}) fonte=${fraseGate.fonte} silenciada=${fraseGate.silenciada}`
     })
   }
 
@@ -292,23 +372,33 @@ export function checarEsperar(eventos) {
     })
   }
 
-  // 6. plano refeito (gate 2) depois da reprovação
+  // 6. plano refeito (gate 2+) depois da reprovação — G.17 §H: olha DIRETO
+  // para `arquiteta-perguntou` tipo `gate-plano` cujo `em` (VPS, ajustado
+  // pelo desvio de relógio) é POSTERIOR ao `fluxo-decisao decisao=reprovar`,
+  // em vez de depender de `fluxo-plano-refeito` (que por sua vez dependia de
+  // uma transição de ESTADO que o teste do laboratório de 2026-09-11 achou
+  // cega num caso real — ver o comentário no topo do arquivo). `trabalho.ts`
+  // ainda escreve `fluxo-plano-refeito` (pela mesma régua, agora), mas este
+  // item não depende mais dele — só da linha do tempo que já temos aqui.
   {
-    const refeito = primeiro(eventos, 'fluxo-plano-refeito', (e) => e.gateN >= 2)
-    const ok =
-      !!reprovou &&
-      !!refeito &&
-      reprovou._data &&
-      refeito._data &&
-      refeito._data.getTime() >= reprovou._data.getTime()
+    const gatesDoPlano = eventos.filter(
+      (e) => e.event === 'arquiteta-perguntou' && e.tipo === 'gate-plano'
+    )
+    const refeito =
+      reprovou && reprovou._data
+        ? gatesDoPlano.find((g) => {
+            const em = typeof g.em === 'string' ? Date.parse(g.em) : Number.NaN
+            return Number.isFinite(em) && em - desvio >= reprovou._data.getTime()
+          })
+        : null
     itens.push({
-      nome: '§2.4 plano refeito (gate 2) depois da reprovação',
-      ok,
+      nome: '§2.4 plano refeito (gate 2+) depois da reprovação',
+      ok: !!reprovou && !!refeito,
       detalhe: !reprovou
         ? 'sem reprovação para comparar'
         : !refeito
-          ? 'falta fluxo-plano-refeito'
-          : `gateN=${refeito.gateN}`
+          ? 'falta um arquiteta-perguntou (gate-plano) depois da reprovação'
+          : `em=${refeito.em}`
     })
   }
 
@@ -334,13 +424,16 @@ export function checarEsperar(eventos) {
     })
   }
 
-  // 9. review final
+  // 9. review final — G.17 §H: `fluxo-review` agora loga TODA chamada de
+  // `revisar_mudanca` (fase e final, ver o comentário no topo do arquivo);
+  // só `tipo=final` conta como "rodou o review final" — um review de FASE
+  // não é o que este item pede.
   {
-    const review = algum(eventos, 'fluxo-review')
+    const review = algum(eventos, 'fluxo-review', (e) => e.tipo === 'final')
     itens.push({
       nome: '§2.6 review final rodou',
       ok: review,
-      detalhe: review ? 'ok' : 'falta fluxo-review'
+      detalhe: review ? 'ok' : 'falta fluxo-review (tipo=final)'
     })
   }
 
@@ -395,14 +488,22 @@ function ssh(host, comando) {
  */
 export function checarBacklogNaVps(slug, host = HOST_PADRAO) {
   if (!slug) return { ok: false, detalhe: 'sem slug conhecido — nenhum evento do log trouxe um' }
-  const pasta = `~/backlog/${slug}`
+  // G.17 §H: NUNCA `~` dentro de aspas simples — `'~/backlog/...'` é texto
+  // LITERAL para o `/bin/sh` da VPS (aspas simples não expandem nada, tilde
+  // incluído), e por isso `ls`/`cat` sempre voltavam "não existe" mesmo com a
+  // pasta presente (medido contra `laboratorio-2026-09-12-prioridade-nas-
+  // tarefas`, real, na VPS — ver o roteiro de teste). `"$HOME"` dentro de
+  // aspas DUPLAS expande normalmente, e como a expressão inteira não é mais
+  // envolvida por aspas simples ao interpolar, ela chega expansível ao shell
+  // remoto.
+  const pasta = `"$HOME"/backlog/${slug}`
   try {
-    const ls = ssh(host, `ls -1 '${pasta}' 2>/dev/null || echo '(pasta não existe)'`)
+    const ls = ssh(host, `ls -1 ${pasta} 2>/dev/null || echo '(pasta não existe)'`)
     const presentes = ARQUIVOS_ESPERADOS_NO_BACKLOG.filter((a) => ls.split('\n').includes(a))
     const faltando = ARQUIVOS_ESPERADOS_NO_BACKLOG.filter((a) => !presentes.includes(a))
     const estado = ssh(
       host,
-      `cat '${pasta}/atividade.json' 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);console.log(j.estado||'?')}catch{console.log('(sem atividade.json)')}})" 2>/dev/null || echo '(sem atividade.json)'`
+      `cat ${pasta}/atividade.json 2>/dev/null | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{const j=JSON.parse(d);console.log(j.estado||'?')}catch{console.log('(sem atividade.json)')}})" 2>/dev/null || echo '(sem atividade.json)'`
     ).trim()
     return {
       ok: faltando.length === 0 && estado === 'concluida',
@@ -432,6 +533,15 @@ export function formatarRelatorio(apelido, tabela, checklist, meta = {}, vps = n
     linhas.push(
       `Arquivo: ${meta.caminho}${meta.existeArquivo === false ? ' (não existe ainda)' : ''}`
     )
+  // G.17 §H: o desvio estimado entre o relógio da VPS e o do PC — mostrado
+  // sempre que dá para calcular, para o Jean ver o número por trás dos
+  // `atrasoMs` ajustados na tabela/roteiro (ver `desvioRelogioMsDoLog`).
+  if (typeof meta.desvioRelogioMs === 'number') {
+    const sinal = meta.desvioRelogioMs >= 0 ? 'adiantada' : 'atrasada'
+    linhas.push(
+      `Desvio de relógio estimado (VPS − PC, mediana): ${meta.desvioRelogioMs.toFixed(0)}ms — a VPS parece ${sinal}.`
+    )
+  }
   linhas.push('')
 
   if (tabela.length === 0) {
@@ -523,14 +633,19 @@ async function main() {
   const eventos = lerEventos(caminho)
   const linhaDoTempo = filtrarLinhaDoTempo(eventos, apelido, desde)
   const tabela = montarTabela(linhaDoTempo)
-  const checklist = checarEsperar(linhaDoTempo)
+  // G.17 §H: calculado ANTES do checklist — `checarEsperar` desconta este
+  // desvio do atraso da frase do gate (item 3), ver `desvioRelogioMsDoLog`.
+  const desvioRelogioMs = desvioRelogioMsDoLog(linhaDoTempo)
+  const checklist = checarEsperar(linhaDoTempo, desvioRelogioMs)
 
   let vps = null
   if (comVps && tabela.length > 0) {
     vps = checarBacklogNaVps(slugMaisRecente(tabela))
   }
 
-  console.log(formatarRelatorio(apelido, tabela, checklist, { data, caminho, existeArquivo }, vps))
+  console.log(
+    formatarRelatorio(apelido, tabela, checklist, { data, caminho, existeArquivo, desvioRelogioMs }, vps)
+  )
 
   const falhouChecklist = tabela.length > 0 && checklist.some((i) => !i.ok)
   const falhouVps = vps !== null && !vps.ok
