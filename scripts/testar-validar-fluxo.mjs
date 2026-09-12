@@ -266,9 +266,18 @@ verificar('log completo (com reprovação + plano refeito): todos os 12 itens do
   assert(falhas.length === 0, `esperava tudo ✓, falharam: ${falhas.map((f) => f.nome).join('; ')}`)
 
   const gate = checklist.find((i) => i.nome.includes('gate visível na tela'))
-  assert(gate.nome.includes('a barra montou'), 'com ui-observado no log, o item não devia dizer "proxy"')
-  assert(!gate.detalhe.includes('(proxy)'), 'o detalhe não devia cair no proxy com o ui-observado presente')
-  assert(gate.detalhe.startsWith('gate:aberto apelido=laboratorio'), `detalhe inesperado: ${gate.detalhe}`)
+  assert(
+    gate.nome.includes('a barra montou'),
+    'com ui-observado no log, o item não devia dizer "proxy"'
+  )
+  assert(
+    !gate.detalhe.includes('(proxy)'),
+    'o detalhe não devia cair no proxy com o ui-observado presente'
+  )
+  assert(
+    gate.detalhe.startsWith('gate:aberto apelido=laboratorio'),
+    `detalhe inesperado: ${gate.detalhe}`
+  )
 
   const sessaoRapida = checklist.find((i) => i.nome.includes('sessão da Arquiteta'))
   const atividadeRapida = checklist.find((i) => i.nome.includes('atividade registrada em <15min'))
@@ -306,13 +315,19 @@ verificar('formatarRelatorio do log completo não imprime NaN nem undefined nos 
   const tabela = montarTabela(linhaDoTempo)
   const desvio = desvioRelogioMsDoLog(linhaDoTempo)
   const checklist = checarEsperar(linhaDoTempo, desvio)
-  const texto = formatarRelatorio(APELIDO, tabela, checklist, { data: '2026-09-11', desvioRelogioMs: desvio })
+  const texto = formatarRelatorio(APELIDO, tabela, checklist, {
+    data: '2026-09-11',
+    desvioRelogioMs: desvio
+  })
   assert(!texto.includes('NaN'), 'relatório não deveria ter NaN')
   assert(
     texto.includes('Todos os 12 itens do roteiro bateram.'),
     'deveria fechar dizendo que os 12 bateram'
   )
-  assert(texto.includes('Desvio de relógio estimado'), 'deveria mostrar a linha do desvio de relógio')
+  assert(
+    texto.includes('Desvio de relógio estimado'),
+    'deveria mostrar a linha do desvio de relógio'
+  )
 })
 
 // (3) frase vinda do banco + sem gate na tela → os ✗ certos ------------------
@@ -438,11 +453,26 @@ verificar(
   () => {
     const log = [
       evt(BASE + 0, { event: 'fluxo-pedido', tamanhoPedido: 90 }),
-      evt(BASE + 121, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q1', em: emISO(BASE + 121) }),
-      evt(BASE + 180, { event: 'fluxo-decisao', decisao: 'reprovar', tamanhoComentario: 20, via: 'voz' }),
+      evt(BASE + 121, {
+        event: 'arquiteta-perguntou',
+        tipo: 'gate-plano',
+        id: 'q1',
+        em: emISO(BASE + 121)
+      }),
+      evt(BASE + 180, {
+        event: 'fluxo-decisao',
+        decisao: 'reprovar',
+        tamanhoComentario: 20,
+        via: 'voz'
+      }),
       // Gate 2 chega DEPOIS da reprovação — SEM nenhum 'fluxo-plano-refeito'
       // neste log (nem 'fluxo-plano', nem transição de estado nenhuma).
-      evt(BASE + 271, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q2', em: emISO(BASE + 271) })
+      evt(BASE + 271, {
+        event: 'arquiteta-perguntou',
+        tipo: 'gate-plano',
+        id: 'q2',
+        em: emISO(BASE + 271)
+      })
     ]
     const linhaDoTempo = filtrarLinhaDoTempo(log, APELIDO)
     const checklist = checarEsperar(linhaDoTempo)
@@ -454,11 +484,26 @@ verificar(
 verificar('plano refeito é ✗ quando o segundo gate chega ANTES da reprovação', () => {
   const log = [
     evt(BASE + 0, { event: 'fluxo-pedido', tamanhoPedido: 90 }),
-    evt(BASE + 121, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q1', em: emISO(BASE + 121) }),
+    evt(BASE + 121, {
+      event: 'arquiteta-perguntou',
+      tipo: 'gate-plano',
+      id: 'q1',
+      em: emISO(BASE + 121)
+    }),
     // Um segundo gate chega ANTES de qualquer reprovação — não é plano
     // refeito, é só o mesmo gate ainda esperando (ou um bug no log).
-    evt(BASE + 130, { event: 'arquiteta-perguntou', tipo: 'gate-plano', id: 'q1b', em: emISO(BASE + 130) }),
-    evt(BASE + 180, { event: 'fluxo-decisao', decisao: 'reprovar', tamanhoComentario: 20, via: 'voz' })
+    evt(BASE + 130, {
+      event: 'arquiteta-perguntou',
+      tipo: 'gate-plano',
+      id: 'q1b',
+      em: emISO(BASE + 130)
+    }),
+    evt(BASE + 180, {
+      event: 'fluxo-decisao',
+      decisao: 'reprovar',
+      tamanhoComentario: 20,
+      via: 'voz'
+    })
   ]
   const linhaDoTempo = filtrarLinhaDoTempo(log, APELIDO)
   const checklist = checarEsperar(linhaDoTempo)
@@ -516,7 +561,10 @@ verificar(
 
     const semDesconto = checarEsperar(linhaDoTempo, 0)
     const fraseSemDesconto = semDesconto.find((i) => i.nome.includes('frase do gate falada'))
-    assert(fraseSemDesconto.ok, 'sem desconto, 2500ms < 3000ms passaria (o falso ✓ que o desvio mascara)')
+    assert(
+      fraseSemDesconto.ok,
+      'sem desconto, 2500ms < 3000ms passaria (o falso ✓ que o desvio mascara)'
+    )
 
     const comDesconto = checarEsperar(linhaDoTempo, desvio)
     const fraseComDesconto = comDesconto.find((i) => i.nome.includes('frase do gate falada'))
@@ -531,15 +579,290 @@ verificar('fluxo-review sem tipo (ou tipo "fase") não conta como review final',
     filtrarLinhaDoTempo([evt(BASE + 0, { event: 'fluxo-review', slug: SLUG })], APELIDO)
   )
   const deFase = checarEsperar(
-    filtrarLinhaDoTempo([evt(BASE + 0, { event: 'fluxo-review', slug: SLUG, tipo: 'fase' })], APELIDO)
+    filtrarLinhaDoTempo(
+      [evt(BASE + 0, { event: 'fluxo-review', slug: SLUG, tipo: 'fase' })],
+      APELIDO
+    )
   )
   const deFinal = checarEsperar(
-    filtrarLinhaDoTempo([evt(BASE + 0, { event: 'fluxo-review', slug: SLUG, tipo: 'final' })], APELIDO)
+    filtrarLinhaDoTempo(
+      [evt(BASE + 0, { event: 'fluxo-review', slug: SLUG, tipo: 'final' })],
+      APELIDO
+    )
   )
   assert(!semTipo.find((i) => i.nome.includes('review final')).ok, 'sem tipo: ✗')
   assert(!deFase.find((i) => i.nome.includes('review final')).ok, 'tipo "fase": ✗ (não é o final)')
   assert(deFinal.find((i) => i.nome.includes('review final')).ok, 'tipo "final": ✓')
 })
+
+// (10) G.17 §J.2: o validador avalia UMA atividade — slug mais recente por
+// padrão, --slug escolhe outra, eventos sem slug caem na janela certa, e a
+// releitura do boot (`historico: true`) some inteira, mesmo carregando slug
+// -----------------------------------------------------------------------
+
+const SLUG_A = 'laboratorio-2026-09-11-tarefa-a'
+const SLUG_B = 'laboratorio-2026-09-11-tarefa-b'
+const SLUG_ANTIGO = 'laboratorio-2026-09-10-antiga'
+
+const LOG_DUAS_ATIVIDADES = [
+  // Releitura do boot (G.17 §J.1/§J.2): tudo com `historico: true` — nunca
+  // deveria aparecer na avaliação de hoje, nem por estar cronologicamente
+  // antes de tudo, nem por carregar um slug que bateria com nada de hoje.
+  {
+    ...evt(BASE - 120, {
+      event: 'arquiteta-perguntou',
+      tipo: 'pergunta',
+      id: 'velha',
+      em: emISO(BASE - 120)
+    }),
+    historico: true
+  },
+  {
+    ...evt(BASE - 100, {
+      event: 'fluxo-atividade',
+      slug: SLUG_ANTIGO,
+      estado: 'concluida',
+      fases: 3,
+      faseEmCurso: null,
+      tentativa: null
+    }),
+    historico: true
+  },
+
+  // Atividade A ---------------------------------------------------------
+  evt(BASE + 0, { event: 'fluxo-pedido', tamanhoPedido: 40 }),
+  evt(BASE + 5, { event: 'arquiteta-sessao', id: 'sess-a' }),
+  evt(BASE + 20, {
+    event: 'fluxo-atividade',
+    slug: SLUG_A,
+    estado: 'spec',
+    fases: 0,
+    faseEmCurso: null,
+    tentativa: null
+  }),
+  evt(BASE + 100, { event: 'fluxo-spec', slug: SLUG_A }),
+  evt(BASE + 100, { event: 'fluxo-plano', slug: SLUG_A, gateN: 1 }),
+  evt(BASE + 101, {
+    event: 'arquiteta-perguntou',
+    tipo: 'gate-plano',
+    id: 'a1',
+    em: emISO(BASE + 101)
+  }),
+  evt(BASE + 102, {
+    event: 'fluxo-frase-falada',
+    tipo: 'gate-plano',
+    atrasoMs: 900,
+    fonte: 'arquiteta',
+    silenciada: false
+  }),
+  evt(BASE + 110, {
+    event: 'fluxo-decisao',
+    decisao: 'aprovar',
+    tamanhoComentario: 12,
+    via: 'tela'
+  }),
+  evt(BASE + 111, { event: 'arquiteta-seguiu', id: 'a1', em: emISO(BASE + 111) }),
+  evt(BASE + 150, {
+    event: 'fluxo-fase',
+    slug: SLUG_A,
+    tipo: 'fase-concluida',
+    numero: 1,
+    tentativa: 1
+  }),
+  evt(BASE + 160, { event: 'fluxo-review', slug: SLUG_A, tipo: 'final' }),
+  evt(BASE + 170, {
+    event: 'arquiteta-avisou',
+    tipo: 'concluida',
+    id: 'a1',
+    slug: SLUG_A,
+    em: emISO(BASE + 170)
+  }),
+  evt(BASE + 171, { event: 'fluxo-memoria', arquivo: '/x/a.md' }),
+  evt(BASE + 172, {
+    event: 'trabalho-turno-fim',
+    custoUsd: 0.1,
+    subtype: 'success',
+    consumo: 'plano'
+  }),
+
+  // Atividade B — a mais recente ------------------------------------------
+  evt(BASE + 200, { event: 'fluxo-pedido', tamanhoPedido: 55 }),
+  evt(BASE + 205, { event: 'arquiteta-sessao', id: 'sess-b' }),
+  evt(BASE + 220, {
+    event: 'fluxo-atividade',
+    slug: SLUG_B,
+    estado: 'spec',
+    fases: 0,
+    faseEmCurso: null,
+    tentativa: null
+  }),
+  evt(BASE + 300, { event: 'fluxo-spec', slug: SLUG_B }),
+  evt(BASE + 300, { event: 'fluxo-plano', slug: SLUG_B, gateN: 1 }),
+  evt(BASE + 301, {
+    event: 'ui-observado',
+    apelido: undefined,
+    mensagem: `gate:aberto apelido=${APELIDO} slug=${SLUG_B}`
+  }),
+  evt(BASE + 302, {
+    event: 'arquiteta-perguntou',
+    tipo: 'gate-plano',
+    id: 'b1',
+    em: emISO(BASE + 302)
+  }),
+  evt(BASE + 303, {
+    event: 'fluxo-frase-falada',
+    tipo: 'gate-plano',
+    atrasoMs: 800,
+    fonte: 'arquiteta',
+    silenciada: false
+  }),
+  evt(BASE + 310, { event: 'fluxo-decisao', decisao: 'aprovar', tamanhoComentario: 9, via: 'voz' }),
+  evt(BASE + 311, { event: 'arquiteta-seguiu', id: 'b1', em: emISO(BASE + 311) }),
+  evt(BASE + 350, {
+    event: 'fluxo-fase',
+    slug: SLUG_B,
+    tipo: 'fase-concluida',
+    numero: 1,
+    tentativa: 1
+  }),
+  evt(BASE + 360, { event: 'fluxo-review', slug: SLUG_B, tipo: 'final' }),
+  evt(BASE + 370, {
+    event: 'arquiteta-avisou',
+    tipo: 'concluida',
+    id: 'b1',
+    slug: SLUG_B,
+    em: emISO(BASE + 370)
+  }),
+  evt(BASE + 371, { event: 'fluxo-memoria', arquivo: '/x/b.md' }),
+  evt(BASE + 372, {
+    event: 'trabalho-turno-fim',
+    custoUsd: 0.2,
+    subtype: 'success',
+    consumo: 'plano'
+  })
+]
+
+verificar('slug padrão (sem --slug) é o MAIS RECENTE do log — atividade B', () => {
+  const linhaDoTempo = filtrarLinhaDoTempo(LOG_DUAS_ATIVIDADES, APELIDO)
+  const concluida = linhaDoTempo.find(
+    (e) => e.event === 'arquiteta-avisou' && e.tipo === 'concluida'
+  )
+  assert(
+    concluida && concluida.slug === SLUG_B,
+    `deveria avaliar B por padrão, veio ${concluida?.slug}`
+  )
+  assert(
+    linhaDoTempo.every((e) => e.historico !== true),
+    'a releitura do boot (historico: true) nunca deveria sobreviver ao filtro, nem por engano na janela de B'
+  )
+  assert(
+    linhaDoTempo.every((e) => e.event !== 'fluxo-atividade' || e.slug === SLUG_B),
+    'nenhum fluxo-atividade de outro slug (A ou a antiga do boot) deveria sobreviver avaliando B'
+  )
+})
+
+verificar('--slug escolhe a OUTRA atividade (A), isolada da janela de B', () => {
+  const linhaDoTempo = filtrarLinhaDoTempo(LOG_DUAS_ATIVIDADES, APELIDO, undefined, SLUG_A)
+  const concluida = linhaDoTempo.find(
+    (e) => e.event === 'arquiteta-avisou' && e.tipo === 'concluida'
+  )
+  assert(
+    concluida && concluida.slug === SLUG_A,
+    `deveria avaliar A via --slug, veio ${concluida?.slug}`
+  )
+  const decisoes = linhaDoTempo.filter((e) => e.event === 'fluxo-decisao')
+  assert(
+    decisoes.length === 1 && decisoes[0].tamanhoComentario === 12,
+    'só a decisão de A (tamanhoComentario=12) deveria sobrar na janela de A — a de B (310) não entra'
+  )
+})
+
+verificar(
+  'a decisão de B não entra na janela de A, e vice-versa (o fluxo-pedido de cada uma fica com a sua)',
+  () => {
+    const deA = filtrarLinhaDoTempo(LOG_DUAS_ATIVIDADES, APELIDO, undefined, SLUG_A)
+    const deB = filtrarLinhaDoTempo(LOG_DUAS_ATIVIDADES, APELIDO, undefined, SLUG_B)
+    const checklistA = checarEsperar(deA)
+    const checklistB = checarEsperar(deB)
+    const sessaoA = checklistA.find((i) => i.nome.includes('sessão da Arquiteta'))
+    const atividadeA = checklistA.find((i) => i.nome.includes('atividade registrada em <15min'))
+    const sessaoB = checklistB.find((i) => i.nome.includes('sessão da Arquiteta'))
+    const atividadeB = checklistB.find((i) => i.nome.includes('atividade registrada em <15min'))
+    assert(
+      sessaoA.ok && sessaoA.detalhe === '5.0s',
+      `A: esperava 5.0s (pedido→sessão de A), veio ${sessaoA.detalhe}`
+    )
+    assert(
+      atividadeA.ok && atividadeA.detalhe === '20.0s',
+      `A: esperava 20.0s (pedido→atividade de A), veio ${atividadeA.detalhe}`
+    )
+    assert(
+      sessaoB.ok && sessaoB.detalhe === '5.0s',
+      `B: esperava 5.0s (pedido→sessão de B), veio ${sessaoB.detalhe}`
+    )
+    assert(
+      atividadeB.ok && atividadeB.detalhe === '20.0s',
+      `B: esperava 20.0s (pedido→atividade de B), veio ${atividadeB.detalhe}`
+    )
+  }
+)
+
+// (11) G.17 §J.2c: §2.4 sem nenhuma reprovação não é falha ------------------
+
+verificar(
+  '§2.4 sem reprovação na atividade: "não exercitado" (–), e não derruba o exit code',
+  () => {
+    const linhaDoTempo = filtrarLinhaDoTempo(LOG_DUAS_ATIVIDADES, APELIDO, undefined, SLUG_B)
+    const checklist = checarEsperar(linhaDoTempo)
+    const reprovar = checklist.find((i) => i.nome.includes('decisão "reprovar"'))
+    const refeito = checklist.find((i) => i.nome.includes('plano refeito'))
+    assert(
+      reprovar.naoExercitado === true,
+      '§2.4 "reprovar" deveria vir não-exercitado (nenhuma reprovação em B)'
+    )
+    assert(
+      refeito.naoExercitado === true,
+      '§2.4 "plano refeito" deveria vir não-exercitado (nenhuma reprovação em B)'
+    )
+    const falhouDeVerdade = checklist.some((i) => !i.naoExercitado && !i.ok)
+    assert(
+      !falhouDeVerdade,
+      `nenhum item exercitado deveria falhar, falharam: ${checklist
+        .filter((i) => !i.naoExercitado && !i.ok)
+        .map((i) => i.nome)
+        .join('; ')}`
+    )
+    const texto = formatarRelatorio(APELIDO, montarTabela(linhaDoTempo), checklist, {
+      data: '2026-09-11'
+    })
+    assert(
+      texto.includes('– §2.4'),
+      'o relatório deveria mostrar "–" para os itens de §2.4 não exercitados'
+    )
+    assert(!texto.includes('NaN') && !texto.includes('undefined'), 'sem NaN/undefined no relatório')
+    assert(
+      texto.includes('não exercitado(s) nesta rodada'),
+      'a linha de fechamento deveria avisar que houve item não exercitado'
+    )
+  }
+)
+
+verificar(
+  'com reprovação presente (log completo), §2.4 continua ✓/✗ como antes — sem "não exercitado"',
+  () => {
+    const linhaDoTempo = filtrarLinhaDoTempo(LOG_COMPLETO, APELIDO)
+    const checklist = checarEsperar(linhaDoTempo, desvioRelogioMsDoLog(linhaDoTempo))
+    const doSecao24 = checklist.filter((i) => i.nome.includes('§2.4'))
+    assert(
+      doSecao24.length === 2 && doSecao24.every((i) => !i.naoExercitado),
+      'com reprovação no log, nenhum item de §2.4 deveria vir "não exercitado"'
+    )
+    assert(
+      doSecao24.every((i) => i.ok),
+      'e os dois deveriam continuar ✓ (a reprovação com comentário e o plano refeito, como sempre)'
+    )
+  }
+)
 
 // ---------------------------------------------------------------------------
 

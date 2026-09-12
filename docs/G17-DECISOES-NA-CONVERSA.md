@@ -125,6 +125,46 @@ Nome só no ponto em curso e no ponto sob o mouse (`title` em todos); os outros 
 
 **Verificação.** `historico_do_projeto` bundlado (sem Electron) rodou por SSH só-leitura contra a VPS de verdade: para "laboratorio" trouxe a registrada "Numeracao da listagem filtrada nao bate com a posicao real" (com a origem "Prioridade nas tarefas") e as 7 linhas de dívida solta do `.IA/state/backlog.md`; para "dkt" trouxe as 4 registradas reais (nenhuma atividade viva — as 4 pastas de `~/atividades/dkt-*` são hoje todas `registrada`) e 26 linhas de dívida. `npm run test:memoria-trabalho` (28 blocos, os 7 novos — 22 a 28 — usando o `backlog.md` real do laboratório e o `atividade.json` real de uma registrada da dkt como fixture), `test:atividades-vivas` (12 blocos, o novo usando o formato real da dkt), `test:releitura`, `test:gate-do-plano`, `npm run typecheck` e `npx electron-vite build` — todos limpos. `npx eslint` nos arquivos tocados: só os três erros PRÉ-EXISTENTES de sempre (confirmados idênticos contra `git show HEAD:<arquivo>`) — nenhum novo. A captura (`capturar-g17i.cjs`, Electron offscreen contra o bundle real + `duble-preload.js`) gerou `trabalho-atividades.png`: a linha "LABORATORIO · zerar o cache de sessão" com o pin "1 mapeada" à esquerda de "fase 2 de 3", e uma linha leve abaixo, sem LED, "DKT · 4 mapeadas".
 
+## §J — Achados do segundo teste do laboratório (2026-09-12, 01:09–03:08)
+
+O Jean rodou o roteiro: perguntou "quais pontos de evolução já estão mapeados no laboratório", pediu "esconder as tarefas concluídas por padrão" e acompanhou até o fim. Log: `~/Mikoshi/logs/2026-09-12.jsonl`. Três achados e uma decisão.
+
+### J.1 — A aba LINHA DO TEMPO guardou a atividade anterior (bug)
+
+**Visto:** ao começar a atividade nova, a aba ainda mostrava o fluxo da anterior.
+
+**Causa:** `TrabalhoService.eventosLinhaDoTempo` (trabalho.ts) é um mapa POR PROJETO (apelido), nunca por atividade. `case atividade` só faz `mesclar(listaAtual, novosEventos)` — quando o JSONL traz o primeiro resumo de uma atividade com OUTRO slug, os eventos da anterior continuam na lista. Piora no boot: o tail relê o JSONL do começo (`fim.historico`), então a lista nasce já com tudo que aconteceu no dia (hoje: prioridade + numeracao + esconder, as três). O cache de `historico.md` (`historicoLinhaDoTempo`) também é por apelido, e `ultimoResumoLinhaDoTempo` idem.
+
+**Correção:** a linha do tempo passa a ser DA ATIVIDADE. Em `case atividade`, quando `msg.resumo.slug` existe e é diferente do slug do último resumo visto daquele projeto, zera `eventosLinhaDoTempo`, `ultimoResumoLinhaDoTempo` (vira `null`, o que faz `diferencaDeResumos` produzir o "atividade registrada" certo), `historicoLinhaDoTempo` e `ultimaLeituraHistoricoLinhaDoTempo` daquele apelido — antes de mesclar. Resumo sem slug (JSONL antigo) mantém o comportamento de hoje. A regra "mudou de atividade?" vira função pura em `linhaDoTempo.ts` (`mudouDeAtividade(antes, depois)`), provada em `test:linha-do-tempo`. O evento `pergunta` (`case pergunta`) não precisa de nada: só chega depois do resumo da atividade a que pertence.
+
+### J.2 — O validador misturou as atividades do dia (bug do validador, não do fluxo)
+
+**Visto:** `npm run validar:fluxo -- laboratorio --vps` deu 4 ✗ de 12. Lendo: §2.1 negativo (−136 s) porque o "primeiro `arquiteta-sessao`" é o do boot (01:07:46, releitura), anterior ao pedido (01:10:02); o gate e "atividade concluída" apontam para `numeracao…` (a atividade que rodou ANTES, 01:13–02:17), enquanto o bloco (c) olha o backlog da `esconder…` (a mais recente). O relatório está certo em cada item e errado no conjunto: `primeiro(eventos, …)` sempre pega o primeiro do DIA.
+
+**Duas causas somadas:** (1) o validador não tem noção de atividade, só de apelido+dia; (2) as linhas `fluxo-atividade`/`fluxo-spec`/`fluxo-plano`/`fluxo-fase`/`fluxo-review` logadas na releitura do boot não carregam `historico: true` (as de `arquiteta-perguntou` carregam), então as 60 linhas do replay das 01:07:46 entram como se fossem novas.
+
+**Correção:** (a) trabalho.ts: os cinco `fluxo-*` ganham `...(fim.historico ? { historico: true } : {})`, igual ao `arquiteta-perguntou`; (b) validar-fluxo.mjs ganha `--slug <slug>` e, sem ele, escolhe o slug MAIS RECENTE do log (o `slugMaisRecente` já existe); o filtro descarta evento com `historico`, mantém os eventos que carregam slug só quando é o escolhido, e os que não carregam slug (`fluxo-pedido`, `arquiteta-sessao`, `arquiteta-perguntou`, `fluxo-decisao`, `fluxo-frase-falada`, `fluxo-memoria`, `trabalho-turno-fim`) só dentro da janela da atividade: do último `fluxo-pedido` antes do primeiro `fluxo-atividade` do slug até o primeiro `fluxo-atividade` de OUTRO slug depois dele (ou o fim do arquivo). O cabeçalho do relatório diz qual slug foi avaliado. (c) §2.4 (reprovar + plano refeito): quando não houve reprovação nenhuma na atividade, os dois itens saem como "– não exercitado" e não contam como falha — o roteiro do G.16 pedia uma reprovação, mas um teste sem ela não é um fluxo quebrado.
+
+### J.3 — "Quais pontos mapeados" foi respondido sem a ferramenta (achado menor)
+
+**Visto:** a resposta às 01:09:41 veio com `ferramentas: []` — o Haiku respondeu pelo arquivo de memória do projeto (que já listava a registrada) e ofereceu "se quiser a lista completa, confiro". As 7 linhas de dívida solta nunca apareceram, porque só existem via `historico_do_projeto`.
+
+**Correção:** uma frase a mais na regra de PROJETOS (`formatarSecaoProjetos`, historicoProjeto.ts): a memória do projeto lista só as registradas; para "mapeado/dívida/ficou para depois" chame `historico_do_projeto` SEMPRE, mesmo que a memória já traga algo — a dívida solta só vem dela.
+
+### J.4 — A `numeracao…` virou atividade de verdade (decisão do Jean, não bug)
+
+**Visto:** o card FASES mostrou "Numeracao da listagem filtrada… · esperando o seu ok no plano". O Jean leu como "sub-atividade registrada aparecendo como atividade".
+
+**O que o log diz:** às 01:12:10 a Arquiteta, ao receber o pedido "esconder tarefas concluídas", perguntou pela tela com opções; às 01:12:59 a resposta registrada (`opcao: true`, 210 chars) foi "Numeração primeiro, esconder depois — Fecho a numeração que já está registrada e só então abro o esconder…". A partir daí a `numeracao…` foi iniciada (01:13:03), passou pelo gate (aprovado pela tela às 01:17:14), rodou 10 fases e concluiu às 02:17:58; só então a `esconder…` rodou (12 fases, até 03:08:21). O card estava certo: era uma atividade viva. O que surpreendeu foi a Arquiteta OFERECER começar uma registrada quando o pedido era outro — e a opção recomendada ter sido essa.
+
+**Decisão pendente (metodologia, vivo na VPS só com o ok do Jean):** a Arquiteta pode propor "fazer uma registrada antes" quando recebe um pedido novo? Recomendação: não — registrada só começa por pedido explícito ("pega a próxima mapeada", "faz a numeração agora"). Ela pode MENCIONAR que existe uma registrada que toca no assunto, em uma frase, sem virar opção do cartão. Custo real desta rodada: duas atividades e 22 fases (US$ 23,83 na sessão) para um pedido de uma frase.
+
+### Status
+
+- J.1, J.2(a)(b)(c), J.3: implementados (2026-09-12) por dois agentes Sonnet — `mudouDeAtividade` em linhaDoTempo.ts + zeramento dos quatro mapas em `case 'atividade'` + `historico: true` nos cinco `fluxo-*` relidos; `--slug`, janela por atividade, descarte de releitura e "– não exercitado" no validador; a frase no prompt de PROJETOS. Testes: linha-do-tempo (+6), validar-fluxo (21/21), memoria-trabalho, releitura, atividades-vivas, gate-do-plano verdes; typecheck e build limpos.
+- Validador rodado de novo no log de hoje: `esconder…` (a mais recente) fica 9 ✓ de 10 exercitados + 2 "–"; o único ✗ é "pedido → atividade registrada em <15min" com 4089 s, e é verdadeiro: só existe UM `fluxo-pedido` no dia (01:10:02), porque a `numeracao…` entrou na frente — é o J.4 medido em segundos, não um falso. Com `--slug …numeracao…`: 10 de 10 exercitados ✓.
+- J.4: esperando a decisão do Jean; se "não", a mudança é texto em `ponte/metodologia.md` (item das sub-atividades) e o vivo em `/home/jean/metodologia.md` com backup.
+
 ## Roteiro de teste (preenchido ao fim)
 
 - **§B (voz, Agente D):** responda em voz alta em duas frases com 3–4 s de respiro no meio (ex.: "As prioridades devem ser baixa, média e alta." [respiro] "E precisa de um comando prioridade para que eu consiga alterar depois."). Esperado: um turno só na Ilha/histórico, com a pergunta completa — nunca duas entradas para a mesma fala. Veja `docs/PENDENTE-JEAN.md` §1 para o roteiro completo e a ressalva sobre o registro fantasma (fora do território deste agente).

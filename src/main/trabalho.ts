@@ -25,7 +25,7 @@ import {
 import { CabineService } from './cabine'
 import { sessionIdValido } from './conversas'
 import { decidir } from './envelope'
-import { diferencaDeResumos, eventosDoHistorico, mesclar } from './linhaDoTempo'
+import { diferencaDeResumos, eventosDoHistorico, mesclar, mudouDeAtividade } from './linhaDoTempo'
 import type { AuditLog } from './logger'
 import type { Lixeira } from './lixeira'
 import type { Projeto, ProjetosService } from './projetos'
@@ -2815,7 +2815,11 @@ export class TrabalhoService {
           this.opts.log.write('fluxo-review', {
             apelido: projeto.apelido,
             slug: this.atividadesVivas.get(projeto.apelido)?.slug,
-            tipo: typeof msg.input?.tipo === 'string' ? msg.input.tipo : null
+            tipo: typeof msg.input?.tipo === 'string' ? msg.input.tipo : null,
+            // G.17 §J.2: idem — a releitura do boot também passa por
+            // `ferramenta-inicio`, e sem este campo o validador conta a
+            // review de uma atividade antiga como se fosse de hoje.
+            ...(fim.historico ? { historico: true } : {})
           })
         }
         this.registrarNoEspelho(projeto.apelido, {
@@ -2918,7 +2922,20 @@ export class TrabalhoService {
         // não `fim.historico`-gated, de propósito: reler o JSONL do começo é
         // exatamente como `eventosLinhaDoTempo` se reconstrói sem duplicar
         // (a chave de `mesclar` é estável, ver linhaDoTempo.ts).
-        const antesLinhaDoTempo = this.ultimoResumoLinhaDoTempo.get(projeto.apelido) ?? null
+        let antesLinhaDoTempo = this.ultimoResumoLinhaDoTempo.get(projeto.apelido) ?? null
+        // G.17 §J.1 (docs/G17-DECISOES-NA-CONVERSA.md §J.1): a linha do tempo
+        // é DA ATIVIDADE, não do projeto — ao trocar de atividade (slug
+        // diferente do último resumo visto), zera os quatro mapas por
+        // apelido ANTES de calcular a diferença, e usa `antes = null` na
+        // conta (produz o "atividade registrada" da nova, como se fosse o
+        // primeiro resumo visto — que, para a linha do tempo, é).
+        if (mudouDeAtividade(antesLinhaDoTempo, msg.resumo)) {
+          this.eventosLinhaDoTempo.delete(projeto.apelido)
+          this.ultimoResumoLinhaDoTempo.delete(projeto.apelido)
+          this.historicoLinhaDoTempo.delete(projeto.apelido)
+          this.ultimaLeituraHistoricoLinhaDoTempo.delete(projeto.apelido)
+          antesLinhaDoTempo = null
+        }
         const novosEventos = diferencaDeResumos(antesLinhaDoTempo, msg.resumo, quando(msg))
         this.ultimoResumoLinhaDoTempo.set(projeto.apelido, msg.resumo)
         if (novosEventos.length > 0) {
@@ -2940,7 +2957,11 @@ export class TrabalhoService {
               estado: msg.resumo.estado,
               fases: msg.resumo.fases.length,
               faseEmCurso: faseEmCurso?.numero ?? null,
-              tentativa: faseEmCurso?.tentativa ?? null
+              tentativa: faseEmCurso?.tentativa ?? null,
+              // G.17 §J.2: o validador precisa distinguir a releitura do
+              // boot (o tail relê o JSONL inteiro) de um evento AO VIVO —
+              // mesmo campo que `arquiteta-perguntou` já carrega.
+              ...(fim.historico ? { historico: true } : {})
             })
           }
           for (const evento of novosEventos) {
@@ -2948,7 +2969,11 @@ export class TrabalhoService {
               // A MESMA transição (spec → aguardando-ok) também propõe o
               // plano — ver o comentário de `diferencaDeResumos` — por isso
               // 'fluxo-plano' sai do PRÓXIMO evento do laço, não deste.
-              this.opts.log.write('fluxo-spec', { apelido: projeto.apelido, slug: msg.resumo?.slug })
+              this.opts.log.write('fluxo-spec', {
+                apelido: projeto.apelido,
+                slug: msg.resumo?.slug,
+                ...(fim.historico ? { historico: true } : {})
+              })
             } else if (evento.tipo === 'plano-proposto') {
               // gateN pela contagem de 'plano-proposto' já acumulados na
               // própria linha do tempo do projeto — sem Map novo só para
@@ -2965,7 +2990,12 @@ export class TrabalhoService {
               // refeito" é o `case 'pergunta'` abaixo, olhando se a ÚLTIMA decisão
               // foi reprovar — sem depender de transição de estado nenhuma. `gateN`
               // aqui continua servindo só a `fluxo-plano` (salto 4), sem mudança.
-              this.opts.log.write('fluxo-plano', { apelido: projeto.apelido, slug: msg.resumo?.slug, gateN })
+              this.opts.log.write('fluxo-plano', {
+                apelido: projeto.apelido,
+                slug: msg.resumo?.slug,
+                gateN,
+                ...(fim.historico ? { historico: true } : {})
+              })
             } else if (
               evento.tipo === 'fase-iniciada' ||
               evento.tipo === 'fase-concluida' ||
@@ -2976,7 +3006,8 @@ export class TrabalhoService {
                 slug: msg.resumo?.slug,
                 tipo: evento.tipo,
                 numero: evento.numero,
-                tentativa: evento.tentativa
+                tentativa: evento.tentativa,
+                ...(fim.historico ? { historico: true } : {})
               })
             }
           }

@@ -19,6 +19,9 @@
  *  3. `mesclar` — ordena por hora, e reprocessar a MESMA sequência duas
  *     vezes (o que acontece de verdade no reconectar, quando o tail relê o
  *     JSONL inteiro) não duplica nenhum evento.
+ *  4. `mudouDeAtividade` (G.17 §J.1, docs/G17-DECISOES-NA-CONVERSA.md §J.1) —
+ *     slugs diferentes é troca de atividade; mesmo slug não é; `antes`/
+ *     `depois` nulo ou sem `slug` (JSONL antigo) nunca é troca.
  *
  * Rode com `npm run test:linha-do-tempo`.
  */
@@ -46,7 +49,7 @@ function bundlar(entrada, nome) {
   return outfile
 }
 
-const { diferencaDeResumos, eventosDoHistorico, mesclar } = await import(
+const { diferencaDeResumos, eventosDoHistorico, mesclar, mudouDeAtividade } = await import(
   pathToFileURL(bundlar('src/main/linhaDoTempo.ts', 'linha-do-tempo')).href
 )
 
@@ -62,6 +65,11 @@ function ok(condicao, descricao) {
 /** Um resumo mínimo — só o que `diferencaDeResumos` de fato olha. */
 function resumo(estado, fases = []) {
   return { projeto: 'dkt', titulo: 'relatório de vendas lento', estado, fases }
+}
+
+/** Idem, com `slug` — o campo que `mudouDeAtividade` de fato olha. */
+function resumoComSlug(slug, estado = 'executando') {
+  return { projeto: 'dkt', titulo: 'relatório de vendas lento', estado, fases: [], slug }
 }
 
 const T0 = Date.parse('2026-09-11T01:00:00')
@@ -320,6 +328,37 @@ console.log('\n3. mesclar — ordena por hora, sem duplicar ao reprocessar a MES
 
   ok(mesclar().length === 0, 'sem nenhuma lista: vazio')
   ok(mesclar([]).length === 0, 'uma lista vazia: vazio')
+}
+
+// =============================================================================
+console.log('\n4. mudouDeAtividade — G.17 §J.1: a linha do tempo é DA ATIVIDADE')
+// =============================================================================
+{
+  ok(
+    mudouDeAtividade(resumoComSlug('dkt-2026-09-12-numeracao'), resumoComSlug('dkt-2026-09-12-esconder')) ===
+      true,
+    'slugs diferentes: trocou de atividade'
+  )
+
+  ok(
+    mudouDeAtividade(resumoComSlug('dkt-2026-09-12-numeracao'), resumoComSlug('dkt-2026-09-12-numeracao')) ===
+      false,
+    'mesmo slug: não trocou'
+  )
+
+  ok(mudouDeAtividade(null, resumoComSlug('dkt-2026-09-12-numeracao')) === false, 'antes null: nada para trocar')
+
+  ok(mudouDeAtividade(resumoComSlug('dkt-2026-09-12-numeracao'), null) === false, 'depois null: isto é conclusão, não troca')
+
+  ok(
+    mudouDeAtividade(resumo('executando'), resumoComSlug('dkt-2026-09-12-numeracao')) === false,
+    '"antes" sem slug (JSONL antigo): não arrisca — mantém o comportamento de hoje'
+  )
+
+  ok(
+    mudouDeAtividade(resumoComSlug('dkt-2026-09-12-numeracao'), resumo('executando')) === false,
+    '"depois" sem slug (JSONL antigo): idem'
+  )
 }
 
 rmSync(dir, { recursive: true, force: true })

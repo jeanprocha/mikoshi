@@ -662,6 +662,6 @@ export function formatarSecaoProjetos(
     'PROJETOS\n' +
     '"a VPS" é o host "mikoshi" — quando o Jean disser "a VPS", é isto, sem precisar explicar.\n' +
     linhas.join('\n') +
-    '\n\nPara "última tarefa", "o que foi feito" ou "o que a arquiteta fez" num destes projetos, use historico_do_projeto — NUNCA git, NUNCA a sessão do executor: quem sabe o que ela fez de verdade é o backlog, não o repositório. Para o detalhe de uma atividade específica (SPEC, plano, review ou histórico completo), use ler_atividade. E para pontos de evolução, dívida, melhorias mapeadas, o que ficou para depois → historico_do_projeto, seção \'mapeado\'; nunca git nem sessão do executor.'
+    '\n\nPara "última tarefa", "o que foi feito" ou "o que a arquiteta fez" num destes projetos, use historico_do_projeto — NUNCA git, NUNCA a sessão do executor: quem sabe o que ela fez de verdade é o backlog, não o repositório. Para o detalhe de uma atividade específica (SPEC, plano, review ou histórico completo), use ler_atividade. E para pontos de evolução, dívida, melhorias mapeadas, o que ficou para depois → historico_do_projeto, seção \'mapeado\'; nunca git nem sessão do executor. A memória do projeto lista só as registradas — a dívida solta só vem da ferramenta, então chame historico_do_projeto mesmo que a memória já traga algo mapeado; não responda "um ponto" de cabeça.'
   )
 }

@@ -9,10 +9,12 @@
  * (`TrabalhoService` em `trabalho.ts`) é quem sabe ONDE cada fonte mora (o
  * JSONL, o `historico.md` por SSH) e decide quando chamar cada função daqui.
  *
- * Três funções, três responsabilidades:
+ * Quatro funções, quatro responsabilidades:
  * - `diferencaDeResumos`: as transições de `ResumoAtividade` viram eventos.
  * - `eventosDoHistorico`: os títulos de `historico.md` viram eventos.
  * - `mesclar`: junta quantas listas vierem, ordena por hora, sem duplicar.
+ * - `mudouDeAtividade`: G.17 §J.1 — a linha do tempo é DA ATIVIDADE, não do
+ *   projeto; esta função só diz SE trocou, quem zera o que é `trabalho.ts`.
  *
  * NADA aqui inventa fato novo — cada evento é a tradução de algo que já
  * existia em outro lugar (o resumo que a arquiteta já emitia, a pergunta que
@@ -214,4 +216,27 @@ export function mesclar(...listas: EventoDaLinhaDoTempo[][]): EventoDaLinhaDoTem
     }
   }
   return juntos.sort((a, b) => a.em - b.em)
+}
+
+/**
+ * G.17 §J.1 (docs/G17-DECISOES-NA-CONVERSA.md §J.1) — "a linha do tempo
+ * guardou a atividade anterior": o bug era `eventosLinhaDoTempo`/
+ * `ultimoResumoLinhaDoTempo`/`historicoLinhaDoTempo` (trabalho.ts) serem
+ * mapas POR PROJETO, nunca por atividade — ao trocar de atividade no mesmo
+ * projeto, os eventos da anterior continuavam na lista.
+ *
+ * Esta função só responde "trocou de atividade?" — QUEM zera os quatro mapas
+ * é `trabalho.ts` (`case 'atividade'`), porque só ele sabe onde cada um mora.
+ *
+ * `true` só quando dá para ter CERTEZA de que trocou: os dois resumos vivos
+ * (nenhum `null`) e os dois com `slug` (string) — e os slugs diferentes. Um
+ * `slug` ausente (JSONL antigo, de antes do G.13 §9) faz cair em `false` —
+ * mantém o comportamento de hoje em vez de arriscar um falso positivo que
+ * zeraria a linha do tempo à toa. `antes === null` também é `false`: não há
+ * atividade anterior nenhuma para "trocar de", então não há o que zerar.
+ */
+export function mudouDeAtividade(antes: ResumoAtividade, depois: ResumoAtividade): boolean {
+  if (antes === null || depois === null) return false
+  if (typeof antes.slug !== 'string' || typeof depois.slug !== 'string') return false
+  return antes.slug !== depois.slug
 }

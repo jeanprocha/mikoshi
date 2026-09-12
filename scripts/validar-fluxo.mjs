@@ -130,23 +130,33 @@ export const EVENTOS_DO_FLUXO = new Set([
 
 /**
  * Filtra pelo `apelido`, pela janela `--desde` (opcional, "HH:MM" do MESMO
- * dia do arquivo) e pelo vocabulário de `EVENTOS_DO_FLUXO`, e ordena por
- * `ts`. Evento sem `apelido` (não deveria existir nesta lista, mas um log
- * de antes desta instrumentação pode ter um formato diferente) fica de fora
- * — não dá para saber de qual atividade era. EXCETO `ui-observado`: o
- * renderer não sabe carimbar `apelido` no evento do Electron
- * (`console-message` só entrega o texto), então o apelido mora DENTRO da
- * `mensagem` (`gate:aberto apelido=<apelido> slug=...`) — casado pelo texto.
+ * dia do arquivo), pelo vocabulário de `EVENTOS_DO_FLUXO` e descarta
+ * releitura do boot (`historico === true` — G.17 §J.2: o tail relê o JSONL
+ * inteiro no boot, e sem isto as ~60 linhas de uma atividade de ONTEM
+ * entravam como se fossem de agora). Ordena por `ts`. Evento sem `apelido`
+ * (não deveria existir nesta lista, mas um log de antes desta
+ * instrumentação pode ter um formato diferente) fica de fora — não dá para
+ * saber de qual atividade era. EXCETO `ui-observado`: o renderer não sabe
+ * carimbar `apelido` no evento do Electron (`console-message` só entrega o
+ * texto), então o apelido mora DENTRO da `mensagem` (`gate:aberto
+ * apelido=<apelido> slug=...`) — casado pelo texto.
+ *
+ * Não sabe nada de ATIVIDADE ainda — é a base sobre a qual a escolha do
+ * slug e o recorte da janela (`recortarJanelaDoSlug`, abaixo) trabalham.
  */
-export function filtrarLinhaDoTempo(eventos, apelido, desdeHHMM) {
+function filtrarPorApelido(eventos, apelido, desdeHHMM) {
   const desdeMin = desdeHHMM ? horaParaMinutos(desdeHHMM) : null
   const filtrados = eventos.filter((e) => {
     if (!EVENTOS_DO_FLUXO.has(e.event)) return false
+    if (e.historico === true) return false
     if (e.event === 'ui-observado') {
       // `apelido=${apelido} ` com o espaço final: sem ele, filtrar por
       // "lab" casaria "laboratorio" também (prefixo sem fronteira de
       // palavra) — o `slug=` que sempre segue fecha a fronteira.
-      if (typeof e.mensagem !== 'string' || !e.mensagem.startsWith(`gate:aberto apelido=${apelido} slug=`))
+      if (
+        typeof e.mensagem !== 'string' ||
+        !e.mensagem.startsWith(`gate:aberto apelido=${apelido} slug=`)
+      )
         return false
     } else if (e.apelido !== apelido) {
       return false
@@ -167,6 +177,114 @@ function horaParaMinutos(hhmm) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm).trim())
   if (!m) return null
   return Number(m[1]) * 60 + Number(m[2])
+}
+
+/** O slug de `[obs] gate:aberto apelido=<apelido> slug=<slug>` — `null` se a mensagem não bater ou o slug vier "-" (gate sem atividade viva por trás, ou log de antes desta marca). */
+export function slugDeMensagemGate(mensagem) {
+  if (typeof mensagem !== 'string') return null
+  const m = /\bslug=(\S+)/.exec(mensagem)
+  if (!m || m[1] === '-' || m[1] === 'undefined') return null
+  return m[1]
+}
+
+/** O slug do evento, se ele carregar um — direto no campo `slug` (a maioria dos saltos do fluxo), ou, só para `ui-observado`, embutido na `mensagem` (o renderer não tem como carimbar `slug` num evento do Electron). `null` para quem nunca carrega slug: `fluxo-pedido`, `arquiteta-sessao`, `arquiteta-perguntou`, `arquiteta-seguiu`, `fluxo-decisao`, `fluxo-frase-falada`, `fluxo-memoria`, `trabalho-turno-fim`, e `arquiteta-avisou` fora do tipo `concluida`. */
+export function slugDoEvento(evt) {
+  if (typeof evt.slug === 'string' && evt.slug) return evt.slug
+  if (evt.event === 'ui-observado') return slugDeMensagemGate(evt.mensagem)
+  return null
+}
+
+/**
+ * G.17 §J.2 — o slug MAIS RECENTE (cronologicamente) entre os eventos já
+ * filtrados por apelido (`filtrarPorApelido`, já ordenados por `ts`) — o
+ * padrão quando `--slug` não é passado. Varre de trás para frente e para no
+ * primeiro evento que carrega um slug. `null` sem nenhuma atividade
+ * registrada ainda para este apelido (só `fluxo-pedido`/`arquiteta-sessao`
+ * no log, por exemplo).
+ */
+export function slugMaisRecente(eventos) {
+  for (let i = eventos.length - 1; i >= 0; i--) {
+    const slug = slugDoEvento(eventos[i])
+    if (slug) return slug
+  }
+  return null
+}
+
+/**
+ * G.17 §J.2 — recorta a JANELA de uma atividade dentro do log já filtrado
+ * por apelido: evento que carrega slug (campo próprio, ou embutido na
+ * `mensagem` do `ui-observado`) só sobrevive quando é o slug escolhido;
+ * evento que NUNCA carrega slug só sobrevive dentro da janela — do último
+ * `fluxo-pedido` antes do primeiro `fluxo-atividade` do slug (o próprio
+ * `fluxo-atividade`, se não houver pedido antes) até o primeiro
+ * `fluxo-atividade` de OUTRO slug depois dele (ou o fim do arquivo).
+ *
+ * Sem isto, `primeiro(eventos, 'arquiteta-sessao')`/`'fluxo-pedido'` (em
+ * `checarEsperar`) pegava sempre o PRIMEIRO do dia inteiro — de uma
+ * atividade anterior, ou da releitura do boot — nunca o desta atividade
+ * (achado do log de 2026-09-12, doc G17 §J.2).
+ */
+function recortarJanelaDoSlug(eventosBase, slug) {
+  const primeiraAtividade = eventosBase.find(
+    (e) => e.event === 'fluxo-atividade' && e.slug === slug
+  )
+  // Sem um `fluxo-atividade` deste slug no log não há como ancorar a
+  // janela (log parcial, ou `--slug` de um valor que não existe) — cai só
+  // na regra (b): mantém quem carrega este slug, mantém quem nunca carrega
+  // slug nenhum (sem tentar recortar uma janela que não dá para calcular),
+  // descarta só quem carrega OUTRO slug.
+  if (!primeiraAtividade) {
+    return eventosBase.filter((e) => {
+      const slugDoEvt = slugDoEvento(e)
+      return slugDoEvt === null || slugDoEvt === slug
+    })
+  }
+
+  let inicio = primeiraAtividade._data
+  for (const e of eventosBase) {
+    if (
+      e.event === 'fluxo-pedido' &&
+      e._data &&
+      e._data.getTime() < primeiraAtividade._data.getTime()
+    ) {
+      inicio = e._data // segue atualizando — fica o ÚLTIMO pedido antes da atividade
+    }
+  }
+  let fim = null // null = fim do arquivo
+  for (const e of eventosBase) {
+    if (
+      e.event === 'fluxo-atividade' &&
+      e.slug !== slug &&
+      e._data &&
+      e._data.getTime() > primeiraAtividade._data.getTime()
+    ) {
+      fim = e._data
+      break // a lista já vem ordenada por `ts` — o primeiro que bater é o certo
+    }
+  }
+
+  return eventosBase.filter((e) => {
+    const slugDoEvt = slugDoEvento(e)
+    if (slugDoEvt !== null) return slugDoEvt === slug
+    if (!e._data) return false
+    if (e._data.getTime() < inicio.getTime()) return false
+    if (fim && e._data.getTime() >= fim.getTime()) return false
+    return true
+  })
+}
+
+/**
+ * Filtra pelo apelido, pela janela `--desde` e pelo vocabulário do fluxo
+ * (como sempre) e agora também por UMA atividade — `slugAlvo` (de
+ * `--slug`), ou, sem ele, a mais recente do log (`slugMaisRecente`). Sem
+ * slug nenhum no log filtrado (nenhuma atividade registrada ainda para
+ * este apelido), devolve a base sem recorte nenhum — não há o que escolher.
+ */
+export function filtrarLinhaDoTempo(eventos, apelido, desdeHHMM, slugAlvo) {
+  const base = filtrarPorApelido(eventos, apelido, desdeHHMM)
+  const slug = slugAlvo ?? slugMaisRecente(base)
+  if (!slug) return base
+  return recortarJanelaDoSlug(base, slug)
 }
 
 // ---------------------------------------------------------------------------
@@ -358,17 +476,26 @@ export function checarEsperar(eventos, desvioRelogioMs = null) {
     })
   }
 
-  // 5. decisão 'reprovar' com comentário
+  // 5. decisão 'reprovar' com comentário — G.17 §J.2c: numa atividade que
+  // nunca foi reprovada (rodou de primeira, aprovada de cara — o caso mais
+  // comum), isto não é uma FALHA do fluxo, é um caminho que esta rodada não
+  // exercitou. Sai com um terceiro estado (`naoExercitado`), símbolo '–' no
+  // relatório, fora da contagem de falhas e do código de saída — só conta
+  // como falha quando HOUVE reprovação e algo deu errado nela.
   const reprovou = primeiro(eventos, 'fluxo-decisao', (e) => e.decisao === 'reprovar')
+  const houveReprovacao = !!reprovou
   {
     const ok =
-      !!reprovou && typeof reprovou.tamanhoComentario === 'number' && reprovou.tamanhoComentario > 0
+      houveReprovacao &&
+      typeof reprovou.tamanhoComentario === 'number' &&
+      reprovou.tamanhoComentario > 0
     itens.push({
       nome: '§2.4 decisão "reprovar" com comentário',
       ok,
-      detalhe: reprovou
+      naoExercitado: !houveReprovacao,
+      detalhe: houveReprovacao
         ? `tamanhoComentario=${reprovou.tamanhoComentario} via=${reprovou.via}`
-        : 'falta fluxo-decisao (reprovar)'
+        : 'não exercitado nesta rodada — a atividade não teve reprovação'
     })
   }
 
@@ -385,7 +512,7 @@ export function checarEsperar(eventos, desvioRelogioMs = null) {
       (e) => e.event === 'arquiteta-perguntou' && e.tipo === 'gate-plano'
     )
     const refeito =
-      reprovou && reprovou._data
+      houveReprovacao && reprovou._data
         ? gatesDoPlano.find((g) => {
             const em = typeof g.em === 'string' ? Date.parse(g.em) : Number.NaN
             return Number.isFinite(em) && em - desvio >= reprovou._data.getTime()
@@ -393,9 +520,10 @@ export function checarEsperar(eventos, desvioRelogioMs = null) {
         : null
     itens.push({
       nome: '§2.4 plano refeito (gate 2+) depois da reprovação',
-      ok: !!reprovou && !!refeito,
-      detalhe: !reprovou
-        ? 'sem reprovação para comparar'
+      ok: houveReprovacao && !!refeito,
+      naoExercitado: !houveReprovacao,
+      detalhe: !houveReprovacao
+        ? 'não exercitado nesta rodada — a atividade não teve reprovação'
         : !refeito
           ? 'falta um arquiteta-perguntou (gate-plano) depois da reprovação'
           : `em=${refeito.em}`
@@ -529,6 +657,15 @@ function fmtDelta(s) {
 export function formatarRelatorio(apelido, tabela, checklist, meta = {}, vps = null) {
   const linhas = []
   linhas.push(`=== G.16 — validação do fluxo: ${apelido} (${meta.data ?? '?'}) ===`)
+  // G.17 §J.2: qual ATIVIDADE (slug) este relatório avalia, e se veio de
+  // `--slug` ou da escolha automática (a mais recente do log) — sem isto
+  // não dá pra saber, só olhando os números, qual das atividades do dia
+  // gerou este roteiro.
+  linhas.push(
+    meta.slug
+      ? `Atividade avaliada: ${meta.slug} (${meta.origemSlug === '--slug' ? 'escolhida via --slug' : 'a mais recente do log'})`
+      : 'Nenhuma atividade registrada ainda para este apelido — sem slug para escolher.'
+  )
   if (meta.caminho)
     linhas.push(
       `Arquivo: ${meta.caminho}${meta.existeArquivo === false ? ' (não existe ainda)' : ''}`
@@ -561,16 +698,30 @@ export function formatarRelatorio(apelido, tabela, checklist, meta = {}, vps = n
   linhas.push('')
 
   linhas.push('-- (b) o roteiro do G.16 §2 --')
+  // G.17 §J.2c: item "não exercitado" (§2.4 sem nenhuma reprovação nesta
+  // atividade) sai com '–', fora da contagem de falhas — um roteiro sem
+  // reprovação não é um fluxo quebrado, só um caminho que esta rodada não
+  // passou por perto.
   let falhas = 0
+  let exercitados = 0
+  let naoExercitados = 0
   for (const item of checklist) {
+    if (item.naoExercitado) {
+      naoExercitados++
+      linhas.push(`– ${item.nome}${item.detalhe ? ` — ${item.detalhe}` : ''}`)
+      continue
+    }
+    exercitados++
     if (!item.ok) falhas++
     linhas.push(`${item.ok ? '✓' : '✗'} ${item.nome}${item.detalhe ? ` — ${item.detalhe}` : ''}`)
   }
   linhas.push('')
   linhas.push(
     falhas === 0
-      ? `Todos os ${checklist.length} itens do roteiro bateram.`
-      : `${falhas} de ${checklist.length} item(ns) do roteiro NÃO bateram — achado para a próxima rodada (G.16 §4).`
+      ? naoExercitados === 0
+        ? `Todos os ${checklist.length} itens do roteiro bateram.`
+        : `Todos os ${exercitados} itens exercitados do roteiro bateram (${naoExercitados} não exercitado(s) nesta rodada).`
+      : `${falhas} de ${exercitados} item(ns) do roteiro NÃO bateram — achado para a próxima rodada (G.16 §4).`
   )
 
   if (vps) {
@@ -606,32 +757,34 @@ function ehChamadaDireta() {
   }
 }
 
-function slugMaisRecente(tabela) {
-  for (let i = tabela.length - 1; i >= 0; i--) {
-    const campos = tabela[i].campos
-    const m = /\bslug=(\S+)/.exec(campos)
-    if (m && m[1] !== 'undefined') return m[1]
-  }
-  return null
-}
-
 async function main() {
   const argv = process.argv.slice(2)
   const posicionais = argv.filter((a) => !a.startsWith('--'))
   const apelido = posicionais[0]
   if (!apelido) {
-    console.error('Uso: npm run validar:fluxo -- <apelido> [AAAA-MM-DD] [--desde HH:MM] [--vps]')
+    console.error(
+      'Uso: npm run validar:fluxo -- <apelido> [AAAA-MM-DD] [--desde HH:MM] [--slug <slug>] [--vps]'
+    )
     process.exit(1)
   }
   const data = /^\d{4}-\d{2}-\d{2}$/.test(posicionais[1] ?? '') ? posicionais[1] : hojeISO()
   const idxDesde = argv.indexOf('--desde')
   const desde = idxDesde >= 0 ? argv[idxDesde + 1] : undefined
+  const idxSlug = argv.indexOf('--slug')
+  const slugForcado = idxSlug >= 0 ? argv[idxSlug + 1] : undefined
   const comVps = argv.includes('--vps')
 
   const caminho = join(homedir(), 'Mikoshi', 'logs', `${data}.jsonl`)
   const existeArquivo = existsSync(caminho)
   const eventos = lerEventos(caminho)
-  const linhaDoTempo = filtrarLinhaDoTempo(eventos, apelido, desde)
+  // G.17 §J.2: qual atividade este relatório avalia — `--slug`, ou a mais
+  // recente do log filtrado por apelido (`--desde` já aplicado aqui, item
+  // 4 da compatibilidade). `filtrarLinhaDoTempo` faz a MESMA escolha por
+  // baixo dos panos quando não recebe `slugAlvo` — recalcular aqui só
+  // para o cabeçalho é barato (é ler um JSONL de um dia, não uma sessão).
+  const slugAvaliado = slugForcado ?? slugMaisRecente(filtrarPorApelido(eventos, apelido, desde))
+  const origemSlug = slugForcado ? '--slug' : 'mais recente'
+  const linhaDoTempo = filtrarLinhaDoTempo(eventos, apelido, desde, slugAvaliado ?? undefined)
   const tabela = montarTabela(linhaDoTempo)
   // G.17 §H: calculado ANTES do checklist — `checarEsperar` desconta este
   // desvio do atraso da frase do gate (item 3), ver `desvioRelogioMsDoLog`.
@@ -640,14 +793,20 @@ async function main() {
 
   let vps = null
   if (comVps && tabela.length > 0) {
-    vps = checarBacklogNaVps(slugMaisRecente(tabela))
+    vps = checarBacklogNaVps(slugAvaliado)
   }
 
   console.log(
-    formatarRelatorio(apelido, tabela, checklist, { data, caminho, existeArquivo, desvioRelogioMs }, vps)
+    formatarRelatorio(
+      apelido,
+      tabela,
+      checklist,
+      { data, caminho, existeArquivo, desvioRelogioMs, slug: slugAvaliado, origemSlug },
+      vps
+    )
   )
 
-  const falhouChecklist = tabela.length > 0 && checklist.some((i) => !i.ok)
+  const falhouChecklist = tabela.length > 0 && checklist.some((i) => !i.naoExercitado && !i.ok)
   const falhouVps = vps !== null && !vps.ok
   process.exit(falhouChecklist || falhouVps ? 1 : 0)
 }
