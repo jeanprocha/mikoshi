@@ -22,6 +22,7 @@
  * Sem Electron (mesma separação de especulacao.ts/escuta.ts), para ser
  * testável sozinho — `npm run test:costura`.
  */
+import { normalizar } from './chamado'
 
 /**
  * Quanto um texto inacabado espera o resto. Conta a partir do último sinal de
@@ -42,11 +43,49 @@ const MAX_PEDACOS = 4
  * frase com frequência: "isso", "está" (normaliza para "esta"), possessivos.
  */
 const PALAVRAS_PENDURADAS = new Set([
-  'a', 'o', 'as', 'os', 'um', 'uma', 'uns', 'umas',
-  'de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no', 'nas', 'nos', 'num', 'numa',
-  'ao', 'aos', 'pra', 'pro', 'para', 'com', 'por', 'pelo', 'pela', 'pelos', 'pelas',
-  'sobre', 'ate', 'entre', 'sem',
-  'e', 'ou', 'mas', 'que', 'se', 'porque', 'entao', 'tipo'
+  'a',
+  'o',
+  'as',
+  'os',
+  'um',
+  'uma',
+  'uns',
+  'umas',
+  'de',
+  'da',
+  'do',
+  'das',
+  'dos',
+  'em',
+  'na',
+  'no',
+  'nas',
+  'nos',
+  'num',
+  'numa',
+  'ao',
+  'aos',
+  'pra',
+  'pro',
+  'para',
+  'com',
+  'por',
+  'pelo',
+  'pela',
+  'pelos',
+  'pelas',
+  'sobre',
+  'ate',
+  'entre',
+  'sem',
+  'e',
+  'ou',
+  'mas',
+  'que',
+  'se',
+  'porque',
+  'entao',
+  'tipo'
 ])
 
 function normalizarPalavra(palavra: string): string {
@@ -92,7 +131,13 @@ type Opcoes = {
   cancelar?: (handle: unknown) => void
 }
 
-type Pendente = { texto: string; urgente: boolean; guardaMs?: number; pedacos: number; handle: unknown }
+type Pendente = {
+  texto: string
+  urgente: boolean
+  guardaMs?: number
+  pedacos: number
+  handle: unknown
+}
 
 export class CosturaDeFala {
   private pendente: Pendente | null = null
@@ -132,10 +177,22 @@ export class CosturaDeFala {
       this.pendente = null
     }
     if (pareceInacabada(t) && pedacos < this.maxPedacos) {
-      this.pendente = { texto: t, urgente: u, guardaMs, pedacos, handle: this.agendar(() => this.esgotar(), this.janelaMs) }
+      this.pendente = {
+        texto: t,
+        urgente: u,
+        guardaMs,
+        pedacos,
+        handle: this.agendar(() => this.esgotar(), this.janelaMs)
+      }
       return 'segurada'
     }
-    this.onEnviar({ texto: t, urgente: u, guardaMs, pedacos, motivo: pedacos > 1 ? 'costurada' : 'direta' })
+    this.onEnviar({
+      texto: t,
+      urgente: u,
+      guardaMs,
+      pedacos,
+      motivo: pedacos > 1 ? 'costurada' : 'direta'
+    })
     return 'enviada'
   }
 
@@ -159,7 +216,13 @@ export class CosturaDeFala {
     const p = this.pendente
     if (!p) return
     this.pendente = null
-    this.onEnviar({ texto: p.texto, urgente: p.urgente, guardaMs: p.guardaMs, pedacos: p.pedacos, motivo: 'janela' })
+    this.onEnviar({
+      texto: p.texto,
+      urgente: p.urgente,
+      guardaMs: p.guardaMs,
+      pedacos: p.pedacos,
+      motivo: 'janela'
+    })
   }
 }
 
@@ -193,4 +256,33 @@ export function deveEmendarNoTurnoAnterior(e: EstadoTurnoAnterior): boolean {
   if (!e.mesmoTurno || e.usouFerramenta || e.ouvidas > 0) return false
   if (e.msDesdeAEntrega > JANELA_CONTINUACAO_MS) return false
   return e.turnoEmCurso || e.geradas > 0
+}
+
+/**
+ * G.17 §B (docs/G17-DECISOES-NA-CONVERSA.md §B) — o texto de verdade que vai
+ * ao modelo quando `deveEmendarNoTurnoAnterior` manda emendar.
+ *
+ * O caso real do log (`2026-09-11.jsonl`, 21:35:39 a 21:35:43): a segunda
+ * transcrição trouxe só o PEDAÇO NOVO ("E precisa de um comando
+ * prioridade..."), e `${anterior} ${texto}` bastava. Mas o comentário de
+ * `transcrever_parcial` (voice/sidecar.py, `final=True`) é claro: a passada
+ * final manda o ÁUDIO INTEIRO da fala, e sem `sessao.fixado` (fala curta
+ * demais para ter gerado parcial) ela decodifica esse áudio inteiro do
+ * zero — se o gravador.ts algum dia tratar a pausa como a MESMA gravação
+ * (sem cortar o `id`), a segunda transcrição viria com a primeira frase
+ * inteira DENTRO dela, e `${anterior} ${texto}` duplicaria a frase toda.
+ * Esta função cobre os dois casos com o mesmo dado: compara os textos
+ * NORMALIZADOS (sem acento/pontuação — a mesma `normalizar` de chamado.ts;
+ * `pareceInacabada` não pode usá-la porque precisa da pontuação crua, mas
+ * aqui é exatamente o ruído que atrapalha comparar) e, se o pedaço novo já
+ * COMEÇA pelo texto anterior, ele já é a fala inteira — usa ele como está,
+ * nunca concatena por cima.
+ */
+export function mesclarContinuacao(anteriorTexto: string, texto: string): string {
+  const a = anteriorTexto.trim()
+  const t = texto.trim()
+  if (!a) return t
+  if (!t) return a
+  if (normalizar(t).startsWith(normalizar(a))) return t
+  return `${a} ${t}`
 }
