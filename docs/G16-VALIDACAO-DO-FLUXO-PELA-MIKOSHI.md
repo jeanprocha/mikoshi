@@ -6,9 +6,11 @@
 
 Projeto **laboratorio** (`/home/jean/projetos/laboratorio`, CLI de tarefas em Node puro, gabarito `node testar.mjs`). Estado hoje: sem atividade viva; uma no backlog (`laboratorio-2026-09-04-dependencias-entre-tarefas`, 9 fases, 3 reviews). Pequena de propósito, mas com o que o fluxo precisa: uma decisão de produto que dá motivo real para reprovar o plano, um comando novo, uma mudança num comando existente, e o gabarito para provar.
 
-**O pedido, dito para a Mikoshi (por voz ou texto), nas suas palavras — sugestão:**
+**O pedido, dito para a Mikoshi, por cima — como você pediria na vida real:**
 
-> "Mikoshi, manda para a Arquiteta uma atividade no laboratório: quero que as tarefas tenham prioridade. Um comando novo `prioridade <número> <alta|media|baixa>` para definir, o `listar` mostrando a prioridade de cada tarefa, e a opção `--por prioridade` no `listar` para ordenar da mais alta para a mais baixa. Tarefa sem prioridade definida conta como média. O `testar.mjs` tem que continuar verde e cobrir o que for novo."
+> "Mikoshi, pede pra Arquiteta colocar prioridade nas tarefas do laboratório."
+
+Só isso. O desenho (níveis, padrão "média", `listar` mostrando e ordenando, gabarito verde) **não vai no pedido**: é a SPEC que tem que chegar lá — lendo o projeto e perguntando a você o que faltar (`perguntar_ao_jean`). Isso testa uma etapa a mais, a pergunta dela chegando pela frase falada e pela barra de decisão. O que você tem em mente, para responder quando ela perguntar (ou para conferir na SPEC, se ela não perguntar): três níveis (alta/média/baixa), sem prioridade conta como média, o `listar` mostra e tem `--por prioridade` ordenando da mais alta para a mais baixa, e o `testar.mjs` continua verde cobrindo o novo. Se ela inventar o desenho sozinha sem perguntar nada, é achado.
 
 O que esperar de cada etapa está na §2; o comentário para reprovar o plano está pronto na §2.4.
 
@@ -18,7 +20,8 @@ O que esperar de cada etapa está na §2; o comentário para reprovar o plano es
 - Você fala o pedido; a Mikoshi confirma numa frase e chama `entregar_a_arquiteta` (o rodapé da resposta dela mostra "entregou à Arquiteta").
 - **Esperar:** em até ~10 s a linha `LABORATORIO · <título> · escrevendo a SPEC` aparece no card FASES (LED dourado). Selecione a linha: a coluna da esquerda abre com LINHA DO TEMPO ("atividade registrada") e DOCUMENTO (a pasta ainda quase vazia).
 
-### 2.2 SPEC.md
+### 2.2 SPEC.md — e a pergunta dela
+- **Esperar, provavelmente antes da SPEC fechar:** a Arquiteta pergunta o que o pedido deixou aberto. A pergunta chega como a frase falada (escrita por ela), o aviso no sino, e a barra de decisão? — não: pergunta não é gate; ela aparece na conversa e você responde por voz ou texto para a Mikoshi, que chama `responder_a_arquiteta`. Confira que a frase falada diz a pergunta de um jeito que dá para responder sem abrir nada, e que a linha do tempo ganha "perguntou: …" / "você respondeu: …".
 - **Esperar:** o ponto `S` da trilha acende verde quando a SPEC fecha; em DOCUMENTO aparece `SPEC.md`; clique — abre na aba de documento. Confira que a SPEC diz o que você pediu (prioridade, os três comportamentos, "média" como padrão, gabarito verde) e nada a mais.
 
 ### 2.3 PLAN.md e a notificação — o ponto importante
