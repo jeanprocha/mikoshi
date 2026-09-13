@@ -213,6 +213,21 @@ const CASOS = [
     'sem branch explicita',
     { somenteLeitura: true }
   ],
+  // G23 §2 (2026-09-13, decisao do Jean): o revisor pode rodar o comando de
+  // TESTE do projeto, mesmo nao sendo "livre" no risco.ts.
+  ['revisor: npm test libera', bash('npm test'), 'liberar', { somenteLeitura: true }],
+  [
+    'revisor: npm test com cauda continua estacionando',
+    bash('npm test && rm x'),
+    'sessao e de REVISAO',
+    { somenteLeitura: true }
+  ],
+  [
+    'revisor: comando de teste extra do ambiente libera',
+    bash('node scripts/rodar-suite.mjs'),
+    'liberar',
+    { somenteLeitura: true, comandosDeTeste: ['node scripts/rodar-suite.mjs'] }
+  ],
 
   // ------------------------------------------------- NOVO: pseudo-dispositivos
   ['dev: 2>/dev/null nao sai do chao', bash('cat vigia.log 2>/dev/null'), 'liberar'],

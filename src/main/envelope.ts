@@ -40,6 +40,7 @@
 
 import { classificar, PSEUDO_DISPOSITIVO } from './risco'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
+import { ehComandoDeTeste } from './comandosDeTeste'
 
 export type Decisao =
   /** Dentro do chão: passa direto. */
@@ -464,6 +465,17 @@ export function decidir(
      */
     somenteLeitura?: boolean
     /**
+     * Comandos de TESTE que este ambiente aceita (G23 §2,
+     * docs/G23-REVIEW-AVALIADO-E-TESTES.md, decisão do Jean de 2026-09-13):
+     * dentro de `ctx.somenteLeitura`, um `Bash` cujo `command` é reconhecido
+     * por `ehComandoDeTeste` — os corredores comuns (`npm test`, `pytest`…)
+     * OU um item DESTA lista por igualdade exata — passa mesmo não sendo
+     * `livre` no `risco.ts`. Não muda nada fora do papel de revisor: uma
+     * sessão comum (`ctx.somenteLeitura` ausente) nunca olha este campo, e
+     * `risco.ts` continua classificando teste como sempre classificou.
+     */
+    comandosDeTeste?: readonly string[]
+    /**
      * Raízes ADICIONAIS de leitura, fora de `ctx.raiz` (G8.8-AMBIENTE-DKT: o
      * `leituraExtra` de um ambiente, ex.: `/var/log/nginx`). Checadas no
      * mesmo laço do chão — um caminho fora de `raiz` mas dentro de uma
@@ -592,7 +604,16 @@ export function decidir(
   // A trava do revisor vem DEPOIS do piso e do chão, não antes: o motivo mais
   // específico é o que ajuda quem lê o JSONL, e "toca segredo" explica melhor
   // que "esta sessão só lê".
-  if (ctx.somenteLeitura && risco.classe !== 'livre') {
+  //
+  // Continua estacionando escrita — a exceção (G23 §2, decisão do Jean de
+  // 2026-09-13) é só o comando de TESTE do projeto: `ehComandoDeTeste` decide
+  // isso sem depender do `risco.ts` (que não muda), e só entra em jogo para
+  // `Bash` — a trava segue fechada para toda outra ferramenta.
+  if (
+    ctx.somenteLeitura &&
+    risco.classe !== 'livre' &&
+    !(ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? []))
+  ) {
     return {
       acao: 'estacionar',
       motivo:

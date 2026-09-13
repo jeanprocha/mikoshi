@@ -203,6 +203,14 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   if (msg.cmd === 'iniciar' && !iniciado) {
     iniciado = true
     somenteLeitura = msg.somenteLeitura === true
+    // G23 §2 (docs/G23-REVIEW-AVALIADO-E-TESTES.md): os comandos de teste
+    // que o AMBIENTE desta atividade declara, além dos corredores comuns
+    // que `ehComandoDeTeste` já reconhece sozinho — só importam junto de
+    // `somenteLeitura`, mas vêm sempre filtrados para nunca colar lixo no
+    // `ctx` do envelope.
+    comandosDeTeste = Array.isArray(msg.comandosDeTeste)
+      ? msg.comandosDeTeste.filter((x) => typeof x === 'string')
+      : []
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -264,6 +272,16 @@ let decidirLocalmente = null
 let somenteLeitura = false
 
 /**
+ * Os `comandosDeTeste` do ambiente desta atividade (G23 §2,
+ * docs/G23-REVIEW-AVALIADO-E-TESTES.md) — extras que `ehComandoDeTeste`
+ * (dentro do `decidir` bundlado, ver `decidirNaVps`) aceita por igualdade
+ * exata, além dos corredores comuns. `[]` até `main` preencher pelo `msg`
+ * recebido no `stdin`; só faz diferença quando `somenteLeitura` também é
+ * `true` — fora do papel de revisor o envelope nem olha este campo.
+ */
+let comandosDeTeste = []
+
+/**
  * A branch atual do repositório em `cwd` — só quando o comando TEM CARA de
  * `git push`/`git merge` (G8.8.8b, `avaliarGitPush`/`ehGitMerge` em
  * envelope.ts). Rodar `git rev-parse` a cada chamada de ferramenta seria
@@ -293,6 +311,7 @@ function decidirNaVps(toolName, input) {
   const decisao = decidirLocalmente(toolName, input ?? {}, {
     raiz: raizEnvelope,
     somenteLeitura,
+    comandosDeTeste,
     branchAtual: branchAtualSeRelevante(input),
     branchBase: branchBaseArg || undefined
   })

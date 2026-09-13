@@ -39,6 +39,16 @@ export type Ambiente = {
   /** Raízes adicionais de LEITURA fora de `pasta` (ex.: `/var/log/nginx`). */
   leituraExtra?: string[]
   /**
+   * Comandos que ESTE projeto aceita como "rodar os testes" (G23 §2,
+   * docs/G23-REVIEW-AVALIADO-E-TESTES.md), além dos corredores comuns que
+   * `src/main/comandosDeTeste.ts` já reconhece (`npm test`, `pytest`, etc.).
+   * Aceito por IGUALDADE EXATA do comando normalizado — nunca por prefixo —
+   * então serve para o comando de teste peculiar de um projeto (ex.: um
+   * script próprio que não bate nenhum corredor comum). Opcional: ausente é
+   * "nenhum extra", e os corredores comuns continuam valendo do mesmo jeito.
+   */
+  comandosDeTeste?: string[]
+  /**
    * Como este PROJETO nomeia branch — texto curto, em prosa, para a arquiteta
    * ler (G.8.8a, ajuste do nome fixo `mikoshi/<slug>`). Ex.: "feat/<slug> para
    * funcionalidade, fix/<slug> para correção, slug em kebab-case".
@@ -116,6 +126,14 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     leituraExtra = v.leituraExtra as string[]
   }
 
+  let comandosDeTeste: string[] | undefined
+  if (v.comandosDeTeste !== undefined) {
+    if (!Array.isArray(v.comandosDeTeste) || v.comandosDeTeste.some((x) => typeof x !== 'string')) {
+      throw new Error(`${caminho}: o ambiente "${nome}".comandosDeTeste precisa ser uma lista de strings`)
+    }
+    comandosDeTeste = v.comandosDeTeste as string[]
+  }
+
   let convencaoBranch: string | undefined
   if (v.convencaoBranch !== undefined) {
     if (typeof v.convencaoBranch !== 'string' || !v.convencaoBranch.trim()) {
@@ -130,6 +148,7 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     branchBase: v.branchBase as string,
     ...(banco ? { banco } : {}),
     ...(leituraExtra ? { leituraExtra } : {}),
+    ...(comandosDeTeste ? { comandosDeTeste } : {}),
     ...(convencaoBranch ? { convencaoBranch } : {})
   }
 }
@@ -318,6 +337,10 @@ export function guardaSql(query: string): { ok: true } | { ok: false; motivo: st
  * G8-MIKOSHI-SERVIDOR.md): chão = `ambiente.pasta`, raízes extras de leitura =
  * `ambiente.leituraExtra`, e `somenteLeitura: true` sempre — homologação e
  * produção são ambientes compartilhados, nunca chão de escrita da Mikoshi.
+ *
+ * `comandosDeTeste` do ambiente entra junto (G23 §2): mesma trava do
+ * revisor (`envelope.ts`, `ctx.somenteLeitura`), então o comando de teste
+ * que este ambiente declara passa por aqui igual.
  */
 export function comandoRemotoPermitido(ambiente: Ambiente, comando: string): Decisao {
   return decidir(
@@ -326,7 +349,8 @@ export function comandoRemotoPermitido(ambiente: Ambiente, comando: string): Dec
     {
       raiz: ambiente.pasta,
       raizesExtras: ambiente.leituraExtra,
-      somenteLeitura: true
+      somenteLeitura: true,
+      comandosDeTeste: ambiente.comandosDeTeste
     }
   )
 }

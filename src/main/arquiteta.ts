@@ -14,6 +14,7 @@ import {
 import { lerAmbientes } from './ambientes'
 import { criarServidorEstrito } from './ferramentaEstrita'
 import { classificar } from './risco'
+import { ehComandoDeTeste } from './comandosDeTeste'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
@@ -71,6 +72,8 @@ const MODELO_REVISOR = 'claude-opus-5'
 const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
 const OBSERVAR_TIMEOUT_MS = 60_000
+/** Comando de TESTE do projeto (G23 §2) tem tempo maior — suíte real demora. */
+const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
 
 // Sem o Fable: quem usa MODELOS é executor e revisor, e nenhum dos dois
 // decide desenho (item 8). O Fable da arquiteta entra por outro caminho
@@ -376,7 +379,18 @@ function rodarExecutor(
    * segue mandando 4 argumentos e por isso nunca vê este. Sem ela, `git
    * push`/`git merge` continuam avaliados só contra `master`/`develop`.
    */
-  branchBase?: string
+  branchBase?: string,
+  /**
+   * Os `comandosDeTeste` do ambiente desta atividade (G23 §2,
+   * docs/G23-REVIEW-AVALIADO-E-TESTES.md, decisão do Jean de 2026-09-13) —
+   * só faz sentido junto de `somenteLeitura: true`: é o que deixa a sessão
+   * de REVIEW rodar o comando de teste do projeto além dos corredores
+   * comuns que `ehComandoDeTeste` já reconhece sozinho. Vai no JSON do
+   * `stdin`, não por argv (mesma razão do `pedido`/`systemPrompt`: pode ser
+   * uma lista, e argv tem limite de tamanho). `ponte-trabalho.mjs` lê este
+   * campo e repassa para o `ctx` de `decidirNaVps`.
+   */
+  comandosDeTeste?: readonly string[]
 ): Promise<{ resultado: string; custoUsd: number; sessionId: string | null }> {
   return new Promise((resolvePromise, rejectPromise) => {
     const proc = spawn(
@@ -492,7 +506,8 @@ function rodarExecutor(
         cmd: 'iniciar',
         pedidoBase64: Buffer.from(pedido, 'utf8').toString('base64'),
         systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
-        ...(somenteLeitura ? { somenteLeitura: true } : {})
+        ...(somenteLeitura ? { somenteLeitura: true } : {}),
+        ...(comandosDeTeste?.length ? { comandosDeTeste } : {})
       })}\n`
     )
 
@@ -505,13 +520,18 @@ function rodarExecutor(
   })
 }
 
-/** Comando cru de leitura na máquina do projeto — a evidência que a arquiteta colhe entre fases. */
-function observar(pasta: string, comando: string): Promise<string> {
+/**
+ * Comando cru de leitura (ou de teste, G23 §2) na máquina do projeto — a
+ * evidência que a arquiteta colhe entre fases. `timeoutMs` default é o de
+ * leitura; `observar_projeto` manda `OBSERVAR_TESTE_TIMEOUT_MS` quando o
+ * comando é de teste, porque uma suíte de verdade não cabe em 60s.
+ */
+function observar(pasta: string, comando: string, timeoutMs: number = OBSERVAR_TIMEOUT_MS): Promise<string> {
   return new Promise((resolvePromise) => {
     execFile(
       '/bin/sh',
       ['-c', comando],
-      { cwd: pasta, timeout: OBSERVAR_TIMEOUT_MS, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
+      { cwd: pasta, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
       (err, stdout, stderr) => {
         const saida = `${stdout}${stderr}`.trim()
         resolvePromise(saida || (err ? String(err) : '(sem saída)'))
@@ -755,6 +775,24 @@ function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | un
     return lerAmbientes(opts.projeto.pasta)[a.ambiente]?.branchBase
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Os `comandosDeTeste` do ambiente da atividade ATIVA (G23 §2) — os extras
+ * que `ehComandoDeTeste` aceita por igualdade exata, além dos corredores
+ * comuns. `[]` sem atividade ativa, sem `ambiente` declarado, sem esse
+ * ambiente existir mais em `ambientes.json`, ou se a leitura falhar — mesma
+ * régua de `branchBaseDaAtividade`: falta de dado nunca vira exceção que
+ * pare a ferramenta, só "sem extra".
+ */
+function comandosDeTesteDaAtividade(opts: OpcoesArquiteta, atividades: AtividadeService): readonly string[] {
+  const a = atividades.obterAtiva()
+  if (!a?.ambiente) return []
+  try {
+    return lerAmbientes(opts.projeto.pasta)[a.ambiente]?.comandosDeTeste ?? []
+  } catch {
+    return []
   }
 }
 
@@ -2051,7 +2089,12 @@ ${saida.value.resultado}`
               // seria pôr quem escreveu o código para julgá-lo, que é
               // exatamente o que o item 5 existe para evitar.
               null,
-              true
+              true,
+              undefined,
+              undefined,
+              // G23 §2: o revisor pode rodar o comando de teste do projeto —
+              // os extras do ambiente desta atividade, se houver.
+              comandosDeTesteDaAtividade(opts, atividades)
             )
             atividades.somarCusto(r.custoUsd)
             // A cobertura volta MEDIDA, não relatada. O contrato manda o revisor
@@ -2106,24 +2149,30 @@ ${saida.value.resultado}`
 
       tool(
         'observar_projeto',
-        'Roda um comando de LEITURA na pasta do projeto e devolve a saída crua — é como você colhe evidência real (git diff, git status, saída de teste) em vez de confiar no resumo do executor. Só aceita comando classificado como leitura pura; comando que altera algo é recusado — para isso, use uma fase.',
+        'Roda um comando de LEITURA (ou o comando de TESTE do projeto, G23 §2) na pasta do projeto e devolve a saída crua — é como você colhe evidência real (git diff, git status, saída de teste) em vez de confiar no resumo do executor. Só aceita comando de leitura pura ou o comando de teste do projeto; comando que altera algo fora disso é recusado — para isso, use uma fase.',
         {
           comando: z
             .string()
             .min(1)
             .describe(
-              'Comando de leitura, ex.: "git status --short", "git diff --stat", "cat tests/resultado.txt".'
+              'Comando de leitura ou de teste, ex.: "git status --short", "git diff --stat", "cat tests/resultado.txt", "npm test".'
             )
         },
         async ({ comando }) => {
           const risco = classificar('Bash', { command: comando })
-          if (risco.classe !== 'livre') {
+          const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades)
+          const ehTeste = risco.classe !== 'livre' && ehComandoDeTeste(comando, extrasDoAmbiente)
+          if (risco.classe !== 'livre' && !ehTeste) {
             return erro(
-              `Recusado: "${comando}" não é um comando de leitura pura (${risco.motivo}). observar_projeto é só para colher evidência, não para agir.`
+              `Recusado: "${comando}" não é um comando de leitura pura OU o comando de teste do projeto (${risco.motivo}). observar_projeto é só para colher evidência, não para agir.`
             )
           }
           opts.emitir({ event: 'ferramenta-inicio', nome: 'observar_projeto', input: { comando } })
-          const saida = await observar(opts.projeto.pasta, comando)
+          const saida = await observar(
+            opts.projeto.pasta,
+            comando,
+            ehTeste ? OBSERVAR_TESTE_TIMEOUT_MS : OBSERVAR_TIMEOUT_MS
+          )
           // Conta para a trava do veredito (item 6, `Fase.observacoesNaTentativa`):
           // é ESTA ferramenta que destrava `marcar_fase` com "ok", porque é a
           // única que devolve evidência crua do projeto.
