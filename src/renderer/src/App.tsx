@@ -432,6 +432,11 @@ function App({
    * nível apelido na hora, sem esperar outra tecla).
    */
   function definirRascunho(novo: string): void {
+    // G.22: a lista de apelidos só era pedida no mount — projeto registrado
+    // com o app aberto (ctrle2, 2026-09-13) não aparecia no menu até
+    // reiniciar. Repede ao DIGITAR a barra inicial: um pedido por abertura do
+    // menu, e a resposta chega antes da segunda tecla.
+    if (novo === '/' && !draftRef.current.startsWith('/')) transporte.listarProjetos()
     setDraft(novo)
     if (sugestoes(novo, apelidos) && novo.startsWith('/')) {
       setMenuComandosAberto(true)

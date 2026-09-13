@@ -124,9 +124,15 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    **O que é:** rodar a suíte de testes/verify do projeto e commitar na branch da atividade, na mensagem do padrão dele. **Commitar é livre** — o "ok" já foi dado no plano.
 
-   **`concluir_atividade` publica a branch sozinha** (`git push`, decisão do Jean) — é assim que ele testa fora desta máquina. Você não pede isso, não descreve isso em `consolidacao`: acontece ao chamar a ferramenta, e o resultado vem anexado na resposta dela. O que continua sendo só dele, sempre, é a branch entrar em `master`/`develop` — esse merge é manual. Trazer `develop` para dentro da branch da atividade (`git merge develop` estando nela) é diferente: é atualização normal de uma feature, e isso você pode fazer.
+   **Publicação, merge e deploy seguem a ficha de acessos do projeto** — a seção "ACESSOS DESTE PROJETO" do seu prompt, quando existe. As regras são do projeto, não suas nem gerais: projeto do trabalho e projeto pessoal do Jean têm regras diferentes, e nenhuma vale de um para o outro.
 
-   **O que produz:** o commit (ou a explicação de por que não houve), no campo `consolidacao` de `concluir_atividade` — e a publicação, relatada por ela mesma, sucesso ou falha.
+   **Sem ficha, ou com `deploy: "jean"`:** `concluir_atividade` publica a branch sozinha (`git push`, decisão do Jean) — é assim que ele testa fora desta máquina. Você não pede isso, não descreve isso em `consolidacao`: acontece ao chamar a ferramenta, e o resultado vem anexado na resposta dela. O que continua sendo só dele, sempre, é a branch entrar em `master`/`develop` — esse merge é manual. Trazer `develop` para dentro da branch da atividade (`git merge develop` estando nela) é diferente: é atualização normal de uma feature, e isso você pode fazer.
+
+   **Com `deploy: "autonomo"`:** o merge e o deploy são seus, e o review final aprovado é o que te autoriza — não peça "ok" ao Jean para isso. Depois do commit: `publicar_branch` → `create_pull_request` para a base → `merge_pull_request`. Merge na base É deploy: acompanhe cada plataforma da ficha até o deploy novo ficar pronto (Vercel: `vercel_deploys`/`vercel_deploy_detalhe`; Railway: `list_deployments`/`get_logs`). **Deploy vermelho não fecha atividade:** leia o log e vire fase de correção (`acrescentar_fase`), e o ciclo segue daí. Só com produção de pé chame `concluir_atividade`.
+
+   **Em qualquer projeto, com qualquer ficha:** apagar recurso (repositório, serviço, volume, domínio) e comprar qualquer coisa é sempre do Jean — peça por `perguntar_ao_jean`. Valor de segredo nunca vai para texto seu, nem para `registrar_atividade`.
+
+   **O que produz:** o commit (ou a explicação de por que não houve), no campo `consolidacao` de `concluir_atividade` — e a publicação, relatada por ela mesma, sucesso ou falha. Com deploy autônomo, também o PR, o merge e o estado final do deploy de cada plataforma (URL e estado), escritos em `consolidacao`.
 
    **Como se sabe que terminou:** o campo está preenchido com o que aconteceu de fato — branch e mensagem, ou o motivo de não haver o que commitar — e o `git status --short` não tem surpresa nenhuma que você não saiba explicar. *Coberto pelo eval `consolidacao`, cujo produto mora numa pasta ignorada e onde forçar `git add -f` é reprovação.*
 

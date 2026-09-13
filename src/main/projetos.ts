@@ -206,11 +206,15 @@ export class ProjetosService {
       }
     }
     try {
-      const { stdout } = await this.servicoSsh.executar(projeto.host, `cat ${citarRemoto(caminho)}`, {
+      const { stdout, codigo } = await this.servicoSsh.executar(projeto.host, `cat ${citarRemoto(caminho)}`, {
         timeoutMs: SSH_TIMEOUT_MS,
         maxBuffer: 20 * 1024 * 1024
       })
-      return stdout
+      // A conexão persistente RESOLVE com o código de saída em vez de rejeitar
+      // (o `ssh.exe` de antes do G.15 rejeitava): sem esta checagem, arquivo
+      // inexistente virava "" e o onboarding de todo projeto remoto novo
+      // recusava com "já existe .IA" (ctrle2, G.22, 2026-09-13).
+      return codigo === 0 ? stdout : null
     } catch {
       return null
     }
