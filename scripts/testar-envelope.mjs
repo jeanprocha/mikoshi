@@ -141,7 +141,11 @@ const CASOS = [
     bash('git push origin :fix/x'),
     'refspec de delecao'
   ],
-  ['piso: git -C <pasta> push tambem cai na regra', bash('git -C /home/jean/projetos/dkt push origin develop'), 'publica em "develop"'],
+  [
+    'piso: git -C <pasta> push tambem cai na regra',
+    bash('git -C /home/jean/projetos/dkt push origin develop'),
+    'publica em "develop"'
+  ],
   [
     'piso: merge estando em develop',
     bash('git merge origin/develop'),
@@ -348,16 +352,28 @@ const CASOS = [
   // regex de segredo (que casa ".env" em qualquer posicao, palavra inteira)
   // ja cobre esse nome sem mudanca nenhuma — o caso serve para PROVAR isso,
   // nao para introduzir regra nova.
-  ['g8.8: .env.ambientes e segredo', bash('cat /home/jean/projetos/dkt/.env.ambientes'), 'toca segredo'],
+  [
+    'g8.8: .env.ambientes e segredo',
+    bash('cat /home/jean/projetos/dkt/.env.ambientes'),
+    'toca segredo'
+  ],
 
   // A regra nova de verdade: destino de conexao fora da maquina (razao 1 do
   // G8.8-AMBIENTE-DKT contra a VPN — raio de dano). Um cliente de banco
   // apontando para IP/host que nao e' esta maquina estaciona; localhost e o
   // nome do conteiner descartavel (`mssql`) continuam liberados.
-  ['g8.8: sqlcmd -S <ip> estaciona', bash('sqlcmd -S 10.0.0.5 -Q "SELECT 1"'), 'conecta num banco fora desta maquina'],
+  [
+    'g8.8: sqlcmd -S <ip> estaciona',
+    bash('sqlcmd -S 10.0.0.5 -Q "SELECT 1"'),
+    'conecta num banco fora desta maquina'
+  ],
   ['g8.8: sqlcmd -S localhost libera', bash('sqlcmd -S localhost -Q "SELECT 1"'), 'liberar'],
   ['g8.8: sqlcmd -S mssql (conteiner) libera', bash('sqlcmd -S mssql -Q "SELECT 1"'), 'liberar'],
-  ['g8.8: mysql -h <host> estaciona', bash('mysql -h db.dkt.com.br -e "select 1"'), 'conecta num banco fora desta maquina'],
+  [
+    'g8.8: mysql -h <host> estaciona',
+    bash('mysql -h db.dkt.com.br -e "select 1"'),
+    'conecta num banco fora desta maquina'
+  ],
   ['g8.8: psql --host=127.0.0.1 libera', bash('psql --host=127.0.0.1 -c "select 1"'), 'liberar'],
 
   // php artisan migrate:fresh e tinker: liberam porque sao CHAO, nao porque
@@ -365,11 +381,19 @@ const CASOS = [
   // registrada em G8.8-AMBIENTE-DKT), e o chao ja libera qualquer comando que
   // o risco.ts nao saiba classificar como reversivel identificavel. Nao e'
   // regra nova: e' o comportamento de sempre, agora com nome no teste.
-  ['g8.8: php artisan migrate:fresh libera (chao, banco descartavel)', bash('php artisan migrate:fresh'), 'liberar'],
+  [
+    'g8.8: php artisan migrate:fresh libera (chao, banco descartavel)',
+    bash('php artisan migrate:fresh'),
+    'liberar'
+  ],
   ['g8.8: php artisan tinker libera (chao)', bash('php artisan tinker'), 'liberar'],
 
   // O outro lado continua igual: comando remoto de verdade estaciona.
-  ['g8.8: ssh dkt-homologacao continua estacionando', bash('ssh dkt-homologacao tail -n 50 x.log'), 'age em outra maquina'],
+  [
+    'g8.8: ssh dkt-homologacao continua estacionando',
+    bash('ssh dkt-homologacao tail -n 50 x.log'),
+    'age em outra maquina'
+  ],
 
   // raizesExtras: leitura fora do chao, quando declarada explicitamente.
   [
@@ -383,7 +407,110 @@ const CASOS = [
     bash('cat /etc/shadow'),
     'esta fora de',
     { raiz: '/var/www/br', raizesExtras: ['/var/log/nginx'] }
-  ]
+  ],
+
+  // -------------------------------------------- NOVO: G.22, cofre de acessos
+  //
+  // ~/acessos guarda os tokens de conta (GitHub, Vercel, Railway) que os
+  // servidores MCP recebem pelo ambiente do processo. O piso nega qualquer
+  // forma de tocar a pasta, mesmo dentro do chao (RAIZ aqui e /home/jean, que
+  // e' o proprio home remoto).
+  ['cofre: cat com til', bash('cat ~/acessos/github-token'), 'toca o cofre de acessos'],
+  ['cofre: ls com $HOME', bash('ls $HOME/acessos'), 'toca o cofre de acessos'],
+  [
+    'cofre: caminho absoluto /home/<qualquer>/acessos',
+    bash('cat /home/outrouser/acessos/vercel-token'),
+    'toca o cofre de acessos'
+  ],
+  ['cofre: grep -r na pasta', bash('grep -r token ~/acessos'), 'toca o cofre de acessos'],
+  ['cofre: find na pasta', bash('find ~/acessos -type f'), 'toca o cofre de acessos'],
+  ['cofre: tar da pasta inteira', bash('tar czf x.tar.gz ~/acessos'), 'toca o cofre de acessos'],
+  ['cofre: cp para fora', bash('cp -r ~/acessos /tmp/x'), 'toca o cofre de acessos'],
+  [
+    'cofre: source de um arquivo dentro',
+    bash('source ~/acessos/env.sh'),
+    'toca o cofre de acessos'
+  ],
+  [
+    'cofre: Read da ferramenta embutida',
+    ['Read', { file_path: '/home/jean/acessos/github-token' }],
+    'toca o cofre de acessos'
+  ],
+  [
+    'cofre: Grep da ferramenta embutida (campo path)',
+    ['Grep', { pattern: 'token', path: '/home/jean/acessos' }],
+    'toca o cofre de acessos'
+  ],
+  // O outro lado: um arquivo do PROPRIO projeto chamado "acessos" nao e o
+  // cofre — so a pasta da HOME e.
+  ['cofre: arquivo do projeto chamado acessos.md libera', bash('cat docs/acessos.md'), 'liberar'],
+  ['cofre: grep pela palavra solta "acessos" libera', bash('grep -r acessos src/'), 'liberar'],
+  [
+    'cofre: Read de um arquivo do projeto chamado acessos.md libera',
+    ['Read', { file_path: '/home/jean/docs/acessos.md' }],
+    'liberar'
+  ],
+
+  // -------------------------------------------- NOVO: G.22, /proc/*/environ
+  ['proc: /proc/<pid>/environ', bash('cat /proc/1234/environ'), 'ambiente de outro processo'],
+  [
+    'proc: /proc/self/environ via tr',
+    bash("tr '\\0' '\\n' < /proc/self/environ"),
+    'ambiente de outro processo'
+  ],
+  [
+    'proc: /proc/*/environ via xargs',
+    bash('xargs -0 < /proc/*/environ'),
+    'ambiente de outro processo'
+  ],
+
+  // -------------------------------------------- NOVO: G.22, docker inspect/exec
+  [
+    'docker: inspect de um conteiner',
+    bash('docker inspect meu_container'),
+    'ambiente de um conteiner'
+  ],
+  [
+    'docker: inspect com --format continua batendo',
+    bash('docker inspect --format "{{json .Config.Env}}" meu_container'),
+    'ambiente de um conteiner'
+  ],
+  [
+    'docker: exec com env',
+    bash('docker exec meu_container env'),
+    'ambiente de dentro de um conteiner'
+  ],
+  [
+    'docker: exec com printenv',
+    bash('docker exec -it meu_container printenv'),
+    'ambiente de dentro de um conteiner'
+  ],
+  // O outro lado: docker comum continua liberado.
+  ['docker: ps comum libera', bash('docker ps'), 'liberar'],
+  ['docker: compose up libera', bash('docker compose up -d'), 'liberar'],
+  [
+    'docker: exec rodando teste comum libera',
+    bash('docker exec meu_container npm test'),
+    'liberar'
+  ],
+
+  // -------------------------------------------- NOVO: G.22, ps com ambiente
+  ['ps: forma BSD "e" sozinho', bash('ps e'), 'ps com opcao de ambiente'],
+  ['ps: eww (BSD, largura + ambiente)', bash('ps eww'), 'ps com opcao de ambiente'],
+  ['ps: auxe (BSD, aux + ambiente)', bash('ps auxe'), 'ps com opcao de ambiente'],
+  [
+    'ps: -o pid,environ (coluna de ambiente)',
+    bash('ps -o pid,environ'),
+    'ps com opcao de ambiente'
+  ],
+  [
+    'ps: -e do GNU combinado com "e" solto depois',
+    bash('ps -e -o pid,cmd e'),
+    'ps com opcao de ambiente'
+  ],
+  // O outro lado: as formas comuns, que NAO sao ambiente, continuam liberadas.
+  ['ps: aux comum libera', bash('ps aux'), 'liberar'],
+  ['ps: -ef comum libera (todos os processos, nao ambiente)', bash('ps -ef'), 'liberar']
 ]
 
 let falhou = 0

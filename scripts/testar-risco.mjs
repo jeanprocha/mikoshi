@@ -181,6 +181,134 @@ verificar('crontab -l é livre; crontab -e não é (não sabe o que muda)', () =
   assert(edicao.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(edicao)}`)
 })
 
+// ------------------------------------------------ NOVO: G.22, cofre de acessos
+//
+// observar_projeto (arquiteta.ts) chama `classificar('Bash', ...)` DIRETO —
+// não passa pelo envelope. Sem estas entradas, `cat ~/acessos/x` e companhia
+// batiam em `LEITURA_PURA` (cat/ls/grep/find/ps já eram livres sem olhar
+// argumento) e a arquiteta conseguia ler o cofre "só observando".
+
+verificar('cat ~/acessos/... é irreversível (cofre de acessos, forma ~)', () => {
+  const r = bash('cat ~/acessos/github-token')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+  assert(r.motivo.includes('cofre de acessos'), `motivo errado: ${r.motivo}`)
+})
+
+verificar('ls $HOME/acessos é irreversível (cofre de acessos, forma $HOME)', () => {
+  const r = bash('ls $HOME/acessos')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+  assert(r.motivo.includes('cofre de acessos'), `motivo errado: ${r.motivo}`)
+})
+
+verificar('grep -r no /home/<user>/acessos é irreversível (forma /home/<user>)', () => {
+  const r = bash('grep -r token /home/jean/acessos')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+  assert(r.motivo.includes('cofre de acessos'), `motivo errado: ${r.motivo}`)
+})
+
+verificar('um arquivo do PRÓPRIO projeto chamado acessos.md continua livre', () => {
+  const r = bash('cat docs/acessos.md')
+  assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
+})
+
+verificar('grep -r acessos (a palavra solta) continua livre', () => {
+  const r = bash('grep -r acessos src/')
+  assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
+})
+
+verificar('/proc/<pid>/environ é irreversível', () => {
+  const r = bash('cat /proc/1234/environ')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+  assert(r.motivo.includes('ambiente de outro processo'), `motivo errado: ${r.motivo}`)
+})
+
+verificar('/proc/self/environ via tr também é irreversível', () => {
+  const r = bash(`tr '\\0' '\\n' < /proc/self/environ`)
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+  assert(r.motivo.includes('ambiente de outro processo'), `motivo errado: ${r.motivo}`)
+})
+
+verificar('docker inspect é irreversível (qualquer alvo)', () => {
+  const r = bash('docker inspect meu_container')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+  assert(
+    r.motivo.includes('conteiner') || r.motivo.includes('contêiner'),
+    `motivo errado: ${r.motivo}`
+  )
+})
+
+verificar('docker inspect com --format continua irreversível', () => {
+  const r = bash('docker inspect --format "{{json .Config.Env}}" meu_container')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+})
+
+verificar('docker exec ... env é irreversível', () => {
+  const r = bash('docker exec meu_container env')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+})
+
+verificar('docker exec ... printenv também é irreversível', () => {
+  const r = bash('docker exec -it meu_container printenv')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+})
+
+verificar('docker ps não é barrado pelo motivo do cofre/ambiente (não regrediu)', () => {
+  // "docker ps" já não era `livre` ANTES desta mudança — `docker` nunca esteve
+  // em LEITURA_PURA, então cai no "não sei avaliar" de sempre. O que este
+  // teste prova é que a regra NOVA (docker inspect/exec) não alargou para
+  // pegar "docker ps" também.
+  const r = bash('docker ps')
+  assert(!r.motivo?.includes('ambiente'), `não devia citar ambiente: ${JSON.stringify(r)}`)
+})
+
+verificar('docker compose up continua irreversível pelo motivo de sempre (não é o cofre)', () => {
+  // "docker compose up" não é leitura pura nenhuma, mas também não deve ser
+  // barrado PELO MOTIVO do cofre/ambiente — o teste é sobre o MOTIVO, não a classe.
+  const r = bash('docker compose up -d')
+  assert(!r.motivo?.includes('ambiente'), `não devia citar ambiente: ${JSON.stringify(r)}`)
+})
+
+verificar('docker exec rodando um teste comum (sem env/printenv) não é o cofre', () => {
+  const r = bash('docker exec meu_container npm test')
+  assert(!r.motivo?.includes('ambiente'), `não devia citar ambiente: ${JSON.stringify(r)}`)
+})
+
+verificar('ps com "e" solto (forma BSD de ambiente) é irreversível', () => {
+  const r = bash('ps e')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+  assert(r.motivo.includes('ps com'), `motivo errado: ${r.motivo}`)
+})
+
+verificar('ps eww é irreversível', () => {
+  const r = bash('ps eww')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+})
+
+verificar('ps auxe é irreversível', () => {
+  const r = bash('ps auxe')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+})
+
+verificar('ps -o pid,environ é irreversível', () => {
+  const r = bash('ps -o pid,environ')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+})
+
+verificar('ps -e com "e" solto depois também é irreversível', () => {
+  const r = bash('ps -e -o pid,cmd e')
+  assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
+})
+
+verificar('ps aux continua livre (não é ambiente)', () => {
+  const r = bash('ps aux')
+  assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
+})
+
+verificar('ps -ef continua livre (-e é "todos os processos", não ambiente)', () => {
+  const r = bash('ps -ef')
+  assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
+})
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: risco íntegro')

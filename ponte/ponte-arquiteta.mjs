@@ -664,7 +664,18 @@ async function carregarFerramentas() {
     // arquiteta.ts). Ausente numa ponte/bundle antigos: `null` aqui e a
     // estimativa de condução fica indisponível, sem derrubar nada (ver o uso
     // em `main()`).
-    return { criar: mod.criarFerramentasArquiteta, estimarCustoUsd: mod.estimarCustoUsd ?? null }
+    //
+    // G.22 (fase 4/5): `lerFicha`/`planoDeIntegracoes` vêm do MESMO bundle,
+    // pelo mesmo motivo (`src/main/acessos.ts`, reexportado por
+    // `arquiteta.ts` com `export * from './acessos'`) — nenhuma entrada de
+    // build própria. Ausentes numa ponte/bundle anteriores a esta etapa:
+    // `null`, e a sessão sobe exatamente como hoje, sem integração nenhuma.
+    return {
+      criar: mod.criarFerramentasArquiteta,
+      estimarCustoUsd: mod.estimarCustoUsd ?? null,
+      lerFicha: mod.lerFicha ?? null,
+      planoDeIntegracoes: mod.planoDeIntegracoes ?? null
+    }
   } catch (err) {
     enviar({
       event: 'erro',
@@ -775,6 +786,13 @@ export async function main({
   queryFn = query,
   ferramentas: ferramentasInjetadas,
   contratos: contratosInjetados,
+  // G.22 (fase 4/5): injetável para `scripts/testar-poda-arquiteta.mjs`, mesmo
+  // padrão de `queryFn`/`ferramentas`/`contratos` — em produção lê a ficha de
+  // verdade em `${home}/acessos/<apelido>/ACESSOS.md` (fs real do Node,
+  // passado aqui e não importado dentro de `acessos.ts`, que fica livre de
+  // I/O). `null` (o padrão do teste que não passa nada) cai no mesmo `null`
+  // de uma ponte sem `lerFicha` no bundle — ver `lerFichaEfetiva` abaixo.
+  lerFicha: lerFichaInjetada,
   sair = (codigo) => process.exit(codigo)
 }) {
   mensagemDoJean = mensagemJean || ''
@@ -798,7 +816,7 @@ export async function main({
   // de consulta só ACRESCENTA a instrução de não conduzir, nunca substitui a
   // visão técnica/do projeto que o contrato já dá. G.20 §7: geral soma mais
   // uma frase (`BLOCO_CONSULTA_GERAL`) por cima.
-  const systemPrompt =
+  const systemPromptBase =
     modo === 'consulta'
       ? `${contratos.arquiteta}\n\n${BLOCO_CONSULTA}${ehGeral ? BLOCO_CONSULTA_GERAL : ''}`
       : modo === 'exec-spec'
@@ -806,6 +824,60 @@ export async function main({
         : modo === 'exec-plan'
           ? `${contratos.arquiteta}\n\n${blocoExecPlan(documento, plano)}`
           : contratos.arquiteta
+
+  // G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md §2.5): a FICHA DE
+  // ACESSOS deste projeto — lida AQUI, na VPS (ela é a verdade, não o PC), e
+  // só quando há projeto de verdade (`ehGeral` nunca tem ficha — `lerFicha`
+  // já devolve 'ausente' para o apelido 'geral', mas pular a chamada evita um
+  // `projeto?.apelido` vazio virando caminho de arquivo por acidente).
+  //
+  // `lerFichaEfetiva` é `null` em três casos, tratados IGUAL — sessão sobe
+  // exatamente como antes desta etapa, sem integração nenhuma: (1) o teste
+  // passou `lerFicha: null` de propósito (não é o que está sendo provado
+  // ali); (2) ninguém passou nada E o bundle não trouxe `lerFicha` (ponte
+  // anterior a esta etapa); (3) o projeto não tem `apelido` (não deveria
+  // acontecer em produção, mas não é motivo para derrubar a sessão).
+  const lerFichaEfetiva =
+    lerFichaInjetada ?? (ferramentas.lerFicha ? (h, ap) => ferramentas.lerFicha(h, ap, { existsSync, readFileSync }) : null)
+  const estadoFicha =
+    lerFichaEfetiva && projeto?.apelido ? lerFichaEfetiva(home, projeto.apelido) : { estado: 'ausente' }
+
+  if (estadoFicha.estado === 'invalida') {
+    // "o evento de aviso que já existe" (G.22 §2.5 fase 4): o mesmo `event:
+    // 'aviso'` que `avisar()` emite para o ciclo de atividade — aqui é
+    // informativo, sem atividade nenhuma por trás, então vai direto por
+    // `enviar()` (sem o arquivo `.aviso.json`: não há o que o Jean precise
+    // encontrar se o app estiver fechado, a ficha continua lá esperando ser
+    // corrigida). Comportamento de hoje continua: sem integração nenhuma.
+    enviar({
+      event: 'aviso',
+      tipo: 'ficha-invalida',
+      texto: `A ficha de acessos deste projeto (${home}/acessos/${projeto?.apelido}/ACESSOS.md) está inválida: ${estadoFicha.motivo} — seguindo sem nenhuma integração, como se não houvesse ficha.`
+    })
+  }
+
+  const planoAcessos =
+    estadoFicha.estado === 'ok' && ferramentas.planoDeIntegracoes
+      ? ferramentas.planoDeIntegracoes({
+          politica: estadoFicha.politica,
+          documento: estadoFicha.documento,
+          modo,
+          ponteDir: BASE
+        })
+      : null
+
+  const systemPrompt = `${systemPromptBase}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
+
+  const integracoesParaCriar =
+    estadoFicha.estado === 'ok' && planoAcessos
+      ? {
+          politica: estadoFicha.politica,
+          ferramentasVercel: planoAcessos.ferramentasVercel,
+          publicarBranch: planoAcessos.publicarBranch,
+          caminhoContaEnv: join(home, 'acessos', '_contas', `${estadoFicha.politica.conta}.env`)
+        }
+      : undefined
+
   observarSentinela(ARQUIVO_INTERROMPER)
 
   // O reforço do item 3 (ver `criarRastreadorDeCompactacao`, acima).
@@ -846,7 +918,8 @@ export async function main({
     avisar,
     recadoPendente,
     contextoFoiPodado: rastreadorCompactacao.contextoFoiPodado,
-    ...(custoDaConducaoUsd ? { custoDaConducaoUsd } : {})
+    ...(custoDaConducaoUsd ? { custoDaConducaoUsd } : {}),
+    ...(integracoesParaCriar ? { integracoes: integracoesParaCriar } : {})
   })
 
   // Só o ciclo de atividade (§A da 8.4b): a arquiteta NÃO edita arquivo nem
@@ -857,7 +930,12 @@ export async function main({
   // com as três de leitura (`ferramentasPermitidas`, topo do arquivo) — o
   // MESMO mecanismo de fechar por nome, um degrau mais apertado. G.20 §7: em
   // consulta GERAL, nem essas três (não há projeto para elas lerem).
-  const permitidas = ferramentasPermitidas(modo, ehGeral)
+  // G.22 (fase 4/5): a lista fechada de sempre, MAIS o que a ficha liberou
+  // (`planoAcessos.permitidas` — já com o prefixo completo, `mcp__github__…`/
+  // `mcp__railway__…`/`mcp__arquiteta__…`). Sem ficha (ou ficha inválida/sem
+  // plano), `planoAcessos` é `null` e nada muda aqui — a mesma lista de
+  // sempre, do mesmo jeito que antes desta etapa.
+  const permitidas = [...ferramentasPermitidas(modo, ehGeral), ...(planoAcessos ? planoAcessos.permitidas : [])]
 
   // As embutidas que abrem SUBAGENTE, negadas pelo nome (§6.7).
   //
@@ -895,7 +973,11 @@ export async function main({
     options: {
       ...(modeloArg ? { model: modeloArg } : {}),
       ...(systemPrompt ? { systemPrompt } : {}),
-      mcpServers: { arquiteta: servidor },
+      // G.22 (fase 4/5): `github`/`railway` entram aqui SEM `env` nenhum — os
+      // wrappers (`ponte/integracoes/mcp-github.sh`/`mcp-railway.sh`) leem o
+      // `.env` da conta sozinhos; nenhum token passa pelo `mcpServers` do SDK
+      // (que vira argv/`--mcp-config` do processo, legível por `ps`).
+      mcpServers: { arquiteta: servidor, ...(planoAcessos ? planoAcessos.mcpServers : {}) },
       // Item 19 (ver o comentário de `JANELA_AUTOCOMPACT_ARQUITETA`, no topo
       // do arquivo, para a conta): liga a poda automática do SDK.
       settings: configCompactacao(),
@@ -918,15 +1000,20 @@ export async function main({
       // (a segunda e a terceira porta), `disallowedTools` é a primeira. G.20
       // §7: em consulta GERAL as três de leitura entram junto (nenhuma MCP
       // sobra — `permitidas` já está vazia, `ferramentasPermitidas` acima).
-      disallowedTools:
-        modo === 'consulta'
+      // G.22 (fase 4/5): `planoAcessos.negadas` some ao final dos dois ramos
+      // — as sempre-negadas de conta (§2.5 item 5) e o que a ficha não
+      // liberou neste nível, valendo nos dois modos (consulta e ciclo).
+      disallowedTools: [
+        ...(modo === 'consulta'
           ? [
               ...subagentes,
               ...(ehGeral ? [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO] : FERRAMENTAS_DO_CICLO).map(
                 (n) => `mcp__arquiteta__${n}`
               )
             ]
-          : subagentes,
+          : subagentes),
+        ...(planoAcessos ? planoAcessos.negadas : [])
+      ],
       allowedTools: permitidas,
       permissionMode: 'default',
       canUseTool,

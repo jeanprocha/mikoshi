@@ -24,6 +24,7 @@
     "test:risco": "node scripts/testar-risco.mjs",
     "test:ferramentas": "node scripts/verificar-ferramentas.mjs",
     "test:permitidas": "node scripts/verificar-permitidas.mjs",
+    "test:acessos": "node scripts/testar-acessos.mjs",
     "test:persona": "node scripts/testar-persona.mjs",
     "test:persona-migrador": "node scripts/testar-persona-migrador.mjs",
     "test:ambientes": "node scripts/testar-ambientes.mjs",

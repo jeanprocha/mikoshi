@@ -641,6 +641,161 @@ await verificar(
   }
 )
 
+// ---------------------------------------------------------------------- 10
+await verificar(
+  'G.22 (fase 4/5) — (a) sem ficha (lerFicha devolve ausente): 17 ferramentas, mcpServers só arquiteta, disallowedTools igual ao de hoje',
+  async () => {
+    const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-sem-ficha'), msgResult('s-sem-ficha')])
+    await main({
+      pedido: 'conduza a atividade',
+      mensagemJean: 'conduza a atividade',
+      projeto: { apelido: 'dkt', pasta: '/home/jean/dkt', host: 'vps-teste' },
+      home: '/home/jean',
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null, lerFicha: null, planoDeIntegracoes: null },
+      contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+      lerFicha: () => ({ estado: 'ausente' }),
+      sair: () => {}
+    })
+    const options = optionsCapturadas()
+    assert(options.allowedTools.length === 17, `esperava 17, veio ${options.allowedTools.length}`)
+    assert(
+      Object.keys(options.mcpServers).length === 1 && options.mcpServers.arquiteta,
+      `mcpServers deveria ter só arquiteta, veio ${JSON.stringify(Object.keys(options.mcpServers))}`
+    )
+    assert(
+      options.disallowedTools.length === 2 &&
+        options.disallowedTools.includes('Agent') &&
+        options.disallowedTools.includes('Task'),
+      `disallowedTools deveria ser só os subagentes (igual a antes desta etapa), veio ${JSON.stringify(options.disallowedTools)}`
+    )
+    assert(!options.systemPrompt.includes('ACESSOS DESTE PROJETO'), 'sem ficha, systemPrompt não deveria ganhar o bloco de acessos')
+  }
+)
+
+// ---------------------------------------------------------------------- 11
+await verificar(
+  'G.22 (fase 4/5) — (b) ficha ctrl-e total/autonomo/criar: mcpServers com github/railway sem env, allowedTools com merge/publicar_branch/vercel_redeploy, disallowedTools com push_files/list_variables, systemPrompt com ACESSOS DESTE PROJETO',
+  async () => {
+    const { criarFerramentasArquiteta: criarFerramentasReal, planoDeIntegracoes: planoDeIntegracoesReal } = await import(
+      pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
+    )
+    const documento = '```json\n{"tipo":"pessoal","conta":"pessoal","integracoes":{"github":{"nivel":"total"},"vercel":{"nivel":"total","projetos":["ctrle2-web"]},"railway":{"nivel":"total","projetos":["ctrle2-campo"]}},"deploy":"autonomo","criar":true}\n```'
+    const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-ficha-total'), msgResult('s-ficha-total')])
+    await main({
+      pedido: 'conduza a atividade',
+      mensagemJean: 'conduza a atividade',
+      projeto: { apelido: 'ctrle2', pasta: '/home/jean/projetos/ctrle2', host: 'vps-teste' },
+      home: '/home/jean',
+      queryFn,
+      ferramentas: { criar: criarFerramentasReal, estimarCustoUsd: null, planoDeIntegracoes: planoDeIntegracoesReal },
+      contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+      lerFicha: (home, apelido) => {
+        assert(home === '/home/jean' && apelido === 'ctrle2', 'lerFicha deveria receber home/apelido certos')
+        return { estado: 'ok', politica: JSON.parse(documento.match(/```json\n([\s\S]*)\n```/)[1]), documento }
+      },
+      sair: () => {}
+    })
+    const options = optionsCapturadas()
+    assert(options.mcpServers.github, 'deveria ter mcpServers.github')
+    assert(!('env' in options.mcpServers.github), 'mcpServers.github não deveria ter "env"')
+    assert(options.mcpServers.railway, 'deveria ter mcpServers.railway')
+    assert(!('env' in options.mcpServers.railway), 'mcpServers.railway não deveria ter "env"')
+    assert(options.allowedTools.includes('mcp__github__merge_pull_request'), 'allowedTools deveria incluir merge_pull_request')
+    assert(options.allowedTools.includes('mcp__arquiteta__publicar_branch'), 'allowedTools deveria incluir publicar_branch')
+    assert(options.allowedTools.includes('mcp__arquiteta__vercel_redeploy'), 'allowedTools deveria incluir vercel_redeploy')
+    assert(!options.allowedTools.includes('mcp__github__push_files'), 'allowedTools NÃO deveria incluir push_files')
+    assert(!options.allowedTools.includes('mcp__railway__list_variables'), 'allowedTools NÃO deveria incluir list_variables')
+    assert(options.disallowedTools.includes('mcp__github__push_files'), 'disallowedTools deveria incluir push_files')
+    assert(options.disallowedTools.includes('mcp__railway__list_variables'), 'disallowedTools deveria incluir list_variables')
+    assert(options.systemPrompt.includes('ACESSOS DESTE PROJETO'), 'systemPrompt deveria carregar o bloco de acessos')
+  }
+)
+
+// ---------------------------------------------------------------------- 12
+await verificar(
+  'G.22 (fase 4/5) — (c) consulta com a mesma ficha total: só leitura',
+  async () => {
+    const { criarFerramentasArquiteta: criarFerramentasReal, planoDeIntegracoes: planoDeIntegracoesReal } = await import(
+      pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
+    )
+    const politica = {
+      tipo: 'pessoal',
+      conta: 'pessoal',
+      integracoes: {
+        github: { nivel: 'total' },
+        vercel: { nivel: 'total', projetos: ['ctrle2-web'] },
+        railway: { nivel: 'total', projetos: ['ctrle2-campo'] }
+      },
+      deploy: 'autonomo',
+      criar: true
+    }
+    const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-consulta-ficha'), msgResult('s-consulta-ficha')])
+    await main({
+      pedido: 'qual o estado do deploy?',
+      mensagemJean: 'qual o estado do deploy?',
+      projeto: { apelido: 'ctrle2', pasta: '/home/jean/projetos/ctrle2', host: 'vps-teste' },
+      home: '/home/jean',
+      modo: 'consulta',
+      queryFn,
+      ferramentas: { criar: criarFerramentasReal, estimarCustoUsd: null, planoDeIntegracoes: planoDeIntegracoesReal },
+      contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+      lerFicha: () => ({ estado: 'ok', politica, documento: 'a ficha' }),
+      sair: () => {}
+    })
+    const options = optionsCapturadas()
+    assert(!options.allowedTools.includes('mcp__github__merge_pull_request'), 'consulta NUNCA libera merge')
+    assert(!options.allowedTools.includes('mcp__arquiteta__publicar_branch'), 'consulta NUNCA libera publicar_branch')
+    assert(!options.allowedTools.includes('mcp__railway__deploy'), 'consulta NUNCA libera deploy')
+    assert(options.allowedTools.includes('mcp__github__get_me'), 'consulta continua liberando leitura')
+  }
+)
+
+// ---------------------------------------------------------------------- 13
+await verificar('G.22 (fase 4/5) — (d) consulta geral: [] como hoje', async () => {
+  const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-geral'), msgResult('s-geral')])
+  await main({
+    pedido: 'como você trabalha?',
+    mensagemJean: 'como você trabalha?',
+    projeto: { apelido: 'geral', pasta: '$HOME', host: 'vps-teste' },
+    home: '/home/jean',
+    modo: 'consulta',
+    queryFn,
+    ferramentas: { criar: () => ({}), estimarCustoUsd: null, lerFicha: null, planoDeIntegracoes: null },
+    contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+    sair: () => {}
+  })
+  const options = optionsCapturadas()
+  assert(options.allowedTools.length === 0, `consulta geral deveria continuar com allowedTools vazio, veio ${JSON.stringify(options.allowedTools)}`)
+})
+
+// ---------------------------------------------------------------------- 14
+await verificar('G.22 (fase 4/5) — (e) ficha inválida: igual a (a) + evento de aviso', async () => {
+  const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-ficha-invalida'), msgResult('s-ficha-invalida')])
+  const linhas = await capturarStdout(async () => {
+    await main({
+      pedido: 'conduza a atividade',
+      mensagemJean: 'conduza a atividade',
+      projeto: { apelido: 'ctrle2', pasta: '/home/jean/projetos/ctrle2', host: 'vps-teste' },
+      home: '/home/jean',
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null, lerFicha: null, planoDeIntegracoes: null },
+      contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+      lerFicha: () => ({ estado: 'invalida', motivo: 'nível inválido em integracoes.github.nivel' }),
+      sair: () => {}
+    })
+  })
+  const options = optionsCapturadas()
+  assert(options.allowedTools.length === 17, `esperava 17 (igual a sem ficha), veio ${options.allowedTools.length}`)
+  assert(
+    Object.keys(options.mcpServers).length === 1 && options.mcpServers.arquiteta,
+    'mcpServers deveria ter só arquiteta (ficha inválida = sem integração nenhuma)'
+  )
+  const avisos = linhas.filter((l) => l.event === 'aviso')
+  assert(avisos.length === 1, `esperava 1 evento de aviso, veio ${avisos.length}: ${JSON.stringify(linhas)}`)
+  assert(avisos[0].texto.includes('nível inválido'), `o aviso deveria citar o motivo, veio: ${JSON.stringify(avisos[0])}`)
+})
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 if (falhou > 0) {

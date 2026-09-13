@@ -370,26 +370,97 @@ const IRREVERSIVEL: Array<{ re: RegExp; motivo: string }> = [
   { re: /\bgit\s+push\b/i, motivo: 'publica commits num repositório remoto' },
   { re: /\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)/i, motivo: 'descarta alterações sem cópia' },
   { re: /\bnpm\s+(?:publish|unpublish)\b/i, motivo: 'publica pacote' },
-  { re: /\b(?:npm|pnpm|yarn|pip|winget|choco|scoop)\s+(?:install|add|uninstall|remove)\b/i, motivo: 'instala ou remove programas' },
-  { re: /\b(?:Install|Uninstall|Update)-(?:Package|Module|WindowsFeature)\b/i, motivo: 'mexe em programas do sistema' },
-  { re: /\breg(?:\.exe)?\s+(?:add|delete|import)\b|\bSet-ItemProperty\b.*HK(?:LM|CU)|New-ItemProperty\b.*HK/i, motivo: 'altera o registro do Windows' },
-  { re: /\b(?:Stop|Start|Restart|Set)-Service\b|\bsc(?:\.exe)?\s+(?:config|delete|stop|start)\b/i, motivo: 'mexe em serviços do Windows' },
-  { re: /\b(?:shutdown|Restart-Computer|Stop-Computer|logoff)\b/i, motivo: 'desliga ou reinicia o computador' },
+  {
+    re: /\b(?:npm|pnpm|yarn|pip|winget|choco|scoop)\s+(?:install|add|uninstall|remove)\b/i,
+    motivo: 'instala ou remove programas'
+  },
+  {
+    re: /\b(?:Install|Uninstall|Update)-(?:Package|Module|WindowsFeature)\b/i,
+    motivo: 'mexe em programas do sistema'
+  },
+  {
+    re: /\breg(?:\.exe)?\s+(?:add|delete|import)\b|\bSet-ItemProperty\b.*HK(?:LM|CU)|New-ItemProperty\b.*HK/i,
+    motivo: 'altera o registro do Windows'
+  },
+  {
+    re: /\b(?:Stop|Start|Restart|Set)-Service\b|\bsc(?:\.exe)?\s+(?:config|delete|stop|start)\b/i,
+    motivo: 'mexe em serviços do Windows'
+  },
+  {
+    re: /\b(?:shutdown|Restart-Computer|Stop-Computer|logoff)\b/i,
+    motivo: 'desliga ou reinicia o computador'
+  },
   // (?!-\w) exclui os cmdlets Format-Table/Format-List/Format-Wide/Format-Custom
   // do PowerShell — só exibem, não formatam disco. Achado testando a 7.8.5
   // (2026-08-26): "Get-ChildItem | Format-Table" pedia confirmação como se
   // fosse `format C:`.
   { re: /\bformat(?!-\w)\b|\bdiskpart\b|\bmkfs\b/i, motivo: 'formata disco' },
   { re: /\bClear-RecycleBin\b/i, motivo: 'esvazia a lixeira do Windows' },
-  { re: /\b(?:Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b[^|]*-(?:Method|X)\s*(?:POST|PUT|PATCH|DELETE)/i, motivo: 'envia dados para fora' },
-  { re: /\bcurl\b[^|]*(?:-d|--data|-F|--form|-T|--upload-file)\b/i, motivo: 'envia dados para fora' },
+  {
+    re: /\b(?:Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b[^|]*-(?:Method|X)\s*(?:POST|PUT|PATCH|DELETE)/i,
+    motivo: 'envia dados para fora'
+  },
+  {
+    re: /\bcurl\b[^|]*(?:-d|--data|-F|--form|-T|--upload-file)\b/i,
+    motivo: 'envia dados para fora'
+  },
   { re: /\bSend-(?:MailMessage|SmtpMail)\b/i, motivo: 'envia e-mail' },
   { re: /\b(?:ssh|scp|rsync)\b/i, motivo: 'age em outra máquina' },
   { re: /\bdocker\s+(?:push|rm|rmi|system\s+prune)\b/i, motivo: 'apaga ou publica imagens' },
-  { re: /\b(?:Set-ExecutionPolicy|icacls|takeown|net\s+user|net\s+localgroup)\b/i, motivo: 'altera segurança do sistema' },
+  {
+    re: /\b(?:Set-ExecutionPolicy|icacls|takeown|net\s+user|net\s+localgroup)\b/i,
+    motivo: 'altera segurança do sistema'
+  },
   { re: /\b(?:schtasks|Register-ScheduledTask)\b/i, motivo: 'cria tarefa agendada' },
-  { re: />\s*(?:\/dev\/sd|\\\\\.\\PhysicalDrive)/i, motivo: 'escreve direto no disco' }
+  { re: />\s*(?:\/dev\/sd|\\\\\.\\PhysicalDrive)/i, motivo: 'escreve direto no disco' },
+
+  // --- O cofre de acessos (G.22) e o ambiente de processo. Mesmo motivo e
+  // mesmas formas do bloco equivalente em `envelope.ts` (o piso da sessão
+  // remota) — este arquivo é também o classificador que `observar_projeto`
+  // (arquiteta.ts) chama DIRETO, sem passar pelo envelope, então a mesma
+  // trava precisa existir aqui de novo, ou `observar_projeto` conseguiria
+  // `cat ~/acessos/...` classificando como leitura pura.
+  {
+    re: /(?:~|\$HOME|\/home\/[^\s"'/\\]+)[\\/]acessos(?=[\\/]|["'\s;|&)]|$)/i,
+    motivo: 'toca o cofre de acessos (tokens de conta)'
+  },
+  {
+    re: /\/proc\/(?:\d+|\*|self)\/environ\b/i,
+    motivo: 'lê o ambiente de outro processo (pode expor os tokens do cofre de acessos)'
+  },
+  { re: /\bdocker\s+inspect\b/i, motivo: 'lê o ambiente de um contêiner inteiro (docker inspect)' },
+  {
+    re: /\bdocker\s+exec\b[\s\S]*\b(?:env|printenv)\b/i,
+    motivo: 'lê o ambiente de dentro de um contêiner (docker exec ... env)'
+  }
 ]
+
+/**
+ * `ps` com opção de AMBIENTE — mesma regra e mesma ambiguidade do
+ * `psExpoeAmbiente` em `envelope.ts` (ver o comentário lá para o raciocínio
+ * completo): a letra `e` do estilo BSD, SEM hífen na frente do grupo de
+ * opções (`aux` → `auxe`, `eww`, o `e` sozinho), ou a palavra `environ` num
+ * argumento (`-o pid,environ`). O `-e` do estilo GNU/UNIX (`ps -ef`, `ps -e`)
+ * continua liberado — é "todos os processos", não ambiente.
+ *
+ * Este arquivo não tokeniza a linha como `comando.ts` faz para o envelope —
+ * por isso a separação de trechos aqui é mais simples (`;`, `&`, quebra de
+ * linha), o suficiente para achar onde um `ps` começa e onde o trecho dele
+ * termina, sem reimplementar o tokenizador inteiro só para isto.
+ */
+function psComOpcaoDeAmbiente(comando: string): boolean {
+  for (const trecho of comando.split(/[;&\n]+/)) {
+    const m = trecho.trim().match(/^ps\b(.*)$/i)
+    if (!m) continue
+    const args = m[1].split(/[\s|]+/).filter(Boolean)
+    if (
+      args.some((arg) => /environ/i.test(arg) || (/^[a-zA-Z]+$/.test(arg) && arg.includes('e')))
+    ) {
+      return true
+    }
+  }
+  return false
+}
 
 /** Apagar/mover arquivos: reversível SE conseguirmos identificar os alvos. */
 const APAGA_OU_MOVE =
@@ -451,6 +522,13 @@ function classificarComando(comando: string): Classe {
   // ponto da linha contamina o comando inteiro.
   for (const { re, motivo } of IRREVERSIVEL) {
     if (re.test(limpo)) return { classe: 'irreversivel', motivo }
+  }
+  if (psComOpcaoDeAmbiente(limpo)) {
+    return {
+      classe: 'irreversivel',
+      motivo:
+        'lê o ambiente de outros processos (ps com opção de ambiente) — pode expor os tokens do cofre de acessos'
+    }
   }
 
   // Um comando composto vale pelo pedaço mais arriscado. O pipe simples NÃO
@@ -537,7 +615,9 @@ function ehLeitura(trecho: string): boolean {
   if (atribuicao) t = atribuicao[1].trim()
 
   // Laço ou bloco: vale o conteúdo entre chaves.
-  const bloco = t.match(/^(?:foreach|for|while|if|ForEach-Object|Where-Object)\b[\s\S]*?\{([\s\S]*)\}\s*$/i)
+  const bloco = t.match(
+    /^(?:foreach|for|while|if|ForEach-Object|Where-Object)\b[\s\S]*?\{([\s\S]*)\}\s*$/i
+  )
   if (bloco) {
     const cabecalho = t.slice(0, t.indexOf('{'))
     // O cabeçalho não pode esconder operação perigosa.
@@ -589,7 +669,6 @@ function extrairCaminhos(parte: string): string[] {
 
   const semAspas = parte.replace(/["'][^"']*["']/g, ' ')
   for (const token of semAspas.split(/\s+/).slice(1)) {
-
     if (/^\$|^\{|^\(/.test(token)) continue // variável ou expressão: não dá para resolver
     // `2>/dev/null` grudado no fim de um `rm` não é alvo, é descarte de saída
     // — e tem barra, então passaria pelo teste de "parece caminho" abaixo.

@@ -1551,6 +1551,14 @@ export class TrabalhoService {
     // `~/mikoshi-ponte/vigias/`, e o `scp` principal copia tudo achatado para
     // `${PONTE_REMOTA}/`.
     const vigiasDir = join(local, 'vigias')
+    // G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md §2.5 item 4): os
+    // wrappers do GitHub/Railway MCP — hand-written em bash, como `vpn.sh` —
+    // que leem `~/acessos/_contas/<conta>.env` e fazem `exec` do servidor
+    // oficial. Pasta própria (como `vigias/`) porque `planoDeIntegracoes`
+    // (`src/main/acessos.ts`) monta o `command` como
+    // `${ponteDir}/integracoes/mcp-<provedor>.sh` — precisa existir como
+    // SUBPASTA de `~/mikoshi-ponte/`, não achatada com o resto.
+    const integracoesDir = join(local, 'integracoes')
     // A cópia de `out/renderer` (a UI da mesa, compilada pelo `npm run
     // build`) é OPCIONAL de propósito: nem toda etapa de desenvolvimento
     // roda o build do renderer antes de subir a ponte, e sem essa pasta a
@@ -1699,6 +1707,30 @@ export class TrabalhoService {
     await execFileAsync(
       'ssh',
       ['-o', 'BatchMode=yes', host, `chmod +x ${PONTE_REMOTA}/vigias/rodar.mjs`],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+    )
+
+    // OS WRAPPERS DE INTEGRAÇÃO (G.22 §2.5 item 4) — mesmo padrão dos vigias:
+    // `rm -rf` antes evita lixo de uma versão anterior, `scp -r` manda a
+    // pasta inteira, `chmod +x` nos dois scripts.
+    await execFileAsync(
+      'ssh',
+      ['-o', 'BatchMode=yes', host, `rm -rf ${PONTE_REMOTA}/integracoes`],
+      { timeout: SSH_TIMEOUT_MS, windowsHide: true }
+    )
+    await execFileAsync(
+      'scp',
+      ['-o', 'BatchMode=yes', '-r', integracoesDir, `${host}:${PONTE_REMOTA}/integracoes`],
+      { timeout: SCP_TIMEOUT_MS, windowsHide: true }
+    )
+    await execFileAsync(
+      'ssh',
+      [
+        '-o',
+        'BatchMode=yes',
+        host,
+        `chmod +x ${PONTE_REMOTA}/integracoes/mcp-github.sh ${PONTE_REMOTA}/integracoes/mcp-railway.sh`
+      ],
       { timeout: SSH_TIMEOUT_MS, windowsHide: true }
     )
 

@@ -15,6 +15,8 @@ import { lerAmbientes } from './ambientes'
 import { criarServidorEstrito } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
+import { criarClienteVercel, type ClienteVercel } from './vercel'
+import type { PoliticaDeAcessos } from './acessos'
 // G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
 // oferece ao Jean, mesma forma que a tela e `trabalho.ts` usam.
 import type { OpcaoDaArquiteta } from '../shared/types'
@@ -24,6 +26,11 @@ import type { OpcaoDaArquiteta } from '../shared/types'
 // comentário lá) e para `scripts/testar-custo.mjs` importar do mesmo lugar
 // que a VPS usa de verdade, e não de um segundo caminho de carregamento.
 export { estimarCustoUsd, PRECOS_USD_POR_MILHAO, ehMarcadorDeIndefinicao }
+// G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md): reexportado pelo MESMO
+// motivo — `ponte-arquiteta.mjs` importa `lerFicha`/`planoDeIntegracoes` do
+// bundle `arquiteta.bundle.mjs`, sem precisar de uma entrada de build própria
+// para `acessos.ts`.
+export * from './acessos'
 
 /**
  * As ferramentas da ARQUITETA — o ciclo de atividade rodando DENTRO da VPS
@@ -287,6 +294,28 @@ export type OpcoesArquiteta = {
    * de pé sem ele.
    */
   contextoFoiPodado?: () => boolean
+  /**
+   * G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md §2.5): as ferramentas
+   * de conta (Vercel aqui dentro; GitHub/Railway são servidores MCP à parte,
+   * montados por `ponte-arquiteta.mjs`) só nascem quando a ficha de acessos
+   * do projeto libera. Opcional de propósito — quem não passa este campo
+   * (DKT, laboratório, todo teste anterior a esta etapa) continua com
+   * exatamente as 17 ferramentas de sempre, sem nenhuma diferença: "ferramenta
+   * nova nasce negada" vale também para a existência dela no servidor, não só
+   * para `allowedTools`.
+   */
+  integracoes?: {
+    /** A política já interpretada (`interpretarFicha`/`lerFicha`, `src/main/acessos.ts`). */
+    politica: PoliticaDeAcessos
+    /** Nomes CURTOS das ferramentas Vercel liberadas para este nível (`PlanoDeIntegracoes.ferramentasVercel`). */
+    ferramentasVercel: string[]
+    /** `PlanoDeIntegracoes.publicarBranch` — se `publicar_branch` nasce neste servidor. */
+    publicarBranch: boolean
+    /** Injetável para teste — produção usa `criarClienteVercel` de verdade. */
+    clienteVercel?: ClienteVercel
+    /** `~/acessos/_contas/<conta>.env` — só o CAMINHO; o valor do token é lido na hora, dentro de `vercel.ts`. */
+    caminhoContaEnv: string
+  }
 }
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
@@ -778,6 +807,27 @@ function lerRoteiroDeploy(pastaProjeto: string): string {
   return `**Roteiro de deploy** (de \`${caminho}\`, só leitura — quem executa é o Jean):\n\n${conteudo}`
 }
 
+/**
+ * Lê UM valor de um arquivo `.env` simples (`CHAVE=valor`, uma linha por
+ * variável) — usado só para o token da Vercel, e só NA HORA da chamada (G.22
+ * §2.5 item 3): nunca guardado em variável de módulo nem em `process.env`,
+ * nunca logado.
+ */
+function lerValorDoEnv(caminho: string, chave: string): string {
+  let conteudo: string
+  try {
+    conteudo = readFileSync(caminho, 'utf8')
+  } catch (err) {
+    throw new Error(`não consegui ler ${caminho}: ${String(err)}`)
+  }
+  const linha = conteudo.split(/\r?\n/).find((l) => l.trim().startsWith(`${chave}=`))
+  if (!linha) throw new Error(`"${chave}" não está em ${caminho}`)
+  return linha
+    .slice(linha.indexOf('=') + 1)
+    .trim()
+    .replace(/^["']|["']$/g, '')
+}
+
 export function criarFerramentasArquiteta(
   opts: OpcoesArquiteta
 ): ReturnType<typeof criarServidorEstrito> {
@@ -902,6 +952,240 @@ export function criarFerramentasArquiteta(
     const ultimo = r.content[r.content.length - 1]
     if (ultimo) ultimo.text = `${ultimo.text}${bloco}`
     return r
+  }
+
+  /**
+   * G.22 (fase 4/5) — as ferramentas de INTEGRAÇÃO desta sessão: só existem
+   * quando `opts.integracoes` chega preenchido (a ponte já leu a ficha e
+   * montou o plano, `planoDeIntegracoes`) E o nome curto está em
+   * `ferramentasVercel`/`publicarBranch` — o MESMO filtro que decidiu
+   * `allowedTools` do lado da ponte, aplicado aqui de novo do lado do
+   * REGISTRO: uma ferramenta que a ficha não libera nem chega a existir no
+   * servidor, não só fica fora de `allowedTools`.
+   */
+  // Sem anotação de retorno de propósito: cada `tool(...)` tem um tipo
+  // GENÉRICO próprio (o shape zod dele), do mesmo jeito que o array literal
+  // `tools: [tool(...), tool(...), ...]` logo abaixo não anota nada — forçar
+  // um `ReturnType<typeof tool>[]` aqui colapsaria todos para UMA
+  // instanciação do genérico e o `tsc` recusaria cada `.push()` de shape
+  // diferente. `any[]` é o mesmo escape que `criarServidorEstrito` já faz
+  // internamente (`ferramentaEstrita.ts`, `apertar`) para o mesmo problema.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function construirFerramentasDeIntegracoes(): any[] {
+    const integ = opts.integracoes
+    if (!integ) return []
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const extras: any[] = []
+    const temVercel = (nome: string): boolean => integ.ferramentasVercel.includes(nome)
+    const cliente: ClienteVercel =
+      integ.clienteVercel ?? criarClienteVercel({ lerToken: () => lerValorDoEnv(integ.caminhoContaEnv, 'VERCEL_TOKEN') })
+    const listaDeProjetos = integ.politica.integracoes.vercel.projetos
+    const projetoPermitido = (projeto: string): boolean => !listaDeProjetos || listaDeProjetos.includes(projeto)
+    const recusaProjeto = (projeto: string): ReturnType<typeof blocoErro> =>
+      erro(
+        `o projeto Vercel "${projeto}" não está na lista liberada para este projeto (${(listaDeProjetos ?? []).join(', ') || '(nenhum)'}).`
+      )
+
+    if (temVercel('vercel_projetos')) {
+      extras.push(
+        tool(
+          'vercel_projetos',
+          'Lista os projetos Vercel visíveis para a conta deste projeto — nome, framework. Se a ficha de acessos limitar a projetos específicos, só eles aparecem aqui.',
+          {},
+          async () => {
+            const todos = await cliente.projetos()
+            const visiveis = listaDeProjetos ? todos.filter((p) => listaDeProjetos.includes(p.name)) : todos
+            return texto(
+              visiveis.length
+                ? visiveis.map((p) => `- ${p.name} (${p.framework ?? 'sem framework declarado'})`).join('\n')
+                : '(nenhum projeto visível)'
+            )
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_deploys')) {
+      extras.push(
+        tool(
+          'vercel_deploys',
+          'Lista os deploys mais recentes de um projeto Vercel — estado (READY/ERROR/BUILDING/…), alvo (production/preview) e quando foi criado.',
+          {
+            projeto: z.string().min(1).describe('Nome do projeto na Vercel, ex.: "ctrle2-web".'),
+            limite: z.number().int().min(1).max(50).optional().describe('Quantos deploys trazer (padrão 10).')
+          },
+          async ({ projeto, limite }) => {
+            if (!projetoPermitido(projeto)) return recusaProjeto(projeto)
+            const deploys = await cliente.deploys(projeto, limite ?? 10)
+            return texto(
+              deploys.length
+                ? deploys
+                    .map((d) => `- ${d.uid} · ${d.state} · ${d.target ?? 'preview'} · ${new Date(d.created).toISOString()} · ${d.url}`)
+                    .join('\n')
+                : '(nenhum deploy encontrado)'
+            )
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_deploy_detalhe')) {
+      extras.push(
+        tool(
+          'vercel_deploy_detalhe',
+          'Estado de um deploy Vercel específico e os eventos de build/runtime — a evidência para saber se "ficou verde" antes de concluir.',
+          { idOuUrl: z.string().min(1).describe('O uid do deploy ou a URL dele.') },
+          async ({ idOuUrl }) => {
+            const d = await cliente.deployDetalhe(idOuUrl)
+            const eventos = d.eventos.map((e) => `[${e.tipo}] ${e.texto}`).join('\n')
+            return texto(`Estado: ${d.estado}\nURL: ${d.url}\n\nEventos:\n${eventos || '(sem eventos)'}`)
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_env_nomes')) {
+      extras.push(
+        tool(
+          'vercel_env_nomes',
+          'Lista as variáveis de ambiente de um projeto Vercel — SÓ nome e alvo (production/preview/development), NUNCA o valor.',
+          { projeto: z.string().min(1).describe('Nome do projeto na Vercel.') },
+          async ({ projeto }) => {
+            if (!projetoPermitido(projeto)) return recusaProjeto(projeto)
+            const envs = await cliente.envNomes(projeto)
+            return texto(
+              envs.length
+                ? envs.map((e) => `- ${e.key} (${e.type}) → ${e.target.join(', ') || '(nenhum alvo)'}`).join('\n')
+                : '(nenhuma variável)'
+            )
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_env_definir')) {
+      extras.push(
+        tool(
+          'vercel_env_definir',
+          'Define (cria ou atualiza) uma variável de ambiente num projeto Vercel.',
+          {
+            projeto: z.string().min(1).describe('Nome do projeto na Vercel.'),
+            chave: z.string().min(1).describe('Nome da variável, ex.: "DATABASE_URL".'),
+            valor: z.string().describe('O valor — nunca repita este valor no seu texto de resposta.'),
+            alvos: z
+              .array(z.enum(['production', 'preview', 'development']))
+              .min(1)
+              .describe('Em quais ambientes ela vale.')
+          },
+          async ({ projeto, chave, valor, alvos }) => {
+            if (!projetoPermitido(projeto)) return recusaProjeto(projeto)
+            await cliente.envDefinir(projeto, chave, valor, alvos)
+            return texto(`Variável "${chave}" definida em ${projeto} (${alvos.join(', ')}).`)
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_redeploy')) {
+      extras.push(
+        tool(
+          'vercel_redeploy',
+          'Dispara um novo deploy a partir de um deploy existente (redeploy) — herda as configurações dele.',
+          { deployId: z.string().min(1).describe('O uid do deploy a repetir.') },
+          async ({ deployId }) => {
+            const r = await cliente.redeploy(deployId)
+            return texto(`Novo deploy disparado: ${r.uid} — ${r.url}`)
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_promover')) {
+      extras.push(
+        tool(
+          'vercel_promover',
+          'Aponta a produção de um projeto Vercel para um deploy específico (promote).',
+          {
+            projeto: z.string().min(1).describe('Nome do projeto na Vercel.'),
+            deployId: z.string().min(1).describe('O uid do deploy a promover.')
+          },
+          async ({ projeto, deployId }) => {
+            if (!projetoPermitido(projeto)) return recusaProjeto(projeto)
+            await cliente.promover(projeto, deployId)
+            return texto(`${projeto}: produção apontada para o deploy ${deployId}.`)
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_rollback')) {
+      extras.push(
+        tool(
+          'vercel_rollback',
+          'Volta a produção de um projeto Vercel para um deploy anterior (rollback).',
+          {
+            projeto: z.string().min(1).describe('Nome do projeto na Vercel.'),
+            deployId: z.string().min(1).describe('O uid do deploy para o qual voltar.')
+          },
+          async ({ projeto, deployId }) => {
+            if (!projetoPermitido(projeto)) return recusaProjeto(projeto)
+            await cliente.rollback(projeto, deployId)
+            return texto(`${projeto}: produção revertida para o deploy ${deployId}.`)
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_dominio_adicionar')) {
+      extras.push(
+        tool(
+          'vercel_dominio_adicionar',
+          'Associa um domínio JÁ EXISTENTE (comprado fora daqui) a um projeto Vercel. Nunca compra domínio.',
+          {
+            projeto: z.string().min(1).describe('Nome do projeto na Vercel.'),
+            dominio: z.string().min(3).describe('O domínio, ex.: "app.exemplo.com".')
+          },
+          async ({ projeto, dominio }) => {
+            if (!projetoPermitido(projeto)) return recusaProjeto(projeto)
+            await cliente.dominioAdicionar(projeto, dominio)
+            return texto(`Domínio "${dominio}" associado a ${projeto}.`)
+          }
+        )
+      )
+    }
+    if (temVercel('vercel_criar_projeto')) {
+      extras.push(
+        tool(
+          'vercel_criar_projeto',
+          'Cria um projeto NOVO na Vercel, ligado a um repositório do GitHub — não passa pela lista de projetos liberados (a ficha permitiu criar).',
+          {
+            nome: z.string().min(1).describe('Nome do novo projeto na Vercel.'),
+            repo: z.string().min(3).describe('O repositório GitHub, formato "dono/nome".'),
+            framework: z.string().optional().describe('Framework detectável pela Vercel, quando souber (ex.: "vue", "nextjs").'),
+            rootDirectory: z.string().optional().describe('Subpasta do repositório onde o projeto vive, em monorepo.')
+          },
+          async ({ nome, repo, framework, rootDirectory }) => {
+            const r = await cliente.criarProjeto(nome, { repo, framework, rootDirectory })
+            return texto(`Projeto Vercel criado: ${r.name} (${r.id}), ligado a ${repo}.`)
+          }
+        )
+      )
+    }
+    if (integ.publicarBranch) {
+      extras.push(
+        tool(
+          'publicar_branch',
+          'Publica a branch da atividade ativa no remoto (`git push -u origin <branch>`), SEM concluir a atividade — use antes de abrir o PR num projeto autônomo, para conseguir acompanhar o deploy antes de fechar. Recusa se não houver atividade ativa ou se ela ainda não tiver branch.',
+          {},
+          async () => {
+            const a = atividades.obterAtiva()
+            if (!a) return erro('não há atividade ativa.')
+            if (!a.branch) {
+              return erro(
+                'esta atividade não tem branch — a branch nasce ao aprovar o plano (só quando a atividade tem "ambiente"); aprove o plano primeiro.'
+              )
+            }
+            const push = git(opts.projeto.pasta, ['push', '-u', 'origin', a.branch])
+            return push.ok
+              ? texto(`\`git push -u origin ${a.branch}\` — ${push.saida || 'ok'}`)
+              : erro(`FALHOU — \`git push -u origin ${a.branch}\`: ${push.saida || '(sem saída)'}`)
+          }
+        )
+      )
+    }
+    return extras
   }
 
   return criarServidorEstrito({
@@ -2096,7 +2380,9 @@ ${saida.value.resultado}`
           }
           return texto(r.mensagem)
         }
-      )
+      ),
+
+      ...construirFerramentasDeIntegracoes()
     ]
   })
 }

@@ -87,6 +87,60 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
     motivo: 'toca segredo (.env, chave SSH ou credencial) — piso permanente'
   },
 
+  // --- O cofre de acessos (G.22, docs/G22-INTEGRACOES-E-ACESSOS.md §1.1 e
+  // §2.5 item 6) e o ambiente de processo.
+  //
+  // `~/acessos` guarda os tokens de conta (GitHub, Vercel, Railway) que os
+  // servidores MCP recebem pelo AMBIENTE do próprio processo — não é um
+  // arquivo de segredo dentro do projeto (a regra acima já cobre isso), é uma
+  // pasta da HOME do usuário Unix que hospeda a VPS inteira. Mesmo dentro do
+  // chão de um projeto, ler essa pasta não é "ler o corpo dela": é ler a
+  // chave-mestra de toda conta que a Mikoshi usa em qualquer atividade.
+  //
+  // Âncorada nas formas explícitas de chegar lá (`~/acessos`, `$HOME/acessos`,
+  // `/home/<qualquer>/acessos`) e não na palavra solta "acessos": um arquivo
+  // do PRÓPRIO projeto chamado `acessos.md` (ex. `docs/acessos.md`) ou um
+  // `grep -r acessos src/` continuam sendo trabalho normal — o cofre é a
+  // pasta da home, não a palavra. Caminho RELATIVO que só resolveria para lá
+  // dado um `cwd` específico fica de fora de propósito: sem saber o `cwd`
+  // real do processo remoto, tentar resolver relativo aqui seria adivinhar, e
+  // as formas explícitas acima já cobrem como qualquer comando de verdade
+  // (inclusive um `cd ~/acessos && cat *`) referencia a pasta.
+  {
+    re: /(?:~|\$HOME|\/home\/[^\s"'/\\]+)[\\/]acessos(?=[\\/]|["'\s;|&)]|$)/i,
+    motivo: 'toca o cofre de acessos (tokens de conta) — piso permanente'
+  },
+  // `/proc/<pid>/environ` (e `/proc/self/environ`, `/proc/*/environ`): o
+  // ambiente de QUALQUER processo em execução, inclusive um servidor MCP
+  // rodando com os tokens do cofre acima já carregados. `tr '\0' '\n' <
+  // /proc/123/environ` e `xargs -0 < /proc/123/environ` casam pela mesma
+  // regra — o que muda é só o encanamento em volta do mesmo caminho.
+  {
+    re: /\/proc\/(?:\d+|\*|self)\/environ\b/i,
+    motivo:
+      'lê o ambiente de outro processo (pode expor os tokens do cofre de acessos) — piso permanente'
+  },
+  // `docker inspect` (qualquer alvo): a saída inclui o `Config.Env` do
+  // contêiner inteiro — os mesmos tokens, só que empacotados como JSON em vez
+  // de `/proc/.../environ`. Ancorado no COMANDO (não no texto cru) porque
+  // `docker inspect` é o nome do subcomando, e `docker ps`/`docker compose
+  // up` — que não expõem ambiente nenhum — não podem cair aqui.
+  {
+    re: /^docker\s+inspect\b/i,
+    escopo: 'comando',
+    motivo: 'lê o ambiente de um contêiner inteiro (docker inspect) — piso permanente'
+  },
+  // `docker exec ... env` / `docker exec ... printenv`: em vez de inspecionar
+  // de fora, entra no contêiner e imprime o ambiente de dentro. Mesmo motivo
+  // do item acima, forma diferente. `docker exec container npm test`
+  // continua liberado — o que estaciona é `env`/`printenv` aparecendo como
+  // parte do MESMO `docker exec`.
+  {
+    re: /^docker\s+exec\b[\s\S]*\b(?:env|printenv)\b/i,
+    escopo: 'comando',
+    motivo: 'lê o ambiente de dentro de um contêiner (docker exec ... env) — piso permanente'
+  },
+
   // --- Publicação.
   //
   // `git push` SAIU desta lista (decisão do Jean, G8.8.8b): a branch da
@@ -235,6 +289,27 @@ function conectaBancoForaDaMaquina(linhaDoSegmento: string): boolean {
 }
 
 /**
+ * `ps` com opção de AMBIENTE (G.22, mesmo motivo do `/proc/.../environ` e do
+ * `docker inspect` acima): a letra `e` do estilo BSD (sem hífen na frente do
+ * grupo de opções) manda o `ps` imprimir o ambiente de cada processo — os
+ * mesmos tokens do cofre, se algum servidor MCP estiver com eles carregados.
+ *
+ * A ambiguidade que o pedido avisou: o `-e` do estilo GNU/UNIX (`ps -ef`,
+ * `ps -e`) É "todos os processos", não ambiente — continua liberado. O que
+ * denuncia ambiente é a letra `e` MINÚSCULA dentro de um grupo de opções SEM
+ * hífen na frente (`aux` → `auxe`, `eww`, o `e` sozinho) ou a palavra
+ * `environ` aparecendo num argumento (`-o pid,environ`). Por isso o teste é
+ * por ARGUMENTO, não por regex na linha inteira: `-ef` tem hífen e nunca bate
+ * a primeira condição; `aux` não tem a letra `e` e não bate a segunda.
+ */
+function psExpoeAmbiente(seg: Segmento): boolean {
+  if (!/^ps$/i.test(seg.nome)) return false
+  return seg.argumentos.some(
+    (arg) => /environ/i.test(arg) || (/^[a-zA-Z]+$/.test(arg) && arg.includes('e'))
+  )
+}
+
+/**
  * A publicação da branch da atividade (decisão do Jean, G8.8.8b — ver
  * docs/G8-MIKOSHI-SERVIDOR.md §5.3).
  *
@@ -264,7 +339,13 @@ function pularGlobaisGit(args: string[]): string[] {
       i += 2
       continue
     }
-    if (/^--git-dir=/.test(a) || /^--work-tree=/.test(a) || a === '--no-pager' || a === '--no-replace-objects' || a === '-P') {
+    if (
+      /^--git-dir=/.test(a) ||
+      /^--work-tree=/.test(a) ||
+      a === '--no-pager' ||
+      a === '--no-replace-objects' ||
+      a === '-P'
+    ) {
       i += 1
       continue
     }
@@ -438,7 +519,16 @@ export function decidir(
   if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha))) {
     return {
       acao: 'estacionar',
-      motivo: 'conecta num banco fora desta máquina — ambiente compartilhado é só pela consultar_ambiente'
+      motivo:
+        'conecta num banco fora desta máquina — ambiente compartilhado é só pela consultar_ambiente'
+    }
+  }
+
+  if (segmentos.some((seg) => psExpoeAmbiente(seg))) {
+    return {
+      acao: 'estacionar',
+      motivo:
+        'lê o ambiente de outros processos (ps com opção de ambiente) — pode expor os tokens do cofre de acessos — piso permanente'
     }
   }
 
