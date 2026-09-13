@@ -338,7 +338,13 @@ function hookDoEnvelope() {
     if (!decidirLocalmente || entrada?.hook_event_name !== 'PreToolUse') return {}
     const toolName = entrada.tool_name
     const input = entrada.tool_input ?? {}
-    const decisao = decidirLocalmente(toolName, input, ctxDoEnvelope(input))
+    // `somenteLeitura: false` DE PROPÓSITO: o hook é para o piso e o chão, que
+    // precisam valer também para leitura. A trava "revisão só lê" continua no
+    // `canUseTool` — escrita nunca é aprovada sozinha pelo SDK, então ela
+    // sempre passa por lá. Aplicada aqui, ela usava a régua do `risco.ts`
+    // (bem mais estreita que "leitura") e negou `git log`, `grep` e
+    // `git worktree list` ao revisor (sub-atividade do ctrle2, 2026-09-13).
+    const decisao = decidirLocalmente(toolName, input, { ...ctxDoEnvelope(input), somenteLeitura: false })
     if (decisao.acao !== 'estacionar') return {}
     enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, via: 'hook', guardados: 0 })
     return {

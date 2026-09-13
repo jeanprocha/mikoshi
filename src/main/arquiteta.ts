@@ -788,9 +788,15 @@ function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | un
  */
 function comandosDeTesteDaAtividade(opts: OpcoesArquiteta, atividades: AtividadeService): readonly string[] {
   const a = atividades.obterAtiva()
-  if (!a?.ambiente) return []
+  if (!a) return []
   try {
-    return lerAmbientes(opts.projeto.pasta)[a.ambiente]?.comandosDeTeste ?? []
+    const ambientes = lerAmbientes(opts.projeto.pasta)
+    if (a.ambiente) return ambientes[a.ambiente]?.comandosDeTeste ?? []
+    // G.22 (2026-09-13): sem `ambiente` (sub-atividade, trabalho que não
+    // partiu de homologação/produção) a lista vinha vazia e o revisor da
+    // sub-atividade do ctrle2 teve o Pest recusado. Comando de teste é do
+    // PROJETO, não do ambiente — sem ambiente, vale a união dos declarados.
+    return [...new Set(Object.values(ambientes).flatMap((amb) => amb.comandosDeTeste ?? []))]
   } catch {
     return []
   }
