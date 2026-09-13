@@ -762,6 +762,24 @@ export function criarFerramentas(
           apelido: z.string().min(2).describe('Apelido do projeto (veja listar_projetos).')
         },
         async ({ apelido }) => {
+          // G.22 (2026-09-13): num turno SINTÉTICO (`[arquiteta:...]`, o aviso
+          // de "o Jean aprovou o plano"), o Haiku juntou o aviso com um
+          // "cancela essa chamada" de 14 minutos antes na mesma conversa e
+          // derrubou a arquiteta 3 s depois da aprovação. Interromper é
+          // decisão dele, dita NESTE turno: sem mensagem dele no turno
+          // (`ultimaMensagemDoJean()` vazia — ver index.ts), recusa.
+          if (!ultimaMensagemDoJean().trim()) {
+            log.write('interromper-recusado-sem-pedido', { apelido })
+            return {
+              content: [
+                {
+                  type: 'text' as const,
+                  text: `Recusado: este turno não veio de uma mensagem do Jean — interromper o trabalho no "${apelido}" só quando ele pedir agora. Nada foi interrompido.`
+                }
+              ],
+              isError: true
+            }
+          }
           const parou = trabalho.interromper(apelido)
           return {
             content: [
@@ -904,7 +922,12 @@ export function criarFerramentas(
               content: [
                 {
                   type: 'text' as const,
-                  text: `A arquiteta não está esperando resposta nenhuma em "${apelido}".`
+                  // G.22 (2026-09-13): "retoma a atividade" caiu aqui, e o
+                  // Haiku devolveu a pergunta ao Jean em vez de retomar —
+                  // quando há atividade viva, a saída certa vai escrita.
+                  text: trabalho.apelidosComAtividadeViva().includes(apelido)
+                    ? `A arquiteta não está esperando resposta nenhuma em "${apelido}" — mas há uma atividade viva lá. Se o Jean quer que ela CONTINUE (a sessão caiu, foi interrompida, parou no meio), isto não é responder: chame entregar_a_arquiteta com apelido "${apelido}" e o pedido "termine a atividade em andamento de onde parou".`
+                    : `A arquiteta não está esperando resposta nenhuma em "${apelido}".`
                 }
               ],
               isError: true
