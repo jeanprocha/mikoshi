@@ -2698,18 +2698,35 @@ ${aviso.texto}`,
     // --- A ilha (docs/G7.7-OVERLAY.md) — soLocal: não existe fora do Electron ---
     'janela:hover': (payload) => {
       const hover = payload === true
+      // docs/G20-AJUSTES-DE-INTERFACE.md §1.1: com a janela clique-através
+      // (`setIgnoreMouseEvents(true, { forward: true })`), o hover chega por
+      // um hook global mesmo com OUTRA janela por cima na pilha — a vitrine
+      // abre, mas ao ligar `hover=true` o clique real vai para quem estiver
+      // no topo. `alwaysOnTop` costuma se perder depois de alternar
+      // `setFocusable` (mesmo achado do G.13 §1). Medimos `noTopo` ANTES de
+      // reafirmar: se vier `false`, a causa está confirmada.
+      const noTopo = mainWindow?.isAlwaysOnTop() ?? null
+      if (hover) {
+        if (mainWindow && !mainWindow.isAlwaysOnTop()) {
+          mainWindow.setAlwaysOnTop(true)
+        }
+        mainWindow?.moveTop()
+      }
       mainWindow?.setIgnoreMouseEvents(!hover, { forward: true })
       // Só quando MUDA — o renderer manda isto a cada movimento do mouse
       // sobre a zona; logar todo disparo afogaria a auditoria sem dizer nada
       // que o valor anterior já não dissesse.
       if (hover !== ultimoHoverJanela) {
         ultimoHoverJanela = hover
-        auditoria.write('janela', { acao: 'hover', hover })
+        auditoria.write('janela', { acao: 'hover', hover, noTopo })
       }
     },
 
     'janela:focar-chat': () => {
       mainWindow?.setFocusable(true)
+      // docs/G20-AJUSTES-DE-INTERFACE.md §1.1: abrir o palco pela bandeja ou
+      // por Ctrl+Espaço também precisa reafirmar o topo da pilha.
+      mainWindow?.moveTop()
       mainWindow?.focus()
       auditoria.write('janela', {
         acao: 'focar-chat',
@@ -2730,9 +2747,16 @@ ${aviso.texto}`,
       // `setFocusable(false)`, é o que faz a vitrine continuar clicável da
       // segunda abertura em diante.
       mainWindow?.setIgnoreMouseEvents(true, { forward: true })
+      // docs/G20-AJUSTES-DE-INTERFACE.md §1.1: mesma reafirmação de
+      // `alwaysOnTop` do handler de hover — medida ANTES, para o diagnóstico.
+      const noTopo = mainWindow?.isAlwaysOnTop() ?? null
+      if (mainWindow && !mainWindow.isAlwaysOnTop()) {
+        mainWindow.setAlwaysOnTop(true)
+      }
       auditoria.write('janela', {
         acao: 'desfocar-chat',
-        focusable: mainWindow?.isFocusable() ?? null
+        focusable: mainWindow?.isFocusable() ?? null,
+        noTopo
       })
       pararAmostragemPalco()
     },

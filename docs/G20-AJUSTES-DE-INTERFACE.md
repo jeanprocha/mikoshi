@@ -17,6 +17,28 @@ Vocabulário (para não confundir): **fio** = a linha de 2px em repouso; **vitri
 
 **Status:** Feito (Sonnet, 2026-09-12). `Vitrine.tsx`: "o agora" virou uma linha (LED + rótulo + ferramenta + `· sem voz`), sem cabeçalho nem pin de modelo/esforço; `semNovidades` (`src/renderer/src/ilha/vitrineRegras.ts`, função pura) decide "sem novidades" (LED apagado + a chave, só) quando o rótulo é `ouvindo`/`ociosa` sem ferramenta/pendência/atividade/cabine; ATIVIDADE perdeu o cabeçalho. CSS (`ilha.css`): zonas `10px 12px` → `8px 12px`, gap `6px` → `4px`. Capturas dedicadas (`scripts/captura/capturar-g20.cjs`, + 2 cenas novas `?cena=vitrine-ociosa`/`vitrine-atividade` em `duble-preload.js`, isoladas do roteiro padrão que sempre prende uma pendência) confirmaram as duas cenas visualmente corretas. Testes: `npm run typecheck`, `npx electron-vite build`, `npm run test:contraste` (25/25) e o novo `npm run test:vitrine` (`scripts/testar-vitrine.mjs`, 12 casos) — todos OK; sem commit (fica para o Jean aprovar no app).
 
+### 1.1 Correção (2026-09-13): "abrir a Mikoshi" parava de funcionar ao longo do dia
+
+**Evidência:** no log de `~/Mikoshi/logs/2026-09-13.jsonl` (eventos `janela` e `ui-observado`), o botão funcionou dezenas de vezes entre 00:24 e 12:55 e falhou em todas as tentativas depois que o Jean passou a tarde usando Chrome/YouTube, Spotify e WhatsApp (17:19, 17:46, 18:04 ×2, e também 07:28 ×2, 07:29, 11:31). Nas falhas a sequência é sempre `hover=true` → `ilha:modo=vitrine` → 1 a 6 s depois `ilha:zona-saiu modo=vitrine` (mouseleave), sem nunca chegar `vitrine:abrir-pressionado` (o `onPointerDown` do botão). Nas que funcionam, `abrir-pressionado` chega 1–2 s depois do `hover=true`. Não houve `janela-solta` nem reinício entre sucesso e falha.
+
+**Hipótese:** com `setIgnoreMouseEvents(true, { forward: true })` o hover funciona por um hook global mesmo com OUTRA janela por cima da Mikoshi na pilha (o repasse do mouse não depende de z-order), então a vitrine abre; mas no instante em que `hover=true` desliga o clique-através, o input real vai para a janela que estiver acima (ex.: Chrome maximizado), o Chromium recebe o mouseleave (zona-saiu) e o clique cai na outra janela. Ou seja, a janela da Mikoshi deixou de estar no topo da pilha — provavelmente `alwaysOnTop` se perde no Windows depois de alternar `setFocusable(true/false)` (o mesmo achado do G.13 §1, "não funciona a partir da segunda vez", só que a condição real é "depois que outra janela foi ativada por cima").
+
+**O que mudou (`src/main/index.ts`):**
+
+- `'janela:hover'`: quando `hover=true`, antes de desligar o clique-através, reafirma `setAlwaysOnTop(true)` (se necessário) e chama `moveTop()`.
+- `'janela:desfocar-chat'`: depois do `setFocusable(false)` e do `setIgnoreMouseEvents(true, …)` existentes (G.13 §1), reafirma `setAlwaysOnTop(true)` também.
+- `'janela:focar-chat'`: chama `moveTop()` antes do `focus()`, para abrir o palco pela bandeja ou por Ctrl+Espaço também reafirmar o topo.
+
+**Diagnóstico:** os dois handlers agora medem `noTopo` (`isAlwaysOnTop()`) ANTES de reafirmar e gravam no log (`acao: 'hover'` e `acao: 'desfocar-chat'`). Se `noTopo: false` aparecer no log, a hipótese está confirmada.
+
+**Roteiro de teste:**
+
+1. Reabrir com `npm run iniciar`.
+2. Abrir e fechar o palco uma vez.
+3. Clicar numa janela do Chrome maximizada e numa do Spotify.
+4. Voltar ao fio, esperar a vitrine aparecer e clicar em "abrir a Mikoshi" → o palco deve abrir.
+5. Conferir no log: as linhas `janela` com `acao: 'hover'` e `'desfocar-chat'` trazem `noTopo`; se alguma vier `false`, a causa está confirmada; se todas vierem `true` e o botão ainda falhar, a causa é outra e o próximo passo é um experimento com o cursor real.
+
 ## §2 — Card MIKOSHI: o cabeçalho e o microfone
 
 **Pedido:** "o microfone (push-to-talk): remover dali, ele deve ir lá para baixo ao lado do clipe, ao lado do meu campo de digitar. Configuração: o ícone parece um sol, mudar para algo mais parecido com engrenagem, e a posição dele deve ser o último da direita, mais próximo do X. O X (fechar) deve ter uma borda: ele é um botão à parte, não uma opção de aba como os outros ícones."
