@@ -74,6 +74,8 @@ Vocabulário (para não confundir): **fio** = a linha de 2px em repouso; **vitri
 - `'falar'`: o push-to-talk de antes (`alternarGravacao`), em qualquer lugar — para quem quiser o atalho de volta.
 - CONFIGURAÇÃO, subseção VOZ: um seletor "Ctrl+Espaço: abre o menu de comandos / falar (push-to-talk)". O botão do microfone no rodapé continua existindo nos dois casos; o `title` dele passa a ser só "Falar — push-to-talk".
 
+**Decisão do Jean (2026-09-13), confirmada:** comando de barra só quando a barra é o PRIMEIRO caractere da mensagem (`interpretarComando` recebe o texto já com `trim()`; maiúscula/minúscula indiferente; o nome vai até o primeiro espaço ou quebra de linha). Uma barra no meio da frase é texto comum. Não mudar.
+
 ### 4.2 Correção (2026-09-13): Ctrl+Espaço não abria o menu
 
 **Achado do Jean:** "o atalho global Ctrl+Espaço não está funcionando." Dois defeitos confirmados na leitura do código (`App.tsx`, `case 'atalho-ctrl-espaco'` do assinante de `onEvent`):
