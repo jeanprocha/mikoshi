@@ -307,14 +307,52 @@ function branchAtualSeRelevante(input) {
  * A mensagem de negação é a MESMA que a Mikoshi montava (trabalho.ts) — a
  * sessão precisa do motivo para relatar em vez de insistir (§5.4).
  */
-function decidirNaVps(toolName, input) {
-  const decisao = decidirLocalmente(toolName, input ?? {}, {
+function ctxDoEnvelope(input) {
+  return {
     raiz: raizEnvelope,
     somenteLeitura,
     comandosDeTeste,
     branchAtual: branchAtualSeRelevante(input),
     branchBase: branchBaseArg || undefined
-  })
+  }
+}
+
+/**
+ * G.22 (2026-09-13) — a porta que o SDK NÃO pula: um hook `PreToolUse`.
+ *
+ * O `canUseTool` só é consultado quando o Claude Code acha que precisa pedir
+ * permissão; o que ele considera leitura (`cat x`, `ls`, `git status`, `Read`)
+ * ele aprova sozinho, sem chamar ninguém. Medido nos logs do ctrle2: 96 de 160
+ * chamadas de uma atividade passaram sem `permissao-decidida`, e na prova
+ * `cat teste-g22/.env` e `Read` no mesmo arquivo devolveram o valor — o piso de
+ * segredo (e o de `~/acessos`, e o chão) não valia para leitura.
+ *
+ * O hook roda em TODA chamada, antes dessa aprovação automática. Ele só
+ * NEGA: quando o envelope diz `estacionar`, devolve `deny` com o mesmo motivo;
+ * em qualquer outro caso devolve `{}` e o fluxo segue como sempre — o
+ * `canUseTool` continua dono de `liberar-com-copia` (a lixeira) e do evento de
+ * sempre, sem cópia nem evento em dobro.
+ */
+function hookDoEnvelope() {
+  return async (entrada) => {
+    if (!decidirLocalmente || entrada?.hook_event_name !== 'PreToolUse') return {}
+    const toolName = entrada.tool_name
+    const input = entrada.tool_input ?? {}
+    const decisao = decidirLocalmente(toolName, input, ctxDoEnvelope(input))
+    if (decisao.acao !== 'estacionar') return {}
+    enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, via: 'hook', guardados: 0 })
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: `Fora do envelope desta sessão: ${decisao.motivo}. Não tente contornar — encerre relatando o que ficou pendente e por quê.`
+      }
+    }
+  }
+}
+
+function decidirNaVps(toolName, input) {
+  const decisao = decidirLocalmente(toolName, input ?? {}, ctxDoEnvelope(input))
   const guardados =
     decisao.acao === 'liberar-com-copia' ? guardarCopias(decisao.caminhos ?? []) : 0
 
@@ -418,6 +456,9 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       ...(prompt ? { systemPrompt: prompt } : {}),
       permissionMode: 'default',
       canUseTool,
+      // G.22: só no modo destacado (onde há envelope aqui). O caminho local
+      // continua perguntando à Mikoshi pelo `canUseTool`, como sempre.
+      ...(decidirLocalmente ? { hooks: { PreToolUse: [{ hooks: [hookDoEnvelope()] }] } } : {}),
       ...(sessaoArg ? { resume: sessaoArg } : {})
     }
   })
