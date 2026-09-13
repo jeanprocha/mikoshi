@@ -2446,12 +2446,19 @@ ${aviso.texto}`,
     if (agora - ultimoAtalhoEm < 600) return
     ultimoAtalhoEm = agora
     if (preferencias.atual().atalhoCtrlEspaco === 'falar') {
+      auditoria.write('atalho-ctrl-espaco', { acao: 'falar' })
       emitToRenderer({ kind: 'voz-alternar-gravacao' })
       return
     }
+    auditoria.write('atalho-ctrl-espaco', { acao: 'comandos' })
     abrirChat()
     emitToRenderer({ kind: 'atalho-ctrl-espaco' })
   })
+  // G.20 §4.2 (docs/G20-AJUSTES-DE-INTERFACE.md §4.2): registrado no log de
+  // auditoria (não só o `voz-status` que ninguém exibe) para diagnosticar
+  // um Ctrl+Espaço "sem efeito" sem precisar reproduzir na frente do Jean —
+  // se `registrou` vier `false`, outro programa já tem a combinação.
+  auditoria.write('atalho-ctrl-espaco-registro', { registrou })
   if (!registrou) {
     emitToRenderer({
       kind: 'voz-status',

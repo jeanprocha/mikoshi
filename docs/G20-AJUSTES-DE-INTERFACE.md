@@ -74,6 +74,23 @@ Vocabulário (para não confundir): **fio** = a linha de 2px em repouso; **vitri
 - `'falar'`: o push-to-talk de antes (`alternarGravacao`), em qualquer lugar — para quem quiser o atalho de volta.
 - CONFIGURAÇÃO, subseção VOZ: um seletor "Ctrl+Espaço: abre o menu de comandos / falar (push-to-talk)". O botão do microfone no rodapé continua existindo nos dois casos; o `title` dele passa a ser só "Falar — push-to-talk".
 
+### 4.2 Correção (2026-09-13): Ctrl+Espaço não abria o menu
+
+**Achado do Jean:** "o atalho global Ctrl+Espaço não está funcionando." Dois defeitos confirmados na leitura do código (`App.tsx`, `case 'atalho-ctrl-espaco'` do assinante de `onEvent`):
+
+1. **Palco fechado:** o `App` retorna `null` enquanto `visivel` é `false`. O evento `atalho-ctrl-espaco` chegava no MESMO lote IPC que o `abrir-chat` que torna `visivel` true, antes de o React re-renderizar — `textareaRef.current` ainda era `null` e o handler saía sem fazer nada. Resultado: o palco abria e mais nada.
+2. **Palco aberto, rascunho vazio:** o handler fazia `setDraft('/')` direto, contando com um `useEffect` de `[draft, apelidos]` para abrir o menu sozinho — esse efeito não existe mais desde a emenda do mesmo §4 (quem abre o menu é só `definirRascunho()`). Resultado: aparecia `/` no campo e o menu ficava fechado.
+
+**Correção:** o `case 'atalho-ctrl-espaco'` deixou de agir na hora — agora só enfileira um pedido (`setPedidoDeComandos((n) => n + 1)`). Um `useEffect` novo, com deps `[pedidoDeComandos, visivel, documentos?.ativo]`, atende o pedido com fechaduras FRESCAS: se `textareaRef.current` ainda for `null` (palco invisível, ou a aba de documento ativa no lugar do campo — nesse caso também chama `documentosRef.current?.onVoltarConversa()`), sai SEM marcar o pedido como atendido, e tenta de novo quando `visivel`/`documentos?.ativo` mudar; achando o campo, foca e chama `definirRascunho('/')` (rascunho vazio) ou reabre o menu (`setMenuComandosAberto(true)`, rascunho já começando com `/`) — outro texto, nada. No main (`index.ts`), o registro do atalho e cada disparo agora vão para o log de auditoria (`atalho-ctrl-espaco-registro { registrou }`, `atalho-ctrl-espaco { acao: 'falar' | 'comandos' }`), para dar para diagnosticar um eventual conflito com outro programa sem precisar reproduzir na frente do Jean.
+
+**Roteiro de teste:**
+
+1. Fechar e reabrir a Mikoshi com `npm run iniciar`.
+2. Com o palco fechado, Ctrl+Espaço → o palco abre, o campo fica focado com `/` e o menu aparece com `/arquiteta`, `/exec-spec`, `/exec-plan`.
+3. Com o palco já aberto e o campo vazio, Ctrl+Espaço → mesmo resultado do item 2.
+4. Com `/arq` já digitado e o menu fechado por Esc, Ctrl+Espaço → o menu reabre.
+5. Com um texto qualquer (sem `/` no início) no campo, Ctrl+Espaço → nada muda.
+6. No log `~/Mikoshi/logs/<data>.jsonl` aparece uma linha `atalho-ctrl-espaco-registro` com `registrou: true` — se vier `false`, outro programa está usando Ctrl+Espaço.
 
 ## Fechamento da rodada (2026-09-12)
 

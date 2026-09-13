@@ -445,6 +445,53 @@ function App({
     definirRascunho(completar(draft, item))
     textareaRef.current?.focus()
   }
+  /**
+   * G.20 §4.2 (docs/G20-AJUSTES-DE-INTERFACE.md §4.2) — achado de
+   * 2026-09-13: o `case 'atalho-ctrl-espaco'` do assinante de `onEvent`
+   * (deps `[]`, mais abaixo) só ENFILEIRA um pedido aqui — cada
+   * Ctrl+Espaço soma 1. Antes, o `case` tentava focar/decidir na hora, mas
+   * o evento chega no MESMO lote IPC que o `abrir-chat` que torna `visivel`
+   * true: nesse instante o React ainda não re-renderizou, `textareaRef.
+   * current` era `null` e o pedido se perdia (o palco abria e mais nada).
+   * `pedidoAtendidoRef` guarda o último pedido já tratado pelo `useEffect`
+   * abaixo — evita atender o mesmo número duas vezes quando `visivel`
+   * muda de novo sem um Ctrl+Espaço novo.
+   */
+  const [pedidoDeComandos, setPedidoDeComandos] = useState(0)
+  const pedidoAtendidoRef = useRef(0)
+  useEffect(() => {
+    if (pedidoAtendidoRef.current === pedidoDeComandos) return
+    const campo = textareaRef.current
+    if (!campo) {
+      // Palco ainda invisível (ou, já visível, a aba de documento tomou o
+      // lugar do campo — `visivel` na guarda evita voltar da aba de
+      // documento sozinho enquanto o palco nem apareceu) — não marca como
+      // atendido: quando `visivel` (ou `documentos?.ativo`) mudar, o
+      // efeito roda de novo e tenta outra vez. Sem isso, um Ctrl+Espaço
+      // com o palco fechado abria o palco e não fazia mais nada (achado de
+      // 2026-09-13, defeito #1).
+      if (visivel && documentos?.ativo) documentosRef.current?.onVoltarConversa()
+      return
+    }
+    pedidoAtendidoRef.current = pedidoDeComandos
+    campo.focus()
+    if (draftRef.current === '') {
+      // `definirRascunho` (não `setDraft` direto) porque é ela quem decide
+      // abrir o menu — o comentário antigo citava um `useEffect` de
+      // `[draft, apelidos]` que já não existe; sem chamar `definirRascunho`
+      // aqui, o `/` aparecia no campo e o menu ficava fechado (achado de
+      // 2026-09-13, defeito #2).
+      definirRascunho('/')
+    } else if (draftRef.current.startsWith('/')) {
+      setMenuComandosAberto(true)
+      setComandoAtivo(0)
+    }
+    // Só reage ao NÚMERO do pedido, à visibilidade do palco e à aba de
+    // documento — nunca ao `draft` (lido de `draftRef`, de propósito: um
+    // efeito que rerodasse a cada tecla digitada seria bug, não recurso) e
+    // nunca à identidade de `definirRascunho`, recriada a cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedidoDeComandos, visivel, documentos?.ativo])
   // G.13 §7 fase B: a largura da dock precisa ser medida em px, não em % —
   // `.mk-dock-lateral` é o próprio elemento cuja largura está animando
   // (0 → alvo) via `transition: width`, então uma % nele (ou no filho
@@ -774,32 +821,20 @@ function App({
           })
           break
 
-        // G.20 §4 (decisão do Jean, mesma seção do doc): o atalho global
-        // Ctrl+Espaço substituiu 'voz-alternar-gravacao' por este evento —
-        // o main já mandou 'abrir-chat' antes (fora do território desta
-        // rodada, tratado em Ilha.tsx/Mesa.tsx), então o palco já deveria
-        // estar aberto e este componente montado; só falta focar o campo e
-        // decidir o que fazer com o rascunho ATUAL — `draftRef` (não
-        // `draft`: este assinante monta uma vez só, deps `[]`, e um
-        // `draft` lido direto aqui seria sempre o do primeiro render).
-        // Rascunho vazio insere `/` (o `useEffect` de `[draft, apelidos]`
-        // abre o menu sozinho quando o estado novo chegar); já começando
-        // com `/`, força a reabertura na hora — sem passar por `/`, um
-        // Esc anterior não reabriria sozinho, porque o rascunho em si não
-        // mudou (mesmos deps, efeito não reroda). Qualquer outro texto:
-        // nada — nunca grava, nunca abre.
-        case 'atalho-ctrl-espaco': {
-          const campo = textareaRef.current
-          if (!campo) break
-          campo.focus()
-          if (draftRef.current === '') {
-            setDraft('/')
-          } else if (draftRef.current.startsWith('/')) {
-            setMenuComandosAberto(true)
-            setComandoAtivo(0)
-          }
+        // G.20 §4.2 (docs/G20-AJUSTES-DE-INTERFACE.md §4.2) — correção de
+        // 2026-09-13: o atalho global Ctrl+Espaço só ENFILEIRA o pedido
+        // aqui (`setPedidoDeComandos`); quem foca o campo e decide o que
+        // fazer com o rascunho é o `useEffect` de `pedidoDeComandos`, perto
+        // de `escolherComando` acima — ele roda DEPOIS do React
+        // re-renderizar, com `textareaRef`/`visivel` já atualizados. Fazer
+        // isso direto AQUI (como antes) falhava: este assinante de
+        // `onEvent` monta uma vez só (deps `[]`), e o evento
+        // `atalho-ctrl-espaco` chega no MESMO lote IPC que o `abrir-chat`
+        // que torna `visivel` true — nesse instante `textareaRef.current`
+        // ainda era `null` e o pedido se perdia.
+        case 'atalho-ctrl-espaco':
+          setPedidoDeComandos((n) => n + 1)
           break
-        }
 
         case 'panico':
           // Ctrl+Alt+P: cala a fala (voz-silenciar chega junto, tratado no
