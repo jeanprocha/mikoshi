@@ -466,6 +466,27 @@ const CASOS = [
     'liberar'
   ],
 
+  // ------------------------- NOVO: G.22, falsos positivos do revisor do ctrle2
+  ['env-modelo: cat .env.example libera', bash('cat .env.example'), 'liberar', { somenteLeitura: true }],
+  ['env-modelo: .env.sample libera', bash('cat ctrle2-web/.env.sample'), 'liberar'],
+  ['env-modelo: .env.dist libera', bash('cat .env.dist'), 'liberar'],
+  ['env-modelo: .env continua segredo', bash('cat .env'), 'toca segredo'],
+  ['env-modelo: .env.local continua segredo', bash('cat ctrle2-api/.env.local'), 'toca segredo'],
+  ['env-modelo: .env.production continua segredo', bash('cat .env.production'), 'toca segredo'],
+  ['env-modelo: .env.example.local continua segredo', bash('cat .env.example.local'), 'toca segredo'],
+  ['env-modelo: .env.ambientes continua segredo', bash('cat .env.ambientes'), 'toca segredo'],
+  [
+    'sed: endereco /regex/ nao e caminho',
+    bash(`sed -n '/"scripts"/,/^    }/p' composer.json`),
+    'liberar',
+    { somenteLeitura: true }
+  ],
+  ['sed: script com -e nao e caminho', bash("sed -n -e '/^a/p' README.md"), 'liberar'],
+  ['awk: programa /regex/ nao e caminho', bash("awk '/^x/{print $1}' notas.txt"), 'liberar'],
+  ['sed: arquivo fora do chao continua estacionando', bash("sed -n '1,5p' /etc/passwd"), 'fora de'],
+  ['sed: -f com arquivo fora do chao continua estacionando', bash('sed -f /etc/x.sed a.txt'), 'fora de'],
+  ['awk: arquivo fora do chao continua estacionando', bash("awk '{print}' /etc/shadow"), 'fora de'],
+
   // -------------------------------------------- NOVO: G.22, /proc/*/environ
   ['proc: /proc/<pid>/environ', bash('cat /proc/1234/environ'), 'ambiente de outro processo'],
   [

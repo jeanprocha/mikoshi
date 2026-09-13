@@ -2078,6 +2078,18 @@ ${saida.value.resultado}`
               '',
               'Você só lê: qualquer tentativa de escrever vai ser recusada, e isso é o desenho, não um problema a contornar.'
             )
+            // G.22 (2026-09-13): o revisor do ctrle2 não rodou a suíte — tentou
+            // `timeout 400 <o comando declarado> 2>&1 | tail -30`, e a
+            // igualdade exata de `ehComandoDeTeste` recusou. Os comandos iam
+            // para o envelope mas não para o texto que ele lê; agora vão os
+            // dois, com a forma exata escrita.
+            const comandosDeTeste = comandosDeTesteDaAtividade(opts, atividades)
+            partes.push(
+              '',
+              comandosDeTeste.length
+                ? `**Testes:** a exceção à leitura é rodar a suíte deste projeto, e só com ${comandosDeTeste.length > 1 ? 'estes comandos' : 'este comando'}, EXATAMENTE como ${comandosDeTeste.length > 1 ? 'estão' : 'está'}, da raiz do projeto: ${comandosDeTeste.map((c) => `\`${c}\``).join(' · ')}. Sem \`cd\`, \`timeout\`, pipe, \`2>&1\`, redirecionamento ou filtro extra — qualquer acréscimo faz o comando ser recusado (a saída já volta inteira para você). Rode e ponha o resultado no veredito.`
+                : '**Testes:** a exceção à leitura é o comando de teste do projeto (`npm test`, `node testar.mjs`, `pytest`, `php artisan test` e afins), sozinho e sem cauda — sem `cd`, `timeout`, pipe, `2>&1` ou redirecionamento, senão é recusado. Rode e ponha o resultado no veredito.'
+            )
             const r = await rodarExecutor(
               opts,
               partes.join('\n'),
@@ -2094,7 +2106,7 @@ ${saida.value.resultado}`
               undefined,
               // G23 §2: o revisor pode rodar o comando de teste do projeto —
               // os extras do ambiente desta atividade, se houver.
-              comandosDeTesteDaAtividade(opts, atividades)
+              comandosDeTeste
             )
             atividades.somarCusto(r.custoUsd)
             // A cobertura volta MEDIDA, não relatada. O contrato manda o revisor

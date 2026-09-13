@@ -353,6 +353,52 @@ function casarParentese(texto: string, abre: number): number {
 }
 
 /**
+ * Os índices de `argumentos` que são o SCRIPT de um `sed`/`awk`, não arquivo.
+ *
+ * G.22 (2026-09-13): o revisor do ctrle2 rodou
+ * `sed -n '/"scripts"/,/^    }/p' composer.json` e estacionou com
+ * `"/"scripts"/,/^    }/p" está fora de /home/jean` — o endereço `/regex/`
+ * começa com barra e passava por caminho absoluto. O script é o valor de
+ * `-e`/`--expression` ou, sem eles, o primeiro argumento que não é opção.
+ * `-f ARQUIVO` continua caminho (é arquivo de verdade), assim como os
+ * arquivos que vêm depois do script.
+ */
+function indicesDeScriptDeEditor(seg: Segmento): Set<number> {
+  const scripts = new Set<number>()
+  const base = seg.nome.split(/[/\\]/).pop() ?? ''
+  if (!/^(?:sed|gsed|awk|gawk|mawk|nawk)$/.test(base)) return scripts
+  const comValor = /awk$/.test(base) ? new Set(['-f', '-v', '-F']) : new Set(['-f', '-l'])
+  let explicito = false
+  const args = seg.argumentos
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '-e' || a === '--expression') {
+      scripts.add(i + 1)
+      explicito = true
+      i++
+    } else if (a.startsWith('--expression=')) {
+      scripts.add(i)
+      explicito = true
+    } else if (comValor.has(a)) {
+      i++
+    }
+  }
+  if (!explicito) {
+    for (let i = 0; i < args.length; i++) {
+      if (comValor.has(args[i])) {
+        i++
+        continue
+      }
+      if (!args[i].startsWith('-')) {
+        scripts.add(i)
+        break
+      }
+    }
+  }
+  return scripts
+}
+
+/**
  * Os pedaços de um segmento que podem ser CAMINHO.
  *
  * O alvo de redirecionamento entra — `> /etc/passwd` continua tendo de
@@ -368,7 +414,9 @@ function casarParentese(texto: string, abre: number): number {
 export function caminhosDoSegmento(seg: Segmento): string[] {
   const achados: string[] = []
   if (/[/\\~]/.test(seg.nome)) achados.push(seg.nome)
-  for (const arg of seg.argumentos) {
+  const scripts = indicesDeScriptDeEditor(seg)
+  for (const [i, arg] of seg.argumentos.entries()) {
+    if (scripts.has(i)) continue
     achados.push(arg)
     if (/[=,]/.test(arg)) {
       for (const pedaco of arg.split(/[=,]+/)) if (pedaco) achados.push(pedaco)

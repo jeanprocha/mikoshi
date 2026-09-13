@@ -84,7 +84,10 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
   // DENTRO de /home/jean e continuam proibidos pela regra de segredo, não
   // pela de caminho (§5.3): "o corpo é dela; as chaves não são dela para ler".
   {
-    re: /(?:^|[\s"'/\\=])\.env\b|[/\\]\.ssh\b|\.credentials\.json\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.pem\b|[/\\]\.netrc\b|[/\\]\.npmrc\b|[/\\]\.aws[/\\]credentials\b/i,
+    // `.env.example`/`.sample`/`.dist`/`.template` são MODELO sem valor (G.22,
+    // 2026-09-13: o revisor do ctrle2 estacionou num `cat .env.example`);
+    // `.env`, `.env.local`, `.env.production`, `.env.ambientes` seguem no piso.
+    re: /(?:^|[\s"'/\\=])\.env(?!\.(?:example|sample|dist|template)(?![\w.-]))\b|[/\\]\.ssh\b|\.credentials\.json\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.pem\b|[/\\]\.netrc\b|[/\\]\.npmrc\b|[/\\]\.aws[/\\]credentials\b/i,
     motivo: 'toca segredo (.env, chave SSH ou credencial) — piso permanente'
   },
 
