@@ -132,6 +132,23 @@ Decisões que são suas antes de eu planejar as rodadas 2 e 3:
 - "Designing a Command Palette" (Destiner): https://destiner.io/blog/post/designing-a-command-palette/
 - Siri com brilho na borda da tela como indicador de escuta (Pocket-lint): https://www.pocket-lint.com/how-to-get-new-siri-look-glowing-border/
 
+## 7. Execução (2026-09-13, "execute todos os pontos")
+
+O Jean mandou executar tudo, com agentes Sonnet. As quatro decisões do §4 seguem o desenho do doc, com estes padrões: (1) custo aparece na vitrine (painel de relance), não no palco; (2) o filtro de fala da Arquiteta é regra na metodologia e classificação na ponte, com uma preferência em CONFIGURAÇÃO "Arquiteta no chat: só marcos / tudo" (padrão: só marcos); (3) Telegram entra na rodada 3, o código fica pronto e a criação do bot (token) é do Jean; (4) o relato da volta continua falado quando não está discreto, mais a linha na vitrine e o sino, sem abrir o palco.
+
+Territórios por rodada (um arquivo, um dono; ninguém toca o do outro na mesma rodada):
+
+| Rodada | Agente | Pontos | Território |
+|---|---|---|---|
+| 1 | R1a | A1, A2, A6 (typo, reunião) | `src/main/escuta.ts`, `src/main/index.ts`, `src/main/contexto.ts`, `src/main/ferramentas.ts`/`agent.ts` (typo), `scripts/testar-escuta*.mjs` |
+| 1 | R1b | A3, A4, A5 | `src/main/arquiteta.ts`, `src/main/atividades.ts`, `ponte/ponte-arquiteta.mjs`, `ponte/metodologia.md`, testes da arquiteta |
+| 2 | R2a | B (relance), A6 (respiro do hover) | `src/renderer/src/ilha/Vitrine.tsx`, `useVitrine.ts`, `vitrineRegras.ts`, `Ilha.tsx`, `ilha.css`, `src/shared/types.ts` (só campos da vitrine), `src/main/index.ts` (só emissão dos campos novos) |
+| 2 | R2b | C (boletim), D (gate checklist) | `src/main/arquiteta.ts`, `src/main/fraseDaArquiteta.ts`, `src/main/trabalho.ts`, `src/renderer/src/components/CartaoDecisao.tsx`, `PainelAvisos.tsx`, `LinhaDoTempo.tsx`, `src/shared/types.ts` (só campos do gate/aviso) |
+| 3 | R3a | E (filtro de fala), G (recado) | `ponte/ponte-arquiteta.mjs`, `ponte/metodologia.md`, `src/main/trabalho.ts`, `src/main/preferencias.ts`, `src/renderer/src/App.tsx`, `Configuracao.tsx` |
+| 3 | R3b | F (Telegram), H (toques) | `src/main/telegram.ts` (novo), `src/main/index.ts`, `src/main/iniciativas.ts`, `src/renderer/src/ilha/useStatusLinha.ts`, `ilha.css`, `useMikoshiRuntime.ts`, `docs/PENDENTE-JEAN.md` |
+
+Cada rodada fecha com typecheck, build e as suítes `test:*` verdes, commit, e o registro aqui.
+
 ## 6. Status
 
 - Análise: feita em 2026-09-13, sem alteração de código.
