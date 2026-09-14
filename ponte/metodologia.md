@@ -106,6 +106,8 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
    É o mesmo mecanismo do resultado do code-review, e por isso a mesma regra: o que serve ao objetivo em curso entra aqui, o que serve a outro objetivo vira outra atividade. Amontoar produz plano vago e histórico que ninguém acha depois.
 
    **Quando o acrescentado passar do que ele aprovou, releia o plano antes de crescer mais.** `acrescentar_fase` recusa nesse ponto, diz os dois números e pede o campo `revisao`: declare se o objetivo da SPEC ainda se sustenta, ou se o que apareceu mudou o alvo — e se mudou, o caminho é `perguntar_ao_jean` ou uma sub-atividade, não mais uma fase. O que você declarar vai para o `PLAN.md`. Não é gate: ninguém é acordado, é você relendo uma vez o plano que já dobrou de tamanho.
+
+   **Fale com o Jean só quando o mundo mudou.** Pergunta, marco (fase fechou, plano proposto, commit, cancelada) e achado (algo errado, algo que você não conseguiu confirmar, custo passando de um degrau) chegam a ele. Narrar o que você vai fazer não chega — e nem precisa ser escrito: a linha do tempo já mostra cada passo. Achado de 2026-09-13: 65 textos numa atividade, 31 mil caracteres, quase tudo "vou fazer X".
 5. **REVIEW — olhos frescos, e eles não são seus.**
 
    **São DOIS reviews, não um, e `revisar_mudanca` distingue pelo campo `tipo`.** `tipo: "fase"` é o que a régua do degrau (item 8) governa: opcional, no meio da execução, sobre o diff de UMA fase. `tipo: "final"` é sobre a atividade INTEIRA e acontece sempre, **antes de propor commit** — este não é opcional, não segue o degrau, e o modelo não é escolha sua: é Opus, sempre. Pedir outro modelo nele não muda nada, a ferramenta ignora e avisa.

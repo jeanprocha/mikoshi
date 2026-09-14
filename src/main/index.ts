@@ -38,6 +38,7 @@ import { ComputadorService } from './computador'
 import { ContextoService } from './contexto'
 import { criarFerramentas } from './ferramentas'
 import { foiVoltaDeOciosidadeLonga, IniciativasService, montarRelatoDaVolta } from './iniciativas'
+import { TelegramService } from './telegram'
 import { ArnesTestes } from './arnesTestes'
 // [orb hiberna — 7.8.2] import { HudService } from './hud'
 import { OverlaySpikeService } from './overlaySpike'
@@ -194,6 +195,16 @@ let miniaturaCabine: MiniaturaCabineService | null = null
 let tunelCabine: TunelCabine | null = null
 /** O terminal embutido (G.13 §7, docs/G13-PALCO-NO-USO-REAL.md) — null até `app.whenReady()` montar o despacho; morto no `will-quit`. */
 let terminais: GerenciadorTerminais | null = null
+/**
+ * G.24 §3.F (docs/G24-ANALISE-DE-USO-E-UX.md §3.F) — a Mikoshi no bolso.
+ * Instanciada perto do fim do boot (depois de `despacho` existir, ver
+ * `docs/G26-TELEGRAM.md`); `null` até lá e para sempre sem token em
+ * `~/Mikoshi/telegram.txt`. As closures de `aoPerguntar`/`aoAvisar` (dentro
+ * da construção de `TrabalhoService`, mais abaixo) leem esta variável só
+ * quando de fato disparam — bem depois da atribuição, mesmo padrão de
+ * `contexto`/`terminais` acima.
+ */
+let telegram: TelegramService | null = null
 /**
  * O último checklist que a arquiteta anunciou, capturado do MESMO funil que
  * `emitToRenderer` já é para todo `MikoshiEvent` (ver o comentário dela) —
@@ -1844,6 +1855,28 @@ app.whenReady().then(async () => {
         perguntaId: pergunta.id,
         ...(pergunta.slug ? { slug: pergunta.slug } : {})
       })
+      // G.24 §3.F: o mesmo instante em que o cartão nasce na tela — o
+      // celular ganha o cartão gêmeo. `telegram` é `null` sem token (nunca
+      // chama a API à toa); a resposta que voltar de lá entra pelo MESMO
+      // despacho que a tela usa (ver a instância de `TelegramService`, mais
+      // abaixo, perto de `despacho`).
+      if (pergunta.tipo === 'gate-plano') {
+        void telegram?.enviarGate({
+          id: pergunta.id,
+          apelido,
+          texto: pergunta.texto,
+          titulo: pergunta.titulo,
+          fases: pergunta.fases
+        })
+      } else {
+        void telegram?.enviarDecisao({
+          id: pergunta.id,
+          apelido,
+          texto: pergunta.texto,
+          opcoes: pergunta.opcoes?.map((o) => o.rotulo),
+          recomendacao: pergunta.recomendacao
+        })
+      }
       // G.17 §A: "nada abre a tela sozinha" (decisão do Jean, 2026-09-11) —
       // `abrirChat()` SAIU daqui. Fica a frase falada (abaixo), o sino desta
       // linha em AVISOS e o cartão esperando; quem decide olhar agora é ele.
@@ -1942,6 +1975,14 @@ ${aviso.texto}`,
           ...(aviso.tipo === 'concluida' ? { acao: 'concluida' as const } : {}),
           ...(aviso.atividade?.slug ? { slug: aviso.atividade.slug } : {})
         })
+      }
+      // G.24 §3.F: o boletim de entrega também chega ao bolso — só em
+      // `concluida` e só quando `aviso.boletim` veio (sessão presa a um
+      // bundle anterior não tem o campo, ver o comentário de
+      // `AvisoDaArquiteta.boletim` em trabalho.ts). Sem gate/pergunta aqui:
+      // é notícia, não pede decisão.
+      if (aviso.tipo === 'concluida' && aviso.boletim) {
+        void telegram?.enviarBoletim({ apelido, titulo: aviso.atividade?.titulo, ...aviso.boletim })
       }
       // G.17 §A: idem `aoPerguntar` — `abrirChat()` SAIU daqui também.
       const represada = canalDeFala(contexto?.discreto ?? false) === 'represar'
@@ -2100,15 +2141,28 @@ ${aviso.texto}`,
     if (!texto) return
 
     iniciativas.registrarInterrupcao(`relato-da-volta: ${motivo}`)
-    iniciativas.anotar({ oQue: 'contei o que aconteceu enquanto você não estava', porQue: motivo })
+    iniciativas.anotar({ oQue: 'perguntei se ele queria o relato do que aconteceu', porQue: motivo })
     auditoria.write('relato-da-volta', { motivo, itens: itens.length })
     // G.24 §2.5/A2: com `abrirChat()` fora de `falarComoAssistente`, o relato
     // da volta não tinha mais NENHUM sinal em AVISOS (só a frase falada e o
     // fio) — diferente de `aoPerguntar`/`aoAvisar`, que já emitiam `aviso`
     // desde o G.17 §A. `tipo: 'volta'` é novo (shared/types.ts) e propositalmente
     // sem cor no painel (PainelAvisos.tsx) — é notícia, não pede decisão.
-    emitToRenderer({ kind: 'aviso', tipo: 'volta', texto: `Enquanto você não estava: ${texto}`, em: Date.now() })
-    falarComoAssistente(`Enquanto você não estava: ${texto}`)
+    //
+    // G.24 §3.H.3 ("Está aí?", CHI 2024 "Better to Ask Than Assume"): ela
+    // NÃO despeja mais o relato inteiro na volta — só pergunta. O texto de
+    // verdade fica guardado (`guardarRelatoPendente`) esperando o "sim" do
+    // Jean no PRÓXIMO turno (ver a leitura em `linhaDeContexto`, mais
+    // abaixo); sem resposta em 2 minutos, `consumirRelatoPendente` deixa de
+    // devolvê-lo — fica só este aviso.
+    emitToRenderer({
+      kind: 'aviso',
+      tipo: 'volta',
+      texto: 'Você voltou — quer o relato do que aconteceu?',
+      em: Date.now()
+    })
+    iniciativas.guardarRelatoPendente(texto)
+    falarComoAssistente('Você voltou. Quer o relato do que aconteceu?')
   }
 
   /**
@@ -2427,6 +2481,20 @@ ${aviso.texto}`,
           ultimaEntregaExec = null
           const artefato = comando === 'exec-spec' ? 'uma SPEC' : 'um PLAN'
           const nota = `[o Jean entregou à Arquiteta do ${apelido} ${artefato} pronto: «${titulo}»]`
+          linha = linha ? `${linha} ${nota}` : nota
+        }
+
+        // G.24 §3.H.3 ("Está aí?"): idem — uso único, e só dentro da janela
+        // de 2 minutos que `consumirRelatoPendente` mesma confere (ver o
+        // comentário dela em iniciativas.ts). Fora dessa janela devolve
+        // `null` sozinha — nada é injetado, e o relato fica só no aviso.
+        const relatoPendente = iniciativas.consumirRelatoPendente()
+        if (relatoPendente) {
+          const nota =
+            `[Você perguntou ao voltar: "Você voltou. Quer o relato do que aconteceu?" — se a ` +
+            `mensagem dele agora for uma confirmação (sim, conta, quero saber, pode falar e ` +
+            `afins), conte com suas próprias palavras: ${relatoPendente} Se ele recusar ou mudar ` +
+            `de assunto, não insista.]`
           linha = linha ? `${linha} ${nota}` : nota
         }
 
@@ -4148,6 +4216,38 @@ ${aviso.texto}`,
     })
   }
 
+  // G.24 §3.F (docs/G24-ANALISE-DE-USO-E-UX.md §3.F, docs/G26-TELEGRAM.md):
+  // instanciada só AQUI, depois de `despacho` existir — a resposta que
+  // chega pelo Telegram entra pelo MESMO despacho que a tela usa
+  // (`arquiteta:responder-pergunta`/`arquiteta:decidir-plano`, os handlers
+  // logo acima), então a decisão respondida por um lado resolve o cartão do
+  // outro automaticamente (é a mesma pergunta/gate em aberto que os dois
+  // lados leem — `trabalho.perguntaEmAberto`/`perguntaPendente`). Sem
+  // token, `iniciar()` loga `telegram-desligado` uma vez e para; `telegram`
+  // continua não-nulo (só sem long polling ativo) porque `aoPerguntar`/
+  // `aoAvisar` acima já usam `telegram?.enviar…` sem checar `pronto`.
+  telegram = new TelegramService({
+    baseDir,
+    log: auditoria,
+    aoResponder: (id, resposta) => {
+      if (resposta.tipo === 'gate-plano') {
+        void despacho['arquiteta:decidir-plano']({
+          apelido: resposta.apelido,
+          decisao: resposta.decisao,
+          texto: resposta.texto
+        })
+      } else {
+        void despacho['arquiteta:responder-pergunta']({
+          apelido: resposta.apelido,
+          id,
+          opcao: resposta.opcao,
+          texto: resposta.texto
+        })
+      }
+    }
+  })
+  telegram.iniciar()
+
   // G.10.7 (docs/G10-CONVERSA.md §10.7, fim de turno semântico): o ÚNICO
   // canal do protocolo que devolve RESPOSTA — por isso `ipcMain.handle`
   // (correlacionado pelo próprio `invoke`), não o `despacho`/`ipcMain.on`
@@ -4222,6 +4322,7 @@ app.on('will-quit', () => {
   contexto?.parar()
   assuntos?.parar()
   mesa?.parar()
+  telegram?.parar()
   miniaturaCabine?.destruir()
   // G.13 §7: nenhum pty deve sobreviver ao app — mesmo lugar onde o resto
   // dos serviços de fundo já faz sua limpeza de saída (a janela principal e

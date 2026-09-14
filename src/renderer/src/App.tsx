@@ -351,6 +351,18 @@ type Props = {
     /** O visualizador do documento ativo, já montado (`VisualizadorDocumento`) — `null` quando `ativo` é `null`, mas aí este componente nem olha para cá. */
     conteudo: React.ReactNode
   }
+  /**
+   * G.24 §3.G (docs/G24-ANALISE-DE-USO-E-UX.md, "falar com a atividade que
+   * está rodando"): a atividade selecionada no
+   * card FASES (a Ilha deriva de `useContextoDaDock`, `origem: 'viva'` —
+   * mesma fonte 1 do `dock` acima) QUANDO ela está EXECUTANDO
+   * (`ResumoAtividade.estado === 'executando'`) — habilita o botão "recado"
+   * do rodapé. `null`/ausente: sem seleção, seleção do backlog, ou
+   * selecionada mas não executando (spec, aguardando-ok, concluída...) — o
+   * gesto some. Só a Ilha passa; a mesa não tem card FASES nem contexto de
+   * dock, então não passa nada, como `dock`/`documentos` acima.
+   */
+  atividadeExecutando?: { apelido: string } | null
 }
 
 /**
@@ -369,7 +381,8 @@ function App({
   agora,
   onFechar,
   dock,
-  documentos
+  documentos,
+  atividadeExecutando
 }: Props): React.JSX.Element | null {
   const transporte = useTransporte()
   const [items, setItems] = useState<ChatItem[]>([])
@@ -396,6 +409,20 @@ function App({
   const [respostaPendente, setRespostaPendente] = useState<{ id: number; trecho: string } | null>(
     null
   )
+  /**
+   * G.24 §3.G — "recado": a ficha "para a Arquiteta do <apelido>" nasce
+   * DESLIGADA de propósito (a decisão do Jean no doc) — um clique no botão
+   * "recado" do rodapé liga, Esc ou o × desliga. Enquanto ligada, Enviar
+   * muda de canal inteiro (ver `send()`, abaixo): não é chat, é o canal de
+   * recado (`transporte.recadoTrabalho`), sem passar pela Mikoshi.
+   */
+  const [recadoAtivo, setRecadoAtivo] = useState(false)
+  // A seleção do card FASES muda (ou some) por baixo do campo — a ficha
+  // não pode continuar apontando para um alvo que não é mais o selecionado
+  // nem "executando" (ex.: a fase fechou enquanto o Jean digitava).
+  useEffect(() => {
+    setRecadoAtivo(false)
+  }, [atividadeExecutando?.apelido])
   /** G.20 §3 — "copiar, formatado": qual balão dela mostra o check por 1,5s depois do clique. */
   const [copiadoId, setCopiadoId] = useState<number | null>(null)
   /** G.20 §3 — "ouvir": qual balão dela está sendo lido agora (`case 'leitura'` no `onEvent`, abaixo). Só um por vez — o main já garante isso do lado dele. */
@@ -1135,6 +1162,32 @@ function App({
 
   function send(): void {
     const text = draft.trim()
+
+    // G.24 §3.G: com a ficha "recado" ligada, Enviar não abre balão de chat
+    // nenhum — o texto vai direto pelo canal de recado
+    // (`transporte.recadoTrabalho`, item 4 de docs/PONTOS-FRACOS-ARQUITETA.md),
+    // sem turno da Mikoshi, sem anexo, sem citação. `busy` não entra na
+    // conta: o recado é um canal PARALELO ao turno do chat, não compete com
+    // ele — é exatamente o meio-termo que faltava entre esperar a vez e
+    // interromper.
+    if (recadoAtivo && atividadeExecutando) {
+      if (!text) return
+      const apelido = atividadeExecutando.apelido
+      transporte.recadoTrabalho(apelido, text)
+      setItems((prev) => [
+        ...prev,
+        {
+          id: nextId++,
+          kind: 'note',
+          text: `↳ recado para a Arquiteta do ${apelido}`,
+          em: Date.now()
+        }
+      ])
+      setDraft('')
+      setRecadoAtivo(false)
+      return
+    }
+
     const temAnexo = anexosPendentes.length > 0
     if ((!text && !temAnexo) || busy || haAnexoInvalido) return
     const fichas = temAnexo
@@ -1910,10 +1963,31 @@ function App({
                 décimo lugar) mostra o motivo e bloqueia o Enviar. G.20 §3
                 (docs/G20-AJUSTES-DE-INTERFACE.md §3): a ficha "respondendo"
                 mora na MESMA fileira, sempre primeiro — mesma linguagem de
-                ficha, mesmo "×" para tirar. */}
-                  {(anexosPendentes.length > 0 || respostaPendente) && (
+                ficha, mesmo "×" para tirar. G.24 §3.G: a ficha "recado" é o
+                MESMO molde de "respondendo" (mesmas classes CSS,
+                `mk-resposta-pendente`/`mk-resposta-pendente-texto`), na
+                mesma fileira, antes dela — enquanto ligada, Enviar é sobre
+                a atividade, não sobre a conversa. */}
+                  {(anexosPendentes.length > 0 || respostaPendente || recadoAtivo) && (
                     <div className="mx-auto mb-2 max-w-3xl">
                       <div className="mk-anexos-pendentes">
+                        {recadoAtivo && atividadeExecutando && (
+                          <div
+                            className="mk-resposta-pendente"
+                            title="o texto vai direto para a Arquiteta desta atividade, sem passar pela Mikoshi"
+                          >
+                            <span className="mk-resposta-pendente-texto">
+                              📩 para a Arquiteta do {atividadeExecutando.apelido}
+                            </span>
+                            <button
+                              onClick={() => setRecadoAtivo(false)}
+                              className="mk-ficha-anexo-remover"
+                              title="tirar"
+                            >
+                              <IconeFechar width={9} height={9} />
+                            </button>
+                          </div>
+                        )}
                         {respostaPendente && (
                           <div className="mk-resposta-pendente" title={respostaPendente.trecho}>
                             <span className="mk-resposta-pendente-texto">
@@ -2031,6 +2105,28 @@ function App({
                     >
                       <IconeAnexar />
                     </button>
+                    {/* G.24 §3.G: o gesto que faltava — o canal de recado
+                      (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md) existe desde
+                      sempre e nunca foi usado em 5 dias porque não havia
+                      botão nenhum na tela. Só aparece com uma atividade
+                      selecionada no card FASES E executando (`atividadeExecutando`,
+                      derivada na Ilha); desligado por padrão — clicar liga a
+                      ficha acima do campo (ver a fileira de fichas), clicar
+                      de novo (ou Esc, ou o × da ficha) desliga. */}
+                    {atividadeExecutando && (
+                      <button
+                        onClick={() => setRecadoAtivo((v) => !v)}
+                        className="mk-chave mk-chave-fantasma flex items-center"
+                        style={
+                          recadoAtivo
+                            ? { color: 'var(--mk-ciano)', borderColor: 'var(--mk-tecla-borda)' }
+                            : undefined
+                        }
+                        title={`recado para a Arquiteta do ${atividadeExecutando.apelido} — fala com a atividade em curso sem cortar o turno, sem passar pela Mikoshi`}
+                      >
+                        recado
+                      </button>
+                    )}
                     {/* G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4):
                       `position: relative` só para o popover do menu de
                       comandos ancorar (`bottom: 100%`) acima do campo, sem
@@ -2091,10 +2187,17 @@ function App({
                           // componente — o campo em si nunca tratava Esc antes
                           // disto, não há comportamento antigo para preservar
                           // aqui). Sem ficha pendente, o Esc segue livre.
-                          if (e.key === 'Escape' && respostaPendente) {
+                          // G.24 §3.G: mesma regra — Esc desliga a ficha "recado"
+                          // primeiro que qualquer Esc global que possa existir
+                          // acima. As duas fichas não competem (é raríssimo as
+                          // duas ligadas ao mesmo tempo); quando acontece, um
+                          // Esc por vez, "respondendo" primeiro — mesma ordem
+                          // em que elas nascem na fileira acima do campo.
+                          if (e.key === 'Escape' && (respostaPendente || recadoAtivo)) {
                             e.preventDefault()
                             e.stopPropagation()
-                            setRespostaPendente(null)
+                            if (respostaPendente) setRespostaPendente(null)
+                            else setRecadoAtivo(false)
                           }
                         }}
                         onPaste={onColarNoCampo}

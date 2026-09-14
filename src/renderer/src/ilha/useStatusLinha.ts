@@ -108,10 +108,20 @@ export function useStatusLinha(
   const emErro = agora < ateErro
   const emFinalizou = agora < ateFinalizou
 
-  if (emErro) return { cor: 'vermelho', pulsante: true, intenso: true, rotulo: 'algo deu errado' }
+  // G.24 §3.H.2 (docs/G24-ANALISE-DE-USO-E-UX.md §3.H): a pulsação passa a
+  // significar SÓ "há uma decisão sua pendente" (pergunta ou gate aberto —
+  // `pendentes > 0`, abaixo). Erro e "acabou de acontecer" contavam como
+  // pulsante até aqui — mas nenhum dos dois é uma decisão esperando: erro é
+  // "algo deu errado" (ela já parou, não está esperando um clique seu para
+  // isso) e finalizou é notícia que já passou. DESIGN.md, "uma cor = um
+  // significado": antes disto a mesma pulsação servia para três coisas
+  // diferentes (urgência de decisão, erro, notícia recente) — restrito para
+  // não gastar a única categoria "isto interrompe o olhar" em coisa que não
+  // pede o Jean.
+  if (emErro) return { cor: 'vermelho', pulsante: false, intenso: true, rotulo: 'algo deu errado' }
   if (pendentes > 0)
     return { cor: 'laranja', pulsante: true, intenso: true, rotulo: 'esperando você' }
-  if (emFinalizou) return { cor: 'verde', pulsante: true, intenso: false, rotulo: 'finalizou' }
+  if (emFinalizou) return { cor: 'verde', pulsante: false, intenso: false, rotulo: 'finalizou' }
   if (runtime?.falando) return { cor: 'ciano', pulsante: true, intenso: false, rotulo: 'falando' }
   if (runtime?.gravando)
     return { cor: 'ciano', pulsante: false, intenso: true, rotulo: 'ouvindo você' }

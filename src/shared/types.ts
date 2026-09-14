@@ -35,6 +35,16 @@ export type Preferencias = {
   assuntosRecentesDias: number
   /** G.20 §4 (decisão do Jean): o que o atalho global Ctrl+Espaço faz — abre o menu de comandos (padrão) ou o push-to-talk de antes. */
   atalhoCtrlEspaco: 'comandos' | 'falar'
+  /**
+   * G.24 §3.E (docs/G24-ANALISE-DE-USO-E-UX.md §3.E, "o filtro de fala da
+   * Arquiteta"): `'marcos'` (padrão) — só pergunta/marco/achado chegam ao
+   * chat e à fala; narração (a maioria, ~50 textos por atividade) fica só na
+   * LINHA DO TEMPO, dentro de "ver tudo". `'tudo'` — nada é podado, como
+   * sempre foi. O espelho e a LINHA DO TEMPO recebem os quatro tipos
+   * SEMPRE, os dois valores só decidem o que sai do `trabalho.ts` para o
+   * chat/fala (ver `case 'texto'`, `TrabalhoService`).
+   */
+  arquitetaNoChat: 'marcos' | 'tudo'
   modelo: ModeloPreferido
   especulacao: boolean
   backchannel: boolean
@@ -155,7 +165,22 @@ export type ResumoAtividade = {
  */
 export type ItemTrabalho =
   | { tipo: 'inicio'; em: number; texto: string }
-  | { tipo: 'texto'; em: number; texto: string }
+  /**
+   * G.24 §3.E (docs/G24-ANALISE-DE-USO-E-UX.md §3.E, "o filtro de fala da
+   * Arquiteta"): `classe` (o `tipo` que `classificarTexto`, em
+   * `ponte/ponte-arquiteta.mjs`, deu a este texto — nome diferente do
+   * `tipo` do item de fora para não colidir com ele) chega SÓ quando o
+   * texto veio do canal `arquiteta`; o executor continua mandando `texto`
+   * puro, sem classe nenhuma. O espelho recebe os quatro valores sempre —
+   * quem decide o que vira "chat" é quem RENDERIZA (`FluxoBruto.tsx`, pela
+   * preferência `arquitetaNoChat`), nunca este tipo em si.
+   */
+  | {
+      tipo: 'texto'
+      em: number
+      texto: string
+      classe?: 'narracao' | 'marco' | 'achado' | 'pergunta'
+    }
   | { tipo: 'ferramenta'; em: number; nome: string; input: Record<string, unknown> }
   /** A saída real do comando/ferramenta — sem isto o espelho só narrava "usando X…". */
   | { tipo: 'saida'; em: number; texto: string; erro: boolean }

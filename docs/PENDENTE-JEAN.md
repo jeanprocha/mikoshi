@@ -63,6 +63,7 @@ Isso é contrato do projeto, não esquecimento: `~/Mikoshi/persona.md` e `/home/
 - [ ] **Keystore e APK** do bolso: `bolso/LEIA-ME.md`.
 - [ ] **Instalar a rotina semanal de pesquisa** no cron da VPS. Está pronta e não instalei de propósito; o comando está no relatório e no molde de `ponte/vigias`.
 - [ ] **A chave da Serper ficou no histórico do chat.** Não é urgente e a conta é sua, mas se quiser higienizar, revogar e trocar `~/Mikoshi/serper-token.txt` leva segundos.
+- [ ] **Criar o bot do Telegram e colar o token** (G.24 §3.F) — o código já está pronto e desligado sem isso. Passo a passo em `docs/G26-TELEGRAM.md`: falar com o @BotFather, colar o token em `~/Mikoshi/telegram.txt`, mandar `/start` pro bot. Depois disso as decisões (pergunta, gate do plano) e o boletim de entrega passam a chegar no celular também.
 
 ## 5. Decisões que custam dinheiro ou aceitam risco
 

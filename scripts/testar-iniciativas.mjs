@@ -358,6 +358,56 @@ await verificar('briefing: se o Haiku falhar, cai para "nada novo" em vez de der
   }
 })
 
+// --------------------------------------------- 7. "está aí?" (relato pendente)
+await verificar('consumirRelatoPendente: devolve o texto guardado, uma vez só', () => {
+  const home = novoHomeFalso()
+  try {
+    const svc = new IniciativasService({ baseDir: home, agora: () => DIA_1_10H })
+    svc.guardarRelatoPendente('o deploy passou e chegaram dois e-mails')
+    const primeiro = svc.consumirRelatoPendente()
+    assert(primeiro === 'o deploy passou e chegaram dois e-mails', `texto inesperado: "${primeiro}"`)
+    assert(svc.consumirRelatoPendente() === null, 'a segunda leitura deveria vir vazia (uso único)')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await verificar('consumirRelatoPendente: null sem nada guardado', () => {
+  const home = novoHomeFalso()
+  try {
+    const svc = new IniciativasService({ baseDir: home, agora: () => DIA_1_10H })
+    assert(svc.consumirRelatoPendente() === null, 'sem guardar nada, deveria vir null')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await verificar('consumirRelatoPendente: expira depois de 2 minutos', () => {
+  const home = novoHomeFalso()
+  try {
+    let agora = DIA_1_10H.getTime()
+    const svc = new IniciativasService({ baseDir: home, agora: () => new Date(agora) })
+    svc.guardarRelatoPendente('relato que ficou esperando o sim')
+    agora += 2 * 60_000 + 1000 // 2 min e 1s depois — fora da janela
+    assert(svc.consumirRelatoPendente() === null, 'depois de 2 minutos deveria expirar (voltar null)')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await verificar('consumirRelatoPendente: ainda vale dentro dos 2 minutos', () => {
+  const home = novoHomeFalso()
+  try {
+    let agora = DIA_1_10H.getTime()
+    const svc = new IniciativasService({ baseDir: home, agora: () => new Date(agora) })
+    svc.guardarRelatoPendente('relato dentro do prazo')
+    agora += 90_000 // 1min30 depois — ainda dentro
+    assert(svc.consumirRelatoPendente() === 'relato dentro do prazo', 'dentro de 2 minutos deveria devolver o texto')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: iniciativas íntegras')

@@ -85,7 +85,8 @@ const PADRAO = {
   modelo: 'auto',
   especulacao: true,
   backchannel: true,
-  atalhoCtrlEspaco: 'comandos'
+  atalhoCtrlEspaco: 'comandos',
+  arquitetaNoChat: 'marcos'
 }
 
 console.log('\n1. arquivo ausente → padrão')
@@ -367,6 +368,38 @@ console.log('\n9. atalhoCtrlEspaco (G.20 §4 — Decisão do Jean, docs/G20-AJUS
   )
   const preservado = new PreferenciasService(caminho).atual()
   ok(preservado.atalhoCtrlEspaco === 'falar', '"falar" gravado no disco é preservado pela migração')
+}
+
+console.log('\n10. arquitetaNoChat (G.24 §3.E, docs/G24-ANALISE-DE-USO-E-UX.md §3.E — "o filtro de fala da Arquiteta")')
+{
+  writeFileSync(
+    caminho,
+    JSON.stringify({ versao: 1, modelo: 'auto', especulacao: true, backchannel: true }),
+    'utf8'
+  )
+  const semCampo = new PreferenciasService(caminho).atual()
+  ok(semCampo.arquitetaNoChat === 'marcos', 'arquivo de antes deste campo (ausente): cai em "marcos", o padrão pedido')
+
+  const svc = new PreferenciasService(caminho)
+  svc.definir({ arquitetaNoChat: 'tudo' })
+  ok(svc.atual().arquitetaNoChat === 'tudo', 'definir() aceita "tudo" no set parcial')
+  ok(svc.atual().modelo === 'auto', 'definir() parcial de arquitetaNoChat não mexe nos vizinhos')
+
+  writeFileSync(
+    caminho,
+    JSON.stringify({ versao: 2, modelo: 'auto', especulacao: true, backchannel: true, arquitetaNoChat: 'so-marcos' }),
+    'utf8'
+  )
+  const invalido = new PreferenciasService(caminho).atual()
+  ok(invalido.arquitetaNoChat === 'marcos', 'valor inválido ("so-marcos") cai no padrão')
+
+  writeFileSync(
+    caminho,
+    JSON.stringify({ versao: 2, modelo: 'auto', especulacao: true, backchannel: true, arquitetaNoChat: 'tudo' }),
+    'utf8'
+  )
+  const preservadoChat = new PreferenciasService(caminho).atual()
+  ok(preservadoChat.arquitetaNoChat === 'tudo', '"tudo" gravado no disco é preservado pela migração')
 }
 
 rmSync(dirBuild, { recursive: true, force: true })

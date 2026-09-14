@@ -160,6 +160,96 @@ export function traduzirContextoPodado(meta) {
 }
 
 /**
+ * G.24 §3.E (docs/G24-ANALISE-DE-USO-E-UX.md §3.E, "o filtro de fala da
+ * Arquiteta") — o achado: 46 a 65 textos dela por atividade chegam ao chat,
+ * quase todos narração de si mesma ("vou olhar o terreno", "agora insiro os
+ * casos"). Esta função classifica cada bloco `text` que ela emite ANTES de
+ * ele virar evento, para o Windows decidir o que chega ao chat/fala
+ * (`arquitetaNoChat: 'marcos'`) e o que só fica na LINHA DO TEMPO, dentro de
+ * "ver tudo" — ela nunca decide isso escrevendo, decide sozinha por regra.
+ *
+ * DETERMINÍSTICA e BARATA de propósito (regex sobre o texto + o nome da
+ * ferramenta que veio junto, nunca um modelo): um evento a mais por bloco de
+ * texto não pode custar uma chamada de API. `contexto` é o que a ferramenta
+ * que ACOMPANHA este texto na MESMA mensagem do turno sabe dizer — quem
+ * monta (o loop de `main()`, mais abaixo) acha o próximo `tool_use` do MESMO
+ * `content[]`, então "junto de/antes de" descrito no doc é literal: o texto
+ * nasceu antes do `tool_use` no array, na mesma mensagem do modelo.
+ *
+ * Prioridade FIXA, na ordem em que o doc as descreve — uma pergunta que
+ * também cita "concluída" continua pergunta, um marco que também cita
+ * "erro" continua marco (fechar a fase apontando um erro nela é o marco,
+ * não o achado — o achado é para quando NADA mais aconteceu além do
+ * problema):
+ *
+ *  1. `pergunta` — o texto acompanha `perguntar_ao_jean`, ou termina numa
+ *     pergunta claramente dirigida a ele (não qualquer "?" solto: uma
+ *     dúvida que ela só está pensando alto em voz alta não cita "você"/
+ *     "Jean").
+ *  2. `marco` — o mundo mudou: `marcar_fase` com `resultado: 'ok'` (a fase
+ *     "passou"), `aprovar_plano`, `concluir_atividade`, `cancelar_atividade`,
+ *     `acrescentar_fase`; OU o texto já anuncia isso sozinho, com uma das
+ *     palavras fortes do doc ("Fase N concluída", "commit", "cancelada",
+ *     "concluída") — cobre a narração de um marco numa mensagem separada da
+ *     chamada que o efetivou.
+ *  3. `achado` — algo errado, algo que ela não confirmou, custo passando de
+ *     um degrau: "não consegui", "não confirmei", "falhou", "erro",
+ *     "defeito", "atenção", "custo" com número por perto, "diferença",
+ *     "cuidado".
+ *  4. `narracao` — todo o resto: o que ela vai fazer, não o que mudou.
+ *
+ * @param {string} texto
+ * @param {{ ferramenta?: string | null, input?: Record<string, unknown> | null } | null} [contexto]
+ * @returns {'narracao' | 'marco' | 'achado' | 'pergunta'}
+ */
+export function classificarTexto(texto, contexto = null) {
+  const corpo = String(texto ?? '').trim()
+  const ferramenta = contexto?.ferramenta ?? null
+  const input = contexto?.input ?? null
+
+  // 1. PERGUNTA
+  if (ferramenta === 'perguntar_ao_jean') return 'pergunta'
+  // `\b` depois de "ê" não fecha certo (não-ASCII, fora de \w em modo sem
+  // `/u`) — a fronteira é feita à mão com classes de não-letra dos dois
+  // lados, em vez de `\b`, que falharia silenciosamente bem aqui.
+  if (/\?\s*$/.test(corpo) && /(^|[^a-zà-ÿ])(voc[eê]|jean)([^a-zà-ÿ]|$)/i.test(corpo)) return 'pergunta'
+
+  // 2. MARCO — pela ferramenta que acompanha...
+  const faseQuePassou = ferramenta === 'marcar_fase' && input?.resultado === 'ok'
+  const ferramentaDeMarco =
+    ferramenta === 'aprovar_plano' ||
+    ferramenta === 'concluir_atividade' ||
+    ferramenta === 'cancelar_atividade' ||
+    ferramenta === 'acrescentar_fase'
+  if (faseQuePassou || ferramentaDeMarco) return 'marco'
+  // ...ou pelo próprio texto, quando ele já anuncia o marco sozinho.
+  if (
+    /fase\s+\d+\s+conclu[ií]da/i.test(corpo) ||
+    /\bcommit\b/i.test(corpo) ||
+    /\bcancelada\b/i.test(corpo) ||
+    /conclu[ií]da/i.test(corpo)
+  )
+    return 'marco'
+
+  // 3. ACHADO
+  if (
+    /não consegui/i.test(corpo) ||
+    /não confirmei/i.test(corpo) ||
+    /falhou/i.test(corpo) ||
+    /\berro\b/i.test(corpo) ||
+    /defeito/i.test(corpo) ||
+    /aten[cç][aã]o/i.test(corpo) ||
+    /custo[^\n]{0,40}\d/i.test(corpo) ||
+    /diferen[cç]a/i.test(corpo) ||
+    /cuidado/i.test(corpo)
+  )
+    return 'achado'
+
+  // 4. NARRAÇÃO — o que sobra, e é a maioria (o achado do doc).
+  return 'narracao'
+}
+
+/**
  * O RASTREADOR DA COMPACTAÇÃO — a metade "reforço" do item 3 do pedido de
  * 2026-09-10 (ver o comentário de `contextoFoiPodado` em
  * `src/main/arquiteta.ts`, `OpcoesArquiteta`, para a defesa PRINCIPAL: o
@@ -1104,9 +1194,24 @@ export async function main({
         usoAcumulado.cache_creation_input_tokens += uso.cache_creation_input_tokens ?? 0
         usoAcumulado.cache_read_input_tokens += uso.cache_read_input_tokens ?? 0
       }
-      for (const bloco of msg.message?.content ?? []) {
-        if (bloco.type === 'text' && bloco.text) enviar({ event: 'texto', texto: bloco.text })
-        else if (bloco.type === 'tool_use')
+      // G.24 §3.E: cada bloco de texto ganha `tipo` (`classificarTexto`,
+      // acima) ANTES de sair — o `contexto` é o próximo `tool_use` do MESMO
+      // `content[]` (a mensagem inteira deste turno do modelo), o "junto
+      // de/antes de" do doc. `conteudo` é lido uma vez fora do loop (não
+      // `msg.message?.content` de novo a cada iteração) só por clareza — o
+      // valor não muda no meio do `for`.
+      const conteudo = msg.message?.content ?? []
+      for (let i = 0; i < conteudo.length; i++) {
+        const bloco = conteudo[i]
+        if (bloco.type === 'text' && bloco.text) {
+          const ferramentaAcompanhante = conteudo
+            .slice(i)
+            .find((b) => b.type === 'tool_use')
+          const contexto = ferramentaAcompanhante
+            ? { ferramenta: ferramentaAcompanhante.name, input: ferramentaAcompanhante.input }
+            : null
+          enviar({ event: 'texto', texto: bloco.text, tipo: classificarTexto(bloco.text, contexto) })
+        } else if (bloco.type === 'tool_use')
           enviar({
             event: 'ferramenta-inicio',
             toolUseId: bloco.id,

@@ -106,6 +106,7 @@ const {
   configCompactacao,
   traduzirContextoPodado,
   criarRastreadorDeCompactacao,
+  classificarTexto,
   ferramentasPermitidas,
   blocoExecSpec,
   blocoExecPlan,
@@ -794,6 +795,114 @@ await verificar('G.22 (fase 4/5) — (e) ficha inválida: igual a (a) + evento d
   const avisos = linhas.filter((l) => l.event === 'aviso')
   assert(avisos.length === 1, `esperava 1 evento de aviso, veio ${avisos.length}: ${JSON.stringify(linhas)}`)
   assert(avisos[0].texto.includes('nível inválido'), `o aviso deveria citar o motivo, veio: ${JSON.stringify(avisos[0])}`)
+})
+
+// ---------------------------------------------------------------------- 15
+// G.24 §3.E (docs/G24-ANALISE-DE-USO-E-UX.md §3.E, "o filtro de fala da
+// Arquiteta") — `classificarTexto`, pura, sem sessão nenhuma. Os 5 casos de
+// narração e os 5 de achado são os exemplos exatos pedidos no plano da
+// rodada; o resto cobre marco (por ferramenta e por texto), pergunta (por
+// ferramenta e por texto) e duas checagens de prioridade/borda.
+await verificar('G.24 §3.E — classificarTexto: 5 narrações típicas', async () => {
+  const casos = [
+    'Começo pelo estado, como sempre.',
+    'Agora rodar a suíte e checar o diff.',
+    'Fase 3 é edição de texto — haiku basta.',
+    'Confirmo que só isso mudou.',
+    'Antes de fechar, a história.'
+  ]
+  for (const texto of casos) {
+    assert(classificarTexto(texto) === 'narracao', `esperava 'narracao' para "${texto}"`)
+  }
+})
+
+await verificar('G.24 §3.E — classificarTexto: 5 achados valiosos', async () => {
+  const casos = [
+    // custo passando de um degrau
+    'O custo já passou de US$ 5,20 nesta atividade — seguindo mesmo assim.',
+    // admitir erro nos números
+    'Preciso admitir um erro nos números que citei na fase 2.',
+    // não consegui rodar a suíte
+    'Não consegui rodar a suíte de testes até agora.',
+    // defeito sério achado
+    'Achei um defeito sério na validação de entrada.',
+    // suposição errada corrigida
+    'Percebi um erro na minha suposição inicial sobre o cache e já corrigi.'
+  ]
+  for (const texto of casos) {
+    assert(classificarTexto(texto) === 'achado', `esperava 'achado' para "${texto}"`)
+  }
+})
+
+await verificar('G.24 §3.E — classificarTexto: marco, pela ferramenta ao lado', async () => {
+  assert(
+    classificarTexto('A fase 4 rodou limpo, sem achado.', {
+      ferramenta: 'marcar_fase',
+      input: { resultado: 'ok' }
+    }) === 'marco',
+    'marcar_fase com resultado "ok" (a fase "passou") é marco'
+  )
+  assert(
+    classificarTexto('Pronto, é isso que vou propor.', { ferramenta: 'aprovar_plano' }) === 'marco',
+    'aprovar_plano é marco'
+  )
+  assert(
+    classificarTexto('Fechei por aqui.', { ferramenta: 'concluir_atividade' }) === 'marco',
+    'concluir_atividade é marco'
+  )
+  assert(
+    classificarTexto('Não dá para seguir com isto.', { ferramenta: 'cancelar_atividade' }) === 'marco',
+    'cancelar_atividade é marco'
+  )
+  assert(
+    classificarTexto('O plano cresceu — entra mais uma.', { ferramenta: 'acrescentar_fase' }) === 'marco',
+    'acrescentar_fase é marco'
+  )
+  assert(
+    classificarTexto('A fase 5 falhou — o teste não passou.', {
+      ferramenta: 'marcar_fase',
+      input: { resultado: 'falhou' }
+    }) === 'achado',
+    'marcar_fase com resultado "falhou" NÃO é marco (só "passou" é) — cai em achado pelo próprio texto ("falhou")'
+  )
+})
+
+await verificar('G.24 §3.E — classificarTexto: marco, pelo texto sozinho (sem ferramenta ao lado)', async () => {
+  assert(
+    classificarTexto('Fase 7 concluída — evidência anexada.') === 'marco',
+    '"Fase N concluída" é marco mesmo sem contexto'
+  )
+  assert(
+    classificarTexto('Só isso mudou — já fiz o commit.') === 'marco',
+    '"commit" é marco'
+  )
+  assert(
+    classificarTexto('A atividade foi cancelada pelo Jean.') === 'marco',
+    '"cancelada" é marco'
+  )
+})
+
+await verificar('G.24 §3.E — classificarTexto: pergunta', async () => {
+  assert(
+    classificarTexto('Prefere Haiku ou Sonnet para esta fase?', { ferramenta: 'perguntar_ao_jean' }) ===
+      'pergunta',
+    'texto junto de perguntar_ao_jean é pergunta'
+  )
+  assert(
+    classificarTexto('Você concorda com essa abordagem?') === 'pergunta',
+    'termina em "?" dirigido a "você", sem ferramenta ao lado, ainda é pergunta'
+  )
+  assert(
+    classificarTexto('O teste vai passar?') === 'narracao',
+    '"?" solto, sem "você"/"Jean" — dúvida pensada em voz alta, não pergunta dirigida a ele: fica narração'
+  )
+})
+
+await verificar('G.24 §3.E — classificarTexto: prioridade fixa (marco antes de achado)', async () => {
+  assert(
+    classificarTexto('Fase 2 concluída, mas achei um erro pequeno.') === 'marco',
+    'texto com marcador de marco E de achado junto: marco vence (o mundo mudou, e é isso que chega primeiro)'
+  )
 })
 
 rmSync(DIST_TESTE, { recursive: true, force: true })

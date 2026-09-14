@@ -117,8 +117,12 @@
   background: var(--linha-cor);
   box-shadow: 0 0 6px 0 color-mix(in srgb, var(--linha-cor) 70%, transparent);
 }
-/* Precisa de atenção ou acabou de acontecer (esperando você, erro,
-   finalizou): pisca — é a única categoria que deve interromper o olhar. */
+/* G.24 §3.H.2 (docs/G24-ANALISE-DE-USO-E-UX.md §3.H): pisca só quando há uma
+   DECISÃO SUA PENDENTE (pergunta ou gate do plano aberto — o laranja
+   "esperando você" de useStatusLinha.ts). Erro e "acabou de acontecer"
+   pulsavam até aqui também, mas nenhum dos dois pede um clique — é a única
+   categoria que deve interromper o olhar, então sobra só para quem de fato
+   está esperando o Jean (DESIGN.md, "uma cor = um significado"). */
 .ilha-linha-pulsante {
   animation: ilha-pulso 1.1s ease-in-out infinite;
 }

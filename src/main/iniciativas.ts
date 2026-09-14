@@ -49,6 +49,8 @@ const TETO_PADRAO = 3
 const JANELA_HORA_MS = 60 * 60_000
 const ARQUIVO_FILA_DA_VOLTA = 'fila-da-volta.json'
 const ARQUIVO_BRIEFING = 'briefing.json'
+/** G.24 §3.H.3 — quanto tempo o "sim" do Jean ainda vale depois de "você voltou, quer o relato?". */
+const JANELA_RELATO_PENDENTE_MS = 2 * 60_000
 
 function hojeISO(d: Date): string {
   const pad = (n: number): string => String(n).padStart(2, '0')
@@ -66,6 +68,15 @@ export class IniciativasService {
   /** Timestamps (ms) das interrupções na última hora — janela deslizante, não contador que zera na hora cheia. */
   private interrupcoes: number[] = []
   private filaDaVolta: string[] = []
+  /**
+   * G.24 §3.H.3 ("Está aí?") — o relato completo, guardado enquanto ela só
+   * perguntou "você voltou, quer o relato?" e espera o "sim". Em memória,
+   * não em disco: ao contrário da fila da volta (item c, que pode esperar
+   * horas até o app reabrir), esta janela é de 2 minutos — não vale a
+   * complexidade de sobreviver a um reinício que quase nunca acontece nesse
+   * meio-tempo.
+   */
+  private relatoPendente: { texto: string; guardadoEm: number } | null = null
 
   constructor(private opts: Opcoes) {
     this.dir = join(opts.baseDir, 'iniciativas')
@@ -169,6 +180,33 @@ export class IniciativasService {
     this.filaDaVolta = []
     this.salvarFila()
     return itens
+  }
+
+  // --- "ESTÁ AÍ?" — RELATO PENDENTE (G.24 §3.H.3) --------------------------
+  // CHI 2024, "Better to Ask Than Assume": ao voltar de uma ausência longa,
+  // ela não despeja o relato — só pergunta. O relato de verdade fica aqui,
+  // esperando o "sim" (por voz/texto, no turno seguinte — `index.ts` injeta
+  // a instrução em `linhaDeContexto`, mesmo molde de `ultimaConsulta`).
+
+  /** Guarda o relato completo — chamar no MESMO instante em que ela pergunta "você voltou, quer o relato?". */
+  guardarRelatoPendente(texto: string, agora: Date = this.agora()): void {
+    this.relatoPendente = { texto, guardadoEm: agora.getTime() }
+  }
+
+  /**
+   * Devolve o relato guardado e ESVAZIA — uso único, como `ultimaConsulta`/
+   * `ultimaEntregaExec` (index.ts). `null` sem nada guardado, OU se já
+   * passou a janela de 2 minutos desde que foi guardado: "sem resposta em 2
+   * min, fica só o aviso" (G.24 §3.H.3) — sem este limite, um "sim" dito
+   * minutos depois, sem relação nenhuma com a pergunta original, acionaria
+   * um relato velho fora de contexto.
+   */
+  consumirRelatoPendente(agora: Date = this.agora()): string | null {
+    const item = this.relatoPendente
+    this.relatoPendente = null
+    if (!item) return null
+    if (agora.getTime() - item.guardadoEm > JANELA_RELATO_PENDENTE_MS) return null
+    return item.texto
   }
 
   // --- ESTADO DO BRIEFING DA MANHÃ (9.7) -----------------------------------

@@ -221,6 +221,28 @@ function Configuracao({ runtime }: Props): React.JSX.Element {
                 ))}
               </select>
             </div>
+            {/* G.24 §3.E (docs/G24-ANALISE-DE-USO-E-UX.md §3.E, "o filtro de
+                fala da Arquiteta"): mesmo molde do seletor de Ctrl+Espaço,
+                acima — a preferência decide o que `FluxoBruto.tsx` mostra
+                como chat dela (`linhaDoTempo/*`); o espelho (aba "ver
+                tudo") continua recebendo os quatro tipos sempre, ela só
+                escolhe o que fica em vista sem clicar. */}
+            <div className="ilha-config-campo">
+              <span className="mk-pin">Arquiteta no chat</span>
+              <select
+                className="ilha-config-select"
+                value={preferencias.arquitetaNoChat}
+                title="O que dela aparece no chat da atividade — narração ('vou olhar X', 'agora insiro Y') é a maioria e some por padrão; a linha do tempo continua com tudo."
+                onChange={(e) =>
+                  transporte.definirPreferencias({
+                    arquitetaNoChat: e.target.value as 'marcos' | 'tudo'
+                  })
+                }
+              >
+                <option value="marcos">só marcos</option>
+                <option value="tudo">tudo</option>
+              </select>
+            </div>
             <label
               className="ilha-config-opcao"
               title={

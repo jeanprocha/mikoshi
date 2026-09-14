@@ -1,8 +1,9 @@
 import type { SVGProps } from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ItemTrabalho } from '../../../../shared/types'
 import Markdown from '../../components/Markdown'
 import { nomeAcao, nomeCurto } from '../../components/nomesFerramentas'
+import { useTransporte } from '../../transporte/useTransporte'
 import type { EstadoTrabalho } from '../useTrabalho'
 
 /**
@@ -47,6 +48,36 @@ function hora(em: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** A primeira linha, cortada — o resumo de uma corrida de narrações mostra só a ÚLTIMA frase, não o parágrafo inteiro. */
+function linhaUnica(texto: string): string {
+  const primeira = texto.trim().split('\n')[0] ?? ''
+  return primeira.length > 140 ? `${primeira.slice(0, 140)}…` : primeira
+}
+
+/**
+ * G.24 §3.E (docs/G24-ANALISE-DE-USO-E-UX.md §3.E, "o filtro de fala da
+ * Arquiteta") — só o campo que este componente precisa, sem duplicar o
+ * resto de `Preferencias` (modelo/especulação/backchannel/assuntos, que só
+ * `Configuracao.tsx` usa). MESMO canal do main (`pedirPreferencias`/evento
+ * `preferencias`) — os dois lados assinam independentes, o main reemite
+ * para os dois sem custo extra (mesmo padrão de `useVitrine`/`useAtividades`
+ * chamando `useTransporte()` cada um o seu). Padrão `'marcos'` até a
+ * resposta chegar — o mesmo padrão de `PreferenciasService`/`migrar`
+ * (main), nunca `'tudo'` por engano num primeiro render sem resposta ainda.
+ */
+function usePreferenciaArquitetaNoChat(): 'marcos' | 'tudo' {
+  const transporte = useTransporte()
+  const [valor, setValor] = useState<'marcos' | 'tudo'>('marcos')
+  useEffect(() => {
+    const unsubscribe = transporte.onEvent((evt) => {
+      if (evt.kind === 'preferencias') setValor(evt.preferencias.arquitetaNoChat)
+    })
+    transporte.pedirPreferencias()
+    return unsubscribe
+  }, [transporte])
+  return valor
+}
+
 /**
  * "leu 3 arquivos · rodou 2 comandos · consultou o ambiente" — uma frase por
  * tipo de ação, na ordem em que apareceu primeiro. Os nomes humanos vêm do
@@ -87,19 +118,43 @@ function detalheChamada(input: Record<string, unknown>): string {
 
 type ItemFerramenta = Extract<ItemTrabalho, { tipo: 'ferramenta' }>
 type ItemSaida = Extract<ItemTrabalho, { tipo: 'saida' }>
+type ItemTexto = Extract<ItemTrabalho, { tipo: 'texto' }>
 type ChamadaGrupo = { chamada: ItemFerramenta; saidas: ItemSaida[] }
 type ItemUnico = Extract<
   ItemTrabalho,
   { tipo: 'inicio' | 'texto' | 'fim' | 'estacionado' | 'erro' }
 >
 type Bloco =
-  { tipo: 'item'; item: ItemUnico } | { tipo: 'grupo'; id: string; chamadas: ChamadaGrupo[] }
+  | { tipo: 'item'; item: ItemUnico }
+  | { tipo: 'grupo'; id: string; chamadas: ChamadaGrupo[] }
+  /** G.24 §3.E: uma CORRIDA de 2+ textos dela classificados como narração, seguidos — ver `agruparItens`. */
+  | { tipo: 'narracoes'; id: string; itens: ItemTexto[] }
 
-/** Ferramentas (e as saídas logo depois delas) consecutivas viram um só bloco de grupo; qualquer outra coisa fecha o grupo aberto. */
-function agruparItens(itens: ItemTrabalho[]): Bloco[] {
+function ehNarracaoDela(item: ItemTrabalho): item is ItemTexto {
+  return item.tipo === 'texto' && item.classe === 'narracao'
+}
+
+/**
+ * Ferramentas (e as saídas logo depois delas) consecutivas viram um só
+ * bloco de grupo; qualquer outra coisa fecha o grupo aberto.
+ *
+ * G.24 §3.E: duas mudanças, pela `preferencia` (`arquitetaNoChat`,
+ * `Configuracao.tsx` → `usePreferenciaArquitetaNoChat`, acima):
+ *  - `'marcos'`: narração (a maioria dos textos dela — o achado do doc) nem
+ *    chega a virar bloco — some do CHAT. Não é apagada de lugar nenhum:
+ *    `trabalho.ts` já gravou o item completo no espelho (`item.tipo ===
+ *    'texto'` continua vindo daqui, com `classe`); só esta função, que
+ *    monta o que a TELA desenha, deixa de colocá-la na lista.
+ *  - `'tudo'`: nada some, mas uma CORRIDA de 2+ narrações seguidas dobra
+ *    num bloco `'narracoes'` só (`GrupoNarracoes`, abaixo) — uma narração
+ *    sozinha (sem outra colada antes/depois) continua uma linha normal,
+ *    como sempre foi.
+ */
+function agruparItens(itens: ItemTrabalho[], preferencia: 'marcos' | 'tudo'): Bloco[] {
   const blocos: Bloco[] = []
   let grupoAtual: ChamadaGrupo[] | null = null
   let chamadaAtual: ChamadaGrupo | null = null
+  let corridaNarracao: ItemTexto[] | null = null
 
   function fecharGrupo(): void {
     if (grupoAtual && grupoAtual.length > 0) {
@@ -113,8 +168,22 @@ function agruparItens(itens: ItemTrabalho[]): Bloco[] {
     chamadaAtual = null
   }
 
+  function fecharNarracao(): void {
+    if (corridaNarracao && corridaNarracao.length > 0) {
+      blocos.push(
+        corridaNarracao.length === 1
+          ? { tipo: 'item', item: corridaNarracao[0] }
+          : { tipo: 'narracoes', id: `n${blocos.length}-${corridaNarracao[0].em}`, itens: corridaNarracao }
+      )
+    }
+    corridaNarracao = null
+  }
+
   for (const item of itens) {
+    if (preferencia === 'marcos' && ehNarracaoDela(item)) continue
+
     if (item.tipo === 'ferramenta') {
+      fecharNarracao()
       if (!grupoAtual) grupoAtual = []
       chamadaAtual = { chamada: item, saidas: [] }
       grupoAtual.push(chamadaAtual)
@@ -125,17 +194,26 @@ function agruparItens(itens: ItemTrabalho[]): Bloco[] {
         // Saída sem ferramenta antes na sequência (não deveria acontecer) —
         // não descarta a informação, só não entra em nenhum grupo.
         fecharGrupo()
+        fecharNarracao()
         blocos.push({
           tipo: 'item',
           item: { tipo: 'erro', em: item.em, mensagem: item.texto } as ItemUnico
         })
       }
+    } else if (ehNarracaoDela(item)) {
+      // Só chega aqui com `preferencia === 'tudo'` — o `continue` lá em
+      // cima já descartou o caso `'marcos'`.
+      fecharGrupo()
+      if (!corridaNarracao) corridaNarracao = []
+      corridaNarracao.push(item)
     } else {
       fecharGrupo()
+      fecharNarracao()
       blocos.push({ tipo: 'item', item })
     }
   }
   fecharGrupo()
+  fecharNarracao()
   return blocos
 }
 
@@ -179,6 +257,39 @@ function GrupoFerramentas({ chamadas }: { chamadas: ChamadaGrupo[] }): React.JSX
         <div className="mk-espelho-grupo-detalhe">
           {chamadas.map((c, i) => (
             <ChamadaLinha key={i} chamada={c.chamada} saidas={c.saidas} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * G.24 §3.E, ponto 4 do doc: uma corrida de narrações consecutivas dela —
+ * fechada por padrão, só a ÚLTIMA frase mais o contador ("… +4"), mesmo
+ * molde visual/interação de `GrupoFerramentas` (botão com `IconeSeta`,
+ * detalhe some/aparece). Clicar mostra as narrações da corrida, cada uma
+ * com sua hora — nada foi perdido, só recolhido.
+ */
+function GrupoNarracoes({ itens }: { itens: ItemTexto[] }): React.JSX.Element {
+  const [aberto, setAberto] = useState(false)
+  const ultima = itens[itens.length - 1]
+  return (
+    <div className="mk-espelho-grupo">
+      <button className="mk-espelho-grupo-resumo" onClick={() => setAberto((v) => !v)}>
+        <IconeSeta aberto={aberto} />
+        <span className="mk-pin mk-espelho-hora">{hora(ultima.em)}</span>
+        <span>
+          {linhaUnica(ultima.texto)} … +{itens.length - 1}
+        </span>
+      </button>
+      {aberto && (
+        <div className="mk-espelho-grupo-detalhe">
+          {itens.map((item, i) => (
+            <div key={i} className="mk-espelho-texto">
+              <span className="mk-pin mk-espelho-hora">{hora(item.em)}</span>
+              <Markdown text={item.texto} />
+            </div>
           ))}
         </div>
       )}
@@ -239,21 +350,29 @@ function FluxoBruto({
   trabalho: EstadoTrabalho
   apelido: string
 }): React.JSX.Element {
+  // G.24 §3.E: lido aqui (não mais cedo) para não montar o hook em telas que
+  // nunca chegam a mostrar este componente — mesmo raciocínio de qualquer
+  // outro hook de dado só usado dentro do próprio render.
+  const preferencia = usePreferenciaArquitetaNoChat()
+
   if (trabalho.itens.length === 0) {
     return <p className="mk-espelho-vazio">nada rodou ainda em [{apelido}]</p>
   }
 
-  const blocos = agruparItens(trabalho.itens)
+  const blocos = agruparItens(trabalho.itens, preferencia)
 
   return (
     <div className="mk-espelho-execucao">
-      {blocos.map((bloco) =>
-        bloco.tipo === 'item' ? (
-          <ItemUnicoView key={`${bloco.item.tipo}-${bloco.item.em}`} item={bloco.item} />
-        ) : (
-          <GrupoFerramentas key={bloco.id} chamadas={bloco.chamadas} />
-        )
-      )}
+      {blocos.map((bloco) => {
+        switch (bloco.tipo) {
+          case 'item':
+            return <ItemUnicoView key={`${bloco.item.tipo}-${bloco.item.em}`} item={bloco.item} />
+          case 'grupo':
+            return <GrupoFerramentas key={bloco.id} chamadas={bloco.chamadas} />
+          case 'narracoes':
+            return <GrupoNarracoes key={bloco.id} itens={bloco.itens} />
+        }
+      })}
     </div>
   )
 }

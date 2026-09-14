@@ -248,7 +248,14 @@ export type AvisoDaArquiteta = {
 
 type LinhaPonte = (
   | { event: 'sessao'; sessionId: string; modelo?: string }
-  | { event: 'texto'; texto: string }
+  /**
+   * G.24 §3.E (docs/G24-ANALISE-DE-USO-E-UX.md §3.E, "o filtro de fala da
+   * Arquiteta"): `tipo` vem de `classificarTexto` (ponte-arquiteta.mjs) —
+   * SÓ o canal `arquiteta` classifica; o executor manda `texto` sem este
+   * campo (nunca passou pela ponte da arquiteta), e é assim que o filtro
+   * abaixo (`case 'texto'`) sabe que não é dela para decidir nada.
+   */
+  | { event: 'texto'; texto: string; tipo?: 'narracao' | 'marco' | 'achado' | 'pergunta' }
   | { event: 'ferramenta-inicio'; toolUseId?: string; nome: string; input: Record<string, unknown> }
   /** A saída real da ferramenta — sem isto o espelho só narrava "usando X…" (docs/G7.8-PALCO.md §7.8.5). */
   | { event: 'ferramenta-fim'; toolUseId?: string; saida: string; erro: boolean }
@@ -3167,10 +3174,19 @@ export class TrabalhoService {
       case 'texto':
         // Cap generoso (não os 500 chars da antiga nota de chat) — aqui é
         // painel dedicado, não uma linha entre lembretes e mensagens do sistema.
+        //
+        // G.24 §3.E: `classe` é só REPASSADA — o espelho (e, por tabela, a
+        // LINHA DO TEMPO/"ver tudo", que lê o MESMO buffer) continua
+        // recebendo os quatro tipos sempre, narração inclusa; é
+        // `FluxoBruto.tsx` (o que renderiza este buffer), pela preferência
+        // `arquitetaNoChat`, quem decide o que aparece como "chat" — nunca
+        // este método. `msg.tipo` só existe quando `canal === 'arquiteta'`
+        // (o executor nunca classifica).
         this.registrarNoEspelho(projeto.apelido, {
           tipo: 'texto',
           em: quando(msg),
-          texto: msg.texto.trim().slice(0, 4000)
+          texto: msg.texto.trim().slice(0, 4000),
+          ...(msg.tipo ? { classe: msg.tipo } : {})
         })
         break
 

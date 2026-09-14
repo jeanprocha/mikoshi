@@ -20,6 +20,42 @@ function base64ParaBuffer(b64: string): ArrayBuffer {
   return bytes.buffer
 }
 
+let ctxAudioChamado: AudioContext | null = null
+
+/**
+ * G.24 §3.H.1 (docs/G24-ANALISE-DE-USO-E-UX.md §3.H) — earcon de ~200ms
+ * quando ela reconhece o nome: hoje o único sinal era o LED, que o Jean não
+ * olha se está em outra tela. Duas notas ascendentes, sutil, volume baixo —
+ * mesma técnica de `hud/Hud.tsx#tocarChime('acordou')` (osciladores
+ * sintetizados na hora, sem arquivo de áudio), mas com `AudioContext`
+ * próprio: o HUD está hibernado (7.8.2) e a ilha não monta aquele
+ * componente. Mais discreto que o chime do HUD de propósito — lá o palco
+ * inteiro estava por trás; aqui é só o fio de 2px.
+ */
+function tocarEarconChamado(): void {
+  try {
+    ctxAudioChamado ??= new AudioContext()
+    const c = ctxAudioChamado
+    const t0 = c.currentTime
+    const nota = (freq: number, inicio: number, duracao: number, ganho: number): void => {
+      const osc = c.createOscillator()
+      const gan = c.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freq, t0 + inicio)
+      gan.gain.setValueAtTime(0.0001, t0 + inicio)
+      gan.gain.exponentialRampToValueAtTime(ganho, t0 + inicio + 0.012)
+      gan.gain.exponentialRampToValueAtTime(0.0001, t0 + inicio + duracao)
+      osc.connect(gan).connect(c.destination)
+      osc.start(t0 + inicio)
+      osc.stop(t0 + inicio + duracao + 0.05)
+    }
+    nota(740, 0, 0.1, 0.05)
+    nota(988, 0.07, 0.14, 0.035)
+  } catch {
+    // sem earcon não é motivo para incomodar o Jean com um erro
+  }
+}
+
 export type MikoshiRuntime = ReturnType<typeof useMikoshiRuntime>
 
 /**
@@ -89,6 +125,14 @@ export function useMikoshiRuntime(): {
   const gravadorRef = useRef<Gravador | null>(null)
   const reprodutorRef = useRef<Reprodutor | null>(null)
   const ouvinteRef = useRef<OuvinteDoPc | null>(null)
+  // G.24 §3.H.1: o efeito de eventos abaixo assina `transporteIpc.onEvent`
+  // uma vez só (dependência `[alternarGravacao]`, estável) — um `useState`
+  // lido DENTRO daquele closure ficaria congelado no valor de quando o
+  // efeito montou. `mudo`/`discreto` precisam estar ao vivo na hora de
+  // `case 'acordou'` decidir se toca o earcon, então vivem em ref também
+  // (mesmo padrão de `reprodutorRef.current`, sempre lido na hora).
+  const mudoRef = useRef(false)
+  const discretoRef = useRef(false)
   // [orb hiberna — 7.8.2] const nivelHudRef = useRef({ nivel: 0, grave: 0, agudo: 0 })
 
   if (!gravadorRef.current) {
@@ -245,6 +289,7 @@ export function useMikoshiRuntime(): {
   function alternarMudo(): void {
     setMudo((antes) => {
       const novo = !antes
+      mudoRef.current = novo
       reprodutorRef.current?.definirMudo(novo)
       transporteIpc.definirMudo(novo)
       return novo
@@ -326,6 +371,20 @@ export function useMikoshiRuntime(): {
           // ou um reload (`did-finish-load`, index.ts) — sem isto o `mudo`
           // deste hook só mudava quando a PRÓPRIA aba chamava `alternarMudo`.
           setMudo(evt.mudo)
+          mudoRef.current = evt.mudo
+          break
+        case 'contexto':
+          // G.24 §3.H.1: só para o earcon de `case 'acordou'` saber se está
+          // discreta (reunião/tela cheia) sem duplicar o resto do que
+          // `useVitrine.ts` já faz com este mesmo evento.
+          discretoRef.current = evt.resumo.discreto
+          break
+        case 'acordou':
+          // G.24 §3.H.1: o sinal que já existia (o pulso "oi?" do HUD
+          // hibernado, ver index.ts em torno de `decisao.urgente`) — o
+          // earcon respeita mudo/discreto do MESMO jeito que `falar()`
+          // respeita no main.
+          if (!mudoRef.current && !discretoRef.current) tocarEarconChamado()
           break
         case 'voz-alternar-gravacao':
           void alternarGravacao()

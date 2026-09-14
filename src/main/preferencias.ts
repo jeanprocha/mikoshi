@@ -37,7 +37,8 @@ const PADRAO: Preferencias = {
   modelo: 'auto',
   especulacao: true,
   backchannel: true,
-  atalhoCtrlEspaco: 'comandos'
+  atalhoCtrlEspaco: 'comandos',
+  arquitetaNoChat: 'marcos'
 }
 
 /** Um inteiro dentro de [min, max] — qualquer outra coisa (tipo errado, fora da faixa, fração) cai no padrão daquele campo. */
@@ -70,6 +71,15 @@ function ehAtalhoValido(v: unknown): v is Preferencias['atalhoCtrlEspaco'] {
 }
 
 /**
+ * G.24 §3.E — mesma regra de `ehAtalhoValido`: ausente ou qualquer outra
+ * coisa (arquivo de antes deste campo, valor corrompido) cai em `'marcos'`,
+ * o padrão que o doc pediu.
+ */
+function ehArquitetaNoChatValido(v: unknown): v is Preferencias['arquitetaNoChat'] {
+  return v === 'marcos' || v === 'tudo'
+}
+
+/**
  * Normaliza qualquer coisa lida do disco (ou vinda de um `set` parcial) para
  * uma `Preferencias` válida — arquivo corrompido (JSON quebrado, tipo errado,
  * campo faltando, `versao` de outra rodada) nunca trava o boot: cada campo
@@ -86,7 +96,10 @@ function migrar(dados: unknown): Preferencias {
     modelo: ehModeloValido(d.modelo) ? d.modelo : PADRAO.modelo,
     especulacao: typeof d.especulacao === 'boolean' ? d.especulacao : PADRAO.especulacao,
     backchannel: typeof d.backchannel === 'boolean' ? d.backchannel : PADRAO.backchannel,
-    atalhoCtrlEspaco: ehAtalhoValido(d.atalhoCtrlEspaco) ? d.atalhoCtrlEspaco : PADRAO.atalhoCtrlEspaco
+    atalhoCtrlEspaco: ehAtalhoValido(d.atalhoCtrlEspaco) ? d.atalhoCtrlEspaco : PADRAO.atalhoCtrlEspaco,
+    arquitetaNoChat: ehArquitetaNoChatValido(d.arquitetaNoChat)
+      ? d.arquitetaNoChat
+      : PADRAO.arquitetaNoChat
   }
 }
 

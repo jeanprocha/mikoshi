@@ -122,6 +122,17 @@ export default function Ilha(): React.JSX.Element {
   const contextoDock = useContextoDaDock(atividades)
   const selecionada =
     contextoDock.contexto?.origem === 'viva' ? contextoDock.contexto.apelido : null
+  // G.24 §3.G (docs/G24-ANALISE-DE-USO-E-UX.md, "falar com a atividade que
+  // está rodando"): a MESMA seleção vira o alvo do "recado" do chat — só
+  // quando ela está EXECUTANDO de verdade (não em spec, aguardando-ok,
+  // concluída...), lido de `atividades` (a mesma lista viva de sempre, sem
+  // estado próprio). Passa para `<App>` abaixo — a mesa não tem card FASES
+  // nem `contextoDock`, então nunca monta este prop.
+  const atividadeExecutando =
+    contextoDock.contexto?.origem === 'viva' &&
+    atividades.find((a) => a.projeto === contextoDock.contexto?.apelido)?.estado === 'executando'
+      ? { apelido: contextoDock.contexto.apelido }
+      : null
   // O modo trabalho (docs/G7.8-PALCO.md §7.8.5): agora é a atividade
   // SELECIONADA quem manda (`apelidoForcado`, G.13 §6) — sem seleção
   // (`null`, contexto `backlog` ou "sem atividade"), fica sem descoberta
@@ -575,6 +586,7 @@ export default function Ilha(): React.JSX.Element {
                 pendenciasForaDoChat={true}
                 agora={faixaAoVivo}
                 onFechar={fecharPalco}
+                atividadeExecutando={atividadeExecutando}
                 dock={{
                   configuracao: <Configuracao runtime={runtime} />,
                   avisos: {
