@@ -247,6 +247,21 @@ export type Atividade = {
    */
   consolidacao?: string
   /**
+   * G.24 A4 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A, "uma decisão por
+   * pergunta"): as perguntas já respondidas nesta atividade, para
+   * `perguntar_ao_jean` recusar a repetição — a mesma dúvida voltando meia
+   * hora depois porque a arquiteta perdeu o fio, e o Jean respondendo a
+   * mesma coisa duas vezes.
+   *
+   * `resumo` é `normalizar(pergunta).slice(0, 120)` (ver `arquiteta.ts`);
+   * `resposta` é o que o Jean respondeu, também resumido — o bastante para
+   * citar de volta na recusa ("você já tem a resposta: ..."), não a
+   * conversa inteira. Guardado na ATIVIDADE, não em memória do processo,
+   * porque o processo da ponte pode reiniciar (reconexão) no meio dela e a
+   * regra tem de sobreviver a isso — a mesma razão de `sessaoExecutor`.
+   */
+  perguntasRespondidas?: { resumo: string; resposta: string }[]
+  /**
    * O ambiente do DKT (docs/G8.8-AMBIENTE-DKT.md) de onde este trabalho
    * partiu, quando `iniciar_atividade` o recebeu — o nome bate com uma chave
    * de `.IA/environment/ambientes.json` do projeto (`src/main/ambientes.ts`,
@@ -394,6 +409,15 @@ export type OpcoesAtividade = {
   projeto: ProjetoDaArquiteta
   /** Cada transição vira um evento no JSONL, que é como a Mikoshi enxerga o checklist. */
   aoMudar: (resumo: ResumoAtividade) => void
+  /**
+   * G.24 A5: chamado com a PASTA da atividade (o caminho ainda em
+   * `atividades/`, não o destino) um instante antes de `arquivarPasta`
+   * mover para o backlog — a última chance de copiar algo de fora do
+   * registro da atividade para dentro dela antes que a pasta mude de
+   * endereço. Opcional: sem isto, `arquivarPasta` move exatamente como
+   * sempre moveu.
+   */
+  antesDeArquivar?: (pastaAtividade: string) => void
 }
 
 /**
@@ -1317,6 +1341,22 @@ export class AtividadeService {
   }
 
   /**
+   * G.24 A4: acrescenta ao histórico de perguntas respondidas desta
+   * atividade (ver o comentário de `perguntasRespondidas`). Limitado às 40
+   * mais recentes — o suficiente para qualquer atividade real, e um teto
+   * evita que uma atividade muito longa faça o `atividade.json` crescer sem
+   * fim por causa de um campo que existe para comparar, não para arquivar.
+   */
+  registrarPerguntaRespondida(resumo: string, resposta: string): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const lista = a.perguntasRespondidas ?? []
+    lista.push({ resumo, resposta })
+    a.perguntasRespondidas = lista.slice(-40)
+    this.salvar(a)
+  }
+
+  /**
    * O julgamento é da arquiteta, sobre evidência — nunca sobre o resumo do
    * executor (docs/G7.6-ATIVIDADES.md §1). `falhou` NÃO avança: sobe a
    * tentativa e a mesma fase volta a poder ser executada (v2, v3…).
@@ -1530,6 +1570,12 @@ export class AtividadeService {
   private arquivarPasta(a: Atividade): string {
     const destino = join(this.raizBacklog, a.slug)
     try {
+      // G.24 A5: ANTES de mover — depois da pasta virar backlog ainda dá
+      // certo (o caminho só muda de raiz), mas fazer antes deixa o
+      // `antesDeArquivar` livre de saber a diferença entre as duas raízes.
+      // Falha aqui nunca impede o fechamento (ver o comentário do campo);
+      // é por isso que não há `try` separado: o `catch` de baixo já cobre.
+      this.opts.antesDeArquivar?.(a.pasta)
       mkdirSync(this.raizBacklog, { recursive: true })
       renameSync(a.pasta, destino)
       a.pasta = destino
@@ -1662,7 +1708,7 @@ export class AtividadeService {
       // que a Mikoshi mostra ao Jean é o resultado da ferramenta, e era
       // justamente aí que "concluída" e "concluída sem consolidar" ficavam
       // iguais. Trunca porque a íntegra já está no `historico.md`.
-      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}\n\n${this.deriva(a)}${aviso}`
+      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}\n\n${this.deriva(a)}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}${aviso}`
     }
   }
 
@@ -1707,9 +1753,23 @@ export class AtividadeService {
     a.concluidaEm = new Date().toISOString()
     this.salvar(a)
     this.avisar(null)
-    this.apendar(a, `\n## Cancelada (${horaAgora()})\n\n${motivo.trim()}\n`)
+    // G.24 A3: as TRÊS parcelas aqui também — cancelar não é menos custo do
+    // que concluir, só é menos entrega. `custoConducaoUsd` já deve ter sido
+    // gravado por `registrarCustoConducao` (ver `cancelar_atividade` em
+    // `arquiteta.ts`), chamado antes desta função, exatamente como
+    // `concluir` já fazia.
+    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const totalUsd = a.custoTotalUsd + conducaoUsd
+    this.apendar(
+      a,
+      `\n## Cancelada (${horaAgora()})\n\n${motivo.trim()}\n\n` +
+        `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
+    )
     this.marcarNoSession(a, false)
     const destino = this.arquivarPasta(a)
-    return { ok: true, mensagem: `atividade "${a.titulo}" cancelada — arquivada em ${destino}` }
+    return {
+      ok: true,
+      mensagem: `atividade "${a.titulo}" cancelada — arquivada em ${destino}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}`
+    }
   }
 }

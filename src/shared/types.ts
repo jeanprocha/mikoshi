@@ -365,7 +365,12 @@ export type MikoshiEvent =
    */
   | {
       kind: 'aviso'
-      tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'
+      // G.24 §2.5/A2 (docs/G24-ANALISE-DE-USO-E-UX.md): 'volta' é o relato do
+      // que aconteceu enquanto o Jean estava ausente — a mesma régua do G.17
+      // §A ("nada abre a tela sozinha") chegou até aqui só agora porque, até
+      // então, `falarComoAssistente` (index.ts) não emitia `aviso` nenhum —
+      // só a frase falada e o texto no fio, sem sino em AVISOS.
+      tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro' | 'volta'
       texto: string
       apelido?: string
       em: number

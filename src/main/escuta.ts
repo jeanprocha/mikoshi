@@ -145,6 +145,74 @@ export function pareceIncoerente(texto: string): boolean {
   return false
 }
 
+// --- O "tchau" fantasma: alucinações conhecidas do Whisper em PT-BR --------
+
+/**
+ * G.24 §2.2 (docs/G24-ANALISE-DE-USO-E-UX.md): diante de silêncio ou ruído
+ * ambiente, o Whisper local não fica calado — ele ALUCINA texto, e em PT-BR
+ * quase sempre a mesma dúzia de frases (o mesmo viés visto em legendas
+ * automáticas de vídeo, o corpus mais próximo do que o modelo treinou para
+ * "áudio sem fala"). A pior delas, "Tchau, tchau.", passou pelos filtros
+ * acima 93 vezes em 4 dias de escuta contínua (evento `escuta-decisao`,
+ * `passou: true`, `comNome: false`, `tamanho: 13`) — 31% de todo o custo de
+ * conversa do período, cada uma virando turno pago, resposta FALADA e uma
+ * sessão nova, a Mikoshi se despedindo de ninguém. `ehFragmentoSemConteudo`
+ * não pega (a frase tem conteúdo de verdade, não é lixo) e `pareceIncoerente`
+ * só examina frases de três palavras ou mais ("tchau tchau" são só duas).
+ *
+ * Frases pré-normalizadas (sem acento/pontuação, minúsculas — mesma forma
+ * que `normalizar` produz) para comparar direto, sem reprocessar a lista a
+ * cada frase ouvida. Uma frase da lista NUNCA vira turno sem o nome dela —
+ * ver `ehAlucinacaoWhisper` e o motivo `'alucinacao'` em `processar`.
+ */
+const ALUCINACOES_WHISPER = new Set([
+  'tchau tchau',
+  'tchau',
+  'obrigado',
+  'obrigada',
+  'obrigado por assistir',
+  'ate a proxima',
+  'ate mais',
+  'legendas pela comunidade amara org',
+  'inscreva se no canal',
+  'valeu',
+  'boa noite',
+  'amem',
+  'hmm'
+])
+
+/** Remove repetições consecutivas ("tchau tchau tchau" → "tchau") — o Whisper às vezes repete a mesma alucinação várias vezes seguidas em vez de uma só. */
+function colapsarRepeticoes(palavras: readonly string[]): string {
+  const out: string[] = []
+  for (const p of palavras) {
+    if (out.length === 0 || out[out.length - 1] !== p) out.push(p)
+  }
+  return out.join(' ')
+}
+
+/**
+ * A frase INTEIRA é (ou é uma repetição de) uma das alucinações clássicas do
+ * Whisper para silêncio/ruído — não uma frase real com essas palavras dentro
+ * ("obrigado" sozinho cai aqui; "obrigado pela ajuda com o deploy" não, tem
+ * conteúdo além da alucinação).
+ */
+export function ehAlucinacaoWhisper(texto: string): boolean {
+  const norm = normalizar(texto)
+  if (!norm) return false
+  if (ALUCINACOES_WHISPER.has(norm)) return true
+  const colapsada = colapsarRepeticoes(norm.split(' ').filter(Boolean))
+  return colapsada !== norm && ALUCINACOES_WHISPER.has(colapsada)
+}
+
+// --- Ociosidade: frase curta sem nome, com o Jean fora do PC ---------------
+
+/** Até quantas palavras uma frase SEM NOME ainda conta como "curta" para o filtro de ociosidade (item 2, G.24 A1) — acima disso, mesmo com o PC ocioso, ela vira turno normalmente (guarda o comportamento de sempre para frases longas). */
+const MAX_PALAVRAS_FRASE_CURTA_OCIOSA = 3
+
+function contarPalavras(texto: string): number {
+  return normalizar(texto).split(' ').filter(Boolean).length
+}
+
 // --- Modo discreto: exceção proposta ---------------------------------------
 
 /**
@@ -217,8 +285,15 @@ const LIMITE_IDADE_MS = 25_000
 
 export type DecisaoEscuta = { tipo: 'nada' } | { tipo: 'turno'; texto: string; urgente: boolean }
 
-/** Por que uma frase foi descartada — os únicos cinco motivos que existem hoje. */
-export type MotivoDescarte = 'eco' | 'vazia' | 'incoerente' | 'discreto-sem-nome' | 'velha'
+/** Por que uma frase foi descartada — os únicos motivos que existem hoje. */
+export type MotivoDescarte =
+  | 'eco'
+  | 'alucinacao'
+  | 'vazia'
+  | 'incoerente'
+  | 'ociosidade'
+  | 'discreto-sem-nome'
+  | 'velha'
 
 type LogLike = { write: (evento: string, dados?: Record<string, unknown>) => void }
 
@@ -236,6 +311,15 @@ export type TemposEscuta = { chegadaMs: number; sttMs: number }
 type Opcoes = {
   log?: LogLike
   agora?: () => Date
+  /**
+   * G.24 §2.2/A1: "o PC está ocioso agora?" — usada só pelo motivo
+   * `'ociosidade'` (frase curta sem nome). Opcional e injetada de fora
+   * (`index.ts`, com `powerMonitor.getSystemIdleTime()`) pelo MESMO motivo de
+   * `agora`/`log`: este arquivo continua sem `electron` (ver o comentário da
+   * classe). Sem a função, `ociosidade` nunca dispara — comportamento antigo
+   * preservado para quem instancia sem passar nada (os testes, por exemplo).
+   */
+  ocioso?: () => boolean
 }
 
 /**
@@ -248,9 +332,11 @@ type Opcoes = {
 export class EscutaService {
   private falasDela: FalaDela[] = []
   private agora: () => Date
+  private ocioso: () => boolean
 
   constructor(private opts: Opcoes) {
     this.agora = opts.agora ?? ((): Date => new Date())
+    this.ocioso = opts.ocioso ?? ((): boolean => false)
   }
 
   // --- Fala DELA (filtro de eco) -------------------------------------------
@@ -377,12 +463,31 @@ export class EscutaService {
       this.registrar(false, texto, chamou, agoraMs, tempos, 'eco')
       return { tipo: 'nada' }
     }
+    // G.24 §2.2/A1: a alucinação clássica do Whisper para silêncio/ruído
+    // ("Tchau, tchau.", entre outras — ver ALUCINACOES_WHISPER) TEM conteúdo
+    // (não cai em `ehFragmentoSemConteudo`) e costuma ser curta demais para
+    // `pareceIncoerente` (que só examina 3+ palavras) — checada ANTES dos
+    // dois, com o próprio nome como única saída.
+    if (!chamou && ehAlucinacaoWhisper(texto)) {
+      this.registrar(false, texto, chamou, agoraMs, tempos, 'alucinacao')
+      return { tipo: 'nada' }
+    }
     if (ehFragmentoSemConteudo(texto)) {
       this.registrar(false, texto, chamou, agoraMs, tempos, 'vazia')
       return { tipo: 'nada' }
     }
     if (pareceIncoerente(texto)) {
       this.registrar(false, texto, chamou, agoraMs, tempos, 'incoerente')
+      return { tipo: 'nada' }
+    }
+
+    // G.24 §2.2/A1: uma frase CURTA sem nome só passa se o Jean estiver de
+    // fato ali — com o PC ocioso (`this.ocioso()`), o custo/risco de um
+    // falso positivo (ruído, TV, outra pessoa) sobe e o retorno de responder
+    // cai a zero (não tem quem ouça). Frase comprida guarda o comportamento
+    // de sempre — é o texto mais barato de errar por excesso de cautela.
+    if (!chamou && contarPalavras(texto) <= MAX_PALAVRAS_FRASE_CURTA_OCIOSA && this.ocioso()) {
+      this.registrar(false, texto, chamou, agoraMs, tempos, 'ociosidade')
       return { tipo: 'nada' }
     }
 

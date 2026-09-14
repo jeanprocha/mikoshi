@@ -32,7 +32,7 @@
  * executa.
  */
 import { createInterface } from 'readline'
-import { existsSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
 import { join } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
@@ -573,6 +573,52 @@ function recadoPendente() {
 }
 
 /**
+ * G.24 A5 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A, item 19): o jsonl da
+ * SESSÃO (`SESSOES/<chave>.jsonl`, `<chave>` = `arq-<apelido>`) mora numa
+ * chave por PROJETO, não por atividade — quando a próxima atividade deste
+ * mesmo projeto começa, o rastro evento a evento da que acabou de fechar já
+ * era (6 de 9 atividades dos últimos 5 dias perderam o rastro assim). Mover
+ * a escrita para uma chave por atividade seria trocar de mecanismo (o
+ * `tail -F` do lado Windows depende do nome de arquivo de hoje); COPIAR para
+ * dentro da pasta da atividade, no fechamento, é o fio mínimo — o original
+ * continua exatamente onde está e continua sendo sobrescrito depois, mas a
+ * cópia já não está mais lá para ser atropelada.
+ *
+ * Chamada por `AtividadeService.arquivarPasta` (`antesDeArquivar`, ver
+ * `atividades.ts`) com a pasta da atividade AINDA em `atividades/` — ou
+ * seja, ANTES do `renameSync` para o backlog.
+ *
+ * `appendFileSync` (não sobrescreve) porque a MESMA atividade pode ter
+ * passado por mais de uma sessão de condução (a VPS reiniciou, o Jean
+ * reconectou) — cada sessão nova começa um jsonl novo na mesma chave, e a
+ * segunda cópia não pode apagar o rastro da primeira.
+ *
+ * Nunca lança: sem jsonl (sessão que nunca chegou a escrever nada) não há o
+ * que copiar, e uma falha aqui — permissão, disco cheio — é auditoria a
+ * menos, não motivo para a atividade deixar de fechar.
+ */
+export function copiarSessaoParaAtividade(pastaAtividade) {
+  const origem = join(SESSOES, `${chaveArg}.jsonl`)
+  try {
+    if (!existsSync(origem)) return
+    const conteudo = readFileSync(origem, 'utf8')
+    if (!conteudo) return
+    const destino = join(pastaAtividade, 'sessao.jsonl')
+    const existente = existsSync(destino) ? readFileSync(destino, 'utf8') : ''
+    // Cada linha do jsonl já termina em "\n" (é assim que `enviar()`/o
+    // espelho escrevem) — a quebra só falta se uma cópia anterior, por
+    // algum motivo, não tiver terminado com ela.
+    const precisaDeQuebra = existente.length > 0 && !existente.endsWith('\n')
+    appendFileSync(destino, `${precisaDeQuebra ? '\n' : ''}${conteudo}`, 'utf8')
+  } catch (err) {
+    enviar({
+      event: 'erro',
+      mensagem: `não consegui copiar o jsonl da sessão (${chaveArg}) para a atividade: ${String(err)}`
+    })
+  }
+}
+
+/**
  * Igual ao do ponte-trabalho.mjs: interromper sem stdio é um arquivo que este
  * processo observa.
  *
@@ -917,6 +963,8 @@ export async function main({
     perguntar,
     avisar,
     recadoPendente,
+    // G.24 A5: ver o comentário de `copiarSessaoParaAtividade`, acima.
+    copiarSessaoParaAtividade,
     contextoFoiPodado: rastreadorCompactacao.contextoFoiPodado,
     ...(custoDaConducaoUsd ? { custoDaConducaoUsd } : {}),
     ...(integracoesParaCriar ? { integracoes: integracoesParaCriar } : {})

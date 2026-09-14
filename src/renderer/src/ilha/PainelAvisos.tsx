@@ -21,13 +21,18 @@ function horaAviso(em: number): string {
  * Erro pede vermelho (é o único dono da cor); lembrete pede laranja — é a
  * categoria que quer a atenção do Jean, a mesma cor de PENDÊNCIAS; arquiteta
  * e vigia (ela contando o que está fazendo, não pedindo nada) ficam em
- * dourado, o tom de "trabalho acontecendo".
+ * dourado, o tom de "trabalho acontecendo". `volta` (G.24 §2.5/A2 — o relato
+ * do que aconteceu enquanto o Jean estava ausente) é de propósito a única
+ * SEM cor: `.mk-led` sozinho já é o cinza-discreto apagado (o estado "off"
+ * do LED, ver main.css) — nenhuma novidade dela pede o brilho que os outros
+ * quatro pedem.
  */
-const LED_AVISO: Record<'lembrete' | 'arquiteta' | 'vigia' | 'erro', string> = {
+const LED_AVISO: Record<'lembrete' | 'arquiteta' | 'vigia' | 'erro' | 'volta', string> = {
   lembrete: 'mk-led mk-led-laranja',
   arquiteta: 'mk-led mk-led-dourado',
   vigia: 'mk-led mk-led-dourado',
-  erro: 'mk-led mk-led-vermelho'
+  erro: 'mk-led mk-led-vermelho',
+  volta: 'mk-led'
 }
 
 /**

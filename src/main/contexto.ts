@@ -10,13 +10,36 @@ const INTERVALO_OCIOSO_MS = 15_000
  * e "meet" soltos aparecem à toa em título de vídeo, hashtag, nome de canal
  * (achado testando de verdade: um vídeo do YouTube com "!discord" na legenda
  * e o Discord aberto só de fundo já marcavam "em reunião").
+ *
+ * G.24 §3.A6 (docs/G24-ANALISE-DE-USO-E-UX.md): `whatsapp\.root` entrou
+ * depois de conferir AO VIVO neste PC (`Get-Process`) — o WhatsApp Desktop
+ * empacotado roda como processo "WhatsApp.Root", nunca "WhatsApp" nem
+ * "WhatsApp.exe" (o achado que a análise já apontava, nome exato incluído).
  */
-const APPS_REUNIAO = /^(teams|ms-teams|zoom|discord|skype)(\.exe)?$/i
+const APPS_REUNIAO = /^(teams|ms-teams|zoom|discord|skype|whatsapp\.root)(\.exe)?$/i
 /**
  * Mesmos apps quando web (aba do navegador) — frase específica, não a
  * palavra solta: "meet" e "teams" sozinhos combinam com qualquer coisa.
  */
 const TITULO_REUNIAO = /\bgoogle meet\b|meet\.google\.com|\bzoom meeting\b|\bteams meeting\b/i
+/**
+ * G.24 §3.A6: o MESMO app, mas como aparece no Consentimento de Microfone
+ * (registro, `Get-MicEmUso` em sentinela-windows.ps1) — apps EMPACOTADOS
+ * (MSIX/Store, o Teams novo e o WhatsApp Desktop) não guardam ali o nome de
+ * processo, guardam o Package Family Name (nome + hash do PUBLICADOR).
+ * Confirmado ao vivo neste PC (registro real, chave
+ * `HKCU:\...\ConsentStore\microphone`): "MSTeams_8wekyb3d8bbwe" e
+ * "5319275A.WhatsAppDesktop_cv1g1gvanyjgm" — nenhum dos dois bate com
+ * `APPS_REUNIAO` (que é o nome de PROCESSO, outro namespace), por isso
+ * `emReuniao` nunca disparava mesmo com o app certo em primeiro plano E o
+ * microfone em uso: a metade "mic em uso" da conta ficava sempre falsa para
+ * quem usa o Teams novo ou o WhatsApp empacotado — os dois casos mais
+ * prováveis no dia a dia. O hash do publicador é o MESMO em qualquer
+ * instalação (Microsoft e WhatsApp Inc. não trocam de certificado por
+ * usuário) — prefixo, não a chave inteira, para não quebrar se o sufixo
+ * mudar de versão em versão.
+ */
+const PACOTES_REUNIAO = /^msteams_|\.whatsappdesktop_/i
 
 export type Midia = { app: string; titulo: string | null; artista: string | null; tocando: boolean } | null
 
@@ -191,7 +214,10 @@ export class ContextoService {
 
     const candidataAReuniao =
       APPS_REUNIAO.test(this.ctx.programa ?? '') || TITULO_REUNIAO.test(this.ctx.titulo ?? '')
-    const micDeReuniao = this.ctx.micEmUso.some((m) => APPS_REUNIAO.test(m))
+    // G.24 §3.A6: `PACOTES_REUNIAO` cobre os apps EMPACOTADOS (ver o
+    // comentário da constante) — sem isto, o Teams novo e o WhatsApp
+    // Desktop nunca batiam aqui, mesmo com o app certo em primeiro plano.
+    const micDeReuniao = this.ctx.micEmUso.some((m) => APPS_REUNIAO.test(m) || PACOTES_REUNIAO.test(m))
     this.ctx.emReuniao = candidataAReuniao && micDeReuniao
     this.ctx.atualizadoEm = Date.now()
 

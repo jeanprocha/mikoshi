@@ -111,6 +111,18 @@ const RE_HOMOLOG = /homolog|produ[cç][aã]o|\bprod\b/i
 const DESCRICAO_FRASE_PARA_O_JEAN =
   'A frase que a Mikoshi vai FALAR ao Jean, em voz alta, no instante em que você parar — uma ou duas frases, na primeira pessoa como se fosse a Mikoshi falando dele para ele (\'A arquiteta do DKT terminou o plano e quer o seu ok: são cinco fases, sem nada decidido por conta própria.\'), sem markdown, sem jargão de ferramenta, com o essencial que ele precisa saber ANTES de abrir o plano.'
 
+/**
+ * G.24 A3: o teto de cada bloco (Consolidação, Resultado, Motivo do
+ * cancelamento) do TEXTO do aviso de conclusão/cancelamento — o que
+ * `opts.avisar` grava e a Mikoshi mostra ao Jean. Antes desta etapa era 500
+ * (concluir) fixo, cortado com `.slice` cru — no meio da palavra, sem marca
+ * nenhuma. 1600 por bloco (dois blocos em `concluir_atividade`: ~3200, mais
+ * a deriva e o custo, que são curtos) fica dentro dos ~4000 no total que a
+ * análise recomendou, e cobre por completo o que a arquiteta costuma
+ * escrever nesses campos — cortar deixa de ser o caminho comum.
+ */
+const LIMITE_BLOCO_AVISO = 1600
+
 export type Pergunta = {
   /** `gate-plano` é o ok do Jean sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
   tipo: 'gate-plano' | 'pergunta'
@@ -298,6 +310,20 @@ export type OpcoesArquiteta = {
    */
   contextoFoiPodado?: () => boolean
   /**
+   * G.24 A5 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A): copia o jsonl da SESSÃO
+   * (`~/mikoshi-ponte/sessoes/arq-<apelido>.jsonl`) para dentro da pasta da
+   * atividade, chamada com a pasta um instante ANTES dela virar backlog
+   * (`arquivarPasta`, em `atividades.ts`). O jsonl mora numa chave por
+   * PROJETO, não por atividade — quando a atividade seguinte deste projeto
+   * começa, o rastro evento a evento da que acabou de fechar se perde; a
+   * cópia sobrevive porque passa a morar noutro lugar.
+   *
+   * Opcional, mesmo espírito de `custoDaConducaoUsd`: uma ponte anterior a
+   * esta etapa não passa a função, e a única consequência é a atividade
+   * fechar sem `sessao.jsonl` — como sempre fechou.
+   */
+  copiarSessaoParaAtividade?: (pastaAtividade: string) => void
+  /**
    * G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md §2.5): as ferramentas
    * de conta (Vercel aqui dentro; GitHub/Railway são servidores MCP à parte,
    * montados por `ponte-arquiteta.mjs`) só nascem quando a ficha de acessos
@@ -343,6 +369,104 @@ function blocoErro(t: string): {
   isError: true
 } {
   return { content: [{ type: 'text' as const, text: t }], isError: true }
+}
+
+/**
+ * G.24 A3 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A): corta um texto perto de
+ * `limite` caracteres SEM cortar no meio da palavra — na fronteira de frase
+ * mais próxima (`. `, `! `, `? ` ou quebra de linha) dentro da janela, ou,
+ * na falta de uma fronteira de frase que não descarte quase tudo, na
+ * fronteira de PALAVRA mais próxima. Marca com "…" sempre que corta — nunca
+ * em silêncio, que era o defeito medido (o aviso de conclusão saindo cortado
+ * no meio da palavra, sem nenhum sinal de que faltava o resto).
+ *
+ * Devolve o texto inteiro, sem marca, quando já cabe — a maioria dos casos.
+ */
+function truncarNaFrase(t: string, limite: number): string {
+  const texto = t.trim()
+  if (texto.length <= limite) return texto
+  const janela = texto.slice(0, limite)
+  const corte = Math.max(
+    janela.lastIndexOf('. '),
+    janela.lastIndexOf('! '),
+    janela.lastIndexOf('? '),
+    janela.lastIndexOf('\n')
+  )
+  // Fronteira de frase só conta se não descartar quase toda a janela (abaixo
+  // de 60% do limite, a primeira frase sozinha já estoura o orçamento) —
+  // nesse caso cai para a fronteira de PALAVRA, que nunca corta no meio dela.
+  if (corte >= limite * 0.6) return `${texto.slice(0, corte + 1).trimEnd()}…`
+  const corteDePalavra = janela.lastIndexOf(' ')
+  return `${(corteDePalavra > 0 ? janela.slice(0, corteDePalavra) : janela).trimEnd()}…`
+}
+
+/**
+ * G.24 A4 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A, "uma decisão por
+ * pergunta"): normaliza texto para comparar duas perguntas — minúsculas,
+ * sem acento, pontuação virando espaço, espaços colapsados. É a mesma forma
+ * usada para GRAVAR o resumo (`registrarPerguntaRespondida`) e para
+ * COMPARAR contra ele depois, então as duas pontas sempre falam a mesma
+ * língua.
+ *
+ * Exportada (junto com as funções abaixo) para o teste seco importar do
+ * bundle sem abrir sessão nenhuma — são funções PURAS de propósito: dado o
+ * mesmo texto, sempre a mesma resposta, nada de relógio nem de disco.
+ */
+export function normalizar(t: string): string {
+  return t
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Conta os "?" do texto, IGNORANDO os que estão dentro de crases (`` `…` ``)
+ * ou de aspas duplas (`"…"`) — um "?" citado (um comando, um trecho que o
+ * próprio Jean escreveu) não é uma segunda pergunta sendo feita a ele.
+ */
+export function contarPerguntas(texto: string): number {
+  const semCrases = texto.replace(/`[^`]*`/g, '')
+  const semAspas = semCrases.replace(/"[^"]*"/g, '')
+  return (semAspas.match(/\?/g) ?? []).length
+}
+
+/** As primeiras `n` palavras normalizadas — para "mesmo começo de frase" na repetição. */
+function primeirasPalavras(t: string, n = 12): string {
+  return normalizar(t).split(' ').filter(Boolean).slice(0, n).join(' ')
+}
+
+/** Similaridade de Jaccard entre os CONJUNTOS de palavras de dois textos (0 a 1). */
+export function jaccardDePalavras(a: string, b: string): number {
+  const A = new Set(normalizar(a).split(' ').filter(Boolean))
+  const B = new Set(normalizar(b).split(' ').filter(Boolean))
+  if (!A.size && !B.size) return 1
+  let intersecao = 0
+  for (const palavra of A) if (B.has(palavra)) intersecao++
+  const uniao = A.size + B.size - intersecao
+  return uniao === 0 ? 0 : intersecao / uniao
+}
+
+/**
+ * A pergunta nova bate com alguma já respondida nesta atividade? Duas
+ * formas de "bater", qualquer uma basta (ver a análise): as mesmas 12
+ * primeiras palavras (a arquiteta reabriu a mesma dúvida com outras
+ * palavras no meio), ou Jaccard de palavras ≥ 0,7 (o texto mudou mas é
+ * essencialmente o mesmo pedido). Devolve a entrada batida (para citar a
+ * resposta na recusa) ou `null`.
+ */
+export function perguntaRepetida(
+  pergunta: string,
+  respondidas: readonly { resumo: string; resposta: string }[]
+): { resumo: string; resposta: string } | null {
+  const primeiras = primeirasPalavras(pergunta)
+  for (const r of respondidas) {
+    const mesmoComeco = primeiras.length > 0 && primeirasPalavras(r.resumo) === primeiras
+    if (mesmoComeco || jaccardDePalavras(pergunta, r.resumo) >= 0.7) return r
+  }
+  return null
 }
 
 /**
@@ -880,7 +1004,11 @@ export function criarFerramentasArquiteta(
     projeto: opts.projeto,
     // O checklist da dock vem daqui: mesmo formato de sempre, só que agora
     // atravessa o JSONL em vez de um `emit` de processo (docs/G7.8-PALCO.md §7.8.5).
-    aoMudar: (resumo) => opts.emitir({ event: 'atividade', resumo })
+    aoMudar: (resumo) => opts.emitir({ event: 'atividade', resumo }),
+    // G.24 A5: ver o comentário de `copiarSessaoParaAtividade` em
+    // `OpcoesArquiteta` — repassado tal e qual, `arquivarPasta` chama isto
+    // com a pasta ANTES de mover para o backlog.
+    antesDeArquivar: opts.copiarSessaoParaAtividade
   })
 
   /**
@@ -1602,6 +1730,31 @@ export function criarFerramentasArquiteta(
               )
             }
           }
+          // G.24 A4 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A, "uma decisão por
+          // pergunta"): duas vezes em 2026-09-12 uma mensagem empacotou três
+          // decisões e o Jean respondeu só duas. Cada "?" fora de crases/aspas é
+          // uma decisão pedida — mais de uma no texto livre é recusado ANTES de
+          // chamar `opts.perguntar` (não gasta o turno dele). Com "opcoes", o
+          // texto pode ter até um "?" A MAIS por opção (perguntas do tipo "prefere
+          // X, que faz A, ou Y, que faz B?" legitimamente citam mais de uma
+          // dúvida dentro das próprias opções sem serem três decisões soltas).
+          const maxPerguntas = 1 + (opcoes?.length ?? 0)
+          const numPerguntas = contarPerguntas(pergunta)
+          if (numPerguntas > maxPerguntas) {
+            return erro(
+              `uma decisão por pergunta: divida em chamadas separadas de perguntar_ao_jean, a mais importante primeiro. Este texto tem ${numPerguntas} "?" fora de crases/aspas${opcoes?.length ? ` (o teto com ${opcoes.length} opções era ${maxPerguntas})` : ' (o teto sem "opcoes" é 1)'} — parece mais de uma decisão na mesma chamada.`
+            )
+          }
+          // G.24 A4: a mesma dúvida repetida na mesma atividade — a arquiteta
+          // perde o fio e pergunta de novo o que o Jean já respondeu. Comparado
+          // contra o histórico GUARDADO NA ATIVIDADE (não em memória do
+          // processo): sobrevive a uma reconexão no meio dela.
+          const atividadeAtiva = atividades.obterAtiva()
+          const respondidas = atividadeAtiva?.perguntasRespondidas ?? []
+          const repetida = perguntaRepetida(pergunta, respondidas)
+          if (repetida) {
+            return erro(`você já tem a resposta: ${repetida.resposta}`)
+          }
           const resposta = await opts.perguntar({
             tipo: 'pergunta',
             texto: pergunta,
@@ -1609,6 +1762,12 @@ export function criarFerramentasArquiteta(
             ...(opcoes ? { opcoes } : {}),
             ...(recomendacao ? { recomendacao } : {})
           })
+          if (atividadeAtiva) {
+            atividades.registrarPerguntaRespondida(
+              normalizar(pergunta).slice(0, 120),
+              truncarNaFrase(resposta.texto, 300)
+            )
+          }
           return texto(`O Jean respondeu:\n\n${resposta.texto}`)
         }
       ),
@@ -2363,18 +2522,22 @@ ${saida.value.resultado}`
           const r = atividades.concluir(resultado, consolidacao)
           if (!r.ok) return erro(r.mensagem)
           if (a) {
-            // A deriva sai da mensagem que a própria `concluir` montou, em vez
-            // de ser recalculada aqui: recalcular seria o segundo lugar que
-            // declara a mesma coisa e desatualiza (§0.3.2).
+            // A deriva e o custo saem da mensagem que a própria `concluir`
+            // montou, em vez de serem recalculados aqui: recalcular seria o
+            // segundo lugar que declara a mesma coisa e desatualiza (§0.3.2).
             const deriva = r.mensagem.match(/\*\*Deriva do plano:\*\*[^\n]*/)?.[0] ?? ''
+            const custo = r.mensagem.match(/\*\*Custo da atividade:\*\*[^\n]*/)?.[0] ?? ''
+            // G.24 A3: `truncarNaFrase`, não `.slice` cru — o defeito medido
+            // era o aviso cortado no meio da palavra sem marca nenhuma.
             opts.avisar({
               tipo: 'concluida',
               atividade: { titulo: a.titulo, slug: a.slug },
               texto:
                 `A atividade **${a.titulo}** foi concluída.\n\n` +
-                `**Consolidação:** ${consolidacao.trim().slice(0, 600)}\n\n` +
-                `**Resultado:** ${resultado.trim().slice(0, 600)}` +
+                `**Consolidação:** ${truncarNaFrase(consolidacao, LIMITE_BLOCO_AVISO)}\n\n` +
+                `**Resultado:** ${truncarNaFrase(resultado, LIMITE_BLOCO_AVISO)}` +
                 (deriva ? `\n\n${deriva}` : '') +
+                (custo ? `\n\n${custo}` : '') +
                 publicacao,
               frase: fraseParaOJean
             })
@@ -2435,13 +2598,24 @@ ${saida.value.resultado}`
         },
         async ({ motivo, fraseParaOJean }) => {
           const a = atividades.obterAtiva()
+          // G.24 A3: mesmo espelho de `concluir_atividade` — cancelar também
+          // gasta condução, e o registro (e o aviso) precisam do número
+          // antes de a atividade fechar e `a` deixar de ser a ativa.
+          const conducaoUsd = opts.custoDaConducaoUsd?.()
+          if (a && conducaoUsd !== undefined) {
+            atividades.registrarCustoConducao(conducaoUsd)
+          }
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           if (a) {
+            const custo = r.mensagem.match(/\*\*Custo da atividade:\*\*[^\n]*/)?.[0] ?? ''
             opts.avisar({
               tipo: 'cancelada',
               atividade: { titulo: a.titulo, slug: a.slug },
-              texto: `A atividade **${a.titulo}** foi CANCELADA (não concluída).\n\n**Motivo:** ${motivo.trim().slice(0, 600)}`,
+              texto:
+                `A atividade **${a.titulo}** foi CANCELADA (não concluída).\n\n` +
+                `**Motivo:** ${truncarNaFrase(motivo, LIMITE_BLOCO_AVISO)}` +
+                (custo ? `\n\n${custo}` : ''),
               frase: fraseParaOJean
             })
           }

@@ -34,6 +34,8 @@
     "test:aceite": "node scripts/testar-aceite.mjs",
     "test:aceite-metodo": "node scripts/testar-aceite-metodo.mjs",
     "test:avisos": "node scripts/testar-avisos.mjs",
+    "test:uma-decisao-por-pergunta": "node scripts/testar-uma-decisao-por-pergunta.mjs",
+    "test:log-por-atividade": "node scripts/testar-log-por-atividade.mjs",
     "test:travas": "node scripts/testar-travas.mjs",
     "test:vigia": "node scripts/testar-vigia.mjs",
     "test:vigias": "node scripts/testar-vigias.mjs",

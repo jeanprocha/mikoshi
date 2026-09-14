@@ -25,7 +25,12 @@ export type Pendencia = {
 export type Aviso = {
   em: number
   texto: string
-  tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro'
+  // G.24 §2.5/A2 (docs/G24-ANALISE-DE-USO-E-UX.md, território do Agente R1a):
+  // `'volta'` (o relato do que aconteceu enquanto o Jean estava ausente) é
+  // novo em `shared/types.ts` — só o mínimo para o typecheck bater com o
+  // emissor (`index.ts`) sem quebrar o contrato de `PainelAvisos.tsx`;
+  // nenhuma outra mudança neste arquivo (território do Agente R2a).
+  tipo: 'lembrete' | 'arquiteta' | 'vigia' | 'erro' | 'volta'
   /** O apelido do projeto, quando o aviso partiu de uma atividade. */
   apelido?: string
   /**

@@ -28,14 +28,19 @@
  *  4. **Concluir grava o aviso junto com a conclusão** (item 2, o lado que
  *     escreve): o ciclo inteiro pelas ferramentas de verdade, num HOME
  *     temporário — abrir, planejar, aprovar, concluir — e o aviso tem de sair
- *     UMA vez, com a consolidação e a deriva do plano dentro.
+ *     UMA vez, com a consolidação, a deriva do plano E as três parcelas do
+ *     custo (fases + condução = total, G.24 A3) dentro.
+ *  5. **O aviso não corta no meio da palavra** (G.24 A3, item 2): um texto
+ *     que cabe no teto sai inteiro; um texto que estoura corta na fronteira
+ *     de FRASE mais próxima, marcado com "…" — nunca em silêncio, nunca no
+ *     meio de uma palavra.
  *
  * Rode com `npm run test:avisos`. Sem acesso ao `ssh mikoshi`, as duas
  * primeiras partes são PULADAS (e dizem que foram) em vez de falharem: as duas
  * locais continuam valendo numa máquina desconectada.
  */
 import { execFileSync } from 'child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
@@ -331,6 +336,173 @@ async function parteConclusao() {
       /Deriva do plano/.test(aviso?.texto ?? ''),
     aviso?.texto?.slice(0, 300)
   )
+  // G.24 A3 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A): o aviso cita as TRÊS
+  // parcelas do custo (fases + condução = total) — antes desta etapa o
+  // campo não aparecia no texto nenhum, só no historico.md.
+  ok(
+    'o aviso cita fases + condução = total do custo',
+    /\*\*Custo da atividade:\*\* US\$ [\d.]+ — fases US\$ [\d.]+ \+ condução US\$ [\d.]+/.test(
+      aviso?.texto ?? ''
+    ),
+    aviso?.texto?.slice(-200)
+  )
+  rmSync(base, { recursive: true, force: true })
+}
+
+/**
+ * G.24 A3, o segundo item: o aviso de conclusão saía com Consolidação e
+ * Resultado cortados em ~500/600 caracteres, no meio da palavra, sem
+ * nenhuma marca. Este teste prova as duas pontas do conserto: um texto que
+ * CABE sai INTEIRO (sem "…"), e um texto que estoura o teto sai cortado na
+ * fronteira de FRASE (nunca no meio da palavra) e sempre marcado com "…".
+ */
+async function parteAvisoNaoCortaNoMeioDaPalavra() {
+  console.log('\n5) O aviso não corta no meio da palavra (item 2 do A3)')
+  const base = mkdtempSync(join(tmpdir(), 'mikoshi-aviso-corte-'))
+  mkdirSync(join(base, '.IA'), { recursive: true })
+  const bundle = pathToFileURL(join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')).href
+  const { criarFerramentasArquiteta } = await import(bundle)
+
+  const avisos = []
+  const servidor = criarFerramentasArquiteta({
+    home: base,
+    base,
+    projeto: { apelido: APELIDO, pasta: base, host: 'local' },
+    contratoExecutor: '',
+    contratoRevisor: '',
+    emitir: () => {},
+    perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
+    avisar: (a) => avisos.push(a)
+  })
+  const chamar = async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+
+  await chamar('iniciar_atividade', {
+    titulo: 'Aviso sem corte no meio',
+    objetivo: 'provar que o aviso longo corta em fronteira de frase, marcado com …'
+  })
+  await chamar('definir_fases', {
+    fases: [
+      { nome: 'a única fase', instrucao: 'não faz nada, é teste seco', teste: 'nada a testar', depende: [] }
+    ],
+    teste_final: 'o texto do aviso não corta no meio da palavra',
+    criterios_aceite: 'texto curto sai inteiro; texto longo corta em fronteira de frase, com …'
+  })
+  await chamar('aprovar_plano', { resumo: 'uma fase só, teste seco', decisoes: 'nada' })
+  const pastaAtiv = join(base, 'atividades', readdirSync(join(base, 'atividades'))[0])
+  const arq = join(pastaAtiv, 'atividade.json')
+  const estado = JSON.parse(readFileSync(arq, 'utf8'))
+  estado.fases[0].estado = 'ok'
+  writeFileSync(arq, JSON.stringify(estado, null, 2), 'utf8')
+
+  // Uma frase curta (cabe inteira) + muitas frases longas atrás, para
+  // estourar de sobra o teto de 1600 e forçar o corte a cair numa fronteira
+  // de frase (o `. ` entre elas), nunca no meio de uma palavra.
+  const curto = 'nada foi commitado, é teste seco'
+  const longo = Array.from(
+    { length: 80 },
+    (_, i) => `Esta é a frase número ${i} do texto de teste, escrita para estourar o limite`
+  ).join('. ')
+
+  const saida = await chamar('concluir_atividade', { resultado: longo, consolidacao: curto })
+  ok('a conclusão de propósito longa foi aceita', saida.includes('concluída'), saida.slice(0, 150))
+  const aviso = avisos[0]
+
+  const blocoConsolidacao = aviso?.texto?.match(/\*\*Consolidação:\*\* ([^\n]*)/)?.[1] ?? ''
+  ok(
+    'texto que CABE (a consolidação curta) sai inteiro, sem "…"',
+    blocoConsolidacao === curto,
+    blocoConsolidacao
+  )
+
+  const blocoResultado = aviso?.texto?.match(/\*\*Resultado:\*\* ([\s\S]*?)\n\n\*\*Deriva/)?.[1] ?? ''
+  ok('texto que ESTOURA o teto sai marcado com "…"', blocoResultado.endsWith('…'), blocoResultado.slice(-60))
+  ok(
+    'o corte cai bem depois de um ponto final (fronteira de FRASE, não no meio da palavra)',
+    /\.\s*…$/.test(blocoResultado),
+    blocoResultado.slice(-60)
+  )
+  const semReticencias = blocoResultado.slice(0, -1).trimEnd()
+  ok(
+    'o texto cortado é um PREFIXO exato do original — nada foi reescrito, só cortado',
+    longo.startsWith(semReticencias),
+    `esperado prefixo de: ${longo.slice(0, 80)}…`
+  )
+  ok(
+    'o corte respeitou o teto (não cortou perto do fim, e não excedeu por muito)',
+    blocoResultado.length <= 1620 && blocoResultado.length > 1000,
+    `tamanho=${blocoResultado.length}`
+  )
+
+  rmSync(base, { recursive: true, force: true })
+}
+
+/**
+ * G.24 A5 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A, item 19): a FIAÇÃO entre
+ * `arquiteta.ts` e `atividades.ts` — `opts.copiarSessaoParaAtividade` chega
+ * até `AtividadeService.arquivarPasta` (`antesDeArquivar`) e é chamada com
+ * a pasta ANTES do `renameSync` para o backlog. O mecanismo de cópia em si
+ * (`copiarSessaoParaAtividade`, o jsonl virando `sessao.jsonl`) já tem teste
+ * próprio, seco, em `scripts/testar-log-por-atividade.mjs` — aqui só
+ * importa o FIO: quem chama, com o quê, e em que ordem.
+ */
+async function parteFiacaoDoLogPorAtividade() {
+  console.log('\n6) A cópia do jsonl é chamada ANTES de mover a pasta para o backlog (item 19 do A5)')
+  const base = mkdtempSync(join(tmpdir(), 'mikoshi-fiacao-log-'))
+  mkdirSync(join(base, '.IA'), { recursive: true })
+  const bundle = pathToFileURL(join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')).href
+  const { criarFerramentasArquiteta } = await import(bundle)
+
+  const chamadas = []
+  const servidor = criarFerramentasArquiteta({
+    home: base,
+    base,
+    projeto: { apelido: APELIDO, pasta: base, host: 'local' },
+    contratoExecutor: '',
+    contratoRevisor: '',
+    emitir: () => {},
+    perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
+    avisar: () => {},
+    copiarSessaoParaAtividade: (pastaAtividade) => {
+      chamadas.push({ pastaAtividade, existiaAindaEmAtividades: existsSync(pastaAtividade) })
+    }
+  })
+  const chamar = async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+
+  await chamar('iniciar_atividade', {
+    titulo: 'Fiação do log por atividade',
+    objetivo: 'provar que a cópia do jsonl é chamada antes do arquivamento'
+  })
+  await chamar('definir_fases', {
+    fases: [{ nome: 'única', instrucao: 'nada, é teste seco', teste: 'nada', depende: [] }],
+    teste_final: 'a fiação chama copiarSessaoParaAtividade antes de mover a pasta',
+    criterios_aceite: 'a pasta recebida ainda existe em atividades/ no momento da chamada'
+  })
+  await chamar('aprovar_plano', { resumo: 'uma fase só, teste seco', decisoes: 'nada' })
+
+  const nomePasta = readdirSync(join(base, 'atividades'))[0]
+  const pastaEsperada = join(base, 'atividades', nomePasta)
+  const arq = join(pastaEsperada, 'atividade.json')
+  const estado = JSON.parse(readFileSync(arq, 'utf8'))
+  estado.fases[0].estado = 'ok'
+  writeFileSync(arq, JSON.stringify(estado, null, 2), 'utf8')
+
+  ok('antes de concluir, ninguém chamou a cópia ainda', chamadas.length === 0)
+  await chamar('concluir_atividade', { resultado: 'nada, teste seco', consolidacao: 'nada a commitar' })
+
+  ok('concluir_atividade chamou copiarSessaoParaAtividade exatamente uma vez', chamadas.length === 1)
+  ok(
+    'chamou com a pasta certa (a mesma de atividades/<slug>)',
+    chamadas[0]?.pastaAtividade === pastaEsperada,
+    `recebido=${chamadas[0]?.pastaAtividade} esperado=${pastaEsperada}`
+  )
+  ok(
+    'chamou ANTES do renameSync: a pasta ainda existia em atividades/ na hora da chamada',
+    chamadas[0]?.existiaAindaEmAtividades === true
+  )
+  ok('depois de concluir, a pasta NÃO está mais em atividades/ (foi arquivada)', !existsSync(pastaEsperada))
+
   rmSync(base, { recursive: true, force: true })
 }
 
@@ -353,6 +525,8 @@ async function main() {
   }
   await parteRecado()
   await parteConclusao()
+  await parteAvisoNaoCortaNoMeioDaPalavra()
+  await parteFiacaoDoLogPorAtividade()
 
   console.log(
     `\n${falhas ? `✗ ${falhas} falha(s)` : '✓ tudo passou'}${pulados ? ` · ${pulados} parte(s) pulada(s)` : ''}`

@@ -41,6 +41,15 @@
  *     transcreveu "Mikoshi, que horas são?" como "Mikoshi e que oração?"
  *     (similaridade real 0,714). É por isso que `LIMIAR_SIMILARIDADE_ECO`
  *     caiu de 0,72 para 0,65 nesta entrega.
+ * 10. `filtrarParcial` (G.10.11) reusa os mesmos filtros de `processar` para
+ *     texto ainda em voo, sem checar idade nem gravar `escuta-decisao`.
+ * 11. G.24 §2.2/A1: o "tchau" fantasma — uma alucinação clássica do Whisper
+ *     ("Tchau, tchau.", inclusive repetida) NUNCA vira turno sem o nome
+ *     dela, e é `alucinacao`, não `incoerente`, mesmo quando a repetição
+ *     também bateria no filtro de incoerência.
+ * 12. G.24 §2.2/A1: frase curta sem nome só passa se o PC não estiver
+ *     ocioso (`ocioso` injetado no construtor); frase longa ignora o
+ *     ocioso e guarda o comportamento de sempre.
  *
  * Rode com `npm run test:escuta`.
  */
@@ -376,6 +385,76 @@ await verificar(
   }
 )
 
+// ============================================================ 11) o "tchau" fantasma (G.24 §2.2/A1)
+await verificar(
+  '(11) alucinação do Whisper ("Tchau, tchau." e afins) nunca vira turno sem o nome — e não é "incoerente"',
+  async () => {
+    const { eventos, log } = novoLog()
+    const escuta = new EscutaService({ log })
+
+    // "Tchau, tchau." sem nome: alucinação clássica, descartada.
+    const r1 = await escuta.processar('Tchau, tchau.', 1000)
+    assert(r1.tipo === 'nada', `esperava descarte da alucinação, veio ${JSON.stringify(r1)}`)
+
+    // Com o nome, a mesma frase passa — o nome é a única saída.
+    const r2 = await escuta.processar('Mikoshi, tchau', 2000)
+    assert(
+      r2.tipo === 'turno' && r2.urgente === true,
+      `com o nome deveria virar turno, veio ${JSON.stringify(r2)}`
+    )
+    assert(r2.texto === 'tchau', `comando errado: "${r2.texto}"`)
+
+    // "Tchau, tchau, tchau." (3x): também cairia em pareceIncoerente (3
+    // palavras, uma única variedade) — mas o motivo certo é 'alucinacao',
+    // checada ANTES, não 'incoerente'.
+    const r3 = await escuta.processar('Tchau, tchau, tchau.', 3000)
+    assert(r3.tipo === 'nada', `esperava descarte, veio ${JSON.stringify(r3)}`)
+
+    const motivos = eventos.filter((e) => e.evento === 'escuta-decisao').map((e) => e.dados.motivo)
+    assert(
+      motivos.filter((m) => m === 'alucinacao').length === 2,
+      `esperava 2 descartes 'alucinacao' (a simples e a repetida 3x), veio ${JSON.stringify(motivos)}`
+    )
+    assert(!motivos.includes('incoerente'), `"Tchau, tchau, tchau." não deveria sair como 'incoerente': ${JSON.stringify(motivos)}`)
+  }
+)
+
+// ============================================================ 12) ociosidade: frase curta sem nome (G.24 §2.2/A1)
+await verificar(
+  '(12) frase curta sem nome só passa se o PC não estiver ocioso; frase longa ignora o ocioso',
+  async () => {
+    const { eventos: eventosOcioso, log: logOcioso } = novoLog()
+    const escutaOciosa = new EscutaService({ log: logOcioso, ocioso: () => true })
+    const rOcioso = await escutaOciosa.processar('abre o navegador', 1000)
+    assert(rOcioso.tipo === 'nada', `PC ocioso: frase curta sem nome deveria descartar, veio ${JSON.stringify(rOcioso)}`)
+    const motivosOcioso = eventosOcioso.filter((e) => e.evento === 'escuta-decisao').map((e) => e.dados.motivo)
+    assert(motivosOcioso.includes('ociosidade'), `esperava motivo 'ociosidade', veio ${JSON.stringify(motivosOcioso)}`)
+
+    const escutaAtiva = new EscutaService({ ocioso: () => false })
+    const rAtivo = await escutaAtiva.processar('abre o navegador', 1000)
+    assert(
+      rAtivo.tipo === 'turno' && rAtivo.urgente === false,
+      `PC ativo: a mesma frase deveria virar turno, veio ${JSON.stringify(rAtivo)}`
+    )
+
+    // Sem `ocioso` nenhum passado (comportamento antigo preservado): passa.
+    const escutaSemFuncao = new EscutaService({})
+    const rSemFuncao = await escutaSemFuncao.processar('abre o navegador', 1000)
+    assert(
+      rSemFuncao.tipo === 'turno',
+      `sem função 'ocioso', o comportamento antigo (sempre passa) deveria valer: ${JSON.stringify(rSemFuncao)}`
+    )
+
+    // Frase LONGA (> 3 palavras): ocioso não filtra — guarda o comportamento de sempre.
+    const escutaOciosaFraseLonga = new EscutaService({ ocioso: () => true })
+    const rLonga = await escutaOciosaFraseLonga.processar('pergunta numero um sobre um assunto qualquer', 1000)
+    assert(
+      rLonga.tipo === 'turno',
+      `frase longa deveria ignorar o ocioso e virar turno: ${JSON.stringify(rLonga)}`
+    )
+  }
+)
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 if (falhou > 0) {
@@ -383,5 +462,5 @@ if (falhou > 0) {
   process.exit(1)
 }
 console.log(
-  '\nOK: escuta permanente — cinco perguntas seguidas viram cinco turnos, eco filtrado (inclusive contra a voz nova, G.10.8), teto de interrupções nunca consultado, discreto e frase velha descartados, nome sobe esforço, escuta-decisao correta em todos os caminhos, filtrarParcial (G.10.11) reusa os mesmos filtros sem checar idade nem duplicar o log'
+  '\nOK: escuta permanente — cinco perguntas seguidas viram cinco turnos, eco filtrado (inclusive contra a voz nova, G.10.8), teto de interrupções nunca consultado, discreto e frase velha descartados, nome sobe esforço, escuta-decisao correta em todos os caminhos, filtrarParcial (G.10.11) reusa os mesmos filtros sem checar idade nem duplicar o log, alucinação do Whisper (G.24 §2.2/A1) nunca vira turno sem o nome, e frase curta sem nome respeita a ociosidade do PC'
 )

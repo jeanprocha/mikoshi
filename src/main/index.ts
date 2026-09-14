@@ -9,6 +9,7 @@ import {
   globalShortcut,
   ipcMain,
   nativeImage,
+  powerMonitor,
   screen,
   session
 } from 'electron'
@@ -170,6 +171,8 @@ const ASSUNTOS_REMOTA = '~/mikoshi-conversa/assuntos'
 const LIMIAR_VOLTA_MS = 20 * 60_000
 /** Marca "ele mexeu de novo" — folga sobre o intervalo de poll (15 s) para não confundir uma pausa curta entre polls com "nunca ficou ocioso". */
 const LIMIAR_ATIVO_MS = 5_000
+/** G.24 §2.2/A1 (docs/G24-ANALISE-DE-USO-E-UX.md): acima disto, `EscutaService` considera o PC ocioso para o motivo `'ociosidade'` — uma frase curta sem o nome dela (ex.: a alucinação "Tchau, tchau." do Whisper) só vira turno se o Jean estiver mesmo ali. 2 minutos, o mesmo número que a proposta A1 mediu. */
+const LIMIAR_OCIOSO_ESCUTA_MS = 120_000
 
 let mainWindow: BrowserWindow | null = null
 /** O servidor da mesa (docs/G9-CABINE.md §4 9.5) — null até `app.whenReady()` montar o despacho. */
@@ -1439,6 +1442,13 @@ async function falarBackchannel(): Promise<void> {
  * lê como um balão "assistant" no chat, e `alimentarFala` é o que já faz a
  * divisão em sentenças e o TTS. Sem isto ela ficaria muda (ou invisível no
  * chat) toda vez que fala sem ter sido chamada.
+ *
+ * G.24 §2.5/A2 (docs/G24-ANALISE-DE-USO-E-UX.md): `abrirChat()` SAIU daqui —
+ * mesma régua do G.17 §A que já valia para `aoPerguntar`/`aoAvisar` mais
+ * abaixo ("nada abre a tela sozinha"). O texto continua chegando ao fio por
+ * `text-delta`/`turn-done` (linha acima) e a frase continua FALADA por quem
+ * chama (`tentarRelatoDaVolta`/`tentarBriefingDaManha`) — só o palco inteiro
+ * que não abre mais sozinho.
  */
 function falarComoAssistente(texto: string): void {
   divisor = new DivisorDeSentencas()
@@ -1456,7 +1466,6 @@ function falarComoAssistente(texto: string): void {
   }
   alimentarFala(fim)
   emitToRenderer(fim)
-  abrirChat()
 }
 
 /**
@@ -1867,7 +1876,11 @@ app.whenReady().then(async () => {
           apelido,
           em: Date.now()
         })
-        abrirChat()
+        // G.24 §2.5/A2: `abrirChat()` SAIU daqui — mesma régua do G.17 §A
+        // (`aoPerguntar`/`aoAvisar` abaixo, "nada abre a tela sozinha") que
+        // este ramo específico (vigia) ainda não seguia. O `aviso` acima já
+        // sobe o sino em AVISOS; `enviarAoAgente` ainda fala e escreve no
+        // fio — só o palco inteiro que não abre mais sozinho.
         enviarAoAgente(
           `[arquiteta:${apelido}] A arquiteta que conduz a atividade no projeto "${apelido}" ${rotuloVigia}. ` +
             `Conte isto ao Jean com as suas palavras, curto. Ele NÃO precisa responder nada — ` +
@@ -2067,6 +2080,12 @@ ${aviso.texto}`,
     iniciativas.registrarInterrupcao(`relato-da-volta: ${motivo}`)
     iniciativas.anotar({ oQue: 'contei o que aconteceu enquanto você não estava', porQue: motivo })
     auditoria.write('relato-da-volta', { motivo, itens: itens.length })
+    // G.24 §2.5/A2: com `abrirChat()` fora de `falarComoAssistente`, o relato
+    // da volta não tinha mais NENHUM sinal em AVISOS (só a frase falada e o
+    // fio) — diferente de `aoPerguntar`/`aoAvisar`, que já emitiam `aviso`
+    // desde o G.17 §A. `tipo: 'volta'` é novo (shared/types.ts) e propositalmente
+    // sem cor no painel (PainelAvisos.tsx) — é notícia, não pede decisão.
+    emitToRenderer({ kind: 'aviso', tipo: 'volta', texto: `Enquanto você não estava: ${texto}`, em: Date.now() })
     falarComoAssistente(`Enquanto você não estava: ${texto}`)
   }
 
@@ -2214,10 +2233,10 @@ ${aviso.texto}`,
         lembretesRepresados.push(aviso)
         return
       }
-      // TODO(7.7.4): trocar por só piscar a linha de pendência — abrir o chat
-      // inteiro para um lembrete é mais do que o G7.7 pediu, mas preserva o
-      // comportamento de antes até a linha existir.
-      abrirChat()
+      // G.24 §2.5/A2 (docs/G24-ANALISE-DE-USO-E-UX.md): o TODO(7.7.4) que
+      // vivia aqui pedia exatamente isto — o `aviso` (linha acima, tipo
+      // `lembrete`) já sobe o sino em AVISOS, e a frase falada avisa por voz;
+      // abrir o palco inteiro para um lembrete era mais do que o G7.7 pediu.
       escuta?.registrarFalaIniciada(aviso, Date.now())
       void falar(aviso, novoTurnoDeVoz())
     }
@@ -2230,7 +2249,15 @@ ${aviso.texto}`,
   // zero (eco, fragmento, incoerência) vira turno. Não depende mais de
   // `iniciativas`/`lembretes` (o caminho especial que chamava
   // `lembretes.criar` sem falar nada saiu junto com a triagem).
-  escuta = new EscutaService({ log: auditoria })
+  escuta = new EscutaService({
+    log: auditoria,
+    // G.24 §2.2/A1: `powerMonitor.getSystemIdleTime()` (Electron, segundos)
+    // — o mesmo sinal de ociosidade que já existia (`ContextoService` mede o
+    // próprio, com outro propósito), mas medido direto aqui para não fazer
+    // `EscutaService` depender de `contexto` (ele já não depende de nada de
+    // Electron por escolha — ver o comentário da classe em escuta.ts).
+    ocioso: () => powerMonitor.getSystemIdleTime() * 1000 >= LIMIAR_OCIOSO_ESCUTA_MS
+  })
 
   // O CASO COMUM: o Jean abre o app já sentado ao teclado — não há transição
   // "estava ocioso, agora não está" para o laço de ociosidade detectar
