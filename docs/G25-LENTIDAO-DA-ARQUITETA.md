@@ -51,7 +51,46 @@ O outro lado da lentidão, que este caso não tem, é a **espera pelo Jean**: na
 3. **Ferramenta `consolidar`** (alavanca 3): a Arquiteta commita direto, sem executor. Recomendo sim.
 4. **Teste da fase rodando na ponte** (alavanca 6): muda o contrato de `executar_fase`. Recomendo sim, na rodada seguinte à do G.24.
 
+## 6. Pesquisa: o que existe hoje para cada alavanca
+
+Pedido do Jean (2026-09-13): "pesquise soluções modernas para cada ponto; o objetivo é deixar ela mais rápida sem perder qualidade; nem tudo precisa fazer parte do fluxo principal, algumas coisas podem rodar em segundo plano". A dica reorganiza as alavancas em duas trilhas (§7). Antes, o que a pesquisa trouxe, alavanca a alavanca.
+
+**Alavanca 1, escrever menos.** A literatura de 2026 converge: tokens de saída dominam a latência e o custo de um laço de agente; esquemas estruturados cortam de 30 a 50% dos tokens de resposta em tarefas de código; e "se o modelo escreve 2.000 tokens onde 200 bastavam, os 1.800 a mais entram em todos os passos seguintes da sessão" ([Redis, LLM token optimization](https://redis.io/blog/llm-token-optimization-speed-up-apps/); [The New Stack, cut coding agent tokens](https://thenewstack.io/cut-coding-agent-tokens/)). O padrão chamado *"input pesado, saída magra"* (contexto grande, resposta em JSON curto) mediu 43% a menos de latência total ([Maxim, 2026](https://www.getmaxim.ai/articles/reduce-llm-cost-and-latency-a-comprehensive-guide-for-2026/)). Tradução para cá: o veredito de fase vira um objeto curto (`passou`, `evidencia: arquivo`, `nota ≤ 200`), não prosa; a prosa passa a ser escrita por outro processo (§7).
+
+**Alavanca 2, modelo da condução.** Haiku 4.5 gera 80 a 120 tokens/s e responde o primeiro token abaixo de 600 ms; Sonnet fica no meio; Opus é o mais lento por token ([benchmarks de latência 2026](https://www.kunalganglani.com/blog/llm-api-latency-benchmarks-2026); [Sonnet 5 vs Haiku 4.5 vs Opus 5](https://theaicareerlab.com/blog/which-claude-model-should-you-use)). O *fast mode* (2,5× mais tokens/s no Opus 5, mesmo modelo) existe, mas só na API paga com o cabeçalho `fast-mode-2026-02-01` e a preço premium ([docs](https://platform.claude.com/docs/en/build-with-claude/fast-mode)); a Mikoshi consome a assinatura pelo SDK, então não se aplica. O que se aplica: conduzir em Sonnet 5 e julgar fase em Haiku 4.5 quando o veredito é mecânico (teste passou, diff só no arquivo previsto). Opus 4.8/5 têm o "dial de esforço" (`effort`), que reduz o pensamento em passos rotineiros ([effort dial e fast mode](https://technspire.com/en/blog/claude-opus-4-8-s-effort-dial-and-fast)): verificar se o Agent SDK expõe `effort` por chamada; se sim, `low` nos passos de julgamento.
+
+**Alavanca 3, consolidar sem executor.** Não precisa de pesquisa: é uma ferramenta que faz `git add` nominal e `git commit` com a mensagem que a Arquiteta já escreve. O que a pesquisa acrescenta é que o commit deve ser feito pelo *harness*, determinístico, e não pelo modelo ([Anatomy of an Agent Harness, LangChain](https://www.langchain.com/blog/the-anatomy-of-an-agent-harness); [Agent Harness Engineering, Addy Osmani](https://addyosmani.com/blog/agent-harness-engineering/)).
+
+**Alavanca 4, um review em vez de dois, e review fora do caminho crítico.** O estado da arte em review de PR é *incremental*: uma passada inicial e depois uma passada por commit, focada no que mudou, com um sintetizador que deduplica os achados ([CodeRabbit e o pipeline scout, lead reviewer, especialistas, sintetizador, em Critique](https://www.critique.sh/ai-code-review-guide); [Mastra, AI code review tools 2026](https://mastra.ai/articles/ai-code-review-tools)). Tradução: o review de cada fase roda **em segundo plano, em paralelo com a fase seguinte**, sobre o diff daquela fase; o review final vira a síntese dos parciais mais uma passada curta sobre o delta desde o último parcial. Continua Opus no final, como o Jean decidiu, mas lê muito menos.
+
+**Alavanca 5, falha de chamada não regenera tudo.** A recomendação de harness engineering é que a validação de ferramenta seja *reparadora*: recusar com a correção exata e aceitar o conteúdo já produzido ([The Ideal Harness, hooks PreToolUse/PostToolUse com piso determinístico](https://github.com/bharat3645/The-Ideal-Harness)). Complemento direto da Anthropic: o *fine-grained tool streaming* (`eager_input_streaming` por ferramenta) entrega o input longo enquanto ele é gerado, então uma validação pode recusar cedo em vez de esperar 3.800 caracteres ([docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/fine-grained-tool-streaming)). Aqui vale mais o primeiro: mensagens de recusa que dizem o que trocar, e aceitar-com-aviso quando só o formato falhou.
+
+**Alavanca 6, o teste da fase rodando no harness.** É o padrão dominante de 2026: o harness roda testes, lint e typecheck depois de cada edição (hook `PostToolUse`) e devolve a saída ao modelo, "loop até passar ou parar" ([LangChain](https://www.langchain.com/blog/the-anatomy-of-an-agent-harness); [OpenDev, eventos de ciclo de vida com hooks assíncronos](https://arxiv.org/html/2603.05344v1)). A ponte da Mikoshi já tem o hook `PreToolUse` (G.22); falta o `PostToolUse`/fim de sessão que roda o `teste` da fase e anexa a saída (últimas 30 linhas e código de saída) ao relato do executor. Com isso o julgamento é um passo.
+
+**A dica do Jean, na literatura.** "O log é o agente": o evento é a fonte de verdade e tudo que é narrativa é uma projeção do log, feita por outro processo, fora do caminho crítico ([The Log is the Agent, 2026](https://arxiv.org/pdf/2605.21997)); tracing e resumo ficam em callbacks assíncronos ([MLflow, agent observability 2026](https://mlflow.org/articles/what-is-agent-observability-a-2026-developer-guide/)); e o trabalho recorrente de revisão roda como agente de fundo disparado por evento, não por alguém pedindo ([OpenHands, background agents](https://www.openhands.dev/blog/background-agents-for-coding-tasks)). Fases paralelas em worktrees já existem aqui; a orquestração de 2026 trata a worktree como unidade de isolamento e agenda em cima dela ([git worktrees e agentes paralelos](https://www.developersdigest.tech/blog/git-worktrees-claude-code-parallel-agents-guide)).
+
+## 7. O desenho revisado: duas trilhas
+
+**Trilha principal**, o único caminho que o relógio do Jean vê:
+
+1. SPEC e plano: Opus, como hoje (é onde a qualidade nasce).
+2. Gate.
+3. Por fase: executor em Sonnet numa **sessão reaproveitada** (o SDK retoma por `sessionId`; poupa os 5 s de nascimento e a releitura dos mesmos arquivos) → o **harness roda o `teste` da fase** e anexa a saída → a Arquiteta julga **em um passo** com veredito estruturado curto (Sonnet; Haiku quando o teste é o critério inteiro).
+4. `consolidar`: ferramenta determinística, sem executor.
+5. Review final: Opus, sobre a síntese dos reviews parciais mais o delta.
+
+**Trilha de fundo**, disparada por evento, nunca esperada:
+
+- **O historiador.** Um processo em Haiku (ou Sonnet, se a qualidade pedir) lê o `sessao.jsonl` e escreve `historico.md`, a seção de destinos do `REVIEW.md` e o boletim de entrega, a partir dos eventos e dos vereditos curtos. A Arquiteta para de escrever prosa; a prosa continua existindo, com a mesma riqueza, minutos depois.
+- **O revisor de fase.** A cada `marcar_fase` com `passou`, uma sessão de review parcial (Sonnet, degrau acima do executor como a metodologia já manda) roda sobre o diff da fase, em paralelo com a fase seguinte. Achados vão para uma fila; o review final os sintetiza.
+- **Contabilidade e memória.** Custo por fase e condução, `fluxo-memoria` do projeto, índice do backlog: tudo por evento, fora do laço.
+- **Batedor (opcional, medir antes).** Enquanto a fase N roda, um Haiku lê os arquivos que a fase N+1 vai tocar e prepara um resumo de contexto para o executor. Só vale se a releitura de arquivos aparecer como custo real depois das outras mudanças.
+
+**Estimativa para a atividade medida:** plano 1 min, gate 0,5, cinco fases a ~45 s (executor 30 s, teste 5 a 10 s, julgamento 5 s) ≈ 4 min, consolidar 10 s, review final 2 a 3 min: **8 a 9 minutos** no caminho crítico, com a história pronta um ou dois minutos depois. Sem perda de qualidade: o review continua Opus, o teste passa a ser medido em vez de lido, e a história fica igual, só que escrita por quem não está segurando a fila.
+
+**Decisão 5 para o Jean:** a trilha de fundo é um processo novo na VPS (o historiador). Aceita um processo a mais por atividade, ou prefere que o historiador rode dentro da própria ponte, ao fim de cada fase, numa chamada Haiku sem bloquear?
+
 ## 5. Status
 
-- Medição feita em 2026-09-13, sem alteração de código.
-- As alavancas tocam `arquiteta.ts`, `ponte-arquiteta.mjs` e `metodologia.md`, o mesmo território das rodadas 1 a 3 do G.24 §7. Entram como **rodada 4** do mesmo programa, depois que aquelas fecharem, com o ok do Jean nas quatro decisões acima.
+- Medição feita em 2026-09-13, sem alteração de código. Pesquisa (§6) e desenho de duas trilhas (§7) no mesmo dia.
+- As alavancas tocam `arquiteta.ts`, `ponte-arquiteta.mjs` e `metodologia.md`, o mesmo território das rodadas 1 a 3 do G.24 §7. Entram como **rodada 4** do mesmo programa, depois que aquelas fecharem, com o ok do Jean nas cinco decisões (§4 e §7).
