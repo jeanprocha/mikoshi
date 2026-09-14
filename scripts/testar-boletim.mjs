@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO do G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim
+ * de entrega") — a parte que mora em `AtividadeService`
+ * (`src/main/atividades.ts`): quem monta as quatro linhas do boletim que
+ * `concluir_atividade` (arquiteta.ts) manda para `opts.avisar`.
+ *
+ * Seco: nenhum SSH, nenhuma sessão de modelo. Mesmo molde de
+ * `testar-review-md.mjs` — `AtividadeService` é a classe que roda DENTRO da
+ * VPS (etapa 8.4b); aqui ela roda contra uma pasta temporária de verdade em
+ * disco (bundlada com esbuild), não um dublê.
+ *
+ * O que prova, em ordem:
+ *  1. `concluir()` recusa quando `nao_confirmado` fica em branco — mesma lei
+ *     de `consolidacao` (G.24 §3.C).
+ *  2. `concluir()` devolve `boletim` com as QUATRO linhas certas, a partir de
+ *     um plano com fases do plano aprovado, uma acrescentada pelo review
+ *     (`acrescentarFases`) e uma refeita (uma tentativa que falhou antes de
+ *     passar) — o exemplo do §3.C ("N aprovadas, M acrescentadas, K
+ *     refeitas"). `pronto` ecoa o `resultado`; `naoConfirmado` ecoa o que foi
+ *     dito; `custoTempo` soma fases+condução e leva a duração HH:MM.
+ *  3. O `historico.md` da pasta arquivada grava a linha "Não confirmado:"
+ *     (a autocrítica deixa de morar só solta no turno-fim).
+ *  4. Compatibilidade: um plano de UMA fase, sem acréscimo nem retrabalho,
+ *     fecha com "0 acrescentada(s)" e "0 refeita(s)" — a mesma régua de
+ *     `deriva()`, nunca escondendo a ausência.
+ *  5. `"nada"` é resposta legítima para `nao_confirmado` — mesma lei de
+ *     `achados`/`consolidacao`.
+ *
+ * Rode com `npm run test:boletim`.
+ */
+import { buildSync } from 'esbuild'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
+
+const DIST_TESTE = join(process.cwd(), 'dist-teste')
+mkdirSync(DIST_TESTE, { recursive: true })
+const dir = mkdtempSync(join(DIST_TESTE, 'boletim-'))
+
+function bundlar(entrada, nome) {
+  const outfile = join(dir, `${nome}.mjs`)
+  buildSync({
+    entryPoints: [entrada],
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    external: EXTERNOS_DE_TESTE,
+    outfile,
+    logLevel: 'error'
+  })
+  return outfile
+}
+
+const { AtividadeService } = await import(
+  pathToFileURL(bundlar('src/main/atividades.ts', 'atividades')).href
+)
+
+let falhas = 0
+function ok(condicao, descricao) {
+  if (condicao) console.log(`  ✓ ${descricao}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${descricao}`)
+  }
+}
+
+/** Um `AtividadeService` de verdade, contra um `home`/projeto descartáveis — devolve os dois, para quem chama montar o caminho do backlog depois. */
+function novoServico(apelido) {
+  const home = mkdtempSync(join(dir, 'home-'))
+  const pastaProjeto = join(dir, `projeto-${apelido}`)
+  mkdirSync(join(pastaProjeto, '.IA'), { recursive: true })
+  const svc = new AtividadeService({
+    home,
+    projeto: { apelido, pasta: pastaProjeto },
+    aoMudar: () => {}
+  })
+  return { svc, home }
+}
+
+/** Faz uma fase passar de "em-curso" a "ok", satisfazendo a trava da evidência (item 6, `Fase.observacoesNaTentativa`). */
+function fecharFaseOk(svc, numero, instrucao) {
+  svc.marcarFaseEmCurso(numero, instrucao)
+  svc.registrarObservacao()
+  const r = svc.marcarFase(numero, 'ok', 'saída da evidência, tudo certo', 'nada')
+  if (!r.ok) throw new Error(`marcarFase(${numero}, 'ok') falhou: ${r.mensagem}`)
+}
+
+// =============================================================================
+console.log('\n1. concluir() recusa nao_confirmado em branco')
+// =============================================================================
+{
+  const { svc } = novoServico('branco')
+  svc.iniciar('Atividade mínima', 'Objetivo qualquer, só para o teste.')
+  svc.definirFases(
+    [{ nome: 'Única fase', instrucao: 'faça a coisa', teste: 'a coisa está feita' }],
+    'teste final com conteúdo suficiente',
+    'critérios de aceite com conteúdo suficiente'
+  )
+  svc.aprovarPlano()
+  fecharFaseOk(svc, 1, 'faça a coisa')
+
+  const semNada = svc.concluir('Resultado qualquer, com conteúdo.', 'Nada a commitar.', '')
+  ok(semNada.ok === false, `nao_confirmado vazio: recusado (${semNada.mensagem.slice(0, 50)}…)`)
+
+  const soEspaco = svc.concluir('Resultado qualquer, com conteúdo.', 'Nada a commitar.', '   ')
+  ok(soEspaco.ok === false, 'nao_confirmado só com espaço: recusado igual')
+}
+
+// =============================================================================
+console.log('\n2. boletim com as quatro linhas — plano + acrescentada pelo review + refeita')
+// =============================================================================
+let homePrincipal
+let slugPrincipal
+{
+  const { svc, home } = novoServico('laboratorio')
+  homePrincipal = home
+  const abertura = svc.iniciar('Corrige o cálculo do frete', 'O frete some quando o CEP tem hífen.')
+  ok(abertura.ok, `atividade aberta: ${abertura.mensagem}`)
+  slugPrincipal = abertura.atividade.slug
+
+  const plano = svc.definirFases(
+    [
+      {
+        nome: 'Normalizar o CEP',
+        instrucao: 'tire o hífen antes do cálculo',
+        teste: 'CEP com hífen calcula igual ao sem hífen'
+      },
+      {
+        nome: 'Cobrir com teste',
+        instrucao: 'acrescente o caso do hífen',
+        teste: 'o caso novo passa'
+      },
+      {
+        nome: 'Revisar o arredondamento',
+        instrucao: 'confira o arredondamento final',
+        teste: 'o valor bate com a tabela dos Correios'
+      }
+    ],
+    'rodar a suíte inteira e conferir três CEPs com hífen à mão',
+    'nenhum frete errado para CEP com ou sem hífen'
+  )
+  ok(plano.ok, `plano de 3 fases gravado: ${plano.mensagem}`)
+  ok(svc.aprovarPlano().ok, 'plano aprovado — passou a "executando"')
+
+  // Uma fase ACRESCENTADA pelo review (depois do gate) — 3 aprovadas, esta é
+  // a 4ª: `acrescentadas(1) > aprovadas(3)` é falso, então não pede `revisao`.
+  const acrescimo = svc.acrescentarFases(
+    [
+      {
+        nome: 'Ajustar a mensagem de erro',
+        instrucao: 'o review achou uma mensagem confusa',
+        teste: 'a mensagem nova é clara'
+      }
+    ],
+    'o review apontou uma mensagem de erro confusa no mesmo fluxo do frete'
+  )
+  ok(acrescimo.ok, `fase acrescentada pelo review: ${acrescimo.mensagem}`)
+
+  // Fase 1: REFEITA — falha na 1ª tentativa, passa na 2ª.
+  svc.marcarFaseEmCurso(1, 'tire o hífen antes do cálculo')
+  svc.registrarObservacao()
+  const falhou = svc.marcarFase(1, 'falhou', 'o hífen no meio do CEP ainda quebra', 'nada')
+  ok(
+    falhou.ok && falhou.mensagem.includes('tentativa 2'),
+    `1ª tentativa da fase 1 falhou, reabriu: ${falhou.mensagem}`
+  )
+  fecharFaseOk(svc, 1, 'tire o hífen antes do cálculo, cobrindo hífen no meio também')
+
+  // Fases 2, 3 (do plano aprovado) e 4 (acrescentada) — sem retrabalho.
+  fecharFaseOk(svc, 2, 'acrescente o caso do hífen')
+  fecharFaseOk(svc, 3, 'confira o arredondamento final')
+  fecharFaseOk(svc, 4, 'o review achou uma mensagem confusa')
+
+  svc.somarCusto(0.5)
+  svc.somarCusto(0.25)
+  svc.registrarCustoConducao(1.1)
+
+  const r = svc.concluir(
+    'O frete agora calcula certo com CEP com ou sem hífen.',
+    'Commitei em mikoshi/corrige-frete: "corrige cálculo do frete com CEP hifenizado".',
+    'Não confirmei o comportamento com CEP internacional — não apareceu nenhum caso nos dados de teste.'
+  )
+  ok(r.ok, `concluir() ok: ${r.mensagem.slice(0, 60)}…`)
+  ok(!!r.boletim, 'concluir() devolveu boletim')
+
+  if (r.boletim) {
+    ok(
+      r.boletim.pronto === 'O frete agora calcula certo com CEP com ou sem hífen.',
+      `pronto ecoa o resultado, veio "${r.boletim.pronto}"`
+    )
+    ok(
+      r.boletim.doPlano === '3 fase(s) aprovada(s), 1 acrescentada(s) pelo review, 1 refeita(s)',
+      `doPlano com as três contas certas, veio "${r.boletim.doPlano}"`
+    )
+    ok(
+      r.boletim.naoConfirmado ===
+        'Não confirmei o comportamento com CEP internacional — não apareceu nenhum caso nos dados de teste.',
+      `naoConfirmado ecoa o que foi dito, veio "${r.boletim.naoConfirmado}"`
+    )
+    ok(
+      /^US\$ 1\.8500 \(fases US\$ 0\.7500 \+ condução US\$ 1\.1000\) em \d{2}:\d{2}$/.test(r.boletim.custoTempo),
+      `custoTempo soma fases+condução e leva a duração HH:MM, veio "${r.boletim.custoTempo}"`
+    )
+  }
+}
+
+// =============================================================================
+console.log('\n3. o historico.md da pasta arquivada grava "Não confirmado:"')
+// =============================================================================
+{
+  ok(!!slugPrincipal && !!homePrincipal, 'pré-condição: a atividade do teste 2 tem slug e home')
+  if (slugPrincipal && homePrincipal) {
+    const caminho = join(homePrincipal, 'backlog', slugPrincipal, 'historico.md')
+    ok(existsSync(caminho), `historico.md existe em ${caminho}`)
+    if (existsSync(caminho)) {
+      const conteudo = readFileSync(caminho, 'utf8')
+      ok(
+        conteudo.includes(
+          '**Não confirmado:** Não confirmei o comportamento com CEP internacional — não apareceu nenhum caso nos dados de teste.'
+        ),
+        'a linha "Não confirmado:" está gravada, com o texto por extenso'
+      )
+    }
+  }
+}
+
+// =============================================================================
+console.log('\n4. compatibilidade — plano de 1 fase, sem acréscimo nem retrabalho')
+// =============================================================================
+{
+  const { svc } = novoServico('simples')
+  svc.iniciar('Corrige o typo no rótulo', 'O botão diz "Concluír" com acento errado.')
+  svc.definirFases(
+    [{ nome: 'Tirar o acento', instrucao: 'troque "Concluír" por "Concluir"', teste: 'o botão mostra "Concluir"' }],
+    'abrir a tela e ler o rótulo do botão',
+    'o botão nunca mais mostra o acento errado'
+  )
+  svc.aprovarPlano()
+  fecharFaseOk(svc, 1, 'troque "Concluír" por "Concluir"')
+
+  const r = svc.concluir('Rótulo corrigido.', 'Commitei a troca de uma linha.', 'nada')
+  ok(r.ok, `concluir() ok: ${r.mensagem.slice(0, 60)}…`)
+  ok(
+    r.boletim?.doPlano === '1 fase(s) aprovada(s), 0 acrescentada(s) pelo review, 0 refeita(s)',
+    `sem acréscimo nem retrabalho: os dois ficam em zero, nunca somem — veio "${r.boletim?.doPlano}"`
+  )
+}
+
+// =============================================================================
+console.log('\n5. "nada" é resposta legítima para nao_confirmado')
+// =============================================================================
+{
+  const { svc } = novoServico('nada-ok')
+  svc.iniciar('Atividade qualquer', 'Objetivo qualquer, só para o teste.')
+  svc.definirFases(
+    [{ nome: 'Única fase', instrucao: 'faça a coisa', teste: 'a coisa está feita' }],
+    'teste final com conteúdo suficiente',
+    'critérios de aceite com conteúdo suficiente'
+  )
+  svc.aprovarPlano()
+  fecharFaseOk(svc, 1, 'faça a coisa')
+
+  const r = svc.concluir('Resultado com conteúdo suficiente.', 'Nada a commitar.', 'nada')
+  ok(r.ok, `"nada" passa a trava: ${r.mensagem.slice(0, 50)}…`)
+  ok(r.boletim?.naoConfirmado === 'nada', `a linha "não confirmei" vira "nada", veio "${r.boletim?.naoConfirmado}"`)
+}
+
+rmSync(dir, { recursive: true, force: true })
+console.log(falhas === 0 ? '\nTudo certo.\n' : `\n${falhas} falha(s).\n`)
+process.exit(falhas === 0 ? 0 : 1)

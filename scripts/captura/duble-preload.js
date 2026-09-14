@@ -421,10 +421,17 @@
     // laboratório, até `responderPergunta` a "consumir". `null` depois de
     // respondida — a próxima `perguntas-abertas` já sai sem ela, o mesmo
     // desenho de `pedirGatesDoPlano`/`decidirPlano` (G.13 §9).
+    //
+    // G.24 §3.B (docs/G24-ANALISE-DE-USO-E-UX.md): `cena === 'vitrine-
+    // relance'` entra aqui também — sem isto, `usePerguntasAbertas` (chamado
+    // de NOVO quando `Vitrine.tsx` monta no hover, além da instância de
+    // `App.tsx`) pedia a lista outra vez e este stub respondia `[]` (preso a
+    // `cena === 'trabalho'`), apagando a pergunta que o roteiro daquela cena
+    // já tinha emitido direto — a decisão sumia bem na hora do hover.
     pedirPerguntasAbertas: () =>
       emitir({
         kind: 'perguntas-abertas',
-        perguntas: cena === 'trabalho' && perguntaAberta ? [perguntaAberta] : []
+        perguntas: (cena === 'trabalho' || cena === 'vitrine-relance') && perguntaAberta ? [perguntaAberta] : []
       }),
     responderPergunta: (apelido, id, resposta) => {
       console.info('[stub] responderPergunta', apelido, id, resposta)
@@ -1034,6 +1041,32 @@ Portal de pedidos. Laravel + Vue 3 + Inertia.`,
       // `turno-iniciado` ele nunca liga.
       emitir({ kind: 'atividade', resumo: laboratorioEmCurso() })
       emitir({ kind: 'tool-start', toolName: 'mcp__mikoshi__executar_fase' })
+      return
+    }
+    // G.24 §3.B (docs/G24-ANALISE-DE-USO-E-UX.md) — cena ISOLADA só para
+    // `capturar-g24.cjs`: as três seções novas do modo relance de uma vez só
+    // (decisão pendente, última fala, atividade com custo), para a captura
+    // provar a ordem inteira — pendências → decisão → o agora → última fala
+    // → atividade → cabine → botão. Emite os eventos direto (`perguntas-
+    // abertas`/`ultima-fala`/`atividade`), sem passar pelos stubs de
+    // `pedirPerguntasAbertas`/`pedirGatesDoPlano` (presos a `cena ===
+    // 'trabalho'`, ver mais abaixo) — `usePerguntasAbertas`/`useGatesDoPlano`
+    // atualizam o estado a partir do EVENTO, não da resposta do pedido.
+    if (cena === 'vitrine-relance') {
+      await dormir(200)
+      emitir({ kind: 'session-init', model: 'claude-sonnet-5' })
+      emitir({ kind: 'perguntas-abertas', perguntas: [perguntaAberta] })
+      emitir({
+        kind: 'ultima-fala',
+        texto:
+          'Terminei de medir o cache — 40% mais rápido em homologação. Vou limpar e medir de novo antes de validar, sem precisar do seu ok agora.',
+        em: Date.now(),
+        id: 'captura-ultima-fala'
+      })
+      // `custoTotalUsd` (G.24 §3.B item 3): `laboratorioEmCurso()` não tem o
+      // campo (é o stub de antes do G.24) — acrescentado aqui só para a
+      // captura, sem mexer na função compartilhada com `vitrine-atividade`.
+      emitir({ kind: 'atividade', resumo: { ...laboratorioEmCurso(), custoTotalUsd: 12.34 } })
       return
     }
     // G.20 §3 (docs/G20-AJUSTES-DE-INTERFACE.md §3) — cena ISOLADA só para

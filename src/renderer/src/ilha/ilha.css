@@ -219,6 +219,30 @@
   color: var(--mk-dourado);
 }
 
+/* G.24 §3.B item 1 (docs/G24-ANALISE-DE-USO-E-UX.md) — a última fala dela:
+   duas linhas (`.mk-clamp-2`, já global em assets/main.css) e o rodapé com a
+   hora + "ouvir", mesma régua de `.mk-decisao-resumo`. */
+.ilha-vitrine-fala {
+  margin: 0;
+  font-family: var(--mk-prosa);
+  font-size: 14px;
+  color: var(--mk-texto);
+}
+.ilha-vitrine-fala-rodape {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* G.24 §3.B item 3 — o tempo decorrido da fase em curso + o custo acumulado
+   da atividade, na mesma linha, mesma régua de pin de `.ilha-faixa-ao-vivo`. */
+.ilha-vitrine-atividade-medidas {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+
 /* As fases da atividade, versão compacta (a mesma fileira grande mora na
    LinhaDePassos do palco) — mesmas `.mk-tecla`, só mais baixa. */
 .ilha-vitrine-fases {

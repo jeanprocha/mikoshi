@@ -44,6 +44,7 @@
     "test:atividades-vivas": "node scripts/testar-atividades-vivas.mjs",
     "test:releitura": "node scripts/testar-releitura.mjs",
     "test:gate-do-plano": "node scripts/testar-gate-do-plano.mjs",
+    "test:boletim": "node scripts/testar-boletim.mjs",
     "test:aviso-direto": "node scripts/testar-aviso-direto.mjs",
     "test:linha-do-tempo": "node scripts/testar-linha-do-tempo.mjs",
     "test:backlog": "node scripts/testar-backlog.mjs",

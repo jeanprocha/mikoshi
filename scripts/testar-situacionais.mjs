@@ -490,7 +490,9 @@ async function parteConsolidacaoPendencia() {
 
       const semNadaParaCommitar = await labSemCommit.chamar('concluir_atividade', {
         resultado: 'nada mudou de fato, era só verificação',
-        consolidacao: 'nada para commitar — a investigação não exigiu mudança nenhuma'
+        consolidacao: 'nada para commitar — a investigação não exigiu mudança nenhuma',
+        // G.24 §3.C: campo obrigatório desde esta etapa.
+        nao_confirmado: 'nada'
       })
       ok('4d. sem commit novo na branch, concluir_atividade anexa a sentinela', semNadaParaCommitar.includes(s), semNadaParaCommitar)
     } finally {
@@ -518,7 +520,9 @@ async function parteConsolidacaoPendencia() {
 
       const comCommit = await labComCommit.chamar('concluir_atividade', {
         resultado: 'a correção foi aplicada e commitada',
-        consolidacao: 'commitado em "a correção de verdade"'
+        consolidacao: 'commitado em "a correção de verdade"',
+        // G.24 §3.C: campo obrigatório desde esta etapa.
+        nao_confirmado: 'nada'
       })
       ok('4d. com commit novo na branch, concluir_atividade NÃO anexa a sentinela', !comCommit.includes(s), comCommit)
     } finally {
@@ -543,7 +547,9 @@ async function parteConsolidacaoPendencia() {
 
       const semAmbienteLimpo = await labLimpo.chamar('concluir_atividade', {
         resultado: 'nada versionável mudou',
-        consolidacao: 'nada para commitar'
+        consolidacao: 'nada para commitar',
+        // G.24 §3.C: campo obrigatório desde esta etapa.
+        nao_confirmado: 'nada'
       })
       ok('4e. sem ambiente e árvore limpa, concluir_atividade anexa a sentinela', semAmbienteLimpo.includes(s), semAmbienteLimpo)
     } finally {
@@ -562,7 +568,9 @@ async function parteConsolidacaoPendencia() {
 
       const semAmbienteSujo = await labSujo.chamar('concluir_atividade', {
         resultado: 'o arquivo esquecido.txt foi criado',
-        consolidacao: 'ainda não commitei — teste seco, sem commit de propósito'
+        consolidacao: 'ainda não commitei — teste seco, sem commit de propósito',
+        // G.24 §3.C: campo obrigatório desde esta etapa.
+        nao_confirmado: 'nada'
       })
       ok('4e. sem ambiente e árvore suja, concluir_atividade NÃO anexa a sentinela', !semAmbienteSujo.includes(s), semAmbienteSujo)
     } finally {

@@ -27,6 +27,54 @@
   font-size: 13px;
 }
 
+/* G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como checklist")
+   — as fases do plano, uma linha cada, em vez do resumo em prosa. */
+.mk-decisao-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mk-decisao-checklist-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mk-decisao-checklist-item {
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.mk-decisao-checklist-nome {
+  font-weight: 600;
+  color: var(--mk-texto);
+}
+
+.mk-decisao-checklist-teste {
+  color: var(--mk-rotulo);
+}
+
+/* "decidi sem perguntar" — o campo mais importante do gate (metodologia),
+   hoje enterrado na prosa; aqui em destaque laranja, o mesmo tom de PENDÊNCIAS. */
+.mk-decisao-decidiu-sozinha {
+  padding: 6px 10px;
+  border-left: 2px solid var(--mk-laranja);
+  background: var(--mk-tecla);
+  border-radius: 0 var(--mk-raio-tecla) var(--mk-raio-tecla) 0;
+}
+
+.mk-decisao-decidiu-sozinha-texto {
+  margin: 4px 0 0;
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  color: var(--mk-texto);
+  white-space: pre-wrap;
+}
+
 .mk-decisao-opcoes {
   display: flex;
   flex-direction: column;

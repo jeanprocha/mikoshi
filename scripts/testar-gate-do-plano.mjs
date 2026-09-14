@@ -42,6 +42,15 @@
  *     recusa "nem opção nem texto".
  * 10. G.17 §A — `turnoSinteticoRespostaPergunta`: o turno sintético da
  *     pergunta comum, irmão de `turnoSinteticoDecisaoDoPlano`.
+ * 11. G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como
+ *     checklist") — `fases`/`decisoes` de um evento `pergunta` (gate-plano)
+ *     chegam intactas em `gatesDoPlano()` e no `gates-do-plano` emitido na
+ *     hora, ao lado do `texto` em prosa de sempre.
+ * 12. G.24 §3.D — compatibilidade: um gate-plano SEM `fases`/`decisoes` (uma
+ *     ponte anterior a esta etapa) não ganha essas chaves no `GateDoPlano`
+ *     (nunca `undefined` solto) — é o que deixa `CartaoDecisao.tsx` cair
+ *     para a prosa de `texto` sem precisar checar `undefined` versus
+ *     ausente.
  *
  * Rode com `npm run test:gate-do-plano`.
  */
@@ -474,6 +483,70 @@ console.log('\n10. G.17 §A — turnoSinteticoRespostaPergunta: o turno da pergu
     'cita a resposta final, para ela saber o que foi decidido'
   )
   ok(turno.includes('em uma frase'), 'pede UMA frase, não um parágrafo falado em voz alta')
+}
+
+// =============================================================================
+console.log(
+  '\n11. G.24 §3.D — gatesDoPlano carrega fases/decisoes quando o evento pergunta as manda'
+)
+// =============================================================================
+{
+  const { svc, emitidos } = montar()
+  const PERGUNTA_GATE_COM_CHECKLIST = JSON.stringify({
+    event: 'pergunta',
+    id: 'g-checklist',
+    tipo: 'gate-plano',
+    texto: 'resumo em prosa de sempre',
+    fases: [
+      { numero: 1, nome: 'Normalizar o CEP', teste: 'CEP com hífen calcula igual ao sem hífen' },
+      { numero: 2, nome: 'Cobrir com teste', teste: 'o caso novo passa' }
+    ],
+    decisoes: 'usei date-fns porque já era dependência de outro pacote'
+  })
+  await svc['tratarLinha'](projeto, 'arquiteta', PERGUNTA_GATE_COM_CHECKLIST, null, fimMudo)
+
+  const gates = svc.gatesDoPlano()
+  ok(gates.length === 1, 'o gate entrou na lista')
+  ok(
+    Array.isArray(gates[0].fases) &&
+      gates[0].fases.length === 2 &&
+      gates[0].fases[0].nome === 'Normalizar o CEP' &&
+      gates[0].fases[0].teste === 'CEP com hífen calcula igual ao sem hífen',
+    `fases chegam intactas em gatesDoPlano(), veio ${JSON.stringify(gates[0].fases)}`
+  )
+  ok(
+    gates[0].decisoes === 'usei date-fns porque já era dependência de outro pacote',
+    `decisoes chega intacto, veio "${gates[0].decisoes}"`
+  )
+  ok(gates[0].texto === 'resumo em prosa de sempre', 'texto em prosa continua presente ao lado de fases/decisoes')
+
+  const gatesEmitidos = emitidos.filter((e) => e.kind === 'gates-do-plano')
+  ok(
+    gatesEmitidos.length >= 1 &&
+      gatesEmitidos[0].gates[0]?.fases?.length === 2,
+    'o evento gates-do-plano emitido na hora já carrega as fases'
+  )
+}
+
+// =============================================================================
+console.log('\n12. compatibilidade — gate-plano SEM fases/decisoes (ponte anterior a esta etapa)')
+// =============================================================================
+{
+  const { svc } = montar()
+  const PERGUNTA_GATE_ANTIGO = JSON.stringify({
+    event: 'pergunta',
+    id: 'g-antigo',
+    tipo: 'gate-plano',
+    texto: 'resumo em prosa de sempre, sem checklist'
+  })
+  await svc['tratarLinha'](projeto, 'arquiteta', PERGUNTA_GATE_ANTIGO, null, fimMudo)
+
+  const gates = svc.gatesDoPlano()
+  ok(gates.length === 1, 'o gate antigo entra igual')
+  ok(
+    !('fases' in gates[0]) && !('decisoes' in gates[0]),
+    'sem fases/decisoes no JSON: as chaves não aparecem no GateDoPlano (nunca undefined solto) — CartaoDecisao.tsx cai para o texto em prosa'
+  )
 }
 
 rmSync(tmp, { recursive: true, force: true })

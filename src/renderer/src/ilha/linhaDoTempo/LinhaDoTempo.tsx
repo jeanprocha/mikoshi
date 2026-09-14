@@ -1,12 +1,23 @@
 import type { SVGProps } from 'react'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import type { EventoDaLinhaDoTempo } from '../../../../shared/types'
 import Markdown from '../../components/Markdown'
 import { nomeAcao, nomeCurto } from '../../components/nomesFerramentas'
+import { ContextoAbrirDocumento } from '../documentos/contextoDocumentos'
 import type { EstadoTrabalho } from '../useTrabalho'
 import FluxoBruto from './FluxoBruto'
 import { useLinhaDoTempo } from './useLinhaDoTempo'
 import './linhaDoTempo.css'
+
+/**
+ * G.24 §3.C — a raiz de uma atividade FECHADA na VPS. Duplicada localmente
+ * (não importada de `documentos/useListaDocumentos.ts`), mesmo raciocínio de
+ * `plano/gatePorCaminho.ts` sobre `RAIZ_ATIVIDADES`: um literal de 20 bytes é
+ * mais barato que um import cruzado entre pastas irmãs sem outra relação. O
+ * boletim só existe depois que `concluir_atividade` já moveu a pasta para
+ * cá — nunca há `historico.md` de um boletim em `atividades/`.
+ */
+const RAIZ_BACKLOG_BOLETIM = '/home/jean/backlog'
 
 /** Duplicado localmente — mesmo motivo do `IconeSeta` de `FluxoBruto.tsx`. */
 function IconeSeta({
@@ -77,17 +88,24 @@ function NoLinhaDoTempo({
   evento,
   ultimo,
   trabalho,
-  apelido
+  apelido,
+  slug
 }: {
   evento: EventoDaLinhaDoTempo
   ultimo: boolean
   trabalho: EstadoTrabalho
   apelido: string
+  slug?: string
 }): React.JSX.Element {
+  const abrirDocumento = useContext(ContextoAbrirDocumento)
   const [aberto, setAberto] = useState(false)
   // "Fase concluída e anotação abrem (clique) o detalhe" (G.13 §11) — os
-  // outros tipos não têm o que mostrar a mais do que a própria frase.
-  const temDetalhe = evento.tipo === 'fase-concluida' || evento.tipo === 'anotacao'
+  // outros tipos não têm o que mostrar a mais do que a própria frase. G.24
+  // §3.C: o nó `concluida` entra na lista quando carrega o boletim de
+  // entrega — sem ele, "atividade concluída" já é a frase inteira, como
+  // sempre foi.
+  const temBoletim = evento.tipo === 'concluida' && !!evento.boletim
+  const temDetalhe = evento.tipo === 'fase-concluida' || evento.tipo === 'anotacao' || temBoletim
   const ehAgora = evento.tipo === 'agora'
   // G.17 §D (docs/G17-DECISOES-NA-CONVERSA.md §D): pergunta, resposta,
   // anotação e o nó "agora" truncam a 2 linhas — a MESMA seta de acordeão
@@ -140,10 +158,59 @@ function NoLinhaDoTempo({
           </div>
         )}
 
+        {aberto && evento.tipo === 'concluida' && evento.boletim && (
+          <BoletimDeEntrega boletim={evento.boletim} slug={slug} abrirDocumento={abrirDocumento} />
+        )}
+
         {/* O fluxo bruto não some (G.13 §11) — vira o corpo do último nó
             `agora`, recolhido, atrás desta chave fantasma. */}
         {ehAgora && <FluxoBrutoRecolhido trabalho={trabalho} apelido={apelido} />}
       </div>
+    </div>
+  )
+}
+
+/**
+ * G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim de entrega") —
+ * as quatro linhas fixas, rótulo em serigrafia + valor, dentro do detalhe do
+ * nó `concluida`. "ver a história" abre o `historico.md` na aba de
+ * documentos, mesma rota de "ver o plano" no cartão do gate
+ * (`CartaoDecisao.tsx#CartaoGate`) — só que aqui a pasta já é do BACKLOG
+ * (`concluir_atividade` já moveu a atividade para lá antes de este nó
+ * existir).
+ */
+function BoletimDeEntrega({
+  boletim,
+  slug,
+  abrirDocumento
+}: {
+  boletim: NonNullable<Extract<EventoDaLinhaDoTempo, { tipo: 'concluida' }>['boletim']>
+  slug?: string
+  abrirDocumento: ((caminho: string, nome: string) => void) | null
+}): React.JSX.Element {
+  const linhas: Array<[string, string]> = [
+    ['pronto', boletim.pronto],
+    ['do plano', boletim.doPlano],
+    ['não confirmei', boletim.naoConfirmado],
+    ['custo e tempo', boletim.custoTempo]
+  ]
+  return (
+    <div className="mk-linha-tempo-detalhe mk-linha-tempo-boletim">
+      {linhas.map(([rotulo, valor]) => (
+        <div key={rotulo} className="mk-linha-tempo-boletim-linha">
+          <span className="mk-serigrafia mk-linha-tempo-boletim-rotulo">{rotulo}</span>
+          <span className="mk-linha-tempo-boletim-valor">{valor}</span>
+        </div>
+      ))}
+      {abrirDocumento && slug && (
+        <button
+          className="mk-chave mk-chave-acao mk-linha-tempo-boletim-historia"
+          onClick={() => abrirDocumento(`${RAIZ_BACKLOG_BOLETIM}/${slug}/historico.md`, 'historico.md')}
+          title="Abre o historico.md desta atividade numa aba"
+        >
+          ver a história
+        </button>
+      )}
     </div>
   )
 }
@@ -215,6 +282,7 @@ function LinhaDoTempo({
           ultimo={i === eventos.length - 1}
           trabalho={trabalho}
           apelido={apelido}
+          slug={slug}
         />
       ))}
     </div>

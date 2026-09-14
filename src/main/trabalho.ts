@@ -236,6 +236,14 @@ export type AvisoDaArquiteta = {
    * fixas nesses casos, e também quando falta por sessão antiga.
    */
   frase?: string
+  /**
+   * G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim de
+   * entrega") — só em `tipo: 'concluida'`: as quatro linhas fixas que
+   * `concluir_atividade` (arquiteta.ts) manda junto. Ausente numa sessão
+   * presa a um bundle anterior a esta etapa — quem não o conhece continua
+   * lendo só `texto`, como sempre leu.
+   */
+  boletim?: Boletim
 }
 
 type LinhaPonte = (
@@ -296,6 +304,9 @@ type LinhaPonte = (
       /** G.17 §A: as opções/recomendação — ver o comentário de `PerguntaDaArquiteta.opcoes`. */
       opcoes?: OpcaoDaArquiteta[]
       recomendacao?: string
+      /** G.24 §3.D: só em `gate-plano` — ver o comentário de `PerguntaDaArquiteta.fases`. */
+      fases?: Array<{ numero: number; nome: string; teste: string }>
+      decisoes?: string
     }
   /**
    * O PULSO do vigia (2026-09-04): sinal de vida de uma sessão que está
@@ -340,6 +351,8 @@ type LinhaPonte = (
       atividade?: { titulo: string; slug: string }
       /** G.15 (d): a frase para falar na hora — ver o comentário de `AvisoDaArquiteta.frase`. */
       frase?: string
+      /** G.24 §3.C: só em `concluida` — ver o comentário de `AvisoDaArquiteta.boletim`. */
+      boletim?: Boletim
     }
   /** Só no canal da arquiteta (item 4): o recado do Jean foi anexado a um resultado de ferramenta. */
   | { event: 'recado-entregue'; texto: string }
@@ -1376,7 +1389,10 @@ export class TrabalhoService {
         texto: pergunta.texto,
         ...(pergunta.em ? { em: pergunta.em } : {}),
         ...(viva?.slug ? { slug: viva.slug } : {}),
-        ...(viva?.titulo ? { titulo: viva.titulo } : {})
+        ...(viva?.titulo ? { titulo: viva.titulo } : {}),
+        // G.24 §3.D: idem — ver o comentário de `PerguntaDaArquiteta.fases`.
+        ...(pergunta.fases ? { fases: pergunta.fases } : {}),
+        ...(pergunta.decisoes ? { decisoes: pergunta.decisoes } : {})
       })
     }
     return gates.sort((a, b) => a.apelido.localeCompare(b.apelido))
@@ -3412,7 +3428,10 @@ export class TrabalhoService {
           ...(msg.frase ? { frase: msg.frase } : {}),
           // G.17 §A: idem, só em `tipo: 'pergunta'` e só quando ela escreveu.
           ...(msg.opcoes ? { opcoes: msg.opcoes } : {}),
-          ...(msg.recomendacao ? { recomendacao: msg.recomendacao } : {})
+          ...(msg.recomendacao ? { recomendacao: msg.recomendacao } : {}),
+          // G.24 §3.D: idem, só em `tipo: 'gate-plano'`.
+          ...(msg.fases ? { fases: msg.fases } : {}),
+          ...(msg.decisoes ? { decisoes: msg.decisoes } : {})
         }
         // G.17 §H: `fluxo-plano-refeito` sem depender de transição de estado
         // (ver o comentário no `case 'atividade'`, no `plano-proposto`) —
@@ -3559,7 +3578,30 @@ export class TrabalhoService {
         break
       }
 
-      case 'aviso':
+      case 'aviso': {
+        // G.24 §3.C: o boletim CASA com o nó `concluida` que `case 'atividade'`
+        // já pôs na linha do tempo (a transição de resumo para `null` chega
+        // antes — `atividades.concluir()` chama `avisar(null)` antes de
+        // `arquiteta.ts` chamar `opts.avisar` com o boletim pronto). Em vez de
+        // um segundo nó `concluida` (duplicaria a linha), ACRESCENTA o
+        // boletim ao que já está lá. Roda nos dois braços (ao vivo E
+        // releitura) — mesma régua do G.13 §11 que já vale para
+        // pergunta/resposta: fato de linha do tempo entra sempre.
+        if (msg.tipo === 'concluida' && msg.boletim) {
+          const lista = this.eventosLinhaDoTempo.get(projeto.apelido) ?? []
+          let casou = false
+          const comBoletim = lista.map((e) => {
+            if (!casou && e.tipo === 'concluida' && !e.boletim) {
+              casou = true
+              return { ...e, boletim: msg.boletim }
+            }
+            return e
+          })
+          if (casou) {
+            this.eventosLinhaDoTempo.set(projeto.apelido, comBoletim)
+            this.agendarLinhaDoTempo(projeto.apelido)
+          }
+        }
         // O app está aberto e acompanhando: o aviso chega pelo evento, é
         // entregue na hora e o arquivo é apagado em seguida. Se o app estivesse
         // fechado, quem entregaria seria o `reconectarTudo` — o mesmo
@@ -3579,7 +3621,9 @@ export class TrabalhoService {
             atividade: msg.atividade,
             em: msg.em,
             // G.15 (d): idem ao `case 'pergunta'` acima.
-            ...(msg.frase ? { frase: msg.frase } : {})
+            ...(msg.frase ? { frase: msg.frase } : {}),
+            // G.24 §3.C: idem.
+            ...(msg.boletim ? { boletim: msg.boletim } : {})
           })
         } else {
           this.registrarNoEspelho(projeto.apelido, {
@@ -3589,6 +3633,7 @@ export class TrabalhoService {
           })
         }
         break
+      }
 
       case 'recado-entregue':
         // A confirmação de leitura do item 4: sem ela, o Jean escreve um

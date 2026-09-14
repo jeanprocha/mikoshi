@@ -8,7 +8,7 @@ import {
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
-import type { ResumoAtividade } from '../shared/types'
+import type { Boletim, ResumoAtividade } from '../shared/types'
 
 /**
  * Os estados que uma fase REALMENTE tem no disco — e são estes três.
@@ -482,7 +482,12 @@ export class AtividadeService {
         tentativa: f.tentativa,
         // Só na fase em curso — a dock mostra sem abrir o doc (docs/G7.8-PALCO.md §7.8.5).
         instrucao: f.estado === 'em-curso' ? f.instrucao : undefined
-      }))
+      })),
+      // G.24 §3.B item 3 (docs/G24-ANALISE-DE-USO-E-UX.md): fases + condução,
+      // a mesma soma que já vai para o texto de conclusão/cancelamento mais
+      // abaixo (`totalUsd`) — a vitrine é o painel de relance que mostra
+      // custo (G.11 tirou do palco; decisão do Jean em 2026-09-13).
+      custoTotalUsd: a.custoTotalUsd + (a.custoConducaoUsd ?? 0)
     }
   }
 
@@ -1612,8 +1617,18 @@ export class AtividadeService {
      * `observar_projeto`; aqui só há `fs`, e um segundo lugar afirmando o que
      * foi commitado é a divergência que a §0.3.2 proíbe.
      */
-    consolidacao: string
-  ): { ok: boolean; mensagem: string } {
+    consolidacao: string,
+    /**
+     * G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C) — o que você (ou o
+     * review final) NÃO conseguiu confirmar antes de fechar. Mesma lei do
+     * `consolidacao` acima: campo obrigatório, "nada" é resposta legítima,
+     * silêncio não é. Vira a terceira linha do boletim (`Boletim.
+     * naoConfirmado`, shared/types.ts) e fica registrada no `historico.md` —
+     * a autocrítica que antes só morava solta no `turno-fim`, ilegível de
+     * fora da sessão.
+     */
+    naoConfirmado: string
+  ): { ok: boolean; mensagem: string; boletim?: Boletim } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
@@ -1643,6 +1658,19 @@ export class AtividadeService {
           'diga o que aconteceu na consolidação antes de concluir: o que foi commitado (branch e mensagem) ou por que não havia o que commitar — não commitar é resposta legítima, ficar em silêncio não é'
       }
     }
+    // G.24 §3.C: a mesma trava, para o que não deu para confirmar — "nada"
+    // passa, branco não. `typeof` antes de `.trim()` pela mesma razão do
+    // `definirFases` acima: quem chama nem sempre passa pelo schema zod
+    // (`scripts/testar-avisos.mjs` chama o handler direto) — campo AUSENTE
+    // precisa cair na mesma recusa que campo vazio, não estourar TypeError.
+    const naoConfirmadoTrim = typeof naoConfirmado === 'string' ? naoConfirmado.trim() : ''
+    if (!naoConfirmadoTrim) {
+      return {
+        ok: false,
+        mensagem:
+          'diga o que você (ou o review final) NÃO conseguiu confirmar antes de concluir — "nada" é resposta legítima quando tudo foi verificado, ficar em silêncio não é'
+      }
+    }
 
     a.estado = 'concluida'
     a.concluidaEm = new Date().toISOString()
@@ -1666,9 +1694,15 @@ export class AtividadeService {
     // não escondido atrás de um total que parece completo.
     const conducaoUsd = a.custoConducaoUsd ?? 0
     const totalUsd = a.custoTotalUsd + conducaoUsd
+    // G.24 §3.C: o boletim, computado com `a` já carregando `concluidaEm`/
+    // `consolidacao` — reusado tanto no `historico.md` quanto no retorno da
+    // ferramenta (`concluir_atividade`, arquiteta.ts), para as duas nunca
+    // discordarem sobre o que aconteceu.
+    const boletim = this.boletim(a, resultado, naoConfirmadoTrim)
     this.apendar(
       a,
-      `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n${this.deriva(a)}\n\n` +
+      `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n` +
+        `**Não confirmado:** ${naoConfirmadoTrim}\n\n${this.deriva(a)}\n\n` +
         `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
     )
 
@@ -1708,7 +1742,12 @@ export class AtividadeService {
       // que a Mikoshi mostra ao Jean é o resultado da ferramenta, e era
       // justamente aí que "concluída" e "concluída sem consolidar" ficavam
       // iguais. Trunca porque a íntegra já está no `historico.md`.
-      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}\n\n${this.deriva(a)}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}${aviso}`
+      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}\n\n${this.deriva(a)}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}${aviso}`,
+      // G.24 §3.C: estruturado, para `concluir_atividade` (arquiteta.ts)
+      // montar o `Aviso.boletim` sem precisar reextrair da prosa acima (a
+      // mesma armadilha que o comentário de `custo`/`deriva`, ali, já evita
+      // com regex — aqui nem regex é preciso, porque o dado nasce estruturado).
+      boletim
     }
   }
 
@@ -1730,11 +1769,29 @@ export class AtividadeService {
    * lição do item 6 (não ter o que commitar é resposta legítima, ficar calado
    * não é). De fora, "seguiu o plano" e "ninguém mediu" ficariam idênticos.
    */
-  private deriva(a: Atividade): string {
+  /**
+   * A CONTAGEM que tanto `deriva()` quanto o `boletim()` (G.24 §3.C) usam —
+   * extraída para as duas nunca poderem discordar sobre o mesmo plano
+   * (§0.3.2). `acrescentadaEm` presente é a marca de "não estava no plano
+   * aprovado" (ver o comentário do campo, acima) — não é preciso um `origem`
+   * novo: quem entra por `acrescentarFases` é sempre depois do gate, e é
+   * disso que as duas contagens precisam.
+   */
+  private contagemDeriva(a: Atividade): {
+    originais: number
+    acrescentadas: number
+    retrabalho: number
+    filhas: number
+  } {
     const acrescentadas = a.fases.filter((f) => f.acrescentadaEm).length
     const originais = a.fases.length - acrescentadas
     const retrabalho = a.fases.reduce((s, f) => s + Math.max(0, (f.tentativa || 1) - 1), 0)
     const filhas = a.gerou?.length ?? 0
+    return { originais, acrescentadas, retrabalho, filhas }
+  }
+
+  private deriva(a: Atividade): string {
+    const { originais, acrescentadas, retrabalho, filhas } = this.contagemDeriva(a)
     if (!acrescentadas && !retrabalho && !filhas) {
       return `**Deriva do plano:** nenhuma — as ${originais} fase(s) aprovadas foram as ${originais} executadas.`
     }
@@ -1743,6 +1800,42 @@ export class AtividadeService {
     if (retrabalho) partes.push(`${retrabalho} repetição(ões) de fase`)
     if (filhas) partes.push(`${filhas} sub-atividade(s) gerada(s)`)
     return `**Deriva do plano:** ${partes.join(', ')}.`
+  }
+
+  /** `criadaEm` → `concluidaEm` (ou agora, se ainda ausente) em "HH:MM" — a duração da atividade inteira, para o boletim (G.24 §3.C). */
+  private duracaoHM(a: Atividade): string {
+    const inicio = Date.parse(a.criadaEm)
+    const fim = Date.parse(a.concluidaEm ?? new Date().toISOString())
+    if (!Number.isFinite(inicio) || !Number.isFinite(fim) || fim < inicio) return '—'
+    const totalMin = Math.round((fim - inicio) / 60000)
+    const pad = (n: number): string => String(n).padStart(2, '0')
+    return `${pad(Math.floor(totalMin / 60))}:${pad(totalMin % 60)}`
+  }
+
+  /**
+   * O BOLETIM DE ENTREGA (G.24 §3.C, docs/G24-ANALISE-DE-USO-E-UX.md §3.C) —
+   * as quatro linhas fixas que `concluir_atividade` (arquiteta.ts) manda para
+   * `opts.avisar`. Chamado de DENTRO de `concluir()`, com `a` já tendo
+   * `concluidaEm`/`consolidacao` gravados (para a duração e o custo saírem
+   * certos), mas ANTES de `arquivarPasta` — não que isso mude o cálculo (só a
+   * pasta muda de raiz), mas porque é onde `concluir()` já está no meio do
+   * trabalho.
+   *
+   * `pronto`/`naoConfirmado` chegam CRUS (só `.trim()`) — truncar para caber
+   * num balão de chat é decisão de APRESENTAÇÃO, e mora em `arquiteta.ts`
+   * (`truncarNaFrase`, já usado ali para o resto do aviso); esta classe só
+   * declara os fatos.
+   */
+  private boletim(a: Atividade, resultado: string, naoConfirmado: string): Boletim {
+    const { originais, acrescentadas, retrabalho } = this.contagemDeriva(a)
+    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const totalUsd = a.custoTotalUsd + conducaoUsd
+    return {
+      pronto: resultado.trim(),
+      doPlano: `${originais} fase(s) aprovada(s), ${acrescentadas} acrescentada(s) pelo review, ${retrabalho} refeita(s)`,
+      naoConfirmado: naoConfirmado.trim(),
+      custoTempo: `US$ ${totalUsd.toFixed(4)} (fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}) em ${this.duracaoHM(a)}`
+    }
   }
 
   /** Encerra sem concluir — a história do que foi tentado fica registrada (não é apagada). */

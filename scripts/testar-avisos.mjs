@@ -323,7 +323,9 @@ async function parteConclusao() {
 
   const saida = await chamar('concluir_atividade', {
     resultado: 'nada foi feito, é teste seco',
-    consolidacao: 'não havia o que commitar: nenhum arquivo versionável mudou'
+    consolidacao: 'não havia o que commitar: nenhum arquivo versionável mudou',
+    // G.24 §3.C: campo obrigatório desde esta etapa — "nada" é resposta legítima.
+    nao_confirmado: 'nada'
   })
   ok('a conclusão foi aceita', saida.includes('concluída'), saida.slice(0, 200))
   ok('a conclusão escreveu exatamente UM aviso', avisos.length === 1)
@@ -404,7 +406,12 @@ async function parteAvisoNaoCortaNoMeioDaPalavra() {
     (_, i) => `Esta é a frase número ${i} do texto de teste, escrita para estourar o limite`
   ).join('. ')
 
-  const saida = await chamar('concluir_atividade', { resultado: longo, consolidacao: curto })
+  const saida = await chamar('concluir_atividade', {
+    resultado: longo,
+    consolidacao: curto,
+    // G.24 §3.C: campo obrigatório desde esta etapa.
+    nao_confirmado: 'nada'
+  })
   ok('a conclusão de propósito longa foi aceita', saida.includes('concluída'), saida.slice(0, 150))
   const aviso = avisos[0]
 
@@ -489,7 +496,12 @@ async function parteFiacaoDoLogPorAtividade() {
   writeFileSync(arq, JSON.stringify(estado, null, 2), 'utf8')
 
   ok('antes de concluir, ninguém chamou a cópia ainda', chamadas.length === 0)
-  await chamar('concluir_atividade', { resultado: 'nada, teste seco', consolidacao: 'nada a commitar' })
+  await chamar('concluir_atividade', {
+    resultado: 'nada, teste seco',
+    consolidacao: 'nada a commitar',
+    // G.24 §3.C: campo obrigatório desde esta etapa.
+    nao_confirmado: 'nada'
+  })
 
   ok('concluir_atividade chamou copiarSessaoParaAtividade exatamente uma vez', chamadas.length === 1)
   ok(

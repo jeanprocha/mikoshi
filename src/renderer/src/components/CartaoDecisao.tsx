@@ -224,6 +224,49 @@ type EstadoGate =
   | { tipo: 'entregue'; decisao: 'aprovar' | 'reprovar' }
   | { tipo: 'erro'; mensagem: string }
 
+/** `teste` da fase, truncado a 120 caracteres com "…" — o critério de "passou" cabe numa linha do checklist. */
+function truncarTeste(teste: string): string {
+  const t = teste.trim()
+  return t.length <= 120 ? t : `${t.slice(0, 119).trimEnd()}…`
+}
+
+/**
+ * G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como
+ * checklist") — o corpo do cartão do gate: as fases em uma linha cada, o
+ * bloco "decidi sem perguntar" em destaque laranja, e só então a prosa
+ * completa (`gate.texto`) continua disponível por baixo — nunca escondida,
+ * porque `decisoes` hoje é um recorte dela, não um substituto. Sem `fases`
+ * (gate de uma ponte anterior a esta etapa, ou lido de um `.pergunta.json`
+ * antigo), cai inteiro para a prosa de sempre.
+ */
+function ConteudoDoGate({ gate }: { gate: GateDoPlano }): React.JSX.Element {
+  if (!gate.fases || gate.fases.length === 0) {
+    return <Markdown text={gate.texto} />
+  }
+  return (
+    <div className="mk-decisao-checklist">
+      <ol className="mk-decisao-checklist-lista">
+        {gate.fases.map((f) => (
+          <li key={f.numero} className="mk-decisao-checklist-item">
+            <span className="mk-decisao-checklist-nome">
+              {f.numero}. {f.nome}
+            </span>
+            <span className="mk-pin mk-decisao-checklist-teste"> — {truncarTeste(f.teste)}</span>
+          </li>
+        ))}
+      </ol>
+      {gate.decisoes && (
+        <div className="mk-decisao-decidiu-sozinha">
+          <span className="mk-serigrafia" style={{ color: 'var(--mk-laranja)', opacity: 1 }}>
+            decidi sem perguntar
+          </span>
+          <p className="mk-decisao-decidiu-sozinha-texto">{gate.decisoes}</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * Modo gate do plano (G.17 §A) — mesma casca do cartão, o resumo dela, a
  * chave `ver o plano` (abre o `PLAN.md` pela mesma rota da §9 — G.13 §9) e
@@ -304,7 +347,7 @@ function CartaoGate({
         </div>
         {mostrarDetalhe && (
           <div className="mk-decisao-texto">
-            <Markdown text={gate.texto} />
+            <ConteudoDoGate gate={gate} />
           </div>
         )}
       </div>
@@ -323,7 +366,7 @@ function CartaoGate({
       </div>
 
       <div className="mk-decisao-texto">
-        <Markdown text={gate.texto} />
+        <ConteudoDoGate gate={gate} />
       </div>
 
       {estado.tipo === 'erro' && (

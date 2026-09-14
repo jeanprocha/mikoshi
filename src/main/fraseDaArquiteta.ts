@@ -100,6 +100,29 @@ export function sortearFraseDoBanco(
 }
 
 /**
+ * G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim de
+ * entrega") — a frase falada de uma conclusão usa só a LINHA 1 (`pronto`) e
+ * o CUSTO (`custoTempo`) do boletim, nunca as quatro linhas inteiras: a voz
+ * continua curta, como sempre foi (G.15 §5) — as outras duas linhas
+ * (`doPlano`/`naoConfirmado`) são para quem abrir a Linha do Tempo, não para
+ * o ouvido.
+ *
+ * Hoje isto é só um fallback MELHOR que o banco fixo — `fraseParaOJean`
+ * (o campo que `concluir_atividade` já exige, redigido pela própria
+ * arquiteta) é o caminho normal, e `boletim` só existe quando `frase`
+ * também existe (as duas nasceram juntas nesta etapa). Fica pronto para o
+ * dia em que `aoAvisar` (index.ts) quiser um fallback mais informativo que
+ * `sortearFraseDoBanco` quando, por algum motivo, `frase` faltar mas
+ * `boletim` não.
+ */
+export function fraseDoBoletim(
+  boletim: { pronto: string; custoTempo: string },
+  apelido: string
+): string {
+  return `A arquiteta do ${apelido} concluiu: ${boletim.pronto} — ${boletim.custoTempo}.`
+}
+
+/**
  * G.15 (d) item 2: fala na hora, ou represa para quando o discreto acabar —
  * a MESMA régua que os lembretes já seguem (`onMudancaDiscreto`/
  * `falarRepresados`, index.ts): em reunião/tela cheia a voz espera, o resto

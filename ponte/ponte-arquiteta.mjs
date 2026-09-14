@@ -419,7 +419,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto, frase, opcoes, recomendacao }) {
+function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -443,6 +443,10 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao }) {
   // ausentes numa sessão presa a um bundle anterior a esta etapa. Gravados
   // no `.pergunta.json` e no evento `pergunta` do JSONL, para a tela montar
   // o cartão com os botões sem precisar voltar até a arquiteta.
+  //
+  // G.24 §3.D: `fases`/`decisoes` seguem o MESMO molde — só em `aprovar_plano`
+  // (nunca em `perguntar_ao_jean`, que não os manda), ausentes numa sessão
+  // presa a um bundle anterior a esta etapa.
   const pergunta = {
     id,
     tipo,
@@ -450,6 +454,8 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao }) {
     ...(frase ? { frase } : {}),
     ...(opcoes ? { opcoes } : {}),
     ...(recomendacao ? { recomendacao } : {}),
+    ...(fases ? { fases } : {}),
+    ...(decisoes ? { decisoes } : {}),
     em: new Date().toISOString()
   }
   try {
@@ -523,7 +529,7 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao }) {
  * Diferença única para o `perguntar`: aqui não se espera nada. Avisar não é
  * perguntar — a atividade já acabou, não há o que aguardar.
  */
-function avisar({ tipo, atividade, texto, frase }) {
+function avisar({ tipo, atividade, texto, frase, boletim }) {
   const aviso = {
     id: `${Date.now()}`,
     tipo,
@@ -533,7 +539,9 @@ function avisar({ tipo, atividade, texto, frase }) {
     // G.15 (d): mesma regra da `pergunta` acima — só entra a chave quando
     // veio frase de verdade (`concluir_atividade`/`cancelar_atividade`, que
     // agora a exigem); `parada`/`conflito` nunca mandam.
-    ...(frase ? { frase } : {})
+    ...(frase ? { frase } : {}),
+    // G.24 §3.C: idem — só `concluir_atividade` manda `boletim`.
+    ...(boletim ? { boletim } : {})
   }
   try {
     writeFileSync(ARQUIVO_AVISO, JSON.stringify(aviso, null, 2), 'utf8')

@@ -90,6 +90,36 @@
   font-size: 13px;
 }
 
+/* --- G.24 §3.C: o boletim de entrega, dentro do nó `concluida` --- */
+
+.mk-linha-tempo-boletim {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mk-linha-tempo-boletim-linha {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mk-linha-tempo-boletim-rotulo {
+  color: var(--mk-discreto);
+}
+
+.mk-linha-tempo-boletim-valor {
+  font-family: var(--mk-prosa);
+  font-size: 13px;
+  color: var(--mk-texto);
+  overflow-wrap: anywhere;
+}
+
+.mk-linha-tempo-boletim-historia {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
 /* --- O nó `agora`: o fluxo bruto recolhido atrás de "ver tudo" --- */
 
 .mk-linha-tempo-fluxo-bruto {

@@ -87,6 +87,23 @@ export type GateDoPlano = {
   titulo?: string
   texto: string
   em?: string
+  /**
+   * G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como
+   * checklist"): as fases do plano, uma linha cada — o `numero`/`nome`/
+   * `teste` de `Fase` (atividades.ts), copiados no instante de
+   * `aprovar_plano` (arquiteta.ts) a partir do `atividade.json`. Ausente num
+   * gate de uma ponte anterior a esta etapa, ou lido do `.pergunta.json`
+   * gravado por ela: `CartaoDecisao.tsx` cai para `texto` (a prosa de
+   * sempre) quando isto não vem.
+   */
+  fases?: Array<{ numero: number; nome: string; teste: string }>
+  /**
+   * G.24 §3.D: o campo `decisoes` do `aprovar_plano` — "o que você decidiu
+   * SOZINHA", hoje enterrado no meio de `texto` em prosa. Estruturado aqui
+   * para o cartão do gate destacar em bloco próprio, laranja; mesma régua de
+   * ausência de `fases` acima.
+   */
+  decisoes?: string
 }
 
 /** Snapshot da atividade ativa num projeto — ver atividades.ts (G.7.6). */
@@ -117,6 +134,16 @@ export type ResumoAtividade = {
     /** Só preenchida na fase em curso — a dock mostra sem precisar abrir o doc (docs/G7.8-PALCO.md §7.8.5). */
     instrucao?: string
   }>
+  /**
+   * G.24 §3.B item 3 (docs/G24-ANALISE-DE-USO-E-UX.md): o custo ACUMULADO da
+   * atividade — fases mais condução (`Atividade.custoTotalUsd` +
+   * `custoConducaoUsd` em `atividades.ts`, já a soma pronta, não os dois
+   * separados). O G.11 tirou custo do palco; a vitrine é o painel de
+   * relance, e o Jean decidiu (2026-09-13) que custo aparece ali, não no
+   * palco. Ausente numa atividade antiga sem os dois campos no disco — a
+   * vitrine então mostra a linha sem o "US$".
+   */
+  custoTotalUsd?: number
 } | null
 
 /**
@@ -199,6 +226,28 @@ export type ItemDoBacklog = {
   concluidaEm: string | null
 }
 
+/**
+ * G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim de entrega") —
+ * as quatro linhas fixas do aviso de conclusão, no tom de quem reporta a um
+ * comandante: o que ficou pronto, o que mudou do plano, o que não deu para
+ * confirmar, e quanto custou/quanto levou. Computado em `AtividadeService.
+ * concluir()` (atividades.ts) a partir do `atividade.json`, viaja pela
+ * `Aviso`/`AvisoDaArquiteta` (arquiteta.ts/trabalho.ts) e chega aqui dentro
+ * do nó `concluida` da linha do tempo — ver o comentário desse campo, abaixo.
+ * `texto` (o resumo em prosa de sempre, no card/chat) continua existindo do
+ * jeito que sempre foi: `boletim` é aditivo, não substitui nada.
+ */
+export type Boletim = {
+  /** "Pronto": uma frase do que ficou entregue — o `resultado` de `concluir_atividade`. */
+  pronto: string
+  /** "Do plano": "N fase(s) aprovada(s), M acrescentada(s) pelo review, K refeita(s)". */
+  doPlano: string
+  /** "Não confirmei": o campo `nao_confirmado` de `concluir_atividade` — "nada" é resposta válida. */
+  naoConfirmado: string
+  /** "Custo e tempo": "US$ total (fases X + condução Y) em HH:MM". */
+  custoTempo: string
+}
+
 export type EventoDaLinhaDoTempo =
   | { tipo: 'registrada'; em: number; texto: string }
   | { tipo: 'spec-escrita'; em: number; texto: string }
@@ -216,7 +265,20 @@ export type EventoDaLinhaDoTempo =
       evidencia?: string
     }
   | { tipo: 'fase-reaberta'; em: number; texto: string; numero: number; nome: string; tentativa: number }
-  | { tipo: 'concluida'; em: number; texto: string }
+  | {
+      tipo: 'concluida'
+      em: number
+      texto: string
+      /**
+       * G.24 §3.C: o boletim de quatro linhas, quando o evento `aviso` (tipo
+       * `concluida`) chegou a tempo de ser casado com este nó — ver o
+       * comentário de `case 'aviso'` em `trabalho.ts`. Ausente na releitura de
+       * um JSONL de uma ponte anterior a esta etapa, ou quando a transição de
+       * `atividade` chegou sem o `aviso` correspondente (degrada para o
+       * `texto` de sempre, sem boletim).
+       */
+      boletim?: Boletim
+    }
   | { tipo: 'cancelada'; em: number; texto: string }
   | { tipo: 'pergunta'; em: number; texto: string }
   | { tipo: 'resposta'; em: number; texto: string; aprovado?: boolean }
@@ -393,6 +455,19 @@ export type MikoshiEvent =
       /** G.17 §A: o slug da atividade, quando já conhecido — mesmo campo de `GateDoPlano.slug`, pode chegar depois. */
       slug?: string
     }
+  /**
+   * G.24 §3.B item 1 (docs/G24-ANALISE-DE-USO-E-UX.md) — a última fala DELA
+   * (não a do Jean) na conversa atual, para a vitrine mostrar sem abrir o
+   * palco: duas linhas com "ouvir" ao lado, o motivo de 76% das aberturas do
+   * palco serem só leitura. Emitido em `index.ts` de dois lugares — o
+   * `aoFinalizar` de `RegistradorDeTurno` (turno de verdade) e
+   * `falarComoAssistente` (relato da volta, briefing) — sempre que a
+   * resposta tem texto de verdade (nunca um turno só de ferramenta, sem
+   * fala). `id` é o que `lerEmVozAlta`/`leitura` usam para casar o pedido de
+   * voz com a resposta — nunca precisa bater com nenhum outro id do sistema,
+   * só ser único por fala.
+   */
+  | { kind: 'ultima-fala'; texto: string; em: number; id: string }
   /**
    * G.14 §7 (docs/G14-REVISAO-DO-FRONTEND.md §7) — o vigia de memória do
    * palco (`index.ts#medirPalco`, `MEMORIA_AVISO_MB`) viu o renderer passar

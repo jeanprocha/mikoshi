@@ -34,6 +34,9 @@ type Modo = 'repouso' | 'vitrine' | 'palco'
 /** G.18 (docs/G18-DOCK-LATERAL-DE-ATIVIDADE.md §1.1): a largura do trilho recolhido da dock lateral de atividade — fixa, não arrastável (só a expandida tem alça). */
 const LARGURA_ESQUERDA_RECOLHIDA = 44
 
+/** G.24 §3.A6 (docs/G24-ANALISE-DE-USO-E-UX.md): o respiro antes de fechar a vitrine ao sair do hover — ver `aoSairDaZona`. */
+const RESPIRO_HOVER_MS = 220
+
 /**
  * G.13 §6 (docs/G13-PALCO-NO-USO-REAL.md §6): a grade do palco (380 /
  * centro / 416) tem uma coluna que pode sumir (o trilho, desde §5) —
@@ -133,6 +136,10 @@ export default function Ilha(): React.JSX.Element {
   const transporte = useTransporte()
   const cabine = useCabineMiniatura()
   const zonaRef = useRef<HTMLDivElement>(null)
+  // G.24 §3.A6 (docs/G24-ANALISE-DE-USO-E-UX.md, "respiro do hover"): o
+  // timer do respiro de 220ms antes de fechar a vitrine — ver `aoSairDaZona`/
+  // `aoEntrarNaZona`/`abrirVitrine` mais abaixo.
+  const respiroHoverRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // G.14 onda 2, achados #51-53 (docs/G14-AUDITORIA.md): os três tamanhos
   // que esta coluna do palco arrasta (esquerda, trilho, altura da cabine) —
   // a dock do chat tem o quarto, numa instância PRÓPRIA do mesmo hook
@@ -214,6 +221,11 @@ export default function Ilha(): React.JSX.Element {
     console.info(`[obs] ilha:modo=${modo}`)
   }, [modo])
 
+  // G.24 §3.A6 — limpa o timer do respiro se a Ilha desmontar com um
+  // fechamento agendado (nunca acontece na prática, `Ilha` é a raiz sempre
+  // montada — defensivo, mesmo cuidado de `useVitrine.ts` com os próprios timers).
+  useEffect(() => () => cancelarRespiroHover(), [])
+
   // Palco aberto: janela interativa e focável o tempo todo (não só sobre o
   // hover) — precisa funcionar mesmo quando o pedido vem de fora (bandeja,
   // clique no orb, lembrete). Fechado: volta a ser clique-através.
@@ -264,7 +276,19 @@ export default function Ilha(): React.JSX.Element {
     return () => window.removeEventListener('keydown', aoTeclado)
   }, [modo])
 
+  // G.24 §3.A6 — o respiro: cancela o fechamento agendado por `aoSairDaZona`.
+  // Chamado no reentrar E ao abrir a vitrine pela primeira vez, para um
+  // segundo hover rápido (o log mostrava o hover ligando/desligando quatro
+  // vezes no mesmo segundo) nunca deixar dois timers correndo ao mesmo tempo.
+  function cancelarRespiroHover(): void {
+    if (respiroHoverRef.current) {
+      clearTimeout(respiroHoverRef.current)
+      respiroHoverRef.current = null
+    }
+  }
+
   function aoEntrarNaZona(): void {
+    cancelarRespiroHover()
     if (modo !== 'palco') transporteIpc.definirHoverJanela(true)
   }
 
@@ -273,13 +297,30 @@ export default function Ilha(): React.JSX.Element {
     // "o mouse saiu da zona" na auditoria do bug "abrir a Mikoshi não
     // funciona a partir da segunda vez" (docs/G13-PALCO-NO-USO-REAL.md §1).
     console.info(`[obs] ilha:zona-saiu modo=${modo}`)
-    if (modo === 'vitrine') setModo('repouso')
+    // G.24 §3.A6 — 220ms de respiro antes de fechar: sem isto, um hover que
+    // saiu e voltou rápido (a borda de 2px é fina, o mouse escorrega) fechava
+    // e reabria a vitrine na hora, visível como um pisca. `cancelarRespiroHover`
+    // (em `aoEntrarNaZona`/`abrirVitrine`) impede o fechamento de acontecer
+    // quando o Jean só passou de raspão. `definirHoverJanela(false)` também
+    // entra no timeout — chamá-lo agora deixaria a janela clique-através
+    // ENQUANTO a vitrine ainda está de pé (os 220ms do respiro), e um botão
+    // dela (responder, ouvir, abrir) não receberia o clique.
+    if (modo === 'vitrine') {
+      cancelarRespiroHover()
+      respiroHoverRef.current = setTimeout(() => {
+        respiroHoverRef.current = null
+        setModo('repouso')
+        transporteIpc.definirHoverJanela(false)
+      }, RESPIRO_HOVER_MS)
+      return
+    }
     // Em 'palco', sair só volta o clique-através fora da ilha (o painel
     // continua aberto — só Esc/véu/botão fecha, decisão do Jean).
     if (modo !== 'palco') transporteIpc.definirHoverJanela(false)
   }
 
   function abrirVitrine(): void {
+    cancelarRespiroHover()
     if (modo === 'repouso') setModo('vitrine')
   }
 
@@ -408,6 +449,11 @@ export default function Ilha(): React.JSX.Element {
                 vitrine={vitrine}
                 rotuloStatus={status.rotulo}
                 corStatus={status.cor}
+                // G.24 §3.B item 3 (docs/G24-ANALISE-DE-USO-E-UX.md): o MESMO
+                // relógio que a faixa "ao vivo" do cabeçalho usa (`relogio`,
+                // já calculado acima) — a vitrine mostra o tempo decorrido
+                // da fase em curso sem abrir um segundo `setInterval`.
+                relogio={relogio}
                 onAbrir={abrirPalco}
               />
             )}

@@ -81,7 +81,13 @@ function PainelAvisos({ avisos }: Props): React.JSX.Element {
                 }}
                 title={
                   a.acao === 'concluida'
-                    ? 'fecha esta dock'
+                    // G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C): o
+                    // boletim de quatro linhas mora no nó `concluida` da
+                    // LINHA DO TEMPO da atividade (linhaDoTempo/LinhaDoTempo.tsx)
+                    // — rolar até lá é território combinado de Ilha.tsx/
+                    // Mesa.tsx (fora do alcance deste painel), então por
+                    // enquanto a chave só fecha a dock, como já fazia.
+                    ? 'fecha esta dock — o boletim está na Linha do Tempo desta atividade'
                     : 'rola até o cartão de decisão, no chat'
                 }
               >

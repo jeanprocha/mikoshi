@@ -18,6 +18,14 @@
  *  4. Rótulo-padrão, mas com pendência → é novidade.
  *  5. Rótulo-padrão, mas com atividade viva → é novidade.
  *  6. Rótulo-padrão, mas com quadro da cabine → é novidade.
+ *  7. G.24 §3.B (docs/G24-ANALISE-DE-USO-E-UX.md) — rótulo-padrão, mas com
+ *     uma decisão pendente (pergunta ou gate do plano) → é novidade; sem
+ *     `temDecisao` (campo opcional) o comportamento de antes continua igual.
+ *  8. `secoesVisiveis` — ordem fixa pendências → decisão → o agora → última
+ *     fala → atividade → cabine, presença de cada seção independente das
+ *     outras, "o agora" sempre presente.
+ *  9. `decisaoPendente` — a mais antiga primeiro (pergunta ou gate,
+ *     misturados numa fila só), a contagem de "restantes", e a lista vazia.
  *
  * Rode com `npm run test:vitrine`.
  */
@@ -43,7 +51,7 @@ function bundlar(entrada, nome) {
   return outfile
 }
 
-const { semNovidades } = await import(
+const { semNovidades, secoesVisiveis, decisaoPendente } = await import(
   pathToFileURL(bundlar('src/renderer/src/ilha/vitrineRegras.ts', 'vitrine-regras')).href
 )
 
@@ -102,6 +110,83 @@ ok(
   semNovidades({ ...BASE, rotulo: 'ociosa', cabine: { jpegBase64: 'x' } }) === false,
   'quadro da cabine vira novidade'
 )
+
+console.log('\n7. G.24 §3.B — rótulo-padrão + decisão pendente → é novidade')
+ok(
+  semNovidades({ ...BASE, rotulo: 'ouvindo', temDecisao: true }) === false,
+  'pergunta/gate esperando o Jean vira novidade, mesmo sem pendência de ferramenta'
+)
+ok(
+  semNovidades({ ...BASE, rotulo: 'ociosa', temDecisao: false }) === true,
+  'temDecisao: false explícito continua sem novidades'
+)
+ok(
+  semNovidades({ ...BASE, rotulo: 'ociosa' }) === true,
+  'sem o campo temDecisao (opcional) o comportamento de antes do G.24 continua igual'
+)
+
+console.log('\n8. secoesVisiveis — ordem fixa e presença independente')
+const SEM_SECAO = {
+  temPendencia: false,
+  temDecisao: false,
+  temUltimaFala: false,
+  temAtividade: false,
+  temCabine: false
+}
+ok(
+  JSON.stringify(secoesVisiveis(SEM_SECAO)) === JSON.stringify(['agora']),
+  "nada além do rótulo → só 'agora' (a única seção que nunca some sozinha)"
+)
+ok(
+  JSON.stringify(
+    secoesVisiveis({
+      temPendencia: true,
+      temDecisao: true,
+      temUltimaFala: true,
+      temAtividade: true,
+      temCabine: true
+    })
+  ) === JSON.stringify(['pendencias', 'decisao', 'agora', 'ultima-fala', 'atividade', 'cabine']),
+  'tudo presente → pendências → decisão → o agora → última fala → atividade → cabine, nesta ordem'
+)
+ok(
+  JSON.stringify(secoesVisiveis({ ...SEM_SECAO, temCabine: true, temDecisao: true })) ===
+    JSON.stringify(['decisao', 'agora', 'cabine']),
+  'só decisão e cabine → aparecem só elas, na ordem fixa (nunca a ordem em que os campos chegaram)'
+)
+ok(
+  JSON.stringify(secoesVisiveis({ ...SEM_SECAO, temUltimaFala: true })) ===
+    JSON.stringify(['agora', 'ultima-fala']),
+  'só última fala → o agora + última fala, sem as outras'
+)
+
+console.log('\n9. decisaoPendente — a mais antiga primeiro, mistura pergunta e gate')
+ok(
+  JSON.stringify(decisaoPendente([], [])) === JSON.stringify({ atual: null, restantes: 0 }),
+  'sem pergunta nem gate → nenhuma decisão'
+)
+{
+  const perguntas = [
+    { apelido: 'dkt', id: 'p1', texto: 'p1?', em: '2026-09-13T10:00:00.000Z' },
+    { apelido: 'ctrle2', id: 'p2', texto: 'p2?', em: '2026-09-13T12:00:00.000Z' }
+  ]
+  const gates = [{ apelido: 'mikoshi', texto: 'g1', em: '2026-09-13T09:00:00.000Z' }]
+  const r = decisaoPendente(perguntas, gates)
+  ok(r.restantes === 2, "3 decisões abertas → 'atual' + 2 restantes")
+  ok(
+    r.atual.tipo === 'gate-plano' && r.atual.apelido === 'mikoshi',
+    'o gate das 09:00 é o mais antigo dos três → é o atual, mesmo sendo o único gate'
+  )
+}
+{
+  // Sem `em` nenhum, a ordem de chegada decide (perguntas antes de gates) —
+  // nunca lança nem inventa uma data.
+  const r = decisaoPendente(
+    [{ apelido: 'dkt', id: 'p1', texto: 'p1?' }],
+    [{ apelido: 'mikoshi', texto: 'g1' }]
+  )
+  ok(r.atual.tipo === 'pergunta' && r.restantes === 1, 'sem `em`, a primeira da lista some como a mais antiga')
+}
 
 rmSync(dir, { recursive: true, force: true })
 console.log(falhas === 0 ? '\nTudo certo.\n' : `\n${falhas} falha(s).\n`)

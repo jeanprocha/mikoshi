@@ -71,7 +71,16 @@ export type EstadoVitrine = {
   atividade: ResumoAtividade
   /** Modo discreto (reunião/tela cheia) — a voz dela está calada. */
   discreto: boolean
+  /**
+   * G.24 §3.B item 1 (docs/G24-ANALISE-DE-USO-E-UX.md): a última fala dela
+   * na conversa ATUAL — `null` antes da primeira, ou depois de 'nova-conversa'
+   * (a vitrine não mostra a fala de uma conversa que já fechou).
+   */
+  ultimaFala: UltimaFala | null
 }
+
+/** G.24 §3.B item 1 — o que `Vitrine.tsx` precisa do evento `ultima-fala` (main, `index.ts`). */
+export type UltimaFala = { texto: string; em: number; id: string }
 
 /**
  * O estado da vitrine (docs/G7.8-PALCO.md §6): o que ela está fazendo, o que
@@ -92,6 +101,7 @@ export function useVitrine(): EstadoVitrine {
   const [avisos, setAvisos] = useState<Aviso[]>([])
   const [atividade, setAtividade] = useState<ResumoAtividade>(null)
   const [discreto, setDiscreto] = useState(false)
+  const [ultimaFala, setUltimaFala] = useState<UltimaFala | null>(null)
   const timers = useRef<ReturnType<typeof setTimeout>[]>([])
 
   useEffect(() => {
@@ -177,6 +187,17 @@ export function useVitrine(): EstadoVitrine {
           setDiscreto(evt.resumo.discreto)
           break
 
+        // G.24 §3.B item 1: a última fala dela, pronta para a vitrine.
+        case 'ultima-fala':
+          setUltimaFala({ texto: evt.texto, em: evt.em, id: evt.id })
+          break
+
+        // G.13 item 7: a sessão zerou — a fala de uma conversa que já
+        // fechou não deve continuar pendurada na vitrine.
+        case 'nova-conversa':
+          setUltimaFala(null)
+          break
+
         // G.13 (docs/G13-PALCO-NO-USO-REAL.md §2): AVISOS curados — só o que
         // o evento `aviso` do Agente A manda (lembrete, Arquiteta, vigia,
         // erro que importa), nunca mais `nota`/`error` crus. `evt.kind ===
@@ -211,6 +232,7 @@ export function useVitrine(): EstadoVitrine {
     lembrete,
     avisos,
     atividade,
-    discreto
+    discreto,
+    ultimaFala
   }
 }

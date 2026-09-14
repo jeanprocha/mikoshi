@@ -20,7 +20,7 @@ import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
 // G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
 // oferece ao Jean, mesma forma que a tela e `trabalho.ts` usam.
-import type { OpcaoDaArquiteta } from '../shared/types'
+import type { Boletim, OpcaoDaArquiteta } from '../shared/types'
 
 // Reexportado para o bundle da ponte carregar junto (`arquiteta.bundle.mjs`
 // é o único `import()` dinâmico que `ponte-arquiteta.mjs` já faz — ver o
@@ -151,6 +151,22 @@ export type Pergunta = {
    * não exista.
    */
   recomendacao?: string
+  /**
+   * G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como
+   * checklist") — só em `tipo: 'gate-plano'`: as fases do plano, uma por
+   * linha, para o cartão do gate mostrar o checklist em vez de só a prosa de
+   * `texto`. Vem de `aprovar_plano`, direto do `atividade.json` (ver
+   * `Atividade.fases`, atividades.ts).
+   */
+  fases?: Array<{ numero: number; nome: string; teste: string }>
+  /**
+   * G.24 §3.D — só em `tipo: 'gate-plano'`: o campo `decisoes` de
+   * `aprovar_plano`, estruturado (hoje também embutido em `texto`, em prosa,
+   * para quem lê pelo canal antigo — ver `aprovar_plano` abaixo). O cartão do
+   * gate destaca isto num bloco laranja próprio em vez de deixá-lo enterrado
+   * no meio do resumo.
+   */
+  decisoes?: string
 }
 
 export type Resposta = {
@@ -196,6 +212,15 @@ export type Aviso = {
    * de frases de `aoAvisar` cobre os dois.
    */
   frase?: string
+  /**
+   * G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim de
+   * entrega") — só em `tipo: 'concluida'`: as quatro linhas fixas que
+   * `concluir_atividade` monta a partir do que `AtividadeService.concluir()`
+   * devolveu. `texto` continua existindo do jeito que sempre foi — quem não
+   * conhece `boletim` (uma ponte anterior a esta etapa) continua lendo só
+   * `texto`, como sempre leu.
+   */
+  boletim?: Boletim
 }
 
 /** Um evento para o JSONL da sessão — o mesmo fluxo que a Mikoshi já segue por `tail -F`. */
@@ -1649,7 +1674,12 @@ export function criarFerramentasArquiteta(
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
             texto: `${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}`,
-            frase: fraseParaOJean
+            frase: fraseParaOJean,
+            // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
+            // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
+            // disto em vez de depender só da prosa de `texto` acima.
+            fases: a.fases.map((f) => ({ numero: f.numero, nome: f.nome, teste: f.teste })),
+            decisoes: decisoes.trim()
           })
           if (resposta.aprovado !== true) {
             const resultado = texto(
@@ -2485,9 +2515,18 @@ ${saida.value.resultado}`
             .describe(
               'O que aconteceu na consolidação (item 6): o que você commitou — branch e mensagem —, ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Não commitar é resposta legítima; concluir sem dizer nada sobre isso, não. Diga também se rodou a suíte/verify e o que ela deu. A PUBLICAÇÃO da branch da atividade (`git push`) acontece sozinha ao chamar esta ferramenta — não descreva isso aqui, o resultado dela vai anexado à sua resposta. O que continua sendo só do Jean é o merge em master/develop: isso não entra aqui.'
             ),
+          // G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim de
+          // entrega"): a terceira linha do boletim — hoje essa autocrítica só
+          // morava solta no `turno-fim`/histórico, ilegível de fora da sessão.
+          nao_confirmado: z
+            .string()
+            .min(1)
+            .describe(
+              'O que VOCÊ (ou o review final) NÃO conseguiu confirmar antes de fechar — o que ficou sem evidência direta, uma suposição que não deu para testar, algo que o review apontou e você não verificou de novo. "nada" é resposta legítima quando tudo foi checado; concluir sem responder isso, não. Vira a linha "Não confirmei" do boletim que o Jean lê.'
+            ),
           fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
         },
-        async ({ resultado, consolidacao, fraseParaOJean }) => {
+        async ({ resultado, consolidacao, nao_confirmado, fraseParaOJean }) => {
           // Lido ANTES: `concluir` arquiva a pasta e a atividade deixa de ser a
           // ativa — depois disso não há mais de onde tirar título e slug.
           const a = atividades.obterAtiva()
@@ -2519,7 +2558,7 @@ ${saida.value.resultado}`
               : `\n\n**Publicação:** ⚠ FALHOU — \`git push -u origin ${a.branch}\`: ${push.saida || '(sem saída)'}. O merge em master/develop continua sendo do Jean, mas ele não consegue testar isto fora desta máquina até a publicação funcionar; relate isto sem tentar de novo sozinha se a causa não for óbvia (rede, credencial).`
           }
 
-          const r = atividades.concluir(resultado, consolidacao)
+          const r = atividades.concluir(resultado, consolidacao, nao_confirmado)
           if (!r.ok) return erro(r.mensagem)
           if (a) {
             // A deriva e o custo saem da mensagem que a própria `concluir`
@@ -2539,7 +2578,21 @@ ${saida.value.resultado}`
                 (deriva ? `\n\n${deriva}` : '') +
                 (custo ? `\n\n${custo}` : '') +
                 publicacao,
-              frase: fraseParaOJean
+              frase: fraseParaOJean,
+              // G.24 §3.C: o boletim de quatro linhas que `concluir()` já
+              // devolveu estruturado — só `pronto`/`naoConfirmado` truncam
+              // aqui (apresentação, não fato — ver o comentário de
+              // `AtividadeService.boletim`, atividades.ts).
+              ...(r.boletim
+                ? {
+                    boletim: {
+                      pronto: truncarNaFrase(r.boletim.pronto, 240),
+                      doPlano: r.boletim.doPlano,
+                      naoConfirmado: truncarNaFrase(r.boletim.naoConfirmado, 400),
+                      custoTempo: r.boletim.custoTempo
+                    }
+                  }
+                : {})
             })
           }
           // O resumo termina com ambiente/branch/base (quando há) e o roteiro
