@@ -28,6 +28,10 @@
  *  13. PLAN: sem nenhuma fase em `## Fases` → falta.
  *  14. PLAN: `## SPEC` com seção "Perguntas em aberto" → falta.
  *  15. PLAN: sem `## SPEC` nenhuma → falta.
+ *  16. PLAN: instrução de fase com 801 caracteres (LIMITE_INSTRUCAO_FASE + 1)
+ *      → falta nomeando a fase e o limite (G.25 §8: mesmo limite da Arquiteta).
+ *  17. PLAN: teste de fase com 301 caracteres (LIMITE_TESTE_FASE + 1) → falta.
+ *  18. PLAN: instrução e teste de fase exatamente no limite (800/300) → ok.
  *
  * Rode com `npm run test:documentos-aprovados`.
  */
@@ -55,7 +59,7 @@ function bundlar(entrada, nome) {
   return outfile
 }
 
-const { interpretarSpecAprovada, interpretarPlanoAprovado } = await import(
+const { interpretarSpecAprovada, interpretarPlanoAprovado, LIMITE_INSTRUCAO_FASE, LIMITE_TESTE_FASE } = await import(
   pathToFileURL(bundlar('src/main/documentosAprovados.ts', 'documentos-aprovados')).href
 )
 
@@ -288,6 +292,63 @@ console.log('\n15. PLAN: sem "## SPEC" nenhuma → falta')
   const r = interpretarPlanoAprovado(semSpec)
   ok(r.ok === false, 'ok === false')
   ok(!r.ok && r.faltas.some((f) => /## SPEC/.test(f)), `faltas menciona "## SPEC" ausente, veio ${JSON.stringify(r.faltas)}`)
+}
+
+console.log('\n16. PLAN: instrução da fase 1 com 801 caracteres (limite + 1) → falta')
+{
+  const instrucaoAcimaDoLimite = 'x'.repeat(LIMITE_INSTRUCAO_FASE + 1)
+  const comInstrucaoAcimaDoLimite = PLAN_VALIDO.replace(
+    '   - instrução: acrescente a `src/formatar.js` uma função exportada `listaPadrao(exibidas, todas)` que delega a `lista()` e, quando `todas.length > exibidas.length`, acrescenta a linha de aviso no singular ou plural. Não altere `lista()`. Cubra com cinco casos em `testar.mjs`.',
+    `   - instrução: ${instrucaoAcimaDoLimite}`
+  )
+  const r = interpretarPlanoAprovado(comInstrucaoAcimaDoLimite)
+  ok(r.ok === false, 'ok === false')
+  ok(
+    !r.ok &&
+      r.faltas.some((f) => f.includes(`fase 1: instrução com ${LIMITE_INSTRUCAO_FASE + 1} caracteres — o limite é ${LIMITE_INSTRUCAO_FASE}`)),
+    `faltas nomeia a fase, a contagem e o limite da instrução, veio ${JSON.stringify(r.faltas)}`
+  )
+}
+
+console.log('\n17. PLAN: teste da fase 1 com 301 caracteres (limite + 1) → falta')
+{
+  const testeAcimaDoLimite = 'y'.repeat(LIMITE_TESTE_FASE + 1)
+  const comTesteAcimaDoLimite = PLAN_VALIDO.replace(
+    '   - teste: `node testar.mjs` sai 0 e os cinco casos novos passam; `git diff` mostra `lista()` intacta.',
+    `   - teste: ${testeAcimaDoLimite}`
+  )
+  const r = interpretarPlanoAprovado(comTesteAcimaDoLimite)
+  ok(r.ok === false, 'ok === false')
+  ok(
+    !r.ok &&
+      r.faltas.some((f) => f.includes(`fase 1: teste com ${LIMITE_TESTE_FASE + 1} caracteres — o limite é ${LIMITE_TESTE_FASE}`)),
+    `faltas nomeia a fase, a contagem e o limite do teste, veio ${JSON.stringify(r.faltas)}`
+  )
+}
+
+console.log('\n18. PLAN: instrução e teste da fase 1 exatamente no limite (800/300) → ok')
+{
+  const instrucaoNoLimite = 'x'.repeat(LIMITE_INSTRUCAO_FASE)
+  const testeNoLimite = 'y'.repeat(LIMITE_TESTE_FASE)
+  const noLimite = PLAN_VALIDO.replace(
+    '   - instrução: acrescente a `src/formatar.js` uma função exportada `listaPadrao(exibidas, todas)` que delega a `lista()` e, quando `todas.length > exibidas.length`, acrescenta a linha de aviso no singular ou plural. Não altere `lista()`. Cubra com cinco casos em `testar.mjs`.',
+    `   - instrução: ${instrucaoNoLimite}`
+  ).replace(
+    '   - teste: `node testar.mjs` sai 0 e os cinco casos novos passam; `git diff` mostra `lista()` intacta.',
+    `   - teste: ${testeNoLimite}`
+  )
+  const r = interpretarPlanoAprovado(noLimite)
+  ok(r.ok === true, `ok === true, veio ${JSON.stringify(r.ok === false ? r.faltas : r.ok)}`)
+  if (r.ok) {
+    ok(
+      r.fases[0].instrucao.length === LIMITE_INSTRUCAO_FASE,
+      `instrução da fase 1 tem ${LIMITE_INSTRUCAO_FASE} caracteres, veio ${r.fases[0].instrucao.length}`
+    )
+    ok(
+      r.fases[0].teste.length === LIMITE_TESTE_FASE,
+      `teste da fase 1 tem ${LIMITE_TESTE_FASE} caracteres, veio ${r.fases[0].teste.length}`
+    )
+  }
 }
 
 rmSync(DIST_TESTE, { recursive: true, force: true })

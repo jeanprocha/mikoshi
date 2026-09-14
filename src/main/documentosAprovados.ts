@@ -18,6 +18,19 @@
  * ela chamar sem reinterpretar.
  */
 
+/**
+ * G.25 §8: a Arquiteta recusa `instrucao`/`teste` de fase acima destes
+ * tamanhos (`LIMITE_INSTRUCAO_FASE`/`LIMITE_TESTE_FASE` em
+ * `src/main/arquiteta.ts`, ~linhas 152–153, aplicados também em
+ * `definir_fases`) — ela escreve para a máquina executar, não para o Jean
+ * ler. Duplicado aqui de propósito, não importado: este módulo é puro, sem
+ * SDK por perto, e a Mikoshi precisa recusar um PLAN.md que já nasceria
+ * recusado na VPS ANTES de entregar, não depois. Se os números de lá
+ * mudarem, atualize aqui também.
+ */
+export const LIMITE_INSTRUCAO_FASE = 800
+export const LIMITE_TESTE_FASE = 300
+
 /** Uma SPEC já interpretada — os mesmos campos que `iniciar_atividade`/`registrar_atividade` recebem. */
 export type DocumentoSpec = {
   titulo: string
@@ -290,9 +303,17 @@ export function interpretarPlanoAprovado(md: string): ResultadoPlano {
         const { instrucao, teste, dependeTexto } = extrairCamposDaFase(secaoFases.corpo.slice(inicio, fim))
         if (!instrucao || instrucao.length < 10) {
           faltas.push(`fase ${numero} sem \`instrução\` (ou com menos de 10 caracteres)`)
+        } else if (instrucao.length > LIMITE_INSTRUCAO_FASE) {
+          faltas.push(
+            `fase ${numero}: instrução com ${instrucao.length} caracteres — o limite é ${LIMITE_INSTRUCAO_FASE} (o que não couber vai para a SPEC ou vira outra fase)`
+          )
         }
         if (!teste || teste.length < 10) {
           faltas.push(`fase ${numero} sem \`teste\` (ou com menos de 10 caracteres)`)
+        } else if (teste.length > LIMITE_TESTE_FASE) {
+          faltas.push(
+            `fase ${numero}: teste com ${teste.length} caracteres — o limite é ${LIMITE_TESTE_FASE} (o que não couber vai para a SPEC ou vira outra fase)`
+          )
         }
         if (dependeTexto === null) faltas.push(`fase ${numero} sem \`depende de\``)
         const depende = dependeTexto === null ? [] : interpretarDepende(dependeTexto)

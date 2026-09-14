@@ -93,6 +93,7 @@ Regras (as mesmas que a Arquiteta segue no item 2 da metodologia):
 - **A fase é atômica.** Escreva o critério de "passou" da fase: se ele precisa de um "e" ("o domínio aceita o campo E o CLI mostra"), são duas fases. Uma mudança que atravessa quatro camadas são quatro fases; uma mudança de uma linha continua sendo uma fase só.
 - **Fase que não muda nada observável não é fase.** "Li o código" é discovery, não fase.
 - **`depende de`** recebe números de fases anteriores separados por vírgula, ou `nada`. Lista vazia significa "pode rodar em paralelo com as outras sem dependência", e isso é verificável: duas fases que mexem no mesmo arquivo NUNCA são independentes. Na dúvida, declare a dependência. Uma fase só pode depender de fases com número menor.
+- **`instrução` até 800 caracteres, `teste` até 300.** São os mesmos limites que a ferramenta da Arquiteta aplica (G.25 §8): ela escreve para a máquina executar, não para o Jean ler, e uma instrução longa demais vira ruído em vez de comando. O que não couber vai para a `## SPEC` (decisão já tomada, contexto) ou vira outra fase.
 - **`## Teste final` e `## Critérios de aceite` são obrigatórios** e não aceitam "a definir", "a combinar" ou equivalentes. São exatamente os campos `teste_final` e `criterios_aceite` de `definir_fases`.
 - **Modelo por fase não se escreve aqui.** Quem escolhe o modelo do executor é a Arquiteta, pelo item 8 da metodologia. Se quiser forçar, diga em "Decisões já tomadas" ("fase 3 com opus, porque…") e ela respeita.
 - **Review por fase** também não se escreve: é decisão dela, pelo tamanho da fase. O review final é obrigatório e vem sozinho.
@@ -100,7 +101,7 @@ Regras (as mesmas que a Arquiteta segue no item 2 da metodologia):
 ## 3. O que a Mikoshi confere antes de entregar
 
 - SPEC: `# título` presente; `## Objetivo` com texto; `## Como saber que ficou certo` com texto; nenhuma seção de perguntas em aberto.
-- PLAN: tudo da SPEC (sob `## SPEC`); pelo menos uma fase; toda fase com os três campos; `depende de` só com números de fases anteriores ou `nada`; `## Teste final` e `## Critérios de aceite` preenchidos e sem marcador de indefinição.
+- PLAN: tudo da SPEC (sob `## SPEC`); pelo menos uma fase; toda fase com os três campos; `instrução` até 800 caracteres e `teste` até 300 (o limite da Arquiteta, G.25 §8); `depende de` só com números de fases anteriores ou `nada`; `## Teste final` e `## Critérios de aceite` preenchidos e sem marcador de indefinição.
 - Projeto conhecido (explícito ou inferido) e remoto.
 
 O que falhar vira uma nota no chat com a lista do que faltou. Nada é entregue pela metade.
