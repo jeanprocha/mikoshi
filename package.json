@@ -59,6 +59,7 @@
     "test:poda": "node scripts/testar-poda.mjs",
     "test:poda-arquiteta": "node scripts/testar-poda-arquiteta.mjs",
     "test:historiador": "node scripts/testar-historiador.mjs",
+    "test:review-fundo": "node scripts/testar-review-fundo.mjs",
     "test:miniatura": "node scripts/testar-miniatura.mjs",
     "test:conversa": "node scripts/testar-conversa.mjs",
     "test:conversas": "node scripts/testar-conversas.mjs",

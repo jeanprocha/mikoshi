@@ -1,6 +1,6 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createInterface } from 'readline'
 import { join, resolve, sep } from 'path'
 import { tmpdir } from 'os'
@@ -1141,6 +1141,335 @@ function comandosDeTesteDaAtividade(opts: OpcoesArquiteta, atividades: Atividade
 }
 
 /**
+ * G.25 §7 (docs/G25-LENTIDAO-DA-ARQUITETA.md §7/§8, R4c) — o REVISOR DE FASE
+ * EM SEGUNDO PLANO: sempre Sonnet 5, NUNCA Opus — é fundo, roda em paralelo
+ * com a fase seguinte, e gastar o modelo mais caro/lento nele anularia o
+ * ganho que a trilha de fundo existe para dar. O review FINAL continua Opus,
+ * sem exceção (`MODELO_REVISOR`, acima) — só o parcial troca de modelo.
+ */
+const MODELO_REVISOR_FUNDO = 'claude-sonnet-5'
+/** Subpasta da atividade onde moram os snapshots de diff por fase, os reviews parciais e a fila de achados. */
+const PASTA_FASES = 'fases'
+/** A fila de achados dos reviews parciais — uma linha JSON por achado, lida pelo review final. */
+const ARQUIVO_ACHADOS_FUNDO = 'achados.jsonl'
+/** `revisar_mudanca` tipo "final" espera os parciais pendentes até aqui — estourado isso, segue e diz que faltou. */
+const TIMEOUT_ESPERA_PARCIAIS_MS = 3 * 60_000
+
+function nomeDiffFase(numero: number): string {
+  return `fase-${numero}.diff`
+}
+function nomeReviewFase(numero: number): string {
+  return `review-${numero}.md`
+}
+
+/**
+ * `git diff HEAD` cru da pasta do projeto — "o que esta atividade mudou até
+ * agora" (o que já está commitado fica de fora). Nunca lança: sem repo, sem
+ * git, ou árvore que deu erro, devolve vazio — o snapshot fica "sem
+ * mudança", nunca derruba quem chamou.
+ *
+ * NÃO enxerga arquivo NOVO ainda não adicionado ao índice (`git diff` sem
+ * `--` nem `-A` não mostra untracked) — a mesma limitação que `consolidar`
+ * já tem (`arquivosModificados`, que usa `git status --porcelain`, enxerga
+ * isso; este helper não, de propósito: é só o DIFF de conteúdo, e cobrir
+ * untracked aqui duplicaria a heurística de `arquivosModificados` para um
+ * caso que o §7 do documento já aceita como aproximação ("guarde `git diff`
+ * completo... se isso for complicado").
+ */
+function gitDiffCompleto(pasta: string): string {
+  const r = git(pasta, ['diff', 'HEAD'])
+  return r.ok ? r.saida : ''
+}
+
+/** Os números de fase que já têm um snapshot `fases/fase-<N>.diff` gravado, em ordem crescente. */
+function numerosComSnapshot(pastaFases: string): number[] {
+  if (!existsSync(pastaFases)) return []
+  return readdirSync(pastaFases)
+    .map((nome) => /^fase-(\d+)\.diff$/.exec(nome))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => Number(m[1]))
+    .sort((a, b) => a - b)
+}
+
+/**
+ * Pura: separa um `git diff` em blocos por arquivo (`diff --git a/X b/Y` até
+ * o próximo `diff --git`, ou o fim do texto). A chave é o caminho DEPOIS
+ * (`b/…`) — só importa o "antes" num rename, e mesmo aí o destino é o que
+ * existe hoje.
+ */
+function blocosPorArquivo(diffTexto: string): Map<string, string> {
+  const mapa = new Map<string, string>()
+  const blocos = diffTexto.split(/(?=^diff --git )/m).filter((b) => b.trim())
+  for (const bloco of blocos) {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(bloco)
+    const caminho = m ? m[2] || m[1] : null
+    if (caminho) mapa.set(caminho, bloco)
+  }
+  return mapa
+}
+
+/**
+ * G.25 §7 — quais arquivos mudaram do snapshot ANTERIOR para o ATUAL: pura,
+ * usada tanto para focar o review parcial (o que a fase que acabou de passar
+ * tocou) quanto o delta do review final (o que mudou depois do último
+ * parcial). Compara o BLOCO inteiro, não só o nome do arquivo — um arquivo
+ * que já aparecia no snapshot anterior mas ganhou uma hunk nova entre um
+ * marco e o outro também conta como "tocado agora".
+ */
+export function arquivosTocadosEntreSnapshots(diffAnterior: string, diffAtual: string): string[] {
+  const antes = blocosPorArquivo(diffAnterior || '')
+  const agora = blocosPorArquivo(diffAtual || '')
+  const tocados: string[] = []
+  for (const [caminho, bloco] of agora) {
+    if (antes.get(caminho) !== bloco) tocados.push(caminho)
+  }
+  return tocados
+}
+
+/** Um achado extraído de um review PARCIAL de fundo (G.25 §7) — uma linha de `fases/achados.jsonl`. */
+export type AchadoDeFundo = {
+  fase: number
+  arquivo: string | null
+  linha: number | null
+  texto: string
+  gravidade: 'alta' | 'baixa' | null
+}
+
+/**
+ * Extrai achados de UM veredito de review parcial — heurística simples:
+ * linhas que começam com "- " (a lista que o prompt do parcial pede), com
+ * `arquivo:linha` quando o texto citar um caminho reconhecível. Sem NENHUMA
+ * linha nesse formato, o veredito inteiro vira UM achado só (degrau seguro:
+ * nunca perder o que o revisor disse por a heurística não bater no
+ * formato) — exceto quando ele já respondeu "sem achados", que não é achado
+ * nenhum.
+ */
+export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] {
+  const reArquivoLinha = /([\w./-]+\.\w+):(\d+)/
+  const achados: AchadoDeFundo[] = []
+  for (const linhaCrua of veredito.split('\n')) {
+    const linha = linhaCrua.trim()
+    if (!linha.startsWith('- ')) continue
+    const corpo = linha.slice(2).trim()
+    if (!corpo) continue
+    const m = reArquivoLinha.exec(corpo)
+    achados.push({
+      fase,
+      arquivo: m ? m[1] : null,
+      linha: m ? Number(m[2]) : null,
+      texto: corpo.slice(0, 500),
+      gravidade: /\b(cr[ií]tico|bloqueante|grave)\b/i.test(corpo)
+        ? 'alta'
+        : /\b(menor|nit|sugest[aã]o)\b/i.test(corpo)
+          ? 'baixa'
+          : null
+    })
+  }
+  if (!achados.length) {
+    const resumo = veredito.trim()
+    if (resumo && !/^sem achados?\.?$/i.test(resumo)) {
+      achados.push({ fase, arquivo: null, linha: null, texto: resumo.slice(0, 1500), gravidade: null })
+    }
+  }
+  return achados
+}
+
+/** A assinatura de `rodarExecutor` — exportada só para o teste seco injetar um dublê em `criarRevisorDeFundo`. */
+export type RodarExecutorFn = typeof rodarExecutor
+
+export type RevisorDeFundo = {
+  /** Chamado por `marcar_fase` (fire-and-forget, SEM await) quando uma fase fecha "ok". */
+  aoFaseOk: (numero: number) => void
+  /** Chamado por `revisar_mudanca` tipo "final" — espera os parciais em curso, com teto. Devolve `false` se estourou o tempo. */
+  aguardarPendentes: (timeoutMs?: number) => Promise<boolean>
+}
+
+/**
+ * G.25 §7 — o REVISOR DE FASE EM SEGUNDO PLANO, disparado por `marcar_fase`
+ * a cada fase que fecha "ok", em paralelo com a fase seguinte.
+ *
+ * Molde de `ponte/historiador.mjs`: fila de UM POR VEZ (nunca duas sessões
+ * de review ao mesmo tempo, nunca duas escritas pisando o mesmo
+ * `achados.jsonl`), erro NUNCA derruba a atividade (`review-fundo-erro`,
+ * sem o texto que estava sendo revisado — a mesma régua de privacidade do
+ * historiador).
+ *
+ * `rodar` é injetável só para o teste seco (`scripts/testar-review-fundo.mjs`)
+ * — produção sempre passa `rodarExecutor` (o parâmetro default).
+ */
+export function criarRevisorDeFundo(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  rodar: RodarExecutorFn = rodarExecutor
+): RevisorDeFundo {
+  let fila: Promise<unknown> = Promise.resolve()
+  let pendentes = 0
+
+  async function processarFase(numero: number): Promise<void> {
+    const a = atividades.obterAtiva()
+    if (!a) return
+    const pastaFases = join(a.pasta, PASTA_FASES)
+    try {
+      mkdirSync(pastaFases, { recursive: true })
+    } catch {
+      return
+    }
+    const anteriores = numerosComSnapshot(pastaFases).filter((n) => n !== numero)
+    const ultimoAnterior = anteriores[anteriores.length - 1]
+    let diffAnterior = ''
+    if (ultimoAnterior !== undefined) {
+      try {
+        diffAnterior = readFileSync(join(pastaFases, nomeDiffFase(ultimoAnterior)), 'utf8')
+      } catch {
+        diffAnterior = ''
+      }
+    }
+    const diffAtual = gitDiffCompleto(opts.projeto.pasta)
+    try {
+      writeFileSync(join(pastaFases, nomeDiffFase(numero)), diffAtual, 'utf8')
+    } catch {
+      // O snapshot é conveniência do review parcial — falhar em gravá-lo não pode derrubar a fase real, que já fechou.
+    }
+    const tocados = arquivosTocadosEntreSnapshots(diffAnterior, diffAtual)
+    // Nada de código mudou nesta fase (ex.: ela só leu/observou, ou o diff é
+    // idêntico ao snapshot anterior) — não gasta uma sessão de revisor à toa.
+    if (!tocados.length) return
+
+    opts.emitir({ event: 'review-fundo', fase: numero, estado: 'iniciado' })
+    try {
+      const pedido = [
+        'Revise, EM SEGUNDO PLANO, a mudança de UMA fase de uma atividade de código — isto roda em PARALELO com a fase seguinte, então seja objetivo e direto.',
+        '',
+        `**Arquivos que mudaram nesta fase (desde o marco anterior):** ${tocados.map((c) => `\`${c}\``).join(', ')} — foque neles. O diff abaixo é o ACUMULADO até agora; o que não está nesta lista já foi revisado em passadas anteriores.`,
+        '',
+        '```diff',
+        diffAtual.slice(0, 60_000),
+        '```',
+        '',
+        'Devolva os achados como uma lista, um por linha, começando com "- " e citando "arquivo:linha" quando houver um lugar exato para apontar. Sem achado nenhum, responda só "sem achados".'
+      ].join('\n')
+      const comandosDeTeste = comandosDeTesteDaAtividade(opts, atividades)
+      const r = await rodar(
+        opts,
+        pedido,
+        opts.contratoRevisor,
+        MODELO_REVISOR_FUNDO,
+        // Sessão NOVA, sempre — mesmo motivo do review final: quem escreveu
+        // o código não pode ser quem o julga.
+        null,
+        true,
+        undefined,
+        branchBaseDaAtividade(opts, a),
+        comandosDeTeste
+      )
+      atividades.somarCusto(r.custoUsd)
+      try {
+        writeFileSync(join(pastaFases, nomeReviewFase(numero)), r.resultado, 'utf8')
+        const achados = extrairAchados(r.resultado, numero)
+        if (achados.length) {
+          appendFileSync(
+            join(pastaFases, ARQUIVO_ACHADOS_FUNDO),
+            `${achados.map((ac) => JSON.stringify(ac)).join('\n')}\n`,
+            'utf8'
+          )
+        }
+      } catch {
+        // Gravar é conveniência — o review já rodou e já custou o que custou; erro de disco aqui não é falha do review em si.
+      }
+      opts.emitir({ event: 'review-fundo', fase: numero, estado: 'concluido' })
+    } catch (err) {
+      // "sem texto" (mesma régua do historiador, G.25 §8): só o marco, nunca o conteúdo que estava sendo revisado.
+      void err
+      opts.emitir({ event: 'review-fundo-erro' })
+      opts.emitir({ event: 'review-fundo', fase: numero, estado: 'erro' })
+    }
+  }
+
+  return {
+    aoFaseOk(numero: number) {
+      pendentes++
+      const vez = fila
+        .then(() => processarFase(numero))
+        .catch(() => {})
+        .finally(() => {
+          pendentes--
+        })
+      fila = vez
+    },
+    async aguardarPendentes(timeoutMs = TIMEOUT_ESPERA_PARCIAIS_MS): Promise<boolean> {
+      if (!pendentes) return true
+      return Promise.race([
+        fila.then(() => true).catch(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))
+      ])
+    }
+  }
+}
+
+/**
+ * O conteúdo de `fases/achados.jsonl`, formatado para o review FINAL: cada
+ * linha do arquivo é um achado de um review PARCIAL — o final recebe a
+ * lista pronta em vez de reler o diff inteiro (síntese, não releitura —
+ * G.25 §7). `''` quando não há arquivo (nenhuma fase gerou
+ * review parcial, ou nenhuma teve achado) — o review final se comporta como
+ * antes desta rodada.
+ */
+export function lerAchadosDeFundo(pastaAtividade: string): string {
+  const caminho = join(pastaAtividade, PASTA_FASES, ARQUIVO_ACHADOS_FUNDO)
+  if (!existsSync(caminho)) return ''
+  let conteudo: string
+  try {
+    conteudo = readFileSync(caminho, 'utf8')
+  } catch {
+    return ''
+  }
+  const itens = conteudo
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      try {
+        return JSON.parse(l) as AchadoDeFundo
+      } catch {
+        return null
+      }
+    })
+    .filter((x): x is AchadoDeFundo => x !== null)
+  if (!itens.length) return ''
+  return itens
+    .map(
+      (ac) =>
+        `- (fase ${ac.fase}${ac.arquivo ? `, ${ac.arquivo}${ac.linha ? `:${ac.linha}` : ''}` : ''}) ${ac.texto}`
+    )
+    .join('\n')
+}
+
+/**
+ * O delta desde o último review parcial — os arquivos que mudaram DEPOIS do
+ * último snapshot em `fases/`, para o review final revisar por inteiro só o
+ * que ainda não passou por uma passada parcial. `null` sem snapshot nenhum
+ * (nenhuma fase rodou revisão de fundo ainda nesta atividade) — o final se
+ * comporta como sempre, sem essa instrução extra.
+ */
+export function deltaDesdeUltimoParcial(
+  pastaAtividade: string,
+  pastaProjeto: string
+): { ultimoNumero: number; arquivos: string[] } | null {
+  const pastaFases = join(pastaAtividade, PASTA_FASES)
+  const numeros = numerosComSnapshot(pastaFases)
+  if (!numeros.length) return null
+  const ultimoNumero = numeros[numeros.length - 1]
+  let diffAnterior: string
+  try {
+    diffAnterior = readFileSync(join(pastaFases, nomeDiffFase(ultimoNumero)), 'utf8')
+  } catch {
+    return null
+  }
+  const diffAtual = gitDiffCompleto(pastaProjeto)
+  return { ultimoNumero, arquivos: arquivosTocadosEntreSnapshots(diffAnterior, diffAtual) }
+}
+
+/**
  * O bloco de ambiente/branch/base que `estado_da_atividade` e
  * `concluir_atividade` mostram IGUAL — extraído para não haver dois textos
  * que podem divergir (§0.3.2). Vazio quando a atividade não tem `ambiente`.
@@ -1224,6 +1553,12 @@ export function criarFerramentasArquiteta(
     // com a pasta ANTES de mover para o backlog.
     antesDeArquivar: opts.copiarSessaoParaAtividade
   })
+
+  // G.25 §7 (R4c) — o revisor de fase em segundo plano: vive no fecho desta
+  // função, então dura o processo da arquiteta inteiro (mesma vida de
+  // `situacionaisEnviados`, abaixo) — uma fila serial por sessão da
+  // arquiteta, nunca por chamada.
+  const revisorDeFundo = criarRevisorDeFundo(opts, atividades)
 
   /**
    * O LIMITE DE PASSO desta arquitetura (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md).
@@ -2461,7 +2796,7 @@ ${saida.value.resultado}`
 
       tool(
         'revisar_mudanca',
-        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica).',
+        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica). G.25 §7: cada fase que você marca "ok" já dispara sozinha um review PARCIAL em segundo plano (Sonnet), em paralelo com o que você fizer a seguir — você não pede isso, e não espera por ele. Quando `tipo` for "final", esta ferramenta espera os parciais pendentes (até 3 min) e entrega ao revisor a fila de achados deles mais só o que mudou desde o último parcial — ele sintetiza e faz o delta, não relê tudo de novo.',
         {
           foco: z
             .string()
@@ -2518,6 +2853,43 @@ ${saida.value.resultado}`
               'review de fase precisa do número dela (`fase`) — é o que dá título à seção no REVIEW.md, e com mais de uma fase em-curso ao mesmo tempo a ferramenta não adivinha qual é esta.'
             )
           }
+          // G.25 §7 (R4c): o review FINAL espera os parciais de fundo
+          // pendentes (teto `TIMEOUT_ESPERA_PARCIAIS_MS`) e recebe a fila de
+          // achados deles mais o delta desde o último parcial, em vez de
+          // reler o diff inteiro sozinho — é síntese, não releitura. Nunca
+          // lança: falhar em ler achados.jsonl ou em esperar os parciais não
+          // pode impedir o review final de rodar do jeito de sempre.
+          let notaParciais = ''
+          if (tipo === 'final') {
+            try {
+              const completou = await revisorDeFundo.aguardarPendentes()
+              const achadosTexto = lerAchadosDeFundo(a.pasta)
+              const delta = deltaDesdeUltimoParcial(a.pasta, opts.projeto.pasta)
+              const blocos: string[] = []
+              if (!completou) {
+                blocos.push(
+                  'Um review PARCIAL de fundo ainda estava rodando depois de 3 minutos de espera — pode estar faltando na lista abaixo; não assuma que uma fase sem achado nela já foi revisada.'
+                )
+              }
+              if (achadosTexto) {
+                blocos.push(
+                  `**Achados já levantados por reviews PARCIAIS em segundo plano** (um por fase que passou, Sonnet, rodando em paralelo com a fase seguinte) — confirme, descarte ou acrescente; NÃO precisa reler o que eles já cobriram:\n\n${achadosTexto}`
+                )
+              }
+              if (delta && delta.arquivos.length) {
+                blocos.push(
+                  `Desde o último review parcial (fase ${delta.ultimoNumero}), estes arquivos mudaram e AINDA não passaram por revisão nenhuma: ${delta.arquivos.map((c) => `\`${c}\``).join(', ')} — revise-os por inteiro. O resto do diff já foi coberto pelos parciais acima; é síntese e delta, não releitura.`
+                )
+              } else if (delta) {
+                blocos.push(
+                  'Nenhum arquivo mudou desde o último review parcial — o que os parciais já cobriram, cobriram por completo.'
+                )
+              }
+              notaParciais = blocos.join('\n\n')
+            } catch {
+              notaParciais = ''
+            }
+          }
           try {
             const cegos = await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)
             const lista = caminhos.map((c) => `\`${c}\``).join(', ')
@@ -2560,6 +2932,10 @@ ${saida.value.resultado}`
                 ? `**Testes:** a exceção à leitura é rodar a suíte deste projeto, e só com ${comandosDeTeste.length > 1 ? 'estes comandos' : 'este comando'}, EXATAMENTE como ${comandosDeTeste.length > 1 ? 'estão' : 'está'}, da raiz do projeto: ${comandosDeTeste.map((c) => `\`${c}\``).join(' · ')}. Sem \`cd\`, \`timeout\`, pipe, \`2>&1\`, redirecionamento ou filtro extra — qualquer acréscimo faz o comando ser recusado (a saída já volta inteira para você). Rode e ponha o resultado no veredito.`
                 : '**Testes:** a exceção à leitura é o comando de teste do projeto (`npm test`, `node testar.mjs`, `pytest`, `php artisan test` e afins), sozinho e sem cauda — sem `cd`, `timeout`, pipe, `2>&1` ou redirecionamento, senão é recusado. Rode e ponha o resultado no veredito.'
             )
+            // G.25 §7 (R4c): só existe em tipo "final", e só quando houve
+            // review parcial nesta atividade — ver o comentário de
+            // `notaParciais`, acima.
+            if (notaParciais) partes.push('', notaParciais)
             const r = await rodarExecutor(
               opts,
               partes.join('\n'),
@@ -2782,6 +3158,12 @@ ${saida.value.resultado}`
         },
         async ({ numero, resultado, evidencia, achados }) => {
           const r = atividades.marcarFase(numero, resultado, evidencia, achados)
+          // G.25 §7 (R4c): SEM await — a fase fechou "ok" de verdade
+          // (`r.ok`), e é isso que dispara o review parcial em segundo
+          // plano, em paralelo com o que a arquiteta fizer a seguir. Nunca
+          // no "falhou": não há mudança nova para revisar, é a MESMA fase
+          // reaberta.
+          if (r.ok && resultado === 'ok') revisorDeFundo.aoFaseOk(numero)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),

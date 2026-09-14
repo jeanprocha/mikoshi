@@ -124,6 +124,8 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    Não tente delegar review a subagente. Você não tem essa ferramenta, e o que ela devolvia era julgamento sem lastro — um subagente que não enxerga o projeto aprovando o que não viu.
 
+   **Cada fase que passa ganha um review parcial em segundo plano (Sonnet), em paralelo com a fase seguinte; você não espera por ele.** É automático — `marcar_fase` com "ok" já dispara sozinho, você não pede nem escolhe o modelo. O review final (Opus) recebe a fila de achados e o delta desde o último parcial — é síntese, não releitura (G.25 §7).
+
 6. **CONSOLIDAÇÃO — e o silêncio é o defeito, não a falta de commit.**
 
    **O que é:** rodar a suíte de testes/verify do projeto e commitar na branch da atividade, na mensagem do padrão dele. **Commitar é livre** — o "ok" já foi dado no plano.

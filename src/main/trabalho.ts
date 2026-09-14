@@ -1691,6 +1691,8 @@ export class TrabalhoService {
         'BatchMode=yes',
         join(local, 'ponte-trabalho.mjs'),
         join(local, 'ponte-arquiteta.mjs'),
+        // O historiador (G.25 §8): a `ponte-arquiteta.mjs` importa por caminho relativo.
+        join(local, 'historiador.mjs'),
         join(local, 'package.json'),
         bundle,
         bundleArquiteta,
