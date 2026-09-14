@@ -13,16 +13,33 @@
  * QUANDO RODA: uma vez, no `processo-fim` da ponte, e só quando a atividade
  * rastreada nesta sessão TERMINOU (concluída ou cancelada) — nunca no meio
  * de uma atividade em curso, porque o juízo é sobre a trajetória INTEIRA.
- * `criarOuvinteDoJuiz` (abaixo) é quem detecta isso, no mesmo padrão de
- * `criarOuvinteDoHistoriador` (`ponte-arquiteta.mjs`): rastreia o slug pelo
- * evento `atividade` e dispara em `ferramenta-inicio` de
- * `concluir_atividade`/`cancelar_atividade`.
+ * `criarOuvinteDoJuiz` (abaixo) só DETECTA isso (rastreia o slug pelo evento
+ * `atividade`, nota o `estado` em `ferramenta-inicio` de
+ * `concluir_atividade`/`cancelar_atividade`) — quem de fato DISPARA
+ * `aoProcessoFim` é `main()` (`ponte-arquiteta.mjs`), e só depois de
+ * `acrescentarCaudaDaSessao()`. G.25 §11 (achado da rodada 4e): antes disto
+ * o disparo acontecia DENTRO do ouvinte, em `ferramenta-inicio` — o
+ * instante em que o MODELO decide chamar `concluir_atividade`, ANTES do
+ * handler da ferramenta rodar (`src/main/atividades.ts`, que grava
+ * `estado: 'concluida'` em `atividade.json`) e muito antes da cauda do
+ * `sessao.jsonl` existir. O juízo lia uma trajetória quase vazia ("zero
+ * ferramentas, estado executando") e ainda por cima o `<pasta>/sessao.jsonl`
+ * ARQUIVADO só ganha conteúdo em `copiarSessaoParaAtividade`
+ * (`antesDeArquivar`, chamado pelo handler — também DEPOIS do
+ * `ferramenta-inicio`), então às vezes nem existia ainda.
  *
- * O QUE O JUIZ LÊ: o `sessao.jsonl` ARQUIVADO (já com a cauda —
- * `ponte-arquiteta.mjs` chama este juiz DEPOIS de `acrescentarCaudaDaSessao`,
- * então o arquivo já está completo) e o `atividade.json` da pasta —
- * `resolverPasta` (`ponte/historiador.mjs`, reusada aqui) resolve a pasta
- * do mesmo jeito que o historiador, sem duplicar a lógica.
+ * O QUE O JUIZ LÊ: o jsonl VIVO da sessão (`arquivoSessao`, o mesmo caminho
+ * que `ponte/historiador.mjs` já usa — `join(SESSOES, \`${chave}.jsonl\`)`,
+ * o próprio stdout desta ponte) quando ele existe; sem `arquivoSessao` (ou
+ * sem o arquivo, caso de teste seco) cai para o `<pasta>/sessao.jsonl`
+ * arquivado, mesmo comportamento de antes. `atividade.json` vem da mesma
+ * pasta — `resolverPasta` (`ponte/historiador.mjs`, reusada aqui) resolve a
+ * pasta do mesmo jeito que o historiador, sem duplicar a lógica. Antes de
+ * ler de verdade, `processarUmaAvaliacao` ESPERA `atividade.json.estado`
+ * virar `concluida`/`cancelada` (até `TENTATIVAS_ESTADO_FINAL` tentativas,
+ * `INTERVALO_ESTADO_FINAL_MS` cada — 10 s no total por padrão): o handler
+ * pode levar um instante para gravar o estado final, e ler `executando` no
+ * meio do caminho é o mesmo defeito de ler a trajetória cedo demais.
  *
  * O QUE O JUIZ NUNCA VÊ: texto de pergunta/resposta do Jean, texto de
  * instrução/evidência, ou qualquer prosa — `montarResumoCompacto` (pura,
@@ -42,6 +59,13 @@
  * (mesmo tratamento de "não escreveu nada" do historiador: vira
  * `juiz-erro`, sem gravar `JUIZ.md`).
  *
+ * TRAJETÓRIA VAZIA: se a trajetória lida (vivo ou arquivado) não tem NENHUM
+ * evento `ferramenta-inicio`, não há o que julgar — não vale a pena gastar
+ * a chamada Sonnet nem gravar uma nota (daria 0 em tudo, não porque a
+ * atividade foi ruim, mas porque não há trajetória nenhuma para ler). Vira
+ * `juiz-erro` com a mensagem "trajetória vazia", sem `JUIZ.md` e sem tocar
+ * `atividade.json`.
+ *
  * O QUE GRAVA: `<pasta>/JUIZ.md` (as seis linhas + a nota média) e
  * `atividade.json.juiz = { nota, dimensoes, em }` — leitura/escrita atômica
  * (escreve num `.tmp` e troca por `renameSync`, nunca deixa o arquivo pela
@@ -57,6 +81,44 @@ import { registrarNotaJuiz } from './indice.mjs'
 
 /** Nunca trava o `processo-fim` por mais que isto esperando o juízo terminar — é fim de processo, ninguém espera (mesmo teto que `historiador.mjs`, mas o juízo lê um jsonl inteiro e pode ser mais lento: 90s, não 60s). */
 const TIMEOUT_FECHAR_MS = 90_000
+
+/** Quantas vezes `processarUmaAvaliacao` reconfere `atividade.json.estado` antes de desistir de esperar `concluida`/`cancelada` — default 10 × 1 s = 10 s (G.25 §11). Ambos injetáveis por `iniciarJuiz` só para o teste seco não esperar de verdade. */
+const TENTATIVAS_ESTADO_FINAL_PADRAO = 10
+const INTERVALO_ESTADO_FINAL_MS_PADRAO = 1000
+
+function esperar(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Resolve a pasta da atividade e espera `atividade.json.estado` virar
+ * `concluida`/`cancelada`, reconferindo a cada `intervaloMs` até
+ * `tentativas` vezes (pura o bastante para o teste seco injetar valores
+ * pequenos). Devolve `{ pasta, atividadeJson }` — `atividadeJson` pode vir
+ * `null` (arquivo ausente) e o estado pode nunca ter virado final: quem
+ * chama decide o que fazer (aqui, segue em frente com o que tiver — "erro
+ * nunca derruba" também vale para uma espera que estourou o teto).
+ */
+async function esperarEstadoFinal(dadosParaResolver, tentativas, intervaloMs) {
+  let pasta = null
+  let atividadeJson = null
+  for (let tentativa = 0; tentativa < tentativas; tentativa++) {
+    pasta = resolverPasta(dadosParaResolver, null)
+    const caminhoAtividade = pasta ? join(pasta, 'atividade.json') : null
+    if (caminhoAtividade && existsSync(caminhoAtividade)) {
+      try {
+        atividadeJson = JSON.parse(readFileSync(caminhoAtividade, 'utf8'))
+      } catch {
+        atividadeJson = null // arquivo pela metade (escrita concorrente) — reconfere na próxima volta
+      }
+      if (atividadeJson?.estado === 'concluida' || atividadeJson?.estado === 'cancelada') {
+        return { pasta, atividadeJson }
+      }
+    }
+    if (tentativa < tentativas - 1) await esperar(intervaloMs)
+  }
+  return { pasta, atividadeJson }
+}
 
 /** As seis dimensões fixas da rubrica, na ordem em que aparecem em `JUIZ.md` — `enunciado` é o que entra no prompt (ver `montarPrompt`). */
 export const DIMENSOES = {
@@ -301,28 +363,62 @@ async function chamarModelo(queryFn, modelo, promptTexto) {
 }
 
 /**
- * `iniciarJuiz({ home, emitir, modelo, queryFn, indiceDb })` — devolve
+ * `iniciarJuiz({ home, emitir, modelo, queryFn, indiceDb, arquivoSessao,
+ * tentativasEstadoFinal, intervaloEstadoFinalMs })` — devolve
  * `{ aoProcessoFim(dados), fechar() }`. `dados`: `{ pasta? , home?, slug?,
  * estado: 'concluida' | 'cancelada' }` — mesma forma de `home`/`slug`/
- * `pasta` que `historiador.mjs#resolverPasta` já aceita.
+ * `pasta` que `historiador.mjs#resolverPasta` já aceita. `arquivoSessao` é o
+ * jsonl VIVO (ver o comentário do topo do arquivo); `tentativasEstadoFinal`/
+ * `intervaloEstadoFinalMs` só existem para o teste seco não esperar 10 s de
+ * verdade.
  */
-export function iniciarJuiz({ home, emitir, modelo = 'claude-sonnet-5', queryFn = query, indiceDb = null }) {
+export function iniciarJuiz({
+  home,
+  emitir,
+  modelo = 'claude-sonnet-5',
+  queryFn = query,
+  indiceDb = null,
+  arquivoSessao = null,
+  tentativasEstadoFinal = TENTATIVAS_ESTADO_FINAL_PADRAO,
+  intervaloEstadoFinalMs = INTERVALO_ESTADO_FINAL_MS_PADRAO
+}) {
   let fila = Promise.resolve()
   let pendentes = 0
 
   async function processarUmaAvaliacao(dados) {
     // `home` do construtor entra só como fallback — `dados.home` (vindo de
     // `criarOuvinteDoJuiz`, abaixo) já é o normal. Guardado à parte
-    // (`dadosParaResolver`) porque é resolvido DUAS vezes — antes e depois
-    // do `await chamarModelo`, ver o comentário mais abaixo (G.25 §10 item 4).
+    // (`dadosParaResolver`) porque é resolvido MAIS DE UMA VEZ — na espera
+    // pelo estado final, e depois do `await chamarModelo`, ver o comentário
+    // mais abaixo (G.25 §10 item 4).
     const dadosParaResolver = { ...dados, home: dados?.home ?? home }
-    const pastaParaLer = resolverPasta(dadosParaResolver, null)
+
+    // G.25 §11 — espera `atividade.json.estado` virar `concluida`/`cancelada`
+    // antes de ler qualquer coisa: ler no meio de `executando` é a mesma
+    // trajetória cortada que o disparo cedo demais causava.
+    const { pasta: pastaParaLer, atividadeJson } = await esperarEstadoFinal(
+      dadosParaResolver,
+      tentativasEstadoFinal,
+      intervaloEstadoFinalMs
+    )
     if (!pastaParaLer) throw new Error('sem pasta para avaliar a atividade')
 
-    const caminhoSessao = join(pastaParaLer, 'sessao.jsonl')
-    const caminhoAtividade = join(pastaParaLer, 'atividade.json')
+    // O jsonl VIVO primeiro (o mesmo `arquivoSessao` do historiador — tem a
+    // trajetória inteira até este instante, cauda incluída, sem depender do
+    // `<pasta>/sessao.jsonl` arquivado ainda ter sido copiado). Cai para o
+    // arquivado quando não há `arquivoSessao` (chamada antiga, teste seco).
+    const caminhoSessao =
+      arquivoSessao && existsSync(arquivoSessao) ? arquivoSessao : join(pastaParaLer, 'sessao.jsonl')
     const eventos = existsSync(caminhoSessao) ? linhasJsonl(readFileSync(caminhoSessao, 'utf8')) : []
-    const atividadeJson = existsSync(caminhoAtividade) ? JSON.parse(readFileSync(caminhoAtividade, 'utf8')) : null
+
+    // G.25 §11 — sem NENHUM `ferramenta-inicio`, não há trajetória para
+    // julgar: nem vale a chamada Sonnet. Antes disto o resumo vazio virava
+    // nota 0 em tudo ("zero ferramentas, estado executando"), como se a
+    // atividade tivesse ido mal — não é isso, é ausência de dado.
+    if (!eventos.some((e) => e.event === 'ferramenta-inicio')) {
+      emitir?.({ event: 'juiz-erro', mensagem: 'trajetória vazia' })
+      return
+    }
 
     const resumo = montarResumoCompacto(eventos, atividadeJson)
     const prompt = montarPrompt(resumo)
@@ -384,16 +480,25 @@ export function iniciarJuiz({ home, emitir, modelo = 'claude-sonnet-5', queryFn 
 }
 
 /**
- * O ouvinte que detecta "a atividade rastreada terminou" — mesmo padrão de
- * `criarOuvinteDoHistoriador` (`ponte-arquiteta.mjs`), reduzido ao que o
- * juiz precisa: só o slug (pelo evento `atividade`) e o disparo em
- * `ferramenta-inicio` de `concluir_atividade`/`cancelar_atividade`. Devolve
- * uma função `(msg) => void` para compor com o resto dos ouvintes de
- * `enviar()`.
+ * O ouvinte que DETECTA "a atividade rastreada terminou" — mesmo padrão de
+ * `criarOuvinteDoHistoriador` (`ponte-arquiteta.mjs`): rastreia o slug (pelo
+ * evento `atividade`) e nota o `estado` em `ferramenta-inicio` de
+ * `concluir_atividade`/`cancelar_atividade`.
+ *
+ * G.25 §11 (achado da rodada 4e): ao contrário de antes, este ouvinte NÃO
+ * dispara `juiz.aoProcessoFim` — só GUARDA o que detectou, exposto em
+ * `ouvinte.encerramentoDetectado()`. Quem dispara de verdade é `main()`
+ * (`ponte-arquiteta.mjs`), depois de `acrescentarCaudaDaSessao()` — ver o
+ * comentário do topo do arquivo para o motivo (`ferramenta-inicio` é ANTES
+ * do handler da ferramenta rodar, cedo demais para ler a trajetória).
+ *
+ * Devolve uma função `(msg) => void` (para compor com o resto dos ouvintes
+ * de `enviar()`) com a propriedade `encerramentoDetectado()` pendurada nela.
  */
-export function criarOuvinteDoJuiz(juiz, home) {
+export function criarOuvinteDoJuiz(home) {
   let slugAtividade = null
-  return (msg) => {
+  let encerramento = null
+  function ouvinte(msg) {
     if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
       slugAtividade = msg.resumo.slug
       return
@@ -401,7 +506,9 @@ export function criarOuvinteDoJuiz(juiz, home) {
     if (msg.event !== 'ferramenta-inicio') return
     const nome = String(msg.nome ?? '').replace(/^mcp__.*?__/, '')
     if (nome === 'concluir_atividade' || nome === 'cancelar_atividade') {
-      juiz.aoProcessoFim({ home, slug: slugAtividade, estado: nome === 'concluir_atividade' ? 'concluida' : 'cancelada' })
+      encerramento = { home, slug: slugAtividade, estado: nome === 'concluir_atividade' ? 'concluida' : 'cancelada' }
     }
   }
+  ouvinte.encerramentoDetectado = () => encerramento
+  return ouvinte
 }

@@ -44,10 +44,12 @@
  * 11. G.25 §1/§8 (o placar, seção (d) de `validar-fluxo.mjs`): uma fixture
  *     sintética de `sessao.jsonl` (com CRLF, de propósito — o arquivo
  *     atravessa Windows↔VPS) prova de cabeça a decomposição (executor,
- *     review, espera pelo Jean, condução) e as 13 linhas do placar — a
- *     maioria ✓, só "tempo total" ✗ (a fixture é curta de propósito, fora
- *     do alvo 8–14min); e que sem sessao.jsonl/atividade.json nenhuma
- *     medida sai ✗ — todas saem "– sem dado", elegante.
+ *     review, espera pelo Jean, condução) e as 13 linhas do placar, todas ✓
+ *     (G.25 §11, rodada 4e: "tempo total" só tem TETO — até 14min, não uma
+ *     faixa 8–14 — e a fixture de 76s bate o alvo); uma segunda fixture,
+ *     sintética também, prova que passar de 14min dá ✗; e que sem
+ *     sessao.jsonl/atividade.json nenhuma medida sai ✗ — todas saem
+ *     "– sem dado", elegante.
  *
  * Rode com `npm run test:validar-fluxo`.
  */
@@ -1007,7 +1009,7 @@ verificar('analisarFasesDoPlano conta planejadas/executadas/tentativas e a heur�
   assert(info.deEvidenciaOuCommit === 0, 'a fase da fixture não deveria bater a heurística de evidência/commit')
 })
 
-verificar('montarPlacarG25: quase tudo ✓, só "tempo total" ✗ (a fixture tem 76s, fora do alvo 8–14min)', () => {
+verificar('montarPlacarG25: tudo ✓, incluindo "tempo total" — G.25 §11: o alvo é "até 14min", não uma faixa 8–14 (76s bate)', () => {
   const fontes = {
     origemSessao: 'backlog',
     eventosSessao: parseJsonlSolto(SESSAO_JSONL_TEXTO_G25),
@@ -1018,7 +1020,8 @@ verificar('montarPlacarG25: quase tudo ✓, só "tempo total" ✗ (a fixture tem
   const linhas = montarPlacarG25(fontes)
   const porNome = Object.fromEntries(linhas.map((l) => [l.nome, l]))
 
-  assert(porNome['tempo total'].ok === false, 'tempo total deveria dar ✗ (76s é bem menos que 8–14min)')
+  assert(porNome['tempo total'].ok === true, 'tempo total deveria dar ✓ (76s está dentro do alvo "até 14min")')
+  assert(porNome['tempo total'].detalhe.includes('até 14'), `detalhe deveria citar o alvo "até 14", veio "${porNome['tempo total'].detalhe}"`)
   assert(porNome['decomposição'].ok === true, 'condução (21s) deveria bater o alvo <5min')
   assert(porNome['modelo pós-gate'].ok === true, 'modelo pos-gate=claude-sonnet-5 deveria bater "sonnet"')
   assert(porNome['caracteres gerados pela Arquiteta'].ok === true, 'fixture é bem menor que 40 mil caracteres')
@@ -1033,11 +1036,71 @@ verificar('montarPlacarG25: quase tudo ✓, só "tempo total" ✗ (a fixture tem
   assert(porNome['custo'].ok === true, 'custoTotalUsd presente no atividade.json')
 
   const falhas = linhas.filter((l) => l.ok === false)
-  assert(falhas.length === 1 && falhas[0].nome === 'tempo total', 'só "tempo total" deveria falhar nesta fixture')
+  assert(falhas.length === 0, `nenhuma linha deveria falhar nesta fixture, falharam: ${falhas.map((l) => l.nome).join(', ')}`)
+
+  const texto = formatarPlacarG25(linhas)
+  assert(texto.includes('✓ tempo total'), 'texto formatado deveria mostrar ✓ em tempo total')
+})
+
+verificar('montarPlacarG25: "tempo total" ✗ quando passa de 14min (alvo é só o teto, não uma faixa)', () => {
+  const t0 = '2026-09-14T13:00:00.000Z'
+  const t1 = '2026-09-14T13:15:01.000Z' // 15min01s depois — 1s acima do teto
+  const eventos = ordenarSessaoPorEm([
+    { event: 'sessao', sessionId: 's1', modelo: 'claude-opus-4', em: t0 },
+    { event: 'turno-fim', sessionId: 's1', custoUsd: 0, resultado: 'ok', em: t1 }
+  ])
+  const linhas = montarPlacarG25({ origemSessao: 'backlog', eventosSessao: eventos, atividadeJson: null, historicoMd: '', arquivosFases: [] })
+  const porNome = Object.fromEntries(linhas.map((l) => [l.nome, l]))
+  assert(porNome['tempo total'].ok === false, `15min01s deveria estourar o alvo "até 14min", veio ${JSON.stringify(porNome['tempo total'])}`)
 
   const texto = formatarPlacarG25(linhas)
   assert(texto.includes('✗ tempo total'), 'texto formatado deveria mostrar ✗ em tempo total')
   assert(texto.includes('medida(s) fora do alvo'), 'veredito final deveria citar a falha')
+})
+
+verificar(
+  'montarPlacarG25: "custo" ✓ no formato NOVO (custoFasesUsd + custoConducaoUsd + custoTotalUsd, consistentes) — a fonte é atividade.json',
+  () => {
+    const atividadeJson = {
+      slug: 'g25-custo-novo',
+      custoFasesUsd: 2.23,
+      custoConducaoUsd: 0.38,
+      custoTotalUsd: 2.61, // gravado de verdade por concluir() — bate com fases+condução
+      fases: []
+    }
+    const linhas = montarPlacarG25({ origemSessao: 'backlog', eventosSessao: [], atividadeJson, historicoMd: '', arquivosFases: [] })
+    const linha = linhas.find((l) => l.nome === 'custo')
+    assert(linha.ok === true, `esperava ✓ (os três números batem), veio ${JSON.stringify(linha)}`)
+    assert(
+      linha.detalhe.includes('2.6100') && linha.detalhe.includes('2.2300') && linha.detalhe.includes('0.3800'),
+      `detalhe deveria citar os três números, veio "${linha.detalhe}"`
+    )
+  }
+)
+
+verificar(
+  'montarPlacarG25: "custo" ✗ quando custoTotalUsd NÃO bate com fases+condução (formato novo, inconsistente)',
+  () => {
+    const atividadeJson = {
+      slug: 'g25-custo-inconsistente',
+      custoFasesUsd: 2.23,
+      custoConducaoUsd: 0.38,
+      custoTotalUsd: 1.17, // não é 2.23+0.38 — o defeito que este achado corrigiu (G.25 §11)
+      fases: []
+    }
+    const linhas = montarPlacarG25({ origemSessao: 'backlog', eventosSessao: [], atividadeJson, historicoMd: '', arquivosFases: [] })
+    const linha = linhas.find((l) => l.nome === 'custo')
+    assert(linha.ok === false, `esperava ✗ (custoTotalUsd não bate com fases+condução), veio ${JSON.stringify(linha)}`)
+    assert(linha.detalhe.includes('NÃO BATE'), `detalhe deveria sinalizar a inconsistência, veio "${linha.detalhe}"`)
+  }
+)
+
+verificar('montarPlacarG25: "custo" no formato ANTIGO (só custoTotalUsd, sem custoFasesUsd) continua ✓ — compatibilidade com atividade arquivada antes desta rodada', () => {
+  const atividadeJson = { slug: 'g25-custo-antigo', custoTotalUsd: 0.01, custoConducaoUsd: 0.02, fases: [] }
+  const linhas = montarPlacarG25({ origemSessao: 'backlog', eventosSessao: [], atividadeJson, historicoMd: '', arquivosFases: [] })
+  const linha = linhas.find((l) => l.nome === 'custo')
+  assert(linha.ok === true, `formato antigo sem custoFasesUsd deveria continuar ✓ por compatibilidade, veio ${JSON.stringify(linha)}`)
+  assert(linha.detalhe.includes('formato antigo'), `detalhe deveria avisar que é formato antigo, veio "${linha.detalhe}"`)
 })
 
 verificar('montarPlacarG25 sem sessao.jsonl e sem atividade.json sai "– sem dado" em tudo, elegante', () => {

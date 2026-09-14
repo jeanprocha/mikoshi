@@ -222,6 +222,33 @@ let slugPrincipal
       `custoTempo soma fases+condução e leva a duração HH:MM, veio "${r.boletim.custoTempo}"`
     )
   }
+
+  // G.25 §11 (rodada 4e, achado 2 — "um custo só"): `concluir()` devolve os
+  // TRÊS números crus, e são os MESMOS que foram gravados DE VERDADE em
+  // `atividade.json` — antes desta rodada `custoTotalUsd` nunca chegava a
+  // ser persistido (só existia como `const totalUsd` local), e o boletim
+  // (0,75 + 1,10 = 1,85, conferido acima) e o arquivo divergiam.
+  ok(r.custoFasesUsd === 0.75, `concluir() devolve custoFasesUsd=0.75, veio ${r.custoFasesUsd}`)
+  ok(r.custoConducaoUsd === 1.1, `concluir() devolve custoConducaoUsd=1.1, veio ${r.custoConducaoUsd}`)
+  ok(Math.abs((r.custoTotalUsd ?? 0) - 1.85) < 1e-9, `concluir() devolve custoTotalUsd=1.85, veio ${r.custoTotalUsd}`)
+
+  if (slugPrincipal && homePrincipal) {
+    const atividadeArquivada = JSON.parse(
+      readFileSync(join(homePrincipal, 'backlog', slugPrincipal, 'atividade.json'), 'utf8')
+    )
+    ok(
+      atividadeArquivada.custoFasesUsd === 0.75,
+      `atividade.json (arquivada) tem custoFasesUsd=0.75, veio ${atividadeArquivada.custoFasesUsd}`
+    )
+    ok(
+      atividadeArquivada.custoConducaoUsd === 1.1,
+      `atividade.json (arquivada) tem custoConducaoUsd=1.1, veio ${atividadeArquivada.custoConducaoUsd}`
+    )
+    ok(
+      Math.abs((atividadeArquivada.custoTotalUsd ?? 0) - 1.85) < 1e-9,
+      `atividade.json (arquivada) tem custoTotalUsd=1.85 GRAVADO DE VERDADE (fases+condução), veio ${atividadeArquivada.custoTotalUsd}`
+    )
+  }
 }
 
 // =============================================================================

@@ -972,8 +972,12 @@ export function montarPlacarG25(fontes) {
   if (semSessao) {
     semDado('tempo total', 'sem sessao.jsonl')
   } else {
+    // G.25 §11 (rodada 4e, achado 3): o alvo é "até 14 minutos", não uma
+    // faixa 8–14 — uma atividade mais RÁPIDA que 8 min não é um defeito
+    // (a medição "renomear uma tarefa" fechou em 5,4 min e é o resultado
+    // que o G.25 buscava, não uma falha do placar). Só o teto conta.
     const min = decomporSessaoG25(eventos).totalMs / 60000
-    linhas.push({ nome: 'tempo total', ok: min >= 8 && min <= 14, detalhe: `${min.toFixed(1)} min (alvo 8–14)` })
+    linhas.push({ nome: 'tempo total', ok: min <= 14, detalhe: `${min.toFixed(1)} min (alvo até 14)` })
   }
 
   // 2. decomposição
@@ -1148,22 +1152,39 @@ export function montarPlacarG25(fontes) {
     })
   }
 
-  // 13. custo
+  // 13. custo — G.25 §11 (rodada 4e, achado 2 — "um custo só"): atividade.json
+  // é a FONTE dos três números — `custoFasesUsd` (executores + reviews),
+  // `custoConducaoUsd`, `custoTotalUsd = fases + condução`, gravados de
+  // verdade ao concluir/cancelar (`atividades.ts#concluir`/`#cancelar`), não
+  // recalculados aqui. O ✓ agora CONFERE a consistência (total persistido
+  // bate com fases+condução), não só a presença. Atividade ANTIGA (de antes
+  // desta rodada) só tem o `custoTotalUsd` velho, que era só fases apesar do
+  // nome — cai para ele como `fasesUsd` (mesma migração de
+  // `atividades.ts#lerEstado`), mas sem como conferir consistência (o total
+  // nunca foi persistido de verdade nela) — sai ✓ só pela presença, como
+  // antes desta rodada, para não quebrar leitura de atividade arquivada há
+  // mais tempo.
   if (!fontes?.atividadeJson) {
     semDado('custo', 'sem atividade.json')
   } else {
     const a = fontes.atividadeJson
-    const fasesUsd = typeof a.custoTotalUsd === 'number' ? a.custoTotalUsd : null
+    const formatoNovo = typeof a.custoFasesUsd === 'number'
+    const fasesUsd = formatoNovo ? a.custoFasesUsd : typeof a.custoTotalUsd === 'number' ? a.custoTotalUsd : null
     const conducaoUsd = typeof a.custoConducaoUsd === 'number' ? a.custoConducaoUsd : 0
-    const totalUsd = fasesUsd === null ? null : fasesUsd + conducaoUsd
+    const totalCalculado = fasesUsd === null ? null : fasesUsd + conducaoUsd
+    const totalPersistido = typeof a.custoTotalUsd === 'number' ? a.custoTotalUsd : null
+    const bate = formatoNovo && totalPersistido !== null && totalCalculado !== null && Math.abs(totalPersistido - totalCalculado) < 0.0001
     const somaSessao = semSessao ? null : somaTurnoFim(eventos)
+    const totalParaMostrar = formatoNovo && totalPersistido !== null ? totalPersistido : totalCalculado
     linhas.push({
       nome: 'custo',
-      ok: totalUsd !== null,
+      ok: formatoNovo ? bate : totalCalculado !== null,
       detalhe:
-        totalUsd === null
-          ? 'atividade.json sem custoTotalUsd'
-          : `US$ ${totalUsd.toFixed(4)} (fases US$ ${fasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)})` +
+        totalParaMostrar === null
+          ? 'atividade.json sem custoFasesUsd nem custoTotalUsd'
+          : `US$ ${totalParaMostrar.toFixed(4)} (fases US$ ${fasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)})` +
+            (formatoNovo && !bate ? ` — NÃO BATE: custoTotalUsd persistido diz US$ ${(totalPersistido ?? Number.NaN).toFixed(4)}` : '') +
+            (formatoNovo ? '' : ' [formato antigo: sem custoFasesUsd/custoTotalUsd persistido de verdade]') +
             (somaSessao === null ? '' : ` · soma turno-fim da sessão US$ ${somaSessao.toFixed(4)}`)
     })
   }

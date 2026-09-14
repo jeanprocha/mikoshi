@@ -315,28 +315,123 @@ await verificar(
 )
 
 // ---------------------------------------------------------------------------
-// (4) criarOuvinteDoJuiz — dispara aoProcessoFim só em concluir/cancelar
+// (4) criarOuvinteDoJuiz — SÓ DETECTA (G.25 §11): não dispara mais
+// `aoProcessoFim` sozinho, só guarda o que notou em `encerramentoDetectado()`
+// — quem dispara é `main()`, depois da cauda (ponte-arquiteta.mjs).
 // ---------------------------------------------------------------------------
 
-await verificar('criarOuvinteDoJuiz: dispara em concluir_atividade (COM prefixo mcp__arquiteta__), com o slug certo', async () => {
-  const chamadas = []
-  const juizFalso = { aoProcessoFim: (dados) => chamadas.push(dados) }
-  const ouvinte = criarOuvinteDoJuiz(juizFalso, '/home/jean')
+await verificar('criarOuvinteDoJuiz: detecta concluir_atividade (COM prefixo mcp__arquiteta__), com o slug certo — sem disparar nada sozinho', async () => {
+  const ouvinte = criarOuvinteDoJuiz('/home/jean')
+  assert(ouvinte.encerramentoDetectado() === null, 'antes de qualquer evento não deveria ter detectado nada')
   ouvinte({ event: 'atividade', resumo: { slug: 'x-slug' } })
+  assert(ouvinte.encerramentoDetectado() === null, 'só o evento atividade ainda não é um encerramento')
   ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__concluir_atividade', input: {} })
-  assert(chamadas.length === 1, 'deveria ter chamado aoProcessoFim uma vez')
-  assert(chamadas[0].slug === 'x-slug' && chamadas[0].estado === 'concluida' && chamadas[0].home === '/home/jean', `dados errados: ${JSON.stringify(chamadas[0])}`)
+  const dados = ouvinte.encerramentoDetectado()
+  assert(dados !== null, 'deveria ter detectado o encerramento')
+  assert(dados.slug === 'x-slug' && dados.estado === 'concluida' && dados.home === '/home/jean', `dados errados: ${JSON.stringify(dados)}`)
 })
 
-await verificar('criarOuvinteDoJuiz: dispara em cancelar_atividade com estado="cancelada"; outros eventos não disparam', async () => {
-  const chamadas = []
-  const juizFalso = { aoProcessoFim: (dados) => chamadas.push(dados) }
-  const ouvinte = criarOuvinteDoJuiz(juizFalso, '/home/jean')
+await verificar('criarOuvinteDoJuiz: detecta cancelar_atividade com estado="cancelada"; outros eventos não mudam nada', async () => {
+  const ouvinte = criarOuvinteDoJuiz('/home/jean')
   ouvinte({ event: 'atividade', resumo: { slug: 'y-slug' } })
   ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__marcar_fase', input: {} })
+  assert(ouvinte.encerramentoDetectado() === null, 'marcar_fase não deveria contar como encerramento')
   ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__cancelar_atividade', input: {} })
-  assert(chamadas.length === 1, `marcar_fase não deveria disparar; esperava 1 chamada, veio ${chamadas.length}`)
-  assert(chamadas[0].estado === 'cancelada', 'estado deveria ser cancelada')
+  assert(ouvinte.encerramentoDetectado().estado === 'cancelada', 'estado deveria ser cancelada')
+})
+
+// ---------------------------------------------------------------------------
+// (5) G.25 §11 — o jsonl VIVO tem prioridade sobre o arquivado; trajetória
+// vazia não gasta a chamada Sonnet nem grava JUIZ.md; a avaliação ESPERA
+// `atividade.json.estado` virar concluida/cancelada antes de ler.
+// ---------------------------------------------------------------------------
+
+await verificar('iniciarJuiz: lê o jsonl VIVO (arquivoSessao) quando ele existe — não o arquivado, mesmo que este esteja vazio', async () => {
+  const { pasta, raiz } = pastaTemporaria('vivo-prioridade')
+  // Esvazia o arquivado — simula o `<pasta>/sessao.jsonl` que ainda não
+  // recebeu a cópia (o cenário real da rodada 4e: `ferramenta-inicio` de
+  // `concluir_atividade` é ANTES de `copiarSessaoParaAtividade` rodar).
+  writeFileSync(join(pasta, 'sessao.jsonl'), '')
+  const arquivoSessao = join(raiz, 'sessao-viva.jsonl')
+  writeFileSync(arquivoSessao, EVENTOS.map((e) => JSON.stringify(e)).join('\n') + '\n')
+
+  const eventosEmitidos = []
+  const juiz = iniciarJuiz({
+    home: null,
+    emitir: (e) => eventosEmitidos.push(e),
+    queryFn: queryFnFake(RESPOSTA_VALIDA),
+    arquivoSessao
+  })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(existsSync(join(pasta, 'JUIZ.md')), 'deveria ter avaliado a partir do jsonl vivo, não do arquivado (vazio)')
+  assert(eventosEmitidos.some((e) => e.event === 'juiz-avaliou'), 'deveria ter emitido juiz-avaliou')
+})
+
+await verificar('iniciarJuiz: trajetória vazia (zero ferramenta-inicio) vira juiz-erro "trajetória vazia", sem JUIZ.md e sem chamar o modelo', async () => {
+  const { pasta } = pastaTemporaria('vazia')
+  // Sobrescreve com uma trajetória sem nenhum `ferramenta-inicio` — só
+  // `sessao`/`turno-fim`, o caso "a atividade nunca chegou a fazer nada".
+  writeFileSync(
+    join(pasta, 'sessao.jsonl'),
+    [{ event: 'sessao', sessionId: 's1', modelo: 'claude-opus-4', em: em(0) }, { event: 'turno-fim', sessionId: 's1', custoUsd: 0, resultado: 'ok', em: em(1) }]
+      .map((e) => JSON.stringify(e))
+      .join('\n') + '\n'
+  )
+  let chamouModelo = false
+  const eventosEmitidos = []
+  const juiz = iniciarJuiz({
+    home: null,
+    emitir: (e) => eventosEmitidos.push(e),
+    queryFn: () => {
+      chamouModelo = true
+      return (async function* () {
+        yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
+      })()
+    }
+  })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(!existsSync(join(pasta, 'JUIZ.md')), 'trajetória vazia não deveria gravar JUIZ.md')
+  assert(!chamouModelo, 'trajetória vazia não deveria gastar a chamada ao modelo')
+  const erro = eventosEmitidos.find((e) => e.event === 'juiz-erro')
+  assert(erro && erro.mensagem === 'trajetória vazia', `esperava juiz-erro "trajetória vazia", veio: ${JSON.stringify(eventosEmitidos)}`)
+})
+
+await verificar('iniciarJuiz: espera atividade.json.estado virar concluida (reconfere) antes de ler a trajetória', async () => {
+  const { pasta } = pastaTemporaria('espera-estado')
+  // Começa "executando" — mesmo estado que `ferramenta-inicio` de
+  // `concluir_atividade` via cedo demais (G.25 §11). Depois de duas
+  // reconferências, "conclui" (escrita concorrente simulada).
+  writeFileSync(join(pasta, 'atividade.json'), `${JSON.stringify({ ...ATIVIDADE_JSON, estado: 'executando' }, null, 2)}\n`)
+  let reconferencias = 0
+  const eventosEmitidos = []
+  const juiz = iniciarJuiz({
+    home: null,
+    emitir: (e) => eventosEmitidos.push(e),
+    queryFn: queryFnFake(RESPOSTA_VALIDA),
+    tentativasEstadoFinal: 5,
+    intervaloEstadoFinalMs: 5
+  })
+  // Escreve "concluida" só depois que a espera já reconferiu pelo menos uma
+  // vez — o teste não controla o timer diretamente, então confere pelo
+  // resultado final: se a leitura tivesse acontecido na primeira tentativa
+  // (sem esperar), o juízo teria visto "executando" e ainda assim julgaria
+  // (o resumo não trava nisso) — o que prova a espera aqui é o cronômetro:
+  // grava "concluida" só depois de um `setTimeout` curto.
+  setTimeout(() => {
+    reconferencias++
+    writeFileSync(join(pasta, 'atividade.json'), `${JSON.stringify({ ...ATIVIDADE_JSON, estado: 'concluida' }, null, 2)}\n`)
+  }, 8)
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(reconferencias === 1, 'deveria ter escrito "concluida" no meio da espera, não antes nem nunca')
+  assert(existsSync(join(pasta, 'JUIZ.md')), 'deveria ter esperado e avaliado depois do estado virar concluida')
+  const atividadeFinal = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+  assert(atividadeFinal.estado === 'concluida', 'atividade.json deveria estar concluida ao final')
 })
 
 // ---------------------------------------------------------------------------

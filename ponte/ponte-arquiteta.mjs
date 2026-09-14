@@ -645,6 +645,15 @@ let ouvinteGatePlano = null
 let ouvinteGeral = null
 
 /**
+ * G.25 §11 — o ouvinte do JUIZ (`criarOuvinteDoJuiz`, `ponte/juiz.mjs`),
+ * hasteado à parte (não só dentro de `ouvinteGeral`) porque `main()` precisa
+ * ler `ouvinteJuiz.encerramentoDetectado()` DEPOIS do laço principal, perto
+ * de `acrescentarCaudaDaSessao()` — é ali que o juiz de fato dispara, não
+ * mais dentro do ouvinte (ver o comentário de `criarOuvinteDoJuiz`).
+ */
+let ouvinteJuiz = null
+
+/**
  * G.28 E8 — o ouvinte do ÍNDICE (`criarOuvinteDoIndice`, acima), armado por
  * `main()` só quando `abrirIndice()` conseguiu abrir o banco. Slot
  * SEPARADO de `ouvinteGeral` (não composto nele) de propósito: o item 2 do
@@ -1424,18 +1433,26 @@ export async function main({
    * quando o índice existe — sem depender dele para funcionar (`JUIZ.md`/
    * `atividade.json.juiz` são a fonte, o índice é só mais um lugar para
    * consultar a mesma nota).
+   *
+   * `arquivoSessao`: MESMO caminho vivo que o historiador usa (ver o
+   * comentário dele, acima) — G.25 §11: o juiz lê este arquivo em vez do
+   * `<pasta>/sessao.jsonl` arquivado, que só ganha conteúdo bem mais tarde
+   * (`copiarSessaoParaAtividade`/`acrescentarCaudaDaSessao`).
    */
-  const juiz = modo === 'consulta' ? null : iniciarJuiz({ home, emitir: enviar, indiceDb })
+  const juiz =
+    modo === 'consulta' ? null : iniciarJuiz({ home, emitir: enviar, indiceDb, arquivoSessao: join(SESSOES, `${chaveArg}.jsonl`) })
 
   // Um só `ouvinteGeral` (o slot que já existia para o historiador) agora
   // compõe historiador + juiz — os dois rastreiam o slug do MESMO jeito,
   // cada um no seu próprio fechamento (`criarOuvinteDoHistoriador`/
   // `criarOuvinteDoJuiz`), e nenhum dos dois pode derrubar o outro: cada
-  // ouvinte já embrulha o que faz de verdade (`aoMarco`/`aoProcessoFim`)
-  // numa fila com `.catch()` própria.
+  // ouvinte já embrulha o que faz de verdade (`aoMarco`) numa fila com
+  // `.catch()` própria — o juiz é a exceção: `criarOuvinteDoJuiz` só
+  // DETECTA (G.25 §11), quem dispara é `main()`, depois da cauda (ver perto
+  // de `acrescentarCaudaDaSessao()`, mais abaixo).
   if (historiador || juiz) {
     const ouvinteHistoriador = historiador ? criarOuvinteDoHistoriador(historiador, home) : null
-    const ouvinteJuiz = juiz ? criarOuvinteDoJuiz(juiz, home) : null
+    ouvinteJuiz = juiz ? criarOuvinteDoJuiz(home) : null
     ouvinteGeral = (msg) => {
       if (ouvinteHistoriador) ouvinteHistoriador(msg)
       if (ouvinteJuiz) ouvinteJuiz(msg)
@@ -1837,13 +1854,20 @@ export async function main({
   // `historiador-escreveu`/`historiador-erro` nesse meio-tempo) é o ÚLTIMO
   // ponto para completar o `sessao.jsonl` arquivado antes de `sair(0)`.
   acrescentarCaudaDaSessao()
-  // G.28 E6 — o JUIZ roda DEPOIS da cauda (item "Verificação" do pedido:
-  // "depois do historiador e da cauda do jsonl"), porque ele lê o
-  // `sessao.jsonl` ARQUIVADO — sem a cauda completa, o juízo julgaria uma
-  // trajetória cortada. `fechar()` já tem teto próprio de 90s
+  // G.25 §11 — o JUIZ dispara AQUI, depois da cauda, não mais dentro do
+  // ouvinte em `ferramenta-inicio` (achado da rodada 4e: disparar cedo lia
+  // uma trajetória quase vazia, antes do handler de `concluir_atividade`
+  // gravar `estado: 'concluida'`). `ouvinteJuiz.encerramentoDetectado()`
+  // devolve o que o ouvinte notou durante a sessão (`null` se nenhuma
+  // atividade concluiu/cancelou aqui) — só então `aoProcessoFim` enfileira
+  // a avaliação de verdade. `fechar()` continua com teto próprio de 90s
   // (`TIMEOUT_FECHAR_MS`, `ponte/juiz.mjs`) — "é fim de processo, ninguém
   // espera": nunca trava `sair(0)` além disso.
-  if (juiz) await juiz.fechar()
+  if (juiz) {
+    const dadosEncerramento = ouvinteJuiz?.encerramentoDetectado?.()
+    if (dadosEncerramento) juiz.aoProcessoFim(dadosEncerramento)
+    await juiz.fechar()
+  }
   // O índice não precisa de `fechar()` — cada `projetarEvento` já commitou
   // na hora (SQLite sem transação aberta entre chamadas); só fecha o
   // arquivo para o SO liberar o handle antes do processo sair.

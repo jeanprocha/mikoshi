@@ -527,6 +527,56 @@ verificar(
   }
 )
 
+verificar(
+  'projetarEvento("custo-final"): G.25 §11 (rodada 4e, achado 2) — sobrescreve fases/condução/total com a FONTE (atividade.json), corrigindo a soma heurística que perdia o custo do review',
+  () => {
+    const caminho = bancoTemporario('custo-final')
+    const db = abrirIndice(caminho)
+    const slug = 'g25-custo-final'
+    projetarEvento(db, slug, { event: 'sessao', sessionId: 's-cf', modelo: 'claude-opus-4', em: em(0) })
+    // Fase 1: custoUsd 0.01 — ENTRA na soma heurística de `fases` (tem `fase` numérica).
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 't1', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(10) })
+    projetarEvento(db, slug, { event: 'fase-fim', fase: 1, custoUsd: 0.01, resultado: 'ok', sessionId: 's-cf', em: em(20) })
+    // Review final: custoUsd 0.03 — fase-fim SEM `fase` numérica: a soma
+    // heurística de `fases` NUNCA vê este custo (o defeito medido: US$ 1,17
+    // no índice contra US$ 2,61 no boletim — o review "sumia").
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 't2', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(30) })
+    projetarEvento(db, slug, { event: 'fase-fim', custoUsd: 0.03, resultado: 'ok', sessionId: 's-cf', em: em(40) })
+    projetarEvento(db, slug, { event: 'turno-fim', sessionId: 's-cf', custoUsd: 0.02, resultado: 'ok', em: em(50) })
+
+    // Antes do `custo-final`: a soma heurística de `fases` só viu a fase 1 (0.01).
+    const antes = consultarAtividade(db, slug)
+    assert(Math.abs(antes.custoFasesUsd - 0.01) < 1e-9, `antes do custo-final, custoFasesUsd deveria ser só a fase (0.01), veio ${antes.custoFasesUsd}`)
+
+    // `concluir_atividade` (arquiteta.ts) emite isto lendo `atividade.json`
+    // já com `custoFasesUsd = 0.04` (fase 0.01 + review 0.03) — a FONTE.
+    projetarEvento(db, slug, { event: 'custo-final', fases: 0.04, conducao: 0.02, total: 0.06, em: em(51) })
+
+    const depois = consultarAtividade(db, slug)
+    assert(Math.abs(depois.custoFasesUsd - 0.04) < 1e-9, `depois do custo-final, custoFasesUsd deveria incluir o review (0.04), veio ${depois.custoFasesUsd}`)
+    assert(Math.abs(depois.custoConducaoUsd - 0.02) < 1e-9, `custoConducaoUsd deveria ser 0.02, veio ${depois.custoConducaoUsd}`)
+    assert(Math.abs(depois.custoTotalUsd - 0.06) < 1e-9, `custoTotalUsd deveria ser 0.06 (fases+condução), veio ${depois.custoTotalUsd}`)
+
+    const linha = consultarPlacar(db, slug).find((l) => l.nome === 'custo')
+    assert(linha.ok === true, `linha "custo" deveria ser ✓, veio ${JSON.stringify(linha)}`)
+    assert(
+      linha.detalhe.includes('0.0600') && linha.detalhe.includes('0.0400') && linha.detalhe.includes('0.0200'),
+      `detalhe deveria citar os três números, veio "${linha.detalhe}"`
+    )
+
+    // IDEMPOTÊNCIA: projetar o mesmo custo-final de novo não muda nada.
+    projetarEvento(db, slug, { event: 'custo-final', fases: 0.04, conducao: 0.02, total: 0.06, em: em(51) })
+    const depoisDeNovo = consultarAtividade(db, slug)
+    assert(
+      depoisDeNovo.custoFasesUsd === depois.custoFasesUsd &&
+        depoisDeNovo.custoConducaoUsd === depois.custoConducaoUsd &&
+        depoisDeNovo.custoTotalUsd === depois.custoTotalUsd,
+      'reprojetar o mesmo custo-final deveria dar os MESMOS três números'
+    )
+    db.close()
+  }
+)
+
 verificar('registrarNotaJuiz grava em atividades.juizNota e rejeita nota fora de 0–10', () => {
   registrarNotaJuiz(dbConsultas, 'g28-um', 7.5)
   assert(consultarAtividade(dbConsultas, 'g28-um').juizNota === 7.5, 'nota válida deveria ter sido gravada')

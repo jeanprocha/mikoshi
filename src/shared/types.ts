@@ -146,7 +146,7 @@ export type ResumoAtividade = {
   }>
   /**
    * G.24 §3.B item 3 (docs/G24-ANALISE-DE-USO-E-UX.md): o custo ACUMULADO da
-   * atividade — fases mais condução (`Atividade.custoTotalUsd` +
+   * atividade — fases mais condução (`Atividade.custoFasesUsd` +
    * `custoConducaoUsd` em `atividades.ts`, já a soma pronta, não os dois
    * separados). O G.11 tirou custo do palco; a vitrine é o painel de
    * relance, e o Jean decidiu (2026-09-13) que custo aparece ali, não no

@@ -105,11 +105,33 @@ type ModeloDeFase = (typeof MODELOS)[number]
  */
 const RE_ARQUIVO_NA_INSTRUCAO = /`?([\w./-]+\.[A-Za-z0-9]{1,8})`?/g
 
+/** Um trecho inteiro entre crases — para separar EXEMPLO DE COMANDO (`` `node bin/x.js` ``) de citação de arquivo (`` `README.md` ``) dentro da mesma instrução. */
+const RE_TRECHO_ENTRE_CRASES = /`([^`]*)`/g
+
+/** G.25 §11 (rodada 4e, achado sem defeito virado defeito): um trecho entre crases que COMEÇA com um destes verbos é um exemplo de comando (`` `node bin/tarefa.js renomear 1 x` ``, `` `npm test` ``, `` `git diff --stat` ``, `` `grep -c foo README.md` ``) — o arquivo citado ali dentro é argumento do comando, não um arquivo que a fase vai TOCAR. */
+const RE_COMANDO_DE_EXEMPLO = /^(node|npm|git|grep)\s/
+
+/**
+ * Neutraliza (apaga o conteúdo, preserva o tamanho) todo trecho entre
+ * crases que é um exemplo de comando — antes de `arquivosCitados` procurar
+ * arquivo, para um caminho citado só como ARGUMENTO de `node`/`npm`/`git`/
+ * `grep` não contar como "arquivo tocado" pela fase (era o que fazia a
+ * heurística de Haiku ver dois arquivos numa instrução que só toca um —
+ * `README.md` fora de crase de comando, `bin/tarefa.js` só dentro do
+ * exemplo `` `node bin/tarefa.js renomear 1 "..."` ``).
+ */
+function neutralizarExemplosDeComando(instrucao: string): string {
+  return instrucao.replace(RE_TRECHO_ENTRE_CRASES, (trechoCompleto, conteudo) =>
+    RE_COMANDO_DE_EXEMPLO.test(conteudo.trim()) ? ' '.repeat(trechoCompleto.length) : trechoCompleto
+  )
+}
+
 function arquivosCitados(instrucao: string): string[] {
+  const semExemplosDeComando = neutralizarExemplosDeComando(instrucao)
   const vistos = new Set<string>()
   RE_ARQUIVO_NA_INSTRUCAO.lastIndex = 0
   let m: RegExpExecArray | null
-  while ((m = RE_ARQUIVO_NA_INSTRUCAO.exec(instrucao))) vistos.add(m[1])
+  while ((m = RE_ARQUIVO_NA_INSTRUCAO.exec(semExemplosDeComando))) vistos.add(m[1])
   return [...vistos]
 }
 
@@ -3363,19 +3385,21 @@ ${saida.value.resultado}`
           // le todo turno. Gravado num campo do atividade.json que ninguem
           // abre, ele existia e nunca era lido (item 9 do contrato).
           //
-          // TRÊS PARCELAS, NUNCA SÓ UMA (ver custos.ts). `custoTotalUsd` é só
+          // TRÊS PARCELAS, NUNCA SÓ UMA (ver custos.ts). `custoFasesUsd` é só
           // o custo das FASES (sessões-filhas) — o custo da CONDUÇÃO, o
           // turno da própria arquiteta, não entrava em lugar nenhum que ela
           // pudesse ler, e chegou a ser mais da metade do gasto real medido
           // (US$ 16,88 de condução contra US$ 31,70 de fases). Sem
           // `custoDaConducaoUsd` (ponte antiga) mostra só as fases, como
-          // sempre mostrou — nada quebra.
+          // sempre mostrou — nada quebra. G.25 §11: `a.custoTotalUsd` só é
+          // confiável DEPOIS de `concluir_atividade`/`cancelar_atividade` —
+          // aqui, no meio da atividade, o total é sempre calculado na hora.
           const conducaoUsd = opts.custoDaConducaoUsd?.() ?? null
-          const totalUsd = a.custoTotalUsd + (conducaoUsd ?? 0)
+          const totalUsd = a.custoFasesUsd + (conducaoUsd ?? 0)
           const linhaCusto =
             conducaoUsd === null
-              ? `Custo ate agora: US$ ${a.custoTotalUsd.toFixed(2)} (fases)`
-              : `Custo ate agora: US$ ${totalUsd.toFixed(2)} — fases US$ ${a.custoTotalUsd.toFixed(2)} + conducao ~US$ ${conducaoUsd.toFixed(2)} (estimada)`
+              ? `Custo ate agora: US$ ${a.custoFasesUsd.toFixed(2)} (fases)`
+              : `Custo ate agora: US$ ${totalUsd.toFixed(2)} — fases US$ ${a.custoFasesUsd.toFixed(2)} + conducao ~US$ ${conducaoUsd.toFixed(2)} (estimada)`
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
@@ -4057,6 +4081,24 @@ ${saida.value.resultado}`
 
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco, naoConfirmadoFinal)
           if (!r.ok) return erro(r.mensagem)
+          // G.25 §11 (rodada 4e, achado 2) — "um custo só": os TRÊS números
+          // que `concluir()` acabou de calcular E GRAVAR em `atividade.json`
+          // (`custoFasesUsd`, `custoConducaoUsd`, `custoTotalUsd = fases +
+          // condução`), emitidos aqui para o ÍNDICE (`ponte/indice.mjs`)
+          // projetar exatamente os mesmos três — em vez de reconstruir o
+          // total por conta própria a partir de eventos soltos (`fase-fim`
+          // sem os reviews, o defeito medido: US$ 1,17 no índice contra
+          // US$ 2,61 no boletim). Só quando os três vieram number — `r`
+          // sempre os tem quando `r.ok`, mas o tipo é opcional por causa do
+          // `return { ok: false, ... }` sem eles, mais acima em `concluir()`.
+          if (typeof r.custoFasesUsd === 'number' && typeof r.custoConducaoUsd === 'number' && typeof r.custoTotalUsd === 'number') {
+            opts.emitir({
+              event: 'custo-final',
+              fases: r.custoFasesUsd,
+              conducao: r.custoConducaoUsd,
+              total: r.custoTotalUsd
+            })
+          }
           if (a) {
             // A deriva e o custo saem da mensagem que a própria `concluir`
             // montou, em vez de serem recalculados aqui: recalcular seria o
@@ -4195,6 +4237,17 @@ ${saida.value.resultado}`
           }
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
+          // G.25 §11 (rodada 4e, achado 2) — mesmo `custo-final` de
+          // `concluir_atividade`, acima: cancelar também fecha a atividade,
+          // e o índice precisa dos três números certos aqui também.
+          if (typeof r.custoFasesUsd === 'number' && typeof r.custoConducaoUsd === 'number' && typeof r.custoTotalUsd === 'number') {
+            opts.emitir({
+              event: 'custo-final',
+              fases: r.custoFasesUsd,
+              conducao: r.custoConducaoUsd,
+              total: r.custoTotalUsd
+            })
+          }
           if (a) {
             const custo = r.mensagem.match(/\*\*Custo da atividade:\*\*[^\n]*/)?.[0] ?? ''
             opts.avisar({

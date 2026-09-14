@@ -308,6 +308,32 @@ export function projetarEvento(db, chave, evento) {
       return
     }
 
+    // G.25 §11 (rodada 4e, achado 2 — "um custo só"): emitido por
+    // `concluir_atividade`/`cancelar_atividade` (arquiteta.ts) só quando a
+    // atividade fecha, com os TRÊS números que `atividades.ts#concluir`/
+    // `#cancelar` acabaram de gravar em `atividade.json` — a fonte, sem
+    // recálculo. GANHA de qualquer soma que este índice tenha feito por
+    // conta própria a partir de eventos soltos (`fases`/`sessoes`, acima):
+    // aquelas somas são heurística (o custo de review, por exemplo, nunca
+    // vira uma linha de `fases` — não tem `numero` — e ficava de fora da
+    // soma de `custoFasesUsd`, o defeito medido: US$ 1,17 no índice contra
+    // US$ 2,61 no boletim/atividade.json). Sobrescreve as três colunas, não
+    // soma — é um valor final, não um incremento.
+    case 'custo-final': {
+      if (!chave) return
+      garantirAtividade(db, chave, em)
+      const fases = typeof evento.fases === 'number' ? evento.fases : null
+      const conducao = typeof evento.conducao === 'number' ? evento.conducao : null
+      const total = typeof evento.total === 'number' ? evento.total : null
+      db.prepare('UPDATE atividades SET custoFasesUsd = ?, custoConducaoUsd = ?, custoTotalUsd = ? WHERE slug = ?').run(
+        fases,
+        conducao,
+        total,
+        chave
+      )
+      return
+    }
+
     case 'ferramenta-inicio': {
       garantirAtividade(db, chave, em)
       const nome = String(evento.nome ?? '')
@@ -621,10 +647,11 @@ export function consultarPlacar(db, slug) {
   const semDado = (nome, motivo) => ({ nome, ok: null, detalhe: `– sem dado${motivo ? ` (${motivo})` : ''}` })
   const linhas = []
 
-  // 1. tempo total
+  // 1. tempo total — G.25 §11 (rodada 4e, achado 3): alvo é "até 14 min",
+  // não uma faixa 8–14 (mesmo ajuste de `scripts/validar-fluxo.mjs#montarPlacarG25`).
   if (typeof a.tempoTotalMs === 'number') {
     const min = a.tempoTotalMs / 60000
-    linhas.push({ nome: 'tempo total', ok: min >= 8 && min <= 14, detalhe: `${min.toFixed(1)} min (alvo 8–14)` })
+    linhas.push({ nome: 'tempo total', ok: min <= 14, detalhe: `${min.toFixed(1)} min (alvo até 14)` })
   } else {
     linhas.push(semDado('tempo total', 'índice sem tempoTotalMs'))
   }
@@ -754,7 +781,13 @@ export function consultarPlacar(db, slug) {
   // 12. boletim — texto, não está no índice
   linhas.push(semDado('boletim', 'índice não guarda o texto do boletim'))
 
-  // 13. custo
+  // 13. custo — G.25 §11 (rodada 4e, achado 2): as três colunas vêm do
+  // evento `custo-final` quando a atividade concluiu/cancelou (a FONTE —
+  // `atividade.json`, sem recálculo aqui); numa atividade ainda em curso
+  // (sem `custo-final` ainda) `custoFasesUsd`/`custoConducaoUsd` são as
+  // somas heurísticas de `fases`/`sessoes` (podem não bater exatamente com
+  // `custoTotalUsd`, que vem do evento `atividade` — é esperado, a
+  // atividade ainda está rodando).
   if (typeof a.custoTotalUsd === 'number') {
     linhas.push({
       nome: 'custo',
@@ -762,11 +795,11 @@ export function consultarPlacar(db, slug) {
       detalhe:
         `US$ ${a.custoTotalUsd.toFixed(4)}` +
         (typeof a.custoFasesUsd === 'number' && typeof a.custoConducaoUsd === 'number'
-          ? ` (fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${a.custoConducaoUsd.toFixed(4)}, somas do índice)`
+          ? ` (fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${a.custoConducaoUsd.toFixed(4)})`
           : '')
     })
   } else {
-    linhas.push(semDado('custo', 'sem evento atividade com custoTotalUsd no índice'))
+    linhas.push(semDado('custo', 'sem evento atividade/custo-final com custoTotalUsd no índice'))
   }
 
   // 14. ciclo de review

@@ -181,6 +181,42 @@ console.log('\n14. resolverModeloDaFase com `modelo` IGUAL ao sugerido → usa o
   ok(r.aviso === '', `sem aviso, veio "${r.aviso}"`)
 }
 
+console.log('\n15. G.25 §11 — instrução REAL da fase 3 de docs/exemplos/PLAN-laboratorio-renomear.md → haiku')
+{
+  // Copiada do PLAN: cita `README.md` fora de qualquer exemplo de comando
+  // (deve contar) e `bin/tarefa.js` só DENTRO de um exemplo `node ...`
+  // entre crases (não deve contar) — antes desta rodada, o `bin/tarefa.js`
+  // do exemplo contava como segundo arquivo "tocado" e a fase caía para
+  // sonnet mesmo sendo, de fato, só uma edição de documentação.
+  const instrucao =
+    'em `README.md`, acrescente `node bin/tarefa.js renomear 1 "comprar pão integral"` à lista de "Rodar", logo depois de `reabrir 1`, e um parágrafo curto no tom dos existentes: `renomear N <novo título>` troca o título mantendo número, estado, prazo, prioridade e dependência; funciona em tarefa fechada também; título vazio é recusado com `erro: tarefa precisa de título` e código 1. Nada mais muda no arquivo.'
+  const r = modeloSugeridoParaFase({ instrucao }, 1)
+  ok(r.modelo === 'claude-haiku-4-5', `modelo é haiku (só README.md conta fora do exemplo de comando), veio "${r.modelo}"`)
+  ok(r.motivo.includes('.md/.txt'), `motivo menciona .md/.txt, veio "${r.motivo}"`)
+}
+
+console.log('\n16. exemplo de comando `git diff --stat` sozinho, sem arquivo real citado → sonnet (padrão, zero arquivo tocado)')
+{
+  const r = modeloSugeridoParaFase(
+    { instrucao: 'Rode `git diff --stat` para conferir o que mudou e relate se bateu com o esperado.' },
+    1
+  )
+  ok(r.modelo === 'claude-sonnet-5', `modelo é sonnet (nenhum arquivo tocado, só o comando de exemplo), veio "${r.modelo}"`)
+  ok(r.motivo.includes('padrão'), `motivo diz "padrão", veio "${r.motivo}"`)
+}
+
+console.log('\n17. `npm test` OU `grep -n foo src/x.js` como exemplo não conta como arquivo, mas o MESMO arquivo citado fora do exemplo continua contando')
+{
+  const r = modeloSugeridoParaFase(
+    {
+      instrucao:
+        'Em `src/formatar.js`, corrija o bug relatado. Depois rode `npm test` e confirme com `grep -n formatar src/formatar.js` que a função aparece.'
+    },
+    1
+  )
+  ok(r.modelo === 'claude-haiku-4-5', `modelo é haiku (um único arquivo de código, curto) — arquivo fora do exemplo ainda conta, veio "${r.modelo}"`)
+}
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 console.log(falhas === 0 ? '\nTudo certo.\n' : `\n${falhas} falha(s).\n`)
 process.exit(falhas === 0 ? 0 : 1)

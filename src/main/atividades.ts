@@ -264,18 +264,19 @@ export type Atividade = {
   criadaEm: string
   concluidaEm?: string
   /**
-   * O custo das FASES (sessões-filhas de `executar_fase`/`executar_fases`) —
-   * NÃO o custo total da atividade, apesar do nome. O nome ficou porque há
-   * atividade gravada em disco com este campo e renomear quebraria a leitura
-   * dela; mas o "total" no nome era parte do defeito (docs/G8.8-LEVANTAMENTO
-   * — item 9 do contrato): o turno da própria arquiteta (a condução) NÃO
-   * entra aqui — ver `custoConducaoUsd`, e `src/main/custos.ts` para o
-   * porquê disso ter ficado invisível até esta etapa.
+   * G.25 §11 (rodada 4e, achado 2 — "um custo só"): o custo das FASES
+   * (executores + reviews, tudo que `somarCusto` soma) — o nome CERTO agora,
+   * depois de anos carregando o nome errado (`custoTotalUsd`, que só somava
+   * fases apesar do nome — docs/G8.8-LEVANTAMENTO, item 9 do contrato).
+   * `lerEstado`, abaixo, MIGRA uma atividade antiga gravada só com o
+   * `custoTotalUsd` velho (fases, sem condução): na leitura, o valor vira
+   * `custoFasesUsd` — sem isso, uma atividade da VPS de antes desta rodada
+   * perderia o número ao ser relida.
    */
-  custoTotalUsd: number
+  custoFasesUsd: number
   /**
    * O custo ESTIMADO da condução — o turno da própria arquiteta, separado do
-   * custo das fases (ver o comentário de `custoTotalUsd`). Default 0:
+   * custo das fases (ver o comentário de `custoFasesUsd`). Default 0:
    * atividade gravada antes desta etapa não tem o campo no disco, e `?? 0`
    * na leitura trata isso como "condução não medida ainda", que é a verdade
    * sobre ela — não zero gasto, mas zero REGISTRO.
@@ -286,6 +287,19 @@ export type Atividade = {
    * vezes.
    */
   custoConducaoUsd?: number
+  /**
+   * G.25 §11 (rodada 4e, achado 2): `custoFasesUsd + (custoConducaoUsd ?? 0)`
+   * — a ÚNICA fonte do total da atividade, gravada DE VERDADE no arquivo
+   * (`concluir()`/`cancelar()` calculam e atribuem este campo ANTES do
+   * `this.salvar(a)` que fecha a atividade, não só num `const totalUsd`
+   * local que morria com a chamada — esse era o defeito: o boletim mostrava
+   * o total certo, mas `atividade.json` nunca ficava com ele). Ausente (ou
+   * desatualizado) enquanto a atividade está em curso — quem precisa do
+   * total AGORA, no meio da execução, soma `custoFasesUsd +
+   * (custoConducaoUsd ?? 0)` na hora (ver `resumo()`), o mesmo cálculo, só
+   * que ainda não persistido.
+   */
+  custoTotalUsd?: number
   /**
    * Sessão do SDK que o EXECUTOR está usando neste projeto — o `--resume` que
    * faz as fases acumularem contexto do repo (docs/G7.6-ATIVIDADES.md §0.3).
@@ -709,8 +723,11 @@ export class AtividadeService {
       // G.24 §3.B item 3 (docs/G24-ANALISE-DE-USO-E-UX.md): fases + condução,
       // a mesma soma que já vai para o texto de conclusão/cancelamento mais
       // abaixo (`totalUsd`) — a vitrine é o painel de relance que mostra
-      // custo (G.11 tirou do palco; decisão do Jean em 2026-09-13).
-      custoTotalUsd: a.custoTotalUsd + (a.custoConducaoUsd ?? 0)
+      // custo (G.11 tirou do palco; decisão do Jean em 2026-09-13). Calculado
+      // aqui, na hora (a atividade ainda está em curso — `a.custoTotalUsd`
+      // só fica confiável depois de `concluir()`/`cancelar()`, ver o
+      // comentário do campo).
+      custoTotalUsd: a.custoFasesUsd + (a.custoConducaoUsd ?? 0)
     }
   }
 
@@ -777,6 +794,16 @@ export class AtividadeService {
       // A pasta manda: se alguém moveu a atividade à mão, o caminho gravado
       // dentro dela está velho e todo `apendar` seguinte erraria o alvo.
       a.pasta = pasta
+      // G.25 §11 (rodada 4e, achado 2) — MIGRAÇÃO: `custoFasesUsd` é campo
+      // novo; uma atividade gravada ANTES desta rodada não o tem no disco,
+      // mas tem o `custoTotalUsd` velho (que só somava fases, apesar do
+      // nome — ver o comentário do campo em `Atividade`). Sem isto, reler
+      // uma atividade antiga perderia o número de fases já acumulado.
+      // `custoTotalUsd` em si fica como está no arquivo (só `concluir()`/
+      // `cancelar()` o recalculam de verdade) — não é reescrito aqui.
+      if (typeof a.custoFasesUsd !== 'number') {
+        a.custoFasesUsd = typeof a.custoTotalUsd === 'number' ? a.custoTotalUsd : 0
+      }
       return a
     } catch {
       return null
@@ -979,7 +1006,7 @@ export class AtividadeService {
       estado: 'spec',
       fases: [],
       criadaEm: new Date().toISOString(),
-      custoTotalUsd: 0,
+      custoFasesUsd: 0,
       pasta,
       ...(ambiente ? { ambiente } : {}),
       ...(branchPedida ? { branchPedida } : {}),
@@ -1794,11 +1821,11 @@ export class AtividadeService {
     this.salvar(a)
   }
 
-  /** Soma o custo da sessão que rodou a fase — a atividade acumula o próprio total (das FASES, ver `custoTotalUsd`). */
+  /** Soma o custo da sessão que rodou a fase (executor OU review — ver `custoFasesUsd`) — a atividade acumula o próprio total das FASES. */
   somarCusto(custoUsd: number): void {
     const a = this.obterAtiva()
     if (!a || custoUsd <= 0) return
-    a.custoTotalUsd += custoUsd
+    a.custoFasesUsd += custoUsd
     this.salvar(a)
   }
 
@@ -2007,7 +2034,7 @@ export class AtividadeService {
       estado: 'registrada',
       fases: [],
       criadaEm: agora,
-      custoTotalUsd: 0,
+      custoFasesUsd: 0,
       pasta,
       origem: { slug: origem.slug, titulo: origem.titulo, motivo, em: agora, entregaOPedido }
     }
@@ -2145,7 +2172,20 @@ export class AtividadeService {
      * fora da sessão.
      */
     naoConfirmado: string
-  ): { ok: boolean; mensagem: string; boletim?: Boletim } {
+  ): {
+    ok: boolean
+    mensagem: string
+    boletim?: Boletim
+    // G.25 §11 (rodada 4e, achado 2) — os TRÊS números crus, para quem
+    // chama (`concluir_atividade`, arquiteta.ts) emitir o evento
+    // `custo-final` sem precisar reler `atividade.json` do disco (`a`, lá,
+    // é um snapshot tirado ANTES desta chamada — `obterAtiva()` relê o
+    // arquivo a cada chamada, então não reflete o que `concluir()` acabou
+    // de gravar).
+    custoFasesUsd?: number
+    custoConducaoUsd?: number
+    custoTotalUsd?: number
+  } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
@@ -2198,29 +2238,34 @@ export class AtividadeService {
     // só tinha um markdown para procurar dentro. É a lei dos campos aplicada ao
     // nosso próprio registro.
     a.consolidacao = consolidado
+    // As TRÊS parcelas, nunca só o total (ver o comentário de
+    // `custoTotalUsd`): fases + condução = total, e a soma escrita AQUI, EM
+    // `a.custoTotalUsd`, ANTES de `this.salvar(a)` — não só num `const
+    // totalUsd` local que morria com a chamada (G.25 §11, rodada 4e, achado
+    // 2: era exatamente esse o defeito — o boletim mostrava o total certo,
+    // mas `atividade.json` nunca ficava com ele; quem lia o arquivo meses
+    // depois só achava o custo das fases). `custoConducaoUsd` ausente
+    // (atividade antiga, ou condução nunca registrada) conta como 0 e
+    // aparece como tal — visível, não escondido atrás de um total que
+    // parece completo.
+    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const totalUsd = a.custoFasesUsd + conducaoUsd
+    a.custoTotalUsd = totalUsd
     this.salvar(a)
     this.avisar(null)
     // A consolidação vem ANTES do resultado, e em seção própria: quem abrir o
     // `historico.md` daqui a meses procura "o que foi commitado nisto aqui" —
     // enterrar essa frase dentro do resumo final é como ela se perdia antes.
-    // As TRÊS parcelas, nunca só o total (ver o comentário de
-    // `custoTotalUsd`): fases + condução = total, e a soma escrita aqui, não
-    // recalculada por quem lê meses depois, é a mesma lei do §0.3.2 aplicada
-    // ao próprio número. `custoConducaoUsd` ausente (atividade antiga, ou
-    // condução nunca registrada) conta como 0 e aparece como tal — visível,
-    // não escondido atrás de um total que parece completo.
-    const conducaoUsd = a.custoConducaoUsd ?? 0
-    const totalUsd = a.custoTotalUsd + conducaoUsd
     // G.24 §3.C: o boletim, computado com `a` já carregando `concluidaEm`/
-    // `consolidacao` — reusado tanto no `historico.md` quanto no retorno da
-    // ferramenta (`concluir_atividade`, arquiteta.ts), para as duas nunca
-    // discordarem sobre o que aconteceu.
+    // `consolidacao`/`custoTotalUsd` — reusado tanto no `historico.md`
+    // quanto no retorno da ferramenta (`concluir_atividade`, arquiteta.ts),
+    // para as duas nunca discordarem sobre o que aconteceu.
     const boletim = this.boletim(a, resultado, naoConfirmadoTrim)
     this.apendar(
       a,
       `\n## Consolidação (${horaAgora()})\n\n${consolidado}\n\n## Resultado (${horaAgora()})\n\n${resultado.trim()}\n\n` +
         `**Não confirmado:** ${naoConfirmadoTrim}\n\n${this.deriva(a)}\n\n` +
-        `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
+        `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
     )
 
     // SAI do session.md em vez de virar um "concluída" ali: o arquivo de
@@ -2259,12 +2304,19 @@ export class AtividadeService {
       // que a Mikoshi mostra ao Jean é o resultado da ferramenta, e era
       // justamente aí que "concluída" e "concluída sem consolidar" ficavam
       // iguais. Trunca porque a íntegra já está no `historico.md`.
-      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}\n\n${this.deriva(a)}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}${aviso}`,
+      mensagem: `atividade "${a.titulo}" concluída — arquivada em ${destino}\n\nConsolidação: ${consolidado.slice(0, 500)}\n\n${this.deriva(a)}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}${aviso}`,
       // G.24 §3.C: estruturado, para `concluir_atividade` (arquiteta.ts)
       // montar o `Aviso.boletim` sem precisar reextrair da prosa acima (a
       // mesma armadilha que o comentário de `custo`/`deriva`, ali, já evita
       // com regex — aqui nem regex é preciso, porque o dado nasce estruturado).
-      boletim
+      boletim,
+      // G.25 §11 (rodada 4e, achado 2) — os três números crus, já
+      // persistidos em `a.custoTotalUsd` acima: `concluir_atividade`
+      // (arquiteta.ts) usa isto para emitir `custo-final` sem reler o
+      // arquivo (o `a` de lá é um snapshot velho, tirado antes desta chamada).
+      custoFasesUsd: a.custoFasesUsd,
+      custoConducaoUsd: conducaoUsd,
+      custoTotalUsd: totalUsd
     }
   }
 
@@ -2365,8 +2417,13 @@ export class AtividadeService {
    */
   private boletim(a: Atividade, resultado: string, naoConfirmado: string): Boletim {
     const { originais, acrescentadas, retrabalho, jaExistiam } = this.contagemDeriva(a)
+    // G.25 §11 (rodada 4e, achado 2) — a essa altura `concluir()` já
+    // atribuiu `a.custoTotalUsd = custoFasesUsd + conducaoUsd` (ANTES de
+    // chamar este método) — usar `a.custoTotalUsd` aqui de novo SOMARIA a
+    // condução duas vezes. `custoFasesUsd` é a fonte para a parcela de
+    // fases; o total volta a ser calculado igual, não lido de `a.custoTotalUsd`.
     const conducaoUsd = a.custoConducaoUsd ?? 0
-    const totalUsd = a.custoTotalUsd + conducaoUsd
+    const totalUsd = a.custoFasesUsd + conducaoUsd
     return {
       pronto: resultado.trim(),
       // G.25 §10 item 9 — "N já existia(m)" só entra quando > 0 (mesma régua
@@ -2375,7 +2432,7 @@ export class AtividadeService {
       // lia como "3 entregues" mesmo quando o executor não fez nada nas três.
       doPlano: `${originais} fase(s) aprovada(s), ${acrescentadas} acrescentada(s) pelo review, ${retrabalho} refeita(s)${jaExistiam ? `, ${jaExistiam} já existia(m)` : ''}`,
       naoConfirmado: naoConfirmado.trim(),
-      custoTempo: `US$ ${totalUsd.toFixed(4)} (fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}) em ${this.duracaoHM(a)}`,
+      custoTempo: `US$ ${totalUsd.toFixed(4)} (fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}) em ${this.duracaoHM(a)}`,
       // G.27 §3 — a linha OPCIONAL: só existe quando `registrarPolimento`
       // gravou algum nit nesta atividade (`Fase`/nit não têm ligação — é a
       // atividade inteira que acumula). Ausente quando zero, mesma régua de
@@ -2393,30 +2450,46 @@ export class AtividadeService {
   }
 
   /** Encerra sem concluir — a história do que foi tentado fica registrada (não é apagada). */
-  cancelar(motivo: string): { ok: boolean; mensagem: string } {
+  cancelar(motivo: string): {
+    ok: boolean
+    mensagem: string
+    // G.25 §11 (rodada 4e, achado 2) — mesmo motivo de `concluir()`: os três
+    // números crus, já persistidos em `a.custoTotalUsd`, para quem chama
+    // (`cancelar_atividade`, arquiteta.ts) emitir `custo-final` sem reler o
+    // disco.
+    custoFasesUsd?: number
+    custoConducaoUsd?: number
+    custoTotalUsd?: number
+  } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     a.estado = 'cancelada'
     a.concluidaEm = new Date().toISOString()
-    this.salvar(a)
-    this.avisar(null)
     // G.24 A3: as TRÊS parcelas aqui também — cancelar não é menos custo do
     // que concluir, só é menos entrega. `custoConducaoUsd` já deve ter sido
     // gravado por `registrarCustoConducao` (ver `cancelar_atividade` em
     // `arquiteta.ts`), chamado antes desta função, exatamente como
-    // `concluir` já fazia.
+    // `concluir` já fazia. G.25 §11: `a.custoTotalUsd` é atribuído ANTES do
+    // `this.salvar(a)` (mesma correção de `concluir()`) — sem isto o total
+    // nunca chegava a ser gravado no arquivo.
     const conducaoUsd = a.custoConducaoUsd ?? 0
-    const totalUsd = a.custoTotalUsd + conducaoUsd
+    const totalUsd = a.custoFasesUsd + conducaoUsd
+    a.custoTotalUsd = totalUsd
+    this.salvar(a)
+    this.avisar(null)
     this.apendar(
       a,
       `\n## Cancelada (${horaAgora()})\n\n${motivo.trim()}\n\n` +
-        `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
+        `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
     )
     this.marcarNoSession(a, false)
     const destino = this.arquivarPasta(a)
     return {
       ok: true,
-      mensagem: `atividade "${a.titulo}" cancelada — arquivada em ${destino}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}`
+      mensagem: `atividade "${a.titulo}" cancelada — arquivada em ${destino}\n\n**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}`,
+      custoFasesUsd: a.custoFasesUsd,
+      custoConducaoUsd: conducaoUsd,
+      custoTotalUsd: totalUsd
     }
   }
 }

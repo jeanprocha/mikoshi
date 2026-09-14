@@ -448,7 +448,14 @@ function main() {
         fasesTotal: fases.length,
         acrescentadas,
         retrabalho,
-        custoUsd: Number((a.custoTotalUsd || 0).toFixed(2)),
+        // G.25 §11 (rodada 4e, achado 2): `custoFasesUsd` é o nome certo
+        // agora (`custoTotalUsd` deixou de ser o custo das fases — só fica
+        // preenchido de verdade em `concluir()`/`cancelar()`, que uma
+        // atividade EM CURSO, o caso que o vigia lê, nunca alcança). Cai
+        // para o `custoTotalUsd` velho quando o arquivo é de antes desta
+        // rodada e ainda não tem `custoFasesUsd` — mesma migração de
+        // `atividades.ts#lerEstado`.
+        custoUsd: Number((typeof a.custoFasesUsd === 'number' ? a.custoFasesUsd : a.custoTotalUsd || 0).toFixed(2)),
         idadeMin
       }
       try {
