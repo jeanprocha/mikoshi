@@ -52,6 +52,12 @@
  *      critério.
  *  25. PLAN: `atende: nada` numa fase → `atende: []`, sem falta (fase de
  *      infraestrutura).
+ *  26. `/exec-spec` (G.28 §3 E5, src/main/index.ts): o literal `documento`
+ *      que `entregarAArquiteta` recebe — montado aqui com o MESMO espalhamento
+ *      condicional de `index.ts` (`...(resultado.criterios?.length ? {
+ *      criterios: resultado.criterios } : {})`) — leva `criterios` até a
+ *      Arquiteta quando a SPEC tem critérios numerados, e OMITE o campo
+ *      (não `criterios: []`) quando a SPEC não tem nenhum.
  *
  * Rode com `npm run test:documentos-aprovados`.
  */
@@ -487,6 +493,53 @@ console.log('\n25. PLAN: `atende: nada` numa fase → atende: [], sem falta (já
     ok(
       Array.isArray(r.fases[0].atende) && r.fases[0].atende.length === 0,
       `"atende: nada" vira [], veio ${JSON.stringify(r.fases[0].atende)}`
+    )
+  }
+}
+
+console.log(
+  '\n26. /exec-spec: o literal `documento` de index.ts leva `criterios` até a Arquiteta quando a SPEC os declara'
+)
+{
+  // Mesma montagem do bloco `comando.comando === 'exec-spec'` em
+  // src/main/index.ts — reproduzida aqui, não importada (é código inline
+  // dentro do handler do chat, sem export), para provar que o `resultado`
+  // do parser chega íntegro ao objeto entregue a `entregarAArquiteta`.
+  const montarDocumento = (resultado) => ({
+    titulo: resultado.titulo,
+    objetivo: resultado.objetivo,
+    corpo: resultado.corpo,
+    ...(resultado.criterios?.length ? { criterios: resultado.criterios } : {}),
+    ...(resultado.ambiente ? { ambiente: resultado.ambiente } : {}),
+    ...(resultado.branch ? { branch: resultado.branch } : {})
+  })
+
+  const specComCriterios = `# Título\n\n## Objetivo\nAlgum objetivo com texto suficiente aqui.\n\n## Como saber que ficou certo\n- C1: primeiro critério\n- C2: segundo critério\n`
+  const rComCriterios = interpretarSpecAprovada(specComCriterios)
+  ok(rComCriterios.ok === true, `SPEC com critérios parseia, veio ${JSON.stringify(rComCriterios.ok === false ? rComCriterios.faltas : rComCriterios.ok)}`)
+  if (rComCriterios.ok) {
+    const documento = montarDocumento(rComCriterios)
+    ok(
+      Array.isArray(documento.criterios) &&
+        documento.criterios.length === 2 &&
+        documento.criterios[0].id === 'C1' &&
+        documento.criterios[1].id === 'C2',
+      `documento.criterios é [C1, C2], veio ${JSON.stringify(documento.criterios)}`
+    )
+  }
+
+  const specSemComoSaberComLista = `# Título\n\n## Objetivo\nAlgum objetivo com texto suficiente aqui.\n\n## Como saber que ficou certo\nprosa solta, sem lista de critérios nenhuma aqui.\n`
+  const rSemCriterios = interpretarSpecAprovada(specSemComoSaberComLista)
+  ok(
+    rSemCriterios.ok === true,
+    `SPEC sem lista de critérios ainda parseia, veio ${JSON.stringify(rSemCriterios.ok === false ? rSemCriterios.faltas : rSemCriterios.ok)}`
+  )
+  if (rSemCriterios.ok) {
+    ok(rSemCriterios.criterios.length === 0, `parser devolve criterios: [], veio ${JSON.stringify(rSemCriterios.criterios)}`)
+    const documento = montarDocumento(rSemCriterios)
+    ok(
+      !('criterios' in documento),
+      `documento OMITE "criterios" (não manda [] vazio), veio ${JSON.stringify(Object.keys(documento))}`
     )
   }
 }

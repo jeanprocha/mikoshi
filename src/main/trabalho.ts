@@ -2105,7 +2105,14 @@ export class TrabalhoService {
      */
     extra?: {
       modo: 'exec-spec' | 'exec-plan'
-      documento: { titulo: string; objetivo: string; corpo: string; ambiente?: string; branch?: string }
+      documento: {
+        titulo: string
+        objetivo: string
+        corpo: string
+        criterios?: Array<{ id: string; texto: string }>
+        ambiente?: string
+        branch?: string
+      }
       fases?: Array<{ nome: string; instrucao: string; teste: string; depende: number[] }>
       testeFinal?: string
       criteriosAceite?: string

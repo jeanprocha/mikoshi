@@ -3971,6 +3971,7 @@ ${aviso.texto}`,
                     titulo: resultado.titulo,
                     objetivo: resultado.objetivo,
                     corpo: resultado.corpo,
+                    ...(resultado.criterios?.length ? { criterios: resultado.criterios } : {}),
                     ...(resultado.ambiente ? { ambiente: resultado.ambiente } : {}),
                     ...(resultado.branch ? { branch: resultado.branch } : {})
                   }
