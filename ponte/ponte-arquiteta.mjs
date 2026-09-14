@@ -35,6 +35,7 @@ import { createInterface } from 'readline'
 import { appendFileSync, existsSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
 import { join } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
+import { iniciarHistoriador } from './historiador.mjs'
 
 /**
  * G.15 (g), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: até aqui os arquivos
@@ -300,6 +301,16 @@ const FERRAMENTAS_DO_CICLO = [
   'executar_fases',
   'revisar_mudanca',
   'marcar_fase',
+  // G.25 §8 (R4b, mesma rodada): `consolidar` (git add nominal + commit, sem
+  // executor — alavanca 3) e `registrar_evidencia` (grava
+  // `<pasta>/evidencia-fase<N>.txt`, saída crua sem limite — alavanca 1) são
+  // ferramentas NOVAS do ciclo. Fechada por nome, como toda esta lista
+  // (§6.3 de docs/G8-MIKOSHI-SERVIDOR.md): sem entrar aqui, o SDK as
+  // registra no servidor MCP mas nunca as auto-aprova (`allowedTools`) —
+  // ficariam "sujeitas a permissão" sem ninguém para responder (§5.4.1 item
+  // 4, a mesma lição do `Agent`/`Task`, §6.7).
+  'consolidar',
+  'registrar_evidencia',
   'concluir_atividade',
   'cancelar_atividade'
 ]
@@ -434,8 +445,65 @@ const ARQUIVO_RECADO = join(SESSOES, `${chaveArg}.recado.json`)
  * O spread vem DEPOIS do carimbo de propósito: quem já traz `em` próprio (o
  * `pergunta`) continua vencendo, e o `tempoAteGateS` não muda de semântica.
  */
+/**
+ * G.25 §8, alavanca 2 (docs/G25-LENTIDAO-DA-ARQUITETA.md §8): o ouvinte de UM
+ * TIRO do gate do plano — armado por `main()` só enquanto a perna atual ainda
+ * está em Opus, e disparado bem aqui, dentro de `enviar()`, porque é
+ * `enviar()` quem vê TODO evento que sai da sessão, inclusive os que nascem
+ * dentro de `perguntar()` (é lá que o gate resolve).
+ *
+ * `tipo: 'gate-plano'` só tem UM emissor no contrato inteiro:
+ * `opts.perguntar({ tipo: 'gate-plano', ... })` dentro de `aprovar_plano`
+ * (`src/main/arquiteta.ts`) — nenhum outro `perguntar()` usa este tipo. Ouvir
+ * por ELE, em vez de inspecionar o formato do `resumo` de `event: 'atividade'`
+ * (que pertence a `atividades.ts`, território do R4b nesta mesma rodada),
+ * mantém a troca de modelo funcionando mesmo que a forma do resumo mude por
+ * baixo: o contrato do gate é desta ponte, não do lado de lá.
+ *
+ * `null` fora de uma perna que ainda pode trocar — nunca dispara duas vezes
+ * (a segunda vez que o gate aparecer aprovado, se é que aparece de novo, não
+ * há mais o que trocar).
+ */
+let ouvinteGatePlano = null
+
+/**
+ * G.25 §8, trilha de fundo (docs/G25-LENTIDAO-DA-ARQUITETA.md §7) — o
+ * segundo ouvinte geral de `enviar()`, armado por `main()` para alimentar o
+ * HISTORIADOR (`ponte/historiador.mjs`) nos três marcos que importam.
+ *
+ * Por que aqui e não no `for await` de `main()`: os eventos que marcam os
+ * três momentos (`atividade`, `fase-fim`) nascem DENTRO dos handlers de
+ * ferramenta do `arquiteta.bundle.mjs`, chamando `opts.emitir` (=`enviar`)
+ * diretamente — não passam pelo `for await` sobre `queryAtual`, que só vê
+ * `assistant`/`system`/`result` do PRÓPRIO SDK. `ferramenta-inicio`, por
+ * outro lado, nasce no `for await` — mas passa por aqui do MESMO jeito
+ * (`enviar()` é o único lugar que vê TODO evento, de qualquer origem), então
+ * um ouvinte só, aqui, cobre os dois casos sem duplicar a lógica em dois
+ * lugares.
+ */
+let ouvinteGeral = null
+
 function enviar(msg) {
   process.stdout.write(`${JSON.stringify({ em: new Date().toISOString(), ...msg })}\n`)
+  if (ouvinteGatePlano && msg.event === 'resposta' && msg.tipo === 'gate-plano' && msg.aprovado === true) {
+    const chamar = ouvinteGatePlano
+    ouvinteGatePlano = null
+    chamar()
+  }
+  if (ouvinteGeral) ouvinteGeral(msg)
+}
+
+/**
+ * G.25 §8, alavanca 2 — o modelo da condução DEPOIS do gate do plano
+ * aprovar: Sonnet 5 por padrão (gera ~2x mais rápido que Opus e custa um
+ * quinto, docs/G25-LENTIDAO-DA-ARQUITETA.md §6), sobrescrito por
+ * `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` para quem quiser medir outro sem mexer
+ * em código. Opus continua no plano (antes do gate) e no review final (sessão
+ * separada, aberta por `revisar_mudanca` → `rodarExecutor` em `arquiteta.ts`,
+ * que já fixa Opus e não é tocada aqui).
+ */
+export function modeloPosGate() {
+  return process.env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO || 'claude-sonnet-5'
 }
 
 let queryAtual = null
@@ -1027,6 +1095,77 @@ export async function main({
   // O reforço do item 3 (ver `criarRastreadorDeCompactacao`, acima).
   const rastreadorCompactacao = criarRastreadorDeCompactacao()
 
+  /**
+   * G.25 §8, trilha de fundo (`ponte/historiador.mjs`) — só existe no ciclo
+   * de verdade (não em `modo: 'consulta'`, que nunca abre atividade nenhuma:
+   * sem `iniciar_atividade`/`marcar_fase`/`revisar_mudanca`/
+   * `concluir_atividade`, os três marcos nunca disparariam, e construir o
+   * historiador ali seria trabalho para nada).
+   *
+   * `arquivoSessao` é o MESMO caminho que `copiarSessaoParaAtividade` já usa
+   * como origem (`join(SESSOES, \`${chaveArg}.jsonl\`)`) — é o próprio stdout
+   * desta ponte, redirecionado para arquivo por `rodar-arquiteta.sh`: o
+   * historiador lê de volta o que esta sessão acabou de escrever, o mesmo
+   * arquivo que o `tail -F` do Windows já segue.
+   */
+  const historiador =
+    modo === 'consulta'
+      ? null
+      : iniciarHistoriador({
+          pasta: null,
+          arquivoSessao: join(SESSOES, `${chaveArg}.jsonl`),
+          emitir: enviar
+        })
+
+  if (historiador) {
+    /**
+     * O ESTADO que este ouvinte precisa para os três marcos, mantido em
+     * fechamento (não em variável de módulo — não sobrevive além desta
+     * `main()`, e cada atividade nova recomeça do zero):
+     *
+     *  - `slugAtividade`: do evento `atividade` (`resumo.slug`,
+     *    `src/main/atividades.ts`) — a ÚNICA fonte, e por isso não trava a
+     *    `pasta` nem em `atividades/` nem em `backlog/`: `home`/`slug` vão
+     *    para o historiador, que resolve NA HORA (`pastaEfetiva`, ver o
+     *    comentário lá — é o que evita a corrida com o arquivamento).
+     *  - `tipoDeReviewEmCurso`: entre o `ferramenta-inicio` de
+     *    `revisar_mudanca` e o `fase-fim` que fecha aquela sessão — sem
+     *    `fase` no evento é sempre review (execução de fase SEMPRE leva
+     *    `fase`, `rodarExecutor` em `arquiteta.ts`), mas review de FASE e
+     *    review FINAL são o mesmo formato de evento; só o `tipo` do
+     *    `ferramenta-inicio` que os separa, e só o final vira marco (item 8
+     *    do contrato — o de fase é opcional, à régua do degrau).
+     */
+    let slugAtividade = null
+    let tipoDeReviewEmCurso = null
+    ouvinteGeral = (msg) => {
+      if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
+        slugAtividade = msg.resumo.slug
+        return
+      }
+      if (msg.event !== 'ferramenta-inicio' && msg.event !== 'fase-fim') return
+      if (msg.event === 'ferramenta-inicio' && msg.nome === 'marcar_fase') {
+        const numero = Number(msg.input?.numero)
+        if (Number.isFinite(numero)) {
+          historiador.aoMarco('fase', { numero, resultado: msg.input?.resultado, home, slug: slugAtividade })
+        }
+      } else if (msg.event === 'ferramenta-inicio' && msg.nome === 'revisar_mudanca') {
+        tipoDeReviewEmCurso = msg.input?.tipo === 'final' ? 'final' : 'fase'
+      } else if (msg.event === 'fase-fim' && msg.fase === undefined) {
+        if (tipoDeReviewEmCurso === 'final') historiador.aoMarco('review', { home, slug: slugAtividade })
+        tipoDeReviewEmCurso = null
+      } else if (
+        msg.event === 'ferramenta-inicio' &&
+        (msg.nome === 'concluir_atividade' || msg.nome === 'cancelar_atividade')
+      ) {
+        historiador.aoMarco(msg.nome === 'concluir_atividade' ? 'conclusao' : 'cancelamento', {
+          home,
+          slug: slugAtividade
+        })
+      }
+    }
+  }
+
   // ACUMULADOR DA ESTIMATIVA DE CONDUÇÃO (src/main/custos.ts) — somado a
   // cada mensagem `assistant` do turno, abaixo no `for await`. `modeloDoTurno`
   // vem do `system:init` (mesmo `msg.model` que já alimentava o evento
@@ -1114,133 +1253,239 @@ export async function main({
     return { behavior: 'deny', message: `Fora do papel da arquiteta: ${motivo}.` }
   }
 
-  queryAtual = queryFn({
-    prompt: pedido,
-    options: {
-      ...(modeloArg ? { model: modeloArg } : {}),
-      ...(systemPrompt ? { systemPrompt } : {}),
-      // G.22 (fase 4/5): `github`/`railway` entram aqui SEM `env` nenhum — os
-      // wrappers (`ponte/integracoes/mcp-github.sh`/`mcp-railway.sh`) leem o
-      // `.env` da conta sozinhos; nenhum token passa pelo `mcpServers` do SDK
-      // (que vira argv/`--mcp-config` do processo, legível por `ps`).
-      mcpServers: { arquiteta: servidor, ...(planoAcessos ? planoAcessos.mcpServers : {}) },
-      // Item 19 (ver o comentário de `JANELA_AUTOCOMPACT_ARQUITETA`, no topo
-      // do arquivo, para a conta): liga a poda automática do SDK.
-      settings: configCompactacao(),
-      // A porta ZERO, e a única que fecha de verdade: `tools: []` esvazia o
-      // conjunto BASE de embutidas — nenhuma nasce, então não há o que negar
-      // depois. As ferramentas de `mcpServers` não passam por aqui e
-      // continuam inteiras; é o próprio SDK que separa as duas listas.
-      //
-      // Ela existe porque `allowedTools` NÃO é uma cerca: é uma lista de
-      // auto-aprovação. Ferramenta de fora dela não fica proibida, fica
-      // "sujeita a permissão" — e no caso do `Agent` essa permissão foi
-      // concedida sem passar pelo `canUseTool`, que é como a arquiteta abriu
-      // subagente duas vezes num turno de 2026-08-31 (§6.7).
-      tools: [],
-      // Cinto além do suspensório: se um dia `tools` mudar de semântica ou uma
-      // embutida voltar por outro caminho (preset, skill, herança de sessão
-      // retomada), estes dois nomes continuam removidos do contexto do modelo.
-      // G.20 §4: em modo consulta, o ciclo inteiro entra aqui TAMBÉM — mesmo
-      // cinto e suspensório de sempre: `allowedTools`/`canUseTool` já negam
-      // (a segunda e a terceira porta), `disallowedTools` é a primeira. G.20
-      // §7: em consulta GERAL as três de leitura entram junto (nenhuma MCP
-      // sobra — `permitidas` já está vazia, `ferramentasPermitidas` acima).
-      // G.22 (fase 4/5): `planoAcessos.negadas` some ao final dos dois ramos
-      // — as sempre-negadas de conta (§2.5 item 5) e o que a ficha não
-      // liberou neste nível, valendo nos dois modos (consulta e ciclo).
-      disallowedTools: [
-        ...(modo === 'consulta'
-          ? [
-              ...subagentes,
-              ...(ehGeral ? [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO] : FERRAMENTAS_DO_CICLO).map(
-                (n) => `mcp__arquiteta__${n}`
-              )
-            ]
-          : subagentes),
-        ...(planoAcessos ? planoAcessos.negadas : [])
-      ],
-      allowedTools: permitidas,
-      permissionMode: 'default',
-      canUseTool,
-      // G.20 §4: teto de turnos só na consulta — é pergunta e resposta, não
-      // uma condução que pode legitimamente levar horas (o modo de sempre
-      // não tem teto nenhum, de propósito).
-      ...(modo === 'consulta' ? { maxTurns: 12 } : {}),
-      ...(sessaoArg ? { resume: sessaoArg } : {})
-    }
-  })
+  /**
+   * G.25 §8, alavanca 2 — a condução muda de modelo NO MEIO da mesma
+   * atividade: Opus até o gate do plano aprovar, Sonnet 5 (`modeloPosGate()`)
+   * dali em diante. O SDK não troca modelo DENTRO de um `query()` em curso
+   * (`options.model` só vale na abertura da sessão) — a troca é FECHAR a
+   * query atual (`queryAtual.interrupt()`) e abrir outra com `resume` no
+   * MESMO `sessionId` e o novo `model`, a mesma mecânica que já existia aqui
+   * para reconectar uma sessão morta (`resume: sessaoArg`, o que este loop
+   * generaliza), só que disparada de DENTRO do próprio processo — sem
+   * depender do lado Windows relançar nada (`trabalho.ts` não é território
+   * desta rodada, e hoje ele nunca passa um `sessaoArg` de verdade: os dois
+   * `argumentos: [chave, modelo, '']` de `entregarAArquiteta`/
+   * `consultarArquiteta` mandam sessão vazia sempre — a troca em pleno voo
+   * tinha que viver 100% aqui, ou não aconteceria).
+   *
+   * `modo === 'exec-plan'` (G.21): o plano já chega APROVADO — não há gate
+   * para esperar (`aprovar_plano` volta aprovado na hora, via
+   * `respostaPrevia`), então a sessão nasce DIRETO no modelo pós-gate, sem
+   * jamais interromper nada. Nos outros modos (hand-off normal e
+   * `exec-spec`), a primeira perna roda no `modeloArg` de sempre (Opus) e
+   * troca UMA vez, no instante em que `enviar()` (topo do arquivo) detecta o
+   * gate aprovado e chama `ouvinteGatePlano`.
+   *
+   * Cada iteração deste `for` é uma PERNA: uma chamada a `queryFn`, um
+   * `for await` até o fim (natural ou por interrupção). Duas pernas no
+   * caminho normal (Opus → Sonnet), uma só no exec-plan e no caminho sem
+   * gate nenhum (consulta).
+   */
+  const jaNasceNoModeloPosGate = modo === 'exec-plan'
+  let modeloCorrente = jaNasceNoModeloPosGate ? modeloPosGate() : modeloArg || undefined
+  let promptCorrente = pedido
+  let resumeCorrente = sessaoArg || undefined
+  let jaTrocouModelo = jaNasceNoModeloPosGate
 
   let sessionId = sessaoArg || null
+  // SOMADO por perna, não substituído: `total_cost_usd` de uma sessão
+  // RETOMADA (`resume`) começa do zero de novo (documentado no SDK — "resumed
+  // sessions start fresh") — se a troca de modelo abrir uma segunda perna, o
+  // custo da primeira (a perna em Opus) só sobrevive se for somado aqui ANTES
+  // de a segunda sobrescrever. Sem isto, `turno-fim` mentiria pra baixo toda
+  // vez que a troca acontecesse.
   let custoUsd = 0
   let resultadoTexto = ''
   let subtype = 'success'
 
-  for await (const msg of queryAtual) {
-    if (msg.type === 'system' && msg.subtype === 'init') {
-      sessionId = msg.session_id
-      sessaoAtual = sessionId
-      modeloDoTurno = msg.model
-      enviar({ event: 'sessao', sessionId, modelo: msg.model })
-    } else if (msg.type === 'assistant') {
-      // ACUMULA o `usage` de CADA mensagem — não substitui: o SDK manda o
-      // uso da chamada de API que gerou ESTA mensagem, não um total corrido,
-      // e uma condução de várias idas e voltas faz várias chamadas no mesmo
-      // turno (ver `custos.ts` para por que isto precisa existir).
-      const uso = msg.message?.usage
-      if (uso) {
-        usoAcumulado.input_tokens += uso.input_tokens ?? 0
-        usoAcumulado.output_tokens += uso.output_tokens ?? 0
-        usoAcumulado.cache_creation_input_tokens += uso.cache_creation_input_tokens ?? 0
-        usoAcumulado.cache_read_input_tokens += uso.cache_read_input_tokens ?? 0
+  for (;;) {
+    let trocaPendente = false
+    if (!jaTrocouModelo) {
+      ouvinteGatePlano = () => {
+        trocaPendente = true
       }
-      // G.24 §3.E: cada bloco de texto ganha `tipo` (`classificarTexto`,
-      // acima) ANTES de sair — o `contexto` é o próximo `tool_use` do MESMO
-      // `content[]` (a mensagem inteira deste turno do modelo), o "junto
-      // de/antes de" do doc. `conteudo` é lido uma vez fora do loop (não
-      // `msg.message?.content` de novo a cada iteração) só por clareza — o
-      // valor não muda no meio do `for`.
-      const conteudo = msg.message?.content ?? []
-      for (let i = 0; i < conteudo.length; i++) {
-        const bloco = conteudo[i]
-        if (bloco.type === 'text' && bloco.text) {
-          const ferramentaAcompanhante = conteudo
-            .slice(i)
-            .find((b) => b.type === 'tool_use')
-          const contexto = ferramentaAcompanhante
-            ? { ferramenta: ferramentaAcompanhante.name, input: ferramentaAcompanhante.input }
-            : null
-          enviar({ event: 'texto', texto: bloco.text, tipo: classificarTexto(bloco.text, contexto) })
-        } else if (bloco.type === 'tool_use')
-          enviar({
-            event: 'ferramenta-inicio',
-            toolUseId: bloco.id,
-            nome: bloco.name,
-            input: bloco.input
-          })
-      }
-    } else if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
-      // Item 19: até esta mudança, `handle()` — aqui, este `for await` —
-      // ignorava qualquer `subtype` de sistema que não fosse `'init'`. Se o
-      // SDK já compactasse sozinho por algum default, nada disto teria
-      // aparecido no log. `traduzirContextoPodado`/`criarRastreadorDeCompactacao`
-      // estão no topo do arquivo, puros, para o teste seco conferir sem
-      // montar sessão nenhuma.
-      const { evento, alerta } = traduzirContextoPodado(msg.compact_metadata)
-      enviar(evento)
-      if (alerta) enviar(alerta)
-      rastreadorCompactacao.marcarSeResumiuTudo(alerta)
-    } else if (msg.type === 'result') {
-      subtype = msg.subtype
-      resultadoTexto =
-        msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
-      custoUsd = msg.total_cost_usd ?? 0
-      sessionId = msg.session_id ?? sessionId
     }
+
+    queryAtual = queryFn({
+      prompt: promptCorrente,
+      options: {
+        ...(modeloCorrente ? { model: modeloCorrente } : {}),
+        ...(systemPrompt ? { systemPrompt } : {}),
+        // G.22 (fase 4/5): `github`/`railway` entram aqui SEM `env` nenhum — os
+        // wrappers (`ponte/integracoes/mcp-github.sh`/`mcp-railway.sh`) leem o
+        // `.env` da conta sozinhos; nenhum token passa pelo `mcpServers` do SDK
+        // (que vira argv/`--mcp-config` do processo, legível por `ps`).
+        mcpServers: { arquiteta: servidor, ...(planoAcessos ? planoAcessos.mcpServers : {}) },
+        // Item 19 (ver o comentário de `JANELA_AUTOCOMPACT_ARQUITETA`, no topo
+        // do arquivo, para a conta): liga a poda automática do SDK.
+        settings: configCompactacao(),
+        // A porta ZERO, e a única que fecha de verdade: `tools: []` esvazia o
+        // conjunto BASE de embutidas — nenhuma nasce, então não há o que negar
+        // depois. As ferramentas de `mcpServers` não passam por aqui e
+        // continuam inteiras; é o próprio SDK que separa as duas listas.
+        //
+        // Ela existe porque `allowedTools` NÃO é uma cerca: é uma lista de
+        // auto-aprovação. Ferramenta de fora dela não fica proibida, fica
+        // "sujeita a permissão" — e no caso do `Agent` essa permissão foi
+        // concedida sem passar pelo `canUseTool`, que é como a arquiteta abriu
+        // subagente duas vezes num turno de 2026-08-31 (§6.7).
+        tools: [],
+        // Cinto além do suspensório: se um dia `tools` mudar de semântica ou uma
+        // embutida voltar por outro caminho (preset, skill, herança de sessão
+        // retomada), estes dois nomes continuam removidos do contexto do modelo.
+        // G.20 §4: em modo consulta, o ciclo inteiro entra aqui TAMBÉM — mesmo
+        // cinto e suspensório de sempre: `allowedTools`/`canUseTool` já negam
+        // (a segunda e a terceira porta), `disallowedTools` é a primeira. G.20
+        // §7: em consulta GERAL as três de leitura entram junto (nenhuma MCP
+        // sobra — `permitidas` já está vazia, `ferramentasPermitidas` acima).
+        // G.22 (fase 4/5): `planoAcessos.negadas` some ao final dos dois ramos
+        // — as sempre-negadas de conta (§2.5 item 5) e o que a ficha não
+        // liberou neste nível, valendo nos dois modos (consulta e ciclo).
+        disallowedTools: [
+          ...(modo === 'consulta'
+            ? [
+                ...subagentes,
+                ...(ehGeral ? [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO] : FERRAMENTAS_DO_CICLO).map(
+                  (n) => `mcp__arquiteta__${n}`
+                )
+              ]
+            : subagentes),
+          ...(planoAcessos ? planoAcessos.negadas : [])
+        ],
+        allowedTools: permitidas,
+        permissionMode: 'default',
+        canUseTool,
+        // G.20 §4: teto de turnos só na consulta — é pergunta e resposta, não
+        // uma condução que pode legitimamente levar horas (o modo de sempre
+        // não tem teto nenhum, de propósito).
+        ...(modo === 'consulta' ? { maxTurns: 12 } : {}),
+        ...(resumeCorrente ? { resume: resumeCorrente } : {})
+      }
+    })
+
+    let trocouNestaPerna = false
+
+    try {
+      for await (const msg of queryAtual) {
+        if (msg.type === 'system' && msg.subtype === 'init') {
+          sessionId = msg.session_id
+          sessaoAtual = sessionId
+          modeloDoTurno = msg.model
+          enviar({ event: 'sessao', sessionId, modelo: msg.model })
+        } else if (msg.type === 'assistant') {
+          // ACUMULA o `usage` de CADA mensagem — não substitui: o SDK manda o
+          // uso da chamada de API que gerou ESTA mensagem, não um total corrido,
+          // e uma condução de várias idas e voltas faz várias chamadas no mesmo
+          // turno (ver `custos.ts` para por que isto precisa existir).
+          const uso = msg.message?.usage
+          if (uso) {
+            usoAcumulado.input_tokens += uso.input_tokens ?? 0
+            usoAcumulado.output_tokens += uso.output_tokens ?? 0
+            usoAcumulado.cache_creation_input_tokens += uso.cache_creation_input_tokens ?? 0
+            usoAcumulado.cache_read_input_tokens += uso.cache_read_input_tokens ?? 0
+          }
+          // G.24 §3.E: cada bloco de texto ganha `tipo` (`classificarTexto`,
+          // acima) ANTES de sair — o `contexto` é o próximo `tool_use` do MESMO
+          // `content[]` (a mensagem inteira deste turno do modelo), o "junto
+          // de/antes de" do doc. `conteudo` é lido uma vez fora do loop (não
+          // `msg.message?.content` de novo a cada iteração) só por clareza — o
+          // valor não muda no meio do `for`.
+          const conteudo = msg.message?.content ?? []
+          for (let i = 0; i < conteudo.length; i++) {
+            const bloco = conteudo[i]
+            if (bloco.type === 'text' && bloco.text) {
+              const ferramentaAcompanhante = conteudo
+                .slice(i)
+                .find((b) => b.type === 'tool_use')
+              const contexto = ferramentaAcompanhante
+                ? { ferramenta: ferramentaAcompanhante.name, input: ferramentaAcompanhante.input }
+                : null
+              enviar({ event: 'texto', texto: bloco.text, tipo: classificarTexto(bloco.text, contexto) })
+            } else if (bloco.type === 'tool_use')
+              enviar({
+                event: 'ferramenta-inicio',
+                toolUseId: bloco.id,
+                nome: bloco.name,
+                input: bloco.input
+              })
+          }
+        } else if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
+          // Item 19: até esta mudança, `handle()` — aqui, este `for await` —
+          // ignorava qualquer `subtype` de sistema que não fosse `'init'`. Se o
+          // SDK já compactasse sozinho por algum default, nada disto teria
+          // aparecido no log. `traduzirContextoPodado`/`criarRastreadorDeCompactacao`
+          // estão no topo do arquivo, puros, para o teste seco conferir sem
+          // montar sessão nenhuma.
+          const { evento, alerta } = traduzirContextoPodado(msg.compact_metadata)
+          enviar(evento)
+          if (alerta) enviar(alerta)
+          rastreadorCompactacao.marcarSeResumiuTudo(alerta)
+        } else if (msg.type === 'result') {
+          subtype = msg.subtype
+          resultadoTexto =
+            msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
+          custoUsd += msg.total_cost_usd ?? 0
+          sessionId = msg.session_id ?? sessionId
+        }
+
+        // G.25 §8: checado a CADA mensagem — é a primeira oportunidade depois
+        // que `perguntar()` resolveu o gate aprovado, na mesma régua de
+        // `recadoPendente` (checa a cada retorno de ferramenta, não espera um
+        // ponto "melhor" que pode nunca vir).
+        if (trocaPendente && !jaTrocouModelo) {
+          trocaPendente = false
+          ouvinteGatePlano = null
+          jaTrocouModelo = true
+          trocouNestaPerna = true
+          enviar({ event: 'modelo', modelo: modeloPosGate(), motivo: 'pos-gate' })
+          // Não damos `break` aqui: o `interrupt()` pode fazer o SDK terminar
+          // a query de duas formas (um `result` final com `subtype:
+          // 'interrupt'`, OU o `for await` lançando) — deixamos o PRÓPRIO
+          // `for await` drenar, é dali que `custoUsd`/`subtype`/
+          // `resultadoTexto` desta perna saem certos, sem duplicar a lógica.
+          await queryAtual.interrupt()
+        }
+      }
+    } catch (err) {
+      ouvinteGatePlano = null
+      if (trocouNestaPerna) {
+        // O `interrupt()` para trocar de modelo derrubou o `for await` em vez
+        // de fechar com um `result` — ESPERADO (é a mesma forma que o
+        // interromper do Jean já pode tomar, ver `foiInterrompido` no `catch`
+        // de fora de `main()`): não é erro da atividade, é o custo de reabrir
+        // a query noutro modelo. Loga por auditoria e segue para a perna
+        // seguinte.
+        enviar({
+          event: 'modelo-troca-aviso',
+          mensagem: `sessão interrompida para trocar para ${modeloPosGate()} — retomando com resume: ${String(err?.message || err)}`
+        })
+      } else {
+        throw err // erro de verdade, ou o interromper do Jean — o catch de fora cuida
+      }
+    }
+    ouvinteGatePlano = null
+
+    if (trocouNestaPerna && !foiInterrompido) {
+      // O Jean não pediu para parar no meio da troca — reabre com o mesmo
+      // sessionId (retomada, não fork: sem `forkSession`) e o modelo pós-gate.
+      // O prompt novo NÃO é o pedido original de novo (isso pareceria um
+      // pedido NOVO para quem lê a sessão retomada) — é só a instrução de
+      // continuar.
+      modeloCorrente = modeloPosGate()
+      promptCorrente =
+        'A sessão foi retomada em outro modelo — não é um pedido novo, é a MESMA atividade, só que a ' +
+        'condução passou a rodar num modelo diferente depois do gate do plano aprovar. Continue ' +
+        'exatamente de onde parou, sem repetir nada que já foi feito e sem recomeçar a conversa.'
+      resumeCorrente = sessionId
+      continue
+    }
+
+    break
   }
 
-  // `custoUsd` AQUI é o REAL — `total_cost_usd` do `result`, único ponto do
-  // SDK que o entrega. NÃO trocamos este evento pela estimativa: `turno-fim`
+  // `custoUsd` AQUI é o REAL — a soma dos `total_cost_usd` de CADA perna
+  // (ver o comentário da declaração, acima, para por que soma em vez de
+  // substituir). NÃO trocamos este evento pela estimativa: `turno-fim`
   // continua sendo o número exato de sempre, porque é dele que o histórico
   // de custo já existente depende. A estimativa de `usoAcumulado` (acima) é
   // OUTRO número, vivo, lido por `estado_da_atividade` DURANTE o turno — os
@@ -1250,5 +1495,12 @@ export async function main({
   // custos.ts). A divergência é informação para calibrar a tabela, não
   // defeito para caçar aqui.
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
+  // Espera a fila do historiador esvaziar (teto de 60s, `fechar()` em
+  // `ponte/historiador.mjs`) ANTES do `processo-fim` que `rodar-arquiteta.sh`
+  // escreve depois deste processo sair — sem isto, a última seção (a
+  // "História da atividade", se a atividade concluiu/cancelou agora) corre
+  // risco de nunca ser escrita: `sair(0)` mata o processo, e uma promise
+  // pendente não sobrevive a `process.exit()`.
+  if (historiador) await historiador.fechar()
   sair(0)
 }

@@ -1,12 +1,14 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
-import { cpSync, existsSync, readFileSync, rmSync } from 'fs'
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createInterface } from 'readline'
-import { join } from 'path'
+import { join, resolve, sep } from 'path'
+import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
   AtividadeService,
   ehMarcadorDeIndefinicao,
+  ehSecaoHistoriaDaAtividade,
   type Atividade,
   type Fase,
   type ProjetoDaArquiteta
@@ -122,6 +124,112 @@ const DESCRICAO_FRASE_PARA_O_JEAN =
  * escrever nesses campos — cortar deixa de ser o caminho comum.
  */
 const LIMITE_BLOCO_AVISO = 1600
+
+/**
+ * G.25 §8 (docs/G25-LENTIDAO-DA-ARQUITETA.md §3 alavanca 1, "escrever para
+ * máquina, não para leitor"): os TETOS de cada campo de ESCRITA da arquiteta
+ * nas ferramentas do ciclo — a alavanca 1 da lentidão medida em 2026-09-13.
+ *
+ * O ACHADO que pediu isto: numa atividade de 32,7 minutos, a Arquiteta gerou
+ * 126 mil caracteres de saída — `acrescentar_fase.motivo` até 6.600
+ * caracteres (10 chamadas), `marcar_fase` (veredito em prosa) até 2.100 (13
+ * chamadas), `registrar_atividade` até 6.800 (4 chamadas, a história e o
+ * review escritas em prosa longa), `concluir_atividade` 3.800 × 3 (as duas
+ * primeiras FALHARAM — ver o comentário de `concluir_atividade`, mais
+ * abaixo, sobre por quê). A velocidade de geração do modelo (50-70
+ * tokens/s) explica sozinha 9 a 12 dos ~15 minutos de condução.
+ *
+ * Cada limite abaixo virou o `.max()` do campo correspondente — não uma
+ * recomendação na descrição, porque prosa se esquece e campo não (a mesma
+ * lei que já vale para `teste`/`achados`/`consolidacao` nesta arquiteta). A
+ * mensagem de recusa é sempre "campo + quantos caracteres vieram + o limite
+ * + o que fazer" (`recusaDeLimite`, abaixo) — nunca "refaça", porque o que
+ * já foi escrito continua valendo, só precisa ser dividido ou movido para um
+ * arquivo.
+ */
+const LIMITE_VEREDITO_FASE = 200
+const LIMITE_MOTIVO_FASE = 300
+const LIMITE_INSTRUCAO_FASE = 800
+const LIMITE_TESTE_FASE = 300
+const LIMITE_SECAO_REGISTRO = 1500
+const LIMITE_HISTORIA_ATIVIDADE = 3000
+const LIMITE_RESULTADO_CONCLUSAO = 1200
+
+/**
+ * A recusa REPARADORA de um limite de escrita (G.25 §8 alavanca 5, "a
+ * ferramenta que recusa deve dizer exatamente o que corrigir"): uma frase
+ * só, com o CAMPO, quantos caracteres vieram (lido do próprio valor que
+ * falhou, não um número fixo no texto), o LIMITE e a AÇÃO — nunca "refaça
+ * tudo".
+ *
+ * Vira o segundo argumento de `.max()` no schema zod do campo — o SDK MCP
+ * (`@modelcontextprotocol/sdk`, `validateToolInput`) formata cada issue como
+ * `"<mensagem> at <campo>"` e devolve isso à arquiteta ANTES de a chamada
+ * chegar ao handler da ferramenta (medido lendo
+ * `node_modules/@modelcontextprotocol/sdk/dist/cjs/server/{mcp,zod-compat}.js`
+ * — é esta camada, não o handler, que hoje recusa em silêncio genérico
+ * "String must contain at most N character(s)" sem dizer o que fazer, e é a
+ * causa mais provável das duas recusas seguidas de `concluir_atividade` em
+ * 2026-09-13, ver o comentário lá).
+ */
+function recusaDeLimite(
+  campo: string,
+  limite: number,
+  comoConsertar: string
+): { error: (issue: { input?: unknown }) => string } {
+  return {
+    error: (issue) => {
+      const n = typeof issue.input === 'string' ? issue.input.length : '?'
+      return `"${campo}" com ${n} caracteres; o limite é ${limite} — ${comoConsertar}`
+    }
+  }
+}
+
+/** Irmã de `recusaDeLimite`, para o `.min()` — mesmo formato, mesma razão. */
+function recusaDeMinimo(
+  campo: string,
+  minimo: number,
+  comoConsertar: string
+): { error: (issue: { input?: unknown }) => string } {
+  return {
+    error: (issue) => {
+      const n = typeof issue.input === 'string' ? issue.input.length : 0
+      return `"${campo}" com ${n} caracteres; o mínimo é ${minimo} — ${comoConsertar}`
+    }
+  }
+}
+
+/**
+ * O campo `fraseParaOJean`, repetido IGUAL em quatro ferramentas
+ * (`aprovar_plano`, `perguntar_ao_jean`, `concluir_atividade`,
+ * `cancelar_atividade`) — mesmo texto único de sempre (ver
+ * `DESCRICAO_FRASE_PARA_O_JEAN`), agora com as DUAS pontas (min/max)
+ * reparadoras: G.25 §8 alavanca 5, provável causa mais direta das recusas
+ * silenciosas de `concluir_atividade` em 2026-09-13 — 240 é um teto apertado
+ * para "uma ou duas frases" e fácil de estourar escrevendo em prosa, e sem
+ * mensagem própria a recusa chegava como erro genérico de zod, sem dizer
+ * qual campo, antes mesmo do handler rodar (ver o comentário de
+ * `recusaDeLimite`).
+ */
+const campoFraseParaOJean = z
+  .string()
+  .min(
+    15,
+    recusaDeMinimo(
+      'fraseParaOJean',
+      15,
+      'curta demais para o Jean entender o que está acontecendo — escreva uma frase completa.'
+    )
+  )
+  .max(
+    240,
+    recusaDeLimite(
+      'fraseParaOJean',
+      240,
+      'é a frase FALADA em voz alta, não o resumo — encurte para uma ou duas frases.'
+    )
+  )
+  .describe(DESCRICAO_FRASE_PARA_O_JEAN)
 
 export type Pergunta = {
   /** `gate-plano` é o ok do Jean sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
@@ -670,12 +778,17 @@ function rodarExecutor(
 }
 
 /**
- * Comando cru de leitura (ou de teste, G23 §2) na máquina do projeto — a
- * evidência que a arquiteta colhe entre fases. `timeoutMs` default é o de
- * leitura; `observar_projeto` manda `OBSERVAR_TESTE_TIMEOUT_MS` quando o
- * comando é de teste, porque uma suíte de verdade não cabe em 60s.
+ * Comando cru de leitura (ou de teste, G23 §2) na máquina do projeto —
+ * devolve a saída E o código de saída. `observar` (abaixo) é a maioria dos
+ * chamadores, que só querem o texto; `executar_fase` (G.25 §8 alavanca 6)
+ * precisa do código também, para dizer "saiu 0" ou "saiu 1" sem a arquiteta
+ * ter que reler a saída procurando.
  */
-function observar(pasta: string, comando: string, timeoutMs: number = OBSERVAR_TIMEOUT_MS): Promise<string> {
+function executarBruto(
+  pasta: string,
+  comando: string,
+  timeoutMs: number
+): Promise<{ saida: string; codigo: number }> {
   return new Promise((resolvePromise) => {
     execFile(
       '/bin/sh',
@@ -683,10 +796,52 @@ function observar(pasta: string, comando: string, timeoutMs: number = OBSERVAR_T
       { cwd: pasta, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
       (err, stdout, stderr) => {
         const saida = `${stdout}${stderr}`.trim()
-        resolvePromise(saida || (err ? String(err) : '(sem saída)'))
+        const codigo = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0
+        resolvePromise({ saida: saida || (err ? String(err) : '(sem saída)'), codigo })
       }
     )
   })
+}
+
+/**
+ * Comando cru de leitura (ou de teste, G23 §2) na máquina do projeto — a
+ * evidência que a arquiteta colhe entre fases. `timeoutMs` default é o de
+ * leitura; `observar_projeto` manda `OBSERVAR_TESTE_TIMEOUT_MS` quando o
+ * comando é de teste, porque uma suíte de verdade não cabe em 60s.
+ */
+function observar(pasta: string, comando: string, timeoutMs: number = OBSERVAR_TIMEOUT_MS): Promise<string> {
+  return executarBruto(pasta, comando, timeoutMs).then((r) => r.saida)
+}
+
+/**
+ * O primeiro comando entre crases do campo `teste` de uma fase que
+ * `ehComandoDeTeste` aceita (G.25 §8 alavanca 6) — é o que `executar_fase`
+ * roda sozinha ao voltar do executor, para a saída chegar junto com o
+ * relato em vez de a arquiteta ter que pedir `observar_projeto` de novo.
+ * `null` quando nenhum trecho entre crases é um comando de teste reconhecido
+ * (a fase pode ter escrito o teste em prosa, sem comando — legítimo, e a
+ * ferramenta diz isso em vez de inventar um comando).
+ */
+function extrairComandoDeTeste(teste: string, extras: readonly string[]): string | null {
+  const candidatos = [...teste.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())
+  return candidatos.find((c) => c && ehComandoDeTeste(c, extras)) ?? null
+}
+
+/**
+ * A fase que rodou IMEDIATAMENTE ANTES de `numeroAtual`, na ordem do array
+ * (não a ordem numérica — `Fase.numero` é identidade, não posição, ver o
+ * comentário do campo em atividades.ts) — e já concluída (`ok`). É o
+ * candidato a "sessão anterior" que `executar_fase` considera retomar (G.25
+ * §8 alavanca 5): só o array respeita a ordem em que as fases de fato
+ * rodaram, incluindo as que `acrescentar_fase` inseriu no meio.
+ */
+function faseImediatamenteAnterior(atividade: Atividade, numeroAtual: number): Fase | undefined {
+  const indice = atividade.fases.findIndex((f) => f.numero === numeroAtual)
+  if (indice <= 0) return undefined
+  for (let i = indice - 1; i >= 0; i--) {
+    if (atividade.fases[i].estado === 'ok') return atividade.fases[i]
+  }
+  return undefined
 }
 
 /** Aspas simples para `/bin/sh` — o caminho vem do modelo e não pode virar comando. */
@@ -762,6 +917,40 @@ function git(pasta: string, args: string[]): { ok: boolean; saida: string } {
     const e = err as { stdout?: string; stderr?: string }
     return { ok: false, saida: `${String(e?.stdout ?? '')}${String(e?.stderr ?? '')}`.trim() }
   }
+}
+
+/**
+ * Os caminhos que `git status --porcelain` mostra modificados na pasta — o
+ * que `consolidar` (G.25 §8 alavanca 3) adiciona quando a arquiteta não
+ * passa `arquivos` explicitamente. Cada linha do porcelain é `XY caminho`,
+ * ou `XY origem -> destino` num rename (fica o destino); aspas que o git
+ * põe em volta de um caminho com espaço/caractere especial são removidas.
+ */
+function arquivosModificados(pasta: string): string[] {
+  const r = git(pasta, ['status', '--porcelain'])
+  if (!r.ok || !r.saida) return []
+  return r.saida
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter(Boolean)
+    .map((l) => {
+      const semStatus = l.slice(2).trim()
+      const seta = semStatus.indexOf(' -> ')
+      const caminho = seta === -1 ? semStatus : semStatus.slice(seta + 4)
+      return caminho.replace(/^"|"$/g, '')
+    })
+    .filter(Boolean)
+}
+
+/**
+ * `true` quando `caminho` (relativo à pasta do projeto, como a arquiteta
+ * escreveu) resolve para DENTRO de `pasta` — a trava de `consolidar` contra
+ * `arquivos` que tentam escapar do projeto (`../`, caminho absoluto de outro
+ * lugar).
+ */
+function dentroDaPasta(pasta: string, caminho: string): boolean {
+  const resolvido = resolve(pasta, caminho)
+  return resolvido === pasta || resolvido.startsWith(pasta + sep)
 }
 
 /**
@@ -1459,15 +1648,38 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_atividade',
-        'Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; o resto vai para o historico.md.',
+        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta.`,
         {
           secao: z
             .string()
             .min(2)
-            .describe('Nome da seção, ex.: "SPEC", "Plano — teste final", "Decisão".'),
-          texto: z.string().min(1).describe('O texto em si, já redigido por você.')
+            .describe(
+              'Nome da seção, ex.: "SPEC", "Plano — teste final", "Decisão", ou "História da atividade" (só uma vez, no fim — o resto do historico.md é o historiador).'
+            ),
+          texto: z
+            .string()
+            .min(1)
+            .max(
+              LIMITE_HISTORIA_ATIVIDADE,
+              recusaDeLimite(
+                'texto',
+                LIMITE_HISTORIA_ATIVIDADE,
+                'mesmo a seção "História da atividade" (a maior permitida) tem este teto — divida em duas chamadas, com seções de nome diferente.'
+              )
+            )
+            .describe(
+              `O texto em si, já redigido por você — para MÁQUINA que vai reler, não para narrar o processo: até ${LIMITE_SECAO_REGISTRO} caracteres numa seção comum, até ${LIMITE_HISTORIA_ATIVIDADE} só na seção "História da atividade" (o teto maior, e só uma vez).`
+            )
         },
         async ({ secao, texto: corpo }) => {
+          const limiteDestaSecao = ehSecaoHistoriaDaAtividade(secao)
+            ? LIMITE_HISTORIA_ATIVIDADE
+            : LIMITE_SECAO_REGISTRO
+          if (corpo.length > limiteDestaSecao) {
+            return erro(
+              `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — resuma, e o que não couber registre numa chamada nova com outra seção, de nome diferente.`
+            )
+          }
           const r = atividades.registrar(secao, corpo)
           if (!r.ok) return erro(r.mensagem)
           const resultado = texto(r.mensagem)
@@ -1551,14 +1763,30 @@ export function criarFerramentasArquiteta(
                 instrucao: z
                   .string()
                   .min(10)
+                  .max(
+                    LIMITE_INSTRUCAO_FASE,
+                    recusaDeLimite(
+                      'fases[].instrucao',
+                      LIMITE_INSTRUCAO_FASE,
+                      'a instrução é o QUE fazer e COMO entregar, não uma explicação — corte para o essencial, e o porquê vai em "motivo".'
+                    )
+                  )
                   .describe(
-                    'Instrução completa e atômica para o executor — o QUE fazer e COMO entregar.'
+                    `Instrução completa e atômica para o executor — o QUE fazer e COMO entregar, até ${LIMITE_INSTRUCAO_FASE} caracteres.`
                   ),
                 teste: z
                   .string()
                   .min(10)
+                  .max(
+                    LIMITE_TESTE_FASE,
+                    recusaDeLimite(
+                      'fases[].teste',
+                      LIMITE_TESTE_FASE,
+                      'o teste é o comando (entre crases) e o critério de passou/falhou, não prosa — resuma.'
+                    )
+                  )
                   .describe(
-                    'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou.'
+                    `COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou, até ${LIMITE_TESTE_FASE} caracteres. Escreva o comando ENTRE CRASES (ex.: \`node testar.mjs\`) — executar_fase roda esse comando sozinha ao fim da fase e devolve a saída junto com o relato do executor.`
                   ),
                 depende: z
                   .array(z.number().int().min(1))
@@ -1571,8 +1799,16 @@ export function criarFerramentasArquiteta(
           motivo: z
             .string()
             .min(10)
+            .max(
+              LIMITE_MOTIVO_FASE,
+              recusaDeLimite(
+                'motivo',
+                LIMITE_MOTIVO_FASE,
+                'diga em uma ou duas frases por que é o mesmo objetivo — não é uma redação sobre o achado.'
+              )
+            )
             .describe(
-              'Por que isto é o MESMO objetivo da atividade (e não outra atividade), e o que no teste da fase anterior revelou a necessidade. Vai para o PLAN.md — é o critério da §6.4 ficando escrito.'
+              `Por que isto é o MESMO objetivo da atividade (e não outra atividade), e o que no teste da fase anterior revelou a necessidade — até ${LIMITE_MOTIVO_FASE} caracteres. Vai para o PLAN.md — é o critério da §6.4 ficando escrito, curto.`
             ),
           depois_da: z
             .number()
@@ -1658,7 +1894,7 @@ export function criarFerramentasArquiteta(
             .describe(
               'O que você decidiu SOZINHA — e é a pergunta mais importante deste gate. O que escolheu sem ele ter pedido (uma tecnologia, um recorte, um arquivo a mais ou a menos), o que interpretou de um pedido ambíguo, e principalmente o que você TIROU do método (pular o review, não testar algo, juntar duas fases). "Nada" é resposta legítima quando o plano é literalmente o que ele pediu. O que não pode é ele aprovar sem saber o que você resolveu por conta própria.'
             ),
-          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
+          fraseParaOJean: campoFraseParaOJean
         },
         async ({ resumo, decisoes, fraseParaOJean }) => {
           const a = atividades.obterAtiva()
@@ -1746,7 +1982,7 @@ export function criarFerramentasArquiteta(
             .describe(
               'O "rotulo" (idêntico, letra por letra) da opção de "opcoes" que você recomenda. Só faz sentido junto de "opcoes" — precisa bater com um dos rótulos, ou a chamada é recusada.'
             ),
-          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
+          fraseParaOJean: campoFraseParaOJean
         },
         async ({ pergunta, opcoes, recomendacao, fraseParaOJean }) => {
           // G.17 §A: a recomendação PRECISA apontar para um rótulo de verdade —
@@ -1804,7 +2040,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'executar_fase',
-        'Roda UMA fase do plano aprovado: abre (ou retoma) a sessão do executor na pasta do projeto com a instrução da fase e o contrato do executor. Fases rodam em ordem — a anterior precisa estar concluída (marcar_fase). Depois que a fase voltar, NÃO confie só no resumo dela: use observar_projeto para colher evidência crua antes de marcar_fase.',
+        'Roda UMA fase do plano aprovado: abre (ou retoma) a sessão do executor na pasta do projeto com a instrução da fase e o contrato do executor. Fases rodam em ordem — a anterior precisa estar concluída (marcar_fase). G.25 §8: ao voltar, esta ferramenta JÁ RODA o comando de teste da fase (o primeiro comando entre crases no campo "teste" que ela reconhecer) e devolve a saída junto com o relato — julgue em um passo, e só peça observar_projeto de novo se aquilo não bastar.',
         {
           numero: z.number().int().min(1).describe('Número da fase, na ordem do plano.'),
           instrucao: z
@@ -1824,7 +2060,24 @@ export function criarFerramentasArquiteta(
           if (!check.ok || !check.fase || !check.atividade) return erro(check.mensagem)
 
           const instrucaoFinal = instrucao ?? check.fase.instrucao
-          const sessaoAnterior = check.atividade.sessaoExecutor ?? null
+          const modeloEfetivo = modelo ?? MODELO_PADRAO
+
+          // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
+          // fase ANTERIOR (na ordem em que rodaram, não a numérica — ver
+          // `faseImediatamenteAnterior`) só quando esta fase DECLAROU
+          // depender dela E o modelo é o mesmo — sessão nova, do contrário.
+          // Reusa o `sessionId` já gravado por fase (`Fase.sessionId`), e o
+          // transporte é o mesmo `resume` por argv que `ponte-trabalho.mjs`
+          // já aceita hoje (lido em `ponte/ponte-trabalho.mjs`, `sessaoArg`
+          // → `query({ options: { resume: sessaoArg } })`) — não depende de
+          // nenhum contrato novo da ponte.
+          const anterior = faseImediatamenteAnterior(check.atividade, numero)
+          const podeRetomar =
+            !!anterior?.sessionId &&
+            anterior.modelo === modeloEfetivo &&
+            (check.fase.depende ?? []).includes(anterior.numero)
+          const sessaoAnterior = podeRetomar ? (anterior!.sessionId as string) : null
+
           atividades.marcarFaseEmCurso(numero, instrucaoFinal)
 
           const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.`
@@ -1833,7 +2086,7 @@ export function criarFerramentasArquiteta(
               opts,
               instrucaoFinal,
               systemPrompt,
-              modelo ?? MODELO_PADRAO,
+              modeloEfetivo,
               sessaoAnterior,
               false,
               // ETIQUETAR TAMBÉM A FASE SERIAL (2026-09-04). Só o paralelo
@@ -1846,8 +2099,30 @@ export function criarFerramentasArquiteta(
             )
             atividades.somarCusto(r.custoUsd)
             atividades.gravarSessaoExecutor(r.sessionId)
+            atividades.gravarSessionIdDaFase(numero, r.sessionId, modeloEfetivo)
+
+            // G.25 §8 alavanca 6 ("julgar fase em um passo"): roda o teste
+            // da fase AQUI, e anexa a saída ao relato — a mesma trava de
+            // `marcar_fase` que exige observação (`registrarObservacao`)
+            // conta esta execução, então uma fase cujo teste rodou aqui não
+            // fica travada esperando um `observar_projeto` redundante.
+            const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades)
+            const comandoDeTeste = extrairComandoDeTeste(check.fase.teste, extrasDoAmbiente)
+            let blocoTeste: string
+            if (comandoDeTeste) {
+              const { saida, codigo } = await executarBruto(opts.projeto.pasta, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
+              const ultimasLinhas = saida.split('\n').slice(-30).join('\n')
+              atividades.registrarObservacao()
+              blocoTeste =
+                `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
+                (codigo === 0 ? '' : '\n\n(saiu diferente de 0 — não é "passou" por si só, mas é forte evidência de "falhou")')
+            } else {
+              blocoTeste =
+                '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
+            }
+
             return texto(
-              `${r.resultado}\n\n(Isto é o RELATO do executor — colha evidência com observar_projeto antes de marcar_fase.)`
+              `${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)`
             )
           } catch (err) {
             return erro(`Não consegui rodar a fase ${numero}: ${String(err)}`)
@@ -2480,14 +2755,24 @@ ${saida.value.resultado}`
 
       tool(
         'marcar_fase',
-        'Registra o veredito de uma fase — SEMPRE baseado em evidência que você colheu (observar_projeto), nunca só no relato do executor. "falhou" NÃO avança: abre uma nova tentativa da MESMA fase (visível no checklist, não escondida).',
+        `Registra o veredito de uma fase — SEMPRE baseado em evidência que você colheu (observar_projeto ou o saidaDoTeste que executar_fase já devolveu), nunca só no relato do executor. "falhou" NÃO avança: abre uma nova tentativa da MESMA fase (visível no checklist, não escondida). "evidencia" é uma linha curta (até ${LIMITE_VEREDITO_FASE} caracteres) — comando e o que ele deu, não prosa; se a saída crua for maior que isso, grave-a primeiro com registrar_evidencia e cite o arquivo aqui (ex.: "node testar.mjs saiu 0 — ver evidencia-fase3.txt").`,
         {
           numero: z.number().int().min(1).describe('Número da fase.'),
           resultado: z.enum(['ok', 'falhou']).describe('Seu veredito sobre a evidência.'),
           evidencia: z
             .string()
             .min(1)
-            .describe('A evidência crua que embasou o veredito (o que observar_projeto devolveu).'),
+            .max(
+              LIMITE_VEREDITO_FASE,
+              recusaDeLimite(
+                'veredito',
+                LIMITE_VEREDITO_FASE,
+                'resuma em uma linha e ponha o resto em `<pasta-da-atividade>/evidencia-fase<N>.txt` com registrar_evidencia.'
+              )
+            )
+            .describe(
+              `Uma linha (até ${LIMITE_VEREDITO_FASE} caracteres) com o comando e o que ele deu — ex.: "git diff --stat: 2 arquivos, +14/-3, bate com o previsto" ou "node testar.mjs saiu 0, 12/12 — ver evidencia-fase<N>.txt". Para a saída CRUA e longa, grave-a antes com registrar_evidencia e cite o nome do arquivo aqui.`
+            ),
           achados: z
             .string()
             .min(1)
@@ -2502,31 +2787,95 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'registrar_evidencia',
+        'G.25 §8: grava a saída CRUA de um comando/teste de uma fase num arquivo à parte, `evidencia-fase<N>.txt`, na pasta da atividade — SEM limite de tamanho. Use quando a saída que embasa o veredito não cabe no campo "evidencia" de marcar_fase (até 200 caracteres): grave aqui primeiro, depois cite o nome do arquivo no veredito curto.',
+        {
+          numero: z.number().int().min(1).describe('Número da fase — o arquivo nasce "evidencia-fase<numero>.txt".'),
+          texto: z.string().min(1).describe('A saída crua, sem limite — o comando, a saída completa, o que for preciso.')
+        },
+        async ({ numero, texto: corpo }) => {
+          const r = atividades.registrarEvidenciaEmArquivo(numero, corpo)
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
         'concluir_atividade',
-        'Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora, o que não deu para confirmar) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog.',
+        `Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog. G.25 §8: "nao_confirmado" é campo SECUNDÁRIO — se vier vazio, a ferramenta aceita mesmo assim e grava "nada" (com um aviso na resposta), em vez de recusar; "resultado" e "consolidacao" continuam exigidos, porque são o que o Jean lê para saber o que foi entregue.`,
         {
           resultado: z
             .string()
-            .min(10)
-            .describe('Resumo final honesto da atividade, redigido por você.'),
+            .min(10, recusaDeMinimo('resultado', 10, 'diga em pelo menos uma frase o que foi entregue.'))
+            .max(
+              LIMITE_RESULTADO_CONCLUSAO,
+              recusaDeLimite(
+                'resultado',
+                LIMITE_RESULTADO_CONCLUSAO,
+                'resuma o essencial — o detalhe fica no historico.md/REVIEW.md, que já foram escritos.'
+              )
+            )
+            .describe(
+              `Resumo final honesto da atividade, redigido por você — até ${LIMITE_RESULTADO_CONCLUSAO} caracteres. O detalhe já está no historico.md e no REVIEW.md; aqui é o resumo que o Jean lê primeiro.`
+            ),
           consolidacao: z
             .string()
-            .min(1)
+            .min(
+              1,
+              recusaDeMinimo(
+                'consolidacao',
+                1,
+                'diga o que foi commitado (branch e mensagem) ou por que NÃO havia o que commitar — "nada a commitar porque X" é resposta legítima, silêncio não é.'
+              )
+            )
             .describe(
-              'O que aconteceu na consolidação (item 6): o que você commitou — branch e mensagem —, ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Não commitar é resposta legítima; concluir sem dizer nada sobre isso, não. Diga também se rodou a suíte/verify e o que ela deu. A PUBLICAÇÃO da branch da atividade (`git push`) acontece sozinha ao chamar esta ferramenta — não descreva isso aqui, o resultado dela vai anexado à sua resposta. O que continua sendo só do Jean é o merge em master/develop: isso não entra aqui.'
+              'O que aconteceu na consolidação (item 6): o commit é feito por `consolidar`, não por você digitando `git commit` numa fase — aqui é só o RELATO: o que você commitou (branch e mensagem, ou o hash que `consolidar` devolveu), ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Diga também se rodou a suíte/verify e o que ela deu. A PUBLICAÇÃO da branch da atividade (`git push`) acontece sozinha ao chamar esta ferramenta — não descreva isso aqui, o resultado dela vai anexado à sua resposta. O que continua sendo só do Jean é o merge em master/develop: isso não entra aqui.'
             ),
           // G.24 §3.C (docs/G24-ANALISE-DE-USO-E-UX.md §3.C, "o boletim de
           // entrega"): a terceira linha do boletim — hoje essa autocrítica só
           // morava solta no `turno-fim`/histórico, ilegível de fora da sessão.
+          //
+          // G.25 §8 alavanca 5: SEM `.min()` de propósito — campo SECUNDÁRIO.
+          // Vazio não é recusado aqui (isso já custou duas recusas seguidas em
+          // 2026-09-13, cada uma regenerando a chamada inteira — ver o
+          // handler): a ferramenta aceita e grava "nada" por você, avisando.
           nao_confirmado: z
             .string()
-            .min(1)
+            .max(
+              LIMITE_RESULTADO_CONCLUSAO,
+              recusaDeLimite('nao_confirmado', LIMITE_RESULTADO_CONCLUSAO, 'resuma numa lista curta.')
+            )
+            .optional()
             .describe(
-              'O que VOCÊ (ou o review final) NÃO conseguiu confirmar antes de fechar — o que ficou sem evidência direta, uma suposição que não deu para testar, algo que o review apontou e você não verificou de novo. "nada" é resposta legítima quando tudo foi checado; concluir sem responder isso, não. Vira a linha "Não confirmei" do boletim que o Jean lê.'
+              'O que VOCÊ (ou o review final) NÃO conseguiu confirmar antes de fechar — o que ficou sem evidência direta, uma suposição que não deu para testar, algo que o review apontou e você não verificou de novo. "nada" é a resposta quando tudo foi checado. Campo secundário: se vier vazio, a ferramenta grava "nada" por você — mas preencher de verdade é melhor que deixar a ferramenta adivinhar.'
             ),
-          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
+          fraseParaOJean: campoFraseParaOJean
         },
         async ({ resultado, consolidacao, nao_confirmado, fraseParaOJean }) => {
+          // G.25 §8 alavanca 5 (decisão do Jean): "nao_confirmado" é
+          // SECUNDÁRIO — vazio/ausente não é recusado, é aceito-com-aviso
+          // virando "nada". A investigação de por que `concluir_atividade`
+          // foi recusada DUAS VEZES SEGUIDAS na sessão do laboratório
+          // "reabrir" (2026-09-13, 3 chamadas em 40s) apontou para esta
+          // classe de recusa: o `.min(1)` que este campo tinha (e o `.max(240)`
+          // de `fraseParaOJean`, ver `campoFraseParaOJean`) falhavam na
+          // VALIDAÇÃO DO SCHEMA — antes mesmo de a chamada chegar a este
+          // handler — e o SDK MCP devolve, para esse tipo de falha (`too_small`/
+          // `too_big`, diferente de `unrecognized_keys`, que já tinha
+          // mensagem própria em `ferramentaEstrita.ts`), um erro genérico sem
+          // dizer qual campo nem o que fazer. A arquiteta via um "Invalid
+          // arguments" e regenerava a chamada de 3.800 caracteres inteira, às
+          // cegas, em vez de corrigir só o campo que falhou — daí as DUAS
+          // tentativas perdidas antes da terceira, que passou. A causa MAIS
+          // PROVÁVEL, entre os campos que tinham teto/piso sem mensagem
+          // própria: `fraseParaOJean` (min 15/max 240 — fácil de estourar
+          // escrevendo em prosa) ou `nao_confirmado`/`consolidacao` vazios (se
+          // a arquiteta considerou "nada a dizer" e deixou em branco). Os dois
+          // ganharam mensagem reparadora acima; `nao_confirmado` também ganhou
+          // aceitar-com-aviso, por ser o secundário dos dois.
+          const naoConfirmadoTrim = (nao_confirmado ?? '').trim()
+          const naoConfirmadoVeioVazio = !naoConfirmadoTrim
+          const naoConfirmadoFinal = naoConfirmadoVeioVazio ? 'nada' : naoConfirmadoTrim
+
           // Lido ANTES: `concluir` arquiva a pasta e a atividade deixa de ser a
           // ativa — depois disso não há mais de onde tirar título e slug.
           const a = atividades.obterAtiva()
@@ -2558,7 +2907,7 @@ ${saida.value.resultado}`
               : `\n\n**Publicação:** ⚠ FALHOU — \`git push -u origin ${a.branch}\`: ${push.saida || '(sem saída)'}. O merge em master/develop continua sendo do Jean, mas ele não consegue testar isto fora desta máquina até a publicação funcionar; relate isto sem tentar de novo sozinha se a causa não for óbvia (rede, credencial).`
           }
 
-          const r = atividades.concluir(resultado, consolidacao, nao_confirmado)
+          const r = atividades.concluir(resultado, consolidacao, naoConfirmadoFinal)
           if (!r.ok) return erro(r.mensagem)
           if (a) {
             // A deriva e o custo saem da mensagem que a própria `concluir`
@@ -2598,7 +2947,14 @@ ${saida.value.resultado}`
           // O resumo termina com ambiente/branch/base (quando há) e o roteiro
           // de deploy — sempre TEXTO, nunca executado (Fase 6 do G.8.8a).
           const extra = `${a ? infoAmbiente(opts, a) : ''}${publicacao}\n\n${lerRoteiroDeploy(opts.projeto.pasta)}`
-          const respostaFinal = texto(`${r.mensagem}${extra}`)
+          // G.25 §8 alavanca 5: aceito-com-aviso — "nao_confirmado" veio
+          // vazio e a ferramenta gravou "nada" sozinha; dito aqui, não
+          // escondido, para não virar um "tudo confirmado" que ninguém
+          // decidiu de verdade.
+          const avisoNaoConfirmado = naoConfirmadoVeioVazio
+            ? '\n\n[aceito-com-aviso: "nao_confirmado" veio vazio — gravado como "nada". Se havia algo não confirmado, registre com registrar_atividade.]'
+            : ''
+          const respostaFinal = texto(`${r.mensagem}${extra}${avisoNaoConfirmado}`)
 
           // Situação `arquiteta:consolidacao-pendencia` (item 18): medida
           // aqui, mecanicamente — nunca presumida do texto que ela escreveu em
@@ -2646,8 +3002,15 @@ ${saida.value.resultado}`
         'cancelar_atividade',
         'Encerra a atividade ativa SEM concluir — use quando o Jean desistir ou redirecionar para outra coisa. A história do que foi tentado fica registrada, não é apagada.',
         {
-          motivo: z.string().min(3).describe('Por que foi cancelada.'),
-          fraseParaOJean: z.string().min(15).max(240).describe(DESCRICAO_FRASE_PARA_O_JEAN)
+          motivo: z
+            .string()
+            .min(3, recusaDeMinimo('motivo', 3, 'diga em poucas palavras por que foi cancelada.'))
+            .max(
+              LIMITE_RESULTADO_CONCLUSAO,
+              recusaDeLimite('motivo', LIMITE_RESULTADO_CONCLUSAO, 'resuma — o detalhe já está no historico.md.')
+            )
+            .describe(`Por que foi cancelada — até ${LIMITE_RESULTADO_CONCLUSAO} caracteres.`),
+          fraseParaOJean: campoFraseParaOJean
         },
         async ({ motivo, fraseParaOJean }) => {
           const a = atividades.obterAtiva()
@@ -2673,6 +3036,82 @@ ${saida.value.resultado}`
             })
           }
           return texto(r.mensagem)
+        }
+      ),
+
+      tool(
+        'consolidar',
+        'G.25 §8 (item 6 da metodologia): COMMITA a consolidação da atividade — `git add` NOMINAL (nunca `-A`) e `git commit`, na pasta do projeto. SEM executor: é você commitando direto, pela ferramenta — não abra uma fase inteira só para um `git commit` (o que já custou uma fase inteira numa atividade medida). Recusa se a branch atual for a base do ambiente (ou master/develop, sempre protegidas) ou se algum caminho de "arquivos" estiver fora da pasta do projeto. Depois de consolidar, relate o hash e o resumo no campo `consolidacao` de `concluir_atividade` — esta ferramenta não fecha a atividade sozinha.',
+        {
+          mensagem: z
+            .string()
+            .min(3, recusaDeMinimo('mensagem', 3, 'escreva a mensagem do commit, no padrão do projeto.'))
+            .describe('A mensagem do commit, no padrão do projeto — pode ter várias linhas.'),
+          arquivos: z
+            .array(z.string().min(1))
+            .optional()
+            .describe(
+              'Os caminhos a adicionar, relativos à raiz do projeto — NOMINAL, nunca `-A`. Sem isto, usa os caminhos que `git status --porcelain` mostra modificados dentro do repositório.'
+            )
+        },
+        async ({ mensagem, arquivos }) => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          const pasta = opts.projeto.pasta
+
+          const branchAtual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+          if (!branchAtual.ok) {
+            return erro(`não consegui ler a branch atual com "git rev-parse --abbrev-ref HEAD": ${branchAtual.saida}`)
+          }
+          // "master"/"develop" protegidas INCONDICIONALMENTE, sempre (mesma
+          // régua do push em `criarBranchDaAtividade`); a base do AMBIENTE
+          // desta atividade, quando há uma, entra também — consolidar nunca
+          // commita direto na base, só na branch da atividade.
+          const branchBase = branchBaseDaAtividade(opts, a)
+          const protegidas = new Set(['master', 'develop', ...(branchBase ? [branchBase] : [])])
+          if (protegidas.has(branchAtual.saida.trim())) {
+            return erro(
+              `a branch atual é "${branchAtual.saida.trim()}", protegida (master/develop, ou a base "${branchBase ?? '?'}" do ambiente desta atividade) — consolidar não commita direto nela. Mude para a branch da atividade (${a.branch ?? 'ainda não criada — aprove o plano'}) antes.`
+            )
+          }
+
+          const lista = arquivos && arquivos.length ? arquivos : arquivosModificados(pasta)
+          if (!lista.length) {
+            return erro(
+              'nada para commitar: "arquivos" não foi passado e "git status --porcelain" não mostra mudança nenhuma dentro do repositório — se o que mudou está fora do git (arquivo ignorado), não há o que consolidar aqui, diga isso em "consolidacao" de concluir_atividade.'
+            )
+          }
+          const foraDaPasta = lista.filter((c) => !dentroDaPasta(pasta, c))
+          if (foraDaPasta.length) {
+            return erro(
+              `arquivo(s) fora da pasta do projeto: ${foraDaPasta.join(', ')} — "arquivos" só aceita caminhos dentro de ${pasta}.`
+            )
+          }
+
+          const add = git(pasta, ['add', '--', ...lista])
+          if (!add.ok) return erro(`"git add" falhou: ${add.saida}`)
+
+          // `-F` por arquivo temporário, não `-m`: a mensagem pode ter várias
+          // linhas, e escapar isso num argv é mais frágil do que um arquivo.
+          const arquivoTemp = join(tmpdir(), `mikoshi-consolidar-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+          let commit: { ok: boolean; saida: string }
+          try {
+            writeFileSync(arquivoTemp, mensagem, 'utf8')
+            commit = git(pasta, ['commit', '-F', arquivoTemp])
+          } finally {
+            try {
+              rmSync(arquivoTemp, { force: true })
+            } catch {
+              // Arquivo temporário — falha ao apagar não pode derrubar um commit que já aconteceu.
+            }
+          }
+          if (!commit.ok) return erro(`"git commit" falhou: ${commit.saida}`)
+
+          const hash = git(pasta, ['rev-parse', 'HEAD'])
+          const stat = git(pasta, ['show', '--stat', '--oneline', 'HEAD'])
+          return texto(
+            `Commit ${hash.ok ? hash.saida.slice(0, 12) : '(hash não lido)'} na branch \`${branchAtual.saida.trim()}\` — ${lista.length} arquivo(s):\n\n${lista.map((c) => `- ${c}`).join('\n')}\n\n${stat.saida || commit.saida}`
+          )
         }
       ),
 

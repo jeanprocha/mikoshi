@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+/**
+ * O HISTORIADOR (G.25 §8, docs/G25-LENTIDAO-DA-ARQUITETA.md §7/§8) — a
+ * TRILHA DE FUNDO que escreve `historico.md`, disparada por evento, nunca
+ * esperada pelo caminho crítico.
+ *
+ * O problema que resolve: dos 32,7 minutos da atividade medida, ~11 foram a
+ * Arquiteta (Opus) ESCREVENDO texto longo como entrada de ferramenta — a
+ * história, os vereditos, as seções de review, em prosa cuidada. §7 do
+ * documento separa isso em duas trilhas: a CRÍTICA (julgar em uma linha,
+ * seguir) e a DE FUNDO (narrar bem, minutos depois, sem segurar a fila). Este
+ * arquivo é a trilha de fundo: um processo em Haiku (barato, rápido — 80 a
+ * 120 tokens/s) que lê os eventos crus da sessão desde o último marco e
+ * escreve a seção, enquanto a Arquiteta já seguiu para a fase seguinte.
+ *
+ * `iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo })` devolve
+ * `{ aoMarco(tipo, dados), fechar() }`. `ponte-arquiteta.mjs` chama
+ * `aoMarco` SEM `await` (fire-and-forget) nos três marcos que importam:
+ *
+ *  - `tipo: 'fase'` — uma fase foi marcada (`marcar_fase`, `dados: { numero,
+ *    resultado, tentativa?, pasta? | home?, slug? }`);
+ *  - `tipo: 'review'` — o review FINAL terminou (não o de fase, que é
+ *    opcional e não vira marco — item 8 do contrato, a régua do degrau);
+ *  - `tipo: 'conclusao'` / `tipo: 'cancelamento'` — a atividade fechou; este
+ *    marco escreve a seção "## História da atividade" (até 3.000
+ *    caracteres), a partir de TODOS os marcos anteriores, não só do último.
+ *
+ * `dados.pasta` é o caminho já resolvido (uso direto, o teste seco inclusive);
+ * `dados.home`/`dados.slug` deixam a resolução para a HORA em que a fila
+ * chega neste marco (ver `pastaEfetiva`, mais abaixo) — o jeito certo de
+ * chamar para `conclusao`/`cancelamento`, porque a pasta MUDA de
+ * `atividades/<slug>` para `backlog/<slug>` durante o handler de
+ * `concluir_atividade`/`cancelar_atividade`, e resolver cedo (no instante do
+ * `aoMarco`) fixaria o caminho de ANTES do arquivamento.
+ *
+ * FILA DE UM POR VEZ: cada `aoMarco` encadeia na mesma promise — nunca duas
+ * chamadas de Haiku ao mesmo tempo, nunca uma escrita pisando a outra no
+ * mesmo arquivo. Erro em qualquer marco NUNCA derruba a ponte: é capturado
+ * aqui, vira `historiador-erro` (só a mensagem do erro, nunca o texto que
+ * estava sendo processado — a régua de privacidade de sempre desta ponte) e
+ * a fila segue para o próximo marco. `fechar()` espera a fila esvaziar antes
+ * do `processo-fim`, com teto de 60s — não vale travar o encerramento da
+ * ponte por uma última seção de história.
+ *
+ * SEM DUAS SEÇÕES PARA O MESMO MARCO: a dedupe NÃO olha o texto do
+ * cabeçalho — olha um MARCADOR próprio, um comentário HTML invisível na
+ * leitura normal (`<!-- historiador: fase N tentativa T -->`,
+ * `<!-- historiador: review-final -->`, `<!-- historiador: historia -->`).
+ *
+ * Por que não o cabeçalho: `atividades.ts#marcarFaseEmCurso` (linha ~1342)
+ * já escreve `### Fase N · tentativa T (HH:MM)\n\n**Instrução:** ...` no
+ * INÍCIO da fase — antes de `marcar_fase` chamar este historiador no FIM
+ * dela. Se a dedupe olhasse esse mesmo cabeçalho, acharia "já existe" e
+ * NUNCA escreveria o desfecho — o bug que este comentário documentava antes
+ * (achado do R4b na revisão desta rodada). Por isso o historiador usa um
+ * NÍVEL de cabeçalho PRÓPRIO (`####`, um degrau abaixo do `###` de
+ * `atividades.ts`) e um marcador que só ELE escreve: a seção da fase nasce
+ * em `atividades.ts` no início ("### Fase N · tentativa T — Instrução"), e o
+ * desfecho do historiador entra LOGO DEPOIS, no fim do arquivo, como
+ * "#### Fase N · tentativa T — o que aconteceu" — quem lê vê os dois juntos,
+ * mas cada um é escrito (e deduplicado) por quem é dono dele.
+ */
+import { appendFileSync, existsSync, readFileSync } from 'fs'
+import { join } from 'path'
+import { query } from '@anthropic-ai/claude-agent-sdk'
+
+/** Item 4 da metodologia (G.25 §8 alavanca 1): a história é curta, escrita para quem lê, não para encher página. */
+const LIMITE_SECAO = 900
+/** Item 7 da metodologia: a história da atividade, escrita uma vez, no fim. */
+const LIMITE_HISTORIA_ATIVIDADE = 3000
+/** Nunca trava o `processo-fim` por mais que isto esperando a fila esvaziar. */
+const TIMEOUT_FECHAR_MS = 60_000
+/** Quanto do historico.md/eventos já escritos entra no prompt da história final — não a sessão inteira. */
+const JANELA_CONTEXTO_HISTORIA = 8000
+
+function horaAgora() {
+  const d = new Date()
+  const dois = (n) => String(n).padStart(2, '0')
+  return `${dois(d.getHours())}:${dois(d.getMinutes())}`
+}
+
+/**
+ * O MARCADOR — a chave de dedupe de verdade, um comentário HTML que não
+ * aparece na leitura normal do `.md` e que SÓ o historiador escreve (nunca
+ * colide com o `### Fase N · tentativa T` que `atividades.ts` já escreve no
+ * início da fase — ver o comentário do topo do arquivo).
+ */
+function marcadorDeFase(numero, tentativa) {
+  return `<!-- historiador: fase ${numero} tentativa ${tentativa} -->`
+}
+const MARCADOR_REVIEW_FINAL = '<!-- historiador: review-final -->'
+const MARCADOR_HISTORIA = '<!-- historiador: historia -->'
+
+const CHAVE_HISTORIA_ATIVIDADE = '## História da atividade'
+
+/** O marcador já está no historico.md desta pasta? `false` em qualquer falha de leitura — degrau seguro: sem certeza de duplicata, tenta escrever, e quem duplicaria de verdade é raro (mesmo marco processado duas vezes). */
+function jaTemMarcador(caminho, marcador) {
+  try {
+    if (!existsSync(caminho)) return false
+    return readFileSync(caminho, 'utf8').includes(marcador)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `iniciarHistoriador` — ver o comentário do topo do arquivo para o
+ * contrato inteiro.
+ *
+ * `queryFn`/`agora` são injetáveis, mesmo padrão de `ponte-arquiteta.mjs`
+ * (`queryFn` em `main()`) — só para `scripts/testar-historiador.mjs`: em
+ * produção `queryFn` é sempre o `query()` de verdade do SDK.
+ */
+export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'claude-haiku-4-5', queryFn = query }) {
+  /** Offset em CARACTERES já lidos de `arquivoSessao` — cada marco só manda o que é NOVO desde o marco anterior. */
+  let offsetLido = 0
+  /** Fase → quantas vezes `aoMarco('fase', ...)` já veio para ela nesta vida do processo (1ª chamada = tentativa 1). */
+  const tentativaPorFase = new Map()
+  /** A fila de um por vez — cada `aoMarco` encadeia aqui. */
+  let fila = Promise.resolve()
+  let pendentes = 0
+
+  function proximaTentativa(numero) {
+    const t = (tentativaPorFase.get(numero) ?? 0) + 1
+    tentativaPorFase.set(numero, t)
+    return t
+  }
+
+  /** Os eventos crus desde o último marco — nunca relê o que já foi mandado a um marco anterior. */
+  function eventosNovos() {
+    try {
+      if (!existsSync(arquivoSessao)) return ''
+      const conteudo = readFileSync(arquivoSessao, 'utf8')
+      const fatia = conteudo.slice(offsetLido)
+      offsetLido = conteudo.length
+      return fatia
+    } catch {
+      return ''
+    }
+  }
+
+  /** Uma chamada, sem ferramenta nenhuma (`allowedTools: []`), um turno só (`maxTurns: 1`) — é resumo, não conduz nada. */
+  async function chamarHaiku(promptTexto) {
+    const sessao = queryFn({
+      prompt: promptTexto,
+      options: { model: modelo, allowedTools: [], maxTurns: 1 }
+    })
+    let textoFinal = ''
+    for await (const msg of sessao) {
+      if (msg.type === 'result' && msg.subtype === 'success') textoFinal = String(msg.result ?? '')
+    }
+    return textoFinal.trim()
+  }
+
+  /**
+   * A pasta desta escrita, resolvida NA HORA (dentro da fila, não no
+   * `aoMarco` que a enfileirou) — é o que evita a corrida com o arquivamento.
+   *
+   * `dados.pasta` explícita vence tudo (o teste seco, ou um chamador que já
+   * sabe o caminho exato). Senão, `dados.home`/`dados.slug` resolvem por
+   * `existsSync`, NO MOMENTO em que a fila chega neste marco — não no
+   * instante em que `ponte-arquiteta.mjs` chamou `aoMarco` (que é ANTES do
+   * handler de `concluir_atividade`/`cancelar_atividade` mover a pasta de
+   * `atividades/` para `backlog/`; resolver cedo demais fixaria o caminho
+   * errado). `backlog/` é conferido primeiro: se a atividade já arquivou, é
+   * lá que ela mora agora, e sempre vence `atividades/` quando as duas
+   * existirem (não deveriam as duas ao mesmo tempo, mas se existirem, já
+   * arquivada é a resposta certa). Sem `home`/`slug`, cai no `pasta` fixo do
+   * construtor — o default de quem já sabe a pasta de antemão.
+   */
+  function pastaEfetiva(dados) {
+    if (dados && typeof dados.pasta === 'string' && dados.pasta) return dados.pasta
+    if (dados && typeof dados.home === 'string' && typeof dados.slug === 'string' && dados.slug) {
+      const emBacklog = join(dados.home, 'backlog', dados.slug)
+      const emAtividades = join(dados.home, 'atividades', dados.slug)
+      if (existsSync(emBacklog)) return emBacklog
+      if (existsSync(emAtividades)) return emAtividades
+    }
+    return pasta || null
+  }
+
+  async function escreverSecaoDeFase(dados, brutos) {
+    const numero = Number(dados?.numero)
+    if (!Number.isFinite(numero)) throw new Error('marco "fase" sem `numero` válido')
+    const pastaAlvo = pastaEfetiva(dados)
+    if (!pastaAlvo) throw new Error('sem pasta para escrever historico.md')
+    const tentativa = Number.isFinite(Number(dados?.tentativa)) ? Number(dados.tentativa) : proximaTentativa(numero)
+    const marcador = marcadorDeFase(numero, tentativa)
+    const caminho = join(pastaAlvo, 'historico.md')
+    if (jaTemMarcador(caminho, marcador)) return
+
+    const resultado = String(dados?.resultado ?? 'desconhecido')
+    const prompt =
+      `Escreva a seção da fase ${numero} (tentativa ${tentativa}, veredito da Arquiteta: "${resultado}") do ` +
+      `historico.md de uma atividade de código. Até ${LIMITE_SECAO} caracteres: o que foi feito nesta fase, a ` +
+      `evidência que confirma o veredito, e o que deu errado (se deu — "falhou" é veredito legítimo, diga por ` +
+      `quê). Sem narrar intenção ("a Arquiteta decidiu", "resolvi olhar") — descreva o que aconteceu, direto, em ` +
+      `prosa curta ou lista. NÃO escreva título nem cabeçalho — só o corpo.\n\n` +
+      `---\nEventos brutos desta fase (JSONL, um evento por linha):\n${brutos || '(nenhum evento novo capturado)'}`
+    const corpo = await chamarHaiku(prompt)
+    if (!corpo) return
+    // `####` — um degrau ABAIXO do `### Fase N · tentativa T` que
+    // `atividades.ts` já escreve no início da fase (a instrução); esta
+    // seção é o DESFECHO, acrescentada aqui, no fim do arquivo — quem lê o
+    // historico.md vê os dois juntos, instrução e resultado, mesmo estando
+    // em pontos diferentes do arquivo.
+    appendFileSync(
+      caminho,
+      `\n#### Fase ${numero} · tentativa ${tentativa} — o que aconteceu (${horaAgora()})\n\n${marcador}\n\n${corpo.slice(0, LIMITE_SECAO)}\n`,
+      'utf8'
+    )
+    emitir?.({ event: 'historiador-escreveu', tipo: 'fase', numero, tentativa })
+  }
+
+  async function escreverSecaoDeReview(dados, brutos) {
+    const pastaAlvo = pastaEfetiva(dados)
+    if (!pastaAlvo) throw new Error('sem pasta para escrever historico.md')
+    const caminho = join(pastaAlvo, 'historico.md')
+    if (jaTemMarcador(caminho, MARCADOR_REVIEW_FINAL)) return
+    const prompt =
+      `Escreva a seção do review FINAL desta atividade de código para o historico.md. Até ${LIMITE_SECAO} ` +
+      `caracteres: o veredito do revisor, os achados principais, e o que a Arquiteta decidiu fazer com cada um ` +
+      `(virou fase nova, foi para o Jean, ou foi descartado — e por quê). Sem narrar intenção, sem título nem ` +
+      `cabeçalho — só o corpo.\n\n---\nEventos brutos do review (JSONL):\n${brutos || '(nenhum evento novo capturado)'}`
+    const corpo = await chamarHaiku(prompt)
+    if (!corpo) return
+    appendFileSync(
+      caminho,
+      `\n#### Review final — o que aconteceu (${horaAgora()})\n\n${MARCADOR_REVIEW_FINAL}\n\n${corpo.slice(0, LIMITE_SECAO)}\n`,
+      'utf8'
+    )
+    emitir?.({ event: 'historiador-escreveu', tipo: 'review' })
+  }
+
+  async function escreverHistoriaDaAtividade(tipo, dados, brutos) {
+    const pastaAlvo = pastaEfetiva(dados)
+    if (!pastaAlvo) throw new Error('sem pasta para escrever historico.md')
+    const caminho = join(pastaAlvo, 'historico.md')
+    if (jaTemMarcador(caminho, MARCADOR_HISTORIA)) return
+    const jaEscrito = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
+    const veredito = tipo === 'cancelamento' ? 'CANCELADA' : 'concluída'
+    const prompt =
+      `Escreva "${CHAVE_HISTORIA_ATIVIDADE}" para o historico.md — o resumo final desta atividade de código, ` +
+      `que foi ${veredito}, em até ${LIMITE_HISTORIA_ATIVIDADE} caracteres: o que foi pedido, o caminho até o ` +
+      `fim (as fases, o que deu certo, o que não), as decisões que importaram e por quê. Sem narrar intenção — ` +
+      `descreva o que aconteceu. Comece a resposta com o título "${CHAVE_HISTORIA_ATIVIDADE}" e depois o texto.` +
+      `\n\n---\nhistorico.md já escrito, seção por seção (pode estar truncado no início):\n` +
+      `${jaEscrito.slice(-JANELA_CONTEXTO_HISTORIA) || '(vazio)'}` +
+      `\n\n---\nÚltimos eventos da sessão (pode estar truncado no início):\n` +
+      `${brutos.slice(-JANELA_CONTEXTO_HISTORIA) || '(nenhum evento novo capturado)'}`
+    const corpo = await chamarHaiku(prompt)
+    if (!corpo) return
+    // O modelo pode ou não repetir o título sozinho (pedimos, mas é prosa
+    // gerada) — tira se veio, e o título + marcador entram sempre pela
+    // MESMA linha daqui, nunca do texto gerado, para o marcador nunca
+    // depender do que o modelo escreveu.
+    const semTitulo = corpo.trim().startsWith(CHAVE_HISTORIA_ATIVIDADE)
+      ? corpo.trim().slice(CHAVE_HISTORIA_ATIVIDADE.length).trim()
+      : corpo.trim()
+    appendFileSync(
+      caminho,
+      `\n${CHAVE_HISTORIA_ATIVIDADE}\n\n${MARCADOR_HISTORIA}\n\n${semTitulo.slice(0, LIMITE_HISTORIA_ATIVIDADE)}\n`,
+      'utf8'
+    )
+    emitir?.({ event: 'historiador-escreveu', tipo })
+  }
+
+  async function processarUmMarco(tipo, dados) {
+    const brutos = eventosNovos()
+    if (tipo === 'fase') return escreverSecaoDeFase(dados, brutos)
+    if (tipo === 'review') return escreverSecaoDeReview(dados, brutos)
+    if (tipo === 'conclusao' || tipo === 'cancelamento') return escreverHistoriaDaAtividade(tipo, dados, brutos)
+    throw new Error(`marco desconhecido: "${tipo}"`)
+  }
+
+  /**
+   * Fire-and-forget de propósito — quem chama (`ponte-arquiteta.mjs`) NUNCA
+   * dá `await` nisto: a fila abaixo é quem serializa, e o valor de retorno
+   * só existe para o teste seco poder aguardar um marco específico.
+   */
+  function aoMarco(tipo, dados) {
+    pendentes++
+    const vez = fila
+      .then(() => processarUmMarco(tipo, dados))
+      .catch((err) => {
+        // "sem texto" (G.25 §8): só a mensagem do erro, nunca o conteúdo que
+        // estava sendo processado — a mesma régua de privacidade que o resto
+        // desta ponte já segue.
+        emitir?.({ event: 'historiador-erro', tipo, mensagem: String(err?.message || err).slice(0, 300) })
+      })
+      .finally(() => {
+        pendentes--
+      })
+    fila = vez
+    return vez
+  }
+
+  /** Espera a fila esvaziar antes do `processo-fim` — nunca mais que `TIMEOUT_FECHAR_MS`. */
+  async function fechar() {
+    if (pendentes === 0) return
+    await Promise.race([fila.catch(() => {}), new Promise((resolve) => setTimeout(resolve, TIMEOUT_FECHAR_MS))])
+  }
+
+  return { aoMarco, fechar }
+}

@@ -137,6 +137,24 @@ export type Fase = {
    * `em-curso` sob a trava, e quando ficar `marcarFaseEmCurso` a inicializa.
    */
   observacoesNaTentativa?: number
+  /**
+   * G.25 §8 alavanca 5 (docs/G25-LENTIDAO-DA-ARQUITETA.md §7, "sessão
+   * reaproveitada"): o `sessionId` do executor que rodou esta fase — para a
+   * fase SEGUINTE retomar a MESMA sessão quando `depende` a incluir e o
+   * modelo bater, poupando os 4-7s de nascimento e a releitura dos mesmos
+   * arquivos (medido no §1 do documento). Gravado por
+   * `gravarSessionIdDaFase`, chamada por `executar_fase` (arquiteta.ts)
+   * depois que o executor volta. Ausente = fase que ainda não rodou, ou
+   * rodou antes desta etapa.
+   */
+  sessionId?: string
+  /**
+   * O modelo com que esta fase rodou — junto com `sessionId`, é o que deixa
+   * a fase seguinte decidir se pode retomar (mesmo modelo) ou precisa de
+   * sessão nova (modelo mudou, e retomar misturaria o contexto de um modelo
+   * dentro do turno de outro).
+   */
+  modelo?: string
 }
 
 export type EstadoAtividade =
@@ -293,6 +311,14 @@ export type Atividade = {
    * `mikoshi/<slug>` quando o projeto não declara `convencaoBranch`.
    */
   branch?: string
+  /**
+   * G.25 §8 alavanca 1 (docs/G25-LENTIDAO-DA-ARQUITETA.md §3, item 7 da
+   * metodologia): quando a seção "História da atividade" foi registrada — a
+   * história agora é escrita UMA vez, no fim, e `registrar` recusa uma
+   * segunda chamada com o mesmo nome de seção. Ausente = ainda não
+   * escrita.
+   */
+  historiaAtividadeEm?: string
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -436,6 +462,30 @@ export function ehMarcadorDeIndefinicao(s: string): boolean {
     .toLowerCase()
     .replace(/^[_*\s]+|[_*\s]+$/g, '')
   return ['a definir', 'a combinar', 'tbd', '-'].includes(normalizado)
+}
+
+/**
+ * Normaliza um nome de SEÇÃO para comparar — minúsculas, sem acento. Usada
+ * só para reconhecer "a seção da história da atividade" (G.25 §8 alavanca
+ * 1, item 7 da metodologia) não importa como a arquiteta capitalizou ou
+ * acentuou o nome que digitou.
+ */
+function normalizarSecao(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+}
+
+/**
+ * `true` quando `secao` é a seção da HISTÓRIA da atividade (G.25 §8 alavanca
+ * 1) — a que só pode ser escrita uma vez, no fim. Exportada para
+ * `arquiteta.ts` aplicar o teto de tamanho maior (`LIMITE_HISTORIA_ATIVIDADE`)
+ * só a ela, sem duplicar a régua de nome aqui.
+ */
+export function ehSecaoHistoriaDaAtividade(secao: string): boolean {
+  return normalizarSecao(secao) === 'historia da atividade'
 }
 
 /**
@@ -592,6 +642,28 @@ export class AtividadeService {
 
   private caminhoIA(relativo: string): string {
     return join(this.opts.projeto.pasta, '.IA', relativo)
+  }
+
+  /**
+   * G.25 §8 alavanca 1: grava a evidência de UMA fase num arquivo à parte,
+   * `evidencia-fase<N>.txt`, na pasta da atividade — sem limite de tamanho,
+   * porque é aqui (e não no `veredito` de `marcar_fase`, capado em
+   * `LIMITE_VEREDITO_FASE`) que a saída crua do comando/teste deve morar.
+   * Sobrescreve se já existir: uma tentativa nova da mesma fase substitui a
+   * evidência da anterior, que já foi julgada.
+   */
+  registrarEvidenciaEmArquivo(numero: number, texto: string): { ok: boolean; mensagem: string; caminho?: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const nome = `evidencia-fase${numero}.txt`
+    const caminho = join(a.pasta, nome)
+    try {
+      mkdirSync(a.pasta, { recursive: true })
+      writeFileSync(caminho, texto.endsWith('\n') ? texto : `${texto}\n`, 'utf8')
+    } catch (err) {
+      return { ok: false, mensagem: `não consegui gravar ${caminho}: ${String(err)}` }
+    }
+    return { ok: true, mensagem: `evidência da fase ${numero} gravada em ${nome} (${texto.length} caracteres)`, caminho: nome }
   }
 
   /**
@@ -752,12 +824,34 @@ export class AtividadeService {
     }
   }
 
-  /** Registra prosa na história da atividade — SEMPRE a arquiteta quem escreve (nunca o executor). */
+  /**
+   * Registra prosa na história da atividade — SEMPRE a arquiteta quem
+   * escreve (nunca o executor).
+   *
+   * G.25 §8 alavanca 1: a seção "História da atividade" só entra UMA vez —
+   * o historiador (trilha de fundo, R4a) escreve as seções por fase a partir
+   * dos eventos; esta seção é só para o que ele não sabe (decisões, o que
+   * deu errado), escrita no fim, curta. Uma segunda chamada com o MESMO nome
+   * de seção é recusada, reparadora: diz para acrescentar numa seção NOVA em
+   * vez de tentar reescrever a que já existe (esta classe só ACRESCENTA a
+   * arquivo, nunca substitui um trecho já gravado).
+   */
   registrar(secao: string, texto: string): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const ehHistoria = ehSecaoHistoriaDaAtividade(secao)
+    if (ehHistoria && a.historiaAtividadeEm) {
+      return {
+        ok: false,
+        mensagem: `"secao" já foi escrita (em ${a.historiaAtividadeEm}) — a história da atividade é registrada UMA vez; acrescente o que faltou numa seção NOVA e curta, com outro nome, em vez de repetir "História da atividade".`
+      }
+    }
     const arquivo = this.arquivoDaSecao(secao)
     this.apendar(a, `\n## ${secao} (${horaAgora()})\n\n${texto.trim()}\n`, arquivo)
+    if (ehHistoria) {
+      a.historiaAtividadeEm = new Date().toISOString()
+      this.salvar(a)
+    }
     return { ok: true, mensagem: `registrado em ${arquivo}` }
   }
 
@@ -1302,6 +1396,22 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return
     a.sessaoExecutor = sessaoId
+    this.salvar(a)
+  }
+
+  /**
+   * G.25 §8 alavanca 5: guarda o `sessionId` e o `modelo` DESTA fase — ao
+   * contrário de `gravarSessaoExecutor` (a sessão da atividade inteira, sem
+   * relação com dependência), este é por FASE, e é o que permite a fase
+   * seguinte decidir se pode retomar (ver `Fase.sessionId`).
+   */
+  gravarSessionIdDaFase(numero: number, sessionId: string | null, modelo: string): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return
+    if (sessionId) fase.sessionId = sessionId
+    fase.modelo = modelo
     this.salvar(a)
   }
 

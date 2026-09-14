@@ -53,7 +53,7 @@
  *      em `queryFn`, e os eventos de poda saem no stdout da sessão (o canal
  *      real que `enviar()` usa, não um log em arquivo).
  *  (6) G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — `ferramentasPermitidas`:
- *      sem `modo` (o hand-off de sempre) devolve as 17 ferramentas, ciclo
+ *      sem `modo` (o hand-off de sempre) devolve as 19 ferramentas, ciclo
  *      incluso; `'consulta'` devolve só as 3 de leitura, sem nenhuma do ciclo.
  *  (7) G.20 §4 — `main({ modo: 'consulta' })` de ponta a ponta: o
  *      `systemPrompt` que chega a `queryFn` carrega o bloco fixo da consulta,
@@ -70,7 +70,7 @@
  *  (9) G.21 §1.4 (docs/G21-EXEC-SPEC-E-PLAN.md §1.4) — `main({ modo:
  *      'exec-plan', documento, plano })` de ponta a ponta: o `systemPrompt`
  *      carrega o bloco fixo (`blocoExecPlan`) com o JSON da SPEC E do plano
- *      embutidos, `allowedTools` continua com as 17 de sempre (ciclo
+ *      embutidos, `allowedTools` continua com as 19 de sempre (ciclo
  *      completo — nada muda aí, ao contrário do modo consulta), e `maxTurns`
  *      não existe (sem teto, o modo normal). `blocoExecSpec` isolada (sem
  *      `main()`) prova o mesmo para `/exec-spec`: o texto fixo e o JSON da
@@ -377,10 +377,10 @@ await verificar('(5) main() liga a compactação nas options de queryFn e os eve
 
 // ---------------------------------------------------------------------- 6
 await verificar(
-  '(6) ferramentasPermitidas: sem modo devolve as 17 (ciclo incluso); "consulta" devolve só as 3 de leitura',
+  '(6) ferramentasPermitidas: sem modo devolve as 19 (ciclo incluso); "consulta" devolve só as 3 de leitura',
   () => {
     const cheia = ferramentasPermitidas()
-    assert(cheia.length === 17, `esperava 17 ferramentas sem modo, veio ${cheia.length}: ${JSON.stringify(cheia)}`)
+    assert(cheia.length === 19, `esperava 19 ferramentas sem modo, veio ${cheia.length}: ${JSON.stringify(cheia)}`)
     assert(
       cheia.includes('mcp__arquiteta__estado_da_atividade'),
       'a lista cheia deveria incluir estado_da_atividade (leitura)'
@@ -477,8 +477,8 @@ await verificar(
       'sem modo, o systemPrompt NÃO deveria carregar o bloco da consulta'
     )
     assert(
-      optionsNormais.allowedTools.length === 17,
-      `sem modo, allowedTools deveria ter as 17 de sempre, veio ${optionsNormais.allowedTools.length}`
+      optionsNormais.allowedTools.length === 19,
+      `sem modo, allowedTools deveria ter as 19 de sempre, veio ${optionsNormais.allowedTools.length}`
     )
     assert(
       optionsNormais.maxTurns === undefined,
@@ -629,8 +629,8 @@ await verificar(
       'systemPrompt deveria carregar os dois JSONs (documento e plano) embutidos'
     )
     assert(
-      options.allowedTools.length === 17,
-      `modo exec-plan é ciclo completo (nada muda em allowedTools), esperava 17, veio ${options.allowedTools.length}`
+      options.allowedTools.length === 19,
+      `modo exec-plan é ciclo completo (nada muda em allowedTools), esperava 19, veio ${options.allowedTools.length}`
     )
     assert(
       options.disallowedTools.length === 2 &&
@@ -644,7 +644,7 @@ await verificar(
 
 // ---------------------------------------------------------------------- 10
 await verificar(
-  'G.22 (fase 4/5) — (a) sem ficha (lerFicha devolve ausente): 17 ferramentas, mcpServers só arquiteta, disallowedTools igual ao de hoje',
+  'G.22 (fase 4/5) — (a) sem ficha (lerFicha devolve ausente): 19 ferramentas, mcpServers só arquiteta, disallowedTools igual ao de hoje',
   async () => {
     const { queryFn, optionsCapturadas } = criarQueryFalsa([msgInit('s-sem-ficha'), msgResult('s-sem-ficha')])
     await main({
@@ -659,7 +659,7 @@ await verificar(
       sair: () => {}
     })
     const options = optionsCapturadas()
-    assert(options.allowedTools.length === 17, `esperava 17, veio ${options.allowedTools.length}`)
+    assert(options.allowedTools.length === 19, `esperava 19, veio ${options.allowedTools.length}`)
     assert(
       Object.keys(options.mcpServers).length === 1 && options.mcpServers.arquiteta,
       `mcpServers deveria ter só arquiteta, veio ${JSON.stringify(Object.keys(options.mcpServers))}`
@@ -787,7 +787,7 @@ await verificar('G.22 (fase 4/5) — (e) ficha inválida: igual a (a) + evento d
     })
   })
   const options = optionsCapturadas()
-  assert(options.allowedTools.length === 17, `esperava 17 (igual a sem ficha), veio ${options.allowedTools.length}`)
+  assert(options.allowedTools.length === 19, `esperava 19 (igual a sem ficha), veio ${options.allowedTools.length}`)
   assert(
     Object.keys(options.mcpServers).length === 1 && options.mcpServers.arquiteta,
     'mcpServers deveria ter só arquiteta (ficha inválida = sem integração nenhuma)'
