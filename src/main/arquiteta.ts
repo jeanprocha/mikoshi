@@ -903,6 +903,105 @@ function caminhosApósDoisTracos(comando: string): string[] {
 }
 
 /**
+ * G.22 (2026-09-13) — "concluída com sucesso" num projeto de deploy autônomo
+ * tem de querer dizer "está em produção" ou "não havia nada para publicar".
+ * Antes isso era só prosa da metodologia: nada impedia concluir com a branch
+ * parada. Chamada por `concluir_atividade` ANTES de fechar.
+ *
+ * Só age com `deploy: 'autonomo'` e branch da atividade. Mede no git o que a
+ * branch mudou desde a base; sem arquivo mudado, nada a publicar. Com mudança:
+ *  - `semProducaoMotivo` preenchido → conclui, mas o bloco diz "NÃO foi para
+ *    produção" com o motivo (a saída honesta, nunca o silêncio);
+ *  - senão exige `producao` e CONFERE: o commit do merge está em
+ *    `origin/<base>`, e nele cada arquivo que a branch mudou tem o MESMO
+ *    conteúdo da branch (funciona para squash, onde o commit da branch nunca
+ *    vira ancestral); e, havendo Vercel na ficha, um deploy READY desse commit
+ *    em cada projeto listado. Railway fica como relato — não há cliente dela
+ *    aqui dentro (é MCP da sessão).
+ */
+export async function verificarProducaoAoConcluir(
+  opts: OpcoesArquiteta,
+  a: Atividade,
+  producao: { pr: string; merge: string; deploys: string } | undefined,
+  semProducaoMotivo: string | undefined
+): Promise<{ ok: true; bloco: string } | { ok: false; mensagem: string }> {
+  const integ = opts.integracoes
+  if (integ?.politica.deploy !== 'autonomo' || !a.branch) return { ok: true, bloco: '' }
+  const base = branchBaseDaAtividade(opts, a)
+  if (!base) return { ok: true, bloco: '' }
+  const pasta = opts.projeto.pasta
+  const fetch = git(pasta, ['fetch', 'origin', base])
+  if (!fetch.ok) return { ok: false, mensagem: `não consegui "git fetch origin ${base}" para conferir a produção: ${fetch.saida}` }
+  const mb = git(pasta, ['merge-base', `origin/${base}`, a.branch])
+  if (!mb.ok) return { ok: false, mensagem: `não achei a base comum entre ${a.branch} e origin/${base}: ${mb.saida}` }
+  const nomes = git(pasta, ['diff', '--name-only', mb.saida, a.branch])
+  const alterados = nomes.ok ? nomes.saida.split('\n').filter(Boolean) : []
+  if (alterados.length === 0) {
+    return { ok: true, bloco: `\n\n**Produção:** nada a publicar — a branch \`${a.branch}\` não mudou nenhum arquivo versionado em relação a origin/${base}.` }
+  }
+  const motivo = semProducaoMotivo?.trim()
+  if (motivo) {
+    return {
+      ok: true,
+      bloco: `\n\n**Produção:** ⚠ NÃO foi para produção. A branch \`${a.branch}\` muda ${alterados.length} arquivo(s) que não chegaram a origin/${base}. Motivo declarado: ${motivo}`
+    }
+  }
+  const passos = `publicar_branch → create_pull_request (base ${base}) → merge_pull_request → acompanhar os deploys até ficarem prontos → concluir_atividade com "producao" (pr, merge = o sha do commit do merge em ${base}, deploys = o estado final de cada plataforma)`
+  if (!producao) {
+    return {
+      ok: false,
+      mensagem: `este projeto publica em produção sozinho (deploy autônomo) e a branch \`${a.branch}\` muda ${alterados.length} arquivo(s) versionado(s) que ainda não foram conferidos em origin/${base}. Não conclua com o trabalho parado na branch: ${passos}. Se ele NÃO deve ir para produção agora, diga por quê em "sem_producao_motivo".`
+    }
+  }
+  const sha = producao.merge.trim()
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) {
+    return { ok: false, mensagem: `"producao.merge" precisa ser o sha do commit do merge em ${base} (7 a 40 hexadecimais) — veio "${sha}".` }
+  }
+  const ancestral = git(pasta, ['merge-base', '--is-ancestor', sha, `origin/${base}`])
+  if (!ancestral.ok) {
+    return { ok: false, mensagem: `o commit ${sha} não está em origin/${base} (conferido depois de "git fetch"). O merge aconteceu? ${passos}.` }
+  }
+  const divergentes = alterados.filter((arq) => !git(pasta, ['diff', '--quiet', sha, a.branch as string, '--', arq]).ok)
+  if (divergentes.length > 0) {
+    return {
+      ok: false,
+      mensagem: `o commit ${sha} está em origin/${base}, mas não tem o conteúdo da branch em: ${divergentes.slice(0, 15).join(', ')}${divergentes.length > 15 ? '…' : ''}. Ou o merge é de outra coisa, ou a branch ganhou commit depois do merge — publique e faça o merge do que falta.`
+    }
+  }
+  let vercel = ''
+  const projetosVercel = integ.politica.integracoes.vercel.nivel !== 'nenhum' ? (integ.politica.integracoes.vercel.projetos ?? []) : []
+  if (projetosVercel.length > 0) {
+    const cliente =
+      integ.clienteVercel ?? criarClienteVercel({ lerToken: () => lerValorDoEnv(integ.caminhoContaEnv, 'VERCEL_TOKEN') })
+    const linhas: string[] = []
+    for (const projeto of projetosVercel) {
+      let lista: Awaited<ReturnType<ClienteVercel['deploys']>>
+      try {
+        lista = await cliente.deploys(projeto, 20)
+      } catch (err) {
+        linhas.push(`${projeto}: não consegui consultar a Vercel (${String(err).slice(0, 120)}) — não verificado`)
+        continue
+      }
+      const doMerge = lista.filter((d) => d.commit && (d.commit.startsWith(sha) || sha.startsWith(d.commit)))
+      const pronto = doMerge.find((d) => d.state === 'READY')
+      if (!pronto) {
+        const estado = doMerge[0]?.state ?? 'nenhum deploy desse commit ainda'
+        return {
+          ok: false,
+          mensagem: `a Vercel ainda não tem deploy READY do commit ${sha} em ${projeto} (agora: ${estado}). Acompanhe com vercel_deploys/vercel_deploy_detalhe até ficar pronto — se o build quebrou, leia o log e abra fase de correção.`
+        }
+      }
+      linhas.push(`${projeto}: READY (${pronto.uid}) — verificado`)
+    }
+    vercel = ` Vercel conferida na hora: ${linhas.join('; ')}.`
+  }
+  return {
+    ok: true,
+    bloco: `\n\n**Produção:** PR ${producao.pr.trim()} · merge \`${sha}\` em origin/${base} — conferido: está na base e tem o conteúdo da branch nos ${alterados.length} arquivo(s).${vercel} Deploys (relato da Arquiteta): ${producao.deploys.trim()}`
+  }
+}
+
+/**
  * Roda um comando de git na pasta dada e devolve saída + código.
  *
  * Síncrono de propósito: as operações de worktree e merge são rápidas e
@@ -1026,12 +1125,37 @@ function validarNomeDeBranch(branch: string): string | null {
  * que mantém o laboratório e os evals de antes desta fase se comportando
  * igual (deliberado, ver o comentário de `Atividade.ambiente`).
  */
-function criarBranchDaAtividade(
+export function criarBranchDaAtividade(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   a: Atividade
 ): { ok: true; mensagem: string } | { ok: false; mensagem: string } {
-  if (!a.ambiente) return { ok: true, mensagem: '' }
+  // G.22 (2026-09-13): em projeto com `deploy: autonomo` (ficha de acessos),
+  // atividade sem `ambiente` — sub-atividade, pedido que não partiu de
+  // produção — ficava sem branch, `publicar_branch` recusava e o trabalho não
+  // tinha caminho até a produção. Aqui ela herda o único ambiente do projeto;
+  // com mais de um, recusa e pede para declarar (adivinhar a base errada é pior).
+  let nomeAmbiente = a.ambiente
+  let herdado = false
+  if (!nomeAmbiente && opts.integracoes?.politica.deploy === 'autonomo') {
+    let nomes: string[] = []
+    try {
+      nomes = Object.keys(lerAmbientes(opts.projeto.pasta))
+    } catch {
+      nomes = []
+    }
+    if (nomes.length === 1) {
+      nomeAmbiente = nomes[0]
+      herdado = true
+      atividades.gravarAmbiente(nomeAmbiente)
+    } else if (nomes.length > 1) {
+      return {
+        ok: false,
+        mensagem: `este projeto publica em produção sozinho (deploy autônomo) e tem mais de um ambiente (${nomes.join(', ')}) — sem saber a base, a branch da atividade não nasce e o trabalho não chega à produção. Declare o ambiente em iniciar_atividade e chame aprovar_plano de novo.`
+      }
+    }
+  }
+  if (!nomeAmbiente) return { ok: true, mensagem: '' }
 
   let ambientes: ReturnType<typeof lerAmbientes>
   try {
@@ -1042,11 +1166,11 @@ function criarBranchDaAtividade(
       mensagem: `não consegui ler os ambientes deste projeto para criar a branch: ${String(err)}`
     }
   }
-  const amb = ambientes[a.ambiente]
+  const amb = ambientes[nomeAmbiente]
   if (!amb) {
     return {
       ok: false,
-      mensagem: `o ambiente "${a.ambiente}" desta atividade não existe mais em ambientes.json — os configurados são: ${Object.keys(ambientes).join(', ') || '(nenhum)'}`
+      mensagem: `o ambiente "${nomeAmbiente}" desta atividade não existe mais em ambientes.json — os configurados são: ${Object.keys(ambientes).join(', ') || '(nenhum)'}`
     }
   }
 
@@ -1060,7 +1184,7 @@ function criarBranchDaAtividade(
   } else if (amb.convencaoBranch) {
     return {
       ok: false,
-      mensagem: `o ambiente "${a.ambiente}" declara uma convenção de nome de branch neste projeto: "${amb.convencaoBranch}" — mas iniciar_atividade não recebeu "branch" nenhuma. Melhor parar aqui do que criar a branch fora do padrão: chame iniciar_atividade de novo (ou registre a branch por outro meio) com um nome seguindo essa convenção.`
+      mensagem: `o ambiente "${nomeAmbiente}" declara uma convenção de nome de branch neste projeto: "${amb.convencaoBranch}" — mas iniciar_atividade não recebeu "branch" nenhuma. Melhor parar aqui do que criar a branch fora do padrão: chame iniciar_atividade de novo (ou registre a branch por outro meio) com um nome seguindo essa convenção.`
     }
   } else {
     branch = `mikoshi/${a.slug}`
@@ -1096,7 +1220,7 @@ function criarBranchDaAtividade(
   atividades.gravarBranch(branch)
   return {
     ok: true,
-    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de origin/${amb.branchBase} (ambiente: ${a.ambiente}).`
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de origin/${amb.branchBase} (ambiente: ${nomeAmbiente}${herdado ? ', herdado — o único do projeto, que publica em produção sozinho' : ''}).`
   }
 }
 
@@ -2445,13 +2569,17 @@ export function criarFerramentasArquiteta(
             const comandoDeTeste = extrairComandoDeTeste(check.fase.teste, extrasDoAmbiente)
             let blocoTeste: string
             if (comandoDeTeste) {
+              const inicioTeste = Date.now()
               const { saida, codigo } = await executarBruto(opts.projeto.pasta, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
+              const msTeste = Date.now() - inicioTeste
               const ultimasLinhas = saida.split('\n').slice(-30).join('\n')
               atividades.registrarObservacao()
+              opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste })
               blocoTeste =
                 `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
                 (codigo === 0 ? '' : '\n\n(saiu diferente de 0 — não é "passou" por si só, mas é forte evidência de "falhou")')
             } else {
+              opts.emitir({ event: 'teste-da-fase', numero, comando: null })
               blocoTeste =
                 '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
             }
@@ -3230,9 +3358,30 @@ ${saida.value.resultado}`
             .describe(
               'O que VOCÊ (ou o review final) NÃO conseguiu confirmar antes de fechar — o que ficou sem evidência direta, uma suposição que não deu para testar, algo que o review apontou e você não verificou de novo. "nada" é a resposta quando tudo foi checado. Campo secundário: se vier vazio, a ferramenta grava "nada" por você — mas preencher de verdade é melhor que deixar a ferramenta adivinhar.'
             ),
+          // G.22: só pesam em projeto de deploy autônomo com branch que mudou
+          // arquivo versionado — ver `verificarProducaoAoConcluir`.
+          producao: z
+            .object({
+              pr: z.string().min(1).describe('O PR (número ou URL) que levou a branch da atividade para a base.'),
+              merge: z.string().min(7).describe('O sha do commit do merge NA BASE (o que merge_pull_request devolveu).'),
+              deploys: z
+                .string()
+                .min(5)
+                .describe('O estado final de cada plataforma, com o identificador do deploy (ex.: "Vercel ctrle2-web READY dpl_x; Railway api SUCCESS 7c50…").')
+            })
+            .optional()
+            .describe(
+              'Obrigatório quando o projeto publica em produção sozinho (deploy autônomo) e a branch da atividade mudou arquivos versionados: o PR, o sha do merge na base e os deploys. A ferramenta CONFERE no git que o merge está na base com o conteúdo da branch (e na Vercel que há deploy READY desse commit) e recusa se não estiver. Fora desse caso, deixe de fora.'
+            ),
+          sem_producao_motivo: z
+            .string()
+            .optional()
+            .describe(
+              'Só se, num projeto de deploy autônomo, o trabalho da branch NÃO deve ir para produção agora (ex.: o Jean pediu para segurar). A conclusão passa, mas fica registrado "NÃO foi para produção" com este motivo.'
+            ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, fraseParaOJean }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, fraseParaOJean }) => {
           // G.25 §8 alavanca 5 (decisão do Jean): "nao_confirmado" é
           // SECUNDÁRIO — vazio/ausente não é recusado, é aceito-com-aviso
           // virando "nada". A investigação de por que `concluir_atividade`
@@ -3289,7 +3438,14 @@ ${saida.value.resultado}`
               : `\n\n**Publicação:** ⚠ FALHOU — \`git push -u origin ${a.branch}\`: ${push.saida || '(sem saída)'}. O merge em master/develop continua sendo do Jean, mas ele não consegue testar isto fora desta máquina até a publicação funcionar; relate isto sem tentar de novo sozinha se a causa não for óbvia (rede, credencial).`
           }
 
-          const r = atividades.concluir(resultado, consolidacao, naoConfirmadoFinal)
+          // G.22: a trava de produção vem ANTES de fechar — recusada, a
+          // atividade continua viva e ela sabe exatamente o que falta.
+          const producaoVerificada = a
+            ? await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
+            : ({ ok: true, bloco: '' } as const)
+          if (!producaoVerificada.ok) return erro(producaoVerificada.mensagem)
+
+          const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco, naoConfirmadoFinal)
           if (!r.ok) return erro(r.mensagem)
           if (a) {
             // A deriva e o custo saem da mensagem que a própria `concluir`

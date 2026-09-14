@@ -1429,6 +1429,19 @@ export class AtividadeService {
     this.salvar(a)
   }
 
+  /**
+   * G.22 — grava o `ambiente` que a atividade HERDOU (projeto com
+   * `deploy: autonomo` e um só ambiente, ver `criarBranchDaAtividade` em
+   * arquiteta.ts): sem ambiente não há branch da atividade, e sem branch o
+   * trabalho não tem como chegar à produção.
+   */
+  gravarAmbiente(ambiente: string): void {
+    const a = this.obterAtiva()
+    if (!a || a.ambiente) return
+    a.ambiente = ambiente
+    this.salvar(a)
+  }
+
   /** Soma o custo da sessão que rodou a fase — a atividade acumula o próprio total (das FASES, ver `custoTotalUsd`). */
   somarCusto(custoUsd: number): void {
     const a = this.obterAtiva()

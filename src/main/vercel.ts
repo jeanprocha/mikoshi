@@ -120,17 +120,29 @@ export function criarClienteVercel(opcoes: ClienteVercelOpcoes) {
     async deploys(
       projeto: string,
       limite = 10
-    ): Promise<Array<{ uid: string; url: string; state: string; created: number; target: string | null }>> {
+    ): Promise<
+      Array<{ uid: string; url: string; state: string; created: number; target: string | null; commit: string | null }>
+    > {
       const p = await chamar<{ id: string }>(`/v9/projects/${encodeURIComponent(projeto)}`)
       const r = await chamar<{
-        deployments?: Array<{ uid: string; url: string; state: string; created: number; target: string | null }>
+        deployments?: Array<{
+          uid: string
+          url: string
+          state: string
+          created: number
+          target: string | null
+          meta?: { githubCommitSha?: string }
+        }>
       }>('/v7/deployments', { query: { projectId: p.id, limit: String(limite) } })
-      return (r.deployments ?? []).map(({ uid, url, state, created, target }) => ({
+      // `commit` (G.22): o sha do deploy vindo do Git — é por ele que
+      // `concluir_atividade` confere que o merge da atividade chegou ao ar.
+      return (r.deployments ?? []).map(({ uid, url, state, created, target, meta }) => ({
         uid,
         url,
         state,
         created,
-        target: target ?? null
+        target: target ?? null,
+        commit: meta?.githubCommitSha ?? null
       }))
     },
 
