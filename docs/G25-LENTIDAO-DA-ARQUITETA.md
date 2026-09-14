@@ -132,6 +132,24 @@ O Jean mandou executar com as recomendações. Decisões assumidas: (1) conduç�
 
 **Rodada 4b (correções e o próximo corte), como foi planejada:** prefixo do nome no historiador; cauda do `sessao.jsonl` no `processo-fim`; placar com o caso Sonnet-de-nascença e leitura do vivo quando o arquivado não tem `processo-fim`; o review final NÃO espera parcial (o parcial da última fase é cancelado — o final o cobre) e não espera mais que 20 s por nenhum; o contrato do revisor ganha teto (veredito até 1.500 caracteres, achados em lista `arquivo:linha`, sem narrar como revisou) e o pedido de review em `rodarExecutor` repete o teto. Alvo da próxima medição: ciclo de review abaixo de 6 min, total abaixo de 12.
 
+## 10. Segunda medição (2026-09-14 09:29–09:38, "buscar" de novo, atividade `…-buscar-tarefa-pelo-titulo-2`)
+
+**Ressalva que muda a leitura:** o `buscar` JÁ EXISTIA no clone (commit `eca6837` da primeira rodada, na branch em que o clone estava). Os três executores das fases 1 a 3 relataram "já está implementado, não fiz nada" e a Arquiteta marcou as três como ok com evidência (suíte verde, código conferido). Então esta rodada mediu a máquina (gate, fases, review, síntese, consolidação, boletim, historiador, índice, juiz) com trabalho zero nas fases do plano, não o tempo de uma atividade real. A medição de tempo válida ainda precisa de um PLAN de coisa nova.
+
+| medida | reabrir (12/09) | buscar 1 (00:29) | buscar 2 (09:29) |
+|---|---|---|---|
+| tempo total | 32,7 min | 23,2 min | **9,7 min** |
+| executor / review / condução | 11,0 / 6,8 / 15,0 | 2,6 / 3,2 / 15,2 | 3,1 / 5,0 / **1,7** |
+| textos da Arquiteta | 65 (31k) | 46k chars | 28 (13,8k) |
+| reviews finais | 2 | 2 | 1 real (3,1 min) + 1 **síntese (24 s)** |
+| ciclo de review (fim da última fase → conclusão) | — | 11,0 min | 0,7 min |
+| custo | US$ 14,3 | US$ 5,7 | **US$ 3,57** (fases 2,62 + condução 0,95) |
+| espera pelo Jean | 0 | 2,1 min | 0 |
+
+**O que funcionou pela primeira vez:** nasceu em Sonnet; condução em 1,7 min; historiador escreveu as seções "o que aconteceu" de cada fase e a história; o review final achou a regex com caracteres combinantes literais (`[̀-ͯ]`, ilegível) e abriu a fase 4 como `corrige` simples; o executor da fase 4 (tentativa 1) leu errado o arquivo e disse "já está assim", a Arquiteta julgou `falhou` com evidência (`grep -c u0300 = 0`) e a tentativa 2 editou por bytes e passou — a trava de evidência funcionou contra um relato falso; o segundo review final foi síntese em 24 s; `consolidar`; boletim com `nits: 2 guardados`; `JUIZ.md` com nota 7,0 e críticas certas (viu que as 3 fases "já estavam prontas", contou o chatter); `atividade.json` com `criterios C1–C4` e `atende` na fase 2; o placar rodou pelo índice.
+
+**Defeitos achados (rodada 4d):** (1) `fraseParaOJean` acima de 240 caracteres recusada pelo validador do SDK MCP com a mensagem crua em JSON (`too_big`), de novo — a recusa reparadora de `ferramentaEstrita.ts` só cobre `unrecognized_keys`; (2) a SPEC literal do `/exec-plan` (2.164 caracteres) estourou o limite de 1.500 de `registrar_atividade` seção SPEC e obrigou a Arquiteta a dividir em duas chamadas — a SPEC entregue pronta não devia ter limite, e os critérios estruturados (`documento.criterios`) já viajam e deviam ser gravados direto; (3) `observar_projeto` recusou `sed -n '1,15p;55,66p' README.md` e `grep -n "u0300\|\\u03" src/tarefas.js` — o `;` e o `\|` DENTRO de aspas foram lidos como encadeamento: o classificador precisa tirar o conteúdo entre aspas antes de procurar operadores; (4) `historiador-erro` e `juiz-erro` por `ENOENT` em `~/atividades/<slug>/` depois da pasta ter ido para `~/backlog/` — o marco da última fase e o arquivo temporário do juiz resolvem a pasta cedo demais; (5) o boletim não trouxe a linha `criterios` apesar de `atividade.json` ter os quatro e a fase 2 com `atende`; (6) o índice ficou com `estado: executando` para a atividade concluída (a projeção ignora o `atividade` com `resumo: null` da conclusão); (7) placar: "teste da fase 5 de 4" conta tentativas contra fases, e a síntese conta como segundo review final; (8) `marcar_fase` chamada duas vezes para a fase 2 ("não está em curso"); (9) a metodologia não diz o que fazer quando a fase já está pronta ao começar — as três foram marcadas ok como se entregues, e o boletim disse "3 aprovadas" sem "já existiam".
+
 ## 5. Status
 
 - Medição feita em 2026-09-13, sem alteração de código. Pesquisa (§6) e desenho de duas trilhas (§7) no mesmo dia. Rodada 4 (§8) executada em 2026-09-14.
