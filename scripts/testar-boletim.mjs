@@ -26,6 +26,10 @@
  *     `deriva()`, nunca escondendo a ausência.
  *  5. `"nada"` é resposta legítima para `nao_confirmado` — mesma lei de
  *     `achados`/`consolidacao`.
+ *  7. `boletim.nits` (G.27 §3): a linha OPCIONAL, "N nits guardados em
+ *     REVIEW.md", só quando `registrarPolimento` já gravou algum nit nesta
+ *     atividade — ausente quando `nitsGuardados` é zero, mesma régua de
+ *     `boletim.producao`.
  *
  * Rode com `npm run test:boletim`.
  */
@@ -374,6 +378,44 @@ console.log('\n6. boletim.producao (G.25 §9, R4d, item 6) — a linha curta que
     ok(rSegura.bloco.includes('NÃO foi para produção'), 'o bloco prosa registra que NÃO foi para produção')
     ok(!rSegura.linha, 'sem linha no boletim — não houve produção de verdade para resumir')
   }
+}
+
+// =============================================================================
+console.log('\n7. boletim.nits (G.27 §3) — a linha opcional dos nits guardados')
+// =============================================================================
+{
+  const { svc } = novoServico('nits')
+  svc.iniciar('Atividade com nit no review', 'Objetivo qualquer, só para o teste.')
+  svc.definirFases(
+    [{ nome: 'Única fase', instrucao: 'faça a coisa', teste: 'a coisa está feita' }],
+    'teste final com conteúdo suficiente',
+    'critérios de aceite com conteúdo suficiente'
+  )
+  svc.aprovarPlano()
+  fecharFaseOk(svc, 1, 'faça a coisa')
+
+  const semNit = svc.concluir('Resultado com conteúdo suficiente.', 'Nada a commitar.', 'nada')
+  ok(semNit.ok && !semNit.boletim?.nits, `sem registrarPolimento, boletim.nits deveria ficar ausente, veio ${JSON.stringify(semNit.boletim?.nits)}`)
+}
+{
+  const { svc } = novoServico('nits-com')
+  svc.iniciar('Outra atividade com nit', 'Objetivo qualquer, só para o teste.')
+  svc.definirFases(
+    [{ nome: 'Única fase', instrucao: 'faça a coisa', teste: 'a coisa está feita' }],
+    'teste final com conteúdo suficiente',
+    'critérios de aceite com conteúdo suficiente'
+  )
+  svc.aprovarPlano()
+  const registrado = svc.registrarPolimento(['a.ts:1 nome de variável poderia ser melhor', 'b.ts:2 comentário solto'])
+  ok(registrado.ok && registrado.total === 2, `registrarPolimento gravou 2 nits: ${JSON.stringify(registrado)}`)
+  fecharFaseOk(svc, 1, 'faça a coisa')
+
+  const r = svc.concluir('Resultado com conteúdo suficiente.', 'Nada a commitar.', 'nada')
+  ok(r.ok, `concluir() ok: ${r.mensagem.slice(0, 50)}…`)
+  ok(
+    r.boletim?.nits === '2 nits guardados em REVIEW.md',
+    `boletim.nits deveria ser "2 nits guardados em REVIEW.md", veio "${r.boletim?.nits}"`
+  )
 }
 
 rmSync(dir, { recursive: true, force: true })

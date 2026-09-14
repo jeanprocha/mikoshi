@@ -67,6 +67,17 @@ const MODELO_PADRAO = 'claude-sonnet-5'
 const MODELO_REVISOR = 'claude-opus-5'
 
 /**
+ * G.27 §3 (item 1, "Contrato do revisor") — a MESMA frase nos dois pedidos de
+ * review (`criarRevisorDeFundo`, abaixo, e `revisar_mudanca`): cada achado
+ * começa com um dos três marcadores, e `extrairAchados`/`classificarGravidadeAchado`
+ * leem exatamente isto para gravar `gravidade`. Uma frase só, repetida —
+ * nunca reescrita diferente num lugar e no outro, para o revisor nunca ver
+ * duas versões da mesma régua.
+ */
+const FRASE_NIVEIS_DE_ACHADO =
+  'Cada achado começa com "[bloqueia]", "[corrige]" ou "[nit]": bloqueia é o que está errado, quebra, inseguro ou contradiz a SPEC/.IA; corrige é certo mas fica abaixo do padrão da casa, vale consertar agora; nit é polimento, gosto, ou nada que o Jean cobraria.'
+
+/**
  * Caminho da ponte dos ambientes do DKT (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do
  * G.8.8a) — mora numa variável e não num literal dentro do `import()` de
  * propósito: ver o comentário em `consultar_ambiente`.
@@ -1388,23 +1399,60 @@ export function arquivosTocadosEntreSnapshots(diffAnterior: string, diffAtual: s
   return tocados
 }
 
+/**
+ * G.27 §3 — os TRÊS níveis de achado que o contrato do revisor pede em cada
+ * linha (`[bloqueia]`/`[corrige]`/`[nit]`, `ponte/metodologia.md`, o
+ * parágrafo do teto de 1.500 caracteres): `bloqueia` é o que está errado,
+ * quebra, inseguro ou contradiz a SPEC/`.IA` — vira fase sozinho, sempre.
+ * `corrige` é certo mas abaixo do padrão da casa — vira fase se simples,
+ * senão é UMA pergunta ao Jean (G.23). `nit` é polimento, gosto, ou nada que
+ * o Jean cobraria — nunca vira fase, nunca vira pergunta: a própria
+ * ferramenta grava (`AtividadeService.registrarPolimento`).
+ */
+export type GravidadeDeAchado = 'bloqueia' | 'corrige' | 'nit'
+
 /** Um achado extraído de um review PARCIAL de fundo (G.25 §7) — uma linha de `fases/achados.jsonl`. */
 export type AchadoDeFundo = {
   fase: number
   arquivo: string | null
   linha: number | null
   texto: string
-  gravidade: 'alta' | 'baixa' | null
+  gravidade: GravidadeDeAchado
+}
+
+/**
+ * G.27 §3 — lê o marcador `[bloqueia]`/`[corrige]`/`[nit]` no INÍCIO de um
+ * achado (o contrato pede que cada linha comece assim) e devolve a
+ * gravidade mais o texto SEM o marcador. Sem marcador nenhum — veredito de
+ * antes desta etapa, ou o revisor esqueceu —, cai na heurística ANTIGA
+ * (`crítico`/`bloqueante`/`grave`/`alta` → `bloqueia`, compatibilidade com o
+ * campo `gravidade: 'alta'` que existia antes) e, sem nenhuma palavra dessas,
+ * o padrão CONSERVADOR é `corrige`: nunca `nit` por omissão (um achado que
+ * ninguém marcou não pode desaparecer silenciosamente do radar da
+ * Arquiteta), nunca `bloqueia` por omissão (não inventa gravidade que o
+ * revisor não disse).
+ */
+function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAchado; corpo: string } {
+  const marcador = /^\[(bloqueia|corrige|nit)\]\s*/i.exec(corpo)
+  if (marcador) {
+    return {
+      gravidade: marcador[1].toLowerCase() as GravidadeDeAchado,
+      corpo: corpo.slice(marcador[0].length).trim()
+    }
+  }
+  const graveNoTextoAntigo = /\b(cr[ií]tico|bloqueante|grave|alta)\b/i.test(corpo)
+  return { gravidade: graveNoTextoAntigo ? 'bloqueia' : 'corrige', corpo }
 }
 
 /**
  * Extrai achados de UM veredito de review parcial — heurística simples:
  * linhas que começam com "- " (a lista que o prompt do parcial pede), com
- * `arquivo:linha` quando o texto citar um caminho reconhecível. Sem NENHUMA
- * linha nesse formato, o veredito inteiro vira UM achado só (degrau seguro:
- * nunca perder o que o revisor disse por a heurística não bater no
- * formato) — exceto quando ele já respondeu "sem achados", que não é achado
- * nenhum.
+ * `arquivo:linha` quando o texto citar um caminho reconhecível, e a
+ * gravidade pelo marcador `[bloqueia]/[corrige]/[nit]` (G.27 §3,
+ * `classificarGravidadeAchado`). Sem NENHUMA linha nesse formato, o veredito
+ * inteiro vira UM achado só (degrau seguro: nunca perder o que o revisor
+ * disse por a heurística não bater no formato) — exceto quando ele já
+ * respondeu "sem achados", que não é achado nenhum.
  */
 export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] {
   const reArquivoLinha = /([\w./-]+\.\w+):(\d+)/
@@ -1412,28 +1460,64 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
   for (const linhaCrua of veredito.split('\n')) {
     const linha = linhaCrua.trim()
     if (!linha.startsWith('- ')) continue
-    const corpo = linha.slice(2).trim()
-    if (!corpo) continue
+    const bruto = linha.slice(2).trim()
+    if (!bruto) continue
+    const { gravidade, corpo } = classificarGravidadeAchado(bruto)
     const m = reArquivoLinha.exec(corpo)
     achados.push({
       fase,
       arquivo: m ? m[1] : null,
       linha: m ? Number(m[2]) : null,
       texto: corpo.slice(0, 500),
-      gravidade: /\b(cr[ií]tico|bloqueante|grave)\b/i.test(corpo)
-        ? 'alta'
-        : /\b(menor|nit|sugest[aã]o)\b/i.test(corpo)
-          ? 'baixa'
-          : null
+      gravidade
     })
   }
   if (!achados.length) {
     const resumo = veredito.trim()
     if (resumo && !/^sem achados?\.?$/i.test(resumo)) {
-      achados.push({ fase, arquivo: null, linha: null, texto: resumo.slice(0, 1500), gravidade: null })
+      const { gravidade, corpo } = classificarGravidadeAchado(resumo)
+      achados.push({ fase, arquivo: null, linha: null, texto: corpo.slice(0, 1500), gravidade })
     }
   }
   return achados
+}
+
+/**
+ * G.27 §3 (item 3, "Destino") — agrupa achados por NÍVEL e monta a instrução
+ * que `revisar_mudanca` devolve à Arquiteta: quem DECIDE o destino de
+ * `bloqueia`/`corrige` continua sendo ela (item 5 da metodologia — "simples"
+ * ou não é julgamento, o código só AJUDA agrupando); `nit` já está resolvido
+ * quando esta função devolve — quem grava é `AtividadeService.registrarPolimento`,
+ * chamado por quem invoca esta função, com o array `nits` que ela separa.
+ * Pura: não grava nada sozinha, só separa TEXTO (para a resposta) de NITS
+ * (crus, para quem chamar gravar).
+ */
+export function agruparAchadosPorNivel(achados: AchadoDeFundo[]): { instrucao: string; nits: string[] } {
+  const bloqueiam = achados.filter((a) => a.gravidade === 'bloqueia')
+  const corrigem = achados.filter((a) => a.gravidade === 'corrige')
+  const nits = achados.filter((a) => a.gravidade === 'nit')
+  const blocos: string[] = []
+  if (bloqueiam.length) {
+    blocos.push(
+      `**[bloqueia] (${bloqueiam.length})** — vira fase sozinho, sempre (\`acrescentar_fase\`, mesmo objetivo):`,
+      ...bloqueiam.map((a) => `- ${a.texto}`)
+    )
+  }
+  if (corrigem.length) {
+    blocos.push(
+      `**[corrige] (${corrigem.length})** — decida: simples vira fase (\`acrescentar_fase\`); não simples é UMA ` +
+        'pergunta só a `perguntar_ao_jean` (G.23). NÃO pergunte ao Jean sobre nit — nit não entra nesta lista, já ' +
+        'foi tratado sozinho:',
+      ...corrigem.map((a) => `- ${a.texto}`)
+    )
+  }
+  if (nits.length) {
+    blocos.push(
+      `**[nit] (${nits.length})** já gravado em REVIEW.md, seção "Polimento (nits guardados)" — não vira fase, ` +
+        'não vira pergunta, não precisa de nada de você.'
+    )
+  }
+  return { instrucao: blocos.join('\n\n'), nits: nits.map((a) => a.texto) }
 }
 
 /** A assinatura de `rodarExecutor` — exportada só para o teste seco injetar um dublê em `criarRevisorDeFundo`. */
@@ -1484,6 +1568,35 @@ export type RevisorDeFundo = {
 export function podeSintetizarFinal(resultados: ResultadoFaseDeFundo[], achadosAltaGravidade: boolean): boolean {
   if (achadosAltaGravidade) return false
   return resultados.every((r) => r === 'concluido' || r === 'sem-mudanca')
+}
+
+/**
+ * G.27 §1 — a RÉGUA DE PARADA que completa `podeSintetizarFinal`: a 4b já faz
+ * o SEGUNDO final virar síntese quando os parciais cobrem tudo e não há
+ * achado grave pendente. Esta função cobre o que faltava — depois de uma
+ * fase que NASCEU de achado de review (uma fase com `acrescentadaEm`
+ * POSTERIOR ao primeiro review final desta atividade), NUNCA há um TERCEIRO
+ * review final com sessão Opus: o terceiro em diante é SEMPRE síntese, mesmo
+ * com achado de gravidade `bloqueia` novo na fila (esse achado vai ao Jean
+ * pela pergunta do G.23, não a mais um review — item 5 da metodologia).
+ *
+ * Pura: `totalReviewsFinaisAntes` é quantos finais (reais OU síntese; os dois
+ * contam — `registrarReview('final', ...)` incrementa os dois casos igual)
+ * já rodaram nesta atividade ANTES desta chamada — a que está prestes a
+ * rodar seria a `totalReviewsFinaisAntes + 1`-ésima, e o alvo é bloquear a
+ * partir da TERCEIRA (ou seja, quando já houve 2 antes desta). Sem primeiro
+ * final gravado (`primeiroReviewFinalEm` ausente), ou sem nenhuma fase
+ * nascida depois dele, a régua não se aplica — quem decide continua sendo
+ * `podeSintetizarFinal`.
+ */
+export function deveForcarSinteseNoTerceiroFinal(
+  totalReviewsFinaisAntes: number,
+  primeiroReviewFinalEm: string | undefined,
+  fases: Array<Pick<Fase, 'acrescentadaEm'>>
+): boolean {
+  if (totalReviewsFinaisAntes < 2) return false
+  if (!primeiroReviewFinalEm) return false
+  return fases.some((f) => f.acrescentadaEm && f.acrescentadaEm > primeiroReviewFinalEm)
 }
 
 /**
@@ -1575,7 +1688,12 @@ export function criarRevisorDeFundo(
         diffAtual.slice(0, 60_000),
         '```',
         '',
-        'Devolva os achados como uma lista, um por linha, começando com "- " e citando "arquivo:linha" quando houver um lugar exato para apontar. Sem achado nenhum, responda só "sem achados".',
+        'Devolva os achados como uma lista, um por linha, começando com "- " seguido do marcador de nível (abaixo) e citando "arquivo:linha" quando houver um lugar exato para apontar. Sem achado nenhum, responda só "sem achados".',
+        '',
+        // G.27 §3 (item 1) — a mesma frase do pedido de `revisar_mudanca`,
+        // repetida aqui (constante `FRASE_NIVEIS_DE_ACHADO`): é dela que
+        // `extrairAchados`/`classificarGravidadeAchado` leem `gravidade`.
+        FRASE_NIVEIS_DE_ACHADO,
         '',
         // G.25 §9 (R4d, item 5) — repete o teto do contrato do revisor
         // (`metodologia.md`) aqui: este parcial nem sempre lê o contrato de
@@ -1658,7 +1776,7 @@ export function criarRevisorDeFundo(
       const numeros = new Set(resultadoDesdeUltimoFinal.keys())
       const a = atividades.obterAtiva()
       const achadosAltaGravidade = a
-        ? itensDeAchadosDeFundo(a.pasta).some((ac) => numeros.has(ac.fase) && ac.gravidade === 'alta')
+        ? itensDeAchadosDeFundo(a.pasta).some((ac) => numeros.has(ac.fase) && ac.gravidade === 'bloqueia')
         : false
       return { resultados, achadosAltaGravidade }
     },
@@ -3138,10 +3256,23 @@ ${saida.value.resultado}`
           // (`'concluido'`/`'sem-mudanca'`, nunca `'erro'`/`'coberto'`) e
           // nenhuma tem achado de gravidade alta pendente
           // (`podeSintetizarFinal`), o final vira SÍNTESE — sem abrir sessão
-          // Opus nova, só os achados dos parciais como veredito.
+          // Opus nova, só os achados dos parciais como veredito. G.27 §1: a
+          // partir do TERCEIRO final, se alguma fase nasceu de achado de
+          // review (`deveForcarSinteseNoTerceiroFinal`), a síntese é
+          // OBRIGATÓRIA — nem achado grave novo abre mais uma sessão Opus.
           if (tipo === 'final' && atividades.temReviewFinal()) {
             const estado = revisorDeFundo.estadoDesdeUltimoFinal()
-            if (podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade)) {
+            const forcaRegua = deveForcarSinteseNoTerceiroFinal(
+              a.totalReviewsFinais ?? 0,
+              a.primeiroReviewFinalEm,
+              a.fases
+            )
+            if (forcaRegua || podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade)) {
+              // G.27 §3: agrupa os achados da FILA (não só o texto formatado)
+              // por nível — `bloqueia`/`corrige` voltam para a Arquiteta
+              // decidir, `nit` já é gravado aqui, sem passar por ela.
+              const { instrucao, nits } = agruparAchadosPorNivel(itensDeAchadosDeFundo(a.pasta))
+              const gravadoNits = atividades.registrarPolimento(nits)
               const achadosTexto = lerAchadosDeFundo(a.pasta)
               const lista = caminhos.map((c) => `\`${c}\``).join(', ')
               const corpoReview = [
@@ -3167,13 +3298,22 @@ ${saida.value.resultado}`
               const notaReview = gravado.ok
                 ? `\n\n[Gravado em REVIEW.md, na pasta da atividade: ${gravado.mensagem}.]`
                 : `\n\n[NÃO consegui gravar em REVIEW.md: ${gravado.mensagem} — o veredito acima é a única cópia deste review.]`
+              const notaPolimento = gravadoNits.total
+                ? `\n\n[${gravadoNits.total} nit(s) gravado(s) em REVIEW.md, seção "Polimento" — não precisa de mais nada com eles.]`
+                : ''
+              const motivo = forcaRegua
+                ? 'este já é o terceiro review final (ou mais) desde que uma fase nasceu de achado de review — ' +
+                  'a régua de parada (G.27 §1) proíbe abrir sessão Opus a partir daqui, mesmo com achado de ' +
+                  'gravidade alta novo (esse vai ao Jean pela pergunta do G.23, não a mais um review)'
+                : 'toda fase desde o último review final já passou por um review PARCIAL concluído em segundo ' +
+                  'plano, sem achado de gravidade alta pendente'
               return texto(
-                'Síntese dos parciais (G.25 §9, R4d): toda fase desde o último review final já passou por um ' +
-                  'review PARCIAL concluído em segundo plano, sem achado de gravidade alta pendente — não abri ' +
-                  'uma sessão nova de revisor; o veredito abaixo é a fila de achados deles.\n\n' +
-                  `${achadosTexto || '(nenhum achado)'}${notaReview}\n\n` +
-                  '(Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira ' +
-                  'registrar_sub_atividade.)'
+                `Síntese dos parciais (G.25 §9, R4d): ${motivo} — não abri uma sessão nova de revisor; os ` +
+                  'achados abaixo já vêm agrupados por nível (G.27 §3).\n\n' +
+                  `${instrucao || '(nenhum achado que peça decisão sua)'}${notaReview}${notaPolimento}\n\n` +
+                  '(bloqueia e corrige simples viram fase com acrescentar_fase; corrige não simples é UMA ' +
+                  'pergunta só a perguntar_ao_jean, nunca sobre nit; achado de outro objetivo vira sub-atividade ' +
+                  'com registrar_sub_atividade.)'
               )
             }
           }
@@ -3268,13 +3408,15 @@ ${saida.value.resultado}`
             // review parcial nesta atividade — ver o comentário de
             // `notaParciais`, acima.
             if (notaParciais) partes.push('', notaParciais)
+            // G.27 §3 (item 1) — a mesma frase do pedido de `criarRevisorDeFundo`.
+            partes.push('', FRASE_NIVEIS_DE_ACHADO)
             // G.25 §9 (R4d, item 5) — repete o teto do contrato do revisor
             // (`metodologia.md`) no PEDIDO em si: os vereditos finais
             // mediram 5.772 e 5.885 caracteres na rodada anterior (84s só
             // de geração num deles) — mais caro que o review em si.
             partes.push(
               '',
-              'Veredito até 1.500 caracteres: achados em lista, arquivo:linha — o que está errado — por que importa, uma linha de "como olhei" e uma de "não consegui verificar". Sem narrar como revisou, sem repetir o diff.'
+              'Veredito até 1.500 caracteres: achados em lista, cada um começando com "- " seguido do marcador de nível, arquivo:linha — o que está errado — por que importa, uma linha de "como olhei" e uma de "não consegui verificar". Sem narrar como revisou, sem repetir o diff.'
             )
             const r = await rodarExecutor(
               opts,
@@ -3341,8 +3483,25 @@ ${saida.value.resultado}`
             const notaReview = gravado.ok
               ? `\n\n[Gravado em REVIEW.md, na pasta da atividade: ${gravado.mensagem}.]`
               : `\n\n[NÃO consegui gravar em REVIEW.md: ${gravado.mensagem} — o veredito acima é a única cópia deste review.]`
+            // G.27 §3: agrupa os achados DESTE veredito por nível — `nit`
+            // grava sozinho aqui (registrarPolimento), sem passar pela
+            // Arquiteta; `bloqueia`/`corrige` voltam na instrução, para ELA
+            // decidir o destino (item 5 da metodologia — o código só ajuda).
+            const { instrucao, nits } = agruparAchadosPorNivel(extrairAchados(r.resultado, fase ?? 0))
+            const gravadoNits = atividades.registrarPolimento(nits)
+            const notaPolimento = gravadoNits.total
+              ? ` ${gravadoNits.total} nit(s) já gravado(s) em REVIEW.md, seção "Polimento" — não precisa de mais nada com eles.`
+              : ''
             return texto(
-              `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}\n\n(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira registrar_sub_atividade; e o que ele disse não ter conseguido verificar não conta como aprovado. O que você decidir com cada achado, registre no próprio REVIEW.md — registrar_atividade com secao "O que a Arquiteta decidiu com cada achado" cai lá, não no historico.md.)`
+              `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}\n\n` +
+                `${instrucao ? `${instrucao}\n\n` : ''}` +
+                '(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. G.27 §3 — os ' +
+                'achados acima já vêm agrupados por nível: bloqueia e corrige simples viram fase com ' +
+                'acrescentar_fase; corrige não simples é UMA pergunta só a perguntar_ao_jean (G.23), nunca sobre ' +
+                `nit.${notaPolimento} Achado de outro objetivo vira sub-atividade com registrar_sub_atividade; e ` +
+                'o que ele disse não ter conseguido verificar não conta como aprovado. O que você decidir com ' +
+                'cada achado que não é nit, registre no próprio REVIEW.md — registrar_atividade com secao "O que ' +
+                'a Arquiteta decidiu com cada achado" cai lá, não no historico.md.)'
             )
           } catch (err) {
             return erro(`Não consegui rodar o review: ${String(err)}`)
@@ -3705,7 +3864,11 @@ ${saida.value.resultado}`
                       doPlano: r.boletim.doPlano,
                       naoConfirmado: truncarNaFrase(r.boletim.naoConfirmado, 400),
                       custoTempo: r.boletim.custoTempo,
-                      ...(producaoVerificada.linha ? { producao: producaoVerificada.linha } : {})
+                      ...(producaoVerificada.linha ? { producao: producaoVerificada.linha } : {}),
+                      // G.27 §3: a linha `nits`, quando `concluir()` já a
+                      // computou (`AtividadeService.boletim`) — repassa tal e
+                      // qual, sem truncar (é uma frase curta, sempre).
+                      ...(r.boletim.nits ? { nits: r.boletim.nits } : {})
                     }
                   }
                 : {})

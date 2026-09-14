@@ -319,6 +319,35 @@ export type Atividade = {
    * escrita.
    */
   historiaAtividadeEm?: string
+  /**
+   * G.27 §1 — quando o PRIMEIRO review final desta atividade foi gravado
+   * (`registrarReview('final', ...)`, a primeira vez) — real ou síntese, não
+   * importa: o que este carimbo mede é "a partir daqui, uma fase acrescentada
+   * já é fruto de um achado de review", nunca "o final foi de verdade". Usado
+   * por `deveForcarSinteseNoTerceiroFinal` (`arquiteta.ts`) junto com
+   * `Fase.acrescentadaEm`: fase nascida DEPOIS deste carimbo é a evidência de
+   * que o ciclo review→achado→fase está em curso. Ausente = ainda não houve
+   * review final nenhum nesta atividade.
+   */
+  primeiroReviewFinalEm?: string
+  /**
+   * G.27 §1 — quantos reviews FINAIS (reais em Opus OU síntese dos parciais)
+   * já rodaram nesta atividade, incrementado em `registrarReview('final',
+   * ...)` a cada chamada. É a régua de parada: a partir do TERCEIRO (valor
+   * 2 aqui, antes de incrementar de novo), se alguma fase nasceu depois do
+   * primeiro final, o próximo NUNCA abre sessão Opus — é sempre síntese,
+   * mesmo com achado grave novo (G.27 §1: "o achado grave vai ao Jean pela
+   * pergunta do G.23, não a mais um review"). Ausente conta como zero.
+   */
+  totalReviewsFinais?: number
+  /**
+   * G.27 §3 — quantos achados `[nit]` já foram guardados na seção "Polimento
+   * (nits guardados)" do REVIEW.md desta atividade (`registrarPolimento`,
+   * abaixo), sem nunca virar fase nem pergunta ao Jean. Vira a linha `nits`
+   * do boletim de `concluir_atividade` (`boletim()`, abaixo) quando > 0.
+   * Ausente conta como zero.
+   */
+  nitsGuardados?: number
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -894,7 +923,37 @@ export class AtividadeService {
     }
     const bloco = `# Review final — ${a.titulo} (${hojeISO()} ${horaAgora()})\n\n${conteudo.trim()}\n`
     this.trocarBlocoNoFim(caminho, MARCADOR_REVIEW_FINAL, bloco)
+    // G.27 §1 — conta TODO review final (real em Opus OU síntese dos
+    // parciais: as duas chamam esta função do mesmo jeito) e grava quando foi
+    // o PRIMEIRO — é o carimbo que `deveForcarSinteseNoTerceiroFinal`
+    // (`arquiteta.ts`) compara contra `Fase.acrescentadaEm` para saber se uma
+    // fase nasceu DEPOIS do primeiro final (fruto de achado de review).
+    a.totalReviewsFinais = (a.totalReviewsFinais ?? 0) + 1
+    if (!a.primeiroReviewFinalEm) a.primeiroReviewFinalEm = new Date().toISOString()
+    this.salvar(a)
     return { ok: true, mensagem: `registrado em ${ARQUIVO_REVIEW} (review final)` }
+  }
+
+  /**
+   * G.27 §3 — grava os achados `[nit]` de um review (fase, final ou síntese)
+   * numa seção "## Polimento (nits guardados)" do `REVIEW.md`, SEM passar
+   * pela Arquiteta: ela nunca decide o destino de um nit (item 5 da
+   * metodologia) — esta ferramenta grava sozinha, e é por isso que o método
+   * mora aqui e não em `registrar()` (que só existe para o que a Arquiteta
+   * escreve). ACRESCENTA, nunca troca — nits de fases/reviews diferentes se
+   * somam ao longo da atividade, mesmo padrão de `apendar`. `[]` não grava
+   * nada (evita seção vazia a cada review sem nit) e devolve `total: 0`.
+   */
+  registrarPolimento(nits: string[]): { ok: boolean; mensagem: string; total: number } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa', total: 0 }
+    const limpos = nits.map((n) => n.trim()).filter(Boolean)
+    if (!limpos.length) return { ok: true, mensagem: 'nenhum nit para gravar', total: 0 }
+    const lista = limpos.map((n) => `- ${n}`).join('\n')
+    this.apendar(a, `\n## Polimento (nits guardados) (${hojeISO()} ${horaAgora()})\n\n${lista}\n`, ARQUIVO_REVIEW)
+    a.nitsGuardados = (a.nitsGuardados ?? 0) + limpos.length
+    this.salvar(a)
+    return { ok: true, mensagem: `${limpos.length} nit(s) gravado(s) em ${ARQUIVO_REVIEW}`, total: limpos.length }
   }
 
   /**
@@ -1978,7 +2037,12 @@ export class AtividadeService {
       pronto: resultado.trim(),
       doPlano: `${originais} fase(s) aprovada(s), ${acrescentadas} acrescentada(s) pelo review, ${retrabalho} refeita(s)`,
       naoConfirmado: naoConfirmado.trim(),
-      custoTempo: `US$ ${totalUsd.toFixed(4)} (fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}) em ${this.duracaoHM(a)}`
+      custoTempo: `US$ ${totalUsd.toFixed(4)} (fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}) em ${this.duracaoHM(a)}`,
+      // G.27 §3 — a linha OPCIONAL: só existe quando `registrarPolimento`
+      // gravou algum nit nesta atividade (`Fase`/nit não têm ligação — é a
+      // atividade inteira que acumula). Ausente quando zero, mesma régua de
+      // `producao` (G.25 §9, R4d, item 6): campo opcional, nunca linha vazia.
+      ...(a.nitsGuardados ? { nits: `${a.nitsGuardados} nits guardados em ${ARQUIVO_REVIEW}` } : {})
     }
   }
 

@@ -111,6 +111,7 @@ const {
   blocoExecSpec,
   blocoExecPlan,
   criarOuvinteDoHistoriador,
+  resultadoDeFerramenta,
   main
 } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
 const { criarFerramentasArquiteta } = await import(
@@ -906,6 +907,33 @@ await verificar('G.24 §3.E — classificarTexto: prioridade fixa (marco antes d
   )
 })
 
+await verificar(
+  'G.27 — classificarTexto: bug herdado do R4b/R4d — marco também com o nome PREFIXADO da ferramenta (mcp__arquiteta__…)',
+  async () => {
+    // `contexto.ferramenta` chega como o `bloco.name` cru do SDK
+    // (`mcp__arquiteta__marcar_fase`, nunca `marcar_fase`) — antes desta
+    // correção a comparação nunca batia e a classificação por FERRAMENTA
+    // nunca disparava em produção (mesmo bug do `criarOuvinteDoHistoriador`).
+    assert(
+      classificarTexto('A fase 4 rodou limpo, sem achado.', {
+        ferramenta: 'mcp__arquiteta__marcar_fase',
+        input: { resultado: 'ok' }
+      }) === 'marco',
+      'marcar_fase COM PREFIXO e resultado "ok" deveria continuar marco'
+    )
+    assert(
+      classificarTexto('Prefere Haiku ou Sonnet para esta fase?', { ferramenta: 'mcp__arquiteta__perguntar_ao_jean' }) ===
+        'pergunta',
+      'perguntar_ao_jean COM PREFIXO deveria continuar pergunta'
+    )
+    assert(
+      classificarTexto('O plano cresceu — entra mais uma.', { ferramenta: 'mcp__arquiteta__acrescentar_fase' }) ===
+        'marco',
+      'acrescentar_fase COM PREFIXO deveria continuar marco'
+    )
+  }
+)
+
 // ---------------------------------------------------------------------- 16
 // G.25 §9 (R4d) — `criarOuvinteDoHistoriador`: o achado da medição de
 // 2026-09-14 era que o historiador NUNCA disparava, porque `msg.nome` de um
@@ -990,6 +1018,89 @@ await verificar('G.25 §9 — criarOuvinteDoHistoriador: concluir_atividade/canc
     historiadorCancela.chamadas.length === 1 && historiadorCancela.chamadas[0].tipo === 'cancelamento',
     'cancelar_atividade deveria chamar aoMarco("cancelamento")'
   )
+})
+
+// ---------------------------------------------------------------------- 17
+// G.27 §6 — o log passa a guardar o RESULTADO de toda ferramenta
+// mcp__arquiteta__*: `resultadoDeFerramenta` (puro) decide `ok`/`resumo`, e
+// `main()` de ponta a ponta prova que o evento `ferramenta-resultado` sai no
+// stdout com `toolUseId`/`nome`/`ok`/`ms` certos, `perguntar_ao_jean` nunca
+// leva `resumo`, e uma ferramenta embutida (fora do prefixo mcp__arquiteta__)
+// não gera evento nenhum.
+
+await verificar('G.27 §6 — resultadoDeFerramenta (puro): ok true no texto normal, false em Recusado/erro/não consegui/Não dá', () => {
+  assert(resultadoDeFerramenta('marcar_fase', 'Fase 3 marcada como ok.', false).ok === true, 'texto normal deveria ser ok')
+  assert(resultadoDeFerramenta('marcar_fase', 'Recusado: evidência vazia.', false).ok === false, '"Recusado" deveria ser ok:false')
+  assert(resultadoDeFerramenta('observar_projeto', 'erro: comando não reconhecido.', false).ok === false, '"erro" deveria ser ok:false')
+  assert(resultadoDeFerramenta('consultar_ambiente', 'não consegui ler ambientes.json.', false).ok === false, '"não consegui" deveria ser ok:false')
+  assert(resultadoDeFerramenta('executar_fase', 'Não dá para rodar sem plano aprovado.', false).ok === false, '"Não dá" deveria ser ok:false')
+  assert(resultadoDeFerramenta('marcar_fase', 'texto qualquer', true).ok === false, 'is_error do SDK deveria valer mesmo com texto sem palavra de recusa')
+})
+
+await verificar('G.27 §6 — resultadoDeFerramenta (puro): resumo até 300 caracteres, AUSENTE para perguntar_ao_jean', () => {
+  const longo = 'x'.repeat(500)
+  const comResumo = resultadoDeFerramenta('marcar_fase', longo, false)
+  assert(comResumo.resumo === longo.slice(0, 300), `resumo deveria truncar em 300, veio ${comResumo.resumo?.length}`)
+  const semResumo = resultadoDeFerramenta('perguntar_ao_jean', 'Faça em Haiku, por favor.', false)
+  assert(!('resumo' in semResumo), 'perguntar_ao_jean NUNCA deveria carregar resumo — o texto é a resposta do Jean')
+  assert(semResumo.ok === true, 'perguntar_ao_jean continua tendo ok')
+})
+
+await verificar('G.27 §6 — main() de ponta a ponta: ferramenta-resultado sai no stdout com toolUseId/nome/ok/ms certos', async () => {
+  const msgAssistantComFerramenta = (toolUseId, nome, input = {}) => ({
+    type: 'assistant',
+    message: { content: [{ type: 'tool_use', id: toolUseId, name: nome, input }] }
+  })
+  const msgUserComResultado = (toolUseId, texto, isError = false) => ({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: toolUseId, content: texto, is_error: isError }] }
+  })
+
+  const { queryFn } = criarQueryFalsa([
+    msgInit('s-ferramenta-resultado'),
+    msgAssistantComFerramenta('t1', 'mcp__arquiteta__marcar_fase', { numero: 1, resultado: 'ok' }),
+    msgUserComResultado('t1', 'Fase 1 marcada como ok.'),
+    msgAssistantComFerramenta('t2', 'mcp__arquiteta__executar_fase', { numero: 2 }),
+    msgUserComResultado('t2', 'Recusado: fase 1 ainda não fechou.'),
+    msgAssistantComFerramenta('t3', 'mcp__arquiteta__perguntar_ao_jean', { texto: 'Prefere Haiku ou Sonnet?' }),
+    msgUserComResultado('t3', 'O Jean respondeu: Sonnet.'),
+    // Ferramenta embutida (fora do prefixo mcp__arquiteta__) — não deveria gerar evento.
+    msgAssistantComFerramenta('t4', 'Bash', { command: 'ls' }),
+    msgUserComResultado('t4', 'arquivo1\narquivo2'),
+    msgResult('s-ferramenta-resultado')
+  ])
+
+  const linhas = await capturarStdout(async () => {
+    await main({
+      pedido: 'faça o de sempre',
+      mensagemJean: 'faça o de sempre',
+      projeto: { apelido: 'teste', pasta: '/x', host: 'local' },
+      home: '/home/jean',
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+      sair: () => {}
+    })
+  })
+
+  const resultados = linhas.filter((l) => l.event === 'ferramenta-resultado')
+  assert(resultados.length === 3, `esperava 3 eventos ferramenta-resultado (só mcp__arquiteta__*), veio ${resultados.length}: ${JSON.stringify(resultados)}`)
+
+  const marcarFase = resultados.find((l) => l.toolUseId === 't1')
+  assert(marcarFase.nome === 'mcp__arquiteta__marcar_fase', `nome deveria vir com o prefixo, veio ${marcarFase.nome}`)
+  assert(marcarFase.ok === true, 'marcar_fase com texto normal deveria ser ok:true')
+  assert(typeof marcarFase.ms === 'number' && marcarFase.ms >= 0, `ms deveria ser um número >= 0, veio ${marcarFase.ms}`)
+  assert(marcarFase.resumo === 'Fase 1 marcada como ok.', `resumo deveria trazer o texto do resultado, veio "${marcarFase.resumo}"`)
+
+  const executarFase = resultados.find((l) => l.toolUseId === 't2')
+  assert(executarFase.ok === false, '"Recusado" deveria dar ok:false')
+  assert(executarFase.resumo === 'Recusado: fase 1 ainda não fechou.', 'resumo deveria trazer o texto da recusa')
+
+  const perguntar = resultados.find((l) => l.toolUseId === 't3')
+  assert(perguntar.ok === true, 'perguntar_ao_jean com resposta normal deveria ser ok:true')
+  assert(!('resumo' in perguntar), 'perguntar_ao_jean NUNCA deveria carregar resumo no evento — só ok/ms')
+
+  assert(!resultados.some((l) => l.toolUseId === 't4'), 'ferramenta embutida (Bash) não deveria gerar ferramenta-resultado')
 })
 
 rmSync(DIST_TESTE, { recursive: true, force: true })

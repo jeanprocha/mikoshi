@@ -256,7 +256,10 @@ export class TelegramService {
       `Pronto: ${boletim.pronto}\n` +
       `Do plano: ${boletim.doPlano}\n` +
       `Não confirmei: ${boletim.naoConfirmado}\n` +
-      `Custo e tempo: ${boletim.custoTempo}`
+      `Custo e tempo: ${boletim.custoTempo}` +
+      // G.27 §3: a SEXTA linha, só quando existe — mesma régua de `producao`,
+      // logo acima.
+      (boletim.nits ? `\nPolimento: ${boletim.nits}` : '')
     await this.chamar('sendMessage', { chat_id: this.chatId, text: texto })
   }
 

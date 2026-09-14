@@ -71,6 +71,7 @@ import {
   ordenarSessaoPorEm,
   parseJsonlSolto,
   parseTs,
+  recusasDeFerramenta,
   sessaoNasceuEmSonnet
 } from './validar-fluxo.mjs'
 
@@ -1185,6 +1186,57 @@ verificar('montarPlacarG25 — linha nova "ciclo de review": ✓ abaixo de 6min,
   const linhasLentas = montarPlacarG25({ ...fontes, eventosSessao: eventosLentos })
   const linhaLenta = linhasLentas.find((l) => l.nome === 'ciclo de review')
   assert(linhaLenta.ok === false, `esperava ✗ (>6min), veio ${JSON.stringify(linhaLenta)}`)
+})
+
+// ---------------------------------------------------------------------------
+// G.27 §6 — "recusas de ferramenta": o placar lê `ferramenta-resultado` com
+// `ok: false` (o novo evento da ponte) e mostra a contagem mais os nomes.
+// ---------------------------------------------------------------------------
+
+verificar('recusasDeFerramenta: zero recusas quando não há evento ferramenta-resultado com ok:false', () => {
+  const r = recusasDeFerramenta([
+    { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__marcar_fase', ok: true, ms: 10, em: emG25(0) }
+  ])
+  assert(r.total === 0 && r.nomes.length === 0, `esperava zero recusas, veio ${JSON.stringify(r)}`)
+})
+
+verificar('recusasDeFerramenta: conta ok:false e devolve os nomes CURTOS distintos, sem repetir', () => {
+  const r = recusasDeFerramenta([
+    { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__executar_fase', ok: false, ms: 5, em: emG25(0) },
+    { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__marcar_fase', ok: true, ms: 5, em: emG25(1) },
+    { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__executar_fase', ok: false, ms: 5, em: emG25(2) },
+    { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__observar_projeto', ok: false, ms: 5, em: emG25(3) }
+  ])
+  assert(r.total === 3, `esperava 3 recusas, veio ${r.total}`)
+  assert(
+    JSON.stringify(r.nomes) === JSON.stringify(['executar_fase', 'observar_projeto']),
+    `esperava nomes curtos e distintos (ordenados), veio ${JSON.stringify(r.nomes)}`
+  )
+})
+
+verificar('montarPlacarG25 — linha nova "recusas de ferramenta": ✓ com zero recusas, ✗ com alguma, nomes no detalhe', () => {
+  const fontes = {
+    origemSessao: 'backlog',
+    eventosSessao: parseJsonlSolto(SESSAO_JSONL_TEXTO_G25),
+    atividadeJson: ATIVIDADE_JSON_G25,
+    historicoMd: HISTORICO_MD_G25,
+    arquivosFases: ['review-1.md', 'fase-1.diff']
+  }
+  const linhas = montarPlacarG25(fontes)
+  const linha = linhas.find((l) => l.nome === 'recusas de ferramenta')
+  assert(linha, 'esperava a linha "recusas de ferramenta" no placar')
+  // A fixture G.25 não tem evento ferramenta-resultado nenhum — zero recusas, ✓.
+  assert(linha.ok === true, `sem ferramenta-resultado nenhum, esperava ✓, veio ${JSON.stringify(linha)}`)
+  assert(linha.detalhe.includes('0'), 'detalhe deveria citar 0 recusas')
+
+  const comRecusa = [
+    ...ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25)),
+    { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__executar_fase', ok: false, ms: 5, em: emG25(41) }
+  ]
+  const linhasComRecusa = montarPlacarG25({ ...fontes, eventosSessao: comRecusa })
+  const linhaComRecusa = linhasComRecusa.find((l) => l.nome === 'recusas de ferramenta')
+  assert(linhaComRecusa.ok === false, `com uma recusa, esperava ✗, veio ${JSON.stringify(linhaComRecusa)}`)
+  assert(linhaComRecusa.detalhe.includes('executar_fase'), `detalhe deveria citar o nome, veio "${linhaComRecusa.detalhe}"`)
 })
 
 // ---------------------------------------------------------------------------

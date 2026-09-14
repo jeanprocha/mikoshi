@@ -845,6 +845,19 @@ export function contarReviewFinal(eventos) {
   ).length
 }
 
+/**
+ * G.27 §6 — quantas vezes uma ferramenta `mcp__arquiteta__*` devolveu
+ * `ok: false` nesta sessão (`ferramenta-resultado`, `ponte-arquiteta.mjs`),
+ * e os nomes CURTOS (sem o prefixo `mcp__arquiteta__`) distintos que
+ * recusaram — o placar mostra os dois. Alvo 0: toda recusa é uma chamada que
+ * a Arquiteta fez fora do que a ferramenta aceita.
+ */
+export function recusasDeFerramenta(eventos) {
+  const recusas = eventos.filter((e) => e.event === 'ferramenta-resultado' && e.ok === false)
+  const nomes = [...new Set(recusas.map((e) => String(e.nome ?? '').replace(/^mcp__.*?__/, '')))].sort()
+  return { total: recusas.length, nomes }
+}
+
 /** `true` se `consolidar` foi chamado alguma vez nesta sessão. */
 export function consolidarFoiChamado(eventos) {
   return eventos.some((e) => e.event === 'ferramenta-inicio' && e.nome === 'mcp__arquiteta__consolidar')
@@ -1151,6 +1164,18 @@ export function montarPlacarG25(fontes) {
         detalhe: `${min.toFixed(1)} min (alvo <6 — do fim da última fase até a conclusão)`
       })
     }
+  }
+
+  // 15. recusas de ferramenta (G.27 §6)
+  if (semSessao) {
+    semDado('recusas de ferramenta', 'sem sessao.jsonl')
+  } else {
+    const { total, nomes } = recusasDeFerramenta(eventos)
+    linhas.push({
+      nome: 'recusas de ferramenta',
+      ok: total === 0,
+      detalhe: `${total}${nomes.length ? ` (${nomes.join(', ')})` : ''} (alvo 0)`
+    })
   }
 
   return linhas

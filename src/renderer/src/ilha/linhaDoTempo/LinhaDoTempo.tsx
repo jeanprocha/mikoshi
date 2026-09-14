@@ -196,7 +196,11 @@ function BoletimDeEntrega({
     // G.25 §9 (R4d, item 6): a QUINTA linha, só quando existe (projeto de
     // deploy autônomo com produção verificada nesta conclusão) — achado do
     // ctrle2: antes disso a única prova sobrevivia no historico.md.
-    ...(boletim.producao ? ([['produção', boletim.producao]] as Array<[string, string]>) : [])
+    ...(boletim.producao ? ([['produção', boletim.producao]] as Array<[string, string]>) : []),
+    // G.27 §3: a SEXTA linha, só quando existe (algum achado `[nit]` foi
+    // guardado na seção "Polimento" do REVIEW.md desta atividade) — nit
+    // nunca vira fase nem pergunta, então esta é a única notícia dele.
+    ...(boletim.nits ? ([['polimento', boletim.nits]] as Array<[string, string]>) : [])
   ]
   return (
     <div className="mk-linha-tempo-detalhe mk-linha-tempo-boletim">

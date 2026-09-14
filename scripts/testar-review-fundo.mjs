@@ -22,9 +22,11 @@
  *
  * O que prova, em ordem:
  *  (1) `extrairAchados`: linhas "- " viram achados (com arquivo:linha e
- *      gravidade quando o texto os citar); sem nenhuma linha nesse formato,
- *      o veredito inteiro vira UM achado; "sem achados" não vira achado
- *      nenhum.
+ *      gravidade pelo marcador `[bloqueia]/[corrige]/[nit]`, G.27 §3 — sem
+ *      marcador, o padrão conservador é "corrige", e "crítico"/"alta" no
+ *      texto (compatibilidade com o heurístico antigo) vira "bloqueia");
+ *      sem nenhuma linha nesse formato, o veredito inteiro vira UM achado;
+ *      "sem achados" não vira achado nenhum.
  *  (2) `arquivosTocadosEntreSnapshots`: pura, compara dois `git diff` por
  *      BLOCO (não só nome) — arquivo com a mesma hunk não conta, arquivo com
  *      hunk nova conta, arquivo novo conta.
@@ -77,9 +79,14 @@ const bundle = process.env.ARQUITETA_BUNDLE
 if (!bundle) {
   execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 }
-const { criarRevisorDeFundo, extrairAchados, arquivosTocadosEntreSnapshots, podeSintetizarFinal } = await import(
-  pathToFileURL(join(process.cwd(), bundle ?? 'ponte/arquiteta.bundle.mjs')).href
-)
+const {
+  criarRevisorDeFundo,
+  extrairAchados,
+  arquivosTocadosEntreSnapshots,
+  podeSintetizarFinal,
+  deveForcarSinteseNoTerceiroFinal,
+  agruparAchadosPorNivel
+} = await import(pathToFileURL(join(process.cwd(), bundle ?? 'ponte/arquiteta.bundle.mjs')).href)
 const { AtividadeService } = await import(pathToFileURL(bundlarAtividades()).href)
 
 let falhou = 0
@@ -102,29 +109,49 @@ function esperar(ms) {
 
 // --- (1) extrairAchados — pura, sem repositório nenhum ---
 
-await verificar('(1a) linhas "- " viram achados, com arquivo:linha quando houver', () => {
+await verificar('(1a) linhas "- " com marcador [bloqueia]/[corrige]/[nit] viram achados dos três níveis, com arquivo:linha quando houver', () => {
   const veredito = [
-    '- src/frete.ts:42 o CEP com espaço ainda quebra o cálculo — crítico',
-    '- sugestão menor: falta comentário em src/frete.ts:50',
+    '- [bloqueia] src/frete.ts:42 o CEP com espaço ainda quebra o cálculo',
+    '- [corrige] src/frete.ts:50 falta comentário explicando o desconto',
+    '- [nit] src/frete.ts:60 nome de variável poderia ser mais claro',
     'Prosa solta no meio, sem o marcador — não deveria virar achado.',
-    '- sem arquivo nenhum citado aqui'
+    '- [bloqueia] sem arquivo nenhum citado aqui'
   ].join('\n')
   const achados = extrairAchados(veredito, 7)
-  assert(achados.length === 3, `esperava 3 achados (só as linhas "- "), veio ${achados.length}`)
+  assert(achados.length === 4, `esperava 4 achados (só as linhas "- "), veio ${achados.length}`)
   assert(achados[0].fase === 7, 'o campo fase deveria ser o número passado')
   assert(achados[0].arquivo === 'src/frete.ts' && achados[0].linha === 42, `esperava arquivo:linha extraídos, veio ${JSON.stringify(achados[0])}`)
-  assert(achados[0].gravidade === 'alta', `"crítico" deveria virar gravidade alta, veio ${achados[0].gravidade}`)
-  assert(achados[1].gravidade === 'baixa', `"sugestão" deveria virar gravidade baixa, veio ${achados[1].gravidade}`)
-  assert(achados[2].arquivo === null && achados[2].gravidade === null, 'achado sem arquivo/gravidade deveria vir com os dois null')
+  assert(achados[0].gravidade === 'bloqueia', `[bloqueia] deveria virar gravidade "bloqueia", veio ${achados[0].gravidade}`)
+  assert(!achados[0].texto.includes('[bloqueia]'), 'o marcador deveria sair do texto do achado, veio ' + achados[0].texto)
+  assert(achados[1].gravidade === 'corrige', `[corrige] deveria virar gravidade "corrige", veio ${achados[1].gravidade}`)
+  assert(achados[2].gravidade === 'nit', `[nit] deveria virar gravidade "nit", veio ${achados[2].gravidade}`)
+  assert(achados[3].arquivo === null && achados[3].gravidade === 'bloqueia', 'achado sem arquivo mas com [bloqueia] deveria vir sem arquivo e gravidade bloqueia')
 })
 
-await verificar('(1b) sem NENHUMA linha "- ", o veredito inteiro vira UM achado', () => {
+await verificar('(1b) sem marcador nenhum e sem palavra de gravidade, o padrão CONSERVADOR é "corrige"', () => {
+  const achados = extrairAchados('- src/frete.ts:10 falta um teste para CEP internacional', 3)
+  assert(achados.length === 1, `esperava 1 achado, veio ${achados.length}`)
+  assert(achados[0].gravidade === 'corrige', `sem marcador deveria cair em "corrige" (conservador), veio ${achados[0].gravidade}`)
+})
+
+await verificar('(1c) sem marcador, mas com "crítico"/"alta" no texto (compatibilidade com o heurístico antigo): vira "bloqueia"', () => {
+  const achados = extrairAchados(
+    ['- src/frete.ts:5 isto é crítico e quebra o cálculo', '- src/frete.ts:6 achado de gravidade alta'].join('\n'),
+    4
+  )
+  assert(achados.length === 2, `esperava 2 achados, veio ${achados.length}`)
+  assert(achados[0].gravidade === 'bloqueia', `"crítico" sem marcador deveria virar "bloqueia", veio ${achados[0].gravidade}`)
+  assert(achados[1].gravidade === 'bloqueia', `"alta" sem marcador deveria virar "bloqueia", veio ${achados[1].gravidade}`)
+})
+
+await verificar('(1d) sem NENHUMA linha "- ", o veredito inteiro vira UM achado (gravidade "corrige", sem marcador)', () => {
   const achados = extrairAchados('Olhei tudo, está tudo certo, sem nada para apontar em formato de lista.', 2)
   assert(achados.length === 1, `esperava 1 achado (fallback), veio ${achados.length}`)
   assert(achados[0].texto.includes('Olhei tudo'), 'o achado de fallback deveria trazer o veredito inteiro')
+  assert(achados[0].gravidade === 'corrige', `fallback sem marcador deveria cair em "corrige", veio ${achados[0].gravidade}`)
 })
 
-await verificar('(1c) "sem achados" não vira achado nenhum', () => {
+await verificar('(1e) "sem achados" não vira achado nenhum', () => {
   assert(extrairAchados('sem achados', 1).length === 0, 'esperava lista vazia')
   assert(extrairAchados('Sem achados.', 1).length === 0, 'esperava lista vazia (maiúscula/ponto)')
 })
@@ -260,7 +287,7 @@ await verificar('(3) fase com mudança real dispara UMA sessão em claude-sonnet
   assert(existsSync(achadosJsonl), 'esperava fases/achados.jsonl')
   const achados = readFileSync(achadosJsonl, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
   assert(achados.length === 1 && achados[0].fase === 1 && achados[0].arquivo === 'a.txt' && achados[0].linha === 2, `achado gravado não bate: ${JSON.stringify(achados)}`)
-  assert(achados[0].gravidade === 'alta', 'o achado deveria ter gravidade alta ("crítico")')
+  assert(achados[0].gravidade === 'bloqueia', 'o achado deveria ter gravidade "bloqueia" (compatibilidade: "crítico" sem marcador)')
 
   assert(eventos.some((e) => e.event === 'review-fundo' && e.fase === 1 && e.estado === 'iniciado'), 'esperava review-fundo iniciado')
   assert(eventos.some((e) => e.event === 'review-fundo' && e.fase === 1 && e.estado === 'concluido'), 'esperava review-fundo concluido')
@@ -456,6 +483,86 @@ await verificar(
     assert(revisor.estadoDesdeUltimoFinal().achadosAltaGravidade === true, 'deveria ter detectado gravidade alta')
   }
 )
+
+// --- G.27 §1 — deveForcarSinteseNoTerceiroFinal (puro) ---
+
+await verificar(
+  '(13) deveForcarSinteseNoTerceiroFinal: false antes do terceiro final (totalReviewsFinaisAntes < 2), mesmo com fase nascida depois do primeiro',
+  () => {
+    const fases = [{ acrescentadaEm: '2026-09-14T12:00:00.000Z' }]
+    assert(
+      deveForcarSinteseNoTerceiroFinal(0, '2026-09-14T10:00:00.000Z', fases) === false,
+      'antes do primeiro final (0) não deveria forçar'
+    )
+    assert(
+      deveForcarSinteseNoTerceiroFinal(1, '2026-09-14T10:00:00.000Z', fases) === false,
+      'entre o primeiro e o segundo final (1) não deveria forçar — a 4b já cobre o segundo'
+    )
+  }
+)
+
+await verificar(
+  '(14) deveForcarSinteseNoTerceiroFinal: true a partir do terceiro final QUANDO alguma fase nasceu DEPOIS do primeiro',
+  () => {
+    const fasesNascidasDepois = [
+      { acrescentadaEm: undefined },
+      { acrescentadaEm: '2026-09-14T12:00:00.000Z' } // depois do primeiro final (10:00)
+    ]
+    assert(
+      deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', fasesNascidasDepois) === true,
+      'terceiro final (2 antes) com fase nascida de achado de review deveria forçar síntese'
+    )
+    assert(
+      deveForcarSinteseNoTerceiroFinal(5, '2026-09-14T10:00:00.000Z', fasesNascidasDepois) === true,
+      'quarto final em diante (5 antes) continua forçando'
+    )
+  }
+)
+
+await verificar(
+  '(15) deveForcarSinteseNoTerceiroFinal: false no terceiro final se NENHUMA fase nasceu depois do primeiro, ou sem primeiro final gravado',
+  () => {
+    const fasesOriginais = [{ acrescentadaEm: undefined }, { acrescentadaEm: undefined }]
+    assert(
+      deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', fasesOriginais) === false,
+      'sem fase acrescentada depois do primeiro final, o ciclo não é "review→achado→fase" — não força'
+    )
+    const fasesAntesDoPrimeiro = [{ acrescentadaEm: '2026-09-14T09:00:00.000Z' }] // ANTES do primeiro final
+    assert(
+      deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', fasesAntesDoPrimeiro) === false,
+      'fase acrescentada ANTES do primeiro final não é fruto de achado de review — não força'
+    )
+    assert(
+      deveForcarSinteseNoTerceiroFinal(2, undefined, [{ acrescentadaEm: '2026-09-14T12:00:00.000Z' }]) === false,
+      'sem primeiroReviewFinalEm gravado, a régua não tem como comparar — não força'
+    )
+  }
+)
+
+// --- G.27 §3 — agruparAchadosPorNivel (puro) ---
+
+await verificar(
+  '(16) agruparAchadosPorNivel: separa bloqueia/corrige (para a Arquiteta decidir) de nit (já resolvido, sai só a contagem)',
+  () => {
+    const achados = [
+      { fase: 1, arquivo: 'a.ts', linha: 1, texto: 'a.ts:1 quebra o cálculo', gravidade: 'bloqueia' },
+      { fase: 1, arquivo: 'b.ts', linha: 2, texto: 'b.ts:2 abaixo do padrão da casa', gravidade: 'corrige' },
+      { fase: 1, arquivo: 'c.ts', linha: 3, texto: 'c.ts:3 nome de variável poderia ser melhor', gravidade: 'nit' }
+    ]
+    const { instrucao, nits } = agruparAchadosPorNivel(achados)
+    assert(instrucao.includes('a.ts:1 quebra o cálculo'), 'bloqueia deveria aparecer na instrução')
+    assert(instrucao.includes('b.ts:2 abaixo do padrão da casa'), 'corrige deveria aparecer na instrução')
+    assert(!instrucao.includes('c.ts:3 nome de variável'), 'o TEXTO do nit não deveria aparecer na instrução (só a contagem)')
+    assert(/\[nit\]\s*\(1\)/.test(instrucao), 'a instrução deveria citar a contagem de nits')
+    assert(nits.length === 1 && nits[0] === 'c.ts:3 nome de variável poderia ser melhor', `nits deveria trazer só o texto do nit, veio ${JSON.stringify(nits)}`)
+  }
+)
+
+await verificar('(17) agruparAchadosPorNivel: sem achado nenhum, instrução vazia e nits vazio', () => {
+  const { instrucao, nits } = agruparAchadosPorNivel([])
+  assert(instrucao === '', `esperava instrução vazia, veio "${instrucao}"`)
+  assert(nits.length === 0, 'esperava nits vazio')
+})
 
 console.log(
   falhou

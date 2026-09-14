@@ -205,7 +205,14 @@ export function traduzirContextoPodado(meta) {
  */
 export function classificarTexto(texto, contexto = null) {
   const corpo = String(texto ?? '').trim()
-  const ferramenta = contexto?.ferramenta ?? null
+  // G.27 (bug herdado do R4b/R4d): `contexto.ferramenta` chega com o prefixo
+  // do servidor MCP (`mcp__arquiteta__marcar_fase`, o `bloco.name` cru do
+  // SDK — ver `contexto`, mais abaixo, montado com `ferramentaAcompanhante.name`)
+  // — comparar sem cortar NUNCA batia com `'marcar_fase'`/`'aprovar_plano'`/
+  // etc., e a classificação de MARCO por ferramenta nunca disparou em
+  // produção. MESMO corte que `criarOuvinteDoHistoriador` já usa por este
+  // motivo exato, duplicado aqui de propósito (mesma régua daquele comentário).
+  const ferramenta = contexto?.ferramenta ? String(contexto.ferramenta).replace(/^mcp__.*?__/, '') : null
   const input = contexto?.input ?? null
 
   // 1. PERGUNTA
@@ -248,6 +255,46 @@ export function classificarTexto(texto, contexto = null) {
 
   // 4. NARRAÇÃO — o que sobra, e é a maioria (o achado do doc).
   return 'narracao'
+}
+
+/** `tool_result.content` vem string OU array de blocos (Messages API) — normaliza para texto. Mesmo helper de `ponte-trabalho.mjs`, duplicado aqui de propósito (processos diferentes, sem import entre os dois). */
+function textoDoResultado(conteudo) {
+  if (typeof conteudo === 'string') return conteudo
+  if (Array.isArray(conteudo)) {
+    return conteudo
+      .map((b) => (typeof b?.text === 'string' ? b.text : ''))
+      .filter(Boolean)
+      .join('\n')
+  }
+  return ''
+}
+
+/** Truncado a 300 caracteres — o `resumo` do evento `ferramenta-resultado` (G.27 §6), não a saída inteira (que já vai por `ferramenta-fim`, quando a própria ferramenta a emite). */
+const LIMITE_RESUMO_RESULTADO = 300
+
+/**
+ * G.27 §6 — dado o texto CRU do resultado de UMA ferramenta `mcp__arquiteta__*`
+ * (mais se o SDK já marcou `is_error`), decide `ok` e o `resumo` que o evento
+ * `ferramenta-resultado` carrega. Pura, para o teste seco conferir sem montar
+ * `main()` inteiro (`scripts/testar-poda-arquiteta.mjs`).
+ *
+ * `ok: false` quando o texto começa com "Recusado", "erro", "não consegui" ou
+ * "Não dá" (case-insensitive — são as recusas em prosa que `arquiteta.ts`
+ * devolve com `erro(...)`/mensagens de recusa, G.27 §6), OU quando o SDK já
+ * marcou `is_error`.
+ *
+ * `resumo` NUNCA existe para `perguntar_ao_jean` (nome CURTO, sem o prefixo
+ * `mcp__arquiteta__`): o texto que essa ferramenta devolve é a RESPOSTA do
+ * Jean, não algo que a ponte deva gravar de novo no log — só `ok`/`ms`
+ * viajam para ela.
+ */
+export function resultadoDeFerramenta(nomeCurto, textoResultado, isError) {
+  const texto = String(textoResultado ?? '').trim()
+  const ok = isError === true ? false : !/^(recusado|erro|n[aã]o consegui|n[aã]o d[aá])/i.test(texto)
+  return {
+    ok,
+    ...(nomeCurto === 'perguntar_ao_jean' ? {} : { resumo: texto.slice(0, LIMITE_RESUMO_RESULTADO) })
+  }
 }
 
 /**
@@ -1311,6 +1358,17 @@ export async function main({
     ? () => (modeloDoTurno ? estimarCustoUsd(modeloDoTurno, usoAcumulado) : 0)
     : null
 
+  /**
+   * G.27 §6 — o `toolUseId` de cada `ferramenta-inicio` (`bloco.type ===
+   * 'tool_use'`, abaixo) até o `tool_result` correspondente chegar: guarda o
+   * NOME (o `tool_result` da API não carrega nome, só `tool_use_id`) e o
+   * instante, para `ms` ser medido entre os dois. `Map`, não objeto — chaves
+   * são ids do SDK, nunca previsíveis. Vive pelo `main()` inteiro (mesma
+   * régua de `usoAcumulado`, acima): uma troca de perna (`resume`) não perde
+   * o par — o `tool_use_id` continua o mesmo id do SDK.
+   */
+  const inicioDeFerramenta = new Map()
+
   const servidor = criar({
     home,
     base: BASE,
@@ -1526,13 +1584,51 @@ export async function main({
                 ? { ferramenta: ferramentaAcompanhante.name, input: ferramentaAcompanhante.input }
                 : null
               enviar({ event: 'texto', texto: bloco.text, tipo: classificarTexto(bloco.text, contexto) })
-            } else if (bloco.type === 'tool_use')
+            } else if (bloco.type === 'tool_use') {
+              // G.27 §6 — guarda nome+instante para o `tool_result`
+              // correspondente (branch `msg.type === 'user'`, abaixo) medir
+              // `ms` e não precisar carregar o nome sozinho.
+              inicioDeFerramenta.set(bloco.id, { nome: bloco.name, em: Date.now() })
               enviar({
                 event: 'ferramenta-inicio',
                 toolUseId: bloco.id,
                 nome: bloco.name,
                 input: bloco.input
               })
+            }
+          }
+        } else if (msg.type === 'user') {
+          // G.27 §6 — o RESULTADO de cada ferramenta `mcp__arquiteta__*`: até
+          // esta mudança a ponte nunca via `msg.type === 'user'` (só
+          // 'system'/'assistant'/'result' eram tratados aqui), e o log nunca
+          // guardava o que uma ferramenta MCP devolveu — só o pedido
+          // (`ferramenta-inicio`). `ponte-trabalho.mjs` já trata este tipo de
+          // mensagem para Bash/Read/Edit; o SDK entrega o `tool_result` da
+          // MESMA forma para ferramentas MCP em processo (`tool()` desta
+          // ponte) — só faltava alguém ouvir aqui.
+          for (const bloco of msg.message?.content ?? []) {
+            if (bloco.type !== 'tool_result') continue
+            const info = inicioDeFerramenta.get(bloco.tool_use_id)
+            inicioDeFerramenta.delete(bloco.tool_use_id)
+            const nome = info?.nome ?? null
+            // Só `mcp__arquiteta__*` — ferramenta embutida (se alguma
+            // sobrar liberada) não é o alvo deste evento (G.27 §6: "para
+            // toda ferramenta mcp__arquiteta__*").
+            if (!nome || !nome.startsWith('mcp__arquiteta__')) continue
+            const nomeCurto = nome.replace(/^mcp__.*?__/, '')
+            const { ok, resumo } = resultadoDeFerramenta(
+              nomeCurto,
+              textoDoResultado(bloco.content),
+              bloco.is_error === true
+            )
+            enviar({
+              event: 'ferramenta-resultado',
+              toolUseId: bloco.tool_use_id,
+              nome,
+              ok,
+              ms: info ? Date.now() - info.em : null,
+              ...(resumo !== undefined ? { resumo } : {})
+            })
           }
         } else if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
           // Item 19: até esta mudança, `handle()` — aqui, este `for await` —

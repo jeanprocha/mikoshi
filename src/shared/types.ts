@@ -282,6 +282,14 @@ export type Boletim = {
    * linha CURTA nunca trunca.
    */
   producao?: string
+  /**
+   * G.27 §3 — a SEXTA linha, opcional: só existe quando algum achado `[nit]`
+   * foi guardado nesta atividade (`AtividadeService.registrarPolimento`,
+   * atividades.ts) — "N nits guardados em REVIEW.md". Nit nunca vira fase
+   * nem pergunta ao Jean (item 5 da metodologia): esta linha é a única
+   * notícia que ele recebe deles, sem precisar abrir o REVIEW.md.
+   */
+  nits?: string
 }
 
 export type EventoDaLinhaDoTempo =

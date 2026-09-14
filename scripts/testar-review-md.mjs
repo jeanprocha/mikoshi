@@ -35,6 +35,10 @@
  *     (externos de `scripts/lib/externos-de-teste.mjs`) e lê o schema real
  *     que `criarServidorEstrito` registra — não uma cópia reescrita à mão do
  *     enum, que poderia divergir do arquivo sem o teste perceber.
+ *  9. `registrarPolimento` (G.27 §3): grava a seção "## Polimento (nits
+ *     guardados)" no MESMO `REVIEW.md`, ACRESCENTA em chamadas seguintes
+ *     (nunca troca), conta em `nitsGuardados` na atividade, e `[]`/só
+ *     espaço não grava nada.
  *
  * Rode com `npm run test:review-md`.
  */
@@ -330,6 +334,45 @@ console.log('\n8. ler_atividade (src/main/ferramentas.ts): o zod.enum aceita REV
   ok(chamada?.success === true, 'o objeto inteiro (slug + arquivo: REVIEW.md) valida')
   const chamadaInvalida = lerAtividade?.inputSchema?.safeParse({ slug: 'dkt-2026-09-11-frete', arquivo: 'X.md' })
   ok(chamadaInvalida?.success === false, 'o objeto inteiro com arquivo: X.md é recusado')
+}
+
+console.log('\n9. registrarPolimento (G.27 §3): grava "## Polimento (nits guardados)" no REVIEW.md, acrescenta, e conta em nitsGuardados')
+{
+  const r1 = svc.registrarPolimento([
+    'c.ts:12 nome de variável poderia ser mais claro',
+    'd.ts:5 comentário desatualizado'
+  ])
+  ok(r1.ok && r1.total === 2, `registrarPolimento gravou 2 nits: ${JSON.stringify(r1)}`)
+  let conteudo = readFileSync(caminhoReview, 'utf8')
+  ok(conteudo.includes('## Polimento (nits guardados)'), 'a seção "Polimento" existe no REVIEW.md')
+  ok(conteudo.includes('c.ts:12 nome de variável poderia ser mais claro'), 'o primeiro nit está no arquivo')
+  ok(conteudo.includes('d.ts:5 comentário desatualizado'), 'o segundo nit está no arquivo')
+
+  const ativa1 = svc.obterAtiva()
+  ok(ativa1?.nitsGuardados === 2, `nitsGuardados deveria ser 2, veio ${ativa1?.nitsGuardados}`)
+
+  // Uma SEGUNDA chamada ACRESCENTA — nunca troca (nits de reviews diferentes se somam).
+  const r2 = svc.registrarPolimento(['e.ts:1 outro nit, de um review depois'])
+  ok(r2.ok && r2.total === 1, `segunda chamada gravou 1 nit a mais: ${JSON.stringify(r2)}`)
+  conteudo = readFileSync(caminhoReview, 'utf8')
+  ok(
+    conteudo.includes('c.ts:12 nome de variável poderia ser mais claro') &&
+      conteudo.includes('e.ts:1 outro nit, de um review depois'),
+    'os nits da primeira E da segunda chamada convivem no arquivo (acrescenta, não troca)'
+  )
+  const ocorrenciasSecao = conteudo.split('## Polimento (nits guardados)').length - 1
+  ok(ocorrenciasSecao === 2, `duas chamadas deveriam gerar duas seções "Polimento" (uma por chamada), achou ${ocorrenciasSecao}`)
+
+  const ativa2 = svc.obterAtiva()
+  ok(ativa2?.nitsGuardados === 3, `nitsGuardados deveria acumular para 3, veio ${ativa2?.nitsGuardados}`)
+
+  // `[]`/só espaço não grava nada — sem seção vazia a cada review sem nit.
+  const r3 = svc.registrarPolimento([])
+  ok(r3.ok && r3.total === 0, `lista vazia: ok sem gravar nada, veio ${JSON.stringify(r3)}`)
+  const r4 = svc.registrarPolimento(['   '])
+  ok(r4.ok && r4.total === 0, `só espaço: ok sem gravar nada, veio ${JSON.stringify(r4)}`)
+  const ativa3 = svc.obterAtiva()
+  ok(ativa3?.nitsGuardados === 3, `nitsGuardados não deveria mudar com lista vazia/só espaço, veio ${ativa3?.nitsGuardados}`)
 }
 
 rmSync(dir, { recursive: true, force: true })
