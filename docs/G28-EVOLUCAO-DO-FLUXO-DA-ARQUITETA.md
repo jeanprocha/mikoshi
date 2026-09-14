@@ -130,6 +130,17 @@
 
 **Decisões que são do Jean antes de começar:** (1) aceita a Arquiteta virar tratadora de exceções, com o laço de fase em código? É a mudança de identidade do sistema. (2) O núcleo da metodologia em 8 mil caracteres: quem escreve, ele ou eu, e ele revisa? (3) Critérios EARS numerados na SPEC valem como o novo padrão do `/exec-spec`? (4) O juiz de trajetória custa uma chamada Sonnet por atividade; aceita?
 
+## 6. Execução (2026-09-14, "vamos atacar os pontos de evolução")
+
+Decisões assumidas pelas recomendações: (1) a Arquiteta vira tratadora de exceções na onda 3, depois de o Jean testar a onda 2; (2) o núcleo da metodologia é escrito por mim e revisado por ele; (3) critérios numerados e testáveis viram o padrão do `/exec-spec` e da skill; (4) o juiz de trajetória em Sonnet roda por atividade, em segundo plano. E10 já entrou na rodada 4c (`ferramenta-resultado`). A VPS tem Node 22.23 com `node:sqlite` disponível (experimental), então o índice do E8 usa o módulo nativo, sem dependência.
+
+| Onda | Agente | Pontos | Território |
+|---|---|---|---|
+| 1 | A | E5 (critérios testáveis e rastreabilidade), E9 (modelo por fase mecânico) | `src/main/documentosAprovados.ts`, `src/main/arquiteta.ts`, `src/main/atividades.ts`, `docs/PADRAO-SPEC-E-PLAN.md`, `ponte/metodologia.md` (itens 2 e 8), skill nos três hosts, testes |
+| 1 | B | E8 (índice consultável), E6 (juiz de trajetória em segundo plano) | `ponte/indice.mjs` (novo), `ponte/juiz.mjs` (novo), `ponte/ponte-arquiteta.mjs`, `scripts/validar-fluxo.mjs` (leitura do índice), testes |
+| 2 | depois | E3 (ferramentas com esquema, veredito por ferramenta), E2 (metodologia em camadas) | `arquiteta.ts`, `metodologia.md`, ponte, evals |
+| 3 | depois do teste do Jean | E1 (ciclo de fase no harness), E7 (hooks), E4 (fork e retomada) | ponte, `arquiteta.ts`, `ponte-trabalho.mjs` |
+
 ## 5. Fontes
 
 - Anthropic, Building Effective Agents: https://www.anthropic.com/engineering/building-effective-agents
