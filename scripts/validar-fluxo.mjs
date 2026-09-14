@@ -835,7 +835,7 @@ export function fasesComReviewDeFundoConcluido(eventos) {
   return numeros
 }
 
-/** Quantas vezes `revisar_mudanca` rodou com `tipo: 'final'`. */
+/** Quantas vezes `revisar_mudanca` rodou com `tipo: 'final'` — real E síntese juntos (ver `contarReviewFinalPorTipo` para separar). */
 export function contarReviewFinal(eventos) {
   return eventos.filter(
     (e) =>
@@ -843,6 +843,22 @@ export function contarReviewFinal(eventos) {
       e.nome === 'mcp__arquiteta__revisar_mudanca' &&
       e.input?.tipo === 'final'
   ).length
+}
+
+/**
+ * G.25 §10 item 7 (rodada 4d) — `contarReviewFinal` sozinho mistura DUAS
+ * coisas que o placar precisa separar: o review final REAL (sessão Opus de
+ * verdade) e a SÍNTESE (G.25 §9: os parciais resumidos, sem abrir sessão
+ * nova — `deveForcarSinteseNoTerceiroFinal`/`podeSintetizarFinal`,
+ * `arquiteta.ts`). O sinal de síntese é o evento `review-fundo { estado:
+ * 'sintese' }`, emitido exatamente uma vez por chamada que tomou esse
+ * caminho (`opts.emitir`, logo depois de `atividades.registrarReview('final',
+ * ...)` na síntese) — `real` é o total MENOS as sínteses, nunca negativo.
+ */
+export function contarReviewFinalPorTipo(eventos) {
+  const total = contarReviewFinal(eventos)
+  const sintese = eventos.filter((e) => e.event === 'review-fundo' && e.estado === 'sintese').length
+  return { total, sintese, real: Math.max(0, total - sintese) }
 }
 
 /**
@@ -1090,12 +1106,15 @@ export function montarPlacarG25(fontes) {
     })
   }
 
-  // 10. review final
+  // 10. review final — G.25 §10 item 7 (rodada 4d): separa REAL de SÍNTESE
+  // (ver `contarReviewFinalPorTipo`) — os dois contando juntos fazia uma
+  // atividade com 1 review de verdade + 1 síntese (o desenho de duas
+  // trilhas do G.25 §9, funcionando como planejado) acusar "2 de 1".
   if (semSessao) {
     semDado('review final', 'sem sessao.jsonl')
   } else {
-    const n = contarReviewFinal(eventos)
-    linhas.push({ nome: 'review final', ok: n === 1, detalhe: `${n} chamada(s) tipo=final (alvo 1)` })
+    const { real, sintese } = contarReviewFinalPorTipo(eventos)
+    linhas.push({ nome: 'review final', ok: real === 1, detalhe: `${real} real + ${sintese} síntese (alvo: 1 real)` })
   }
 
   // 11. consolidar

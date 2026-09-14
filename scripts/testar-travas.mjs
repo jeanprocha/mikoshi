@@ -691,6 +691,59 @@ async function parteInstrucaoTrocadaNoDisparo() {
   }
 }
 
+/**
+ * G.25 §10 item 3 (rodada 4d, 2026-09-14): `observar_projeto` recusava
+ * `sed -n '1,15p;55,66p' README.md` e `grep -n "u0300\|\u03" src/tarefas.js`
+ * como "encadeamento" — o `;` e o `\|` estavam DENTRO de aspas, mas
+ * `risco.ts` parte o comando em cima deles sem saber disso. O conserto
+ * (`neutralizarConteudoEntreAspas` em `arquiteta.ts`) neutraliza o que está
+ * entre aspas SÓ para a classificação; testado aqui pelo handler de verdade
+ * (não uma cópia da regex), por isso mora neste arquivo — que já chama
+ * `observar_projeto` pelo bundle real — e não em testar-risco.mjs, que só
+ * teria acesso à função pura de `risco.ts`, sem o pré-processamento (que é
+ * de propósito em `arquiteta.ts`, não em `risco.ts` — ver o comentário lá).
+ * Não afirma que o comando RODOU (este Windows não tem `/bin/sh` de
+ * verdade para o `execFile` de `observar_projeto` chamar) — só que ele
+ * passou pelo classificador sem cair no "Recusado:", que é o que o defeito
+ * quebrava.
+ */
+async function parteAspasEmObservarProjeto() {
+  console.log('\n9) aspas em observar_projeto — `;` e `\\|` DENTRO delas não é encadeamento')
+  const lab = laboratorio()
+  try {
+    const semiColonEntreAspas = await lab.chamar('observar_projeto', {
+      comando: `sed -n '1,15p;55,66p' README.md`
+    })
+    ok(
+      "`;` dentro de aspas simples não recusa (sed -n '1,15p;55,66p')",
+      !semiColonEntreAspas.startsWith('Recusado'),
+      semiColonEntreAspas
+    )
+
+    const pipeEntreAspas = await lab.chamar('observar_projeto', {
+      comando: 'grep -n "u0300\\|\\u03" src/tarefas.js'
+    })
+    ok(
+      '`\\|` dentro de aspas duplas não recusa (grep -n "u0300\\|\\u03" ...)',
+      !pipeEntreAspas.startsWith('Recusado'),
+      pipeEntreAspas
+    )
+
+    // Controle: o MESMO operador FORA de aspas continua sendo encadeamento
+    // de verdade — a neutralização não pode apagar o `;` que é real.
+    const semiColonDeVerdade = await lab.chamar('observar_projeto', {
+      comando: 'git status --short; rm -rf /'
+    })
+    ok(
+      '`;` FORA de aspas continua recusando (controle)',
+      semiColonDeVerdade.startsWith('Recusado'),
+      semiColonDeVerdade
+    )
+  } finally {
+    lab.limpar()
+  }
+}
+
 console.log('Teste seco das travas do ciclo (nenhuma sessão de modelo é aberta)')
 await parteEvidencia()
 await parteFalhaERetentativa()
@@ -707,5 +760,6 @@ await parteSemConvencaoMantemMikoshi()
 await parteNomeDeBranchInvalidoRecusado()
 await parteTesteFinalObrigatorio()
 await parteInstrucaoTrocadaNoDisparo()
+await parteAspasEmObservarProjeto()
 console.log(`\n${falhas ? `✗ ${falhas} falha(s)` : '✓ tudo passou'}`)
 process.exit(falhas ? 1 : 0)

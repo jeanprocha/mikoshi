@@ -312,12 +312,15 @@ export function iniciarJuiz({ home, emitir, modelo = 'claude-sonnet-5', queryFn 
 
   async function processarUmaAvaliacao(dados) {
     // `home` do construtor entra só como fallback — `dados.home` (vindo de
-    // `criarOuvinteDoJuiz`, abaixo) já é o normal.
-    const pastaAlvo = resolverPasta({ ...dados, home: dados?.home ?? home }, null)
-    if (!pastaAlvo) throw new Error('sem pasta para avaliar a atividade')
+    // `criarOuvinteDoJuiz`, abaixo) já é o normal. Guardado à parte
+    // (`dadosParaResolver`) porque é resolvido DUAS vezes — antes e depois
+    // do `await chamarModelo`, ver o comentário mais abaixo (G.25 §10 item 4).
+    const dadosParaResolver = { ...dados, home: dados?.home ?? home }
+    const pastaParaLer = resolverPasta(dadosParaResolver, null)
+    if (!pastaParaLer) throw new Error('sem pasta para avaliar a atividade')
 
-    const caminhoSessao = join(pastaAlvo, 'sessao.jsonl')
-    const caminhoAtividade = join(pastaAlvo, 'atividade.json')
+    const caminhoSessao = join(pastaParaLer, 'sessao.jsonl')
+    const caminhoAtividade = join(pastaParaLer, 'atividade.json')
     const eventos = existsSync(caminhoSessao) ? linhasJsonl(readFileSync(caminhoSessao, 'utf8')) : []
     const atividadeJson = existsSync(caminhoAtividade) ? JSON.parse(readFileSync(caminhoAtividade, 'utf8')) : null
 
@@ -331,9 +334,20 @@ export function iniciarJuiz({ home, emitir, modelo = 'claude-sonnet-5', queryFn 
       return
     }
 
-    escreverAtomico(join(pastaAlvo, 'JUIZ.md'), `${formatarJuizMd(notas, media)}\n`)
+    // G.25 §10 item 4 (rodada 4d): `chamarModelo`, acima, é a chamada Sonnet
+    // — pode levar segundos, tempo de sobra para `concluir_atividade`/
+    // `cancelar_atividade` mover a pasta de `atividades/` para `backlog/`
+    // no meio do caminho (o gatilho é `ferramenta-inicio`, ANTES do handler
+    // terminar — ver `criarOuvinteDoJuiz`, abaixo). Resolve DE NOVO, na hora
+    // de escrever de verdade — o `.tmp` e o `rename` de `escreverAtomico`
+    // (nos dois arquivos) nunca reusam o caminho de antes do `await`.
+    const pastaParaEscrever = resolverPasta(dadosParaResolver, null)
+    if (!pastaParaEscrever) {
+      throw new Error('sem pasta para gravar o juízo (sumiu de atividades/ e backlog/)')
+    }
+    escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media)}\n`)
     const juizCampo = { nota: media, dimensoes: notas, em: new Date().toISOString() }
-    acrescentarJuizNoAtividadeJson(caminhoAtividade, juizCampo)
+    acrescentarJuizNoAtividadeJson(join(pastaParaEscrever, 'atividade.json'), juizCampo)
 
     if (indiceDb && dados?.slug) {
       try {

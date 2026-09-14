@@ -183,6 +183,27 @@ export type Fase = {
    * com `modelo` — ausente é fase que rodou antes desta mudança.
    */
   modeloMotivo?: string
+  /**
+   * G.25 §10 item 8 (rodada 4d) — HH:MM em que esta fase foi marcada `ok`
+   * (`marcarFase`, abaixo). Existe para a recusa reparadora de uma SEGUNDA
+   * chamada `marcar_fase(numero, 'ok')` na mesma fase citar quando ela
+   * fechou ("a fase N já está ok (marcada às HH:MM) — siga"), em vez de só
+   * dizer que já está ok sem dar o quando. Ausente = fase que nunca chegou a
+   * `ok`, ou fechou antes desta etapa.
+   */
+  concluidaEm?: string
+  /**
+   * G.25 §10 item 9 (rodada 4d) — `'ja-existia'` quando o executor relatou
+   * (e a arquiteta confirmou com evidência) que esta fase já estava pronta
+   * ANTES de começar — código de outra atividade, ou fora do ciclo. Gravado
+   * por `marcarFase` quando `marcar_fase` recebe `ja_existia: true`; a fase
+   * ainda passa pela trava de evidência normal (§6 — "já existia" também
+   * precisa de prova, não é atalho). Usado por `contagemDeriva`/`boletim`
+   * para contar essas fases À PARTE das entregues nesta atividade — "3
+   * aprovadas" quando as 3 já existiam é o defeito que este campo existe
+   * para impedir. Ausente = fase entregue de verdade nesta atividade.
+   */
+  origem?: 'ja-existia'
 }
 
 export type EstadoAtividade =
@@ -387,6 +408,18 @@ export type Atividade = {
    * o campo (ver o comentário de `definirFases`).
    */
   criterios?: Criterio[]
+  /**
+   * G.25 §10 item 2 — presente quando esta atividade nasceu de `/exec-spec`
+   * ou `/exec-plan` (G.21): o Jean entregou a SPEC (e, no segundo caso, o
+   * plano) prontos, e o hand-off manda `modo` junto (`entregarAArquiteta` →
+   * `ponte-arquiteta.mjs` → `iniciar()`, abaixo). Usado por `registrar()`
+   * para dar à seção SPEC o teto `LIMITE_SPEC_EXEC_PRONTA` (é o documento do
+   * Jean, literal, não prosa da arquiteta) e para `registrar()` não deixar a
+   * extração por regex (`extrairCriterios`) sobrescrever os critérios que já
+   * vieram estruturados de `documento.criterios` na abertura. Ausente é o
+   * caso comum: atividade aberta do jeito de sempre, sem SPEC pronta.
+   */
+  modo?: 'exec-spec' | 'exec-plan'
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -618,6 +651,17 @@ export function ehSecaoHistoriaDaAtividade(secao: string): boolean {
 }
 
 /**
+ * `true` quando `secao` cai no `SPEC.md` — a MESMA regra que `arquivoDaSecao`
+ * usa por dentro (ver ali). Exportada para `arquiteta.ts` decidir o teto de
+ * `registrar_atividade` (G.25 §10 item 2): a SPEC de uma atividade nascida de
+ * `/exec-spec`/`/exec-plan` é o documento do Jean, literal, e ganha
+ * `LIMITE_SPEC_EXEC_PRONTA` em vez do teto comum.
+ */
+export function ehSecaoSpec(secao: string): boolean {
+  return secao.toLowerCase().includes('spec')
+}
+
+/**
  * Conduz o ciclo de uma atividade (docs/G7.6-ATIVIDADES.md): as ferramentas
  * são os trilhos — cada transição de estado tem uma trava aqui, para que o
  * rigor da metodologia não dependa só de o modelo se comportar.
@@ -762,8 +806,8 @@ export class AtividadeService {
    * solto no `historico.md` como antes.
    */
   private arquivoDaSecao(secao: string): string {
+    if (ehSecaoSpec(secao)) return ARQUIVO_SPEC
     const s = secao.toLowerCase()
-    if (s.includes('spec')) return ARQUIVO_SPEC
     if (s.startsWith('plano') || s.startsWith('plan')) return ARQUIVO_PLANO
     if (s.includes('review') || s.includes('achado')) return ARQUIVO_REVIEW
     return ARQUIVO_HISTORICO
@@ -900,7 +944,16 @@ export class AtividadeService {
     titulo: string,
     objetivo: string,
     ambiente?: string,
-    branchPedida?: string
+    branchPedida?: string,
+    /** G.25 §10 item 2 — ver o comentário de `Atividade.modo`. */
+    modo?: 'exec-spec' | 'exec-plan',
+    /**
+     * G.25 §10 item 2 — `documento.criterios` de `/exec-spec`/`/exec-plan`,
+     * quando o Jean já numerou os `Cn` na SPEC (ver `Atividade.criterios`).
+     * `[]`/ausente: sem critério estruturado ainda — `registrar()` cai na
+     * extração por regex de sempre quando a SPEC chegar.
+     */
+    criterios?: Criterio[]
   ): { ok: boolean; mensagem: string; atividade?: Atividade } {
     if (!existsSync(join(this.opts.projeto.pasta, '.IA'))) {
       return {
@@ -929,7 +982,9 @@ export class AtividadeService {
       custoTotalUsd: 0,
       pasta,
       ...(ambiente ? { ambiente } : {}),
-      ...(branchPedida ? { branchPedida } : {})
+      ...(branchPedida ? { branchPedida } : {}),
+      ...(modo ? { modo } : {}),
+      ...(criterios && criterios.length > 0 ? { criterios } : {})
     }
 
     mkdirSync(pasta, { recursive: true })
@@ -986,7 +1041,14 @@ export class AtividadeService {
     // exec-plan, PREFIXO_EXEC em ponte-arquiteta.mjs): as duas chamam
     // `registrar_atividade` com o corpo da SPEC, nunca `iniciar_atividade`
     // (que só recebe título/objetivo).
-    if (arquivo === ARQUIVO_SPEC) {
+    // G.25 §10 item 2 — quando `a.modo` diz que a SPEC veio pronta de
+    // `/exec-spec`/`/exec-plan` E ela já tem `criterios` (gravados em
+    // `iniciar()` a partir de `documento.criterios`, estruturado), a extração
+    // por regex NÃO roda: reler o texto que a própria arquiteta transcreveu
+    // não pode divergir do que o Jean já numerou. Atividade normal (sem
+    // `modo`) continua extraindo a cada chamada de seção SPEC, como sempre.
+    const criteriosJaVieramEstruturados = Boolean(a.modo) && (a.criterios?.length ?? 0) > 0
+    if (arquivo === ARQUIVO_SPEC && !criteriosJaVieramEstruturados) {
       // O `texto` pode ser a SPEC inteira (tem o próprio cabeçalho "Como
       // saber que ficou certo" dentro) ou já vir recortado nela — quando o
       // NOME da seção (secao) já diz "como saber", o texto inteiro É a
@@ -1795,12 +1857,47 @@ export class AtividadeService {
      *
      * Não força a decisão certa: "nada" é resposta legítima. Força a pergunta.
      */
-    achados: string
-  ): { ok: boolean; mensagem: string } {
+    achados: string,
+    /**
+     * G.25 §10 item 9 (rodada 4d) — o executor relatou que a fase JÁ ESTAVA
+     * PRONTA antes de começar (código já existia, feito em outra atividade
+     * ou fora do ciclo). `true` grava `Fase.origem = 'ja-existia'`: a fase
+     * continua indo para `ok` do mesmo jeito (a trava da evidência abaixo
+     * não muda — "já existia" TAMBÉM precisa de evidência, não é desculpa
+     * para pular a observação), mas o boletim de `concluir_atividade` conta
+     * ela à parte ("N já existiam"), em vez de somar como entregue nesta
+     * atividade. Ver o item 4 da metodologia.
+     */
+    jaExistia?: boolean
+  ): { ok: boolean; mensagem: string; jaEstavaOk?: boolean } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const fase = a.fases.find((f) => f.numero === numero)
     if (!fase) return { ok: false, mensagem: `não existe a fase ${numero}` }
+    // G.25 §10 item 8 (rodada 4d): a SEGUNDA chamada para a mesma fase, já
+    // `ok`, com o MESMO resultado ('ok') não é erro — é a arquiteta
+    // confirmando o que já sabe (ex.: perdeu o fio depois de uma compactação
+    // e tentou marcar de novo). Antes disto ela caía direto no "não está em
+    // curso" — recusa técnica correta, mas que lê como falha quando na
+    // verdade ela só chegou tarde. Diverge (pede "falhou" numa fase já
+    // fechada `ok`) continua sendo erro: não dá para desfazer um veredito
+    // por aqui — se um achado NOVO reabriu a dúvida, é fase nova.
+    if (fase.estado === 'ok') {
+      if (resultado === 'ok') {
+        return {
+          ok: true,
+          // `jaEstavaOk: true` — o chamador (arquiteta.ts) usa isto para NÃO
+          // disparar de novo o review de fundo (`revisorDeFundo.aoFaseOk`):
+          // nada mudou nesta chamada, não há diff novo para revisar.
+          jaEstavaOk: true,
+          mensagem: `a fase ${numero} ("${fase.nome}") já está ok (marcada às ${fase.concluidaEm ?? '?'}) — siga.`
+        }
+      }
+      return {
+        ok: false,
+        mensagem: `a fase ${numero} ("${fase.nome}") já está ok (marcada às ${fase.concluidaEm ?? '?'}) — não dá para marcar "falhou" depois de "ok" por aqui. Se um achado NOVO revelou um problema real nela, abra uma fase para corrigi-lo (acrescentar_fase); marcar_fase não desfaz um veredito já gravado.`
+      }
+    }
     if (fase.estado !== 'em-curso')
       return { ok: false, mensagem: `a fase ${numero} não está em curso` }
 
@@ -1829,6 +1926,13 @@ export class AtividadeService {
     fase.evidencia = evidencia.slice(0, 2000)
     if (resultado === 'ok') {
       fase.estado = 'ok'
+      // G.25 §10 item 8 — a hora que a recusa "já está ok" acima cita.
+      fase.concluidaEm = horaAgora()
+      // G.25 §10 item 9 — só grava quando `true`: `[jaExistia ? {...} : {}]`
+      // deixaria `origem` sumir na segunda chamada de uma fase que nasceu
+      // "já existia" mas foi confirmada de novo sem o campo — aqui simples
+      // porque este é o ÚNICO lugar que atribui `origem`, uma vez por fase.
+      if (jaExistia) fase.origem = 'ja-existia'
     } else {
       fase.estado = 'pendente'
       fase.tentativa += 1
@@ -2195,12 +2299,18 @@ export class AtividadeService {
     acrescentadas: number
     retrabalho: number
     filhas: number
+    jaExistiam: number
   } {
     const acrescentadas = a.fases.filter((f) => f.acrescentadaEm).length
     const originais = a.fases.length - acrescentadas
     const retrabalho = a.fases.reduce((s, f) => s + Math.max(0, (f.tentativa || 1) - 1), 0)
     const filhas = a.gerou?.length ?? 0
-    return { originais, acrescentadas, retrabalho, filhas }
+    // G.25 §10 item 9 — fases marcadas `ok` com `origem: 'ja-existia'`
+    // (`marcar_fase` com `ja_existia: true`): contadas à parte para o
+    // boletim não dizer "N aprovadas" como se as N tivessem sido ENTREGUES
+    // nesta atividade, quando na verdade já estavam prontas antes dela.
+    const jaExistiam = a.fases.filter((f) => f.origem === 'ja-existia').length
+    return { originais, acrescentadas, retrabalho, filhas, jaExistiam }
   }
 
   /**
@@ -2254,12 +2364,16 @@ export class AtividadeService {
    * declara os fatos.
    */
   private boletim(a: Atividade, resultado: string, naoConfirmado: string): Boletim {
-    const { originais, acrescentadas, retrabalho } = this.contagemDeriva(a)
+    const { originais, acrescentadas, retrabalho, jaExistiam } = this.contagemDeriva(a)
     const conducaoUsd = a.custoConducaoUsd ?? 0
     const totalUsd = a.custoTotalUsd + conducaoUsd
     return {
       pronto: resultado.trim(),
-      doPlano: `${originais} fase(s) aprovada(s), ${acrescentadas} acrescentada(s) pelo review, ${retrabalho} refeita(s)`,
+      // G.25 §10 item 9 — "N já existia(m)" só entra quando > 0 (mesma régua
+      // de `nits`/`producao`/`criterios`, abaixo: campo aditivo, nunca "0 já
+      // existiam" poluindo o caso comum). Sem isto, "3 fase(s) aprovada(s)"
+      // lia como "3 entregues" mesmo quando o executor não fez nada nas três.
+      doPlano: `${originais} fase(s) aprovada(s), ${acrescentadas} acrescentada(s) pelo review, ${retrabalho} refeita(s)${jaExistiam ? `, ${jaExistiam} já existia(m)` : ''}`,
       naoConfirmado: naoConfirmado.trim(),
       custoTempo: `US$ ${totalUsd.toFixed(4)} (fases US$ ${a.custoTotalUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}) em ${this.duracaoHM(a)}`,
       // G.27 §3 — a linha OPCIONAL: só existe quando `registrarPolimento`

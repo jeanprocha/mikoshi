@@ -1491,7 +1491,12 @@ export async function main({
     copiarSessaoParaAtividade,
     contextoFoiPodado: rastreadorCompactacao.contextoFoiPodado,
     ...(custoDaConducaoUsd ? { custoDaConducaoUsd } : {}),
-    ...(integracoesParaCriar ? { integracoes: integracoesParaCriar } : {})
+    ...(integracoesParaCriar ? { integracoes: integracoesParaCriar } : {}),
+    // G.25 §10 item 2 (rodada 4d): o MESMO `modo`/`documento` que montou
+    // `blocoExecSpec`/`blocoExecPlan` no `systemPrompt`, acima — repassado
+    // para `iniciar_atividade` gravar `Atividade.modo` e `Atividade.criterios`
+    // em código, sem depender de a arquiteta reescrever o que já leu.
+    ...(modo === 'exec-spec' || modo === 'exec-plan' ? { modo, documento } : {})
   })
 
   // Só o ciclo de atividade (§A da 8.4b): a arquiteta NÃO edita arquivo nem

@@ -110,7 +110,8 @@ CREATE TABLE IF NOT EXISTS reviews (
   fase INTEGER,
   inicio TEXT,
   fim TEXT,
-  achados INTEGER
+  achados INTEGER,
+  sintese INTEGER
 );
 CREATE TABLE IF NOT EXISTS sessoes (
   sessionId TEXT PRIMARY KEY,
@@ -139,6 +140,9 @@ export function abrirIndice(caminho = caminhoPadrao()) {
   const db = new DatabaseSync(caminho)
   db.exec(DDL)
   garantirColuna(db, 'atividades', 'juizNota', 'REAL')
+  // G.25 §10 item 7 (rodada 4d) — `reviews.sintese`: um banco criado antes
+  // desta etapa não ganha a coluna pelo `CREATE TABLE IF NOT EXISTS` acima.
+  garantirColuna(db, 'reviews', 'sintese', 'INTEGER')
   return db
 }
 
@@ -166,6 +170,33 @@ function garantirAtividade(db, slug, em) {
        WHERE slug = ? AND criadaEm IS NOT NULL`
     ).run(em, slug)
   }
+}
+
+/**
+ * G.25 §10 item 6 (rodada 4d, 2026-09-14): o evento `atividade` da
+ * CONCLUSÃO/CANCELAMENTO chega com `resumo: null` (depois de fechar,
+ * `AtividadeService` não tem mais atividade ativa para descrever — é assim
+ * que `aoMudar`/`opts.avisar(null)` sempre funcionou) e `case 'atividade'`
+ * (abaixo) devolve na hora quando `resumo` é `null` — então `atividades.
+ * estado` nunca chegava a "concluida"/"cancelada", ficando parado no
+ * último valor visto (quase sempre "executando") para sempre.
+ *
+ * Dois sinais, cada um bastando SOZINHO — por isso os dois chamam esta
+ * função, nunca um substituindo o outro: o evento `aviso` (`tipo:
+ * 'concluida'|'cancelada'`, de `opts.avisar` em `arquiteta.ts`) e o par
+ * `ferramenta-inicio`/`ferramenta-resultado` de `concluir_atividade`/
+ * `cancelar_atividade` com `ok === true` (G.27 §6) — este último cobre o
+ * caso de uma ponte que ainda não emite `aviso` estruturado, ou uma sessão
+ * que caiu antes de emiti-lo.
+ */
+function marcarEstadoFinal(db, slug, estado, em) {
+  if (!slug) return
+  garantirAtividade(db, slug, em)
+  db.prepare('UPDATE atividades SET estado = ?, concluidaEm = COALESCE(concluidaEm, ?) WHERE slug = ?').run(
+    estado,
+    em ?? null,
+    slug
+  )
 }
 
 /**
@@ -336,6 +367,12 @@ export function projetarEvento(db, chave, evento) {
          ON CONFLICT(sessionId, toolUseId) DO UPDATE SET ok = excluded.ok, ms = excluded.ms,
            nome = COALESCE(ferramentas.nome, excluded.nome), slug = COALESCE(ferramentas.slug, excluded.slug)`
       ).run(sid, evento.toolUseId, chave ?? null, evento.nome ?? null, ok, ms)
+      // G.25 §10 item 6 — segundo sinal de estado final (ver `marcarEstadoFinal`).
+      if (chave && evento.ok === true) {
+        const curto = nomeCurto(evento.nome)
+        if (curto === 'concluir_atividade') marcarEstadoFinal(db, chave, 'concluida', em)
+        else if (curto === 'cancelar_atividade') marcarEstadoFinal(db, chave, 'cancelada', em)
+      }
       return
     }
 
@@ -388,6 +425,22 @@ export function projetarEvento(db, chave, evento) {
 
     case 'review-fundo': {
       if (!chave) return
+      // G.25 §10 item 7 (rodada 4d) — `estado: 'sintese'` não é um marco de
+      // parcial (não é `iniciado`/`concluido`/`erro`/`coberto`): é o sinal
+      // de que o review FINAL em curso (`revisar_mudanca`, `tipo: 'final'`)
+      // virou síntese dos parciais em vez de abrir sessão Opus nova
+      // (`arquiteta.ts`, logo depois de `atividades.registrarReview('final',
+      // ...)`). A linha `tipo='final'` já foi INSERIDA por `ferramenta-inicio`
+      // de `revisar_mudanca` (mais acima nesta função) — esta marca ela como
+      // síntese, sem inserir outra: o placar (`consultarPlacar`) separa
+      // "N real + M síntese" a partir desta coluna.
+      if (evento.estado === 'sintese') {
+        const ultimoFinal = db
+          .prepare("SELECT id FROM reviews WHERE slug = ? AND tipo = 'final' ORDER BY id DESC LIMIT 1")
+          .get(chave)
+        if (ultimoFinal) db.prepare('UPDATE reviews SET sintese = 1 WHERE id = ?').run(ultimoFinal.id)
+        return
+      }
       const fase = Number.isFinite(Number(evento.fase)) ? Number(evento.fase) : null
       if (evento.estado === 'iniciado') {
         const aberto = db.prepare('SELECT id FROM reviews WHERE slug = ? AND tipo = ? AND fase IS ? AND fim IS NULL').get(chave, 'fundo', fase)
@@ -432,9 +485,16 @@ export function projetarEvento(db, chave, evento) {
     }
 
     case 'aviso': {
-      if (!chave || evento.tipo !== 'concluida') return
+      // G.25 §10 item 6: "cancelada" tinha o MESMO defeito de "concluida" —
+      // este `case` só reconhecia o primeiro tipo, e o segundo (o único
+      // sinal estruturado que existia para ela) era ignorado por inteiro.
+      // `recalcularCicloReview` continua só em "concluida" — "ciclo de
+      // review" (placar item 7) é uma métrica de ENTREGA, não faz sentido
+      // para quem foi cancelada; só `marcarEstadoFinal` vale para as duas.
+      if (!chave || (evento.tipo !== 'concluida' && evento.tipo !== 'cancelada')) return
       garantirAtividade(db, chave, em)
-      recalcularCicloReview(db, chave, em)
+      if (evento.tipo === 'concluida') recalcularCicloReview(db, chave, em)
+      marcarEstadoFinal(db, chave, evento.tipo, em)
       return
     }
 
@@ -635,8 +695,16 @@ export function consultarPlacar(db, slug) {
     linhas.push(semDado('fases (planejadas × executadas)', 'sem evento atividade no índice'))
   }
 
-  // 7. teste da fase
-  const comTeste = db.prepare('SELECT COUNT(*) as n FROM fases WHERE slug = ? AND testeCodigo IS NOT NULL').get(slug)?.n ?? 0
+  // 7. teste da fase — G.25 §10 item 7 (rodada 4d): CONTA POR FASE, não por
+  // tentativa. `fases` tem uma linha por (numero, tentativa) — uma fase
+  // retentada (2 tentativas, teste rodado nas duas) tinha `COUNT(*) = 2`
+  // contra `fasesExecutadas = 1`, e o placar acusava "2 de 1" numa atividade
+  // que só tinha 1 fase de verdade. `COUNT(DISTINCT numero)` é a mesma régua
+  // de `fasesComTesteReconhecido` (`scripts/validar-fluxo.mjs`, um `Set` de
+  // números de fase).
+  const comTeste =
+    db.prepare('SELECT COUNT(DISTINCT numero) as n FROM fases WHERE slug = ? AND testeCodigo IS NOT NULL').get(slug)
+      ?.n ?? 0
   const alvoFases = typeof a.fasesExecutadas === 'number' ? a.fasesExecutadas : null
   linhas.push({
     nome: 'teste da fase',
@@ -658,9 +726,22 @@ export function consultarPlacar(db, slug) {
     detalhe: `${fundoConcluidos} review-fundo concluído(s) no índice · arquivos fases/review-N.md – sem dado`
   })
 
-  // 10. review final
-  const reviewsFinal = db.prepare("SELECT COUNT(*) as n FROM reviews WHERE slug = ? AND tipo = 'final'").get(slug)?.n ?? 0
-  linhas.push({ nome: 'review final', ok: reviewsFinal === 1, detalhe: `${reviewsFinal} chamada(s) tipo=final (alvo 1)` })
+  // 10. review final — G.25 §10 item 7 (rodada 4d): separa REAL (sessão
+  // Opus de verdade) de SÍNTESE (G.25 §9 — os parciais resumidos, sem nova
+  // leitura); antes, os dois contavam juntos como "chamada tipo=final", e a
+  // síntese (que o desenho de duas trilhas EXISTE para produzir) fazia a
+  // atividade acusar "2 de 1" mesmo tendo rodado exatamente como planejado.
+  // `reviews.sintese` é marcado pelo evento `review-fundo { estado:
+  // 'sintese' }` (ver o `case 'review-fundo'`, acima).
+  const reviewsFinalTotal = db.prepare("SELECT COUNT(*) as n FROM reviews WHERE slug = ? AND tipo = 'final'").get(slug)?.n ?? 0
+  const reviewsFinalSintese =
+    db.prepare("SELECT COUNT(*) as n FROM reviews WHERE slug = ? AND tipo = 'final' AND sintese = 1").get(slug)?.n ?? 0
+  const reviewsFinalReal = Math.max(0, reviewsFinalTotal - reviewsFinalSintese)
+  linhas.push({
+    nome: 'review final',
+    ok: reviewsFinalReal === 1,
+    detalhe: `${reviewsFinalReal} real + ${reviewsFinalSintese} síntese (alvo: 1 real)`
+  })
 
   // 11. consolidar
   const consolidarChamado = db.prepare("SELECT 1 FROM ferramentas WHERE slug = ? AND nome LIKE '%consolidar' LIMIT 1").get(slug)

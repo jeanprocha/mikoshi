@@ -61,6 +61,86 @@ function mensagem(
   )
 }
 
+/** O que o `zod` v4 entrega ao `error` de um schema ou de um check dele. */
+interface Issue {
+  code?: string
+  path?: PropertyKey[]
+  origin?: string
+  maximum?: number | bigint
+  minimum?: number | bigint
+  input?: unknown
+  expected?: string
+  values?: unknown[]
+}
+
+/**
+ * G.25 §10 item 1 (rodada 4d, 2026-09-14): `fraseParaOJean` acima de 240
+ * caracteres foi recusada duas vezes pelo `@modelcontextprotocol/sdk` com o
+ * JSON cru do zod (`too_big`, sem dizer o que fazer) — a recusa reparadora
+ * cobria só `unrecognized_keys`. Mensagem reparadora para os quatro códigos
+ * que sobravam: diz o campo, o tamanho atual e o limite (ou o tipo/valores
+ * esperados), e sempre fecha com "chame de novo com os outros iguais" — o
+ * mesmo padrão de `mensagem()` acima, para o modelo corrigir SÓ o campo que
+ * errou em vez de reescrever a chamada inteira.
+ */
+function mensagemCampo(iss: Issue): string | undefined {
+  const campo = (iss.path ?? []).map(String).join('.') || '(raiz)'
+  // "caracteres"/"itens" só fazem sentido para texto, array, set — um número
+  // não tem "quantidade", ele É o valor. `descreverQuantidade` cobre os dois
+  // jeitos com a mesma função de mensagem.
+  const contavel = iss.origin === 'string' || iss.origin === 'array' || iss.origin === 'set'
+  const unidade = iss.origin === 'string' ? 'caracteres' : 'itens'
+  const descreverQuantidade = (): string =>
+    contavel
+      ? `com ${iss.origin === 'string' ? String(iss.input ?? '').length : String(iss.input ?? '?')} ${unidade}`
+      : `com o valor ${String(iss.input ?? '?')}`
+  switch (iss.code) {
+    case 'too_big':
+      return (
+        `Campo \`${campo}\` ${descreverQuantidade()}; o limite é ${iss.maximum}` +
+        ' — encurte só esse campo e chame de novo com os outros iguais.'
+      )
+    case 'too_small':
+      return (
+        `Campo \`${campo}\` ${descreverQuantidade()}; o mínimo é ${iss.minimum}` +
+        ' — complete esse campo e chame de novo com os outros iguais.'
+      )
+    case 'invalid_type':
+      return (
+        `Campo \`${campo}\`: esperava ${iss.expected}, veio ${typeof iss.input}` +
+        ' — confira o valor e chame de novo com os outros campos iguais.'
+      )
+    case 'invalid_value': {
+      const aceitos = (iss.values ?? []).map((v) => `\`${String(v)}\``).join(', ')
+      return (
+        `Campo \`${campo}\`: valor não aceito. Use um destes: ${aceitos}` +
+        ' — e chame de novo com os outros campos iguais.'
+      )
+    }
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Planta `mensagemCampo` em cada check de tamanho (`.max()`/`.min()`) do
+ * `def` recebido — é ali, no check, e não no schema que o contém, que o zod
+ * guarda o `inst` de um `too_big`/`too_small` (medido em 2026-09-14: o
+ * `finalizeIssue` do zod lê `iss.inst._zod.def.error`, e `inst` de um check é
+ * o CHECK, não o campo). Mutar em vez de clonar é seguro aqui: cada
+ * `.max()`/`.min()` no schema de uma ferramenta já é uma instância própria, e
+ * `finalizeIssue` só lê `def.error` na hora de finalizar a issue — não há
+ * caminho rápido pré-compilado que essa mutação invalide (diferente do
+ * `catchall` do `z.object`, comentado em `apertar()` abaixo).
+ */
+function aplicarChecksDeLimite(def: Record<string, unknown>): void {
+  const checks = (def.checks ?? []) as Array<{ _zod?: { def?: Record<string, unknown> } }>
+  for (const chk of checks) {
+    const alvo = chk._zod?.def
+    if (alvo && !alvo.error) alvo.error = mensagemCampo
+  }
+}
+
 /** Acesso ao miolo do zod v4, onde moram `shape`, `element` e `catchall`. */
 function definicao(schema: unknown): Record<string, unknown> | undefined {
   const def = (schema as { _zod?: { def?: unknown } })?._zod?.def
@@ -109,6 +189,11 @@ function apertar(schema: unknown, nomeFerramenta: string): unknown {
   const def = definicao(schema)
   if (!def) return schema
 
+  // Vale para todo tipo (objeto, array, string, number, …): planta a
+  // mensagem reparadora em cada `.max()`/`.min()` deste nó antes de decidir o
+  // que fazer com o tipo em si.
+  aplicarChecksDeLimite(def)
+
   switch (def.type) {
     case 'object': {
       const shape = { ...((def.shape ?? {}) as Record<string, unknown>) }
@@ -122,10 +207,15 @@ function apertar(schema: unknown, nomeFerramenta: string): unknown {
         ...def,
         shape,
         catchall: z.never(),
-        error: (iss: { code: string; path?: PropertyKey[]; keys?: string[] }) => {
-          if (iss.code !== 'unrecognized_keys') return undefined
-          const caminho = (iss.path ?? []).map(String).join('.')
-          return mensagem(nomeFerramenta, aceitos, iss.keys ?? [], caminho)
+        error: (iss: Issue & { keys?: string[] }) => {
+          if (iss.code === 'unrecognized_keys') {
+            const caminho = (iss.path ?? []).map(String).join('.')
+            return mensagem(nomeFerramenta, aceitos, iss.keys ?? [], caminho)
+          }
+          // G.25 §10 item 1: invalid_type no próprio objeto (raro; o comum é
+          // o campo dentro dele, coberto no `default` abaixo e em
+          // `aplicarChecksDeLimite`).
+          return mensagemCampo(iss)
         }
       })
     }
@@ -173,7 +263,15 @@ function apertar(schema: unknown, nomeFerramenta: string): unknown {
     }
     default:
       // `record`, `map`, `any`… são abertos por natureza: ali a chave é DADO,
-      // não nome de parâmetro. Apertar seria mudar o contrato da ferramenta.
+      // não nome de parâmetro. Apertar seria mudar o contrato da ferramenta —
+      // mas isso é sobre ACEITAR campo, não sobre a mensagem quando o TIPO já
+      // declarado (string, number, enum, boolean, literal…) falha. G.25 §10
+      // item 1: aqui é o nó folha — `too_big`/`too_small` já saíram cobertos
+      // por `aplicarChecksDeLimite` acima; falta `invalid_type` (campo do
+      // tipo errado) e `invalid_value` (fora do enum). Só planta se ainda não
+      // tem `error` próprio, para não pisar num `.refine()`/`.check()` que a
+      // ferramenta já declarou.
+      if (!def.error) def.error = mensagemCampo
       return schema
   }
 }

@@ -9,7 +9,9 @@ import {
   AtividadeService,
   ehMarcadorDeIndefinicao,
   ehSecaoHistoriaDaAtividade,
+  ehSecaoSpec,
   type Atividade,
+  type Criterio,
   type Fase,
   type ProjetoDaArquiteta
 } from './atividades'
@@ -268,6 +270,18 @@ const LIMITE_TESTE_FASE = 300
 const LIMITE_SECAO_REGISTRO = 1500
 const LIMITE_HISTORIA_ATIVIDADE = 3000
 const LIMITE_RESULTADO_CONCLUSAO = 1200
+/**
+ * G.25 §10 item 2 (rodada 4d, 2026-09-14): a SPEC de uma atividade nascida de
+ * `/exec-spec`/`/exec-plan` é o documento do Jean, LITERAL (`PREFIXO_EXEC` em
+ * `ponte-arquiteta.mjs` manda registrar "o corpo LITERAL") — não é prosa da
+ * arquiteta, que é o que `LIMITE_SECAO_REGISTRO` existe para conter. Uma SPEC
+ * de verdade (docs/G21, padrão `padrao-spec-plan`) passa fácil de 1.500
+ * caracteres; na medição de 09:29 uma SPEC de 2.164 caracteres estourou o
+ * teto comum e obrigou a Arquiteta a dividir a chamada em duas. Usado só
+ * quando a seção é a SPEC E a atividade tem `modo` (`registrar_atividade`,
+ * abaixo) — seção comum de atividade exec continua em `LIMITE_SECAO_REGISTRO`.
+ */
+const LIMITE_SPEC_EXEC_PRONTA = 6000
 
 /**
  * A recusa REPARADORA de um limite de escrita (G.25 §8 alavanca 5, "a
@@ -592,6 +606,20 @@ export type OpcoesArquiteta = {
     /** `~/acessos/_contas/<conta>.env` — só o CAMINHO; o valor do token é lido na hora, dentro de `vercel.ts`. */
     caminhoContaEnv: string
   }
+  /**
+   * G.25 §10 item 2 (rodada 4d) — quando a sessão nasceu de `/exec-spec`/
+   * `/exec-plan` (G.21), `main()` de `ponte-arquiteta.mjs` repassa o MESMO
+   * `modo`/`documento` que já usou para montar `blocoExecSpec`/`blocoExecPlan`
+   * no `systemPrompt`. Duas coisas dependem disto, e as duas em CÓDIGO, não
+   * em o modelo lembrar/reescrever: `iniciar_atividade` grava `Atividade.modo`
+   * (a SPEC ganha `LIMITE_SPEC_EXEC_PRONTA` em vez de `LIMITE_SECAO_REGISTRO`)
+   * e, se `documento.criterios` veio estruturado do Jean, `Atividade.criterios`
+   * nasce direto dali — sem depender de `extrairCriterios` reler o texto que
+   * a própria arquiteta acabou de transcrever. Opcional: hand-off de sempre e
+   * relançamento de sessão morta não passam nada, e nada muda para eles.
+   */
+  modo?: 'exec-spec' | 'exec-plan'
+  documento?: { criterios?: Criterio[] } | null
 }
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
@@ -1032,6 +1060,33 @@ function caminhosApósDoisTracos(comando: string): string[] {
     .trim()
     .split(/\s+/)
     .filter(Boolean)
+}
+
+/**
+ * G.25 §10 item 3 (rodada 4d, 2026-09-14) — só para `classificar()` de
+ * `observar_projeto`, NUNCA para o comando que de fato roda (ver o
+ * comentário na chamada). `risco.ts` (`classificarComando`/`ehLeitura`) parte
+ * o comando em `;`/`&&`/`||`/`|` sem saber o que está dentro de aspas —
+ * `sed -n '1,15p;55,66p' README.md` virava dois pedaços quebrados e `grep -n
+ * "a\|b"` perdia o padrão no meio de um split por `|`. Aqui, cada trecho
+ * entre aspas simples/duplas casadas vira o mesmo número de `x` (preserva o
+ * tamanho, então uma mensagem de recusa que cite posição não mente) — sem
+ * NENHUM operador de shell sobrando por dentro, e as aspas em si ficam, para
+ * quem procura caminho entre aspas (`REDIRECIONA`/`extrairCaminhos`) continuar
+ * enxergando que ali havia uma string. Escapes (`\"` dentro de aspas duplas)
+ * contam como parte do corpo, não fecham a aspa — não é um parser de shell
+ * completo, é o bastante para não confundir pontuação de dentro de string com
+ * encadeamento de fora.
+ */
+function neutralizarConteudoEntreAspas(comando: string): string {
+  return comando.replace(
+    /'([^']*)'|"((?:\\.|[^"\\])*)"/g,
+    (bruto: string, simples: string | undefined, dupla: string | undefined) => {
+      const aspa = bruto[0]
+      const corpo = simples ?? dupla ?? ''
+      return `${aspa}${'x'.repeat(corpo.length)}${aspa}`
+    }
+  )
 }
 
 /**
@@ -2461,7 +2516,14 @@ export function criarFerramentasArquiteta(
             const invalido = validarNomeDeBranch(branch)
             if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
           }
-          const r = atividades.iniciar(titulo, objetivo, ambiente, branch)
+          const r = atividades.iniciar(
+            titulo,
+            objetivo,
+            ambiente,
+            branch,
+            opts.modo,
+            opts.documento?.criterios
+          )
           if (!r.ok) return erro(r.mensagem)
           const resultado = texto(r.mensagem)
           // Situação `arquiteta:homolog` (item 18): revelada AQUI, na abertura,
@@ -2489,21 +2551,33 @@ export function criarFerramentasArquiteta(
             .string()
             .min(1)
             .max(
-              LIMITE_HISTORIA_ATIVIDADE,
+              // G.25 §10 item 2: o teto do SCHEMA precisa ser o MAIOR dos
+              // tetos possíveis (a SPEC pronta de exec-spec/exec-plan, até
+              // LIMITE_SPEC_EXEC_PRONTA) — quem decide o teto de CADA chamada
+              // é o handler, abaixo, que conhece a seção e o `modo` da
+              // atividade; aqui só se evita que o SDK recuse ANTES do handler
+              // rodar uma SPEC legítima de até 6.000 caracteres.
+              Math.max(LIMITE_HISTORIA_ATIVIDADE, LIMITE_SPEC_EXEC_PRONTA),
               recusaDeLimite(
                 'texto',
-                LIMITE_HISTORIA_ATIVIDADE,
-                'mesmo a seção "História da atividade" (a maior permitida) tem este teto — divida em duas chamadas, com seções de nome diferente.'
+                Math.max(LIMITE_HISTORIA_ATIVIDADE, LIMITE_SPEC_EXEC_PRONTA),
+                'nem a SPEC pronta de /exec-spec/exec-plan (o maior teto que existe aqui) passa disso — divida em duas chamadas, com seções de nome diferente.'
               )
             )
             .describe(
-              `O texto em si, já redigido por você — para MÁQUINA que vai reler, não para narrar o processo: até ${LIMITE_SECAO_REGISTRO} caracteres numa seção comum, até ${LIMITE_HISTORIA_ATIVIDADE} só na seção "História da atividade" (o teto maior, e só uma vez).`
+              `O texto em si, já redigido por você — para MÁQUINA que vai reler, não para narrar o processo: até ${LIMITE_SECAO_REGISTRO} caracteres numa seção comum, até ${LIMITE_HISTORIA_ATIVIDADE} só na seção "História da atividade" (o teto maior, e só uma vez). Numa atividade nascida de /exec-spec ou /exec-plan, a seção SPEC é o documento do Jean, LITERAL, e vai até ${LIMITE_SPEC_EXEC_PRONTA} caracteres — não resuma nem divida a SPEC dele.`
             )
         },
         async ({ secao, texto: corpo }) => {
+          const atividadeAtiva = atividades.obterAtiva()
+          const ehSpecDeAtividadeExec =
+            ehSecaoSpec(secao) &&
+            (atividadeAtiva?.modo === 'exec-spec' || atividadeAtiva?.modo === 'exec-plan')
           const limiteDestaSecao = ehSecaoHistoriaDaAtividade(secao)
             ? LIMITE_HISTORIA_ATIVIDADE
-            : LIMITE_SECAO_REGISTRO
+            : ehSpecDeAtividadeExec
+              ? LIMITE_SPEC_EXEC_PRONTA
+              : LIMITE_SECAO_REGISTRO
           if (corpo.length > limiteDestaSecao) {
             return erro(
               `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — resuma, e o que não couber registre numa chamada nova com outra seção, de nome diferente.`
@@ -3659,7 +3733,16 @@ ${saida.value.resultado}`
             )
         },
         async ({ comando }) => {
-          const risco = classificar('Bash', { command: comando })
+          // G.25 §10 item 3 (rodada 4d): `risco.ts` divide o comando em
+          // "pedaços" em cima de `;`/`|`/`&&`/`||` sem saber o que está entre
+          // aspas — `sed -n '1,15p;55,66p' README.md` e `grep -n "u0300\|\u03"
+          // src/tarefas.js` foram recusados porque o `;` e o `\|` DENTRO das
+          // aspas contaram como encadeamento. `risco.ts` fica intocado de
+          // propósito (é usado em outros lugares, e o `;`/`|` real, fora de
+          // aspas, continua tendo que separar comandos) — só a CLASSIFICAÇÃO
+          // daqui usa a versão com aspas neutralizadas; o comando que RODA
+          // (`observar`, abaixo) é sempre o original, letra por letra.
+          const risco = classificar('Bash', { command: neutralizarConteudoEntreAspas(comando) })
           const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades)
           const ehTeste = risco.classe !== 'livre' && ehComandoDeTeste(comando, extrasDoAmbiente)
           if (risco.classe !== 'livre' && !ehTeste) {
@@ -3796,16 +3879,29 @@ ${saida.value.resultado}`
             .min(1)
             .describe(
               'O que a evidência revelou ALÉM do passou/falhou — trabalho que o plano não previa. Responda "nada" se não houve, e siga. Se houve, o critério é o objetivo (§6.4): serve ao MESMO objetivo desta atividade → acrescentar_fase; serve a OUTRO objetivo → registrar_sub_atividade. Este campo não te obriga a nenhum dos dois; obriga só a olhar antes de seguir.'
+            ),
+          // G.25 §10 item 9 (rodada 4d, metodologia item 4): o executor
+          // relatou que a fase JÁ ESTAVA PRONTA antes de começar — não
+          // dispensa a evidência (confirme com observar_projeto do mesmo
+          // jeito), só muda como a fase conta no boletim final.
+          ja_existia: z
+            .boolean()
+            .optional()
+            .describe(
+              'true quando o executor relatou (e você CONFIRMOU com evidência, não só no relato) que esta fase já estava pronta antes de começar — código de outra atividade, ou fora do ciclo. A fase ainda vai para "ok" com a evidência de sempre; o que muda é o boletim final, que conta ela como "já existia", não como entregue nesta atividade. Ausente/false é o caso comum: trabalho de verdade feito agora.'
             )
         },
-        async ({ numero, resultado, evidencia, achados }) => {
-          const r = atividades.marcarFase(numero, resultado, evidencia, achados)
+        async ({ numero, resultado, evidencia, achados, ja_existia }) => {
+          const r = atividades.marcarFase(numero, resultado, evidencia, achados, ja_existia)
           // G.25 §7 (R4c): SEM await — a fase fechou "ok" de verdade
           // (`r.ok`), e é isso que dispara o review parcial em segundo
           // plano, em paralelo com o que a arquiteta fizer a seguir. Nunca
           // no "falhou": não há mudança nova para revisar, é a MESMA fase
-          // reaberta.
-          if (r.ok && resultado === 'ok') revisorDeFundo.aoFaseOk(numero)
+          // reaberta. G.25 §10 item 8 (rodada 4d): também nunca em
+          // `r.jaEstavaOk` — a SEGUNDA chamada confirmando uma fase que já
+          // estava `ok` não tem diff novo nenhum; disparar de novo seria
+          // pagar por um review idêntico ao que já rodou.
+          if (r.ok && resultado === 'ok' && !r.jaEstavaOk) revisorDeFundo.aoFaseOk(numero)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -4006,7 +4102,15 @@ ${saida.value.resultado}`
                       // G.27 §3: a linha `nits`, quando `concluir()` já a
                       // computou (`AtividadeService.boletim`) — repassa tal e
                       // qual, sem truncar (é uma frase curta, sempre).
-                      ...(r.boletim.nits ? { nits: r.boletim.nits } : {})
+                      ...(r.boletim.nits ? { nits: r.boletim.nits } : {}),
+                      // G.28 §3 E5 / G.25 §10 item 5 (rodada 4d): a linha
+                      // `criterios` ("N de M") — `AtividadeService.boletim()`
+                      // já a computa, mas este objeto era montado campo a
+                      // campo e esqueceu de repassá-la: uma atividade com
+                      // `criterios` C1–C4 na SPEC e fase `ok` com `atende`
+                      // fechava sem a linha, mesmo com tudo certo em
+                      // `atividade.json`. Sem truncar, mesma régua de `nits`.
+                      ...(r.boletim.criterios ? { criterios: r.boletim.criterios } : {})
                     }
                   }
                 : {})

@@ -190,12 +190,11 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   async function escreverSecaoDeFase(dados, brutos) {
     const numero = Number(dados?.numero)
     if (!Number.isFinite(numero)) throw new Error('marco "fase" sem `numero` válido')
-    const pastaAlvo = pastaEfetiva(dados)
-    if (!pastaAlvo) throw new Error('sem pasta para escrever historico.md')
+    const pastaParaChecar = pastaEfetiva(dados)
+    if (!pastaParaChecar) throw new Error('sem pasta para escrever historico.md')
     const tentativa = Number.isFinite(Number(dados?.tentativa)) ? Number(dados.tentativa) : proximaTentativa(numero)
     const marcador = marcadorDeFase(numero, tentativa)
-    const caminho = join(pastaAlvo, 'historico.md')
-    if (jaTemMarcador(caminho, marcador)) return
+    if (jaTemMarcador(join(pastaParaChecar, 'historico.md'), marcador)) return
 
     const resultado = String(dados?.resultado ?? 'desconhecido')
     const prompt =
@@ -207,13 +206,21 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `---\nEventos brutos desta fase (JSONL, um evento por linha):\n${brutos || '(nenhum evento novo capturado)'}`
     const corpo = await chamarHaiku(prompt)
     if (!corpo) return
+    // G.25 §10 item 4 (rodada 4d): entre o `pastaEfetiva` de cima e aqui
+    // houve um `await` (a chamada ao Haiku, que pode levar segundos) —
+    // tempo de sobra para `concluir_atividade`/`cancelar_atividade` mover a
+    // pasta de `atividades/` para `backlog/` no meio do caminho. Resolve DE
+    // NOVO, na hora de escrever de verdade — nunca reusa o caminho de antes
+    // do `await`.
+    const pastaNaHora = pastaEfetiva(dados)
+    if (!pastaNaHora) throw new Error('sem pasta para escrever historico.md (sumiu de atividades/ e backlog/)')
     // `####` — um degrau ABAIXO do `### Fase N · tentativa T` que
     // `atividades.ts` já escreve no início da fase (a instrução); esta
     // seção é o DESFECHO, acrescentada aqui, no fim do arquivo — quem lê o
     // historico.md vê os dois juntos, instrução e resultado, mesmo estando
     // em pontos diferentes do arquivo.
     appendFileSync(
-      caminho,
+      join(pastaNaHora, 'historico.md'),
       `\n#### Fase ${numero} · tentativa ${tentativa} — o que aconteceu (${horaAgora()})\n\n${marcador}\n\n${corpo.slice(0, LIMITE_SECAO)}\n`,
       'utf8'
     )
@@ -221,10 +228,9 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   }
 
   async function escreverSecaoDeReview(dados, brutos) {
-    const pastaAlvo = pastaEfetiva(dados)
-    if (!pastaAlvo) throw new Error('sem pasta para escrever historico.md')
-    const caminho = join(pastaAlvo, 'historico.md')
-    if (jaTemMarcador(caminho, MARCADOR_REVIEW_FINAL)) return
+    const pastaParaChecar = pastaEfetiva(dados)
+    if (!pastaParaChecar) throw new Error('sem pasta para escrever historico.md')
+    if (jaTemMarcador(join(pastaParaChecar, 'historico.md'), MARCADOR_REVIEW_FINAL)) return
     const prompt =
       `Escreva a seção do review FINAL desta atividade de código para o historico.md. Até ${LIMITE_SECAO} ` +
       `caracteres: o veredito do revisor, os achados principais, e o que a Arquiteta decidiu fazer com cada um ` +
@@ -232,8 +238,12 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `cabeçalho — só o corpo.\n\n---\nEventos brutos do review (JSONL):\n${brutos || '(nenhum evento novo capturado)'}`
     const corpo = await chamarHaiku(prompt)
     if (!corpo) return
+    // G.25 §10 item 4 — mesmo motivo de `escreverSecaoDeFase`: resolve DE
+    // NOVO depois do `await chamarHaiku`, nunca reusa o caminho de antes.
+    const pastaNaHora = pastaEfetiva(dados)
+    if (!pastaNaHora) throw new Error('sem pasta para escrever historico.md (sumiu de atividades/ e backlog/)')
     appendFileSync(
-      caminho,
+      join(pastaNaHora, 'historico.md'),
       `\n#### Review final — o que aconteceu (${horaAgora()})\n\n${MARCADOR_REVIEW_FINAL}\n\n${corpo.slice(0, LIMITE_SECAO)}\n`,
       'utf8'
     )
@@ -241,11 +251,11 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   }
 
   async function escreverHistoriaDaAtividade(tipo, dados, brutos) {
-    const pastaAlvo = pastaEfetiva(dados)
-    if (!pastaAlvo) throw new Error('sem pasta para escrever historico.md')
-    const caminho = join(pastaAlvo, 'historico.md')
-    if (jaTemMarcador(caminho, MARCADOR_HISTORIA)) return
-    const jaEscrito = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
+    const pastaParaChecar = pastaEfetiva(dados)
+    if (!pastaParaChecar) throw new Error('sem pasta para escrever historico.md')
+    const caminhoParaChecar = join(pastaParaChecar, 'historico.md')
+    if (jaTemMarcador(caminhoParaChecar, MARCADOR_HISTORIA)) return
+    const jaEscrito = existsSync(caminhoParaChecar) ? readFileSync(caminhoParaChecar, 'utf8') : ''
     const veredito = tipo === 'cancelamento' ? 'CANCELADA' : 'concluída'
     const prompt =
       `Escreva "${CHAVE_HISTORIA_ATIVIDADE}" para o historico.md — o resumo final desta atividade de código, ` +
@@ -265,8 +275,12 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
     const semTitulo = corpo.trim().startsWith(CHAVE_HISTORIA_ATIVIDADE)
       ? corpo.trim().slice(CHAVE_HISTORIA_ATIVIDADE.length).trim()
       : corpo.trim()
+    // G.25 §10 item 4 — mesmo motivo das duas funções acima: resolve DE
+    // NOVO depois do `await chamarHaiku`, nunca reusa o caminho de antes.
+    const pastaNaHora = pastaEfetiva(dados)
+    if (!pastaNaHora) throw new Error('sem pasta para escrever historico.md (sumiu de atividades/ e backlog/)')
     appendFileSync(
-      caminho,
+      join(pastaNaHora, 'historico.md'),
       `\n${CHAVE_HISTORIA_ATIVIDADE}\n\n${MARCADOR_HISTORIA}\n\n${semTitulo.slice(0, LIMITE_HISTORIA_ATIVIDADE)}\n`,
       'utf8'
     )

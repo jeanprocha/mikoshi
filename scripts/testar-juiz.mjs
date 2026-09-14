@@ -270,6 +270,50 @@ await verificar('iniciarJuiz: erro numa avaliação não impede a fila de proces
   assert(existsSync(join(pastaOk, 'JUIZ.md')), 'a segunda avaliação deveria ter rodado normalmente depois do erro da primeira')
 })
 
+await verificar(
+  'iniciarJuiz: G.25 §10 item 4 — a pasta muda de atividades/ para backlog/ DURANTE o await do modelo; grava na nova, sem ENOENT',
+  async () => {
+    const home = join(tmpdir(), `mikoshi-teste-juiz-race-${process.pid}-${Date.now()}`)
+    const slug = 'g28-juiz-fixture-race'
+    const emAtividades = join(home, 'atividades', slug)
+    const emBacklog = join(home, 'backlog', slug)
+    mkdirSync(emAtividades, { recursive: true })
+    writeFileSync(join(emAtividades, 'sessao.jsonl'), EVENTOS.map((e) => JSON.stringify(e)).join('\n') + '\n')
+    writeFileSync(join(emAtividades, 'atividade.json'), `${JSON.stringify({ ...ATIVIDADE_JSON, slug }, null, 2)}\n`)
+
+    // `queryFn` roda DENTRO do `await chamarModelo(...)` de `processarUmaAvaliacao`
+    // — é exatamente onde `concluir_atividade` teria tempo de mover a pasta
+    // na vida real (a chamada Sonnet leva segundos). Simula a mudança: cria
+    // backlog/<slug>, move os dois arquivos para lá e apaga atividades/<slug>
+    // — ainda DENTRO do turno único do modelo, antes do juiz resolver a
+    // pasta de novo para escrever.
+    const queryFnComMudancaNoMeio = () => {
+      mkdirSync(emBacklog, { recursive: true })
+      writeFileSync(join(emBacklog, 'sessao.jsonl'), readFileSync(join(emAtividades, 'sessao.jsonl'), 'utf8'))
+      writeFileSync(join(emBacklog, 'atividade.json'), readFileSync(join(emAtividades, 'atividade.json'), 'utf8'))
+      rmSync(emAtividades, { recursive: true, force: true })
+      return (async function* () {
+        yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
+      })()
+    }
+    const eventosEmitidos = []
+    const juiz = iniciarJuiz({ home, emitir: (e) => eventosEmitidos.push(e), queryFn: queryFnComMudancaNoMeio })
+    // Sem `pasta` explícita — só `home`/`slug`, o caminho real de
+    // `criarOuvinteDoJuiz` (`ferramenta-inicio`, antes do handler mover a
+    // pasta) — é o que faz `resolverPasta` precisar rodar de novo depois.
+    await juiz.aoProcessoFim({ home, slug, estado: 'concluida' })
+    await juiz.fechar()
+
+    assert(
+      eventosEmitidos.every((e) => e.event !== 'juiz-erro'),
+      `não deveria ter emitido juiz-erro: ${JSON.stringify(eventosEmitidos)}`
+    )
+    assert(existsSync(join(emBacklog, 'JUIZ.md')), 'deveria ter gravado JUIZ.md em backlog/<slug> — a pasta NOVA')
+    const atividadeFinal = JSON.parse(readFileSync(join(emBacklog, 'atividade.json'), 'utf8'))
+    assert(atividadeFinal.juiz && typeof atividadeFinal.juiz.nota === 'number', 'atividade.json.juiz.nota ausente em backlog/<slug>')
+  }
+)
+
 // ---------------------------------------------------------------------------
 // (4) criarOuvinteDoJuiz — dispara aoProcessoFim só em concluir/cancelar
 // ---------------------------------------------------------------------------

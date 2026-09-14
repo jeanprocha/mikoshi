@@ -286,5 +286,52 @@ await verificar('(6) dados.home/dados.slug resolvem a pasta na hora — backlog 
   }
 })
 
+await verificar(
+  '(7) G.25 §10 item 4 — a pasta muda de atividades/ para backlog/ DURANTE o await do Haiku; escreve na nova, sem ENOENT',
+  async () => {
+    const raiz = mkdtempSync(join(tmpdir(), 'historiador-teste-'))
+    try {
+      const home = raiz
+      const slug = 'atividade-que-vai-arquivar'
+      const emAtividades = join(home, 'atividades', slug)
+      const emBacklog = join(home, 'backlog', slug)
+      mkdirSync(emAtividades, { recursive: true })
+      const arquivoSessao = join(raiz, 'sessao.jsonl')
+      writeFileSync(arquivoSessao, '', 'utf8')
+
+      // `respostaFn` roda DENTRO do `await chamarHaiku(...)` — é exatamente
+      // onde `concluir_atividade`/`cancelar_atividade` teria tempo de mover
+      // a pasta na vida real (a chamada ao modelo leva segundos). Simula a
+      // mudança: cria backlog/<slug> e apaga atividades/<slug>, ainda DENTRO
+      // do turno único do Haiku, antes de `iniciarHistoriador` voltar a
+      // resolver a pasta para escrever.
+      const { queryFn } = queryFalsaQueDevolve(async () => {
+        mkdirSync(emBacklog, { recursive: true })
+        rmSync(emAtividades, { recursive: true, force: true })
+        return 'O desfecho, escrito depois da pasta já ter mudado de lugar.'
+      })
+      const eventos = []
+      const h = iniciarHistoriador({ pasta: null, arquivoSessao, emitir: (e) => eventos.push(e), queryFn })
+
+      await h.aoMarco('fase', { numero: 4, resultado: 'ok', home, slug })
+
+      assert(
+        eventos.every((e) => e.event !== 'historiador-erro'),
+        `não deveria ter emitido historiador-erro: ${JSON.stringify(eventos)}`
+      )
+      assert(
+        existsSync(join(emBacklog, 'historico.md')),
+        'deveria ter escrito em backlog/<slug> — a pasta NOVA, resolvida DEPOIS do await'
+      )
+      assert(
+        readFileSync(join(emBacklog, 'historico.md'), 'utf8').includes('Fase 4'),
+        'o historico.md em backlog/<slug> deveria ter a seção da fase 4'
+      )
+    } finally {
+      rmSync(raiz, { recursive: true, force: true })
+    }
+  }
+)
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o historiador escreve por marco, não duplica, sobrevive a erro e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)

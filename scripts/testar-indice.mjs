@@ -206,6 +206,109 @@ verificar('projetarEvento: sessoes recebe modelo (pós-gate) e custoUsd (turno-f
   db.close()
 })
 
+// ---------------------------------------------------------------------------
+// G.25 §10 item 6 (rodada 4d) — estado na conclusão, quando o `atividade`
+// da conclusão vem com `resumo: null` (o comportamento REAL: depois de
+// concluir/cancelar, `AtividadeService` não tem mais atividade ativa para
+// descrever). O fixture acima (EVENTOS_UM etc.) usa um `resumo` completo no
+// evento final — não é o caso real, e não pegava o bug.
+// ---------------------------------------------------------------------------
+
+verificar(
+  'projetarEvento: atividade+resumo:null na conclusão NÃO deixa "estado" travado — o evento "aviso" (tipo=concluida) projeta',
+  () => {
+    const caminho = bancoTemporario('estado-final-aviso')
+    const db = abrirIndice(caminho)
+    projetarEvento(db, 'g25-final-a', { event: 'sessao', sessionId: 's-a', modelo: 'claude-opus-4', em: em(0) })
+    projetarEvento(db, 'g25-final-a', {
+      event: 'atividade',
+      resumo: { projeto: 'laboratorio', titulo: 'x', estado: 'executando', slug: 'g25-final-a', fases: [], custoTotalUsd: 0 },
+      em: em(1)
+    })
+    // A conclusão de verdade: "aviso" estruturado, seguido do "atividade" que
+    // SEMPRE vem com resumo:null depois de fechar (nada mais para descrever).
+    projetarEvento(db, 'g25-final-a', { event: 'aviso', tipo: 'concluida', em: em(50) })
+    projetarEvento(db, 'g25-final-a', { event: 'atividade', resumo: null, em: em(50) })
+
+    const linha = db.prepare('SELECT estado, concluidaEm FROM atividades WHERE slug = ?').get('g25-final-a')
+    assert(linha?.estado === 'concluida', `estado deveria ser "concluida", veio ${JSON.stringify(linha)}`)
+    assert(linha?.concluidaEm === em(50), `concluidaEm deveria ser o "em" do aviso, veio ${linha?.concluidaEm}`)
+    db.close()
+  }
+)
+
+verificar(
+  'projetarEvento: "cancelada" pelo aviso também projeta estado (o mesmo defeito só cobria "concluida")',
+  () => {
+    const caminho = bancoTemporario('estado-final-aviso-cancelada')
+    const db = abrirIndice(caminho)
+    projetarEvento(db, 'g25-final-b', { event: 'sessao', sessionId: 's-b', modelo: 'claude-opus-4', em: em(0) })
+    projetarEvento(db, 'g25-final-b', { event: 'aviso', tipo: 'cancelada', em: em(20) })
+    projetarEvento(db, 'g25-final-b', { event: 'atividade', resumo: null, em: em(20) })
+
+    const linha = db.prepare('SELECT estado FROM atividades WHERE slug = ?').get('g25-final-b')
+    assert(linha?.estado === 'cancelada', `estado deveria ser "cancelada", veio ${JSON.stringify(linha)}`)
+    db.close()
+  }
+)
+
+verificar(
+  'projetarEvento: sem "aviso" nenhum, o par ferramenta-inicio/ferramenta-resultado (ok=true) de concluir_atividade projeta o estado sozinho',
+  () => {
+    const caminho = bancoTemporario('estado-final-ferramenta')
+    const db = abrirIndice(caminho)
+    projetarEvento(db, 'g25-final-c', { event: 'sessao', sessionId: 's-c', modelo: 'claude-opus-4', em: em(0) })
+    projetarEvento(db, 'g25-final-c', {
+      event: 'ferramenta-inicio',
+      toolUseId: 't-c',
+      nome: 'mcp__arquiteta__concluir_atividade',
+      input: {},
+      em: em(30)
+    })
+    projetarEvento(db, 'g25-final-c', {
+      event: 'ferramenta-resultado',
+      toolUseId: 't-c',
+      nome: 'mcp__arquiteta__concluir_atividade',
+      ok: true,
+      ms: 20,
+      em: em(31)
+    })
+    projetarEvento(db, 'g25-final-c', { event: 'atividade', resumo: null, em: em(31) })
+
+    const linha = db.prepare('SELECT estado FROM atividades WHERE slug = ?').get('g25-final-c')
+    assert(linha?.estado === 'concluida', `estado deveria ser "concluida" pelo par ferramenta-inicio/resultado, veio ${JSON.stringify(linha)}`)
+    db.close()
+  }
+)
+
+verificar(
+  'projetarEvento: concluir_atividade RECUSADA (ok=false) não projeta estado — só ok=true conta como conclusão de verdade',
+  () => {
+    const caminho = bancoTemporario('estado-final-ferramenta-recusa')
+    const db = abrirIndice(caminho)
+    projetarEvento(db, 'g25-final-d', { event: 'sessao', sessionId: 's-d', modelo: 'claude-opus-4', em: em(0) })
+    projetarEvento(db, 'g25-final-d', {
+      event: 'ferramenta-inicio',
+      toolUseId: 't-d',
+      nome: 'mcp__arquiteta__concluir_atividade',
+      input: {},
+      em: em(30)
+    })
+    projetarEvento(db, 'g25-final-d', {
+      event: 'ferramenta-resultado',
+      toolUseId: 't-d',
+      nome: 'mcp__arquiteta__concluir_atividade',
+      ok: false,
+      ms: 5,
+      em: em(31)
+    })
+
+    const linha = db.prepare('SELECT estado FROM atividades WHERE slug = ?').get('g25-final-d')
+    assert(linha?.estado !== 'concluida', `uma recusa (ok=false) não deveria marcar "concluida", veio ${JSON.stringify(linha)}`)
+    db.close()
+  }
+)
+
 verificar('IDEMPOTÊNCIA: projetar o mesmo array de eventos DUAS vezes no mesmo banco dá as MESMAS linhas (fases/perguntas/reviews/sessoes/atividades)', () => {
   const caminho = bancoTemporario('idempotencia')
   const db = abrirIndice(caminho)
@@ -340,6 +443,89 @@ verificar('consulta "placar <slug>": tempo total/decomposição/custo batem com 
   assert(porNome['caracteres gerados pela Arquiteta'].ok === null, 'linha que depende de texto deveria sair "– sem dado" (ok null)')
   assert(consultarPlacar(dbConsultas, 'não-existe') === null, 'slug inexistente deveria devolver null')
 })
+
+verificar(
+  'consulta "placar": G.25 §10 item 7 — "teste da fase" conta por FASE, não por tentativa (2 tentativas com teste = 1 de 1)',
+  () => {
+    const caminho = bancoTemporario('placar-teste-por-fase')
+    const db = abrirIndice(caminho)
+    const slug = 'g25-teste-por-fase'
+    projetarEvento(db, slug, { event: 'sessao', sessionId: 's-x', modelo: 'claude-opus-4', em: em(0) })
+    projetarEvento(db, slug, {
+      event: 'atividade',
+      resumo: {
+        projeto: 'laboratorio',
+        titulo: 'x',
+        estado: 'executando',
+        slug,
+        fases: [{ numero: 1, nome: 'Fase 1', estado: 'ok', tentativa: 2 }],
+        custoTotalUsd: 0
+      },
+      em: em(1)
+    })
+    // Tentativa 1: falhou, mas o teste ainda rodou (evidência do defeito).
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 't1', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(10) })
+    projetarEvento(db, slug, { event: 'fase-fim', fase: 1, resultado: 'falhou', sessionId: 's-x', em: em(20) })
+    projetarEvento(db, slug, { event: 'teste-da-fase', numero: 1, comando: 'npm test', codigo: 1, ms: 500, em: em(21) })
+    // Tentativa 2: passou, com teste de novo — mesma fase, número IGUAL.
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 't2', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(30) })
+    projetarEvento(db, slug, { event: 'fase-fim', fase: 1, resultado: 'ok', sessionId: 's-x', em: em(40) })
+    projetarEvento(db, slug, { event: 'teste-da-fase', numero: 1, comando: 'npm test', codigo: 0, ms: 500, em: em(41) })
+
+    const linhas = consultarPlacar(db, slug)
+    const linha = linhas.find((l) => l.nome === 'teste da fase')
+    assert(linha, 'esperava a linha "teste da fase"')
+    assert(
+      linha.detalhe.includes('1 de 1'),
+      `2 tentativas com teste na MESMA fase deveria contar "1 de 1" (por fase, não por tentativa), veio "${linha.detalhe}"`
+    )
+    assert(linha.ok === true, `deveria ser ✓ (1 de 1), veio ${JSON.stringify(linha)}`)
+    db.close()
+  }
+)
+
+verificar(
+  'consulta "placar": G.25 §10 item 7 — "review final" separa real de síntese (review-fundo estado=sintese)',
+  () => {
+    const caminho = bancoTemporario('placar-review-sintese')
+    const db = abrirIndice(caminho)
+    const slug = 'g25-review-sintese'
+    projetarEvento(db, slug, { event: 'sessao', sessionId: 's-y', modelo: 'claude-opus-4', em: em(0) })
+    // Final 1: real (Opus de verdade) — abre e fecha com fase-fim sem `fase`.
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 'r1', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(10) })
+    projetarEvento(db, slug, { event: 'fase-fim', resultado: 'ok', sessionId: 's-y', em: em(20) })
+    // Final 2: virou síntese — mesmo par ferramenta-inicio (abre a linha
+    // tipo=final), mas o `review-fundo{estado:'sintese'}` marca ela como tal.
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 'r2', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(30) })
+    projetarEvento(db, slug, { event: 'review-fundo', estado: 'sintese', em: em(31) })
+    projetarEvento(db, slug, { event: 'fase-fim', resultado: 'ok', sessionId: 's-y', em: em(32) })
+
+    const linhas = consultarPlacar(db, slug)
+    const linha = linhas.find((l) => l.nome === 'review final')
+    assert(linha, 'esperava a linha "review final"')
+    assert(
+      linha.detalhe.includes('1 real') && linha.detalhe.includes('1 síntese'),
+      `esperava "1 real" e "1 síntese" no detalhe, veio "${linha.detalhe}"`
+    )
+    assert(linha.ok === true, `1 real é o alvo (síntese não conta contra), esperava ✓, veio ${JSON.stringify(linha)}`)
+
+    // IDEMPOTÊNCIA: reprojetar os mesmos eventos de novo não deveria mudar a conta.
+    const eventosDeNovo = [
+      { event: 'ferramenta-inicio', toolUseId: 'r1', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(10) },
+      { event: 'fase-fim', resultado: 'ok', sessionId: 's-y', em: em(20) },
+      { event: 'ferramenta-inicio', toolUseId: 'r2', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(30) },
+      { event: 'review-fundo', estado: 'sintese', em: em(31) },
+      { event: 'fase-fim', resultado: 'ok', sessionId: 's-y', em: em(32) }
+    ]
+    for (const e of eventosDeNovo) projetarEvento(db, slug, e)
+    const linhaDeNovo = consultarPlacar(db, slug).find((l) => l.nome === 'review final')
+    assert(
+      linhaDeNovo.detalhe === linha.detalhe,
+      `reprojetar de novo deveria dar a MESMA conta, antes "${linha.detalhe}" depois "${linhaDeNovo.detalhe}"`
+    )
+    db.close()
+  }
+)
 
 verificar('registrarNotaJuiz grava em atividades.juizNota e rejeita nota fora de 0–10', () => {
   registrarNotaJuiz(dbConsultas, 'g28-um', 7.5)

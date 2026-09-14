@@ -59,6 +59,7 @@ import {
   checarEsperar,
   cicloDeReviewMs,
   completarSessaoComPonteViva,
+  contarReviewFinalPorTipo,
   decomporSessaoG25,
   desvioRelogioMsDoLog,
   estatisticasVeredito,
@@ -1211,6 +1212,68 @@ verificar('recusasDeFerramenta: conta ok:false e devolve os nomes CURTOS distint
   assert(
     JSON.stringify(r.nomes) === JSON.stringify(['executar_fase', 'observar_projeto']),
     `esperava nomes curtos e distintos (ordenados), veio ${JSON.stringify(r.nomes)}`
+  )
+})
+
+verificar(
+  'contarReviewFinalPorTipo: G.25 §10 item 7 — separa REAL de SÍNTESE, "real" nunca conta a síntese',
+  () => {
+    const soUmReal = contarReviewFinalPorTipo([
+      { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: emG25(0) }
+    ])
+    assert(
+      soUmReal.total === 1 && soUmReal.sintese === 0 && soUmReal.real === 1,
+      `1 chamada final, sem síntese: esperava {total:1,sintese:0,real:1}, veio ${JSON.stringify(soUmReal)}`
+    )
+
+    // O caso do achado (rodada 4d, "buscar 2"): um final REAL + um SEGUNDO
+    // final que virou síntese (G.25 §9) — antes contava "2 chamadas tipo=final"
+    // e acusava a atividade de ter rodado dois reviews de verdade.
+    const realMaisSintese = contarReviewFinalPorTipo([
+      { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: emG25(0) },
+      { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: emG25(30) },
+      { event: 'review-fundo', estado: 'sintese', em: emG25(31) }
+    ])
+    assert(
+      realMaisSintese.total === 2 && realMaisSintese.sintese === 1 && realMaisSintese.real === 1,
+      `1 real + 1 síntese: esperava {total:2,sintese:1,real:1}, veio ${JSON.stringify(realMaisSintese)}`
+    )
+
+    // review-fundo de PARCIAL (estado 'concluido'/'iniciado'/'erro'/'coberto')
+    // não é síntese — não pode contar como se fosse.
+    const comParcialConcluido = contarReviewFinalPorTipo([
+      { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: emG25(0) },
+      { event: 'review-fundo', estado: 'concluido', fase: 1, em: emG25(1) }
+    ])
+    assert(
+      comParcialConcluido.sintese === 0 && comParcialConcluido.real === 1,
+      `review-fundo de parcial não deveria contar como síntese, veio ${JSON.stringify(comParcialConcluido)}`
+    )
+  }
+)
+
+verificar('montarPlacarG25 — "review final" com uma síntese: "1 real + 1 síntese", ✓ (alvo é 1 REAL, não 1 total)', () => {
+  const fontes = {
+    origemSessao: 'backlog',
+    eventosSessao: parseJsonlSolto(SESSAO_JSONL_TEXTO_G25),
+    atividadeJson: ATIVIDADE_JSON_G25,
+    historicoMd: HISTORICO_MD_G25,
+    arquivosFases: ['review-1.md', 'fase-1.diff']
+  }
+  // A fixture G.25 tem exatamente 1 revisar_mudanca(final) — acrescenta um
+  // SEGUNDO final que virou síntese, o cenário real da rodada 4d ("buscar 2").
+  const comSintese = [
+    ...ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25)),
+    { event: 'ferramenta-inicio', toolUseId: 'sintese-1', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: emG25(200) },
+    { event: 'review-fundo', estado: 'sintese', em: emG25(201) }
+  ]
+  const linhas = montarPlacarG25({ ...fontes, eventosSessao: comSintese })
+  const linha = linhas.find((l) => l.nome === 'review final')
+  assert(linha, 'esperava a linha "review final" no placar')
+  assert(linha.ok === true, `1 real + 1 síntese ainda é ✓ (alvo é 1 REAL), veio ${JSON.stringify(linha)}`)
+  assert(
+    linha.detalhe.includes('1 real') && linha.detalhe.includes('1 síntese'),
+    `detalhe deveria citar "1 real" e "1 síntese", veio "${linha.detalhe}"`
   )
 })
 

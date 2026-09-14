@@ -35,7 +35,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -65,7 +65,13 @@ const { AtividadeService } = await import(
 // não em atividades.ts: é ELA que mede a linha curta do boletim
 // (`producao`), a partir do que `concluir_atividade` recebe/valida. Bundle à
 // parte, mesmo molde de `scripts/testar-review-fundo.mjs`.
-const { verificarProducaoAoConcluir } = await import(
+// G.25 §10 item 5 (rodada 4d) também usa este bundle: `criarFerramentasArquiteta`,
+// para provar que `boletim.criterios` chega até o `avisar()` de VERDADE — o
+// bug estava em `concluir_atividade` (arquiteta.ts) remontando o boletim
+// campo a campo e esquecendo `criterios`; `AtividadeService.boletim()`
+// sozinho (o resto deste arquivo) sempre computou certo, então só um teste
+// que passa pela ferramenta de verdade pega esta classe de defeito.
+const { verificarProducaoAoConcluir, criarFerramentasArquiteta } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', 'arquiteta', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
 
@@ -416,6 +422,233 @@ console.log('\n7. boletim.nits (G.27 §3) — a linha opcional dos nits guardado
     r.boletim?.nits === '2 nits guardados em REVIEW.md',
     `boletim.nits deveria ser "2 nits guardados em REVIEW.md", veio "${r.boletim?.nits}"`
   )
+}
+
+/**
+ * Um laboratório pela ferramenta de VERDADE (`criarFerramentasArquiteta`),
+ * mesmo molde de `scripts/testar-travas.mjs#laboratorio`: chama os
+ * `_registeredTools[...].handler` direto, sem passar pelo validador zod do
+ * SDK MCP (não é o que estes testes provam). `avisar` CAPTURA cada chamada
+ * — é onde `boletim.criterios`/`boletim.doPlano` precisam aparecer.
+ */
+function laboratorioComAviso(apelido) {
+  const base = mkdtempSync(join(dir, `lab-${apelido}-`))
+  mkdirSync(join(base, '.IA'), { recursive: true })
+  // Efeito de `executar_fase` (marcar a fase em-curso) sem child process de
+  // verdade — mesmo truque de `testar-travas.mjs`.
+  writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
+  const avisos = []
+  const servidor = criarFerramentasArquiteta({
+    home: base,
+    base,
+    projeto: { apelido: `teste-boletim-${apelido}`, pasta: base, host: 'local' },
+    contratoExecutor: '',
+    contratoRevisor: '',
+    emitir: () => {},
+    perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
+    avisar: (a) => avisos.push(a)
+  })
+  const chamar = async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  // `marcar_fase('ok')` dispara `revisorDeFundo.aoFaseOk` (G.25 §7, R4c) SEM
+  // `await` — e esta função, sem `queryFn` injetável até `OpcoesArquiteta`
+  // (só `criarRevisorDeFundo` aceita um `rodar` de teste, não exposto por
+  // `criarFerramentasArquiteta`), chama o `rodarExecutor` DE VERDADE: um
+  // child process que ainda pode estar de pé, segurando um handle na pasta,
+  // no instante em que o teste chama `limpar()`. `maxRetries`/`retryDelay`
+  // dão a ele um instante para soltar; se mesmo assim persistir (Windows,
+  // AV/indexador), a limpeza AVISA e segue — não é a asserção que falhou, é
+  // só a faxina do `dist-teste/` (já fora do git), e não vale derrubar um
+  // script inteiro com dezenas de `ok()` já verificados por causa disso.
+  return {
+    base,
+    chamar,
+    avisos,
+    limpar: () => {
+      try {
+        rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      } catch (err) {
+        console.log(`  (aviso: não consegui limpar ${base} agora: ${String(err?.message || err)})`)
+      }
+    }
+  }
+}
+
+// =============================================================================
+console.log('\n8. boletim.criterios (G.28 §3 E5 / G.25 §10 item 5) chega até o avisar() de verdade')
+// =============================================================================
+{
+  const lab = laboratorioComAviso('criterios')
+  try {
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Atividade com critérios numerados',
+      objetivo: 'Objetivo qualquer, só para o teste, suficientemente longo.'
+    })
+    await lab.chamar('registrar_atividade', {
+      secao: 'SPEC',
+      texto:
+        '## Como saber que ficou certo\n\n' +
+        '- C1: quando X acontece, Y deve acontecer\n' +
+        '- C2: quando A acontece, B deve acontecer\n' +
+        '- C3: quando P acontece, Q deve acontecer\n' +
+        '- C4: quando M acontece, N deve acontecer\n'
+    })
+    await lab.chamar('definir_fases', {
+      fases: [
+        { nome: 'Fase 1', instrucao: 'faça a coisa 1', teste: 'a coisa 1 está feita', depende: [], atende: ['C1'] },
+        { nome: 'Fase 2', instrucao: 'faça a coisa 2', teste: 'a coisa 2 está feita', depende: [], atende: ['C2', 'C3'] },
+        { nome: 'Fase 3', instrucao: 'faça a coisa 3', teste: 'a coisa 3 está feita', depende: [], atende: ['C4'] }
+      ],
+      teste_final: 'teste final com conteúdo suficiente para passar na trava',
+      criterios_aceite: 'critérios de aceite com conteúdo suficiente para passar na trava'
+    })
+    await lab.chamar('aprovar_plano', {
+      resumo: 'Três fases: implementar C1, depois C2/C3 juntos, depois C4 — plano simples para o teste seco.',
+      decisoes: 'nada além do que a SPEC pedia',
+      fraseParaOJean: 'O plano de três fases está pronto para o seu ok.'
+    })
+
+    async function fecharFaseOkPelaFerramenta(numero) {
+      await lab.chamar('executar_fase', { numero, modelo: 'claude-haiku-5' })
+      await lab.chamar('observar_projeto', { comando: 'git status --short' })
+      const r = await lab.chamar('marcar_fase', { numero, resultado: 'ok', evidencia: 'evidência ok', achados: 'nada' })
+      if (r.startsWith('Recusado') || r.toLowerCase().includes('não está em curso')) {
+        throw new Error(`marcar_fase(${numero}, 'ok') falhou: ${r}`)
+      }
+    }
+
+    // Fase 2 falha na 1ª tentativa e passa na 2ª — o cenário exato do achado
+    // da rodada 4d ("fase ok só na tentativa 2"), para provar que o
+    // retrabalho não é o que derruba a linha `criterios`.
+    await fecharFaseOkPelaFerramenta(1)
+    await lab.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
+    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('marcar_fase', { numero: 2, resultado: 'falhou', evidencia: 'ainda não', achados: 'nada' })
+    await fecharFaseOkPelaFerramenta(2)
+    await fecharFaseOkPelaFerramenta(3)
+
+    await lab.chamar('concluir_atividade', {
+      resultado: 'Resultado final com conteúdo suficiente para passar na trava.',
+      consolidacao: 'Nada a commitar — laboratório de teste seco.',
+      nao_confirmado: 'nada',
+      fraseParaOJean: 'A atividade de teste dos critérios foi concluída.'
+    })
+
+    const avisoDeConclusao = lab.avisos.find((a) => a.tipo === 'concluida')
+    ok(!!avisoDeConclusao, 'concluir_atividade chamou opts.avisar com tipo "concluida"')
+    ok(!!avisoDeConclusao?.boletim, 'o aviso de conclusão trouxe um boletim')
+    ok(
+      avisoDeConclusao?.boletim?.criterios === '4 de 4',
+      `boletim.criterios deveria ser "4 de 4" (4 críterios, todos cobertos por fase ok), veio ${JSON.stringify(avisoDeConclusao?.boletim?.criterios)}`
+    )
+  } finally {
+    lab.limpar()
+  }
+}
+
+// =============================================================================
+console.log('\n9. marcar_fase idempotente (G.25 §10 item 8) — segunda chamada na MESMA fase já ok')
+// =============================================================================
+{
+  const lab = laboratorioComAviso('idempotente')
+  try {
+    await lab.chamar('iniciar_atividade', { titulo: 'Atividade de teste', objetivo: 'Objetivo qualquer, suficientemente longo para o teste.' })
+    await lab.chamar('definir_fases', {
+      fases: [{ nome: 'Única fase', instrucao: 'faça a coisa', teste: 'a coisa está feita', depende: [] }],
+      teste_final: 'teste final com conteúdo suficiente para passar na trava',
+      criterios_aceite: 'critérios de aceite com conteúdo suficiente para passar na trava'
+    })
+    await lab.chamar('aprovar_plano', {
+      resumo: 'Uma fase só, para provar a idempotência de marcar_fase.',
+      decisoes: 'nada',
+      fraseParaOJean: 'Plano de uma fase pronto.'
+    })
+    await lab.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    const primeira = await lab.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'evidência ok', achados: 'nada' })
+    ok(!primeira.startsWith('Recusado') && !primeira.toLowerCase().includes('não está em curso'), `1ª chamada deveria passar, veio "${primeira}"`)
+
+    // 2ª chamada, MESMA fase, MESMO resultado 'ok' — não é erro, é confirmação.
+    const segunda = await lab.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'evidência ok de novo', achados: 'nada' })
+    ok(!segunda.startsWith('Recusado'), `2ª chamada com o MESMO resultado 'ok' não deveria ser recusada, veio "${segunda}"`)
+    ok(
+      segunda.includes('já está ok') && /\d{2}:\d{2}/.test(segunda),
+      `2ª chamada deveria dizer "já está ok (marcada às HH:MM)", veio "${segunda}"`
+    )
+    ok(!segunda.toLowerCase().includes('não está em curso'), `2ª chamada não deveria mais cair em "não está em curso", veio "${segunda}"`)
+
+    // 3ª chamada, MESMA fase, resultado DIVERGENTE ('falhou' depois de 'ok') — isso continua sendo erro.
+    const terceira = await lab.chamar('marcar_fase', { numero: 1, resultado: 'falhou', evidencia: 'agora achei um problema', achados: 'nada' })
+    ok(
+      terceira.includes('não dá para marcar "falhou" depois de "ok"'),
+      `resultado DIVERGENTE (falhou depois de ok) deveria continuar recusado, veio "${terceira}"`
+    )
+    ok(terceira.includes('já está ok'), `a recusa deveria citar que a fase já está ok, veio "${terceira}"`)
+  } finally {
+    lab.limpar()
+  }
+}
+
+// =============================================================================
+console.log('\n10. marcar_fase com ja_existia (G.25 §10 item 9) — origem gravada, boletim conta à parte')
+// =============================================================================
+{
+  const lab = laboratorioComAviso('ja-existia')
+  try {
+    await lab.chamar('iniciar_atividade', { titulo: 'Atividade com fase já pronta', objetivo: 'Objetivo qualquer, suficientemente longo para o teste.' })
+    await lab.chamar('definir_fases', {
+      fases: [
+        { nome: 'Fase nova', instrucao: 'faça a coisa 1', teste: 'a coisa 1 está feita', depende: [] },
+        { nome: 'Fase que já existia', instrucao: 'faça a coisa 2', teste: 'a coisa 2 está feita', depende: [] }
+      ],
+      teste_final: 'teste final com conteúdo suficiente para passar na trava',
+      criterios_aceite: 'critérios de aceite com conteúdo suficiente para passar na trava'
+    })
+    await lab.chamar('aprovar_plano', {
+      resumo: 'Duas fases: uma nova, uma que o executor disse já estar pronta.',
+      decisoes: 'nada',
+      fraseParaOJean: 'Plano pronto.'
+    })
+
+    await lab.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'evidência ok', achados: 'nada' })
+
+    await lab.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
+    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    const r2 = await lab.chamar('marcar_fase', {
+      numero: 2,
+      resultado: 'ok',
+      evidencia: 'grep -c confirma que já existia, 0 diferenças',
+      achados: 'nada',
+      ja_existia: true
+    })
+    ok(!r2.startsWith('Recusado'), `marcar_fase com ja_existia:true não deveria ser recusado, veio "${r2}"`)
+
+    const estadoAtiva = JSON.parse(readFileSync(join(lab.base, 'atividades', readdirSync(join(lab.base, 'atividades'))[0], 'atividade.json'), 'utf8'))
+    const fase2 = estadoAtiva.fases.find((f) => f.numero === 2)
+    ok(fase2?.origem === 'ja-existia', `Fase.origem deveria ser "ja-existia", veio ${JSON.stringify(fase2?.origem)}`)
+    ok(estadoAtiva.fases.find((f) => f.numero === 1)?.origem === undefined, 'a fase 1 (trabalho de verdade) não deveria ter origem "ja-existia"')
+
+    await lab.chamar('concluir_atividade', {
+      resultado: 'Resultado final com conteúdo suficiente para passar na trava.',
+      consolidacao: 'Nada a commitar — laboratório de teste seco.',
+      nao_confirmado: 'nada',
+      fraseParaOJean: 'Atividade concluída.'
+    })
+    const avisoDeConclusao = lab.avisos.find((a) => a.tipo === 'concluida')
+    ok(!!avisoDeConclusao?.boletim, 'concluir_atividade trouxe um boletim')
+    ok(
+      avisoDeConclusao?.boletim?.doPlano?.includes('1 já existia'),
+      `doPlano deveria citar "1 já existia(m)", veio "${avisoDeConclusao?.boletim?.doPlano}"`
+    )
+    ok(
+      avisoDeConclusao?.boletim?.doPlano?.startsWith('2 fase(s) aprovada(s)'),
+      `doPlano continua contando as 2 fases como aprovadas do plano (a régua de "já existia" não some com elas), veio "${avisoDeConclusao?.boletim?.doPlano}"`
+    )
+  } finally {
+    lab.limpar()
+  }
 }
 
 rmSync(dir, { recursive: true, force: true })
