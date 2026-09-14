@@ -855,6 +855,21 @@ export function modeloPosGateDaSessao(eventos) {
   return eventos.find((e) => e.event === 'modelo' && e.motivo === 'pos-gate') ?? null
 }
 
+/**
+ * G.25 §9 (R4d, item 3.a): no modo `exec-plan` o plano já chega aprovado —
+ * não há GATE nenhum para trocar de modelo no meio da sessão
+ * (`jaNasceNoModeloPosGate`, `ponte-arquiteta.mjs`), então o evento `modelo
+ * {motivo: 'pos-gate'}` nunca existe, e `modeloPosGateDaSessao` sempre
+ * devolve `null` — a medição de "buscar" (2026-09-14) bateu nisso: a sessão
+ * nasceu DIRETO em Sonnet (o `modelo` do evento `sessao`, a primeira linha
+ * do jsonl) e o placar acusou "falta evento modelo" mesmo a alavanca 2
+ * tendo funcionado. `true` quando o evento `sessao` já chega em Sonnet.
+ */
+export function sessaoNasceuEmSonnet(eventos) {
+  const ev = eventos.find((e) => e.event === 'sessao')
+  return !!ev && typeof ev.modelo === 'string' && ev.modelo.startsWith('claude-sonnet')
+}
+
 /** O `aviso` de conclusão com `boletim`, ou `null`. */
 export function boletimDaSessao(eventos) {
   return eventos.find((e) => e.event === 'aviso' && e.tipo === 'concluida' && e.boletim) ?? null
@@ -865,6 +880,39 @@ export function somaTurnoFim(eventos) {
   return eventos
     .filter((e) => e.event === 'turno-fim' && typeof e.custoUsd === 'number')
     .reduce((soma, e) => soma + e.custoUsd, 0)
+}
+
+/**
+ * G.25 §9 (R4d, item 3.c) — o "CICLO DE REVIEW": do FIM da última fase
+ * NUMERADA do plano (o último `fase-fim` com `fase` numérico — o executor
+ * fechando, não o review) até a CONCLUSÃO da atividade. É o gargalo que
+ * sobrou depois da rodada 4 (§9 do documento): "buscar" ficou em 3,6 min de
+ * fases mas 19,6 min neste trecho — review final esperando parcial,
+ * vereditos longos, um segundo final pelo achado. Alvo <6min.
+ *
+ * "Conclusão" é o `aviso{tipo:'concluida'}` (o boletim, quando existe — o
+ * marco mais preciso: é o que a Mikoshi mostra como "terminou"), senão o
+ * `ferramenta-inicio` de `concluir_atividade`/`cancelar_atividade`. `eventos`
+ * já ordenados (mesma convenção de `decomporSessaoG25`). `null` sem os dois
+ * pontos (nenhuma fase numerada fechou nesta sessão, ou ela não concluiu/
+ * cancelou).
+ */
+export function cicloDeReviewMs(eventos) {
+  const fasesFechadas = eventos.filter((e) => e.event === 'fase-fim' && typeof e.fase === 'number')
+  if (!fasesFechadas.length) return null
+  const fimDaUltimaFase = fasesFechadas[fasesFechadas.length - 1]._t
+
+  const boletim = boletimDaSessao(eventos)
+  const conclusao =
+    boletim?._t ??
+    eventos.find(
+      (e) =>
+        e.event === 'ferramenta-inicio' &&
+        (e.nome === 'mcp__arquiteta__concluir_atividade' || e.nome === 'mcp__arquiteta__cancelar_atividade')
+    )?._t ??
+    null
+  if (typeof conclusao !== 'number' || conclusao < fimDaUltimaFase) return null
+  return conclusao - fimDaUltimaFase
 }
 
 /** Quantidade de linhas `#### ... — o que aconteceu` no `historico.md` — a marca que `historiador.mjs` deixa a cada seção escrita. */
@@ -922,10 +970,18 @@ export function montarPlacarG25(fontes) {
     semDado('modelo pós-gate', 'sem sessao.jsonl')
   } else {
     const ev = modeloPosGateDaSessao(eventos)
+    // G.25 §9 (R4d, item 3.a): sem o evento de troca, a sessão pode ainda
+    // assim já ter NASCIDO em Sonnet (modo exec-plan, sem gate) — ver o
+    // comentário de `sessaoNasceuEmSonnet`.
+    const nasceuEmSonnet = !ev && sessaoNasceuEmSonnet(eventos)
     linhas.push({
       nome: 'modelo pós-gate',
-      ok: !!ev && typeof ev.modelo === 'string' && ev.modelo.includes('sonnet'),
-      detalhe: ev ? `modelo=${ev.modelo}` : 'falta evento modelo (motivo=pos-gate)'
+      ok: (!!ev && typeof ev.modelo === 'string' && ev.modelo.includes('sonnet')) || nasceuEmSonnet,
+      detalhe: ev
+        ? `modelo=${ev.modelo}`
+        : nasceuEmSonnet
+          ? `nasceu em sonnet (${eventos.find((e) => e.event === 'sessao')?.modelo}, modo exec-plan — sem gate para trocar)`
+          : 'falta evento modelo (motivo=pos-gate)'
     })
   }
 
@@ -1080,6 +1136,23 @@ export function montarPlacarG25(fontes) {
     })
   }
 
+  // 14. ciclo de review (G.25 §9, R4d, item 3.c)
+  if (semSessao) {
+    semDado('ciclo de review', 'sem sessao.jsonl')
+  } else {
+    const cicloMs = cicloDeReviewMs(eventos)
+    if (cicloMs === null) {
+      semDado('ciclo de review', 'sem fase numerada fechada, ou a atividade não concluiu/cancelou nesta sessão')
+    } else {
+      const min = cicloMs / 60000
+      linhas.push({
+        nome: 'ciclo de review',
+        ok: min < 6,
+        detalhe: `${min.toFixed(1)} min (alvo <6 — do fim da última fase até a conclusão)`
+      })
+    }
+  }
+
   return linhas
 }
 
@@ -1105,6 +1178,46 @@ export function formatarPlacarG25(linhas) {
       : `Placar G.25: ${falhas} medida(s) fora do alvo — ver detalhe acima.`
   )
   return saida.join('\n')
+}
+
+/**
+ * G.25 §9 (R4d, item 3.b) — achado da medição de 2026-09-14: a cópia de
+ * `copiarSessaoParaAtividade` acontece em `antesDeArquivar`, ANTES do
+ * `aviso`/`turno-fim`/`processo-fim` — a rodada 4b acrescenta a CAUDA
+ * (`acrescentarCaudaDaSessao`, `ponte-arquiteta.mjs`) para cobrir isso dali
+ * para frente, mas um `sessao.jsonl` de ANTES dessa correção (ou uma cópia
+ * que falhou por outro motivo) ainda pode parar no meio, e o placar
+ * acusaria "falta boletim"/"turno-fim 0" numa atividade que na verdade
+ * terminou normal — o `arq-<apelido>.jsonl` VIVO da ponte (mesma chave por
+ * PROJETO, nunca apagado entre atividades) tem o resto.
+ *
+ * Só entra em ação quando o arquivado NÃO termina em `processo-fim`. Compara
+ * `sessionId` (do evento `sessao`) para achar a JANELA certa dentro do jsonl
+ * vivo — sem isso, uma atividade SEGUINTE que já tenha começado a escrever
+ * na mesma chave vazaria para dentro deste placar. Pura: recebe os dois
+ * arrays já parseados (`parseJsonlSolto`), sem SSH aqui.
+ */
+export function completarSessaoComPonteViva(eventosArquivados, eventosPonteViva) {
+  if (!eventosArquivados?.length) return eventosArquivados ?? []
+  if (eventosArquivados.some((e) => e.event === 'processo-fim')) return eventosArquivados
+  const sessaoArquivada = eventosArquivados.find((e) => e.event === 'sessao')
+  const sessionId = sessaoArquivada?.sessionId
+  if (!sessionId || !eventosPonteViva?.length) return eventosArquivados
+
+  const vivosOrdenados = ordenarSessaoPorEm(eventosPonteViva)
+  const inicio = vivosOrdenados.findIndex((e) => e.event === 'sessao' && e.sessionId === sessionId)
+  if (inicio === -1) return eventosArquivados
+  const fimEncontrado = vivosOrdenados.findIndex((e, i) => i > inicio && e.event === 'processo-fim')
+  const fim = fimEncontrado === -1 ? vivosOrdenados.length - 1 : fimEncontrado
+  const janela = vivosOrdenados.slice(inicio, fim + 1)
+
+  // Só o que o arquivado ainda não tem — chave simples (carimbo + tipo) que
+  // basta para este uso (é o placar, não a fonte de verdade): duas linhas
+  // do mesmo evento no mesmo milissegundo desta mesma sessão seriam uma
+  // coincidência sem custo real de duplicar aqui.
+  const jaTem = new Set(eventosArquivados.map((e) => `${e.em ?? ''}|${e.event}`))
+  const faltando = janela.filter((e) => !jaTem.has(`${e.em ?? ''}|${e.event}`))
+  return faltando.length ? [...eventosArquivados, ...faltando] : eventosArquivados
 }
 
 /**
@@ -1161,9 +1274,21 @@ export function buscarFontesDoPlacarG25NaVps(slug, apelido, host = HOST_PADRAO) 
     arquivosFases = []
   }
 
+  let eventosSessao = origemSessao ? parseJsonlSolto(sessaoTexto) : []
+  // G.25 §9 (R4d, item 3.b) — ver o comentário de `completarSessaoComPonteViva`:
+  // só busca o jsonl vivo quando a fonte já resolvida NÃO é ele mesmo (senão
+  // seria reler o mesmo arquivo à toa), e só entra em ação de fato quando o
+  // arquivado não terminar em `processo-fim`.
+  if (origemSessao && origemSessao !== 'ponte (arq-<apelido>.jsonl)' && caminhoPonte) {
+    const ponteTexto = catOuVazio(caminhoPonte)
+    if (ponteTexto.trim()) {
+      eventosSessao = completarSessaoComPonteViva(eventosSessao, parseJsonlSolto(ponteTexto))
+    }
+  }
+
   return {
     origemSessao,
-    eventosSessao: origemSessao ? parseJsonlSolto(sessaoTexto) : [],
+    eventosSessao,
     atividadeJson,
     historicoMd: historicoTexto.trim() ? historicoTexto : null,
     arquivosFases

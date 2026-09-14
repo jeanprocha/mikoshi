@@ -110,6 +110,7 @@ const {
   ferramentasPermitidas,
   blocoExecSpec,
   blocoExecPlan,
+  criarOuvinteDoHistoriador,
   main
 } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
 const { criarFerramentasArquiteta } = await import(
@@ -902,6 +903,92 @@ await verificar('G.24 §3.E — classificarTexto: prioridade fixa (marco antes d
   assert(
     classificarTexto('Fase 2 concluída, mas achei um erro pequeno.') === 'marco',
     'texto com marcador de marco E de achado junto: marco vence (o mundo mudou, e é isso que chega primeiro)'
+  )
+})
+
+// ---------------------------------------------------------------------- 16
+// G.25 §9 (R4d) — `criarOuvinteDoHistoriador`: o achado da medição de
+// 2026-09-14 era que o historiador NUNCA disparava, porque `msg.nome` de um
+// `ferramenta-inicio` chega com o prefixo do servidor MCP
+// (`mcp__arquiteta__marcar_fase`), e a comparação era com o nome curto. Estes
+// casos simulam os eventos CRUS exatamente como `main()` os emite (com o
+// prefixo) e provam que `aoMarco` é chamado nos três marcos — sem montar
+// sessão nenhuma, só o dublê de `historiador`.
+function dubleDeHistoriador() {
+  const chamadas = []
+  return { aoMarco: (tipo, dados) => chamadas.push({ tipo, dados }), chamadas }
+}
+
+await verificar('G.25 §9 — criarOuvinteDoHistoriador: marcar_fase COM prefixo mcp__arquiteta__ chama aoMarco("fase")', async () => {
+  const historiador = dubleDeHistoriador()
+  const ouvinte = criarOuvinteDoHistoriador(historiador, '/home/teste')
+  ouvinte({ event: 'atividade', resumo: { slug: 'corrige-frete' } })
+  ouvinte({
+    event: 'ferramenta-inicio',
+    nome: 'mcp__arquiteta__marcar_fase',
+    input: { numero: 3, resultado: 'ok' }
+  })
+  assert(historiador.chamadas.length === 1, `esperava 1 chamada a aoMarco, veio ${historiador.chamadas.length}`)
+  assert(historiador.chamadas[0].tipo === 'fase', 'o marco deveria ser "fase"')
+  assert(
+    historiador.chamadas[0].dados.numero === 3 && historiador.chamadas[0].dados.slug === 'corrige-frete',
+    `dados do marco não batem: ${JSON.stringify(historiador.chamadas[0].dados)}`
+  )
+})
+
+await verificar('G.25 §9 — criarOuvinteDoHistoriador: revisar_mudanca final COM prefixo, seguido de fase-fim sem `fase`, chama aoMarco("review")', async () => {
+  const historiador = dubleDeHistoriador()
+  const ouvinte = criarOuvinteDoHistoriador(historiador, '/home/teste')
+  ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' } })
+  ouvinte({ event: 'fase-fim', resultado: 'ok' }) // sem `fase` — é o review, não uma fase do plano
+  assert(historiador.chamadas.length === 1 && historiador.chamadas[0].tipo === 'review', 'esperava 1 marco "review"')
+})
+
+await verificar('G.25 §9 — criarOuvinteDoHistoriador: um review-de-FASE (tipo "fase") NÃO vira marco', async () => {
+  const historiador = dubleDeHistoriador()
+  const ouvinte = criarOuvinteDoHistoriador(historiador, '/home/teste')
+  ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'fase', fase: 2 } })
+  ouvinte({ event: 'fase-fim', resultado: 'ok' })
+  assert(historiador.chamadas.length === 0, 'review de fase é opcional e não vira marco (item 8 do contrato)')
+})
+
+await verificar(
+  'G.25 §9 — criarOuvinteDoHistoriador: o fase-fim do revisor de FUNDO (`revisorFundo: true`) não fecha o review final em curso',
+  async () => {
+    const historiador = dubleDeHistoriador()
+    const ouvinte = criarOuvinteDoHistoriador(historiador, '/home/teste')
+    ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' } })
+    // Um parcial de fundo (criarRevisorDeFundo) termina ENQUANTO o final está
+    // em curso — o eco dele também chega sem `fase`, mas com `revisorFundo`.
+    ouvinte({ event: 'fase-fim', resultado: 'ok', revisorFundo: true })
+    assert(historiador.chamadas.length === 0, 'o parcial de fundo não é o review final — não deveria ter virado marco nenhum')
+    // O final de verdade ainda fecha normalmente depois.
+    ouvinte({ event: 'fase-fim', resultado: 'ok' })
+    assert(historiador.chamadas.length === 1 && historiador.chamadas[0].tipo === 'review', 'o fase-fim de verdade (sem revisorFundo) deveria ter fechado o marco "review"')
+  }
+)
+
+await verificar('G.25 §9 — criarOuvinteDoHistoriador: concluir_atividade/cancelar_atividade COM prefixo chamam aoMarco', async () => {
+  const historiadorConclui = dubleDeHistoriador()
+  criarOuvinteDoHistoriador(historiadorConclui, '/home/teste')({
+    event: 'ferramenta-inicio',
+    nome: 'mcp__arquiteta__concluir_atividade',
+    input: {}
+  })
+  assert(
+    historiadorConclui.chamadas.length === 1 && historiadorConclui.chamadas[0].tipo === 'conclusao',
+    'concluir_atividade deveria chamar aoMarco("conclusao")'
+  )
+
+  const historiadorCancela = dubleDeHistoriador()
+  criarOuvinteDoHistoriador(historiadorCancela, '/home/teste')({
+    event: 'ferramenta-inicio',
+    nome: 'mcp__arquiteta__cancelar_atividade',
+    input: {}
+  })
+  assert(
+    historiadorCancela.chamadas.length === 1 && historiadorCancela.chamadas[0].tipo === 'cancelamento',
+    'cancelar_atividade deveria chamar aoMarco("cancelamento")'
   )
 })
 

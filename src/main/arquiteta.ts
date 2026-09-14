@@ -626,8 +626,16 @@ function rodarExecutor(
    * na worktree dela. E `fase` etiqueta CADA evento repassado: sem isso, duas
    * fases simultâneas viram uma sopa no mesmo JSONL — o espelho fica ilegível e,
    * pior, a arquiteta julgaria evidência misturada.
+   *
+   * `revisorFundo` (G.25 §9, R4d): o REVISOR DE FUNDO (`criarRevisorDeFundo`,
+   * abaixo) também chama `rodarExecutor` sem `fase` — não é uma fase do
+   * plano — e o `fase-fim` dele chegaria em `ponte-arquiteta.mjs` idêntico
+   * ao do review FINAL (os dois sem `fase`), que é justamente o sinal que o
+   * historiador usa para saber que o review final terminou. Sem esta
+   * etiqueta, um parcial de fundo acabando ENQUANTO o final está em curso
+   * fecharia o marco errado.
    */
-  extra: { cwd?: string; fase?: number } = {},
+  extra: { cwd?: string; fase?: number; revisorFundo?: boolean } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
    * branch da atividade), quando há uma. Vai como argumento posicional NOVO,
@@ -684,6 +692,16 @@ function rodarExecutor(
       if (finalizado) return
       finalizado = true
       fn()
+    }
+
+    // As etiquetas que todo evento ecoado do executor carrega, calculadas
+    // uma vez (ver o comentário de `revisorFundo` no parâmetro `extra`,
+    // acima) — `fase` para o `ponte-arquiteta.mjs` separar fases paralelas,
+    // `revisorFundo` para o `ouvinteGeral` de lá não confundir o `fase-fim`
+    // de um parcial de fundo com o do review final (os dois sem `fase`).
+    const extrasEco = {
+      ...(extra.fase ? { fase: extra.fase } : {}),
+      ...(extra.revisorFundo ? { revisorFundo: true } : {})
     }
 
     // O LEITOR DE STDOUT VEM ANTES DA ESCRITA NO STDIN, e a ordem é a regra —
@@ -743,7 +761,7 @@ function rodarExecutor(
         // EXECUTOR — a arquiteta continua viva e vai colher evidência agora.
         // Deixá-lo passar com o nome original encerraria o `tail` no meio da
         // atividade, que é exatamente o que esta etapa existe para impedir.
-        opts.emitir({ ...msg, event: 'fase-fim', ...(extra.fase ? { fase: extra.fase } : {}) })
+        opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco })
         finalizar(() =>
           resolvePromise({
             resultado: String(msg.resultado ?? '(sem resumo)'),
@@ -753,7 +771,7 @@ function rodarExecutor(
         )
         return
       }
-      opts.emitir(extra.fase ? { ...msg, fase: extra.fase } : msg)
+      opts.emitir(Object.keys(extrasEco).length ? { ...msg, ...extrasEco } : msg)
     })
 
     // Só AGORA o pedido, com o leitor de stdout já drenando (ver acima).
@@ -924,7 +942,7 @@ export async function verificarProducaoAoConcluir(
   a: Atividade,
   producao: { pr: string; merge: string; deploys: string } | undefined,
   semProducaoMotivo: string | undefined
-): Promise<{ ok: true; bloco: string } | { ok: false; mensagem: string }> {
+): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
   const integ = opts.integracoes
   if (integ?.politica.deploy !== 'autonomo' || !a.branch) return { ok: true, bloco: '' }
   const base = branchBaseDaAtividade(opts, a)
@@ -970,6 +988,11 @@ export async function verificarProducaoAoConcluir(
   }
   let vercel = ''
   const projetosVercel = integ.politica.integracoes.vercel.nivel !== 'nenhum' ? (integ.politica.integracoes.vercel.projetos ?? []) : []
+  // G.25 §9 (R4d, item 6): `todosVercelReady` alimenta a LINHA de uma
+  // frase do boletim (`linha`, abaixo) — só true quando TODO projeto
+  // listado teve deploy READY conferido de verdade (não quando algum caiu
+  // em "não consegui consultar", que segue sem derrubar a conclusão).
+  let todosVercelReady = projetosVercel.length > 0
   if (projetosVercel.length > 0) {
     const cliente =
       integ.clienteVercel ?? criarClienteVercel({ lerToken: () => lerValorDoEnv(integ.caminhoContaEnv, 'VERCEL_TOKEN') })
@@ -980,6 +1003,7 @@ export async function verificarProducaoAoConcluir(
         lista = await cliente.deploys(projeto, 20)
       } catch (err) {
         linhas.push(`${projeto}: não consegui consultar a Vercel (${String(err).slice(0, 120)}) — não verificado`)
+        todosVercelReady = false
         continue
       }
       const doMerge = lista.filter((d) => d.commit && (d.commit.startsWith(sha) || sha.startsWith(d.commit)))
@@ -997,7 +1021,12 @@ export async function verificarProducaoAoConcluir(
   }
   return {
     ok: true,
-    bloco: `\n\n**Produção:** PR ${producao.pr.trim()} · merge \`${sha}\` em origin/${base} — conferido: está na base e tem o conteúdo da branch nos ${alterados.length} arquivo(s).${vercel} Deploys (relato da Arquiteta): ${producao.deploys.trim()}`
+    bloco: `\n\n**Produção:** PR ${producao.pr.trim()} · merge \`${sha}\` em origin/${base} — conferido: está na base e tem o conteúdo da branch nos ${alterados.length} arquivo(s).${vercel} Deploys (relato da Arquiteta): ${producao.deploys.trim()}`,
+    // G.25 §9 (R4d, item 6): a linha CURTA para o boletim — o bloco prosa
+    // acima entra no `consolidacao` gravado no historico.md, mas o
+    // `truncarNaFrase(LIMITE_BLOCO_AVISO)` do texto do aviso cortava ANTES
+    // de chegar nele (achado do ctrle2). Uma linha cabe sempre.
+    linha: `PR ${producao.pr.trim()} · merge \`${sha.slice(0, 7)}\` em ${base}${projetosVercel.length ? (todosVercelReady ? ' · Vercel READY' : ' · Vercel não verificada') : ''}`
   }
 }
 
@@ -1276,8 +1305,17 @@ const MODELO_REVISOR_FUNDO = 'claude-sonnet-5'
 const PASTA_FASES = 'fases'
 /** A fila de achados dos reviews parciais — uma linha JSON por achado, lida pelo review final. */
 const ARQUIVO_ACHADOS_FUNDO = 'achados.jsonl'
-/** `revisar_mudanca` tipo "final" espera os parciais pendentes até aqui — estourado isso, segue e diz que faltou. */
-const TIMEOUT_ESPERA_PARCIAIS_MS = 3 * 60_000
+/**
+ * G.25 §9 (R4d, item 4) — `revisar_mudanca` tipo "final" espera pelo parcial
+ * JÁ EM ANDAMENTO até aqui (não mais 3 min): a medição de 2026-09-14 achou
+ * o final esperando o parcial da fase 3 — que ele mesmo cobre, já que o
+ * final relê o delta desde o último parcial (`deltaDesdeUltimoParcial`).
+ * `aguardarPendentes` (abaixo) CANCELA os parciais que ainda nem começaram
+ * (o final os cobre de qualquer jeito) e só espera, com este teto curto,
+ * pelo único que já está rodando — o que não terminar entra no pedido do
+ * final como "parcial pendente, não sintetizado".
+ */
+const TIMEOUT_ESPERA_PARCIAIS_MS = 20_000
 
 function nomeDiffFase(numero: number): string {
   return `fase-${numero}.diff`
@@ -1401,11 +1439,51 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
 /** A assinatura de `rodarExecutor` — exportada só para o teste seco injetar um dublê em `criarRevisorDeFundo`. */
 export type RodarExecutorFn = typeof rodarExecutor
 
+/**
+ * G.25 §9 (R4d, item 7) — o desfecho de UMA fase para o revisor de fundo,
+ * usado por `podeSintetizarFinal` para decidir se o PRÓXIMO final pode virar
+ * síntese em vez de abrir uma sessão Opus nova: `'concluido'` (o parcial
+ * rodou e gravou `review-N.md`) e `'sem-mudanca'` (a fase não tocou código,
+ * nada para revisar) contam como cobertas; `'erro'` (a sessão do revisor
+ * caiu) e `'coberto'` (cancelada por um final ANTERIOR — nunca chegou a
+ * rodar) NÃO contam, porque nenhum julgamento de verdade foi feito.
+ */
+export type ResultadoFaseDeFundo = 'concluido' | 'sem-mudanca' | 'erro' | 'coberto'
+
 export type RevisorDeFundo = {
   /** Chamado por `marcar_fase` (fire-and-forget, SEM await) quando uma fase fecha "ok". */
   aoFaseOk: (numero: number) => void
-  /** Chamado por `revisar_mudanca` tipo "final" — espera os parciais em curso, com teto. Devolve `false` se estourou o tempo. */
+  /**
+   * Chamado por `revisar_mudanca` tipo "final": CANCELA os parciais que
+   * ainda não começaram (emite `review-fundo { fase, estado: 'coberto' }`
+   * para cada um — o final cobre o diff deles de qualquer jeito) e espera,
+   * com teto, só pelo único que já estava rodando. Devolve `false` quando
+   * esse único parcial em andamento não terminou dentro do teto.
+   */
   aguardarPendentes: (timeoutMs?: number) => Promise<boolean>
+  /** G.25 §9 (R4d, item 7): o resultado de cada fase desde o último final, mais se alguma delas tem achado de gravidade alta na fila — a matéria-prima de `podeSintetizarFinal`. */
+  estadoDesdeUltimoFinal: () => { resultados: ResultadoFaseDeFundo[]; achadosAltaGravidade: boolean }
+  /** Chamado por `revisar_mudanca` DEPOIS de qualquer final (síntese ou sessão Opus de verdade) — reseta a fronteira para a PRÓXIMA checagem de `estadoDesdeUltimoFinal`. */
+  marcarFinalConcluido: () => void
+}
+
+/**
+ * G.25 §9 (R4d, item 7) — puro: dado o resultado de cada fase desde o
+ * último final e se há achado de gravidade ALTA na fila, decide se o
+ * PRÓXIMO final pode virar SÍNTESE (sem abrir sessão Opus nova) em vez do
+ * review de verdade. Achado do ctrle2 (2026-09-14): 2 fases → final → achado
+ * de doc → fase de 1 linha → final INTEIRO de novo — 3 finais, US$ 7,70 por
+ * uma linha na tela. Só pode sintetizar quando TODA fase desde o último
+ * final já foi coberta por um parcial de verdade (`'concluido'`/
+ * `'sem-mudanca'`) e nenhuma tem achado de gravidade alta pendente — uma
+ * fase com erro, ainda em andamento, ou cancelada (`'coberto'`, por um
+ * final anterior que não chegou a rodar o parcial) bloqueia a síntese, e
+ * "nenhuma fase desde o último final" (lista vazia) também sintetiza — não
+ * há nada novo para revisar de verdade.
+ */
+export function podeSintetizarFinal(resultados: ResultadoFaseDeFundo[], achadosAltaGravidade: boolean): boolean {
+  if (achadosAltaGravidade) return false
+  return resultados.every((r) => r === 'concluido' || r === 'sem-mudanca')
 }
 
 /**
@@ -1426,17 +1504,44 @@ export function criarRevisorDeFundo(
   atividades: AtividadeService,
   rodar: RodarExecutorFn = rodarExecutor
 ): RevisorDeFundo {
-  let fila: Promise<unknown> = Promise.resolve()
-  let pendentes = 0
+  /**
+   * G.25 §9 (R4d, item 4) — fila EXPLÍCITA (não mais uma promise encadeada):
+   * precisa dar para CANCELAR o que ainda não começou quando o final chega
+   * (`aguardarPendentes`, abaixo). Fases aqui ainda não têm sessão de
+   * revisor aberta — no máximo UMA fase roda por vez (`emAndamento`), mesma
+   * garantia serial de antes.
+   */
+  const filaDeEspera: number[] = []
+  let emAndamento: { numero: number; promessa: Promise<void> } | null = null
+  /** G.25 §9 (R4d, item 7): o desfecho de cada fase desde o último final — ver `estadoDesdeUltimoFinal`/`marcarFinalConcluido`. */
+  const resultadoDesdeUltimoFinal = new Map<number, ResultadoFaseDeFundo>()
 
-  async function processarFase(numero: number): Promise<void> {
+  function processarProximoDaFila(): void {
+    if (emAndamento) return
+    const numero = filaDeEspera.shift()
+    if (numero === undefined) return
+    const promessa = processarFase(numero)
+      .then((resultado) => {
+        resultadoDesdeUltimoFinal.set(numero, resultado)
+      })
+      .catch(() => {
+        resultadoDesdeUltimoFinal.set(numero, 'erro')
+      })
+      .finally(() => {
+        emAndamento = null
+        processarProximoDaFila()
+      })
+    emAndamento = { numero, promessa }
+  }
+
+  async function processarFase(numero: number): Promise<ResultadoFaseDeFundo> {
     const a = atividades.obterAtiva()
-    if (!a) return
+    if (!a) return 'erro'
     const pastaFases = join(a.pasta, PASTA_FASES)
     try {
       mkdirSync(pastaFases, { recursive: true })
     } catch {
-      return
+      return 'erro'
     }
     const anteriores = numerosComSnapshot(pastaFases).filter((n) => n !== numero)
     const ultimoAnterior = anteriores[anteriores.length - 1]
@@ -1457,7 +1562,7 @@ export function criarRevisorDeFundo(
     const tocados = arquivosTocadosEntreSnapshots(diffAnterior, diffAtual)
     // Nada de código mudou nesta fase (ex.: ela só leu/observou, ou o diff é
     // idêntico ao snapshot anterior) — não gasta uma sessão de revisor à toa.
-    if (!tocados.length) return
+    if (!tocados.length) return 'sem-mudanca'
 
     opts.emitir({ event: 'review-fundo', fase: numero, estado: 'iniciado' })
     try {
@@ -1470,7 +1575,14 @@ export function criarRevisorDeFundo(
         diffAtual.slice(0, 60_000),
         '```',
         '',
-        'Devolva os achados como uma lista, um por linha, começando com "- " e citando "arquivo:linha" quando houver um lugar exato para apontar. Sem achado nenhum, responda só "sem achados".'
+        'Devolva os achados como uma lista, um por linha, começando com "- " e citando "arquivo:linha" quando houver um lugar exato para apontar. Sem achado nenhum, responda só "sem achados".',
+        '',
+        // G.25 §9 (R4d, item 5) — repete o teto do contrato do revisor
+        // (`metodologia.md`) aqui: este parcial nem sempre lê o contrato de
+        // novo (sessão nova, mas o mesmo `opts.contratoRevisor` de sempre já
+        // carrega o teto — esta frase é reforço no PEDIDO em si, para não
+        // depender só de o modelo ter absorvido o contrato inteiro).
+        'Veredito até 1.500 caracteres: achados em lista, arquivo:linha — o que está errado — por que importa. Sem narrar como revisou, sem repetir o diff.'
       ].join('\n')
       const comandosDeTeste = comandosDeTesteDaAtividade(opts, atividades)
       const r = await rodar(
@@ -1482,7 +1594,11 @@ export function criarRevisorDeFundo(
         // o código não pode ser quem o julga.
         null,
         true,
-        undefined,
+        // `revisorFundo: true` (G.25 §9, R4d) — etiqueta o eco desta sessão
+        // para `ouvinteGeral` (`ponte-arquiteta.mjs`) não confundir o
+        // `fase-fim` de um parcial de fundo com o do review final: os dois
+        // chegam sem `fase` (nenhum dos dois é uma fase do plano).
+        { revisorFundo: true },
         branchBaseDaAtividade(opts, a),
         comandosDeTeste
       )
@@ -1501,53 +1617,74 @@ export function criarRevisorDeFundo(
         // Gravar é conveniência — o review já rodou e já custou o que custou; erro de disco aqui não é falha do review em si.
       }
       opts.emitir({ event: 'review-fundo', fase: numero, estado: 'concluido' })
+      return 'concluido'
     } catch (err) {
       // "sem texto" (mesma régua do historiador, G.25 §8): só o marco, nunca o conteúdo que estava sendo revisado.
       void err
       opts.emitir({ event: 'review-fundo-erro' })
       opts.emitir({ event: 'review-fundo', fase: numero, estado: 'erro' })
+      return 'erro'
     }
   }
 
   return {
     aoFaseOk(numero: number) {
-      pendentes++
-      const vez = fila
-        .then(() => processarFase(numero))
-        .catch(() => {})
-        .finally(() => {
-          pendentes--
-        })
-      fila = vez
+      filaDeEspera.push(numero)
+      processarProximoDaFila()
     },
     async aguardarPendentes(timeoutMs = TIMEOUT_ESPERA_PARCIAIS_MS): Promise<boolean> {
-      if (!pendentes) return true
+      // G.25 §9 (R4d, item 4): cancela tudo que ainda não começou — o final
+      // cobre o diff delas de qualquer jeito (`deltaDesdeUltimoParcial`,
+      // chamado por `revisar_mudanca`). `splice` esvazia o array na hora,
+      // então uma fase que chegar DEPOIS deste ponto (não deveria — o final
+      // roda depois de todas as fases marcarem "ok" — mas por segurança)
+      // não é afetada.
+      for (const numero of filaDeEspera.splice(0, filaDeEspera.length)) {
+        resultadoDesdeUltimoFinal.set(numero, 'coberto')
+        opts.emitir({ event: 'review-fundo', fase: numero, estado: 'coberto' })
+      }
+      if (!emAndamento) return true
+      // Só o ÚNICO parcial que já estava rodando (a fila é serial — nunca
+      // mais que um) — teto curto (`TIMEOUT_ESPERA_PARCIAIS_MS`, agora 20s):
+      // o que não terminar dentro dele entra no pedido do final como
+      // "parcial pendente, não sintetizado" (`revisar_mudanca`, mais abaixo).
       return Promise.race([
-        fila.then(() => true).catch(() => true),
+        emAndamento.promessa.then(() => true).catch(() => true),
         new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))
       ])
+    },
+    estadoDesdeUltimoFinal() {
+      const resultados = [...resultadoDesdeUltimoFinal.values()]
+      const numeros = new Set(resultadoDesdeUltimoFinal.keys())
+      const a = atividades.obterAtiva()
+      const achadosAltaGravidade = a
+        ? itensDeAchadosDeFundo(a.pasta).some((ac) => numeros.has(ac.fase) && ac.gravidade === 'alta')
+        : false
+      return { resultados, achadosAltaGravidade }
+    },
+    marcarFinalConcluido() {
+      resultadoDesdeUltimoFinal.clear()
     }
   }
 }
 
 /**
- * O conteúdo de `fases/achados.jsonl`, formatado para o review FINAL: cada
- * linha do arquivo é um achado de um review PARCIAL — o final recebe a
- * lista pronta em vez de reler o diff inteiro (síntese, não releitura —
- * G.25 §7). `''` quando não há arquivo (nenhuma fase gerou
- * review parcial, ou nenhuma teve achado) — o review final se comporta como
- * antes desta rodada.
+ * `fases/achados.jsonl` PARSEADO (uma linha por achado de review parcial) —
+ * extraído de `lerAchadosDeFundo` (G.25 §9, R4d) para `estadoDesdeUltimoFinal`
+ * (`criarRevisorDeFundo`, abaixo) também usar: ela precisa saber se há
+ * achado de gravidade ALTA, não só o texto formatado. `[]` sem arquivo ou em
+ * qualquer falha de leitura/parse — mesmo degrau seguro de sempre.
  */
-export function lerAchadosDeFundo(pastaAtividade: string): string {
+function itensDeAchadosDeFundo(pastaAtividade: string): AchadoDeFundo[] {
   const caminho = join(pastaAtividade, PASTA_FASES, ARQUIVO_ACHADOS_FUNDO)
-  if (!existsSync(caminho)) return ''
+  if (!existsSync(caminho)) return []
   let conteudo: string
   try {
     conteudo = readFileSync(caminho, 'utf8')
   } catch {
-    return ''
+    return []
   }
-  const itens = conteudo
+  return conteudo
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
@@ -1559,6 +1696,18 @@ export function lerAchadosDeFundo(pastaAtividade: string): string {
       }
     })
     .filter((x): x is AchadoDeFundo => x !== null)
+}
+
+/**
+ * O conteúdo de `fases/achados.jsonl`, formatado para o review FINAL: cada
+ * linha do arquivo é um achado de um review PARCIAL — o final recebe a
+ * lista pronta em vez de reler o diff inteiro (síntese, não releitura —
+ * G.25 §7). `''` quando não há arquivo (nenhuma fase gerou
+ * review parcial, ou nenhuma teve achado) — o review final se comporta como
+ * antes desta rodada.
+ */
+export function lerAchadosDeFundo(pastaAtividade: string): string {
+  const itens = itensDeAchadosDeFundo(pastaAtividade)
   if (!itens.length) return ''
   return itens
     .map(
@@ -2981,12 +3130,65 @@ ${saida.value.resultado}`
               'review de fase precisa do número dela (`fase`) — é o que dá título à seção no REVIEW.md, e com mais de uma fase em-curso ao mesmo tempo a ferramenta não adivinha qual é esta.'
             )
           }
-          // G.25 §7 (R4c): o review FINAL espera os parciais de fundo
-          // pendentes (teto `TIMEOUT_ESPERA_PARCIAIS_MS`) e recebe a fila de
-          // achados deles mais o delta desde o último parcial, em vez de
-          // reler o diff inteiro sozinho — é síntese, não releitura. Nunca
-          // lança: falhar em ler achados.jsonl ou em esperar os parciais não
-          // pode impedir o review final de rodar do jeito de sempre.
+          // G.25 §9 (R4d, item 7) — achado do ctrle2 (2026-09-14): 2 fases →
+          // final → achado de doc → fase de 1 linha → final INTEIRO de novo
+          // — 3 finais, US$ 7,70 por uma linha na tela. A partir do SEGUNDO
+          // final da atividade (`temReviewFinal`), se toda fase desde o
+          // último final já foi coberta por um parcial de VERDADE
+          // (`'concluido'`/`'sem-mudanca'`, nunca `'erro'`/`'coberto'`) e
+          // nenhuma tem achado de gravidade alta pendente
+          // (`podeSintetizarFinal`), o final vira SÍNTESE — sem abrir sessão
+          // Opus nova, só os achados dos parciais como veredito.
+          if (tipo === 'final' && atividades.temReviewFinal()) {
+            const estado = revisorDeFundo.estadoDesdeUltimoFinal()
+            if (podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade)) {
+              const achadosTexto = lerAchadosDeFundo(a.pasta)
+              const lista = caminhos.map((c) => `\`${c}\``).join(', ')
+              const corpoReview = [
+                '**Modelo do revisor:** síntese dos parciais, sem nova leitura (G.25 §9)',
+                '**Tipo:** final — a atividade inteira, antes de propor commit (item 5 do contrato)',
+                '',
+                '## O que ela deveria ter feito',
+                '',
+                foco.trim(),
+                '',
+                '## Caminhos declarados como tocados',
+                '',
+                lista,
+                '',
+                '## Veredito — síntese dos parciais',
+                '',
+                achadosTexto ||
+                  'Nenhum review parcial desde o último final teve achado — as fases fecharam limpas.'
+              ].join('\n')
+              const gravado = atividades.registrarReview('final', undefined, corpoReview)
+              revisorDeFundo.marcarFinalConcluido()
+              opts.emitir({ event: 'review-fundo', estado: 'sintese' })
+              const notaReview = gravado.ok
+                ? `\n\n[Gravado em REVIEW.md, na pasta da atividade: ${gravado.mensagem}.]`
+                : `\n\n[NÃO consegui gravar em REVIEW.md: ${gravado.mensagem} — o veredito acima é a única cópia deste review.]`
+              return texto(
+                'Síntese dos parciais (G.25 §9, R4d): toda fase desde o último review final já passou por um ' +
+                  'review PARCIAL concluído em segundo plano, sem achado de gravidade alta pendente — não abri ' +
+                  'uma sessão nova de revisor; o veredito abaixo é a fila de achados deles.\n\n' +
+                  `${achadosTexto || '(nenhum achado)'}${notaReview}\n\n` +
+                  '(Decida você: achado do mesmo objetivo vira fase com acrescentar_fase; de outro objetivo vira ' +
+                  'registrar_sub_atividade.)'
+              )
+            }
+          }
+          // G.25 §7 (R4c) / §9 (R4d, item 4): o review FINAL cancela os
+          // parciais de fundo que ainda não começaram (`aguardarPendentes`
+          // — o final cobre o diff deles de qualquer jeito, no delta
+          // abaixo) e espera, com teto curto (20s), só pelo único que já
+          // estava rodando — em vez de segurar o caminho crítico esperando
+          // um parcial que ele mesmo cobre (achado da medição de
+          // 2026-09-14: o final esperou 3 min pelo parcial da fase que ele
+          // ia revisar de qualquer jeito). Recebe a fila de achados deles
+          // mais o delta desde o último parcial, em vez de reler o diff
+          // inteiro sozinho — é síntese, não releitura. Nunca lança: falhar
+          // em ler achados.jsonl ou em esperar os parciais não pode impedir
+          // o review final de rodar do jeito de sempre.
           let notaParciais = ''
           if (tipo === 'final') {
             try {
@@ -2996,7 +3198,9 @@ ${saida.value.resultado}`
               const blocos: string[] = []
               if (!completou) {
                 blocos.push(
-                  'Um review PARCIAL de fundo ainda estava rodando depois de 3 minutos de espera — pode estar faltando na lista abaixo; não assuma que uma fase sem achado nela já foi revisada.'
+                  'Um review PARCIAL de fundo ainda estava rodando depois de 20 segundos de espera — parcial ' +
+                    'PENDENTE, NÃO SINTETIZADO: pode estar faltando na lista abaixo, não assuma que essa fase já ' +
+                    'foi revisada.'
                 )
               }
               if (achadosTexto) {
@@ -3064,6 +3268,14 @@ ${saida.value.resultado}`
             // review parcial nesta atividade — ver o comentário de
             // `notaParciais`, acima.
             if (notaParciais) partes.push('', notaParciais)
+            // G.25 §9 (R4d, item 5) — repete o teto do contrato do revisor
+            // (`metodologia.md`) no PEDIDO em si: os vereditos finais
+            // mediram 5.772 e 5.885 caracteres na rodada anterior (84s só
+            // de geração num deles) — mais caro que o review em si.
+            partes.push(
+              '',
+              'Veredito até 1.500 caracteres: achados em lista, arquivo:linha — o que está errado — por que importa, uma linha de "como olhei" e uma de "não consegui verificar". Sem narrar como revisou, sem repetir o diff.'
+            )
             const r = await rodarExecutor(
               opts,
               partes.join('\n'),
@@ -3121,6 +3333,11 @@ ${saida.value.resultado}`
               r.resultado.trim()
             ].join('\n')
             const gravado = atividades.registrarReview(tipo, tipo === 'fase' ? fase : undefined, corpoReview)
+            // G.25 §9 (R4d, item 7): este final rodou de VERDADE (sessão
+            // Opus, não síntese) — reseta a fronteira para a PRÓXIMA
+            // checagem de `podeSintetizarFinal` só olhar fases DAQUI para
+            // frente.
+            if (tipo === 'final') revisorDeFundo.marcarFinalConcluido()
             const notaReview = gravado.ok
               ? `\n\n[Gravado em REVIEW.md, na pasta da atividade: ${gravado.mensagem}.]`
               : `\n\n[NÃO consegui gravar em REVIEW.md: ${gravado.mensagem} — o veredito acima é a única cópia deste review.]`
@@ -3442,7 +3659,7 @@ ${saida.value.resultado}`
           // atividade continua viva e ela sabe exatamente o que falta.
           const producaoVerificada = a
             ? await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
-            : ({ ok: true, bloco: '' } as const)
+            : ({ ok: true, bloco: '', linha: undefined } as const)
           if (!producaoVerificada.ok) return erro(producaoVerificada.mensagem)
 
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco, naoConfirmadoFinal)
@@ -3455,12 +3672,20 @@ ${saida.value.resultado}`
             const custo = r.mensagem.match(/\*\*Custo da atividade:\*\*[^\n]*/)?.[0] ?? ''
             // G.24 A3: `truncarNaFrase`, não `.slice` cru — o defeito medido
             // era o aviso cortado no meio da palavra sem marca nenhuma.
+            //
+            // G.25 §9 (R4d, item 6, achado do ctrle2): o bloco Produção
+            // (`producaoVerificada.bloco`) entrava DEPOIS do Resultado, e
+            // `truncarNaFrase(LIMITE_BLOCO_AVISO)` cortava o texto ANTES de
+            // chegar nele — só o `historico.md` (via `consolidacao +
+            // producaoVerificada.bloco`, acima) ficava com a prova. Vai
+            // PRIMEIRO agora, fora do que trunca: nunca cai no corte.
             opts.avisar({
               tipo: 'concluida',
               atividade: { titulo: a.titulo, slug: a.slug },
               texto:
-                `A atividade **${a.titulo}** foi concluída.\n\n` +
-                `**Consolidação:** ${truncarNaFrase(consolidacao, LIMITE_BLOCO_AVISO)}\n\n` +
+                `A atividade **${a.titulo}** foi concluída.` +
+                (producaoVerificada.bloco ? `\n${producaoVerificada.bloco.trimStart()}` : '') +
+                `\n\n**Consolidação:** ${truncarNaFrase(consolidacao, LIMITE_BLOCO_AVISO)}\n\n` +
                 `**Resultado:** ${truncarNaFrase(resultado, LIMITE_BLOCO_AVISO)}` +
                 (deriva ? `\n\n${deriva}` : '') +
                 (custo ? `\n\n${custo}` : '') +
@@ -3469,14 +3694,18 @@ ${saida.value.resultado}`
               // G.24 §3.C: o boletim de quatro linhas que `concluir()` já
               // devolveu estruturado — só `pronto`/`naoConfirmado` truncam
               // aqui (apresentação, não fato — ver o comentário de
-              // `AtividadeService.boletim`, atividades.ts).
+              // `AtividadeService.boletim`, atividades.ts). `producao`
+              // (G.25 §9, R4d, item 6) é a QUINTA linha, opcional — só
+              // existe quando `verificarProducaoAoConcluir` mediu uma
+              // produção de verdade (`linha`, acima).
               ...(r.boletim
                 ? {
                     boletim: {
                       pronto: truncarNaFrase(r.boletim.pronto, 240),
                       doPlano: r.boletim.doPlano,
                       naoConfirmado: truncarNaFrase(r.boletim.naoConfirmado, 400),
-                      custoTempo: r.boletim.custoTempo
+                      custoTempo: r.boletim.custoTempo,
+                      ...(producaoVerificada.linha ? { producao: producaoVerificada.linha } : {})
                     }
                   }
                 : {})

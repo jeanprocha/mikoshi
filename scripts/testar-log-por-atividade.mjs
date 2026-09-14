@@ -36,7 +36,7 @@ process.argv[2] = 'modelo-fake'
 process.argv[3] = 'sessao-fake'
 process.argv[4] = CHAVE
 
-const { copiarSessaoParaAtividade } = await import(
+const { copiarSessaoParaAtividade, acrescentarCaudaDaSessao } = await import(
   pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href
 )
 
@@ -149,6 +149,95 @@ console.log('\n4) Pasta de destino problemática: nunca lança (falha de cópia 
     lancou = true
   }
   ok('mesmo com a pasta de destino inexistente, a função NUNCA lança', !lancou)
+}
+
+console.log('\n5) A CAUDA (G.25 §9, R4d): aviso + turno-fim, escritos DEPOIS da cópia, entram no sessao.jsonl arquivado')
+{
+  const origem = join(SESSOES, `${CHAVE}.jsonl`)
+  const linha1 = `${JSON.stringify({ em: '2026-09-14T00:00:00.000Z', event: 'sessao', sessionId: 's5' })}\n`
+  writeFileSync(origem, linha1, 'utf8')
+
+  const pasta = novaPastaDeAtividade('atividade-e')
+  // `antesDeArquivar` copia com a pasta AINDA em `atividades/` — o offset é
+  // guardado aqui, antes de mais nada ser escrito no jsonl de origem.
+  copiarSessaoParaAtividade(pasta)
+
+  // Depois da cópia, este MESMO processo (a ponte) ainda escreve `aviso` e
+  // `turno-fim` no jsonl de origem — exatamente como `main()` faz de
+  // verdade antes de chamar `acrescentarCaudaDaSessao()`.
+  const linhaAviso = `${JSON.stringify({ em: '2026-09-14T00:01:00.000Z', event: 'aviso', tipo: 'boletim' })}\n`
+  const linhaTurnoFim = `${JSON.stringify({ em: '2026-09-14T00:02:00.000Z', event: 'turno-fim', custoUsd: 1.23 })}\n`
+  writeFileSync(origem, linha1 + linhaAviso + linhaTurnoFim, 'utf8')
+
+  acrescentarCaudaDaSessao()
+
+  const conteudo = readFileSync(join(pasta, 'sessao.jsonl'), 'utf8')
+  ok('o sessao.jsonl arquivado ganhou o aviso que veio depois da cópia', conteudo.includes('"boletim"'), conteudo)
+  ok('e o turno-fim também', conteudo.includes('"turno-fim"'), conteudo)
+  ok(
+    'sem duplicar a linha que já tinha sido copiada (sessionId "s5" aparece só uma vez)',
+    conteudo.split('"s5"').length - 1 === 1,
+    conteudo
+  )
+}
+
+console.log('\n6) A cauda é IDEMPOTENTE: chamar duas vezes não duplica nada')
+{
+  const origem = join(SESSOES, `${CHAVE}.jsonl`)
+  writeFileSync(origem, `${JSON.stringify({ event: 'sessao', sessionId: 's6' })}\n`, 'utf8')
+  const pasta = novaPastaDeAtividade('atividade-f')
+  copiarSessaoParaAtividade(pasta)
+  const linhaFinal = `${JSON.stringify({ event: 'turno-fim', custoUsd: 0.5 })}\n`
+  writeFileSync(origem, `${JSON.stringify({ event: 'sessao', sessionId: 's6' })}\n${linhaFinal}`, 'utf8')
+
+  acrescentarCaudaDaSessao()
+  const primeiraChamada = readFileSync(join(pasta, 'sessao.jsonl'), 'utf8')
+  acrescentarCaudaDaSessao() // segunda chamada — não deveria acrescentar nada de novo
+  const segundaChamada = readFileSync(join(pasta, 'sessao.jsonl'), 'utf8')
+
+  ok('a primeira chamada acrescentou o turno-fim', primeiraChamada.includes('turno-fim'))
+  ok('a segunda chamada não mudou o arquivo (idempotente)', segundaChamada === primeiraChamada, segundaChamada)
+}
+
+console.log('\n7) A pasta já virou backlog/ entre a cópia e a cauda: acrescentarCaudaDaSessao acha o caminho novo')
+{
+  const origem = join(SESSOES, `${CHAVE}.jsonl`)
+  writeFileSync(origem, `${JSON.stringify({ event: 'sessao', sessionId: 's7' })}\n`, 'utf8')
+  const pasta = novaPastaDeAtividade('atividade-g') // <HOME>/atividades/atividade-g
+  copiarSessaoParaAtividade(pasta)
+
+  // `concluir_atividade` moveu a pasta de atividades/ para backlog/ DEPOIS
+  // da cópia (`antesDeArquivar`) — o mesmo `renameSync` que
+  // `AtividadeService.arquivarPasta` faz de verdade.
+  const pastaBacklog = join(HOME, 'backlog', 'atividade-g')
+  mkdirSync(join(HOME, 'backlog'), { recursive: true })
+  const { renameSync } = await import('node:fs')
+  renameSync(pasta, pastaBacklog)
+
+  const linhaFinal = `${JSON.stringify({ event: 'turno-fim', custoUsd: 0.9 })}\n`
+  writeFileSync(origem, `${JSON.stringify({ event: 'sessao', sessionId: 's7' })}\n${linhaFinal}`, 'utf8')
+  acrescentarCaudaDaSessao()
+
+  ok('sessao.jsonl NÃO ressuscitou em atividades/ (a pasta velha não existe mais)', !existsSync(pasta))
+  const conteudo = existsSync(join(pastaBacklog, 'sessao.jsonl'))
+    ? readFileSync(join(pastaBacklog, 'sessao.jsonl'), 'utf8')
+    : ''
+  ok('a cauda foi acrescentada no sessao.jsonl de dentro de backlog/', conteudo.includes('turno-fim'), conteudo)
+}
+
+console.log('\n8) Sem cópia nenhuma nesta sessão de processo: acrescentarCaudaDaSessao não faz nada nem lança')
+{
+  // O caso 7, logo acima, já deixou `ultimaCopiaDeSessao` consumida (zerada)
+  // pela sua própria chamada de `acrescentarCaudaDaSessao` — o estado atual
+  // já está limpo, e uma chamada extra aqui prova que "sem nada pendente"
+  // não lança nem escreve em lugar nenhum.
+  let lancou = false
+  try {
+    acrescentarCaudaDaSessao()
+  } catch {
+    lancou = true
+  }
+  ok('acrescentarCaudaDaSessao() sem cópia pendente não lança', !lancou)
 }
 
 console.log(`\n${total - falhou}/${total} casos passaram`)

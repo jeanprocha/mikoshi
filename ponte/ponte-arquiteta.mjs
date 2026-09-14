@@ -33,7 +33,7 @@
  */
 import { createInterface } from 'readline'
 import { appendFileSync, existsSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
-import { join } from 'path'
+import { join, sep } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { iniciarHistoriador } from './historiador.mjs'
 
@@ -276,6 +276,93 @@ export function criarRastreadorDeCompactacao() {
       const v = pendente
       pendente = false
       return v
+    }
+  }
+}
+
+/**
+ * G.25 §8, trilha de fundo — o ouvinte que alimenta o HISTORIADOR
+ * (`ponte/historiador.mjs`) nos três marcos que importam, extraído numa
+ * função pura (recebe `historiador`/`home` prontos, nunca monta sessão nem
+ * lê `process.argv`) para o teste seco simular os eventos crus e provar que
+ * `aoMarco` é chamado — mesmo molde de `classificarTexto`/
+ * `criarRastreadorDeCompactacao`. `main()`, abaixo, só faz
+ * `ouvinteGeral = criarOuvinteDoHistoriador(historiador, home)` quando o
+ * historiador existe (`modo !== 'consulta'`, ver o comentário de lá).
+ *
+ * O ESTADO que este ouvinte precisa para os três marcos, mantido em
+ * fechamento (não em variável de módulo — não sobrevive além de uma
+ * chamada, e cada atividade nova recomeça do zero):
+ *
+ *  - `slugAtividade`: do evento `atividade` (`resumo.slug`,
+ *    `src/main/atividades.ts`) — a ÚNICA fonte, e por isso não trava a
+ *    `pasta` nem em `atividades/` nem em `backlog/`: `home`/`slug` vão
+ *    para o historiador, que resolve NA HORA (`pastaEfetiva`, ver o
+ *    comentário lá — é o que evita a corrida com o arquivamento).
+ *  - `tipoDeReviewEmCurso`: entre o `ferramenta-inicio` de
+ *    `revisar_mudanca` e o `fase-fim` que fecha aquela sessão — sem
+ *    `fase` no evento é sempre review (execução de fase SEMPRE leva
+ *    `fase`, `rodarExecutor` em `arquiteta.ts`), mas review de FASE e
+ *    review FINAL são o mesmo formato de evento; só o `tipo` do
+ *    `ferramenta-inicio` que os separa, e só o final vira marco (item 8
+ *    do contrato — o de fase é opcional, à régua do degrau).
+ *
+ * @param {{ aoMarco: (tipo: string, dados: Record<string, unknown>) => unknown }} historiador
+ * @param {string} home
+ */
+export function criarOuvinteDoHistoriador(historiador, home) {
+  let slugAtividade = null
+  let tipoDeReviewEmCurso = null
+  return (msg) => {
+    if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
+      slugAtividade = msg.resumo.slug
+      return
+    }
+    if (msg.event !== 'ferramenta-inicio' && msg.event !== 'fase-fim') return
+    /**
+     * G.25 §9 (R4d, achado do R4b): `msg.nome` de um `ferramenta-inicio`
+     * chega com o prefixo do servidor MCP (`mcp__arquiteta__marcar_fase`,
+     * não `marcar_fase`) — é o `bloco.name` cru do SDK (`enviar({ event:
+     * 'ferramenta-inicio', nome: bloco.name, ... })`, mais abaixo). Comparar
+     * sem cortar o prefixo NUNCA batia, e o historiador nunca disparou em
+     * produção (achado da medição de 2026-09-14, §9 do documento). MESMO
+     * corte que `src/main/trabalho.ts` já usa por este motivo exato
+     * (`nomeCurto`, G.17 §H) — duplicado aqui de propósito, mesma régua
+     * daquele comentário: este arquivo e `trabalho.ts` são processos
+     * diferentes.
+     */
+    const nome = msg.event === 'ferramenta-inicio' ? String(msg.nome ?? '').replace(/^mcp__.*?__/, '') : null
+    if (msg.event === 'ferramenta-inicio' && nome === 'marcar_fase') {
+      const numero = Number(msg.input?.numero)
+      if (Number.isFinite(numero)) {
+        historiador.aoMarco('fase', { numero, resultado: msg.input?.resultado, home, slug: slugAtividade })
+      }
+    } else if (msg.event === 'ferramenta-inicio' && nome === 'revisar_mudanca') {
+      tipoDeReviewEmCurso = msg.input?.tipo === 'final' ? 'final' : 'fase'
+    } else if (msg.event === 'fase-fim' && msg.fase === undefined) {
+      // O `fase-fim` que fecha o review FINAL não é o único que chega sem
+      // `fase` — o revisor de FUNDO (`criarRevisorDeFundo`,
+      // `src/main/arquiteta.ts`) também roda por `rodarExecutor` sem
+      // `extra.fase` (ele não é uma fase do plano) e o eco do executor
+      // (mesmo `opts.emitir`, ver o comentário de `enviar()`, mais abaixo)
+      // chega aqui do MESMO jeito. Sem o marcador `revisorFundo` (que
+      // `rodarExecutor`/`criarRevisorDeFundo` passam a anexar a esse eco),
+      // um review de fundo terminando ENQUANTO o final está em curso
+      // fecharia o marco errado — `toolUseId` não ajuda aqui porque o
+      // revisor de fundo roda num PROCESSO FILHO à parte
+      // (`ponte-trabalho.mjs` via `spawn`), com seu próprio espaço de
+      // `tool_use_id`, sem relação nenhuma com o `toolUseId` do
+      // `revisar_mudanca` que a Arquiteta chamou — não há id para
+      // correlacionar entre os dois processos.
+      if (tipoDeReviewEmCurso === 'final' && !msg.revisorFundo) {
+        historiador.aoMarco('review', { home, slug: slugAtividade })
+      }
+      if (!msg.revisorFundo) tipoDeReviewEmCurso = null
+    } else if (msg.event === 'ferramenta-inicio' && (nome === 'concluir_atividade' || nome === 'cancelar_atividade')) {
+      historiador.aoMarco(nome === 'concluir_atividade' ? 'conclusao' : 'cancelamento', {
+        home,
+        slug: slugAtividade
+      })
     }
   }
 }
@@ -767,19 +854,104 @@ export function copiarSessaoParaAtividade(pastaAtividade) {
   const origem = join(SESSOES, `${chaveArg}.jsonl`)
   try {
     if (!existsSync(origem)) return
-    const conteudo = readFileSync(origem, 'utf8')
-    if (!conteudo) return
+    // Buffer, não `'utf8'`: o offset guardado para a CAUDA (`acrescentarCaudaDaSessao`,
+    // abaixo) precisa ser em BYTES — `.length` de uma string decodificada
+    // não bate com bytes quando o conteúdo tem acento (UTF-8 multi-byte), e
+    // um offset errado cortaria a cauda no meio de um caractere.
+    const bufferOrigem = readFileSync(origem)
+    if (!bufferOrigem.length) return
     const destino = join(pastaAtividade, 'sessao.jsonl')
     const existente = existsSync(destino) ? readFileSync(destino, 'utf8') : ''
     // Cada linha do jsonl já termina em "\n" (é assim que `enviar()`/o
     // espelho escrevem) — a quebra só falta se uma cópia anterior, por
     // algum motivo, não tiver terminado com ela.
     const precisaDeQuebra = existente.length > 0 && !existente.endsWith('\n')
-    appendFileSync(destino, `${precisaDeQuebra ? '\n' : ''}${conteudo}`, 'utf8')
+    appendFileSync(destino, `${precisaDeQuebra ? '\n' : ''}${bufferOrigem.toString('utf8')}`, 'utf8')
+    // G.25 §9 (R4d): esta cópia acontece em `antesDeArquivar`, ANTES do
+    // `aviso`/`turno-fim` que este mesmo processo ainda vai escrever, e
+    // ANTES do `processo-fim` que `rodar-arquiteta.sh` escreve DEPOIS deste
+    // processo sair (ver o comentário de `acrescentarCaudaDaSessao`, logo
+    // abaixo, para o resto). Guardamos a PASTA e o offset EM BYTES agora —
+    // `acrescentarCaudaDaSessao()` lê de novo, no fim de `main()`, e
+    // acrescenta só o que veio depois deste ponto.
+    ultimaCopiaDeSessao = { pastaNoMomentoDaCopia: pastaAtividade, offsetBytes: bufferOrigem.length }
   } catch (err) {
     enviar({
       event: 'erro',
       mensagem: `não consegui copiar o jsonl da sessão (${chaveArg}) para a atividade: ${String(err)}`
+    })
+  }
+}
+
+/** Preenchido por `copiarSessaoParaAtividade`; consumido (e zerado) por `acrescentarCaudaDaSessao`. */
+let ultimaCopiaDeSessao = null
+
+/**
+ * Resolve a pasta de UMA atividade a partir do caminho que ela tinha no
+ * momento da cópia (sempre `<home>/atividades/<slug>` — é o que
+ * `antesDeArquivar` passa para `copiarSessaoParaAtividade`, ANTES do
+ * `renameSync` para o backlog): entre a cópia e o fim do processo, o
+ * handler de `concluir_atividade`/`cancelar_atividade` pode já ter movido a
+ * pasta para `<home>/backlog/<slug>`. MESMO padrão de `pastaEfetiva` em
+ * `ponte/historiador.mjs` (que resolve do mesmo jeito, a partir de
+ * `home`/`slug` em vez de um caminho — aqui só temos o caminho, então a
+ * troca é a última parte dele: `atividades` → `backlog`).
+ */
+function pastaAtividadeAgora(pastaNoMomentoDaCopia) {
+  if (existsSync(pastaNoMomentoDaCopia)) return pastaNoMomentoDaCopia
+  const partes = pastaNoMomentoDaCopia.split(sep)
+  const slug = partes.pop()
+  partes.pop() // 'atividades'
+  const emBacklog = join(partes.join(sep) || sep, 'backlog', slug)
+  return existsSync(emBacklog) ? emBacklog : pastaNoMomentoDaCopia
+}
+
+/**
+ * A CAUDA do `sessao.jsonl` (G.25 §9, R4d — achado da medição de
+ * 2026-09-14, §9 do documento): `copiarSessaoParaAtividade` roda em
+ * `antesDeArquivar`, e o `sessao.jsonl` arquivado parava ali — sem o
+ * `aviso` (quando há), sem `turno-fim`, e por isso o placar
+ * (`scripts/validar-fluxo.mjs`) acusava "falta boletim"/"turno-fim 0" numa
+ * atividade que tinha os dois no jsonl VIVO. Chamada aqui, perto de
+ * `historiador.fechar()` — o último ponto deste processo antes de `sair(0)`
+ * — acrescenta o que ficou de fora: tudo que `SESSOES/<chave>.jsonl` ganhou
+ * DEPOIS do offset guardado na cópia. `processo-fim` em si NUNCA entra
+ * aqui — é escrito pelo shell (`rodar-arquiteta.sh`) DEPOIS deste processo
+ * morrer, fora do alcance de qualquer coisa que rode dentro dele;
+ * `scripts/validar-fluxo.mjs` compensa isso lendo o `arq-<apelido>.jsonl`
+ * vivo quando o arquivado não termina em `processo-fim` (item 3.b).
+ *
+ * IDEMPOTENTE: sem `ultimaCopiaDeSessao` (nenhuma atividade fechou nesta
+ * sessão de condução) não faz nada; uma segunda chamada também não faz
+ * nada, porque a primeira já zerou `ultimaCopiaDeSessao` — a mesma cauda
+ * nunca é escrita duas vezes. Nunca lança, mesma régua de
+ * `copiarSessaoParaAtividade`: falha aqui é auditoria a menos, não motivo
+ * para o processo não terminar.
+ */
+export function acrescentarCaudaDaSessao() {
+  if (!ultimaCopiaDeSessao) return
+  const { pastaNoMomentoDaCopia, offsetBytes } = ultimaCopiaDeSessao
+  ultimaCopiaDeSessao = null
+  try {
+    const origem = join(SESSOES, `${chaveArg}.jsonl`)
+    if (!existsSync(origem)) return
+    const bufferOrigem = readFileSync(origem)
+    if (bufferOrigem.length <= offsetBytes) return // nada novo desde a cópia
+    const cauda = bufferOrigem.slice(offsetBytes).toString('utf8')
+    if (!cauda) return
+    const pastaAgora = pastaAtividadeAgora(pastaNoMomentoDaCopia)
+    const destino = join(pastaAgora, 'sessao.jsonl')
+    // Sem a cópia original (a pasta sumiu, ou `antesDeArquivar` nunca
+    // rodou), não há o que completar — completar um arquivo que não existe
+    // criaria um `sessao.jsonl` só de cauda, sem o resto da sessão.
+    if (!existsSync(destino)) return
+    const existente = readFileSync(destino, 'utf8')
+    const precisaDeQuebra = existente.length > 0 && !existente.endsWith('\n')
+    appendFileSync(destino, `${precisaDeQuebra ? '\n' : ''}${cauda}`, 'utf8')
+  } catch (err) {
+    enviar({
+      event: 'erro',
+      mensagem: `não consegui completar a cauda do sessao.jsonl (${chaveArg}): ${String(err)}`
     })
   }
 }
@@ -1117,54 +1289,7 @@ export async function main({
           emitir: enviar
         })
 
-  if (historiador) {
-    /**
-     * O ESTADO que este ouvinte precisa para os três marcos, mantido em
-     * fechamento (não em variável de módulo — não sobrevive além desta
-     * `main()`, e cada atividade nova recomeça do zero):
-     *
-     *  - `slugAtividade`: do evento `atividade` (`resumo.slug`,
-     *    `src/main/atividades.ts`) — a ÚNICA fonte, e por isso não trava a
-     *    `pasta` nem em `atividades/` nem em `backlog/`: `home`/`slug` vão
-     *    para o historiador, que resolve NA HORA (`pastaEfetiva`, ver o
-     *    comentário lá — é o que evita a corrida com o arquivamento).
-     *  - `tipoDeReviewEmCurso`: entre o `ferramenta-inicio` de
-     *    `revisar_mudanca` e o `fase-fim` que fecha aquela sessão — sem
-     *    `fase` no evento é sempre review (execução de fase SEMPRE leva
-     *    `fase`, `rodarExecutor` em `arquiteta.ts`), mas review de FASE e
-     *    review FINAL são o mesmo formato de evento; só o `tipo` do
-     *    `ferramenta-inicio` que os separa, e só o final vira marco (item 8
-     *    do contrato — o de fase é opcional, à régua do degrau).
-     */
-    let slugAtividade = null
-    let tipoDeReviewEmCurso = null
-    ouvinteGeral = (msg) => {
-      if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
-        slugAtividade = msg.resumo.slug
-        return
-      }
-      if (msg.event !== 'ferramenta-inicio' && msg.event !== 'fase-fim') return
-      if (msg.event === 'ferramenta-inicio' && msg.nome === 'marcar_fase') {
-        const numero = Number(msg.input?.numero)
-        if (Number.isFinite(numero)) {
-          historiador.aoMarco('fase', { numero, resultado: msg.input?.resultado, home, slug: slugAtividade })
-        }
-      } else if (msg.event === 'ferramenta-inicio' && msg.nome === 'revisar_mudanca') {
-        tipoDeReviewEmCurso = msg.input?.tipo === 'final' ? 'final' : 'fase'
-      } else if (msg.event === 'fase-fim' && msg.fase === undefined) {
-        if (tipoDeReviewEmCurso === 'final') historiador.aoMarco('review', { home, slug: slugAtividade })
-        tipoDeReviewEmCurso = null
-      } else if (
-        msg.event === 'ferramenta-inicio' &&
-        (msg.nome === 'concluir_atividade' || msg.nome === 'cancelar_atividade')
-      ) {
-        historiador.aoMarco(msg.nome === 'concluir_atividade' ? 'conclusao' : 'cancelamento', {
-          home,
-          slug: slugAtividade
-        })
-      }
-    }
-  }
+  if (historiador) ouvinteGeral = criarOuvinteDoHistoriador(historiador, home)
 
   // ACUMULADOR DA ESTIMATIVA DE CONDUÇÃO (src/main/custos.ts) — somado a
   // cada mensagem `assistant` do turno, abaixo no `for await`. `modeloDoTurno`
@@ -1502,5 +1627,10 @@ export async function main({
   // risco de nunca ser escrita: `sair(0)` mata o processo, e uma promise
   // pendente não sobrevive a `process.exit()`.
   if (historiador) await historiador.fechar()
+  // G.25 §9 (R4d) — ver o comentário de `acrescentarCaudaDaSessao`, acima:
+  // depois do `historiador.fechar()` (que pode ter emitido
+  // `historiador-escreveu`/`historiador-erro` nesse meio-tempo) é o ÚLTIMO
+  // ponto para completar o `sessao.jsonl` arquivado antes de `sair(0)`.
+  acrescentarCaudaDaSessao()
   sair(0)
 }

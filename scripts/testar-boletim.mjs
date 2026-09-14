@@ -29,8 +29,9 @@
  *
  * Rode com `npm run test:boletim`.
  */
+import { execFileSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -39,14 +40,14 @@ const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 const dir = mkdtempSync(join(DIST_TESTE, 'boletim-'))
 
-function bundlar(entrada, nome) {
+function bundlar(entrada, nome, externos = []) {
   const outfile = join(dir, `${nome}.mjs`)
   buildSync({
     entryPoints: [entrada],
     bundle: true,
     format: 'esm',
     platform: 'node',
-    external: EXTERNOS_DE_TESTE,
+    external: [...externos, ...EXTERNOS_DE_TESTE],
     outfile,
     logLevel: 'error'
   })
@@ -55,6 +56,13 @@ function bundlar(entrada, nome) {
 
 const { AtividadeService } = await import(
   pathToFileURL(bundlar('src/main/atividades.ts', 'atividades')).href
+)
+// G.25 §9 (R4d, item 6) — `verificarProducaoAoConcluir` mora em arquiteta.ts,
+// não em atividades.ts: é ELA que mede a linha curta do boletim
+// (`producao`), a partir do que `concluir_atividade` recebe/valida. Bundle à
+// parte, mesmo molde de `scripts/testar-review-fundo.mjs`.
+const { verificarProducaoAoConcluir } = await import(
+  pathToFileURL(bundlar('src/main/arquiteta.ts', 'arquiteta', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
 
 let falhas = 0
@@ -265,6 +273,107 @@ console.log('\n5. "nada" é resposta legítima para nao_confirmado')
   const r = svc.concluir('Resultado com conteúdo suficiente.', 'Nada a commitar.', 'nada')
   ok(r.ok, `"nada" passa a trava: ${r.mensagem.slice(0, 50)}…`)
   ok(r.boletim?.naoConfirmado === 'nada', `a linha "não confirmei" vira "nada", veio "${r.boletim?.naoConfirmado}"`)
+}
+
+// =============================================================================
+console.log('\n6. boletim.producao (G.25 §9, R4d, item 6) — a linha curta que não some do aviso')
+// =============================================================================
+{
+  function git(pasta, args) {
+    return execFileSync('git', args, { cwd: pasta, encoding: 'utf8' }).trim()
+  }
+
+  // "origin" de verdade (não um caminho inventado) — `verificarProducaoAoConcluir`
+  // roda `git fetch origin <base>` e precisa de um remoto que responda. BARE
+  // (sem árvore de trabalho): um `origin` normal recusa `push` na branch que
+  // está checked out nele — bare não tem essa branch "aberta" nunca.
+  const origem = mkdtempSync(join(dir, 'origin-'))
+  git(origem, ['init', '-q', '--bare', '-b', 'main'])
+
+  const pastaProjeto = mkdtempSync(join(dir, 'clone-'))
+  git(dir, ['clone', '-q', origem, pastaProjeto])
+  git(pastaProjeto, ['config', 'user.email', 'teste@mikoshi.local'])
+  git(pastaProjeto, ['config', 'user.name', 'Teste'])
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\n', 'utf8')
+  git(pastaProjeto, ['add', '.'])
+  git(pastaProjeto, ['commit', '-q', '-m', 'inicial'])
+  git(pastaProjeto, ['push', '-q', 'origin', 'main'])
+  mkdirSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true })
+  writeFileSync(
+    join(pastaProjeto, '.IA', 'environment', 'ambientes.json'),
+    JSON.stringify({ producao: { host: 'x', pasta: '/x', branchBase: 'main' } }),
+    'utf8'
+  )
+
+  git(pastaProjeto, ['checkout', '-q', '-b', 'atividade/corrige-x'])
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nlinha nova\n', 'utf8')
+  git(pastaProjeto, ['add', '.'])
+  git(pastaProjeto, ['commit', '-q', '-m', 'corrige x'])
+  git(pastaProjeto, ['checkout', '-q', 'main'])
+  // SQUASH, não `--no-ff`: um merge de verdade deixaria a branch como
+  // ANCESTRAL de origin/main depois do push, e `verificarProducaoAoConcluir`
+  // mede "o que a branch mudou desde a BASE" com `merge-base(origin/base,
+  // branch)` — se a branch já é ancestral, o merge-base é ela mesma e o
+  // diff dá vazio ("nada a publicar", o caso 6b). Squash é o caso que o
+  // comentário da função cita explicitamente ("funciona para squash, onde o
+  // commit da branch nunca vira ancestral") — main ganha um commit NOVO com
+  // o mesmo conteúdo, sem link de ancestralidade com a branch.
+  git(pastaProjeto, ['merge', '-q', '--squash', 'atividade/corrige-x'])
+  git(pastaProjeto, ['commit', '-q', '-m', 'squash merge da atividade'])
+  const shaDoMerge = git(pastaProjeto, ['rev-parse', 'HEAD'])
+  git(pastaProjeto, ['push', '-q', 'origin', 'main'])
+
+  const atividadeFake = { branch: 'atividade/corrige-x', ambiente: 'producao' }
+  const optsSemVercel = {
+    projeto: { apelido: 'teste', pasta: pastaProjeto },
+    integracoes: {
+      politica: { deploy: 'autonomo', integracoes: { vercel: { nivel: 'nenhum' } } },
+      ferramentasVercel: [],
+      publicarBranch: true,
+      caminhoContaEnv: join(dir, 'inexistente.env')
+    }
+  }
+
+  const r = await verificarProducaoAoConcluir(
+    optsSemVercel,
+    atividadeFake,
+    { pr: '42', merge: shaDoMerge, deploys: 'nenhuma plataforma configurada' },
+    undefined
+  )
+  ok(r.ok === true, `verificarProducaoAoConcluir confere o merge de verdade: ${r.ok ? 'ok' : r.mensagem}`)
+  if (r.ok) {
+    ok(r.bloco.includes('**Produção:**'), 'o bloco prosa (para o historico.md) continua existindo')
+    ok(!!r.linha, 'a LINHA curta (para o boletim) existe quando a produção foi verificada')
+    ok(
+      r.linha === `PR 42 · merge \`${shaDoMerge.slice(0, 7)}\` em main`,
+      `linha no formato "PR #N · merge <hash> em <base>", veio "${r.linha}"`
+    )
+    // A linha cabe INTEIRA bem abaixo do teto de truncamento do aviso (1600) —
+    // é exatamente por isso que ela existe: nunca corta.
+    ok(r.linha.length < 100, `a linha é curta o bastante para nunca ser cortada, veio ${r.linha.length} chars`)
+  }
+
+  console.log('\n6b. sem "producao" (deploy não autônomo): sem bloco nem linha, concluir() passa normal')
+  const optsDeployJean = { ...optsSemVercel, integracoes: { ...optsSemVercel.integracoes, politica: { deploy: 'jean', integracoes: { vercel: { nivel: 'nenhum' } } } } }
+  const rJean = await verificarProducaoAoConcluir(optsDeployJean, atividadeFake, undefined, undefined)
+  ok(rJean.ok === true && rJean.bloco === '' && !rJean.linha, 'deploy "jean" (não autônomo): sem bloco, sem linha — nada muda')
+
+  console.log('\n6c. sem_producao_motivo preenchido: bloco existe (a autocrítica), mas SEM linha (não foi para produção)')
+  git(pastaProjeto, ['checkout', '-q', '-b', 'atividade/segura'])
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nlinha nova\noutra mudança\n', 'utf8')
+  git(pastaProjeto, ['add', '.'])
+  git(pastaProjeto, ['commit', '-q', '-m', 'outra mudança, ainda não publicada'])
+  const rSegura = await verificarProducaoAoConcluir(
+    optsSemVercel,
+    { branch: 'atividade/segura', ambiente: 'producao' },
+    undefined,
+    'o Jean pediu para segurar até amanhã'
+  )
+  ok(rSegura.ok === true, `sem_producao_motivo: conclui mesmo assim (${rSegura.ok ? 'ok' : rSegura.mensagem})`)
+  if (rSegura.ok) {
+    ok(rSegura.bloco.includes('NÃO foi para produção'), 'o bloco prosa registra que NÃO foi para produção')
+    ok(!rSegura.linha, 'sem linha no boletim — não houve produção de verdade para resumir')
+  }
 }
 
 rmSync(dir, { recursive: true, force: true })

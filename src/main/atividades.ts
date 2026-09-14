@@ -898,6 +898,27 @@ export class AtividadeService {
   }
 
   /**
+   * G.25 §9 (R4d, item 7) — `true` se a atividade ATIVA já teve um review
+   * FINAL gravado alguma vez (`registrarReview('final', ...)` já rodou pelo
+   * menos uma vez). Usado por `revisar_mudanca` (`arquiteta.ts`) para decidir
+   * se o PRÓXIMO final pode virar SÍNTESE — só faz sentido a partir do
+   * SEGUNDO final da mesma atividade (o achado do ctrle2: 2 fases → final →
+   * achado de doc → fase de 1 linha → final INTEIRO de novo). Mesmo
+   * marcador que `registrarReview` já usa para não duplicar o bloco —
+   * `false` sem atividade ativa ou sem `REVIEW.md` ainda.
+   */
+  temReviewFinal(): boolean {
+    const a = this.obterAtiva()
+    if (!a) return false
+    const caminho = join(a.pasta, ARQUIVO_REVIEW)
+    try {
+      return existsSync(caminho) && readFileSync(caminho, 'utf8').includes(`<!-- ${MARCADOR_REVIEW_FINAL} -->`)
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * Insere `secao` (uma seção de review de FASE) imediatamente ANTES do
    * bloco marcado do review final, quando ele já existe — senão só
    * acrescenta no fim, igual a `apendar`. É o que garante a ordem do §13:

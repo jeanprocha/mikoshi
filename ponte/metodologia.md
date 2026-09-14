@@ -294,6 +294,8 @@ O que procurar, nesta ordem:
 
 Termine com um veredito curto em português: o que está certo, o que é achado (cada um com arquivo e linha), **por onde você viu** (diff, ou o que usou quando não havia diff) e o que você não conseguiu verificar.
 
+**Veredito até 1.500 caracteres:** achados em lista, cada um `arquivo:linha — o que está errado — por que importa`, uma linha de "como olhei" e uma de "não consegui verificar". Não narre como revisou nem repita o diff (G.25 §9: 5.800 caracteres de veredito custaram mais que o review em si).
+
 ### Quando o git não mostra a mudança
 
 Acontece por desenho, não por avaria: a `.IA/` de todo projeto está no `.git/info/exclude`, e outras pastas podem estar. Nesses casos `git status --short` e `git diff` voltam **vazios** — e o review continua sendo devido. Duas obrigações, e a segunda pesa mais que a primeira:

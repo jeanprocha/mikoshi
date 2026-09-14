@@ -271,6 +271,17 @@ export type Boletim = {
   naoConfirmado: string
   /** "Custo e tempo": "US$ total (fases X + condução Y) em HH:MM". */
   custoTempo: string
+  /**
+   * G.25 §9 (R4d, item 6) — a QUINTA linha, opcional: só existe quando
+   * `verificarProducaoAoConcluir` (`arquiteta.ts`) mediu uma publicação de
+   * verdade em produção (projeto de deploy autônomo, `concluir_atividade`
+   * recebeu `producao` e a ferramenta CONFERIU no git/Vercel). Uma linha:
+   * "PR #N · merge `<hash>` em `<base>` · Vercel READY". Achado do ctrle2
+   * (2026-09-14): o bloco Produção em prosa só ficava no `historico.md` —
+   * `truncarNaFrase` cortava o texto do aviso antes de chegar nele; esta
+   * linha CURTA nunca trunca.
+   */
+  producao?: string
 }
 
 export type EventoDaLinhaDoTempo =

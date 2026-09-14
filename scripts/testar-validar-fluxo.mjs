@@ -57,17 +57,21 @@ import {
   caracteresGeradosPelaArquiteta,
   checarBacklogNaVps,
   checarEsperar,
+  cicloDeReviewMs,
+  completarSessaoComPonteViva,
   decomporSessaoG25,
   desvioRelogioMsDoLog,
   estatisticasVeredito,
   filtrarLinhaDoTempo,
   formatarPlacarG25,
   formatarRelatorio,
+  modeloPosGateDaSessao,
   montarPlacarG25,
   montarTabela,
   ordenarSessaoPorEm,
   parseJsonlSolto,
-  parseTs
+  parseTs,
+  sessaoNasceuEmSonnet
 } from './validar-fluxo.mjs'
 
 let falhou = 0
@@ -1050,6 +1054,137 @@ verificar('montarPlacarG25 sem sessao.jsonl e sem atividade.json sai "– sem da
 
 verificar('buscarFontesDoPlacarG25NaVps recusa sem slug antes de tentar SSH (mesma régua de checarBacklogNaVps)', () => {
   assert(buscarFontesDoPlacarG25NaVps(null, 'laboratorio') === null, 'sem slug deveria devolver null direto')
+})
+
+// ---------------------------------------------------------------------------
+// G.25 §9 (R4d) — item 3: "nasceu em sonnet", cauda da ponte viva, e o
+// "ciclo de review".
+// ---------------------------------------------------------------------------
+
+verificar('sessaoNasceuEmSonnet: true quando o evento sessao já chega em claude-sonnet-5', () => {
+  const eventos = [{ event: 'sessao', sessionId: 's1', modelo: 'claude-sonnet-5', em: emG25(0) }]
+  assert(sessaoNasceuEmSonnet(eventos) === true, 'deveria reconhecer nascimento em sonnet')
+  assert(
+    sessaoNasceuEmSonnet([{ event: 'sessao', sessionId: 's1', modelo: 'claude-opus-4-5', em: emG25(0) }]) === false,
+    'sessão nascida em opus não deveria bater'
+  )
+  assert(sessaoNasceuEmSonnet([]) === false, 'sem evento sessao nenhum, false')
+})
+
+verificar('montarPlacarG25 — "modelo pós-gate": ✓ com "nasceu em sonnet" quando falta o evento modelo{motivo:pos-gate} MAS a sessão já nasceu em sonnet (modo exec-plan)', () => {
+  const eventos = [
+    { event: 'sessao', sessionId: 'sx', modelo: 'claude-sonnet-5', em: emG25(0) },
+    { event: 'turno-fim', sessionId: 'sx', custoUsd: 0.01, em: emG25(5) }
+  ]
+  assert(modeloPosGateDaSessao(eventos) === null, 'fixture não tem evento modelo{motivo:pos-gate} de propósito')
+  const linhas = montarPlacarG25({ eventosSessao: eventos, atividadeJson: null, historicoMd: null, arquivosFases: [] })
+  const linha = linhas.find((l) => l.nome === 'modelo pós-gate')
+  assert(linha.ok === true, `esperava ✓ (nasceu em sonnet), veio ${JSON.stringify(linha)}`)
+  assert(linha.detalhe.includes('nasceu em sonnet'), `detalhe deveria citar "nasceu em sonnet", veio "${linha.detalhe}"`)
+})
+
+verificar('completarSessaoComPonteViva: sessao.jsonl arquivado que JÁ termina em processo-fim não muda', () => {
+  const arquivados = [
+    { event: 'sessao', sessionId: 's1', em: emG25(0) },
+    { event: 'processo-fim', code: 0, em: emG25(10) }
+  ]
+  const resultado = completarSessaoComPonteViva(arquivados, [{ event: 'sessao', sessionId: 's1', em: emG25(0) }])
+  assert(resultado === arquivados, 'já tem processo-fim — deveria devolver o MESMO array, sem tocar')
+})
+
+verificar('completarSessaoComPonteViva: arquivado parado no meio (sem processo-fim) ganha a cauda do jsonl vivo, da MESMA sessão', () => {
+  const arquivados = [
+    { event: 'sessao', sessionId: 's1', em: emG25(0) }
+    // parou aqui — sem aviso, turno-fim nem processo-fim (arquivarPasta correu ANTES deles)
+  ]
+  const vivo = [
+    { event: 'sessao', sessionId: 's1', em: emG25(0) },
+    { event: 'aviso', tipo: 'concluida', boletim: { custoTempo: 'US$ 0,01 em 1min' }, em: emG25(5) },
+    { event: 'turno-fim', sessionId: 's1', custoUsd: 0.01, em: emG25(6) },
+    { event: 'processo-fim', code: 0, em: emG25(7) }
+  ]
+  const completo = completarSessaoComPonteViva(arquivados, vivo)
+  assert(completo.length === 4, `esperava 4 eventos (1 arquivado + 3 novos), veio ${completo.length}`)
+  assert(completo.some((e) => e.event === 'turno-fim'), 'deveria ter ganhado o turno-fim')
+  assert(completo.some((e) => e.event === 'processo-fim'), 'deveria ter ganhado o processo-fim')
+})
+
+verificar('completarSessaoComPonteViva: NÃO vaza eventos de uma atividade SEGUINTE que já escreveu na mesma chave (sessionId diferente)', () => {
+  const arquivados = [{ event: 'sessao', sessionId: 'atividade-velha', em: emG25(0) }]
+  const vivo = [
+    { event: 'sessao', sessionId: 'atividade-velha', em: emG25(0) },
+    { event: 'turno-fim', sessionId: 'atividade-velha', custoUsd: 0.01, em: emG25(5) },
+    { event: 'processo-fim', code: 0, em: emG25(6) },
+    // A atividade SEGUINTE já começou a escrever na mesma chave por projeto.
+    { event: 'sessao', sessionId: 'atividade-nova', em: emG25(20) },
+    { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__iniciar_atividade', input: {}, em: emG25(21) }
+  ]
+  const completo = completarSessaoComPonteViva(arquivados, vivo)
+  assert(
+    !completo.some((e) => e.sessionId === 'atividade-nova' || e.input?.numero !== undefined),
+    'não deveria ter pego nada da atividade seguinte'
+  )
+  assert(completo.some((e) => e.event === 'turno-fim'), 'deveria ter pego o turno-fim da atividade certa')
+})
+
+verificar('completarSessaoComPonteViva: sem sessionId no arquivado, ou sem jsonl vivo, devolve o arquivado sem mudar', () => {
+  const semSessionId = [{ event: 'aviso', tipo: 'concluida', em: emG25(0) }]
+  assert(completarSessaoComPonteViva(semSessionId, [{ event: 'sessao', em: emG25(0) }]) === semSessionId)
+  const comSessionId = [{ event: 'sessao', sessionId: 's1', em: emG25(0) }]
+  assert(completarSessaoComPonteViva(comSessionId, []) === comSessionId, 'sem jsonl vivo, devolve o arquivado')
+  assert(completarSessaoComPonteViva([], [{ event: 'sessao', em: emG25(0) }]).length === 0, 'sem arquivado, [] fica []')
+})
+
+verificar('cicloDeReviewMs: do fim da última fase NUMERADA até o boletim de conclusão', () => {
+  const eventos = ordenarSessaoPorEm([
+    { event: 'sessao', sessionId: 's1', em: emG25(0) },
+    { event: 'fase-fim', fase: 1, em: emG25(10) },
+    { event: 'fase-fim', fase: 2, em: emG25(40) }, // a ÚLTIMA fase numerada — o ciclo começa aqui
+    { event: 'fase-fim', em: emG25(80) }, // review de fase/final, SEM `fase` — não conta como "fase do plano"
+    { event: 'aviso', tipo: 'concluida', boletim: { custoTempo: 'x' }, em: emG25(400) }
+  ])
+  const ms = cicloDeReviewMs(eventos)
+  assert(ms === (400 - 40) * 1000, `esperava ${(400 - 40) * 1000}ms, veio ${ms}`)
+})
+
+verificar('cicloDeReviewMs: sem boletim, cai para o ferramenta-inicio de concluir_atividade/cancelar_atividade', () => {
+  const eventos = ordenarSessaoPorEm([
+    { event: 'fase-fim', fase: 1, em: emG25(10) },
+    { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__cancelar_atividade', input: {}, em: emG25(70) }
+  ])
+  assert(cicloDeReviewMs(eventos) === 60000, `esperava 60000ms, veio ${cicloDeReviewMs(eventos)}`)
+})
+
+verificar('cicloDeReviewMs: null sem fase numerada fechada, ou sem conclusão nesta sessão', () => {
+  assert(cicloDeReviewMs(ordenarSessaoPorEm([{ event: 'sessao', em: emG25(0) }])) === null, 'sem fase-fim numerado')
+  assert(
+    cicloDeReviewMs(ordenarSessaoPorEm([{ event: 'fase-fim', fase: 1, em: emG25(10) }])) === null,
+    'sem conclusão nesta sessão'
+  )
+})
+
+verificar('montarPlacarG25 — linha nova "ciclo de review": ✓ abaixo de 6min, ✗ acima, com a fixture G.25', () => {
+  const fontes = {
+    origemSessao: 'backlog',
+    eventosSessao: parseJsonlSolto(SESSAO_JSONL_TEXTO_G25),
+    atividadeJson: ATIVIDADE_JSON_G25,
+    historicoMd: HISTORICO_MD_G25,
+    arquivosFases: ['review-1.md', 'fase-1.diff']
+  }
+  const linhas = montarPlacarG25(fontes)
+  const linha = linhas.find((l) => l.nome === 'ciclo de review')
+  assert(linha, 'esperava a linha "ciclo de review" no placar')
+  // Fixture: última fase numerada fecha em emG25(40), boletim em emG25(76) — 36s, bem abaixo de 6min.
+  assert(linha.ok === true, `esperava ✓ (36s « 6min), veio ${JSON.stringify(linha)}`)
+  assert(linha.detalhe.includes('min'), 'detalhe deveria trazer os minutos')
+
+  // Acima do alvo: empurra o boletim para 10 minutos depois da última fase.
+  const eventosLentos = ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25)).map((e) =>
+    e.event === 'aviso' ? { ...e, em: new Date(Date.parse(e.em) + 10 * 60_000).toISOString() } : e
+  )
+  const linhasLentas = montarPlacarG25({ ...fontes, eventosSessao: eventosLentos })
+  const linhaLenta = linhasLentas.find((l) => l.nome === 'ciclo de review')
+  assert(linhaLenta.ok === false, `esperava ✗ (>6min), veio ${JSON.stringify(linhaLenta)}`)
 })
 
 // ---------------------------------------------------------------------------

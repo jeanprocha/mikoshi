@@ -192,7 +192,11 @@ function BoletimDeEntrega({
     ['pronto', boletim.pronto],
     ['do plano', boletim.doPlano],
     ['não confirmei', boletim.naoConfirmado],
-    ['custo e tempo', boletim.custoTempo]
+    ['custo e tempo', boletim.custoTempo],
+    // G.25 §9 (R4d, item 6): a QUINTA linha, só quando existe (projeto de
+    // deploy autônomo com produção verificada nesta conclusão) — achado do
+    // ctrle2: antes disso a única prova sobrevivia no historico.md.
+    ...(boletim.producao ? ([['produção', boletim.producao]] as Array<[string, string]>) : [])
   ]
   return (
     <div className="mk-linha-tempo-detalhe mk-linha-tempo-boletim">

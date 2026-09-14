@@ -249,6 +249,10 @@ export class TelegramService {
     const titulo = boletim.titulo ? ` — ${boletim.titulo}` : ''
     const texto =
       `📦 ${boletim.apelido}${titulo}\n\n` +
+      // G.25 §9 (R4d, item 6): Produção vai PRIMEIRO, quando existe — a
+      // mesma régua do texto do aviso (arquiteta.ts): a prova de que foi
+      // para produção não pode ficar atrás de nada que possa cortar.
+      (boletim.producao ? `Produção: ${boletim.producao}\n` : '') +
       `Pronto: ${boletim.pronto}\n` +
       `Do plano: ${boletim.doPlano}\n` +
       `Não confirmei: ${boletim.naoConfirmado}\n` +

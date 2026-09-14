@@ -77,7 +77,7 @@ const bundle = process.env.ARQUITETA_BUNDLE
 if (!bundle) {
   execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 }
-const { criarRevisorDeFundo, extrairAchados, arquivosTocadosEntreSnapshots } = await import(
+const { criarRevisorDeFundo, extrairAchados, arquivosTocadosEntreSnapshots, podeSintetizarFinal } = await import(
   pathToFileURL(join(process.cwd(), bundle ?? 'ponte/arquiteta.bundle.mjs')).href
 )
 const { AtividadeService } = await import(pathToFileURL(bundlarAtividades()).href)
@@ -246,6 +246,8 @@ await verificar('(3) fase com mudança real dispara UMA sessão em claude-sonnet
   assert(chamadas[0].somenteLeitura === true, 'a sessão do revisor deveria ser somenteLeitura')
   assert(chamadas[0].sessaoAnterior === null, 'a sessão do revisor deveria ser sempre NOVA (sessaoAnterior null)')
   assert(chamadas[0].pedido.includes('a.txt'), 'o pedido deveria citar o arquivo tocado')
+  // G.25 §9 (R4d, item 5): o teto do revisor repetido no PEDIDO em si, não só no contrato.
+  assert(chamadas[0].pedido.includes('1.500 caracteres'), 'o pedido do parcial deveria repetir o teto de 1.500 caracteres')
 
   const pastaFases = join(pastaAtividade, 'fases')
   const diff1 = join(pastaFases, 'fase-1.diff')
@@ -310,7 +312,11 @@ await verificar('(6) fila SERIAL: duas fases disparadas sem esperar uma pela out
   writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\nfase 2\n', 'utf8')
   revisor.aoFaseOk(2) // disparada em seguida, ainda com a 1 rodando (atraso de 60ms no dublê)
 
-  await revisor.aguardarPendentes(15_000)
+  // G.25 §9 (R4d, item 4): `aguardarPendentes` agora CANCELA o que ainda não
+  // começou (é o comportamento do FINAL, caso (9) mais abaixo) — não serve
+  // mais como "espera a fila esvaziar" genérico. Este caso prova serialização
+  // pura, então espera de verdade (folga generosa sobre os 2×60ms do dublê).
+  await esperar(300)
   assert(chamadas.length === 2, `esperava 2 chamadas ao revisor, veio ${chamadas.length}`)
   assert(
     JSON.stringify(ordem) === JSON.stringify(['inicio', 'fim', 'inicio', 'fim']),
@@ -359,6 +365,97 @@ await verificar('(8) aguardarPendentes(timeoutMs): teto curto devolve false sem 
   const completouDepois = await revisor.aguardarPendentes(5_000)
   assert(completouDepois === true, 'com folga, a segunda espera deveria ver a fila esvaziada')
 })
+
+// --- G.25 §9 (R4d) — item 4: cancelamento; item 7: síntese do final ---
+
+await verificar(
+  '(9) aguardarPendentes CANCELA fases enfileiradas que ainda não começaram (review-fundo estado "coberto"), sem chamar o revisor nelas — e a fila continua funcionando depois',
+  async () => {
+    const { pastaProjeto, opts, atividades, eventos } = montarCenario()
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\n', 'utf8')
+    const { rodar, chamadas } = rodarDublê(() => 'sem achados', { atraso: 200 })
+    const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+
+    revisor.aoFaseOk(1) // começa a rodar (atraso de 200ms no dublê)
+    revisor.aoFaseOk(2) // enfileirada — a 1 ainda está rodando
+    revisor.aoFaseOk(3) // idem
+
+    // Cancela 2 e 3 (ainda na fila), espera só pela 1 (teto generoso).
+    const completou = await revisor.aguardarPendentes(2_000)
+    assert(completou === true, 'a única em andamento (fase 1) deveria terminar dentro do teto generoso')
+    assert(chamadas.length === 1, `só a fase 1 deveria ter chamado o revisor, veio ${chamadas.length}`)
+    assert(
+      eventos.some((e) => e.event === 'review-fundo' && e.fase === 2 && e.estado === 'coberto'),
+      'esperava review-fundo fase 2 estado "coberto"'
+    )
+    assert(
+      eventos.some((e) => e.event === 'review-fundo' && e.fase === 3 && e.estado === 'coberto'),
+      'esperava review-fundo fase 3 estado "coberto"'
+    )
+
+    // Depois da cancelação, uma fase NOVA ainda roda normalmente — a fila não travou.
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\nfase 4\n', 'utf8')
+    revisor.aoFaseOk(4)
+    await revisor.aguardarPendentes(2_000)
+    assert(chamadas.length === 2, 'a fase 4, enfileirada depois da cancelação, deveria ter rodado normalmente')
+  }
+)
+
+await verificar(
+  '(10) podeSintetizarFinal (puro): true só quando toda fase desde o último final concluiu/ficou sem-mudança e nenhum achado de gravidade alta',
+  () => {
+    assert(podeSintetizarFinal([], false) === true, 'sem fase nenhuma desde o último final — nada novo, sintetiza')
+    assert(podeSintetizarFinal(['concluido', 'sem-mudanca'], false) === true, 'todas cobertas, sem achado alto — sintetiza')
+    assert(podeSintetizarFinal(['concluido', 'erro'], false) === false, 'uma fase com erro bloqueia a síntese')
+    assert(podeSintetizarFinal(['concluido', 'coberto'], false) === false, 'uma fase cancelada ("coberto") bloqueia a síntese')
+    assert(podeSintetizarFinal(['concluido'], true) === false, 'achado de gravidade alta bloqueia mesmo com tudo concluído')
+  }
+)
+
+await verificar(
+  '(11) estadoDesdeUltimoFinal/marcarFinalConcluido: acumula o resultado de cada fase e reseta quando o final termina',
+  async () => {
+    const { pastaProjeto, opts, atividades } = montarCenario()
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\n', 'utf8')
+    const { rodar } = rodarDublê(() => '- a.txt:1 achado normal')
+    const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+
+    revisor.aoFaseOk(1)
+    await revisor.aguardarPendentes(5_000)
+    let estado = revisor.estadoDesdeUltimoFinal()
+    assert(
+      JSON.stringify(estado.resultados) === JSON.stringify(['concluido']),
+      `esperava ['concluido'], veio ${JSON.stringify(estado.resultados)}`
+    )
+    assert(estado.achadosAltaGravidade === false, 'achado sem palavra de gravidade alta não deveria marcar achadosAltaGravidade')
+
+    // Fase SEM mudança de código conta como 'sem-mudanca' — não bloqueia a síntese.
+    revisor.aoFaseOk(2)
+    await revisor.aguardarPendentes(5_000)
+    estado = revisor.estadoDesdeUltimoFinal()
+    assert(
+      estado.resultados.includes('sem-mudanca'),
+      `esperava incluir 'sem-mudanca', veio ${JSON.stringify(estado.resultados)}`
+    )
+
+    revisor.marcarFinalConcluido()
+    estado = revisor.estadoDesdeUltimoFinal()
+    assert(estado.resultados.length === 0, 'depois de marcarFinalConcluido, a fronteira deveria estar zerada')
+  }
+)
+
+await verificar(
+  '(12) estadoDesdeUltimoFinal: achadosAltaGravidade true quando o achado da fase usa palavra de gravidade alta ("crítico"/"bloqueante"/"grave")',
+  async () => {
+    const { pastaProjeto, opts, atividades } = montarCenario()
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase crítica\n', 'utf8')
+    const { rodar } = rodarDublê(() => '- a.txt:1 isto é crítico e bloqueia o merge')
+    const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+    revisor.aoFaseOk(1)
+    await revisor.aguardarPendentes(5_000)
+    assert(revisor.estadoDesdeUltimoFinal().achadosAltaGravidade === true, 'deveria ter detectado gravidade alta')
+  }
+)
 
 console.log(
   falhou
