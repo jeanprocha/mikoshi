@@ -90,6 +90,16 @@ Pedido do Jean (2026-09-13): "pesquise soluções modernas para cada ponto; o ob
 
 **Decisão 5 para o Jean:** a trilha de fundo é um processo novo na VPS (o historiador). Aceita um processo a mais por atividade, ou prefere que o historiador rode dentro da própria ponte, ao fim de cada fase, numa chamada Haiku sem bloquear?
 
+## 8. Execução (rodada 4 do G.24, 2026-09-14)
+
+O Jean mandou executar com as recomendações. Decisões assumidas: (1) condução em Sonnet 5 depois do gate, Opus no plano e no review final; (2) limites: veredito de `marcar_fase` até 200 caracteres mais o arquivo de evidência, `motivo` de `acrescentar_fase` até 300, `instrucao` até 800, história até 3.000 escrita uma vez; (3) ferramenta `consolidar`; (4) `executar_fase` roda o `teste` da fase e devolve a saída; (5) historiador dentro da ponte, chamada Haiku sem bloquear ao fim de cada fase e na conclusão.
+
+| Agente | Alavancas | Território |
+|---|---|---|
+| R4a | 2 (Sonnet após o gate), historiador (§7 trilha de fundo), reaproveitar a sessão do executor | `ponte/ponte-arquiteta.mjs`, `ponte/historiador.mjs` (novo), `ponte/ponte-trabalho.mjs`, testes da ponte |
+| R4b | 1 (limites), 3 (`consolidar`), 5 (recusa reparadora), 6 (teste na `executar_fase`), metodologia itens 4, 6 e 7 | `src/main/arquiteta.ts`, `src/main/atividades.ts`, `ponte/metodologia.md`, testes da arquiteta |
+| R4c (depois) | revisor de fase em segundo plano | os dois lados, com R4a e R4b fechados |
+
 ## 5. Status
 
 - Medição feita em 2026-09-13, sem alteração de código. Pesquisa (§6) e desenho de duas trilhas (§7) no mesmo dia.
