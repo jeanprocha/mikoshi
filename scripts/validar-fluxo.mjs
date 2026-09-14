@@ -15,6 +15,15 @@
  *   (b) a lista de "esperar" do G.16 §2 com ✓/✗ derivada dos eventos;
  *   (c) opcionalmente (`--vps`), uma checagem só-leitura na VPS da pasta
  *       `~/backlog/<slug>` (`ls`/`cat`/`git log -1` — nunca `node testar.mjs`).
+ *   (d) também sob `--vps`: o PLACAR G.25 (docs/G25-LENTIDAO-DA-ARQUITETA.md
+ *       §1, §8) — as mesmas medidas que provaram os 32,7 minutos originais,
+ *       recalculadas contra `~/backlog/<slug>/sessao.jsonl` (cai para
+ *       `~/atividades/<slug>/sessao.jsonl` se a atividade ainda estiver
+ *       aberta, e para `~/mikoshi-ponte/sessoes/arq-<apelido>.jsonl` se
+ *       nenhum dos dois existir), `atividade.json`, `historico.md` e
+ *       `fases/` — sempre só leitura. Fonte ausente vira "– sem dado", nunca
+ *       ✗: um log de antes de uma medida existir (ex.: `teste-da-fase`, item
+ *       1 deste mesmo pacote de mudanças) não é um placar reprovado.
  *
  * Os 13 saltos e o evento que cada um usa (existente, enriquecido, ou novo —
  * ver o comentário completo em cada arquivo tocado):
@@ -646,6 +655,522 @@ export function checarBacklogNaVps(slug, host = HOST_PADRAO) {
 }
 
 // ---------------------------------------------------------------------------
+// (d) --vps: o placar G.25 (docs/G25-LENTIDAO-DA-ARQUITETA.md §1, §8) — só
+// leitura, mesma régua de checarBacklogNaVps: ls/cat, nunca node testar.mjs.
+// Tudo abaixo até `buscarFontesDoPlacarG25NaVps` é PURO — recebe dados já
+// lidos (de SSH ou de fixture sintética) e não sabe de rede nenhuma, para o
+// teste seco (`testar-validar-fluxo.mjs`) provar as contas sem SSH.
+// ---------------------------------------------------------------------------
+
+/**
+ * Cada linha do `sessao.jsonl` (`ponte-arquiteta.mjs` `enviar`, `arquiteta.ts`
+ * `opts.emitir`) é JSON solto carimbado com `em` (ISO, `new Date().
+ * toISOString()`) — DIFERENTE do `ts` "AAAA-MM-DD HH:MM:SS" do AuditLog do
+ * Windows que `lerEventos`/`parseTs` (acima) entendem. `\r` sobra quando o
+ * arquivo atravessa Windows↔VPS — cortado antes do parse, mesma régua de
+ * `lerEventos` para linha corrompida (ignora, não derruba o script).
+ */
+export function parseJsonlSolto(conteudo) {
+  if (typeof conteudo !== 'string') return []
+  const eventos = []
+  for (const linhaCrua of conteudo.split('\n')) {
+    const linha = linhaCrua.replace(/\r$/, '').trim()
+    if (!linha) continue
+    try {
+      eventos.push(JSON.parse(linha))
+    } catch {
+      // linha corrompida — ignora, mesma régua de lerEventos
+    }
+  }
+  return eventos
+}
+
+/** `eventos` do `sessao.jsonl`, carimbados com `_t` (ms, de `em`) e ordenados. Evento sem `em` parseável fica de fora. */
+export function ordenarSessaoPorEm(eventos) {
+  return eventos
+    .map((e) => ({ ...e, _t: typeof e.em === 'string' ? Date.parse(e.em) : Number.NaN }))
+    .filter((e) => Number.isFinite(e._t))
+    .sort((a, b) => a._t - b._t)
+}
+
+const FERRAMENTAS_DE_EXECUTAR_FASE = new Set([
+  'mcp__arquiteta__executar_fase',
+  'mcp__arquiteta__executar_fases'
+])
+
+/**
+ * G.25 §1 — a MESMA máquina de estados que decompôs os 32,7 minutos:
+ * **executor** (`ferramenta-inicio` de `executar_fase`/`executar_fases` até
+ * o `fase-fim` CORRESPONDENTE) e **review** (`ferramenta-inicio` de
+ * `revisar_mudanca` até o `fase-fim` correspondente) — os dois usam
+ * `rodarExecutor` (`arquiteta.ts`) por baixo, que repassa CRU, para este
+ * mesmo canal, cada evento do processo-filho (inclusive o `ferramenta-
+ * inicio`/`ferramenta-fim` das ferramentas QUE ELE PRÓPRIO usa por dentro —
+ * é por isso que um review real mostra `Bash`/`Read` intercalados entre o
+ * `ferramenta-inicio` de `revisar_mudanca` e a volta: não é a Arquiteta
+ * retomando o turno, é o revisor trabalhando) — e traduz o `turno-fim` do
+ * filho para `fase-fim` sempre, mas SÓ carimba `fase: numero` quando
+ * `rodarExecutor` foi chamado com `extra.fase` (o caso de `executar_fase`;
+ * `revisar_mudanca` nunca passa `extra.fase`). Por isso o par certo é: um
+ * `fase-fim` COM `fase` fecha o executor que abriu por último; um `fase-fim`
+ * SEM `fase` fecha o review — nunca "o evento seguinte", que na prática é
+ * quase sempre uma ferramenta do PRÓPRIO revisor, não a volta da Arquiteta
+ * (medido contra o log real do laboratório: sem esta distinção, "review"
+ * dava 6s onde o G.25 §1 mediu 181s e 226s).
+ *
+ * **Espera pelo Jean**: `pergunta` até a `resposta` do MESMO `id`. **Condução**
+ * é o que sobra do tempo total depois de tirar os três. `eventos` já
+ * ordenados por `ordenarSessaoPorEm`.
+ */
+export function decomporSessaoG25(eventos) {
+  if (eventos.length < 2) {
+    return { totalMs: 0, executorMs: 0, reviewMs: 0, esperaMs: 0, conducaoMs: 0 }
+  }
+  const totalMs = eventos[eventos.length - 1]._t - eventos[0]._t
+
+  let executorMs = 0
+  let executorAbertoEm = null
+  let reviewMs = 0
+  let reviewAbertoEm = null
+  let esperaMs = 0
+  const perguntasAbertas = new Map()
+
+  for (const e of eventos) {
+    if (e.event === 'ferramenta-inicio' && FERRAMENTAS_DE_EXECUTAR_FASE.has(e.nome)) {
+      if (executorAbertoEm === null) executorAbertoEm = e._t
+    } else if (e.event === 'ferramenta-inicio' && e.nome === 'mcp__arquiteta__revisar_mudanca') {
+      if (reviewAbertoEm === null) reviewAbertoEm = e._t
+    } else if (e.event === 'fase-fim') {
+      if (typeof e.fase === 'number' && executorAbertoEm !== null) {
+        executorMs += e._t - executorAbertoEm
+        executorAbertoEm = null
+      } else if (typeof e.fase !== 'number' && reviewAbertoEm !== null) {
+        reviewMs += e._t - reviewAbertoEm
+        reviewAbertoEm = null
+      }
+    } else if (e.event === 'pergunta' && typeof e.id === 'string') {
+      perguntasAbertas.set(e.id, e._t)
+    } else if (e.event === 'resposta' && typeof e.id === 'string' && perguntasAbertas.has(e.id)) {
+      esperaMs += e._t - perguntasAbertas.get(e.id)
+      perguntasAbertas.delete(e.id)
+    }
+  }
+  const conducaoMs = Math.max(0, totalMs - executorMs - reviewMs - esperaMs)
+  return { totalMs, executorMs, reviewMs, esperaMs, conducaoMs }
+}
+
+/** Soma de `texto` (toda fala da Arquiteta neste canal) mais `JSON.stringify(input)` de cada `ferramenta-inicio` `mcp__arquiteta__*` — o "livro por atividade" do G.25 §2. */
+export function caracteresGeradosPelaArquiteta(eventos) {
+  let total = 0
+  for (const e of eventos) {
+    if (e.event === 'texto' && typeof e.texto === 'string') total += e.texto.length
+    if (
+      e.event === 'ferramenta-inicio' &&
+      typeof e.nome === 'string' &&
+      e.nome.startsWith('mcp__arquiteta__')
+    ) {
+      total += JSON.stringify(e.input ?? {}).length
+    }
+  }
+  return total
+}
+
+/** Tamanho (caracteres) do `evidencia` de cada `marcar_fase` — máximo e mediana, contra o `LIMITE_VEREDITO_FASE` (200) de `arquiteta.ts`. */
+export function estatisticasVeredito(eventos) {
+  const tamanhos = eventos
+    .filter((e) => e.event === 'ferramenta-inicio' && e.nome === 'mcp__arquiteta__marcar_fase')
+    .map((e) => String(e.input?.evidencia ?? '').length)
+  if (!tamanhos.length) return { n: 0, max: null, mediana: null }
+  return { n: tamanhos.length, max: Math.max(...tamanhos), mediana: mediana(tamanhos) }
+}
+
+const REGEX_FASE_DE_EVIDENCIA_OU_COMMIT = /evid[êe]ncia|commit|consolid/i
+
+/** `atividade.json` → fases planejadas no gate (sem `acrescentadaEm`) vs. executadas (`estado !== 'pendente'`) e suas tentativas, mais a heurística "fase só para evidência/commit" (G.25 §8 alavanca 3 — deveria dar zero; virou a ferramenta `consolidar`). */
+export function analisarFasesDoPlano(atividadeJson) {
+  const fases = Array.isArray(atividadeJson?.fases) ? atividadeJson.fases : []
+  const planejadas = fases.filter((f) => !f.acrescentadaEm).length
+  const executadas = fases.filter((f) => f.estado && f.estado !== 'pendente')
+  const tentativas = executadas.reduce((soma, f) => soma + (Number(f.tentativa) || 1), 0)
+  const deEvidenciaOuCommit = fases.filter(
+    (f) =>
+      REGEX_FASE_DE_EVIDENCIA_OU_COMMIT.test(f.nome ?? '') ||
+      REGEX_FASE_DE_EVIDENCIA_OU_COMMIT.test(f.instrucao ?? '')
+  ).length
+  return {
+    totalFases: fases.length,
+    planejadas,
+    executadasNumero: executadas.length,
+    tentativas,
+    deEvidenciaOuCommit
+  }
+}
+
+/** `Set` com o número de cada fase que teve `teste-da-fase` com `comando` reconhecido (item 1 deste mesmo pacote — `arquiteta.ts`, `executar_fase`). */
+export function fasesComTesteReconhecido(eventos) {
+  const numeros = new Set()
+  for (const e of eventos) {
+    if (e.event === 'teste-da-fase' && e.comando) numeros.add(e.numero)
+  }
+  return numeros
+}
+
+/** Contagem de `historiador-escreveu` por `tipo` — `fase` é o que este placar compara contra "1 por fase". */
+export function contarHistoriador(eventos) {
+  const porTipo = {}
+  for (const e of eventos) {
+    if (e.event !== 'historiador-escreveu') continue
+    const t = e.tipo ?? '?'
+    porTipo[t] = (porTipo[t] ?? 0) + 1
+  }
+  return porTipo
+}
+
+/** `Set` com o número de cada fase que teve `review-fundo` `estado: 'concluido'`. */
+export function fasesComReviewDeFundoConcluido(eventos) {
+  const numeros = new Set()
+  for (const e of eventos) {
+    if (e.event === 'review-fundo' && e.estado === 'concluido') numeros.add(e.fase)
+  }
+  return numeros
+}
+
+/** Quantas vezes `revisar_mudanca` rodou com `tipo: 'final'`. */
+export function contarReviewFinal(eventos) {
+  return eventos.filter(
+    (e) =>
+      e.event === 'ferramenta-inicio' &&
+      e.nome === 'mcp__arquiteta__revisar_mudanca' &&
+      e.input?.tipo === 'final'
+  ).length
+}
+
+/** `true` se `consolidar` foi chamado alguma vez nesta sessão. */
+export function consolidarFoiChamado(eventos) {
+  return eventos.some((e) => e.event === 'ferramenta-inicio' && e.nome === 'mcp__arquiteta__consolidar')
+}
+
+/** O evento `modelo` com `motivo: 'pos-gate'`, ou `null`. */
+export function modeloPosGateDaSessao(eventos) {
+  return eventos.find((e) => e.event === 'modelo' && e.motivo === 'pos-gate') ?? null
+}
+
+/** O `aviso` de conclusão com `boletim`, ou `null`. */
+export function boletimDaSessao(eventos) {
+  return eventos.find((e) => e.event === 'aviso' && e.tipo === 'concluida' && e.boletim) ?? null
+}
+
+/** Soma de `custoUsd` de todo `turno-fim` da sessão — cruza com `custoConducaoUsd` do `atividade.json`. */
+export function somaTurnoFim(eventos) {
+  return eventos
+    .filter((e) => e.event === 'turno-fim' && typeof e.custoUsd === 'number')
+    .reduce((soma, e) => soma + e.custoUsd, 0)
+}
+
+/** Quantidade de linhas `#### ... — o que aconteceu` no `historico.md` — a marca que `historiador.mjs` deixa a cada seção escrita. */
+export function contarSecoesHistoriadorNoMd(conteudoMd) {
+  if (typeof conteudoMd !== 'string' || !conteudoMd) return 0
+  const m = conteudoMd.match(/^####.*o que aconteceu/gim)
+  return m ? m.length : 0
+}
+
+/**
+ * As 13 linhas do placar (tabela do pedido do Jean), cada uma
+ * `{ nome, ok, detalhe }` — `ok` é `true`/`false`/`null` (`null` = "– sem
+ * dado", fora da contagem de falhas). `fontes`: `{ eventosSessao,
+ * atividadeJson, historicoMd, arquivosFases }` — `eventosSessao` é a lista
+ * CRUA (não precisa vir ordenada; esta função ordena). Puro — nenhuma
+ * chamada de rede aqui, é por isso que o teste seco passa fixtures direto.
+ */
+export function montarPlacarG25(fontes) {
+  const linhas = []
+  const eventos = ordenarSessaoPorEm(fontes?.eventosSessao ?? [])
+  const semSessao = eventos.length === 0
+
+  function semDado(nome, motivo) {
+    linhas.push({ nome, ok: null, detalhe: `– sem dado${motivo ? ` (${motivo})` : ''}` })
+  }
+
+  // 1. tempo total
+  if (semSessao) {
+    semDado('tempo total', 'sem sessao.jsonl')
+  } else {
+    const min = decomporSessaoG25(eventos).totalMs / 60000
+    linhas.push({ nome: 'tempo total', ok: min >= 8 && min <= 14, detalhe: `${min.toFixed(1)} min (alvo 8–14)` })
+  }
+
+  // 2. decomposição
+  let decomp = null
+  if (semSessao) {
+    semDado('decomposição', 'sem sessao.jsonl')
+  } else {
+    decomp = decomporSessaoG25(eventos)
+    const condMin = decomp.conducaoMs / 60000
+    linhas.push({
+      nome: 'decomposição',
+      ok: condMin < 5,
+      detalhe:
+        `executor ${(decomp.executorMs / 60000).toFixed(1)}min · ` +
+        `review ${(decomp.reviewMs / 60000).toFixed(1)}min · ` +
+        `condução ${condMin.toFixed(1)}min (alvo <5) · ` +
+        `espera pelo Jean ${(decomp.esperaMs / 60000).toFixed(1)}min`
+    })
+  }
+
+  // 3. modelo pós-gate
+  if (semSessao) {
+    semDado('modelo pós-gate', 'sem sessao.jsonl')
+  } else {
+    const ev = modeloPosGateDaSessao(eventos)
+    linhas.push({
+      nome: 'modelo pós-gate',
+      ok: !!ev && typeof ev.modelo === 'string' && ev.modelo.includes('sonnet'),
+      detalhe: ev ? `modelo=${ev.modelo}` : 'falta evento modelo (motivo=pos-gate)'
+    })
+  }
+
+  // 4. caracteres gerados
+  if (semSessao) {
+    semDado('caracteres gerados pela Arquiteta', 'sem sessao.jsonl')
+  } else {
+    const chars = caracteresGeradosPelaArquiteta(eventos)
+    linhas.push({
+      nome: 'caracteres gerados pela Arquiteta',
+      ok: chars < 40000,
+      detalhe: `${chars} caracteres (alvo <40 mil)`
+    })
+  }
+
+  // 5. vereditos
+  if (semSessao) {
+    semDado('vereditos (marcar_fase)', 'sem sessao.jsonl')
+  } else {
+    const stats = estatisticasVeredito(eventos)
+    if (stats.n === 0) {
+      semDado('vereditos (marcar_fase)', 'nenhum marcar_fase na sessão')
+    } else {
+      linhas.push({
+        nome: 'vereditos (marcar_fase)',
+        ok: stats.max <= 200,
+        detalhe: `max=${stats.max} mediana=${stats.mediana} (n=${stats.n}, alvo ≤200)`
+      })
+    }
+  }
+
+  // 6. fases (planejadas × executadas)
+  let infoFases = null
+  if (!fontes?.atividadeJson) {
+    semDado('fases (planejadas × executadas)', 'sem atividade.json')
+  } else {
+    infoFases = analisarFasesDoPlano(fontes.atividadeJson)
+    linhas.push({
+      nome: 'fases (planejadas × executadas)',
+      ok: infoFases.deEvidenciaOuCommit === 0,
+      detalhe:
+        `planejadas=${infoFases.planejadas} executadas=${infoFases.executadasNumero} ` +
+        `tentativas=${infoFases.tentativas} de evidência/commit=${infoFases.deEvidenciaOuCommit} (alvo 0)`
+    })
+  }
+
+  // 7. teste da fase
+  if (semSessao) {
+    semDado('teste da fase', 'sem sessao.jsonl')
+  } else {
+    const comTeste = fasesComTesteReconhecido(eventos)
+    const alvo = infoFases ? infoFases.executadasNumero : null
+    linhas.push({
+      nome: 'teste da fase',
+      ok: alvo === null ? comTeste.size > 0 : comTeste.size === alvo,
+      detalhe:
+        alvo === null
+          ? `${comTeste.size} fase(s) com comando reconhecido (sem atividade.json para comparar)`
+          : `${comTeste.size} de ${alvo} fase(s) executada(s) com comando reconhecido (alvo 1 por fase)`
+    })
+  }
+
+  // 8. historiador
+  if (semSessao) {
+    semDado('historiador', 'sem sessao.jsonl')
+  } else {
+    const porTipo = contarHistoriador(eventos)
+    const secoesNoMd = contarSecoesHistoriadorNoMd(fontes?.historicoMd)
+    const alvo = infoFases ? infoFases.executadasNumero : null
+    const deFase = porTipo.fase ?? 0
+    linhas.push({
+      nome: 'historiador',
+      ok: alvo === null ? deFase > 0 : deFase === alvo,
+      detalhe:
+        `${deFase} evento(s) historiador-escreveu (tipo=fase)` +
+        (alvo !== null ? ` de ${alvo} fase(s) (alvo 1 por fase)` : '') +
+        ` · ${secoesNoMd} seção(ões) "o que aconteceu" no historico.md`
+    })
+  }
+
+  // 9. reviews parciais
+  if (semSessao) {
+    semDado('reviews parciais', 'sem sessao.jsonl')
+  } else {
+    const concluidos = fasesComReviewDeFundoConcluido(eventos)
+    const arquivosReview = (fontes?.arquivosFases ?? []).filter((a) => /^review-\d+\.md$/.test(a))
+    linhas.push({
+      nome: 'reviews parciais',
+      ok: concluidos.size === arquivosReview.length,
+      detalhe:
+        `${concluidos.size} review-fundo concluído(s) · ${arquivosReview.length} arquivo(s) ` +
+        `fases/review-N.md (alvo 1 por fase com mudança)`
+    })
+  }
+
+  // 10. review final
+  if (semSessao) {
+    semDado('review final', 'sem sessao.jsonl')
+  } else {
+    const n = contarReviewFinal(eventos)
+    linhas.push({ nome: 'review final', ok: n === 1, detalhe: `${n} chamada(s) tipo=final (alvo 1)` })
+  }
+
+  // 11. consolidar
+  if (semSessao) {
+    semDado('consolidar', 'sem sessao.jsonl')
+  } else {
+    const chamou = consolidarFoiChamado(eventos)
+    const fasesComGitCommit = infoFases
+      ? (fontes.atividadeJson.fases ?? []).filter((f) => /git commit/i.test(f.instrucao ?? '')).length
+      : null
+    linhas.push({
+      nome: 'consolidar',
+      ok: chamou && (fasesComGitCommit === null || fasesComGitCommit === 0),
+      detalhe:
+        `consolidar ${chamou ? 'chamado' : 'NÃO chamado'}` +
+        (fasesComGitCommit === null
+          ? ''
+          : ` · ${fasesComGitCommit} fase(s) de executor com "git commit" na instrução (alvo 0)`)
+    })
+  }
+
+  // 12. boletim
+  if (semSessao) {
+    semDado('boletim', 'sem sessao.jsonl')
+  } else {
+    const av = boletimDaSessao(eventos)
+    linhas.push({
+      nome: 'boletim',
+      ok: !!av && typeof av.boletim?.custoTempo === 'string',
+      detalhe: av ? `custoTempo="${av.boletim?.custoTempo}"` : 'falta aviso (tipo=concluida) com boletim'
+    })
+  }
+
+  // 13. custo
+  if (!fontes?.atividadeJson) {
+    semDado('custo', 'sem atividade.json')
+  } else {
+    const a = fontes.atividadeJson
+    const fasesUsd = typeof a.custoTotalUsd === 'number' ? a.custoTotalUsd : null
+    const conducaoUsd = typeof a.custoConducaoUsd === 'number' ? a.custoConducaoUsd : 0
+    const totalUsd = fasesUsd === null ? null : fasesUsd + conducaoUsd
+    const somaSessao = semSessao ? null : somaTurnoFim(eventos)
+    linhas.push({
+      nome: 'custo',
+      ok: totalUsd !== null,
+      detalhe:
+        totalUsd === null
+          ? 'atividade.json sem custoTotalUsd'
+          : `US$ ${totalUsd.toFixed(4)} (fases US$ ${fasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)})` +
+            (somaSessao === null ? '' : ` · soma turno-fim da sessão US$ ${somaSessao.toFixed(4)}`)
+    })
+  }
+
+  return linhas
+}
+
+/** As linhas de `montarPlacarG25` formatadas — ✓/✗/– por linha e um veredito de uma frase no fim. */
+export function formatarPlacarG25(linhas) {
+  const saida = []
+  saida.push('-- (d) placar G.25 (docs/G25-LENTIDAO-DA-ARQUITETA.md) --')
+  const largura = Math.max(...linhas.map((l) => l.nome.length), 'medida'.length)
+  let falhas = 0
+  let semDadoN = 0
+  for (const l of linhas) {
+    const marca = l.ok === null ? '–' : l.ok ? '✓' : '✗'
+    if (l.ok === null) semDadoN++
+    else if (!l.ok) falhas++
+    saida.push(`${marca} ${l.nome.padEnd(largura)}  ${l.detalhe}`)
+  }
+  saida.push('')
+  saida.push(
+    falhas === 0
+      ? semDadoN === 0
+        ? 'Placar G.25: todas as medidas dentro do alvo.'
+        : `Placar G.25: as medidas com dado bateram o alvo (${semDadoN} sem dado nesta rodada).`
+      : `Placar G.25: ${falhas} medida(s) fora do alvo — ver detalhe acima.`
+  )
+  return saida.join('\n')
+}
+
+/**
+ * Busca as quatro fontes do placar na VPS, só leitura (`cat`/`ls`, nunca
+ * `node testar.mjs`) — resolve o `sessao.jsonl` na ordem do pedido: backlog
+ * (atividade fechada) → atividades (ainda aberta) → o jsonl cru da ponte
+ * (`arq-<apelido>.jsonl`, quando a atividade nunca teve `sessao.jsonl`
+ * próprio — antes da cópia por atividade, G.24 A5, ou sem pasta nenhuma).
+ * `null` sem slug — não há pasta para olhar.
+ */
+export function buscarFontesDoPlacarG25NaVps(slug, apelido, host = HOST_PADRAO) {
+  if (!slug) return null
+  const pastaBacklog = `"$HOME"/backlog/${slug}`
+  const pastaAtividades = `"$HOME"/atividades/${slug}`
+  const caminhoPonte = apelido ? `"$HOME"/mikoshi-ponte/sessoes/arq-${apelido}.jsonl` : null
+
+  function catOuVazio(caminho) {
+    try {
+      return ssh(host, `cat ${caminho} 2>/dev/null || true`)
+    } catch {
+      return ''
+    }
+  }
+
+  let sessaoTexto = catOuVazio(`${pastaBacklog}/sessao.jsonl`)
+  let origemSessao = sessaoTexto.trim() ? 'backlog' : null
+  if (!origemSessao) {
+    sessaoTexto = catOuVazio(`${pastaAtividades}/sessao.jsonl`)
+    origemSessao = sessaoTexto.trim() ? 'atividades (ainda aberta)' : null
+  }
+  if (!origemSessao && caminhoPonte) {
+    sessaoTexto = catOuVazio(caminhoPonte)
+    origemSessao = sessaoTexto.trim() ? 'ponte (arq-<apelido>.jsonl)' : null
+  }
+
+  const atividadeTexto = catOuVazio(`${pastaBacklog}/atividade.json`)
+  let atividadeJson = null
+  try {
+    atividadeJson = atividadeTexto.trim() ? JSON.parse(atividadeTexto) : null
+  } catch {
+    atividadeJson = null
+  }
+
+  const historicoTexto = catOuVazio(`${pastaBacklog}/historico.md`)
+
+  let arquivosFases = []
+  try {
+    const ls = ssh(host, `ls -1 ${pastaBacklog}/fases 2>/dev/null || true`)
+    arquivosFases = ls
+      .split('\n')
+      .map((l) => l.replace(/\r$/, '').trim())
+      .filter(Boolean)
+  } catch {
+    arquivosFases = []
+  }
+
+  return {
+    origemSessao,
+    eventosSessao: origemSessao ? parseJsonlSolto(sessaoTexto) : [],
+    atividadeJson,
+    historicoMd: historicoTexto.trim() ? historicoTexto : null,
+    arquivosFases
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Relatório
 // ---------------------------------------------------------------------------
 
@@ -654,7 +1179,7 @@ function fmtDelta(s) {
   return `+${s.toFixed(1)}s`
 }
 
-export function formatarRelatorio(apelido, tabela, checklist, meta = {}, vps = null) {
+export function formatarRelatorio(apelido, tabela, checklist, meta = {}, vps = null, placar = null) {
   const linhas = []
   linhas.push(`=== G.16 — validação do fluxo: ${apelido} (${meta.data ?? '?'}) ===`)
   // G.17 §J.2: qual ATIVIDADE (slug) este relatório avalia, e se veio de
@@ -740,6 +1265,16 @@ export function formatarRelatorio(apelido, tabela, checklist, meta = {}, vps = n
     }
   }
 
+  if (placar) {
+    linhas.push('')
+    linhas.push(
+      placar.origemSessao
+        ? `(sessao.jsonl usado no placar: ${placar.origemSessao})`
+        : '(nenhum sessao.jsonl achado — backlog, atividades nem a ponte; placar sai "– sem dado")'
+    )
+    linhas.push(formatarPlacarG25(placar.linhas))
+  }
+
   return linhas.join('\n')
 }
 
@@ -792,8 +1327,16 @@ async function main() {
   const checklist = checarEsperar(linhaDoTempo, desvioRelogioMs)
 
   let vps = null
+  let placar = null
   if (comVps && tabela.length > 0) {
     vps = checarBacklogNaVps(slugAvaliado)
+    // (d) placar G.25: mesma condição do --vps (item 2 do pedido) — a busca
+    // é independente de checarBacklogNaVps (fontes diferentes), então uma
+    // pasta de backlog incompleta não impede o placar de tentar as suas.
+    const fontesPlacar = buscarFontesDoPlacarG25NaVps(slugAvaliado, apelido)
+    if (fontesPlacar) {
+      placar = { origemSessao: fontesPlacar.origemSessao, linhas: montarPlacarG25(fontesPlacar) }
+    }
   }
 
   console.log(
@@ -802,7 +1345,8 @@ async function main() {
       tabela,
       checklist,
       { data, caminho, existeArquivo, desvioRelogioMs, slug: slugAvaliado, origemSlug },
-      vps
+      vps,
+      placar
     )
   )
 

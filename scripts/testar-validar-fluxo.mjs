@@ -41,16 +41,32 @@
  * 10. G.17 §H: a régua nova do salto 1 — "sessão da Arquiteta em <60s" e
  *     "atividade registrada em <15min" são dois itens agora, cada um podendo
  *     falhar independente do outro.
+ * 11. G.25 §1/§8 (o placar, seção (d) de `validar-fluxo.mjs`): uma fixture
+ *     sintética de `sessao.jsonl` (com CRLF, de propósito — o arquivo
+ *     atravessa Windows↔VPS) prova de cabeça a decomposição (executor,
+ *     review, espera pelo Jean, condução) e as 13 linhas do placar — a
+ *     maioria ✓, só "tempo total" ✗ (a fixture é curta de propósito, fora
+ *     do alvo 8–14min); e que sem sessao.jsonl/atividade.json nenhuma
+ *     medida sai ✗ — todas saem "– sem dado", elegante.
  *
  * Rode com `npm run test:validar-fluxo`.
  */
 import {
+  analisarFasesDoPlano,
+  buscarFontesDoPlacarG25NaVps,
+  caracteresGeradosPelaArquiteta,
   checarBacklogNaVps,
   checarEsperar,
+  decomporSessaoG25,
   desvioRelogioMsDoLog,
+  estatisticasVeredito,
   filtrarLinhaDoTempo,
+  formatarPlacarG25,
   formatarRelatorio,
+  montarPlacarG25,
   montarTabela,
+  ordenarSessaoPorEm,
+  parseJsonlSolto,
   parseTs
 } from './validar-fluxo.mjs'
 
@@ -865,6 +881,178 @@ verificar(
 )
 
 // ---------------------------------------------------------------------------
+// (11) G.25 — o placar (seção (d) de validar-fluxo.mjs), fixture sintética
+// ---------------------------------------------------------------------------
+
+const BASE_G25 = Date.parse('2026-09-14T10:00:00.000Z')
+function emG25(offsetSeg) {
+  return new Date(BASE_G25 + offsetSeg * 1000).toISOString()
+}
+
+// 15 eventos: sessao, gate (pergunta→resposta, espera=5s), executar_fase→
+// fase-fim (executor=30s), teste-da-fase, marcar_fase (evidencia curta),
+// modelo pos-gate, historiador-escreveu, review-fundo concluido,
+// revisar_mudanca final→texto (review=20s), consolidar, turno-fim, aviso
+// com boletim — as 13 medidas do placar têm o que ler.
+const EVENTOS_SESSAO_G25 = [
+  { event: 'sessao', sessionId: 's1', em: emG25(0) },
+  { event: 'pergunta', id: 'g1', tipo: 'gate-plano', texto: 'aprova o plano?', em: emG25(1) },
+  { event: 'resposta', id: 'g1', tipo: 'gate-plano', texto: 'sim', aprovado: true, em: emG25(6) },
+  { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: emG25(10) },
+  // fase-fim COM `fase` — é o executor fechando (rodarExecutor com extra.fase).
+  { event: 'fase-fim', fase: 1, custoUsd: 0.01, resultado: 'ok', subtype: 'success', em: emG25(40) },
+  { event: 'teste-da-fase', numero: 1, comando: 'npm test', codigo: 0, ms: 1200, em: emG25(41) },
+  {
+    event: 'ferramenta-inicio',
+    nome: 'mcp__arquiteta__marcar_fase',
+    input: { numero: 1, resultado: 'ok', evidencia: 'npm test saiu 0 — 5/5', achados: 'nada' },
+    em: emG25(42)
+  },
+  { event: 'modelo', modelo: 'claude-sonnet-5', motivo: 'pos-gate', em: emG25(43) },
+  { event: 'historiador-escreveu', tipo: 'fase', numero: 1, tentativa: 1, em: emG25(44) },
+  { event: 'review-fundo', fase: 1, estado: 'concluido', em: emG25(45) },
+  {
+    event: 'ferramenta-inicio',
+    nome: 'mcp__arquiteta__revisar_mudanca',
+    input: { foco: 'conferir x', caminhos: ['a.ts'], tipo: 'final' },
+    em: emG25(50)
+  },
+  // Ruído REAL: o revisor usa ferramentas por dentro (rodarExecutor repassa
+  // cru) — não deve fechar nem contaminar o review, só o fase-fim sem
+  // `fase` (abaixo) fecha.
+  { event: 'ferramenta-inicio', nome: 'Bash', input: { command: 'git diff --stat' }, em: emG25(55) },
+  { event: 'ferramenta-fim', saida: '2 files changed', erro: false, em: emG25(56) },
+  { event: 'texto', texto: 'Revisão concluída, sem achados.', em: emG25(60) },
+  // fase-fim SEM `fase` — é o review fechando (rodarExecutor sem extra.fase).
+  { event: 'fase-fim', custoUsd: 0.03, resultado: 'ok', subtype: 'success', em: emG25(70) },
+  {
+    event: 'ferramenta-inicio',
+    nome: 'mcp__arquiteta__consolidar',
+    input: { mensagem: 'consolida atividade x' },
+    em: emG25(72)
+  },
+  { event: 'turno-fim', sessionId: 's1', custoUsd: 0.02, resultado: 'ok', subtype: 'success', em: emG25(75) },
+  {
+    event: 'aviso',
+    id: 'a1',
+    tipo: 'concluida',
+    texto: 'pronto',
+    boletim: { pronto: 'atividade x concluída', custoTempo: 'US$ 0,0300 em 1min' },
+    em: emG25(76)
+  }
+]
+
+// CRLF de propósito — o jsonl atravessa Windows↔VPS; prova que parseJsonlSolto tolera.
+const SESSAO_JSONL_TEXTO_G25 = EVENTOS_SESSAO_G25.map((e) => JSON.stringify(e)).join('\r\n') + '\r\n'
+
+const ATIVIDADE_JSON_G25 = {
+  slug: 'g25-fixture',
+  custoTotalUsd: 0.01,
+  custoConducaoUsd: 0.02,
+  fases: [{ numero: 1, nome: 'Implementar x', instrucao: 'faça x acontecer', estado: 'ok', tentativa: 1 }]
+}
+
+const HISTORICO_MD_G25 =
+  '### Fase 1 · tentativa 1\n\nfaça x acontecer\n\n' +
+  '#### Fase 1 · tentativa 1 — o que aconteceu (10:01)\n\n<!-- historiador: fase-1-1 -->\n\ncorpo curto\n'
+
+verificar('parseJsonlSolto lê o jsonl com CRLF (Windows↔VPS) e ignora linha corrompida', () => {
+  const eventos = parseJsonlSolto(SESSAO_JSONL_TEXTO_G25 + 'isto não é json\n')
+  assert(
+    eventos.length === EVENTOS_SESSAO_G25.length,
+    `esperava ${EVENTOS_SESSAO_G25.length} eventos, veio ${eventos.length}`
+  )
+  assert(eventos[0].event === 'sessao', 'primeiro evento deveria ser sessao')
+})
+
+verificar('decomporSessaoG25 bate a decomposição de cabeça: executor 30s, review 20s, espera 5s, condução o resto', () => {
+  const eventos = ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25))
+  const d = decomporSessaoG25(eventos)
+  assert(d.totalMs === 76000, `totalMs esperado 76000, veio ${d.totalMs}`)
+  assert(d.executorMs === 30000, `executorMs esperado 30000, veio ${d.executorMs}`)
+  assert(d.reviewMs === 20000, `reviewMs esperado 20000, veio ${d.reviewMs}`)
+  assert(d.esperaMs === 5000, `esperaMs esperado 5000, veio ${d.esperaMs}`)
+  assert(d.conducaoMs === 21000, `conducaoMs esperado 21000 (76000-30000-20000-5000), veio ${d.conducaoMs}`)
+})
+
+verificar('caracteresGeradosPelaArquiteta soma texto + input das ferramenta-inicio mcp__arquiteta__*', () => {
+  const eventos = ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25))
+  const esperado =
+    'Revisão concluída, sem achados.'.length +
+    JSON.stringify({ numero: 1 }).length +
+    JSON.stringify({ numero: 1, resultado: 'ok', evidencia: 'npm test saiu 0 — 5/5', achados: 'nada' }).length +
+    JSON.stringify({ foco: 'conferir x', caminhos: ['a.ts'], tipo: 'final' }).length +
+    JSON.stringify({ mensagem: 'consolida atividade x' }).length
+  const real = caracteresGeradosPelaArquiteta(eventos)
+  assert(real === esperado, `esperava ${esperado}, veio ${real}`)
+})
+
+verificar('estatisticasVeredito lê o tamanho de evidencia do marcar_fase', () => {
+  const eventos = ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25))
+  const stats = estatisticasVeredito(eventos)
+  assert(stats.n === 1, 'deveria achar 1 marcar_fase')
+  assert(stats.max === 'npm test saiu 0 — 5/5'.length, 'max deveria ser o tamanho da evidencia')
+  assert(stats.mediana === stats.max, 'mediana de 1 valor é o próprio valor')
+})
+
+verificar('analisarFasesDoPlano conta planejadas/executadas/tentativas e a heurística de evidência/commit', () => {
+  const info = analisarFasesDoPlano(ATIVIDADE_JSON_G25)
+  assert(info.planejadas === 1 && info.executadasNumero === 1 && info.tentativas === 1, 'contagens básicas erradas')
+  assert(info.deEvidenciaOuCommit === 0, 'a fase da fixture não deveria bater a heurística de evidência/commit')
+})
+
+verificar('montarPlacarG25: quase tudo ✓, só "tempo total" ✗ (a fixture tem 76s, fora do alvo 8–14min)', () => {
+  const fontes = {
+    origemSessao: 'backlog',
+    eventosSessao: parseJsonlSolto(SESSAO_JSONL_TEXTO_G25),
+    atividadeJson: ATIVIDADE_JSON_G25,
+    historicoMd: HISTORICO_MD_G25,
+    arquivosFases: ['review-1.md', 'fase-1.diff']
+  }
+  const linhas = montarPlacarG25(fontes)
+  const porNome = Object.fromEntries(linhas.map((l) => [l.nome, l]))
+
+  assert(porNome['tempo total'].ok === false, 'tempo total deveria dar ✗ (76s é bem menos que 8–14min)')
+  assert(porNome['decomposição'].ok === true, 'condução (21s) deveria bater o alvo <5min')
+  assert(porNome['modelo pós-gate'].ok === true, 'modelo pos-gate=claude-sonnet-5 deveria bater "sonnet"')
+  assert(porNome['caracteres gerados pela Arquiteta'].ok === true, 'fixture é bem menor que 40 mil caracteres')
+  assert(porNome['vereditos (marcar_fase)'].ok === true, 'evidencia curta deveria bater ≤200')
+  assert(porNome['fases (planejadas × executadas)'].ok === true, '0 fases de evidência/commit na fixture')
+  assert(porNome['teste da fase'].ok === true, '1 teste-da-fase para a única fase executada')
+  assert(porNome['historiador'].ok === true, '1 historiador-escreveu (fase) para a única fase executada')
+  assert(porNome['reviews parciais'].ok === true, '1 review-fundo concluido casa com 1 arquivo review-1.md')
+  assert(porNome['review final'].ok === true, '1 revisar_mudanca tipo=final')
+  assert(porNome['consolidar'].ok === true, 'consolidar foi chamado e nenhuma fase tem "git commit" na instrução')
+  assert(porNome['boletim'].ok === true, 'aviso concluida com boletim.custoTempo presente')
+  assert(porNome['custo'].ok === true, 'custoTotalUsd presente no atividade.json')
+
+  const falhas = linhas.filter((l) => l.ok === false)
+  assert(falhas.length === 1 && falhas[0].nome === 'tempo total', 'só "tempo total" deveria falhar nesta fixture')
+
+  const texto = formatarPlacarG25(linhas)
+  assert(texto.includes('✗ tempo total'), 'texto formatado deveria mostrar ✗ em tempo total')
+  assert(texto.includes('medida(s) fora do alvo'), 'veredito final deveria citar a falha')
+})
+
+verificar('montarPlacarG25 sem sessao.jsonl e sem atividade.json sai "– sem dado" em tudo, elegante', () => {
+  const linhas = montarPlacarG25({ eventosSessao: [], atividadeJson: null, historicoMd: null, arquivosFases: [] })
+  assert(
+    linhas.every((l) => l.ok === null),
+    'sem nenhuma fonte, toda linha deveria ser "– sem dado" (null), nunca ✗'
+  )
+  const texto = formatarPlacarG25(linhas)
+  assert(!texto.includes('NaN') && !texto.includes('undefined'), 'sem NaN/undefined mesmo sem fonte nenhuma')
+  assert(
+    texto.includes('sem dado nesta rodada'),
+    'o veredito final deveria avisar que faltou dado, sem contar como falha'
+  )
+})
+
+verificar('buscarFontesDoPlacarG25NaVps recusa sem slug antes de tentar SSH (mesma régua de checarBacklogNaVps)', () => {
+  assert(buscarFontesDoPlacarG25NaVps(null, 'laboratorio') === null, 'sem slug deveria devolver null direto')
+})
+
+// ---------------------------------------------------------------------------
 
 if (falhou > 0) {
   console.log(`\nFALHOU: ${falhou} caso(s)`)
@@ -874,5 +1062,7 @@ console.log(
   '\nOK: Δ da tabela corretos, o fluxo completo (com reprovação + plano refeito) dá os 12 itens do roteiro ✓, ' +
     'frase do banco sem gate na tela dá os ✗ certos sem apagar o que já bateu antes, log vazio e apelido errado saem elegantes, ' +
     'a checagem da VPS recusa sem slug antes de abrir SSH, "plano refeito" e "review final" não dependem mais de evento/estado ' +
-    'algum específico (G.17 §H), e desvioRelogioMsDoLog corrige o atraso da frase do gate quando a VPS está adiantada.'
+    'algum específico (G.17 §H), desvioRelogioMsDoLog corrige o atraso da frase do gate quando a VPS está adiantada, ' +
+    'e o placar G.25 (seção (d)) bate a decomposição e as 13 medidas de cabeça contra uma fixture sintética, com "sem dado" ' +
+    'elegante quando a fonte não existe.'
 )

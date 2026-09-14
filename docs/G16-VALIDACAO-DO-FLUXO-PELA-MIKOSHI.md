@@ -95,3 +95,31 @@ Numa mudança à parte, `BarraDecisaoPlano.tsx` ganhou um `useEffect` no mount: 
 ### Status (2026-09-11, esta rodada)
 
 Implementado e provado a seco (`npm run test:validar-fluxo`, mais `test:gate-do-plano`/`test:aviso-direto`/`test:memoria-trabalho`/`test:linha-do-tempo` continuam verdes, `typecheck:node` e `electron-vite build` passam). Rodado contra o log real de hoje: para `dkt` monta a tabela do que já aconteceu (sessões, perguntas, avisos antigos) e marca ✗ nos 11 itens porque o log de hoje não tem NENHUM salto desta instrumentação nova (é tudo anterior a ela) — sem quebrar, como esperado; para `laboratorio` diz "nada deste apelido hoje" — a atividade do §1 ainda não foi pedida. **Ainda não foi testado ao vivo** contra uma atividade real conduzida com este código no ar — isso só acontece quando o Jean rodar o roteiro da §2. O salto 7 (gate na tela) foi fechado numa mudança à parte em 2026-09-11 — ver a nota logo abaixo da tabela.
+
+## §6 Placar G.25
+
+A seção (d) de `scripts/validar-fluxo.mjs`, impressa junto com (a)/(b)/(c) quando `--vps` está presente — as mesmas medidas que provaram os 32,7 minutos de `docs/G25-LENTIDAO-DA-ARQUITETA.md` §1 e as decisões executadas em §8, recalculadas para QUALQUER atividade, não só a medida à mão naquele dia. Só leitura, mesma régua de `checarBacklogNaVps`: `ls`/`cat` na VPS, nunca `node testar.mjs`.
+
+Fontes (todas opcionais — fonte ausente vira "– sem dado" na linha, nunca ✗): `~/backlog/<slug>/sessao.jsonl` (cai para `~/atividades/<slug>/sessao.jsonl` se a atividade ainda estiver aberta, e para `~/mikoshi-ponte/sessoes/arq-<apelido>.jsonl` — o jsonl cru da ponte — se nenhum dos dois existir), `~/backlog/<slug>/atividade.json`, `~/backlog/<slug>/historico.md`, `~/backlog/<slug>/fases/` (nomes de arquivo, para contar `review-N.md`). `slug` é o mesmo já resolvido pelo resto do script (`--slug`, ou o mais recente do log do Windows).
+
+As 13 medidas, cada uma com o alvo do pedido do Jean:
+
+| medida | alvo |
+|---|---|
+| tempo total (primeiro → último evento da sessão) | 8 a 14 min |
+| decomposição — executor / review / condução / espera pelo Jean (mesma máquina de estados do G.25 §1: executor entre `ferramenta-inicio` de `executar_fase` e `fase-fim`; review entre `ferramenta-inicio` de `revisar_mudanca` e o evento seguinte da sessão; espera entre `pergunta` e `resposta` do mesmo id; condução é o resto) | condução < 5 min |
+| modelo pós-gate (`modelo` com `motivo: 'pos-gate'`) | presente, sonnet |
+| caracteres gerados pela Arquiteta (`texto` + `input` das `ferramenta-inicio` `mcp__arquiteta__*`) | < 40 mil |
+| vereditos (`evidencia` de `marcar_fase`) — máximo e mediana | ≤ 200 |
+| fases planejadas (sem `acrescentadaEm`) vs. executadas/tentativas, e quantas batem a heurística "evidência/commit" no nome ou na instrução | 0 fases de evidência/commit |
+| teste da fase (`teste-da-fase` com `comando`) por fase executada | 1 por fase |
+| historiador (`historiador-escreveu` tipo `fase`, e seções `#### … — o que aconteceu` no `historico.md`) | 1 por fase |
+| reviews parciais (`review-fundo` `concluido` vs. arquivos `fases/review-N.md`) | 1 por fase com mudança |
+| review final (`revisar_mudanca` tipo `final`) | 1 |
+| consolidar (chamado, e nenhuma fase de executor com "git commit" na instrução) | sim |
+| boletim (`aviso` `concluida` com `boletim.custoTempo`) | presente |
+| custo (`custoTotalUsd` + `custoConducaoUsd` do `atividade.json`, cruzado com a soma de `turno-fim.custoUsd` da sessão) | total citado |
+
+Cada linha sai `✓`/`✗` contra o alvo, ou `–` ("sem dado") quando a fonte não existe — nunca conta como falha do checklist principal (a). No fim, uma frase de veredito. As funções que calculam cada medida são puras (`decomporSessaoG25`, `caracteresGeradosPelaArquiteta`, `estatisticasVeredito`, `analisarFasesDoPlano`, `montarPlacarG25`, …) — recebem eventos/JSON já lidos, não sabem de SSH, e é por isso que `scripts/testar-validar-fluxo.mjs` prova as contas contra uma fixture sintética sem precisar da VPS.
+
+Comando: `npm run validar:fluxo -- <apelido> [AAAA-MM-DD] [--vps]` (o mesmo de sempre — não há flag nova; o placar entra junto de (c) sob `--vps`).
