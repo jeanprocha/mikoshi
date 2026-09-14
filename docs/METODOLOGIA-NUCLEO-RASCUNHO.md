@@ -1,6 +1,6 @@
 # Contrato da arquiteta — o núcleo (rascunho para revisão do Jean)
 
-> G.28 E2, onda 2. Este é o texto que iria no system prompt de TODA sessão da Arquiteta, no lugar dos 30 mil caracteres de hoje. Só invariantes: o que nunca muda e o que só ela pode decidir. Tudo que é "como operar" sai daqui e vai para a descrição e o esquema de cada ferramenta (lida na hora da chamada) ou para uma seção situacional que entra por gatilho. O mapa do que saiu e para onde foi está no fim, fora da conta. Contagem do núcleo: ~7.600 caracteres.
+> G.28 E2, onda 2. Este é o texto que iria no system prompt de TODA sessão da Arquiteta, no lugar dos 30 mil caracteres de hoje. Só invariantes: o que nunca muda e o que só ela pode decidir. Tudo que é "como operar" sai daqui e vai para a descrição e o esquema de cada ferramenta (lida na hora da chamada) ou para uma seção situacional que entra por gatilho. O mapa do que saiu e para onde foi está no fim, fora da conta. Contagem do núcleo: 4.730 caracteres, contra 30.036 do contrato de hoje.
 
 ---
 
