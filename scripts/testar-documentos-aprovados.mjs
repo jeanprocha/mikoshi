@@ -52,6 +52,9 @@
  *      critério.
  *  25. PLAN: `atende: nada` numa fase → `atende: []`, sem falta (fase de
  *      infraestrutura).
+ *  25b. PLAN: `atende: nada (comentário)` e `depende de: nada (comentário)`
+ *      — o valor só precisa COMEÇAR com "nada"; o que vem depois do
+ *      parêntese é comentário, não lista. Ambos viram `[]`.
  *  26. `/exec-spec` (G.28 §3 E5, src/main/index.ts): o literal `documento`
  *      que `entregarAArquiteta` recebe — montado aqui com o MESMO espalhamento
  *      condicional de `index.ts` (`...(resultado.criterios?.length ? {
@@ -493,6 +496,54 @@ console.log('\n25. PLAN: `atende: nada` numa fase → atende: [], sem falta (já
     ok(
       Array.isArray(r.fases[0].atende) && r.fases[0].atende.length === 0,
       `"atende: nada" vira [], veio ${JSON.stringify(r.fases[0].atende)}`
+    )
+  }
+}
+
+console.log(
+  '\n25b. PLAN: `atende: nada (comentário com "C1"/"C2" dentro)` → [] (o parêntese não é lista de critérios)'
+)
+{
+  // O comentário cita "C1" e "C2" por extenso — o parser antigo (que só
+  // tratava "nada" exato como vazio) caía no caminho de tokenizar a frase
+  // inteira e "C1"/"C2" batiam o formato de token válido, sendo lidos como
+  // se a fase realmente atendesse os dois. O correto é: começou com "nada",
+  // then o resto é comentário, ponto.
+  const comComentario = PLAN_VALIDO.replace(
+    '   - atende: nada (a função ainda não está ligada ao CLI — nenhum critério fica observável sozinha; quem liga é a fase 2)',
+    '   - atende: nada (domínio; C1 e C2 ficam observáveis na fase 5)'
+  )
+  const r = interpretarPlanoAprovado(comComentario)
+  // A fase 2 continua declarando "atende: C1, C2" sem mudança nenhuma —
+  // então C1 e C2 seguem atendidos e o plano continua válido. Se o parser
+  // tivesse o bug (lendo "C1"/"C2" do comentário como se a FASE 1 os
+  // atendesse também), o resultado seria o mesmo `ok === true` aqui — o
+  // bug só aparece no valor de `atende` da fase 1, conferido abaixo.
+  ok(r.ok === true, `ok === true, veio ${JSON.stringify(r.ok === false ? r.faltas : r.ok)}`)
+  if (r.ok) {
+    ok(
+      Array.isArray(r.fases[0].atende) && r.fases[0].atende.length === 0,
+      `"atende: nada (comentário com C1/C2)" vira [], veio ${JSON.stringify(r.fases[0].atende)}`
+    )
+  }
+}
+
+console.log('\n25c. PLAN: `depende de: nada (comentário com um número dentro)` → depende: [] (idem, não é dependência)')
+{
+  // O comentário da fase 1 cita "fase 2" — o parser antigo tokenizava a
+  // frase inteira em busca de números e leria "2" como dependência real,
+  // e como a fase 1 (número 1) "dependendo" da fase 2 (que vem depois) é
+  // inválido, isso vazava como falta "aponta para a fase 2, que vem depois".
+  const comComentario = PLAN_VALIDO.replace(
+    '   - depende de: nada',
+    '   - depende de: nada (a fase 2 é quem usa o que esta fase cria)'
+  )
+  const r = interpretarPlanoAprovado(comComentario)
+  ok(r.ok === true, `ok === true, veio ${JSON.stringify(r.ok === false ? r.faltas : r.ok)}`)
+  if (r.ok) {
+    ok(
+      Array.isArray(r.fases[0].depende) && r.fases[0].depende.length === 0,
+      `"depende de: nada (comentário)" vira [], veio ${JSON.stringify(r.fases[0].depende)}`
     )
   }
 }

@@ -177,10 +177,14 @@ function extrairCriterios(corpoSecao: string): Criterio[] {
  * (abaixo): token que não bate o formato é ignorado, não é falta aqui (a
  * falta de "critério inexistente" é responsabilidade de quem chama, que
  * compara contra os critérios de verdade da SPEC).
+ *
+ * "Começa com nada" (não "é exatamente nada"): `nada (domínio; C1 e C2
+ * ficam observáveis na fase 5)` também é `[]` — o parêntese depois de
+ * `nada` é comentário, não lista de critérios.
  */
 function interpretarAtende(atendeTexto: string): string[] {
   const chave = normalizarChave(atendeTexto)
-  if (!chave || chave === 'nada') return []
+  if (!chave || chave.startsWith('nada')) return []
   return atendeTexto
     .split(/[,;\s]+/)
     .map((s) => s.trim().toUpperCase())
@@ -327,10 +331,16 @@ function extrairCamposDaFase(blocoTexto: string): {
   }
 }
 
-/** `nada`/vazio → `[]`; senão números separados por vírgula/espaço — não-números são ignorados (o formato só promete dígitos). */
+/**
+ * `nada`/vazio → `[]`; senão números separados por vírgula/espaço —
+ * não-números são ignorados (o formato só promete dígitos).
+ *
+ * "Começa com nada" (não "é exatamente nada"): `nada (a fase 1 é a
+ * primeira)` também é `[]` — o parêntese depois de `nada` é comentário.
+ */
 function interpretarDepende(dependeTexto: string): number[] {
   const limpo = normalizarChave(dependeTexto)
-  if (!limpo || limpo === 'nada') return []
+  if (!limpo || limpo.startsWith('nada')) return []
   return limpo
     .split(/[,\s]+/)
     .filter(Boolean)
