@@ -1,0 +1,770 @@
+#!/usr/bin/env node
+/**
+ * O ÍNDICE (G.28 E8, docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3 E8/§6) —
+ * um SQLite pequeno (`node:sqlite`, nativo, sem dependência nova — a mesma
+ * régua do pedido) que PROJETA os eventos do `sessao.jsonl` de cada
+ * atividade em tabelas consultáveis. "O log é o agente" (§2): o JSONL
+ * continua sendo a VERDADE; este arquivo nunca escreve nele, só lê e
+ * projeta. Se o `indice.db` sumir ou corromper, `reprojetar` refaz tudo do
+ * zero a partir dos JSONLs arquivados — o índice é sempre reconstruível, o
+ * JSONL nunca é.
+ *
+ * `abrirIndice(caminho)` cria o arquivo e as sete tabelas (se não
+ * existirem) e devolve o `DatabaseSync`. `projetarEvento(db, chave, evento)`
+ * é a função de projeção: UMA chamada por evento do JSONL, `chave` sendo o
+ * SLUG da atividade a que este evento pertence (quem chama rastreia isso —
+ * ver `ponte-arquiteta.mjs#criarOuvinteDoIndice`, molde igual ao
+ * `criarOuvinteDoHistoriador` já existente). Nenhum evento sem `chave`
+ * conhecida é perdido silenciosamente por erro — é ignorado de propósito
+ * (não há atividade para atribuir), e sempre dentro do padrão "erro no
+ * índice nunca derruba quem chama" que `ponte-arquiteta.mjs` já aplica ao
+ * redor de cada chamada.
+ *
+ * IDEMPOTÊNCIA — a chave primária natural de cada tabela é quem garante que
+ * projetar o MESMO evento duas vezes (replay de um JSONL relido, ou dois
+ * `reprojetar` seguidos) produz as MESMAS linhas, nunca duplicatas:
+ *  - `atividades`: `slug`.
+ *  - `fases`: `slug + numero + tentativa` — a abertura (`ferramenta-inicio`
+ *    de `executar_fase`/`executar_fases`) só cria uma tentativa nova quando
+ *    NENHUMA fase com o mesmo `slug + numero + inicio` (o carimbo `em` do
+ *    evento, que é único por chamada real) já existe; o fechamento
+ *    (`fase-fim`) sempre atualiza a tentativa de número mais alto — chamar
+ *    de novo com os mesmos dados escreve os mesmos valores.
+ *  - `perguntas`: `slug + id`.
+ *  - `ferramentas`: `sessionId + toolUseId`.
+ *  - `reviews`: sem chave natural exposta (um review de fundo pode abrir e
+ *    fechar mais de uma vez pela mesma fase) — a proteção é "só abre um
+ *    novo se `slug + inicio` ainda não existe", mesma régua de `fases`.
+ *  - `sessoes`: `sessionId`.
+ *
+ * O QUE O ÍNDICE NÃO GUARDA, DE PROPÓSITO: texto de evidência, instrução,
+ * pergunta/resposta do Jean, ou qualquer prosa — só tipos, tamanhos, nomes,
+ * horários e números. É a mesma régua de privacidade que `historiador.mjs`
+ * já segue ("sem texto" nos erros). Por isso `consultar placar` (abaixo)
+ * não consegue reproduzir TODAS as 13-15 linhas do placar G.25 de
+ * `scripts/validar-fluxo.mjs` (caracteres gerados, tamanho de veredito, a
+ * heurística de instrução "evidência/commit" e o boletim de texto dependem
+ * do conteúdo cru) — essas saem "– sem dado" no placar do índice, na mesma
+ * régua "sem dado nunca é ✗" que o placar já segue; `validar-fluxo.mjs`
+ * continua com o caminho por arquivo como o placar COMPLETO.
+ */
+import { DatabaseSync } from 'node:sqlite'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'fs'
+import { dirname, join } from 'path'
+import { homedir } from 'os'
+import { fileURLToPath } from 'url'
+
+const DDL = `
+CREATE TABLE IF NOT EXISTS atividades (
+  slug TEXT PRIMARY KEY,
+  apelido TEXT,
+  titulo TEXT,
+  estado TEXT,
+  criadaEm TEXT,
+  concluidaEm TEXT,
+  custoFasesUsd REAL,
+  custoConducaoUsd REAL,
+  custoTotalUsd REAL,
+  fasesPlanejadas INTEGER,
+  fasesExecutadas INTEGER,
+  cicloReviewMs INTEGER,
+  tempoTotalMs INTEGER,
+  juizNota REAL
+);
+CREATE TABLE IF NOT EXISTS fases (
+  slug TEXT NOT NULL,
+  numero INTEGER NOT NULL,
+  tentativa INTEGER NOT NULL,
+  nome TEXT,
+  modelo TEXT,
+  inicio TEXT,
+  fim TEXT,
+  custoUsd REAL,
+  resultado TEXT,
+  testeCodigo INTEGER,
+  PRIMARY KEY (slug, numero, tentativa)
+);
+CREATE TABLE IF NOT EXISTS perguntas (
+  slug TEXT NOT NULL,
+  id TEXT NOT NULL,
+  tipo TEXT,
+  em TEXT,
+  respondidaEm TEXT,
+  aprovado INTEGER,
+  PRIMARY KEY (slug, id)
+);
+CREATE TABLE IF NOT EXISTS ferramentas (
+  sessionId TEXT NOT NULL,
+  toolUseId TEXT NOT NULL,
+  slug TEXT,
+  nome TEXT,
+  ok INTEGER,
+  ms INTEGER,
+  em TEXT,
+  PRIMARY KEY (sessionId, toolUseId)
+);
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT NOT NULL,
+  tipo TEXT,
+  fase INTEGER,
+  inicio TEXT,
+  fim TEXT,
+  achados INTEGER
+);
+CREATE TABLE IF NOT EXISTS sessoes (
+  sessionId TEXT PRIMARY KEY,
+  slug TEXT,
+  modelo TEXT,
+  inicio TEXT,
+  fim TEXT,
+  custoUsd REAL
+);
+`
+
+/** Caminho padrão — `~/mikoshi-ponte/indice.db`, ao lado dos JSONLs arquivados desta mesma ponte. */
+export function caminhoPadrao() {
+  return join(homedir(), 'mikoshi-ponte', 'indice.db')
+}
+
+/** `CREATE TABLE IF NOT EXISTS` não adiciona coluna a uma tabela já existente — esta migração pequena garante colunas acrescentadas depois de um `indice.db` já criado (ex.: `juizNota`, do juiz de trajetória, G.28 E6) sem exigir apagar e reprojetar. */
+function garantirColuna(db, tabela, coluna, tipo) {
+  const colunas = db.prepare(`PRAGMA table_info(${tabela})`).all()
+  if (!colunas.some((c) => c.name === coluna)) db.exec(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${tipo}`)
+}
+
+/** Cria a pasta (se faltar), abre o banco e garante as sete tabelas — chamável a qualquer momento, idempotente. */
+export function abrirIndice(caminho = caminhoPadrao()) {
+  mkdirSync(dirname(caminho), { recursive: true })
+  const db = new DatabaseSync(caminho)
+  db.exec(DDL)
+  garantirColuna(db, 'atividades', 'juizNota', 'REAL')
+  return db
+}
+
+/** G.28 E6 — o juiz de trajetória (`ponte/juiz.mjs`) chama isto depois de gravar `JUIZ.md`/`atividade.json.juiz`, para a nota também aparecer nas consultas do índice. `nota` fora de 0–10 (ou não finita) não é gravada — mesma régua de rejeição que `juiz.mjs#parsearNotas` já aplica antes de chegar aqui. */
+export function registrarNotaJuiz(db, slug, nota) {
+  if (!slug || typeof nota !== 'number' || !Number.isFinite(nota) || nota < 0 || nota > 10) return
+  db.prepare('UPDATE atividades SET juizNota = ? WHERE slug = ?').run(nota, slug)
+}
+
+function nomeCurto(nome) {
+  return String(nome ?? '').replace(/^mcp__.*?__/, '')
+}
+
+/** Garante a linha de `atividades` (se ainda não existe) e mantém `tempoTotalMs` como o maior Δ visto até agora — cresce a cada evento, converge para "última hora vista − criadaEm" quando a atividade fecha. */
+function garantirAtividade(db, slug, em) {
+  if (!slug) return
+  db.prepare('INSERT INTO atividades (slug, criadaEm) VALUES (?, ?) ON CONFLICT(slug) DO NOTHING').run(
+    slug,
+    em ?? null
+  )
+  if (em) {
+    db.prepare(
+      `UPDATE atividades
+         SET tempoTotalMs = MAX(COALESCE(tempoTotalMs, 0), CAST((julianday(?) - julianday(criadaEm)) * 86400000 AS INTEGER))
+       WHERE slug = ? AND criadaEm IS NOT NULL`
+    ).run(em, slug)
+  }
+}
+
+/**
+ * O `sessionId` mais RECENTE (por `inicio`) deste slug — não filtra por
+ * `fim IS NULL` de propósito: numa reprojeção, o `sessao` que abre uma
+ * perna chega ANTES do `modelo`/`ferramenta-inicio` daquela mesma perna,
+ * mas um segundo `reprojetar` sobre o MESMO jsonl processa esses eventos
+ * de novo depois que `turno-fim` (que fecha a sessão) já rodou na
+ * primeira passada — filtrar por "ainda aberta" faria o `modelo`
+ * pós-gate, por exemplo, não achar mais a sessão para atualizar na
+ * segunda passada, e a idempotência quebraria (linha do placar mudando
+ * entre a 1ª e a 2ª reprojeção). "Mais recente por início" é estável nas
+ * duas passadas.
+ */
+function sessionIdAberta(db, slug) {
+  const linha = db.prepare('SELECT sessionId FROM sessoes WHERE slug = ? ORDER BY inicio DESC LIMIT 1').get(slug)
+  return linha?.sessionId ?? null
+}
+
+function recalcularCicloReview(db, slug, emConclusao) {
+  if (!slug || !emConclusao) return
+  const ultimaFase = db
+    .prepare('SELECT MAX(fim) as f FROM fases WHERE slug = ? AND fim IS NOT NULL')
+    .get(slug)?.f
+  if (!ultimaFase) return
+  const ciclo = Date.parse(emConclusao) - Date.parse(ultimaFase)
+  if (Number.isFinite(ciclo) && ciclo >= 0) {
+    db.prepare('UPDATE atividades SET cicloReviewMs = ? WHERE slug = ?').run(ciclo, slug)
+  }
+}
+
+/**
+ * A função de projeção — ver o comentário do topo do arquivo para o
+ * contrato inteiro. `chave` é o slug da atividade (rastreado por quem
+ * chama); pode ser `null` para eventos de antes da atividade existir
+ * (ex.: o `sessao` de abertura) — esses eventos que dependem de slug são
+ * ignorados sem erro.
+ */
+export function projetarEvento(db, chave, evento) {
+  if (!evento || typeof evento !== 'object') return
+  const em = typeof evento.em === 'string' ? evento.em : null
+
+  switch (evento.event) {
+    case 'atividade': {
+      const resumo = evento.resumo
+      if (!resumo) return
+      const slug = typeof resumo.slug === 'string' ? resumo.slug : chave
+      if (!slug) return
+      garantirAtividade(db, slug, em)
+      // No caminho AO VIVO (`ponte-arquiteta.mjs`), `sessao`/`ferramenta-inicio`
+      // de `iniciar_atividade` chegam ANTES do primeiro `atividade` (o `system:
+      // init` do SDK nasce antes de qualquer chamada de ferramenta) — essas
+      // linhas de `sessoes`/`ferramentas` entram com `slug IS NULL`. Assim que
+      // o slug fica conhecido, este backfill atribui a elas a atividade que
+      // acabou de se identificar. Na reprojeção por arquivo (`reprojetarArquivo`)
+      // isto nunca é necessário — o slug já vem certo desde o primeiro evento.
+      db.prepare('UPDATE sessoes SET slug = ? WHERE slug IS NULL').run(slug)
+      db.prepare('UPDATE ferramentas SET slug = ? WHERE slug IS NULL').run(slug)
+      const fasesArr = Array.isArray(resumo.fases) ? resumo.fases : []
+      const planejadas = fasesArr.length
+      const executadas = fasesArr.filter((f) => f.estado && f.estado !== 'pendente').length
+      const custoTotalUsd = typeof resumo.custoTotalUsd === 'number' ? resumo.custoTotalUsd : null
+      const estado = typeof resumo.estado === 'string' ? resumo.estado : null
+      db.prepare(
+        `UPDATE atividades
+           SET apelido = ?, titulo = ?, estado = ?, fasesPlanejadas = ?, fasesExecutadas = ?, custoTotalUsd = ?,
+               concluidaEm = CASE WHEN ? IN ('concluida', 'cancelada') THEN COALESCE(concluidaEm, ?) ELSE concluidaEm END
+         WHERE slug = ?`
+      ).run(resumo.projeto ?? null, resumo.titulo ?? null, estado, planejadas, executadas, custoTotalUsd, estado ?? '', em, slug)
+      for (const f of fasesArr) {
+        const numero = Number(f?.numero)
+        if (!Number.isFinite(numero) || !f?.nome) continue
+        db.prepare(
+          `UPDATE fases SET nome = ?
+             WHERE slug = ? AND numero = ? AND tentativa = (SELECT MAX(tentativa) FROM fases WHERE slug = ? AND numero = ?)`
+        ).run(f.nome, slug, numero, slug, numero)
+      }
+      return
+    }
+
+    case 'sessao': {
+      if (!evento.sessionId) return
+      db.prepare(
+        `INSERT INTO sessoes (sessionId, slug, modelo, inicio) VALUES (?, ?, ?, ?)
+         ON CONFLICT(sessionId) DO UPDATE SET modelo = excluded.modelo, slug = COALESCE(sessoes.slug, excluded.slug)`
+      ).run(evento.sessionId, chave ?? null, evento.modelo ?? null, em)
+      return
+    }
+
+    case 'modelo': {
+      const sid = sessionIdAberta(db, chave)
+      if (sid) db.prepare('UPDATE sessoes SET modelo = ? WHERE sessionId = ?').run(evento.modelo ?? null, sid)
+      return
+    }
+
+    case 'turno-fim': {
+      if (!evento.sessionId) return
+      const custo = typeof evento.custoUsd === 'number' ? evento.custoUsd : null
+      db.prepare(
+        `INSERT INTO sessoes (sessionId, slug, custoUsd, fim) VALUES (?, ?, ?, ?)
+         ON CONFLICT(sessionId) DO UPDATE SET custoUsd = excluded.custoUsd, fim = excluded.fim,
+           slug = COALESCE(sessoes.slug, excluded.slug)`
+      ).run(evento.sessionId, chave ?? null, custo, em)
+      if (chave) {
+        garantirAtividade(db, chave, em)
+        const soma = db.prepare('SELECT COALESCE(SUM(custoUsd), 0) as s FROM sessoes WHERE slug = ?').get(chave).s
+        db.prepare('UPDATE atividades SET custoConducaoUsd = ? WHERE slug = ?').run(soma, chave)
+      }
+      return
+    }
+
+    case 'ferramenta-inicio': {
+      garantirAtividade(db, chave, em)
+      const nome = String(evento.nome ?? '')
+      const curto = nomeCurto(nome)
+
+      if (chave && (curto === 'executar_fase' || curto === 'executar_fases')) {
+        const numeros =
+          curto === 'executar_fase'
+            ? [Number(evento.input?.numero)]
+            : Array.isArray(evento.input?.numeros)
+              ? evento.input.numeros.map(Number)
+              : []
+        for (const numero of numeros.filter(Number.isFinite)) {
+          const jaExiste = db.prepare('SELECT 1 FROM fases WHERE slug = ? AND numero = ? AND inicio = ?').get(chave, numero, em)
+          if (jaExiste) continue
+          const tentativa =
+            (db.prepare('SELECT COUNT(*) as n FROM fases WHERE slug = ? AND numero = ?').get(chave, numero)?.n ?? 0) + 1
+          const sid = sessionIdAberta(db, chave)
+          const modeloAtual = sid ? db.prepare('SELECT modelo FROM sessoes WHERE sessionId = ?').get(sid)?.modelo ?? null : null
+          db.prepare('INSERT INTO fases (slug, numero, tentativa, inicio, modelo) VALUES (?, ?, ?, ?, ?)').run(
+            chave,
+            numero,
+            tentativa,
+            em,
+            modeloAtual
+          )
+        }
+      } else if (chave && curto === 'revisar_mudanca') {
+        const jaExiste = db.prepare('SELECT 1 FROM reviews WHERE slug = ? AND inicio = ?').get(chave, em)
+        if (!jaExiste) {
+          const tipo = evento.input?.tipo === 'final' ? 'final' : 'fase'
+          const fase = Number.isFinite(Number(evento.input?.fase)) ? Number(evento.input.fase) : null
+          db.prepare('INSERT INTO reviews (slug, tipo, fase, inicio) VALUES (?, ?, ?, ?)').run(chave, tipo, fase, em)
+        }
+      } else if (chave && (curto === 'concluir_atividade' || curto === 'cancelar_atividade')) {
+        recalcularCicloReview(db, chave, em)
+      }
+
+      if (evento.toolUseId) {
+        const sid = evento.sessionId ?? sessionIdAberta(db, chave) ?? 'desconhecida'
+        db.prepare(
+          `INSERT INTO ferramentas (sessionId, toolUseId, slug, nome, em) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(sessionId, toolUseId) DO UPDATE SET nome = excluded.nome, em = excluded.em,
+             slug = COALESCE(ferramentas.slug, excluded.slug)`
+        ).run(sid, evento.toolUseId, chave ?? null, nome, em)
+      }
+      return
+    }
+
+    case 'ferramenta-resultado': {
+      if (!evento.toolUseId) return
+      const sid = evento.sessionId ?? sessionIdAberta(db, chave) ?? 'desconhecida'
+      const ok = evento.ok === true ? 1 : evento.ok === false ? 0 : null
+      const ms = typeof evento.ms === 'number' ? evento.ms : null
+      db.prepare(
+        `INSERT INTO ferramentas (sessionId, toolUseId, slug, nome, ok, ms) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(sessionId, toolUseId) DO UPDATE SET ok = excluded.ok, ms = excluded.ms,
+           nome = COALESCE(ferramentas.nome, excluded.nome), slug = COALESCE(ferramentas.slug, excluded.slug)`
+      ).run(sid, evento.toolUseId, chave ?? null, evento.nome ?? null, ok, ms)
+      return
+    }
+
+    case 'fase-fim': {
+      if (!chave) return
+      garantirAtividade(db, chave, em)
+      const custo = typeof evento.custoUsd === 'number' ? evento.custoUsd : null
+      const resultado = typeof evento.resultado === 'string' ? evento.resultado : null
+      if (typeof evento.fase === 'number') {
+        const linha = db
+          .prepare('SELECT tentativa FROM fases WHERE slug = ? AND numero = ? ORDER BY tentativa DESC LIMIT 1')
+          .get(chave, evento.fase)
+        if (linha) {
+          db.prepare('UPDATE fases SET fim = ?, custoUsd = ?, resultado = ? WHERE slug = ? AND numero = ? AND tentativa = ?').run(
+            em,
+            custo,
+            resultado,
+            chave,
+            evento.fase,
+            linha.tentativa
+          )
+        } else {
+          db.prepare('INSERT INTO fases (slug, numero, tentativa, fim, custoUsd, resultado) VALUES (?, ?, 1, ?, ?, ?)').run(
+            chave,
+            evento.fase,
+            em,
+            custo,
+            resultado
+          )
+        }
+        const soma = db.prepare('SELECT COALESCE(SUM(custoUsd), 0) as s FROM fases WHERE slug = ?').get(chave).s
+        db.prepare('UPDATE atividades SET custoFasesUsd = ? WHERE slug = ?').run(soma, chave)
+      } else {
+        const aberto = db.prepare('SELECT id FROM reviews WHERE slug = ? AND fim IS NULL ORDER BY inicio DESC LIMIT 1').get(chave)
+        if (aberto) db.prepare('UPDATE reviews SET fim = ? WHERE id = ?').run(em, aberto.id)
+      }
+      return
+    }
+
+    case 'teste-da-fase': {
+      const numero = Number(evento.numero)
+      if (!chave || !Number.isFinite(numero)) return
+      const codigo = typeof evento.codigo === 'number' ? evento.codigo : null
+      db.prepare(
+        `UPDATE fases SET testeCodigo = ?
+           WHERE slug = ? AND numero = ? AND tentativa = (SELECT MAX(tentativa) FROM fases WHERE slug = ? AND numero = ?)`
+      ).run(codigo, chave, numero, chave, numero)
+      return
+    }
+
+    case 'review-fundo': {
+      if (!chave) return
+      const fase = Number.isFinite(Number(evento.fase)) ? Number(evento.fase) : null
+      if (evento.estado === 'iniciado') {
+        const aberto = db.prepare('SELECT id FROM reviews WHERE slug = ? AND tipo = ? AND fase IS ? AND fim IS NULL').get(chave, 'fundo', fase)
+        if (!aberto) db.prepare("INSERT INTO reviews (slug, tipo, fase, inicio) VALUES (?, 'fundo', ?, ?)").run(chave, fase, em)
+      } else if (evento.estado === 'concluido' || evento.estado === 'erro' || evento.estado === 'coberto') {
+        const aberto = db
+          .prepare("SELECT id FROM reviews WHERE slug = ? AND tipo = 'fundo' AND fase IS ? AND fim IS NULL ORDER BY inicio DESC LIMIT 1")
+          .get(chave, fase)
+        if (aberto) db.prepare('UPDATE reviews SET fim = ? WHERE id = ?').run(em, aberto.id)
+      }
+      return
+    }
+
+    case 'pergunta': {
+      if (!chave || !evento.id) return
+      garantirAtividade(db, chave, em)
+      db.prepare('INSERT INTO perguntas (slug, id, tipo, em) VALUES (?, ?, ?, ?) ON CONFLICT(slug, id) DO NOTHING').run(
+        chave,
+        evento.id,
+        evento.tipo ?? null,
+        em
+      )
+      return
+    }
+
+    case 'resposta': {
+      if (!chave || !evento.id) return
+      const aprovado = typeof evento.aprovado === 'boolean' ? (evento.aprovado ? 1 : 0) : null
+      const existe = db.prepare('SELECT 1 FROM perguntas WHERE slug = ? AND id = ?').get(chave, evento.id)
+      if (existe) {
+        db.prepare('UPDATE perguntas SET respondidaEm = ?, aprovado = ? WHERE slug = ? AND id = ?').run(em, aprovado, chave, evento.id)
+      } else {
+        db.prepare('INSERT INTO perguntas (slug, id, tipo, respondidaEm, aprovado) VALUES (?, ?, ?, ?, ?)').run(
+          chave,
+          evento.id,
+          evento.tipo ?? null,
+          em,
+          aprovado
+        )
+      }
+      return
+    }
+
+    case 'aviso': {
+      if (!chave || evento.tipo !== 'concluida') return
+      garantirAtividade(db, chave, em)
+      recalcularCicloReview(db, chave, em)
+      return
+    }
+
+    default:
+      return
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reprojeção — varre `~/backlog/*/sessao.jsonl` e `~/atividades/*/sessao.jsonl`
+// e refaz o índice do zero (o slug é o nome da pasta, sempre — não depende
+// do conteúdo do evento `atividade`, que pode nunca ter chegado a esta
+// sessão se ela foi retomada de outro jeito).
+// ---------------------------------------------------------------------------
+
+/** Mesmo formato de `scripts/validar-fluxo.mjs#parseJsonlSolto` — duplicado aqui de propósito: `ponte/` e `scripts/` são territórios diferentes (um vai para a VPS via scp, o outro fica no Windows), sem import entre os dois. */
+function linhasJsonl(conteudo) {
+  const eventos = []
+  for (const linhaCrua of String(conteudo ?? '').split('\n')) {
+    const linha = linhaCrua.replace(/\r$/, '').trim()
+    if (!linha) continue
+    try {
+      eventos.push(JSON.parse(linha))
+    } catch {
+      // linha corrompida — ignora, nunca derruba a reprojeção
+    }
+  }
+  return eventos
+}
+
+function slugsEmPasta(raiz) {
+  try {
+    return readdirSync(raiz, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Reprojeta um `sessao.jsonl` de uma atividade (slug = nome da pasta) —
+ * exportada separada de `reprojetarIndice` para o teste seco apontar para
+ * um diretório sintético sem depender de `homedir()`.
+ */
+export function reprojetarArquivo(db, slug, caminhoJsonl) {
+  if (!existsSync(caminhoJsonl)) return 0
+  const eventos = linhasJsonl(readFileSync(caminhoJsonl, 'utf8'))
+  for (const evento of eventos) projetarEvento(db, slug, evento)
+  return eventos.length
+}
+
+/** Varre `backlogDir` e `atividadesDir` (uma pasta por atividade, cada uma com `sessao.jsonl`) e reprojeta tudo — backlog primeiro, atividades ainda abertas depois (uma atividade não deveria estar nos dois ao mesmo tempo, mas se estiver, backlog é o arquivado e vence por ser processado por último aqui não importa: `projetarEvento` é idempotente por evento). */
+export function reprojetarIndice(db, { backlogDir, atividadesDir }) {
+  let totalArquivos = 0
+  let totalEventos = 0
+  for (const raiz of [backlogDir, atividadesDir]) {
+    if (!raiz) continue
+    for (const slug of slugsEmPasta(raiz)) {
+      const caminho = join(raiz, slug, 'sessao.jsonl')
+      const n = reprojetarArquivo(db, slug, caminho)
+      if (n > 0) totalArquivos++
+      totalEventos += n
+    }
+  }
+  return { totalArquivos, totalEventos }
+}
+
+// ---------------------------------------------------------------------------
+// As cinco consultas prontas (ver o comentário do topo do arquivo).
+// ---------------------------------------------------------------------------
+
+export function consultarPerguntasAbertas(db) {
+  return db.prepare('SELECT slug, id, tipo, em FROM perguntas WHERE respondidaEm IS NULL ORDER BY em').all()
+}
+
+export function consultarAtividade(db, slug) {
+  const atividade = db.prepare('SELECT * FROM atividades WHERE slug = ?').get(slug)
+  if (!atividade) return null
+  return {
+    ...atividade,
+    fases: db.prepare('SELECT * FROM fases WHERE slug = ? ORDER BY numero, tentativa').all(slug),
+    perguntas: db.prepare('SELECT * FROM perguntas WHERE slug = ? ORDER BY em').all(slug),
+    reviews: db.prepare('SELECT * FROM reviews WHERE slug = ? ORDER BY inicio').all(slug),
+    sessoes: db.prepare('SELECT * FROM sessoes WHERE slug = ? ORDER BY inicio').all(slug)
+  }
+}
+
+/** Custo somado por projeto (`apelido`) entre `atividades` criadas nos últimos `dias` (padrão 30). */
+export function consultarCustoPorProjeto(db, dias = 30) {
+  const desde = new Date(Date.now() - dias * 86_400_000).toISOString()
+  return db
+    .prepare(
+      `SELECT apelido, COUNT(*) as atividades, COALESCE(SUM(custoTotalUsd), 0) as custoTotalUsd
+         FROM atividades WHERE criadaEm >= ? GROUP BY apelido ORDER BY custoTotalUsd DESC`
+    )
+    .all(desde)
+}
+
+/** As `n` fases (qualquer projeto) com maior duração (fim − início), padrão 10. */
+export function consultarFasesLentas(db, n = 10) {
+  return db
+    .prepare(
+      `SELECT slug, numero, tentativa, nome,
+              CAST((julianday(fim) - julianday(inicio)) * 86400000 AS INTEGER) as ms
+         FROM fases WHERE inicio IS NOT NULL AND fim IS NOT NULL
+         ORDER BY ms DESC LIMIT ?`
+    )
+    .all(n)
+}
+
+/**
+ * O placar G.25, lendo do índice em vez de reler arquivos — mesmas linhas
+ * `{ nome, ok, detalhe }` de `scripts/validar-fluxo.mjs#montarPlacarG25`,
+ * para o MESMO `formatarPlacarG25` formatar as duas fontes sem mudar nada.
+ * Linhas que dependem de TEXTO cru (caracteres gerados, tamanho de
+ * veredito, boletim, a heurística de instrução "evidência/commit") o
+ * índice não guarda (ver o comentário do topo) — saem "– sem dado".
+ */
+export function consultarPlacar(db, slug) {
+  const a = db.prepare('SELECT * FROM atividades WHERE slug = ?').get(slug)
+  if (!a) return null
+
+  const semDado = (nome, motivo) => ({ nome, ok: null, detalhe: `– sem dado${motivo ? ` (${motivo})` : ''}` })
+  const linhas = []
+
+  // 1. tempo total
+  if (typeof a.tempoTotalMs === 'number') {
+    const min = a.tempoTotalMs / 60000
+    linhas.push({ nome: 'tempo total', ok: min >= 8 && min <= 14, detalhe: `${min.toFixed(1)} min (alvo 8–14)` })
+  } else {
+    linhas.push(semDado('tempo total', 'índice sem tempoTotalMs'))
+  }
+
+  // 2. decomposição
+  const executorMs =
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(CAST((julianday(fim) - julianday(inicio)) * 86400000 AS INTEGER)), 0) as ms
+           FROM fases WHERE slug = ? AND fim IS NOT NULL AND inicio IS NOT NULL`
+      )
+      .get(slug)?.ms ?? 0
+  const reviewMs =
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(CAST((julianday(fim) - julianday(inicio)) * 86400000 AS INTEGER)), 0) as ms
+           FROM reviews WHERE slug = ? AND fim IS NOT NULL AND inicio IS NOT NULL`
+      )
+      .get(slug)?.ms ?? 0
+  const esperaMs =
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(CAST((julianday(respondidaEm) - julianday(em)) * 86400000 AS INTEGER)), 0) as ms
+           FROM perguntas WHERE slug = ? AND respondidaEm IS NOT NULL AND em IS NOT NULL`
+      )
+      .get(slug)?.ms ?? 0
+  if (typeof a.tempoTotalMs === 'number') {
+    const conducaoMs = Math.max(0, a.tempoTotalMs - executorMs - reviewMs - esperaMs)
+    const condMin = conducaoMs / 60000
+    linhas.push({
+      nome: 'decomposição',
+      ok: condMin < 5,
+      detalhe:
+        `executor ${(executorMs / 60000).toFixed(1)}min · review ${(reviewMs / 60000).toFixed(1)}min · ` +
+        `condução ${condMin.toFixed(1)}min (alvo <5) · espera pelo Jean ${(esperaMs / 60000).toFixed(1)}min`
+    })
+  } else {
+    linhas.push(semDado('decomposição', 'índice sem tempoTotalMs'))
+  }
+
+  // 3. modelo pós-gate (aproximado — última sessão conhecida deste slug)
+  const ultimaSessao = db.prepare('SELECT modelo FROM sessoes WHERE slug = ? ORDER BY inicio DESC LIMIT 1').get(slug)
+  if (ultimaSessao?.modelo) {
+    linhas.push({
+      nome: 'modelo pós-gate',
+      ok: String(ultimaSessao.modelo).includes('sonnet'),
+      detalhe: `modelo=${ultimaSessao.modelo} (última sessão conhecida pelo índice)`
+    })
+  } else {
+    linhas.push(semDado('modelo pós-gate', 'sem sessão no índice'))
+  }
+
+  // 4/5. dependem de texto — não estão no índice
+  linhas.push(semDado('caracteres gerados pela Arquiteta', 'índice não guarda texto'))
+  linhas.push(semDado('vereditos (marcar_fase)', 'índice não guarda texto de evidência'))
+
+  // 6. fases (planejadas × executadas) — sem a heurística de evidência/commit (precisa da instrução completa)
+  if (typeof a.fasesPlanejadas === 'number') {
+    const tentativas = db.prepare('SELECT COALESCE(SUM(1), 0) as n FROM fases WHERE slug = ?').get(slug)?.n ?? 0
+    linhas.push({
+      nome: 'fases (planejadas × executadas)',
+      ok: null,
+      detalhe:
+        `planejadas=${a.fasesPlanejadas} executadas=${a.fasesExecutadas ?? 0} tentativas=${tentativas} ` +
+        `· "de evidência/commit" – sem dado (índice não guarda instrução completa)`
+    })
+  } else {
+    linhas.push(semDado('fases (planejadas × executadas)', 'sem evento atividade no índice'))
+  }
+
+  // 7. teste da fase
+  const comTeste = db.prepare('SELECT COUNT(*) as n FROM fases WHERE slug = ? AND testeCodigo IS NOT NULL').get(slug)?.n ?? 0
+  const alvoFases = typeof a.fasesExecutadas === 'number' ? a.fasesExecutadas : null
+  linhas.push({
+    nome: 'teste da fase',
+    ok: alvoFases === null ? comTeste > 0 : comTeste === alvoFases,
+    detalhe:
+      alvoFases === null
+        ? `${comTeste} fase(s) com teste registrado (sem contagem de executadas no índice)`
+        : `${comTeste} de ${alvoFases} fase(s) executada(s) com teste registrado (alvo 1 por fase)`
+  })
+
+  // 8. historiador — não rastreado no índice (evitaria contador não-idempotente)
+  linhas.push(semDado('historiador', 'índice não conta historiador-escreveu'))
+
+  // 9. reviews parciais (só a metade "review-fundo concluído" — a contagem de arquivos fases/review-N.md não está no índice)
+  const fundoConcluidos = db.prepare("SELECT COUNT(*) as n FROM reviews WHERE slug = ? AND tipo = 'fundo' AND fim IS NOT NULL").get(slug)?.n ?? 0
+  linhas.push({
+    nome: 'reviews parciais',
+    ok: null,
+    detalhe: `${fundoConcluidos} review-fundo concluído(s) no índice · arquivos fases/review-N.md – sem dado`
+  })
+
+  // 10. review final
+  const reviewsFinal = db.prepare("SELECT COUNT(*) as n FROM reviews WHERE slug = ? AND tipo = 'final'").get(slug)?.n ?? 0
+  linhas.push({ nome: 'review final', ok: reviewsFinal === 1, detalhe: `${reviewsFinal} chamada(s) tipo=final (alvo 1)` })
+
+  // 11. consolidar
+  const consolidarChamado = db.prepare("SELECT 1 FROM ferramentas WHERE slug = ? AND nome LIKE '%consolidar' LIMIT 1").get(slug)
+  linhas.push({
+    nome: 'consolidar',
+    ok: !!consolidarChamado,
+    detalhe: `consolidar ${consolidarChamado ? 'chamado' : 'NÃO chamado'} (heurística "de evidência/commit" – sem dado)`
+  })
+
+  // 12. boletim — texto, não está no índice
+  linhas.push(semDado('boletim', 'índice não guarda o texto do boletim'))
+
+  // 13. custo
+  if (typeof a.custoTotalUsd === 'number') {
+    linhas.push({
+      nome: 'custo',
+      ok: true,
+      detalhe:
+        `US$ ${a.custoTotalUsd.toFixed(4)}` +
+        (typeof a.custoFasesUsd === 'number' && typeof a.custoConducaoUsd === 'number'
+          ? ` (fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${a.custoConducaoUsd.toFixed(4)}, somas do índice)`
+          : '')
+    })
+  } else {
+    linhas.push(semDado('custo', 'sem evento atividade com custoTotalUsd no índice'))
+  }
+
+  // 14. ciclo de review
+  if (typeof a.cicloReviewMs === 'number') {
+    const min = a.cicloReviewMs / 60000
+    linhas.push({ nome: 'ciclo de review', ok: min < 6, detalhe: `${min.toFixed(1)} min (alvo <6)` })
+  } else {
+    linhas.push(semDado('ciclo de review', 'sem fase numerada fechada, ou atividade não concluiu/cancelou'))
+  }
+
+  // 15. recusas de ferramenta
+  const recusas = db.prepare('SELECT COUNT(*) as n FROM ferramentas WHERE slug = ? AND ok = 0').get(slug)?.n ?? 0
+  const nomesRecusa = db
+    .prepare("SELECT DISTINCT nome FROM ferramentas WHERE slug = ? AND ok = 0 AND nome IS NOT NULL")
+    .all(slug)
+    .map((r) => nomeCurto(r.nome))
+    .sort()
+  linhas.push({
+    nome: 'recusas de ferramenta',
+    ok: recusas === 0,
+    detalhe: `${recusas}${nomesRecusa.length ? ` (${nomesRecusa.join(', ')})` : ''} (alvo 0)`
+  })
+
+  return linhas
+}
+
+// ---------------------------------------------------------------------------
+// CLI — `node indice.mjs reprojetar` / `node indice.mjs consultar <nome> [args]`
+// ---------------------------------------------------------------------------
+
+function ehChamadaDireta() {
+  try {
+    return process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
+  } catch {
+    return false
+  }
+}
+
+async function main() {
+  const [, , comando, ...resto] = process.argv
+  const caminho = caminhoPadrao()
+
+  if (comando === 'reprojetar') {
+    rmSync(caminho, { force: true })
+    rmSync(`${caminho}-wal`, { force: true })
+    rmSync(`${caminho}-shm`, { force: true })
+    const db = abrirIndice(caminho)
+    const home = homedir()
+    const resultado = reprojetarIndice(db, {
+      backlogDir: join(home, 'backlog'),
+      atividadesDir: join(home, 'atividades')
+    })
+    db.close()
+    console.log(JSON.stringify(resultado))
+    return
+  }
+
+  if (comando === 'consultar') {
+    const [nome, ...args] = resto
+    const db = abrirIndice(caminho)
+    let resultado
+    if (nome === 'perguntas-abertas') resultado = consultarPerguntasAbertas(db)
+    else if (nome === 'atividade') resultado = consultarAtividade(db, args[0])
+    else if (nome === 'custo-por-projeto') resultado = consultarCustoPorProjeto(db, args[0] ? Number(args[0]) : undefined)
+    else if (nome === 'fases-lentas') resultado = consultarFasesLentas(db, args[0] ? Number(args[0]) : undefined)
+    else if (nome === 'placar') resultado = { linhas: consultarPlacar(db, args[0]) }
+    else {
+      db.close()
+      console.error(`consulta desconhecida: "${nome}" (use: perguntas-abertas, atividade, custo-por-projeto, fases-lentas, placar)`)
+      process.exitCode = 1
+      return
+    }
+    db.close()
+    console.log(JSON.stringify(resultado))
+    return
+  }
+
+  console.error('uso: node ponte/indice.mjs reprojetar | consultar <nome> [args]')
+  process.exitCode = 1
+}
+
+if (ehChamadaDireta()) await main()

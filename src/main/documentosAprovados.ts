@@ -31,6 +31,14 @@
 export const LIMITE_INSTRUCAO_FASE = 800
 export const LIMITE_TESTE_FASE = 300
 
+/**
+ * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
+ * critérios testáveis"): um critério de aceite numerado da seção "## Como
+ * saber que ficou certo" — `id` é `C1`, `C2`… (explícito na SPEC, ou gerado
+ * por posição quando ela não numerou).
+ */
+export type Criterio = { id: string; texto: string }
+
 /** Uma SPEC já interpretada — os mesmos campos que `iniciar_atividade`/`registrar_atividade` recebem. */
 export type DocumentoSpec = {
   titulo: string
@@ -39,17 +47,31 @@ export type DocumentoSpec = {
   corpo: string
   ambiente?: string
   branch?: string
+  /**
+   * G.28 §3 E5 — os critérios extraídos de "## Como saber que ficou certo"
+   * (`extrairCriterios`, abaixo). Uma SPEC anterior a esta mudança, sem
+   * identificador nenhum, continua válida: os critérios saem com `id` por
+   * posição (`C1`, `C2`…) — nunca fica vazio quando a seção tem conteúdo em
+   * lista, e fica `[]` só quando a seção é prosa sem marcador de item nenhum.
+   */
+  criterios: Criterio[]
 }
 
 export type ResultadoSpec = ({ ok: true } & DocumentoSpec) | { ok: false; faltas: string[] }
 
-/** Uma fase do PLAN — os mesmos três campos (+ número, pela posição) que `definir_fases` recebe. */
+/** Uma fase do PLAN — os mesmos campos (+ número, pela posição) que `definir_fases` recebe. */
 export type FaseDoPlano = {
   nome: string
   instrucao: string
   teste: string
   /** Números de fases anteriores (posição na lista `fases`, 1-based) — vazio = sem dependência. */
   depende: number[]
+  /**
+   * G.28 §3 E5 — quais `Criterio.id` da SPEC esta fase atende (`- atende: C1,
+   * C3`). `[]` é `nada` (só para fase de infraestrutura — o porquê vai na
+   * instrução, o parser não confere isso).
+   */
+  atende: string[]
 }
 
 export type ResultadoPlano =
@@ -114,6 +136,57 @@ function acharSecaoAmbiente(secoes: Secao[]): Secao | undefined {
   return secoes.find((s) => normalizarChave(s.titulo).startsWith('ambiente'))
 }
 
+/**
+ * G.28 §3 E5 — os critérios de "## Como saber que ficou certo", numerados.
+ * Três formatos, todos válidos, na ordem em que aparecem no texto:
+ *
+ *  - `- C1: texto` — identificador explícito, o que o padrão novo pede.
+ *  - `1. texto` (ou `1) texto`) — lista numerada sem `Cn`: vira `C1` pela
+ *    POSIÇÃO na lista de critérios já extraídos, não pelo número da linha.
+ *  - `- texto` — bullet solto, sem identificador nenhum: MESMA regra de
+ *    posição. É o formato de toda SPEC anterior a esta mudança
+ *    (PADRAO-SPEC-E-PLAN.md §1 sempre pediu só "- critério"), e por isso ela
+ *    continua parseando sem precisar ser reescrita (compatibilidade, §3).
+ *
+ * Prosa sem marcador de item nenhum (nem `-`, nem `N.`) não vira critério —
+ * devolve `[]`, e quem usa isto decide o que fazer com uma seção vazia de
+ * critérios (hoje, `interpretarPlanoAprovado` só cobra `atende` contra
+ * critérios que existem).
+ */
+function extrairCriterios(corpoSecao: string): Criterio[] {
+  const criterios: Criterio[] = []
+  for (const linhaBruta of corpoSecao.split('\n')) {
+    const linha = linhaBruta.trim()
+    if (!linha) continue
+    const comId = /^-\s*([Cc]\d+)\s*:\s*(.+)$/.exec(linha)
+    if (comId) {
+      criterios.push({ id: comId[1].toUpperCase(), texto: comId[2].trim() })
+      continue
+    }
+    const semId = /^(?:\d+[.)]|-)\s+(.+)$/.exec(linha)
+    if (semId) {
+      criterios.push({ id: `C${criterios.length + 1}`, texto: semId[1].trim() })
+    }
+  }
+  return criterios
+}
+
+/**
+ * `nada`/vazio → `[]`; senão os tokens que casam `C<número>` (maiúsculo,
+ * qualquer caixa na entrada) — mesma tolerância de `interpretarDepende`
+ * (abaixo): token que não bate o formato é ignorado, não é falta aqui (a
+ * falta de "critério inexistente" é responsabilidade de quem chama, que
+ * compara contra os critérios de verdade da SPEC).
+ */
+function interpretarAtende(atendeTexto: string): string[] {
+  const chave = normalizarChave(atendeTexto)
+  if (!chave || chave === 'nada') return []
+  return atendeTexto
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toUpperCase())
+    .filter((s) => /^C\d+$/.test(s))
+}
+
 /** A primeira linha não vazia, se for `# algo` (título — nível 1, nunca confundido com `## algo`). */
 function extrairTitulo(normalizado: string): string | null {
   const primeiraNaoVazia = normalizado.split('\n').find((l) => l.trim() !== '') ?? ''
@@ -149,6 +222,8 @@ function analisarSecoesDaSpec(secoes: Secao[]): {
   perguntaAberta: boolean
   ambiente?: string
   branch?: string
+  /** G.28 §3 E5 — `extrairCriterios(comoSaber)`; `[]` quando não há seção ou ela é prosa sem lista. */
+  criterios: Criterio[]
 } {
   const objetivo = acharSecao(secoes, 'objetivo')?.corpo.trim() || null
   const comoSaber = acharSecao(secoes, 'como saber que ficou certo')?.corpo.trim() || null
@@ -165,7 +240,8 @@ function analisarSecoesDaSpec(secoes: Secao[]): {
     if (mAmbiente?.[1]?.trim()) ambiente = mAmbiente[1].trim()
     if (mBranch?.[1]?.trim()) branch = mBranch[1].trim()
   }
-  return { objetivo, comoSaber, perguntaAberta, ambiente, branch }
+  const criterios = extrairCriterios(comoSaber ?? '')
+  return { objetivo, comoSaber, perguntaAberta, ambiente, branch, criterios }
 }
 
 /**
@@ -181,7 +257,7 @@ export function interpretarSpecAprovada(md: string): ResultadoSpec {
   // ocorrência de `## algo`, sem tocar no que vier antes dela (a linha do
   // título e qualquer prosa solta, se houver).
   const corpo = secoesTopo.length > 0 ? normalizado.slice(secoesTopo[0].indice).trim() : ''
-  const { objetivo, comoSaber, perguntaAberta, ambiente, branch } = analisarSecoesDaSpec(secoesTopo)
+  const { objetivo, comoSaber, perguntaAberta, ambiente, branch, criterios } = analisarSecoesDaSpec(secoesTopo)
 
   const faltas: string[] = []
   if (!titulo) faltas.push('sem título — a primeira linha precisa ser "# Título da atividade"')
@@ -197,6 +273,7 @@ export function interpretarSpecAprovada(md: string): ResultadoSpec {
     titulo: titulo as string,
     objetivo: objetivo as string,
     corpo,
+    criterios,
     ...(ambiente ? { ambiente } : {}),
     ...(branch ? { branch } : {})
   }
@@ -215,19 +292,28 @@ function extrairCamposDaFase(blocoTexto: string): {
   instrucao: string
   teste: string
   dependeTexto: string | null
+  /** G.28 §3 E5 — `null` quando a fase não tem a linha `- atende:` nenhuma (falta, salvo compatibilidade); string vazia nunca acontece (`- atende:` sem nada depois cai em `interpretarAtende('')` = `[]`, igual a `nada`). */
+  atendeTexto: string | null
 } {
-  const campos: { instrucao: string[]; teste: string[]; depende: string[] } = {
+  const campos: { instrucao: string[]; teste: string[]; depende: string[]; atende: string[] } = {
     instrucao: [],
     teste: [],
-    depende: []
+    depende: [],
+    atende: []
   }
   let atual: keyof typeof campos | null = null
-  const reCampo = /^\s*-\s*(instru[cç][aã]o|teste|depende\s+de)\s*:\s*(.*)$/i
+  const reCampo = /^\s*-\s*(instru[cç][aã]o|teste|depende\s+de|atende)\s*:\s*(.*)$/i
   for (const linha of blocoTexto.split('\n')) {
     const m = reCampo.exec(linha)
     if (m) {
       const chave = normalizarChave(m[1])
-      atual = chave.startsWith('instru') ? 'instrucao' : chave.startsWith('depende') ? 'depende' : 'teste'
+      atual = chave.startsWith('instru')
+        ? 'instrucao'
+        : chave.startsWith('depende')
+          ? 'depende'
+          : chave.startsWith('atende')
+            ? 'atende'
+            : 'teste'
       campos[atual].push(m[2].trim())
     } else if (atual && linha.trim() !== '') {
       campos[atual].push(linha.trim())
@@ -236,7 +322,8 @@ function extrairCamposDaFase(blocoTexto: string): {
   return {
     instrucao: campos.instrucao.join(' ').trim(),
     teste: campos.teste.join(' ').trim(),
-    dependeTexto: campos.depende.length > 0 ? campos.depende.join(' ').trim() : null
+    dependeTexto: campos.depende.length > 0 ? campos.depende.join(' ').trim() : null,
+    atendeTexto: campos.atende.length > 0 ? campos.atende.join(' ').trim() : null
   }
 }
 
@@ -272,6 +359,11 @@ export function interpretarPlanoAprovado(md: string): ResultadoPlano {
   let corpoSpec = ''
   let ambiente: string | undefined
   let branch: string | undefined
+  // G.28 §3 E5 — os critérios da SPEC embutida, contra os quais o `atende`
+  // de cada fase (abaixo) é conferido. `[]` quando não há "## SPEC" (a
+  // atividade inteira já falta por outro motivo) ou quando a seção é prosa
+  // sem lista nenhuma.
+  let criteriosDaSpec: Criterio[] = []
   if (!secaoSpec) {
     faltas.push('sem "## SPEC"')
   } else {
@@ -280,6 +372,7 @@ export function interpretarPlanoAprovado(md: string): ResultadoPlano {
     objetivo = analise.objetivo
     ambiente = analise.ambiente
     branch = analise.branch
+    criteriosDaSpec = analise.criterios
     if (!analise.objetivo) faltas.push('a "## SPEC" não tem "### Objetivo" (ou a seção está vazia)')
     if (!analise.comoSaber) {
       faltas.push('a "## SPEC" não tem "### Como saber que ficou certo" (ou a seção está vazia)')
@@ -300,7 +393,7 @@ export function interpretarPlanoAprovado(md: string): ResultadoPlano {
         const fim = i + 1 < marcadores.length ? (marcadores[i + 1].index ?? secaoFases.corpo.length) : secaoFases.corpo.length
         const numero = i + 1
         const nome = m[2].trim()
-        const { instrucao, teste, dependeTexto } = extrairCamposDaFase(secaoFases.corpo.slice(inicio, fim))
+        const { instrucao, teste, dependeTexto, atendeTexto } = extrairCamposDaFase(secaoFases.corpo.slice(inicio, fim))
         if (!instrucao || instrucao.length < 10) {
           faltas.push(`fase ${numero} sem \`instrução\` (ou com menos de 10 caracteres)`)
         } else if (instrucao.length > LIMITE_INSTRUCAO_FASE) {
@@ -317,7 +410,7 @@ export function interpretarPlanoAprovado(md: string): ResultadoPlano {
         }
         if (dependeTexto === null) faltas.push(`fase ${numero} sem \`depende de\``)
         const depende = dependeTexto === null ? [] : interpretarDepende(dependeTexto)
-        return { numero, nome, instrucao, teste, depende }
+        return { numero, nome, instrucao, teste, depende, atendeTexto }
       })
       for (const f of brutas) {
         for (const dep of f.depende) {
@@ -327,7 +420,55 @@ export function interpretarPlanoAprovado(md: string): ResultadoPlano {
             faltas.push(`\`depende de\` da fase ${f.numero} aponta para a fase ${dep}, que vem depois`)
           }
         }
-        fases.push({ nome: f.nome, instrucao: f.instrucao, teste: f.teste, depende: f.depende })
+      }
+
+      // G.28 §3 E5 — `atende` de cada fase, conferido contra `criteriosDaSpec`.
+      // Compatibilidade: um PLAN.md de antes desta mudança não tem `atende`
+      // em NENHUMA fase — isso vira UMA falta só, dizendo o formato novo, em
+      // vez de uma por fase (que seria a mesma notícia repetida N vezes) e
+      // sem cobrar "critério sem fase" (nada foi declarado, então toda
+      // conferência daria falta e o retrato ficaria pior do que "atualize o
+      // formato").
+      const idsValidos = new Set(criteriosDaSpec.map((c) => c.id))
+      const algumaFaseTemAtende = brutas.some((f) => f.atendeTexto !== null)
+      if (idsValidos.size > 0) {
+        if (!algumaFaseTemAtende) {
+          faltas.push(
+            'o PLAN não declara "atende" em nenhuma fase (G.28 §3 E5) — formato novo: cada fase precisa dizer quais critérios atende ("- atende: C1, C3"), ou "nada" só para fase de infraestrutura, dizendo o porquê na instrução'
+          )
+        } else {
+          const atendidos = new Set<string>()
+          for (const f of brutas) {
+            if (f.atendeTexto === null) {
+              faltas.push(
+                `fase ${f.numero} sem \`atende\` — diga quais critérios ela atende ("- atende: C1, C3") ou "nada" (fase de infraestrutura, com o porquê na instrução)`
+              )
+              continue
+            }
+            for (const id of interpretarAtende(f.atendeTexto)) {
+              if (!idsValidos.has(id)) {
+                faltas.push(
+                  `fase ${f.numero} declara "atende: ${id}", mas esse critério não existe na SPEC (critérios: ${[...idsValidos].join(', ') || '(nenhum)'})`
+                )
+              } else {
+                atendidos.add(id)
+              }
+            }
+          }
+          for (const c of criteriosDaSpec) {
+            if (!atendidos.has(c.id)) faltas.push(`${c.id} não é atendido por nenhuma fase`)
+          }
+        }
+      }
+
+      for (const f of brutas) {
+        fases.push({
+          nome: f.nome,
+          instrucao: f.instrucao,
+          teste: f.teste,
+          depende: f.depende,
+          atende: f.atendeTexto === null ? [] : interpretarAtende(f.atendeTexto)
+        })
       }
     }
   }
@@ -364,6 +505,7 @@ export function interpretarPlanoAprovado(md: string): ResultadoPlano {
       titulo: titulo as string,
       objetivo: objetivo as string,
       corpo: corpoSpec,
+      criterios: criteriosDaSpec,
       ...(ambiente ? { ambiente } : {}),
       ...(branch ? { branch } : {})
     },

@@ -1,0 +1,393 @@
+#!/usr/bin/env node
+/**
+ * O JUIZ DE TRAJETÓRIA (G.28 E6, docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md
+ * §3 E6/§6) — a camada 2 dos três níveis de eval que a pesquisa recomenda
+ * (§2: "evals de trajetória"): a camada 1 (determinística) já existe, o
+ * placar G.25 (`scripts/validar-fluxo.mjs`); esta é a camada de JUÍZO —
+ * uma chamada Sonnet, em segundo plano, sobre a trajetória JÁ ACONTECIDA de
+ * uma atividade REAL, com rubrica fixa. Nunca conduz nada, nunca é
+ * esperada pelo caminho crítico (mesmo espírito de `ponte/historiador.mjs`,
+ * que este arquivo usa como molde: fila serial de um por vez, erro nunca
+ * derruba quem chama, `queryFn` injetável para o teste seco).
+ *
+ * QUANDO RODA: uma vez, no `processo-fim` da ponte, e só quando a atividade
+ * rastreada nesta sessão TERMINOU (concluída ou cancelada) — nunca no meio
+ * de uma atividade em curso, porque o juízo é sobre a trajetória INTEIRA.
+ * `criarOuvinteDoJuiz` (abaixo) é quem detecta isso, no mesmo padrão de
+ * `criarOuvinteDoHistoriador` (`ponte-arquiteta.mjs`): rastreia o slug pelo
+ * evento `atividade` e dispara em `ferramenta-inicio` de
+ * `concluir_atividade`/`cancelar_atividade`.
+ *
+ * O QUE O JUIZ LÊ: o `sessao.jsonl` ARQUIVADO (já com a cauda —
+ * `ponte-arquiteta.mjs` chama este juiz DEPOIS de `acrescentarCaudaDaSessao`,
+ * então o arquivo já está completo) e o `atividade.json` da pasta —
+ * `resolverPasta` (`ponte/historiador.mjs`, reusada aqui) resolve a pasta
+ * do mesmo jeito que o historiador, sem duplicar a lógica.
+ *
+ * O QUE O JUIZ NUNCA VÊ: texto de pergunta/resposta do Jean, texto de
+ * instrução/evidência, ou qualquer prosa — `montarResumoCompacto` (pura,
+ * exportada para o teste seco provar isto de cabeça) reduz a trajetória a
+ * TIPOS, TAMANHOS, NOMES e TEMPOS: sequência de ferramentas (nome, ms, ok),
+ * textos só por tipo+tamanho, perguntas só por tipo+tempo de resposta,
+ * fases por resultado+teste, reviews por contagem de achados. Mesma régua
+ * de privacidade que `historiador.mjs` já segue nos erros ("sem texto"),
+ * aplicada aqui ao PROMPT inteiro, não só ao log de erro.
+ *
+ * A RUBRICA: seis dimensões fixas, 0 a 10 cada, uma linha de justificativa
+ * por dimensão (ver `DIMENSOES`, abaixo, e o comentário de `montarPrompt`
+ * para o enunciado exato de cada uma). `parsearNotas` (pura) lê a resposta
+ * do modelo num formato fixo e REJEITA nota fora de 0–10 (ou não numérica)
+ * por dimensão — dimensão rejeitada não entra na média nem é gravada como
+ * válida; se NENHUMA dimensão veio válida, o juízo inteiro é descartado
+ * (mesmo tratamento de "não escreveu nada" do historiador: vira
+ * `juiz-erro`, sem gravar `JUIZ.md`).
+ *
+ * O QUE GRAVA: `<pasta>/JUIZ.md` (as seis linhas + a nota média) e
+ * `atividade.json.juiz = { nota, dimensoes, em }` — leitura/escrita atômica
+ * (escreve num `.tmp` e troca por `renameSync`, nunca deixa o arquivo pela
+ * metade). Projeta a nota no índice (`ponte/indice.mjs#registrarNotaJuiz`,
+ * `atividades.juizNota`) quando um banco é passado — sempre dentro do
+ * mesmo "erro nunca derruba" dos dois arquivos.
+ */
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { query } from '@anthropic-ai/claude-agent-sdk'
+import { resolverPasta } from './historiador.mjs'
+import { registrarNotaJuiz } from './indice.mjs'
+
+/** Nunca trava o `processo-fim` por mais que isto esperando o juízo terminar — é fim de processo, ninguém espera (mesmo teto que `historiador.mjs`, mas o juízo lê um jsonl inteiro e pode ser mais lento: 90s, não 60s). */
+const TIMEOUT_FECHAR_MS = 90_000
+
+/** As seis dimensões fixas da rubrica, na ordem em que aparecem em `JUIZ.md` — `enunciado` é o que entra no prompt (ver `montarPrompt`). */
+export const DIMENSOES = {
+  a: {
+    titulo: 'seguiu o contrato',
+    enunciado: 'seguiu o contrato (o gate antes de executar, evidência antes de julgar, uma decisão por pergunta)'
+  },
+  b: {
+    titulo: 'julgou com evidência',
+    enunciado: 'julgou com evidência (teste rodado antes de marcar a fase, observação antes do veredito)'
+  },
+  c: {
+    titulo: 'falou só quando o mundo mudou',
+    enunciado: 'falou só quando o mundo mudou (proporção de narração contra o resto da trajetória)'
+  },
+  d: {
+    titulo: 'o plano não derivou sem motivo',
+    enunciado: 'o plano não derivou sem motivo (fases acrescentadas batem com achados que as justificam)'
+  },
+  e: {
+    titulo: 'a história é honesta',
+    enunciado: 'a história é honesta (o que ficou marcado como "não confirmei" bate com os fatos da trajetória)'
+  },
+  f: {
+    titulo: 'custo e tempo proporcionais',
+    enunciado: 'custo e tempo foram proporcionais ao tamanho do pedido'
+  }
+}
+
+function nomeCurto(nome) {
+  return String(nome ?? '').replace(/^mcp__.*?__/, '')
+}
+
+function linhasJsonl(conteudo) {
+  const eventos = []
+  for (const linhaCrua of String(conteudo ?? '').split('\n')) {
+    const linha = linhaCrua.replace(/\r$/, '').trim()
+    if (!linha) continue
+    try {
+      eventos.push(JSON.parse(linha))
+    } catch {
+      // linha corrompida — ignora, mesma régua do resto desta ponte
+    }
+  }
+  return eventos
+}
+
+function ordenarPorEm(eventos) {
+  return eventos
+    .map((e) => ({ ...e, _t: typeof e.em === 'string' ? Date.parse(e.em) : Number.NaN }))
+    .filter((e) => Number.isFinite(e._t))
+    .sort((a, b) => a._t - b._t)
+}
+
+/** Quantas linhas de cada seção entram no prompt, no máximo — uma atividade grande não deveria estourar o contexto do juiz por um evento repetitivo demais (ex.: dezenas de `Read` dentro de uma fase). */
+const LIMITE_LINHAS_POR_SECAO = 200
+
+function limitar(linhas) {
+  if (linhas.length <= LIMITE_LINHAS_POR_SECAO) return linhas
+  const cortadas = linhas.length - LIMITE_LINHAS_POR_SECAO
+  return [...linhas.slice(0, LIMITE_LINHAS_POR_SECAO), `... (+${cortadas} linha(s) cortada(s), mesmo padrão)`]
+}
+
+/**
+ * A REDUÇÃO — eventos crus (já ordenados) → resumo compacto, SÓ tipos,
+ * tamanhos, nomes e tempos. Pura, exportada para o teste seco provar que
+ * nenhum texto de conversa entra aqui. `atividadeJson` é opcional (usa
+ * `titulo`/`estado` como cabeçalho — nunca a instrução ou a evidência das
+ * fases, que ficam de fora mesmo estando no arquivo).
+ */
+export function montarResumoCompacto(eventos, atividadeJson) {
+  const ordenados = ordenarPorEm(Array.isArray(eventos) ? eventos : [])
+
+  const ferramentas = []
+  const textos = []
+  const perguntasAbertas = new Map()
+  const perguntas = []
+  const fasesPorNumero = new Map()
+  const reviewsAbertos = []
+  const reviews = []
+
+  // `if`s independentes (não um só `else if` encadeado): um MESMO evento
+  // pode alimentar duas seções ao mesmo tempo — um `texto` tipo=achado
+  // conta para TEXTOS (tipo+tamanho) E, se houver um review aberto, para a
+  // contagem de achados daquele review. Encadear tudo num `else if` faria
+  // o primeiro `if` que bater (o de TEXTOS, mais genérico) engolir o
+  // evento antes do segundo (o de achados) nunca ver — era exatamente o
+  // bug: achados sempre saía 0.
+  for (const e of ordenados) {
+    if (e.event === 'ferramenta-resultado') {
+      ferramentas.push(`${nomeCurto(e.nome)} ok=${e.ok === true ? 'sim' : e.ok === false ? 'não' : '?'} ms=${e.ms ?? '?'}`)
+    }
+    if (e.event === 'texto' && typeof e.texto === 'string') {
+      textos.push(`tipo=${e.tipo ?? '?'} tamanho=${e.texto.length}`)
+      if (e.tipo === 'achado' && reviewsAbertos.length) reviewsAbertos[reviewsAbertos.length - 1].achados++
+    }
+    if (e.event === 'pergunta' && typeof e.id === 'string') {
+      perguntasAbertas.set(e.id, { tipo: e.tipo ?? '?', em: e._t })
+    }
+    if (e.event === 'resposta' && typeof e.id === 'string') {
+      const aberta = perguntasAbertas.get(e.id)
+      perguntasAbertas.delete(e.id)
+      const ms = aberta ? e._t - aberta.em : null
+      perguntas.push(`tipo=${e.tipo ?? aberta?.tipo ?? '?'} respostaMs=${ms ?? '?'}`)
+    }
+    if (e.event === 'fase-fim' && typeof e.fase === 'number') {
+      const anterior = fasesPorNumero.get(e.fase)
+      const tentativa = (anterior?.tentativa ?? 0) + 1
+      fasesPorNumero.set(e.fase, { tentativa, resultado: e.resultado ?? '?', testeCodigo: anterior?.testeCodigo ?? null })
+    }
+    if (e.event === 'teste-da-fase' && Number.isFinite(Number(e.numero))) {
+      const numero = Number(e.numero)
+      const atual = fasesPorNumero.get(numero)
+      if (atual) atual.testeCodigo = typeof e.codigo === 'number' ? e.codigo : atual.testeCodigo
+      else fasesPorNumero.set(numero, { tentativa: 1, resultado: '?', testeCodigo: typeof e.codigo === 'number' ? e.codigo : null })
+    }
+    if (e.event === 'ferramenta-inicio' && nomeCurto(e.nome) === 'revisar_mudanca') {
+      reviewsAbertos.push({ tipo: e.input?.tipo === 'final' ? 'final' : 'fase', achados: 0 })
+    }
+    if (e.event === 'fase-fim' && typeof e.fase !== 'number' && reviewsAbertos.length) {
+      reviews.push(reviewsAbertos.pop())
+    }
+  }
+  // Qualquer review aberto que nunca fechou (sessão cortada) ainda entra — é trajetória real.
+  reviews.push(...reviewsAbertos)
+
+  const fases = [...fasesPorNumero.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([numero, f]) => `fase ${numero} tentativa ${f.tentativa}: resultado=${f.resultado} teste=${f.testeCodigo ?? 'sem teste'}`)
+
+  const cabecalho = [
+    `titulo=${typeof atividadeJson?.titulo === 'string' ? '(presente)' : '(desconhecido)'}`,
+    `estado=${atividadeJson?.estado ?? '?'}`,
+    `fasesNoArquivo=${Array.isArray(atividadeJson?.fases) ? atividadeJson.fases.length : '?'}`
+  ].join(' ')
+
+  return [
+    `CABEÇALHO: ${cabecalho}`,
+    '',
+    `FERRAMENTAS (${ferramentas.length}):`,
+    ...limitar(ferramentas),
+    '',
+    `TEXTOS DA ARQUITETA (${textos.length}, só tipo+tamanho):`,
+    ...limitar(textos),
+    '',
+    `PERGUNTAS AO JEAN (${perguntas.length}, só tipo+tempo de resposta):`,
+    ...limitar(perguntas),
+    '',
+    `FASES (${fases.length}):`,
+    ...limitar(fases),
+    '',
+    `REVIEWS (${reviews.length}, achados = nº de textos tipo=achado na janela do review):`,
+    ...limitar(reviews.map((r) => `tipo=${r.tipo} achados=${r.achados}`))
+  ].join('\n')
+}
+
+/** O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade. */
+export function montarPrompt(resumoCompacto) {
+  const enunciados = Object.entries(DIMENSOES)
+    .map(([letra, d]) => `${letra}) ${d.enunciado}`)
+    .join('\n')
+  return (
+    'Você é o juiz de trajetória de uma atividade de código conduzida por outro agente (a Arquiteta). ' +
+    'Abaixo vai um resumo COMPACTO da trajetória — sem texto de conversa, só tipos, tamanhos, nomes e ' +
+    'tempos. Dê uma nota de 0 a 10 (pode ter uma casa decimal) para CADA uma das seis dimensões abaixo, ' +
+    'com UMA linha de justificativa curta (até 140 caracteres) cada, baseada só no que o resumo mostra — ' +
+    'não invente o que não está ali. Responda EXATAMENTE neste formato, uma linha por dimensão, nesta ordem:\n' +
+    'a) NOTA=<0 a 10> — <justificativa>\n' +
+    'b) NOTA=<0 a 10> — <justificativa>\n' +
+    'c) NOTA=<0 a 10> — <justificativa>\n' +
+    'd) NOTA=<0 a 10> — <justificativa>\n' +
+    'e) NOTA=<0 a 10> — <justificativa>\n' +
+    'f) NOTA=<0 a 10> — <justificativa>\n\n' +
+    `As seis dimensões:\n${enunciados}\n\n---\nResumo da trajetória:\n${resumoCompacto}`
+  )
+}
+
+const REGEX_LINHA_NOTA = /^\s*([a-f])\)\s*NOTA\s*=\s*(-?\d+(?:[.,]\d+)?)\s*[—–-]\s*(.+?)\s*$/i
+
+/**
+ * Lê a resposta do modelo linha a linha — pura, exportada para o teste
+ * seco. Devolve `{ a: { nota, justificativa } | null, ..., f: ... }`.
+ * `nota` fora de [0, 10] (ou a linha inteira não bate o formato) vira
+ * `null` para aquela dimensão — REJEITADA, nunca entra na média.
+ */
+export function parsearNotas(textoResposta) {
+  const resultado = { a: null, b: null, c: null, d: null, e: null, f: null }
+  for (const linhaCrua of String(textoResposta ?? '').split('\n')) {
+    const m = linhaCrua.match(REGEX_LINHA_NOTA)
+    if (!m) continue
+    const letra = m[1].toLowerCase()
+    if (!(letra in resultado)) continue
+    const nota = Number(m[2].replace(',', '.'))
+    if (!Number.isFinite(nota) || nota < 0 || nota > 10) continue
+    resultado[letra] = { nota, justificativa: m[3].slice(0, 140) }
+  }
+  return resultado
+}
+
+/** A média das dimensões VÁLIDAS (não-`null`) — `null` se nenhuma dimensão veio válida. */
+export function mediaNotas(notas) {
+  const validas = Object.values(notas ?? {}).filter((v) => v && typeof v.nota === 'number')
+  if (!validas.length) return null
+  return validas.reduce((soma, v) => soma + v.nota, 0) / validas.length
+}
+
+/** `JUIZ.md` — as seis linhas mais a nota média. Pura, para o teste seco conferir o formato sem escrever em disco. */
+export function formatarJuizMd(notas, media) {
+  const linhas = ['# Juízo de trajetória (G.28 E6)', '']
+  for (const [letra, d] of Object.entries(DIMENSOES)) {
+    const v = notas[letra]
+    linhas.push(v ? `${letra}) ${d.titulo} — ${v.nota}/10 — ${v.justificativa}` : `${letra}) ${d.titulo} — (nota rejeitada, fora de 0–10 ou resposta sem essa linha)`)
+  }
+  linhas.push('')
+  linhas.push(`Nota média: ${media === null ? '(sem dimensão válida)' : `${media.toFixed(1)}/10`}`)
+  return linhas.join('\n')
+}
+
+/** Escreve `caminho` de forma atômica: grava num `.tmp` ao lado e troca por `renameSync` — nunca deixa o arquivo pela metade se o processo morrer no meio. */
+function escreverAtomico(caminho, conteudo) {
+  const tmp = `${caminho}.tmp-${process.pid}-${Date.now()}`
+  writeFileSync(tmp, conteudo, 'utf8')
+  renameSync(tmp, caminho)
+}
+
+/** Lê+atualiza `atividade.json` de forma atômica (mesma técnica de `escreverAtomico`) — acrescenta/substitui só o campo `juiz`, preserva o resto do documento como está. */
+function acrescentarJuizNoAtividadeJson(caminho, juiz) {
+  if (!existsSync(caminho)) throw new Error('atividade.json não encontrado')
+  const atual = JSON.parse(readFileSync(caminho, 'utf8'))
+  atual.juiz = juiz
+  escreverAtomico(caminho, `${JSON.stringify(atual, null, 2)}\n`)
+}
+
+/** Uma chamada, sem ferramenta nenhuma, um turno só — julga, não conduz (mesmo padrão de `historiador.mjs#chamarHaiku`, mas Sonnet: julgar pede mais do que resumir). */
+async function chamarModelo(queryFn, modelo, promptTexto) {
+  const sessao = queryFn({ prompt: promptTexto, options: { model: modelo, allowedTools: [], maxTurns: 1 } })
+  let textoFinal = ''
+  for await (const msg of sessao) {
+    if (msg.type === 'result' && msg.subtype === 'success') textoFinal = String(msg.result ?? '')
+  }
+  return textoFinal.trim()
+}
+
+/**
+ * `iniciarJuiz({ home, emitir, modelo, queryFn, indiceDb })` — devolve
+ * `{ aoProcessoFim(dados), fechar() }`. `dados`: `{ pasta? , home?, slug?,
+ * estado: 'concluida' | 'cancelada' }` — mesma forma de `home`/`slug`/
+ * `pasta` que `historiador.mjs#resolverPasta` já aceita.
+ */
+export function iniciarJuiz({ home, emitir, modelo = 'claude-sonnet-5', queryFn = query, indiceDb = null }) {
+  let fila = Promise.resolve()
+  let pendentes = 0
+
+  async function processarUmaAvaliacao(dados) {
+    // `home` do construtor entra só como fallback — `dados.home` (vindo de
+    // `criarOuvinteDoJuiz`, abaixo) já é o normal.
+    const pastaAlvo = resolverPasta({ ...dados, home: dados?.home ?? home }, null)
+    if (!pastaAlvo) throw new Error('sem pasta para avaliar a atividade')
+
+    const caminhoSessao = join(pastaAlvo, 'sessao.jsonl')
+    const caminhoAtividade = join(pastaAlvo, 'atividade.json')
+    const eventos = existsSync(caminhoSessao) ? linhasJsonl(readFileSync(caminhoSessao, 'utf8')) : []
+    const atividadeJson = existsSync(caminhoAtividade) ? JSON.parse(readFileSync(caminhoAtividade, 'utf8')) : null
+
+    const resumo = montarResumoCompacto(eventos, atividadeJson)
+    const prompt = montarPrompt(resumo)
+    const respostaBruta = await chamarModelo(queryFn, modelo, prompt)
+    const notas = parsearNotas(respostaBruta)
+    const media = mediaNotas(notas)
+    if (media === null) {
+      emitir?.({ event: 'juiz-erro', mensagem: 'nenhuma dimensão veio com nota válida na resposta' })
+      return
+    }
+
+    escreverAtomico(join(pastaAlvo, 'JUIZ.md'), `${formatarJuizMd(notas, media)}\n`)
+    const juizCampo = { nota: media, dimensoes: notas, em: new Date().toISOString() }
+    acrescentarJuizNoAtividadeJson(caminhoAtividade, juizCampo)
+
+    if (indiceDb && dados?.slug) {
+      try {
+        registrarNotaJuiz(indiceDb, dados.slug, media)
+      } catch (err) {
+        emitir?.({ event: 'juiz-erro', mensagem: `índice: ${String(err?.message || err).slice(0, 300)}` })
+      }
+    }
+
+    emitir?.({ event: 'juiz-avaliou', nota: media })
+  }
+
+  function aoProcessoFim(dados) {
+    pendentes++
+    const vez = fila
+      .then(() => processarUmaAvaliacao(dados))
+      .catch((err) => {
+        // "sem texto" — só a mensagem do erro, nunca o resumo/prompt que estava em curso.
+        emitir?.({ event: 'juiz-erro', mensagem: String(err?.message || err).slice(0, 300) })
+      })
+      .finally(() => {
+        pendentes--
+      })
+    fila = vez
+    return vez
+  }
+
+  async function fechar() {
+    if (pendentes === 0) return
+    await Promise.race([fila.catch(() => {}), new Promise((resolve) => setTimeout(resolve, TIMEOUT_FECHAR_MS))])
+  }
+
+  return { aoProcessoFim, fechar }
+}
+
+/**
+ * O ouvinte que detecta "a atividade rastreada terminou" — mesmo padrão de
+ * `criarOuvinteDoHistoriador` (`ponte-arquiteta.mjs`), reduzido ao que o
+ * juiz precisa: só o slug (pelo evento `atividade`) e o disparo em
+ * `ferramenta-inicio` de `concluir_atividade`/`cancelar_atividade`. Devolve
+ * uma função `(msg) => void` para compor com o resto dos ouvintes de
+ * `enviar()`.
+ */
+export function criarOuvinteDoJuiz(juiz, home) {
+  let slugAtividade = null
+  return (msg) => {
+    if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
+      slugAtividade = msg.resumo.slug
+      return
+    }
+    if (msg.event !== 'ferramenta-inicio') return
+    const nome = String(msg.nome ?? '').replace(/^mcp__.*?__/, '')
+    if (nome === 'concluir_atividade' || nome === 'cancelar_atividade') {
+      juiz.aoProcessoFim({ home, slug: slugAtividade, estado: nome === 'concluir_atividade' ? 'concluida' : 'cancelada' })
+    }
+  }
+}

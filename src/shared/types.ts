@@ -290,6 +290,16 @@ export type Boletim = {
    * notícia que ele recebe deles, sem precisar abrir o REVIEW.md.
    */
   nits?: string
+  /**
+   * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
+   * critérios testáveis") — a SÉTIMA linha, opcional: "N de M", N = quantos
+   * `Criterio.id` da SPEC (`AtividadeService.criteriosCobertos`,
+   * atividades.ts) estão citados no `atende` de ao menos uma fase `ok`.
+   * Ausente quando a atividade não tem critérios numerados (SPEC sem "Como
+   * saber que ficou certo" extraível) — mesma régua de `nits`/`producao`:
+   * campo opcional, nunca uma linha "0 de 0".
+   */
+  criterios?: string
 }
 
 export type EventoDaLinhaDoTempo =

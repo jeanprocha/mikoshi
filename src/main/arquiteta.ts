@@ -92,6 +92,109 @@ const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
 // decide desenho (item 8). O Fable da arquiteta entra por outro caminho
 // (`entregar_a_arquiteta`, pedido do Jean), não pela escolha de uma fase.
 const MODELOS = ['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5'] as const
+type ModeloDeFase = (typeof MODELOS)[number]
+
+/**
+ * Caminhos de arquivo citados numa instrução de fase — entre crases
+ * (`` `src/formatar.js` ``, o jeito que o padrão pede para instrução e teste
+ * escreverem arquivo) OU soltos, com extensão reconhecível (1 a 8
+ * caracteres depois do último `.`). Deduplicado — "toca `a.md` duas vezes"
+ * é UM arquivo, não dois.
+ */
+const RE_ARQUIVO_NA_INSTRUCAO = /`?([\w./-]+\.[A-Za-z0-9]{1,8})`?/g
+
+function arquivosCitados(instrucao: string): string[] {
+  const vistos = new Set<string>()
+  RE_ARQUIVO_NA_INSTRUCAO.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = RE_ARQUIVO_NA_INSTRUCAO.exec(instrucao))) vistos.add(m[1])
+  return [...vistos]
+}
+
+/**
+ * G.28 §3 E9 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "modelo por
+ * fase mecânico"): a régua do item 8 da metodologia deixa de ser prosa e
+ * vira FUNÇÃO PURA — mesma entrada, mesma saída, testável sem sessão nenhuma
+ * (`scripts/testar-modelo-por-fase.mjs`).
+ *
+ * A régua:
+ *  - Haiku 4.5 quando a instrução só cita arquivo(s) `.md`/`.txt` (documentação
+ *    — sem código para o modelo decidir nada), OU quando tem menos de 400
+ *    caracteres e cita um ÚNICO arquivo (fase mecânica de 1-2 passos, item 8
+ *    "haiku só para o trivial").
+ *  - Sonnet 5 no resto — o padrão de sempre.
+ *  - Opus NUNCA sai daqui como sugestão de 1ª tentativa: é o degrau que só a
+ *    Arquiteta pede (decisão de abordagem que o plano não fechou) ou que a
+ *    2ª tentativa force subindo.
+ *
+ * A 2ª tentativa (ou mais — `tentativa >= 2`, `Fase.tentativa`) sobe UM
+ * degrau na escada `MODELOS` em relação ao que a régua acima sugeriria: a
+ * primeira tentativa falhou, e repetir o modelo que errou é repetir o erro
+ * (item 8, "a segunda tentativa sobe um degrau"). Sonnet já no topo (opus)
+ * fica em opus — não há degrau acima dele.
+ *
+ * `fase` pede só `instrucao` (não a `Fase` inteira) para o teste seco não
+ * precisar montar um objeto completo — é o único campo que a régua lê.
+ */
+export function modeloSugeridoParaFase(
+  fase: { instrucao: string },
+  tentativa: number
+): { modelo: ModeloDeFase; motivo: string } {
+  const arquivos = arquivosCitados(fase.instrucao)
+  const soDocumentacao = arquivos.length > 0 && arquivos.every((a) => /\.(md|txt)$/i.test(a))
+  const curtaEUmArquivo = fase.instrucao.length < 400 && arquivos.length === 1
+
+  let base: ModeloDeFase
+  let motivoBase: string
+  if (soDocumentacao) {
+    base = 'claude-haiku-4-5'
+    motivoBase = 'sugerido (só cita arquivo .md/.txt)'
+  } else if (curtaEUmArquivo) {
+    base = 'claude-haiku-4-5'
+    motivoBase = 'sugerido (instrução com menos de 400 caracteres e um único arquivo)'
+  } else {
+    base = MODELO_PADRAO
+    motivoBase = 'sugerido (padrão)'
+  }
+
+  if (tentativa < 2) return { modelo: base, motivo: motivoBase }
+  const indiceBase = MODELOS.indexOf(base)
+  const subiu = MODELOS[Math.min(indiceBase + 1, MODELOS.length - 1)]
+  return {
+    modelo: subiu,
+    motivo: `${motivoBase} — ${tentativa}ª tentativa, subiu um degrau para ${subiu}`
+  }
+}
+
+/**
+ * G.28 §3 E9 — aplica `modeloSugeridoParaFase` contra um `modelo` que a
+ * Arquiteta pediu explicitamente: ela pode SUBIR em relação ao sugerido,
+ * nunca descer (item 8: "você pode subir, nunca descer"). Pedir um degrau
+ * abaixo é IGNORADO — mantém o sugerido — e o retorno carrega o aviso para
+ * ela ver que foi ignorado (mesma régua do review final ignorando um modelo
+ * pedido abaixo de Opus, `avisoModeloIgnorado` em `revisar_mudanca`).
+ */
+export function resolverModeloDaFase(
+  instrucao: string,
+  tentativa: number,
+  pedido: string | undefined
+): { modelo: ModeloDeFase; motivo: string; aviso: string } {
+  const sugestao = modeloSugeridoParaFase({ instrucao }, tentativa)
+  if (!pedido) return { ...sugestao, aviso: '' }
+  const indicePedido = MODELOS.indexOf(pedido as ModeloDeFase)
+  const indiceSugerido = MODELOS.indexOf(sugestao.modelo)
+  if (indicePedido >= indiceSugerido) {
+    return {
+      modelo: pedido as ModeloDeFase,
+      motivo: indicePedido > indiceSugerido ? `pedido pela Arquiteta, acima do sugerido (${sugestao.modelo})` : sugestao.motivo,
+      aviso: ''
+    }
+  }
+  return {
+    ...sugestao,
+    aviso: `\n\n[Você pediu o modelo "${pedido}" para esta fase, mas a régua mecânica sugere "${sugestao.modelo}" — descer do sugerido não é permitido (item 8 da metodologia, G.28 §3 E9); mantive "${sugestao.modelo}".]`
+  }
+}
 
 /**
  * Pistas de que uma atividade nasce de um problema visto em HOMOLOG/PRODUÇÃO
@@ -2374,7 +2477,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_atividade',
-        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta.`,
+        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado.`,
         {
           secao: z
             .string()
@@ -2422,7 +2525,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'definir_fases',
-        'Grava o PLANO da atividade ativa, substituindo o que houver. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato.',
+        'Grava o PLANO da atividade ativa, substituindo o que houver. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato. Quando a SPEC desta atividade tem critérios numerados (G.28 §3 E5), toda fase precisa de "atende" — recusa fase sem o campo, e recusa citar um "Cn" que não existe na SPEC; critério que nenhuma fase atende não recusa, só avisa no retorno, para você reler antes do gate.',
         {
           fases: z
             .array(
@@ -2447,6 +2550,12 @@ export function criarFerramentasArquiteta(
                   .array(z.number().int().min(1))
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
+                  ),
+                atende: z
+                  .array(z.string())
+                  .optional()
+                  .describe(
+                    'G.28 §3 E5 — quais critérios (os `Cn` de "Como saber que ficou certo" da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC desta atividade tem critérios numerados (recusa citar um que não existe; critério sem fase nenhuma só AVISA, não recusa). Sem critério nenhum na SPEC, o campo é ignorado.'
                   )
               })
             )
@@ -2480,7 +2589,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'acrescentar_fase',
-        'ACRESCENTA fase(s) a um plano JÁ APROVADO, sem tocar no que já rodou — use quando o teste de uma fase revelar trabalho que serve ao MESMO objetivo desta atividade (docs/G8 §6.4). Não substitui nada: as fases concluídas mantêm número, nome, estado e evidência, e nenhuma entrada aqui consegue apagá-las. Se o que apareceu serve a OUTRO objetivo, não force aqui — é registrar_sub_atividade. Para reescrever um plano que ainda não foi aprovado, é definir_fases.',
+        'ACRESCENTA fase(s) a um plano JÁ APROVADO, sem tocar no que já rodou — use quando o teste de uma fase revelar trabalho que serve ao MESMO objetivo desta atividade (docs/G8 §6.4). Não substitui nada: as fases concluídas mantêm número, nome, estado e evidência, e nenhuma entrada aqui consegue apagá-las. Se o que apareceu serve a OUTRO objetivo, não force aqui — é registrar_sub_atividade. Para reescrever um plano que ainda não foi aprovado, é definir_fases. Mesma regra de "atende" de definir_fases (G.28 §3 E5): obrigatório quando a SPEC tem critérios numerados.',
         {
           fases: z
             .array(
@@ -2518,6 +2627,12 @@ export function criarFerramentasArquiteta(
                   .array(z.number().int().min(1))
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
+                  ),
+                atende: z
+                  .array(z.string())
+                  .optional()
+                  .describe(
+                    'G.28 §3 E5 — quais critérios (os `Cn` da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC tem critérios numerados (recusa citar um que não existe; critério sem fase nenhuma só AVISA).'
                   )
               })
             )
@@ -2778,7 +2893,7 @@ export function criarFerramentasArquiteta(
             .enum(MODELOS)
             .optional()
             .describe(
-              'Modelo desta fase — padrão sonnet; haiku só para o trivial de 1-2 passos; opus quando a instrução exige escolher entre abordagens que o plano não fechou, ou quando é a segunda tentativa da mesma fase (item 8 da metodologia).'
+              'Modelo desta fase, só para SUBIR em relação ao que a régua mecânica sugeriria (item 8 da metodologia, G.28 §3 E9) — pedir um degrau abaixo é ignorado, com aviso no retorno. O padrão é calculado: haiku para fase só de documentação (.md/.txt) ou curta e de um arquivo só; sonnet no resto; a 2ª tentativa sobe um degrau sozinha. Use este campo só quando a instrução exige escolher entre abordagens que o plano não fechou (aí opus).'
             )
         },
         async ({ numero, instrucao, modelo }) => {
@@ -2786,7 +2901,8 @@ export function criarFerramentasArquiteta(
           if (!check.ok || !check.fase || !check.atividade) return erro(check.mensagem)
 
           const instrucaoFinal = instrucao ?? check.fase.instrucao
-          const modeloEfetivo = modelo ?? MODELO_PADRAO
+          const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo)
+          const modeloEfetivo = resolvido.modelo
 
           // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
           // fase ANTERIOR (na ordem em que rodaram, não a numérica — ver
@@ -2825,7 +2941,7 @@ export function criarFerramentasArquiteta(
             )
             atividades.somarCusto(r.custoUsd)
             atividades.gravarSessaoExecutor(r.sessionId)
-            atividades.gravarSessionIdDaFase(numero, r.sessionId, modeloEfetivo)
+            atividades.gravarSessionIdDaFase(numero, r.sessionId, modeloEfetivo, resolvido.motivo)
 
             // G.25 §8 alavanca 6 ("julgar fase em um passo"): roda o teste
             // da fase AQUI, e anexa a saída ao relato — a mesma trava de
@@ -2852,7 +2968,7 @@ export function criarFerramentasArquiteta(
             }
 
             return texto(
-              `${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)`
+              `${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)${resolvido.aviso}`
             )
           } catch (err) {
             return erro(`Não consegui rodar a fase ${numero}: ${String(err)}`)
@@ -2871,7 +2987,9 @@ export function criarFerramentasArquiteta(
           modelo: z
             .enum(MODELOS)
             .optional()
-            .describe('Modelo de TODAS as sessões deste conjunto — padrão sonnet.')
+            .describe(
+              'Só para SUBIR o modelo de TODAS as sessões deste conjunto em relação ao que a régua mecânica sugere PARA CADA FASE (item 8 da metodologia, G.28 §3 E9) — cada fase continua calculando o próprio padrão (haiku para só-documentação ou curta+um arquivo, sonnet no resto); pedir um degrau abaixo do que uma fase específica sugeriria é ignorado só para ela, com aviso no retorno.'
+            )
         },
         async ({ numeros, modelo }) => {
           const unicos = [...new Set(numeros)]
@@ -2954,13 +3072,18 @@ export function criarFerramentasArquiteta(
           // duas fases simultâneas seria duas conversas no mesmo histórico.
           const atividadeAtiva = atividades.obterAtiva()
           const branchBase = atividadeAtiva ? branchBaseDaAtividade(opts, atividadeAtiva) : undefined
+          // G.28 §3 E9 — modelo por FASE, não por conjunto: cada worktree
+          // pode ter uma instrução bem diferente das outras (uma fase de
+          // README ao lado de uma fase de código), e a régua mecânica lê a
+          // instrução de cada uma.
+          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo))
           const saidas = await Promise.allSettled(
-            preparadas.map((p) =>
+            preparadas.map((p, i) =>
               rodarExecutor(
                 opts,
                 p.fase.instrucao,
                 contratoDaFase(p.fase.numero, p),
-                modelo ?? MODELO_PADRAO,
+                resolvidos[i].modelo,
                 null,
                 false,
                 { cwd: p.pasta, fase: p.fase.numero },
@@ -2983,6 +3106,7 @@ export function criarFerramentasArquiteta(
               continue
             }
             atividades.somarCusto(saida.value.custoUsd)
+            atividades.gravarSessionIdDaFase(fase.numero, saida.value.sessionId, resolvidos[i].modelo, resolvidos[i].motivo)
             git(pasta, ['add', '-A'])
             // Commit vazio = a fase nao mudou NADA. Sem dizer isso, o merge
             // seguinte funde o nada com sucesso e o relatorio fica idêntico ao
@@ -3024,7 +3148,7 @@ ${saida.value.resultado}`
               )
               continue
             }
-            relato.push(`**Fase ${fase.numero}** — fundida.\n\n${saida.value.resultado}`)
+            relato.push(`**Fase ${fase.numero}** — fundida.\n\n${saida.value.resultado}${resolvidos[i].aviso}`)
           }
 
           // A `.IA` DESCARTADA DEIXA DE SER SILENCIOSA (revisão de 2026-09-06).
@@ -3408,6 +3532,20 @@ ${saida.value.resultado}`
             // review parcial nesta atividade — ver o comentário de
             // `notaParciais`, acima.
             if (notaParciais) partes.push('', notaParciais)
+            // G.28 §3 E5 — só no review FINAL, e só quando a SPEC desta
+            // atividade tem critérios numerados (`a.criterios`, gravado por
+            // `registrar()` — ver atividades.ts): a lista completa vai no
+            // pedido, com o veredito por critério, e não só "faz o que foi
+            // pedido" — é a diferença entre "o diff está bom" e "entreguei o
+            // que prometi" (G.28 §3).
+            if (tipo === 'final' && a.criterios && a.criterios.length > 0) {
+              partes.push(
+                '',
+                `**Critérios de aceite da SPEC** (${a.criterios.length}): ${a.criterios.map((c) => `${c.id}: ${c.texto}`).join(' | ')}`,
+                '',
+                'Diga, por critério (um "Cn" por linha), se está ATENDIDO e por qual evidência (arquivo:linha, comando rodado, ou "não consegui verificar" — nunca aprovação por omissão).'
+              )
+            }
             // G.27 §3 (item 1) — a mesma frase do pedido de `criarRevisorDeFundo`.
             partes.push('', FRASE_NIVEIS_DE_ACHADO)
             // G.25 §9 (R4d, item 5) — repete o teto do contrato do revisor

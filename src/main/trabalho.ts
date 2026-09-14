@@ -1693,6 +1693,13 @@ export class TrabalhoService {
         join(local, 'ponte-arquiteta.mjs'),
         // O historiador (G.25 §8): a `ponte-arquiteta.mjs` importa por caminho relativo.
         join(local, 'historiador.mjs'),
+        // G.28 E8/E6: o índice consultável e o juiz de trajetória — os dois
+        // importados por caminho relativo por `ponte-arquiteta.mjs`, e o
+        // juiz importa `historiador.mjs` (reusa `resolverPasta`) e
+        // `indice.mjs` (reusa `registrarNotaJuiz`), então os três têm que
+        // viajar juntos.
+        join(local, 'indice.mjs'),
+        join(local, 'juiz.mjs'),
         join(local, 'package.json'),
         bundle,
         bundleArquiteta,

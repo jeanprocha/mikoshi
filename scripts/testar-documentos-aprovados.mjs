@@ -33,6 +33,26 @@
  *  17. PLAN: teste de fase com 301 caracteres (LIMITE_TESTE_FASE + 1) → falta.
  *  18. PLAN: instrução e teste de fase exatamente no limite (800/300) → ok.
  *
+ * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
+ * critérios testáveis e rastreabilidade fase → critério"):
+ *  19. SPEC com `- C3: texto` explícito → `criterios` com o `id` exato,
+ *      fora de ordem.
+ *  20. SPEC com bullets soltos, sem identificador nenhum (formato anterior a
+ *      esta mudança) → `criterios` numerados por POSIÇÃO (`C1`, `C2`…) —
+ *      compatibilidade.
+ *  21. PLAN: critério da SPEC (`C2`) não citado por `atende` de fase nenhuma
+ *      → falta "C2 não é atendido por nenhuma fase".
+ *  22. PLAN: fase declara `atende: C9`, que não existe na SPEC → falta
+ *      nomeando a fase e o critério inexistente.
+ *  23. PLAN: uma fase sem a linha `atende` nenhuma, com outras fases do MESMO
+ *      plano declarando `atende` → falta nomeando SÓ aquela fase (não é a
+ *      compatibilidade do caso 24).
+ *  24. PLAN: NENHUMA fase declara `atende` (formato anterior a esta mudança)
+ *      → UMA falta só, pedindo o formato novo — não uma por fase nem uma por
+ *      critério.
+ *  25. PLAN: `atende: nada` numa fase → `atende: []`, sem falta (fase de
+ *      infraestrutura).
+ *
  * Rode com `npm run test:documentos-aprovados`.
  */
 import { buildSync } from 'esbuild'
@@ -88,7 +108,8 @@ Fazer \`listar\` avisar quantas tarefas fechadas ficaram de fora quando o padrã
 ### Decisões já tomadas
 - o aviso mora na camada de formatação, nunca em \`bin/\`
 ### Como saber que ficou certo
-- num arquivo com uma aberta e duas fechadas, \`listar\` imprime a aberta e a linha "2 tarefas fechadas escondidas — use --todas para ver."
+- C1: quando o padrão esconder tarefas concluídas, \`listar\` deve imprimir a linha "N tarefas fechadas escondidas — use --todas para ver." ao final
+- C2: quando \`--estado\` for usado explicitamente, \`listar\` não deve imprimir a linha de aviso
 
 ## Fases
 
@@ -96,11 +117,13 @@ Fazer \`listar\` avisar quantas tarefas fechadas ficaram de fora quando o padrã
    - instrução: acrescente a \`src/formatar.js\` uma função exportada \`listaPadrao(exibidas, todas)\` que delega a \`lista()\` e, quando \`todas.length > exibidas.length\`, acrescenta a linha de aviso no singular ou plural. Não altere \`lista()\`. Cubra com cinco casos em \`testar.mjs\`.
    - teste: \`node testar.mjs\` sai 0 e os cinco casos novos passam; \`git diff\` mostra \`lista()\` intacta.
    - depende de: nada
+   - atende: nada (a função ainda não está ligada ao CLI — nenhum critério fica observável sozinha; quem liga é a fase 2)
 
 2. **listar usa listaPadrao**
    - instrução: em \`bin/tarefa.js\`, no \`case 'listar'\` sem \`--estado\`, imprima \`listaPadrao(filtrar(tarefas, 'aberta'), tarefas)\`. Com \`--estado\`, nada muda.
    - teste: caso de CLI em \`testar.mjs\` com uma aberta e duas fechadas: a saída contém o título da aberta e a linha "2 tarefas fechadas escondidas".
    - depende de: 1
+   - atende: C1, C2
 
 ## Teste final
 \`node testar.mjs\` verde, e à mão: \`listar\` num arquivo com uma aberta e duas fechadas mostra uma linha e o aviso; \`listar --estado concluida\` não mostra aviso.
@@ -116,6 +139,13 @@ function conferirPlanoValido(r, rotulo) {
   ok(r.spec.objetivo.startsWith('Fazer `listar` avisar'), `${rotulo}: objetivo da SPEC, veio "${r.spec.objetivo}"`)
   ok(r.spec.corpo.startsWith('### Objetivo'), `${rotulo}: corpo da SPEC começa em "### Objetivo", veio "${r.spec.corpo.slice(0, 20)}"`)
   ok(r.spec.ambiente === undefined, 'sem "## Ambiente" no exemplo — ambiente deveria ficar ausente')
+  ok(
+    Array.isArray(r.spec.criterios) &&
+      r.spec.criterios.length === 2 &&
+      r.spec.criterios[0].id === 'C1' &&
+      r.spec.criterios[1].id === 'C2',
+    `criterios da SPEC é [C1, C2], veio ${JSON.stringify(r.spec.criterios)}`
+  )
   ok(Array.isArray(r.fases) && r.fases.length === 2, `2 fases, veio ${r.fases?.length}`)
   ok(r.fases[0].nome === 'listaPadrao() em formatar.js', `nome da fase 1, veio "${r.fases[0].nome}"`)
   ok(r.fases[0].instrucao.length >= 10, 'instrução da fase 1 tem conteúdo')
@@ -124,10 +154,21 @@ function conferirPlanoValido(r, rotulo) {
     Array.isArray(r.fases[0].depende) && r.fases[0].depende.length === 0,
     `depende da fase 1 é [] ("nada"), veio ${JSON.stringify(r.fases[0].depende)}`
   )
+  ok(
+    Array.isArray(r.fases[0].atende) && r.fases[0].atende.length === 0,
+    `atende da fase 1 é [] ("nada"), veio ${JSON.stringify(r.fases[0].atende)}`
+  )
   ok(r.fases[1].nome === 'listar usa listaPadrao', `nome da fase 2, veio "${r.fases[1].nome}"`)
   ok(
     Array.isArray(r.fases[1].depende) && r.fases[1].depende.length === 1 && r.fases[1].depende[0] === 1,
     `depende da fase 2 é [1], veio ${JSON.stringify(r.fases[1].depende)}`
+  )
+  ok(
+    Array.isArray(r.fases[1].atende) &&
+      r.fases[1].atende.length === 2 &&
+      r.fases[1].atende[0] === 'C1' &&
+      r.fases[1].atende[1] === 'C2',
+    `atende da fase 2 é [C1, C2], veio ${JSON.stringify(r.fases[1].atende)}`
   )
   ok(r.testeFinal.includes('node testar.mjs'), `testeFinal tem conteúdo, veio "${r.testeFinal.slice(0, 30)}"`)
   ok(r.criteriosAceite.includes('Nenhuma tarefa'), `criteriosAceite tem conteúdo, veio "${r.criteriosAceite.slice(0, 30)}"`)
@@ -347,6 +388,105 @@ console.log('\n18. PLAN: instrução e teste da fase 1 exatamente no limite (800
     ok(
       r.fases[0].teste.length === LIMITE_TESTE_FASE,
       `teste da fase 1 tem ${LIMITE_TESTE_FASE} caracteres, veio ${r.fases[0].teste.length}`
+    )
+  }
+}
+
+console.log('\n19. SPEC com "- C3: texto" explícito, fora de ordem → criterios com o id exato')
+{
+  const spec = `# Título\n\n## Objetivo\nAlgum objetivo com texto suficiente aqui.\n\n## Como saber que ficou certo\n- C3: texto do terceiro critério\n- C1: texto do primeiro critério\n`
+  const r = interpretarSpecAprovada(spec)
+  ok(r.ok === true, `ok === true, veio ${JSON.stringify(r.ok === false ? r.faltas : r.ok)}`)
+  if (r.ok) {
+    ok(r.criterios.length === 2, `2 critérios, veio ${r.criterios.length}`)
+    ok(
+      r.criterios[0].id === 'C3' && r.criterios[0].texto === 'texto do terceiro critério',
+      `1º critério é C3, veio ${JSON.stringify(r.criterios[0])}`
+    )
+    ok(
+      r.criterios[1].id === 'C1' && r.criterios[1].texto === 'texto do primeiro critério',
+      `2º critério é C1, veio ${JSON.stringify(r.criterios[1])}`
+    )
+  }
+}
+
+console.log('\n20. SPEC com bullets soltos, sem identificador nenhum → criterios numerados por posição (compatibilidade)')
+{
+  const spec = `# Título\n\n## Objetivo\nAlgum objetivo com texto suficiente aqui.\n\n## Como saber que ficou certo\n- primeiro critério sem id\n- segundo critério sem id\n`
+  const r = interpretarSpecAprovada(spec)
+  ok(r.ok === true, `ok === true, veio ${JSON.stringify(r.ok === false ? r.faltas : r.ok)}`)
+  if (r.ok) {
+    ok(
+      r.criterios.length === 2 && r.criterios[0].id === 'C1' && r.criterios[1].id === 'C2',
+      `criterios numerados por posição [C1, C2], veio ${JSON.stringify(r.criterios)}`
+    )
+  }
+}
+
+console.log('\n21. PLAN: critério C2 não citado por `atende` de fase nenhuma → falta')
+{
+  const semC2 = PLAN_VALIDO.replace('   - atende: C1, C2', '   - atende: C1')
+  const r = interpretarPlanoAprovado(semC2)
+  ok(r.ok === false, 'ok === false')
+  ok(
+    !r.ok && r.faltas.some((f) => f.includes('C2 não é atendido por nenhuma fase')),
+    `faltas nomeia C2 sem fase, veio ${JSON.stringify(r.faltas)}`
+  )
+}
+
+console.log('\n22. PLAN: fase declara `atende: C9`, que não existe na SPEC → falta')
+{
+  const comCriterioInexistente = PLAN_VALIDO.replace('   - atende: C1, C2', '   - atende: C1, C9')
+  const r = interpretarPlanoAprovado(comCriterioInexistente)
+  ok(r.ok === false, 'ok === false')
+  ok(
+    !r.ok && r.faltas.some((f) => f.includes('fase 2') && f.includes('atende: C9') && f.includes('não existe')),
+    `faltas nomeia a fase e o critério inexistente, veio ${JSON.stringify(r.faltas)}`
+  )
+}
+
+console.log('\n23. PLAN: uma fase sem `atende`, com a outra do mesmo plano declarando → falta só daquela fase')
+{
+  const semAtendeNaFase1 = PLAN_VALIDO.replace(
+    '   - atende: nada (a função ainda não está ligada ao CLI — nenhum critério fica observável sozinha; quem liga é a fase 2)\n',
+    ''
+  )
+  const r = interpretarPlanoAprovado(semAtendeNaFase1)
+  ok(r.ok === false, 'ok === false')
+  ok(
+    !r.ok && r.faltas.some((f) => f.includes('fase 1') && f.includes('sem `atende`')),
+    `faltas nomeia a fase 1 sem atende, veio ${JSON.stringify(r.faltas)}`
+  )
+  ok(
+    !r.ok && !r.faltas.some((f) => f.includes('formato novo')),
+    'não é a falta única de compatibilidade — a fase 2 declarou atende, então o formato já é o novo'
+  )
+}
+
+console.log('\n24. PLAN: NENHUMA fase declara `atende` (formato anterior) → UMA falta só, pedindo o formato novo')
+{
+  const semAtendeNenhuma = PLAN_VALIDO.replace(
+    '   - atende: nada (a função ainda não está ligada ao CLI — nenhum critério fica observável sozinha; quem liga é a fase 2)\n',
+    ''
+  ).replace('   - atende: C1, C2\n', '')
+  const r = interpretarPlanoAprovado(semAtendeNenhuma)
+  ok(r.ok === false, 'ok === false')
+  const faltasAtende = r.ok ? [] : r.faltas.filter((f) => /atende/i.test(f))
+  ok(faltasAtende.length === 1, `só UMA falta sobre atende, veio ${JSON.stringify(faltasAtende)}`)
+  ok(
+    !!faltasAtende[0] && faltasAtende[0].includes('formato novo'),
+    `a falta única pede o formato novo, veio "${faltasAtende[0]}"`
+  )
+}
+
+console.log('\n25. PLAN: `atende: nada` numa fase → atende: [], sem falta (já coberto por 1/2, aqui só o valor isolado)')
+{
+  const r = interpretarPlanoAprovado(PLAN_VALIDO)
+  ok(r.ok === true, `ok === true, veio ${JSON.stringify(r.ok === false ? r.faltas : r.ok)}`)
+  if (r.ok) {
+    ok(
+      Array.isArray(r.fases[0].atende) && r.fases[0].atende.length === 0,
+      `"atende: nada" vira [], veio ${JSON.stringify(r.fases[0].atende)}`
     )
   }
 }

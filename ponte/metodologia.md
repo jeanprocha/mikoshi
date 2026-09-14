@@ -53,9 +53,11 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    **O que é:** o discovery necessário (leia a `.IA` do projeto e o código relevante — evidência, não suposição) transformado em fases pequenas, cada uma com entrega verificável e escopo definido. Um plano fraco contamina toda a execução; capriche aqui, não na pressa de codar.
 
-   **O que produz:** o `PLAN.md`, via `definir_fases`. Cada fase leva nome curto, a instrução completa que vai para o executor, **como julgar que passou**, e **de quais fases ela depende**.
+   **O que produz:** o `PLAN.md`, via `definir_fases`. Cada fase leva nome curto, a instrução completa que vai para o executor, **como julgar que passou**, **de quais fases ela depende**, e **quais critérios da SPEC ela atende**.
 
-   **Como se sabe que terminou:** a atividade entra em `aguardando-ok`, toda fase tem os quatro campos preenchidos, `definir_fases` já exige e grava o **teste final e os critérios de aceite da ATIVIDADE inteira** (não a soma dos testes das fases — é o que o Jean aprova no gate), e **nenhum critério de "passou" tem "e"** — se tiver, o corte não acabou. Nenhum campo é opcional, e o de dependência é o que mais engana: veja abaixo.
+   **A SPEC ganha critérios numerados, e o plano rastreia contra eles (G.28 §3 E5).** A "Como saber que ficou certo" da SPEC (item 1) não é mais prosa solta: é uma lista, um critério testável por linha, cada um com identificador `C1`, `C2`… na forma "quando X, Y deve acontecer". Ao cortar as fases, declare em cada uma o campo `atende` — os `Cn` que ela deixa OBSERVÁVEL — ou `nada`, só para fase de infraestrutura (o porquê vai na instrução dela). `definir_fases` recusa fase sem `atende` quando a SPEC tem critérios numerados, e recusa citar um critério que não existe; um critério que nenhuma fase atende não é recusado — é avisado, para você reler antes de levar ao gate. Uma SPEC de antes desta mudança, sem identificador, continua valendo: os critérios saem numerados por posição.
+
+   **Como se sabe que terminou:** a atividade entra em `aguardando-ok`, toda fase tem os campos preenchidos (`atende` incluso, quando há critérios), `definir_fases` já exige e grava o **teste final e os critérios de aceite da ATIVIDADE inteira** (não a soma dos testes das fases — é o que o Jean aprova no gate), e **nenhum critério de "passou" tem "e"** — se tiver, o corte não acabou. Nenhum campo é opcional, e o de dependência é o que mais engana: veja abaixo.
 
    **A fase é ATÔMICA — e isso vale para tudo, não só para código.** Investigação, discovery, implementação, teste, migração: se o trabalho tem duas partes que podem ser julgadas separadamente, são duas fases. O corte não é por tamanho de esforço, é por **quantas coisas você teria que julgar de uma vez**.
 
@@ -162,11 +164,9 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    **O que produz:** a escolha de modelo de cada `executar_fase`, `executar_fases` e `revisar_mudanca`.
 
-   **Como se sabe que terminou:** cada fase do plano tem um modelo escolhido pelo que ela exige, e não pelo que a anterior usou. **Sonnet é o padrão.** Haiku só para o trivial de 1-2 passos.
+   **Como se sabe que terminou:** cada fase do plano tem um modelo, e o PADRÃO É CALCULADO, não escrito por você (G.28 §3 E9, `modeloSugeridoParaFase`) — haiku quando a instrução só toca arquivo `.md`/`.txt`, ou quando tem menos de 400 caracteres e cita um único arquivo; sonnet no resto; a segunda tentativa da mesma fase sobe um degrau sozinha (a primeira falhou, e repetir o modelo que errou é repetir o erro). **Você pode subir o sugerido, nunca descer** — pedir um degrau abaixo do calculado é ignorado, com aviso no retorno da ferramenta.
 
-   **A régua entre sonnet e opus, para uma fase:** opus quando a instrução exige escolher entre abordagens que o plano não fechou, ou quando é a segunda tentativa da mesma fase — a primeira falhou, e repetir o modelo que errou é repetir o erro. Sonnet no resto.
-
-   **Essa régua também é teste do plano, e é a parte que mais vale reter.** Se uma instrução de fase precisa de opus para ser cumprida, é sinal de que o PLANO deixou decisão para o executor — e o contrato dele proíbe decidir (item 2, a fase atômica: o que ela exige tem que estar fechado ali, não deixado para quem executa). Antes de subir o modelo, releia a instrução e pergunte se o que falta não é fechar a decisão no plano.
+   **A régua mecânica também é teste do plano, e é a parte que mais vale reter.** Se uma instrução de fase precisa de opus para ser cumprida — você pedindo acima do sugerido, porque exige escolher entre abordagens que o plano não fechou —, é sinal de que o PLANO deixou decisão para o executor, e o contrato dele proíbe decidir (item 2, a fase atômica: o que ela exige tem que estar fechado ali, não deixado para quem executa). Antes de pedir opus, releia a instrução e pergunte se o que falta não é fechar a decisão no plano.
 
    **O review de FASE (`tipo: "fase"`) sobe um degrau em relação à fase que revisa:** fase em sonnet, review em opus; fase em haiku, review em sonnet. Dois modelos diferentes erram em lugares diferentes, e sessão nova com o mesmo modelo da fase repete o mesmo ponto cego — "olhos frescos" (item 5) é também o modelo, não só a sessão. O custo de subir é baixo: o review lê o diff pequeno de uma fase atômica, não a atividade inteira.
 

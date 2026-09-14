@@ -36,6 +36,11 @@ import { appendFileSync, existsSync, readFileSync, rmSync, watch, writeFileSync 
 import { join, sep } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { iniciarHistoriador } from './historiador.mjs'
+// G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
+// consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
+// no MESMO molde do historiador acima (erro nunca derruba esta ponte).
+import { abrirIndice, projetarEvento } from './indice.mjs'
+import { criarOuvinteDoJuiz, iniciarJuiz } from './juiz.mjs'
 
 /**
  * G.15 (g), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: até aqui os arquivos
@@ -415,6 +420,28 @@ export function criarOuvinteDoHistoriador(historiador, home) {
 }
 
 /**
+ * G.28 E8 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o ouvinte
+ * que alimenta o ÍNDICE (`ponte/indice.mjs#projetarEvento`) com TODO evento
+ * emitido, não só os três marcos do historiador: `projetarEvento` sabe
+ * ignorar o que não usa. Rastreia o slug do MESMO jeito que
+ * `criarOuvinteDoHistoriador` (evento `atividade`, `resumo.slug`) — os dois
+ * ouvintes duplicam esse rastreio de propósito, cada um no seu próprio
+ * fechamento: são independentes (um índice quebrado nunca deveria tirar o
+ * historiador do ar, e vice-versa).
+ *
+ * Quem chama (`enviar()`, abaixo) já embrulha esta chamada em try/catch —
+ * aqui dentro não precisa, mas `projetarEvento` em si já é defensiva
+ * (nunca lança por evento com campo faltando, só ignora).
+ */
+export function criarOuvinteDoIndice(db) {
+  let slugAtividade = null
+  return (msg) => {
+    if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') slugAtividade = msg.resumo.slug
+    projetarEvento(db, slugAtividade, msg)
+  }
+}
+
+/**
  * G.20 §4 (docs/G20-AJUSTES-DE-INTERFACE.md §4) — as ferramentas do CICLO de
  * atividade: o que a arquiteta chama para CONDUZIR de verdade (abrir, propor
  * plano, rodar fase, fechar). Fechada de propósito (§6.3 de
@@ -617,14 +644,48 @@ let ouvinteGatePlano = null
  */
 let ouvinteGeral = null
 
+/**
+ * G.28 E8 — o ouvinte do ÍNDICE (`criarOuvinteDoIndice`, acima), armado por
+ * `main()` só quando `abrirIndice()` conseguiu abrir o banco. Slot
+ * SEPARADO de `ouvinteGeral` (não composto nele) de propósito: o item 2 do
+ * pedido é explícito — "chama `projetarEvento` em `enviar()`... dentro de
+ * try/catch; erro no índice NUNCA derruba a ponte" — e isolar o slot deixa
+ * esse try/catch cobrir SÓ o índice, sem also engolir um erro real do
+ * historiador/juiz (que já tratam os próprios erros por dentro).
+ */
+let ouvinteIndice = null
+/** `true` depois do primeiro `indice-erro` desta sessão — "uma vez por sessão" (item 2 do pedido), não um `indice-erro` por evento. */
+let avisouErroIndice = false
+
 function enviar(msg) {
-  process.stdout.write(`${JSON.stringify({ em: new Date().toISOString(), ...msg })}\n`)
-  if (ouvinteGatePlano && msg.event === 'resposta' && msg.tipo === 'gate-plano' && msg.aprovado === true) {
+  // Carimbado UMA VEZ aqui — o `em` deste objeto (não o `msg` cru) é o que
+  // vai para o stdout E para os ouvintes (`ouvinteIndice`/`ouvinteGeral`),
+  // que precisam do carimbo para atribuir tempo aos eventos (G.28 E8: sem
+  // isto, `projetarEvento` não saberia QUANDO o evento aconteceu).
+  const completo = { em: new Date().toISOString(), ...msg }
+  process.stdout.write(`${JSON.stringify(completo)}\n`)
+  if (ouvinteGatePlano && completo.event === 'resposta' && completo.tipo === 'gate-plano' && completo.aprovado === true) {
     const chamar = ouvinteGatePlano
     ouvinteGatePlano = null
     chamar()
   }
-  if (ouvinteGeral) ouvinteGeral(msg)
+  if (ouvinteIndice) {
+    try {
+      ouvinteIndice(completo)
+    } catch (err) {
+      if (!avisouErroIndice) {
+        avisouErroIndice = true
+        // "sem texto" (mesma régua do historiador) — só a mensagem do erro,
+        // nunca o evento que estava sendo projetado. Escrito direto no
+        // stdout (não por `enviar()`, que é quem está no meio de rodar) —
+        // mesmo carimbo de tempo, sem reentrância.
+        process.stdout.write(
+          `${JSON.stringify({ em: new Date().toISOString(), event: 'indice-erro', mensagem: String(err?.message || err).slice(0, 300) })}\n`
+        )
+      }
+    }
+  }
+  if (ouvinteGeral) ouvinteGeral(completo)
 }
 
 /**
@@ -1336,7 +1397,50 @@ export async function main({
           emitir: enviar
         })
 
-  if (historiador) ouvinteGeral = criarOuvinteDoHistoriador(historiador, home)
+  /**
+   * G.28 E8 — o ÍNDICE (`ponte/indice.mjs`), aberto uma vez por processo
+   * (mesma exceção de `modo: 'consulta'` do historiador, acima: sem ciclo
+   * de atividade, não há o que projetar). `abrirIndice` pode falhar (disco
+   * cheio, `node:sqlite` indisponível numa VPS mais velha) — capturado
+   * aqui, fora do `enviar()`, porque É a ABERTURA que falhou, não a
+   * projeção de um evento; o índice simplesmente fica ausente pelo resto
+   * do processo (`ouvinteIndice` continua `null`), e `validar-fluxo.mjs`
+   * cai para o caminho por arquivo (item 3 do pedido).
+   */
+  let indiceDb = null
+  if (modo !== 'consulta') {
+    try {
+      indiceDb = abrirIndice()
+      ouvinteIndice = criarOuvinteDoIndice(indiceDb)
+    } catch (err) {
+      enviar({ event: 'indice-erro', mensagem: String(err?.message || err).slice(0, 300) })
+    }
+  }
+
+  /**
+   * G.28 E6 — o JUIZ DE TRAJETÓRIA (`ponte/juiz.mjs`), mesma condição de
+   * existência do historiador. Recebe `indiceDb` (pode ser `null`, se a
+   * abertura acima falhou) para projetar a nota em `atividades.juizNota`
+   * quando o índice existe — sem depender dele para funcionar (`JUIZ.md`/
+   * `atividade.json.juiz` são a fonte, o índice é só mais um lugar para
+   * consultar a mesma nota).
+   */
+  const juiz = modo === 'consulta' ? null : iniciarJuiz({ home, emitir: enviar, indiceDb })
+
+  // Um só `ouvinteGeral` (o slot que já existia para o historiador) agora
+  // compõe historiador + juiz — os dois rastreiam o slug do MESMO jeito,
+  // cada um no seu próprio fechamento (`criarOuvinteDoHistoriador`/
+  // `criarOuvinteDoJuiz`), e nenhum dos dois pode derrubar o outro: cada
+  // ouvinte já embrulha o que faz de verdade (`aoMarco`/`aoProcessoFim`)
+  // numa fila com `.catch()` própria.
+  if (historiador || juiz) {
+    const ouvinteHistoriador = historiador ? criarOuvinteDoHistoriador(historiador, home) : null
+    const ouvinteJuiz = juiz ? criarOuvinteDoJuiz(juiz, home) : null
+    ouvinteGeral = (msg) => {
+      if (ouvinteHistoriador) ouvinteHistoriador(msg)
+      if (ouvinteJuiz) ouvinteJuiz(msg)
+    }
+  }
 
   // ACUMULADOR DA ESTIMATIVA DE CONDUÇÃO (src/main/custos.ts) — somado a
   // cada mensagem `assistant` do turno, abaixo no `for await`. `modeloDoTurno`
@@ -1728,5 +1832,22 @@ export async function main({
   // `historiador-escreveu`/`historiador-erro` nesse meio-tempo) é o ÚLTIMO
   // ponto para completar o `sessao.jsonl` arquivado antes de `sair(0)`.
   acrescentarCaudaDaSessao()
+  // G.28 E6 — o JUIZ roda DEPOIS da cauda (item "Verificação" do pedido:
+  // "depois do historiador e da cauda do jsonl"), porque ele lê o
+  // `sessao.jsonl` ARQUIVADO — sem a cauda completa, o juízo julgaria uma
+  // trajetória cortada. `fechar()` já tem teto próprio de 90s
+  // (`TIMEOUT_FECHAR_MS`, `ponte/juiz.mjs`) — "é fim de processo, ninguém
+  // espera": nunca trava `sair(0)` além disso.
+  if (juiz) await juiz.fechar()
+  // O índice não precisa de `fechar()` — cada `projetarEvento` já commitou
+  // na hora (SQLite sem transação aberta entre chamadas); só fecha o
+  // arquivo para o SO liberar o handle antes do processo sair.
+  if (indiceDb) {
+    try {
+      indiceDb.close()
+    } catch {
+      // já vai sair(0) de qualquer forma — nada a fazer com um erro aqui.
+    }
+  }
   sair(0)
 }

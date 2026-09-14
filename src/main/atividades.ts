@@ -37,6 +37,17 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
  */
 export type EstadoFase = 'pendente' | 'em-curso' | 'ok'
 
+/**
+ * G.28 §3 E5 — um critério de aceite numerado da SPEC ("## Como saber que
+ * ficou certo"/"### Como saber que ficou certo"): `id` é `C1`, `C2`…
+ * (explícito, ou por posição quando a SPEC não numerou — mesma regra de
+ * `extrairCriterios`, `documentosAprovados.ts`, DUPLICADA aqui de propósito:
+ * aquele módulo compila para o bundle do Windows, este para o bundle da VPS
+ * — são bundles diferentes, e importar um do outro não é possível. Se a
+ * regra de extração mudar, atualize as duas.).
+ */
+export type Criterio = { id: string; texto: string }
+
 export type Fase = {
   /**
    * IDENTIDADE, não posição — e isso é a trava da etapa 8.5.
@@ -77,6 +88,15 @@ export type Fase = {
    * menos não custa nada.
    */
   depende: number[]
+  /**
+   * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
+   * critérios testáveis e rastreabilidade fase → critério") — quais
+   * `Atividade.criterios[].id` esta fase deixa observável (`- atende: C1,
+   * C3` no PLAN.md). `[]` é `nada` — só para fase de infraestrutura, cujo
+   * porquê vai na `instrucao`, não aqui. Ausente = fase gravada antes desta
+   * mudança (equivale a `[]`, sem forçar reescrita do que já existe).
+   */
+  atende?: string[]
   estado: EstadoFase
   /** Sobe a cada nova tentativa da MESMA fase (docs/G7.6-ATIVIDADES.md §1: "a tentativa nova aparece, não se esconde"). */
   tentativa: number
@@ -155,6 +175,14 @@ export type Fase = {
    * dentro do turno de outro).
    */
   modelo?: string
+  /**
+   * G.25 §8 alavanca 6/G.28 §3 E9 — o MOTIVO da escolha de `modelo`
+   * (`modeloSugeridoParaFase`, `arquiteta.ts`): "sugerido (só .md/.txt)",
+   * "sugerido (curta, um arquivo)", "sugerido (padrão)", "2ª tentativa, subiu
+   * um degrau", ou "pedido pela Arquiteta, acima do sugerido". Gravado junto
+   * com `modelo` — ausente é fase que rodou antes desta mudança.
+   */
+  modeloMotivo?: string
 }
 
 export type EstadoAtividade =
@@ -348,6 +376,17 @@ export type Atividade = {
    * Ausente conta como zero.
    */
   nitsGuardados?: number
+  /**
+   * G.28 §3 E5 — os critérios de aceite numerados da SPEC (`Criterio[]`,
+   * acima). Gravados por `registrar()` quando a seção é a SPEC e o texto tem
+   * "## "/"### Como saber que ficou certo" com lista extraível
+   * (`extrairCriterios`) — tanto no modo normal (a Arquiteta escreve a
+   * própria SPEC) quanto em `/exec-spec`/`/exec-plan` (a SPEC já vem do
+   * Jean). Ausente ou `[]`: SPEC sem critério extraível ainda — `atende` de
+   * fase nenhuma tem contra o que ser conferido, e `definir_fases` não exige
+   * o campo (ver o comentário de `definirFases`).
+   */
+  criterios?: Criterio[]
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -491,6 +530,67 @@ export function ehMarcadorDeIndefinicao(s: string): boolean {
     .toLowerCase()
     .replace(/^[_*\s]+|[_*\s]+$/g, '')
   return ['a definir', 'a combinar', 'tbd', '-'].includes(normalizado)
+}
+
+/**
+ * G.28 §3 E5 — extrai os critérios numerados de um texto de seção "Como
+ * saber que ficou certo" (o `texto` que `registrar_atividade` grava na
+ * seção SPEC, ou o corpo já pronto que `/exec-spec`/`/exec-plan` entregam em
+ * `documento.criterios` — ver o comentário de `Criterio`, acima, para o
+ * porquê da duplicação com `documentosAprovados.ts`). Mesmos três formatos,
+ * na ordem em que aparecem:
+ *
+ *  - `- C1: texto` — identificador explícito.
+ *  - `1. texto` (ou `1) texto`) — lista numerada sem `Cn`: vira `C1` pela
+ *    POSIÇÃO no array de critérios já extraídos.
+ *  - `- texto` — bullet solto, sem identificador nenhum (formato anterior a
+ *    esta mudança): mesma regra de posição, para SPEC antiga continuar
+ *    parseando sem reescrita.
+ *
+ * Prosa sem marcador de item nenhum devolve `[]`.
+ */
+export function extrairCriterios(corpoSecao: string): Criterio[] {
+  const criterios: Criterio[] = []
+  for (const linhaBruta of corpoSecao.split('\n')) {
+    const linha = linhaBruta.trim()
+    if (!linha) continue
+    const comId = /^-\s*([Cc]\d+)\s*:\s*(.+)$/.exec(linha)
+    if (comId) {
+      criterios.push({ id: comId[1].toUpperCase(), texto: comId[2].trim() })
+      continue
+    }
+    const semId = /^(?:\d+[.)]|-)\s+(.+)$/.exec(linha)
+    if (semId) {
+      criterios.push({ id: `C${criterios.length + 1}`, texto: semId[1].trim() })
+    }
+  }
+  return criterios
+}
+
+/**
+ * Acha, dentro de um `texto` de SPEC inteiro, o TRECHO da seção "Como saber
+ * que ficou certo" (qualquer nível de cabeçalho, `#` a `######`) — do fim do
+ * cabeçalho até o próximo cabeçalho de nível igual ou mais raso, ou o fim do
+ * texto. `''` quando não há cabeçalho nenhum com esse nome (o `texto`
+ * registrado não continha a seção inteira — só um trecho dela, ou nada).
+ */
+function localizarSecaoComoSaber(texto: string): string {
+  const linhas = texto.split('\n')
+  let inicio = -1
+  let nivelAlvo = 0
+  for (let i = 0; i < linhas.length; i++) {
+    const m = /^(#{1,6})\s+(.+?)\s*$/.exec(linhas[i])
+    if (!m) continue
+    if (inicio === -1) {
+      if (normalizarSecao(m[2]) === 'como saber que ficou certo') {
+        inicio = i + 1
+        nivelAlvo = m[1].length
+      }
+      continue
+    }
+    if (m[1].length <= nivelAlvo) return linhas.slice(inicio, i).join('\n')
+  }
+  return inicio === -1 ? '' : linhas.slice(inicio).join('\n')
 }
 
 /**
@@ -877,6 +977,29 @@ export class AtividadeService {
     }
     const arquivo = this.arquivoDaSecao(secao)
     this.apendar(a, `\n## ${secao} (${horaAgora()})\n\n${texto.trim()}\n`, arquivo)
+    // G.28 §3 E5 — quando a seção é a SPEC (`arquivoDaSecao` já decidiu isso
+    // por "spec" no nome), tenta extrair critérios numerados do texto. Só
+    // GRAVA quando a extração deu algo: uma chamada de secao "SPEC — decisão
+    // X" (sem lista de "como saber") não pode apagar os critérios que uma
+    // chamada anterior já gravou. Cobre os dois modos — a Arquiteta escreve
+    // a própria SPEC (normal) ou repassa a do Jean literal (exec-spec/
+    // exec-plan, PREFIXO_EXEC em ponte-arquiteta.mjs): as duas chamam
+    // `registrar_atividade` com o corpo da SPEC, nunca `iniciar_atividade`
+    // (que só recebe título/objetivo).
+    if (arquivo === ARQUIVO_SPEC) {
+      // O `texto` pode ser a SPEC inteira (tem o próprio cabeçalho "Como
+      // saber que ficou certo" dentro) ou já vir recortado nela — quando o
+      // NOME da seção (secao) já diz "como saber", o texto inteiro É a
+      // lista, sem cabeçalho próprio.
+      const corpoComoSaber = normalizarSecao(secao).includes('como saber')
+        ? texto
+        : localizarSecaoComoSaber(texto)
+      const criterios = extrairCriterios(corpoComoSaber)
+      if (criterios.length > 0) {
+        a.criterios = criterios
+        this.salvar(a)
+      }
+    }
     if (ehHistoria) {
       a.historiaAtividadeEm = new Date().toISOString()
       this.salvar(a)
@@ -1026,7 +1149,7 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[] }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] }>,
     testeFinal: string,
     criteriosAceite: string
   ): {
@@ -1091,6 +1214,35 @@ export class AtividadeService {
         }
       }
     }
+
+    // G.28 §3 E5 — `atende` contra `a.criterios` (quando a SPEC já os tem).
+    // Zod só valida a FORMA; a regra de verdade mora aqui, como as outras
+    // travas desta classe. Crítério inexistente RECUSA (é erro de digitação
+    // ou de leitura da SPEC); crítério sem fase nenhuma só AVISA, depois de
+    // gravado — o plano pode ter um motivo legítimo (ex.: critério cuja
+    // cobertura é o próprio teste final, não uma fase) e travar aqui
+    // impediria até o Jean de decidir.
+    const idsCriterios = new Set((a.criterios ?? []).map((c) => c.id))
+    if (idsCriterios.size > 0) {
+      for (let i = 0; i < total; i++) {
+        if (fases[i].atende === undefined) {
+          return {
+            ok: false,
+            mensagem: `a fase ${i + 1} ("${fases[i].nome}") não declara "atende" — a SPEC desta atividade tem critérios numerados (${[...idsCriterios].join(', ')}); diga quais esta fase atende, ou [] para "nada" (só fase de infraestrutura, com o porquê na instrução)`
+          }
+        }
+        for (const id of fases[i].atende ?? []) {
+          const idNorm = id.toUpperCase()
+          if (!idsCriterios.has(idNorm)) {
+            return {
+              ok: false,
+              mensagem: `a fase ${i + 1} ("${fases[i].nome}") declara atender "${id}", que não é um critério desta SPEC (critérios: ${[...idsCriterios].join(', ')})`
+            }
+          }
+        }
+      }
+    }
+
     a.fases = fases.map((f, i) => ({
       numero: i + 1,
       nome: f.nome,
@@ -1098,7 +1250,8 @@ export class AtividadeService {
       teste: f.teste,
       depende: [...new Set(f.depende ?? [])].sort((x, y) => x - y),
       estado: 'pendente',
-      tentativa: 1
+      tentativa: 1,
+      ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.estado = 'aguardando-ok'
     this.salvar(a)
@@ -1114,19 +1267,35 @@ export class AtividadeService {
       `\n## Plano${revisao ? ' — revisão' : ''} (${horaAgora()})\n\n${checklist}\n\n## Teste final\n\n${testeFinal.trim()}\n\n## Critérios de aceite\n\n${criteriosAceite.trim()}\n`,
       ARQUIVO_PLANO
     )
+    // Aviso, não recusa (ver o comentário acima) — critério(s) que nenhuma
+    // fase atende, gravado no retorno para a Arquiteta reler antes do gate.
+    const avisoCriterios = (() => {
+      if (idsCriterios.size === 0) return ''
+      const atendidos = new Set(a.fases.flatMap((f) => f.atende ?? []))
+      const semFase = [...idsCriterios].filter((id) => !atendidos.has(id))
+      return semFase.length > 0
+        ? `\n\n⚠ critério(s) sem nenhuma fase que os atenda: ${semFase.join(', ')} — releia o plano antes do gate.`
+        : ''
+    })()
     return {
       ok: true,
-      mensagem: `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO}. A atividade está em "aguardando-ok" e só sai daí por aprovar_plano.`
+      mensagem: `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO}. A atividade está em "aguardando-ok" e só sai daí por aprovar_plano.${avisoCriterios}`
     }
   }
 
   /** O checklist como ele vai para o `PLAN.md` — na ordem de execução, que é a ordem do array. */
   private checklist(a: Atividade): string {
     const marca = (f: Fase): string => (f.estado === 'ok' ? 'x' : ' ')
+    // G.28 §3 E5 — a linha `atende` só aparece quando a atividade TEM
+    // critérios (`a.criterios`): atividade sem SPEC numerada não ganha uma
+    // linha "atende: nada" em toda fase, que seria ruído sem informação.
+    const temCriterios = (a.criterios ?? []).length > 0
+    const linhaAtende = (f: Fase): string =>
+      temCriterios ? `\n   - atende: ${f.atende?.length ? f.atende.join(', ') : 'nada'}` : ''
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
       )
       .join('\n')
   }
@@ -1191,7 +1360,7 @@ export class AtividadeService {
    * exatamente uma vez, no ponto em que ele deixou de ser o plano aprovado.
    */
   acrescentarFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[] }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] }>,
     motivo: string,
     depoisDa?: number,
     /** A releitura do plano, exigida só quando o acrescentado passa do aprovado — ver acima. */
@@ -1258,6 +1427,31 @@ export class AtividadeService {
         }
       }
     }
+
+    // G.28 §3 E5 — mesma trava de `definirFases`: crítério inexistente
+    // recusa, fase sem `atende` recusa quando a atividade TEM critérios,
+    // crítério sem fase nenhuma só avisa (depois, no retorno).
+    const idsCriterios = new Set((a.criterios ?? []).map((c) => c.id))
+    if (idsCriterios.size > 0) {
+      for (const f of fases) {
+        if (f.atende === undefined) {
+          return {
+            ok: false,
+            mensagem: `a fase "${f.nome}" não declara "atende" — a SPEC desta atividade tem critérios numerados (${[...idsCriterios].join(', ')}); diga quais esta fase atende, ou [] para "nada" (só fase de infraestrutura, com o porquê na instrução)`
+          }
+        }
+        for (const id of f.atende ?? []) {
+          const idNorm = id.toUpperCase()
+          if (!idsCriterios.has(idNorm)) {
+            return {
+              ok: false,
+              mensagem: `a fase "${f.nome}" declara atender "${id}", que não é um critério desta SPEC (critérios: ${[...idsCriterios].join(', ')})`
+            }
+          }
+        }
+      }
+    }
+
     const agoraIso = new Date().toISOString()
     const novas: Fase[] = fases.map((f) => ({
       numero: ++proximo,
@@ -1269,7 +1463,8 @@ export class AtividadeService {
       tentativa: 1,
       // A marca da deriva. Só quem passa por aqui a recebe — `definirFases`
       // (o plano que o Jean aprovou) nunca a escreve.
-      acrescentadaEm: agoraIso
+      acrescentadaEm: agoraIso,
+      ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
     this.salvar(a)
@@ -1298,13 +1493,22 @@ export class AtividadeService {
       ARQUIVO_PLANO
     )
     const numeros = novas.map((f) => f.numero).join(', ')
+    const avisoCriterios = (() => {
+      if (idsCriterios.size === 0) return ''
+      const atendidos = new Set(a.fases.flatMap((f) => f.atende ?? []))
+      const semFase = [...idsCriterios].filter((id) => !atendidos.has(id))
+      return semFase.length > 0
+        ? `\n\n⚠ critério(s) sem nenhuma fase que os atenda: ${semFase.join(', ')}.`
+        : ''
+    })()
     return {
       ok: true,
       mensagem:
         `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. A atividade segue em "executando".` +
         (declarada
           ? `\n\nA revisão do plano foi gravada no ${ARQUIVO_PLANO} (${aprovadas} fase(s) aprovadas, ${acrescentadas} acrescentadas depois do gate).`
-          : '')
+          : '') +
+        avisoCriterios
     }
   }
 
@@ -1484,14 +1688,20 @@ export class AtividadeService {
    * contrário de `gravarSessaoExecutor` (a sessão da atividade inteira, sem
    * relação com dependência), este é por FASE, e é o que permite a fase
    * seguinte decidir se pode retomar (ver `Fase.sessionId`).
+   *
+   * `motivo` (G.28 §3 E9) — por que este modelo (`modeloSugeridoParaFase`,
+   * arquiteta.ts, ou "pedido pela Arquiteta, acima do sugerido"). Opcional:
+   * quem chama sem ele (nenhum código hoje) deixa `Fase.modeloMotivo`
+   * ausente, igual a uma fase gravada antes desta mudança.
    */
-  gravarSessionIdDaFase(numero: number, sessionId: string | null, modelo: string): void {
+  gravarSessionIdDaFase(numero: number, sessionId: string | null, modelo: string, motivo?: string): void {
     const a = this.obterAtiva()
     if (!a) return
     const fase = a.fases.find((f) => f.numero === numero)
     if (!fase) return
     if (sessionId) fase.sessionId = sessionId
     fase.modelo = modelo
+    if (motivo) fase.modeloMotivo = motivo
     this.salvar(a)
   }
 
@@ -1993,6 +2203,20 @@ export class AtividadeService {
     return { originais, acrescentadas, retrabalho, filhas }
   }
 
+  /**
+   * G.28 §3 E5 — quantos `Criterio.id` de `a.criterios` estão citados no
+   * `atende` de ao menos uma fase `ok` (fase pendente ou em-curso não conta:
+   * "coberto" é evidência julgada, não plano). Usado só pelo `boletim()`
+   * ("N de M" — ver `Boletim.criterios`, shared/types.ts); a LISTA completa
+   * dos critérios, para `revisar_mudanca` tipo final pedir o veredito por
+   * critério, é `a.criterios` direto (campo público de `Atividade`).
+   */
+  private criteriosCobertos(a: Atividade): number {
+    const ids = new Set((a.criterios ?? []).map((c) => c.id))
+    const atendidos = new Set(a.fases.filter((f) => f.estado === 'ok').flatMap((f) => f.atende ?? []))
+    return [...ids].filter((id) => atendidos.has(id)).length
+  }
+
   private deriva(a: Atividade): string {
     const { originais, acrescentadas, retrabalho, filhas } = this.contagemDeriva(a)
     if (!acrescentadas && !retrabalho && !filhas) {
@@ -2042,7 +2266,15 @@ export class AtividadeService {
       // gravou algum nit nesta atividade (`Fase`/nit não têm ligação — é a
       // atividade inteira que acumula). Ausente quando zero, mesma régua de
       // `producao` (G.25 §9, R4d, item 6): campo opcional, nunca linha vazia.
-      ...(a.nitsGuardados ? { nits: `${a.nitsGuardados} nits guardados em ${ARQUIVO_REVIEW}` } : {})
+      ...(a.nitsGuardados ? { nits: `${a.nitsGuardados} nits guardados em ${ARQUIVO_REVIEW}` } : {}),
+      // G.28 §3 E5 — "N de M": M é `a.criterios.length`; N é quantos `id`
+      // aparecem no `atende` de ao menos uma fase `ok` (fase que nunca
+      // rodou, ou que ainda está pendente/em-curso, não conta como cobertura
+      // de verdade — só evidência julgada conta). Ausente quando a atividade
+      // não tem critérios numerados (SPEC sem "Como saber que ficou certo"
+      // extraível) — mesma régua de `nits`/`producao`: campo opcional, nunca
+      // linha "0 de 0".
+      ...(a.criterios?.length ? { criterios: `${this.criteriosCobertos(a)} de ${a.criterios.length}` } : {})
     }
   }
 

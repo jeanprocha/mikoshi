@@ -1320,6 +1320,32 @@ export function buscarFontesDoPlacarG25NaVps(slug, apelido, host = HOST_PADRAO) 
   }
 }
 
+/**
+ * G.28 E8 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — tenta o
+ * PLACAR pelo ÍNDICE (`ponte/indice.mjs#consultarPlacar`, projetado do
+ * `sessao.jsonl` num SQLite já pronto na VPS) antes do caminho por
+ * arquivo, só leitura via SSH (`node indice.mjs consultar placar <slug>`,
+ * nunca escreve nada). `null` em qualquer situação em que o índice não
+ * ajuda — banco ausente, `node:sqlite` indisponível, ou a atividade não
+ * está no índice ainda (SSH devolve `null` como JSON, ou lança) — e quem
+ * chama (`main()`, abaixo) cai para `buscarFontesDoPlacarG25NaVps` +
+ * `montarPlacarG25` como sempre. Índice INCOMPLETO por natureza (não
+ * guarda texto — ver o comentário do topo de `ponte/indice.mjs`): as
+ * linhas que dependem de texto cru já saem "– sem dado" de lá, formatadas
+ * pelo MESMO `formatarPlacarG25` do caminho por arquivo.
+ */
+export function buscarPlacarViaIndiceNaVps(slug, host = HOST_PADRAO) {
+  if (!slug) return null
+  try {
+    const saida = ssh(host, `node ~/mikoshi-ponte/indice.mjs consultar placar ${slug} 2>/dev/null`)
+    const resultado = JSON.parse(saida)
+    if (!resultado || !Array.isArray(resultado.linhas)) return null
+    return resultado.linhas
+  } catch {
+    return null
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Relatório
 // ---------------------------------------------------------------------------
@@ -1483,9 +1509,21 @@ async function main() {
     // (d) placar G.25: mesma condição do --vps (item 2 do pedido) — a busca
     // é independente de checarBacklogNaVps (fontes diferentes), então uma
     // pasta de backlog incompleta não impede o placar de tentar as suas.
-    const fontesPlacar = buscarFontesDoPlacarG25NaVps(slugAvaliado, apelido)
-    if (fontesPlacar) {
-      placar = { origemSessao: fontesPlacar.origemSessao, linhas: montarPlacarG25(fontesPlacar) }
+    //
+    // G.28 E8 — tenta o ÍNDICE primeiro (rápido, um SSH só); cai para a
+    // leitura de arquivos de hoje (o caminho de sempre) se o índice não
+    // existir ou não tiver esta atividade ainda. Nada do caminho por
+    // arquivo foi removido — é só a ORDEM de tentativa que muda.
+    const linhasPeloIndice = buscarPlacarViaIndiceNaVps(slugAvaliado)
+    if (linhasPeloIndice) {
+      console.error('placar: pelo índice')
+      placar = { origemSessao: 'índice (ssh: node indice.mjs consultar placar)', linhas: linhasPeloIndice }
+    } else {
+      console.error('placar: por arquivos')
+      const fontesPlacar = buscarFontesDoPlacarG25NaVps(slugAvaliado, apelido)
+      if (fontesPlacar) {
+        placar = { origemSessao: fontesPlacar.origemSessao, linhas: montarPlacarG25(fontesPlacar) }
+      }
     }
   }
 

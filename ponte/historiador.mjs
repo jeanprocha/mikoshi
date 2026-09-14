@@ -104,6 +104,36 @@ function jaTemMarcador(caminho, marcador) {
 }
 
 /**
+ * A pasta de uma atividade, resolvida NA HORA (não no instante em que quem
+ * chama enfileirou o trabalho) — é o que evita a corrida com o
+ * arquivamento: `concluir_atividade`/`cancelar_atividade` MOVE a pasta de
+ * `atividades/<slug>` para `backlog/<slug>` durante o próprio handler, e
+ * resolver cedo demais fixaria o caminho de ANTES da mudança.
+ *
+ * `dados.pasta` explícita vence tudo (o teste seco, ou um chamador que já
+ * sabe o caminho exato). Senão, `dados.home`/`dados.slug` resolvem por
+ * `existsSync`: `backlog/` é conferido primeiro (se a atividade já
+ * arquivou, é lá que ela mora agora, e sempre vence `atividades/` quando as
+ * duas existirem — não deveriam as duas ao mesmo tempo, mas se existirem,
+ * já arquivada é a resposta certa). Sem `home`/`slug`, cai em `pastaPadrao`
+ * — o default de quem já sabe a pasta de antemão.
+ *
+ * Exportada (G.28 E6, `ponte/juiz.mjs`) porque o juiz de trajetória
+ * enfrenta EXATAMENTE o mesmo problema no `processo-fim` — reusa esta,
+ * em vez de duplicar a resolução.
+ */
+export function resolverPasta(dados, pastaPadrao = null) {
+  if (dados && typeof dados.pasta === 'string' && dados.pasta) return dados.pasta
+  if (dados && typeof dados.home === 'string' && typeof dados.slug === 'string' && dados.slug) {
+    const emBacklog = join(dados.home, 'backlog', dados.slug)
+    const emAtividades = join(dados.home, 'atividades', dados.slug)
+    if (existsSync(emBacklog)) return emBacklog
+    if (existsSync(emAtividades)) return emAtividades
+  }
+  return pastaPadrao || null
+}
+
+/**
  * `iniciarHistoriador` — ver o comentário do topo do arquivo para o
  * contrato inteiro.
  *
@@ -152,31 +182,9 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
     return textoFinal.trim()
   }
 
-  /**
-   * A pasta desta escrita, resolvida NA HORA (dentro da fila, não no
-   * `aoMarco` que a enfileirou) — é o que evita a corrida com o arquivamento.
-   *
-   * `dados.pasta` explícita vence tudo (o teste seco, ou um chamador que já
-   * sabe o caminho exato). Senão, `dados.home`/`dados.slug` resolvem por
-   * `existsSync`, NO MOMENTO em que a fila chega neste marco — não no
-   * instante em que `ponte-arquiteta.mjs` chamou `aoMarco` (que é ANTES do
-   * handler de `concluir_atividade`/`cancelar_atividade` mover a pasta de
-   * `atividades/` para `backlog/`; resolver cedo demais fixaria o caminho
-   * errado). `backlog/` é conferido primeiro: se a atividade já arquivou, é
-   * lá que ela mora agora, e sempre vence `atividades/` quando as duas
-   * existirem (não deveriam as duas ao mesmo tempo, mas se existirem, já
-   * arquivada é a resposta certa). Sem `home`/`slug`, cai no `pasta` fixo do
-   * construtor — o default de quem já sabe a pasta de antemão.
-   */
+  /** Ver `resolverPasta` (exportada, abaixo) para o contrato inteiro — aqui só fixa `pasta` (o default deste historiador) como `pastaPadrao`. */
   function pastaEfetiva(dados) {
-    if (dados && typeof dados.pasta === 'string' && dados.pasta) return dados.pasta
-    if (dados && typeof dados.home === 'string' && typeof dados.slug === 'string' && dados.slug) {
-      const emBacklog = join(dados.home, 'backlog', dados.slug)
-      const emAtividades = join(dados.home, 'atividades', dados.slug)
-      if (existsSync(emBacklog)) return emBacklog
-      if (existsSync(emAtividades)) return emAtividades
-    }
-    return pasta || null
+    return resolverPasta(dados, pasta)
   }
 
   async function escreverSecaoDeFase(dados, brutos) {

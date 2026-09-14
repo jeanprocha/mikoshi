@@ -30,8 +30,8 @@ A frase original, do seu jeito. Uma linha.
 - cada decisão que a Arquiteta não deve reabrir, com o motivo em meia frase
 
 ## Como saber que ficou certo
-- critérios de aceite: o que precisa ser verdade para você cobrar depois
-- o teste de ponta a ponta que confirma o objetivo
+- C1: quando <evento/condição>, <o que deve acontecer>
+- C2: quando <evento/condição>, <o que deve acontecer>
 
 ## Ambiente (opcional)
 ambiente: <nome do ambiente da .IA, se houver>
@@ -42,7 +42,7 @@ Regras:
 
 - **O título é a primeira linha `# `.** Vira o nome da atividade e o slug da pasta. Curto e concreto: "Esconder tarefas concluídas por padrão", não "Ajustes na listagem".
 - **`## Objetivo` é obrigatório** e é o que `iniciar_atividade` recebe como `objetivo`. O resto do arquivo vai inteiro para o `SPEC.md` da atividade, como você escreveu.
-- **`## Como saber que ficou certo` é obrigatório.** Uma SPEC aprovada não tem pergunta em aberto: se você ainda não sabe dizer como cobrar, ela não está pronta para `/exec-spec`.
+- **`## Como saber que ficou certo` é obrigatório, e é uma LISTA NUMERADA de critérios testáveis** (G.28 §3 E5) — um por linha, cada um com identificador `C1`, `C2`… no início, na forma EARS simplificada **"quando X, Y deve acontecer"**: `- C1: quando o campo vier vazio, o formulário deve recusar com a mensagem "obrigatório"`. Um critério não é "o formulário valida direito" (não dá para testar); é "quando X, Y" (dá). Uma SPEC aprovada não tem pergunta em aberto: se você ainda não sabe dizer o critério em forma testável, ela não está pronta para `/exec-spec`. **Compatibilidade:** uma SPEC escrita antes desta mudança, com bullets soltos sem `Cn`, continua válida — a Mikoshi numera por posição (o primeiro bullet vira `C1`, o segundo `C2`…) — mas prefira o formato novo em toda SPEC nova.
 - Sem seção "Perguntas em aberto". Se existir, a Mikoshi recusa e diz por quê.
 - Prosa em português, direta. A Arquiteta lê isso como contrato: o que estiver em "Decisões já tomadas" ela não reabre; o que estiver em "Fora" ela não faz.
 
@@ -66,7 +66,8 @@ O PLAN carrega a SPEC dentro (as mesmas seções acima, sob `## SPEC`) e depois 
 ### Decisões já tomadas
 - …
 ### Como saber que ficou certo
-- …
+- C1: quando …, …
+- C2: quando …, …
 
 ## Fases
 
@@ -74,14 +75,16 @@ O PLAN carrega a SPEC dentro (as mesmas seções acima, sob `## SPEC`) e depois 
    - instrução: o QUE fazer e COMO entregar, completo o bastante para o executor não precisar perguntar. Pode ter várias linhas; arquivos e comandos com crase.
    - teste: COMO saber que esta fase passou — o comando ou a observação concreta, e o que na saída significa passou versus falhou.
    - depende de: nada
+   - atende: nada (fase de infraestrutura — diga o porquê na própria instrução)
 
 2. **Outra fase**
    - instrução: …
    - teste: …
    - depende de: 1
+   - atende: C1, C2
 
 ## Teste final
-Como saber que a ATIVIDADE INTEIRA terminou — a verificação de ponta a ponta, não a soma dos testes das fases.
+Como saber que a ATIVIDADE INTEIRA terminou — a verificação de ponta a ponta, não a soma dos testes das fases. Pode listar os critérios (C1, C2…) e o resultado esperado de cada um.
 
 ## Critérios de aceite
 O que você está aprovando: o que precisa ser verdade para a atividade valer como entregue, e o que você vai cobrar depois.
@@ -89,10 +92,11 @@ O que você está aprovando: o que precisa ser verdade para a atividade valer co
 
 Regras (as mesmas que a Arquiteta segue no item 2 da metodologia):
 
-- **Toda fase tem os três campos**: `instrução`, `teste`, `depende de`. Nenhum é opcional. `instrução` e `teste` com pelo menos dez caracteres cada.
+- **Toda fase tem QUATRO campos**: `instrução`, `teste`, `depende de`, `atende`. Nenhum é opcional. `instrução` e `teste` com pelo menos dez caracteres cada.
 - **A fase é atômica.** Escreva o critério de "passou" da fase: se ele precisa de um "e" ("o domínio aceita o campo E o CLI mostra"), são duas fases. Uma mudança que atravessa quatro camadas são quatro fases; uma mudança de uma linha continua sendo uma fase só.
 - **Fase que não muda nada observável não é fase.** "Li o código" é discovery, não fase.
 - **`depende de`** recebe números de fases anteriores separados por vírgula, ou `nada`. Lista vazia significa "pode rodar em paralelo com as outras sem dependência", e isso é verificável: duas fases que mexem no mesmo arquivo NUNCA são independentes. Na dúvida, declare a dependência. Uma fase só pode depender de fases com número menor.
+- **`atende` recebe os `Cn` da "## Como saber que ficou certo" que esta fase deixa observável** (G.28 §3 E5), separados por vírgula — ex.: `atende: C1, C3` — ou `nada`. `nada` é só para fase de infraestrutura (discovery que virou fase por engano não é isto — é a atomicidade do item 2 que resolve aquilo; `nada` aqui é a fase que prepara o terreno mas ainda não deixa nenhum critério verificável sozinha), e o motivo vai na própria `instrução`, não aqui. **Todo `Cn` da SPEC precisa ser citado por pelo menos uma fase**, e uma fase que não atende nada e não é justificadamente infraestrutura é sinal de plano mal cortado.
 - **`instrução` até 800 caracteres, `teste` até 300.** São os mesmos limites que a ferramenta da Arquiteta aplica (G.25 §8): ela escreve para a máquina executar, não para o Jean ler, e uma instrução longa demais vira ruído em vez de comando. O que não couber vai para a `## SPEC` (decisão já tomada, contexto) ou vira outra fase.
 - **`## Teste final` e `## Critérios de aceite` são obrigatórios** e não aceitam "a definir", "a combinar" ou equivalentes. São exatamente os campos `teste_final` e `criterios_aceite` de `definir_fases`.
 - **Modelo por fase não se escreve aqui.** Quem escolhe o modelo do executor é a Arquiteta, pelo item 8 da metodologia. Se quiser forçar, diga em "Decisões já tomadas" ("fase 3 com opus, porque…") e ela respeita.
@@ -100,8 +104,8 @@ Regras (as mesmas que a Arquiteta segue no item 2 da metodologia):
 
 ## 3. O que a Mikoshi confere antes de entregar
 
-- SPEC: `# título` presente; `## Objetivo` com texto; `## Como saber que ficou certo` com texto; nenhuma seção de perguntas em aberto.
-- PLAN: tudo da SPEC (sob `## SPEC`); pelo menos uma fase; toda fase com os três campos; `instrução` até 800 caracteres e `teste` até 300 (o limite da Arquiteta, G.25 §8); `depende de` só com números de fases anteriores ou `nada`; `## Teste final` e `## Critérios de aceite` preenchidos e sem marcador de indefinição.
+- SPEC: `# título` presente; `## Objetivo` com texto; `## Como saber que ficou certo` com texto, em lista — cada item numerado `C1`, `C2`… (uma SPEC anterior a este padrão, sem identificador, continua válida: os critérios saem numerados por posição); nenhuma seção de perguntas em aberto.
+- PLAN: tudo da SPEC (sob `## SPEC`); pelo menos uma fase; toda fase com os quatro campos, `atende` incluso; `instrução` até 800 caracteres e `teste` até 300 (o limite da Arquiteta, G.25 §8); `depende de` só com números de fases anteriores ou `nada`; **todo critério `Cn` da SPEC atendido por ao menos uma fase, e toda fase atendendo a pelo menos um critério** (ou `nada`, só para fase de infraestrutura); `## Teste final` e `## Critérios de aceite` preenchidos e sem marcador de indefinição. Um PLAN escrito antes desta mudança, sem `atende` em nenhuma fase, recusa com UMA nota só, pedindo o formato novo — não uma por fase.
 - Projeto conhecido (explícito ou inferido) e remoto.
 
 O que falhar vira uma nota no chat com a lista do que faltou. Nada é entregue pela metade.
@@ -126,7 +130,8 @@ Fazer `listar` avisar quantas tarefas fechadas ficaram de fora quando o padrão 
 ### Decisões já tomadas
 - o aviso mora na camada de formatação, nunca em `bin/`
 ### Como saber que ficou certo
-- num arquivo com uma aberta e duas fechadas, `listar` imprime a aberta e a linha "2 tarefas fechadas escondidas — use --todas para ver."
+- C1: quando o padrão esconder tarefas concluídas, `listar` deve imprimir a linha "N tarefas fechadas escondidas — use --todas para ver." ao final
+- C2: quando `--estado` for usado explicitamente, `listar` não deve imprimir a linha de aviso
 
 ## Fases
 
@@ -134,14 +139,16 @@ Fazer `listar` avisar quantas tarefas fechadas ficaram de fora quando o padrão 
    - instrução: acrescente a `src/formatar.js` uma função exportada `listaPadrao(exibidas, todas)` que delega a `lista()` e, quando `todas.length > exibidas.length`, acrescenta a linha de aviso no singular ou plural. Não altere `lista()`. Cubra com cinco casos em `testar.mjs`.
    - teste: `node testar.mjs` sai 0 e os cinco casos novos passam; `git diff` mostra `lista()` intacta.
    - depende de: nada
+   - atende: nada (a função ainda não está ligada ao CLI — nenhum critério fica observável sozinha; quem liga é a fase 2)
 
 2. **listar usa listaPadrao**
    - instrução: em `bin/tarefa.js`, no `case 'listar'` sem `--estado`, imprima `listaPadrao(filtrar(tarefas, 'aberta'), tarefas)`. Com `--estado`, nada muda.
    - teste: caso de CLI em `testar.mjs` com uma aberta e duas fechadas: a saída contém o título da aberta e a linha "2 tarefas fechadas escondidas".
    - depende de: 1
+   - atende: C1, C2
 
 ## Teste final
-`node testar.mjs` verde, e à mão: `listar` num arquivo com uma aberta e duas fechadas mostra uma linha e o aviso; `listar --estado concluida` não mostra aviso.
+`node testar.mjs` verde, e à mão: `listar` num arquivo com uma aberta e duas fechadas mostra uma linha e o aviso (C1); `listar --estado concluida` não mostra aviso (C2).
 
 ## Critérios de aceite
 Nenhuma tarefa some sem aviso na listagem padrão; o filtro explícito continua sem aviso; `lista()` não foi alterada.

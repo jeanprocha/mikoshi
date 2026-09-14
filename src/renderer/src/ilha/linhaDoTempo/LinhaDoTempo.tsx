@@ -200,7 +200,10 @@ function BoletimDeEntrega({
     // G.27 §3: a SEXTA linha, só quando existe (algum achado `[nit]` foi
     // guardado na seção "Polimento" do REVIEW.md desta atividade) — nit
     // nunca vira fase nem pergunta, então esta é a única notícia dele.
-    ...(boletim.nits ? ([['polimento', boletim.nits]] as Array<[string, string]>) : [])
+    ...(boletim.nits ? ([['polimento', boletim.nits]] as Array<[string, string]>) : []),
+    // G.28 §3 E5: a SÉTIMA linha, só quando a atividade tem critérios
+    // numerados na SPEC — "N de M" atendidos por fase `ok`.
+    ...(boletim.criterios ? ([['critérios', boletim.criterios]] as Array<[string, string]>) : [])
   ]
   return (
     <div className="mk-linha-tempo-detalhe mk-linha-tempo-boletim">

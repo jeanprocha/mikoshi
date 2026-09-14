@@ -259,7 +259,10 @@ export class TelegramService {
       `Custo e tempo: ${boletim.custoTempo}` +
       // G.27 §3: a SEXTA linha, só quando existe — mesma régua de `producao`,
       // logo acima.
-      (boletim.nits ? `\nPolimento: ${boletim.nits}` : '')
+      (boletim.nits ? `\nPolimento: ${boletim.nits}` : '') +
+      // G.28 §3 E5: a SÉTIMA linha, só quando a atividade tem critérios
+      // numerados na SPEC — mesma régua de `nits`, logo acima.
+      (boletim.criterios ? `\nCritérios: ${boletim.criterios}` : '')
     await this.chamar('sendMessage', { chat_id: this.chatId, text: texto })
   }
 

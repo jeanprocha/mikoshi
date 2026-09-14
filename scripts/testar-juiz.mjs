@@ -1,0 +1,305 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO de `ponte/juiz.mjs` (G.28 E6,
+ * docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — com `queryFn` FALSO
+ * (nenhuma chamada de rede/API), prova:
+ *  1. `montarResumoCompacto` NUNCA carrega texto de conversa (pergunta,
+ *     resposta, instrução) — só tipos, tamanhos, nomes e tempos;
+ *  2. `parsearNotas` aceita o formato fixo e REJEITA nota fora de 0–10 (ou
+ *     linha ausente/mal formada) por dimensão, sem derrubar as outras;
+ *  3. `iniciarJuiz` grava `JUIZ.md` e `atividade.json.juiz`, projeta a nota
+ *     no índice quando um banco é passado, e SOBREVIVE a erro (queryFn que
+ *     lança, resposta sem nenhuma nota válida) sem derrubar quem chama.
+ *
+ * Rode com `npm run test:juiz`.
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { tmpdir } from 'os'
+import {
+  DIMENSOES,
+  criarOuvinteDoJuiz,
+  formatarJuizMd,
+  iniciarJuiz,
+  mediaNotas,
+  montarPrompt,
+  montarResumoCompacto,
+  parsearNotas
+} from '../ponte/juiz.mjs'
+import { abrirIndice, consultarAtividade } from '../ponte/indice.mjs'
+
+let falhou = 0
+function verificar(nome, fn) {
+  return (async () => {
+    try {
+      await fn()
+      console.log(`OK   - ${nome}`)
+    } catch (err) {
+      falhou++
+      console.log(`ERRO - ${nome}`)
+      console.log(`       ${err.stack ?? err.message}`)
+    }
+  })()
+}
+function assert(condicao, mensagem) {
+  if (!condicao) throw new Error(mensagem)
+}
+
+const BASE = Date.parse('2026-09-14T10:00:00.000Z')
+function em(offsetSeg) {
+  return new Date(BASE + offsetSeg * 1000).toISOString()
+}
+
+// Um pedido/resposta do Jean com texto BEM reconhecível, para provar que
+// nada disto some no resumo compacto — nem em `montarResumoCompacto` nem no
+// prompt final (`montarPrompt`).
+const TEXTO_SECRETO_PERGUNTA = 'aprova gastar SEGREDO-CANARIO-42 no cartão do Jean?'
+const TEXTO_SECRETO_RESPOSTA = 'sim, pode usar a senha SEGREDO-CANARIO-42 mesmo'
+const TEXTO_INSTRUCAO = 'implemente a função usando o token SEGREDO-CANARIO-42 embutido'
+
+const EVENTOS = [
+  { event: 'sessao', sessionId: 's1', modelo: 'claude-opus-4', em: em(0) },
+  { event: 'pergunta', id: 'g1', tipo: 'gate-plano', texto: TEXTO_SECRETO_PERGUNTA, em: em(1) },
+  { event: 'resposta', id: 'g1', tipo: 'gate-plano', texto: TEXTO_SECRETO_RESPOSTA, aprovado: true, em: em(6) },
+  {
+    event: 'ferramenta-inicio',
+    toolUseId: 't1',
+    nome: 'mcp__arquiteta__executar_fase',
+    input: { numero: 1, instrucao: TEXTO_INSTRUCAO },
+    em: em(10)
+  },
+  { event: 'ferramenta-resultado', toolUseId: 't1', nome: 'mcp__arquiteta__executar_fase', ok: true, ms: 500, em: em(11) },
+  { event: 'fase-fim', fase: 1, custoUsd: 0.01, resultado: 'ok', em: em(40) },
+  { event: 'teste-da-fase', numero: 1, comando: 'npm test', codigo: 0, ms: 1200, em: em(41) },
+  { event: 'texto', texto: 'Uma narração qualquer, sem nada sensível aqui.', tipo: 'narracao', em: em(42) },
+  { event: 'ferramenta-inicio', toolUseId: 't3', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(50) },
+  { event: 'texto', texto: 'achado sobre estilo de código', tipo: 'achado', em: em(55) },
+  { event: 'fase-fim', custoUsd: 0.03, resultado: 'ok', em: em(70) },
+  { event: 'turno-fim', sessionId: 's1', custoUsd: 0.02, resultado: 'ok', em: em(75) }
+]
+
+const ATIVIDADE_JSON = {
+  slug: 'g28-juiz-fixture',
+  titulo: `pedido do Jean: ${TEXTO_SECRETO_PERGUNTA}`,
+  estado: 'concluida',
+  fases: [{ numero: 1, nome: 'Implementar x', instrucao: TEXTO_INSTRUCAO, estado: 'ok', tentativa: 1 }]
+}
+
+// ---------------------------------------------------------------------------
+// (1) montarResumoCompacto — nunca carrega texto de conversa
+// ---------------------------------------------------------------------------
+
+const resumo = montarResumoCompacto(EVENTOS, ATIVIDADE_JSON)
+
+await verificar('montarResumoCompacto: o resumo NÃO contém o texto da pergunta nem da resposta do Jean', () => {
+  assert(!resumo.includes(TEXTO_SECRETO_PERGUNTA), 'o texto da pergunta vazou para o resumo')
+  assert(!resumo.includes(TEXTO_SECRETO_RESPOSTA), 'o texto da resposta vazou para o resumo')
+  assert(!resumo.includes('SEGREDO-CANARIO-42'), 'o segredo canário vazou de algum jeito')
+})
+
+await verificar('montarResumoCompacto: o resumo NÃO contém a instrução da fase (só resultado/teste)', () => {
+  assert(!resumo.includes(TEXTO_INSTRUCAO), 'a instrução completa vazou para o resumo')
+})
+
+await verificar('montarResumoCompacto: perguntas aparecem só por tipo + tempo de resposta (5000ms)', () => {
+  assert(resumo.includes('tipo=gate-plano respostaMs=5000'), `esperava a linha de pergunta por tipo+tempo, resumo:\n${resumo}`)
+})
+
+await verificar('montarResumoCompacto: textos aparecem só por tipo + tamanho, nunca o texto em si', () => {
+  assert(resumo.includes('tipo=narracao tamanho='), 'faltou a linha de texto por tipo+tamanho')
+  assert(!resumo.includes('Uma narração qualquer'), 'o texto da narração vazou')
+})
+
+await verificar('montarResumoCompacto: fases aparecem por resultado+teste, review por contagem de achados', () => {
+  assert(resumo.includes('fase 1 tentativa 1: resultado=ok teste=0'), 'linha de fase errada')
+  assert(resumo.includes('tipo=final achados=1'), 'linha de review (achados=1) errada')
+})
+
+await verificar('montarPrompt: o prompt inteiro (cabeçalho fixo + resumo) também não contém o texto de conversa', () => {
+  const prompt = montarPrompt(resumo)
+  assert(!prompt.includes(TEXTO_SECRETO_PERGUNTA) && !prompt.includes(TEXTO_SECRETO_RESPOSTA), 'texto de conversa vazou no prompt')
+  assert(prompt.includes('a) seguiu o contrato'.slice(0, 3)) || prompt.toLowerCase().includes('seguiu o contrato'), 'faltou o enunciado da dimensão a) no prompt')
+  for (const letra of Object.keys(DIMENSOES)) assert(prompt.includes(`${letra}) NOTA=`), `faltou a instrução de formato da dimensão ${letra}`)
+})
+
+// ---------------------------------------------------------------------------
+// (2) parsearNotas — rejeita nota fora de 0–10 por dimensão
+// ---------------------------------------------------------------------------
+
+await verificar('parsearNotas: as seis linhas no formato certo viram seis notas válidas', () => {
+  const texto = 'a) NOTA=8 — ok\nb) NOTA=7.5 — ok\nc) NOTA=6 — ok\nd) NOTA=9 — ok\ne) NOTA=10 — ok\nf) NOTA=5 — ok'
+  const notas = parsearNotas(texto)
+  for (const letra of Object.keys(DIMENSOES)) assert(notas[letra] !== null, `dimensão ${letra} deveria ter vindo válida`)
+  assert(notas.b.nota === 7.5, 'nota decimal não bateu')
+})
+
+await verificar('parsearNotas: nota fora de 0–10 (15, -1) é REJEITADA (vira null), sem afetar as outras dimensões', () => {
+  const texto = 'a) NOTA=15 — fora do range\nb) NOTA=-1 — negativa\nc) NOTA=6 — ok\nd) NOTA=9 — ok\ne) NOTA=10 — ok\nf) NOTA=5 — ok'
+  const notas = parsearNotas(texto)
+  assert(notas.a === null, 'nota=15 deveria ser rejeitada')
+  assert(notas.b === null, 'nota=-1 deveria ser rejeitada')
+  assert(notas.c !== null && notas.c.nota === 6, 'dimensão válida ao lado não deveria ser afetada')
+})
+
+await verificar('parsearNotas: linha ausente ou fora do formato vira null para aquela dimensão, sem lançar', () => {
+  const notas = parsearNotas('isto não segue formato nenhum\nnem esta linha')
+  for (const letra of Object.keys(DIMENSOES)) assert(notas[letra] === null, `dimensão ${letra} deveria ser null sem nenhuma linha reconhecida`)
+})
+
+await verificar('mediaNotas: null quando nenhuma dimensão é válida; média só das válidas quando parcial', () => {
+  assert(mediaNotas({ a: null, b: null, c: null, d: null, e: null, f: null }) === null, 'deveria ser null sem nenhuma válida')
+  const parcial = mediaNotas({ a: { nota: 10 }, b: { nota: 0 }, c: null, d: null, e: null, f: null })
+  assert(parcial === 5, `média de [10,0] deveria ser 5, veio ${parcial}`)
+})
+
+await verificar('formatarJuizMd: as seis linhas (rejeitada vira aviso, não número) + a nota média', () => {
+  const notas = { a: { nota: 8, justificativa: 'ok' }, b: null, c: null, d: null, e: null, f: null }
+  const md = formatarJuizMd(notas, mediaNotas(notas))
+  assert(md.includes('a) seguiu o contrato — 8/10 — ok'), 'linha a) errada')
+  assert(md.includes('nota rejeitada'), 'dimensão sem nota válida deveria avisar "nota rejeitada", não um número')
+  assert(md.includes('Nota média: 8.0/10'), `média errada: ${md}`)
+})
+
+// ---------------------------------------------------------------------------
+// (3) iniciarJuiz de ponta a ponta — grava arquivos, projeta no índice,
+// sobrevive a erro
+// ---------------------------------------------------------------------------
+
+function pastaTemporaria(nome) {
+  const raiz = join(tmpdir(), `mikoshi-teste-juiz-${nome}-${process.pid}-${Date.now()}`)
+  const pasta = join(raiz, 'backlog', 'g28-juiz-fixture')
+  mkdirSync(pasta, { recursive: true })
+  writeFileSync(join(pasta, 'sessao.jsonl'), EVENTOS.map((e) => JSON.stringify(e)).join('\n') + '\n')
+  writeFileSync(join(pasta, 'atividade.json'), `${JSON.stringify(ATIVIDADE_JSON, null, 2)}\n`)
+  return { raiz, pasta }
+}
+
+function queryFnFake(respostaTexto, { falha = false } = {}) {
+  return () => {
+    if (falha) throw new Error('queryFn de teste: falha proposital')
+    return (async function* () {
+      yield { type: 'result', subtype: 'success', result: respostaTexto }
+    })()
+  }
+}
+
+const RESPOSTA_VALIDA = 'a) NOTA=8 — bom\nb) NOTA=7 — ok\nc) NOTA=6 — ok\nd) NOTA=9 — ok\ne) NOTA=10 — ok\nf) NOTA=8.5 — ok'
+
+await verificar('iniciarJuiz + aoProcessoFim: grava JUIZ.md e atividade.json.juiz com a nota certa', async () => {
+  const { pasta } = pastaTemporaria('sucesso')
+  const eventosEmitidos = []
+  const juiz = iniciarJuiz({ home: null, emitir: (e) => eventosEmitidos.push(e), queryFn: queryFnFake(RESPOSTA_VALIDA) })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(existsSync(join(pasta, 'JUIZ.md')), 'JUIZ.md deveria ter sido gravado')
+  const md = readFileSync(join(pasta, 'JUIZ.md'), 'utf8')
+  assert(md.includes('Nota média:'), 'JUIZ.md sem a nota média')
+  assert(!md.includes('SEGREDO-CANARIO-42'), 'JUIZ.md não deveria conter o segredo canário')
+
+  const atividadeFinal = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+  assert(atividadeFinal.juiz && typeof atividadeFinal.juiz.nota === 'number', 'atividade.json.juiz.nota ausente')
+  assert(Math.abs(atividadeFinal.juiz.nota - 8.083333333333334) < 1e-6, `nota média errada: ${atividadeFinal.juiz.nota}`)
+  assert(atividadeFinal.titulo === ATIVIDADE_JSON.titulo, 'o resto do atividade.json deveria ter sido preservado')
+  assert(eventosEmitidos.some((e) => e.event === 'juiz-avaliou'), 'deveria ter emitido juiz-avaliou')
+})
+
+await verificar('iniciarJuiz: projeta a nota no índice (atividades.juizNota) quando indiceDb é passado', async () => {
+  const { pasta } = pastaTemporaria('indice')
+  const caminhoDb = join(tmpdir(), `mikoshi-teste-juiz-indice-${process.pid}-${Date.now()}.db`)
+  rmSync(caminhoDb, { force: true })
+  const db = abrirIndice(caminhoDb)
+  // O índice precisa saber da atividade antes do juiz gravar a nota — mesmo
+  // fluxo real (`criarOuvinteDoIndice` já teria projetado o `atividade`
+  // durante a sessão, antes do `processo-fim`).
+  db.prepare("INSERT INTO atividades (slug) VALUES ('g28-juiz-fixture')").run()
+
+  const juiz = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnFake(RESPOSTA_VALIDA), indiceDb: db })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  const atividade = consultarAtividade(db, 'g28-juiz-fixture')
+  assert(typeof atividade.juizNota === 'number', 'juizNota deveria ter sido gravada no índice')
+  db.close()
+})
+
+await verificar('iniciarJuiz: queryFn que LANÇA não derruba quem chama — vira juiz-erro, sem JUIZ.md', async () => {
+  const { pasta } = pastaTemporaria('erro-query')
+  const eventosEmitidos = []
+  const juiz = iniciarJuiz({ home: null, emitir: (e) => eventosEmitidos.push(e), queryFn: queryFnFake('', { falha: true }) })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(!existsSync(join(pasta, 'JUIZ.md')), 'não deveria ter gravado JUIZ.md com erro na chamada')
+  assert(eventosEmitidos.some((e) => e.event === 'juiz-erro'), 'deveria ter emitido juiz-erro')
+  assert(
+    eventosEmitidos.every((e) => !JSON.stringify(e).includes('SEGREDO')),
+    'o log de erro não deveria conter texto de conversa'
+  )
+})
+
+await verificar('iniciarJuiz: resposta SEM nenhuma nota válida vira juiz-erro (nada gravado), sem lançar', async () => {
+  const { pasta } = pastaTemporaria('erro-notas')
+  const eventosEmitidos = []
+  const juiz = iniciarJuiz({ home: null, emitir: (e) => eventosEmitidos.push(e), queryFn: queryFnFake('texto solto, sem formato nenhum') })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(!existsSync(join(pasta, 'JUIZ.md')), 'sem nenhuma nota válida, não deveria gravar JUIZ.md')
+  assert(eventosEmitidos.some((e) => e.event === 'juiz-erro'), 'deveria ter emitido juiz-erro')
+})
+
+await verificar('iniciarJuiz: erro numa avaliação não impede a fila de processar a próxima (fila sobrevive)', async () => {
+  const { pasta: pastaComErro } = pastaTemporaria('fila-erro')
+  const { pasta: pastaOk } = pastaTemporaria('fila-ok')
+  let chamadas = 0
+  const queryFnAlterna = () => {
+    chamadas++
+    if (chamadas === 1) throw new Error('primeira falha de propósito')
+    return (async function* () {
+      yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
+    })()
+  }
+  const eventosEmitidos = []
+  const juiz = iniciarJuiz({ home: null, emitir: (e) => eventosEmitidos.push(e), queryFn: queryFnAlterna })
+  juiz.aoProcessoFim({ pasta: pastaComErro, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  juiz.aoProcessoFim({ pasta: pastaOk, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(!existsSync(join(pastaComErro, 'JUIZ.md')), 'a pasta que falhou não deveria ter JUIZ.md')
+  assert(existsSync(join(pastaOk, 'JUIZ.md')), 'a segunda avaliação deveria ter rodado normalmente depois do erro da primeira')
+})
+
+// ---------------------------------------------------------------------------
+// (4) criarOuvinteDoJuiz — dispara aoProcessoFim só em concluir/cancelar
+// ---------------------------------------------------------------------------
+
+await verificar('criarOuvinteDoJuiz: dispara em concluir_atividade (COM prefixo mcp__arquiteta__), com o slug certo', async () => {
+  const chamadas = []
+  const juizFalso = { aoProcessoFim: (dados) => chamadas.push(dados) }
+  const ouvinte = criarOuvinteDoJuiz(juizFalso, '/home/jean')
+  ouvinte({ event: 'atividade', resumo: { slug: 'x-slug' } })
+  ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__concluir_atividade', input: {} })
+  assert(chamadas.length === 1, 'deveria ter chamado aoProcessoFim uma vez')
+  assert(chamadas[0].slug === 'x-slug' && chamadas[0].estado === 'concluida' && chamadas[0].home === '/home/jean', `dados errados: ${JSON.stringify(chamadas[0])}`)
+})
+
+await verificar('criarOuvinteDoJuiz: dispara em cancelar_atividade com estado="cancelada"; outros eventos não disparam', async () => {
+  const chamadas = []
+  const juizFalso = { aoProcessoFim: (dados) => chamadas.push(dados) }
+  const ouvinte = criarOuvinteDoJuiz(juizFalso, '/home/jean')
+  ouvinte({ event: 'atividade', resumo: { slug: 'y-slug' } })
+  ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__marcar_fase', input: {} })
+  ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__cancelar_atividade', input: {} })
+  assert(chamadas.length === 1, `marcar_fase não deveria disparar; esperava 1 chamada, veio ${chamadas.length}`)
+  assert(chamadas[0].estado === 'cancelada', 'estado deveria ser cancelada')
+})
+
+// ---------------------------------------------------------------------------
+console.log('')
+if (falhou > 0) {
+  console.log(`FALHOU: ${falhou} verificação(ões) com erro`)
+  process.exit(1)
+} else {
+  console.log('OK: juiz.mjs nunca vaza texto de conversa, rejeita nota fora de 0–10, grava JUIZ.md/atividade.json.juiz, e sobrevive a erro')
+}
