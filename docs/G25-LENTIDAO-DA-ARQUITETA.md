@@ -152,6 +152,29 @@ O Jean mandou executar com as recomendações. Decisões assumidas: (1) conduç�
 
 **Rodada 4d: feita (2026-09-14).** (1) `ferramentaEstrita.ts` planta mensagem reparadora em todo check de `.max()`/`.min()` e nos leafs (`invalid_type`, `invalid_value`) — o `finalizeIssue` do zod v4 lê a mensagem do CHECK, não do schema do campo; a de `fraseParaOJean` agora diz "312 caracteres; o limite é 240 — encurte só esse campo". (2) `Atividade.modo`; a SPEC de `/exec-spec`/`/exec-plan` aceita 6.000; `Atividade.criterios` gravado direto de `documento.criterios` na abertura, regex só como reserva. (3) `neutralizarConteudoEntreAspas()` só na classificação de `observar_projeto`; `risco.ts` intocado. (4) historiador e juiz resolvem a pasta de novo logo antes de cada escrita, depois do `await` do modelo — a pasta mudava durante a chamada. (5) `concluir_atividade` remontava o boletim e esquecia `criterios`. (6) o índice marca `concluida|cancelada` pelo `aviso` (também `cancelada`) ou pelo par `concluir_atividade`/`ferramenta-resultado ok`. (7) placar: teste por fase distinta; "review final N real + M síntese" (coluna `reviews.sintese`). (8) `marcar_fase` repetida com o mesmo resultado responde "já está ok, siga" e não dispara review de fundo de novo (`Fase.jaEstavaOk`). (9) `marcar_fase.ja_existia` → `Fase.origem 'ja-existia'`, boletim "N já existiam", frase no item 4. Testes: 13 suítes verdes; typecheck e build limpos. Metodologia viva: implantada com o ok do Jean (2026-09-14), backup `~/metodologia.md.bak-2026-09-14-d`, md5 `06464b6f…` = semente de `0fcb30e`; o diff é só a frase do item 4 (fase já pronta ao começar), nenhuma linha perdida. O código entra na VPS no próximo `npm run iniciar`.
 
+## 11. A medição válida (2026-09-14 13:28–13:33, "renomear uma tarefa")
+
+Primeira atividade com trabalho de verdade depois das rodadas 4 a 4d: `/exec-plan` com `docs/exemplos/PLAN-laboratorio-renomear.md`, três fases, código novo em quatro arquivos (commit `2436bff` no laboratorio, +133/−3).
+
+| medida | reabrir (12/09, antes de tudo) | renomear (14/09) |
+|---|---|---|
+| tempo total | 32,7 min | **5,4 min** |
+| fases do plano | 3 → 12 executadas | 3 → 3 (53 s, 63 s, 27 s) |
+| executor / review / condução | 11,0 / 6,8 / 15,0 min | 2,1 / 1,4 / 1,9 min |
+| reviews finais | 2 em Opus, vereditos de 5,8 mil caracteres | 1 real (3 achados, todos `[nit]`, guardados, sem fase nem pergunta) |
+| reviews parciais | 0 | 2 em fundo (fases 1 e 2); o da 3 coberto pelo final |
+| textos da Arquiteta | 65 (31 mil caracteres) | 19 (8,6 mil) |
+| chamadas de ferramenta | 194 | 21, zero recusas |
+| teste da fase | 0 | 3 de 3, `node testar.mjs` em 1,4 a 2,1 s |
+| historiador | não existia | seções de fase, review e conclusão |
+| critérios | não existiam | 4 de 4 cobertos, no boletim |
+| espera pelo Jean | 0 | 0 |
+| custo | US$ 14,3 | **US$ 2,61** (fases 2,23 + condução 0,38) |
+
+Seis vezes mais rápido e cinco vezes e meia mais barato, com a mesma forma de trabalho (três fases, review final, história), e abaixo dos 10 a 15 minutos do Claude Code direto. A meta do G.25 (8 a 14 min) foi superada por baixo.
+
+**Três defeitos vistos nesta rodada (4e):** (1) o juiz deu 0 em tudo, com a justificativa "zero ferramentas, estado executando" — ele leu a trajetória cedo demais, antes da cauda do `sessao.jsonl` e da conclusão gravada; precisa esperar a cauda ou ler o jsonl vivo da sessão, e o `atividade.json` já com `concluida`; (2) três custos que não batem: o boletim diz US$ 2,61 (fases 2,23 + condução 0,38), o `atividade.json` guarda `custoTotalUsd` 2,23 (só fases, a soma da A3 não chegou lá) e o índice soma 1,17 (só os `fase-fim`, sem os reviews) — uma conta só, em um lugar só, e os outros leem; (3) o placar marca ✗ em "tempo total 5,4 min (alvo 8–14)": o alvo é "até 14", não uma faixa. Observação sem defeito: a fase 3 (README) rodou em Sonnet porque a instrução cita `bin/tarefa.js` num exemplo de comando; a heurística do E9 viu um `.js` e não ofereceu Haiku.
+
 ## 5. Status
 
 - Medição feita em 2026-09-13, sem alteração de código. Pesquisa (§6) e desenho de duas trilhas (§7) no mesmo dia. Rodada 4 (§8) executada em 2026-09-14.
