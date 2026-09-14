@@ -68,6 +68,10 @@ const FERRAMENTAS_MIKOSHI_LIVRES = new Set([
   // montado, então não há texto de modelo cru no shell.
   'mcp__mikoshi__historico_do_projeto',
   'mcp__mikoshi__ler_atividade',
+  // estado_do_trabalho (G.22): sincroniza a atividade viva, `cat` do arquivo
+  // da pergunta e `tmux has-session` — leitura; o único efeito é recolocar o
+  // cartão da pergunta na tela quando o app estava fora de sincronia.
+  'mcp__mikoshi__estado_do_trabalho',
   // Assuntos (G.19, docs/G19-ASSUNTOS.md): só escrevem em ~/Mikoshi/assuntos/ —
   // fora de qualquer repo, e o fechamento chama o Haiku para resumir, nunca um comando.
   'mcp__mikoshi__abrir_assunto',

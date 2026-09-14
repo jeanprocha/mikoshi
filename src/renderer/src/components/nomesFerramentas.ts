@@ -61,6 +61,7 @@ const MAPA_ACOES: Record<string, FormatoAcao> = {
   listar_projetos: acaoFixa('listou os projetos'),
   historico_do_projeto: acaoFixa('consultou o histórico do projeto'),
   ler_atividade: acaoFixa('leu a atividade'),
+  estado_do_trabalho: acaoFixa('conferiu o estado do trabalho'),
   onboarding_projeto: acaoFixa('fez o onboarding do projeto'),
   discovery_projeto: acaoFixa('fez o discovery do projeto'),
   trabalhar_no_projeto: acaoFixa('trabalhou no projeto'),

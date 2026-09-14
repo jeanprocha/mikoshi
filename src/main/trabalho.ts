@@ -4,6 +4,7 @@ import { createInterface } from 'readline'
 import { join } from 'path'
 import { promisify } from 'util'
 import type {
+  Boletim,
   EventoDaLinhaDoTempo,
   GateDoPlano,
   ItemDoBacklog,
@@ -189,6 +190,15 @@ export type PerguntaDaArquiteta = {
    */
   slug?: string
   titulo?: string
+  /**
+   * G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como
+   * checklist") — só em `tipo: 'gate-plano'`: as fases do plano, para
+   * `gatesDoPlano()` montar o `GateDoPlano.fases` do checklist. Ausente numa
+   * sessão presa a um bundle anterior a esta etapa.
+   */
+  fases?: Array<{ numero: number; nome: string; teste: string }>
+  /** G.24 §3.D — só em `tipo: 'gate-plano'`: o `GateDoPlano.decisoes`, estruturado. */
+  decisoes?: string
 }
 
 /**
@@ -1192,6 +1202,62 @@ export class TrabalhoService {
    */
   apelidosComAtividadeViva(): string[] {
     return [...this.atividadesVivas.keys()]
+  }
+
+  /** G.22: o resumo da atividade viva de um projeto, como o card FASES o conhece agora (memória, sem SSH). */
+  atividadeVivaDe(apelido: string): ResumoAtividade | null {
+    return (this.atividadesVivas.get(apelido) as ResumoAtividade | undefined) ?? null
+  }
+
+  /** G.22: há processo da arquiteta deste projeto acompanhado por este app agora. */
+  arquitetaAcompanhada(apelido: string): boolean {
+    return this.ativos.has(chaveSessao(apelido, 'arquiteta'))
+  }
+
+  /**
+   * G.22 (2026-09-13) — a VERDADE da VPS sobre o trabalho de um projeto, para
+   * a ferramenta `estado_do_trabalho`: sincroniza a atividade viva, lê a
+   * pergunta pendente (o arquivo sentinela, não o mapa em memória) e
+   * pergunta ao tmux se a sessão da arquiteta está de pé. Quando a memória
+   * do app diverge da VPS numa pergunta, CONSERTA o mapa e reemite os
+   * cartões — o caso de hoje: a pergunta existia na VPS e tinha sumido daqui.
+   */
+  async estadoReal(projeto: Projeto): Promise<{
+    atividade: ResumoAtividade | null
+    pergunta: PerguntaDaArquiteta | null
+    sessaoDePe: boolean | null
+    acompanhada: boolean
+    corrigiuPergunta: boolean
+  }> {
+    await this.sincronizarAtividadesVivas(projeto.apelido)
+    const pergunta = await this.perguntaPendente(projeto)
+    const naMemoria = this.perguntas.get(projeto.apelido) ?? null
+    let corrigiuPergunta = false
+    if (pergunta && naMemoria?.id !== pergunta.id) {
+      this.perguntas.set(projeto.apelido, pergunta)
+      corrigiuPergunta = true
+    } else if (!pergunta && naMemoria) {
+      this.perguntas.delete(projeto.apelido)
+      corrigiuPergunta = true
+    }
+    if (corrigiuPergunta) {
+      this.opts.log.write('pergunta-reconciliada', { apelido: projeto.apelido, id: pergunta?.id ?? null })
+      this.emitirGates()
+      this.emitirPerguntas()
+    }
+    let sessaoDePe: boolean | null = null
+    try {
+      sessaoDePe = await this.sessaoViva(projeto, chaveSessao(projeto.apelido, 'arquiteta'))
+    } catch {
+      sessaoDePe = null
+    }
+    return {
+      atividade: this.atividadeVivaDe(projeto.apelido),
+      pergunta,
+      sessaoDePe,
+      acompanhada: this.arquitetaAcompanhada(projeto.apelido),
+      corrigiuPergunta
+    }
   }
 
   /**
@@ -3445,12 +3511,23 @@ export class TrabalhoService {
         if (msg.tipo === 'gate-plano') {
           this.ultimaDecisaoReprovou.set(projeto.apelido, msg.aprovado !== true)
         }
-        this.perguntas.delete(projeto.apelido)
+        // G.22 (2026-09-13): só apaga a pergunta que ESTA resposta responde.
+        // Na reconexão, `perguntaPendente` recoloca a pergunta viva no mapa e
+        // o `tail` relê o JSONL inteiro — as respostas ANTIGAS (de perguntas
+        // já encerradas) apagavam a viva: o cartão sumiu, a linha "PERGUNTA
+        // ABERTA" deixou de ir ao modelo e a Mikoshi disse ao Jean que ele já
+        // tinha respondido (ctrle2, pergunta das 18:41 parada por horas).
+        const pendenteAgora = this.perguntas.get(projeto.apelido)
+        if (!pendenteAgora || !msg.id || pendenteAgora.id === msg.id) {
+          this.perguntas.delete(projeto.apelido)
+        }
         // G.13 §9: o ECO da VPS — é aqui que uma decisão pela tela termina
         // de ser confirmada (ver `decisoesPelaTela`), e é aqui que o gate
         // realmente sai da lista, não importa se a resposta veio pela
         // conversa ou pela tela.
-        this.decisoesPelaTela.delete(projeto.apelido)
+        if (!msg.id || this.decisoesPelaTela.get(projeto.apelido) === msg.id) {
+          this.decisoesPelaTela.delete(projeto.apelido)
+        }
         this.emitirGates()
         this.emitirPerguntas() // G.17 §A: mesmo gatilho, para o cartão de pergunta comum.
         // G.16 §5, salto 9: a Arquiteta LEU a resposta — `em` é o carimbo da

@@ -1433,6 +1433,25 @@ async function falarBackchannel(): Promise<void> {
 }
 
 /**
+ * G.24 §3.B item 1 (docs/G24-ANALISE-DE-USO-E-UX.md) — a última fala DELA
+ * para a vitrine (`Vitrine.tsx`, "duas linhas com 'ouvir' ao lado"), fora do
+ * cano de voz/registro de turno: um contador simples é id de sobra (ver o
+ * comentário do evento em `shared/types.ts` — `lerEmVozAlta` só precisa de
+ * um id único por fala, nunca bater com outro id do sistema).
+ */
+let proximoIdUltimaFala = 1
+function emitUltimaFala(texto: string): void {
+  const limpo = texto.trim()
+  if (!limpo) return // turno só de ferramenta, sem fala nenhuma — nada para a vitrine mostrar
+  emitToRenderer({
+    kind: 'ultima-fala',
+    texto: limpo,
+    em: Date.now(),
+    id: `fala-${proximoIdUltimaFala++}`
+  })
+}
+
+/**
  * FALA POR CONTA PRÓPRIA (docs/G9-CABINE.md §4 9.6/9.7) — o relato da volta
  * e o briefing da manhã já chegam aqui com o texto PRONTO (composto por um
  * Haiku barato ou por concatenação, ver `iniciativas.ts`/`briefingManha.ts`),
@@ -1448,7 +1467,9 @@ async function falarBackchannel(): Promise<void> {
  * abaixo ("nada abre a tela sozinha"). O texto continua chegando ao fio por
  * `text-delta`/`turn-done` (linha acima) e a frase continua FALADA por quem
  * chama (`tentarRelatoDaVolta`/`tentarBriefingDaManha`) — só o palco inteiro
- * que não abre mais sozinho.
+ * que não abre mais sozinho. G.24 §3.B item 1: também vira `ultima-fala` —
+ * sem isto a vitrine ficava mostrando uma resposta velha depois de um
+ * relato/briefing falado sem turno.
  */
 function falarComoAssistente(texto: string): void {
   divisor = new DivisorDeSentencas()
@@ -1466,6 +1487,7 @@ function falarComoAssistente(texto: string): void {
   }
   alimentarFala(fim)
   emitToRenderer(fim)
+  emitUltimaFala(texto)
 }
 
 /**
@@ -2348,6 +2370,26 @@ ${aviso.texto}`,
         const linhaPergunta = linhaDePerguntaAberta(abertas)
         if (linhaPergunta) linha = linha ? `${linha} ${linhaPergunta}` : linhaPergunta
 
+        // G.22 (2026-09-13): o que o card FASES sabe agora, uma linha curta
+        // por atividade viva — para "tudo finalizado?" não ser respondido de
+        // memória da conversa. É lembrete, não prova: a regra do prompt manda
+        // confirmar com estado_do_trabalho antes de afirmar.
+        const trabalhoAgora = trabalho
+          .apelidosComAtividadeViva()
+          .map((apelido) => {
+            const a = trabalho.atividadeVivaDe(apelido)
+            if (!a) return ''
+            const fases = a.fases ?? []
+            const ok = fases.filter((f) => f.estado === 'ok').length
+            const esperando = trabalho.perguntaEmAberto(apelido) ? ', esperando resposta do Jean' : ''
+            return `${apelido}: «${a.titulo.slice(0, 80)}» ${a.estado}, ${ok}/${fases.length} fases ok${esperando}`
+          })
+          .filter(Boolean)
+        if (trabalhoAgora.length) {
+          const nota = `[TRABALHO AGORA (memória do app; confirme com estado_do_trabalho) — ${trabalhoAgora.join(' | ')}]`
+          linha = linha ? `${linha} ${nota}` : nota
+        }
+
         // G.19 (docs/G19-ASSUNTOS.md §2.6): a linha compacta de abertos/
         // recentes/categorias, e — só quando a TELA acabou de abrir um
         // assunto (assuntos:abrir, sem turno nenhum para devolver o pacote
@@ -2436,6 +2478,11 @@ ${aviso.texto}`,
   // decidindo) NÃO é atribuído, só `origem === 'jean'`.
   registrador = new RegistradorDeTurno(auditoria, (r) => {
     if (r.origem === 'jean') assuntosService.atribuirTurno(r.pergunta, r.resposta)
+    // G.24 §3.B item 1: mesmo ponto onde a resposta do turno já está pronta
+    // por inteiro (`r.resposta`, acumulada de todo `text-delta` do turno) —
+    // a "última fala dela" da vitrine nasce daqui, não de um cano próprio.
+    // Um turno só de ferramenta (resposta vazia) não emite nada.
+    emitUltimaFala(r.resposta)
   })
 
   const sessaoDeHoje = estadoSessao.sessaoParaRetomar()

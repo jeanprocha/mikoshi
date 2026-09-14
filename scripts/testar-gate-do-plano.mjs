@@ -304,6 +304,24 @@ console.log('\n6. o eco da VPS ("case \'resposta\'", via tratarLinha) limpa tudo
 }
 
 // =============================================================================
+console.log('\n6b. G.22: resposta ANTIGA relida na reconexão não apaga a pergunta viva')
+// =============================================================================
+{
+  // O caso do ctrle2 (2026-09-13): a reconexão pôs a pergunta viva (p3) no
+  // mapa e o tail releu as respostas de p1/p2 — que apagavam p3.
+  const { svc } = montar()
+  svc['perguntas'].set('testes', { id: 'p3', tipo: 'pergunta', texto: 'o que faço com os cinco achados?' })
+  svc.marcarDecididoPelaTela('testes', 'p3')
+  const ANTIGA = JSON.stringify({ event: 'resposta', id: 'p2', texto: 'fazer agora', tipo: 'pergunta' })
+  await svc['tratarLinha'](projeto, 'arquiteta', ANTIGA, { historico: true }, fimMudo)
+  ok(svc['perguntas'].get('testes')?.id === 'p3', 'resposta de outro id deixa a pergunta viva no mapa')
+  ok(svc.foiDecididoPelaTela('testes', 'p3') === true, 'resposta de outro id não limpa a decisão da tela da pergunta viva')
+  const DELA = JSON.stringify({ event: 'resposta', id: 'p3', texto: 'fazer agora', tipo: 'pergunta' })
+  await svc['tratarLinha'](projeto, 'arquiteta', DELA, null, fimMudo)
+  ok(svc['perguntas'].has('testes') === false, 'a resposta da própria pergunta apaga')
+}
+
+// =============================================================================
 console.log('\n7. "case \'pergunta\'" (via tratarLinha) emite gates-do-plano NA HORA')
 // =============================================================================
 {

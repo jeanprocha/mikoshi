@@ -509,6 +509,74 @@ export function criarFerramentas(
       ),
 
       tool(
+        'estado_do_trabalho',
+        'O estado AGORA do trabalho da Arquiteta, lido na VPS na hora: a atividade viva de cada projeto remoto (título, estado, fases ok/total, fase em curso), se a sessão da Arquiteta está de pé, e se ela está PARADA esperando uma resposta do Jean (com a pergunta e desde quando). Chame ANTES de afirmar qualquer coisa sobre andamento — "terminou?", "tudo finalizado?", "ela está fazendo o quê?", "já respondi?", "travou?" — e antes de dizer que algo foi respondido, cancelado, concluído ou está rodando. Nunca responda isso de memória da conversa: a conversa não sabe o que aconteceu na VPS depois.',
+        {
+          apelido: z
+            .string()
+            .min(2)
+            .optional()
+            .describe('Apelido de um projeto. Sem ele, olha todos os projetos remotos.')
+        },
+        async ({ apelido }) => {
+          const alvos = (apelido ? [projetos.obter(apelido)] : projetos.listar()).filter(
+            (p): p is NonNullable<typeof p> => !!p && p.host !== 'local'
+          )
+          if (apelido && alvos.length === 0) {
+            return {
+              content: [{ type: 'text' as const, text: `Projeto "${apelido}" não registrado ou é local (sem Arquiteta).` }],
+              isError: true
+            }
+          }
+          const hora = (iso?: string | null): string =>
+            iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '?'
+          const linhas: string[] = []
+          for (const projeto of alvos) {
+            let r
+            try {
+              r = await trabalho.estadoReal(projeto)
+            } catch (err) {
+              linhas.push(`**${projeto.apelido}** — não consegui ler a VPS agora: ${String(err).slice(0, 160)}`)
+              continue
+            }
+            const { atividade, pergunta, sessaoDePe, corrigiuPergunta } = r
+            if (!atividade && !pergunta && !sessaoDePe) {
+              if (apelido) linhas.push(`**${projeto.apelido}** — nenhuma atividade viva e nenhuma sessão da Arquiteta de pé.`)
+              continue
+            }
+            const partes: string[] = [`**${projeto.apelido}**`]
+            if (atividade) {
+              const fases = atividade.fases ?? []
+              const ok = fases.filter((f) => f.estado === 'ok').length
+              const emCurso = fases.find((f) => f.estado === 'em-curso')
+              partes.push(
+                `atividade «${atividade.titulo}» — estado ${atividade.estado}, fases ${ok}/${fases.length} ok${emCurso ? `, em curso: ${emCurso.numero} (${emCurso.nome})` : ''}`
+              )
+            } else {
+              partes.push('sem atividade viva')
+            }
+            partes.push(
+              sessaoDePe === null ? 'sessão da Arquiteta: não consegui confirmar' : sessaoDePe ? 'sessão da Arquiteta de pé' : 'sessão da Arquiteta NÃO está de pé'
+            )
+            if (pergunta) {
+              partes.push(
+                `**PARADA esperando o Jean desde ${hora(pergunta.em)}** (${pergunta.tipo === 'gate-plano' ? 'ok do plano' : 'pergunta'}): «${pergunta.texto.slice(0, 500)}»${pergunta.opcoes?.length ? ` — opções: ${pergunta.opcoes.map((o) => o.rotulo).join(' | ')}` : ''}. Ninguém respondeu ainda.`
+              )
+            } else if (atividade) {
+              partes.push('nenhuma pergunta pendente')
+            }
+            if (corrigiuPergunta) partes.push('(o cartão da pergunta estava fora de sincronia com a VPS e foi reposto na tela agora)')
+            linhas.push(partes.join(' · '))
+          }
+          return {
+            content: [
+              { type: 'text' as const, text: linhas.length ? linhas.join('\n') : 'Nenhum trabalho da Arquiteta em andamento em nenhum projeto remoto.' }
+            ]
+          }
+        }
+      ),
+
+      tool(
         'ler_atividade',
         'Lê um arquivo (SPEC.md, PLAN.md, historico.md ou REVIEW.md) de UMA atividade específica de um projeto — procura primeiro em ~/atividades (viva) e depois em ~/backlog (concluída). Use quando o Jean quiser o DETALHE de uma atividade que historico_do_projeto já te mostrou (o "slug" que aparece lá). REVIEW.md é o veredito do review de fase e do review final, e o que a Arquiteta decidiu com cada achado. Conteúdo longo vem truncado em ~12 mil caracteres.',
         {
