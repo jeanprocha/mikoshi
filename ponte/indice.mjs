@@ -600,10 +600,26 @@ export function reprojetarIndice(db, { backlogDir, atividadesDir }) {
   for (const raiz of [backlogDir, atividadesDir]) {
     if (!raiz) continue
     for (const slug of slugsEmPasta(raiz)) {
-      const caminho = join(raiz, slug, 'sessao.jsonl')
-      const n = reprojetarArquivo(db, slug, caminho)
+      const pasta = join(raiz, slug)
+      const n = reprojetarArquivo(db, slug, join(pasta, 'sessao.jsonl'))
       if (n > 0) totalArquivos++
       totalEventos += n
+      // G.25 §13, rodada 4g (item 5, ajuste) — a nota do juiz de trajetória
+      // (`ponte/juiz.mjs`) é gravada só em `atividade.json.juiz.nota` via
+      // `registrarNotaJuiz` (comentário dela, acima), sem NENHUM evento
+      // correspondente no `sessao.jsonl` — por isso reprojetar do jsonl
+      // sozinho ZERAVA `atividades.juizNota` de toda atividade avaliada
+      // (medido na VPS: quatro notas perdidas numa reprojeção). Reler
+      // `atividade.json` da mesma pasta e reprojetar a nota junto fecha o
+      // buraco; `registrarNotaJuiz` já rejeita nota fora de 0–10/não
+      // finita, e leitura/parse falhando (arquivo ausente, JSON quebrado)
+      // não pode derrubar a reprojeção — mesmo padrão de `linhasJsonl`.
+      try {
+        const dados = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+        if (typeof dados?.juiz?.nota === 'number') registrarNotaJuiz(db, slug, dados.juiz.nota)
+      } catch {
+        // atividade.json ausente ou corrompido — ignora, reprojeção segue.
+      }
     }
   }
   return { totalArquivos, totalEventos }

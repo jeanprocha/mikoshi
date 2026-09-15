@@ -390,6 +390,68 @@ verificar('reprojetarIndice varre backlog/ e atividades/, e é IDEMPOTENTE (roda
   db.close()
 })
 
+verificar(
+  'reprojetarIndice relê atividade.json.juiz.nota da mesma pasta e projeta em juizNota (G.25 §13 rodada 4g item 5, ajuste) — sem isso, reprojetar zerava a nota do juiz de trajetória',
+  () => {
+    const raizJuiz = join(tmpdir(), `mikoshi-teste-indice-juiz-${process.pid}-${Date.now()}`)
+    const backlogJuiz = join(raizJuiz, 'backlog')
+    rmSync(raizJuiz, { recursive: true, force: true })
+
+    const pastaComNota = join(backlogJuiz, 'g25-juiz-com-nota')
+    mkdirSync(pastaComNota, { recursive: true })
+    writeFileSync(
+      join(pastaComNota, 'sessao.jsonl'),
+      JSON.stringify({
+        event: 'atividade',
+        resumo: { projeto: 'laboratorio', titulo: 'x', estado: 'concluida', slug: 'g25-juiz-com-nota' },
+        em: em(0)
+      }) + '\n',
+      'utf8'
+    )
+    writeFileSync(
+      join(pastaComNota, 'atividade.json'),
+      JSON.stringify({ slug: 'g25-juiz-com-nota', estado: 'concluida', juiz: { nota: 8.5, dimensoes: {}, em: em(1) } }),
+      'utf8'
+    )
+
+    const pastaSemJuiz = join(backlogJuiz, 'g25-juiz-sem-nota')
+    mkdirSync(pastaSemJuiz, { recursive: true })
+    writeFileSync(
+      join(pastaSemJuiz, 'sessao.jsonl'),
+      JSON.stringify({
+        event: 'atividade',
+        resumo: { projeto: 'laboratorio', titulo: 'y', estado: 'concluida', slug: 'g25-juiz-sem-nota' },
+        em: em(0)
+      }) + '\n',
+      'utf8'
+    )
+    writeFileSync(join(pastaSemJuiz, 'atividade.json'), JSON.stringify({ slug: 'g25-juiz-sem-nota', estado: 'concluida' }), 'utf8')
+
+    const caminhoDb = bancoTemporario('reprojetar-juiz')
+    const db = abrirIndice(caminhoDb)
+    const r = reprojetarIndice(db, { backlogDir: backlogJuiz, atividadesDir: null })
+    assert(r.totalArquivos === 2, `esperava 2 arquivos, veio ${r.totalArquivos}`)
+
+    const comNota = consultarAtividade(db, 'g25-juiz-com-nota')
+    assert(comNota?.juizNota === 8.5, `esperava juizNota = 8.5 vindo de atividade.json, veio ${comNota?.juizNota}`)
+
+    const semNota = consultarAtividade(db, 'g25-juiz-sem-nota')
+    assert(semNota?.juizNota === null, `atividade.json sem "juiz" não deveria gravar nota, veio ${semNota?.juizNota}`)
+
+    // IDEMPOTÊNCIA — reprojetar de novo (o caso real: indice.db apagado e
+    // reconstruído a partir dos jsonls arquivados) mantém a mesma nota, não
+    // some.
+    reprojetarIndice(db, { backlogDir: backlogJuiz, atividadesDir: null })
+    assert(
+      consultarAtividade(db, 'g25-juiz-com-nota').juizNota === 8.5,
+      'reprojetar de novo deveria manter a mesma nota, não zerar'
+    )
+
+    db.close()
+    rmSync(raizJuiz, { recursive: true, force: true })
+  }
+)
+
 // ---------------------------------------------------------------------------
 // (3) as cinco consultas
 // ---------------------------------------------------------------------------
