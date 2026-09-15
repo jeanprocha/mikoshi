@@ -1587,11 +1587,17 @@ const ARQUIVO_ACHADOS_FUNDO = 'achados.jsonl'
  * o final esperando o parcial da fase 3 — que ele mesmo cobre, já que o
  * final relê o delta desde o último parcial (`deltaDesdeUltimoParcial`).
  * `aguardarPendentes` (abaixo) CANCELA os parciais que ainda nem começaram
- * (o final os cobre de qualquer jeito) e só espera, com este teto curto,
- * pelo único que já está rodando — o que não terminar entra no pedido do
- * final como "parcial pendente, não sintetizado".
+ * (o final os cobre de qualquer jeito) e só espera, com este teto, pelo
+ * único que já está rodando — o que não terminar entra no pedido do final
+ * como "parcial pendente, não sintetizado".
+ *
+ * G.25 §14 (item 1, rodada 4h) — de 20s para 90s: a atividade do prazo (§14)
+ * mediu dois finais Opus (2+ min, ~US$ 1 cada) por causa de UM parcial de
+ * 42s que não coube nos 20s antigos. Um parcial leva 35–100s; esperar é bem
+ * mais barato que abrir uma sessão Opus nova — o Jean aprovou a troca, com
+ * espera de 90s.
  */
-const TIMEOUT_ESPERA_PARCIAIS_MS = 20_000
+const TIMEOUT_ESPERA_PARCIAIS_MS = 90_000
 
 function nomeDiffFase(numero: number): string {
   return `fase-${numero}.diff`
@@ -1769,6 +1775,35 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
     }
   }
   return achados
+}
+
+/**
+ * G.25 §14, rodada 4h (item a) — o juiz (`ponte/juiz.mjs`) conta achados a
+ * partir do `resumo` do `ferramenta-resultado`, que a ponte trunca em 300
+ * caracteres: o veredito real começa por "**Suíte:** … **Por critério** …"
+ * e os marcadores `[bloqueia]/[corrige]/[nit]` vêm depois do corte, então o
+ * juiz sempre via "0/0/0 achados" (§14, achado 2). Esta função conta no
+ * VEREDITO INTEIRO — não no `resumo` truncado — reaproveitando a MESMA
+ * heurística linha-a-linha de `extrairAchados`/`classificarGravidadeAchado`
+ * (cada linha "- " do veredito, marcador no início ou não; sem marcador é
+ * `nota`; "sem achados"/"nenhum achado" não conta). `revisar_mudanca` emite
+ * o resultado dela no evento `review-veredito` — só números, nunca o texto
+ * do veredito. Pura: só conta, não decide destino nenhum.
+ */
+export function contarMarcadoresDeNivel(
+  veredito: string
+): { bloqueia: number; corrige: number; nit: number; nota: number } {
+  const contagem = { bloqueia: 0, corrige: 0, nit: 0, nota: 0 }
+  for (const linhaCrua of veredito.split('\n')) {
+    const linha = linhaCrua.trim()
+    if (!linha.startsWith('- ')) continue
+    const bruto = linha.slice(2).trim()
+    if (!bruto) continue
+    const { gravidade, corpo } = classificarGravidadeAchado(bruto)
+    if (RE_SEM_ACHADOS.test(corpo)) continue
+    contagem[gravidade]++
+  }
+  return contagem
 }
 
 /**
@@ -2133,9 +2168,10 @@ export function criarRevisorDeFundo(
       }
       if (!emAndamento) return true
       // Só o ÚNICO parcial que já estava rodando (a fila é serial — nunca
-      // mais que um) — teto curto (`TIMEOUT_ESPERA_PARCIAIS_MS`, agora 20s):
-      // o que não terminar dentro dele entra no pedido do final como
-      // "parcial pendente, não sintetizado" (`revisar_mudanca`, mais abaixo).
+      // mais que um) — teto (`TIMEOUT_ESPERA_PARCIAIS_MS`, 90s desde a
+      // rodada 4h, G.25 §14): o que não terminar dentro dele entra no
+      // pedido do final como "parcial pendente, não sintetizado"
+      // (`revisar_mudanca`, mais abaixo).
       return Promise.race([
         emAndamento.promessa.then(() => true).catch(() => true),
         new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))
@@ -3699,7 +3735,9 @@ ${saida.value.resultado}`
 
       tool(
         'revisar_mudanca',
-        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica). G.25 §7: cada fase que você marca "ok" já dispara sozinha um review PARCIAL em segundo plano (Sonnet), em paralelo com o que você fizer a seguir — você não pede isso, e não espera por ele. Quando `tipo` for "final", esta ferramenta espera os parciais pendentes (até 3 min) e entrega ao revisor a fila de achados deles mais só o que mudou desde o último parcial — ele sintetiza e faz o delta, não relê tudo de novo.',
+        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica). G.25 §7: cada fase que você marca "ok" já dispara sozinha um review PARCIAL em segundo plano (Sonnet), em paralelo com o que você fizer a seguir — você não pede isso, e não espera por ele. Quando `tipo` for "final", esta ferramenta espera os parciais pendentes (até ' +
+          `${Math.round(TIMEOUT_ESPERA_PARCIAIS_MS / 1000)} segundos` +
+          ') e entrega ao revisor a fila de achados deles mais só o que mudou desde o último parcial — ele sintetiza e faz o delta, não relê tudo de novo.',
         {
           foco: z
             .string()
@@ -3734,6 +3772,10 @@ ${saida.value.resultado}`
             )
         },
         async ({ foco, caminhos, tipo, modelo, fase }) => {
+          // G.25 §14, rodada 4h (item a): `ms` do evento `review-veredito`,
+          // abaixo — a duração do handler inteiro (inclui a espera de
+          // `aguardarPendentes` quando houver), não só a chamada ao revisor.
+          const inicioHandler = Date.now()
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           // O final NUNCA é rebaixável (decisão do Jean, G8.8.8b): silêncio
@@ -3850,6 +3892,23 @@ ${saida.value.resultado}`
               const gravado = atividades.registrarReview('final', undefined, corpoReview)
               revisorDeFundo.marcarFinalConcluido()
               opts.emitir({ event: 'review-fundo', estado: 'sintese' })
+              // G.25 §14, rodada 4h (item a): o juiz lê a contagem daqui, não
+              // mais do `resumo` truncado do `ferramenta-resultado`
+              // (`contarMarcadoresDeNivel`, mais acima, é a mesma conta no
+              // caminho REAL — aqui os achados já vêm AGRUPADOS por nível,
+              // então só contamos cada grupo em vez de reler o texto).
+              opts.emitir({
+                event: 'review-veredito',
+                tipo: 'final',
+                sintese: true,
+                achados: {
+                  bloqueia: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'bloqueia').length,
+                  corrige: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'corrige').length,
+                  nit: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'nit').length,
+                  nota: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'nota').length
+                },
+                ms: Date.now() - inicioHandler
+              })
               const notaReview = gravado.ok
                 ? `\n\n[Gravado em REVIEW.md, na pasta da atividade: ${gravado.mensagem}.]`
                 : `\n\n[NÃO consegui gravar em REVIEW.md: ${gravado.mensagem} — o veredito acima é a única cópia deste review.]`
@@ -3893,7 +3952,7 @@ ${saida.value.resultado}`
               const blocos: string[] = []
               if (!completouPendentes) {
                 blocos.push(
-                  'Um review PARCIAL de fundo ainda estava rodando depois de 20 segundos de espera — parcial ' +
+                  `Um review PARCIAL de fundo ainda estava rodando depois de ${Math.round(TIMEOUT_ESPERA_PARCIAIS_MS / 1000)} segundos de espera — parcial ` +
                     'PENDENTE, NÃO SINTETIZADO: pode estar faltando na lista abaixo, não assuma que essa fase já ' +
                     'foi revisada.'
                 )
@@ -4061,6 +4120,20 @@ ${saida.value.resultado}`
             const notaPolimento = gravadoNits.total
               ? ` ${gravadoNits.total} nit(s) já gravado(s) em REVIEW.md, seção "Polimento" — não precisa de mais nada com eles.`
               : ''
+            // G.25 §14, rodada 4h (item a) — caminho REAL: conta os
+            // marcadores no VEREDITO INTEIRO (`r.resultado`, não o `resumo`
+            // truncado em 300 caracteres que a ponte grava no
+            // `ferramenta-resultado`), para o juiz não ver mais "0/0/0"
+            // (§14, achado 2). Só números e o tipo — nunca texto do
+            // veredito nem de conversa.
+            opts.emitir({
+              event: 'review-veredito',
+              tipo,
+              fase: tipo === 'fase' ? fase : undefined,
+              sintese: false,
+              achados: contarMarcadoresDeNivel(r.resultado),
+              ms: Date.now() - inicioHandler
+            })
             return texto(
               `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}\n\n` +
                 `${instrucao ? `${instrucao}\n\n` : ''}` +
@@ -4080,7 +4153,7 @@ ${saida.value.resultado}`
 
       tool(
         'observar_projeto',
-        'Roda um comando de LEITURA (ou o comando de TESTE do projeto, G23 §2) na pasta do projeto e devolve a saída crua — é como você colhe evidência real (git diff, git status, saída de teste) em vez de confiar no resumo do executor. Só aceita comando de leitura pura ou o comando de teste do projeto; comando que altera algo fora disso é recusado — para isso, use uma fase.',
+        'Roda um comando de LEITURA (ou o comando de TESTE do projeto, G23 §2) na pasta do projeto e devolve a saída crua — é como você colhe evidência real (git diff, git status, saída de teste) em vez de confiar no resumo do executor. Só aceita comando de leitura pura ou o comando de teste do projeto; comando que altera algo fora disso é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR — peça a saída dele na evidência da fase, e leia o resultado; esta ferramenta não encadeia comandos (`;`, `&&`, `|`, `bash -c`) e vai recusar.',
         {
           comando: z
             .string()

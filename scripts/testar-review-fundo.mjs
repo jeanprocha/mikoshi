@@ -45,7 +45,12 @@
  *      `estado: 'erro'`, e o PRÓXIMO `aoFaseOk` processa normalmente.
  *  (8) `aguardarPendentes(timeoutMs)`: com um revisor lento, um teto curto
  *      devolve `false` (estourou) sem esperar o fim; chamado de novo com
- *      folga, devolve `true` quando a fila esvaziar.
+ *      folga, devolve `true` quando a fila esvaziar. O teto de verdade
+ *      (`TIMEOUT_ESPERA_PARCIAIS_MS`, 90s desde a rodada 4h/G.25 §14) nunca
+ *      é exercitado aqui — todo teste passa `timeoutMs` explícito, curto.
+ *  (9) `contarMarcadoresDeNivel`: pura, conta `[bloqueia]/[corrige]/[nit]`
+ *      no VEREDITO INTEIRO (cabeçalho incluído) — G.25 §14, rodada 4h
+ *      (item a): é o que corrige o juiz vendo "0/0/0" no `resumo` truncado.
  *
  * Rode com `npm run test:review-fundo`.
  */
@@ -82,6 +87,7 @@ if (!bundle) {
 const {
   criarRevisorDeFundo,
   extrairAchados,
+  contarMarcadoresDeNivel,
   arquivosTocadosEntreSnapshots,
   podeSintetizarFinal,
   deveForcarSinteseNoTerceiroFinal,
@@ -173,6 +179,35 @@ await verificar('(1f) - sem achados ⇒ nenhum achado', () => {
   assert(achados.length === 2, `esperava 2 achados (o "- sem achados" descartado, o resto fica), veio ${achados.length}`)
   assert(achados[0].gravidade === 'corrige', 'o achado marcado deveria continuar corrige')
   assert(achados[1].gravidade === 'nota', 'a linha de contexto ("Vi: ...") deveria virar nota, não achado descartado')
+})
+
+// --- (1g) contarMarcadoresDeNivel — pura, sem repositório nenhum ---
+
+await verificar('(1g) contarMarcadoresDeNivel conta por nível no veredito inteiro', () => {
+  // G.25 §14, rodada 4h (item a): o cabeçalho longo ("**Suíte:**", "**Por
+  // critério**") é exatamente o que a ponte truncava em 300 caracteres antes
+  // dos marcadores — aqui a contagem lê o veredito INTEIRO.
+  const veredito = [
+    '**Suíte:** node testar.mjs — 12 passou, 0 falhou',
+    '',
+    '**Por critério**',
+    'C1: atendido — evidência em src/frete.ts:10',
+    'C2: atendido — evidência em src/frete.ts:20',
+    '',
+    '## Veredito',
+    '',
+    '- [corrige] src/frete.ts:42 falta tratar CEP vazio',
+    '- [bloqueia] src/frete.ts:50 o cálculo quebra com hífen',
+    '- [corrige] src/frete.ts:60 mensagem de erro genérica demais',
+    '- [nit] src/frete.ts:70 nome de variável poderia ser mais claro',
+    '- Vi: a ordem título→etiquetas bate com a SPEC',
+    '- sem achados'
+  ].join('\n')
+  const contagem = contarMarcadoresDeNivel(veredito)
+  assert(
+    contagem.bloqueia === 1 && contagem.corrige === 2 && contagem.nit === 1 && contagem.nota === 1,
+    `esperava {bloqueia:1, corrige:2, nit:1, nota:1}, veio ${JSON.stringify(contagem)}`
+  )
 })
 
 // --- (2) arquivosTocadosEntreSnapshots — pura ---

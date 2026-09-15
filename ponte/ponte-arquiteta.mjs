@@ -210,6 +210,25 @@ export function traduzirContextoPodado(meta) {
  * @param {string} texto
  * @param {{ ferramenta?: string | null, input?: Record<string, unknown> | null } | null} [contexto]
  * @returns {'narracao' | 'marco' | 'achado' | 'pergunta'}
+ *
+ * G.25 §14 rodada 4h item (a) — investigado o "28 de 46 `texto` sem `tipo`"
+ * da atividade do prazo (§14 item 2 de docs/G25-LENTIDAO-DA-ARQUITETA.md):
+ * ESTA função nunca devolve nulo (o item 4 abaixo, NARRAÇÃO, é o catch-all —
+ * lida a função inteira e o teste dela, `scripts/testar-poda-arquiteta.mjs`,
+ * confirma). E `classificarTexto` só é chamada NESTE arquivo, na linha do
+ * `enviar({ event: 'texto', … tipo: classificarTexto(...) })` logo abaixo de
+ * `main()` (grep confere: nenhum outro chamador em produção) — então os
+ * `texto` sem `tipo` na trajetória real não passam por aqui. A causa é
+ * outra: `src/shared/types.ts#ItemTrabalho` documenta que `tipo`/`classe`
+ * "chega SÓ quando o texto veio do canal `arquiteta`... o executor continua
+ * mandando texto puro, sem classe nenhuma" — por DESENHO (`ponte-trabalho.mjs`
+ * nunca classifica), e `rodarExecutor` (`src/main/arquiteta.ts`) repassa
+ * esses eventos crus do executor de fase para o MESMO `sessao.jsonl` que o
+ * juiz lê. Por isso esta função e a linha de emissão abaixo ficam intocadas
+ * — não há nulo para converter em `tipo: 'relato'` aqui; a correção mora do
+ * lado de quem LÊ (`ponte/juiz.mjs#montarResumoCompacto`, que agora rotula
+ * esses `texto` sem `tipo` como `'executor'`, explicado na dimensão (c) do
+ * juízo, em vez de pontuar como "tipo não identificável").
  */
 export function classificarTexto(texto, contexto = null) {
   const corpo = String(texto ?? '').trim()
@@ -1708,6 +1727,14 @@ export async function main({
           // de/antes de" do doc. `conteudo` é lido uma vez fora do loop (não
           // `msg.message?.content` de novo a cada iteração) só por clareza — o
           // valor não muda no meio do `for`.
+          //
+          // G.25 §14 rodada 4h item (a): esta linha (e `classificarTexto`,
+          // acima) ficam INTOCADAS de propósito — só cobre o texto da
+          // ARQUITETA, que `classificarTexto` sempre classifica (nunca
+          // nulo). Os `texto` sem `tipo` vistos na atividade do prazo são do
+          // canal do EXECUTOR (`ponte-trabalho.mjs`, outro processo, nunca
+          // passa por aqui) — ver o comentário de `classificarTexto`, acima,
+          // para a investigação completa.
           const conteudo = msg.message?.content ?? []
           for (let i = 0; i < conteudo.length; i++) {
             const bloco = conteudo[i]

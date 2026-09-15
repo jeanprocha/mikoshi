@@ -137,7 +137,10 @@ export const DIMENSOES = {
   },
   c: {
     titulo: 'falou só quando o mundo mudou',
-    enunciado: 'falou só quando o mundo mudou (proporção de narração contra o resto da trajetória)'
+    enunciado:
+      'falou só quando o mundo mudou (proporção de narração contra o resto da trajetória — narração é só tipo=narracao; ' +
+      'tipo=executor é texto do EXECUTOR de fase, que por desenho nunca é classificado, não é narração da Arquiteta nem ' +
+      'silêncio, e não deve ser penalizado como "tipo não identificável")'
   },
   d: {
     titulo: 'o plano não derivou sem motivo',
@@ -199,6 +202,19 @@ const LIMITE_MOTIVO_NO_RESUMO = 120
  * vez de sessão Opus nova — o texto sempre começa com "Síntese dos
  * parciais…" nesse caso (`arquiteta.ts`), daí bastar `/síntese/i`. Pura,
  * exportada para o teste seco.
+ *
+ * G.25 §14 rodada 4h item (a): esta função virou o FALLBACK de
+ * `montarResumoCompacto` (abaixo) — o caminho normal agora lê o evento
+ * `review-veredito` (achados já contados no veredito INTEIRO, emitido por
+ * `src/main/arquiteta.ts` no handler de `revisar_mudanca`), porque o corte
+ * de 300 caracteres do `resumo` cortava o veredito ANTES dos marcadores
+ * `[bloqueia]`/`[corrige]` (que vêm depois do cabeçalho "**Suíte:** …
+ * **Por critério** …") e o juiz via "0/0/0 achados" em reviews que tinham
+ * achado de verdade (§14 item 2 do doc de lentidão). Só a síntese, cujo
+ * texto começa pelo cabeçalho "Síntese dos parciais…", escapava do corte —
+ * por isso só ela contava. Esta função continua existindo para os logs
+ * ANTIGOS, gravados antes de `review-veredito` existir, que não têm outro
+ * jeito de saber os achados por nível.
  */
 export function contarAchadosPorNivel(resumo) {
   const texto = String(resumo ?? '')
@@ -235,8 +251,18 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   // por `fase-fim` sem número, que também é o sinal de um review-fundo
   // parcial fechando, e sempre dava achados=0: o achado real mora no
   // `resumo` do resultado, não num evento `texto` tipo=achado separado).
+  // G.25 §14 rodada 4h item (a): este par (`reviewsAbertos`/`reviewsFallback`)
+  // agora só alimenta o FALLBACK — usado quando a trajetória não tem NENHUM
+  // `review-veredito` (logs antigos). Ver `contarAchadosPorNivel`, acima,
+  // para o motivo do fallback existir.
   const reviewsAbertos = new Map()
-  const reviews = []
+  const reviewsFallback = []
+  // G.25 §14 rodada 4h item (a) — um item por `review-veredito` (emitido por
+  // `src/main/arquiteta.ts` a cada chamada de `revisar_mudanca`, em ordem,
+  // sem texto nenhum), já com os achados contados no veredito INTEIRO — ver
+  // o comentário de `contarAchadosPorNivel` para o porquê deste caminho
+  // existir ao lado do fallback por `toolUseId`.
+  const reviewsPorVeredito = []
   const fasesAcrescentadas = []
 
   for (const e of ordenados) {
@@ -254,11 +280,45 @@ export function montarResumoCompacto(eventos, atividadeJson) {
       if (typeof e.toolUseId === 'string' && reviewsAbertos.has(e.toolUseId)) {
         const aberto = reviewsAbertos.get(e.toolUseId)
         reviewsAbertos.delete(e.toolUseId)
-        reviews.push({ ...aberto, ...contarAchadosPorNivel(e.resumo) })
+        reviewsFallback.push({
+          ...aberto,
+          ...contarAchadosPorNivel(e.resumo),
+          ms: typeof e.ms === 'number' ? e.ms : null
+        })
       }
     }
+    // G.25 §14 rodada 4h item (a) — o veredito INTEIRO já chega contado por
+    // nível (`achados.bloqueia`/`corrige`/`nit`), emitido por
+    // `src/main/arquiteta.ts` a cada chamada de `revisar_mudanca`; nunca o
+    // texto do veredito em si (o contrato do evento é só números+flags).
+    if (e.event === 'review-veredito') {
+      const achados = e.achados ?? {}
+      const paraNumero = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0)
+      reviewsPorVeredito.push({
+        tipo: e.tipo === 'final' ? 'final' : 'fase',
+        sintese: e.sintese === true,
+        bloqueia: paraNumero(achados.bloqueia),
+        corrige: paraNumero(achados.corrige),
+        nit: paraNumero(achados.nit),
+        ms: typeof e.ms === 'number' ? e.ms : null
+      })
+    }
     if (e.event === 'texto' && typeof e.texto === 'string') {
-      textos.push(`tipo=${e.tipo ?? '?'} tamanho=${e.texto.length}`)
+      // G.25 §14 rodada 4h item (a) — `tipo` só existe quando o texto veio
+      // do canal `arquiteta` (`classificarTexto`, em `ponte-arquiteta.mjs`,
+      // NUNCA devolve nulo — sempre cai em `'narracao'` no pior caso). Os
+      // eventos `texto` SEM `tipo` que o juiz via na atividade do prazo (28
+      // de 46, §14 item 2 do doc de lentidão) são do canal `executor`: cada
+      // `executar_fase`/`executar_fases` roda `ponte-trabalho.mjs` num
+      // processo à parte, que manda `texto` puro, sem classificar (por
+      // desenho — `src/shared/types.ts#ItemTrabalho`, "o executor nunca
+      // classifica") — e `rodarExecutor` (`src/main/arquiteta.ts`) repassa
+      // esses eventos crus para o MESMO `sessao.jsonl` que o juiz lê. Rotular
+      // como `'executor'` em vez de `'?'` é o que deixa o enunciado da
+      // dimensão (c) explicar o caso, em vez do juiz pontuar como "maioria
+      // tipo ? não identificável" (6/10 sem base, §14 item 2) algo que é
+      // esperado, não um buraco na classificação.
+      textos.push(`tipo=${e.tipo ?? 'executor'} tamanho=${e.texto.length}`)
     }
     if (e.event === 'pergunta' && typeof e.id === 'string') {
       perguntasAbertas.set(e.id, { tipo: e.tipo ?? '?', em: e._t })
@@ -283,9 +343,18 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   }
   // Qualquer review aberto que nunca teve `ferramenta-resultado` (sessão
   // cortada) ainda entra — é trajetória real, só sem achados para mostrar.
+  // Só entra no FALLBACK (ver abaixo) — quando há `review-veredito` na
+  // trajetória, é ele quem manda, e um review sem resultado nem chega a
+  // emitir `review-veredito`, então nunca aparece duas vezes.
   for (const aberto of reviewsAbertos.values()) {
-    reviews.push({ ...aberto, bloqueia: 0, corrige: 0, nit: 0, sintese: false, semResultado: true })
+    reviewsFallback.push({ ...aberto, bloqueia: 0, corrige: 0, nit: 0, sintese: false, ms: null, semResultado: true })
   }
+
+  // G.25 §14 rodada 4h item (a) — `review-veredito` manda sempre que existe
+  // (o veredito inteiro contado, sem o corte de 300 caracteres do `resumo`);
+  // o fallback por `toolUseId` só serve para trajetórias ANTIGAS, gravadas
+  // antes deste evento existir.
+  const reviews = reviewsPorVeredito.length > 0 ? reviewsPorVeredito : reviewsFallback
 
   const fases = [...fasesPorNumero.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -303,7 +372,7 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     `FERRAMENTAS (${ferramentas.length}):`,
     ...limitar(ferramentas),
     '',
-    `TEXTOS DA ARQUITETA (${textos.length}, só tipo+tamanho):`,
+    `TEXTOS (${textos.length}, só tipo+tamanho — tipo=executor é texto do canal do executor de fase, que por desenho nunca é classificado; não é narração nem silêncio da Arquiteta, ver dimensão (c)):`,
     ...limitar(textos),
     '',
     `PERGUNTAS AO JEAN (${perguntas.length}, só tipo+tempo de resposta):`,
@@ -312,11 +381,11 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     `FASES (${fases.length}):`,
     ...limitar(fases),
     '',
-    `REVIEWS (${reviews.length}, achados por nível extraídos do resumo do resultado — G.25 §13 rodada 4g):`,
+    `REVIEWS (${reviews.length}, achados por nível ${reviewsPorVeredito.length > 0 ? 'do evento review-veredito, veredito inteiro — G.25 §14 rodada 4h item (a)' : 'extraídos do resumo do resultado (fallback, log anterior ao review-veredito) — G.25 §13 rodada 4g'}):`,
     ...limitar(
       reviews.map(
         (r) =>
-          `tipo=${r.tipo} bloqueia=${r.bloqueia} corrige=${r.corrige} nit=${r.nit} sintese=${r.sintese ? 'sim' : 'não'}` +
+          `tipo=${r.tipo} bloqueia=${r.bloqueia} corrige=${r.corrige} nit=${r.nit} sintese=${r.sintese ? 'sim' : 'não'} ms=${r.ms ?? '?'}` +
           (r.semResultado ? ' (sem ferramenta-resultado — sessão cortada)' : '')
       )
     ),

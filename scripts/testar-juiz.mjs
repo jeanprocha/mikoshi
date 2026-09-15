@@ -176,6 +176,94 @@ await verificar('montarResumoCompacto: achados por nível do review vêm do resu
   assert(r.includes('tipo=final bloqueia=0 corrige=0 nit=0 sintese=sim'), `linha do review final (síntese) errada:\n${r}`)
 })
 
+// G.25 §14 rodada 4h item (a) — o defeito medido: o `resumo` do
+// `ferramenta-resultado` vem truncado em 300 caracteres (`ponte-arquiteta.mjs`),
+// e o veredito real começa pelo cabeçalho ("**Suíte:** … **Por critério** …"),
+// então os marcadores `[bloqueia]`/`[corrige]` ficam DEPOIS do corte — o juiz
+// via "0/0/0 achados" mesmo em reviews com achado de verdade. `review-veredito`
+// (emitido por `src/main/arquiteta.ts` no handler de `revisar_mudanca`, um por
+// chamada, com o veredito INTEIRO já contado) corrige isso — esta fixture
+// prova que quando ele existe, MANDA, mesmo com um `resumo` sem marcador
+// nenhum (o cenário exato do defeito).
+const EVENTOS_REVIEW_VEREDITO = [
+  { event: 'sessao', sessionId: 's3', modelo: 'claude-opus-4', em: em(0) },
+  { event: 'ferramenta-inicio', toolUseId: 'rv3', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'fase', fase: 1 }, em: em(10) },
+  { event: 'fase-fim', resultado: 'ok', em: em(14) },
+  {
+    event: 'ferramenta-resultado',
+    toolUseId: 'rv3',
+    nome: 'mcp__arquiteta__revisar_mudanca',
+    ok: true,
+    ms: 15000,
+    // Truncado antes de qualquer marcador — o `resumo` sozinho daria 0/0/0.
+    resumo: '**Suíte:** ok. **Por critério** tudo dentro do esperado, sem nada digno de nota por aqui além do que já foi dito acima, nada mesmo',
+    em: em(15)
+  },
+  { event: 'review-veredito', tipo: 'fase', fase: 1, sintese: false, achados: { bloqueia: 1, corrige: 0, nit: 2, nota: 1 }, ms: 15000, em: em(16) },
+  { event: 'ferramenta-inicio', toolUseId: 'rv4', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(20) },
+  { event: 'fase-fim', resultado: 'ok', em: em(22) },
+  {
+    event: 'ferramenta-resultado',
+    toolUseId: 'rv4',
+    nome: 'mcp__arquiteta__revisar_mudanca',
+    ok: true,
+    ms: 40,
+    resumo: 'Síntese dos parciais (G.25 §9, R4d): toda fase já revisada.',
+    em: em(23)
+  },
+  { event: 'review-veredito', tipo: 'final', sintese: true, achados: { bloqueia: 0, corrige: 0, nit: 0, nota: 1 }, ms: 40, em: em(24) }
+]
+
+await verificar('montarResumoCompacto: reviews vêm do review-veredito quando existe, não do resumo truncado (G.25 §14 rodada 4h item a)', () => {
+  const r = montarResumoCompacto(EVENTOS_REVIEW_VEREDITO, null)
+  assert(r.includes('tipo=fase bloqueia=1 corrige=0 nit=2 sintese=não ms=15000'), `linha do review real (por review-veredito) errada:\n${r}`)
+  assert(r.includes('tipo=final bloqueia=0 corrige=0 nit=0 sintese=sim ms=40'), `linha da síntese (por review-veredito) errada:\n${r}`)
+  assert(!r.includes('bloqueia=0 corrige=0 nit=0 sintese=não ms=15000'), 'o review de fase não deveria ter caído no 0/0/0 do resumo truncado')
+})
+
+await verificar('montarResumoCompacto: fallback por toolUseId sem review-veredito (mantém o caso existente — G.25 §13 rodada 4g)', () => {
+  // EVENTOS_ACHADOS_POR_NIVEL não tem nenhum `review-veredito` — continua
+  // usando o `resumo` do `ferramenta-resultado`, mesmo caminho de antes.
+  assert(
+    !EVENTOS_ACHADOS_POR_NIVEL.some((e) => e.event === 'review-veredito'),
+    'a fixture do fallback não pode ganhar um review-veredito, senão deixa de testar o fallback'
+  )
+  const r = montarResumoCompacto(EVENTOS_ACHADOS_POR_NIVEL, null)
+  assert(r.includes('tipo=fase bloqueia=1 corrige=2 nit=0 sintese=não ms=5000'), `linha do review de fase (fallback) errada:\n${r}`)
+  assert(r.includes('tipo=final bloqueia=0 corrige=0 nit=0 sintese=sim ms=32'), `linha do review final (fallback) errada:\n${r}`)
+  assert(r.includes('fallback'), 'o cabeçalho da seção REVIEWS deveria avisar que é o caminho fallback')
+})
+
+// G.25 §14 rodada 4h item (a), PARTE 2: a atividade do prazo tinha 28 de 46
+// `texto` sem `tipo` — investigado (ver o comentário de `montarResumoCompacto`
+// em `ponte/juiz.mjs`, junto do `if (e.event === 'texto' ...)`) e a causa NÃO é
+// `classificarTexto` devolvendo nulo — ela nunca devolve nulo, sempre cai em
+// `'narracao'` no pior caso (conferido lendo a função inteira e o teste dela,
+// `scripts/testar-poda-arquiteta.mjs`). É o canal do EXECUTOR: por desenho
+// (`src/shared/types.ts#ItemTrabalho`, "o executor nunca classifica"),
+// `ponte-trabalho.mjs` manda `texto` sem `tipo`, e `rodarExecutor`
+// (`src/main/arquiteta.ts`) repassa esses eventos crus para o mesmo
+// `sessao.jsonl` que o juiz lê — por isso `classificarTexto`/a linha do
+// `enviar({ event: 'texto', … })` em `ponte-arquiteta.mjs` (~linha 1721)
+// ficaram INTOCADAS: elas nunca veem esses eventos, não há nulo para
+// converter em `tipo: 'relato'` ali. A correção mora em `juiz.mjs`, do lado
+// de quem LÊ: rotular como `'executor'` em vez de `'?'`, e explicar isso na
+// dimensão (c), para o juiz não pontuar como "tipo não identificável" algo
+// que é esperado por desenho.
+await verificar('montarResumoCompacto: texto sem tipo vira tipo=executor no resumo (não "?"), G.25 §14 rodada 4h item (a)', () => {
+  const eventos = [
+    { event: 'sessao', sessionId: 's4', modelo: 'claude-sonnet-5', em: em(0) },
+    { event: 'ferramenta-inicio', toolUseId: 'x1', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(1) },
+    // Sem `tipo` — exatamente como `ponte-trabalho.mjs` manda (canal do executor).
+    { event: 'texto', texto: 'Vou implementar a função pedida.', em: em(2) },
+    { event: 'ferramenta-resultado', toolUseId: 'x1', nome: 'mcp__arquiteta__executar_fase', ok: true, ms: 10, em: em(3) }
+  ]
+  const r = montarResumoCompacto(eventos, null)
+  assert(r.includes('tipo=executor tamanho='), `esperava tipo=executor para o texto sem tipo, resumo:\n${r}`)
+  assert(!r.includes('tipo=? tamanho='), 'não deveria mais rotular como "?" — vira "executor", explicável na dimensão (c)')
+  assert(!r.includes('Vou implementar a função pedida'), 'o texto em si não deveria vazar para o resumo')
+})
+
 await verificar('montarResumoCompacto: acrescentar_fase entra com o INÍCIO do motivo (até 120 caracteres), nunca a instrução completa', () => {
   const r = montarResumoCompacto(EVENTOS_ACHADOS_POR_NIVEL, null)
   const motivoCompleto = EVENTOS_ACHADOS_POR_NIVEL.find((e) => e.event === 'ferramenta-inicio' && e.toolUseId === 'af1').input.motivo

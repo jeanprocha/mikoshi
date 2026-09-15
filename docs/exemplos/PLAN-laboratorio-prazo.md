@@ -1,5 +1,7 @@
 # Definir ou tirar o prazo de uma tarefa
 
+<!-- Este PLAN já foi executado no laboratório (commit 9a3f24b, 2026-09-15); a validação de data prescrita foi corrigida depois, por causa do RangeError que o review daquela execução encontrou (G.25 §14). -->
+
 ## SPEC
 ### Objetivo
 Permitir mudar o prazo de uma tarefa já criada com `prazo N <data>` e tirá-lo com `prazo N nenhum`, validando o formato da data, para que um prazo errado ou vencido não obrigue a recriar a tarefa e mudar a numeração da lista.
@@ -16,7 +18,7 @@ Permitir mudar o prazo de uma tarefa já criada com `prazo N <data>` e tirá-lo 
 - avisar prazo vencido em `listar`, ordenar ou filtrar por prazo
 - qualquer mudança em `linha()`, `lista()`, `listaPadrao()` ou na numeração
 ### Decisões já tomadas
-- a data válida é exatamente `AAAA-MM-DD` e precisa existir no calendário (`2026-02-30` é inválida); valida-se com a regex `^\d{4}-\d{2}-\d{2}$` e conferindo que `new Date(prazo + 'T00:00:00Z').toISOString().slice(0, 10) === prazo`
+- a data válida é exatamente `AAAA-MM-DD` e precisa existir no calendário (`2026-02-30` é inválida; `2026-13-01` também); valida-se com `const d = new Date(prazo + 'T00:00:00Z')` e conferindo, nesta ordem, `/^\d{4}-\d{2}-\d{2}$/.test(prazo) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === prazo` — a ordem importa porque `toISOString()` lança `RangeError` numa data inválida, então `Number.isNaN(d.getTime())` precisa vir antes dela
 - a palavra `nenhum` tira o prazo: `prazo` volta a `null`, que é o valor de uma tarefa criada sem prazo
 - só tarefa aberta muda de prazo: concluída ou cancelada recusa com `tarefa já está <estado>`, a mesma regra de `priorizar`
 - a ordem das validações é formato primeiro, estado depois, como `priorizar` faz (valor inválido é erro de quem digitou, mais perto do dedo)
@@ -32,7 +34,7 @@ Permitir mudar o prazo de uma tarefa já criada com `prazo N <data>` e tirá-lo 
 ## Fases
 
 1. **definirPrazo() em tarefas.js**
-   - instrução: em `src/tarefas.js`, exporte `definirPrazo(tarefa, prazo)`: se `prazo === 'nenhum'`, o valor final é `null`; senão exija `/^\d{4}-\d{2}-\d{2}$/` e que `new Date(prazo + 'T00:00:00Z').toISOString().slice(0, 10) === prazo`, lançando `prazo inválido: ${prazo} (use AAAA-MM-DD ou nenhum)` quando falhar; depois, se `tarefa.estado !== 'aberta'`, lance `tarefa já está ${tarefa.estado}`; devolva `{ ...tarefa, prazo: valorFinal }`. Não altere função existente. Em `testar.mjs`, importe `definirPrazo` e acrescente na seção de domínio sete casos: data válida grava; `nenhum` zera; `2026-02-30` lança; `01/10/2026` lança; concluída lança; formato inválido em concluída lança a mensagem de prazo (formato antes do estado); o original não muda.
+   - instrução: em `src/tarefas.js`, exporte `definirPrazo(tarefa, prazo)`: se `prazo === 'nenhum'`, valor final `null`; senão, com `d = new Date(prazo + 'T00:00:00Z')`, exija `/^\d{4}-\d{2}-\d{2}$/.test(prazo) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0,10) === prazo`, lançando `prazo inválido: ${prazo} (use AAAA-MM-DD ou nenhum)` se falhar; depois, se `tarefa.estado !== 'aberta'` lance `tarefa já está ${tarefa.estado}`; devolva `{ ...tarefa, prazo: valorFinal }`. Não altere função existente. Em `testar.mjs`, acrescente oito casos de domínio: data válida grava; `nenhum` zera; `2026-02-30` lança; `2026-13-01` lança prazo inválido (não RangeError); `01/10/2026` lança; concluída lança; formato inválido em concluída lança msg de prazo (formato antes do estado); original não muda.
    - teste: `node testar.mjs` termina com `todos os casos passaram` e sai 0; `git diff --stat` mostra só `src/tarefas.js` e `testar.mjs`; `git diff src/tarefas.js` só acrescenta linhas.
    - depende de: nada
    - atende: nada (função de domínio ainda não ligada ao CLI; quem torna os critérios observáveis é a fase 2)
