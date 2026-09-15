@@ -699,13 +699,15 @@ console.log(
       titulo: 'Atividade qualquer',
       objetivo: 'Só para exercitar a validação de fraseParaOJean, sem trabalho de verdade.'
     })
-    const fraseDe300 = 'x'.repeat(300)
+    // G.25 §15 item 6 (rodada 4i): o limite subiu de 240 para 300 — a frase
+    // de prova sobe junto, para continuar acima do teto novo.
+    const fraseDe320 = 'x'.repeat(320)
     const resposta = await lab.chamar('cancelar_atividade', {
       motivo: 'Motivo de cancelamento qualquer, com tamanho suficiente para passar na trava.',
-      fraseParaOJean: fraseDe300
+      fraseParaOJean: fraseDe320
     })
     ok(
-      resposta.includes('"fraseParaOJean" com 300 caracteres; o limite é 240'),
+      resposta.includes('"fraseParaOJean" com 320 caracteres; o limite é 300'),
       `a recusa deveria citar o campo e os dois tamanhos, em português, veio "${resposta.slice(0, 200)}"`
     )
     ok(

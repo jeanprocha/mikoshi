@@ -74,6 +74,16 @@ interface Issue {
 }
 
 /**
+ * G.25 §15 item 6 (rodada 4i, decisão do Jean): o teto de `fraseParaOJean`
+ * subiu de 240 para 300 — a frase falada em PT-BR com o nome da atividade
+ * passa de 240 com facilidade (três recusas na reexecução do §15, de 242 e
+ * 270×2 caracteres). Constante única, exportada daqui e importada por
+ * `arquiteta.ts` (`problemaFraseParaOJean`), para os dois arquivos nunca
+ * divergirem no número.
+ */
+export const LIMITE_FRASE_PARA_O_JEAN = 300
+
+/**
  * G.25 §10 item 1 (rodada 4d, 2026-09-14): `fraseParaOJean` acima de 240
  * caracteres foi recusada duas vezes pelo `@modelcontextprotocol/sdk` com o
  * JSON cru do zod (`too_big`, sem dizer o que fazer) — a recusa reparadora

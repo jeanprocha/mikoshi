@@ -692,7 +692,19 @@ export function consultarPlacar(db, slug) {
     linhas.push(semDado('tempo total', 'índice sem tempoTotalMs'))
   }
 
-  // 2. decomposição
+  // 2. decomposição — G.25 §15, rodada 4i (item c). Antes, `reviewMs` somava
+  // TODOS os tipos de `reviews` (final + fase + fundo) sem distinção. Desde
+  // que fase marcada "ok" dispara um review PARCIAL em segundo plano (G.25
+  // §9, `review-fundo`) que roda em paralelo com o PRÓXIMO executor, aquele
+  // parcial contava como "review" e SOBREPUNHA o executor no relógio real —
+  // a subtração dava negativo e `Math.max(0, ...)` travava a condução em
+  // 0,0min sempre que havia sobreposição (medido: executor 8,5min + review
+  // 11,5min "condução 0,0min" numa atividade de 16,6min — mentira útil para
+  // ninguém). Separar por `tipo`: só `'final'` (inclui a síntese — a linha
+  // `tipo='final'` nasce no `ferramenta-inicio` de `revisar_mudanca` e a
+  // síntese só MARCA a mesma linha, não abre outra) BLOQUEIA a Arquiteta e
+  // entra na subtração; `'fundo'` é informativo, nunca bloqueia, nunca
+  // subtrai.
   const executorMs =
     db
       .prepare(
@@ -700,11 +712,18 @@ export function consultarPlacar(db, slug) {
            FROM fases WHERE slug = ? AND fim IS NOT NULL AND inicio IS NOT NULL`
       )
       .get(slug)?.ms ?? 0
-  const reviewMs =
+  const reviewFinaisMs =
     db
       .prepare(
         `SELECT COALESCE(SUM(CAST((julianday(fim) - julianday(inicio)) * 86400000 AS INTEGER)), 0) as ms
-           FROM reviews WHERE slug = ? AND fim IS NOT NULL AND inicio IS NOT NULL`
+           FROM reviews WHERE slug = ? AND tipo = 'final' AND fim IS NOT NULL AND inicio IS NOT NULL`
+      )
+      .get(slug)?.ms ?? 0
+  const reviewFundoMs =
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(CAST((julianday(fim) - julianday(inicio)) * 86400000 AS INTEGER)), 0) as ms
+           FROM reviews WHERE slug = ? AND tipo = 'fundo' AND fim IS NOT NULL AND inicio IS NOT NULL`
       )
       .get(slug)?.ms ?? 0
   const esperaMs =
@@ -715,14 +734,23 @@ export function consultarPlacar(db, slug) {
       )
       .get(slug)?.ms ?? 0
   if (typeof a.tempoTotalMs === 'number') {
-    const conducaoMs = Math.max(0, a.tempoTotalMs - executorMs - reviewMs - esperaMs)
+    // Sem os parciais em fundo aqui — eles não bloqueiam, então não saem do
+    // relógio da condução. Mesmo assim, fases em PARALELO (`executar_fases`)
+    // podem sobrepor executor com executor e ainda dar negativo — aí o
+    // número vira "sem dado" (nunca ✗: a régua "sem dado nunca é ✗" cobre
+    // este caso também) em vez de um 0,0 seco que parece um alvo batido.
+    const conducaoBrutaMs = a.tempoTotalMs - executorMs - reviewFinaisMs - esperaMs
+    const sobreposta = conducaoBrutaMs < 0
+    const conducaoMs = Math.max(0, conducaoBrutaMs)
     const condMin = conducaoMs / 60000
+    const trechoConducao = sobreposta ? `condução ≈0min (fases sobrepostas)` : `condução ${condMin.toFixed(1)}min (alvo <5)`
     linhas.push({
       nome: 'decomposição',
-      ok: condMin < 5,
+      ok: sobreposta ? null : condMin < 5,
       detalhe:
-        `executor ${(executorMs / 60000).toFixed(1)}min · review ${(reviewMs / 60000).toFixed(1)}min · ` +
-        `condução ${condMin.toFixed(1)}min (alvo <5) · espera pelo Jean ${(esperaMs / 60000).toFixed(1)}min`
+        `executor ${(executorMs / 60000).toFixed(1)}min · review final ${(reviewFinaisMs / 60000).toFixed(1)}min (bloqueia) · ` +
+        `parciais em fundo ${(reviewFundoMs / 60000).toFixed(1)}min (não bloqueiam) · ${trechoConducao} · ` +
+        `espera pelo Jean ${(esperaMs / 60000).toFixed(1)}min`
     })
   } else {
     linhas.push(semDado('decomposição', 'índice sem tempoTotalMs'))

@@ -590,6 +590,37 @@ verificar(
 )
 
 verificar(
+  'consulta "placar": G.25 §15, rodada 4i (item c) — parcial em fundo sobrepõe o executor sem derrubar a condução pra 0',
+  () => {
+    const caminho = bancoTemporario('placar-decomposicao-sobreposta')
+    const db = abrirIndice(caminho)
+    const slug = 'g25-decomposicao-sobreposta'
+    // Executor: 0 → 60s (60s).
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 'e1', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(0) })
+    projetarEvento(db, slug, { event: 'fase-fim', fase: 1, resultado: 'ok', em: em(60) })
+    // Parcial em fundo: 20 → 120s (100s) — sobrepõe o executor (20–60) e o
+    // final (90–120) inteiro. NÃO bloqueia — não pode entrar na subtração.
+    projetarEvento(db, slug, { event: 'review-fundo', estado: 'iniciado', fase: 1, em: em(20) })
+    projetarEvento(db, slug, { event: 'review-fundo', estado: 'concluido', fase: 1, em: em(120) })
+    // Final: 90 → 120s (30s) — bloqueia.
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 'f1', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(90) })
+    projetarEvento(db, slug, { event: 'fase-fim', resultado: 'ok', em: em(120) })
+
+    const linha = consultarPlacar(db, slug).find((l) => l.nome === 'decomposição')
+    assert(linha, 'esperava a linha "decomposição"')
+    // total 120s − executor 60s − final 30s = condução 30s (0,5min) — NUNCA
+    // 0,0: o defeito medido (§15 item 4) era exatamente subtrair o parcial
+    // (100s) junto e travar em zero por causa da sobreposição.
+    assert(linha.detalhe.includes('executor 1.0min'), `executor deveria ser 1.0min (60s), veio "${linha.detalhe}"`)
+    assert(linha.detalhe.includes('review final 0.5min (bloqueia)'), `review final deveria ser 0.5min (30s), veio "${linha.detalhe}"`)
+    assert(linha.detalhe.includes('parciais em fundo 1.7min (não bloqueiam)'), `parciais em fundo deveria ser 1.7min (100s), veio "${linha.detalhe}"`)
+    assert(linha.detalhe.includes('condução 0.5min (alvo <5)'), `condução deveria ser 0.5min (30s, não 0), veio "${linha.detalhe}"`)
+    assert(linha.ok === true, `condução de 0.5min bate o alvo <5min — deveria ser ✓, veio ${JSON.stringify(linha)}`)
+    db.close()
+  }
+)
+
+verificar(
   'projetarEvento("custo-final"): G.25 §11 (rodada 4e, achado 2) — sobrescreve fases/condução/total com a FONTE (atividade.json), corrigindo a soma heurística que perdia o custo do review',
   () => {
     const caminho = bancoTemporario('custo-final')

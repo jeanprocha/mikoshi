@@ -921,6 +921,7 @@ const EVENTOS_SESSAO_G25 = [
   { event: 'review-fundo', fase: 1, estado: 'concluido', em: emG25(45) },
   {
     event: 'ferramenta-inicio',
+    toolUseId: 'rm1',
     nome: 'mcp__arquiteta__revisar_mudanca',
     input: { foco: 'conferir x', caminhos: ['a.ts'], tipo: 'final' },
     em: emG25(50)
@@ -931,6 +932,10 @@ const EVENTOS_SESSAO_G25 = [
   { event: 'ferramenta-inicio', nome: 'Bash', input: { command: 'git diff --stat' }, em: emG25(55) },
   { event: 'ferramenta-fim', saida: '2 files changed', erro: false, em: emG25(56) },
   { event: 'texto', texto: 'Revisão concluída, sem achados.', em: emG25(60) },
+  // G.25 §15, rodada 4i (item c) — `review-veredito` (rodada 4h item a) é a
+  // fonte de `reviewFinaisMs` agora: tipo + ms direto do handler, 20s
+  // (50→70), o mesmo total que o bracket antigo dava.
+  { event: 'review-veredito', tipo: 'final', sintese: false, achados: { bloqueia: 0, corrige: 0, nit: 0, nota: 1 }, ms: 20000, em: emG25(69) },
   // fase-fim SEM `fase` — é o review fechando (rodarExecutor sem extra.fase).
   { event: 'fase-fim', custoUsd: 0.03, resultado: 'ok', subtype: 'success', em: emG25(70) },
   {
@@ -973,15 +978,57 @@ verificar('parseJsonlSolto lê o jsonl com CRLF (Windows↔VPS) e ignora linha c
   assert(eventos[0].event === 'sessao', 'primeiro evento deveria ser sessao')
 })
 
-verificar('decomporSessaoG25 bate a decomposição de cabeça: executor 30s, review 20s, espera 5s, condução o resto', () => {
+verificar('decomporSessaoG25 bate a decomposição de cabeça: executor 30s, review final 20s (via review-veredito), espera 5s, condução o resto', () => {
   const eventos = ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25))
   const d = decomporSessaoG25(eventos)
   assert(d.totalMs === 76000, `totalMs esperado 76000, veio ${d.totalMs}`)
   assert(d.executorMs === 30000, `executorMs esperado 30000, veio ${d.executorMs}`)
-  assert(d.reviewMs === 20000, `reviewMs esperado 20000, veio ${d.reviewMs}`)
+  assert(d.reviewFinaisMs === 20000, `reviewFinaisMs esperado 20000, veio ${d.reviewFinaisMs}`)
+  // O `review-fundo` da fixture só tem `estado: 'concluido'` (sem `iniciado`
+  // antes) — não há intervalo pra medir, fica 0 (nunca negativo/NaN).
+  assert(d.reviewFundoMs === 0, `reviewFundoMs esperado 0 (sem 'iniciado' casado na fixture), veio ${d.reviewFundoMs}`)
   assert(d.esperaMs === 5000, `esperaMs esperado 5000, veio ${d.esperaMs}`)
   assert(d.conducaoMs === 21000, `conducaoMs esperado 21000 (76000-30000-20000-5000), veio ${d.conducaoMs}`)
+  assert(d.conducaoSobreposta === false, 'conducaoSobreposta deveria ser false (conta não deu negativa)')
 })
+
+verificar('decomporSessaoG25: sem review-veredito, cai no fallback ferramenta-resultado.ms pareado por toolUseId', () => {
+  const BASE_FALLBACK = Date.parse('2026-09-15T09:00:00.000Z')
+  const emF = (offsetSeg) => new Date(BASE_FALLBACK + offsetSeg * 1000).toISOString()
+  const eventosFallback = ordenarSessaoPorEm([
+    { event: 'sessao', sessionId: 's2', em: emF(0) },
+    { event: 'ferramenta-inicio', toolUseId: 'rmF', nome: 'mcp__arquiteta__revisar_mudanca', input: { foco: 'x', caminhos: ['a.ts'], tipo: 'final' }, em: emF(10) },
+    { event: 'ferramenta-resultado', toolUseId: 'rmF', nome: 'mcp__arquiteta__revisar_mudanca', ok: true, ms: 15000, em: emF(25) }
+  ])
+  const d = decomporSessaoG25(eventosFallback)
+  assert(d.reviewFinaisMs === 15000, `sem review-veredito, reviewFinaisMs deveria vir do ferramenta-resultado.ms (15000), veio ${d.reviewFinaisMs}`)
+})
+
+verificar(
+  'decomporSessaoG25: G.25 §15 (rodada 4i, item c) — parcial em fundo de 100s sobrepõe executor 60s + final 30s num total de 120s ⇒ condução 30s (não 0)',
+  () => {
+    const BASE_SOBREP = Date.parse('2026-09-15T09:30:00.000Z')
+    const emS = (offsetSeg) => new Date(BASE_SOBREP + offsetSeg * 1000).toISOString()
+    const eventosSobrepostos = ordenarSessaoPorEm([
+      { event: 'sessao', sessionId: 's3', em: emS(0) },
+      // Executor: 0 → 60s (60s).
+      { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: emS(0) },
+      { event: 'fase-fim', fase: 1, resultado: 'ok', em: emS(60) },
+      // Parcial em fundo: 20 → 120s (100s) — sobrepõe o executor inteiro e o final inteiro. Não bloqueia.
+      { event: 'review-fundo', fase: 1, estado: 'iniciado', em: emS(20) },
+      { event: 'review-fundo', fase: 1, estado: 'concluido', em: emS(120) },
+      // Final: 90 → 120s (30s) — bloqueia.
+      { event: 'review-veredito', tipo: 'final', sintese: false, achados: { bloqueia: 0, corrige: 0, nit: 0, nota: 1 }, ms: 30000, em: emS(120) }
+    ])
+    const d = decomporSessaoG25(eventosSobrepostos)
+    assert(d.totalMs === 120000, `totalMs esperado 120000, veio ${d.totalMs}`)
+    assert(d.executorMs === 60000, `executorMs esperado 60000, veio ${d.executorMs}`)
+    assert(d.reviewFinaisMs === 30000, `reviewFinaisMs esperado 30000, veio ${d.reviewFinaisMs}`)
+    assert(d.reviewFundoMs === 100000, `reviewFundoMs esperado 100000, veio ${d.reviewFundoMs}`)
+    assert(d.conducaoMs === 30000, `conducaoMs esperado 30000 (120000-60000-30000, sem o parcial), veio ${d.conducaoMs}`)
+    assert(d.conducaoSobreposta === false, 'conducaoSobreposta deveria ser false (30000 não é negativo)')
+  }
+)
 
 verificar('caracteresGeradosPelaArquiteta soma texto + input das ferramenta-inicio mcp__arquiteta__*', () => {
   const eventos = ordenarSessaoPorEm(parseJsonlSolto(SESSAO_JSONL_TEXTO_G25))
@@ -1023,6 +1070,12 @@ verificar('montarPlacarG25: tudo ✓, incluindo "tempo total" — G.25 §11: o a
   assert(porNome['tempo total'].ok === true, 'tempo total deveria dar ✓ (76s está dentro do alvo "até 14min")')
   assert(porNome['tempo total'].detalhe.includes('até 14'), `detalhe deveria citar o alvo "até 14", veio "${porNome['tempo total'].detalhe}"`)
   assert(porNome['decomposição'].ok === true, 'condução (21s) deveria bater o alvo <5min')
+  assert(
+    porNome['decomposição'].detalhe.includes('review final 0.3min (bloqueia)') &&
+      porNome['decomposição'].detalhe.includes('parciais em fundo 0.0min (não bloqueiam)') &&
+      porNome['decomposição'].detalhe.includes('condução 0.3min (alvo <5)'),
+    `detalhe da decomposição deveria separar review final/parciais em fundo, veio "${porNome['decomposição'].detalhe}"`
+  )
   assert(porNome['modelo pós-gate'].ok === true, 'modelo pos-gate=claude-sonnet-5 deveria bater "sonnet"')
   assert(porNome['caracteres gerados pela Arquiteta'].ok === true, 'fixture é bem menor que 40 mil caracteres')
   assert(porNome['vereditos (marcar_fase)'].ok === true, 'evidencia curta deveria bater ≤200')

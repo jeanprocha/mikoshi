@@ -588,6 +588,87 @@ async function parteNomeDeBranchInvalidoRecusado() {
 }
 
 /**
+ * G.25 §15 item 5 (rodada 4i, item b) — `marcar_fase` com `ja_existia:
+ * true` numa fase que NUNCA começou (pendente): antes desta rodada isso era
+ * recusado ("a fase N não está em curso"), e a reexecução do §15 obrigou a
+ * Arquiteta a gastar um executor por fase só para ganhar o direito de dizer
+ * que não precisava. A MESMA trava de evidência do item 6 continua valendo
+ * — só que sem tentativa `em-curso` para creditar, o crédito é
+ * `Atividade.observacoesForaDeFase` (`registrarObservacao` na atividade
+ * inteira, não na fase).
+ */
+async function parteJaExistiaSemExecutor() {
+  console.log('\n14) ja_existia sem executor: fase pendente aceita com evidência, fase já ok recusa, "falhou" continua recusado (item 5/rodada 4i item b)')
+  const lab = laboratorio()
+  try {
+    await atividadeExecutando(lab, [
+      fase('a que já existia', 'git log mostra o commit com o trabalho'),
+      fase('a segunda', 'nada a testar, é teste seco')
+    ])
+    // Nenhuma das duas passou por executar_fase — as duas seguem "pendente".
+    ok('as duas fases nascem pendentes (nenhuma em curso)', lab.estado().fases.every((f) => f.estado === 'pendente'))
+
+    const semObservacao = await lab.chamar('marcar_fase', {
+      numero: 1,
+      resultado: 'ok',
+      evidencia: 'confio no que o executor disse antes',
+      achados: 'nada',
+      ja_existia: true
+    })
+    ok(
+      'ja_existia sem NENHUM observar_projeto antes continua recusado',
+      /sem ter observado o projeto/.test(semObservacao),
+      semObservacao.slice(0, 200)
+    )
+    ok('a fase 1 continua pendente depois da recusa', lab.estado().fases[0].estado === 'pendente')
+
+    await lab.chamar('observar_projeto', { comando: 'git log --oneline -5' })
+    const aceito = await lab.chamar('marcar_fase', {
+      numero: 1,
+      resultado: 'ok',
+      evidencia: 'git log mostra o commit 7fdd961 com as seis fases prontas',
+      achados: 'nada',
+      ja_existia: true
+    })
+    ok('com observar_projeto colhido ANTES (fora de fase em curso), ja_existia sem executar_fase passa', /fase concluída|siga/.test(aceito), aceito.slice(0, 200))
+    const f1 = lab.estado().fases[0]
+    ok('a fase 1 foi para "ok"', f1.estado === 'ok')
+    ok('a origem ficou "ja-existia"', f1.origem === 'ja-existia', JSON.stringify(f1.origem))
+    ok('não ganhou sessionId de executor (não passou por executar_fase)', f1.sessionId === undefined, JSON.stringify(f1.sessionId))
+    ok('não ganhou modelo (não passou por executar_fase)', f1.modelo === undefined, JSON.stringify(f1.modelo))
+
+    const recusaJaOk = await lab.chamar('marcar_fase', {
+      numero: 1,
+      resultado: 'ok',
+      evidencia: 'confirmando de novo, por engano',
+      achados: 'nada',
+      ja_existia: true
+    })
+    ok('ja_existia numa fase que JÁ está ok é recusado', /não se aplica/.test(recusaJaOk), recusaJaOk.slice(0, 200))
+
+    const confirmaSemJaExistia = await lab.chamar('marcar_fase', {
+      numero: 1,
+      resultado: 'ok',
+      evidencia: 'confirmando de novo',
+      achados: 'nada'
+    })
+    ok('confirmar a MESMA fase ok SEM ja_existia continua funcionando (comportamento de sempre)', /já está ok/.test(confirmaSemJaExistia), confirmaSemJaExistia.slice(0, 200))
+
+    const falhouPendente = await lab.chamar('marcar_fase', {
+      numero: 2,
+      resultado: 'falhou',
+      evidencia: 'não sei se já existia',
+      achados: 'nada',
+      ja_existia: true
+    })
+    ok('"falhou" numa fase pendente continua recusado mesmo com ja_existia:true', /não está em curso/.test(falhouPendente), falhouPendente.slice(0, 200))
+    ok('a fase 2 continua pendente', lab.estado().fases[1].estado === 'pendente')
+  } finally {
+    lab.limpar()
+  }
+}
+
+/**
  * O "pronto" da atividade (defeito medido em 2026-09-08, docs/G8.8-LEVANTAMENTO.md):
  * `definir_fases` exige `teste_final` e `criterios_aceite`, recusa vazio e
  * marcador de indefinição, e o `PLAN.md` gravado carrega os dois textos — sem
@@ -758,6 +839,7 @@ await parteConvencaoSemBranchRecusaNaAbertura()
 await parteConvencaoSemBranchRecusaNaAprovacaoTambem()
 await parteSemConvencaoMantemMikoshi()
 await parteNomeDeBranchInvalidoRecusado()
+await parteJaExistiaSemExecutor()
 await parteTesteFinalObrigatorio()
 await parteInstrucaoTrocadaNoDisparo()
 await parteAspasEmObservarProjeto()

@@ -721,32 +721,84 @@ const FERRAMENTAS_DE_EXECUTAR_FASE = new Set([
  * **Espera pelo Jean**: `pergunta` até a `resposta` do MESMO `id`. **Condução**
  * é o que sobra do tempo total depois de tirar os três. `eventos` já
  * ordenados por `ordenarSessaoPorEm`.
+ *
+ * G.25 §15, rodada 4i (item c) — `review` deixou de ser um único número
+ * bracket (`ferramenta-inicio` de `revisar_mudanca` até o próximo `fase-fim`
+ * SEM `fase`). Dois motivos: (1) esse bracket soma junto qualquer
+ * `revisar_mudanca` — `tipo: 'fase'` OU `'final'` — sem separar o que
+ * BLOQUEIA a Arquiteta do que não bloqueia; (2) um final que vira SÍNTESE
+ * (G.25 §9 — os parciais resumidos, sem abrir sessão Opus nova) NUNCA passa
+ * por `rodarExecutor`/`fase-fim` — o bracket ficava aberto pra sempre e
+ * contaminava tudo depois dele. `reviewFinaisMs` (só `tipo: 'final'`, real +
+ * síntese) agora soma o `ms` de `review-veredito` (G.25 §14 rodada 4h item
+ * a — emitido pelo handler nos dois caminhos, com `tipo` e `ms` direto, sem
+ * depender de `fase-fim`); sessão antiga sem `review-veredito` cai no
+ * fallback: `ms` do `ferramenta-resultado` de `revisar_mudanca`, pareado por
+ * `toolUseId` com o `ferramenta-inicio` que abriu (guarda o `tipo` de lá).
+ * `reviewFundoMs` (parciais em fundo, NÃO bloqueiam) é novo aqui: soma
+ * `review-fundo` `estado: 'iniciado'` até `'concluido'`/`'erro'`/`'coberto'`
+ * da MESMA fase — informativo, nunca entra na subtração de `conducaoMs`.
+ * Se a subtração ainda assim der negativo (fases em paralelo,
+ * `executar_fases`), `conducaoMs` sai 0 e `conducaoSobreposta` avisa —
+ * quem lê decide como mostrar isso (nunca como um 0,0 seco que parece alvo
+ * batido).
  */
 export function decomporSessaoG25(eventos) {
   if (eventos.length < 2) {
-    return { totalMs: 0, executorMs: 0, reviewMs: 0, esperaMs: 0, conducaoMs: 0 }
+    return { totalMs: 0, executorMs: 0, reviewFinaisMs: 0, reviewFundoMs: 0, esperaMs: 0, conducaoMs: 0, conducaoSobreposta: false }
   }
   const totalMs = eventos[eventos.length - 1]._t - eventos[0]._t
 
   let executorMs = 0
   let executorAbertoEm = null
-  let reviewMs = 0
-  let reviewAbertoEm = null
   let esperaMs = 0
   const perguntasAbertas = new Map()
+
+  // review final (bloqueia): review-veredito.ms é a fonte preferida (tem
+  // `tipo` e `ms` direto, os dois caminhos — real e síntese — emitem);
+  // ferramenta-resultado.ms (pareado por toolUseId) é o fallback pra sessão
+  // sem review-veredito (antes da rodada 4h). Nunca soma os dois: se a
+  // sessão tem QUALQUER review-veredito de final, ele manda sozinho.
+  const tipoRevisarMudancaPorToolUseId = new Map()
+  let reviewFinaisViaVeredito = 0
+  let vereditosDeFinalVistos = 0
+  let reviewFinaisViaResultado = 0
+
+  // parciais em fundo (não bloqueiam): review-fundo iniciado→concluido
+  // (ou erro/coberto) da MESMA fase.
+  let reviewFundoMs = 0
+  const fundoAbertoPorFase = new Map()
 
   for (const e of eventos) {
     if (e.event === 'ferramenta-inicio' && FERRAMENTAS_DE_EXECUTAR_FASE.has(e.nome)) {
       if (executorAbertoEm === null) executorAbertoEm = e._t
     } else if (e.event === 'ferramenta-inicio' && e.nome === 'mcp__arquiteta__revisar_mudanca') {
-      if (reviewAbertoEm === null) reviewAbertoEm = e._t
+      if (e.toolUseId) tipoRevisarMudancaPorToolUseId.set(e.toolUseId, e.input?.tipo === 'final' ? 'final' : 'fase')
     } else if (e.event === 'fase-fim') {
       if (typeof e.fase === 'number' && executorAbertoEm !== null) {
         executorMs += e._t - executorAbertoEm
         executorAbertoEm = null
-      } else if (typeof e.fase !== 'number' && reviewAbertoEm !== null) {
-        reviewMs += e._t - reviewAbertoEm
-        reviewAbertoEm = null
+      }
+    } else if (e.event === 'review-veredito' && e.tipo === 'final' && typeof e.ms === 'number') {
+      reviewFinaisViaVeredito += e.ms
+      vereditosDeFinalVistos++
+    } else if (
+      e.event === 'ferramenta-resultado' &&
+      e.nome === 'mcp__arquiteta__revisar_mudanca' &&
+      typeof e.ms === 'number' &&
+      e.toolUseId &&
+      tipoRevisarMudancaPorToolUseId.get(e.toolUseId) === 'final'
+    ) {
+      reviewFinaisViaResultado += e.ms
+    } else if (e.event === 'review-fundo' && e.estado === 'iniciado') {
+      const chave = e.fase ?? '?'
+      if (!fundoAbertoPorFase.has(chave)) fundoAbertoPorFase.set(chave, e._t)
+    } else if (e.event === 'review-fundo' && (e.estado === 'concluido' || e.estado === 'erro' || e.estado === 'coberto')) {
+      const chave = e.fase ?? '?'
+      const abertoEm = fundoAbertoPorFase.get(chave)
+      if (typeof abertoEm === 'number') {
+        reviewFundoMs += e._t - abertoEm
+        fundoAbertoPorFase.delete(chave)
       }
     } else if (e.event === 'pergunta' && typeof e.id === 'string') {
       perguntasAbertas.set(e.id, e._t)
@@ -755,8 +807,11 @@ export function decomporSessaoG25(eventos) {
       perguntasAbertas.delete(e.id)
     }
   }
-  const conducaoMs = Math.max(0, totalMs - executorMs - reviewMs - esperaMs)
-  return { totalMs, executorMs, reviewMs, esperaMs, conducaoMs }
+  const reviewFinaisMs = vereditosDeFinalVistos > 0 ? reviewFinaisViaVeredito : reviewFinaisViaResultado
+  const conducaoBrutaMs = totalMs - executorMs - reviewFinaisMs - esperaMs
+  const conducaoSobreposta = conducaoBrutaMs < 0
+  const conducaoMs = Math.max(0, conducaoBrutaMs)
+  return { totalMs, executorMs, reviewFinaisMs, reviewFundoMs, esperaMs, conducaoMs, conducaoSobreposta }
 }
 
 /** Soma de `texto` (toda fala da Arquiteta neste canal) mais `JSON.stringify(input)` de cada `ferramenta-inicio` `mcp__arquiteta__*` — o "livro por atividade" do G.25 §2. */
@@ -980,20 +1035,27 @@ export function montarPlacarG25(fontes) {
     linhas.push({ nome: 'tempo total', ok: min <= 14, detalhe: `${min.toFixed(1)} min (alvo até 14)` })
   }
 
-  // 2. decomposição
+  // 2. decomposição — G.25 §15, rodada 4i (item c): ver o comentário de
+  // `decomporSessaoG25` para o porquê de "review" virar dois números
+  // (finais bloqueiam, parciais em fundo não) e a condução nunca sair "0,0"
+  // seco quando as duas fases se sobrepõem.
   let decomp = null
   if (semSessao) {
     semDado('decomposição', 'sem sessao.jsonl')
   } else {
     decomp = decomporSessaoG25(eventos)
     const condMin = decomp.conducaoMs / 60000
+    const trechoConducao = decomp.conducaoSobreposta
+      ? `condução ≈0min (fases sobrepostas)`
+      : `condução ${condMin.toFixed(1)}min (alvo <5)`
     linhas.push({
       nome: 'decomposição',
-      ok: condMin < 5,
+      ok: decomp.conducaoSobreposta ? null : condMin < 5,
       detalhe:
         `executor ${(decomp.executorMs / 60000).toFixed(1)}min · ` +
-        `review ${(decomp.reviewMs / 60000).toFixed(1)}min · ` +
-        `condução ${condMin.toFixed(1)}min (alvo <5) · ` +
+        `review final ${(decomp.reviewFinaisMs / 60000).toFixed(1)}min (bloqueia) · ` +
+        `parciais em fundo ${(decomp.reviewFundoMs / 60000).toFixed(1)}min (não bloqueiam) · ` +
+        `${trechoConducao} · ` +
         `espera pelo Jean ${(decomp.esperaMs / 60000).toFixed(1)}min`
     })
   }

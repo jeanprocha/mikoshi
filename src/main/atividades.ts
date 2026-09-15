@@ -177,10 +177,13 @@ export type Fase = {
   modelo?: string
   /**
    * G.25 §8 alavanca 6/G.28 §3 E9 — o MOTIVO da escolha de `modelo`
-   * (`modeloSugeridoParaFase`, `arquiteta.ts`): "sugerido (só .md/.txt)",
-   * "sugerido (curta, um arquivo)", "sugerido (padrão)", "2ª tentativa, subiu
-   * um degrau", ou "pedido pela Arquiteta, acima do sugerido". Gravado junto
-   * com `modelo` — ausente é fase que rodou antes desta mudança.
+   * (`modeloSugeridoParaFase`, `arquiteta.ts`): "sugerido (instrução com
+   * menos de 400 caracteres e um único arquivo)", "sugerido (padrão)", "2ª
+   * tentativa, subiu um degrau", ou "pedido pela Arquiteta, acima do
+   * sugerido". G.25 §15 item 1 (rodada 4i, item d1): documentação (.md/.txt)
+   * deixou de bastar sozinha para Haiku — só entra aqui se também for curta e
+   * de um arquivo só. Gravado junto com `modelo` — ausente é fase que rodou
+   * antes desta mudança.
    */
   modeloMotivo?: string
   /**
@@ -318,6 +321,20 @@ export type Atividade = {
    * pasta da atividade (docs/G8-MIKOSHI-SERVIDOR.md §0.6.3, item 2).
    */
   sessaoExecutor?: string | null
+  /**
+   * G.25 §15 item 5 (rodada 4i, item b) — quantas vezes `observar_projeto`
+   * rodou SEM nenhuma fase `em-curso` para creditar (`registrarObservacao`,
+   * abaixo, credita aqui quando `emCurso` está vazio). Existe só para
+   * destravar `marcarFase` com `ja_existia: true` numa fase que nunca
+   * começou: a reexecução do §15 mostrou a Arquiteta obrigada a gastar um
+   * executor por fase só para ganhar o direito de dizer "não precisava" —
+   * aqui ela pode rodar `observar_projeto` (git log/git diff/o teste) ANTES
+   * de marcar qualquer fase, e essa observação conta como a MESMA evidência
+   * que a trava do item 6 sempre exigiu. Nunca decrementado nem zerado por
+   * tentativa (não há tentativa numa fase que não começou) — soma pela
+   * atividade inteira.
+   */
+  observacoesForaDeFase?: number
   /**
    * Pasta da atividade (docs/G8-MIKOSHI-SERVIDOR.md §4): `~/atividades/<slug>`
    * enquanto viva, `~/backlog/<slug>` depois de fechada.
@@ -1781,7 +1798,16 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return 0
     const emCurso = a.fases.filter((f) => f.estado === 'em-curso')
-    if (!emCurso.length) return 0
+    if (!emCurso.length) {
+      // G.25 §15 item 5 (rodada 4i, item b) — nenhuma fase em-curso para
+      // creditar (`Fase.observacoesNaTentativa`) não é "observação
+      // perdida": é o caso comum de `ja_existia` sem executor, quando ela
+      // observa o projeto ANTES de marcar qualquer fase. Conta à parte, pela
+      // atividade inteira (ver `Atividade.observacoesForaDeFase`).
+      a.observacoesForaDeFase = (a.observacoesForaDeFase ?? 0) + 1
+      this.salvar(a)
+      return 0
+    }
     for (const f of emCurso) f.observacoesNaTentativa = (f.observacoesNaTentativa ?? 0) + 1
     this.salvar(a)
     return emCurso.length
@@ -1933,6 +1959,18 @@ export class AtividadeService {
     // fechada `ok`) continua sendo erro: não dá para desfazer um veredito
     // por aqui — se um achado NOVO reabriu a dúvida, é fase nova.
     if (fase.estado === 'ok') {
+      // G.25 §15 item 5 (rodada 4i, item b): `ja_existia` não se aplica a
+      // uma fase que JÁ fechou "ok" — ou ela foi entregue de verdade nesta
+      // atividade (marcar `ja_existia` agora mentiria sobre a origem), ou já
+      // foi marcada "já existia" antes (repetir não muda nada e só confunde
+      // o boletim). Recusa ANTES do "confirma de novo" abaixo, que é para
+      // quem chama sem `ja_existia` só para confirmar o que já sabe.
+      if (jaExistia) {
+        return {
+          ok: false,
+          mensagem: `a fase ${numero} ("${fase.nome}") já está ok (marcada às ${fase.concluidaEm ?? '?'}) — "ja_existia" não se aplica a uma fase que já fechou. Chame marcar_fase sem esse campo para só confirmar.`
+        }
+      }
       if (resultado === 'ok') {
         return {
           ok: true,
@@ -1948,7 +1986,15 @@ export class AtividadeService {
         mensagem: `a fase ${numero} ("${fase.nome}") já está ok (marcada às ${fase.concluidaEm ?? '?'}) — não dá para marcar "falhou" depois de "ok" por aqui. Se um achado NOVO revelou um problema real nela, abra uma fase para corrigi-lo (acrescentar_fase); marcar_fase não desfaz um veredito já gravado.`
       }
     }
-    if (fase.estado !== 'em-curso')
+    // G.25 §15 item 5 (rodada 4i, item b): `ja_existia: true` com
+    // `resultado: 'ok'` é aceito numa fase que NUNCA começou (`pendente`) —
+    // sem isso a arquiteta era obrigada a gastar um executor por fase só
+    // para ganhar o direito de dizer que não precisava (a reexecução do
+    // §15, seis executores para zero linhas). Fora desse caso exato — sem
+    // `ja_existia`, ou `resultado: 'falhou'` — continua recusado do jeito de
+    // sempre: não dá para julgar uma fase que nunca rodou.
+    const jaExistiaSemExecutor = jaExistia === true && resultado === 'ok' && fase.estado === 'pendente'
+    if (fase.estado !== 'em-curso' && !jaExistiaSemExecutor)
       return { ok: false, mensagem: `a fase ${numero} não está em curso` }
 
     // A TRAVA DA EVIDÊNCIA (item 6 — ver `Fase.observacoesNaTentativa` para a
@@ -1963,13 +2009,23 @@ export class AtividadeService {
     // item 4 do contrato é explícito que o relato do executor não basta — quem
     // julga é ela, com evidência crua. Uma exceção aqui seria o contrato dizendo
     // uma coisa e a trava permitindo a outra.
-    if (resultado === 'ok' && !(fase.observacoesNaTentativa ?? 0)) {
+    //
+    // G.25 §15 item 5 (rodada 4i, item b): `jaExistiaSemExecutor` passa pela
+    // MESMA trava — só que não há tentativa `em-curso` para creditar
+    // (`Fase.observacoesNaTentativa` nunca sai de zero numa fase que não
+    // rodou), então o crédito é o da ATIVIDADE inteira
+    // (`Atividade.observacoesForaDeFase`, ver `registrarObservacao`): pelo
+    // menos um `observar_projeto` rodado ANTES desta chamada, fora de
+    // qualquer fase em curso.
+    const semObservacao = jaExistiaSemExecutor ? !(a.observacoesForaDeFase ?? 0) : !(fase.observacoesNaTentativa ?? 0)
+    if (resultado === 'ok' && semObservacao) {
       return {
         ok: false,
-        mensagem:
-          `você está prestes a aprovar a fase ${numero} ("${fase.nome}") sem ter olhado o projeto nenhuma vez nesta tentativa (v${fase.tentativa}) — o veredito seria sobre o relato do executor, e o item 4 do seu contrato diz que ele não basta.\n\n` +
-          `O teste que VOCÊ escreveu para esta fase: ${fase.teste.trim()}\n\n` +
-          `Rode isso com observar_projeto (o git diff, a saída do comando, o arquivo) e chame marcar_fase de novo com a saída crua na evidência. Se a evidência reprovar, "falhou" continua disponível sem esta trava.`
+        mensagem: jaExistiaSemExecutor
+          ? `você está prestes a marcar a fase ${numero} ("${fase.nome}") como "já existia" sem ter observado o projeto nenhuma vez (nenhum observar_projeto rodado fora de uma fase em curso) — rode observar_projeto (git log, git diff, ou o teste desta fase) e chame marcar_fase de novo com a saída crua na evidência.`
+          : `você está prestes a aprovar a fase ${numero} ("${fase.nome}") sem ter olhado o projeto nenhuma vez nesta tentativa (v${fase.tentativa}) — o veredito seria sobre o relato do executor, e o item 4 do seu contrato diz que ele não basta.\n\n` +
+            `O teste que VOCÊ escreveu para esta fase: ${fase.teste.trim()}\n\n` +
+            `Rode isso com observar_projeto (o git diff, a saída do comando, o arquivo) e chame marcar_fase de novo com a saída crua na evidência. Se a evidência reprovar, "falhou" continua disponível sem esta trava.`
       }
     }
 

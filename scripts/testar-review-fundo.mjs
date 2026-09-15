@@ -30,10 +30,18 @@
  *  (2) `arquivosTocadosEntreSnapshots`: pura, compara dois `git diff` por
  *      BLOCO (não só nome) — arquivo com a mesma hunk não conta, arquivo com
  *      hunk nova conta, arquivo novo conta.
+ *      (2d) G.25 §15, rodada 4i (ajuste): um bloco que deixa de ser o
+ *      ÚLTIMO do diff entre um snapshot e outro (e por isso ganha "\n"
+ *      final, artefato do `.trim()` de `git()`) não conta como tocado só
+ *      por causa disso — a comparação ignora espaço em branco no fim.
  *  (3) `criarRevisorDeFundo().aoFaseOk`: fase com mudança real dispara UMA
  *      sessão de revisor SEMPRE em `claude-sonnet-5` (nunca Opus), grava
  *      `fases/fase-<N>.diff` e `fases/review-<N>.md`, acrescenta achados a
  *      `fases/achados.jsonl`, emite `review-fundo` iniciado→concluído.
+ *      (3c) G.25 §15 item 2 (rodada 4i item a): o PEDIDO ao revisor leva só
+ *      os blocos do diff dos arquivos que ESTA fase tocou — não mais o
+ *      ACUMULADO inteiro — enquanto o snapshot GRAVADO continua o
+ *      acumulado de sempre.
  *  (4) Fase SEM mudança de código desde o snapshot anterior (diff idêntico)
  *      NÃO dispara sessão nenhuma — sem custo à toa.
  *  (5) Veredito "sem achados": grava o review, mas não acrescenta nada a
@@ -255,6 +263,22 @@ await verificar('(2c) snapshot anterior vazio: TODO arquivo do atual conta como 
   assert(tocados.includes('src/x.ts') && tocados.includes('src/y.ts'), `esperava os dois arquivos, veio ${JSON.stringify(tocados)}`)
 })
 
+// G.25 §15, rodada 4i (ajuste): `gitDiffCompleto` (arquiteta.ts) usa `git()`,
+// que dá `.trim()` na saída inteira — só o ÚLTIMO bloco de cada snapshot
+// fica sem o "\n" final. Aqui o snapshot A tem x.js SOZINHO (logo, sem "\n"
+// final, exatamente como `git()` devolveria) e o snapshot B tem o MESMO
+// x.js, agora com "\n" final porque y.js (novo) entrou depois dele. Antes
+// do ajuste, essa borda de posição fazia x.js (que não mudou de verdade)
+// entrar em `tocados` por engano.
+const BLOCO_X_SEM_NL_FINAL = BLOCO_X.replace(/\n$/, '')
+const DIFF_A_SEM_NL_FINAL = BLOCO_X_SEM_NL_FINAL
+const DIFF_B_COM_Y_DEPOIS = BLOCO_X + BLOCO_Y
+
+await verificar('(2d) bloco que deixa de ser o último (ganha "\\n" final) não vira tocado', () => {
+  const tocados = arquivosTocadosEntreSnapshots(DIFF_A_SEM_NL_FINAL, DIFF_B_COM_Y_DEPOIS)
+  assert(JSON.stringify(tocados) === JSON.stringify(['src/y.ts']), `esperava só src/y.ts, veio ${JSON.stringify(tocados)}`)
+})
+
 // --- (3) a (8): criarRevisorDeFundo, com um repositório git de verdade ---
 
 function git(pasta, args) {
@@ -376,6 +400,70 @@ await verificar('(3b) snapshot do diff gravado no aoFaseOk — síncrono, ANTES 
   assert(!conteudoDepois.includes('fase 2'), 'o snapshot fase-1.diff não deveria mudar depois de gravado em aoFaseOk')
 
   await revisor.aguardarPendentes(2_000)
+})
+
+await verificar('(3c) parcial recebe só os blocos do diff dos arquivos tocados por ESTA fase (G.25 §15 item 2, rodada 4i item a)', async () => {
+  // G.25 §15 item 2: ANTES desta rodada o pedido ao revisor levava
+  // `diffAtual` inteiro — o ACUMULADO desde o início da atividade — e só
+  // dizia "foque nestes arquivos". Na fase 5 do §15 (456 linhas
+  // acumuladas) o parcial levou 159s, além dos 90s de espera. Este teste
+  // prova que, com DOIS arquivos mudados no total mas só UM tocado por
+  // cada fase, o pedido da fase 2 carrega o bloco de a.txt e NÃO o de
+  // z.txt — mesmo `diffAtual` (o `git diff HEAD` real) continuando com os
+  // dois, porque z.txt (mudado na fase 1) ainda não foi commitado.
+  //
+  // `z.txt` (não `b.txt`) de propósito: `git()` (arquiteta.ts) faz
+  // `.trim()` no `git diff HEAD` cru, então o ÚLTIMO bloco de cada snapshot
+  // perde a quebra de linha final. `z.txt` ordena DEPOIS de `a.txt` — segue
+  // sendo o ÚLTIMO bloco tanto no snapshot da fase 1 (sozinho) quanto no da
+  // fase 2 (depois de a.txt), então o `.trim()` afeta os dois do MESMO
+  // jeito e o bloco bate byte a byte quando nada nele mudou. Se fosse
+  // `a.txt` tocado na fase 1 e um arquivo posterior na fase 2, `a.txt`
+  // deixaria de ser o último bloco entre um snapshot e outro e o teste
+  // pegaria essa quebra de linha, não a régua do item (a).
+  const { pastaProjeto, opts, atividades, pastaAtividade } = montarCenario()
+  // z.txt JÁ rastreado desde antes da fase 1 começar — só assim a fase 1
+  // consegue tocar nele sozinha sem precisar de `git add` no meio do teste.
+  writeFileSync(join(pastaProjeto, 'z.txt'), 'linha original de z\n', 'utf8')
+  git(pastaProjeto, ['add', 'z.txt'])
+  git(pastaProjeto, ['commit', '-q', '-m', 'adiciona z.txt'])
+
+  writeFileSync(join(pastaProjeto, 'z.txt'), 'linha original de z\nlinha nova da fase 1\n', 'utf8')
+  const { rodar, chamadas } = rodarDublê(() => 'sem achados')
+  const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+
+  revisor.aoFaseOk(1)
+  await revisor.aguardarPendentes(15_000)
+  assert(chamadas.length === 1, `esperava 1 chamada para a fase 1, veio ${chamadas.length}`)
+  assert(chamadas[0].pedido.includes('linha nova da fase 1'), 'o pedido da fase 1 deveria conter o diff de z.txt')
+
+  // Fase 2 só toca a.txt (o arquivo padrão do repositório de teste) — z.txt
+  // segue com a mudança da fase 1 (ainda sem commit), então o snapshot
+  // ACUMULADO (`diffAtual`/`fase-2.diff`) continua com os dois arquivos. O
+  // PEDIDO ao revisor, porém, deve levar só o bloco de a.txt.
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nlinha nova da fase 2\n', 'utf8')
+  revisor.aoFaseOk(2)
+  await revisor.aguardarPendentes(15_000)
+  assert(chamadas.length === 2, `esperava 2 chamadas no total, veio ${chamadas.length}`)
+
+  const pedidoFase2 = chamadas[1].pedido
+  assert(
+    pedidoFase2.includes('diff --git a/a.txt b/a.txt') && pedidoFase2.includes('linha nova da fase 2'),
+    'o pedido da fase 2 deveria conter o bloco do arquivo tocado (a.txt), com o conteúdo do diff'
+  )
+  assert(
+    !pedidoFase2.includes('diff --git a/z.txt b/z.txt') && !pedidoFase2.includes('linha nova da fase 1'),
+    'o pedido da fase 2 NÃO deveria conter o bloco de z.txt — só estava no snapshot anterior, já revisado na fase 1'
+  )
+
+  // O snapshot GRAVADO (`fases/fase-2.diff`) continua o ACUMULADO — só o
+  // PEDIDO ao revisor ficou enxuto (`deltaDesdeUltimoParcial`/
+  // `numerosComSnapshot` dependem do arquivo cheio).
+  const diff2 = readFileSync(join(pastaAtividade, 'fases', 'fase-2.diff'), 'utf8')
+  assert(
+    diff2.includes('diff --git a/a.txt b/a.txt') && diff2.includes('diff --git a/z.txt b/z.txt'),
+    'o snapshot gravado (fase-2.diff) deveria continuar com os DOIS arquivos (o acumulado), diferente do pedido'
+  )
 })
 
 await verificar('(4) fase SEM mudança desde o snapshot anterior não dispara sessão nenhuma', async () => {

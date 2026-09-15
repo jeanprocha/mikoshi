@@ -16,7 +16,7 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes } from './ambientes'
-import { criarServidorEstrito } from './ferramentaEstrita'
+import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { ehComandoDeTeste } from './comandosDeTeste'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
@@ -142,14 +142,23 @@ function arquivosCitados(instrucao: string): string[] {
  * (`scripts/testar-modelo-por-fase.mjs`).
  *
  * A régua:
- *  - Haiku 4.5 quando a instrução só cita arquivo(s) `.md`/`.txt` (documentação
- *    — sem código para o modelo decidir nada), OU quando tem menos de 400
- *    caracteres e cita um ÚNICO arquivo (fase mecânica de 1-2 passos, item 8
- *    "haiku só para o trivial").
- *  - Sonnet 5 no resto — o padrão de sempre.
+ *  - Haiku 4.5 só quando a instrução tem menos de 400 caracteres E cita um
+ *    ÚNICO arquivo (fase mecânica de 1-2 passos, item 8 "haiku só para o
+ *    trivial") — INDEPENDENTE da extensão do arquivo.
+ *  - Sonnet 5 no resto — o padrão de sempre, documentação longa incluída.
  *  - Opus NUNCA sai daqui como sugestão de 1ª tentativa: é o degrau que só a
  *    Arquiteta pede (decisão de abordagem que o plano não fechou) ou que a
  *    2ª tentativa force subindo.
+ *
+ * G.25 §15 item 1 (rodada 4i, item d1) — ANTES desta rodada, "só cita
+ * arquivo(s) `.md`/`.txt`" bastava sozinho para Haiku, sem olhar o tamanho
+ * da instrução. A fase 6 do §15 (README, 640 caracteres) caiu nesse ramo e
+ * escreveu o CONTRÁRIO da instrução — um README codifica regra de
+ * comportamento, e Haiku errou numa fase de 37s que custou um ciclo de
+ * review inteiro. Documentação deixa de ser motivo sozinho: só CURTA (<400)
+ * e de um arquivo só continua indo para Haiku (edição mecânica, tipo
+ * acrescentar uma linha a uma lista); documentação longa vai em Sonnet como
+ * qualquer fase.
  *
  * A 2ª tentativa (ou mais — `tentativa >= 2`, `Fase.tentativa`) sobe UM
  * degrau na escada `MODELOS` em relação ao que a régua acima sugeriria: a
@@ -165,15 +174,11 @@ export function modeloSugeridoParaFase(
   tentativa: number
 ): { modelo: ModeloDeFase; motivo: string } {
   const arquivos = arquivosCitados(fase.instrucao)
-  const soDocumentacao = arquivos.length > 0 && arquivos.every((a) => /\.(md|txt)$/i.test(a))
   const curtaEUmArquivo = fase.instrucao.length < 400 && arquivos.length === 1
 
   let base: ModeloDeFase
   let motivoBase: string
-  if (soDocumentacao) {
-    base = 'claude-haiku-4-5'
-    motivoBase = 'sugerido (só cita arquivo .md/.txt)'
-  } else if (curtaEUmArquivo) {
+  if (curtaEUmArquivo) {
     base = 'claude-haiku-4-5'
     motivoBase = 'sugerido (instrução com menos de 400 caracteres e um único arquivo)'
   } else {
@@ -409,8 +414,9 @@ function validarTetos(
  * `DESCRICAO_FRASE_PARA_O_JEAN`). G.25 §12 item 3: o schema NÃO valida mais
  * min/max (ver o comentário de `validarTetos`, acima) — só um teto MUITO
  * alto, de segurança (nunca deveria disparar num uso normal; se disparar, a
- * mensagem genérica do SDK é um mal menor aceito). O min(15)/max(240) de
- * verdade agora é `problemaFraseParaOJean`, chamado no topo de cada handler.
+ * mensagem genérica do SDK é um mal menor aceito). O min(15)/max(`LIMITE_
+ * FRASE_PARA_O_JEAN`) de verdade agora é `problemaFraseParaOJean`, chamado
+ * no topo de cada handler.
  */
 const campoFraseParaOJean = z
   .string()
@@ -418,11 +424,12 @@ const campoFraseParaOJean = z
   .describe(DESCRICAO_FRASE_PARA_O_JEAN)
 
 /**
- * O min(15)/max(240) de `fraseParaOJean`, de verdade — chamado no topo das
- * quatro ferramentas que a usam (ver o comentário de `campoFraseParaOJean`).
- * Função própria, e não uma chamada direta a `validarTetos` em cada
- * handler, para as QUATRO chamadas nunca divergirem na mensagem (a mesma
- * razão de `DESCRICAO_FRASE_PARA_O_JEAN` ser um texto único).
+ * O min(15)/max(`LIMITE_FRASE_PARA_O_JEAN`) de `fraseParaOJean`, de verdade
+ * — chamado no topo das quatro ferramentas que a usam (ver o comentário de
+ * `campoFraseParaOJean`). Função própria, e não uma chamada direta a
+ * `validarTetos` em cada handler, para as QUATRO chamadas nunca divergirem
+ * na mensagem (a mesma razão de `DESCRICAO_FRASE_PARA_O_JEAN` ser um texto
+ * único).
  */
 function problemaFraseParaOJean(fraseParaOJean: string): string | null {
   return validarTetos(
@@ -430,7 +437,7 @@ function problemaFraseParaOJean(fraseParaOJean: string): string | null {
     {
       fraseParaOJean: [
         15,
-        240,
+        LIMITE_FRASE_PARA_O_JEAN,
         'curta demais para o Jean entender o que está acontecendo — escreva uma frase completa.',
         'é a frase FALADA em voz alta, não o resumo — encurte para uma ou duas frases.'
       ]
@@ -1659,13 +1666,23 @@ function blocosPorArquivo(diffTexto: string): Map<string, string> {
  * parcial). Compara o BLOCO inteiro, não só o nome do arquivo — um arquivo
  * que já aparecia no snapshot anterior mas ganhou uma hunk nova entre um
  * marco e o outro também conta como "tocado agora".
+ *
+ * G.25 §15, rodada 4i (ajuste) — `gitDiffCompleto` usa `git()`, que dá
+ * `.trim()` na saída inteira; sobra sem `\n` final só o ÚLTIMO bloco de cada
+ * snapshot. Um arquivo cujo bloco é idêntico de um snapshot pro outro, mas
+ * deixou de ser o último (porque um arquivo novo entrou depois dele), muda
+ * de string por causa dessa borda — não porque o conteúdo mudou — e entrava
+ * em `tocados` por engano. Compara com o fim (`\s+$`) aparado dos dois
+ * lados: a posição do bloco no diff para de importar.
  */
 export function arquivosTocadosEntreSnapshots(diffAnterior: string, diffAtual: string): string[] {
   const antes = blocosPorArquivo(diffAnterior || '')
   const agora = blocosPorArquivo(diffAtual || '')
   const tocados: string[] = []
   for (const [caminho, bloco] of agora) {
-    if (antes.get(caminho) !== bloco) tocados.push(caminho)
+    const blocoAnterior = antes.get(caminho)
+    const iguais = blocoAnterior !== undefined && blocoAnterior.replace(/\s+$/, '') === bloco.replace(/\s+$/, '')
+    if (!iguais) tocados.push(caminho)
   }
   return tocados
 }
@@ -2049,15 +2066,35 @@ export function criarRevisorDeFundo(
     // idêntico ao snapshot anterior) — não gasta uma sessão de revisor à toa.
     if (!tocados.length) return 'sem-mudanca'
 
+    // G.25 §15 item 2 (rodada 4i, item a): antes daqui o PEDIDO ao revisor
+    // levava `diffAtual` inteiro — o ACUMULADO desde o início da atividade —
+    // e só dizia "foque nestes arquivos". Na fase 5 do §15 (456 linhas
+    // acumuladas) o parcial levou 159s, além da espera de 90s. O diff
+    // acumulado inteiro não muda o resultado (o revisor ia ignorar o que já
+    // não está em `tocados` mesmo lendo), só o tempo — então o pedido passa
+    // a levar SÓ os blocos `diff --git a/X b/X …` de `diffAtual` cujo
+    // arquivo está em `tocados` (`blocosPorArquivo`, o mesmo helper puro que
+    // `arquivosTocadosEntreSnapshots`, acima, já usa — não duplicado aqui).
+    // O snapshot gravado em `fases/fase-N.diff` continua o ACUMULADO: só o
+    // PEDIDO fica enxuto, `deltaDesdeUltimoParcial`/`numerosComSnapshot`
+    // continuam lendo o arquivo cheio.
+    const blocosAtual = blocosPorArquivo(diffAtual)
+    const diffDaFase = tocados
+      .map((caminho) => blocosAtual.get(caminho))
+      .filter((bloco): bloco is string => Boolean(bloco))
+      .join('')
+
     opts.emitir({ event: 'review-fundo', fase: numero, estado: 'iniciado' })
     try {
       const pedido = [
         'Revise, EM SEGUNDO PLANO, a mudança de UMA fase de uma atividade de código — isto roda em PARALELO com a fase seguinte, então seja objetivo e direto.',
         '',
-        `**Arquivos que mudaram nesta fase (desde o marco anterior):** ${tocados.map((c) => `\`${c}\``).join(', ')} — foque neles. O diff abaixo é o ACUMULADO até agora; o que não está nesta lista já foi revisado em passadas anteriores.`,
+        `**Arquivos que mudaram nesta fase (desde o marco anterior):** ${tocados.map((c) => `\`${c}\``).join(', ')}.`,
+        '',
+        'O diff abaixo é SÓ dos arquivos que esta fase tocou — o resto do trabalho já foi ou será revisado em outra passada.',
         '',
         '```diff',
-        diffAtual.slice(0, 60_000),
+        diffDaFase.slice(0, 60_000),
         '```',
         '',
         'Devolva os achados como uma lista, um por linha, começando com "- " seguido do marcador de nível (abaixo) e citando "arquivo:linha" quando houver um lugar exato para apontar. Sem achado nenhum, responda só "sem achados".',
@@ -3300,7 +3337,7 @@ export function criarFerramentasArquiteta(
             .enum(MODELOS)
             .optional()
             .describe(
-              'Modelo desta fase, só para SUBIR em relação ao que a régua mecânica sugeriria (item 8 da metodologia, G.28 §3 E9) — pedir um degrau abaixo é ignorado, com aviso no retorno. O padrão é calculado: haiku para fase só de documentação (.md/.txt) ou curta e de um arquivo só; sonnet no resto; a 2ª tentativa sobe um degrau sozinha. Use este campo só quando a instrução exige escolher entre abordagens que o plano não fechou (aí opus).'
+              'Modelo desta fase, só para SUBIR em relação ao que a régua mecânica sugeriria (item 8 da metodologia, G.28 §3 E9) — pedir um degrau abaixo é ignorado, com aviso no retorno. O padrão é calculado: haiku só para fase curta (menos de 400 caracteres) e de um arquivo só; sonnet no resto, documentação longa incluída; a 2ª tentativa sobe um degrau sozinha. Use este campo só quando a instrução exige escolher entre abordagens que o plano não fechou (aí opus).'
             )
         },
         async ({ numero, instrucao, modelo }) => {
@@ -3381,8 +3418,16 @@ export function criarFerramentasArquiteta(
             const avisoBarrado = relatoBarradoPeloHarness(r.resultado)
               ? '⚠ o executor foi barrado pelo harness antes de terminar (ferramenta negada) — julgue como falhou e reexecute; se repetir na tentativa 2, perguntar_ao_jean.\n\n'
               : ''
+            // G.25 §15 item 5 (rodada 4i, item b) — frase FIXA, não uma
+            // detecção do relato (não há como saber com confiança que o
+            // executor disse "já estava feito" sem reler prosa livre, e
+            // inventar aqui seria a mesma mentira que a §0.3.2 proíbe):
+            // sempre lembra que outras fases também podem ser marcadas
+            // `ja_existia` sem gastar um executor cada, para quando o
+            // relato desta fase disser isso.
             return texto(
-              `${avisoBarrado}${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)${resolvido.aviso}`
+              `${avisoBarrado}${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)${resolvido.aviso}\n\n` +
+                'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
             )
           } catch (err) {
             return erro(`Não consegui rodar a fase ${numero}: ${String(err)}`)
@@ -4306,11 +4351,18 @@ ${saida.value.resultado}`
           // relatou que a fase JÁ ESTAVA PRONTA antes de começar — não
           // dispensa a evidência (confirme com observar_projeto do mesmo
           // jeito), só muda como a fase conta no boletim final.
+          //
+          // G.25 §15 item 5 (rodada 4i, item b): pode ser usado SEM
+          // executar_fase — numa fase que nunca começou, com evidência
+          // colhida por observar_projeto (git log/git diff/o teste da fase,
+          // verde) ANTES desta chamada. Antes desta rodada a fase precisava
+          // estar em curso, e a arquiteta era obrigada a gastar um executor
+          // por fase só para ganhar o direito de dizer que não precisava.
           ja_existia: z
             .boolean()
             .optional()
             .describe(
-              'true quando o executor relatou (e você CONFIRMOU com evidência, não só no relato) que esta fase já estava pronta antes de começar — código de outra atividade, ou fora do ciclo. A fase ainda vai para "ok" com a evidência de sempre; o que muda é o boletim final, que conta ela como "já existia", não como entregue nesta atividade. Ausente/false é o caso comum: trabalho de verdade feito agora.'
+              'true quando você CONFIRMOU com evidência (não só relato) que esta fase já estava pronta antes de começar — código de outra atividade, ou fora do ciclo. Funciona nos dois casos: (1) o executor relatou isso NA fase em curso — confirme e marque "ok" do jeito de sempre; (2) a fase NUNCA foi executada — marque direto, SEM executar_fase, desde que a evidência venha de observar_projeto (git log/git diff/o teste da fase) rodado antes desta chamada. Nos dois casos a fase vai para "ok"; o boletim final conta ela como "já existia", não como entregue nesta atividade. Ausente/false é o caso comum: trabalho de verdade feito agora, com a fase em curso.'
             )
         },
         async ({ numero, resultado, evidencia, achados, ja_existia }) => {
