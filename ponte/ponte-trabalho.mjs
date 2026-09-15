@@ -40,6 +40,9 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, watch } from 'fs'
 import { execSync } from 'child_process'
 import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
+// G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
+// compartilhada com `ponte-arquiteta.mjs` (ver o comentário do módulo).
+import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
@@ -462,6 +465,15 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       ...(prompt ? { systemPrompt: prompt } : {}),
       permissionMode: 'default',
       canUseTool,
+      // G.25 §12 item 1 (rodada 4f) — o executor (e o revisor, que roda por
+      // este mesmo `main`, `somenteLeitura`) não tem subagente, agendamento
+      // nem outra sessão: o caso do "teste complexo" foi a fase 4 abrindo
+      // `Agent`, agendando `ScheduleWakeup` e chamando `ListAgents`, e dali
+      // em diante o SDK passou a negar as chamadas seguintes com uma
+      // mensagem genérica que não é a do envelope (ver `permissao-negada-
+      // pelo-sdk` mais abaixo). A Arquiteta já nega estas pelo nome
+      // (`ponte-arquiteta.mjs`, `subagentes`); aqui era a porta que faltava.
+      disallowedTools: FERRAMENTAS_DE_HARNESS,
       // G.22: só no modo destacado (onde há envelope aqui). O caminho local
       // continua perguntando à Mikoshi pelo `canUseTool`, como sempre.
       ...(decidirLocalmente ? { hooks: { PreToolUse: [{ hooks: [hookDoEnvelope()] }] } } : {}),
@@ -474,6 +486,14 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
   let resultadoTexto = ''
   let subtype = 'success'
 
+  // G.25 §12 item 1 (rodada 4f) — o nome de cada ferramenta pelo
+  // `tool_use_id`, até o `tool_result` correspondente chegar: o
+  // `tool_result` da API não carrega nome, só o id (mesmo padrão de
+  // `inicioDeFerramenta` em `ponte-arquiteta.mjs`, G.27 §6). É o que deixa
+  // `permissao-negada-pelo-sdk` (abaixo) dizer QUAL ferramenta foi negada,
+  // não só que alguma foi.
+  const nomePorToolUseId = new Map()
+
   for await (const msg of queryAtual) {
     if (msg.type === 'system' && msg.subtype === 'init') {
       sessionId = msg.session_id
@@ -482,13 +502,15 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
     } else if (msg.type === 'assistant') {
       for (const bloco of msg.message?.content ?? []) {
         if (bloco.type === 'text' && bloco.text) enviar({ event: 'texto', texto: bloco.text })
-        else if (bloco.type === 'tool_use')
+        else if (bloco.type === 'tool_use') {
+          nomePorToolUseId.set(bloco.id, bloco.name)
           enviar({
             event: 'ferramenta-inicio',
             toolUseId: bloco.id,
             nome: bloco.name,
             input: bloco.input
           })
+        }
       }
     } else if (msg.type === 'user') {
       // A saída real de cada ferramenta (Bash, Read, Edit) — sem isto, o
@@ -497,6 +519,27 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       for (const bloco of msg.message?.content ?? []) {
         if (bloco.type !== 'tool_result') continue
         const texto = textoDoResultado(bloco.content).trim()
+        const nomeDaFerramenta = nomePorToolUseId.get(bloco.tool_use_id) ?? null
+        nomePorToolUseId.delete(bloco.tool_use_id)
+        // G.25 §12 item 1 — o caso do "teste complexo": depois que o
+        // executor abriu ferramenta de harness (§12, `disallowedTools`
+        // acima deveria ter barrado ANTES, mas uma sessão retomada de antes
+        // desta mudança, ou um bug futuro na lista, não pode voltar a sumir
+        // do log), o SDK passou a negar as chamadas SEGUINTES com esta
+        // mensagem genérica — que não é a recusa do envelope
+        // ("Fora do envelope desta sessão…", `hookDoEnvelope`/`canUseTool`
+        // acima) e não gera `permissao-decidida`. Sem este evento, a negação
+        // simplesmente some do JSONL e a Arquiteta só vê "o executor parou".
+        if (
+          texto.startsWith("The user doesn't want to take this action") ||
+          texto.includes('STOP what you are doing')
+        ) {
+          enviar({
+            event: 'permissao-negada-pelo-sdk',
+            toolName: nomeDaFerramenta,
+            resumo: texto.slice(0, 300)
+          })
+        }
         if (texto) {
           enviar({
             event: 'ferramenta-fim',

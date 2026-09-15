@@ -1691,6 +1691,10 @@ export class TrabalhoService {
         'BatchMode=yes',
         join(local, 'ponte-trabalho.mjs'),
         join(local, 'ponte-arquiteta.mjs'),
+        // G.25 §12 item 1 (rodada 4f): a lista de ferramentas de harness
+        // negadas, compartilhada — `ponte-trabalho.mjs` E `ponte-arquiteta.mjs`
+        // a importam por caminho relativo, então tem que viajar com os dois.
+        join(local, 'ferramentas-negadas.mjs'),
         // O historiador (G.25 §8): a `ponte-arquiteta.mjs` importa por caminho relativo.
         join(local, 'historiador.mjs'),
         // G.28 E8/E6: o índice consultável e o juiz de trajetória — os dois

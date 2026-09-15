@@ -84,6 +84,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
+// G.25 §12 item 1 (rodada 4f) — `subagentes`, em ponte-arquiteta.mjs, passou
+// a ser esta lista inteira (antes era só `['Agent', 'Task']`); os testes que
+// conferem `disallowedTools` comparam contra ELA, não contra um número fixo.
+import { FERRAMENTAS_DE_HARNESS } from '../ponte/ferramentas-negadas.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
@@ -635,10 +639,9 @@ await verificar(
       `modo exec-plan é ciclo completo (nada muda em allowedTools), esperava 19, veio ${options.allowedTools.length}`
     )
     assert(
-      options.disallowedTools.length === 2 &&
-        options.disallowedTools.includes('Agent') &&
-        options.disallowedTools.includes('Task'),
-      `disallowedTools deveria ser só os subagentes (modo normal), veio ${JSON.stringify(options.disallowedTools)}`
+      options.disallowedTools.length === FERRAMENTAS_DE_HARNESS.length &&
+        FERRAMENTAS_DE_HARNESS.every((f) => options.disallowedTools.includes(f)),
+      `disallowedTools deveria ser só as ferramentas de harness (modo normal), veio ${JSON.stringify(options.disallowedTools)}`
     )
     assert(options.maxTurns === undefined, `maxTurns não deveria existir no exec-plan (sem teto, modo normal), veio ${options.maxTurns}`)
   }
@@ -667,10 +670,9 @@ await verificar(
       `mcpServers deveria ter só arquiteta, veio ${JSON.stringify(Object.keys(options.mcpServers))}`
     )
     assert(
-      options.disallowedTools.length === 2 &&
-        options.disallowedTools.includes('Agent') &&
-        options.disallowedTools.includes('Task'),
-      `disallowedTools deveria ser só os subagentes (igual a antes desta etapa), veio ${JSON.stringify(options.disallowedTools)}`
+      options.disallowedTools.length === FERRAMENTAS_DE_HARNESS.length &&
+        FERRAMENTAS_DE_HARNESS.every((f) => options.disallowedTools.includes(f)),
+      `disallowedTools deveria ser só as ferramentas de harness (igual a antes desta etapa, ampliada no G.25 §12), veio ${JSON.stringify(options.disallowedTools)}`
     )
     assert(!options.systemPrompt.includes('ACESSOS DESTE PROJETO'), 'sem ficha, systemPrompt não deveria ganhar o bloco de acessos')
   }

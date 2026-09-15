@@ -383,7 +383,7 @@ async function parteAmbienteCriaBranch() {
       ambiente: 'producao'
     })
     await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
     ok('a resposta confirma a branch criada', /Branch da atividade criada/.test(aprovado), aprovado.slice(0, 400))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
@@ -411,7 +411,7 @@ async function parteArvoreSujaRecusa() {
       ambiente: 'homologacao'
     })
     await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-    const recusa = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    const recusa = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
     ok('a recusa cita a árvore suja', /árvore do projeto tem mudança não commitada/.test(recusa), recusa.slice(0, 300))
     ok('a recusa mostra O QUE está sujo, não só que está', recusa.includes('sujeira.txt'), recusa)
 
@@ -431,7 +431,7 @@ async function parteSemAmbienteNaoMexeEmBranch() {
       objetivo: 'trabalho qualquer, sem ligação com ambiente'
     })
     await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
     ok('aprovou sem mencionar branch nenhuma', !/Branch da atividade criada/.test(aprovado), aprovado.slice(0, 300))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
@@ -471,7 +471,7 @@ async function parteBranchInformadaEUsadaTalQual() {
       branch: 'fix/edicao-cliente'
     })
     await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
     ok('a resposta confirma a branch pedida', aprovado.includes('fix/edicao-cliente'), aprovado.slice(0, 400))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
@@ -526,7 +526,7 @@ async function parteConvencaoSemBranchRecusaNaAprovacaoTambem() {
     ambientes.producao.convencaoBranch = 'feat/<slug> para funcionalidade, fix/<slug> para correção'
     writeFileSync(caminhoAmbientes, JSON.stringify(ambientes, null, 2), 'utf8')
 
-    const recusa = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    const recusa = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
     ok('aprovar_plano recusa citando a convenção', recusa.includes('feat/<slug> para funcionalidade'), recusa.slice(0, 400))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
@@ -546,7 +546,7 @@ async function parteSemConvencaoMantemMikoshi() {
       ambiente: 'homologacao'
     })
     await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
     ok('a resposta confirma a branch criada', /Branch da atividade criada/.test(aprovado), aprovado.slice(0, 400))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])

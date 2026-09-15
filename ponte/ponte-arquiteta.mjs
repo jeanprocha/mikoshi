@@ -41,6 +41,9 @@ import { iniciarHistoriador } from './historiador.mjs'
 // no MESMO molde do historiador acima (erro nunca derruba esta ponte).
 import { abrirIndice, projetarEvento } from './indice.mjs'
 import { criarOuvinteDoJuiz, iniciarJuiz } from './juiz.mjs'
+// G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
+// compartilhada com `ponte-trabalho.mjs` (ver o comentário do módulo).
+import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
 
 /**
  * G.15 (g), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: até aqui os arquivos
@@ -1531,14 +1534,20 @@ export async function main({
   // sempre, do mesmo jeito que antes desta etapa.
   const permitidas = [...ferramentasPermitidas(modo, ehGeral), ...(planoAcessos ? planoAcessos.permitidas : [])]
 
-  // As embutidas que abrem SUBAGENTE, negadas pelo nome (§6.7).
+  // As embutidas de HARNESS (subagente, agendamento, outra sessão/canal),
+  // negadas pelo nome (§6.7).
   //
   // `Agent` é o nome atual; `Task` é o antigo, e os dois continuam vivos ao
   // mesmo tempo — a CLI ainda lista `Task` no `system:init` e o modelo emite
   // `Agent` no `tool_use`. É exatamente nessa costura que o buraco aparecia:
   // `allowedTools`/`canUseTool` não casavam com a chamada, e o `Agent` passava
-  // sem que o `canUseTool` fosse sequer consultado. Por isso os DOIS nomes.
-  const subagentes = ['Agent', 'Task']
+  // sem que o `canUseTool` fosse sequer consultado. Por isso os DOIS nomes —
+  // e, desde o G.25 §12 (rodada 4f), o resto da lista compartilhada com
+  // `ponte-trabalho.mjs` (`ferramentas-negadas.mjs`): aqui é cinto além do
+  // suspensório (`tools: []`, abaixo, já esvazia as embutidas), mas manter as
+  // duas listas divergindo foi exatamente o que deixou o executor sem essa
+  // proteção.
+  const subagentes = FERRAMENTAS_DE_HARNESS
 
   // `allowedTools` é a primeira porta; esta é a segunda, e existe porque a
   // §5.4.1 item 4 mostrou que o SDK libera comandos triviais sem consultar o

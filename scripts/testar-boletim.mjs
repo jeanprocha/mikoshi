@@ -634,7 +634,7 @@ console.log('\n10. marcar_fase com ja_existia (G.25 §10 item 9) — origem grav
     await lab.chamar('aprovar_plano', {
       resumo: 'Duas fases: uma nova, uma que o executor disse já estar pronta.',
       decisoes: 'nada',
-      fraseParaOJean: 'Plano pronto.'
+      fraseParaOJean: 'O plano das duas fases está pronto.'
     })
 
     await lab.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
@@ -672,6 +672,49 @@ console.log('\n10. marcar_fase com ja_existia (G.25 §10 item 9) — origem grav
     ok(
       avisoDeConclusao?.boletim?.doPlano?.startsWith('2 fase(s) aprovada(s)'),
       `doPlano continua contando as 2 fases como aprovadas do plano (a régua de "já existia" não some com elas), veio "${avisoDeConclusao?.boletim?.doPlano}"`
+    )
+  } finally {
+    lab.limpar()
+  }
+}
+
+// =============================================================================
+console.log(
+  '\n11. G.25 §12 item 3 — fraseParaOJean acima do limite responde em português (o handler valida, não só o schema)'
+)
+// =============================================================================
+{
+  // Mesmo molde da seção 8 (`laboratorioComAviso`): chama o handler
+  // registrado direto, sem passar pelo validador zod do SDK MCP — a amostra
+  // do "teste complexo" (G.25 §12, docs/G25-LENTIDAO-DA-ARQUITETA.md §12)
+  // mostrou que aquela camada ANTES do handler nem sempre entrega a
+  // mensagem reparadora (`"code": "too_big"` cru chegou ao modelo mesmo com
+  // `mensagemCampo` plantada nos checks — rodada 4d). Este teste prova que,
+  // com a validação DENTRO do handler (`validarTetos`/`problemaFraseParaOJean`,
+  // arquiteta.ts), a mensagem em português chega de qualquer jeito — a prova
+  // não depende de qual camada intercepta antes.
+  const lab = laboratorioComAviso('frase-grande')
+  try {
+    await lab.chamar('iniciar_atividade', {
+      titulo: 'Atividade qualquer',
+      objetivo: 'Só para exercitar a validação de fraseParaOJean, sem trabalho de verdade.'
+    })
+    const fraseDe300 = 'x'.repeat(300)
+    const resposta = await lab.chamar('cancelar_atividade', {
+      motivo: 'Motivo de cancelamento qualquer, com tamanho suficiente para passar na trava.',
+      fraseParaOJean: fraseDe300
+    })
+    ok(
+      resposta.includes('"fraseParaOJean" com 300 caracteres; o limite é 240'),
+      `a recusa deveria citar o campo e os dois tamanhos, em português, veio "${resposta.slice(0, 200)}"`
+    )
+    ok(
+      resposta.includes('é a frase FALADA em voz alta'),
+      `a recusa deveria trazer o "como consertar" de fraseParaOJean, veio "${resposta.slice(0, 200)}"`
+    )
+    ok(
+      !resposta.includes('"code"') && !resposta.includes('too_big') && !resposta.includes('"maximum"'),
+      `a recusa NÃO deveria ser o JSON cru do validador MCP, veio "${resposta.slice(0, 200)}"`
     )
   } finally {
     lab.limpar()

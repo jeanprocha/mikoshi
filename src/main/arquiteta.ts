@@ -350,36 +350,93 @@ function recusaDeMinimo(
 }
 
 /**
+ * G.25 §12 item 3 (rodada 4f, docs/G25-LENTIDAO-DA-ARQUITETA.md §12) — a
+ * amostra do "teste complexo" provou que `cancelar_atividade` com
+ * `fraseParaOJean` acima de 240 caracteres AINDA devolvia o JSON cru do
+ * validador do SDK MCP (`"code": "too_big", "maximum": 240`), apesar de a
+ * rodada 4d já ter plantado `mensagemCampo` em todo check `.max()`/`.min()`
+ * (`ferramentaEstrita.ts`, `aplicarChecksDeLimite`) — aquela correção
+ * funcionou na medição de 09:29 e falhou de novo às 21:23, no mesmo campo.
+ * A causa exata (qual camada ignora o `.error()` do check, e quando) deixou
+ * de importar: nenhuma validação ANTES do handler é confiável para entregar
+ * a mensagem reparadora ao modelo, porque pelo menos uma camada entre o
+ * modelo e o handler (o `@modelcontextprotocol/sdk` do lado de quem chama)
+ * pode formatar o erro sozinha, sem ler `issue.message`.
+ *
+ * A ÚNICA validação garantida de chegar ao modelo como TEXTO LEGÍVEL é a que
+ * roda DENTRO do handler, depois que o parse (com um teto folgado, só de
+ * segurança) já passou — porque aí a resposta é um `erro(...)` normal desta
+ * ferramenta, não uma falha de schema. `validarTetos` é o jeito de fazer
+ * isto sem repetir a checagem em cada handler: um objeto `{ campo: [minimo,
+ * maximo] }` (com mensagens PRÓPRIAS opcionais nas duas pontas, quando o
+ * genérico não basta), chamado no topo do handler, devolvendo a MESMA
+ * mensagem que `recusaDeLimite`/`recusaDeMinimo` já formatam — só que como
+ * texto normal, não como erro de schema.
+ */
+function validarTetos(
+  input: Record<string, unknown>,
+  tetos: Record<string, readonly [minimo: number, maximo: number, comoConsertarMin?: string, comoConsertarMax?: string]>
+): string | null {
+  for (const [campo, config] of Object.entries(tetos)) {
+    const [minimo, maximo, comoConsertarMin, comoConsertarMax] = config
+    const valor = input[campo]
+    // Campo ausente/opcional não preenchido, ou de outro tipo (o zod já
+    // barrou tipo errado antes de chegar aqui) — nada para medir.
+    if (typeof valor !== 'string') continue
+    if (valor.length < minimo) {
+      return recusaDeMinimo(
+        campo,
+        minimo,
+        comoConsertarMin ?? 'complete esse campo e chame de novo com os outros iguais.'
+      ).error({ input: valor })
+    }
+    // `maximo: Infinity` é "sem teto" — só o piso importa para este campo.
+    if (Number.isFinite(maximo) && valor.length > maximo) {
+      return recusaDeLimite(
+        campo,
+        maximo,
+        comoConsertarMax ?? 'encurte esse campo e chame de novo com os outros iguais.'
+      ).error({ input: valor })
+    }
+  }
+  return null
+}
+
+/**
  * O campo `fraseParaOJean`, repetido IGUAL em quatro ferramentas
  * (`aprovar_plano`, `perguntar_ao_jean`, `concluir_atividade`,
  * `cancelar_atividade`) — mesmo texto único de sempre (ver
- * `DESCRICAO_FRASE_PARA_O_JEAN`), agora com as DUAS pontas (min/max)
- * reparadoras: G.25 §8 alavanca 5, provável causa mais direta das recusas
- * silenciosas de `concluir_atividade` em 2026-09-13 — 240 é um teto apertado
- * para "uma ou duas frases" e fácil de estourar escrevendo em prosa, e sem
- * mensagem própria a recusa chegava como erro genérico de zod, sem dizer
- * qual campo, antes mesmo do handler rodar (ver o comentário de
- * `recusaDeLimite`).
+ * `DESCRICAO_FRASE_PARA_O_JEAN`). G.25 §12 item 3: o schema NÃO valida mais
+ * min/max (ver o comentário de `validarTetos`, acima) — só um teto MUITO
+ * alto, de segurança (nunca deveria disparar num uso normal; se disparar, a
+ * mensagem genérica do SDK é um mal menor aceito). O min(15)/max(240) de
+ * verdade agora é `problemaFraseParaOJean`, chamado no topo de cada handler.
  */
 const campoFraseParaOJean = z
   .string()
-  .min(
-    15,
-    recusaDeMinimo(
-      'fraseParaOJean',
-      15,
-      'curta demais para o Jean entender o que está acontecendo — escreva uma frase completa.'
-    )
-  )
-  .max(
-    240,
-    recusaDeLimite(
-      'fraseParaOJean',
-      240,
-      'é a frase FALADA em voz alta, não o resumo — encurte para uma ou duas frases.'
-    )
-  )
+  .max(20_000, recusaDeLimite('fraseParaOJean', 20_000, 'isso é grande demais até para um teto de segurança — releia o que você quis mandar.'))
   .describe(DESCRICAO_FRASE_PARA_O_JEAN)
+
+/**
+ * O min(15)/max(240) de `fraseParaOJean`, de verdade — chamado no topo das
+ * quatro ferramentas que a usam (ver o comentário de `campoFraseParaOJean`).
+ * Função própria, e não uma chamada direta a `validarTetos` em cada
+ * handler, para as QUATRO chamadas nunca divergirem na mensagem (a mesma
+ * razão de `DESCRICAO_FRASE_PARA_O_JEAN` ser um texto único).
+ */
+function problemaFraseParaOJean(fraseParaOJean: string): string | null {
+  return validarTetos(
+    { fraseParaOJean },
+    {
+      fraseParaOJean: [
+        15,
+        240,
+        'curta demais para o Jean entender o que está acontecendo — escreva uma frase completa.',
+        'é a frase FALADA em voz alta, não o resumo — encurte para uma ou duas frases.'
+      ]
+    }
+  )
+}
 
 export type Pergunta = {
   /** `gate-plano` é o ok do Jean sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
@@ -1007,6 +1064,34 @@ function observar(pasta: string, comando: string, timeoutMs: number = OBSERVAR_T
 function extrairComandoDeTeste(teste: string, extras: readonly string[]): string | null {
   const candidatos = [...teste.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())
   return candidatos.find((c) => c && ehComandoDeTeste(c, extras)) ?? null
+}
+
+/**
+ * G.25 §12 (rodada 4f) — o caso do "teste complexo": o executor da fase 4
+ * abriu subagente, agendou despertar e chamou `ListAgents` (ferramentas de
+ * harness que um executor não deveria ter — corrigido no item 1, `ponte/
+ * ponte-trabalho.mjs`), e a partir dali o SDK passou a negar as chamadas
+ * dele com a mensagem GENÉRICA "The user doesn't want to take this action
+ * right now. STOP…" — que não é a recusa do envelope (essa vem com "Fora do
+ * envelope desta sessão…" e já é clara) e não deixa rastro em
+ * `permissao-decidida`. O executor relatou "Parei — o sistema indicou que a
+ * ação não deve prosseguir" e a fase terminou sem editar nada; a Arquiteta
+ * chamou `executar_fase` de novo e só viu "a fase já está em curso", sem
+ * saber que o executor tinha sido barrado.
+ *
+ * Esta função lê o RELATO que `rodarExecutor` devolveu (não os eventos brutos
+ * — aqueles já viraram texto por essa altura) atrás dos sinais desse
+ * travamento, para `executar_fase` diagnosticar de cara em vez de a
+ * Arquiteta descobrir turno por turno.
+ */
+function relatoBarradoPeloHarness(resultado: string): boolean {
+  const sinais = [
+    'Parei —',
+    'não deve prosseguir',
+    'blocked by user action',
+    "doesn't want to take this action"
+  ]
+  return sinais.some((sinal) => resultado.includes(sinal))
 }
 
 /**
@@ -2687,35 +2772,20 @@ export function criarFerramentasArquiteta(
         'acrescentar_fase',
         'ACRESCENTA fase(s) a um plano JÁ APROVADO, sem tocar no que já rodou — use quando o teste de uma fase revelar trabalho que serve ao MESMO objetivo desta atividade (docs/G8 §6.4). Não substitui nada: as fases concluídas mantêm número, nome, estado e evidência, e nenhuma entrada aqui consegue apagá-las. Se o que apareceu serve a OUTRO objetivo, não force aqui — é registrar_sub_atividade. Para reescrever um plano que ainda não foi aprovado, é definir_fases. Mesma regra de "atende" de definir_fases (G.28 §3 E5): obrigatório quando a SPEC tem critérios numerados.',
         {
+          // G.25 §12 item 3 — `instrucao`/`teste` (aninhados em `fases[]`) e
+          // `motivo` sem `.min()`/`.max()` no schema (ver `validarTetos`); o
+          // handler valida cada item de `fases` e o `motivo` de fora.
           fases: z
             .array(
               z.object({
                 nome: z.string().min(2).describe('Nome curto da fase nova.'),
                 instrucao: z
                   .string()
-                  .min(10)
-                  .max(
-                    LIMITE_INSTRUCAO_FASE,
-                    recusaDeLimite(
-                      'fases[].instrucao',
-                      LIMITE_INSTRUCAO_FASE,
-                      'a instrução é o QUE fazer e COMO entregar, não uma explicação — corte para o essencial, e o porquê vai em "motivo".'
-                    )
-                  )
                   .describe(
                     `Instrução completa e atômica para o executor — o QUE fazer e COMO entregar, até ${LIMITE_INSTRUCAO_FASE} caracteres.`
                   ),
                 teste: z
                   .string()
-                  .min(10)
-                  .max(
-                    LIMITE_TESTE_FASE,
-                    recusaDeLimite(
-                      'fases[].teste',
-                      LIMITE_TESTE_FASE,
-                      'o teste é o comando (entre crases) e o critério de passou/falhou, não prosa — resuma.'
-                    )
-                  )
                   .describe(
                     `COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou, até ${LIMITE_TESTE_FASE} caracteres. Escreva o comando ENTRE CRASES (ex.: \`node testar.mjs\`) — executar_fase roda esse comando sozinha ao fim da fase e devolve a saída junto com o relato do executor.`
                   ),
@@ -2735,15 +2805,6 @@ export function criarFerramentasArquiteta(
             .min(1),
           motivo: z
             .string()
-            .min(10)
-            .max(
-              LIMITE_MOTIVO_FASE,
-              recusaDeLimite(
-                'motivo',
-                LIMITE_MOTIVO_FASE,
-                'diga em uma ou duas frases por que é o mesmo objetivo — não é uma redação sobre o achado.'
-              )
-            )
             .describe(
               `Por que isto é o MESMO objetivo da atividade (e não outra atividade), e o que no teste da fase anterior revelou a necessidade — até ${LIMITE_MOTIVO_FASE} caracteres. Vai para o PLAN.md — é o critério da §6.4 ficando escrito, curto.`
             ),
@@ -2763,6 +2824,42 @@ export function criarFerramentasArquiteta(
             )
         },
         async ({ fases, motivo, depois_da, revisao }) => {
+          // G.25 §12 item 3 — teto/piso de verdade, no handler (ver
+          // `validarTetos`). `fases` é ARRAY: cada item passa pela mesma
+          // checagem, e a mensagem cita a posição para a arquiteta saber
+          // qual das fases errou.
+          for (const [i, fase] of fases.entries()) {
+            const problemaFase = validarTetos(
+              { instrucao: fase.instrucao, teste: fase.teste },
+              {
+                instrucao: [
+                  10,
+                  LIMITE_INSTRUCAO_FASE,
+                  'curta demais — o QUE fazer e COMO entregar.',
+                  'a instrução é o QUE fazer e COMO entregar, não uma explicação — corte para o essencial, e o porquê vai em "motivo".'
+                ],
+                teste: [
+                  10,
+                  LIMITE_TESTE_FASE,
+                  'curto demais — como saber que a fase passou?',
+                  'o teste é o comando (entre crases) e o critério de passou/falhou, não prosa — resuma.'
+                ]
+              }
+            )
+            if (problemaFase) return erro(`fases[${i}].${problemaFase}`)
+          }
+          const problemaMotivo = validarTetos(
+            { motivo },
+            {
+              motivo: [
+                10,
+                LIMITE_MOTIVO_FASE,
+                'diga por que isto é o mesmo objetivo — não é "nada" ou uma palavra só.',
+                'diga em uma ou duas frases por que é o mesmo objetivo — não é uma redação sobre o achado.'
+              ]
+            }
+          )
+          if (problemaMotivo) return erro(problemaMotivo)
           const r = atividades.acrescentarFases(fases, motivo, depois_da, revisao)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
@@ -2819,21 +2916,40 @@ export function criarFerramentasArquiteta(
         'aprovar_plano',
         'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato.',
         {
+          // G.25 §12 item 3 — sem `.min()` no schema (ver `validarTetos`); o
+          // piso de verdade é checado no topo do handler.
           resumo: z
             .string()
-            .min(20)
             .describe(
               'O plano apresentado ao Jean, em português e por extenso: as fases, o que cada uma entrega, o teste de cada uma, e o que a atividade vai precisar além do chão de permissão (§5.3). É isto que ele lê para decidir.'
             ),
           decisoes: z
             .string()
-            .min(3)
             .describe(
               'O que você decidiu SOZINHA — e é a pergunta mais importante deste gate. O que escolheu sem ele ter pedido (uma tecnologia, um recorte, um arquivo a mais ou a menos), o que interpretou de um pedido ambíguo, e principalmente o que você TIROU do método (pular o review, não testar algo, juntar duas fases). "Nada" é resposta legítima quando o plano é literalmente o que ele pediu. O que não pode é ele aprovar sem saber o que você resolveu por conta própria.'
             ),
           fraseParaOJean: campoFraseParaOJean
         },
         async ({ resumo, decisoes, fraseParaOJean }) => {
+          // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
+          const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
+          if (problemaFrase) return erro(problemaFrase)
+          const problema = validarTetos(
+            { resumo, decisoes },
+            {
+              resumo: [
+                20,
+                Infinity,
+                'curto demais para o Jean decidir — descreva as fases, o que cada uma entrega e o teste de cada uma.'
+              ],
+              decisoes: [
+                3,
+                Infinity,
+                'muito curto — diga "nada" por extenso se o plano é literalmente o que ele pediu, ou o que você decidiu sozinha.'
+              ]
+            }
+          )
+          if (problema) return erro(problema)
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           if (a.estado !== 'aguardando-ok') {
@@ -2884,9 +3000,13 @@ export function criarFerramentasArquiteta(
         'perguntar_ao_jean',
         'Faz uma pergunta ao Jean e ESPERA a resposta. Use quando faltar uma decisão que é dele — uma ambiguidade da SPEC, uma escolha de produto, uma confirmação que nenhuma evidência do repositório responde. A chamada fica parada até ele responder; se ele estiver com a Mikoshi fechada, a pergunta aparece quando ele voltar. Não use para o ok do plano (isso é aprovar_plano) nem para o que você mesma pode descobrir com observar_projeto. Ele vai ver um CARTÃO de decisão no chat — a pergunta em prosa, as "opcoes" (se você as escreveu) como botões, a "recomendacao" marcada, e um campo "outro" para ele escrever livre. G.17 §A: sempre que a dúvida tiver caminhos claros, dê as opções e recomende uma — poupa ele de digitar a resposta óbvia.',
         {
+          // G.25 §12 item 3 — sem `.min()` no schema (ver `validarTetos`); o
+          // piso de verdade é checado no topo do handler. `opcoes`/`rotulo`/
+          // `porque`/`recomendacao` ficam de fora desta etapa: são campos
+          // curtos, de teto baixo por natureza (botão, legenda), fora da
+          // lista de campos do G.25 §12 item 3.
           pergunta: z
             .string()
-            .min(10)
             .describe(
               'A pergunta, em português, com o contexto mínimo para ele responder sem abrir nada. Se a dúvida tiver caminhos claros, prefira descrevê-los em "opcoes" (vira botão) em vez de listá-los aqui dentro do texto.'
             ),
@@ -2922,6 +3042,14 @@ export function criarFerramentasArquiteta(
           fraseParaOJean: campoFraseParaOJean
         },
         async ({ pergunta, opcoes, recomendacao, fraseParaOJean }) => {
+          // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
+          const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
+          if (problemaFrase) return erro(problemaFrase)
+          const problemaPergunta = validarTetos(
+            { pergunta },
+            { pergunta: [10, Infinity, 'curta demais — dê o contexto mínimo para ele responder sem abrir nada.'] }
+          )
+          if (problemaPergunta) return erro(problemaPergunta)
           // G.17 §A: a recomendação PRECISA apontar para um rótulo de verdade —
           // sem isto o cartão marcaria "recomendada" uma opção que não existe,
           // e o Jean veria um botão em destaque que não bate com texto nenhum.
@@ -3063,8 +3191,15 @@ export function criarFerramentasArquiteta(
                 '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
             }
 
+            // G.25 §12 item 2 — o aviso vai NO TOPO, antes do relato: é o que
+            // muda o julgamento (evidência a favor de "falhou", não "o
+            // executor disse que não deu"), e no fim da mensagem ele se perde
+            // entre a saída do teste.
+            const avisoBarrado = relatoBarradoPeloHarness(r.resultado)
+              ? '⚠ o executor foi barrado pelo harness antes de terminar (ferramenta negada) — julgue como falhou e reexecute; se repetir na tentativa 2, perguntar_ao_jean.\n\n'
+              : ''
             return texto(
-              `${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)${resolvido.aviso}`
+              `${avisoBarrado}${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)${resolvido.aviso}`
             )
           } catch (err) {
             return erro(`Não consegui rodar a fase ${numero}: ${String(err)}`)
@@ -3117,8 +3252,12 @@ export function criarFerramentasArquiteta(
           // diagnóstico sairia errado.
           const sujo = git(opts.projeto.pasta, ['status', '--porcelain'])
           if (sujo.ok && sujo.saida) {
+            // G.25 §12 item 4 (rodada 4f) — antes só dizia "resolva isso
+            // antes", sem dizer COMO: o caminho é `consolidar`, não uma
+            // fase inteira só para um `git commit` (alavanca 3, item 6 da
+            // metodologia) — ver o mesmo parágrafo em `ponte/metodologia.md`.
             return erro(
-              `a árvore do projeto tem mudança não commitada:\n${sujo.saida}\n\nParalelo funde branches, e fundir sobre árvore suja falha por motivo alheio ao trabalho. Resolva isso antes — uma fase serial, ou consolide o que está pendente.`
+              `a árvore do projeto tem mudança não commitada:\n${sujo.saida}\n\nParalelo funde branches, e fundir sobre árvore suja falha por motivo alheio ao trabalho. Chame consolidar com as fases já ok (ex.: "fases 1–3: domínio das etiquetas") e tente de novo — paralelo exige árvore limpa.`
             )
           }
           const cabeca = git(opts.projeto.pasta, ['rev-parse', 'HEAD'])
@@ -3884,17 +4023,9 @@ ${saida.value.resultado}`
         {
           numero: z.number().int().min(1).describe('Número da fase.'),
           resultado: z.enum(['ok', 'falhou']).describe('Seu veredito sobre a evidência.'),
+          // G.25 §12 item 3 — sem `.min()`/`.max()` no schema (ver `validarTetos`).
           evidencia: z
             .string()
-            .min(1)
-            .max(
-              LIMITE_VEREDITO_FASE,
-              recusaDeLimite(
-                'veredito',
-                LIMITE_VEREDITO_FASE,
-                'resuma em uma linha e ponha o resto em `<pasta-da-atividade>/evidencia-fase<N>.txt` com registrar_evidencia.'
-              )
-            )
             .describe(
               `Uma linha (até ${LIMITE_VEREDITO_FASE} caracteres) com o comando e o que ele deu — ex.: "git diff --stat: 2 arquivos, +14/-3, bate com o previsto" ou "node testar.mjs saiu 0, 12/12 — ver evidencia-fase<N>.txt". Para a saída CRUA e longa, grave-a antes com registrar_evidencia e cite o nome do arquivo aqui.`
             ),
@@ -3916,6 +4047,19 @@ ${saida.value.resultado}`
             )
         },
         async ({ numero, resultado, evidencia, achados, ja_existia }) => {
+          // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
+          const problema = validarTetos(
+            { evidencia },
+            {
+              evidencia: [
+                1,
+                LIMITE_VEREDITO_FASE,
+                undefined,
+                'resuma em uma linha e ponha o resto em `<pasta-da-atividade>/evidencia-fase<N>.txt` com registrar_evidencia.'
+              ]
+            }
+          )
+          if (problema) return erro(problema)
           const r = atividades.marcarFase(numero, resultado, evidencia, achados, ja_existia)
           // G.25 §7 (R4c): SEM await — a fase fechou "ok" de verdade
           // (`r.ok`), e é isso que dispara o review parcial em segundo
@@ -3947,30 +4091,16 @@ ${saida.value.resultado}`
         'concluir_atividade',
         `Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog. G.25 §8: "nao_confirmado" é campo SECUNDÁRIO — se vier vazio, a ferramenta aceita mesmo assim e grava "nada" (com um aviso na resposta), em vez de recusar; "resultado" e "consolidacao" continuam exigidos, porque são o que o Jean lê para saber o que foi entregue.`,
         {
+          // G.25 §12 item 3 — `resultado`/`consolidacao` sem `.min()`/`.max()`
+          // no schema (ver `validarTetos`); o teto/piso de verdade é checado
+          // no topo do handler.
           resultado: z
             .string()
-            .min(10, recusaDeMinimo('resultado', 10, 'diga em pelo menos uma frase o que foi entregue.'))
-            .max(
-              LIMITE_RESULTADO_CONCLUSAO,
-              recusaDeLimite(
-                'resultado',
-                LIMITE_RESULTADO_CONCLUSAO,
-                'resuma o essencial — o detalhe fica no historico.md/REVIEW.md, que já foram escritos.'
-              )
-            )
             .describe(
               `Resumo final honesto da atividade, redigido por você — até ${LIMITE_RESULTADO_CONCLUSAO} caracteres. O detalhe já está no historico.md e no REVIEW.md; aqui é o resumo que o Jean lê primeiro.`
             ),
           consolidacao: z
             .string()
-            .min(
-              1,
-              recusaDeMinimo(
-                'consolidacao',
-                1,
-                'diga o que foi commitado (branch e mensagem) ou por que NÃO havia o que commitar — "nada a commitar porque X" é resposta legítima, silêncio não é.'
-              )
-            )
             .describe(
               'O que aconteceu na consolidação (item 6): o commit é feito por `consolidar`, não por você digitando `git commit` numa fase — aqui é só o RELATO: o que você commitou (branch e mensagem, ou o hash que `consolidar` devolveu), ou por que NÃO havia o que commitar (nada versionável mudou, o arquivo está ignorado pelo git, o projeto não usa git, o Jean pediu para não commitar). Diga também se rodou a suíte/verify e o que ela deu. A PUBLICAÇÃO da branch da atividade (`git push`) acontece sozinha ao chamar esta ferramenta — não descreva isso aqui, o resultado dela vai anexado à sua resposta. O que continua sendo só do Jean é o merge em master/develop: isso não entra aqui.'
             ),
@@ -4037,6 +4167,33 @@ ${saida.value.resultado}`
           // a arquiteta considerou "nada a dizer" e deixou em branco). Os dois
           // ganharam mensagem reparadora acima; `nao_confirmado` também ganhou
           // aceitar-com-aviso, por ser o secundário dos dois.
+          //
+          // G.25 §12 item 3 — a amostra do "teste complexo" (2026-09-14)
+          // provou que a mensagem reparadora do SCHEMA (parágrafo acima)
+          // ainda não é garantia: `cancelar_atividade` com `fraseParaOJean`
+          // acima de 240 voltou a devolver o JSON cru do validador. `resultado`/
+          // `consolidacao`/`fraseParaOJean` não validam mais tamanho no
+          // schema (ver `campoFraseParaOJean`/`validarTetos`) — só aqui,
+          // depois que a chamada já chegou ao handler.
+          const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
+          if (problemaFrase) return erro(problemaFrase)
+          const problema = validarTetos(
+            { resultado, consolidacao },
+            {
+              resultado: [
+                10,
+                LIMITE_RESULTADO_CONCLUSAO,
+                'diga em pelo menos uma frase o que foi entregue.',
+                'resuma o essencial — o detalhe fica no historico.md/REVIEW.md, que já foram escritos.'
+              ],
+              consolidacao: [
+                1,
+                Infinity,
+                'diga o que foi commitado (branch e mensagem) ou por que NÃO havia o que commitar — "nada a commitar porque X" é resposta legítima, silêncio não é.'
+              ]
+            }
+          )
+          if (problema) return erro(problema)
           const naoConfirmadoTrim = (nao_confirmado ?? '').trim()
           const naoConfirmadoVeioVazio = !naoConfirmadoTrim
           const naoConfirmadoFinal = naoConfirmadoVeioVazio ? 'nada' : naoConfirmadoTrim
@@ -4216,17 +4373,30 @@ ${saida.value.resultado}`
         'cancelar_atividade',
         'Encerra a atividade ativa SEM concluir — use quando o Jean desistir ou redirecionar para outra coisa. A história do que foi tentado fica registrada, não é apagada.',
         {
-          motivo: z
-            .string()
-            .min(3, recusaDeMinimo('motivo', 3, 'diga em poucas palavras por que foi cancelada.'))
-            .max(
-              LIMITE_RESULTADO_CONCLUSAO,
-              recusaDeLimite('motivo', LIMITE_RESULTADO_CONCLUSAO, 'resuma — o detalhe já está no historico.md.')
-            )
-            .describe(`Por que foi cancelada — até ${LIMITE_RESULTADO_CONCLUSAO} caracteres.`),
+          // G.25 §12 item 3 — sem `.min()`/`.max()` no schema (ver
+          // `validarTetos`): foi ESTA ferramenta, com `fraseParaOJean` acima
+          // de 240, que devolveu o JSON cru do validador MCP na amostra do
+          // "teste complexo" (2026-09-14), mesmo depois da correção da 4d em
+          // `ferramentaEstrita.ts`.
+          motivo: z.string().describe(`Por que foi cancelada — até ${LIMITE_RESULTADO_CONCLUSAO} caracteres.`),
           fraseParaOJean: campoFraseParaOJean
         },
         async ({ motivo, fraseParaOJean }) => {
+          // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
+          const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
+          if (problemaFrase) return erro(problemaFrase)
+          const problema = validarTetos(
+            { motivo },
+            {
+              motivo: [
+                3,
+                LIMITE_RESULTADO_CONCLUSAO,
+                'diga em poucas palavras por que foi cancelada.',
+                'resuma — o detalhe já está no historico.md.'
+              ]
+            }
+          )
+          if (problema) return erro(problema)
           const a = atividades.obterAtiva()
           // G.24 A3: mesmo espelho de `concluir_atividade` — cancelar também
           // gasta condução, e o registro (e o aviso) precisam do número

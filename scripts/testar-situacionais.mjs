@@ -370,7 +370,7 @@ async function parteGateRecusa() {
     try {
       await lab.chamar('iniciar_atividade', { titulo: 'Tarefa simples', objetivo: 'fazer algo direto' })
       await lab.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-      const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano simples', decisoes: 'nada' })
+      const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano simples, sem nada de especial', decisoes: 'nada' })
       ok('3a. aprovação de primeira não anexa a sentinela', !aprovado.includes(s), aprovado)
     } finally {
       lab.limpar()
@@ -389,13 +389,13 @@ async function parteGateRecusa() {
       await lab.chamar('iniciar_atividade', { titulo: 'Tarefa discutida', objetivo: 'algo que o Jean vai questionar' })
       await lab.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
 
-      const primeiraRecusa = await lab.chamar('aprovar_plano', { resumo: 'plano v1', decisoes: 'nada' })
+      const primeiraRecusa = await lab.chamar('aprovar_plano', { resumo: 'plano v1, primeira versão apresentada', decisoes: 'nada' })
       ok('3b. a primeira recusa anexa a sentinela', primeiraRecusa.includes(s), primeiraRecusa)
 
-      const segundaRecusa = await lab.chamar('aprovar_plano', { resumo: 'plano v2', decisoes: 'nada' })
+      const segundaRecusa = await lab.chamar('aprovar_plano', { resumo: 'plano v2, segunda versão apresentada', decisoes: 'nada' })
       ok('3b. a segunda recusa NÃO repete (mesma atividade, já avisada)', !segundaRecusa.includes(s), segundaRecusa)
 
-      const aprovacaoFinal = await lab.chamar('aprovar_plano', { resumo: 'plano v3', decisoes: 'nada' })
+      const aprovacaoFinal = await lab.chamar('aprovar_plano', { resumo: 'plano v3, terceira versão apresentada', decisoes: 'nada' })
       ok('3b. a aprovação final também não carrega a sentinela', !aprovacaoFinal.includes(s), aprovacaoFinal)
     } finally {
       lab.limpar()
@@ -483,7 +483,7 @@ async function parteConsolidacaoPendencia() {
         ambiente: 'producao'
       })
       await labSemCommit.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-      await labSemCommit.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+      await labSemCommit.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labSemCommit.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
       await labSemCommit.chamar('observar_projeto', { comando: 'git status --short' })
       await labSemCommit.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'nada a fazer mesmo, é teste seco', achados: 'nada' })
@@ -507,7 +507,7 @@ async function parteConsolidacaoPendencia() {
         ambiente: 'producao'
       })
       await labComCommit.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-      await labComCommit.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+      await labComCommit.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labComCommit.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
       // Simula o trabalho real de uma fase: um commit de verdade em cima da
       // branch da atividade (a sessão do executor é stub, então isto é feito
@@ -540,7 +540,7 @@ async function parteConsolidacaoPendencia() {
     try {
       await labLimpo.chamar('iniciar_atividade', { titulo: 'Tarefa comum limpa', objetivo: 'trabalho qualquer, sem ambiente' })
       await labLimpo.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-      await labLimpo.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+      await labLimpo.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labLimpo.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
       await labLimpo.chamar('observar_projeto', { comando: 'git status --short' })
       await labLimpo.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'nada mudou, é teste seco', achados: 'nada' })
@@ -560,7 +560,7 @@ async function parteConsolidacaoPendencia() {
     try {
       await labSujo.chamar('iniciar_atividade', { titulo: 'Tarefa comum suja', objetivo: 'trabalho qualquer, sem ambiente' })
       await labSujo.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
-      await labSujo.chamar('aprovar_plano', { resumo: 'plano', decisoes: 'nada' })
+      await labSujo.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labSujo.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
       writeFileSync(join(labSujo.pastaProjeto, 'esquecido.txt'), 'mudança real, não commitada\n', 'utf8')
       await labSujo.chamar('observar_projeto', { comando: 'git status --short' })

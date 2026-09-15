@@ -193,6 +193,17 @@ export type Fase = {
    */
   concluidaEm?: string
   /**
+   * G.25 §12 item 2 (rodada 4f) — HH:MM em que esta TENTATIVA entrou
+   * `em-curso` (`marcarFaseEmCurso`, abaixo). Existe para a recusa de
+   * `executar_fase` numa fase já em curso dizer DESDE QUANDO ("a fase N está
+   * em curso desde HH:MM"), em vez de só dizer que está em curso — o caso
+   * medido em §12 foi o Jean/a arquiteta sem saber se a tentativa travou ou
+   * só está demorando. Sobrescrito a cada nova tentativa (mesma regra de
+   * `observacoesNaTentativa`); ausente = fase que nunca ficou `em-curso` sob
+   * esta etapa.
+   */
+  emCursoDesde?: string
+  /**
    * G.25 §10 item 9 (rodada 4d) — `'ja-existia'` quando o executor relatou
    * (e a arquiteta confirmou com evidência) que esta fase já estava pronta
    * ANTES de começar — código de outra atividade, ou fora do ciclo. Gravado
@@ -1647,7 +1658,16 @@ export class AtividadeService {
       }
     if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} já está concluída` }
     if (fase.estado === 'em-curso')
-      return { ok: false, mensagem: `a fase ${numero} já está em curso` }
+      // G.25 §12 item 2 (rodada 4f) — antes dizia só "já está em curso", sem
+      // apontar o caminho: quem lê isto pode ser a arquiteta depois do
+      // executor voltar sem entregar (barrado pelo harness, §12) ou o Jean
+      // tentando entender por que `executar_fase` foi recusada de novo.
+      return {
+        ok: false,
+        mensagem:
+          `a fase ${numero} está em curso desde ${fase.emCursoDesde ?? '?'} (tentativa ${fase.tentativa}). ` +
+          `Se o executor voltou sem entregar, chame marcar_fase(${numero}, 'falhou', evidencia) para abrir a tentativa ${fase.tentativa + 1} e então executar_fase de novo; se ele foi barrado pelo harness, isso conta como falhou.`
+      }
     // A trava passou a ser a DEPENDÊNCIA DECLARADA, não a posição na lista
     // (etapa 8.7c). Antes, a fase só podia começar se a anterior estivesse
     // `ok` — o que serializava tudo, inclusive o que nunca teve relação
@@ -1708,6 +1728,9 @@ export class AtividadeService {
     // da tentativa que falhou já foi julgada; aproveitá-la para aprovar a
     // seguinte é o "julgou sem olhar" que a trava existe para impedir.
     fase.observacoesNaTentativa = 0
+    // G.25 §12 item 2 — a hora que a recusa "já está em curso" (podeExecutarFase)
+    // cita. Sobrescrita a cada tentativa nova, como `observacoesNaTentativa`.
+    fase.emCursoDesde = horaAgora()
     this.salvar(a)
     this.avisar(a)
     this.apendar(
