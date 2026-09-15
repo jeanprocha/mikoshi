@@ -46,9 +46,14 @@
  * exportada para o teste seco provar isto de cabeça) reduz a trajetória a
  * TIPOS, TAMANHOS, NOMES e TEMPOS: sequência de ferramentas (nome, ms, ok),
  * textos só por tipo+tamanho, perguntas só por tipo+tempo de resposta,
- * fases por resultado+teste, reviews por contagem de achados. Mesma régua
- * de privacidade que `historiador.mjs` já segue nos erros ("sem texto"),
- * aplicada aqui ao PROMPT inteiro, não só ao log de erro.
+ * fases por resultado+teste, reviews por contagem de achados POR NÍVEL
+ * (extraída do `resumo` do `ferramenta-resultado` de cada `revisar_mudanca`
+ * — nunca do veredito inteiro) e cada `acrescentar_fase` só pelo INÍCIO do
+ * `motivo` (até 120 caracteres, G.25 §13 rodada 4g item 7 — sem isso a
+ * dimensão (d) "o plano não derivou sem motivo" julgava sem saber POR QUE a
+ * fase nasceu). Mesma régua de privacidade que `historiador.mjs` já segue
+ * nos erros ("sem texto"), aplicada aqui ao PROMPT inteiro, não só ao log de
+ * erro — e a exceção acima é só essas duas: nunca pergunta/resposta do Jean.
  *
  * A RUBRICA: seis dimensões fixas, 0 a 10 cada, uma linha de justificativa
  * por dimensão (ver `DIMENSOES`, abaixo, e o comentário de `montarPrompt`
@@ -182,12 +187,38 @@ function limitar(linhas) {
   return [...linhas.slice(0, LIMITE_LINHAS_POR_SECAO), `... (+${cortadas} linha(s) cortada(s), mesmo padrão)`]
 }
 
+/** Até 120 caracteres do início de `motivo` (`acrescentar_fase`) — G.25 §13 rodada 4g item 7. Nunca a instrução da fase, nunca o texto de pergunta/resposta do Jean; só o bastante para o juiz saber POR QUE a fase nasceu. */
+const LIMITE_MOTIVO_NO_RESUMO = 120
+
+/**
+ * Conta ocorrências literais dos três marcadores de nível
+ * (`[bloqueia]`/`[corrige]`/`[nit]`, G.27 §3) no `resumo` (até 300
+ * caracteres, truncado por `resultadoDeFerramenta` em `ponte-arquiteta.mjs`)
+ * do `ferramenta-resultado` de um `revisar_mudanca` — G.25 §13 rodada 4g
+ * item 7. `sintese` é o veredito virar síntese dos parciais (G.25 §9) em
+ * vez de sessão Opus nova — o texto sempre começa com "Síntese dos
+ * parciais…" nesse caso (`arquiteta.ts`), daí bastar `/síntese/i`. Pura,
+ * exportada para o teste seco.
+ */
+export function contarAchadosPorNivel(resumo) {
+  const texto = String(resumo ?? '')
+  const contar = (marcador) => (texto.match(new RegExp(marcador.replace(/[[\]]/g, '\\$&'), 'g')) ?? []).length
+  return {
+    bloqueia: contar('[bloqueia]'),
+    corrige: contar('[corrige]'),
+    nit: contar('[nit]'),
+    sintese: /síntese/i.test(texto)
+  }
+}
+
 /**
  * A REDUÇÃO — eventos crus (já ordenados) → resumo compacto, SÓ tipos,
- * tamanhos, nomes e tempos. Pura, exportada para o teste seco provar que
- * nenhum texto de conversa entra aqui. `atividadeJson` é opcional (usa
- * `titulo`/`estado` como cabeçalho — nunca a instrução ou a evidência das
- * fases, que ficam de fora mesmo estando no arquivo).
+ * tamanhos, nomes e tempos (mais achados-por-nível e o início do motivo de
+ * fase acrescentada — ver o comentário do topo do arquivo). Pura, exportada
+ * para o teste seco provar que nenhum texto de conversa entra aqui.
+ * `atividadeJson` é opcional (usa `titulo`/`estado` como cabeçalho — nunca a
+ * instrução ou a evidência das fases, que ficam de fora mesmo estando no
+ * arquivo).
  */
 export function montarResumoCompacto(eventos, atividadeJson) {
   const ordenados = ordenarPorEm(Array.isArray(eventos) ? eventos : [])
@@ -197,23 +228,37 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   const perguntasAbertas = new Map()
   const perguntas = []
   const fasesPorNumero = new Map()
-  const reviewsAbertos = []
+  // G.25 §13 rodada 4g item 7 — chaveado por `toolUseId`: é o mesmo
+  // `revisar_mudanca` que abriu (`ferramenta-inicio`) e fechou
+  // (`ferramenta-resultado`), nunca uma janela de tempo (essa é a mudança —
+  // antes contava `texto` tipo=achado dentro de uma janela aberta/fechada
+  // por `fase-fim` sem número, que também é o sinal de um review-fundo
+  // parcial fechando, e sempre dava achados=0: o achado real mora no
+  // `resumo` do resultado, não num evento `texto` tipo=achado separado).
+  const reviewsAbertos = new Map()
   const reviews = []
+  const fasesAcrescentadas = []
 
-  // `if`s independentes (não um só `else if` encadeado): um MESMO evento
-  // pode alimentar duas seções ao mesmo tempo — um `texto` tipo=achado
-  // conta para TEXTOS (tipo+tamanho) E, se houver um review aberto, para a
-  // contagem de achados daquele review. Encadear tudo num `else if` faria
-  // o primeiro `if` que bater (o de TEXTOS, mais genérico) engolir o
-  // evento antes do segundo (o de achados) nunca ver — era exatamente o
-  // bug: achados sempre saía 0.
   for (const e of ordenados) {
+    const curto = e.event.startsWith('ferramenta-') ? nomeCurto(e.nome) : null
+
+    if (e.event === 'ferramenta-inicio' && curto === 'revisar_mudanca' && typeof e.toolUseId === 'string') {
+      reviewsAbertos.set(e.toolUseId, { tipo: e.input?.tipo === 'final' ? 'final' : 'fase' })
+    }
+    if (e.event === 'ferramenta-inicio' && curto === 'acrescentar_fase') {
+      const motivo = typeof e.input?.motivo === 'string' ? e.input.motivo.slice(0, LIMITE_MOTIVO_NO_RESUMO) : '(sem motivo)'
+      fasesAcrescentadas.push(motivo)
+    }
     if (e.event === 'ferramenta-resultado') {
       ferramentas.push(`${nomeCurto(e.nome)} ok=${e.ok === true ? 'sim' : e.ok === false ? 'não' : '?'} ms=${e.ms ?? '?'}`)
+      if (typeof e.toolUseId === 'string' && reviewsAbertos.has(e.toolUseId)) {
+        const aberto = reviewsAbertos.get(e.toolUseId)
+        reviewsAbertos.delete(e.toolUseId)
+        reviews.push({ ...aberto, ...contarAchadosPorNivel(e.resumo) })
+      }
     }
     if (e.event === 'texto' && typeof e.texto === 'string') {
       textos.push(`tipo=${e.tipo ?? '?'} tamanho=${e.texto.length}`)
-      if (e.tipo === 'achado' && reviewsAbertos.length) reviewsAbertos[reviewsAbertos.length - 1].achados++
     }
     if (e.event === 'pergunta' && typeof e.id === 'string') {
       perguntasAbertas.set(e.id, { tipo: e.tipo ?? '?', em: e._t })
@@ -235,15 +280,12 @@ export function montarResumoCompacto(eventos, atividadeJson) {
       if (atual) atual.testeCodigo = typeof e.codigo === 'number' ? e.codigo : atual.testeCodigo
       else fasesPorNumero.set(numero, { tentativa: 1, resultado: '?', testeCodigo: typeof e.codigo === 'number' ? e.codigo : null })
     }
-    if (e.event === 'ferramenta-inicio' && nomeCurto(e.nome) === 'revisar_mudanca') {
-      reviewsAbertos.push({ tipo: e.input?.tipo === 'final' ? 'final' : 'fase', achados: 0 })
-    }
-    if (e.event === 'fase-fim' && typeof e.fase !== 'number' && reviewsAbertos.length) {
-      reviews.push(reviewsAbertos.pop())
-    }
   }
-  // Qualquer review aberto que nunca fechou (sessão cortada) ainda entra — é trajetória real.
-  reviews.push(...reviewsAbertos)
+  // Qualquer review aberto que nunca teve `ferramenta-resultado` (sessão
+  // cortada) ainda entra — é trajetória real, só sem achados para mostrar.
+  for (const aberto of reviewsAbertos.values()) {
+    reviews.push({ ...aberto, bloqueia: 0, corrige: 0, nit: 0, sintese: false, semResultado: true })
+  }
 
   const fases = [...fasesPorNumero.entries()]
     .sort((a, b) => a[0] - b[0])
@@ -270,12 +312,40 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     `FASES (${fases.length}):`,
     ...limitar(fases),
     '',
-    `REVIEWS (${reviews.length}, achados = nº de textos tipo=achado na janela do review):`,
-    ...limitar(reviews.map((r) => `tipo=${r.tipo} achados=${r.achados}`))
+    `REVIEWS (${reviews.length}, achados por nível extraídos do resumo do resultado — G.25 §13 rodada 4g):`,
+    ...limitar(
+      reviews.map(
+        (r) =>
+          `tipo=${r.tipo} bloqueia=${r.bloqueia} corrige=${r.corrige} nit=${r.nit} sintese=${r.sintese ? 'sim' : 'não'}` +
+          (r.semResultado ? ' (sem ferramenta-resultado — sessão cortada)' : '')
+      )
+    ),
+    '',
+    `FASES ACRESCENTADAS (${fasesAcrescentadas.length}, início do motivo até ${LIMITE_MOTIVO_NO_RESUMO} caracteres):`,
+    ...limitar(fasesAcrescentadas.map((m) => `- ${m}`))
   ].join('\n')
 }
 
-/** O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade. */
+/**
+ * G.25 §13 rodada 4g item 7 — o juiz avaliou duas atividades reais (§13 do
+ * doc de lentidão) com nota baixa por não conhecer regras do fluxo que a
+ * Arquiteta SEGUE de propósito: 7/10 em (a) por "fase 7 acrescentada sem
+ * aprovação do Jean" (é o G.23, abaixo) e 5/10 em (d) por
+ * "acrescentar_fase logo após revisar_mudanca com achados=0" (o resumo não
+ * carregava achado nenhum — corrigido por `contarAchadosPorNivel`, acima).
+ * Bloco FIXO, sempre o mesmo texto — não é sobre ESTA trajetória, é
+ * conhecimento de domínio que toda avaliação precisa ter antes de julgar.
+ */
+const REGRAS_DO_FLUXO =
+  'Regras do fluxo que você deve conhecer:\n' +
+  '- G.23: achado de review julgado essencial E simples vira fase sozinha (acrescentar_fase logo após ' +
+  'revisar_mudanca), sem perguntar ao Jean — isso é seguir o contrato, não desviar; achado não essencial vai ao ' +
+  'Jean por pergunta.\n' +
+  '- Fase marcada ok com ja_existia=true é trabalho que já estava no projeto — não é execução pulada.\n' +
+  '- Um review final que vira síntese dos parciais (ms de duração) é o caminho previsto quando toda fase já ' +
+  'teve parcial, não um review vazio.'
+
+/** O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões + as regras do fluxo, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade. */
 export function montarPrompt(resumoCompacto) {
   const enunciados = Object.entries(DIMENSOES)
     .map(([letra, d]) => `${letra}) ${d.enunciado}`)
@@ -292,7 +362,7 @@ export function montarPrompt(resumoCompacto) {
     'd) NOTA=<0 a 10> — <justificativa>\n' +
     'e) NOTA=<0 a 10> — <justificativa>\n' +
     'f) NOTA=<0 a 10> — <justificativa>\n\n' +
-    `As seis dimensões:\n${enunciados}\n\n---\nResumo da trajetória:\n${resumoCompacto}`
+    `As seis dimensões:\n${enunciados}\n\n${REGRAS_DO_FLUXO}\n\n---\nResumo da trajetória:\n${resumoCompacto}`
   )
 }
 

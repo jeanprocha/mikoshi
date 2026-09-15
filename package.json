@@ -39,6 +39,7 @@
     "test:uma-decisao-por-pergunta": "node scripts/testar-uma-decisao-por-pergunta.mjs",
     "test:log-por-atividade": "node scripts/testar-log-por-atividade.mjs",
     "test:travas": "node scripts/testar-travas.mjs",
+    "test:arvore-suja": "node scripts/testar-arvore-suja.mjs",
     "test:vigia": "node scripts/testar-vigia.mjs",
     "test:vigias": "node scripts/testar-vigias.mjs",
     "test:pesquisa": "node scripts/testar-pesquisa.mjs",

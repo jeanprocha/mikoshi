@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS atividades (
   custoFasesUsd REAL,
   custoConducaoUsd REAL,
   custoTotalUsd REAL,
+  custoFinalEm TEXT,
   fasesPlanejadas INTEGER,
   fasesExecutadas INTEGER,
   cicloReviewMs INTEGER,
@@ -143,6 +144,11 @@ export function abrirIndice(caminho = caminhoPadrao()) {
   // G.25 §10 item 7 (rodada 4d) — `reviews.sintese`: um banco criado antes
   // desta etapa não ganha a coluna pelo `CREATE TABLE IF NOT EXISTS` acima.
   garantirColuna(db, 'reviews', 'sintese', 'INTEGER')
+  // G.25 §13, rodada 4g (item 5) — `atividades.custoFinalEm`: a trava contra
+  // o `turno-fim`/soma de `fases` que chega DEPOIS do `custo-final` e
+  // sobrescreve as colunas de custo com uma soma heurística mais velha (ver
+  // o comentário do `case 'custo-final'`, abaixo).
+  garantirColuna(db, 'atividades', 'custoFinalEm', 'TEXT')
   return db
 }
 
@@ -303,7 +309,14 @@ export function projetarEvento(db, chave, evento) {
       if (chave) {
         garantirAtividade(db, chave, em)
         const soma = db.prepare('SELECT COALESCE(SUM(custoUsd), 0) as s FROM sessoes WHERE slug = ?').get(chave).s
-        db.prepare('UPDATE atividades SET custoConducaoUsd = ? WHERE slug = ?').run(soma, chave)
+        // G.25 §13, rodada 4g (item 5) — só recalcula pela soma de `sessoes`
+        // quando NENHUM `custo-final` já gravou o número certo: um
+        // `turno-fim` que chega DEPOIS (a sessão da Arquiteta fechando, no
+        // caso medido 6s depois) sobrescrevia `custoConducaoUsd` com uma
+        // soma mais velha (0,7814 do `custo-final` virou 0,6996 da soma) —
+        // `custo-final` é a FONTE (`atividade.json`, sem recálculo), esta
+        // soma é heurística e só vale ENQUANTO a atividade ainda não fechou.
+        db.prepare('UPDATE atividades SET custoConducaoUsd = ? WHERE slug = ? AND custoFinalEm IS NULL').run(soma, chave)
       }
       return
     }
@@ -325,12 +338,16 @@ export function projetarEvento(db, chave, evento) {
       const fases = typeof evento.fases === 'number' ? evento.fases : null
       const conducao = typeof evento.conducao === 'number' ? evento.conducao : null
       const total = typeof evento.total === 'number' ? evento.total : null
-      db.prepare('UPDATE atividades SET custoFasesUsd = ?, custoConducaoUsd = ?, custoTotalUsd = ? WHERE slug = ?').run(
-        fases,
-        conducao,
-        total,
-        chave
-      )
+      // G.25 §13, rodada 4g (item 5) — grava `custoFinalEm` junto com as três
+      // colunas: é a TRAVA que `turno-fim` e a soma de `fases` (`case
+      // 'fase-fim'`, abaixo) conferem antes de sobrescrever — depois deste
+      // evento, as duas somas heurísticas param de mexer no custo desta
+      // atividade. `em ?? ''` (nunca `null`) porque é a PRESENÇA da coluna
+      // que trava, não o valor — um evento sem `em` (não deveria acontecer,
+      // `enviar()` sempre carimba, mas o teste seco pode omitir) ainda tranca.
+      db.prepare(
+        'UPDATE atividades SET custoFasesUsd = ?, custoConducaoUsd = ?, custoTotalUsd = ?, custoFinalEm = ? WHERE slug = ?'
+      ).run(fases, conducao, total, em ?? '', chave)
       return
     }
 
@@ -430,7 +447,10 @@ export function projetarEvento(db, chave, evento) {
           )
         }
         const soma = db.prepare('SELECT COALESCE(SUM(custoUsd), 0) as s FROM fases WHERE slug = ?').get(chave).s
-        db.prepare('UPDATE atividades SET custoFasesUsd = ? WHERE slug = ?').run(soma, chave)
+        // G.25 §13, rodada 4g (item 5) — mesma trava do `turno-fim`, acima:
+        // depois de um `custo-final`, a soma de `fases` (heurística) não
+        // sobrescreve mais `custoFasesUsd`.
+        db.prepare('UPDATE atividades SET custoFasesUsd = ? WHERE slug = ? AND custoFinalEm IS NULL').run(soma, chave)
       } else {
         const aberto = db.prepare('SELECT id FROM reviews WHERE slug = ? AND fim IS NULL ORDER BY inicio DESC LIMIT 1').get(chave)
         if (aberto) db.prepare('UPDATE reviews SET fim = ? WHERE id = ?').run(em, aberto.id)

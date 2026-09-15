@@ -85,7 +85,8 @@ const {
   arquivosTocadosEntreSnapshots,
   podeSintetizarFinal,
   deveForcarSinteseNoTerceiroFinal,
-  agruparAchadosPorNivel
+  agruparAchadosPorNivel,
+  lerAchadosDeFundo
 } = await import(pathToFileURL(join(process.cwd(), bundle ?? 'ponte/arquiteta.bundle.mjs')).href)
 const { AtividadeService } = await import(pathToFileURL(bundlarAtividades()).href)
 
@@ -128,10 +129,10 @@ await verificar('(1a) linhas "- " com marcador [bloqueia]/[corrige]/[nit] viram 
   assert(achados[3].arquivo === null && achados[3].gravidade === 'bloqueia', 'achado sem arquivo mas com [bloqueia] deveria vir sem arquivo e gravidade bloqueia')
 })
 
-await verificar('(1b) sem marcador nenhum e sem palavra de gravidade, o padrão CONSERVADOR é "corrige"', () => {
+await verificar('(1b) linha sem marcador ⇒ nota', () => {
   const achados = extrairAchados('- src/frete.ts:10 falta um teste para CEP internacional', 3)
   assert(achados.length === 1, `esperava 1 achado, veio ${achados.length}`)
-  assert(achados[0].gravidade === 'corrige', `sem marcador deveria cair em "corrige" (conservador), veio ${achados[0].gravidade}`)
+  assert(achados[0].gravidade === 'nota', `sem marcador deveria cair em "nota" (rodada 4g, G.25 §13), veio ${achados[0].gravidade}`)
 })
 
 await verificar('(1c) sem marcador, mas com "crítico"/"alta" no texto (compatibilidade com o heurístico antigo): vira "bloqueia"', () => {
@@ -144,16 +145,34 @@ await verificar('(1c) sem marcador, mas com "crítico"/"alta" no texto (compatib
   assert(achados[1].gravidade === 'bloqueia', `"alta" sem marcador deveria virar "bloqueia", veio ${achados[1].gravidade}`)
 })
 
-await verificar('(1d) sem NENHUMA linha "- ", o veredito inteiro vira UM achado (gravidade "corrige", sem marcador)', () => {
+await verificar('(1d) sem NENHUMA linha "- ", o veredito inteiro vira UM achado (gravidade "nota", sem marcador)', () => {
   const achados = extrairAchados('Olhei tudo, está tudo certo, sem nada para apontar em formato de lista.', 2)
   assert(achados.length === 1, `esperava 1 achado (fallback), veio ${achados.length}`)
   assert(achados[0].texto.includes('Olhei tudo'), 'o achado de fallback deveria trazer o veredito inteiro')
-  assert(achados[0].gravidade === 'corrige', `fallback sem marcador deveria cair em "corrige", veio ${achados[0].gravidade}`)
+  assert(achados[0].gravidade === 'nota', `fallback sem marcador deveria cair em "nota" (rodada 4g), veio ${achados[0].gravidade}`)
 })
 
 await verificar('(1e) "sem achados" não vira achado nenhum', () => {
   assert(extrairAchados('sem achados', 1).length === 0, 'esperava lista vazia')
   assert(extrairAchados('Sem achados.', 1).length === 0, 'esperava lista vazia (maiúscula/ponto)')
+})
+
+await verificar('(1f) - sem achados ⇒ nenhum achado', () => {
+  // G.25 §13 (rodada 4g, item 2): a linha "- sem achados" (com o "- " da
+  // lista, não só o veredito inteiro) também não é achado — o §13 achou o
+  // revisor da fase 3 escrevendo exatamente isso e ela virando achado
+  // "corrige" na síntese.
+  assert(extrairAchados('- sem achados', 5).length === 0, 'esperava lista vazia para "- sem achados"')
+  assert(extrairAchados('- Sem achados encontrados nesta fase.', 5).length === 0, 'esperava lista vazia (variação com sufixo)')
+  assert(extrairAchados('- nenhum achado', 5).length === 0, 'esperava lista vazia para "- nenhum achado"')
+  // Misturada com achado de verdade: só a linha "sem achados" some.
+  const achados = extrairAchados(
+    ['- [corrige] src/frete.ts:9 falta tratar CEP vazio', '- sem achados', '- Vi: a ordem título→etiquetas bate'].join('\n'),
+    6
+  )
+  assert(achados.length === 2, `esperava 2 achados (o "- sem achados" descartado, o resto fica), veio ${achados.length}`)
+  assert(achados[0].gravidade === 'corrige', 'o achado marcado deveria continuar corrige')
+  assert(achados[1].gravidade === 'nota', 'a linha de contexto ("Vi: ...") deveria virar nota, não achado descartado')
 })
 
 // --- (2) arquivosTocadosEntreSnapshots — pura ---
@@ -291,6 +310,37 @@ await verificar('(3) fase com mudança real dispara UMA sessão em claude-sonnet
 
   assert(eventos.some((e) => e.event === 'review-fundo' && e.fase === 1 && e.estado === 'iniciado'), 'esperava review-fundo iniciado')
   assert(eventos.some((e) => e.event === 'review-fundo' && e.fase === 1 && e.estado === 'concluido'), 'esperava review-fundo concluido')
+})
+
+await verificar('(3b) snapshot do diff gravado no aoFaseOk — síncrono, ANTES da fila processar a fase, e não muda depois', async () => {
+  // G.25 §13 (rodada 4g, item 4): antes desta rodada o snapshot só era
+  // gravado quando a FILA (serial, atrasada pelo review anterior)
+  // finalmente tirava o número dela — o §13 achou "fase-2.diff" gravado
+  // ~90s depois do marcar_fase, já com o diff da fase 4 dentro, porque o
+  // revisor da fase 2 ainda nem tinha começado. Agora o snapshot sai em
+  // `aoFaseOk`, síncrono, antes de a fase sequer entrar na fila de review.
+  const { pastaProjeto, opts, atividades, pastaAtividade } = montarCenario()
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\n', 'utf8')
+  const { rodar } = rodarDublê(() => 'sem achados', { atraso: 150 })
+  const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+
+  revisor.aoFaseOk(1) // dispara — o dublê demora 150ms para "processar"
+  const pastaFases = join(pastaAtividade, 'fases')
+  const diff1 = join(pastaFases, 'fase-1.diff')
+  // Síncrono: o arquivo já deveria existir na hora, sem esperar nada — nem
+  // um `await` entre `aoFaseOk` e esta checagem.
+  assert(existsSync(diff1), 'esperava fases/fase-1.diff gravado SINCRONAMENTE por aoFaseOk')
+  assert(readFileSync(diff1, 'utf8').includes('fase 1'), 'o snapshot deveria já conter o diff da fase 1')
+
+  // Uma edição que chega DEPOIS de aoFaseOk(1) (ex.: a fase seguinte já
+  // mexendo em código, enquanto o revisor da fase 1 ainda nem rodou) NÃO
+  // pode vazar para dentro de fase-1.diff.
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\nfase 2 (ainda não deveria estar aqui)\n', 'utf8')
+  await esperar(20)
+  const conteudoDepois = readFileSync(diff1, 'utf8')
+  assert(!conteudoDepois.includes('fase 2'), 'o snapshot fase-1.diff não deveria mudar depois de gravado em aoFaseOk')
+
+  await revisor.aguardarPendentes(2_000)
 })
 
 await verificar('(4) fase SEM mudança desde o snapshot anterior não dispara sessão nenhuma', async () => {
@@ -484,6 +534,113 @@ await verificar(
   }
 )
 
+// --- G.25 §13 (rodada 4g, item 1) — fase pendente bloqueia a síntese ---
+
+await verificar(
+  '(12a) fase em andamento ⇒ sem síntese (estadoDesdeUltimoFinal marca "pendente", podeSintetizarFinal nega)',
+  async () => {
+    const { pastaProjeto, opts, atividades } = montarCenario()
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\n', 'utf8')
+    const { rodar } = rodarDublê(() => 'sem achados', { atraso: 150 })
+    const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+
+    revisor.aoFaseOk(1) // dispara — ainda rodando (150ms de atraso no dublê)
+    // SEM esperar: o parcial da fase 1 está "em andamento" agora — é
+    // exatamente o cenário do §13 (achado 1): a síntese não pode decidir
+    // ANTES de esperar por isto.
+    const estado = revisor.estadoDesdeUltimoFinal()
+    assert(
+      JSON.stringify(estado.resultados) === JSON.stringify(['pendente']),
+      `esperava ['pendente'] com a fase 1 ainda rodando, veio ${JSON.stringify(estado.resultados)}`
+    )
+    assert(
+      podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade) === false,
+      'com uma fase pendente, podeSintetizarFinal deveria negar a síntese'
+    )
+
+    await revisor.aguardarPendentes(2_000) // limpa a fila antes do próximo teste
+  }
+)
+
+await verificar(
+  '(12b) fase marcada ok sem resultado ⇒ pendente ⇒ sem síntese (fase ainda na FILA, nem começou a processar)',
+  async () => {
+    const { pastaProjeto, opts, atividades } = montarCenario()
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\n', 'utf8')
+    const { rodar } = rodarDublê(() => 'sem achados', { atraso: 200 })
+    const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+
+    revisor.aoFaseOk(1) // começa a processar (200ms de atraso no dublê)
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\nfase 2\n', 'utf8')
+    revisor.aoFaseOk(2) // a Arquiteta já marcou "ok" — mas só ENTRA NA FILA, a 1 ainda está rodando
+
+    // A fase 2 nunca teve sessão de revisor nenhuma — sem entrada em
+    // resultadoDesdeUltimoFinal — mas `aoFaseOk` já a registrou como
+    // "marcada ok desde o último final".
+    const estado = revisor.estadoDesdeUltimoFinal()
+    assert(estado.numeros.includes(2), 'a fase 2 deveria aparecer no conjunto desde o último final')
+    const iDaFase2 = estado.numeros.indexOf(2)
+    assert(
+      estado.resultados[iDaFase2] === 'pendente',
+      `a fase 2 (marcada ok, sem resultado) deveria ser 'pendente', veio ${estado.resultados[iDaFase2]}`
+    )
+    assert(
+      podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade) === false,
+      'com a fase 2 pendente (na fila, sem resultado), podeSintetizarFinal deveria negar a síntese'
+    )
+
+    await revisor.aguardarPendentes(2_000)
+  }
+)
+
+// --- G.25 §13 (rodada 4g, item 3) — síntese só com fases desde o último final ---
+
+await verificar(
+  '(12c) síntese só com fases desde o último final — lerAchadosDeFundo(pasta, numeros) filtra o que estadoDesdeUltimoFinal conhece',
+  async () => {
+    const { pastaProjeto, opts, atividades, pastaAtividade } = montarCenario()
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\n', 'utf8')
+    let vez = 0
+    const { rodar } = rodarDublê(() => {
+      vez++
+      return vez === 1 ? '- [corrige] a.txt:1 achado da fase 1' : '- [corrige] a.txt:2 achado da fase 3'
+    })
+    const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+
+    revisor.aoFaseOk(1)
+    await revisor.aguardarPendentes(5_000)
+    // Um final "de verdade" aconteceu aqui — reseta a fronteira, como
+    // `revisar_mudanca` faz com `marcarFinalConcluido` depois de qualquer final.
+    revisor.marcarFinalConcluido()
+
+    writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase 1\nfase 3\n', 'utf8')
+    revisor.aoFaseOk(3)
+    await revisor.aguardarPendentes(5_000)
+
+    const estado = revisor.estadoDesdeUltimoFinal()
+    assert(
+      JSON.stringify(estado.numeros) === JSON.stringify([3]),
+      `esperava só a fase 3 desde o último final, veio ${JSON.stringify(estado.numeros)}`
+    )
+
+    const todos = lerAchadosDeFundo(pastaAtividade)
+    assert(
+      todos.includes('achado da fase 1') && todos.includes('achado da fase 3'),
+      'sem filtro, lerAchadosDeFundo deveria trazer os achados das DUAS fases (o final REAL continua lendo tudo)'
+    )
+
+    const soDesdeUltimoFinal = lerAchadosDeFundo(pastaAtividade, new Set(estado.numeros))
+    assert(
+      !soDesdeUltimoFinal.includes('achado da fase 1'),
+      'com o filtro das fases desde o último final, o achado da fase 1 (já julgado no final anterior) não deveria reaparecer'
+    )
+    assert(
+      soDesdeUltimoFinal.includes('achado da fase 3'),
+      'o achado da fase 3 (desde o último final) deveria continuar aparecendo'
+    )
+  }
+)
+
 // --- G.27 §1 — deveForcarSinteseNoTerceiroFinal (puro) ---
 
 await verificar(
@@ -555,6 +712,23 @@ await verificar(
     assert(!instrucao.includes('c.ts:3 nome de variável'), 'o TEXTO do nit não deveria aparecer na instrução (só a contagem)')
     assert(/\[nit\]\s*\(1\)/.test(instrucao), 'a instrução deveria citar a contagem de nits')
     assert(nits.length === 1 && nits[0] === 'c.ts:3 nome de variável poderia ser melhor', `nits deveria trazer só o texto do nit, veio ${JSON.stringify(nits)}`)
+  }
+)
+
+await verificar(
+  '(16b) agruparAchadosPorNivel: "nota" (linha sem marcador) não entra em bloqueia/corrige/nit, só a contagem aparece',
+  () => {
+    const achados = [
+      { fase: 1, arquivo: 'a.ts', linha: 1, texto: 'a.ts:1 quebra o cálculo', gravidade: 'bloqueia' },
+      { fase: 1, arquivo: null, linha: null, texto: 'Vi: a ordem título→etiquetas bate com o previsto', gravidade: 'nota' },
+      { fase: 1, arquivo: null, linha: null, texto: 'não consegui verificar bin/tarefa.js', gravidade: 'nota' }
+    ]
+    const { instrucao, nits } = agruparAchadosPorNivel(achados)
+    assert(instrucao.includes('a.ts:1 quebra o cálculo'), 'bloqueia deveria continuar aparecendo na instrução')
+    assert(!instrucao.includes('a ordem título'), 'o TEXTO da nota não deveria aparecer na instrução, só a contagem')
+    assert(!instrucao.includes('não consegui verificar'), 'o TEXTO da segunda nota também não deveria aparecer')
+    assert(/2 nota\(s\)/.test(instrucao), `a instrução deveria citar a contagem de notas (2), veio "${instrucao}"`)
+    assert(nits.length === 0, 'nota não é nit — não deveria ir para o array de nits')
   }
 )
 

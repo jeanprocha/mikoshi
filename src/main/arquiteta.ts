@@ -1674,7 +1674,7 @@ export function arquivosTocadosEntreSnapshots(diffAnterior: string, diffAtual: s
  * o Jean cobraria — nunca vira fase, nunca vira pergunta: a própria
  * ferramenta grava (`AtividadeService.registrarPolimento`).
  */
-export type GravidadeDeAchado = 'bloqueia' | 'corrige' | 'nit'
+export type GravidadeDeAchado = 'bloqueia' | 'corrige' | 'nit' | 'nota'
 
 /** Um achado extraído de um review PARCIAL de fundo (G.25 §7) — uma linha de `fases/achados.jsonl`. */
 export type AchadoDeFundo = {
@@ -1686,16 +1686,28 @@ export type AchadoDeFundo = {
 }
 
 /**
+ * G.25 §13 (rodada 4g, item 2) — o veredito de antes desta etapa, e mesmo o
+ * de agora quando o revisor devolve a linha vazia de qualquer jeito ("sem
+ * achados", "nenhum achado", com ou sem pontuação/plural), sem começar com
+ * "- ": nada disso é achado, então nem chega a passar por
+ * `classificarGravidadeAchado` — `extrairAchados`, abaixo, descarta ANTES.
+ */
+const RE_SEM_ACHADOS = /^(sem achados?|nenhum achado)\b/i
+
+/**
  * G.27 §3 — lê o marcador `[bloqueia]`/`[corrige]`/`[nit]` no INÍCIO de um
  * achado (o contrato pede que cada linha comece assim) e devolve a
  * gravidade mais o texto SEM o marcador. Sem marcador nenhum — veredito de
- * antes desta etapa, ou o revisor esqueceu —, cai na heurística ANTIGA
- * (`crítico`/`bloqueante`/`grave`/`alta` → `bloqueia`, compatibilidade com o
- * campo `gravidade: 'alta'` que existia antes) e, sem nenhuma palavra dessas,
- * o padrão CONSERVADOR é `corrige`: nunca `nit` por omissão (um achado que
- * ninguém marcou não pode desaparecer silenciosamente do radar da
- * Arquiteta), nunca `bloqueia` por omissão (não inventa gravidade que o
- * revisor não disse).
+ * antes desta etapa, o revisor esqueceu, ou é só contexto/prosa que ele
+ * escreveu como "- " por hábito (G.25 §13, achado 2: "Vi: …", "a ordem
+ * título→etiquetas bate…", linhas que não são achado nenhum) —, cai na
+ * heurística ANTIGA (`crítico`/`bloqueante`/`grave`/`alta` → `bloqueia`,
+ * compatibilidade com o campo `gravidade: 'alta'` que existia antes) e, sem
+ * nenhuma palavra dessas, a gravidade é `nota` (rodada 4g): NUNCA `bloqueia`
+ * por omissão (não inventa gravidade que o revisor não disse), e a partir
+ * desta rodada também NUNCA `corrige` por omissão — sem marcador não é uma
+ * decisão pendente para a Arquiteta, é contexto (`agruparAchadosPorNivel`
+ * trata `nota` à parte, sem levar à Arquiteta).
  */
 function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAchado; corpo: string } {
   const marcador = /^\[(bloqueia|corrige|nit)\]\s*/i.exec(corpo)
@@ -1706,7 +1718,7 @@ function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAcha
     }
   }
   const graveNoTextoAntigo = /\b(cr[ií]tico|bloqueante|grave|alta)\b/i.test(corpo)
-  return { gravidade: graveNoTextoAntigo ? 'bloqueia' : 'corrige', corpo }
+  return { gravidade: graveNoTextoAntigo ? 'bloqueia' : 'nota', corpo }
 }
 
 /**
@@ -1717,17 +1729,27 @@ function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAcha
  * `classificarGravidadeAchado`). Sem NENHUMA linha nesse formato, o veredito
  * inteiro vira UM achado só (degrau seguro: nunca perder o que o revisor
  * disse por a heurística não bater no formato) — exceto quando ele já
- * respondeu "sem achados", que não é achado nenhum.
+ * respondeu "sem achados"/"nenhum achado" (`RE_SEM_ACHADOS`, G.25 §13 rodada
+ * 4g item 2), que não é achado nenhum: nem a linha "- " isolada, nem o
+ * veredito inteiro no fallback.
  */
 export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] {
   const reArquivoLinha = /([\w./-]+\.\w+):(\d+)/
   const achados: AchadoDeFundo[] = []
+  // G.25 §13 (rodada 4g, item 2) — precisa distinguir "não achei NENHUMA
+  // linha '- '" (aí sim o fallback abaixo entra: veredito em prosa solta)
+  // de "achei linha(s) '- ', mas todas eram 'sem achados'/vazias" (aí o
+  // fallback NÃO pode reviver o veredito CRU inteiro — incluindo o "- " que
+  // acabou de ser descartado — como se fosse achado de novo).
+  let houveLinhaDeLista = false
   for (const linhaCrua of veredito.split('\n')) {
     const linha = linhaCrua.trim()
     if (!linha.startsWith('- ')) continue
+    houveLinhaDeLista = true
     const bruto = linha.slice(2).trim()
     if (!bruto) continue
     const { gravidade, corpo } = classificarGravidadeAchado(bruto)
+    if (RE_SEM_ACHADOS.test(corpo)) continue
     const m = reArquivoLinha.exec(corpo)
     achados.push({
       fase,
@@ -1737,11 +1759,13 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
       gravidade
     })
   }
-  if (!achados.length) {
+  if (!achados.length && !houveLinhaDeLista) {
     const resumo = veredito.trim()
-    if (resumo && !/^sem achados?\.?$/i.test(resumo)) {
+    if (resumo && !RE_SEM_ACHADOS.test(resumo)) {
       const { gravidade, corpo } = classificarGravidadeAchado(resumo)
-      achados.push({ fase, arquivo: null, linha: null, texto: corpo.slice(0, 1500), gravidade })
+      if (!RE_SEM_ACHADOS.test(corpo)) {
+        achados.push({ fase, arquivo: null, linha: null, texto: corpo.slice(0, 1500), gravidade })
+      }
     }
   }
   return achados
@@ -1761,6 +1785,12 @@ export function agruparAchadosPorNivel(achados: AchadoDeFundo[]): { instrucao: s
   const bloqueiam = achados.filter((a) => a.gravidade === 'bloqueia')
   const corrigem = achados.filter((a) => a.gravidade === 'corrige')
   const nits = achados.filter((a) => a.gravidade === 'nit')
+  // G.25 §13 (rodada 4g, item 2) — `nota` é linha sem marcador: contexto do
+  // revisor ("Vi: …", "não consegui verificar X"), nunca uma decisão. Não
+  // entra em nenhum dos três blocos abaixo, não vai à Arquiteta como algo
+  // para decidir — só a CONTAGEM aparece, para ela saber que sobrou algo em
+  // achados.jsonl sem ser achado de verdade.
+  const notas = achados.filter((a) => a.gravidade === 'nota')
   const blocos: string[] = []
   if (bloqueiam.length) {
     blocos.push(
@@ -1782,6 +1812,12 @@ export function agruparAchadosPorNivel(achados: AchadoDeFundo[]): { instrucao: s
         'não vira pergunta, não precisa de nada de você.'
     )
   }
+  if (notas.length) {
+    blocos.push(
+      `${notas.length} nota(s) de contexto dos parciais ficaram em achados.jsonl — linha sem marcador de nível, ` +
+        'não é achado; não precisa de nada com elas.'
+    )
+  }
   return { instrucao: blocos.join('\n\n'), nits: nits.map((a) => a.texto) }
 }
 
@@ -1796,8 +1832,15 @@ export type RodarExecutorFn = typeof rodarExecutor
  * nada para revisar) contam como cobertas; `'erro'` (a sessão do revisor
  * caiu) e `'coberto'` (cancelada por um final ANTERIOR — nunca chegou a
  * rodar) NÃO contam, porque nenhum julgamento de verdade foi feito.
+ * `'pendente'` (G.25 §13, rodada 4g item 1) — fase marcada "ok" desde o
+ * último final, mas cujo parcial ainda está na FILA ou EM ANDAMENTO: o §13
+ * achou a síntese disparando com o parcial da fase 7 ainda rodando, porque
+ * `resultadoDesdeUltimoFinal` só ganhava uma entrada quando o parcial
+ * TERMINAVA — fase em andamento ficava fora do Map, e `[].every(...)` dava
+ * `true` por vacuidade. `'pendente'` fecha esse buraco: também NÃO conta
+ * como coberta.
  */
-export type ResultadoFaseDeFundo = 'concluido' | 'sem-mudanca' | 'erro' | 'coberto'
+export type ResultadoFaseDeFundo = 'concluido' | 'sem-mudanca' | 'erro' | 'coberto' | 'pendente'
 
 export type RevisorDeFundo = {
   /** Chamado por `marcar_fase` (fire-and-forget, SEM await) quando uma fase fecha "ok". */
@@ -1810,8 +1853,21 @@ export type RevisorDeFundo = {
    * esse único parcial em andamento não terminou dentro do teto.
    */
   aguardarPendentes: (timeoutMs?: number) => Promise<boolean>
-  /** G.25 §9 (R4d, item 7): o resultado de cada fase desde o último final, mais se alguma delas tem achado de gravidade alta na fila — a matéria-prima de `podeSintetizarFinal`. */
-  estadoDesdeUltimoFinal: () => { resultados: ResultadoFaseDeFundo[]; achadosAltaGravidade: boolean }
+  /**
+   * G.25 §9 (R4d, item 7) — o resultado de cada fase desde o último final,
+   * mais se alguma delas tem achado de gravidade alta na fila: a
+   * matéria-prima de `podeSintetizarFinal`. G.25 §13 (rodada 4g, item 3):
+   * `numeros` expõe os NÚMEROS de fase, na mesma ordem de `resultados`
+   * (`resultados[i]` é o desfecho de `numeros[i]`) — é o conjunto que a
+   * síntese usa para filtrar `achados.jsonl` (`lerAchadosDeFundo`) só pelas
+   * fases desde o último final, e para achar quais delas ficaram
+   * `'pendente'`.
+   */
+  estadoDesdeUltimoFinal: () => {
+    resultados: ResultadoFaseDeFundo[]
+    achadosAltaGravidade: boolean
+    numeros: number[]
+  }
   /** Chamado por `revisar_mudanca` DEPOIS de qualquer final (síntese ou sessão Opus de verdade) — reseta a fronteira para a PRÓXIMA checagem de `estadoDesdeUltimoFinal`. */
   marcarFinalConcluido: () => void
 }
@@ -1825,10 +1881,11 @@ export type RevisorDeFundo = {
  * uma linha na tela. Só pode sintetizar quando TODA fase desde o último
  * final já foi coberta por um parcial de verdade (`'concluido'`/
  * `'sem-mudanca'`) e nenhuma tem achado de gravidade alta pendente — uma
- * fase com erro, ainda em andamento, ou cancelada (`'coberto'`, por um
- * final anterior que não chegou a rodar o parcial) bloqueia a síntese, e
- * "nenhuma fase desde o último final" (lista vazia) também sintetiza — não
- * há nada novo para revisar de verdade.
+ * fase com erro, ainda em andamento ou na fila (`'pendente'`, G.25 §13
+ * rodada 4g), ou cancelada (`'coberto'`, por um final anterior que não
+ * chegou a rodar o parcial) bloqueia a síntese, e "nenhuma fase desde o
+ * último final" (lista vazia) também sintetiza — não há nada novo para
+ * revisar de verdade.
  */
 export function podeSintetizarFinal(resultados: ResultadoFaseDeFundo[], achadosAltaGravidade: boolean): boolean {
   if (achadosAltaGravidade) return false
@@ -1893,6 +1950,17 @@ export function criarRevisorDeFundo(
   let emAndamento: { numero: number; promessa: Promise<void> } | null = null
   /** G.25 §9 (R4d, item 7): o desfecho de cada fase desde o último final — ver `estadoDesdeUltimoFinal`/`marcarFinalConcluido`. */
   const resultadoDesdeUltimoFinal = new Map<number, ResultadoFaseDeFundo>()
+  /**
+   * G.25 §13 (rodada 4g, item 1b) — toda fase que `aoFaseOk` recebeu desde o
+   * último final, na ORDEM em que fechou "ok" — o conjunto que
+   * `estadoDesdeUltimoFinal` percorre para montar `resultados`/`numeros`.
+   * Uma fase entra aqui na hora de `aoFaseOk` (antes até de entrar na fila),
+   * e só sai em `marcarFinalConcluido`; enquanto `resultadoDesdeUltimoFinal`
+   * não tiver uma entrada para ela (fila, em andamento, ou — degrau de
+   * segurança — o processamento nem chegou a gravar o resultado),
+   * `estadoDesdeUltimoFinal` a lê como `'pendente'`.
+   */
+  const fasesDesdeUltimoFinal: number[] = []
 
   function processarProximoDaFila(): void {
     if (emAndamento) return
@@ -1916,8 +1984,18 @@ export function criarRevisorDeFundo(
     const a = atividades.obterAtiva()
     if (!a) return 'erro'
     const pastaFases = join(a.pasta, PASTA_FASES)
+    // G.25 §13 (rodada 4g, item 4) — o snapshot `fase-<numero>.diff` já foi
+    // GRAVADO por `aoFaseOk`, na hora em que a fase fechou "ok" (não mais
+    // aqui, quando a fila serial finalmente tira este número dela — a
+    // medição do §13 achou "fase-2.diff" gravado 90s depois do
+    // `marcar_fase`, com o diff da fase 4 já dentro, porque o revisor
+    // anterior ainda estava rodando). Sem o arquivo — `aoFaseOk` não
+    // conseguiu gravar, ou não havia atividade ativa naquela hora — é o
+    // MESMO degrau seguro de sempre: este parcial vira `'erro'`, nunca
+    // derruba a fase (que já fechou "ok" de verdade em `marcar_fase`).
+    let diffAtual: string
     try {
-      mkdirSync(pastaFases, { recursive: true })
+      diffAtual = readFileSync(join(pastaFases, nomeDiffFase(numero)), 'utf8')
     } catch {
       return 'erro'
     }
@@ -1930,12 +2008,6 @@ export function criarRevisorDeFundo(
       } catch {
         diffAnterior = ''
       }
-    }
-    const diffAtual = gitDiffCompleto(opts.projeto.pasta)
-    try {
-      writeFileSync(join(pastaFases, nomeDiffFase(numero)), diffAtual, 'utf8')
-    } catch {
-      // O snapshot é conveniência do review parcial — falhar em gravá-lo não pode derrubar a fase real, que já fechou.
     }
     const tocados = arquivosTocadosEntreSnapshots(diffAnterior, diffAtual)
     // Nada de código mudou nesta fase (ex.: ela só leu/observou, ou o diff é
@@ -1959,6 +2031,13 @@ export function criarRevisorDeFundo(
         // repetida aqui (constante `FRASE_NIVEIS_DE_ACHADO`): é dela que
         // `extrairAchados`/`classificarGravidadeAchado` leem `gravidade`.
         FRASE_NIVEIS_DE_ACHADO,
+        '',
+        // G.25 §13 (rodada 4g, item 2) — achado do §13: linhas de contexto
+        // ("Vi: …", "não consegui verificar X") viravam achado `[corrige]`
+        // por omissão de marcador. Diz ANTES do revisor escrever, não só
+        // depois de classificar em silêncio.
+        'Linha sem marcador de nível é DESCARTADA — contexto, o que você leu e o que não conseguiu verificar não ' +
+          'são achados; se quiser registrar isso, não comece a linha com "- ".',
         '',
         // G.25 §9 (R4d, item 5) — repete o teto do contrato do revisor
         // (`metodologia.md`) aqui: este parcial nem sempre lê o contrato de
@@ -2012,6 +2091,32 @@ export function criarRevisorDeFundo(
 
   return {
     aoFaseOk(numero: number) {
+      // G.25 §13 (rodada 4g, item 1b): entra no conjunto "desde o último
+      // final" AQUI, antes até de entrar na fila — é o que faz
+      // `estadoDesdeUltimoFinal` enxergar esta fase como `'pendente'` (não
+      // "não existe") enquanto o parcial dela não terminar.
+      fasesDesdeUltimoFinal.push(numero)
+      // G.25 §13 (rodada 4g, item 4): o snapshot `fase-<numero>.diff` sai
+      // AQUI, síncrono, na hora em que a fase fecha "ok" — não mais quando a
+      // fila (serial, atrasada pelo review anterior) finalmente tira este
+      // número dela. A medição do §13 achou o rótulo MENTINDO: "fase-2.diff"
+      // gravado ~90s depois do `marcar_fase`, já com o diff da fase 4 dentro
+      // porque o revisor da fase 2 ainda não tinha começado. `processarFase`
+      // (acima) só LÊ o arquivo que este bloco grava. Nunca lança — sem
+      // atividade ativa, ou erro de disco, o arquivo simplesmente não existe
+      // e `processarFase` degrada para `'erro'` sozinho (o mesmo degrau
+      // seguro de sempre: a fase real, já fechada em `marcar_fase`, nunca é
+      // afetada por isto).
+      try {
+        const a = atividades.obterAtiva()
+        if (a) {
+          const pastaFases = join(a.pasta, PASTA_FASES)
+          mkdirSync(pastaFases, { recursive: true })
+          writeFileSync(join(pastaFases, nomeDiffFase(numero)), gitDiffCompleto(opts.projeto.pasta), 'utf8')
+        }
+      } catch {
+        // Degrau seguro — ver o comentário acima: `processarFase` cobre a ausência do arquivo.
+      }
       filaDeEspera.push(numero)
       processarProximoDaFila()
     },
@@ -2037,16 +2142,24 @@ export function criarRevisorDeFundo(
       ])
     },
     estadoDesdeUltimoFinal() {
-      const resultados = [...resultadoDesdeUltimoFinal.values()]
-      const numeros = new Set(resultadoDesdeUltimoFinal.keys())
+      // G.25 §13 (rodada 4g, item 1a/1b): percorre `fasesDesdeUltimoFinal`
+      // (toda fase que fechou "ok" desde o último final — fila, em
+      // andamento, ou já concluída), não `resultadoDesdeUltimoFinal.keys()`
+      // (só as que JÁ terminaram): é essa troca que faz uma fase em
+      // andamento ou ainda na fila virar `'pendente'` em vez de sumir da
+      // lista (`[].every(...) === true` era o defeito do §13).
+      const numeros = [...fasesDesdeUltimoFinal]
+      const resultados = numeros.map((numero) => resultadoDesdeUltimoFinal.get(numero) ?? 'pendente')
       const a = atividades.obterAtiva()
+      const numerosSet = new Set(numeros)
       const achadosAltaGravidade = a
-        ? itensDeAchadosDeFundo(a.pasta).some((ac) => numeros.has(ac.fase) && ac.gravidade === 'bloqueia')
+        ? itensDeAchadosDeFundo(a.pasta).some((ac) => numerosSet.has(ac.fase) && ac.gravidade === 'bloqueia')
         : false
-      return { resultados, achadosAltaGravidade }
+      return { resultados, achadosAltaGravidade, numeros }
     },
     marcarFinalConcluido() {
       resultadoDesdeUltimoFinal.clear()
+      fasesDesdeUltimoFinal.length = 0
     }
   }
 }
@@ -2088,9 +2201,20 @@ function itensDeAchadosDeFundo(pastaAtividade: string): AchadoDeFundo[] {
  * G.25 §7). `''` quando não há arquivo (nenhuma fase gerou
  * review parcial, ou nenhuma teve achado) — o review final se comporta como
  * antes desta rodada.
+ *
+ * `fases` (G.25 §13, rodada 4g item 3) — opcional: quando presente, filtra
+ * só os achados das fases NESSE conjunto (o `numeros` de
+ * `estadoDesdeUltimoFinal`) antes de formatar. O §13 achou a SÍNTESE
+ * reapresentando achado de fases já julgadas num final anterior — o arquivo
+ * inteiro é lido de novo a cada final, e sem filtro os achados das fases 1–3
+ * (já cobertas pelo primeiro final) reapareciam no segundo. SEM este
+ * parâmetro, comportamento antigo: todos os achados do arquivo — é o que o
+ * review final DE VERDADE (sessão Opus, não síntese) continua usando, de
+ * propósito (ele relê tudo, a síntese é que precisa do delta).
  */
-export function lerAchadosDeFundo(pastaAtividade: string): string {
-  const itens = itensDeAchadosDeFundo(pastaAtividade)
+export function lerAchadosDeFundo(pastaAtividade: string, fases?: Set<number>): string {
+  const todos = itensDeAchadosDeFundo(pastaAtividade)
+  const itens = fases ? todos.filter((ac) => fases.has(ac.fase)) : todos
   if (!itens.length) return ''
   return itens
     .map(
@@ -2632,7 +2756,30 @@ export function criarFerramentasArquiteta(
             opts.documento?.criterios
           )
           if (!r.ok) return erro(r.mensagem)
-          const resultado = texto(r.mensagem)
+          let mensagem = r.mensagem
+          // G.25 §13 (rodada 4g, item 6) — projeto SEM `branchBase` (o
+          // laboratório, ou um ambiente sem a base declarada): não passa
+          // pela trava de árvore suja que `aprovar_plano`/`criarBranchDaAtividade`
+          // já faz em projeto COM base (linha ~1514 — não duplicada aqui,
+          // que é só AVISO, a atividade abre do mesmo jeito). Achado do §13:
+          // o cancelamento de uma atividade anterior deixou a árvore suja, o
+          // executor da fase 1 descobriu sozinho ("já está implementado"), e
+          // a Arquiteta gastou três fases (US$ 0,45) redescobrindo a mesma
+          // coisa sem `ja_existia` e sem perguntar. O aviso aqui dá a ela a
+          // chance de decidir ANTES de gastar o primeiro executor.
+          if (r.atividade && !branchBaseDaAtividade(opts, r.atividade)) {
+            const sujos = arquivosModificados(opts.projeto.pasta)
+            if (sujos.length) {
+              const lista = sujos.map((c) => `\`${c}\``).join(', ')
+              mensagem +=
+                `\n\nÁrvore suja ANTES de começar: ${sujos.length} arquivo(s) modificado(s) sem commit — ${lista}. ` +
+                'Isso não é desta atividade. Decida antes de executar: `consolidar` como resto da anterior (se ' +
+                'for trabalho bom), marcar as fases já prontas com `ja_existia` em `marcar_fase` sem gastar ' +
+                'executor, ou perguntar ao Jean. Não mande um executor descobrir.'
+              opts.emitir({ event: 'arvore-suja-ao-iniciar', arquivos: sujos })
+            }
+          }
+          const resultado = texto(mensagem)
           // Situação `arquiteta:homolog` (item 18): revelada AQUI, na abertura,
           // por dois sinais — `ambiente` preenchido (o sinal certo, ela mesma
           // já declarou) ou o título/objetivo mencionando homolog/produção (o
@@ -3609,18 +3756,45 @@ ${saida.value.resultado}`
               'review de fase precisa do número dela (`fase`) — é o que dá título à seção no REVIEW.md, e com mais de uma fase em-curso ao mesmo tempo a ferramenta não adivinha qual é esta.'
             )
           }
+          // G.25 §13 (rodada 4g, item 1c) — o final espera os parciais
+          // pendentes UMA VEZ, aqui, ANTES de qualquer decisão de síntese
+          // (`completouPendentes` alimenta o texto do final de VERDADE,
+          // mais abaixo). Antes desta rodada a espera só rodava DEPOIS da
+          // decisão (no bloco que hoje é `notaParciais`) — e é exatamente
+          // isso que causou o achado 1 do §13: a síntese disparou com o
+          // parcial da fase 7 ainda rodando, porque `estadoDesdeUltimoFinal`
+          // era calculado ANTES de esperar, e uma fase que nem tinha
+          // terminado (nem começado) não tinha entrada nenhuma — `[].every
+          // (...)` dava `true` por vacuidade. `aguardarPendentes` também é
+          // quem CANCELA ("coberto") o que ainda nem começou — o final
+          // cobre o diff dessas fases de qualquer jeito, no delta mais
+          // abaixo. Nunca lança: falhar em esperar não pode impedir o final
+          // de rodar do jeito de sempre.
+          let completouPendentes = true
+          if (tipo === 'final') {
+            try {
+              completouPendentes = await revisorDeFundo.aguardarPendentes()
+            } catch {
+              completouPendentes = true
+            }
+          }
           // G.25 §9 (R4d, item 7) — achado do ctrle2 (2026-09-14): 2 fases →
           // final → achado de doc → fase de 1 linha → final INTEIRO de novo
           // — 3 finais, US$ 7,70 por uma linha na tela. A partir do SEGUNDO
           // final da atividade (`temReviewFinal`), se toda fase desde o
           // último final já foi coberta por um parcial de VERDADE
-          // (`'concluido'`/`'sem-mudanca'`, nunca `'erro'`/`'coberto'`) e
-          // nenhuma tem achado de gravidade alta pendente
-          // (`podeSintetizarFinal`), o final vira SÍNTESE — sem abrir sessão
-          // Opus nova, só os achados dos parciais como veredito. G.27 §1: a
-          // partir do TERCEIRO final, se alguma fase nasceu de achado de
-          // review (`deveForcarSinteseNoTerceiroFinal`), a síntese é
-          // OBRIGATÓRIA — nem achado grave novo abre mais uma sessão Opus.
+          // (`'concluido'`/`'sem-mudanca'`, nunca `'erro'`/`'coberto'`/
+          // `'pendente'`) e nenhuma tem achado de gravidade alta pendente
+          // (`podeSintetizarFinal`, agora chamado DEPOIS de
+          // `aguardarPendentes`, acima), o final vira SÍNTESE — sem abrir
+          // sessão Opus nova, só os achados dos parciais como veredito.
+          // G.27 §1: a partir do TERCEIRO final, se alguma fase nasceu de
+          // achado de review (`deveForcarSinteseNoTerceiroFinal`), a
+          // síntese é OBRIGATÓRIA mesmo com fase ainda `'pendente'` — a
+          // régua de parada não muda (G.27 §1 continua valendo mesmo sem
+          // cobertura completa); a fase pendente vira uma frase no corpo da
+          // síntese (`notaPendentes`, abaixo), não um motivo para abrir
+          // sessão Opus.
           if (tipo === 'final' && atividades.temReviewFinal()) {
             const estado = revisorDeFundo.estadoDesdeUltimoFinal()
             const forcaRegua = deveForcarSinteseNoTerceiroFinal(
@@ -3629,13 +3803,34 @@ ${saida.value.resultado}`
               a.fases
             )
             if (forcaRegua || podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade)) {
+              // G.25 §13 (rodada 4g, item 3) — filtra `achados.jsonl` pelas
+              // fases QUE `estadoDesdeUltimoFinal` conhece (desde o último
+              // final): sem isto, a síntese relia achado de fase já julgada
+              // num final anterior (§13, achado 3 — a nota "anterior à fase
+              // 5" reapareceu no segundo final, porque `itensDeAchadosDeFundo`
+              // lê o arquivo INTEIRO).
+              const conjuntoFases = new Set(estado.numeros)
+              const itensDesdeUltimoFinal = itensDeAchadosDeFundo(a.pasta).filter((ac) => conjuntoFases.has(ac.fase))
               // G.27 §3: agrupa os achados da FILA (não só o texto formatado)
               // por nível — `bloqueia`/`corrige` voltam para a Arquiteta
               // decidir, `nit` já é gravado aqui, sem passar por ela.
-              const { instrucao, nits } = agruparAchadosPorNivel(itensDeAchadosDeFundo(a.pasta))
+              const { instrucao, nits } = agruparAchadosPorNivel(itensDesdeUltimoFinal)
               const gravadoNits = atividades.registrarPolimento(nits)
-              const achadosTexto = lerAchadosDeFundo(a.pasta)
+              const achadosTexto = lerAchadosDeFundo(a.pasta, conjuntoFases)
               const lista = caminhos.map((c) => `\`${c}\``).join(', ')
+              // G.25 §13 (rodada 4g, item 1) — só a régua do terceiro final
+              // (`forcaRegua`) chega aqui com fase `'pendente'`:
+              // `podeSintetizarFinal` já bloqueia a síntese normal quando há
+              // alguma. Nomeia qual fase ficou sem parcial, para a Arquiteta
+              // não presumir que foi coberta.
+              const pendentes = estado.numeros.filter((_numero, i) => estado.resultados[i] === 'pendente')
+              const notaPendentes = pendentes
+                .map((n) => `parcial da fase ${n} ainda pendente, não sintetizado`)
+                .join('; ')
+              const linhasVeredito = notaPendentes ? [`${notaPendentes}.`, ''] : []
+              linhasVeredito.push(
+                achadosTexto || 'Nenhum review parcial desde o último final teve achado — as fases fecharam limpas.'
+              )
               const corpoReview = [
                 '**Modelo do revisor:** síntese dos parciais, sem nova leitura (G.25 §9)',
                 '**Tipo:** final — a atividade inteira, antes de propor commit (item 5 do contrato)',
@@ -3650,8 +3845,7 @@ ${saida.value.resultado}`
                 '',
                 '## Veredito — síntese dos parciais',
                 '',
-                achadosTexto ||
-                  'Nenhum review parcial desde o último final teve achado — as fases fecharam limpas.'
+                ...linhasVeredito
               ].join('\n')
               const gravado = atividades.registrarReview('final', undefined, corpoReview)
               revisorDeFundo.marcarFinalConcluido()
@@ -3662,6 +3856,7 @@ ${saida.value.resultado}`
               const notaPolimento = gravadoNits.total
                 ? `\n\n[${gravadoNits.total} nit(s) gravado(s) em REVIEW.md, seção "Polimento" — não precisa de mais nada com eles.]`
                 : ''
+              const notaPendentesResposta = notaPendentes ? `\n\n[${notaPendentes}.]` : ''
               const motivo = forcaRegua
                 ? 'este já é o terceiro review final (ou mais) desde que uma fase nasceu de achado de review — ' +
                   'a régua de parada (G.27 §1) proíbe abrir sessão Opus a partir daqui, mesmo com achado de ' +
@@ -3671,33 +3866,32 @@ ${saida.value.resultado}`
               return texto(
                 `Síntese dos parciais (G.25 §9, R4d): ${motivo} — não abri uma sessão nova de revisor; os ` +
                   'achados abaixo já vêm agrupados por nível (G.27 §3).\n\n' +
-                  `${instrucao || '(nenhum achado que peça decisão sua)'}${notaReview}${notaPolimento}\n\n` +
+                  `${instrucao || '(nenhum achado que peça decisão sua)'}${notaReview}${notaPolimento}${notaPendentesResposta}\n\n` +
                   '(bloqueia e corrige simples viram fase com acrescentar_fase; corrige não simples é UMA ' +
                   'pergunta só a perguntar_ao_jean, nunca sobre nit; achado de outro objetivo vira sub-atividade ' +
                   'com registrar_sub_atividade.)'
               )
             }
           }
-          // G.25 §7 (R4c) / §9 (R4d, item 4): o review FINAL cancela os
-          // parciais de fundo que ainda não começaram (`aguardarPendentes`
-          // — o final cobre o diff deles de qualquer jeito, no delta
-          // abaixo) e espera, com teto curto (20s), só pelo único que já
-          // estava rodando — em vez de segurar o caminho crítico esperando
-          // um parcial que ele mesmo cobre (achado da medição de
-          // 2026-09-14: o final esperou 3 min pelo parcial da fase que ele
-          // ia revisar de qualquer jeito). Recebe a fila de achados deles
-          // mais o delta desde o último parcial, em vez de reler o diff
-          // inteiro sozinho — é síntese, não releitura. Nunca lança: falhar
-          // em ler achados.jsonl ou em esperar os parciais não pode impedir
-          // o review final de rodar do jeito de sempre.
+          // G.25 §7 (R4c) / §9 (R4d, item 4): o review FINAL já cancelou (em
+          // `aguardarPendentes`, acima) os parciais de fundo que ainda não
+          // começaram — o final cobre o diff deles de qualquer jeito, no
+          // delta abaixo. Recebe a fila de achados deles mais o delta desde
+          // o último parcial, em vez de reler o diff inteiro sozinho — é
+          // síntese, não releitura. Nunca lança: falhar em ler
+          // achados.jsonl não pode impedir o review final de rodar do jeito
+          // de sempre.
           let notaParciais = ''
           if (tipo === 'final') {
             try {
-              const completou = await revisorDeFundo.aguardarPendentes()
+              // G.25 §13 (rodada 4g, item 3): o final REAL (sessão Opus, não
+              // síntese) continua recebendo TODOS os achados desde sempre —
+              // sem filtro por `estadoDesdeUltimoFinal().numeros` — ele relê
+              // por completo, é a síntese que precisa do delta.
               const achadosTexto = lerAchadosDeFundo(a.pasta)
               const delta = deltaDesdeUltimoParcial(a.pasta, opts.projeto.pasta)
               const blocos: string[] = []
-              if (!completou) {
+              if (!completouPendentes) {
                 blocos.push(
                   'Um review PARCIAL de fundo ainda estava rodando depois de 20 segundos de espera — parcial ' +
                     'PENDENTE, NÃO SINTETIZADO: pode estar faltando na lista abaixo, não assuma que essa fase já ' +

@@ -75,6 +75,17 @@ const EVENTOS = [
   { event: 'ferramenta-inicio', toolUseId: 't3', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(50) },
   { event: 'texto', texto: 'achado sobre estilo de código', tipo: 'achado', em: em(55) },
   { event: 'fase-fim', custoUsd: 0.03, resultado: 'ok', em: em(70) },
+  // G.25 §13 rodada 4g item 7 — o `ferramenta-resultado` CORRESPONDENTE (mesmo
+  // toolUseId) é a fonte dos achados por nível, não a janela de `texto` acima.
+  {
+    event: 'ferramenta-resultado',
+    toolUseId: 't3',
+    nome: 'mcp__arquiteta__revisar_mudanca',
+    ok: true,
+    ms: 20000,
+    resumo: '- [corrige] estilo/nome.js:12 - fica abaixo do padrão da casa, vale consertar agora',
+    em: em(71)
+  },
   { event: 'turno-fim', sessionId: 's1', custoUsd: 0.02, resultado: 'ok', em: em(75) }
 ]
 
@@ -110,9 +121,68 @@ await verificar('montarResumoCompacto: textos aparecem só por tipo + tamanho, n
   assert(!resumo.includes('Uma narração qualquer'), 'o texto da narração vazou')
 })
 
-await verificar('montarResumoCompacto: fases aparecem por resultado+teste, review por contagem de achados', () => {
+await verificar('montarResumoCompacto: fases aparecem por resultado+teste, review por achados por nível (G.25 §13 rodada 4g)', () => {
   assert(resumo.includes('fase 1 tentativa 1: resultado=ok teste=0'), 'linha de fase errada')
-  assert(resumo.includes('tipo=final achados=1'), 'linha de review (achados=1) errada')
+  assert(resumo.includes('tipo=final bloqueia=0 corrige=1 nit=0 sintese=não'), `linha de review (corrige=1, do resumo do resultado) errada:\n${resumo}`)
+  assert(!resumo.includes('estilo/nome.js:12'), 'o texto do achado (não só a contagem por nível) não deveria vazar para o resumo')
+})
+
+// G.25 §13 rodada 4g item 7 — o defeito medido: dois reviews reais (um de
+// fase com achados, um final que virou síntese) e uma fase acrescentada logo
+// depois de um deles. Antes desta mudança o juiz via "achados=0" nos dois
+// casos (a janela de `texto` tipo=achado nunca pegava o achado de verdade) e
+// não sabia o motivo da fase nova — as duas causas dos 7/10 e 5/10 do §13.
+const EVENTOS_ACHADOS_POR_NIVEL = [
+  { event: 'sessao', sessionId: 's2', modelo: 'claude-opus-4', em: em(0) },
+  // Review de FASE: 1 bloqueia + 2 corrige, extraídos do resumo do resultado.
+  { event: 'ferramenta-inicio', toolUseId: 'rv1', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'fase', fase: 1 }, em: em(10) },
+  { event: 'fase-fim', resultado: 'ok', em: em(15) },
+  {
+    event: 'ferramenta-resultado',
+    toolUseId: 'rv1',
+    nome: 'mcp__arquiteta__revisar_mudanca',
+    ok: true,
+    ms: 5000,
+    resumo: '- [bloqueia] a.js:1 - quebra o build\n\n- [corrige] b.js:2 - abaixo do padrão\n\n- [corrige] c.js:3 - outro',
+    em: em(16)
+  },
+  // Review FINAL que virou síntese dos parciais (G.25 §9) — sem achado novo.
+  { event: 'ferramenta-inicio', toolUseId: 'rv2', nome: 'mcp__arquiteta__revisar_mudanca', input: { tipo: 'final' }, em: em(20) },
+  { event: 'review-fundo', estado: 'sintese', em: em(21) },
+  { event: 'fase-fim', resultado: 'ok', em: em(22) },
+  {
+    event: 'ferramenta-resultado',
+    toolUseId: 'rv2',
+    nome: 'mcp__arquiteta__revisar_mudanca',
+    ok: true,
+    ms: 32,
+    resumo: 'Síntese dos parciais (G.25 §9, R4d): toda fase desde o último review final já passou por um review PARCIAL concluído.',
+    em: em(23)
+  },
+  // acrescentar_fase logo após o review de fase, motivo BEM mais longo que 120 caracteres.
+  {
+    event: 'ferramenta-inicio',
+    toolUseId: 'af1',
+    nome: 'mcp__arquiteta__acrescentar_fase',
+    input: { fases: [], motivo: `o achado [corrige] de b.js pedia isto — ${'detalhe '.repeat(20)}` },
+    em: em(30)
+  },
+  { event: 'ferramenta-resultado', toolUseId: 'af1', nome: 'mcp__arquiteta__acrescentar_fase', ok: true, ms: 10, em: em(31) }
+]
+
+await verificar('montarResumoCompacto: achados por nível do review vêm do resumo do ferramenta-resultado correspondente, e a síntese é marcada', () => {
+  const r = montarResumoCompacto(EVENTOS_ACHADOS_POR_NIVEL, null)
+  assert(r.includes('tipo=fase bloqueia=1 corrige=2 nit=0 sintese=não'), `linha do review de fase errada:\n${r}`)
+  assert(r.includes('tipo=final bloqueia=0 corrige=0 nit=0 sintese=sim'), `linha do review final (síntese) errada:\n${r}`)
+})
+
+await verificar('montarResumoCompacto: acrescentar_fase entra com o INÍCIO do motivo (até 120 caracteres), nunca a instrução completa', () => {
+  const r = montarResumoCompacto(EVENTOS_ACHADOS_POR_NIVEL, null)
+  const motivoCompleto = EVENTOS_ACHADOS_POR_NIVEL.find((e) => e.event === 'ferramenta-inicio' && e.toolUseId === 'af1').input.motivo
+  assert(motivoCompleto.length > 120, 'a fixture precisa de um motivo maior que 120 caracteres para o teste valer algo')
+  assert(r.includes('FASES ACRESCENTADAS (1'), `faltou a seção de fases acrescentadas:\n${r}`)
+  assert(r.includes(`- ${motivoCompleto.slice(0, 120)}`), `esperava o motivo cortado em 120 caracteres, resumo:\n${r}`)
+  assert(!r.includes(motivoCompleto), 'o motivo INTEIRO não deveria vazar para o resumo, só até 120 caracteres')
 })
 
 await verificar('montarPrompt: o prompt inteiro (cabeçalho fixo + resumo) também não contém o texto de conversa', () => {
@@ -121,6 +191,23 @@ await verificar('montarPrompt: o prompt inteiro (cabeçalho fixo + resumo) tamb�
   assert(prompt.includes('a) seguiu o contrato'.slice(0, 3)) || prompt.toLowerCase().includes('seguiu o contrato'), 'faltou o enunciado da dimensão a) no prompt')
   for (const letra of Object.keys(DIMENSOES)) assert(prompt.includes(`${letra}) NOTA=`), `faltou a instrução de formato da dimensão ${letra}`)
 })
+
+await verificar(
+  'montarPrompt: traz a regra do G.23 (achado essencial e simples vira fase sozinha, sem perguntar) — G.25 §13 rodada 4g item 7',
+  () => {
+    const prompt = montarPrompt('resumo qualquer')
+    assert(prompt.includes('Regras do fluxo que você deve conhecer'), 'faltou o bloco de regras do fluxo no prompt')
+    assert(prompt.includes('G.23'), 'faltou a menção ao G.23 no prompt')
+    assert(
+      prompt.toLowerCase().includes('sem perguntar ao jean'),
+      'faltou a regra "sem perguntar ao Jean" (acrescentar_fase logo após revisar_mudanca é seguir o contrato) no prompt'
+    )
+    assert(prompt.includes('ja_existia=true'), 'faltou a regra de ja_existia=true (não é execução pulada) no prompt')
+    assert(prompt.toLowerCase().includes('síntese dos parciais'), 'faltou a regra do review final virar síntese no prompt')
+    // Nunca texto de conversa — o bloco é FIXO, não depende do resumo desta atividade.
+    assert(!prompt.includes(TEXTO_SECRETO_PERGUNTA) && !prompt.includes(TEXTO_SECRETO_RESPOSTA), 'a regra do fluxo não deveria carregar texto de conversa')
+  }
+)
 
 // ---------------------------------------------------------------------------
 // (2) parsearNotas — rejeita nota fora de 0–10 por dimensão

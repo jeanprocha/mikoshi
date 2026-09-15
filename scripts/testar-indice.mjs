@@ -577,6 +577,95 @@ verificar(
   }
 )
 
+verificar(
+  'projetarEvento: G.25 §13 rodada 4g item 5 — turno-fim depois de custo-final não sobrescreve (nem a soma de fases)',
+  () => {
+    const caminho = bancoTemporario('custo-final-turno-fim-depois')
+    const db = abrirIndice(caminho)
+    const slug = 'g25-custo-final-turno-fim-depois'
+    projetarEvento(db, slug, { event: 'sessao', sessionId: 's-a', modelo: 'claude-opus-4', em: em(0) })
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 't1', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(10) })
+    projetarEvento(db, slug, { event: 'fase-fim', fase: 1, custoUsd: 0.01, resultado: 'ok', sessionId: 's-a', em: em(20) })
+    // Primeiro turno-fim, ANTES do custo-final — a soma de `sessoes` ainda é
+    // a única fonte (nenhum custo-final gravado ainda), então ela vale.
+    projetarEvento(db, slug, { event: 'turno-fim', sessionId: 's-a', custoUsd: 0.7, resultado: 'ok', em: em(30) })
+    const antes = consultarAtividade(db, slug)
+    assert(Math.abs(antes.custoConducaoUsd - 0.7) < 1e-9, `antes do custo-final, custoConducaoUsd deveria vir da soma de sessoes (0.7), veio ${antes.custoConducaoUsd}`)
+
+    // `concluir_atividade` grava a FONTE (`atividade.json`) e trava (custoFinalEm).
+    projetarEvento(db, slug, { event: 'custo-final', fases: 0.01, conducao: 0.7814, total: 0.7914, em: em(51) })
+    const depoisDoFinal = consultarAtividade(db, slug)
+    assert(Math.abs(depoisDoFinal.custoConducaoUsd - 0.7814) < 1e-9, `logo após o custo-final, custoConducaoUsd deveria ser 0.7814, veio ${depoisDoFinal.custoConducaoUsd}`)
+    assert(depoisDoFinal.custoFinalEm === em(51), `custoFinalEm deveria ter gravado o "em" do custo-final, veio ${depoisDoFinal.custoFinalEm}`)
+
+    // G.25 §13 (medido): a sessão da Arquiteta fecha 6s DEPOIS — um segundo
+    // turno-fim que, sem a trava, recalcularia a soma de `sessoes` e
+    // sobrescreveria 0.7814 por outro número (o defeito medido: 0.7814 virou
+    // 0.6996). Com a trava, este turno-fim não deve mexer em nada.
+    projetarEvento(db, slug, { event: 'sessao', sessionId: 's-b', modelo: 'claude-opus-4', em: em(52) })
+    projetarEvento(db, slug, { event: 'turno-fim', sessionId: 's-b', custoUsd: 0.0182, resultado: 'ok', em: em(57) })
+    const depoisDoTurnoFim = consultarAtividade(db, slug)
+    assert(
+      Math.abs(depoisDoTurnoFim.custoConducaoUsd - 0.7814) < 1e-9,
+      `turno-fim depois de custo-final NÃO deveria sobrescrever custoConducaoUsd (esperava continuar 0.7814), veio ${depoisDoTurnoFim.custoConducaoUsd}`
+    )
+
+    // Uma fase que fecha depois também não deveria sobrescrever custoFasesUsd.
+    projetarEvento(db, slug, { event: 'ferramenta-inicio', toolUseId: 't9', nome: 'mcp__arquiteta__executar_fase', input: { numero: 2 }, em: em(60) })
+    projetarEvento(db, slug, { event: 'fase-fim', fase: 2, custoUsd: 0.5, resultado: 'ok', sessionId: 's-b', em: em(70) })
+    const depoisDaFase = consultarAtividade(db, slug)
+    assert(
+      Math.abs(depoisDaFase.custoFasesUsd - 0.01) < 1e-9,
+      `fase-fim depois de custo-final NÃO deveria sobrescrever custoFasesUsd (esperava continuar 0.01, a soma de antes do custo-final), veio ${depoisDaFase.custoFasesUsd}`
+    )
+    assert(Math.abs(depoisDaFase.custoTotalUsd - 0.7914) < 1e-9, `custoTotalUsd deveria continuar sendo o do custo-final (0.7914), veio ${depoisDaFase.custoTotalUsd}`)
+
+    db.close()
+  }
+)
+
+verificar(
+  'reprojetarArquivo: G.25 §13 rodada 4g item 5 — o replay do jsonl na ordem do arquivo mantém o valor do custo-final, e reprojetar de novo dá o MESMO resultado',
+  () => {
+    const slug = 'g25-reprojetar-custo-final'
+    const pastaFixture = join(tmpdir(), `mikoshi-teste-indice-reprojetar-custo-final-${process.pid}-${Date.now()}`)
+    mkdirSync(pastaFixture, { recursive: true })
+    const caminhoJsonl = join(pastaFixture, 'sessao.jsonl')
+    // Ordem REAL de arquivo (G.25 §13): a fase fecha, o `custo-final` grava a
+    // fonte, e só DEPOIS o `turno-fim` da sessão da Arquiteta fechando chega
+    // — a mesma ordem que produziu o defeito medido (0.7814 → 0.6996).
+    const eventos = [
+      { event: 'sessao', sessionId: 's-r', modelo: 'claude-opus-4', em: em(0) },
+      { event: 'ferramenta-inicio', toolUseId: 't1', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(10) },
+      { event: 'fase-fim', fase: 1, custoUsd: 0.01, resultado: 'ok', sessionId: 's-r', em: em(20) },
+      { event: 'custo-final', fases: 0.01, conducao: 0.7814, total: 0.7914, em: em(51) },
+      { event: 'turno-fim', sessionId: 's-r', custoUsd: 0.6996, resultado: 'ok', em: em(57) }
+    ]
+    writeFileSync(caminhoJsonl, eventos.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8')
+
+    const caminhoDb = bancoTemporario('reprojetar-custo-final')
+    const db = abrirIndice(caminhoDb)
+    reprojetarArquivo(db, slug, caminhoJsonl)
+    const primeira = consultarAtividade(db, slug)
+    assert(
+      Math.abs(primeira.custoConducaoUsd - 0.7814) < 1e-9,
+      `primeira reprojeção: custoConducaoUsd deveria ser o do custo-final (0.7814), não a soma de sessoes (0.6996) — veio ${primeira.custoConducaoUsd}`
+    )
+
+    // IDEMPOTÊNCIA — reprojetar o MESMO arquivo de novo dá o MESMO resultado.
+    reprojetarArquivo(db, slug, caminhoJsonl)
+    const segunda = consultarAtividade(db, slug)
+    assert(
+      Math.abs(segunda.custoConducaoUsd - 0.7814) < 1e-9,
+      `segunda reprojeção deveria manter custoConducaoUsd = 0.7814, veio ${segunda.custoConducaoUsd}`
+    )
+    assert(segunda.custoFinalEm === primeira.custoFinalEm, 'custoFinalEm deveria ser igual entre as duas reprojeções')
+
+    db.close()
+    rmSync(pastaFixture, { recursive: true, force: true })
+  }
+)
+
 verificar('registrarNotaJuiz grava em atividades.juizNota e rejeita nota fora de 0–10', () => {
   registrarNotaJuiz(dbConsultas, 'g28-um', 7.5)
   assert(consultarAtividade(dbConsultas, 'g28-um').juizNota === 7.5, 'nota válida deveria ter sido gravada')
