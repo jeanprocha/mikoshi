@@ -51,6 +51,15 @@ SE `dominio.txt` já existir, escreve um override de systemd
 `MIKOSHI_DOMINIO=<o que está em dominio.txt>` e liga o serviço. Sem
 `dominio.txt`, o Caddy fica instalado e **desligado**, sem site nenhum.
 
+Coexistência com o Ctrl-e Campo (combinado em 2026-09-16): naquele projeto
+tem um Caddy próprio, `caddy-campo`, que hoje ocupa a 80/443 sozinho. O
+nosso `Caddyfile` já importa `/etc/caddy/sites/*.caddy`, então os sites do
+Campo continuam servidos quando o Caddy da Mikoshi assumir a porta — mas os
+dois não podem ficar ligados ao mesmo tempo. Por isso `caddy-instalar` se
+recusa a ligar o nosso Caddy enquanto o `caddy-campo` estiver ativo; para
+seguir, é preciso desligá-lo no mesmo passo (`sudo systemctl disable --now
+caddy-campo`) e rodar `caddy-instalar` de novo — decisão do Jean, no dia.
+
 ## 4. Abrir a porta (só depois do passo 3 ter rodado com domínio)
 
 ```

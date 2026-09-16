@@ -14,6 +14,12 @@
 # arquivo, e o Caddy fica instalado mas sem site nenhum habilitado (a regra
 # do plano: nunca abrir porta nem servir nada sem o Jean ter apontado um
 # domínio).
+
+# Sites do Ctrl-e Campo (coexistência combinada em 2026-09-16): um glob sem
+# arquivo nenhum casando não é erro no Caddy 2, então isso é inofensivo
+# antes do caddy-campo existir ou depois que ele for desligado.
+import /etc/caddy/sites/*.caddy
+
 {$MIKOSHI_DOMINIO} {
 	encode gzip
 

@@ -144,6 +144,11 @@ cmd_caddy_instalar() {
     return 0
   fi
 
+  if [ "$(sudo -n systemctl is-active caddy-campo 2>/dev/null || true)" = "active" ]; then
+    echo "conversa.sh: caddy-campo (Ctrl-e Campo) está ativo e ocupa 80/443 — combinado em 2026-09-16: desligue-o no mesmo passo em que liga o Caddy da Mikoshi (sudo systemctl disable --now caddy-campo) e rode caddy-instalar de novo; o nosso Caddyfile já importa /etc/caddy/sites/*.caddy, então os sites do Campo continuam servidos" >&2
+    return 1
+  fi
+
   local dominio
   dominio=$(tr -d '[:space:]' < "${dominio_file}")
   log "domínio configurado (${dominio}) — escrevendo o override do systemd..."
