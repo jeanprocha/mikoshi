@@ -2,7 +2,8 @@ import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createInterface } from 'readline'
-import { join, resolve, sep } from 'path'
+import { join, relative, resolve, sep } from 'path'
+import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -2358,7 +2359,7 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
  * comando nenhum, só devolve o que está escrito lá.
  */
 function lerRoteiroDeploy(pastaProjeto: string): string {
-  const caminho = join(pastaProjeto, '.IA', 'environment', 'deploy.md')
+  const caminho = join(pastaIA(pastaProjeto), 'environment', 'deploy.md')
   if (!existsSync(caminho)) {
     return `**Roteiro de deploy:** ainda não existe ${caminho} neste projeto — quando ele existir, o texto aparece aqui igual a este. Deploy continua sendo sempre do Jean, nunca desta atividade.`
   }
@@ -2790,7 +2791,7 @@ export function criarFerramentasArquiteta(
             .min(1)
             .optional()
             .describe(
-              'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é "mikoshi/<slug>" — isto era um nome fixo da ferramenta, e cada repositório real já tem o padrão dele). Se `.IA/environment/ambientes.json` deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "mikoshi/<slug>" (comportamento de sempre). Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
+              'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é "mikoshi/<slug>" — isto era um nome fixo da ferramenta, e cada repositório real já tem o padrão dele). Se `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "mikoshi/<slug>" (comportamento de sempre). Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
             )
         },
         async ({ titulo, objetivo, ambiente, branch }) => {
@@ -3512,12 +3513,17 @@ export function criarFerramentasArquiteta(
               }
               return erro(`não consegui criar a worktree da fase ${f.numero}: ${criada.saida}`)
             }
-            // A `.IA/` NÃO vem no checkout: ela é ignorada pelo git de propósito
-            // (§0.3). Sem esta cópia o executor da fase paralela nasce cego — o
-            // mesmo defeito que já mordeu no review e no benchmark, agora pela
-            // terceira vez, e a terceira é a que vira lei.
-            const ia = join(opts.projeto.pasta, '.IA')
-            if (existsSync(ia)) cpSync(ia, join(pasta, '.IA'), { recursive: true })
+            // O que da `.IA` NÃO vem no checkout precisa ser copiado: sem isto o
+            // executor da fase paralela nasce cego — o mesmo defeito que já
+            // mordeu no review e no benchmark, e a terceira vez é a que vira lei.
+            // Na `docs/.IA` (versionada) só as partes locais faltam; na `.IA`
+            // antiga da raiz, ignorada inteira pelo git, falta tudo.
+            const ia = pastaIA(opts.projeto.pasta)
+            const iaNaFase = join(pasta, relative(opts.projeto.pasta, ia))
+            if (iaVersionada(ia)) {
+              for (const parte of PARTES_LOCAIS_DA_IA)
+                if (existsSync(join(ia, parte))) cpSync(join(ia, parte), join(iaNaFase, parte), { recursive: true })
+            } else if (existsSync(ia)) cpSync(ia, iaNaFase, { recursive: true })
             preparadas.push({ fase: f, pasta, branch })
             atividades.marcarFaseEmCurso(f.numero, f.instrucao)
           }
@@ -3633,9 +3639,16 @@ ${saida.value.resultado}`
           // aviso sobra. Se acender sempre, a decisão está errada e o número diz.
           const escreveramNaIA: number[] = []
           for (const { pasta, fase } of preparadas) {
-            const iaOriginal = join(opts.projeto.pasta, '.IA')
-            const iaDaFase = join(pasta, '.IA')
-            if (existsSync(iaOriginal) && existsSync(iaDaFase)) {
+            // Na `docs/.IA` o que a fase escreve na parte versionada vai no diff
+            // dela e passa pela revisão como código (regra 2 do PADRAO-IA); só o
+            // que ela escreveu nas partes LOCAIS morre com a worktree — é isso
+            // que se mede aqui. Na `.IA` antiga, a pasta inteira.
+            const iaProjeto = pastaIA(opts.projeto.pasta)
+            const pares = iaVersionada(iaProjeto)
+              ? PARTES_LOCAIS_DA_IA.map((p) => [join(iaProjeto, p), join(pasta, relative(opts.projeto.pasta, iaProjeto), p)] as const)
+              : ([[iaProjeto, join(pasta, relative(opts.projeto.pasta, iaProjeto))]] as const)
+            for (const [iaOriginal, iaDaFase] of pares) {
+              if (!existsSync(iaOriginal) || !existsSync(iaDaFase)) continue
               // `--no-index` compara duas pastas quaisquer, fora do controle do
               // git — que é o caso, já que a `.IA` é ignorada. Ele sai != 0
               // quando há diferença, então é a SAÍDA que interessa, não o `ok`.
@@ -3646,7 +3659,7 @@ ${saida.value.resultado}`
                 iaOriginal,
                 iaDaFase
               ])
-              if (d.saida.trim()) escreveramNaIA.push(fase.numero)
+              if (d.saida.trim() && !escreveramNaIA.includes(fase.numero)) escreveramNaIA.push(fase.numero)
             }
             const r = git(opts.projeto.pasta, ['worktree', 'remove', '--force', pasta])
             if (!r.ok) {
@@ -3663,7 +3676,7 @@ ${saida.value.resultado}`
             ? `\n\n**${conflitos.length} fase(s) colidiram no merge (${conflitos.join(', ')}).** Você declarou independentes fases que não eram. Colha o conflito como evidência e crie uma fase de RESOLUÇÃO com acrescentar_fase, com os dois lados na instrução. Se o MESMO par colidir de novo depois disso, não crie outra fase de resolução: volte ao gate, porque aí o defeito é do plano, e replanejar é decisão do Jean.`
             : ''
           const notaIA = escreveramNaIA.length
-            ? `\n\n**A(s) fase(s) ${escreveramNaIA.join(', ')} escreveram na \`.IA/\` da worktree, e isso foi DESCARTADO** — é o desenho (item 7: conhecimento durável quem redige é você). Mas descartado sem você saber seria perda silenciosa, então fica dito: leia o resumo delas procurando o que elas queriam registrar, e escreva você, se merecer ficar.`
+            ? `\n\n**A(s) fase(s) ${escreveramNaIA.join(', ')} escreveram na parte local da \`.IA\` da worktree (environment/, state/ ou rascunho/ — ou na \`.IA/\` antiga, fora do git), e isso foi DESCARTADO** — é o desenho (item 7: conhecimento durável quem redige é você). Mas descartado sem você saber seria perda silenciosa, então fica dito: leia o resumo delas procurando o que elas queriam registrar, e escreva você, se merecer ficar.`
             : ''
 
           // O CONFLITO PASSA A ALCANÇAR O JEAN JÁ NA PRIMEIRA VEZ (decisão dele,
@@ -3780,7 +3793,7 @@ ${saida.value.resultado}`
 
       tool(
         'revisar_mudanca',
-        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (a `.IA/` é excluída de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica). G.25 §7: cada fase que você marca "ok" já dispara sozinha um review PARCIAL em segundo plano (Sonnet), em paralelo com o que você fizer a seguir — você não pede isso, e não espera por ele. Quando `tipo` for "final", esta ferramenta espera os parciais pendentes (até ' +
+        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (as partes locais da `.IA` — environment/, state/, rascunho/ — são excluídas de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica). G.25 §7: cada fase que você marca "ok" já dispara sozinha um review PARCIAL em segundo plano (Sonnet), em paralelo com o que você fizer a seguir — você não pede isso, e não espera por ele. Quando `tipo` for "final", esta ferramenta espera os parciais pendentes (até ' +
           `${Math.round(TIMEOUT_ESPERA_PARCIAIS_MS / 1000)} segundos` +
           ') e entrega ao revisor a fila de achados deles mais só o que mudou desde o último parcial — ele sintetiza e faz o delta, não relê tudo de novo.',
         {
@@ -4276,7 +4289,7 @@ ${saida.value.resultado}`
 
       tool(
         'consultar_ambiente',
-        'Consulta HOMOLOGAÇÃO ou PRODUÇÃO do DKT — SÓ LEITURA (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do G.8.8a). "comando" roda um comando de leitura por SSH na pasta daquele ambiente; "sql" roda uma consulta (só SELECT/WITH, sem ";", sem comentário, com TOP obrigatório) no banco dele, quando existe. NUNCA escreve nada: homologação e produção são servidores COMPARTILHADOS com o time do DKT, e o deploy lá é sempre decisão do Jean, nunca sua. Desde 2026-09-07 a credencial de banco de homologação é a mesma da aplicação (db_owner, escrita plena) — quem impede escrita é só esta ferramenta, não o servidor, então uma consulta recusada por ela NÃO tem contorno (não tente reescrever para burlar; corrija o que o motivo da recusa apontou). Os nomes válidos de "ambiente" estão em `.IA/environment/ambientes.json` deste projeto — errar o nome devolve a lista do que existe. Quando a evidência que você precisa está fora do alcance desta ferramenta (ex.: `/var/log/nginx/`, que pede sudo e `admin` não tem) — NUNCA tente rodar `sudo` nem qualquer comando de elevação por aqui: formule o pedido para o Jean (o comando exato que precisa, e por quê) e pare aí.',
+        'Consulta HOMOLOGAÇÃO ou PRODUÇÃO do DKT — SÓ LEITURA (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do G.8.8a). "comando" roda um comando de leitura por SSH na pasta daquele ambiente; "sql" roda uma consulta (só SELECT/WITH, sem ";", sem comentário, com TOP obrigatório) no banco dele, quando existe. NUNCA escreve nada: homologação e produção são servidores COMPARTILHADOS com o time do DKT, e o deploy lá é sempre decisão do Jean, nunca sua. Desde 2026-09-07 a credencial de banco de homologação é a mesma da aplicação (db_owner, escrita plena) — quem impede escrita é só esta ferramenta, não o servidor, então uma consulta recusada por ela NÃO tem contorno (não tente reescrever para burlar; corrija o que o motivo da recusa apontou). Os nomes válidos de "ambiente" estão em `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto — errar o nome devolve a lista do que existe. Quando a evidência que você precisa está fora do alcance desta ferramenta (ex.: `/var/log/nginx/`, que pede sudo e `admin` não tem) — NUNCA tente rodar `sudo` nem qualquer comando de elevação por aqui: formule o pedido para o Jean (o comando exato que precisa, e por quê) e pare aí.',
         {
           ambiente: z
             .string()

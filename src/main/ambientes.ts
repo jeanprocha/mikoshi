@@ -23,6 +23,7 @@
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { decidir, type Decisao } from './envelope'
+import { pastaIA } from './pastaIA'
 
 export type Ambiente = {
   /** Alias do `~/.ssh/config` da VPS. */
@@ -72,7 +73,7 @@ export type Ambientes = Record<string, Ambiente>
  * está errado — a agente nunca deveria seguir com um ambiente meio-lido.
  */
 export function lerAmbientes(pastaProjeto: string): Ambientes {
-  const caminho = join(pastaProjeto, '.IA', 'environment', 'ambientes.json')
+  const caminho = join(pastaIA(pastaProjeto), 'environment', 'ambientes.json')
   if (!existsSync(caminho)) {
     throw new Error(
       `não encontrei ${caminho} — crie o arquivo descrevendo os ambientes (homologação/produção) antes de consultar`

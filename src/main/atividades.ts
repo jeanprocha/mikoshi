@@ -8,6 +8,7 @@ import {
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
+import { pastaIA } from './pastaIA'
 import type { Boletim, ResumoAtividade } from '../shared/types'
 
 /**
@@ -869,7 +870,7 @@ export class AtividadeService {
   }
 
   private caminhoIA(relativo: string): string {
-    return join(this.opts.projeto.pasta, '.IA', relativo)
+    return join(pastaIA(this.opts.projeto.pasta), relativo)
   }
 
   /**
@@ -1010,10 +1011,10 @@ export class AtividadeService {
      */
     criterios?: Criterio[]
   ): { ok: boolean; mensagem: string; atividade?: Atividade } {
-    if (!existsSync(join(this.opts.projeto.pasta, '.IA'))) {
+    if (!existsSync(pastaIA(this.opts.projeto.pasta))) {
       return {
         ok: false,
-        mensagem: `ainda não existe .IA em ${this.opts.projeto.pasta} — o onboarding do projeto precisa ter rodado antes de abrir uma atividade`
+        mensagem: `ainda não existe docs/.IA em ${this.opts.projeto.pasta} — o onboarding do projeto precisa ter rodado antes de abrir uma atividade`
       }
     }
     const existente = this.obterAtiva()
