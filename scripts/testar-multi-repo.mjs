@@ -258,6 +258,8 @@ try {
         g(['push', '-q', bare, 'homolog', 'v1'], t)
         const p = join(proj, nome)
         g(['clone', '-q', bare, p])
+        g(['config', 'user.name', 'Teste'], p)
+        g(['config', 'user.email', 'teste@mikoshi.local'], p)
         writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
         mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
         writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'] } : {}) } }))
@@ -393,6 +395,61 @@ try {
         ok('revisar_mudanca final: caminho fora de qualquer repositório é "git cego"', !!revFinal?.pedido.includes('`mobile/x.ts`') && !!revFinal?.pedido.includes('O git NÃO mostra'))
         const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })
         ok('revisar_mudanca: repositório inexistente é recusado', errado.includes('"mobile" não existe'), errado.slice(0, 200))
+      } finally {
+        L.limpar()
+      }
+    }
+
+    console.log('(8) fase 5 — consolidar, publicar e concluir por repositório')
+    {
+      const L = montar()
+      const g = (args, nome) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: join(L.proj, nome), stdio: 'pipe' }).toString().trim()
+      const noRemoto = (nome, branch) => {
+        try {
+          execFileSync('git', ['--git-dir', join(L.lab, 'remotos', `${nome}.git`), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' })
+          return true
+        } catch {
+          return false
+        }
+      }
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Fim', objetivo: 'consolidar e concluir em cada repositório', branch: 'feat/fim' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
+        writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou\n')
+
+        const ro = await L.chamar('consolidar', { mensagem: 'nada', repositorio: 'ref' })
+        ok('consolidar: repositório só leitura é recusado', ro.includes('só leitura'), ro)
+        const semPrefixo = await L.chamar('consolidar', { mensagem: 'nada', arquivos: ['README.md'] })
+        ok('consolidar: caminho sem o nome do repositório é recusado', semPrefixo.includes('sem o nome do repositório'), semPrefixo)
+        const c = await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs' })
+        ok('consolidar: commita nos dois, cada um na branch da atividade', c.includes('api ') && c.includes('web ') && g(['log', '-1', '--format=%s'], 'api') === 'docs: os dois READMEs' && g(['log', '-1', '--format=%s'], 'web') === 'docs: os dois READMEs', c)
+        ok('consolidar: o só leitura fica intocado', g(['log', '-1', '--format=%s'], 'ref') === 'um')
+
+        // Branch protegida num repositório: nenhum commita.
+        g(['checkout', '-q', 'homolog'], 'api')
+        writeFileSync(join(L.proj, 'api', 'novo.txt'), 'novo\n')
+        writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou de novo\n')
+        const prot = await L.chamar('consolidar', { mensagem: 'não deveria entrar' })
+        ok('consolidar: base protegida em um repositório recusa todos', prot.includes('api: a branch atual é "homolog"') && prot.includes('nenhum repositório foi commitado'), prot)
+        ok('consolidar: e o outro não recebeu commit', g(['log', '-1', '--format=%s'], 'web') === 'docs: os dois READMEs')
+        g(['checkout', '-q', 'feat/fim'], 'api')
+        await L.chamar('consolidar', { mensagem: 'docs: o segundo passo' })
+
+        const estado = await L.chamar('estado_da_atividade')
+        ok('estado_da_atividade: as branches de cada repositório, com os commits à frente', estado.includes('- api: branch `feat/fim` · base origin/homolog · 2 commit(s) à frente') && estado.includes('- web: branch `feat/fim`'), estado)
+
+        // Concluir: o push de um falha → bloqueia; com os dois, publica.
+        g(['remote', 'set-url', 'origin', join(L.lab, 'remotos', 'nao-existe.git')], 'web')
+        const CONCLUIR = { resultado: 'os dois READMEs mudaram e foram consolidados', consolidacao: 'feat/fim na api e no web', nao_confirmado: 'nada', fraseParaOJean: 'Terminei a atividade de teste nos dois repositórios.' }
+        const bloqueado = await L.chamar('concluir_atividade', CONCLUIR)
+        ok('concluir: push falhando em um repositório bloqueia a conclusão', bloqueado.includes('A publicação falhou') && bloqueado.includes('web: ⚠ FALHOU'), bloqueado.slice(0, 400))
+        ok('concluir: a atividade continua aberta', ['executando'].includes(L.atividade().estado))
+        g(['remote', 'set-url', 'origin', join(L.lab, 'remotos', 'web.git')], 'web')
+        await L.chamar('concluir_atividade', CONCLUIR)
+        ok('concluir: as duas branches foram publicadas nos remotos', noRemoto('api', 'feat/fim') && noRemoto('web', 'feat/fim'))
+        ok('concluir: o só leitura não publica nada', !noRemoto('ref', 'feat/fim'))
       } finally {
         L.limpar()
       }

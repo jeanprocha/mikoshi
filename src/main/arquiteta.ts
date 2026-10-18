@@ -1253,6 +1253,11 @@ export async function verificarProducaoAoConcluir(
   semProducaoMotivo: string | undefined
 ): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
   const integ = opts.integracoes
+  if (integ?.politica.deploy === 'autonomo' && ehMultiRepo(opts.projeto)) {
+    // docs/PLANO-MULTI-REPO.md §5: produção autônoma com vários repositórios
+    // (ordem dos merges, qual projeto de deploy é de qual repo) ainda não existe.
+    return { ok: true, bloco: '\n\n**Produção:** este projeto tem vários repositórios — merge e deploy ficam com o Jean (produção autônoma com vários repositórios ainda não existe).' }
+  }
   if (integ?.politica.deploy !== 'autonomo' || !a.branch) return { ok: true, bloco: '' }
   const base = branchBaseDaAtividade(opts, a)
   if (!base) return { ok: true, bloco: '' }
@@ -2511,7 +2516,130 @@ export function deltaDesdeUltimoParcial(
  * `concluir_atividade` mostram IGUAL — extraído para não haver dois textos
  * que podem divergir (§0.3.2). Vazio quando a atividade não tem `ambiente`.
  */
+/** Os repositórios com branch da atividade (projeto multi), na ordem da lista do projeto. */
+function repositoriosComBranch(opts: OpcoesArquiteta, a: Atividade): { repo: RepositorioDoProjeto; branch: string }[] {
+  return (opts.projeto.repositorios ?? [])
+    .filter((r) => !r.somenteLeitura && a.branches?.[r.nome])
+    .map((r) => ({ repo: r, branch: a.branches![r.nome] }))
+}
+
+/** O remoto é Azure DevOps? (lá a ponte ainda não abre PR — docs/PLANO-MULTI-REPO.md §5). */
+function remotoAzure(pasta: string): boolean {
+  const u = git(pasta, ['remote', 'get-url', 'origin'])
+  return u.ok && /dev\.azure\.com|visualstudio\.com/i.test(u.saida)
+}
+
+/**
+ * Fase 5 do plano multi-repo: publica a branch da atividade em cada repositório
+ * que a tem. Devolve o texto de cada um e se TODOS saíram — num projeto multi,
+ * publicação que falha bloqueia a conclusão (aqui o silêncio custaria um
+ * repositório sem a metade do trabalho).
+ */
+function publicarPorRepositorio(opts: OpcoesArquiteta, a: Atividade): { ok: boolean; texto: string } {
+  const itens = repositoriosComBranch(opts, a)
+  if (!itens.length) return { ok: true, texto: '' }
+  const linhas: string[] = []
+  let ok = true
+  for (const { repo, branch } of itens) {
+    const push = git(repo.pasta, ['push', '-u', 'origin', branch])
+    if (!push.ok) ok = false
+    const azure = push.ok && remotoAzure(repo.pasta) ? ' — no Azure DevOps a ponte não abre PR: o PR é do Jean' : ''
+    linhas.push(push.ok ? `- ${repo.nome}: \`git push -u origin ${branch}\` — ok${azure}` : `- ${repo.nome}: ⚠ FALHOU — \`git push -u origin ${branch}\`: ${push.saida || '(sem saída)'}`)
+  }
+  return { ok, texto: linhas.join('\n') }
+}
+
+/**
+ * Fase 5 do plano multi-repo: `consolidar` num projeto com vários
+ * repositórios. Confere TODOS antes de commitar QUALQUER um (branch protegida,
+ * só leitura, caminho fora); depois `add` nominal + `commit` em cada um. Se
+ * um commit falhar com outros já feitos, diz exatamente o que ficou.
+ */
+function consolidarPorRepositorio(
+  opts: OpcoesArquiteta,
+  a: Atividade,
+  mensagem: string,
+  arquivos: string[] | undefined,
+  repositorio: string | undefined
+): { ok: boolean; mensagem: string } {
+  const erro = (mensagem: string) => ({ ok: false, mensagem })
+  const todos = opts.projeto.repositorios ?? []
+  let alvo: { repo: RepositorioDoProjeto; lista: string[] }[]
+  if (repositorio) {
+    const repo = repositorioPorNome(opts.projeto, repositorio)
+    if (!repo) return erro(`o repositório "${repositorio}" não existe neste projeto (os que existem: ${todos.map((r) => r.nome).join(', ')})`)
+    if (repo.somenteLeitura) return erro(`${repo.nome} é só leitura — nada se commita nele`)
+    alvo = [{ repo, lista: arquivos?.length ? arquivos : arquivosModificados(repo.pasta) }]
+  } else if (arquivos?.length) {
+    const grupos = new Map<RepositorioDoProjeto, string[]>()
+    const semRepo: string[] = []
+    for (const c of arquivos) {
+      const [primeiro, ...resto] = c.replace(/^\.?\//, '').split('/')
+      const repo = repositorioPorNome(opts.projeto, primeiro)
+      if (!repo || !resto.length) semRepo.push(c)
+      else grupos.set(repo, [...(grupos.get(repo) ?? []), resto.join('/')])
+    }
+    if (semRepo.length) return erro(`sem o nome do repositório na frente: ${semRepo.join(', ')} — num projeto com vários, use "repo/caminho" ou informe "repositorio"`)
+    alvo = [...grupos].map(([repo, lista]) => ({ repo, lista }))
+  } else {
+    const nomes = new Set([...a.fases.map((f) => f.repositorio), ...Object.keys(a.branches ?? {})].filter((n): n is string => !!n))
+    alvo = todos.filter((r) => nomes.has(r.nome) && !r.somenteLeitura).map((repo) => ({ repo, lista: arquivosModificados(repo.pasta) }))
+  }
+  alvo = alvo.filter((x) => x.lista.length)
+  if (!alvo.length) return erro('nada para commitar: nenhum repositório da atividade mostra mudança no "git status --porcelain" — diga isso em "consolidacao" de concluir_atividade.')
+
+  // 1. Confere todos antes de commitar qualquer um.
+  for (const { repo, lista } of alvo) {
+    if (repo.somenteLeitura) return erro(`${repo.nome} é só leitura — nada se commita nele`)
+    const atual = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    if (!atual.ok) return erro(`${repo.nome}: não consegui ler a branch atual: ${atual.saida}`)
+    const base = baseDoRepositorio(a, repo)
+    const protegidas = new Set(['master', 'main', 'develop', ...(base ? [base] : [])])
+    if (protegidas.has(atual.saida.trim())) {
+      return erro(`${repo.nome}: a branch atual é "${atual.saida.trim()}", protegida (master/main/develop ou a base "${base ?? '?'}") — consolidar não commita direto nela, e nenhum repositório foi commitado. Mude para a branch da atividade (${a.branches?.[repo.nome] ?? 'ainda não criada'}) antes.`)
+    }
+    const fora = lista.filter((c) => !dentroDaPasta(repo.pasta, c))
+    if (fora.length) return erro(`${repo.nome}: caminho(s) fora do repositório: ${fora.join(', ')} — nenhum repositório foi commitado.`)
+  }
+
+  // 2. Commita um por um.
+  const feitos: string[] = []
+  for (const { repo, lista } of alvo) {
+    const add = git(repo.pasta, ['add', '--', ...lista])
+    if (!add.ok) return erro(`${repo.nome}: "git add" falhou: ${add.saida}${feitos.length ? `\n\nJá commitados: ${feitos.join('; ')}` : ''}`)
+    const arquivoTemp = join(tmpdir(), `mikoshi-consolidar-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+    let commit: { ok: boolean; saida: string }
+    try {
+      writeFileSync(arquivoTemp, mensagem, 'utf8')
+      commit = git(repo.pasta, ['commit', '-F', arquivoTemp])
+    } finally {
+      try {
+        rmSync(arquivoTemp, { force: true })
+      } catch {
+        /* temporário */
+      }
+    }
+    if (!commit.ok) return erro(`${repo.nome}: "git commit" falhou: ${commit.saida}${feitos.length ? `\n\nJá commitados: ${feitos.join('; ')}` : ''}`)
+    const hash = git(repo.pasta, ['rev-parse', 'HEAD'])
+    const br = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    feitos.push(`${repo.nome} ${hash.ok ? hash.saida.slice(0, 12) : '?'} na branch \`${br.saida.trim()}\` (${lista.length} arquivo(s): ${lista.join(', ')})`)
+  }
+  return { ok: true, mensagem: `Commits:\n${feitos.map((f) => `- ${f}`).join('\n')}` }
+}
+
 function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
+  // Fase 5 do plano multi-repo: um bloco por repositório com branch.
+  if (ehMultiRepo(opts.projeto)) {
+    const itens = repositoriosComBranch(opts, a)
+    if (!itens.length) return a.ambiente ? `\nAmbiente: ${a.ambiente} (branches ainda não criadas — aprove o plano)` : ''
+    const linhas = itens.map(({ repo, branch }) => {
+      const base = baseDoRepositorio(a, repo)
+      const log = base ? git(repo.pasta, ['log', '--oneline', `origin/${base}..${branch}`]) : null
+      const n = log?.ok ? log.saida.split('\n').filter(Boolean).length : null
+      return `- ${repo.nome}: branch \`${branch}\` · base origin/${base ?? '?'} · ${n === null ? 'commits à frente: não consegui ler' : `${n} commit(s) à frente`}`
+    })
+    return `\n${a.ambiente ? `Ambiente: ${a.ambiente}\n` : ''}Branches da atividade:\n${linhas.join('\n')}`
+  }
   if (!a.ambiente) return ''
   let bloco = `\nAmbiente: ${a.ambiente}${
     a.branch ? ` · branch: \`${a.branch}\`` : ' (branch ainda não criada — aprove o plano)'
@@ -2930,6 +3058,11 @@ export function criarFerramentasArquiteta(
           async () => {
             const a = atividades.obterAtiva()
             if (!a) return erro('não há atividade ativa.')
+            if (ehMultiRepo(opts.projeto)) {
+              const p = publicarPorRepositorio(opts, a)
+              if (!p.texto) return erro('esta atividade ainda não tem branch em nenhum repositório — ela nasce ao aprovar o plano.')
+              return p.ok ? texto(`Publicado:\n${p.texto}`) : erro(`Publicação incompleta:\n${p.texto}`)
+            }
             if (!a.branch) {
               return erro(
                 'esta atividade não tem branch — a branch nasce ao aprovar o plano (só quando a atividade tem "ambiente"); aprove o plano primeiro.'
@@ -3988,7 +4121,9 @@ ${saida.value.resultado}`
           // escrevendo no mesmo arquivo (etapa 8.7c).
           const agora =
             prontas.length > 1
-              ? `\n\nPodem rodar AO MESMO TEMPO agora: ${prontas.map((f) => f.numero).join(', ')} — uma chamada de executar_fases.`
+              ? ehMultiRepo(opts.projeto)
+                ? `\n\nPodem começar agora: ${prontas.map((f) => f.numero).join(', ')} — uma de cada vez (executar_fase): fases em paralelo com vários repositórios ainda não existem.`
+                : `\n\nPodem rodar AO MESMO TEMPO agora: ${prontas.map((f) => f.numero).join(', ')} — uma chamada de executar_fases.`
               : prontas.length === 1
                 ? `\n\nPode rodar agora: fase ${prontas[0].numero} (executar_fase).`
                 : motivoDeQuemNao.length
@@ -4845,7 +4980,15 @@ ${saida.value.resultado}`
           // branch não saiu desta máquina — é exatamente o silêncio que a
           // decisão do Jean proíbe.
           let publicacao = ''
-          if (a?.branch) {
+          if (a && ehMultiRepo(opts.projeto)) {
+            // Fase 5 do plano multi-repo: cada repositório com branch é
+            // publicado, e qualquer falha BLOQUEIA a conclusão.
+            const p = publicarPorRepositorio(opts, a)
+            if (!p.ok) {
+              return erro(`A publicação falhou em algum repositório — a atividade continua aberta:\n${p.texto}\n\nResolva (rede, credencial, branch) e chame concluir_atividade de novo; o que já foi publicado fica como está.`)
+            }
+            publicacao = p.texto ? `\n\n**Publicação:**\n${p.texto}` : ''
+          } else if (a?.branch) {
             const push = git(opts.projeto.pasta, ['push', '-u', 'origin', a.branch])
             publicacao = push.ok
               ? `\n\n**Publicação:** \`git push -u origin ${a.branch}\` — ${push.saida || 'ok'}`
@@ -4972,7 +5115,16 @@ ${saida.value.resultado}`
           //    por não haver nada versionável) é real; é exatamente o que a
           //    seção situacional existe para a arquiteta resolver, olhando.
           let semNadaParaCommitar = false
-          if (a?.branch) {
+          if (a && ehMultiRepo(opts.projeto)) {
+            const itens = repositoriosComBranch(opts, a)
+            semNadaParaCommitar =
+              itens.length > 0 &&
+              itens.every(({ repo, branch }) => {
+                const base = baseDoRepositorio(a, repo)
+                const n = base ? git(repo.pasta, ['rev-list', '--count', `origin/${base}..${branch}`]) : null
+                return !!n?.ok && n.saida.trim() === '0'
+              })
+          } else if (a?.branch) {
             const base = branchBaseDaAtividade(opts, a)
             if (base) {
               const aFrente = git(opts.projeto.pasta, [
@@ -5069,12 +5221,25 @@ ${saida.value.resultado}`
             .array(z.string().min(1))
             .optional()
             .describe(
-              'Os caminhos a adicionar, relativos à raiz do projeto — NOMINAL, nunca `-A`. Sem isto, usa os caminhos que `git status --porcelain` mostra modificados dentro do repositório.'
+              'Os caminhos a adicionar, relativos à raiz do projeto — NOMINAL, nunca `-A`. Sem isto, usa os caminhos que `git status --porcelain` mostra modificados dentro do repositório. Num projeto com vários repositórios: com "repositorio", relativos a ele; sem, com o nome do repositório na frente ("api/app/X.php").'
+            ),
+          repositorio: z
+            .string()
+            .optional()
+            .describe(
+              'Num projeto com vários repositórios: só este. Sem isto, commita em CADA repositório da atividade que tem mudança, com a mesma mensagem. Projeto de uma pasta só: não informe.'
             )
         },
-        async ({ mensagem, arquivos }) => {
+        async ({ mensagem, arquivos, repositorio }) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          {
+            if (ehMultiRepo(opts.projeto)) {
+              const r = consolidarPorRepositorio(opts, a, mensagem, arquivos, repositorio)
+              return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+            }
+          }
+          if (repositorio) return erro('este projeto tem uma pasta só — não informe "repositorio"')
           const pasta = opts.projeto.pasta
 
           const branchAtual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])

@@ -141,6 +141,13 @@ implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pa
   `{ repositorio, pr?, merge?, deploys? }`; `verificarProducaoAoConcluir` (1224) itera.
 - Azure DevOps (remoto `dev.azure.com`): sem PR — o concluir registra "branch publicada; PR é do Jean no Azure".
 - **Pronto quando:** na fixture, concluir commita e publica `app` e `api` nos remotos *bare* e não toca o `ref`.
+- **Feito em 2026-10-18:**
+  - `consolidar({ repositorio? })`: sem repositório, commita em cada repositório da atividade com mudança, com a mesma mensagem. Os `arquivos` vêm como `repo/caminho` ou relativos ao `repositorio`. Antes de commitar qualquer um, confere todos (branch protegida, que é master/main/develop ou a base do repositório; só leitura; caminho fora). Se um commit falha com outros já feitos, diz quais.
+  - `publicar_branch` e o push do `concluir_atividade` publicam cada repositório com branch. Em projeto multi, falha de push **bloqueia** a conclusão. Remoto no Azure DevOps ganha a nota "o PR é do Jean".
+  - "Nada a commitar" é medido por repositório (`rev-list origin/<base>..<branch>`).
+  - `infoAmbiente` (estado da atividade e concluir) mostra a branch, a base e os commits à frente de cada repositório. O estado deixa de sugerir `executar_fases` em projeto multi.
+  - Produção autônoma com vários repositórios continua fora: o concluir diz "merge e deploy ficam com o Jean" em vez de tentar. Por isso `producao` não virou lista; isso fica para quando ela existir.
+  - Teste: seção (8) de `testar-multi-repo.mjs`, com remotos *bare* e branch protegida num repositório recusando todos. São 79/79 no Windows e 81/81 na VPS.
 
 ### Fase 6 — Só leitura e protegidos na ponte
 - Envelope (envelope.ts:570-625): raízes só leitura (as pastas dos repositórios `somenteLeitura`) recusam escrita e
