@@ -134,6 +134,14 @@ A pergunta é de um tipo novo, `gate-merge`, com o mesmo arquivo e o mesmo camin
 - A lista de projetos e o sino mostram "espera você" também para o merge.
 - **Testes** da plataforma para a resposta e as linhas.
 - **Pronto quando:** a tela de fixtures mostra o cartão com dois repositórios e responde aos dois botões.
+- **Feito em 2026-10-18 (mikoshi-web):**
+  - **Tipos:** `ehGate` (plano ou merge) e `Pergunta.repositorios` em `compartilhado/tipos.ts`.
+  - **Resposta:** o `respostas.ts` responde o `gate-merge` como gate, com o pedido de "o que falta" ao devolver. O log diz "ok dado" ou "devolvido".
+  - **Histórico:** a linha do gate ganhou `alvo` ("Merge autorizado", "Merge devolvido").
+  - **Cartão:** `Pedido.tsx` tem o `PedidoDeMerge`, com um bloco por repositório (nome, branch → base e os commits), depois o que fica de fora e o resultado. Os botões são "Fazer o merge" e "Devolver com comentário".
+  - **"Espera você":** já valia para qualquer pergunta aberta e não mudou.
+  - **Testes:** `respostas.test.ts` e `linhas.test.ts`. Resultado: 117/117, e o typecheck passa.
+  - **Conferido na tela:** com uma cópia das fixtures (Demo com dois repositórios), no desktop e no celular. Clicar no botão ficou de fora, porque no Windows não há tmux e o servidor recusa ("sessão parada"). O clique está coberto pelo teste da rota.
 
 ### Fase 3 — Implantação e prova real no REIN
 - Implantar a ponte (build, backup, cópia e md5) e a plataforma.
