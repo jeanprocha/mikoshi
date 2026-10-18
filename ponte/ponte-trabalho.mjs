@@ -214,6 +214,18 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     comandosDeTeste = Array.isArray(msg.comandosDeTeste)
       ? msg.comandosDeTeste.filter((x) => typeof x === 'string')
       : []
+    // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios de um
+    // projeto com vários (só leitura e protegidos), filtradas como os testes.
+    const regras = msg.regrasDosRepositorios && typeof msg.regrasDosRepositorios === 'object' ? msg.regrasDosRepositorios : null
+    if (regras) {
+      regrasDosRepositorios = {
+        multiRepo: regras.multiRepo === true,
+        raizesSomenteLeitura: Array.isArray(regras.raizesSomenteLeitura) ? regras.raizesSomenteLeitura.filter((x) => typeof x === 'string') : [],
+        protegidos: Array.isArray(regras.protegidos)
+          ? regras.protegidos.filter((p) => p && typeof p.absoluto === 'string' && typeof p.relativo === 'string')
+          : []
+      }
+    }
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -284,6 +296,9 @@ let somenteLeitura = false
  */
 let comandosDeTeste = []
 
+/** docs/PLANO-MULTI-REPO.md, fase 6 — `null` em projeto de uma pasta só. */
+let regrasDosRepositorios = null
+
 /**
  * A branch atual do repositório em `cwd` — só quando o comando TEM CARA de
  * `git push`/`git merge` (G8.8.8b, `avaliarGitPush`/`ehGitMerge` em
@@ -316,7 +331,8 @@ function ctxDoEnvelope(input) {
     somenteLeitura,
     comandosDeTeste,
     branchAtual: branchAtualSeRelevante(input),
-    branchBase: branchBaseArg || undefined
+    branchBase: branchBaseArg || undefined,
+    ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {})
   }
 }
 

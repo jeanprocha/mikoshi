@@ -1015,7 +1015,9 @@ function rodarExecutor(
         pedidoBase64: Buffer.from(pedido, 'utf8').toString('base64'),
         systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
-        ...(comandosDeTeste?.length ? { comandosDeTeste } : {})
+        ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
+        // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
+        ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {})
       })}\n`
     )
 
@@ -2516,6 +2518,20 @@ export function deltaDesdeUltimoParcial(
  * `concluir_atividade` mostram IGUAL — extraído para não haver dois textos
  * que podem divergir (§0.3.2). Vazio quando a atividade não tem `ambiente`.
  */
+/** Fase 6 do plano multi-repo: o que o envelope do executor precisa saber dos repositórios. */
+function regrasDosRepositorios(opts: OpcoesArquiteta): {
+  multiRepo: true
+  raizesSomenteLeitura: string[]
+  protegidos: { absoluto: string; relativo: string }[]
+} {
+  const repos = opts.projeto.repositorios ?? []
+  return {
+    multiRepo: true,
+    raizesSomenteLeitura: repos.filter((r) => r.somenteLeitura).map((r) => r.pasta),
+    protegidos: repos.flatMap((r) => (r.protegidos ?? []).map((p) => ({ absoluto: join(r.pasta, p), relativo: p })))
+  }
+}
+
 /** Os repositórios com branch da atividade (projeto multi), na ordem da lista do projeto. */
 function repositoriosComBranch(opts: OpcoesArquiteta, a: Atividade): { repo: RepositorioDoProjeto; branch: string }[] {
   return (opts.projeto.repositorios ?? [])
@@ -3730,7 +3746,7 @@ export function criarFerramentasArquiteta(
 
           atividades.marcarFaseEmCurso(numero, instrucaoFinal)
 
-          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.` : ''}`
+          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}`
           try {
             const r = await rodarExecutor(
               opts,
@@ -3738,7 +3754,8 @@ export function criarFerramentasArquiteta(
               systemPrompt,
               modeloEfetivo,
               sessaoAnterior,
-              false,
+              // Fase 6 do plano multi-repo: fase num repositório só leitura só lê.
+              repoDaFase?.somenteLeitura === true,
               // ETIQUETAR TAMBÉM A FASE SERIAL (2026-09-04). Só o paralelo
               // marcava `fase` nos eventos, porque lá a etiqueta é o que separa
               // duas fases simultâneas. Mas quem lê o JSONL depois precisa

@@ -156,6 +156,15 @@ implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pa
 - `consolidar`/`publicar`/fase de escrita em repositório só leitura: recusa na ponte, antes do envelope.
 - **Pronto quando:** na fixture, um executor tentando escrever em `ref/` é recusado; ler `ref/config/segredo.php`
   (protegido) é recusado; `git -C app push origin homolog` é recusado como push na base.
+- **Feito em 2026-10-18:**
+  - O executor recebe `regrasDosRepositorios` no stdin (só em projeto multi), com `multiRepo`, as raízes só leitura e os protegidos em caminho absoluto e relativo. O `ponte-trabalho.mjs` filtra essas regras e as passa ao envelope com `cwd` = a pasta da sessão.
+  - O envelope (`avaliarRegrasDosRepositorios`) aplica as regras depois do piso, do banco e do ps, e antes do git push:
+    - **Protegido:** estaciona qualquer ferramenta que chegue ao arquivo, pelo caminho absoluto, pelo relativo contra o `cwd` ou pela citação do caminho relativo ao repositório em qualquer parte do comando. Esta última cobre o `cd` que o envelope não vê.
+    - **Só leitura:** estaciona tudo o que não é `livre` no risco.ts e toca a raiz, seja pelo `cwd`, seja por um caminho do comando. O comando de teste passa.
+    - **`cd` para dentro de uma raiz só leitura:** numa sessão que escreve, estaciona.
+  - **Mudança no desenho:** em vez de o `git -C` resolver a branch do repositório alvo, o `git push` com `-C` simplesmente estaciona em projeto multi. A proteção da branch vale para a pasta da sessão, e quem publica é a ferramenta da Arquiteta. É mais simples e não abre brecha.
+  - **Mudança no desenho:** uma fase num repositório só leitura não é recusada. Ela roda com o envelope só leitura e o prompt diz "lê e relata". Isso serve para fase de estudo do Core ou do Ctrle. `consolidar` e `publicar` já recusavam o só leitura desde as fases 3 e 5.
+  - Teste: seção (9) de `testar-multi-repo.mjs`, com 13 casos de `decidir` e a fixture conferindo o stdin do executor e a fase no `ref` só lendo. São 96/96 no Windows e 98/98 na VPS.
 
 ### Fase 7 — Plataforma (mikoshi-web)
 - `lancarArquiteta` manda `projeto.repositorios` (da ficha, com `branchBase`, `somenteLeitura`, `protegidos`).

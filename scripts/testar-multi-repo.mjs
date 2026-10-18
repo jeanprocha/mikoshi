@@ -263,7 +263,7 @@ try {
         writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
         mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
         writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'] } : {}) } }))
-        lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true } : {}) })
+        lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true, protegidos: ['config/segredo.php'] } : {}) })
       }
       const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
       const chamar = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
@@ -280,13 +280,14 @@ try {
                 // O executor recebe um JSON no stdin, com o pedido em base64.
                 const bruto = b.slice(b.indexOf('\n') + 1).trim()
                 let pedido = bruto
+                let json = null
                 try {
-                  const j = JSON.parse(bruto)
-                  pedido = Buffer.from(j.pedidoBase64 ?? '', 'base64').toString('utf8')
+                  json = JSON.parse(bruto)
+                  pedido = Buffer.from(json.pedidoBase64 ?? '', 'base64').toString('utf8')
                 } catch {
                   /* não era JSON: fica o texto cru */
                 }
-                return { cwd: b.slice(6, b.indexOf('\n')).trim(), pedido }
+                return { cwd: b.slice(6, b.indexOf('\n')).trim(), pedido, json }
               })
           : []
       return { lab, proj, chamar, branch, temBranch, atividade, execucoes, limpar: () => rmSync(lab, { recursive: true, force: true }) }
@@ -450,6 +451,54 @@ try {
         await L.chamar('concluir_atividade', CONCLUIR)
         ok('concluir: as duas branches foram publicadas nos remotos', noRemoto('api', 'feat/fim') && noRemoto('web', 'feat/fim'))
         ok('concluir: o só leitura não publica nada', !noRemoto('ref', 'feat/fim'))
+      } finally {
+        L.limpar()
+      }
+    }
+
+    console.log('(9) fase 6 — só leitura e protegidos dentro da ponte')
+    {
+      if (!process.env.ENVELOPE_BUNDLE) execSync('npm run --silent build:ponte:envelope', { stdio: 'inherit' })
+      const { decidir } = await import(pathToFileURL(process.env.ENVELOPE_BUNDLE ?? join(process.cwd(), 'ponte', 'envelope.bundle.mjs')).href)
+      const R = '/home/jean'
+      const P = '/home/jean/projetos/rein'
+      const CORE = `${P}/Core`
+      const API = `${P}/api`
+      const regras = { multiRepo: true, raizesSomenteLeitura: [CORE], protegidos: [{ absoluto: `${CORE}/app/config/config.php`, relativo: 'app/config/config.php' }] }
+      const d = (ferramenta, entrada, extra = {}) => decidir(ferramenta, entrada, { raiz: R, ...regras, ...extra })
+      const estaciona = (dec, trecho) => dec.acao === 'estacionar' && (!trecho || dec.motivo.includes(trecho))
+      ok('protegido: Read pelo caminho absoluto estaciona', estaciona(d('Read', { file_path: `${CORE}/app/config/config.php` }, { cwd: API }), 'PROTEGIDO'))
+      ok('protegido: cat relativo, de dentro do Core, estaciona', estaciona(d('Bash', { command: 'cat app/config/config.php' }, { cwd: CORE, somenteLeitura: true }), 'PROTEGIDO'))
+      ok('protegido: citado depois de um cd que o envelope não viu, estaciona', estaciona(d('Bash', { command: 'grep -n DB_ app/config/config.php' }, { cwd: API, somenteLeitura: true }), 'PROTEGIDO'))
+      ok('protegido: outro arquivo do Core se lê', d('Bash', { command: `cat ${CORE}/app/Models/X.php` }, { cwd: API }).acao !== 'estacionar')
+      ok('só leitura: Write no Core estaciona', estaciona(d('Write', { file_path: `${CORE}/app/x.php`, content: 'x' }, { cwd: API }), 'SÓ LEITURA'))
+      ok('só leitura: git -C Core commit estaciona', estaciona(d('Bash', { command: `git -C ${CORE} commit -m x` }, { cwd: API }), 'SÓ LEITURA'))
+      ok('só leitura: touch com a sessão dentro do Core estaciona', estaciona(d('Bash', { command: 'touch novo.txt' }, { cwd: CORE }), 'SÓ LEITURA'))
+      ok('só leitura: ler dentro do Core passa', d('Bash', { command: 'grep -rn Pedido app/Models' }, { cwd: CORE, somenteLeitura: true }).acao !== 'estacionar')
+      ok('só leitura: cd para o Core numa sessão que escreve estaciona', estaciona(d('Bash', { command: `cd ${CORE}` }, { cwd: API }), 'cd'))
+      ok('só leitura: cd para o Core numa sessão só leitura passa', d('Bash', { command: `cd ${CORE}` }, { cwd: API, somenteLeitura: true }).acao !== 'estacionar')
+      ok('push com -C para outro repositório estaciona', estaciona(d('Bash', { command: `git -C ${P}/web push origin feat/x` }, { cwd: API }), '-C'))
+      ok('escrever no próprio repositório passa', d('Write', { file_path: `${API}/app/x.php`, content: 'x' }, { cwd: API }).acao !== 'estacionar')
+      const semRegras = decidir('Write', { file_path: `${CORE}/app/x.php`, content: 'x' }, { raiz: R })
+      ok('projeto de uma pasta só: nada disto existe', semRegras.acao !== 'estacionar')
+
+      // O executor recebe as regras; a fase no repositório só leitura roda só lendo.
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Regras', objetivo: 'o envelope recebe as regras', branch: 'feat/regras' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('lendo o ref', 'ref')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+        const naApi = L.execucoes().at(-1)?.json
+        const r = naApi?.regrasDosRepositorios
+        ok('o executor recebe as raízes só leitura e os protegidos', r?.multiRepo === true && r.raizesSomenteLeitura?.[0] === join(L.proj, 'ref') && r.protegidos?.[0]?.absoluto === join(L.proj, 'ref', 'config', 'segredo.php'), JSON.stringify(r))
+        ok('a fase num repositório que escreve não é só leitura', naApi?.somenteLeitura !== true)
+        await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'teste seco, nada a mudar na api', achados: 'nada' })
+        await L.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
+        const noRef = L.execucoes().filter((e) => e.json?.somenteLeitura === true && e.cwd === join(L.proj, 'ref'))
+        ok('a fase no repositório só leitura roda só lendo', noRef.length === 1, JSON.stringify(L.execucoes().map((e) => [e.cwd, e.json?.somenteLeitura])))
+        ok('e o ref não ganhou branch', L.branch('ref') === 'homolog')
       } finally {
         L.limpar()
       }

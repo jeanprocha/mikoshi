@@ -503,6 +503,18 @@ export function decidir(
      * aqui", além de `master`/`develop` que valem sempre.
      */
     branchBase?: string
+    /**
+     * docs/PLANO-MULTI-REPO.md, fase 6 — num projeto com vários repositórios:
+     * a pasta onde a sessão roda (para resolver caminho relativo), as raízes
+     * dos repositórios SÓ LEITURA (nada que escreva toca nelas, nem se entra
+     * nelas com `cd` numa sessão que escreve) e os arquivos PROTEGIDOS
+     * (credenciais versionadas: nem ler). Ausentes, nada disto existe — é o
+     * projeto de uma pasta só, como sempre.
+     */
+    cwd?: string
+    raizesSomenteLeitura?: string[]
+    protegidos?: { absoluto: string; relativo: string }[]
+    multiRepo?: boolean
   }
 ): Decisao {
   const raiz = normalizar(ctx.raiz)
@@ -546,6 +558,10 @@ export function decidir(
         'lê o ambiente de outros processos (ps com opção de ambiente) — pode expor os tokens do cofre de acessos — piso permanente'
     }
   }
+
+  // docs/PLANO-MULTI-REPO.md, fase 6 — protegidos, só leitura e push por -C.
+  const regraRepositorios = avaliarRegrasDosRepositorios(ferramenta, entrada, ctx, raiz, candidatos, segmentos, tudo)
+  if (regraRepositorios) return { acao: 'estacionar', motivo: regraRepositorios }
 
   // git push / git merge — ver o comentário de `avaliarGitPush` acima.
   const ctxPush: ContextoPush = { branchAtual: ctx.branchAtual, branchBase: ctx.branchBase }
@@ -631,6 +647,87 @@ export function decidir(
     return { acao: 'liberar-com-copia', caminhos: risco.caminhos }
   }
   return { acao: 'liberar' }
+}
+
+/** Um candidato a caminho, absoluto: o absoluto normalizado; o relativo, contra `cwd` (sem `cwd`, ignorado). */
+function resolverCandidato(c: string, raiz: string, cwd: string | undefined): string | null {
+  if (PSEUDO_DISPOSITIVO.test(c)) return null
+  if (absoluto(c)) return normalizar(expandirTil(c, raiz))
+  if (!cwd || subidaRelativa(c)) return null
+  return normalizar(`${cwd}/${c}`)
+}
+
+/** O texto cita o caminho relativo como caminho (não como pedaço de outro nome). */
+function citaCaminho(texto: string, rel: string): boolean {
+  const r = rel.replace(/\\/g, '/').replace(/^\.?\//, '')
+  if (!r) return false
+  const esc = r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[\\s'"=:/])${esc}($|[\\s'"])`).test(texto.replace(/\\/g, '/'))
+}
+
+/**
+ * Fase 6 do plano multi-repo. Devolve o motivo de estacionar, ou `null`.
+ *
+ *  - PROTEGIDO: arquivo que o Jean marcou (credencial versionada, como o
+ *    config do Core) — nem leitura. Vale por caminho absoluto, por relativo
+ *    contra `cwd`, e por citação do caminho relativo ao repositório em
+ *    qualquer lugar do comando (cobre o `cd` feito antes, que este envelope
+ *    não vê). O `chmod 000` que a plataforma põe no disco é a segunda trava.
+ *  - SÓ LEITURA: nada que não seja `livre` no risco.ts toca a raiz de um
+ *    repositório só leitura (o comando de teste passa, como no revisor); e
+ *    numa sessão que escreve, `cd` para dentro dela também não — depois do
+ *    `cd` o envelope perderia de vista onde a escrita cai.
+ *  - PUSH COM -C: num projeto multi, `git -C <outro repo> push` estaciona —
+ *    a branch atual que protege o push é a da pasta da sessão, não a do alvo.
+ */
+function avaliarRegrasDosRepositorios(
+  ferramenta: string,
+  entrada: Record<string, unknown>,
+  ctx: { cwd?: string; raizesSomenteLeitura?: string[]; protegidos?: { absoluto: string; relativo: string }[]; multiRepo?: boolean; somenteLeitura?: boolean; comandosDeTeste?: readonly string[] },
+  raiz: string,
+  candidatos: string[],
+  segmentos: Segmento[],
+  tudo: string
+): string | null {
+  const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
+  const resolvidos = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
+
+  for (const p of ctx.protegidos ?? []) {
+    const abs = normalizar(p.absoluto)
+    if (resolvidos.some((r) => r === abs || dentro(r, abs)) || citaCaminho(tudo, p.relativo)) {
+      return `"${p.relativo}" é arquivo PROTEGIDO deste projeto — não leia, não abra e não cite (está sem permissão de propósito); documente o que ele configura pelo uso no código, nunca pelo conteúdo`
+    }
+  }
+
+  const ro = (ctx.raizesSomenteLeitura ?? []).map(normalizar)
+  if (ro.length) {
+    const dentroDeRo = (c: string) => ro.some((r) => dentro(c, r))
+    const tocaRo = (cwd !== undefined && dentroDeRo(cwd)) || resolvidos.some(dentroDeRo)
+    if (tocaRo) {
+      const teste = ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? [])
+      if (classificar(ferramenta, entrada).classe !== 'livre' && !teste) {
+        return 'este repositório é SÓ LEITURA neste projeto — nada de escrita, commit, push, branch ou PR nele; leia e relate'
+      }
+    }
+    if (!ctx.somenteLeitura && ferramenta === 'Bash') {
+      for (const seg of segmentos) {
+        if (!/^\s*cd(\s|$)/.test(seg.linha)) continue
+        const alvos = caminhosDoSegmento(seg).map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
+        if (alvos.some(dentroDeRo)) {
+          return 'entrar com cd num repositório SÓ LEITURA numa sessão que escreve não — leia os arquivos dele pelo caminho completo'
+        }
+      }
+    }
+  }
+
+  if (ctx.multiRepo) {
+    for (const seg of segmentos) {
+      if (argumentosDoGitPush(seg) && /(^|\s)-C\s/.test(seg.linha)) {
+        return 'git push com -C para outro repositório — a proteção da branch vale para a pasta desta sessão; publique pela ferramenta da Arquiteta ou de dentro do repositório'
+      }
+    }
+  }
+  return null
 }
 
 /** `~/x` só é o chão quando a raiz É o home POSIX — o caso do host remoto
