@@ -371,6 +371,25 @@ await verificar('(3) fase com mudança real dispara UMA sessão em claude-sonnet
   assert(eventos.some((e) => e.event === 'review-fundo' && e.fase === 1 && e.estado === 'concluido'), 'esperava review-fundo concluido')
 })
 
+await verificar('(3c) arquivo NOVO (ainda fora do git) entra no snapshot da fase; o ignorado não; o índice do repositório não muda', async () => {
+  const { pastaProjeto, opts, atividades, pastaAtividade } = montarCenario()
+  writeFileSync(join(pastaProjeto, '.gitignore'), '*.log\n', 'utf8')
+  git(pastaProjeto, ['add', '.gitignore'])
+  git(pastaProjeto, ['commit', '-q', '-m', 'ignora log'])
+  mkdirSync(join(pastaProjeto, 'src'), { recursive: true })
+  writeFileSync(join(pastaProjeto, 'src', 'Pagina.vue'), '<template>Página em construção</template>\n', 'utf8')
+  writeFileSync(join(pastaProjeto, 'saida.log'), 'não é código\n', 'utf8')
+  const { rodar } = rodarDublê(() => 'sem achados')
+  const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+  revisor.aoFaseOk(1)
+  assert(await revisor.aguardarPendentes(15_000), 'a fila deveria ter esvaziado dentro do teto')
+  const diff1 = readFileSync(join(pastaAtividade, 'fases', 'fase-1.diff'), 'utf8')
+  assert(diff1.includes('diff --git a/src/Pagina.vue b/src/Pagina.vue') && diff1.includes('new file mode') && diff1.includes('+<template>Página em construção</template>'), `o snapshot deveria trazer o arquivo novo: ${diff1.slice(0, 300)}`)
+  assert(!diff1.includes('saida.log'), 'o arquivo ignorado pelo .gitignore não entra no snapshot')
+  const status = git(pastaProjeto, ['status', '--porcelain'])
+  assert(status.split('\n').includes('?? src/'), `o índice do repositório não deveria mudar (o novo segue fora do git): ${status}`)
+})
+
 await verificar('(3b) snapshot do diff gravado no aoFaseOk — síncrono, ANTES da fila processar a fase, e não muda depois', async () => {
   // G.25 §13 (rodada 4g, item 4): antes desta rodada o snapshot só era
   // gravado quando a FILA (serial, atrasada pelo review anterior)

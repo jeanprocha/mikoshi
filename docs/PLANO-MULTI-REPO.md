@@ -187,6 +187,20 @@ implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pa
   publicando as duas branches no Azure. Ctrle e Core intocados.
 - **Pronto quando:** as duas branches estão no Azure, o `fase-N.diff` de cada fase tem conteúdo, o review de fundo
   rodou, e os clones do Ctrle e do Core estão limpos.
+- **Primeira prova em 2026-10-18 (só o Web):**
+  - A ponte foi implantada com o backup em `backup-2026-10-18-a` e o md5 conferido. A plataforma também.
+  - A atividade `rein-2026-10-18-pagina-de-configuracoes-do-usuario` pediu a página `/configuracoes` no C7, aberta pelo menu do avatar.
+  - A Arquiteta recebeu os 5 repositórios e pôs as 4 fases no Ctrle7Web: 3 do plano e 1 de correções do review final.
+  - A branch `feature/pagina-configuracoes-usuario` nasceu só no Ctrle7Web. O commit `114ac47` foi publicado no Azure.
+  - Os diffs saíram com o prefixo `Ctrle7Web/`. Api, Mobile, Ctrle e Core ficaram limpos, na base e sem branch. Os protegidos do Core continuam com permissão 000.
+  - Custo: US$ 12,90.
+  - Falta a prova com dois repositórios na mesma atividade (Api + Web).
+  - **Achado:** o `fase-N.diff` não trazia arquivo novo ainda não adicionado ao git. Isso valia também para projeto de uma pasta só e era limitação antiga (`gitDiffCompleto`). O commit não era afetado, porque o `consolidar` enxerga os novos pelo `git status`.
+  - **Corrigido no mesmo dia** com `gitDiffHead` (arquiteta.ts):
+    - copia o índice para uma pasta temporária, marca os novos com `git add -N` nessa cópia e faz o diff com `GIT_INDEX_FILE`. O índice do repositório não muda.
+    - fica de fora o que está no .gitignore, os protegidos, arquivo acima de 1 MB e o que passar de 200 arquivos.
+    - testes: (3c) do `testar-review-fundo.mjs` para pasta única, e a seção (7) do `testar-multi-repo.mjs` com o protegido novo ficando de fora.
+    - ainda não implantado na VPS.
 
 ## 5. Fica para depois
 - **Fases em paralelo** com vários repositórios (worktree por repositório, `~/worktrees/<repo>-fase-N`,

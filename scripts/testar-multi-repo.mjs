@@ -263,7 +263,7 @@ try {
         writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
         mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
         writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'] } : {}) } }))
-        lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true, protegidos: ['config/segredo.php'] } : {}) })
+        lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true, protegidos: ['config/segredo.php'] } : {}), ...(nome === 'api' ? { protegidos: ['segredo.env'] } : {}) })
       }
       const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
       const chamar = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
@@ -290,7 +290,7 @@ try {
                 return { cwd: b.slice(6, b.indexOf('\n')).trim(), pedido, json }
               })
           : []
-      return { lab, proj, chamar, branch, temBranch, atividade, execucoes, limpar: () => rmSync(lab, { recursive: true, force: true }) }
+      return { lab, proj, g, chamar, branch, temBranch, atividade, execucoes, limpar: () => rmSync(lab, { recursive: true, force: true }) }
     }
     const PRONTO = { teste_final: 'cada fase rodou no seu repositório e na branch da atividade', criterios_aceite: 'nenhum repositório ficou pela metade' }
     const fase = (nome, repositorio) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'nada a testar, é teste seco', depende: [], repositorio })
@@ -371,12 +371,18 @@ try {
         // O mesmo arquivo nos dois repositórios: o diff não pode colidir.
         writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
         writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou\n')
+        // Arquivo novo, ainda fora do git, entra; o protegido novo, não.
+        writeFileSync(join(L.proj, 'api', 'novo.ts'), 'export const novo = 1\n')
+        writeFileSync(join(L.proj, 'api', 'segredo.env'), 'SENHA=nao-pode-aparecer\n')
         await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
         await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
         await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README da api mudou, visto no git status da api', achados: 'nada' })
         const pastaFases = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'fases')
         const snap = existsSync(join(pastaFases, 'fase-1.diff')) ? readFileSync(join(pastaFases, 'fase-1.diff'), 'utf8') : ''
         ok('snapshot da fase: tem o diff dos dois repositórios, com o nome na frente', snap.includes('diff --git a/api/README.md b/api/README.md') && snap.includes('diff --git a/web/README.md b/web/README.md'), snap.slice(0, 300))
+        ok('snapshot da fase: o arquivo novo da api entra, com o nome na frente', snap.includes('diff --git a/api/novo.ts b/api/novo.ts') && snap.includes('+export const novo = 1'), snap.slice(0, 600))
+        ok('snapshot da fase: o protegido novo fica de fora', !snap.includes('segredo.env') && !snap.includes('nao-pode-aparecer'))
+        ok('snapshot da fase: o índice da api não muda (o novo segue fora do git)', L.g(['status', '--porcelain'], join(L.proj, 'api')).split('\n').includes('?? novo.ts'))
         const fundoRodou = await espera(() => L.execucoes().filter((e) => e.pedido.includes('EM SEGUNDO PLANO')).length > 0)
         const fundo = L.execucoes().find((e) => e.pedido.includes('EM SEGUNDO PLANO'))
         ok('review de fundo: roda (o diff não saiu vazio)', fundoRodou)
@@ -491,7 +497,7 @@ try {
         await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
         const naApi = L.execucoes().at(-1)?.json
         const r = naApi?.regrasDosRepositorios
-        ok('o executor recebe as raízes só leitura e os protegidos', r?.multiRepo === true && r.raizesSomenteLeitura?.[0] === join(L.proj, 'ref') && r.protegidos?.[0]?.absoluto === join(L.proj, 'ref', 'config', 'segredo.php'), JSON.stringify(r))
+        ok('o executor recebe as raízes só leitura e os protegidos', r?.multiRepo === true && r.raizesSomenteLeitura?.[0] === join(L.proj, 'ref') && r.protegidos?.some((p) => p.absoluto === join(L.proj, 'ref', 'config', 'segredo.php') && p.relativo === 'config/segredo.php'), JSON.stringify(r))
         ok('a fase num repositório que escreve não é só leitura', naApi?.somenteLeitura !== true)
         await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
         await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'teste seco, nada a mudar na api', achados: 'nada' })

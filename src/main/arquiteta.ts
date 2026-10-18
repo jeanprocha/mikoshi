@@ -1,6 +1,6 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { createInterface } from 'readline'
 import { join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
@@ -1353,9 +1353,15 @@ export async function verificarProducaoAoConcluir(
  * precisam ser SEQUENCIAIS entre si — duas mexendo no mesmo `.git` ao mesmo
  * tempo é a corrida que esta etapa existe para evitar, não para criar.
  */
-function git(pasta: string, args: string[]): { ok: boolean; saida: string } {
+function git(pasta: string, args: string[], extra: { env?: Record<string, string>; entrada?: string } = {}): { ok: boolean; saida: string } {
   try {
-    const saida = execFileSync('git', args, { cwd: pasta, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+    const saida = execFileSync('git', args, {
+      cwd: pasta,
+      encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
+      ...(extra.env ? { env: { ...process.env, ...extra.env } } : {}),
+      ...(extra.entrada !== undefined ? { input: extra.entrada } : {})
+    })
     return { ok: true, saida: String(saida).trim() }
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string }
@@ -1768,17 +1774,66 @@ function nomeReviewFase(numero: number): string {
  * git, ou árvore que deu erro, devolve vazio — o snapshot fica "sem
  * mudança", nunca derruba quem chamou.
  *
- * NÃO enxerga arquivo NOVO ainda não adicionado ao índice (`git diff` sem
- * `--` nem `-A` não mostra untracked) — a mesma limitação que `consolidar`
- * já tem (`arquivosModificados`, que usa `git status --porcelain`, enxerga
- * isso; este helper não, de propósito: é só o DIFF de conteúdo, e cobrir
- * untracked aqui duplicaria a heurística de `arquivosModificados` para um
- * caso que o §7 do documento já aceita como aproximação ("guarde `git diff`
- * completo... se isso for complicado").
+ * Arquivo NOVO ainda não adicionado ao git também entra (`gitDiffHead`,
+ * 2026-10-18): antes ficava de fora, e a página nova de uma atividade não
+ * aparecia em nenhum `fase-N.diff`.
  */
 function gitDiffCompleto(pasta: string): string {
-  const r = git(pasta, ['diff', 'HEAD'])
+  const r = gitDiffHead(pasta)
   return r.ok ? r.saida : ''
+}
+
+/** Arquivo novo maior que isto fica fora do diff da fase (gerado, binário grande). */
+const LIMITE_BYTES_ARQUIVO_NOVO = 1024 * 1024
+/** E no máximo estes arquivos novos por repositório. */
+const LIMITE_ARQUIVOS_NOVOS = 200
+
+/**
+ * `git diff HEAD` que enxerga também os arquivos NOVOS (untracked, fora do
+ * .gitignore). Não toca o índice do repositório: copia o índice para uma
+ * pasta temporária, marca os novos com `git add -N` (intent-to-add) nessa
+ * cópia e roda o diff com `GIT_INDEX_FILE` apontando para ela — o novo sai
+ * como "new file", no formato de sempre, e o `git status` do Jean não muda.
+ * Ficam de fora os `protegidos` (nem o conteúdo deles pode ir parar num
+ * snapshot), arquivo acima de 1 MB e o que passar de 200. Se o caminho do
+ * índice temporário falhar, cai no `git diff HEAD` puro: arquivo novo faltando
+ * é o comportamento antigo, não um erro novo.
+ */
+function gitDiffHead(pasta: string, prefixo?: string, protegidos: readonly string[] = []): { ok: boolean; saida: string } {
+  const args = ['diff', 'HEAD', ...(prefixo ? [`--src-prefix=a/${prefixo}/`, `--dst-prefix=b/${prefixo}/`] : [])]
+  const lista = git(pasta, ['ls-files', '--others', '--exclude-standard', '-z'])
+  const prot = protegidos.map((p) => p.replace(/\\/g, '/').replace(/^\.?\//, '').replace(/\/+$/, ''))
+  const novos = (lista.ok ? lista.saida.split('\0') : [])
+    .filter((c) => c && !prot.some((p) => c === p || c.startsWith(`${p}/`)))
+    .filter((c) => {
+      try {
+        const st = statSync(join(pasta, c))
+        return st.isFile() && st.size <= LIMITE_BYTES_ARQUIVO_NOVO
+      } catch {
+        return false
+      }
+    })
+    .slice(0, LIMITE_ARQUIVOS_NOVOS)
+  if (!novos.length) return git(pasta, args)
+
+  let temporaria: string | null = null
+  try {
+    temporaria = mkdtempSync(join(tmpdir(), 'mikoshi-indice-'))
+    const indice = join(temporaria, 'index')
+    const real = git(pasta, ['rev-parse', '--git-path', 'index'])
+    if (real.ok && existsSync(resolve(pasta, real.saida))) copyFileSync(resolve(pasta, real.saida), indice)
+    const env = { GIT_INDEX_FILE: indice }
+    const marcou = git(pasta, ['add', '-N', '--pathspec-from-file=-', '--pathspec-file-nul'], { env, entrada: novos.join('\0') })
+    if (marcou.ok) {
+      const d = git(pasta, args, { env })
+      if (d.ok) return d
+    }
+  } catch {
+    /* cai no diff puro abaixo */
+  } finally {
+    if (temporaria) rmSync(temporaria, { recursive: true, force: true })
+  }
+  return git(pasta, args)
 }
 
 /** Os repositórios que entram no diff de um projeto multi: os tocados pelas fases e os que já têm branch, que podem commitar. */
@@ -1803,7 +1858,7 @@ function diffDoProjeto(opts: OpcoesArquiteta, a: Atividade | null): string {
   if (!ehMultiRepo(opts.projeto)) return gitDiffCompleto(opts.projeto.pasta)
   return repositoriosDoDiff(opts, a)
     .map((r) => {
-      const d = git(r.pasta, ['diff', 'HEAD', `--src-prefix=a/${r.nome}/`, `--dst-prefix=b/${r.nome}/`])
+      const d = gitDiffHead(r.pasta, r.nome, r.protegidos ?? [])
       if (!d.ok) throw new Error(`${r.nome}: git diff falhou: ${d.saida}`)
       return d.saida
     })
