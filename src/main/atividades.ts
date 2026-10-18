@@ -8,7 +8,7 @@ import {
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
-import type { RepositorioDoProjeto } from './repositorios'
+import { conferirRepositorioDaFase, type RepositorioDoProjeto } from './repositorios'
 import { pastaIA } from './pastaIA'
 import type { Boletim, ResumoAtividade } from '../shared/types'
 
@@ -90,6 +90,13 @@ export type Fase = {
    * menos não custa nada.
    */
   depende: number[]
+  /**
+   * Em qual repositório a fase trabalha, quando o projeto tem vários
+   * (docs/PLANO-MULTI-REPO.md, fase 2): o executor roda com `cwd` nele, o teste
+   * da fase roda nele e os comandos de teste aceitos vêm do `ambientes.json`
+   * dele. Ausente em projeto de uma pasta só.
+   */
+  repositorio?: string
   /**
    * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
    * critérios testáveis e rastreabilidade fase → critério") — quais
@@ -1274,7 +1281,7 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string }>,
     testeFinal: string,
     criteriosAceite: string
   ): {
@@ -1368,6 +1375,12 @@ export class AtividadeService {
       }
     }
 
+    // Fase 2 do plano multi-repo: cada fase diz em que repositório trabalha.
+    for (const [i, f] of fases.entries()) {
+      const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase ${i + 1}`)
+      if (!c.ok) return { ok: false, mensagem: c.erro }
+    }
+
     a.fases = fases.map((f, i) => ({
       numero: i + 1,
       nome: f.nome,
@@ -1376,6 +1389,7 @@ export class AtividadeService {
       depende: [...new Set(f.depende ?? [])].sort((x, y) => x - y),
       estado: 'pendente',
       tentativa: 1,
+      ...(f.repositorio ? { repositorio: f.repositorio } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.estado = 'aguardando-ok'
@@ -1420,7 +1434,7 @@ export class AtividadeService {
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
       )
       .join('\n')
   }
@@ -1485,7 +1499,7 @@ export class AtividadeService {
    * exatamente uma vez, no ponto em que ele deixou de ser o plano aprovado.
    */
   acrescentarFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string }>,
     motivo: string,
     depoisDa?: number,
     /** A releitura do plano, exigida só quando o acrescentado passa do aprovado — ver acima. */
@@ -1523,6 +1537,11 @@ export class AtividadeService {
           `  (b) o que apareceu MUDOU O ALVO — e aí diga o que mudou, porque continuar acrescentando fase seria entregar outra coisa com o nome da aprovada (o caminho então é perguntar_ao_jean ou registrar_sub_atividade, não crescer mais este plano).\n\n` +
           `A revisão vai para o PLAN.md em seção própria. Responder honestamente (a) custa duas linhas e o acréscimo passa.`
       }
+    }
+
+    for (const [i, f] of fases.entries()) {
+      const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase acrescentada ${i + 1}`)
+      if (!c.ok) return { ok: false, mensagem: c.erro }
     }
 
     // Onde entra. Sem `depoisDa`, entra no fim — o caso comum: o teste da fase
@@ -1589,6 +1608,7 @@ export class AtividadeService {
       // A marca da deriva. Só quem passa por aqui a recebe — `definirFases`
       // (o plano que o Jean aprovou) nunca a escreve.
       acrescentadaEm: agoraIso,
+      ...(f.repositorio ? { repositorio: f.repositorio } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
@@ -1598,7 +1618,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
+          `${f.numero}. [ ] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois

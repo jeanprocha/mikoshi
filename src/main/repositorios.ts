@@ -127,3 +127,28 @@ export function repositorioDe(projeto: { repositorios?: RepositorioDoProjeto[] }
   }
   return null
 }
+
+/** O repositório pelo nome, num projeto com vários. */
+export function repositorioPorNome(projeto: { repositorios?: RepositorioDoProjeto[] } | null | undefined, nome: string | undefined): RepositorioDoProjeto | null {
+  if (!nome) return null
+  return projeto?.repositorios?.find((r) => r.nome === nome) ?? null
+}
+
+/**
+ * Fase 2 do plano: o repositório de cada fase, num projeto com vários.
+ * `null` = é preciso, e o motivo vem em `erro`; projeto de uma pasta só nunca
+ * pede repositório e recusa quem informar um (não há onde ele caber).
+ */
+export function conferirRepositorioDaFase(
+  projeto: { repositorios?: RepositorioDoProjeto[] } | null | undefined,
+  repositorio: string | undefined,
+  rotulo: string
+): { ok: true } | { ok: false; erro: string } {
+  if (!ehMultiRepo(projeto)) {
+    return repositorio ? { ok: false, erro: `${rotulo}: este projeto tem uma pasta só — não informe "repositorio"` } : { ok: true }
+  }
+  const nomes = projeto!.repositorios!.map((r) => r.nome)
+  if (!repositorio) return { ok: false, erro: `${rotulo}: este projeto tem vários repositórios — diga em qual a fase trabalha ("repositorio": ${nomes.join(', ')})` }
+  if (!nomes.includes(repositorio)) return { ok: false, erro: `${rotulo}: o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` }
+  return { ok: true }
+}

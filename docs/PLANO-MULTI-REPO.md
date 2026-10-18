@@ -88,6 +88,13 @@ implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pa
 - `executar_fases` (3439): com vários repositórios, recusa ("rode uma de cada vez; paralelo vem depois").
 - **Pronto quando:** na fixture, uma fase em `api` escreve em `api/`, o teste dela roda em `api/`, e
   `observar_projeto` com `repositorio: 'app'` vê o `git status` do `app`.
+- **Feito em 2026-10-18:**
+  - `Fase.repositorio`, conferido por `conferirRepositorioDaFase` em `definirFases` e `acrescentarFases`: obrigatório com vários repositórios e recusado com uma pasta só. O PLAN.md mostra "repositório `X`".
+  - `executar_fase` roda o executor com `cwd` no repositório, passa a base dele e roda nele o teste da fase, com os comandos do `ambientes.json` dele. O prompt do executor diz em qual repositório ele trabalha.
+  - `observar_projeto({ repositorio })`.
+  - `executar_fases` recusa em projeto multi.
+  - Teste: seção (5) de `testar-multi-repo.mjs`, com executor falso que fala o protocolo. São 46 verificações no Windows e 48 na VPS, onde também valem as que rodam comando de teste por `/bin/sh`.
+- **Visto e deixado para a fase 3:** o aviso de árvore suja do `iniciar_atividade` (sem `branchBase`) ainda roda `git status` na pasta do projeto e imprime "not a git repository" no stderr, porque em projeto multi a pasta do projeto não é repositório. A checagem precisa ir para cada repositório.
 
 ### Fase 3 — Branch da atividade por repositório
 - `iniciar_atividade` (2797): `branch` pedida vale para todos; a convenção (`convencaoBranch`) é conferida em cada

@@ -4,7 +4,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSyn
 import { createInterface } from 'readline'
 import { join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
-import { resumoRepositorios } from './repositorios'
+import { ehMultiRepo, repositorioPorNome, resumoRepositorios } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -1565,11 +1565,16 @@ function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | un
  * régua de `branchBaseDaAtividade`: falta de dado nunca vira exceção que
  * pare a ferramenta, só "sem extra".
  */
-function comandosDeTesteDaAtividade(opts: OpcoesArquiteta, atividades: AtividadeService): readonly string[] {
+function comandosDeTesteDaAtividade(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  /** A pasta cujo ambientes.json vale — o repositório da fase, num projeto com vários. */
+  pasta: string = opts.projeto.pasta
+): readonly string[] {
   const a = atividades.obterAtiva()
   if (!a) return []
   try {
-    const ambientes = lerAmbientes(opts.projeto.pasta)
+    const ambientes = lerAmbientes(pasta)
     if (a.ambiente) return ambientes[a.ambiente]?.comandosDeTeste ?? []
     // G.22 (2026-09-13): sem `ambiente` (sub-atividade, trabalho que não
     // partiu de homologação/produção) a lista vinha vazia e o revisor da
@@ -2957,6 +2962,7 @@ export function criarFerramentasArquiteta(
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
+                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -3019,6 +3025,7 @@ export function criarFerramentasArquiteta(
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
+                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -3348,6 +3355,14 @@ export function criarFerramentasArquiteta(
         async ({ numero, instrucao, modelo }) => {
           const check = atividades.podeExecutarFase(numero)
           if (!check.ok || !check.fase || !check.atividade) return erro(check.mensagem)
+          // docs/PLANO-MULTI-REPO.md, fase 2: num projeto com vários
+          // repositórios, a fase roda DENTRO do dela — executor, teste e
+          // comandos de teste aceitos. Projeto de uma pasta só: tudo como antes.
+          const repoDaFase = ehMultiRepo(opts.projeto) ? repositorioPorNome(opts.projeto, check.fase.repositorio) : null
+          if (ehMultiRepo(opts.projeto) && !repoDaFase) {
+            return erro(`a fase ${numero} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
+          }
+          const pastaDaFase = repoDaFase?.pasta ?? opts.projeto.pasta
 
           const instrucaoFinal = instrucao ?? check.fase.instrucao
           const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo)
@@ -3371,7 +3386,7 @@ export function criarFerramentasArquiteta(
 
           atividades.marcarFaseEmCurso(numero, instrucaoFinal)
 
-          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.`
+          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.` : ''}`
           try {
             const r = await rodarExecutor(
               opts,
@@ -3385,8 +3400,8 @@ export function criarFerramentasArquiteta(
               // duas fases simultâneas. Mas quem lê o JSONL depois precisa
               // parear início e fim de fase para saber quanto cada uma durou, e
               // com metade dos caminhos etiquetados seriam dois parsers.
-              { fase: numero },
-              branchBaseDaAtividade(opts, check.atividade)
+              { fase: numero, ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}) },
+              repoDaFase ? (repoDaFase.branchBase ?? branchBaseDaAtividade(opts, check.atividade)) : branchBaseDaAtividade(opts, check.atividade)
             )
             atividades.somarCusto(r.custoUsd)
             atividades.gravarSessaoExecutor(r.sessionId)
@@ -3397,12 +3412,12 @@ export function criarFerramentasArquiteta(
             // `marcar_fase` que exige observação (`registrarObservacao`)
             // conta esta execução, então uma fase cujo teste rodou aqui não
             // fica travada esperando um `observar_projeto` redundante.
-            const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades)
+            const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades, pastaDaFase)
             const comandoDeTeste = extrairComandoDeTeste(check.fase.teste, extrasDoAmbiente)
             let blocoTeste: string
             if (comandoDeTeste) {
               const inicioTeste = Date.now()
-              const { saida, codigo } = await executarBruto(opts.projeto.pasta, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
+              const { saida, codigo } = await executarBruto(pastaDaFase, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
               const msTeste = Date.now() - inicioTeste
               const ultimasLinhas = saida.split('\n').slice(-30).join('\n')
               atividades.registrarObservacao()
@@ -3456,6 +3471,9 @@ export function criarFerramentasArquiteta(
             )
         },
         async ({ numeros, modelo }) => {
+          if (ehMultiRepo(opts.projeto)) {
+            return erro('Este projeto tem vários repositórios, e fases em paralelo com vários repositórios ainda não existem (docs/PLANO-MULTI-REPO.md). Rode uma de cada vez com executar_fase.')
+          }
           const unicos = [...new Set(numeros)]
           if (unicos.length < 2) {
             return erro('executar_fases é para duas ou mais; para uma só, use executar_fase')
@@ -4222,9 +4240,21 @@ ${saida.value.resultado}`
             .min(1)
             .describe(
               'Comando de leitura ou de teste, ex.: "git status --short", "git diff --stat", "cat tests/resultado.txt", "npm test".'
+            ),
+          repositorio: z
+            .string()
+            .optional()
+            .describe(
+              'Num projeto com vários repositórios: em qual deles o comando roda (git, testes e leitura relativos a ele). Sem isto, roda na pasta do projeto, que NÃO é repositório. Projeto de uma pasta só: não informe.'
             )
         },
-        async ({ comando }) => {
+        async ({ comando, repositorio }) => {
+          const repo = repositorio ? repositorioPorNome(opts.projeto, repositorio) : null
+          if (repositorio && !repo) {
+            const nomes = (opts.projeto.repositorios ?? []).map((r) => r.nome)
+            return erro(nomes.length ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` : 'este projeto tem uma pasta só — não informe "repositorio"')
+          }
+          const pastaAlvo = repo?.pasta ?? opts.projeto.pasta
           // G.25 §10 item 3 (rodada 4d): `risco.ts` divide o comando em
           // "pedaços" em cima de `;`/`|`/`&&`/`||` sem saber o que está entre
           // aspas — `sed -n '1,15p;55,66p' README.md` e `grep -n "u0300\|\u03"
@@ -4235,16 +4265,16 @@ ${saida.value.resultado}`
           // daqui usa a versão com aspas neutralizadas; o comando que RODA
           // (`observar`, abaixo) é sempre o original, letra por letra.
           const risco = classificar('Bash', { command: neutralizarConteudoEntreAspas(comando) })
-          const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades)
+          const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades, pastaAlvo)
           const ehTeste = risco.classe !== 'livre' && ehComandoDeTeste(comando, extrasDoAmbiente)
           if (risco.classe !== 'livre' && !ehTeste) {
             return erro(
               `Recusado: "${comando}" não é um comando de leitura pura OU o comando de teste do projeto (${risco.motivo}). observar_projeto é só para colher evidência, não para agir.`
             )
           }
-          opts.emitir({ event: 'ferramenta-inicio', nome: 'observar_projeto', input: { comando } })
+          opts.emitir({ event: 'ferramenta-inicio', nome: 'observar_projeto', input: { comando, ...(repo ? { repositorio: repo.nome } : {}) } })
           const saida = await observar(
-            opts.projeto.pasta,
+            pastaAlvo,
             comando,
             ehTeste ? OBSERVAR_TESTE_TIMEOUT_MS : OBSERVAR_TIMEOUT_MS
           )
@@ -4280,7 +4310,7 @@ ${saida.value.resultado}`
           if (!situacao && ehGitStatus) {
             const caminhos = caminhosApósDoisTracos(comando)
             if (caminhos.length) {
-              situacao = (await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)).length > 0
+              situacao = (await caminhosInvisiveisAoGit(pastaAlvo, caminhos)).length > 0
             }
           }
           if (!situacao) return resultado
