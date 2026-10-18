@@ -236,7 +236,13 @@ try {
       const base = join(lab, 'base')
       mkdirSync(join(proj, 'docs', '.IA'), { recursive: true })
       mkdirSync(base, { recursive: true })
-      writeFileSync(join(base, 'ponte-trabalho.mjs'), "console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'feito' }))\n", 'utf8')
+      // O executor (e o revisor) falso: registra onde rodou e o pedido que recebeu, e responde "sem achados".
+      const log = join(lab, 'execucoes.log')
+      writeFileSync(
+        join(base, 'ponte-trabalho.mjs'),
+        `import { appendFileSync } from 'node:fs'\nlet d = ''\nprocess.stdin.on('data', (c) => (d += c)).on('end', () => {\n  appendFileSync(${JSON.stringify(log)}, '@@CWD ' + process.cwd() + '\\n' + d + '\\n@@FIM\\n')\n  console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'sem achados' }))\n})\n`,
+        'utf8'
+      )
       const g = (args, cwd) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
       const lista = []
       for (const nome of ['api', 'web', 'ref']) {
@@ -254,7 +260,7 @@ try {
         g(['clone', '-q', bare, p])
         writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
         mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
-        writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog' } }))
+        writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'] } : {}) } }))
         lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true } : {}) })
       }
       const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
@@ -262,7 +268,26 @@ try {
       const branch = (nome) => g(['rev-parse', '--abbrev-ref', 'HEAD'], join(proj, nome))
       const temBranch = (nome, b) => { try { g(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], join(proj, nome)); return true } catch { return false } }
       const atividade = () => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'atividade.json'), 'utf8'))
-      return { lab, proj, chamar, branch, temBranch, atividade, limpar: () => rmSync(lab, { recursive: true, force: true }) }
+      /** Cada execução do executor/revisor falso: a pasta onde rodou e o pedido (stdin) que recebeu. */
+      const execucoes = () =>
+        existsSync(log)
+          ? readFileSync(log, 'utf8')
+              .split('@@FIM\n')
+              .filter((b) => b.startsWith('@@CWD '))
+              .map((b) => {
+                // O executor recebe um JSON no stdin, com o pedido em base64.
+                const bruto = b.slice(b.indexOf('\n') + 1).trim()
+                let pedido = bruto
+                try {
+                  const j = JSON.parse(bruto)
+                  pedido = Buffer.from(j.pedidoBase64 ?? '', 'base64').toString('utf8')
+                } catch {
+                  /* não era JSON: fica o texto cru */
+                }
+                return { cwd: b.slice(6, b.indexOf('\n')).trim(), pedido }
+              })
+          : []
+      return { lab, proj, chamar, branch, temBranch, atividade, execucoes, limpar: () => rmSync(lab, { recursive: true, force: true }) }
     }
     const PRONTO = { teste_final: 'cada fase rodou no seu repositório e na branch da atividade', criterios_aceite: 'nenhum repositório ficou pela metade' }
     const fase = (nome, repositorio) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'nada a testar, é teste seco', depende: [], repositorio })
@@ -323,6 +348,51 @@ try {
         const num = L.atividade().fases.find((f) => f.repositorio === 'web').numero
         await L.chamar('executar_fase', { numero: num, modelo: 'claude-haiku-5' })
         ok('a primeira fase do web cria a branch nele', L.branch('web') === 'feat/depois' && L.atividade().branches?.web === 'feat/depois')
+      } finally {
+        L.limpar()
+      }
+    }
+
+    console.log('(7) fase 4 — diff e revisão por repositório')
+    {
+      const L = montar()
+      const espera = async (cond, ms = 15000) => {
+        const ate = Date.now() + ms
+        while (!cond() && Date.now() < ate) await new Promise((r) => setTimeout(r, 100))
+        return cond()
+      }
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Revisão', objetivo: 'diff e revisão em cada repositório', branch: 'feat/revisao' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        // O mesmo arquivo nos dois repositórios: o diff não pode colidir.
+        writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
+        writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou\n')
+        await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+        await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README da api mudou, visto no git status da api', achados: 'nada' })
+        const pastaFases = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'fases')
+        const snap = existsSync(join(pastaFases, 'fase-1.diff')) ? readFileSync(join(pastaFases, 'fase-1.diff'), 'utf8') : ''
+        ok('snapshot da fase: tem o diff dos dois repositórios, com o nome na frente', snap.includes('diff --git a/api/README.md b/api/README.md') && snap.includes('diff --git a/web/README.md b/web/README.md'), snap.slice(0, 300))
+        const fundoRodou = await espera(() => L.execucoes().filter((e) => e.pedido.includes('EM SEGUNDO PLANO')).length > 0)
+        const fundo = L.execucoes().find((e) => e.pedido.includes('EM SEGUNDO PLANO'))
+        ok('review de fundo: roda (o diff não saiu vazio)', fundoRodou)
+        ok('review de fundo: roda dentro do repositório da fase', fundo?.cwd === join(L.proj, 'api'), fundo?.cwd)
+        ok('review de fundo: o pedido explica o prefixo do repositório', !!fundo?.pedido.includes('os caminhos do diff começam pelo nome do repositório'))
+
+        const rFase = await L.chamar('revisar_mudanca', { foco: 'confere a mudança do README do web', caminhos: ['web/README.md'], tipo: 'fase', fase: 2 })
+        const revFase = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
+        ok('revisar_mudanca de fase: o revisor fica no repositório da fase', revFase?.cwd === join(L.proj, 'web'), revFase?.cwd ?? rFase.slice(0, 200))
+        ok('revisar_mudanca de fase: caminho com prefixo não é "git cego"', !revFase?.pedido.includes('O git NÃO mostra'))
+
+        await L.chamar('revisar_mudanca', { foco: 'a atividade inteira: os dois READMEs', caminhos: ['api/README.md', 'web/README.md', 'mobile/x.ts'], tipo: 'final' })
+        const revFinal = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
+        ok('revisar_mudanca final: o revisor fica na pasta do projeto', revFinal?.cwd === L.proj, revFinal?.cwd)
+        ok('revisar_mudanca final: manda olhar cada repositório com git -C', !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'api')} status --short`) && !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'web')} diff`))
+        ok('revisar_mudanca final: os testes de cada repositório, de dentro dele', !!revFinal?.pedido.includes(`cd ${join(L.proj, 'api')}`) && !!revFinal?.pedido.includes('`node conferir.mjs`'))
+        ok('revisar_mudanca final: caminho fora de qualquer repositório é "git cego"', !!revFinal?.pedido.includes('`mobile/x.ts`') && !!revFinal?.pedido.includes('O git NÃO mostra'))
+        const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })
+        ok('revisar_mudanca: repositório inexistente é recusado', errado.includes('"mobile" não existe'), errado.slice(0, 200))
       } finally {
         L.limpar()
       }

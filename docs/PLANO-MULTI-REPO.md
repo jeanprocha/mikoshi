@@ -120,6 +120,17 @@ implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pa
 - Review de fundo (2123): testes no repositório da fase.
 - **Pronto quando:** fases em `app` e `api` geram `fase-N.diff` não vazio com prefixo; um mesmo `package.json`
   mudado nos dois aparece duas vezes, sem colisão; o revisor recebe o diff dos dois.
+- **Feito em 2026-10-18:**
+  - **Diff do projeto:** `diffDoProjeto` soma o `git diff HEAD` de cada repositório da atividade (os tocados pelas fases e os que têm branch; os só leitura ficam de fora), com `--src-prefix=a/<repo>/ --dst-prefix=b/<repo>/`. O snapshot `fase-N.diff` e o delta do review final usam esse diff.
+  - **Git falhando em projeto multi:** vira aviso `snapshot-falhou`, sem diff vazio fingindo "sem mudança".
+  - **Review de fundo:** roda com `cwd` no repositório da fase, com a base e os comandos de teste dele, e o pedido explica o prefixo.
+  - **`revisar_mudanca({ repositorio? })`:** o de fase fica no repositório dela. O final, sem repositório, fica na pasta do projeto e recebe:
+    - `git -C <pasta> status/diff` de cada repositório;
+    - os testes de cada um, com `cd <pasta>` sozinho e depois o comando (o `cd` é leitura para o envelope);
+    - os comandos aceitos, que são a união dos repositórios.
+  - **Caminhos:** vêm como `repo/arquivo`, e o git cego é medido em cada repositório (`caminhosCegosPorRepositorio`). Um caminho sem repositório conhecido conta como cego.
+  - **Repositório inexistente:** é recusado antes de qualquer caminho, inclusive da síntese dos parciais.
+  - **Teste:** seção (7) de `testar-multi-repo.mjs`, com o executor/revisor falso registrando a pasta e o pedido (base64 do stdin). São 68/68 no Windows e 70/70 na VPS.
 
 ### Fase 5 — Consolidar, publicar e concluir por repositório
 - `consolidar` (4769): `repositorio` (obrigatório com vários) ou "todos os tocados"; checagem de branch protegida

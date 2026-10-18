@@ -1147,6 +1147,27 @@ function aspasSh(s: string): string {
  * versionado: ignorado, fora do repo ou inexistente. Os três dão no mesmo para
  * quem ia revisar por diff.
  */
+/**
+ * Fase 4 do plano multi-repo: o git cego medido em cada repositório. O caminho
+ * vem com o nome do repositório na frente (`api/app/X.php`); sem um prefixo que
+ * seja repositório da lista, ele conta como cego (não há git que o enxergue).
+ */
+async function caminhosCegosPorRepositorio(opts: OpcoesArquiteta, caminhos: string[]): Promise<string[]> {
+  const porRepo = new Map<RepositorioDoProjeto, { rel: string; original: string }[]>()
+  const cegos: string[] = []
+  for (const c of caminhos) {
+    const [primeiro, ...resto] = c.replace(/^\.?\//, '').split('/')
+    const repo = repositorioPorNome(opts.projeto, primeiro)
+    if (!repo || !resto.length) { cegos.push(c); continue }
+    porRepo.set(repo, [...(porRepo.get(repo) ?? []), { rel: resto.join('/'), original: c }])
+  }
+  for (const [repo, itens] of porRepo) {
+    const cegosDoRepo = new Set(await caminhosInvisiveisAoGit(repo.pasta, itens.map((i) => i.rel)))
+    for (const i of itens) if (cegosDoRepo.has(i.rel)) cegos.push(i.original)
+  }
+  return cegos
+}
+
 async function caminhosInvisiveisAoGit(pasta: string, caminhos: string[]): Promise<string[]> {
   const lista = caminhos.map(aspasSh).join(' ')
   const saida = await observar(
@@ -1753,6 +1774,36 @@ function gitDiffCompleto(pasta: string): string {
   return r.ok ? r.saida : ''
 }
 
+/** Os repositórios que entram no diff de um projeto multi: os tocados pelas fases e os que já têm branch, que podem commitar. */
+function repositoriosDoDiff(opts: OpcoesArquiteta, a: Atividade | null): RepositorioDoProjeto[] {
+  const nomes = new Set<string>([
+    ...((a?.fases ?? []).map((f) => f.repositorio).filter((n): n is string => !!n)),
+    ...Object.keys(a?.branches ?? {})
+  ])
+  return (opts.projeto.repositorios ?? []).filter((r) => nomes.has(r.nome) && !r.somenteLeitura)
+}
+
+/**
+ * O diff de conteúdo do PROJETO (docs/PLANO-MULTI-REPO.md, fase 4). Uma pasta
+ * só: `gitDiffCompleto`, como sempre. Vários repositórios: a soma do `git diff
+ * HEAD` de cada repositório da atividade, com o nome dele na frente de cada
+ * caminho (`a/api/app/X.php`) — é o que mantém `blocosPorArquivo` sem colisão
+ * (o mesmo `package.json` em dois) e tudo o que compara snapshots igual. Aqui
+ * o git falhar é ERRO, não "sem mudança": diff vazio fingindo que nada mudou é
+ * exatamente o defeito calado que este plano existe para tirar.
+ */
+function diffDoProjeto(opts: OpcoesArquiteta, a: Atividade | null): string {
+  if (!ehMultiRepo(opts.projeto)) return gitDiffCompleto(opts.projeto.pasta)
+  return repositoriosDoDiff(opts, a)
+    .map((r) => {
+      const d = git(r.pasta, ['diff', 'HEAD', `--src-prefix=a/${r.nome}/`, `--dst-prefix=b/${r.nome}/`])
+      if (!d.ok) throw new Error(`${r.nome}: git diff falhou: ${d.saida}`)
+      return d.saida
+    })
+    .filter((d) => d.trim())
+    .join('\n')
+}
+
 /** Os números de fase que já têm um snapshot `fases/fase-<N>.diff` gravado, em ordem crescente. */
 function numerosComSnapshot(pastaFases: string): number[] {
   if (!existsSync(pastaFases)) return []
@@ -2239,10 +2290,16 @@ export function criarRevisorDeFundo(
         // depender só de o modelo ter absorvido o contrato inteiro).
         'Veredito até 1.500 caracteres: achados em lista, arquivo:linha — o que está errado — por que importa. Sem narrar como revisou, sem repetir o diff.'
       ].join('\n')
-      const comandosDeTeste = comandosDeTesteDaAtividade(opts, atividades)
+      // Fase 4 do plano multi-repo: o revisor de fundo roda dentro do
+      // repositório da fase, com a base e os comandos de teste dele.
+      const repoDaFase = ehMultiRepo(opts.projeto) ? repositorioPorNome(opts.projeto, a.fases.find((f) => f.numero === numero)?.repositorio) : null
+      const comandosDeTeste = comandosDeTesteDaAtividade(opts, atividades, repoDaFase?.pasta)
+      const pedidoFinal = repoDaFase
+        ? `${pedido}\n\nEste projeto tem vários repositórios: os caminhos do diff começam pelo nome do repositório (\`${repoDaFase.nome}/…\`). Você está dentro de \`${repoDaFase.nome}\` (\`${repoDaFase.pasta}\`) — leia os arquivos sem esse prefixo.`
+        : pedido
       const r = await rodar(
         opts,
-        pedido,
+        pedidoFinal,
         opts.contratoRevisor,
         MODELO_REVISOR_FUNDO,
         // Sessão NOVA, sempre — mesmo motivo do review final: quem escreveu
@@ -2253,8 +2310,8 @@ export function criarRevisorDeFundo(
         // para `ouvinteGeral` (`ponte-arquiteta.mjs`) não confundir o
         // `fase-fim` de um parcial de fundo com o do review final: os dois
         // chegam sem `fase` (nenhum dos dois é uma fase do plano).
-        { revisorFundo: true },
-        branchBaseDaAtividade(opts, a),
+        { revisorFundo: true, ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}) },
+        repoDaFase ? baseDoRepositorio(a, repoDaFase) : branchBaseDaAtividade(opts, a),
         comandosDeTeste
       )
       atividades.somarCusto(r.custoUsd)
@@ -2305,10 +2362,14 @@ export function criarRevisorDeFundo(
         if (a) {
           const pastaFases = join(a.pasta, PASTA_FASES)
           mkdirSync(pastaFases, { recursive: true })
-          writeFileSync(join(pastaFases, nomeDiffFase(numero)), gitDiffCompleto(opts.projeto.pasta), 'utf8')
+          writeFileSync(join(pastaFases, nomeDiffFase(numero)), diffDoProjeto(opts, a), 'utf8')
         }
-      } catch {
+      } catch (err) {
         // Degrau seguro — ver o comentário acima: `processarFase` cobre a ausência do arquivo.
+        // Num projeto multi o git falhar não fica calado (fase 4 do plano).
+        if (ehMultiRepo(opts.projeto)) {
+          opts.emitir({ event: 'aviso', tipo: 'snapshot-falhou', texto: `não consegui gravar o diff da fase ${numero}: ${String((err as Error)?.message ?? err)}` })
+        }
       }
       filaDeEspera.push(numero)
       processarProximoDaFila()
@@ -2427,7 +2488,9 @@ export function lerAchadosDeFundo(pastaAtividade: string, fases?: Set<number>): 
  */
 export function deltaDesdeUltimoParcial(
   pastaAtividade: string,
-  pastaProjeto: string
+  pastaProjeto: string,
+  /** O diff atual já calculado (num projeto multi, `diffDoProjeto`); sem ele, o `git diff` da pasta. */
+  diffAtualPronto?: string
 ): { ultimoNumero: number; arquivos: string[] } | null {
   const pastaFases = join(pastaAtividade, PASTA_FASES)
   const numeros = numerosComSnapshot(pastaFases)
@@ -2439,7 +2502,7 @@ export function deltaDesdeUltimoParcial(
   } catch {
     return null
   }
-  const diffAtual = gitDiffCompleto(pastaProjeto)
+  const diffAtual = diffAtualPronto ?? gitDiffCompleto(pastaProjeto)
   return { ultimoNumero, arquivos: arquivosTocadosEntreSnapshots(diffAnterior, diffAtual) }
 }
 
@@ -3997,15 +4060,30 @@ ${saida.value.resultado}`
             .optional()
             .describe(
               'Obrigatório em `tipo: "fase"`: o número dela, o mesmo do PLAN.md — é o que dá título à seção no REVIEW.md ("Review da fase N"). Pode haver mais de uma fase em-curso ao mesmo tempo (execução paralela), então a ferramenta não adivinha: sem este número, um review de fase é recusado. Ignorado em `tipo: "final"`.'
+            ),
+          repositorio: z
+            .string()
+            .optional()
+            .describe(
+              'Num projeto com vários repositórios: em qual o revisor trabalha (git, leitura e testes dentro dele). Num review de fase, sem isto vale o repositório da fase. No final, sem isto o revisor fica na pasta do projeto e olha cada repositório da atividade. Nos "caminhos", ponha o nome do repositório na frente (ex.: "api/app/X.php"). Projeto de uma pasta só: não informe.'
             )
         },
-        async ({ foco, caminhos, tipo, modelo, fase }) => {
+        async ({ foco, caminhos, tipo, modelo, fase, repositorio }) => {
           // G.25 §14, rodada 4h (item a): `ms` do evento `review-veredito`,
           // abaixo — a duração do handler inteiro (inclui a espera de
           // `aguardarPendentes` quando houver), não só a chamada ao revisor.
           const inicioHandler = Date.now()
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          // Fase 4 do plano multi-repo: repositório pedido que não existe é
+          // recusado ANTES de qualquer caminho (inclusive a síntese dos parciais).
+          if (repositorio && !repositorioPorNome(opts.projeto, repositorio)) {
+            return erro(
+              ehMultiRepo(opts.projeto)
+                ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${(opts.projeto.repositorios ?? []).map((r) => r.nome).join(', ')})`
+                : 'este projeto tem uma pasta só — não informe "repositorio"'
+            )
+          }
           // O final NUNCA é rebaixável (decisão do Jean, G8.8.8b): silêncio
           // aqui vira exatamente o defeito que a decisão nomeou — "pedi
           // sonnet e achei que rodou sonnet". Por isso o aviso só existe
@@ -4176,7 +4254,7 @@ ${saida.value.resultado}`
               // sem filtro por `estadoDesdeUltimoFinal().numeros` — ele relê
               // por completo, é a síntese que precisa do delta.
               const achadosTexto = lerAchadosDeFundo(a.pasta)
-              const delta = deltaDesdeUltimoParcial(a.pasta, opts.projeto.pasta)
+              const delta = deltaDesdeUltimoParcial(a.pasta, opts.projeto.pasta, ehMultiRepo(opts.projeto) ? diffDoProjeto(opts, a) : undefined)
               const blocos: string[] = []
               if (!completouPendentes) {
                 blocos.push(
@@ -4205,7 +4283,18 @@ ${saida.value.resultado}`
             }
           }
           try {
-            const cegos = await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)
+            // Fase 4 do plano multi-repo: o repositório do revisor (o pedido, o
+            // da fase, ou nenhum — o final olhando todos), e o git cego medido
+            // em cada repositório pelo prefixo do caminho.
+            const multi = ehMultiRepo(opts.projeto)
+            if (repositorio && !repositorioPorNome(opts.projeto, repositorio)) {
+              return erro(multi ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${(opts.projeto.repositorios ?? []).map((r) => r.nome).join(', ')})` : 'este projeto tem uma pasta só — não informe "repositorio"')
+            }
+            const repoAlvo = multi
+              ? repositorioPorNome(opts.projeto, repositorio ?? (tipo === 'fase' ? a.fases.find((f) => f.numero === fase)?.repositorio : undefined))
+              : null
+            const reposDaAtividade = multi ? repositoriosDoDiff(opts, a) : []
+            const cegos = multi ? await caminhosCegosPorRepositorio(opts, caminhos) : await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)
             const lista = caminhos.map((c) => `\`${c}\``).join(', ')
             const partes = [
               'Revise a mudança que uma fase acabou de fazer neste projeto.',
@@ -4224,10 +4313,21 @@ ${saida.value.resultado}`
                 '',
                 `**O git NÃO mostra ${cegos.map((c) => `\`${c}\``).join(', ')}** — medido antes de te chamar: nada em \`git status --porcelain\` nem em \`git ls-files\` para esses caminhos. Valem as regras do seu contrato para este caso.`
               )
+              // Num projeto multi, o "como ver o resto" vale com ou sem caminho cego.
+              if (multi && !repoAlvo) {
+                partes.push(
+                  '',
+                  `Este projeto tem vários repositórios e a pasta onde você está NÃO é um deles. Para ver o que mudou, rode em cada um: ${reposDaAtividade.map((r) => `\`git -C ${r.pasta} status --short\` e \`git -C ${r.pasta} diff\` (${r.nome})`).join('; ')}.`
+                )
+              }
             } else {
               partes.push(
                 '',
-                'Comece por `git status --short` e `git diff` para ver o que mudou de fato.'
+                multi
+                  ? repoAlvo
+                    ? `Este projeto tem vários repositórios; você está dentro de \`${repoAlvo.nome}\` (\`${repoAlvo.pasta}\`). Os caminhos acima começam pelo nome do repositório — leia sem esse prefixo. Comece por \`git status --short\` e \`git diff\` para ver o que mudou de fato.`
+                    : `Este projeto tem vários repositórios e a pasta onde você está NÃO é um deles. Os caminhos acima começam pelo nome do repositório. Para ver o que mudou, rode em cada um: ${reposDaAtividade.map((r) => `\`git -C ${r.pasta} status --short\` e \`git -C ${r.pasta} diff\` (${r.nome})`).join('; ')}.`
+                  : 'Comece por `git status --short` e `git diff` para ver o que mudou de fato.'
               )
             }
             partes.push(
@@ -4239,10 +4339,19 @@ ${saida.value.resultado}`
             // igualdade exata de `ehComandoDeTeste` recusou. Os comandos iam
             // para o envelope mas não para o texto que ele lê; agora vão os
             // dois, com a forma exata escrita.
-            const comandosDeTeste = comandosDeTesteDaAtividade(opts, atividades)
+            const testesPorRepo = multi && !repoAlvo
+              ? reposDaAtividade.map((r) => ({ r, cmds: comandosDeTesteDaAtividade(opts, atividades, r.pasta) })).filter((x) => x.cmds.length)
+              : []
+            const comandosDeTeste = repoAlvo
+              ? comandosDeTesteDaAtividade(opts, atividades, repoAlvo.pasta)
+              : multi
+                ? [...new Set(testesPorRepo.flatMap((x) => x.cmds))]
+                : comandosDeTesteDaAtividade(opts, atividades)
             partes.push(
               '',
-              comandosDeTeste.length
+              testesPorRepo.length
+                ? `**Testes:** a exceção à leitura é rodar a suíte de cada repositório, de DENTRO dele: entre com \`cd <pasta>\` (sozinho, num comando) e rode o comando de teste daquele repositório EXATAMENTE como está — ${testesPorRepo.map(({ r, cmds }) => `${r.nome} (\`cd ${r.pasta}\`): ${cmds.map((c) => `\`${c}\``).join(' · ')}`).join('; ')}. Sem \`timeout\`, pipe, \`2>&1\`, redirecionamento ou filtro extra. Rode e ponha o resultado de cada um no veredito.`
+                : comandosDeTeste.length
                 ? `**Testes:** a exceção à leitura é rodar a suíte deste projeto, e só com ${comandosDeTeste.length > 1 ? 'estes comandos' : 'este comando'}, EXATAMENTE como ${comandosDeTeste.length > 1 ? 'estão' : 'está'}, da raiz do projeto: ${comandosDeTeste.map((c) => `\`${c}\``).join(' · ')}. Sem \`cd\`, \`timeout\`, pipe, \`2>&1\`, redirecionamento ou filtro extra — qualquer acréscimo faz o comando ser recusado (a saída já volta inteira para você). Rode e ponha o resultado no veredito.`
                 : '**Testes:** a exceção à leitura é o comando de teste do projeto (`npm test`, `node testar.mjs`, `pytest`, `php artisan test` e afins), sozinho e sem cauda — sem `cd`, `timeout`, pipe, `2>&1` ou redirecionamento, senão é recusado. Rode e ponha o resultado no veredito.'
             )
@@ -4286,8 +4395,8 @@ ${saida.value.resultado}`
               // exatamente o que o item 5 existe para evitar.
               null,
               true,
-              undefined,
-              undefined,
+              repoAlvo ? { cwd: repoAlvo.pasta } : undefined,
+              repoAlvo ? baseDoRepositorio(a, repoAlvo) : undefined,
               // G23 §2: o revisor pode rodar o comando de teste do projeto —
               // os extras do ambiente desta atividade, se houver.
               comandosDeTeste
