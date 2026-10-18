@@ -2,7 +2,7 @@ import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { createInterface } from 'readline'
-import { join, relative, resolve, sep } from 'path'
+import { basename, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { ehMultiRepo, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
@@ -450,9 +450,18 @@ function problemaFraseParaOJean(fraseParaOJean: string): string | null {
   )
 }
 
+/** Um repositório no ok do merge (docs/PLANO-MERGE-MULTI-REPO.md §2.3): o que entra na base, commit a commit. */
+export type RepositorioDoMerge = { nome: string; branch: string; base: string; commits: { sha: string; assunto: string }[] }
+
 export type Pergunta = {
-  /** `gate-plano` é o ok do Jean sobre o `PLAN.md`; `pergunta` é qualquer outra dúvida. */
-  tipo: 'gate-plano' | 'pergunta'
+  /**
+   * `gate-plano` é o ok do Jean sobre o `PLAN.md`; `gate-merge` é o ok dele
+   * para o merge na base ao concluir (docs/PLANO-MERGE-MULTI-REPO.md);
+   * `pergunta` é qualquer outra dúvida.
+   */
+  tipo: 'gate-plano' | 'gate-merge' | 'pergunta'
+  /** Só no `gate-merge`: os repositórios que serão mergeados, com os commits que entram. */
+  repositorios?: RepositorioDoMerge[]
   texto: string
   /**
    * G.15 (d): a frase que a Mikoshi FALA na hora, sem passar pelo modelo —
@@ -2618,6 +2627,143 @@ function publicarPorRepositorio(opts: OpcoesArquiteta, a: Atividade): { ok: bool
     linhas.push(push.ok ? `- ${repo.nome}: \`git push -u origin ${branch}\` — ok${azure}` : `- ${repo.nome}: ⚠ FALHOU — \`git push -u origin ${branch}\`: ${push.saida || '(sem saída)'}`)
   }
   return { ok, texto: linhas.join('\n') }
+}
+
+// ------------------------------------------------------------------ merge na base com o ok do Jean
+// docs/PLANO-MERGE-MULTI-REPO.md. Projeto de deploy autônomo com vários
+// repositórios, ou de uma pasta só no Azure DevOps (onde a ponte não abre PR):
+// o concluir pede o ok do Jean (`gate-merge`, como o ok do plano) listando o
+// que entra em cada base, e só então faz o merge — por fast-forward, com
+// `git push origin <sha>:refs/heads/<base>`, que o remoto recusa se não for.
+
+type AlvoDoMerge = RepositorioDoMerge & { pasta: string; sha: string }
+
+/** O merge desta conclusão passa pelo `gate-merge`? */
+function mergeComGate(opts: OpcoesArquiteta): boolean {
+  if (opts.integracoes?.politica.deploy !== 'autonomo') return false
+  return ehMultiRepo(opts.projeto) || remotoAzure(opts.projeto.pasta)
+}
+
+/** Até quantos commits por repositório o cartão do merge lista. */
+const LIMITE_COMMITS_NO_GATE = 10
+
+/**
+ * §2.2: para cada repositório com branch da atividade, o que entra na base.
+ * Recusa (D1, decisão do Jean) quando a base andou e não dá fast-forward:
+ * a Arquiteta atualiza a branch numa fase antes, e só então o Jean é perguntado.
+ */
+function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: AlvoDoMerge[]; fora: string[] } | { ok: false; mensagem: string } {
+  const candidatos = ehMultiRepo(opts.projeto)
+    ? repositoriosComBranch(opts, a).map(({ repo, branch }) => ({ nome: repo.nome, pasta: repo.pasta, branch, base: baseDoRepositorio(a, repo) }))
+    : a.branch
+      ? [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta, branch: a.branch, base: branchBaseDaAtividade(opts, a) }]
+      : []
+  const alvos: AlvoDoMerge[] = []
+  const fora: string[] = []
+  const atrasados: string[] = []
+  for (const c of candidatos) {
+    if (!c.base) return { ok: false, mensagem: `${c.nome}: não sei a branch base para o merge (nem no ambiente da atividade, nem na ficha).` }
+    const fetch = git(c.pasta, ['fetch', 'origin', c.base])
+    if (!fetch.ok) return { ok: false, mensagem: `${c.nome}: "git fetch origin ${c.base}" falhou: ${fetch.saida}` }
+    const log = git(c.pasta, ['log', '--format=%h%x09%s', `origin/${c.base}..${c.branch}`])
+    if (!log.ok) return { ok: false, mensagem: `${c.nome}: não consegui comparar ${c.branch} com origin/${c.base}: ${log.saida}` }
+    const commits = log.saida
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => ({ sha: l.split('\t')[0] ?? '', assunto: l.split('\t').slice(1).join('\t') }))
+    if (!commits.length) {
+      fora.push(`${c.nome}: nada a mergear (\`${c.branch}\` não tem commit à frente de \`${c.base}\`)`)
+      continue
+    }
+    if (!git(c.pasta, ['merge-base', '--is-ancestor', `origin/${c.base}`, c.branch]).ok) {
+      atrasados.push(`${c.nome} (\`${c.base}\`)`)
+      continue
+    }
+    const sha = git(c.pasta, ['rev-parse', c.branch])
+    if (!sha.ok) return { ok: false, mensagem: `${c.nome}: não consegui ler o commit de ${c.branch}: ${sha.saida}` }
+    alvos.push({ nome: c.nome, pasta: c.pasta, branch: c.branch, base: c.base, sha: sha.saida, commits: commits.slice(0, LIMITE_COMMITS_NO_GATE) })
+  }
+  if (atrasados.length) {
+    return {
+      ok: false,
+      mensagem: `a base andou depois que a branch nasceu em: ${atrasados.join(', ')} — o merge só é feito por fast-forward. Antes de concluir, abra uma fase em cada um desses repositórios para trazer a base para dentro da branch (\`git fetch origin\` e \`git merge origin/<base>\`), resolver conflitos se houver e rodar os testes; consolide e chame concluir_atividade de novo. O Jean só é perguntado sobre o merge quando todos os repositórios dão fast-forward.`
+    }
+  }
+  return { ok: true, alvos, fora }
+}
+
+/**
+ * §2.4: confere tudo de novo (a base pode ter andado enquanto o Jean lia) e
+ * só então faz o push de cada um. Falha no meio: diz o que entrou e o que não.
+ */
+function fazerMerge(alvos: AlvoDoMerge[]): { ok: true; feitos: Record<string, { base: string; sha: string; em: string }> } | { ok: false; mensagem: string } {
+  for (const m of alvos) {
+    const fetch = git(m.pasta, ['fetch', 'origin', m.base])
+    const agora = git(m.pasta, ['rev-parse', m.branch])
+    if (!fetch.ok || !agora.ok || agora.saida !== m.sha || !git(m.pasta, ['merge-base', '--is-ancestor', `origin/${m.base}`, m.sha]).ok) {
+      return { ok: false, mensagem: `nada foi mergeado: ${m.nome} mudou desde o pedido de ok (a base andou ou a branch ganhou commit). Chame concluir_atividade de novo para o Jean ver a lista atual.` }
+    }
+  }
+  const feitos: Record<string, { base: string; sha: string; em: string }> = {}
+  for (const [i, m] of alvos.entries()) {
+    const push = git(m.pasta, ['push', 'origin', `${m.sha}:refs/heads/${m.base}`])
+    if (!push.ok) {
+      const entraram = Object.keys(feitos)
+      const faltaram = alvos.slice(i + 1).map((x) => x.nome)
+      return {
+        ok: false,
+        mensagem: `o merge de ${m.nome} em \`${m.base}\` falhou: ${push.saida || '(sem saída)'}.${entraram.length ? ` Já entraram: ${entraram.join(', ')}.` : ' Nenhum repositório foi mergeado.'}${faltaram.length ? ` Não tentados: ${faltaram.join(', ')}.` : ''} A atividade continua aberta; relate ao Jean — se o remoto exige PR na base (política de branch), o merge é dele.`
+      }
+    }
+    feitos[m.nome] = { base: m.base, sha: m.sha, em: new Date().toISOString() }
+  }
+  return { ok: true, feitos }
+}
+
+/**
+ * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
+ * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
+ * a atividade continuar aberta.
+ */
+async function mergeComOkDoJean(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade,
+  resultado: string,
+  semProducaoMotivo: string | undefined
+): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
+  const motivo = semProducaoMotivo?.trim()
+  if (motivo) return { ok: true, bloco: `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, linha: 'sem merge' }
+  const plano = planoDeMerge(opts, a)
+  if (!plano.ok) return plano
+  const notaFora = plano.fora.length ? `\n${plano.fora.map((f) => `- ${f}`).join('\n')}` : ''
+  if (!plano.alvos.length) return { ok: true, bloco: `\n\n**Merge:** nada a mergear.${notaFora}` }
+
+  const lista = plano.alvos
+    .map((m) => `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}`)
+    .join('\n')
+  const n = plano.alvos.length
+  const resposta = await opts.perguntar({
+    tipo: 'gate-merge',
+    texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+    frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
+    repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
+  })
+  if (resposta.aprovado !== true) {
+    return {
+      ok: false,
+      mensagem: `O Jean NÃO autorizou o merge. O que ele respondeu:\n\n${resposta.texto}\n\nA atividade continua aberta e as branches já estão publicadas. Faça o que ele pediu e chame concluir_atividade de novo; se ele pediu para não mergear agora, conclua com "sem_producao_motivo" dizendo isso.`
+    }
+  }
+  const merge = fazerMerge(plano.alvos)
+  if (!merge.ok) return merge
+  atividades.gravarMerges(merge.feitos)
+  const linhas = Object.entries(merge.feitos).map(([nome, m]) => `- ${nome}: \`${m.base}\` ← \`${m.sha.slice(0, 7)}\` (fast-forward)`)
+  return {
+    ok: true,
+    bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\nA publicação a partir da base (deploy) não é feita pela ponte — é do Jean.`,
+    linha: `merge em ${Object.keys(merge.feitos).join(', ')}`
+  }
 }
 
 /**
@@ -4919,7 +5065,7 @@ ${saida.value.resultado}`
 
       tool(
         'concluir_atividade',
-        `Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog. G.25 §8: "nao_confirmado" é campo SECUNDÁRIO — se vier vazio, a ferramenta aceita mesmo assim e grava "nada" (com um aviso na resposta), em vez de recusar; "resultado" e "consolidacao" continuam exigidos, porque são o que o Jean lê para saber o que foi entregue.`,
+        `Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog. G.25 §8: "nao_confirmado" é campo SECUNDÁRIO — se vier vazio, a ferramenta aceita mesmo assim e grava "nada" (com um aviso na resposta), em vez de recusar; "resultado" e "consolidacao" continuam exigidos, porque são o que o Jean lê para saber o que foi entregue. Merge autônomo em projeto com vários repositórios ou no Azure DevOps: esta ferramenta publica as branches, PEDE O OK DO JEAN listando o que entra em cada base e faz o merge (fast-forward) — não abra PR nem passe "producao"; se a base andou, ela recusa e diz como atualizar a branch antes.`,
         {
           // G.25 §12 item 3 — `resultado`/`consolidacao` sem `.min()`/`.max()`
           // no schema (ver `validarTetos`); o teto/piso de verdade é checado
@@ -5051,6 +5197,13 @@ ${saida.value.resultado}`
           // remoto não pode virar uma conclusão muda sobre o fato de que a
           // branch não saiu desta máquina — é exatamente o silêncio que a
           // decisão do Jean proíbe.
+          // docs/PLANO-MERGE-MULTI-REPO.md: com o merge na base pelo caminho
+          // abaixo, as travas do `concluir` (fase pendente ou em curso,
+          // consolidação em branco) são conferidas ANTES — o merge não volta.
+          if (a && mergeComGate(opts)) {
+            const impedimento = atividades.impedimentoParaConcluir(consolidacao)
+            if (impedimento) return erro(impedimento)
+          }
           let publicacao = ''
           if (a && ehMultiRepo(opts.projeto)) {
             // Fase 5 do plano multi-repo: cada repositório com branch é
@@ -5069,9 +5222,15 @@ ${saida.value.resultado}`
 
           // G.22: a trava de produção vem ANTES de fechar — recusada, a
           // atividade continua viva e ela sabe exatamente o que falta.
-          const producaoVerificada = a
-            ? await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
-            : ({ ok: true, bloco: '', linha: undefined } as const)
+          //
+          // docs/PLANO-MERGE-MULTI-REPO.md: com vários repositórios, ou no
+          // Azure DevOps, o merge autônomo passa pelo ok do Jean (`gate-merge`)
+          // e é feito aqui mesmo — `producao` (o fluxo de PR do GitHub) não vale.
+          const producaoVerificada = !a
+            ? ({ ok: true, bloco: '', linha: undefined } as const)
+            : mergeComGate(opts)
+              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo)
+              : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
           if (!producaoVerificada.ok) return erro(producaoVerificada.mensagem)
 
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco, naoConfirmadoFinal)

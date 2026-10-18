@@ -417,6 +417,8 @@ export type Atividade = {
    * todos, e `branch` acima também o guarda, para quem só conhece um.
    */
   branches?: Record<string, string>
+  /** docs/PLANO-MERGE-MULTI-REPO.md §2.4: o merge na base de cada repositório, feito pela ponte com o ok do Jean. */
+  merges?: Record<string, { base: string; sha: string; em: string }>
   /**
    * G.25 §8 alavanca 1 (docs/G25-LENTIDAO-DA-ARQUITETA.md §3, item 7 da
    * metodologia): quando a seção "História da atividade" foi registrada — a
@@ -1892,6 +1894,14 @@ export class AtividadeService {
   }
 
   /** Fase 3 do plano multi-repo: soma repositórios ao mapa de branches da atividade. */
+  /** docs/PLANO-MERGE-MULTI-REPO.md §2.4: o merge na base, por repositório, depois do ok do Jean. */
+  gravarMerges(porRepositorio: Record<string, { base: string; sha: string; em: string }>): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.merges = { ...(a.merges ?? {}), ...porRepositorio }
+    this.salvar(a)
+  }
+
   gravarBranches(porRepositorio: Record<string, string>): void {
     const a = this.obterAtiva()
     if (!a) return
@@ -2259,6 +2269,31 @@ export class AtividadeService {
   }
 
   /** Recusa com fase aberta (a menos que seja cancelamento — ver `cancelar`). */
+  /**
+   * As travas do `concluir`, separadas para quem precisa conferi-las ANTES de
+   * fazer algo que não volta (docs/PLANO-MERGE-MULTI-REPO.md: o merge na base
+   * acontece antes de fechar — fase pendente descoberta depois do merge
+   * deixaria a base com trabalho de uma atividade que nem concluiu).
+   */
+  impedimentoParaConcluir(consolidacao: string): string | null {
+    const a = this.obterAtiva()
+    if (!a) return 'sem atividade ativa'
+    const aberta = a.fases.find((f) => f.estado === 'em-curso')
+    if (aberta) return `a fase ${aberta.numero} ainda está em curso — feche-a (marcar_fase) antes de concluir`
+    // Só `pendente`: fase que a arquiteta reprovou VOLTA para pendente com a
+    // tentativa somada (ver `EstadoFase`), então o segundo ramo que havia aqui
+    // — `f.estado === 'falhou'` — nunca casou com nada.
+    const pendente = a.fases.find((f) => f.estado === 'pendente')
+    if (pendente) return `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — conclua-a ou cancele a atividade se for abandonar`
+    // A terceira trava, ao lado da fase em curso e da fase pendente: resposta
+    // em branco sobre a consolidação é o silêncio que esta etapa existe para
+    // acabar. "Nada a commitar porque X" custa uma linha e é aceito.
+    if (!consolidacao.trim()) {
+      return 'diga o que aconteceu na consolidação antes de concluir: o que foi commitado (branch e mensagem) ou por que não havia o que commitar — não commitar é resposta legítima, ficar em silêncio não é'
+    }
+    return null
+  }
+
   concluir(
     resultado: string,
     /**
@@ -2311,33 +2346,9 @@ export class AtividadeService {
   } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
-    const aberta = a.fases.find((f) => f.estado === 'em-curso')
-    if (aberta)
-      return {
-        ok: false,
-        mensagem: `a fase ${aberta.numero} ainda está em curso — feche-a (marcar_fase) antes de concluir`
-      }
-    // Só `pendente`: fase que a arquiteta reprovou VOLTA para pendente com a
-    // tentativa somada (ver `EstadoFase`), então o segundo ramo que havia aqui
-    // — `f.estado === 'falhou'` — nunca casou com nada.
-    const pendente = a.fases.find((f) => f.estado === 'pendente')
-    if (pendente) {
-      return {
-        ok: false,
-        mensagem: `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — conclua-a ou cancele a atividade se for abandonar`
-      }
-    }
-    // A terceira trava, ao lado da fase em curso e da fase pendente: resposta
-    // em branco sobre a consolidação é o silêncio que esta etapa existe para
-    // acabar. "Nada a commitar porque X" custa uma linha e é aceito.
+    const impedimento = this.impedimentoParaConcluir(consolidacao)
+    if (impedimento) return { ok: false, mensagem: impedimento }
     const consolidado = consolidacao.trim()
-    if (!consolidado) {
-      return {
-        ok: false,
-        mensagem:
-          'diga o que aconteceu na consolidação antes de concluir: o que foi commitado (branch e mensagem) ou por que não havia o que commitar — não commitar é resposta legítima, ficar em silêncio não é'
-      }
-    }
     // G.24 §3.C: a mesma trava, para o que não deu para confirmar — "nada"
     // passa, branco não. `typeof` antes de `.trim()` pela mesma razão do
     // `definirFases` acima: quem chama nem sempre passa pelo schema zod

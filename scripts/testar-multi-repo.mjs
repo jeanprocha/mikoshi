@@ -230,7 +230,7 @@ try {
      * — serve para fazer o checkout falhar DEPOIS do fetch), e o clone dentro
      * da pasta do projeto, com o environment/ fora do git.
      */
-    const montar = (bases = {}) => {
+    const montar = (bases = {}, extra = {}) => {
       const lab = mkdtempSync(join(tmpdir(), 'mikoshi-multi-branch-'))
       const proj = join(lab, 'rein')
       const base = join(lab, 'base')
@@ -265,7 +265,10 @@ try {
         writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'] } : {}) } }))
         lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true, protegidos: ['config/segredo.php'] } : {}), ...(nome === 'api' ? { protegidos: ['segredo.env'] } : {}) })
       }
-      const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
+      // Cada pergunta ao Jean fica registrada; `responder` decide a resposta (o merge pode ser devolvido no teste).
+      const perguntas = []
+      const R = { responder: () => ({ texto: 'pode ir', aprovado: true }) }
+      const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), R.responder(p)), avisar: () => {}, ...extra })
       const chamar = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
       const branch = (nome) => g(['rev-parse', '--abbrev-ref', 'HEAD'], join(proj, nome))
       const temBranch = (nome, b) => { try { g(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], join(proj, nome)); return true } catch { return false } }
@@ -290,7 +293,7 @@ try {
                 return { cwd: b.slice(6, b.indexOf('\n')).trim(), pedido, json }
               })
           : []
-      return { lab, proj, g, chamar, branch, temBranch, atividade, execucoes, limpar: () => rmSync(lab, { recursive: true, force: true }) }
+      return { lab, proj, g, perguntas, R, chamar, branch, temBranch, atividade, execucoes, limpar: () => rmSync(lab, { recursive: true, force: true }) }
     }
     const PRONTO = { teste_final: 'cada fase rodou no seu repositório e na branch da atividade', criterios_aceite: 'nenhum repositório ficou pela metade' }
     const fase = (nome, repositorio) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'nada a testar, é teste seco', depende: [], repositorio })
@@ -457,6 +460,7 @@ try {
         await L.chamar('concluir_atividade', CONCLUIR)
         ok('concluir: as duas branches foram publicadas nos remotos', noRemoto('api', 'feat/fim') && noRemoto('web', 'feat/fim'))
         ok('concluir: o só leitura não publica nada', !noRemoto('ref', 'feat/fim'))
+        ok('concluir sem merge autônomo: nenhum pedido de ok do merge', !L.perguntas.some((p) => p.tipo === 'gate-merge'))
       } finally {
         L.limpar()
       }
@@ -507,6 +511,150 @@ try {
         ok('e o ref não ganhou branch', L.branch('ref') === 'homolog')
       } finally {
         L.limpar()
+      }
+    }
+
+    console.log('(10) merge na base com o ok do Jean (docs/PLANO-MERGE-MULTI-REPO.md)')
+    {
+      const AUTONOMO = { integracoes: { politica: { deploy: 'autonomo', integracoes: { vercel: { nivel: 'nenhum' } } }, ferramentasVercel: [], publicarBranch: true, caminhoContaEnv: join(tmpdir(), 'mikoshi-inexistente.env') } }
+      const CONCLUIR = { resultado: 'os dois READMEs mudaram e foram consolidados', consolidacao: 'feat/merge na api e no web', nao_confirmado: 'nada', fraseParaOJean: 'Terminei a atividade de teste nos dois repositórios.' }
+      const naBase = (lab, nome) => execFileSync('git', ['--git-dir', join(lab, 'remotos', `${nome}.git`), 'rev-parse', 'refs/heads/homolog'], { stdio: 'pipe' }).toString().trim()
+      const preparar = async (L) => {
+        await L.chamar('iniciar_atividade', { titulo: 'Merge', objetivo: 'merge na base com o ok do Jean', branch: 'feat/merge' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
+        writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou\n')
+        await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs' })
+      }
+      const fasesOk = async (L) => {
+        for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
+          await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
+          await L.chamar('observar_projeto', { comando: 'git log --oneline -1', repositorio: repo })
+          const m = await L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `o README do ${repo} mudou, visto no git log do ${repo}`, achados: 'nada' })
+          if (!/conclu|passou/i.test(m)) console.log('      (marcar_fase disse: ' + m.slice(0, 200) + ')')
+        }
+      }
+
+      // (0) fase pendente: recusa antes de publicar e de mergear
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          await preparar(L)
+          const antes = naBase(L.lab, 'api')
+          const r = await L.chamar('concluir_atividade', CONCLUIR)
+          ok('fase pendente: o concluir recusa antes do merge', r.includes('ainda não passou'), r.slice(0, 300))
+          ok('fase pendente: nem pergunta ao Jean, nem mexe na base', !L.perguntas.some((p) => p.tipo === 'gate-merge') && naBase(L.lab, 'api') === antes)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (a) devolvido, depois aprovado
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          await preparar(L)
+          await fasesOk(L)
+          const antes = { api: naBase(L.lab, 'api'), web: naBase(L.lab, 'web'), ref: naBase(L.lab, 'ref') }
+          L.R.responder = (p) => (p.tipo === 'gate-merge' ? { texto: 'espere, quero ver antes', aprovado: false } : { texto: 'pode ir', aprovado: true })
+          const devolvido = await L.chamar('concluir_atividade', CONCLUIR)
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+          ok('gate-merge: o Jean é perguntado', !!gate, devolvido.slice(0, 300))
+          ok('gate-merge: lista api e web, nesta ordem, e não o só leitura', JSON.stringify(gate?.repositorios?.map((r) => r.nome)) === '["api","web"]', JSON.stringify(gate?.repositorios))
+          ok('gate-merge: cada um com branch → base e o commit que entra', gate?.repositorios?.every((r) => r.branch === 'feat/merge' && r.base === 'homolog' && r.commits.length === 1 && r.commits[0].assunto === 'docs: os dois READMEs'))
+          ok('gate-merge: o texto mostra a lista para quem lê', !!gate?.texto.includes('**api**: `feat/merge` → `homolog`') && !!gate?.texto.includes('**web**'))
+          ok('devolvido: a Arquiteta recebe o comentário e a atividade segue aberta', devolvido.includes('NÃO autorizou o merge') && devolvido.includes('espere, quero ver antes') && L.atividade().estado === 'executando', devolvido.slice(0, 300))
+          ok('devolvido: nenhuma base mudou', naBase(L.lab, 'api') === antes.api && naBase(L.lab, 'web') === antes.web)
+
+          L.R.responder = () => ({ texto: 'pode mergear', aprovado: true })
+          const feito = await L.chamar('concluir_atividade', CONCLUIR)
+          const shaApi = L.g(['rev-parse', 'feat/merge'], join(L.proj, 'api'))
+          const shaWeb = L.g(['rev-parse', 'feat/merge'], join(L.proj, 'web'))
+          ok('aprovado: a homolog da api no remoto é a ponta da branch', naBase(L.lab, 'api') === shaApi, feito.slice(0, 400))
+          ok('aprovado: a homolog do web também', naBase(L.lab, 'web') === shaWeb)
+          ok('aprovado: o só leitura não mudou', naBase(L.lab, 'ref') === antes.ref)
+          ok('aprovado: o clone não trocou de branch', L.branch('api') === 'feat/merge' && L.branch('web') === 'feat/merge')
+          ok('aprovado: a atividade foi concluída', existsSync(join(L.lab, 'backlog')), feito.slice(0, 900))
+          const pasta = readdirSync(join(L.lab, 'backlog'))[0]
+          const arquivada = JSON.parse(readFileSync(join(L.lab, 'backlog', pasta, 'atividade.json'), 'utf8'))
+          ok('aprovado: o atividade.json guarda o merge de cada um', arquivada.merges?.api?.sha === shaApi && arquivada.merges?.web?.sha === shaWeb && arquivada.merges?.api?.base === 'homolog', JSON.stringify(arquivada.merges))
+          const historico = readFileSync(join(L.lab, 'backlog', pasta, 'historico.md'), 'utf8')
+          ok('aprovado: o histórico registra o bloco do merge', historico.includes('**Merge** (ok do Jean') && historico.includes(`- api: \`homolog\` ← \`${shaApi.slice(0, 7)}\``), historico.slice(-600))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (b) a base andou num repositório: recusa antes de perguntar
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          await preparar(L)
+          await fasesOk(L)
+          // Outro alguém mergeou na homolog da api.
+          const outro = join(L.lab, 'outro')
+          execFileSync('git', ['clone', '-q', '-b', 'homolog', join(L.lab, 'remotos', 'api.git'), outro], { stdio: 'pipe' })
+          writeFileSync(join(outro, 'outro.txt'), 'de outra atividade\n')
+          L.g(['add', '.'], outro)
+          L.g(['commit', '-q', '-m', 'outra atividade'], outro)
+          L.g(['push', '-q', 'origin', 'homolog'], outro)
+          const antesWeb = naBase(L.lab, 'web')
+          const r = await L.chamar('concluir_atividade', CONCLUIR)
+          ok('base andou: o concluir recusa e explica como atualizar', r.includes('a base andou') && r.includes('api (`homolog`)') && r.includes('git merge origin/<base>'), r.slice(0, 400))
+          ok('base andou: o Jean não chegou a ser perguntado', !L.perguntas.some((p) => p.tipo === 'gate-merge'))
+          ok('base andou: nenhuma base mudou', naBase(L.lab, 'web') === antesWeb)
+          ok('base andou: a atividade segue aberta', L.atividade().estado === 'executando')
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (c) projeto de uma pasta só, com o remoto no Azure DevOps
+      {
+        const lab = mkdtempSync(join(tmpdir(), 'mikoshi-merge-azure-'))
+        try {
+          const g = (args, cwd) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+          // O remoto mora numa pasta "dev.azure.com": é o que `remotoAzure` reconhece na URL.
+          const bare = join(lab, 'dev.azure.com', 'app.git')
+          const proj = join(lab, 'app')
+          const t = join(lab, 'tmp')
+          mkdirSync(t, { recursive: true })
+          g(['init', '-q', '--bare', '-b', 'homolog', bare])
+          g(['init', '-q', '-b', 'homolog'], t)
+          writeFileSync(join(t, 'README.md'), '# app\n')
+          g(['add', '.'], t)
+          g(['commit', '-q', '-m', 'um'], t)
+          g(['push', '-q', bare, 'homolog'], t)
+          g(['clone', '-q', bare, proj])
+          g(['config', 'user.name', 'Teste'], proj)
+          g(['config', 'user.email', 'teste@mikoshi.local'], proj)
+          // A .IA do projeto (session.md, environment/) fica fora do git aqui.
+          writeFileSync(join(proj, '.git', 'info', 'exclude'), 'docs/\n')
+          mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: proj, branchBase: 'homolog' } }))
+          const base = join(lab, 'base')
+          mkdirSync(base, { recursive: true })
+          writeFileSync(join(base, 'ponte-trabalho.mjs'), "process.stdin.on('data', () => {}).on('end', () => console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'feito' })))\n", 'utf8')
+          const perguntas = []
+          const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'app', pasta: proj }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), { texto: 'pode', aprovado: true }), avisar: () => {}, ...AUTONOMO })
+          const chamar = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
+          await chamar('iniciar_atividade', { titulo: 'Pasta única', objetivo: 'merge no Azure com uma pasta só', branch: 'feat/unica' })
+          await chamar('definir_fases', { fases: [{ nome: 'readme', instrucao: 'teste seco: readme', teste: 'nada a testar, é teste seco', depende: [] }], ...PRONTO })
+          await chamar('aprovar_plano', APROVAR)
+          writeFileSync(join(proj, 'README.md'), '# app mudou\n')
+          await chamar('consolidar', { mensagem: 'docs: readme' })
+          await chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+          await chamar('observar_projeto', { comando: 'git log --oneline -1' })
+          await chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README mudou, visto no git log do projeto', achados: 'nada' })
+          const r = await chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/unica' })
+          const gate = perguntas.find((p) => p.tipo === 'gate-merge')
+          ok('pasta única no Azure: o Jean é perguntado sobre o merge', gate?.repositorios?.length === 1 && gate.repositorios[0].nome === 'app' && gate.repositorios[0].base === 'homolog', r.slice(0, 400))
+          const sha = g(['rev-parse', 'feat/unica'], proj)
+          ok('pasta única no Azure: a homolog do remoto é a ponta da branch', execFileSync('git', ['--git-dir', bare, 'rev-parse', 'refs/heads/homolog'], { stdio: 'pipe' }).toString().trim() === sha)
+        } finally {
+          rmSync(lab, { recursive: true, force: true })
+        }
       }
     }
   }

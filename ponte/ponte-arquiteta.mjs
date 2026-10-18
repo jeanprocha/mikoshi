@@ -803,7 +803,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes }) {
+function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -840,6 +840,8 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes }
     ...(recomendacao ? { recomendacao } : {}),
     ...(fases ? { fases } : {}),
     ...(decisoes ? { decisoes } : {}),
+    // docs/PLANO-MERGE-MULTI-REPO.md §2.3: só no `gate-merge` — o que entra em cada base.
+    ...(repositorios ? { repositorios } : {}),
     em: new Date().toISOString()
   }
   try {

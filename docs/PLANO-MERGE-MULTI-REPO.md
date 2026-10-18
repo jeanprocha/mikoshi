@@ -108,6 +108,23 @@ A pergunta é de um tipo novo, `gate-merge`, com o mesmo arquivo e o mesmo camin
   - num projeto de uma pasta só com remoto Azure, o gate lista o único repositório e o merge acontece;
   - num projeto de uma pasta só com remoto GitHub, segue o fluxo de PR de hoje, sem o gate.
 - **Pronto quando:** os testes acima passam no PC e na VPS, e a suíte da v1 passa inteira.
+- **Feito em 2026-10-18:**
+  - **Funções novas em `arquiteta.ts`:**
+    - `mergeComGate`: deploy autônomo e, ou vários repositórios, ou uma pasta só com remoto Azure;
+    - `planoDeMerge`;
+    - `fazerMerge`: confere tudo de novo e faz o push de `<sha>:refs/heads/<base>`;
+    - `mergeComOkDoJean`: pergunta com `gate-merge` e grava `merges` com `gravarMerges`.
+  - **Tipos:** `Pergunta.tipo` ganhou `gate-merge` e `repositorios`. O `ponte-arquiteta.mjs` repassa o campo novo.
+  - **No `concluir_atividade`:** o bloco "Produção" vem do merge com o ok, e o fluxo de PR do GitHub (`producao`) não vale nesse caminho. Com `sem_producao_motivo`, a atividade conclui sem merge e sem perguntar.
+  - **Achado na hora:** o `concluir()` só conferia fase pendente ou em curso *depois* do merge, então a base podia receber o trabalho de uma atividade que nem concluía. As travas viraram `impedimentoParaConcluir`, que o `concluir_atividade` chama antes de publicar e de mergear quando há o gate.
+  - **Teste:** seção (10) de `testar-multi-repo.mjs`. Cobre:
+    - fase pendente;
+    - devolvido e depois aprovado;
+    - a base andou;
+    - pasta única com remoto "dev.azure.com".
+
+    São 121/121 no Windows e 123/123 na VPS.
+  - A seção (8) confere que, sem merge autônomo, não há gate. A pasta única no GitHub segue pelo `verificarProducaoAoConcluir`, sem mudança, coberto pelos testes de produção da suíte.
 
 ### Fase 2 — A plataforma: o cartão do merge
 - `compartilhado/tipos.ts`: `Pergunta.repositorios`.
