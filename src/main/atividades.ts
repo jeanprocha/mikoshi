@@ -8,6 +8,7 @@ import {
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
+import type { RepositorioDoProjeto } from './repositorios'
 import { pastaIA } from './pastaIA'
 import type { Boletim, ResumoAtividade } from '../shared/types'
 
@@ -571,6 +572,12 @@ export type ProjetoDaArquiteta = {
   apelido: string
   /** Caminho absoluto do projeto NESTA máquina. */
   pasta: string
+  /**
+   * Os repositórios, quando o projeto tem vários (docs/PLANO-MULTI-REPO.md):
+   * a `pasta` acima só os reúne. Ausente (ou com menos de dois) = projeto de
+   * uma pasta só, e tudo segue o caminho de sempre.
+   */
+  repositorios?: RepositorioDoProjeto[]
 }
 
 export type OpcoesAtividade = {

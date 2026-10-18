@@ -4,6 +4,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSyn
 import { createInterface } from 'readline'
 import { join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
+import { resumoRepositorios } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -37,6 +38,9 @@ export { estimarCustoUsd, PRECOS_USD_POR_MILHAO, ehMarcadorDeIndefinicao }
 // bundle `arquiteta.bundle.mjs`, sem precisar de uma entrada de build própria
 // para `acessos.ts`.
 export * from './acessos'
+// docs/PLANO-MULTI-REPO.md (fase 1): `ponte-arquiteta.mjs` valida a lista de
+// repositórios do pedido e monta o bloco do prompt com estas funções.
+export * from './repositorios'
 
 /**
  * As ferramentas da ARQUITETA — o ciclo de atividade rodando DENTRO da VPS
@@ -3735,7 +3739,7 @@ ${saida.value.resultado}`
               : '')
           if (!a) {
             return texto(
-              `Nenhuma atividade em curso no "${opts.projeto.apelido}". O projeto fica em ${opts.projeto.pasta}.${espera}`
+              `Nenhuma atividade em curso no "${opts.projeto.apelido}". O projeto fica em ${opts.projeto.pasta}.${resumoRepositorios(opts.projeto)}${espera}`
             )
           }
           const { prontas, motivoDeQuemNao } = atividades.fasesProntas()
@@ -3783,7 +3787,7 @@ ${saida.value.resultado}`
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
-              `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.\n` +
+              `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.${resumoRepositorios(opts.projeto)}\n` +
               `Objetivo: ${a.objetivo}${infoAmbiente(opts, a)}\n` +
               `${linhaCusto}\n\nFases:\n${fases}${agora}${espera}\n\n` +
               `Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`

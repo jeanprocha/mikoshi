@@ -1,0 +1,129 @@
+/**
+ * Projeto com VÁRIOS repositórios git (docs/PLANO-MULTI-REPO.md).
+ *
+ * Um projeto como o REIN tem a pasta do projeto (`~/projetos/rein`, que NÃO é
+ * repositório) reunindo vários clones — uns que podem commitar, outros só de
+ * referência. Quem declara a lista é a plataforma, no pedido que lança a
+ * Arquiteta (`projeto.repositorios`), a partir da ficha; a ponte não adivinha
+ * olhando o disco.
+ *
+ * Regra que protege tudo o que já existe: sem a lista (ou com menos de dois),
+ * nada aqui muda o comportamento — `ehMultiRepo` é falso e cada caminho segue
+ * o de hoje. Fase 1 do plano: a ponte só CONHECE os repositórios (valida, põe
+ * no prompt e no `estado_da_atividade`); as fases seguintes os usam.
+ */
+import { isAbsolute, relative, sep } from 'path'
+import { pastaIA } from './pastaIA'
+
+export type RepositorioDoProjeto = {
+  /** Nome curto, o da pasta do clone (`Ctrle7Api`). */
+  nome: string
+  /** Caminho absoluto do clone NESTA máquina, dentro da pasta do projeto. */
+  pasta: string
+  /** De onde nascem as branches das atividades nele. */
+  branchBase?: string
+  /** Referência: nada de escrita, commit, push, branch ou PR. */
+  somenteLeitura?: boolean
+  /** Arquivos que não se leem, relativos ao repositório. */
+  protegidos?: string[]
+}
+
+export type ResultadoRepositorios = { ok: true; repositorios: RepositorioDoProjeto[] } | { ok: false; motivo: string }
+
+const NOME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/
+const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,120}(?<![/.])$/
+
+/** Um caminho relativo que não sai de onde está (sem `..`, sem raiz). */
+function relativoSeguro(c: string): boolean {
+  if (!c || c.length > 300 || isAbsolute(c) || c.startsWith('/') || c.startsWith('\\')) return false
+  return !c.split(/[\\/]/).some((p) => p === '..' || p === '')
+}
+
+/**
+ * Confere a lista que veio no pedido. Ausente ou vazia é válida (projeto de uma
+ * pasta só). Qualquer item ruim invalida a lista inteira, com o motivo — melhor
+ * seguir sem a lista (e avisar) do que trabalhar com metade dela.
+ */
+export function validarRepositorios(pastaProjeto: string, bruto: unknown): ResultadoRepositorios {
+  if (bruto === undefined || bruto === null) return { ok: true, repositorios: [] }
+  if (!Array.isArray(bruto)) return { ok: false, motivo: '"repositorios" não é uma lista' }
+  if (bruto.length > 20) return { ok: false, motivo: 'mais de 20 repositórios' }
+  const nomes = new Set<string>()
+  const pastas = new Set<string>()
+  const lista: RepositorioDoProjeto[] = []
+  for (const [i, item] of bruto.entries()) {
+    if (!item || typeof item !== 'object') return { ok: false, motivo: `item ${i + 1} não é um objeto` }
+    const r = item as Record<string, unknown>
+    const nome = typeof r.nome === 'string' ? r.nome : ''
+    if (!NOME.test(nome)) return { ok: false, motivo: `item ${i + 1}: nome inválido (${JSON.stringify(r.nome)})` }
+    const pasta = typeof r.pasta === 'string' ? r.pasta : ''
+    if (!isAbsolute(pasta)) return { ok: false, motivo: `${nome}: a pasta precisa ser um caminho absoluto` }
+    const rel = relative(pastaProjeto, pasta)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return { ok: false, motivo: `${nome}: a pasta ${pasta} não fica dentro da pasta do projeto (${pastaProjeto})` }
+    if (nomes.has(nome)) return { ok: false, motivo: `${nome}: nome repetido` }
+    if (pastas.has(pasta)) return { ok: false, motivo: `${nome}: pasta repetida` }
+    const repo: RepositorioDoProjeto = { nome, pasta }
+    if (r.branchBase !== undefined) {
+      if (typeof r.branchBase !== 'string' || !BRANCH.test(r.branchBase)) return { ok: false, motivo: `${nome}: branchBase inválida` }
+      repo.branchBase = r.branchBase
+    }
+    if (r.somenteLeitura !== undefined) {
+      if (typeof r.somenteLeitura !== 'boolean') return { ok: false, motivo: `${nome}: somenteLeitura precisa ser verdadeiro ou falso` }
+      if (r.somenteLeitura) repo.somenteLeitura = true
+    }
+    if (r.protegidos !== undefined) {
+      if (!Array.isArray(r.protegidos) || r.protegidos.length > 50 || r.protegidos.some((p) => typeof p !== 'string' || !relativoSeguro(p)))
+        return { ok: false, motivo: `${nome}: lista de protegidos inválida` }
+      if (r.protegidos.length) repo.protegidos = [...new Set(r.protegidos as string[])]
+    }
+    nomes.add(nome)
+    pastas.add(pasta)
+    lista.push(repo)
+  }
+  return { ok: true, repositorios: lista }
+}
+
+/** O projeto tem vários repositórios declarados (dois ou mais)? Sem isso, tudo segue como hoje. */
+export function ehMultiRepo(projeto: { repositorios?: RepositorioDoProjeto[] } | null | undefined): boolean {
+  return (projeto?.repositorios?.length ?? 0) >= 2
+}
+
+const descrever = (r: RepositorioDoProjeto): string =>
+  [
+    `\`${r.nome}\` — \`${r.pasta}\``,
+    r.somenteLeitura ? '**só leitura** (referência: nada de escrita, commit, push, branch ou PR)' : `base \`${r.branchBase ?? '?'}\``,
+    r.protegidos?.length ? `**não leia, não abra e não cite**: ${r.protegidos.map((p) => `\`${p}\``).join(', ')}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+/**
+ * O bloco do prompt da Arquiteta com os repositórios. Vazio para projeto de uma
+ * pasta só — o prompt desses projetos fica idêntico ao de antes.
+ */
+export function blocoRepositorios(projeto: { pasta: string; repositorios?: RepositorioDoProjeto[] } | null | undefined): string {
+  if (!projeto || !ehMultiRepo(projeto)) return ''
+  const linhas = projeto.repositorios!.map((r) => `- ${descrever(r)}`).join('\n')
+  return `\n\n## Repositórios deste projeto
+
+Este projeto tem VÁRIOS repositórios git. A pasta do projeto (\`${projeto.pasta}\`) NÃO é um repositório: ela só reúne os clones.
+
+${linhas}
+
+Todo comando git vale para UM repositório: use a pasta dele (\`git -C <pasta> …\`), nunca a pasta do projeto. A documentação (.IA) de cada repositório fica em \`<pasta>/docs/.IA\`; a do projeto, em \`${pastaIA(projeto.pasta)}\`.`
+}
+
+/** Uma linha para o `estado_da_atividade`: os repositórios, de relance. Vazia para projeto de uma pasta só. */
+export function resumoRepositorios(projeto: { repositorios?: RepositorioDoProjeto[] } | null | undefined): string {
+  if (!ehMultiRepo(projeto)) return ''
+  const itens = projeto!.repositorios!.map((r) => `${r.nome} (${r.somenteLeitura ? 'só leitura' : `base ${r.branchBase ?? '?'}`})`)
+  return `\nRepositórios: ${itens.join(', ')} — a pasta do projeto não é repositório; git vale para um repositório por vez.`
+}
+
+/** O repositório que contém um caminho absoluto, se algum contém. */
+export function repositorioDe(projeto: { repositorios?: RepositorioDoProjeto[] } | null | undefined, caminho: string): RepositorioDoProjeto | null {
+  for (const r of projeto?.repositorios ?? []) {
+    if (caminho === r.pasta || caminho.startsWith(r.pasta.endsWith(sep) ? r.pasta : r.pasta + sep) || caminho.startsWith(r.pasta + '/')) return r
+  }
+  return null
+}

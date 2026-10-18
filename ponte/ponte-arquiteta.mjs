@@ -1325,6 +1325,23 @@ export async function main({
     return
   }
   const { criar, estimarCustoUsd } = ferramentas
+  // docs/PLANO-MULTI-REPO.md (fase 1): a lista de repositórios vem no pedido,
+  // da plataforma. Inválida, a sessão segue como projeto de uma pasta só — e
+  // diz por quê — em vez de trabalhar com metade da lista. Ponte com bundle
+  // antigo (sem `validarRepositorios`) ignora o campo, como sempre ignorou.
+  if (projeto && ferramentas.validarRepositorios) {
+    const v = ferramentas.validarRepositorios(projeto.pasta ?? '', projeto.repositorios)
+    if (!v.ok) {
+      enviar({
+        event: 'aviso',
+        tipo: 'repositorios-invalidos',
+        texto: `A lista de repositórios do projeto veio inválida (${v.motivo}) — seguindo como projeto de uma pasta só.`
+      })
+      projeto = { apelido: projeto.apelido, pasta: projeto.pasta }
+    } else {
+      projeto = { apelido: projeto.apelido, pasta: projeto.pasta, ...(v.repositorios.length ? { repositorios: v.repositorios } : {}) }
+    }
+  }
   const contratos = contratosInjetados ?? (await carregarContratosDaVps(home))
   if (!contratos) {
     sair(1)
@@ -1389,7 +1406,8 @@ export async function main({
         })
       : null
 
-  const systemPrompt = `${systemPromptBase}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
+  const blocoRepos = ferramentas.blocoRepositorios ? ferramentas.blocoRepositorios(projeto) : ''
+  const systemPrompt = `${systemPromptBase}${blocoRepos}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
 
   const integracoesParaCriar =
     estadoFicha.estado === 'ok' && planoAcessos

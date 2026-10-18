@@ -32,6 +32,7 @@
     "test:persona-migrador": "node scripts/testar-persona-migrador.mjs",
     "test:ambientes": "node scripts/testar-ambientes.mjs",
     "test:pasta-ia": "node scripts/testar-pasta-ia.mjs",
+    "test:multi-repo": "node scripts/testar-multi-repo.mjs",
     "test:custo": "node scripts/testar-custo.mjs",
     "test:perfil": "node scripts/testar-perfil.mjs",
     "test:aceite": "node scripts/testar-aceite.mjs",

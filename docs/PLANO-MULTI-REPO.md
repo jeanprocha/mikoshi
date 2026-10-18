@@ -1,0 +1,156 @@
+# A Arquiteta em projeto com vários repositórios
+
+> 2026-10-18 · plano para a ponte (`src/main/arquiteta.ts`, `atividades.ts`, `ambientes.ts`, `envelope.ts`,
+> `ponte/ponte-arquiteta.mjs`, `ponte/ponte-trabalho.mjs`) e a plataforma web (`mikoshi-web`). Mapa de partida:
+> levantamento de 2026-10-18 (cerca de 35 chamadas de `git`, todas na `projeto.pasta`).
+
+## 1. O problema
+
+A ponte conhece um projeto só por `ProjetoDaArquiteta = { apelido, pasta }` (atividades.ts:570) e trata a `pasta`
+como um repositório git: branch da atividade, fases, worktrees, diffs, revisão, `consolidar`, `concluir`, produção
+— tudo roda `git` ali (helper `git(pasta, args)`, arquiteta.ts:1324).
+
+O primeiro projeto real com vários repositórios é o **REIN**: `~/projetos/rein` (não é repositório) com
+`Ctrle7Web`, `Ctrle7Api`, `Ctrle7Mobile` (podem commitar, base `homolog`), `Ctrle` e `Core` (só leitura,
+referência). No onboarding de 2026-10-18 apareceram as duas formas de falha:
+
+- **explícita** — criar a branch (`fetch`), fases em paralelo (`rev-parse HEAD`), `consolidar`, verificação de produção;
+- **calada** — o snapshot `fases/fase-N.diff` sai vazio (o review de fundo nunca roda e ninguém sabe), o aviso de
+  árvore suja some, todo caminho vira "git cego" na revisão, o push do concluir só é relatado.
+
+## 2. Decisões (Jean, 2026-10-18)
+
+1. **Uma atividade pode tocar vários repositórios** — uma mudança na Api e no Web juntos é uma atividade só, com
+   **uma branch de mesmo nome em cada repositório tocado**.
+2. **Fases em paralelo ficam para depois**: em projeto com vários repositórios, a primeira versão roda as fases uma
+   de cada vez (`executar_fases` recusa com motivo claro). O paralelo com worktree por repositório é uma etapa própria.
+3. **O plano mora aqui**, junto do código que muda.
+
+## 3. O desenho
+
+- **Projeto de um repositório só não muda.** Tudo o que é novo só liga quando o projeto declara `repositorios`
+  (dois ou mais). Sem a lista, cada linha de código segue o caminho de hoje — é o que protege o Pessoal e os demais.
+- **Quem declara os repositórios é a plataforma**, no pedido que já lança a Arquiteta:
+  `projeto: { apelido, pasta, repositorios: [{ nome, pasta, branchBase, somenteLeitura, protegidos }] }`.
+  A fonte é a ficha (`git.repositorios[]`), que a tela mantém. A ponte não adivinha olhando o disco.
+- **Cada fase pertence a um repositório** (`Fase.repositorio`, obrigatório em projeto com vários). O executor roda
+  com `cwd` nele, o teste da fase roda nele, e os comandos de teste aceitos vêm do `ambientes.json` dele
+  (`pastaIA(repo)/environment`). Com o `cwd` no repositório, o envelope volta a saber a branch atual
+  (`ponte-trabalho.mjs:297`), e a proteção de push/merge funciona sem mudança.
+- **Branch da atividade por repositório**: no `aprovar_plano`, para cada repositório **tocado pelas fases** (e só
+  esses), `fetch` + checagem de árvore suja + `checkout -B <branch> origin/<base>`. O nome é o mesmo em todos. A
+  base de cada um vem do `ambientes.json` dele; na falta, da ficha (`branchBase`). Se um falhar, nenhum fica pela
+  metade: os que já trocaram de branch voltam para a base, e a atividade continua em "aguardando-ok" com o motivo.
+- **`Atividade.branch` vira mapa** em projeto com vários (`branches: { Ctrle7Api: 'feat/x', Ctrle7Web: 'feat/x' }`);
+  `branch` continua existindo para o caso de um repositório só.
+- **Diff e revisão por repositório**: o snapshot da fase é o `git diff HEAD` do repositório dela; em `revisar_mudanca`
+  os caminhos vêm com o nome do repositório na frente (`Ctrle7Api/app/X.php`) e o diff é a soma dos repositórios
+  tocados, cada um com cabeçalho. Isso evita a colisão de `blocosPorArquivo` (o mesmo `package.json` em dois).
+- **`consolidar`, `publicar_branch` e `concluir_atividade` por repositório**: commit, push e verificação de
+  "nada a commitar" em cada repositório tocado; `producao` vira lista. **Azure DevOps: sem PR por enquanto** — a
+  ponte publica a branch e o concluir diz isso; PR no Azure é etapa própria.
+- **Só leitura e protegidos dentro da ponte** (hoje só existem como trava do git que a plataforma põe no clone):
+  o envelope recusa escrever em repositório só leitura e ler arquivo protegido; `consolidar`/`publicar` recusam
+  repositório só leitura; fase em repositório só leitura só pode ser de leitura.
+- **A `.IA` do projeto** é a da `projeto.pasta` (`~/projetos/rein/docs/.IA`, já existe). Ela guarda o
+  `session.md`/`backlog.md` da atividade; cada repositório guarda a sua (`docs/.IA` versionada + `environment/`).
+- **Falha de git vira erro explícito** em projeto com vários repositórios: nada de diff vazio fingindo
+  "sem mudança".
+
+## 4. Fases
+
+Cada fase tem os testes dela e roda a suíte inteira (`npm test -- --rapido` + as que dependem da VPS antes de
+implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pasta temporária — uma pasta-projeto
+(não git) com dois clones de remotos *bare* locais (`app` e `api`, base `homolog`) e um terceiro só leitura (`ref`).
+
+### Fase 1 — Contrato: a ponte conhece os repositórios
+- `ProjetoDaArquiteta.repositorios?` (atividades.ts:570); o `main()` da ponte lê do pedido
+  (ponte-arquiteta.mjs:1256/1518) e valida (pasta dentro da `projeto.pasta`, nome único, sem `..`).
+- Prompt da Arquiteta: um bloco "Repositórios deste projeto" (nome, base, só leitura, protegidos) no
+  `blocoPrompt`/contrato (ponte-arquiteta.mjs:1342); `estado_da_atividade` (arquiteta.ts:3738) lista os repositórios.
+- ~~`interpretarFicha` lê `git.repositorios[]` como confirmação~~ — **não feito**: o pedido é a fonte (a plataforma
+  monta a lista da própria ficha) e a ficha continua aparecendo como texto no prompt. Volta se aparecer divergência.
+- **Pronto quando:** num projeto com a lista, o prompt e o `estado_da_atividade` mostram os repositórios; sem a
+  lista, a saída é idêntica à de hoje (teste de igualdade do prompt).
+- **Feito em 2026-10-18:** `src/main/repositorios.ts` (`validarRepositorios`, `ehMultiRepo`, `blocoRepositorios`,
+  `resumoRepositorios`, `repositorioDe`), `ProjetoDaArquiteta.repositorios`, o `main()` da ponte valida a lista
+  (inválida = aviso `repositorios-invalidos` e segue como projeto de uma pasta só) e soma o bloco ao prompt;
+  `estado_da_atividade` mostra a linha "Repositórios: …". Teste: `scripts/testar-multi-repo.mjs` (32 verificações,
+  inclusive o `main()` de ponta a ponta).
+
+### Fase 2 — Fase com repositório
+- `Fase.repositorio` (atividades.ts) em `definir_fases`/`acrescentar_fase` (arquiteta.ts:2928/2992): obrigatório
+  com vários repositórios, recusado sem; tem de existir na lista.
+- `executar_fase` (3327): `cwd` do executor = pasta do repositório (`rodarExecutor`, 905), `branchBase` dele
+  (argv[6]), teste da fase em `executarBruto(<repo>, …)` (3401).
+- `observar_projeto` (4212) ganha `repositorio?` (cwd); `comandosDeTesteDaAtividade` (1564) lê o `ambientes.json`
+  do repositório.
+- `executar_fases` (3439): com vários repositórios, recusa ("rode uma de cada vez; paralelo vem depois").
+- **Pronto quando:** na fixture, uma fase em `api` escreve em `api/`, o teste dela roda em `api/`, e
+  `observar_projeto` com `repositorio: 'app'` vê o `git status` do `app`.
+
+### Fase 3 — Branch da atividade por repositório
+- `iniciar_atividade` (2797): `branch` pedida vale para todos; a convenção (`convencaoBranch`) é conferida em cada
+  `ambientes.json` dos repositórios.
+- `criarBranchDaAtividade` (1441): para cada repositório tocado pelas fases, `fetch` → árvore suja → `checkout -B`;
+  rollback dos já trocados se um falhar.
+- `Atividade.branches` (mapa) + `gravarBranch` (atividades.ts:1854); resumo (738) mostra o mapa.
+- **Pronto quando:** na fixture, aprovar um plano com fases em `app` e `api` deixa os dois na branch nova e o `ref`
+  intocado; com `api` sujo, nenhum troca de branch e a recusa diz qual.
+
+### Fase 4 — Diff e revisão por repositório
+- `gitDiffCompleto` (1631) e o snapshot (`revisorDeFundo.aoFaseOk`, 2188): diff do repositório da fase, com
+  prefixo `Repo/` nos caminhos; erro de git em projeto multi = erro explícito (nada de `'sem-mudanca'` falso).
+- `revisar_mudanca` (3794): `caminhos` com prefixo; `deltaDesdeUltimoParcial` (2308) e `caminhosInvisiveisAoGit`
+  (1146) por repositório; o pedido ao revisor manda `git -C <repo> status/diff` em vez de `git status` na raiz.
+- Review de fundo (2123): testes no repositório da fase.
+- **Pronto quando:** fases em `app` e `api` geram `fase-N.diff` não vazio com prefixo; um mesmo `package.json`
+  mudado nos dois aparece duas vezes, sem colisão; o revisor recebe o diff dos dois.
+
+### Fase 5 — Consolidar, publicar e concluir por repositório
+- `consolidar` (4769): `repositorio` (obrigatório com vários) ou "todos os tocados"; checagem de branch protegida
+  por repositório (master, develop e a base de cada um).
+- `publicar_branch` (2741) e o push do `concluir_atividade` (4557): em cada repositório tocado; falha de push passa
+  a bloquear a conclusão em projeto multi (hoje só relata).
+- "Nada a commitar" (4687/4695) e `infoAmbiente` (2331) por repositório; `producao` (4459) vira lista
+  `{ repositorio, pr?, merge?, deploys? }`; `verificarProducaoAoConcluir` (1224) itera.
+- Azure DevOps (remoto `dev.azure.com`): sem PR — o concluir registra "branch publicada; PR é do Jean no Azure".
+- **Pronto quando:** na fixture, concluir commita e publica `app` e `api` nos remotos *bare* e não toca o `ref`.
+
+### Fase 6 — Só leitura e protegidos na ponte
+- Envelope (envelope.ts:570-625): raízes só leitura (as pastas dos repositórios `somenteLeitura`) recusam escrita e
+  comandos que escrevem; arquivos `protegidos` recusam leitura (ferramenta de leitura e `cat`/`grep`/… que os
+  citem); `git -C <repo>` passa a resolver a branch do repositório alvo (envelope.ts:338-388).
+- `consolidar`/`publicar`/fase de escrita em repositório só leitura: recusa na ponte, antes do envelope.
+- **Pronto quando:** na fixture, um executor tentando escrever em `ref/` é recusado; ler `ref/config/segredo.php`
+  (protegido) é recusado; `git -C app push origin homolog` é recusado como push na base.
+
+### Fase 7 — Plataforma (mikoshi-web)
+- `lancarArquiteta` manda `projeto.repositorios` (da ficha, com `branchBase`, `somenteLeitura`, `protegidos`).
+- Sai a recusa `varios-repositorios` (`abrirAtividade`, `despachar`); a fila do onboarding deixa de bloquear por isso.
+- A tela da atividade mostra a branch de cada repositório; a Configuração deixa de dizer "a Arquiteta trabalha
+  numa pasta só".
+- **Pronto quando:** abrir atividade no Rein pela tela chega à Arquiteta com a lista; os testes da plataforma cobrem.
+
+### Fase 8 — Prova real no REIN
+- Implantar a ponte (build + backup + cópia, como em `backup-2026-10-17-a`) e a plataforma.
+- Uma atividade pequena que toca **Api e Web** (por exemplo, um texto de erro que a Api devolve e o Web mostra),
+  com o plano no seu ok, branch nos dois, testes de cada um (Docker na Api, `npm test` no Web), revisão e concluir
+  publicando as duas branches no Azure. Ctrle e Core intocados.
+- **Pronto quando:** as duas branches estão no Azure, o `fase-N.diff` de cada fase tem conteúdo, o review de fundo
+  rodou, e os clones do Ctrle e do Core estão limpos.
+
+## 5. Fica para depois
+- **Fases em paralelo** com vários repositórios (worktree por repositório, `~/worktrees/<repo>-fase-N`,
+  merge por repositório).
+- **PR no Azure DevOps** (integração nova na ponte; hoje só GitHub pelo MCP).
+- **Produção autônoma** com vários repositórios (ordem dos merges, qual projeto Vercel/Railway é de qual repo).
+- `consultar_ambiente` por repositório (hoje lê `projeto.pasta`).
+
+## 6. Riscos
+- **Regressão nos projetos de um repositório**: mitigado pela regra "sem lista, caminho de hoje" e pela suíte
+  inteira em cada fase, mais um teste de igualdade do prompt.
+- **Arquivo grande demais** (`arquiteta.ts` tem ~4.900 linhas): o que for novo vai para `src/main/repositorios.ts`
+  (resolver repositório, iterar git por repositório), e o `arquiteta.ts` só chama.
+- **Rollback parcial da branch**: coberto na fase 3, com teste de falha no segundo repositório.
+- **Custo**: a revisão com dois repositórios lê mais diff; o review continua um só, com o diff somado.
