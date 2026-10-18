@@ -412,6 +412,12 @@ export type Atividade = {
    */
   branch?: string
   /**
+   * Projeto com vários repositórios (docs/PLANO-MULTI-REPO.md, fase 3): a
+   * branch da atividade em CADA repositório tocado — o nome é o mesmo em
+   * todos, e `branch` acima também o guarda, para quem só conhece um.
+   */
+  branches?: Record<string, string>
+  /**
    * G.25 §8 alavanca 1 (docs/G25-LENTIDAO-DA-ARQUITETA.md §3, item 7 da
    * metodologia): quando a seção "História da atividade" foi registrada — a
    * história agora é escrita UMA vez, no fim, e `registrar` recusa uma
@@ -1882,6 +1888,16 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return
     a.branch = branch
+    this.salvar(a)
+  }
+
+  /** Fase 3 do plano multi-repo: soma repositórios ao mapa de branches da atividade. */
+  gravarBranches(porRepositorio: Record<string, string>): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.branches = { ...(a.branches ?? {}), ...porRepositorio }
+    const nomes = new Set(Object.values(a.branches))
+    if (nomes.size === 1) a.branch = [...nomes][0]
     this.salvar(a)
   }
 

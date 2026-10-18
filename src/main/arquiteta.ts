@@ -4,7 +4,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSyn
 import { createInterface } from 'readline'
 import { join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
-import { ehMultiRepo, repositorioPorNome, resumoRepositorios } from './repositorios'
+import { ehMultiRepo, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -1447,6 +1447,10 @@ export function criarBranchDaAtividade(
   atividades: AtividadeService,
   a: Atividade
 ): { ok: true; mensagem: string } | { ok: false; mensagem: string } {
+  // docs/PLANO-MULTI-REPO.md, fase 3: projeto com vários repositórios tem o
+  // caminho dele (uma branch em cada repositório tocado). O resto desta
+  // função é o projeto de uma pasta só, intocado.
+  if (ehMultiRepo(opts.projeto)) return criarBranchesPorRepositorio(opts, atividades, a)
   // G.22 (2026-09-13): em projeto com `deploy: autonomo` (ficha de acessos),
   // atividade sem `ambiente` — sub-atividade, pedido que não partiu de
   // produção — ficava sem branch, `publicar_branch` recusava e o trabalho não
@@ -1538,6 +1542,113 @@ export function criarBranchDaAtividade(
   return {
     ok: true,
     mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de origin/${amb.branchBase} (ambiente: ${nomeAmbiente}${herdado ? ', herdado — o único do projeto, que publica em produção sozinho' : ''}).`
+  }
+}
+
+/**
+ * A base de um repositório, num projeto com vários: a do `ambientes.json` dele
+ * para o ambiente da atividade; sem ambiente (ou sem ele lá), a da ficha.
+ */
+export function baseDoRepositorio(a: Atividade, repo: RepositorioDoProjeto): string | undefined {
+  if (a.ambiente) {
+    try {
+      const b = lerAmbientes(repo.pasta)[a.ambiente]?.branchBase
+      if (b) return b
+    } catch {
+      /* sem ambientes.json: vale a base da ficha */
+    }
+  }
+  return repo.branchBase
+}
+
+/** Os repositórios que as fases da atividade tocam e que podem commitar, na ordem da lista do projeto. */
+function repositoriosTocados(opts: OpcoesArquiteta, a: Atividade): RepositorioDoProjeto[] {
+  const nomes = new Set(a.fases.map((f) => f.repositorio).filter((n): n is string => !!n))
+  return (opts.projeto.repositorios ?? []).filter((r) => nomes.has(r.nome) && !r.somenteLeitura)
+}
+
+/**
+ * Fase 3 do plano multi-repo: a branch da atividade em cada repositório tocado
+ * (ou só nos `apenas`, quando um repositório entra depois do ok, pela primeira
+ * fase dele). Tudo ou nada: busca a base de todos, confere a árvore de todos e
+ * só então troca de branch, um por um; se um checkout falhar, os que já
+ * trocaram voltam para onde estavam e a branch recém-criada some.
+ */
+export function criarBranchesPorRepositorio(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade,
+  apenas?: RepositorioDoProjeto[]
+): { ok: true; mensagem: string } | { ok: false; mensagem: string } {
+  const alvo = (apenas ?? repositoriosTocados(opts, a)).filter((r) => !r.somenteLeitura)
+  if (!alvo.length) return { ok: true, mensagem: '' }
+
+  let branch: string
+  if (a.branchPedida) {
+    const invalido = validarNomeDeBranch(a.branchPedida)
+    if (invalido) return { ok: false, mensagem: `a branch pedida "${a.branchPedida}" é inválida: ${invalido}` }
+    branch = a.branchPedida.trim()
+  } else {
+    const comConvencao = a.ambiente
+      ? alvo.filter((r) => {
+          try {
+            return !!lerAmbientes(r.pasta)[a.ambiente!]?.convencaoBranch
+          } catch {
+            return false
+          }
+        })
+      : []
+    if (comConvencao.length) {
+      return {
+        ok: false,
+        mensagem: `${comConvencao.map((r) => r.nome).join(', ')} declara(m) convenção de nome de branch no ambiente "${a.ambiente}", mas iniciar_atividade não recebeu "branch". Chame iniciar_atividade de novo com um nome que siga a convenção.`
+      }
+    }
+    branch = `mikoshi/${a.slug}`
+  }
+
+  // 1. A base de cada um, buscada do remoto.
+  const planos: { repo: RepositorioDoProjeto; base: string }[] = []
+  for (const repo of alvo) {
+    const base = baseDoRepositorio(a, repo)
+    if (!base) return { ok: false, mensagem: `o repositório ${repo.nome} não tem branch base (nem no ambientes.json dele, nem na ficha) — a branch da atividade não tem de onde nascer` }
+    const f = git(repo.pasta, ['fetch', 'origin', base])
+    if (!f.ok) return { ok: false, mensagem: `${repo.nome}: não consegui "git fetch origin ${base}": ${f.saida}` }
+    planos.push({ repo, base })
+  }
+  // 2. Árvore limpa em TODOS antes de trocar qualquer um.
+  const sujos = planos
+    .map(({ repo }) => ({ repo, s: git(repo.pasta, ['status', '--porcelain']) }))
+    .filter(({ s }) => !s.ok || s.saida)
+  if (sujos.length) {
+    return {
+      ok: false,
+      mensagem:
+        `a árvore de ${sujos.map(({ repo }) => repo.nome).join(', ')} tem mudança não commitada (ou o git não respondeu) — a branch da atividade nasce limpa da base, e criar sobre árvore suja misturaria isso com o que está pendente:\n\n` +
+        sujos.map(({ repo, s }) => `${repo.nome}:\n${s.saida}`).join('\n\n') +
+        '\n\nNenhum repositório trocou de branch. Resolva (commit, stash ou descarte) e chame aprovar_plano de novo.'
+    }
+  }
+  // 3. Troca, com volta atrás se um falhar.
+  const feitos: { repo: RepositorioDoProjeto; antes: string; existia: boolean }[] = []
+  for (const { repo, base } of planos) {
+    const antes = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    const existia = git(repo.pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok
+    const co = git(repo.pasta, ['checkout', '-B', branch, `origin/${base}`])
+    if (!co.ok) {
+      for (const f of feitos.reverse()) {
+        git(f.repo.pasta, ['checkout', f.antes])
+        if (!f.existia) git(f.repo.pasta, ['branch', '-D', branch])
+      }
+      const voltaram = feitos.length ? ` ${feitos.map((f) => f.repo.nome).join(', ')} voltou(aram) para onde estava(m).` : ''
+      return { ok: false, mensagem: `${repo.nome}: não consegui criar a branch ${branch} a partir de origin/${base}: ${co.saida}.${voltaram}` }
+    }
+    feitos.push({ repo, antes: antes.ok ? antes.saida.trim() : base, existia })
+  }
+  atividades.gravarBranches(Object.fromEntries(planos.map(({ repo }) => [repo.nome, branch])))
+  return {
+    ok: true,
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\` em ${planos.map(({ repo, base }) => `${repo.nome} (de origin/${base})`).join(', ')}.`
   }
 }
 
@@ -2804,7 +2915,27 @@ export function criarFerramentasArquiteta(
             )
         },
         async ({ titulo, objetivo, ambiente, branch }) => {
-          if (ambiente !== undefined) {
+          if (ambiente !== undefined && ehMultiRepo(opts.projeto)) {
+            // Fase 3 do plano multi-repo: o ambiente vale para os repositórios
+            // que o têm; a convenção de nome, a de qualquer um deles.
+            const comAmbiente = (opts.projeto.repositorios ?? [])
+              .filter((r) => !r.somenteLeitura)
+              .map((r) => {
+                try {
+                  return { r, amb: lerAmbientes(r.pasta)[ambiente] }
+                } catch {
+                  return { r, amb: undefined }
+                }
+              })
+              .filter((x) => x.amb)
+            if (!comAmbiente.length) return erro(`ambiente "${ambiente}" não existe no ambientes.json de nenhum repositório deste projeto`)
+            const convencoes = comAmbiente.filter((x) => x.amb!.convencaoBranch)
+            if (convencoes.length && !branch) {
+              return erro(
+                `o ambiente "${ambiente}" declara convenção de nome de branch em ${convencoes.map((x) => `${x.r.nome}: "${x.amb!.convencaoBranch}"`).join('; ')} — preencha "branch" seguindo essa convenção e chame de novo.`
+              )
+            }
+          } else if (ambiente !== undefined) {
             let ambientes: ReturnType<typeof lerAmbientes>
             try {
               ambientes = lerAmbientes(opts.projeto.pasta)
@@ -2850,7 +2981,18 @@ export function criarFerramentasArquiteta(
           // a Arquiteta gastou três fases (US$ 0,45) redescobrindo a mesma
           // coisa sem `ja_existia` e sem perguntar. O aviso aqui dá a ela a
           // chance de decidir ANTES de gastar o primeiro executor.
-          if (r.atividade && !branchBaseDaAtividade(opts, r.atividade)) {
+          if (r.atividade && ehMultiRepo(opts.projeto)) {
+            // Fase 3: a pasta do projeto não é repositório — o aviso olha cada um.
+            const sujos = (opts.projeto.repositorios ?? [])
+              .filter((x) => !x.somenteLeitura)
+              .flatMap((x) => arquivosModificados(x.pasta).map((c) => `${x.nome}/${c}`))
+            if (sujos.length) {
+              mensagem +=
+                `\n\nÁrvore suja ANTES de começar: ${sujos.length} arquivo(s) modificado(s) sem commit — ${sujos.map((c) => `\`${c}\``).join(', ')}. ` +
+                'Isso não é desta atividade: decida antes de executar (consolidar, ja_existia ou perguntar ao Jean). Com árvore suja, aprovar_plano recusa criar a branch nesse repositório.'
+              opts.emitir({ event: 'arvore-suja-ao-iniciar', arquivos: sujos })
+            }
+          } else if (r.atividade && !branchBaseDaAtividade(opts, r.atividade)) {
             const sujos = arquivosModificados(opts.projeto.pasta)
             if (sujos.length) {
               const lista = sujos.map((c) => `\`${c}\``).join(', ')
@@ -3363,6 +3505,12 @@ export function criarFerramentasArquiteta(
             return erro(`a fase ${numero} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
           }
           const pastaDaFase = repoDaFase?.pasta ?? opts.projeto.pasta
+          // Fase 3: repositório que entrou depois do ok (por uma fase
+          // acrescentada) ganha a branch da atividade agora, antes da fase.
+          if (repoDaFase && !repoDaFase.somenteLeitura && !check.atividade.branches?.[repoDaFase.nome]) {
+            const nova = criarBranchesPorRepositorio(opts, atividades, check.atividade, [repoDaFase])
+            if (!nova.ok) return erro(nova.mensagem)
+          }
 
           const instrucaoFinal = instrucao ?? check.fase.instrucao
           const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo)
@@ -3401,7 +3549,7 @@ export function criarFerramentasArquiteta(
               // parear início e fim de fase para saber quanto cada uma durou, e
               // com metade dos caminhos etiquetados seriam dois parsers.
               { fase: numero, ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}) },
-              repoDaFase ? (repoDaFase.branchBase ?? branchBaseDaAtividade(opts, check.atividade)) : branchBaseDaAtividade(opts, check.atividade)
+              repoDaFase ? baseDoRepositorio(check.atividade, repoDaFase) : branchBaseDaAtividade(opts, check.atividade)
             )
             atividades.somarCusto(r.custoUsd)
             atividades.gravarSessaoExecutor(r.sessionId)

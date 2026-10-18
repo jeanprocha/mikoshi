@@ -104,6 +104,13 @@ implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pa
 - `Atividade.branches` (mapa) + `gravarBranch` (atividades.ts:1854); resumo (738) mostra o mapa.
 - **Pronto quando:** na fixture, aprovar um plano com fases em `app` e `api` deixa os dois na branch nova e o `ref`
   intocado; com `api` sujo, nenhum troca de branch e a recusa diz qual.
+- **Feito em 2026-10-18:**
+  - `criarBranchDaAtividade` desvia para `criarBranchesPorRepositorio` em projeto multi. O fluxo é: base de cada repositório tocado pelas fases (os só leitura ficam de fora; a base vem de `baseDoRepositorio`, que lê o `ambientes.json` do ambiente da atividade ou, na falta, a ficha), `fetch` em todos, árvore limpa em todos, e só então `checkout -B` um por um. Se um falha, os anteriores voltam para a branch de antes, e a branch criada é apagada se não existia.
+  - `Atividade.branches` guarda o mapa, e `branch` continua com o nome comum a todos.
+  - Repositório que entra depois do ok, por fase acrescentada, ganha a branch na primeira `executar_fase` dele.
+  - `iniciar_atividade` confere o ambiente e a convenção de nome nos repositórios. O aviso de árvore suja na abertura passa a olhar cada repositório (`repo/arquivo`), e o "not a git repository" sumiu.
+  - **Mudança de comportamento:** em projeto multi, a branch nasce **sempre**, com ou sem ambiente. No projeto de uma pasta só continua o de antes (sem ambiente, nenhuma branch).
+  - Teste: seção (6) de `testar-multi-repo.mjs`, com remotos *bare*: caminho feliz, árvore suja, volta atrás com o checkout falhando no segundo repositório (base apontando para uma tag) e repositório acrescentado depois. São 57/57 no Windows e 59/59 na VPS.
 
 ### Fase 4 — Diff e revisão por repositório
 - `gitDiffCompleto` (1631) e o snapshot (`revisorDeFundo.aoFaseOk`, 2188): diff do repositório da fase, com

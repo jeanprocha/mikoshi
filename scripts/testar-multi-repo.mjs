@@ -154,6 +154,11 @@ try {
       writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: 'homolog', comandosDeTeste: nome === 'api' ? ['node conferir.mjs --so-da-api'] : [] } }), 'utf8')
       execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.'], { cwd: p })
       execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'um'], { cwd: p })
+      // Fase 3: num projeto multi a branch da atividade nasce no ok — precisa de origin.
+      const bare = join(lab, 'remotos', `${nome}.git`)
+      execFileSync('git', ['init', '-q', '--bare', '-b', 'homolog', bare])
+      execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: p })
+      execFileSync('git', ['push', '-q', 'origin', 'homolog'], { cwd: p })
       lista.push({ nome, pasta: p, branchBase: 'homolog' })
     }
     const projMulti = { apelido: 'rein', pasta: proj, repositorios: lista }
@@ -174,7 +179,7 @@ try {
       const plano = readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
       ok('PLAN.md mostra o repositório de cada fase', plano.includes('repositório `api`') && plano.includes('repositório `web`'), plano.slice(0, 400))
       const aprov = await chamar('aprovar_plano', { resumo: 'duas fases de teste seco, uma em cada repositório', decisoes: 'nenhuma decisão: é teste seco' })
-      ok('aprovar_plano: aprova sem git na pasta do projeto (sem ambiente, nenhuma branch nasce)', !atividadeEm('aguardando-ok'), aprov.slice(0, 300))
+      ok('aprovar_plano: aprova sem rodar git na pasta do projeto (a branch nasce em cada repositório)', !atividadeEm('aguardando-ok') && aprov.includes('api (de origin/homolog)'), aprov.slice(0, 300))
 
       const paralelo = await chamar('executar_fases', { numeros: [1, 2] })
       ok('executar_fases: recusado em projeto com vários repositórios', paralelo.includes('uma de cada vez'), paralelo)
@@ -214,6 +219,113 @@ try {
       ok('projeto de uma pasta só: observar com repositório é recusado', o.includes('tem uma pasta só'), o)
     } finally {
       rmSync(um, { recursive: true, force: true })
+    }
+  }
+
+  console.log('(6) fase 3 — a branch da atividade em cada repositório tocado')
+  {
+    /**
+     * Um projeto com remotos de verdade: para cada repositório, um origin
+     * bare com `homolog` (e a tag `v1`, que existe no remoto mas não é branch
+     * — serve para fazer o checkout falhar DEPOIS do fetch), e o clone dentro
+     * da pasta do projeto, com o environment/ fora do git.
+     */
+    const montar = (bases = {}) => {
+      const lab = mkdtempSync(join(tmpdir(), 'mikoshi-multi-branch-'))
+      const proj = join(lab, 'rein')
+      const base = join(lab, 'base')
+      mkdirSync(join(proj, 'docs', '.IA'), { recursive: true })
+      mkdirSync(base, { recursive: true })
+      writeFileSync(join(base, 'ponte-trabalho.mjs'), "console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'feito' }))\n", 'utf8')
+      const g = (args, cwd) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+      const lista = []
+      for (const nome of ['api', 'web', 'ref']) {
+        const bare = join(lab, 'remotos', `${nome}.git`)
+        const t = join(lab, 'tmp', nome)
+        mkdirSync(t, { recursive: true })
+        g(['init', '-q', '--bare', '-b', 'homolog', bare])
+        g(['init', '-q', '-b', 'homolog'], t)
+        writeFileSync(join(t, 'README.md'), `# ${nome}\n`)
+        g(['add', '.'], t)
+        g(['commit', '-q', '-m', 'um'], t)
+        g(['tag', 'v1'], t)
+        g(['push', '-q', bare, 'homolog', 'v1'], t)
+        const p = join(proj, nome)
+        g(['clone', '-q', bare, p])
+        writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
+        mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
+        writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog' } }))
+        lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true } : {}) })
+      }
+      const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
+      const chamar = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
+      const branch = (nome) => g(['rev-parse', '--abbrev-ref', 'HEAD'], join(proj, nome))
+      const temBranch = (nome, b) => { try { g(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], join(proj, nome)); return true } catch { return false } }
+      const atividade = () => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'atividade.json'), 'utf8'))
+      return { lab, proj, chamar, branch, temBranch, atividade, limpar: () => rmSync(lab, { recursive: true, force: true }) }
+    }
+    const PRONTO = { teste_final: 'cada fase rodou no seu repositório e na branch da atividade', criterios_aceite: 'nenhum repositório ficou pela metade' }
+    const fase = (nome, repositorio) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'nada a testar, é teste seco', depende: [], repositorio })
+    const APROVAR = { resumo: 'duas fases de teste seco, uma em cada repositório', decisoes: 'nenhuma decisão: é teste seco' }
+
+    // (a) o caminho feliz
+    {
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Duas pontas', objetivo: 'branch em cada repositório', ambiente: 'desenvolvimento', branch: 'feat/duas-pontas' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web'), fase('lendo o ref', 'ref')], ...PRONTO })
+        const r = await L.chamar('aprovar_plano', APROVAR)
+        ok('aprovar: api e web na branch da atividade', L.branch('api') === 'feat/duas-pontas' && L.branch('web') === 'feat/duas-pontas', r)
+        ok('aprovar: o repositório só leitura fica como estava', L.branch('ref') === 'homolog' && !L.temBranch('ref', 'feat/duas-pontas'))
+        ok('aprovar: a atividade guarda a branch de cada um', JSON.stringify(L.atividade().branches) === JSON.stringify({ api: 'feat/duas-pontas', web: 'feat/duas-pontas' }) && L.atividade().estado === 'executando')
+        ok('aprovar: a mensagem diz de onde cada uma nasceu', r.includes('api (de origin/homolog)') && r.includes('web (de origin/homolog)'), r)
+      } finally {
+        L.limpar()
+      }
+    }
+    // (b) árvore suja num deles: nenhum troca
+    {
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Suja', objetivo: 'árvore suja no web', branch: 'feat/suja' })
+        writeFileSync(join(L.proj, 'web', 'README.md'), '# mexido\n')
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+        const r = await L.chamar('aprovar_plano', APROVAR)
+        ok('árvore suja: recusa citando o repositório', r.includes('web') && r.includes('Nenhum repositório trocou de branch'), r)
+        ok('árvore suja: nenhum repositório trocou', L.branch('api') === 'homolog' && L.branch('web') === 'homolog' && L.atividade().estado === 'aguardando-ok')
+      } finally {
+        L.limpar()
+      }
+    }
+    // (c) o segundo falha no checkout: o primeiro volta
+    {
+      const L = montar({ web: 'v1' })
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Volta', objetivo: 'o web falha no checkout', ambiente: 'desenvolvimento', branch: 'feat/volta' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+        const r = await L.chamar('aprovar_plano', APROVAR)
+        ok('falha no segundo: recusa citando o web', r.startsWith('web:') || r.includes('web: não consegui criar'), r)
+        ok('falha no segundo: a api voltou para homolog e a branch nova sumiu', L.branch('api') === 'homolog' && !L.temBranch('api', 'feat/volta'))
+        ok('falha no segundo: a atividade continua esperando o ok', L.atividade().estado === 'aguardando-ok' && !L.atividade().branches)
+      } finally {
+        L.limpar()
+      }
+    }
+    // (d) repositório que entra depois do ok ganha a branch na primeira fase dele
+    {
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Depois', objetivo: 'o web entra depois', branch: 'feat/depois' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        ok('só a api tocada no ok: o web segue em homolog', L.branch('api') === 'feat/depois' && L.branch('web') === 'homolog')
+        await L.chamar('acrescentar_fase', { fases: [fase('no web', 'web')], motivo: 'apareceu trabalho no web para o mesmo objetivo', revisao: '(a) o objetivo ainda se sustenta' })
+        const num = L.atividade().fases.find((f) => f.repositorio === 'web').numero
+        await L.chamar('executar_fase', { numero: num, modelo: 'claude-haiku-5' })
+        ok('a primeira fase do web cria a branch nele', L.branch('web') === 'feat/depois' && L.atividade().branches?.web === 'feat/depois')
+      } finally {
+        L.limpar()
+      }
     }
   }
 } finally {
