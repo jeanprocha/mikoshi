@@ -172,6 +172,13 @@ implantar). Fixture nova para todas: `scripts/fixtures/multi-repo` montada em pa
 - A tela da atividade mostra a branch de cada repositório; a Configuração deixa de dizer "a Arquiteta trabalha
   numa pasta só".
 - **Pronto quando:** abrir atividade no Rein pela tela chega à Arquiteta com a lista; os testes da plataforma cobrem.
+- **Feito em 2026-10-18 (mikoshi-web):**
+  - `repositoriosDaArquiteta` (servidor/gitprojeto.ts) monta a lista dos repositórios clonados: nome = pasta, base, só leitura e protegidos da Configuração. Com um só, a lista sai vazia e tudo segue como antes.
+  - `lancarArquiteta(..., { comRepositorios: true })` põe a lista em `projeto.repositorios` do `.pedido.json`. Isso vale para a atividade aberta pela tela e para o pedido tirado da fila.
+  - **Mudança no desenho:** o onboarding segue sem a lista. A .IA do projeto mora acima dos repositórios, e no modo multi toda fase precisa de um repositório.
+  - Saíram a recusa `varios-repositorios` e o bloqueio da fila. Saiu também `quantosRepositorios`, que ninguém mais usa. Na VPS, nenhuma fila tinha bloqueio gravado.
+  - Na tela da atividade, o cabeçalho mostra a branch de cada repositório (`branches`), ou a branch única (`branch`). Cada fase na rota mostra o seu repositório. A Configuração deixou de dizer "a Arquiteta trabalha numa pasta só".
+  - Teste: `gitprojeto.test.ts` abre a atividade num projeto com dois repositórios, um deles só leitura, e confere a lista no `.pedido.json`. Resultado: 115/115, e o typecheck passa.
 
 ### Fase 8 — Prova real no REIN
 - Implantar a ponte (build + backup + cópia, como em `backup-2026-10-17-a`) e a plataforma.
