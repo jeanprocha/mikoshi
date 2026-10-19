@@ -125,6 +125,12 @@ Se o preview não subir, o cartão diz o motivo em uma linha e segue sem ele. Nu
 - De passagem: o cartão só mostrava o que vinha depois da lista quando havia "Fica de fora", então o roteiro sumia.
 - Provado de ponta a ponta na VPS: preview de verdade, plataforma real, túnel do PC. Entrou logado, a Api passou pelo caminho, `/configuracoes` abriu direto e o bloco Sobre da branch apareceu. Derrubado, não sobrou nada.
 
+**Ligado no REIN (2026-10-19):**
+- O comando entrou na homolog do Ctrle7Web: `da7be17`, e por cima as skills, `4445626`.
+- `~/projetos/rein/docs/.IA/environment/preview.json` = `{"repositorio": "Ctrle7Web", "comando": "npm run --silent preview:atividade"}`.
+- Conferido pela ponte, com a config e o comando da homolog: subiu em 33 s e caiu sem sobras.
+- A prova de verdade é a próxima atividade do REIN que chegar ao ok do merge. A branch dela nasce da homolog e já traz o comando.
+
 Implantação como sempre: backup, cópia e md5 da ponte; `scripts/implantar.sh` da plataforma; commit do comando na homolog do Ctrle7Web.
 
 ## 5. Perguntas que só o Jean responde
