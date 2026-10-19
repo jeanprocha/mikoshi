@@ -105,6 +105,16 @@ Se o preview não subir, o cartão diz o motivo em uma linha e segue sem ele. Nu
 3. **Plataforma:** a rota de proxy, o botão no cartão e "Derrubar preview". Teste na própria suíte da `mikoshi-web`.
 4. **Prova:** refazer o fim de uma atividade real do REIN. A Arquiteta sobe o preview, o Jean segue o roteiro pelo link e responde o gate.
 
+**O que a fase 2 entregou (2026-10-19), em `src/main/preview.ts`:**
+- O projeto liga o preview com `<.IA>/environment/preview.json` (`{ "repositorio", "comando", "ttlMin"? }`). Sem esse arquivo, nada muda.
+- `mergeComOkDoJean`:
+  - antes de perguntar, varre os previews das outras atividades do projeto (um por projeto) e sobe o desta. A linha **Preview:** vai no cartão, antes do roteiro: o link, ou "não subiu — motivo + fim do log";
+  - num `finally`, derruba o preview assim que o gate é respondido, com merge ou com devolução.
+- `criarFerramentasArquiteta` varre os órfãos quando a sessão sobe.
+- No Linux o comando roda num grupo de processos próprio e o SIGTERM vai ao grupo. Sem saída em 90 s, SIGKILL, anotado no `preview.log`.
+- Provado na VPS com o comando real: subiu em 19 s com o `vendor` em cache, caiu em 2 s e não sobrou nada.
+- Falta configurar o `preview.json` do REIN, de propósito: sem a rota da fase 3, o link daria 404. Ele entra na prova (fase 4), com `npm run preview:atividade`, depois que a `feature/preview-da-atividade` do Ctrle7Web chegar à homolog.
+
 Implantação como sempre: backup, cópia e md5 da ponte; `scripts/implantar.sh` da plataforma; commit do comando na homolog do Ctrle7Web.
 
 ## 5. Perguntas que só o Jean responde

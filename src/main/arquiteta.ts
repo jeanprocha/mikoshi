@@ -20,6 +20,7 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes } from './ambientes'
+import { derrubarPreview, lerConfigPreview, subirPreview, varrerPreviews } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { ehComandoDeTeste } from './comandosDeTeste'
@@ -2851,6 +2852,33 @@ function fazerMerge(alvos: AlvoDoMerge[]): { ok: true; feitos: Record<string, { 
 }
 
 /**
+ * docs/PLANO-PREVIEW-DA-ATIVIDADE.md: sobe o preview das branches da atividade
+ * e devolve a linha do cartão — o link, ou por que não subiu. Sem
+ * `preview.json` no projeto, nada (a linha some). Nunca impede o merge.
+ */
+async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<string> {
+  let config: ReturnType<typeof lerConfigPreview>
+  try {
+    config = lerConfigPreview(opts.projeto.pasta)
+  } catch (err) {
+    return `\n\n**Preview:** não subiu — ${String(err)}`
+  }
+  if (!config) return ''
+  const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
+  if (config.repositorio && !repo) return `\n\n**Preview:** não subiu — o repositório "${config.repositorio}" do preview.json não existe neste projeto`
+  // Cada repositório na branch da atividade; o que ela não tocou, na base dele.
+  const refs: Record<string, string> = ehMultiRepo(opts.projeto)
+    ? Object.fromEntries((opts.projeto.repositorios ?? []).map((r) => [r.nome, a.branches?.[r.nome] ?? baseDoRepositorio(a, r) ?? 'HEAD']))
+    : { [basename(opts.projeto.pasta)]: a.branch ?? 'HEAD' }
+  // Um preview por projeto: o que sobrou de outra atividade ou sessão cai antes.
+  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido)
+  const r = await subirPreview({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, refs })
+  if (!r.ok) return `\n\n**Preview:** não subiu — ${r.motivo} (log: \`${join(a.pasta, 'preview.log')}\`)`
+  const horas = Math.round(r.preview.ttlMin / 60)
+  return `\n\n**Preview:** [abrir o sistema desta branch](${r.preview.url}) — pelo túnel da plataforma; cai quando você responder (ou em ${horas} h).`
+}
+
+/**
  * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
  * a atividade continuar aberta.
@@ -2874,12 +2902,19 @@ async function mergeComOkDoJean(
     .map((m) => `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}`)
     .join('\n')
   const n = plano.alvos.length
-  const resposta = await opts.perguntar({
-    tipo: 'gate-merge',
-    texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
-    frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
-    repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
-  })
+  const preview = await previewParaOGate(opts, a)
+  let resposta: Awaited<ReturnType<OpcoesArquiteta['perguntar']>>
+  try {
+    resposta = await opts.perguntar({
+      tipo: 'gate-merge',
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
+      repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
+    })
+  } finally {
+    // Até o merge ou a devolução (decisão do Jean): respondido o gate, cai.
+    await derrubarPreview(a.pasta)
+  }
   if (resposta.aprovado !== true) {
     return {
       ok: false,
@@ -3066,6 +3101,10 @@ export function criarFerramentasArquiteta(
     // com a pasta ANTES de mover para o backlog.
     antesDeArquivar: opts.copiarSessaoParaAtividade
   })
+
+  // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
+  // aberto): ninguém mais espera aquela resposta, então ele cai aqui.
+  void varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido).catch(() => {})
 
   // Custo ao vivo (2026-10-19): no máximo a cada 15 s, grava no atividade.json
   // fases fechadas + estimativa das execuções em curso + condução até agora.

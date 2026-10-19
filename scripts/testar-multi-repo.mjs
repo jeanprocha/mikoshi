@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
-import { execFileSync, execSync } from 'node:child_process'
+import { execFileSync, execSync, spawn } from 'node:child_process'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
@@ -755,6 +755,83 @@ try {
           ok('base andou: o Jean não chegou a ser perguntado', !L.perguntas.some((p) => p.tipo === 'gate-merge'))
           ok('base andou: nenhuma base mudou', naBase(L.lab, 'web') === antesWeb)
           ok('base andou: a atividade segue aberta', L.atividade().estado === 'executando')
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (d) preview da atividade (docs/PLANO-PREVIEW-DA-ATIVIDADE.md): sobe antes
+      // do gate, o link vai no cartão, cai quando o Jean responde; o que sobrou
+      // de outra atividade do projeto cai antes; se não sobe, o merge segue.
+      console.log('(10d) preview da atividade no pedido de ok do merge')
+      {
+        const L = montar({}, AUTONOMO)
+        const vivo = (pid) => {
+          try {
+            process.kill(pid, 0)
+            return true
+          } catch {
+            return false
+          }
+        }
+        let orfao
+        try {
+          await preparar(L)
+          await fasesOk(L)
+          // O comando falso: grava o ambiente que recebeu, anuncia as rotas e fica de pé.
+          const falso = join(L.lab, 'preview-falso.mjs')
+          const ambiente = join(L.lab, 'preview-ambiente.json')
+          writeFileSync(
+            falso,
+            `import { writeFileSync } from 'node:fs'\nconst e = process.env\nwriteFileSync(${JSON.stringify(ambiente)}, JSON.stringify({ base: e.PREVIEW_BASE, origem: e.PREVIEW_ORIGEM, ttl: e.PREVIEW_TTL_MIN, api: e.PREVIEW_BRANCH_API, web: e.PREVIEW_BRANCH_WEB, ref: e.PREVIEW_BRANCH_REF, cwd: process.cwd() }))\nconsole.log('[falso] subindo')\nconsole.log('MIKOSHI-PREVIEW ' + JSON.stringify({ rotas: [{ prefixo: 'api/', porta: 1 }, { prefixo: '', pasta: '/tmp/x' }], entrada: 'entrar?cliente=demo' }))\nsetInterval(() => {}, 1000)\n`,
+            'utf8'
+          )
+          mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify({ repositorio: 'web', comando: `node "${falso}"` }))
+          // Um preview que sobrou de outra atividade do mesmo projeto.
+          orfao = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: process.platform !== 'win32' })
+          const velha = join(L.lab, 'atividades', 'rein-atividade-velha')
+          mkdirSync(velha, { recursive: true })
+          writeFileSync(join(velha, 'preview.json'), JSON.stringify({ pid: orfao.pid, base: '/preview/rein-atividade-velha/', rotas: [] }))
+
+          const slug = L.atividade().slug
+          const pastaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).find((n) => n !== 'rein-atividade-velha'))
+          let noGate = null
+          L.R.responder = (p) => {
+            if (p.tipo === 'gate-merge') {
+              const reg = existsSync(join(pastaAtividade, 'preview.json')) ? JSON.parse(readFileSync(join(pastaAtividade, 'preview.json'), 'utf8')) : null
+              noGate = { reg, vivo: reg ? vivo(reg.pid) : false, orfaoVivo: vivo(orfao.pid) }
+              return { texto: 'testei pelo preview, pode', aprovado: true }
+            }
+            return { texto: 'pode ir', aprovado: true }
+          }
+          const r = await L.chamar('concluir_atividade', { ...CONCLUIR, roteiro_teste: '1. Abra o link.' })
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+          const url = `http://127.0.0.1:47840/preview/${slug}/entrar?cliente=demo`
+          ok('preview: o cartão do merge traz o link, antes do roteiro', !!gate?.texto.includes(`**Preview:** [abrir o sistema desta branch](${url})`) && gate.texto.indexOf('**Preview:**') < gate.texto.indexOf('**Roteiro para você testar:**'), gate?.texto.slice(0, 900))
+          ok('preview: enquanto o Jean decide, está de pé e registrado', !!noGate?.vivo && noGate.reg.base === `/preview/${slug}/` && noGate.reg.rotas.length === 2, JSON.stringify(noGate))
+          const env = JSON.parse(readFileSync(ambiente, 'utf8'))
+          ok('preview: o comando roda no repositório do preview.json, com base, origem e prazo', env.cwd === join(L.proj, 'web') && env.base === `/preview/${slug}/` && env.origem === 'http://127.0.0.1:47840' && env.ttl === '1440', JSON.stringify(env))
+          ok('preview: cada repositório na branch da atividade, e o que ela não tocou na base', env.api === 'feat/merge' && env.web === 'feat/merge' && env.ref === 'homolog', JSON.stringify(env))
+          ok('preview: o que sobrou de outra atividade caiu antes de subir', noGate && !noGate.orfaoVivo && !existsSync(join(velha, 'preview.json')))
+          ok('preview: respondido o gate, caiu e o registro sumiu', !!noGate?.reg && !vivo(noGate.reg.pid) && !existsSync(join(pastaAtividade, 'preview.json')))
+          ok('preview: o merge seguiu normalmente', existsSync(join(L.lab, 'backlog')), r.slice(0, 400))
+        } finally {
+          if (orfao && vivo(orfao.pid)) orfao.kill()
+          L.limpar()
+        }
+      }
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          await preparar(L)
+          await fasesOk(L)
+          mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify({ repositorio: 'web', comando: `node -e "console.log('[falso] sem a imagem do docker'); process.exit(3)"` }))
+          await L.chamar('concluir_atividade', CONCLUIR)
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+          ok('preview que não sobe: o cartão diz o motivo, com o fim do log', !!gate?.texto.includes('**Preview:** não subiu — o comando saiu (código 3)') && gate.texto.includes('sem a imagem do docker'), gate?.texto.slice(0, 900))
+          ok('preview que não sobe: o merge não trava', existsSync(join(L.lab, 'backlog')))
         } finally {
           L.limpar()
         }
