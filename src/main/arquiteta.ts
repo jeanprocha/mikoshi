@@ -95,6 +95,13 @@ const FRASE_NIVEIS_DE_ACHADO =
 const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
 const OBSERVAR_TIMEOUT_MS = 60_000
+/**
+ * Quantas leituras o `observar_projeto` faz sem atividade aberta antes de
+ * recusar. Na terceira rodada da atividade da versão, as primeiras ~12 eram de
+ * orientação (CLAUDE.md, ambientes.json, .IA) — o bastante para título e
+ * objetivo; dali em diante já era discovery, que acontece dentro da atividade.
+ */
+const LIMITE_LEITURAS_SEM_ATIVIDADE = 12
 /** Comando de TESTE do projeto (G23 §2) tem tempo maior — suíte real demora. */
 const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
 
@@ -3106,6 +3113,13 @@ export function criarFerramentasArquiteta(
   // aberto): ninguém mais espera aquela resposta, então ele cai aqui.
   void varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido).catch(() => {})
 
+  // Discovery dentro da atividade (2026-10-19): leituras do `observar_projeto`
+  // desde que não há atividade aberta. Na terceira rodada da atividade da
+  // versão foram 68 em 6 min antes do `iniciar_atividade`, com a regra de
+  // "abrir cedo" já na metodologia — invisível na tela. Volta a zero quando
+  // uma atividade está aberta.
+  let leiturasSemAtividade = 0
+
   // Custo ao vivo (2026-10-19): no máximo a cada 15 s, grava no atividade.json
   // fases fechadas + estimativa das execuções em curso + condução até agora.
   // Chamado a cada mensagem de uso de um executor e a cada retorno de ferramenta.
@@ -5198,6 +5212,12 @@ ${saida.value.resultado}`
             return erro(nomes.length ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` : 'este projeto tem uma pasta só — não informe "repositorio"')
           }
           const pastaAlvo = repo?.pasta ?? opts.projeto.pasta
+          if (atividades.obterAtiva()) leiturasSemAtividade = 0
+          else if (++leiturasSemAtividade > LIMITE_LEITURAS_SEM_ATIVIDADE) {
+            return erro(
+              `Recusado: já foram ${LIMITE_LEITURAS_SEM_ATIVIDADE} leituras sem atividade aberta. Abra a atividade agora com iniciar_atividade — título e objetivo bastam, a SPEC vem depois — e continue o discovery dentro dela: é o que deixa o Jean ver na tela o que você está lendo. Se o Jean só fez uma pergunta, sem trabalho a fazer, responda com o que já leu.`
+            )
+          }
           // G.25 §10 item 3 (rodada 4d): `risco.ts` divide o comando em
           // "pedaços" em cima de `;`/`|`/`&&`/`||` sem saber o que está entre
           // aspas — `sed -n '1,15p;55,66p' README.md` e `grep -n "u0300\|\u03"

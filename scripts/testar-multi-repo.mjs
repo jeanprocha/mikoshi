@@ -625,6 +625,25 @@ try {
       }
     }
 
+    console.log('(15) discovery dentro da atividade: 12 leituras sem atividade aberta, e a 13ª recusa')
+    {
+      const L = montar()
+      try {
+        const ler = () => L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        const antes = []
+        for (let i = 0; i < 12; i++) antes.push(await ler())
+        ok('sem atividade: as 12 primeiras leituras rodam', antes.every((r) => !r.startsWith('Recusado')), antes.find((r) => r.startsWith('Recusado'))?.slice(0, 200))
+        const recusa = await ler()
+        ok('sem atividade: a 13ª recusa e manda abrir a atividade', recusa.startsWith('Recusado') && recusa.includes('iniciar_atividade'), recusa.slice(0, 300))
+        await L.chamar('iniciar_atividade', { titulo: 'Discovery', objetivo: 'ler com a atividade aberta', branch: 'feat/discovery' })
+        const dentro = []
+        for (let i = 0; i < 15; i++) dentro.push(await ler())
+        ok('com a atividade aberta: leitura livre, sem limite', dentro.every((r) => !r.startsWith('Recusado')), dentro.find((r) => r.startsWith('Recusado'))?.slice(0, 200))
+      } finally {
+        L.limpar()
+      }
+    }
+
     console.log('(11) hook post-checkout que sai com erro (o CaptainHook do Ctrle7Api, 2026-10-18)')
     {
       const hook = (pasta, corpo) => {
