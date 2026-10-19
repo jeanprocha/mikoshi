@@ -729,19 +729,15 @@ function avaliarADRImutavel(
   // branco) inseridas em QUALQUER ponto — o caso comum é entre o título e o
   // resto do cabeçalho, e aí o velho não aparece contínuo dentro do novo (o
   // falso positivo da fase 5 da atividade de documentação, 2026-10-19).
-  const ehStatus = (l: string) => /^\s*Status:\s*superada\b/i.test(l)
+  // E a linha `Status:` é o cabeçalho mutável da ADR, não o corpo: trocar uma
+  // por outra (a forma curta pela "superada em parte por … — trecho") passa.
+  // O que conta é o CORPO — tudo menos as linhas `Status:` e as em branco —
+  // sair idêntico, e o novo trazer um `Status: superada`.
+  const ehStatus = (l: string) => /^\s*Status:/i.test(l)
+  const corpo = (t: string) => t.split('\n').filter((l) => !ehStatus(l) && l.trim() !== '').join('\n')
   const soAcrescentaStatus = (velho: unknown, novo: unknown): boolean => {
     if (typeof velho !== 'string' || typeof novo !== 'string' || !velho) return false
-    const v = velho.split('\n')
-    const n = novo.split('\n')
-    let i = 0
-    let status = 0
-    for (const linha of n) {
-      if (i < v.length && linha === v[i]) i++
-      else if (ehStatus(linha)) status++
-      else if (linha.trim() !== '') return false
-    }
-    return i === v.length && status > 0
+    return corpo(velho) === corpo(novo) && novo.split('\n').some((l) => /^\s*Status:\s*superada\b/i.test(l))
   }
   if (ferramenta === 'Edit' && soAcrescentaStatus(entrada.old_string, entrada.new_string)) return null
   if (ferramenta === 'MultiEdit' && Array.isArray(entrada.edits) && entrada.edits.length > 0 && entrada.edits.every((e) => soAcrescentaStatus((e as Record<string, unknown>)?.old_string, (e as Record<string, unknown>)?.new_string))) return null
