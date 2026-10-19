@@ -263,6 +263,33 @@ Os eventos `pulso` mostraram 0 por 3h20, e o total apareceu aos saltos.
 - **14:** a evidência acima de 200 caracteres não é recusada. O texto inteiro vai para o `evidencia-fase<N>.txt`, e o veredito fica com o começo e o nome do arquivo.
 - **Testes:** multi-repo 145/145 (seções 13 e 14 novas), envelope 173/173, plataforma 125/125, suíte da v1 65/65.
 
+### Terceira rodada (2026-10-19, até o pedido de ok do merge)
+
+| | Rodada 1 | Rodada 2 | Rodada 3 |
+|---|---|---|---|
+| Fases (de documentação) | 17 (8) | 6 (1) | 9 (2) |
+| Fases ou fases e reviews | US$ 21,66 | US$ 17,12 | US$ 23,58 |
+| Condução | US$ 18,96 | US$ 7,56 | ≈ US$ 13,4 |
+| Total | ≈ US$ 40,60 | ≈ US$ 24,68 | ≈ US$ 37,0 |
+| Execução (1ª fase → pedido de merge) | ~1h40 | ~1h04 | ~1h38 |
+| `PLAN.md` | 129 KB | 19 KB | 24,5 KB |
+| Gates repetidos | ok do plano ×4 (hooks) | — | — (SPEC e plano de primeira) |
+| Review dentro da fase (executor) | não (fases 8/9 à parte) | sim (US$ 11,76) | não |
+
+**O que funcionou na rodada 3:**
+- o ok da SPEC (escopo, decisões, discovery);
+- nenhuma trava de ambiente, envelope ou evidência;
+- o custo ao vivo na tela;
+- o executor sem review;
+- a branch sem conflito de nome;
+- o pedido de merge listando os dois repositórios.
+
+**O que pesou:**
+- **Os reviews por fase com o checklist da casa ficaram caros:** o da fase 3 custou US$ 5,97 (14 min) e o da fase 5, que cobriu a 4 e a 6, US$ 7,02 (23 min). São US$ 13 de US$ 23,58.
+- **A conferência visual como teste da fase 6** deu duas tentativas a mais, por instabilidade de captura numa tela não tocada.
+- **O DOCUMENTAR editou uma ADR existente** em vez de superá-la. O review pegou, e foi preciso mais uma fase (a 9).
+- **O discovery ainda acontece antes de abrir a atividade** (68 leituras invisíveis): a regra escrita não pegou.
+
 ### Fase 6: refazer a atividade da versão e comparar (§6)
 - Um relatório curto lado a lado, e a sua decisão de seguir para os outros projetos.
 
