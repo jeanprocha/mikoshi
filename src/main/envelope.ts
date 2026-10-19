@@ -515,6 +515,12 @@ export function decidir(
     raizesSomenteLeitura?: string[]
     protegidos?: { absoluto: string; relativo: string }[]
     multiRepo?: boolean
+    /**
+     * docs/PLANO-IA-ENXUTA.md (2026-10-19): a `.IA` e o `CLAUDE.md` que a sessão
+     * NÃO escreve (pastas e arquivos, absolutos). Ausente: tudo como sempre —
+     * a fase de documentação e o pedido avulso chegam sem isto.
+     */
+    protegerIA?: string[]
   }
 ): Decisao {
   const raiz = normalizar(ctx.raiz)
@@ -562,6 +568,8 @@ export function decidir(
   // docs/PLANO-MULTI-REPO.md, fase 6 — protegidos, só leitura e push por -C.
   const regraRepositorios = avaliarRegrasDosRepositorios(ferramenta, entrada, ctx, raiz, candidatos, segmentos, tudo)
   if (regraRepositorios) return { acao: 'estacionar', motivo: regraRepositorios }
+  const regraIA = avaliarIAProtegida(ferramenta, entrada, ctx, raiz, candidatos)
+  if (regraIA) return { acao: 'estacionar', motivo: regraIA }
 
   // git push / git merge — ver o comentário de `avaliarGitPush` acima.
   const ctxPush: ContextoPush = { branchAtual: ctx.branchAtual, branchBase: ctx.branchBase }
@@ -680,6 +688,32 @@ function citaCaminho(texto: string, rel: string): boolean {
  *  - PUSH COM -C: num projeto multi, `git -C <outro repo> push` estaciona —
  *    a branch atual que protege o push é a da pasta da sessão, não a do alvo.
  */
+/** As partes da `.IA` que são desta máquina e a sessão pode escrever (não são a base de conhecimento). */
+const PARTE_LOCAL_DA_IA = /\/\.IA\/(environment|state|rascunho)(\/|$)/
+
+/**
+ * docs/PLANO-IA-ENXUTA.md: a `.IA` é base de conhecimento. Numa fase comum,
+ * nada que não seja `livre` no risco.ts toca `docs/.IA`, a `.IA` antiga, o
+ * `CLAUDE.md` ou o `AGENTS.md` — ler continua livre. Só a fase de
+ * documentação (que chega sem `protegerIA`) escreve ali.
+ */
+function avaliarIAProtegida(
+  ferramenta: string,
+  entrada: Record<string, unknown>,
+  ctx: { cwd?: string; protegerIA?: string[] },
+  raiz: string,
+  candidatos: string[]
+): string | null {
+  const alvos = (ctx.protegerIA ?? []).map(normalizar)
+  if (!alvos.length) return null
+  const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
+  const resolvidos = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
+  const toca = resolvidos.some((r) => !PARTE_LOCAL_DA_IA.test(r) && alvos.some((a) => r === a || dentro(r, a)))
+  if (!toca) return null
+  if (classificar(ferramenta, entrada).classe === 'livre') return null
+  return 'a `.IA` e o `CLAUDE.md` são a base de conhecimento do projeto — uma fase comum não escreve neles. Se algo aqui merece virar conhecimento, diga no seu resumo: quem decide é a arquiteta, na etapa de documentação'
+}
+
 function avaliarRegrasDosRepositorios(
   ferramenta: string,
   entrada: Record<string, unknown>,

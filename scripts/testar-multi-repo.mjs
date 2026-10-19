@@ -514,6 +514,47 @@ try {
       }
     }
 
+    console.log('(12) a .IA é base de conhecimento (docs/PLANO-IA-ENXUTA.md)')
+    {
+      if (!process.env.ENVELOPE_BUNDLE) execSync('npm run --silent build:ponte:envelope', { stdio: 'inherit' })
+      const { decidir } = await import(pathToFileURL(process.env.ENVELOPE_BUNDLE ?? join(process.cwd(), 'ponte', 'envelope.bundle.mjs')).href)
+      const API = '/home/jean/projetos/rein/api'
+      const ia = { protegerIA: [`${API}/docs/.IA`, `${API}/.IA`, `${API}/CLAUDE.md`, `${API}/AGENTS.md`], cwd: API }
+      const d = (ferramenta, entrada, extra = ia) => decidir(ferramenta, entrada, { raiz: '/home/jean', ...extra })
+      const recusa = (dec) => dec.acao === 'estacionar' && dec.motivo.includes('base de conhecimento')
+      ok('.IA: Write em docs/.IA numa fase comum estaciona', recusa(d('Write', { file_path: `${API}/docs/.IA/ANDAMENTO.md`, content: 'x' })))
+      ok('.IA: Edit no CLAUDE.md estaciona', recusa(d('Edit', { file_path: `${API}/CLAUDE.md`, old_string: 'a', new_string: 'b' })))
+      ok('.IA: redirecionar para docs/.IA pelo Bash, caminho relativo, estaciona', recusa(d('Bash', { command: 'echo nota >> docs/.IA/ARMADILHAS.md' })))
+      ok('.IA: ler a .IA continua livre', d('Bash', { command: 'cat docs/.IA/README.md' }).acao !== 'estacionar' && d('Read', { file_path: `${API}/docs/.IA/README.md` }).acao !== 'estacionar')
+      ok('.IA: a parte local (environment/) segue gravável', d('Write', { file_path: `${API}/docs/.IA/environment/ambientes.json`, content: '{}' }).acao !== 'estacionar')
+      ok('.IA: código do repositório segue gravável', d('Write', { file_path: `${API}/app/Foo.php`, content: 'x' }).acao !== 'estacionar')
+      ok('.IA: sem protegerIA (fase de documentação), escreve', d('Write', { file_path: `${API}/docs/.IA/ARMADILHAS.md`, content: 'x' }, {}).acao !== 'estacionar')
+
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Documentar', objetivo: 'a .IA só muda na fase de documentação', branch: 'feat/doc' })
+        await L.chamar('definir_fases', { fases: [fase('código na api', 'api'), { ...fase('registrar a armadilha', 'web'), documentacao: true }], ...PRONTO })
+        const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
+        ok('PLAN.md: a fase de documentação aparece marcada', /registrar a armadilha\*\* · repositório `web` · documentação/.test(plano), plano.slice(0, 600))
+        await L.chamar('aprovar_plano', APROVAR)
+        for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
+          await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
+          await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: repo })
+          await L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `teste seco no ${repo}, nada a mudar`, achados: 'nada' })
+        }
+        const [e1, e2] = L.execucoes().filter((e) => e.json?.pedidoBase64)
+        const p1 = e1?.json?.protegerIA ?? []
+        ok('fase comum: o executor recebe a .IA protegida, do projeto e de cada repositório', p1.includes(join(L.proj, 'docs', '.IA')) && p1.includes(join(L.proj, 'api', 'docs', '.IA')) && p1.includes(join(L.proj, 'web', 'CLAUDE.md')), JSON.stringify(p1))
+        ok('fase de documentação: o executor chega sem a trava da .IA', e2?.json && e2.json.protegerIA === undefined, JSON.stringify(e2?.json && Object.keys(e2.json)))
+        await L.chamar('concluir_atividade', { resultado: 'teste seco das duas fases', consolidacao: 'nada a commitar: teste seco', nao_confirmado: 'nada', documentacao: 'nada — teste seco, nenhum conhecimento novo', fraseParaOJean: 'Terminei o teste seco da etapa de documentar.' })
+        const pasta = readdirSync(join(L.lab, 'backlog'))[0]
+        const historico = readFileSync(join(L.lab, 'backlog', pasta, 'historico.md'), 'utf8')
+        ok('concluir: a decisão de documentar fica no histórico', historico.includes('**Documentar:** nada — teste seco, nenhum conhecimento novo'), historico.slice(-500))
+      } finally {
+        L.limpar()
+      }
+    }
+
     console.log('(11) hook post-checkout que sai com erro (o CaptainHook do Ctrle7Api, 2026-10-18)')
     {
       const hook = (pasta, corpo) => {

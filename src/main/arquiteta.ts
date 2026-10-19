@@ -877,7 +877,7 @@ function rodarExecutor(
    * etiqueta, um parcial de fundo acabando ENQUANTO o final está em curso
    * fecharia o marco errado.
    */
-  extra: { cwd?: string; fase?: number; revisorFundo?: boolean } = {},
+  extra: { cwd?: string; fase?: number; revisorFundo?: boolean; /** Fase de documentação: a `.IA` fica liberada (docs/PLANO-IA-ENXUTA.md). */ liberarIA?: boolean } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
    * branch da atividade), quando há uma. Vai como argumento posicional NOVO,
@@ -1026,7 +1026,9 @@ function rodarExecutor(
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
-        ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {})
+        ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
+        // docs/PLANO-IA-ENXUTA.md: a .IA é base de conhecimento — fase comum não escreve nela.
+        ...(!somenteLeitura && !extra.liberarIA ? { protegerIA: caminhosDaIA(opts) } : {})
       })}\n`
     )
 
@@ -2607,6 +2609,18 @@ export function deltaDesdeUltimoParcial(
  * `concluir_atividade` mostram IGUAL — extraído para não haver dois textos
  * que podem divergir (§0.3.2). Vazio quando a atividade não tem `ambiente`.
  */
+/**
+ * docs/PLANO-IA-ENXUTA.md (2026-10-19): o que a `.IA` protege do executor — a
+ * `docs/.IA` (e a `.IA` antiga na raiz), o `CLAUDE.md` e o `AGENTS.md` de cada
+ * pasta do projeto (a do projeto e a de cada repositório). Só a fase de
+ * documentação escreve ali; as partes locais (`environment/`, `state/`,
+ * `rascunho/`) o envelope continua deixando.
+ */
+function caminhosDaIA(opts: OpcoesArquiteta): string[] {
+  const pastas = [opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta)]
+  return [...new Set(pastas)].flatMap((p) => [join(p, 'docs', '.IA'), join(p, '.IA'), join(p, 'CLAUDE.md'), join(p, 'AGENTS.md')])
+}
+
 /** Fase 6 do plano multi-repo: o que o envelope do executor precisa saber dos repositórios. */
 function regrasDosRepositorios(opts: OpcoesArquiteta): {
   multiRepo: true
@@ -3543,6 +3557,7 @@ export function criarFerramentasArquiteta(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases.'),
+                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -3606,6 +3621,7 @@ export function criarFerramentasArquiteta(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases.'),
+                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -3987,7 +4003,7 @@ export function criarFerramentasArquiteta(
               // duas fases simultâneas. Mas quem lê o JSONL depois precisa
               // parear início e fim de fase para saber quanto cada uma durou, e
               // com metade dos caminhos etiquetados seriam dois parsers.
-              { fase: numero, ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}) },
+              { fase: numero, ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}), ...(check.fase.documentacao ? { liberarIA: true } : {}) },
               repoDaFase ? baseDoRepositorio(check.atividade, repoDaFase) : branchBaseDaAtividade(opts, check.atividade)
             )
             atividades.somarCusto(r.custoUsd)
@@ -4164,7 +4180,7 @@ export function criarFerramentasArquiteta(
                 resolvidos[i].modelo,
                 null,
                 false,
-                { cwd: p.pasta, fase: p.fase.numero },
+                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true } : {}) },
                 branchBase
               )
             )
@@ -4681,6 +4697,10 @@ ${saida.value.resultado}`
               '',
               `**Caminhos que ela tocou:** ${lista} — é onde olhar, não o que aconteceu. Confira cada um, e arquivo tocado fora desta lista é achado (item 1 do seu contrato).`
             ]
+            // docs/PLANO-IA-ENXUTA.md (D4): uma camada de review — o final usa o checklist da casa.
+            if (tipo === 'final') {
+              partes.push('', 'Se o repositório tiver o checklist da casa (`skills/code-review-*/SKILL.md`), siga-o neste review. O relatório é ESTE veredito — não escreva relatório em arquivo do repositório.')
+            }
             if (cegos.length) {
               // O FATO, e só ele. A REGRA do que fazer quando o git não mostra
               // mora no contrato (seção situacional, anexada logo abaixo) — até
@@ -5138,6 +5158,12 @@ ${saida.value.resultado}`
             .describe(
               'Obrigatório quando o projeto publica em produção sozinho (deploy autônomo) e a branch da atividade mudou arquivos versionados: o PR, o sha do merge na base e os deploys. A ferramenta CONFERE no git que o merge está na base com o conteúdo da branch (e na Vercel que há deploy READY desse commit) e recusa se não estiver. Fora desse caso, deixe de fora.'
             ),
+          documentacao: z
+            .string()
+            .optional()
+            .describe(
+              'A decisão da etapa DOCUMENTAR (item 5 da metodologia): "nada — porque X" (a resposta padrão) ou o que virou conhecimento e onde (ADR, REGRAS-NEGOCIO, ARMADILHAS, CLAUDE.md). Vai para o histórico.'
+            ),
           sem_producao_motivo: z
             .string()
             .optional()
@@ -5146,7 +5172,7 @@ ${saida.value.resultado}`
             ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, fraseParaOJean }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, fraseParaOJean }) => {
           // G.25 §8 alavanca 5 (decisão do Jean): "nao_confirmado" é
           // SECUNDÁRIO — vazio/ausente não é recusado, é aceito-com-aviso
           // virando "nada". A investigação de por que `concluir_atividade`
@@ -5258,7 +5284,10 @@ ${saida.value.resultado}`
               : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
           if (!producaoVerificada.ok) return erro(producaoVerificada.mensagem)
 
-          const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco, naoConfirmadoFinal)
+          // docs/PLANO-IA-ENXUTA.md: a decisão de documentar fica no histórico. Ausente
+          // é aceito (como `nao_confirmado`), mas fica dito que não foi declarada.
+          const blocoDocumentar = `\n\n**Documentar:** ${documentacao?.trim() || '_não declarada pela Arquiteta_'}`
+          const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDocumentar, naoConfirmadoFinal)
           if (!r.ok) return erro(r.mensagem)
           // G.25 §11 (rodada 4e, achado 2) — "um custo só": os TRÊS números
           // que `concluir()` acabou de calcular E GRAVAR em `atividade.json`

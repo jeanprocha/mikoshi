@@ -226,6 +226,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
           : []
       }
     }
+    // docs/PLANO-IA-ENXUTA.md: a .IA que esta sessão não escreve (fase comum).
+    protegerIA = Array.isArray(msg.protegerIA) ? msg.protegerIA.filter((x) => typeof x === 'string') : null
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -299,6 +301,9 @@ let comandosDeTeste = []
 /** docs/PLANO-MULTI-REPO.md, fase 6 — `null` em projeto de uma pasta só. */
 let regrasDosRepositorios = null
 
+/** docs/PLANO-IA-ENXUTA.md — `null` na fase de documentação e no pedido avulso. */
+let protegerIA = null
+
 /**
  * A branch atual do repositório em `cwd` — só quando o comando TEM CARA de
  * `git push`/`git merge` (G8.8.8b, `avaliarGitPush`/`ehGitMerge` em
@@ -332,7 +337,8 @@ function ctxDoEnvelope(input) {
     comandosDeTeste,
     branchAtual: branchAtualSeRelevante(input),
     branchBase: branchBaseArg || undefined,
-    ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {})
+    ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {}),
+    ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {})
   }
 }
 

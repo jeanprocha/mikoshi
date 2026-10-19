@@ -98,6 +98,12 @@ export type Fase = {
    */
   repositorio?: string
   /**
+   * docs/PLANO-IA-ENXUTA.md (2026-10-19): fase de DOCUMENTAÇÃO — a única que
+   * o envelope do executor deixa escrever em `docs/.IA` e no `CLAUDE.md`. Nasce
+   * na etapa DOCUMENTAR do review, ou numa atividade cujo objetivo é a `.IA`.
+   */
+  documentacao?: boolean
+  /**
    * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
    * critérios testáveis e rastreabilidade fase → critério") — quais
    * `Atividade.criterios[].id` esta fase deixa observável (`- atende: C1,
@@ -1289,7 +1295,7 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean }>,
     testeFinal: string,
     criteriosAceite: string
   ): {
@@ -1398,6 +1404,7 @@ export class AtividadeService {
       estado: 'pendente',
       tentativa: 1,
       ...(f.repositorio ? { repositorio: f.repositorio } : {}),
+      ...(f.documentacao ? { documentacao: true } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.estado = 'aguardando-ok'
@@ -1442,7 +1449,7 @@ export class AtividadeService {
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
       )
       .join('\n')
   }
@@ -1507,7 +1514,7 @@ export class AtividadeService {
    * exatamente uma vez, no ponto em que ele deixou de ser o plano aprovado.
    */
   acrescentarFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean }>,
     motivo: string,
     depoisDa?: number,
     /** A releitura do plano, exigida só quando o acrescentado passa do aprovado — ver acima. */
@@ -1617,6 +1624,7 @@ export class AtividadeService {
       // (o plano que o Jean aprovou) nunca a escreve.
       acrescentadaEm: agoraIso,
       ...(f.repositorio ? { repositorio: f.repositorio } : {}),
+      ...(f.documentacao ? { documentacao: true } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
@@ -1626,7 +1634,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
+          `${f.numero}. [ ] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois
