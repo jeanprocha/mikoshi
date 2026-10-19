@@ -63,7 +63,13 @@ Precisaria de domínio, DNS, liberar 80/443 para a Mikoshi no `ufw` e mexer no C
   - `PREVIEW_BASE` (`/preview/<atividade>/`);
   - as branches de cada repositório (`PREVIEW_BRANCH_<REPO>`);
   - uma porta livre por rota;
-- imprime **uma** linha JSON e fica de pé até receber SIGTERM, quando derruba o que subiu. A linha diz as rotas, por exemplo: `{"rotas":[{"prefixo":"api/","porta":51234},{"prefixo":"","pasta":"/tmp/…/dist"}],"entrada":"entrar?cliente=demo&codigo=demo:<login>"}`.
+- imprime **uma** linha `MIKOSHI-PREVIEW {json}` (o resto da saída é log) e fica de pé até receber SIGTERM, quando derruba o que subiu. Também se derruba sozinho no `PREVIEW_TTL_MIN`, mesmo se a ponte morrer. O JSON diz as rotas, por exemplo: `{"rotas":[{"prefixo":"api/","porta":51234},{"prefixo":"","pasta":"/tmp/…/.dist-visual"}],"entrada":"entrar?cliente=demo&codigo=demo:<login>"}`.
+- a plataforma tira o `PREVIEW_BASE` da frente do caminho e escolhe a rota pelo prefixo mais longo. Rota com `porta` vira proxy, mandando o `X-Forwarded-Host`. Rota com `pasta` serve arquivo, com volta ao `index.html` (o router do Web é history).
+
+**O que a fase 1 mostrou (2026-10-19):**
+- Prova com as branches da terceira rodada: a entrada já abre logada, a rota fica em `/preview/<id>/inicio`, as chamadas passam por `/preview/<id>/api/v1/…` e o bloco Sobre da branch aparece. Subir levou cerca de 2 min, com `composer install` sem cache (era uma worktree nova). No SIGTERM não sobrou contêiner, pasta nem worktree.
+- **Limite conhecido:** a Api não confia em `X-Forwarded-Prefix`. A URL que ela mesma monta dentro de uma requisição, como o download de anexo, sai sem o `/preview/<id>/`. Se um roteiro precisar disso, a correção é na Api, ligando o cabeçalho de prefixo quando `TRUSTED_PROXIES` estiver definido.
+- **Achado de passagem:** a conferência visual publicava o contêiner da Api com `-p <porta>:8000`, isto é, em 0.0.0.0. O Docker passa por cima do `ufw`, e a demonstração ficava aberta na internet enquanto a conferência rodava. A lib agora prende a porta em `127.0.0.1`, o que vale para a conferência e para o preview.
 
 **O fluxo na Arquiteta:**
 1. Review final aprovado.
