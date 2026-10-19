@@ -205,7 +205,7 @@ function retomar(chave, a, tentativa) {
     `A atividade "${a.titulo}" (\`${a.slug}\`) está no estado "${a.estado}", em ${a.pasta}.\n\n` +
     `Sua memória é a pasta da atividade: leia o que está lá antes de agir, entenda em que ponto ` +
     `do ciclo você parou e continue de onde parou. Se o que falta é uma decisão do Jean, peça ` +
-    `com perguntar_ao_jean (ou aprovar_plano, se for o ok do plano) — a chamada espera por ` +
+    `com perguntar_ao_jean (ou aprovar_spec / aprovar_plano, se for o ok da SPEC ou do plano) — a chamada espera por ` +
     `arquivo e sobrevive a você não estar rodando. Se a atividade já terminou o que tinha para ` +
     `fazer, feche-a com concluir_atividade em vez de deixá-la parada aqui.`
 

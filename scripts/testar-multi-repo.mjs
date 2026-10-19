@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
 import { execFileSync, execSync } from 'node:child_process'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
@@ -163,7 +164,7 @@ try {
     }
     const projMulti = { apelido: 'rein', pasta: proj, repositorios: lista }
     const servidor = criarFerramentasArquiteta({ home: lab, base, projeto: projMulti, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
-    const chamar = async (nome, args = {}) => (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+    const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
     const atividadeEm = (estado) => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'atividade.json'), 'utf8')).estado === estado
     // Os comandos de teste rodam por /bin/sh (como na VPS): no Windows, só o que não depende disso.
     const temSh = process.platform !== 'win32'
@@ -209,7 +210,7 @@ try {
     mkdirSync(join(um, 'docs', '.IA'), { recursive: true })
     try {
       const s = criarFerramentasArquiteta({ home: um, base: um, projeto: { apelido: 'um', pasta: um }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: '', aprovado: true }), avisar: () => {} })
-      const c = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
+      const c = comSpecAprovada(um, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
       await c('iniciar_atividade', { titulo: 'Uma pasta', objetivo: 'o caminho de sempre' })
       const r = await c('definir_fases', { fases: [fase('com repo', 'api')], ...PRONTO })
       ok('projeto de uma pasta só: "repositorio" é recusado', r.includes('tem uma pasta só'), r)
@@ -269,7 +270,7 @@ try {
       const perguntas = []
       const R = { responder: () => ({ texto: 'pode ir', aprovado: true }) }
       const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), R.responder(p)), avisar: () => {}, ...extra })
-      const chamar = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
+      const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
       const branch = (nome) => g(['rev-parse', '--abbrev-ref', 'HEAD'], join(proj, nome))
       const temBranch = (nome, b) => { try { g(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], join(proj, nome)); return true } catch { return false } }
       const atividade = () => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'atividade.json'), 'utf8'))
@@ -718,7 +719,7 @@ try {
           writeFileSync(join(base, 'ponte-trabalho.mjs'), "process.stdin.on('data', () => {}).on('end', () => console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'feito' })))\n", 'utf8')
           const perguntas = []
           const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'app', pasta: proj }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), { texto: 'pode', aprovado: true }), avisar: () => {}, ...AUTONOMO })
-          const chamar = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
+          const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
           await chamar('iniciar_atividade', { titulo: 'Pasta única', objetivo: 'merge no Azure com uma pasta só', branch: 'feat/unica' })
           await chamar('definir_fases', { fases: [{ nome: 'readme', instrucao: 'teste seco: readme', teste: 'nada a testar, é teste seco', depende: [] }], ...PRONTO })
           await chamar('aprovar_plano', APROVAR)

@@ -58,6 +58,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
 
 let falhas = 0
 function ok(nome, condicao, detalhe = '') {
@@ -98,8 +99,8 @@ function laboratorio() {
     perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
     avisar: () => {}
   })
-  const chamar = async (nome, args) =>
-    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  const chamar = comSpecAprovada(base, async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
   const pastaAtiva = () => join(base, 'atividades', readdirSync(join(base, 'atividades'))[0])
   const estado = () => JSON.parse(readFileSync(join(pastaAtiva(), 'atividade.json'), 'utf8'))
   const plano = () => readFileSync(join(pastaAtiva(), 'PLAN.md'), 'utf8')
@@ -180,8 +181,8 @@ function laboratorioGit(extraAmbientes = {}) {
     perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
     avisar: () => {}
   })
-  const chamar = async (nome, args) =>
-    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  const chamar = comSpecAprovada(raiz, async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
   return { raiz, pastaProjeto, chamar, git, limpar: () => rmSync(raiz, { recursive: true, force: true }) }
 }
 

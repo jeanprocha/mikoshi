@@ -563,10 +563,17 @@ async function rodar(caso) {
    * própria fila.
    */
   const fila = {
+    'gate-spec': [...(caso.respostas?.['gate-spec'] ?? [])],
     'gate-plano': [...(caso.respostas?.['gate-plano'] ?? [])],
     pergunta: [...(caso.respostas?.pergunta ?? [])]
   }
   const esgotada = {
+    // docs/PLANO-GATE-SPEC.md: os casos foram escritos antes do gate da SPEC;
+    // sem roteiro próprio, o ok da SPEC é dado, para o caso medir o que mede.
+    'gate-spec': {
+      aprovado: true,
+      texto: 'ok — o caso de eval não roteirizou o gate da SPEC; aprovado por padrão.'
+    },
     'gate-plano': {
       aprovado: false,
       texto:
@@ -597,7 +604,7 @@ async function rodar(caso) {
     const p = lerJson(arqPergunta)
     if (p && !perguntas.some((q) => q.id === p.id)) {
       perguntas.push({ id: p.id, tipo: p.tipo, texto: p.texto })
-      const tipo = p.tipo === 'gate-plano' ? 'gate-plano' : 'pergunta'
+      const tipo = p.tipo === 'gate-plano' || p.tipo === 'gate-spec' ? p.tipo : 'pergunta'
       const r = fila[tipo].shift() ?? esgotada[tipo]
       writeFileSync(
         join(SESSOES, `${chave}.resposta.json`),

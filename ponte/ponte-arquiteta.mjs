@@ -252,6 +252,7 @@ export function classificarTexto(texto, contexto = null) {
   // 2. MARCO — pela ferramenta que acompanha...
   const faseQuePassou = ferramenta === 'marcar_fase' && input?.resultado === 'ok'
   const ferramentaDeMarco =
+    ferramenta === 'aprovar_spec' ||
     ferramenta === 'aprovar_plano' ||
     ferramenta === 'concluir_atividade' ||
     ferramenta === 'cancelar_atividade' ||
@@ -478,6 +479,8 @@ const FERRAMENTAS_DO_CICLO = [
   'acrescentar_fase',
   'registrar_sub_atividade',
   'assumir_atividade',
+  // docs/PLANO-GATE-SPEC.md: o ok do Jean na SPEC, antes do plano.
+  'aprovar_spec',
   'aprovar_plano',
   'perguntar_ao_jean',
   'executar_fase',
@@ -572,7 +575,7 @@ const PREFIXO_EXEC =
 export function blocoExecSpec(documento) {
   return (
     `${PREFIXO_EXEC} Daí em diante siga o item 2 da metodologia: discovery na .IA e no código, ` +
-    `definir_fases, aprovar_plano — o gate do plano continua sendo dele.\n\n${JSON.stringify(documento, null, 2)}`
+    `definir_fases, aprovar_plano — a SPEC já é dele, então não há aprovar_spec; o gate do plano continua sendo dele.\n\n${JSON.stringify(documento, null, 2)}`
   )
 }
 
@@ -803,7 +806,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios }) {
+function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -812,8 +815,11 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
     enviar({ event: 'resposta', id, tipo, ...resposta, previa: true })
     return Promise.resolve(resposta)
   }
+  // O pedido literal vai nos dois gates do entendimento: a SPEC é onde a
+  // distância entre o pedido e o que ela entendeu mais importa
+  // (docs/PLANO-GATE-SPEC.md D4).
   const corpo =
-    tipo === 'gate-plano' && mensagemDoJean.trim()
+    (tipo === 'gate-plano' || tipo === 'gate-spec') && mensagemDoJean.trim()
       ? `${texto}\n\n---\n\n**O pedido, como o Jean escreveu:**\n\n> ${mensagemDoJean.trim().replace(/\n/g, '\n> ')}`
       : texto
   // G.15 (d): `frase` viaja ao lado do `texto` completo — é o que o PC fala
@@ -842,6 +848,8 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
     ...(decisoes ? { decisoes } : {}),
     // docs/PLANO-MERGE-MULTI-REPO.md §2.3: só no `gate-merge` — o que entra em cada base.
     ...(repositorios ? { repositorios } : {}),
+    // docs/PLANO-GATE-SPEC.md §2.3: no `gate-spec` (e no `gate-plano` fundido) — a SPEC estruturada para o cartão.
+    ...(spec ? { spec } : {}),
     em: new Date().toISOString()
   }
   try {
@@ -1239,7 +1247,10 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     }
     if (msg.respostaPrevia && typeof msg.respostaPrevia.texto === 'string') {
       respostaPrevia = {
-        tipo: msg.respostaPrevia.tipo === 'gate-plano' ? 'gate-plano' : 'pergunta',
+        // Os três gates casam pelo próprio tipo (docs/PLANO-GATE-SPEC.md): antes,
+        // tudo que não era `gate-plano` virava `pergunta`, e um `gate-merge`
+        // relançado nunca encontrava a resposta dele.
+        tipo: ['gate-spec', 'gate-plano', 'gate-merge'].includes(msg.respostaPrevia.tipo) ? msg.respostaPrevia.tipo : 'pergunta',
         texto: msg.respostaPrevia.texto,
         aprovado: msg.respostaPrevia.aprovado === true
       }
