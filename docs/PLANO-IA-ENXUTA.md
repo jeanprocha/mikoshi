@@ -175,6 +175,67 @@ Entra depois do `gate-spec`, que está mexendo nos mesmos arquivos.
 - as pendências do `ANDAMENTO` antigo (estão nos manifestos), que podem ir para o backlog da Mikoshi;
 - a skill de review do Web, ainda longa (779 linhas).
 
+### Resultado da segunda rodada (2026-10-19, cancelada antes do merge)
+
+| | Rodada 1 (`.IA` antiga) | Rodada 2 (`.IA` enxuta) |
+|---|---|---|
+| Fases | 17 (9 do plano + 8 acrescentadas, 8 de documentação) | **6** (5 do plano + 1 de documentação: a ADR) |
+| Custo das fases | US$ 21,66 | US$ 17,12 |
+| Condução (a Arquiteta) | US$ 18,96 | **US$ 7,56** |
+| Total | ≈ US$ 40,60 | **≈ US$ 24,68** |
+| Execução (ok do plano → pedido de merge) | ~1h40 | **~1h04** |
+| `PLAN.md` | 129 KB | 19 KB |
+| Tentativas da fase 1 | 4 | 1 |
+| Fases de documentação vindas do review | 8 | 0 (só a ADR da etapa Documentar) |
+
+**Ressalvas:**
+- A rodada 2 leu o diff da rodada 1 no discovery, e a Arquiteta declarou isso no gate.
+- O ambiente já estava consertado (hooks no Docker, exclude da `.IA`).
+- A atividade foi cancelada antes de consolidar e do merge.
+
+**O que ainda pesou:** o executor rodou o code review da casa DENTRO das fases 1 e 2 da Api, porque o `CLAUDE.md` mandava terminar com o review. Essas duas fases custaram US$ 11,76 dos US$ 17,12. Isso foi corrigido em seguida: a regra no contrato do executor, o checklist da casa no review por fase, o review final contra a SPEC e o PLAN, e a frase no `CLAUDE.md` dos três repositórios.
+
+**O custo na tela:** ficou em US$ 0 das 08:11 às 11:30. O motivo:
+- o custo de uma fase só entra quando a sessão do executor termina (o SDK informa o total no fim);
+- o custo da condução (discovery, SPEC, plano, coordenação dos reviews) só é gravado ao concluir ou cancelar.
+
+Os eventos `pulso` mostraram 0 por 3h20, e o total apareceu aos saltos.
+
+### Pontos de melhoria apontados (2026-10-18/19)
+
+**Fluxo:**
+1. **SPEC:**
+   - **Pedir o ok da SPEC antes do plano.** Está implementado na sessão `gate-spec`, mas não entrou no `main` da v1 nem foi implantado.
+   - **Transformar os gaps em pergunta** em vez de "decidi sozinha".
+   - **Registrar na SPEC o discovery** (o que leu e o que não conseguiu verificar) e olhar o ambiente (hooks, Docker, versões) antes do plano.
+   - **Seguir o formato do padrão** (Escopo dentro/fora, Decisões já tomadas).
+2. **O discovery é invisível:** acontece antes de `iniciar_atividade`, e a tela mostra só "lendo o pedido".
+3. **O `PLAN.md` cresce por acréscimo** (129 KB na rodada 1, 9,7 KB → 19 KB na rodada 2). Conferir se ele é reescrito ou só acrescentado a cada volta.
+4. **O review de fundo não cobriu todas as fases** na rodada 1 (as fases 3, 6, 7, 8, 9, 12 e 13 ficaram sem registro). Falta investigar.
+
+**Feito nesta leva:**
+5. A `.IA` enxuta e travada no envelope, com a etapa DOCUMENTAR.
+6. O review por fase com o checklist da casa, numa sessão que não é a do executor; o review final contra a SPEC e o PLAN.
+7. O `fase-N.diff` com arquivos novos.
+8. O checkout que confere o resultado.
+9. O exclude `/.IA/`.
+10. Os hooks do PHP 8.5 no Docker.
+
+**Custo:**
+11. **O custo ao vivo na tela:** somar a estimativa por mensagem (`custos.ts` já estima) da condução e do executor durante a fase, em vez de esperar o fim de cada sessão.
+
+**Ambiente e ferramentas:**
+12. **Falta o `jq` na VPS:** os hooks dos repositórios falham abertos. A Arquiteta registrou uma atividade para isso.
+13. **O envelope deu falso positivo** com argumentos do Docker (`-e HOME=…`, `-v …:/app`): três tentativas perdidas na fase 1 da rodada 1.
+14. **O limite de 200 caracteres na evidência** do `marcar_fase` recusou três chamadas seguidas.
+15. **A plataforma não tem cancelar nem recado:** cancelar uma atividade em curso exigiu devolver o gate com texto.
+
+**Documentação pendente:**
+16. O `README.md` da raiz e o `docs/implantacao/` dos repositórios citam arquivos que saíram.
+17. Os comentários no código citam `revisoes/` ou `PADROES*`.
+18. As pendências do `ANDAMENTO` antigo estão nos manifestos e podem ir para o backlog.
+19. A skill de review do Web tem 779 linhas.
+
 ### Fase 6: refazer a atividade da versão e comparar (§6)
 - Um relatório curto lado a lado, e a sua decisão de seguir para os outros projetos.
 

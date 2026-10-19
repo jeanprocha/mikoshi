@@ -2363,6 +2363,10 @@ export function criarRevisorDeFundo(
         '',
         'O diff abaixo é SÓ dos arquivos que esta fase tocou — o resto do trabalho já foi ou será revisado em outra passada.',
         '',
+        // docs/PLANO-IA-ENXUTA.md (2026-10-19): o review da casa é POR FASE e é
+        // este — o executor não revisa o próprio código, e o final olha o conjunto.
+        'Este é o review da casa desta fase: se o repositório tiver o checklist (`skills/code-review-*/SKILL.md`), use-o como roteiro, aplicado SÓ a este diff. Rode no máximo os testes que esta fase tocou — nada de copiar o repositório nem rodar a suíte inteira, isso é do review final.',
+        '',
         '```diff',
         diffDaFase.slice(0, 60_000),
         '```',
@@ -4697,9 +4701,10 @@ ${saida.value.resultado}`
               '',
               `**Caminhos que ela tocou:** ${lista} — é onde olhar, não o que aconteceu. Confira cada um, e arquivo tocado fora desta lista é achado (item 1 do seu contrato).`
             ]
-            // docs/PLANO-IA-ENXUTA.md (D4): uma camada de review — o final usa o checklist da casa.
+            // docs/PLANO-IA-ENXUTA.md (2026-10-19): o checklist da casa roda por fase
+            // (revisor de fundo); o final olha a atividade contra a SPEC e o PLAN.
             if (tipo === 'final') {
-              partes.push('', 'Se o repositório tiver o checklist da casa (`skills/code-review-*/SKILL.md`), siga-o neste review. O relatório é ESTE veredito — não escreva relatório em arquivo do repositório.')
+              partes.push('', 'Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério), a integração entre as fases e entre os repositórios, e rode a suíte completa uma vez. Os reviews de cada fase já aplicaram o checklist da casa — não o refaça arquivo por arquivo; olhe o conjunto. O relatório é ESTE veredito, nunca um arquivo do repositório.')
             }
             if (cegos.length) {
               // O FATO, e só ele. A REGRA do que fazer quando o git não mostra
