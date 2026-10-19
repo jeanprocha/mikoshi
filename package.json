@@ -123,7 +123,7 @@
     "build:mac": "electron-vite build && electron-builder --mac",
     "build:linux": "electron-vite build && electron-builder --linux",
     "test:comandos": "node scripts/testar-comandos.mjs",
-    "instalar:padrao": "node scripts/instalar-padrao-spec-plan.mjs"
+    "instalar:padrao": "node scripts/instalar-padroes.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.238",
