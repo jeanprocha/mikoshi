@@ -725,10 +725,23 @@ function avaliarADRImutavel(
   const tocadas = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c && existentes.has(c))
   if (!tocadas.length) return null
   if (classificar(ferramenta, entrada).classe === 'livre') return null
+  // Linha a linha: o novo é o velho com linhas `Status: superada…` (e linhas em
+  // branco) inseridas em QUALQUER ponto — o caso comum é entre o título e o
+  // resto do cabeçalho, e aí o velho não aparece contínuo dentro do novo (o
+  // falso positivo da fase 5 da atividade de documentação, 2026-10-19).
+  const ehStatus = (l: string) => /^\s*Status:\s*superada\b/i.test(l)
   const soAcrescentaStatus = (velho: unknown, novo: unknown): boolean => {
-    if (typeof velho !== 'string' || typeof novo !== 'string' || !velho || !novo.includes(velho)) return false
-    const acrescentado = novo.split(velho).join('')
-    return /^(\s*Status:\s*superada[^\n]*\s*)+$/i.test(acrescentado)
+    if (typeof velho !== 'string' || typeof novo !== 'string' || !velho) return false
+    const v = velho.split('\n')
+    const n = novo.split('\n')
+    let i = 0
+    let status = 0
+    for (const linha of n) {
+      if (i < v.length && linha === v[i]) i++
+      else if (ehStatus(linha)) status++
+      else if (linha.trim() !== '') return false
+    }
+    return i === v.length && status > 0
   }
   if (ferramenta === 'Edit' && soAcrescentaStatus(entrada.old_string, entrada.new_string)) return null
   if (ferramenta === 'MultiEdit' && Array.isArray(entrada.edits) && entrada.edits.length > 0 && entrada.edits.every((e) => soAcrescentaStatus((e as Record<string, unknown>)?.old_string, (e as Record<string, unknown>)?.new_string))) return null
