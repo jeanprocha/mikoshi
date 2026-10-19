@@ -397,8 +397,10 @@ const IRREVERSIVEL: Array<{ re: RegExp; motivo: string }> = [
   // (?!-\w) exclui os cmdlets Format-Table/Format-List/Format-Wide/Format-Custom
   // do PowerShell — só exibem, não formatam disco. Achado testando a 7.8.5
   // (2026-08-26): "Get-ChildItem | Format-Table" pedia confirmação como se
-  // fosse `format C:`.
-  { re: /\bformat(?!-\w)\b|\bdiskpart\b|\bmkfs\b/i, motivo: 'formata disco' },
+  // fosse `format C:`. E (?<![-\w]) com (?!=) exclui a OPÇÃO `--format=…`
+  // (`git log --format=%h`, `docker ps --format`): o observador da Arquiteta
+  // teve 8 leituras recusadas por isso em 2026-10-19, todas `git log`.
+  { re: /(?<![-\w])format(?!-\w)\b(?!=)|\bdiskpart\b|\bmkfs\b/i, motivo: 'formata disco' },
   { re: /\bClear-RecycleBin\b/i, motivo: 'esvazia a lixeira do Windows' },
   {
     re: /\b(?:Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b[^|]*-(?:Method|X)\s*(?:POST|PUT|PATCH|DELETE)/i,

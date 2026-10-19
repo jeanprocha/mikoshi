@@ -159,6 +159,17 @@ verificar('Format-Table não é format de disco (achado em 2026-08-26)', () => {
   assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
 })
 
+verificar('a opção --format= não é format de disco (achado em 2026-10-19, o observador)', () => {
+  for (const c of ['git log -1 --format=%h', 'git -C /x log -1 --format="%h %ad %s" --date=short -- docs/.IA', 'git show --format=%s HEAD']) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `esperava livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+  for (const c of ['format D: /q', 'ls; format C:']) {
+    const r = bash(c)
+    assert(r.classe === 'irreversivel', `esperava irreversivel em "${c}", veio ${JSON.stringify(r)}`)
+  }
+})
+
 verificar('redirecionar para /dev/null é livre, não escrita (achado em 2026-08-31)', () => {
   const r = bash('cat arquivo.txt 2>/dev/null')
   assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
