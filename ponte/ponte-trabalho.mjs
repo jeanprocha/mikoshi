@@ -228,6 +228,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     }
     // docs/PLANO-IA-ENXUTA.md: a .IA que esta sessão não escreve (fase comum).
     protegerIA = Array.isArray(msg.protegerIA) ? msg.protegerIA.filter((x) => typeof x === 'string') : null
+    // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
+    adrsExistentes = Array.isArray(msg.adrsExistentes) ? msg.adrsExistentes.filter((x) => typeof x === 'string') : null
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -304,6 +306,9 @@ let regrasDosRepositorios = null
 /** docs/PLANO-IA-ENXUTA.md — `null` na fase de documentação e no pedido avulso. */
 let protegerIA = null
 
+/** As decisões (ADR) existentes — só na fase de documentação. */
+let adrsExistentes = null
+
 /**
  * A branch atual do repositório em `cwd` — só quando o comando TEM CARA de
  * `git push`/`git merge` (G8.8.8b, `avaliarGitPush`/`ehGitMerge` em
@@ -338,7 +343,8 @@ function ctxDoEnvelope(input) {
     branchAtual: branchAtualSeRelevante(input),
     branchBase: branchBaseArg || undefined,
     ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {}),
-    ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {})
+    ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {}),
+    ...(adrsExistentes?.length ? { adrsExistentes, cwd: process.cwd() } : {})
   }
 }
 

@@ -1100,7 +1100,9 @@ function rodarExecutor(
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
         ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
         // docs/PLANO-IA-ENXUTA.md: a .IA é base de conhecimento — fase comum não escreve nela.
-        ...(!somenteLeitura && !extra.liberarIA ? { protegerIA: caminhosDaIA(opts) } : {})
+        ...(!somenteLeitura && !extra.liberarIA ? { protegerIA: caminhosDaIA(opts) } : {}),
+        // Na fase de documentação, as ADRs que já existem: aceita não se edita, só se supera.
+        ...(extra.liberarIA ? { adrsExistentes: adrsExistentes(opts) } : {})
       })}\n`
     )
 
@@ -2435,9 +2437,10 @@ export function criarRevisorDeFundo(
         '',
         'O diff abaixo é SÓ dos arquivos que esta fase tocou — o resto do trabalho já foi ou será revisado em outra passada.',
         '',
-        // docs/PLANO-IA-ENXUTA.md (2026-10-19): o review da casa é POR FASE e é
-        // este — o executor não revisa o próprio código, e o final olha o conjunto.
-        'Este é o review da casa desta fase: se o repositório tiver o checklist (`skills/code-review-*/SKILL.md`), use-o como roteiro, aplicado SÓ a este diff. Rode no máximo os testes que esta fase tocou — nada de copiar o repositório nem rodar a suíte inteira, isso é do review final.',
+        // docs/PLANO-IA-ENXUTA.md (decisão do Jean, 2026-10-19): o review por fase
+        // é SÓ técnico — o checklist completo da casa custou US$ 13 em dois reviews
+        // de fundo na terceira rodada da atividade da versão. O resto é do final.
+        'Este review é SÓ TÉCNICO e SÓ sobre este diff: sintaxe, se o código segue o padrão do projeto (o `CLAUDE.md` e a skill `skills/dev-*/SKILL.md` do repositório), legibilidade e erro técnico evidente. NÃO rode testes (o teste da fase já rodou), NÃO aplique o checklist completo do code review da casa, NÃO confira regra de negócio, tela ou conferência visual, e NÃO leia além do necessário para entender o trecho — isso tudo é do review final.',
         '',
         '```diff',
         diffDaFase.slice(0, 60_000),
@@ -2692,6 +2695,18 @@ export function deltaDesdeUltimoParcial(
  * documentação escreve ali; as partes locais (`environment/`, `state/`,
  * `rascunho/`) o envelope continua deixando.
  */
+function adrsExistentes(opts: OpcoesArquiteta): string[] {
+  const pastas = [opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta)]
+  return [...new Set(pastas)].flatMap((p) => {
+    const dir = join(p, 'docs', '.IA', 'decisoes')
+    try {
+      return readdirSync(dir).filter((n) => n.endsWith('.md')).map((n) => join(dir, n))
+    } catch {
+      return []
+    }
+  })
+}
+
 function caminhosDaIA(opts: OpcoesArquiteta): string[] {
   const pastas = [opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta)]
   return [...new Set(pastas)].flatMap((p) => [join(p, 'docs', '.IA'), join(p, '.IA'), join(p, 'CLAUDE.md'), join(p, 'AGENTS.md')])
@@ -2845,7 +2860,8 @@ async function mergeComOkDoJean(
   atividades: AtividadeService,
   a: Atividade,
   resultado: string,
-  semProducaoMotivo: string | undefined
+  semProducaoMotivo: string | undefined,
+  roteiroTeste?: string
 ): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
   if (motivo) return { ok: true, bloco: `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, linha: 'sem merge' }
@@ -2860,7 +2876,7 @@ async function mergeComOkDoJean(
   const n = plano.alvos.length
   const resposta = await opts.perguntar({
     tipo: 'gate-merge',
-    texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+    texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
     frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
     repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
   })
@@ -4932,7 +4948,7 @@ ${saida.value.resultado}`
             // docs/PLANO-IA-ENXUTA.md (2026-10-19): o checklist da casa roda por fase
             // (revisor de fundo); o final olha a atividade contra a SPEC e o PLAN.
             if (tipo === 'final') {
-              partes.push('', 'Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério), a integração entre as fases e entre os repositórios, e rode a suíte completa uma vez. Os reviews de cada fase já aplicaram o checklist da casa — não o refaça arquivo por arquivo; olhe o conjunto. O relatório é ESTE veredito, nunca um arquivo do repositório.')
+              partes.push('', 'Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplique o checklist do code review da casa (`skills/code-review-*/SKILL.md`), se houver, sobre o diff da atividade; rode a suíte completa uma vez; e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação. Os reviews de cada fase só olharam o lado técnico. O relatório é ESTE veredito, nunca um arquivo do repositório.')
             }
             if (cegos.length) {
               // O FATO, e só ele. A REGRA do que fazer quando o git não mostra
@@ -5402,6 +5418,12 @@ ${saida.value.resultado}`
             .describe(
               'Obrigatório quando o projeto publica em produção sozinho (deploy autônomo) e a branch da atividade mudou arquivos versionados: o PR, o sha do merge na base e os deploys. A ferramenta CONFERE no git que o merge está na base com o conteúdo da branch (e na Vercel que há deploy READY desse commit) e recusa se não estiver. Fora desse caso, deixe de fora.'
             ),
+          roteiro_teste: z
+            .string()
+            .optional()
+            .describe(
+              'O roteiro de teste MANUAL para o Jean, escrito depois do review final: onde abrir (tela, rota, ambiente), o que fazer, passo a passo, e o que ele deve ver. Vai para o pedido de ok do merge e para o histórico.'
+            ),
           documentacao: z
             .string()
             .optional()
@@ -5416,7 +5438,7 @@ ${saida.value.resultado}`
             ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, fraseParaOJean }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean }) => {
           // G.25 §8 alavanca 5 (decisão do Jean): "nao_confirmado" é
           // SECUNDÁRIO — vazio/ausente não é recusado, é aceito-com-aviso
           // virando "nada". A investigação de por que `concluir_atividade`
@@ -5524,13 +5546,13 @@ ${saida.value.resultado}`
           const producaoVerificada = !a
             ? ({ ok: true, bloco: '', linha: undefined } as const)
             : mergeComGate(opts)
-              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo)
+              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste)
               : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
           if (!producaoVerificada.ok) return erro(producaoVerificada.mensagem)
 
           // docs/PLANO-IA-ENXUTA.md: a decisão de documentar fica no histórico. Ausente
           // é aceito (como `nao_confirmado`), mas fica dito que não foi declarada.
-          const blocoDocumentar = `\n\n**Documentar:** ${documentacao?.trim() || '_não declarada pela Arquiteta_'}`
+          const blocoDocumentar = `\n\n**Documentar:** ${documentacao?.trim() || '_não declarada pela Arquiteta_'}${roteiro_teste?.trim() ? `\n\n**Roteiro de teste para o Jean:**\n\n${roteiro_teste.trim()}` : ''}`
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDocumentar, naoConfirmadoFinal)
           if (!r.ok) return erro(r.mensagem)
           // G.25 §11 (rodada 4e, achado 2) — "um custo só": os TRÊS números

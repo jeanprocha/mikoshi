@@ -530,6 +530,18 @@ try {
       ok('.IA: a parte local (environment/) segue gravável', d('Write', { file_path: `${API}/docs/.IA/environment/ambientes.json`, content: '{}' }).acao !== 'estacionar')
       ok('.IA: código do repositório segue gravável', d('Write', { file_path: `${API}/app/Foo.php`, content: 'x' }).acao !== 'estacionar')
       ok('.IA: sem protegerIA (fase de documentação), escreve', d('Write', { file_path: `${API}/docs/.IA/ARMADILHAS.md`, content: 'x' }, {}).acao !== 'estacionar')
+      // ADR aceita não se edita, só se supera (2026-10-19).
+      const ADR = `${API}/docs/.IA/decisoes/0001-versao.md`
+      const doc = { adrsExistentes: [ADR], cwd: API }
+      const recusaADR = (dec) => dec.acao === 'estacionar' && dec.motivo.includes('não se edita')
+      ok('ADR: reescrever uma decisão existente estaciona', recusaADR(d('Write', { file_path: ADR, content: 'outra decisão' }, doc)))
+      ok('ADR: Edit que troca o texto da decisão estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: 'Decisão: A', new_string: 'Decisão: B' }, doc)))
+      ok('ADR: sed -i na decisão pelo Bash estaciona', recusaADR(d('Bash', { command: "sed -i 's/A/B/' docs/.IA/decisoes/0001-versao.md" }, doc)))
+      ok('ADR: acrescentar só a linha Status: superada passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\nStatus: superada por 0002-versao.md\n' }, doc)))
+      ok('ADR: MultiEdit que só acrescenta Status passa', !recusaADR(d('MultiEdit', { file_path: ADR, edits: [{ old_string: '# 0001 — versão', new_string: '# 0001 — versão\n\nStatus: superada por 0002-versao.md' }] }, doc)))
+      ok('ADR: Status junto com outra mudança estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão', new_string: '# 0001 — versão\nStatus: superada por 0002.md\nE mais um parágrafo' }, doc)))
+      ok('ADR: criar uma decisão nova passa', d('Write', { file_path: `${API}/docs/.IA/decisoes/0002-versao.md`, content: 'nova' }, doc).acao !== 'estacionar')
+      ok('ADR: ler a decisão continua livre', d('Read', { file_path: ADR }, doc).acao !== 'estacionar')
 
       const L = montar()
       try {
@@ -538,18 +550,25 @@ try {
         const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
         ok('PLAN.md: a fase de documentação aparece marcada', /registrar a armadilha\*\* · repositório `web` · documentação/.test(plano), plano.slice(0, 600))
         await L.chamar('aprovar_plano', APROVAR)
+        const adrWeb = join(L.proj, 'web', 'docs', '.IA', 'decisoes', '0001-algo.md')
+        mkdirSync(join(L.proj, 'web', 'docs', '.IA', 'decisoes'), { recursive: true })
+        writeFileSync(adrWeb, '# 0001 — algo\n\nDecisão: x\n', 'utf8')
         for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
           await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
           await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: repo })
           await L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `teste seco no ${repo}, nada a mudar`, achados: 'nada' })
         }
-        const [e1, e2] = L.execucoes().filter((e) => e.json?.pedidoBase64)
+        // Só os executores das fases: o revisor de fundo (só leitura) também passa por aqui.
+        const [e1, e2] = L.execucoes().filter((e) => e.json?.pedidoBase64 && !e.json.somenteLeitura)
+        ok('fase de documentação: o executor recebe as ADRs que já existem', (e2?.json?.adrsExistentes ?? []).includes(adrWeb), JSON.stringify(e2?.json?.adrsExistentes))
+        ok('fase comum: o executor não recebe a lista de ADRs (a .IA toda já está travada)', e1?.json && e1.json.adrsExistentes === undefined)
         const p1 = e1?.json?.protegerIA ?? []
         ok('fase comum: o executor recebe a .IA protegida, do projeto e de cada repositório', p1.includes(join(L.proj, 'docs', '.IA')) && p1.includes(join(L.proj, 'api', 'docs', '.IA')) && p1.includes(join(L.proj, 'web', 'CLAUDE.md')), JSON.stringify(p1))
         ok('fase de documentação: o executor chega sem a trava da .IA', e2?.json && e2.json.protegerIA === undefined, JSON.stringify(e2?.json && Object.keys(e2.json)))
-        await L.chamar('concluir_atividade', { resultado: 'teste seco das duas fases', consolidacao: 'nada a commitar: teste seco', nao_confirmado: 'nada', documentacao: 'nada — teste seco, nenhum conhecimento novo', fraseParaOJean: 'Terminei o teste seco da etapa de documentar.' })
+        await L.chamar('concluir_atividade', { resultado: 'teste seco das duas fases', consolidacao: 'nada a commitar: teste seco', nao_confirmado: 'nada', documentacao: 'nada — teste seco, nenhum conhecimento novo', roteiro_teste: '1. Abra a tela X.\n2. Veja Y.', fraseParaOJean: 'Terminei o teste seco da etapa de documentar.' })
         const pasta = readdirSync(join(L.lab, 'backlog'))[0]
         const historico = readFileSync(join(L.lab, 'backlog', pasta, 'historico.md'), 'utf8')
+        ok('concluir: o roteiro de teste do Jean fica no histórico', historico.includes('**Roteiro de teste para o Jean:**') && historico.includes('1. Abra a tela X.'), historico.slice(-500))
         ok('concluir: a decisão de documentar fica no histórico', historico.includes('**Documentar:** nada — teste seco, nenhum conhecimento novo'), historico.slice(-500))
       } finally {
         L.limpar()

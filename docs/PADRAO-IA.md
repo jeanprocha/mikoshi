@@ -159,13 +159,20 @@ Por que funciona: o agente lê o comentário exatamente quando abre o arquivo. �
 ## 9. Quando a `.IA` muda
 
 - **A `.IA` é base de conhecimento:** não muda a cada atividade. Uma fase de implementação não escreve nela.
+- **Quem edita a `.IA` e o `CLAUDE.md`/`AGENTS.md`: só a Arquiteta** (decisão do Jean, 2026-10-19). Uma sessão interativa, um executor ou um revisor que acha algo para registrar **pede**, não escreve. A Arquiteta muda a `.IA` por um de dois caminhos:
+  - **a etapa "Documentar"** no fim de uma atividade (abaixo);
+  - **um pedido de documentação:** ela analisa antes de aceitar. O fato é verdade no código de hoje? O código ou um comentário já não diz isso? Já está em outro lugar da `.IA`? Se aprova, registra numa atividade curta cujo objetivo é a `.IA`. Se recusa, diz o porquê em uma linha.
 - **No fim da atividade (etapa "Documentar" do REVIEW),** quem conduziu olha o que foi feito e decide, item por item:
-  - **decisão nova, ou uma antiga mudou:** vira ADR (ou "superada por");
+  - **decisão nova, ou uma antiga mudou:** vira ADR **nova**. A antiga não se edita; só ganha, logo abaixo do título, a linha `Status: superada por <nova>.md`;
   - **regra de negócio que o código não deixa clara:** entra em `REGRAS-NEGOCIO.md`;
   - **algo custou tentativa ou erro:** vira item em `ARMADILHAS.md`, e uma linha no `CLAUDE.md` se valer para toda sessão;
   - **comando novo ou mudado:** vai no `CLAUDE.md`.
 - **A resposta padrão é "nada a documentar".** Na maioria das atividades, o código e os comentários bastam.
-- **Doc desatualizada sobre o produto** (regra falsa, comando que não funciona) é defeito e se corrige. Doc que só ficou "menos completa" não é.
+- **Doc desatualizada sobre o produto** (regra falsa, comando que não funciona) é defeito e se corrige, pelo mesmo caminho. Doc que só ficou "menos completa" não é.
+- **Ao escrever:**
+  - cada fato fica num lugar só; o `CLAUDE.md` aponta para a `.IA`, não repete;
+  - o `CLAUDE.md` tem no máximo 120 linhas;
+  - nada de diário, inventário do código, contagem ou relatório de review.
 
 ## 10. Destilar uma `.IA` existente (migração)
 

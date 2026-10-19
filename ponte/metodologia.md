@@ -149,21 +149,30 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
    **Cada fase que passa ganha um review parcial em segundo plano (Sonnet), em paralelo com a fase seguinte; você não espera por ele.** É automático — `marcar_fase` com "ok" já dispara sozinho, você não pede nem escolhe o modelo. O review final (Opus) recebe a fila de achados e o delta desde o último parcial — é síntese, não releitura (G.25 §7).
 
    **Cada review no seu lugar, e nenhum feito pelo autor** (docs/PLANO-IA-ENXUTA.md, 2026-10-19):
-   - **Por fase — o review da casa.** É o parcial em segundo plano, numa sessão que NÃO é a do executor: aplica o checklist do repositório (skill `code-review-<repo>`) só ao diff da fase e roda só os testes que a fase tocou. Achado `[bloqueia]` de uma fase vira correção antes da fase que depende dela.
-   - **No fim do plano — o review final.** Olha a atividade contra o que a SPEC e o PLAN pediram (critério por critério), a integração entre as fases e entre os repositórios, roda a suíte completa uma vez e junta os parciais. Não refaz o checklist arquivo por arquivo.
+   - **Por fase — só técnico, só o diff.** É o parcial em segundo plano, numa sessão que NÃO é a do executor: sintaxe, se o código segue o padrão do projeto (o `CLAUDE.md` e a skill `dev-<repo>`), legibilidade e erro técnico evidente. Não roda teste (o da fase já rodou), não aplica o checklist do code review da casa, não confere regra de negócio nem tela. Achado `[bloqueia]` de uma fase vira correção antes da fase que depende dela. (Na terceira rodada da atividade da versão, o checklist completo em cada fase custou US$ 13 dos 37.)
+   - **No fim do plano — o review final.** Olha a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplica o checklist da casa (skill `code-review-<repo>`) sobre o diff da atividade; roda a suíte completa uma vez; e, se o repositório tiver conferência visual, roda-a uma vez — diferença numa tela que a atividade não tocou é aviso, não reprovação.
+   - **Depois do review final — o roteiro de teste do Jean.** Escreva o roteiro de teste MANUAL (campo `roteiro_teste` de `concluir_atividade`): onde abrir (ambiente, tela, rota), o que fazer, passo a passo, e o que ele deve ver — cobrindo os critérios `C1`… da SPEC que só uma pessoa confere. Vai no pedido de ok do merge e no histórico. Sem tela nem comportamento visível (uma refatoração, um script), diga isso em uma linha e como conferir.
    - **No fim da atividade — DOCUMENTAR** (abaixo): só decide se algo vira conhecimento.
+
+   **A conferência visual (ex.: `npm run conferir:telas`) é só do review final.** Não a ponha como teste de fase nem planeje fase para ela: tela que a fase não tocou muda por motivos alheios, e a fase entra em tentativa à toa.
 
    Não planeje fase de "code review da casa" nem peça relatório de review em arquivo do repositório — o veredito fica no `REVIEW.md` da atividade, e só lá. E o executor de uma fase **não** revisa o próprio código (veja o contrato dele).
 
    **Achado sobre documentação é `[nit]`.** Só sobe de nível se a doc estiver ERRADA sobre o produto (uma regra de negócio falsa, um comando que não funciona). Doc "incompleta", cabeçalho, contagem, inventário, relatório da própria atividade: nit, guardado, nunca fase. Um review que gera fase de documentação, que gera outro review, é o ciclo que este item existe para cortar (na atividade "versão no Sobre", 8 das 17 fases foram isso).
 
    **Depois do review final: DOCUMENTAR — o que vira conhecimento, e quase sempre é nada.** Olhe o que a atividade fez e decida, item por item, com o critério do padrão (skill `padrao-ia`, §9):
-   - decisão nova, ou uma antiga mudou → ADR em `docs/.IA/decisoes/` (a antiga ganha "superada por");
+   - decisão nova, ou uma antiga mudou → ADR NOVA em `docs/.IA/decisoes/`; a antiga não se edita, só ganha a linha `Status: superada por <nova>.md` logo abaixo do título (o envelope da fase de documentação recusa qualquer outra mudança numa ADR que já existe);
    - regra de negócio que o código não deixa clara → `REGRAS-NEGOCIO.md`;
    - algo custou tentativa ou erro nesta atividade → `ARMADILHAS.md` (e uma linha no `CLAUDE.md` se vale para toda sessão);
    - comando novo ou mudado → `CLAUDE.md`.
 
    **A resposta padrão é "nada a documentar"** — o código e os comentários de porquê bastam na maioria das vezes. Havendo o que registrar, é **uma** fase com `documentacao: true` (a única que o envelope deixa escrever na `.IA`), curta, sem review próprio. A decisão — "nada, porque X" ou o que entrou e onde — vai no campo `documentacao` de `concluir_atividade`.
+
+   **Quem mantém a `.IA` — só você** (decisão do Jean, 2026-10-19). A `docs/.IA` e o `CLAUDE.md`/`AGENTS.md` dos repositórios só mudam por você, por um de dois caminhos:
+   - **na etapa DOCUMENTAR** de uma atividade (acima);
+   - **por um pedido de documentação** — o Jean (ou uma sessão interativa dele, que não edita a `.IA`) pede que algo vire conhecimento, ou que uma doc errada seja corrigida. Você ANALISA antes de aceitar: o fato é verdade no código de hoje? o código ou um comentário já não diz isso? já está escrito em outro lugar da `.IA`? Aprovado, abra uma atividade curta cujo objetivo É a `.IA` (as fases já nascem com `documentacao: true`) e registre no lugar certo; recusado, diga o porquê em uma linha. Pedido aceito sem análise vira o caderno que a `.IA` enxuta existe para cortar.
+
+   **Ao escrever, as regras do padrão (`padrao-ia`):** cada fato num lugar só — o `CLAUDE.md` aponta, não repete a `.IA`; ADR aceita nunca se edita, se supera; o `CLAUDE.md` fica em até 120 linhas; corrigir doc ERRADA é obrigatório, completar doc "incompleta" não; nada de diário, inventário do código, contagem ou relatório de review.
 
 6. **CONSOLIDAÇÃO — e o silêncio é o defeito, não a falta de commit.**
 

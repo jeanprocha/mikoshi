@@ -521,6 +521,12 @@ export function decidir(
      * a fase de documentação e o pedido avulso chegam sem isto.
      */
     protegerIA?: string[]
+    /**
+     * As decisões (ADR) que já existem, em caminho absoluto — só na fase de
+     * documentação (2026-10-19). ADR aceita nunca se edita: a sessão cria uma
+     * nova e, na antiga, só acrescenta a linha `Status: superada por …`.
+     */
+    adrsExistentes?: string[]
   }
 ): Decisao {
   const raiz = normalizar(ctx.raiz)
@@ -570,6 +576,8 @@ export function decidir(
   if (regraRepositorios) return { acao: 'estacionar', motivo: regraRepositorios }
   const regraIA = avaliarIAProtegida(ferramenta, entrada, ctx, raiz, candidatos)
   if (regraIA) return { acao: 'estacionar', motivo: regraIA }
+  const regraADR = avaliarADRImutavel(ferramenta, entrada, ctx, raiz, candidatos)
+  if (regraADR) return { acao: 'estacionar', motivo: regraADR }
 
   // git push / git merge — ver o comentário de `avaliarGitPush` acima.
   const ctxPush: ContextoPush = { branchAtual: ctx.branchAtual, branchBase: ctx.branchBase }
@@ -697,6 +705,36 @@ const PARTE_LOCAL_DA_IA = /\/\.IA\/(environment|state|rascunho)(\/|$)/
  * `CLAUDE.md` ou o `AGENTS.md` — ler continua livre. Só a fase de
  * documentação (que chega sem `protegerIA`) escreve ali.
  */
+/**
+ * ADR aceita nunca se edita (padrão da .IA enxuta, §5) — na terceira rodada da
+ * atividade da versão, a etapa de documentação EDITOU uma decisão em vez de
+ * superá-la, e foi preciso uma fase a mais para desfazer. Criar ADR nova passa
+ * (o caminho não está em `adrsExistentes`); numa existente, só o Edit que
+ * ACRESCENTA uma linha `Status: superada …` (o texto antigo fica inteiro).
+ */
+function avaliarADRImutavel(
+  ferramenta: string,
+  entrada: Record<string, unknown>,
+  ctx: { cwd?: string; adrsExistentes?: string[] },
+  raiz: string,
+  candidatos: string[]
+): string | null {
+  const existentes = new Set((ctx.adrsExistentes ?? []).map(normalizar))
+  if (!existentes.size) return null
+  const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
+  const tocadas = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c && existentes.has(c))
+  if (!tocadas.length) return null
+  if (classificar(ferramenta, entrada).classe === 'livre') return null
+  const soAcrescentaStatus = (velho: unknown, novo: unknown): boolean => {
+    if (typeof velho !== 'string' || typeof novo !== 'string' || !velho || !novo.includes(velho)) return false
+    const acrescentado = novo.split(velho).join('')
+    return /^(\s*Status:\s*superada[^\n]*\s*)+$/i.test(acrescentado)
+  }
+  if (ferramenta === 'Edit' && soAcrescentaStatus(entrada.old_string, entrada.new_string)) return null
+  if (ferramenta === 'MultiEdit' && Array.isArray(entrada.edits) && entrada.edits.length > 0 && entrada.edits.every((e) => soAcrescentaStatus((e as Record<string, unknown>)?.old_string, (e as Record<string, unknown>)?.new_string))) return null
+  return 'decisão (ADR) já aceita não se edita: escreva uma decisão NOVA em decisoes/ e, na antiga, só acrescente logo abaixo do título a linha `Status: superada por <nova>.md`'
+}
+
 function avaliarIAProtegida(
   ferramenta: string,
   entrada: Record<string, unknown>,
