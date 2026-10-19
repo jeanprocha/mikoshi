@@ -2118,6 +2118,40 @@ function repositoriosDoDiff(opts: OpcoesArquiteta, a: Atividade | null): Reposit
 }
 
 /**
+ * Tudo o que a atividade mudou, medido no git: em cada repositório, o que a
+ * branch tem desde a base (commitado ou não) mais os arquivos novos — com o
+ * nome do repositório na frente, num projeto com vários. `null` quando não dá
+ * para medir (sem base, git falhou): aí quem chama não presume nada.
+ */
+function arquivosDaAtividade(opts: OpcoesArquiteta, a: Atividade): string[] | null {
+  const alvos = ehMultiRepo(opts.projeto)
+    ? repositoriosDoDiff(opts, a).map((r) => ({ pasta: r.pasta, prefixo: `${r.nome}/`, base: baseDoRepositorio(a, r) }))
+    : [{ pasta: opts.projeto.pasta, prefixo: '', base: branchBaseDaAtividade(opts, a) }]
+  if (!alvos.length) return null
+  const todos: string[] = []
+  for (const { pasta, prefixo, base } of alvos) {
+    if (!base) return null
+    const ponto = git(pasta, ['merge-base', `origin/${base}`, 'HEAD'])
+    if (!ponto.ok) return null
+    const mudados = git(pasta, ['diff', '--name-only', ponto.saida.trim()])
+    const novos = git(pasta, ['ls-files', '--others', '--exclude-standard'])
+    if (!mudados.ok || !novos.ok) return null
+    for (const c of [...mudados.saida.split('\n'), ...novos.saida.split('\n')]) if (c.trim()) todos.push(`${prefixo}${c.trim()}`)
+  }
+  return [...new Set(todos)]
+}
+
+/**
+ * Documentação: markdown/texto, ou qualquer coisa dentro de `docs/` ou `.IA/`.
+ * O resto conta como código — inclusive `.claude/hooks/*.sh` e configuração,
+ * que mudam comportamento.
+ */
+function ehDocumentacao(caminho: string): boolean {
+  const c = caminho.replace(/\\/g, '/')
+  return /\.(md|mdx|txt|rst|adoc)$/i.test(c) || /(^|\/)(docs|\.IA)\//.test(c)
+}
+
+/**
  * O diff de conteúdo do PROJETO (docs/PLANO-MULTI-REPO.md, fase 4). Uma pasta
  * só: `gitDiffCompleto`, como sempre. Vários repositórios: a soma do `git diff
  * HEAD` de cada repositório da atividade, com o nome dele na frente de cada
@@ -5154,7 +5188,16 @@ ${saida.value.resultado}`
             // docs/PLANO-IA-ENXUTA.md (2026-10-19): o checklist da casa roda por fase
             // (revisor de fundo); o final olha a atividade contra a SPEC e o PLAN.
             if (tipo === 'final') {
-              partes.push('', 'Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplique o checklist do code review da casa (`skills/code-review-*/SKILL.md`), se houver, sobre o diff da atividade; rode a suíte completa uma vez; e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação. Os reviews de cada fase só olharam o lado técnico. O relatório é ESTE veredito, nunca um arquivo do repositório.')
+              // Suíte e conferência visual só quando a atividade mexeu em código
+              // (2026-10-19): na atividade que só mudou três README, o final rodou
+              // a suíte inteira dos três repositórios. Medido no git, não no que a
+              // Arquiteta declarou; sem medida, vale a regra cheia.
+              const mudou = arquivosDaAtividade(opts, a)
+              const soDocs = !!mudou?.length && mudou.every(ehDocumentacao)
+              const testes = soDocs
+                ? `NÃO rode a suíte nem a conferência visual: a atividade só mudou documentação (${mudou!.map((c) => `\`${c}\``).join(', ')}), e nenhum teste muda de resultado — no veredito, diga "suíte e conferência visual não se aplicam: só documentação"`
+                : 'rode a suíte completa uma vez; e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
+              partes.push('', `Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplique o checklist do code review da casa (\`skills/code-review-*/SKILL.md\`), se houver, sobre o diff da atividade; ${testes}. Os reviews de cada fase só olharam o lado técnico. O relatório é ESTE veredito, nunca um arquivo do repositório.`)
             }
             if (cegos.length) {
               // O FATO, e só ele. A REGRA do que fazer quando o git não mostra

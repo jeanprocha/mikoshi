@@ -404,6 +404,7 @@ try {
         ok('revisar_mudanca final: manda olhar cada repositório com git -C', !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'api')} status --short`) && !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'web')} diff`))
         ok('revisar_mudanca final: os testes de cada repositório, de dentro dele', !!revFinal?.pedido.includes(`cd ${join(L.proj, 'api')}`) && !!revFinal?.pedido.includes('`node conferir.mjs`'))
         ok('revisar_mudanca final: caminho fora de qualquer repositório é "git cego"', !!revFinal?.pedido.includes('`mobile/x.ts`') && !!revFinal?.pedido.includes('O git NÃO mostra'))
+        ok('revisar_mudanca final: com código na atividade (api/novo.ts), roda a suíte e a conferência visual', !!revFinal?.pedido.includes('rode a suíte completa uma vez') && !revFinal?.pedido.includes('NÃO rode a suíte'))
         const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })
         ok('revisar_mudanca: repositório inexistente é recusado', errado.includes('"mobile" não existe'), errado.slice(0, 200))
       } finally {
@@ -682,6 +683,39 @@ try {
         ok('observador: mais de 10 comandos não passam', /10|too_big|máximo|maximum/i.test(onze) && L.execucoes().length === antesDaLista + 1, onze.slice(0, 200))
       } finally {
         L.limpar()
+      }
+    }
+
+    console.log('(16) review final: a suíte só roda quando a atividade mexeu em código')
+    {
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Só docs', objetivo: 'mudar só documentação', branch: 'feat/docs' })
+        await L.chamar('definir_fases', { fases: [fase('readme da api', 'api'), fase('docs do web', 'web')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        writeFileSync(join(L.proj, 'api', 'README.md'), '# api, só o texto\n')
+        mkdirSync(join(L.proj, 'web', 'docs'), { recursive: true })
+        writeFileSync(join(L.proj, 'web', 'docs', 'guia.json'), '{}\n')
+        await L.chamar('consolidar', { mensagem: 'docs: readme', repositorio: 'api', arquivos: ['README.md'] })
+        const final = () => L.execucoes().filter((e) => e.pedido.includes('Este é o review FINAL')).at(-1)
+        await L.chamar('revisar_mudanca', { foco: 'a atividade: só documentação', caminhos: ['api/README.md', 'web/docs/guia.json'], tipo: 'final' })
+        ok('só documentação (commitada ou não): o final NÃO roda a suíte nem a conferência visual', !!final()?.pedido.includes('NÃO rode a suíte nem a conferência visual') && !!final()?.pedido.includes('`api/README.md`') && !!final()?.pedido.includes('`web/docs/guia.json`'), final()?.pedido.slice(0, 600))
+      } finally {
+        L.limpar()
+      }
+      // Outro laboratório: depois de um final, o seguinte vira síntese dos parciais, sem sessão nova.
+      const L2 = montar()
+      try {
+        await L2.chamar('iniciar_atividade', { titulo: 'Docs e código', objetivo: 'mudar doc e um arquivo de código', branch: 'feat/codigo' })
+        await L2.chamar('definir_fases', { fases: [fase('readme da api', 'api'), fase('código do web', 'web')], ...PRONTO })
+        await L2.chamar('aprovar_plano', APROVAR)
+        writeFileSync(join(L2.proj, 'api', 'README.md'), '# api, só o texto\n')
+        writeFileSync(join(L2.proj, 'web', 'app.ts'), 'export const x = 1\n')
+        await L2.chamar('revisar_mudanca', { foco: 'a atividade: doc e código', caminhos: ['api/README.md', 'web/app.ts'], tipo: 'final' })
+        const f2 = L2.execucoes().filter((e) => e.pedido.includes('Este é o review FINAL')).at(-1)
+        ok('com um arquivo de código: o final roda a suíte', !!f2?.pedido.includes('rode a suíte completa uma vez') && !f2?.pedido.includes('NÃO rode a suíte'), f2?.pedido.slice(0, 600))
+      } finally {
+        L2.limpar()
       }
     }
 
