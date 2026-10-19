@@ -479,6 +479,21 @@ export type Atividade = {
    * caso comum: atividade aberta do jeito de sempre, sem SPEC pronta.
    */
   modo?: 'exec-spec' | 'exec-plan'
+  /**
+   * docs/PLANO-GATE-SPEC.md (D6): a SPEC desta atividade precisa do ok do
+   * Jean (`aprovar_spec`) antes de `definir_fases`. Gravado ao nascer pela
+   * Arquiteta (`iniciar()` sem `modo`, `assumir()`); ausente na atividade de
+   * `/exec-spec`/`/exec-plan` (a SPEC já é dele) e na criada antes do gate.
+   */
+  exigeOkSpec?: true
+  /** Quando o Jean aprovou a SPEC. Ausente = ainda não aprovou, ou o ok caiu porque os critérios mudaram (D5). */
+  specAprovadaEm?: string
+  /** Os critérios (`id: texto`) que o Jean aprovou — mudou isto depois do ok, o ok cai (D5). */
+  criteriosAprovados?: string[]
+  /** Tamanho do `SPEC.md` logo depois do ok: o que vier depois disso é "a SPEC mudou depois do seu ok" no gate do plano (D5). */
+  specTamanhoNoOk?: number
+  /** D1(b): o plano foi gravado com `spec_trivial` — o gate do plano leva a SPEC junto e aprovar marca os dois. */
+  specFundida?: boolean
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -514,6 +529,8 @@ export type VinculoAtividade = {
 
 /** Os dois artefatos que o método exige como porta; o resto da pasta é dela (G8 §4). */
 const ARQUIVO_SPEC = 'SPEC.md'
+/** docs/PLANO-GATE-SPEC.md D1(b): até quantos critérios a SPEC pode ir junto no gate do plano, sem gate próprio. */
+export const MAXIMO_CRITERIOS_SPEC_TRIVIAL = 3
 const ARQUIVO_PLANO = 'PLAN.md'
 /** Onde cai a narrativa que não é SPEC nem plano. */
 const ARQUIVO_HISTORICO = 'historico.md'
@@ -663,6 +680,16 @@ export function extrairCriterios(corpoSecao: string): Criterio[] {
     }
   }
   return criterios
+}
+
+/** Os critérios como o Jean os aprovou no gate da SPEC — `id: texto`, para comparar depois (docs/PLANO-GATE-SPEC.md D5). */
+function assinaturaDosCriterios(criterios: Criterio[] | undefined): string[] {
+  return (criterios ?? []).map((c) => `${c.id}: ${c.texto.trim().replace(/\s+/g, ' ')}`)
+}
+
+/** "nada" por extenso (ou "nenhuma"), como o `decisoes` dos gates aceita — usado na fusão da D1(b). */
+export function ehNada(s: string | undefined): boolean {
+  return /^(nada|nenhuma?)\b[.!]?\s*$/i.test((s ?? '').trim())
 }
 
 /**
@@ -1061,7 +1088,7 @@ export class AtividadeService {
       pasta,
       ...(ambiente ? { ambiente } : {}),
       ...(branchPedida ? { branchPedida } : {}),
-      ...(modo ? { modo } : {}),
+      ...(modo ? { modo } : { exigeOkSpec: true as const }),
       ...(criterios && criterios.length > 0 ? { criterios } : {})
     }
 
@@ -1079,6 +1106,7 @@ export class AtividadeService {
       ok: true,
       mensagem:
         `atividade "${titulo}" aberta (estado: spec) — pasta em ${pasta}` +
+        (atividade.exigeOkSpec ? '. Escreva a SPEC (registrar_atividade) e peça o ok do Jean nela (aprovar_spec) antes de definir_fases' : '') +
         (ambiente
           ? `. Ambiente declarado: "${ambiente}" — quando o plano for aprovado, a branch da atividade nasce da base daquele ambiente${branchPedida ? ` com o nome \`${branchPedida}\`` : ''}.`
           : ''),
@@ -1140,11 +1168,34 @@ export class AtividadeService {
         this.salvar(a)
       }
     }
+    // docs/PLANO-GATE-SPEC.md D5: depois do ok, mudar o TEXTO da SPEC não
+    // reabre o gate (o gate do plano mostra o que mudou); mudar os CRITÉRIOS
+    // reabre, porque critério é o contrato que o Jean aprovou.
+    let okCaiu = false
+    if (
+      arquivo === ARQUIVO_SPEC &&
+      a.specAprovadaEm &&
+      (a.estado === 'spec' || a.estado === 'aguardando-ok') &&
+      assinaturaDosCriterios(a.criterios).join('\n') !== (a.criteriosAprovados ?? []).join('\n')
+    ) {
+      delete a.specAprovadaEm
+      delete a.criteriosAprovados
+      delete a.specTamanhoNoOk
+      this.salvar(a)
+      okCaiu = true
+    }
     if (ehHistoria) {
       a.historiaAtividadeEm = new Date().toISOString()
       this.salvar(a)
     }
-    return { ok: true, mensagem: `registrado em ${arquivo}` }
+    return {
+      ok: true,
+      mensagem:
+        `registrado em ${arquivo}` +
+        (okCaiu
+          ? ' — os critérios da SPEC mudaram depois do ok do Jean, então o ok caiu: peça de novo com aprovar_spec antes de definir_fases/aprovar_plano.'
+          : '')
+    }
   }
 
   /**
@@ -1291,7 +1342,9 @@ export class AtividadeService {
   definirFases(
     fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string }>,
     testeFinal: string,
-    criteriosAceite: string
+    criteriosAceite: string,
+    /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios. */
+    specTrivial?: boolean
   ): {
     ok: boolean
     mensagem: string
@@ -1307,6 +1360,27 @@ export class AtividadeService {
         ok: false,
         mensagem: `não dá para redefinir fases no estado "${a.estado}" — o plano já foi aprovado e a execução começou`
       }
+    }
+    // docs/PLANO-GATE-SPEC.md §2.1: sem o ok do Jean na SPEC, não há plano —
+    // salvo a SPEC trivial (D1(b)), que vai junto no gate do plano.
+    let fundida = false
+    if (a.exigeOkSpec && !a.specAprovadaEm) {
+      const n = (a.criterios ?? []).length
+      if (!specTrivial) {
+        return {
+          ok: false,
+          mensagem:
+            'a SPEC desta atividade ainda não tem o ok do Jean — chame aprovar_spec antes de definir_fases (o plano nasce de um entendimento que ele confirmou). ' +
+            `Só uma SPEC trivial (até ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} critérios e nenhuma decisão sua) pode pular, com spec_trivial: true, e aí vai junto no gate do plano.`
+        }
+      }
+      if (n === 0 || n > MAXIMO_CRITERIOS_SPEC_TRIVIAL) {
+        return {
+          ok: false,
+          mensagem: `spec_trivial recusado: a SPEC tem ${n} critério(s) numerado(s), e a fusão com o gate do plano vale só de 1 a ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} — chame aprovar_spec.`
+        }
+      }
+      fundida = true
     }
     if (fases.length === 0) return { ok: false, mensagem: 'o plano precisa de pelo menos uma fase' }
     // O "pronto" da atividade (defeito medido em 2026-09-08): o schema zod já
@@ -1401,6 +1475,8 @@ export class AtividadeService {
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.estado = 'aguardando-ok'
+    if (fundida) a.specFundida = true
+    else delete a.specFundida
     this.salvar(a)
     this.avisar(a)
 
@@ -1426,7 +1502,87 @@ export class AtividadeService {
     })()
     return {
       ok: true,
-      mensagem: `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO}. A atividade está em "aguardando-ok" e só sai daí por aprovar_plano.${avisoCriterios}`
+      mensagem:
+        `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO}. A atividade está em "aguardando-ok" e só sai daí por aprovar_plano.${avisoCriterios}` +
+        (fundida ? ' SPEC trivial: o gate do plano leva a SPEC junto — em aprovar_plano, decisoes_da_spec precisa ser "nada".' : '')
+    }
+  }
+
+  /**
+   * docs/PLANO-GATE-SPEC.md §2.2 — o que impede pedir o ok da SPEC agora, ou
+   * `null`. Conferido ANTES de `aprovar_spec` acordar o Jean: pergunta que a
+   * ferramenta ia recusar depois não pode chegar a ele.
+   */
+  impedimentoParaOkSpec(): string | null {
+    const a = this.obterAtiva()
+    if (!a) return 'sem atividade ativa'
+    if (!a.exigeOkSpec) {
+      return a.modo
+        ? `esta atividade nasceu de /${a.modo}: a SPEC é do Jean e já veio aprovada — siga para definir_fases`
+        : 'esta atividade é de antes do gate da SPEC e não precisa dele — siga para definir_fases'
+    }
+    if (a.estado !== 'spec' && a.estado !== 'aguardando-ok') {
+      return `estado atual é "${a.estado}" — o ok da SPEC é antes do plano aprovado`
+    }
+    if (a.specAprovadaEm) return `a SPEC já foi aprovada pelo Jean (${a.specAprovadaEm}) — siga para definir_fases`
+    if (!(a.criterios ?? []).length) {
+      return 'a SPEC ainda não tem critérios numerados ("Como saber que ficou certo", C1, C2…) — registre-os com registrar_atividade antes: sem critério, não há o que aprovar'
+    }
+    return null
+  }
+
+  /** O Jean aprovou a SPEC (`aprovar_spec`, ou o gate do plano fundido — D1(b)). Grava no `SPEC.md` e no `atividade.json`. */
+  aprovarSpec(comentario: string, fundida = false): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const dito = comentario.trim()
+    this.apendar(
+      a,
+      `\n## SPEC aprovada pelo Jean${fundida ? ' (junto com o plano)' : ''} (${horaAgora()})\n\n${dito ? `> ${dito.replace(/\n/g, '\n> ')}` : '_sem comentário_'}\n`,
+      ARQUIVO_SPEC
+    )
+    a.specAprovadaEm = new Date().toISOString()
+    a.criteriosAprovados = assinaturaDosCriterios(a.criterios)
+    a.specTamanhoNoOk = this.tamanhoDoArquivo(a, ARQUIVO_SPEC)
+    delete a.specFundida
+    this.salvar(a)
+    this.avisar(a)
+    return { ok: true, mensagem: 'SPEC aprovada — registrado no SPEC.md.' }
+  }
+
+  /** O Jean devolveu a SPEC: o comentário dele vai LITERAL para o `SPEC.md`, escrito pelo código e não pelo modelo. */
+  devolverSpec(comentario: string, fundida = false): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const dito = comentario.trim() || '(sem comentário)'
+    this.apendar(
+      a,
+      `\n## Devolução do Jean${fundida ? ' (SPEC e plano)' : ''} (${horaAgora()})\n\n> ${dito.replace(/\n/g, '\n> ')}\n`,
+      ARQUIVO_SPEC
+    )
+    return { ok: true, mensagem: 'devolução registrada no SPEC.md.' }
+  }
+
+  /**
+   * D5: o que entrou no `SPEC.md` DEPOIS do ok do Jean — vai no gate do plano
+   * como "A SPEC mudou depois do seu ok". `''` quando nada mudou.
+   */
+  specDepoisDoOk(): string {
+    const a = this.obterAtiva()
+    if (!a?.specAprovadaEm || a.specTamanhoNoOk === undefined) return ''
+    try {
+      const atual = readFileSync(join(a.pasta, ARQUIVO_SPEC))
+      return atual.length > a.specTamanhoNoOk ? atual.subarray(a.specTamanhoNoOk).toString('utf8').trim() : ''
+    } catch {
+      return ''
+    }
+  }
+
+  private tamanhoDoArquivo(a: Atividade, arquivo: string): number {
+    try {
+      return readFileSync(join(a.pasta, arquivo)).length
+    } catch {
+      return 0
     }
   }
 
@@ -1678,6 +1834,11 @@ export class AtividadeService {
         ok: false,
         mensagem: `estado atual é "${a.estado}", não "aguardando-ok" — nada para aprovar`
       }
+    }
+    // docs/PLANO-GATE-SPEC.md: plano aprovado sobre SPEC sem ok não existe —
+    // na fusão (D1(b)), `aprovar_plano` grava o ok da SPEC antes de chegar aqui.
+    if (a.exigeOkSpec && !a.specAprovadaEm) {
+      return { ok: false, mensagem: 'a SPEC desta atividade está sem o ok do Jean — chame aprovar_spec antes de aprovar o plano' }
     }
     a.estado = 'executando'
     this.salvar(a)
@@ -2231,6 +2392,8 @@ export class AtividadeService {
       return { ok: false, mensagem: `"${slug}" está no estado "${a.estado}", não "registrada"` }
     }
     a.estado = 'spec'
+    // A SPEC de uma registrada foi escrita pela Arquiteta: passa pelo ok do Jean (docs/PLANO-GATE-SPEC.md §2.1).
+    a.exigeOkSpec = true
     this.salvar(a)
     this.avisar(a)
     // Sai do registro de dívida e entra no session.md: deixar nos dois seria a
@@ -2239,7 +2402,7 @@ export class AtividadeService {
     this.marcarNoSession(a, true)
     return {
       ok: true,
-      mensagem: `atividade "${a.titulo}" assumida (estado: spec)${a.origem ? `, vinda de "${a.origem.titulo}"` : ''} — pasta em ${a.pasta}. Interrogue antes de planejar, como qualquer outra.`
+      mensagem: `atividade "${a.titulo}" assumida (estado: spec)${a.origem ? `, vinda de "${a.origem.titulo}"` : ''} — pasta em ${a.pasta}. Interrogue antes de planejar, como qualquer outra, e peça o ok da SPEC (aprovar_spec) antes de definir_fases.`
     }
   }
 

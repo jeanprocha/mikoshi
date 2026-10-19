@@ -38,6 +38,7 @@ import { buildSync } from 'esbuild'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 const DIST_TESTE = join(process.cwd(), 'dist-teste')
@@ -94,6 +95,15 @@ function novoServico(apelido) {
     projeto: { apelido, pasta: pastaProjeto },
     aoMudar: () => {}
   })
+  // docs/PLANO-GATE-SPEC.md: estes testes partem da SPEC já aprovada pelo Jean
+  // (o gate tem teste próprio, scripts/testar-gate-spec.mjs) — antes de cada
+  // plano, o mesmo `aprovarSpec` que o gate chama depois do ok dele.
+  const definirFases = svc.definirFases.bind(svc)
+  svc.definirFases = (...args) => {
+    const a = svc.obterAtiva()
+    if (a?.exigeOkSpec && !a.specAprovadaEm) svc.aprovarSpec('')
+    return definirFases(...args)
+  }
   return { svc, home }
 }
 
@@ -475,8 +485,8 @@ function laboratorioComAviso(apelido) {
     perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
     avisar: (a) => avisos.push(a)
   })
-  const chamar = async (nome, args) =>
-    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  const chamar = comSpecAprovada(base, async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
   // `marcar_fase('ok')` dispara `revisorDeFundo.aoFaseOk` (G.25 §7, R4c) SEM
   // `await` — e esta função, sem `queryFn` injetável até `OpcoesArquiteta`
   // (só `criarRevisorDeFundo` aceita um `rodar` de teste, não exposto por

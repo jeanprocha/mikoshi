@@ -44,6 +44,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
 
 const HOST = process.env.MIKOSHI_HOST || 'mikoshi'
 /** Onde o HOME falso mora na VPS. Fora de `~/atividades` de propósito: o vigia de verdade não pode enxergar isto. */
@@ -286,8 +287,8 @@ async function parteConclusao() {
     perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
     avisar: (a) => avisos.push(a)
   })
-  const chamar = async (nome, args) =>
-    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  const chamar = comSpecAprovada(base, async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
 
   await chamar('iniciar_atividade', {
     titulo: 'Aviso de conclusão',
@@ -376,8 +377,8 @@ async function parteAvisoNaoCortaNoMeioDaPalavra() {
     perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
     avisar: (a) => avisos.push(a)
   })
-  const chamar = async (nome, args) =>
-    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  const chamar = comSpecAprovada(base, async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
 
   await chamar('iniciar_atividade', {
     titulo: 'Aviso sem corte no meio',
@@ -474,8 +475,8 @@ async function parteFiacaoDoLogPorAtividade() {
       chamadas.push({ pastaAtividade, existiaAindaEmAtividades: existsSync(pastaAtividade) })
     }
   })
-  const chamar = async (nome, args) =>
-    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  const chamar = comSpecAprovada(base, async (nome, args) =>
+    (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
 
   await chamar('iniciar_atividade', {
     titulo: 'Fiação do log por atividade',

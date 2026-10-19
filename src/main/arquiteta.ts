@@ -12,6 +12,8 @@ import {
   ehMarcadorDeIndefinicao,
   ehSecaoHistoriaDaAtividade,
   ehSecaoSpec,
+  ehNada,
+  MAXIMO_CRITERIOS_SPEC_TRIVIAL,
   type Atividade,
   type Criterio,
   type Fase,
@@ -453,15 +455,61 @@ function problemaFraseParaOJean(fraseParaOJean: string): string | null {
 /** Um repositório no ok do merge (docs/PLANO-MERGE-MULTI-REPO.md §2.3): o que entra na base, commit a commit. */
 export type RepositorioDoMerge = { nome: string; branch: string; base: string; commits: { sha: string; assunto: string }[] }
 
+/**
+ * A SPEC no ok do Jean (docs/PLANO-GATE-SPEC.md §2.3). `objetivo` e
+ * `criterios` vêm do disco; o resto, a Arquiteta preenche em `aprovar_spec`.
+ * No gate do plano fundido (D1(b)) vêm só `objetivo` e `criterios`, com as
+ * listas vazias.
+ */
+export type SpecDoGate = {
+  objetivo: string
+  dentro: string[]
+  fora: string[]
+  criterios: { id: string; texto: string }[]
+  decisoes: string[]
+  lido: string[]
+  naoVerificado: string[]
+}
+
+/** `aprovar_spec`: até quantos itens no "o que li" — é para agrupar, não listar cada leitura (D3(a)). */
+const MAXIMO_ITENS_DISCOVERY = 10
+/** `aprovar_spec`: o teto de um item de qualquer lista do cartão. */
+const LIMITE_ITEM_SPEC_DO_GATE = 600
+/** `aprovar_plano` (D5): quanto do "a SPEC mudou depois do seu ok" vai no gate; o resto fica no SPEC.md. */
+const LIMITE_SPEC_MUDOU_NO_GATE = 4000
+
+/**
+ * A SPEC do gate em prosa — o `texto` da pergunta, para quem lê por outro
+ * canal que não o cartão (o app v1, o log). O cartão da plataforma usa o
+ * campo `spec`, estruturado.
+ */
+export function textoDaSpecNoGate(spec: SpecDoGate): string {
+  const lista = (itens: string[], vazio: string) => (itens.length ? itens.map((s) => `- ${s}`).join('\n') : vazio)
+  return [
+    `**Objetivo:** ${spec.objetivo}`,
+    `**Dentro do escopo:**\n${lista(spec.dentro, '- (nada)')}`,
+    `**Fora do escopo:**\n${lista(spec.fora, '- nada')}`,
+    `**Como saber que ficou certo:**\n${spec.criterios.map((c) => `- ${c.id}: ${c.texto}`).join('\n')}`,
+    '---',
+    `**O que eu decidi por conta própria:**\n${lista(spec.decisoes, 'nada')}`,
+    '---',
+    `**Discovery — o que li:**\n${lista(spec.lido, '- (nada)')}`,
+    `**O que não consegui verificar:**\n${lista(spec.naoVerificado, '- nada')}`
+  ].join('\n\n')
+}
+
 export type Pergunta = {
   /**
-   * `gate-plano` é o ok do Jean sobre o `PLAN.md`; `gate-merge` é o ok dele
-   * para o merge na base ao concluir (docs/PLANO-MERGE-MULTI-REPO.md);
-   * `pergunta` é qualquer outra dúvida.
+   * `gate-spec` é o ok do Jean sobre o `SPEC.md`, antes do plano
+   * (docs/PLANO-GATE-SPEC.md); `gate-plano` é o ok sobre o `PLAN.md`;
+   * `gate-merge` é o ok para o merge na base ao concluir
+   * (docs/PLANO-MERGE-MULTI-REPO.md); `pergunta` é qualquer outra dúvida.
    */
-  tipo: 'gate-plano' | 'gate-merge' | 'pergunta'
+  tipo: 'gate-spec' | 'gate-plano' | 'gate-merge' | 'pergunta'
   /** Só no `gate-merge`: os repositórios que serão mergeados, com os commits que entram. */
   repositorios?: RepositorioDoMerge[]
+  /** No `gate-spec`, e no `gate-plano` fundido com a SPEC (D1(b)): a SPEC estruturada para o cartão. */
+  spec?: SpecDoGate
   texto: string
   /**
    * G.15 (d): a frase que a Mikoshi FALA na hora, sem passar pelo modelo —
@@ -507,7 +555,7 @@ export type Pergunta = {
 
 export type Resposta = {
   texto: string
-  /** Só no `gate-plano`: o Jean aprovou ou não. */
+  /** Só nos gates (`gate-spec`, `gate-plano`, `gate-merge`): o Jean aprovou ou não. */
   aprovado?: boolean
 }
 
@@ -3456,7 +3504,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_atividade',
-        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado.`,
+        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
         {
           secao: z
             .string()
@@ -3516,7 +3564,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'definir_fases',
-        'Grava o PLANO da atividade ativa, substituindo o que houver. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato. Quando a SPEC desta atividade tem critérios numerados (G.28 §3 E5), toda fase precisa de "atende" — recusa fase sem o campo, e recusa citar um "Cn" que não existe na SPEC; critério que nenhuma fase atende não recusa, só avisa no retorno, para você reler antes do gate.',
+        'Grava o PLANO da atividade ativa, substituindo o que houver. Recusa antes do ok do Jean na SPEC (aprovar_spec) — salvo SPEC trivial, com spec_trivial. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato. Quando a SPEC desta atividade tem critérios numerados (G.28 §3 E5), toda fase precisa de "atende" — recusa fase sem o campo, e recusa citar um "Cn" que não existe na SPEC; critério que nenhuma fase atende não recusa, só avisa no retorno, para você reler antes do gate.',
         {
           fases: z
             .array(
@@ -3571,10 +3619,16 @@ export function criarFerramentasArquiteta(
             )
             .describe(
               'O que o Jean está aprovando quando aprova este plano: o resultado que precisa ser verdade para a atividade valer como entregue — não repita os testes das fases, diga o que ele vai cobrar depois. "_a definir_", "a combinar" e equivalentes são recusados pelo mesmo motivo do `teste_final`.'
+            ),
+          spec_trivial: z
+            .boolean()
+            .optional()
+            .describe(
+              `Só quando a SPEC ainda não tem o ok do Jean e é TRIVIAL: até ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} critérios numerados e nenhuma decisão sua sobre ela (nada que você tenha resolvido sem perguntar). Aí o plano é gravado sem aprovar_spec e a SPEC vai junto no gate do plano — em aprovar_plano, decisoes_da_spec precisa ser "nada". Com mais critérios, recusa. Na dúvida, não use: chame aprovar_spec.`
             )
         },
-        async ({ fases, teste_final, criterios_aceite }) => {
-          const r = atividades.definirFases(fases, teste_final, criterios_aceite)
+        async ({ fases, teste_final, criterios_aceite, spec_trivial }) => {
+          const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -3725,6 +3779,87 @@ export function criarFerramentasArquiteta(
       ),
 
       tool(
+        'aprovar_spec',
+        'Leva a SPEC ao Jean e ESPERA — o ok dele no entendimento ANTES de existir plano (docs/PLANO-GATE-SPEC.md). A chamada fica parada até ele responder. Aprovada, definir_fases passa a aceitar; devolvida, o comentário dele vai literal para o SPEC.md e você volta ao discovery, revisa a SPEC (registrar_atividade) e pede de novo — quantas vezes precisar. O objetivo e os critérios C1…Cn saem do disco (a SPEC precisa ter critérios numerados); você preenche o escopo, as decisões e o resumo do discovery. Não existe em /exec-spec nem /exec-plan (a SPEC é do Jean). Item 1 do seu contrato.',
+        {
+          dentro: z
+            .array(z.string())
+            .describe('O escopo: o que a atividade vai mudar, um item por linha, curto.'),
+          fora: z
+            .array(z.string())
+            .describe('O que fica de fora DE PROPÓSITO, um item por linha. Tirar algo do escopo por conta própria também é decisão: diga aqui e em "decisoes". ["nada"] se nada fica de fora.'),
+          decisoes: z
+            .array(z.string())
+            .describe(
+              'O campo mais importante deste gate: cada gap que você resolveu SEM perguntar, um por item, na forma "escolhi X em vez de Y, porque Z" — sobretudo os de escopo (rota pública ou autenticada, manter ou tirar algo que existe, uma fase de review a mais). É aqui que ele confirma ou troca antes de o plano nascer em cima disso. ["nada"] só quando a SPEC é literalmente o que ele pediu.'
+            ),
+          discovery_lido: z
+            .array(z.string())
+            .describe(`O que você leu para chegar à SPEC, AGRUPADO (pastas, arquivos-chave, a .IA) — até ${MAXIMO_ITENS_DISCOVERY} itens, não a lista de cada leitura.`),
+          discovery_nao_verificado: z
+            .array(z.string())
+            .describe('O que você NÃO conseguiu confirmar e está tomando como premissa, um por item. ["nada"] se tudo foi verificado — mas o campo é sempre preenchido.'),
+          fraseParaOJean: campoFraseParaOJean
+        },
+        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, fraseParaOJean }) => {
+          const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
+          if (problemaFrase) return erro(problemaFrase)
+          const listas = { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado }
+          for (const [campo, lista] of Object.entries(listas)) {
+            const itens = (Array.isArray(lista) ? lista : []).map((s) => String(s).trim()).filter(Boolean)
+            if (itens.length === 0) {
+              return erro(`"${campo}" veio vazio — escreva ao menos um item (["nada"] por extenso, quando for o caso).`)
+            }
+            const longo = itens.findIndex((s) => s.length > LIMITE_ITEM_SPEC_DO_GATE)
+            if (longo >= 0) {
+              return erro(`"${campo}[${longo}]" tem ${itens[longo].length} caracteres; o limite de um item é ${LIMITE_ITEM_SPEC_DO_GATE} — é um cartão, não a SPEC: o detalhe já está no SPEC.md.`)
+            }
+          }
+          const semNada = (lista: string[]) => lista.map((s) => String(s).trim()).filter((s) => s && !ehNada(s))
+          if (semNada(dentro).length === 0) return erro('"dentro" não pode ser "nada" — se a atividade não muda nada, ela não é uma atividade.')
+          if (semNada(discovery_lido).length > MAXIMO_ITENS_DISCOVERY) {
+            return erro(`"discovery_lido" com ${semNada(discovery_lido).length} itens; o limite é ${MAXIMO_ITENS_DISCOVERY} — agrupe por pasta ou assunto.`)
+          }
+          const impedimento = atividades.impedimentoParaOkSpec()
+          if (impedimento) return erro(impedimento)
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          const spec: SpecDoGate = {
+            objetivo: a.objetivo.trim(),
+            dentro: semNada(dentro),
+            fora: semNada(fora),
+            criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
+            decisoes: semNada(decisoes),
+            lido: semNada(discovery_lido),
+            naoVerificado: semNada(discovery_nao_verificado)
+          }
+          const resposta = await opts.perguntar({
+            tipo: 'gate-spec',
+            texto: textoDaSpecNoGate(spec),
+            frase: fraseParaOJean,
+            spec
+          })
+          if (resposta.aprovado !== true) {
+            const r = atividades.devolverSpec(resposta.texto)
+            if (!r.ok) return erro(r.mensagem)
+            const resultado = texto(
+              `O Jean NÃO aprovou a SPEC. O que ele respondeu (já gravado no SPEC.md, seção "Devolução do Jean"):\n\n${resposta.texto}\n\n` +
+                'Volte ao discovery de verdade — releia o que for preciso e confira a premissa que caiu —, revise a SPEC com registrar_atividade e peça o ok de novo com aprovar_spec. Não vá para definir_fases antes disso.'
+            )
+            return primeiraVez('arquiteta:gate-recusa', a.slug)
+              ? comSituacional(resultado, 'arquiteta:gate-recusa')
+              : resultado
+          }
+          const r = atividades.aprovarSpec(resposta.texto)
+          if (!r.ok) return erro(r.mensagem)
+          return texto(
+            `O Jean aprovou a SPEC. O que ele disse: ${resposta.texto}\n\n${r.mensagem} ` +
+              'Se ele comentou algo, leve em conta no plano. Agora o plano: o discovery do COMO e definir_fases.'
+          )
+        }
+      ),
+
+      tool(
         'aprovar_plano',
         'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato.',
         {
@@ -3740,9 +3875,15 @@ export function criarFerramentasArquiteta(
             .describe(
               'O que você decidiu SOZINHA — e é a pergunta mais importante deste gate. O que escolheu sem ele ter pedido (uma tecnologia, um recorte, um arquivo a mais ou a menos), o que interpretou de um pedido ambíguo, e principalmente o que você TIROU do método (pular o review, não testar algo, juntar duas fases). "Nada" é resposta legítima quando o plano é literalmente o que ele pediu. O que não pode é ele aprovar sem saber o que você resolveu por conta própria.'
             ),
+          decisoes_da_spec: z
+            .string()
+            .optional()
+            .describe(
+              'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. Precisa ser "nada" — se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
+            ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resumo, decisoes, fraseParaOJean }) => {
+        async ({ resumo, decisoes, decisoes_da_spec, fraseParaOJean }) => {
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
@@ -3769,22 +3910,58 @@ export function criarFerramentasArquiteta(
               `estado atual é "${a.estado}", não "aguardando-ok" — chame definir_fases antes de pedir o ok`
             )
           }
+          // docs/PLANO-GATE-SPEC.md: o plano só vai ao Jean sobre uma SPEC que
+          // ele aprovou — ou, na SPEC trivial (D1(b)), com ela junto.
+          const fundida = a.exigeOkSpec === true && !a.specAprovadaEm && a.specFundida === true
+          if (a.exigeOkSpec && !a.specAprovadaEm && !fundida) {
+            return erro('a SPEC desta atividade está sem o ok do Jean (os critérios mudaram depois do ok, ou o plano não foi gravado com spec_trivial) — chame aprovar_spec e depois aprovar_plano de novo')
+          }
+          if (fundida && !ehNada(decisoes_da_spec)) {
+            return erro(
+              `o plano foi gravado com spec_trivial, então a SPEC vai junto neste gate — e isso só vale sem decisão sua sobre ela: decisoes_da_spec precisa ser "nada" (veio ${decisoes_da_spec ? `"${decisoes_da_spec.slice(0, 200)}"` : 'vazio'}). Se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.`
+            )
+          }
+          const specJunto = fundida
+            ? `**A SPEC vai junto com o plano** (é trivial: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${a.objetivo.trim()}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}\n\n---\n\n`
+            : ''
+          // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
+          // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
+          const mudou = atividades.specDepoisDoOk()
+          const specMudou = mudou
+            ? `\n\n---\n\n**A SPEC mudou depois do seu ok:**\n\n${mudou.length > LIMITE_SPEC_MUDOU_NO_GATE ? `${mudou.slice(0, LIMITE_SPEC_MUDOU_NO_GATE)}\n\n_(cortado — o resto está no SPEC.md)_` : mudou}`
+            : ''
           // Seção própria e sempre presente, mesmo em "nada": o defeito que
           // ela conserta é de OMISSÃO, e uma seção que some quando não há o que
           // dizer treina o Jean a não procurá-la (§6.7).
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
-            texto: `${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}`,
+            texto: `${specJunto}${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
             // disto em vez de depender só da prosa de `texto` acima.
             fases: a.fases.map((f) => ({ numero: f.numero, nome: f.nome, teste: f.teste })),
-            decisoes: decisoes.trim()
+            decisoes: decisoes.trim(),
+            ...(fundida
+              ? {
+                  spec: {
+                    objetivo: a.objetivo.trim(),
+                    dentro: [],
+                    fora: [],
+                    criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
+                    decisoes: [],
+                    lido: [],
+                    naoVerificado: []
+                  }
+                }
+              : {})
           })
           if (resposta.aprovado !== true) {
+            if (fundida) atividades.devolverSpec(resposta.texto, true)
             const resultado = texto(
-              `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo.`
+              fundida
+                ? `O Jean NÃO aprovou (a SPEC ia junto com o plano). O que ele respondeu (já gravado no SPEC.md):\n\n${resposta.texto}\n\nSe o que ele disse toca o entendimento, volte ao discovery e revise a SPEC (registrar_atividade); depois o plano (definir_fases). Se a SPEC deixou de ser trivial, peça o ok dela com aprovar_spec; senão, definir_fases com spec_trivial e aprovar_plano de novo.`
+                : `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo.`
             )
             // Situação `arquiteta:gate-recusa` (item 18): revelada aqui — a
             // recusa acabou de voltar. Uma vez por atividade: se o mesmo
@@ -3801,6 +3978,10 @@ export function criarFerramentasArquiteta(
           // continua "aguardando-ok" e nada fica pela metade.
           const branchResultado = criarBranchDaAtividade(opts, atividades, a)
           if (!branchResultado.ok) return erro(branchResultado.mensagem)
+          if (fundida) {
+            const s = atividades.aprovarSpec(resposta.texto, true)
+            if (!s.ok) return erro(s.mensagem)
+          }
           const r = atividades.aprovarPlano()
           return r.ok
             ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}`)
