@@ -425,6 +425,9 @@ export type Atividade = {
   branches?: Record<string, string>
   /** docs/PLANO-MERGE-MULTI-REPO.md §2.4: o merge na base de cada repositório, feito pela ponte com o ok do Jean. */
   merges?: Record<string, { base: string; sha: string; em: string }>
+  /** Custo ao vivo (2026-10-19): estimativa do total enquanto a atividade roda, e quando foi gravada. */
+  custoAoVivoUsd?: number
+  custoAoVivoEm?: string
   /**
    * G.25 §8 alavanca 1 (docs/G25-LENTIDAO-DA-ARQUITETA.md §3, item 7 da
    * metodologia): quando a seção "História da atividade" foi registrada — a
@@ -936,6 +939,25 @@ export class AtividadeService {
    * Sobrescreve se já existir: uma tentativa nova da mesma fase substitui a
    * evidência da anterior, que já foi julgada.
    */
+  /**
+   * A evidência LONGA de um `marcar_fase` (2026-10-19): em vez de recusar a
+   * chamada, a ferramenta guarda o texto inteiro aqui — ACRESCENTADO ao
+   * `evidencia-fase<N>.txt`, sem apagar o que `registrar_evidencia` já gravou —
+   * e o veredito fica com o resumo e o nome do arquivo.
+   */
+  anexarEvidenciaEmArquivo(numero: number, texto: string): { ok: boolean; caminho?: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false }
+    const nome = `evidencia-fase${numero}.txt`
+    try {
+      mkdirSync(a.pasta, { recursive: true })
+      appendFileSync(join(a.pasta, nome), `\n## evidência do veredito (${horaAgora()})\n\n${texto.trim()}\n`, 'utf8')
+    } catch {
+      return { ok: false }
+    }
+    return { ok: true, caminho: nome }
+  }
+
   registrarEvidenciaEmArquivo(numero: number, texto: string): { ok: boolean; mensagem: string; caminho?: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
@@ -1610,6 +1632,19 @@ export class AtividadeService {
       .join('\n')
   }
 
+  /**
+   * O estado do plano numa linha por fase — o que vai para o `PLAN.md` a cada
+   * fase acrescentada (2026-10-19). Antes ia o checklist COMPLETO, com a
+   * instrução inteira de todas as fases, a cada acréscimo: o arquivo crescia ao
+   * quadrado (129 KB e 845 linhas na atividade da versão, com 8 acréscimos).
+   */
+  private checklistCurto(a: Atividade): string {
+    const marca = (f: Fase): string => (f.estado === 'ok' ? 'x' : f.estado === 'em-curso' ? '~' : ' ')
+    return a.fases
+      .map((f) => `${f.numero}. [${marca(f)}] ${f.nome}${f.repositorio ? ` · \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}`)
+      .join('\n')
+  }
+
   /** Uma fase que já rodou (passou, está rodando, ou falhou e deixou evidência) — o que não pode ser mexido. */
   private jaRodou(f: Fase): boolean {
     return f.estado !== 'pendente' || f.tentativa > 1 || !!f.evidencia
@@ -1806,7 +1841,7 @@ export class AtividadeService {
       : ''
     this.apendar(
       a,
-      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n${secaoRevisao}\n${lista}\n\n**Checklist completo agora** (na ordem de execução; os números são identidade, não posição):\n\n${this.checklist(a)}\n`,
+      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n${secaoRevisao}\n${lista}\n\n**O plano agora** (na ordem de execução; os números são identidade, não posição — a instrução de cada fase está na seção em que ela entrou):\n\n${this.checklistCurto(a)}\n`,
       ARQUIVO_PLANO
     )
     const numeros = novas.map((f) => f.numero).join(', ')
@@ -2094,6 +2129,21 @@ export class AtividadeService {
   }
 
   /** Soma o custo da sessão que rodou a fase (executor OU review — ver `custoFasesUsd`) — a atividade acumula o próprio total das FASES. */
+  /**
+   * Custo ao vivo (2026-10-19): a estimativa do total enquanto a atividade
+   * roda — fases fechadas + fases em curso + condução até agora. A tela mostra
+   * isto com "≈" até o concluir gravar o número de verdade.
+   */
+  gravarCustoAoVivo(usd: number): void {
+    const a = this.obterAtiva()
+    if (!a || !Number.isFinite(usd)) return
+    const arredondado = Math.round(usd * 100) / 100
+    if (a.custoAoVivoUsd === arredondado) return
+    a.custoAoVivoUsd = arredondado
+    a.custoAoVivoEm = new Date().toISOString()
+    this.salvar(a)
+  }
+
   somarCusto(custoUsd: number): void {
     const a = this.obterAtiva()
     if (!a || custoUsd <= 0) return

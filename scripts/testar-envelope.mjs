@@ -545,6 +545,14 @@ const CASOS = [
     'ps com opcao de ambiente'
   ],
   // O outro lado: as formas comuns, que NAO sao ambiente, continuam liberadas.
+  // Docker (2026-10-19): caminho de DENTRO do contêiner não é chão; a origem do volume, sim.
+  ['docker: -e HOME=/tmp e -v pasta:/app com -w /app libera', bash('docker run --rm -u 1000:1000 -e HOME=/tmp -v /home/jean/projetos/rein/Ctrle7Api:/app -w /app ctrle7-php85-test:latest php artisan test'), 'copia'],
+  ['docker: comando depois da imagem com caminho do contêiner libera', bash('docker run --rm -v /home/jean/app:/srv img cat /etc/hosts'), 'liberar'],
+  ['docker: --mount source dentro da raiz libera', bash('docker run --rm --mount type=bind,source=/home/jean/app,target=/app img ls'), 'copia'],
+  ['docker: montar / estaciona', bash('docker run --rm -v /:/host img ls /host'), 'fora de'],
+  ['docker: --mount source fora da raiz estaciona', bash('docker run --rm --mount type=bind,source=/etc,target=/x img ls'), 'fora de'],
+  ['docker: --env-file fora da raiz estaciona', bash('docker run --rm --env-file /etc/segredo.env img ls'), 'fora de'],
+  ['docker: redirecionar a saída para fora da raiz estaciona', bash('docker run --rm img ls > /etc/x'), 'fora de'],
   ['ps: aux comum libera', bash('ps aux'), 'liberar'],
   ['ps: -ef comum libera (todos os processos, nao ambiente)', bash('ps -ef'), 'liberar']
 ]

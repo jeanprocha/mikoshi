@@ -398,6 +398,70 @@ function indicesDeScriptDeEditor(seg: Segmento): Set<number> {
   return scripts
 }
 
+/** Opções do `docker run`/`exec`/`create` que levam valor no token seguinte (o valor nunca é a imagem). */
+const DOCKER_COM_VALOR = new Set([
+  '-e', '--env', '-v', '--volume', '-w', '--workdir', '-u', '--user', '-p', '--publish', '--name', '--network', '--net',
+  '--mount', '--entrypoint', '-m', '--memory', '--env-file', '--cidfile', '-l', '--label', '--label-file', '-h', '--hostname',
+  '--add-host', '--platform', '--pull', '--restart', '--cpus', '--shm-size', '--tmpfs', '--device', '--ulimit', '--log-driver',
+  '--log-opt', '--security-opt', '--cap-add', '--cap-drop', '--group-add', '--ipc', '--pid', '--dns', '--stop-signal'
+])
+
+/**
+ * Num `docker run`/`exec`/`create` (ou `podman`), o que é caminho DO HOST.
+ * Devolve `null` quando o segmento não é um desses — aí vale a regra geral.
+ *
+ * O resto é caminho de DENTRO do contêiner e não diz nada sobre o chão desta
+ * sessão: o valor de `-e VAR=/tmp`, o `-w /app`, o lado do contêiner de
+ * `-v host:/app` e todo o comando depois da imagem (`php artisan test`). Antes
+ * disto, `-e HOME=/tmp` e `-v $PWD:/app` estacionavam como "fora da pasta" — três
+ * tentativas perdidas numa fase da Api do C7 (2026-10-18). Continua conferido o
+ * que toca o host: a origem de `-v`/`--volume`, o `source=` de `--mount`, o
+ * `--env-file`, o `--cidfile` e o `--label-file`; montar `/` segue estacionando.
+ */
+function caminhosDoHostNoDocker(seg: Segmento): string[] | null {
+  if (!/(^|\/)(docker|podman)$/.test(seg.nome)) return null
+  const sub = seg.argumentos[0]
+  if (sub !== 'run' && sub !== 'exec' && sub !== 'create') return null
+  const host: string[] = []
+  const args = seg.argumentos
+  for (let i = 1; i < args.length; i++) {
+    let op = args[i]
+    let valor: string | undefined
+    const eq = op.startsWith('--') ? op.indexOf('=') : -1
+    if (eq > 0) {
+      valor = op.slice(eq + 1)
+      op = op.slice(0, eq)
+    } else if (DOCKER_COM_VALOR.has(op)) {
+      valor = args[++i]
+    } else if (/^-[a-zA-Z]{2,}$/.test(op) && DOCKER_COM_VALOR.has(`-${op.slice(-1)}`)) {
+      // flags juntas, como `-it` ou `-ie`: a última pode pedir valor
+      valor = args[++i]
+      op = `-${op.slice(-1)}`
+    } else if (op.startsWith('-')) {
+      continue
+    } else {
+      // Primeiro argumento que não é opção: a imagem (no `exec`, o contêiner). Daqui em diante é do contêiner.
+      break
+    }
+    if (valor === undefined) continue
+    if (op === '-v' || op === '--volume') {
+      const origem = valor.split(':')[0]
+      if (origem) host.push(origem)
+    } else if (op === '--mount') {
+      for (const parte of valor.split(',')) {
+        const m = /^(source|src)=(.*)$/.exec(parte)
+        if (m && m[2]) host.push(m[2])
+      }
+    } else if (op === '--env-file' || op === '--cidfile' || op === '--label-file') {
+      host.push(valor)
+    }
+  }
+  for (const r of seg.redirecionamentos) {
+    if (r.especie !== 'descritor' && r.alvo) host.push(r.alvo)
+  }
+  return host
+}
+
 /**
  * Os pedaços de um segmento que podem ser CAMINHO.
  *
@@ -412,6 +476,8 @@ function indicesDeScriptDeEditor(seg: Segmento): Set<number> {
  * olhasse.
  */
 export function caminhosDoSegmento(seg: Segmento): string[] {
+  const doContainer = caminhosDoHostNoDocker(seg)
+  if (doContainer) return doContainer
   const achados: string[] = []
   if (/[/\\~]/.test(seg.nome)) achados.push(seg.nome)
   const scripts = indicesDeScriptDeEditor(seg)

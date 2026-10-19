@@ -522,6 +522,21 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       sessaoAtual = sessionId
       enviar({ event: 'sessao', sessionId, modelo: msg.model })
     } else if (msg.type === 'assistant') {
+      // Custo ao vivo (2026-10-19): o uso de cada mensagem vai para a arquiteta,
+      // que estima o custo da fase enquanto ela roda — o total real só chega no
+      // `turno-fim`, e até lá a tela mostrava US$ 0.
+      const uso = msg.message?.usage
+      if (uso) {
+        enviar({
+          event: 'uso',
+          uso: {
+            input_tokens: uso.input_tokens ?? 0,
+            output_tokens: uso.output_tokens ?? 0,
+            cache_creation_input_tokens: uso.cache_creation_input_tokens ?? 0,
+            cache_read_input_tokens: uso.cache_read_input_tokens ?? 0
+          }
+        })
+      }
       for (const bloco of msg.message?.content ?? []) {
         if (bloco.type === 'text' && bloco.text) enviar({ event: 'texto', texto: bloco.text })
         else if (bloco.type === 'tool_use') {

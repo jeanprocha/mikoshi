@@ -247,6 +247,22 @@ Os eventos `pulso` mostraram 0 por 3h20, e o total apareceu aos saltos.
 - **Os retoques:** os dois `REGRAS-NEGOCIO-*.md` que sobraram no Web (já fundidos) foram apagados, e o `.gitignore` da Api e o `.husky/pre-commit` do Web deixaram de citar arquivos que saíram.
 - **Onde ficou a lista de mudanças:** `~/ia-completa-2026-10-19/revisao-skills/` na VPS.
 
+**Segunda leva (2026-10-19), os pontos 1, 2, 3, 4, 11, 13 e 14:**
+- **1 e 2** (metodologia, item 1):
+  - abrir a atividade cedo e fazer o discovery dentro dela, à vista na tela;
+  - o discovery confere o ambiente (o comando de teste, os hooks de commit, as versões contra as desta máquina);
+  - a SPEC segue o formato do `padrao-spec-plan`.
+  - Com o `gate-spec`, os gaps e o discovery vão para o ok da SPEC.
+- **3:** a fase acrescentada leva para o `PLAN.md` só ela e o plano em uma linha por fase. Antes ia o checklist completo, com todas as instruções, a cada acréscimo.
+- **4:** investigado, sem mudança de código. O review de fundo só pula a fase cujo diff sai igual ao anterior ("sem mudança"). Na rodada 1 isso aconteceu por dois bugs já corrigidos: o exclude `.IA/` sem âncora e o diff sem arquivos novos.
+- **11:**
+  - o executor manda o uso de cada mensagem;
+  - a Arquiteta grava `custoAoVivoUsd` no `atividade.json` (fases fechadas, fases em curso e condução), quando o valor muda 10 centavos ou a cada 15 s;
+  - a plataforma mostra o valor com "≈" enquanto a atividade roda.
+- **13:** num `docker run`/`exec`/`create`, o envelope confere só os caminhos do host (a origem de `-v`, o `source=` de `--mount`, o `--env-file` e os redirecionamentos). `-e VAR=/tmp`, `-w /app` e o comando depois da imagem não estacionam mais.
+- **14:** a evidência acima de 200 caracteres não é recusada. O texto inteiro vai para o `evidencia-fase<N>.txt`, e o veredito fica com o começo e o nome do arquivo.
+- **Testes:** multi-repo 145/145 (seções 13 e 14 novas), envelope 173/173, plataforma 125/125, suíte da v1 65/65.
+
 ### Fase 6: refazer a atividade da versão e comparar (§6)
 - Um relatório curto lado a lado, e a sua decisão de seguir para os outros projetos.
 

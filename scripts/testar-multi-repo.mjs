@@ -556,6 +556,56 @@ try {
       }
     }
 
+    console.log('(13) evidência longa vai para arquivo; o PLAN.md não repete as instruções a cada fase acrescentada')
+    {
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Evidência', objetivo: 'evidência longa e plano curto', branch: 'feat/evid' })
+        const INSTR = 'teste seco: INSTRUCAO-UNICA-DA-FASE-1 que não pode se repetir no plano'
+        await L.chamar('definir_fases', { fases: [{ ...fase('na api', 'api'), instrucao: INSTR }], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+        await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        const longa = 'saída longa do teste: ' + 'linha de saída com detalhe; '.repeat(20) + 'FIM-DA-EVIDENCIA'
+        const r = await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: longa, achados: 'nada' })
+        const pasta = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        const f1 = L.atividade().fases[0]
+        ok('evidência longa: a fase passa, sem recusa', f1.estado === 'ok', r.slice(0, 300))
+        ok('evidência longa: o veredito fica curto e cita o arquivo', f1.evidencia.length <= 200 && f1.evidencia.endsWith('— ver evidencia-fase1.txt'), f1.evidencia)
+        ok('evidência longa: o texto inteiro está no arquivo', readFileSync(join(pasta, 'evidencia-fase1.txt'), 'utf8').includes('FIM-DA-EVIDENCIA'))
+        for (const n of [2, 3]) {
+          await L.chamar('acrescentar_fase', { fases: [{ ...fase(`extra ${n}`, 'web'), instrucao: `teste seco: extra ${n}` }], motivo: 'teste seco: o mesmo objetivo, acrescentado para medir o PLAN.md', ...(n === 3 ? { revisao: 'o objetivo continua o mesmo: é teste seco, a fase extra só mede o PLAN.md' } : {}) })
+        }
+        const plano = readFileSync(join(pasta, 'PLAN.md'), 'utf8')
+        ok('PLAN.md: a instrução da fase 1 aparece uma vez só', plano.split('INSTRUCAO-UNICA-DA-FASE-1').length === 2, String(plano.split('INSTRUCAO-UNICA-DA-FASE-1').length - 1))
+        ok('PLAN.md: cada acréscimo traz o plano em uma linha por fase', /\*\*O plano agora\*\*[\s\S]*1\. \[x\] na api · `api`/.test(plano) && plano.includes('3. [ ] extra 3 · `web`'), plano.slice(-400))
+      } finally {
+        L.limpar()
+      }
+    }
+
+    console.log('(14) custo ao vivo: a estimativa entra no atividade.json enquanto a fase roda')
+    {
+      const L = montar()
+      try {
+        // Um executor que manda uso no meio da fase e só depois fecha o turno.
+        writeFileSync(
+          join(L.lab, 'base', 'ponte-trabalho.mjs'),
+          "process.stdin.on('data', () => {}).on('end', () => {\n  console.log(JSON.stringify({ event: 'uso', uso: { input_tokens: 2000000, output_tokens: 100000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }))\n  setTimeout(() => console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', custoUsd: 1.5, resultado: 'feito' })), 400)\n})\n",
+          'utf8'
+        )
+        await L.chamar('iniciar_atividade', { titulo: 'Custo', objetivo: 'o custo aparece enquanto a fase roda', branch: 'feat/custo' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+        const a = L.atividade()
+        ok('custo ao vivo: a estimativa da fase em curso foi gravada', typeof a.custoAoVivoUsd === 'number' && a.custoAoVivoUsd > 0 && !!a.custoAoVivoEm, JSON.stringify({ vivo: a.custoAoVivoUsd, fases: a.custoFasesUsd }))
+        ok('custo ao vivo: o custo real da fase entra ao fim dela', a.custoFasesUsd === 1.5, String(a.custoFasesUsd))
+      } finally {
+        L.limpar()
+      }
+    }
+
     console.log('(11) hook post-checkout que sai com erro (o CaptainHook do Ctrle7Api, 2026-10-18)')
     {
       const hook = (pasta, corpo) => {

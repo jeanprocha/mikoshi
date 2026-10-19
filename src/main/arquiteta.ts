@@ -901,6 +901,15 @@ export function perguntaRepetida(
  * para o JSONL da arquiteta sem tradução, para o espelho continuar mostrando
  * a mesma coisa de antes.
  */
+/**
+ * Custo ao vivo (2026-10-19): por sessão da arquiteta, a estimativa de cada
+ * execução em curso (fase, revisor) e quem grava o total no `atividade.json`.
+ * Antes, a tela ficava em US$ 0 até cada sessão terminar: o custo de uma fase
+ * só chega no fim dela, e o da condução só no concluir.
+ */
+const CUSTO_AO_VIVO = new WeakMap<OpcoesArquiteta, { emCurso: Map<number, number>; atualizar: () => void }>()
+let contadorDeExecucoes = 0
+
 function rodarExecutor(
   opts: OpcoesArquiteta,
   pedido: string,
@@ -978,9 +987,13 @@ function rodarExecutor(
 
     let finalizado = false
     let sessionId = sessaoAnterior ?? null
+    // Custo ao vivo (2026-10-19): o uso acumulado DESTA execução, para a estimativa.
+    const idExecucao = ++contadorDeExecucoes
+    const usoDaExecucao = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
     const finalizar = (fn: () => void): void => {
       if (finalizado) return
       finalizado = true
+      CUSTO_AO_VIVO.get(opts)?.emCurso.delete(idExecucao)
       fn()
     }
 
@@ -1044,7 +1057,18 @@ function rodarExecutor(
         if (typeof msg.sessionId === 'string') sessionId = msg.sessionId
         return
       }
+      if (msg.event === 'uso') {
+        // Custo ao vivo (2026-10-19): soma o uso desta execução e atualiza a
+        // estimativa dela; NÃO repassado ao JSONL (seria um evento por mensagem).
+        const u = (msg.uso ?? {}) as Record<string, number>
+        for (const k of Object.keys(usoDaExecucao) as Array<keyof typeof usoDaExecucao>) usoDaExecucao[k] += Number(u[k] ?? 0)
+        const vivo = CUSTO_AO_VIVO.get(opts)
+        vivo?.emCurso.set(idExecucao, estimarCustoUsd(modelo, usoDaExecucao))
+        vivo?.atualizar()
+        return
+      }
       if (msg.event === 'turno-fim') {
+        CUSTO_AO_VIVO.get(opts)?.emCurso.delete(idExecucao)
         const sid = typeof msg.sessionId === 'string' ? msg.sessionId : sessionId
         // Renomeado ao atravessar: `turno-fim` é o evento que faz quem lê o
         // JSONL dar a sessão por encerrada. O turno que acabou foi o do
@@ -3027,6 +3051,28 @@ export function criarFerramentasArquiteta(
     antesDeArquivar: opts.copiarSessaoParaAtividade
   })
 
+  // Custo ao vivo (2026-10-19): no máximo a cada 15 s, grava no atividade.json
+  // fases fechadas + estimativa das execuções em curso + condução até agora.
+  // Chamado a cada mensagem de uso de um executor e a cada retorno de ferramenta.
+  const emCursoAoVivo = new Map<number, number>()
+  let ultimoCustoAoVivo = { em: 0, usd: -1 }
+  const atualizarCustoAoVivo = (): void => {
+    try {
+      const a = atividades.obterAtiva()
+      if (!a) return
+      const emCurso = [...emCursoAoVivo.values()].reduce((s, v) => s + v, 0)
+      const usd = (a.custoFasesUsd ?? 0) + emCurso + (opts.custoDaConducaoUsd?.() ?? 0)
+      const agora = Date.now()
+      // Grava quando mudou de verdade (10 centavos) ou a cada 15 s — não a cada mensagem.
+      if (Math.abs(usd - ultimoCustoAoVivo.usd) < 0.1 && agora - ultimoCustoAoVivo.em < 15_000) return
+      ultimoCustoAoVivo = { em: agora, usd }
+      atividades.gravarCustoAoVivo(usd)
+    } catch {
+      // Estimativa é extra: nunca derruba ferramenta nem fase.
+    }
+  }
+  CUSTO_AO_VIVO.set(opts, { emCurso: emCursoAoVivo, atualizar: atualizarCustoAoVivo })
+
   // G.25 §7 (R4c) — o revisor de fase em segundo plano: vive no fecho desta
   // função, então dura o processo da arquiteta inteiro (mesma vida de
   // `situacionaisEnviados`, abaixo) — uma fila serial por sessão da
@@ -3053,6 +3099,7 @@ export function criarFerramentasArquiteta(
    * é garantir que a décima sétima nasça sem ela.
    */
   function entregar<R extends { content: Array<{ type: 'text'; text: string }> }>(r: R): R {
+    atualizarCustoAoVivo()
     let recado: string | null = null
     try {
       recado = opts.recadoPendente?.() ?? null
@@ -5254,6 +5301,17 @@ ${saida.value.resultado}`
             )
         },
         async ({ numero, resultado, evidencia, achados, ja_existia }) => {
+          // 2026-10-19: evidência acima do teto não é mais recusada — três
+          // recusas seguidas numa fase custaram turnos inteiros na atividade da
+          // versão. O texto inteiro vai para `evidencia-fase<N>.txt` e o veredito
+          // fica com o começo e o nome do arquivo.
+          if (typeof evidencia === 'string' && evidencia.trim().length > LIMITE_VEREDITO_FASE) {
+            const guardada = atividades.anexarEvidenciaEmArquivo(numero, evidencia)
+            if (guardada.ok) {
+              const sufixo = ` — ver ${guardada.caminho}`
+              evidencia = `${truncarNaFrase(evidencia.trim().replace(/\s+/g, ' '), LIMITE_VEREDITO_FASE - sufixo.length - 1)}${sufixo}`
+            }
+          }
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problema = validarTetos(
             { evidencia },
