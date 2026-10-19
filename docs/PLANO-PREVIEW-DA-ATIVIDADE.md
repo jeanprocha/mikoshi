@@ -115,6 +115,16 @@ Se o preview não subir, o cartão diz o motivo em uma linha e segue sem ele. Nu
 - Provado na VPS com o comando real: subiu em 19 s com o `vendor` em cache, caiu em 2 s e não sobrou nada.
 - Falta configurar o `preview.json` do REIN, de propósito: sem a rota da fase 3, o link daria 404. Ele entra na prova (fase 4), com `npm run preview:atividade`, depois que a `feature/preview-da-atividade` do Ctrle7Web chegar à homolog.
 
+**O que a fase 3 entregou (2026-10-19), em `mikoshi-web` `23b5176`:**
+- A rota `/preview/<slug>/…` lê o `preview.json` da atividade e só serve se o processo estiver vivo; sem isso, 404. Ela:
+  - tira o caminho da frente;
+  - faz proxy das rotas com `porta`, mandando o `X-Forwarded-Host`;
+  - serve as rotas com `pasta`, com volta ao `index.html` e travada dentro do build.
+- Sem a chave, como as outras leituras: a proteção é o túnel. O `POST /api/atividades/<slug>/preview/derrubar` pede a chave.
+- O cartão do merge ganha **Abrir o preview** (link relativo, numa aba nova) e **Derrubar preview**.
+- De passagem: o cartão só mostrava o que vinha depois da lista quando havia "Fica de fora", então o roteiro sumia.
+- Provado de ponta a ponta na VPS: preview de verdade, plataforma real, túnel do PC. Entrou logado, a Api passou pelo caminho, `/configuracoes` abriu direto e o bloco Sobre da branch apareceu. Derrubado, não sobrou nada.
+
 Implantação como sempre: backup, cópia e md5 da ponte; `scripts/implantar.sh` da plataforma; commit do comando na homolog do Ctrle7Web.
 
 ## 5. Perguntas que só o Jean responde
