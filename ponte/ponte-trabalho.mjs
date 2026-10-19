@@ -230,6 +230,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     protegerIA = Array.isArray(msg.protegerIA) ? msg.protegerIA.filter((x) => typeof x === 'string') : null
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
     adrsExistentes = Array.isArray(msg.adrsExistentes) ? msg.adrsExistentes.filter((x) => typeof x === 'string') : null
+    // O observador do `observar_projeto`: quantas ferramentas a sessão usa ao todo.
+    limiteDeFerramentas = Number.isInteger(msg.limiteDeFerramentas) && msg.limiteDeFerramentas > 0 ? msg.limiteDeFerramentas : null
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -310,6 +312,14 @@ let protegerIA = null
 let adrsExistentes = null
 
 /**
+ * O teto de ferramentas da sessão — só o observador do `observar_projeto`
+ * (2026-10-19): a lista da Arquiteta (até 10) mais até 10 leituras de pista.
+ * Passado o teto, a chamada é negada e ele responde com o que já tem.
+ */
+let limiteDeFerramentas = null
+let ferramentasUsadas = 0
+
+/**
  * A branch atual do repositório em `cwd` — só quando o comando TEM CARA de
  * `git push`/`git merge` (G8.8.8b, `avaliarGitPush`/`ehGitMerge` em
  * envelope.ts). Rodar `git rev-parse` a cada chamada de ferramenta seria
@@ -369,6 +379,16 @@ function hookDoEnvelope() {
     if (!decidirLocalmente || entrada?.hook_event_name !== 'PreToolUse') return {}
     const toolName = entrada.tool_name
     const input = entrada.tool_input ?? {}
+    if (limiteDeFerramentas && ++ferramentasUsadas > limiteDeFerramentas) {
+      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${limiteDeFerramentas} leituras da observação`, via: 'hook', guardados: 0 })
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: `Teto de ${limiteDeFerramentas} leituras desta observação atingido. Responda agora com o que já tem; o que ficou sem ver vai na resposta como "não verifiquei".`
+        }
+      }
+    }
     // `somenteLeitura: false` DE PROPÓSITO: o hook é para o piso e o chão, que
     // precisam valer também para leitura. A trava "revisão só lê" continua no
     // `canUseTool` — escrita nunca é aprovada sozinha pelo SDK, então ela

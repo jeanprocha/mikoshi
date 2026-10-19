@@ -96,12 +96,12 @@ const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
 const OBSERVAR_TIMEOUT_MS = 60_000
 /**
- * Quantas leituras o `observar_projeto` faz sem atividade aberta antes de
- * recusar. Na terceira rodada da atividade da versão, as primeiras ~12 eram de
- * orientação (CLAUDE.md, ambientes.json, .IA) — o bastante para título e
- * objetivo; dali em diante já era discovery, que acontece dentro da atividade.
+ * Quantas chamadas do `observar_projeto` sem atividade aberta antes de
+ * recusar. Cada chamada é um observador com até 10 comandos e 10 leituras de
+ * pista; a orientação (CLAUDE.md, ambientes.json, .IA) cabe em uma ou duas —
+ * o bastante para título e objetivo. O discovery acontece dentro da atividade.
  */
-const LIMITE_LEITURAS_SEM_ATIVIDADE = 12
+const LIMITE_OBSERVACOES_SEM_ATIVIDADE = 3
 /** Comando de TESTE do projeto (G23 §2) tem tempo maior — suíte real demora. */
 const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
 
@@ -741,6 +741,11 @@ export type OpcoesArquiteta = {
    */
   copiarSessaoParaAtividade?: (pastaAtividade: string) => void
   /**
+   * Quem lê o projeto pelo `observar_projeto` (2026-10-19). Sem isto, a sessão
+   * Sonnet de verdade (`observadorPadrao`); os testes passam um falso.
+   */
+  observador?: ObservadorFn
+  /**
    * G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md §2.5): as ferramentas
    * de conta (Vercel aqui dentro; GitHub/Railway são servidores MCP à parte,
    * montados por `ponte-arquiteta.mjs`) só nascem quando a ficha de acessos
@@ -942,7 +947,23 @@ function rodarExecutor(
    * etiqueta, um parcial de fundo acabando ENQUANTO o final está em curso
    * fecharia o marco errado.
    */
-  extra: { cwd?: string; fase?: number; revisorFundo?: boolean; /** Fase de documentação: a `.IA` fica liberada (docs/PLANO-IA-ENXUTA.md). */ liberarIA?: boolean } = {},
+  extra: {
+    cwd?: string
+    fase?: number
+    revisorFundo?: boolean
+    /** Fase de documentação: a `.IA` fica liberada (docs/PLANO-IA-ENXUTA.md). */
+    liberarIA?: boolean
+    /**
+     * O observador do `observar_projeto` (2026-10-19): os eventos dele vão ao
+     * JSONL etiquetados, e o fim dele NÃO vira `fase-fim` — sem fase, seria
+     * lido como o fim do review final.
+     */
+    observador?: boolean
+    /** Teto de ferramentas da sessão (o observador: lista + pista). */
+    limiteDeFerramentas?: number
+    /** Cada evento do executor, antes de ir ao JSONL — o rastro cru do observador. */
+    aoEvento?: (msg: Record<string, unknown>) => void
+  } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
    * branch da atividade), quando há uma. Vai como argumento posicional NOVO,
@@ -1012,7 +1033,8 @@ function rodarExecutor(
     // de um parcial de fundo com o do review final (os dois sem `fase`).
     const extrasEco = {
       ...(extra.fase ? { fase: extra.fase } : {}),
-      ...(extra.revisorFundo ? { revisorFundo: true } : {})
+      ...(extra.revisorFundo ? { revisorFundo: true } : {}),
+      ...(extra.observador ? { observador: true } : {})
     }
 
     // O LEITOR DE STDOUT VEM ANTES DA ESCRITA NO STDIN, e a ordem é a regra —
@@ -1083,7 +1105,8 @@ function rodarExecutor(
         // EXECUTOR — a arquiteta continua viva e vai colher evidência agora.
         // Deixá-lo passar com o nome original encerraria o `tail` no meio da
         // atividade, que é exatamente o que esta etapa existe para impedir.
-        opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco })
+        // O observador não é fase: o fim dele não vai ao JSONL.
+        if (!extra.observador) opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco })
         finalizar(() =>
           resolvePromise({
             resultado: String(msg.resultado ?? '(sem resumo)'),
@@ -1093,6 +1116,7 @@ function rodarExecutor(
         )
         return
       }
+      extra.aoEvento?.(msg)
       opts.emitir(Object.keys(extrasEco).length ? { ...msg, ...extrasEco } : msg)
     })
 
@@ -1105,6 +1129,7 @@ function rodarExecutor(
         systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
+        ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
         ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
         // docs/PLANO-IA-ENXUTA.md: a .IA é base de conhecimento — fase comum não escreve nela.
@@ -1157,6 +1182,114 @@ function executarBruto(
  */
 function observar(pasta: string, comando: string, timeoutMs: number = OBSERVAR_TIMEOUT_MS): Promise<string> {
   return executarBruto(pasta, comando, timeoutMs).then((r) => r.saida)
+}
+
+// ------------------------------------------------------------------ o observador do observar_projeto
+// Regra do Jean (2026-10-19): a Arquiteta decide; quem executa é subagente,
+// com só o contexto do que precisa. Na terceira rodada da atividade da versão,
+// o discovery foram 66 leituras uma a uma, cada uma uma volta ao Opus com a
+// conversa engordando (124 KB de saída) — 361 s de modelo para 2 s de comando.
+// Agora cada `observar_projeto` abre um observador Sonnet só leitura: ele roda
+// a lista, segue a pista e devolve só o destilado; o cru vai para o disco.
+
+export type LeituraDoObservador = { ferramenta: string; entrada: string; saida: string; erro: boolean }
+export type ObservadorFn = (args: {
+  objetivo: string
+  comandos: string[]
+  cwd: string
+  limite: number
+  comandosDeTeste: readonly string[]
+}) => Promise<{ resultado: string; custoUsd: number; leituras: LeituraDoObservador[] }>
+
+/** Até quantos comandos a Arquiteta manda por chamada, e quantas leituras de pista o observador faz além deles. */
+const COMANDOS_POR_OBSERVACAO = 10
+const LEITURAS_DE_PISTA = 10
+const MODELO_DO_OBSERVADOR = 'claude-sonnet-5'
+
+const CONTRATO_DO_OBSERVADOR = `Você é o observador da Arquiteta da Mikoshi. Você lê o projeto por ela e devolve SÓ o que ela precisa para o objetivo que mandou — ela não vê o que você leu, só a sua resposta.
+
+Regras:
+- Só leitura. O envelope recusa qualquer escrita, e você não tenta contornar.
+- Rode primeiro os comandos da lista, exatamente como estão, um por um (Bash).
+- Se o objetivo pedir, siga a pista: abra o trecho que o grep achou, leia a função citada (Read, Grep, Glob, ou um comando de leitura). No máximo ${LEITURAS_DE_PISTA} leituras além da lista. Não leia o repositório inteiro.
+- Não opine sobre o que fazer nem proponha plano: quem decide é a Arquiteta.
+
+Responda em até 3.000 caracteres, neste formato:
+**Resposta:** o que o objetivo pergunta, direto.
+**Evidência:** trechos LITERAIS — \`arquivo:linha\` seguido da linha copiada, ou o comando e a parte da saída que importa. Nunca parafraseie dentro da evidência.
+**Testes:** para cada comando de teste, o código de saída e, se falhou, as linhas da falha. (Omita se não houve teste.)
+**Não verifiquei:** o que ficou de fora e por quê. (Omita se nada.)`
+
+function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string): string {
+  return `**Objetivo:** ${objetivo.trim()}\n\n**Pasta:** \`${cwd}\`\n\n**Comandos, nesta ordem:**\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}`
+}
+
+/** A sessão Sonnet de verdade: só leitura, com teto de ferramentas, e cada leitura colhida crua dos eventos. */
+function observadorPadrao(opts: OpcoesArquiteta): ObservadorFn {
+  return async ({ objetivo, comandos, cwd, limite, comandosDeTeste }) => {
+    const leituras: LeituraDoObservador[] = []
+    const abertas = new Map<string, LeituraDoObservador>()
+    const aoEvento = (msg: Record<string, unknown>): void => {
+      if (msg.event === 'ferramenta-inicio' && typeof msg.toolUseId === 'string') {
+        const entrada = (msg.input ?? {}) as Record<string, unknown>
+        const l: LeituraDoObservador = {
+          ferramenta: String(msg.nome ?? '?'),
+          entrada: String(entrada.command ?? entrada.file_path ?? entrada.pattern ?? JSON.stringify(entrada)),
+          saida: '',
+          erro: false
+        }
+        leituras.push(l)
+        abertas.set(msg.toolUseId, l)
+      } else if (msg.event === 'ferramenta-fim' && typeof msg.toolUseId === 'string') {
+        const l = abertas.get(msg.toolUseId)
+        if (l) {
+          l.saida = String(msg.saida ?? '')
+          l.erro = msg.erro === true
+          abertas.delete(msg.toolUseId)
+        }
+      }
+    }
+    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd), CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, limiteDeFerramentas: limite, aoEvento }, undefined, comandosDeTeste)
+    return { resultado: r.resultado, custoUsd: r.custoUsd, leituras }
+  }
+}
+
+/**
+ * Só para os testes: roda a lista crua, sem modelo — o comportamento de antes
+ * do observador. Os testes das travas medem a contagem e o texto, não o Sonnet.
+ */
+export const observadorCru: ObservadorFn = async ({ comandos, cwd, comandosDeTeste }) => {
+  const leituras: LeituraDoObservador[] = []
+  for (const c of comandos) {
+    const ehTeste = ehComandoDeTeste(c, comandosDeTeste)
+    const r = await executarBruto(cwd, c, ehTeste ? OBSERVAR_TESTE_TIMEOUT_MS : OBSERVAR_TIMEOUT_MS)
+    leituras.push({ ferramenta: 'Bash', entrada: c, saida: r.saida, erro: r.codigo !== 0 })
+  }
+  return { resultado: leituras.map((l) => (comandos.length > 1 ? `$ ${l.entrada}\n${l.saida}` : l.saida)).join('\n\n'), custoUsd: 0, leituras }
+}
+
+/**
+ * O rastro cru de uma observação: o que o observador rodou e a saída de cada
+ * leitura (cortada em 4.000 caracteres pelo executor). Na pasta da atividade
+ * (`observacoes/`), ou na das sessões quando ainda não há atividade aberta.
+ */
+function gravarRastroDaObservacao(pasta: string, objetivo: string, comandos: string[], resultado: string, leituras: LeituraDoObservador[], custoUsd: number): string | null {
+  try {
+    mkdirSync(pasta, { recursive: true })
+    const n = readdirSync(pasta).filter((f) => /^\d{3}\.md$/.test(f)).length + 1
+    const arquivo = join(pasta, `${String(n).padStart(3, '0')}.md`)
+    const cru = leituras
+      .map((l, i) => `### ${i + 1}. ${l.ferramenta}: \`${l.entrada.replace(/`/g, "'")}\`${l.erro ? ' (erro)' : ''}\n\n\`\`\`\n${l.saida.replace(/```/g, "'''")}\n\`\`\``)
+      .join('\n\n')
+    writeFileSync(
+      arquivo,
+      `# Observação ${String(n).padStart(3, '0')} — ${new Date().toISOString()}\n\n**Objetivo:** ${objetivo}\n\n**Comandos da Arquiteta:**\n${comandos.map((c) => `- \`${c}\``).join('\n')}\n\n**Custo:** US$ ${custoUsd.toFixed(4)} · ${leituras.length} leitura(s)\n\n## O que o observador respondeu\n\n${resultado}\n\n## Cada leitura, crua\n\n${cru || '_(nenhuma ferramenta usada)_'}\n`,
+      'utf8'
+    )
+    return arquivo
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -3113,12 +3246,12 @@ export function criarFerramentasArquiteta(
   // aberto): ninguém mais espera aquela resposta, então ele cai aqui.
   void varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido).catch(() => {})
 
-  // Discovery dentro da atividade (2026-10-19): leituras do `observar_projeto`
+  // Discovery dentro da atividade (2026-10-19): chamadas do `observar_projeto`
   // desde que não há atividade aberta. Na terceira rodada da atividade da
-  // versão foram 68 em 6 min antes do `iniciar_atividade`, com a regra de
-  // "abrir cedo" já na metodologia — invisível na tela. Volta a zero quando
-  // uma atividade está aberta.
-  let leiturasSemAtividade = 0
+  // versão foram 68 leituras em 6 min antes do `iniciar_atividade`, com a
+  // regra de "abrir cedo" já na metodologia — invisível na tela. Volta a zero
+  // quando uma atividade está aberta.
+  let observacoesSemAtividade = 0
 
   // Custo ao vivo (2026-10-19): no máximo a cada 15 s, grava no atividade.json
   // fases fechadas + estimativa das execuções em curso + condução até agora.
@@ -5190,91 +5323,93 @@ ${saida.value.resultado}`
 
       tool(
         'observar_projeto',
-        'Roda um comando de LEITURA (ou o comando de TESTE do projeto, G23 §2) na pasta do projeto e devolve a saída crua — é como você colhe evidência real (git diff, git status, saída de teste) em vez de confiar no resumo do executor. Só aceita comando de leitura pura ou o comando de teste do projeto; comando que altera algo fora disso é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR — peça a saída dele na evidência da fase, e leia o resultado; esta ferramenta não encadeia comandos (`;`, `&&`, `|`, `bash -c`) e vai recusar.',
+        'Lê o projeto por você, por um OBSERVADOR (subagente Sonnet, só leitura) que volta só o que você precisa saber. Você diz o OBJETIVO (o que precisa saber) e manda de 1 a 10 comandos de leitura (ou o comando de TESTE do projeto, G23 §2) como ponto de partida; o observador roda a lista, segue a pista com até 10 leituras a mais e devolve a resposta com trechos LITERAIS (`arquivo:linha`) e o resultado de cada teste. O cru de tudo o que ele rodou fica em `observacoes/` na pasta da atividade. Junte numa chamada o que serve ao mesmo objetivo — cada chamada é uma sessão. Comando que altera algo é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR. Os comandos não se encadeiam (`;`, `&&`, `|`, `bash -c`): mande separados na lista.',
         {
-          comando: z
+          objetivo: z
             .string()
             .min(1)
-            .describe(
-              'Comando de leitura ou de teste, ex.: "git status --short", "git diff --stat", "cat tests/resultado.txt", "npm test".'
-            ),
+            .describe('O que você precisa saber, numa frase — ex.: "onde a versão da Api é exposta e como é testada", "a fase 3 mexeu só em src/sobre e o teste passou?". É o que o observador responde.'),
+          comandos: z
+            .array(z.string().min(1))
+            .min(1)
+            .max(COMANDOS_POR_OBSERVACAO)
+            .describe(`De 1 a ${COMANDOS_POR_OBSERVACAO} comandos de leitura ou de teste, o ponto de partida, ex.: ["git status --short", "git diff --stat", "grep -rn versao config/", "npm test"].`),
           repositorio: z
             .string()
             .optional()
             .describe(
-              'Num projeto com vários repositórios: em qual deles o comando roda (git, testes e leitura relativos a ele). Sem isto, roda na pasta do projeto, que NÃO é repositório. Projeto de uma pasta só: não informe.'
+              'Num projeto com vários repositórios: em qual deles os comandos rodam (git, testes e leitura relativos a ele). Sem isto, rodam na pasta do projeto, que NÃO é repositório. Projeto de uma pasta só: não informe.'
             )
         },
-        async ({ comando, repositorio }) => {
+        async ({ objetivo, comandos, repositorio }) => {
           const repo = repositorio ? repositorioPorNome(opts.projeto, repositorio) : null
           if (repositorio && !repo) {
             const nomes = (opts.projeto.repositorios ?? []).map((r) => r.nome)
             return erro(nomes.length ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` : 'este projeto tem uma pasta só — não informe "repositorio"')
           }
           const pastaAlvo = repo?.pasta ?? opts.projeto.pasta
-          if (atividades.obterAtiva()) leiturasSemAtividade = 0
-          else if (++leiturasSemAtividade > LIMITE_LEITURAS_SEM_ATIVIDADE) {
+          if (!comandos.length || comandos.length > COMANDOS_POR_OBSERVACAO) {
+            return erro(`Recusado: mande de 1 a ${COMANDOS_POR_OBSERVACAO} comandos por chamada (vieram ${comandos.length}). O que serve a outro objetivo vai em outra chamada.`)
+          }
+          if (atividades.obterAtiva()) observacoesSemAtividade = 0
+          else if (++observacoesSemAtividade > LIMITE_OBSERVACOES_SEM_ATIVIDADE) {
             return erro(
-              `Recusado: já foram ${LIMITE_LEITURAS_SEM_ATIVIDADE} leituras sem atividade aberta. Abra a atividade agora com iniciar_atividade — título e objetivo bastam, a SPEC vem depois — e continue o discovery dentro dela: é o que deixa o Jean ver na tela o que você está lendo. Se o Jean só fez uma pergunta, sem trabalho a fazer, responda com o que já leu.`
+              `Recusado: já foram ${LIMITE_OBSERVACOES_SEM_ATIVIDADE} observações sem atividade aberta. Abra a atividade agora com iniciar_atividade — título e objetivo bastam, a SPEC vem depois — e continue o discovery dentro dela: é o que deixa o Jean ver na tela o que você está lendo. Se o Jean só fez uma pergunta, sem trabalho a fazer, responda com o que já leu.`
             )
           }
-          // G.25 §10 item 3 (rodada 4d): `risco.ts` divide o comando em
-          // "pedaços" em cima de `;`/`|`/`&&`/`||` sem saber o que está entre
-          // aspas — `sed -n '1,15p;55,66p' README.md` e `grep -n "u0300\|\u03"
-          // src/tarefas.js` foram recusados porque o `;` e o `\|` DENTRO das
-          // aspas contaram como encadeamento. `risco.ts` fica intocado de
-          // propósito (é usado em outros lugares, e o `;`/`|` real, fora de
-          // aspas, continua tendo que separar comandos) — só a CLASSIFICAÇÃO
-          // daqui usa a versão com aspas neutralizadas; o comando que RODA
-          // (`observar`, abaixo) é sempre o original, letra por letra.
-          const risco = classificar('Bash', { command: neutralizarConteudoEntreAspas(comando) })
+          // Cada comando passa pela mesma régua de antes, aqui, antes de abrir
+          // sessão: recusa barata, e o observador só recebe o que pode rodar.
+          // G.25 §10 item 3 (rodada 4d): a CLASSIFICAÇÃO usa o comando com o
+          // conteúdo entre aspas neutralizado (`sed -n '1,15p;55,66p'` não é
+          // encadeamento); o que roda é sempre o original.
           const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades, pastaAlvo)
-          const ehTeste = risco.classe !== 'livre' && ehComandoDeTeste(comando, extrasDoAmbiente)
-          if (risco.classe !== 'livre' && !ehTeste) {
-            return erro(
-              `Recusado: "${comando}" não é um comando de leitura pura OU o comando de teste do projeto (${risco.motivo}). observar_projeto é só para colher evidência, não para agir.`
-            )
+          for (const comando of comandos) {
+            const risco = classificar('Bash', { command: neutralizarConteudoEntreAspas(comando) })
+            if (risco.classe !== 'livre' && !ehComandoDeTeste(comando, extrasDoAmbiente)) {
+              return erro(
+                `Recusado: "${comando}" não é um comando de leitura pura OU o comando de teste do projeto (${risco.motivo}). observar_projeto é só para colher evidência, não para agir. Nada da lista rodou.`
+              )
+            }
           }
-          opts.emitir({ event: 'ferramenta-inicio', nome: 'observar_projeto', input: { comando, ...(repo ? { repositorio: repo.nome } : {}) } })
-          const saida = await observar(
-            pastaAlvo,
-            comando,
-            ehTeste ? OBSERVAR_TESTE_TIMEOUT_MS : OBSERVAR_TIMEOUT_MS
-          )
+          opts.emitir({ event: 'ferramenta-inicio', nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}) } })
+          let r: Awaited<ReturnType<ObservadorFn>>
+          try {
+            r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: extrasDoAmbiente })
+          } catch (err) {
+            opts.emitir({ event: 'ferramenta-fim', saida: String(err).slice(0, 400), erro: true })
+            return erro(`O observador não respondeu: ${String(err)}. Tente de novo; se repetir, relate ao Jean.`)
+          }
           // Conta para a trava do veredito (item 6, `Fase.observacoesNaTentativa`):
-          // é ESTA ferramenta que destrava `marcar_fase` com "ok", porque é a
-          // única que devolve evidência crua do projeto.
-          //
-          // Contado mesmo quando o comando falha, de propósito: `npm test`
-          // saindo com código 1 é a evidência mais forte que existe de que a
-          // fase não passou. A trava é contra julgar sem olhar, não contra olhar
-          // e ver algo ruim.
+          // é ESTA ferramenta que destrava `marcar_fase` com "ok". Contado mesmo
+          // quando o teste falha, de propósito: `npm test` saindo com código 1 é
+          // a evidência mais forte de que a fase não passou.
           atividades.registrarObservacao()
-          opts.emitir({ event: 'ferramenta-fim', saida: saida.slice(0, 4000), erro: false })
-          const resultado = texto(saida)
+          const ativa = atividades.obterAtiva()
+          if (ativa) atividades.somarCusto(r.custoUsd)
+          const rastro = gravarRastroDaObservacao(
+            ativa ? join(ativa.pasta, 'observacoes') : join(opts.base, 'sessoes', `observacoes-${opts.projeto.apelido}`),
+            objetivo,
+            comandos,
+            r.resultado,
+            r.leituras,
+            r.custoUsd
+          )
+          opts.emitir({ event: 'ferramenta-fim', saida: r.resultado.slice(0, 4000), erro: false })
+          const resultado = texto(`${r.resultado.trim() || '(o observador não respondeu nada)'}\n\n_(observador ${MODELO_DO_OBSERVADOR}: ${r.leituras.length} leitura(s), US$ ${r.custoUsd.toFixed(2)}${rastro ? `; o cru está em \`${rastro}\`` : ''})_`)
 
           // Situação `arquiteta:consolidacao-pendencia` (item 18): revelada
-          // aqui quando a própria arquiteta checa o git e ele NÃO mostra o que
-          // ela esperava — dois sinais, os dois medidos, nenhum presumido:
-          //
-          //  1. Ela rodou `git status` e ele não voltou nada (`observar`
-          //     devolve o literal "(sem saída)" quando stdout+stderr vêm
-          //     vazios) — "não há o que commitar" na cara.
-          //  2. Ela apontou um caminho explícito (depois de "--") num
-          //     `git status`, e esse caminho é invisível ao git — mesma
-          //     medição que já serve o revisor (`caminhosInvisiveisAoGit`,
-          //     reusada, não duplicada).
-          //
-          // Sem essas duas condições não há sinal: um `cat` ou um `npm test`
-          // não fala de consolidação, e forçar a situação ali seria o
-          // gatilho frágil que o pedido pediu para não inventar.
-          const ehGitStatus = /^git\s+status\b/i.test(comando.trim())
-          let situacao = ehGitStatus && saida === '(sem saída)'
-          if (!situacao && ehGitStatus) {
+          // quando a própria arquiteta checa o git e ele NÃO mostra o que ela
+          // esperava. Medido aqui, pela ponte, sem modelo — a resposta do
+          // observador é destilada e não serve de sinal:
+          //  1. um `git status` da lista volta vazio — "não há o que commitar";
+          //  2. um `git status -- <caminho>` aponta caminho invisível ao git
+          //     (`caminhosInvisiveisAoGit`, a mesma medição do revisor).
+          let situacao = false
+          for (const comando of comandos.filter((c) => /^git\s+status\b/i.test(c.trim()))) {
+            if ((await observar(pastaAlvo, comando)) === '(sem saída)') situacao = true
             const caminhos = caminhosApósDoisTracos(comando)
-            if (caminhos.length) {
-              situacao = (await caminhosInvisiveisAoGit(pastaAlvo, caminhos)).length > 0
-            }
+            if (!situacao && caminhos.length) situacao = (await caminhosInvisiveisAoGit(pastaAlvo, caminhos)).length > 0
+            if (situacao) break
           }
           if (!situacao) return resultado
           const slug = atividades.obterAtiva()?.slug

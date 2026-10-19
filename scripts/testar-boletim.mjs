@@ -72,7 +72,7 @@ const { AtividadeService } = await import(
 // campo a campo e esquecendo `criterios`; `AtividadeService.boletim()`
 // sozinho (o resto deste arquivo) sempre computou certo, então só um teste
 // que passa pela ferramenta de verdade pega esta classe de defeito.
-const { verificarProducaoAoConcluir, criarFerramentasArquiteta } = await import(
+const { verificarProducaoAoConcluir, criarFerramentasArquiteta, observadorCru } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', 'arquiteta', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
 
@@ -476,6 +476,8 @@ function laboratorioComAviso(apelido) {
   writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
   const avisos = []
   const servidor = criarFerramentasArquiteta({
+    // A lista crua, sem o observador Sonnet: estes testes medem as travas e o texto.
+    observador: observadorCru,
     home: base,
     base,
     projeto: { apelido: `teste-boletim-${apelido}`, pasta: base, host: 'local' },
@@ -547,7 +549,7 @@ console.log('\n8. boletim.criterios (G.28 §3 E5 / G.25 §10 item 5) chega até 
 
     async function fecharFaseOkPelaFerramenta(numero) {
       await lab.chamar('executar_fase', { numero, modelo: 'claude-haiku-5' })
-      await lab.chamar('observar_projeto', { comando: 'git status --short' })
+      await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       const r = await lab.chamar('marcar_fase', { numero, resultado: 'ok', evidencia: 'evidência ok', achados: 'nada' })
       if (r.startsWith('Recusado') || r.toLowerCase().includes('não está em curso')) {
         throw new Error(`marcar_fase(${numero}, 'ok') falhou: ${r}`)
@@ -559,7 +561,7 @@ console.log('\n8. boletim.criterios (G.28 §3 E5 / G.25 §10 item 5) chega até 
     // retrabalho não é o que derruba a linha `criterios`.
     await fecharFaseOkPelaFerramenta(1)
     await lab.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
-    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
     await lab.chamar('marcar_fase', { numero: 2, resultado: 'falhou', evidencia: 'ainda não', achados: 'nada' })
     await fecharFaseOkPelaFerramenta(2)
     await fecharFaseOkPelaFerramenta(3)
@@ -601,7 +603,7 @@ console.log('\n9. marcar_fase idempotente (G.25 §10 item 8) — segunda chamada
       fraseParaOJean: 'Plano de uma fase pronto.'
     })
     await lab.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
     const primeira = await lab.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'evidência ok', achados: 'nada' })
     ok(!primeira.startsWith('Recusado') && !primeira.toLowerCase().includes('não está em curso'), `1ª chamada deveria passar, veio "${primeira}"`)
 
@@ -648,11 +650,11 @@ console.log('\n10. marcar_fase com ja_existia (G.25 §10 item 9) — origem grav
     })
 
     await lab.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
     await lab.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'evidência ok', achados: 'nada' })
 
     await lab.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
-    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
     const r2 = await lab.chamar('marcar_fase', {
       numero: 2,
       resultado: 'ok',

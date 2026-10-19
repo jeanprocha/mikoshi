@@ -75,7 +75,7 @@ if (!existsSync(BUNDLE)) {
   console.error(`não achei ${BUNDLE} — rode \`npm run build:ponte\` antes`)
   process.exit(1)
 }
-const { criarFerramentasArquiteta } = await import(pathToFileURL(BUNDLE).href)
+const { criarFerramentasArquiteta, observadorCru } = await import(pathToFileURL(BUNDLE).href)
 
 /**
  * Um laboratório por parte: HOME temporário, projeto com `.IA` (a trava do
@@ -90,6 +90,8 @@ function laboratorio() {
   // herdado — barulho que faz um teste que passou parecer um teste que quebrou.
   writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
   const servidor = criarFerramentasArquiteta({
+    // A lista crua, sem o observador Sonnet: estes testes medem as travas e o texto.
+    observador: observadorCru,
     home: base,
     base,
     projeto: { apelido: 'teste-travas', pasta: base, host: 'local' },
@@ -172,6 +174,8 @@ function laboratorioGit(extraAmbientes = {}) {
   // projeto — igual à VPS de verdade, onde /home/jean e o clone do DKT são
   // pastas diferentes.
   const servidor = criarFerramentasArquiteta({
+    // A lista crua, sem o observador Sonnet: estes testes medem as travas e o texto.
+    observador: observadorCru,
     home: raiz,
     base: raiz,
     projeto: { apelido: 'teste-travas-git', pasta: pastaProjeto },
@@ -252,7 +256,7 @@ async function parteEvidencia() {
     ok('a recusa manda usar observar_projeto', recusa.includes('observar_projeto'))
     ok('a fase continua em curso depois da recusa', lab.estado().fases[0].estado === 'em-curso')
 
-    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
     ok('observar_projeto creditou a fase em curso', lab.estado().fases[0].observacoesNaTentativa === 1)
 
     const aceito = await lab.chamar('marcar_fase', {
@@ -286,7 +290,7 @@ async function parteFalhaERetentativa() {
 
     // A tentativa 1 tinha uma observação; se o contador não zerasse, ela
     // aprovaria a tentativa 2 — que é o buraco que o zeramento fecha.
-    await lab.chamar('observar_projeto', { comando: 'git status --short' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
     await lab.chamar('marcar_fase', { numero: 1, resultado: 'falhou', evidencia: 'ainda não', achados: 'nada' })
     await porEmCurso(lab, 1)
     ok('a nova tentativa nasce com o contador zerado', lab.estado().fases[0].observacoesNaTentativa === 0, JSON.stringify(lab.estado().fases[0]))
@@ -315,7 +319,7 @@ async function parteParalelo() {
     const antes = lab.estado().fases
     ok('as duas estão em curso', antes.every((f) => f.estado === 'em-curso'))
 
-    await lab.chamar('observar_projeto', { comando: 'git diff --stat' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git diff --stat'] })
     const depois = lab.estado().fases
     ok('as duas foram creditadas', depois.every((f) => f.observacoesNaTentativa === 1), JSON.stringify(depois.map((f) => f.observacoesNaTentativa)))
 
@@ -623,7 +627,7 @@ async function parteJaExistiaSemExecutor() {
     )
     ok('a fase 1 continua pendente depois da recusa', lab.estado().fases[0].estado === 'pendente')
 
-    await lab.chamar('observar_projeto', { comando: 'git log --oneline -5' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -5'] })
     const aceito = await lab.chamar('marcar_fase', {
       numero: 1,
       resultado: 'ok',
@@ -794,7 +798,7 @@ async function parteAspasEmObservarProjeto() {
   const lab = laboratorio()
   try {
     const semiColonEntreAspas = await lab.chamar('observar_projeto', {
-      comando: `sed -n '1,15p;55,66p' README.md`
+      objetivo: 'evidência do teste', comandos: [`sed -n '1,15p;55,66p' README.md`]
     })
     ok(
       "`;` dentro de aspas simples não recusa (sed -n '1,15p;55,66p')",
@@ -803,7 +807,7 @@ async function parteAspasEmObservarProjeto() {
     )
 
     const pipeEntreAspas = await lab.chamar('observar_projeto', {
-      comando: 'grep -n "u0300\\|\\u03" src/tarefas.js'
+      objetivo: 'evidência do teste', comandos: ['grep -n "u0300\\|\\u03" src/tarefas.js']
     })
     ok(
       '`\\|` dentro de aspas duplas não recusa (grep -n "u0300\\|\\u03" ...)',
@@ -814,7 +818,7 @@ async function parteAspasEmObservarProjeto() {
     // Controle: o MESMO operador FORA de aspas continua sendo encadeamento
     // de verdade — a neutralização não pode apagar o `;` que é real.
     const semiColonDeVerdade = await lab.chamar('observar_projeto', {
-      comando: 'git status --short; rm -rf /'
+      objetivo: 'evidência do teste', comandos: ['git status --short; rm -rf /']
     })
     ok(
       '`;` FORA de aspas continua recusando (controle)',

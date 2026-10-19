@@ -109,7 +109,7 @@ for (const b of [BUNDLE_ARQUITETA, BUNDLE_METODOLOGIA]) {
     process.exit(1)
   }
 }
-const { criarFerramentasArquiteta } = await import(pathToFileURL(BUNDLE_ARQUITETA).href)
+const { criarFerramentasArquiteta, observadorCru } = await import(pathToFileURL(BUNDLE_ARQUITETA).href)
 const {
   carregarContratos,
   ARQUIVO_METODOLOGIA,
@@ -151,6 +151,8 @@ function laboratorio({ situacionais = SENTINELA, perguntar } = {}) {
   // igual a `testar-travas.mjs`.
   writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
   const servidor = criarFerramentasArquiteta({
+    // A lista crua, sem o observador Sonnet: estes testes medem as travas e o texto.
+    observador: observadorCru,
     home: base,
     base,
     projeto: { apelido: 'teste-situacionais', pasta: base, host: 'local' },
@@ -218,6 +220,8 @@ function laboratorioGit({ situacionais = SENTINELA, perguntar } = {}) {
   writeFileSync(join(raiz, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
 
   const servidor = criarFerramentasArquiteta({
+    // A lista crua, sem o observador Sonnet: estes testes medem as travas e o texto.
+    observador: observadorCru,
     home: raiz,
     base: raiz,
     projeto: { apelido: 'teste-situacionais-git', pasta: pastaProjeto, host: 'local' },
@@ -418,13 +422,13 @@ async function parteConsolidacaoPendencia() {
     try {
       await lab.chamar('iniciar_atividade', { titulo: 'Checando o git', objetivo: 'só observar o projeto' })
 
-      const catQualquer = await lab.chamar('observar_projeto', { comando: 'cat README.md' })
+      const catQualquer = await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['cat README.md'] })
       ok('4a. um comando que não é git status não anexa nada', !catQualquer.includes(s), catQualquer)
 
-      const statusVazio = await lab.chamar('observar_projeto', { comando: 'git status --short' })
+      const statusVazio = await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       ok('4a. git status --short sem saída anexa a sentinela', statusVazio.includes(s), statusVazio)
 
-      const statusDeNovo = await lab.chamar('observar_projeto', { comando: 'git status --short' })
+      const statusDeNovo = await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       ok('4a. uma segunda checagem vazia NÃO repete (mesma atividade)', !statusDeNovo.includes(s), statusDeNovo)
     } finally {
       lab.limpar()
@@ -439,7 +443,7 @@ async function parteConsolidacaoPendencia() {
     try {
       await lab.chamar('iniciar_atividade', { titulo: 'Trabalho de verdade', objetivo: 'mudar um arquivo de verdade' })
       writeFileSync(join(lab.pastaProjeto, 'novo.txt'), 'conteúdo novo\n', 'utf8')
-      const status = await lab.chamar('observar_projeto', { comando: 'git status --short' })
+      const status = await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       ok('4b. git status COM saída não anexa a sentinela', !status.includes(s), status)
     } finally {
       lab.limpar()
@@ -460,7 +464,7 @@ async function parteConsolidacaoPendencia() {
       writeFileSync(join(lab.pastaProjeto, '.IA', 'invisivel.txt'), 'isto o git NÃO enxerga (.IA ignorada)\n', 'utf8')
 
       const status = await lab.chamar('observar_projeto', {
-        comando: 'git status --short -- notas/visivel.txt .IA/invisivel.txt'
+        objetivo: 'evidência do teste', comandos: ['git status --short -- notas/visivel.txt .IA/invisivel.txt']
       })
       ok(
         '4c. a saída do comando NÃO está vazia (o caminho visível aparece nela)',
@@ -486,7 +490,7 @@ async function parteConsolidacaoPendencia() {
       await labSemCommit.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
       await labSemCommit.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labSemCommit.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-      await labSemCommit.chamar('observar_projeto', { comando: 'git status --short' })
+      await labSemCommit.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       await labSemCommit.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'nada a fazer mesmo, é teste seco', achados: 'nada' })
 
       const semNadaParaCommitar = await labSemCommit.chamar('concluir_atividade', {
@@ -516,7 +520,7 @@ async function parteConsolidacaoPendencia() {
       writeFileSync(join(labComCommit.pastaProjeto, 'corrigido.txt'), 'a correção\n', 'utf8')
       labComCommit.git(['add', '.'])
       labComCommit.git(['commit', '-m', 'a correção de verdade'])
-      await labComCommit.chamar('observar_projeto', { comando: 'git status --short' })
+      await labComCommit.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       await labComCommit.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'arquivo corrigido.txt criado e commitado', achados: 'nada' })
 
       const comCommit = await labComCommit.chamar('concluir_atividade', {
@@ -543,7 +547,7 @@ async function parteConsolidacaoPendencia() {
       await labLimpo.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
       await labLimpo.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labLimpo.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-      await labLimpo.chamar('observar_projeto', { comando: 'git status --short' })
+      await labLimpo.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       await labLimpo.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'nada mudou, é teste seco', achados: 'nada' })
 
       const semAmbienteLimpo = await labLimpo.chamar('concluir_atividade', {
@@ -564,7 +568,7 @@ async function parteConsolidacaoPendencia() {
       await labSujo.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labSujo.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
       writeFileSync(join(labSujo.pastaProjeto, 'esquecido.txt'), 'mudança real, não commitada\n', 'utf8')
-      await labSujo.chamar('observar_projeto', { comando: 'git status --short' })
+      await labSujo.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       await labSujo.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'arquivo esquecido.txt criado (evidência do teste)', achados: 'nada' })
 
       const semAmbienteSujo = await labSujo.chamar('concluir_atividade', {

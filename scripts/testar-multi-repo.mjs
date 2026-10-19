@@ -192,14 +192,14 @@ try {
       ok('executar_fase: recebe a base do repositório', existsSync(marca) && readFileSync(marca, 'utf8').endsWith('|homolog'))
       if (temSh) ok('executar_fase: o teste da fase roda no repositório, com o comando do ambientes.json dele', r1.includes(`teste rodou em ${lista[0].pasta}`), r1.slice(0, 600))
 
-      const obsWeb = await chamar('observar_projeto', { comando: 'git status --short', repositorio: 'web' })
+      const obsWeb = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'web' })
       ok('observar_projeto: roda git dentro do repositório pedido', !obsWeb.toLowerCase().includes('not a git repository'), obsWeb)
-      const obsTeste = await chamar('observar_projeto', { comando: 'node conferir.mjs --so-da-api', repositorio: 'api' })
+      const obsTeste = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['node conferir.mjs --so-da-api'], repositorio: 'api' })
       if (temSh) ok('observar_projeto: aceita o comando de teste do ambientes.json do repositório', obsTeste.includes(`teste rodou em ${lista[0].pasta}`), obsTeste)
-      const obsNaoAceito = await chamar('observar_projeto', { comando: 'node conferir.mjs --so-da-api', repositorio: 'web' })
+      const obsNaoAceito = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['node conferir.mjs --so-da-api'], repositorio: 'web' })
       ok('observar_projeto: o comando de teste de um repositório não vale no outro', obsNaoAceito.startsWith('Recusado'), obsNaoAceito)
       if (!temSh) console.log('  · (Windows: as verificações que rodam comando de teste por /bin/sh valem só no Linux/VPS)')
-      const obsErrado = await chamar('observar_projeto', { comando: 'ls', repositorio: 'mobile' })
+      const obsErrado = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['ls'], repositorio: 'mobile' })
       ok('observar_projeto: repositório inexistente é recusado', obsErrado.includes('"mobile" não existe'), obsErrado)
     } finally {
       rmSync(lab, { recursive: true, force: true })
@@ -216,7 +216,7 @@ try {
       ok('projeto de uma pasta só: "repositorio" é recusado', r.includes('tem uma pasta só'), r)
       const r2 = await c('definir_fases', { fases: [fase('sem repo')], ...PRONTO })
       ok('projeto de uma pasta só: sem o campo, como sempre', !r2.toLowerCase().includes('repositório'), r2.slice(0, 200))
-      const o = await c('observar_projeto', { comando: 'ls', repositorio: 'api' })
+      const o = await c('observar_projeto', { objetivo: 'evidência do teste', comandos: ['ls'], repositorio: 'api' })
       ok('projeto de uma pasta só: observar com repositório é recusado', o.includes('tem uma pasta só'), o)
     } finally {
       rmSync(um, { recursive: true, force: true })
@@ -379,7 +379,7 @@ try {
         writeFileSync(join(L.proj, 'api', 'novo.ts'), 'export const novo = 1\n')
         writeFileSync(join(L.proj, 'api', 'segredo.env'), 'SENHA=nao-pode-aparecer\n')
         await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-        await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'api' })
         await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README da api mudou, visto no git status da api', achados: 'nada' })
         const pastaFases = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'fases')
         const snap = existsSync(join(pastaFases, 'fase-1.diff')) ? readFileSync(join(pastaFases, 'fase-1.diff'), 'utf8') : ''
@@ -504,7 +504,7 @@ try {
         const r = naApi?.regrasDosRepositorios
         ok('o executor recebe as raízes só leitura e os protegidos', r?.multiRepo === true && r.raizesSomenteLeitura?.[0] === join(L.proj, 'ref') && r.protegidos?.some((p) => p.absoluto === join(L.proj, 'ref', 'config', 'segredo.php') && p.relativo === 'config/segredo.php'), JSON.stringify(r))
         ok('a fase num repositório que escreve não é só leitura', naApi?.somenteLeitura !== true)
-        await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'api' })
         await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'teste seco, nada a mudar na api', achados: 'nada' })
         await L.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
         const noRef = L.execucoes().filter((e) => e.json?.somenteLeitura === true && e.cwd === join(L.proj, 'ref'))
@@ -555,7 +555,7 @@ try {
         writeFileSync(adrWeb, '# 0001 — algo\n\nDecisão: x\n', 'utf8')
         for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
           await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
-          await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: repo })
+          await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: repo })
           await L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `teste seco no ${repo}, nada a mudar`, achados: 'nada' })
         }
         // Só os executores das fases: o revisor de fundo (só leitura) também passa por aqui.
@@ -584,7 +584,7 @@ try {
         await L.chamar('definir_fases', { fases: [{ ...fase('na api', 'api'), instrucao: INSTR }], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-        await L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'api' })
         const longa = 'saída longa do teste: ' + 'linha de saída com detalhe; '.repeat(20) + 'FIM-DA-EVIDENCIA'
         const r = await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: longa, achados: 'nada' })
         const pasta = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
@@ -625,20 +625,41 @@ try {
       }
     }
 
-    console.log('(15) discovery dentro da atividade: 12 leituras sem atividade aberta, e a 13ª recusa')
+    console.log('(15) o observar_projeto é um observador Sonnet; sem atividade aberta, a 4ª chamada recusa')
     {
       const L = montar()
       try {
-        const ler = () => L.chamar('observar_projeto', { comando: 'git status --short', repositorio: 'api' })
+        const ler = () => L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'api' })
         const antes = []
-        for (let i = 0; i < 12; i++) antes.push(await ler())
-        ok('sem atividade: as 12 primeiras leituras rodam', antes.every((r) => !r.startsWith('Recusado')), antes.find((r) => r.startsWith('Recusado'))?.slice(0, 200))
+        for (let i = 0; i < 3; i++) antes.push(await ler())
+        ok('sem atividade: as 3 primeiras chamadas rodam', antes.every((r) => !r.startsWith('Recusado')), antes.find((r) => r.startsWith('Recusado'))?.slice(0, 200))
         const recusa = await ler()
-        ok('sem atividade: a 13ª recusa e manda abrir a atividade', recusa.startsWith('Recusado') && recusa.includes('iniciar_atividade'), recusa.slice(0, 300))
+        ok('sem atividade: a 4ª recusa e manda abrir a atividade', recusa.startsWith('Recusado') && recusa.includes('iniciar_atividade'), recusa.slice(0, 300))
+        ok('sem atividade: o cru vai para a pasta das sessões', existsSync(join(L.lab, 'base', 'sessoes', 'observacoes-rein', '001.md')))
+
         await L.chamar('iniciar_atividade', { titulo: 'Discovery', objetivo: 'ler com a atividade aberta', branch: 'feat/discovery' })
         const dentro = []
-        for (let i = 0; i < 15; i++) dentro.push(await ler())
-        ok('com a atividade aberta: leitura livre, sem limite', dentro.every((r) => !r.startsWith('Recusado')), dentro.find((r) => r.startsWith('Recusado'))?.slice(0, 200))
+        for (let i = 0; i < 6; i++) dentro.push(await ler())
+        ok('com a atividade aberta: chamada livre, sem limite', dentro.every((r) => !r.startsWith('Recusado')), dentro.find((r) => r.startsWith('Recusado'))?.slice(0, 200))
+
+        // O observador de verdade (o executor falso do laboratório faz as vezes da sessão).
+        const antesDaLista = L.execucoes().length
+        const r = await L.chamar('observar_projeto', { objetivo: 'onde está o README e o que ele diz', comandos: ['git status --short', 'cat README.md', 'git log --oneline -3'], repositorio: 'web' })
+        const sessao = L.execucoes().slice(antesDaLista)
+        const s = sessao[0]
+        const sistema = Buffer.from(s?.json?.systemPromptBase64 ?? '', 'base64').toString('utf8')
+        ok('observador: uma sessão só leitura, no repositório pedido, com o contrato do observador', sessao.length === 1 && s.json.somenteLeitura === true && s.cwd === join(L.proj, 'web') && sistema.includes('Você é o observador da Arquiteta'), JSON.stringify({ n: sessao.length, cwd: s?.cwd, so: s?.json?.somenteLeitura }))
+        ok('observador: teto de ferramentas = a lista + 10 de pista', s?.json?.limiteDeFerramentas === 13, String(s?.json?.limiteDeFerramentas))
+        ok('observador: o pedido traz o objetivo e a lista, na ordem', s?.pedido.includes('onde está o README e o que ele diz') && /1\. `git status --short`\n2\. `cat README\.md`\n3\. `git log --oneline -3`/.test(s?.pedido ?? ''), s?.pedido)
+        const pastaObs = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'observacoes')
+        const rastros = existsSync(pastaObs) ? readdirSync(pastaObs) : []
+        ok('observador: a Arquiteta recebe o destilado e o caminho do cru', r.includes('sem achados') && r.includes('observador claude-sonnet-5') && r.includes(join(pastaObs, rastros[rastros.length - 1] ?? '?')), r.slice(0, 400))
+        ok('observador: o rastro da atividade tem uma observação por chamada', rastros.length === 7 && readFileSync(join(pastaObs, '007.md'), 'utf8').includes('**Objetivo:** onde está o README'), rastros.join(','))
+
+        const ruim = await L.chamar('observar_projeto', { objetivo: 'x', comandos: ['git status --short', 'rm -rf src'], repositorio: 'api' })
+        ok('observador: um comando que altera recusa a lista inteira, sem abrir sessão', ruim.startsWith('Recusado') && ruim.includes('rm -rf src') && ruim.includes('Nada da lista rodou') && L.execucoes().length === antesDaLista + 1, ruim.slice(0, 200))
+        const onze = await L.chamar('observar_projeto', { objetivo: 'x', comandos: Array.from({ length: 11 }, () => 'git status --short'), repositorio: 'api' })
+        ok('observador: mais de 10 comandos não passam', /10|too_big|máximo|maximum/i.test(onze) && L.execucoes().length === antesDaLista + 1, onze.slice(0, 200))
       } finally {
         L.limpar()
       }
@@ -699,7 +720,7 @@ try {
       const fasesOk = async (L) => {
         for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
           await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
-          await L.chamar('observar_projeto', { comando: 'git log --oneline -1', repositorio: repo })
+          await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -1'], repositorio: repo })
           const m = await L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `o README do ${repo} mudou, visto no git log do ${repo}`, achados: 'nada' })
           if (!/conclu|passou/i.test(m)) console.log('      (marcar_fase disse: ' + m.slice(0, 200) + ')')
         }
@@ -891,7 +912,7 @@ try {
           writeFileSync(join(proj, 'README.md'), '# app mudou\n')
           await chamar('consolidar', { mensagem: 'docs: readme' })
           await chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-          await chamar('observar_projeto', { comando: 'git log --oneline -1' })
+          await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -1'] })
           await chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README mudou, visto no git log do projeto', achados: 'nada' })
           const r = await chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/unica' })
           const gate = perguntas.find((p) => p.tipo === 'gate-merge')
