@@ -224,6 +224,19 @@ spec: {
   - `npm run typecheck` e `npm test` passam;
   - a fixture mostra o cartão no desktop e no celular.
 - **Atenção:** `servidor/gitprojeto.ts` e `testes/onboarding.test.ts` têm mudança de outra sessão sem commit. Esta fase não toca neles.
+- **Feito em 2026-10-19 (mikoshi-web `b8c6c43`, no `main` por fast-forward, sem push):**
+  - **Tipos:** `ehGate` passou a incluir `gate-spec`; entraram `alvoDoGate` e `SpecDoGate` em `compartilhado/tipos.ts`. A leitura cuidadosa do `spec` (`specDe`, `pedidoDoJean`, `semSpecJunto`) ficou em `compartilhado/spec.ts`.
+  - **Resposta e histórico:**
+    - o `respostas.ts` responde o `gate-spec` como gate. Devolver sem comentário é recusado com "Para devolver a SPEC, diga o que está errado ou faltando";
+    - a linha do histórico ganhou `alvo: 'spec'`: "SPEC aprovada" ou "SPEC devolvida".
+  - **Cartão (`Pedido.tsx`):**
+    - o `PedidoDeSpec` (§2.4), com os botões "Aprovar SPEC" e "Devolver com comentário";
+    - com a SPEC trivial junto, o cartão do plano vira "Pede o seu ok na SPEC e no plano", com a SPEC no topo e o botão "Aprovar SPEC e plano".
+  - **De passagem:** entre 861 e 1100px, o pé fixo do cartão sobrava 2px e abria rolagem lateral. Corrigido em `estilos.css`.
+  - **Testes:** 124/124 e o typecheck passa. Os casos novos estão em `respostas.test.ts`, `linhas.test.ts` e no novo `spec.test.ts`.
+  - **Conferido na tela** com uma cópia das fixtures (a Demo com um `gate-spec`, depois com o plano fundido), no desktop e no celular (375px, sem rolagem lateral). O cartão do plano comum não mudou.
+    - Não criei fixture permanente: a Demo é usada pelos testes de resposta.
+    - O clique nos botões ficou de fora, como no merge (no Windows não há tmux, e o servidor recusa com "sessão parada"). Está coberto pelo teste da rota.
 
 ### Fase 3: Implantação e prova real
 
@@ -248,6 +261,20 @@ spec: {
 - só então vem o plano.
 
 **Pronto quando:** o `SPEC.md` dessa atividade tem a devolução, a aprovação e as seções revisadas, nessa ordem.
+
+**Situação em 2026-10-19 (não implantado):**
+- **O bloqueio.** A sessão do REIN (`mikoshi-arq-rein`) está de pé, com o ok do merge aberto desde 04:31 UTC. O procedimento de deploy da ponte só roda sem sessão viva, então nada foi implantado.
+- **Conferido na VPS (só leitura):**
+  - o `arquiteta.bundle.mjs` de lá é idêntico ao do `main` `91080c6` (md5 `66b3138f…`);
+  - o `respostas.ts` da plataforma é o do `04a1ca3`. O `573e9f8` (o exclude da `.IA`, de outra sessão) ainda não foi implantado.
+- **Onde está o código:**
+  - **v1:** branch `claude/funny-snyder-dc4042` (`0b6d1d2`), por cima do `main` `02bff51`. Dá fast-forward, mas não entrou no `main` porque o checkout principal tem a `ponte/metodologia.md` sem commit (a sessão da `.IA` enxuta), no mesmo arquivo. Esse trabalho precisa virar commit antes; o conflito esperado é pequeno (o título do item 3 está ao lado do trecho novo deles).
+  - **mikoshi-web:** já está no `main` (`b8c6c43`).
+- **A sequência, quando a sessão do REIN fechar:**
+  1. `npm run implantar` na mikoshi-web. Vai junto o `573e9f8` da outra sessão.
+  2. A ponte: `npm run build:ponte` no `main` com este trabalho, backup em `~/mikoshi-ponte/backup-2026-10-19-a/`, depois `scp` de `arquiteta.bundle.mjs`, `ponte-arquiteta.mjs`, `vigia.mjs` e `rodar-eval.mjs`, `node --check` e md5.
+  3. A metodologia viva por diff, com o seu ok.
+  4. A prova real.
 
 ## 5. Riscos e notas
 
