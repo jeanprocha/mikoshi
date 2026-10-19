@@ -236,6 +236,17 @@ Os eventos `pulso` mostraram 0 por 3h20, e o total apareceu aos saltos.
 18. As pendências do `ANDAMENTO` antigo estão nos manifestos e podem ir para o backlog.
 19. A skill de review do Web tem 779 linhas.
 
+**Feito depois (2026-10-19):**
+- **O ok da SPEC** (`gate-spec`) entrou no `main` (`41c57ec`) e está implantado.
+- **As skills `dev` e `code-review`** dos três repositórios foram revisadas e publicadas na `homolog`: Api `7cc2a5a`, Web `68fb681`, Mobile `584d6e1`. As mudanças:
+  - sem citações à `.IA` antiga;
+  - sem pedido de review dentro de uma fase;
+  - a cópia local do relatório explicada;
+  - três erros sobre o produto corrigidos nas referências do Mobile;
+  - a skill de review do Web foi para 683 linhas.
+- **Os retoques:** os dois `REGRAS-NEGOCIO-*.md` que sobraram no Web (já fundidos) foram apagados, e o `.gitignore` da Api e o `.husky/pre-commit` do Web deixaram de citar arquivos que saíram.
+- **Onde ficou a lista de mudanças:** `~/ia-completa-2026-10-19/revisao-skills/` na VPS.
+
 ### Fase 6: refazer a atividade da versão e comparar (§6)
 - Um relatório curto lado a lado, e a sua decisão de seguir para os outros projetos.
 
