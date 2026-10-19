@@ -6,7 +6,7 @@
  * põe no prompt e no `estado_da_atividade` — e um projeto de uma pasta só fica
  * exatamente como antes. Pela porta que a VPS usa: o `arquiteta.bundle.mjs`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -511,6 +511,45 @@ try {
         ok('e o ref não ganhou branch', L.branch('ref') === 'homolog')
       } finally {
         L.limpar()
+      }
+    }
+
+    console.log('(11) hook post-checkout que sai com erro (o CaptainHook do Ctrle7Api, 2026-10-18)')
+    {
+      const hook = (pasta, corpo) => {
+        const arq = join(pasta, '.git', 'hooks', 'post-checkout')
+        writeFileSync(arq, `#!/bin/sh\n${corpo}\n`, 'utf8')
+        chmodSync(arq, 0o755)
+      }
+      // (a) a troca acontece e o hook falha depois: a branch nasceu, segue com aviso
+      {
+        const L = montar()
+        try {
+          hook(join(L.proj, 'api'), 'echo "Composer detected issues in your platform" >&2\nexit 1')
+          await L.chamar('iniciar_atividade', { titulo: 'Hook', objetivo: 'hook que falha depois da troca', branch: 'feat/hook' })
+          await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+          const r = await L.chamar('aprovar_plano', APROVAR)
+          ok('hook que falha depois da troca: a branch nasce nos dois', L.branch('api') === 'feat/hook' && L.branch('web') === 'feat/hook', r.slice(0, 400))
+          ok('hook que falha depois da troca: a atividade segue para executar', L.atividade().estado === 'executando')
+          ok('hook que falha depois da troca: o aviso do hook chega à Arquiteta', r.includes('api: a troca de branch aconteceu, mas um hook do repositório saiu com erro') && r.includes('Composer detected issues'), r.slice(-500))
+        } finally {
+          L.limpar()
+        }
+      }
+      // (b) o hook desfaz a troca e falha: é falha de verdade, e os dois voltam
+      {
+        const L = montar()
+        try {
+          hook(join(L.proj, 'web'), 'git checkout -q homolog\nexit 1')
+          await L.chamar('iniciar_atividade', { titulo: 'Hook ruim', objetivo: 'hook que desfaz a troca', branch: 'feat/hook-ruim' })
+          await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+          const r = await L.chamar('aprovar_plano', APROVAR)
+          ok('hook que desfaz a troca: o ok é recusado com o erro do web', r.includes('web: não consegui criar a branch feat/hook-ruim'), r.slice(0, 400))
+          ok('hook que desfaz a troca: os dois voltam para a homolog, sem a branch', L.branch('api') === 'homolog' && L.branch('web') === 'homolog' && !L.temBranch('api', 'feat/hook-ruim') && !L.temBranch('web', 'feat/hook-ruim'))
+          ok('hook que desfaz a troca: a atividade segue esperando o ok', L.atividade().estado === 'aguardando-ok')
+        } finally {
+          L.limpar()
+        }
       }
     }
 

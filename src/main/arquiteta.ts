@@ -1574,7 +1574,7 @@ export function criarBranchDaAtividade(
     }
   }
 
-  const checkout = git(opts.projeto.pasta, ['checkout', '-B', branch, `origin/${amb.branchBase}`])
+  const checkout = trocarParaBranchNova(opts.projeto.pasta, branch, `origin/${amb.branchBase}`)
   if (!checkout.ok) {
     return {
       ok: false,
@@ -1584,7 +1584,7 @@ export function criarBranchDaAtividade(
   atividades.gravarBranch(branch)
   return {
     ok: true,
-    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de origin/${amb.branchBase} (ambiente: ${nomeAmbiente}${herdado ? ', herdado — o único do projeto, que publica em produção sozinho' : ''}).`
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de origin/${amb.branchBase} (ambiente: ${nomeAmbiente}${herdado ? ', herdado — o único do projeto, que publica em produção sozinho' : ''}).${checkout.aviso ? `\n\n${checkout.aviso}` : ''}`
   }
 }
 
@@ -1672,27 +1672,52 @@ export function criarBranchesPorRepositorio(
         '\n\nNenhum repositório trocou de branch. Resolva (commit, stash ou descarte) e chame aprovar_plano de novo.'
     }
   }
-  // 3. Troca, com volta atrás se um falhar.
+  // 3. Troca, com volta atrás se um falhar — inclusive o que falhou, se a
+  // troca chegou a acontecer nele.
   const feitos: { repo: RepositorioDoProjeto; antes: string; existia: boolean }[] = []
+  const avisos: string[] = []
   for (const { repo, base } of planos) {
     const antes = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
     const existia = git(repo.pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok
-    const co = git(repo.pasta, ['checkout', '-B', branch, `origin/${base}`])
+    const eu = { repo, antes: antes.ok ? antes.saida.trim() : base, existia }
+    const co = trocarParaBranchNova(repo.pasta, branch, `origin/${base}`)
     if (!co.ok) {
-      for (const f of feitos.reverse()) {
-        git(f.repo.pasta, ['checkout', f.antes])
+      for (const f of [eu, ...feitos.reverse()]) {
+        if (git(f.repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida.trim() === branch) git(f.repo.pasta, ['checkout', f.antes])
         if (!f.existia) git(f.repo.pasta, ['branch', '-D', branch])
       }
       const voltaram = feitos.length ? ` ${feitos.map((f) => f.repo.nome).join(', ')} voltou(aram) para onde estava(m).` : ''
       return { ok: false, mensagem: `${repo.nome}: não consegui criar a branch ${branch} a partir de origin/${base}: ${co.saida}.${voltaram}` }
     }
-    feitos.push({ repo, antes: antes.ok ? antes.saida.trim() : base, existia })
+    if (co.aviso) avisos.push(`${repo.nome}: ${co.aviso}`)
+    feitos.push(eu)
   }
   atividades.gravarBranches(Object.fromEntries(planos.map(({ repo }) => [repo.nome, branch])))
   return {
     ok: true,
-    mensagem: `\n\nBranch da atividade criada: \`${branch}\` em ${planos.map(({ repo, base }) => `${repo.nome} (de origin/${base})`).join(', ')}.`
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\` em ${planos.map(({ repo, base }) => `${repo.nome} (de origin/${base})`).join(', ')}.${avisos.length ? `\n\n${avisos.join('\n')}` : ''}`
   }
+}
+
+/**
+ * `git checkout -B <branch> <ref>`, conferido pelo RESULTADO e não só pelo
+ * código de saída: um hook `post-checkout` do repositório pode sair com erro
+ * DEPOIS de a troca ter acontecido (no REIN, em 2026-10-18, o CaptainHook do
+ * Ctrle7Api rodava com o PHP do host, que não era o do projeto). Se a sessão
+ * está na branch, no commit de `<ref>`, a branch nasceu — segue, com o aviso
+ * do hook para a Arquiteta relatar; senão, é falha de verdade.
+ */
+function trocarParaBranchNova(pasta: string, branch: string, ref: string): { ok: true; aviso?: string } | { ok: false; saida: string } {
+  const co = git(pasta, ['checkout', '-B', branch, ref])
+  if (co.ok) return { ok: true }
+  const head = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  const agora = git(pasta, ['rev-parse', 'HEAD'])
+  const alvo = git(pasta, ['rev-parse', ref])
+  if (head.ok && head.saida.trim() === branch && agora.ok && alvo.ok && agora.saida === alvo.saida) {
+    const resumo = co.saida.split('\n').filter((l) => l.trim() && !/^(Switched to|Reset branch|branch '.+' set up to track)/.test(l)).slice(0, 3).join(' ')
+    return { ok: true, aviso: `a troca de branch aconteceu, mas um hook do repositório saiu com erro${resumo ? ` («${resumo.slice(0, 300)}»)` : ''} — relate ao Jean se ele se repetir no commit.` }
+  }
+  return { ok: false, saida: co.saida }
 }
 
 /**
