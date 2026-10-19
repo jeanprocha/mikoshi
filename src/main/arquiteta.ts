@@ -1596,14 +1596,35 @@ function git(pasta: string, args: string[], extra: { env?: Record<string, string
 }
 
 /**
- * Os caminhos que `git status --porcelain` mostra modificados na pasta — o
- * que `consolidar` (G.25 §8 alavanca 3) adiciona quando a arquiteta não
- * passa `arquivos` explicitamente. Cada linha do porcelain é `XY caminho`,
- * ou `XY origem -> destino` num rename (fica o destino); aspas que o git
- * põe em volta de um caminho com espaço/caractere especial são removidas.
+ * Os caminhos de `arquivos` que NÃO têm mudança no repositório (2026-10-19).
+ * Na terceira rodada da atividade da versão, a Arquiteta pediu um commit
+ * "fix(test)" achando que o fix estava pendente; não estava, e o consolidar
+ * sem lista levou o que estava sujo (a nota de uma ADR) com a mensagem errada.
+ * Com a lista obrigatória e conferida, o engano para antes do commit. Uma pasta
+ * listada vale se tiver qualquer mudança dentro dela.
  */
-function arquivosModificados(pasta: string): string[] {
-  const r = git(pasta, ['status', '--porcelain'])
+function semMudanca(pasta: string, lista: string[]): string[] {
+  const modificados = arquivosModificados(pasta, true)
+  const norm = (c: string) => c.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  return lista.filter((c) => {
+    const alvo = norm(c)
+    return !modificados.some((m) => {
+      const n = norm(m)
+      return n === alvo || n.startsWith(`${alvo}/`)
+    })
+  })
+}
+
+/**
+ * Os caminhos que `git status --porcelain` mostra modificados na pasta — o
+ * que sobrou sem commit depois do `consolidar`, e a base de `semMudanca`.
+ * Cada linha do porcelain é `XY caminho`, ou `XY origem -> destino` num rename
+ * (fica o destino); aspas que o git põe em volta de um caminho com
+ * espaço/caractere especial são removidas. `untrackedTodos`: arquivo novo
+ * dentro de pasta nova aparece por inteiro, não só a pasta.
+ */
+function arquivosModificados(pasta: string, untrackedTodos = false): string[] {
+  const r = git(pasta, ['status', '--porcelain', ...(untrackedTodos ? ['--untracked-files=all'] : [])])
   if (!r.ok || !r.saida) return []
   return r.saida
     .split('\n')
@@ -3087,13 +3108,14 @@ function consolidarPorRepositorio(
 ): { ok: boolean; mensagem: string } {
   const erro = (mensagem: string) => ({ ok: false, mensagem })
   const todos = opts.projeto.repositorios ?? []
+  if (!arquivos?.length) return erro('diga o que entra no commit em "arquivos" — a lista é obrigatória (o consolidar sem lista levava tudo o que estava sujo, até o que não era desta mensagem).')
   let alvo: { repo: RepositorioDoProjeto; lista: string[] }[]
   if (repositorio) {
     const repo = repositorioPorNome(opts.projeto, repositorio)
     if (!repo) return erro(`o repositório "${repositorio}" não existe neste projeto (os que existem: ${todos.map((r) => r.nome).join(', ')})`)
     if (repo.somenteLeitura) return erro(`${repo.nome} é só leitura — nada se commita nele`)
-    alvo = [{ repo, lista: arquivos?.length ? arquivos : arquivosModificados(repo.pasta) }]
-  } else if (arquivos?.length) {
+    alvo = [{ repo, lista: arquivos }]
+  } else {
     const grupos = new Map<RepositorioDoProjeto, string[]>()
     const semRepo: string[] = []
     for (const c of arquivos) {
@@ -3104,12 +3126,7 @@ function consolidarPorRepositorio(
     }
     if (semRepo.length) return erro(`sem o nome do repositório na frente: ${semRepo.join(', ')} — num projeto com vários, use "repo/caminho" ou informe "repositorio"`)
     alvo = [...grupos].map(([repo, lista]) => ({ repo, lista }))
-  } else {
-    const nomes = new Set([...a.fases.map((f) => f.repositorio), ...Object.keys(a.branches ?? {})].filter((n): n is string => !!n))
-    alvo = todos.filter((r) => nomes.has(r.nome) && !r.somenteLeitura).map((repo) => ({ repo, lista: arquivosModificados(repo.pasta) }))
   }
-  alvo = alvo.filter((x) => x.lista.length)
-  if (!alvo.length) return erro('nada para commitar: nenhum repositório da atividade mostra mudança no "git status --porcelain" — diga isso em "consolidacao" de concluir_atividade.')
 
   // 1. Confere todos antes de commitar qualquer um.
   for (const { repo, lista } of alvo) {
@@ -3123,6 +3140,8 @@ function consolidarPorRepositorio(
     }
     const fora = lista.filter((c) => !dentroDaPasta(repo.pasta, c))
     if (fora.length) return erro(`${repo.nome}: caminho(s) fora do repositório: ${fora.join(', ')} — nenhum repositório foi commitado.`)
+    const parados = semMudanca(repo.pasta, lista)
+    if (parados.length) return erro(`${repo.nome}: sem mudança pendente em ${parados.join(', ')} — já foi commitado, ou o caminho está errado? Confira com observar_projeto (git status --short, git log -3 --stat) e mande só o que mudou. Nenhum repositório foi commitado.`)
   }
 
   // 2. Commita um por um.
@@ -3145,7 +3164,8 @@ function consolidarPorRepositorio(
     if (!commit.ok) return erro(`${repo.nome}: "git commit" falhou: ${commit.saida}${feitos.length ? `\n\nJá commitados: ${feitos.join('; ')}` : ''}`)
     const hash = git(repo.pasta, ['rev-parse', 'HEAD'])
     const br = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
-    feitos.push(`${repo.nome} ${hash.ok ? hash.saida.slice(0, 12) : '?'} na branch \`${br.saida.trim()}\` (${lista.length} arquivo(s): ${lista.join(', ')})`)
+    const sobra = arquivosModificados(repo.pasta)
+    feitos.push(`${repo.nome} ${hash.ok ? hash.saida.slice(0, 12) : '?'} na branch \`${br.saida.trim()}\` (${lista.length} arquivo(s): ${lista.join(', ')})${sobra.length ? ` — ficou sem commit: ${sobra.join(', ')}` : ''}`)
   }
   return { ok: true, mensagem: `Commits:\n${feitos.map((f) => `- ${f}`).join('\n')}` }
 }
@@ -5964,9 +5984,9 @@ ${saida.value.resultado}`
             .describe('A mensagem do commit, no padrão do projeto — pode ter várias linhas.'),
           arquivos: z
             .array(z.string().min(1))
-            .optional()
+            .min(1)
             .describe(
-              'Os caminhos a adicionar, relativos à raiz do projeto — NOMINAL, nunca `-A`. Sem isto, usa os caminhos que `git status --porcelain` mostra modificados dentro do repositório. Num projeto com vários repositórios: com "repositorio", relativos a ele; sem, com o nome do repositório na frente ("api/app/X.php").'
+              'OBRIGATÓRIO: os caminhos que entram NESTE commit, relativos à raiz do projeto — NOMINAL, nunca `-A`; uma pasta vale pelo que mudou dentro dela. Cada um precisa ter mudança pendente: um caminho sem mudança recusa o commit inteiro (era assim que um "fix" já commitado levava outra coisa com a mensagem errada). Commits separados = chamadas uma depois da outra, cada uma com a sua lista. Num projeto com vários repositórios: com "repositorio", relativos a ele; sem, com o nome do repositório na frente ("api/app/X.php").'
             ),
           repositorio: z
             .string()
@@ -6003,16 +6023,22 @@ ${saida.value.resultado}`
             )
           }
 
-          const lista = arquivos && arquivos.length ? arquivos : arquivosModificados(pasta)
+          const lista = arquivos ?? []
           if (!lista.length) {
             return erro(
-              'nada para commitar: "arquivos" não foi passado e "git status --porcelain" não mostra mudança nenhuma dentro do repositório — se o que mudou está fora do git (arquivo ignorado), não há o que consolidar aqui, diga isso em "consolidacao" de concluir_atividade.'
+              'diga o que entra no commit em "arquivos" — a lista é obrigatória (o consolidar sem lista levava tudo o que estava sujo, até o que não era desta mensagem). Se nada mudou dentro do git, não há o que consolidar: diga isso em "consolidacao" de concluir_atividade.'
             )
           }
           const foraDaPasta = lista.filter((c) => !dentroDaPasta(pasta, c))
           if (foraDaPasta.length) {
             return erro(
               `arquivo(s) fora da pasta do projeto: ${foraDaPasta.join(', ')} — "arquivos" só aceita caminhos dentro de ${pasta}.`
+            )
+          }
+          const parados = semMudanca(pasta, lista)
+          if (parados.length) {
+            return erro(
+              `sem mudança pendente em ${parados.join(', ')} — já foi commitado, ou o caminho está errado? Confira com observar_projeto (git status --short, git log -3 --stat) e mande só o que mudou. Nada foi commitado.`
             )
           }
 
@@ -6037,8 +6063,9 @@ ${saida.value.resultado}`
 
           const hash = git(pasta, ['rev-parse', 'HEAD'])
           const stat = git(pasta, ['show', '--stat', '--oneline', 'HEAD'])
+          const sobra = arquivosModificados(pasta)
           return texto(
-            `Commit ${hash.ok ? hash.saida.slice(0, 12) : '(hash não lido)'} na branch \`${branchAtual.saida.trim()}\` — ${lista.length} arquivo(s):\n\n${lista.map((c) => `- ${c}`).join('\n')}\n\n${stat.saida || commit.saida}`
+            `Commit ${hash.ok ? hash.saida.slice(0, 12) : '(hash não lido)'} na branch \`${branchAtual.saida.trim()}\` — ${lista.length} arquivo(s):\n\n${lista.map((c) => `- ${c}`).join('\n')}\n\n${stat.saida || commit.saida}${sobra.length ? `\n\nFicou sem commit: ${sobra.join(', ')}` : ''}`
           )
         }
       ),

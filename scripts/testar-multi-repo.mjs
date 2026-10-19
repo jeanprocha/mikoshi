@@ -430,11 +430,13 @@ try {
         writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
         writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou\n')
 
-        const ro = await L.chamar('consolidar', { mensagem: 'nada', repositorio: 'ref' })
+        const ro = await L.chamar('consolidar', { mensagem: 'nada', repositorio: 'ref', arquivos: ['README.md'] })
         ok('consolidar: repositório só leitura é recusado', ro.includes('só leitura'), ro)
         const semPrefixo = await L.chamar('consolidar', { mensagem: 'nada', arquivos: ['README.md'] })
         ok('consolidar: caminho sem o nome do repositório é recusado', semPrefixo.includes('sem o nome do repositório'), semPrefixo)
-        const c = await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs' })
+        const semLista = await L.chamar('consolidar', { mensagem: 'docs: sem lista' })
+        ok('consolidar: sem a lista de arquivos recusa', semLista.includes('"arquivos"') && semLista.includes('obrigatória'), semLista)
+        const c = await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs', arquivos: ['api/README.md', 'web/README.md'] })
         ok('consolidar: commita nos dois, cada um na branch da atividade', c.includes('api ') && c.includes('web ') && g(['log', '-1', '--format=%s'], 'api') === 'docs: os dois READMEs' && g(['log', '-1', '--format=%s'], 'web') === 'docs: os dois READMEs', c)
         ok('consolidar: o só leitura fica intocado', g(['log', '-1', '--format=%s'], 'ref') === 'um')
 
@@ -442,14 +444,27 @@ try {
         g(['checkout', '-q', 'homolog'], 'api')
         writeFileSync(join(L.proj, 'api', 'novo.txt'), 'novo\n')
         writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou de novo\n')
-        const prot = await L.chamar('consolidar', { mensagem: 'não deveria entrar' })
+        const prot = await L.chamar('consolidar', { mensagem: 'não deveria entrar', arquivos: ['api/novo.txt', 'web/README.md'] })
         ok('consolidar: base protegida em um repositório recusa todos', prot.includes('api: a branch atual é "homolog"') && prot.includes('nenhum repositório foi commitado'), prot)
         ok('consolidar: e o outro não recebeu commit', g(['log', '-1', '--format=%s'], 'web') === 'docs: os dois READMEs')
         g(['checkout', '-q', 'feat/fim'], 'api')
-        await L.chamar('consolidar', { mensagem: 'docs: o segundo passo' })
+        await L.chamar('consolidar', { mensagem: 'docs: o segundo passo', arquivos: ['api/novo.txt', 'web/README.md'] })
+
+        // O caso da terceira rodada (2026-10-19): o "fix" já tinha entrado num
+        // commit anterior, e o consolidar sem lista levou a nota de outra coisa.
+        writeFileSync(join(L.proj, 'api', 'nota-adr.md'), 'nota\n')
+        const fix = await L.chamar('consolidar', { mensagem: 'fix(test): o fix que já entrou', repositorio: 'api', arquivos: ['novo.txt'] })
+        ok('consolidar: arquivo sem mudança pendente recusa, sem commitar nada', fix.includes('sem mudança pendente em novo.txt') && fix.includes('Nenhum repositório foi commitado') && g(['log', '-1', '--format=%s'], 'api') === 'docs: o segundo passo', fix)
+        ok('consolidar: a nota de outra coisa segue pendente', g(['status', '--porcelain'], 'api').includes('nota-adr.md'))
+        // Arquivo novo em pasta nova: o porcelain mostra só a pasta; a conferência vê o arquivo.
+        mkdirSync(join(L.proj, 'api', 'pasta-nova'), { recursive: true })
+        writeFileSync(join(L.proj, 'api', 'pasta-nova', 'x.txt'), 'x\n')
+        const novaPasta = await L.chamar('consolidar', { mensagem: 'feat: arquivo em pasta nova', repositorio: 'api', arquivos: ['pasta-nova/x.txt'] })
+        ok('consolidar: arquivo novo em pasta nova entra, e a sobra é dita', g(['log', '-1', '--format=%s'], 'api') === 'feat: arquivo em pasta nova' && novaPasta.includes('ficou sem commit: nota-adr.md'), novaPasta)
+        await L.chamar('consolidar', { mensagem: 'docs: a nota', repositorio: 'api', arquivos: ['nota-adr.md'] })
 
         const estado = await L.chamar('estado_da_atividade')
-        ok('estado_da_atividade: as branches de cada repositório, com os commits à frente', estado.includes('- api: branch `feat/fim` · base origin/homolog · 2 commit(s) à frente') && estado.includes('- web: branch `feat/fim`'), estado)
+        ok('estado_da_atividade: as branches de cada repositório, com os commits à frente', estado.includes('- api: branch `feat/fim` · base origin/homolog · 4 commit(s) à frente') && estado.includes('- web: branch `feat/fim`'), estado)
 
         // Concluir: o push de um falha → bloqueia; com os dois, publica.
         g(['remote', 'set-url', 'origin', join(L.lab, 'remotos', 'nao-existe.git')], 'web')
@@ -715,7 +730,7 @@ try {
         await L.chamar('aprovar_plano', APROVAR)
         writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
         writeFileSync(join(L.proj, 'web', 'README.md'), '# web mudou\n')
-        await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs' })
+        await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs', arquivos: ['api/README.md', 'web/README.md'] })
       }
       const fasesOk = async (L) => {
         for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
@@ -910,7 +925,7 @@ try {
           await chamar('definir_fases', { fases: [{ nome: 'readme', instrucao: 'teste seco: readme', teste: 'nada a testar, é teste seco', depende: [] }], ...PRONTO })
           await chamar('aprovar_plano', APROVAR)
           writeFileSync(join(proj, 'README.md'), '# app mudou\n')
-          await chamar('consolidar', { mensagem: 'docs: readme' })
+          await chamar('consolidar', { mensagem: 'docs: readme', arquivos: ['README.md'] })
           await chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
           await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -1'] })
           await chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README mudou, visto no git log do projeto', achados: 'nada' })
