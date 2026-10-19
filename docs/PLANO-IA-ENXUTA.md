@@ -144,6 +144,37 @@ Entra depois do `gate-spec`, que está mexendo nos mesmos arquivos.
 - Uma atividade por repositório, mais a do projeto, já com as regras novas: tag, destilar, novo `CLAUDE.md`, e você revisa.
 - Cada uma termina numa branch com o merge na `homolog` pelo gate de merge.
 
+### Feito em 2026-10-19 (fases 1 a 5)
+
+**Fase 1:**
+- `docs/PADRAO-IA.md` virou a skill `padrao-ia`. O `scripts/instalar-padroes.mjs` a instala no PC, na VPS e no host linux.
+
+**Fase 2 (`9aad438`), na ponte:**
+- O executor de uma fase comum recebe `protegerIA`, e o envelope estaciona escrita em `docs/.IA`, `.IA`, `CLAUDE.md` e `AGENTS.md`.
+- A fase marcada `documentacao: true` escreve normalmente.
+- A metodologia ganhou a etapa DOCUMENTAR, o achado de documentação como `[nit]`, uma camada de review só e o contrato do executor com a `.IA` nova e o comentário de porquê.
+- O `concluir_atividade` registra a decisão de documentar.
+- O arquivo vivo `/home/jean/metodologia.md` foi atualizado, com backup em `~/mikoshi-ponte/backup-2026-10-19-a`.
+
+**Fase 3 (`7ee6f05`), na plataforma:** o onboarding cria a `.IA` no molde novo.
+
+**Fases 4 e 5:**
+- Quatro rascunhos destilados (Api, Web, Mobile e o projeto), aplicados na VPS.
+- Nos três repositórios, a tag `ia-completa-2026-10-19` e um commit `docs(ia)` na `homolog`, com os hooks rodando: Api `2ce17c1`, Web `526d5ee`, Mobile `c468468`.
+- A `.IA` sem as decisões ficou com 391, 466 e 229 linhas (eram cerca de 34, 39 e 35 mil).
+- O projeto ficou com 296 linhas (eram 3.373), com backup em `~/ia-completa-2026-10-19/` (o `tar` e os manifestos).
+- O relatório do code review foi para `.claude/revisoes/`, local e no `.gitignore`. Os hooks `parar-sem-review.sh` e `revisor-escrita.sh` e o agente revisor foram ajustados.
+- As skills `dev-*` pedem comentário de porquê, e as `code-review-*` deixaram de gravar relatório em `docs/.IA`.
+- O exclude do Mobile ainda tinha a linha `.IA/` sem âncora. Foi corrigido à mão: a plataforma já corrige isso no próximo onboarding.
+
+**Para a Fase 6:** a branch da atividade antiga foi renomeada para `feature/versao-no-sobre-v1` na Api e no Web, para a nova rodada poder usar o mesmo nome.
+
+**Ficou de fora, para depois:**
+- o `README.md` da raiz e o `docs/implantacao/` dos repositórios, que citam arquivos que saíram;
+- os comentários no código que citam `revisoes/` ou `PADROES*`;
+- as pendências do `ANDAMENTO` antigo (estão nos manifestos), que podem ir para o backlog da Mikoshi;
+- a skill de review do Web, ainda longa (779 linhas).
+
 ### Fase 6: refazer a atividade da versão e comparar (§6)
 - Um relatório curto lado a lado, e a sua decisão de seguir para os outros projetos.
 
