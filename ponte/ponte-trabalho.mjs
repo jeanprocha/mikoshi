@@ -35,9 +35,9 @@
  * SSH inteiro no modo local) — o SDK usa `process.cwd()` sozinho.
  */
 import { createInterface } from 'readline'
-import { basename, dirname, join } from 'path'
+import { basename, dirname, join, relative, sep } from 'path'
 import { copyFileSync, existsSync, mkdirSync, rmSync, watch } from 'fs'
-import { execSync } from 'child_process'
+import { execFileSync, execSync } from 'child_process'
 import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 // G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
@@ -229,7 +229,7 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     // docs/PLANO-IA-ENXUTA.md: a .IA que esta sessão não escreve (fase comum).
     protegerIA = Array.isArray(msg.protegerIA) ? msg.protegerIA.filter((x) => typeof x === 'string') : null
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
-    adrsExistentes = Array.isArray(msg.adrsExistentes) ? msg.adrsExistentes.filter((x) => typeof x === 'string') : null
+    adrsExistentes = Array.isArray(msg.adrsExistentes) ? adrsQueJaEstavamNoGit(msg.adrsExistentes.filter((x) => typeof x === 'string')) : null
     // O observador do `observar_projeto`: quantas ferramentas a sessão usa ao todo.
     limiteDeFerramentas = Number.isInteger(msg.limiteDeFerramentas) && msg.limiteDeFerramentas > 0 ? msg.limiteDeFerramentas : null
     // Só muda o texto da recusa de quem só lê (revisor ou observador).
@@ -312,6 +312,38 @@ let protegerIA = null
 
 /** As decisões (ADR) existentes — só na fase de documentação. */
 let adrsExistentes = null
+
+/**
+ * "ADR que já existe" é a que já estava no repositório — no commit atual
+ * (`HEAD`), não a que uma fase anterior DESTA atividade acabou de escrever. A
+ * lista da Arquiteta lê a pasta, e na fase 3a da migração das duas bases
+ * (2026-10-20) as 13 ADRs novas, ainda não commitadas, ficaram trancadas para a
+ * fase de correção do review final. Fora de git (a raiz do projeto), a lista
+ * fica como veio.
+ */
+function adrsQueJaEstavamNoGit(lista) {
+  const topos = new Map()
+  const topoDe = (dir) => {
+    if (!topos.has(dir)) {
+      try {
+        topos.set(dir, execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim())
+      } catch {
+        topos.set(dir, null)
+      }
+    }
+    return topos.get(dir)
+  }
+  return lista.filter((caminho) => {
+    const topo = existsSync(dirname(caminho)) ? topoDe(dirname(caminho)) : null
+    if (!topo) return true
+    try {
+      execFileSync('git', ['-C', topo, 'cat-file', '-e', `HEAD:${relative(topo, caminho).split(sep).join('/')}`], { stdio: 'ignore' })
+      return true
+    } catch {
+      return false
+    }
+  })
+}
 
 /**
  * O teto de ferramentas da sessão — só o observador do `observar_projeto`
