@@ -215,3 +215,36 @@ ponta.
 4. **Aprovação por bloco:** algum bloco precisa do ok do Rogério ou da Jeni (produto, integração com o Core)?
 5. **ADR superada:** fica onde está, como histórico? Recomendo que sim: mover histórico só gera referência
    quebrada.
+
+## 7. O resto, mais rápido (replanejado em 2026-10-20)
+
+As etapas 2, 3a e 3b mostraram onde vai o tempo. Cada passo da Arquiteta abre uma sessão, roda o teste e passa por um
+review parcial: de 2 a 3 minutos, mesmo para trocar uma linha. Ela tende a quebrar o trabalho em 20 a 28 passos, e a
+SPEC gasta de 20 a 30 minutos para descobrir o que o mapa já sabe. As etapas 4 a 8 passam a ser **3 atividades e 1
+script**, no lugar das 7 a 9 atividades do §4. A qualidade continua: as mesmas regras, o review final e o seu ok no
+merge.
+
+**O que muda na forma do pedido**
+- **O pedido traz a descoberta pronta:** para cada documento que nasce, as fontes exatas (arquivo e seção), tiradas
+  do mapa e conferidas por mim antes. A SPEC só confere.
+- **O pedido fixa os passos,** com "exatamente estes N passos":
+  - um passo de escrita por documento novo, em Opus;
+  - o trabalho mecânico (`git rm`, citações, cabeçalhos) num passo por repositório, em Sonnet;
+  - os passos de escrita rodam em paralelo, porque cada um escreve o seu arquivo.
+- **Sem review por passo.** O review final, em Opus, cobre a atividade inteira.
+- **Eu confiro o merge pelo git,** com o mesmo script de conferência da 3a e da 3b, antes do seu ok.
+
+**As atividades**
+
+| Atividade | O quê | Passos | Estimativa |
+|---|---|---:|---|
+| **4 — produto** | Os 8 documentos de `produto/`: OS e projeto, atividade e agenda, execução no campo, cobrança e PIX, técnico, sessão e acesso, balcão e situações, relatórios e link público. Fontes: os 4 `REGRAS-NEGOCIO`, o `decisoes/produto.md` e o `decisoes/situacoes-balcao.md`. No fim, os `REGRAS-NEGOCIO.md` saem das três `.IA`, e "regra N" vira ponteiro para `produto/`, por uma tabela "regra antiga → documento e seção" que os passos de escrita montam. | ~13 (8 de escrita + índice + 1 por repositório + glossário) | US$ 30–45, 2–3 h |
+| **5 — integrações, arquitetura e infra** | `integracoes/` (ctrle-legado-api, ctrle-legado-dados, sessao-handoff, metodos-do-ctrle, core-e-pix), `arquitetura/` (visao-geral, contrato-da-api, padroes-comuns), `infra/` (ambientes, publicacao, versoes-e-branches). No fim, os 4 documentos longos de `decisoes/` saem, já consumidos pelas etapas 3, 4 e 5. | ~14 (11 de escrita + índice + citações + saída dos longos) | US$ 30–45, 2–3 h |
+| **6 — base de conhecimento e raiz** | Nos três repositórios: o `README` da `.IA`, as `ARMADILHAS` (as 13 da raiz vão para o Api), o `CLAUDE.md` pelo molde e o `README.md` para pessoas. Na raiz do REIN: o `CLAUDE.md` de projeto, e a `.IA` dela esvazia (ficam `environment/` e `state/`). | ~8 (2 por repositório + raiz + índice) | US$ 20–30, 1,5–2 h |
+| **8 — conferência** | Um script meu, só leitura, nos três repositórios: links, limites de linha, `Status:`, diário ou "revisado contra o commit", regra repetida. O que falhar vira pedido de documentação. | — | sem custo de modelo |
+
+**Total estimado:** de US$ 80 a 120, em 3 atividades. As etapas 2, 3a e 3b custaram US$ 97,49.
+
+**Antes da atividade 5:** os documentos `SESSAO.md`, `METODOS-CTRLE.md` e `IMPEDIMENTOS.md`, que só existem na raiz do
+Linux, vão para a VPS, em `~/projetos/rein/docs/.IA/fontes/` (local, fora de git). São a fonte de `sessao-handoff` e de
+`metodos-do-ctrle`. Saem dali na atividade 6.
