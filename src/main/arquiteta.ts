@@ -2893,12 +2893,17 @@ export function deltaDesdeUltimoParcial(
  * `rascunho/`) o envelope continua deixando.
  */
 /** As ADRs que já existem — nas duas bases: `docs/.IA/decisoes` e `docs/decisoes` (a base da verdade). */
+const NOME_DE_ADR = /^\d{4}-\d{2}-\d{2}-.+\.md$/
+
 function adrsExistentes(opts: OpcoesArquiteta): string[] {
   const pastas = [opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta)]
   return [...new Set(pastas)].flatMap((p) =>
     [join(p, 'docs', '.IA', 'decisoes'), join(p, 'docs', 'decisoes')].flatMap((dir) => {
       try {
-        return readdirSync(dir).filter((n) => n.endsWith('.md')).map((n) => join(dir, n))
+        // Só o nome de ADR (`AAAA-MM-DD-titulo.md`, padrao-ia §7): o `docs/decisoes/` do Ctrle7Api
+        // também guarda documentos longos de decisão (produto.md, integracao.md…) que não são ADR
+        // e se editam — a fase 2 da migração das duas bases parou neles (2026-10-20).
+        return readdirSync(dir).filter((n) => NOME_DE_ADR.test(n)).map((n) => join(dir, n))
       } catch {
         return []
       }

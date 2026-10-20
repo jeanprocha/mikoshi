@@ -736,7 +736,11 @@ function avaliarADRImutavel(
   candidatos: string[],
   segmentos: Segmento[]
 ): string | null {
-  const existentes = new Set((ctx.adrsExistentes ?? []).map(normalizar))
+  // Só o nome de ADR (`AAAA-MM-DD-titulo.md`): um documento longo de decisão em
+  // `docs/decisoes/` (o produto.md do Ctrle7Api) se edita. A lista vem da
+  // Arquiteta, que já filtra; filtrar de novo aqui vale para a sessão dela que
+  // ainda roda o código antigo (a fase 2 da migração, 2026-10-20).
+  const existentes = new Set((ctx.adrsExistentes ?? []).map(normalizar).filter((c) => /\/\d{4}-\d{2}-\d{2}-[^/]+\.md$/.test(c)))
   if (!existentes.size) return null
   const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
   const tocadas = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c && existentes.has(c))

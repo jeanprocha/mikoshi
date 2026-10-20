@@ -547,12 +547,12 @@ try {
       ok('.IA: código do repositório segue gravável', d('Write', { file_path: `${API}/app/Foo.php`, content: 'x' }).acao !== 'estacionar')
       ok('.IA: sem protegerIA (fase de documentação), escreve', d('Write', { file_path: `${API}/docs/.IA/ARMADILHAS.md`, content: 'x' }, {}).acao !== 'estacionar')
       // ADR aceita não se edita, só se supera (2026-10-19).
-      const ADR = `${API}/docs/.IA/decisoes/0001-versao.md`
+      const ADR = `${API}/docs/.IA/decisoes/2026-01-01-versao.md`
       const doc = { adrsExistentes: [ADR], cwd: API }
       const recusaADR = (dec) => dec.acao === 'estacionar' && dec.motivo.includes('não se edita')
       ok('ADR: reescrever uma decisão existente estaciona', recusaADR(d('Write', { file_path: ADR, content: 'outra decisão' }, doc)))
       ok('ADR: Edit que troca o texto da decisão estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: 'Decisão: A', new_string: 'Decisão: B' }, doc)))
-      ok('ADR: sed -i na decisão pelo Bash estaciona', recusaADR(d('Bash', { command: "sed -i 's/A/B/' docs/.IA/decisoes/0001-versao.md" }, doc)))
+      ok('ADR: sed -i na decisão pelo Bash estaciona', recusaADR(d('Bash', { command: "sed -i 's/A/B/' docs/.IA/decisoes/2026-01-01-versao.md" }, doc)))
       ok('ADR: acrescentar só a linha Status: superada passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\nStatus: superada por 0002-versao.md\n' }, doc)))
       ok('ADR: MultiEdit que só acrescenta Status passa', !recusaADR(d('MultiEdit', { file_path: ADR, edits: [{ old_string: '# 0001 — versão', new_string: '# 0001 — versão\n\nStatus: superada por 0002-versao.md' }] }, doc)))
       // O caso real (fase 5 da atividade de documentação, 2026-10-19): a linha entra ENTRE o título e o cabeçalho.
@@ -565,13 +565,13 @@ try {
       ok('ADR: ler a decisão continua livre', d('Read', { file_path: ADR }, doc).acao !== 'estacionar')
       // A migração para as duas bases (docs/MAPA-DOCS-C7.md §8): mover, copiar, apagar e mexer só no cabeçalho.
       const WEB = '/home/jean/projetos/rein/web'
-      const ADR_WEB = `${WEB}/docs/.IA/decisoes/0003-sessao.md`
+      const ADR_WEB = `${WEB}/docs/.IA/decisoes/2026-01-03-sessao.md`
       const mig = { adrsExistentes: [ADR, ADR_WEB], cwd: API }
-      ok('ADR: git mv da .IA para docs/decisoes passa', !recusaADR(d('Bash', { command: 'git mv docs/.IA/decisoes/0001-versao.md docs/decisoes/0001-versao.md' }, mig)))
+      ok('ADR: git mv da .IA para docs/decisoes passa', !recusaADR(d('Bash', { command: 'git mv docs/.IA/decisoes/2026-01-01-versao.md docs/decisoes/2026-01-01-versao.md' }, mig)))
       ok('ADR: mv para a pasta da base da verdade passa', !recusaADR(d('Bash', { command: `mkdir -p docs/decisoes && mv ${ADR} docs/decisoes/` }, mig)))
-      ok('ADR: cp de outro repositório para a base da verdade passa', !recusaADR(d('Bash', { command: `cp ${ADR_WEB} ${API}/docs/decisoes/0003-sessao.md` }, mig)))
+      ok('ADR: cp de outro repositório para a base da verdade passa', !recusaADR(d('Bash', { command: `cp ${ADR_WEB} ${API}/docs/decisoes/2026-01-03-sessao.md` }, mig)))
       ok('ADR: git rm da origem passa', !recusaADR(d('Bash', { command: `git -C ${WEB} rm ${ADR_WEB}` }, mig)))
-      ok('ADR: rm de uma ADR que sai passa', !recusaADR(d('Bash', { command: 'rm docs/.IA/decisoes/0001-versao.md' }, mig)))
+      ok('ADR: rm de uma ADR que sai passa', !recusaADR(d('Bash', { command: 'rm docs/.IA/decisoes/2026-01-01-versao.md' }, mig)))
       ok('ADR: mv POR CIMA de outra ADR existente estaciona', recusaADR(d('Bash', { command: `mv ${ADR_WEB} ${ADR}` }, mig)))
       ok('ADR: cp POR CIMA de outra ADR existente estaciona', recusaADR(d('Bash', { command: `cp docs/decisoes/rascunho.md ${ADR}` }, mig)))
       ok('ADR: mover e reescrever no mesmo comando estaciona', recusaADR(d('Bash', { command: `git mv ${ADR} docs/decisoes/ && sed -i 's/A/B/' ${ADR_WEB}` }, mig)))
@@ -581,6 +581,8 @@ try {
       ok('ADR: pôr "Status: aceita" e tirar "Última revisão" juntos passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n> Última revisão: 2026-10-14 · contra o commit abc123\n', new_string: '# 0001 — versão\n\nStatus: aceita\n' }, doc)))
       ok('ADR: acrescentar "Última revisão" estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\n> Última revisão: 2026-10-20\n' }, doc)))
       ok('ADR: "Status: aceita" junto com mudança no corpo estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\nUsamos A.', new_string: '# 0001 — versão\n\nStatus: aceita\n\nUsamos B.' }, doc)))
+      const LONGO = `${API}/docs/decisoes/produto.md`
+      ok('ADR: documento longo em docs/decisoes (sem nome de ADR) se edita, mesmo na lista', !recusaADR(d('Edit', { file_path: LONGO, old_string: '../integracao/api-legado.md', new_string: '../integracoes/api-legado.md' }, { adrsExistentes: [ADR, LONGO], cwd: API })))
       ok('ADR: "Status: proposta" numa ADR sem Status estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\nStatus: proposta\n' }, doc)))
 
       const L = montar()
@@ -590,9 +592,13 @@ try {
         const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
         ok('PLAN.md: a fase de documentação aparece marcada', /registrar a armadilha\*\* · repositório `web` · documentação/.test(plano), plano.slice(0, 600))
         await L.chamar('aprovar_plano', APROVAR)
-        const adrWeb = join(L.proj, 'web', 'docs', '.IA', 'decisoes', '0001-algo.md')
+        const adrWeb = join(L.proj, 'web', 'docs', '.IA', 'decisoes', '2026-01-01-algo.md')
         mkdirSync(join(L.proj, 'web', 'docs', '.IA', 'decisoes'), { recursive: true })
         writeFileSync(adrWeb, '# 0001 — algo\n\nDecisão: x\n', 'utf8')
+        // Documento longo de decisão (o produto.md do Ctrle7Api) não é ADR: se edita.
+        const docLongo = join(L.proj, 'web', 'docs', 'decisoes', 'produto.md')
+        mkdirSync(join(L.proj, 'web', 'docs', 'decisoes'), { recursive: true })
+        writeFileSync(docLongo, '# Produto\n', 'utf8')
         for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
           await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
           await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: repo })
@@ -601,6 +607,7 @@ try {
         // Só os executores das fases: o revisor de fundo (só leitura) também passa por aqui.
         const [e1, e2] = L.execucoes().filter((e) => e.json?.pedidoBase64 && !e.json.somenteLeitura)
         ok('fase de documentação: o executor recebe as ADRs que já existem', (e2?.json?.adrsExistentes ?? []).includes(adrWeb), JSON.stringify(e2?.json?.adrsExistentes))
+        ok('fase de documentação: documento sem nome de ADR em decisoes/ fica fora da lista', !(e2?.json?.adrsExistentes ?? []).includes(docLongo), JSON.stringify(e2?.json?.adrsExistentes))
         ok('fase comum: o executor não recebe a lista de ADRs (a .IA toda já está travada)', e1?.json && e1.json.adrsExistentes === undefined)
         const p1 = e1?.json?.protegerIA ?? []
         ok('fase comum: o executor recebe a .IA protegida, do projeto e de cada repositório', p1.includes(join(L.proj, 'docs', '.IA')) && p1.includes(join(L.proj, 'api', 'docs', '.IA')) && p1.includes(join(L.proj, 'web', 'CLAUDE.md')), JSON.stringify(p1))
