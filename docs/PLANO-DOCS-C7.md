@@ -117,6 +117,11 @@ não vai aos documentos. As pendências do mapa §7 entram no backlog do REIN an
   Mobile ganhou o fuso fixo (`jest.globalSetup.js`) e o `--forceExit`. As ADRs movidas guardam no corpo "decisão do
   Jean", o endereço do cdn e o `teste04`: corpo de ADR não se edita. Pedido em
   [mapa-docs-c7/pedido-fase-3a.md](mapa-docs-c7/pedido-fase-3a.md).
+- **3b feita em 2026-10-20** (Web e Mobile; merge na `homolog`: Api `064c677`, Web `22c925e`, Mobile `1414dd4`;
+  US$ 30,28, 24 passos, 5 de retrabalho). `Ctrle7Api/docs/decisoes/` com 57 ADRs (19 movidas do Web e do Mobile e 2
+  novas: impedida e `POST` sem resposta); a `.IA` do Web com 24 e a do Mobile com 33. No caminho, o envelope passou a
+  tratar como cabeçalho as linhas `>` antes da primeira seção (o "Última revisão" em duas linhas). Pedido em
+  [mapa-docs-c7/pedido-fase-3b.md](mapa-docs-c7/pedido-fase-3b.md).
 - Sobras da fase 2 (2026-10-20): o `docs/README.md` diz "decisões… dadas pelo Jean" na linha do `produto.md` (vira o
   papel, ou some com a divisão); o termo "Faturar" do glossário traz estado atual ("no C7 de hoje…"), que sai quando
   `produto/` existir.
@@ -139,6 +144,10 @@ não vai aos documentos. As pendências do mapa §7 entram no backlog do REIN an
   - anexos;
   - sessão e acesso.
 - Uma regra por item, "quando X, Y", citando onde o código a aplica e o teste que a prova.
+- Corpos de ADR movida que erram o detalhe técnico (não se editam; a regra certa fica em `produto/`):
+  `2026-09-26-evento-e-resposta-recusados-em-encerrada` (cita `RegistrarEventoAtividade::TRANSICOES`, hoje
+  `EstadoAtividade::origensDoEvento`) e `2026-09-22-pix-tipo-obrigatorio-e-cancelado-por` (cita `validarDados`, que não
+  existe no `PagamentoController`, e diz que nenhuma rota usa Resource, quando as três usam `PagamentoResource`).
 - Uma regra que é só de tela (como o front mostra a coisa) não é regra de negócio: vai como armadilha ou comentário
   no front.
 - Os `REGRAS-NEGOCIO.md` saem das `.IA`. As skills `dev-*` e os `CLAUDE.md` passam a apontar para `produto/`.
