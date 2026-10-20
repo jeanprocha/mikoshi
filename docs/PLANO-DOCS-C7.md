@@ -243,7 +243,7 @@ merge.
 | **6 — base de conhecimento e raiz** | Nos três repositórios: o `README` da `.IA`, as `ARMADILHAS` (as 13 da raiz vão para o Api), o `CLAUDE.md` pelo molde e o `README.md` para pessoas. Na raiz do REIN: o `CLAUDE.md` de projeto, e a `.IA` dela esvazia (ficam `environment/` e `state/`). | ~8 (2 por repositório + raiz + índice) | US$ 20–30, 1,5–2 h |
 | **8 — conferência** | Um script meu, só leitura, nos três repositórios: links, limites de linha, `Status:`, diário ou "revisado contra o commit", regra repetida. O que falhar vira pedido de documentação. | — | sem custo de modelo |
 
-**Total estimado:** de US$ 80 a 120, em 3 atividades. As etapas 2, 3a e 3b custaram US$ 97,49.
+**Total estimado:** de US$ 80 a 120, em 3 atividades. As etapas 2, 3a e 3b custaram US$ 97,48.
 
 **Antes da atividade 5:** os documentos `SESSAO.md`, `METODOS-CTRLE.md` e `IMPEDIMENTOS.md`, que só existem na raiz do
 Linux, vão para a VPS, em `~/projetos/rein/docs/.IA/fontes/` (local, fora de git). São a fonte de `sessao-handoff` e de
