@@ -771,14 +771,33 @@ const ehRevisaoDaADR = (l: string) => /^\s*>?\s*Última revisão(?![\p{L}\p{N}_]
  * O julgamento é sobre os trechos do Edit, não sobre o arquivo: um `Status:
  * aceita` posto longe de um `Status:` que já existe passaria e deixaria duas
  * linhas — quem pega é a conferência da fase 8 (uma linha `Status:` por arquivo).
+ *
+ * O cabeçalho "Última revisão" às vezes quebra em duas linhas de citação (9 ADRs
+ * do C7, 2026-10-20): a continuação (`> correções… · contra o commit: …`) também
+ * é cabeçalho. Por isso, quando o trecho tem uma seção `## `, toda linha `>`
+ * ANTES dela conta como cabeçalho — sai, nunca entra nem muda. Sem `## ` no
+ * trecho, não dá para saber se a citação é preâmbulo, e ela segue sendo corpo.
  */
 function soMexeNoCabecalho(velho: unknown, novo: unknown): boolean {
   if (typeof velho !== 'string' || typeof novo !== 'string' || !velho) return false
-  const corpo = (t: string) => t.split('\n').filter((l) => !ehStatusDaADR(l) && !ehRevisaoDaADR(l) && l.trim() !== '').join('\n')
-  if (corpo(velho) !== corpo(novo)) return false
+  const partes = (t: string) => {
+    const ls = t.split('\n')
+    const secao = ls.findIndex((l) => /^##\s/.test(l))
+    const cabecalho: string[] = []
+    const corpo: string[] = []
+    ls.forEach((l, i) => {
+      if (ehStatusDaADR(l) || l.trim() === '') return
+      if (ehRevisaoDaADR(l) || (secao >= 0 && i < secao && /^\s*>/.test(l))) cabecalho.push(l.trim())
+      else corpo.push(l)
+    })
+    return { cabecalho, corpo: corpo.join('\n') }
+  }
+  const pv = partes(velho)
+  const pn = partes(novo)
+  if (pv.corpo !== pn.corpo) return false
+  const cabecalhoDoVelho = new Set(pv.cabecalho)
+  if (pn.cabecalho.some((l) => !cabecalhoDoVelho.has(l))) return false
   const linhas = (t: string, filtro: (l: string) => boolean) => t.split('\n').filter(filtro).map((l) => l.trim())
-  const revisoesDoVelho = new Set(linhas(velho, ehRevisaoDaADR))
-  if (linhas(novo, ehRevisaoDaADR).some((l) => !revisoesDoVelho.has(l))) return false
   const statusVelho = linhas(velho, ehStatusDaADR)
   const statusNovo = linhas(novo, ehStatusDaADR)
   if (statusNovo.some((l) => /^Status:\s*superada\b/i.test(l))) return true

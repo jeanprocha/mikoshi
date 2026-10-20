@@ -581,6 +581,12 @@ try {
       ok('ADR: pôr "Status: aceita" e tirar "Última revisão" juntos passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n> Última revisão: 2026-10-14 · contra o commit abc123\n', new_string: '# 0001 — versão\n\nStatus: aceita\n' }, doc)))
       ok('ADR: acrescentar "Última revisão" estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\n> Última revisão: 2026-10-20\n' }, doc)))
       ok('ADR: "Status: aceita" junto com mudança no corpo estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\nUsamos A.', new_string: '# 0001 — versão\n\nStatus: aceita\n\nUsamos B.' }, doc)))
+      // Cabeçalho "Última revisão" em duas linhas de citação (9 ADRs do C7, 2026-10-20).
+      ok('ADR: tirar o cabeçalho de revisão em duas linhas passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\n> Última revisão: 2026-09-26 · por: Claude (adendo das\n> correções) · contra o commit: abc\n\n## Contexto', new_string: '# 0001 — versão\n\nStatus: aceita\n\n## Contexto' }, doc)))
+      ok('ADR: tirar a continuação órfã do cabeçalho, antes da seção, passa', !recusaADR(d('Edit', { file_path: ADR, old_string: 'Status: superada por x.md\n\n> correções) · contra o commit: abc\n\n## Contexto', new_string: 'Status: superada por x.md\n\n## Contexto' }, doc)))
+      ok('ADR: tirar uma citação do corpo (trecho sem seção) estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: 'Texto.\n\n> uma citação do corpo\n\nMais texto.', new_string: 'Texto.\n\nMais texto.' }, doc)))
+      ok('ADR: tirar uma citação depois da seção estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '## Contexto\n\n> uma citação do corpo\n\nTexto.', new_string: '## Contexto\n\nTexto.' }, doc)))
+      ok('ADR: acrescentar citação no preâmbulo estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\n## Contexto', new_string: '# 0001 — versão\n\n> nota nova\n\n## Contexto' }, doc)))
       const LONGO = `${API}/docs/decisoes/produto.md`
       ok('ADR: documento longo em docs/decisoes (sem nome de ADR) se edita, mesmo na lista', !recusaADR(d('Edit', { file_path: LONGO, old_string: '../integracao/api-legado.md', new_string: '../integracoes/api-legado.md' }, { adrsExistentes: [ADR, LONGO], cwd: API })))
       ok('ADR: "Status: proposta" numa ADR sem Status estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\nStatus: proposta\n' }, doc)))
