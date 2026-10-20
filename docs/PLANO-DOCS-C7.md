@@ -243,6 +243,12 @@ merge.
 | **6 — base de conhecimento e raiz** | Nos três repositórios: o `README` da `.IA`, as `ARMADILHAS` (as 13 da raiz vão para o Api), o `CLAUDE.md` pelo molde e o `README.md` para pessoas. Os `REGRAS-NEGOCIO.md` saem das três `.IA` (o que é armadilha vai para as `ARMADILHAS`), e o "regra N" do código vira ponteiro para `produto/`, pela tabela da atividade 4. Na raiz do REIN: o `CLAUDE.md` de projeto, e a `.IA` dela esvazia (ficam `environment/` e `state/`). | ~10 (3 por repositório + raiz) | US$ 25–35, 2 h |
 | **8 — conferência** | Um script meu, só leitura, nos três repositórios: links, limites de linha, `Status:`, diário ou "revisado contra o commit", regra repetida. O que falhar vira pedido de documentação. | — | sem custo de modelo |
 
+**Atividade 4 feita em 2026-10-20** (merge na `homolog` do Api: `eeb0781`; US$ 22,44, 15 passos, sem retrabalho, cerca
+de 1h20 de execução): `docs/produto/` com 8 documentos e 102 regras. A tabela "regra antiga → seção" para a atividade 6
+está em [mapa-docs-c7/tabela-regras-atividade-4.md](mapa-docs-c7/tabela-regras-atividade-4.md). Pedido em
+[mapa-docs-c7/pedido-atividade-4.md](mapa-docs-c7/pedido-atividade-4.md); o da 5, em
+[mapa-docs-c7/pedido-atividade-5.md](mapa-docs-c7/pedido-atividade-5.md).
+
 **Total estimado:** de US$ 80 a 120, em 3 atividades. As etapas 2, 3a e 3b custaram US$ 97,48.
 
 **Antes da atividade 5:** os documentos `SESSAO.md`, `METODOS-CTRLE.md` e `IMPEDIMENTOS.md`, que só existem na raiz do
