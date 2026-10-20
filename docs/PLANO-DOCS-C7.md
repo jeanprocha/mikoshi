@@ -108,6 +108,9 @@ não vai aos documentos. As pendências do mapa §7 entram no backlog do REIN an
   papel no lugar do nome e a data original; e entra uma nova sobre a `6.6.0.1`.
 - As 11 ADRs novas das atas de `integracao.md` e `autenticacao…` (lista no mapa §3); a do MOV 4 fixo vale sobre
   `integracao.md` §1.
+- Sobras da fase 2 (2026-10-20): o `docs/README.md` diz "decisões… dadas pelo Jean" na linha do `produto.md` (vira o
+  papel, ou some com a divisão); o termo "Faturar" do glossário traz estado atual ("no C7 de hoje…"), que sai quando
+  `produto/` existir.
 - Os 4 documentos longos de `docs/decisoes/` (produto, integração, autenticação, situações de balcão) se dividem:
   - o que é regra vai para `produto/` (na fase 4);
   - o que é contrato vai para `integracoes/` (na fase 5);
