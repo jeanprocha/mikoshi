@@ -56,7 +56,8 @@ base da verdade do Api ou para a `.IA` do Api (o repositório-dono), e assim as 
   como histórico.
 - **Referências.** Mover um documento quebra os caminhos citados no código, nas skills e nos `CLAUDE.md`. A fase
   que move também atualiza cada citação, e a fase 8 confere.
-- **Antes de começar,** a tag `docs-antes-duas-bases-<data>` nos três repositórios. Nada se perde.
+- **Sem tag nova** (decisão do Jean, 2026-10-19): o histórico do git guarda o que sai, e a `ia-completa-2026-10-19`
+  continua nos três repositórios.
 
 ## 4. Fases
 

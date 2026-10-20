@@ -2,8 +2,7 @@
 
 > Texto para abrir como **atividade nova** no projeto REIN, na plataforma. Não é um pedido de documentação, porque
 > leva também uma fase de código. Fonte: [PLANO-DOCS-C7.md](../PLANO-DOCS-C7.md), fase 2, e
-> [MAPA-DOCS-C7.md](../MAPA-DOCS-C7.md) §2. Pré-requisito: a tag `docs-antes-duas-bases-2026-10-20` na `homolog`
-> dos três repositórios.
+> [MAPA-DOCS-C7.md](../MAPA-DOCS-C7.md) §2.
 
 ---
 
