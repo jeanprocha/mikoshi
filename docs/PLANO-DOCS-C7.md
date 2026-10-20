@@ -9,10 +9,10 @@
 
 | | Na `.IA` | No `docs/` fora da `.IA` | Na raiz do repositório |
 |---|---|---|---|
-| **Ctrle7Api** | `REGRAS-NEGOCIO` (223 linhas), `ARMADILHAS` (149), 48 ADRs (~3.500 linhas) | `decisoes/` com 4 documentos grandes (produto, integração, autenticação, situações de balcão: ~1.200), `implantacao/` (~1.150, com o nginx), `integracao/` (api-legado, vínculo com o Ctrl-e: ~760) | `README.md` (288), `CLAUDE.md` (89) |
-| **Ctrle7Web** | `REGRAS-NEGOCIO` (144), `ARMADILHAS` (150), 37 ADRs (~2.400) | `implantacao/instalacao.md` (305) | `README.md` (199), `CLAUDE.md` (93) |
+| **Ctrle7Api** | `REGRAS-NEGOCIO` (223 linhas), `ARMADILHAS` (149), 46 ADRs (~3.500 linhas) | `decisoes/` com 4 documentos grandes (produto, integração, autenticação, situações de balcão: ~1.200), `implantacao/` (~1.150, com o nginx), `integracao/` (api-legado, vínculo com o Ctrl-e: ~760) | `README.md` (288), `CLAUDE.md` (89) |
+| **Ctrle7Web** | `REGRAS-NEGOCIO` (144), `ARMADILHAS` (150), 36 ADRs (~2.400) | `implantacao/instalacao.md` (305) | `README.md` (199), `CLAUDE.md` (93) |
 | **Ctrle7Mobile** | `REGRAS-NEGOCIO` (194), `ARMADILHAS` (162), 46 ADRs (~3.300) | `implantacao/instalacao.md` (134) | `README.md` (174), `CLAUDE.md` (116) |
-| **Raiz do REIN** (sem git) | `REGRAS-NEGOCIO` (61), `ARMADILHAS` (115), `GLOSSARIO` (42), 25 ADRs | — | `CLAUDE.md` (55) |
+| **Raiz do REIN** (sem git) | `REGRAS-NEGOCIO` (61), `ARMADILHAS` (115), `GLOSSARIO` (42), 27 ADRs | — | `CLAUDE.md` (55) |
 
 **O que se vê no inventário:**
 - **As regras de negócio** estão em quatro lugares que se sobrepõem.
@@ -74,6 +74,21 @@ define exatamente o que vai em cada pasta**, e você aprova o mapa antes de qual
 - **Quem faz:** esta sessão, só lendo (subagentes Sonnet por repositório, consolidados por mim).
 - **Entrega:** `docs/MAPA-DOCS-C7.md` aqui no repositório mikoshi, e a lista de perguntas que só você responde.
 
+**Feita em 2026-10-19:** [MAPA-DOCS-C7.md](MAPA-DOCS-C7.md), aceito com todas as recomendações do §10 dele. Os
+ajustes que ele trouxe estão nas fases abaixo.
+
+### Fase 1b — O envelope deixa a migração passar
+
+O envelope barrava mover ou apagar uma ADR existente, acrescentar `Status: aceita` e tirar o cabeçalho "Última
+revisão" (mapa §8). Numa fase `documentacao: true` ele passa a aceitar essas três coisas, e só elas; o corpo continua
+intocável. **Quem faz:** esta sessão, no código da Mikoshi, com teste e deploy da ponte.
+
+### Toda atividade de migração (fases 2 a 7)
+
+Leva, além da fase de documentação, uma **fase de implementação com review** que só troca comentários e citações
+(código, skills, `README`, `.env.example`), no mesmo merge. "Regra N" vira ponteiro para `produto/`; a numeração antiga
+não vai aos documentos. As pendências do mapa §7 entram no backlog do REIN antes da fase que apaga o texto.
+
 ### Fase 2 — O esqueleto da base da verdade (Api)
 
 - O `docs/README.md` (índice) e as pastas do §2.
@@ -84,9 +99,14 @@ define exatamente o que vai em cada pasta**, e você aprova o mapa antes de qual
 
 ### Fase 3 — As decisões
 
-- As ADRs aceitas de produto, arquitetura, integração e infra dos três repositórios e da raiz vão para
-  `Ctrle7Api/docs/decisoes/`.
-- As repetidas viram uma ADR nova cada; nas antigas, só a linha `Status:` muda.
+- As ADRs aceitas de produto, arquitetura, integração e infra dos três repositórios vão para
+  `Ctrle7Api/docs/decisoes/`, movidas como estão (só o cabeçalho muda: `Status: aceita`, sem "Última revisão").
+- As repetidas (hora de parede, status fora do `PATCH`, impedida, `POST` sem resposta) viram uma ADR nova cada; as
+  antigas ficam no lugar com `Status: superada por …`.
+- As da raiz (nunca versionadas): as quatro sem nome de pessoa são movidas; D23 e D24a são escritas como novas, com o
+  papel no lugar do nome e a data original; e entra uma nova sobre a `6.6.0.1`.
+- As 11 ADRs novas das atas de `integracao.md` e `autenticacao…` (lista no mapa §3); a do MOV 4 fixo vale sobre
+  `integracao.md` §1.
 - Os 4 documentos longos de `docs/decisoes/` (produto, integração, autenticação, situações de balcão) se dividem:
   - o que é regra vai para `produto/` (na fase 4);
   - o que é contrato vai para `integracoes/` (na fase 5);
