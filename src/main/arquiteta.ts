@@ -2892,21 +2892,33 @@ export function deltaDesdeUltimoParcial(
  * documentação escreve ali; as partes locais (`environment/`, `state/`,
  * `rascunho/`) o envelope continua deixando.
  */
+/** As ADRs que já existem — nas duas bases: `docs/.IA/decisoes` e `docs/decisoes` (a base da verdade). */
 function adrsExistentes(opts: OpcoesArquiteta): string[] {
   const pastas = [opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta)]
-  return [...new Set(pastas)].flatMap((p) => {
-    const dir = join(p, 'docs', '.IA', 'decisoes')
-    try {
-      return readdirSync(dir).filter((n) => n.endsWith('.md')).map((n) => join(dir, n))
-    } catch {
-      return []
-    }
-  })
+  return [...new Set(pastas)].flatMap((p) =>
+    [join(p, 'docs', '.IA', 'decisoes'), join(p, 'docs', 'decisoes')].flatMap((dir) => {
+      try {
+        return readdirSync(dir).filter((n) => n.endsWith('.md')).map((n) => join(dir, n))
+      } catch {
+        return []
+      }
+    })
+  )
+}
+
+/**
+ * O repositório aderiu às duas bases (padrao-ia, 2026-10-19): `docs/` inteiro é
+ * documentação (a base da verdade fora da `.IA`). O sinal é o próprio hook dele,
+ * que barra as sessões interativas; sem o hook, só a `.IA` é protegida — outros
+ * projetos podem ter um `docs/` comum (site, conteúdo) que uma fase escreve.
+ */
+function temDuasBases(pasta: string): boolean {
+  return existsSync(join(pasta, '.claude', 'hooks', 'docs-protegidos.sh'))
 }
 
 function caminhosDaIA(opts: OpcoesArquiteta): string[] {
   const pastas = [opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta)]
-  return [...new Set(pastas)].flatMap((p) => [join(p, 'docs', '.IA'), join(p, '.IA'), join(p, 'CLAUDE.md'), join(p, 'AGENTS.md')])
+  return [...new Set(pastas)].flatMap((p) => [temDuasBases(p) ? join(p, 'docs') : join(p, 'docs', '.IA'), join(p, '.IA'), join(p, 'CLAUDE.md'), join(p, 'AGENTS.md')])
 }
 
 /** Fase 6 do plano multi-repo: o que o envelope do executor precisa saber dos repositórios. */
@@ -3098,12 +3110,23 @@ async function mergeComOkDoJean(
     .map((m) => `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}`)
     .join('\n')
   const n = plano.alvos.length
+  // Base da verdade (padrao-ia, 2026-10-19): `docs/` fora da `.IA` só entra com
+  // aprovação de uma pessoa na tela — e o ok deste merge é essa aprovação. Por
+  // isso o cartão lista esses documentos à parte, para não se perderem no meio
+  // dos commits.
+  const verdade = plano.alvos.flatMap((m) => {
+    const r = git(m.pasta, ['diff', '--name-only', `origin/${m.base}...${m.sha}`, '--', 'docs', ':(exclude)docs/.IA'])
+    return r.ok ? r.saida.split('\n').filter(Boolean).map((c) => `${m.nome}/${c}`) : []
+  })
+  const blocoVerdade = verdade.length
+    ? `\n\n**Base da verdade:** este merge muda ${verdade.length === 1 ? 'um documento' : `${verdade.length} documentos`} da base da verdade — o seu ok aqui é a aprovação ${verdade.length === 1 ? 'dele' : 'deles'}:\n${verdade.map((c) => `- \`${c}\``).join('\n')}`
+    : ''
   const preview = await previewParaOGate(opts, a)
   let resposta: Awaited<ReturnType<OpcoesArquiteta['perguntar']>>
   try {
     resposta = await opts.perguntar({
       tipo: 'gate-merge',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })

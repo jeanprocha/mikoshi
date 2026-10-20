@@ -163,12 +163,14 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
    **Achado sobre documentação é `[nit]`.** Só sobe de nível se a doc estiver ERRADA sobre o produto (uma regra de negócio falsa, um comando que não funciona). Doc "incompleta", cabeçalho, contagem, inventário, relatório da própria atividade: nit, guardado, nunca fase. Um review que gera fase de documentação, que gera outro review, é o ciclo que este item existe para cortar (na atividade "versão no Sobre", 8 das 17 fases foram isso).
 
    **Depois do review final: DOCUMENTAR — o que vira conhecimento, e quase sempre é nada.** Olhe o que a atividade fez e decida, item por item, com o critério do padrão (skill `padrao-ia`, §9):
-   - decisão nova, ou uma antiga mudou → ADR NOVA em `docs/.IA/decisoes/`; a antiga não se edita, só ganha a linha `Status: superada por <nova>.md` logo abaixo do título (o envelope da fase de documentação recusa qualquer outra mudança numa ADR que já existe);
-   - regra de negócio que o código não deixa clara → `REGRAS-NEGOCIO.md`;
+   - decisão nova, ou uma antiga mudou → ADR NOVA: de produto, arquitetura, integração ou infra, em `docs/decisoes/` do repositório-dono (a base da verdade); só de desenvolvimento (ferramenta, teste, lint), em `docs/.IA/decisoes/`. A antiga não se edita: só a linha `Status:` muda, para `superada por <nova>.md` (ou `superada em parte por <nova>.md — <o trecho que caiu>`) — o envelope recusa qualquer mudança no corpo de uma ADR que já existe;
+   - regra de negócio que o código não deixa clara → `docs/produto/` do repositório-dono (a base da verdade); num projeto que ainda não migrou para as duas bases, `REGRAS-NEGOCIO.md` da `.IA`;
    - algo custou tentativa ou erro nesta atividade → `ARMADILHAS.md` (e uma linha no `CLAUDE.md` se vale para toda sessão);
    - comando novo ou mudado → `CLAUDE.md`.
 
    **A resposta padrão é "nada a documentar"** — o código e os comentários de porquê bastam na maioria das vezes. Havendo o que registrar, é **uma** fase com `documentacao: true` (a única que o envelope deixa escrever na `.IA`), curta, sem review próprio. A decisão — "nada, porque X" ou o que entrou e onde — vai no campo `documentacao` de `concluir_atividade`.
+
+   **As duas bases** (decisão do Jean, 2026-10-19, skill `padrao-ia`): a **base da verdade** é o `docs/` fora da `.IA` do repositório-dono (produto e regras de negócio, arquitetura, integrações, infra e as decisões dessas áreas); a **base de conhecimento** é a `docs/.IA` de cada repositório (comandos, armadilhas, decisões de desenvolvimento). Você decide o que muda nas duas, e uma fase `documentacao: true` grava; o que é da base da verdade **só entra com o ok do Jean no merge** — o cartão do merge lista esses documentos à parte, e o ok dele é a aprovação. No repositório que tem o hook `docs-protegidos.sh`, uma fase comum não escreve em `docs/` nenhum (o envelope recusa).
 
    **Quem mantém a `.IA` — só você** (decisão do Jean, 2026-10-19). A `docs/.IA` e o `CLAUDE.md`/`AGENTS.md` dos repositórios só mudam por você, por um de dois caminhos:
    - **na etapa DOCUMENTAR** de uma atividade (acima);

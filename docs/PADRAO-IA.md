@@ -1,67 +1,149 @@
-# Padrão da .IA enxuta
+# Padrão das duas bases: a verdade e o conhecimento
 
-Como montar e manter a `.IA` (base de conhecimento para agentes) e o `CLAUDE.md` de um repositório ou de um projeto. Vale para todos os repositórios e projetos do Jean. O porquê, com os números e as fontes, está em `docs/PLANO-IA-ENXUTA.md`, no repositório mikoshi.
+Como montar e manter a **base da verdade** (`docs/`), a **base de conhecimento dos agentes** (`docs/.IA`) e o `CLAUDE.md`
+de um repositório ou de um projeto. Vale para todos os repositórios e projetos do Jean. O porquê da `.IA` enxuta, com os
+números e as fontes, está em `docs/PLANO-IA-ENXUTA.md`, no repositório mikoshi. A divisão em duas bases e o modelo
+"a Arquiteta decide, a fase de documentação grava" foram decididos pelo Jean em 19/10/2026.
 
 ## 1. Princípios
 
-1. **A `.IA` guarda só o que o código não diz**, e só o que faria o agente errar se faltasse. Antes de escrever uma linha, a pergunta é: *sem isto, o agente erraria?* Se a resposta for não, ela não entra.
-2. **Verificação vale mais que instrução.** Regra que precisa valer sempre vira teste, lint ou hook, e a `.IA` só aponta para ele. Texto é conselho; teste é garantia.
-3. **O porquê mora junto do código,** num comentário (§8). A `.IA` não descreve o código.
-4. **A `.IA` não é diário.** O que foi feito, quando e por quem fica no `git log` e na pasta da atividade, no backlog da Mikoshi. Nunca no repositório.
-5. **Menos é mais:** cada linha lida em toda sessão custa atenção e dinheiro, e mesmo assim é seguida. Uma instrução a mais é trabalho a mais.
+1. **Duas bases, dois públicos.** A base da verdade diz o que foi decidido e como o sistema funciona e se comunica,
+   para pessoas e agentes. A base de conhecimento diz como trabalhar no repositório, só para agentes de
+   desenvolvimento. A `.IA` aponta para a base da verdade e nunca a repete.
+2. **Só a Arquiteta decide o que muda nas duas bases.** Ela decide (na etapa Documentar de uma atividade, ou analisando
+   um pedido de documentação) e quem grava é o executor de uma **fase de documentação** que ela abre. A base da verdade
+   só entra no repositório com a **aprovação de uma pessoa na tela** (§3). Nenhum outro agente ou sessão altera nenhuma
+   das duas (executor de fase comum, revisor, sessão interativa): eles comentam o porquê no código e relatam à
+   Arquiteta o que acham que vira documentação.
+3. **A `.IA` guarda só o que o código não diz**, e só o que faria o agente errar se faltasse. Antes de escrever uma
+   linha, a pergunta é: *sem isto, o agente erraria?* Se a resposta for não, ela não entra.
+4. **Verificação vale mais que instrução.** Regra que precisa valer sempre vira teste, lint ou hook, e o documento só
+   aponta para ele. Texto é conselho; teste é garantia. A própria regra de quem altera as bases é garantida pelo
+   envelope da Mikoshi e por hook (§12).
+5. **O porquê mora junto do código,** num comentário (§10). Nenhuma das duas bases descreve o código.
+6. **Nenhuma das duas é diário.** O que foi feito, quando e por quem fica no `git log` e na pasta da atividade, no
+   backlog da Mikoshi. Nunca no repositório: nem andamento, nem pendência, nem relatório de review, nem plano, nem ata.
+7. **Menos é mais:** cada linha lida em toda sessão custa atenção e dinheiro, e mesmo assim é seguida.
 
-## 2. Num repositório
+## 2. As duas bases
+
+| | Base da verdade | Base de conhecimento |
+|---|---|---|
+| Onde | `docs/` (fora da `.IA`) do **repositório-dono** do projeto (§3) | `docs/.IA/` de cada repositório |
+| Para quem | pessoas (gestão, devs, outras equipes) e agentes | só o agente que desenvolve no repositório |
+| O que guarda | produto e as regras de negócio, arquitetura, integrações com sistemas externos, infra, decisões de produto, arquitetura, integração e infra | comandos, armadilhas, decisões só de desenvolvimento (ferramenta, teste, lint), o detalhe que o agente precisa e o ponteiro para a base da verdade |
+| Quem decide | a Arquiteta, e **entra só com o ok de uma pessoa na tela** | a Arquiteta, com autonomia |
+| Quem grava | uma fase de documentação da atividade | uma fase de documentação da atividade |
+| Quem lê | todos | os agentes de desenvolvimento |
+
+## 3. A base da verdade
+
+**Onde.** Uma casa só para o que atravessa repositórios: a `docs/` do **repositório-dono** do projeto, o que fala
+com os outros e com os sistemas externos. Os outros repositórios do projeto não repetem: apontam para lá. Projeto de
+um repositório só: a própria `docs/`. Exemplo: no Ctrl-e 7 da REIN, a casa é `Ctrle7Api/docs/`; o Web e o Mobile
+apontam para ela.
+
+```
+docs/
+  README.md            índice: cada documento, para que serve e o status
+  produto/             o que o sistema é e faz, e as regras de negócio ("quando X, Y")
+  arquitetura/         as peças e como se ligam, padrões que valem para todos, padrão visual
+  integracoes/         um documento por sistema externo (sessão, ERP, integrador, endereços…)
+  infra/               ambientes, servidores (pelo papel, sem IP), publicação, versões
+  decisoes/            ADR de produto, arquitetura, integração e infra (§7)
+  glossario.md         só se o domínio tiver termos próprios
+```
+
+O guia de instalação de um repositório que não é o dono (por exemplo `Ctrle7Web/docs/implantacao/`) fica nele e segue
+as mesmas regras.
+
+**Regras.**
+
+- Só entra o que está **decidido** ou em **proposta formal**. Todo documento começa com a linha
+  `Status: proposta | aceita | superada por <arquivo>`.
+- Descreve o "o quê" e o "porquê", nunca o código: nada de inventário de rotas, arquivos ou telas. O detalhe exato
+  fica no código e nos testes de contrato, para onde o documento aponta.
+- Documento de integração tem forma fixa: quem fala com quem; a porta; como se abre, se fecha e quando se pode
+  abrir; formato da mensagem; erros; segurança; um exemplo.
+- Sem IP, usuário, senha ou nome real de cliente.
+- O código divergiu da base? É defeito ou pendência e vai para o backlog. A base não ganha nota de "ainda não
+  implementado".
+- Diagrama em Mermaid quando ajudar. Sem cabeçalho de "revisado contra o commit X".
+
+**Fluxo de aprovação.**
+
+1. A Arquiteta decide a mudança e uma fase de documentação a grava **na branch da atividade**. Essa branch é a
+   proposta: nada chega à base do repositório antes do passo 2.
+2. O **pedido de ok do merge**, na tela de quem está no controle (normalmente o Jean), lista à parte, em "Base da
+   verdade", cada documento que o merge muda. O ok do merge é a aprovação deles. Quando a aprovação precisa vir de
+   outra pessoa (gestão, a equipe de outro sistema), quem está no controle repassa e responde na tela.
+3. Recusado ou com ajuste pedido, o merge não acontece: a Arquiteta ajusta numa nova fase e pede de novo.
+
+## 4. A base de conhecimento num repositório
 
 ```
 CLAUDE.md                     ≤ 120 linhas — lido em TODA sessão
 AGENTS.md                     5 linhas — aponta para o CLAUDE.md
 docs/.IA/
-  README.md                   ≤ 40 linhas — o que é, para quem, mapa desta pasta
-  REGRAS-NEGOCIO.md           regras do domínio que o código não deixa claras
+  README.md                   ≤ 40 linhas — o que é, para quem, mapa desta pasta e onde está a base da verdade
   ARMADILHAS.md               o que já fez alguém errar, e como evitar
-  decisoes/AAAA-MM-DD-*.md    uma decisão por arquivo (ADR), ≤ 1 página
+  decisoes/AAAA-MM-DD-*.md    só decisões de desenvolvimento (ferramenta, teste, lint), uma por arquivo (ADR)
   environment/                desta máquina — NÃO versionado (.git/info/exclude)
 ```
 
-- O que é lido sempre (`CLAUDE.md` mais o `README.md` da `.IA`) fica abaixo de **160 linhas** somadas. O resto é lido sob demanda, quando o assunto aparece.
-- `REGRAS-NEGOCIO.md` passou de ~300 linhas? Divida por tema (`REGRAS-NEGOCIO-<tema>.md`) e liste os temas no `README.md`.
-- Não há outros arquivos. Se aparecer vontade de criar um, a pergunta é em qual dos quatro ele cabe.
+- O que é lido sempre (`CLAUDE.md` mais o `README.md` da `.IA`) fica abaixo de **160 linhas** somadas. O resto é
+  lido sob demanda.
+- As regras de negócio moram na base da verdade (`produto/`). Se o agente precisa do detalhe de implementação de uma
+  regra (onde ela está, o que já deu errado), isso é comentário no código ou item de `ARMADILHAS.md`, que aponta para a
+  regra. Um `REGRAS-NEGOCIO.md` que ainda esteja na `.IA` sai dela na migração (§13).
+- Não há outros arquivos. Se aparecer vontade de criar um, a pergunta é em qual destes, ou em qual pasta da base da
+  verdade, ele cabe.
 
-## 3. Num projeto (a pasta acima dos repositórios)
+## 5. Num projeto (a pasta acima dos repositórios)
 
 ```
-CLAUDE.md                     ≤ 80 linhas — os repositórios, como se ligam, o que vale para todos
-docs/.IA/
-  README.md                   o que é o projeto, para quem, os repositórios e o papel de cada um
-  REGRAS-NEGOCIO.md           as regras que atravessam repositórios
-  ARMADILHAS.md               ambiente compartilhado: rede, VPN, banco, deploy
-  decisoes/                   decisões que atravessam repositórios
-  GLOSSARIO.md                só se o domínio tiver termos próprios
-  environment/                NÃO versionado
+CLAUDE.md          ≤ 80 linhas — os repositórios, como se ligam, onde está a base da verdade, o que vale para todos
 ```
 
-Repositório só leitura (referência, como o Ctrle e o Core do REIN) não tem `.IA` própria: o que importa dele entra na `.IA` do projeto, em uma ou duas linhas.
+- A base da verdade do projeto é a `docs/` do repositório-dono (§3). O conhecimento que atravessa repositórios
+  (ambiente compartilhado: rede, VPN, banco, deploy) entra na `.IA` do repositório-dono, versionada.
+- Repositório só leitura (referência, como o Ctrle e o Core da REIN) não tem base própria: o contrato com ele vai para
+  `integracoes/` da base da verdade, e as armadilhas dele para a `.IA` do repositório-dono, em uma ou duas linhas.
+- Um projeto que ainda tem `.IA` na pasta-raiz (fora de git) a mantém até a migração. Na Mikoshi, uma fase de
+  documentação a edita com `repositorio: "projeto"`; o que muda ali não passa por merge nem por aprovação na tela.
 
-## 4. O que entra e o que não entra
+## 6. Onde vai cada coisa
 
-| Entra | Não entra |
+| Apareceu na atividade | Vai para | Como |
+|---|---|---|
+| Decisão de produto, arquitetura, integração ou infra (nova ou mudada) | base da verdade, `decisoes/` | fase de documentação + ok do merge |
+| Regra de negócio do produto (nova ou mudada) | base da verdade, `produto/` | fase de documentação + ok do merge |
+| Contrato com sistema externo (rota, sessão, formato, erro) | base da verdade, `integracoes/` | fase de documentação + ok do merge |
+| Ambiente, servidor, publicação, versão | base da verdade, `infra/` | fase de documentação + ok do merge |
+| Decisão só de desenvolvimento (ferramenta, teste, lint) | `.IA/decisoes/` | fase de documentação, decisão da Arquiteta |
+| Armadilha: algo que custou tentativa ou erro | `.IA/ARMADILHAS.md` (e uma linha no `CLAUDE.md` se valer para toda sessão) | fase de documentação, decisão da Arquiteta |
+| Comando novo ou mudado | `CLAUDE.md` | fase de documentação, decisão da Arquiteta |
+| O porquê de um trecho | comentário no código | quem escreve o código |
+| Andamento, pendência, review, plano, ata | nenhuma das duas | pasta da atividade e backlog |
+
+| Entra numa das bases | Não entra em nenhuma |
 |---|---|
-| Comandos que não dá para adivinhar (build, teste, o Docker certo) | Visão geral do código, árvore de pastas, lista de arquivos |
+| Comandos que não dá para adivinhar | Visão geral do código, árvore de pastas, lista de arquivos |
 | Convenções que fogem do padrão da linguagem ou do framework | Convenções padrão ("use nomes claros", "escreva testes") |
-| Regras de negócio que o código não deixa claras | O que o código já diz: contagem de rotas, inventário de telas, assinaturas |
+| Regras de negócio que o código não deixa claras (na base da verdade) | O que o código já diz: contagem de rotas, inventário de telas, assinaturas |
 | Decisões e o porquê delas (ADR) | Cabeçalho "revisado contra o commit X", datas de revisão |
-| Armadilhas reais: o que já custou tentativa, erro ou retrabalho | Diário: andamento, pendências, relatórios de review, planos de atividade |
-| Avisos práticos ("a suíte inteira leva 20 min; rode só o arquivo") | Tutoriais, documentação de API de terceiros (use link) |
+| Armadilhas reais (na `.IA`) | Diário: andamento, pendências, relatórios de review, planos de atividade, atas |
+| Contratos entre sistemas (na base da verdade) | Tutoriais, documentação de API de terceiros (use link) |
 | Ponteiro para o teste ou hook que garante uma regra | A regra reescrita em prosa quando já existe teste para ela |
 
-## 5. Formatos
+## 7. Formatos
 
-**ADR** (`decisoes/AAAA-MM-DD-titulo-curto.md`):
+**ADR** (`decisoes/AAAA-MM-DD-titulo-curto.md`, nas duas bases):
 
 ```md
 # Título curto (a decisão em poucas palavras)
 
-Status: aceita | superada por AAAA-MM-DD-outra.md
+Status: proposta | aceita | superada por AAAA-MM-DD-outra.md
 
 ## Contexto
 O problema e as forças em jogo, em poucas frases.
@@ -74,8 +156,14 @@ O que muda, incluindo o que fica pior.
 ```
 
 - Uma decisão por arquivo, com no máximo uma página.
-- **Nunca se edita** uma decisão aceita. Mudou? Escreve-se outra, e a antiga só ganha "superada por". O histórico das decisões é a parte mais valiosa da `.IA`.
+- **Nunca se edita o corpo** de uma decisão aceita. Mudou? Escreve-se outra, e na antiga só muda a linha `Status:`
+  (para `superada por <nova>.md`, ou `superada em parte por <nova>.md — <o trecho que caiu>`). Uma linha `Status:`
+  só por arquivo. O envelope da Mikoshi garante isso na fase de documentação. O histórico das decisões é a parte mais
+  valiosa das duas bases.
 - Só para o que é difícil de reverter ou que alguém questionaria depois. Escolha trivial não vira ADR.
+
+**Regra de negócio** (`produto/`): uma regra por item, na forma "quando X, Y". Cita onde o código a aplica e o teste
+que a prova, se houver.
 
 **Item de `ARMADILHAS.md`:**
 
@@ -84,11 +172,10 @@ O que muda, incluindo o que fica pior.
 Sintoma: <como aparece>. Causa: <por quê>. Como evitar: <o que fazer>. (Teste/hook que pega: <caminho>, se houver.)
 ```
 
-**`REGRAS-NEGOCIO.md`:** uma regra por item, na forma "quando X, Y". Cada item cita onde o código a aplica (`app/Services/Foo.php`) e o teste que a prova, se houver.
+**`README.md` da `.IA`:** cinco linhas sobre o que é o repositório e para quem, onde está a base da verdade, depois o
+mapa: uma linha por arquivo dizendo quando lê-lo.
 
-**`README.md` da `.IA`:** cinco linhas sobre o que é o projeto e para quem, depois o mapa: uma linha por arquivo dizendo quando lê-lo.
-
-## 6. Molde do `CLAUDE.md` de repositório
+## 8. Molde do `CLAUDE.md` de repositório
 
 ```md
 # <nome do repositório>
@@ -109,8 +196,12 @@ Sintoma: <como aparece>. Causa: <por quê>. Como evitar: <o que fazer>. (Teste/h
 - <uma linha cada; o detalhe fica em docs/.IA/ARMADILHAS.md>
 
 ## Onde está o conhecimento
-- `docs/.IA/README.md`: o mapa (regras de negócio, armadilhas, decisões).
-- Skills: `dev-<repo>` (como desenvolver aqui), `code-review-<repo>` (checklist de review).
+- Base da verdade: `<repositório-dono>/docs/` (produto, arquitetura, integrações, infra, decisões).
+- Base de conhecimento: `docs/.IA/README.md` (armadilhas, decisões de desenvolvimento).
+- Só a Arquiteta da Mikoshi altera as duas e este arquivo (ela decide, uma fase de documentação grava; a da verdade
+  com o ok do merge). O hook `docs-protegidos` barra as outras sessões; peça pela plataforma (pedido de documentação).
+- Relatório de review nunca fica no repositório.
+- Skills: `dev-<repo>` (o padrão técnico), `code-review-<repo>` (o checklist do review final).
 - Comente o PORQUÊ no código (regra, decisão, armadilha), não o "o quê".
 ```
 
@@ -118,10 +209,10 @@ Sintoma: <como aparece>. Causa: <por quê>. Como evitar: <o que fazer>. (Teste/h
 
 ```md
 # <nome do repositório>
-As instruções para agentes estão em `CLAUDE.md`; o conhecimento do projeto em `docs/.IA/README.md`.
+As instruções para agentes estão em `CLAUDE.md`; a base da verdade em `<repositório-dono>/docs/`; o conhecimento em `docs/.IA/README.md`.
 ```
 
-## 7. Molde do `CLAUDE.md` de projeto
+## 9. Molde do `CLAUDE.md` de projeto
 
 ```md
 # <nome do projeto>
@@ -129,59 +220,89 @@ As instruções para agentes estão em `CLAUDE.md`; o conhecimento do projeto em
 <O que é, para quem, em duas frases.>
 
 ## Repositórios
-- `<nome>` — <papel>; base `<branch>`; <só leitura, se for>
+- `<nome>` — <papel>; base `<branch>`; <só leitura, se for>; <"repositório-dono: base da verdade em docs/", se for>
 - …
 
 ## Como se ligam
-<Três a cinco linhas: quem chama quem, onde está o contrato entre eles.>
+<Três a cinco linhas: quem chama quem, onde está o contrato entre eles (integracoes/ da base da verdade).>
 
 ## Vale para todos
-- <ambiente compartilhado: VPN, banco, deploy — uma linha cada, detalhe em docs/.IA/ARMADILHAS.md>
+- <ambiente compartilhado: VPN, banco, deploy — uma linha cada, detalhe na .IA do repositório-dono>
 - <arquivos protegidos, regras de acesso>
 
 ## Onde está o conhecimento
-- `docs/.IA/README.md` do projeto e o `CLAUDE.md` de cada repositório.
+- Base da verdade: `<repositório-dono>/docs/`. Conhecimento: o `CLAUDE.md` e a `docs/.IA` de cada repositório.
 ```
 
-## 8. Comentários no código (para as skills `dev-*`)
+## 10. Comentários no código (para as skills `dev-*`)
 
 Comente o **porquê**, junto do trecho a que ele se aplica:
 
-- **a regra de negócio** aplicada naquela função ("pedido cancelado não volta a aberto: regra do faturamento");
-- **a decisão,** com o nome do ADR quando houver (`// ver decisoes/2026-10-18-versao-da-api-por-rota.md`);
+- **a regra de negócio** aplicada naquela função ("pedido cancelado não volta a aberto: regra do faturamento"), com o
+  ponteiro para `produto/` quando houver;
+- **a decisão,** com o nome do ADR quando houver (`// ver docs/decisoes/2026-10-18-versao-da-api-por-rota.md`);
 - **a armadilha** que o trecho evita ("o Ctrl-e devolve data como texto dd/mm/aaaa, não ISO");
-- **o contrato público** (PHPDoc/JSDoc) de rota, serviço e componente compartilhado: o que recebe, o que devolve, o que pode falhar.
+- **o contrato público** (PHPDoc/JSDoc) de rota, serviço e componente compartilhado: o que recebe, o que devolve, o
+  que pode falhar.
 
 Não comente o óbvio. Um comentário que repete o código envelhece e engana.
 
-Por que funciona: o agente lê o comentário exatamente quando abre o arquivo. É contexto na hora certa, que não fica falso em outro lugar e poupa a `.IA`.
+Por que funciona: o agente lê o comentário exatamente quando abre o arquivo. É contexto na hora certa, que não fica
+falso em outro lugar e poupa as duas bases.
 
-## 9. Quando a `.IA` muda
+## 11. Quando as bases mudam
 
-- **A `.IA` é base de conhecimento:** não muda a cada atividade. Uma fase de implementação não escreve nela.
-- **Quem edita a `.IA` e o `CLAUDE.md`/`AGENTS.md`: só a Arquiteta** (decisão do Jean, 2026-10-19). Uma sessão interativa, um executor ou um revisor que acha algo para registrar **pede**, não escreve. A Arquiteta muda a `.IA` por um de dois caminhos:
-  - **a etapa "Documentar"** no fim de uma atividade (abaixo);
-  - **um pedido de documentação:** ela analisa antes de aceitar. O fato é verdade no código de hoje? O código ou um comentário já não diz isso? Já está em outro lugar da `.IA`? Se aprova, registra numa atividade curta cujo objetivo é a `.IA`. Se recusa, diz o porquê em uma linha.
-- **No fim da atividade (etapa "Documentar" do REVIEW),** quem conduziu olha o que foi feito e decide, item por item:
-  - **decisão nova, ou uma antiga mudou:** vira ADR **nova**. A antiga não se edita; só ganha, logo abaixo do título, a linha `Status: superada por <nova>.md`;
-  - **regra de negócio que o código não deixa clara:** entra em `REGRAS-NEGOCIO.md`;
-  - **algo custou tentativa ou erro:** vira item em `ARMADILHAS.md`, e uma linha no `CLAUDE.md` se valer para toda sessão;
-  - **comando novo ou mudado:** vai no `CLAUDE.md`.
+- **Não mudam a cada atividade.** Uma fase de implementação não escreve em nenhuma das duas: o executor escreve
+  código, testes e comentários, e relata no fim da fase o que acha que vira documentação.
+- **Por duas portas, sempre pela Arquiteta:**
+  - **a etapa "Documentar"**, no fim de uma atividade: ela olha o que foi feito e decide, item por item, pela tabela
+    do §6;
+  - **um pedido de documentação:** uma pessoa (ou uma sessão interativa, que não edita) pede que algo vire
+    documentação ou que um documento errado seja corrigido. A Arquiteta analisa antes de aceitar: o fato é verdade no
+    código de hoje? O código ou um comentário já não diz isso? Já está escrito em outro lugar? Aceito, vira uma
+    atividade curta com a fase de documentação; recusado, ela diz o porquê em uma linha.
+- Em qualquer das duas, o que é da base da verdade só entra com o ok do merge (§3).
 - **A resposta padrão é "nada a documentar".** Na maioria das atividades, o código e os comentários bastam.
-- **Doc desatualizada sobre o produto** (regra falsa, comando que não funciona) é defeito e se corrige, pelo mesmo caminho. Doc que só ficou "menos completa" não é.
-- **Ao escrever:**
-  - cada fato fica num lugar só; o `CLAUDE.md` aponta para a `.IA`, não repete;
-  - o `CLAUDE.md` tem no máximo 120 linhas;
-  - nada de diário, inventário do código, contagem ou relatório de review.
+- **Documento desatualizado sobre o produto** (regra falsa, contrato que não vale mais, comando que não funciona) é
+  defeito e se corrige pelo mesmo caminho. Documento que só ficou "menos completo" não é defeito.
+- **Ao escrever:** cada fato num lugar só (o `CLAUDE.md` aponta, não repete); o `CLAUDE.md` em até 120 linhas.
 
-## 10. Destilar uma `.IA` existente (migração)
+## 12. Garantia por máquina
 
-1. Crie a tag `ia-completa-<AAAA-MM-DD>` no repositório antes de mexer. Nada se perde: o fato antigo se recupera pela tag.
-2. Leia a `.IA` atual e separe em:
-   - **decisões ainda válidas:** ficam em `decisoes/`, mantendo as já escritas e tirando as superadas;
-   - **regras de negócio:** só as que o código não deixa claras;
-   - **armadilhas reais;**
-   - **comandos.**
-3. Tudo o mais sai: diário, inventários, relatórios, visão geral, `PADROES*` descritivos. O que for regra vira teste, lint ou hook (ou fica anotado como pendência), e o que for "como fazer" vai para a skill `dev-*`.
-4. Monte a estrutura do §2 (ou §3) e o `CLAUDE.md` pelo molde do §6 (ou §7). Confira os limites de linha.
-5. **Uma pessoa revisa antes do merge.** Nunca gere a `.IA` do zero com IA: arquivo gerado piora o trabalho do agente, e o que funciona é a destilação revisada.
+**Nas sessões da Mikoshi** (executor, revisor, observador), o envelope da ponte governa:
+- uma fase comum não escreve na `.IA`, no `CLAUDE.md`/`AGENTS.md` nem, no repositório que tem o hook abaixo, em
+  `docs/` inteiro;
+- só a fase marcada `documentacao: true` escreve ali;
+- o corpo de uma ADR que já existe não muda (§7).
+A ponte marca essas sessões com `MIKOSHI_SESSAO` no ambiente.
+
+**Nas outras sessões** (Claude Code interativo e qualquer agente que carregue as configurações do projeto), o hook
+`PreToolUse` `.claude/hooks/docs-protegidos.sh` de cada repositório, ligado no `.claude/settings.json` dele, nega
+escrita em `docs/`, na `.IA` e fora dela. Ele lê o Write/Edit e, por heurística, os comandos do shell. Com
+`MIKOSHI_SESSAO` definida, ele deixa passar, porque quem decide é o envelope. Ter o hook é o que marca o repositório
+como "de duas bases".
+
+- **Relatório de review** nunca fica no repositório. Na Mikoshi, vai no `REVIEW.md` da atividade. Na sessão
+  interativa, vai em `.claude/revisoes/`, local e fora do git, que é onde o `parar-sem-review.sh` procura.
+- **Pessoa editando direto** (editor, git) não passa pelo hook.
+- **Limites:** o hook não cobre o `CLAUDE.md` (lá vale a regra escrita, e o envelope nas sessões da Mikoshi). Ele
+  protege contra o engano de um agente cooperativo; quem quiser burlar de propósito não é o alvo, e isso é assunto
+  do review do diff.
+
+## 13. Migrar uma documentação existente
+
+Por blocos, com calma, e com uma pessoa revisando cada bloco antes do merge.
+
+1. Crie a tag `ia-completa-<AAAA-MM-DD>` no repositório antes de mexer. Nada se perde: o fato antigo se recupera pela
+   tag.
+2. Leia a documentação atual (`docs/` e `docs/.IA`) e separe cada documento em:
+   - **base da verdade:** decisões de produto, arquitetura, integração e infra ainda válidas; regras de negócio;
+     contratos com sistemas externos; infra;
+   - **base de conhecimento:** armadilhas reais, comandos, decisões só de desenvolvimento;
+   - **sai:** diário, inventários, relatórios, planos, atas, visão geral, `PADROES*` descritivos. O que for regra vira
+     teste, lint ou hook (ou fica anotado como pendência no backlog), e o que for "como fazer" vai para a skill `dev-*`.
+3. A parte da base da verdade entra pela fase de documentação e pelo ok do merge, bloco por bloco (§3). A parte da
+   `.IA` segue a estrutura do §4.
+4. Monte o `CLAUDE.md` pelo molde do §8 (ou §9). Confira os limites de linha.
+5. **Nunca gere as bases do zero com IA:** arquivo gerado piora o trabalho do agente. O que funciona é a destilação
+   revisada.

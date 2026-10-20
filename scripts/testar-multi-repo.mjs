@@ -854,6 +854,36 @@ try {
         }
       }
 
+      // (a2) duas bases (padrao-ia, 2026-10-19): o cartão destaca a base da verdade,
+      // e o envelope de uma fase comum protege docs/ inteiro só no repositório que tem o hook.
+      console.log('(10a2) duas bases: base da verdade no cartão do merge e docs/ protegido onde há o hook')
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          mkdirSync(join(L.proj, 'api', '.claude', 'hooks'), { recursive: true })
+          writeFileSync(join(L.proj, 'api', '.claude', 'hooks', 'docs-protegidos.sh'), '#!/bin/sh\nexit 0\n')
+          L.g(['add', '.claude'], join(L.proj, 'api'))
+          L.g(['commit', '-q', '-m', 'o hook das duas bases'], join(L.proj, 'api'))
+          L.g(['push', '-q', 'origin', 'homolog'], join(L.proj, 'api'))
+          await preparar(L)
+          mkdirSync(join(L.proj, 'api', 'docs', 'produto'), { recursive: true })
+          mkdirSync(join(L.proj, 'api', 'docs', '.IA'), { recursive: true })
+          writeFileSync(join(L.proj, 'api', 'docs', 'produto', 'regra.md'), 'Status: aceita\n\nQuando X, Y.\n')
+          writeFileSync(join(L.proj, 'api', 'docs', '.IA', 'ARMADILHAS.md'), '## x\n')
+          await L.chamar('consolidar', { mensagem: 'docs: a regra e a armadilha', repositorio: 'api', arquivos: ['docs/produto/regra.md', 'docs/.IA/ARMADILHAS.md'] })
+          await fasesOk(L)
+          const execs = L.execucoes().filter((e) => e.json?.pedidoBase64 && !e.json.somenteLeitura)
+          const p = execs[0]?.json?.protegerIA ?? []
+          ok('duas bases: no repositório com o hook, a fase comum não escreve em docs/ inteiro', p.includes(join(L.proj, 'api', 'docs')) && !p.includes(join(L.proj, 'api', 'docs', '.IA')), JSON.stringify(p))
+          ok('duas bases: no repositório sem o hook, só a .IA', p.includes(join(L.proj, 'web', 'docs', '.IA')) && !p.includes(join(L.proj, 'web', 'docs')), JSON.stringify(p))
+          await L.chamar('concluir_atividade', CONCLUIR)
+          const gate = L.perguntas.find((q) => q.tipo === 'gate-merge')
+          ok('cartão do merge: a base da verdade aparece à parte, sem a .IA', !!gate?.texto.includes('**Base da verdade:** este merge muda um documento') && gate.texto.includes('`api/docs/produto/regra.md`') && !gate.texto.includes('docs/.IA/ARMADILHAS.md`'), gate?.texto.slice(0, 900))
+        } finally {
+          L.limpar()
+        }
+      }
+
       // (b) a base andou num repositório: recusa antes de perguntar
       {
         const L = montar({}, AUTONOMO)

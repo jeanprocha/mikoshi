@@ -766,7 +766,7 @@ function avaliarIAProtegida(
   const toca = resolvidos.some((r) => !PARTE_LOCAL_DA_IA.test(r) && alvos.some((a) => r === a || dentro(r, a)))
   if (!toca) return null
   if (classificar(ferramenta, entrada).classe === 'livre') return null
-  return 'a `.IA` e o `CLAUDE.md` são a base de conhecimento do projeto — uma fase comum não escreve neles. Se algo aqui merece virar conhecimento, diga no seu resumo: quem decide é a arquiteta, na etapa de documentação'
+  return 'a `.IA` e o `CLAUDE.md` são a base de conhecimento do projeto (e, onde o repositório tem as duas bases, o `docs/` é a base da verdade) — uma fase comum não escreve neles. Se algo aqui merece virar documentação, diga no seu resumo: quem decide é a arquiteta, na etapa de documentação'
 }
 
 function avaliarRegrasDosRepositorios(

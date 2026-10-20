@@ -516,6 +516,12 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
     options: {
       ...(modeloArg ? { model: modeloArg } : {}),
       ...(prompt ? { systemPrompt: prompt } : {}),
+      // Os hooks dos repositórios (`.claude/settings.json`) também rodam aqui — o
+      // SDK carrega as configurações do projeto. `MIKOSHI_SESSAO` diz a eles que
+      // esta é uma sessão da Mikoshi, governada pelo envelope desta ponte: o
+      // `docs-protegidos.sh` deixa passar a fase de documentação, e o
+      // `parar-sem-review.sh` não cobra review do executor (quem revisa é o revisor da ponte).
+      env: { ...process.env, MIKOSHI_SESSAO: papel === 'observador' ? 'observador' : somenteLeitura ? 'revisor' : 'executor' },
       permissionMode: 'default',
       canUseTool,
       // G.25 §12 item 1 (rodada 4f) — o executor (e o revisor, que roda por

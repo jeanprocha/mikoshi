@@ -49,11 +49,11 @@ export const PADROES = [
     nome: 'padrao-ia',
     doc: join(RAIZ, 'docs', 'PADRAO-IA.md'),
     descricao:
-      'O padrão da .IA enxuta (base de conhecimento para agentes em docs/.IA) e do CLAUDE.md de repositório e de projeto, com moldes. Use ao criar, destilar, revisar ou atualizar uma .IA ou um CLAUDE.md, e ao decidir se algo de uma atividade vira documentação.'
+      'O padrão das duas bases de um projeto — a base da verdade (docs/: produto, arquitetura, integrações, infra e decisões; entra só com o ok de uma pessoa) e a base de conhecimento dos agentes (docs/.IA enxuta) — e do CLAUDE.md de repositório e de projeto, com moldes e a regra de quem altera cada uma (a Arquiteta decide, uma fase de documentação grava). Use ao criar, destilar, revisar ou atualizar uma docs/, uma .IA ou um CLAUDE.md, e ao decidir se algo de uma atividade vira documentação e em qual base.'
 ,
     bloco:
-      '## .IA e CLAUDE.md dos projetos — padrão enxuto\n' +
-      'Ao criar, mudar ou revisar a `docs/.IA` ou o `CLAUDE.md` de um repositório ou projeto — ou ao decidir se algo feito vira documentação —, siga a skill `padrao-ia` (`~/.claude/skills/padrao-ia/SKILL.md`): invoque `/padrao-ia`. A `.IA` guarda só o que o código não diz (regras de negócio, armadilhas, decisões em ADR); nunca diário, inventário do código nem relatório de review. Comente o porquê no código.'
+      '## Documentação dos projetos — as duas bases\n' +
+      'Ao criar, mudar ou revisar a `docs/`, a `docs/.IA` ou o `CLAUDE.md` de um repositório ou projeto — ou ao decidir se algo feito vira documentação —, siga a skill `padrao-ia` (`~/.claude/skills/padrao-ia/SKILL.md`): invoque `/padrao-ia`. A base da verdade (`docs/`) e a de conhecimento (`docs/.IA`) só mudam pela Arquiteta da Mikoshi; numa sessão interativa, relate ou peça pela plataforma (pedido de documentação). Nunca diário, inventário do código nem relatório de review no repositório. Comente o porquê no código.'
   }
 ]
 
