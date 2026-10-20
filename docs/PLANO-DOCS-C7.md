@@ -92,6 +92,9 @@ não vai aos documentos. As pendências do mapa §7 entram no backlog do REIN an
 
 ### Fase 2 — O esqueleto da base da verdade (Api)
 
+**Feita em 2026-10-20** (merge na `homolog`: Api `1c09a33`, Web `14bd6d3`, Mobile `0b78b57`; US$ 21,12, 18 fases,
+11 delas correções). Pedido em [mapa-docs-c7/pedido-fase-2.md](mapa-docs-c7/pedido-fase-2.md).
+
 - O `docs/README.md` (índice) e as pastas do §2.
 - Os documentos que só mudam de lugar: `integracao/` vira `integracoes/` e `implantacao/` vira `infra/`, sem
   reescrever o conteúdo.
