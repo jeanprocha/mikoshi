@@ -9,6 +9,16 @@
 - **"Proteger `~/mikoshi-web` no piso do envelope":** a tarefa foi proposta numa sessão anterior e continua esperando.
 - **A quarta rodada da atividade "versão no Sobre"**, para medir tudo o que mudou em 2026-10-19 (observador, `consolidar`, review por fase técnico, suíte só com código, roteiro e preview).
 
+## Duas bases (o híbrido de 2026-10-19)
+
+- **A migração por blocos:**
+  - o `REGRAS-NEGOCIO.md` e as decisões de produto, integração e infra que ainda estão na `docs/.IA` dos três repositórios vão para a base da verdade (`Ctrle7Api/docs/`), cada bloco com o ok do merge (padrao-ia §13);
+  - as raízes do REIN na VPS (`~/projetos/rein/docs/.IA`) e no Linux (`~/Documentos/rein/.IA`) têm 8 decisões que divergem e se reconciliam nessa migração.
+- **Sobras guardadas nos clones do Linux,** para o Jean decidir:
+  - a branch `backup/linux-duas-bases-2026-10-19` em cada um, com os 60 commits do primeiro desenho;
+  - no Ctrle7Api, um `stash` com `ANDAMENTO.md`, `README.md` e `atividades/` da `.IA` antiga.
+- **O hook `docs-protegidos.sh` não cobre o `CLAUDE.md`.** Ali vale a regra escrita, e o envelope nas sessões da Mikoshi.
+
 ## Só o Jean pode fazer
 
 - **Instalar o `jq` na VPS:** precisa de sudo.
