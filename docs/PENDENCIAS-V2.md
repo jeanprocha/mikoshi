@@ -19,10 +19,6 @@
   - no Ctrle7Api, um `stash` com `ANDAMENTO.md`, `README.md` e `atividades/` da `.IA` antiga.
 - **O hook `docs-protegidos.sh` não cobre o `CLAUDE.md`.** Ali vale a regra escrita, e o envelope nas sessões da Mikoshi.
 
-## Só o Jean pode fazer
-
-- **Instalar o `jq` na VPS:** precisa de sudo.
-
 ## Para implementar
 
 - **Cancelar a atividade e mandar recado pela plataforma.** Hoje cancelar exige devolver o gate com texto, e o recado só existe como arquivo na VPS (`sessoes/arq-<apelido>.recado.json`).
