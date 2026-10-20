@@ -1721,6 +1721,9 @@ export async function main({
           ...(planoAcessos ? planoAcessos.negadas : [])
         ],
         allowedTools: permitidas,
+        // Os hooks de um repositório (docs-protegidos, parar-sem-review) reconhecem as
+        // sessões da Mikoshi por esta variável — ver ponte-trabalho.mjs.
+        env: { ...process.env, MIKOSHI_SESSAO: 'arquiteta' },
         permissionMode: 'default',
         canUseTool,
         // G.20 §4: teto de turnos só na consulta — é pergunta e resposta, não
