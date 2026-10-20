@@ -582,7 +582,7 @@ export function decidir(
   if (regraRepositorios) return { acao: 'estacionar', motivo: regraRepositorios }
   const regraIA = avaliarIAProtegida(ferramenta, entrada, ctx, raiz, candidatos)
   if (regraIA) return { acao: 'estacionar', motivo: regraIA }
-  const regraADR = avaliarADRImutavel(ferramenta, entrada, ctx, raiz, candidatos)
+  const regraADR = avaliarADRImutavel(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
   if (regraADR) return { acao: 'estacionar', motivo: regraADR }
 
   // git push / git merge — ver o comentário de `avaliarGitPush` acima.
@@ -718,14 +718,23 @@ const PARTE_LOCAL_DA_IA = /\/\.IA\/(environment|state|rascunho)(\/|$)/
  * atividade da versão, a etapa de documentação EDITOU uma decisão em vez de
  * superá-la, e foi preciso uma fase a mais para desfazer. Criar ADR nova passa
  * (o caminho não está em `adrsExistentes`); numa existente, só o Edit que
- * ACRESCENTA uma linha `Status: superada …` (o texto antigo fica inteiro).
+ * mexe no CABEÇALHO (`Status:` e "Última revisão") e deixa o corpo inteiro.
+ *
+ * A migração para as duas bases (docs/MAPA-DOCS-C7.md §8, 2026-10-19) precisa
+ * de três coisas que não reescrevem decisão nenhuma, e só elas passam a mais:
+ * mover, copiar ou apagar a ADR pelo shell (`git mv`, `mv`, `cp`, `git rm`,
+ * `rm`); a ADR sem linha `Status:` ganhar `Status: aceita`; e o cabeçalho
+ * "Última revisão … contra o commit", que o padrão proíbe, sair. Mover e depois
+ * editar no destino não passa por aqui (o destino é arquivo novo): quem pega é
+ * o review do diff, onde o git mostra o rename com modificação.
  */
 function avaliarADRImutavel(
   ferramenta: string,
   entrada: Record<string, unknown>,
   ctx: { cwd?: string; adrsExistentes?: string[] },
   raiz: string,
-  candidatos: string[]
+  candidatos: string[],
+  segmentos: Segmento[]
 ): string | null {
   const existentes = new Set((ctx.adrsExistentes ?? []).map(normalizar))
   if (!existentes.size) return null
@@ -733,23 +742,76 @@ function avaliarADRImutavel(
   const tocadas = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c && existentes.has(c))
   if (!tocadas.length) return null
   if (classificar(ferramenta, entrada).classe === 'livre') return null
-  // Linha a linha: o novo é o velho com linhas `Status: superada…` (e linhas em
-  // branco) inseridas em QUALQUER ponto — o caso comum é entre o título e o
-  // resto do cabeçalho, e aí o velho não aparece contínuo dentro do novo (o
-  // falso positivo da fase 5 da atividade de documentação, 2026-10-19).
-  // E a linha `Status:` é o cabeçalho mutável da ADR, não o corpo: trocar uma
-  // por outra (a forma curta pela "superada em parte por … — trecho") passa.
-  // O que conta é o CORPO — tudo menos as linhas `Status:` e as em branco —
-  // sair idêntico, e o novo trazer um `Status: superada`.
-  const ehStatus = (l: string) => /^\s*Status:/i.test(l)
-  const corpo = (t: string) => t.split('\n').filter((l) => !ehStatus(l) && l.trim() !== '').join('\n')
-  const soAcrescentaStatus = (velho: unknown, novo: unknown): boolean => {
-    if (typeof velho !== 'string' || typeof novo !== 'string' || !velho) return false
-    return corpo(velho) === corpo(novo) && novo.split('\n').some((l) => /^\s*Status:\s*superada\b/i.test(l))
+  if (segmentos.length) {
+    const vereditos = segmentos.map((seg) => segmentoQueSoMoveCopiaOuApaga(seg, existentes, raiz, cwd))
+    if (vereditos.includes(true) && !vereditos.includes(false)) return null
   }
-  if (ferramenta === 'Edit' && soAcrescentaStatus(entrada.old_string, entrada.new_string)) return null
-  if (ferramenta === 'MultiEdit' && Array.isArray(entrada.edits) && entrada.edits.length > 0 && entrada.edits.every((e) => soAcrescentaStatus((e as Record<string, unknown>)?.old_string, (e as Record<string, unknown>)?.new_string))) return null
-  return 'decisão (ADR) já aceita não se edita: escreva uma decisão NOVA em decisoes/ e, na antiga, só acrescente logo abaixo do título a linha `Status: superada por <nova>.md`'
+  if (ferramenta === 'Edit' && soMexeNoCabecalho(entrada.old_string, entrada.new_string)) return null
+  if (ferramenta === 'MultiEdit' && Array.isArray(entrada.edits) && entrada.edits.length > 0 && entrada.edits.every((e) => soMexeNoCabecalho((e as Record<string, unknown>)?.old_string, (e as Record<string, unknown>)?.new_string))) return null
+  return 'decisão (ADR) já aceita não se edita: escreva uma decisão NOVA em decisoes/ e, na antiga, só acrescente logo abaixo do título a linha `Status: superada por <nova>.md` (com o Edit). Na migração entre as bases, a ADR pode ser movida (git mv, mv), copiada (cp) ou apagada (git rm, rm), e o Edit pode acrescentar `Status: aceita` a uma ADR sem linha Status e tirar o cabeçalho "Última revisão" — o corpo nunca muda'
+}
+
+const ehStatusDaADR = (l: string) => /^\s*Status:/i.test(l)
+const ehRevisaoDaADR = (l: string) => /^\s*>?\s*Última revisão(?![\p{L}\p{N}_])/iu.test(l)
+
+/**
+ * O Edit numa ADR existente só mexe no cabeçalho. Linha a linha: o corpo (tudo
+ * menos as linhas `Status:`, "Última revisão" e as em branco) sai idêntico —
+ * o `Status:` inserido entre o título e o resto do cabeçalho não quebra a
+ * comparação (o falso positivo da fase 5 da atividade de documentação). No
+ * cabeçalho vale:
+ *  - "Última revisão" pode sair, nunca entrar nem mudar de data;
+ *  - o `Status:` pode virar `superada…` (trocar a forma curta pela "em parte"
+ *    também), ou, se o trecho não tinha `Status:`, nascer `aceita`; ou ficar
+ *    como estava.
+ * O julgamento é sobre os trechos do Edit, não sobre o arquivo: um `Status:
+ * aceita` posto longe de um `Status:` que já existe passaria e deixaria duas
+ * linhas — quem pega é a conferência da fase 8 (uma linha `Status:` por arquivo).
+ */
+function soMexeNoCabecalho(velho: unknown, novo: unknown): boolean {
+  if (typeof velho !== 'string' || typeof novo !== 'string' || !velho) return false
+  const corpo = (t: string) => t.split('\n').filter((l) => !ehStatusDaADR(l) && !ehRevisaoDaADR(l) && l.trim() !== '').join('\n')
+  if (corpo(velho) !== corpo(novo)) return false
+  const linhas = (t: string, filtro: (l: string) => boolean) => t.split('\n').filter(filtro).map((l) => l.trim())
+  const revisoesDoVelho = new Set(linhas(velho, ehRevisaoDaADR))
+  if (linhas(novo, ehRevisaoDaADR).some((l) => !revisoesDoVelho.has(l))) return false
+  const statusVelho = linhas(velho, ehStatusDaADR)
+  const statusNovo = linhas(novo, ehStatusDaADR)
+  if (statusNovo.some((l) => /^Status:\s*superada\b/i.test(l))) return true
+  if (!statusVelho.length && statusNovo.length > 0 && statusNovo.every((l) => /^Status:\s*aceita\b/i.test(l))) return true
+  return statusNovo.join('\n') === statusVelho.join('\n')
+}
+
+/**
+ * Um segmento de shell diante das ADRs existentes: `null` se não toca nenhuma;
+ * `true` se só move, copia ou apaga (a ADR é origem de `git mv`/`mv`/`cp`, ou
+ * alvo de `git rm`/`rm`, e nunca o destino de uma cópia ou de um move);
+ * `false` se toca de outro jeito (`sed -i`, `>`, `tee`…).
+ */
+function segmentoQueSoMoveCopiaOuApaga(seg: Segmento, existentes: Set<string>, raiz: string, cwd: string | undefined): boolean | null {
+  const ehADR = (c: string) => {
+    const r = resolverCandidato(c, raiz, cwd)
+    return !!r && existentes.has(r)
+  }
+  if (!caminhosDoSegmento(seg).some(ehADR)) return null
+  if (seg.redirecionamentos.some((r) => r.especie !== 'descritor' && r.alvo && ehADR(r.alvo))) return false
+  let acao: string
+  let args: string[]
+  if (/^git$/i.test(seg.nome)) {
+    const resto = pularGlobaisGit(seg.argumentos)
+    acao = `git ${(resto[0] ?? '').toLowerCase()}`
+    args = resto.slice(1)
+  } else {
+    acao = seg.nome.replace(/^.*\//, '').toLowerCase()
+    args = seg.argumentos
+  }
+  const operandos = args.filter((a) => !a.startsWith('-'))
+  if (acao === 'git rm' || acao === 'rm') return true
+  if (acao === 'git mv' || acao === 'mv' || acao === 'cp') {
+    if (operandos.length < 2) return false
+    return !ehADR(operandos[operandos.length - 1])
+  }
+  return false
 }
 
 function avaliarIAProtegida(

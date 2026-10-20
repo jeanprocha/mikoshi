@@ -563,6 +563,25 @@ try {
       ok('ADR: Status junto com outra mudança estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão', new_string: '# 0001 — versão\nStatus: superada por 0002.md\nE mais um parágrafo' }, doc)))
       ok('ADR: criar uma decisão nova passa', d('Write', { file_path: `${API}/docs/.IA/decisoes/0002-versao.md`, content: 'nova' }, doc).acao !== 'estacionar')
       ok('ADR: ler a decisão continua livre', d('Read', { file_path: ADR }, doc).acao !== 'estacionar')
+      // A migração para as duas bases (docs/MAPA-DOCS-C7.md §8): mover, copiar, apagar e mexer só no cabeçalho.
+      const WEB = '/home/jean/projetos/rein/web'
+      const ADR_WEB = `${WEB}/docs/.IA/decisoes/0003-sessao.md`
+      const mig = { adrsExistentes: [ADR, ADR_WEB], cwd: API }
+      ok('ADR: git mv da .IA para docs/decisoes passa', !recusaADR(d('Bash', { command: 'git mv docs/.IA/decisoes/0001-versao.md docs/decisoes/0001-versao.md' }, mig)))
+      ok('ADR: mv para a pasta da base da verdade passa', !recusaADR(d('Bash', { command: `mkdir -p docs/decisoes && mv ${ADR} docs/decisoes/` }, mig)))
+      ok('ADR: cp de outro repositório para a base da verdade passa', !recusaADR(d('Bash', { command: `cp ${ADR_WEB} ${API}/docs/decisoes/0003-sessao.md` }, mig)))
+      ok('ADR: git rm da origem passa', !recusaADR(d('Bash', { command: `git -C ${WEB} rm ${ADR_WEB}` }, mig)))
+      ok('ADR: rm de uma ADR que sai passa', !recusaADR(d('Bash', { command: 'rm docs/.IA/decisoes/0001-versao.md' }, mig)))
+      ok('ADR: mv POR CIMA de outra ADR existente estaciona', recusaADR(d('Bash', { command: `mv ${ADR_WEB} ${ADR}` }, mig)))
+      ok('ADR: cp POR CIMA de outra ADR existente estaciona', recusaADR(d('Bash', { command: `cp docs/decisoes/rascunho.md ${ADR}` }, mig)))
+      ok('ADR: mover e reescrever no mesmo comando estaciona', recusaADR(d('Bash', { command: `git mv ${ADR} docs/decisoes/ && sed -i 's/A/B/' ${ADR_WEB}` }, mig)))
+      ok('ADR: redirecionar para a ADR estaciona', recusaADR(d('Bash', { command: `cat docs/x.md > ${ADR}` }, mig)))
+      ok('ADR: ADR sem Status ganha "Status: aceita" passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\n## Contexto', new_string: '# 0001 — versão\n\nStatus: aceita\n\n## Contexto' }, doc)))
+      ok('ADR: tirar o cabeçalho "Última revisão" passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\n> Última revisão: 2026-10-14 · contra o commit abc123\n\n## Contexto', new_string: '# 0001 — versão\n\n## Contexto' }, doc)))
+      ok('ADR: pôr "Status: aceita" e tirar "Última revisão" juntos passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n> Última revisão: 2026-10-14 · contra o commit abc123\n', new_string: '# 0001 — versão\n\nStatus: aceita\n' }, doc)))
+      ok('ADR: acrescentar "Última revisão" estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\n> Última revisão: 2026-10-20\n' }, doc)))
+      ok('ADR: "Status: aceita" junto com mudança no corpo estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\nUsamos A.', new_string: '# 0001 — versão\n\nStatus: aceita\n\nUsamos B.' }, doc)))
+      ok('ADR: "Status: proposta" numa ADR sem Status estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n', new_string: '# 0001 — versão\nStatus: proposta\n' }, doc)))
 
       const L = montar()
       try {
