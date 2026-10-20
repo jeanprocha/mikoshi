@@ -111,6 +111,12 @@ não vai aos documentos. As pendências do mapa §7 entram no backlog do REIN an
   papel no lugar do nome e a data original; e entra uma nova sobre a `6.6.0.1`.
 - As 11 ADRs novas das atas de `integracao.md` e `autenticacao…` (lista no mapa §3); a do MOV 4 fixo vale sobre
   `integracao.md` §1.
+- **3a feita em 2026-10-20** (Api e raiz; merge na `homolog`: Api `54e37a4`, Web `2018880`, Mobile `13c3672`; US$ 46,08,
+  28 fases, 15 de retrabalho). 36 ADRs em `docs/decisoes/` (18 movidas, 5 copiadas da raiz, 13 novas); a `.IA` do Api
+  com 19. No caminho: o envelope passou a contar como ADR existente só a que está em `HEAD`, e o hook de commit do
+  Mobile ganhou o fuso fixo (`jest.globalSetup.js`) e o `--forceExit`. As ADRs movidas guardam no corpo "decisão do
+  Jean", o endereço do cdn e o `teste04`: corpo de ADR não se edita. Pedido em
+  [mapa-docs-c7/pedido-fase-3a.md](mapa-docs-c7/pedido-fase-3a.md).
 - Sobras da fase 2 (2026-10-20): o `docs/README.md` diz "decisões… dadas pelo Jean" na linha do `produto.md` (vira o
   papel, ou some com a divisão); o termo "Faturar" do glossário traz estado atual ("no C7 de hoje…"), que sai quando
   `produto/` existir.
