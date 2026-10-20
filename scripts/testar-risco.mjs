@@ -159,6 +159,17 @@ verificar('Format-Table não é format de disco (achado em 2026-08-26)', () => {
   assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
 })
 
+verificar('separador dentro de aspas não parte o comando (achado em 2026-10-19, o observador)', () => {
+  for (const c of ['git show HEAD -- s.md | grep -n "^+## A\\|^-## A"', "sed -n '1,5p;9p' a.md", 'grep -n "a;b" a.md | head -3', "grep -c 'x||y' a.md"]) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `esperava livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+  for (const c of ['cat a.md; rm -rf src', 'grep x a | sh -c "rm -rf src"', 'bash -c "cat a; rm b"', 'echo "a;b" > saida.txt']) {
+    const r = bash(c)
+    assert(r.classe !== 'livre', `esperava NÃO livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+})
+
 verificar('a opção --format= não é format de disco (achado em 2026-10-19, o observador)', () => {
   for (const c of ['git log -1 --format=%h', 'git -C /x log -1 --format="%h %ad %s" --date=short -- docs/.IA', 'git show --format=%s HEAD']) {
     const r = bash(c)

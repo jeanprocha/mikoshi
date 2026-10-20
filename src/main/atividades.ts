@@ -8,7 +8,7 @@ import {
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
-import { conferirRepositorioDaFase, type RepositorioDoProjeto } from './repositorios'
+import { conferirRepositorioDaFase, RAIZ_DO_PROJETO, type RepositorioDoProjeto } from './repositorios'
 import { pastaIA } from './pastaIA'
 import type { Boletim, ResumoAtividade } from '../shared/types'
 
@@ -594,6 +594,12 @@ function horaAgora(): string {
   const d = new Date()
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** Onde a fase trabalha, na linha dela no PLAN.md. */
+function linhaDoRepositorio(repositorio: string | undefined): string {
+  if (!repositorio) return ''
+  return repositorio === RAIZ_DO_PROJETO ? ' · pasta-raiz do projeto' : ` · repositório \`${repositorio}\``
 }
 
 function slugificar(texto: string): string {
@@ -1487,7 +1493,7 @@ export class AtividadeService {
 
     // Fase 2 do plano multi-repo: cada fase diz em que repositório trabalha.
     for (const [i, f] of fases.entries()) {
-      const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase ${i + 1}`)
+      const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
     }
 
@@ -1627,7 +1633,7 @@ export class AtividadeService {
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
       )
       .join('\n')
   }
@@ -1746,7 +1752,7 @@ export class AtividadeService {
     }
 
     for (const [i, f] of fases.entries()) {
-      const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase acrescentada ${i + 1}`)
+      const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase acrescentada ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
     }
 
@@ -1825,7 +1831,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**${f.repositorio ? ` · repositório \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
+          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois

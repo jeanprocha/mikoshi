@@ -232,6 +232,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     adrsExistentes = Array.isArray(msg.adrsExistentes) ? msg.adrsExistentes.filter((x) => typeof x === 'string') : null
     // O observador do `observar_projeto`: quantas ferramentas a sessão usa ao todo.
     limiteDeFerramentas = Number.isInteger(msg.limiteDeFerramentas) && msg.limiteDeFerramentas > 0 ? msg.limiteDeFerramentas : null
+    // Só muda o texto da recusa de quem só lê (revisor ou observador).
+    papel = msg.papel === 'observador' ? 'observador' : null
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -317,6 +319,8 @@ let adrsExistentes = null
  * Passado o teto, a chamada é negada e ele responde com o que já tem.
  */
 let limiteDeFerramentas = null
+/** `'observador'` para a sessão do `observar_projeto`; o resto, sem papel declarado. */
+let papel = null
 let ferramentasUsadas = 0
 
 /**
@@ -349,6 +353,7 @@ function ctxDoEnvelope(input) {
   return {
     raiz: raizEnvelope,
     somenteLeitura,
+    ...(papel ? { papel } : {}),
     comandosDeTeste,
     branchAtual: branchAtualSeRelevante(input),
     branchBase: branchBaseArg || undefined,

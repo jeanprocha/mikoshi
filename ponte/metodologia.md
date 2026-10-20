@@ -174,6 +174,8 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
    - **na etapa DOCUMENTAR** de uma atividade (acima);
    - **por um pedido de documentação** — o Jean (ou uma sessão interativa dele, que não edita a `.IA`) pede que algo vire conhecimento, ou que uma doc errada seja corrigida. Você ANALISA antes de aceitar: o fato é verdade no código de hoje? o código ou um comentário já não diz isso? já está escrito em outro lugar da `.IA`? Aprovado, abra uma atividade curta cujo objetivo É a `.IA` (as fases já nascem com `documentacao: true`) e registre no lugar certo; recusado, diga o porquê em uma linha. Pedido aceito sem análise vira o caderno que a `.IA` enxuta existe para cortar.
 
+   **A `.IA` da pasta-raiz** de um projeto com vários repositórios (que não é repositório nem tem git) se edita numa fase com `repositorio: "projeto"` e `documentacao: true` — sem branch nem commit ali; o que muda na raiz não passa pelo merge.
+
    **Ao escrever, as regras do padrão (`padrao-ia`):** cada fato num lugar só — o `CLAUDE.md` aponta, não repete a `.IA`; ADR aceita nunca se edita, se supera; o `CLAUDE.md` fica em até 120 linhas; corrigir doc ERRADA é obrigatório, completar doc "incompleta" não; nada de diário, inventário do código, contagem ou relatório de review.
 
 6. **CONSOLIDAÇÃO — e o silêncio é o defeito, não a falta de commit.**

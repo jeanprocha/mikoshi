@@ -468,6 +468,12 @@ export function decidir(
      */
     somenteLeitura?: boolean
     /**
+     * Qual sessão só de leitura é esta — só muda o texto da recusa. O
+     * observador do `observar_projeto` (2026-10-19) recebia "esta sessão é de
+     * REVISÃO", que não é o papel dele.
+     */
+    papel?: 'revisor' | 'observador'
+    /**
      * Comandos de TESTE que este ambiente aceita (G23 §2,
      * docs/G23-REVIEW-AVALIADO-E-TESTES.md, decisão do Jean de 2026-09-13):
      * dentro de `ctx.somenteLeitura`, um `Bash` cujo `command` é reconhecido
@@ -652,7 +658,9 @@ export function decidir(
     return {
       acao: 'estacionar',
       motivo:
-        'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta'
+        ctx.papel === 'observador'
+          ? 'esta sessão é de OBSERVAÇÃO e só lê — use um comando de leitura (cat, grep, git log/show/diff, Read, Grep) ou responda com o que já tem; o que não der para ler vai em "Não verifiquei"'
+          : 'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta'
     }
   }
 

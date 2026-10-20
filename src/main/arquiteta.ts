@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSyn
 import { createInterface } from 'readline'
 import { basename, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
-import { ehMultiRepo, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
+import { ehMultiRepo, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -1130,6 +1130,7 @@ function rodarExecutor(
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
+        ...(extra.observador ? { papel: 'observador' } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
         ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
         // docs/PLANO-IA-ENXUTA.md: a .IA é base de conhecimento — fase comum não escreve nela.
@@ -3911,7 +3912,7 @@ export function criarFerramentasArquiteta(
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
-                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases.'),
+                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. A .IA e o CLAUDE.md da PASTA-RAIZ do projeto (que não é repositório) se editam com "projeto", e só numa fase com documentacao: true — sem branch nem commit ali.'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 atende: z
                   .array(z.string())
@@ -3981,7 +3982,7 @@ export function criarFerramentasArquiteta(
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
-                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases.'),
+                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. A .IA e o CLAUDE.md da PASTA-RAIZ do projeto (que não é repositório) se editam com "projeto", e só numa fase com documentacao: true — sem branch nem commit ali.'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 atende: z
                   .array(z.string())
@@ -4443,7 +4444,9 @@ export function criarFerramentasArquiteta(
           // repositórios, a fase roda DENTRO do dela — executor, teste e
           // comandos de teste aceitos. Projeto de uma pasta só: tudo como antes.
           const repoDaFase = ehMultiRepo(opts.projeto) ? repositorioPorNome(opts.projeto, check.fase.repositorio) : null
-          if (ehMultiRepo(opts.projeto) && !repoDaFase) {
+          // A pasta-raiz (só fase de documentação): o executor roda nela, sem branch.
+          const naRaiz = ehMultiRepo(opts.projeto) && !repoDaFase && check.fase.repositorio === RAIZ_DO_PROJETO
+          if (ehMultiRepo(opts.projeto) && !repoDaFase && !naRaiz) {
             return erro(`a fase ${numero} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
           }
           const pastaDaFase = repoDaFase?.pasta ?? opts.projeto.pasta
@@ -4577,6 +4580,8 @@ export function criarFerramentasArquiteta(
           for (const nu of unicos) {
             const check = atividades.podeExecutarFase(nu)
             if (!check.ok || !check.fase) return erro(`fase ${nu}: ${check.mensagem}`)
+            // Paralelo é worktree do git, e a pasta-raiz não tem git.
+            if (check.fase.repositorio === RAIZ_DO_PROJETO) return erro(`fase ${nu}: trabalha na pasta-raiz do projeto, que não tem git — rode com executar_fase`)
             fases.push(check.fase)
           }
           const conjunto = new Set(unicos)

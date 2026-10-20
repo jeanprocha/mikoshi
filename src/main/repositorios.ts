@@ -135,20 +135,36 @@ export function repositorioPorNome(projeto: { repositorios?: RepositorioDoProjet
 }
 
 /**
+ * O "repositório" de uma fase que trabalha na PASTA-RAIZ de um projeto com
+ * vários (2026-10-19): ali moram a `.IA` e o `CLAUDE.md` do projeto, sem git.
+ * Antes não havia como declarar essa fase, e a Arquiteta contornava dizendo
+ * um repositório qualquer e escrevendo por caminho absoluto.
+ */
+export const RAIZ_DO_PROJETO = 'projeto'
+
+/**
  * Fase 2 do plano: o repositório de cada fase, num projeto com vários.
  * `null` = é preciso, e o motivo vem em `erro`; projeto de uma pasta só nunca
- * pede repositório e recusa quem informar um (não há onde ele caber).
+ * pede repositório e recusa quem informar um (não há onde ele caber). A
+ * pasta-raiz (`RAIZ_DO_PROJETO`) só vale para fase de documentação: ela não é
+ * repositório, não tem branch nem commit.
  */
 export function conferirRepositorioDaFase(
   projeto: { repositorios?: RepositorioDoProjeto[] } | null | undefined,
   repositorio: string | undefined,
-  rotulo: string
+  rotulo: string,
+  documentacao = false
 ): { ok: true } | { ok: false; erro: string } {
   if (!ehMultiRepo(projeto)) {
     return repositorio ? { ok: false, erro: `${rotulo}: este projeto tem uma pasta só — não informe "repositorio"` } : { ok: true }
   }
   const nomes = projeto!.repositorios!.map((r) => r.nome)
-  if (!repositorio) return { ok: false, erro: `${rotulo}: este projeto tem vários repositórios — diga em qual a fase trabalha ("repositorio": ${nomes.join(', ')})` }
-  if (!nomes.includes(repositorio)) return { ok: false, erro: `${rotulo}: o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` }
+  if (!repositorio) return { ok: false, erro: `${rotulo}: este projeto tem vários repositórios — diga em qual a fase trabalha ("repositorio": ${nomes.join(', ')}; ou "${RAIZ_DO_PROJETO}" para a pasta-raiz, só em fase de documentação)` }
+  if (repositorio === RAIZ_DO_PROJETO && !nomes.includes(RAIZ_DO_PROJETO)) {
+    return documentacao
+      ? { ok: true }
+      : { ok: false, erro: `${rotulo}: a pasta-raiz do projeto não é repositório — só fase de documentação (documentacao: true) trabalha nela, na .IA e no CLAUDE.md do projeto` }
+  }
+  if (!nomes.includes(repositorio)) return { ok: false, erro: `${rotulo}: o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')}; ou "${RAIZ_DO_PROJETO}" para a pasta-raiz, só em fase de documentação)` }
   return { ok: true }
 }

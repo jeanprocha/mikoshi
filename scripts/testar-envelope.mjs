@@ -553,6 +553,9 @@ const CASOS = [
   ['docker: --mount source fora da raiz estaciona', bash('docker run --rm --mount type=bind,source=/etc,target=/x img ls'), 'fora de'],
   ['docker: --env-file fora da raiz estaciona', bash('docker run --rm --env-file /etc/segredo.env img ls'), 'fora de'],
   ['docker: redirecionar a saída para fora da raiz estaciona', bash('docker run --rm img ls > /etc/x'), 'fora de'],
+  // O observador do observar_projeto (2026-10-19): a recusa fala do papel dele, não de revisão.
+  ['observador: escrita recusada com o texto de observacao', bash('rm notas.txt'), 'sessao e de OBSERVACAO', { somenteLeitura: true, papel: 'observador' }],
+  ['revisor: escrita recusada com o texto de revisao', bash('rm notas.txt'), 'sessao e de REVISAO', { somenteLeitura: true }],
   ['ps: aux comum libera', bash('ps aux'), 'liberar'],
   ['ps: -ef comum libera (todos os processos, nao ambiente)', bash('ps -ef'), 'liberar']
 ]

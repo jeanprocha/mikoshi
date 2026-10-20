@@ -1,0 +1,30 @@
+# Pendências da v2: Arquiteta, ponte e plataforma
+
+> Lista viva, aberta em 2026-10-19 depois da atividade de documentação do REIN. Um item por linha: o que é, onde está e de quem depende. Feito, sai daqui; o porquê fica no commit.
+
+## Esperando decisão do Jean
+
+- **O `consultar_ambiente` pela regra do observador.** As 3 perguntas estão em [PLANO-CONSULTAR-AMBIENTE-OBSERVADOR.md](PLANO-CONSULTAR-AMBIENTE-OBSERVADOR.md) §4. Recomendação: opção A.
+- **As branches `feature/versao-no-sobre` no Ctrle7Api e no Ctrle7Web**, publicadas pela terceira rodada, que foi cancelada sem merge. Ficam ou são apagadas no remoto?
+- **"Proteger `~/mikoshi-web` no piso do envelope":** a tarefa foi proposta numa sessão anterior e continua esperando.
+- **A quarta rodada da atividade "versão no Sobre"**, para medir tudo o que mudou em 2026-10-19 (observador, `consolidar`, review por fase técnico, suíte só com código, roteiro e preview).
+
+## Só o Jean pode fazer
+
+- **Instalar o `jq` na VPS:** precisa de sudo.
+
+## Para implementar
+
+- **Cancelar a atividade e mandar recado pela plataforma.** Hoje cancelar exige devolver o gate com texto, e o recado só existe como arquivo na VPS (`sessoes/arq-<apelido>.recado.json`).
+- **O README da `.IA` do Ctrle7Api** não tem "analisado antes de ser aceito", que o Web e o Mobile têm. É um nit guardado pelo review final da atividade de documentação. Vai como pedido de documentação.
+- **Os itens 16 a 18 do plano de melhorias de 2026-10-19:** sobras de documentação.
+
+## Defeitos conhecidos (menores)
+
+- **A suíte `avisos` da Mikoshi falha.** Já falhava antes de 2026-10-19.
+- **A conferência visual do Ctrle7Web:** o estado `os-lista--doca-nova` dá diferença em toda rodada, mesmo com HEAD igual à base. Agora é só aviso no review final.
+- **O preview:** a URL de download de anexo que a Api monta sai sem o `/preview/<id>/`, porque a Api não confia em `X-Forwarded-Prefix`. A correção é na Api, se algum roteiro precisar ([PLANO-PREVIEW-DA-ATIVIDADE.md](PLANO-PREVIEW-DA-ATIVIDADE.md) §3).
+- **Ctrle7Mobile:**
+  - comentários no código (ex.: `rButton.tsx`, `ambiente.ts`) citam `PLAN.md`, fase e `docs/.IA/DESIGN.md`, que não existe mais;
+  - a `description` do agente `revisor-ctrle7-mobile` ainda fala em "fase".
+- **O Node da VPS (22)** diverge do `.nvmrc` do Ctrle7Web (24). Tudo roda, mas está divergente.

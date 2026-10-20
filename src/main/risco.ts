@@ -540,8 +540,7 @@ function classificarComando(comando: string): Classe {
   // Um comando composto vale pelo pedaço mais arriscado. O pipe simples NÃO
   // separa aqui: `($f | Measure-Object)` é uma expressão só, e quebrá-la
   // deixava pedaços sem sentido que caíam no "não sei avaliar".
-  const partes = limpo
-    .split(/&&|\|\||;|\n/)
+  const partes = dividirForaDeAspas(limpo, ['&&', '||', ';', '\n'])
     .map((p) => p.trim())
     .filter(Boolean)
 
@@ -609,6 +608,44 @@ function classificarComando(comando: string): Classe {
  * pedido de confirmação e o Jean acabava aprovando no automático — o que
  * corrói justamente o valor de perguntar.
  */
+/**
+ * Divide `texto` nos separadores que estão FORA de aspas (2026-10-19). Partir
+ * em `|` ou `;` sem olhar as aspas quebrava `grep -n "a\|b" x | head` e
+ * `sed -n '1,5p;9p' x` em pedaços sem sentido, e leitura legítima do
+ * observador da Arquiteta era recusada. Cada pedaço segue com o texto
+ * original, aspas e tudo: nada do que está dentro delas some da análise.
+ * Aspas duplas aceitam `\"` por dentro; não é um parser de shell completo.
+ */
+function dividirForaDeAspas(texto: string, separadores: string[]): string[] {
+  const pedacos: string[] = []
+  let atual = ''
+  let aspa: string | null = null
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]!
+    if (aspa) {
+      atual += c
+      if (aspa === '"' && c === '\\' && i + 1 < texto.length) atual += texto[++i]
+      else if (c === aspa) aspa = null
+      continue
+    }
+    if (c === '"' || c === "'") {
+      aspa = c
+      atual += c
+      continue
+    }
+    const sep = separadores.find((s) => texto.startsWith(s, i))
+    if (sep) {
+      pedacos.push(atual)
+      atual = ''
+      i += sep.length - 1
+      continue
+    }
+    atual += c
+  }
+  pedacos.push(atual)
+  return pedacos
+}
+
 function ehLeitura(trecho: string): boolean {
   let t = trecho.trim()
   if (!t) return true
@@ -640,9 +677,9 @@ function ehLeitura(trecho: string): boolean {
   if (sub && !sub[1].includes('(')) t = sub[1].trim()
 
   // Encadeamento: cada estágio precisa ser de leitura.
-  if (t.includes('|')) {
-    return t
-      .split('|')
+  const estagios = dividirForaDeAspas(t, ['|'])
+  if (estagios.length > 1) {
+    return estagios
       .map((p) => p.trim())
       .filter(Boolean)
       .every((p) => ehLeitura(p))

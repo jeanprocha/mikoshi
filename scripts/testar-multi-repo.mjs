@@ -671,6 +671,7 @@ try {
         const sistema = Buffer.from(s?.json?.systemPromptBase64 ?? '', 'base64').toString('utf8')
         ok('observador: uma sessão só leitura, no repositório pedido, com o contrato do observador', sessao.length === 1 && s.json.somenteLeitura === true && s.cwd === join(L.proj, 'web') && sistema.includes('Você é o observador da Arquiteta'), JSON.stringify({ n: sessao.length, cwd: s?.cwd, so: s?.json?.somenteLeitura }))
         ok('observador: teto de ferramentas = a lista + 10 de pista', s?.json?.limiteDeFerramentas === 13, String(s?.json?.limiteDeFerramentas))
+        ok('observador: declara o papel, para a recusa falar de observação', s?.json?.papel === 'observador', String(s?.json?.papel))
         ok('observador: o pedido traz o objetivo e a lista, na ordem', s?.pedido.includes('onde está o README e o que ele diz') && /1\. `git status --short`\n2\. `cat README\.md`\n3\. `git log --oneline -3`/.test(s?.pedido ?? ''), s?.pedido)
         const pastaObs = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'observacoes')
         const rastros = existsSync(pastaObs) ? readdirSync(pastaObs) : []
@@ -716,6 +717,29 @@ try {
         ok('com um arquivo de código: o final roda a suíte', !!f2?.pedido.includes('rode a suíte completa uma vez') && !f2?.pedido.includes('NÃO rode a suíte'), f2?.pedido.slice(0, 600))
       } finally {
         L2.limpar()
+      }
+    }
+
+    console.log('(17) fase na pasta-raiz do projeto (repositorio "projeto"), só de documentação')
+    {
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { titulo: 'Raiz', objetivo: 'editar a .IA da raiz do projeto', branch: 'feat/raiz' })
+        const semDoc = await L.chamar('definir_fases', { fases: [fase('adr na raiz', 'projeto')], ...PRONTO })
+        ok('raiz: sem documentacao: true é recusada', semDoc.includes('pasta-raiz do projeto não é repositório'), semDoc.slice(0, 200))
+        const semRepo = await L.chamar('definir_fases', { fases: [fase('sem repo', undefined)], ...PRONTO })
+        ok('raiz: a recusa de fase sem repositório ensina o "projeto"', semRepo.includes('"projeto" para a pasta-raiz'), semRepo.slice(0, 260))
+        await L.chamar('definir_fases', { fases: [{ ...fase('adr na raiz', 'projeto'), documentacao: true }, fase('readme da api', 'api')], ...PRONTO })
+        const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
+        ok('raiz: o PLAN.md diz "pasta-raiz do projeto"', /adr na raiz\*\* · pasta-raiz do projeto · documentação/.test(plano), plano.slice(0, 500))
+        await L.chamar('aprovar_plano', APROVAR)
+        ok('raiz: a branch nasce só no repositório de verdade', !!L.atividade().branches?.api && !L.atividade().branches?.projeto, JSON.stringify(L.atividade().branches))
+        const antes = L.execucoes().length
+        const r = await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+        const e = L.execucoes().slice(antes).find((x) => x.json?.pedidoBase64 && !x.json.somenteLeitura)
+        ok('raiz: o executor roda na pasta-raiz, com a .IA liberada', e?.cwd === L.proj && e?.json?.protegerIA === undefined, `${e?.cwd} ${r.slice(0, 200)}`)
+      } finally {
+        L.limpar()
       }
     }
 
