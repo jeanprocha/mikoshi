@@ -483,6 +483,11 @@ export function caminhosDoSegmento(seg: Segmento): string[] {
   const scripts = indicesDeScriptDeEditor(seg)
   for (const [i, arg] of seg.argumentos.entries()) {
     if (scripts.has(i)) continue
+    // `VITE_BASE=/ctrle7/6.6.0/ npm run build`: variável `VITE_*` vira TEXTO no
+    // bundle do Vite (a base da URL, o endereço da Api), não lugar no disco. Lida
+    // como caminho, estacionava o build do Ctrle7Web por "fora da raiz" (REIN,
+    // 0.1b de 2026-10-21). Só o prefixo VITE_: `PATH=/etc/x cmd` segue no chão.
+    if (/^VITE_\w*=/.test(arg)) continue
     achados.push(arg)
     if (/[=,]/.test(arg)) {
       for (const pedaco of arg.split(/[=,]+/)) if (pedaco) achados.push(pedaco)

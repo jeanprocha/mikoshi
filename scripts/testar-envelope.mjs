@@ -357,6 +357,9 @@ const CASOS = [
     'esta fora de'
   ],
   ['token: atribuicao de variavel nao esconde caminho', bash('PATH=/etc/evil ls'), 'esta fora de'],
+  // REIN 0.1b (2026-10-21): VITE_* é texto do bundle, não lugar no disco
+  ['vite: VITE_BASE com caminho de URL libera o build', bash('VITE_BASE=/ctrle7/6.6.0/ VITE_API_URL=/ctrle7/bridge/6.6.0/api/v1 npm run build'), 'liberar'],
+  ['vite: so o prefixo VITE_ escapa do chao — OUTDIR=/etc continua fora', bash('OUTDIR=/etc/x npm run build'), 'esta fora de'],
   ['token: dd of= fora do chao', bash('dd if=/dev/zero of=/etc/x'), 'esta fora de'],
   ['token: caminho entre aspas continua caminho', bash('cat "/etc/hosts"'), 'esta fora de'],
   ['token: pipe com segundo comando lendo fora', bash('cat a.txt | tee /etc/x'), 'esta fora de'],

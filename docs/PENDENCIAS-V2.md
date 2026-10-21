@@ -59,6 +59,21 @@
   - **Publicado** com backup em `backup-2026-10-21-escrita-no-ambiente`.
   - **Prova na VPS:** a REIN ainda recusa, porque falta `escrita: true`, e a ferramenta não aparece no modo
     consulta.
+- **Os botões da pergunta somem quando o texto é longo (21/10, 0.2e).** O bloco de comandos encheu a caixa,
+  e os botões ficaram fora da vista, embaixo, numa rolagem interna. Correção na mikoshi-web: botões e campo
+  fixos no rodapé do cartão.
+- **O review final que revisa o próprio registro sai caro (21/10, 0.2e).** Sem diff de código, o review achou 4
+  pontos de redação no histórico, abriu uma fase de correção e um segundo review: US$ 9,49 no total, para
+  um trabalho cujo resultado estava todo no servidor. Para atividade de ambiente (sem diff), o review devia
+  conferir a evidência contra a SPEC e parar, sem polir texto.
+- **O reload do PHP-FPM sempre volta para o Jean (21/10, 0.2c).** O `atualizador` tem `sudo` com senha, a
+  ferramenta não tem terminal, e a chave da VPS foi autorizada com `restrict` (sem PTY). O Jean teve de ir pelo
+  host linux, com a VPN de lá. Proposta, para combinar com a infra da Rein: `sudo` sem senha só para
+  `systemctl reload php8.5-fpm` ao `atualizador`. Assim o reload vira um cartão como os outros.
+- **Uma fase de escrita no ambiente abre um executor que só devolve (21/10, 0.2c).** Para cada fase o plano usa
+  `executar_fase`. O executor responde "isto é da Arquiteta, via `executar_no_ambiente`" e só então vem o
+  cartão. São três sessões de executor gastas para nada. Correção: uma fase do tipo "ambiente", que a Arquiteta
+  cumpre direto pela `executar_no_ambiente` e marca com a evidência, sem executor.
 - **Não dá para registrar sub-atividade sem atividade em curso (21/10).** O pedido "registre como
   sub-atividade, sem executar" esbarrou no `registrar_sub_atividade`, que exige uma atividade ativa para
   pendurar, e a Arquiteta teve de perguntar. Correção: aceitar o registro solto (a sub-atividade nasce

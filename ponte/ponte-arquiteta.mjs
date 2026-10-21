@@ -501,7 +501,9 @@ const FERRAMENTAS_DO_CICLO = [
   'cancelar_atividade',
   // 2026-10-21: escrita em homologação, um comando por ok do Jean (o ok é da
   // própria ferramenta). Fica fora do modo consulta, que só lê.
-  'executar_no_ambiente'
+  'executar_no_ambiente',
+  // Mesmo dia: copiar uma pasta da VPS (um build) para o ambiente, também com ok por envio.
+  'enviar_ao_ambiente'
 ]
 
 /**

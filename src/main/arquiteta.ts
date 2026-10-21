@@ -5634,6 +5634,58 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'enviar_ao_ambiente',
+        'Copia UMA PASTA desta VPS (dentro do projeto, ex.: o dist/ de um build) para o servidor de homologação — e só depois do ok do Jean naquele envio. O destino é um caminho absoluto que AINDA NÃO EXISTE (ex.: ".../web/6.6.0.novo"), dentro da pasta do ambiente ou de "escritaExtra": nunca sobrescreve; trocar a pasta no ar é outro passo, por executar_no_ambiente (mv), com outro ok. A pasta não pode ter nada com cara de segredo (.env, chave, .pem). O ambiente precisa de "escrita": true. Recusa da guarda volta ANTES de perguntar ao Jean.',
+        {
+          ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
+          origem: z.string().min(1).describe('A pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist").'),
+          destino: z.string().min(1).describe('O caminho absoluto no servidor, que ainda não existe (ex.: "/var/www/html/ctrle7/web/6.6.0.novo").'),
+          porque: z.string().min(10).max(400).describe('Em uma ou duas frases, o que é esta pasta e para que vai lá — é o que o Jean lê para decidir.')
+        },
+        async ({ ambiente, origem, destino, porque }) => {
+          opts.emitir({ event: 'ferramenta-inicio', nome: 'enviar_ao_ambiente', input: { ambiente, origem, destino } })
+          let mod: {
+            avaliarEnvio: (p: string, a: string, o: string, d: string) => { ok: boolean; motivo?: string; arquivos?: number; bytes?: number }
+            enviarParaAmbiente: (p: string, a: string, o: string, d: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+          }
+          try {
+            mod = await import(CAMINHO_AMBIENTE_MJS)
+          } catch (err) {
+            const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
+            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            return erro(mensagem)
+          }
+          const previa = mod.avaliarEnvio(opts.projeto.pasta, ambiente, origem, destino)
+          if (!previa.ok) {
+            const mensagem = `recusado antes de perguntar ao Jean: ${previa.motivo}`
+            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            return erro(mensagem)
+          }
+          const kb = Math.max(1, Math.round((previa.bytes ?? 0) / 1024))
+          // Mesmo ok de `executar_no_ambiente`: só o botão, e o texto do botão começa pelo rótulo.
+          const resposta = await opts.perguntar({
+            tipo: 'pergunta',
+            texto: `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (esta VPS): \`${origem}\` — ${previa.arquivos} arquivo(s), ~${kb} KB\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`,
+            frase: `Tenho uma pasta para enviar ao servidor de ${ambiente}. Origem e destino estão no cartão.`,
+            opcoes: [
+              { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Envia exatamente esta pasta para este destino, uma vez.' },
+              { rotulo: 'Não executar', porque: 'Nada é enviado; a Arquiteta segue sem este passo ou propõe outro.' }
+            ]
+          })
+          if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
+            const mensagem = `O Jean NÃO aprovou; nada foi enviado. O que ele disse: ${resposta.texto}`
+            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: false })
+            return texto(mensagem)
+          }
+          const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino)
+          atividades.registrarObservacao()
+          const corpo = `${r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'}\n\n${r.saida}`
+          opts.emitir({ event: 'ferramenta-fim', saida: corpo.slice(0, 4000), erro: !r.ok })
+          return r.ok ? texto(corpo) : erro(corpo)
+        }
+      ),
+
+      tool(
         'marcar_fase',
         `Registra o veredito de uma fase — SEMPRE baseado em evidência que você colheu (observar_projeto ou o saidaDoTeste que executar_fase já devolveu), nunca só no relato do executor. "falhou" NÃO avança: abre uma nova tentativa da MESMA fase (visível no checklist, não escondida). "evidencia" é uma linha curta (até ${LIMITE_VEREDITO_FASE} caracteres) — comando e o que ele deu, não prosa; se a saída crua for maior que isso, grave-a primeiro com registrar_evidencia e cite o arquivo aqui (ex.: "node testar.mjs saiu 0 — ver evidencia-fase3.txt").`,
         {

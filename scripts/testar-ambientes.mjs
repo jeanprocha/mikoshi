@@ -355,8 +355,16 @@ try {
       'ssh',
       `
       const script = process.argv[process.argv.length - 1] || ''
-      if (script === 'hostname') { process.stdout.write('fake-host\\n'); process.exit(0) }
-      if (script.includes('FAKESSH_LENTO')) {
+      if (script.includes("tar -C '")) {
+        // enviar_ao_ambiente: o tar chega pelo stdin; o dublê conta os bytes e responde como o "wc -l" remoto.
+        let n = 0
+        process.stdin.on('data', (d) => (n += d.length))
+        process.stdin.on('end', () => {
+          if (script.includes('JA_EXISTE')) { process.stderr.write("mkdir: cannot create directory: File exists\\n"); process.exit(1) }
+          process.stdout.write((n > 0 ? '2' : '0') + '\\n'); process.exit(0)
+        })
+      } else if (script === 'hostname') { process.stdout.write('fake-host\\n'); process.exit(0)
+      } else if (script.includes('FAKESSH_LENTO')) {
         setTimeout(() => { process.stdout.write('nunca deveria sair\\n'); process.exit(0) }, 5000)
       } else if (script.includes('FAKESSH_GRANDE')) {
         process.stdout.write('L'.repeat(300000)); process.exit(0)
@@ -507,7 +515,15 @@ try {
       })
     )
 
-    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita } = await import(
+    // A pasta que vai para o ambiente (um "dist"), e uma com cara de segredo dentro.
+    mkdirSync(join(projetoEscrita, 'dist', 'assets'), { recursive: true })
+    writeFileSync(join(projetoEscrita, 'dist', 'index.html'), '<html></html>')
+    writeFileSync(join(projetoEscrita, 'dist', 'assets', 'index-abc.js'), 'console.log(1)')
+    mkdirSync(join(projetoEscrita, 'comSegredo'), { recursive: true })
+    writeFileSync(join(projetoEscrita, 'comSegredo', 'index.html'), 'x')
+    writeFileSync(join(projetoEscrita, 'comSegredo', '.env.local'), 'X=1')
+
+    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita, avaliarEnvio, enviarParaAmbiente } = await import(
       pathToFileURL(resolve('ponte/ambiente.mjs')).href
     )
 
@@ -789,6 +805,27 @@ try {
           r.ok === true && r.saida.includes("cd '/var/www/html/c7/api' && chmod g+s storage/logs") && linhas.length === 0,
           JSON.stringify({ r, linhas })
         )
+        // enviar_ao_ambiente: a guarda antes de perguntar
+        const destinoOk = '/var/www/html/c7/api/site.novo'
+        const ok = avaliarEnvio(projetoEscrita, 'homologacao', 'dist', destinoOk)
+        conferir('avaliarEnvio: pasta do projeto para destino novo dentro da pasta do ambiente', ok.ok === true && ok.arquivos === 2, JSON.stringify(ok))
+        for (const [rotulo, args, trecho] of [
+          ['destino relativo', ['dist', 'site.novo'], 'caminho absoluto'],
+          ['destino fora da pasta do ambiente', ['dist', '/etc/nginx/site'], 'fora de'],
+          ['origem fora do projeto', ['../fora', destinoOk], 'fora do projeto'],
+          ['origem com .env dentro', ['comSegredo', destinoOk], 'segredo'],
+          ['origem que não existe', ['naoexiste', destinoOk], 'nao existe']
+        ]) {
+          const r = avaliarEnvio(projetoEscrita, 'homologacao', ...args)
+          conferir(`avaliarEnvio: ${rotulo} recusa`, r.ok === false && semAcento(r.motivo).includes(trecho), JSON.stringify(r))
+        }
+        const semEscrita = avaliarEnvio(projetoEscrita, 'producao', 'dist', destinoOk)
+        conferir('avaliarEnvio: ambiente sem "escrita" recusa', semEscrita.ok === false && semAcento(semEscrita.motivo).includes('nao aceita escrita'), JSON.stringify(semEscrita))
+        const enviado = await enviarParaAmbiente(projetoEscrita, 'homologacao', 'dist', destinoOk)
+        conferir('enviarParaAmbiente: o tar chega ao destino pelo SSH (dublê)', enviado.ok === true && enviado.saida.includes('enviados 2 arquivo(s)'), JSON.stringify(enviado))
+        const jaExiste = await enviarParaAmbiente(projetoEscrita, 'homologacao', 'dist', '/var/www/html/c7/api/JA_EXISTE')
+        conferir('enviarParaAmbiente: destino que já existe falha no mkdir, sem sobrescrever', jaExiste.ok === false && jaExiste.saida.includes('File exists'), JSON.stringify(jaExiste))
+
         const recusado = await comandoEscrita(projetoEscrita, 'homologacao', 'cat .env')
         conferir('comandoEscrita: a guarda roda de novo e recusa sem SSH', recusado.ok === false && semAcento(recusado.saida).includes('recusado') && !recusado.saida.includes('SAIDA'), JSON.stringify(recusado))
       }

@@ -41,9 +41,9 @@
  * sobem VPN nenhuma — nunca a de outro projeto.
  */
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { lerAmbientes, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita } from './ambientes.bundle.mjs'
 
@@ -72,6 +72,7 @@ const LEGADO_SNX = new Set(['dkt'])
  * Testável só apontando para o dublê por caminho absoluto.
  */
 const SSH_CMD = process.env.AMBIENTE_SSH_CMD || 'ssh'
+const TAR_CMD = process.env.AMBIENTE_TAR_CMD || 'tar'
 const PHP_CMD = process.env.AMBIENTE_PHP_CMD || 'php'
 
 /**
@@ -448,6 +449,117 @@ export async function comandoEscrita(pastaProjeto, nomeAmbiente, cmd) {
       bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_ESCRITA_MS}ms)` : '(sem saída)')
     )
     return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
+  })
+  return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+/**
+ * ENVIAR uma pasta da VPS para o ambiente (2026-10-21, a 0.2d da REIN: o build do
+ * site é gerado aqui e precisa chegar ao servidor). Regras:
+ *  - o ambiente aceita escrita (`escrita: true`);
+ *  - a origem é uma PASTA dentro do projeto nesta VPS, sem nada com cara de
+ *    segredo dentro (`.env`, chave, `.pem`) — o pacote vai inteiro;
+ *  - o destino é um caminho absoluto que AINDA NÃO EXISTE, com a pasta-mãe
+ *    existindo, dentro de `pasta`/`escritaExtra`: nunca sobrescreve. A troca
+ *    (`mv`) é outro passo, com outro ok.
+ * Como `avaliarEscrita`: chamado antes de perguntar ao Jean e de novo antes de enviar.
+ */
+const NOME_DE_SEGREDO = /^\.env(?!\.(?:example|sample|dist|template)$)|\.pem$|\.key$|^id_(?:rsa|dsa|ecdsa|ed25519)|^\.netrc$|^\.npmrc$|^credentials(?:\.json)?$/i
+
+export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino) {
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { ok: false, motivo: `não consegui ler os ambientes: ${e.message}` }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) return { ok: false, motivo: `ambiente "${nomeAmbiente}" não existe em ambientes.json` }
+
+  if (typeof destino !== 'string' || !destino.startsWith('/') || !/^[\w./-]+$/.test(destino) || destino.includes('..')) {
+    return { ok: false, motivo: 'o destino precisa ser um caminho absoluto do servidor, só com letras, números, ".", "_", "-" e "/"' }
+  }
+  // O mesmo envelope da escrita, com o destino como alvo: piso, chão e `escrita: true`.
+  const decisao = comandoRemotoDeEscrita(amb, `mkdir ${destino}`)
+  if (decisao.acao === 'estacionar') return { ok: false, motivo: decisao.motivo }
+
+  const o = isAbsolute(origem) ? origem : resolve(pastaProjeto, origem)
+  const rel = relative(pastaProjeto, o)
+  if (rel.startsWith('..') || isAbsolute(rel)) return { ok: false, motivo: `a origem "${origem}" está fora do projeto (${pastaProjeto})` }
+  let st
+  try {
+    st = statSync(o)
+  } catch {
+    return { ok: false, motivo: `a origem "${origem}" não existe nesta VPS` }
+  }
+  if (!st.isDirectory()) return { ok: false, motivo: `a origem "${origem}" precisa ser uma pasta` }
+
+  let arquivos = 0
+  let bytes = 0
+  const segredos = []
+  for (const nome of readdirSync(o, { recursive: true })) {
+    const caminho = join(o, String(nome))
+    if (NOME_DE_SEGREDO.test(basename(caminho))) segredos.push(String(nome))
+    const s = statSync(caminho)
+    if (s.isFile()) {
+      arquivos++
+      bytes += s.size
+    }
+  }
+  if (segredos.length) return { ok: false, motivo: `a origem tem arquivo com cara de segredo, que não sai da VPS: ${segredos.slice(0, 5).join(', ')}` }
+  if (!arquivos) return { ok: false, motivo: `a origem "${origem}" está vazia` }
+  return { ok: true, host: amb.host, origem: o, destino, arquivos, bytes }
+}
+
+/** `tar` daqui → `ssh host 'mkdir destino && tar -x'`. O `mkdir` sem `-p` falha se o destino já existir ou a mãe faltar. */
+function enviarPorTar(origem, host, destino) {
+  return new Promise((resolver) => {
+    const t1 = normalizarComando(TAR_CMD, ['-C', origem, '-cf', '-', '.'])
+    const tar = spawn(t1.cmd, t1.args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const remoto = `mkdir -- '${destino}' && tar -C '${destino}' -xf - && find '${destino}' -type f | wc -l`
+    const s1 = normalizarComando(SSH_CMD, ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, remoto])
+    const ssh = spawn(s1.cmd, s1.args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    let out = ''
+    let err = ''
+    let fim = false
+    const acabar = (r) => {
+      if (fim) return
+      fim = true
+      clearTimeout(t)
+      resolver(r)
+    }
+    const t = setTimeout(() => {
+      for (const p of [tar, ssh]) {
+        try {
+          p.kill('SIGKILL')
+        } catch {
+          // já morreu
+        }
+      }
+      acabar({ codigo: -1, stdout: out, stderr: `${err}\n(o envio não terminou em ${TIMEOUT_ESCRITA_MS}ms)`.trim() })
+    }, TIMEOUT_ESCRITA_MS)
+    tar.stdout.pipe(ssh.stdin)
+    tar.stderr?.on('data', (d) => (err += d))
+    tar.on('error', (e) => acabar({ codigo: -1, stdout: out, stderr: `tar: ${String(e?.message ?? e)}` }))
+    ssh.stdout?.on('data', (d) => (out += d))
+    ssh.stderr?.on('data', (d) => (err += d))
+    ssh.stdin.on('error', () => {}) // o lado remoto pode fechar cedo (mkdir falhou): o motivo vem no stderr
+    ssh.on('error', (e) => acabar({ codigo: -1, stdout: out, stderr: String(e?.message ?? e) }))
+    ssh.on('close', (codigo) => acabar({ codigo: codigo ?? -1, stdout: out, stderr: err }))
+  })
+}
+/** Envia a pasta já aprovada pelo Jean (o ok é da ferramenta, em arquiteta.ts). A guarda roda de novo aqui. */
+export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, destino) {
+  const inicio = agora()
+  const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino)
+  if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: agora() - inicio }
+  const resultado = await comVpn(pastaProjeto, async () => {
+    const r = await enviarPorTar(previa.origem, previa.host, previa.destino)
+    const bruta = `${r.stdout}${r.stderr}`.trim()
+    const { saida, truncado } = truncarNoFim(
+      r.codigo === 0 ? `enviados ${previa.arquivos} arquivo(s) para ${previa.destino}; lá chegaram: ${r.stdout.trim()}` : bruta || '(sem saída)'
+    )
+    return { ok: r.codigo === 0, saida, truncado, duracaoMs: 0 }
   })
   return { ...resultado, duracaoMs: agora() - inicio }
 }
