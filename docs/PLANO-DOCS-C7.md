@@ -260,3 +260,18 @@ Arquiteta, para irem mais rápido. A escrita é feita por subagentes Sonnet em p
 sessão, e o review final por um revisor em Opus, como o da Arquiteta. O trabalho vai numa branch dos três clones da VPS,
 e o merge na `homolog` só acontece com o ok do Jean. A exceção vale só para o fim desta migração: depois, volta a regra
 de que só a Arquiteta altera as duas bases. O hook `docs-protegidos`, o envelope e os `CLAUDE.md` não mudam.
+
+**Atividades 5 e 6 feitas em 2026-10-21** (pela sessão interativa, pela exceção acima; merge por fast-forward na
+`homolog`: Api `0a5a308`, Web `aaba03e`, Mobile `c0f8fb8`). 15 subagentes Sonnet escreveram em paralelo, um review final
+em Opus achou 25 itens (3 bloqueios), todos corrigidos menos 2 nits aceitos, e as suítes dos três passaram (Api sem
+falhas, Web `npm run verificar`, Mobile 1430/1430). A base da verdade do Api ficou completa: `produto/`, `integracoes/`,
+`arquitetura/`, `infra/`, `decisoes/` (57 ADRs) e o glossário; os `REGRAS-NEGOCIO` saíram das três `.IA`. A raiz do REIN
+ficou só com o `CLAUDE.md` (igual na VPS e no Linux) e o `environment/` de cada máquina; backup em
+`~/projetos/rein/.backup-2026-10-21-raiz.tgz` (VPS) e `~/Documentos/rein/.backup-2026-10-21-CLAUDE.md` (Linux).
+
+**Etapa 8:** a conferência foi o script [mapa-docs-c7/conferir-final.sh](mapa-docs-c7/conferir-final.sh), só leitura,
+rodado na VPS antes do merge: Status, proibidos, links, corpo de ADR, citações mortas, limites de linha e CRLF, todos
+limpos. Rode de novo quando a base mudar. As pendências que saíram dos documentos estão em
+[mapa-docs-c7/pendencias-migracao.md](mapa-docs-c7/pendencias-migracao.md), para virar backlog do REIN.
+
+Com isso, a migração terminou e volta a valer a regra: só a Arquiteta altera as duas bases.

@@ -34,3 +34,11 @@
   - comentários no código (ex.: `rButton.tsx`, `ambiente.ts`) citam `PLAN.md`, fase e `docs/.IA/DESIGN.md`, que não existe mais;
   - a `description` do agente `revisor-ctrle7-mobile` ainda fala em "fase".
 - **O Node da VPS (22)** diverge do `.nvmrc` do Ctrle7Web (24). Tudo roda, mas está divergente.
+
+## Da migração da documentação do C7 (2026-10-21)
+
+- **A imagem `ctrle7-php85-test:latest` sumiu da VPS** durante a migração, sem evento no Docker. Foi restaurada como
+  tag da `ctrle7-php85-test-git:latest` (a mesma, mais o `git`). Se voltar a sumir, vale descobrir o que limpa imagens.
+- **O APK da homolog do Mobile** é gerado com `EXPO_PUBLIC_DEMONSTRACAO=true` (`azure-pipelines.yml`), contra as ADRs de
+  "login real ligado". Decisão do Jean.
+- **As ~137 pendências** de `docs/mapa-docs-c7/pendencias-migracao.md` viram backlog do REIN.
