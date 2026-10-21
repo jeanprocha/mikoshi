@@ -351,6 +351,8 @@ export function comandoRemotoPermitido(ambiente: Ambiente, comando: string): Dec
       raiz: ambiente.pasta,
       raizesExtras: ambiente.leituraExtra,
       somenteLeitura: true,
+      // Só muda o texto da recusa: até 2026-10-21 a Arquiteta ouvia "esta sessão é de REVISÃO".
+      papel: 'ambiente',
       comandosDeTeste: ambiente.comandosDeTeste
     }
   )

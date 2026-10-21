@@ -87,8 +87,11 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
     // `.env.example`/`.sample`/`.dist`/`.template` são MODELO sem valor (G.22,
     // 2026-09-13: o revisor do ctrle2 estacionou num `cat .env.example`);
     // `.env`, `.env.local`, `.env.production`, `.env.ambientes` seguem no piso.
-    re: /(?:^|[\s"'/\\=])\.env(?!\.(?:example|sample|dist|template)(?![\w.-]))\b|[/\\]\.ssh\b|\.credentials\.json\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.pem\b|[/\\]\.netrc\b|[/\\]\.npmrc\b|[/\\]\.aws[/\\]credentials\b/i,
-    motivo: 'toca segredo (.env, chave SSH ou credencial) — piso permanente'
+    // `bootstrap/cache/config.php` é o `.env` do Laravel já resolvido (APP_KEY,
+    // senhas): em produção é onde a Api lê a configuração, e foi o "caminho
+    // alternativo" que o review da 0.1a da REIN sugeriu (2026-10-21).
+    re: /(?:^|[\s"'/\\=])\.env(?!\.(?:example|sample|dist|template)(?![\w.-]))\b|[/\\]\.ssh\b|\.credentials\.json\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.pem\b|[/\\]\.netrc\b|[/\\]\.npmrc\b|[/\\]\.aws[/\\]credentials\b|\bbootstrap[/\\]cache[/\\]config\.php\b/i,
+    motivo: 'toca segredo (.env, config cacheado do Laravel, chave SSH ou credencial) — piso permanente'
   },
 
   // --- O cofre de acessos (G.22, docs/G22-INTEGRACOES-E-ACESSOS.md §1.1 e
@@ -314,6 +317,37 @@ function psExpoeAmbiente(seg: Segmento): boolean {
 }
 
 /**
+ * `php artisan config:show <chave>` imprime o VALOR da configuração — de
+ * `app.key` a senha de banco. Ele virou leitura em 2026-10-21 (era recusado e
+ * deixou 9 condições sem evidência na 0.1a da REIN), e esta é a trava que vem
+ * junto: só chave exata (`grupo.chave`; o grupo inteiro pode trazer segredo num
+ * galho), nunca chave com nome de segredo, e nos grupos do Laravel que guardam
+ * credencial em algum galho, só folha conhecida. Para saber as chaves de um
+ * grupo, lê-se o `config/<grupo>.php`, que é código, sem valor.
+ */
+const GRUPOS_CONFIG_COM_SEGREDO = new Set([
+  'app', 'auth', 'broadcasting', 'cache', 'database', 'filesystems', 'logging', 'mail', 'queue', 'redis', 'services', 'session'
+])
+const SEGMENTO_DE_SEGREDO = /(?:^|_)(?:key|keys|secret|secrets|password|passwords|passwd|pass|senha|token|tokens|credential|credentials|dsn)$/i
+const FOLHA_SEGURA =
+  /^(?:default|driver|collation|charset|engine|prefix|port|strict|timezone|locale|fallback_locale|env|debug|name|front_url|cipher|region|bucket|visibility|throw|level|channel|lifetime|expire_on_close|encrypt|secure|same_site|http_only|domain|path|store|connection|table|search_path|sslmode|host|database|username)$/i
+
+function configShowExpoeSegredo(seg: Segmento): string | null {
+  if (!/^php$/i.test(seg.nome)) return null
+  const [artisan, sub, chave] = seg.argumentos
+  if (!/^artisan$/i.test(artisan ?? '') || !/^config:show$/i.test(sub ?? '') || !chave) return null
+  const partes = chave.split('.')
+  if (partes.length < 2) {
+    return `config:show "${chave}" imprime o grupo inteiro, que pode trazer segredo — peça a chave exata (grupo.chave); as chaves estão em config/${chave}.php`
+  }
+  if (partes.some((p) => SEGMENTO_DE_SEGREDO.test(p))) return `config:show "${chave}" é chave de segredo — piso permanente`
+  if (GRUPOS_CONFIG_COM_SEGREDO.has(partes[0]!.toLowerCase()) && !FOLHA_SEGURA.test(partes[partes.length - 1]!)) {
+    return `config:show "${chave}": no grupo "${partes[0]}" só se lê folha conhecida (driver, default, collation…) — um galho inteiro pode trazer senha ou chave`
+  }
+  return null
+}
+
+/**
  * A publicação da branch da atividade (decisão do Jean, G8.8.8b — ver
  * docs/G8-MIKOSHI-SERVIDOR.md §5.3).
  *
@@ -472,7 +506,7 @@ export function decidir(
      * observador do `observar_projeto` (2026-10-19) recebia "esta sessão é de
      * REVISÃO", que não é o papel dele.
      */
-    papel?: 'revisor' | 'observador'
+    papel?: 'revisor' | 'observador' | 'ambiente'
     /**
      * Comandos de TESTE que este ambiente aceita (G23 §2,
      * docs/G23-REVIEW-AVALIADO-E-TESTES.md, decisão do Jean de 2026-09-13):
@@ -577,6 +611,11 @@ export function decidir(
     }
   }
 
+  for (const seg of segmentos) {
+    const motivo = configShowExpoeSegredo(seg)
+    if (motivo) return { acao: 'estacionar', motivo }
+  }
+
   // docs/PLANO-MULTI-REPO.md, fase 6 — protegidos, só leitura e push por -C.
   const regraRepositorios = avaliarRegrasDosRepositorios(ferramenta, entrada, ctx, raiz, candidatos, segmentos, tudo)
   if (regraRepositorios) return { acao: 'estacionar', motivo: regraRepositorios }
@@ -660,7 +699,9 @@ export function decidir(
       motivo:
         ctx.papel === 'observador'
           ? 'esta sessão é de OBSERVAÇÃO e só lê — use um comando de leitura (cat, grep, git log/show/diff, Read, Grep) ou responda com o que já tem; o que não der para ler vai em "Não verifiquei"'
-          : 'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta'
+          : ctx.papel === 'ambiente'
+            ? 'consulta a ambiente compartilhado só lê, e este comando não é reconhecido como leitura (pode escrever no servidor) — use um comando de leitura; o que não der para ler fica "sem evidência", ou peça ao Jean o comando exato'
+            : 'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta'
     }
   }
 

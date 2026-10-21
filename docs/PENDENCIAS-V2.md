@@ -37,6 +37,45 @@
   - há backup de `known_hosts`, `config` e do `authorized_keys` do servidor, todos com `.backup-2026-10-21`.
 
   A prova ao vivo deu certo de ponta a ponta: o commit publicado é `1e56a00`, sem alteração local.
+- **A guarda do `consultar_ambiente` erra para os dois lados no Laravel (21/10, 0.1a refeita):**
+  - **Recusa demais:** `php artisan config:show <chave>` é recusado como escrita, mas `about`, `env` e
+    `migrate:status` passam. A mensagem também está errada para o caso: diz "esta sessão é de REVISÃO e só lê"
+    para a Arquiteta. Com isso, 9 condições de configuração ficaram sem evidência.
+  - **Deixa passar demais:** `bootstrap/cache/config.php` (o `.env` resolvido, com `APP_KEY` e senhas) não está
+    no piso de segredo; a Arquiteta pediu ao Jean antes de abrir. E a saída de toda consulta vai para o
+    `sessao.jsonl` (até 4000 caracteres), então um segredo lido fica no registro.
+
+  Correção: `config:show` de chave que não é segredo vira leitura; o `bootstrap/cache/config.php` entra no piso;
+  a mensagem de recusa diz o motivo de verdade. **Feito em 21/10:**
+  - **`risco.ts`:** os `artisan` de leitura aceitam argumento.
+  - **`envelope.ts`:**
+    - o `configShowExpoeSegredo` só deixa passar chave exata, sem nome de segredo, e nos grupos do Laravel com
+      credencial só a folha conhecida;
+    - o `cache/config.php` entrou no piso;
+    - o papel `ambiente` dá a mensagem certa.
+  - **Testes:** 93/93 em ambientes, 175/175 no envelope e risco íntegro.
+  - **Publicado** com backup em `backup-2026-10-21-guarda-laravel`.
+  - **Prova ao vivo:** `fonte.dados`, `app.debug` e a collation foram lidos; `app.key`, o grupo `fonte`, o
+    `cache/config.php` e o `migrate` foram recusados com o motivo certo.
+
+  As 5 falhas do `testar-avisos` (limite do `resultado` do `concluir_atividade`) já existiam antes desta mudança:
+  conferido rodando sem ela.
+
+  A Arquiteta tentou uns 20 caminhos depois da recusa (`tinker --execute`, `curl` local, `grep`), embora o plano
+  dissesse que pararia e perguntaria. O `tinker` foi recusado, como devia: executa código.
+- **Os guardas do observador em desacordo com o resto (21/10, regra da VPN da REIN):**
+  - o `observar_projeto` recusa `repositorio: "projeto"`, que o `definir_fases` aceita;
+  - ele recusa ler o `SPEC.md` da própria atividade (`~/atividades/<slug>/`);
+  - ele trata `~/acessos/<p>/vpn/config.json` como cofre, mas o arquivo não tem segredo (`{tipo, perfil}`);
+  - ele recusa `grep -r` na raiz do projeto.
+
+  Cada recusa custou uma volta. Correção: alinhar os nomes de repositório entre as ferramentas; liberar a leitura
+  da pasta da atividade em curso e da ficha de VPN.
+- **Pedido de documentação pequeno sai caro (21/10).** Quatro edições de markdown custaram US$ 5,15 em 41 min:
+  Arquiteta em Opus, 2 reviews Opus (o final e o de novo depois da fase acrescentada) e 6 gates. O juiz deu 6 em
+  proporcionalidade. Há duas saídas: um modo leve para pedido de documentação (um review só, gate de SPEC
+  dispensável quando o pedido já é a SPEC) e, do nosso lado, pedidos que já tragam os detalhes conhecidos. Duas
+  das três voltas da SPEC foram ajustes nossos.
 - **Limites de tamanho viram tentativa e erro (21/10, 0.1a).** Em 2 minutos, 7 chamadas recusadas por poucos
   caracteres:
   - `registrar_atividade`, com limite de 1500 por seção, recebeu 1830, 1526, 1599, 1820, 1561 e 1504;

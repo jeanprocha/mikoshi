@@ -254,7 +254,26 @@ try {
       ['sudo tail -n 50 storage/logs/laravel.log', 'estacionar', 'mexe no sistema'],
       ['rm storage/logs/laravel.log', 'estacionar', null],
       ['tail -n 200 storage/logs/laravel.log', 'liberar', null],
-      ['php artisan about', 'liberar', null]
+      ['php artisan about', 'liberar', null],
+      // config:show virou leitura (2026-10-21), com a trava de segredo junto
+      ['php artisan config:show fonte.dados', 'liberar', null],
+      ['php artisan config:show app.env', 'liberar', null],
+      ['php artisan config:show database.connections.mysql.collation', 'liberar', null],
+      ['php artisan config:show filesystems.disks.s3.bucket', 'liberar', null],
+      ['php artisan config:show fonte', 'estacionar', 'grupo inteiro'],
+      ['php artisan config:show app.key', 'estacionar', 'chave de segredo'],
+      ['php artisan config:show app.previous_keys', 'estacionar', 'chave de segredo'],
+      ['php artisan config:show filesystems.disks.s3.secret', 'estacionar', 'chave de segredo'],
+      ['php artisan config:show database.connections.mysql', 'estacionar', 'folha conhecida'],
+      ['php artisan config:show database.connections.mysql.url', 'estacionar', 'folha conhecida'],
+      ['cat bootstrap/cache/config.php', 'estacionar', 'toca segredo'],
+      ['grep APP_ENV bootstrap/cache/config.php', 'estacionar', 'toca segredo'],
+      ['php artisan route:list --name=api', 'liberar', null],
+      ['php artisan migrate:status --path=database/migrations', 'liberar', null],
+      ['php artisan about --only=environment', 'liberar', null],
+      // a recusa por "não é leitura" diz o papel certo, e não "sessão de REVISÃO"
+      ['php artisan migrate', 'estacionar', 'consulta a ambiente compartilhado'],
+      ["php artisan tinker --execute=\"echo config('app.env');\"", 'estacionar', null]
     ]
     for (const [comandoTeste, esperadoAcao, trechoMotivo] of casos) {
       const d = comandoRemotoPermitido(homolog, comandoTeste)

@@ -229,8 +229,13 @@ export const PSEUDO_DISPOSITIVO =
  * opcional) que colide com o `\b` que fecha esta lista inteira — ver
  * `CURL_LEITURA` mais abaixo, com o achado de campo que motivou a separação.
  */
+// Os `artisan` de leitura aceitam argumento (2026-10-21): `config:show <chave>`,
+// `route:list --name=…`, `migrate:status --path=…`, `about --only=…`. Antes só a
+// forma sem argumento era `livre`, e o `config:show` nunca passava — mas sem a
+// chave ele nem roda. Que chave de config pode ser lida (segredo não) é regra do
+// envelope (`configShowExpoeSegredo`), não daqui.
 const LEITURA_PURA =
-  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|php\s+(?:-v|--version|artisan\s+(?:about|--version|list|env|route:list|config:show|migrate:status))\s*$)\b/i
+  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|php\s+(?:-v|--version|artisan\s+(?:about(?:\s+--only=[\w,-]+)?|--version|list|env|route:list(?:\s+--[\w-]+(?:=[\w:./*-]+)?)*|config:show\s+[\w.-]+|migrate:status(?:\s+--[\w-]+(?:=[\w:./-]+)?)*))\s*$)\b/i
 
 const CMDLETS_LEITURA =
   /^(?:Get-\w+|Test-Path|Select-\w+|Where-Object|Measure-\w+|Format-\w+|Out-String|Resolve-Path|Split-Path|Join-Path|Convert(?:From|To)-\w+|Compare-Object|Write-(?:Output|Host))\b/i
