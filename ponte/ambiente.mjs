@@ -45,7 +45,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { lerAmbientes, guardaSql, comandoRemotoPermitido } from './ambientes.bundle.mjs'
+import { lerAmbientes, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita } from './ambientes.bundle.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
 const VPN_SH = process.env.AMBIENTE_VPN_SH || join(AQUI, 'vpn.sh')
@@ -398,6 +398,57 @@ export async function comando(pastaProjeto, nomeAmbiente, cmd) {
     return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
   })
 
+  return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+/** Escrita pode demorar mais que leitura (um `composer install`, uma cópia do site): 5 min. */
+const TIMEOUT_ESCRITA_MS = Number(process.env.AMBIENTE_TIMEOUT_ESCRITA_MS) || 300_000
+
+/**
+ * O comando de ESCRITA pode ser oferecido ao Jean? (2026-10-21). A ferramenta
+ * `executar_no_ambiente` chama isto ANTES de perguntar, para nunca pedir o ok
+ * de um comando que a guarda recusaria depois. Não sobe VPN nem toca o servidor.
+ */
+export function avaliarEscrita(pastaProjeto, nomeAmbiente, cmd) {
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { ok: false, motivo: `não consegui ler os ambientes: ${e.message}` }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) {
+    return { ok: false, motivo: `ambiente "${nomeAmbiente}" não existe em ambientes.json (opções: ${Object.keys(ambientes).join(', ') || '(nenhuma)'})` }
+  }
+  const decisao = comandoRemotoDeEscrita(amb, cmd)
+  if (decisao.acao === 'estacionar') return { ok: false, motivo: decisao.motivo }
+  return { ok: true, host: amb.host, pasta: amb.pasta }
+}
+
+/**
+ * Roda o comando de ESCRITA já aprovado pelo Jean (o ok é da ferramenta, em
+ * arquiteta.ts — esta função nunca é chamada sem ele, e por isso não tem CLI).
+ * A guarda roda de novo aqui, de propósito: entre a pergunta e o ok a ficha do
+ * ambiente pode ter mudado. Mesmo ciclo de VPN e SSH da leitura.
+ */
+export async function comandoEscrita(pastaProjeto, nomeAmbiente, cmd) {
+  const inicio = agora()
+  const previa = avaliarEscrita(pastaProjeto, nomeAmbiente, cmd)
+  if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: agora() - inicio }
+
+  const resultado = await comVpn(pastaProjeto, async () => {
+    const script = `cd '${previa.pasta.replace(/'/g, "'\\''")}' && ${cmd}`
+    const r = await execFileP(
+      SSH_CMD,
+      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', previa.host, script],
+      { timeout: TIMEOUT_ESCRITA_MS }
+    )
+    const bruta = `${r.stdout}${r.stderr}`.trim()
+    const { saida, truncado } = truncarNoFim(
+      bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_ESCRITA_MS}ms)` : '(sem saída)')
+    )
+    return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
+  })
   return { ...resultado, duracaoMs: agora() - inicio }
 }
 

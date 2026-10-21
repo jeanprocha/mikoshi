@@ -37,6 +37,62 @@
   - há backup de `known_hosts`, `config` e do `authorized_keys` do servidor, todos com `.backup-2026-10-21`.
 
   A prova ao vivo deu certo de ponta a ponta: o commit publicado é `1e56a00`, sem alteração local.
+- **A Arquiteta não sabe o que mudou na Mikoshi (21/10, as 9 condições da REIN).** A guarda foi corrigida às
+  13:20. Às 13:32 a Arquiteta viu o `config:show` passar e concluiu que "a atividade anterior errou o
+  diagnóstico", o que é falso. Correção: uma nota curta "mudou na plataforma desde a última atividade deste
+  projeto" (dos commits da ponte) no começo de cada sessão.
+- **As regras de segurança do projeto não chegam à SPEC (21/10).** Na 0.1a ela planejou abrir o `.env`, e nas
+  9 condições escreveu o IP do proxy na SPEC. As duas regras estão no `CLAUDE.md` da raiz, que ela não aplicou
+  ao escrever. Como o `registrar_atividade` só acrescenta (de propósito), o que entra errado fica. Correção: as
+  regras "nunca" do projeto entram no contexto do `aprovar_spec` como checagem, ou a ferramenta recusa
+  texto com IP ou nome de segredo.
+- **Escrita no ambiente com ok por comando — feito em 21/10 (não commitado).** Decisão do Jean para a 0.2
+  da REIN.
+  - **A ferramenta:** nova `executar_no_ambiente` da Arquiteta. A guarda roda antes de perguntar; um cartão
+    mostra o comando exato, com os botões "Executar" e "Não executar"; só o clique em "Executar" roda, uma vez.
+  - **A ficha:** o ambiente precisa de `escrita: true` (opt-in; produção e DKT ficam sem), e a escrita fica
+    em `pasta` + `escritaExtra`.
+  - **A guarda:** um passo por ok (sem `;`, `&&`, `||`); o piso de sempre (segredo, `sudo`, `systemctl`,
+    `chown`).
+  - **Testes:** ambientes 107/107; poda com 21 ferramentas; typecheck ok. O avisos segue com as 5 falhas
+    antigas.
+  - **Publicado** com backup em `backup-2026-10-21-escrita-no-ambiente`.
+  - **Prova na VPS:** a REIN ainda recusa, porque falta `escrita: true`, e a ferramenta não aparece no modo
+    consulta.
+- **Não dá para registrar sub-atividade sem atividade em curso (21/10).** O pedido "registre como
+  sub-atividade, sem executar" esbarrou no `registrar_sub_atividade`, que exige uma atividade ativa para
+  pendurar, e a Arquiteta teve de perguntar. Correção: aceitar o registro solto (a sub-atividade nasce
+  `registrada`, sem mãe), que é o caso do pedido avulso de "anota para depois". Pior: ela prometeu "registro na
+  próxima atividade", mas não gravou isso em lugar nenhum (`state/backlog.md` intocado), e a sessão seguinte não
+  vai lembrar. Promessa sem registro é perda certa.
+- **Branches de atividade de só leitura publicadas no Azure da Rein (21/10).** As atividades sem commit
+  publicaram a branch vazia no remoto:
+  - `conferir-api-v1-e-handoff-php` e `regra-da-vpn` na Ctrle7Api;
+  - `conferir-se-a-homologacao-serve-o-build` na Ctrle7Web.
+
+  É ruído no repositório de outra equipe. Correção: só publicar a branch da atividade quando ela tiver commit.
+  As branches de hoje (e as da migração de 19–20/10) esperam a decisão do Jean de apagar ou não.
+- **A Arquiteta não reconhece o que ela mesma fez em atividade anterior (21/10, 0.1e).** O erro "config:show sem
+  argumento" das 12:51 no log da Api foi um comando da própria 0.1a, mas ela o atribuiu a "alguém pela linha de
+  comando". Ela também disse que o usuário SSH é `admin`, que é o do DKT, tirado da descrição da ferramenta. Um
+  índice das consultas `consultar_ambiente` recentes do projeto resolveria o primeiro caso.
+- **`php -m` e `php --ini` recusados como "não leitura" (21/10, 0.1c).** Só imprimem os módulos e os `.ini`
+  carregados, e sem eles `pdo_sqlite`/`openssl` ficaram sem evidência. Entram no `LEITURA_PURA` junto com `php -v`.
+- **O envelope barra o build do Web com a base da versão (21/10, 0.1b).**
+  - `VITE_BASE=/ctrle7/6.6.0/ npm run build` estaciona porque o chão lê o valor da variável como caminho fora
+    da raiz. É um falso positivo: uma variável `VITE_*` vira texto no bundle e não é lugar no disco.
+  - O `.env.local` estaciona pelo nome, o que está certo.
+
+  Correção: valor de atribuição `VITE_*=` não entra na lista de caminhos do chão.
+- **Devolver o plano com o mesmo texto da resposta anterior (21/10, 0.1b).** O Jean colou de novo a resposta no
+  campo do gate do plano, e virou devolução: uma volta a mais, e a Arquiteta pôs de volta o review final que
+  tinha dispensado. Correção: a tela avisa quando o texto da devolução repete a última resposta.
+- **O `curl` de leitura com `-o /dev/null -w "%{http_code}"` é recusado no `consultar_ambiente` (21/10, 0.1d).**
+  O `CURL_LEITURA` do `risco.ts` não aceita essas opções, que não escrevem nada: o `-o` vai para `/dev/null`. A
+  atividade contornou pelo executor da VPS. Ajuste pequeno na regex.
+- **Detalhes da guarda do Laravel:** `filesystems.anexos` (uma chave própria da Api) é recusada porque não está
+  na lista de folhas seguras do grupo `filesystems`. Dá para aceitar folha que não é nome de segredo quando ela
+  não é um galho do Laravel.
 - **A guarda do `consultar_ambiente` erra para os dois lados no Laravel (21/10, 0.1a refeita):**
   - **Recusa demais:** `php artisan config:show <chave>` é recusado como escrita, mas `about`, `env` e
     `migrate:status` passam. A mensagem também está errada para o caso: diz "esta sessão é de REVISÃO e só lê"
@@ -98,7 +154,10 @@
   `listar` põe em `emCurso` toda pasta de `~/atividades`. Isso inclui as sub-atividades só **registradas**: a REIN
   tem quatro (wrapper docker, guarda de code review, ADR do PIX, ADRs de técnico). Resultado: o onboarding terminou
   às 04:56 e a 0.1a ficou parada na fila, sem log de despacho. Correção: `emCurso` conta só as atividades em
-  andamento (estado diferente de `registrada`). Além disso, a tela não tem botão para tirar um pedido da fila: a
+  andamento (estado diferente de `registrada`). **Feito em 21/10, na mikoshi-web (não commitado):** a pergunta
+  feita antes de abrir a atividade também sumia da Visão geral pelo mesmo motivo (`projetos.ts`). Agora as duas
+  usam `ESTADOS_ATIVOS`. Teste novo (falha sem a correção); mikoshi-web 133/133; publicado com backup em
+  `~/mikoshi-web-backup-2026-10-21-c` e serviço reiniciado. Além disso, a tela não tem botão para tirar um pedido da fila: a
   ação `limpar-fila` existe na API (`http.ts`, `acaoOnboarding`), mas a web não a oferece. O Jean reenviou a 0.1a e
   a cópia velha continuou na fila.
 - **O review final não tem o "antes" quando a fase edita fora de git (21/10).** A raiz do REIN não é git, e o guarda

@@ -62,6 +62,17 @@ export type Ambiente = {
    * de `criarBranchDaAtividade`.
    */
   convencaoBranch?: string
+  /**
+   * ESCRITA no ambiente (2026-10-21, decisão do Jean para a 0.2 da REIN: "pela
+   * Mikoshi, com o meu ok em cada passo de escrita no servidor"). Ausente ou
+   * `false`: o ambiente é só leitura, como sempre — produção e o DKT nunca
+   * ganham isto por omissão. `true`: a ferramenta `executar_no_ambiente` da
+   * Arquiteta pode rodar comando de escrita, um por vez, e só depois do ok do
+   * Jean naquele comando exato.
+   */
+  escrita?: boolean
+  /** Raízes onde a escrita pode cair além de `pasta` (ex.: a pasta do site). A leitura extra não vale para escrever. */
+  escritaExtra?: string[]
 }
 
 export type Ambientes = Record<string, Ambiente>
@@ -143,6 +154,17 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     convencaoBranch = v.convencaoBranch
   }
 
+  if (v.escrita !== undefined && typeof v.escrita !== 'boolean') {
+    throw new Error(`${caminho}: o ambiente "${nome}".escrita precisa ser true ou false`)
+  }
+  let escritaExtra: string[] | undefined
+  if (v.escritaExtra !== undefined) {
+    if (!Array.isArray(v.escritaExtra) || v.escritaExtra.some((x) => typeof x !== 'string')) {
+      throw new Error(`${caminho}: o ambiente "${nome}".escritaExtra precisa ser uma lista de strings`)
+    }
+    escritaExtra = v.escritaExtra as string[]
+  }
+
   return {
     host: v.host as string,
     pasta: v.pasta as string,
@@ -150,7 +172,9 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     ...(banco ? { banco } : {}),
     ...(leituraExtra ? { leituraExtra } : {}),
     ...(comandosDeTeste ? { comandosDeTeste } : {}),
-    ...(convencaoBranch ? { convencaoBranch } : {})
+    ...(convencaoBranch ? { convencaoBranch } : {}),
+    ...(v.escrita === true ? { escrita: true } : {}),
+    ...(escritaExtra ? { escritaExtra } : {})
   }
 }
 
@@ -343,6 +367,32 @@ export function guardaSql(query: string): { ok: true } | { ok: false; motivo: st
  * revisor (`envelope.ts`, `ctx.somenteLeitura`), então o comando de teste
  * que este ambiente declara passa por aqui igual.
  */
+/**
+ * O comando de ESCRITA da ferramenta `executar_no_ambiente` (2026-10-21). Antes
+ * de perguntar ao Jean, e de novo antes de rodar:
+ *  - o ambiente precisa ter `escrita: true`;
+ *  - um passo por ok: sem `;`, `&&`, `||` nem quebra de linha — o Jean aprova o
+ *    que lê, e uma corrente esconderia o segundo passo atrás do primeiro;
+ *  - o MESMO envelope de sempre, sem a trava de só leitura: o piso continua
+ *    (segredo, `sudo`/`systemctl`, `chown`, publicação na base…) e o chão vira
+ *    `pasta` + `escritaExtra`.
+ * O ok do Jean é da ferramenta (arquiteta.ts), não daqui: esta função só diz se
+ * o comando PODE ser oferecido a ele.
+ */
+export function comandoRemotoDeEscrita(ambiente: Ambiente, comando: string): Decisao {
+  if (ambiente.escrita !== true) {
+    return { acao: 'estacionar', motivo: 'este ambiente não aceita escrita (falta "escrita": true no ambientes.json, decisão do Jean)' }
+  }
+  if (/[;\n]|&&|\|\|/.test(comando)) {
+    return { acao: 'estacionar', motivo: 'um passo por ok: sem ";", "&&", "||" nem quebra de linha — peça cada comando numa chamada' }
+  }
+  return decidir(
+    'Bash',
+    { command: comando },
+    { raiz: ambiente.pasta, raizesExtras: ambiente.escritaExtra }
+  )
+}
+
 export function comandoRemotoPermitido(ambiente: Ambiente, comando: string): Decisao {
   return decidir(
     'Bash',

@@ -26,7 +26,7 @@ if (!bundle) {
   execSync('npm run --silent build:ponte:ambientes', { stdio: 'inherit' })
 }
 
-const { lerAmbientes, lerCredenciais, guardaSql, comandoRemotoPermitido } = await import(
+const { lerAmbientes, lerCredenciais, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita } = await import(
   pathToFileURL(resolve(bundle ?? 'ponte/ambientes.bundle.mjs')).href
 )
 
@@ -287,6 +287,45 @@ try {
     }
   }
 
+  // ------------------------------------------------- comandoRemotoDeEscrita
+  // A escrita em homologação (2026-10-21): só com `escrita: true`, um passo por
+  // ok, o piso de sempre e o chão em `pasta` + `escritaExtra`.
+  {
+    const base = { host: 'h', pasta: '/var/www/html/c7/api', branchBase: 'homolog' }
+    const comEscrita = { ...base, escrita: true, escritaExtra: ['/var/www/html/c7/web'] }
+    const casos = [
+      [base, 'chmod g+s storage/logs', 'estacionar', 'nao aceita escrita'],
+      [comEscrita, 'chmod g+s storage/logs', 'liberar', null],
+      [comEscrita, 'rm -rf /var/www/html/c7/web/6.6.0.anterior-f129eb5', 'liberar', null],
+      [comEscrita, 'chmod g+s storage && chmod g+s storage/logs', 'estacionar', 'um passo por ok'],
+      [comEscrita, 'chmod g+s storage; rm x', 'estacionar', 'um passo por ok'],
+      [comEscrita, 'cat .env', 'estacionar', 'toca segredo'],
+      [comEscrita, 'sudo systemctl reload nginx', 'estacionar', 'mexe no sistema'],
+      [comEscrita, 'chown atualizador storage', 'estacionar', null],
+      [comEscrita, 'cp storage/x /etc/nginx/sites-available/y', 'estacionar', 'fora de']
+    ]
+    for (const [amb, cmd, esperado, trecho] of casos) {
+      const d = comandoRemotoDeEscrita(amb, cmd)
+      const acaoOk = esperado === 'liberar' ? d.acao !== 'estacionar' : d.acao === 'estacionar'
+      const motivoOk = trecho ? d.acao === 'estacionar' && semAcento(d.motivo).includes(trecho) : true
+      conferir(`comandoRemotoDeEscrita: "${cmd}"${amb.escrita ? '' : ' (sem escrita)'} -> ${esperado}`, acaoOk && motivoOk, JSON.stringify(d))
+    }
+  }
+
+  // escrita só aceita true/false
+  {
+    const ruim = mkdtempSync(join(tmpdir(), 'ambientes-escrita-'))
+    mkdirSync(join(ruim, '.IA', 'environment'), { recursive: true })
+    writeFileSync(join(ruim, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ h: { host: 'x', pasta: '/p', branchBase: 'b', escrita: 'sim' } }))
+    try {
+      lerAmbientes(ruim)
+      conferir('lerAmbientes: escrita que não é booleano é recusada', false, 'nao lancou')
+    } catch (e) {
+      conferir('lerAmbientes: escrita que não é booleano é recusada', /escrita/.test(e.message), e.message)
+    }
+    rmSync(ruim, { recursive: true, force: true })
+  }
+
   // ------------------------------------------------------- ponte/ambiente.mjs
   //
   // Dublês de `ssh`, `php` e `sudo` no PATH — nunca a rede real, nunca o
@@ -457,7 +496,18 @@ try {
       return { r, linhas }
     }
 
-    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto } = await import(
+    // Um projeto sem VPN com escrita ligada em homologação (avaliarEscrita/comandoEscrita).
+    const projetoEscrita = mkdtempSync(join(tmpdir(), 'ambiente-escrita-'))
+    mkdirSync(join(projetoEscrita, 'docs', '.IA', 'environment'), { recursive: true })
+    writeFileSync(
+      join(projetoEscrita, 'docs', '.IA', 'environment', 'ambientes.json'),
+      JSON.stringify({
+        homologacao: { host: 'escrita-homologacao', pasta: '/var/www/html/c7/api', branchBase: 'homolog', escrita: true },
+        producao: { host: 'escrita-producao', pasta: '/var/www/html/c7/api', branchBase: 'master' }
+      })
+    )
+
+    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita } = await import(
       pathToFileURL(resolve('ponte/ambiente.mjs')).href
     )
 
@@ -726,7 +776,24 @@ try {
           JSON.stringify({ r, linhas })
         )
       }
+
+      // ------------------------------------- a escrita com ok (2026-10-21)
+      {
+        const p = avaliarEscrita(projetoEscrita, 'homologacao', 'chmod g+s storage/logs')
+        conferir('avaliarEscrita: comando aceito devolve host e pasta para o cartão do Jean', p.ok === true && p.pasta === '/var/www/html/c7/api', JSON.stringify(p))
+        const prod = avaliarEscrita(projetoEscrita, 'producao', 'chmod g+s storage/logs')
+        conferir('avaliarEscrita: producao sem "escrita" recusa antes de perguntar', prod.ok === false && semAcento(prod.motivo).includes('nao aceita escrita'), JSON.stringify(prod))
+        const { r, linhas } = await chamadasDuranteA(() => comandoEscrita(projetoEscrita, 'homologacao', 'chmod g+s storage/logs'))
+        conferir(
+          'comandoEscrita: roda por SSH na pasta do ambiente, sem VPN neste projeto',
+          r.ok === true && r.saida.includes("cd '/var/www/html/c7/api' && chmod g+s storage/logs") && linhas.length === 0,
+          JSON.stringify({ r, linhas })
+        )
+        const recusado = await comandoEscrita(projetoEscrita, 'homologacao', 'cat .env')
+        conferir('comandoEscrita: a guarda roda de novo e recusa sem SSH', recusado.ok === false && semAcento(recusado.saida).includes('recusado') && !recusado.saida.includes('SAIDA'), JSON.stringify(recusado))
+      }
     } finally {
+      rmSync(projetoEscrita, { recursive: true, force: true })
       delete process.env.AMBIENTE_ACESSOS_DIR
       delete process.env.AMBIENTE_PROJETOS_JSON
       delete process.env.AMBIENTE_OPENVPN3_SH

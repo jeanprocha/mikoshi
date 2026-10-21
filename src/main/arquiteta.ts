@@ -93,6 +93,8 @@ const FRASE_NIVEIS_DE_ACHADO =
  * propósito: ver o comentário em `consultar_ambiente`.
  */
 const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
+/** O único botão que faz `executar_no_ambiente` rodar o comando (o texto da resposta começa por ele). */
+const ROTULO_EXECUTAR_NO_AMBIENTE = 'Executar'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
 const OBSERVAR_TIMEOUT_MS = 60_000
 /**
@@ -5565,6 +5567,67 @@ ${saida.value.resultado}`
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.saida}${cauda}`
+          opts.emitir({ event: 'ferramenta-fim', saida: corpo.slice(0, 4000), erro: !r.ok })
+          return r.ok ? texto(corpo) : erro(corpo)
+        }
+      ),
+
+      tool(
+        'executar_no_ambiente',
+        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Para LER, use consultar_ambiente, nunca esta.',
+        {
+          ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
+          comando: z
+            .string()
+            .min(1)
+            .describe('Um comando só, exatamente como vai rodar, já relativo à pasta do ambiente (ex.: "chmod g+s storage/logs").'),
+          porque: z
+            .string()
+            .min(10)
+            .max(400)
+            .describe('Em uma ou duas frases, o que o comando muda e por quê — é o que o Jean lê para decidir.')
+        },
+        async ({ ambiente, comando: cmd, porque }) => {
+          opts.emitir({ event: 'ferramenta-inicio', nome: 'executar_no_ambiente', input: { ambiente, comando: cmd } })
+          let mod: {
+            avaliarEscrita: (p: string, a: string, c: string) => { ok: boolean; motivo?: string; host?: string; pasta?: string }
+            comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+          }
+          try {
+            mod = await import(CAMINHO_AMBIENTE_MJS)
+          } catch (err) {
+            const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
+            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            return erro(mensagem)
+          }
+          // A guarda ANTES do Jean: ele nunca recebe para aprovar o que seria recusado depois.
+          const previa = mod.avaliarEscrita(opts.projeto.pasta, ambiente, cmd)
+          if (!previa.ok) {
+            const mensagem = `recusado antes de perguntar ao Jean: ${previa.motivo}`
+            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            return erro(mensagem)
+          }
+          // O ok é por comando e só pelo botão: o texto da resposta de um botão é
+          // "<rótulo> — <porquê>" (mikoshi-web, `textoDaPergunta`), então só um
+          // clique em "Executar" começa assim. Texto livre nunca vale como ok.
+          const resposta = await opts.perguntar({
+            tipo: 'pergunta',
+            texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez. Qualquer outra resposta não roda nada.`,
+            frase: `Tenho um comando de escrita para rodar em ${ambiente}. O comando exato está no cartão.`,
+            opcoes: [
+              { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Roda exatamente este comando, uma vez, no servidor.' },
+              { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este passo ou propõe outro.' }
+            ]
+          })
+          if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
+            const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}`
+            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: false })
+            return texto(mensagem)
+          }
+          const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd)
+          atividades.registrarObservacao()
+          const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
+          const corpo = `${r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'}\n\n${r.saida}${cauda}`
           opts.emitir({ event: 'ferramenta-fim', saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }

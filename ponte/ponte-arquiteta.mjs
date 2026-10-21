@@ -498,7 +498,10 @@ const FERRAMENTAS_DO_CICLO = [
   'consolidar',
   'registrar_evidencia',
   'concluir_atividade',
-  'cancelar_atividade'
+  'cancelar_atividade',
+  // 2026-10-21: escrita em homologação, um comando por ok do Jean (o ok é da
+  // própria ferramenta). Fica fora do modo consulta, que só lê.
+  'executar_no_ambiente'
 ]
 
 /**
