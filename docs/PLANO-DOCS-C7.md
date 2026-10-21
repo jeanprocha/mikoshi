@@ -254,3 +254,9 @@ está em [mapa-docs-c7/tabela-regras-atividade-4.md](mapa-docs-c7/tabela-regras-
 **Antes da atividade 5:** os documentos `SESSAO.md`, `METODOS-CTRLE.md` e `IMPEDIMENTOS.md`, que só existem na raiz do
 Linux, vão para a VPS, em `~/projetos/rein/docs/.IA/fontes/` (local, fora de git). São a fonte de `sessao-handoff` e de
 `metodos-do-ctrle`. Saem dali na atividade 6.
+
+**Exceção decidida pelo Jean em 2026-10-21:** as atividades 5 e 6 são executadas pela sessão interativa, e não pela
+Arquiteta, para irem mais rápido. A escrita é feita por subagentes Sonnet em paralelo, a revisão e a aplicação por esta
+sessão, e o review final por um revisor em Opus, como o da Arquiteta. O trabalho vai numa branch dos três clones da VPS,
+e o merge na `homolog` só acontece com o ok do Jean. A exceção vale só para o fim desta migração: depois, volta a regra
+de que só a Arquiteta altera as duas bases. O hook `docs-protegidos`, o envelope e os `CLAUDE.md` não mudam.
