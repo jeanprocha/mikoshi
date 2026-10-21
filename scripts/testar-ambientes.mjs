@@ -18,7 +18,7 @@
 import { execSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { resolve, join } from 'node:path'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const bundle = process.env.AMBIENTES_BUNDLE
@@ -340,10 +340,13 @@ try {
     const caminhoSudo = criarDuble(
       'sudo',
       `
+      import { appendFileSync } from 'node:fs'
       let entrada = ''
       process.stdin.on('data', (d) => (entrada += d))
       process.stdin.on('end', () => {
         const subcomando = process.argv[process.argv.length - 1] || ''
+        // Registro de quem chamou: prova que projeto que não é o DKT nunca toca a VPN dele.
+        if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, 'sudo ' + subcomando + '\\n')
         if (process.env.FAKE_SUDO_FALHA === '1') {
           process.stderr.write('nao consegui conectar (dublê)\\n')
           process.exit(1)
@@ -375,7 +378,67 @@ try {
     process.env.AMBIENTE_SSH_CMD = caminhoSsh
     process.env.AMBIENTE_PHP_CMD = caminhoPhp
 
-    const { estado, vpnSubir, vpnDescer, comando, sql } = await import(
+    // A VPN por projeto (2026-10-21): fichas de acesso e lista de projetos de
+    // mentira. A fixture acima é o DKT (sem ficha: a snx-rs de sempre); entram
+    // um projeto openvpn3 (o caso da REIN), um sem VPN e um de ficha estragada.
+    const acessos = mkdtempSync(join(tmpdir(), 'ambiente-acessos-'))
+    const fakeLog = join(fakesDir, 'chamadas.log')
+    const novoProjeto = (nome) => {
+      const pasta = mkdtempSync(join(tmpdir(), `ambiente-${nome}-`))
+      mkdirSync(join(pasta, 'docs', '.IA', 'environment'), { recursive: true })
+      writeFileSync(
+        join(pasta, 'docs', '.IA', 'environment', 'ambientes.json'),
+        JSON.stringify({ homologacao: { host: `${nome}-homologacao`, pasta: '/var/www/html/c7', branchBase: 'homolog' } })
+      )
+      return pasta
+    }
+    const projetoOpenvpn = novoProjeto('rein')
+    const projetoSemVpn = novoProjeto('semvpn')
+    const projetoFichaRuim = novoProjeto('fichaRuim')
+    const projetoPerfilRuim = novoProjeto('perfilRuim')
+    const ficha = (apelido, conteudo) => {
+      mkdirSync(join(acessos, apelido, 'vpn'), { recursive: true })
+      writeFileSync(join(acessos, apelido, 'vpn', 'config.json'), conteudo)
+    }
+    ficha('rein', JSON.stringify({ tipo: 'openvpn3', perfil: 'ReinVPN', alvos: [] }))
+    ficha('fichaRuim', '{ isto não é json')
+    ficha('perfilRuim', JSON.stringify({ tipo: 'openvpn3', perfil: 'um perfil; rm -rf /' }))
+    const projetosJson = join(acessos, 'projetos.json')
+    writeFileSync(
+      projetosJson,
+      JSON.stringify([
+        { apelido: 'dkt', pasta: projeto },
+        { apelido: 'rein', pasta: projetoOpenvpn },
+        { apelido: 'semvpn', pasta: projetoSemVpn },
+        { apelido: 'fichaRuim', pasta: projetoFichaRuim },
+        { apelido: 'perfilRuim', pasta: projetoPerfilRuim }
+      ])
+    )
+    // openvpn3: `estado` diz "de pé." só com FAKE_OPENVPN3_DE_PE=1; `subir` falha com FAKE_OPENVPN3_FALHA=1.
+    const caminhoOpenvpn3 = criarDuble(
+      'openvpn3',
+      `
+      import { appendFileSync } from 'node:fs'
+      const [perfil, acao] = process.argv.slice(2)
+      if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, 'openvpn3 ' + perfil + ' ' + acao + '\\n')
+      if (acao === 'estado') { process.stdout.write('VPN ' + perfil + ': ' + (process.env.FAKE_OPENVPN3_DE_PE === '1' ? 'de pé.' : 'fora.') + '\\n'); process.exit(0) }
+      if (acao === 'subir' && process.env.FAKE_OPENVPN3_FALHA === '1') { process.stderr.write('VPN ' + perfil + ': não conectou em 60 s (dublê)\\n'); process.exit(1) }
+      process.stdout.write('VPN ' + perfil + ': ' + acao + ' (dublê)\\n'); process.exit(0)
+      `
+    )
+    process.env.AMBIENTE_ACESSOS_DIR = acessos
+    process.env.AMBIENTE_PROJETOS_JSON = projetosJson
+    process.env.AMBIENTE_OPENVPN3_SH = caminhoOpenvpn3
+    process.env.FAKE_LOG = fakeLog
+    /** As chamadas de VPN feitas dentro de `fn` (openvpn3 e sudo), em ordem. */
+    const chamadasDuranteA = async (fn) => {
+      writeFileSync(fakeLog, '')
+      const r = await fn()
+      const linhas = readFileSync(fakeLog, 'utf8').split('\n').filter(Boolean)
+      return { r, linhas }
+    }
+
+    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto } = await import(
       pathToFileURL(resolve('ponte/ambiente.mjs')).href
     )
 
@@ -562,7 +625,94 @@ try {
           r.saida
         )
       }
+
+      // ------------------------------------------- a VPN é a do projeto (2026-10-21)
+      {
+        const tipos = [projeto, projetoOpenvpn, projetoSemVpn, projetoFichaRuim, projetoPerfilRuim].map(
+          (p) => vpnDoProjeto(p).tipo
+        )
+        conferir(
+          'vpnDoProjeto: DKT sem ficha = snx-rs; openvpn3 pela ficha; sem ficha = nenhuma; ficha estragada ou perfil ruim = invalida',
+          JSON.stringify(tipos) === JSON.stringify(['snx-rs', 'openvpn3', 'nenhuma', 'invalida', 'invalida']),
+          JSON.stringify(tipos)
+        )
+        conferir('vpnDoProjeto: o perfil do openvpn3 vem da ficha', vpnDoProjeto(projetoOpenvpn).perfil === 'ReinVPN')
+      }
+
+      // openvpn3 fora: sobe a do projeto, roda, derruba — e a do DKT nunca é tocada
+      {
+        const { r, linhas } = await chamadasDuranteA(() => comando(projetoOpenvpn, 'homologacao', 'git rev-parse HEAD'))
+        conferir(
+          'comando() openvpn3, VPN fora: estado, subir e descer da VPN do projeto, nesta ordem',
+          r.ok === true && JSON.stringify(linhas) === JSON.stringify(['openvpn3 ReinVPN estado', 'openvpn3 ReinVPN subir', 'openvpn3 ReinVPN descer']),
+          JSON.stringify({ r, linhas })
+        )
+        conferir('comando() openvpn3: o SSH rodou na pasta do ambiente', r.saida.includes('/var/www/html/c7'), r.saida)
+        conferir('comando() openvpn3: a VPN do DKT (sudo vpn.sh) nunca e chamada', !linhas.some((l) => l.startsWith('sudo')), JSON.stringify(linhas))
+      }
+
+      // openvpn3 já de pé (o Jean ligou à mão): nem subir nem descer, para não encurtar a janela dele
+      {
+        process.env.FAKE_OPENVPN3_DE_PE = '1'
+        const { r, linhas } = await chamadasDuranteA(() => comando(projetoOpenvpn, 'homologacao', 'git rev-parse HEAD'))
+        delete process.env.FAKE_OPENVPN3_DE_PE
+        conferir(
+          'comando() openvpn3, VPN ja de pe: so confere o estado — sem subir (que rearmaria o desligamento) e sem descer',
+          r.ok === true && JSON.stringify(linhas) === JSON.stringify(['openvpn3 ReinVPN estado']),
+          JSON.stringify({ r, linhas })
+        )
+      }
+
+      // openvpn3 que não sobe: o motivo chega e o SSH não roda
+      {
+        process.env.FAKE_OPENVPN3_FALHA = '1'
+        const { r, linhas } = await chamadasDuranteA(() => comando(projetoOpenvpn, 'homologacao', 'git rev-parse HEAD'))
+        delete process.env.FAKE_OPENVPN3_FALHA
+        conferir(
+          'comando() openvpn3 que nao sobe: "VPN nao subiu" com o motivo, sem SSH',
+          r.ok === false && semAcento(r.saida).includes('VPN nao subiu') && r.saida.includes('não conectou') && !r.saida.includes('/var/www'),
+          JSON.stringify({ r, linhas })
+        )
+      }
+
+      // projeto sem VPN: nenhuma chamada de VPN, o SSH roda direto
+      {
+        const { r, linhas } = await chamadasDuranteA(() => comando(projetoSemVpn, 'homologacao', 'git rev-parse HEAD'))
+        conferir(
+          'comando() projeto sem ficha (nao e o DKT): nenhuma VPN e chamada, nem a do DKT',
+          r.ok === true && linhas.length === 0,
+          JSON.stringify({ r, linhas })
+        )
+      }
+
+      // ficha estragada ou perfil inválido: recusa, nunca cai na VPN do DKT
+      for (const [rotulo, pasta] of [
+        ['ficha que nao e JSON', projetoFichaRuim],
+        ['perfil com caractere fora do aceito', projetoPerfilRuim]
+      ]) {
+        const { r, linhas } = await chamadasDuranteA(() => comando(pasta, 'homologacao', 'git rev-parse HEAD'))
+        conferir(
+          `comando() ${rotulo}: recusa sem chamar VPN nenhuma nem SSH`,
+          r.ok === false && semAcento(r.saida).includes('VPN nao subiu') && linhas.length === 0 && !r.saida.includes('/var/www'),
+          JSON.stringify({ r, linhas })
+        )
+      }
+
+      // o DKT continua igual: sem ficha, a snx-rs pelo sudo
+      {
+        const { r, linhas } = await chamadasDuranteA(() => comando(projeto, 'homologacao', 'git rev-parse HEAD'))
+        conferir(
+          'comando() DKT (sem ficha): segue subindo e derrubando a snx-rs pelo sudo, sem tocar no openvpn3',
+          r.ok === true && JSON.stringify(linhas) === JSON.stringify(['sudo subir', 'sudo descer']),
+          JSON.stringify({ r, linhas })
+        )
+      }
     } finally {
+      delete process.env.AMBIENTE_ACESSOS_DIR
+      delete process.env.AMBIENTE_PROJETOS_JSON
+      delete process.env.AMBIENTE_OPENVPN3_SH
+      delete process.env.FAKE_LOG
+      for (const p of [acessos, projetoOpenvpn, projetoSemVpn, projetoFichaRuim, projetoPerfilRuim]) rmSync(p, { recursive: true, force: true })
       delete process.env.AMBIENTE_TIMEOUT_COMANDO_MS
       delete process.env.AMBIENTE_SUDO_CMD
       delete process.env.AMBIENTE_SSH_CMD

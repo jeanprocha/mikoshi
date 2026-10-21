@@ -30,15 +30,34 @@
  * derruba, sempre (mesmo se a operação falhar). Se a VPN já estava de pé
  * quando a chamada começou (alguém subiu à mão), ela é deixada como estava —
  * quem subiu, derruba. Ver `comVpn` abaixo.
+ *
+ * A VPN É A DO PROJETO (2026-10-21). Nasceu só para o DKT, e até esta data
+ * `comVpn` subia SEMPRE a VPN do DKT (`vpn.sh`, snx-rs), fosse qual fosse o
+ * projeto: na REIN, cada consulta ligaria a rede errada. Agora a VPN vem da
+ * ficha que a tela Conexão da mikoshi-web grava, `~/acessos/<apelido>/vpn/
+ * config.json` (`{ tipo, perfil }`, sem segredo): `openvpn3` pelo
+ * `~/acessos/bin/vpn-openvpn3.sh`, `snx-rs` pelo `vpn.sh`, `nenhuma` direto.
+ * Sem ficha, só o DKT (anterior às fichas) continua na snx-rs; os outros não
+ * sobem VPN nenhuma — nunca a de outro projeto.
  */
 import { execFile, spawn } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { lerAmbientes, guardaSql, comandoRemotoPermitido } from './ambientes.bundle.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
 const VPN_SH = process.env.AMBIENTE_VPN_SH || join(AQUI, 'vpn.sh')
 const CONSULTA_PHP = process.env.AMBIENTE_CONSULTA_PHP || join(AQUI, 'consulta.php')
+/** As fichas de acesso (`~/acessos/<apelido>/`) e a lista de projetos da mikoshi-web — override só para teste. */
+const ACESSOS = process.env.AMBIENTE_ACESSOS_DIR || join(homedir(), 'acessos')
+const PROJETOS_JSON = process.env.AMBIENTE_PROJETOS_JSON || join(homedir(), 'mikoshi-web', 'projetos.json')
+const OPENVPN3_SH = process.env.AMBIENTE_OPENVPN3_SH || join(ACESSOS, 'bin', 'vpn-openvpn3.sh')
+/** O mesmo nome de perfil que a mikoshi-web aceita (`servidor/rede.ts`): vai para o argv do script. */
+const PERFIL_VALIDO = /^[A-Za-z0-9._-]{1,40}$/
+/** Projetos de antes das fichas de VPN: sem `vpn/config.json`, continuam na VPN que sempre usaram. */
+const LEGADO_SNX = new Set(['dkt'])
 /**
  * Nome/caminho de `ssh` e `php` — override só para teste
  * (`scripts/testar-ambientes.mjs`). Em produção (VPS, Linux) nunca setadas, e
@@ -72,6 +91,8 @@ function normalizarComando(cmd, args) {
 const TIMEOUT_COMANDO_MS = Number(process.env.AMBIENTE_TIMEOUT_COMANDO_MS) || 60_000
 /** Subir/derrubar VPN é mais lento que um comando comum, mas também não pode travar para sempre. */
 const TIMEOUT_VPN_MS = Number(process.env.AMBIENTE_TIMEOUT_VPN_MS) || 45_000
+/** O `vpn-openvpn3.sh subir` espera até 60 s a conexão e mais 20 s o túnel: o mesmo teto da mikoshi-web. */
+const TIMEOUT_OPENVPN3_MS = Number(process.env.AMBIENTE_TIMEOUT_OPENVPN3_MS) || 90_000
 /** 200 KB — o bastante para um log útil, pouco o bastante para não estourar o JSONL. */
 const LIMITE_SAIDA = 200 * 1024
 
@@ -133,6 +154,22 @@ function rodarVpnSh(subcomando, { stdin, timeout = TIMEOUT_VPN_MS } = {}) {
   // continua sendo o `sudo` do sistema.
   const cmdBruto = usaSudo ? process.env.AMBIENTE_SUDO_CMD || 'sudo' : VPN_SH
   const argsBrutos = usaSudo ? ['-n', VPN_SH, subcomando] : [subcomando]
+  return rodarProcesso(cmdBruto, argsBrutos, { stdin, timeout, rotulo: `vpn.sh ${subcomando}` })
+}
+
+/**
+ * `vpn-openvpn3.sh <perfil> <subcomando>`: sem sudo (o openvpn3 sobe a sessão
+ * como o próprio usuário) e sem segredo (a autenticação mora no perfil
+ * importado no openvpn3 da VPS).
+ */
+function rodarOpenvpn3(perfil, subcomando) {
+  return rodarProcesso(OPENVPN3_SH, [perfil, subcomando], {
+    timeout: TIMEOUT_OPENVPN3_MS,
+    rotulo: `vpn-openvpn3.sh ${perfil} ${subcomando}`
+  })
+}
+
+function rodarProcesso(cmdBruto, argsBrutos, { stdin, timeout, rotulo }) {
   const { cmd, args } = normalizarComando(cmdBruto, argsBrutos)
   return new Promise((resolve) => {
     let proc
@@ -157,7 +194,7 @@ function rodarVpnSh(subcomando, { stdin, timeout = TIMEOUT_VPN_MS } = {}) {
       } catch {
         // já pode ter morrido
       }
-      finalizar({ codigo: -1, stdout: out, stderr: `${err}\n(vpn.sh ${subcomando} não terminou em ${timeout}ms)`.trim() })
+      finalizar({ codigo: -1, stdout: out, stderr: `${err}\n(${rotulo} não terminou em ${timeout}ms)`.trim() })
     }, timeout)
     proc.stdout?.on('data', (d) => (out += d))
     proc.stderr?.on('data', (d) => (err += d))
@@ -168,60 +205,117 @@ function rodarVpnSh(subcomando, { stdin, timeout = TIMEOUT_VPN_MS } = {}) {
   })
 }
 
+/** O apelido do projeto pela lista da mikoshi-web (a pasta do `pessoal` não termina no apelido); sem ela, o nome da pasta. */
+function apelidoDe(pastaProjeto) {
+  try {
+    const lista = JSON.parse(readFileSync(PROJETOS_JSON, 'utf8'))
+    const p = Array.isArray(lista) ? lista.find((x) => x && x.pasta === pastaProjeto) : null
+    if (p && typeof p.apelido === 'string') return p.apelido
+  } catch {
+    // sem a lista (máquina sem mikoshi-web): cai no nome da pasta
+  }
+  return basename(pastaProjeto)
+}
+
 /**
- * Sobe a VPN (ou confirma que já está de pé) e rearma o homem-morto. Não
- * recebe mais credencial nenhuma — `/etc/snx-rs/dkt.conf`, na VPS, já tem
- * usuário/senha embutidos (Fase 4).
+ * Qual VPN este projeto usa, pela ficha `~/acessos/<apelido>/vpn/config.json`.
+ * Devolve `{ tipo: 'openvpn3', perfil } | { tipo: 'snx-rs' } | { tipo: 'nenhuma' }`
+ * ou `{ tipo: 'invalida', motivo }` — ficha estragada nunca vira "sobe a do DKT".
  */
-export async function vpnSubir() {
-  const inicio = agora()
-  const r = await rodarVpnSh('subir')
-  const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
-  return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
+export function vpnDoProjeto(pastaProjeto) {
+  const apelido = apelidoDe(pastaProjeto)
+  const arquivo = join(ACESSOS, apelido, 'vpn', 'config.json')
+  if (!existsSync(arquivo)) return { tipo: LEGADO_SNX.has(apelido) ? 'snx-rs' : 'nenhuma', apelido }
+  let cfg
+  try {
+    cfg = JSON.parse(readFileSync(arquivo, 'utf8'))
+  } catch {
+    return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} (vpn/config.json) não é um JSON válido` }
+  }
+  if (cfg?.tipo === 'nenhuma' || cfg?.tipo === 'snx-rs') return { tipo: cfg.tipo, apelido }
+  if (cfg?.tipo === 'openvpn3') {
+    if (typeof cfg.perfil === 'string' && PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'openvpn3', perfil: cfg.perfil, apelido }
+    return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} é openvpn3 sem um perfil válido` }
+  }
+  return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} tem um tipo desconhecido: ${JSON.stringify(cfg?.tipo)}` }
 }
 
-export async function vpnDescer() {
-  const inicio = agora()
-  const r = await rodarVpnSh('descer')
-  const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
-  return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
+/** Sem projeto (chamada antiga, só a CLI e os testes do DKT): a snx-rs de sempre. */
+const vpnDe = (pastaProjeto) => (pastaProjeto ? vpnDoProjeto(pastaProjeto) : { tipo: 'snx-rs' })
+
+async function rodarNaVpn(vpn, subcomando) {
+  return vpn.tipo === 'openvpn3' ? rodarOpenvpn3(vpn.perfil, subcomando) : rodarVpnSh(subcomando)
 }
 
-/** `vpn.sh estado` cru — usado só para decidir se ALGUÉM já tinha subido a VPN antes desta chamada. */
-async function vpnJaConectada() {
-  const r = await rodarVpnSh('estado')
-  // Não dá para confirmar (código != 0, ou saída inesperada): assume que
-  // NÃO estava de pé — pior caso é uma derrubada redundante no fim (`vpn.sh
-  // descer` já é idempotente), o que é seguro; o contrário (assumir "já
-  // estava de pé" por engano) deixaria a VPN esquecida no ar.
-  return r.codigo === 0 && r.stdout.trim() === 'conectada'
+async function acaoVpn(pastaProjeto, subcomando) {
+  const inicio = agora()
+  const vpn = vpnDe(pastaProjeto)
+  if (vpn.tipo === 'nenhuma') return { ok: true, saida: `o projeto ${vpn.apelido} não usa VPN`, truncado: false, duracaoMs: 0 }
+  if (vpn.tipo === 'invalida') return { ok: false, saida: vpn.motivo, truncado: false, duracaoMs: 0 }
+  const r = await rodarNaVpn(vpn, subcomando)
+  const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
+  return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
 }
 
 /**
- * O ciclo inteiro da Fase 4: sobe a VPN (se preciso), roda `operar()`, e
- * derruba no fim — SEMPRE, mesmo se `operar()` lançar ou devolver falha.
- * Exceção: se a VPN já estava de pé quando a chamada começou (alguém subiu
- * à mão), ela fica de pé — quem subiu, derruba.
+ * Sobe a VPN do projeto (ou confirma que já está de pé) e arma o desligamento
+ * automático dela. Nenhuma credencial passa por aqui: a da snx-rs mora em
+ * `/etc/snx-rs/dkt.conf` (Fase 4), a do openvpn3 no perfil importado.
+ */
+export async function vpnSubir(pastaProjeto) {
+  return acaoVpn(pastaProjeto, 'subir')
+}
+
+export async function vpnDescer(pastaProjeto) {
+  return acaoVpn(pastaProjeto, 'descer')
+}
+
+/** O estado cru — usado só para decidir se ALGUÉM já tinha subido a VPN antes desta chamada. */
+async function vpnJaConectada(vpn) {
+  const r = await rodarNaVpn(vpn, 'estado')
+  // Não dá para confirmar (código != 0, ou saída inesperada): assume que
+  // NÃO estava de pé — pior caso é uma derrubada redundante no fim (os dois
+  // scripts têm `descer` idempotente), o que é seguro; o contrário (assumir
+  // "já estava de pé" por engano) deixaria a VPN esquecida no ar.
+  if (r.codigo !== 0) return false
+  return vpn.tipo === 'openvpn3' ? /de pé\./.test(r.stdout) : r.stdout.trim() === 'conectada'
+}
+
+/**
+ * O ciclo inteiro da Fase 4: sobe a VPN do projeto (se preciso), roda
+ * `operar()`, e derruba no fim — SEMPRE, mesmo se `operar()` lançar ou
+ * devolver falha. Exceção: se a VPN já estava de pé quando a chamada começou
+ * (alguém subiu à mão), ela fica de pé — quem subiu, derruba.
+ *
+ * Com openvpn3 já de pé nem se chama o `subir`: ele rearmaria o desligamento
+ * automático para 5 min e encurtaria a janela que o Jean abriu à mão (ex.:
+ * `VPN_LIMITE=7200`). A snx-rs segue como sempre (o `subir` só rearma o
+ * homem-morto dela).
  *
  * `operar()` só roda quando a VPN sobe; se não sobe, devolve o motivo da
  * subida sem tentar nada.
  */
-async function comVpn(operar) {
-  const jaEstavaDePe = await vpnJaConectada()
-  const subida = await vpnSubir()
-  if (!subida.ok) {
-    return { ok: false, saida: `VPN não subiu: ${subida.saida}`, truncado: false, duracaoMs: subida.duracaoMs }
+async function comVpn(pastaProjeto, operar) {
+  const vpn = vpnDoProjeto(pastaProjeto)
+  if (vpn.tipo === 'invalida') return { ok: false, saida: `VPN não subiu: ${vpn.motivo}`, truncado: false, duracaoMs: 0 }
+  if (vpn.tipo === 'nenhuma') return operar()
+  const jaEstavaDePe = await vpnJaConectada(vpn)
+  if (!(vpn.tipo === 'openvpn3' && jaEstavaDePe)) {
+    const subida = await vpnSubir(pastaProjeto)
+    if (!subida.ok) {
+      return { ok: false, saida: `VPN não subiu: ${subida.saida}`, truncado: false, duracaoMs: subida.duracaoMs }
+    }
   }
   try {
     return await operar()
   } finally {
-    if (!jaEstavaDePe) await vpnDescer()
+    if (!jaEstavaDePe) await vpnDescer(pastaProjeto)
   }
 }
 
 /**
  * VPN sobe? servidores respondem `hostname`? banco (quando existe) responde
- * `SELECT 1`? Precisa da VPN de pé para alcançar os hosts do DKT (IP
+ * `SELECT 1`? Precisa da VPN do projeto de pé para alcançar os hosts (IP
  * privado, só existe atrás do túnel) — por isso passa pelo mesmo ciclo
  * sobe→opera→desce das outras operações (Fase 4).
  */
@@ -234,7 +328,7 @@ export async function estado(pastaProjeto) {
     return { ok: false, saida: `não consegui ler os ambientes: ${e.message}`, truncado: false, duracaoMs: agora() - inicio }
   }
 
-  const resultado = await comVpn(async () => {
+  const resultado = await comVpn(pastaProjeto, async () => {
     const partes = []
     for (const [nome, amb] of Object.entries(ambientes)) {
       const r = await execFileP(
@@ -290,7 +384,7 @@ export async function comando(pastaProjeto, nomeAmbiente, cmd) {
     return { ok: false, saida: `recusado: ${decisao.motivo}`, truncado: false, duracaoMs: agora() - inicio }
   }
 
-  const resultado = await comVpn(async () => {
+  const resultado = await comVpn(pastaProjeto, async () => {
     const script = `cd '${amb.pasta.replace(/'/g, "'\\''")}' && ${cmd}`
     const r = await execFileP(
       SSH_CMD,
@@ -392,7 +486,7 @@ export async function sql(pastaProjeto, nomeAmbiente, query) {
     return { ok: false, saida: `recusado: ${guarda.motivo}`, truncado: false, duracaoMs: agora() - inicio }
   }
 
-  const resultado = await comVpn(() => sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query))
+  const resultado = await comVpn(pastaProjeto, () => sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query))
   return { ...resultado, duracaoMs: agora() - inicio }
 }
 
@@ -425,7 +519,7 @@ async function main() {
     if (subcomando === 'estado') {
       resultado = await estado(pastaProjeto)
     } else if (subcomando === 'vpn') {
-      resultado = resto[0] === 'descer' ? await vpnDescer() : await vpnSubir(pastaProjeto)
+      resultado = resto[0] === 'descer' ? await vpnDescer(pastaProjeto) : await vpnSubir(pastaProjeto)
     } else if (subcomando === 'comando') {
       const [nomeAmbiente, ...partesCmd] = resto
       resultado = await comando(pastaProjeto, nomeAmbiente, partesCmd.join(' '))

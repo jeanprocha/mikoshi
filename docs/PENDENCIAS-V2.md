@@ -7,6 +7,75 @@
 - **O `consultar_ambiente` pela regra do observador.** As 3 perguntas estão em [PLANO-CONSULTAR-AMBIENTE-OBSERVADOR.md](PLANO-CONSULTAR-AMBIENTE-OBSERVADOR.md) §4. Recomendação: opção A.
 - **As branches `feature/versao-no-sobre` no Ctrle7Api e no Ctrle7Web**, publicadas pela terceira rodada, que foi cancelada sem merge. Ficam ou são apagadas no remoto?
 - **"Proteger `~/mikoshi-web` no piso do envelope":** a tarefa foi proposta numa sessão anterior e continua esperando.
+- **O onboarding automático disparou de novo na REIN (21/10) e pôs a 0.1a na fila.** Causa: para a
+  `mikoshi-web/servidor/onboarding.ts`, a `.IA` do projeto está "pronta" só se tiver `README.md` ou `index.md`.
+  A migração das docs do C7 deixou a `docs/.IA` da raiz só com `environment/` e `state/`, como manda o padrão (§5:
+  o projeto tem só o `CLAUDE.md`). Correção: o projeto conta como pronto com o `CLAUDE.md` na raiz. O texto do
+  onboarding (`pedidoDeOnboarding`) também ficou velho em relação ao padrão das duas bases:
+  - pede `REGRAS-NEGOCIO.md` e `ARMADILHAS.md` na raiz;
+  - dá o Playwright do Ctrle7Web como teste, mas o pacote só serve à conferência visual
+    (`testesDeNavegador` olha só o `package.json`).
+
+  A Arquiteta percebeu e reduziu o trabalho a um delta, o que é ponto positivo.
+- **O `consultar_ambiente` só serve ao DKT, e na REIN subiria a VPN errada (21/10).** O `comVpn` de
+  `ponte/ambiente.mjs` sempre chama o `vpn.sh`, que é a VPN Check Point do DKT (snx-rs), e o "ping" de banco é
+  MSSQL (`SELECT TOP 1`). Se o `ambientes.json` da raiz da REIN ganhar um ambiente de homologação, cada consulta
+  subiria e derrubaria a VPN do DKT, e nunca a ReinVPN. A `mikoshi-web` já sabe a VPN de cada projeto
+  (`~/acessos/<apelido>/vpn/config.json`, `servidor/rede.ts`); a ponte não usa isso. Foi isso que travou a 0.1a:
+  a Arquiteta não tem como ler o servidor de homologação da REIN. Correção: o `consultar_ambiente` usa a VPN do
+  projeto (openvpn3 pelo `vpn-openvpn3.sh`, ou nenhuma), não sobe nada quando ela já está de pé, e o ping de
+  banco segue o tipo do banco. **Feito em 21/10 (não commitado):** o `ponte/ambiente.mjs` lê a ficha do
+  projeto. A ReinVPN já ligada à mão não é rearmada nem derrubada; sem ficha, só o DKT usa a snx-rs; ficha
+  estragada é recusada. Está publicado na VPS, com backup em `backup-2026-10-21-vpn-por-projeto`, e a suíte deu
+  76/76. Fica de fora: o ping de banco por tipo. O Jean liberou a ferramenta a ligar a ReinVPN. A prova ao
+  vivo do ciclo passou: a VPN subiu, o SSH foi tentado, a VPN caiu de novo, o `cat .env` foi recusado antes de
+  subir a VPN e a do DKT nem foi tocada. O SSH tinha falhado porque a VPS não tinha chave nem conhecia o servidor. Isso foi resolvido em 21/10:
+  - a chave do servidor entrou no `known_hosts` da VPS, copiada do host linux;
+  - a VPS ganhou uma chave dedicada (`~/.ssh/id_ed25519_rein_c7`) e o apelido `rein-c7-homologacao`, com o
+    usuário `atualizador`, que é o de deploy;
+  - a chave foi autorizada no servidor com `restrict`, pelo host linux;
+  - há backup de `known_hosts`, `config` e do `authorized_keys` do servidor, todos com `.backup-2026-10-21`.
+
+  A prova ao vivo deu certo de ponta a ponta: o commit publicado é `1e56a00`, sem alteração local.
+- **Limites de tamanho viram tentativa e erro (21/10, 0.1a).** Em 2 minutos, 7 chamadas recusadas por poucos
+  caracteres:
+  - `registrar_atividade`, com limite de 1500 por seção, recebeu 1830, 1526, 1599, 1820, 1561 e 1504;
+  - o `fraseParaOJean` do `concluir_atividade`, com limite de 300, recebeu 315;
+  - o `perguntar_ao_jean` também falhou 3 vezes antes de passar.
+
+  O modelo não conta caracteres, e o juiz leu isso como "quase metade das chamadas falhando". Correção: a ferramenta
+  divide sozinha a seção grande (ou aceita com folga), e só recusa quando passa muito do limite.
+- **O juiz não serve para atividade só de leitura (21/10, 0.1a).** Ele deu 5,8. Pesou "0 fases executadas" e
+  "custo desproporcional" numa atividade de diagnóstico, que por desenho não tem fase, e contou como violação de
+  contrato as recusas por limite de tamanho. Pela nossa leitura, a 0.1a vale uns 7: relatório honesto, diz logo no
+  começo o que não conseguiu responder e traz uma análise útil do repositório. Correção: um critério para
+  atividade sem fase, e as recusas de limite separadas das violações.
+- **A Arquiteta não tem como ver se a VPN do projeto está ligada (21/10).** O `observar_projeto` recusa `ip addr`
+  e `cat ~/.ssh/config`, o que é certo para o segundo. Por isso ela disse "a VPN só o Jean liga" sem saber que ela
+  já estava ligada. Correção: uma consulta de leitura ao estado da VPN do projeto (a `mikoshi-web` já tem
+  `estadoRede`).
+- **A fila do onboarding nunca libera o pedido quando o projeto tem sub-atividade registrada (21/10).** O
+  `despachar` (`mikoshi-web/servidor/onboarding.ts`) pula o projeto que está em `listar(raiz).emCurso`, e o
+  `listar` põe em `emCurso` toda pasta de `~/atividades`. Isso inclui as sub-atividades só **registradas**: a REIN
+  tem quatro (wrapper docker, guarda de code review, ADR do PIX, ADRs de técnico). Resultado: o onboarding terminou
+  às 04:56 e a 0.1a ficou parada na fila, sem log de despacho. Correção: `emCurso` conta só as atividades em
+  andamento (estado diferente de `registrada`). Além disso, a tela não tem botão para tirar um pedido da fila: a
+  ação `limpar-fila` existe na API (`http.ts`, `acaoOnboarding`), mas a web não a oferece. O Jean reenviou a 0.1a e
+  a cópia velha continuou na fila.
+- **O review final não tem o "antes" quando a fase edita fora de git (21/10).** A raiz do REIN não é git, e o guarda
+  recusou abrir o backup `.tgz`, então o revisor leu só o estado final. Correção: a fase de documentação fora de git
+  guarda uma cópia do arquivo antes de editar, para o review ter o diff.
+- **O card do gate da SPEC mostra o objetivo velho (21/10).** O "Objetivo" do card vem do `iniciar_atividade`, e o
+  `aprovar_spec` não tem campo de objetivo. A Arquiteta reescreveu o objetivo no `SPEC.md`
+  (`registrar_atividade`, seção SPEC), mas o Jean continuou vendo o antigo e pediu o mesmo ajuste duas vezes.
+  Correção: o card lê o objetivo do `SPEC.md`, ou o `aprovar_spec` passa a receber `objetivo`.
+- **A VPN da REIN pela Mikoshi (21/10) — decidido: o `consultar_ambiente` liga e desliga.** Era assim: só o Jean ligava a ReinVPN, e a atividade para esperando por ele. O
+  modelo do DKT já existe: o `consultar_ambiente` sobe a VPN, faz uma operação e derruba, com um desligamento
+  automático de 5 min. O perfil da ReinVPN já guarda a autenticação no `openvpn3` da VPS, então não haveria senha a
+  digitar. Muda a regra "só o Jean liga" (`REDE-VPN.md` e o `CLAUDE.md` da raiz do REIN). Candidata a atividade de
+  melhoria da Mikoshi no revezamento. Enquanto isso, falta na tela um "ligar por N horas": o bloco Conexão só testa
+  (sobe, testa e derruba). Para deixar a VPN de pé durante uma atividade, o Jean precisa do terminal, e o padrão de
+  5 min do `vpn-openvpn3.sh` derruba a VPN no meio.
 - **A quarta rodada da atividade "versão no Sobre"**, para medir tudo o que mudou em 2026-10-19 (observador, `consolidar`, review por fase técnico, suíte só com código, roteiro e preview).
 
 ## Duas bases (o híbrido de 2026-10-19)
