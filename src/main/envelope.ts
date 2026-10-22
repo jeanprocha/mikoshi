@@ -950,19 +950,50 @@ function avaliarRegrasDosRepositorios(
 
   // Escrita só em algumas pastas de um repositório (2026-10-22: `api/v1` no Ctrl-e). Ler continua livre; o
   // que não é leitura e toca o repositório tem de cair inteiro dentro das pastas dele.
+  // O `cd` do começo do comando muda onde ele roda: o executor da 1.2 da REIN fazia `cd <pasta da atividade> &&
+  // php prova.php` e era recusado porque a regra olhava a pasta da sessão (a raiz do Ctrle). Os caminhos do `cd`
+  // não contam como escrita, e os relativos dos outros trechos se resolvem contra a pasta depois dele.
+  // No Bash, só contam os trechos que não são leitura (`php -v; which php` não escreve nada), e nem opção (`-p`)
+  // nem código entre aspas (`php -r "…"`) é caminho.
+  let cwdDoComando = cwd
+  let candidatosDeEscrita = candidatos
+  let soLeitura = false
+  if (ferramenta === 'Bash') {
+    candidatosDeEscrita = []
+    let trechosDeEscrita = 0
+    for (const seg of segmentos) {
+      const alvos = caminhosDoSegmento(seg)
+      if (/^\s*cd(\s|$)/.test(seg.linha)) {
+        const destino = alvos.length ? resolverCandidato(alvos[alvos.length - 1], raiz, cwdDoComando) : null
+        if (destino) cwdDoComando = destino
+        continue
+      }
+      const semDescritor = seg.linha.replace(/\s\d*>&\d+/g, '')
+      if (classificar('Bash', { command: semDescritor }).classe === 'livre') continue
+      trechosDeEscrita++
+      candidatosDeEscrita.push(...alvos.filter((c) => !c.startsWith('-') && !/\s/.test(c)))
+    }
+    soLeitura = trechosDeEscrita === 0
+  }
+  const resolvidosNoCd = candidatosDeEscrita
+    .map((c) => resolverCandidato(c, raiz, cwdDoComando))
+    .filter((c): c is string => !!c)
   for (const er of ctx.escritaRestrita ?? []) {
+    if (soLeitura) break
     const raizRepo = normalizar(er.raiz)
     const pastas = er.pastas.map(normalizar)
     const noRepo = (c: string) => c === raizRepo || dentro(c, raizRepo)
     const nasPastas = (c: string) => pastas.some((p) => c === p || dentro(c, p))
-    const tocados = resolvidos.filter(noRepo)
-    const cwdNoRepo = cwd !== undefined && noRepo(cwd)
+    const tocados = resolvidosNoCd.filter(noRepo)
+    const cwdNoRepo = cwdDoComando !== undefined && noRepo(cwdDoComando)
     if (!tocados.length && !cwdNoRepo) continue
     if (classificar(ferramenta, entrada).classe === 'livre') continue
     if (ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? [])) continue
     const foraDaEscrita = tocados.filter((c) => !nasPastas(c))
-    // Sem caminho nenhum no comando, vale a pasta onde ele roda.
-    const semCaminho = !tocados.length && cwdNoRepo && !nasPastas(cwd!)
+    // Sem caminho nenhum no comando, vale a pasta onde ele roda. Um comando que só cita caminhos fora do
+    // repositório (`php /home/jean/atividades/x/prova.php`) é julgado por eles: o que ele escrever no Ctrle fora
+    // das pastas ainda para no `consolidar` e no pre-commit.
+    const semCaminho = !resolvidosNoCd.length && cwdNoRepo && !nasPastas(cwdDoComando!)
     if (foraDaEscrita.length || semCaminho) {
       return `no repositório ${er.nome} só se escreve em ${er.pastas.map((p) => p.slice(er.raiz.length + 1).replace(/\\/g, '/') + '/').join(', ')} — o resto dele é de outra equipe; leia à vontade, escreva só ali`
     }

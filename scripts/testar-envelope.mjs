@@ -574,6 +574,17 @@ const CASOS = [
       ['api/v1: rm fora de api/v1 recusa', bash(`rm ${ctrle}/index.php`), 'so se escreve em api/v1/', ctx],
       ['api/v1: comando que escreve sem caminho, rodando na raiz do repositorio, recusa', bash('composer install'), 'so se escreve em api/v1/', naRaiz],
       ['api/v1: sed -i dentro de api/v1 libera', bash('sed -i s/a/b/ recursos/Cadastros.php'), 'liberar', ctx],
+      // 2026-10-22, 1.2 da REIN: o executor na raiz do Ctrle não conseguia rodar nem `php -v`.
+      ['api/v1: php -v na raiz do repositorio libera', bash('php -v 2>&1; which php'), 'liberar', naRaiz],
+      ['api/v1: cd para a pasta da atividade e php libera', bash('cd /home/jean/atividades/x && php prova.php'), 'liberar', naRaiz],
+      ['api/v1: php com script fora do repositorio libera', bash('php /home/jean/atividades/x/prova.php 2>&1'), 'liberar', naRaiz],
+      ['api/v1: mkdir fora do repositorio libera', bash('mkdir -p /home/jean/atividades/x/provas'), 'liberar', naRaiz],
+      ['api/v1: php -r na pasta da atividade libera', bash(`cd /home/jean/atividades/x && php -r "require '${ctrle}/api/v1/lib/App.php';"`), 'liberar', naRaiz],
+      ['api/v1: php -r rodando na raiz do repositorio recusa (codigo solto, sem caminho)', bash(`php -r "file_put_contents('x.php', 'y');"`), 'so se escreve em api/v1/', naRaiz],
+      ['api/v1: cd para api/v1 e php libera', bash('cd api/v1 && php -l recursos/Cadastros.php'), 'liberar', naRaiz],
+      ['api/v1: cd para fora de api/v1 dentro do repositorio e comando sem caminho recusa', bash('cd includes && composer install'), 'so se escreve em api/v1/', naRaiz],
+      ['api/v1: cd para fora de api/v1 e escrita relativa recusa', bash('cd includes && touch novo.php'), 'so se escreve em api/v1/', naRaiz],
+      ['api/v1: escrita relativa na raiz recusa', bash('touch includes/novo.php'), 'so se escreve em api/v1/', naRaiz],
       ['api/v1: outro repositorio do projeto nao e afetado', ['Write', { file_path: '/home/jean/projetos/rein/Ctrle7Api/app/X.php', content: 'x' }], 'copia', { ...ctx, cwd: '/home/jean/projetos/rein/Ctrle7Api' }]
     ]
   })()
