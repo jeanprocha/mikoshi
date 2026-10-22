@@ -44,6 +44,9 @@ export * from './acessos'
 // docs/PLANO-MULTI-REPO.md (fase 1): `ponte-arquiteta.mjs` valida a lista de
 // repositórios do pedido e monta o bloco do prompt com estas funções.
 export * from './repositorios'
+// 2026-10-22: o bloco "Contexto do projeto" (regras, decisões em vigor, últimas
+// atividades) que a ponte põe no prompt de sistema de toda sessão.
+export * from './contextoDoProjeto'
 
 /**
  * As ferramentas da ARQUITETA — o ciclo de atividade rodando DENTRO da VPS

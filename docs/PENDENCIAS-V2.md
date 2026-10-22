@@ -101,6 +101,25 @@
   sombra. Isso está em `docs/integracoes/ctrle-legado-dados.md`. Também chamou o nível `info` de "não efetivo"
   porque o log não tem `INFO`, quando o que falta é o código chamar `Log::info`. Correção: antes de entregar um
   aviso "para o time", conferir o aviso contra a base da verdade (`produto/`, `integracoes/`).
+- **Ela interpreta palavra do pedido sem consultar as decisões do projeto (21/10, 0.4c).** "Com o suporte" virou
+  "o time acompanhado pelo suporte". Mas a decisão do mesmo dia, "por ora todo teste é com o usuário suporte",
+  não está em lugar nenhum que ela leia: ficou só nesta sessão. A decisão de fase vinda do Jean não tem casa na
+  plataforma (nem `state/`, nem um "contexto do projeto" que a Arquiteta leia).
+  **Feito em 22/10:** seção Decisões em vigor na mikoshi-web (`~/acessos/<apelido>/decisoes.json`) e o bloco
+  "Contexto do projeto" no prompt da Arquiteta: regras do `CLAUDE.md`, decisões e as 6 últimas atividades. Isso
+  resolve também "as regras de segurança não chegam à SPEC" e "não reaproveita o que a atividade anterior provou".
+- **Ela conclui "não existe" olhando metade dos arquivos (21/10, 0.4c).** Leu que "homologacao" não existe em
+  nenhum `ambientes.json`, mas olhou só os dos repositórios, e a ficha da raiz do projeto tem esse ambiente.
+  Com base nisso, registrou uma sub-atividade. Correção: a ferramenta de estado (ou a descrição do
+  `consultar_ambiente`) diz de qual `ambientes.json` os ambientes vêm.
+- **A SPEC revisada fica com dois jogos de critérios, e o cartão mostra o velho (22/10, 0.4c).** Depois da
+  devolução, ela acrescentou ao `SPEC.md` um C4 reescrito e um C6 novo (linhas 87–89), mas deixou o C4 antigo nas
+  linhas 43 e 73. O cartão do gate mostrou só C1–C5, com o C4 antigo: o Jean aprovaria critérios que não são os
+  que ela vai seguir. Correção: a revisão substitui a seção de critérios no lugar, e o cartão lê do mesmo lugar.
+- **O `iniciar_atividade` não enxerga o ambiente da raiz do projeto (22/10, 0.4c).** Ele recusou "homologacao"
+  dizendo que o ambiente não existe em nenhum repositório, porque só olha os `ambientes.json` de cada repo. O
+  `consultar_ambiente` lê o da raiz (`~/projetos/rein/docs/.IA/environment`). As duas ferramentas precisam ler a
+  mesma lista.
 - **Esperar o Jean com texto comum custa uma sessão (21/10, 0.3).** A Arquiteta entregou o roteiro como texto e
   encerrou o turno. A plataforma reabriu a sessão, e ela gastou um turno só para fazer a pergunta formal. A regra
   é: quando o próximo passo é do Jean, o conteúdo vai dentro do `perguntar_ao_jean`.

@@ -32,7 +32,7 @@
  * executa.
  */
 import { createInterface } from 'readline'
-import { appendFileSync, existsSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
 import { join, sep } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { iniciarHistoriador } from './historiador.mjs'
@@ -1208,11 +1208,19 @@ async function carregarFerramentas() {
     // `arquiteta.ts` com `export * from './acessos'`) — nenhuma entrada de
     // build própria. Ausentes numa ponte/bundle anteriores a esta etapa:
     // `null`, e a sessão sobe exatamente como hoje, sem integração nenhuma.
+    //
+    // `validarRepositorios`/`blocoRepositorios` (PLANO-MULTI-REPO, fase 1) só
+    // chegavam pelos testes, que injetam `ferramentas` prontas: até 2026-10-22
+    // a sessão real nunca recebeu o bloco "Repositórios deste projeto". O
+    // `blocoContextoDoProjeto` vem junto, pelo mesmo caminho.
     return {
       criar: mod.criarFerramentasArquiteta,
       estimarCustoUsd: mod.estimarCustoUsd ?? null,
       lerFicha: mod.lerFicha ?? null,
-      planoDeIntegracoes: mod.planoDeIntegracoes ?? null
+      planoDeIntegracoes: mod.planoDeIntegracoes ?? null,
+      validarRepositorios: mod.validarRepositorios ?? null,
+      blocoRepositorios: mod.blocoRepositorios ?? null,
+      blocoContextoDoProjeto: mod.blocoContextoDoProjeto ?? null
     }
   } catch (err) {
     enviar({
@@ -1425,7 +1433,17 @@ export async function main({
       : null
 
   const blocoRepos = ferramentas.blocoRepositorios ? ferramentas.blocoRepositorios(projeto) : ''
-  const systemPrompt = `${systemPromptBase}${blocoRepos}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
+  // Consulta geral não tem projeto; as outras levam regras, decisões e as últimas atividades.
+  // Um erro aqui nunca derruba a sessão: sem o bloco, ela sobe como antes.
+  let blocoContexto = ''
+  if (!ehGeral && ferramentas.blocoContextoDoProjeto) {
+    try {
+      blocoContexto = ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync })
+    } catch (err) {
+      enviar({ event: 'aviso', tipo: 'contexto-do-projeto', texto: `não consegui montar o contexto do projeto: ${String(err?.message || err)}` })
+    }
+  }
+  const systemPrompt = `${systemPromptBase}${blocoRepos}${blocoContexto}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
 
   const integracoesParaCriar =
     estadoFicha.estado === 'ok' && planoAcessos
