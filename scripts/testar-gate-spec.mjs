@@ -253,5 +253,37 @@ console.log('\n6) Quem não pede o ok: /exec-spec e atividade de antes do gate; 
   }
 }
 
+// ---------------------------------------------------------------------- critérios revistos
+// 2026-10-22, 0.4c da REIN: depois da devolução, a revisão reescreveu o C4 e criou o C6 numa seção com outro
+// nome e em `- **C4** — texto`. O cartão do gate seguinte mostrou os critérios velhos.
+console.log('\nCritérios revistos depois da devolução: o cartão do gate seguinte mostra os novos')
+{
+  const lab = laboratorio({ respostas: [{ texto: 'o C4 tem de listar por etapa, e falta o lado do Suporte', aprovado: false }] })
+  try {
+    await lab.chamar('iniciar_atividade', { titulo: 'Conferência', objetivo: 'conferir a homologação por tipo de OS' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(5) })
+    await lab.chamar('aprovar_spec', { ...SPEC_OK, fraseParaOJean: 'A SPEC está pronta?' })
+    await lab.chamar('registrar_atividade', {
+      secao: 'SPEC — revisão depois da devolução',
+      texto: '### Como saber que ficou certo (revisão)\n\n- **C4** — quando o relato for lido, ele lista as OS por etapa\n- C6 — quando o relato for lido, ele diz o que o Suporte consegue rodar\n'
+    })
+    const ids = lab.estado().criterios.map((c) => c.id).join(',')
+    ok('revisão parcial mescla por id: C1-C3 e C5 ficam, C4 muda, C6 entra', ids === 'C1,C2,C3,C4,C5,C6', JSON.stringify(lab.estado().criterios))
+    ok('o C4 revisto tem o texto novo', lab.estado().criterios.find((c) => c.id === 'C4')?.texto.includes('por etapa'))
+    await lab.chamar('aprovar_spec', { ...SPEC_OK, fraseParaOJean: 'A SPEC revista está pronta?' })
+    const cartao = lab.perguntas.filter((p) => p.tipo === 'gate-spec').at(-1)
+    ok(
+      'o cartão do segundo gate traz os critérios revistos',
+      cartao?.spec?.criterios?.length === 6 && cartao.spec.criterios.some((c) => c.id === 'C6') && cartao.texto.includes('por etapa'),
+      JSON.stringify(cartao?.spec?.criterios)
+    )
+    // Lista completa (C1 a Cn) substitui, como sempre: é assim que se tira um critério.
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(2) })
+    ok('lista completa substitui', lab.estado().criterios.length === 2, JSON.stringify(lab.estado().criterios))
+  } finally {
+    lab.limpar()
+  }
+}
+
 console.log(falhas ? `\n${falhas} falha(s)` : '\ntudo certo')
 process.exit(falhas ? 1 : 0)

@@ -104,6 +104,14 @@ export type Fase = {
    */
   documentacao?: boolean
   /**
+   * 2026-10-22 (fase 0 da REIN): fase de AMBIENTE — sem executor. O trabalho é
+   * da própria Arquiteta, nas ferramentas de ambiente (consultar, executar,
+   * enviar), ou do Jean com ela (uma prova no navegador). Antes não existia: o
+   * plano exigia fase de executor, e ela inventava fase de conferência só para
+   * cumprir a regra, enquanto o corpo da atividade ficava fora de fase.
+   */
+  tipo?: 'ambiente'
+  /**
    * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
    * critérios testáveis e rastreabilidade fase → critério") — quais
    * `Atividade.criterios[].id` esta fase deixa observável (`- atende: C1,
@@ -684,7 +692,9 @@ export function extrairCriterios(corpoSecao: string): Criterio[] {
   for (const linhaBruta of corpoSecao.split('\n')) {
     const linha = linhaBruta.trim()
     if (!linha) continue
-    const comId = /^-\s*([Cc]\d+)\s*:\s*(.+)$/.exec(linha)
+    // `- C4: texto`, e também `- **C4**: texto` e `- C4 — texto` (a revisão da 0.4c da REIN veio assim e caiu na
+    // regra de posição, renumerada errado).
+    const comId = /^-\s*\**\s*([Cc]\d+)\s*\**\s*(?::|—|–|-)\s*(.+)$/.exec(linha)
     if (comId) {
       criterios.push({ id: comId[1].toUpperCase(), texto: comId[2].trim() })
       continue
@@ -695,6 +705,20 @@ export function extrairCriterios(corpoSecao: string): Criterio[] {
     }
   }
   return criterios
+}
+
+/**
+ * A lista nova de critérios sobre a que já existe. Lista COMPLETA (começa em C1
+ * e não pula número) substitui, como sempre. Lista PARCIAL — uma revisão que
+ * reescreve o C4 e acrescenta o C6 — mescla por id: antes ela substituía, e a
+ * revisão apagava os critérios que não repetia.
+ */
+export function mesclarCriterios(atuais: Criterio[] | undefined, novos: Criterio[]): Criterio[] {
+  const completa = novos.every((c, i) => c.id === `C${i + 1}`)
+  if (completa || !atuais?.length) return novos
+  const porId = new Map(atuais.map((c) => [c.id, c]))
+  for (const c of novos) porId.set(c.id, c)
+  return [...porId.values()].sort((x, y) => Number(x.id.slice(1)) - Number(y.id.slice(1)))
 }
 
 /** Os critérios como o Jean os aprovou no gate da SPEC — `id: texto`, para comparar depois (docs/PLANO-GATE-SPEC.md D5). */
@@ -722,7 +746,10 @@ function localizarSecaoComoSaber(texto: string): string {
     const m = /^(#{1,6})\s+(.+?)\s*$/.exec(linhas[i])
     if (!m) continue
     if (inicio === -1) {
-      if (normalizarSecao(m[2]) === 'como saber que ficou certo') {
+      // "Como saber que ficou certo (revisão)" e "Critérios revisados" também: antes só o nome exato valia, e a
+      // revisão depois da devolução não atualizava os critérios do cartão.
+      const nome = normalizarSecao(m[2])
+      if (nome.startsWith('como saber que ficou certo') || nome.startsWith('criterios')) {
         inicio = i + 1
         nivelAlvo = m[1].length
       }
@@ -1198,7 +1225,7 @@ export class AtividadeService {
         : localizarSecaoComoSaber(texto)
       const criterios = extrairCriterios(corpoComoSaber)
       if (criterios.length > 0) {
-        a.criterios = criterios
+        a.criterios = mesclarCriterios(a.criterios, criterios)
         this.salvar(a)
       }
     }
@@ -1374,7 +1401,7 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente' }>,
     testeFinal: string,
     criteriosAceite: string,
     /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios. */
@@ -1493,6 +1520,12 @@ export class AtividadeService {
 
     // Fase 2 do plano multi-repo: cada fase diz em que repositório trabalha.
     for (const [i, f] of fases.entries()) {
+      // A fase de ambiente roda no servidor (ou com o Jean), não num clone: não tem repositório.
+      if (f.tipo === 'ambiente') {
+        if (f.repositorio) return { ok: false, mensagem: `fase ${i + 1}: fase de ambiente não tem repositório — ela roda no servidor, pelas ferramentas de ambiente, ou com o Jean` }
+        if (f.documentacao) return { ok: false, mensagem: `fase ${i + 1}: fase de ambiente não é fase de documentação` }
+        continue
+      }
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
     }
@@ -1507,6 +1540,7 @@ export class AtividadeService {
       tentativa: 1,
       ...(f.repositorio ? { repositorio: f.repositorio } : {}),
       ...(f.documentacao ? { documentacao: true } : {}),
+      ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.estado = 'aguardando-ok'
@@ -1633,7 +1667,7 @@ export class AtividadeService {
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
       )
       .join('\n')
   }
@@ -1647,7 +1681,7 @@ export class AtividadeService {
   private checklistCurto(a: Atividade): string {
     const marca = (f: Fase): string => (f.estado === 'ok' ? 'x' : f.estado === 'em-curso' ? '~' : ' ')
     return a.fases
-      .map((f) => `${f.numero}. [${marca(f)}] ${f.nome}${f.repositorio ? ` · \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}`)
+      .map((f) => `${f.numero}. [${marca(f)}] ${f.nome}${f.repositorio ? ` · \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}${f.tipo === 'ambiente' ? ' · ambiente' : ''}`)
       .join('\n')
   }
 
@@ -1711,7 +1745,7 @@ export class AtividadeService {
    * exatamente uma vez, no ponto em que ele deixou de ser o plano aprovado.
    */
   acrescentarFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente' }>,
     motivo: string,
     depoisDa?: number,
     /** A releitura do plano, exigida só quando o acrescentado passa do aprovado — ver acima. */
@@ -1822,6 +1856,7 @@ export class AtividadeService {
       acrescentadaEm: agoraIso,
       ...(f.repositorio ? { repositorio: f.repositorio } : {}),
       ...(f.documentacao ? { documentacao: true } : {}),
+      ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
@@ -1831,7 +1866,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
+          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois

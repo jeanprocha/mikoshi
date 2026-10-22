@@ -516,9 +516,11 @@ export type Pergunta = {
    * `gate-spec` é o ok do Jean sobre o `SPEC.md`, antes do plano
    * (docs/PLANO-GATE-SPEC.md); `gate-plano` é o ok sobre o `PLAN.md`;
    * `gate-merge` é o ok para o merge na base ao concluir
-   * (docs/PLANO-MERGE-MULTI-REPO.md); `pergunta` é qualquer outra dúvida.
+   * (docs/PLANO-MERGE-MULTI-REPO.md); `gate-conclusao` é o ok para fechar uma
+   * atividade que não tem nada a mergear (2026-10-22: até então ela fechava
+   * sozinha, sem o Jean ver o veredito); `pergunta` é qualquer outra dúvida.
    */
-  tipo: 'gate-spec' | 'gate-plano' | 'gate-merge' | 'pergunta'
+  tipo: 'gate-spec' | 'gate-plano' | 'gate-merge' | 'gate-conclusao' | 'pergunta'
   /** Só no `gate-merge`: os repositórios que serão mergeados, com os commits que entram. */
   repositorios?: RepositorioDoMerge[]
   /** No `gate-spec`, e no `gate-plano` fundido com a SPEC (D1(b)): a SPEC estruturada para o cartão. */
@@ -3097,6 +3099,38 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
 }
 
 /**
+ * O ok do Jean para fechar uma atividade que não tem merge (2026-10-22). Antes
+ * ela fechava sozinha: na prova da entrada da REIN (0.3) a Arquiteta fechou o
+ * C2 e o C8 por ausência no log sem conferir o nível de log, e a devolução que
+ * o Jean faria não teve onde entrar. Só nos projetos em que o merge já passa
+ * pelo ok dele (`mergeComGate`): nos de deploy autônomo a conclusão continua
+ * sem gate, como ele decidiu.
+ */
+async function okDaConclusaoSemMerge(
+  opts: OpcoesArquiteta,
+  a: Atividade,
+  resultado: string,
+  roteiroTeste: string | undefined,
+  bloco: string,
+  porque: string,
+  linha?: string
+): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
+  const resposta = await opts.perguntar({
+    tipo: 'gate-conclusao',
+    texto: `**Concluir** — a atividade "${a.titulo}" está pronta para fechar, e ${porque}. Com o seu ok, eu fecho e arquivo a atividade com este resultado.${roteiroTeste?.trim() ? `\n\n**Roteiro para você conferir:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1500)}`,
+    frase: `Posso concluir a atividade "${a.titulo}"? Não há merge.`
+  })
+  if (resposta.aprovado !== true) {
+    return {
+      ok: false,
+      mensagem: `O Jean NÃO aprovou a conclusão. O que ele respondeu:\n\n${resposta.texto}\n\nA atividade continua aberta. Faça o que ele pediu (conferir de novo, completar o relato, rodar o que faltou) e chame concluir_atividade outra vez.`
+    }
+  }
+  const comentario = resposta.texto.trim() && resposta.texto.trim() !== 'Aprovado pela tela.' ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''
+  return { ok: true, bloco: `${bloco}\n\n**Conclusão:** com o ok do Jean${comentario}.`, ...(linha ? { linha } : {}) }
+}
+
+/**
  * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
  * a atividade continuar aberta.
@@ -3110,11 +3144,11 @@ async function mergeComOkDoJean(
   roteiroTeste?: string
 ): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
-  if (motivo) return { ok: true, bloco: `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, linha: 'sem merge' }
+  if (motivo) return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, `não haverá merge: ${motivo}`, 'sem merge')
   const plano = planoDeMerge(opts, a)
   if (!plano.ok) return plano
   const notaFora = plano.fora.length ? `\n${plano.fora.map((f) => `- ${f}`).join('\n')}` : ''
-  if (!plano.alvos.length) return { ok: true, bloco: `\n\n**Merge:** nada a mergear.${notaFora}` }
+  if (!plano.alvos.length) return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** nada a mergear.${notaFora}`, 'não há nada a mergear (nenhum commit à frente da base)')
 
   const lista = plano.alvos
     .map((m) => `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}`)
@@ -3947,6 +3981,7 @@ export function criarFerramentasArquiteta(
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. A .IA e o CLAUDE.md da PASTA-RAIZ do projeto (que não é repositório) se editam com "projeto", e só numa fase com documentacao: true — sem branch nem commit ali.'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
+                tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -4017,6 +4052,7 @@ export function criarFerramentasArquiteta(
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. A .IA e o CLAUDE.md da PASTA-RAIZ do projeto (que não é repositório) se editam com "projeto", e só numa fase com documentacao: true — sem branch nem commit ali.'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
+                tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -4201,7 +4237,8 @@ export function criarFerramentasArquiteta(
             if (!r.ok) return erro(r.mensagem)
             const resultado = texto(
               `O Jean NÃO aprovou a SPEC. O que ele respondeu (já gravado no SPEC.md, seção "Devolução do Jean"):\n\n${resposta.texto}\n\n` +
-                'Volte ao discovery de verdade — releia o que for preciso e confira a premissa que caiu —, revise a SPEC com registrar_atividade e peça o ok de novo com aprovar_spec. Não vá para definir_fases antes disso.'
+                'Volte ao discovery de verdade — releia o que for preciso e confira a premissa que caiu —, revise a SPEC com registrar_atividade e peça o ok de novo com aprovar_spec. Não vá para definir_fases antes disso. ' +
+                'Se a revisão muda critérios, registre a seção "Como saber que ficou certo" de novo, com a lista INTEIRA (C1 a Cn, "- Cn: texto"): é dela que sai o cartão do próximo gate. Uma seção de revisão com outro nome deixa o cartão com os critérios velhos.'
             )
             return primeiraVez('arquiteta:gate-recusa', a.slug)
               ? comSituacional(resultado, 'arquiteta:gate-recusa')
@@ -4443,6 +4480,8 @@ export function criarFerramentasArquiteta(
             ...(opcoes ? { opcoes } : {}),
             ...(recomendacao ? { recomendacao } : {})
           })
+          // Numa fase de ambiente em curso, o que o Jean viu (a prova no navegador) é a evidência da fase.
+          if (atividades.obterAtiva()?.fases.some((f) => f.estado === 'em-curso' && f.tipo === 'ambiente')) atividades.registrarObservacao()
           if (atividadeAtiva) {
             atividades.registrarPerguntaRespondida(
               normalizar(pergunta).slice(0, 120),
@@ -4473,6 +4512,17 @@ export function criarFerramentasArquiteta(
         async ({ numero, instrucao, modelo }) => {
           const check = atividades.podeExecutarFase(numero)
           if (!check.ok || !check.fase || !check.atividade) return erro(check.mensagem)
+          // Fase de ambiente (2026-10-22): sem executor. Fica em curso para as observações contarem nela, e o
+          // trabalho volta para a Arquiteta — antes ela abria um executor que só respondia "isto é seu".
+          if (check.fase.tipo === 'ambiente') {
+            const instrucaoAmbiente = instrucao ?? check.fase.instrucao
+            atividades.marcarFaseEmCurso(numero, instrucaoAmbiente)
+            return texto(
+              `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}\n\n` +
+                `Cumpra com consultar_ambiente, executar_no_ambiente ou enviar_ao_ambiente — ou, se o passo é do Jean, mande o roteiro e espere a resposta com perguntar_ao_jean. ` +
+                `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
+            )
+          }
           // docs/PLANO-MULTI-REPO.md, fase 2: num projeto com vários
           // repositórios, a fase roda DENTRO do dela — executor, teste e
           // comandos de teste aceitos. Projeto de uma pasta só: tudo como antes.
@@ -4615,6 +4665,7 @@ export function criarFerramentasArquiteta(
             if (!check.ok || !check.fase) return erro(`fase ${nu}: ${check.mensagem}`)
             // Paralelo é worktree do git, e a pasta-raiz não tem git.
             if (check.fase.repositorio === RAIZ_DO_PROJETO) return erro(`fase ${nu}: trabalha na pasta-raiz do projeto, que não tem git — rode com executar_fase`)
+            if (check.fase.tipo === 'ambiente') return erro(`fase ${nu}: é de ambiente, sem executor — abra com executar_fase e cumpra você mesma`)
             fases.push(check.fase)
           }
           const conjunto = new Set(unicos)
@@ -5758,7 +5809,9 @@ ${saida.value.resultado}`
           // `r.jaEstavaOk` — a SEGUNDA chamada confirmando uma fase que já
           // estava `ok` não tem diff novo nenhum; disparar de novo seria
           // pagar por um review idêntico ao que já rodou.
-          if (r.ok && resultado === 'ok' && !r.jaEstavaOk) revisorDeFundo.aoFaseOk(numero)
+          // Fase de ambiente não tem diff: o review parcial gravaria um snapshot vazio à toa.
+          const deAmbiente = atividades.obterAtiva()?.fases.find((f) => f.numero === numero)?.tipo === 'ambiente'
+          if (r.ok && resultado === 'ok' && !r.jaEstavaOk && !deAmbiente) revisorDeFundo.aoFaseOk(numero)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),

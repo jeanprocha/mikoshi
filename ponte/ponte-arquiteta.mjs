@@ -124,6 +124,36 @@ const POLL_DE_RESERVA_MS = 5000
  */
 const JANELA_AUTOCOMPACT_ARQUITETA = 60_000
 
+/** Quantas vezes, num mesmo processo, um turno terminado em texto vira pergunta ao Jean (ver o fim do laço de pernas). */
+const MAX_TEXTO_VIRA_PERGUNTA = 5
+
+/**
+ * A atividade viva do projeto, lida direto do disco — a mesma regra de
+ * `AtividadeService.obterAtiva` (src/main/atividades.ts): a pasta em
+ * `~/atividades` com `atividade.json` deste apelido, fora de `concluida`,
+ * `cancelada` e `registrada`. `null` sem projeto ou sem atividade.
+ */
+export function atividadeViva(home, apelido) {
+  if (!home || !apelido) return null
+  const raiz = join(home, 'atividades')
+  let pastas = []
+  try {
+    pastas = readdirSync(raiz)
+  } catch {
+    return null
+  }
+  for (const nome of pastas.sort()) {
+    try {
+      const a = JSON.parse(readFileSync(join(raiz, nome, 'atividade.json'), 'utf8'))
+      if (a?.apelido !== apelido || ['concluida', 'cancelada', 'registrada'].includes(a.estado)) continue
+      return { slug: a.slug ?? nome, titulo: String(a.titulo ?? nome), estado: String(a.estado ?? '') }
+    } catch {
+      // pasta sem atividade.json legível: não é atividade
+    }
+  }
+  return null
+}
+
 /** O objeto `settings` de `query()` — extraído para o teste seco conferir sem montar toda a sessão (`scripts/testar-poda-arquiteta.mjs`). */
 export function configCompactacao() {
   return {
@@ -1263,7 +1293,7 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
         // Os três gates casam pelo próprio tipo (docs/PLANO-GATE-SPEC.md): antes,
         // tudo que não era `gate-plano` virava `pergunta`, e um `gate-merge`
         // relançado nunca encontrava a resposta dele.
-        tipo: ['gate-spec', 'gate-plano', 'gate-merge'].includes(msg.respostaPrevia.tipo) ? msg.respostaPrevia.tipo : 'pergunta',
+        tipo: ['gate-spec', 'gate-plano', 'gate-merge', 'gate-conclusao'].includes(msg.respostaPrevia.tipo) ? msg.respostaPrevia.tipo : 'pergunta',
         texto: msg.respostaPrevia.texto,
         aprovado: msg.respostaPrevia.aprovado === true
       }
@@ -1688,6 +1718,7 @@ export async function main({
   let custoUsd = 0
   let resultadoTexto = ''
   let subtype = 'success'
+  let textosViraramPergunta = 0
 
   for (;;) {
     let trocaPendente = false
@@ -1918,6 +1949,30 @@ export async function main({
         'exatamente de onde parou, sem repetir nada que já foi feito e sem recomeçar a conversa.'
       resumeCorrente = sessionId
       continue
+    }
+
+    // 2026-10-22 (prova da entrada da REIN, 0.3): o turno terminou com texto
+    // solto — um roteiro para o Jean — e a atividade continuava em curso. O
+    // processo saía, o vigia relançava minutos depois só para perguntar o que
+    // o texto já pedia, e o Jean não tinha onde responder (a tela recusa
+    // resposta com a sessão parada). Agora o próprio texto vira a pergunta, o
+    // processo espera aqui e a resposta reabre a sessão. Teto por processo,
+    // para um turno que só devolve texto nunca virar um laço.
+    if (!foiInterrompido && modo !== 'consulta' && subtype === 'success' && textosViraramPergunta < MAX_TEXTO_VIRA_PERGUNTA) {
+      const viva = atividadeViva(home, projeto?.apelido)
+      if (viva && !existsSync(ARQUIVO_PERGUNTA) && resultadoTexto.trim()) {
+        textosViraramPergunta++
+        const resposta = await perguntar({
+          tipo: 'pergunta',
+          texto: `${resultadoTexto.trim()}\n\n---\n\n_A Arquiteta terminou o turno com este texto e a atividade "${viva.titulo}" continua em curso. Responda aqui para ela seguir._`,
+          frase: `A arquiteta do ${projeto?.apelido ?? 'projeto'} deixou um texto para você e está esperando a resposta para seguir.`
+        })
+        promptCorrente =
+          `O Jean respondeu ao texto com que você terminou o turno anterior (a atividade "${viva.titulo}" continua em curso; ` +
+          `quando o próximo passo for dele, mande pelo perguntar_ao_jean em vez de encerrar o turno com texto):\n\n${resposta.texto || '(sem texto)'}`
+        resumeCorrente = sessionId
+        continue
+      }
     }
 
     break

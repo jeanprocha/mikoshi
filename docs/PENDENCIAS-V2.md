@@ -77,6 +77,7 @@
   Na 0.3 apareceu de novo, em forma de prova: o plano exige fase de executor. As duas fases de conferência de
   sha se declararam "atende: C10" só para passar na ferramenta, enquanto nove dos dez critérios ficaram fora de
   fase, porque dependiam do navegador do Jean. A fase "ambiente" também resolveria isso.
+  **Feito em 22/10:** fase com `tipo: "ambiente"`: o `executar_fase` só a põe em curso e devolve a instrução para a Arquiteta; a observação conta pelas ferramentas de ambiente e pela resposta do Jean; sem repositório e sem review de fase.
 - **O SQL do `consultar_ambiente` só fala SQL Server (21/10, 0.4a).** O `ponte/consulta.php` monta sempre um DSN
   `sqlsrv:` (porta padrão 1433), herança do DKT. A aba Conexão da mikoshi-web já testa MariaDB/MySQL, mas a consulta
   da Arquiteta não. A Arquiteta ofereceu "configurar o banco na ficha" sem saber disso. Na REIN, a rede não é o
@@ -116,6 +117,7 @@
   devolução, ela acrescentou ao `SPEC.md` um C4 reescrito e um C6 novo (linhas 87–89), mas deixou o C4 antigo nas
   linhas 43 e 73. O cartão do gate mostrou só C1–C5, com o C4 antigo: o Jean aprovaria critérios que não são os
   que ela vai seguir. Correção: a revisão substitui a seção de critérios no lugar, e o cartão lê do mesmo lugar.
+  **Feito em 22/10:** a extração aceita "Como saber que ficou certo (revisão)", "Critérios…", `- **C4** — texto`, e a revisão parcial mescla por id (lista completa de C1 a Cn substitui). A devolução da SPEC diz como revisar os critérios.
 - **O `iniciar_atividade` não enxerga o ambiente da raiz do projeto (22/10, 0.4c).** Ele recusou "homologacao"
   dizendo que o ambiente não existe em nenhum repositório, porque só olha os `ambientes.json` de cada repo. O
   `consultar_ambiente` lê o da raiz (`~/projetos/rein/docs/.IA/environment`). As duas ferramentas precisam ler a
@@ -123,10 +125,12 @@
 - **Esperar o Jean com texto comum custa uma sessão (21/10, 0.3).** A Arquiteta entregou o roteiro como texto e
   encerrou o turno. A plataforma reabriu a sessão, e ela gastou um turno só para fazer a pergunta formal. A regra
   é: quando o próximo passo é do Jean, o conteúdo vai dentro do `perguntar_ao_jean`.
+  **Feito em 22/10:** turno que termina com texto numa atividade viva vira pergunta ao Jean, o processo espera e a resposta reabre a sessão (até 5 vezes por processo).
 - **Atividade sem diff termina sem o ok do Jean (21/10, 0.3).** Como não há merge, não há gate. A Arquiteta
   concluiu a prova e fechou o C2 e o C8 pela ausência no log sem conferir o nível de log real. A devolução que o
   Jean faria não teve onde entrar. Correção: atividade de prova ou de ambiente pede o ok da conclusão, com o
   veredito de cada critério.
+  **Feito em 22/10:** `gate-conclusao` nos projetos em que o merge passa pelo ok do Jean, quando não há nada a mergear (ou o merge foi dispensado com motivo). Devolvida, a atividade continua aberta.
 - **O `observar_projeto` recusa `git merge-base --is-ancestor` e `git rev-list --count` (21/10, 0.3).** Os dois
   são só leitura e o executor os rodou. Na confirmação, ela teve de trocá-los por `git log`. Entram no
   `LEITURA_PURA`.

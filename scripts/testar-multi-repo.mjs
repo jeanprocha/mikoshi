@@ -1063,6 +1063,46 @@ try {
           rmSync(lab, { recursive: true, force: true })
         }
       }
+
+      // (z) 2026-10-22, achados da fase 0 da REIN: a fase de ambiente (sem executor) e o ok de concluir
+      // quando não há nada a mergear (antes a atividade fechava sozinha).
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          await L.chamar('iniciar_atividade', { titulo: 'Prova', objetivo: 'provar em homologação, sem código', branch: 'feat/prova' })
+          const comRepo = await L.chamar('definir_fases', { fases: [{ ...fase('prova', 'api'), tipo: 'ambiente' }], ...PRONTO })
+          ok('fase de ambiente com repositório: recusa', comRepo.includes('não tem repositório'), comRepo.slice(0, 200))
+          await L.chamar('definir_fases', {
+            fases: [{ nome: 'prova no navegador', instrucao: 'mande o roteiro ao Jean e leia o log da Api', teste: 'o Jean relata a entrada e o log não tem aviso', depende: [], tipo: 'ambiente' }],
+            ...PRONTO
+          })
+          ok('fase de ambiente: o plano aceita sem repositório, num projeto com vários', L.atividade().fases[0]?.tipo === 'ambiente', JSON.stringify(L.atividade().fases))
+          await L.chamar('aprovar_plano', APROVAR)
+          const antesExec = L.execucoes().length
+          const ex = await L.chamar('executar_fase', { numero: 1 })
+          ok('executar_fase na fase de ambiente: não abre executor e devolve a instrução', ex.includes('é de AMBIENTE') && L.execucoes().length === antesExec, ex.slice(0, 300))
+          ok('executar_fase na fase de ambiente: a fase fica em curso', L.atividade().fases[0].estado === 'em-curso')
+          await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'nada observado ainda', achados: 'nada' })
+          ok('marcar_fase sem observação nenhuma: continua recusando', L.atividade().fases[0].estado === 'em-curso')
+          const pj = await L.chamar('perguntar_ao_jean', { pergunta: 'O que você viu em cada passo do roteiro?', fraseParaOJean: 'Você seguiu o roteiro?' })
+          const m = await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o Jean relatou a entrada ok', achados: 'nada' })
+          ok('a resposta do Jean conta como observação da fase de ambiente', L.atividade().fases[0].estado === 'ok', pj.slice(0, 300) + ' || ' + m.slice(0, 200))
+
+          const fim = { ...CONCLUIR, resultado: 'a entrada foi provada pelo relato do Jean', consolidacao: 'nada a commitar: a prova não muda código' }
+          L.R.responder = (p) => (p.tipo === 'gate-conclusao' ? { texto: 'confira o nível de log antes', aprovado: false } : { texto: 'pode ir', aprovado: true })
+          const devolvida = await L.chamar('concluir_atividade', fim)
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-conclusao')
+          ok('nada a mergear: o Jean é perguntado antes de fechar (gate-conclusao)', !!gate && gate.texto.includes('nada a mergear') && gate.texto.includes('a entrada foi provada'), devolvida.slice(0, 300))
+          ok('nada a mergear: nenhum gate-merge', !L.perguntas.some((p) => p.tipo === 'gate-merge'))
+          ok('conclusão devolvida: a atividade continua aberta, com o que ele disse', devolvida.includes('NÃO aprovou a conclusão') && devolvida.includes('nível de log') && L.atividade().estado !== 'concluida', devolvida.slice(0, 300))
+          L.R.responder = () => ({ texto: 'pode ir', aprovado: true })
+          const aprovada = await L.chamar('concluir_atividade', fim)
+          const arquivada = existsSync(join(L.lab, 'backlog')) && readdirSync(join(L.lab, 'backlog')).length === 1
+          ok('conclusão aprovada: fecha e arquiva', arquivada, aprovada.slice(0, 300))
+        } finally {
+          L.limpar()
+        }
+      }
     }
   }
 } finally {
