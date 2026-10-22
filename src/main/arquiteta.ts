@@ -2960,12 +2960,14 @@ function regrasDosRepositorios(opts: OpcoesArquiteta): {
   multiRepo: true
   raizesSomenteLeitura: string[]
   protegidos: { absoluto: string; relativo: string }[]
+  escritaRestrita: { raiz: string; nome: string; pastas: string[] }[]
 } {
   const repos = opts.projeto.repositorios ?? []
   return {
     multiRepo: true,
     raizesSomenteLeitura: repos.filter((r) => r.somenteLeitura).map((r) => r.pasta),
-    protegidos: repos.flatMap((r) => (r.protegidos ?? []).map((p) => ({ absoluto: join(r.pasta, p), relativo: p })))
+    protegidos: repos.flatMap((r) => (r.protegidos ?? []).map((p) => ({ absoluto: join(r.pasta, p), relativo: p }))),
+    escritaRestrita: repos.filter((r) => r.escritaSoEm?.length).map((r) => ({ raiz: r.pasta, nome: r.nome, pastas: r.escritaSoEm!.map((p) => join(r.pasta, p)) }))
   }
 }
 
@@ -3034,7 +3036,13 @@ function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: A
   const alvos: AlvoDoMerge[] = []
   const fora: string[] = []
   const atrasados: string[] = []
+  const doJean = new Set((opts.projeto.repositorios ?? []).filter((r) => r.mergeDoJean).map((r) => r.nome))
   for (const c of candidatos) {
+    // O merge deste é do Jean, por PR (2026-10-22): a branch já foi publicada no concluir; aqui só se diz.
+    if (doJean.has(c.nome)) {
+      fora.push(`${c.nome}: o merge é seu, por PR — a branch \`${c.branch}\` está publicada para você abrir o PR na \`${c.base ?? '?'}\``)
+      continue
+    }
     if (!c.base) return { ok: false, mensagem: `${c.nome}: não sei a branch base para o merge (nem no ambiente da atividade, nem na ficha).` }
     const fetch = git(c.pasta, ['fetch', 'origin', c.base])
     if (!fetch.ok) return { ok: false, mensagem: `${c.nome}: "git fetch origin ${c.base}" falhou: ${fetch.saida}` }
@@ -3185,7 +3193,11 @@ async function mergeComOkDoJean(
   const plano = planoDeMerge(opts, a)
   if (!plano.ok) return plano
   const notaFora = plano.fora.length ? `\n${plano.fora.map((f) => `- ${f}`).join('\n')}` : ''
-  if (!plano.alvos.length) return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** nada a mergear.${notaFora}`, 'não há nada a mergear (nenhum commit à frente da base)')
+  if (!plano.alvos.length) {
+    // O porquê vai inteiro no cartão: com o merge de um repositório sendo do Jean (PR), é aí que ele fica sabendo.
+    const porque = plano.fora.length ? `não há merge a fazer aqui:${notaFora}\n\n` : 'não há nada a mergear (nenhum commit à frente da base)'
+    return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** nada a mergear.${notaFora}`, porque)
+  }
 
   const lista = plano.alvos
     .map((m) => `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}`)
@@ -3279,6 +3291,10 @@ function consolidarPorRepositorio(
     }
     const fora = lista.filter((c) => !dentroDaPasta(repo.pasta, c))
     if (fora.length) return erro(`${repo.nome}: caminho(s) fora do repositório: ${fora.join(', ')} — nenhum repositório foi commitado.`)
+    if (repo.escritaSoEm?.length) {
+      const foraDaEscrita = lista.filter((c) => !repo.escritaSoEm!.some((p) => c.replace(/^\.?\//, '') === p || c.replace(/^\.?\//, '').startsWith(`${p}/`)))
+      if (foraDaEscrita.length) return erro(`${repo.nome}: neste repositório só se escreve em ${repo.escritaSoEm.map((p) => `${p}/`).join(', ')} — fora disso: ${foraDaEscrita.join(', ')}. Nenhum repositório foi commitado.`)
+    }
     const parados = semMudanca(repo.pasta, lista)
     if (parados.length) return erro(`${repo.nome}: sem mudança pendente em ${parados.join(', ')} — já foi commitado, ou o caminho está errado? Confira com observar_projeto (git status --short, git log -3 --stat) e mande só o que mudou. Nenhum repositório foi commitado.`)
   }

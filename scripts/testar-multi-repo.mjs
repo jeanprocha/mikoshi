@@ -231,7 +231,7 @@ try {
      * — serve para fazer o checkout falhar DEPOIS do fetch), e o clone dentro
      * da pasta do projeto, com o environment/ fora do git.
      */
-    const montar = (bases = {}, extra = {}) => {
+    const montar = (bases = {}, extra = {}, ajustar = (l) => l) => {
       const lab = mkdtempSync(join(tmpdir(), 'mikoshi-multi-branch-'))
       const proj = join(lab, 'rein')
       const base = join(lab, 'base')
@@ -269,7 +269,7 @@ try {
       // Cada pergunta ao Jean fica registrada; `responder` decide a resposta (o merge pode ser devolvido no teste).
       const perguntas = []
       const R = { responder: () => ({ texto: 'pode ir', aprovado: true }) }
-      const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: lista }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), R.responder(p)), avisar: () => {}, ...extra })
+      const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'rein', pasta: proj, repositorios: ajustar(lista) }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), R.responder(p)), avisar: () => {}, ...extra })
       const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
       const branch = (nome) => g(['rev-parse', '--abbrev-ref', 'HEAD'], join(proj, nome))
       const temBranch = (nome, b) => { try { g(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], join(proj, nome)); return true } catch { return false } }
@@ -1099,6 +1099,37 @@ try {
           const aprovada = await L.chamar('concluir_atividade', fim)
           const arquivada = existsSync(join(L.lab, 'backlog')) && readdirSync(join(L.lab, 'backlog')).length === 1
           ok('conclusão aprovada: fecha e arquiva', arquivada, aprovada.slice(0, 300))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (z3) 2026-10-22 (fase 1 da REIN): um repositório em que só se escreve numa pasta (o Ctrl-e, em api/v1) e
+      // cujo merge é do Jean, por PR. O consolidar recusa fora da pasta; o concluir publica a branch e não mergeia.
+      {
+        const L = montar({}, AUTONOMO, (l) => l.map((r) => (r.nome === 'web' ? { ...r, escritaSoEm: ['api/v1'], mergeDoJean: true } : r)))
+        try {
+          await L.chamar('iniciar_atividade', { titulo: 'Rota de clientes', objetivo: 'a rota de clientes chama o método', branch: 'feat/clientes' })
+          await L.chamar('definir_fases', { fases: [fase('no web', 'web')], ...PRONTO })
+          await L.chamar('aprovar_plano', APROVAR)
+          writeFileSync(join(L.proj, 'web', 'README.md'), '# fora da api/v1\n')
+          const fora = await L.chamar('consolidar', { mensagem: 'docs: readme', arquivos: ['web/README.md'] })
+          ok('consolidar fora da pasta de escrita: recusa', fora.includes('só se escreve em api/v1/'), fora.slice(0, 300))
+          execFileSync('git', ['checkout', '--', 'README.md'], { cwd: join(L.proj, 'web'), stdio: 'pipe' })
+          mkdirSync(join(L.proj, 'web', 'api', 'v1'), { recursive: true })
+          writeFileSync(join(L.proj, 'web', 'api', 'v1', 'clientes.php'), '<?php // rota\n')
+          const dentro = await L.chamar('consolidar', { mensagem: 'feat: rota de clientes', arquivos: ['web/api/v1/clientes.php'] })
+          ok('consolidar dentro da pasta de escrita: commita', !dentro.includes('só se escreve'), dentro.slice(0, 300))
+          await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+          await L.chamar('observar_projeto', { objetivo: 'evidência', comandos: ['git log --oneline -1'], repositorio: 'web' })
+          await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'a rota entrou, visto no git log do web', achados: 'nada' })
+          const antes = naBase(L.lab, 'web')
+          const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-conclusao')
+          ok('merge do Jean: nenhum gate-merge; o ok é de conclusão, dizendo que o PR é dele', !L.perguntas.some((p) => p.tipo === 'gate-merge') && !!gate?.texto.includes('o merge é seu, por PR'), (gate?.texto ?? fim).slice(0, 400))
+          ok('merge do Jean: a base do remoto não mudou', naBase(L.lab, 'web') === antes)
+          const publicada = execFileSync('git', ['--git-dir', join(L.lab, 'remotos', 'web.git'), 'branch', '--list', 'feat/clientes'], { stdio: 'pipe' }).toString().trim()
+          ok('merge do Jean: a branch da atividade está publicada para o PR', publicada.includes('feat/clientes'), publicada)
         } finally {
           L.limpar()
         }

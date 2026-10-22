@@ -223,6 +223,10 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
         raizesSomenteLeitura: Array.isArray(regras.raizesSomenteLeitura) ? regras.raizesSomenteLeitura.filter((x) => typeof x === 'string') : [],
         protegidos: Array.isArray(regras.protegidos)
           ? regras.protegidos.filter((p) => p && typeof p.absoluto === 'string' && typeof p.relativo === 'string')
+          : [],
+        // 2026-10-22: repositório em que só se escreve em algumas pastas (o Ctrl-e, só em api/v1).
+        escritaRestrita: Array.isArray(regras.escritaRestrita)
+          ? regras.escritaRestrita.filter((e) => e && typeof e.raiz === 'string' && typeof e.nome === 'string' && Array.isArray(e.pastas) && e.pastas.every((p) => typeof p === 'string'))
           : []
       }
     }

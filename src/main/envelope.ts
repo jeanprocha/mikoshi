@@ -566,6 +566,8 @@ export function decidir(
     raizesSomenteLeitura?: string[]
     protegidos?: { absoluto: string; relativo: string }[]
     multiRepo?: boolean
+    /** 2026-10-22: o repositório em que só se escreve em algumas pastas (o Ctrl-e, só em `api/v1`). */
+    escritaRestrita?: { raiz: string; nome: string; pastas: string[] }[]
     /**
      * docs/PLANO-IA-ENXUTA.md (2026-10-19): a `.IA` e o `CLAUDE.md` que a sessão
      * NÃO escreve (pastas e arquivos, absolutos). Ausente: tudo como sempre —
@@ -909,7 +911,7 @@ function avaliarIAProtegida(
 function avaliarRegrasDosRepositorios(
   ferramenta: string,
   entrada: Record<string, unknown>,
-  ctx: { cwd?: string; raizesSomenteLeitura?: string[]; protegidos?: { absoluto: string; relativo: string }[]; multiRepo?: boolean; somenteLeitura?: boolean; comandosDeTeste?: readonly string[] },
+  ctx: { cwd?: string; raizesSomenteLeitura?: string[]; protegidos?: { absoluto: string; relativo: string }[]; multiRepo?: boolean; somenteLeitura?: boolean; comandosDeTeste?: readonly string[]; escritaRestrita?: { raiz: string; nome: string; pastas: string[] }[] },
   raiz: string,
   candidatos: string[],
   segmentos: Segmento[],
@@ -943,6 +945,26 @@ function avaliarRegrasDosRepositorios(
           return 'entrar com cd num repositório SÓ LEITURA numa sessão que escreve não — leia os arquivos dele pelo caminho completo'
         }
       }
+    }
+  }
+
+  // Escrita só em algumas pastas de um repositório (2026-10-22: `api/v1` no Ctrl-e). Ler continua livre; o
+  // que não é leitura e toca o repositório tem de cair inteiro dentro das pastas dele.
+  for (const er of ctx.escritaRestrita ?? []) {
+    const raizRepo = normalizar(er.raiz)
+    const pastas = er.pastas.map(normalizar)
+    const noRepo = (c: string) => c === raizRepo || dentro(c, raizRepo)
+    const nasPastas = (c: string) => pastas.some((p) => c === p || dentro(c, p))
+    const tocados = resolvidos.filter(noRepo)
+    const cwdNoRepo = cwd !== undefined && noRepo(cwd)
+    if (!tocados.length && !cwdNoRepo) continue
+    if (classificar(ferramenta, entrada).classe === 'livre') continue
+    if (ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? [])) continue
+    const foraDaEscrita = tocados.filter((c) => !nasPastas(c))
+    // Sem caminho nenhum no comando, vale a pasta onde ele roda.
+    const semCaminho = !tocados.length && cwdNoRepo && !nasPastas(cwd!)
+    if (foraDaEscrita.length || semCaminho) {
+      return `no repositório ${er.nome} só se escreve em ${er.pastas.map((p) => p.slice(er.raiz.length + 1).replace(/\\/g, '/') + '/').join(', ')} — o resto dele é de outra equipe; leia à vontade, escreva só ali`
     }
   }
 

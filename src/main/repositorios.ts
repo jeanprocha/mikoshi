@@ -26,6 +26,13 @@ export type RepositorioDoProjeto = {
   somenteLeitura?: boolean
   /** Arquivos que não se leem, relativos ao repositório. */
   protegidos?: string[]
+  /**
+   * 2026-10-22 (fase 1 da REIN): as ÚNICAS pastas em que se escreve neste repositório (ex.: `api/v1` no
+   * Ctrl-e — o resto dele é da equipe do Ctrl-e). Ausente = o repositório inteiro, como sempre.
+   */
+  escritaSoEm?: string[]
+  /** O merge na base é do Jean, por PR: a atividade publica a branch e para aí (a Mikoshi não mergeia). */
+  mergeDoJean?: boolean
 }
 
 export type ResultadoRepositorios = { ok: true; repositorios: RepositorioDoProjeto[] } | { ok: false; motivo: string }
@@ -76,6 +83,18 @@ export function validarRepositorios(pastaProjeto: string, bruto: unknown): Resul
         return { ok: false, motivo: `${nome}: lista de protegidos inválida` }
       if (r.protegidos.length) repo.protegidos = [...new Set(r.protegidos as string[])]
     }
+    if (r.escritaSoEm !== undefined) {
+      if (!Array.isArray(r.escritaSoEm) || r.escritaSoEm.length > 20 || r.escritaSoEm.some((p) => typeof p !== 'string' || !relativoSeguro(p)))
+        return { ok: false, motivo: `${nome}: lista de pastas de escrita inválida` }
+      if (r.escritaSoEm.length) {
+        if (repo.somenteLeitura) return { ok: false, motivo: `${nome}: só leitura e com pastas de escrita ao mesmo tempo` }
+        repo.escritaSoEm = [...new Set((r.escritaSoEm as string[]).map((p) => p.replace(/\/+$/, '')))]
+      }
+    }
+    if (r.mergeDoJean !== undefined) {
+      if (typeof r.mergeDoJean !== 'boolean') return { ok: false, motivo: `${nome}: mergeDoJean precisa ser verdadeiro ou falso` }
+      if (r.mergeDoJean) repo.mergeDoJean = true
+    }
     nomes.add(nome)
     pastas.add(pasta)
     lista.push(repo)
@@ -92,7 +111,9 @@ const descrever = (r: RepositorioDoProjeto): string =>
   [
     `\`${r.nome}\` — \`${r.pasta}\``,
     r.somenteLeitura ? '**só leitura** (referência: nada de escrita, commit, push, branch ou PR)' : `base \`${r.branchBase ?? '?'}\``,
-    r.protegidos?.length ? `**não leia, não abra e não cite**: ${r.protegidos.map((p) => `\`${p}\``).join(', ')}` : ''
+    r.protegidos?.length ? `**não leia, não abra e não cite**: ${r.protegidos.map((p) => `\`${p}\``).join(', ')}` : '',
+    r.escritaSoEm?.length ? `**escrita só em** ${r.escritaSoEm.map((p) => `\`${p}/\``).join(', ')} (o resto do repositório é só leitura)` : '',
+    r.mergeDoJean ? '**o merge é do Jean, por PR**: a atividade publica a branch e para aí' : ''
   ]
     .filter(Boolean)
     .join(' · ')

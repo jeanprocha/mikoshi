@@ -560,7 +560,23 @@ const CASOS = [
   ['observador: escrita recusada com o texto de observacao', bash('rm notas.txt'), 'sessao e de OBSERVACAO', { somenteLeitura: true, papel: 'observador' }],
   ['revisor: escrita recusada com o texto de revisao', bash('rm notas.txt'), 'sessao e de REVISAO', { somenteLeitura: true }],
   ['ps: aux comum libera', bash('ps aux'), 'liberar'],
-  ['ps: -ef comum libera (todos os processos, nao ambiente)', bash('ps -ef'), 'liberar']
+  ['ps: -ef comum libera (todos os processos, nao ambiente)', bash('ps -ef'), 'liberar'],
+  // 2026-10-22 (fase 1 da REIN): no Ctrl-e só se escreve em api/v1; o resto dele é da equipe do Ctrl-e.
+  ...(() => {
+    const ctrle = '/home/jean/projetos/rein/Ctrle'
+    const ctx = { multiRepo: true, cwd: `${ctrle}/api/v1`, escritaRestrita: [{ raiz: ctrle, nome: 'Ctrle', pastas: [`${ctrle}/api/v1`] }] }
+    const naRaiz = { ...ctx, cwd: ctrle }
+    return [
+      ['api/v1: Write dentro de api/v1 libera (com cópia)', ['Write', { file_path: `${ctrle}/api/v1/recursos/Cadastros.php`, content: 'x' }], 'copia', ctx],
+      ['api/v1: Edit fora de api/v1 recusa', ['Edit', { file_path: `${ctrle}/includes/classes/ctrle7.class.php`, old_string: 'a', new_string: 'b' }], 'so se escreve em api/v1/', ctx],
+      ['api/v1: ler fora de api/v1 libera', ['Read', { file_path: `${ctrle}/includes/classes/ctrle7.class.php` }], 'liberar', ctx],
+      ['api/v1: grep no repositorio inteiro libera', bash(`grep -rn dadosListaCliente ${ctrle}/includes`), 'liberar', ctx],
+      ['api/v1: rm fora de api/v1 recusa', bash(`rm ${ctrle}/index.php`), 'so se escreve em api/v1/', ctx],
+      ['api/v1: comando que escreve sem caminho, rodando na raiz do repositorio, recusa', bash('composer install'), 'so se escreve em api/v1/', naRaiz],
+      ['api/v1: sed -i dentro de api/v1 libera', bash('sed -i s/a/b/ recursos/Cadastros.php'), 'liberar', ctx],
+      ['api/v1: outro repositorio do projeto nao e afetado', ['Write', { file_path: '/home/jean/projetos/rein/Ctrle7Api/app/X.php', content: 'x' }], 'copia', { ...ctx, cwd: '/home/jean/projetos/rein/Ctrle7Api' }]
+    ]
+  })()
 ]
 
 let falhou = 0
