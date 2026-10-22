@@ -74,8 +74,9 @@ function normalizar(comando: string): string {
 
 /**
  * `true` quando `comando` é um comando de teste aceito: um dos corredores
- * comuns acima, OU — por igualdade EXATA do texto já normalizado, nunca por
- * prefixo — um item de `extras` (G23 §2: os `comandosDeTeste` que o PROJETO
+ * comuns acima, OU — por igualdade EXATA do texto já normalizado, ou com
+ * argumentos simples quando ele termina num corredor (`argumentosParaCorredor`,
+ * abaixo) — um item de `extras` (G23 §2: os `comandosDeTeste` que o PROJETO
  * declara em `ambientes.json`, via `src/main/ambientes.ts`). Qualquer cauda
  * (ver `CAUDA_PROIBIDA`) reprova antes de olhar corredor ou `extras` — então
  * um item de `extras` com cauda acrescentada nunca bate por igualdade exata
@@ -84,6 +85,24 @@ function normalizar(comando: string): string {
 export function ehComandoDeTeste(comando: string, extras: readonly string[] = []): boolean {
   const normalizado = normalizar(comando)
   if (!normalizado || CAUDA_PROIBIDA.test(normalizado)) return false
-  if (extras.some((extra) => normalizar(extra) === normalizado)) return true
+  if (extras.some((extra) => normalizar(extra) === normalizado || argumentosParaCorredor(normalizar(extra), normalizado))) return true
   return CORREDORES.some((re) => re.test(normalizado))
+}
+
+/**
+ * O comando declarado, mais argumentos simples no fim, quando o declarado TERMINA num corredor comum — o
+ * `docker run … ctrle7-php85-test:latest php artisan test` da Ctrle7Api aceita `--filter=X`, `--compact` ou um
+ * arquivo de teste, porque o que vem depois vai para o `php artisan test`, não para o `docker`. Sem isto o
+ * revisor de fase só podia rodar a suíte inteira (4 a 5 min por vez na 1.3 da REIN, 2026-10-22). Um script
+ * próprio do projeto (`./scripts/suite.sh`) continua só por igualdade: os argumentos dele fazem o que ele quiser.
+ */
+function argumentosParaCorredor(extra: string, comando: string): boolean {
+  if (!extra || !comando.startsWith(`${extra} `)) return false
+  const cauda = comando.slice(extra.length)
+  const palavras = extra.split(' ')
+  for (let i = 0; i < palavras.length; i++) {
+    const final = palavras.slice(i).join(' ')
+    if (CORREDORES.some((re) => re.test(final)) && CORREDORES.some((re) => re.test(final + cauda))) return true
+  }
+  return false
 }

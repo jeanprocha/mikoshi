@@ -92,6 +92,17 @@ caso(
 )
 caso('extra não bate por prefixo', './scripts/suite-propria.sh --extra', ['./scripts/suite-propria.sh'], false)
 
+// 2026-10-22: o declarado que termina num corredor aceita argumentos simples (o revisor de fase roda só o que mudou).
+const DOCKER = 'docker run --rm -u 1000:1000 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test'
+caso('extra docker aceito por igualdade', DOCKER, [DOCKER], true)
+caso('extra docker + arquivo de teste', `${DOCKER} tests/Feature/ClienteTest.php`, [DOCKER], true)
+caso('extra docker + --filter e --compact', `${DOCKER} --compact --filter=EspelhoClienteApiV1Test`, [DOCKER], true)
+caso('extra docker + --testsuite', `${DOCKER} --testsuite=Arquitetura`, [DOCKER], true)
+caso('extra docker + cauda continua recusado', `${DOCKER} --compact && rm -rf x`, [DOCKER], false)
+caso('extra docker + pipe continua recusado', `${DOCKER} | tail -40`, [DOCKER], false)
+caso('outro docker (prefixo diferente) não bate', DOCKER.replace('ctrle7-php85-test:latest', 'outra:latest') + ' --compact', [DOCKER], false)
+caso('docker sem extra declarado não é teste', `${DOCKER} --compact`, [], false)
+
 console.log('\nO que NÃO é comando de teste')
 caso('git status não é teste', 'git status', [], false)
 caso('rm -rf não é teste', 'rm -rf /tmp/x', [], false)

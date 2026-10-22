@@ -5380,7 +5380,7 @@ ${saida.value.resultado}`
               const soDocs = !!mudou?.length && mudou.every(ehDocumentacao)
               const testes = soDocs
                 ? `NÃO rode a suíte nem a conferência visual: a atividade só mudou documentação (${mudou!.map((c) => `\`${c}\``).join(', ')}), e nenhum teste muda de resultado — no veredito, diga "suíte e conferência visual não se aplicam: só documentação"`
-                : 'rode a suíte completa uma vez; e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
+                : 'rode a suíte completa uma vez (em modo compacto, se o corredor tiver); e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
               partes.push('', `Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplique o checklist do code review da casa (\`skills/code-review-*/SKILL.md\`), se houver, sobre o diff da atividade; ${testes}. Os reviews de cada fase só olharam o lado técnico. O relatório é ESTE veredito, nunca um arquivo do repositório.`)
             }
             if (cegos.length && !semDiffNoFinal) {
@@ -5427,13 +5427,23 @@ ${saida.value.resultado}`
               : multi
                 ? [...new Set(testesPorRepo.flatMap((x) => x.cmds))]
                 : comandosDeTesteDaAtividade(opts, atividades)
+            // 1.3 da REIN (2026-10-22): cada review de fase rodava a suíte inteira da Api no contêiner (4 a 5 min,
+            // às vezes duas vezes, porque a saída estourava e vinha cortada) — 7 a 11 min por fase. O de fase roda só o
+            // que cobre a fase; a suíte inteira é do final. Argumentos simples no fim do comando declarado são aceitos
+            // pelo envelope (`argumentosParaCorredor`, em comandosDeTeste.ts).
+            const argumentos =
+              'Pode acrescentar argumentos simples NO FIM do comando (um arquivo de teste, `--filter=…`, `--testsuite=…`); se o corredor tiver modo compacto (o `--compact` do `php artisan test`/Pest), use — a saída longa é cortada e obriga a rodar de novo. Nada de `timeout`, pipe, `2>&1`, redirecionamento ou outro comando junto: isso é recusado.'
+            const escopoDaFase =
+              tipo === 'fase'
+                ? ' Este é review de UMA FASE: NÃO rode a suíte inteira — rode só os testes que cobrem esta fase (os arquivos de teste que ela criou ou mudou, ou `--filter` com o nome deles) e, se o projeto tiver, a suíte de arquitetura (`--testsuite=Arquitetura`). A suíte inteira é do review final.'
+                : ''
             partes.push(
               '',
               testesPorRepo.length
-                ? `**Testes:** a exceção à leitura é rodar a suíte de cada repositório, de DENTRO dele: entre com \`cd <pasta>\` (sozinho, num comando) e rode o comando de teste daquele repositório EXATAMENTE como está — ${testesPorRepo.map(({ r, cmds }) => `${r.nome} (\`cd ${r.pasta}\`): ${cmds.map((c) => `\`${c}\``).join(' · ')}`).join('; ')}. Sem \`timeout\`, pipe, \`2>&1\`, redirecionamento ou filtro extra. Rode e ponha o resultado de cada um no veredito.`
+                ? `**Testes:** a exceção à leitura é rodar os testes de cada repositório, de DENTRO dele: entre com \`cd <pasta>\` (sozinho, num comando) e rode o comando de teste daquele repositório — ${testesPorRepo.map(({ r, cmds }) => `${r.nome} (\`cd ${r.pasta}\`): ${cmds.map((c) => `\`${c}\``).join(' · ')}`).join('; ')}. ${argumentos}${escopoDaFase} Rode e ponha o resultado de cada um no veredito.`
                 : comandosDeTeste.length
-                ? `**Testes:** a exceção à leitura é rodar a suíte deste projeto, e só com ${comandosDeTeste.length > 1 ? 'estes comandos' : 'este comando'}, EXATAMENTE como ${comandosDeTeste.length > 1 ? 'estão' : 'está'}, da raiz do projeto: ${comandosDeTeste.map((c) => `\`${c}\``).join(' · ')}. Sem \`cd\`, \`timeout\`, pipe, \`2>&1\`, redirecionamento ou filtro extra — qualquer acréscimo faz o comando ser recusado (a saída já volta inteira para você). Rode e ponha o resultado no veredito.`
-                : '**Testes:** a exceção à leitura é o comando de teste do projeto (`npm test`, `node testar.mjs`, `pytest`, `php artisan test` e afins), sozinho e sem cauda — sem `cd`, `timeout`, pipe, `2>&1` ou redirecionamento, senão é recusado. Rode e ponha o resultado no veredito.'
+                ? `**Testes:** a exceção à leitura é rodar os testes deste projeto, e só com ${comandosDeTeste.length > 1 ? 'estes comandos' : 'este comando'}, da raiz do projeto: ${comandosDeTeste.map((c) => `\`${c}\``).join(' · ')}. Sem \`cd\`. ${argumentos}${escopoDaFase} Rode e ponha o resultado no veredito.`
+                : `**Testes:** a exceção à leitura é o comando de teste do projeto (\`npm test\`, \`node testar.mjs\`, \`pytest\`, \`php artisan test\` e afins), sem \`cd\`. ${argumentos}${escopoDaFase} Rode e ponha o resultado no veredito.`
             )
             // G.25 §7 (R4c): só existe em tipo "final", e só quando houve
             // review parcial nesta atividade — ver o comentário de
