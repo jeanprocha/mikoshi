@@ -261,6 +261,16 @@ const PALAVRAS_PROIBIDAS = [
   'EXECUTE'
 ]
 
+/** SQL Server (o DKT, pelo `.env.ambientes`) ou MariaDB/MySQL (a ficha da tela). */
+export type DialetoSql = 'sqlserver' | 'mariadb'
+
+/**
+ * As funções do MariaDB/MySQL que um SELECT aceita mas que não são leitura de
+ * dado: arquivo do servidor, conexão presa, trava. `INTO OUTFILE`/`DUMPFILE`
+ * já caem no `INTO`, e `FOR UPDATE` no `UPDATE`.
+ */
+const PALAVRAS_PROIBIDAS_MARIADB = ['LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_LOCK', 'RELEASE_ALL_LOCKS', 'LOCK']
+
 /**
  * Profundidade de parênteses em cada posição de `q` — usado só para achar o
  * SELECT de nível 0 (fora de qualquer parêntese), que é o que de fato
@@ -309,8 +319,18 @@ function indiceSelectFinal(q: string): number {
  * Cada recusa devolve um motivo específico: quem lê é a arquiteta, que
  * precisa saber exatamente o que corrigir na consulta, não só que ela foi
  * recusada.
+ *
+ * `dialeto` (2026-10-21): o banco da REIN é MariaDB, vindo da ficha da tela
+ * (Configuração → Base de dados). Lá o limite é `LIMIT n` no fim (não há
+ * TOP), `#` também é comentário, e algumas funções fazem o que um SELECT não
+ * devia: ler arquivo do servidor (`LOAD_FILE`), segurar a conexão (`SLEEP`,
+ * `BENCHMARK`), travar (`GET_LOCK`, `LOCK IN SHARE MODE`). O esquema `mysql`
+ * guarda o hash das senhas dos usuários do banco: fica fora.
  */
-export function guardaSql(query: string): { ok: true } | { ok: false; motivo: string } {
+export function guardaSql(
+  query: string,
+  dialeto: DialetoSql = 'sqlserver'
+): { ok: true } | { ok: false; motivo: string } {
   const q = query.trim()
   if (!q) return { ok: false, motivo: 'consulta vazia' }
   if (q.length > LIMITE_TAMANHO_SQL) {
@@ -328,6 +348,9 @@ export function guardaSql(query: string): { ok: true } | { ok: false; motivo: st
   if (q.includes('/*') || q.includes('*/')) {
     return { ok: false, motivo: 'usa comentário de bloco ("/* */") — recusada, comentário esconde carga útil da análise' }
   }
+  if (dialeto === 'mariadb' && q.includes('#')) {
+    return { ok: false, motivo: 'usa "#" — no MariaDB/MySQL é comentário de linha, recusado como os outros comentários' }
+  }
   if (!/^(?:SELECT|WITH)\b/i.test(q)) {
     return { ok: false, motivo: 'só SELECT ou WITH — a consulta é sempre de leitura' }
   }
@@ -338,6 +361,23 @@ export function guardaSql(query: string): { ok: true } | { ok: false; motivo: st
     if (new RegExp(`\\b${palavra}\\b`, 'i').test(q)) {
       return { ok: false, motivo: `usa palavra proibida de escrita/administração ("${palavra}") — recusada` }
     }
+  }
+  if (dialeto === 'mariadb') {
+    for (const palavra of PALAVRAS_PROIBIDAS_MARIADB) {
+      if (new RegExp(`\\b${palavra}\\b`, 'i').test(q)) {
+        return { ok: false, motivo: `usa "${palavra}" — no MariaDB/MySQL lê arquivo, segura a conexão ou trava linha; recusado` }
+      }
+    }
+    if (/(?:\bmysql\b|`mysql`)\s*\./i.test(q)) {
+      return { ok: false, motivo: 'lê o esquema "mysql" (usuários e hash de senha do banco) — recusado' }
+    }
+    if (!/\bLIMIT\s+\d+(?:\s*,\s*\d+|\s+OFFSET\s+\d+)?\s*$/i.test(q)) {
+      return {
+        ok: false,
+        motivo: 'sem LIMIT no fim — toda consulta precisa de um limite de linhas explícito no fim (ex.: "... LIMIT 100")'
+      }
+    }
+    return { ok: true }
   }
   if (/\bsp_\w*/i.test(q)) {
     return { ok: false, motivo: 'chama stored procedure (prefixo "sp_") — recusada, procedure pode escrever' }

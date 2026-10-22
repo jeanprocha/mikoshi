@@ -74,6 +74,46 @@
   `executar_fase`. O executor responde "isto é da Arquiteta, via `executar_no_ambiente`" e só então vem o
   cartão. São três sessões de executor gastas para nada. Correção: uma fase do tipo "ambiente", que a Arquiteta
   cumpre direto pela `executar_no_ambiente` e marca com a evidência, sem executor.
+  Na 0.3 apareceu de novo, em forma de prova: o plano exige fase de executor. As duas fases de conferência de
+  sha se declararam "atende: C10" só para passar na ferramenta, enquanto nove dos dez critérios ficaram fora de
+  fase, porque dependiam do navegador do Jean. A fase "ambiente" também resolveria isso.
+- **O SQL do `consultar_ambiente` só fala SQL Server (21/10, 0.4a).** O `ponte/consulta.php` monta sempre um DSN
+  `sqlsrv:` (porta padrão 1433), herança do DKT. A aba Conexão da mikoshi-web já testa MariaDB/MySQL, mas a consulta
+  da Arquiteta não. A Arquiteta ofereceu "configurar o banco na ficha" sem saber disso. Na REIN, a rede não é o
+  problema: o MySQL de homologação fica num servidor próprio, que a VPN alcança na porta 3306. Correção: o
+  `consulta.php` passa a ler da ficha o `DB_TIPO` (mysql ou sqlsrv). Se algum projeto tiver o banco escutando só
+  no servidor, a conexão vai por túnel SSH. Até lá, a ferramenta não deve oferecer "configurar o banco" para
+  projeto MySQL.
+  **Feito em 21/10, só para MariaDB/MySQL:**
+  - o `consultar_ambiente` lê o banco da ficha da tela (`~/acessos/<apelido>/segredos.env`, prefixo `HML_` em
+    homologação e `DEV_` em desenvolvimento; produção nunca);
+  - consulta pelo cliente `mariadb`, com a senha num arquivo de opções 600, dentro de
+    `START TRANSACTION READ ONLY`;
+  - a guarda ganhou o dialeto: `LIMIT` no fim, `#`, `LOAD_FILE`/`SLEEP`/`GET_LOCK`/`LOCK` e o esquema `mysql`
+    recusados.
+
+  **Ainda falta:**
+  - SQL Server pela ficha (o DKT continua no `.env.ambientes`);
+  - escolher entre dois bancos do mesmo ambiente (`HML_ERP_DB_*`): hoje é recusado;
+  - túnel SSH para o banco que só escuta no servidor.
+- **Ela conclui pelo número sem ler a base da verdade (21/10, 0.4a).** Viu 56 clientes nas `os3_*` contra
+  27.423 no Ctrl-e e avisou que "a busca vai achar vazio". Mas a busca lê o ERP na hora, e a tabela local é só a
+  sombra. Isso está em `docs/integracoes/ctrle-legado-dados.md`. Também chamou o nível `info` de "não efetivo"
+  porque o log não tem `INFO`, quando o que falta é o código chamar `Log::info`. Correção: antes de entregar um
+  aviso "para o time", conferir o aviso contra a base da verdade (`produto/`, `integracoes/`).
+- **Esperar o Jean com texto comum custa uma sessão (21/10, 0.3).** A Arquiteta entregou o roteiro como texto e
+  encerrou o turno. A plataforma reabriu a sessão, e ela gastou um turno só para fazer a pergunta formal. A regra
+  é: quando o próximo passo é do Jean, o conteúdo vai dentro do `perguntar_ao_jean`.
+- **Atividade sem diff termina sem o ok do Jean (21/10, 0.3).** Como não há merge, não há gate. A Arquiteta
+  concluiu a prova e fechou o C2 e o C8 pela ausência no log sem conferir o nível de log real. A devolução que o
+  Jean faria não teve onde entrar. Correção: atividade de prova ou de ambiente pede o ok da conclusão, com o
+  veredito de cada critério.
+- **O `observar_projeto` recusa `git merge-base --is-ancestor` e `git rev-list --count` (21/10, 0.3).** Os dois
+  são só leitura e o executor os rodou. Na confirmação, ela teve de trocá-los por `git log`. Entram no
+  `LEITURA_PURA`.
+- **Ela não reaproveita o que a atividade anterior provou (21/10, 0.3).** O plano conferiu de novo se o código no
+  ar é a ponta da `homolog`, algo que a 0.2c e a 0.2d tinham acabado de fazer. É o mesmo remédio do índice de
+  consultas: ler o histórico das últimas atividades do projeto antes de planejar.
 - **Não dá para registrar sub-atividade sem atividade em curso (21/10).** O pedido "registre como
   sub-atividade, sem executar" esbarrou no `registrar_sub_atividade`, que exige uma atividade ativa para
   pendurar, e a Arquiteta teve de perguntar. Correção: aceitar o registro solto (a sub-atividade nasce

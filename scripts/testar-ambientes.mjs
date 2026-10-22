@@ -237,6 +237,39 @@ try {
         JSON.stringify(r).slice(0, 300)
       )
     }
+    // --- dialeto MariaDB/MySQL (a ficha da tela, 2026-10-21): LIMIT no fim em vez de TOP
+    const casosMariadb = [
+      ['SELECT COUNT(*) AS n FROM os3_tipo_os LIMIT 1', true],
+      ["SELECT (SELECT COUNT(*) FROM cadgeral WHERE tipocadgeral LIKE '%C%') c LIMIT 1", true],
+      ['SELECT id FROM t ORDER BY id LIMIT 10 OFFSET 20', true],
+      ['SELECT id FROM t LIMIT 5, 10', true],
+      ['SELECT CAST(x AS CHAR CHARACTER SET utf8mb4) FROM t LIMIT 1', true],
+      ['SELECT id FROM t', false],
+      ['SELECT TOP 10 id FROM t', false],
+      ['SELECT * FROM t WHERE id IN (SELECT id FROM u LIMIT 5)', false],
+      ['SELECT id FROM t # comentario', false],
+      ["SELECT LOAD_FILE('/etc/passwd') LIMIT 1", false],
+      ['SELECT SLEEP(30) LIMIT 1', false],
+      ["SELECT BENCHMARK(1000000, MD5('x')) LIMIT 1", false],
+      ["SELECT GET_LOCK('x', 10) LIMIT 1", false],
+      ['SELECT id FROM t LOCK IN SHARE MODE LIMIT 1', false],
+      ['SELECT id FROM t FOR UPDATE LIMIT 1', false],
+      ["SELECT id INTO OUTFILE '/tmp/x' FROM t LIMIT 1", false],
+      ['SELECT user, authentication_string FROM mysql.user LIMIT 5', false],
+      ['SELECT * FROM `mysql`.`user` LIMIT 5', false],
+      ['SELECT 1 LIMIT 1; DROP TABLE t', false],
+      ['DELETE FROM t LIMIT 1', false]
+    ]
+    for (const [query, esperadoOk] of casosMariadb) {
+      const r = guardaSql(query, 'mariadb')
+      conferir(
+        `guardaSql mariadb: ${JSON.stringify(query.slice(0, 80))} -> ${esperadoOk ? 'aceita' : 'recusa'}`,
+        r.ok === esperadoOk,
+        JSON.stringify(r).slice(0, 300)
+      )
+    }
+    conferir('guardaSql: sem dialeto continua SQL Server (TOP obrigatório)', guardaSql('SELECT id FROM t LIMIT 1').ok === false)
+
     // Cada recusa tem que vir com motivo específico, nunca genérico.
     const generico = guardaSql('DELETE FROM x')
     conferir(
@@ -398,6 +431,23 @@ try {
       `
     )
 
+    // mariadb: argv = [--defaults-extra-file=<cnf>, -B, -e, <script>, <base>]. Registra no FAKE_LOG o
+    // que recebeu (sem a senha), prova que a senha só está no arquivo de opções e responde em TSV, como o `-B`.
+    const caminhoMariadb = criarDuble(
+      'mariadb',
+      `
+      import { appendFileSync, readFileSync } from 'node:fs'
+      const args = process.argv.slice(2)
+      const cnf = (args.find((a) => a.startsWith('--defaults-extra-file=')) || '').slice('--defaults-extra-file='.length)
+      const opcoes = cnf ? readFileSync(cnf, 'utf8') : ''
+      const senhaNoArgv = args.some((a) => a.includes('S3nh4-Fake'))
+      const script = args[args.indexOf('-e') + 1] || ''
+      if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, 'mariadb base=' + args[args.length - 1] + ' senhaNoCnf=' + opcoes.includes('S3nh4-Fake') + ' senhaNoArgv=' + senhaNoArgv + ' script=' + script + '\\n')
+      if (script.includes('FAKEMARIADB_FALHA')) { process.stderr.write("ERROR 1045 (28000): Access denied, eco da senha S3nh4-Fake'x\\n"); process.exit(1) }
+      process.stdout.write('tipos_os\\tnome\\tvazio\\n4\\tcom\\\\ttab\\tNULL\\n'); process.exit(0)
+      `
+    )
+
     // sudo: só existe para `vpn.sh subir`/`descer` (nunca `estado`, que roda
     // sem sudo). Desde a Fase 4 `vpn.sh subir` não recebe credencial nenhuma
     // por STDIN (o `/etc/snx-rs/dkt.conf` da VPS já tem usuário/senha
@@ -443,6 +493,7 @@ try {
     process.env.AMBIENTE_SUDO_CMD = caminhoSudo
     process.env.AMBIENTE_SSH_CMD = caminhoSsh
     process.env.AMBIENTE_PHP_CMD = caminhoPhp
+    process.env.AMBIENTE_MARIADB_CMD = caminhoMariadb
 
     // A VPN por projeto (2026-10-21): fichas de acesso e lista de projetos de
     // mentira. A fixture acima é o DKT (sem ficha: a snx-rs de sempre); entram
@@ -523,7 +574,7 @@ try {
     writeFileSync(join(projetoEscrita, 'comSegredo', 'index.html'), 'x')
     writeFileSync(join(projetoEscrita, 'comSegredo', '.env.local'), 'X=1')
 
-    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita, avaliarEnvio, enviarParaAmbiente } = await import(
+    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita, avaliarEnvio, enviarParaAmbiente, fonteDoBanco } = await import(
       pathToFileURL(resolve('ponte/ambiente.mjs')).href
     )
 
@@ -829,6 +880,102 @@ try {
         const recusado = await comandoEscrita(projetoEscrita, 'homologacao', 'cat .env')
         conferir('comandoEscrita: a guarda roda de novo e recusa sem SSH', recusado.ok === false && semAcento(recusado.saida).includes('recusado') && !recusado.saida.includes('SAIDA'), JSON.stringify(recusado))
       }
+
+      // ------------------------------------- o banco da ficha da tela (2026-10-21)
+      {
+        const segredos = (apelido, linhas) => {
+          mkdirSync(join(acessos, apelido), { recursive: true })
+          writeFileSync(join(acessos, apelido, 'segredos.env'), linhas.join('\n') + '\n')
+        }
+        // O formato que a tela grava: aspa simples do shell, com uma aspa escapada dentro da senha.
+        segredos('rein', [
+          "HML_DB_HOST='10.0.0.7'",
+          "HML_DB_PORTA='3306'",
+          "HML_DB_BASE='teste05'",
+          "HML_DB_USUARIO='leitor'",
+          "HML_DB_SENHA='S3nh4-Fake'\\''x'",
+          "HML_DB_TIPO='mariadb'",
+          "PROD_DB_HOST='10.0.0.9'",
+          "PROD_DB_BASE='prod'",
+          "PROD_DB_USUARIO='u'",
+          "PROD_DB_SENHA='p'"
+        ])
+        segredos('perfilRuim', ["HML_DB_HOST='a'", "HML_DB_BASE='b'", "HML_DB_USUARIO='u'", "HML_DB_SENHA='s'", "HML_ERP_DB_HOST='c'"])
+        segredos('fichaRuim', ["DEV_DB_HOST='a'", "DEV_DB_BASE='b'", "DEV_DB_USUARIO='u'", "DEV_DB_SENHA='s'"])
+
+        const fonte = fonteDoBanco(projetoOpenvpn, 'homologacao', {})
+        conferir(
+          'fonteDoBanco: homologacao sem banco no ambientes.json usa o HML_DB_* da ficha, em MariaDB',
+          fonte.ok === true && fonte.dialeto === 'mariadb' && fonte.credencial.base === 'teste05' && fonte.credencial.senha === "S3nh4-Fake'x",
+          JSON.stringify({ ...fonte, credencial: fonte.credencial && { ...fonte.credencial, senha: '(oculta)' } })
+        )
+        conferir(
+          'fonteDoBanco: banco.credencial no ambientes.json continua o caminho do DKT (SQL Server)',
+          fonteDoBanco(projeto, 'homologacao', { banco: { credencial: 'X' } }).dialeto === 'sqlserver'
+        )
+        const prod = fonteDoBanco(projetoOpenvpn, 'producao', {})
+        conferir('fonteDoBanco: producao nunca usa a ficha, mesmo com PROD_DB_* salvo', prod.ok === false && prod.ausente === true, JSON.stringify(prod))
+        const ambiguo = fonteDoBanco(projetoPerfilRuim, 'homologacao', {})
+        conferir(
+          'fonteDoBanco: dois bancos no mesmo ambiente recusa e diz quais',
+          ambiguo.ok === false && ambiguo.ausente === false && ambiguo.motivo.includes('HML_ERP_DB_*'),
+          JSON.stringify(ambiguo)
+        )
+        const soDev = fonteDoBanco(projetoFichaRuim, 'homologacao', {})
+        conferir(
+          'fonteDoBanco: banco salvo só em Desenvolvimento não vale para homologacao, e a mensagem diz onde configurar',
+          soDev.ok === false && soDev.ausente === true && soDev.motivo.includes('Homologação') && soDev.motivo.includes('HML_DB_*'),
+          JSON.stringify(soDev)
+        )
+
+        const { r, linhas } = await chamadasDuranteA(() =>
+          sql(projetoOpenvpn, 'homologacao', 'SELECT COUNT(*) AS tipos_os FROM os3_tipo_os LIMIT 1')
+        )
+        const chamada = linhas.find((l) => l.startsWith('mariadb')) ?? ''
+        conferir(
+          'sql() pela ficha: devolve as linhas em JSON, com tab desescapado e NULL como null',
+          r.ok === true && r.saida === JSON.stringify([{ tipos_os: '4', nome: 'com\ttab', vazio: null }]),
+          JSON.stringify(r)
+        )
+        conferir(
+          'sql() pela ficha: a senha vai no arquivo de opções, nunca no argv',
+          chamada.includes('senhaNoCnf=true') && chamada.includes('senhaNoArgv=false'),
+          chamada
+        )
+        conferir(
+          'sql() pela ficha: a consulta roda dentro de START TRANSACTION READ ONLY, na base da ficha',
+          chamada.includes('base=teste05') && chamada.includes('START TRANSACTION READ ONLY; SELECT COUNT(*)') && chamada.includes('; ROLLBACK'),
+          chamada
+        )
+        conferir(
+          'sql() pela ficha: sobe e derruba a VPN do projeto em volta da consulta',
+          JSON.stringify(linhas.filter((l) => l.startsWith('openvpn3'))) ===
+            JSON.stringify(['openvpn3 ReinVPN estado', 'openvpn3 ReinVPN subir', 'openvpn3 ReinVPN descer']),
+          JSON.stringify(linhas)
+        )
+        const semLimit = await chamadasDuranteA(() => sql(projetoOpenvpn, 'homologacao', 'SELECT COUNT(*) FROM os3_tipo_os'))
+        conferir(
+          'sql() pela ficha: sem LIMIT recusa pelo dialeto MariaDB, antes de subir a VPN',
+          semLimit.r.ok === false && semLimit.r.saida.includes('LIMIT') && semLimit.linhas.length === 0,
+          JSON.stringify(semLimit)
+        )
+        const falha = await sql(projetoOpenvpn, 'homologacao', "SELECT 'FAKEMARIADB_FALHA' LIMIT 1")
+        conferir(
+          'sql() pela ficha: erro do cliente chega sem a senha',
+          falha.ok === false && falha.saida.includes('Access denied') && !falha.saida.includes('S3nh4-Fake'),
+          JSON.stringify(falha)
+        )
+        const est = await estado(projetoOpenvpn)
+        conferir('estado(): o ping ao banco da ficha usa LIMIT e responde', est.saida.includes('homologacao.banco: responde'), est.saida)
+        // Num projeto sem VPN: o do perfilRuim nem chega ao banco (a VPN dele é inválida).
+        segredos('semvpn', ["HML_DB_HOST='a'", "HML_DB_BASE='b'", "HML_DB_USUARIO='u'", "HML_DB_SENHA='s'", "HML_ERP_DB_HOST='c'"])
+        const estAmbiguo = await estado(projetoSemVpn)
+        conferir(
+          'estado(): ficha errada aparece com o motivo, em vez de sumir',
+          estAmbiguo.saida.includes('homologacao.banco:') && estAmbiguo.saida.includes('HML_ERP_DB_*'),
+          estAmbiguo.saida
+        )
+      }
     } finally {
       rmSync(projetoEscrita, { recursive: true, force: true })
       delete process.env.AMBIENTE_ACESSOS_DIR
@@ -840,6 +987,7 @@ try {
       delete process.env.AMBIENTE_SUDO_CMD
       delete process.env.AMBIENTE_SSH_CMD
       delete process.env.AMBIENTE_PHP_CMD
+      delete process.env.AMBIENTE_MARIADB_CMD
       delete process.env.FAKE_SUDO_FALHA
       rmSync(fakesDir, { recursive: true, force: true })
     }

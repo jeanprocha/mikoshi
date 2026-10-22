@@ -41,8 +41,8 @@
  * sobem VPN nenhuma — nunca a de outro projeto.
  */
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { lerAmbientes, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita } from './ambientes.bundle.mjs'
@@ -74,6 +74,8 @@ const LEGADO_SNX = new Set(['dkt'])
 const SSH_CMD = process.env.AMBIENTE_SSH_CMD || 'ssh'
 const TAR_CMD = process.env.AMBIENTE_TAR_CMD || 'tar'
 const PHP_CMD = process.env.AMBIENTE_PHP_CMD || 'php'
+/** O cliente do MariaDB/MySQL — o mesmo que o "Testar conexão" da tela usa (a VPS não tem `pdo_mysql`). */
+const MARIADB_CMD = process.env.AMBIENTE_MARIADB_CMD || 'mariadb'
 
 /**
  * Um dublê de teste pode ser um `.mjs`/`.js` (não um executável de verdade,
@@ -342,10 +344,13 @@ export async function estado(pastaProjeto) {
           ? `${nome} (${amb.host}): responde — ${r.stdout.trim()}`
           : `${nome} (${amb.host}): não responde (${(r.stderr || r.stdout).trim().slice(0, 200) || `código ${r.codigo}`})`
       )
-      if (amb.banco) {
-        // TOP é obrigatório desde o endurecimento de 2026-09-07 (guardaSql) —
-        // até este "ping" ao banco precisa satisfazer a guarda.
-        const sqlR = await sqlSemVpn(pastaProjeto, nome, amb, 'SELECT TOP 1 1 AS ok')
+      const fonte = fonteDoBanco(pastaProjeto, nome, amb)
+      if (!fonte.ok && !fonte.ausente) partes.push(`${nome}.banco: ${fonte.motivo}`)
+      if (fonte.ok) {
+        // O limite é obrigatório desde o endurecimento de 2026-09-07 (guardaSql) —
+        // até este "ping" ao banco precisa satisfazer a guarda do dialeto dele.
+        const ping = fonte.dialeto === 'mariadb' ? 'SELECT 1 AS ok LIMIT 1' : 'SELECT TOP 1 1 AS ok'
+        const sqlR = await sqlSemVpn(pastaProjeto, nome, amb, ping)
         partes.push(`${nome}.banco: ${sqlR.ok ? 'responde' : `não responde — ${sqlR.saida}`}`)
       }
     }
@@ -565,6 +570,142 @@ export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, des
 }
 
 /**
+ * O prefixo das variáveis de banco na ficha, pelo nome do ambiente — o mesmo
+ * da tela (mikoshi-web, `servidor/banco.ts`): HML_ homologação, DEV_
+ * desenvolvimento. Produção não tem: lá nunca há consulta SQL direta
+ * (G8.8-AMBIENTE-DKT.md), mesmo que alguém salve um PROD_DB_* na tela.
+ */
+function prefixoDaFicha(nomeAmbiente) {
+  const n = nomeAmbiente.toLowerCase()
+  if (n.includes('prod')) return null
+  if (n.includes('homolog') || n === 'hml') return 'HML_'
+  if (n.startsWith('dev') || n.startsWith('desenv')) return 'DEV_'
+  return null
+}
+
+/** Valor do `segredos.env` da tela: aspa simples no estilo do shell (`variaveis.ts#citar`). */
+function descitar(v) {
+  const t = v.trim()
+  if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) return t.slice(1, -1).replace(/'\\''/g, "'")
+  if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) return t.slice(1, -1)
+  return t
+}
+
+/**
+ * De onde vem o banco de um ambiente, e em que dialeto:
+ *  - `banco.credencial` no ambientes.json: o caminho do DKT (`.env.ambientes`
+ *    na raiz do projeto, SQL Server pelo `consulta.php`);
+ *  - senão, a ficha que a tela grava (Configuração → Base de dados):
+ *    `~/acessos/<apelido>/segredos.env`, `<prefixo>DB_HOST/PORTA/BASE/
+ *    USUARIO/SENHA/TIPO`. Até 2026-10-21 a tela guardava e a Arquiteta não
+ *    via: a consulta dela só conhecia o primeiro caminho.
+ * A senha fica só em memória, até o arquivo de opções 600 do `mariadb`.
+ * `ausente` = não há banco nenhum (o normal em produção); sem ele, a ficha
+ * existe mas está errada, e o motivo diz o quê.
+ */
+export function fonteDoBanco(pastaProjeto, nomeAmbiente, amb) {
+  if (amb.banco) return { ok: true, dialeto: 'sqlserver' }
+  const prefixo = prefixoDaFicha(nomeAmbiente)
+  const semBanco = (extra) => ({
+    ok: false,
+    ausente: true,
+    motivo: `ambiente "${nomeAmbiente}" não tem banco configurado para consulta direta${extra}`
+  })
+  if (!prefixo) return semBanco(' (produção, ou um nome de ambiente sem prefixo de banco: nunca há SQL direto aí)')
+  const apelido = apelidoDe(pastaProjeto)
+  const arquivo = join(ACESSOS, apelido, 'segredos.env')
+  const dica = ` — o Jean configura na mikoshi-web, Configuração → Base de dados, aba ${prefixo === 'HML_' ? 'Homologação' : 'Desenvolvimento'} (${prefixo}DB_*)`
+  if (!existsSync(arquivo)) return semBanco(dica)
+
+  const conjuntos = new Map()
+  for (const linha of readFileSync(arquivo, 'utf8').split(/\r?\n/)) {
+    const m = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(linha.trim())
+    if (!m || !m[1].startsWith(prefixo)) continue
+    const c = /^([A-Z0-9_]*?)DB_(HOST|PORTA|BASE|USUARIO|SENHA|TIPO)$/.exec(m[1])
+    if (!c) continue
+    const g = conjuntos.get(c[1]) ?? {}
+    g[c[2]] = descitar(m[2])
+    conjuntos.set(c[1], g)
+  }
+  const comHost = [...conjuntos.entries()].filter(([, g]) => g.HOST)
+  if (comHost.length === 0) return semBanco(dica)
+  const errado = (motivo) => ({ ok: false, ausente: false, motivo: `o banco de "${nomeAmbiente}" na ficha está incompleto ou errado: ${motivo}` })
+  if (comHost.length > 1) {
+    return errado(`há ${comHost.length} bancos neste ambiente (${comHost.map(([p]) => `${p}DB_*`).join(', ')}) e a ferramenta não sabe qual usar — deixe um só`)
+  }
+  const [prefixoCompleto, g] = comHost[0]
+  const tipo = g.TIPO || 'mariadb'
+  if (tipo !== 'mariadb') return errado(`${prefixoCompleto}DB_TIPO é "${tipo}": pela ficha, só MariaDB/MySQL por enquanto`)
+  if (!/^[A-Za-z0-9.-]{1,253}$/.test(g.HOST)) return errado('o host tem caracteres estranhos')
+  const porta = g.PORTA ? Number(g.PORTA) : 3306
+  if (!Number.isInteger(porta) || porta < 1 || porta > 65535) return errado('a porta não é um número válido')
+  if (!g.BASE || !/^[A-Za-z0-9_$-]{1,64}$/.test(g.BASE)) return errado('falta a base, ou ela tem caracteres estranhos')
+  if (!g.USUARIO) return errado('falta o usuário')
+  if (g.SENHA === undefined) return errado('falta a senha')
+  return {
+    ok: true,
+    dialeto: 'mariadb',
+    credencial: { host: g.HOST, porta, base: g.BASE, usuario: g.USUARIO, senha: g.SENHA }
+  }
+}
+
+/** Um valor no arquivo de opções do cliente MariaDB, entre aspas e escapado (igual à tela). */
+const opcaoMariadb = (v) => `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+
+/** O `-B` do cliente escapa tab, quebra de linha, barra e NUL dentro do valor. */
+function desescaparTsv(v) {
+  return v.replace(/\\(.)/g, (_, c) => (c === 't' ? '\t' : c === 'n' ? '\n' : c === '0' ? '\0' : c))
+}
+
+/** O mesmo teto de linhas do `consulta.php`: o resto vem marcado `truncado`. */
+const LIMITE_LINHAS = 500
+
+/**
+ * A consulta no MariaDB/MySQL, pelo cliente `mariadb` — sem subir VPN (quem
+ * chama já está dentro de `comVpn`).
+ *
+ * A senha vai num arquivo de opções 600 numa pasta temporária 700, apagada no
+ * fim — nunca no argv (apareceria no `ps`) nem na saída. A consulta, que já
+ * passou pela `guardaSql`, roda dentro de `START TRANSACTION READ ONLY`: se
+ * algo escapasse da guarda, o próprio servidor recusa a escrita. Por que
+ * importa: nada garante que o usuário que o Jean pôs na ficha seja só de
+ * leitura.
+ */
+async function consultaMariadb(cred, query) {
+  const pasta = mkdtempSync(join(tmpdir(), 'mikoshi-sql-'))
+  try {
+    const arq = join(pasta, 'cliente.cnf')
+    writeFileSync(
+      arq,
+      `[client]\nhost=${cred.host}\nport=${cred.porta}\nuser=${opcaoMariadb(cred.usuario)}\npassword=${opcaoMariadb(cred.senha)}\nconnect-timeout=10\n`,
+      { mode: 0o600 }
+    )
+    const script = `SET SESSION TRANSACTION READ ONLY; START TRANSACTION READ ONLY; ${query}; ROLLBACK`
+    const r = await execFileP(MARIADB_CMD, [`--defaults-extra-file=${arq}`, '-B', '-e', script, cred.base], {
+      timeout: TIMEOUT_COMANDO_MS
+    })
+    if (r.matou) return { ok: false, saida: `(a consulta não terminou em ${TIMEOUT_COMANDO_MS}ms)`, truncado: false }
+    if (r.codigo !== 0) {
+      const bruto = (r.stderr || r.stdout || `o cliente saiu com ${r.codigo}`).trim()
+      // Defesa em profundidade: o cliente não imprime a senha, mas se um dia imprimir, ela não sai daqui.
+      const limpo = cred.senha ? bruto.split(cred.senha).join('••••') : bruto
+      return { ok: false, saida: `a consulta falhou: ${limpo.slice(0, 1000)}`, truncado: false }
+    }
+    const linhasTsv = r.stdout.split('\n').filter((l) => l !== '')
+    const colunas = (linhasTsv.shift() ?? '').split('\t').map(desescaparTsv)
+    const linhas = linhasTsv.slice(0, LIMITE_LINHAS).map((l) => {
+      const valores = l.split('\t')
+      // O `-B` imprime NULL como o texto NULL: volta a ser null.
+      return Object.fromEntries(colunas.map((c, i) => [c, valores[i] === 'NULL' ? null : desescaparTsv(valores[i] ?? '')]))
+    })
+    const { saida, truncado } = truncarNoFim(JSON.stringify(linhas))
+    return { ok: true, saida, truncado: truncado || linhasTsv.length > LIMITE_LINHAS }
+  } finally {
+    rmSync(pasta, { recursive: true, force: true })
+  }
+}
+
+/**
  * A consulta SQL propriamente dita, via `consulta.php` (que lê
  * `.env.ambientes` sozinho — o segredo nunca passa por este processo nem
  * pelo argv do PHP) — SEM subir/derrubar VPN. Usada por `sql()` (que
@@ -573,18 +714,14 @@ export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, des
  * novo para cada banco seria redundante).
  */
 async function sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query) {
-  if (!amb.banco) {
-    return {
-      ok: false,
-      saida: `ambiente "${nomeAmbiente}" não tem banco configurado para consulta direta (é o caso esperado de produção — G8.8-AMBIENTE-DKT.md)`,
-      truncado: false
-    }
-  }
+  const fonte = fonteDoBanco(pastaProjeto, nomeAmbiente, amb)
+  if (!fonte.ok) return { ok: false, saida: fonte.motivo, truncado: false }
 
-  const guarda = guardaSql(query)
+  const guarda = guardaSql(query, fonte.dialeto)
   if (!guarda.ok) {
     return { ok: false, saida: `recusado: ${guarda.motivo}`, truncado: false }
   }
+  if (fonte.dialeto === 'mariadb') return consultaMariadb(fonte.credencial, query)
 
   const queryB64 = Buffer.from(query, 'utf8').toString('base64')
   const r = await execFileP(PHP_CMD, [CONSULTA_PHP, pastaProjeto, amb.banco.credencial, queryB64], {
@@ -635,16 +772,11 @@ export async function sql(pastaProjeto, nomeAmbiente, query) {
       duracaoMs: agora() - inicio
     }
   }
-  if (!amb.banco) {
-    return {
-      ok: false,
-      saida: `ambiente "${nomeAmbiente}" não tem banco configurado para consulta direta (é o caso esperado de produção — G8.8-AMBIENTE-DKT.md)`,
-      truncado: false,
-      duracaoMs: agora() - inicio
-    }
-  }
+  // A fonte e a guarda decidem ANTES de subir a VPN: consulta recusada nem liga a rede.
+  const fonte = fonteDoBanco(pastaProjeto, nomeAmbiente, amb)
+  if (!fonte.ok) return { ok: false, saida: fonte.motivo, truncado: false, duracaoMs: agora() - inicio }
 
-  const guarda = guardaSql(query)
+  const guarda = guardaSql(query, fonte.dialeto)
   if (!guarda.ok) {
     return { ok: false, saida: `recusado: ${guarda.motivo}`, truncado: false, duracaoMs: agora() - inicio }
   }
