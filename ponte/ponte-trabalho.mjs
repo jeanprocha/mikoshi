@@ -584,11 +584,17 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
   // `permissao-negada-pelo-sdk` (abaixo) dizer QUAL ferramenta foi negada,
   // não só que alguma foi.
   const nomePorToolUseId = new Map()
+  // Instrumentação (2026-10-22): o modelo da sessão, a última frase antes de cada ferramenta (o porquê) e o
+  // instante de início (para a duração no fim).
+  let modeloDaSessao = modeloArg || null
+  let ultimaNarracao = ''
+  const inicioPorToolUseId = new Map()
 
   for await (const msg of queryAtual) {
     if (msg.type === 'system' && msg.subtype === 'init') {
       sessionId = msg.session_id
       sessaoAtual = sessionId
+      modeloDaSessao = msg.model ?? modeloDaSessao
       enviar({ event: 'sessao', sessionId, modelo: msg.model })
     } else if (msg.type === 'assistant') {
       // Custo ao vivo (2026-10-19): o uso de cada mensagem vai para a arquiteta,
@@ -598,6 +604,8 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       if (uso) {
         enviar({
           event: 'uso',
+          modelo: msg.message?.model ?? modeloDaSessao,
+          ...(msg.message?.id ? { idMensagem: msg.message.id } : {}),
           uso: {
             input_tokens: uso.input_tokens ?? 0,
             output_tokens: uso.output_tokens ?? 0,
@@ -607,14 +615,19 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
         })
       }
       for (const bloco of msg.message?.content ?? []) {
-        if (bloco.type === 'text' && bloco.text) enviar({ event: 'texto', texto: bloco.text })
-        else if (bloco.type === 'tool_use') {
+        if (bloco.type === 'text' && bloco.text) {
+          ultimaNarracao = bloco.text
+          enviar({ event: 'texto', texto: bloco.text })
+        } else if (bloco.type === 'tool_use') {
           nomePorToolUseId.set(bloco.id, bloco.name)
+          inicioPorToolUseId.set(bloco.id, Date.now())
           enviar({
             event: 'ferramenta-inicio',
             toolUseId: bloco.id,
             nome: bloco.name,
-            input: bloco.input
+            input: bloco.input,
+            modelo: msg.message?.model ?? modeloDaSessao,
+            ...(ultimaNarracao ? { porque: ultimaNarracao.replace(/\s+/g, ' ').trim().slice(0, 240) } : {})
           })
         }
       }
@@ -627,6 +640,8 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
         const texto = textoDoResultado(bloco.content).trim()
         const nomeDaFerramenta = nomePorToolUseId.get(bloco.tool_use_id) ?? null
         nomePorToolUseId.delete(bloco.tool_use_id)
+        const iniciouEm = inicioPorToolUseId.get(bloco.tool_use_id)
+        inicioPorToolUseId.delete(bloco.tool_use_id)
         // G.25 §12 item 1 — o caso do "teste complexo": depois que o
         // executor abriu ferramenta de harness (§12, `disallowedTools`
         // acima deveria ter barrado ANTES, mas uma sessão retomada de antes
@@ -651,7 +666,8 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
             event: 'ferramenta-fim',
             toolUseId: bloco.tool_use_id,
             saida: texto.slice(0, LIMITE_SAIDA),
-            erro: bloco.is_error === true
+            erro: bloco.is_error === true,
+            ...(iniciouEm ? { ms: Date.now() - iniciouEm } : {})
           })
         }
       }

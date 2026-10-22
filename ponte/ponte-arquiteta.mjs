@@ -179,6 +179,8 @@ export function fecharRecebida(home, slug, resposta, custoUsd = 0) {
     const destino = join(home, 'backlog', slug)
     mkdirSync(join(home, 'backlog'), { recursive: true })
     writeFileSync(arquivo, JSON.stringify(a, null, 2), 'utf8')
+    // A conversa vai junto, como no concluir: sem o sessao.jsonl a atividade no backlog não teria histórico.
+    copiarSessaoParaAtividade(pasta)
     renameSync(pasta, destino)
     a.pasta = destino
     writeFileSync(join(destino, 'atividade.json'), JSON.stringify(a, null, 2), 'utf8')
@@ -1606,6 +1608,11 @@ export async function main({
   // rodando; `usoAcumulado` soma os quatro campos de `usage` de CADA
   // mensagem — não é a mensagem mais recente, é o turno inteiro até agora.
   let modeloDoTurno = null
+  // Instrumentação (2026-10-22): o PORQUÊ de cada ferramenta é a última frase que a Arquiteta disse antes de
+  // chamá-la, e o uso de cada chamada ao modelo vira um evento `uso` — uma vez por mensagem do modelo (o SDK
+  // pode repetir a mesma `message.id` quando divide uma resposta em pedaços).
+  let ultimaNarracao = ''
+  const mensagensComUso = new Set()
   const usoAcumulado = {
     input_tokens: 0,
     output_tokens: 0,
@@ -1831,12 +1838,31 @@ export async function main({
           sessaoAtual = sessionId
           modeloDoTurno = msg.model
           enviar({ event: 'sessao', sessionId, modelo: msg.model })
+          // A atividade viva (a recebida no envio, ou a que esta sessão retoma) marca o começo do registro: a tela
+          // mostra o que acontece desde o primeiro passo, sem esperar o iniciar_atividade (2026-10-22).
+          const vivaNoInicio = modo === 'consulta' ? null : atividadeViva(home, projeto?.apelido)
+          if (vivaNoInicio) enviar({ event: 'atividade', resumo: { projeto: projeto?.apelido, slug: vivaNoInicio.slug, titulo: vivaNoInicio.titulo, estado: vivaNoInicio.estado } })
         } else if (msg.type === 'assistant') {
           // ACUMULA o `usage` de CADA mensagem — não substitui: o SDK manda o
           // uso da chamada de API que gerou ESTA mensagem, não um total corrido,
           // e uma condução de várias idas e voltas faz várias chamadas no mesmo
           // turno (ver `custos.ts` para por que isto precisa existir).
           const uso = msg.message?.usage
+          const idMensagem = msg.message?.id
+          if (uso && (!idMensagem || !mensagensComUso.has(idMensagem))) {
+            if (idMensagem) mensagensComUso.add(idMensagem)
+            const modeloDaMensagem = msg.message?.model ?? modeloDoTurno
+            enviar({
+              event: 'uso',
+              ator: 'arquiteta',
+              modelo: modeloDaMensagem,
+              entrada: uso.input_tokens ?? 0,
+              saida: uso.output_tokens ?? 0,
+              cacheEscrita: uso.cache_creation_input_tokens ?? 0,
+              cacheLeitura: uso.cache_read_input_tokens ?? 0,
+              custoEstimadoUsd: estimarCustoUsd && modeloDaMensagem ? estimarCustoUsd(modeloDaMensagem, uso) : null
+            })
+          }
           if (uso) {
             usoAcumulado.input_tokens += uso.input_tokens ?? 0
             usoAcumulado.output_tokens += uso.output_tokens ?? 0
@@ -1867,6 +1893,7 @@ export async function main({
               const contexto = ferramentaAcompanhante
                 ? { ferramenta: ferramentaAcompanhante.name, input: ferramentaAcompanhante.input }
                 : null
+              ultimaNarracao = bloco.text
               enviar({ event: 'texto', texto: bloco.text, tipo: classificarTexto(bloco.text, contexto) })
             } else if (bloco.type === 'tool_use') {
               // G.27 §6 — guarda nome+instante para o `tool_result`
@@ -1877,7 +1904,10 @@ export async function main({
                 event: 'ferramenta-inicio',
                 toolUseId: bloco.id,
                 nome: bloco.name,
-                input: bloco.input
+                input: bloco.input,
+                ator: 'arquiteta',
+                modelo: msg.message?.model ?? modeloDoTurno,
+                ...(ultimaNarracao ? { porque: ultimaNarracao.replace(/\s+/g, ' ').trim().slice(0, 240) } : {})
               })
             }
           }

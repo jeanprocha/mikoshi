@@ -1043,6 +1043,11 @@ function rodarExecutor(
       ...(extra.revisorFundo ? { revisorFundo: true } : {}),
       ...(extra.observador ? { observador: true } : {})
     }
+    // Instrumentação (2026-10-22): QUEM está agindo em cada evento ecoado, o início desta execução (para a
+    // duração no `fase-fim`) e as mensagens do modelo já contadas no evento `uso`.
+    const ator = extra.observador ? 'observador' : extra.revisorFundo ? 'revisor' : extra.fase ? 'executor' : somenteLeitura ? 'revisor' : 'executor'
+    const inicioDaExecucao = Date.now()
+    const mensagensComUso = new Set<string>()
 
     // O LEITOR DE STDOUT VEM ANTES DA ESCRITA NO STDIN, e a ordem é a regra —
     // não o acaso de quem digitou primeiro (2026-09-05, item 17 de
@@ -1102,6 +1107,23 @@ function rodarExecutor(
         const vivo = CUSTO_AO_VIVO.get(opts)
         vivo?.emCurso.set(idExecucao, estimarCustoUsd(modelo, usoDaExecucao))
         vivo?.atualizar()
+        // Um evento por chamada ao modelo (2026-10-22): é o que permite ver onde o custo foi, passo a passo.
+        const idMensagem = typeof msg.idMensagem === 'string' ? msg.idMensagem : null
+        if (!idMensagem || !mensagensComUso.has(idMensagem)) {
+          if (idMensagem) mensagensComUso.add(idMensagem)
+          const modeloDaMensagem = typeof msg.modelo === 'string' ? msg.modelo : modelo
+          opts.emitir({
+            event: 'uso',
+            ator,
+            modelo: modeloDaMensagem,
+            entrada: Number(u.input_tokens ?? 0),
+            saida: Number(u.output_tokens ?? 0),
+            cacheEscrita: Number(u.cache_creation_input_tokens ?? 0),
+            cacheLeitura: Number(u.cache_read_input_tokens ?? 0),
+            custoEstimadoUsd: estimarCustoUsd(modeloDaMensagem, u),
+            ...extrasEco
+          })
+        }
         return
       }
       if (msg.event === 'turno-fim') {
@@ -1113,7 +1135,7 @@ function rodarExecutor(
         // Deixá-lo passar com o nome original encerraria o `tail` no meio da
         // atividade, que é exatamente o que esta etapa existe para impedir.
         // O observador não é fase: o fim dele não vai ao JSONL.
-        if (!extra.observador) opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco })
+        if (!extra.observador) opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco, ator, modelo, ms: Date.now() - inicioDaExecucao })
         finalizar(() =>
           resolvePromise({
             resultado: String(msg.resultado ?? '(sem resumo)'),
@@ -1124,7 +1146,7 @@ function rodarExecutor(
         return
       }
       extra.aoEvento?.(msg)
-      opts.emitir(Object.keys(extrasEco).length ? { ...msg, ...extrasEco } : msg)
+      opts.emitir({ ...msg, ...extrasEco, ator })
     })
 
     // Só AGORA o pedido, com o leitor de stdout já drenando (ver acima).
@@ -5580,12 +5602,12 @@ ${saida.value.resultado}`
               )
             }
           }
-          opts.emitir({ event: 'ferramenta-inicio', nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}) } })
+          opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}) } })
           let r: Awaited<ReturnType<ObservadorFn>>
           try {
             r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: extrasDoAmbiente })
           } catch (err) {
-            opts.emitir({ event: 'ferramenta-fim', saida: String(err).slice(0, 400), erro: true })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: String(err).slice(0, 400), erro: true })
             return erro(`O observador não respondeu: ${String(err)}. Tente de novo; se repetir, relate ao Jean.`)
           }
           // Conta para a trava do veredito (item 6, `Fase.observacoesNaTentativa`):
@@ -5603,7 +5625,7 @@ ${saida.value.resultado}`
             r.leituras,
             r.custoUsd
           )
-          opts.emitir({ event: 'ferramenta-fim', saida: r.resultado.slice(0, 4000), erro: false })
+          opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: r.resultado.slice(0, 4000), erro: false })
           const resultado = texto(`${r.resultado.trim() || '(o observador não respondeu nada)'}\n\n_(observador ${MODELO_DO_OBSERVADOR}: ${r.leituras.length} leitura(s), US$ ${r.custoUsd.toFixed(2)}${rastro ? `; o cru está em \`${rastro}\`` : ''})_`)
 
           // Situação `arquiteta:consolidacao-pendencia` (item 18): revelada
@@ -5651,6 +5673,8 @@ ${saida.value.resultado}`
         async ({ ambiente, tipo, texto: consultaTexto }) => {
           opts.emitir({
             event: 'ferramenta-inicio',
+            ator: 'arquiteta',
+            detalhe: true,
             nome: 'consultar_ambiente',
             input: { ambiente, tipo, texto: consultaTexto }
           })
@@ -5670,7 +5694,7 @@ ${saida.value.resultado}`
                 : await mod.comando(opts.projeto.pasta, ambiente, consultaTexto)
           } catch (err) {
             const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
-            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
           // Mesma trava do observar_projeto: consultar um ambiente também é
@@ -5678,7 +5702,7 @@ ${saida.value.resultado}`
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.saida}${cauda}`
-          opts.emitir({ event: 'ferramenta-fim', saida: corpo.slice(0, 4000), erro: !r.ok })
+          opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
       ),
@@ -5699,7 +5723,7 @@ ${saida.value.resultado}`
             .describe('Em uma ou duas frases, o que o comando muda e por quê — é o que o Jean lê para decidir.')
         },
         async ({ ambiente, comando: cmd, porque }) => {
-          opts.emitir({ event: 'ferramenta-inicio', nome: 'executar_no_ambiente', input: { ambiente, comando: cmd } })
+          opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'executar_no_ambiente', input: { ambiente, comando: cmd } })
           let mod: {
             avaliarEscrita: (p: string, a: string, c: string) => { ok: boolean; motivo?: string; host?: string; pasta?: string }
             comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
@@ -5708,14 +5732,14 @@ ${saida.value.resultado}`
             mod = await import(CAMINHO_AMBIENTE_MJS)
           } catch (err) {
             const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
-            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
           // A guarda ANTES do Jean: ele nunca recebe para aprovar o que seria recusado depois.
           const previa = mod.avaliarEscrita(opts.projeto.pasta, ambiente, cmd)
           if (!previa.ok) {
             const mensagem = `recusado antes de perguntar ao Jean: ${previa.motivo}`
-            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
           // O ok é por comando e só pelo botão: o texto da resposta de um botão é
@@ -5732,14 +5756,14 @@ ${saida.value.resultado}`
           })
           if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
             const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}`
-            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: false })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: false })
             return texto(mensagem)
           }
           const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd)
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'}\n\n${r.saida}${cauda}`
-          opts.emitir({ event: 'ferramenta-fim', saida: corpo.slice(0, 4000), erro: !r.ok })
+          opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
       ),
@@ -5754,7 +5778,7 @@ ${saida.value.resultado}`
           porque: z.string().min(10).max(400).describe('Em uma ou duas frases, o que é esta pasta e para que vai lá — é o que o Jean lê para decidir.')
         },
         async ({ ambiente, origem, destino, porque }) => {
-          opts.emitir({ event: 'ferramenta-inicio', nome: 'enviar_ao_ambiente', input: { ambiente, origem, destino } })
+          opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'enviar_ao_ambiente', input: { ambiente, origem, destino } })
           let mod: {
             avaliarEnvio: (p: string, a: string, o: string, d: string) => { ok: boolean; motivo?: string; arquivos?: number; bytes?: number }
             enviarParaAmbiente: (p: string, a: string, o: string, d: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
@@ -5763,13 +5787,13 @@ ${saida.value.resultado}`
             mod = await import(CAMINHO_AMBIENTE_MJS)
           } catch (err) {
             const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
-            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
           const previa = mod.avaliarEnvio(opts.projeto.pasta, ambiente, origem, destino)
           if (!previa.ok) {
             const mensagem = `recusado antes de perguntar ao Jean: ${previa.motivo}`
-            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: true })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
           const kb = Math.max(1, Math.round((previa.bytes ?? 0) / 1024))
@@ -5785,13 +5809,13 @@ ${saida.value.resultado}`
           })
           if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
             const mensagem = `O Jean NÃO aprovou; nada foi enviado. O que ele disse: ${resposta.texto}`
-            opts.emitir({ event: 'ferramenta-fim', saida: mensagem, erro: false })
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: false })
             return texto(mensagem)
           }
           const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino)
           atividades.registrarObservacao()
           const corpo = `${r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'}\n\n${r.saida}`
-          opts.emitir({ event: 'ferramenta-fim', saida: corpo.slice(0, 4000), erro: !r.ok })
+          opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
       ),
