@@ -127,6 +127,21 @@ await verificar('montarResumoCompacto: fases aparecem por resultado+teste, revie
   assert(!resumo.includes('estilo/nome.js:12'), 'o texto do achado (não só a contagem por nível) não deveria vazar para o resumo')
 })
 
+// 2026-10-22 (fase 0 da REIN): a atividade de ambiente não tem fase-fim — o juiz via "FASES (0)" e punia a evidência.
+await verificar('montarResumoCompacto: fase de ambiente sem fase-fim aparece com o estado, e as chamadas de ambiente são contadas', () => {
+  const eventosAmbiente = [
+    { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__consultar_ambiente', em: '2026-10-22T01:00:00.000Z' },
+    { event: 'ferramenta-inicio', nome: 'consultar_ambiente', em: '2026-10-22T01:00:00.100Z' },
+    { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__executar_no_ambiente', em: '2026-10-22T01:01:00.000Z' }
+  ]
+  const r = montarResumoCompacto(eventosAmbiente, { titulo: 'x', estado: 'concluida', fases: [{ numero: 1, tipo: 'ambiente', estado: 'ok', instrucao: TEXTO_INSTRUCAO }] })
+  assert(r.includes('fase 1 tipo=ambiente: estado=ok (sem executor, cumprida pela Arquiteta)'), `linha da fase de ambiente errada:\n${r}`)
+  assert(r.includes('FASES (1)'), `a fase de ambiente tem de contar:\n${r}`)
+  assert(r.includes('fasesDeAmbiente=1') && r.includes('chamadasDeAmbiente=2'), `cabeçalho sem a contagem de ambiente (o nome sem prefixo não conta duas vezes):\n${r}`)
+  assert(!r.includes(TEXTO_INSTRUCAO), 'a instrução da fase vazou')
+  assert(montarPrompt(r).includes('Fase tipo=ambiente não tem executor'), 'o prompt não traz a regra da fase de ambiente')
+})
+
 // G.25 §13 rodada 4g item 7 — o defeito medido: dois reviews reais (um de
 // fase com achados, um final que virou síntese) e uma fase acrescentada logo
 // depois de um deles. Antes desta mudança o juiz via "achados=0" nos dois

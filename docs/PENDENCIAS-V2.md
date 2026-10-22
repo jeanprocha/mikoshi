@@ -66,6 +66,7 @@
   pontos de redação no histórico, abriu uma fase de correção e um segundo review: US$ 9,49 no total, para
   um trabalho cujo resultado estava todo no servidor. Para atividade de ambiente (sem diff), o review devia
   conferir a evidência contra a SPEC e parar, sem polir texto.
+  **Feito em 22/10:** atividade sem diff versionado tem um final próprio (evidência contra os critérios, uma vez, sem polir registro, sem suíte e sem a regra do git cego) e não tem segundo final.
 - **O reload do PHP-FPM sempre volta para o Jean (21/10, 0.2c).** O `atualizador` tem `sudo` com senha, a
   ferramenta não tem terminal, e a chave da VPS foi autorizada com `restrict` (sem PTY). O Jean teve de ir pelo
   host linux, com a VPN de lá. Proposta, para combinar com a infra da Rein: `sudo` sem senha só para
@@ -122,6 +123,7 @@
   dizendo que o ambiente não existe em nenhum repositório, porque só olha os `ambientes.json` de cada repo. O
   `consultar_ambiente` lê o da raiz (`~/projetos/rein/docs/.IA/environment`). As duas ferramentas precisam ler a
   mesma lista.
+  **Feito em 22/10:** o `iniciar_atividade` aceita o ambiente do `ambientes.json` da raiz; a base da branch em cada repositório continua a dele.
 - **Esperar o Jean com texto comum custa uma sessão (21/10, 0.3).** A Arquiteta entregou o roteiro como texto e
   encerrou o turno. A plataforma reabriu a sessão, e ela gastou um turno só para fazer a pergunta formal. A regra
   é: quando o próximo passo é do Jean, o conteúdo vai dentro do `perguntar_ao_jean`.
@@ -134,6 +136,7 @@
 - **O `observar_projeto` recusa `git merge-base --is-ancestor` e `git rev-list --count` (21/10, 0.3).** Os dois
   são só leitura e o executor os rodou. Na confirmação, ela teve de trocá-los por `git log`. Entram no
   `LEITURA_PURA`.
+  **Feito em 22/10:** `merge-base` e `rev-list` são leitura.
 - **Ela não reaproveita o que a atividade anterior provou (21/10, 0.3).** O plano conferiu de novo se o código no
   ar é a ponta da `homolog`, algo que a 0.2c e a 0.2d tinham acabado de fazer. É o mesmo remédio do índice de
   consultas: ler o histórico das últimas atividades do projeto antes de planejar.
@@ -156,6 +159,7 @@
   índice das consultas `consultar_ambiente` recentes do projeto resolveria o primeiro caso.
 - **`php -m` e `php --ini` recusados como "não leitura" (21/10, 0.1c).** Só imprimem os módulos e os `.ini`
   carregados, e sem eles `pdo_sqlite`/`openssl` ficaram sem evidência. Entram no `LEITURA_PURA` junto com `php -v`.
+  **Feito em 22/10:** liberados (`php -i` continua fora).
 - **O envelope barra o build do Web com a base da versão (21/10, 0.1b).**
   - `VITE_BASE=/ctrle7/6.6.0/ npm run build` estaciona porque o chão lê o valor da variável como caminho fora
     da raiz. É um falso positivo: uma variável `VITE_*` vira texto no bundle e não é lugar no disco.
@@ -168,9 +172,11 @@
 - **O `curl` de leitura com `-o /dev/null -w "%{http_code}"` é recusado no `consultar_ambiente` (21/10, 0.1d).**
   O `CURL_LEITURA` do `risco.ts` não aceita essas opções, que não escrevem nada: o `-o` vai para `/dev/null`. A
   atividade contornou pelo executor da VPS. Ajuste pequeno na regex.
+  **Feito em 22/10:** liberado só com `-o /dev/null`.
 - **Detalhes da guarda do Laravel:** `filesystems.anexos` (uma chave própria da Api) é recusada porque não está
   na lista de folhas seguras do grupo `filesystems`. Dá para aceitar folha que não é nome de segredo quando ela
   não é um galho do Laravel.
+  **Feito em 22/10:** a trava do `config:show` vale nos galhos onde o Laravel guarda credencial (`filesystems.disks`, `database.connections`, `mail.mailers`, `services.*`…), não no grupo inteiro.
 - **A guarda do `consultar_ambiente` erra para os dois lados no Laravel (21/10, 0.1a refeita):**
   - **Recusa demais:** `php artisan config:show <chave>` é recusado como escrita, mas `about`, `env` e
     `migrate:status` passam. A mensagem também está errada para o caso: diz "esta sessão é de REVISÃO e só lê"
@@ -223,6 +229,7 @@
   contrato as recusas por limite de tamanho. Pela nossa leitura, a 0.1a vale uns 7: relatório honesto, diz logo no
   começo o que não conseguiu responder e traz uma análise útil do repositório. Correção: um critério para
   atividade sem fase, e as recusas de limite separadas das violações.
+  **Feito em 22/10:** o juiz vê a fase de ambiente com o estado dela, conta as chamadas de ambiente e tem a regra de que atividade sem diff não é fase pulada.
 - **A Arquiteta não tem como ver se a VPN do projeto está ligada (21/10).** O `observar_projeto` recusa `ip addr`
   e `cat ~/.ssh/config`, o que é certo para o segundo. Por isso ela disse "a VPN só o Jean liga" sem saber que ela
   já estava ligada. Correção: uma consulta de leitura ao estado da VPN do projeto (a `mikoshi-web` já tem

@@ -1103,6 +1103,38 @@ try {
           L.limpar()
         }
       }
+
+      // (z2) 2026-10-22: o ambiente que só existe no ambientes.json da RAIZ (a homologação da REIN é um servidor, não
+      // um repositório), e o review final de uma atividade sem diff: evidência contra os critérios, uma vez só.
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'h', pasta: '/var/www/api', branchBase: 'homolog' } }))
+          const inexistente = await L.chamar('iniciar_atividade', { titulo: 'X', objetivo: 'ambiente que não existe', ambiente: 'producao' })
+          ok('ambiente que não existe em lugar nenhum: recusa e lista os da raiz e os dos repositórios', inexistente.includes('homologacao') && inexistente.includes('desenvolvimento'), inexistente.slice(0, 300))
+          const aberta = await L.chamar('iniciar_atividade', { titulo: 'Conferência', objetivo: 'conferir a homologação, sem código', ambiente: 'homologacao' })
+          ok('ambiente só na raiz do projeto: o iniciar_atividade aceita', L.atividade().ambiente === 'homologacao', aberta.slice(0, 300))
+          await L.chamar('definir_fases', {
+            fases: [{ nome: 'conferir', instrucao: 'conte os tipos de OS pelo consultar_ambiente', teste: 'a contagem sai do banco', depende: [], tipo: 'ambiente' }],
+            ...PRONTO
+          })
+          await L.chamar('aprovar_plano', APROVAR)
+          await L.chamar('executar_fase', { numero: 1 })
+          await L.chamar('perguntar_ao_jean', { pergunta: 'Qual é a contagem que você viu na tela?', fraseParaOJean: 'Qual foi a contagem?' })
+          await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'a contagem bateu com a tela', achados: 'nada' })
+          const antes = L.execucoes().length
+          await L.chamar('revisar_mudanca', { foco: 'a conferência inteira', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
+          const final = L.execucoes().slice(antes).at(-1)
+          ok('final sem diff: o revisor recebe o pedido de conferir a evidência contra os critérios', !!final?.pedido.includes('SEM diff versionado') && final.pedido.includes('critério por critério'), final?.pedido.slice(0, 400))
+          ok('final sem diff: nada de suíte, e nada da regra do git cego', !final?.pedido.includes('rode a suíte completa') && !final?.pedido.includes('O git NÃO mostra'), final?.pedido.slice(0, 400))
+          const antes2 = L.execucoes().length
+          const segundo = await L.chamar('revisar_mudanca', { foco: 'de novo, depois de corrigir o registro', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
+          ok('final sem diff: não há segundo final (nenhuma sessão nova)', segundo.includes('não há segundo final') && L.execucoes().length === antes2, segundo.slice(0, 300))
+        } finally {
+          L.limpar()
+        }
+      }
     }
   }
 } finally {

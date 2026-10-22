@@ -304,6 +304,18 @@ try {
       ['php artisan route:list --name=api', 'liberar', null],
       ['php artisan migrate:status --path=database/migrations', 'liberar', null],
       ['php artisan about --only=environment', 'liberar', null],
+      // 2026-10-22: leituras que a fase 0 da REIN viu recusadas por engano
+      ['php artisan config:show filesystems.anexos', 'liberar', null],
+      ['php artisan config:show logging.channels.daily.level', 'liberar', null],
+      ['php artisan config:show services.mailgun', 'estacionar', 'folha conhecida'],
+      ['php artisan config:show mail.mailers.smtp', 'estacionar', 'folha conhecida'],
+      ['php -m', 'liberar', null],
+      ['php --ini', 'liberar', null],
+      ['php -i', 'estacionar', null],
+      ['curl -s -o /dev/null -w "%{http_code}" https://homolog.exemplo/up', 'liberar', null],
+      ['curl -s -o /tmp/pagina.html https://homolog.exemplo/up', 'estacionar', null],
+      ['git merge-base --is-ancestor abc123 origin/homolog', 'liberar', null],
+      ['git rev-list --count abc123..origin/homolog', 'liberar', null],
       // a recusa por "não é leitura" diz o papel certo, e não "sessão de REVISÃO"
       ['php artisan migrate', 'estacionar', 'consulta a ambiente compartilhado'],
       ["php artisan tinker --execute=\"echo config('app.env');\"", 'estacionar', null]

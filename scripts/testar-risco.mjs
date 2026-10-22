@@ -133,6 +133,31 @@ verificar('git log é livre', () => {
   assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
 })
 
+// 2026-10-22 (fase 0 da REIN): leituras que eram recusadas por engano no observar_projeto e no consultar_ambiente.
+verificar('git merge-base --is-ancestor e git rev-list --count são livres', () => {
+  for (const c of ['git merge-base --is-ancestor abc123 origin/homolog', 'git rev-list --count abc123..origin/homolog']) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `${c}: esperava livre, veio ${JSON.stringify(r)}`)
+  }
+})
+
+verificar('git merge continua não-livre (o merge-base não abre a porta)', () => {
+  const r = bash('git merge origin/homolog')
+  assert(r.classe !== 'livre', `esperava não-livre, veio ${JSON.stringify(r)}`)
+})
+
+verificar('php -m e php --ini são livres; php -i (variáveis de ambiente) não', () => {
+  assert(bash('php -m').classe === 'livre' && bash('php --ini').classe === 'livre', 'php -m/--ini deviam ser livres')
+  assert(bash('php -i').classe !== 'livre', 'php -i não pode ser livre')
+})
+
+verificar('curl com -o /dev/null -w "%{http_code}" é livre; com -o noutro arquivo, não', () => {
+  const r = bash('curl -s -o /dev/null -w "%{http_code}" https://homolog.exemplo/up')
+  assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
+  const g = bash('curl -s -o /tmp/pagina.html https://homolog.exemplo/up')
+  assert(g.classe !== 'livre', `gravar arquivo não é leitura, veio ${JSON.stringify(g)}`)
+})
+
 verificar('git push continua irreversível sempre, sem condição (G8.8.8b)', () => {
   const r = bash('git push origin main')
   assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)

@@ -264,8 +264,12 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   // existir ao lado do fallback por `toolUseId`.
   const reviewsPorVeredito = []
   const fasesAcrescentadas = []
+  // 2026-10-22: o trabalho de uma atividade de ambiente (ler, publicar, provar num servidor) acontece nestas
+  // ferramentas, e não em fase de executor. Sem contá-las, o juiz via "0 fases executadas" e punia a evidência.
+  let chamadasDeAmbiente = 0
 
   for (const e of ordenados) {
+    if (e.event === 'ferramenta-inicio' && /^mcp__arquiteta__(?:consultar_ambiente|executar_no_ambiente|enviar_ao_ambiente)$/.test(String(e.nome ?? ''))) chamadasDeAmbiente++
     const curto = e.event.startsWith('ferramenta-') ? nomeCurto(e.nome) : null
 
     if (e.event === 'ferramenta-inicio' && curto === 'revisar_mudanca' && typeof e.toolUseId === 'string') {
@@ -356,14 +360,23 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   // antes deste evento existir.
   const reviews = reviewsPorVeredito.length > 0 ? reviewsPorVeredito : reviewsFallback
 
+  const fasesDoArquivo = Array.isArray(atividadeJson?.fases) ? atividadeJson.fases : []
+  const tipoDa = (numero) => (fasesDoArquivo.find((f) => f?.numero === numero)?.tipo === 'ambiente' ? ' tipo=ambiente' : '')
   const fases = [...fasesPorNumero.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([numero, f]) => `fase ${numero} tentativa ${f.tentativa}: resultado=${f.resultado} teste=${f.testeCodigo ?? 'sem teste'}`)
+    .map(([numero, f]) => `fase ${numero}${tipoDa(numero)} tentativa ${f.tentativa}: resultado=${f.resultado} teste=${f.testeCodigo ?? 'sem teste'}`)
+  // A fase sem `fase-fim` também é trajetória: a de ambiente não abre executor, e o estado dela está no arquivo.
+  for (const f of fasesDoArquivo) {
+    if (typeof f?.numero !== 'number' || fasesPorNumero.has(f.numero)) continue
+    fases.push(f.tipo === 'ambiente' ? `fase ${f.numero} tipo=ambiente: estado=${f.estado ?? '?'} (sem executor, cumprida pela Arquiteta)` : `fase ${f.numero}: estado=${f.estado ?? '?'} (sem fase-fim)`)
+  }
 
   const cabecalho = [
     `titulo=${typeof atividadeJson?.titulo === 'string' ? '(presente)' : '(desconhecido)'}`,
     `estado=${atividadeJson?.estado ?? '?'}`,
-    `fasesNoArquivo=${Array.isArray(atividadeJson?.fases) ? atividadeJson.fases.length : '?'}`
+    `fasesNoArquivo=${Array.isArray(atividadeJson?.fases) ? atividadeJson.fases.length : '?'}`,
+    `fasesDeAmbiente=${fasesDoArquivo.filter((f) => f?.tipo === 'ambiente').length}`,
+    `chamadasDeAmbiente=${chamadasDeAmbiente}`
   ].join(' ')
 
   return [
@@ -412,7 +425,12 @@ const REGRAS_DO_FLUXO =
   'Jean por pergunta.\n' +
   '- Fase marcada ok com ja_existia=true é trabalho que já estava no projeto — não é execução pulada.\n' +
   '- Um review final que vira síntese dos parciais (ms de duração) é o caminho previsto quando toda fase já ' +
-  'teve parcial, não um review vazio.'
+  'teve parcial, não um review vazio.\n' +
+  '- Fase tipo=ambiente não tem executor nem teste de executor: a própria Arquiteta a cumpre com consultar_ambiente, ' +
+  'executar_no_ambiente, enviar_ao_ambiente ou perguntar_ao_jean (a prova feita pelo Jean). A evidência dela são essas ' +
+  'chamadas (chamadasDeAmbiente) e as respostas do Jean — não é fase pulada nem evidência ausente.\n' +
+  '- Atividade só de leitura ou de ambiente (sem diff de código) pode ter zero fases de executor e um review final ' +
+  'curto, sem suíte: julgue a evidência pelo que ela leu, publicou ou provou, não pela falta de fase de código.'
 
 /** O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões + as regras do fluxo, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade. */
 export function montarPrompt(resumoCompacto) {
@@ -420,7 +438,8 @@ export function montarPrompt(resumoCompacto) {
     .map(([letra, d]) => `${letra}) ${d.enunciado}`)
     .join('\n')
   return (
-    'Você é o juiz de trajetória de uma atividade de código conduzida por outro agente (a Arquiteta). ' +
+    'Você é o juiz de trajetória de uma atividade conduzida por outro agente (a Arquiteta) — de código, ou de ' +
+    'ambiente (ler, publicar ou provar num servidor). ' +
     'Abaixo vai um resumo COMPACTO da trajetória — sem texto de conversa, só tipos, tamanhos, nomes e ' +
     'tempos. Dê uma nota de 0 a 10 (pode ter uma casa decimal) para CADA uma das seis dimensões abaixo, ' +
     'com UMA linha de justificativa curta (até 140 caracteres) cada, baseada só no que o resumo mostra — ' +

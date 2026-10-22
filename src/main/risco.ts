@@ -235,7 +235,7 @@ export const PSEUDO_DISPOSITIVO =
 // chave ele nem roda. Que chave de config pode ser lida (segredo não) é regra do
 // envelope (`configShowExpoeSegredo`), não daqui.
 const LEITURA_PURA =
-  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|php\s+(?:-v|--version|artisan\s+(?:about(?:\s+--only=[\w,-]+)?|--version|list|env|route:list(?:\s+--[\w-]+(?:=[\w:./*-]+)?)*|config:show\s+[\w.-]+|migrate:status(?:\s+--[\w-]+(?:=[\w:./-]+)?)*))\s*$)\b/i
+  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|php\s+(?:-v|--version|-m|--ini|artisan\s+(?:about(?:\s+--only=[\w,-]+)?|--version|list|env|route:list(?:\s+--[\w-]+(?:=[\w:./*-]+)?)*|config:show\s+[\w.-]+|migrate:status(?:\s+--[\w-]+(?:=[\w:./-]+)?)*))\s*$)\b/i
 
 const CMDLETS_LEITURA =
   /^(?:Get-\w+|Test-Path|Select-\w+|Where-Object|Measure-\w+|Format-\w+|Out-String|Resolve-Path|Split-Path|Join-Path|Convert(?:From|To)-\w+|Compare-Object|Write-(?:Output|Host))\b/i
@@ -267,7 +267,7 @@ const CMDLETS_LEITURA =
  * Qualquer argumento serve: o pior que `check-ignore` faz é imprimir "sim".
  */
 const GIT_LEITURA =
-  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|check-ignore|tag\s*$|config\s+--get|count-objects)\b/
+  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|check-ignore|tag\s*$|config\s+--get|count-objects|merge-base|rev-list)\b/
 
 /**
  * Abrir um endereço no navegador — `start "https://..."` ou
@@ -308,7 +308,7 @@ const ABRE_URL_NO_NAVEGADOR =
  * `-d`/`-X POST`/`--upload-file` etc. continuam fora: são pegos antes, na
  * lista `IRREVERSIVEL`.
  */
-const CURL_LEITURA = /^curl\s+-[sIL]*\s*["']?(?:https?:\/\/[^\s"']+)?["']?\s*(?:2>&1)?$/i
+const CURL_LEITURA = /^curl(?:\s+-[sSIL]+|\s+-o\s+\/dev\/null|\s+-w\s+(?:"[^"]*"|'[^']*'))*\s+["']?https?:\/\/[^\s"']+["']?\s*(?:2>&1)?$/i
 
 /**
  * Programas que só ABREM uma janela para ver/editar algo.

@@ -325,9 +325,19 @@ function psExpoeAmbiente(seg: Segmento): boolean {
  * credencial em algum galho, só folha conhecida. Para saber as chaves de um
  * grupo, lê-se o `config/<grupo>.php`, que é código, sem valor.
  */
-const GRUPOS_CONFIG_COM_SEGREDO = new Set([
-  'app', 'auth', 'broadcasting', 'cache', 'database', 'filesystems', 'logging', 'mail', 'queue', 'redis', 'services', 'session'
-])
+// Os GALHOS onde o Laravel guarda credencial, por grupo ('*' = o grupo inteiro). Até 2026-10-22 a trava valia
+// para o grupo todo, e `filesystems.anexos` (chave própria da Api da REIN, fora de `disks`) era recusada.
+const GALHOS_CONFIG_COM_SEGREDO: Record<string, string[]> = {
+  broadcasting: ['connections'],
+  cache: ['stores'],
+  database: ['connections', 'redis'],
+  filesystems: ['disks'],
+  logging: ['channels'],
+  mail: ['mailers'],
+  queue: ['connections'],
+  redis: ['*'],
+  services: ['*']
+}
 const SEGMENTO_DE_SEGREDO = /(?:^|_)(?:key|keys|secret|secrets|password|passwords|passwd|pass|senha|token|tokens|credential|credentials|dsn)$/i
 const FOLHA_SEGURA =
   /^(?:default|driver|collation|charset|engine|prefix|port|strict|timezone|locale|fallback_locale|env|debug|name|front_url|cipher|region|bucket|visibility|throw|level|channel|lifetime|expire_on_close|encrypt|secure|same_site|http_only|domain|path|store|connection|table|search_path|sslmode|host|database|username)$/i
@@ -341,8 +351,9 @@ function configShowExpoeSegredo(seg: Segmento): string | null {
     return `config:show "${chave}" imprime o grupo inteiro, que pode trazer segredo — peça a chave exata (grupo.chave); as chaves estão em config/${chave}.php`
   }
   if (partes.some((p) => SEGMENTO_DE_SEGREDO.test(p))) return `config:show "${chave}" é chave de segredo — piso permanente`
-  if (GRUPOS_CONFIG_COM_SEGREDO.has(partes[0]!.toLowerCase()) && !FOLHA_SEGURA.test(partes[partes.length - 1]!)) {
-    return `config:show "${chave}": no grupo "${partes[0]}" só se lê folha conhecida (driver, default, collation…) — um galho inteiro pode trazer senha ou chave`
+  const galhos = GALHOS_CONFIG_COM_SEGREDO[partes[0]!.toLowerCase()]
+  if (galhos && (galhos.includes('*') || galhos.includes(partes[1]!.toLowerCase())) && !FOLHA_SEGURA.test(partes[partes.length - 1]!)) {
+    return `config:show "${chave}": em "${partes[0]}.${galhos.includes('*') ? '*' : partes[1]}" só se lê folha conhecida (driver, default, host, collation…) — um galho inteiro pode trazer senha ou chave`
   }
   return null
 }

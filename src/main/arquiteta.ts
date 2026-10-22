@@ -3099,6 +3099,21 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
 }
 
 /**
+ * A atividade não tem diff versionado. O que o git mede manda: zero arquivos
+ * mudados, em todos os repositórios da atividade. Sem medida: num projeto com
+ * vários, nenhum repositório da atividade; numa pasta só, o plano — toda fase
+ * de ambiente ou já existente (ou fase nenhuma). Fase de código sem medida
+ * não é "sem diff": vale a regra cheia do final.
+ */
+function atividadeSemDiff(opts: OpcoesArquiteta, a: Atividade): boolean {
+  const mudou = arquivosDaAtividade(opts, a)
+  if (mudou !== null) return mudou.length === 0
+  // Sem medida num projeto com vários: sem repositório da atividade, não há o que mudou.
+  if (ehMultiRepo(opts.projeto)) return repositoriosDoDiff(opts, a).length === 0
+  return a.fases.every((f) => f.tipo === 'ambiente' || f.origem === 'ja-existia')
+}
+
+/**
  * O ok do Jean para fechar uma atividade que não tem merge (2026-10-22). Antes
  * ela fechava sozinha: na prova da entrada da REIN (0.3) a Arquiteta fechou o
  * C2 e o C8 por ausência no log sem conferir o nível de log, e a devolução que
@@ -3803,8 +3818,23 @@ export function criarFerramentasArquiteta(
                 }
               })
               .filter((x) => x.amb)
-            if (!comAmbiente.length) return erro(`ambiente "${ambiente}" não existe no ambientes.json de nenhum repositório deste projeto`)
-            const convencoes = comAmbiente.filter((x) => x.amb!.convencaoBranch)
+            // O ambiente também pode estar só no ambientes.json da RAIZ do projeto — é o caso da homologação da
+            // REIN, que é um servidor, não um repositório (e é de lá que o consultar_ambiente o lê). A base da
+            // branch em cada repositório continua a dele (`baseDoRepositorio` cai na ficha quando ele não declara).
+            let daRaiz: ReturnType<typeof lerAmbientes>[string] | undefined
+            let nomesDaRaiz: string[] = []
+            try {
+              const raiz = lerAmbientes(opts.projeto.pasta)
+              daRaiz = raiz[ambiente]
+              nomesDaRaiz = Object.keys(raiz)
+            } catch {
+              // sem ambientes.json na raiz: só os dos repositórios valem
+            }
+            if (!comAmbiente.length && !daRaiz) {
+              const dosRepos = [...new Set((opts.projeto.repositorios ?? []).flatMap((r) => { try { return Object.keys(lerAmbientes(r.pasta)) } catch { return [] } }))]
+              return erro(`ambiente "${ambiente}" não existe — nem no ambientes.json da raiz do projeto (${nomesDaRaiz.join(', ') || 'nenhum'}) nem no de algum repositório (${dosRepos.join(', ') || 'nenhum'})`)
+            }
+            const convencoes = [...comAmbiente, ...(daRaiz ? [{ r: { nome: 'raiz do projeto' }, amb: daRaiz }] : [])].filter((x) => x.amb!.convencaoBranch)
             if (convencoes.length && !branch) {
               return erro(
                 `o ambiente "${ambiente}" declara convenção de nome de branch em ${convencoes.map((x) => `${x.r.nome}: "${x.amb!.convencaoBranch}"`).join('; ')} — preencha "branch" seguindo essa convenção e chame de novo.`
@@ -5114,6 +5144,17 @@ ${saida.value.resultado}`
           // cobertura completa); a fase pendente vira uma frase no corpo da
           // síntese (`notaPendentes`, abaixo), não um motivo para abrir
           // sessão Opus.
+          // 2026-10-22 (fase 0 da REIN): atividade SEM diff versionado — só leu, publicou ou provou no servidor. O
+          // final revisava o próprio registro (historico/SPEC, fora do git), dava [bloqueia] de redação, abria
+          // fase de correção e um segundo final: US$ 5 a 9 por um trabalho cujo resultado estava todo no servidor.
+          // Aqui o final confere a evidência contra os critérios UMA vez, e não há segundo.
+          const semDiffNoFinal = tipo === 'final' && atividadeSemDiff(opts, a)
+          if (semDiffNoFinal && atividades.temReviewFinal()) {
+            return texto(
+              'O review final desta atividade já rodou, e ela não tem diff versionado: não há segundo final (ele só repetiria a conferência da mesma evidência). ' +
+                'O que o primeiro apontou e você corrigiu fica no registro; siga para concluir_atividade. Se o Jean pediu outra conferência, faça com as ferramentas de ambiente.'
+            )
+          }
           if (tipo === 'final' && atividades.temReviewFinal()) {
             const estado = revisorDeFundo.estadoDesdeUltimoFinal()
             const forcaRegua = deveForcarSinteseNoTerceiroFinal(
@@ -5276,7 +5317,15 @@ ${saida.value.resultado}`
             ]
             // docs/PLANO-IA-ENXUTA.md (2026-10-19): o checklist da casa roda por fase
             // (revisor de fundo); o final olha a atividade contra a SPEC e o PLAN.
-            if (tipo === 'final') {
+            if (semDiffNoFinal) {
+              partes.push(
+                '',
+                'Este é o review FINAL de uma atividade SEM diff versionado: nada mudou nos repositórios — o trabalho foi ler, publicar ou provar no servidor, ou uma prova com o Jean. ' +
+                  'Confira UMA vez a evidência contra os critérios da SPEC, critério por critério (provado, não provado ou sem evidência): as observações e evidências da pasta da atividade (`observacoes/`, `evidencia-fase*.txt`), e o `historico.md` só como fonte do que foi feito. ' +
+                  'NÃO revise a redação do registro da atividade (SPEC, PLAN, histórico): achado de redação é no máximo [nit], nunca [bloqueia]. ' +
+                  'Critério sem evidência é [corrige] e diz qual evidência falta. Suíte e conferência visual não se aplicam — diga isso no veredito. O relatório é ESTE veredito, nunca um arquivo do repositório.'
+              )
+            } else if (tipo === 'final') {
               // Suíte e conferência visual só quando a atividade mexeu em código
               // (2026-10-19): na atividade que só mudou três README, o final rodou
               // a suíte inteira dos três repositórios. Medido no git, não no que a
@@ -5288,7 +5337,7 @@ ${saida.value.resultado}`
                 : 'rode a suíte completa uma vez; e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
               partes.push('', `Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplique o checklist do code review da casa (\`skills/code-review-*/SKILL.md\`), se houver, sobre o diff da atividade; ${testes}. Os reviews de cada fase só olharam o lado técnico. O relatório é ESTE veredito, nunca um arquivo do repositório.`)
             }
-            if (cegos.length) {
+            if (cegos.length && !semDiffNoFinal) {
               // O FATO, e só ele. A REGRA do que fazer quando o git não mostra
               // mora no contrato (seção situacional, anexada logo abaixo) — até
               // 2026-09-04 ela estava escrita nos dois lugares, e um parágrafo
@@ -5373,7 +5422,7 @@ ${saida.value.resultado}`
               partes.join('\n'),
               // A seção do git cego entra SÓ quando ele está cego — e a
               // condição não é palpite: `cegos` foi medido acima.
-              opts.contratoRevisor + (cegos.length ? anexarSituacional(opts, 'revisor:git-cego') : ''),
+              opts.contratoRevisor + (cegos.length && !semDiffNoFinal ? anexarSituacional(opts, 'revisor:git-cego') : ''),
               modeloEfetivo,
               // Sessão NOVA, sempre — é a coisa toda. Retomar a do executor
               // seria pôr quem escreveu o código para julgá-lo, que é
