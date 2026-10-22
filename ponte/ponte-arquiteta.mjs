@@ -32,7 +32,7 @@
  * executa.
  */
 import { createInterface } from 'readline'
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'fs'
 import { join, sep } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { iniciarHistoriador } from './historiador.mjs'
@@ -152,6 +152,40 @@ export function atividadeViva(home, apelido) {
     }
   }
   return null
+}
+
+/**
+ * O pedido que era só uma pergunta: a plataforma abriu a atividade no envio
+ * (estado `recebida`), a Arquiteta respondeu sem `iniciar_atividade`, e o turno
+ * acabou. A resposta vira o "Resultado" no `historico.md`, a atividade fecha como
+ * concluída e respondida, e a pasta vai para o backlog — o mesmo destino do
+ * `concluir` (src/main/atividades.ts, `arquivarPasta`). Falha em qualquer passo
+ * não derruba a sessão: a atividade fica onde está, visível.
+ */
+export function fecharRecebida(home, slug, resposta, custoUsd = 0) {
+  const pasta = join(home, 'atividades', slug)
+  const arquivo = join(pasta, 'atividade.json')
+  try {
+    const a = JSON.parse(readFileSync(arquivo, 'utf8'))
+    if (a.estado !== 'recebida') return false
+    const agora = new Date()
+    const hora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`
+    appendFileSync(join(pasta, 'historico.md'), `\n## Resultado (${hora})\n\n${String(resposta ?? '').trim() || '(sem texto)'}\n\n_Pedido respondido sem abrir trabalho: a Arquiteta respondeu e a atividade fechou como respondida._\n`, 'utf8')
+    a.estado = 'concluida'
+    a.respondida = true
+    a.concluidaEm = agora.toISOString()
+    a.custoConducaoUsd = (a.custoConducaoUsd ?? 0) + (Number(custoUsd) || 0)
+    a.custoTotalUsd = (a.custoFasesUsd ?? 0) + a.custoConducaoUsd
+    const destino = join(home, 'backlog', slug)
+    mkdirSync(join(home, 'backlog'), { recursive: true })
+    writeFileSync(arquivo, JSON.stringify(a, null, 2), 'utf8')
+    renameSync(pasta, destino)
+    a.pasta = destino
+    writeFileSync(join(destino, 'atividade.json'), JSON.stringify(a, null, 2), 'utf8')
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** O objeto `settings` de `query()` — extraído para o teste seco conferir sem montar toda a sessão (`scripts/testar-poda-arquiteta.mjs`). */
@@ -1960,6 +1994,11 @@ export async function main({
     // para um turno que só devolve texto nunca virar um laço.
     if (!foiInterrompido && modo !== 'consulta' && subtype === 'success' && textosViraramPergunta < MAX_TEXTO_VIRA_PERGUNTA) {
       const viva = atividadeViva(home, projeto?.apelido)
+      // A recebida que ela não assumiu era só uma pergunta: a resposta fecha a atividade (2026-10-22).
+      if (viva?.estado === 'recebida') {
+        if (fecharRecebida(home, viva.slug, resultadoTexto, custoUsd)) enviar({ event: 'atividade-respondida', slug: viva.slug })
+        break
+      }
       if (viva && !existsSync(ARQUIVO_PERGUNTA) && resultadoTexto.trim()) {
         textosViraramPergunta++
         const resposta = await perguntar({

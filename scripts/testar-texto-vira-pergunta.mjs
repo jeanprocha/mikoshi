@@ -109,6 +109,22 @@ try {
   // Sem atividade viva (uma consulta, um pedido respondido de uma vez): nada muda.
   const s = await rodar([{ texto: 'Respondi a pergunta.' }])
   conferir('sem atividade viva, o texto não vira pergunta', s.prompts.length === 1 && !s.eventos.some((e) => e.event === 'pergunta'), JSON.stringify(s.eventos.map((e) => e.event)))
+
+  // A atividade que nasceu no envio (recebida) e que a Arquiteta não assumiu: era só uma pergunta. A resposta
+  // fecha a atividade como respondida e a pasta vai para o backlog — sem virar pergunta ao Jean.
+  rmSync(join(home, 'backlog'), { recursive: true, force: true })
+  writeFileSync(join(pastaAtividade, 'historico.md'), '# Pedido recebido\n\n> quantas decisões existem?\n')
+  gravarAtividade('recebida')
+  const q = await rodar([{ texto: 'Duas decisões em vigor.' }])
+  const arquivada = join(home, 'backlog', 'teste-2026-10-22-prova')
+  const fechada = existsSync(join(arquivada, 'atividade.json')) ? JSON.parse(readFileSync(join(arquivada, 'atividade.json'), 'utf8')) : null
+  conferir('recebida não assumida: o texto NÃO vira pergunta', q.prompts.length === 1 && !q.eventos.some((e) => e.event === 'pergunta'), JSON.stringify(q.eventos.map((e) => e.event)))
+  conferir(
+    'recebida não assumida: fecha como concluída e respondida, no backlog, com a resposta no histórico',
+    fechada?.estado === 'concluida' && fechada.respondida === true && fechada.custoTotalUsd > 0 && fechada.pasta === arquivada && !existsSync(pastaAtividade) && readFileSync(join(arquivada, 'historico.md'), 'utf8').includes('Duas decisões em vigor.'),
+    JSON.stringify(fechada)
+  )
+  conferir('recebida não assumida: um evento diz que ela foi respondida', q.eventos.some((e) => e.event === 'atividade-respondida' && e.slug === 'teste-2026-10-22-prova'))
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

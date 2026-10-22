@@ -285,5 +285,31 @@ console.log('\nCritérios revistos depois da devolução: o cartão do gate segu
   }
 }
 
+// ---------------------------------------------------------------------- a atividade que nasce no envio
+// 2026-10-22: a mikoshi-web grava a atividade `recebida` no instante do envio; a Arquiteta a assume.
+console.log('\nA atividade recebida no envio: o estado orienta, e o iniciar_atividade a assume (mesma pasta)')
+{
+  const lab = laboratorio()
+  try {
+    const slug = 'teste-gate-spec-2026-10-22-confira-a-homologacao'
+    const pasta = join(lab.base, 'atividades', slug)
+    mkdirSync(pasta, { recursive: true })
+    writeFileSync(
+      join(pasta, 'atividade.json'),
+      JSON.stringify({ apelido: 'teste-gate-spec', slug, titulo: 'Confira a homologação', objetivo: 'Confira a homologação por tipo de OS.', estado: 'recebida', fases: [], criadaEm: new Date().toISOString(), custoFasesUsd: 0, pasta })
+    )
+    const estado = await lab.chamar('estado_da_atividade', {})
+    ok('estado_da_atividade numa recebida: mostra o pedido e diz o que fazer', estado.includes('A plataforma abriu') && estado.includes('Confira a homologação por tipo de OS.') && estado.includes('iniciar_atividade'), estado.slice(0, 300))
+    const aberta = await lab.chamar('iniciar_atividade', { titulo: 'Conferência da homologação', objetivo: 'conferir por tipo de OS o que o time precisa' })
+    ok('iniciar_atividade assume a recebida em vez de recusar', aberta.includes('é a que a plataforma criou'), aberta.slice(0, 300))
+    const a = lab.estado()
+    ok('a assumida fica na mesma pasta, com o título dela e em spec, exigindo o ok', a.slug === slug && a.titulo === 'Conferência da homologação' && a.estado === 'spec' && a.exigeOkSpec === true, JSON.stringify(a).slice(0, 300))
+    ok('a SPEC nasce com o objetivo redigido por ela', lab.spec().includes('conferir por tipo de OS'))
+    ok('só uma atividade na pasta de atividades', readdirSync(join(lab.base, 'atividades')).length === 1)
+  } finally {
+    lab.limpar()
+  }
+}
+
 console.log(falhas ? `\n${falhas} falha(s)` : '\ntudo certo')
 process.exit(falhas ? 1 : 0)

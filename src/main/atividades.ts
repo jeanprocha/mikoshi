@@ -254,6 +254,15 @@ export type EstadoAtividade =
    * estado, então a trava continua valendo sem exceção nenhuma.
    */
   | 'registrada'
+  /**
+   * 2026-10-22: a plataforma (mikoshi-web) abriu a atividade no instante em que
+   * o Jean enviou o pedido, antes de a Arquiteta ler qualquer coisa. Conta como
+   * ativa: a pergunta feita antes da SPEC já tem dona, e a tela mostra a
+   * atividade na hora. `iniciar` ASSUME esta (mesma pasta, mesmo slug) em vez de
+   * criar outra; um pedido que era só uma pergunta fecha como respondido
+   * (a ponte cuida disso no fim do turno).
+   */
+  | 'recebida'
   | 'spec'
   | 'aguardando-ok'
   /**
@@ -1082,6 +1091,50 @@ export class AtividadeService {
    * o slug sobrescreveria o `atividade.json` dela — o achado sumiria em
    * silêncio, que é exatamente o que a etapa existe para impedir.
    */
+  /**
+   * A atividade que a plataforma abriu no envio vira a atividade da Arquiteta:
+   * mesma pasta e mesmo slug (a tela já está nela), com o título e o objetivo
+   * que ela redigiu e a SPEC começando agora.
+   */
+  private assumirRecebida(
+    a: Atividade,
+    titulo: string,
+    objetivo: string,
+    ambiente?: string,
+    branchPedida?: string,
+    modo?: 'exec-spec' | 'exec-plan',
+    criterios?: Criterio[]
+  ): { ok: boolean; mensagem: string; atividade?: Atividade } {
+    const pedidoOriginal = a.objetivo
+    const assumida: Atividade = {
+      ...a,
+      titulo,
+      objetivo,
+      estado: 'spec',
+      ...(ambiente ? { ambiente } : {}),
+      ...(branchPedida ? { branchPedida } : {}),
+      ...(modo ? { modo } : { exigeOkSpec: true as const }),
+      ...(criterios && criterios.length > 0 ? { criterios } : {})
+    }
+    mkdirSync(a.pasta, { recursive: true })
+    writeFileSync(
+      join(a.pasta, ARQUIVO_SPEC),
+      `# ${titulo}\n\n> SPEC — o que precisa ser feito e por quê. Complete interrogando antes de planejar.\n\n## Objetivo\n\n${objetivo.trim()}\n`,
+      'utf8'
+    )
+    this.salvar(assumida)
+    this.avisar(assumida)
+    this.marcarNoSession(assumida, true)
+    return {
+      ok: true,
+      mensagem:
+        `atividade "${titulo}" aberta (estado: spec) — é a que a plataforma criou quando o Jean enviou o pedido ("${pedidoOriginal.length > 120 ? pedidoOriginal.slice(0, 120) + "…" : pedidoOriginal}"), mesma pasta: ${a.pasta}` +
+        (assumida.exigeOkSpec ? '. Escreva a SPEC (registrar_atividade) e peça o ok do Jean nela (aprovar_spec) antes de definir_fases' : '') +
+        (ambiente ? `. Ambiente declarado: "${ambiente}"${branchPedida ? `, branch \`${branchPedida}\`` : ''}.` : ''),
+      atividade: assumida
+    }
+  }
+
   private novoSlug(titulo: string): { slug: string; pasta: string } {
     const base = `${this.opts.projeto.apelido}-${hojeISO()}-${slugificar(titulo)}`
     let slug = base
@@ -1128,6 +1181,7 @@ export class AtividadeService {
       }
     }
     const existente = this.obterAtiva()
+    if (existente?.estado === 'recebida') return this.assumirRecebida(existente, titulo, objetivo, ambiente, branchPedida, modo, criterios)
     if (existente) {
       return {
         ok: false,

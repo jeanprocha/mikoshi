@@ -5014,6 +5014,14 @@ ${saida.value.resultado}`
             conducaoUsd === null
               ? `Custo ate agora: US$ ${a.custoFasesUsd.toFixed(2)} (fases)`
               : `Custo ate agora: US$ ${totalUsd.toFixed(2)} — fases US$ ${a.custoFasesUsd.toFixed(2)} + conducao ~US$ ${conducaoUsd.toFixed(2)} (estimada)`
+          // 2026-10-22: a atividade que a plataforma abriu no envio, ainda sem a Arquiteta. Ela decide o que é.
+          if (a.estado === 'recebida') {
+            return texto(
+              `A plataforma abriu a atividade \`${a.slug}\` quando o Jean enviou o pedido — ainda é só o pedido, sem SPEC:\n\n> ${a.objetivo.replace(/\n/g, '\n> ')}\n\n` +
+                'Se é trabalho: iniciar_atividade (com o título e o objetivo que você redigir) ASSUME esta atividade — mesma pasta, e a tela do Jean já está nela. ' +
+                'Se é só uma pergunta: responda e encerre o turno — ela fecha sozinha como respondida. Precisa perguntar algo antes de decidir: perguntar_ao_jean (a pergunta já fica nesta atividade).'
+            )
+          }
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
