@@ -47,7 +47,7 @@ if (!existsSync(BUNDLE)) {
 const { criarFerramentasArquiteta } = await import(pathToFileURL(BUNDLE).href)
 
 const PLANO = {
-  teste_final: 'teste seco: nada a rodar de ponta a ponta',
+  escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'teste seco: nada a rodar de ponta a ponta',
   criterios_aceite: 'teste seco: nenhum resultado a cobrar'
 }
 const fase = (atende) => ({ nome: 'readme', instrucao: 'teste seco: nada a fazer aqui', teste: 'nada a testar, é teste seco', depende: [], atende })
@@ -95,7 +95,7 @@ console.log('\n1) Atividade nova: sem o ok da SPEC não há plano; recusas antes
 {
   const lab = laboratorio({ respostas: [{ texto: 'a rota tem de ser pública: é para o suporte ver sem login', aprovado: false }] })
   try {
-    const aberta = await lab.chamar('iniciar_atividade', { titulo: 'Versão na tela', objetivo: 'mostrar a versão do web e da api nas configurações' })
+    const aberta = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Versão na tela', objetivo: 'mostrar a versão do web e da api nas configurações' })
     ok('iniciar_atividade avisa do gate', aberta.includes('aprovar_spec'), aberta)
     ok('a atividade nasce exigindo o ok', lab.estado().exigeOkSpec === true, JSON.stringify(lab.estado()))
     const semOk = await lab.chamar('definir_fases', { fases: [fase()], ...PLANO })
@@ -152,7 +152,7 @@ console.log('\n4b) D5: mudar os critérios depois do ok reabre o gate')
 {
   const lab = laboratorio()
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Critério muda', objetivo: 'provar que critério novo reabre o ok' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Critério muda', objetivo: 'provar que critério novo reabre o ok' })
     await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(4) })
     await lab.chamar('aprovar_spec', SPEC_OK)
     await lab.chamar('definir_fases', { fases: [fase(['C1', 'C2', 'C3', 'C4'])], ...PLANO })
@@ -175,7 +175,7 @@ console.log('\n5) D1(b): SPEC trivial vai junto no gate do plano')
 {
   const lab = laboratorio()
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Trivial', objetivo: 'trocar um texto do rodapé' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Trivial', objetivo: 'trocar um texto do rodapé' })
     await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(2) })
     const gravado = await lab.chamar('definir_fases', { fases: [fase(['C1', 'C2'])], ...PLANO, spec_trivial: true })
     ok('definir_fases com spec_trivial passa', lab.estado().estado === 'aguardando-ok' && lab.estado().specFundida === true, gravado)
@@ -193,7 +193,7 @@ console.log('\n5) D1(b): SPEC trivial vai junto no gate do plano')
 {
   const lab = laboratorio({ respostas: [{ texto: 'o rodapé é outro, o do painel', aprovado: false }] })
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Trivial devolvida', objetivo: 'trocar um texto do rodapé' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Trivial devolvida', objetivo: 'trocar um texto do rodapé' })
     await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(1) })
     await lab.chamar('definir_fases', { fases: [fase(['C1'])], ...PLANO, spec_trivial: true })
     const devolvido = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada' })
@@ -210,7 +210,7 @@ console.log('\n6) Quem não pede o ok: /exec-spec e atividade de antes do gate; 
 {
   const lab = laboratorio({ modo: 'exec-spec' })
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'SPEC do Jean', objetivo: 'a SPEC veio pronta' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'SPEC do Jean', objetivo: 'a SPEC veio pronta' })
     ok('/exec-spec nasce sem exigir o ok', lab.estado().exigeOkSpec === undefined && lab.estado().modo === 'exec-spec', JSON.stringify(lab.estado()))
     const recusa = await lab.chamar('aprovar_spec', SPEC_OK)
     ok('aprovar_spec explica que a SPEC é dele', recusa.includes('/exec-spec') && lab.perguntas.length === 0, recusa)
@@ -223,7 +223,7 @@ console.log('\n6) Quem não pede o ok: /exec-spec e atividade de antes do gate; 
 {
   const lab = laboratorio()
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Antiga', objetivo: 'atividade criada antes do gate' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Antiga', objetivo: 'atividade criada antes do gate' })
     const arquivo = join(lab.ativa(), 'atividade.json')
     const a = JSON.parse(readFileSync(arquivo, 'utf8'))
     delete a.exigeOkSpec
@@ -239,11 +239,11 @@ console.log('\n6) Quem não pede o ok: /exec-spec e atividade de antes do gate; 
 {
   const lab = laboratorio()
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Origem', objetivo: 'a atividade que gera a registrada' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Origem', objetivo: 'a atividade que gera a registrada' })
     await lab.chamar('registrar_sub_atividade', { titulo: 'Filha registrada', objetivo: 'um achado de outro objetivo', motivo: 'serve a outro objetivo, apareceu no discovery', entrega_o_pedido: false })
     await lab.chamar('cancelar_atividade', { motivo: 'teste seco: abre espaço para assumir a registrada' })
     const slug = readdirSync(join(lab.base, 'atividades')).find((s) => s.includes('filha'))
-    const assumida = await lab.chamar('assumir_atividade', { slug })
+    const assumida = await lab.chamar('assumir_atividade', { slug, tipo: 'desenvolvimento', porte: 'medio' })
     ok('assumir avisa do gate', assumida.includes('aprovar_spec'), assumida)
     ok('a assumida exige o ok', lab.estado().exigeOkSpec === true, JSON.stringify(lab.estado()))
     const plano = await lab.chamar('definir_fases', { fases: [fase()], ...PLANO })
@@ -260,7 +260,7 @@ console.log('\nCritérios revistos depois da devolução: o cartão do gate segu
 {
   const lab = laboratorio({ respostas: [{ texto: 'o C4 tem de listar por etapa, e falta o lado do Suporte', aprovado: false }] })
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Conferência', objetivo: 'conferir a homologação por tipo de OS' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Conferência', objetivo: 'conferir a homologação por tipo de OS' })
     await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(5) })
     await lab.chamar('aprovar_spec', { ...SPEC_OK, fraseParaOJean: 'A SPEC está pronta?' })
     await lab.chamar('registrar_atividade', {
@@ -300,12 +300,43 @@ console.log('\nA atividade recebida no envio: o estado orienta, e o iniciar_ativ
     )
     const estado = await lab.chamar('estado_da_atividade', {})
     ok('estado_da_atividade numa recebida: mostra o pedido e diz o que fazer', estado.includes('A plataforma abriu') && estado.includes('Confira a homologação por tipo de OS.') && estado.includes('iniciar_atividade'), estado.slice(0, 300))
-    const aberta = await lab.chamar('iniciar_atividade', { titulo: 'Conferência da homologação', objetivo: 'conferir por tipo de OS o que o time precisa' })
+    const aberta = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Conferência da homologação', objetivo: 'conferir por tipo de OS o que o time precisa' })
     ok('iniciar_atividade assume a recebida em vez de recusar', aberta.includes('é a que a plataforma criou'), aberta.slice(0, 300))
     const a = lab.estado()
     ok('a assumida fica na mesma pasta, com o título dela e em spec, exigindo o ok', a.slug === slug && a.titulo === 'Conferência da homologação' && a.estado === 'spec' && a.exigeOkSpec === true, JSON.stringify(a).slice(0, 300))
     ok('a SPEC nasce com o objetivo redigido por ela', lab.spec().includes('conferir por tipo de OS'))
     ok('só uma atividade na pasta de atividades', readdirSync(join(lab.base, 'atividades')).length === 1)
+  } finally {
+    lab.limpar()
+  }
+}
+
+console.log('\nNíveis de atividade (2026-10-23): o tipo e o porte decidem o caminho')
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'investigacao', porte: 'medio', titulo: 'Como a rota chama o método', objetivo: 'entender como a rota chama o método do legado' })
+    ok('o tipo e o porte ficam gravados', lab.estado().tipo === 'investigacao' && lab.estado().porte === 'medio', JSON.stringify(lab.estado()).slice(0, 200))
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(5) })
+    const { escopo_de_teste: _sem, ...SEM_ESCOPO } = PLANO
+    const fundida = await lab.chamar('definir_fases', { fases: [fase(['C1', 'C2', 'C3', 'C4', 'C5'])], ...SEM_ESCOPO, spec_trivial: true })
+    ok('investigação: SPEC e plano num ok só, mesmo com 5 critérios e sem escopo de teste', lab.estado().specFundida === true && lab.estado().estado === 'aguardando-ok', fundida)
+    const gate = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'escolhi ler só a api/v1' })
+    ok('investigação: decisão sobre a SPEC vai no cartão, sem recusa', lab.perguntas.at(-1)?.texto.includes('escolhi ler só a api/v1') && !gate.includes('precisa ser "nada"'), gate.slice(0, 200))
+  } finally {
+    lab.limpar()
+  }
+}
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Um rótulo', objetivo: 'trocar um rótulo da tela de clientes' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(4) })
+    const { escopo_de_teste: _sem, ...SEM_ESCOPO } = PLANO
+    const semEscopo = await lab.chamar('definir_fases', { fases: [fase(['C1'])], ...SEM_ESCOPO, spec_trivial: true })
+    ok('desenvolvimento sem escopo de teste recusa', semEscopo.includes('escopo_de_teste'), semEscopo)
+    await lab.chamar('definir_fases', { fases: [fase(['C1'])], ...PLANO, spec_trivial: true })
+    ok('desenvolvimento pequeno: um ok só e o escopo gravado', lab.estado().specFundida === true && lab.estado().escopoDeTeste === PLANO.escopo_de_teste, JSON.stringify(lab.estado()).slice(0, 300))
   } finally {
     lab.limpar()
   }

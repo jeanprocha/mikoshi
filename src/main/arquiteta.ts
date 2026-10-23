@@ -14,6 +14,9 @@ import {
   ehSecaoSpec,
   ehNada,
   MAXIMO_CRITERIOS_SPEC_TRIVIAL,
+  TIPOS_ATIVIDADE,
+  PORTES_ATIVIDADE,
+  gateUnico,
   type Atividade,
   type Criterio,
   type Fase,
@@ -3828,7 +3831,7 @@ export function criarFerramentasArquiteta(
     tools: [
       tool(
         'iniciar_atividade',
-        'Abre uma ATIVIDADE de desenvolvimento neste projeto: cria a pasta, o SPEC.md inicial e o registro de estado. Só uma atividade ativa por projeto — se já houver, recusa e diz qual é. O ciclo que se segue está no seu contrato; aqui é só a abertura. Se o problema foi relatado em HOMOLOGAÇÃO ou PRODUÇÃO, declare "ambiente" — quando o plano for aprovado, a branch da atividade nasce da base daquele ambiente (G.8.8a), em vez de partir de onde o clone estiver.',
+        'Abre uma ATIVIDADE neste projeto: cria a pasta, o SPEC.md inicial e o registro de estado. Declare o TIPO e o PORTE (item 0 do seu contrato): eles decidem o caminho — investigação, verificação e documentação têm SPEC e plano num ok só; desenvolvimento pequeno também; desenvolvimento médio ou grande tem o gate da SPEC à parte. Pergunta ou consulta simples não vira atividade: responda direto. Só uma atividade ativa por projeto — se já houver, recusa e diz qual é. O ciclo que se segue está no seu contrato; aqui é só a abertura. Se o problema foi relatado em HOMOLOGAÇÃO ou PRODUÇÃO, declare "ambiente" — quando o plano for aprovado, a branch da atividade nasce da base daquele ambiente (G.8.8a), em vez de partir de onde o clone estiver.',
         {
           titulo: z
             .string()
@@ -3838,6 +3841,16 @@ export function criarFerramentasArquiteta(
             .string()
             .min(10)
             .describe('O que se busca com isso e por quê — o objetivo, não o como.'),
+          tipo: z
+            .enum(TIPOS_ATIVIDADE as [string, ...string[]])
+            .describe(
+              'investigacao (entender algo e relatar, sem mudar código: discovery, pesquisa, prova descartável); verificacao (conferir, publicar ou testar num ambiente, inclusive a prova de um comportamento); documentacao (o que muda é a base da verdade ou a .IA); desenvolvimento (muda código). Consulta não é tipo: responda direto, sem atividade.'
+            ),
+          porte: z
+            .enum(PORTES_ATIVIDADE as [string, ...string[]])
+            .describe(
+              'pequeno (um arquivo ou dois, sem decisão de desenho), medio (trabalho de verdade, 3 a 5 fases), grande (atravessa o sistema — prefira decompor em várias atividades). Em desenvolvimento, só o pequeno tem SPEC e plano num ok só.'
+            ),
           ambiente: z
             .string()
             .min(1)
@@ -3853,7 +3866,7 @@ export function criarFerramentasArquiteta(
               'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é "mikoshi/<slug>" — isto era um nome fixo da ferramenta, e cada repositório real já tem o padrão dele). Se `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "mikoshi/<slug>" (comportamento de sempre). Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
             )
         },
-        async ({ titulo, objetivo, ambiente, branch }) => {
+        async ({ titulo, objetivo, tipo, porte, ambiente, branch }) => {
           if (ambiente !== undefined && ehMultiRepo(opts.projeto)) {
             // Fase 3 do plano multi-repo: o ambiente vale para os repositórios
             // que o têm; a convenção de nome, a de qualquer um deles.
@@ -3924,7 +3937,11 @@ export function criarFerramentasArquiteta(
             opts.documento?.criterios
           )
           if (!r.ok) return erro(r.mensagem)
+          atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
           let mensagem = r.mensagem
+          mensagem += gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] })
+            ? `\n\nTipo ${tipo}, porte ${porte}: SPEC e plano vão num ok só (definir_fases com spec_trivial: true e aprovar_plano). Fase de teste no fim, no tamanho do tipo.`
+            : `\n\nTipo ${tipo}, porte ${porte}: fluxo completo — aprovar_spec, depois definir_fases (com escopo_de_teste) e aprovar_plano.`
           // G.25 §13 (rodada 4g, item 6) — projeto SEM `branchBase` (o
           // laboratório, ou um ambiente sem a base declarada): não passa
           // pela trava de árvore suja que `aprovar_plano`/`criarBranchDaAtividade`
@@ -4090,15 +4107,21 @@ export function criarFerramentasArquiteta(
             .describe(
               'O que o Jean está aprovando quando aprova este plano: o resultado que precisa ser verdade para a atividade valer como entregue — não repita os testes das fases, diga o que ele vai cobrar depois. "_a definir_", "a combinar" e equivalentes são recusados pelo mesmo motivo do `teste_final`.'
             ),
+          escopo_de_teste: z
+            .string()
+            .optional()
+            .describe(
+              'O que a fase de teste (o review final) vai rodar, e POR QUÊ — obrigatório em desenvolvimento. Os testes da área do produto que a atividade muda (arquivos ou --filter, e o mapa de testes do projeto, se houver) mais a suíte de arquitetura; a suíte inteira só quando a mudança atravessa o sistema, dizendo por quê. O Jean aprova isto junto com o plano, e o review final roda exatamente isto.'
+            ),
           spec_trivial: z
             .boolean()
             .optional()
             .describe(
-              `Só quando a SPEC ainda não tem o ok do Jean e é TRIVIAL: até ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} critérios numerados e nenhuma decisão sua sobre ela (nada que você tenha resolvido sem perguntar). Aí o plano é gravado sem aprovar_spec e a SPEC vai junto no gate do plano — em aprovar_plano, decisoes_da_spec precisa ser "nada". Com mais critérios, recusa. Na dúvida, não use: chame aprovar_spec.`
+              `SPEC e plano num ok só: em atividade de investigação, verificação, documentação ou desenvolvimento pequeno (o tipo declarado em iniciar_atividade), sempre que a SPEC já tem critérios; nas outras, só com até ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} critérios e nenhuma decisão sua sobre a SPEC. O plano é gravado sem aprovar_spec e a SPEC vai junto no gate do plano.`
             )
         },
-        async ({ fases, teste_final, criterios_aceite, spec_trivial }) => {
-          const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial)
+        async ({ fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste }) => {
+          const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -4248,11 +4271,18 @@ export function criarFerramentasArquiteta(
             .min(3)
             .describe(
               'O slug da pasta da atividade registrada, como veio de registrar_sub_atividade.'
-            )
+            ),
+          tipo: z
+            .enum(TIPOS_ATIVIDADE as [string, ...string[]])
+            .describe('O tipo dela, como em iniciar_atividade: decide o caminho.'),
+          porte: z
+            .enum(PORTES_ATIVIDADE as [string, ...string[]])
+            .describe('O porte dela, como em iniciar_atividade.')
         },
-        async ({ slug }) => {
+        async ({ slug, tipo, porte }) => {
           const r = atividades.assumir(slug)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          if (r.ok) atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
+          return r.ok ? texto(`${r.mensagem}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}`) : erro(r.mensagem)
         }
       ),
 
@@ -4358,7 +4388,7 @@ export function criarFerramentasArquiteta(
             .string()
             .optional()
             .describe(
-              'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. Precisa ser "nada" — se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
+              'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. No gate único do tipo (investigação, verificação, documentação, desenvolvimento pequeno), diga o que decidiu — vai no cartão; nos outros casos precisa ser "nada", senão a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
             ),
           fraseParaOJean: campoFraseParaOJean
         },
@@ -4395,13 +4425,13 @@ export function criarFerramentasArquiteta(
           if (a.exigeOkSpec && !a.specAprovadaEm && !fundida) {
             return erro('a SPEC desta atividade está sem o ok do Jean (os critérios mudaram depois do ok, ou o plano não foi gravado com spec_trivial) — chame aprovar_spec e depois aprovar_plano de novo')
           }
-          if (fundida && !ehNada(decisoes_da_spec)) {
+          if (fundida && !gateUnico(a) && !ehNada(decisoes_da_spec)) {
             return erro(
               `o plano foi gravado com spec_trivial, então a SPEC vai junto neste gate — e isso só vale sem decisão sua sobre ela: decisoes_da_spec precisa ser "nada" (veio ${decisoes_da_spec ? `"${decisoes_da_spec.slice(0, 200)}"` : 'vazio'}). Se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.`
             )
           }
           const specJunto = fundida
-            ? `**A SPEC vai junto com o plano** (é trivial: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${a.objetivo.trim()}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}\n\n---\n\n`
+            ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${a.objetivo.trim()}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ? `\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
             : ''
           // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
           // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
@@ -5401,7 +5431,9 @@ ${saida.value.resultado}`
               const soDocs = !!mudou?.length && mudou.every(ehDocumentacao)
               const testes = soDocs
                 ? `NÃO rode a suíte nem a conferência visual: a atividade só mudou documentação (${mudou!.map((c) => `\`${c}\``).join(', ')}), e nenhum teste muda de resultado — no veredito, diga "suíte e conferência visual não se aplicam: só documentação"`
-                : 'rode a suíte completa uma vez (em modo compacto, se o corredor tiver); e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
+                : a.escopoDeTeste
+                  ? `rode o ESCOPO DE TESTE aprovado pelo Jean no plano, e só ele (em modo compacto, se o corredor tiver): ${a.escopoDeTeste} — se ele não cobrir algo que o diff mudou, isso é achado, não motivo para rodar a suíte inteira; e, se o repositório tiver conferência visual e o escopo a incluir, rode-a uma vez`
+                  : 'rode a suíte completa uma vez (em modo compacto, se o corredor tiver); e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
               partes.push('', `Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplique o checklist do code review da casa (\`skills/code-review-*/SKILL.md\`), se houver, sobre o diff da atividade; ${testes}. Os reviews de cada fase só olharam o lado técnico. O relatório é ESTE veredito, nunca um arquivo do repositório.`)
             }
             if (cegos.length && !semDiffNoFinal) {

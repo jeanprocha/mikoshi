@@ -43,12 +43,18 @@ export type Ambiente = {
    * Comandos que ESTE projeto aceita como "rodar os testes" (G23 §2,
    * docs/G23-REVIEW-AVALIADO-E-TESTES.md), além dos corredores comuns que
    * `src/main/comandosDeTeste.ts` já reconhece (`npm test`, `pytest`, etc.).
-   * Aceito por IGUALDADE EXATA do comando normalizado — nunca por prefixo —
+   * Aceito por IGUALDADE EXATA do comando normalizado, ou com argumentos simples no fim quando ele termina num corredor comum (2026-10-22, `argumentosParaCorredor`) —
    * então serve para o comando de teste peculiar de um projeto (ex.: um
    * script próprio que não bate nenhum corredor comum). Opcional: ausente é
    * "nenhum extra", e os corredores comuns continuam valendo do mesmo jeito.
    */
   comandosDeTeste?: string[]
+  /**
+   * O mapa de testes do projeto por área do produto (2026-10-23): "cliente" → "--filter=Cliente", "arquitetura" →
+   * "--testsuite=Arquitetura". A Arquiteta lê no contexto do projeto e escolhe por área o escopo da fase de teste
+   * (`escopo_de_teste` do plano). Opcional.
+   */
+  mapaDeTestes?: Record<string, string>
   /**
    * Como este PROJETO nomeia branch — texto curto, em prosa, para a arquiteta
    * ler (G.8.8a, ajuste do nome fixo `mikoshi/<slug>`). Ex.: "feat/<slug> para
@@ -146,6 +152,15 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     comandosDeTeste = v.comandosDeTeste as string[]
   }
 
+  let mapaDeTestes: Record<string, string> | undefined
+  if (v.mapaDeTestes !== undefined) {
+    const m = v.mapaDeTestes as Record<string, unknown>
+    if (!m || typeof m !== 'object' || Array.isArray(m) || Object.values(m).some((x) => typeof x !== 'string')) {
+      throw new Error(`${caminho}: o ambiente "${nome}".mapaDeTestes precisa ser um objeto área → argumentos (texto)`)
+    }
+    mapaDeTestes = m as Record<string, string>
+  }
+
   let convencaoBranch: string | undefined
   if (v.convencaoBranch !== undefined) {
     if (typeof v.convencaoBranch !== 'string' || !v.convencaoBranch.trim()) {
@@ -172,6 +187,7 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     ...(banco ? { banco } : {}),
     ...(leituraExtra ? { leituraExtra } : {}),
     ...(comandosDeTeste ? { comandosDeTeste } : {}),
+    ...(mapaDeTestes ? { mapaDeTestes } : {}),
     ...(convencaoBranch ? { convencaoBranch } : {}),
     ...(v.escrita === true ? { escrita: true } : {}),
     ...(escritaExtra ? { escritaExtra } : {})

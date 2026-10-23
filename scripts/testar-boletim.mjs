@@ -519,7 +519,7 @@ console.log('\n8. boletim.criterios (G.28 §3 E5 / G.25 §10 item 5) chega até 
 {
   const lab = laboratorioComAviso('criterios')
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Atividade com critérios numerados',
       objetivo: 'Objetivo qualquer, só para o teste, suficientemente longo.'
     })
@@ -538,7 +538,7 @@ console.log('\n8. boletim.criterios (G.28 §3 E5 / G.25 §10 item 5) chega até 
         { nome: 'Fase 2', instrucao: 'faça a coisa 2', teste: 'a coisa 2 está feita', depende: [], atende: ['C2', 'C3'] },
         { nome: 'Fase 3', instrucao: 'faça a coisa 3', teste: 'a coisa 3 está feita', depende: [], atende: ['C4'] }
       ],
-      teste_final: 'teste final com conteúdo suficiente para passar na trava',
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'teste final com conteúdo suficiente para passar na trava',
       criterios_aceite: 'critérios de aceite com conteúdo suficiente para passar na trava'
     })
     await lab.chamar('aprovar_plano', {
@@ -591,10 +591,10 @@ console.log('\n9. marcar_fase idempotente (G.25 §10 item 8) — segunda chamada
 {
   const lab = laboratorioComAviso('idempotente')
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Atividade de teste', objetivo: 'Objetivo qualquer, suficientemente longo para o teste.' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Atividade de teste', objetivo: 'Objetivo qualquer, suficientemente longo para o teste.' })
     await lab.chamar('definir_fases', {
       fases: [{ nome: 'Única fase', instrucao: 'faça a coisa', teste: 'a coisa está feita', depende: [] }],
-      teste_final: 'teste final com conteúdo suficiente para passar na trava',
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'teste final com conteúdo suficiente para passar na trava',
       criterios_aceite: 'critérios de aceite com conteúdo suficiente para passar na trava'
     })
     await lab.chamar('aprovar_plano', {
@@ -634,13 +634,13 @@ console.log('\n10. marcar_fase com ja_existia (G.25 §10 item 9) — origem grav
 {
   const lab = laboratorioComAviso('ja-existia')
   try {
-    await lab.chamar('iniciar_atividade', { titulo: 'Atividade com fase já pronta', objetivo: 'Objetivo qualquer, suficientemente longo para o teste.' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Atividade com fase já pronta', objetivo: 'Objetivo qualquer, suficientemente longo para o teste.' })
     await lab.chamar('definir_fases', {
       fases: [
         { nome: 'Fase nova', instrucao: 'faça a coisa 1', teste: 'a coisa 1 está feita', depende: [] },
         { nome: 'Fase que já existia', instrucao: 'faça a coisa 2', teste: 'a coisa 2 está feita', depende: [] }
       ],
-      teste_final: 'teste final com conteúdo suficiente para passar na trava',
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'teste final com conteúdo suficiente para passar na trava',
       criterios_aceite: 'critérios de aceite com conteúdo suficiente para passar na trava'
     })
     await lab.chamar('aprovar_plano', {
@@ -707,7 +707,7 @@ console.log(
   // não depende de qual camada intercepta antes.
   const lab = laboratorioComAviso('frase-grande')
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Atividade qualquer',
       objetivo: 'Só para exercitar a validação de fraseParaOJean, sem trabalho de verdade.'
     })

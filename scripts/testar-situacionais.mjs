@@ -134,7 +134,7 @@ const fase = (nome, teste, depende = []) => ({
   depende
 })
 const PLANO_PRONTO = {
-  teste_final: 'roda o teste seco inteiro e confere que as quatro seções situacionais chegam na hora certa',
+  escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'roda o teste seco inteiro e confere que as quatro seções situacionais chegam na hora certa',
   criterios_aceite: 'as quatro chaves de item 18 têm consumidor, e nenhuma repete numa atividade só'
 }
 
@@ -248,7 +248,7 @@ async function parteHomolog() {
   {
     const lab = laboratorioGit()
     try {
-      const abertura = await lab.chamar('iniciar_atividade', {
+      const abertura = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
         titulo: 'Corrigir X',
         objetivo: 'consertar um comportamento estranho no cadastro',
         ambiente: 'producao'
@@ -269,7 +269,7 @@ async function parteHomolog() {
   {
     const lab = laboratorio()
     try {
-      const abertura = await lab.chamar('iniciar_atividade', {
+      const abertura = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
         titulo: 'Investigar erro visto em homologação',
         objetivo: 'entender por que o relatório trava em homologação'
       })
@@ -283,7 +283,7 @@ async function parteHomolog() {
   {
     const lab = laboratorio()
     try {
-      const abertura = await lab.chamar('iniciar_atividade', {
+      const abertura = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
         titulo: 'Ajustar layout do formulário',
         objetivo: 'melhorar o espaçamento dos campos do formulário de cadastro'
       })
@@ -309,7 +309,7 @@ async function parteHomolog() {
   {
     const lab = laboratorio()
     try {
-      const abertura = await lab.chamar('iniciar_atividade', {
+      const abertura = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
         titulo: 'Adicionar botão de exportar',
         objetivo: 'exportar a listagem para CSV'
       })
@@ -327,7 +327,7 @@ async function parteParalela() {
   const s = SENTINELA['arquiteta:paralela']
   const lab = laboratorioGit()
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Trabalho com fases independentes',
       objetivo: 'provar a sentinela de paralela sem abrir sessão de modelo'
     })
@@ -373,7 +373,7 @@ async function parteGateRecusa() {
   {
     const lab = laboratorio()
     try {
-      await lab.chamar('iniciar_atividade', { titulo: 'Tarefa simples', objetivo: 'fazer algo direto' })
+      await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Tarefa simples', objetivo: 'fazer algo direto' })
       await lab.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
       const aprovado = await lab.chamar('aprovar_plano', { resumo: 'plano simples, sem nada de especial', decisoes: 'nada' })
       ok('3a. aprovação de primeira não anexa a sentinela', !aprovado.includes(s), aprovado)
@@ -391,7 +391,7 @@ async function parteGateRecusa() {
     ]
     const lab = laboratorio({ perguntar: async () => respostas.shift() })
     try {
-      await lab.chamar('iniciar_atividade', { titulo: 'Tarefa discutida', objetivo: 'algo que o Jean vai questionar' })
+      await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Tarefa discutida', objetivo: 'algo que o Jean vai questionar' })
       await lab.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
 
       const primeiraRecusa = await lab.chamar('aprovar_plano', { resumo: 'plano v1, primeira versão apresentada', decisoes: 'nada' })
@@ -420,7 +420,7 @@ async function parteConsolidacaoPendencia() {
   } else {
     const lab = laboratorioGit()
     try {
-      await lab.chamar('iniciar_atividade', { titulo: 'Checando o git', objetivo: 'só observar o projeto' })
+      await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Checando o git', objetivo: 'só observar o projeto' })
 
       const catQualquer = await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['cat README.md'] })
       ok('4a. um comando que não é git status não anexa nada', !catQualquer.includes(s), catQualquer)
@@ -441,7 +441,7 @@ async function parteConsolidacaoPendencia() {
   } else {
     const lab = laboratorioGit()
     try {
-      await lab.chamar('iniciar_atividade', { titulo: 'Trabalho de verdade', objetivo: 'mudar um arquivo de verdade' })
+      await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Trabalho de verdade', objetivo: 'mudar um arquivo de verdade' })
       writeFileSync(join(lab.pastaProjeto, 'novo.txt'), 'conteúdo novo\n', 'utf8')
       const status = await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
       ok('4b. git status COM saída não anexa a sentinela', !status.includes(s), status)
@@ -458,7 +458,7 @@ async function parteConsolidacaoPendencia() {
   } else {
     const lab = laboratorioGit()
     try {
-      await lab.chamar('iniciar_atividade', { titulo: 'Caminho cego', objetivo: 'checar caminho ignorado pelo git' })
+      await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Caminho cego', objetivo: 'checar caminho ignorado pelo git' })
       mkdirSync(join(lab.pastaProjeto, 'notas'), { recursive: true })
       writeFileSync(join(lab.pastaProjeto, 'notas', 'visivel.txt'), 'isto o git enxerga\n', 'utf8')
       writeFileSync(join(lab.pastaProjeto, '.IA', 'invisivel.txt'), 'isto o git NÃO enxerga (.IA ignorada)\n', 'utf8')
@@ -482,7 +482,7 @@ async function parteConsolidacaoPendencia() {
   {
     const labSemCommit = laboratorioGit()
     try {
-      await labSemCommit.chamar('iniciar_atividade', {
+      await labSemCommit.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
         titulo: 'Corrigir W visto em produção',
         objetivo: 'consertar o que quebrou em produção',
         ambiente: 'producao'
@@ -506,7 +506,7 @@ async function parteConsolidacaoPendencia() {
 
     const labComCommit = laboratorioGit()
     try {
-      await labComCommit.chamar('iniciar_atividade', {
+      await labComCommit.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
         titulo: 'Corrigir V visto em produção',
         objetivo: 'consertar o que quebrou em produção',
         ambiente: 'producao'
@@ -543,7 +543,7 @@ async function parteConsolidacaoPendencia() {
   {
     const labLimpo = laboratorioGit()
     try {
-      await labLimpo.chamar('iniciar_atividade', { titulo: 'Tarefa comum limpa', objetivo: 'trabalho qualquer, sem ambiente' })
+      await labLimpo.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Tarefa comum limpa', objetivo: 'trabalho qualquer, sem ambiente' })
       await labLimpo.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
       await labLimpo.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labLimpo.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
@@ -563,7 +563,7 @@ async function parteConsolidacaoPendencia() {
 
     const labSujo = laboratorioGit()
     try {
-      await labSujo.chamar('iniciar_atividade', { titulo: 'Tarefa comum suja', objetivo: 'trabalho qualquer, sem ambiente' })
+      await labSujo.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Tarefa comum suja', objetivo: 'trabalho qualquer, sem ambiente' })
       await labSujo.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
       await labSujo.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labSujo.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })

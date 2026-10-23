@@ -108,7 +108,7 @@ export function ultimasAtividades(home: string, apelido: string, fs: Fs): Ativid
  * `CLAUDE.md`, sem decisão e sem histórico): o prompt fica igual ao de antes.
  */
 export function blocoContextoDoProjeto(
-  projeto: { apelido?: string; pasta?: string } | null | undefined,
+  projeto: { apelido?: string; pasta?: string; repositorios?: { nome: string; pasta: string }[] } | null | undefined,
   home: string,
   fs: Fs
 ): string {
@@ -144,5 +144,40 @@ export function blocoContextoDoProjeto(
     )
   }
 
+  const mapas = mapasDeTeste(projeto, fs)
+  if (mapas.length) {
+    partes.push(
+      `### O mapa de testes do projeto (por área do produto)\n\nUse para escolher o \`escopo_de_teste\` do plano: os argumentos vão no fim do comando de teste do repositório. A suíte inteira só quando a mudança atravessa o sistema.\n\n${mapas.join('\n')}`
+    )
+  }
+
   return partes.length ? `\n\n## Contexto do projeto ${projeto.apelido}\n\n${partes.join('\n\n')}` : ''
+}
+
+/**
+ * O `mapaDeTestes` (2026-10-23) dos `ambientes.json` da raiz e de cada repositório, em linhas
+ * "- repositório (ambiente) · área: argumentos". Lido cru, sem a validação de `ambientes.ts`: aqui é só para
+ * mostrar, e um arquivo com defeito não pode derrubar o contexto.
+ */
+function mapasDeTeste(projeto: { pasta?: string; repositorios?: { nome: string; pasta: string }[] }, fs: Fs): string[] {
+  const pastas = [{ nome: 'raiz', pasta: projeto.pasta ?? '' }, ...(projeto.repositorios ?? [])].filter((p) => p.pasta)
+  const linhas: string[] = []
+  for (const p of pastas) {
+    for (const rel of ['docs/.IA/environment/ambientes.json', '.IA/environment/ambientes.json']) {
+      const arq = join(p.pasta, rel)
+      if (!fs.existsSync(arq)) continue
+      try {
+        const ambientes = JSON.parse(fs.readFileSync(arq, 'utf8')) as Record<string, { mapaDeTestes?: Record<string, unknown> }>
+        for (const [amb, v] of Object.entries(ambientes)) {
+          for (const [area, args] of Object.entries(v?.mapaDeTestes ?? {})) {
+            if (typeof args === 'string') linhas.push(`- ${p.nome} (${amb}) · ${area}: \`${args}\``)
+          }
+        }
+      } catch {
+        // arquivo com defeito: fica de fora do contexto
+      }
+      break
+    }
+  }
+  return linhas
 }

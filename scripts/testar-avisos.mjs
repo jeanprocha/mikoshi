@@ -290,7 +290,7 @@ async function parteConclusao() {
   const chamar = comSpecAprovada(base, async (nome, args) =>
     (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
 
-  await chamar('iniciar_atividade', {
+  await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
     titulo: 'Aviso de conclusão',
     objetivo: 'provar que concluir escreve o aviso durável'
   })
@@ -305,7 +305,7 @@ async function parteConclusao() {
     ],
     // Obrigatórios desde 2026-09-08 — o plano não nasce mais sem um "pronto"
     // da atividade inteira (definirFases recusa vazio e recusa marcador).
-    teste_final: 'o aviso durável aparece no disco depois de concluir_atividade',
+    escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'o aviso durável aparece no disco depois de concluir_atividade',
     criterios_aceite: 'o canal de aviso entrega uma vez só e não reescreve o arquivo'
   })
   await chamar('aprovar_plano', {
@@ -380,7 +380,7 @@ async function parteAvisoNaoCortaNoMeioDaPalavra() {
   const chamar = comSpecAprovada(base, async (nome, args) =>
     (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
 
-  await chamar('iniciar_atividade', {
+  await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
     titulo: 'Aviso sem corte no meio',
     objetivo: 'provar que o aviso longo corta em fronteira de frase, marcado com …'
   })
@@ -388,7 +388,7 @@ async function parteAvisoNaoCortaNoMeioDaPalavra() {
     fases: [
       { nome: 'a única fase', instrucao: 'não faz nada, é teste seco', teste: 'nada a testar', depende: [] }
     ],
-    teste_final: 'o texto do aviso não corta no meio da palavra',
+    escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'o texto do aviso não corta no meio da palavra',
     criterios_aceite: 'texto curto sai inteiro; texto longo corta em fronteira de frase, com …'
   })
   await chamar('aprovar_plano', { resumo: 'uma fase só, teste seco', decisoes: 'nada' })
@@ -478,13 +478,13 @@ async function parteFiacaoDoLogPorAtividade() {
   const chamar = comSpecAprovada(base, async (nome, args) =>
     (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
 
-  await chamar('iniciar_atividade', {
+  await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
     titulo: 'Fiação do log por atividade',
     objetivo: 'provar que a cópia do jsonl é chamada antes do arquivamento'
   })
   await chamar('definir_fases', {
     fases: [{ nome: 'única', instrucao: 'nada, é teste seco', teste: 'nada', depende: [] }],
-    teste_final: 'a fiação chama copiarSessaoParaAtividade antes de mover a pasta',
+    escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'a fiação chama copiarSessaoParaAtividade antes de mover a pasta',
     criterios_aceite: 'a pasta recebida ainda existe em atividades/ no momento da chamada'
   })
   await chamar('aprovar_plano', { resumo: 'uma fase só, teste seco', decisoes: 'nada' })

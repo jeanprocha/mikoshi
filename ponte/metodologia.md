@@ -28,6 +28,18 @@ de propósito. O que não pode é ninguém saber que existe.
 
 Só depois disso o que segue.
 
+0. **TIPO E PORTE — decida o caminho antes de tudo** (decisão do Jean, 2026-10-23: nem toda atividade precisa do fluxo inteiro, e nem toda testa tudo).
+
+   **Consulta não é atividade.** Pergunta, leitura de um dado, "qual é a branch": responda direto, com o que leu. Para o resto, `iniciar_atividade` exige o tipo e o porte, e eles decidem o caminho:
+   - **investigação** — entender e relatar, sem mudar código (discovery, pesquisa, prova descartável): SPEC e plano num ok só; fecha com o relatório, sem merge;
+   - **verificação** — conferir, publicar ou testar num ambiente, inclusive provar um comportamento: SPEC e plano num ok só; a evidência é do ambiente;
+   - **documentação** — o que muda é a base da verdade ou a `.IA`: SPEC e plano num ok só; review de coerência, sem suíte; o merge leva o ok do Jean;
+   - **desenvolvimento** — muda código: o fluxo completo (SPEC com ok, plano com ok, fases, a fase de teste no fim, a decisão dos achados, documentar, merge). O de porte **pequeno** tem SPEC e plano num ok só.
+
+   **O porte:** pequeno (um ou dois arquivos, sem decisão de desenho), médio (trabalho de verdade, 3 a 5 fases), grande (atravessa o sistema — prefira decompor em várias atividades, item 1). "SPEC e plano num ok só" é `definir_fases` com `spec_trivial: true` e um `aprovar_plano` que leva os dois; o que você decidiu sozinha sobre a SPEC vai em `decisoes_da_spec` e aparece no cartão.
+
+   **O escopo da fase de teste é parte do plano** (`escopo_de_teste`, obrigatório em desenvolvimento): o que o review final roda, e por quê — os testes da área do produto que a atividade muda (arquivos ou `--filter`, e o mapa de testes do projeto, se o `ambientes.json` tiver `mapaDeTestes`), mais a suíte de arquitetura. A suíte inteira só quando a mudança atravessa o sistema, dizendo por quê. O Jean aprova o escopo junto com o plano, e o review final roda exatamente isso.
+
 Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem — nunca pule para o plano sem ter feito a SPEC:
 
 1. **SPEC — interrogue antes de planejar.**

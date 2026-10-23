@@ -201,13 +201,13 @@ const fase = (nome, teste) => ({
 // Reaproveitado pelas partes que não estão testando ESTE campo, para não
 // repetir o mesmo texto em sete lugares.
 const PLANO_PRONTO = {
-  teste_final: 'roda o teste seco inteiro e confere que nenhuma trava foi burlada',
+  escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'roda o teste seco inteiro e confere que nenhuma trava foi burlada',
   criterios_aceite: 'as duas travas do ciclo seguem valendo depois da mudança'
 }
 
 /** Abre e aprova um plano com as fases dadas — o ponto de partida das duas travas. */
 async function atividadeExecutando(lab, fases) {
-  await lab.chamar('iniciar_atividade', {
+  await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
     titulo: 'Travas do ciclo',
     objetivo: 'provar as duas travas sem abrir sessão de modelo'
   })
@@ -382,7 +382,7 @@ async function parteAmbienteCriaBranch() {
   console.log('\n5) aprovar_plano com ambiente "producao" cria a branch a partir de origin/master (Fase 6 do G.8.8a)')
   const lab = laboratorioGit()
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Corrigir X visto em produção',
       objetivo: 'consertar o que quebrou em produção',
       ambiente: 'producao'
@@ -410,7 +410,7 @@ async function parteArvoreSujaRecusa() {
   const lab = laboratorioGit()
   try {
     writeFileSync(join(lab.pastaProjeto, 'sujeira.txt'), 'não commitado\n', 'utf8')
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Corrigir Y visto em homologação',
       objetivo: 'consertar o que quebrou em homologação',
       ambiente: 'homologacao'
@@ -431,7 +431,7 @@ async function parteSemAmbienteNaoMexeEmBranch() {
   console.log('\n7) sem ambiente, aprovar_plano não mexe em branch nenhuma (comportamento de sempre, deliberado)')
   const lab = laboratorioGit()
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Tarefa comum, sem DKT nenhum',
       objetivo: 'trabalho qualquer, sem ligação com ambiente'
     })
@@ -450,7 +450,7 @@ async function parteAmbienteInvalidoRecusaNaAbertura() {
   console.log('\n8) iniciar_atividade recusa ambiente que não existe em ambientes.json')
   const lab = laboratorioGit()
   try {
-    const recusa = await lab.chamar('iniciar_atividade', {
+    const recusa = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Atividade com ambiente errado',
       objetivo: 'testar a validação do nome do ambiente',
       ambiente: 'inexistente'
@@ -469,7 +469,7 @@ async function parteBranchInformadaEUsadaTalQual() {
   console.log('\n9) branch informada em iniciar_atividade é usada tal e qual na criação (ajuste pós-Fase 6)')
   const lab = laboratorioGit()
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Editar cliente',
       objetivo: 'corrigir a edição de cliente',
       ambiente: 'producao',
@@ -492,7 +492,7 @@ async function parteConvencaoSemBranchRecusaNaAbertura() {
     producao: { convencaoBranch: 'feat/<slug> para funcionalidade, fix/<slug> para correção, slug em kebab-case' }
   })
   try {
-    const recusa = await lab.chamar('iniciar_atividade', {
+    const recusa = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Corrigir X visto em produção',
       objetivo: 'consertar o que quebrou em produção',
       ambiente: 'producao'
@@ -514,7 +514,7 @@ async function parteConvencaoSemBranchRecusaNaAprovacaoTambem() {
   try {
     // Abre normalmente — a convenção ainda não existe em ambientes.json neste
     // instante, então iniciar_atividade não tinha como recusar.
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Corrigir X visto em produção',
       objetivo: 'consertar o que quebrou em produção',
       ambiente: 'producao'
@@ -545,7 +545,7 @@ async function parteSemConvencaoMantemMikoshi() {
   console.log('\n12) ambiente sem convencaoBranch mantém mikoshi/<slug> mesmo com o campo novo existindo no schema')
   const lab = laboratorioGit()
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Corrigir Z visto em homologação',
       objetivo: 'consertar o que quebrou em homologação',
       ambiente: 'homologacao'
@@ -565,21 +565,21 @@ async function parteNomeDeBranchInvalidoRecusado() {
   console.log('\n13) nome de branch inválido é recusado (entrada que vai direto num git checkout -B)')
   const lab = laboratorioGit()
   try {
-    const comEspaco = await lab.chamar('iniciar_atividade', {
+    const comEspaco = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Nome ruim 1',
       objetivo: 'testar validação de nome de branch',
       branch: 'feat/tem espaco'
     })
     ok('recusa nome com espaço', comEspaco.includes('inválida'), comEspaco)
 
-    const comPontoPonto = await lab.chamar('iniciar_atividade', {
+    const comPontoPonto = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Nome ruim 2',
       objetivo: 'testar validação de nome de branch',
       branch: 'feat/..oculto'
     })
     ok('recusa nome com ".."', comPontoPonto.includes('inválida'), comPontoPonto)
 
-    const comecaComBarra = await lab.chamar('iniciar_atividade', {
+    const comecaComBarra = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Nome ruim 3',
       objetivo: 'testar validação de nome de branch',
       branch: '/feat/x'
@@ -683,21 +683,21 @@ async function parteTesteFinalObrigatorio() {
   console.log('\n7) definir_fases exige teste_final e criterios_aceite, e recusa marcador de indefinição')
   const lab = laboratorio()
   try {
-    await lab.chamar('iniciar_atividade', {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
       titulo: 'Pronto da atividade',
       objetivo: 'provar que o plano não nasce mais com _a definir_'
     })
 
     const semNada = await lab.chamar('definir_fases', {
       fases: [fase('a única', 'nada a testar, é teste seco')],
-      teste_final: '',
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: '',
       criterios_aceite: ''
     })
     ok('vazio é recusado, dizendo por quê', /teste final.*não pode ficar|corte do trabalho não acabou/i.test(semNada), semNada.slice(0, 300))
 
     const comMarcador = await lab.chamar('definir_fases', {
       fases: [fase('a única', 'nada a testar, é teste seco')],
-      teste_final: '_a definir_',
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: '_a definir_',
       criterios_aceite: 'critério de verdade, escrito por extenso, sem marcador'
     })
     ok(
@@ -708,7 +708,7 @@ async function parteTesteFinalObrigatorio() {
 
     const soCriterios = await lab.chamar('definir_fases', {
       fases: [fase('a única', 'nada a testar, é teste seco')],
-      teste_final: 'roda o comando X e confere a saída Y',
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'roda o comando X e confere a saída Y',
       criterios_aceite: 'a combinar'
     })
     ok(
@@ -721,7 +721,7 @@ async function parteTesteFinalObrigatorio() {
     const criterios = 'o Jean consegue repetir o fluxo descrito na SPEC sem erro'
     const passou = await lab.chamar('definir_fases', {
       fases: [fase('a única', 'nada a testar, é teste seco')],
-      teste_final: testeFinal,
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: testeFinal,
       criterios_aceite: criterios
     })
     ok('com os dois preenchidos de verdade, o plano é gravado', /plano.*gravado/.test(passou), passou.slice(0, 200))

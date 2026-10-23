@@ -168,10 +168,10 @@ try {
     const atividadeEm = (estado) => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'atividade.json'), 'utf8')).estado === estado
     // Os comandos de teste rodam por /bin/sh (como na VPS): no Windows, só o que não depende disso.
     const temSh = process.platform !== 'win32'
-    const PRONTO = { teste_final: 'as duas fases rodaram cada uma no seu repositório', criterios_aceite: 'nada de comando git na pasta do projeto' }
+    const PRONTO = { escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'as duas fases rodaram cada uma no seu repositório', criterios_aceite: 'nada de comando git na pasta do projeto' }
     const fase = (nome, repositorio, teste = 'nada a testar, é teste seco') => ({ nome, instrucao: `teste seco: ${nome}`, teste, depende: [], ...(repositorio !== undefined ? { repositorio } : {}) })
     try {
-      await chamar('iniciar_atividade', { titulo: 'Duas pontas', objetivo: 'provar a fase 2 sem modelo' })
+      await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Duas pontas', objetivo: 'provar a fase 2 sem modelo' })
       const semRepo = await chamar('definir_fases', { fases: [fase('sem repo')], ...PRONTO })
       ok('definir_fases: fase sem repositório é recusada', semRepo.includes('diga em qual'), semRepo)
       const repoErrado = await chamar('definir_fases', { fases: [fase('errado', 'mobile')], ...PRONTO })
@@ -211,7 +211,7 @@ try {
     try {
       const s = criarFerramentasArquiteta({ home: um, base: um, projeto: { apelido: 'um', pasta: um }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: '', aprovado: true }), avisar: () => {} })
       const c = comSpecAprovada(um, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
-      await c('iniciar_atividade', { titulo: 'Uma pasta', objetivo: 'o caminho de sempre' })
+      await c('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Uma pasta', objetivo: 'o caminho de sempre' })
       const r = await c('definir_fases', { fases: [fase('com repo', 'api')], ...PRONTO })
       ok('projeto de uma pasta só: "repositorio" é recusado', r.includes('tem uma pasta só'), r)
       const r2 = await c('definir_fases', { fases: [fase('sem repo')], ...PRONTO })
@@ -296,7 +296,7 @@ try {
           : []
       return { lab, proj, g, perguntas, R, chamar, branch, temBranch, atividade, execucoes, limpar: () => rmSync(lab, { recursive: true, force: true }) }
     }
-    const PRONTO = { teste_final: 'cada fase rodou no seu repositório e na branch da atividade', criterios_aceite: 'nenhum repositório ficou pela metade' }
+    const PRONTO = { escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'cada fase rodou no seu repositório e na branch da atividade', criterios_aceite: 'nenhum repositório ficou pela metade' }
     const fase = (nome, repositorio) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'nada a testar, é teste seco', depende: [], repositorio })
     const APROVAR = { resumo: 'duas fases de teste seco, uma em cada repositório', decisoes: 'nenhuma decisão: é teste seco' }
 
@@ -304,7 +304,7 @@ try {
     {
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Duas pontas', objetivo: 'branch em cada repositório', ambiente: 'desenvolvimento', branch: 'feat/duas-pontas' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Duas pontas', objetivo: 'branch em cada repositório', ambiente: 'desenvolvimento', branch: 'feat/duas-pontas' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web'), fase('lendo o ref', 'ref')], ...PRONTO })
         const r = await L.chamar('aprovar_plano', APROVAR)
         ok('aprovar: api e web na branch da atividade', L.branch('api') === 'feat/duas-pontas' && L.branch('web') === 'feat/duas-pontas', r)
@@ -319,7 +319,7 @@ try {
     {
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Suja', objetivo: 'árvore suja no web', branch: 'feat/suja' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Suja', objetivo: 'árvore suja no web', branch: 'feat/suja' })
         writeFileSync(join(L.proj, 'web', 'README.md'), '# mexido\n')
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
         const r = await L.chamar('aprovar_plano', APROVAR)
@@ -333,7 +333,7 @@ try {
     {
       const L = montar({ web: 'v1' })
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Volta', objetivo: 'o web falha no checkout', ambiente: 'desenvolvimento', branch: 'feat/volta' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Volta', objetivo: 'o web falha no checkout', ambiente: 'desenvolvimento', branch: 'feat/volta' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
         const r = await L.chamar('aprovar_plano', APROVAR)
         ok('falha no segundo: recusa citando o web', r.startsWith('web:') || r.includes('web: não consegui criar'), r)
@@ -347,7 +347,7 @@ try {
     {
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Depois', objetivo: 'o web entra depois', branch: 'feat/depois' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Depois', objetivo: 'o web entra depois', branch: 'feat/depois' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         ok('só a api tocada no ok: o web segue em homolog', L.branch('api') === 'feat/depois' && L.branch('web') === 'homolog')
@@ -369,7 +369,7 @@ try {
         return cond()
       }
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Revisão', objetivo: 'diff e revisão em cada repositório', branch: 'feat/revisao' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Revisão', objetivo: 'diff e revisão em cada repositório', branch: 'feat/revisao' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         // O mesmo arquivo nos dois repositórios: o diff não pode colidir.
@@ -396,7 +396,7 @@ try {
         ok('revisar_mudanca final: manda olhar cada repositório com git -C', !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'api')} status --short`) && !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'web')} diff`))
         ok('revisar_mudanca final: os testes de cada repositório, de dentro dele', !!revFinal?.pedido.includes(`cd ${join(L.proj, 'api')}`) && !!revFinal?.pedido.includes('`node conferir.mjs`'))
         ok('revisar_mudanca final: caminho fora de qualquer repositório é "git cego"', !!revFinal?.pedido.includes('`mobile/x.ts`') && !!revFinal?.pedido.includes('O git NÃO mostra'))
-        ok('revisar_mudanca final: com código na atividade (api/novo.ts), roda a suíte e a conferência visual', !!revFinal?.pedido.includes('rode a suíte completa uma vez') && !revFinal?.pedido.includes('NÃO rode a suíte'))
+        ok('revisar_mudanca final: com código na atividade (api/novo.ts), roda o escopo de teste aprovado no plano', !!revFinal?.pedido.includes('ESCOPO DE TESTE aprovado') && !!revFinal?.pedido.includes('os testes da área que muda') && !revFinal?.pedido.includes('NÃO rode a suíte'))
         const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })
         ok('revisar_mudanca: repositório inexistente é recusado', errado.includes('"mobile" não existe'), errado.slice(0, 200))
 
@@ -433,7 +433,7 @@ try {
         }
       }
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Fim', objetivo: 'consolidar e concluir em cada repositório', branch: 'feat/fim' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Fim', objetivo: 'consolidar e concluir em cada repositório', branch: 'feat/fim' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
@@ -520,7 +520,7 @@ try {
       // O executor recebe as regras; a fase no repositório só leitura roda só lendo.
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Regras', objetivo: 'o envelope recebe as regras', branch: 'feat/regras' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Regras', objetivo: 'o envelope recebe as regras', branch: 'feat/regras' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('lendo o ref', 'ref')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
@@ -601,7 +601,7 @@ try {
 
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Documentar', objetivo: 'a .IA só muda na fase de documentação', branch: 'feat/doc' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Documentar', objetivo: 'a .IA só muda na fase de documentação', branch: 'feat/doc' })
         await L.chamar('definir_fases', { fases: [fase('código na api', 'api'), { ...fase('registrar a armadilha', 'web'), documentacao: true }], ...PRONTO })
         const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
         ok('PLAN.md: a fase de documentação aparece marcada', /registrar a armadilha\*\* · repositório `web` · documentação/.test(plano), plano.slice(0, 600))
@@ -640,7 +640,7 @@ try {
     {
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Evidência', objetivo: 'evidência longa e plano curto', branch: 'feat/evid' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Evidência', objetivo: 'evidência longa e plano curto', branch: 'feat/evid' })
         const INSTR = 'teste seco: INSTRUCAO-UNICA-DA-FASE-1 que não pode se repetir no plano'
         await L.chamar('definir_fases', { fases: [{ ...fase('na api', 'api'), instrucao: INSTR }], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
@@ -674,7 +674,7 @@ try {
           "process.stdin.on('data', () => {}).on('end', () => {\n  console.log(JSON.stringify({ event: 'uso', uso: { input_tokens: 2000000, output_tokens: 100000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }))\n  setTimeout(() => console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', custoUsd: 1.5, resultado: 'feito' })), 400)\n})\n",
           'utf8'
         )
-        await L.chamar('iniciar_atividade', { titulo: 'Custo', objetivo: 'o custo aparece enquanto a fase roda', branch: 'feat/custo' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Custo', objetivo: 'o custo aparece enquanto a fase roda', branch: 'feat/custo' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
@@ -698,7 +698,7 @@ try {
         ok('sem atividade: a 4ª recusa e manda abrir a atividade', recusa.startsWith('Recusado') && recusa.includes('iniciar_atividade'), recusa.slice(0, 300))
         ok('sem atividade: o cru vai para a pasta das sessões', existsSync(join(L.lab, 'base', 'sessoes', 'observacoes-rein', '001.md')))
 
-        await L.chamar('iniciar_atividade', { titulo: 'Discovery', objetivo: 'ler com a atividade aberta', branch: 'feat/discovery' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Discovery', objetivo: 'ler com a atividade aberta', branch: 'feat/discovery' })
         const dentro = []
         for (let i = 0; i < 6; i++) dentro.push(await ler())
         ok('com a atividade aberta: chamada livre, sem limite', dentro.every((r) => !r.startsWith('Recusado')), dentro.find((r) => r.startsWith('Recusado'))?.slice(0, 200))
@@ -731,7 +731,7 @@ try {
     {
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Só docs', objetivo: 'mudar só documentação', branch: 'feat/docs' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Só docs', objetivo: 'mudar só documentação', branch: 'feat/docs' })
         await L.chamar('definir_fases', { fases: [fase('readme da api', 'api'), fase('docs do web', 'web')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         writeFileSync(join(L.proj, 'api', 'README.md'), '# api, só o texto\n')
@@ -747,14 +747,14 @@ try {
       // Outro laboratório: depois de um final, o seguinte vira síntese dos parciais, sem sessão nova.
       const L2 = montar()
       try {
-        await L2.chamar('iniciar_atividade', { titulo: 'Docs e código', objetivo: 'mudar doc e um arquivo de código', branch: 'feat/codigo' })
+        await L2.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Docs e código', objetivo: 'mudar doc e um arquivo de código', branch: 'feat/codigo' })
         await L2.chamar('definir_fases', { fases: [fase('readme da api', 'api'), fase('código do web', 'web')], ...PRONTO })
         await L2.chamar('aprovar_plano', APROVAR)
         writeFileSync(join(L2.proj, 'api', 'README.md'), '# api, só o texto\n')
         writeFileSync(join(L2.proj, 'web', 'app.ts'), 'export const x = 1\n')
         await L2.chamar('revisar_mudanca', { foco: 'a atividade: doc e código', caminhos: ['api/README.md', 'web/app.ts'], tipo: 'final' })
         const f2 = L2.execucoes().filter((e) => e.pedido.includes('Este é o review FINAL')).at(-1)
-        ok('com um arquivo de código: o final roda a suíte', !!f2?.pedido.includes('rode a suíte completa uma vez') && !f2?.pedido.includes('NÃO rode a suíte'), f2?.pedido.slice(0, 600))
+        ok('com um arquivo de código: o final roda o escopo aprovado', !!f2?.pedido.includes('ESCOPO DE TESTE aprovado') && !f2?.pedido.includes('NÃO rode a suíte'), f2?.pedido.slice(0, 600))
       } finally {
         L2.limpar()
       }
@@ -764,7 +764,7 @@ try {
     {
       const L = montar()
       try {
-        await L.chamar('iniciar_atividade', { titulo: 'Raiz', objetivo: 'editar a .IA da raiz do projeto', branch: 'feat/raiz' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Raiz', objetivo: 'editar a .IA da raiz do projeto', branch: 'feat/raiz' })
         const semDoc = await L.chamar('definir_fases', { fases: [fase('adr na raiz', 'projeto')], ...PRONTO })
         ok('raiz: sem documentacao: true é recusada', semDoc.includes('pasta-raiz do projeto não é repositório'), semDoc.slice(0, 200))
         const semRepo = await L.chamar('definir_fases', { fases: [fase('sem repo', undefined)], ...PRONTO })
@@ -795,7 +795,7 @@ try {
         const L = montar()
         try {
           hook(join(L.proj, 'api'), 'echo "Composer detected issues in your platform" >&2\nexit 1')
-          await L.chamar('iniciar_atividade', { titulo: 'Hook', objetivo: 'hook que falha depois da troca', branch: 'feat/hook' })
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Hook', objetivo: 'hook que falha depois da troca', branch: 'feat/hook' })
           await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
           const r = await L.chamar('aprovar_plano', APROVAR)
           ok('hook que falha depois da troca: a branch nasce nos dois', L.branch('api') === 'feat/hook' && L.branch('web') === 'feat/hook', r.slice(0, 400))
@@ -810,7 +810,7 @@ try {
         const L = montar()
         try {
           hook(join(L.proj, 'web'), 'git checkout -q homolog\nexit 1')
-          await L.chamar('iniciar_atividade', { titulo: 'Hook ruim', objetivo: 'hook que desfaz a troca', branch: 'feat/hook-ruim' })
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Hook ruim', objetivo: 'hook que desfaz a troca', branch: 'feat/hook-ruim' })
           await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
           const r = await L.chamar('aprovar_plano', APROVAR)
           ok('hook que desfaz a troca: o ok é recusado com o erro do web', r.includes('web: não consegui criar a branch feat/hook-ruim'), r.slice(0, 400))
@@ -828,7 +828,7 @@ try {
       const CONCLUIR = { resultado: 'os dois READMEs mudaram e foram consolidados', consolidacao: 'feat/merge na api e no web', nao_confirmado: 'nada', fraseParaOJean: 'Terminei a atividade de teste nos dois repositórios.' }
       const naBase = (lab, nome) => execFileSync('git', ['--git-dir', join(lab, 'remotos', `${nome}.git`), 'rev-parse', 'refs/heads/homolog'], { stdio: 'pipe' }).toString().trim()
       const preparar = async (L) => {
-        await L.chamar('iniciar_atividade', { titulo: 'Merge', objetivo: 'merge na base com o ok do Jean', branch: 'feat/merge' })
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Merge', objetivo: 'merge na base com o ok do Jean', branch: 'feat/merge' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
@@ -1054,7 +1054,7 @@ try {
           const perguntas = []
           const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'app', pasta: proj }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), { texto: 'pode', aprovado: true }), avisar: () => {}, ...AUTONOMO })
           const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
-          await chamar('iniciar_atividade', { titulo: 'Pasta única', objetivo: 'merge no Azure com uma pasta só', branch: 'feat/unica' })
+          await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Pasta única', objetivo: 'merge no Azure com uma pasta só', branch: 'feat/unica' })
           await chamar('definir_fases', { fases: [{ nome: 'readme', instrucao: 'teste seco: readme', teste: 'nada a testar, é teste seco', depende: [] }], ...PRONTO })
           await chamar('aprovar_plano', APROVAR)
           writeFileSync(join(proj, 'README.md'), '# app mudou\n')
@@ -1077,7 +1077,7 @@ try {
       {
         const L = montar({}, AUTONOMO)
         try {
-          await L.chamar('iniciar_atividade', { titulo: 'Prova', objetivo: 'provar em homologação, sem código', branch: 'feat/prova' })
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Prova', objetivo: 'provar em homologação, sem código', branch: 'feat/prova' })
           const comRepo = await L.chamar('definir_fases', { fases: [{ ...fase('prova', 'api'), tipo: 'ambiente' }], ...PRONTO })
           ok('fase de ambiente com repositório: recusa', comRepo.includes('não tem repositório'), comRepo.slice(0, 200))
           await L.chamar('definir_fases', {
@@ -1117,7 +1117,7 @@ try {
       {
         const L = montar({}, AUTONOMO, (l) => l.map((r) => (r.nome === 'web' ? { ...r, escritaSoEm: ['api/v1'], mergeDoJean: true } : r)))
         try {
-          await L.chamar('iniciar_atividade', { titulo: 'Rota de clientes', objetivo: 'a rota de clientes chama o método', branch: 'feat/clientes' })
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Rota de clientes', objetivo: 'a rota de clientes chama o método', branch: 'feat/clientes' })
           await L.chamar('definir_fases', { fases: [fase('no web', 'web')], ...PRONTO })
           await L.chamar('aprovar_plano', APROVAR)
           writeFileSync(join(L.proj, 'web', 'README.md'), '# fora da api/v1\n')
@@ -1150,9 +1150,9 @@ try {
         try {
           mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
           writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'h', pasta: '/var/www/api', branchBase: 'homolog' } }))
-          const inexistente = await L.chamar('iniciar_atividade', { titulo: 'X', objetivo: 'ambiente que não existe', ambiente: 'producao' })
+          const inexistente = await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'X', objetivo: 'ambiente que não existe', ambiente: 'producao' })
           ok('ambiente que não existe em lugar nenhum: recusa e lista os da raiz e os dos repositórios', inexistente.includes('homologacao') && inexistente.includes('desenvolvimento'), inexistente.slice(0, 300))
-          const aberta = await L.chamar('iniciar_atividade', { titulo: 'Conferência', objetivo: 'conferir a homologação, sem código', ambiente: 'homologacao' })
+          const aberta = await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Conferência', objetivo: 'conferir a homologação, sem código', ambiente: 'homologacao' })
           ok('ambiente só na raiz do projeto: o iniciar_atividade aceita', L.atividade().ambiente === 'homologacao', aberta.slice(0, 300))
           await L.chamar('definir_fases', {
             fases: [{ nome: 'conferir', instrucao: 'conte os tipos de OS pelo consultar_ambiente', teste: 'a contagem sai do banco', depende: [], tipo: 'ambiente' }],

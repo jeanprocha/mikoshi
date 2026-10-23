@@ -526,6 +526,31 @@ export type Atividade = {
   specTamanhoNoOk?: number
   /** D1(b): o plano foi gravado com `spec_trivial` — o gate do plano leva a SPEC junto e aprovar marca os dois. */
   specFundida?: boolean
+  /** Declarado em `iniciar_atividade` (ver `TipoAtividade`). Ausente nas atividades anteriores a 2026-10-23. */
+  tipo?: TipoAtividade
+  porte?: PorteAtividade
+  /**
+   * O que a fase de teste (o review final) roda, e por quê — gravado no plano e aprovado pelo Jean no gate dele
+   * (decisão de 2026-10-23: não se testa tudo toda vez). Ausente: a suíte inteira, como antes.
+   */
+  escopoDeTeste?: string
+}
+
+/**
+ * O tipo da atividade, que a Arquiteta declara ao abrir e que decide o caminho (decisão do Jean, 2026-10-23):
+ * consulta não vira atividade (ela responde direto); investigação, verificação (que inclui teste) e documentação
+ * têm SPEC e plano num ok só; desenvolvimento segue o fluxo completo, salvo o de porte pequeno.
+ */
+export type TipoAtividade = 'investigacao' | 'verificacao' | 'documentacao' | 'desenvolvimento'
+export const TIPOS_ATIVIDADE: readonly TipoAtividade[] = ['investigacao', 'verificacao', 'documentacao', 'desenvolvimento']
+/** O porte, junto com o tipo: só desenvolvimento médio ou grande tem gate da SPEC à parte. */
+export type PorteAtividade = 'pequeno' | 'medio' | 'grande'
+export const PORTES_ATIVIDADE: readonly PorteAtividade[] = ['pequeno', 'medio', 'grande']
+
+/** SPEC e plano num ok só: tudo que não é desenvolvimento, e o desenvolvimento pequeno. Sem tipo declarado (atividade antiga), vale a regra antiga. */
+export function gateUnico(a: Pick<Atividade, 'tipo' | 'porte'>): boolean {
+  if (!a.tipo) return false
+  return a.tipo !== 'desenvolvimento' || a.porte === 'pequeno'
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -1379,6 +1404,15 @@ export class AtividadeService {
    * somam ao longo da atividade, mesmo padrão de `apendar`. `[]` não grava
    * nada (evita seção vazia a cada review sem nit) e devolve `total: 0`.
    */
+  /** Grava o tipo e o porte que a Arquiteta declarou ao abrir a atividade (ver `TipoAtividade`). */
+  definirPerfil(tipo: TipoAtividade, porte: PorteAtividade): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.tipo = tipo
+    a.porte = porte
+    this.salvar(a)
+  }
+
   /** Grava quantos achados [bloqueia]/[corrige] o review final deixou em aberto (ver `achadosDoFinalAbertos`). */
   registrarAchadosDoFinal(total: number): void {
     const a = this.obterAtiva()
@@ -1472,8 +1506,10 @@ export class AtividadeService {
     fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente' }>,
     testeFinal: string,
     criteriosAceite: string,
-    /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios. */
-    specTrivial?: boolean
+    /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios, ou quando o tipo da atividade pede um ok só (`gateUnico`). */
+    specTrivial?: boolean,
+    /** O que a fase de teste roda, e por quê (ver `Atividade.escopoDeTeste`). Obrigatório em desenvolvimento. */
+    escopoDeTeste?: string
   ): {
     ok: boolean
     mensagem: string
@@ -1503,14 +1539,26 @@ export class AtividadeService {
             `Só uma SPEC trivial (até ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} critérios e nenhuma decisão sua) pode pular, com spec_trivial: true, e aí vai junto no gate do plano.`
         }
       }
-      if (n === 0 || n > MAXIMO_CRITERIOS_SPEC_TRIVIAL) {
+      // Investigação, verificação, documentação e desenvolvimento pequeno: SPEC e plano num ok só, qualquer
+      // que seja o número de critérios (decisão do Jean, 2026-10-23). O resto continua com a régua antiga.
+      if (n === 0) {
+        return { ok: false, mensagem: 'spec_trivial recusado: a SPEC ainda não tem critérios numerados ("Como saber que ficou certo", C1, C2…) — registre-os antes' }
+      }
+      if (!gateUnico(a) && n > MAXIMO_CRITERIOS_SPEC_TRIVIAL) {
         return {
           ok: false,
-          mensagem: `spec_trivial recusado: a SPEC tem ${n} critério(s) numerado(s), e a fusão com o gate do plano vale só de 1 a ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} — chame aprovar_spec.`
+          mensagem: `spec_trivial recusado: a SPEC tem ${n} critério(s) numerado(s), e numa atividade de desenvolvimento ${a.porte ?? 'sem porte'} a fusão com o gate do plano vale só de 1 a ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} — chame aprovar_spec.`
         }
       }
       fundida = true
     }
+    if (a.tipo === 'desenvolvimento' && !escopoDeTeste?.trim()) {
+      return {
+        ok: false,
+        mensagem: 'atividade de desenvolvimento: diga em escopo_de_teste o que a fase de teste vai rodar, e por quê (os testes da área que muda, mais a arquitetura; a suíte inteira só se a mudança atravessa o sistema, dizendo por quê).'
+      }
+    }
+    if (escopoDeTeste?.trim()) a.escopoDeTeste = escopoDeTeste.trim()
     if (fases.length === 0) return { ok: false, mensagem: 'o plano precisa de pelo menos uma fase' }
     // O "pronto" da atividade (defeito medido em 2026-09-08): o schema zod já
     // barra vazio e marcador, mas a recusa mora aqui de novo porque é o

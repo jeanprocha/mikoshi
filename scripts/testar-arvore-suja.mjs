@@ -113,7 +113,7 @@ console.log('(1) projeto SEM branchBase, árvore SUJA — iniciar_atividade avis
   const lab = laboratorio()
   writeFileSync(join(lab.pastaProjeto, 'README.md'), '# projeto\nmudança sem commit\n', 'utf8')
   writeFileSync(join(lab.pastaProjeto, 'novo.txt'), 'arquivo novo\n', 'utf8')
-  const resposta = await lab.chamar('iniciar_atividade', {
+  const resposta = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
     titulo: 'Atividade de teste',
     objetivo: 'provar o aviso de árvore suja ao iniciar (G.25 §13, rodada 4g item 6)'
   })
@@ -136,7 +136,7 @@ console.log('(1) projeto SEM branchBase, árvore SUJA — iniciar_atividade avis
 console.log('(2) projeto SEM branchBase, árvore LIMPA — sem aviso, sem evento')
 {
   const lab = laboratorio()
-  const resposta = await lab.chamar('iniciar_atividade', {
+  const resposta = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
     titulo: 'Atividade de teste',
     objetivo: 'confirmar que árvore limpa não gera aviso nenhum'
   })
@@ -150,7 +150,7 @@ console.log('(3) projeto COM branchBase (ambiente declarado) e árvore suja — 
 {
   const lab = laboratorio({ comAmbiente: true })
   writeFileSync(join(lab.pastaProjeto, 'README.md'), '# projeto\nmudança sem commit\n', 'utf8')
-  const resposta = await lab.chamar('iniciar_atividade', {
+  const resposta = await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
     titulo: 'Atividade de teste',
     objetivo: 'confirmar que projeto com branchBase não duplica o aviso',
     ambiente: 'producao'
