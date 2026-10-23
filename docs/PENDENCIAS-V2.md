@@ -468,3 +468,28 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   (desde o `atividade`/`iniciar` dela), não pelo arquivo da sessão inteiro.
 - **A mesma sessão do SDK atravessou duas atividades:** a 1.3 assumiu a correção sem fechar a conversa, e as
   retomadas continuaram nela. O contexto da 1.3 foi junto. Melhoria: atividade nova, sessão nova.
+
+## Da atividade dos comentários no Ctrl-e (2026-10-23)
+
+- **O tipo e o porte funcionaram:** documentação de porte pequeno, com SPEC e plano num ok só, e as decisões da SPEC no cartão.
+- **A Arquiteta errou de onde a branch nasce.** Ela disse que a branch "nasce de onde o clone está hoje", mas
+  num projeto multi-repo a branch nasce de `origin/<base>` (`criarBranchesPorRepositorio`). A descrição do
+  `iniciar_atividade` diz "sem ambiente, a base é a branch atual do clone", o que vale só para projeto de uma
+  pasta. Melhoria: corrigir a descrição e dizer no estado da atividade de onde cada branch vai nascer. Falta também
+  um jeito de partir de outra branch (continuar um PR aberto): hoje só trazendo os arquivos do commit.
+- **Cancelar para reabrir confunde a tela:** a Arquiteta cancelou a atividade só para renascer com o nome de branch
+  pedido, e o Jean viu "cancelada" na que estava aberta, sem saber da nova. Melhoria: deixar trocar o nome da
+  branch antes do ok do plano (sem cancelar), ou a tela mostrar "reaberta como <nova>" na cancelada.
+- **O botão de devolver pega a observação de aprovar (3 vezes em 23/10).** Com texto no campo, o Jean clica em
+  "Devolver com comentário" achando que é "mandar com comentário", e cada vez custa um ciclo do gate. A tela está
+  certa no código (`Pedido.tsx`), o problema é o rótulo. Melhoria: com texto no campo, o principal vira "Aprovar com
+  este comentário", e o outro "Devolver para refazer".
+- **A volta do clone à base enganou a atividade seguinte.** Concluída a dos comentários, o Ctrle voltou à
+  `6.6.0.1`, que não tem a rota. A sub-atividade leu o `Cadastros.php` dali e concluiu que 3 dos 4 achados eram
+  "falso-positivo", mas o código está na branch do PR. É o mesmo buraco de "continuar uma branch de PR": falta a
+  atividade declarar de qual branch parte, e o discovery ler dela.
+- **Um pedido de gestão virou atividade:** "cancele as registradas X, Y, Z" nasceu como atividade (a `recebida` do
+  envio) e foi cancelada no fim, e cada registrada cancelada ficou com cerca de US$ 1,50 de custo atribuído. Pela
+  decisão de 23/10, consulta e comando curto respondem direto. Melhoria: a `recebida` só vira atividade quando a
+  Arquiteta chama `iniciar_atividade`; se não chamar, fecha como "respondida", sem card de atividade, e o custo
+  fica na sessão, não espalhado pelas canceladas.

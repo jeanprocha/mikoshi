@@ -53,6 +53,20 @@
 - [ ] Onboarding: projeto pronto com o CLAUDE.md, e o texto do pedido atualizado.
 - [ ] Proteger `~/mikoshi-web` no piso do envelope.
 
+## Bloco 6: o que as atividades de 23/10 mostraram
+
+- [ ] Continuar uma branch de PR aberta: a atividade declara de qual branch parte, e o discovery lê dela.
+- [ ] Trocar o nome da branch antes do ok do plano, sem cancelar e reabrir.
+- [ ] A descrição do `iniciar_atividade` diz de onde a branch nasce no multi-repo (`origin/<base>`).
+- [ ] Atividade nova, sessão nova: não carregar a conversa da atividade anterior.
+- [ ] Comando curto ou consulta não vira atividade: a `recebida` só vira atividade com `iniciar_atividade`.
+- [ ] O juiz avalia só os eventos da atividade, não a sessão inteira.
+- [ ] O executor que muda o contrato de um componente roda os testes de quem o usa; o que a fase de teste revelar vira UMA fase.
+- [ ] Tela do gate: com texto no campo, o principal vira "Aprovar com este comentário".
+- [ ] Decisão do Jean pendente: exceção para achado só de comentário/doc no próprio diff, antes do commit.
+- [ ] O `pre-push` do Ctrle fala em "por PR"; o merge agora é direto pelo Jean.
+- [ ] O `testar-vigia` tem 2 falhas (conferir se já existiam).
+
 ## Depois (precisa de desenho ou de outra pessoa)
 
 - [ ] Fases em paralelo em projeto multi-repo.
