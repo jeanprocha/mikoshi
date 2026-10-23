@@ -317,7 +317,8 @@ const LIMITE_VEREDITO_FASE = 200
 const LIMITE_MOTIVO_FASE = 300
 const LIMITE_INSTRUCAO_FASE = 800
 const LIMITE_TESTE_FASE = 300
-const LIMITE_SECAO_REGISTRO = 1500
+// 1.500 custava de 4 a 5 tentativas por SPEC na REIN (21 e 22/10): a SPEC real fica entre 1.500 e 1.900.
+const LIMITE_SECAO_REGISTRO = 2000
 const LIMITE_HISTORIA_ATIVIDADE = 3000
 const LIMITE_RESULTADO_CONCLUSAO = 1200
 /**
@@ -358,7 +359,9 @@ function recusaDeLimite(
   return {
     error: (issue) => {
       const n = typeof issue.input === 'string' ? issue.input.length : '?'
-      return `"${campo}" com ${n} caracteres; o limite é ${limite} — ${comoConsertar}`
+      // Quanto cortar, e para onde mirar: cortar "um pouco" a cada vez custou 5 tentativas seguidas (1.1 da REIN).
+      const corte = typeof n === 'number' ? ` Corte pelo menos ${n - limite} caracteres — mire em ${Math.floor(limite * 0.85)}.` : ''
+      return `"${campo}" com ${n} caracteres; o limite é ${limite} — ${comoConsertar}${corte}`
     }
   }
 }
@@ -969,6 +972,8 @@ function rodarExecutor(
      * lido como o fim do review final.
      */
     observador?: boolean
+    /** Pastas fora da raiz que esta sessão pode LER (o observador: as atividades e o backlog, 2026-10-23). */
+    raizesExtras?: string[]
     /** Teto de ferramentas da sessão (o observador: lista + pista). */
     limiteDeFerramentas?: number
     /** Cada evento do executor, antes de ir ao JSONL — o rastro cru do observador. */
@@ -1163,6 +1168,7 @@ function rodarExecutor(
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         ...(extra.observador ? { papel: 'observador' } : {}),
+        ...(extra.raizesExtras?.length ? { raizesExtras: extra.raizesExtras } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
         ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
         // docs/PLANO-IA-ENXUTA.md: a .IA é base de conhecimento — fase comum não escreve nela.
@@ -1253,8 +1259,14 @@ Responda em até 3.000 caracteres, neste formato:
 **Testes:** para cada comando de teste, o código de saída e, se falhou, as linhas da falha. (Omita se não houve teste.)
 **Não verifiquei:** o que ficou de fora e por quê. (Omita se nada.)`
 
-function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string): string {
-  return `**Objetivo:** ${objetivo.trim()}\n\n**Pasta:** \`${cwd}\`\n\n**Comandos, nesta ordem:**\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}`
+function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string, raiz?: string): string {
+  // Na 1.1 da REIN os observadores rodavam na pasta do Ctrle com caminhos escritos a partir da raiz do projeto
+  // e gastavam metade das chamadas em `pwd; ls` relendo os mesmos arquivos.
+  const ondeProcurar =
+    raiz && raiz !== cwd
+      ? `\n\nCaminho relativo vale a partir da Pasta acima. Se um caminho não existir nela, tente UMA vez o absoluto a partir da raiz do projeto (\`${raiz}\`) — não gaste comandos com \`pwd\`/\`ls\` procurando onde está.`
+      : '\n\nCaminho relativo vale a partir da Pasta acima — não gaste comandos com `pwd`/`ls` procurando onde está.'
+  return `**Objetivo:** ${objetivo.trim()}\n\n**Pasta:** \`${cwd}\`${ondeProcurar}\n\n**Comandos, nesta ordem:**\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}`
 }
 
 /** A sessão Sonnet de verdade: só leitura, com teto de ferramentas, e cada leitura colhida crua dos eventos. */
@@ -1282,7 +1294,7 @@ function observadorPadrao(opts: OpcoesArquiteta): ObservadorFn {
         }
       }
     }
-    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd), CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, limiteDeFerramentas: limite, aoEvento }, undefined, comandosDeTeste)
+    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd, opts.projeto.pasta), CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, limiteDeFerramentas: limite, aoEvento, raizesExtras: [join(opts.home, 'atividades'), join(opts.home, 'backlog')] }, undefined, comandosDeTeste)
     return { resultado: r.resultado, custoUsd: r.custoUsd, leituras }
   }
 }
@@ -3010,12 +3022,52 @@ function publicarPorRepositorio(opts: OpcoesArquiteta, a: Atividade): { ok: bool
   const linhas: string[] = []
   let ok = true
   for (const { repo, branch } of itens) {
+    // Branch sem commit não vai para o remoto: as atividades só de leitura deixaram branches vazias no Azure da
+    // Rein, ruído no repositório de outra equipe (21/10).
+    if (semCommitAlemDaBase(repo.pasta, branch, baseDoRepositorio(a, repo))) {
+      linhas.push(`- ${repo.nome}: \`${branch}\` sem commit além da base — não publicada`)
+      continue
+    }
     const push = git(repo.pasta, ['push', '-u', 'origin', branch])
     if (!push.ok) ok = false
     const azure = push.ok && remotoAzure(repo.pasta) ? ' — no Azure DevOps a ponte não abre PR: o PR é do Jean' : ''
     linhas.push(push.ok ? `- ${repo.nome}: \`git push -u origin ${branch}\` — ok${azure}` : `- ${repo.nome}: ⚠ FALHOU — \`git push -u origin ${branch}\`: ${push.saida || '(sem saída)'}`)
   }
   return { ok, texto: linhas.join('\n') }
+}
+
+/** A branch não tem commit além de `origin/<base>` (sem base conhecida, ou erro do git: publica como antes). */
+function semCommitAlemDaBase(pasta: string, branch: string, base: string | undefined): boolean {
+  if (!base) return false
+  const n = git(pasta, ['rev-list', '--count', `origin/${base}..${branch}`])
+  return n.ok && n.saida.trim() === '0'
+}
+
+/**
+ * Depois de concluir, o clone volta para a base atualizada (achado da 1.0b e da 1.1 da REIN, 22/10): ele ficava
+ * na branch da atividade, com a base local atrasada, e quem olhava o clone via uma branch velha. Só com a árvore
+ * limpa, e só fast-forward; qualquer falha deixa o clone como está e diz por quê.
+ */
+function devolverClonesABase(opts: OpcoesArquiteta, a: Atividade): string[] {
+  const alvos = ehMultiRepo(opts.projeto)
+    ? repositoriosComBranch(opts, a).map(({ repo }) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo) }))
+    : a.branch
+      ? [{ nome: 'projeto', pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
+      : []
+  const linhas: string[] = []
+  for (const { nome, pasta, base } of alvos) {
+    if (!base) continue
+    const sujo = git(pasta, ['status', '--porcelain'])
+    if (!sujo.ok || sujo.saida.trim()) {
+      linhas.push(`- ${nome}: ficou na branch da atividade (árvore com mudança sem commit)`)
+      continue
+    }
+    git(pasta, ['fetch', '-q', 'origin', base])
+    const troca = git(pasta, ['checkout', '-q', base])
+    const anda = troca.ok ? git(pasta, ['merge', '-q', '--ff-only', `origin/${base}`]) : troca
+    linhas.push(anda.ok ? `- ${nome}: de volta à \`${base}\`, atualizada` : `- ${nome}: não voltou à \`${base}\` — ${anda.saida.split('\n')[0] || 'erro do git'}`)
+  }
+  return linhas
 }
 
 // ------------------------------------------------------------------ merge na base com o ok do Jean
@@ -4030,12 +4082,20 @@ export function criarFerramentasArquiteta(
               : LIMITE_SECAO_REGISTRO
           if (corpo.length > limiteDestaSecao) {
             return erro(
-              `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — resuma, e o que não couber registre numa chamada nova com outra seção, de nome diferente.`
+              `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte pelo menos ${corpo.length - limiteDestaSecao} caracteres (mire em ${Math.floor(limiteDestaSecao * 0.85)}), ou registre o que não couber numa chamada nova com outra seção, de nome diferente.`
             )
           }
           const r = atividades.registrar(secao, corpo)
           if (!r.ok) return erro(r.mensagem)
-          const resultado = texto(r.mensagem)
+          // Na 1.1 e na 1.2 da REIN, a lista de critérios foi escrita três vezes até a ferramenta reconhecer — e
+          // ela só soube no aprovar_spec. O aviso vem na hora, com o formato que a extração entende.
+          const semCriterio =
+            ehSecaoSpec(secao) && /como saber|crit[ée]rio|\bC1\b/i.test(corpo) && !(atividades.obterAtiva()?.criterios ?? []).length
+          const resultado = texto(
+            semCriterio
+              ? `${r.mensagem}\n\nAVISO: não reconheci os critérios nesta SPEC. O formato que a ferramenta lê é uma seção "## Como saber que ficou certo" com um critério por linha: "- C1: quando X, Y deve acontecer". Regrave só essa seção (registrar_atividade, seção SPEC) antes de pedir o ok.`
+              : r.mensagem
+          )
           // Segundo ponto onde `arquiteta:homolog` pode se revelar (item 18):
           // a menção pode só aparecer quando ela registra a SPEC, não na
           // abertura — mesmo texto, mesmo regex, mesma trava de "uma vez".
@@ -4075,7 +4135,7 @@ export function criarFerramentasArquiteta(
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
-                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. A .IA e o CLAUDE.md da PASTA-RAIZ do projeto (que não é repositório) se editam com "projeto", e só numa fase com documentacao: true — sem branch nem commit ali.'),
+                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
@@ -4152,7 +4212,7 @@ export function criarFerramentasArquiteta(
                   .describe(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
-                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. A .IA e o CLAUDE.md da PASTA-RAIZ do projeto (que não é repositório) se editam com "projeto", e só numa fase com documentacao: true — sem branch nem commit ali.'),
+                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
@@ -4234,7 +4294,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_sub_atividade',
-        'Registra um achado que serve a OUTRO objetivo como atividade nova, VINCULADA a esta (docs/G8 §6.4) — vale tanto para achado do code-review quanto para achado no teste de uma fase. É também o destino dos achados do review FINAL (decisão do Jean, 2026-10-22): todos eles, com arquivo:linha, numa atividade só — depois de UMA pergunta ao Jean, agora ou depois. Ela nasce com pasta, SPEC e o vínculo dos dois lados, mas NÃO começa: a trava de uma atividade ativa por projeto continua valendo, e a atividade em curso não é sequestrada para caber o que apareceu. Fica no registro de dívida do projeto até alguém assumir. Se o achado serve ao MESMO objetivo desta atividade, é acrescentar_fase.',
+        'Registra um achado que serve a OUTRO objetivo como atividade nova, VINCULADA a esta (docs/G8 §6.4) — vale tanto para achado do code-review quanto para achado no teste de uma fase. É também o destino dos achados do review FINAL (decisão do Jean, 2026-10-22): todos eles, com arquivo:linha, numa atividade só — depois de UMA pergunta ao Jean, agora ou depois. Sem atividade em curso, serve para o "anota para depois": ela nasce registrada, sem atividade de origem. Ela nasce com pasta, SPEC e o vínculo dos dois lados, mas NÃO começa: a trava de uma atividade ativa por projeto continua valendo, e a atividade em curso não é sequestrada para caber o que apareceu. Fica no registro de dívida do projeto até alguém assumir. Se o achado serve ao MESMO objetivo desta atividade, é acrescentar_fase.',
         {
           titulo: z
             .string()
@@ -4642,7 +4702,7 @@ export function criarFerramentasArquiteta(
           // repositórios, a fase roda DENTRO do dela — executor, teste e
           // comandos de teste aceitos. Projeto de uma pasta só: tudo como antes.
           const repoDaFase = ehMultiRepo(opts.projeto) ? repositorioPorNome(opts.projeto, check.fase.repositorio) : null
-          // A pasta-raiz (só fase de documentação): o executor roda nela, sem branch.
+          // A pasta-raiz (documentação da raiz, prova ou consulta): o executor roda nela, sem branch.
           const naRaiz = ehMultiRepo(opts.projeto) && !repoDaFase && check.fase.repositorio === RAIZ_DO_PROJETO
           if (ehMultiRepo(opts.projeto) && !repoDaFase && !naRaiz) {
             return erro(`a fase ${numero} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
@@ -5653,8 +5713,10 @@ ${saida.value.resultado}`
             )
         },
         async ({ objetivo, comandos, repositorio }) => {
-          const repo = repositorio ? repositorioPorNome(opts.projeto, repositorio) : null
-          if (repositorio && !repo) {
+          // "projeto" é a pasta-raiz, como em definir_fases: o observador roda nela.
+          const naRaiz = repositorio === RAIZ_DO_PROJETO
+          const repo = repositorio && !naRaiz ? repositorioPorNome(opts.projeto, repositorio) : null
+          if (repositorio && !naRaiz && !repo) {
             const nomes = (opts.projeto.repositorios ?? []).map((r) => r.nome)
             return erro(nomes.length ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` : 'este projeto tem uma pasta só — não informe "repositorio"')
           }
@@ -5782,6 +5844,22 @@ ${saida.value.resultado}`
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.saida}${cauda}`
+          // A consulta vira evidência citável na pasta da atividade, onde o revisor lê (1.1 da REIN: a Arquiteta
+          // conferiu o banco, e o revisor marcou "não provado" porque a consulta não estava em lugar nenhum).
+          const ativa = atividades.obterAtiva()
+          if (ativa) {
+            try {
+              const pastaObs = join(ativa.pasta, 'observacoes')
+              mkdirSync(pastaObs, { recursive: true })
+              appendFileSync(
+                join(pastaObs, 'consultas-ao-ambiente.md'),
+                `\n## ${new Date().toISOString()} · ${ambiente} · ${tipo}${r.ok ? '' : ' (recusada ou com erro)'}\n\n\`\`\`\n${consultaTexto}\n\`\`\`\n\n\`\`\`\n${corpo.slice(0, 3000)}${corpo.length > 3000 ? '\n…(cortado)' : ''}\n\`\`\`\n`,
+                'utf8'
+              )
+            } catch {
+              // Sem registro, a consulta continua valendo para a Arquiteta; só não fica citável.
+            }
+          }
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
@@ -6170,6 +6248,8 @@ ${saida.value.resultado}`
               return erro(`A publicação falhou em algum repositório — a atividade continua aberta:\n${p.texto}\n\nResolva (rede, credencial, branch) e chame concluir_atividade de novo; o que já foi publicado fica como está.`)
             }
             publicacao = p.texto ? `\n\n**Publicação:**\n${p.texto}` : ''
+          } else if (a?.branch && semCommitAlemDaBase(opts.projeto.pasta, a.branch, branchBaseDaAtividade(opts, a))) {
+            publicacao = `\n\n**Publicação:** \`${a.branch}\` sem commit além da base — não publicada.`
           } else if (a?.branch) {
             const push = git(opts.projeto.pasta, ['push', '-u', 'origin', a.branch])
             publicacao = push.ok
@@ -6195,6 +6275,10 @@ ${saida.value.resultado}`
           const blocoDocumentar = `\n\n**Documentar:** ${documentacao?.trim() || '_não declarada pela Arquiteta_'}${roteiro_teste?.trim() ? `\n\n**Roteiro de teste para o Jean:**\n\n${roteiro_teste.trim()}` : ''}`
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDocumentar, naoConfirmadoFinal)
           if (!r.ok) return erro(r.mensagem)
+          if (a) {
+            const devolvidos = devolverClonesABase(opts, a)
+            if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de concluir:\n${devolvidos.join('\n')}` })
+          }
           // G.25 §11 (rodada 4e, achado 2) — "um custo só": os TRÊS números
           // que `concluir()` acabou de calcular E GRAVAR em `atividade.json`
           // (`custoFasesUsd`, `custoConducaoUsd`, `custoTotalUsd = fases +

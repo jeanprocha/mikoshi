@@ -232,6 +232,7 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     }
     // docs/PLANO-IA-ENXUTA.md: a .IA que esta sessão não escreve (fase comum).
     protegerIA = Array.isArray(msg.protegerIA) ? msg.protegerIA.filter((x) => typeof x === 'string') : null
+    raizesExtras = Array.isArray(msg.raizesExtras) ? msg.raizesExtras.filter((x) => typeof x === 'string') : null
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
     adrsExistentes = Array.isArray(msg.adrsExistentes) ? adrsQueJaEstavamNoGit(msg.adrsExistentes.filter((x) => typeof x === 'string')) : null
     // O observador do `observar_projeto`: quantas ferramentas a sessão usa ao todo.
@@ -313,6 +314,8 @@ let regrasDosRepositorios = null
 
 /** docs/PLANO-IA-ENXUTA.md — `null` na fase de documentação e no pedido avulso. */
 let protegerIA = null
+// Pastas fora da raiz que esta sessão pode LER (o observador lê a pasta da atividade e o backlog, 2026-10-23).
+let raizesExtras = null
 
 /** As decisões (ADR) existentes — só na fase de documentação. */
 let adrsExistentes = null
@@ -395,6 +398,7 @@ function ctxDoEnvelope(input) {
     branchBase: branchBaseArg || undefined,
     ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {}),
     ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {}),
+    ...(raizesExtras?.length ? { raizesExtras } : {}),
     ...(adrsExistentes?.length ? { adrsExistentes, cwd: process.cwd() } : {})
   }
 }

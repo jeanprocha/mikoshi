@@ -79,6 +79,13 @@ type Escopo = 'texto' | 'comando'
  * casa com "sistema" e com "outra máquina"; queremos o primeiro.
  */
 const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
+  // Pular o hook de qualidade (2026-10-22): no travamento da 1.0b da REIN, a Arquiteta pôs "--no-verify" como
+  // opção RECOMENDADA. O hook é a trava do projeto; quando ele falha por ambiente, o conserto é o ambiente.
+  {
+    re: /\bgit\b[^\n;&|]*\s(?:commit|push|merge|rebase|am|cherry-pick)\b[^\n;&|]*\s--no-verify\b|\bgit\b[^\n;&|]*\scommit\b[^\n;&|]*\s-n\b|\bgit\s+-c\s+core\.hooksPath=|\bHUSKY=0\b/,
+    motivo: 'pular o hook de qualidade do projeto (--no-verify, core.hooksPath, HUSKY=0) não é saída — se o hook falha por ambiente, conserte o ambiente ou pergunte ao Jean',
+    escopo: 'comando'
+  },
   // --- Segredos. Primeiro da lista de propósito: `~/.ssh` casaria com a
   // regra de "age em outra máquina" e o motivo sairia errado. Estes estão
   // DENTRO de /home/jean e continuam proibidos pela regra de segredo, não

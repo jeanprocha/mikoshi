@@ -13,23 +13,23 @@
 
 ## Bloco 2: análise da instrumentação
 
-- [ ] Resumo por atividade: tempo e custo por fase e por ator, fases acrescentadas, espera pelo Jean.
-- [ ] Alertas: fase longa, suíte em review, fases acrescentadas além do plano, custo acima do teto.
+- [x] Resumo por atividade: tempo e custo por fase e por ator, fases acrescentadas, espera pelo Jean.
+- [x] Alertas: fase longa, suíte em review, fases acrescentadas além do plano, custo acima do teto.
 
 ## Bloco 3: atritos das ferramentas
 
-- [ ] Limites de tamanho: a Arquiteta sabe o limite antes, e a recusa diz quanto sobra.
-- [ ] Critérios da SPEC: aviso na hora quando o formato não é reconhecido.
-- [ ] O envelope recusa `--no-verify`, e a Arquiteta nunca recomenda pular o hook.
-- [ ] Fase sem repositório (prova ou consulta), sem branch.
-- [ ] Seção com "achado" no nome não cai no REVIEW.md por engano.
-- [ ] Observador: começa na raiz do projeto; aceita `repositorio: "projeto"`; lê a pasta da atividade e a ficha
+- [x] Limites de tamanho: a Arquiteta sabe o limite antes, e a recusa diz quanto sobra.
+- [x] Critérios da SPEC: aviso na hora quando o formato não é reconhecido.
+- [x] O envelope recusa `--no-verify`, e a Arquiteta nunca recomenda pular o hook.
+- [x] Fase sem repositório (prova ou consulta), sem branch.
+- [x] Seção com "achado" no nome não cai no REVIEW.md por engano.
+- [x] Observador: começa na raiz do projeto; aceita `repositorio: "projeto"`; lê a pasta da atividade e a ficha
       da VPN; aceita `grep -r` na raiz.
-- [ ] A Arquiteta sabe onde o executor pode escrever (não em `/tmp`).
-- [ ] As consultas da Arquiteta ao ambiente valem como evidência para o revisor.
-- [ ] Publicar a branch da atividade só quando ela tiver commit.
-- [ ] Ao concluir, o clone volta para a base e a atualiza.
-- [ ] Registrar sub-atividade sem atividade em curso.
+- [x] A Arquiteta sabe onde o executor pode escrever (não em `/tmp`).
+- [x] As consultas da Arquiteta ao ambiente valem como evidência para o revisor.
+- [x] Publicar a branch da atividade só quando ela tiver commit.
+- [x] Ao concluir, o clone volta para a base e a atualiza.
+- [x] Registrar sub-atividade sem atividade em curso.
 
 ## Bloco 4: contexto e julgamento da Arquiteta
 

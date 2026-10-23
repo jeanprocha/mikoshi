@@ -559,6 +559,12 @@ const CASOS = [
   // O observador do observar_projeto (2026-10-19): a recusa fala do papel dele, não de revisão.
   ['observador: escrita recusada com o texto de observacao', bash('rm notas.txt'), 'sessao e de OBSERVACAO', { somenteLeitura: true, papel: 'observador' }],
   ['revisor: escrita recusada com o texto de revisao', bash('rm notas.txt'), 'sessao e de REVISAO', { somenteLeitura: true }],
+  // 2026-10-22: pular o hook de qualidade é piso.
+  ['hook: git commit --no-verify estaciona', bash('git commit -m x --no-verify'), 'pular o hook'],
+  ['hook: git commit -n estaciona', bash('git commit -n -m x'), 'pular o hook'],
+  ['hook: git push --no-verify estaciona', bash('git push --no-verify origin feat/x'), 'pular o hook'],
+  ['hook: core.hooksPath vazio estaciona', bash('git -c core.hooksPath=/dev/null commit -m x'), 'pular o hook'],
+  ['hook: commit normal com -m continua livre do piso', bash('git status'), 'liberar'],
   ['ps: aux comum libera', bash('ps aux'), 'liberar'],
   ['ps: -ef comum libera (todos os processos, nao ambiente)', bash('ps -ef'), 'liberar'],
   // 2026-10-22 (fase 1 da REIN): no Ctrl-e só se escreve em api/v1; o resto dele é da equipe do Ctrl-e.

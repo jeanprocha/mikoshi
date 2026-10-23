@@ -996,7 +996,8 @@ export class AtividadeService {
     if (ehSecaoSpec(secao)) return ARQUIVO_SPEC
     const s = secao.toLowerCase()
     if (s.startsWith('plano') || s.startsWith('plan')) return ARQUIVO_PLANO
-    if (s.includes('review') || s.includes('achado')) return ARQUIVO_REVIEW
+    // Só a seção que é de review: "Achado — C1" de uma investigação é relatório e ia parar no REVIEW.md (1.1 da REIN).
+    if (s.includes('review') || /cada achado|achados? d[oe] review|destino d[oe]s? achados?/.test(s)) return ARQUIVO_REVIEW
     return ARQUIVO_HISTORICO
   }
 
@@ -2526,10 +2527,33 @@ export class AtividadeService {
   ): { ok: boolean; mensagem: string; slug?: string } {
     const origem = this.obterAtiva()
     if (!origem) {
+      // "Anota para depois" sem atividade em curso (21/10): antes era recusado, e a Arquiteta prometia registrar
+      // "na próxima atividade" sem gravar em lugar nenhum. Agora nasce registrada, sem mãe, e espera a vez.
+      const { slug, pasta } = this.novoSlug(titulo)
+      const agora = new Date().toISOString()
+      const solta: Atividade = {
+        apelido: this.opts.projeto.apelido,
+        slug,
+        titulo,
+        objetivo,
+        estado: 'registrada',
+        fases: [],
+        criadaEm: agora,
+        custoFasesUsd: 0,
+        pasta
+      }
+      mkdirSync(pasta, { recursive: true })
+      writeFileSync(
+        join(pasta, ARQUIVO_SPEC),
+        `# ${titulo}\n\n> SPEC — o que precisa ser feito e por quê. Complete interrogando antes de planejar.\n\n## Origem\n\nAnotada para depois em ${agora}, sem atividade em curso. ${motivo.trim()}\n\n## Objetivo\n\n${objetivo.trim()}\n`,
+        'utf8'
+      )
+      this.salvar(solta)
+      this.marcarNoBacklogDoProjeto(solta, true)
       return {
-        ok: false,
-        mensagem:
-          'sem atividade ativa — sub-atividade nasce DE uma atividade em curso; para trabalho novo e solto use iniciar_atividade'
+        ok: true,
+        mensagem: `atividade "${titulo}" anotada para depois em ${pasta} (estado: registrada, sem atividade de origem). Ela não começou; assumir_atividade("${slug}") começa a SPEC dela quando for a hora.`,
+        slug
       }
     }
     const { slug, pasta } = this.novoSlug(titulo)

@@ -766,7 +766,8 @@ try {
       try {
         await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Raiz', objetivo: 'editar a .IA da raiz do projeto', branch: 'feat/raiz' })
         const semDoc = await L.chamar('definir_fases', { fases: [fase('adr na raiz', 'projeto')], ...PRONTO })
-        ok('raiz: sem documentacao: true é recusada', semDoc.includes('pasta-raiz do projeto não é repositório'), semDoc.slice(0, 200))
+        // 2026-10-23: a raiz também serve a prova e a consulta que não mudam repositório, sem branch.
+        ok('raiz: fase sem documentacao (prova ou consulta) é aceita', semDoc.includes('plano com 1 fase'), semDoc.slice(0, 200))
         const semRepo = await L.chamar('definir_fases', { fases: [fase('sem repo', undefined)], ...PRONTO })
         ok('raiz: a recusa de fase sem repositório ensina o "projeto"', semRepo.includes('"projeto" para a pasta-raiz'), semRepo.slice(0, 260))
         await L.chamar('definir_fases', { fases: [{ ...fase('adr na raiz', 'projeto'), documentacao: true }, fase('readme da api', 'api')], ...PRONTO })
@@ -882,7 +883,8 @@ try {
           ok('aprovado: a homolog da api no remoto é a ponta da branch', naBase(L.lab, 'api') === shaApi, feito.slice(0, 400))
           ok('aprovado: a homolog do web também', naBase(L.lab, 'web') === shaWeb)
           ok('aprovado: o só leitura não mudou', naBase(L.lab, 'ref') === antes.ref)
-          ok('aprovado: o clone não trocou de branch', L.branch('api') === 'feat/merge' && L.branch('web') === 'feat/merge')
+          // 2026-10-23: depois de concluir, o clone volta para a base atualizada.
+          ok('aprovado: o clone voltou para a homolog', L.branch('api') === 'homolog' && L.branch('web') === 'homolog', `${L.branch('api')} / ${L.branch('web')}`)
           ok('aprovado: a atividade foi concluída', existsSync(join(L.lab, 'backlog')), feito.slice(0, 900))
           const pasta = readdirSync(join(L.lab, 'backlog'))[0]
           const arquivada = JSON.parse(readFileSync(join(L.lab, 'backlog', pasta, 'atividade.json'), 'utf8'))
