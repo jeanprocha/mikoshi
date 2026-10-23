@@ -43,6 +43,7 @@
 ## Bloco 5: plataforma (mikoshi-web)
 
 - [x] Responder com a sessão parada relança a Arquiteta com a resposta (mikoshi-web `38cfdc5`).
+- [x] Retomada escolhe o modelo pelo estado da atividade, no vigia e na web: Opus antes do ok do plano (`30f77da`, mikoshi-web `192f94f`).
 - [ ] Recado e cancelamento com botão.
 - [ ] Botões da pergunta fixos no rodapé.
 - [ ] O cartão da SPEC lê o objetivo do SPEC.md.
