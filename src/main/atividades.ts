@@ -483,6 +483,12 @@ export type Atividade = {
    */
   nitsGuardados?: number
   /**
+   * Decisão do Jean (2026-10-22): quantos achados [bloqueia]/[corrige] o último review final deixou, que ainda
+   * não foram para uma atividade nova vinculada (`registrarSubAtividade` zera). `concluir_atividade` recusa
+   * enquanto houver: achado não vira fase, mas também não se perde. Ausente conta como zero.
+   */
+  achadosDoFinalAbertos?: number
+  /**
    * G.28 §3 E5 — os critérios de aceite numerados da SPEC (`Criterio[]`,
    * acima). Gravados por `registrar()` quando a seção é a SPEC e o texto tem
    * "## "/"### Como saber que ficou certo" com lista extraível
@@ -1373,6 +1379,14 @@ export class AtividadeService {
    * somam ao longo da atividade, mesmo padrão de `apendar`. `[]` não grava
    * nada (evita seção vazia a cada review sem nit) e devolve `total: 0`.
    */
+  /** Grava quantos achados [bloqueia]/[corrige] o review final deixou em aberto (ver `achadosDoFinalAbertos`). */
+  registrarAchadosDoFinal(total: number): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.achadosDoFinalAbertos = Math.max(0, total)
+    this.salvar(a)
+  }
+
   registrarPolimento(nits: string[]): { ok: boolean; mensagem: string; total: number } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa', total: 0 }
@@ -2501,6 +2515,8 @@ export class AtividadeService {
     // que depende de uma segunda ferramenta ser lembrada é vínculo que fica
     // pela metade.
     origem.gerou = [...(origem.gerou ?? []), { slug, titulo, motivo, em: agora, entregaOPedido }]
+    // Os achados do review final foram encaminhados para a atividade nova (decisão do Jean, 2026-10-22).
+    if (origem.primeiroReviewFinalEm) origem.achadosDoFinalAbertos = 0
     this.salvar(origem)
     this.apendar(
       origem,

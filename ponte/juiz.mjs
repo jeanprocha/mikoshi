@@ -420,9 +420,11 @@ export function montarResumoCompacto(eventos, atividadeJson) {
  */
 const REGRAS_DO_FLUXO =
   'Regras do fluxo que você deve conhecer:\n' +
-  '- G.23: achado de review julgado essencial E simples vira fase sozinha (acrescentar_fase logo após ' +
-  'revisar_mudanca), sem perguntar ao Jean — isso é seguir o contrato, não desviar; achado não essencial vai ao ' +
-  'Jean por pergunta.\n' +
+  '- Desde 2026-10-22 (decisão do Jean): não há review nem suíte por fase; o único review é o FINAL, a fase de ' +
+  'teste no fim do plano. Achado do review final NÃO vira fase: vai inteiro para UMA atividade nova vinculada ' +
+  '(registrar_sub_atividade), depois de uma pergunta ao Jean. Atividade sem review de fase e sem fase acrescentada ' +
+  'depois do final está seguindo o contrato. revisar_mudanca tipo=fase, ou acrescentar_fase depois do review final, ' +
+  'é desvio (o próprio sistema recusa; se aparecer, é log anterior à regra).\n' +
   '- Fase marcada ok com ja_existia=true é trabalho que já estava no projeto — não é execução pulada.\n' +
   '- Um review final que vira síntese dos parciais (ms de duração) é o caminho previsto quando toda fase já ' +
   'teve parcial, não um review vazio.\n' +

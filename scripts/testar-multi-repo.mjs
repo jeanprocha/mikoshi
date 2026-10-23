@@ -383,21 +383,13 @@ try {
         await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README da api mudou, visto no git status da api', achados: 'nada' })
         const pastaFases = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'fases')
         const snap = existsSync(join(pastaFases, 'fase-1.diff')) ? readFileSync(join(pastaFases, 'fase-1.diff'), 'utf8') : ''
-        ok('snapshot da fase: tem o diff dos dois repositórios, com o nome na frente', snap.includes('diff --git a/api/README.md b/api/README.md') && snap.includes('diff --git a/web/README.md b/web/README.md'), snap.slice(0, 300))
-        ok('snapshot da fase: o arquivo novo da api entra, com o nome na frente', snap.includes('diff --git a/api/novo.ts b/api/novo.ts') && snap.includes('+export const novo = 1'), snap.slice(0, 600))
-        ok('snapshot da fase: o protegido novo fica de fora', !snap.includes('segredo.env') && !snap.includes('nao-pode-aparecer'))
-        ok('snapshot da fase: o índice da api não muda (o novo segue fora do git)', L.g(['status', '--porcelain'], join(L.proj, 'api')).split('\n').includes('?? novo.ts'))
-        const fundoRodou = await espera(() => L.execucoes().filter((e) => e.pedido.includes('EM SEGUNDO PLANO')).length > 0)
-        const fundo = L.execucoes().find((e) => e.pedido.includes('EM SEGUNDO PLANO'))
-        ok('review de fundo: roda (o diff não saiu vazio)', fundoRodou)
-        ok('review de fundo: roda dentro do repositório da fase', fundo?.cwd === join(L.proj, 'api'), fundo?.cwd)
-        ok('review de fundo: o pedido explica o prefixo do repositório', !!fundo?.pedido.includes('os caminhos do diff começam pelo nome do repositório'))
-
+        // 2026-10-22 (decisão do Jean): não há review de fase — marcar_fase ok não grava snapshot nem abre o revisor de fundo.
+        ok('sem review de fase: marcar_fase ok não grava snapshot', snap === '', snap.slice(0, 200))
+        await new Promise((r) => setTimeout(r, 1500))
+        ok('sem review de fase: o revisor de fundo não roda', L.execucoes().filter((e) => e.pedido.includes('EM SEGUNDO PLANO')).length === 0)
         const rFase = await L.chamar('revisar_mudanca', { foco: 'confere a mudança do README do web', caminhos: ['web/README.md'], tipo: 'fase', fase: 2 })
-        const revFase = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
-        ok('revisar_mudanca de fase: o revisor fica no repositório da fase', revFase?.cwd === join(L.proj, 'web'), revFase?.cwd ?? rFase.slice(0, 200))
-        ok('revisar_mudanca de fase: caminho com prefixo não é "git cego"', !revFase?.pedido.includes('O git NÃO mostra'))
-
+        ok('revisar_mudanca de fase: recusado, o review é só o final', rFase.includes('review de fase não existe mais'), rFase.slice(0, 200))
+        void espera
         await L.chamar('revisar_mudanca', { foco: 'a atividade inteira: os dois READMEs', caminhos: ['api/README.md', 'web/README.md', 'mobile/x.ts'], tipo: 'final' })
         const revFinal = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
         ok('revisar_mudanca final: o revisor fica na pasta do projeto', revFinal?.cwd === L.proj, revFinal?.cwd)
@@ -407,6 +399,22 @@ try {
         ok('revisar_mudanca final: com código na atividade (api/novo.ts), roda a suíte e a conferência visual', !!revFinal?.pedido.includes('rode a suíte completa uma vez') && !revFinal?.pedido.includes('NÃO rode a suíte'))
         const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })
         ok('revisar_mudanca: repositório inexistente é recusado', errado.includes('"mobile" não existe'), errado.slice(0, 200))
+
+        // 2026-10-22 (decisão do Jean): depois do review final, achado não vira fase; vai para uma atividade nova.
+        const depois = await L.chamar('acrescentar_fase', { fases: [fase('achado do review', 'api')], motivo: 'corrigir um achado do review final' })
+        ok('depois do final: acrescentar_fase é recusado', depois.includes('achado não vira fase'), depois.slice(0, 200))
+        const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        const arqAtiv = join(pastaAtiv, 'atividade.json')
+        const comAchados = JSON.parse(readFileSync(arqAtiv, 'utf8'))
+        writeFileSync(arqAtiv, JSON.stringify({ ...comAchados, achadosDoFinalAbertos: 2 }, null, 2))
+        const CONCLUIR_SECO = { resultado: 'teste seco', consolidacao: 'nada a commitar: teste seco', nao_confirmado: 'nada', documentacao: 'nada — teste seco', roteiro_teste: '1. Nada a ver.', fraseParaOJean: 'Terminei o teste seco.' }
+        const barrado = await L.chamar('concluir_atividade', CONCLUIR_SECO)
+        ok('achado do final sem destino: concluir é recusado', barrado.includes('2 achado(s) [bloqueia]/[corrige]'), barrado.slice(0, 200))
+        await L.chamar('registrar_sub_atividade', { titulo: 'Achados do review final', objetivo: 'api/README.md:1 — o título mudou sem motivo', motivo: 'achados do review final da atividade de revisão', entrega_o_pedido: false })
+        ok('registrar_sub_atividade zera os achados em aberto', JSON.parse(readFileSync(arqAtiv, 'utf8')).achadosDoFinalAbertos === 0)
+        writeFileSync(arqAtiv, JSON.stringify({ ...JSON.parse(readFileSync(arqAtiv, 'utf8')), achadosDoFinalAbertos: 1 }, null, 2))
+        const descartado = await L.chamar('concluir_atividade', { ...CONCLUIR_SECO, achados_descartados: 'descarta, não vale a pena' })
+        ok('achados_descartados com a palavra do Jean passa a trava', !descartado.includes('achado(s) [bloqueia]/[corrige]'), descartado.slice(0, 200))
       } finally {
         L.limpar()
       }

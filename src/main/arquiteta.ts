@@ -2041,6 +2041,12 @@ function comandosDeTesteDaAtividade(
  * sem exceção (`MODELO_REVISOR`, acima) — só o parcial troca de modelo.
  */
 const MODELO_REVISOR_FUNDO = 'claude-sonnet-5'
+/**
+ * Decisão do Jean (2026-10-22, depois da 1.3 da REIN: 18 fases, US$ 47): não há review nem suíte por fase. A
+ * fase roda só o teste que ela mesma escreveu; o review e a suíte inteira são a fase de teste no fim do plano, e
+ * o que ela achar vira uma atividade nova vinculada a esta, nunca fase. O revisor de fundo fica no código, desligado.
+ */
+const REVIEW_POR_FASE = false
 /** Subpasta da atividade onde moram os snapshots de diff por fase, os reviews parciais e a fila de achados. */
 const PASTA_FASES = 'fases'
 /** A fila de achados dos reviews parciais — uma linha JSON por achado, lida pelo review final. */
@@ -2414,18 +2420,23 @@ export function agruparAchadosPorNivel(achados: AchadoDeFundo[]): { instrucao: s
   // achados.jsonl sem ser achado de verdade.
   const notas = achados.filter((a) => a.gravidade === 'nota')
   const blocos: string[] = []
+  // Decisão do Jean (2026-10-22): nenhum achado vira fase. Todos vão, com arquivo e linha, para UMA atividade
+  // nova vinculada a esta; antes de documentar, uma pergunta ao Jean decide se ela começa agora ou depois.
   if (bloqueiam.length) {
     blocos.push(
-      `**[bloqueia] (${bloqueiam.length})** — vira fase sozinho, sempre (\`acrescentar_fase\`, mesmo objetivo):`,
+      `**[bloqueia] (${bloqueiam.length})** — NÃO vira fase; vai para a atividade dos achados (abaixo), e na pergunta ao Jean diga que há bloqueio:`,
       ...bloqueiam.map((a) => `- ${a.texto}`)
     )
   }
   if (corrigem.length) {
     blocos.push(
-      `**[corrige] (${corrigem.length})** — decida: simples vira fase (\`acrescentar_fase\`); não simples é UMA ` +
-        'pergunta só a `perguntar_ao_jean` (G.23). NÃO pergunte ao Jean sobre nit — nit não entra nesta lista, já ' +
-        'foi tratado sozinho:',
+      `**[corrige] (${corrigem.length})** — NÃO vira fase; vai para a atividade dos achados (abaixo). NÃO pergunte ao Jean sobre nit — nit não entra nesta lista, já foi tratado sozinho:`,
       ...corrigem.map((a) => `- ${a.texto}`)
+    )
+  }
+  if (bloqueiam.length || corrigem.length) {
+    blocos.push(
+      '**O que fazer com eles, antes de documentar:** UMA `perguntar_ao_jean`, com as opções "atacar agora" (recomendada se houver [bloqueia]) e "deixar para depois", listando os achados. Nos dois casos, `registrar_sub_atividade` UMA vez, com todos os achados (arquivo:linha) no objetivo — ela nasce vinculada a esta ("nasceu de"). Depois documente e conclua esta atividade; se o Jean escolheu "agora", ao concluir chame `assumir_atividade` com o slug dela.'
     )
   }
   if (nits.length) {
@@ -4151,6 +4162,12 @@ export function criarFerramentasArquiteta(
             )
         },
         async ({ fases, motivo, depois_da, revisao }) => {
+          // Decisão do Jean (2026-10-22, ver `REVIEW_POR_FASE`): depois da fase de teste, achado não vira fase.
+          if (atividades.obterAtiva()?.primeiroReviewFinalEm) {
+            return erro(
+              'Depois do review final, achado não vira fase (decisão do Jean, 2026-10-22). Os achados ficam no REVIEW.md; antes de documentar, pergunte ao Jean numa pergunta só se eles viram uma atividade nova AGORA ou DEPOIS — nos dois casos é registrar_sub_atividade com a lista inteira, vinculada a esta. Esta atividade segue para documentar e concluir.'
+            )
+          }
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver
           // `validarTetos`). `fases` é ARRAY: cada item passa pela mesma
           // checagem, e a mensagem cita a posição para a arquiteta saber
@@ -4194,7 +4211,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_sub_atividade',
-        'Registra um achado que serve a OUTRO objetivo como atividade nova, VINCULADA a esta (docs/G8 §6.4) — vale tanto para achado do code-review quanto para achado no teste de uma fase. Ela nasce com pasta, SPEC e o vínculo dos dois lados, mas NÃO começa: a trava de uma atividade ativa por projeto continua valendo, e a atividade em curso não é sequestrada para caber o que apareceu. Fica no registro de dívida do projeto até alguém assumir. Se o achado serve ao MESMO objetivo desta atividade, é acrescentar_fase.',
+        'Registra um achado que serve a OUTRO objetivo como atividade nova, VINCULADA a esta (docs/G8 §6.4) — vale tanto para achado do code-review quanto para achado no teste de uma fase. É também o destino dos achados do review FINAL (decisão do Jean, 2026-10-22): todos eles, com arquivo:linha, numa atividade só — depois de UMA pergunta ao Jean, agora ou depois. Ela nasce com pasta, SPEC e o vínculo dos dois lados, mas NÃO começa: a trava de uma atividade ativa por projeto continua valendo, e a atividade em curso não é sequestrada para caber o que apareceu. Fica no registro de dívida do projeto até alguém assumir. Se o achado serve ao MESMO objetivo desta atividade, é acrescentar_fase.',
         {
           titulo: z
             .string()
@@ -5073,9 +5090,7 @@ ${saida.value.resultado}`
 
       tool(
         'revisar_mudanca',
-        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (as partes locais da `.IA` — environment/, state/, rascunho/ — são excluídas de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Existem DOIS reviews, e `tipo` diz qual é este: "fase" é o review de uma fase específica, que você pode pedir ou não (item 8, a régua do degrau — o modelo é sua escolha) — informe `fase` para a seção nascer com o número certo; "final" é o review da ATIVIDADE INTEIRA, sempre antes de propor commit, e este NUNCA é opcional nem rebaixável — o modelo é Opus, a ferramenta ignora qualquer outro que você mandar, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md (não duplica). G.25 §7: cada fase que você marca "ok" já dispara sozinha um review PARCIAL em segundo plano (Sonnet), em paralelo com o que você fizer a seguir — você não pede isso, e não espera por ele. Quando `tipo` for "final", esta ferramenta espera os parciais pendentes (até ' +
-          `${Math.round(TIMEOUT_ESPERA_PARCIAIS_MS / 1000)} segundos` +
-          ') e entrega ao revisor a fila de achados deles mais só o que mudou desde o último parcial — ele sintetiza e faz o delta, não relê tudo de novo.',
+        'Abre uma sessão NOVA e SOMENTE LEITURA sobre o diff — nunca a do executor que escreveu o código — e devolve o veredito dela com os achados, e GRAVA o veredito íntegro (pedido, caminhos, cobertura e veredito) em REVIEW.md, na pasta da atividade (G.13 §13). Você precisa dizer QUAIS caminhos a fase tocou: nem tudo o que muda aparece no git (as partes locais da `.IA` — environment/, state/, rascunho/ — são excluídas de propósito), e a ferramenta MEDE isso e devolve junto com o veredito, numa linha que o revisor não consegue omitir. O que fazer com cada achado é decisão sua — item 5 do seu contrato, e o lugar de registrar essa decisão é o próprio REVIEW.md: uma seção "O que a Arquiteta decidiu com cada achado", escrita com registrar_atividade (secao contendo "review" ou "achado"). Só existe o review FINAL (decisão do Jean, 2026-10-22): é a fase de teste, no fim do plano, quando todas as fases estão ok — review da atividade inteira e suíte completa uma vez. `tipo: "fase"` é recusado: não há review nem suíte por fase. O modelo é Opus, a ferramenta ignora qualquer outro, e uma segunda chamada final SUBSTITUI o bloco anterior no REVIEW.md. Os achados que ele devolver NÃO viram fase: vão para UMA atividade nova vinculada (registrar_sub_atividade), depois de UMA pergunta ao Jean (agora ou depois), e concluir_atividade recusa enquanto não forem.',
         {
           foco: z
             .string()
@@ -5146,6 +5161,11 @@ ${saida.value.resultado}`
           // execução paralela (item 8.7c) pode haver mais de uma fase
           // em-curso ao mesmo tempo, então não há como adivinhar qual é
           // esta. Falha ANTES de gastar a sessão do revisor, não depois.
+          if (tipo === 'fase' && !REVIEW_POR_FASE) {
+            return erro(
+              'review de fase não existe mais (decisão do Jean, 2026-10-22): o review e a suíte inteira são a fase de teste, no fim do plano — chame revisar_mudanca com tipo "final" quando todas as fases estiverem ok. Dentro da fase, o executor roda só o teste que ele mesmo escreveu.'
+            )
+          }
           if (tipo === 'fase' && fase === undefined) {
             return erro(
               'review de fase precisa do número dela (`fase`) — é o que dá título à seção no REVIEW.md, e com mais de uma fase em-curso ao mesmo tempo a ferramenta não adivinha qual é esta.'
@@ -5221,6 +5241,7 @@ ${saida.value.resultado}`
               // por nível — `bloqueia`/`corrige` voltam para a Arquiteta
               // decidir, `nit` já é gravado aqui, sem passar por ela.
               const { instrucao, nits } = agruparAchadosPorNivel(itensDesdeUltimoFinal)
+              atividades.registrarAchadosDoFinal(itensDesdeUltimoFinal.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige').length)
               const gravadoNits = atividades.registrarPolimento(nits)
               const achadosTexto = lerAchadosDeFundo(a.pasta, conjuntoFases)
               const lista = caminhos.map((c) => `\`${c}\``).join(', ')
@@ -5542,7 +5563,9 @@ ${saida.value.resultado}`
             // grava sozinho aqui (registrarPolimento), sem passar pela
             // Arquiteta; `bloqueia`/`corrige` voltam na instrução, para ELA
             // decidir o destino (item 5 da metodologia — o código só ajuda).
-            const { instrucao, nits } = agruparAchadosPorNivel(extrairAchados(r.resultado, fase ?? 0))
+            const achadosDoVeredito = extrairAchados(r.resultado, fase ?? 0)
+            const { instrucao, nits } = agruparAchadosPorNivel(achadosDoVeredito)
+            if (tipo === 'final') atividades.registrarAchadosDoFinal(achadosDoVeredito.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige').length)
             const gravadoNits = atividades.registrarPolimento(nits)
             const notaPolimento = gravadoNits.total
               ? ` ${gravadoNits.total} nit(s) já gravado(s) em REVIEW.md, seção "Polimento" — não precisa de mais nada com eles.`
@@ -5564,13 +5587,12 @@ ${saida.value.resultado}`
             return texto(
               `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}\n\n` +
                 `${instrucao ? `${instrucao}\n\n` : ''}` +
-                '(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. G.27 §3 — os ' +
-                'achados acima já vêm agrupados por nível: bloqueia e corrige simples viram fase com ' +
-                'acrescentar_fase; corrige não simples é UMA pergunta só a perguntar_ao_jean (G.23), nunca sobre ' +
-                `nit.${notaPolimento} Achado de outro objetivo vira sub-atividade com registrar_sub_atividade; e ` +
-                'o que ele disse não ter conseguido verificar não conta como aprovado. O que você decidir com ' +
-                'cada achado que não é nit, registre no próprio REVIEW.md — registrar_atividade com secao "O que ' +
-                'a Arquiteta decidiu com cada achado" cai lá, não no historico.md.)'
+                '(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Os achados acima ' +
+                'já vêm agrupados por nível, e nenhum vira fase (decisão do Jean, 2026-10-22): bloqueia e corrige ' +
+                'vão todos para UMA atividade nova vinculada a esta, depois de UMA pergunta ao Jean (agora ou ' +
+                `depois), nunca sobre nit.${notaPolimento} O que ele disse não ter conseguido verificar não conta ` +
+                'como aprovado — entra na mesma lista. Registre no próprio REVIEW.md o que foi para a atividade ' +
+                'nova — registrar_atividade com secao "O que a Arquiteta decidiu com cada achado" cai lá.)'
             )
           } catch (err) {
             return erro(`Não consegui rodar o review: ${String(err)}`)
@@ -5918,7 +5940,7 @@ ${saida.value.resultado}`
           // pagar por um review idêntico ao que já rodou.
           // Fase de ambiente não tem diff: o review parcial gravaria um snapshot vazio à toa.
           const deAmbiente = atividades.obterAtiva()?.fases.find((f) => f.numero === numero)?.tipo === 'ambiente'
-          if (r.ok && resultado === 'ok' && !r.jaEstavaOk && !deAmbiente) revisorDeFundo.aoFaseOk(numero)
+          if (REVIEW_POR_FASE && r.ok && resultado === 'ok' && !r.jaEstavaOk && !deAmbiente) revisorDeFundo.aoFaseOk(numero)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -5943,6 +5965,12 @@ ${saida.value.resultado}`
           // G.25 §12 item 3 — `resultado`/`consolidacao` sem `.min()`/`.max()`
           // no schema (ver `validarTetos`); o teto/piso de verdade é checado
           // no topo do handler.
+          achados_descartados: z
+            .string()
+            .optional()
+            .describe(
+              'Só quando o Jean, na pergunta sobre os achados do review final, mandou DESCARTAR todos: a resposta dele, com as palavras dele. Sem isto, achado em aberto exige registrar_sub_atividade antes de concluir.'
+            ),
           resultado: z
             .string()
             .describe(
@@ -6006,7 +6034,19 @@ ${saida.value.resultado}`
             ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados }) => {
+          // Decisão do Jean (2026-10-22): achado do review final não vira fase, mas não se perde — vai para uma
+          // atividade nova vinculada antes de concluir.
+          const abertos = atividades.obterAtiva()?.achadosDoFinalAbertos ?? 0
+          if (abertos > 0 && achados_descartados?.trim()) {
+            // A palavra do Jean fica no REVIEW.md, ao lado do veredito que ele descartou.
+            atividades.registrar('O que a Arquiteta decidiu com cada achado', `O Jean descartou os ${abertos} achado(s) do review final: "${achados_descartados.trim()}"`)
+          }
+          if (abertos > 0 && !achados_descartados?.trim()) {
+            return erro(
+              `O review final deixou ${abertos} achado(s) [bloqueia]/[corrige] que ainda não foram para uma atividade nova. Antes de concluir: UMA perguntar_ao_jean (atacar agora ou depois) e registrar_sub_atividade com todos eles (arquivo:linha) no objetivo. Se o Jean escolher agora, depois de concluir chame assumir_atividade com o slug dela.`
+            )
+          }
           // G.25 §8 alavanca 5 (decisão do Jean): "nao_confirmado" é
           // SECUNDÁRIO — vazio/ausente não é recusado, é aceito-com-aviso
           // virando "nada". A investigação de por que `concluir_atividade`

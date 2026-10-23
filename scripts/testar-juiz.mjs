@@ -296,15 +296,12 @@ await verificar('montarPrompt: o prompt inteiro (cabeçalho fixo + resumo) tamb�
 })
 
 await verificar(
-  'montarPrompt: traz a regra do G.23 (achado essencial e simples vira fase sozinha, sem perguntar) — G.25 §13 rodada 4g item 7',
+  'montarPrompt: traz a regra de 2026-10-22 (sem review de fase; achado do final vira atividade nova, não fase) — G.25 §13 rodada 4g item 7',
   () => {
     const prompt = montarPrompt('resumo qualquer')
     assert(prompt.includes('Regras do fluxo que você deve conhecer'), 'faltou o bloco de regras do fluxo no prompt')
-    assert(prompt.includes('G.23'), 'faltou a menção ao G.23 no prompt')
-    assert(
-      prompt.toLowerCase().includes('sem perguntar ao jean'),
-      'faltou a regra "sem perguntar ao Jean" (acrescentar_fase logo após revisar_mudanca é seguir o contrato) no prompt'
-    )
+    assert(prompt.includes('2026-10-22'), 'faltou a regra de 2026-10-22 no prompt')
+    assert(prompt.includes('NÃO vira fase'), 'faltou a regra "achado do final não vira fase" no prompt')
     assert(prompt.includes('ja_existia=true'), 'faltou a regra de ja_existia=true (não é execução pulada) no prompt')
     assert(prompt.toLowerCase().includes('síntese dos parciais'), 'faltou a regra do review final virar síntese no prompt')
     // Nunca texto de conversa — o bloco é FIXO, não depende do resumo desta atividade.
