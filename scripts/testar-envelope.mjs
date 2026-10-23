@@ -591,6 +591,11 @@ const CASOS = [
       ['api/v1: cd para fora de api/v1 dentro do repositorio e comando sem caminho recusa', bash('cd includes && composer install'), 'so se escreve em api/v1/', naRaiz],
       ['api/v1: cd para fora de api/v1 e escrita relativa recusa', bash('cd includes && touch novo.php'), 'so se escreve em api/v1/', naRaiz],
       ['api/v1: escrita relativa na raiz recusa', bash('touch includes/novo.php'), 'so se escreve em api/v1/', naRaiz],
+      // 23/10: subcomando, hash e branch não são caminho.
+      ['api/v1: git checkout <hash> -- arquivos de api/v1 libera', bash('git checkout e1d4e179e -- api/v1/README.md api/v1/recursos/Cadastros.php'), 'liberar', naRaiz],
+      ['api/v1: git checkout <hash> -- arquivo fora de api/v1 recusa', bash('git checkout e1d4e179e -- includes/classes/ctrle7.class.php'), 'so se escreve em api/v1/', naRaiz],
+      ['api/v1: git reset para outra branch na raiz recusa', bash('git reset --soft origin/6.6.0.1'), 'so se escreve em api/v1/', naRaiz],
+      ['api/v1: mkdir sem extensao na raiz recusa', bash('mkdir provas'), 'so se escreve em api/v1/', naRaiz],
       ['api/v1: outro repositorio do projeto nao e afetado', ['Write', { file_path: '/home/jean/projetos/rein/Ctrle7Api/app/X.php', content: 'x' }], 'copia', { ...ctx, cwd: '/home/jean/projetos/rein/Ctrle7Api' }]
     ]
   })()

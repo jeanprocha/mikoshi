@@ -978,7 +978,10 @@ function avaliarRegrasDosRepositorios(
       const semDescritor = seg.linha.replace(/\s\d*>&\d+/g, '')
       if (classificar('Bash', { command: semDescritor }).classe === 'livre') continue
       trechosDeEscrita++
-      candidatosDeEscrita.push(...alvos.filter((c) => !c.startsWith('-') && !/\s/.test(c)))
+      // Só o que parece caminho: absoluto, com barra ou com extensão. Subcomando, hash e nome de branch
+      // (`git checkout e1d4e179e -- api/v1/x.php`) não são caminho, e contados como tal travavam todo git na raiz
+      // do Ctrle (23/10). Comando sem caminho nenhum cai na regra da pasta onde roda, abaixo.
+      candidatosDeEscrita.push(...alvos.filter((c) => !c.startsWith('-') && !/\s/.test(c) && (absoluto(c) || /[/\\]/.test(c) || /\.[A-Za-z0-9]{1,8}$/.test(c))))
     }
     soLeitura = trechosDeEscrita === 0
   }
