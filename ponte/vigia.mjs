@@ -190,6 +190,12 @@ function chaveArquiteta(apelido) {
  * migrou). Sem ele o vigia não tem como saber onde o projeto mora, e falhar
  * dizendo isso é melhor que adivinhar.
  */
+/** Opus até o gate do plano (SPEC, plano esperando ok, recém-aberta); depois, o modelo em que a sessão estava. */
+export function modeloDaRetomada(estado, ultimo) {
+  if (['spec', 'aguardando-ok', 'registrada', 'recebida'].includes(estado)) return 'claude-opus-5'
+  return ultimo || 'claude-sonnet-5'
+}
+
 function retomar(chave, a, tentativa) {
   const pedidoArq = join(SESSOES, `${chave}.pedido.json`)
   const anterior = lerJson(pedidoArq)
@@ -197,7 +203,10 @@ function retomar(chave, a, tentativa) {
     return { ok: false, motivo: `sem ${chave}.pedido.json utilizável — não sei onde o projeto mora` }
   }
 
-  const { sessao, modelo } = ultimaSessao(join(SESSOES, `${chave}.jsonl`))
+  const { sessao, modelo: ultimo } = ultimaSessao(join(SESSOES, `${chave}.jsonl`))
+  // O modelo vem do ESTADO da atividade, não da última sessão (23/10): antes do ok do plano a condução é Opus; o
+  // modelo pós-gate da atividade anterior fazia a SPEC da seguinte nascer em Sonnet.
+  const modelo = modeloDaRetomada(a.estado, ultimo)
   const texto =
     `Retomada automática pelo vigia (docs/G8-MIKOSHI-SERVIDOR.md §8.7): a sessão que conduzia ` +
     `esta atividade não está mais de pé, e ninguém a retomou — turno que acabou, processo que ` +
