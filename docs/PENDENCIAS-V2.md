@@ -291,6 +291,180 @@
 
 - **A imagem `ctrle7-php85-test:latest` sumiu da VPS** durante a migração, sem evento no Docker. Foi restaurada como
   tag da `ctrle7-php85-test-git:latest` (a mesma, mais o `git`). Se voltar a sumir, vale descobrir o que limpa imagens.
+  **Causa achada em 22/10:** `/etc/cron.d/docker-image-prune` roda `docker image prune -af --filter until=24h` todo dia,
+  e apaga imagem sem contêiner — essas só rodam com `--rm`. As duas sumiram de novo e travaram o commit da 1.0b da REIN.
+  - A imagem foi refeita a partir de `php:8.5-cli`, com git, intl, bcmath, gd, pcntl, zip e gmp. A receita está em
+    `~/mikoshi-ponte/Dockerfile.ctrle7-php85`.
+  - Ela ficou presa ao contêiner parado `mikoshi-manter-ctrle7-php85`, que faz o prune poupá-la; o cron não mudou.
+  - A suíte Arquitetura passa com ela.
+  - Falta: a receita virar arquivo versionado no Ctrle7Api, pela Arquiteta.
+  - **Achado da Mikoshi:** no cartão do travamento, a Arquiteta marcou "pular o hook (`--no-verify`)" como a opção
+    recomendada. Hook de qualidade nunca deveria aparecer como atalho recomendado. Conferi: nem o envelope nem o
+    `consolidar` falam de `--no-verify`. Hoje só a Arquiteta commita (pelo `consolidar`), mas um executor que rodasse
+    `git commit --no-verify` pelo shell passaria. Falta a regra no prompt e o envelope recusar `--no-verify` e `-n` em
+    `git commit` e `git push`.
 - **O APK da homolog do Mobile** é gerado com `EXPO_PUBLIC_DEMONSTRACAO=true` (`azure-pipelines.yml`), contra as ADRs de
   "login real ligado". Decisão do Jean.
 - **As ~137 pendências** de `docs/mapa-docs-c7/pendencias-migracao.md` viram backlog do REIN.
+
+## Da atividade 1.0b da REIN (2026-10-22, documentação da fase 1)
+
+O resultado foi bom: 7 documentos coerentes, a ADR antiga só com a linha `Status` mudada e merge em `fcefdd7`. Custou
+US$ 17,50 (fases 10,61, condução 6,88) para 60 linhas de documentação. Achados:
+
+- **A descoberta procurou a tese pelas palavras, não pelo tema.** O plano aprovado tinha 3 fases. O review final
+  achou mais 3 bloqueios em arquivos que a descoberta não leu (`visao-geral.md:42`, `metodos-do-ctrle.md:8`,
+  `infra/versoes-e-branches.md`), e vieram 2 fases depois do gate. O `versoes-e-branches.md` nem cita a ADR superada,
+  então procurar pelo nome dela também não acharia. Melhoria: numa atividade que supera uma ADR, a descoberta lê as
+  páginas canônicas da área (as de `arquitetura/`, `infra/` e `integracoes/` que tratam do mesmo sistema), além de
+  procurar pelo nome da ADR e pelas frases.
+- **O `--no-verify` como opção recomendada,** visto acima. O histórico diz o contrário ("perguntei em vez de
+  contornar"), mas o cartão recomendava pular.
+- **O `concluir_atividade` gastou uma chamada** porque o `resultado` passou de 1200 caracteres (1275). O prompt
+  poderia dizer o limite antes.
+- **Depois do merge, o clone principal do Ctrle7Api ficou na branch da atividade,** e a `homolog` local ficou
+  atrasada (`f1df529` contra `7902ecb` antes do merge). A próxima atividade parte da `origin/homolog`, então não
+  quebra nada, mas quem olha o clone vê uma branch velha. Melhoria: o concluir volta o clone para a base e a
+  atualiza.
+- **Não confirmado pela própria Arquiteta:** o `api/v1/README.md` do Ctrle ainda pode dizer que o contrato é só da
+  equipe do Ctrl-e. Isso entra na 1.2 da REIN, que já tem esse item.
+
+## Da atividade 1.1 da REIN (2026-10-22, investigação da GET /clientes)
+
+Até o gate da SPEC: 14 minutos, US$ 2,68 (Arquiteta 1,71, observadores 0,97). A descoberta foi boa: leu a api/v1,
+a classe do método e o repositório do C7, e conferiu no banco as permissões do Suporte. Achados:
+
+- **O limite da seção SPEC gastou 5 chamadas.** O `registrar_atividade` recusou 1760, 1608, 1557 e 1511 caracteres
+  contra 1500, e a Arquiteta cortou pouco a cada vez. Melhoria: a recusa diz quantos caracteres sobram, e o prompt
+  diz o limite antes da primeira chamada. A seção também poderia ir a 2000.
+- **Os critérios não foram reconhecidos na primeira vez.** O `aprovar_spec` disse que não havia C1, C2. A Arquiteta
+  pagou um observador para descobrir o porquê: o SPEC.md ficou com `## Objetivo` duplicado e seções aninhadas.
+  Melhoria: o `registrar_atividade` diz na hora que não achou critérios no texto da seção SPEC.
+- **Os observadores releram os mesmos arquivos duas ou três vezes,** perdidos no diretório: cada um começa numa pasta
+  (a raiz do projeto ou a do Ctrle) e erra o caminho relativo. Foram 97 chamadas de Bash, várias delas `pwd; ls`.
+  Melhoria: o observador começa sempre na raiz do projeto, e o prompt dele diz isso.
+- **Uma fase sem repositório não tem como ser declarada.** As duas provas da 1.1 rodam só em `/tmp`, mas o
+  `definir_fases` exige um repositório. A Arquiteta declarou o Ctrle7Api, e a branch da atividade nasce nele à toa,
+  trocando a branch do clone sem mudar arquivo. Melhoria: aceitar uma fase sem repositório (prova ou consulta), que
+  roda na raiz do projeto, não cria branch e é medida pela saída do teste.
+- **Plano proporcional:** 2 fases de prova, sem review de fase. Os critérios que saem do discovery a Arquiteta
+  redige ela mesma, sem pagar executor. Esse é o comportamento certo para uma investigação.
+- **O executor não alcança `/tmp`,** e a Arquiteta não sabia disso: o plano mandava as provas para `/tmp`, e a fase 1
+  falhou na primeira tentativa. Melhoria: o prompt da Arquiteta diz onde o executor pode escrever (a pasta da
+  atividade serve para provas descartáveis).
+- **A seção "Achado — C1" foi parar no REVIEW.md** porque o nome tem "achado", e o roteamento do
+  `registrar_atividade` manda para o REVIEW.md tudo que contém "review" ou "achado". Melhoria: rotear pelo começo
+  do nome, ou avisar quando cair no REVIEW.md fora do review.
+- **O revisor não viu a consulta ao banco da própria Arquiteta.** Ela consultou a `teste05` no discovery, mas a
+  evidência só vale se estiver numa observação ou fase, e o revisor marcou "não provado". Melhoria: as chamadas de
+  `consultar_ambiente` da Arquiteta entram como evidência citável da atividade, visível ao revisor.
+- **O CLAUDE.md da REIN contradiz a decisão de 22/10:** a linha "Banco: só leitura e só metadados" não abre a
+  exceção da `teste05` (dados, só leitura, pelo `consultar_ambiente`), e o revisor apontou a consulta como fora do
+  envelope. Fica como pedido de documentação, na próxima atividade de documentação da REIN.
+- **Custo da 1.1:** US$ 6,89 (Arquiteta 3,47, observadores 1,54, revisor 1,39, executor 0,49), em cerca de 1 h. O
+  review final achou 1 bloqueio e 4 correções reais, todas fechadas sem fase nova.
+- **O juiz deu 8,0 à 1.1, mas errou em dois itens.**
+  - **Item d (6,8):** puniu "nenhuma fase acrescentada apesar do review". Numa investigação, corrigir o próprio texto
+    sem pagar executor é o certo.
+  - **Item b:** não reconheceu como reexecução a consulta ao banco que fechou o bloqueio.
+  - Melhoria: as REGRAS do juiz distinguem achado de código (vira fase) de achado no texto da Arquiteta (se corrige
+    sem fase), e contam o `consultar_ambiente` como evidência.
+- **Confirmado de novo:** depois de concluir, o clone do Ctrle7Api ficou na branch vazia da 1.1. Ver o item do clone
+  na 1.0b.
+
+## Da atividade 1.2 da REIN (2026-10-22, a GET /clientes chamando o método)
+
+- **O formato dos critérios errou de novo:** a Arquiteta escreveu a lista três vezes no SPEC.md até a ferramenta
+  reconhecer. É a segunda atividade seguida (ver 1.1). Isso sobe de prioridade: o `registrar_atividade` precisa
+  dizer na hora que os critérios não foram reconhecidos e mostrar o formato esperado.
+- **Honestidade boa no gate:** ela disse que a prova fica abaixo do pedido (sem `pdo_mysql` na VPS, o legado não
+  abre o MySQL) e ofereceu o caminho alternativo. Também avisou de uma credencial escrita no código do legado sem
+  repetir o valor.
+- **O ambiente de prova do legado não existe.** A VPS não tem `pdo_mysql` nem a configuração do Ctrle
+  (`definitions.php`). Melhoria possível: uma imagem Docker de prova do Ctrle (PHP com `pdo_mysql`) e uma
+  configuração local fora do git, montada a partir do `segredos.env`, para rodar o método real contra a `teste05`.
+- **Defeito meu, corrigido em `b9bd065` e implantado às 15h:** a regra "escrita só em api/v1" (de `359a44b`) julgava
+  pela pasta da sessão (a raiz do Ctrle) e contava opção e argumento como caminho. O executor da fase 1 não rodava
+  nem `php -v`, e a Arquiteta parou e perguntou. Agora o `cd` muda a pasta do comando, trechos de leitura não
+  contam e opção não é caminho. A lição: os testes da regra só tinham casos de escrita; faltavam os de "rodar
+  coisa" na raiz do repositório.
+- **Fecho da 1.2:** US$ 15,91. O plano tinha 4 fases e terminou com 7: a 1 foi refeita por causa do defeito acima,
+  e os reviews finais acrescentaram outras. O código ficou bom, inclusive um achado que ninguém previu: o `lpp`
+  da sessão, sem o qual a paginação do legado quebra.
+- **O terceiro review final não revisou nada.** Foi uma "síntese dos parciais, sem nova leitura" com o parcial da
+  fase 7 "ainda pendente, não sintetizado". O gate de conclusão abriu assim mesmo. Melhoria: o review final não
+  fecha com parcial pendente; espera o parcial ou lê o diff ele mesmo.
+
+## Da atividade 1.3 da REIN (2026-10-22, a busca de cliente do C7 pela api/v1)
+
+- **Lenta: 2 h depois do ok do plano, US$ 20, 5 de 10 fases.** Para onde foi o tempo:
+  - a fase 1 levou 24 min e a 3 levou 15 min de executor;
+  - cada review de fase levou de 7 a 11 min, quase tudo rodando a suíte inteira da Api no contêiner (4 a 5 min).
+    Às vezes rodou duas vezes, porque a saída estourou o orçamento e foi cortada;
+  - a suíte inteira sai vermelha por falha de ambiente (`file_get_contents`, sem `.env`), e o revisor gasta tempo
+    separando o que é ambiente do que é defeito;
+  - as fases 1 e 3, planejadas para rodar juntas, rodaram uma depois da outra.
+- **Os reviews acharam defeitos reais** e criaram 4 fases: assinatura e URL da lista, timeout 0, endereço casado por
+  posição e `intId` vazio. O tempo deles se paga; o da suíte, não.
+- **Melhorias:**
+  - review de fase roda só os testes do que mudou, mais a Arquitetura; a suíte inteira fica para o review final;
+  - a saída da suíte vai resumida (contagem e falhas), sem estourar o orçamento;
+  - consertar o ambiente da suíte da Api no contêiner (`.env` de teste), para o vermelho significar defeito;
+  - conferir por que as fases independentes não rodaram em paralelo.
+- **Feito em 22/10 (`51df875`, implantar depois da 1.3):** o review de fase roda só os testes da fase e a
+  arquitetura; o final roda a suíte inteira uma vez, em modo compacto. O comando de teste declarado aceita argumentos
+  simples no fim.
+- **Falta:**
+  - **Feito em 23/10: a suíte da Ctrle7Api ficou verde no contêiner.** Todos os 1.279 testes passam, em 4m39s.
+    A imagem foi refeita com o GD com JPEG, FreeType e WebP, e com `memory_limit=1G`: a imagem oficial não traz
+    `php.ini`, e os testes de arquitetura estouravam os 128M. As 1.248 "warnings" são só o `.env` ausente no
+    clone (o `/app/.env` era o mesmo aviso vindo de outro contêiner). Um `.env` vazio no clone da VPS silencia;
+    falta o ok do Jean.
+  - **Fases em paralelo não existem em projeto multi-repo** (`executar_fases` recusa). O comando de teste da
+    Ctrle7Api monta o caminho do clone no contêiner, então uma worktree testaria o clone errado. Isso precisa de
+    desenho: worktree por repositório, o comando de teste parametrizado pela pasta, e as regras de escrita valendo
+    na worktree.
+- **A 1.3 entrou em cascata de reviews: 18 fases, US$ 47 e 4h30 depois do plano, às 00:20.** O plano tinha 6
+  fases. Cada `[corrige]` simples virou fase sozinho: renomear método, renomear teste, limpar comentário. E cada fase
+  de correção ganhou o próprio `revisar_mudanca` em Opus, de 4 a 11 min, que achou mais `[corrige]`.
+  Melhorias:
+  - fase nascida de achado não ganha `revisar_mudanca` de fase, só o parcial de fundo;
+  - os `[corrige]` de nome, comentário ou teste se juntam numa fase só, ou viram `[nit]`;
+  - um teto de fases acrescentadas por atividade (por exemplo, o tamanho do plano); passando dele, pergunta ao Jean.
+- **Não há como mandar recado pela plataforma** com a atividade rodando: o `.recado.json` existe na ponte, mas a
+  web não tem botão. Repete o item de "Para implementar".
+
+## Proposta: níveis de atividade e escopo de teste (pedido do Jean, 2026-10-23, a confirmar)
+
+- **O tipo da atividade, decidido pela Arquiteta no início, define o caminho:**
+  - consulta: responde direto;
+  - investigação: SPEC curta, 1 ok, relatório;
+  - verificação ou ambiente: passos no servidor, 1 ok;
+  - documentação: SPEC e plano num ok, review de coerência sem suíte, merge com ok;
+  - desenvolvimento: o fluxo completo.
+  O porte (pequeno, médio, grande) decide se SPEC e plano vão num ok só.
+- **Escopo da fase de teste no plano:** quais testes o review final roda, e por quê; a suíte inteira só com
+  justificativa. Com o tempo, um mapa de testes por área do produto em cada projeto.
+- **Respostas do Jean (23/10):** "teste" cabe em verificação; consulta responde direto, sem atividade; implementar
+  depois da 1.3 e da atividade de correção dela.
+
+## Da atividade de correção da 1.3 (2026-10-23, a primeira com as regras novas)
+
+- **O fluxo novo funcionou:** nenhum review no meio, a suíte inteira uma vez só, na fase de teste, e um review final
+  com 0 bloqueio e 3 correções, levadas ao Jean numa pergunta só. Custou US$ 22,68.
+- **Mas 4 fases foram acrescentadas antes do final, todas de fixture de teste** (7 a 10, com a 9 e a 10 repetidas).
+  O filtro novo da fase 1 quebrou testes antigos cujos dados não tinham `tipocadgeral`, e só a fase de teste
+  viu, porque o executor roda só o teste que escreveu. Melhorias:
+  - quando a fase muda o contrato de um componente (um filtro, uma assinatura), o executor roda também os testes
+    que usam esse componente (`grep` pelo nome), não só o dele;
+  - o que a fase de teste revelar vira UMA fase de correção, não uma por arquivo.
+- **Aprovar com comentário virou devolução duas vezes** (gate-spec 03:16, gate-plano 03:39), com um ciclo a mais
+  cada. Conferir na tela: escrever no campo e clicar em "Aprovar" precisa mandar `aprovado: true` com o comentário.
+- **Fechou às 09:03: merge `75a3b8b` na homolog, US$ 36,64 no total.** Esse total inclui a sessão em Sonnet e as
+  retomadas. O clone voltou para a `homolog` (a melhoria do bloco 3 funcionou), e a consulta à `teste05` ficou
+  registrada em `observacoes/consultas-ao-ambiente.md`.
+- **O juiz misturou duas atividades (nota 7,6).** Ele leu a sessão inteira, que vinha da 1.3 (20 fases, 15 reviews,
+  "30 fases acrescentadas"), e avaliou a correção por isso. Melhoria: o juiz filtra os eventos pela atividade
+  (desde o `atividade`/`iniciar` dela), não pelo arquivo da sessão inteiro.
+- **A mesma sessão do SDK atravessou duas atividades:** a 1.3 assumiu a correção sem fechar a conversa, e as
+  retomadas continuaram nela. O contexto da 1.3 foi junto. Melhoria: atividade nova, sessão nova.
