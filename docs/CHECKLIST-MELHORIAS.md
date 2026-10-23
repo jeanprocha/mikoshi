@@ -42,6 +42,7 @@
 
 ## Bloco 5: plataforma (mikoshi-web)
 
+- [x] Responder com a sessão parada relança a Arquiteta com a resposta (mikoshi-web `38cfdc5`).
 - [ ] Recado e cancelamento com botão.
 - [ ] Botões da pergunta fixos no rodapé.
 - [ ] O cartão da SPEC lê o objetivo do SPEC.md.
