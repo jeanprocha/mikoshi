@@ -67,6 +67,19 @@
 - [ ] O `pre-push` do Ctrle fala em "por PR"; o merge agora é direto pelo Jean.
 - [ ] O `testar-vigia` tem 2 falhas (conferir se já existiam).
 
+## Bloco 7: a tela, pela lista do Jean (23/10)
+
+- [ ] Botões de aprovação da gaveta fixos no rodapé (junta com "botões da pergunta fixos", do bloco 5).
+- [ ] Fontes menores no geral.
+- [ ] A bola pulsante de status também na aba da atividade.
+- [ ] A Visão geral vira aba, aberta clicando no nome do projeto.
+- [ ] Cancelar atividade registrada pela tela.
+- [ ] O app desktop sai do fluxo: nenhum texto, recusa ou caminho manda "usar o app"; foco total na web.
+- [ ] Refatorar a tela de Visão geral.
+- [ ] Refatorar a tela da Mikoshi e criar as configurações da Mikoshi.
+- [ ] O chat principal como conversa, como o Claude Code.
+- [ ] Versão para celular, e acesso fora da rede local (depende de domínio, HTTPS e login: ver o Caddy compartilhado).
+
 ## Depois (precisa de desenho ou de outra pessoa)
 
 - [ ] Fases em paralelo em projeto multi-repo.
