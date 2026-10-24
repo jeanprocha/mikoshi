@@ -15,13 +15,13 @@ review e merge.
       a etiqueta.
 - [x] A cadeia tem profundidade visível: a partir da 2ª atividade nascida de achado na mesma área, a pergunta ao
       Jean abre com **"parar aqui"**, com o risco que sobra, e a Arquiteta só recomenda continuar se for defeito.
-- [ ] Achado só de documentação ou comentário no próprio diff se corrige antes do commit, na mesma atividade, sem
+- [x] Achado só de documentação ou comentário no próprio diff se corrige antes do commit, na mesma atividade, sem
       novo review (resolve o item pendente do bloco 6).
 - [x] O revisor julga o diff contra a SPEC: o que achar em código vizinho, fora do pedido, vira observação para o
       backlog, não achado.
 - [x] Regra ditada (pelo Jean ou por mim) é conferida contra o código antes de virar instrução de fase.
 - [x] No Traço: alerta quando a cadeia passa de 2 atividades na mesma área.
-- [ ] O alerta de cadeia longa aparece também na página da atividade registrada (hoje só dentro da gaveta, no Traço),
+- [x] O alerta de cadeia longa aparece também na página da atividade registrada (hoje só dentro da gaveta, no Traço),
       que é onde se decide se vale assumi-la.
 - [x] A fase de **documentação** passa depois do review final (hoje a trava dos achados barra também ela, e a ADR
       da busca leve ficou sem escrever).
@@ -97,7 +97,7 @@ review e merge.
 - [ ] O juiz avalia só os eventos da atividade, não a sessão inteira.
 - [ ] O executor que muda o contrato de um componente roda os testes de quem o usa; o que a fase de teste revelar vira UMA fase.
 - [ ] Tela do gate: com texto no campo, o principal vira "Aprovar com este comentário".
-- [ ] Decisão do Jean pendente: exceção para achado só de comentário/doc no próprio diff, antes do commit.
+- [x] Exceção para achado só de comentário/doc no próprio diff, antes do commit (fase `so_comentario`, bloco 0).
 - [ ] O `pre-push` do Ctrle fala em "por PR"; o merge agora é direto pelo Jean.
 - [ ] O `testar-vigia` tem 2 falhas (conferir se já existiam).
 
@@ -125,7 +125,7 @@ review e merge.
 - [ ] Autonomia da Mikoshi no c5 (Ctrl-e de teste) por SSH: ler o `log/api-v1.log` e o git do `teste05` sem o Jean
       copiar e colar. Sem derrubar a VPN dele (o perfil aceita uma conexão por vez) e sem usar o `vpn-rein` manual
       na VPS (derrubou a rede em 23/10).
-- [ ] Subir a mikoshi-web para o GitHub (repositório remoto; hoje só local e na VPS).
+- [x] Subir a mikoshi-web para o GitHub: `jeanprocha/mikoshi-web`, privado (24/10).
 - [ ] Desenho: o Claude Code como copiloto da Arquiteta pela web. As conversas do Claude Code passam pela VPS e
       aparecem na interface, e ele acompanha a atividade, recomenda respostas e onde clicar, como fazemos hoje na mão.
 

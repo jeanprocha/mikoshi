@@ -2292,6 +2292,157 @@ export function arquivosTocadosEntreSnapshots(diffAnterior: string, diffAtual: s
   return tocados
 }
 
+// Decisão do Jean (2026-10-24) — pura: a linha (sem o sinal do diff) é comentário em PHP ou TS/JS? Começa, depois de
+// espaços, com duas barras, barra-asterisco, asterisco (continuação de bloco), asterisco-barra ou # (como diz o pedido);
+// linha em branco também vale, porque não muda nada. Duas apertadas além da regra crua, porque o custo de um falso
+// "é comentário" é código passando por comentário: #[ é atributo do PHP 8 (código), e uma linha que fecha o bloco e
+// continua com código ("asterisco-barra chamada()") só passa se o que sobra depois do fechamento também for comentário.
+// Texto solto dentro de um bloco, sem o asterisco na frente, não passa (falso positivo aceito: a mensagem de recusa
+// manda começar a linha com asterisco).
+function ehLinhaDeComentario(texto: string): boolean {
+  const t = texto.trim()
+  if (!t) return true
+  if (t.startsWith('//')) return true
+  if (t.startsWith('#')) return !t.startsWith('#[')
+  if (t.startsWith('/*') || t === '*' || /^\*[\s/*]/.test(t)) {
+    const fim = t.indexOf('*/', t.startsWith('/*') ? 2 : 0)
+    // Sem fechamento na linha: o bloco segue aberto, a linha toda é comentário.
+    if (fim === -1) return true
+    return ehLinhaDeComentario(t.slice(fim + 2))
+  }
+  return false
+}
+
+/** Uma linha que a fase `so_comentario` mudou e que NÃO é comentário. `linha` já vem com o sinal do diff (`+`/`-`). */
+export type LinhaForaDeComentario = { arquivo: string; linha: string }
+
+/**
+ * Cabeçalhos de bloco do `git diff` que mudam o arquivo sem passar por hunk (modo, rename, binário, arquivo criado
+ * ou apagado): numa fase de só-comentário, nenhum deles é aceitável — são tratados como "linha" que não é comentário.
+ */
+const CABECALHO_QUE_MUDA_ARQUIVO = /^(old mode|new mode|deleted file mode|new file mode|rename from|rename to|copy from|copy to|Binary files|GIT binary patch)/
+
+/** Pura: as linhas `+`/`-` de cada arquivo do diff (e os cabeçalhos que mudam o arquivo), contadas como multiconjunto. */
+function linhasDoDiffPorArquivo(diff: string): Map<string, { arquivo: string; linha: string; n: number }> {
+  const contagem = new Map<string, { arquivo: string; linha: string; n: number }>()
+  const soma = (arquivo: string, linha: string) => {
+    const chave = `${arquivo}\u0000${linha}`
+    const atual = contagem.get(chave)
+    if (atual) atual.n++
+    else contagem.set(chave, { arquivo, linha, n: 1 })
+  }
+  for (const [arquivo, bloco] of blocosPorArquivo(diff || '')) {
+    let emHunk = false
+    for (const l of bloco.split('\n')) {
+      if (l.startsWith('@@')) {
+        emHunk = true
+        continue
+      }
+      if (!emHunk) {
+        // Antes do primeiro hunk: cabeçalho. `---`/`+++` ali são os nomes dos arquivos, não conteúdo.
+        if (CABECALHO_QUE_MUDA_ARQUIVO.test(l)) soma(arquivo, l.replace(/\r$/, ''))
+        continue
+      }
+      if (l.startsWith('+') || l.startsWith('-')) soma(arquivo, l.replace(/\r$/, ''))
+    }
+  }
+  return contagem
+}
+
+/**
+ * Decisão do Jean (2026-10-24) — a garantia por máquina da fase `so_comentario` (achado do review final que é só
+ * comentário errado em código que a própria atividade mudou): o que ela mudou tem de ser SÓ comentário.
+ *
+ * Pura. `diffAntes` é o `git diff HEAD` (com arquivos novos) tirado ao INICIAR a fase, `diffDepois` o de agora: a fase
+ * mudou as linhas `+`/`-` cuja contagem difere entre os dois (inclusive as que ela desfez). Como os dois são relativos
+ * ao `HEAD`, o que a atividade já tinha mudado antes da fase se cancela, e uma linha de comentário que a atividade
+ * escreveu e a fase só reescreveu aparece como um `-` e um `+` de comentário. Com `diffAntes` vazio, `diffDepois` é
+ * tratado como o diff da própria fase. Cada linha mudada, ignorando as em branco, tem de passar em `ehLinhaDeComentario`.
+ *
+ * Limite conhecido: a conta é por multiconjunto de linhas, então só reordenar linhas de código dentro de uma região que
+ * já estava no diff não é visto. O executor de uma fase de comentário não é adversário; o alvo é o erro honesto (mexer
+ * numa condição "de passagem").
+ */
+export function conferirSoComentario(diffAntes: string, diffDepois: string): { ok: boolean; ofensoras: LinhaForaDeComentario[] } {
+  const antes = linhasDoDiffPorArquivo(diffAntes)
+  const depois = linhasDoDiffPorArquivo(diffDepois)
+  const ofensoras: LinhaForaDeComentario[] = []
+  for (const chave of new Set([...antes.keys(), ...depois.keys()])) {
+    const a = antes.get(chave)
+    const d = depois.get(chave)
+    if ((a?.n ?? 0) === (d?.n ?? 0)) continue
+    const { arquivo, linha } = (d ?? a)!
+    const meta = CABECALHO_QUE_MUDA_ARQUIVO.test(linha)
+    if (!meta && ehLinhaDeComentario(linha.slice(1))) continue
+    ofensoras.push({ arquivo, linha })
+  }
+  return { ok: ofensoras.length === 0, ofensoras }
+}
+
+/** O diff de uma fase `so_comentario` ao ser iniciada: guardado em `fases/inicio-fase-<N>.diff`, ponto de comparação de `conferirSoComentario`. */
+function nomeInicioFase(numero: number): string {
+  return `inicio-fase-${numero}.diff`
+}
+
+/**
+ * O `git diff HEAD` do projeto para conferir uma fase `so_comentario`. Diferente de `gitDiffCompleto` (que devolve
+ * vazio quando o git falha), aqui falhar é ERRO: um diff vazio por falha de git faria a conferência passar sem ter
+ * olhado nada.
+ */
+function diffParaConferirFase(opts: OpcoesArquiteta, a: Atividade): { ok: true; diff: string } | { ok: false; mensagem: string } {
+  try {
+    if (ehMultiRepo(opts.projeto)) return { ok: true, diff: diffDoProjeto(opts, a) }
+    const r = gitDiffHead(opts.projeto.pasta)
+    return r.ok ? { ok: true, diff: r.saida } : { ok: false, mensagem: `git diff falhou: ${r.saida}` }
+  } catch (err) {
+    return { ok: false, mensagem: String((err as Error)?.message ?? err) }
+  }
+}
+
+/**
+ * Ao iniciar uma fase `so_comentario`: guarda o diff de antes. Só grava se ainda não existe — a 2ª tentativa depois de
+ * um "falhou" mantém o ponto de partida da 1ª, para as linhas de código que a tentativa anterior deixou na árvore não
+ * virarem "estado de antes" e escaparem da conferência.
+ */
+function guardarInicioDaFaseSoComentario(opts: OpcoesArquiteta, a: Atividade, numero: number): { ok: boolean; mensagem: string } {
+  const pastaFases = join(a.pasta, PASTA_FASES)
+  const arquivo = join(pastaFases, nomeInicioFase(numero))
+  if (existsSync(arquivo)) return { ok: true, mensagem: '' }
+  const d = diffParaConferirFase(opts, a)
+  if (!d.ok) return { ok: false, mensagem: `não consegui medir o diff antes da fase ${numero} (${d.mensagem}) — sem ele a plataforma não tem como conferir que só comentário mudou` }
+  try {
+    mkdirSync(pastaFases, { recursive: true })
+    writeFileSync(arquivo, d.diff, 'utf8')
+  } catch (err) {
+    return { ok: false, mensagem: `não consegui gravar o diff de antes da fase ${numero}: ${String((err as Error)?.message ?? err)}` }
+  }
+  return { ok: true, mensagem: '' }
+}
+
+/** Ao fechar "ok" uma fase `so_comentario`: confere que o diff mudou só em comentário desde o início dela. `mensagem` é a recusa. */
+function conferirFaseSoComentarioAoFechar(opts: OpcoesArquiteta, a: Atividade, numero: number): { ok: boolean; mensagem: string } {
+  const arquivo = join(a.pasta, PASTA_FASES, nomeInicioFase(numero))
+  if (!existsSync(arquivo)) {
+    return {
+      ok: false,
+      mensagem: `a fase ${numero} é de só-comentário e não tem o diff de antes (${nomeInicioFase(numero)}): ela precisa ter sido aberta por executar_fase para a plataforma conferir o que mudou. Rode executar_fase ${numero}.`
+    }
+  }
+  const agora = diffParaConferirFase(opts, a)
+  if (!agora.ok) return { ok: false, mensagem: `não consegui medir o diff para conferir a fase ${numero} (${agora.mensagem}) — ela não fecha sem essa conferência.` }
+  const r = conferirSoComentario(readFileSync(arquivo, 'utf8'), agora.diff)
+  if (r.ok) return { ok: true, mensagem: '' }
+  const mostradas = r.ofensoras.slice(0, 10).map((o) => `- ${o.arquivo}: ${o.linha.length > 160 ? `${o.linha.slice(0, 160)}…` : o.linha}`)
+  const resto = r.ofensoras.length > mostradas.length ? `\n(e mais ${r.ofensoras.length - mostradas.length})` : ''
+  return {
+    ok: false,
+    mensagem:
+      `a fase ${numero} é de só-comentário, mas mudou ${r.ofensoras.length} linha(s) que não são comentário — ela não fecha como ok:\n${mostradas.join('\n')}${resto}\n\n` +
+      'Mudança de lógica não cabe aqui: desfaça essas linhas e marque a fase de novo (ou marque "falhou" e reexecute só com comentário), e leve a mudança de código para uma atividade nova (registrar_sub_atividade). ' +
+      'Se a linha É continuação de um bloco /* ... */, comece-a com `*`.'
+  }
+}
+
 /**
  * G.27 §3 — os níveis de achado que o contrato do revisor pede em cada
  * linha (`[bloqueia]`/`[corrige]`/`[endurece]`/`[nit]`, `ponte/metodologia.md`,
@@ -2524,8 +2675,17 @@ export function textoDaPerguntaDosAchados(profundidade: number, haBloqueia?: boo
   const regrasComuns =
     'Liste cada achado na pergunta, com o "Risco:" dele. Nunca ofereça "corrigir antes de fechar esta atividade" ' +
     '(a plataforma não faz isso: achado não vira fase) nem qualquer opção que pule hook, teste ou verificação.'
+  // Decisão do Jean (2026-10-24): a única exceção à regra de que achado não vira fase. Um comentário errado no código
+  // que a própria atividade mudou ("fase 1 desta atividade") gerou uma atividade inteira (gate, review, merge) por uma
+  // linha. A fase `so_comentario` é conferida por máquina ao fechar (`conferirSoComentario`), então a palavra da
+  // Arquiteta sobre "é só comentário" não é o que segura; se ela errar, a fase não fecha e a regra de baixo vale.
+  const excecaoSoComentario =
+    '**Exceção — achado só de comentário:** se TODOS os achados [corrige] forem só de comentário ou de documentação, em arquivos que a própria atividade mudou, ' +
+    'corrija com UMA fase `so_comentario` (ou `documentacao`) por `acrescentar_fase`, ANTES de concluir, sem perguntar ao Jean e sem novo review. ' +
+    'A plataforma confere no fechamento que só comentário mudou; o que não for só comentário segue a regra abaixo (atividade nova).\n\n'
   if (profundidade >= 1) {
     return (
+      excecaoSoComentario +
       '**O que fazer com eles, antes de documentar:** UMA `perguntar_ao_jean`. A pergunta diz ' +
       `"Esta cadeia já tem ${profundidade === 1 ? '1 atividade nascida' : `${profundidade} atividades nascidas`} de achado" e as opções são, nesta ordem: ` +
       '"Parar aqui" (a primeira e a recomendada, a menos que haja [bloqueia] que quebre o objetivo da SPEC ou um fluxo comum — ' +
@@ -2536,6 +2696,7 @@ export function textoDaPerguntaDosAchados(profundidade: number, haBloqueia?: boo
     )
   }
   return (
+    excecaoSoComentario +
     '**O que fazer com eles, antes de documentar:** UMA `perguntar_ao_jean`, com as opções "Atacar agora" ' +
     `(recomendada só se houver [bloqueia]${aviso}) e "Deixar para depois". ${regrasComuns} ` +
     'Nos dois casos, `registrar_sub_atividade` UMA vez, com todos os achados (arquivo:linha e Risco) no objetivo — ela nasce vinculada a esta ("nasceu de"). ' +
@@ -2636,14 +2797,17 @@ export function podeSintetizarFinal(resultados: ResultadoFaseDeFundo[], achadosA
 export function deveForcarSinteseNoTerceiroFinal(
   totalReviewsFinaisAntes: number,
   primeiroReviewFinalEm: string | undefined,
-  fases: Array<Pick<Fase, 'acrescentadaEm' | 'documentacao'>>
+  fases: Array<Pick<Fase, 'acrescentadaEm' | 'documentacao' | 'so_comentario'>>
 ): boolean {
   if (totalReviewsFinaisAntes < 2) return false
   if (!primeiroReviewFinalEm) return false
+  // Idem para a fase `so_comentario` (decisão do Jean, 2026-10-24): é o ajuste de comentário que o próprio review final
+  // apontou, conferido por máquina no fechamento (`conferirSoComentario`) — não muda lógica, então não há o que
+  // revisar de novo e ela também não conta como cadeia de achados.
   // Decisão do Jean (2026-10-24): fase de DOCUMENTAÇÃO acrescentada depois do final é a etapa Documentar, que vem
   // depois do review final por desenho — não nasceu de achado, então não conta como evidência de cadeia de
   // achados e não aciona a régua (nem reabre review nenhum: nada exige um final novo por causa dela).
-  return fases.some((f) => f.documentacao !== true && f.acrescentadaEm && f.acrescentadaEm > primeiroReviewFinalEm)
+  return fases.some((f) => f.documentacao !== true && f.so_comentario !== true && f.acrescentadaEm && f.acrescentadaEm > primeiroReviewFinalEm)
 }
 
 /**
@@ -4291,6 +4455,7 @@ export function criarFerramentasArquiteta(
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
+                so_comentario: z.boolean().optional().describe('Ajuste só de comentário em código que esta atividade já mudou, para achado do review final; não muda lógica. A plataforma confere no diff, ao fechar a fase, que só linhas de comentário mudaram — com qualquer outra, a fase não fecha como ok.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
                   .array(z.string())
@@ -4327,7 +4492,10 @@ export function criarFerramentasArquiteta(
           // e a única forma de executá-la é uma fase de documentação — recusá-la deixava a Arquiteta sem como
           // documentar (um parágrafo de documentação virou cinco atividades em 24/10). Passa só quando TODAS as
           // fases novas são `documentacao: true`; qualquer fase de código junto continua recusada, com o texto de sempre.
-          const soDocumentacao = fases.length > 0 && fases.every((f) => f.documentacao === true)
+          // Mesma exceção (2026-10-24) para o achado do review final que é SÓ comentário no código que a própria atividade
+          // mudou: uma fase `so_comentario`, conferida por máquina ao fechar (`conferirSoComentario`), sem novo review.
+          // Antes, corrigir um comentário que dizia "fase 1 desta atividade" gerou uma atividade inteira (gate, review, merge).
+          const soDocumentacao = fases.length > 0 && fases.every((f) => f.documentacao === true || f.so_comentario === true)
           if (atividades.obterAtiva()?.primeiroReviewFinalEm && !soDocumentacao) {
             return erro(
               'Depois do review final, achado não vira fase (decisão do Jean, 2026-10-22). Os achados ficam no REVIEW.md; antes de documentar, pergunte ao Jean numa pergunta só se eles viram uma atividade nova AGORA ou DEPOIS — nos dois casos é registrar_sub_atividade com a lista inteira, vinculada a esta. Esta atividade segue para documentar e concluir.'
@@ -4817,9 +4985,19 @@ export function criarFerramentasArquiteta(
             (check.fase.depende ?? []).includes(anterior.numero)
           const sessaoAnterior = podeRetomar ? (anterior!.sessionId as string) : null
 
+          // Fase `so_comentario` (2026-10-24): o diff de ANTES é guardado agora, antes de o executor tocar em qualquer
+          // arquivo — é o ponto de comparação com que `marcar_fase` confere que só comentário mudou. Sem ele a fase não
+          // roda: abrir sem poder conferir seria a Arquiteta dar a palavra no lugar da máquina.
+          if (check.fase.so_comentario) {
+            const base = guardarInicioDaFaseSoComentario(opts, check.atividade, numero)
+            if (!base.ok) return erro(base.mensagem)
+          }
           atividades.marcarFaseEmCurso(numero, instrucaoFinal)
 
-          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}`
+          const avisoSoComentario = check.fase.so_comentario
+            ? '\n\nEsta fase é SÓ DE COMENTÁRIO: altere apenas linhas de comentário (`//`, `/* */`, `*`, `#`) — nenhum código, nenhuma linha em branco de lógica, nenhum import. A plataforma confere o diff ao fechar a fase; qualquer linha que não seja comentário faz a fase falhar. Se corrigir o comentário exigir mudar o código, pare e relate, sem mudar.'
+            : ''
+          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.${avisoSoComentario}${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}`
           try {
             const r = await rodarExecutor(
               opts,
@@ -4923,6 +5101,8 @@ export function criarFerramentasArquiteta(
             // Paralelo é worktree do git, e a pasta-raiz não tem git.
             if (check.fase.repositorio === RAIZ_DO_PROJETO) return erro(`fase ${nu}: trabalha na pasta-raiz do projeto, que não tem git — rode com executar_fase`)
             if (check.fase.tipo === 'ambiente') return erro(`fase ${nu}: é de ambiente, sem executor — abra com executar_fase e cumpra você mesma`)
+            // O diff de antes de uma fase só-comentário é o da árvore principal; em worktree isolada ele não vale.
+            if (check.fase.so_comentario) return erro(`fase ${nu}: é de só-comentário, e a plataforma confere o que ela mudou na árvore do projeto — rode com executar_fase`)
             fases.push(check.fase)
           }
           const conjunto = new Set(unicos)
@@ -6140,6 +6320,18 @@ ${saida.value.resultado}`
             }
           )
           if (problema) return erro(problema)
+          // Fase `so_comentario` (2026-10-24): a garantia é da máquina, não da palavra da Arquiteta. Só no "ok" de uma fase
+          // em curso (uma já `ok` volta pelo "confirma de novo" de `marcarFase`; uma que nunca rodou não mudou nada):
+          // o que ela mudou desde `inicio-fase-<N>.diff` tem de ser só linha de comentário. `ja_existia` não dispensa —
+          // é a fase em curso que o executor pode ter mexido.
+          if (resultado === 'ok') {
+            const ativa = atividades.obterAtiva()
+            const faseAlvo = ativa?.fases.find((f) => f.numero === numero)
+            if (ativa && faseAlvo?.so_comentario && faseAlvo.estado === 'em-curso') {
+              const conf = conferirFaseSoComentarioAoFechar(opts, ativa, numero)
+              if (!conf.ok) return erro(conf.mensagem)
+            }
+          }
           const r = atividades.marcarFase(numero, resultado, evidencia, achados, ja_existia)
           // G.25 §7 (R4c): SEM await — a fase fechou "ok" de verdade
           // (`r.ok`), e é isso que dispara o review parcial em segundo

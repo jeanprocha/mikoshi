@@ -414,6 +414,30 @@ try {
         const doc = await L.chamar('acrescentar_fase', { fases: [{ ...fase('documentar a decisão', 'projeto'), documentacao: true }], motivo: 'etapa Documentar: registrar a decisão da atividade' })
         const depoisDoc = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases
         ok('depois do final: fase só de documentação é aceita', !doc.includes('achado não vira fase') && depoisDoc.length === antesDoc + 1 && depoisDoc.at(-1).documentacao === true, doc.slice(0, 300))
+        // 2026-10-24: achado só de comentário no código da própria atividade — fase so_comentario, conferida por máquina ao fechar.
+        const comentarioMisturado = await L.chamar('acrescentar_fase', { fases: [{ ...fase('ajustar o comentário', 'api'), so_comentario: true }, fase('código de novo', 'api')], motivo: 'comentário errado e de quebra mexer em código', revisao: '(a) o objetivo ainda se sustenta' })
+        ok('depois do final: so_comentario misturada com fase de código continua recusada', comentarioMisturado.includes('achado não vira fase'), comentarioMisturado.slice(0, 200))
+        const antesCom = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases.length
+        const com = await L.chamar('acrescentar_fase', { fases: [{ ...fase('corrigir o comentário "fase 1 desta atividade"', 'api'), so_comentario: true }], motivo: 'o review final apontou comentário com a atribuição errada em código que a atividade mudou', revisao: '(a) o objetivo ainda se sustenta' })
+        const depoisCom = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases
+        ok('depois do final: fase só de so_comentario é aceita', !com.includes('achado não vira fase') && depoisCom.length === antesCom + 1 && depoisCom.at(-1).so_comentario === true, com.slice(0, 300))
+        const docEComentario = await L.chamar('acrescentar_fase', { fases: [{ ...fase('documentar', 'projeto'), documentacao: true }, { ...fase('comentário', 'api'), so_comentario: true }], motivo: 'documentar e ajustar o comentário do achado', revisao: '(a) o objetivo ainda se sustenta' })
+        ok('depois do final: documentação e so_comentario juntas são aceitas', !docEComentario.includes('achado não vira fase'), docEComentario.slice(0, 300))
+        const faseAmbigua = await L.chamar('acrescentar_fase', { fases: [{ ...fase('as duas coisas', 'api'), so_comentario: true, documentacao: true }], motivo: 'fase marcada como documentação e como comentário', revisao: '(a) o objetivo ainda se sustenta' })
+        ok('so_comentario junto com documentacao na MESMA fase é recusada', faseAmbigua.includes('escolha "documentacao" ou "so_comentario"'), faseAmbigua.slice(0, 300))
+        // A conferência por máquina, com git de verdade: o diff de antes é guardado ao abrir a fase e comparado ao fechar.
+        const numCom = depoisCom.at(-1).numero
+        const arquivoNovo = join(L.proj, 'api', 'novo.ts')
+        await L.chamar('executar_fase', { numero: numCom, modelo: 'claude-haiku-5' })
+        ok('so_comentario: executar_fase guarda o diff de antes da fase', existsSync(join(pastaDaAtividade, 'fases', 'inicio-fase-' + numCom + '.diff')))
+        writeFileSync(arquivoNovo, 'export const novo = 2\n// fase 1 desta atividade, corrigido\n')
+        await L.chamar('observar_projeto', { objetivo: 'ver o que a fase mudou', comandos: ['git status --short'], repositorio: 'api' })
+        const recusadaCodigo = await L.chamar('marcar_fase', { numero: numCom, resultado: 'ok', evidencia: 'git status da api: novo.ts mudou', achados: 'nada' })
+        ok('so_comentario: mudar código na fase impede o ok e nomeia as linhas', recusadaCodigo.includes('só-comentário') && recusadaCodigo.includes('+export const novo = 2') && recusadaCodigo.includes('+export const novo = 1') && recusadaCodigo.includes('atividade nova'), recusadaCodigo.slice(0, 500))
+        ok('so_comentario: a fase segue em curso depois da recusa', JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases.find((f) => f.numero === numCom).estado === 'em-curso')
+        writeFileSync(arquivoNovo, 'export const novo = 1\n// fase 1 desta atividade, corrigido\n')
+        const aceitaComentario = await L.chamar('marcar_fase', { numero: numCom, resultado: 'ok', evidencia: 'git status da api: só o comentário de novo.ts mudou', achados: 'nada' })
+        ok('so_comentario: desfeito o código, só o comentário mudou e a fase fecha ok', !aceitaComentario.includes('só-comentário') && JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases.find((f) => f.numero === numCom).estado === 'ok', aceitaComentario.slice(0, 300))
         const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
         const arqAtiv = join(pastaAtiv, 'atividade.json')
         const comAchados = JSON.parse(readFileSync(arqAtiv, 'utf8'))

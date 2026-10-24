@@ -104,6 +104,14 @@ export type Fase = {
    */
   documentacao?: boolean
   /**
+   * Decisão do Jean (2026-10-24): fase de AJUSTE SÓ DE COMENTÁRIO, para achado do review final que aponta comentário
+   * errado em código que a própria atividade mudou (caso real: um comentário dizia "fase 1 desta atividade" — corrigir
+   * isso gerou uma atividade inteira, com gate, review e merge). Só nasce por `acrescentar_fase`, depois do final, e
+   * não reabre review nem conta na régua do terceiro final. Não é palavra da Arquiteta: ao fechar a fase,
+   * `marcar_fase` confere no diff que só comentário mudou (`conferirSoComentario`, `arquiteta.ts`).
+   */
+  so_comentario?: boolean
+  /**
    * 2026-10-22 (fase 0 da REIN): fase de AMBIENTE — sem executor. O trabalho é
    * da própria Arquiteta, nas ferramentas de ambiente (consultar, executar,
    * enviar), ou do Jean com ela (uma prova no navegador). Antes não existia: o
@@ -1858,7 +1866,7 @@ export class AtividadeService {
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
       )
       .join('\n')
   }
@@ -1872,7 +1880,7 @@ export class AtividadeService {
   private checklistCurto(a: Atividade): string {
     const marca = (f: Fase): string => (f.estado === 'ok' ? 'x' : f.estado === 'em-curso' ? '~' : ' ')
     return a.fases
-      .map((f) => `${f.numero}. [${marca(f)}] ${f.nome}${f.repositorio ? ` · \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}${f.tipo === 'ambiente' ? ' · ambiente' : ''}`)
+      .map((f) => `${f.numero}. [${marca(f)}] ${f.nome}${f.repositorio ? ` · \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente' : ''}`)
       .join('\n')
   }
 
@@ -1936,7 +1944,7 @@ export class AtividadeService {
    * exatamente uma vez, no ponto em que ele deixou de ser o plano aprovado.
    */
   acrescentarFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente' }>,
+    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente' }>,
     motivo: string,
     depoisDa?: number,
     /** A releitura do plano, exigida só quando o acrescentado passa do aprovado — ver acima. */
@@ -1979,6 +1987,13 @@ export class AtividadeService {
     for (const [i, f] of fases.entries()) {
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase acrescentada ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
+      if (f.so_comentario) {
+        // A conferência de "só comentário" é feita no git do repositório da fase: sem git (ambiente, pasta-raiz) ou
+        // misturada com documentação (que tem regra própria) ela não teria o que medir.
+        if (f.tipo === 'ambiente') return { ok: false, mensagem: `fase acrescentada ${i + 1}: fase de ambiente não é fase de só-comentário (ela não muda arquivo nenhum)` }
+        if (f.documentacao) return { ok: false, mensagem: `fase acrescentada ${i + 1}: escolha "documentacao" ou "so_comentario" — as duas têm regra própria` }
+        if (f.repositorio === RAIZ_DO_PROJETO) return { ok: false, mensagem: `fase acrescentada ${i + 1}: a pasta-raiz do projeto não tem git — "so_comentario" não tem como ser conferida ali` }
+      }
     }
 
     // Onde entra. Sem `depoisDa`, entra no fim — o caso comum: o teste da fase
@@ -2047,6 +2062,7 @@ export class AtividadeService {
       acrescentadaEm: agoraIso,
       ...(f.repositorio ? { repositorio: f.repositorio } : {}),
       ...(f.documentacao ? { documentacao: true } : {}),
+      ...(f.so_comentario ? { so_comentario: true } : {}),
       ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
@@ -2057,7 +2073,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
+          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois

@@ -429,7 +429,8 @@ const REGRAS_DO_FLUXO =
   '(registrar_sub_atividade), depois de uma pergunta ao Jean. Atividade sem review de fase e sem fase acrescentada ' +
   'depois do final está seguindo o contrato. revisar_mudanca tipo=fase, ou acrescentar_fase de CÓDIGO depois do ' +
   'review final, é desvio (o próprio sistema recusa; se aparecer, é log anterior à regra). Exceção prevista ' +
-  '(2026-10-24): fase de DOCUMENTAÇÃO acrescentada depois do final é a etapa Documentar, não desvio.\n' +
+  '(2026-10-24): fase de DOCUMENTAÇÃO acrescentada depois do final é a etapa Documentar, não desvio; e fase ' +
+  'so_comentario (só comentário em código que a atividade já mudou, conferido por máquina) também não é.\n' +
   '- Desde 2026-10-24 o review final tem quatro níveis: bloqueia, corrige, endurece e nit. endurece (caso raro) vai ' +
   'sozinho para o REVIEW.md, sem pergunta e sem atividade nova — não é achado ignorado. A partir da segunda ' +
   'atividade de uma cadeia de achados, a pergunta ao Jean traz "Parar aqui" como primeira opção: parar é o ' +

@@ -104,6 +104,7 @@ const {
   arquivosTocadosEntreSnapshots,
   podeSintetizarFinal,
   deveForcarSinteseNoTerceiroFinal,
+  conferirSoComentario,
   agruparAchadosPorNivel,
   textoDaPerguntaDosAchados,
   lerAchadosDeFundo
@@ -1022,6 +1023,97 @@ await verificar('(18g) deveForcarSinteseNoTerceiroFinal: fase de documentação 
     deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', [{ acrescentadaEm: depois, documentacao: true }, { acrescentadaEm: depois }]) === true,
     'com uma fase de código junto, continua forçando'
   )
+})
+
+await verificar('(18h) deveForcarSinteseNoTerceiroFinal: fase so_comentario acrescentada depois do primeiro final também não aciona a régua', () => {
+  const depois = '2026-09-14T12:00:00.000Z'
+  assert(
+    deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', [{ acrescentadaEm: depois, so_comentario: true }]) === false,
+    'só so_comentario depois do final: a régua não se aplica'
+  )
+  assert(
+    deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', [{ acrescentadaEm: depois, so_comentario: true }, { acrescentadaEm: depois, documentacao: true }]) === false,
+    'so_comentario + documentação: a régua continua parada'
+  )
+  assert(
+    deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', [{ acrescentadaEm: depois, so_comentario: true }, { acrescentadaEm: depois }]) === true,
+    'com uma fase de código junto, continua forçando'
+  )
+})
+
+await verificar('(18i) textoDaPerguntaDosAchados: traz a exceção do achado só de comentário nas duas profundidades, sem tirar as proibições', () => {
+  for (const p of [0, 1, 3]) {
+    const t = textoDaPerguntaDosAchados(p)
+    assert(t.includes('so_comentario') && t.includes('sem perguntar ao Jean') && t.includes('ANTES de concluir'), 'a exceção só-comentário (profundidade ' + p + ')')
+    assert(t.includes('Nunca ofereça "corrigir antes de fechar esta atividade"'), 'a proibição continua (profundidade ' + p + ')')
+  }
+  const achados = [{ fase: 1, arquivo: 'a.ts', linha: 1, texto: 'a.ts:1 comentário errado. Risco: raro; nenhum dano', gravidade: 'corrige' }]
+  assert(agruparAchadosPorNivel(achados, 0).instrucao.includes('so_comentario'), 'e a instrução do revisar_mudanca a carrega')
+})
+
+// --- conferirSoComentario (puro): a garantia por máquina da fase so_comentario ---
+const diffDe = (arquivo, linhas) =>
+  ['diff --git a/' + arquivo + ' b/' + arquivo, 'index 111..222 100644', '--- a/' + arquivo, '+++ b/' + arquivo, '@@ -1,3 +1,3 @@', ...linhas].join('\n') + '\n'
+
+await verificar('(19a) conferirSoComentario: só comentário (TS/JS, PHP # e /** */) e linhas em branco passam', () => {
+  const antes = ''
+  const depois = diffDe('app/Servico.php', [
+    ' <?php',
+    '-    // fase 1 desta atividade',
+    '+    // a atividade mudou o cálculo do prazo',
+    '+',
+    '+    # nota em estilo shell',
+    '+    /**',
+    '+     * Calcula o prazo.',
+    '+     *',
+    '+     */',
+    '+    /* uma linha só */',
+    '-   '
+  ])
+  const r = conferirSoComentario(antes, depois)
+  assert(r.ok && r.ofensoras.length === 0, 'esperava ok, veio: ' + JSON.stringify(r.ofensoras))
+})
+
+await verificar('(19b) conferirSoComentario: uma linha de código é ofensora, com arquivo e sinal; comentário no fim da linha de código também', () => {
+  const depois = diffDe('src/a.ts', [
+    ' const x = 1',
+    '+// ajuste do comentário',
+    '-  if (a > 1) return',
+    '+  if (a > 2) return',
+    '+  foo() // comentário no fim não faz a linha ser comentário'
+  ])
+  const r = conferirSoComentario('', depois)
+  assert(!r.ok, 'não pode passar')
+  const linhas = r.ofensoras.map((o) => o.arquivo + ' ' + o.linha).sort()
+  assert(
+    JSON.stringify(linhas) === JSON.stringify(['src/a.ts +  foo() // comentário no fim não faz a linha ser comentário', 'src/a.ts +  if (a > 2) return', 'src/a.ts -  if (a > 1) return']),
+    'ofensoras: ' + JSON.stringify(linhas)
+  )
+})
+
+await verificar('(19c) conferirSoComentario: compara com o diff de ANTES da fase — o código que a atividade já tinha mudado não conta, o que a fase mudou sim', () => {
+  const antes = diffDe('src/a.ts', ['+const novo = 1', '+// fase 1 desta atividade'])
+  const soComentario = diffDe('src/a.ts', ['+const novo = 1', '+// a função nasceu nesta atividade'])
+  assert(conferirSoComentario(antes, soComentario).ok, 'reescrever o comentário que a atividade escreveu: ok')
+  assert(conferirSoComentario(antes, antes).ok, 'fase que não mudou nada: ok')
+  const mexeuNoCodigo = diffDe('src/a.ts', ['+const novo = 2', '+// a função nasceu nesta atividade'])
+  const r = conferirSoComentario(antes, mexeuNoCodigo)
+  assert(!r.ok && r.ofensoras.some((o) => o.linha === '+const novo = 2') && r.ofensoras.some((o) => o.linha === '+const novo = 1'), 'trocou o código: ' + JSON.stringify(r.ofensoras))
+  const desfez = diffDe('src/a.ts', ['+// fase 1 desta atividade'])
+  assert(!conferirSoComentario(antes, desfez).ok, 'sumir com uma linha de código que a atividade tinha escrito também é mudança de código')
+})
+
+await verificar('(19d) conferirSoComentario: bordas — código depois do fechamento do bloco, atributo PHP #[, arquivo novo, binário, modo', () => {
+  assert(!conferirSoComentario('', diffDe('a.ts', ['+/* x */ chamada()'])).ok, 'código depois de */ na mesma linha não é comentário')
+  assert(conferirSoComentario('', diffDe('a.ts', ['+/* x */ // y'])).ok, 'comentário depois de */ é comentário')
+  assert(!conferirSoComentario('', diffDe('a.php', ['+#[Route("/x")]'])).ok, 'atributo do PHP 8 é código')
+  assert(!conferirSoComentario('', diffDe('a.ts', ['+*ptr = 1'])).ok, '* colado no identificador é código')
+  const novoArquivo = 'diff --git a/n.ts b/n.ts\nnew file mode 100644\nindex 000..111\n--- /dev/null\n+++ b/n.ts\n@@ -0,0 +1 @@\n+// só um comentário\n'
+  assert(!conferirSoComentario('', novoArquivo).ok, 'criar arquivo não é ajuste de comentário')
+  assert(conferirSoComentario(novoArquivo, novoArquivo).ok, 'mas o arquivo que já existia antes da fase não conta')
+  assert(!conferirSoComentario('', 'diff --git a/i.png b/i.png\nindex 1..2 100644\nBinary files a/i.png and b/i.png differ\n').ok, 'binário muda')
+  assert(!conferirSoComentario('', 'diff --git a/s.sh b/s.sh\nold mode 100644\nnew mode 100755\n').ok, 'mudança de modo muda')
+  assert(conferirSoComentario('', '').ok, 'diff vazio: nada mudou')
 })
 
 console.log(
