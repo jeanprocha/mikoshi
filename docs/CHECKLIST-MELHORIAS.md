@@ -1,7 +1,31 @@
 # Checklist de melhorias da Mikoshi
 
-> Visão de trabalho tirada do [PENDENCIAS-V2.md](PENDENCIAS-V2.md), em 2026-10-23, agrupada em blocos para atacar
-> em ordem. O detalhe e o porquê de cada item ficam lá; aqui é só marcar.
+> Visão de trabalho tirada do [PENDENCIAS-V2.md](PENDENCIAS-V2.md), em 2026-10-23 e revista em 2026-10-24, agrupada
+> em blocos para atacar em ordem. O detalhe e o porquê de cada item ficam lá; aqui é só marcar. O Bloco 0 vem primeiro.
+
+## Bloco 0: ponto de parada no laço de achados (prioridade do Jean, 24/10)
+
+O caso: a busca de cliente pela api/v1 virou 7 atividades encadeadas numa tarde, e um parágrafo do `ARMADILHAS.md`
+virou 5. Cada review final achava mais um caso raro da mesma família, e cada achado virava atividade nova com gate,
+review e merge.
+
+- [ ] O revisor separa **defeito** (quebra o objetivo da SPEC ou um fluxo comum) de **endurecimento** (caso raro:
+      janela curta, combinação improvável). Endurecimento vai para o backlog sem pergunta e não segura o merge.
+- [ ] Cada achado traz **risco medido** (com que frequência acontece, qual o dano, quanto dura a janela), e não só
+      a etiqueta.
+- [ ] A cadeia tem profundidade visível: a partir da 2ª atividade nascida de achado na mesma área, a pergunta ao
+      Jean abre com **"parar aqui"**, com o risco que sobra, e a Arquiteta só recomenda continuar se for defeito.
+- [ ] Achado só de documentação ou comentário no próprio diff se corrige antes do commit, na mesma atividade, sem
+      novo review (resolve o item pendente do bloco 6).
+- [ ] O revisor julga o diff contra a SPEC: o que achar em código vizinho, fora do pedido, vira observação para o
+      backlog, não achado.
+- [ ] Regra ditada (pelo Jean ou por mim) é conferida contra o código antes de virar instrução de fase.
+- [ ] No Traço: alerta quando a cadeia passa de 2 atividades na mesma área.
+- [ ] A fase de **documentação** passa depois do review final (hoje a trava dos achados barra também ela, e a ADR
+      da busca leve ficou sem escrever).
+- [ ] A pergunta dos achados sai da ferramenta, com texto fixo ("atividade nova agora ou depois" / "parar aqui"),
+      para não prometer o que a plataforma não faz ("corrigir antes de fechar").
+- [ ] O revisor recebe o caminho da SPEC e do PLAN (hoje procura no repositório e não acha).
 
 ## Bloco 1: níveis de atividade e escopo de teste (decidido pelo Jean em 23/10)
 
@@ -30,6 +54,14 @@
 - [x] Publicar a branch da atividade só quando ela tiver commit.
 - [x] Ao concluir, o clone volta para a base e a atualiza.
 - [x] Registrar sub-atividade sem atividade em curso.
+- [ ] O comando de teste da máquina (`ambientes.json`) chega ao executor acima do que o `CLAUDE.md` do repositório
+      sugere (o `-v $PWD:/app` falhou duas vezes em 24/10).
+- [ ] Clone de referência (Ctrle, Core) atualizado pela plataforma antes do discovery (estava 54 commits atrás e
+      levou a uma hipótese errada).
+- [ ] A imagem de teste do projeto é conferida antes do merge (a tag sumiu na limpeza diária; já presa por contêiner).
+- [ ] Piso: `git config core.hooksPath` sem valor é leitura e passa.
+- [ ] Risco: `grep "a\|b"` com `\|` entre aspas não pode virar escrita (o corte de trechos tem de respeitar aspas).
+- [ ] O juiz pega opção que pula verificação ("pular o hook só esta vez") e afirmação sobre o ambiente sem conferir.
 
 ## Bloco 4: contexto e julgamento da Arquiteta
 
@@ -74,11 +106,26 @@
 - [ ] A bola pulsante de status também na aba da atividade.
 - [ ] A Visão geral vira aba, aberta clicando no nome do projeto.
 - [ ] Cancelar atividade registrada pela tela.
+- [ ] A gaveta lateral (dock) se recolhe sozinha depois que o Jean responde a um cartão.
+- [ ] O selo "Esperando você" vem da pergunta pendente, não do estado da atividade (aparecia sem cartão aberto).
+- [ ] Nada em inglês na Frequência (vem às vezes, das ferramentas ou do executor).
+- [ ] O cartão mostra o pedido da própria atividade, não o primeiro pedido da cadeia.
+- [ ] Iniciar atividade registrada pela tela: botão "Assumir agora" na página dela, que manda o pedido de
+      `assumir_atividade` à Arquiteta (hoje a página diz "espera a vez" e não oferece como sair dali).
 - [ ] O app desktop sai do fluxo: nenhum texto, recusa ou caminho manda "usar o app"; foco total na web.
 - [ ] Refatorar a tela de Visão geral.
 - [ ] Refatorar a tela da Mikoshi e criar as configurações da Mikoshi.
 - [ ] O chat principal como conversa, como o Claude Code.
 - [ ] Versão para celular, e acesso fora da rede local (depende de domínio, HTTPS e login: ver o Caddy compartilhado).
+
+## Bloco 8: acesso e autonomia (lista do Jean, 24/10)
+
+- [ ] Autonomia da Mikoshi no c5 (Ctrl-e de teste) por SSH: ler o `log/api-v1.log` e o git do `teste05` sem o Jean
+      copiar e colar. Sem derrubar a VPN dele (o perfil aceita uma conexão por vez) e sem usar o `vpn-rein` manual
+      na VPS (derrubou a rede em 23/10).
+- [ ] Subir a mikoshi-web para o GitHub (repositório remoto; hoje só local e na VPS).
+- [ ] Desenho: o Claude Code como copiloto da Arquiteta pela web. As conversas do Claude Code passam pela VPS e
+      aparecem na interface, e ele acompanha a atividade, recomenda respostas e onde clicar, como fazemos hoje na mão.
 
 ## Depois (precisa de desenho ou de outra pessoa)
 

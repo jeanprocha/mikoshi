@@ -493,3 +493,69 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   decisão de 23/10, consulta e comando curto respondem direto. Melhoria: a `recebida` só vira atividade quando a
   Arquiteta chama `iniciar_atividade`; se não chamar, fecha como "respondida", sem card de atividade, e o custo
   fica na sessão, não espalhado pelas canceladas.
+- **Derrubar a ReinVPN na VPS derrubou a rede inteira dela (23/10, ~18:55).** O Jean subiu a VPN pelo `vpn-rein`
+  com `VPN_LIMITE=1800` para o `git pull` no c5, e logo depois do `vpn-rein descer` o SSH caiu ("Connection reset").
+  A VPS ficou sem resposta de fora, inclusive o Web console da Hostinger, até ser reiniciada pelo painel. Depois do
+  boot, a rota `default` voltou e não havia sessão openvpn3. Investigar o `descer` do `vpn-openvpn3.sh` e as rotas
+  que o perfil ReinVPN empurra, antes de usar a VPN na VPS de novo.
+- **O reinício deixou bytes nulos no `arq-rein.jsonl`** (332 linhas): o arquivo estava em escrita na queda. Quem lê o
+  jsonl (a web, o juiz, o vigia) precisa pular linha que não é JSON sem quebrar. O `grep` comum já o trata como
+  binário. Conferir os leitores.
+- **O perfil ReinVPN aceita uma conexão por vez:** quando a ferramenta de ambiente conectou pela VPS, o servidor de
+  VPN derrubou a sessão do host Linux do Jean, que ficou "rodando" sem tráfego até um disconnect/start. Melhoria: o
+  cartão de comando avisa que a VPN do Jean vai cair, ou a ferramenta usa a VPN dele quando já há uma de pé.
+- **A pergunta dos achados do review final prometeu o que a plataforma não faz (24/10, prova da busca).** A
+  Arquiteta ofereceu "Corrigir agora (antes de fechar esta atividade)"; o Jean escolheu, e a ferramenta, pela regra
+  de 22/10, transformou em atividade registrada. Resultado: o merge pede o ok de uma entrada de `ARMADILHAS.md`
+  que o próprio review disse estar errada, com a correção numa atividade à parte. Melhoria: o texto da pergunta vem
+  da ferramenta ("atividade nova agora ou depois"), não da Arquiteta; e, para achado só de documentação no próprio
+  diff, decidir a exceção do bloco 6 (corrigir antes do commit).
+- **O vigia marca "parada" uma atividade que só espera o ok de merge do Jean** (`situacao: parada`, 12 tiques).
+  Não relança porque a pergunta está pendente, mas o estado deveria ser "esperando o Jean", para não confundir quem lê.
+- **O merge da prova da busca falhou (24/10, 04:42) porque a tag `ctrle7-php85-test-git` sumiu.** O
+  `docker image prune -af` diário tira a tag que nenhum contêiner usa, mesmo quando a imagem fica (a outra tag
+  estava presa pelo contêiner parado). Corrigido: a tag voltou e ganhou o próprio contêiner parado
+  (`mikoshi-manter-ctrle7-php85-git`). Melhoria: a imagem de teste de cada projeto ser conferida (e reconstruída)
+  pela plataforma antes do merge, em vez de descobrir no hook.
+- **Na falha do merge, a Arquiteta ofereceu "Pular o hook só esta vez"** (24/10, 04:43), contra a regra da
+  metodologia (o envelope recusa o `--no-verify`, mas a opção não devia nem aparecer). E afirmou que a imagem "nunca
+  foi construída nesta máquina" com base numa nota velha da `.IA`, sem um `docker images`. Melhoria: o juiz pega
+  opção que pula verificação; e a Arquiteta confere o estado real antes de afirmar algo sobre o ambiente.
+- **Um parágrafo de `ARMADILHAS.md`, três atividades (24/10).** A prova escreveu a entrada, o review achou 2
+  imprecisões e virou atividade; a correção (com uma regra minha, simples demais) teve 3 achados e virou a terceira.
+  Cada volta custa um gate, um review Opus e um merge, e entre elas a `homolog` recebe um texto sabidamente errado.
+  Reforça o item pendente do bloco 6: achado só de documentação no próprio diff se corrige antes do commit, na mesma
+  atividade. E a regra ditada pelo Jean (ou por mim) deve ser conferida contra o código antes de virar instrução.
+- **O revisor final não acha a SPEC e o PLAN** (24/10, duas rodadas seguidas: "SPEC/PLAN não estão no disco"). Ele
+  procura no repositório; os arquivos ficam em `~/atividades/<slug>/`. O brief do review final deve trazer o caminho
+  da pasta da atividade (e o envelope do revisor permitir a leitura dela).
+- **O clone do Ctrle na VPS estava 54 commits atrás do remoto (24/10)** e levou a Arquiteta a uma hipótese errada:
+  ela leu o `dadosListaCliente` com `echo + exit`, e o publicado já fazia `return`. Clone de referência (só leitura)
+  tem de ser atualizado pela plataforma antes do discovery (`git fetch` e a base em dia), e não virar armadilha
+  no repositório de cada projeto.
+- **A regra do piso contra pular hook barra a leitura `git config core.hooksPath` (24/10).** O observador quis só ler
+  o valor e foi recusado. Ajuste: barrar `core.hooksPath` só quando houver valor sendo gravado (`git config
+  core.hooksPath <x>`, `-c core.hooksPath=`), não na leitura.
+- **O risco classificou `grep -rni "funcionario\|vendedor\|codusuario" <pasta> --include=*.php` como "apaga, move ou
+  sobrescreve" (24/10, observador).** Suspeita: o separador de trechos corta no `\|` de dentro das aspas, e algum
+  pedaço cai no ramo de escrita. Reproduzir no `testar-envelope` e corrigir o corte respeitando aspas.
+- **A trava "depois do review final, achado não vira fase" também barra a fase de DOCUMENTAÇÃO (24/10, 15:53).** Na
+  etapa Documentar, a Arquiteta quis acrescentar a ADR da busca nova (só código e nome, sem detalhe, sem filtro de
+  tipo) e o `acrescentar_fase` recusou com o texto dos achados. A trava está em `arquiteta.ts` (handler do
+  `acrescentar_fase`, `primeiroReviewFinalEm`). Correção: deixar passar quando todas as fases novas forem
+  `documentacao: true`. Prioridade alta: sem isso, toda decisão de documentação nascida no fim fica de fora ou vai
+  para outra atividade.
+- **O executor usou o Docker do `CLAUDE.md` da Ctrle7Api (`-v $PWD:/app`) em vez do comando do plano (24/10,
+  fase 1 do id local)** e a fase falhou sem rodar teste. O comando de teste da máquina (o do `ambientes.json`, com
+  a imagem `ctrle7-php85-test` e o HOME do docker) tem de vir no brief do executor como o que manda, acima do que
+  o `CLAUDE.md` do repositório sugere.
+- **A tela diz "Esperando você · O seu ok" quando não há cartão (24/10, 17:07).** Depois de uma devolução do plano,
+  a atividade fica em `aguardando-ok` enquanto a Arquiteta refaz o plano, e a web mostra o selo amarelo de espera
+  pelo Jean. O selo deve vir da pergunta pendente (`arq-<projeto>.pergunta.json`), não do estado da atividade: sem
+  cartão aberto, "Arquiteta trabalhando".
+- **Laço de achados sem ponto de parada (24/10, cliente da api/v1: 7 atividades encadeadas numa tarde).** Cada
+  review final achava mais um gatilho da mesma família (corrida na seleção de cliente do Web), e cada achado virava
+  atividade nova com gate, review e merge. O Jean: "não termina mais". Melhoria: na 2ª rodada da mesma família, a
+  Arquiteta para e propõe ao Jean o corte, com o risco que sobra medido (janela, frequência, dano), em vez de
+  oferecer só "agora / depois / descartar"; e o revisor separa "defeito do pedido" de "endurecimento" (risco raro),
+  que vai para o backlog sem bloquear.
