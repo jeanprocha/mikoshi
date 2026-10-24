@@ -397,12 +397,23 @@ try {
         ok('revisar_mudanca final: os testes de cada repositório, de dentro dele', !!revFinal?.pedido.includes(`cd ${join(L.proj, 'api')}`) && !!revFinal?.pedido.includes('`node conferir.mjs`'))
         ok('revisar_mudanca final: caminho fora de qualquer repositório é "git cego"', !!revFinal?.pedido.includes('`mobile/x.ts`') && !!revFinal?.pedido.includes('O git NÃO mostra'))
         ok('revisar_mudanca final: com código na atividade (api/novo.ts), roda o escopo de teste aprovado no plano', !!revFinal?.pedido.includes('ESCOPO DE TESTE aprovado') && !!revFinal?.pedido.includes('os testes da área que muda') && !revFinal?.pedido.includes('NÃO rode a suíte'))
+        // Decisão do Jean (2026-10-24): o revisor do final recebe os caminhos da SPEC e do PLAN (ficam na pasta da atividade, fora do repositório) e lê a pasta.
+        const pastaDaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        ok('revisar_mudanca final: o pedido traz o caminho absoluto da SPEC e do PLAN', !!revFinal?.pedido.includes(join(pastaDaAtividade, 'SPEC.md')) && !!revFinal?.pedido.includes(join(pastaDaAtividade, 'PLAN.md')), revFinal?.pedido.slice(0, 300))
+        ok('revisar_mudanca final: a pasta da atividade entra como raiz extra de leitura', Array.isArray(revFinal?.json?.raizesExtras) && revFinal.json.raizesExtras.includes(pastaDaAtividade) && revFinal.json.somenteLeitura === true, JSON.stringify(revFinal?.json?.raizesExtras))
         const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })
         ok('revisar_mudanca: repositório inexistente é recusado', errado.includes('"mobile" não existe'), errado.slice(0, 200))
 
         // 2026-10-22 (decisão do Jean): depois do review final, achado não vira fase; vai para uma atividade nova.
         const depois = await L.chamar('acrescentar_fase', { fases: [fase('achado do review', 'api')], motivo: 'corrigir um achado do review final' })
         ok('depois do final: acrescentar_fase é recusado', depois.includes('achado não vira fase'), depois.slice(0, 200))
+        // 2026-10-24: a etapa Documentar vem depois do final por desenho — fase só de documentação passa; qualquer fase de código junto, não.
+        const mistura = await L.chamar('acrescentar_fase', { fases: [{ ...fase('documentar', 'projeto'), documentacao: true }, fase('código de novo', 'api')], motivo: 'documentar e de quebra mexer em código' })
+        ok('depois do final: documentação misturada com fase de código continua recusada', mistura.includes('achado não vira fase'), mistura.slice(0, 200))
+        const antesDoc = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases.length
+        const doc = await L.chamar('acrescentar_fase', { fases: [{ ...fase('documentar a decisão', 'projeto'), documentacao: true }], motivo: 'etapa Documentar: registrar a decisão da atividade' })
+        const depoisDoc = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases
+        ok('depois do final: fase só de documentação é aceita', !doc.includes('achado não vira fase') && depoisDoc.length === antesDoc + 1 && depoisDoc.at(-1).documentacao === true, doc.slice(0, 300))
         const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
         const arqAtiv = join(pastaAtiv, 'atividade.json')
         const comAchados = JSON.parse(readFileSync(arqAtiv, 'utf8'))

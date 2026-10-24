@@ -236,6 +236,18 @@ await verificar('montarResumoCompacto: reviews vêm do review-veredito quando ex
   assert(!r.includes('bloqueia=0 corrige=0 nit=0 sintese=não ms=15000'), 'o review de fase não deveria ter caído no 0/0/0 do resumo truncado')
 })
 
+await verificar('montarResumoCompacto: endurece (2026-10-24) aparece na linha só quando > 0 — a linha de sempre fica idêntica', () => {
+  const r = montarResumoCompacto(
+    [
+      ...EVENTOS_REVIEW_VEREDITO,
+      { event: 'review-veredito', tipo: 'final', sintese: false, achados: { bloqueia: 0, corrige: 1, endurece: 2, nit: 0, nota: 0 }, ms: 77, em: em(30) }
+    ],
+    null
+  )
+  assert(r.includes('tipo=final bloqueia=0 corrige=1 nit=0 endurece=2 sintese=não ms=77'), `linha com endurece errada:\n${r}`)
+  assert(r.includes('tipo=fase bloqueia=1 corrige=0 nit=2 sintese=não ms=15000'), 'o evento sem a chave endurece segue valendo zero e a linha não muda')
+})
+
 await verificar('montarResumoCompacto: fallback por toolUseId sem review-veredito (mantém o caso existente — G.25 §13 rodada 4g)', () => {
   // EVENTOS_ACHADOS_POR_NIVEL não tem nenhum `review-veredito` — continua
   // usando o `resumo` do `ferramenta-resultado`, mesmo caminho de antes.

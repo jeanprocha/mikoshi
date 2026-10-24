@@ -175,7 +175,7 @@ export function conferirRepositorioDaFase(
   projeto: { repositorios?: RepositorioDoProjeto[] } | null | undefined,
   repositorio: string | undefined,
   rotulo: string,
-  documentacao = false
+  _documentacao = false
 ): { ok: true } | { ok: false; erro: string } {
   if (!ehMultiRepo(projeto)) {
     return repositorio ? { ok: false, erro: `${rotulo}: este projeto tem uma pasta só — não informe "repositorio"` } : { ok: true }

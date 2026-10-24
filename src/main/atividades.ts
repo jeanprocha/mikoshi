@@ -483,6 +483,12 @@ export type Atividade = {
    */
   nitsGuardados?: number
   /**
+   * Decisão do Jean (2026-10-24) — quantos achados `[endurece]` (caso raro) foram guardados na seção
+   * "Endurecimento (para depois)" do REVIEW.md (`registrarEndurecimento`). Nunca vira fase nem pergunta e não
+   * segura o `concluir_atividade`; a Arquiteta cita a contagem no resultado da conclusão. Ausente conta como zero.
+   */
+  endurecimentosGuardados?: number
+  /**
    * Decisão do Jean (2026-10-22): quantos achados [bloqueia]/[corrige] o último review final deixou, que ainda
    * não foram para uma atividade nova vinculada (`registrarSubAtividade` zera). `concluir_atividade` recusa
    * enquanto houver: achado não vira fase, mas também não se perde. Ausente conta como zero.
@@ -585,10 +591,10 @@ export type VinculoAtividade = {
 }
 
 /** Os dois artefatos que o método exige como porta; o resto da pasta é dela (G8 §4). */
-const ARQUIVO_SPEC = 'SPEC.md'
+export const ARQUIVO_SPEC = 'SPEC.md'
 /** docs/PLANO-GATE-SPEC.md D1(b): até quantos critérios a SPEC pode ir junto no gate do plano, sem gate próprio. */
 export const MAXIMO_CRITERIOS_SPEC_TRIVIAL = 3
-const ARQUIVO_PLANO = 'PLAN.md'
+export const ARQUIVO_PLANO = 'PLAN.md'
 /** Onde cai a narrativa que não é SPEC nem plano. */
 const ARQUIVO_HISTORICO = 'historico.md'
 /**
@@ -833,6 +839,35 @@ export function ehSecaoHistoriaDaAtividade(secao: string): boolean {
  */
 export function ehSecaoSpec(secao: string): boolean {
   return secao.toLowerCase().includes('spec')
+}
+
+/** Teto do laço de `contarAncestrais`: uma cadeia de achado real tem poucos degraus, e passar disso é ciclo no `atividade.json`. */
+export const LIMITE_CADEIA_DE_ACHADOS = 20
+
+/**
+ * Decisão do Jean (2026-10-24), o ponto de parada — conta quantos ANCESTRAIS uma atividade tem seguindo o
+ * vínculo "nasceu de" (`Atividade.origem.slug`). Pura: quem sabe ler uma pasta de atividade entrega
+ * `origemDe(slug)` (o slug da origem DAQUELA atividade, ou `undefined` quando ela não tem origem ou não dá
+ * para ler). `slugAtual` e a origem direta entram como o primeiro degrau sem leitura nenhuma: a ativa diz de
+ * quem nasceu, mesmo que a pasta dessa já tenha sumido. O laço para em `LIMITE_CADEIA_DE_ACHADOS` e
+ * em slug já visto (inclusive o da própria ativa), para um `atividade.json` editado à mão com ciclo
+ * (A nasceu de B, B nasceu de A) não prender a Arquiteta num laço infinito.
+ */
+export function contarAncestrais(
+  slugAtual: string,
+  origemDireta: string | undefined,
+  origemDe: (slug: string) => string | undefined,
+  limite = LIMITE_CADEIA_DE_ACHADOS
+): number {
+  const vistos = new Set<string>([slugAtual])
+  let proximo = origemDireta
+  let total = 0
+  while (proximo && !vistos.has(proximo) && total < limite) {
+    vistos.add(proximo)
+    total++
+    proximo = origemDe(proximo)
+  }
+  return total
 }
 
 /**
@@ -1432,6 +1467,45 @@ export class AtividadeService {
     a.nitsGuardados = (a.nitsGuardados ?? 0) + limpos.length
     this.salvar(a)
     return { ok: true, mensagem: `${limpos.length} nit(s) gravado(s) em ${ARQUIVO_REVIEW}`, total: limpos.length }
+  }
+
+  /**
+   * Decisão do Jean (2026-10-24), o ponto de parada — grava os achados `[endurece]` (caso raro: janela curta,
+   * combinação improvável de ações, robustez além do pedido) numa seção "Endurecimento (para depois)" do
+   * `REVIEW.md`, SEM pergunta e SEM atividade nova. É o backlog do que o revisor viu mas não quebra o objetivo
+   * nem um fluxo comum: guardado com o `Risco:` que ele escreveu, para quem for endurecer depois decidir pelo
+   * dano. Não entra em `achadosDoFinalAbertos` (não segura o `concluir_atividade`) — foi justamente essa fila
+   * única que gerou sete atividades em cadeia numa tarde. ACRESCENTA, nunca troca (mesmo padrão de
+   * `registrarPolimento`); `[]` não grava nada.
+   */
+  registrarEndurecimento(itens: string[]): { ok: boolean; mensagem: string; total: number } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa', total: 0 }
+    const limpos = itens.map((n) => n.trim()).filter(Boolean)
+    if (!limpos.length) return { ok: true, mensagem: 'nenhum endurecimento para gravar', total: 0 }
+    const lista = limpos.map((n) => `- ${n}`).join('\n')
+    this.apendar(a, `\n## Endurecimento (para depois) (${hojeISO()} ${horaAgora()})\n\n${lista}\n`, ARQUIVO_REVIEW)
+    a.endurecimentosGuardados = (a.endurecimentosGuardados ?? 0) + limpos.length
+    this.salvar(a)
+    return { ok: true, mensagem: `${limpos.length} endurecimento(s) gravado(s) em ${ARQUIVO_REVIEW}`, total: limpos.length }
+  }
+
+  /**
+   * Decisão do Jean (2026-10-24) — quantas atividades a cadeia "nasceu de" tem ACIMA da ativa (0 = ela não
+   * nasceu de achado). Segue `origem.slug` de pasta em pasta: a pasta de uma atividade viva fica em
+   * `~/atividades/<slug>` e a de uma fechada, em `~/backlog/<slug>` — a origem quase sempre já está fechada
+   * quando a filha é assumida, mas o laço procura nas duas. É o número que `agruparAchadosPorNivel` usa para
+   * decidir se a pergunta ao Jean traz "Parar aqui". Origem que não dá para ler ainda conta como um degrau (a
+   * ativa diz que nasceu dela), e a cadeia para ali.
+   */
+  profundidadeDaCadeia(): number {
+    const a = this.obterAtiva()
+    if (!a?.origem) return 0
+    return contarAncestrais(a.slug, a.origem.slug, (slug) => {
+      const achada =
+        this.lerEstado(join(this.raizAtividades, slug)) ?? this.lerEstado(join(this.raizBacklog, slug))
+      return achada?.origem?.slug
+    })
   }
 
   /**

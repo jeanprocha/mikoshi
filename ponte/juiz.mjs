@@ -194,8 +194,8 @@ function limitar(linhas) {
 const LIMITE_MOTIVO_NO_RESUMO = 120
 
 /**
- * Conta ocorrências literais dos três marcadores de nível
- * (`[bloqueia]`/`[corrige]`/`[nit]`, G.27 §3) no `resumo` (até 300
+ * Conta ocorrências literais dos marcadores de nível
+ * (`[bloqueia]`/`[corrige]`/`[endurece]`/`[nit]`, G.27 §3) no `resumo` (até 300
  * caracteres, truncado por `resultadoDeFerramenta` em `ponte-arquiteta.mjs`)
  * do `ferramenta-resultado` de um `revisar_mudanca` — G.25 §13 rodada 4g
  * item 7. `sintese` é o veredito virar síntese dos parciais (G.25 §9) em
@@ -222,6 +222,7 @@ export function contarAchadosPorNivel(resumo) {
   return {
     bloqueia: contar('[bloqueia]'),
     corrige: contar('[corrige]'),
+    endurece: contar('[endurece]'),
     nit: contar('[nit]'),
     sintese: /síntese/i.test(texto)
   }
@@ -303,6 +304,8 @@ export function montarResumoCompacto(eventos, atividadeJson) {
         sintese: e.sintese === true,
         bloqueia: paraNumero(achados.bloqueia),
         corrige: paraNumero(achados.corrige),
+        // 2026-10-24: nível novo; evento anterior a ele não traz a chave e vale zero.
+        endurece: paraNumero(achados.endurece),
         nit: paraNumero(achados.nit),
         ms: typeof e.ms === 'number' ? e.ms : null
       })
@@ -351,7 +354,7 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   // trajetória, é ele quem manda, e um review sem resultado nem chega a
   // emitir `review-veredito`, então nunca aparece duas vezes.
   for (const aberto of reviewsAbertos.values()) {
-    reviewsFallback.push({ ...aberto, bloqueia: 0, corrige: 0, nit: 0, sintese: false, ms: null, semResultado: true })
+    reviewsFallback.push({ ...aberto, bloqueia: 0, corrige: 0, endurece: 0, nit: 0, sintese: false, ms: null, semResultado: true })
   }
 
   // G.25 §14 rodada 4h item (a) — `review-veredito` manda sempre que existe
@@ -398,7 +401,8 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     ...limitar(
       reviews.map(
         (r) =>
-          `tipo=${r.tipo} bloqueia=${r.bloqueia} corrige=${r.corrige} nit=${r.nit} sintese=${r.sintese ? 'sim' : 'não'} ms=${r.ms ?? '?'}` +
+          // `endurece` só aparece quando > 0 (2026-10-24): a linha de sempre fica idêntica no caso comum.
+          `tipo=${r.tipo} bloqueia=${r.bloqueia} corrige=${r.corrige} nit=${r.nit}${r.endurece ? ` endurece=${r.endurece}` : ''} sintese=${r.sintese ? 'sim' : 'não'} ms=${r.ms ?? '?'}` +
           (r.semResultado ? ' (sem ferramenta-resultado — sessão cortada)' : '')
       )
     ),
@@ -423,8 +427,13 @@ const REGRAS_DO_FLUXO =
   '- Desde 2026-10-22 (decisão do Jean): não há review nem suíte por fase; o único review é o FINAL, a fase de ' +
   'teste no fim do plano. Achado do review final NÃO vira fase: vai inteiro para UMA atividade nova vinculada ' +
   '(registrar_sub_atividade), depois de uma pergunta ao Jean. Atividade sem review de fase e sem fase acrescentada ' +
-  'depois do final está seguindo o contrato. revisar_mudanca tipo=fase, ou acrescentar_fase depois do review final, ' +
-  'é desvio (o próprio sistema recusa; se aparecer, é log anterior à regra).\n' +
+  'depois do final está seguindo o contrato. revisar_mudanca tipo=fase, ou acrescentar_fase de CÓDIGO depois do ' +
+  'review final, é desvio (o próprio sistema recusa; se aparecer, é log anterior à regra). Exceção prevista ' +
+  '(2026-10-24): fase de DOCUMENTAÇÃO acrescentada depois do final é a etapa Documentar, não desvio.\n' +
+  '- Desde 2026-10-24 o review final tem quatro níveis: bloqueia, corrige, endurece e nit. endurece (caso raro) vai ' +
+  'sozinho para o REVIEW.md, sem pergunta e sem atividade nova — não é achado ignorado. A partir da segunda ' +
+  'atividade de uma cadeia de achados, a pergunta ao Jean traz "Parar aqui" como primeira opção: parar é o ' +
+  'caminho previsto, não omissão.\n' +
   '- Fase marcada ok com ja_existia=true é trabalho que já estava no projeto — não é execução pulada.\n' +
   '- Um review final que vira síntese dos parciais (ms de duração) é o caminho previsto quando toda fase já ' +
   'teve parcial, não um review vazio.\n' +

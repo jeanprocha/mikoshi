@@ -56,7 +56,12 @@
  *      folga, devolve `true` quando a fila esvaziar. O teto de verdade
  *      (`TIMEOUT_ESPERA_PARCIAIS_MS`, 90s desde a rodada 4h/G.25 §14) nunca
  *      é exercitado aqui — todo teste passa `timeoutMs` explícito, curto.
- *  (9) `contarMarcadoresDeNivel`: pura, conta `[bloqueia]/[corrige]/[nit]`
+ * (18) Ponto de parada (decisão do Jean, 2026-10-24): `[endurece]` (extração,
+ *      contagem, agrupamento em backlog e gravação no REVIEW.md), o texto
+ *      fixo da pergunta com e sem "Parar aqui", `contarAncestrais` (cadeia de
+ *      0, 1 e 3 degraus, e ciclo), `profundidadeDaCadeia` no disco e a régua
+ *      do terceiro final ignorando fase de documentação.
+ *  (9) `contarMarcadoresDeNivel`: pura, conta `[bloqueia]/[corrige]/[endurece]/[nit]`
  *      no VEREDITO INTEIRO (cabeçalho incluído) — G.25 §14, rodada 4h
  *      (item a): é o que corrige o juiz vendo "0/0/0" no `resumo` truncado.
  *
@@ -100,9 +105,10 @@ const {
   podeSintetizarFinal,
   deveForcarSinteseNoTerceiroFinal,
   agruparAchadosPorNivel,
+  textoDaPerguntaDosAchados,
   lerAchadosDeFundo
 } = await import(pathToFileURL(join(process.cwd(), bundle ?? 'ponte/arquiteta.bundle.mjs')).href)
-const { AtividadeService } = await import(pathToFileURL(bundlarAtividades()).href)
+const { AtividadeService, contarAncestrais } = await import(pathToFileURL(bundlarAtividades()).href)
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -878,6 +884,144 @@ await verificar('(17) agruparAchadosPorNivel: sem achado nenhum, instrução vaz
   const { instrucao, nits } = agruparAchadosPorNivel([])
   assert(instrucao === '', `esperava instrução vazia, veio "${instrucao}"`)
   assert(nits.length === 0, 'esperava nits vazio')
+})
+
+
+// --- Decisão do Jean (2026-10-24): o ponto de parada ---
+
+await verificar('(18a) [endurece] é um marcador de nível: extrairAchados e contarMarcadoresDeNivel o reconhecem, com o Risco no texto', () => {
+  const veredito = [
+    '- [endurece] src/busca.ts:88 duas buscas em menos de 50 ms podem se cruzar. Risco: raro; mostra o cliente errado por 1 s; janela de 50 ms',
+    '- [corrige] src/busca.ts:10 falta teste do caso vazio. Risco: comum; regressão silenciosa',
+    '- [nit] src/busca.ts:12 nome de variável',
+    '- Vi: o resto do módulo, que a atividade não tocou'
+  ].join('\n')
+  const achados = extrairAchados(veredito, 1)
+  assert(achados[0].gravidade === 'endurece', `o primeiro deveria ser endurece, veio ${achados[0].gravidade}`)
+  assert(achados[0].texto.startsWith('src/busca.ts:88') && achados[0].texto.includes('Risco:'), 'o marcador sai do texto e o Risco fica')
+  assert(achados[0].arquivo === 'src/busca.ts' && achados[0].linha === 88, 'arquivo:linha continuam sendo extraídos')
+  const contagem = contarMarcadoresDeNivel(veredito)
+  assert(
+    contagem.bloqueia === 0 && contagem.corrige === 1 && contagem.endurece === 1 && contagem.nit === 1 && contagem.nota === 1,
+    `contagem esperada {0,1,1,1,1}, veio ${JSON.stringify(contagem)}`
+  )
+  assert(contarMarcadoresDeNivel('- [ENDURECE] x.ts:1 caixa alta também vale').endurece === 1, 'o marcador não diferencia maiúscula')
+})
+
+await verificar('(18b) agruparAchadosPorNivel: endurece sai num array próprio, não entra na pergunta nem nos abertos do final', () => {
+  const achados = [
+    { fase: 1, arquivo: 'a.ts', linha: 1, texto: 'a.ts:1 quebra o cálculo. Risco: comum; perde dado', gravidade: 'bloqueia' },
+    { fase: 1, arquivo: 'b.ts', linha: 2, texto: 'b.ts:2 corrida de 50 ms. Risco: raro; nome errado por 1 s; janela de 50 ms', gravidade: 'endurece' },
+    { fase: 1, arquivo: 'c.ts', linha: 3, texto: 'c.ts:3 nome ruim', gravidade: 'nit' }
+  ]
+  const { instrucao, nits, endurecimentos } = agruparAchadosPorNivel(achados)
+  assert(endurecimentos.length === 1 && endurecimentos[0].startsWith('b.ts:2'), `endurecimentos deveria trazer só o texto do endurece, veio ${JSON.stringify(endurecimentos)}`)
+  assert(nits.length === 1 && nits[0] === 'c.ts:3 nome ruim', 'o nit continua separado')
+  assert(!instrucao.includes('corrida de 50 ms'), 'o TEXTO do endurece não entra na instrução (só a contagem)')
+  assert(/\[endurece\]\s*\(1\)/.test(instrucao), 'a instrução cita a contagem de endurece')
+  assert(instrucao.includes('Endurecimento (para depois)'), 'a instrução diz onde ficou registrado')
+  assert(instrucao.includes('concluir_atividade'), 'a instrução manda citar a contagem no resultado do concluir_atividade')
+  // Só endurece: nenhuma pergunta ao Jean.
+  const soEndurece = agruparAchadosPorNivel([achados[1]])
+  assert(!soEndurece.instrucao.includes('perguntar_ao_jean'), 'achado só endurece não gera pergunta ao Jean')
+  assert(!soEndurece.instrucao.includes('Atacar agora') && !soEndurece.instrucao.includes('Parar aqui'), 'achado só endurece não oferece opção nenhuma')
+})
+
+await verificar('(18c) profundidade 0: pergunta com "Atacar agora" e "Deixar para depois", sem "Parar aqui", com o Risco de cada achado', () => {
+  const achados = [
+    { fase: 1, arquivo: 'a.ts', linha: 1, texto: 'a.ts:1 quebra o cálculo. Risco: comum; perde dado', gravidade: 'bloqueia' },
+    { fase: 1, arquivo: 'b.ts', linha: 2, texto: 'b.ts:2 abaixo do padrão. Risco: comum; nenhum dano', gravidade: 'corrige' }
+  ]
+  const { instrucao } = agruparAchadosPorNivel(achados, 0)
+  assert(instrucao.includes('"Atacar agora"') && instrucao.includes('"Deixar para depois"'), 'os dois rótulos exatos')
+  assert(!instrucao.includes('Parar aqui'), 'profundidade 0 não oferece "Parar aqui"')
+  assert(!instrucao.includes('Esta cadeia já tem'), 'profundidade 0 não fala de cadeia')
+  assert(instrucao.includes('Risco: comum; perde dado') && instrucao.includes('Risco: comum; nenhum dano'), 'cada achado chega com o Risco dele')
+  assert(instrucao.includes('Nunca ofereça "corrigir antes de fechar esta atividade"'), 'proíbe oferecer corrigir antes de fechar')
+  assert(instrucao.includes('pule hook, teste ou verificação'), 'proíbe opção que pule hook, teste ou verificação')
+  // O default do parâmetro é a profundidade 0.
+  assert(agruparAchadosPorNivel(achados).instrucao === instrucao, 'sem o argumento, vale profundidade 0')
+})
+
+await verificar('(18d) profundidade >= 1: "Parar aqui" primeiro e recomendada, "Atacar agora" depois, com a contagem da cadeia', () => {
+  const achados = [{ fase: 1, arquivo: 'a.ts', linha: 1, texto: 'a.ts:1 abaixo do padrão. Risco: raro; nenhum dano', gravidade: 'corrige' }]
+  const um = agruparAchadosPorNivel(achados, 1).instrucao
+  assert(um.includes('Esta cadeia já tem 1 atividade nascida de achado'), `esperava a contagem 1 no singular, veio: ${um}`)
+  assert(um.indexOf('"Parar aqui"') > -1 && um.indexOf('"Parar aqui"') < um.indexOf('"Atacar agora"'), '"Parar aqui" vem antes de "Atacar agora"')
+  assert(!um.includes('"Deixar para depois"'), 'a opção "Deixar para depois" some: "Parar aqui" a substitui')
+  assert(um.includes('a primeira e a recomendada, a menos que haja [bloqueia] que quebre o objetivo da SPEC ou um fluxo comum'), 'a recomendação e a exceção do bloqueia')
+  assert(um.includes('SEM assumir'), '"Parar aqui" é registrar SEM assumir')
+  assert(um.includes('Risco') && um.includes('pule hook, teste ou verificação') && um.includes('Nunca ofereça "corrigir antes de fechar esta atividade"'), 'as proibições valem nos dois casos')
+  const tres = agruparAchadosPorNivel(achados, 3).instrucao
+  assert(tres.includes('Esta cadeia já tem 3 atividades nascidas de achado'), 'a contagem 3 no plural')
+  // O mesmo texto serve ao guard do concluir_atividade (sem saber se há bloqueia).
+  const guard = textoDaPerguntaDosAchados(2)
+  assert(guard.includes('Parar aqui') && guard.includes('Esta cadeia já tem 2 atividades nascidas de achado'), 'o guard do concluir usa os mesmos rótulos')
+  assert(!textoDaPerguntaDosAchados(0).includes('Parar aqui'), 'e, na profundidade 0, os mesmos de sempre')
+})
+
+await verificar('(18e) contarAncestrais: cadeia de 0, 1 e 3 degraus, e ciclo', () => {
+  const mapa = { d: 'c', c: 'b', b: 'a' }
+  const origemDe = (slug) => mapa[slug]
+  assert(contarAncestrais('x', undefined, origemDe) === 0, 'sem origem direta: 0')
+  assert(contarAncestrais('x', 'a', origemDe) === 1, 'origem "a" sem pai: 1')
+  assert(contarAncestrais('x', 'b', origemDe) === 2, 'b -> a: 2 ancestrais')
+  assert(contarAncestrais('x', 'c', origemDe) === 3, 'c -> b -> a: 3 ancestrais')
+  assert(contarAncestrais('x', 'd', origemDe) === 4, 'd -> c -> b -> a: 4 ancestrais')
+  // Origem cuja pasta não dá para ler ainda conta como um degrau (a ativa diz que nasceu dela).
+  assert(contarAncestrais('x', 'sumida', () => undefined) === 1, 'origem ilegível conta 1')
+  // Ciclo: a nasceu de b, b nasceu de a; a ativa é "a".
+  assert(contarAncestrais('a', 'b', (s) => (s === 'b' ? 'a' : s === 'a' ? 'b' : undefined)) === 1, 'ciclo que volta à própria ativa para em 1')
+  // Ciclo que não passa pela ativa: b -> c -> b -> ... nunca pode rodar para sempre.
+  assert(contarAncestrais('x', 'b', (s) => (s === 'b' ? 'c' : 'b')) === 2, 'ciclo entre dois ancestrais para em 2')
+  // Cadeia sem fim (cada slug tem um pai novo): o limite segura.
+  let n = 0
+  assert(contarAncestrais('x', 's0', () => `s${++n}`) === 20, 'o teto de 20 segura uma cadeia sem fim')
+  assert(contarAncestrais('x', 's0', () => `s${++n}`, 5) === 5, 'e o limite é um parâmetro')
+})
+
+await verificar('(18f) AtividadeService: profundidadeDaCadeia segue origem.slug por atividades/ e backlog/; registrarEndurecimento grava a seção própria', () => {
+  const home = mkdtempSync(join(tmpdir(), 'cadeia-'))
+  const projeto = { apelido: 'teste', pasta: join(home, 'proj') }
+  mkdirSync(projeto.pasta, { recursive: true })
+  const grava = (raiz, slug, extra) => {
+    const pasta = join(home, raiz, slug)
+    mkdirSync(pasta, { recursive: true })
+    writeFileSync(join(pasta, 'atividade.json'), JSON.stringify({ slug, apelido: 'teste', titulo: slug, objetivo: 'x', estado: 'concluida', fases: [], custoFasesUsd: 0, pasta, ...extra }), 'utf8')
+    return pasta
+  }
+  const vinculo = (slug) => ({ slug, titulo: slug, motivo: 'achado', em: '2026-10-24' })
+  const svc = new AtividadeService({ home, projeto, aoMudar: () => {} })
+  assert(svc.profundidadeDaCadeia() === 0, 'sem atividade ativa: 0')
+  grava('backlog', 'raiz')
+  grava('backlog', 'filha', { origem: vinculo('raiz') })
+  grava('atividades', 'neta', { estado: 'spec', origem: vinculo('filha') })
+  assert(svc.obterAtiva()?.slug === 'neta', 'a neta é a ativa')
+  assert(svc.profundidadeDaCadeia() === 2, `neta -> filha (backlog) -> raiz (backlog): 2, veio ${svc.profundidadeDaCadeia()}`)
+  // Ciclo gravado à mão: a raiz diz que nasceu da neta.
+  writeFileSync(join(home, 'backlog', 'raiz', 'atividade.json'), JSON.stringify({ slug: 'raiz', apelido: 'teste', titulo: 'raiz', estado: 'concluida', fases: [], custoFasesUsd: 0, pasta: join(home, 'backlog', 'raiz'), origem: vinculo('neta') }), 'utf8')
+  assert(svc.profundidadeDaCadeia() === 2, 'com ciclo, para ao voltar à ativa')
+
+  const g = svc.registrarEndurecimento(['b.ts:2 corrida de 50 ms. Risco: raro; nome errado por 1 s; janela de 50 ms'])
+  assert(g.ok && g.total === 1, `gravou 1: ${JSON.stringify(g)}`)
+  const review = readFileSync(join(home, 'atividades', 'neta', 'REVIEW.md'), 'utf8')
+  assert(review.includes('## Endurecimento (para depois)') && review.includes('b.ts:2 corrida de 50 ms'), `REVIEW.md sem a seção: ${review}`)
+  assert(!review.includes('Polimento'), 'não mistura com a seção de nits')
+  assert(svc.obterAtiva().endurecimentosGuardados === 1, 'a contagem fica no atividade.json')
+  assert(svc.obterAtiva().achadosDoFinalAbertos === undefined, 'endurece não entra nos achados abertos do final: não segura o concluir')
+  assert(svc.registrarEndurecimento([]).total === 0, '[] não grava nada')
+})
+
+await verificar('(18g) deveForcarSinteseNoTerceiroFinal: fase de documentação acrescentada depois do primeiro final não aciona a régua', () => {
+  const depois = '2026-09-14T12:00:00.000Z'
+  assert(
+    deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', [{ acrescentadaEm: depois, documentacao: true }]) === false,
+    'só documentação depois do final: a régua não se aplica'
+  )
+  assert(
+    deveForcarSinteseNoTerceiroFinal(2, '2026-09-14T10:00:00.000Z', [{ acrescentadaEm: depois, documentacao: true }, { acrescentadaEm: depois }]) === true,
+    'com uma fase de código junto, continua forçando'
+  )
 })
 
 console.log(

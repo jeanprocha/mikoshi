@@ -8,6 +8,8 @@ import { ehMultiRepo, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, t
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
+  ARQUIVO_PLANO,
+  ARQUIVO_SPEC,
   AtividadeService,
   ehMarcadorDeIndefinicao,
   ehSecaoHistoriaDaAtividade,
@@ -85,13 +87,25 @@ const MODELO_REVISOR = 'claude-opus-5'
 /**
  * G.27 §3 (item 1, "Contrato do revisor") — a MESMA frase nos dois pedidos de
  * review (`criarRevisorDeFundo`, abaixo, e `revisar_mudanca`): cada achado
- * começa com um dos três marcadores, e `extrairAchados`/`classificarGravidadeAchado`
+ * começa com um dos QUATRO marcadores, e `extrairAchados`/`classificarGravidadeAchado`
  * leem exatamente isto para gravar `gravidade`. Uma frase só, repetida —
  * nunca reescrita diferente num lugar e no outro, para o revisor nunca ver
  * duas versões da mesma régua.
+ *
+ * Decisão do Jean (2026-10-24): a régua ganhou o `[endurece]` e o "Risco:". Em 24/10 a busca de cliente gerou
+ * sete atividades encadeadas numa tarde, cada review final achando mais um caso raro da mesma família (corridas
+ * improváveis) e promovendo-o a `corrige`/`bloqueia`. Sem um nível para "caso raro", todo achado competia pela
+ * mesma fila de atividades novas. O revisor julga o diff contra a SPEC; o que acha fora do pedido, ou em código
+ * que a atividade não tocou, vai SEM marcador (`nota`) — contexto, nunca decisão pendente.
  */
 const FRASE_NIVEIS_DE_ACHADO =
-  'Cada achado começa com "[bloqueia]", "[corrige]" ou "[nit]": bloqueia é o que está errado, quebra, inseguro ou contradiz a SPEC/.IA; corrige é certo mas fica abaixo do padrão da casa, vale consertar agora; nit é polimento, gosto, ou nada que o Jean cobraria.'
+  'Cada achado começa com "[bloqueia]", "[corrige]", "[endurece]" ou "[nit]". ' +
+  '[bloqueia]: quebra o objetivo da SPEC ou um fluxo comum de uso, perde ou troca dado, é inseguro, ou contradiz a SPEC/.IA. ' +
+  '[corrige]: está certo, mas abaixo do padrão da casa, no que esta atividade tocou. ' +
+  '[endurece]: caso raro — janela curta, combinação improvável de ações, robustez além do pedido; não quebra o objetivo nem um fluxo comum. ' +
+  '[nit]: polimento. ' +
+  'Todo [bloqueia], [corrige] e [endurece] termina com "Risco: <com que frequência acontece>; <qual o dano>; <quanto dura a janela, se houver>". ' +
+  'Você julga o diff contra a SPEC: o que achar em código que esta atividade NÃO tocou, ou fora do pedido, escreva SEM marcador (vira nota, não achado).'
 
 /**
  * Caminho da ponte dos ambientes do DKT (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do
@@ -2279,16 +2293,18 @@ export function arquivosTocadosEntreSnapshots(diffAnterior: string, diffAtual: s
 }
 
 /**
- * G.27 §3 — os TRÊS níveis de achado que o contrato do revisor pede em cada
- * linha (`[bloqueia]`/`[corrige]`/`[nit]`, `ponte/metodologia.md`, o
- * parágrafo do teto de 1.500 caracteres): `bloqueia` é o que está errado,
- * quebra, inseguro ou contradiz a SPEC/`.IA` — vira fase sozinho, sempre.
- * `corrige` é certo mas abaixo do padrão da casa — vira fase se simples,
- * senão é UMA pergunta ao Jean (G.23). `nit` é polimento, gosto, ou nada que
- * o Jean cobraria — nunca vira fase, nunca vira pergunta: a própria
- * ferramenta grava (`AtividadeService.registrarPolimento`).
+ * G.27 §3 — os níveis de achado que o contrato do revisor pede em cada
+ * linha (`[bloqueia]`/`[corrige]`/`[endurece]`/`[nit]`, `ponte/metodologia.md`,
+ * o parágrafo do teto de 1.500 caracteres): `bloqueia` quebra o objetivo da
+ * SPEC ou um fluxo comum, perde dado, é inseguro ou contradiz a SPEC/`.IA`;
+ * `corrige` é certo mas abaixo do padrão da casa, no que a atividade tocou.
+ * Os dois vão (nunca como fase) para UMA atividade nova, depois de uma
+ * pergunta ao Jean. `endurece` (2026-10-24) é caso raro — nunca vira fase
+ * nem pergunta: a própria ferramenta guarda no backlog da atividade
+ * (`AtividadeService.registrarEndurecimento`). `nit` é polimento — idem
+ * (`registrarPolimento`). `nota` é linha sem marcador: contexto.
  */
-export type GravidadeDeAchado = 'bloqueia' | 'corrige' | 'nit' | 'nota'
+export type GravidadeDeAchado = 'bloqueia' | 'corrige' | 'endurece' | 'nit' | 'nota'
 
 /** Um achado extraído de um review PARCIAL de fundo (G.25 §7) — uma linha de `fases/achados.jsonl`. */
 export type AchadoDeFundo = {
@@ -2324,7 +2340,7 @@ const RE_SEM_ACHADOS = /^(sem achados?|nenhum achado)\b/i
  * trata `nota` à parte, sem levar à Arquiteta).
  */
 function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAchado; corpo: string } {
-  const marcador = /^\[(bloqueia|corrige|nit)\]\s*/i.exec(corpo)
+  const marcador = /^\[(bloqueia|corrige|endurece|nit)\]\s*/i.exec(corpo)
   if (marcador) {
     return {
       gravidade: marcador[1].toLowerCase() as GravidadeDeAchado,
@@ -2400,8 +2416,10 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
  */
 export function contarMarcadoresDeNivel(
   veredito: string
-): { bloqueia: number; corrige: number; nit: number; nota: number } {
-  const contagem = { bloqueia: 0, corrige: 0, nit: 0, nota: 0 }
+): { bloqueia: number; corrige: number; endurece: number; nit: number; nota: number } {
+  // `endurece` (2026-10-24) é chave nova: o juiz (`ponte/juiz.mjs`) lê `achados.<nível>` com `paraNumero`, então
+  // um evento antigo sem a chave continua valendo zero e um evento novo não quebra quem só conhece as outras.
+  const contagem = { bloqueia: 0, corrige: 0, endurece: 0, nit: 0, nota: 0 }
   for (const linhaCrua of veredito.split('\n')) {
     const linha = linhaCrua.trim()
     if (!linha.startsWith('- ')) continue
@@ -2418,15 +2436,28 @@ export function contarMarcadoresDeNivel(
  * G.27 §3 (item 3, "Destino") — agrupa achados por NÍVEL e monta a instrução
  * que `revisar_mudanca` devolve à Arquiteta: quem DECIDE o destino de
  * `bloqueia`/`corrige` continua sendo ela (item 5 da metodologia — "simples"
- * ou não é julgamento, o código só AJUDA agrupando); `nit` já está resolvido
- * quando esta função devolve — quem grava é `AtividadeService.registrarPolimento`,
- * chamado por quem invoca esta função, com o array `nits` que ela separa.
- * Pura: não grava nada sozinha, só separa TEXTO (para a resposta) de NITS
- * (crus, para quem chamar gravar).
+ * ou não é julgamento, o código só AJUDA agrupando); `nit` e `endurece` já
+ * estão resolvidos quando esta função devolve — quem grava é quem a invoca
+ * (`AtividadeService.registrarPolimento` e `registrarEndurecimento`), com os
+ * arrays `nits` e `endurecimentos` que ela separa.
+ * Pura: não grava nada sozinha, só separa TEXTO (para a resposta) de NITS e
+ * ENDURECIMENTOS (crus, para quem chamar gravar).
+ *
+ * Decisão do Jean (2026-10-24), o ponto de parada: `profundidade` é quantas
+ * atividades a cadeia "nasceu de" tem ACIMA da ativa (`AtividadeService.profundidadeDaCadeia`).
+ * Com 0, a pergunta ao Jean é a de sempre ("Atacar agora" / "Deixar para depois"). Com 1 ou mais, a atividade
+ * ativa já nasceu de achado, e a próxima seria a 2ª da cadeia (ou além): a primeira opção, e a recomendada, passa
+ * a ser "Parar aqui". O texto da pergunta é FIXO, com rótulos exatos — a Arquiteta não o reescreve, e por isso
+ * não dá para ela inventar uma opção que pule hook, teste ou verificação, nem "corrigir antes de fechar esta
+ * atividade" (a plataforma não faz isso: achado nunca vira fase).
  */
-export function agruparAchadosPorNivel(achados: AchadoDeFundo[]): { instrucao: string; nits: string[] } {
+export function agruparAchadosPorNivel(
+  achados: AchadoDeFundo[],
+  profundidade = 0
+): { instrucao: string; nits: string[]; endurecimentos: string[] } {
   const bloqueiam = achados.filter((a) => a.gravidade === 'bloqueia')
   const corrigem = achados.filter((a) => a.gravidade === 'corrige')
+  const endurecem = achados.filter((a) => a.gravidade === 'endurece')
   const nits = achados.filter((a) => a.gravidade === 'nit')
   // G.25 §13 (rodada 4g, item 2) — `nota` é linha sem marcador: contexto do
   // revisor ("Vi: …", "não consegui verificar X"), nunca uma decisão. Não
@@ -2445,13 +2476,17 @@ export function agruparAchadosPorNivel(achados: AchadoDeFundo[]): { instrucao: s
   }
   if (corrigem.length) {
     blocos.push(
-      `**[corrige] (${corrigem.length})** — NÃO vira fase; vai para a atividade dos achados (abaixo). NÃO pergunte ao Jean sobre nit — nit não entra nesta lista, já foi tratado sozinho:`,
+      `**[corrige] (${corrigem.length})** — NÃO vira fase; vai para a atividade dos achados (abaixo). NÃO pergunte ao Jean sobre nit nem sobre endurece — eles não entram nesta lista, já foram tratados sozinhos:`,
       ...corrigem.map((a) => `- ${a.texto}`)
     )
   }
   if (bloqueiam.length || corrigem.length) {
+    blocos.push(textoDaPerguntaDosAchados(profundidade, bloqueiam.length > 0))
+  }
+  if (endurecem.length) {
     blocos.push(
-      '**O que fazer com eles, antes de documentar:** UMA `perguntar_ao_jean`, com as opções "atacar agora" (recomendada se houver [bloqueia]) e "deixar para depois", listando os achados. Nos dois casos, `registrar_sub_atividade` UMA vez, com todos os achados (arquivo:linha) no objetivo — ela nasce vinculada a esta ("nasceu de"). Depois documente e conclua esta atividade; se o Jean escolheu "agora", ao concluir chame `assumir_atividade` com o slug dela.'
+      `**[endurece] (${endurecem.length})** já registrado em REVIEW.md, seção "Endurecimento (para depois)" — caso raro: ` +
+        'não vira fase, não vira pergunta e não segura o concluir_atividade. Cite essa contagem no resultado do concluir_atividade.'
     )
   }
   if (nits.length) {
@@ -2466,7 +2501,46 @@ export function agruparAchadosPorNivel(achados: AchadoDeFundo[]): { instrucao: s
         'não é achado; não precisa de nada com elas.'
     )
   }
-  return { instrucao: blocos.join('\n\n'), nits: nits.map((a) => a.texto) }
+  return { instrucao: blocos.join('\n\n'), nits: nits.map((a) => a.texto), endurecimentos: endurecem.map((a) => a.texto) }
+}
+
+/**
+ * Decisão do Jean (2026-10-24) — o texto FIXO da pergunta sobre os achados [bloqueia]/[corrige] do review final,
+ * com os rótulos exatos das opções. Mora numa função própria porque dois lugares o usam: a instrução que
+ * `revisar_mudanca` devolve (`agruparAchadosPorNivel`) e a recusa do `concluir_atividade` — o mesmo texto nos
+ * dois, para a Arquiteta nunca ver duas versões da regra. Em 24/10 a busca de cliente virou sete atividades em
+ * cadeia porque cada review final achava mais um caso raro e a pergunta só oferecia "atacar agora" ou "depois".
+ *
+ * `profundidade` 0: a atividade ativa não nasceu de achado. `profundidade` >= 1: ela já nasceu, e atacar agora
+ * seria a 2ª da cadeia ou além — "Parar aqui" vem primeiro e é a recomendada, salvo [bloqueia] que quebre o
+ * objetivo da SPEC ou um fluxo comum. "Parar aqui" é registrar_sub_atividade SEM assumir: o achado não se perde,
+ * só espera. As duas variantes pedem o "Risco:" de cada achado na pergunta (é o que deixa o Jean decidir pelo
+ * dano e pela frequência, não pelo susto do marcador), e proíbem oferecer qualquer saída que pule hook, teste ou
+ * verificação.
+ */
+export function textoDaPerguntaDosAchados(profundidade: number, haBloqueia?: boolean): string {
+  // `haBloqueia` ausente = quem chama não sabe (a recusa do `concluir_atividade` só guarda a contagem dos abertos): a frase não afirma nada.
+  const aviso = haBloqueia === undefined ? '' : haBloqueia ? ' — há [bloqueia] aqui' : ' — não há [bloqueia] aqui'
+  const regrasComuns =
+    'Liste cada achado na pergunta, com o "Risco:" dele. Nunca ofereça "corrigir antes de fechar esta atividade" ' +
+    '(a plataforma não faz isso: achado não vira fase) nem qualquer opção que pule hook, teste ou verificação.'
+  if (profundidade >= 1) {
+    return (
+      '**O que fazer com eles, antes de documentar:** UMA `perguntar_ao_jean`. A pergunta diz ' +
+      `"Esta cadeia já tem ${profundidade === 1 ? '1 atividade nascida' : `${profundidade} atividades nascidas`} de achado" e as opções são, nesta ordem: ` +
+      '"Parar aqui" (a primeira e a recomendada, a menos que haja [bloqueia] que quebre o objetivo da SPEC ou um fluxo comum — ' +
+      `${haBloqueia ? 'há [bloqueia] aqui: confira se é esse o caso antes de recomendar' : haBloqueia === false ? 'não há [bloqueia] aqui' : 'confira se algum é esse o caso'}) e "Atacar agora". ` +
+      `${regrasComuns} ` +
+      'Nos dois casos, `registrar_sub_atividade` UMA vez, com todos os achados (arquivo:linha e Risco) no objetivo — ela nasce vinculada a esta ("nasceu de"). ' +
+      '"Parar aqui" é só isso: registrar, SEM assumir (fica registrada para depois). Depois documente e conclua esta atividade; se o Jean escolheu "Atacar agora", ao concluir chame `assumir_atividade` com o slug dela.'
+    )
+  }
+  return (
+    '**O que fazer com eles, antes de documentar:** UMA `perguntar_ao_jean`, com as opções "Atacar agora" ' +
+    `(recomendada só se houver [bloqueia]${aviso}) e "Deixar para depois". ${regrasComuns} ` +
+    'Nos dois casos, `registrar_sub_atividade` UMA vez, com todos os achados (arquivo:linha e Risco) no objetivo — ela nasce vinculada a esta ("nasceu de"). ' +
+    'Depois documente e conclua esta atividade; se o Jean escolheu "Atacar agora", ao concluir chame `assumir_atividade` com o slug dela.'
+  )
 }
 
 /** A assinatura de `rodarExecutor` — exportada só para o teste seco injetar um dublê em `criarRevisorDeFundo`. */
@@ -2562,11 +2636,14 @@ export function podeSintetizarFinal(resultados: ResultadoFaseDeFundo[], achadosA
 export function deveForcarSinteseNoTerceiroFinal(
   totalReviewsFinaisAntes: number,
   primeiroReviewFinalEm: string | undefined,
-  fases: Array<Pick<Fase, 'acrescentadaEm'>>
+  fases: Array<Pick<Fase, 'acrescentadaEm' | 'documentacao'>>
 ): boolean {
   if (totalReviewsFinaisAntes < 2) return false
   if (!primeiroReviewFinalEm) return false
-  return fases.some((f) => f.acrescentadaEm && f.acrescentadaEm > primeiroReviewFinalEm)
+  // Decisão do Jean (2026-10-24): fase de DOCUMENTAÇÃO acrescentada depois do final é a etapa Documentar, que vem
+  // depois do review final por desenho — não nasceu de achado, então não conta como evidência de cadeia de
+  // achados e não aciona a régua (nem reabre review nenhum: nada exige um final novo por causa dela).
+  return fases.some((f) => f.documentacao !== true && f.acrescentadaEm && f.acrescentadaEm > primeiroReviewFinalEm)
 }
 
 /**
@@ -4246,7 +4323,12 @@ export function criarFerramentasArquiteta(
         },
         async ({ fases, motivo, depois_da, revisao }) => {
           // Decisão do Jean (2026-10-22, ver `REVIEW_POR_FASE`): depois da fase de teste, achado não vira fase.
-          if (atividades.obterAtiva()?.primeiroReviewFinalEm) {
+          // Exceção (2026-10-24): a etapa DOCUMENTAR vem DEPOIS do review final por desenho (item 5 da metodologia),
+          // e a única forma de executá-la é uma fase de documentação — recusá-la deixava a Arquiteta sem como
+          // documentar (um parágrafo de documentação virou cinco atividades em 24/10). Passa só quando TODAS as
+          // fases novas são `documentacao: true`; qualquer fase de código junto continua recusada, com o texto de sempre.
+          const soDocumentacao = fases.length > 0 && fases.every((f) => f.documentacao === true)
+          if (atividades.obterAtiva()?.primeiroReviewFinalEm && !soDocumentacao) {
             return erro(
               'Depois do review final, achado não vira fase (decisão do Jean, 2026-10-22). Os achados ficam no REVIEW.md; antes de documentar, pergunte ao Jean numa pergunta só se eles viram uma atividade nova AGORA ou DEPOIS — nos dois casos é registrar_sub_atividade com a lista inteira, vinculada a esta. Esta atividade segue para documentar e concluir.'
             )
@@ -5330,9 +5412,11 @@ ${saida.value.resultado}`
               // G.27 §3: agrupa os achados da FILA (não só o texto formatado)
               // por nível — `bloqueia`/`corrige` voltam para a Arquiteta
               // decidir, `nit` já é gravado aqui, sem passar por ela.
-              const { instrucao, nits } = agruparAchadosPorNivel(itensDesdeUltimoFinal)
+              const { instrucao, nits, endurecimentos } = agruparAchadosPorNivel(itensDesdeUltimoFinal, atividades.profundidadeDaCadeia())
               atividades.registrarAchadosDoFinal(itensDesdeUltimoFinal.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige').length)
               const gravadoNits = atividades.registrarPolimento(nits)
+              // Decisão do Jean (2026-10-24): `[endurece]` é backlog, sem pergunta — a instrução já avisa a Arquiteta.
+              atividades.registrarEndurecimento(endurecimentos)
               const achadosTexto = lerAchadosDeFundo(a.pasta, conjuntoFases)
               const lista = caminhos.map((c) => `\`${c}\``).join(', ')
               // G.25 §13 (rodada 4g, item 1) — só a régua do terceiro final
@@ -5379,6 +5463,7 @@ ${saida.value.resultado}`
                 achados: {
                   bloqueia: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'bloqueia').length,
                   corrige: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'corrige').length,
+                  endurece: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'endurece').length,
                   nit: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'nit').length,
                   nota: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'nota').length
                 },
@@ -5401,9 +5486,10 @@ ${saida.value.resultado}`
                 `Síntese dos parciais (G.25 §9, R4d): ${motivo} — não abri uma sessão nova de revisor; os ` +
                   'achados abaixo já vêm agrupados por nível (G.27 §3).\n\n' +
                   `${instrucao || '(nenhum achado que peça decisão sua)'}${notaReview}${notaPolimento}${notaPendentesResposta}\n\n` +
-                  '(bloqueia e corrige simples viram fase com acrescentar_fase; corrige não simples é UMA ' +
-                  'pergunta só a perguntar_ao_jean, nunca sobre nit; achado de outro objetivo vira sub-atividade ' +
-                  'com registrar_sub_atividade.)'
+                  // Decisão do Jean (2026-10-22/24): este trecho ainda dizia "bloqueia e corrige simples viram fase",
+                  // o contrário do que a `instrucao` acima manda — dois textos discordando é onde a Arquiteta escolhe o errado.
+                  '(Nenhum achado vira fase: bloqueia e corrige vão todos para UMA atividade nova vinculada, depois de UMA ' +
+                  'perguntar_ao_jean com o texto acima — nunca sobre nit nem endurece.)'
               )
             }
           }
@@ -5472,6 +5558,16 @@ ${saida.value.resultado}`
               '',
               `**Caminhos que ela tocou:** ${lista} — é onde olhar, não o que aconteceu. Confira cada um, e arquivo tocado fora desta lista é achado (item 1 do seu contrato).`
             ]
+            // Decisão do Jean (2026-10-24): o revisor do final escreveu duas vezes "SPEC/PLAN não estão no disco" —
+            // procurou no repositório, e os dois arquivos moram na PASTA DA ATIVIDADE (`~/atividades/<slug>`), fora
+            // dele. O caminho absoluto vai no pedido, e a pasta entra no envelope só para leitura
+            // (`raizesExtras` abaixo; a sessão é `somenteLeitura`, então nada nela se escreve).
+            if (tipo === 'final') {
+              partes.push(
+                '',
+                `**A SPEC e o PLAN desta atividade** ficam na pasta dela, FORA do repositório — leia-os por estes caminhos: \`${join(a.pasta, ARQUIVO_SPEC)}\` e \`${join(a.pasta, ARQUIVO_PLANO)}\` (pasta da atividade: \`${a.pasta}\`). Julgue o diff contra a SPEC; só diga que não os encontrou depois de ler esses caminhos.`
+              )
+            }
             // docs/PLANO-IA-ENXUTA.md (2026-10-19): o checklist da casa roda por fase
             // (revisor de fundo); o final olha a atividade contra a SPEC e o PLAN.
             if (semDiffNoFinal) {
@@ -5598,7 +5694,10 @@ ${saida.value.resultado}`
               // exatamente o que o item 5 existe para evitar.
               null,
               true,
-              repoAlvo ? { cwd: repoAlvo.pasta } : undefined,
+              // O final lê a pasta da atividade (SPEC/PLAN, evidências): ela entra como raiz extra de LEITURA, o mesmo
+              // mecanismo do observador. Hoje a raiz do envelope já é o `home` da VPS, que contém `atividades/` — a
+              // entrada é explícita para o acesso não depender de onde a raiz fica.
+              repoAlvo || tipo === 'final' ? { ...(repoAlvo ? { cwd: repoAlvo.pasta } : {}), ...(tipo === 'final' ? { raizesExtras: [a.pasta] } : {}) } : undefined,
               repoAlvo ? baseDoRepositorio(a, repoAlvo) : undefined,
               // G23 §2: o revisor pode rodar o comando de teste do projeto —
               // os extras do ambiente desta atividade, se houver.
@@ -5656,9 +5755,11 @@ ${saida.value.resultado}`
             // Arquiteta; `bloqueia`/`corrige` voltam na instrução, para ELA
             // decidir o destino (item 5 da metodologia — o código só ajuda).
             const achadosDoVeredito = extrairAchados(r.resultado, fase ?? 0)
-            const { instrucao, nits } = agruparAchadosPorNivel(achadosDoVeredito)
+            const { instrucao, nits, endurecimentos } = agruparAchadosPorNivel(achadosDoVeredito, atividades.profundidadeDaCadeia())
             if (tipo === 'final') atividades.registrarAchadosDoFinal(achadosDoVeredito.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige').length)
             const gravadoNits = atividades.registrarPolimento(nits)
+            // Decisão do Jean (2026-10-24): `[endurece]` é backlog no REVIEW.md, sem pergunta e sem segurar o concluir.
+            atividades.registrarEndurecimento(endurecimentos)
             const notaPolimento = gravadoNits.total
               ? ` ${gravadoNits.total} nit(s) já gravado(s) em REVIEW.md, seção "Polimento" — não precisa de mais nada com eles.`
               : ''
@@ -5681,8 +5782,8 @@ ${saida.value.resultado}`
                 `${instrucao ? `${instrucao}\n\n` : ''}` +
                 '(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Os achados acima ' +
                 'já vêm agrupados por nível, e nenhum vira fase (decisão do Jean, 2026-10-22): bloqueia e corrige ' +
-                'vão todos para UMA atividade nova vinculada a esta, depois de UMA pergunta ao Jean (agora ou ' +
-                `depois), nunca sobre nit.${notaPolimento} O que ele disse não ter conseguido verificar não conta ` +
+                'vão todos para UMA atividade nova vinculada a esta, depois de UMA pergunta ao Jean (com o texto e ' +
+                `os rótulos acima), nunca sobre nit nem endurece.${notaPolimento} O que ele disse não ter conseguido verificar não conta ` +
                 'como aprovado — entra na mesma lista. Registre no próprio REVIEW.md o que foi para a atividade ' +
                 'nova — registrar_atividade com secao "O que a Arquiteta decidiu com cada achado" cai lá.)'
             )
@@ -6154,7 +6255,9 @@ ${saida.value.resultado}`
           }
           if (abertos > 0 && !achados_descartados?.trim()) {
             return erro(
-              `O review final deixou ${abertos} achado(s) [bloqueia]/[corrige] que ainda não foram para uma atividade nova. Antes de concluir: UMA perguntar_ao_jean (atacar agora ou depois) e registrar_sub_atividade com todos eles (arquivo:linha) no objetivo. Se o Jean escolher agora, depois de concluir chame assumir_atividade com o slug dela.`
+              // Decisão do Jean (2026-10-24): o mesmo texto fixo, com os mesmos rótulos, que `revisar_mudanca` devolve.
+              `O review final deixou ${abertos} achado(s) [bloqueia]/[corrige] que ainda não foram para uma atividade nova. Antes de concluir: ` +
+                textoDaPerguntaDosAchados(atividades.profundidadeDaCadeia())
             )
           }
           // G.25 §8 alavanca 5 (decisão do Jean): "nao_confirmado" é
