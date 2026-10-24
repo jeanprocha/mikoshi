@@ -3,29 +3,31 @@
 > Visão de trabalho tirada do [PENDENCIAS-V2.md](PENDENCIAS-V2.md), em 2026-10-23 e revista em 2026-10-24, agrupada
 > em blocos para atacar em ordem. O detalhe e o porquê de cada item ficam lá; aqui é só marcar. O Bloco 0 vem primeiro.
 
-## Bloco 0: ponto de parada no laço de achados (prioridade do Jean, 24/10)
+## Bloco 0: ponto de parada no laço de achados (prioridade do Jean, 24/10; no ar em 24/10, `ee3642e` e mikoshi-web `e495ea5`)
 
 O caso: a busca de cliente pela api/v1 virou 7 atividades encadeadas numa tarde, e um parágrafo do `ARMADILHAS.md`
 virou 5. Cada review final achava mais um caso raro da mesma família, e cada achado virava atividade nova com gate,
 review e merge.
 
-- [ ] O revisor separa **defeito** (quebra o objetivo da SPEC ou um fluxo comum) de **endurecimento** (caso raro:
+- [x] O revisor separa **defeito** (quebra o objetivo da SPEC ou um fluxo comum) de **endurecimento** (caso raro:
       janela curta, combinação improvável). Endurecimento vai para o backlog sem pergunta e não segura o merge.
-- [ ] Cada achado traz **risco medido** (com que frequência acontece, qual o dano, quanto dura a janela), e não só
+- [x] Cada achado traz **risco medido** (com que frequência acontece, qual o dano, quanto dura a janela), e não só
       a etiqueta.
-- [ ] A cadeia tem profundidade visível: a partir da 2ª atividade nascida de achado na mesma área, a pergunta ao
+- [x] A cadeia tem profundidade visível: a partir da 2ª atividade nascida de achado na mesma área, a pergunta ao
       Jean abre com **"parar aqui"**, com o risco que sobra, e a Arquiteta só recomenda continuar se for defeito.
 - [ ] Achado só de documentação ou comentário no próprio diff se corrige antes do commit, na mesma atividade, sem
       novo review (resolve o item pendente do bloco 6).
-- [ ] O revisor julga o diff contra a SPEC: o que achar em código vizinho, fora do pedido, vira observação para o
+- [x] O revisor julga o diff contra a SPEC: o que achar em código vizinho, fora do pedido, vira observação para o
       backlog, não achado.
-- [ ] Regra ditada (pelo Jean ou por mim) é conferida contra o código antes de virar instrução de fase.
-- [ ] No Traço: alerta quando a cadeia passa de 2 atividades na mesma área.
-- [ ] A fase de **documentação** passa depois do review final (hoje a trava dos achados barra também ela, e a ADR
+- [x] Regra ditada (pelo Jean ou por mim) é conferida contra o código antes de virar instrução de fase.
+- [x] No Traço: alerta quando a cadeia passa de 2 atividades na mesma área.
+- [ ] O alerta de cadeia longa aparece também na página da atividade registrada (hoje só dentro da gaveta, no Traço),
+      que é onde se decide se vale assumi-la.
+- [x] A fase de **documentação** passa depois do review final (hoje a trava dos achados barra também ela, e a ADR
       da busca leve ficou sem escrever).
-- [ ] A pergunta dos achados sai da ferramenta, com texto fixo ("atividade nova agora ou depois" / "parar aqui"),
+- [x] A pergunta dos achados sai da ferramenta, com texto fixo ("atividade nova agora ou depois" / "parar aqui"),
       para não prometer o que a plataforma não faz ("corrigir antes de fechar").
-- [ ] O revisor recebe o caminho da SPEC e do PLAN (hoje procura no repositório e não acha).
+- [x] O revisor recebe o caminho da SPEC e do PLAN (hoje procura no repositório e não acha).
 
 ## Bloco 1: níveis de atividade e escopo de teste (decidido pelo Jean em 23/10)
 
