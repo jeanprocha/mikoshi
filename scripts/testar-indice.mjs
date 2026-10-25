@@ -195,6 +195,28 @@ verificar('projetarEvento: ferramenta-inicio+resultado (consolidar) vira uma lin
   db.close()
 })
 
+// 25/10, primeira prova de tela da REIN: cada observar_projeto/consultar_ambiente aparece DUAS vezes no log — o do stream do SDK
+// (nome "mcp__arquiteta__…", com toolUseId) e o eco do handler (nome curto, `detalhe: true`, sem toolUseId, que a tela usa para
+// mostrar a ferramenta e a saída). O índice só conta o primeiro: o eco não tem toolUseId e não pode virar uma segunda linha.
+verificar('projetarEvento: o eco do handler (detalhe:true, sem toolUseId) não vira segunda linha em `ferramentas`', () => {
+  const caminho = bancoTemporario('eco')
+  const db = abrirIndice(caminho)
+  const slug = 'eco-dobro'
+  const base = Date.parse('2026-10-25T11:47:49.000Z')
+  const em = (ms) => new Date(base + ms).toISOString()
+  const eventos = [
+    { event: 'ferramenta-inicio', toolUseId: 'tu-obs-1', nome: 'mcp__arquiteta__observar_projeto', ator: 'arquiteta', input: { objetivo: 'x' }, em: em(0) },
+    { event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'observar_projeto', input: { objetivo: 'x' }, em: em(12) },
+    { event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: 'ok', erro: false, em: em(3000) },
+    { event: 'ferramenta-resultado', toolUseId: 'tu-obs-1', nome: 'mcp__arquiteta__observar_projeto', ok: true, ms: 3000, em: em(3001) }
+  ]
+  projetarTudo(db, eventos, slug)
+  const n = db.prepare('SELECT COUNT(*) as n FROM ferramentas WHERE slug = ?').get(slug).n
+  const nomes = db.prepare('SELECT nome FROM ferramentas WHERE slug = ?').all(slug).map((r) => r.nome)
+  assert(n === 1 && nomes[0] === 'mcp__arquiteta__observar_projeto', `esperava 1 linha (a do stream), veio ${n}: ${JSON.stringify(nomes)}`)
+  db.close()
+})
+
 verificar('projetarEvento: sessoes recebe modelo (pós-gate) e custoUsd (turno-fim)', () => {
   const caminho = bancoTemporario('sessoes')
   const db = abrirIndice(caminho)

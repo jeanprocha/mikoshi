@@ -135,6 +135,24 @@ if (!NA_VPS) {
     ok('captcha: o detalhe diz qual, que sem janela não completa, que não contorna, que repetir não adianta e a saída', ['CAPTCHA (reCAPTCHA invisível)', 'sem janela', 'não completa', 'não tenta contornar', 'não repita a chamada', 'usuário ou IP de teste sem o desafio', 'login-apos-envio.png'].every((t) => det.includes(t)), det)
   }
 
+  // --- a conferência da ficha (entrouQuando) contra a tela. 25/10, primeira prova da REIN: a ficha conferia "Sair", que não existe
+  // na tela do C7; o login tinha dado certo e saiu como falha, sem nada que dissesse que a FICHA era a errada.
+  {
+    const d = (q, url, texto) => N.diagnosticarEntrada(q, url, texto, ['senha-secreta-9'])
+    const c7 = 'https://cdn.rein.net.br/ctrle7/inicio?codigo=ABC123-handoff'
+    const a = d({ texto: 'Sair', urlContem: '/ctrle7/' }, c7, 'Início  Ordens de serviço  Clientes')
+    ok('entrada: URL bate e o texto não → não entrou, ficha suspeita, e o detalhe diz URL bate / texto não apareceu / FICHA e mostra o topo da tela', a.entrou === false && a.fichaSuspeita === true && a.urlOk === true && a.textoOk === false && a.detalhe.includes('a URL bate') && a.detalhe.includes('o texto "Sair" não apareceu') && a.detalhe.includes('provavelmente abriu') && a.detalhe.includes('FICHA') && a.detalhe.includes('Início Ordens de serviço Clientes'), a.detalhe)
+    ok('entrada: o detalhe não leva a query da URL (código de handoff) nem o segredo', !a.detalhe.includes('ABC123') && !a.detalhe.includes('handoff') && a.detalhe.includes('https://cdn.rein.net.br/ctrle7/inicio') && !d({ texto: 'x', urlContem: '/ctrle7/' }, c7, 'tela com senha-secreta-9 aqui').detalhe.includes('senha-secreta-9'), a.detalhe)
+    const b = d({ texto: 'Início', urlContem: '/painel' }, 'https://cdn.rein.net.br/ctrle7/inicio', 'Início  Clientes')
+    ok('entrada: o texto bate e a URL não → ficha suspeita, e o detalhe diz o contrário (texto apareceu, URL não contém)', b.entrou === false && b.fichaSuspeita === true && b.detalhe.includes('o texto "Início" apareceu, mas a URL não contém "/painel"') && b.detalhe.includes('FICHA'), b.detalhe)
+    const c = d({ texto: 'Sair', urlContem: '/ctrle7/' }, 'https://c5.rein.net.br/teste05/index_ssl.php', 'Usuário Senha Entrar')
+    ok('entrada: nenhum critério bate → falha de login de verdade, sem acusar a ficha', c.entrou === false && c.fichaSuspeita === false && c.detalhe.startsWith('depois do login não apareceu o esperado') && !c.detalhe.includes('FICHA') && c.detalhe.includes('Usuário Senha Entrar'), c.detalhe)
+    const e = d({ texto: 'Sair' }, 'https://x.com/a', 'Entrar')
+    ok('entrada: só um critério declarado e falhando → mensagem comum, com a URL atual para a Arquiteta julgar', e.entrou === false && e.fichaSuspeita === false && e.urlOk === null && e.detalhe.includes('URL atual: https://x.com/a'), e.detalhe)
+    const f = d({ texto: 'sair', urlContem: '/ctrle7/' }, c7, 'Início   SAIR')
+    ok('entrada: os dois batem (texto sem diferenciar caixa nem espaços) → entrou', f.entrou === true && f.fichaSuspeita === false)
+  }
+
   // --- ficha do login
   const ficha = {
     hosts: ['cdn.rein.net.br'],
@@ -235,7 +253,7 @@ if (!NA_VPS) {
     const dirRemoto = `/tmp/mikoshi-teste-navegador-${process.pid}-${Date.now().toString(36)}`
     const ssh = (cmd, input) => spawnSync('ssh', ['mikoshi', cmd], { input, encoding: input ? undefined : 'utf8', maxBuffer: 64 * 1024 * 1024 })
     try {
-      const tar = spawnSync('tar', ['cf', '-', '-C', 'ponte', 'navegador.mjs', 'navegador.bundle.mjs', '-C', '../scripts', 'testar-navegador.mjs'], { maxBuffer: 64 * 1024 * 1024 })
+      const tar = spawnSync('tar', ['cf', '-', '-C', 'ponte', 'navegador.mjs', 'navegador.bundle.mjs', '-C', '../scripts', 'testar-navegador.mjs', 'conferir-ficha-navegador.mjs'], { maxBuffer: 64 * 1024 * 1024 })
       if (tar.status !== 0) throw new Error(`tar falhou: ${tar.stderr}`)
       const envio = ssh(`mkdir -p ${dirRemoto} && tar xf - -C ${dirRemoto} && ln -s /home/jean/mikoshi-ponte/node_modules ${dirRemoto}/node_modules`, tar.stdout)
       if (envio.status !== 0) throw new Error(`não consegui copiar para a VPS: ${envio.stderr}`)
@@ -329,6 +347,8 @@ function servidor() {
         return html('<p>Credenciais inválidas</p><a href="/login">voltar</a>')
       })
     }
+    // 25/10: página de login que TEM um reCAPTCHA invisível, mas cujo formulário é enviado de verdade (o login funciona).
+    if (url.pathname === '/login-com-widget') return html(`<form method="post" action="/login"><label>Usuário<input name="usuario"></label><label>Senha<input name="senha" type="password"></label><button type="submit">Entrar</button></form><iframe src="/recaptcha/api2/anchor?k=x&size=invisible" style="display:none"></iframe>`)
     if (url.pathname === '/login') return html(`<form method="post"><label>Usuário<input name="usuario"></label><label>Senha<input name="senha" type="password"></label><button type="submit">Entrar</button></form>`)
     res.writeHead(404).end('nada')
   })
@@ -486,6 +506,63 @@ try {
     ok('R6b: nem a senha nem o usuário aparecem na resposta nem nos arquivos', !(textosDe(r2.pasta) + r2.texto).includes(SENHA) && !(textosDe(r2.pasta) + r2.texto).includes(USUARIO))
     const r3 = await chamar({ config: fichaRecaptcha('/login-recaptcha?so=global'), entrarComo: 'rein', passos: [{ acao: 'ler' }] }, ativ)
     ok('R6c: só o global window.grecaptcha (sem iframe nem script externo) também é CAPTCHA, e diz "reCAPTCHA"', r3.resultado?.bloqueio === 'captcha' && r3.resultado.passos.find((p) => p.acao === 'entrar')?.detalhe.includes('CAPTCHA (reCAPTCHA)'), r3.texto)
+  }
+  // R6d — 25/10, primeira prova da REIN: a ficha conferia "Sair", texto que não existe na tela; o login (que deu certo) saía como falha.
+  {
+    const fichaCom = (entrouQuando, caminho = '/login') =>
+      N.validarConfigNavegador({
+        hosts: ['127.0.0.1'],
+        logins: {
+          rein: {
+            url: `${BASE}${caminho}`,
+            segredos: { usuario: 'NAVEGADOR_TESTE_USUARIO', senha: 'NAVEGADOR_TESTE_SENHA' },
+            passos: [
+              { acao: 'digitar', alvo: 'rotulo=Usuário', texto: '{{usuario}}' },
+              { acao: 'digitar', alvo: 'rotulo=Senha', texto: '{{senha}}' },
+              { acao: 'clicar', alvo: 'papel=button:Entrar' }
+            ],
+            entrouQuando
+          }
+        }
+      })
+    const r = await chamar({ config: fichaCom({ texto: 'Sair', urlContem: '/painel' }), entrarComo: 'rein', passos: [{ acao: 'ler' }] }, ativ)
+    const ent = r.resultado?.passos.find((p) => p.acao === 'entrar')
+    ok('R6d: ficha com texto que não existe e URL certa → falha de login, mas o detalhe diz que a URL bate e que a FICHA provavelmente é a errada', r.ok === false && r.resultado?.bloqueio === 'login' && ent?.estado === 'falhou' && ent.detalhe.includes('a URL bate') && ent.detalhe.includes('o texto "Sair" não apareceu') && ent.detalhe.includes('FICHA') && ent.detalhe.includes('Bem-vindo ao painel') && !/CAPTCHA/.test(ent.detalhe), r.texto)
+    ok('R6d: o detalhe não leva a senha, o usuário nem a query da URL', !(textosDe(r.pasta) + r.texto).includes(SENHA) && !(textosDe(r.pasta) + r.texto).includes(USUARIO))
+    const r2 = await chamar({ config: fichaCom({ texto: 'Bem-vindo ao painel', urlContem: '/outra-rota' }), entrarComo: 'rein', passos: [{ acao: 'ler' }] }, ativ)
+    const ent2 = r2.resultado?.passos.find((p) => p.acao === 'entrar')
+    ok('R6d: texto certo e URL errada → o detalhe diz que o texto apareceu e a URL não', ent2?.estado === 'falhou' && ent2.detalhe.includes('o texto "Bem-vindo ao painel" apareceu, mas a URL não contém "/outra-rota"') && ent2.detalhe.includes('FICHA'), r2.texto)
+    // O widget do reCAPTCHA estar na página de login não pode mascarar a ficha errada como "captcha" quando a URL mostra que a sessão abriu.
+    const r3 = await chamar({ config: fichaCom({ texto: 'Sair', urlContem: '/painel' }, '/login-com-widget'), entrarComo: 'rein', passos: [{ acao: 'ler' }] }, ativ)
+    ok('R6d: login que funciona numa página com reCAPTCHA invisível e ficha errada NÃO vira "captcha"', r3.resultado?.bloqueio === 'login' && r3.resultado.passos.find((p) => p.acao === 'entrar')?.detalhe.includes('FICHA'), r3.texto)
+    const r4 = await chamar({ config: fichaCom({ texto: 'Bem-vindo ao painel', urlContem: '/painel' }, '/login-com-widget'), entrarComo: 'rein', passos: [{ acao: 'conferir', texto: 'Sessão ativa' }] }, ativ)
+    ok('R6d: com a ficha certa a mesma página entra e a prova segue', r4.ok === true, r4.texto)
+    const r5 = await chamar({ config: fichaCom({ texto: 'Sair', urlContem: '/ctrle7/' }), entrarComo: 'rein', passos: [{ acao: 'ler' }] }, ativ)
+    ok('R6d: nenhum critério bate (a URL ficou fora do esperado e o texto também) → mensagem comum, sem acusar a ficha', !!r5.resultado?.passos.find((p) => p.acao === 'entrar')?.detalhe && !r5.resultado.passos.find((p) => p.acao === 'entrar').detalhe.includes('FICHA'), r5.texto)
+  }
+  // R6e — o script que o Jean roda na VPS sempre que uma ficha muda: só o login, sem passos da Arquiteta.
+  {
+    const { conferirFicha } = await import(pathToFileURL(join(import.meta.dirname, 'conferir-ficha-navegador.mjs')).href)
+    const proj = join(tmp, 'projeto-ficha')
+    const gravarFicha = (entrouQuando) => {
+      mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+      writeFileSync(join(proj, 'docs', '.IA', 'environment', 'navegador.json'), JSON.stringify({
+        hosts: ['127.0.0.1'],
+        logins: { suporte: { url: `${BASE}/login`, segredos: { usuario: 'NAVEGADOR_TESTE_USUARIO', senha: 'NAVEGADOR_TESTE_SENHA' }, passos: [{ acao: 'digitar', alvo: 'rotulo=Usuário', texto: '{{usuario}}' }, { acao: 'digitar', alvo: 'rotulo=Senha', texto: '{{senha}}' }, { acao: 'clicar', alvo: 'papel=button:Entrar' }], entrouQuando } }
+      }))
+    }
+    const conf = (login = 'suporte') => conferirFicha({ pastaDoProjeto: proj, login, apelido: 'proj-teste', saida: join(tmp, 'saida-ficha'), pastaDoNavegador: DIR })
+    ok('R6e: sem navegador.json → "SEM FICHA", sem abrir navegador', (await conf()).veredito === 'SEM FICHA')
+    gravarFicha({ texto: 'Bem-vindo ao painel', urlContem: '/painel' })
+    const certa = await conf()
+    ok('R6e: ficha certa → "A FICHA ENTRA", com o texto da tela depois do login e a pasta gravada', certa.entra === true && certa.veredito === 'A FICHA ENTRA' && certa.tela?.includes('Bem-vindo ao painel') && existsSync(certa.pasta), JSON.stringify(certa))
+    ok('R6e: o script não roda passo nenhum da Arquiteta além do ler da tela (login + 1 passo)', readdirSync(join(tmp, 'saida-ficha', 'provas')).length >= 1 && JSON.parse(readFileSync(join(certa.pasta, 'resultado.json'), 'utf8')).passos.filter((p) => p.fase === 'prova').length === 1)
+    gravarFicha({ texto: 'Sair', urlContem: '/painel' })
+    const errada = await conf()
+    ok('R6e: ficha com texto inexistente → "NÃO ENTRA" e o detalhe aponta a FICHA, não o login', errada.entra === false && errada.veredito.startsWith('A FICHA NÃO ENTRA') && errada.detalhe.includes('a URL bate') && errada.detalhe.includes('FICHA'), JSON.stringify(errada))
+    ok('R6e: nem a senha nem o usuário aparecem no veredito', !JSON.stringify(errada).includes(SENHA) && !JSON.stringify(errada).includes(USUARIO) && !JSON.stringify(certa).includes(SENHA))
+    const sem = await conf('nao-existe')
+    ok('R6e: login que a ficha não tem → "LOGIN INEXISTENTE" com os nomes que existem', sem.veredito === 'LOGIN INEXISTENTE' && sem.detalhe.includes('suporte'), JSON.stringify(sem))
   }
   // R7 — redirecionamento para fora da lista é abortado dentro do navegador.
   {

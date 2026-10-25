@@ -192,6 +192,18 @@ export function livenessDaSessaoViva(anterior, impressaoAgora, esperandoJean) {
   return { esperandoJean: false, tiquesParada, avisouParada, avisar: tiquesParada >= TIQUES_ATE_PARADA && !avisouParada }
 }
 
+/**
+ * A idade, em minutos, da ATIVIDADE em curso (pura, exportada para o teste) — nunca a do arquivo de sessão do canal.
+ * `criadaEm` (ISO, gravado ao abrir a atividade) manda; sem ele, o nascimento da pasta; sem nenhum dos dois, `null`
+ * (o aviso imprime "?" em vez de um número inventado).
+ */
+export function idadeDaAtividadeMin(a, agoraMs, birthDaPastaMs) {
+  const criada = Date.parse(a?.criadaEm ?? '')
+  const inicio = Number.isFinite(criada) ? criada : Number.isFinite(birthDaPastaMs) && birthDaPastaMs > 0 ? birthDaPastaMs : null
+  if (inicio === null) return null
+  return Math.max(0, Math.round((agoraMs - inicio) / 60000))
+}
+
 /** O que conta como PROGRESSO: o estado da atividade e o de cada fase. Igual = nada andou. */
 function impressao(a) {
   const fases = (a.fases || []).map((f) => `${f.numero}:${f.estado}:${f.tentativa}`).join(',')
@@ -447,13 +459,16 @@ function main() {
       const fases = a.fases || []
       const feitas = fases.filter((f) => f.estado === 'ok').length
       const emCurso = fases.find((f) => f.estado === 'em-curso')
-      let idadeMin = null
+      // 25/10, primeira prova de tela da REIN: o pulso dizia `idadeMin: 10637` (~7 dias) numa atividade aberta havia
+      // minutos — a idade vinha do `birthtime` do jsonl do CANAL (`arq-rein.jsonl`), que atravessa todas as atividades
+      // do apelido. A idade que o pulso e o aviso de parada querem é a da ATIVIDADE em curso.
+      let birthDaPasta = null
       try {
-        const inicio = statSync(join(SESSOES, `${chave}.jsonl`)).birthtimeMs
-        idadeMin = Math.round((Date.now() - inicio) / 60000)
+        birthDaPasta = statSync(a.pasta).birthtimeMs
       } catch {
-        idadeMin = null
+        birthDaPasta = null
       }
+      const idadeMin = idadeDaAtividadeMin(a, Date.now(), birthDaPasta)
       // A DERIVA DO PLANO (2026-09-04) — o plano aprovado versus o executado.
       //
       // Cinco das nove fases do aceite do laboratório nasceram DEPOIS do gate,

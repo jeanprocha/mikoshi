@@ -945,6 +945,19 @@ export function ehSecaoHistoriaDaAtividade(secao: string): boolean {
 }
 
 /**
+ * `true` para a seção em que a Arquiteta registra o que MEDIU no discovery ("Discovery — o que existe hoje", "Evidência …",
+ * "Descoberta …") e que cai no `historico.md` (SPEC, plano e review têm os próprios arquivos e tetos). 25/10, primeira prova
+ * de tela da REIN: a seção estourou o teto comum de 2.000 caracteres duas vezes seguidas (2.249 e 2.050) e foi regravada
+ * até caber — cada regravação custa a geração do texto de novo. `arquiteta.ts` dá a ela `LIMITE_SECAO_DISCOVERY`.
+ */
+export function ehSecaoDeDiscovery(secao: string): boolean {
+  if (ehSecaoSpec(secao)) return false
+  const s = normalizarSecao(secao)
+  if (s.startsWith('plano') || s.startsWith('plan') || s.includes('review') || /cada achado|achados? d[oe] review|destino d[oe]s? achados?/.test(s)) return false
+  return /discovery|descoberta|evidencia/.test(s)
+}
+
+/**
  * `true` quando `secao` cai no `SPEC.md` — a MESMA regra que `arquivoDaSecao`
  * usa por dentro (ver ali). Exportada para `arquiteta.ts` decidir o teto de
  * `registrar_atividade` (G.25 §10 item 2): a SPEC de uma atividade nascida de

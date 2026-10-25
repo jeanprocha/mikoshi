@@ -598,6 +598,9 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   novamente". Depende da Rein: reCAPTCHA desligado no `teste05`, ou exceção para o IP da VPS ou o usuário de teste.
 - **A ferramenta disse `bloqueio: login`, não `captcha`,** e a Arquiteta concluiu "não é captcha" e ofereceu
   "tentar mais uma vez" como primeira opção. Correção em andamento: detectar o CAPTCHA pela página de login.
+  **Feito em 25/10:** o contrato (`ponte/metodologia.md`, ao lado de `perguntar_ao_jean`) manda, em falha repetida e
+  idêntica, não pôr "tentar de novo" na frente e citar o diagnóstico que a ferramenta deu; palpite próprio vai marcado
+  como hipótese, nunca como "não é X".
 - **O `SPEC.md` ficou com a SPEC duas vezes** (primeira com cabeçalhos `#`, segunda com `##`), e cada
   `registrar_atividade` aparece duas vezes no log com ~9 s de intervalo. O cartão saiu certo (lê a última versão),
   mas o arquivo fica confuso. Investigar: a primeira forma devia ser recusada antes de gravar; e por que a chamada
@@ -607,9 +610,30 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **Resolvido no mesmo dia:** o Ctrl-e já tem lista de IPs sem reCAPTCHA (`parametro.ipcaptcha`); com o IP da VPS
   lá, a 2ª tentativa entrou. A ficha conferia o texto "Sair", que não aparece na tela: trocado por "Ordens de
   serviço". A prova passou: 15 sugestões para "Conceição", endereço "Rua Joaquim da Silva Sampaio, 172 — Mercês".
+  **Feito em 25/10:** quando a URL do `entrouQuando` bate e o texto não (ou o contrário), o detalhe do login diz que a
+  sessão provavelmente abriu e que a FICHA é a errada, com o topo da tela; um CAPTCHA que a página só TEM não vira
+  `captcha` nesse caso. E `scripts/conferir-ficha-navegador.mjs <pasta-do-projeto> <login>` roda só o login de uma
+  ficha (na VPS, ao lado de `navegador.mjs`) e diz se entra — para rodar sempre que uma ficha for escrita ou mudar.
 - **A causa das gravações repetidas da SPEC:** a primeira passa do limite de 2.000 caracteres (recusada), a segunda
   grava com o AVISO de critérios fora do formato, a terceira regrava a SPEC inteira. Correção em andamento: recusar
   antes de gravar quando os critérios não forem reconhecidos.
+- **A seção de discovery estourou o teto de 2.000 caracteres duas vezes** (2.249 e 2.050) e foi regravada até caber, e a
+  descrição de `registrar_atividade` não dizia o teto de nenhuma seção. **Feito em 25/10:** a descrição lista o teto de
+  cada seção; seção de discovery/evidência/descoberta (no `historico.md`) passou a 3.000 — o teto comum protege a
+  velocidade da prosa, e o discovery é medida escrita uma vez que a atividade seguinte reaproveita. A SPEC (que vai ao
+  cartão) continua em 2.000.
+- **A 2ª tentativa refez o discovery da 1ª** (cancelada uma hora antes; inclusive uma SQL com a tabela errada que a 1ª
+  já tinha acertado). **Feito em 25/10:** o contexto do projeto traz o discovery (cortado em 1.200) da atividade fechada
+  mais recente quando ela foi CANCELADA há menos de 24 h, com título e motivo, e a linha "reaproveite o que já foi
+  medido; meça de novo só o que pode ter mudado".
+- **`observar_projeto` e `consultar_ambiente` aparecem duas vezes no log** (`mcp__arquiteta__…` e o nome curto com
+  `detalhe: true`). **Visto em 25/10, deixado como está:** são dois eventos de propósito (stream do SDK, com
+  `toolUseId`; e o eco do handler, que carrega a saída e é o que a Frequência mostra) e nenhum leitor conta em dobro
+  (traço da web ignora `detalhe`, o índice só grava o que tem `toolUseId`, o juiz só conta o nome com prefixo).
+  Tirar um apagaria uma das telas. Comentário no ponto de emissão e teste do índice seguram a convivência.
+- **`idadeMin` do pulso do vigia dizia ~7 dias** numa atividade aberta havia minutos: vinha do nascimento do jsonl do
+  canal (`arq-<apelido>.jsonl`), que atravessa todas as atividades. **Feito em 25/10:** vem do `criadaEm` da atividade
+  (reserva: nascimento da pasta; sem nenhum, `null`). Vale na VPS só depois do próximo envio da ponte.
 - **Da tela do C7, vistos nas fotos (para o Jean decidir):** cada sugestão da busca diz "sem endereço", mas a busca
   leve só não traz o endereço (o cliente tem); o campo fica com o nome com espaço duplo ("EDUARDO  CONCEICAO").
 - **Senha de banco escrita no código versionado do Ctrle** (`includes/classes/sql.class.php`, linha 35, e um script

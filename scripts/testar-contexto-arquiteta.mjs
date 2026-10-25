@@ -144,6 +144,11 @@ console.log('\n2) O contrato (ponte/metodologia.md): os dois métodos novos')
   ok('ADR superada: descoberta por TEMA, além do nome da ADR', /Atividade que supera uma ADR: o discovery lê por TEMA/.test(contrato) && /além de procurar pelo nome da ADR/.test(contrato))
   const n = contrato.split('\n').filter((l) => /Antes de afirmar como o sistema funciona|Atividade que supera uma ADR/.test(l)).length
   ok('só dois parágrafos novos (regra longa enfraquece as outras)', n === 2, String(n))
+  // 25/10, primeira prova de tela da REIN: a pergunta afirmou "não é captcha" (diagnóstico próprio, errado) e pôs "Tentar mais uma vez" na frente.
+  const falhaRepetida = contrato.split('\n').filter((l) => /Pergunta depois de falha repetida/.test(l))
+  ok('falha repetida: o contrato manda citar o diagnóstico da ferramenta, marcar hipótese e não pôr "tentar de novo" na frente',
+    falhaRepetida.length === 1 && /cite o diagnóstico da ferramenta/.test(falhaRepetida[0]) && /Tentar mais uma vez" não é a primeira opção/.test(falhaRepetida[0]) && /hipótese/.test(falhaRepetida[0]) && /nunca como fato/.test(falhaRepetida[0]), falhaRepetida.join('\n').slice(0, 200))
+  ok('o parágrafo da falha repetida é curto (2 linhas de regra, não um capítulo)', (falhaRepetida[0] ?? '').length <= 800, String((falhaRepetida[0] ?? '').length))
 }
 
 // ------------------------------------------------------------------------------------------------ 3. índice

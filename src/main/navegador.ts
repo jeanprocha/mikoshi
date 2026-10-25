@@ -417,6 +417,65 @@ export function detalheDeCaptchaNoLogin(qual: readonly string[], fotos: readonly
   )
 }
 
+/**
+ * A conferência `entrouQuando` da ficha contra o que a tela mostra depois do login (pura, para o teste).
+ *
+ * 25/10, primeira prova de tela da REIN: a ficha conferia o texto "Sair", que não existe na tela do C7; o login tinha dado
+ * certo e saiu como falha ("depois do login não apareceu o esperado"), e a Arquiteta só tinha o texto da tela para desconfiar.
+ * Quando a URL declarada bate e o texto não (ou o contrário), quase sempre a sessão abriu e quem está errado é a FICHA — o
+ * detalhe diz isso com todas as letras, para ela não concluir que o login falhou. `urlContem`/`texto` só contam como "batem"
+ * quando a ficha os declarou; com um só critério declarado não há como separar as duas hipóteses, e o detalhe só entrega a
+ * URL e o topo da tela para ela julgar.
+ */
+export type DiagnosticoDaEntrada = {
+  entrou: boolean
+  /** `null` = a ficha não declarou esse critério. */
+  urlOk: boolean | null
+  textoOk: boolean | null
+  /** Um dos dois critérios bate e o outro não: a sessão provavelmente abriu e a ficha é que está errada. */
+  fichaSuspeita: boolean
+  detalhe: string
+}
+
+export function diagnosticarEntrada(
+  q: { texto?: string; urlContem?: string },
+  urlAtual: string,
+  textoVisivel: string,
+  segredos: readonly string[] = []
+): DiagnosticoDaEntrada {
+  const normaliza = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase()
+  const urlOk = q.urlContem ? urlAtual.includes(q.urlContem) : null
+  const textoOk = q.texto ? normaliza(textoVisivel).includes(normaliza(q.texto)) : null
+  const entrou = urlOk !== false && textoOk !== false
+  const fichaSuspeita = urlOk !== null && textoOk !== null && urlOk !== textoOk
+  const topo = mascararTexto(textoVisivel.replace(/\s+/g, ' ').trim(), segredos).slice(0, 240)
+  // Sem a query: o código de handoff e afins viajam nela ("?codigo=") e não são chave sensível para a máscara.
+  const url = (() => {
+    try {
+      const u = new URL(urlAtual)
+      return mascararTexto(`${u.origin}${u.pathname}`, segredos)
+    } catch {
+      return mascararUrl(urlAtual, segredos).split('?')[0]
+    }
+  })()
+  const pedido =
+    (q.texto ? `texto ${JSON.stringify(q.texto)}` : '') + (q.texto && q.urlContem ? ' e ' : '') + (q.urlContem ? `URL contendo ${JSON.stringify(q.urlContem)}` : '')
+  let detalhe: string
+  if (entrou) detalhe = 'a conferência da ficha bateu'
+  else if (fichaSuspeita && urlOk) {
+    detalhe =
+      `a URL bate (contém ${JSON.stringify(q.urlContem)}: ${url}); o texto ${JSON.stringify(q.texto)} não apareceu — a sessão provavelmente abriu e é a FICHA ` +
+      `(entrouQuando do navegador.json) que está errada, não o login; texto visível no topo: ${JSON.stringify(topo)}`
+  } else if (fichaSuspeita) {
+    detalhe =
+      `o texto ${JSON.stringify(q.texto)} apareceu, mas a URL não contém ${JSON.stringify(q.urlContem)} (URL atual: ${url}) — a sessão provavelmente abriu e é a FICHA ` +
+      `(entrouQuando do navegador.json) que está errada, não o login; texto visível no topo: ${JSON.stringify(topo)}`
+  } else {
+    detalhe = `depois do login não apareceu o esperado (${pedido}). URL atual: ${url}. Na tela: ${JSON.stringify(topo)}`
+  }
+  return { entrou, urlOk, textoOk, fichaSuspeita, detalhe }
+}
+
 // ------------------------------------------------------------------------------------------------ resultado e resumo
 
 export type ResultadoDePasso = {

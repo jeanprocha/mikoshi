@@ -507,7 +507,7 @@ function cenarioCron() {
 async function casosPuros() {
   console.log('\nFunções puras do vigia (sem a VPS)')
   process.env.MIKOSHI_VIGIA_SEM_MAIN = '1'
-  const { livenessDaSessaoViva, ultimaSessao } = await import(new URL('../ponte/vigia.mjs', import.meta.url).href)
+  const { livenessDaSessaoViva, ultimaSessao, idadeDaAtividadeMin } = await import(new URL('../ponte/vigia.mjs', import.meta.url).href)
 
   // O caso de 24/10: a Arquiteta de pé esperando o ok de merge do Jean. 12 tiques com a mesma impressão digital.
   let estado = { impressao: 'executando|1:ok:1', tiquesParada: 0, avisouParada: false }
@@ -542,6 +542,16 @@ async function casosPuros() {
   const r = ultimaSessao(arq)
   rmSync(pasta, { recursive: true, force: true })
   ok('jsonl com linhas de bytes nulos: a última sessão ainda é achada (inclusive a colada atrás dos nulos)', r.sessao === 'sessao-nova' && r.modelo === 'claude-sonnet-5', JSON.stringify(r))
+
+  // 25/10, primeira prova de tela da REIN: o pulso dizia idadeMin 10637 (~7 dias) numa atividade de minutos, porque a idade
+  // vinha do birthtime do jsonl do canal. A idade é a da atividade (criadaEm), com a pasta como reserva.
+  const agora = Date.parse('2026-10-25T12:00:00.000Z')
+  const dezMinAtras = new Date(agora - 10 * 60000).toISOString()
+  const seteDiasAtras = agora - 7 * 24 * 60 * 60000
+  ok('a idade vem do criadaEm da atividade (10 min), não de um arquivo velho (7 dias) passado como reserva', idadeDaAtividadeMin({ criadaEm: dezMinAtras }, agora, seteDiasAtras) === 10, String(idadeDaAtividadeMin({ criadaEm: dezMinAtras }, agora, seteDiasAtras)))
+  ok('sem criadaEm, a reserva é o nascimento da pasta da atividade', idadeDaAtividadeMin({}, agora, agora - 3 * 60000) === 3)
+  ok('sem criadaEm nem pasta, a idade é null (nunca um número inventado)', idadeDaAtividadeMin({}, agora, null) === null && idadeDaAtividadeMin({ criadaEm: 'lixo' }, agora, NaN) === null)
+  ok('relógio adiantado não dá idade negativa', idadeDaAtividadeMin({ criadaEm: new Date(agora + 5 * 60000).toISOString() }, agora, null) === 0)
 }
 
 async function main() {

@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
-const { blocoContextoDoProjeto, lerDecisoes, resultadoDoHistorico, ultimasAtividades } = await import(
+const { blocoContextoDoProjeto, canceladaRecenteComDiscovery, discoveryDoHistorico, lerDecisoes, resultadoDoHistorico, ultimasAtividades } = await import(
   pathToFileURL(resolve(process.env.ARQUITETA_BUNDLE ?? 'ponte/arquiteta.bundle.mjs')).href
 )
 
@@ -121,6 +121,69 @@ try {
   writeFileSync(join(pasta, 'CLAUDE.md'), 'r'.repeat(20000))
   const cortado = blocoContextoDoProjeto({ apelido: 'rein', pasta }, home, fs)
   conferir('bloco: CLAUDE.md longo é cortado e diz onde ler o resto', cortado.includes('(cortado: leia o resto em') && cortado.length < 14000, `${cortado.length}`)
+
+  // 25/10, primeira prova de tela da REIN: a 2ª tentativa refez o discovery da 1ª, cancelada uma hora antes (inclusive uma SQL
+  // com a tabela errada que a 1ª já tinha acertado). A cancelada recente entra no bloco com o discovery dela, cortado.
+  {
+    const pastaDkt = join(home, 'projetos', 'dkt')
+    mkdirSync(pastaDkt, { recursive: true })
+    const agora = Date.parse('2026-10-25T14:00:00Z')
+    const fabricar = (nome, estado, concluidaEm, historico) => {
+      const p = join(backlog, `dkt-${nome}`)
+      mkdirSync(p, { recursive: true })
+      writeFileSync(join(p, 'atividade.json'), JSON.stringify({ apelido: 'dkt', titulo: `Atividade ${nome}`, estado, concluidaEm }))
+      if (historico !== null) writeFileSync(join(p, 'historico.md'), historico)
+      return p
+    }
+    const discoveryLongo = 'Tela (Ctrle7Web):\n' + Array.from({ length: 40 }, (_, i) => `- achado ${i}: a tabela os3_os tem a coluna id (src/x/${i}.vue:${i + 1})`).join('\n')
+    const historicoComDiscovery = [
+      '# Pedido recebido',
+      '',
+      '> prove na tela',
+      '',
+      '## Discovery — o que existe hoje (09:06)',
+      '',
+      discoveryLongo,
+      '',
+      '### Fase 1 · tentativa 1 (10:37)',
+      '',
+      'texto da fase que NÃO é discovery',
+      '',
+      '## Cancelada (11:07)',
+      '',
+      'O login parou no reCAPTCHA invisível; o Jean decidiu não contornar.',
+      '',
+      '## História da atividade'
+    ].join('\n')
+    const pastaCancelada = fabricar('cancelada-recente', 'cancelada', '2026-10-25T11:07:36Z', historicoComDiscovery)
+    fabricar('concluida-velha', 'concluida', '2026-10-23T12:00:00Z', '## Resultado (12:00)\n\nFechou.\n')
+    const ult = ultimasAtividades(home, 'dkt', fs)
+    const c = canceladaRecenteComDiscovery(ult, agora, fs)
+    conferir('cancelada recente: a mais recente fechada, cancelada há 3 h, devolve título, motivo e discovery', c?.titulo === 'Atividade cancelada-recente' && c.motivo.includes('reCAPTCHA invisível') && c.discovery.includes('Tela (Ctrle7Web):'), JSON.stringify(c)?.slice(0, 300))
+    conferir('cancelada recente: o discovery é cortado em ~1.200 caracteres (com reticências) e NÃO leva o texto das fases', c.discovery.length <= 1201 && c.discovery.endsWith('…') && !c.discovery.includes('texto da fase'), `${c.discovery.length}`)
+    const bloco2 = blocoContextoDoProjeto({ apelido: 'dkt', pasta: pastaDkt }, home, fs, { agora })
+    conferir(
+      'bloco: traz a seção da cancelada com título, motivo, discovery e a frase "reaproveite o que já foi medido"',
+      bloco2.includes('### O discovery da atividade cancelada há 3 h') &&
+        bloco2.includes('Atividade cancelada-recente') &&
+        bloco2.includes('Motivo: O login parou no reCAPTCHA invisível') &&
+        bloco2.includes('- achado 0:') &&
+        bloco2.includes('Reaproveite o que já foi medido; meça de novo só o que pode ter mudado.') &&
+        bloco2.includes(join(pastaCancelada, 'historico.md')),
+      bloco2.slice(0, 600)
+    )
+    conferir('bloco: a seção da cancelada é curta (discovery de 1.200 + moldura), não despeja o histórico', bloco2.split('### O discovery da atividade cancelada')[1].split('\n### ')[0].length < 2200, '')
+    conferir('bloco: cancelada há mais de 24 h não entra', !blocoContextoDoProjeto({ apelido: 'dkt', pasta: pastaDkt }, home, fs, { agora: agora + 22 * 3_600_000 }).includes('### O discovery da atividade cancelada'))
+    fabricar('concluida-nova', 'concluida', '2026-10-25T13:00:00Z', '## Resultado (13:00)\n\nFechou depois.\n')
+    conferir('bloco: se a fechada mais recente foi CONCLUÍDA, a cancelada anterior não entra', !blocoContextoDoProjeto({ apelido: 'dkt', pasta: pastaDkt }, home, fs, { agora }).includes('### O discovery da atividade cancelada'))
+    // Cancelada sem seção de discovery: nada a reaproveitar.
+    rmSync(join(backlog, 'dkt-concluida-nova'), { recursive: true, force: true })
+    writeFileSync(join(pastaCancelada, 'historico.md'), '# Pedido\n\n## Cancelada (11:07)\n\nMotivo qualquer.\n')
+    conferir('bloco: cancelada sem discovery registrado não gera seção', !blocoContextoDoProjeto({ apelido: 'dkt', pasta: pastaDkt }, home, fs, { agora }).includes('### O discovery da atividade cancelada'))
+    // O parser: duas seções de discovery viram uma, e "Descoberta" também vale.
+    const duas = discoveryDoHistorico('## Discovery — a (09:00)\n\nprimeira\n\n## Decisão (09:30)\n\nnão\n\n## Descoberta nova (10:00)\n\nsegunda\n')
+    conferir('discoveryDoHistorico: junta as seções de discovery/descoberta e pula as outras', duas === 'primeira\n\nsegunda', JSON.stringify(duas))
+  }
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

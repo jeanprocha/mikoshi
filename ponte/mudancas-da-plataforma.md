@@ -15,6 +15,12 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-25 09:56
+`testar_na_tela`: se a URL do `entrouQuando` bate e o texto não (ou o contrário), o erro diz que a FICHA provavelmente está errada, não o login. Falha repetida: cite o diagnóstico da ferramenta; palpite seu é hipótese, nunca fato.
+
+## 2026-10-25 09:55
+`registrar_atividade`: seção de discovery/evidência aceita até 3.000 caracteres (as outras, 2.000; a descrição lista o teto de cada). O contexto traz o discovery da atividade CANCELADA há menos de 24 h: reaproveite o que ela mediu, meça de novo só o que pode ter mudado.
+
 ## 2026-10-25 09:09
 `registrar_atividade` recusa, antes de gravar, SPEC sem critérios no formato (se ela fala de critérios e a atividade ainda não tem nenhum): o `SPEC.md` não muda. Formato: "- C1: quando X, Y deve acontecer" ("C1. texto" sem o "- " não é lido). Corrija e chame uma vez só, com a SPEC inteira.
 

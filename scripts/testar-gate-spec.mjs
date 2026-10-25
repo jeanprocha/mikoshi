@@ -87,7 +87,8 @@ function laboratorio({ respostas = [], modo } = {}) {
   const ativa = () => pastas().find((p) => !['concluida', 'cancelada', 'registrada'].includes(JSON.parse(readFileSync(join(p, 'atividade.json'), 'utf8')).estado))
   const estado = () => JSON.parse(readFileSync(join(ativa(), 'atividade.json'), 'utf8'))
   const spec = () => readFileSync(join(ativa(), 'SPEC.md'), 'utf8')
-  return { base, chamar, perguntas, estado, spec, ativa, limpar: () => rmSync(base, { recursive: true, force: true }) }
+  const descricao = (nome) => servidor.instance._registeredTools[nome].description
+  return { base, chamar, descricao, perguntas, estado, spec, ativa, limpar: () => rmSync(base, { recursive: true, force: true }) }
 }
 
 // ---------------------------------------------------------------------- 1 e 2
@@ -352,6 +353,36 @@ console.log('\nSPEC sem critérios no formato: recusada antes de gravar (o SPEC.
     // Seção que não é da SPEC nunca é recusada por isto.
     const historico = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: 'o critério de corte foi o tamanho do arquivo' })
     ok('seção fora da SPEC não é tocada pela recusa', historico.startsWith('registrado em'), historico)
+  } finally {
+    lab.limpar()
+  }
+}
+
+// ---------------------------------------------------------------------- os tetos de cada seção do registrar_atividade
+// 25/10, primeira prova de tela da REIN: a seção de discovery estourou o teto comum (2.249 e 2.050 de 2.000) e foi regravada até caber;
+// a descrição da ferramenta não dizia o teto de nenhuma seção.
+console.log('\nregistrar_atividade: o teto de cada seção está na descrição, e o discovery tem teto próprio (3.000)')
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Tetos das seções', objetivo: 'medir os tetos do registro' })
+    const d = lab.descricao('registrar_atividade')
+    ok('a descrição da ferramenta diz o teto de cada seção (comum 2000, discovery 3000, SPEC exec 6000, história 3000) e que passar é recusado', ['2000', '3000', '6000', 'discovery', 'RECUSADO'].every((t) => d.includes(t)) && /seção comum[^;]*até 2000/.test(d) && /discovery\/evidência[^;]*até 3000/.test(d), d.slice(0, 900))
+    const texto = (n) => 'x'.repeat(n)
+    const disco = await lab.chamar('registrar_atividade', { secao: 'Discovery — o que existe hoje', texto: texto(2800) })
+    ok('discovery de 2.800 caracteres (a REIN estourou com 2.249) é gravado', disco.startsWith('registrado em historico.md'), disco)
+    const discoGrande = await lab.chamar('registrar_atividade', { secao: 'Discovery — o que existe hoje', texto: texto(3100) })
+    ok('discovery de 3.100 é recusado, dizendo o limite 3000 e quanto cortar', /limite da seção "Discovery — o que existe hoje" é 3000/.test(discoGrande) && discoGrande.includes('corte pelo menos 100'), discoGrande)
+    const evid = await lab.chamar('registrar_atividade', { secao: 'Evidência da medição', texto: texto(2500) })
+    ok('seção "Evidência …" também tem o teto de discovery', evid.startsWith('registrado em historico.md'), evid)
+    const comum = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2100) })
+    ok('seção comum continua em 2.000', /limite da seção "Decisão" é 2000/.test(comum), comum)
+    const spec = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2100) })
+    ok('a SPEC (que vai ao cartão) não ganhou folga: continua em 2.000 no modo normal', /limite da seção "SPEC" é 2000/.test(spec), spec)
+    const review = await lab.chamar('registrar_atividade', { secao: 'Evidência do review', texto: texto(2100) })
+    ok('seção de review não pega o teto de discovery, mesmo com "evidência" no nome', /limite da seção "Evidência do review" é 2000/.test(review), review)
+    const plano = await lab.chamar('registrar_atividade', { secao: 'Plano — discovery das fases', texto: texto(2100) })
+    ok('seção de plano não pega o teto de discovery', /é 2000/.test(plano), plano)
   } finally {
     lab.limpar()
   }

@@ -12,6 +12,7 @@ import {
   ARQUIVO_SPEC,
   AtividadeService,
   ehMarcadorDeIndefinicao,
+  ehSecaoDeDiscovery,
   ehSecaoHistoriaDaAtividade,
   ehSecaoSpec,
   ehNada,
@@ -384,6 +385,16 @@ const LIMITE_INSTRUCAO_FASE = 800
 const LIMITE_TESTE_FASE = 300
 // 1.500 custava de 4 a 5 tentativas por SPEC na REIN (21 e 22/10): a SPEC real fica entre 1.500 e 1.900.
 const LIMITE_SECAO_REGISTRO = 2000
+/**
+ * 25/10, primeira prova de tela da REIN: a seção "Discovery — o que existe hoje" estourou o teto comum duas vezes seguidas
+ * (2.249 e 2.050 caracteres) e foi regravada até caber em 1.933 — cada regravação gera o texto todo de novo. O teto comum
+ * existe pela VELOCIDADE (50-70 tokens/s: prosa longa a cada chamada é minutos de condução, ver o comentário de G.25 §8 acima), e
+ * o alvo dele é prosa — veredito, motivo, história. O discovery é o contrário: medida (caminho:linha, contagem, SQL e o que ela
+ * devolveu), escrita uma vez por assunto e a única coisa que a atividade seguinte (ou a retomada) reaproveita. Cortá-lo perde o
+ * dado, não a prosa. 3.000 = o mesmo teto da "História da atividade" (o maior que a seção comum tem), com 33% de folga sobre
+ * o maior caso medido; custa ~1.000 tokens (uns 15 s) e só quando o discovery é de fato grande. A SPEC não muda: vai ao cartão do Jean.
+ */
+const LIMITE_SECAO_DISCOVERY = 3000
 const LIMITE_HISTORIA_ATIVIDADE = 3000
 const LIMITE_RESULTADO_CONCLUSAO = 1200
 /**
@@ -5501,7 +5512,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_atividade',
-        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Cada critério começa por "- " ("- C1: …"); SPEC que fala de critérios mas não traz nenhum nesse formato (e a atividade ainda não tem) é RECUSADA antes de gravar — nada vai ao SPEC.md. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
+        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. TETO DE CADA SEÇÃO (texto acima do teto é RECUSADO e nada é gravado — escreva do tamanho certo de primeira, mirando uns 15% abaixo): seção comum (decisão, causa, plano e afins) até ${LIMITE_SECAO_REGISTRO} caracteres; seção de discovery/evidência (o nome contém "discovery", "descoberta" ou "evidência" — é onde ficam as medidas: caminho:linha, contagens, SQL e o que ela devolveu) até ${LIMITE_SECAO_DISCOVERY}; SPEC que você escreve até ${LIMITE_SECAO_REGISTRO} (a SPEC vai ao cartão do Jean: curta); SPEC de /exec-spec e /exec-plan, que é o documento dele LITERAL, até ${LIMITE_SPEC_EXEC_PRONTA}; "História da atividade" (item 7 da metodologia) até ${LIMITE_HISTORIA_ATIVIDADE}, escrita UMA VEZ, no fim — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Cada critério começa por "- " ("- C1: …"); SPEC que fala de critérios mas não traz nenhum nesse formato (e a atividade ainda não tem) é RECUSADA antes de gravar — nada vai ao SPEC.md. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
         {
           secao: z
             .string()
@@ -5527,7 +5538,7 @@ export function criarFerramentasArquiteta(
               )
             )
             .describe(
-              `O texto em si, já redigido por você — para MÁQUINA que vai reler, não para narrar o processo: até ${LIMITE_SECAO_REGISTRO} caracteres numa seção comum, até ${LIMITE_HISTORIA_ATIVIDADE} só na seção "História da atividade" (o teto maior, e só uma vez). Numa atividade nascida de /exec-spec ou /exec-plan, a seção SPEC é o documento do Jean, LITERAL, e vai até ${LIMITE_SPEC_EXEC_PRONTA} caracteres — não resuma nem divida a SPEC dele.`
+              `O texto em si, já redigido por você — para MÁQUINA que vai reler, não para narrar o processo: até ${LIMITE_SECAO_REGISTRO} caracteres numa seção comum, até ${LIMITE_SECAO_DISCOVERY} numa seção de discovery/evidência, até ${LIMITE_HISTORIA_ATIVIDADE} só na seção "História da atividade" (só uma vez). Numa atividade nascida de /exec-spec ou /exec-plan, a seção SPEC é o documento do Jean, LITERAL, e vai até ${LIMITE_SPEC_EXEC_PRONTA} caracteres — não resuma nem divida a SPEC dele.`
             )
         },
         async ({ secao, texto: corpo }) => {
@@ -5539,7 +5550,9 @@ export function criarFerramentasArquiteta(
             ? LIMITE_HISTORIA_ATIVIDADE
             : ehSpecDeAtividadeExec
               ? LIMITE_SPEC_EXEC_PRONTA
-              : LIMITE_SECAO_REGISTRO
+              : ehSecaoDeDiscovery(secao)
+                ? LIMITE_SECAO_DISCOVERY
+                : LIMITE_SECAO_REGISTRO
           if (corpo.length > limiteDestaSecao) {
             return erro(
               `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte pelo menos ${corpo.length - limiteDestaSecao} caracteres (mire em ${Math.floor(limiteDestaSecao * 0.85)}), ou registre o que não couber numa chamada nova com outra seção, de nome diferente.`
@@ -7475,6 +7488,12 @@ ${saida.value.resultado}`
               )
             }
           }
+          // 25/10, primeira prova de tela da REIN: este evento é o ECO do handler (nome curto, `detalhe: true`, sem toolUseId) e
+          // coexiste de propósito com o `ferramenta-inicio` do stream do SDK ("mcp__arquiteta__observar_projeto", com toolUseId,
+          // `porque` e `modelo`, emitido em ponte-arquiteta.mjs): são DOIS no log e ninguém os conta em dobro — o traço da web
+          // ignora `detalhe`, o índice só grava o que tem toolUseId, o juiz só conta o nome com prefixo mcp__, e a Frequência
+          // mostra a ferramenta SÓ a partir do eco (o do stream só troca o ator). Tirar um deles apaga uma dessas telas; o
+          // `ferramenta-fim` com a saída só existe na versão `detalhe`. Os testes do índice e do juiz seguram essa convivência.
           opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}) } })
           let r: Awaited<ReturnType<ObservadorFn>>
           try {

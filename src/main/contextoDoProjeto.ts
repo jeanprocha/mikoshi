@@ -26,6 +26,10 @@
  * 6. As próprias chamadas recentes ao ambiente (`indiceDoAmbiente.ts`): na 0.1e ela atribuiu a "alguém pela linha
  *    de comando" um erro no log que era de um comando dela, da atividade anterior.
  *
+ * 7. O discovery da atividade CANCELADA há menos de 24 h (25/10, primeira prova de tela da REIN): a 2ª tentativa refez
+ *    consultas que a 1ª, cancelada uma hora antes, já tinha feito — inclusive uma SQL com a tabela errada que a 1ª
+ *    já tinha acertado.
+ *
  * Tudo com teto de tamanho: o bloco entra em TODO turno (é prompt de
  * sistema), e o custo fixo da Arquiteta já é a maior parte do custo dela.
  */
@@ -52,6 +56,10 @@ const LIMITE_DECISAO = 400
 const MAX_DECISOES = 20
 const MAX_ATIVIDADES = 6
 const LIMITE_RESULTADO = 600
+/** 25/10: o discovery da cancelada recente entra cortado nisto; o resto fica no `historico.md` da pasta. */
+const LIMITE_DISCOVERY_DA_CANCELADA = 1200
+const LIMITE_MOTIVO_DA_CANCELADA = 300
+const JANELA_DA_CANCELADA_MS = 24 * 60 * 60 * 1000
 
 /** As decisões gravadas pela mikoshi-web. Arquivo ausente ou estragado = nenhuma (nunca derruba a sessão). */
 export function lerDecisoes(home: string, apelido: string, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): DecisaoDoProjeto[] {
@@ -112,6 +120,58 @@ export function ultimasAtividades(home: string, apelido: string, fs: Fs): Ativid
     }
   }
   return itens.sort((x, y) => y.quando.localeCompare(x.quando)).slice(0, MAX_ATIVIDADES)
+}
+
+/**
+ * O que a Arquiteta registrou nas seções de discovery ("Discovery — o que existe hoje") do `historico.md`, cortado em
+ * `limite` caracteres. A seção vai do cabeçalho até o próximo `#`/`##` ou `### Fase N` (o historiador escreve as fases
+ * logo depois, com `###`, e não são discovery). Duas seções de discovery viram um texto só. Sem discovery: vazio.
+ */
+export function discoveryDoHistorico(historico: string, limite = LIMITE_DISCOVERY_DA_CANCELADA): string {
+  const linhas = historico.replace(/\r\n/g, '\n').split('\n')
+  const achadas: string[] = []
+  let dentro = false
+  let atual: string[] = []
+  const fechar = (): void => {
+    if (atual.length) achadas.push(atual.join('\n').trim())
+    atual = []
+  }
+  for (const linha of linhas) {
+    if (/^#{1,2} /.test(linha) || /^### Fase \d/.test(linha)) {
+      fechar()
+      dentro = /^## .*(?:discovery|descoberta)/i.test(linha)
+      continue
+    }
+    if (dentro) atual.push(linha)
+  }
+  fechar()
+  const texto = achadas.filter(Boolean).join('\n\n')
+  return texto.length > limite ? `${texto.slice(0, limite).trimEnd()}…` : texto
+}
+
+/**
+ * A atividade FECHADA mais recente do projeto, se foi cancelada há menos de 24 h: o que ela já tinha medido, para a próxima
+ * tentativa do mesmo assunto não refazer. Concluída, ou cancelada há mais tempo, ou sem discovery registrado: nada.
+ */
+export function canceladaRecenteComDiscovery(
+  atividades: AtividadeArquivada[],
+  agora: number,
+  fs: Pick<Fs, 'existsSync' | 'readFileSync'>
+): { titulo: string; quando: string; motivo: string; discovery: string; pasta: string } | null {
+  const ultima = atividades.find((a) => (a.estado === 'concluida' || a.estado === 'cancelada') && !Number.isNaN(Date.parse(a.quando)))
+  if (!ultima || ultima.estado !== 'cancelada') return null
+  const idade = agora - Date.parse(ultima.quando)
+  if (idade < 0 || idade > JANELA_DA_CANCELADA_MS) return null
+  const historico = join(ultima.pasta, 'historico.md')
+  if (!fs.existsSync(historico)) return null
+  try {
+    const discovery = discoveryDoHistorico(fs.readFileSync(historico, 'utf8'))
+    if (!discovery) return null
+    const motivo = ultima.resultado.length > LIMITE_MOTIVO_DA_CANCELADA ? `${ultima.resultado.slice(0, LIMITE_MOTIVO_DA_CANCELADA)}…` : ultima.resultado
+    return { titulo: ultima.titulo, quando: ultima.quando, motivo, discovery, pasta: ultima.pasta }
+  } catch {
+    return null
+  }
 }
 
 /** O que só a ponte sabe: onde ela mora (o arquivo de mudanças e o índice de chamadas) e que horas são. Sem `base`, essas duas partes ficam de fora. */
@@ -255,6 +315,17 @@ export function blocoContextoDoProjeto(
       .join('\n')
     partes.push(
       `### As últimas atividades deste projeto\n\nO que elas provaram vale como evidência: não refaça uma conferência que uma delas acabou de fazer, cite-a (e leia o \`historico.md\` da pasta se precisar do detalhe). O que mudou depois dela, sim, se confere de novo.\n\n${linhas}`
+    )
+  }
+
+  // 25/10, primeira prova de tela da REIN: a 2ª tentativa refez o discovery da 1ª (cancelada uma hora antes).
+  const agoraMs = extras.agora ?? Date.now()
+  const cancelada = canceladaRecenteComDiscovery(atividades, agoraMs, fs)
+  if (cancelada) {
+    const horas = Math.round((agoraMs - Date.parse(cancelada.quando)) / 3_600_000)
+    const quando = cancelada.quando.slice(0, 16).replace('T', ' ')
+    partes.push(
+      `### O discovery da atividade cancelada há ${horas < 1 ? 'menos de 1 hora' : `${horas} h`}\n\n**${cancelada.titulo}** foi CANCELADA (${quando} UTC).${cancelada.motivo ? ` Motivo: ${cancelada.motivo}` : ''}\n\nO que ela registrou no discovery (cortado em ${LIMITE_DISCOVERY_DA_CANCELADA} caracteres; o resto em \`${join(cancelada.pasta, 'historico.md')}\`):\n\n${cancelada.discovery}\n\nReaproveite o que já foi medido; meça de novo só o que pode ter mudado.`
     )
   }
 

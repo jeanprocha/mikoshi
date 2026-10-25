@@ -30,6 +30,7 @@ import {
   chavesDeSegredo,
   classificarCaptcha,
   detalheDeCaptchaNoLogin,
+  diagnosticarEntrada,
   hostPermitido,
   interpretarAlvo,
   lerSegredosEnv,
@@ -535,7 +536,6 @@ export async function executarTela(entrada, { playwright } = {}) {
         const inicioConferencia = Date.now()
         const q = loginDeclarado.entrouQuando
         let entrou = false
-        let visivel = ''
         let violacao = ''
         const fim = Date.now() + Math.min(20_000, ctx.restante())
         do {
@@ -548,8 +548,10 @@ export async function executarTela(entrada, { playwright } = {}) {
           }
           const pg = ctx.atual()
           try {
+            // 25/10: o texto é lido mesmo quando a URL não bate — a ficha errada só é reconhecida ("o texto bateu e a URL não")
+            // se os dois critérios forem medidos; a decisão de entrar continua sendo "os dois declarados batem".
+            const visivel = q.texto ? await textoDe(pg, undefined).catch(() => '') : ''
             const urlOk = q.urlContem ? pg.url().includes(q.urlContem) : true
-            visivel = urlOk || !q.texto ? await textoDe(pg, undefined).catch(() => '') : visivel
             const textoOk = q.texto ? norm(visivel).includes(norm(q.texto)) : true
             entrou = urlOk && textoOk
           } catch {
@@ -569,13 +571,18 @@ export async function executarTela(entrada, { playwright } = {}) {
           // o invisível nunca aparece na tela, e é justamente o caso que antes saía como `login` genérico.
           const visivelAgora = await desafioAntiRoboVisivel(pg)
           if (visivelAgora) await vistoNoLogin()
-          const captcha = visivelAgora || ctx.captchaNoLogin.size > 0
-          let trecho = ''
+          let textoFinal = ''
           try {
-            trecho = mascararTexto(String(await textoDe(pg, undefined)).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 240)
+            textoFinal = String(await textoDe(pg, undefined))
           } catch {
-            trecho = ''
+            textoFinal = ''
           }
+          // 25/10, primeira prova de tela da REIN: a URL bate e o texto não (ou o contrário) = a sessão provavelmente abriu e a
+          // FICHA é que está errada. Um CAPTCHA que a página de login apenas TEM (o invisível) não decide nesse caso; o desafio
+          // na tela agora, sim.
+          const diag = diagnosticarEntrada(q, pg.url(), textoFinal, ctx.segredos)
+          const captcha = visivelAgora || (ctx.captchaNoLogin.size > 0 && !diag.fichaSuspeita)
+          const trecho = mascararTexto(textoFinal.replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 240)
           let foto
           try {
             foto = await tirarFoto(ctx, 'falha-login')
@@ -588,7 +595,7 @@ export async function executarTela(entrada, { playwright } = {}) {
             ms: Date.now() - inicioConferencia,
             detalhe: captcha
               ? `${detalheDeCaptchaNoLogin([...ctx.captchaNoLogin], [...ctx.fotosDoLogin, ...(foto ? [foto] : [])])}. Na tela no fim: ${JSON.stringify(trecho)}`
-              : `depois do login não apareceu o esperado (${q.texto ? `texto ${JSON.stringify(q.texto)}` : ''}${q.texto && q.urlContem ? ' e ' : ''}${q.urlContem ? `URL contendo ${JSON.stringify(q.urlContem)}` : ''}). Na tela: ${JSON.stringify(trecho)}${/captcha|rob[oô]|recaptcha/i.test(trecho) ? ' — parece verificação anti-robô, que esta ferramenta não contorna' : ''}${foto ? ` (foto: ${foto})` : ''}`
+              : `${diag.detalhe}${!diag.fichaSuspeita && /captcha|rob[oô]|recaptcha/i.test(trecho) ? ' — parece verificação anti-robô, que esta ferramenta não contorna' : ''}${foto ? ` (foto: ${foto})` : ''}`
           })
           return 'parou'
         }
