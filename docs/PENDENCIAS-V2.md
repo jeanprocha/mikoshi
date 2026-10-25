@@ -644,4 +644,10 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   ambiente `teste05` na ficha da raiz. A lista `alvos` da VPN apontava só para `192.168.2.89`, não para o c5 (`.107`).
   Falta: pedido de documentação para o `CLAUDE.md` da REIN dizer que o c5 é acessível pela Mikoshi (hoje diz que é
   do Jean).
+- **A SPEC passou do limite quatro vezes seguidas (25/10, pedido de documentação do c5):** 2.938 → 2.284 → 2.228 →
+  2.115 contra 2.000; ela corta pouco de cada vez, como na 1.1 de 22/10. A descrição já diz o teto; falta a recusa
+  mandar cortar com folga (ex.: mirar 1.700 de uma vez) ou mover o detalhe para outra seção na primeira recusa.
+- **O merge do pedido de documentação do c5 foi devolvido pelo Jean** por erro de fato na base da verdade ("recebe por
+  pull request", quando a `api/v1` entra na `6.6.0.1` por merge direto). Corrigido numa fase e mergeado (`e18058d`).
+  O review final não pegou: ele não sabe como a `6.6.0.1` recebe código. Fato que vale registrar na `.IA` do Ctrle7Api.
 
