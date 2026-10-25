@@ -16,10 +16,21 @@
  *    "## Resultado" de cada uma, com a pasta para ler o resto. Na 0.3 ela
  *    gastou duas fases provando de novo o que a 0.2 tinha acabado de provar.
  *
+ * Bloco 4 do checklist (2026-10-26, "contexto e julgamento da Arquiteta") acrescentou, depois dessas:
+ *
+ * 4. O que a PLATAFORMA mudou desde a última atividade do projeto (`ponte/mudancas-da-plataforma.md`). A pasta da
+ *    ponte na VPS não é git; em 21/10 a guarda foi corrigida às 13:20, às 13:32 ela viu um comando passar e
+ *    concluiu que "a atividade anterior errou o diagnóstico" — quem mudou foi a plataforma.
+ * 5. De qual `ambientes.json` vem cada ambiente. Na 0.4c ela concluiu "homologacao não existe" olhando só os
+ *    arquivos dos repositórios; a ficha da raiz do projeto tinha.
+ * 6. As próprias chamadas recentes ao ambiente (`indiceDoAmbiente.ts`): na 0.1e ela atribuiu a "alguém pela linha
+ *    de comando" um erro no log que era de um comando dela, da atividade anterior.
+ *
  * Tudo com teto de tamanho: o bloco entra em TODO turno (é prompt de
  * sistema), e o custo fixo da Arquiteta já é a maior parte do custo dela.
  */
 import { join } from 'path'
+import { chamadasRecentes, linhaDoIndice, DIAS_DO_INDICE, MAX_NO_CONTEXTO } from './indiceDoAmbiente'
 
 export type DecisaoDoProjeto = {
   id: string
@@ -103,6 +114,108 @@ export function ultimasAtividades(home: string, apelido: string, fs: Fs): Ativid
   return itens.sort((x, y) => y.quando.localeCompare(x.quando)).slice(0, MAX_ATIVIDADES)
 }
 
+/** O que só a ponte sabe: onde ela mora (o arquivo de mudanças e o índice de chamadas) e que horas são. Sem `base`, essas duas partes ficam de fora. */
+export type ExtrasDoContexto = { base?: string; agora?: number }
+
+const MAX_MUDANCAS = 8
+const LIMITE_MUDANCA = 450
+const ARQUIVO_MUDANCAS = 'mudancas-da-plataforma.md'
+
+type MudancaDaPlataforma = { quando: number; rotulo: string; texto: string }
+
+/** As entradas `## AAAA-MM-DD HH:MM` do arquivo de mudanças (horário de Brasília). Arquivo ausente ou estragado = nenhuma. */
+export function lerMudancasDaPlataforma(base: string, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): MudancaDaPlataforma[] {
+  const arq = join(base, ARQUIVO_MUDANCAS)
+  if (!fs.existsSync(arq)) return []
+  try {
+    const texto = fs.readFileSync(arq, 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+    const achadas: MudancaDaPlataforma[] = []
+    // split com dois grupos: [antes, data, hora, corpo, data, hora, corpo…]
+    const partes = texto.split(/^## (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})[ \t]*$/m)
+    for (let i = 1; i + 2 < partes.length; i += 3) {
+      const quando = Date.parse(`${partes[i]}T${partes[i + 1]}:00-03:00`)
+      const corpo = (partes[i + 2] ?? '').trim().replace(/\s+/g, ' ')
+      if (Number.isNaN(quando) || !corpo) continue
+      achadas.push({ quando, rotulo: `${partes[i]} ${partes[i + 1]}`, texto: corpo.length > LIMITE_MUDANCA ? `${corpo.slice(0, LIMITE_MUDANCA)}…` : corpo })
+    }
+    return achadas
+  } catch {
+    return []
+  }
+}
+
+/**
+ * As mudanças da plataforma MAIS NOVAS que o fim da última atividade concluída ou cancelada do projeto — as 8 mais
+ * recentes, em ordem de data. Projeto sem atividade fechada não tem "desde quando" para comparar: nada.
+ */
+export function mudancasDesdeAUltimaAtividade(atividades: AtividadeArquivada[], base: string, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): string[] {
+  const ultima = atividades.find((a) => (a.estado === 'concluida' || a.estado === 'cancelada') && !Number.isNaN(Date.parse(a.quando)))
+  if (!ultima) return []
+  const fim = Date.parse(ultima.quando)
+  return lerMudancasDaPlataforma(base, fs)
+    .filter((m) => m.quando > fim)
+    .sort((x, y) => y.quando - x.quando)
+    .slice(0, MAX_MUDANCAS)
+    .reverse()
+    .map((m) => `- (${m.rotulo}) ${m.texto}`)
+}
+
+export type AmbienteComOrigem = {
+  /** "raiz do projeto" ou "repositório <nome>". */
+  origem: string
+  /** Só o `ambientes.json` da RAIZ alimenta as ferramentas de ambiente. */
+  daRaiz: boolean
+  arquivo: string
+  /** Os nomes dos ambientes do arquivo; vazio quando o arquivo está ilegível. */
+  nomes: string[]
+  ilegivel?: boolean
+}
+
+/**
+ * De qual `ambientes.json` vem cada ambiente (2026-10-26, caso 0.4c). Lido cru, como `mapasDeTeste`: só para mostrar,
+ * e um arquivo com defeito não pode derrubar o contexto. `consultar_ambiente`, `executar_no_ambiente`,
+ * `enviar_ao_ambiente` e `publicar_no_ambiente` leem SÓ o da raiz (`lerAmbientes(projeto.pasta)`); o dos repositórios
+ * dá a base das branches e os comandos de teste.
+ */
+export function ambientesComOrigem(projeto: { pasta?: string; repositorios?: { nome: string; pasta: string }[] }, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): AmbienteComOrigem[] {
+  const fontes = [
+    ...(projeto.pasta ? [{ origem: 'raiz do projeto', daRaiz: true, pasta: projeto.pasta }] : []),
+    ...(projeto.repositorios ?? []).filter((r) => r.pasta).map((r) => ({ origem: `repositório ${r.nome}`, daRaiz: false, pasta: r.pasta }))
+  ]
+  const achados: AmbienteComOrigem[] = []
+  for (const f of fontes) {
+    for (const rel of ['docs/.IA/environment/ambientes.json', '.IA/environment/ambientes.json']) {
+      const arquivo = join(f.pasta, rel)
+      if (!fs.existsSync(arquivo)) continue
+      try {
+        const bruto = JSON.parse(fs.readFileSync(arquivo, 'utf8')) as unknown
+        const objeto = !!bruto && typeof bruto === 'object' && !Array.isArray(bruto)
+        achados.push({ origem: f.origem, daRaiz: f.daRaiz, arquivo, nomes: objeto ? Object.keys(bruto as object) : [], ilegivel: !objeto })
+      } catch {
+        achados.push({ origem: f.origem, daRaiz: f.daRaiz, arquivo, nomes: [], ilegivel: true })
+      }
+      break
+    }
+  }
+  return achados
+}
+
+/** Uma linha por arquivo: de onde vêm os ambientes e para que cada arquivo serve. */
+export function linhasDeAmbientesComOrigem(achados: AmbienteComOrigem[]): string[] {
+  return achados.map((a) => {
+    const nomes = a.ilegivel ? '(arquivo ilegível)' : a.nomes.join(', ') || '(nenhum)'
+    return `- ${a.origem} — \`${a.arquivo}\`: ${nomes}${a.daRaiz ? ' ← as ferramentas de ambiente leem SÓ este' : ' (base das branches e comandos de teste; as ferramentas de ambiente não leem)'}`
+  })
+}
+
+/** Para a mensagem de "ambiente não existe": quais existem e de onde, numa frase. */
+export function textoDeAmbientesQueExistem(projeto: Parameters<typeof ambientesComOrigem>[0], fs: Pick<Fs, 'existsSync' | 'readFileSync'>): string {
+  const achados = ambientesComOrigem(projeto, fs)
+  if (!achados.length) return 'Nenhum `ambientes.json` foi encontrado na raiz do projeto nem nos repositórios.'
+  const itens = achados.map((a) => `${a.ilegivel ? '(arquivo ilegível)' : a.nomes.join(', ') || '(nenhum)'} — ${a.origem}${a.daRaiz ? '' : ' (as ferramentas de ambiente não leem este)'}`)
+  return `Os ambientes que existem e de onde: ${itens.join('; ')}.`
+}
+
 /**
  * O bloco do prompt de sistema. Vazio quando não há nada (projeto novo, sem
  * `CLAUDE.md`, sem decisão e sem histórico): o prompt fica igual ao de antes.
@@ -110,7 +223,8 @@ export function ultimasAtividades(home: string, apelido: string, fs: Fs): Ativid
 export function blocoContextoDoProjeto(
   projeto: { apelido?: string; pasta?: string; repositorios?: { nome: string; pasta: string }[] } | null | undefined,
   home: string,
-  fs: Fs
+  fs: Fs,
+  extras: ExtrasDoContexto = {}
 ): string {
   if (!projeto?.apelido || !projeto.pasta) return ''
   const partes: string[] = []
@@ -141,6 +255,26 @@ export function blocoContextoDoProjeto(
       .join('\n')
     partes.push(
       `### As últimas atividades deste projeto\n\nO que elas provaram vale como evidência: não refaça uma conferência que uma delas acabou de fazer, cite-a (e leia o \`historico.md\` da pasta se precisar do detalhe). O que mudou depois dela, sim, se confere de novo.\n\n${linhas}`
+    )
+  }
+
+  // Bloco 4 (2026-10-26): só a ponte sabe onde está o arquivo de mudanças e o índice (`extras.base`).
+  const mudancas = extras.base ? mudancasDesdeAUltimaAtividade(atividades, extras.base, fs) : []
+  if (mudancas.length) {
+    partes.push(
+      `### O que a PLATAFORMA mudou desde a última atividade deste projeto\n\nSe um comando, uma ferramenta ou uma guarda se comporta diferente do que as atividades acima mostram, confira esta lista ANTES de dizer que a atividade anterior errou: quem mudou pode ter sido a plataforma.\n\n${mudancas.join('\n')}`
+    )
+  }
+
+  const ambientes = linhasDeAmbientesComOrigem(ambientesComOrigem(projeto, fs))
+  if (ambientes.length) {
+    partes.push(`### Os ambientes deste projeto (de qual \`ambientes.json\` vem cada um)\n\nAntes de dizer que um ambiente não existe, procure em TODOS os arquivos abaixo.\n\n${ambientes.join('\n')}`)
+  }
+
+  const chamadas = extras.base ? chamadasRecentes(extras.base, projeto.apelido, extras.agora ?? Date.now(), fs) : []
+  if (chamadas.length) {
+    partes.push(
+      `### Suas chamadas recentes ao ambiente (últimos ${DIAS_DO_INDICE} dias, até ${MAX_NO_CONTEXTO}, da mais nova)\n\nForam SUAS, em atividades deste projeto. Um erro no log ou uma mudança no servidor que bate com uma linha daqui provavelmente é rastro delas: confira antes de atribuir a outra pessoa.\n\n${chamadas.map(linhaDoIndice).join('\n')}`
     )
   }
 

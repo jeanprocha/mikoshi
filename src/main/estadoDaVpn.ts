@@ -1,0 +1,141 @@
+/**
+ * O estado da VPN do projeto, só para LER (decisão do Jean, 2026-10-26, bloco 4 do checklist).
+ *
+ * Caso real (21/10): a Arquiteta disse "a VPN só o Jean liga" sem saber que estava ligada — não havia onde olhar. A
+ * mikoshi-web descobre o estado pelo script (`vpn-openvpn3.sh <perfil> estado`, `vpn.sh estado`); aqui a leitura é
+ * mais direta e NUNCA passa por um script que sobe ou derruba: o `openvpn3 sessions-list` (lista as sessões do usuário)
+ * e, para a snx-rs, a existência da interface `snx-tun` (o mesmo teste do `vpn.sh estado`).
+ *
+ * REGRA ABSOLUTA: nada aqui chama `vpn-rein`, `vpn.sh`, `vpn-openvpn3.sh`, `openvpn3 session-start` ou `disconnect`, nem
+ * `sudo`. Derrubar a VPN da REIN na VPS já derrubou a rede inteira dela (23/10). Os comandos que esta leitura roda são
+ * os quatro da lista `COMANDOS_DE_LEITURA`, e o teste confere que nenhum outro é chamado.
+ *
+ * "Até quando": o desligamento automático das duas VPNs é uma unidade do systemd (`mikoshi-vpn-morto` na snx-rs). Para
+ * o openvpn3 o nome da unidade vem do script, que não está neste repositório; a leitura procura QUALQUER timer com
+ * "vpn" no nome e, se não achar, diz que não achou (pode não haver limite).
+ */
+import { execFileSync } from 'child_process'
+import { existsSync, readFileSync } from 'fs'
+import { join } from 'path'
+
+/** Lê a saída de um comando de leitura; `null` quando não rodou (comando ausente, erro, tempo). Só o teste troca. */
+export type LeitorDeComando = (cmd: string, args: string[]) => string | null
+
+/** Tudo o que esta leitura executa, e nada mais. */
+export const COMANDOS_DE_LEITURA: readonly string[] = ['openvpn3 sessions-list', 'ip -o link show', 'systemctl list-timers --all --no-pager --no-legend', 'systemctl --user list-timers --all --no-pager --no-legend']
+
+export type EstadoDaVpn =
+  | { tipo: 'nenhuma'; apelido: string }
+  | { tipo: 'invalida'; apelido: string; motivo: string }
+  | { tipo: 'openvpn3' | 'snx-rs'; apelido: string; perfil?: string; estado: 'ligada' | 'desligada' | 'subindo' | 'desconhecido'; detalhe?: string; desde?: string; ate?: string; timer?: string; limiteNaoEncontrado?: boolean }
+
+const PERFIL_VALIDO = /^[A-Za-z0-9._-]{1,40}$/
+/** Projetos de antes das fichas de VPN continuam na VPN que sempre usaram (como em `ponte/ambiente.mjs`). */
+const LEGADO_SNX = new Set(['dkt'])
+
+export function lerEstadoDaVpn(home: string, apelido: string, ler: LeitorDeComando): EstadoDaVpn {
+  const arq = join(home, 'acessos', apelido, 'vpn', 'config.json')
+  let tipo: string
+  let perfil: string | undefined
+  if (!existsSync(arq)) {
+    tipo = LEGADO_SNX.has(apelido) ? 'snx-rs' : 'nenhuma'
+  } else {
+    try {
+      const cfg = JSON.parse(readFileSync(arq, 'utf8')) as { tipo?: unknown; perfil?: unknown }
+      tipo = String(cfg?.tipo)
+      if (tipo === 'openvpn3') {
+        if (typeof cfg.perfil !== 'string' || !PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'invalida', apelido, motivo: 'a ficha de VPN é openvpn3 sem um perfil válido' }
+        perfil = cfg.perfil
+      } else if (tipo !== 'nenhuma' && tipo !== 'snx-rs') {
+        return { tipo: 'invalida', apelido, motivo: `a ficha de VPN tem um tipo desconhecido: ${JSON.stringify(cfg?.tipo)}` }
+      }
+    } catch {
+      return { tipo: 'invalida', apelido, motivo: 'a ficha de VPN (vpn/config.json) não é um JSON válido' }
+    }
+  }
+  if (tipo === 'nenhuma') return { tipo: 'nenhuma', apelido }
+  return tipo === 'openvpn3' ? estadoDoOpenvpn3(apelido, perfil!, ler) : estadoDaSnx(apelido, ler)
+}
+
+/** O horário que o `openvpn3` imprime ("Sun Oct 25 06:53:00 2026") é o do relógio desta máquina, o mesmo do processo. */
+const paraIso = (texto: string): string | undefined => {
+  const t = Date.parse(texto)
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString()
+}
+
+function estadoDoOpenvpn3(apelido: string, perfil: string, ler: LeitorDeComando): EstadoDaVpn {
+  const saida = ler('openvpn3', ['sessions-list'])
+  if (saida === null) return { tipo: 'openvpn3', apelido, perfil, estado: 'desconhecido', detalhe: 'não consegui rodar `openvpn3 sessions-list`' }
+  // Uma sessão por bloco, separado por uma linha de traços.
+  const blocos = saida.split(/^-{10,}\s*$/m)
+  for (const bloco of blocos) {
+    const campo = (nome: string) => new RegExp(`^\\s*${nome}:\\s*(.+?)\\s*$`, 'm').exec(bloco)?.[1]
+    const config = campo('Config name')?.split(/\s+/)[0]
+    if (config !== perfil) continue
+    const status = campo('Status') ?? ''
+    const ligada = /Client connected/i.test(status)
+    const desde = paraIso((campo('Created') ?? '').replace(/\s+PID:.*$/, ''))
+    return {
+      tipo: 'openvpn3',
+      apelido,
+      perfil,
+      estado: ligada ? 'ligada' : 'subindo',
+      detalhe: status || undefined,
+      desde,
+      ...limiteDeDesligamento(ler)
+    }
+  }
+  return { tipo: 'openvpn3', apelido, perfil, estado: 'desligada' }
+}
+
+function estadoDaSnx(apelido: string, ler: LeitorDeComando): EstadoDaVpn {
+  const links = ler('ip', ['-o', 'link', 'show'])
+  if (links === null) return { tipo: 'snx-rs', apelido, estado: 'desconhecido', detalhe: 'não consegui rodar `ip -o link show`' }
+  if (!/snx-tun:/.test(links)) return { tipo: 'snx-rs', apelido, estado: 'desligada' }
+  return { tipo: 'snx-rs', apelido, estado: 'ligada', ...limiteDeDesligamento(ler) }
+}
+
+/**
+ * O desligamento automático: o primeiro timer do systemd com "vpn" no nome. A linha de `list-timers --no-legend` começa
+ * pelo próximo disparo ("Sun 2026-10-25 20:32:18 UTC"). Sem timer: o limite não foi encontrado (não é erro).
+ */
+function limiteDeDesligamento(ler: LeitorDeComando): { ate?: string; timer?: string; limiteNaoEncontrado?: boolean } {
+  const saidas = [ler('systemctl', ['list-timers', '--all', '--no-pager', '--no-legend']), ler('systemctl', ['--user', 'list-timers', '--all', '--no-pager', '--no-legend'])]
+  for (const saida of saidas) {
+    for (const linha of (saida ?? '').split('\n')) {
+      if (!/vpn/i.test(linha)) continue
+      const m = /^\s*\w{3}\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(\w+)/.exec(linha)
+      if (!m) continue
+      const t = Date.parse(`${m[1]}T${m[2]}${m[3] === 'UTC' || m[3] === 'GMT' ? 'Z' : ''}`)
+      if (!Number.isNaN(t)) return { ate: new Date(t).toISOString(), timer: /(\S+\.timer)/.exec(linha)?.[1] }
+    }
+  }
+  return { limiteNaoEncontrado: true }
+}
+
+const hora = (iso: string): string =>
+  new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Sao_Paulo' }).format(new Date(iso)).replace(',', '')
+
+/** A linha que a Arquiteta lê no `estado_da_atividade`. */
+export function textoDoEstadoDaVpn(e: EstadoDaVpn): string {
+  const aviso = 'Você só LÊ este estado: quem liga e desliga é o Jean (tela Conexão) e as ferramentas de ambiente, que sobem e derrubam a VPN sozinhas; nunca por outro caminho.'
+  if (e.tipo === 'nenhuma') return `VPN do projeto: o projeto ${e.apelido} não usa VPN.`
+  if (e.tipo === 'invalida') return `VPN do projeto: ficha inválida — ${e.motivo}. ${aviso}`
+  const nome = e.tipo === 'openvpn3' ? `openvpn3, perfil ${e.perfil}` : 'snx-rs'
+  if (e.estado === 'desconhecido') return `VPN do projeto (${nome}): não consegui ler o estado — ${e.detalhe ?? 'sem detalhe'}. Não afirme que está ligada nem desligada. ${aviso}`
+  if (e.estado === 'desligada') return `VPN do projeto (${nome}): DESLIGADA agora. As ferramentas de ambiente a sobem sozinhas quando precisam. ${aviso}`
+  const desde = e.desde ? `, desde ${hora(e.desde)}` : ''
+  const ate = e.ate ? `, o desligamento automático dispara às ${hora(e.ate)}${e.timer ? ` (timer ${e.timer})` : ''}` : e.limiteNaoEncontrado ? ', limite de tempo: não encontrei timer de desligamento' : ''
+  return `VPN do projeto (${nome}): ${e.estado === 'ligada' ? 'LIGADA' : `SUBINDO (${e.detalhe ?? 'sem detalhe'})`}${desde}${ate}. Uma consulta ao ambiente a deixa como está. ${aviso}`
+}
+
+/** O leitor de verdade: roda o comando de leitura, com tempo curto, e devolve a saída (ou `null`). */
+export function leitorDeComandoReal(): LeitorDeComando {
+  return (cmd, args) => {
+    try {
+      return execFileSync(cmd, args, { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] })
+    } catch {
+      return null
+    }
+  }
+}

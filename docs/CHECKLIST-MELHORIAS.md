@@ -35,7 +35,7 @@ review e merge.
       investigação, verificação (inclui teste), documentação, desenvolvimento.
 - [x] O porte (pequeno, médio, grande) decide se SPEC e plano vão num ok só.
 - [x] Escopo da fase de teste no plano: o que o review final roda, e por quê; a suíte inteira só com justificativa.
-- [ ] Mapa de testes por área do produto, por projeto. (A leitura já existe: `mapaDeTestes` no `ambientes.json`; falta preencher o da REIN, por atividade.)
+- [x] Mapa de testes por área do produto, por projeto: o da REIN preenchido em 26/10 (Api 19 áreas por `--filter`/`--testsuite`, Web 11 e Mobile 8 por caminho), validado pelo leitor implantado e provado rodando `pix` na Api e `rotas` no Web.
 
 ## Bloco 2: análise da instrumentação
 
@@ -67,12 +67,12 @@ review e merge.
 
 ## Bloco 4: contexto e julgamento da Arquiteta
 
-- [ ] Nota do que mudou na plataforma desde a última atividade do projeto.
-- [ ] Conferir um aviso contra a base da verdade antes de entregá-lo.
-- [ ] Atividade que supera uma ADR: descoberta por tema, lendo as páginas da área.
-- [ ] Índice das próprias consultas recentes ao ambiente.
-- [ ] Dizer de qual `ambientes.json` vem cada ambiente.
-- [ ] Estado da VPN do projeto legível por ela.
+- [x] Nota do que mudou na plataforma desde a última atividade do projeto: `ponte/mudancas-da-plataforma.md` (entradas datadas, horário de Brasília; implantar junto com a ponte), as mais novas que o fim da última atividade concluída/cancelada, até 8, no bloco de contexto.
+- [x] Conferir um aviso contra a base da verdade antes de entregá-lo (duas linhas no contrato, ao lado de "Mudou contrato, procure quem consome").
+- [x] Atividade que supera uma ADR: descoberta por tema, lendo as páginas da área (a outra linha do contrato).
+- [x] Índice das próprias consultas recentes ao ambiente: `<ponte>/sessoes/consultas-ao-ambiente-<apelido>.jsonl`, gravado por consultar/executar/enviar/publicar; as 10 últimas dos últimos 7 dias no bloco de contexto.
+- [x] Dizer de qual `ambientes.json` vem cada ambiente: seção no bloco de contexto, origem no `estado_da_atividade` e lista dos que existem na mensagem de "ambiente não existe".
+- [x] Estado da VPN do projeto legível por ela: linha no `estado_da_atividade` (ligada/desligada, desde quando, até quando se houver timer), só leitura (`openvpn3 sessions-list`, `ip link`, `systemctl list-timers`). Pendente de conferir ao vivo: o nome do timer do openvpn3 (o script não está neste repositório).
 
 ## Bloco 5: plataforma (mikoshi-web)
 
@@ -80,7 +80,7 @@ review e merge.
 - [x] Retomada escolhe o modelo pelo estado da atividade, no vigia e na web: Opus antes do ok do plano (`30f77da`, mikoshi-web `192f94f`).
 - [x] Recado e cancelamento com botão (mikoshi-web `2877706`).
 - [x] Botões da pergunta fixos no rodapé.
-- [ ] O cartão da SPEC lê o objetivo do SPEC.md.
+- [x] O cartão da SPEC lê o objetivo do SPEC.md (a última seção "Objetivo"; o do estado só de reserva), no gate da SPEC e no gate do plano que leva a SPEC junto.
 - [x] Aviso quando a devolução repete a resposta anterior (mikoshi-web `2877706`).
 - [x] Botão para tirar um pedido da fila (mikoshi-web `2877706`).
 - [ ] "Ligar a VPN por N horas".

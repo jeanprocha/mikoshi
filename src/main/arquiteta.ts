@@ -15,6 +15,7 @@ import {
   ehSecaoHistoriaDaAtividade,
   ehSecaoSpec,
   ehNada,
+  extrairObjetivoDaSpec,
   MAXIMO_CRITERIOS_SPEC_TRIVIAL,
   TIPOS_ATIVIDADE,
   PORTES_ATIVIDADE,
@@ -27,6 +28,11 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes } from './ambientes'
+// Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
+// (só leitura) da VPN do projeto.
+import { ambientesComOrigem, textoDeAmbientesQueExistem } from './contextoDoProjeto'
+import { registrarNoIndiceDoAmbiente, type TipoDeChamada } from './indiceDoAmbiente'
+import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
   MAXIMO_TERMOS_DA_PROCURA,
@@ -60,7 +66,7 @@ import type { Boletim, OpcaoDaArquiteta } from '../shared/types'
 // é o único `import()` dinâmico que `ponte-arquiteta.mjs` já faz — ver o
 // comentário lá) e para `scripts/testar-custo.mjs` importar do mesmo lugar
 // que a VPS usa de verdade, e não de um segundo caminho de carregamento.
-export { estimarCustoUsd, PRECOS_USD_POR_MILHAO, ehMarcadorDeIndefinicao }
+export { estimarCustoUsd, PRECOS_USD_POR_MILHAO, ehMarcadorDeIndefinicao, extrairObjetivoDaSpec }
 // G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md): reexportado pelo MESMO
 // motivo — `ponte-arquiteta.mjs` importa `lerFicha`/`planoDeIntegracoes` do
 // bundle `arquiteta.bundle.mjs`, sem precisar de uma entrada de build própria
@@ -72,6 +78,9 @@ export * from './repositorios'
 // 2026-10-22: o bloco "Contexto do projeto" (regras, decisões em vigor, últimas
 // atividades) que a ponte põe no prompt de sistema de toda sessão.
 export * from './contextoDoProjeto'
+// Bloco 4 (2026-10-26): reexportados para os testes importarem do MESMO bundle que a VPS carrega.
+export * from './indiceDoAmbiente'
+export * from './estadoDaVpn'
 
 /**
  * As ferramentas da ARQUITETA — o ciclo de atividade rodando DENTRO da VPS
@@ -789,6 +798,11 @@ export type OpcoesArquiteta = {
    * do hook antes do merge não pode depender de docker instalado na máquina de quem roda a suíte.
    */
   imagemDockerExiste?: (imagem: string) => boolean
+  /**
+   * Como o `estado_da_atividade` lê o estado da VPN do projeto (`estadoDaVpn.ts`: só leitura, nunca sobe nem derruba).
+   * Só o teste troca; o padrão roda `openvpn3 sessions-list`, `ip -o link show` e `systemctl list-timers`.
+   */
+  leitorDeVpn?: LeitorDeComando
   projeto: ProjetoDaArquiteta
   /**
    * O contrato do executor — a metade do `/home/jean/metodologia.md` mais o
@@ -2369,7 +2383,10 @@ function medidorPadraoDeAmbiente(opts: OpcoesArquiteta): MedidorDeAmbienteFn {
  * conferiu o banco, e o revisor marcou "não provado" porque a consulta não estava em lugar nenhum). Falha ao gravar não
  * invalida a consulta: ela continua valendo para quem a fez, só não fica citável.
  */
-function registrarConsultaAoAmbiente(a: Atividade | null | undefined, ambiente: string, tipo: string, consulta: string, ok: boolean, corpo: string): void {
+function registrarConsultaAoAmbiente(opts: OpcoesArquiteta, a: Atividade | null | undefined, ambiente: string, tipo: string, consulta: string, ok: boolean, corpo: string): void {
+  // Decisão do Jean (2026-10-26, bloco 4): uma linha por chamada no índice do PROJETO, mesmo sem atividade ativa
+  // (`indiceDoAmbiente.ts`). Caso real: ela atribuiu a "alguém pela linha de comando" um erro que era de um comando dela.
+  registrarNoIndiceDoAmbiente(opts.base, opts.projeto.apelido, { atividade: a?.slug ?? null, ambiente, tipo: tipo === 'sql' ? 'sql' : 'leitura', comando: consulta, ok })
   if (!a) return
   try {
     const pastaObs = join(a.pasta, 'observacoes')
@@ -2382,6 +2399,40 @@ function registrarConsultaAoAmbiente(a: Atividade | null | undefined, ambiente: 
   } catch {
     // Sem registro, a consulta continua valendo; só não fica citável.
   }
+}
+
+/**
+ * Mensagem de "o ambiente X não existe" (vem da ponte `ambiente.mjs`, que só enxerga o `ambientes.json` da RAIZ): acrescenta
+ * quais ambientes existem e de qual arquivo vêm. Caso 0.4c (21/10): ela concluiu "homologacao não existe" olhando só os
+ * arquivos dos repositórios, e a ficha da raiz do projeto tinha. Outra mensagem passa como veio.
+ */
+function complementoDeAmbienteInexistente(opts: OpcoesArquiteta, mensagem: string): string {
+  if (!/não existe em ambientes\.json/.test(mensagem)) return mensagem
+  try {
+    return `${mensagem}\n${textoDeAmbientesQueExistem(opts.projeto, { existsSync, readFileSync })}`
+  } catch {
+    return mensagem
+  }
+}
+
+/** Uma chamada de ESCRITA (executar, enviar, publicar) no índice do projeto: o que ela mudou no servidor também é rastro dela. */
+function registrarEscritaNoIndice(opts: OpcoesArquiteta, atividades: AtividadeService, ambiente: string, tipo: TipoDeChamada, comando: string, ok: boolean): void {
+  registrarNoIndiceDoAmbiente(opts.base, opts.projeto.apelido, { atividade: atividades.obterAtiva()?.slug ?? null, ambiente, tipo, comando, ok })
+}
+
+/**
+ * O objetivo que o cartão da SPEC mostra ao Jean: o da seção "Objetivo" do `SPEC.md` (a última), com o do estado da
+ * atividade só como reserva (SPEC sem a seção, ou ilegível). Decisão do Jean (2026-10-26, bloco 5): depois de uma
+ * devolução a SPEC revisada pode ter um objetivo novo, e o cartão lia `a.objetivo` — ele aprovaria o velho.
+ */
+function objetivoParaOCartao(a: Atividade): string {
+  try {
+    const doDisco = extrairObjetivoDaSpec(readFileSync(join(a.pasta, ARQUIVO_SPEC), 'utf8'))
+    if (doDisco) return doDisco
+  } catch {
+    // SPEC.md ausente ou ilegível: vale o do estado
+  }
+  return a.objetivo.trim()
 }
 
 /** Teto de leituras do servidor por review final: cada uma sobe VPN e SSH, e o que o critério pede cabe em poucas. */
@@ -2414,7 +2465,7 @@ async function evidenciaMedidaDoAmbiente(opts: OpcoesArquiteta, a: Atividade, le
     } catch (err) {
       corpo = `não consegui chamar a ponte de ambientes: ${String(err)}`
     }
-    registrarConsultaAoAmbiente(a, a.ambiente, l.tipo, l.texto, ok, corpo)
+    registrarConsultaAoAmbiente(opts, a, a.ambiente, l.tipo, l.texto, ok, corpo)
     blocos.push(
       `${i + 1}. ${l.tipo === 'sql' ? 'SQL' : 'comando'} \`${l.texto.replace(/\s+/g, ' ')}\` — ${ok ? 'rodou' : 'RECUSADA ou com erro (não é evidência do critério)'}:\n\`\`\`\n${corpo.slice(0, MAX_SAIDA_NO_PEDIDO)}${corpo.length > MAX_SAIDA_NO_PEDIDO ? '\n…(cortado)' : ''}\n\`\`\``
     )
@@ -4723,6 +4774,29 @@ function corrigirUltimoCommit(opts: OpcoesArquiteta, a: Atividade, mensagem: str
   }
 }
 
+/**
+ * De qual `ambientes.json` vem o ambiente da atividade (bloco 4, 2026-10-26): " (de: raiz do projeto, repositório api)".
+ * Caso 0.4c: ela concluiu "homologacao não existe" olhando só os arquivos dos repositórios; a raiz do projeto tinha.
+ */
+function origemDoAmbiente(opts: OpcoesArquiteta, nome: string): string {
+  try {
+    const de = ambientesComOrigem(opts.projeto, { existsSync, readFileSync }).filter((x) => x.nomes.includes(nome))
+    return de.length ? ` (de: ${de.map((x) => x.origem).join(', ')})` : ' (não está em nenhum ambientes.json — raiz do projeto nem repositórios)'
+  } catch {
+    return ''
+  }
+}
+
+/** A linha da VPN do projeto para o `estado_da_atividade`: só leitura (`estadoDaVpn.ts`); projeto sem VPN não ganha linha. */
+function linhaDaVpn(opts: OpcoesArquiteta): string {
+  try {
+    const e = lerEstadoDaVpn(opts.home, opts.projeto.apelido, opts.leitorDeVpn ?? leitorDeComandoReal())
+    return e.tipo === 'nenhuma' ? '' : textoDoEstadoDaVpn(e)
+  } catch {
+    return ''
+  }
+}
+
 function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
   // Fase 5 do plano multi-repo: um bloco por repositório com branch.
   if (ehMultiRepo(opts.projeto)) {
@@ -4734,7 +4808,7 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
     const linhaPartirDe = partidas ? `\nPartir de (partir_de): ${partidas} — o merge e a publicação continuam indo para a base de cada repositório.` : ''
     if (!itens.length) {
       const prevista = a.branchPedida ? `\nBranch prevista: \`${a.branchPedida}\` (renomeável até o ok do plano)` : ''
-      return `${a.ambiente ? `\nAmbiente: ${a.ambiente} (branches ainda não criadas — aprove o plano)` : ''}${prevista}${linhaPartirDe}`
+      return `${a.ambiente ? `\nAmbiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)} (branches ainda não criadas — aprove o plano)` : ''}${prevista}${linhaPartirDe}`
     }
     const linhas = itens.map(({ repo, branch }) => {
       const base = baseDoRepositorio(a, repo)
@@ -4744,10 +4818,10 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
       const nasceu = origem !== base ? `nasceu de origin/${origem} (partir_de) · base de merge origin/${base ?? '?'}` : `base origin/${base ?? '?'}`
       return `- ${repo.nome}: branch \`${branch}\` · ${nasceu} · ${n === null ? 'commits à frente: não consegui ler' : `${n} commit(s) à frente`}`
     })
-    return `\n${a.ambiente ? `Ambiente: ${a.ambiente}\n` : ''}Branches da atividade:\n${linhas.join('\n')}`
+    return `\n${a.ambiente ? `Ambiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)}\n` : ''}Branches da atividade:\n${linhas.join('\n')}`
   }
   if (!a.ambiente) return ''
-  let bloco = `\nAmbiente: ${a.ambiente}${
+  let bloco = `\nAmbiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)}${
     a.branch ? ` · branch: \`${a.branch}\`` : ' (branch ainda não criada — aprove o plano)'
   }`
   try {
@@ -5784,7 +5858,7 @@ export function criarFerramentasArquiteta(
           const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato) : null
           if (declarado && !declarado.ok) return erro(declarado.mensagem)
           const spec: SpecDoGate = {
-            objetivo: a.objetivo.trim(),
+            objetivo: objetivoParaOCartao(a),
             dentro: semNada(dentro),
             fora: semNada(fora),
             criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
@@ -5897,7 +5971,7 @@ export function criarFerramentasArquiteta(
             nomeDaBranch = `\n\n**Branch da atividade:** \`${branch}\` (renomeada antes do seu ok).`
           }
           const specJunto = fundida
-            ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${a.objetivo.trim()}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ?`\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
+            ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${objetivoParaOCartao(a)}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ?`\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
             : ''
           // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
           // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
@@ -5920,7 +5994,7 @@ export function criarFerramentasArquiteta(
             ...(fundida
               ? {
                   spec: {
-                    objetivo: a.objetivo.trim(),
+                    objetivo: objetivoParaOCartao(a),
                     dentro: [],
                     fora: [],
                     criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
@@ -6564,8 +6638,9 @@ ${saida.value.resultado}`
               ? `\n\nEsperando a vez (trabalho que apareceu no caminho): ${nomear(daFila)} — assumir_atividade começa a SPEC de uma delas quando a vaga estiver livre.`
               : '')
           if (!a) {
+            const vpnSemAtividade = linhaDaVpn(opts)
             return texto(
-              `Nenhuma atividade em curso no "${opts.projeto.apelido}". O projeto fica em ${opts.projeto.pasta}.${resumoRepositorios(opts.projeto)}${espera}`
+              `Nenhuma atividade em curso no "${opts.projeto.apelido}". O projeto fica em ${opts.projeto.pasta}.${resumoRepositorios(opts.projeto)}${espera}${vpnSemAtividade ? `\n\n${vpnSemAtividade}` : ''}`
             )
           }
           const { prontas, motivoDeQuemNao } = atividades.fasesProntas()
@@ -6620,12 +6695,14 @@ ${saida.value.resultado}`
                 'Se é só uma pergunta: responda e encerre o turno — ela fecha sozinha como respondida. Precisa perguntar algo antes de decidir: perguntar_ao_jean (a pergunta já fica nesta atividade).'
             )
           }
+          // Bloco 4 (2026-10-26): ela disse "a VPN só o Jean liga" sem saber que estava ligada (21/10).
+          const vpnDaAtividade = linhaDaVpn(opts)
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
               `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.${resumoRepositorios(opts.projeto)}\n` +
               `Objetivo: ${a.objetivo}${infoAmbiente(opts, a)}\n` +
-              `${linhaCusto}\n\nFases:\n${fases}${agora}${espera}\n\n` +
+              `${linhaCusto}\n\nFases:\n${fases}${agora}${espera}${vpnDaAtividade ? `\n\n${vpnDaAtividade}` : ''}\n\n` +
               `Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`
           )
         }
@@ -7375,7 +7452,7 @@ ${saida.value.resultado}`
 
       tool(
         'consultar_ambiente',
-        'Consulta HOMOLOGAÇÃO ou PRODUÇÃO deste projeto — SÓ LEITURA (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do G.8.8a). "comando" roda um comando de leitura por SSH na pasta daquele ambiente; "sql" roda uma consulta (só SELECT/WITH, sem ";", sem comentário, com limite obrigatório) no banco dele, quando existe. O banco vem de um de dois lugares, e o dialeto com ele: o `.env.ambientes` do DKT (SQL Server: "SELECT TOP 100 ...") ou a ficha que o Jean preenche na mikoshi-web, Configuração → Base de dados, na aba do ambiente (homologação = HML_DB_*; MariaDB/MySQL: "... LIMIT 100" no fim, sem "#"). Produção nunca tem SQL direto. Sem banco, a resposta diz onde o Jean configura — não ofereça "configurar o banco" sem ter visto essa resposta, e nunca peça a senha no chat. A VPN é a da ficha do projeto (`~/acessos/<apelido>/vpn/config.json`, a tela Conexão): a ferramenta sobe a VPN, roda e derruba, e se ela já estava de pé (o Jean ligou) deixa como está — você nunca liga VPN por outro caminho. NUNCA escreve nada: homologação e produção são servidores COMPARTILHADOS com o time do cliente, e o deploy lá é sempre decisão do Jean, nunca sua. No DKT, desde 2026-09-07 a credencial de banco de homologação é a mesma da aplicação (db_owner, escrita plena) — quem impede escrita é só esta ferramenta, não o servidor, então uma consulta recusada por ela NÃO tem contorno (não tente reescrever para burlar; corrija o que o motivo da recusa apontou). Os nomes válidos de "ambiente" estão em `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto — errar o nome devolve a lista do que existe. Quando a evidência que você precisa está fora do alcance desta ferramenta (ex.: `/var/log/nginx/`, que pede sudo e `admin` não tem) — NUNCA tente rodar `sudo` nem qualquer comando de elevação por aqui: formule o pedido para o Jean (o comando exato que precisa, e por quê) e pare aí.',
+        'Consulta HOMOLOGAÇÃO ou PRODUÇÃO deste projeto — SÓ LEITURA (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do G.8.8a). "comando" roda um comando de leitura por SSH na pasta daquele ambiente; "sql" roda uma consulta (só SELECT/WITH, sem ";", sem comentário, com limite obrigatório) no banco dele, quando existe. O banco vem de um de dois lugares, e o dialeto com ele: o `.env.ambientes` do DKT (SQL Server: "SELECT TOP 100 ...") ou a ficha que o Jean preenche na mikoshi-web, Configuração → Base de dados, na aba do ambiente (homologação = HML_DB_*; MariaDB/MySQL: "... LIMIT 100" no fim, sem "#"). Produção nunca tem SQL direto. Sem banco, a resposta diz onde o Jean configura — não ofereça "configurar o banco" sem ter visto essa resposta, e nunca peça a senha no chat. A VPN é a da ficha do projeto (`~/acessos/<apelido>/vpn/config.json`, a tela Conexão): a ferramenta sobe a VPN, roda e derruba, e se ela já estava de pé (o Jean ligou) deixa como está — você nunca liga VPN por outro caminho. NUNCA escreve nada: homologação e produção são servidores COMPARTILHADOS com o time do cliente, e o deploy lá é sempre decisão do Jean, nunca sua. No DKT, desde 2026-09-07 a credencial de banco de homologação é a mesma da aplicação (db_owner, escrita plena) — quem impede escrita é só esta ferramenta, não o servidor, então uma consulta recusada por ela NÃO tem contorno (não tente reescrever para burlar; corrija o que o motivo da recusa apontou). Os nomes válidos de "ambiente" estão em `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) da RAIZ do projeto — o dos repositórios dá só a base das branches e os comandos de teste, e esta ferramenta não o lê (o bloco "Os ambientes deste projeto" do seu contexto diz de qual arquivo vem cada ambiente). Errar o nome devolve a lista do que existe e de onde. Quando a evidência que você precisa está fora do alcance desta ferramenta (ex.: `/var/log/nginx/`, que pede sudo e `admin` não tem) — NUNCA tente rodar `sudo` nem qualquer comando de elevação por aqui: formule o pedido para o Jean (o comando exato que precisa, e por quê) e pare aí.',
         {
           ambiente: z
             .string()
@@ -7426,9 +7503,11 @@ ${saida.value.resultado}`
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.saida}${cauda}`
           // A consulta vira evidência citável na pasta da atividade, onde o revisor lê (ver `registrarConsultaAoAmbiente`).
-          registrarConsultaAoAmbiente(atividades.obterAtiva(), ambiente, tipo, consultaTexto, r.ok, corpo)
-          opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
-          return r.ok ? texto(corpo) : erro(corpo)
+          registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, tipo, consultaTexto, r.ok, corpo)
+          // Bloco 4 (2026-10-26, caso 0.4c): "homologacao não existe" — lista os que existem e de qual arquivo vêm.
+          const corpoFinal = r.ok ? corpo : complementoDeAmbienteInexistente(opts, corpo)
+          opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpoFinal.slice(0, 4000), erro: !r.ok })
+          return r.ok ? texto(corpo) : erro(corpoFinal)
         }
       ),
 
@@ -7606,7 +7685,7 @@ ${saida.value.resultado}`
           // A guarda ANTES do Jean: ele nunca recebe para aprovar o que seria recusado depois.
           const previa = mod.avaliarEscrita(opts.projeto.pasta, ambiente, cmd)
           if (!previa.ok) {
-            const mensagem = `recusado antes de perguntar ao Jean: ${previa.motivo}`
+            const mensagem = complementoDeAmbienteInexistente(opts, `recusado antes de perguntar ao Jean: ${previa.motivo}`)
             opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
@@ -7628,6 +7707,7 @@ ${saida.value.resultado}`
             return texto(mensagem)
           }
           const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd)
+          registrarEscritaNoIndice(opts, atividades, ambiente, 'escrita', cmd, r.ok)
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'}\n\n${r.saida}${cauda}`
@@ -7660,7 +7740,7 @@ ${saida.value.resultado}`
           }
           const previa = mod.avaliarEnvio(opts.projeto.pasta, ambiente, origem, destino)
           if (!previa.ok) {
-            const mensagem = `recusado antes de perguntar ao Jean: ${previa.motivo}`
+            const mensagem = complementoDeAmbienteInexistente(opts, `recusado antes de perguntar ao Jean: ${previa.motivo}`)
             opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
@@ -7681,6 +7761,7 @@ ${saida.value.resultado}`
             return texto(mensagem)
           }
           const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino)
+          registrarEscritaNoIndice(opts, atividades, ambiente, 'envio', `${origem} → ${destino}`, r.ok)
           atividades.registrarObservacao()
           const corpo = `${r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'}\n\n${r.saida}`
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
@@ -7743,7 +7824,7 @@ ${saida.value.resultado}`
           if (formato.length) return recusa(`recusado antes de perguntar ao Jean — o plano está mal formado:\n${formato.map((p) => `- ${p}`).join('\n')}`)
           const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
           if (!avaliado.ok) {
-            return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${avaliado.problemas.map((p) => `- ${p}`).join('\n')}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
+            return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
           }
           const a = atividades.obterAtiva()
           const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
@@ -7769,7 +7850,11 @@ ${saida.value.resultado}`
             return texto(mensagem)
           }
           const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
-          if (!r.recusado) atividades.registrarObservacao()
+          if (!r.recusado) {
+            const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : (lista[0]?.comando ?? '?')
+            registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, r.ok)
+            atividades.registrarObservacao()
+          }
           const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : textoDoResultadoDaPublicacao(ambiente, r)
           const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
           const gravada = gravarProvaDaPublicacao(

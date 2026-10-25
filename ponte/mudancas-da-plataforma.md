@@ -1,0 +1,53 @@
+<!--
+O que a PLATAFORMA mudou para a Arquiteta, em ordem de data. A ponte não é um repositório git na VPS, então
+isto é o único jeito de ela saber que "o comando de ontem não passava e hoje passa" foi a plataforma, e não o
+diagnóstico da atividade anterior que estava errado (21/10: a guarda foi corrigida às 13:20, às 13:32 ela viu
+um comando passar e concluiu que "a atividade anterior errou o diagnóstico").
+
+Quem edita: quem muda a plataforma, no MESMO commit da mudança. Uma entrada por mudança que altera o que ela
+vê ou pode fazer (ferramenta nova, guarda que passou a aceitar ou a recusar algo, regra do contrato). Não é
+changelog de código: o que não muda nada para ela fica de fora.
+
+Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts):
+  - `## AAAA-MM-DD HH:MM` — horário de Brasília (UTC-3), o do commit, seguido de 1 a 3 linhas.
+  - O bloco "Contexto do projeto" mostra só as entradas mais novas que o fim da última atividade concluída ou
+    cancelada do projeto (no máximo 8, as mais novas). Entrada velha não é apagada: só deixa de aparecer.
+  - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
+-->
+
+## 2026-10-25 04:20
+O contexto do projeto passou a mostrar o que a plataforma mudou, as suas chamadas recentes ao ambiente e de qual `ambientes.json` vem cada ambiente; o `estado_da_atividade` mostra se a VPN do projeto está ligada. O cartão da SPEC lê o objetivo do `SPEC.md`.
+
+## 2026-10-25 03:52
+Ferramentas novas: `publicar_no_ambiente` (2 a 15 passos com UM ok do Jean), `reabrir_fase`, `corrigir_commit` (só a mensagem do último commit, nunca publicado) e `simular_guarda` (o que o envelope decidiria, sem executar).
+
+## 2026-10-25 03:52
+O envelope protege `~/mikoshi-web` e `~/mikoshi-ponte` (agente não escreve lá). `HUSKY=0` como prefixo de comando passou a ser barrado; `curl -w` com `@arquivo` deixou de ser leitura.
+
+## 2026-10-25 03:18
+Ferramenta nova: `procurar_consumidores` (`git grep` em todos os repositórios). Em projeto com vários repositórios, o gate da SPEC de desenvolvimento passou a EXIGIR o campo `contrato`.
+
+## 2026-10-25 02:48
+Ferramentas novas: `testar_na_tela` (navegador de verdade na VPS, com login por ficha) e `subir_preview` (sobe a branch depois do ok do plano). O review final recebe `provas_de_tela`.
+
+## 2026-10-25 02:04
+A plataforma gera o `.env` de teste a partir do `envDeTeste` do `ambientes.json`. O custo de condução que você vê passou a ser só o da atividade (antes era o acumulado do processo). Plano que estoura o orçamento para e pergunta ao Jean.
+
+## 2026-10-25 01:25
+A guarda passou a aceitar como leitura `id`, `groups`, `umask`, `md5sum`, `php -l`, `git grep/ls-tree/tag` e `docker images`; fechou `git branch -d`, `remote add` e `find -delete`. Um comando recusado antes pode passar hoje (e o contrário): é a plataforma, não erro do diagnóstico anterior.
+O revisor final recebe a evidência do servidor que você mediu (`leituras_do_ambiente`).
+
+## 2026-10-24 23:36
+Todo texto dos agentes é em português. O cartão de gate de uma atividade nascida de achado mostra o objetivo dela, não o pedido da origem.
+
+## 2026-10-24 23:16
+`iniciar_atividade` aceita `partir_de` (nasce da branch de outra ainda não mergeada) e a branch pode ser renomeada até o ok do plano. Atividade que fecha e pedido novo: a ponte abre sessão nova.
+
+## 2026-10-24 22:16
+Os clones do projeto são atualizados ao iniciar ou assumir uma atividade (só quando limpos e na base). A imagem docker do teste e dos hooks é conferida antes do cartão de merge. Ler `core.hooksPath` voltou a ser leitura.
+
+## 2026-10-24 20:58
+Achado `[corrige]` que é só comentário em código que a atividade já mudou se corrige com uma fase `so_comentario` antes de concluir, sem atividade nova.
+
+## 2026-10-24 19:49
+O review final ganhou o nível `[endurece]` (vai para o backlog sem pergunta) e o "Risco:" em cada achado. A pergunta dos achados tem texto fixo e, em atividade nascida de achado, abre com "Parar aqui".

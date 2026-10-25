@@ -880,6 +880,36 @@ function localizarSecaoComoSaber(texto: string): string {
 }
 
 /**
+ * O objetivo como está no `SPEC.md` AGORA: o corpo da ÚLTIMA seção "Objetivo" (`## Objetivo`, `## Objetivo (14:03)`,
+ * `## Objetivo revisado`; qualquer nível de cabeçalho), até o PRÓXIMO cabeçalho de qualquer nível: um "### Como saber que
+ * ficou certo" logo abaixo não é parte do objetivo (o cartão já mostra os critérios à parte). `''` quando não há seção ou
+ * ela está vazia — quem chama usa então o do estado da atividade.
+ *
+ * Decisão do Jean (2026-10-26, bloco 5): o cartão da SPEC lia `a.objetivo` (fixado em `iniciar_atividade`), enquanto os
+ * critérios saem do texto registrado. Depois de uma devolução a SPEC revisada pode ter um objetivo novo, e o Jean
+ * aprovaria o velho. A última seção vale porque a revisão é sempre acrescentada no fim do arquivo.
+ */
+export function extrairObjetivoDaSpec(spec: string): string {
+  const linhas = spec.replace(/\r\n/g, '\n').split('\n')
+  let corpo = ''
+  for (let i = 0; i < linhas.length; i++) {
+    const m = /^(#{1,6})\s+(.+?)\s*$/.exec(linhas[i]!)
+    // "objetivo" sozinho ou seguido de "(hora)" ou "revisado": "Objetivos da fase 2" e "Objetivo específico" não contam como a seção.
+    if (!m || !/^objetivo(\s*\(|\s+revis|\s*$)/.test(normalizarSecao(m[2]!))) continue
+    let fim = linhas.length
+    for (let j = i + 1; j < linhas.length; j++) {
+      if (/^#{1,6}\s+\S/.test(linhas[j]!)) {
+        fim = j
+        break
+      }
+    }
+    const texto = linhas.slice(i + 1, fim).join('\n').trim()
+    if (texto) corpo = texto
+  }
+  return corpo
+}
+
+/**
  * Normaliza um nome de SEÇÃO para comparar — minúsculas, sem acento. Usada
  * só para reconhecer "a seção da história da atividade" (G.25 §8 alavanca
  * 1, item 7 da metodologia) não importa como a arquiteta capitalizou ou

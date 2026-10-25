@@ -1680,7 +1680,8 @@ export async function main({
   const montarBlocoContexto = () => {
     if (ehGeral || !ferramentas.blocoContextoDoProjeto) return ''
     try {
-      return ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync })
+      // `base`: onde moram o mudancas-da-plataforma.md e o índice das chamadas ao ambiente (bloco 4, 2026-10-26).
+      return ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync }, { base: BASE, agora: Date.now() })
     } catch (err) {
       enviar({ event: 'aviso', tipo: 'contexto-do-projeto', texto: `não consegui montar o contexto do projeto: ${String(err?.message || err)}` })
       return ''

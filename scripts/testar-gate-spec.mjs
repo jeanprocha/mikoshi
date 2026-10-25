@@ -116,7 +116,8 @@ console.log('\n1) Atividade nova: sem o ok da SPEC não há plano; recusas antes
     const devolvida = await lab.chamar('aprovar_spec', SPEC_OK)
     const p = lab.perguntas[0]
     ok('a pergunta é gate-spec', p?.tipo === 'gate-spec', JSON.stringify(p))
-    ok('objetivo e critérios vêm do disco', p?.spec?.objetivo.includes('versão do web') && p.spec.criterios.map((c) => c.id).join() === 'C1,C2,C3,C4', JSON.stringify(p?.spec))
+    // Bloco 5 (2026-10-26): o objetivo vem da seção "Objetivo" do SPEC.md (a última), não do que o iniciar_atividade gravou no estado.
+    ok('objetivo (da seção do SPEC.md, sem os critérios) e critérios vêm do disco', p?.spec?.objetivo === 'mostrar as versões' && p.spec.criterios.map((c) => c.id).join() === 'C1,C2,C3,C4', JSON.stringify(p?.spec))
     ok('"nada" some das listas; decisões ficam', p?.spec?.fora.length === 0 && p.spec.decisoes.length === 1 && p.spec.naoVerificado.length === 1, JSON.stringify(p?.spec))
     ok('o texto em prosa tem as decisões', p?.texto.includes('O que eu decidi por conta própria') && p.texto.includes('rota autenticada'), p?.texto)
     ok('a ferramenta manda voltar ao discovery', devolvida.includes('NÃO aprovou a SPEC') && devolvida.includes('aprovar_spec'), devolvida)
@@ -126,7 +127,11 @@ console.log('\n1) Atividade nova: sem o ok da SPEC não há plano; recusas antes
     ok('definir_fases continua recusado', aindaNao.includes('aprovar_spec'), aindaNao)
 
     console.log('\n3) Aprovada: o plano passa; pedir de novo é recusado')
+    // Caso real do bloco 5: depois da devolução a SPEC revisada tem objetivo NOVO, e o cartão mostrava o velho do estado.
+    // (Sem esta seção nova o cartão repetiria 'mostrar as versões', e este caso falharia.)
+    await lab.chamar('registrar_atividade', { secao: 'SPEC revisada', texto: '## Objetivo\n\nmostrar as versões numa rota pública, sem login\n' })
     const aprovada = await lab.chamar('aprovar_spec', { ...SPEC_OK, decisoes: ['escolhi a rota pública, como o Jean pediu'] })
+    ok('o cartão seguinte traz o objetivo REVISADO do SPEC.md, não o velho', lab.perguntas.at(-1)?.spec?.objetivo === 'mostrar as versões numa rota pública, sem login', JSON.stringify(lab.perguntas.at(-1)?.spec?.objetivo))
     ok('aprovar_spec volta aprovada', aprovada.includes('O Jean aprovou a SPEC'), aprovada)
     ok('specAprovadaEm gravado', !!lab.estado().specAprovadaEm, JSON.stringify(lab.estado()))
     ok('o SPEC.md registra o ok', lab.spec().includes('## SPEC aprovada pelo Jean'), lab.spec())
@@ -143,6 +148,22 @@ console.log('\n1) Atividade nova: sem o ok da SPEC não há plano; recusas antes
     ok('o gate do plano mostra a SPEC mudada', gatePlano?.tipo === 'gate-plano' && gatePlano.texto.includes('A SPEC mudou depois do seu ok') && gatePlano.texto.includes('commit curto'), gatePlano?.texto)
     ok('sem SPEC fundida no gate comum', gatePlano?.spec === undefined, JSON.stringify(gatePlano?.spec))
     ok('plano aprovado', lab.estado().estado === 'executando', aprovouPlano)
+  } finally {
+    lab.limpar()
+  }
+}
+
+console.log('\n3b) Bloco 5: SPEC sem seção "Objetivo" legível — vale o objetivo do estado da atividade')
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Sem seção', objetivo: 'objetivo do estado da atividade' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: '### Como saber que ficou certo\n\n- C1: a tela mostra a versão\n' })
+    // Apaga a seção Objetivo do arquivo: o que sobra é só o estado.
+    const arq = join(lab.ativa(), 'SPEC.md')
+    writeFileSync(arq, readFileSync(arq, 'utf8').replace('## Objetivo', '## Contexto'), 'utf8')
+    await lab.chamar('aprovar_spec', SPEC_OK)
+    ok('cartão usa o objetivo do estado como reserva', lab.perguntas.at(-1)?.spec?.objetivo === 'objetivo do estado da atividade', JSON.stringify(lab.perguntas.at(-1)?.spec?.objetivo))
   } finally {
     lab.limpar()
   }
@@ -184,6 +205,8 @@ console.log('\n5) D1(b): SPEC trivial vai junto no gate do plano')
     const aprovado = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada' })
     const p = lab.perguntas.at(-1)
     ok('o gate do plano leva a SPEC', p?.tipo === 'gate-plano' && p.texto.includes('A SPEC vai junto') && p.spec?.criterios.length === 2, JSON.stringify(p))
+    // Bloco 5: o objetivo do cartão da SPEC fundida também sai do SPEC.md (aqui: a seção 'Objetivo' da specCom), não do estado.
+    ok('SPEC fundida: o objetivo do cartão sai da seção do SPEC.md', p?.spec?.objetivo === 'mostrar as versões' && p.texto.includes('**Objetivo:** mostrar as versões\n'), JSON.stringify(p?.spec?.objetivo))
     ok('aprovar marca as duas', lab.estado().estado === 'executando' && !!lab.estado().specAprovadaEm, aprovado)
     ok('o SPEC.md diz que foi junto', lab.spec().includes('SPEC aprovada pelo Jean (junto com o plano)'), lab.spec())
   } finally {
