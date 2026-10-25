@@ -697,6 +697,9 @@ const FERRAMENTAS_DO_CICLO = [
   'subir_preview',
   // 2026-10-25 (item 1 da reavaliação): o navegador da Arquiteta — prova de tela e de fluxo de usuário (src/main/navegador.ts, ponte/navegador.mjs).
   'testar_na_tela',
+  // 2026-10-25 (item 4 da reavaliação): a procura mecânica de consumidores nos repositórios vizinhos, antes da SPEC (src/main/consumidores.ts).
+  // Grava no estado da atividade que rodou — por isso é do ciclo, e não uma das três de leitura pura.
+  'procurar_consumidores',
   'revisar_mudanca',
   'marcar_fase',
   // G.25 §8 (R4b, mesma rodada): `consolidar` (git add nominal + commit, sem

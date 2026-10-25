@@ -10,6 +10,7 @@ import {
 import { dirname, join } from 'path'
 import { conferirRepositorioDaFase, RAIZ_DO_PROJETO, type RepositorioDoProjeto } from './repositorios'
 import { pastaIA } from './pastaIA'
+import { textoDoContrato, type ContratoDaSpec, type ProcuraDeConsumidores } from './consumidores'
 import type { Boletim, ResumoAtividade } from '../shared/types'
 
 /**
@@ -588,6 +589,14 @@ export type Atividade = {
    * (decisão de 2026-10-23: não se testa tudo toda vez). Ausente: a suíte inteira, como antes.
    */
   escopoDeTeste?: string
+  /**
+   * Decisão do Jean (2026-10-25, item 4 da reavaliação): a declaração de contrato da SPEC, exigida em atividade de
+   * desenvolvimento num projeto com vários repositórios (`aprovar_spec`; `aprovar_plano` quando a SPEC vai junto). Com
+   * `muda: true`, o review final recebe os consumidores declarados e confere cada um. Ver src/main/consumidores.ts.
+   */
+  contrato?: ContratoDaSpec
+  /** Cada vez que `procurar_consumidores` rodou nesta atividade — o gate da declaração só aceita `muda: true` depois de uma. */
+  procurasDeConsumidores?: ProcuraDeConsumidores[]
 }
 
 /**
@@ -1890,6 +1899,33 @@ export class AtividadeService {
       return 'a SPEC ainda não tem critérios numerados ("Como saber que ficou certo", C1, C2…) — registre-os com registrar_atividade antes: sem critério, não há o que aprovar'
     }
     return null
+  }
+
+  /**
+   * `procurar_consumidores` rodou (item 4 da reavaliação, 2026-10-25): anota no estado quando e com quais termos, para o gate
+   * da declaração de contrato conferir que a lista de consumidores saiu de uma procura e não de memória. Devolve `false`
+   * sem atividade ativa (a procura vale mesmo assim, mas não fica registrada). Guarda só as últimas 20, para o arquivo não crescer.
+   */
+  registrarProcuraDeConsumidores(termos: string[], origem?: string): boolean {
+    const a = this.obterAtiva()
+    if (!a) return false
+    a.procurasDeConsumidores = [...(a.procurasDeConsumidores ?? []), { termos, em: new Date().toISOString(), ...(origem ? { origem } : {}) }].slice(-20)
+    this.salvar(a)
+    return true
+  }
+
+  /**
+   * A declaração de contrato (já validada por `validarContrato`) vira estado e uma seção do `SPEC.md` — escrita pelo código,
+   * não pelo modelo, no mesmo texto que o cartão do Jean mostra. Chamada ANTES de a pergunta ir ao Jean, para o tamanho do
+   * `SPEC.md` no ok (D5) já incluir a seção. Pedir o ok de novo com a mesma declaração não duplica a seção.
+   */
+  gravarContratoDaSpec(contrato: ContratoDaSpec): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const igual = a.contrato && textoDoContrato(a.contrato) === textoDoContrato(contrato)
+    a.contrato = contrato
+    this.salvar(a)
+    if (!igual) this.apendar(a, `\n## Contrato e consumidores nos outros repositórios (${horaAgora()})\n\n${textoDoContrato(contrato)}\n`, ARQUIVO_SPEC)
   }
 
   /** O Jean aprovou a SPEC (`aprovar_spec`, ou o gate do plano fundido — D1(b)). Grava no `SPEC.md` e no `atividade.json`. */

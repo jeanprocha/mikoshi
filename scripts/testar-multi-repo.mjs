@@ -392,6 +392,10 @@ try {
         const rFase = await L.chamar('revisar_mudanca', { foco: 'confere a mudança do README do web', caminhos: ['web/README.md'], tipo: 'fase', fase: 2 })
         ok('revisar_mudanca de fase: recusado, o review é só o final', rFase.includes('review de fase não existe mais'), rFase.slice(0, 200))
         void espera
+        // Item 4 da reavaliação (2026-10-25): a SPEC declarou `muda: true` — o pedido do final traz os consumidores e manda conferir cada
+        // um. Gravado antes do PRIMEIRO final: o segundo final desta atividade seria a síntese dos parciais, sem sessão nova de revisor.
+        const arqContrato = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'atividade.json')
+        writeFileSync(arqContrato, JSON.stringify({ ...JSON.parse(readFileSync(arqContrato, 'utf8')), contrato: { muda: true, oQue: 'a lista de clientes deixa de devolver id e devolve codcadgeral', nasceEm: 'api', consumidores: [{ repositorio: 'web', onde: 'src/Cliente.vue:12', comoProcurei: 'procurar_consumidores com "codcadgeral": uma ocorrência' }, { repositorio: 'ref', onde: 'nenhum', comoProcurei: 'procurar_consumidores: nenhuma ocorrência' }] } }, null, 2))
         await L.chamar('revisar_mudanca', { foco: 'a atividade inteira: os dois READMEs', caminhos: ['api/README.md', 'web/README.md', 'mobile/x.ts'], tipo: 'final', leituras_do_ambiente: [{ tipo: 'comando', texto: 'cat versao.txt' }] })
         const revFinal = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
         ok('revisar_mudanca final: o revisor fica na pasta do projeto', revFinal?.cwd === L.proj, revFinal?.cwd)
@@ -411,6 +415,8 @@ try {
         ok('revisar_mudanca final: o brief manda procurar os consumidores nos outros repositórios', !!revFinal?.pedido.includes('procure os consumidores nos outros repositórios') && ['api', 'web', 'ref'].every((n) => revFinal.pedido.includes(`\`${join(L.proj, n)}\``)), revFinal?.pedido.slice(-2500))
         ok('revisar_mudanca final: a raiz do projeto e TODOS os repositórios entram como raiz extra de leitura (ao lado da pasta da atividade)', [L.proj, join(L.proj, 'api'), join(L.proj, 'web'), join(L.proj, 'ref'), pastaDaAtividade].every((p) => revFinal?.json?.raizesExtras?.includes(p)), JSON.stringify(revFinal?.json?.raizesExtras))
         ok('revisar_mudanca final: a sessão continua só de leitura', revFinal?.json?.somenteLeitura === true)
+        ok('revisar_mudanca final com contrato.muda: o pedido traz o que muda e o consumidor declarado com arquivo:linha', !!revFinal?.pedido.includes('MUDA contrato que outros repositórios usam') && !!revFinal.pedido.includes('a lista de clientes deixa de devolver id') && !!revFinal.pedido.includes('- web: src/Cliente.vue:12'), revFinal?.pedido.slice(-2500))
+        ok('revisar_mudanca final com contrato.muda: manda conferir cada consumidor, consumidor quebrado é [bloqueia] e os "nenhum" vão à parte', !!revFinal?.pedido.includes('Confira CADA consumidor') && !!revFinal.pedido.includes('Consumidor quebrado é `[bloqueia]`') && !!revFinal.pedido.includes('Declarados SEM consumidor: ref'), revFinal?.pedido.slice(-2500))
         // Atividade sem `ambiente`: as leituras do servidor pedidas na chamada são ignoradas (não há servidor da atividade a medir).
         ok('revisar_mudanca final sem ambiente na atividade: as leituras do servidor pedidas não são feitas', lidasNoServidor.length === 0 && !revFinal?.pedido.includes('Evidência do servidor'), JSON.stringify(lidasNoServidor))
         const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })

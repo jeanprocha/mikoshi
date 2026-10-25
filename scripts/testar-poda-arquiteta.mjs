@@ -123,8 +123,8 @@ const { criarFerramentasArquiteta } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
 
-// As ferramentas MCP do ciclo + as 3 de leitura. Eram 22; `subir_preview` (2026-10-25) fez 23 e `testar_na_tela` fez 24. Quem criar outra soma aqui, num lugar só.
-const TOTAL_DO_CICLO = 24
+// As ferramentas MCP do ciclo + as 3 de leitura. Eram 22; `subir_preview` (2026-10-25) fez 23 e `testar_na_tela` fez 24 e `procurar_consumidores` (2026-10-25, item 4) fez 25. Quem criar outra soma aqui, num lugar só.
+const TOTAL_DO_CICLO = 25
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -395,6 +395,11 @@ await verificar(
       cheia.includes('mcp__arquiteta__executar_no_ambiente') &&
         !ferramentasPermitidas('consulta').includes('mcp__arquiteta__executar_no_ambiente'),
       'a escrita no ambiente é do ciclo, nunca do modo consulta'
+    )
+    // Item 4 da reavaliação (2026-10-25): grava no estado da atividade que a procura rodou — é do ciclo, não das três de leitura pura.
+    assert(
+      cheia.includes('mcp__arquiteta__procurar_consumidores') && !ferramentasPermitidas('consulta').includes('mcp__arquiteta__procurar_consumidores'),
+      'procurar_consumidores é do ciclo (anota a procura na atividade), nunca do modo consulta'
     )
     assert(
       cheia.includes('mcp__arquiteta__estado_da_atividade'),

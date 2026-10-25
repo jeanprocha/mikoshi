@@ -27,6 +27,17 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes } from './ambientes'
+import {
+  MAXIMO_OCORRENCIAS_POR_TERMO,
+  MAXIMO_TERMOS_DA_PROCURA,
+  MINIMO_CARACTERES_DO_TERMO,
+  procurarConsumidores,
+  textoDaProcura,
+  textoDoContrato,
+  validarContrato,
+  validarTermos,
+  type ContratoDaSpec
+} from './consumidores'
 import { blocoDeProvasDeTela, executarNaTela, lerConfigNavegador, type ConfigNavegador, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
@@ -503,6 +514,72 @@ const campoRenomearBranch = z
   )
 
 /**
+ * `contrato` de `aprovar_spec` e `aprovar_plano` (item 4 da reavaliação, 2026-10-25): a declaração de contrato que o gate exige em
+ * atividade de desenvolvimento num projeto com vários repositórios. Opcional NO SCHEMA de propósito: a recusa de quem esqueceu
+ * é do handler (`validarContrato`), que diz o que declarar — o erro genérico de schema não ensinaria nada. Em projeto de uma
+ * pasta só, ou em atividade que não é de desenvolvimento, o campo é ignorado.
+ */
+const campoContrato = z
+  .object({
+    muda: z.boolean().describe('`true` se a atividade muda rota, campo, retorno, componente ou tipo exportado que OUTRO repositório do projeto usa; `false` se nada do que ela altera é consumido fora do repositório onde nasce.'),
+    o_que: z.string().optional().describe('Com `muda: true`, obrigatório: o que muda no contrato, de qual para qual, em uma frase (ex.: "a busca leve de clientes deixa de devolver `id` e devolve `codcadgeral`"). Com `false`, opcional.'),
+    nasce_em: z.string().optional().describe('O repositório onde a mudança nasce (nome da ficha). É o único dispensado de aparecer em `consumidores`. Sem isto, vale o `repositorio` que você passou ao procurar_consumidores; sem nenhum dos dois, todos precisam aparecer.'),
+    consumidores: z
+      .array(
+        z.object({
+          repositorio: z.string().describe('Nome do repositório, como na ficha do projeto (ver "Repositórios deste projeto").'),
+          onde: z.string().describe('Onde ele usa o contrato que muda: arquivo:linha (o que a procura achou), ou "nenhum".'),
+          como_procurei: z.string().describe('Como você chegou nisso: os termos do procurar_consumidores e o que leu. Obrigatório mesmo com "nenhum" — é o que diferencia "não usa" de "não olhei".')
+        })
+      )
+      .optional()
+      .describe('Com `muda: true`, UMA entrada para CADA outro repositório do projeto (os só leitura também).')
+  })
+  .optional()
+  .describe(
+    'Só em atividade de DESENVOLVIMENTO num projeto com vários repositórios — obrigatório lá, ignorado nos outros casos. A declaração de contrato: `{ muda: false }`, ou `{ muda: true, o_que, nasce_em, consumidores: [{ repositorio, onde, como_procurei }] }` com uma entrada por outro repositório, e só depois de rodar procurar_consumidores. Vai para o SPEC.md, para o cartão do Jean e para o pedido do revisor final.'
+  )
+
+/** Esta atividade precisa da declaração de contrato? Desenvolvimento, num projeto com vários repositórios (`ehMultiRepo`). */
+function exigeContrato(opts: { projeto: Parameters<typeof ehMultiRepo>[0] }, a: Pick<Atividade, 'tipo'>): boolean {
+  return a.tipo === 'desenvolvimento' && ehMultiRepo(opts.projeto)
+}
+
+/**
+ * O trecho do pedido do review FINAL quando a SPEC declarou `muda: true`: os consumidores que a Arquiteta listou, e a ordem de
+ * conferir cada um. Consumidor quebrado é `[bloqueia]` (a régua de `FRASE_NIVEIS_DE_ACHADO`: quebra um fluxo comum). Os "nenhum"
+ * vão à parte — o revisor só os reabre se o diff der motivo, e a dúvida dele não some em silêncio.
+ */
+export function blocoDosConsumidoresNoReview(c: ContratoDaSpec): string {
+  const nenhum = (onde: string) => /^(nenhum|nenhuma|nada)\b/i.test(onde.trim())
+  const comUso = c.consumidores.filter((x) => !nenhum(x.onde))
+  const semUso = c.consumidores.filter((x) => nenhum(x.onde))
+  return [
+    `**Esta atividade MUDA contrato que outros repositórios usam** (declarado na SPEC): ${c.oQue ?? '(sem descrição)'}${c.nasceEm ? ` — a mudança nasce em ${c.nasceEm}` : ''}.`,
+    comUso.length
+      ? `A Arquiteta procurou os consumidores com \`git grep\` nos vizinhos e declarou estes:\n${comUso.map((x) => `- ${x.repositorio}: ${x.onde} (como procurou: ${x.comoProcurei})`).join('\n')}`
+      : 'A Arquiteta declarou que nenhum outro repositório consome o que muda.',
+    'Confira CADA consumidor lendo o código dele, não o relato: ou ele foi ajustado NESTA atividade (cite o arquivo:linha do diff) ou continua compatível com o contrato novo (cite o trecho que mostra isso). **Consumidor quebrado é `[bloqueia]`.** Consumidor que você não pôde ler vai em "não consegui verificar", nunca em silêncio. ' +
+      'Se achar um consumidor que a lista NÃO tem (procure o nome do que mudou nos outros repositórios), é achado — a lista pode estar incompleta.',
+    ...(semUso.length ? [`Declarados SEM consumidor: ${semUso.map((x) => `${x.repositorio} (${x.comoProcurei})`).join('; ')}. Reabra só se o diff der motivo para duvidar.`] : [])
+  ].join('\n\n')
+}
+
+/**
+ * O gate da declaração: valida o `contrato` contra a ficha (`validarContrato`), contra as procuras que rodaram NESTA atividade,
+ * e — passando — grava no estado e no `SPEC.md`. Recusado, nada é gravado.
+ */
+function declararContrato(
+  opts: { projeto: { repositorios?: RepositorioDoProjeto[] } },
+  atividades: AtividadeService,
+  bruto: unknown
+): { ok: true; contrato: ContratoDaSpec } | { ok: false; mensagem: string } {
+  const r = validarContrato(bruto, opts.projeto.repositorios ?? [], atividades.obterAtiva()?.procurasDeConsumidores ?? [])
+  if (r.ok) atividades.gravarContratoDaSpec(r.contrato)
+  return r
+}
+
+/**
  * `partir_de` de `iniciar_atividade` e `assumir_atividade` (bloco 6, 2026-10-24): repositório → branch do remoto de onde a
  * branch da atividade nasce, em vez de `origin/<base>`. Só em projeto com vários repositórios. Ver `validarPartirDe`.
  */
@@ -552,6 +629,8 @@ export type SpecDoGate = {
   decisoes: string[]
   lido: string[]
   naoVerificado: string[]
+  /** Item 4 da reavaliação (2026-10-25): a declaração de contrato, só em desenvolvimento num projeto com vários repositórios. */
+  contrato?: ContratoDaSpec
 }
 
 /** `aprovar_spec`: até quantos itens no "o que li" — é para agrupar, não listar cada leitura (D3(a)). */
@@ -573,6 +652,7 @@ export function textoDaSpecNoGate(spec: SpecDoGate): string {
     `**Dentro do escopo:**\n${lista(spec.dentro, '- (nada)')}`,
     `**Fora do escopo:**\n${lista(spec.fora, '- nada')}`,
     `**Como saber que ficou certo:**\n${spec.criterios.map((c) => `- ${c.id}: ${c.texto}`).join('\n')}`,
+    ...(spec.contrato ? [`**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(spec.contrato)}`] : []),
     '---',
     `**O que eu decidi por conta própria:**\n${lista(spec.decisoes, 'nada')}`,
     '---',
@@ -5334,9 +5414,10 @@ export function criarFerramentasArquiteta(
           discovery_nao_verificado: z
             .array(z.string())
             .describe('O que você NÃO conseguiu confirmar e está tomando como premissa, um por item. ["nada"] se tudo foi verificado — mas o campo é sempre preenchido.'),
+          contrato: campoContrato,
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, fraseParaOJean }) => {
+        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean }) => {
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
           const listas = { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado }
@@ -5359,6 +5440,11 @@ export function criarFerramentasArquiteta(
           if (impedimento) return erro(impedimento)
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
+          // com a declaração de contrato. Conferida ANTES de acordá-lo, como as outras recusas; a seção entra no SPEC.md já
+          // aqui, para o tamanho dele no ok (D5) incluí-la.
+          const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato) : null
+          if (declarado && !declarado.ok) return erro(declarado.mensagem)
           const spec: SpecDoGate = {
             objetivo: a.objetivo.trim(),
             dentro: semNada(dentro),
@@ -5366,7 +5452,8 @@ export function criarFerramentasArquiteta(
             criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
             decisoes: semNada(decisoes),
             lido: semNada(discovery_lido),
-            naoVerificado: semNada(discovery_nao_verificado)
+            naoVerificado: semNada(discovery_nao_verificado),
+            ...(declarado?.ok ? { contrato: declarado.contrato } : {})
           }
           const resposta = await opts.perguntar({
             tipo: 'gate-spec',
@@ -5417,10 +5504,11 @@ export function criarFerramentasArquiteta(
             .describe(
               'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. No gate único do tipo (investigação, verificação, documentação, desenvolvimento pequeno), diga o que decidiu — vai no cartão; nos outros casos precisa ser "nada", senão a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
             ),
+          contrato: campoContrato,
           fraseParaOJean: campoFraseParaOJean,
           branch: campoRenomearBranch
         },
-        async ({ resumo, decisoes, decisoes_da_spec, fraseParaOJean, branch }) => {
+        async ({ resumo, decisoes, decisoes_da_spec, contrato, fraseParaOJean, branch }) => {
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
@@ -5458,6 +5546,11 @@ export function criarFerramentasArquiteta(
               `o plano foi gravado com spec_trivial, então a SPEC vai junto neste gate — e isso só vale sem decisão sua sobre ela: decisoes_da_spec precisa ser "nada" (veio ${decisoes_da_spec ? `"${decisoes_da_spec.slice(0, 200)}"` : 'vazio'}). Se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.`
             )
           }
+          // Item 4 da reavaliação (2026-10-25): quando a SPEC vai ao Jean JUNTO com o plano (spec_trivial, ou o gate único do
+          // desenvolvimento pequeno), este é o único gate dela — a declaração de contrato é exigida aqui, e não só em
+          // aprovar_spec. Quando a SPEC já foi aprovada à parte, a declaração foi dada lá e o campo é ignorado.
+          const declarado = fundida && exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato) : null
+          if (declarado && !declarado.ok) return erro(declarado.mensagem)
           // Bloco 6: o Jean recusou o plano pedindo outro nome de branch — troca aqui, antes de perguntar de novo, sem cancelar.
           let nomeDaBranch = ''
           if (branch !== undefined) {
@@ -5466,7 +5559,7 @@ export function criarFerramentasArquiteta(
             nomeDaBranch = `\n\n**Branch da atividade:** \`${branch}\` (renomeada antes do seu ok).`
           }
           const specJunto = fundida
-            ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${a.objetivo.trim()}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ? `\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
+            ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${a.objetivo.trim()}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ?`\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
             : ''
           // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
           // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
@@ -5495,7 +5588,8 @@ export function criarFerramentasArquiteta(
                     criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
                     decisoes: [],
                     lido: [],
-                    naoVerificado: []
+                    naoVerificado: [],
+                    ...(declarado?.ok ? { contrato: declarado.contrato } : {})
                   }
                 }
               : {})
@@ -6649,6 +6743,13 @@ ${saida.value.resultado}`
                 `**Os repositórios vizinhos são de LEITURA para você** (Read, Grep, \`git -C <pasta> log/show/diff/grep/ls-tree\`; escrever continua recusado): ${todos}, e a raiz do projeto (\`${opts.projeto.pasta}\`). Se o diff muda contrato (rota, campo, retorno), procure os consumidores nos outros repositórios; o consumidor que você não achou ou não pôde ler vai em "não consegui verificar", não em silêncio.`
               )
             }
+            // Item 4 da reavaliação (2026-10-25): a SPEC declarou que a atividade MUDA contrato (`aprovar_spec`/`aprovar_plano`
+            // exigem a declaração em projeto com vários repositórios). A lista de consumidores que a Arquiteta procurou vai no
+            // pedido, e o revisor confere cada um — foi o que faltou em 18–24/10: `id` virou `codcadgeral` na Api e o Web, que
+            // dependia do campo, só apareceu num review seguinte. O revisor já lê os vizinhos (bloco acima); isto diz O QUE ler.
+            if (tipo === 'final' && multi && a.contrato?.muda) {
+              partes.push('', blocoDosConsumidoresNoReview(a.contrato))
+            }
             // Item 7 da reavaliação (2026-10-25): critério que depende do servidor de homologação voltava "relatado, não
             // medido", porque o revisor não alcança o servidor. As leituras que a Arquiteta pediu rodam aqui, ANTES do
             // revisor, e a saída entra no pedido como evidência medida.
@@ -7047,6 +7148,47 @@ ${saida.value.resultado}`
           if (!r.recusada) atividades.registrarObservacao()
           opts.emitir({ event: 'tela', ator: 'arquiteta', ...resumoDoEventoDeTela(r) })
           return fim(r.texto, !r.ok)
+        }
+      ),
+
+      tool(
+        'procurar_consumidores',
+        `Procura, LITERALMENTE (\`git grep -F\`), de 1 a ${MAXIMO_TERMOS_DA_PROCURA} termos em CADA repositório do projeto — inclusive os só leitura — e devolve, por repositório, a branch e o commit do clone e as ocorrências (arquivo:linha e o trecho; até ${MAXIMO_OCORRENCIAS_POR_TERMO} por termo, dizendo quantas ficaram de fora). Só leitura, sem modelo, grátis. USE no discovery de uma mudança de CONTRATO — rota, campo, retorno, componente ou tipo exportado que outro repositório pode usar — com o nome inteiro do que muda ("codcadgeral", "/api/v1/clientes", "ClienteSelect"): é como se descobre o consumidor no Web ou no Mobile ANTES da SPEC, e não no review. Num projeto com vários repositórios, o gate da SPEC (aprovar_spec) exige o campo \`contrato\` e recusa \`muda: true\` se esta ferramenta não rodou na atividade. Guarde o resultado: ele é a base do \`contrato.consumidores\`. Ausência de ocorrência vale para o commit que a resposta indica — clone desatualizado não prova nada. Termo com menos de ${MINIMO_CARACTERES_DO_TERMO} caracteres é recusado. Projeto de uma pasta só: diz que não há vizinhos.`,
+        {
+          termos: z
+            .array(z.string())
+            .describe(`De 1 a ${MAXIMO_TERMOS_DA_PROCURA} termos literais (mínimo ${MINIMO_CARACTERES_DO_TERMO} caracteres cada): o nome do campo, da rota, do componente ou do tipo que a atividade muda. Nome inteiro, não pedaço — "id" acha o repositório todo.`),
+          repositorio: z
+            .string()
+            .optional()
+            .describe('O repositório onde a mudança NASCE (nome da ficha), se já se sabe. A procura roda em todos do mesmo jeito; ele só vem marcado na resposta e fica registrado como a origem do contrato (dispensado de aparecer em `contrato.consumidores`).')
+        },
+        async ({ termos, repositorio }) => {
+          opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'procurar_consumidores', input: { termos, ...(repositorio ? { repositorio } : {}) } })
+          const fim = (mensagem: string, falhou: boolean) => {
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem.slice(0, 4000), erro: falhou })
+            return falhou ? erro(mensagem) : texto(mensagem)
+          }
+          if (!ehMultiRepo(opts.projeto)) {
+            return fim('Este projeto tem uma pasta só: não há repositórios vizinhos onde procurar consumidores. O que usa o que muda está nela — procure com observar_projeto.', false)
+          }
+          const nomes = (opts.projeto.repositorios ?? []).map((r) => r.nome)
+          if (repositorio && !nomes.includes(repositorio)) {
+            return fim(`o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})`, true)
+          }
+          const validos = validarTermos(termos)
+          if (!validos.ok) return fim(`Recusado, nada foi procurado: ${validos.mensagem}`, true)
+          const resultados = await procurarConsumidores(
+            (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, somenteLeitura: r.somenteLeitura, protegidos: r.protegidos })),
+            validos.termos,
+            repositorio
+          )
+          // Anotado no estado da atividade ativa: é o que o gate da SPEC confere (`validarContrato`). Deliberadamente NÃO chama
+          // `registrarObservacao`: aquela contagem destrava o "ok" de `marcar_fase`, e um grep nos vizinhos não é evidência de que
+          // a fase passou — creditá-lo abriria uma porta para marcar fase sem olhar o resultado dela.
+          const anotada = atividades.registrarProcuraDeConsumidores(validos.termos, repositorio)
+          const aviso = anotada ? '' : '\n\n(Sem atividade ativa: esta procura NÃO ficou registrada para o gate da SPEC. Abra a atividade com iniciar_atividade e repita a procura dentro dela antes de declarar o contrato.)'
+          return fim(`${textoDaProcura(resultados, validos.termos)}${aviso}`, false)
         }
       ),
 

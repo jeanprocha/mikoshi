@@ -501,6 +501,11 @@ const REGRAS_DO_FLUXO =
   '- Fase tipo=ambiente não tem executor nem teste de executor: a própria Arquiteta a cumpre com consultar_ambiente, ' +
   'executar_no_ambiente, enviar_ao_ambiente, testar_na_tela (a prova de tela, no navegador) ou perguntar_ao_jean (a prova feita pelo Jean). A evidência dela são essas ' +
   'chamadas (chamadasDeAmbiente) e as respostas do Jean — não é fase pulada nem evidência ausente.\n' +
+  // Decisão do Jean (2026-10-25, item 4 da reavaliação): a procura de consumidores é leitura mecânica, não chamada de sobra.
+  '- Desde 2026-10-25, em desenvolvimento num projeto com vários repositórios, a SPEC só vai ao Jean com a declaração de ' +
+  'contrato (aprovar_spec/aprovar_plano, campo contrato), e muda: true exige procurar_consumidores (git grep nos ' +
+  'vizinhos, sem modelo) antes. Essa chamada é discovery previsto e barato, não repetição; o consumidor que o review ' +
+  'final acha e a declaração não tinha é falha de discovery.\n' +
   '- Atividade só de leitura ou de ambiente (sem diff de código) pode ter zero fases de executor e um review final ' +
   'curto, sem suíte: julgue a evidência pelo que ela leu, publicou ou provou, não pela falta de fase de código.\n' +
   // Decisão do Jean (2026-10-24): duas faltas que o piso de comandos não alcança, porque são de CONVERSA.
