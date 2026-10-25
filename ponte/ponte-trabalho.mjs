@@ -43,6 +43,9 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 // G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
 // compartilhada com `ponte-arquiteta.mjs` (ver o comentário do módulo).
 import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
+// 2026-10-25 (docs/REAVALIACAO-CAPACIDADES.md, item 6): a saída dos testes guardada em disco e os contêineres de teste
+// removidos ao fim da sessão — as duas coisas feitas por ESTA ponte, nunca pelo agente. Ver o comentário do módulo.
+import { comandoCasaComDeclarado, criarGuardaDeConteineres, gravarProvaDeTeste } from './provas-e-conteineres.mjs'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
@@ -250,6 +253,18 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     raizesExtras = Array.isArray(msg.raizesExtras) ? msg.raizesExtras.filter((x) => typeof x === 'string') : null
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
     adrsExistentes = Array.isArray(msg.adrsExistentes) ? adrsQueJaEstavamNoGit(msg.adrsExistentes.filter((x) => typeof x === 'string')) : null
+    // Provas de teste e contêineres (ver `provas` abaixo): só chega quando a Arquiteta sabe a pasta da atividade.
+    const p = msg.provas && typeof msg.provas === 'object' ? msg.provas : null
+    provas =
+      p && typeof p.pasta === 'string' && p.pasta && typeof p.papel === 'string' && typeof p.rotulo === 'string'
+        ? {
+            pasta: p.pasta,
+            papel: p.papel,
+            rotulo: p.rotulo,
+            comandos: Array.isArray(p.comandos) ? p.comandos.filter((x) => typeof x === 'string') : [],
+            imagens: Array.isArray(p.imagens) ? p.imagens.filter((x) => typeof x === 'string') : []
+          }
+        : null
     // O observador do `observar_projeto`: quantas ferramentas a sessão usa ao todo.
     limiteDeFerramentas = Number.isInteger(msg.limiteDeFerramentas) && msg.limiteDeFerramentas > 0 ? msg.limiteDeFerramentas : null
     // Só muda o texto da recusa de quem só lê (revisor ou observador).
@@ -323,6 +338,28 @@ let somenteLeitura = false
  * `true` — fora do papel de revisor o envelope nem olha este campo.
  */
 let comandosDeTeste = []
+
+/**
+ * Onde guardar a saída dos testes desta sessão e de quais imagens docker cuidar (2026-10-25): `pasta` é
+ * `<pasta da atividade>/provas`, `papel` é `executor` ou `revisor`, `rotulo` a fase (`fase3`, `final`), `comandos` os comandos de
+ * teste e de verificação DECLARADOS no ambiente e `imagens` as imagens docker deles. `null` = sessão sem esse cuidado (pedido
+ * avulso, observador, fase em paralelo — onde duas sessões dividem a mesma imagem e a hora não separa quem criou o quê).
+ */
+let provas = null
+/** Criado no `main` quando há `provas`; `encerrarProvas` roda uma vez só, em qualquer jeito de a sessão acabar. */
+let guardaDeConteineres = null
+let provasEncerradas = false
+function encerrarProvas() {
+  if (provasEncerradas || !guardaDeConteineres) return
+  provasEncerradas = true
+  try {
+    const { removidos } = guardaDeConteineres.encerrar()
+    // Só ids e nomes: nada do conteúdo do contêiner. É o que deixa a Mikoshi dizer "removi N contêiner(es) de teste desta sessão".
+    if (removidos?.length) enviar({ event: 'conteineres-removidos', removidos })
+  } catch {
+    // limpar é cuidado extra; nunca derruba a sessão
+  }
+}
 
 /** docs/PLANO-MULTI-REPO.md, fase 6 — `null` em projeto de uma pasta só. */
 let regrasDosRepositorios = null
@@ -563,6 +600,17 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
     if (sentinelaArg) observarSentinela(sentinelaArg)
   }
 
+  if (provas) {
+    guardaDeConteineres = criarGuardaDeConteineres({ imagens: provas.imagens })
+    try {
+      guardaDeConteineres.iniciar()
+    } catch {
+      // sem docker nesta máquina: o guarda fica inerte
+    }
+    // Qualquer saída do processo (fim normal, erro, interrupção) passa por aqui; `exit` é síncrono, e o docker também é.
+    process.on('exit', encerrarProvas)
+  }
+
   const carregar = modoDestacado && contratoDoExecutor
   const prompt = systemPrompt ?? (carregar ? await carregarContratoDoExecutor() : undefined)
 
@@ -612,6 +660,8 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
   let modeloDaSessao = modeloArg || null
   let ultimaNarracao = ''
   const inicioPorToolUseId = new Map()
+  // O comando de cada Bash de teste/verificação declarado, pelo `tool_use_id`, até o resultado chegar para ser guardado.
+  const testePorToolUseId = new Map()
 
   for await (const msg of queryAtual) {
     if (msg.type === 'system' && msg.subtype === 'init') {
@@ -644,6 +694,13 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
         } else if (bloco.type === 'tool_use') {
           nomePorToolUseId.set(bloco.id, bloco.name)
           inicioPorToolUseId.set(bloco.id, Date.now())
+          if (provas && bloco.name === 'Bash' && typeof bloco.input?.command === 'string') {
+            const comando = bloco.input.command
+            const ehTeste = comandoCasaComDeclarado(comando, provas.comandos)
+            if (ehTeste) testePorToolUseId.set(bloco.id, comando)
+            // A janela de hora de um possível contêiner: qualquer Bash com docker, e o teste declarado mesmo sem a palavra.
+            if (ehTeste || /\bdocker\b/.test(comando)) guardaDeConteineres?.abrirChamada(bloco.id)
+          }
           enviar({
             event: 'ferramenta-inicio',
             toolUseId: bloco.id,
@@ -665,6 +722,21 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
         nomePorToolUseId.delete(bloco.tool_use_id)
         const iniciouEm = inicioPorToolUseId.get(bloco.tool_use_id)
         inicioPorToolUseId.delete(bloco.tool_use_id)
+        guardaDeConteineres?.fecharChamada(bloco.tool_use_id)
+        // A saída INTEIRA do teste vai para a pasta da atividade (o evento abaixo corta em 4 KB para o espelho).
+        const comandoDoTeste = testePorToolUseId.get(bloco.tool_use_id)
+        if (comandoDoTeste !== undefined && provas) {
+          testePorToolUseId.delete(bloco.tool_use_id)
+          const caminho = gravarProvaDeTeste({
+            pasta: provas.pasta,
+            papel: provas.papel,
+            rotulo: provas.rotulo,
+            comando: comandoDoTeste,
+            saida: texto || '(sem saída)',
+            erro: bloco.is_error === true
+          })
+          if (caminho) enviar({ event: 'prova-de-teste', caminho, comando: comandoDoTeste.slice(0, 300), erro: bloco.is_error === true })
+        }
         // G.25 §12 item 1 — o caso do "teste complexo": depois que o
         // executor abriu ferramenta de harness (§12, `disallowedTools`
         // acima deveria ter barrado ANTES, mas uma sessão retomada de antes
@@ -703,6 +775,8 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
     }
   }
 
+  // Antes do `turno-fim`: quem lê os eventos dá a sessão por encerrada nele.
+  encerrarProvas()
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
   process.exit(0)
 }

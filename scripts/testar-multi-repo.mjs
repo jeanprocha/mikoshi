@@ -351,7 +351,7 @@ try {
         await L.chamar('definir_fases', { fases: [fase('na api', 'api')], ...PRONTO })
         await L.chamar('aprovar_plano', APROVAR)
         ok('só a api tocada no ok: o web segue em homolog', L.branch('api') === 'feat/depois' && L.branch('web') === 'homolog')
-        await L.chamar('acrescentar_fase', { fases: [fase('no web', 'web')], motivo: 'apareceu trabalho no web para o mesmo objetivo', revisao: '(a) o objetivo ainda se sustenta' })
+        await L.chamar('acrescentar_fase', { fases: [fase('no web', 'web')], motivo: 'apareceu trabalho no web para o mesmo objetivo' })
         const num = L.atividade().fases.find((f) => f.repositorio === 'web').numero
         await L.chamar('executar_fase', { numero: num, modelo: 'claude-haiku-5' })
         ok('a primeira fase do web cria a branch nele', L.branch('web') === 'feat/depois' && L.atividade().branches?.web === 'feat/depois')
@@ -427,15 +427,15 @@ try {
         const depoisDoc = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases
         ok('depois do final: fase só de documentação é aceita', !doc.includes('achado não vira fase') && depoisDoc.length === antesDoc + 1 && depoisDoc.at(-1).documentacao === true, doc.slice(0, 300))
         // 2026-10-24: achado só de comentário no código da própria atividade — fase so_comentario, conferida por máquina ao fechar.
-        const comentarioMisturado = await L.chamar('acrescentar_fase', { fases: [{ ...fase('ajustar o comentário', 'api'), so_comentario: true }, fase('código de novo', 'api')], motivo: 'comentário errado e de quebra mexer em código', revisao: '(a) o objetivo ainda se sustenta' })
+        const comentarioMisturado = await L.chamar('acrescentar_fase', { fases: [{ ...fase('ajustar o comentário', 'api'), so_comentario: true }, fase('código de novo', 'api')], motivo: 'comentário errado e de quebra mexer em código' })
         ok('depois do final: so_comentario misturada com fase de código continua recusada', comentarioMisturado.includes('achado não vira fase'), comentarioMisturado.slice(0, 200))
         const antesCom = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases.length
-        const com = await L.chamar('acrescentar_fase', { fases: [{ ...fase('corrigir o comentário "fase 1 desta atividade"', 'api'), so_comentario: true }], motivo: 'o review final apontou comentário com a atribuição errada em código que a atividade mudou', revisao: '(a) o objetivo ainda se sustenta' })
+        const com = await L.chamar('acrescentar_fase', { fases: [{ ...fase('corrigir o comentário "fase 1 desta atividade"', 'api'), so_comentario: true }], motivo: 'o review final apontou comentário com a atribuição errada em código que a atividade mudou' })
         const depoisCom = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases
         ok('depois do final: fase só de so_comentario é aceita', !com.includes('achado não vira fase') && depoisCom.length === antesCom + 1 && depoisCom.at(-1).so_comentario === true, com.slice(0, 300))
-        const docEComentario = await L.chamar('acrescentar_fase', { fases: [{ ...fase('documentar', 'projeto'), documentacao: true }, { ...fase('comentário', 'api'), so_comentario: true }], motivo: 'documentar e ajustar o comentário do achado', revisao: '(a) o objetivo ainda se sustenta' })
+        const docEComentario = await L.chamar('acrescentar_fase', { fases: [{ ...fase('documentar', 'projeto'), documentacao: true }, { ...fase('comentário', 'api'), so_comentario: true }], motivo: 'documentar e ajustar o comentário do achado' })
         ok('depois do final: documentação e so_comentario juntas são aceitas', !docEComentario.includes('achado não vira fase'), docEComentario.slice(0, 300))
-        const faseAmbigua = await L.chamar('acrescentar_fase', { fases: [{ ...fase('as duas coisas', 'api'), so_comentario: true, documentacao: true }], motivo: 'fase marcada como documentação e como comentário', revisao: '(a) o objetivo ainda se sustenta' })
+        const faseAmbigua = await L.chamar('acrescentar_fase', { fases: [{ ...fase('as duas coisas', 'api'), so_comentario: true, documentacao: true }], motivo: 'fase marcada como documentação e como comentário' })
         ok('so_comentario junto com documentacao na MESMA fase é recusada', faseAmbigua.includes('escolha "documentacao" ou "so_comentario"'), faseAmbigua.slice(0, 300))
         // A conferência por máquina, com git de verdade: o diff de antes é guardado ao abrir a fase e comparado ao fechar.
         const numCom = depoisCom.at(-1).numero
@@ -700,8 +700,12 @@ try {
         ok('evidência longa: a fase passa, sem recusa', f1.estado === 'ok', r.slice(0, 300))
         ok('evidência longa: o veredito fica curto e cita o arquivo', f1.evidencia.length <= 200 && f1.evidencia.endsWith('— ver evidencia-fase1.txt'), f1.evidencia)
         ok('evidência longa: o texto inteiro está no arquivo', readFileSync(join(pasta, 'evidencia-fase1.txt'), 'utf8').includes('FIM-DA-EVIDENCIA'))
+        // O plano aprovado tinha 1 fase: a 3ª acrescentada passaria do limite e pararia para perguntar ao Jean (testar-travas.mjs
+        // cobre isso). Aqui o que se mede é o PLAN.md, então o limite já vem liberado.
+        const arqEvid = join(pasta, 'atividade.json')
+        writeFileSync(arqEvid, JSON.stringify({ ...JSON.parse(readFileSync(arqEvid, 'utf8')), checkpointFases: { limite: 3 } }, null, 2))
         for (const n of [2, 3]) {
-          await L.chamar('acrescentar_fase', { fases: [{ ...fase(`extra ${n}`, 'web'), instrucao: `teste seco: extra ${n}` }], motivo: 'teste seco: o mesmo objetivo, acrescentado para medir o PLAN.md', ...(n === 3 ? { revisao: 'o objetivo continua o mesmo: é teste seco, a fase extra só mede o PLAN.md' } : {}) })
+          await L.chamar('acrescentar_fase', { fases: [{ ...fase(`extra ${n}`, 'web'), instrucao: `teste seco: extra ${n}` }], motivo: 'teste seco: o mesmo objetivo, acrescentado para medir o PLAN.md', })
         }
         const plano = readFileSync(join(pasta, 'PLAN.md'), 'utf8')
         ok('PLAN.md: a instrução da fase 1 aparece uma vez só', plano.split('INSTRUCAO-UNICA-DA-FASE-1').length === 2, String(plano.split('INSTRUCAO-UNICA-DA-FASE-1').length - 1))

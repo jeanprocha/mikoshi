@@ -65,6 +65,15 @@ export type Ambiente = {
    */
   mapaDeTestes?: Record<string, string>
   /**
+   * O `.env` de TESTE do repositório, gerado pela PLATAFORMA (decisão do Jean, 2026-10-25) — ver `src/main/envDeTeste.ts`.
+   * O caso real: a suíte da Api (Laravel) rodava sem `.env` e "passava" com ~1.240 avisos em 1.273 testes, onde os erros
+   * reais se perdiam; os agentes não podem criar `.env` (piso do envelope, e está certo). Aqui o projeto declara de onde
+   * copiar (`base`, um arquivo versionado no repositório, em geral `.env.example`) e o que sobrescrever (`valores`); o
+   * `APP_KEY` vazio do base ganha uma chave aleatória. SEM SEGREDO: só valor de teste (sqlite em memória, driver `array`…).
+   * Opcional: ausente é "a plataforma não cria `.env`", como sempre.
+   */
+  envDeTeste?: { base: string; valores?: Record<string, string> }
+  /**
    * Como este PROJETO nomeia branch — texto curto, em prosa, para a arquiteta
    * ler (G.8.8a, ajuste do nome fixo `mikoshi/<slug>`). Ex.: "feat/<slug> para
    * funcionalidade, fix/<slug> para correção, slug em kebab-case".
@@ -178,6 +187,29 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     mapaDeTestes = m as Record<string, string>
   }
 
+  let envDeTeste: Ambiente['envDeTeste']
+  if (v.envDeTeste !== undefined) {
+    const e = v.envDeTeste as Record<string, unknown> | null
+    if (!e || typeof e !== 'object' || Array.isArray(e) || typeof e.base !== 'string' || !e.base.trim()) {
+      throw new Error(`${caminho}: o ambiente "${nome}".envDeTeste precisa ser um objeto com "base" (caminho do arquivo no repositório, ex.: ".env.example")`)
+    }
+    let valores: Record<string, string> | undefined
+    if (e.valores !== undefined) {
+      const val = e.valores as Record<string, unknown> | null
+      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+        throw new Error(`${caminho}: o ambiente "${nome}".envDeTeste.valores precisa ser um objeto chave → valor (texto)`)
+      }
+      for (const [chave, valor] of Object.entries(val)) {
+        // Chave de variável de ambiente e valor de UMA linha: é o que garante que o `.env` gerado não ganha linha escondida.
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(chave) || typeof valor !== 'string' || /[\r\n]/.test(valor)) {
+          throw new Error(`${caminho}: o ambiente "${nome}".envDeTeste.valores."${chave}" precisa ser um nome de variável com valor de texto numa linha só`)
+        }
+      }
+      valores = val as Record<string, string>
+    }
+    envDeTeste = { base: e.base, ...(valores ? { valores } : {}) }
+  }
+
   let convencaoBranch: string | undefined
   if (v.convencaoBranch !== undefined) {
     if (typeof v.convencaoBranch !== 'string' || !v.convencaoBranch.trim()) {
@@ -206,6 +238,7 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     ...(comandosDeTeste ? { comandosDeTeste } : {}),
     ...(comandosDeVerificacao ? { comandosDeVerificacao } : {}),
     ...(mapaDeTestes ? { mapaDeTestes } : {}),
+    ...(envDeTeste ? { envDeTeste } : {}),
     ...(convencaoBranch ? { convencaoBranch } : {}),
     ...(v.escrita === true ? { escrita: true } : {}),
     ...(escritaExtra ? { escritaExtra } : {})

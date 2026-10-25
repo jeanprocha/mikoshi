@@ -1764,29 +1764,35 @@ export async function main({
     }
   }
 
-  // ACUMULADOR DA ESTIMATIVA DE CONDUÇÃO (src/main/custos.ts) — somado a
-  // cada mensagem `assistant` do turno, abaixo no `for await`. `modeloDoTurno`
-  // vem do `system:init` (mesmo `msg.model` que já alimentava o evento
-  // `sessao`) porque é o único lugar em que o SDK diz qual modelo está
-  // rodando; `usoAcumulado` soma os quatro campos de `usage` de CADA
-  // mensagem — não é a mensagem mais recente, é o turno inteiro até agora.
+  // `modeloDoTurno` vem do `system:init` (mesmo `msg.model` que já alimentava o evento `sessao`) porque é o único
+  // lugar em que o SDK diz qual modelo está rodando.
   let modeloDoTurno = null
   // Instrumentação (2026-10-22): o PORQUÊ de cada ferramenta é a última frase que a Arquiteta disse antes de
   // chamá-la, e o uso de cada chamada ao modelo vira um evento `uso` — uma vez por mensagem do modelo (o SDK
   // pode repetir a mesma `message.id` quando divide uma resposta em pedaços).
   let ultimaNarracao = ''
   const mensagensComUso = new Set()
-  const usoAcumulado = {
-    input_tokens: 0,
-    output_tokens: 0,
-    cache_creation_input_tokens: 0,
-    cache_read_input_tokens: 0
-  }
+  // ESTIMATIVA DE CONDUÇÃO (src/main/custos.ts). Decisão do Jean (2026-10-25): a condução de cada atividade é só o
+  // que foi gasto ENQUANTO ela esteve ativa. Este processo atravessa várias atividades seguidas (a Arquiteta fecha
+  // uma, pergunta "e agora?" e o pedido novo cai na mesma conversa), e o acumulado antigo era do processo inteiro:
+  // em 24/10 cada atividade da cadeia gravou o acumulado — 4,6 → 7,1 → 10,1 → 13,2 → 16,6 → 17,7 — e a Visão geral,
+  // o Traço e o total da semana (~US$ 830) contaram o mesmo gasto várias vezes. Agora a conta é a SOMA das
+  // estimativas por mensagem (os mesmos números dos eventos `uso`, cada um no preço do modelo que o gerou — o
+  // acumulado antigo repreçava as pernas de Opus pelo Sonnet pós-gate e somava a mesma `message.id` repetida pelo
+  // SDK) menos o que as atividades já fechadas levaram.
+  let conducaoEstimadaUsd = 0
+  let conducaoJaAtribuidaUsd = 0
   // `null` quando o bundle não trouxe `estimarCustoUsd` (ponte antiga) — e
   // `custoDaConducaoUsd` fica de fora do objeto de opções nesse caso, o que
   // faz `estado_da_atividade` mostrar só as fases, como sempre mostrou.
-  const custoDaConducaoUsd = estimarCustoUsd
-    ? () => (modeloDoTurno ? estimarCustoUsd(modeloDoTurno, usoAcumulado) : 0)
+  const custoDaConducaoUsd = estimarCustoUsd ? () => Math.max(0, conducaoEstimadaUsd - conducaoJaAtribuidaUsd) : null
+  /** A atividade fechou (concluir/cancelar/respondida): o que a condução gastou até aqui é dela; a próxima começa do zero. */
+  const fecharContaDaConducao = estimarCustoUsd
+    ? () => {
+        const levou = custoDaConducaoUsd()
+        conducaoJaAtribuidaUsd = conducaoEstimadaUsd
+        return levou
+      }
     : null
 
   /**
@@ -1795,7 +1801,7 @@ export async function main({
    * NOME (o `tool_result` da API não carrega nome, só `tool_use_id`) e o
    * instante, para `ms` ser medido entre os dois. `Map`, não objeto — chaves
    * são ids do SDK, nunca previsíveis. Vive pelo `main()` inteiro (mesma
-   * régua de `usoAcumulado`, acima): uma troca de perna (`resume`) não perde
+   * régua de `conducaoEstimadaUsd`, acima): uma troca de perna (`resume`) não perde
    * o par — o `tool_use_id` continua o mesmo id do SDK.
    */
   const inicioDeFerramenta = new Map()
@@ -1817,7 +1823,7 @@ export async function main({
     // G.24 A5: ver o comentário de `copiarSessaoParaAtividade`, acima.
     copiarSessaoParaAtividade,
     contextoFoiPodado: rastreadorCompactacao.contextoFoiPodado,
-    ...(custoDaConducaoUsd ? { custoDaConducaoUsd } : {}),
+    ...(custoDaConducaoUsd ? { custoDaConducaoUsd, fecharContaDaConducao } : {}),
     ...(integracoesParaCriar ? { integracoes: integracoesParaCriar } : {}),
     // G.25 §10 item 2 (rodada 4d): o MESMO `modo`/`documento` que montou
     // `blocoExecSpec`/`blocoExecPlan` no `systemPrompt`, acima — repassado
@@ -2028,6 +2034,9 @@ export async function main({
           if (uso && (!idMensagem || !mensagensComUso.has(idMensagem))) {
             if (idMensagem) mensagensComUso.add(idMensagem)
             const modeloDaMensagem = msg.message?.model ?? modeloDoTurno
+            const custoEstimadoUsd = estimarCustoUsd && modeloDaMensagem ? estimarCustoUsd(modeloDaMensagem, uso) : null
+            // A condução da atividade viva é a soma destes mesmos números (ver `conducaoEstimadaUsd`, acima).
+            if (Number.isFinite(custoEstimadoUsd)) conducaoEstimadaUsd += custoEstimadoUsd
             enviar({
               event: 'uso',
               ator: 'arquiteta',
@@ -2036,14 +2045,8 @@ export async function main({
               saida: uso.output_tokens ?? 0,
               cacheEscrita: uso.cache_creation_input_tokens ?? 0,
               cacheLeitura: uso.cache_read_input_tokens ?? 0,
-              custoEstimadoUsd: estimarCustoUsd && modeloDaMensagem ? estimarCustoUsd(modeloDaMensagem, uso) : null
+              custoEstimadoUsd
             })
-          }
-          if (uso) {
-            usoAcumulado.input_tokens += uso.input_tokens ?? 0
-            usoAcumulado.output_tokens += uso.output_tokens ?? 0
-            usoAcumulado.cache_creation_input_tokens += uso.cache_creation_input_tokens ?? 0
-            usoAcumulado.cache_read_input_tokens += uso.cache_read_input_tokens ?? 0
           }
           // G.24 §3.E: cada bloco de texto ganha `tipo` (`classificarTexto`,
           // acima) ANTES de sair — o `contexto` é o próximo `tool_use` do MESMO
@@ -2227,7 +2230,11 @@ export async function main({
       const viva = atividadeViva(home, projeto?.apelido)
       // A recebida que ela não assumiu era só uma pergunta: a resposta fecha a atividade (2026-10-22).
       if (viva?.estado === 'recebida') {
-        if (fecharRecebida(home, viva.slug, resultadoTexto, custoUsd)) enviar({ event: 'atividade-respondida', slug: viva.slug })
+        // O custo da casca é o que a condução gastou desde o último fechamento. O `custoUsd` real é do processo
+        // inteiro: numa cadeia de atividades da mesma sessão ele levaria o gasto das anteriores (24/10). Sem
+        // estimador (ponte antiga), cai no real de sempre.
+        const conducaoDaRecebida = fecharContaDaConducao ? fecharContaDaConducao() : custoUsd
+        if (fecharRecebida(home, viva.slug, resultadoTexto, conducaoDaRecebida)) enviar({ event: 'atividade-respondida', slug: viva.slug })
         break
       }
       if (viva && !existsSync(ARQUIVO_PERGUNTA) && resultadoTexto.trim()) {
@@ -2252,7 +2259,7 @@ export async function main({
   // (ver o comentário da declaração, acima, para por que soma em vez de
   // substituir). NÃO trocamos este evento pela estimativa: `turno-fim`
   // continua sendo o número exato de sempre, porque é dele que o histórico
-  // de custo já existente depende. A estimativa de `usoAcumulado` (acima) é
+  // de custo já existente depende. A estimativa de `conducaoEstimadaUsd` (acima) é
   // OUTRO número, vivo, lido por `estado_da_atividade` DURANTE o turno — os
   // dois convivem de propósito, e se divergirem não é bug desta ponte: um é
   // estimativa de tabela de preço, o outro é o que a API realmente cobrou

@@ -1695,6 +1695,8 @@ export class TrabalhoService {
         // negadas, compartilhada — `ponte-trabalho.mjs` E `ponte-arquiteta.mjs`
         // a importam por caminho relativo, então tem que viajar com os dois.
         join(local, 'ferramentas-negadas.mjs'),
+        // 2026-10-25: a saída dos testes guardada e a limpeza de contêineres — `ponte-trabalho.mjs` importa por caminho relativo.
+        join(local, 'provas-e-conteineres.mjs'),
         // O historiador (G.25 §8): a `ponte-arquiteta.mjs` importa por caminho relativo.
         join(local, 'historiador.mjs'),
         // G.28 E8/E6: o índice consultável e o juiz de trajetória — os dois

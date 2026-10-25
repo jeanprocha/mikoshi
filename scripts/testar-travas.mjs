@@ -81,7 +81,7 @@ const { criarFerramentasArquiteta, observadorCru } = await import(pathToFileURL(
  * Um laboratório por parte: HOME temporário, projeto com `.IA` (a trava do
  * `iniciar_atividade` só quer que a pasta exista) e o servidor de ferramentas.
  */
-function laboratorio() {
+function laboratorio({ perguntar } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'mikoshi-travas-'))
   mkdirSync(join(base, '.IA'), { recursive: true })
   // A ponte do executor, de mentira: sai na hora sem dizer nada. `executar_fase`
@@ -98,7 +98,7 @@ function laboratorio() {
     contratoExecutor: '',
     contratoRevisor: '',
     emitir: () => {},
-    perguntar: async () => ({ texto: 'pode ir', aprovado: true }),
+    perguntar: perguntar ?? (async () => ({ texto: 'pode ir', aprovado: true })),
     avisar: () => {}
   })
   const chamar = comSpecAprovada(base, async (nome, args) =>
@@ -338,14 +338,27 @@ async function parteParalelo() {
 }
 
 async function parteCheckpoint() {
-  console.log('\n4) acrescentar_fase pede a revisão quando o acrescentado passa o aprovado (item 3)')
-  const lab = laboratorio()
+  console.log('\n4) o plano estourado PARA E PERGUNTA ao Jean (decisão de 2026-10-25; antes a Arquiteta se autoaprovava)')
+  // O Jean de mentira: cada pergunta chega aqui e a resposta sai da fila do teste.
+  const perguntas = []
+  const respostas = []
+  const lab = laboratorio({
+    perguntar: async (p) => {
+      // Os gates (SPEC e plano) passam direto; só a pergunta de verdade vai para a fila de respostas.
+      if (p.tipo !== 'pergunta') return { texto: 'pode ir', aprovado: true }
+      perguntas.push(p)
+      return { texto: respostas.shift() ?? 'Continuar', aprovado: false }
+    }
+  })
+  const fraseJean = 'O plano passou do que o Jean aprovou e preciso da decisão dele.'
+  const perguntarCheckpoint = (textoDigitado) =>
+    lab.chamar('perguntar_ao_jean', { pergunta: textoDigitado, fraseParaOJean: fraseJean })
   try {
     // Duas fases aprovadas: a terceira fase acrescentada é a que cruza a linha.
     await atividadeExecutando(lab, [fase('aprovada 1', 'nada'), fase('aprovada 2', 'nada')])
 
-    const nova = (n) => ({
-      fases: [fase(`acrescentada ${n}`, 'nada a testar, é teste seco')],
+    const nova = (n, extra = {}) => ({
+      fases: [{ ...fase(`acrescentada ${n}`, 'nada a testar, é teste seco'), ...extra }],
       motivo: `o teste da fase anterior revelou trabalho do mesmo objetivo (${n})`
     })
 
@@ -354,27 +367,90 @@ async function parteCheckpoint() {
     const dois = await lab.chamar('acrescentar_fase', nova(2))
     ok('2 acrescentadas contra 2 aprovadas ainda passa (não "passou" o aprovado)', /acrescentada\(s\) ao plano/.test(dois), dois.slice(0, 200))
 
+    // Documentação e só-comentário não contam: existem DEPOIS do review final e não podem ser barradas.
+    const doc = await lab.chamar('acrescentar_fase', nova('doc', { documentacao: true, repositorio: undefined }))
+    ok('fase de documentação passa mesmo no limite, sem perguntar', /acrescentada\(s\) ao plano/.test(doc) && perguntas.length === 0, doc.slice(0, 200))
+    ok('e ela não conta: o limite continua sendo o das aprovadas', (lab.estado().checkpointFases?.limite ?? 2) === 2)
+
+    // 1) A PRIMEIRA vez que passa: nada é acrescentado e a instrução é a pergunta fixa.
     const barrado = await lab.chamar('acrescentar_fase', nova(3))
-    ok('a que faria 3 contra 2 é recusada', /checkpoint de replanejamento/.test(barrado), barrado.slice(0, 250))
-    ok('a recusa diz os dois números', barrado.includes('2 fase(s)') && barrado.includes('3 acrescentada(s)'), barrado)
-    ok('a recusa oferece as duas declarações possíveis', /ainda se sustenta/i.test(barrado) && /mudou o alvo/i.test(barrado))
-    ok('nada foi acrescentado na recusa', lab.estado().fases.length === 4, String(lab.estado().fases.length))
+    ok('a que faria 3 contra 2 NÃO é acrescentada', /checkpoint de replanejamento/.test(barrado) && /NADA foi acrescentado/.test(barrado), barrado.slice(0, 250))
+    ok('a recusa manda fazer UMA perguntar_ao_jean com o texto fixo e os números', barrado.includes('O plano aprovado tinha 2 fases; já foram acrescentadas 2. Continuar com esta fase, parar aqui (registrar o resto para depois) ou replanejar?'), barrado)
+    ok('ela não oferece mais o campo "revisao" para a Arquiteta se autoaprovar', !/revisao/.test(barrado))
+    ok('nada foi acrescentado na recusa', lab.estado().fases.length === 5, String(lab.estado().fases.length))
+    ok('a pergunta pendente ficou no atividade.json', lab.estado().checkpointFases?.pendente?.aprovadas === 2 && lab.estado().checkpointFases.pendente.acrescentadas === 2, JSON.stringify(lab.estado().checkpointFases))
 
-    const passou = await lab.chamar('acrescentar_fase', {
-      ...nova(3),
-      revisao:
-        'o objetivo da SPEC ainda se sustenta: as três fases novas são o mesmo alvo, o plano só subestimou o caminho.'
-    })
-    ok('com a revisão preenchida, o acréscimo entra', /acrescentada\(s\) ao plano/.test(passou), passou.slice(0, 200))
-    ok('a fase entrou de fato', lab.estado().fases.length === 5)
-    ok('o retorno confirma que a revisão foi gravada', /revisão do plano foi gravada/.test(passou), passou)
+    // Sem a resposta do Jean o acréscimo continua barrado (repetir a chamada não destrava).
+    const denovo = await lab.chamar('acrescentar_fase', nova(3))
+    ok('repetir acrescentar_fase sem a resposta do Jean continua barrado', /NADA foi acrescentado/.test(denovo) && lab.estado().fases.length === 5)
 
+    // 2) A pergunta sai como o CÓDIGO monta, mesmo que a Arquiteta a digite torta, e com as três opções.
+    respostas.push('Continuar — Acrescenta esta fase e libera mais algumas, do tamanho do plano que você aprovou, antes de eu perguntar de novo.')
+    const resp1 = await perguntarCheckpoint('O plano aprovado tinha dois itens e a gente passou, posso seguir?')
+    ok('o Jean recebe a pergunta fixa, com os números do plano', perguntas.length === 1 && perguntas[0].texto === 'O plano aprovado tinha 2 fases; já foram acrescentadas 2. Continuar com esta fase, parar aqui (registrar o resto para depois) ou replanejar?', perguntas[0]?.texto)
+    ok('com as opções Continuar / Parar aqui / Replanejar', JSON.stringify(perguntas[0].opcoes?.map((o) => o.rotulo)) === JSON.stringify(['Continuar', 'Parar aqui', 'Replanejar']), JSON.stringify(perguntas[0].opcoes))
+    ok('o limite novo é o atual + o tamanho do plano aprovado (2 + 2), gravado no atividade.json', lab.estado().checkpointFases?.limite === 4 && !lab.estado().checkpointFases.pendente, JSON.stringify(lab.estado().checkpointFases))
+    ok('a Arquiteta é avisada do limite novo', /limite de fases acrescentadas subiu para 4/.test(resp1), resp1)
+
+    // 3) Depois do "Continuar" o acrescentar_fase volta a aceitar.
+    const passou = await lab.chamar('acrescentar_fase', nova(3))
+    ok('depois do "Continuar" o acréscimo entra', /acrescentada\(s\) ao plano/.test(passou) && lab.estado().fases.length === 6, passou.slice(0, 200))
     const md = lab.plano()
-    ok('o PLAN.md ganhou a seção do checkpoint', md.includes('### Checkpoint de replanejamento'), md.slice(-600))
-    ok('a seção traz os dois números', /2 aprovadas, 3 acrescentadas/.test(md), md.slice(-600))
-    ok('a seção traz o texto declarado por ela', md.includes('o plano só subestimou o caminho'), md.slice(-600))
+    ok('o PLAN.md ganhou a seção do checkpoint com a resposta do Jean', md.includes('### Checkpoint de replanejamento') && /O Jean respondeu: \*\*Continuar \(limite de fases acrescentadas: 4\)\*\*/.test(md), md.slice(-700))
+    ok('a seção traz os números do plano', /2 aprovadas, 2 acrescentadas/.test(md), md.slice(-700))
+
+    // 4) Ao estourar de novo (4 acrescentadas contam; a 5ª passa do limite novo), pergunta de novo.
+    const quarta = await lab.chamar('acrescentar_fase', nova(4))
+    ok('a 4ª acrescentada cabe no limite novo (4)', /acrescentada\(s\) ao plano/.test(quarta))
+    const quinta = await lab.chamar('acrescentar_fase', nova(5))
+    ok('a 5ª estoura o limite novo: barrada de novo, com os números novos', /NADA foi acrescentado/.test(quinta) && quinta.includes('já foram acrescentadas 4'), quinta.slice(0, 300))
+    respostas.push('Parar aqui — Não acrescenta nada: o que falta vira uma atividade registrada para depois.')
+    const resp2 = await perguntarCheckpoint('O plano aprovado tinha 2 fases; já foram acrescentadas 4. Continuar com esta fase, parar aqui (registrar o resto para depois) ou replanejar?')
+    ok('a segunda pergunta traz os números novos (a repetição por semelhança não a barra)', perguntas.length === 2 && perguntas[1].texto.includes('já foram acrescentadas 4'), perguntas[1]?.texto)
+    ok('"Parar aqui" é registrado e o limite não muda', lab.estado().checkpointFases?.decisao === 'parar' && lab.estado().checkpointFases.limite === 4, JSON.stringify(lab.estado().checkpointFases))
+    ok('a Arquiteta é mandada registrar o resto, não acrescentar', /NÃO acrescente/.test(resp2) && /registrar_sub_atividade/.test(resp2), resp2)
+    const depoisDeParar = await lab.chamar('acrescentar_fase', nova(5))
+    ok('depois de "Parar aqui" o acréscimo é recusado SEM perguntar de novo', /PARAR AQUI/.test(depoisDeParar) && /Não pergunte de novo/.test(depoisDeParar) && lab.estado().fases.length === 7, depoisDeParar.slice(0, 250))
+    const docDepois = await lab.chamar('acrescentar_fase', nova('doc 2', { documentacao: true }))
+    ok('mesmo depois de parar, a fase de documentação ainda entra', /acrescentada\(s\) ao plano/.test(docDepois), docDepois.slice(0, 200))
+
+    // 5) O Jean muda de ideia na conversa: refaz-se a pergunta e "Continuar" reabre.
+    respostas.push('Continuar')
+    await perguntarCheckpoint('O plano aprovado tinha 2 fases; já foram acrescentadas 4. Continuar com esta fase, parar aqui ou replanejar?')
+    ok('"Continuar" depois de "Parar aqui" limpa a decisão e sobe o limite (4 + 2 = 6)', lab.estado().checkpointFases?.limite === 6 && !lab.estado().checkpointFases.decisao, JSON.stringify(lab.estado().checkpointFases))
+
+    // 6) Resposta que não é uma das três: nada muda.
+    const outra = await lab.chamar('acrescentar_fase', nova(6))
+    ok('(o limite 6 deixa a 5ª e a 6ª passarem)', /acrescentada\(s\) ao plano/.test(outra))
+    await lab.chamar('acrescentar_fase', nova(7))
+    const estourou = await lab.chamar('acrescentar_fase', nova(8))
+    ok('estourou de novo (7 contra 6)', /NADA foi acrescentado/.test(estourou), estourou.slice(0, 200))
+    respostas.push('depende do custo, me diga quanto já gastou')
+    const resp3 = await perguntarCheckpoint('O plano aprovado tinha 2 fases; já foram acrescentadas 6. Continuar com esta fase, parar aqui ou replanejar?')
+    ok('resposta livre que não é uma das três: o limite não muda e a pergunta segue armada', lab.estado().checkpointFases?.limite === 6 && !!lab.estado().checkpointFases.pendente && /nada mudou no plano/.test(resp3), JSON.stringify(lab.estado().checkpointFases))
+    respostas.push('Replanejar — O rumo mudou.')
+    await perguntarCheckpoint('O plano aprovado tinha 2 fases; já foram acrescentadas 6. Continuar com esta fase, parar aqui ou replanejar?')
+    const replan = await lab.chamar('acrescentar_fase', nova(8))
+    ok('"Replanejar" também fecha a porta, com o caminho da atividade nova', lab.estado().checkpointFases?.decisao === 'replanejar' && /REPLANEJAR/.test(replan) && /registrar_sub_atividade/.test(replan), replan.slice(0, 250))
   } finally {
     lab.limpar()
+  }
+
+  // Uma pergunta comum, sem checkpoint armado, não é tocada: sai como a Arquiteta escreveu.
+  const lab2 = laboratorio({
+    perguntar: async (p) => {
+      if (p.tipo !== 'pergunta') return { texto: 'pode ir', aprovado: true }
+      perguntas.push(p)
+      return { texto: 'a segunda', aprovado: false }
+    }
+  })
+  try {
+    await atividadeExecutando(lab2, [fase('aprovada 1', 'nada')])
+    perguntas.length = 0
+    await lab2.chamar('perguntar_ao_jean', { pergunta: 'O plano aprovado tinha uma fase só, quer outra coisa?', fraseParaOJean: fraseJean })
+    ok('com o checkpoint desarmado, a pergunta (mesmo parecida) sai exatamente como foi escrita', perguntas[0]?.texto === 'O plano aprovado tinha uma fase só, quer outra coisa?' && !perguntas[0].opcoes, JSON.stringify(perguntas[0]))
+  } finally {
+    lab2.limpar()
   }
 }
 

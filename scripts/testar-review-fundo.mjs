@@ -225,6 +225,54 @@ await verificar('(1g) contarMarcadoresDeNivel conta por nível no veredito intei
   )
 })
 
+// --- (1h) o marcador de nível escrito fora do formato "- [nivel] texto" (review final do REIN, 22/10) ---
+
+await verificar('(1h) marcador em negrito, numerado, com dois-pontos ou depois de um trecho: conta no nível certo', () => {
+  // O caso real: `- **[bloqueia]** …` dava bloqueia: 0 e tudo "nota"; as linhas de critério ainda inflavam as notas.
+  const veredito = [
+    '## Critérios',
+    '',
+    '- **C1 ATENDIDO** — `Repo.php:67` lista pela api/v1',
+    '- **C5 PARCIAL** — conexão cai na retaguarda',
+    '- **C9 NÃO ATENDIDO** — falta o teste',
+    '',
+    '**Achados**',
+    '- **[bloqueia]** `ClienteLegadoCtrle.php:116` — busca `["C","N"]` e traz funcionário',
+    '- **[bloqueia]** `Retaguarda.php:52` — `catch` sem a exceção de cliente desconhecido',
+    '* **[corrige]** `Api.php:67-80` — sem teto próprio',
+    '1. [corrige] `Log.php:57` — loga o CPF',
+    '2) **[corrige]**: `Seeder.php:9` — comentário desatualizado',
+    '- `Request.php:34` — **[nit]** `q` sem `max:`',
+    '- [**nit**] nenhum teste prova os 3 s',
+    '- __[endurece]__ `Guarda.php:55` não exclui o zero',
+    '**[bloqueia]** linha solta, sem bullet, `Solta.php:1` — mesmo assim é achado',
+    '- **[corrige] texto todo em negrito `Neg.php:3`**',
+    '- Vi: a ordem bate com a SPEC',
+    '- **Sem achados** nos testes de arquitetura'
+  ].join('\n')
+  const c = contarMarcadoresDeNivel(veredito)
+  assert(c.bloqueia === 3, `esperava 3 bloqueia (2 em negrito + 1 solta), veio ${JSON.stringify(c)}`)
+  assert(c.corrige === 4, `esperava 4 corrige ("* **[corrige]**", "1. [corrige]", "2) **[corrige]**:" e o do texto todo em negrito), veio ${JSON.stringify(c)}`)
+  assert(c.nit === 2 && c.endurece === 1, `esperava nit 2 (marcador depois do trecho e [**nit**]) e endurece 1, veio ${JSON.stringify(c)}`)
+  assert(c.nota === 1, `só "Vi: …" é nota — as linhas de critério e o "Sem achados" em negrito não contam, veio ${JSON.stringify(c)}`)
+  const achados = extrairAchados(veredito, 0)
+  assert(achados.length === 11, `esperava 11 achados (3+4+2+1+1 nota), veio ${achados.length}`)
+  const primeiro = achados[0]
+  assert(primeiro.gravidade === 'bloqueia' && primeiro.arquivo === 'ClienteLegadoCtrle.php' && primeiro.linha === 116, `o primeiro bloqueia deveria trazer arquivo:linha, veio ${JSON.stringify(primeiro)}`)
+  assert(!achados.some((a) => /\[(bloqueia|corrige|nit|endurece)\]|\*\*\s*$/i.test(a.texto)), `o marcador e o ** solto saem do texto: ${JSON.stringify(achados.map((a) => a.texto))}`)
+  const depoisDoTrecho = achados.find((a) => a.texto.includes('Request.php:34'))
+  assert(depoisDoTrecho?.gravidade === 'nit' && depoisDoTrecho.arquivo === 'Request.php', `marcador depois do trecho curto: ${JSON.stringify(depoisDoTrecho)}`)
+})
+
+await verificar('(1i) marcador citado no meio da prosa não vira nível; critério sem marcador não vira nota', () => {
+  const longo = `- ${'x'.repeat(130)} aqui o revisor cita o [bloqueia] como palavra, não como nível`
+  assert(contarMarcadoresDeNivel(longo).bloqueia === 0 && contarMarcadoresDeNivel(longo).nota === 1, `marcador depois de ${'x'.repeat(130).length}+ caracteres é prosa: ${JSON.stringify(contarMarcadoresDeNivel(longo))}`)
+  const c = contarMarcadoresDeNivel('- C2: ATENDIDO — ok\n- **C3 ATENDIDO** — ok\n- 3 critérios atendidos no total')
+  assert(c.nota === 1, `só a frase sem formato de critério é nota, veio ${JSON.stringify(c)}`)
+  const velho = contarMarcadoresDeNivel('- [bloqueia] a.ts:1 x\n- [corrige] b.ts:2 y\n- [nit] c.ts:3 z')
+  assert(velho.bloqueia === 1 && velho.corrige === 1 && velho.nit === 1 && velho.nota === 0, `o formato de sempre continua igual, veio ${JSON.stringify(velho)}`)
+})
+
 // --- (2) arquivosTocadosEntreSnapshots — pura ---
 
 // Cada BLOCO termina com "\n" (o último elemento vazio do array garante

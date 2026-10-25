@@ -471,6 +471,22 @@ export type Atividade = {
   custoAoVivoUsd?: number
   custoAoVivoEm?: string
   /**
+   * Decisão do Jean (2026-10-25) — o PLANO ESTOURADO PARA E PERGUNTA (ver `acrescentarFases`). Antes a própria
+   * Arquiteta preenchia a "releitura do plano" e seguia: na atividade de US$ 107 ela se autoaprovou 8 vezes. Agora quem
+   * decide é ele, e a decisão fica aqui, no arquivo — não na palavra da Arquiteta.
+   */
+  checkpointFases?: {
+    /**
+     * Quantas fases acrescentadas (sem contar `documentacao` nem `so_comentario`, que existem DEPOIS do review final)
+     * valem sem perguntar. Nasce ausente (= as fases aprovadas) e sobe a cada "Continuar" do Jean.
+     */
+    limite: number
+    /** A pergunta que a Arquiteta ainda deve fazer: o acréscimo foi barrado e espera a resposta dele. */
+    pendente?: { aprovadas: number; acrescentadas: number; precisa: number; em: string }
+    /** A última resposta que NÃO foi "Continuar": enquanto vale, `acrescentar_fase` recusa sem perguntar de novo. */
+    decisao?: 'parar' | 'replanejar'
+  }
+  /**
    * G.25 §8 alavanca 1 (docs/G25-LENTIDAO-DA-ARQUITETA.md §3, item 7 da
    * metodologia): quando a seção "História da atividade" foi registrada — a
    * história agora é escrita UMA vez, no fim, e `registrar` recusa uma
@@ -900,6 +916,59 @@ export function contarAncestrais(
     proximo = origemDe(proximo)
   }
   return total
+}
+
+/**
+ * Decisão do Jean (2026-10-25) — o PLANO ESTOURADO PARA E PERGUNTA. A pergunta tem texto e opções FIXOS: quem as
+ * monta é o código, não a Arquiteta (`perguntar_ao_jean` troca o que ela mandar por isto quando o checkpoint está
+ * armado), para a decisão chegar ao Jean sempre do mesmo jeito e a resposta ser lida sem adivinhar. Os rótulos são
+ * o que o botão devolve — a resposta começa por eles (ver `respostaDoCheckpointDeFases`).
+ */
+export const COMECO_PERGUNTA_CHECKPOINT_FASES = 'O plano aprovado tinha '
+export const OPCOES_CHECKPOINT_FASES: ReadonlyArray<{ rotulo: string; porque: string }> = [
+  { rotulo: 'Continuar', porque: 'Acrescenta esta fase e libera mais algumas, do tamanho do plano que você aprovou, antes de eu perguntar de novo.' },
+  { rotulo: 'Parar aqui', porque: 'Não acrescenta nada: o que falta vira uma atividade registrada para depois, e esta segue para fechar o que já está feito.' },
+  { rotulo: 'Replanejar', porque: 'O rumo mudou: não acrescenta nada, e o plano novo nasce como atividade própria, com o seu ok.' }
+]
+export function perguntaDoCheckpointDeFases(aprovadas: number, acrescentadas: number): string {
+  return `${COMECO_PERGUNTA_CHECKPOINT_FASES}${aprovadas} fase${aprovadas === 1 ? '' : 's'}; já ${acrescentadas === 1 ? 'foi acrescentada 1' : `foram acrescentadas ${acrescentadas}`}. Continuar com esta fase, parar aqui (registrar o resto para depois) ou replanejar?`
+}
+/** A pergunta é a do checkpoint? Pelo começo do texto fixo, sem acento nem caixa (a Arquiteta pode digitá-la torta). */
+export function ehPerguntaDoCheckpointDeFases(pergunta: string): boolean {
+  return semAcento(pergunta).startsWith(semAcento(COMECO_PERGUNTA_CHECKPOINT_FASES))
+}
+/**
+ * O que o Jean respondeu. O botão devolve "Continuar — porque…", "Parar aqui — …" ou "Replanejar — …"; texto livre
+ * também vale quando COMEÇA por uma dessas palavras. Qualquer outra coisa é `null`: não se adivinha uma decisão que
+ * muda o rumo da atividade.
+ */
+export function respostaDoCheckpointDeFases(resposta: string): 'continuar' | 'parar' | 'replanejar' | null {
+  const t = semAcento(resposta).replace(/^[\s"'*_>-]+/, '')
+  if (/^(continu|siga|segue|pode (seguir|continuar)|sim\b)/.test(t)) return 'continuar'
+  if (/^(par(ar|e|a)\b|chega|encerr)/.test(t)) return 'parar'
+  if (/^replanej/.test(t)) return 'replanejar'
+  return null
+}
+function semAcento(t: string): string {
+  return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+}
+/** O que `acrescentar_fase` devolve na PRIMEIRA vez que o plano passa do limite: nada foi acrescentado, falta a pergunta. */
+function instrucaoDoCheckpointDeFases(aprovadas: number, acrescentadas: number): string {
+  return (
+    `checkpoint de replanejamento: o Jean aprovou ${aprovadas} fase(s), já foram acrescentadas ${acrescentadas} e esta chamada passaria do limite — ` +
+    `NADA foi acrescentado. Quem decide se o plano continua crescendo é ele, não você.\n\n` +
+    `Faça UMA perguntar_ao_jean agora, com este texto (a plataforma monta as opções "Continuar" / "Parar aqui" / "Replanejar"):\n\n` +
+    `${perguntaDoCheckpointDeFases(aprovadas, acrescentadas)}\n\n` +
+    `Se ele responder "Continuar", o limite sobe e você chama acrescentar_fase de novo, com os mesmos argumentos. Se responder "Parar aqui" ou "Replanejar", não acrescente: o resto vira atividade registrada.`
+  )
+}
+/** O que `acrescentar_fase` devolve depois de o Jean ter dito para parar ou replanejar. Não pergunta de novo. */
+function mensagemDaDecisaoDoCheckpoint(decisao: 'parar' | 'replanejar'): string {
+  const base =
+    decisao === 'parar'
+      ? 'O Jean mandou PARAR AQUI no checkpoint do plano: não acrescente esta fase. Registre o que falta com registrar_sub_atividade (uma só, com a lista inteira, vinculada a esta) e siga para fechar o que já está feito (review final, documentar, concluir).'
+      : 'O Jean mandou REPLANEJAR no checkpoint do plano: não acrescente esta fase. Registre o plano novo como atividade (registrar_sub_atividade, com o objetivo e as fases que você acrescentaria) e conclua o que já está pronto — ou cancele esta atividade, dizendo o porquê, se o que foi feito não serve mais. O plano novo passa pelo gate dele na atividade nova.'
+  return `${base}\n\nNão pergunte de novo: ele já respondeu. Se ele mudar de ideia na conversa, refaça a pergunta do checkpoint (o mesmo texto fixo) para registrar a nova decisão.`
 }
 
 /**
@@ -1957,22 +2026,25 @@ export class AtividadeService {
    * controle contínuo, não aprovação cerimonial — e o Jean já disse que não quer
    * fadiga de aprovação.
    *
-   * Por isso a trava é DELA com ela mesma, não dela com ele: **nada aqui para o
-   * Jean, nada aqui pergunta nada a ninguém.** Quando o acrescentado passa do
-   * aprovado — o plano dobrou de tamanho —, o próximo acréscimo só entra
-   * acompanhado de uma `revisao` em que ela declara se o objetivo da SPEC ainda
-   * se sustenta. Preencheu, passa; e o que ela declarou vai para o `PLAN.md`
-   * como o `motivo` já vai, para o decaimento ficar legível de fora.
-   *
-   * Isto não é burocracia: é a arquiteta obrigada a reler o próprio plano
-   * exatamente uma vez, no ponto em que ele deixou de ser o plano aprovado.
+   * **MUDANÇA (decisão do Jean, 2026-10-25): o plano estourado PARA E PERGUNTA.**
+   * A primeira versão deste checkpoint era "dela com ela mesma" — a Arquiteta
+   * preenchia uma `revisao` e seguia. Na atividade de US$ 107 a releitura
+   * apareceu 8 vezes e as 8 foram autoaprovadas ("o objetivo continua o mesmo"):
+   * uma trava que quem é travado destrava sozinho não trava. Agora, na PRIMEIRA vez
+   * que as fases acrescentadas passam do limite (começa nas fases aprovadas), esta
+   * função NÃO acrescenta: devolve a instrução de fazer UMA `perguntar_ao_jean` com
+   * o texto fixo (`perguntaDoCheckpointDeFases`) e as três opções. A resposta é
+   * lida por código (`registrarRespostaDoCheckpointDeFases`): "Continuar" sobe o
+   * limite em mais tantas fases quantas o plano tinha e o `acrescentar_fase`
+   * volta a aceitar; ao estourar de novo, pergunta de novo. "Parar aqui" e
+   * "Replanejar" fecham a porta. Fase de documentação e `so_comentario` não
+   * contam — elas só existem depois do review final, e recusá-las deixaria o
+   * achado do review sem como ser corrigido.
    */
   acrescentarFases(
     fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente' }>,
     motivo: string,
-    depoisDa?: number,
-    /** A releitura do plano, exigida só quando o acrescentado passa do aprovado — ver acima. */
-    revisao?: string
+    depoisDa?: number
   ): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
@@ -1987,26 +2059,6 @@ export class AtividadeService {
       }
     }
     if (fases.length === 0) return { ok: false, mensagem: 'nada para acrescentar' }
-
-    // O checkpoint (ver o cabeçalho): a conta usa a marca `acrescentadaEm`, que
-    // já existe e é a única que distingue fase do plano aprovado de fase que
-    // nasceu depois. Contando as que ESTA chamada criaria, de propósito: a
-    // decisão precisa ser tomada antes de o plano crescer, não depois.
-    const aprovadas = a.fases.filter((f) => !f.acrescentadaEm).length
-    const acrescentadas = a.fases.length - aprovadas + fases.length
-    const declarada = (revisao ?? '').trim()
-    if (acrescentadas > aprovadas && !declarada) {
-      return {
-        ok: false,
-        mensagem:
-          `checkpoint de replanejamento: o Jean aprovou ${aprovadas} fase(s), e com esta(s) o plano passa a ter ${acrescentadas} acrescentada(s) depois do gate — ` +
-          `mais coisa nasceu no meio do que ele viu. Não é recusa: é a única vez em que você relê o próprio plano.\n\n` +
-          `Chame acrescentar_fase de novo com o campo "revisao" preenchido, dizendo qual dos dois é o caso:\n` +
-          `  (a) o objetivo da SPEC AINDA SE SUSTENTA — o que apareceu é caminho para o mesmo alvo, e a atividade fecha entregando o que ele aprovou; ou\n` +
-          `  (b) o que apareceu MUDOU O ALVO — e aí diga o que mudou, porque continuar acrescentando fase seria entregar outra coisa com o nome da aprovada (o caminho então é perguntar_ao_jean ou registrar_sub_atividade, não crescer mais este plano).\n\n` +
-          `A revisão vai para o PLAN.md em seção própria. Responder honestamente (a) custa duas linhas e o acréscimo passa.`
-      }
-    }
 
     for (const [i, f] of fases.entries()) {
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase acrescentada ${i + 1}`, f.documentacao === true)
@@ -2072,6 +2124,22 @@ export class AtividadeService {
       }
     }
 
+    // O checkpoint (ver o cabeçalho), DEPOIS das outras travas: não vale incomodar o Jean por um acréscimo que
+    // seria recusado por outro motivo. A conta usa a marca `acrescentadaEm`, a única que distingue a fase do plano
+    // aprovado da que nasceu depois, e inclui as fases que ESTA chamada criaria: a decisão é antes de o plano crescer.
+    const contaNoLimite = (f: { documentacao?: boolean; so_comentario?: boolean }): boolean => f.documentacao !== true && f.so_comentario !== true
+    const aprovadas = a.fases.filter((f) => !f.acrescentadaEm).length
+    const jaAcrescentadas = a.fases.filter((f) => f.acrescentadaEm && contaNoLimite(f)).length
+    const precisa = jaAcrescentadas + fases.filter(contaNoLimite).length
+    const limite = a.checkpointFases?.limite ?? aprovadas
+    if (precisa > jaAcrescentadas && precisa > limite) {
+      const decisao = a.checkpointFases?.decisao
+      if (decisao) return { ok: false, mensagem: mensagemDaDecisaoDoCheckpoint(decisao) }
+      a.checkpointFases = { ...a.checkpointFases, limite, pendente: { aprovadas, acrescentadas: jaAcrescentadas, precisa, em: new Date().toISOString() } }
+      this.salvar(a)
+      return { ok: false, mensagem: instrucaoDoCheckpointDeFases(aprovadas, jaAcrescentadas) }
+    }
+
     const agoraIso = new Date().toISOString()
     const novas: Fase[] = fases.map((f) => ({
       numero: ++proximo,
@@ -2091,6 +2159,7 @@ export class AtividadeService {
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
+    if (a.checkpointFases?.pendente) delete a.checkpointFases.pendente // o acréscimo coube no limite: a pergunta armada ficou velha
     this.salvar(a)
     this.avisar(a)
 
@@ -2103,17 +2172,10 @@ export class AtividadeService {
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois
     // vê o plano original, o que apareceu no meio e POR QUE isso é o mesmo
     // objetivo — o critério da §6.4 fica escrito, não implícito.
-    // A revisão vai em SEÇÃO PRÓPRIA, e não embutida no motivo: o motivo
-    // responde "por que esta fase é o mesmo objetivo"; a revisão responde "o
-    // objetivo ainda é o mesmo". São perguntas diferentes, e quem abrir o
-    // PLAN.md daqui a meses procura a segunda para saber onde o plano começou a
-    // decair — enterrada dentro do motivo de uma fase, ela não é achável.
-    const secaoRevisao = declarada
-      ? `\n### Checkpoint de replanejamento — o plano acrescentado passou o aprovado (${aprovadas} aprovadas, ${acrescentadas} acrescentadas)\n\n${declarada}\n`
-      : ''
+    // A decisão do Jean no checkpoint (quando houve) já foi apendada aqui no momento da resposta, em seção própria.
     this.apendar(
       a,
-      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n${secaoRevisao}\n${lista}\n\n**O plano agora** (na ordem de execução; os números são identidade, não posição — a instrução de cada fase está na seção em que ela entrou):\n\n${this.checklistCurto(a)}\n`,
+      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n\n${lista}\n\n**O plano agora** (na ordem de execução; os números são identidade, não posição — a instrução de cada fase está na seção em que ela entrou):\n\n${this.checklistCurto(a)}\n`,
       ARQUIVO_PLANO
     )
     const numeros = novas.map((f) => f.numero).join(', ')
@@ -2129,11 +2191,54 @@ export class AtividadeService {
       ok: true,
       mensagem:
         `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. A atividade segue em "executando".` +
-        (declarada
-          ? `\n\nA revisão do plano foi gravada no ${ARQUIVO_PLANO} (${aprovadas} fase(s) aprovadas, ${acrescentadas} acrescentadas depois do gate).`
-          : '') +
         avisoCriterios
     }
+  }
+
+  /**
+   * A pergunta fixa do checkpoint, se a atividade está nele — o acréscimo foi barrado e espera a resposta, ou o Jean
+   * já respondeu "parar"/"replanejar" e a Arquiteta reabre a questão porque ELE pediu na conversa. `null`: não há
+   * checkpoint armado, e a pergunta que a Arquiteta mandou é só uma pergunta.
+   */
+  perguntaDoCheckpointDeFasesAtual(): string | null {
+    const a = this.obterAtiva()
+    const cp = a?.checkpointFases
+    if (!a || !cp || (!cp.pendente && !cp.decisao)) return null
+    const aprovadas = cp.pendente?.aprovadas ?? a.fases.filter((f) => !f.acrescentadaEm).length
+    const acrescentadas = cp.pendente?.acrescentadas ?? a.fases.filter((f) => f.acrescentadaEm && f.documentacao !== true && f.so_comentario !== true).length
+    return perguntaDoCheckpointDeFases(aprovadas, acrescentadas)
+  }
+
+  /**
+   * A resposta do Jean ao checkpoint vira estado no `atividade.json` — a Arquiteta não decide por ele.
+   *  - "Continuar": o limite sobe em mais tantas fases quantas o plano aprovado tinha (e, no mínimo, o que esta chamada
+   *    barrada precisava), e a decisão anterior de parar cai: ele mudou de ideia.
+   *  - "Parar aqui" / "Replanejar": o limite não muda e `acrescentar_fase` passa a recusar sem perguntar de novo.
+   *  - Qualquer outra coisa: nada muda (`null`); a pergunta continua armada.
+   * A decisão vai para o PLAN.md, em seção própria, para quem ler o plano ver onde ele estourou e o que o Jean disse.
+   */
+  registrarRespostaDoCheckpointDeFases(texto: string): { resposta: 'continuar' | 'parar' | 'replanejar'; limite: number } | null {
+    const a = this.obterAtiva()
+    const cp = a?.checkpointFases
+    if (!a || !cp || (!cp.pendente && !cp.decisao)) return null
+    const resposta = respostaDoCheckpointDeFases(texto)
+    if (!resposta) return null
+    const aprovadas = cp.pendente?.aprovadas ?? a.fases.filter((f) => !f.acrescentadaEm).length
+    let limite = cp.limite
+    if (resposta === 'continuar') {
+      limite = Math.max(cp.limite + Math.max(aprovadas, 1), cp.pendente?.precisa ?? 0)
+      a.checkpointFases = { limite }
+    } else {
+      a.checkpointFases = { limite: cp.limite, decisao: resposta }
+    }
+    this.salvar(a)
+    const dito = resposta === 'continuar' ? `Continuar (limite de fases acrescentadas: ${limite})` : resposta === 'parar' ? 'Parar aqui' : 'Replanejar'
+    this.apendar(
+      a,
+      `\n### Checkpoint de replanejamento (${horaAgora()}) — o plano acrescentado passou o aprovado (${aprovadas} aprovadas, ${cp.pendente?.acrescentadas ?? '?'} acrescentadas)\n\nO Jean respondeu: **${dito}**.\n`,
+      ARQUIVO_PLANO
+    )
+    return { resposta, limite }
   }
 
   /**

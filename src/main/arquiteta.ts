@@ -19,12 +19,16 @@ import {
   TIPOS_ATIVIDADE,
   PORTES_ATIVIDADE,
   gateUnico,
+  ehPerguntaDoCheckpointDeFases,
+  OPCOES_CHECKPOINT_FASES,
   type Atividade,
   type Criterio,
   type Fase,
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes } from './ambientes'
+import { prepararEnvDeTesteDosClones } from './envDeTeste'
+import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, lerConfigPreview, subirPreview, varrerPreviews } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
@@ -209,7 +213,7 @@ function arquivosCitados(instrucao: string): string[] {
  * precisar montar um objeto completo — é o único campo que a régua lê.
  */
 export function modeloSugeridoParaFase(
-  fase: { instrucao: string },
+  fase: { instrucao: string; exigeRodarTeste?: boolean },
   tentativa: number
 ): { modelo: ModeloDeFase; motivo: string } {
   const arquivos = arquivosCitados(fase.instrucao)
@@ -217,7 +221,12 @@ export function modeloSugeridoParaFase(
 
   let base: ModeloDeFase
   let motivoBase: string
-  if (curtaEUmArquivo) {
+  if (curtaEUmArquivo && fase.exigeRodarTeste) {
+    // Decisão do Jean (2026-10-25): uma fase de teste foi dada ao Haiku e ele não rodou o teste. Fase que exige RODAR um
+    // comando (o teste da fase, nas de código) nunca vai para Haiku, por mais curta que seja a instrução.
+    base = MODELO_PADRAO
+    motivoBase = 'sugerido (padrão: a fase tem teste a rodar e Haiku não roda o teste — curta e de um arquivo iria para Haiku, não vai)'
+  } else if (curtaEUmArquivo) {
     base = 'claude-haiku-4-5'
     motivoBase = 'sugerido (instrução com menos de 400 caracteres e um único arquivo)'
   } else {
@@ -245,9 +254,11 @@ export function modeloSugeridoParaFase(
 export function resolverModeloDaFase(
   instrucao: string,
   tentativa: number,
-  pedido: string | undefined
+  pedido: string | undefined,
+  /** A fase exige rodar comando de teste (`faseExigeRodarTeste`): nunca Haiku, nem pedido pela Arquiteta. */
+  exigeRodarTeste = false
 ): { modelo: ModeloDeFase; motivo: string; aviso: string } {
-  const sugestao = modeloSugeridoParaFase({ instrucao }, tentativa)
+  const sugestao = modeloSugeridoParaFase({ instrucao, exigeRodarTeste }, tentativa)
   if (!pedido) return { ...sugestao, aviso: '' }
   const indicePedido = MODELOS.indexOf(pedido as ModeloDeFase)
   const indiceSugerido = MODELOS.indexOf(sugestao.modelo)
@@ -258,10 +269,22 @@ export function resolverModeloDaFase(
       aviso: ''
     }
   }
+  // Haiku pedido para fase com teste a rodar: o porquê vai no motivo gravado na fase e no aviso à Arquiteta.
+  const porTeste = exigeRodarTeste && pedido === 'claude-haiku-4-5'
   return {
     ...sugestao,
-    aviso: `\n\n[Você pediu o modelo "${pedido}" para esta fase, mas a régua mecânica sugere "${sugestao.modelo}" — descer do sugerido não é permitido (item 8 da metodologia, G.28 §3 E9); mantive "${sugestao.modelo}".]`
+    motivo: porTeste ? `${sugestao.motivo}; haiku pedido e ignorado: a fase tem teste a rodar e Haiku não roda o teste` : sugestao.motivo,
+    aviso: `\n\n[Você pediu o modelo "${pedido}" para esta fase, mas a régua mecânica sugere "${sugestao.modelo}" — descer do sugerido não é permitido (item 8 da metodologia, G.28 §3 E9); mantive "${sugestao.modelo}".${porTeste ? ' Esta fase tem teste a rodar, e Haiku não roda o teste (uma fase de teste dada a ele voltou sem o teste rodado).' : ''}]`
   }
+}
+
+/**
+ * A fase exige RODAR um comando para ser julgada? Todas as de código com `teste` preenchido (o campo `teste` é o que o
+ * executor roda antes de entregar e a plataforma roda ao fim). Fase de documentação não entra: o teste dela é ler o texto,
+ * e Haiku continua servindo a ela (curta, um arquivo).
+ */
+export function faseExigeRodarTeste(fase: { teste?: string; documentacao?: boolean }): boolean {
+  return !fase.documentacao && !!fase.teste?.trim()
 }
 
 /**
@@ -747,6 +770,15 @@ export type OpcoesArquiteta = {
    */
   custoDaConducaoUsd?: () => number
   /**
+   * Decisão do Jean (2026-10-25): a condução é do que a atividade gastou, não da sessão. O processo da
+   * Arquiteta vive por várias atividades seguidas (em 24/10 a condução gravada subiu 4,6 → 7,1 → 10,1 → 13,2 →
+   * 16,6 → 17,7 porque cada atividade levava o ACUMULADO do processo). `custoDaConducaoUsd` já devolve só o que
+   * foi gasto desde o último fechamento; esta função é chamada quando uma atividade FECHA (concluir/cancelar
+   * deu certo) para a ponte zerar a conta e a próxima atividade começar do zero. Opcional como o resto: ponte
+   * antiga não passa e o número volta a ser o do processo inteiro.
+   */
+  fecharContaDaConducao?: () => void
+  /**
    * O contexto desta sessão foi compactado e RESUMIU TUDO — item 3 do pedido
    * de 2026-09-10 (docs/PONTOS-FRACOS-ARQUITETA.md item 19).
    *
@@ -1028,6 +1060,8 @@ function rodarExecutor(
     limiteDeFerramentas?: number
     /** Cada evento do executor, antes de ir ao JSONL — o rastro cru do observador. */
     aoEvento?: (msg: Record<string, unknown>) => void
+    /** 2026-10-25: onde a PONTE guarda a saída dos testes e de que imagens docker ela limpa os contêineres ao fim (ponte/provas-e-conteineres.mjs). */
+    provas?: ProvasDaSessao
   } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
@@ -1217,6 +1251,7 @@ function rodarExecutor(
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
+        ...(extra.provas ? { provas: extra.provas } : {}),
         ...(extra.observador ? { papel: 'observador' } : {}),
         ...(extra.raizesExtras?.length ? { raizesExtras: extra.raizesExtras } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
@@ -2726,11 +2761,40 @@ export type AchadoDeFundo = {
  * "- ": nada disso é achado, então nem chega a passar por
  * `classificarGravidadeAchado` — `extrairAchados`, abaixo, descarta ANTES.
  */
-const RE_SEM_ACHADOS = /^(sem achados?|nenhum achado)\b/i
+const RE_SEM_ACHADOS = /^[*_`\s]*(sem achados?|nenhum achado)\b/i
 
 /**
- * G.27 §3 — lê o marcador `[bloqueia]`/`[corrige]`/`[nit]` no INÍCIO de um
- * achado (o contrato pede que cada linha comece assim) e devolve a
+ * Decisão do Jean (2026-10-25), o contador do review final: o formato que o contrato pede é `- [bloqueia] texto`,
+ * mas o revisor escreve do jeito dele. No review final de 22/10 do REIN as linhas vieram `- **[bloqueia]** \`arq:12\` — …`
+ * (marcador em negrito), `extrairAchados`/`contarMarcadoresDeNivel` só viam `[bloqueia]` COLADO ao começo da linha,
+ * e o evento `review-veredito` saiu com bloqueia: 0 e 19 notas — quando a Arquiteta levou 2 bloqueios ao Jean (as 19
+ * eram os 9 achados + as 10 linhas de critério). Agora o marcador vale em qualquer destas formas: `**[bloqueia]**`,
+ * `[**bloqueia**]`, `__[bloqueia]__`, `` `[bloqueia]` ``, `[bloqueia]:`, depois do bullet (`-`, `*`, `•`, `1.`, `1)`)
+ * ou depois de um trecho de texto curto (`` `a.php:3` — [bloqueia] … ``).
+ */
+const RE_MARCADOR_DE_NIVEL = /(?:\*{1,2}|_{1,2}|`)?\[\s*(?:\*{1,2}|_{1,2})?(bloqueia|corrige|endurece|nit)(?:\*{1,2}|_{1,2})?\s*\](?:\*{1,2}|_{1,2}|`)?\s*:?\s*/i
+/** Quantos caracteres do achado ainda contam como "começo": o marcador depois de um caminho curto vale, citado no meio da prosa não. */
+const ALCANCE_DO_MARCADOR = 100
+/** Bullet de lista markdown: `- `, `* `, `• `, `+ `, `– `, `1. `, `1) `, `(1) `. Exige espaço depois, para `**negrito**` não ser bullet. */
+const RE_BULLET_DE_ACHADO = /^(?:[-*•+–]\s+|\d{1,3}[.)]\s+|\(\d{1,3}\)\s+)/
+/** A linha de critério do review final (`- **C3 ATENDIDO** — …`): é o placar da SPEC, não achado nem nota. */
+const RE_LINHA_DE_CRITERIO = /^[*_`\s]*C\d+\b[^\n]{0,60}?\b(ATENDIDO|PARCIAL|N[ÃA]O\s+ATENDIDO|N[ÃA]O\s+VERIFICADO|FALHOU)\b/i
+
+/**
+ * O corpo de uma linha do veredito SE ela é um item de lista (ou uma linha solta que já começa pelo marcador), sem o
+ * bullet; `null` quando é prosa. Vazio (`''`) é bullet sem texto — quem chama pula, como sempre.
+ */
+function corpoDoItemDoVeredito(linhaCrua: string): string | null {
+  const linha = linhaCrua.trim()
+  const bullet = RE_BULLET_DE_ACHADO.exec(linha)
+  if (bullet) return linha.slice(bullet[0].length).trim()
+  const solto = RE_MARCADOR_DE_NIVEL.exec(linha)
+  return solto && solto.index === 0 ? linha : null
+}
+
+/**
+ * G.27 §3 — lê o marcador `[bloqueia]`/`[corrige]`/`[nit]` de um
+ * achado (o contrato pede que cada linha comece assim; ver `RE_MARCADOR_DE_NIVEL` para o que se tolera) e devolve a
  * gravidade mais o texto SEM o marcador. Sem marcador nenhum — veredito de
  * antes desta etapa, o revisor esqueceu, ou é só contexto/prosa que ele
  * escreveu como "- " por hábito (G.25 §13, achado 2: "Vi: …", "a ordem
@@ -2744,12 +2808,12 @@ const RE_SEM_ACHADOS = /^(sem achados?|nenhum achado)\b/i
  * trata `nota` à parte, sem levar à Arquiteta).
  */
 function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAchado; corpo: string } {
-  const marcador = /^\[(bloqueia|corrige|endurece|nit)\]\s*/i.exec(corpo)
-  if (marcador) {
-    return {
-      gravidade: marcador[1].toLowerCase() as GravidadeDeAchado,
-      corpo: corpo.slice(marcador[0].length).trim()
-    }
+  const marcador = RE_MARCADOR_DE_NIVEL.exec(corpo)
+  if (marcador && marcador.index <= ALCANCE_DO_MARCADOR) {
+    let sem = `${corpo.slice(0, marcador.index)}${corpo.slice(marcador.index + marcador[0].length)}`.trim()
+    // `**[bloqueia] texto**` (negrito aberto no marcador e fechado no fim): sobraria um `**` solto.
+    if ((sem.match(/\*\*/g) ?? []).length % 2 === 1) sem = sem.replace(/\s*\*\*\s*$/, '').replace(/^\*\*\s*/, '')
+    return { gravidade: marcador[1].toLowerCase() as GravidadeDeAchado, corpo: sem }
   }
   const graveNoTextoAntigo = /\b(cr[ií]tico|bloqueante|grave|alta)\b/i.test(corpo)
   return { gravidade: graveNoTextoAntigo ? 'bloqueia' : 'nota', corpo }
@@ -2777,13 +2841,13 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
   // acabou de ser descartado — como se fosse achado de novo).
   let houveLinhaDeLista = false
   for (const linhaCrua of veredito.split('\n')) {
-    const linha = linhaCrua.trim()
-    if (!linha.startsWith('- ')) continue
+    const bruto = corpoDoItemDoVeredito(linhaCrua)
+    if (bruto === null) continue
     houveLinhaDeLista = true
-    const bruto = linha.slice(2).trim()
     if (!bruto) continue
     const { gravidade, corpo } = classificarGravidadeAchado(bruto)
     if (RE_SEM_ACHADOS.test(corpo)) continue
+    if (gravidade === 'nota' && RE_LINHA_DE_CRITERIO.test(corpo)) continue
     const m = reArquivoLinha.exec(corpo)
     achados.push({
       fase,
@@ -2825,12 +2889,11 @@ export function contarMarcadoresDeNivel(
   // um evento antigo sem a chave continua valendo zero e um evento novo não quebra quem só conhece as outras.
   const contagem = { bloqueia: 0, corrige: 0, endurece: 0, nit: 0, nota: 0 }
   for (const linhaCrua of veredito.split('\n')) {
-    const linha = linhaCrua.trim()
-    if (!linha.startsWith('- ')) continue
-    const bruto = linha.slice(2).trim()
+    const bruto = corpoDoItemDoVeredito(linhaCrua)
     if (!bruto) continue
     const { gravidade, corpo } = classificarGravidadeAchado(bruto)
     if (RE_SEM_ACHADOS.test(corpo)) continue
+    if (gravidade === 'nota' && RE_LINHA_DE_CRITERIO.test(corpo)) continue
     contagem[gravidade]++
   }
   return contagem
@@ -3735,7 +3798,11 @@ function avisoDoPartirDeSugerido(opts: OpcoesArquiteta, a: Atividade): string {
 /** O bloco que `iniciar_atividade` e `assumir_atividade` acrescentam ao resultado: vazio quando todos os clones já estavam em dia. */
 function blocoDosClonesAtualizados(opts: OpcoesArquiteta, a: Atividade | undefined): string {
   if (!a) return ''
-  const linhas = atualizarClonesDoProjeto(opts, a)
+  // 2026-10-25: com os clones já em dia, a plataforma gera o `.env` de teste de quem declara `envDeTeste` (src/main/envDeTeste.ts).
+  const linhas = [
+    ...atualizarClonesDoProjeto(opts, a),
+    ...prepararEnvDeTesteDosClones(ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []) : [{ nome: 'projeto', pasta: opts.projeto.pasta }], a.ambiente)
+  ]
   if (!linhas.length) return ''
   opts.emitir({ event: 'clones-atualizados', linhas })
   return `\n\n**Clones do projeto, atualizados antes do discovery:**\n${linhas.map((l) => `- ${l}`).join('\n')}`
@@ -4962,7 +5029,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'acrescentar_fase',
-        'ACRESCENTA fase(s) a um plano JÁ APROVADO, sem tocar no que já rodou — use quando o teste de uma fase revelar trabalho que serve ao MESMO objetivo desta atividade (docs/G8 §6.4). Não substitui nada: as fases concluídas mantêm número, nome, estado e evidência, e nenhuma entrada aqui consegue apagá-las. Se o que apareceu serve a OUTRO objetivo, não force aqui — é registrar_sub_atividade. Para reescrever um plano que ainda não foi aprovado, é definir_fases. Mesma regra de "atende" de definir_fases (G.28 §3 E5): obrigatório quando a SPEC tem critérios numerados.',
+        'ACRESCENTA fase(s) a um plano JÁ APROVADO, sem tocar no que já rodou — use quando o teste de uma fase revelar trabalho que serve ao MESMO objetivo desta atividade (docs/G8 §6.4). Não substitui nada: as fases concluídas mantêm número, nome, estado e evidência, e nenhuma entrada aqui consegue apagá-las. Se o que apareceu serve a OUTRO objetivo, não force aqui — é registrar_sub_atividade. Para reescrever um plano que ainda não foi aprovado, é definir_fases. Mesma regra de "atende" de definir_fases (G.28 §3 E5): obrigatório quando a SPEC tem critérios numerados. LIMITE: quando as fases acrescentadas passam do número que o Jean aprovou, a ferramenta NÃO acrescenta — devolve o texto de UMA perguntar_ao_jean (continuar, parar aqui ou replanejar) e só volta a aceitar se ele responder "Continuar". Fase de documentação e de só-comentário não contam.',
         {
           // G.25 §12 item 3 — `instrucao`/`teste` (aninhados em `fases[]`) e
           // `motivo` sem `.min()`/`.max()` no schema (ver `validarTetos`); o
@@ -5011,15 +5078,9 @@ export function criarFerramentasArquiteta(
             .optional()
             .describe(
               'Número da fase depois da qual esta entra. Sem isto, entra no fim. Só é aceito se nada que já rodou vier adiante — a fase nova nunca se mete antes do que já aconteceu.'
-            ),
-          revisao: z
-            .string()
-            .optional()
-            .describe(
-              'Só quando a ferramenta pedir: a releitura do plano, exigida quando o total de fases acrescentadas depois do gate passa o número de fases que o Jean aprovou. Diga se o objetivo da SPEC ainda se sustenta (o que apareceu é caminho para o mesmo alvo) ou se o que apareceu mudou o alvo — e, se mudou, o que mudou. Vai para o PLAN.md em seção própria. Não preencha por precaução: a ferramenta avisa quando é a hora.'
             )
         },
-        async ({ fases, motivo, depois_da, revisao }) => {
+        async ({ fases, motivo, depois_da }) => {
           // Decisão do Jean (2026-10-22, ver `REVIEW_POR_FASE`): depois da fase de teste, achado não vira fase.
           // Exceção (2026-10-24): a etapa DOCUMENTAR vem DEPOIS do review final por desenho (item 5 da metodologia),
           // e a única forma de executá-la é uma fase de documentação — recusá-la deixava a Arquiteta sem como
@@ -5070,7 +5131,7 @@ export function criarFerramentasArquiteta(
             }
           )
           if (problemaMotivo) return erro(problemaMotivo)
-          const r = atividades.acrescentarFases(fases, motivo, depois_da, revisao)
+          const r = atividades.acrescentarFases(fases, motivo, depois_da)
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
@@ -5415,10 +5476,18 @@ export function criarFerramentasArquiteta(
             ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ pergunta, opcoes, recomendacao, fraseParaOJean }) => {
+        async ({ pergunta: perguntaDita, opcoes: opcoesDitas, recomendacao: recomendacaoDita, fraseParaOJean }) => {
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
+          // Decisão do Jean (2026-10-25), o plano estourado para e pergunta: com o checkpoint armado (o
+          // `acrescentar_fase` barrou o acréscimo) a pergunta que começa com o texto fixo sai EXATAMENTE como o código
+          // a monta — texto com os números do plano e as três opções —, não como a Arquiteta a digitou. A resposta
+          // vira estado no atividade.json (`registrarRespostaDoCheckpointDeFases`); ela não decide por ele.
+          const textoDoCheckpoint = ehPerguntaDoCheckpointDeFases(perguntaDita) ? atividades.perguntaDoCheckpointDeFasesAtual() : null
+          const pergunta = textoDoCheckpoint ?? perguntaDita
+          const opcoes = textoDoCheckpoint ? OPCOES_CHECKPOINT_FASES.map((o) => ({ ...o })) : opcoesDitas
+          const recomendacao = textoDoCheckpoint ? undefined : recomendacaoDita
           const problemaPergunta = validarTetos(
             { pergunta },
             { pergunta: [10, Infinity, 'curta demais — dê o contexto mínimo para ele responder sem abrir nada.'] }
@@ -5456,7 +5525,8 @@ export function criarFerramentasArquiteta(
           // processo): sobrevive a uma reconexão no meio dela.
           const atividadeAtiva = atividades.obterAtiva()
           const respondidas = atividadeAtiva?.perguntasRespondidas ?? []
-          const repetida = perguntaRepetida(pergunta, respondidas)
+          // A pergunta do checkpoint é de ESTADO (o plano estourou de novo), não a mesma dúvida de antes: fora disto.
+          const repetida = textoDoCheckpoint ? null : perguntaRepetida(pergunta, respondidas)
           if (repetida) {
             return erro(`você já tem a resposta: ${repetida.resposta}`)
           }
@@ -5469,6 +5539,13 @@ export function criarFerramentasArquiteta(
           })
           // Numa fase de ambiente em curso, o que o Jean viu (a prova no navegador) é a evidência da fase.
           if (atividades.obterAtiva()?.fases.some((f) => f.estado === 'em-curso' && f.tipo === 'ambiente')) atividades.registrarObservacao()
+          if (textoDoCheckpoint) {
+            const decisao = atividades.registrarRespostaDoCheckpointDeFases(resposta.texto)
+            const o = `O Jean respondeu:\n\n${resposta.texto}`
+            if (decisao?.resposta === 'continuar') return texto(`${o}\n\nRegistrado: o limite de fases acrescentadas subiu para ${decisao.limite}. Chame acrescentar_fase de novo, com os mesmos argumentos.`)
+            if (decisao) return texto(`${o}\n\nRegistrado: ${decisao.resposta === 'parar' ? 'parar aqui' : 'replanejar'}. NÃO acrescente a fase. ${decisao.resposta === 'parar' ? 'Registre o que falta com registrar_sub_atividade (uma só, com a lista inteira, vinculada a esta) e siga para fechar o que já está feito.' : 'Registre o plano novo como atividade (registrar_sub_atividade) e conclua o que já está pronto — ou cancele esta, dizendo o porquê.'}`)
+            return texto(`${o}\n\nEsta resposta não é "Continuar", "Parar aqui" nem "Replanejar", então nada mudou no plano e o limite segue o mesmo. Se ela deixa claro o que ele quer, aja por ela (parar e registrar o resto, ou replanejar); para continuar acrescentando, ele precisa responder "Continuar" — refaça a pergunta do checkpoint se for o caso.`)
+          }
           if (atividadeAtiva) {
             atividades.registrarPerguntaRespondida(
               normalizar(pergunta).slice(0, 120),
@@ -5528,7 +5605,7 @@ export function criarFerramentasArquiteta(
           }
 
           const instrucaoFinal = instrucao ?? check.fase.instrucao
-          const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo)
+          const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo, faseExigeRodarTeste(check.fase))
           const modeloEfetivo = resolvido.modelo
 
           // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
@@ -5580,7 +5657,18 @@ export function criarFerramentasArquiteta(
               // duas fases simultâneas. Mas quem lê o JSONL depois precisa
               // parear início e fim de fase para saber quanto cada uma durou, e
               // com metade dos caminhos etiquetados seriam dois parsers.
-              { fase: numero, ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}), ...(check.fase.documentacao ? { liberarIA: true } : {}) },
+              {
+                fase: numero,
+                ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}),
+                ...(check.fase.documentacao ? { liberarIA: true } : {}),
+                // 2026-10-25: a ponte guarda a saída do teste/verificação declarado em `provas/` e limpa os contêineres dele ao fim.
+                provas: provasDaSessao({
+                  pastaDaAtividade: check.atividade.pasta,
+                  papel: 'executor',
+                  rotulo: rotuloDaFase(numero),
+                  comandos: comandosDoRevisor(comandosDeTesteDaAtividade(opts, atividades, pastaDaFase), comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao'))
+                })
+              },
               repoDaFase ? baseDoRepositorio(check.atividade, repoDaFase) : branchBaseDaAtividade(opts, check.atividade)
             )
             atividades.somarCusto(r.custoUsd)
@@ -5752,7 +5840,7 @@ export function criarFerramentasArquiteta(
           // pode ter uma instrução bem diferente das outras (uma fase de
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
-          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo))
+          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo, faseExigeRodarTeste(p.fase)))
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) =>
               rodarExecutor(
@@ -6432,6 +6520,10 @@ ${saida.value.resultado}`
                     : comandosDeTesteDaAtividade(opts, atividades, opts.projeto.pasta, 'comandosDeVerificacao')
             const paragrafoDeVerificacoes = paragrafoDasVerificacoes(verificacoesPorRepo, comandosDeVerificacao)
             if (paragrafoDeVerificacoes) partes.push('', paragrafoDeVerificacoes)
+            // 2026-10-25: um review final rodou a suíte 3× porque a saída da rodada anterior se perdia com o contêiner. A
+            // plataforma agora grava a saída de cada rodada (ponte/provas-e-conteineres.mjs); o revisor é mandado ler antes de rodar.
+            const paragrafoDasProvas = paragrafoDasProvasDeTeste(a.pasta, tipo === 'fase' ? rotuloDaFase(fase ?? 0) : undefined)
+            if (paragrafoDasProvas) partes.push('', paragrafoDasProvas)
             // Decisão do Jean (2026-10-25): o revisor lia só o repositório do diff, e contrato que muda numa ponta (rota,
             // campo, retorno) tem o consumidor na outra — o Web usava endereço e vendedor da lista e o achado só veio no
             // review seguinte (item 7 da reavaliação). No final de um projeto com vários repositórios, todos eles e a raiz
@@ -6503,7 +6595,17 @@ ${saida.value.resultado}`
               // O final lê a pasta da atividade (SPEC/PLAN, evidências): ela entra como raiz extra de LEITURA, o mesmo
               // mecanismo do observador. Hoje a raiz do envelope já é o `home` da VPS, que contém `atividades/` — a
               // entrada é explícita para o acesso não depender de onde a raiz fica.
-              repoAlvo || tipo === 'final' ? { ...(repoAlvo ? { cwd: repoAlvo.pasta } : {}), ...(raizesDeLeitura ? { raizesExtras: raizesDeLeitura } : {}) } : undefined,
+              {
+                ...(repoAlvo ? { cwd: repoAlvo.pasta } : {}),
+                ...(raizesDeLeitura ? { raizesExtras: raizesDeLeitura } : {}),
+                // 2026-10-25: a ponte guarda a saída do teste que o revisor rodar e limpa os contêineres dele ao fim da sessão.
+                provas: provasDaSessao({
+                  pastaDaAtividade: a.pasta,
+                  papel: 'revisor',
+                  rotulo: tipo === 'final' ? 'final' : rotuloDaFase(fase ?? 0),
+                  comandos: comandosDoRevisor(comandosDeTeste, comandosDeVerificacao)
+                })
+              },
               repoAlvo ? baseDoRepositorio(a, repoAlvo) : undefined,
               // G23 §2: o revisor pode rodar o comando de teste do projeto —
               // os extras do ambiente desta atividade, se houver. No final entram também as verificações declaradas
@@ -7183,6 +7285,8 @@ ${saida.value.resultado}`
           const blocoDocumentar = `\n\n**Documentar:** ${documentacao?.trim() || '_não declarada pela Arquiteta_'}${roteiro_teste?.trim() ? `\n\n**Roteiro de teste para o Jean:**\n\n${roteiro_teste.trim()}` : ''}`
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDocumentar, naoConfirmadoFinal)
           if (!r.ok) return erro(r.mensagem)
+          // Fechou de verdade: o que a condução gastou até aqui ficou nesta atividade; a próxima começa do zero.
+          opts.fecharContaDaConducao?.()
           if (a) {
             const devolvidos = devolverClonesABase(opts, a)
             if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de concluir:\n${devolvidos.join('\n')}` })
@@ -7365,6 +7469,7 @@ ${saida.value.resultado}`
           }
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
+          opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
           // G.25 §11 (rodada 4e, achado 2) — mesmo `custo-final` de
           // `concluir_atividade`, acima: cancelar também fecha a atividade,
           // e o índice precisa dos três números certos aqui também.
