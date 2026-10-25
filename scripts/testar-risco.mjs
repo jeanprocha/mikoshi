@@ -158,6 +158,33 @@ verificar('curl com -o /dev/null -w "%{http_code}" é livre; com -o noutro arqui
   assert(g.classe !== 'livre', `gravar arquivo não é leitura, veio ${JSON.stringify(g)}`)
 })
 
+// 25/10: o -w ficou aberto a "qualquer formato entre aspas", e o formato do curl tem duas saídas que não são texto:
+// `@arquivo` LÊ o formato de um arquivo (imprime o `.env` sem o piso ver o nome) e `%output{arquivo}` ESCREVE num arquivo.
+verificar('curl com -o /dev/null e -w: as formas de status são livres; -w @arquivo, -w %output{} e -o arquivo não', () => {
+  for (const c of [
+    "curl -s -o /dev/null -w '%{http_code}\\n' https://homolog.exemplo/up",
+    'curl -sS -o /dev/null -w "%{http_code} %{time_total}" "https://homolog.exemplo/up?x=1"',
+    'curl -s -w "%{http_code}" -o /dev/null https://homolog.exemplo/up 2>&1',
+    'curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/up'
+  ]) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `esperava livre: ${c} -> ${JSON.stringify(r)}`)
+  }
+  for (const c of [
+    'curl -s -o /dev/null -w "@.env" https://homolog.exemplo/up',
+    'curl -s -o /dev/null -w "@/etc/passwd" https://homolog.exemplo/up',
+    "curl -s -o /dev/null -w '@formato.txt' https://homolog.exemplo/up",
+    'curl -s -o /dev/null -w "%output{/tmp/x}" https://homolog.exemplo/up',
+    'curl -s -o /dev/null -w "%{http_code}%output{>>/tmp/x}" https://homolog.exemplo/up',
+    'curl -s -o pagina.html https://homolog.exemplo/up',
+    'curl -s -o /dev/nullx https://homolog.exemplo/up',
+    'curl -s -o /dev/null -o /tmp/x https://homolog.exemplo/up'
+  ]) {
+    const r = bash(c)
+    assert(r.classe !== 'livre', `não pode ser livre: ${c} -> ${JSON.stringify(r)}`)
+  }
+})
+
 verificar('git push continua irreversível sempre, sem condição (G8.8.8b)', () => {
   const r = bash('git push origin main')
   assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)

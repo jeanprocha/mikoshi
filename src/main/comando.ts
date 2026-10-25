@@ -63,6 +63,14 @@ export type Segmento = {
    * `echo $(sudo x)` não escapam de uma regra ancorada no nome do comando.
    */
   derivado: boolean
+  /**
+   * 25/10: as atribuições de variável que valem para o que este trecho executa: as do PREFIXO (`HUSKY=0 git commit`)
+   * e, quando o comando só embrulha ou grava ambiente (`env`, `time`, `exec`, `export`…), as que vêm nos argumentos
+   * (`env HUSKY=0 git commit`). Separadas dos `argumentos` porque lá elas se misturam com argumento comum, e
+   * `HUSKY=0 git commit` (atribuição, pula o hook) ficava igual a `echo HUSKY=0` (texto de documentação). Quem
+   * pergunta "isto muda o ambiente do comando?" olha aqui; quem pergunta "que caminho isto cita?" continua nos argumentos.
+   */
+  atribuicoes: string[]
 }
 
 /** Comandos que executam OUTRO comando: o que interessa está nos argumentos. */
@@ -89,6 +97,9 @@ const EMBRULHOS = new Set([
   'ksh',
   'ash'
 ])
+
+/** Comandos que GRAVAM variável no ambiente do shell: `export HUSKY=0` vale para todo `git commit` que vier depois. */
+const ATRIBUI_AMBIENTE = new Set(['export', 'declare', 'typeset', 'readonly', 'local'])
 
 /** Profundidade máxima de desembrulho — `bash -c "bash -c ..."` não vira laço. */
 const FUNDO = 3
@@ -174,12 +185,19 @@ function montar(
 
   const nome = palavras[i] ?? ''
   const argumentos = palavras.slice(i + 1)
+  // Quem embrulha outro comando (ou grava no ambiente do shell) leva a atribuição nos ARGUMENTOS, e o desembrulho
+  // abaixo a descarta do trecho de dentro — por isso ela é guardada aqui, no trecho de fora.
+  const puro = nome.replace(/^.*\//, '')
+  const atribuicoes = palavras
+    .slice(0, i)
+    .concat(EMBRULHOS.has(puro) || ATRIBUI_AMBIENTE.has(puro) ? argumentos.filter((a) => /^[A-Za-z_]\w*=/.test(a)) : [])
   const base: Segmento = {
     nome,
     argumentos: palavras.slice(0, i).concat(argumentos),
     redirecionamentos: redirs,
     linha: [nome, ...argumentos].join(' '),
-    derivado
+    derivado,
+    atribuicoes
   }
   if (profundidade >= FUNDO) return [base]
 

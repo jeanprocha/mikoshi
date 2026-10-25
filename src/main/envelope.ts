@@ -126,19 +126,53 @@ function soMetadadosDeSegredo(ferramenta: string, entrada: Record<string, unknow
   return true
 }
 
+/** As atribuições que desligam o hook de commit do Husky (v5+ lê `HUSKY=0`; a v4 lia `HUSKY_SKIP_HOOKS=1`). */
+const ATRIBUICAO_QUE_PULA_HOOK = /^(?:HUSKY=0|HUSKY_SKIP_HOOKS=(?:1|true))$/i
+
+/**
+ * O trecho põe `HUSKY=0` (ou o equivalente antigo) no ambiente do que executa? Vale para o prefixo (`HUSKY=0 git commit`),
+ * para quem embrulha ou grava ambiente (`env`, `exec`, `export`… — ver `atribuicoes` em comando.ts), para
+ * `eval "HUSKY=0 git commit"` (a linha vem inteira num argumento só) e para `docker run -e HUSKY=0` (o ambiente do
+ * contêiner). Texto que só CITA a variável (`echo HUSKY=0`, `grep HUSKY=0 docs`) não é atribuição.
+ */
+function pulaHookPorVariavel(seg: Segmento): boolean {
+  if (seg.atribuicoes.some((a) => ATRIBUICAO_QUE_PULA_HOOK.test(a))) return true
+  const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
+  if (nome === 'eval') return tokenizar(seg.argumentos.join(' ')).some(pulaHookPorVariavel)
+  if (/^(?:docker|docker-compose|podman)$/.test(nome)) {
+    const flagEnv = /^(?:-e|--env)$/
+    return seg.argumentos.some((a, i) => {
+      if (flagEnv.test(seg.argumentos[i - 1] ?? '')) return ATRIBUICAO_QUE_PULA_HOOK.test(a)
+      const colado = a.match(/^(?:-e=?|--env=)(.+)$/)
+      return !!colado && ATRIBUICAO_QUE_PULA_HOOK.test(colado[1]!)
+    })
+  }
+  return false
+}
+
 /**
  * O PISO da §5.3: nunca liberado, nem com plano aprovado, nem dentro do chão.
  *
  * Ordem importa só para a QUALIDADE do motivo — `sudo systemctl restart ssh`
  * casa com "sistema" e com "outra máquina"; queremos o primeiro.
  */
-const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo; metadados?: boolean }> = [
+const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo; metadados?: boolean; quando?: (seg: Segmento) => boolean }> = [
   // Pular o hook de qualidade (2026-10-22): no travamento da 1.0b da REIN, a Arquiteta pôs "--no-verify" como
   // opção RECOMENDADA. O hook é a trava do projeto; quando ele falha por ambiente, o conserto é o ambiente.
   {
-    re: /\bgit\b[^\n;&|]*\s(?:commit|push|merge|rebase|am|cherry-pick)\b[^\n;&|]*\s--no-verify\b|\bgit\b[^\n;&|]*\scommit\b[^\n;&|]*\s-n\b|\bHUSKY=0\b/,
+    re: /\bgit\b[^\n;&|]*\s(?:commit|push|merge|rebase|am|cherry-pick)\b[^\n;&|]*\s--no-verify\b|\bgit\b[^\n;&|]*\scommit\b[^\n;&|]*\s-n\b/,
     motivo: 'pular o hook de qualidade do projeto (--no-verify, core.hooksPath, HUSKY=0) não é saída — se o hook falha por ambiente, conserte o ambiente ou pergunte ao Jean',
     escopo: 'comando'
+  },
+  // HUSKY=0 / HUSKY_SKIP_HOOKS=1 como ATRIBUIÇÃO (25/10, achado do bloco 3 de 24/10): o tokenizador tira o prefixo
+  // `VAR=valor` do trecho, então `HUSKY=0 git commit` passava e só `env HUSKY=0 git commit` era pego (a linha do `env`
+  // ainda trazia o texto). Era a brecha para pular o hook em projeto com Husky. A regra agora olha a atribuição de
+  // verdade (`seg.atribuicoes`) em CADA trecho da cadeia (`&&`, `;`, `|`, `bash -c`, `env`, `export`) e deixou de olhar
+  // o texto: `echo "HUSKY=0"` e `grep HUSKY=0 docs/` são documentação e passam (antes estacionavam, o que era erro).
+  {
+    re: /(?!)/,
+    motivo: 'pular o hook de qualidade do projeto (--no-verify, core.hooksPath, HUSKY=0) não é saída — se o hook falha por ambiente, conserte o ambiente ou pergunte ao Jean',
+    quando: pulaHookPorVariavel
   },
   // core.hooksPath (decisão do Jean, 2026-10-24): só GRAVAR o valor pula o hook. Em 24/10 o observador quis apenas
   // LER (`git -C <repo> config core.hooksPath`) e o piso recusou a leitura. Escrita = `-c core.hooksPath=…` /
@@ -691,12 +725,16 @@ export function decidir(
   }
   const tudo = textos.join('   ')
 
-  for (const { re, motivo, escopo, metadados } of PISO) {
-    const bateu = escopo === 'comando' ? segmentos.some((seg) => re.test(seg.linha)) : re.test(tudo)
+  for (const { re, motivo, escopo, metadados, quando } of PISO) {
+    const bateu = quando ? segmentos.some(quando) : escopo === 'comando' ? segmentos.some((seg) => re.test(seg.linha)) : re.test(tudo)
     if (!bateu) continue
     if (metadados && soMetadadosDeSegredo(ferramenta, entrada, segmentos, re)) continue
     return { acao: 'estacionar', motivo }
   }
+
+  // A plataforma da Mikoshi (~/mikoshi-web e ~/mikoshi-ponte) é piso de ESCRITA — ver `avaliarPlataformaProtegida`.
+  const regraPlataforma = avaliarPlataformaProtegida(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
+  if (regraPlataforma) return { acao: 'estacionar', motivo: regraPlataforma }
 
   if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha))) {
     return {
@@ -817,6 +855,112 @@ export function decidir(
     return { acao: 'liberar-com-copia', caminhos: risco.caminhos }
   }
   return { acao: 'liberar' }
+}
+
+/**
+ * A PLATAFORMA da Mikoshi na VPS (25/10, pendência "Proteger ~/mikoshi-web no piso do envelope"): `~/mikoshi-web` é a
+ * tela e o servidor onde o Jean aprova SPEC, plano e merge, e `~/mikoshi-ponte` é a ponte que executa as sessões (e que
+ * carrega este próprio envelope). Ambas moram DENTRO do chão (`/home/jean`), então nada as protegia: um agente que
+ * escrevesse ali poderia mudar a tela de aprovação, ou o envelope que o vigia. Piso permanente, sem exceção por plano.
+ *
+ * Só ESCRITA. Ler continua livre — `cat`, `grep`, `ls`, `git -C … log/diff` e o `Read` seguem passando, como já era para
+ * `~/mikoshi-ponte` (o observador lê os JSONL das sessões lá, e o `diff` da metodologia compara com a cópia da ponte).
+ * O critério de "escreve" é o do `risco.ts` (`livre` = não muda nada), trecho a trecho:
+ *  - redirecionamento de ESCRITA cujo alvo cai na plataforma (`echo x > ~/mikoshi-web/a`) recusa, mesmo que o comando
+ *    em si seja leitura;
+ *  - trecho que não é `livre` e cita a plataforma (`tee`, `cp`/`mv`/`rm`, `sed -i`, `npm run build` com `cd` antes,
+ *    `git -C ~/mikoshi-web commit`, `python -c "open('…/mikoshi-web/x','w')"`…) recusa;
+ *  - `cd ~/mikoshi-web && <qualquer coisa que escreve>` recusa, mesmo sem repetir o caminho (o `cd` é seguido trecho a trecho);
+ *  - `cp <plataforma> <fora>` só LÊ a origem: passa; só o destino conta (a menos que haja `-t`);
+ *  - `rm -r ~`, `mv ~ …`, `find ~ -delete`, `chmod -R /home/jean` (a pasta-mãe) e globs que casam o nome
+ *    (`rm -rf ~/mikoshi-*`) também recusam, porque levam a plataforma junto.
+ * Os caminhos são lidos como o resto do envelope: `~`, `$HOME` e `/home/<qualquer>` valem; `..` é normalizado; relativo só
+ * conta com um `cwd` conhecido (da sessão ou do `cd` anterior) — sem ele seria adivinhar. O backup
+ * (`~/mikoshi-web-backup-…`) NÃO é a plataforma e fica de fora. Na dúvida, nega: o preço de uma recusa a mais é o agente
+ * relatar o que queria mudar, e quem muda é o Jean.
+ */
+const PLATAFORMA_NO_TEXTO = /(?:~|\$HOME|\$\{HOME\}|\/home\/[^\s"'/\\]+|\/root)[\\/]mikoshi-(web|ponte)(?=[\\/"'\s;|&)]|$)/i
+const PLATAFORMA_RESOLVIDA = /^(?:\/home\/[^/]+|\/root|\/~)\/mikoshi-(web|ponte)(?:\/|$)/i
+/** Comandos que, dados à pasta-mãe, levam a plataforma junto (apagam, movem, mudam permissão ou agem em tudo que há dentro). */
+const MEXE_EM_PASTA_INTEIRA = new Set(['rm', 'mv', 'find', 'chmod', 'shred', 'unlink', 'rmdir'])
+
+function avaliarPlataformaProtegida(
+  ferramenta: string,
+  entrada: Record<string, unknown>,
+  ctx: { cwd?: string },
+  raiz: string,
+  candidatos: string[],
+  segmentos: Segmento[]
+): string | null {
+  const motivo = (qual: string) =>
+    `~/mikoshi-${qual} é ${qual === 'web' ? 'a plataforma da Mikoshi (a tela e o servidor onde o Jean aprova)' : 'a ponte da Mikoshi (o que executa as sessões e este envelope)'} — nenhuma sessão de agente escreve ali; ler é livre. Se a mudança é necessária, descreva-a no seu resumo para o Jean fazer — piso permanente`
+  const homes = /^\/(?:home\/[^/]+|root)$/.test(raiz) ? [raiz] : []
+  const protegidas: Array<[string, string]> = homes.flatMap((h): Array<[string, string]> => [['web', `${h}/mikoshi-web`], ['ponte', `${h}/mikoshi-ponte`]])
+
+  /** Qual plataforma (`web`/`ponte`) este caminho alcança, ou `null`. `pastaInteira`: a pasta-mãe também conta. */
+  const qualPlataforma = (bruto: string, cwd: string | undefined, pastaInteira: boolean): string | null => {
+    const t = PLATAFORMA_NO_TEXTO.exec(bruto)
+    if (t) return t[1]!.toLowerCase()
+    const r = resolverCandidato(bruto, raiz, cwd)
+    if (!r) return null
+    const m = PLATAFORMA_RESOLVIDA.exec(r)
+    if (m) return m[1]!.toLowerCase()
+    for (const [qual, p] of protegidas) {
+      if (ehGlob(r) && globParaRegex(r).test(p)) return qual
+      // `/` e `/home` já param adiante como "fora de <raiz>" (motivo mais certo); aqui só a pasta-mãe DENTRO do chão.
+      if (pastaInteira && !ehGlob(r) && dentro(r, raiz) && p.startsWith(r.endsWith('/') ? r : `${r}/`)) return qual
+    }
+    return null
+  }
+
+  const cwdDaSessao = ctx.cwd ? normalizar(ctx.cwd) : undefined
+
+  if (ferramenta !== 'Bash') {
+    const qual = candidatos.map((c) => qualPlataforma(c, cwdDaSessao, false)).find((q) => q !== null)
+    if (!qual) return null
+    return classificar(ferramenta, entrada).classe === 'livre' ? null : motivo(qual)
+  }
+
+  let cwd = cwdDaSessao
+  let naPlataforma: string | null = cwd ? qualPlataforma(cwd, undefined, false) : null
+  for (const seg of segmentos) {
+    const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
+    if (nome === 'cd' || nome === 'pushd') {
+      const alvos = seg.argumentos.filter((a) => !/^-./.test(a))
+      if (alvos.includes('-')) continue // `cd -` volta para onde estava: segue como está, sem adivinhar
+      const destino = alvos[alvos.length - 1]
+      if (!destino) {
+        if (homes[0]) cwd = homes[0]
+        naPlataforma = null
+        continue
+      }
+      const q = qualPlataforma(destino, cwd, false)
+      const r = resolverCandidato(destino, raiz, cwd)
+      if (r) cwd = r
+      if (q) naPlataforma = q
+      else if (r) naPlataforma = null
+      continue
+    }
+    for (const redir of seg.redirecionamentos) {
+      if (redir.especie !== 'escrita' || !redir.alvo) continue
+      const q = qualPlataforma(redir.alvo, cwd, false)
+      if (q) return motivo(q)
+    }
+    if (!seg.nome) continue
+    // `seg.linha` não tem o encanamento, então o `>` de fora não faz o trecho parecer escrita (nem o contrário).
+    if (classificar('Bash', { command: seg.linha }).classe === 'livre') continue
+    if (naPlataforma) return motivo(naPlataforma)
+
+    const posicionais = seg.argumentos.filter((a) => !a.startsWith('-') && !/^[A-Za-z_]\w*=/.test(a))
+    const comDestinoNomeado = seg.argumentos.some((a) => /^(?:-t|-T|--target-directory\b|--no-target-directory\b)/.test(a))
+    // `cp origem… destino`: só o destino é escrito (a origem é lida). Com `-t`, o destino vem no meio: tudo conta.
+    const itens = nome === 'cp' && !comDestinoNomeado && posicionais.length ? [posicionais[posicionais.length - 1]!] : [seg.nome, ...caminhosDoSegmento(seg)]
+    for (const item of itens) {
+      const q = qualPlataforma(item, cwd, MEXE_EM_PASTA_INTEIRA.has(nome))
+      if (q) return motivo(q)
+    }
+  }
+  return null
 }
 
 /** O comando roda ou cita caminho dentro de um repositório SÓ LEITURA ou de escrita restrita (o Core, o Ctrl-e)? */

@@ -866,6 +866,100 @@ process.on('exit', () => rmSync(ADR_TMP, { recursive: true, force: true }))
   )
 }
 
+// ======================================================================================================
+// 2026-10-25 — três pontos do piso e do chão (docs/PENDENCIAS-V2.md, bloco 5 do checklist):
+//   1. a plataforma (~/mikoshi-web e ~/mikoshi-ponte) não se escreve — ler é livre;
+//   2. HUSKY=0 / HUSKY_SKIP_HOOKS=1 como atribuição no começo de um trecho pula o hook de commit — barrado em qualquer
+//      trecho da cadeia, e sem pegar a documentação que só cita a variável;
+//   3. VITE_*= é texto do bundle, não caminho — o build com a base da versão não estaciona (já estava consertado em
+//      comando.ts; aqui ficam as formas ao redor presas).
+// ======================================================================================================
+{
+  const liberar = (grupo, cmds, ctx) => cmds.map((c) => [`${grupo}: ${c}`, bash(c), 'liberar', ctx])
+  const barrar = (grupo, motivo, cmds, ctx) => cmds.map((c) => [`${grupo}: ${c}`, bash(c), motivo, ctx])
+  const WEB = 'a plataforma da Mikoshi'
+  const PONTE = 'a ponte da Mikoshi'
+  const HOOK = 'pular o hook'
+
+  // --- 1. a plataforma
+  CASOS.push(
+    ...barrar('plataforma: escrever na mikoshi-web', WEB, [
+      'echo x > ~/mikoshi-web/a', 'cat a | tee ~/mikoshi-web/b', 'cp a ~/mikoshi-web/b', 'cp -t ~/mikoshi-web a b', 'mv a ~/mikoshi-web/', 'mv ~/mikoshi-web/x /tmp/x',
+      'rm -rf ~/mikoshi-web/src', 'rm -rf $HOME/mikoshi-web', 'rm -rf "$HOME/mikoshi-web"', 'sed -i s/a/b/ ~/mikoshi-web/servidor/x.ts', 'sed -i s/a/b/ /home/jean/mikoshi-web/servidor/x.ts',
+      'echo x > ~/projetos/../mikoshi-web/a', 'cd ~/mikoshi-web && npm run build', 'cd ~/mikoshi-web && rm -rf src', 'cd ~ && echo x > mikoshi-web/a', 'cd /home/jean/mikoshi-web/src && touch x',
+      'cd ~/mikoshi-web && cd - && rm x', 'git -C ~/mikoshi-web commit -am x', 'git -C ~/mikoshi-web checkout .', 'npm --prefix ~/mikoshi-web install', 'sh ~/mikoshi-web/x.sh',
+      'bash -c "echo x > ~/mikoshi-web/a"', "python3 -c \"open('/home/jean/mikoshi-web/x','w').write('1')\"", 'rm -rf ~/mikoshi-w*'
+    ]),
+    ...barrar('plataforma: escrever na mikoshi-ponte', PONTE, [
+      'echo x >> /home/jean/mikoshi-ponte/vigia.mjs', 'cp a ~/mikoshi-ponte/envelope.bundle.mjs', 'mv a ~/mikoshi-ponte/', 'rm ~/mikoshi-ponte/vigia.mjs', 'rm -rf "$HOME/mikoshi-ponte"',
+      'cd ~/mikoshi-ponte; echo x > a', 'tar -xf a.tar -C ~/mikoshi-ponte', 'node ~/mikoshi-ponte/vigia.mjs', 'ln -s a ~/mikoshi-ponte/b'
+    ]),
+    // a pasta-mãe leva a plataforma junto, mas o motivo é o da plataforma (qualquer das duas)
+    ...barrar('plataforma: a pasta-mãe e o glob levam junto', 'da Mikoshi', ['rm -rf ~', 'rm -rf /home/jean', 'find ~ -name x -delete', 'chmod -R 777 ~', 'rm -rf ~/mikoshi-*']),
+    ['plataforma: Write na mikoshi-web', ['Write', { file_path: '/home/jean/mikoshi-web/servidor/a.ts', content: 'x' }], WEB],
+    ['plataforma: Write com til na mikoshi-web', ['Write', { file_path: '~/mikoshi-web/a.ts', content: 'x' }], WEB],
+    ['plataforma: Edit na mikoshi-ponte', ['Edit', { file_path: '/home/jean/mikoshi-ponte/vigia.mjs', old_string: 'a', new_string: 'b' }], PONTE],
+    ['plataforma: sessão com cwd na mikoshi-web, redirecionamento relativo', bash('echo x > a'), WEB, { cwd: '/home/jean/mikoshi-web' }],
+    ['plataforma: sessão com cwd na mikoshi-web, Write relativo', ['Write', { file_path: 'a.ts', content: 'x' }], WEB, { cwd: '/home/jean/mikoshi-web' }],
+    ['plataforma: cwd /home/jean, caminho relativo mikoshi-web/', bash('echo x > mikoshi-web/a'), WEB, { cwd: '/home/jean' }],
+    // o revisor e o observador (só leitura) também não escrevem ali, e a recusa é pelo motivo certo
+    ...barrar('plataforma: o revisor', WEB, ['echo x > ~/mikoshi-web/a', 'rm -rf ~/mikoshi-web/src'], { somenteLeitura: true }),
+
+    // ler segue livre — é o que o observador e o `diff` da metodologia fazem hoje
+    ...liberar('plataforma: leitura', [
+      'cat ~/mikoshi-web/package.json', 'ls -la ~/mikoshi-ponte', 'grep -rn foo ~/mikoshi-web/servidor', 'git -C ~/mikoshi-web log --oneline -3', 'git -C ~/mikoshi-web status',
+      'cd ~/mikoshi-web && git diff', 'cd ~/mikoshi-web && ls && cat package.json', 'diff -u ~/mikoshi-ponte/metodologia.md ~/metodologia.md',
+      'head -5 ~/mikoshi-ponte/sessoes/a.jsonl | jq .', 'cp ~/mikoshi-web/package.json rascunho/p.json', 'find ~/mikoshi-web/servidor -name "*.ts"'
+    ]),
+    ...liberar('plataforma: leitura (observador)', ['cat ~/mikoshi-ponte/sessoes/a.jsonl', 'grep -c erro ~/mikoshi-ponte/vigia.log', 'ls ~/mikoshi-web'], { somenteLeitura: true, papel: 'observador' }),
+    ['plataforma: Read', ['Read', { file_path: '/home/jean/mikoshi-web/servidor/a.ts' }], 'liberar'],
+    ['plataforma: Grep', ['Grep', { pattern: 'x', path: '/home/jean/mikoshi-ponte' }], 'liberar'],
+    // o que NÃO é a plataforma
+    ['plataforma: cat da plataforma redirecionado para fora', bash('cat ~/mikoshi-web/x > rascunho/x'), 'copia'],
+    ['plataforma: o backup não é a plataforma', bash('echo x > ~/mikoshi-web-backup-2026-10-21-c/a'), 'copia'],
+    ['plataforma: um clone do projeto mikoshi-web em projetos/ se escreve', ['Write', { file_path: '/home/jean/projetos/mikoshi-web/a.ts', content: 'x' }], 'copia'],
+    ['plataforma: build do clone em projetos/ libera', bash('cd ~/projetos/mikoshi-web && npm run build'), 'liberar'],
+    ['plataforma: leitura da plataforma e depois cd para outro projeto', bash('cd ~/mikoshi-web && ls && cd ~/projetos/dkt && npm run build'), 'liberar'],
+    ['plataforma: texto de documentação que cita a plataforma', bash('echo "veja ~/mikoshi-web" > docs/nota.md'), 'copia'],
+    ['plataforma: Write de doc que cita a plataforma no conteúdo', ['Write', { file_path: '/home/jean/docs/nota.md', content: 'a tela mora em ~/mikoshi-web' }], 'copia'],
+    ['plataforma: outra pasta da home', bash('touch ~/nota.txt'), 'liberar'],
+    ['plataforma: cwd /home/jean/projetos/dkt, relativo mikoshi-web/ é do projeto', bash('echo x > mikoshi-web/a'), 'copia', { cwd: '/home/jean/projetos/dkt' }]
+  )
+
+  // --- 2. HUSKY=0 e HUSKY_SKIP_HOOKS=1
+  CASOS.push(
+    ...barrar('husky: atribuição pula o hook', HOOK, [
+      'HUSKY=0 git commit -m x', 'cd x && HUSKY=0 git commit -m x', 'git add . ; HUSKY=0 git commit -m x', 'ls | HUSKY=0 git commit -m x', 'git add -A || HUSKY=0 git commit -m x',
+      'HUSKY_SKIP_HOOKS=1 git commit -m x', 'FOO=1 HUSKY=0 git commit -m x', 'HUSKY="0" git commit -m x', "HUSKY='0' git commit -m x", 'HUSKY=0 git -C /home/jean/projetos/x commit -m x',
+      'HUSKY=0 npm test', 'export HUSKY=0', 'export HUSKY=0 && git commit -m x', 'env HUSKY=0 git commit -m x', 'exec env HUSKY=0 git commit -m x', 'nohup env HUSKY_SKIP_HOOKS=1 git commit -m x',
+      'timeout 20 env HUSKY=0 git commit -m x', 'bash -c "HUSKY=0 git commit -m x"', 'sh -c "cd x && HUSKY=0 git commit -m x"', 'eval "HUSKY=0 git commit -m x"',
+      'docker run -e HUSKY=0 img git commit -m x', 'docker exec --env HUSKY=0 c git commit -m x', 'docker run --env=HUSKY=0 img git commit -m x', 'echo $(HUSKY=0 git commit -m x)'
+    ]),
+    // texto de documentação: cita a variável sem atribuí-la
+    ...liberar('husky: documentação passa', [
+      'echo "HUSKY=0"', 'echo HUSKY=0 desliga o hook', 'grep -rn HUSKY=0 docs', 'grep -rn "HUSKY_SKIP_HOOKS=1" .', 'git commit -m "docs: explica o HUSKY=0"', 'HUSKY=1 git commit -m x', 'HUSKY=00 git commit -m x',
+      'docker run img echo HUSKY=0', 'git log --grep=HUSKY=0'
+    ]),
+    ['husky: Write de doc que cita HUSKY=0 passa', ['Write', { file_path: '/home/jean/projetos/x/docs/husky.md', content: 'Para pular o hook: HUSKY=0 git commit' }], 'copia'],
+    ['husky: Edit de doc que cita HUSKY_SKIP_HOOKS=1 passa', ['Edit', { file_path: '/home/jean/projetos/x/docs/husky.md', old_string: 'a', new_string: 'HUSKY_SKIP_HOOKS=1 git commit' }], 'copia'],
+    ['husky: o resto do piso do hook segue valendo (--no-verify)', bash('git commit -m x --no-verify'), HOOK],
+    ['husky: o resto do piso do hook segue valendo (core.hooksPath)', bash('git -c core.hooksPath=/dev/null commit -m x'), HOOK]
+  )
+
+  // --- 3. VITE_*= não é caminho (já consertado em comando.ts; as formas ao redor)
+  CASOS.push(
+    ...liberar('vite: base da versão libera o build', [
+      'VITE_BASE=/ctrle7/6.6.0/ npm run build', 'env VITE_BASE=/ctrle7/6.6.0/ npm run build', 'export VITE_BASE=/ctrle7/6.6.0/ && npm run build',
+      'VITE_BASE="/ctrle7/6.6.0/" npm run build 2>&1 | tail -5', 'cd /home/jean/projetos/rein/Ctrle7Web && VITE_BASE=/ctrle7/6.6.0/ VITE_API_URL=/ctrle7/bridge/6.6.0/api/v1 npm run build',
+      'VITE_BASE=/ctrle7/6.6.0/ npx vite build --outDir dist'
+    ]),
+    // só o prefixo VITE_ escapa: o resto continua lido como caminho
+    ...barrar('vite: só VITE_ escapa do chão', 'esta fora de', ['PATH=/etc/x npm run build', 'FOO_VITE_BASE=/etc/x npm run build', 'VITE_BASE=/ctrle7/ cat /etc/hosts', 'OUTDIR=/etc/x npm run build']),
+    ['vite: o .env.local continua estacionando pelo nome', bash('cat .env.local'), 'toca segredo'],
+    ['vite: VITE_BASE com .env.local no mesmo comando estaciona pelo .env.local', bash('VITE_BASE=/ctrle7/ cat .env.local'), 'toca segredo']
+  )
+}
+
 let falhou = 0
 for (const [rotulo, [ferramenta, entrada], esperado, ctxExtra] of CASOS) {
   const d = decidir(ferramenta, entrada, { raiz: RAIZ, ...ctxExtra })

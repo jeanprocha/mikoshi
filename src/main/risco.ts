@@ -350,8 +350,14 @@ const ABRE_URL_NO_NAVEGADOR =
  *
  * `-d`/`-X POST`/`--upload-file` etc. continuam fora: são pegos antes, na
  * lista `IRREVERSIVEL`.
+ *
+ * `-o /dev/null` e `-w <formato>` (21/10, 0.1d da REIN: `curl -s -o /dev/null -w "%{http_code}" <url>` é a forma de
+ * conferir o status sem baixar o corpo; liberado em 22/10) entram só nessa forma: `-o` para QUALQUER outro arquivo
+ * continua escrita. O formato do `-w` tem duas saídas que o tornam mais que texto (25/10): `@arquivo` LÊ o formato de um
+ * arquivo (`-w "@.env"` imprimia o segredo sem o piso ver o nome) e `%output{arquivo}` ESCREVE num arquivo — nenhum dos
+ * dois entra.
  */
-const CURL_LEITURA = /^curl(?:\s+-[sSIL]+|\s+-o\s+\/dev\/null|\s+-w\s+(?:"[^"]*"|'[^']*'))*\s+["']?https?:\/\/[^\s"']+["']?\s*(?:2>&1)?$/i
+const CURL_LEITURA = /^curl(?:\s+-[sSIL]+|\s+-o\s+\/dev\/null|\s+-w\s+(?:"(?!@)(?:(?!%output)[^"])*"|'(?!@)(?:(?!%output)[^'])*'))*\s+["']?https?:\/\/[^\s"']+["']?\s*(?:2>&1)?$/i
 
 /**
  * Programas que só ABREM uma janela para ver/editar algo.
