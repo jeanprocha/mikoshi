@@ -604,4 +604,14 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   repete.
 - **Discovery bom e barato:** US$ 0,78 até o cartão; ela mediu no banco o resultado esperado (cliente, bairro com
   acento) e a contagem de OS antes, para provar que nada foi criado.
+- **Resolvido no mesmo dia:** o Ctrl-e já tem lista de IPs sem reCAPTCHA (`parametro.ipcaptcha`); com o IP da VPS
+  lá, a 2ª tentativa entrou. A ficha conferia o texto "Sair", que não aparece na tela: trocado por "Ordens de
+  serviço". A prova passou: 15 sugestões para "Conceição", endereço "Rua Joaquim da Silva Sampaio, 172 — Mercês".
+- **A causa das gravações repetidas da SPEC:** a primeira passa do limite de 2.000 caracteres (recusada), a segunda
+  grava com o AVISO de critérios fora do formato, a terceira regrava a SPEC inteira. Correção em andamento: recusar
+  antes de gravar quando os critérios não forem reconhecidos.
+- **Da tela do C7, vistos nas fotos (para o Jean decidir):** cada sugestão da busca diz "sem endereço", mas a busca
+  leve só não traz o endereço (o cliente tem); o campo fica com o nome com espaço duplo ("EDUARDO  CONCEICAO").
+- **Senha de banco escrita no código versionado do Ctrle** (`includes/classes/sql.class.php`, linha 35, e um script
+  em `scripts/`): avisar a Rein para tirar do código e trocar a senha.
 

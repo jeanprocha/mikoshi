@@ -69,13 +69,13 @@ chmod 600 "$f"; unset U S; grep -c '^NAVEGADOR_CTRLE_' "$f"
 
 Testei o comando com uma senha que tem aspas, `$`, espaço e `#`: a ferramenta lê certo, e o `source` do shell também.
 
-### 2. Confirmado em 25/10: o reCAPTCHA barra o login sem janela (falta a Rein liberar)
+### 2. Resolvido em 25/10: o IP da VPS entrou em `parametro.ipcaptcha` do teste05 e o login passa
 
 O formulário do `teste05` tem um reCAPTCHA v2 invisível. Num navegador sem janela, numa VPS, o Google pode pedir o
 desafio. Se pedir, a ferramenta para com `bloqueio: captcha` e não tenta contornar. A saída seria pedir à Rein um
 usuário de teste ou um IP (o da VPS) sem o desafio no `teste05`. Só dá para saber na primeira tentativa (item 3).
 
-### 3. A primeira prova de tela de verdade (rodou em 25/10, cancelada no login; a ferramenta agora diz `bloqueio: captcha`, `92d3b4e`)
+### 3. A primeira prova de tela passou em 25/10 (2ª tentativa): login, Nova OS, busca de "Conceição" e endereço "Mercês" com acento, com fotos
 
 Depois do item 1, peça à Mikoshi, numa conversa da REIN: "prove na tela a busca de cliente da Nova OS na homologação".
 O que esperar: ela chama `testar_na_tela` com `entrar_como: "suporte"`, entra pelo Ctrl-e, cai no C7, busca, seleciona,
