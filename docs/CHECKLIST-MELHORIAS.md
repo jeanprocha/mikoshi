@@ -129,6 +129,30 @@ review e merge.
 - [ ] Desenho: o Claude Code como copiloto da Arquiteta pela web. As conversas do Claude Code passam pela VPS e
       aparecem na interface, e ele acompanha a atividade, recomenda respostas e onde clicar, como fazemos hoje na mão.
 
+## Bloco 9: capacidades (reavaliação de 25/10, detalhe em [REAVALIACAO-CAPACIDADES.md](REAVALIACAO-CAPACIDADES.md))
+
+Ordem recomendada pelo impacto; os itens 9.6 a 9.9 dependem de decisão do Jean ou da infra da Rein.
+
+- [ ] 9.1 Revisor que executa: roda o comando de teste declarado, leitura composta e consulta o ambiente em leitura.
+- [ ] 9.2 Leituras sem falso positivo: `id`, `groups`, `umask`, `md5sum`, `php -l`, `git grep`/`ls-tree`/`tag`,
+      `find | xargs`, `npm run … --prefix`, metadados do `.env`, config por chave segura, git de leitura no Ctrle,
+      guarda de ADR que separa arquivo versionado de arquivo novo.
+- [ ] 9.3 Ambiente de teste fiel: `.env.testing` sem segredo, contêineres órfãos limpos, saída de teste guardada,
+      fase de teste nunca em modelo que não executa; Mobile com Node 24 e fuso fixo.
+- [ ] 9.4 Métricas: custo de condução por atividade (não da sessão); checkpoint de plano estourado para e pergunta ao
+      Jean; contador do review final conferido.
+- [ ] 9.5 Navegador e login de teste: a Arquiteta e o revisor dirigem o preview e a homologação (cabine da VPS,
+      Playwright do Web); preview por fase sobre a árvore de trabalho.
+- [ ] 9.6 Descoberta entre repositórios: lista de consumidores antes da SPEC em mudança de contrato; revisor lê os
+      repositórios vizinhos.
+- [ ] 9.7 Publicação com um ok (plano de comandos), troca atômica e conferência depois do deploy; correções de fluxo
+      (reabrir fase, emendar commit, simular a guarda).
+- [ ] 9.8 Acesso ao c5 sem derrubar a VPN do Jean (segundo acesso de VPN, usuário SSH de leitura, ou VPN sob demanda
+      com aviso) — decisão do Jean (junta com o Bloco 8).
+- [ ] 9.9 `sudo` restrito no servidor do C7 e ações nomeadas (reload, chave do `.env`, nginx, grupo) — infra da Rein.
+- [ ] 9.10 Ctrl-e legado de prova (PHP do legado com `pdo_mysql`, base `teste05` em leitura ou dump) e banco (SQL
+      Server, túnel, dois bancos).
+
 ## Depois (precisa de desenho ou de outra pessoa)
 
 - [ ] Fases em paralelo em projeto multi-repo.
