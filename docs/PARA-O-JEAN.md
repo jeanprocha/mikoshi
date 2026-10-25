@@ -86,7 +86,7 @@ confere o endereço e devolve as fotos em `provas/tela-<hora>/` da atividade. Se
 
 ### 4. Decisões do item 6 (dependem de você ou da Rein)
 
-- **Acesso ao c5 (log da `api/v1`, git do `teste05`):** escolher entre um segundo acesso de VPN para a VPS, um usuário
+- **Acesso ao c5: RESOLVIDO em 25/10.** A VPS entra no c5 pela ReinVPN sob demanda, com a chave `~/.ssh/rein_c5` no `atualizador`; o c5 é o ambiente `teste05` da REIN (leitura livre, escrita com cartão). O seu Linux não deve mais ligar a ReinVPN (uma conexão por vez). Era: escolher entre um segundo acesso de VPN para a VPS, um usuário
   SSH só leitura no c5 alcançável sem VPN, ou a VPS usar a VPN só sob demanda, avisando antes de derrubar a sua.
 - **`sudo` restrito no servidor do C7** para o `atualizador`: reload do PHP-FPM, gravar uma chave do `.env` sem lê-lo,
   publicar o nginx do fonte versionado, `chmod g+s` nas pastas do grupo, `ufw status`, `nginx -T`. É da infra da Rein.

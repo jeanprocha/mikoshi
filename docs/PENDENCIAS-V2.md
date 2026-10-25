@@ -638,4 +638,10 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   leve só não traz o endereço (o cliente tem); o campo fica com o nome com espaço duplo ("EDUARDO  CONCEICAO").
 - **Senha de banco escrita no código versionado do Ctrle** (`includes/classes/sql.class.php`, linha 35, e um script
   em `scripts/`): avisar a Rein para tirar do código e trocar a senha.
+- **Acesso ao c5 pela VPS (25/10).** A porta 22 do c5 só abre pela ReinVPN. Prova controlada com o Jean no console da
+  Hostinger: 3 ciclos limpos; a ReinVPN já tinha 75 ciclos na VPS desde 23/10 sem queda (as duas quedas de 23/10
+  não têm causa no journal). Chave própria `~/.ssh/rein_c5` no `atualizador`, atalho `rein-c5` no `~/.ssh/config`,
+  ambiente `teste05` na ficha da raiz. A lista `alvos` da VPN apontava só para `192.168.2.89`, não para o c5 (`.107`).
+  Falta: pedido de documentação para o `CLAUDE.md` da REIN dizer que o c5 é acessível pela Mikoshi (hoje diz que é
+  do Jean).
 

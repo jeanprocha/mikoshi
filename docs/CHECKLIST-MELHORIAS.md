@@ -122,7 +122,7 @@ review e merge.
 
 ## Bloco 8: acesso e autonomia (lista do Jean, 24/10)
 
-- [ ] Autonomia da Mikoshi no c5 (Ctrl-e de teste) por SSH: ler o `log/api-v1.log` e o git do `teste05` sem o Jean
+- [x] Autonomia da Mikoshi no c5 (Ctrl-e de teste) por SSH: ler o `log/api-v1.log` e o git do `teste05` sem o Jean
       copiar e colar. Sem derrubar a VPN dele (o perfil aceita uma conexão por vez) e sem usar o `vpn-rein` manual
       na VPS (derrubou a rede em 23/10).
 - [x] Subir a mikoshi-web para o GitHub: `jeanprocha/mikoshi-web`, privado (24/10).
@@ -147,7 +147,7 @@ Ordem recomendada pelo impacto; os itens 9.6 a 9.9 dependem de decisão do Jean 
       repositórios vizinhos.
 - [x] 9.7 Publicação com um ok (plano de comandos), troca atômica e conferência depois do deploy; correções de fluxo
       (reabrir fase, emendar commit, simular a guarda).
-- [ ] 9.8 Acesso ao c5 sem derrubar a VPN do Jean (segundo acesso de VPN, usuário SSH de leitura, ou VPN sob demanda
+- [x] (25/10: ambiente `teste05` da REIN pela ReinVPN sob demanda, chave própria da VPS no `atualizador`; leitura livre, escrita por cartão) 9.8 Acesso ao c5 sem derrubar a VPN do Jean (segundo acesso de VPN, usuário SSH de leitura, ou VPN sob demanda
       com aviso) — decisão do Jean (junta com o Bloco 8).
 - [ ] 9.9 `sudo` restrito no servidor do C7 e ações nomeadas (reload, chave do `.env`, nginx, grupo) — infra da Rein.
 - [ ] 9.10 Ctrl-e legado de prova (PHP do legado com `pdo_mysql`, base `teste05` em leitura ou dump) e banco (SQL
