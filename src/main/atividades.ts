@@ -521,7 +521,7 @@ export type Atividade = {
    * confere o review por conta própria — a garantia de "o final vale para o código que vai ser mergeado" mora no
    * método e no `achadosDoFinalAbertos`; esta marca é o que impede a reabertura de abrir um buraco nela.
    */
-  reviewFinalInvalidado?: { em: string; fase: number; motivo: string }
+  reviewFinalInvalidado?: { em: string; fase: number; motivo: string; origem?: 'reaberta' | 'parcial-pendente' }
   /**
    * G.27 §1 — quantos reviews FINAIS (reais em Opus OU síntese dos parciais)
    * já rodaram nesta atividade, incrementado em `registrarReview('final',
@@ -2840,6 +2840,21 @@ export class AtividadeService {
   }
 
   /**
+   * 25/10, sobras ("o terceiro review final não revisou nada"): o review final seguinte foi RECUSADO porque o parcial da
+   * fase `fase` ainda roda e a síntese não lê diff. O final que já está registrado não cobre o que veio depois dele, então
+   * a conclusão fica segura pela mesma marca da fase reaberta (`reviewFinalInvalidado`) até um final novo ser gravado. Sem
+   * ela, a Arquiteta podia desistir do final recusado e chamar `concluir_atividade` direto, e o parcial pendente seguia
+   * sem leitura de ninguém. Só vale com a atividade em execução; devolve se gravou.
+   */
+  segurarConclusaoAteNovoFinal(fase: number, motivo: string): boolean {
+    const a = this.obterAtiva()
+    if (!a || a.estado !== 'executando') return false
+    a.reviewFinalInvalidado = { em: new Date().toISOString(), fase, motivo: motivo.trim().replace(/\s+/g, ' ').slice(0, 200), origem: 'parcial-pendente' }
+    this.salvar(a)
+    return true
+  }
+
+  /**
    * Decisão do Jean (2026-10-26, item 5 da reavaliação): volta uma fase concluída (`ok`) para pendente, com o motivo
    * registrado. `marcarFase` não desfaz um `ok` de propósito (um veredito gravado não se apaga por engano), e sem esta
    * saída a Arquiteta abria uma fase NOVA para corrigir a concluída — o plano crescia e a fase original seguia dizendo
@@ -3116,6 +3131,10 @@ export class AtividadeService {
     const pendente = a.fases.find((f) => f.estado === 'pendente')
     if (pendente) return `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — conclua-a ou cancele a atividade se for abandonar`
     // Decisão do Jean (2026-10-26, item 5): fase reaberta DEPOIS do review final — o veredito dele não viu a correção.
+    if (a.reviewFinalInvalidado?.origem === 'parcial-pendente') {
+      // 25/10, sobras: o review final seguinte não fechou porque o parcial da fase ainda rodava (ver `segurarConclusaoAteNovoFinal`).
+      return `o review final ainda não cobre a fase ${a.reviewFinalInvalidado.fase}: ${a.reviewFinalInvalidado.motivo} Rode revisar_mudanca com tipo "final" de novo (ele espera o parcial) antes de concluir.`
+    }
     if (a.reviewFinalInvalidado) {
       return `a fase ${a.reviewFinalInvalidado.fase} foi reaberta depois do review final (motivo: ${a.reviewFinalInvalidado.motivo}) — o veredito dele vale para o código de antes da correção. Rode revisar_mudanca com tipo "final" de novo antes de concluir.`
     }

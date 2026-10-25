@@ -560,7 +560,9 @@ export function projetarEvento(db, chave, evento) {
 function linhasJsonl(conteudo) {
   const eventos = []
   for (const linhaCrua of String(conteudo ?? '').split('\n')) {
-    const linha = linhaCrua.replace(/\r$/, '').trim()
+    // 25/10, sobras: arquivo que estava em escrita quando a VPS caiu volta com bytes nulos (332 linhas no `arq-rein.jsonl`).
+    // Nulo não é espaço para o `trim()`; tirar antes recupera o evento que veio colado atrás deles.
+    const linha = linhaCrua.replace(/\0/g, '').replace(/\r$/, '').trim()
     if (!linha) continue
     try {
       eventos.push(JSON.parse(linha))

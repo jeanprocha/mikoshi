@@ -394,6 +394,13 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O terceiro review final não revisou nada.** Foi uma "síntese dos parciais, sem nova leitura" com o parcial da
   fase 7 "ainda pendente, não sintetizado". O gate de conclusão abriu assim mesmo. Melhoria: o review final não
   fecha com parcial pendente; espera o parcial ou lê o diff ele mesmo.
+  **Feito em 25/10:** a síntese forçada (terceiro final em diante, `deveForcarSinteseNoTerceiroFinal`) espera de novo
+  pelo parcial que ainda roda (4 min a mais, além dos 90 s de sempre: `esperarParcialPendenteDaSintese`). Se ele segue
+  sem terminar, o `revisar_mudanca` final devolve erro, NÃO grava o REVIEW.md nem conta o final, e segura o
+  `concluir_atividade` com a mesma marca da fase reaberta (`reviewFinalInvalidado`, agora com `origem:
+  'parcial-pendente'`: `segurarConclusaoAteNovoFinal`) até um final gravado de verdade. A Arquiteta chama de novo (a
+  chamada espera outra vez; parcial que nunca termina vai ao Jean). Fora do escopo: parcial `coberto` (cancelado porque o final chegou) ou `erro` na síntese forçada continua
+  como era; abrir a sessão Opus que a régua do terceiro final proíbe é decisão do Jean.
 
 ## Da atividade 1.3 da REIN (2026-10-22, a busca de cliente do C7 pela api/v1)
 
@@ -466,6 +473,9 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O juiz misturou duas atividades (nota 7,6).** Ele leu a sessão inteira, que vinha da 1.3 (20 fases, 15 reviews,
   "30 fases acrescentadas"), e avaliou a correção por isso. Melhoria: o juiz filtra os eventos pela atividade
   (desde o `atividade`/`iniciar` dela), não pelo arquivo da sessão inteiro.
+  **Feito em 24/10, conferido em 25/10 (já estava):** `recortarEventosDaAtividade` (`ponte/juiz.mjs`) recorta pelo
+  `atividade` não-`registrada` do slug até o fechamento dele, e o `iniciarJuiz` só entrega ao modelo o recorte; cinco casos
+  no `testar-juiz` (inclusive "duas atividades no mesmo jsonl").
 - **A mesma sessão do SDK atravessou duas atividades:** a 1.3 assumiu a correção sem fechar a conversa, e as
   retomadas continuaram nela. O contexto da 1.3 foi junto. Melhoria: atividade nova, sessão nova.
 
@@ -501,6 +511,10 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O reinício deixou bytes nulos no `arq-rein.jsonl`** (332 linhas): o arquivo estava em escrita na queda. Quem lê o
   jsonl (a web, o juiz, o vigia) precisa pular linha que não é JSON sem quebrar. O `grep` comum já o trata como
   binário. Conferir os leitores.
+  **Feito em 25/10:** os leitores tiram os bytes nulos antes de ler a linha (recupera o evento que veio colado atrás
+  deles) e pulam o que continuar sem ser JSON: `ponte/juiz.mjs` (`linhasJsonl`), `ponte/indice.mjs`, `ponte/vigia.mjs`
+  (`ultimaSessao`), `ponte/rodar-eval.mjs`, e na mikoshi-web `parsearLinha` (histórico, SSE e traço), `ultimaFalha`
+  (antes, uma linha de nulos no fim virava `{}` e escondia a falha da sessão) e a `ultimaSessao` da relançada.
 - **O perfil ReinVPN aceita uma conexão por vez:** quando a ferramenta de ambiente conectou pela VPS, o servidor de
   VPN derrubou a sessão do host Linux do Jean, que ficou "rodando" sem tráfego até um disconnect/start. Melhoria: o
   cartão de comando avisa que a VPN do Jean vai cair, ou a ferramenta usa a VPN dele quando já há uma de pé.
@@ -512,6 +526,12 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   diff, decidir a exceção do bloco 6 (corrigir antes do commit).
 - **O vigia marca "parada" uma atividade que só espera o ok de merge do Jean** (`situacao: parada`, 12 tiques).
   Não relança porque a pergunta está pendente, mas o estado deveria ser "esperando o Jean", para não confundir quem lê.
+  **Feito em 25/10:** o `parada` vinha do ramo da sessão VIVA (a Arquiteta de pé esperando o ok), que contava tiques sem
+  olhar a pergunta e ainda escrevia o aviso "VIVA mas não anda". Agora, com `.pergunta.json` no disco, a sessão viva é
+  `situacao: aguardando-jean` (o mesmo nome do ramo da sessão morta), o contador de parada fica em zero (recomeça depois da
+  resposta), nenhum aviso de parada sai e o pulso no jsonl leva `aguardandoJean: true` (`livenessDaSessaoViva`). A web não
+  mostra o estado do vigia (o selo "Esperando você" já vem da pergunta, `compartilhado/sinal.ts`), então não mudou texto lá.
+  Vale a partir do próximo `scp` do `vigia.mjs` para a VPS.
 - **O merge da prova da busca falhou (24/10, 04:42) porque a tag `ctrle7-php85-test-git` sumiu.** O
   `docker image prune -af` diário tira a tag que nenhum contêiner usa, mesmo quando a imagem fica (a outra tag
   estava presa pelo contêiner parado). Corrigido: a tag voltou e ganhou o próprio contêiner parado
@@ -529,6 +549,9 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O revisor final não acha a SPEC e o PLAN** (24/10, duas rodadas seguidas: "SPEC/PLAN não estão no disco"). Ele
   procura no repositório; os arquivos ficam em `~/atividades/<slug>/`. O brief do review final deve trazer o caminho
   da pasta da atividade (e o envelope do revisor permitir a leitura dela).
+  **Feito em 24/10, conferido em 25/10 (já estava):** o pedido do review final traz os caminhos de `SPEC.md` e `PLAN.md`
+  e a pasta da atividade (`arquiteta.ts`, bloco "A SPEC e o PLAN desta atividade", dentro do `revisar_mudanca`), e a pasta
+  entra como `raizesExtras` de leitura do revisor (`raizesDeLeitura`, no mesmo handler); o `testar-multi-repo` confere o caminho no pedido e a raiz extra (casos de "revisar_mudanca final").
 - **O clone do Ctrle na VPS estava 54 commits atrás do remoto (24/10)** e levou a Arquiteta a uma hipótese errada:
   ela leu o `dadosListaCliente` com `echo + exit`, e o publicado já fazia `return`. Clone de referência (só leitura)
   tem de ser atualizado pela plataforma antes do discovery (`git fetch` e a base em dia), e não virar armadilha
@@ -549,6 +572,10 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   fase 1 do id local)** e a fase falhou sem rodar teste. O comando de teste da máquina (o do `ambientes.json`, com
   a imagem `ctrle7-php85-test` e o HOME do docker) tem de vir no brief do executor como o que manda, acima do que
   o `CLAUDE.md` do repositório sugere.
+  **Feito em 24/10 (`linhaDoComandoDaMaquina`, testado em `testar-comandos-de-teste` e no (18) do `testar-multi-repo`) e
+  fechado em 25/10:** a linha já ia no pedido do `executar_fase`; faltava a fase PARALELA (`executar_fases`, projeto de uma
+  pasta), que mandava só a instrução. Agora o pedido de cada fase paralela termina com a mesma linha (caso (18b) do
+  `testar-multi-repo`); a instrução gravada na fase continua a da Arquiteta.
 - **A tela diz "Esperando você · O seu ok" quando não há cartão (24/10, 17:07).** Depois de uma devolução do plano,
   a atividade fica em `aguardando-ok` enquanto a Arquiteta refaz o plano, e a web mostra o selo amarelo de espera
   pelo Jean. O selo deve vir da pergunta pendente (`arq-<projeto>.pergunta.json`), não do estado da atividade: sem

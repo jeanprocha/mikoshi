@@ -19,15 +19,17 @@ import { tmpdir } from 'os'
 import {
   DIMENSOES,
   criarOuvinteDoJuiz,
+  ehRecusaPorLimite,
   formatarJuizMd,
   iniciarJuiz,
+  linhasJsonl,
   mediaNotas,
   montarPrompt,
   montarResumoCompacto,
   parsearNotas,
   recortarEventosDaAtividade
 } from '../ponte/juiz.mjs'
-import { abrirIndice, consultarAtividade } from '../ponte/indice.mjs'
+import { abrirIndice, consultarAtividade, reprojetarArquivo } from '../ponte/indice.mjs'
 
 let falhou = 0
 function verificar(nome, fn) {
@@ -740,6 +742,60 @@ await verificar('iniciarJuiz: o resumo que o modelo recebe é só o da atividade
   assert(p.includes('FERRAMENTAS (3):'), `esperava 3 ferramentas (as de B) no resumo: ${p.match(/FERRAMENTAS \(\d+\)/)?.[0]}`)
   assert(!p.includes('executar_fase'), 'a executar_fase é da atividade A e não pode estar no juízo de B')
   assert(p.includes('observar_projeto') && p.includes('cancelar_atividade'), 'o que é de B tem que estar')
+})
+
+// ---------------------------------------------------------------------------
+// 25/10, sobras: recusa por limite não é violação de contrato; jsonl com bytes nulos.
+// ---------------------------------------------------------------------------
+
+const recusa = (motivo, offset) => ({ event: 'permissao-decidida', toolName: 'Read', acao: 'estacionar', motivo, em: em(offset) })
+
+await verificar('recusas do envelope: o teto de leituras da observação conta à parte da recusa por regra (e a rubrica avisa que limite não é violação)', () => {
+  assert(ehRecusaPorLimite('teto de 40 leituras da observação') === true, 'o motivo do hook do observador é recusa por limite')
+  assert(ehRecusaPorLimite('esta sessão é de REVISÃO e só lê — relate') === false, 'recusa de regra não é limite')
+  assert(ehRecusaPorLimite(undefined) === false, 'sem motivo: regra (não esconde recusa desconhecida)')
+  const eventos = [
+    recusa('teto de 40 leituras da observação', 1),
+    recusa('teto de 40 leituras da observação', 2),
+    recusa('toca segredo (.env, chave SSH ou credencial)', 3),
+    { event: 'permissao-decidida', toolName: 'Bash', acao: 'liberar', em: em(4) }
+  ]
+  const resumo = montarResumoCompacto(eventos, { titulo: 't', estado: 'concluida', fases: [] })
+  assert(resumo.includes('RECUSAS DO ENVELOPE (3, só contagem):'), `faltou a seção com 3 recusas (liberar não conta):\n${resumo}`)
+  assert(/por regra do contrato[^\n]*: 1\b/.test(resumo), `esperava 1 por regra:\n${resumo}`)
+  assert(/NÃO é violação de contrato[^\n]*: 2\b/.test(resumo), `esperava 2 por limite:\n${resumo}`)
+  assert(!resumo.includes('teto de 40') && !resumo.includes('.env'), 'só a contagem entra no resumo, nunca o motivo')
+  // Sem recusa nenhuma o resumo de sempre fica idêntico (sem a seção).
+  assert(!montarResumoCompacto([{ event: 'permissao-decidida', toolName: 'Bash', acao: 'liberar', em: em(1) }], null).includes('RECUSAS DO ENVELOPE'), 'sem recusa, sem seção')
+  assert(montarPrompt(resumo).includes('NÃO é violação de contrato'), 'a rubrica precisa dizer que limite não é violação')
+})
+
+await verificar('linhasJsonl: pula linha que não é JSON e tolera bytes nulos (a queda da VPS deixou 332 linhas assim); recupera o evento colado atrás dos nulos', () => {
+  const nulos = '\0'.repeat(64)
+  const conteudo = [
+    JSON.stringify({ event: 'sessao', em: em(0) }),
+    nulos, // linha só de nulos
+    `${nulos}${JSON.stringify({ event: 'texto', tipo: 'narracao', texto: 'ok', em: em(1) })}`, // evento depois dos nulos
+    '{"event":"cortado no meio da escr',
+    `{"event":"ferramenta-resultado"${nulos}`, // nulo no meio de um JSON: não é recuperável, é pulado
+    JSON.stringify({ event: 'turno-fim', em: em(2) }),
+    ''
+  ].join('\n')
+  const eventos = linhasJsonl(conteudo)
+  assert(JSON.stringify(eventos.map((e) => e.event)) === JSON.stringify(['sessao', 'texto', 'turno-fim']), `veio ${JSON.stringify(eventos.map((e) => e.event))}`)
+})
+
+await verificar('indice.reprojetarArquivo: sessao.jsonl com bytes nulos não derruba a reprojeção e conta só os eventos de verdade', () => {
+  const raiz = join(tmpdir(), `juiz-nulos-${Date.now()}`)
+  mkdirSync(raiz, { recursive: true })
+  const arq = join(raiz, 'sessao.jsonl')
+  const nulos = '\0'.repeat(32)
+  writeFileSync(arq, [JSON.stringify({ event: 'sessao', sessionId: 's', em: em(0) }), nulos, `${nulos}${JSON.stringify({ event: 'aviso', tipo: 'x', em: em(1) })}`, ''].join('\n'))
+  const db = abrirIndice(join(raiz, 'indice.db'))
+  const n = reprojetarArquivo(db, 'a-1', arq)
+  db.close()
+  rmSync(raiz, { recursive: true, force: true })
+  assert(n === 2, `esperava 2 eventos (a linha só de nulos fica de fora), veio ${n}`)
 })
 
 // ---------------------------------------------------------------------------

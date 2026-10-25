@@ -53,6 +53,9 @@
  * Rode com `npm run test:vigia`.
  */
 import { execFileSync } from 'child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 
 const HOST = process.env.MIKOSHI_HOST || 'mikoshi'
 
@@ -107,7 +110,9 @@ function temSsh() {
 // Caminhos absolutos, resolvidos uma vez na VPS: o `~` de um heredoc não é o
 // `~` do processo do vigia (que roda com HOME trocado), e essa confusão é
 // justamente o tipo de coisa que este teste existe para não deixar passar.
-const HOME_REAL = temSsh() ? ssh('echo -n $HOME') : ''
+// `VIGIA_SO_PURO=1` (25/10): roda só os casos das funções puras, que não precisam da VPS — nem para um `ssh true`.
+const SO_PURO = process.env.VIGIA_SO_PURO === '1'
+const HOME_REAL = !SO_PURO && temSsh() ? ssh('echo -n $HOME') : ''
 const RAIZ = `${HOME_REAL}/${RELATIVO}`
 const PONTE = `${RAIZ}/mikoshi-ponte`
 const SESSOES = `${PONTE}/sessoes`
@@ -495,8 +500,57 @@ function cenarioCron() {
   matarTmux(parada)
 }
 
-function main() {
+/**
+ * 25/10, sobras: as decisões do vigia que dá para provar sem a VPS. Importa o `vigia.mjs` SEM rodar o `main()`
+ * (`MIKOSHI_VIGIA_SEM_MAIN`, que o cron nunca define) e mede a liveness da sessão viva e a leitura do jsonl.
+ */
+async function casosPuros() {
+  console.log('\nFunções puras do vigia (sem a VPS)')
+  process.env.MIKOSHI_VIGIA_SEM_MAIN = '1'
+  const { livenessDaSessaoViva, ultimaSessao } = await import(new URL('../ponte/vigia.mjs', import.meta.url).href)
+
+  // O caso de 24/10: a Arquiteta de pé esperando o ok de merge do Jean. 12 tiques com a mesma impressão digital.
+  let estado = { impressao: 'executando|1:ok:1', tiquesParada: 0, avisouParada: false }
+  let avisos = 0
+  for (let i = 0; i < 12; i++) {
+    const l = livenessDaSessaoViva(estado, 'executando|1:ok:1', true)
+    if (l.avisar) avisos++
+    estado = { impressao: 'executando|1:ok:1', tiquesParada: l.tiquesParada, avisouParada: l.avisouParada }
+  }
+  ok('com a pergunta pendente, 12 tiques na mesma impressão não viram "parada" nem geram aviso', avisos === 0 && estado.tiquesParada === 0, JSON.stringify({ avisos, estado }))
+  ok('a liveness diz que o estado é "esperando o Jean"', livenessDaSessaoViva(estado, 'x', true).esperandoJean === true)
+
+  // Sem pergunta, o comportamento de sempre: avisa no sexto tique, uma vez só.
+  estado = { impressao: 'executando|1:ok:1', tiquesParada: 0, avisouParada: false }
+  const tiquesQueAvisaram = []
+  for (let i = 1; i <= 12; i++) {
+    const l = livenessDaSessaoViva(estado, 'executando|1:ok:1', false)
+    if (l.avisar) tiquesQueAvisaram.push(i)
+    estado = { impressao: 'executando|1:ok:1', tiquesParada: l.tiquesParada, avisouParada: l.avisar ? true : l.avisouParada }
+  }
+  ok('sem pergunta, a sessão viva sem andar avisa no sexto tique e só nele', JSON.stringify(tiquesQueAvisaram) === '[6]', JSON.stringify(tiquesQueAvisaram))
+
+  // Depois da resposta do Jean o relógio recomeça do zero (a espera dele não conta como parada).
+  const aposResposta = livenessDaSessaoViva({ impressao: 'executando|1:ok:1', tiquesParada: 0, avisouParada: false }, 'executando|1:ok:1', false)
+  ok('depois da resposta, o relógio de parada recomeça em 1 tique', aposResposta.tiquesParada === 1 && !aposResposta.avisar, JSON.stringify(aposResposta))
+
+  // O jsonl com bytes nulos (a queda da VPS de 23/10): a sessão a retomar ainda é achada.
+  const pasta = mkdtempSync(join(tmpdir(), 'vigia-nulos-'))
+  const arq = join(pasta, 'arq-x.jsonl')
+  const nulos = '\0'.repeat(64)
+  writeFileSync(arq, [JSON.stringify({ event: 'sessao', sessionId: 'sessao-antiga', modelo: 'claude-opus-5' }), nulos, `${nulos}${JSON.stringify({ event: 'sessao', sessionId: 'sessao-nova', modelo: 'claude-sonnet-5' })}`, nulos, ''].join('\n'))
+  const r = ultimaSessao(arq)
+  rmSync(pasta, { recursive: true, force: true })
+  ok('jsonl com linhas de bytes nulos: a última sessão ainda é achada (inclusive a colada atrás dos nulos)', r.sessao === 'sessao-nova' && r.modelo === 'claude-sonnet-5', JSON.stringify(r))
+}
+
+async function main() {
   console.log('Regressão do vigia na VPS (HOME falso, nenhuma sessão de modelo é aberta)')
+  await casosPuros()
+  if (SO_PURO) {
+    console.log(`\n${falhas ? `✗ ${falhas} falha(s)` : '✓ funções puras passaram'} · VPS não usada (VIGIA_SO_PURO=1)`)
+    process.exit(falhas ? 1 : 0)
+  }
   if (!temSsh()) {
     console.log(`\n(TUDO PULADO: sem acesso a \`ssh ${HOST}\` — o vigia mora na VPS)`)
     pulados++
@@ -533,4 +587,4 @@ function main() {
   process.exit(falhas ? 1 : 0)
 }
 
-main()
+await main()

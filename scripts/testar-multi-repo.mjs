@@ -1563,6 +1563,46 @@ try {
       }
     }
 
+    console.log('(18b) a fase PARALELA também recebe o comando de teste da máquina (25/10, sobras)')
+    {
+      // Projeto de UMA pasta (executar_fases recusa multi-repo) com git de verdade, e um executor falso que anota o pedido.
+      const lab = mkdtempSync(join(tmpdir(), 'mikoshi-paralela-brief-'))
+      const proj = join(lab, 'projeto')
+      const base = join(lab, 'base')
+      const log = join(lab, 'execucoes.log')
+      const g = (args, cwd = proj) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+      mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+      mkdirSync(base, { recursive: true })
+      writeFileSync(join(base, 'ponte-trabalho.mjs'), `import { appendFileSync } from 'node:fs'\nlet d = ''\nprocess.stdin.on('data', (c) => (d += c)).on('end', () => {\n  appendFileSync(${JSON.stringify(log)}, '@@CWD ' + process.cwd() + '\\n' + d + '\\n@@FIM\\n')\n  console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'sem achados' }))\n})\n`, 'utf8')
+      g(['init', '-q', '-b', 'homolog'])
+      g(['config', 'user.name', 'Teste'])
+      g(['config', 'user.email', 'teste@mikoshi.local'])
+      writeFileSync(join(proj, 'README.md'), '# projeto\n')
+      writeFileSync(join(proj, '.gitignore'), 'docs/.IA/\n')
+      writeFileSync(join(proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: proj, branchBase: 'homolog', comandosDeTeste: ['node conferir.mjs'] } }))
+      g(['add', '.'])
+      g(['commit', '-q', '-m', 'um'])
+      // O plano só é aprovado com a base no remoto (a branch da atividade nasce a partir dela).
+      g(['init', '-q', '--bare', '-b', 'homolog', join(lab, 'origin.git')], lab)
+      g(['remote', 'add', 'origin', join(lab, 'origin.git')])
+      g(['push', '-q', 'origin', 'homolog'])
+      const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'um', pasta: proj }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
+      const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
+      const pedidos = () => (existsSync(log) ? readFileSync(log, 'utf8').split('@@FIM\n').filter((b) => b.startsWith('@@CWD ')).map((b) => { const j = JSON.parse(b.slice(b.indexOf('\n') + 1).trim()); return Buffer.from(j.pedidoBase64 ?? '', 'base64').toString('utf8') }) : [])
+      try {
+        await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Paralela', objetivo: 'o brief da fase paralela leva o comando da máquina' })
+        const f = (nome) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'roda `node conferir.mjs`', depende: [] })
+        await chamar('definir_fases', { fases: [f('A'), f('B')], escopo_de_teste: 'só os testes da área', teste_final: 'as duas rodaram', criterios_aceite: 'o pedido de cada fase paralela leva o comando da máquina' })
+        await chamar('aprovar_plano', { resumo: 'duas fases independentes', decisoes: 'nenhuma' })
+        const r = await chamar('executar_fases', { numeros: [1, 2] })
+        const enviados = pedidos()
+        ok('executar_fases rodou as duas fases', enviados.length === 2, r.slice(0, 300) + ' | ' + JSON.stringify(enviados))
+        ok('cada fase paralela termina o brief com a linha do comando da máquina', enviados.length === 2 && enviados.every((p) => p.includes('teste seco: ') && p.includes('Comando de teste desta máquina (use exatamente este; ignore receitas de docker do CLAUDE.md do repositório): `node conferir.mjs`')), JSON.stringify(enviados))
+      } finally {
+        rmSync(lab, { recursive: true, force: true })
+      }
+    }
+
     console.log('(19) clones atualizados ao iniciar ou assumir a atividade (2026-10-24)')
     {
       /** Empurra `n` commits novos para o remoto do repositório, por um clone à parte (o clone do projeto não é tocado). */

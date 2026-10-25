@@ -148,7 +148,7 @@ function lerJson(caminho) {
  * nenhum. Sem ela a retomada ainda acontece, só que sem o fio de raciocínio
  * anterior: a memória que importa é a pasta da atividade.
  */
-function ultimaSessao(jsonl) {
+export function ultimaSessao(jsonl) {
   let linhas
   try {
     linhas = readFileSync(jsonl, 'utf8').split('\n')
@@ -156,10 +156,13 @@ function ultimaSessao(jsonl) {
     return { sessao: '', modelo: '' }
   }
   for (let i = linhas.length - 1; i >= 0; i--) {
-    if (!linhas[i].includes('"sessao"')) continue
+    // 25/10, sobras: bytes nulos da queda da VPS (332 linhas no `arq-rein.jsonl`) colados antes do evento o faziam sumir
+    // do parse; sem eles a sessão a retomar ainda é achada. O que continuar sem ser JSON é pulado.
+    const linha = linhas[i].replace(/\0/g, '')
+    if (!linha.includes('"sessao"')) continue
     const evt = (() => {
       try {
-        return JSON.parse(linhas[i])
+        return JSON.parse(linha)
       } catch {
         return null
       }
@@ -169,6 +172,24 @@ function ultimaSessao(jsonl) {
     }
   }
   return { sessao: '', modelo: '' }
+}
+
+/**
+ * A LIVENESS de uma sessão VIVA, pura (exportada para o teste): ela só está "parada" se a impressão digital não mudou
+ * por `TIQUES_ATE_PARADA` tiques E ninguém espera o Jean.
+ *
+ * 25/10, sobras. Caso real (24/10): a atividade esperava o ok de merge do Jean — a Arquiteta de pé, em laço, esperando o
+ * `.pergunta.json` ser respondido — e o vigia a marcou `situacao: parada` (12 tiques) e escreveu o aviso "está VIVA mas
+ * não anda". Quem lê o log ou a tela entende "travou", quando quem não anda é o Jean. Com a pergunta no disco o estado é
+ * `aguardando-jean` (o mesmo nome do ramo da sessão morta, mais abaixo), o contador de parada fica em zero — a espera é
+ * dele, e depois da resposta o relógio recomeça — e nenhum aviso de parada sai.
+ */
+export function livenessDaSessaoViva(anterior, impressaoAgora, esperandoJean) {
+  if (esperandoJean) return { esperandoJean: true, tiquesParada: 0, avisouParada: false, avisar: false }
+  const parada = anterior.impressao === impressaoAgora
+  const tiquesParada = parada ? (anterior.tiquesParada || 0) + 1 : 0
+  const avisouParada = parada ? anterior.avisouParada === true : false
+  return { esperandoJean: false, tiquesParada, avisouParada, avisar: tiquesParada >= TIQUES_ATE_PARADA && !avisouParada }
 }
 
 /** O que conta como PROGRESSO: o estado da atividade e o de cada fase. Igual = nada andou. */
@@ -447,6 +468,8 @@ function main() {
       // sobe a tentativa — a falha não fica gravada em lugar nenhum além disso.
       const acrescentadas = fases.filter((f) => f.acrescentadaEm).length
       const retrabalho = fases.reduce((s, f) => s + Math.max(0, (f.tentativa || 1) - 1), 0)
+      // 25/10, sobras: sessão VIVA com a pergunta no disco está esperando o Jean (o ok de merge, por exemplo), não parada.
+      const esperandoJean = existsSync(join(SESSOES, `${chave}.pergunta.json`))
       const pulso = {
         event: 'pulso',
         em: new Date().toISOString(),
@@ -457,6 +480,7 @@ function main() {
         fasesTotal: fases.length,
         acrescentadas,
         retrabalho,
+        ...(esperandoJean ? { aguardandoJean: true } : {}),
         // G.25 §11 (rodada 4e, achado 2): `custoFasesUsd` é o nome certo
         // agora (`custoTotalUsd` deixou de ser o custo das fases — só fica
         // preenchido de verdade em `concluir()`/`cancelar()`, que uma
@@ -487,14 +511,14 @@ function main() {
        * o pulso já tem e que este item existe para não repetir.
        */
       const agoraViva = impressao(a)
-      const parada = anterior.impressao === agoraViva
-      const tiquesParada = parada ? (anterior.tiquesParada || 0) + 1 : 0
-      let avisouParada = parada ? anterior.avisouParada === true : false
-      if (tiquesParada >= TIQUES_ATE_PARADA && !avisouParada) {
+      const liveness = livenessDaSessaoViva(anterior, agoraViva, esperandoJean)
+      const { tiquesParada } = liveness
+      let avisouParada = liveness.avisouParada
+      if (liveness.avisar) {
         avisouParada = avisarParada(chave, a, tiquesParada, pulso)
         anotar({ atividade: nome, situacao: 'parada', tiques: tiquesParada, avisou: avisouParada })
       }
-      anotar({ atividade: nome, situacao: 'viva', ...pulso, event: undefined })
+      anotar({ atividade: nome, situacao: esperandoJean ? 'aguardando-jean' : 'viva', ...(esperandoJean ? { sessao: 'viva' } : {}), ...pulso, event: undefined })
       novoEstado[nome] = {
         tentativas: 0,
         impressao: agoraViva,
@@ -567,4 +591,5 @@ function main() {
   }
 }
 
-main()
+// `MIKOSHI_VIGIA_SEM_MAIN=1` só existe para o teste importar as funções puras sem varrer `~/atividades/`; o cron nunca o define.
+if (!process.env.MIKOSHI_VIGIA_SEM_MAIN) main()

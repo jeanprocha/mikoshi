@@ -160,7 +160,8 @@ Ordem recomendada pelo impacto; os itens 9.6 a 9.9 dependem de decisão do Jean 
 - [ ] `consultar_ambiente`: SQL Server pela ficha, dois bancos, túnel SSH.
 - [ ] Review de edição fora do git com a cópia do "antes".
 - [ ] Reload do PHP-FPM por `sudo` restrito (infra da Rein).
-- [ ] Juiz: separar recusa por limite de violação de contrato.
+- [x] Juiz: separar recusa por limite de violação de contrato. (25/10: o resumo do juiz traz a seção "RECUSAS DO ENVELOPE"
+      com a contagem por regra e a por limite — `teto de N leituras da observação` —, e a rubrica diz que limite não é violação.)
 
 ## Feito
 

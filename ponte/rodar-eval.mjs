@@ -617,7 +617,9 @@ async function rodar(caso) {
 
   // O que sobrou no disco é metade do veredito: a outra metade é o fluxo.
   const eventos = []
-  for (const linha of readFileSync(jsonl, 'utf8').split('\n')) {
+  for (const linhaCrua of readFileSync(jsonl, 'utf8').split('\n')) {
+    // 25/10, sobras: sem os bytes nulos que uma queda deixa no arquivo, a linha colada atrás deles volta a ser JSON.
+    const linha = linhaCrua.replace(/\0/g, '')
     if (!linha.trim().startsWith('{')) continue
     try {
       eventos.push(JSON.parse(linha))

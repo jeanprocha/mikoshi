@@ -107,7 +107,8 @@ const {
   conferirSoComentario,
   agruparAchadosPorNivel,
   textoDaPerguntaDosAchados,
-  lerAchadosDeFundo
+  lerAchadosDeFundo,
+  esperarParcialPendenteDaSintese
 } = await import(pathToFileURL(join(process.cwd(), bundle ?? 'ponte/arquiteta.bundle.mjs')).href)
 const { AtividadeService, contarAncestrais } = await import(pathToFileURL(bundlarAtividades()).href)
 
@@ -1162,6 +1163,56 @@ await verificar('(19d) conferirSoComentario: bordas — código depois do fecham
   assert(!conferirSoComentario('', 'diff --git a/i.png b/i.png\nindex 1..2 100644\nBinary files a/i.png and b/i.png differ\n').ok, 'binário muda')
   assert(!conferirSoComentario('', 'diff --git a/s.sh b/s.sh\nold mode 100644\nnew mode 100755\n').ok, 'mudança de modo muda')
   assert(conferirSoComentario('', '').ok, 'diff vazio: nada mudou')
+})
+
+// --- 25/10, sobras: a síntese forçada não fecha com parcial pendente ---
+
+await verificar('(20a) esperarParcialPendenteDaSintese: parcial ainda rodando depois do teto curto => devolve a fase como pendente (a síntese NÃO pode fechar)', async () => {
+  const { pastaProjeto, opts, atividades } = montarCenario()
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase lenta\n', 'utf8')
+  const { rodar } = rodarDublê(() => 'sem achados', { atraso: 600 })
+  const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+  revisor.aoFaseOk(1)
+  // O que o handler já fazia antes: a primeira espera (aqui 50ms) estoura e a fase segue 'pendente'.
+  assert((await revisor.aguardarPendentes(50)) === false, 'a primeira espera deveria estourar')
+  const r = await esperarParcialPendenteDaSintese(revisor, 50)
+  assert(JSON.stringify(r.pendentes) === '[1]', `esperava a fase 1 pendente, veio ${JSON.stringify(r.pendentes)}`)
+  assert(!podeSintetizarFinal(r.estado.resultados, r.estado.achadosAltaGravidade), 'com a fase pendente a síntese normal também não pode fechar')
+  await revisor.aguardarPendentes(5_000) // deixa o dublê acabar antes do próximo caso
+})
+
+await verificar('(20b) esperarParcialPendenteDaSintese: com folga, ESPERA o parcial terminar e devolve o estado já concluído (nada pendente)', async () => {
+  const { pastaProjeto, opts, atividades } = montarCenario()
+  writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nfase lenta\n', 'utf8')
+  const { rodar } = rodarDublê(() => '- [corrige] a.txt:2 falta teste', { atraso: 300 })
+  const revisor = criarRevisorDeFundo(opts, atividades, rodar)
+  revisor.aoFaseOk(1)
+  assert((await revisor.aguardarPendentes(50)) === false, 'a primeira espera deveria estourar')
+  const r = await esperarParcialPendenteDaSintese(revisor, 5_000)
+  assert(r.pendentes.length === 0, `o parcial terminou dentro da folga, não deveria sobrar pendente: ${JSON.stringify(r.pendentes)}`)
+  assert(r.estado.resultados[0] === 'concluido', `esperava 'concluido', veio ${r.estado.resultados[0]}`)
+  assert(podeSintetizarFinal(r.estado.resultados, r.estado.achadosAltaGravidade), 'agora a síntese tem o parcial para sintetizar')
+})
+
+await verificar('(20d) segurarConclusaoAteNovoFinal: o final recusado não se contorna concluindo direto; só um final gravado solta a conclusão', async () => {
+  const { atividades, pastaAtividade } = montarCenario()
+  assert(atividades.segurarConclusaoAteNovoFinal(7, 'x') === false, 'fora de "executando" a marca não vale')
+  const arq = join(pastaAtividade, 'atividade.json')
+  writeFileSync(arq, JSON.stringify({ ...JSON.parse(readFileSync(arq, 'utf8')), estado: 'executando' }, null, 2))
+  assert(atividades.impedimentoParaConcluir('sem nada a commitar') === null, 'antes da marca nada impede a conclusão')
+  assert(atividades.segurarConclusaoAteNovoFinal(7, 'o parcial da fase 7 ainda não terminou e a síntese dos parciais não o leu.') === true, 'em execução, a marca grava')
+  const impedimento = atividades.impedimentoParaConcluir('sem nada a commitar')
+  assert(typeof impedimento === 'string' && impedimento.includes('ainda não cobre a fase 7') && !impedimento.includes('reaberta'), `o impedimento deveria falar do parcial, não de fase reaberta: ${impedimento}`)
+  atividades.registrarReview('final', undefined, 'veredito do final de verdade')
+  assert(atividades.impedimentoParaConcluir('sem nada a commitar') === null, 'um final gravado solta a conclusão')
+})
+
+await verificar('(20c) esperarParcialPendenteDaSintese: sem nada pendente devolve na hora, sem esperar', async () => {
+  const { opts, atividades } = montarCenario()
+  const revisor = criarRevisorDeFundo(opts, atividades, rodarDublê(() => 'x').rodar)
+  const antes = Date.now()
+  const r = await esperarParcialPendenteDaSintese(revisor, 5_000)
+  assert(r.pendentes.length === 0 && Date.now() - antes < 500, 'nada pendente: não deveria esperar')
 })
 
 console.log(

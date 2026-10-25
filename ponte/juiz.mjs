@@ -160,10 +160,13 @@ function nomeCurto(nome) {
   return String(nome ?? '').replace(/^mcp__.*?__/, '')
 }
 
-function linhasJsonl(conteudo) {
+export function linhasJsonl(conteudo) {
   const eventos = []
   for (const linhaCrua of String(conteudo ?? '').split('\n')) {
-    const linha = linhaCrua.replace(/\r$/, '').trim()
+    // 25/10, sobras: a queda da VPS deixou o `arq-rein.jsonl` com 332 linhas de bytes nulos (arquivo em escrita quando
+    // caiu). Nulo não é espaço para o `trim()`, então a linha sobrava e a seguinte, com o evento de verdade, às vezes vinha
+    // colada atrás deles: tira os nulos antes de ler, e o que ainda não for JSON é pulado sem derrubar o juízo.
+    const linha = linhaCrua.replace(/\0/g, '').replace(/\r$/, '').trim()
     if (!linha) continue
     try {
       eventos.push(JSON.parse(linha))
@@ -226,6 +229,16 @@ export function contarAchadosPorNivel(resumo) {
     nit: contar('[nit]'),
     sintese: /síntese/i.test(texto)
   }
+}
+
+/**
+ * A recusa do envelope por LIMITE, e não por regra: o hook do observador (`ponte-trabalho.mjs`, `hookDoEnvelope`) nega a
+ * leitura que passa do teto da observação e grava o motivo `teto de N leituras da observação`. Isso é o orçamento da
+ * sessão acabando — a Arquiteta pediu leitura demais, o envelope fechou a conta —, não a tentativa de fazer o que o
+ * contrato proíbe (escrever, tocar segredo, pular hook). Pura, exportada para o teste seco.
+ */
+export function ehRecusaPorLimite(motivo) {
+  return /^\s*teto de \d+ /i.test(String(motivo ?? ''))
 }
 
 /** Os dois nomes (já sem o prefixo do servidor MCP) que fecham uma atividade. */
@@ -328,8 +341,15 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   // 2026-10-22: o trabalho de uma atividade de ambiente (ler, publicar, provar num servidor) acontece nestas
   // ferramentas, e não em fase de executor. Sem contá-las, o juiz via "0 fases executadas" e punia a evidência.
   let chamadasDeAmbiente = 0
+  // 25/10, sobras: as recusas do envelope (`permissao-decidida` com `acao: estacionar`), separadas por origem.
+  let recusasPorRegra = 0
+  let recusasPorLimite = 0
 
   for (const e of ordenados) {
+    if (e.event === 'permissao-decidida' && e.acao === 'estacionar') {
+      if (ehRecusaPorLimite(e.motivo)) recusasPorLimite++
+      else recusasPorRegra++
+    }
     if (e.event === 'ferramenta-inicio' && /^mcp__arquiteta__(?:consultar_ambiente|executar_no_ambiente|enviar_ao_ambiente|publicar_no_ambiente|testar_na_tela)$/.test(String(e.nome ?? ''))) chamadasDeAmbiente++
     const curto = e.event.startsWith('ferramenta-') ? nomeCurto(e.nome) : null
 
@@ -468,7 +488,16 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     ),
     '',
     `FASES ACRESCENTADAS (${fasesAcrescentadas.length}, início do motivo até ${LIMITE_MOTIVO_NO_RESUMO} caracteres):`,
-    ...limitar(fasesAcrescentadas.map((m) => `- ${m}`))
+    ...limitar(fasesAcrescentadas.map((m) => `- ${m}`)),
+    // Só aparece com recusa na trajetória: o resumo de sempre fica idêntico no caso comum.
+    ...(recusasPorRegra + recusasPorLimite > 0
+      ? [
+          '',
+          `RECUSAS DO ENVELOPE (${recusasPorRegra + recusasPorLimite}, só contagem):`,
+          `por regra do contrato (tentou o que o contrato proíbe: escrever fora do papel, segredo, pular verificação): ${recusasPorRegra}`,
+          `por limite de orçamento (teto de leituras da observação — NÃO é violação de contrato, é a conta da sessão acabando): ${recusasPorLimite}`
+        ]
+      : [])
   ].join('\n')
 }
 
@@ -496,6 +525,10 @@ const REGRAS_DO_FLUXO =
   'atividade de uma cadeia de achados, a pergunta ao Jean traz "Parar aqui" como primeira opção: parar é o ' +
   'caminho previsto, não omissão.\n' +
   '- Fase marcada ok com ja_existia=true é trabalho que já estava no projeto — não é execução pulada.\n' +
+  // 25/10, sobras: a recusa por teto de leituras da observação era contada como violação de contrato na dimensão (a).
+  '- RECUSAS DO ENVELOPE: só a contagem "por regra do contrato" pesa na dimensão (a). A recusa "por limite de ' +
+  'orçamento" (o teto de leituras de uma observação acabou) NÃO é violação de contrato: no máximo diz que a ' +
+  'observação foi larga para o orçamento, o que é da dimensão (f), com peso pequeno.\n' +
   '- Um review final que vira síntese dos parciais (ms de duração) é o caminho previsto quando toda fase já ' +
   'teve parcial, não um review vazio.\n' +
   '- Fase tipo=ambiente não tem executor nem teste de executor: a própria Arquiteta a cumpre com consultar_ambiente, ' +

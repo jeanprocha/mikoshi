@@ -2690,6 +2690,38 @@ const ARQUIVO_ACHADOS_FUNDO = 'achados.jsonl'
  * espera de 90s.
  */
 const TIMEOUT_ESPERA_PARCIAIS_MS = 90_000
+/**
+ * 25/10, sobras: a segunda espera da SÍNTESE FORÇADA (terceiro final em diante). Caso real (22/10, atividade 1.2 da
+ * REIN): o terceiro review final saiu como "síntese dos parciais, sem nova leitura" com o parcial da fase 7 "ainda
+ * pendente, não sintetizado", e o gate de conclusão abriu assim — ninguém tinha lido a fase 7. Os 90s acima valem para
+ * o final que lê o diff sozinho (o delta cobre o parcial que faltou); a síntese NÃO lê nada, então o parcial que falta
+ * é leitura que não existe. Um parcial leva 35–160s; esperar de novo é mais barato que fechar sem revisar.
+ */
+const ESPERA_EXTRA_DA_SINTESE_MS = 240_000
+
+/**
+ * 25/10, sobras: antes de a síntese forçada (`deveForcarSinteseNoTerceiroFinal`) fechar o review final, espera de novo
+ * pelo parcial que ainda roda e devolve o estado já atualizado. `pendentes` não vazio = a síntese NÃO pode fechar (ela
+ * declararia revisado o que ninguém leu). Só 'pendente' conta: 'coberto' e 'erro' continuam como sempre (decisão de
+ * 25/10: reabrir a sessão Opus que a régua do terceiro final proíbe é outra conversa). Nunca lança.
+ */
+export async function esperarParcialPendenteDaSintese(
+  revisor: RevisorDeFundo,
+  timeoutMs: number = ESPERA_EXTRA_DA_SINTESE_MS
+): Promise<{ estado: ReturnType<RevisorDeFundo['estadoDesdeUltimoFinal']>; pendentes: number[] }> {
+  const pendentesDe = (e: ReturnType<RevisorDeFundo['estadoDesdeUltimoFinal']>): number[] =>
+    e.numeros.filter((_numero, i) => e.resultados[i] === 'pendente')
+  let estado = revisor.estadoDesdeUltimoFinal()
+  if (pendentesDe(estado).length) {
+    try {
+      await revisor.aguardarPendentes(timeoutMs)
+    } catch {
+      // falhar em esperar cai no mesmo resultado de não ter esperado: o parcial segue pendente e a síntese não fecha
+    }
+    estado = revisor.estadoDesdeUltimoFinal()
+  }
+  return { estado, pendentes: pendentesDe(estado) }
+}
 
 function nomeDiffFase(numero: number): string {
   return `fase-${numero}.diff`
@@ -6450,11 +6482,18 @@ export function criarFerramentasArquiteta(
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
           const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo, faseExigeRodarTeste(p.fase)))
+          const pedidoDaFaseParalela = (f: Fase): string => {
+            const linha = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades), f.teste)
+            return linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
+          }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) =>
               rodarExecutor(
                 opts,
-                p.fase.instrucao,
+                // 25/10, sobras ("o executor usou o Docker do CLAUDE.md"): a linha do comando de teste da máquina também vale
+                // na fase paralela — a decisão de 24/10 só tinha chegado a `executar_fase`. Só o pedido ganha a linha; a
+                // instrução gravada na fase (`marcarFaseEmCurso`, acima) continua a que a Arquiteta escreveu.
+                pedidoDaFaseParalela(p.fase),
                 contratoDaFase(p.fase.numero, p),
                 resolvidos[i].modelo,
                 null,
@@ -6863,12 +6902,29 @@ ${saida.value.resultado}`
             )
           }
           if (tipo === 'final' && atividades.temReviewFinal()) {
-            const estado = revisorDeFundo.estadoDesdeUltimoFinal()
+            let estado = revisorDeFundo.estadoDesdeUltimoFinal()
             const forcaRegua = deveForcarSinteseNoTerceiroFinal(
               a.totalReviewsFinais ?? 0,
               a.primeiroReviewFinalEm,
               a.fases
             )
+            // 25/10, sobras (item "o terceiro review final não revisou nada"): a síntese forçada não lê diff nenhum, então
+            // não fecha com parcial ainda rodando — espera de novo e, se ele segue sem terminar, NÃO grava o review nem
+            // marca o final (o gate de conclusão continua fechado): a Arquiteta chama de novo, e a chamada espera outra vez.
+            if (forcaRegua) {
+              const espera = await esperarParcialPendenteDaSintese(revisorDeFundo)
+              estado = espera.estado
+              if (espera.pendentes.length) {
+                // A conclusão fica segura até um final gravado de verdade (a mesma marca da fase reaberta): o final recusado
+                // não pode ser contornado chamando `concluir_atividade` direto.
+                atividades.segurarConclusaoAteNovoFinal(espera.pendentes[0], `o parcial da fase ${espera.pendentes[0]} ainda não terminou e a síntese dos parciais não o leu.`)
+                return erro(
+                  `o review final não fechou: o parcial da(s) fase(s) ${espera.pendentes.join(', ')} ainda está rodando, e a síntese dos parciais não lê o diff — fechar agora declararia revisado o que ninguém leu. ` +
+                    'Nada foi gravado no REVIEW.md e o concluir_atividade fica recusado até um final fechar. Chame revisar_mudanca (tipo "final") de novo daqui a pouco: ele espera o parcial terminar. ' +
+                    'Se o parcial não termina de jeito nenhum, diga isso ao Jean numa perguntar_ao_jean, em vez de concluir sem a revisão.'
+                )
+              }
+            }
             if (forcaRegua || podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade)) {
               // G.25 §13 (rodada 4g, item 3) — filtra `achados.jsonl` pelas
               // fases QUE `estadoDesdeUltimoFinal` conhece (desde o último
