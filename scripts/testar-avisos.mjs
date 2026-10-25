@@ -401,6 +401,12 @@ async function parteAvisoNaoCortaNoMeioDaPalavra() {
   // Uma frase curta (cabe inteira) + muitas frases longas atrás, para
   // estourar de sobra o teto de 1600 e forçar o corte a cair numa fronteira
   // de frase (o `. ` entre elas), nunca no meio de uma palavra.
+  //
+  // O texto LONGO vai na `consolidacao`, não no `resultado`: desde a G.25
+  // (2cc1164) o `resultado` tem teto de 1200 caracteres e é RECUSADO acima
+  // disso, então nunca chega aos 1600 do aviso e o corte de `resultado` não
+  // acontece mais. A `consolidacao` não tem teto de entrada (só o do aviso),
+  // então é nela que o corte em fronteira de frase ainda acontece.
   const curto = 'nada foi commitado, é teste seco'
   const longo = Array.from(
     { length: 80 },
@@ -408,22 +414,22 @@ async function parteAvisoNaoCortaNoMeioDaPalavra() {
   ).join('. ')
 
   const saida = await chamar('concluir_atividade', {
-    resultado: longo,
-    consolidacao: curto,
+    resultado: curto,
+    consolidacao: longo,
     // G.24 §3.C: campo obrigatório desde esta etapa.
     nao_confirmado: 'nada'
   })
   ok('a conclusão de propósito longa foi aceita', saida.includes('concluída'), saida.slice(0, 150))
   const aviso = avisos[0]
 
-  const blocoConsolidacao = aviso?.texto?.match(/\*\*Consolidação:\*\* ([^\n]*)/)?.[1] ?? ''
+  const blocoCurto = aviso?.texto?.match(/\*\*Resultado:\*\* ([\s\S]*?)\n\n\*\*Deriva/)?.[1] ?? ''
   ok(
-    'texto que CABE (a consolidação curta) sai inteiro, sem "…"',
-    blocoConsolidacao === curto,
-    blocoConsolidacao
+    'texto que CABE (o resultado curto) sai inteiro, sem "…"',
+    blocoCurto === curto,
+    blocoCurto
   )
 
-  const blocoResultado = aviso?.texto?.match(/\*\*Resultado:\*\* ([\s\S]*?)\n\n\*\*Deriva/)?.[1] ?? ''
+  const blocoResultado = aviso?.texto?.match(/\*\*Consolidação:\*\* ([\s\S]*?)\n\n\*\*Resultado:/)?.[1] ?? ''
   ok('texto que ESTOURA o teto sai marcado com "…"', blocoResultado.endsWith('…'), blocoResultado.slice(-60))
   ok(
     'o corte cai bem depois de um ponto final (fronteira de FRASE, não no meio da palavra)',

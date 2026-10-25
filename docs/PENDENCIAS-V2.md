@@ -7,6 +7,7 @@
 - **O `consultar_ambiente` pela regra do observador.** As 3 perguntas estão em [PLANO-CONSULTAR-AMBIENTE-OBSERVADOR.md](PLANO-CONSULTAR-AMBIENTE-OBSERVADOR.md) §4. Recomendação: opção A.
 - **As branches `feature/versao-no-sobre` no Ctrle7Api e no Ctrle7Web**, publicadas pela terceira rodada, que foi cancelada sem merge. Ficam ou são apagadas no remoto?
 - **"Proteger `~/mikoshi-web` no piso do envelope":** a tarefa foi proposta numa sessão anterior e continua esperando.
+  **Feito em 25/10** (cd73796).
 - **O onboarding automático disparou de novo na REIN (21/10) e pôs a 0.1a na fila.** Causa: para a
   `mikoshi-web/servidor/onboarding.ts`, a `.IA` do projeto está "pronta" só se tiver `README.md` ou `index.md`.
   A migração das docs do C7 deixou a `docs/.IA` da raiz só com `environment/` e `state/`, como manda o padrão (§5:
@@ -17,6 +18,7 @@
     (`testesDeNavegador` olha só o `package.json`).
 
   A Arquiteta percebeu e reduziu o trabalho a um delta, o que é ponto positivo.
+  **Feito em 25/10** (mikoshi-web 2877706).
 - **O `consultar_ambiente` só serve ao DKT, e na REIN subiria a VPN errada (21/10).** O `comVpn` de
   `ponte/ambiente.mjs` sempre chama o `vpn.sh`, que é a VPN Check Point do DKT (snx-rs), e o "ping" de banco é
   MSSQL (`SELECT TOP 1`). Se o `ambientes.json` da raiz da REIN ganhar um ambiente de homologação, cada consulta
@@ -41,11 +43,13 @@
   13:20. Às 13:32 a Arquiteta viu o `config:show` passar e concluiu que "a atividade anterior errou o
   diagnóstico", o que é falso. Correção: uma nota curta "mudou na plataforma desde a última atividade deste
   projeto" (dos commits da ponte) no começo de cada sessão.
+  **Feito em 25/10** (04277aa).
 - **As regras de segurança do projeto não chegam à SPEC (21/10).** Na 0.1a ela planejou abrir o `.env`, e nas
   9 condições escreveu o IP do proxy na SPEC. As duas regras estão no `CLAUDE.md` da raiz, que ela não aplicou
   ao escrever. Como o `registrar_atividade` só acrescenta (de propósito), o que entra errado fica. Correção: as
   regras "nunca" do projeto entram no contexto do `aprovar_spec` como checagem, ou a ferramenta recusa
   texto com IP ou nome de segredo.
+  **Feito em 21/10** (d30bd9a).
 - **Escrita no ambiente com ok por comando — feito em 21/10 (não commitado).** Decisão do Jean para a 0.2
   da REIN.
   - **A ferramenta:** nova `executar_no_ambiente` da Arquiteta. A guarda roda antes de perguntar; um cartão
@@ -62,6 +66,7 @@
 - **Os botões da pergunta somem quando o texto é longo (21/10, 0.2e).** O bloco de comandos encheu a caixa,
   e os botões ficaram fora da vista, embaixo, numa rolagem interna. Correção na mikoshi-web: botões e campo
   fixos no rodapé do cartão.
+  **Feito em 24/10** (mikoshi-web ee2ca61).
 - **O review final que revisa o próprio registro sai caro (21/10, 0.2e).** Sem diff de código, o review achou 4
   pontos de redação no histórico, abriu uma fase de correção e um segundo review: US$ 9,49 no total, para
   um trabalho cujo resultado estava todo no servidor. Para atividade de ambiente (sem diff), o review devia
@@ -103,6 +108,7 @@
   sombra. Isso está em `docs/integracoes/ctrle-legado-dados.md`. Também chamou o nível `info` de "não efetivo"
   porque o log não tem `INFO`, quando o que falta é o código chamar `Log::info`. Correção: antes de entregar um
   aviso "para o time", conferir o aviso contra a base da verdade (`produto/`, `integracoes/`).
+  **Feito em 25/10** (04277aa).
 - **Ela interpreta palavra do pedido sem consultar as decisões do projeto (21/10, 0.4c).** "Com o suporte" virou
   "o time acompanhado pelo suporte". Mas a decisão do mesmo dia, "por ora todo teste é com o usuário suporte",
   não está em lugar nenhum que ela leia: ficou só nesta sessão. A decisão de fase vinda do Jean não tem casa na
@@ -114,6 +120,7 @@
   nenhum `ambientes.json`, mas olhou só os dos repositórios, e a ficha da raiz do projeto tem esse ambiente.
   Com base nisso, registrou uma sub-atividade. Correção: a ferramenta de estado (ou a descrição do
   `consultar_ambiente`) diz de qual `ambientes.json` os ambientes vêm.
+  **Feito em 25/10** (04277aa).
 - **A SPEC revisada fica com dois jogos de critérios, e o cartão mostra o velho (22/10, 0.4c).** Depois da
   devolução, ela acrescentou ao `SPEC.md` um C4 reescrito e um C6 novo (linhas 87–89), mas deixou o C4 antigo nas
   linhas 43 e 73. O cartão do gate mostrou só C1–C5, com o C4 antigo: o Jean aprovaria critérios que não são os
@@ -140,12 +147,14 @@
 - **Ela não reaproveita o que a atividade anterior provou (21/10, 0.3).** O plano conferiu de novo se o código no
   ar é a ponta da `homolog`, algo que a 0.2c e a 0.2d tinham acabado de fazer. É o mesmo remédio do índice de
   consultas: ler o histórico das últimas atividades do projeto antes de planejar.
+  **Feito em 21/10** (d30bd9a; o índice das consultas em 04277aa).
 - **Não dá para registrar sub-atividade sem atividade em curso (21/10).** O pedido "registre como
   sub-atividade, sem executar" esbarrou no `registrar_sub_atividade`, que exige uma atividade ativa para
   pendurar, e a Arquiteta teve de perguntar. Correção: aceitar o registro solto (a sub-atividade nasce
   `registrada`, sem mãe), que é o caso do pedido avulso de "anota para depois". Pior: ela prometeu "registro na
   próxima atividade", mas não gravou isso em lugar nenhum (`state/backlog.md` intocado), e a sessão seguinte não
   vai lembrar. Promessa sem registro é perda certa.
+  **Feito em 22/10** (32f1641).
 - **Branches de atividade de só leitura publicadas no Azure da Rein (21/10).** As atividades sem commit
   publicaram a branch vazia no remoto:
   - `conferir-api-v1-e-handoff-php` e `regra-da-vpn` na Ctrle7Api;
@@ -153,10 +162,12 @@
 
   É ruído no repositório de outra equipe. Correção: só publicar a branch da atividade quando ela tiver commit.
   As branches de hoje (e as da migração de 19–20/10) esperam a decisão do Jean de apagar ou não.
+  **Em parte (22/10, 32f1641):** falta o Jean decidir se apaga as branches já publicadas.
 - **A Arquiteta não reconhece o que ela mesma fez em atividade anterior (21/10, 0.1e).** O erro "config:show sem
   argumento" das 12:51 no log da Api foi um comando da própria 0.1a, mas ela o atribuiu a "alguém pela linha de
   comando". Ela também disse que o usuário SSH é `admin`, que é o do DKT, tirado da descrição da ferramenta. Um
   índice das consultas `consultar_ambiente` recentes do projeto resolveria o primeiro caso.
+  **Feito em 25/10** (04277aa).
 - **`php -m` e `php --ini` recusados como "não leitura" (21/10, 0.1c).** Só imprimem os módulos e os `.ini`
   carregados, e sem eles `pdo_sqlite`/`openssl` ficaram sem evidência. Entram no `LEITURA_PURA` junto com `php -v`.
   **Feito em 22/10:** liberados (`php -i` continua fora).
@@ -166,9 +177,11 @@
   - O `.env.local` estaciona pelo nome, o que está certo.
 
   Correção: valor de atribuição `VITE_*=` não entra na lista de caminhos do chão.
+  **Feito em 21/10** (656b0e4).
 - **Devolver o plano com o mesmo texto da resposta anterior (21/10, 0.1b).** O Jean colou de novo a resposta no
   campo do gate do plano, e virou devolução: uma volta a mais, e a Arquiteta pôs de volta o review final que
   tinha dispensado. Correção: a tela avisa quando o texto da devolução repete a última resposta.
+  **Feito em 25/10** (mikoshi-web 2877706).
 - **O `curl` de leitura com `-o /dev/null -w "%{http_code}"` é recusado no `consultar_ambiente` (21/10, 0.1d).**
   O `CURL_LEITURA` do `risco.ts` não aceita essas opções, que não escrevem nada: o `-o` vai para `/dev/null`. A
   atividade contornou pelo executor da VPS. Ajuste pequeno na regex.
@@ -211,11 +224,13 @@
 
   Cada recusa custou uma volta. Correção: alinhar os nomes de repositório entre as ferramentas; liberar a leitura
   da pasta da atividade em curso e da ficha de VPN.
+  **Feito em 22/10** (32f1641).
 - **Pedido de documentação pequeno sai caro (21/10).** Quatro edições de markdown custaram US$ 5,15 em 41 min:
   Arquiteta em Opus, 2 reviews Opus (o final e o de novo depois da fase acrescentada) e 6 gates. O juiz deu 6 em
   proporcionalidade. Há duas saídas: um modo leve para pedido de documentação (um review só, gate de SPEC
   dispensável quando o pedido já é a SPEC) e, do nosso lado, pedidos que já tragam os detalhes conhecidos. Duas
   das três voltas da SPEC foram ajustes nossos.
+  **Feito em 22/10** (f7ccc1c, 722cf4c).
 - **Limites de tamanho viram tentativa e erro (21/10, 0.1a).** Em 2 minutos, 7 chamadas recusadas por poucos
   caracteres:
   - `registrar_atividade`, com limite de 1500 por seção, recebeu 1830, 1526, 1599, 1820, 1561 e 1504;
@@ -224,6 +239,7 @@
 
   O modelo não conta caracteres, e o juiz leu isso como "quase metade das chamadas falhando". Correção: a ferramenta
   divide sozinha a seção grande (ou aceita com folga), e só recusa quando passa muito do limite.
+  **Em parte (22/10, 32f1641):** a recusa já diz quanto cortar e o teto da seção subiu a 2.000; a ferramenta ainda não divide nem aceita com folga.
 - **O juiz não serve para atividade só de leitura (21/10, 0.1a).** Ele deu 5,8. Pesou "0 fases executadas" e
   "custo desproporcional" numa atividade de diagnóstico, que por desenho não tem fase, e contou como violação de
   contrato as recusas por limite de tamanho. Pela nossa leitura, a 0.1a vale uns 7: relatório honesto, diz logo no
@@ -234,6 +250,7 @@
   e `cat ~/.ssh/config`, o que é certo para o segundo. Por isso ela disse "a VPN só o Jean liga" sem saber que ela
   já estava ligada. Correção: uma consulta de leitura ao estado da VPN do projeto (a `mikoshi-web` já tem
   `estadoRede`).
+  **Em parte (25/10, 04277aa):** falta conferir ao vivo o nome do timer do openvpn3.
 - **A fila do onboarding nunca libera o pedido quando o projeto tem sub-atividade registrada (21/10).** O
   `despachar` (`mikoshi-web/servidor/onboarding.ts`) pula o projeto que está em `listar(raiz).emCurso`, e o
   `listar` põe em `emCurso` toda pasta de `~/atividades`. Isso inclui as sub-atividades só **registradas**: a REIN
@@ -252,6 +269,7 @@
   `aprovar_spec` não tem campo de objetivo. A Arquiteta reescreveu o objetivo no `SPEC.md`
   (`registrar_atividade`, seção SPEC), mas o Jean continuou vendo o antigo e pediu o mesmo ajuste duas vezes.
   Correção: o card lê o objetivo do `SPEC.md`, ou o `aprovar_spec` passa a receber `objetivo`.
+  **Feito em 25/10** (04277aa).
 - **A VPN da REIN pela Mikoshi (21/10) — decidido: o `consultar_ambiente` liga e desliga.** Era assim: só o Jean ligava a ReinVPN, e a atividade para esperando por ele. O
   modelo do DKT já existe: o `consultar_ambiente` sobe a VPN, faz uma operação e derruba, com um desligamento
   automático de 5 min. O perfil da ReinVPN já guarda a autenticação no `openvpn3` da VPS, então não haveria senha a
@@ -259,6 +277,7 @@
   melhoria da Mikoshi no revezamento. Enquanto isso, falta na tela um "ligar por N horas": o bloco Conexão só testa
   (sobe, testa e derruba). Para deixar a VPN de pé durante uma atividade, o Jean precisa do terminal, e o padrão de
   5 min do `vpn-openvpn3.sh` derruba a VPN no meio.
+  **Em parte (21/10, 596aec8):** falta o botão "Ligar a VPN por N horas" na tela.
 - **A quarta rodada da atividade "versão no Sobre"**, para medir tudo o que mudou em 2026-10-19 (observador, `consolidar`, review por fase técnico, suíte só com código, roteiro e preview).
 
 ## Duas bases (o híbrido de 2026-10-19)
@@ -266,6 +285,8 @@
 - **A migração por blocos:**
   - o `REGRAS-NEGOCIO.md` e as decisões de produto, integração e infra que ainda estão na `docs/.IA` dos três repositórios vão para a base da verdade (`Ctrle7Api/docs/`), cada bloco com o ok do merge (padrao-ia §13);
   - as raízes do REIN na VPS (`~/projetos/rein/docs/.IA`) e no Linux (`~/Documentos/rein/.IA`) têm 8 decisões que divergem e se reconciliam nessa migração.
+
+  **Feito em 21/10** (f715cb7).
 - **Sobras guardadas nos clones do Linux,** para o Jean decidir:
   - a branch `backup/linux-duas-bases-2026-10-19` em cada um, com os 60 commits do primeiro desenho;
   - no Ctrle7Api, um `stash` com `ANDAMENTO.md`, `README.md` e `atividades/` da `.IA` antiga.
@@ -274,18 +295,21 @@
 ## Para implementar
 
 - **Cancelar a atividade e mandar recado pela plataforma.** Hoje cancelar exige devolver o gate com texto, e o recado só existe como arquivo na VPS (`sessoes/arq-<apelido>.recado.json`).
+  **Feito em 25/10** (mikoshi-web 2877706).
 - **O README da `.IA` do Ctrle7Api** não tem "analisado antes de ser aceito", que o Web e o Mobile têm. É um nit guardado pelo review final da atividade de documentação. Vai como pedido de documentação.
 - **Os itens 16 a 18 do plano de melhorias de 2026-10-19:** sobras de documentação.
 
 ## Defeitos conhecidos (menores)
 
 - **A suíte `avisos` da Mikoshi falha.** Já falhava antes de 2026-10-19.
+  **Feito em 25/10** (não commitado): o teste punha o texto longo no `resultado`, que desde a G.25 (2cc1164) recusa mais de 1.200 caracteres; agora o texto longo vai na `consolidacao` (38 casos passam).
 - **A conferência visual do Ctrle7Web:** o estado `os-lista--doca-nova` dá diferença em toda rodada, mesmo com HEAD igual à base. Agora é só aviso no review final.
 - **O preview:** a URL de download de anexo que a Api monta sai sem o `/preview/<id>/`, porque a Api não confia em `X-Forwarded-Prefix`. A correção é na Api, se algum roteiro precisar ([PLANO-PREVIEW-DA-ATIVIDADE.md](PLANO-PREVIEW-DA-ATIVIDADE.md) §3).
 - **Ctrle7Mobile:**
   - comentários no código (ex.: `rButton.tsx`, `ambiente.ts`) citam `PLAN.md`, fase e `docs/.IA/DESIGN.md`, que não existe mais;
   - a `description` do agente `revisor-ctrle7-mobile` ainda fala em "fase".
 - **O Node da VPS (22)** diverge do `.nvmrc` do Ctrle7Web (24). Tudo roda, mas está divergente.
+  **Feito em 25/10** (configuração na VPS): a imagem `ctrle7-node24-test` (Node 24.14.1, igual ao `.nvmrc`) presa por contêiner pino; o primeiro comando de teste do Web roda nela. Suíte igual nos dois Nodes: 185 arquivos, 2.033 testes; 135 s contra 167 s.
 
 ## Da migração da documentação do C7 (2026-10-21)
 
@@ -303,6 +327,8 @@
     `consolidar` falam de `--no-verify`. Hoje só a Arquiteta commita (pelo `consolidar`), mas um executor que rodasse
     `git commit --no-verify` pelo shell passaria. Falta a regra no prompt e o envelope recusar `--no-verify` e `-n` em
     `git commit` e `git push`.
+
+  **Em parte (24/10, 58b9ac6, 32f1641):** a imagem de teste é conferida antes do merge e o envelope recusa `--no-verify`; falta a receita da imagem virar arquivo versionado no Ctrle7Api.
 - **O APK da homolog do Mobile** é gerado com `EXPO_PUBLIC_DEMONSTRACAO=true` (`azure-pipelines.yml`), contra as ADRs de
   "login real ligado". Decisão do Jean.
 - **As ~137 pendências** de `docs/mapa-docs-c7/pendencias-migracao.md` viram backlog do REIN.
@@ -318,14 +344,18 @@ US$ 17,50 (fases 10,61, condução 6,88) para 60 linhas de documentação. Achad
   então procurar pelo nome dela também não acharia. Melhoria: numa atividade que supera uma ADR, a descoberta lê as
   páginas canônicas da área (as de `arquitetura/`, `infra/` e `integracoes/` que tratam do mesmo sistema), além de
   procurar pelo nome da ADR e pelas frases.
+  **Feito em 25/10** (04277aa).
 - **O `--no-verify` como opção recomendada,** visto acima. O histórico diz o contrário ("perguntei em vez de
   contornar"), mas o cartão recomendava pular.
+  **Feito em 22/10** (32f1641).
 - **O `concluir_atividade` gastou uma chamada** porque o `resultado` passou de 1200 caracteres (1275). O prompt
   poderia dizer o limite antes.
+  **Feito em 22/10** (32f1641).
 - **Depois do merge, o clone principal do Ctrle7Api ficou na branch da atividade,** e a `homolog` local ficou
   atrasada (`f1df529` contra `7902ecb` antes do merge). A próxima atividade parte da `origin/homolog`, então não
   quebra nada, mas quem olha o clone vê uma branch velha. Melhoria: o concluir volta o clone para a base e a
   atualiza.
+  **Feito em 22/10** (32f1641).
 - **Não confirmado pela própria Arquiteta:** o `api/v1/README.md` do Ctrle ainda pode dizer que o contrato é só da
   equipe do Ctrl-e. Isso entra na 1.2 da REIN, que já tem esse item.
 
@@ -337,27 +367,34 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O limite da seção SPEC gastou 5 chamadas.** O `registrar_atividade` recusou 1760, 1608, 1557 e 1511 caracteres
   contra 1500, e a Arquiteta cortou pouco a cada vez. Melhoria: a recusa diz quantos caracteres sobram, e o prompt
   diz o limite antes da primeira chamada. A seção também poderia ir a 2000.
+  **Feito em 22/10** (32f1641).
 - **Os critérios não foram reconhecidos na primeira vez.** O `aprovar_spec` disse que não havia C1, C2. A Arquiteta
   pagou um observador para descobrir o porquê: o SPEC.md ficou com `## Objetivo` duplicado e seções aninhadas.
   Melhoria: o `registrar_atividade` diz na hora que não achou critérios no texto da seção SPEC.
+  **Feito em 22/10** (32f1641; a recusa antes de gravar, em 25/10, 18313cc).
 - **Os observadores releram os mesmos arquivos duas ou três vezes,** perdidos no diretório: cada um começa numa pasta
   (a raiz do projeto ou a do Ctrle) e erra o caminho relativo. Foram 97 chamadas de Bash, várias delas `pwd; ls`.
   Melhoria: o observador começa sempre na raiz do projeto, e o prompt dele diz isso.
+  **Feito em 22/10** (32f1641).
 - **Uma fase sem repositório não tem como ser declarada.** As duas provas da 1.1 rodam só em `/tmp`, mas o
   `definir_fases` exige um repositório. A Arquiteta declarou o Ctrle7Api, e a branch da atividade nasce nele à toa,
   trocando a branch do clone sem mudar arquivo. Melhoria: aceitar uma fase sem repositório (prova ou consulta), que
   roda na raiz do projeto, não cria branch e é medida pela saída do teste.
+  **Feito em 22/10** (32f1641).
 - **Plano proporcional:** 2 fases de prova, sem review de fase. Os critérios que saem do discovery a Arquiteta
   redige ela mesma, sem pagar executor. Esse é o comportamento certo para uma investigação.
 - **O executor não alcança `/tmp`,** e a Arquiteta não sabia disso: o plano mandava as provas para `/tmp`, e a fase 1
   falhou na primeira tentativa. Melhoria: o prompt da Arquiteta diz onde o executor pode escrever (a pasta da
   atividade serve para provas descartáveis).
+  **Feito em 22/10** (32f1641).
 - **A seção "Achado — C1" foi parar no REVIEW.md** porque o nome tem "achado", e o roteamento do
   `registrar_atividade` manda para o REVIEW.md tudo que contém "review" ou "achado". Melhoria: rotear pelo começo
   do nome, ou avisar quando cair no REVIEW.md fora do review.
+  **Feito em 22/10** (32f1641).
 - **O revisor não viu a consulta ao banco da própria Arquiteta.** Ela consultou a `teste05` no discovery, mas a
   evidência só vale se estiver numa observação ou fase, e o revisor marcou "não provado". Melhoria: as chamadas de
   `consultar_ambiente` da Arquiteta entram como evidência citável da atividade, visível ao revisor.
+  **Feito em 22/10** (32f1641).
 - **O CLAUDE.md da REIN contradiz a decisão de 22/10:** a linha "Banco: só leitura e só metadados" não abre a
   exceção da `teste05` (dados, só leitura, pelo `consultar_ambiente`), e o revisor apontou a consulta como fora do
   envelope. Fica como pedido de documentação, na próxima atividade de documentação da REIN.
@@ -377,6 +414,7 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O formato dos critérios errou de novo:** a Arquiteta escreveu a lista três vezes no SPEC.md até a ferramenta
   reconhecer. É a segunda atividade seguida (ver 1.1). Isso sobe de prioridade: o `registrar_atividade` precisa
   dizer na hora que os critérios não foram reconhecidos e mostrar o formato esperado.
+  **Feito em 25/10** (18313cc).
 - **Honestidade boa no gate:** ela disse que a prova fica abaixo do pedido (sem `pdo_mysql` na VPS, o legado não
   abre o MySQL) e ofereceu o caminho alternativo. Também avisou de uma credencial escrita no código do legado sem
   repetir o valor.
@@ -438,8 +476,11 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   - fase nascida de achado não ganha `revisar_mudanca` de fase, só o parcial de fundo;
   - os `[corrige]` de nome, comentário ou teste se juntam numa fase só, ou viram `[nit]`;
   - um teto de fases acrescentadas por atividade (por exemplo, o tamanho do plano); passando dele, pergunta ao Jean.
+
+  **Feito em 22/10** (722cf4c; o teto de fases acrescentadas, em 25/10, 38ea019).
 - **Não há como mandar recado pela plataforma** com a atividade rodando: o `.recado.json` existe na ponte, mas a
   web não tem botão. Repete o item de "Para implementar".
+  **Feito em 25/10** (mikoshi-web 2877706).
 
 ## Proposta: níveis de atividade e escopo de teste (pedido do Jean, 2026-10-23, a confirmar)
 
@@ -450,8 +491,10 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   - documentação: SPEC e plano num ok, review de coerência sem suíte, merge com ok;
   - desenvolvimento: o fluxo completo.
   O porte (pequeno, médio, grande) decide se SPEC e plano vão num ok só.
+  **Feito em 22/10** (f7ccc1c).
 - **Escopo da fase de teste no plano:** quais testes o review final roda, e por quê; a suíte inteira só com
   justificativa. Com o tempo, um mapa de testes por área do produto em cada projeto.
+  **Feito em 22/10** (f7ccc1c).
 - **Respostas do Jean (23/10):** "teste" cabe em verificação; consulta responde direto, sem atividade; implementar
   depois da 1.3 e da atividade de correção dela.
 
@@ -465,8 +508,11 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   - quando a fase muda o contrato de um componente (um filtro, uma assinatura), o executor roda também os testes
     que usam esse componente (`grep` pelo nome), não só o dele;
   - o que a fase de teste revelar vira UMA fase de correção, não uma por arquivo.
+
+  **Feito em 24/10** (c4dd49f).
 - **Aprovar com comentário virou devolução duas vezes** (gate-spec 03:16, gate-plano 03:39), com um ciclo a mais
   cada. Conferir na tela: escrever no campo e clicar em "Aprovar" precisa mandar `aprovado: true` com o comentário.
+  **Feito em 24/10** (mikoshi-web 509a18b).
 - **Fechou às 09:03: merge `75a3b8b` na homolog, US$ 36,64 no total.** Esse total inclui a sessão em Sonnet e as
   retomadas. O clone voltou para a `homolog` (a melhoria do bloco 3 funcionou), e a consulta à `teste05` ficou
   registrada em `observacoes/consultas-ao-ambiente.md`.
@@ -478,6 +524,7 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   no `testar-juiz` (inclusive "duas atividades no mesmo jsonl").
 - **A mesma sessão do SDK atravessou duas atividades:** a 1.3 assumiu a correção sem fechar a conversa, e as
   retomadas continuaram nela. O contexto da 1.3 foi junto. Melhoria: atividade nova, sessão nova.
+  **Feito em 24/10** (c4dd49f).
 
 ## Da atividade dos comentários no Ctrl-e (2026-10-23)
 
@@ -487,22 +534,27 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   `iniciar_atividade` diz "sem ambiente, a base é a branch atual do clone", o que vale só para projeto de uma
   pasta. Melhoria: corrigir a descrição e dizer no estado da atividade de onde cada branch vai nascer. Falta também
   um jeito de partir de outra branch (continuar um PR aberto): hoje só trazendo os arquivos do commit.
+  **Feito em 24/10** (c4dd49f).
 - **Cancelar para reabrir confunde a tela:** a Arquiteta cancelou a atividade só para renascer com o nome de branch
   pedido, e o Jean viu "cancelada" na que estava aberta, sem saber da nova. Melhoria: deixar trocar o nome da
   branch antes do ok do plano (sem cancelar), ou a tela mostrar "reaberta como <nova>" na cancelada.
+  **Feito em 24/10** (c4dd49f).
 - **O botão de devolver pega a observação de aprovar (3 vezes em 23/10).** Com texto no campo, o Jean clica em
   "Devolver com comentário" achando que é "mandar com comentário", e cada vez custa um ciclo do gate. A tela está
   certa no código (`Pedido.tsx`), o problema é o rótulo. Melhoria: com texto no campo, o principal vira "Aprovar com
   este comentário", e o outro "Devolver para refazer".
+  **Feito em 24/10** (mikoshi-web 509a18b).
 - **A volta do clone à base enganou a atividade seguinte.** Concluída a dos comentários, o Ctrle voltou à
   `6.6.0.1`, que não tem a rota. A sub-atividade leu o `Cadastros.php` dali e concluiu que 3 dos 4 achados eram
   "falso-positivo", mas o código está na branch do PR. É o mesmo buraco de "continuar uma branch de PR": falta a
   atividade declarar de qual branch parte, e o discovery ler dela.
+  **Feito em 24/10** (c4dd49f).
 - **Um pedido de gestão virou atividade:** "cancele as registradas X, Y, Z" nasceu como atividade (a `recebida` do
   envio) e foi cancelada no fim, e cada registrada cancelada ficou com cerca de US$ 1,50 de custo atribuído. Pela
   decisão de 23/10, consulta e comando curto respondem direto. Melhoria: a `recebida` só vira atividade quando a
   Arquiteta chama `iniciar_atividade`; se não chamar, fecha como "respondida", sem card de atividade, e o custo
   fica na sessão, não espalhado pelas canceladas.
+  **Feito em 24/10** (c4dd49f; mikoshi-web 509a18b).
 - **Derrubar a ReinVPN na VPS derrubou a rede inteira dela (23/10, ~18:55).** O Jean subiu a VPN pelo `vpn-rein`
   com `VPN_LIMITE=1800` para o `git pull` no c5, e logo depois do `vpn-rein descer` o SSH caiu ("Connection reset").
   A VPS ficou sem resposta de fora, inclusive o Web console da Hostinger, até ser reiniciada pelo painel. Depois do
@@ -524,6 +576,7 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   que o próprio review disse estar errada, com a correção numa atividade à parte. Melhoria: o texto da pergunta vem
   da ferramenta ("atividade nova agora ou depois"), não da Arquiteta; e, para achado só de documentação no próprio
   diff, decidir a exceção do bloco 6 (corrigir antes do commit).
+  **Feito em 24/10** (ee3642e).
 - **O vigia marca "parada" uma atividade que só espera o ok de merge do Jean** (`situacao: parada`, 12 tiques).
   Não relança porque a pergunta está pendente, mas o estado deveria ser "esperando o Jean", para não confundir quem lê.
   **Feito em 25/10:** o `parada` vinha do ramo da sessão VIVA (a Arquiteta de pé esperando o ok), que contava tiques sem
@@ -537,15 +590,18 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   estava presa pelo contêiner parado). Corrigido: a tag voltou e ganhou o próprio contêiner parado
   (`mikoshi-manter-ctrle7-php85-git`). Melhoria: a imagem de teste de cada projeto ser conferida (e reconstruída)
   pela plataforma antes do merge, em vez de descobrir no hook.
+  **Feito em 24/10** (58b9ac6).
 - **Na falha do merge, a Arquiteta ofereceu "Pular o hook só esta vez"** (24/10, 04:43), contra a regra da
   metodologia (o envelope recusa o `--no-verify`, mas a opção não devia nem aparecer). E afirmou que a imagem "nunca
   foi construída nesta máquina" com base numa nota velha da `.IA`, sem um `docker images`. Melhoria: o juiz pega
   opção que pula verificação; e a Arquiteta confere o estado real antes de afirmar algo sobre o ambiente.
+  **Feito em 24/10** (32f1641, 58b9ac6).
 - **Um parágrafo de `ARMADILHAS.md`, três atividades (24/10).** A prova escreveu a entrada, o review achou 2
   imprecisões e virou atividade; a correção (com uma regra minha, simples demais) teve 3 achados e virou a terceira.
   Cada volta custa um gate, um review Opus e um merge, e entre elas a `homolog` recebe um texto sabidamente errado.
   Reforça o item pendente do bloco 6: achado só de documentação no próprio diff se corrige antes do commit, na mesma
   atividade. E a regra ditada pelo Jean (ou por mim) deve ser conferida contra o código antes de virar instrução.
+  **Feito em 24/10** (ee3642e, 59c031d).
 - **O revisor final não acha a SPEC e o PLAN** (24/10, duas rodadas seguidas: "SPEC/PLAN não estão no disco"). Ele
   procura no repositório; os arquivos ficam em `~/atividades/<slug>/`. O brief do review final deve trazer o caminho
   da pasta da atividade (e o envelope do revisor permitir a leitura dela).
@@ -556,18 +612,22 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   ela leu o `dadosListaCliente` com `echo + exit`, e o publicado já fazia `return`. Clone de referência (só leitura)
   tem de ser atualizado pela plataforma antes do discovery (`git fetch` e a base em dia), e não virar armadilha
   no repositório de cada projeto.
+  **Feito em 24/10** (58b9ac6).
 - **A regra do piso contra pular hook barra a leitura `git config core.hooksPath` (24/10).** O observador quis só ler
   o valor e foi recusado. Ajuste: barrar `core.hooksPath` só quando houver valor sendo gravado (`git config
   core.hooksPath <x>`, `-c core.hooksPath=`), não na leitura.
+  **Feito em 24/10** (58b9ac6).
 - **O risco classificou `grep -rni "funcionario\|vendedor\|codusuario" <pasta> --include=*.php` como "apaga, move ou
   sobrescreve" (24/10, observador).** Suspeita: o separador de trechos corta no `\|` de dentro das aspas, e algum
   pedaço cai no ramo de escrita. Reproduzir no `testar-envelope` e corrigir o corte respeitando aspas.
+  **Feito em 24/10** (58b9ac6).
 - **A trava "depois do review final, achado não vira fase" também barra a fase de DOCUMENTAÇÃO (24/10, 15:53).** Na
   etapa Documentar, a Arquiteta quis acrescentar a ADR da busca nova (só código e nome, sem detalhe, sem filtro de
   tipo) e o `acrescentar_fase` recusou com o texto dos achados. A trava está em `arquiteta.ts` (handler do
   `acrescentar_fase`, `primeiroReviewFinalEm`). Correção: deixar passar quando todas as fases novas forem
   `documentacao: true`. Prioridade alta: sem isso, toda decisão de documentação nascida no fim fica de fora ou vai
   para outra atividade.
+  **Feito em 24/10** (ee3642e).
 - **O executor usou o Docker do `CLAUDE.md` da Ctrle7Api (`-v $PWD:/app`) em vez do comando do plano (24/10,
   fase 1 do id local)** e a fase falhou sem rodar teste. O comando de teste da máquina (o do `ambientes.json`, com
   a imagem `ctrle7-php85-test` e o HOME do docker) tem de vir no brief do executor como o que manda, acima do que
@@ -580,12 +640,14 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   a atividade fica em `aguardando-ok` enquanto a Arquiteta refaz o plano, e a web mostra o selo amarelo de espera
   pelo Jean. O selo deve vir da pergunta pendente (`arq-<projeto>.pergunta.json`), não do estado da atividade: sem
   cartão aberto, "Arquiteta trabalhando".
+  **Feito em 24/10** (mikoshi-web ee2ca61).
 - **Laço de achados sem ponto de parada (24/10, cliente da api/v1: 7 atividades encadeadas numa tarde).** Cada
   review final achava mais um gatilho da mesma família (corrida na seleção de cliente do Web), e cada achado virava
   atividade nova com gate, review e merge. O Jean: "não termina mais". Melhoria: na 2ª rodada da mesma família, a
   Arquiteta para e propõe ao Jean o corte, com o risco que sobra medido (janela, frequência, dano), em vez de
   oferecer só "agora / depois / descartar"; e o revisor separa "defeito do pedido" de "endurecimento" (risco raro),
   que vai para o backlog sem bloquear.
+  **Feito em 24/10** (ee3642e).
 - **`HUSKY=0 git commit` como prefixo de variável passa pelo piso (achado do bloco 3, 24/10).** O tokenizador tira a
   atribuição do trecho, e só `env HUSKY=0 ...` é pego. Não afeta a REIN (a Ctrle7Api usa CaptainHook), mas é brecha
   para pular hook em projeto com Husky. Barrar `HUSKY=0` no começo de um trecho de comando, sem pegar texto de doc.
@@ -596,6 +658,7 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O reCAPTCHA invisível do `teste05` barra o login sem janela.** O botão `#loga` é um `grecaptcha.render` com
   callback, e o formulário só é enviado nele; sem janela o desafio não completa, o handoff cai em "Efetue o login
   novamente". Depende da Rein: reCAPTCHA desligado no `teste05`, ou exceção para o IP da VPS ou o usuário de teste.
+  **Resolvido em 25/10** (beff9d5): ver "Resolvido no mesmo dia", abaixo.
 - **A ferramenta disse `bloqueio: login`, não `captcha`,** e a Arquiteta concluiu "não é captcha" e ofereceu
   "tentar mais uma vez" como primeira opção. Correção em andamento: detectar o CAPTCHA pela página de login.
   **Feito em 25/10:** o contrato (`ponte/metodologia.md`, ao lado de `perguntar_ao_jean`) manda, em falha repetida e
@@ -605,6 +668,7 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   `registrar_atividade` aparece duas vezes no log com ~9 s de intervalo. O cartão saiu certo (lê a última versão),
   mas o arquivo fica confuso. Investigar: a primeira forma devia ser recusada antes de gravar; e por que a chamada
   repete.
+  **Feito em 25/10** (18313cc).
 - **Discovery bom e barato:** US$ 0,78 até o cartão; ela mediu no banco o resultado esperado (cliente, bairro com
   acento) e a contagem de OS antes, para provar que nada foi criado.
 - **Resolvido no mesmo dia:** o Ctrl-e já tem lista de IPs sem reCAPTCHA (`parametro.ipcaptcha`); com o IP da VPS
@@ -617,6 +681,7 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **A causa das gravações repetidas da SPEC:** a primeira passa do limite de 2.000 caracteres (recusada), a segunda
   grava com o AVISO de critérios fora do formato, a terceira regrava a SPEC inteira. Correção em andamento: recusar
   antes de gravar quando os critérios não forem reconhecidos.
+  **Feito em 25/10** (18313cc).
 - **A seção de discovery estourou o teto de 2.000 caracteres duas vezes** (2.249 e 2.050) e foi regravada até caber, e a
   descrição de `registrar_atividade` não dizia o teto de nenhuma seção. **Feito em 25/10:** a descrição lista o teto de
   cada seção; seção de discovery/evidência/descoberta (no `historico.md`) passou a 3.000 — o teto comum protege a
@@ -644,6 +709,7 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   ambiente `teste05` na ficha da raiz. A lista `alvos` da VPN apontava só para `192.168.2.89`, não para o c5 (`.107`).
   Falta: pedido de documentação para o `CLAUDE.md` da REIN dizer que o c5 é acessível pela Mikoshi (hoje diz que é
   do Jean).
+  **Feito em 25/10** (e18058d, no repositório da REIN).
 - **A SPEC passou do limite quatro vezes seguidas (25/10, pedido de documentação do c5):** 2.938 → 2.284 → 2.228 →
   2.115 contra 2.000; ela corta pouco de cada vez, como na 1.1 de 22/10. A descrição já diz o teto; falta a recusa
   mandar cortar com folga (ex.: mirar 1.700 de uma vez) ou mover o detalhe para outra seção na primeira recusa.
