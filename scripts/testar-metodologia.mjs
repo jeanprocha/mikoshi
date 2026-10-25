@@ -148,6 +148,12 @@ try {
   conferir('executor recebe a propria regra sempre', m.executor.includes('Regra sempre do executor 1'))
   conferir('revisor recebe a propria regra sempre', m.revisor.includes('Regra sempre do revisor 1'))
 
+  // A língua da Frequência (24/10): os três contratos fecham com a regra de português, venha o texto do arquivo vivo que vier.
+  conferir(
+    'os tres contratos terminam com a regra de idioma (portugues do Brasil, inclusive a description dos comandos)',
+    [m.arquiteta, m.executor, m.revisor].every((c) => c.trimEnd().endsWith('Escreva tudo em português do Brasil, inclusive a `description` dos comandos. Não traduza nomes de código, comandos nem a saída de programas.'))
+  )
+
   // --------------------------------- 2. situacional nao vaza pro contrato base
   conferir('base da arquiteta nao tem a secao homolog', !m.arquiteta.includes('Regra homolog 1'))
   conferir('base da arquiteta nao tem a secao paralela', !m.arquiteta.includes('Regra paralela da arquiteta 1'))

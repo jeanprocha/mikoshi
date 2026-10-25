@@ -31,6 +31,16 @@ import { join } from 'path'
 export const ARQUIVO_METODOLOGIA = 'metodologia.md'
 export const ARQUIVO_ESPECIALISTA = 'claude-especialista.md'
 
+/**
+ * A língua de tudo que a Frequência mostra (24/10): o Jean via mensagens em inglês — a narração, o resumo de fase e a
+ * `description` que o Claude Code põe em cada comando Bash são texto de MODELO, e sem uma linha dizendo a língua o
+ * modelo escreve na do código que está lendo. Fica aqui, e não no `metodologia.md`, porque o arquivo que dirige a
+ * sessão é o VIVO da VPS (a semente só vale em instalação nova): uma linha no código chega aos três contratos
+ * (arquiteta, executor, revisor) e à consulta `/arquiteta` sem depender de alguém copiar o texto para a VPS.
+ */
+export const REGRA_DE_IDIOMA =
+  'Escreva tudo em português do Brasil, inclusive a `description` dos comandos. Não traduza nomes de código, comandos nem a saída de programas.'
+
 /** Extrai o conteúdo entre "## <título>" e o próximo "##" (ou o fim). */
 function extrairSecao(md: string, titulo: string): string {
   const re = new RegExp(`##\\s*${titulo}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`, 'i')
@@ -231,10 +241,12 @@ export function carregarContratos(vivoDir: string, sementeDir: string): Metodolo
     situacionaisArquiteta[chave] = arquiteta.blocos[titulo] ?? ''
   }
 
+  // No FIM, depois do anexo do especialista (todo em inglês técnico, com URLs): a última instrução é a que pesa mais.
+  const idioma = `\n\n---\n\n${REGRA_DE_IDIOMA}`
   return {
-    arquiteta: arquiteta.base + anexo,
-    executor: executor.base + anexo,
-    revisor: revisor.base + anexo,
+    arquiteta: arquiteta.base + anexo + idioma,
+    executor: executor.base + anexo + idioma,
+    revisor: revisor.base + anexo + idioma,
     situacionais: {
       'executor:paralela': executor.bloco,
       'revisor:git-cego': revisor.bloco,

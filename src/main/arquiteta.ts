@@ -31,6 +31,7 @@ import { classificar } from './risco'
 import { ehComandoDeTeste, linhaDoComandoDaMaquina } from './comandosDeTeste'
 import { dockerfilesParaImagem, imagensDockerDoTexto, imagensFaltando } from './dockerImagens'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
+import { REGRA_DE_IDIOMA } from './metodologia'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
 // G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
@@ -1296,6 +1297,7 @@ Regras:
 - Rode primeiro os comandos da lista, exatamente como estão, um por um (Bash).
 - Se o objetivo pedir, siga a pista: abra o trecho que o grep achou, leia a função citada (Read, Grep, Glob, ou um comando de leitura). No máximo ${LEITURAS_DE_PISTA} leituras além da lista. Não leia o repositório inteiro.
 - Não opine sobre o que fazer nem proponha plano: quem decide é a Arquiteta.
+- ${REGRA_DE_IDIOMA}
 
 Responda em até 3.000 caracteres, neste formato:
 **Resposta:** o que o objetivo pergunta, direto.

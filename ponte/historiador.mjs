@@ -64,6 +64,14 @@ import { appendFileSync, existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 
+/**
+ * A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts`. Repetida aqui de propósito: este arquivo é um
+ * `.mjs` solto na VPS (sem bundle), e importar o bundle da metodologia só por uma linha criaria uma dependência de
+ * carga que o historiador, que tem de degradar sem derrubar a ponte, não deve ter.
+ */
+const REGRA_DE_IDIOMA =
+  'Escreva tudo em português do Brasil, inclusive a `description` dos comandos. Não traduza nomes de código, comandos nem a saída de programas.'
+
 /** Item 4 da metodologia (G.25 §8 alavanca 1): a história é curta, escrita para quem lê, não para encher página. */
 const LIMITE_SECAO = 900
 /** Item 7 da metodologia: a história da atividade, escrita uma vez, no fim. */
@@ -173,7 +181,9 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   async function chamarHaiku(promptTexto) {
     const sessao = queryFn({
       prompt: promptTexto,
-      options: { model: modelo, allowedTools: [], maxTurns: 1 }
+      // O resumo vai para o historico.md e aparece ao Jean; os eventos brutos que ele lê estão em inglês em boa parte
+      // (nomes de ferramenta, saída de comando), e o modelo contaminava o texto com isso (24/10).
+      options: { model: modelo, allowedTools: [], maxTurns: 1, systemPrompt: REGRA_DE_IDIOMA }
     })
     let textoFinal = ''
     for await (const msg of sessao) {

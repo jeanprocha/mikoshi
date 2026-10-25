@@ -79,7 +79,7 @@ review e merge.
 - [x] Responder com a sessão parada relança a Arquiteta com a resposta (mikoshi-web `38cfdc5`).
 - [x] Retomada escolhe o modelo pelo estado da atividade, no vigia e na web: Opus antes do ok do plano (`30f77da`, mikoshi-web `192f94f`).
 - [ ] Recado e cancelamento com botão.
-- [ ] Botões da pergunta fixos no rodapé.
+- [x] Botões da pergunta fixos no rodapé.
 - [ ] O cartão da SPEC lê o objetivo do SPEC.md.
 - [ ] Aviso quando a devolução repete a resposta anterior.
 - [ ] Botão para tirar um pedido da fila.
@@ -103,18 +103,18 @@ review e merge.
 
 ## Bloco 7: a tela, pela lista do Jean (23/10)
 
-- [ ] Botões de aprovação da gaveta fixos no rodapé (junta com "botões da pergunta fixos", do bloco 5).
-- [ ] Fontes menores no geral.
-- [ ] A bola pulsante de status também na aba da atividade.
-- [ ] A Visão geral vira aba, aberta clicando no nome do projeto.
-- [ ] Cancelar atividade registrada pela tela.
-- [ ] A gaveta lateral (dock) se recolhe sozinha depois que o Jean responde a um cartão.
-- [ ] O selo "Esperando você" vem da pergunta pendente, não do estado da atividade (aparecia sem cartão aberto).
-- [ ] Nada em inglês na Frequência (vem às vezes, das ferramentas ou do executor).
-- [ ] O cartão mostra o pedido da própria atividade, não o primeiro pedido da cadeia.
-- [ ] Iniciar atividade registrada pela tela: botão "Assumir agora" na página dela, que manda o pedido de
+- [x] Botões de aprovação da gaveta fixos no rodapé (junta com "botões da pergunta fixos", do bloco 5).
+- [x] Fontes menores no geral.
+- [x] A bola pulsante de status também na aba da atividade.
+- [x] A Visão geral vira aba, aberta clicando no nome do projeto.
+- [x] Cancelar atividade registrada pela tela.
+- [x] A gaveta lateral (dock) se recolhe sozinha depois que o Jean responde a um cartão.
+- [x] O selo "Esperando você" vem da pergunta pendente, não do estado da atividade (aparecia sem cartão aberto).
+- [x] Nada em inglês na Frequência (vem às vezes, das ferramentas ou do executor).
+- [x] O cartão mostra o pedido da própria atividade, não o primeiro pedido da cadeia.
+- [x] Iniciar atividade registrada pela tela: botão "Assumir agora" na página dela, que manda o pedido de
       `assumir_atividade` à Arquiteta (hoje a página diz "espera a vez" e não oferece como sair dali).
-- [ ] O app desktop sai do fluxo: nenhum texto, recusa ou caminho manda "usar o app"; foco total na web.
+- [x] O app desktop sai do fluxo: nenhum texto, recusa ou caminho manda "usar o app"; foco total na web.
 - [ ] Refatorar a tela de Visão geral.
 - [ ] Refatorar a tela da Mikoshi e criar as configurações da Mikoshi.
 - [ ] O chat principal como conversa, como o Claude Code.

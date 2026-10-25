@@ -47,6 +47,21 @@ import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
 /**
+ * O `subtype` de um `result` que não foi `success` chega do SDK em inglês (`error_max_turns`...), e o texto
+ * "(terminou com problema: ...)" vira o resumo da fase na Frequência. Aqui vai em português; um código que não
+ * conhecemos passa como veio — melhor um código cru que um motivo inventado.
+ */
+function motivoDoFimComProblema(subtype) {
+  const conhecidos = {
+    error_max_turns: 'limite de turnos atingido',
+    error_during_execution: 'erro durante a execução',
+    error_max_budget_usd: 'limite de custo atingido',
+    error_max_structured_output_retries: 'limite de tentativas da saída estruturada atingido'
+  }
+  return conhecidos[subtype] ?? subtype
+}
+
+/**
  * G.15 (g), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5 (mesma constante e
  * mesmo motivo do `ponte-arquiteta.mjs`): o arquivo sentinela do interromper
  * era visto só por `setInterval` de 700ms. Agora `watch()` (fs.watch) na
@@ -682,7 +697,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
     } else if (msg.type === 'result') {
       subtype = msg.subtype
       resultadoTexto =
-        msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
+        msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
       custoUsd = msg.total_cost_usd ?? 0
       sessionId = msg.session_id ?? sessionId
     }

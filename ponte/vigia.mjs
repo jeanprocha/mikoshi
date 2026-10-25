@@ -320,7 +320,7 @@ function avisarParada(chave, a, tiques, pulso) {
     `Está ${onde}, no estado "${a.estado}", viva há ${pulso.idadeMin ?? '?'} min, e já custou ` +
     `US$ ${(pulso.custoUsd ?? 0).toFixed(2)}.\n\n` +
     `Não interrompi nada — a sessão continua de pé, e pode ser só uma fase longa. ` +
-    `Cortar é decisão sua (a dock interrompe). A pasta está em ${a.pasta} e a história em ` +
+    `Cortar é decisão sua: se quiser parar, diga na tela da atividade. A pasta está em ${a.pasta} e a história em ` +
     `~/mikoshi-ponte/sessoes/${chave}.jsonl.`
   try {
     writeFileSync(

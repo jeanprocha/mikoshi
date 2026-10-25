@@ -20,7 +20,7 @@ process.argv[3] = 'sessao-velha'
 process.argv[4] = 'arq-teste'
 const sessoes = join(home, 'mikoshi-ponte', 'sessoes')
 mkdirSync(sessoes, { recursive: true })
-const { main, devePedirSessaoNova, promptDeSessaoNova, deveRetomarSessao, fecharRecebidaAoAssumir, hookAssumirFechaRecebida } = await import(
+const { main, devePedirSessaoNova, promptDeSessaoNova, deveRetomarSessao, fecharRecebidaAoAssumir, hookAssumirFechaRecebida, pedidoDoGate } = await import(
   pathToFileURL(resolve('ponte/ponte-arquiteta.mjs')).href
 )
 
@@ -62,6 +62,30 @@ conferir('deveRetomarSessao: o fechamento de A veio DEPOIS de B começar (B segu
 conferir('deveRetomarSessao: B registrada durante A não é o começo de B', deveRetomarSessao({ sessaoArg: 's1', eventos: ev(sessaoS, atv('a'), atv('b', 'registrada'), fim('cancelada', 'a'), atv('b')), slugVivo: 'b' }) === false)
 conferir('deveRetomarSessao: a recebida fechada como respondida era um comando — retoma', deveRetomarSessao({ sessaoArg: 's1', eventos: ev(sessaoS, atv('r', 'recebida'), { event: 'atividade-respondida', slug: 'r' }, atv('x')), slugVivo: 'x' }) === true)
 conferir('deveRetomarSessao: sessão que o jsonl não conhece, ou sem atividade viva — retoma como sempre', deveRetomarSessao({ sessaoArg: 'outra', eventos: ev(sessaoS, atv('a'), fim('concluida', 'a')), slugVivo: 'b' }) === true && deveRetomarSessao({ sessaoArg: 's1', eventos: ev(sessaoS), slugVivo: undefined }) === true)
+
+// ---------------------------------------------------------------------------
+// O pedido que fecha o cartão do gate é o da PRÓPRIA atividade (24/10)
+// ---------------------------------------------------------------------------
+{
+  const gravarCom = (slug, estado, extra) => {
+    mkdirSync(pasta(slug), { recursive: true })
+    writeFileSync(join(pasta(slug), 'atividade.json'), JSON.stringify({ apelido: 'teste', slug, titulo: slug, objetivo: 'objetivo próprio de ' + slug, estado, fases: [], ...extra }))
+  }
+  const primeiro = "Assuma 'Corrigir a rota GET /clientes'"
+  gravarCom('teste-comum', 'spec', {})
+  const comum = pedidoDoGate(home, 'teste', primeiro)
+  conferir('pedidoDoGate: atividade comum mostra a mensagem do Jean, literal', comum?.titulo === 'O pedido, como o Jean escreveu' && comum.texto === primeiro, JSON.stringify(comum))
+  rmSync(pasta('teste-comum'), { recursive: true, force: true })
+  gravarCom('teste-filha', 'spec', { origem: { slug: 'teste-mae', titulo: 'A mãe', motivo: 'm', em: 'x' } })
+  const filha = pedidoDoGate(home, 'teste', 'pedido da mãe')
+  conferir('pedidoDoGate: nascida de achado mostra o objetivo dela, nunca o pedido da origem', filha?.texto === 'objetivo próprio de teste-filha' && !filha.titulo.includes('Jean escreveu') && filha.titulo.includes('A mãe'), JSON.stringify(filha))
+  rmSync(pasta('teste-filha'), { recursive: true, force: true })
+  gravarCom('teste-solta', 'spec', { assumidaDeRegistrada: true })
+  conferir('pedidoDoGate: registrada sem mãe e assumida também mostra o objetivo', pedidoDoGate(home, 'teste', 'outro')?.texto === 'objetivo próprio de teste-solta')
+  rmSync(pasta('teste-solta'), { recursive: true, force: true })
+  conferir('pedidoDoGate: sem atividade viva e sem mensagem, sem bloco', pedidoDoGate(home, 'teste', '  ') === null)
+  conferir('pedidoDoGate: sem home (teste da ponte sem sessão), cai na mensagem', pedidoDoGate(undefined, undefined, 'oi')?.texto === 'oi')
+}
 
 // ---------------------------------------------------------------------------
 // Item 2: assumir a registrada com a casca `recebida` do próprio pedido

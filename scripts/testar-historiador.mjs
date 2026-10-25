@@ -72,8 +72,10 @@ function esperar(ms) {
  */
 function queryFalsaQueDevolve(respostaFn) {
   const chamadas = []
+  const opcoes = []
   const queryFn = (config) => {
     chamadas.push(config.prompt)
+    opcoes.push(config.options)
     return {
       [Symbol.asyncIterator]: async function* () {
         const resultado = await respostaFn(config.prompt)
@@ -81,7 +83,7 @@ function queryFalsaQueDevolve(respostaFn) {
       }
     }
   }
-  return { queryFn, chamadas }
+  return { queryFn, chamadas, opcoes }
 }
 
 /** Uma pasta de atividade + arquivo de sessão (jsonl) temporários, limpos no fim de cada teste. */
@@ -105,9 +107,10 @@ await verificar('(1) um marco "fase" vira uma seção "#### Fase N · tentativa 
   const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
   try {
     acrescentarEvento(arquivoSessao, { event: 'ferramenta-fim', toolUseId: 'x', saida: 'node testar.mjs saiu 0' })
-    const { queryFn } = queryFalsaQueDevolve(() => 'A fase rodou o teste e ele passou, 3/3.')
+    const { queryFn, opcoes } = queryFalsaQueDevolve(() => 'A fase rodou o teste e ele passou, 3/3.')
     const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('fase', { numero: 3, resultado: 'ok' })
+    assert(String(opcoes[0]?.systemPrompt ?? '').includes('português do Brasil'), `o resumo precisa sair em português: a chamada ao modelo leva a regra de idioma, veio ${JSON.stringify(opcoes[0])}`)
     const caminho = join(pasta, 'historico.md')
     assert(existsSync(caminho), 'historico.md deveria existir depois do marco')
     const conteudo = readFileSync(caminho, 'utf8')

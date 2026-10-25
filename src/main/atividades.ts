@@ -549,6 +549,13 @@ export type Atividade = {
    * `/exec-spec`/`/exec-plan` (a SPEC já é dele) e na criada antes do gate.
    */
   exigeOkSpec?: true
+  /**
+   * 24/10: esta atividade nasceu `registrada` (achado ou "anota para depois") e foi assumida depois. Existe para o
+   * gate: o cartão fecha com "o pedido" e a ponte só tem a mensagem que abriu a SESSÃO — que, numa atividade assumida,
+   * é o pedido de OUTRA (o da origem, ou um "Assuma X"). Com este marcador (ou com `origem`) a ponte mostra o
+   * objetivo da própria atividade (`pedidoDoGate`, ponte/ponte-arquiteta.mjs).
+   */
+  assumidaDeRegistrada?: true
   /** Quando o Jean aprovou a SPEC. Ausente = ainda não aprovou, ou o ok caiu porque os critérios mudaram (D5). */
   specAprovadaEm?: string
   /** Os critérios (`id: texto`) que o Jean aprovou — mudou isto depois do ok, o ok cai (D5). */
@@ -2806,6 +2813,7 @@ export class AtividadeService {
     a.estado = 'spec'
     // A SPEC de uma registrada foi escrita pela Arquiteta: passa pelo ok do Jean (docs/PLANO-GATE-SPEC.md §2.1).
     a.exigeOkSpec = true
+    a.assumidaDeRegistrada = true
     this.salvar(a)
     this.avisar(a)
     // Sai do registro de dívida e entra no session.md: deixar nos dois seria a

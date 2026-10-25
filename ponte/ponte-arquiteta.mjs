@@ -124,6 +124,21 @@ const POLL_DE_RESERVA_MS = 5000
  */
 const JANELA_AUTOCOMPACT_ARQUITETA = 60_000
 
+/**
+ * O `subtype` de um `result` que não foi `success` chega do SDK em inglês (`error_max_turns`...), e o texto
+ * "(terminou com problema: ...)" vira o resumo da fase na Frequência. Aqui vai em português; um código que não
+ * conhecemos passa como veio — melhor um código cru que um motivo inventado.
+ */
+function motivoDoFimComProblema(subtype) {
+  const conhecidos = {
+    error_max_turns: 'limite de turnos atingido',
+    error_during_execution: 'erro durante a execução',
+    error_max_budget_usd: 'limite de custo atingido',
+    error_max_structured_output_retries: 'limite de tentativas da saída estruturada atingido'
+  }
+  return conhecidos[subtype] ?? subtype
+}
+
 /** Quantas vezes, num mesmo processo, um turno terminado em texto vira pergunta ao Jean (ver o fim do laço de pernas). */
 const MAX_TEXTO_VIRA_PERGUNTA = 5
 
@@ -152,6 +167,35 @@ export function atividadeViva(home, apelido) {
     }
   }
   return null
+}
+
+/**
+ * O que fecha o cartão do gate sob "o pedido" (24/10). `mensagemDoJean` é a mensagem que abriu a SESSÃO (ou o
+ * último pedido novo, depois de uma atividade fechada) — serve à atividade que nasceu dela. Numa atividade
+ * ASSUMIDA de uma registrada (achado de outra, ou "anota para depois") ela é o pedido de OUTRA: o que o Jean
+ * escreveu à origem, ou só "Assuma X", um comando. Foi o que o cartão mostrou em 24/10. Nesse caso o texto certo é
+ * o objetivo da própria atividade, que a Arquiteta registrou ao anotar o achado — e o título diz isso, porque
+ * não é palavra do Jean e fingir que é seria a mentira que o campo `mensagemJeanBase64` existe para evitar.
+ * Sem atividade viva, ou viva de pedido comum, vale a mensagem literal. `null`: o cartão sai sem o bloco.
+ */
+export function pedidoDoGate(home, apelido, mensagem) {
+  if (home && apelido) {
+    try {
+      const viva = atividadeViva(home, apelido)
+      if (viva) {
+        const a = JSON.parse(readFileSync(join(home, 'atividades', viva.slug, 'atividade.json'), 'utf8'))
+        const objetivo = String(a?.objetivo ?? '').trim()
+        if ((a?.origem || a?.assumidaDeRegistrada) && objetivo) {
+          const deOnde = a.origem?.titulo ? ` (achado durante "${a.origem.titulo}")` : ''
+          return { titulo: `O objetivo desta atividade, como foi registrado${deOnde}`, texto: objetivo }
+        }
+      }
+    } catch {
+      // sem ler a atividade, cai na mensagem da sessão — o comportamento de antes
+    }
+  }
+  const literal = String(mensagem ?? '').trim()
+  return literal ? { titulo: 'O pedido, como o Jean escreveu', texto: literal } : null
 }
 
 /**
@@ -711,7 +755,7 @@ export function ferramentasPermitidas(modo, geral = false) {
  * projeto.
  */
 const BLOCO_CONSULTA =
-  'MODO CONSULTA — o Jean te fez uma pergunta direta pelo comando /arquiteta. Responda como a arquiteta deste projeto: visão técnica, do projeto, dos ambientes e do que já foi feito (leia o que precisar). NÃO inicie atividade, NÃO proponha plano, NÃO chame ferramenta do ciclo — só leitura. Responda em markdown, direto, em até ~400 palavras salvo pedido em contrário. Se a pergunta pedir um trabalho de verdade, diga isso em uma frase e pare: ele pede pela Mikoshi.'
+  'MODO CONSULTA — o Jean te fez uma pergunta direta, sem abrir atividade. Responda como a arquiteta deste projeto: visão técnica, do projeto, dos ambientes e do que já foi feito (leia o que precisar). NÃO inicie atividade, NÃO proponha plano, NÃO chame ferramenta do ciclo — só leitura. Responda em markdown, direto, em até ~400 palavras salvo pedido em contrário. Se a pergunta pedir um trabalho de verdade, diga isso em uma frase e pare: ele pede como uma atividade nova, pela tela da Mikoshi.'
 
 /**
  * G.20 §7 — soma ao `BLOCO_CONSULTA` só quando a consulta é geral
@@ -999,10 +1043,10 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
   // O pedido literal vai nos dois gates do entendimento: a SPEC é onde a
   // distância entre o pedido e o que ela entendeu mais importa
   // (docs/PLANO-GATE-SPEC.md D4).
-  const corpo =
-    (tipo === 'gate-plano' || tipo === 'gate-spec') && mensagemDoJean.trim()
-      ? `${texto}\n\n---\n\n**O pedido, como o Jean escreveu:**\n\n> ${mensagemDoJean.trim().replace(/\n/g, '\n> ')}`
-      : texto
+  // 24/10: o bloco é o da atividade DESTE gate — `pedidoDoGate` troca a mensagem da sessão pelo objetivo quando a
+  // atividade foi assumida de uma registrada (ver o comentário lá).
+  const pedidoDoBloco = tipo === 'gate-plano' || tipo === 'gate-spec' ? pedidoDoGate(contextoDaSessao?.home, contextoDaSessao?.apelido, mensagemDoJean) : null
+  const corpo = pedidoDoBloco ? `${texto}\n\n---\n\n**${pedidoDoBloco.titulo}:**\n\n> ${pedidoDoBloco.texto.replace(/\n/g, '\n> ')}` : texto
   // G.15 (d): `frase` viaja ao lado do `texto` completo — é o que o PC fala
   // na hora, sem turno de modelo (ver o comentário de `Pergunta.frase` em
   // arquiteta.ts). `...(frase ? { frase } : {})` porque um bundle ANTERIOR a
@@ -2090,7 +2134,7 @@ export async function main({
         } else if (msg.type === 'result') {
           subtype = msg.subtype
           resultadoTexto =
-            msg.subtype === 'success' ? msg.result : `(terminou com problema: ${msg.subtype})`
+            msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
           custoUsd += msg.total_cost_usd ?? 0
           sessionId = msg.session_id ?? sessionId
         }
