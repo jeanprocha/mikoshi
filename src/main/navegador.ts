@@ -1,0 +1,759 @@
+/**
+ * `testar_na_tela` — a ferramenta de NAVEGADOR da Arquiteta (decisão do Jean, 2026-10-25; item 1 de
+ * docs/REAVALIACAO-CAPACIDADES.md). Antes dela, todo critério de SPEC que falava de tela ("selecionar o cliente mostra o
+ * endereço", "a busca da Nova OS acha pelo nome") só se provava de um jeito: o Jean abrindo o sistema e conferindo à mão.
+ *
+ * O que mora aqui é a parte PURA e o que a Arquiteta precisa para montar a chamada: validação dos passos, regra de hosts,
+ * máscara de dado sensível, resumo de rede/console, leitura da ficha do login e o disparo do processo filho. O navegador de
+ * verdade (Playwright) roda em `ponte/navegador.mjs`, num PROCESSO FILHO com teto de tempo — um Chromium travado não prende a
+ * sessão da Arquiteta, e o `kill` do filho é o último recurso quando o teto estoura. O filho importa o bundle deste arquivo
+ * (`ponte/navegador.bundle.mjs`), então a máscara e a regra de hosts são UMA só, a que o teste exercita.
+ *
+ * Limites de segurança, todos aqui e não no prompt:
+ *  - só http/https e só hosts DECLARADOS para o projeto (os do login, os da ficha e os do preview vivo) — qualquer outro
+ *    host é recusado antes de abrir o navegador, e navegação de página para fora da lista é abortada dentro dele;
+ *  - a senha do login nunca passa por aqui: a ficha (`navegador.json`) só nomeia as CHAVES do `segredos.env`, e o filho lê os
+ *    valores direto do arquivo;
+ *  - nada de `Authorization`, cookie, `X-Sessao`, senha ou token sai em rede, console, texto lido ou resumo.
+ */
+import { spawn } from 'child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { join, relative, resolve, sep } from 'path'
+import { pastaIA } from './pastaIA'
+
+/** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
+export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'teclar', 'esperar', 'ler', 'foto', 'conferir'] as const
+export type AcaoDeTela = (typeof ACOES_DE_TELA)[number]
+
+export type PassoDeTela = {
+  acao: AcaoDeTela
+  /** `abrir`: o endereço. */
+  url?: string
+  /** `clicar`, `digitar`, `esperar`, `ler` (e `conferir`, para limitar a área): onde — ver `interpretarAlvo`. */
+  alvo?: string
+  /** `digitar`: o que digitar. `conferir`: o texto que deve estar visível. */
+  texto?: string
+  /** `teclar`: a tecla (`Enter`, `Control+A`, `ArrowDown`). */
+  tecla?: string
+  /** `esperar`: até quando (ms); sem `alvo` é uma pausa. `conferir`: quanto esperar o texto aparecer. */
+  ms?: number
+  /** `foto`: o nome do arquivo (sem extensão). */
+  nome?: string
+}
+
+/** Teto de passos que a Arquiteta manda por chamada. O login da ficha tem o seu próprio teto. */
+export const MAX_PASSOS_DE_TELA = 40
+/** Teto de passos do login declarado na ficha. */
+export const MAX_PASSOS_DE_LOGIN = 15
+/** Tempo máximo de UMA chamada (login incluso). */
+export const TETO_DE_TELA_MS = 120_000
+/** Maior espera/pausa de um passo. */
+const MAX_ESPERA_MS = 30_000
+/** Quanto de texto lido (`ler`) volta à Arquiteta por passo. */
+export const MAX_TEXTO_LIDO = 3000
+
+const PLACEHOLDERS = ['usuario', 'senha', 'url'] as const
+const RE_PLACEHOLDER = /\{\{\s*(usuario|senha|url)\s*\}\}/g
+const RE_NOME_FOTO = /^[a-z0-9][a-z0-9_-]{0,60}$/i
+const RE_TECLA = /^[A-Za-z0-9+_ -]{1,40}$/
+
+/** Os papéis ARIA que `papel=` aceita — a lista é do Playwright (`getByRole`), recortada no que serve a uma tela de sistema. */
+const PAPEIS = new Set([
+  'button', 'link', 'textbox', 'checkbox', 'radio', 'combobox', 'listbox', 'option', 'tab', 'tabpanel', 'menu', 'menuitem',
+  'row', 'cell', 'columnheader', 'gridcell', 'heading', 'dialog', 'alert', 'listitem', 'list', 'table', 'img', 'switch',
+  'searchbox', 'spinbutton', 'slider', 'treeitem', 'navigation', 'region', 'form'
+])
+
+export type ValidacaoDePassos = { ok: true; passos: PassoDeTela[] } | { ok: false; motivo: string }
+
+/**
+ * Valida a lista de passos. Devolve o motivo POR PASSO ("passo 3 (clicar): falta `alvo`") porque quem lê é a Arquiteta, que
+ * precisa saber o que corrigir. `permitirPlaceholders` só vale para o login da ficha: `{{usuario}}`, `{{senha}}` e `{{url}}`
+ * são trocados pelo filho com os valores do `segredos.env`; nos passos da Arquiteta eles são recusados — senão ela poderia
+ * pedir ao navegador para digitar a senha onde quisesse.
+ */
+export function validarPassos(entrada: unknown, opcoes: { max?: number; permitirPlaceholders?: boolean } = {}): ValidacaoDePassos {
+  const max = opcoes.max ?? MAX_PASSOS_DE_TELA
+  if (!Array.isArray(entrada)) return { ok: false, motivo: '`passos` precisa ser uma lista' }
+  if (entrada.length === 0) return { ok: false, motivo: 'a lista de passos está vazia' }
+  if (entrada.length > max) return { ok: false, motivo: `${entrada.length} passos; o máximo por chamada é ${max} — quebre em duas chamadas` }
+  const passos: PassoDeTela[] = []
+  for (const [i, bruto] of entrada.entries()) {
+    const n = i + 1
+    if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) return { ok: false, motivo: `passo ${n}: precisa ser um objeto { acao, ... }` }
+    const p = bruto as Record<string, unknown>
+    const acao = p.acao
+    if (typeof acao !== 'string' || !(ACOES_DE_TELA as readonly string[]).includes(acao)) {
+      return { ok: false, motivo: `passo ${n}: ação "${String(acao)}" não existe — as ações são ${ACOES_DE_TELA.join(', ')}` }
+    }
+    const falta = (campo: string) => ({ ok: false as const, motivo: `passo ${n} (${acao}): falta \`${campo}\`` })
+    const texto = (campo: string, teto: number): string | null => {
+      const v = p[campo]
+      return typeof v === 'string' && v.length > 0 && v.length <= teto ? v : null
+    }
+    const limpo: PassoDeTela = { acao: acao as AcaoDeTela }
+    if (!opcoes.permitirPlaceholders) {
+      for (const v of Object.values(p)) {
+        if (typeof v === 'string' && /\{\{/.test(v)) return { ok: false, motivo: `passo ${n} (${acao}): "{{...}}" não existe aqui — o login é feito por \`entrar_como\`, e a senha nunca passa pelos passos` }
+      }
+    }
+    switch (acao) {
+      case 'abrir': {
+        const url = texto('url', 2000)
+        if (!url) return falta('url')
+        limpo.url = url
+        break
+      }
+      case 'clicar': {
+        const alvo = texto('alvo', 300)
+        if (!alvo) return falta('alvo')
+        limpo.alvo = alvo
+        break
+      }
+      case 'digitar': {
+        const alvo = texto('alvo', 300)
+        if (!alvo) return falta('alvo')
+        if (typeof p.texto !== 'string' || p.texto.length > 2000) return falta('texto')
+        limpo.alvo = alvo
+        limpo.texto = p.texto
+        break
+      }
+      case 'teclar': {
+        const tecla = texto('tecla', 40)
+        if (!tecla || !RE_TECLA.test(tecla)) return { ok: false, motivo: `passo ${n} (teclar): \`tecla\` precisa ser um nome como Enter, Tab, Escape, ArrowDown ou Control+A` }
+        limpo.tecla = tecla
+        break
+      }
+      case 'esperar': {
+        const alvo = typeof p.alvo === 'string' && p.alvo.length > 0 ? p.alvo.slice(0, 300) : undefined
+        if (!alvo && p.ms === undefined) return { ok: false, motivo: `passo ${n} (esperar): informe \`alvo\` (o que esperar aparecer) ou \`ms\` (uma pausa)` }
+        if (alvo) limpo.alvo = alvo
+        break
+      }
+      case 'ler': {
+        if (typeof p.alvo === 'string' && p.alvo.length > 0) limpo.alvo = p.alvo.slice(0, 300)
+        break
+      }
+      case 'foto': {
+        if (p.nome !== undefined) {
+          if (typeof p.nome !== 'string' || !RE_NOME_FOTO.test(p.nome)) return { ok: false, motivo: `passo ${n} (foto): \`nome\` só aceita letras, números, "-" e "_" (até 60), sem extensão` }
+          limpo.nome = p.nome
+        }
+        break
+      }
+      case 'conferir': {
+        const t = texto('texto', 300)
+        if (!t) return falta('texto')
+        limpo.texto = t
+        if (typeof p.alvo === 'string' && p.alvo.length > 0) limpo.alvo = p.alvo.slice(0, 300)
+        break
+      }
+    }
+    if (p.ms !== undefined) {
+      if (typeof p.ms !== 'number' || !Number.isFinite(p.ms) || p.ms < 0 || p.ms > MAX_ESPERA_MS) {
+        return { ok: false, motivo: `passo ${n} (${acao}): \`ms\` precisa ser um número entre 0 e ${MAX_ESPERA_MS}` }
+      }
+      if (acao === 'esperar' || acao === 'conferir') limpo.ms = Math.round(p.ms)
+    }
+    // `alvo` que não passa por `interpretarAlvo` só falharia no navegador, depois de gastar a chamada.
+    if (limpo.alvo !== undefined && !limpo.alvo.includes('{{')) {
+      const a = interpretarAlvo(limpo.alvo)
+      if (!a.ok) return { ok: false, motivo: `passo ${n} (${acao}): ${a.motivo}` }
+    }
+    passos.push(limpo)
+  }
+  return { ok: true, passos }
+}
+
+export type AlvoInterpretado =
+  | { ok: true; tipo: 'texto'; valor: string; exato: boolean }
+  | { ok: true; tipo: 'papel'; papel: string; nome?: string }
+  | { ok: true; tipo: 'rotulo'; valor: string }
+  | { ok: true; tipo: 'placeholder'; valor: string }
+  | { ok: true; tipo: 'css'; valor: string }
+  | { ok: false; motivo: string }
+
+/**
+ * Como o `alvo` de um passo vira um localizador do Playwright. Sem prefixo é TEXTO VISÍVEL ("Salvar"); CSS exige `css=` — ou
+ * começar com `#`, `.`, `[` ou `//`, que não são texto de tela. Prefixos: `texto=`, `texto-exato=`, `papel=button:Salvar`
+ * (papel ARIA e, depois de ":", o nome acessível), `rotulo=Usuário`, `placeholder=Buscar`, `css=...`.
+ * Sem esta regra fixa, "Entrar" poderia ser lido como a tag `<entrar>` por uma heurística, e o passo falharia sem explicação.
+ */
+export function interpretarAlvo(alvo: string): AlvoInterpretado {
+  const a = alvo.trim()
+  if (!a) return { ok: false, motivo: '`alvo` vazio' }
+  const prefixo = /^(texto-exato|texto|papel|rotulo|placeholder|css)=([\s\S]*)$/.exec(a)
+  if (!prefixo) {
+    if (/^(#|\.|\[|\/\/)/.test(a)) return { ok: true, tipo: 'css', valor: a }
+    return { ok: true, tipo: 'texto', valor: a, exato: false }
+  }
+  const [, tipo, resto] = prefixo
+  const valor = resto.trim()
+  if (!valor) return { ok: false, motivo: `\`${tipo}=\` sem valor` }
+  switch (tipo) {
+    case 'texto':
+      return { ok: true, tipo: 'texto', valor, exato: false }
+    case 'texto-exato':
+      return { ok: true, tipo: 'texto', valor, exato: true }
+    case 'rotulo':
+      return { ok: true, tipo: 'rotulo', valor }
+    case 'placeholder':
+      return { ok: true, tipo: 'placeholder', valor }
+    case 'css':
+      return { ok: true, tipo: 'css', valor }
+    default: {
+      const [papel, ...nome] = valor.split(':')
+      const p = papel.trim().toLowerCase()
+      if (!PAPEIS.has(p)) return { ok: false, motivo: `papel "${papel}" desconhecido — use um destes: ${[...PAPEIS].join(', ')}` }
+      const n = nome.join(':').trim()
+      return { ok: true, tipo: 'papel', papel: p, ...(n ? { nome: n } : {}) }
+    }
+  }
+}
+
+/**
+ * A regra de hosts. Só http/https (nada de `file:`, `data:`, `javascript:`), e o endereço precisa casar com uma entrada da lista:
+ *  - `exemplo.com` — o host exato, em qualquer porta (o que se declara é a máquina);
+ *  - `*.exemplo.com` — os subdomínios (não o domínio puro: declare os dois, se for o caso);
+ *  - `127.0.0.1:47840/preview/abc/` — host, porta E prefixo de caminho. É como entra o preview da atividade: a porta 47840 da
+ *    VPS é a da plataforma inteira, e só a pasta do preview dela é da prova.
+ * Comparação por `URL` (não por texto): `http://permitido.com@outro.com/` tem host `outro.com`, e `permitido.com.outro.com` não casa.
+ */
+export function hostPermitido(url: string, hosts: readonly string[]): { ok: true; host: string } | { ok: false; motivo: string } {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return { ok: false, motivo: `"${url.slice(0, 80)}" não é um endereço completo (precisa de http:// ou https://)` }
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, motivo: `só http e https; "${u.protocol}" não` }
+  const host = u.hostname.toLowerCase()
+  const porta = u.port || (u.protocol === 'https:' ? '443' : '80')
+  const lista = hosts.map((h) => h.trim().toLowerCase()).filter(Boolean)
+  const casa = lista.some((entrada) => {
+    const m = /^([^:/]+)(?::(\d+))?(\/.*)?$/.exec(entrada)
+    if (!m) return false
+    const [, h, p, caminho] = m
+    const hostCasa = h.startsWith('*.') ? host.endsWith(h.slice(1)) && host.length > h.length - 1 : host === h
+    return hostCasa && (!p || p === porta) && (!caminho || u.pathname.toLowerCase().startsWith(caminho))
+  })
+  if (casa) return { ok: true, host }
+  return {
+    ok: false,
+    motivo: `o endereço "${host}:${porta}${u.pathname.slice(0, 40)}" não está entre os declarados para este projeto (${lista.length ? lista.join(', ') : 'nenhum'}) — quem declara é o navegador.json do projeto (ou um preview vivo da atividade)`
+  }
+}
+
+/** O host de uma URL, ou null (para montar a lista de hosts a partir de URLs da ficha). */
+export function hostDe(url: string): string | null {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname.toLowerCase() : null
+  } catch {
+    return null
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ sensível
+
+/** Chave cujo VALOR nunca sai (cabeçalho, campo de JSON, parâmetro de URL). */
+const CHAVE_SENSIVEL = /(authorization|cookie|x-sessao|senha|passw(?:or)?d|passwd|token|secret|segredo|api[-_]?key|csrf|xsrf|jwt|credential|sessionid|session_id|sid$)/i
+const MASCARA = '••••'
+
+/** O mesmo teste, para a Arquiteta/teste poderem perguntar. */
+export const ehChaveSensivel = (chave: string): boolean => CHAVE_SENSIVEL.test(chave)
+
+/**
+ * Tira de um TEXTO o que não pode sair: os valores secretos que o chamador conhece (senha e usuário do login), cabeçalhos
+ * sensíveis, `Bearer`, JWT, e `campo=valor`/`"campo":"valor"` de chave sensível. Defesa em profundidade — o caminho certo é
+ * não coletar o dado; isto cobre o que sobrar numa mensagem de console ou num texto lido da tela.
+ */
+export function mascararTexto(texto: string, segredos: readonly string[] = []): string {
+  let t = texto
+  for (const s of segredos) {
+    if (s && s.length >= 3) t = t.split(s).join(MASCARA)
+  }
+  t = t.replace(/\b(authorization|proxy-authorization|cookie|set-cookie|x-sessao)(\s*[:=]\s*)[^\r\n]*/gi, (_m, k: string, sep: string) => `${k}${sep}${MASCARA}`)
+  t = t.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g, `Bearer ${MASCARA}`)
+  t = t.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, MASCARA)
+  t = t.replace(
+    /(["']?\b[\w-]*(?:senha|passw(?:or)?d|passwd|token|secret|segredo|api[-_]?key|csrf|xsrf|credential)[\w-]*["']?[ \t]*[:=][ \t]*)("[^"]*"|'[^']*'|[^\s&,;}"']+)/gi,
+    (_m, cabeca: string) => `${cabeca}${MASCARA}`
+  )
+  return t
+}
+
+/** Uma URL sem valor de parâmetro sensível, sem fragmento, em até 300 caracteres. */
+export function mascararUrl(url: string, segredos: readonly string[] = []): string {
+  try {
+    const u = new URL(url)
+    for (const chave of [...u.searchParams.keys()]) {
+      if (CHAVE_SENSIVEL.test(chave)) u.searchParams.set(chave, MASCARA)
+    }
+    u.hash = ''
+    u.username = ''
+    u.password = ''
+    return mascararTexto(decodeURIComponent(u.toString()), segredos).slice(0, 300)
+  } catch {
+    return mascararTexto(url, segredos).slice(0, 300)
+  }
+}
+
+/** Mascara um objeto qualquer (resposta de rede, resultado): valor de chave sensível vira `••••`, texto passa por `mascararTexto`. */
+export function mascararObjeto(valor: unknown, segredos: readonly string[] = [], profundidade = 0): unknown {
+  if (profundidade > 8) return MASCARA
+  if (typeof valor === 'string') return mascararTexto(valor, segredos)
+  if (Array.isArray(valor)) return valor.map((v) => mascararObjeto(v, segredos, profundidade + 1))
+  if (valor && typeof valor === 'object') {
+    const saida: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(valor as Record<string, unknown>)) {
+      saida[k] = CHAVE_SENSIVEL.test(k) && v !== null && v !== undefined && v !== '' ? MASCARA : mascararObjeto(v, segredos, profundidade + 1)
+    }
+    return saida
+  }
+  return valor
+}
+
+// ------------------------------------------------------------------------------------------------ rede e console
+
+export type EventoDeRede = { metodo: string; url: string; status?: number; erro?: string; tipo?: string }
+export type ResumoDeRede = {
+  total: number
+  /** Status >= 400 ou requisição que falhou. */
+  falhas: { metodo: string; status?: number; erro?: string; url: string }[]
+  /** As chamadas cujo caminho contém `/api/`, com o status. */
+  api: { metodo: string; status?: number; url: string }[]
+  /** Quantas falhas/chamadas ficaram de fora dos tetos abaixo. */
+  cortadas: { falhas: number; api: number }
+}
+
+const MAX_FALHAS_NO_RESUMO = 40
+const MAX_API_NO_RESUMO = 80
+
+/** Resume a rede: o que falhou e o que é chamada de API. Cada URL já sai mascarada. Sem corpo, sem cabeçalho. */
+export function resumirRede(eventos: readonly EventoDeRede[], segredos: readonly string[] = []): ResumoDeRede {
+  const falhas: ResumoDeRede['falhas'] = []
+  const api: ResumoDeRede['api'] = []
+  let falhasTotais = 0
+  let apiTotais = 0
+  for (const e of eventos) {
+    const url = mascararUrl(e.url, segredos)
+    const falhou = e.erro !== undefined || (e.status !== undefined && e.status >= 400)
+    let caminho = ''
+    try {
+      caminho = new URL(e.url).pathname
+    } catch {
+      caminho = e.url
+    }
+    if (falhou) {
+      falhasTotais++
+      if (falhas.length < MAX_FALHAS_NO_RESUMO) falhas.push({ metodo: e.metodo, ...(e.status !== undefined ? { status: e.status } : {}), ...(e.erro ? { erro: mascararTexto(e.erro, segredos).slice(0, 120) } : {}), url })
+    }
+    if (caminho.includes('/api/')) {
+      apiTotais++
+      if (api.length < MAX_API_NO_RESUMO) api.push({ metodo: e.metodo, ...(e.status !== undefined ? { status: e.status } : {}), url })
+    }
+  }
+  return { total: eventos.length, falhas, api, cortadas: { falhas: falhasTotais - falhas.length, api: apiTotais - api.length } }
+}
+
+export type MensagemDeConsole = { tipo: string; texto: string }
+const MAX_LINHAS_DE_CONSOLE = 200
+
+/** O console como texto (uma linha por mensagem, mascarada e cortada) mais a contagem de erros/avisos. */
+export function resumirConsole(mensagens: readonly MensagemDeConsole[], segredos: readonly string[] = []): { texto: string; erros: number; avisos: number } {
+  let erros = 0
+  let avisos = 0
+  const linhas: string[] = []
+  for (const m of mensagens) {
+    const tipo = m.tipo === 'warning' ? 'warn' : m.tipo
+    if (tipo === 'error' || tipo === 'pageerror') erros++
+    else if (tipo === 'warn') avisos++
+    if (linhas.length < MAX_LINHAS_DE_CONSOLE) linhas.push(`[${tipo}] ${mascararTexto(m.texto, segredos).replace(/\s+/g, ' ').slice(0, 500)}`)
+  }
+  const cortadas = mensagens.length - linhas.length
+  if (cortadas > 0) linhas.push(`... (${cortadas} mensagens a mais, cortadas)`)
+  return { texto: linhas.join('\n') + (linhas.length ? '\n' : ''), erros, avisos }
+}
+
+// ------------------------------------------------------------------------------------------------ resultado e resumo
+
+export type ResultadoDePasso = {
+  /** `login` (os passos da ficha) ou `prova` (os da Arquiteta). */
+  fase: 'login' | 'prova'
+  n: number
+  acao: AcaoDeTela | 'entrar'
+  /** O passo em palavras, SEM os valores secretos (a senha aparece como `{{senha}}`). */
+  descricao: string
+  estado: 'ok' | 'falhou' | 'nao-executado'
+  detalhe?: string
+  /** `ler`: o texto visível lido (mascarado e cortado). */
+  lido?: string
+  ms: number
+}
+
+export type ResultadoDeTela = {
+  ok: boolean
+  /** Por que parou, quando não é falha de um passo: `captcha`, `teto`, `login`, `segredos`, `navegador`. */
+  bloqueio?: string
+  geradoEm: string
+  /** A pasta `provas/tela-<hora>` onde ficaram as fotos, `rede.json`, `console.txt` e `resumo.md`. */
+  pasta: string
+  ms: number
+  passos: ResultadoDePasso[]
+  fotos: string[]
+  rede: ResumoDeRede
+  console: { erros: number; avisos: number }
+  /** Navegações de página que o navegador abortou por host fora da lista. */
+  navegacoesBloqueadas: string[]
+  /** A URL em que a página terminou (mascarada). */
+  urlFinal?: string
+}
+
+const rotuloFase = (p: ResultadoDePasso) => (p.fase === 'login' ? `login ${p.n}` : `passo ${p.n}`)
+
+/** O texto que volta à Arquiteta (e vai para `resumo.md`): o que cada passo deu, a rede, o console, as fotos. Sem dado sensível. */
+export function montarResumo(r: ResultadoDeTela): string {
+  const linhas: string[] = []
+  const falhou = r.passos.find((p) => p.estado === 'falhou')
+  const feitos = r.passos.filter((p) => p.estado === 'ok').length
+  const cabeca = r.ok
+    ? `Prova de tela: OK — ${feitos} passo(s) rodaram, ${(r.ms / 1000).toFixed(1)} s.`
+    : `Prova de tela: FALHOU${falhou ? ` no ${rotuloFase(falhou)} (${falhou.acao})` : ''}${r.bloqueio ? ` — bloqueio: ${r.bloqueio}` : ''} — ${feitos} passo(s) ok antes, ${(r.ms / 1000).toFixed(1)} s.`
+  linhas.push(cabeca, `Gravada em: ${r.pasta}`, '')
+  for (const p of r.passos) {
+    const marca = p.estado === 'ok' ? 'ok' : p.estado === 'falhou' ? 'FALHOU' : 'não executado'
+    linhas.push(`${rotuloFase(p)} · ${p.descricao} → ${marca}${p.detalhe ? ` — ${p.detalhe}` : ''}`)
+    if (p.lido) linhas.push(`    texto lido: ${p.lido.replace(/\s+/g, ' ').slice(0, MAX_TEXTO_LIDO)}`)
+  }
+  linhas.push('')
+  const rede = r.rede
+  linhas.push(`Rede: ${rede.total} requisição(ões); ${rede.falhas.length + rede.cortadas.falhas} com status >= 400 ou falha.`)
+  for (const f of rede.falhas.slice(0, 15)) linhas.push(`    ${f.status ?? f.erro ?? '?'} ${f.metodo} ${f.url}`)
+  if (rede.falhas.length > 15) linhas.push(`    ... e mais ${rede.falhas.length - 15 + rede.cortadas.falhas} (veja rede.json)`)
+  linhas.push(`Chamadas /api/: ${rede.api.length + rede.cortadas.api}`)
+  for (const a of rede.api.slice(0, 20)) linhas.push(`    ${a.status ?? '?'} ${a.metodo} ${a.url}`)
+  if (rede.api.length > 20) linhas.push(`    ... e mais ${rede.api.length - 20 + rede.cortadas.api} (veja rede.json)`)
+  linhas.push(`Console: ${r.console.erros} erro(s), ${r.console.avisos} aviso(s) (console.txt).`)
+  if (r.navegacoesBloqueadas.length) linhas.push(`Navegação bloqueada (host fora da lista): ${r.navegacoesBloqueadas.join(', ')}`)
+  if (r.urlFinal) linhas.push(`Terminou em: ${r.urlFinal}`)
+  linhas.push(r.fotos.length ? `Fotos: ${r.fotos.join(', ')}` : 'Fotos: nenhuma.')
+  return linhas.join('\n')
+}
+
+// ------------------------------------------------------------------------------------------------ a ficha do login
+
+/**
+ * Um login declarado em `<.IA>/environment/navegador.json` (fora do git, como o `ambientes.json`). A ficha NÃO tem segredo:
+ * ela diz onde clicar e quais CHAVES do `~/acessos/<apelido>/segredos.env` guardam usuário, senha e (opcional) a URL. Os
+ * passos usam `{{usuario}}`, `{{senha}}` e `{{url}}`.
+ */
+export type LoginDeclarado = {
+  descricao?: string
+  /** A tela de login. Ausente: o valor da chave `url` do `segredos.env`. O host dela tem de estar nos `hosts` da ficha. */
+  url?: string
+  segredos?: { url?: string; usuario?: string; senha?: string }
+  /** O que fazer depois de abrir a tela de login: digitar, clicar em entrar e seguir o handoff até onde a prova começa. */
+  passos: PassoDeTela[]
+  /** Como saber que entrou: o texto que deve estar visível e/ou um pedaço da URL. Obrigatório — sem isso "entrou" seria palpite. */
+  entrouQuando: { texto?: string; urlContem?: string }
+  /** Hosts que só este login visita (ex.: o do C7, depois do handoff). */
+  hosts?: string[]
+}
+
+export type ConfigNavegador = { hosts?: string[]; logins: Record<string, LoginDeclarado> }
+
+export const ARQUIVO_NAVEGADOR = 'navegador.json'
+
+export function caminhoDaConfigNavegador(pastaProjeto: string): string {
+  return join(pastaIA(pastaProjeto), 'environment', ARQUIVO_NAVEGADOR)
+}
+
+/** Lê e valida a ficha. `null` = o projeto não declarou nada (a ferramenta ainda funciona com os hosts do preview). Ficha torta falha com o motivo. */
+export function lerConfigNavegador(pastaProjeto: string): ConfigNavegador | null {
+  const caminho = caminhoDaConfigNavegador(pastaProjeto)
+  if (!existsSync(caminho)) return null
+  let bruto: unknown
+  try {
+    bruto = JSON.parse(readFileSync(caminho, 'utf8'))
+  } catch (e) {
+    throw new Error(`${caminho} não é um JSON válido: ${(e as Error).message}`)
+  }
+  return validarConfigNavegador(bruto, caminho)
+}
+
+export function validarConfigNavegador(bruto: unknown, origem = 'navegador.json'): ConfigNavegador {
+  const erro = (m: string) => new Error(`${origem}: ${m}`)
+  if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) throw erro('precisa ser um objeto { hosts?, logins }')
+  const o = bruto as Record<string, unknown>
+  const listaDeHosts = (v: unknown, onde: string): string[] | undefined => {
+    if (v === undefined) return undefined
+    if (!Array.isArray(v) || v.some((h) => typeof h !== 'string' || !/^(\*\.)?[A-Za-z0-9.-]+(:\d+)?(\/[\w./-]*)?$/.test(h))) throw erro(`${onde} precisa ser uma lista de hosts (ex.: "cdn.exemplo.com", "*.exemplo.com" ou "127.0.0.1:8080/pasta/"), sem http://`)
+    return v as string[]
+  }
+  const hosts = listaDeHosts(o.hosts, '"hosts"')
+  const logins: Record<string, LoginDeclarado> = {}
+  const brutoLogins = o.logins ?? {}
+  if (typeof brutoLogins !== 'object' || brutoLogins === null || Array.isArray(brutoLogins)) throw erro('"logins" precisa ser um objeto nome → login')
+  for (const [nome, valor] of Object.entries(brutoLogins as Record<string, unknown>)) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,40}$/i.test(nome)) throw erro(`o nome do login "${nome}" só aceita letras, números, "-" e "_"`)
+    if (typeof valor !== 'object' || valor === null || Array.isArray(valor)) throw erro(`o login "${nome}" precisa ser um objeto`)
+    const l = valor as Record<string, unknown>
+    const v = validarPassos(l.passos, { max: MAX_PASSOS_DE_LOGIN, permitirPlaceholders: true })
+    if (!v.ok) throw erro(`login "${nome}": ${v.motivo}`)
+    const q = l.entrouQuando as Record<string, unknown> | undefined
+    if (!q || typeof q !== 'object' || (typeof q.texto !== 'string' && typeof q.urlContem !== 'string')) {
+      throw erro(`login "${nome}": falta "entrouQuando" ({ "texto": "..." } e/ou { "urlContem": "..." }) — é como a ferramenta sabe que o login deu certo`)
+    }
+    if (l.url !== undefined && (typeof l.url !== 'string' || hostDe(l.url) === null)) throw erro(`login "${nome}": "url" precisa ser um endereço http(s) completo`)
+    let segredos: LoginDeclarado['segredos']
+    if (l.segredos !== undefined) {
+      const s = l.segredos as Record<string, unknown>
+      for (const campo of ['url', 'usuario', 'senha']) {
+        if (s[campo] !== undefined && (typeof s[campo] !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(s[campo] as string))) throw erro(`login "${nome}": segredos.${campo} precisa ser o NOME de uma chave do segredos.env (ex.: NAVEGADOR_CTRLE_${campo.toUpperCase()}), nunca o valor`)
+      }
+      segredos = s as LoginDeclarado['segredos']
+    }
+    if (l.url === undefined && !(segredos?.url ?? chavesDeSegredo(nome).url)) throw erro(`login "${nome}": sem "url"`)
+    logins[nome] = {
+      ...(typeof l.descricao === 'string' ? { descricao: l.descricao } : {}),
+      ...(typeof l.url === 'string' ? { url: l.url } : {}),
+      ...(segredos ? { segredos } : {}),
+      passos: v.passos,
+      entrouQuando: { ...(typeof q.texto === 'string' ? { texto: q.texto } : {}), ...(typeof q.urlContem === 'string' ? { urlContem: q.urlContem } : {}) },
+      ...(listaDeHosts(l.hosts, `login "${nome}".hosts`) ? { hosts: listaDeHosts(l.hosts, `login "${nome}".hosts`) } : {})
+    }
+  }
+  return { ...(hosts ? { hosts } : {}), logins }
+}
+
+/** Os nomes das chaves do `segredos.env` de um login: o que a ficha declara, ou `NAVEGADOR_<NOME>_URL|USUARIO|SENHA`. */
+export function chavesDeSegredo(nomeDoLogin: string, login?: LoginDeclarado): { url: string; usuario: string; senha: string } {
+  const base = `NAVEGADOR_${nomeDoLogin.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`
+  return { url: login?.segredos?.url ?? `${base}_URL`, usuario: login?.segredos?.usuario ?? `${base}_USUARIO`, senha: login?.segredos?.senha ?? `${base}_SENHA` }
+}
+
+/** Lê um `segredos.env` (a ficha que a tela da Mikoshi grava): `CHAVE=valor`, com aspas simples no estilo do shell. */
+export function lerSegredosEnv(texto: string): Record<string, string> {
+  const saida: Record<string, string> = {}
+  for (const linha of texto.split(/\r?\n/)) {
+    const m = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(linha.trim())
+    if (!m) continue
+    const v = m[2].trim()
+    saida[m[1]] =
+      v.startsWith("'") && v.endsWith("'") && v.length >= 2
+        ? v.slice(1, -1).replace(/'\\''/g, "'")
+        : v.startsWith('"') && v.endsWith('"') && v.length >= 2
+          ? v.slice(1, -1)
+          : v
+  }
+  return saida
+}
+
+/** Troca `{{usuario}}`, `{{senha}}` e `{{url}}` pelos valores. Placeholder sem valor fica como está (e o passo falha de forma visível). */
+export function substituirPlaceholders(texto: string, valores: Partial<Record<(typeof PLACEHOLDERS)[number], string>>): string {
+  return texto.replace(RE_PLACEHOLDER, (m, nome: (typeof PLACEHOLDERS)[number]) => valores[nome] ?? m)
+}
+
+/** Os hosts que a chamada pode visitar: a ficha, o login escolhido (e o host da URL dele) e o que o chamador somar (preview vivo). */
+export function hostsDaChamada(config: ConfigNavegador | null, login: LoginDeclarado | null, extras: readonly string[] = []): string[] {
+  const todos = [...(config?.hosts ?? []), ...(login?.hosts ?? []), ...(login?.url ? [hostDe(login.url) ?? ''] : []), ...extras]
+  return [...new Set(todos.map((h) => h.trim().toLowerCase()).filter(Boolean))]
+}
+
+// ------------------------------------------------------------------------------------------------ pasta e disparo
+
+/** `AAAAMMDD-HHMMSS` no horário de São Paulo — o nome da pasta de provas diz QUANDO foi medido. */
+export function carimboDaPasta(d: Date): string {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+  }).formatToParts(d)
+  const g = (t: string) => partes.find((p) => p.type === t)?.value ?? '00'
+  return `${g('year')}${g('month')}${g('day')}-${g('hour')}${g('minute')}${g('second')}`
+}
+
+/** `HH:MM` no horário de São Paulo. */
+export function horaCurta(d: Date): string {
+  return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).format(d)
+}
+
+/** Cria `provas/tela-<carimbo>` (e `-2`, `-3` se duas chamadas caírem no mesmo segundo). */
+export function criarPastaDeTela(pastaDaAtividade: string, agora: Date): string {
+  const base = join(pastaDaAtividade, 'provas', `tela-${carimboDaPasta(agora)}`)
+  let pasta = base
+  for (let i = 2; existsSync(pasta); i++) pasta = `${base}-${i}`
+  mkdirSync(pasta, { recursive: true })
+  return pasta
+}
+
+/** O que `ponte/navegador.mjs` recebe (arquivo `passos.json` na pasta da prova). Sem segredo: só nomes de chave. */
+export type EntradaDoFilho = {
+  apelido: string
+  pasta: string
+  /** Os passos da Arquiteta (já validados). Se houve `url_inicial`, o primeiro é um `abrir`. */
+  passos: PassoDeTela[]
+  entrarComo?: string
+  login?: LoginDeclarado
+  hosts: string[]
+  tetoMs: number
+}
+
+export type ChamadaDeTela = {
+  /** `~/mikoshi-ponte/navegador.mjs`. */
+  navegadorMjs: string
+  /** A pasta da atividade; as provas vão para `provas/tela-<hora>`. */
+  pastaDaAtividade: string
+  apelido: string
+  urlInicial?: string
+  entrarComo?: string
+  passos?: unknown
+  config: ConfigNavegador | null
+  /** Hosts a somar aos declarados (o preview vivo da atividade). */
+  hostsExtras?: readonly string[]
+  agora?: Date
+  tetoMs?: number
+  /** Só o teste troca (o padrão é o `node` desta máquina). */
+  node?: string
+  /** Folga entre o teto do filho e o `kill` do pai (o filho fecha o navegador sozinho no teto; o pai só entra se ele travar). */
+  margemDoPaiMs?: number
+}
+
+export type RespostaDaTela = { ok: boolean; texto: string; pasta?: string; resultado?: ResultadoDeTela; recusada?: boolean }
+
+/**
+ * Valida, cria a pasta, dispara o filho e devolve o resumo. Recusa (antes de abrir qualquer navegador) passo mal formado,
+ * `entrar_como` desconhecido e URL fora dos hosts declarados. Nunca lança: o que der errado vira texto para a Arquiteta.
+ */
+export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> {
+  const recusa = (texto: string): RespostaDaTela => ({ ok: false, recusada: true, texto: `Recusado, nada foi aberto: ${texto}` })
+  let passos: PassoDeTela[] = []
+  if (c.passos !== undefined) {
+    const v = validarPassos(c.passos)
+    if (!v.ok) return recusa(v.motivo)
+    passos = v.passos
+  }
+  if (c.urlInicial) passos = [{ acao: 'abrir', url: c.urlInicial }, ...passos]
+  if (!passos.length) return recusa('informe `passos` (e/ou `url_inicial`)')
+  if (passos.length > MAX_PASSOS_DE_TELA) return recusa(`${passos.length} passos; o máximo por chamada é ${MAX_PASSOS_DE_TELA}`)
+
+  let login: LoginDeclarado | null = null
+  if (c.entrarComo) {
+    login = c.config?.logins[c.entrarComo] ?? null
+    if (!login) {
+      const nomes = Object.keys(c.config?.logins ?? {})
+      return recusa(
+        nomes.length
+          ? `não há login "${c.entrarComo}" na ficha do projeto; os declarados são: ${nomes.join(', ')}`
+          : `o projeto não declara nenhum login — falta ${ARQUIVO_NAVEGADOR} em environment/ da .IA (o Jean grava, com as chaves do segredos.env)`
+      )
+    }
+  }
+  const hosts = hostsDaChamada(c.config, login, c.hostsExtras)
+  if (!hosts.length) return recusa(`nenhum host declarado para o projeto — o ${ARQUIVO_NAVEGADOR} (hosts/logins) ou um preview vivo da atividade dá a lista`)
+  // `abrir` precisa começar por um endereço permitido, e sem `entrar_como` nada abre a página antes dele.
+  for (const [i, p] of passos.entries()) {
+    if (p.acao !== 'abrir') continue
+    const h = hostPermitido(p.url ?? '', hosts)
+    if (!h.ok) return recusa(`passo ${i + 1} (abrir): ${h.motivo}`)
+  }
+  if (!login && passos[0].acao !== 'abrir') return recusa('sem `entrar_como`, o primeiro passo precisa ser `abrir` (ou use `url_inicial`)')
+
+  const agora = c.agora ?? new Date()
+  const pasta = criarPastaDeTela(c.pastaDaAtividade, agora)
+  const tetoMs = c.tetoMs ?? TETO_DE_TELA_MS
+  const entrada: EntradaDoFilho = { apelido: c.apelido, pasta, passos, ...(c.entrarComo ? { entrarComo: c.entrarComo } : {}), ...(login ? { login } : {}), hosts, tetoMs }
+  writeFileSync(join(pasta, 'passos.json'), JSON.stringify(entrada, null, 2), 'utf8')
+
+  const prazoDoPai = tetoMs + (c.margemDoPaiMs ?? 15_000)
+  const saida = await rodarFilho(c.node ?? process.execPath, c.navegadorMjs, join(pasta, 'passos.json'), prazoDoPai)
+  // O filho grava `resultado.json` e `resumo.md` na pasta; o que ele imprime na última linha é o mesmo resultado.
+  let resultado: ResultadoDeTela | undefined
+  try {
+    resultado = JSON.parse(readFileSync(join(pasta, 'resultado.json'), 'utf8')) as ResultadoDeTela
+  } catch {
+    resultado = undefined
+  }
+  if (!resultado) {
+    const motivo = saida.estourou
+      ? `o navegador não terminou em ${Math.round(prazoDoPai / 1000)} s e foi encerrado à força`
+      : `o processo do navegador saiu sem resultado (código ${saida.codigo})${saida.erro ? `: ${mascararTexto(saida.erro).slice(0, 400)}` : ''}`
+    const texto = `Prova de tela: FALHOU — ${motivo}.\nGravada em: ${pasta}`
+    try {
+      writeFileSync(join(pasta, 'resumo.md'), texto + '\n', 'utf8')
+    } catch {
+      // sem o arquivo, o texto continua indo para a Arquiteta
+    }
+    return { ok: false, texto, pasta }
+  }
+  return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado }
+}
+
+function rodarFilho(node: string, script: string, entrada: string, tetoMs: number): Promise<{ codigo: number | null; estourou: boolean; erro: string }> {
+  return new Promise((ok) => {
+    let erro = ''
+    let estourou = false
+    const filho = spawn(node, [script, entrada], { stdio: ['ignore', 'ignore', 'pipe'], detached: process.platform !== 'win32', windowsHide: true })
+    filho.stderr?.on('data', (d) => {
+      if (erro.length < 4000) erro += String(d)
+    })
+    const matar = () => {
+      estourou = true
+      try {
+        // O grupo inteiro (o node filho e o que ele lançou); o Chromium sai sozinho quando o pipe do Playwright fecha.
+        if (filho.pid && process.platform !== 'win32') process.kill(-filho.pid, 'SIGKILL')
+        else filho.kill('SIGKILL')
+      } catch {
+        // já morreu
+      }
+    }
+    const t = setTimeout(matar, tetoMs)
+    filho.on('error', (e) => {
+      clearTimeout(t)
+      ok({ codigo: null, estourou, erro: String(e.message ?? e) })
+    })
+    filho.on('close', (codigo) => {
+      clearTimeout(t)
+      ok({ codigo, estourou, erro })
+    })
+  })
+}
+
+// ------------------------------------------------------------------------------------------------ evidência do review
+
+/**
+ * As provas de tela que a Arquiteta já gerou, no formato do pedido do revisor (`provas_de_tela` de `revisar_mudanca`).
+ * Cada caminho precisa ser uma pasta `provas/tela-*` DESTA atividade — qualquer outra coisa é listada como recusada, nunca
+ * lida (o revisor não vira leitor de arquivo arbitrário por este campo). O texto traz o resumo gravado pela ferramenta e a
+ * hora em que foi medido; o revisor pode abrir as fotos na pasta.
+ */
+export function blocoDeProvasDeTela(pastaDaAtividade: string, caminhos: readonly string[]): string {
+  const raiz = resolve(pastaDaAtividade, 'provas')
+  const blocos: string[] = []
+  for (const [i, c] of caminhos.entries()) {
+    const pasta = resolve(pastaDaAtividade, c)
+    const rel = relative(raiz, pasta)
+    if (rel.startsWith('..') || rel.includes(sep) || !/^tela-/.test(rel)) {
+      blocos.push(`${i + 1}. \`${c}\` — recusada: não é uma pasta \`provas/tela-*\` desta atividade.`)
+      continue
+    }
+    let resultado: ResultadoDeTela | null = null
+    let resumo = ''
+    try {
+      resultado = JSON.parse(readFileSync(join(pasta, 'resultado.json'), 'utf8')) as ResultadoDeTela
+      resumo = readFileSync(join(pasta, 'resumo.md'), 'utf8')
+    } catch {
+      // pasta sem resultado: entra como tal
+    }
+    if (!resultado) {
+      blocos.push(`${i + 1}. \`${pasta}\` — sem \`resultado.json\`: a chamada não terminou; não é evidência de nada.`)
+      continue
+    }
+    const quando = horaCurta(new Date(resultado.geradoEm))
+    blocos.push(`${i + 1}. medido pela Arquiteta às ${quando} — ${resultado.ok ? 'PASSOU' : 'FALHOU'} — pasta \`${pasta}\` (fotos .png, rede.json, console.txt):\n\`\`\`\n${resumo.slice(0, 3500)}${resumo.length > 3500 ? '\n…(cortado)' : ''}\n\`\`\``)
+  }
+  return (
+    '**Provas de tela, medidas pela Arquiteta** (navegador de verdade, `testar_na_tela`; não é relato do executor): julgue por elas os critérios que falam de tela ou fluxo de usuário, cite o número, e abra as fotos da pasta se precisar ver. Prova que FALHOU é achado, não detalhe.\n\n' +
+    blocos.join('\n\n')
+  )
+}

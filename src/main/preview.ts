@@ -12,8 +12,9 @@
  * o `preview.json` da pasta da atividade — a plataforma lê dele as rotas.
  */
 import { spawn, execFileSync } from 'child_process'
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join, resolve } from 'path'
 import { pastaIA } from './pastaIA'
 
 export type ConfigPreview = { repositorio?: string; comando: string; ttlMin?: number }
@@ -122,11 +123,13 @@ export async function derrubarPreview(pastaAtividade: string, prazoMs = 90_000):
  * mais espera) — só os das atividades deste projeto, cuja pasta começa pelo
  * apelido. Um por projeto: subir outro também passa por aqui.
  */
-export async function varrerPreviews(pastaAtividades: string, apelido: string): Promise<string[]> {
+export async function varrerPreviews(pastaAtividades: string, apelido: string, exceto?: string): Promise<string[]> {
   if (!existsSync(pastaAtividades)) return []
   const derrubados: string[] = []
   for (const nome of readdirSync(pastaAtividades)) {
     if (!nome.startsWith(`${apelido}-`)) continue
+    // `exceto`: a pasta da atividade que vai subir o próprio preview — ela reinicia por conta dela (`subirPreviewDaArvore`).
+    if (exceto && nome === exceto) continue
     if (await derrubarPreview(join(pastaAtividades, nome))) derrubados.push(nome)
   }
   return derrubados
@@ -144,14 +147,18 @@ export async function subirPreview(args: {
   refs: Record<string, string>
   origem?: string
   prazoMs?: number
+  /** Variáveis a mais para o comando (ex.: `PREVIEW_MODO`). Vêm antes das do contrato, que nunca são trocadas por elas. */
+  envExtra?: Record<string, string>
+  /** Linhas a mais no começo do `preview.log` — de onde veio cada ref, para quem ler o log depois. */
+  notaDoLog?: string
 }): Promise<{ ok: true; preview: PreviewVivo } | { ok: false; motivo: string }> {
   const origem = (args.origem ?? process.env.MIKOSHI_PREVIEW_ORIGEM ?? ORIGEM_PADRAO).replace(/\/$/, '')
   const base = `/preview/${args.slug}/`
   const ttlMin = args.config.ttlMin ?? TTL_PADRAO_MIN
   const log = join(args.pastaAtividade, LOG)
-  writeFileSync(log, `[ponte] ${new Date().toISOString()} — ${args.config.comando} (em ${args.cwd})\n`, 'utf8')
+  writeFileSync(log, `[ponte] ${new Date().toISOString()} — ${args.config.comando} (em ${args.cwd})\n${args.notaDoLog ? `${args.notaDoLog.trimEnd()}\n` : ''}`, 'utf8')
   const fd = openSync(log, 'a')
-  const env: NodeJS.ProcessEnv = { ...process.env, PREVIEW_BASE: base, PREVIEW_ORIGEM: origem, PREVIEW_TTL_MIN: String(ttlMin) }
+  const env: NodeJS.ProcessEnv = { ...process.env, ...args.envExtra, PREVIEW_BASE: base, PREVIEW_ORIGEM: origem, PREVIEW_TTL_MIN: String(ttlMin) }
   for (const [repo, ref] of Object.entries(args.refs)) env[variavelDaBranch(repo)] = ref
   let saiu: number | null = null
   let filho: ReturnType<typeof spawn>
@@ -209,4 +216,167 @@ export async function subirPreview(args: {
   }
   await matarArvore(pid, 30_000, log)
   return { ok: false, motivo: `não ficou pronto em ${Math.round((args.prazoMs ?? 600_000) / 60_000)} min` }
+}
+
+// ---------------------------------------------------------------------------
+// Preview por fase (docs/REAVALIACAO-CAPACIDADES.md, item 2)
+//
+// Decisão do Jean (2026-10-25): o preview só subia no fim, perto do merge, e a
+// tela da mudança nunca era vista durante as fases — os problemas de interface
+// só apareciam no review ou depois do merge. Agora a Arquiteta sobe o preview
+// quando quiser, SOBRE A ÁRVORE DE TRABALHO (inclusive o que a fase ainda não
+// commitou), e prova a tela antes de fechar a fase.
+// ---------------------------------------------------------------------------
+
+/** Quanto a Arquiteta espera o preview subir numa chamada de ferramenta: menos que os 10 min do gate, que ninguém está esperando em tela. */
+export const PRAZO_PREVIEW_DA_ARVORE_MS = 6 * 60_000
+
+function gitDaArvore(pasta: string, args: string[], env: Record<string, string> = {}): { ok: boolean; saida: string } {
+  try {
+    const saida = execFileSync('git', args, { cwd: pasta, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 120_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    return { ok: true, saida: saida.trim() }
+  } catch (err) {
+    const e = err as { stderr?: Buffer | string; message?: string }
+    return { ok: false, saida: String(e.stderr || e.message || err).trim().slice(0, 300) }
+  }
+}
+
+export type FotoDaArvore = { ok: true; sha: string; limpa: boolean; arquivos: number } | { ok: false; motivo: string }
+
+/**
+ * Fotografa a árvore de trabalho de um repositório num commit, SEM tocar no
+ * que é do repositório: índice temporário (cópia do real, para o `add` ser
+ * rápido), nenhum ref movido, nada na árvore. O commit nasce em cima do HEAD e
+ * leva tudo o que o `.gitignore` deixa — arquivos novos incluídos. O preview
+ * sai de um SHA porque é isso que o comando do projeto já sabe receber
+ * (`PREVIEW_BRANCH_<REPO>` é "branch ou commit"). Árvore igual ao HEAD: o
+ * próprio HEAD, sem objeto novo. O único rastro é o objeto em `.git/objects`,
+ * que o `gc` leva depois de duas semanas.
+ */
+export function fotografarArvore(pasta: string): FotoDaArvore {
+  const cabeca = gitDaArvore(pasta, ['rev-parse', '--verify', 'HEAD'])
+  if (!cabeca.ok) return { ok: false, motivo: `sem commit em ${pasta}: ${cabeca.saida}` }
+  let temporaria: string | null = null
+  try {
+    temporaria = mkdtempSync(join(tmpdir(), 'mikoshi-preview-indice-'))
+    const indice = join(temporaria, 'index')
+    const real = gitDaArvore(pasta, ['rev-parse', '--git-path', 'index'])
+    if (real.ok && existsSync(resolve(pasta, real.saida))) copyFileSync(resolve(pasta, real.saida), indice)
+    const env = { GIT_INDEX_FILE: indice }
+    const adicionou = gitDaArvore(pasta, ['add', '-A'], env)
+    if (!adicionou.ok) return { ok: false, motivo: `git add na cópia do índice falhou: ${adicionou.saida}` }
+    const arvore = gitDaArvore(pasta, ['write-tree'], env)
+    if (!arvore.ok) return { ok: false, motivo: `git write-tree falhou: ${arvore.saida}` }
+    const daCabeca = gitDaArvore(pasta, ['rev-parse', 'HEAD^{tree}'])
+    if (daCabeca.ok && daCabeca.saida === arvore.saida) return { ok: true, sha: cabeca.saida, limpa: true, arquivos: 0 }
+    // Autor fixo: o commit é descartável e não pode depender do `user.name` do clone.
+    const autor = { GIT_AUTHOR_NAME: 'Mikoshi', GIT_AUTHOR_EMAIL: 'mikoshi@localhost', GIT_COMMITTER_NAME: 'Mikoshi', GIT_COMMITTER_EMAIL: 'mikoshi@localhost' }
+    const commit = gitDaArvore(pasta, ['commit-tree', arvore.saida, '-p', cabeca.saida, '-m', 'mikoshi: árvore de trabalho para o preview'], autor)
+    if (!commit.ok) return { ok: false, motivo: `git commit-tree falhou: ${commit.saida}` }
+    const mudados = gitDaArvore(pasta, ['diff', '--name-only', cabeca.saida, commit.saida])
+    return { ok: true, sha: commit.saida, limpa: false, arquivos: mudados.ok ? mudados.saida.split('\n').filter(Boolean).length : 0 }
+  } catch (err) {
+    return { ok: false, motivo: `não consegui fotografar a árvore: ${String(err).slice(0, 200)}` }
+  } finally {
+    if (temporaria) rmSync(temporaria, { recursive: true, force: true })
+  }
+}
+
+/** O preview registrado, só se o processo dele ainda estiver de pé. */
+export function previewDePe(pastaAtividade: string): PreviewVivo | null {
+  const p = lerPreviewVivo(pastaAtividade)
+  return p && vivo(p.pid) ? p : null
+}
+
+export type RepoParaOPreview =
+  /** Repositório da atividade: o preview sai da árvore de trabalho dele, não da branch. */
+  | { nome: string; pasta: string }
+  /** Repositório que a atividade não tocou: vai na ref dele (a base), como no preview do merge. */
+  | { nome: string; ref: string }
+
+export type ResultadoPreviewDaArvore = { ok: true; preview: PreviewVivo; reiniciado: boolean; origens: string[] } | { ok: false; motivo: string }
+
+/**
+ * Sobe (ou reinicia) o preview da atividade sobre a árvore de trabalho dos
+ * repositórios dela. Se a atividade já tem um preview de pé, ele cai antes —
+ * a mesma base `/preview/<slug>/` serve o novo. Nunca lança: o resultado é
+ * "de pé" ou "falhou: motivo", e o que subiu pela metade é derrubado (quem
+ * não chegou a ficar pronto não deixa processo para trás). Os falsos
+ * (`fotografar`, `subir`) existem para o teste não precisar de git de verdade
+ * nem de comando de verdade.
+ */
+export async function subirPreviewDaArvore(args: {
+  config: ConfigPreview
+  cwd: string
+  pastaAtividade: string
+  slug: string
+  repos: RepoParaOPreview[]
+  origem?: string
+  prazoMs?: number
+  fotografar?: (pasta: string) => FotoDaArvore
+  subir?: typeof subirPreview
+}): Promise<ResultadoPreviewDaArvore> {
+  const fotografar = args.fotografar ?? fotografarArvore
+  const subir = args.subir ?? subirPreview
+  const reiniciado = previewDePe(args.pastaAtividade) !== null
+  try {
+    // Reiniciar é derrubar e subir: dois processos do mesmo preview nunca convivem.
+    await derrubarPreview(args.pastaAtividade)
+    const refs: Record<string, string> = {}
+    const origens: string[] = []
+    const envExtra: Record<string, string> = { PREVIEW_MODO: 'arvore' }
+    for (const r of args.repos) {
+      if ('ref' in r) {
+        refs[r.nome] = r.ref
+        origens.push(`${r.nome} @ ${r.ref} (base; a atividade não tocou neste repositório)`)
+        continue
+      }
+      const foto = fotografar(r.pasta)
+      if (!foto.ok) return { ok: false, motivo: `${r.nome}: ${foto.motivo}` }
+      refs[r.nome] = foto.sha
+      // Para o comando que preferir ler a pasta a ler o commit.
+      envExtra[variavelDaBranch(r.nome).replace('PREVIEW_BRANCH_', 'PREVIEW_ARVORE_')] = r.pasta
+      origens.push(`${r.nome} @ ${foto.sha.slice(0, 9)} (${foto.limpa ? 'árvore de trabalho igual ao HEAD' : `árvore de trabalho, ${foto.arquivos} arquivo(s) além do HEAD`})`)
+    }
+    const r = await subir({
+      config: args.config,
+      cwd: args.cwd,
+      pastaAtividade: args.pastaAtividade,
+      slug: args.slug,
+      refs,
+      ...(args.origem ? { origem: args.origem } : {}),
+      prazoMs: args.prazoMs ?? PRAZO_PREVIEW_DA_ARVORE_MS,
+      envExtra,
+      notaDoLog: `[ponte] preview sobre a árvore de trabalho${reiniciado ? ' (reinício)' : ''}:\n${origens.map((o) => `[ponte]   ${o}`).join('\n')}`
+    })
+    if (!r.ok) return { ok: false, motivo: r.motivo }
+    return { ok: true, preview: r.preview, reiniciado, origens }
+  } catch (err) {
+    // Qualquer exceção no meio: o que tiver subido cai, e o registro some.
+    await derrubarPreview(args.pastaAtividade).catch(() => {})
+    return { ok: false, motivo: `erro ao subir o preview: ${String(err).slice(0, 200)}` }
+  }
+}
+
+const EXTENSOES_DE_TELA = /\.(vue|tsx|jsx|svelte|css|scss|sass|less|html|blade\.php)$/i
+const PASTAS_DE_TELA = /(^|\/)(resources\/views|views|pages|components|layouts|screens|telas)\//i
+
+/**
+ * A fase mexe em interface? A régua mais simples que o código permite: a fase é
+ * de código, o projeto declarou preview, e (a) a fase está no repositório do
+ * preview.json (o do Web) ou (b) algum arquivo mudado da atividade parece de
+ * tela. Sem preview declarado, nunca — a Arquiteta não pode subir o que o
+ * projeto não sabe subir.
+ */
+export function faseTocaInterface(
+  config: ConfigPreview | null,
+  fase: { repositorio?: string; tipo?: string; documentacao?: boolean; so_comentario?: boolean },
+  arquivosMudados: readonly string[] = []
+): boolean {
+  if (!config || fase.tipo === 'ambiente' || fase.documentacao || fase.so_comentario) return false
+  if (config.repositorio && fase.repositorio === config.repositorio) return true
+  return arquivosMudados.some((c) => {
+    const limpo = c.replace(/\\/g, '/')
+    return EXTENSOES_DE_TELA.test(limpo) || PASTAS_DE_TELA.test(limpo)
+  })
 }

@@ -141,7 +141,7 @@ Ordem recomendada pelo impacto; os itens 9.6 a 9.9 dependem de decisão do Jean 
       fase de teste nunca em modelo que não executa; Mobile com Node 24 e fuso fixo.
 - [x] 9.4 Métricas: custo de condução por atividade (não da sessão); checkpoint de plano estourado para e pergunta ao
       Jean; contador do review final conferido.
-- [ ] 9.5 Navegador e login de teste: a Arquiteta e o revisor dirigem o preview e a homologação (cabine da VPS,
+- [x] 9.5 Navegador e login de teste: a Arquiteta e o revisor dirigem o preview e a homologação (cabine da VPS,
       Playwright do Web); preview por fase sobre a árvore de trabalho.
 - [ ] 9.6 Descoberta entre repositórios: lista de consumidores antes da SPEC em mudança de contrato; revisor lê os
       repositórios vizinhos.

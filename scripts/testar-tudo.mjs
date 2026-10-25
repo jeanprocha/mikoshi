@@ -45,6 +45,7 @@ const DEPENDEM_DA_VPS = [
   'linha-do-tempo',
   'memoria-trabalho',
   'mente',
+  'navegador',
   'miniatura',
   'producao-autonoma',
   'releitura',

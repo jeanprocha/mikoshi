@@ -1080,6 +1080,167 @@ try {
         }
       }
 
+      // (e) preview por fase (item 2 da reavaliação, 2026-10-25): `subir_preview` sobe o sistema SOBRE A ÁRVORE DE TRABALHO
+      // (inclusive o que a fase não commitou), reinicia sobre o código atual, cai no cancelamento e na conclusão, e a fase de
+      // tela lembra de subir e provar. O processo do preview é um comando falso que grava o ambiente que recebeu.
+      console.log('(10f) preview por fase: sobe sobre a árvore de trabalho, reinicia, lembra no fim da fase')
+      {
+        const vivo = (pid) => {
+          try {
+            process.kill(pid, 0)
+            return true
+          } catch {
+            return false
+          }
+        }
+        const lerJson = (arq) => (existsSync(arq) ? JSON.parse(readFileSync(arq, 'utf8')) : null)
+        const pastaDaAtividade = (L) => join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        /** Liga o preview do projeto com um comando falso: grava as refs e as pastas que recebeu e fica de pé. */
+        const ligarPreview = (L, comando) => {
+          const falso = join(L.lab, 'preview-falso.mjs')
+          const ambiente = join(L.lab, 'preview-ambiente.json')
+          writeFileSync(
+            falso,
+            `import { writeFileSync } from 'node:fs'\nconst e = process.env\nwriteFileSync(${JSON.stringify(ambiente)}, JSON.stringify({ base: e.PREVIEW_BASE, modo: e.PREVIEW_MODO, web: e.PREVIEW_BRANCH_WEB, api: e.PREVIEW_BRANCH_API, ref: e.PREVIEW_BRANCH_REF, arvoreWeb: e.PREVIEW_ARVORE_WEB, arvoreApi: e.PREVIEW_ARVORE_API, arvoreRef: e.PREVIEW_ARVORE_REF }))\nconsole.log('[falso] subindo')\nconsole.log('MIKOSHI-PREVIEW ' + JSON.stringify({ rotas: [{ prefixo: '', pasta: '/tmp/x' }], entrada: 'entrar?cliente=demo' }))\nsetInterval(() => {}, 1000)\n`,
+            'utf8'
+          )
+          mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify({ repositorio: 'web', comando: comando ?? `node "${falso}"` }))
+          return ambiente
+        }
+        const rodarFase = async (L, n, repo) => {
+          const exec = await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
+          await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -1'], repositorio: repo })
+          return exec
+        }
+        const fecharFase = (L, n, repo) => L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `o README do ${repo} mudou, visto no git log do ${repo}`, achados: 'nada' })
+
+        // Sobe sobre a árvore de trabalho, reinicia, lembra, mostra a URL ao revisor e cai no cancelamento.
+        {
+          const L = montar({}, AUTONOMO)
+          let reg1
+          let reg2
+          try {
+            await preparar(L)
+            const web = join(L.proj, 'web')
+            const pasta = pastaDaAtividade(L)
+            const semConfig = await L.chamar('subir_preview')
+            ok('subir_preview: projeto sem preview.json diz que não há', semConfig.includes('não declarou') && !existsSync(join(pasta, 'preview.json')), semConfig)
+            const exec1 = await rodarFase(L, 1, 'api')
+            ok('lembrete: sem preview.json, a fase não lembra de nada', !exec1.includes('subir_preview'))
+            const ambiente = ligarPreview(L)
+            const fecha1 = await fecharFase(L, 1, 'api')
+            ok('lembrete: fase da api sem arquivo de tela não lembra', !fecha1.includes('subir_preview') && !exec1.includes('Preview (tela)'), fecha1.slice(-300))
+
+            // A fase do Web: um arquivo de tela NOVO e uma mudança num arquivo versionado, sem commitar.
+            mkdirSync(join(web, 'src'), { recursive: true })
+            writeFileSync(join(web, 'src', 'tela.vue'), '<template>tela v1</template>\n')
+            writeFileSync(join(web, 'README.md'), '# web mexido sem commitar\n')
+            const exec2 = await rodarFase(L, 2, 'web')
+            ok('lembrete: a fase do Web diz que pode subir o preview e provar a tela', exec2.includes('**Preview (tela):**') && exec2.includes('`subir_preview`') && exec2.includes('`testar_na_tela`'), exec2.slice(-500))
+            ok('lembrete: sem preview de pé, não fala em preview antigo', !exec2.includes('ANTES desta fase'))
+
+            const antes = { head: L.g(['rev-parse', 'HEAD'], web), status: L.g(['status', '--short'], web), refs: L.g(['for-each-ref'], web), indice: L.g(['diff', '--cached', '--name-only'], web) }
+            const sobe = await L.chamar('subir_preview')
+            reg1 = lerJson(join(pasta, 'preview.json'))
+            const env1 = lerJson(ambiente)
+            const slug = L.atividade().slug
+            ok('subir_preview: devolve "de pé" e a URL', sobe.includes('Preview: de pé') && sobe.includes(`URL: http://127.0.0.1:47840/preview/${slug}/entrar?cliente=demo`), sobe)
+            ok('subir_preview: registrado em preview.json, com o processo de pé', !!reg1 && vivo(reg1.pid) && reg1.base === `/preview/${slug}/`)
+            ok('subir_preview: o comando recebeu o modo árvore e a pasta de cada repositório da atividade', env1?.modo === 'arvore' && env1.arvoreWeb === web && env1.arvoreApi === join(L.proj, 'api') && env1.arvoreRef === undefined, JSON.stringify(env1))
+            ok('subir_preview: o Web sai de um commit com o que NÃO foi commitado (arquivo novo e arquivo mudado)', L.g(['show', `${env1.web}:src/tela.vue`], web).includes('tela v1') && L.g(['show', `${env1.web}:README.md`], web).includes('web mexido sem commitar'), JSON.stringify(env1))
+            ok('subir_preview: esse commit é filho do HEAD, não é o HEAD', env1.web !== antes.head && L.g(['rev-parse', `${env1.web}^`], web) === antes.head)
+            ok('subir_preview: a Api, sem mudança fora do commit, sai do HEAD dela; o que a atividade não tocou, da base', env1.api === L.g(['rev-parse', 'HEAD'], join(L.proj, 'api')) && env1.ref === 'homolog', JSON.stringify(env1))
+            ok('subir_preview: o repositório não mudou (HEAD, status, índice e refs iguais)', L.g(['rev-parse', 'HEAD'], web) === antes.head && L.g(['status', '--short'], web) === antes.status && L.g(['diff', '--cached', '--name-only'], web) === antes.indice && L.g(['for-each-ref'], web) === antes.refs)
+            ok('subir_preview: o preview.log diz de onde saiu cada repositório', readFileSync(join(pasta, 'preview.log'), 'utf8').includes('árvore de trabalho'), readFileSync(join(pasta, 'preview.log'), 'utf8').slice(0, 400))
+
+            // Mudou o código: subir de novo reinicia sobre o código atual.
+            writeFileSync(join(web, 'src', 'tela.vue'), '<template>tela v2</template>\n')
+            const reinicia = await L.chamar('subir_preview')
+            reg2 = lerJson(join(pasta, 'preview.json'))
+            const env2 = lerJson(ambiente)
+            ok('reiniciar: o texto diz que reiniciou', reinicia.includes('Preview: de pé (reiniciado'), reinicia)
+            ok('reiniciar: o processo antigo caiu e há um novo de pé', !!reg2 && reg2.pid !== reg1.pid && !vivo(reg1.pid) && vivo(reg2.pid), JSON.stringify([reg1?.pid, reg2?.pid]))
+            ok('reiniciar: o preview novo sai do código de agora', L.g(['show', `${env2.web}:src/tela.vue`], web).includes('tela v2') && env2.web !== env1.web)
+
+            // Com preview de pé: o fim da fase não repete o lembrete, e uma fase nova avisa que o preview é antigo.
+            const fecha2 = await fecharFase(L, 2, 'web')
+            ok('lembrete: fase fechada com preview de pé não repete o lembrete', !fecha2.includes('**Preview (tela):**'), fecha2.slice(-300))
+            ok('lembrete: fase fechada com preview de pé não diz "não há preview de pé"', !fecha2.includes('não há preview de pé'), fecha2.slice(-400))
+
+            // O revisor final recebe a URL do preview de pé.
+            await L.chamar('revisar_mudanca', { foco: 'a atividade inteira: os dois READMEs e a tela', caminhos: ['api/README.md', 'web/README.md', 'web/src/tela.vue'], tipo: 'final' })
+            const revFinal = L.execucoes().filter((e) => e.json?.somenteLeitura === true).at(-1)
+            ok('revisar_mudanca final: o pedido traz a URL do preview de pé', !!revFinal?.pedido.includes(`**Preview da atividade de pé:** http://127.0.0.1:47840/preview/${slug}/entrar?cliente=demo`), revFinal?.pedido.slice(-900))
+
+            // Cancelar derruba o preview.
+            await L.chamar('cancelar_atividade', { motivo: 'teste seco do preview', fraseParaOJean: 'Cancelei o teste seco do preview.' })
+            ok('cancelar: o preview cai junto', !vivo(reg2.pid), String(reg2.pid))
+          } finally {
+            for (const r of [reg1, reg2]) if (r && vivo(r.pid)) try { process.kill(r.pid) } catch { /* já saiu */ }
+            L.limpar()
+          }
+        }
+
+        // O fim de uma fase de tela sem preview de pé lembra de subir; fase que não toca tela, não.
+        {
+          const L = montar({}, AUTONOMO)
+          try {
+            await preparar(L)
+            ligarPreview(L)
+            mkdirSync(join(L.proj, 'web', 'src'), { recursive: true })
+            writeFileSync(join(L.proj, 'web', 'src', 'tela.vue'), '<template>x</template>\n')
+            await rodarFase(L, 1, 'api')
+            const f1 = await fecharFase(L, 1, 'api')
+            ok('lembrete ao fechar: fase da Api, com arquivo de tela na atividade, lembra do preview', f1.includes('**Preview (tela):**') && f1.includes('não há preview de pé'), f1.slice(-400))
+            await rodarFase(L, 2, 'web')
+            const f2 = await fecharFase(L, 2, 'web')
+            ok('lembrete ao fechar: fase do Web sem preview de pé lembra de subir e provar a tela', f2.includes('`subir_preview`') && f2.includes('`testar_na_tela`'), f2.slice(-400))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // Preview limpo (nada fora do commit): o commit é o próprio HEAD; a conclusão derruba o preview da Arquiteta.
+        {
+          const L = montar({}, AUTONOMO)
+          let reg
+          try {
+            await preparar(L)
+            await fasesOk(L)
+            const ambiente = ligarPreview(L)
+            const sobe = await L.chamar('subir_preview')
+            reg = lerJson(join(pastaDaAtividade(L), 'preview.json'))
+            const env = lerJson(ambiente)
+            ok('árvore limpa: o Web sai do próprio HEAD, sem commit novo', env?.web === L.g(['rev-parse', 'HEAD'], join(L.proj, 'web')) && sobe.includes('igual ao HEAD'), JSON.stringify(env))
+            const pidAntes = reg.pid
+            await L.chamar('concluir_atividade', CONCLUIR)
+            ok('concluir: nenhum preview da Arquiteta sobra', !vivo(pidAntes) && existsSync(join(L.lab, 'backlog')), String(pidAntes))
+          } finally {
+            if (reg && vivo(reg.pid)) try { process.kill(reg.pid) } catch { /* já saiu */ }
+            L.limpar()
+          }
+        }
+
+        // Falhas: comando que sai, e atividade que ainda não tem plano aprovado.
+        {
+          const L = montar({}, AUTONOMO)
+          try {
+            await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Falha', objetivo: 'o preview que não sobe', branch: 'feat/falha' })
+            const cedo = await L.chamar('subir_preview')
+            ok('subir_preview: antes do ok do plano é recusado', cedo.includes('plano aprovado'), cedo)
+            await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+            await L.chamar('aprovar_plano', APROVAR)
+            ligarPreview(L, `node -e "console.log('[falso] sem a imagem do docker'); process.exit(3)"`)
+            const falhou = await L.chamar('subir_preview')
+            ok('subir_preview que falha: "falhou" com o motivo curto e o log', falhou.includes('Preview: falhou: o comando saiu (código 3)') && falhou.includes('sem a imagem do docker') && falhou.includes('preview.log'), falhou)
+            ok('subir_preview que falha: nada registrado nem de pé', !existsSync(join(pastaDaAtividade(L), 'preview.json')))
+          } finally {
+            L.limpar()
+          }
+        }
+      }
+
       // (c) projeto de uma pasta só, com o remoto no Azure DevOps
       {
         const lab = mkdtempSync(join(tmpdir(), 'mikoshi-merge-azure-'))
@@ -1242,6 +1403,44 @@ try {
           const antes2 = L.execucoes().length
           const segundo = await L.chamar('revisar_mudanca', { foco: 'de novo, depois de corrigir o registro', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
           ok('final sem diff: não há segundo final (nenhuma sessão nova)', segundo.includes('não há segundo final') && L.execucoes().length === antes2, segundo.slice(0, 300))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (z2c) 2026-10-25, item 1 da reavaliação: `testar_na_tela` recusa sem abrir navegador (sem ficha/host declarado), e o review
+      // final leva as provas de tela que a Arquiteta apontou — só pastas `provas/tela-*` DESTA atividade, com a hora medida.
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'h', pasta: '/var/www/api', branchBase: 'homolog' } }))
+          const semAtividade = await L.chamar('testar_na_tela', { url_inicial: 'https://c5.rein.net.br/' })
+          ok('testar_na_tela sem atividade ativa: recusa', semAtividade.includes('sem atividade ativa'), semAtividade.slice(0, 200))
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Tela', objetivo: 'provar uma tela no navegador', ambiente: 'homologacao' })
+          const semHost = await L.chamar('testar_na_tela', { url_inicial: 'https://c5.rein.net.br/' })
+          ok('testar_na_tela sem ficha nem preview: recusa por não haver host declarado, sem abrir navegador', semHost.includes('Recusado, nada foi aberto') && semHost.includes('nenhum host declarado'), semHost.slice(0, 300))
+          writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: ['c5.rein.net.br'], logins: {} }))
+          const foraDaLista = await L.chamar('testar_na_tela', { url_inicial: 'https://exemplo.com/' })
+          ok('testar_na_tela com ficha: host fora da lista é recusado', foraDaLista.includes('exemplo.com') && foraDaLista.includes('não está entre os declarados'), foraDaLista.slice(0, 300))
+          const loginInexistente = await L.chamar('testar_na_tela', { entrar_como: 'suporte', passos: [{ acao: 'ler' }] })
+          ok('testar_na_tela: login que a ficha não tem é recusado', loginInexistente.includes('não declara nenhum login'), loginInexistente.slice(0, 300))
+          const passoRuim = await L.chamar('testar_na_tela', { url_inicial: 'https://c5.rein.net.br/', passos: [{ acao: 'voar' }] })
+          ok('testar_na_tela: ação que não existe é recusada com a lista das que existem', passoRuim.includes('voar') && passoRuim.includes('abrir, clicar'), passoRuim.slice(0, 300))
+          await L.chamar('definir_fases', { fases: [{ nome: 'conferir', instrucao: 'prove a tela', teste: 'a tela mostra o endereço', depende: [], tipo: 'ambiente' }], ...PRONTO })
+          await L.chamar('aprovar_plano', APROVAR)
+          await L.chamar('executar_fase', { numero: 1 })
+          await L.chamar('perguntar_ao_jean', { pergunta: 'Você viu o endereço na tela?', fraseParaOJean: 'Viu o endereço?' })
+          await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o Jean viu o endereço na tela', achados: 'nada' })
+          const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+          const prova = join(pastaAtiv, 'provas', 'tela-20261025-143012')
+          mkdirSync(prova, { recursive: true })
+          writeFileSync(join(prova, 'resultado.json'), JSON.stringify({ ok: true, geradoEm: '2026-10-25T17:30:12.000Z' }))
+          writeFileSync(join(prova, 'resumo.md'), 'Prova de tela: OK — 3 passo(s) rodaram, 1.2 s.\nconferir "Rua das Flores" → ok\n')
+          await L.chamar('revisar_mudanca', { foco: 'a prova de tela inteira', caminhos: ['docs/.IA/state/session.md'], tipo: 'final', provas_de_tela: ['provas/tela-20261025-143012', '../../../etc', 'provas/outra-coisa'] })
+          const final = L.execucoes().at(-1)
+          ok('review final: as provas de tela vão no pedido, medidas pela Arquiteta, com a hora (14:30 de São Paulo) e o resumo', /medido pela Arquiteta às 14:30 — PASSOU/.test(final?.pedido ?? '') && !!final.pedido.includes('conferir "Rua das Flores" → ok'), final?.pedido.slice(-1500))
+          ok('review final: pasta fora de provas/tela-* é listada como recusada, nunca lida', !!final?.pedido.includes('`../../../etc` — recusada') && !!final.pedido.includes('`provas/outra-coisa` — recusada'), final?.pedido.slice(-1500))
         } finally {
           L.limpar()
         }

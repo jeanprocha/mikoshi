@@ -1,0 +1,574 @@
+#!/usr/bin/env node
+/**
+ * O navegador da `testar_na_tela` (decisão do Jean, 2026-10-25; docs/REAVALIACAO-CAPACIDADES.md, item 1). Roda como PROCESSO
+ * FILHO da Arquiteta (`executarNaTela`, src/main/navegador.ts): um Chromium que trava não prende a sessão dela, e o teto de
+ * tempo é daqui (e, por fora, do `kill` do pai).
+ *
+ * Uso: `node navegador.mjs <pasta-da-prova>/passos.json`. Lê o `passos.json` que o pai gravou, abre o Playwright (headless),
+ * faz o login declarado na ficha do projeto (se houver `entrarComo`), roda os passos e grava na pasta da prova: fotos .png,
+ * `rede.json`, `console.txt`, `resultado.json` e `resumo.md`. Imprime uma linha de JSON no fim e sai.
+ *
+ * O que NUNCA acontece aqui:
+ *  - a senha passa pelo pai ou por argv: este processo lê o `~/acessos/<apelido>/segredos.env` sozinho, e só as chaves que a
+ *    ficha nomeia;
+ *  - sai texto sem passar pela máscara de `navegador.bundle.mjs` (a mesma que o teste exercita): cabeçalho, cookie, token, a
+ *    senha e o usuário do login;
+ *  - o navegador vai para fora da lista de hosts: navegação de página para host não declarado é ABORTADA (`context.route`);
+ *  - CAPTCHA é contornado. Se o login pedir verificação anti-robô, o resultado diz `bloqueio: captcha` e para — quem libera
+ *    é a Rein/o Jean (usuário ou IP de teste sem o desafio), nunca esta ferramenta.
+ *
+ * Playwright vem de `~/mikoshi-ponte/node_modules` (a ponte já o instala). Ver `package.json` da ponte.
+ */
+import { createRequire } from 'node:module'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  chavesDeSegredo,
+  hostPermitido,
+  interpretarAlvo,
+  lerSegredosEnv,
+  mascararObjeto,
+  mascararTexto,
+  mascararUrl,
+  montarResumo,
+  resumirConsole,
+  resumirRede,
+  substituirPlaceholders,
+  MAX_TEXTO_LIDO
+} from './navegador.bundle.mjs'
+
+const ACESSOS = process.env.AMBIENTE_ACESSOS_DIR || join(homedir(), 'acessos')
+/** Tempo que um passo espera o elemento aparecer, antes de dizer que não achou. */
+const ESPERA_DO_PASSO_MS = 12_000
+/** Depois de clicar/abrir, quanto esperar a rede sossegar (SPA): só um teto, nunca uma exigência. */
+const SOSSEGO_MS = 2_000
+
+const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms))
+const norm = (s) => String(s).replace(/\s+/g, ' ').trim().toLowerCase()
+
+/** O passo em palavras, com o valor secreto ainda como `{{senha}}` — é o que vai para o resumo. */
+function descrever(p) {
+  const alvo = p.alvo ? ` "${p.alvo}"` : ''
+  switch (p.acao) {
+    case 'abrir':
+      return `abrir ${p.url}`
+    case 'clicar':
+      return `clicar em${alvo}`
+    case 'digitar':
+      return `digitar em${alvo} (${(p.texto ?? '').length} caracteres: ${JSON.stringify((p.texto ?? '').slice(0, 60))})`
+    case 'teclar':
+      return `teclar ${p.tecla}`
+    case 'esperar':
+      return p.alvo ? `esperar${alvo}` : `esperar ${p.ms ?? 0} ms`
+    case 'ler':
+      return p.alvo ? `ler${alvo}` : 'ler a tela'
+    case 'foto':
+      return `foto${p.nome ? ` ${p.nome}` : ''}`
+    case 'conferir':
+      return `conferir que aparece ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
+    default:
+      return p.acao
+  }
+}
+
+function localizador(pagina, a) {
+  switch (a.tipo) {
+    case 'texto':
+      return pagina.getByText(a.valor, { exact: a.exato })
+    case 'papel':
+      return pagina.getByRole(a.papel, a.nome ? { name: a.nome } : {})
+    case 'rotulo':
+      return pagina.getByLabel(a.valor)
+    case 'placeholder':
+      return pagina.getByPlaceholder(a.valor)
+    default:
+      return pagina.locator(a.valor)
+  }
+}
+
+/** Só o que o usuário VÊ: o localizador recalcula a cada tentativa, então um elemento oculto de mesmo texto não atrapalha. */
+const visiveis = (pagina, alvo) => {
+  const a = interpretarAlvo(alvo)
+  if (!a.ok) throw new Error(a.motivo)
+  return localizador(pagina, a).filter({ visible: true })
+}
+
+/**
+ * Roda a lista de passos (já com os placeholders trocados) até o primeiro que falhar. `registrar(i, patch)` atualiza o
+ * resultado do passo `i`. Devolve `true` se todos deram certo.
+ */
+async function rodarOsPassos(ctx, lista) {
+  for (const item of lista) {
+    const { passo, indice } = item
+    const inicio = Date.now()
+    if (ctx.restante() <= 0) {
+      ctx.registrar(indice, { estado: 'falhou', detalhe: 'o teto de tempo da chamada acabou', ms: 0 })
+      ctx.bloqueio ??= 'teto'
+      return false
+    }
+    try {
+      if (passo.acao !== 'abrir') await exigirHostPermitido(ctx)
+      const extra = await executarPasso(ctx, passo)
+      await exigirHostPermitido(ctx)
+      ctx.registrar(indice, { estado: 'ok', ...extra, ms: Date.now() - inicio })
+    } catch (e) {
+      if (ctx.encerrado) {
+        ctx.registrar(indice, { estado: 'falhou', detalhe: 'o teto de tempo da chamada acabou no meio deste passo', ms: Date.now() - inicio })
+        ctx.bloqueio ??= 'teto'
+        return false
+      }
+      const motivo = traduzir(e, passo, ctx)
+      let foto
+      try {
+        foto = await tirarFoto(ctx, `falha-${item.fase}-${item.n}`)
+      } catch {
+        foto = undefined
+      }
+      ctx.registrar(indice, { estado: 'falhou', detalhe: `${motivo}${foto ? ` (foto: ${foto})` : ''}`, ms: Date.now() - inicio })
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * A página está num host da lista? O redirecionamento não passa pelo `route` do Playwright, então a defesa é conferir a URL em
+ * que ela PAROU: antes e depois de cada passo. Fora da lista, a página é largada (about:blank) — o conteúdo de um host não
+ * declarado nunca chega a `ler`, `conferir` ou `foto` — e o passo falha com o motivo.
+ */
+async function exigirHostPermitido(ctx) {
+  const pagina = ctx.atual()
+  if (!pagina) return
+  const url = pagina.url()
+  if (!/^https?:/i.test(url)) return
+  if (hostPermitido(url, ctx.hosts).ok) return
+  ctx.bloqueadas.push(mascararUrl(url, ctx.segredos))
+  await pagina.goto('about:blank').catch(() => {})
+  throw new Error(`navegação recusada: a página foi parar num host fora dos declarados do projeto (${mascararUrl(url, ctx.segredos)})`)
+}
+
+/** Erro do Playwright (inglês, comprido, com log de chamada) vira uma frase que diz o que corrigir. */
+function traduzir(e, passo, ctx) {
+  const msg = String(e?.message ?? e)
+  const alvo = passo.alvo ? ` "${passo.alvo}"` : ''
+  if (msg.startsWith('navegação recusada')) return msg
+  if (ctx.bloqueadas.length && /ERR_BLOCKED_BY_CLIENT/.test(msg)) return `navegação recusada: o host não está entre os declarados do projeto (${ctx.bloqueadas.at(-1)})`
+  if (e?.name === 'TimeoutError' || /Timeout \d+ms exceeded/.test(msg)) {
+    if (passo.acao === 'abrir') return `a página não carregou a tempo (${passo.url})`
+    return `não achei${alvo || ' o elemento'} visível a tempo — confira o texto/rótulo exato ou use papel=, rotulo=, css=`
+  }
+  return msg.split('\n')[0].slice(0, 240)
+}
+
+async function sossegar(pagina) {
+  await pagina.waitForLoadState('domcontentloaded', { timeout: 3000 }).catch(() => {})
+  await pagina.waitForLoadState('networkidle', { timeout: SOSSEGO_MS }).catch(() => {})
+}
+
+async function tirarFoto(ctx, nome) {
+  const pagina = ctx.atual()
+  if (!pagina) throw new Error('sem página aberta')
+  let arquivo = `${nome}.png`
+  for (let i = 2; ctx.fotos.includes(arquivo); i++) arquivo = `${nome}-${i}.png`
+  await pagina.screenshot({ path: join(ctx.pasta, arquivo), fullPage: true, animations: 'disabled', timeout: 10_000 })
+  ctx.fotos.push(arquivo)
+  return arquivo
+}
+
+/** O texto visível de uma região (ou da página), para `ler` e `conferir`. Campo de senha nunca é lido. */
+async function textoDe(pagina, alvo) {
+  const loc = alvo ? visiveis(pagina, alvo).first() : pagina.locator('body')
+  await loc.waitFor({ state: 'attached', timeout: 5000 })
+  return loc.evaluate((el) => {
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return el.type === 'password' ? '(campo de senha: valor não lido)' : el.value
+    return el.innerText
+  })
+}
+
+async function executarPasso(ctx, p) {
+  const pagina = ctx.atual()
+  const t = Math.max(1000, Math.min(ESPERA_DO_PASSO_MS, ctx.restante()))
+  switch (p.acao) {
+    case 'abrir': {
+      const h = hostPermitido(p.url, ctx.hosts)
+      if (!h.ok) throw new Error(h.motivo)
+      const resposta = await pagina.goto(p.url, { waitUntil: 'load', timeout: Math.max(1000, Math.min(30_000, ctx.restante())) })
+      await sossegar(ctx.atual())
+      const status = resposta?.status()
+      const titulo = await ctx.atual().title().catch(() => '')
+      if (status !== undefined && status >= 400) throw new Error(`a página respondeu HTTP ${status}`)
+      return { detalhe: `${status !== undefined ? `HTTP ${status}, ` : ''}título ${JSON.stringify(titulo.slice(0, 80))}` }
+    }
+    case 'clicar': {
+      const alvo = visiveis(pagina, p.alvo)
+      await alvo.first().waitFor({ state: 'attached', timeout: t })
+      const n = await alvo.count()
+      await alvo.first().click({ timeout: t })
+      await sossegar(ctx.atual())
+      return n > 1 ? { detalhe: `${n} correspondências visíveis; cliquei na primeira` } : {}
+    }
+    case 'digitar': {
+      const campo = visiveis(pagina, p.alvo).first()
+      await campo.waitFor({ state: 'attached', timeout: t })
+      const texto = p.texto ?? ''
+      await campo.fill('', { timeout: t })
+      // Teclas de verdade: campo de busca com sugestão (a Nova OS) reage a keydown/keyup, não só ao `input` que o `fill` dispara.
+      if (texto.length > 0 && texto.length <= 200) await campo.pressSequentially(texto, { delay: 15, timeout: t })
+      else if (texto.length > 0) await campo.fill(texto, { timeout: t })
+      return {}
+    }
+    case 'teclar': {
+      await pagina.keyboard.press(p.tecla)
+      await sossegar(ctx.atual())
+      return {}
+    }
+    case 'esperar': {
+      if (p.alvo) {
+        await visiveis(pagina, p.alvo).first().waitFor({ state: 'attached', timeout: Math.min(p.ms ?? 10_000, ctx.restante()) })
+        return {}
+      }
+      await dormir(Math.min(p.ms ?? 0, ctx.restante()))
+      return {}
+    }
+    case 'ler': {
+      const bruto = await textoDe(pagina, p.alvo)
+      const lido = mascararTexto(String(bruto).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
+      return { lido: lido || '(vazio)' }
+    }
+    case 'foto': {
+      const arquivo = await tirarFoto(ctx, p.nome ?? `passo-${ctx.proximaFoto++}`)
+      return { detalhe: arquivo }
+    }
+    case 'conferir': {
+      const fim = Date.now() + Math.min(p.ms ?? 5000, ctx.restante())
+      let visivel = ''
+      do {
+        try {
+          visivel = await textoDe(ctx.atual(), p.alvo)
+        } catch {
+          visivel = ''
+        }
+        if (norm(visivel).includes(norm(p.texto))) return {}
+        await dormir(250)
+      } while (Date.now() < fim)
+      const trecho = mascararTexto(String(visivel).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 300)
+      throw new Error(`não achei ${JSON.stringify(p.texto)} na tela. O que está visível: ${JSON.stringify(trecho)}`)
+    }
+    default:
+      throw new Error(`ação desconhecida: ${p.acao}`)
+  }
+}
+
+/** Troca os placeholders em todos os campos de texto do passo (só o login da ficha tem placeholder). */
+function comValores(passo, valores) {
+  const novo = { ...passo }
+  for (const campo of ['url', 'alvo', 'texto']) if (typeof novo[campo] === 'string') novo[campo] = substituirPlaceholders(novo[campo], valores)
+  return novo
+}
+
+/** O desafio anti-robô está NA TELA (visível)? O reCAPTCHA invisível tem o iframe do desafio escondido até pedir. */
+async function desafioAntiRoboVisivel(pagina) {
+  try {
+    const n = await pagina
+      .locator('iframe[src*="recaptcha/api2/bframe"], iframe[src*="hcaptcha.com"][src*="challenge"], iframe[src*="challenges.cloudflare.com"]')
+      .filter({ visible: true })
+      .count()
+    return n > 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Executa tudo. Exportada para o teste (`scripts/testar-navegador.mjs`), que passa o Playwright e uma `entrada` própria.
+ * `entrada`: `{ apelido, pasta, passos, entrarComo?, login?, hosts, tetoMs }` (ver `EntradaDoFilho`, navegador.ts).
+ */
+export async function executarTela(entrada, { playwright } = {}) {
+  const inicio = Date.now()
+  const geradoEm = new Date().toISOString()
+  const resultados = []
+  const ctx = {
+    pasta: entrada.pasta,
+    hosts: entrada.hosts,
+    fotos: [],
+    proximaFoto: 1,
+    bloqueadas: [],
+    segredos: [],
+    bloqueio: undefined,
+    encerrado: false,
+    restante: () => Math.max(0, entrada.tetoMs - (Date.now() - inicio)),
+    registrar: (i, patch) => Object.assign(resultados[i], patch),
+    atual: () => {
+      if (!pagina || pagina.isClosed()) pagina = paginas.filter((p) => !p.isClosed()).at(-1) ?? null
+      return pagina
+    }
+  }
+  const eventosDeRede = []
+  const mensagensDeConsole = []
+  const paginas = []
+  let pagina = null
+  let browser = null
+  let contexto = null
+
+  // A lista completa já nasce "não executado": se o teto estourar no meio, o resumo mostra até onde foi.
+  const fila = []
+  const empurrar = (fase, n, passo) => {
+    resultados.push({ fase, n, acao: passo.acao, descricao: descrever(passo), estado: 'nao-executado', ms: 0 })
+    fila.push({ fase, n, passo, indice: resultados.length - 1 })
+  }
+  let valores = {}
+  let indiceDaConferencia = -1
+  const loginDeclarado = entrada.login
+  if (entrada.entrarComo && loginDeclarado) {
+    const chaves = chavesDeSegredo(entrada.entrarComo, loginDeclarado)
+    const arquivo = join(ACESSOS, entrada.apelido, 'segredos.env')
+    const env = existsSync(arquivo) ? lerSegredosEnv(readFileSync(arquivo, 'utf8')) : null
+    const exigidas = [chaves.usuario, chaves.senha, ...(loginDeclarado.url ? [] : [chaves.url])]
+    const faltam = env ? exigidas.filter((k) => !env[k]) : exigidas
+    if (faltam.length) {
+      ctx.bloqueio = 'segredos'
+      resultados.push({
+        fase: 'login', n: 1, acao: 'entrar', descricao: `entrar como ${entrada.entrarComo}`, estado: 'falhou', ms: 0,
+        detalhe: `${env ? '' : `não existe ${arquivo}; `}faltam no segredos.env do projeto as chaves: ${faltam.join(', ')} (só os nomes — o Jean grava os valores, a ferramenta nunca os mostra)`
+      })
+      return fechar()
+    }
+    valores = { usuario: env[chaves.usuario], senha: env[chaves.senha], url: loginDeclarado.url ?? env[chaves.url] }
+    ctx.segredos = [valores.usuario, valores.senha]
+    const h = hostPermitido(valores.url, entrada.hosts)
+    if (!h.ok) {
+      ctx.bloqueio = 'login'
+      resultados.push({ fase: 'login', n: 1, acao: 'abrir', descricao: 'abrir a tela de login', estado: 'falhou', ms: 0, detalhe: `a URL do login (chave ${chaves.url}): ${h.motivo}` })
+      return fechar()
+    }
+    empurrar('login', 1, { acao: 'abrir', url: '{{url}}' })
+    loginDeclarado.passos.forEach((p, i) => empurrar('login', i + 2, p))
+    // A conferência de "entrou" tem lugar próprio na lista (logo depois dos passos do login): não é um passo da ficha.
+    resultados.push({ fase: 'login', n: loginDeclarado.passos.length + 2, acao: 'entrar', descricao: `conferir que entrou como ${entrada.entrarComo}`, estado: 'nao-executado', ms: 0 })
+    indiceDaConferencia = resultados.length - 1
+  }
+  entrada.passos.forEach((p, i) => empurrar('prova', i + 1, p))
+
+  async function fechar() {
+    const rede = resumirRede(eventosDeRede, ctx.segredos)
+    const cons = resumirConsole(mensagensDeConsole, ctx.segredos)
+    const ok = !ctx.bloqueio && resultados.length > 0 && resultados.every((r) => r.estado === 'ok')
+    let urlFinal
+    try {
+      urlFinal = ctx.atual() ? mascararUrl(ctx.atual().url(), ctx.segredos) : undefined
+    } catch {
+      urlFinal = undefined
+    }
+    const bruto = {
+      ok,
+      ...(ctx.bloqueio ? { bloqueio: ctx.bloqueio } : {}),
+      geradoEm,
+      pasta: entrada.pasta,
+      ms: Date.now() - inicio,
+      passos: resultados,
+      fotos: ctx.fotos,
+      rede,
+      console: { erros: cons.erros, avisos: cons.avisos },
+      navegacoesBloqueadas: ctx.bloqueadas,
+      ...(urlFinal ? { urlFinal } : {})
+    }
+    // Última passada: nada do que sai tem segredo, mesmo que um campo novo tenha escapado dos pontos acima.
+    const resultado = mascararObjeto(bruto, ctx.segredos)
+    writeFileSync(join(entrada.pasta, 'rede.json'), JSON.stringify(mascararObjeto(rede, ctx.segredos), null, 2), 'utf8')
+    writeFileSync(join(entrada.pasta, 'console.txt'), cons.texto, 'utf8')
+    writeFileSync(join(entrada.pasta, 'resultado.json'), JSON.stringify(resultado, null, 2), 'utf8')
+    writeFileSync(join(entrada.pasta, 'resumo.md'), montarResumo(resultado) + '\n', 'utf8')
+    return resultado
+  }
+
+  if (fila.length === 0) return fechar()
+
+  try {
+    const pw = playwright ?? createRequire(import.meta.url)('playwright')
+    try {
+      browser = await pw.chromium.launch({ headless: true })
+    } catch (e) {
+      ctx.bloqueio = 'navegador'
+      resultados[0].estado = 'falhou'
+      resultados[0].detalhe = `não consegui abrir o Chromium (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}) — na VPS: npx playwright install chromium`
+      return await fechar()
+    }
+    contexto = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', acceptDownloads: false })
+    // A lista de hosts vale para NAVEGAÇÃO de página (principal): recurso de CDN, fonte e reCAPTCHA continuam livres, senão o
+    // sistema nem desenha. Isto pega a PRIMEIRA navegação (o endereço pedido, o clique que leva a outro host). O Chromium NÃO
+    // roteia os saltos de um redirecionamento (medido em 2026-10-25): esses são pegos por `exigirHostPermitido`, que olha a URL
+    // em que a página parou antes e depois de cada passo. Este handler nunca lança: uma exceção aqui derrubaria o processo
+    // (foi o que a nova aba fez: o pedido inicial de um popup ainda não tem frame) — sem frame, é navegação de topo.
+    await contexto.route('**/*', (rota) => {
+      try {
+        const q = rota.request()
+        if (q.isNavigationRequest()) {
+          let principal = true
+          try {
+            principal = q.frame().parentFrame() === null
+          } catch {
+            principal = true
+          }
+          if (principal && !hostPermitido(q.url(), entrada.hosts).ok) {
+            ctx.bloqueadas.push(mascararUrl(q.url(), ctx.segredos))
+            return rota.abort('blockedbyclient')
+          }
+        }
+        return rota.continue()
+      } catch {
+        return rota.continue().catch(() => {})
+      }
+    })
+    const acompanhar = (p) => {
+      // `newPage()` também dispara o evento 'page': sem esta guarda a primeira página era acompanhada duas vezes e a rede/console saíam em dobro.
+      if (paginas.includes(p)) return
+      paginas.push(p)
+      pagina = p
+      p.on('response', (r) => {
+        if (eventosDeRede.length >= 3000) return
+        const q = r.request()
+        eventosDeRede.push({ metodo: q.method(), url: q.url(), status: r.status(), tipo: q.resourceType() })
+      })
+      p.on('requestfailed', (q) => {
+        const erro = q.failure()?.errorText ?? 'falhou'
+        // Requisição cancelada porque a página navegou/fechou não é falha do sistema: é o navegador arrumando a casa.
+        if (/ERR_ABORTED/.test(erro) || eventosDeRede.length >= 3000) return
+        eventosDeRede.push({ metodo: q.method(), url: q.url(), erro, tipo: q.resourceType() })
+      })
+      p.on('console', (m) => mensagensDeConsole.push({ tipo: m.type(), texto: m.text() }))
+      p.on('pageerror', (e) => mensagensDeConsole.push({ tipo: 'pageerror', texto: String(e?.message ?? e) }))
+      // Alerta/confirmação do sistema: aceitar e registrar. Em homologação o Jean liberou a escrita; o texto fica no console.txt.
+      p.on('dialog', (d) => {
+        mensagensDeConsole.push({ tipo: 'dialog', texto: `${d.type()}: ${d.message()}` })
+        d.accept().catch(() => {})
+      })
+    }
+    contexto.on('page', acompanhar)
+    acompanhar(await contexto.newPage())
+
+    // O teto da chamada inteira: estourou, o navegador fecha (os passos em andamento falham) e o resultado sai mesmo assim.
+    let timer
+    const estouro = new Promise((ok) => {
+      timer = setTimeout(async () => {
+        ctx.encerrado = true
+        ctx.bloqueio ??= 'teto'
+        await browser.close().catch(() => {})
+        ok('teto')
+      }, entrada.tetoMs)
+    })
+    const corrida = (async () => {
+      // Login primeiro, e só depois os passos da Arquiteta.
+      const doLogin = fila.filter((f) => f.fase === 'login').map((f) => ({ ...f, passo: comValores(f.passo, valores) }))
+      if (doLogin.length) {
+        if (!(await rodarOsPassos(ctx, doLogin))) {
+          if (ctx.bloqueio === undefined && (await desafioAntiRoboVisivel(ctx.atual()))) {
+            ctx.bloqueio = 'captcha'
+            const falho = resultados.find((r) => r.estado === 'falhou')
+            if (falho) falho.detalhe = `${falho.detalhe ?? ''} — o login pediu verificação anti-robô (CAPTCHA); esta ferramenta não contorna isso`.trim()
+          }
+          return 'parou'
+        }
+        const indiceFinal = indiceDaConferencia
+        const inicioConferencia = Date.now()
+        const q = loginDeclarado.entrouQuando
+        let entrou = false
+        let visivel = ''
+        let violacao = ''
+        const fim = Date.now() + Math.min(20_000, ctx.restante())
+        do {
+          // O handoff do login pode terminar num host não declarado: a página é largada e o motivo é dito, sem ler o conteúdo.
+          try {
+            await exigirHostPermitido(ctx)
+          } catch (e) {
+            violacao = String(e.message)
+            break
+          }
+          const pg = ctx.atual()
+          try {
+            const urlOk = q.urlContem ? pg.url().includes(q.urlContem) : true
+            visivel = urlOk || !q.texto ? await textoDe(pg, undefined).catch(() => '') : visivel
+            const textoOk = q.texto ? norm(visivel).includes(norm(q.texto)) : true
+            entrou = urlOk && textoOk
+          } catch {
+            entrou = false
+          }
+          if (entrou) break
+          await dormir(300)
+        } while (Date.now() < fim)
+        if (!entrou && violacao) {
+          ctx.bloqueio = 'login'
+          Object.assign(resultados[indiceFinal], { estado: 'falhou', ms: Date.now() - inicioConferencia, detalhe: violacao })
+          return 'parou'
+        }
+        if (!entrou) {
+          const pg = ctx.atual()
+          const captcha = await desafioAntiRoboVisivel(pg)
+          let trecho = ''
+          try {
+            trecho = mascararTexto(String(await textoDe(pg, undefined)).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 240)
+          } catch {
+            trecho = ''
+          }
+          let foto
+          try {
+            foto = await tirarFoto(ctx, 'falha-login')
+          } catch {
+            foto = undefined
+          }
+          ctx.bloqueio = captcha ? 'captcha' : 'login'
+          Object.assign(resultados[indiceFinal], {
+            estado: 'falhou',
+            ms: Date.now() - inicioConferencia,
+            detalhe: captcha
+              ? `o login pediu verificação anti-robô (CAPTCHA); esta ferramenta não contorna isso — o Jean/Rein precisa liberar um usuário ou IP de teste sem o desafio${foto ? ` (foto: ${foto})` : ''}`
+              : `depois do login não apareceu o esperado (${q.texto ? `texto ${JSON.stringify(q.texto)}` : ''}${q.texto && q.urlContem ? ' e ' : ''}${q.urlContem ? `URL contendo ${JSON.stringify(q.urlContem)}` : ''}). Na tela: ${JSON.stringify(trecho)}${/captcha|rob[oô]|recaptcha/i.test(trecho) ? ' — parece verificação anti-robô, que esta ferramenta não contorna' : ''}${foto ? ` (foto: ${foto})` : ''}`
+          })
+          return 'parou'
+        }
+        Object.assign(resultados[indiceFinal], { estado: 'ok', ms: Date.now() - inicioConferencia })
+      }
+      const daProva = fila.filter((f) => f.fase === 'prova')
+      return (await rodarOsPassos(ctx, daProva)) ? 'ok' : 'parou'
+    })()
+    // Depois do teto o navegador já fechou: o que a corrida ainda tentar vai falhar, e essa falha não pode derrubar o processo.
+    corrida.catch(() => {})
+    try {
+      if ((await Promise.race([corrida, estouro])) === 'teto') await dormir(300) // deixa o passo em andamento registrar a falha
+    } catch (e) {
+      // Qualquer exceção inesperada vira falha visível no primeiro passo ainda não executado, nunca silêncio.
+      const pendente = resultados.find((r) => r.estado === 'nao-executado')
+      if (pendente) Object.assign(pendente, { estado: 'falhou', detalhe: `erro inesperado do navegador: ${String(e?.message ?? e).split('\n')[0].slice(0, 200)}` })
+      ctx.bloqueio ??= 'navegador'
+    } finally {
+      clearTimeout(timer)
+    }
+    return await fechar()
+  } finally {
+    // Fecha SEMPRE. Se o close travar, o processo do Chromium é morto na marra.
+    if (browser) {
+      await Promise.race([browser.close().catch(() => {}), dormir(5000)])
+      try {
+        browser.process?.()?.kill('SIGKILL')
+      } catch {
+        // já saiu
+      }
+    }
+  }
+}
+
+// Execução direta: `node navegador.mjs <passos.json>`. Importado (pelo teste), não faz nada.
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  let codigo = 0
+  try {
+    const entrada = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+    const r = await executarTela(entrada)
+    process.stdout.write(`${JSON.stringify({ ok: r.ok, pasta: r.pasta, bloqueio: r.bloqueio })}\n`)
+  } catch (e) {
+    process.stderr.write(`${mascararTexto(String(e?.stack ?? e)).slice(0, 2000)}\n`)
+    codigo = 1
+  }
+  // Sem `process.exit` um handle esquecido (timer, socket) seguraria o filho vivo depois do resultado.
+  process.exit(codigo)
+}

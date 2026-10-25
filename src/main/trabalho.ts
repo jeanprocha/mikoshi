@@ -1667,7 +1667,8 @@ export class TrabalhoService {
       [bundleSegredo, 'src/main/segredo.ts'],
       [bundleMesa, 'src/main/mesa.ts'],
       [bundleConversa, 'src/main/conversa.ts'],
-      [join(local, 'autenticacao.bundle.mjs'), 'src/main/autenticacao.ts']
+      [join(local, 'autenticacao.bundle.mjs'), 'src/main/autenticacao.ts'],
+      [join(local, 'navegador.bundle.mjs'), 'src/main/navegador.ts']
     ]) {
       if (!existsSync(caminho)) {
         throw new Error(
@@ -1749,6 +1750,9 @@ export class TrabalhoService {
         join(local, 'autenticacao.bundle.mjs'),
         join(local, 'cadastrar-passkey.mjs'),
         join(local, 'Caddyfile'),
+        // 2026-10-25: o navegador da `testar_na_tela` (Playwright em processo filho) e a parte pura dele, que o filho importa.
+        join(local, 'navegador.mjs'),
+        join(local, 'navegador.bundle.mjs'),
         `${host}:${PONTE_REMOTA}/`
       ],
       { timeout: SCP_TIMEOUT_MS, windowsHide: true }

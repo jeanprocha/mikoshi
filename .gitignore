@@ -25,6 +25,9 @@ ponte/metodologia.bundle.mjs
 # mesmo motivo dos três acima. `ambiente.mjs`, `vpn.sh` e `consulta.php` NÃO
 # entram aqui: são hand-written, não gerados do TS, e SÃO versionados.
 ponte/ambientes.bundle.mjs
+# A parte pura da ferramenta de navegador da Arquiteta (testar_na_tela), gerada de src/main/navegador.ts.
+# `ponte/navegador.mjs` (o Playwright, em processo filho) é hand-written e VERSIONADO.
+ponte/navegador.bundle.mjs
 
 # nunca versionar segredos nem dados de execução da Mikoshi
 .env

@@ -27,9 +27,10 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes } from './ambientes'
+import { blocoDeProvasDeTela, executarNaTela, lerConfigNavegador, type ConfigNavegador, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
-import { derrubarPreview, lerConfigPreview, subirPreview, varrerPreviews } from './preview'
+import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -2342,6 +2343,44 @@ async function evidenciaMedidaDoAmbiente(opts: OpcoesArquiteta, a: Atividade, le
 }
 
 /**
+ * Decisão do Jean (2026-10-25), item 1 da reavaliação: o que a `testar_na_tela` pode visitar além dos hosts da ficha
+ * `navegador.json` é o PREVIEW VIVO desta atividade — e só a pasta dele, não a porta inteira (a 47840 da VPS é a plataforma).
+ * Entrada no formato de `hostPermitido`: `host:porta/prefixo/`. Sem preview de pé, nada.
+ */
+function hostsDoPreviewVivo(pastaDaAtividade: string): string[] {
+  try {
+    const p = previewDePe(pastaDaAtividade)
+    if (!p) return []
+    const u = new URL(p.url)
+    const porta = u.port || (u.protocol === 'https:' ? '443' : '80')
+    return [`${u.hostname}:${porta}${p.base.startsWith('/') ? p.base : `/${p.base}`}`]
+  } catch {
+    return []
+  }
+}
+
+/** O que a `testar_na_tela` conta para o log da ponte: números, nunca texto da tela, rede crua nem nada que a máscara não tenha visto. */
+function resumoDoEventoDeTela(r: { ok: boolean; pasta?: string; resultado?: ResultadoDeTela; recusada?: boolean }): Record<string, unknown> {
+  const x = r.resultado
+  if (!x) return { ok: r.ok, ...(r.pasta ? { pasta: r.pasta } : {}), ...(r.recusada ? { recusada: true } : {}) }
+  const falhou = x.passos.find((p) => p.estado === 'falhou')
+  return {
+    ok: x.ok,
+    pasta: x.pasta,
+    ...(x.bloqueio ? { bloqueio: x.bloqueio } : {}),
+    passos: x.passos.length,
+    passos_ok: x.passos.filter((p) => p.estado === 'ok').length,
+    ...(falhou ? { falhou_em: `${falhou.fase} ${falhou.n} (${falhou.acao})` } : {}),
+    rede_total: x.rede.total,
+    rede_falhas: x.rede.falhas.length + x.rede.cortadas.falhas,
+    chamadas_api: x.rede.api.length + x.rede.cortadas.api,
+    console_erros: x.console.erros,
+    fotos: x.fotos.length,
+    ms: x.ms
+  }
+}
+
+/**
  * G.25 §7 (docs/G25-LENTIDAO-DA-ARQUITETA.md §7/§8, R4c) — o REVISOR DE FASE
  * EM SEGUNDO PLANO: sempre Sonnet 5, NUNCA Opus — é fundo, roda em paralelo
  * com a fase seguinte, e gastar o modelo mais caro/lento nele anularia o
@@ -4001,6 +4040,67 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
 }
 
 /**
+ * Decisão do Jean (2026-10-25, item 2 da reavaliação): o preview também sobe DURANTE as fases, sobre a árvore de
+ * trabalho — a tela da mudança era vista só no fim, e os problemas de interface apareciam no review ou depois do merge.
+ * Aqui só se decide DE ONDE sai cada repositório: os da atividade, da árvore de trabalho (commitada ou não); o que ela
+ * não tocou, da base, como no preview do merge. Quem sobe, derruba e registra é `subirPreviewDaArvore`.
+ */
+function repositoriosDoPreviewDaArvore(opts: OpcoesArquiteta, a: Atividade): RepoParaOPreview[] {
+  if (!ehMultiRepo(opts.projeto)) return [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta }]
+  const daAtividade = new Set(repositoriosDoDiff(opts, a).map((r) => r.nome))
+  return (opts.projeto.repositorios ?? []).map((r) => (daAtividade.has(r.nome) ? { nome: r.nome, pasta: r.pasta } : { nome: r.nome, ref: a.branches?.[r.nome] ?? baseDoRepositorio(a, r) ?? 'HEAD' }))
+}
+
+/** O que `subir_preview` devolve à Arquiteta: o estado ("de pé" ou "falhou: motivo curto") e a URL. */
+async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): Promise<{ ok: boolean; texto: string }> {
+  const log = join(a.pasta, 'preview.log')
+  let config: ReturnType<typeof lerConfigPreview>
+  try {
+    config = lerConfigPreview(opts.projeto.pasta)
+  } catch (err) {
+    return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(String(err), 300)}` }
+  }
+  if (!config) return { ok: false, texto: 'Preview: este projeto não declarou como sobe o sistema (`<.IA>/environment/preview.json`). Sem isso não há preview — prove a mudança pelos testes e diga ao Jean que a tela não foi vista.' }
+  const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
+  if (config.repositorio && !repo) return { ok: false, texto: `Preview: falhou: o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
+  // Um preview por projeto (2 CPUs não aguentam dois): o de outra atividade ou sessão cai antes.
+  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
+  const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a) })
+  if (!r.ok) return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(r.motivo, 300)}\nLog: \`${log}\`` }
+  const horas = Math.round(r.preview.ttlMin / 60)
+  return {
+    ok: true,
+    texto:
+      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}\nURL: ${r.preview.url}\n\n` +
+      `Sobe da ÁRVORE DE TRABALHO de agora, com o que ainda não foi commitado:\n${r.origens.map((o) => `- ${o}`).join('\n')}\n\n` +
+      `Dados: só os de demonstração (DemoSeeder), em portas locais da VPS; nada do banco do cliente nem da VPN. ` +
+      `Cai sozinho em ${horas} h, no merge, na conclusão ou no cancelamento. Mudou código depois disto? Chame subir_preview de novo — ele reinicia sobre o código atual. Log: \`${log}\``
+  }
+}
+
+/**
+ * O lembrete do preview no fim de uma fase que mexe em interface (item 2 da reavaliação). `durante` vai no retorno de
+ * `executar_fase`, antes de marcar a fase; `fechando`, no de `marcar_fase` "ok", e só se não houver preview de pé — quem
+ * já subiu e provou não precisa ouvir de novo. Vazio quando a fase não toca interface ou o projeto não declarou preview.
+ */
+function lembreteDoPreviewNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase, momento: 'durante' | 'fechando'): string {
+  let config: ReturnType<typeof lerConfigPreview>
+  try {
+    config = lerConfigPreview(opts.projeto.pasta)
+  } catch {
+    return ''
+  }
+  if (!faseTocaInterface(config, fase, arquivosDaAtividade(opts, a) ?? [])) return ''
+  const emPe = previewDePe(a.pasta)
+  if (momento === 'fechando') {
+    if (emPe) return ''
+    return '\n\n**Preview (tela):** esta fase mexeu na interface e não há preview de pé. Se a tela dela ainda não foi vista, suba com `subir_preview` e prove com `testar_na_tela` antes de seguir — achar o problema agora custa uma fase; achar no review ou depois do merge custa uma atividade.'
+  }
+  const antigo = emPe ? ` Há um preview de pé desde ${emPe.subiuEm.slice(11, 16)} UTC, de ANTES desta fase: suba de novo para ele refletir o código de agora.` : ''
+  return `\n\n**Preview (tela):** esta fase mexe na interface e o projeto sabe subir o sistema. Antes de marcar_fase, você pode subir o preview com \`subir_preview\` (Web e Api da árvore de trabalho, com dados de demonstração, já com o que esta fase mudou — commitado ou não) e provar a tela com \`testar_na_tela\`.${antigo}`
+}
+
+/**
  * A atividade não tem diff versionado. O que o git mede manda: zero arquivos
  * mudados, em todos os repositórios da atividade. Sem medida: num projeto com
  * vários, nenhum repositório da atividade; numa pasta só, o plano — toda fase
@@ -4345,6 +4445,9 @@ export function criarFerramentasArquiteta(
   // `situacionaisEnviados`, abaixo) — uma fila serial por sessão da
   // arquiteta, nunca por chamada.
   const revisorDeFundo = criarRevisorDeFundo(opts, atividades)
+
+  // `subir_preview` em andamento: uma por vez (ver a ferramenta).
+  let subindoPreview = false
 
   /**
    * O LIMITE DE PASSO desta arquitetura (item 4 de docs/PONTOS-FRACOS-ARQUITETA.md).
@@ -5583,7 +5686,7 @@ export function criarFerramentasArquiteta(
             atividades.marcarFaseEmCurso(numero, instrucaoAmbiente)
             return texto(
               `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}\n\n` +
-                `Cumpra com consultar_ambiente, executar_no_ambiente ou enviar_ao_ambiente — ou, se o passo é do Jean, mande o roteiro e espere a resposta com perguntar_ao_jean. ` +
+                `Cumpra com consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador) — ou, se o passo é do Jean, mande o roteiro e espere a resposta com perguntar_ao_jean. ` +
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
           }
@@ -5714,7 +5817,7 @@ export function criarFerramentasArquiteta(
             // `ja_existia` sem gastar um executor cada, para quando o
             // relato desta fase disser isso.
             return texto(
-              `${avisoBarrado}${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)${resolvido.aviso}\n\n` +
+              `${avisoBarrado}${r.resultado}${blocoTeste}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com marcar_fase; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
                 'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
             )
           } catch (err) {
@@ -6148,9 +6251,16 @@ ${saida.value.resultado}`
             .optional()
             .describe(
               'Só no review FINAL de uma atividade com `ambiente` (publicação, correção ou prova em homologação): as leituras do SERVIDOR que os critérios de aceite pedem e que ainda não estão medidas (o revisor não alcança o servidor, e critério "relatado, não medido" volta como [corrige]). A ferramenta roda cada uma AGORA, só leitura, pela mesma guarda do consultar_ambiente (escrita é recusada), e anexa as saídas ao pedido do revisor como "evidência medida pela Arquiteta às HH:MM". Vale a pena para o que mudou desde as suas últimas consultas (um deploy, um arquivo, uma contagem); o que você já consultou fica em `observacoes/consultas-ao-ambiente.md`, e o revisor lê. Até 8; sem atividade com ambiente, é ignorado.'
+            ),
+          provas_de_tela: z
+            .array(z.string().min(1))
+            .max(8)
+            .optional()
+            .describe(
+              'Só no review FINAL: as pastas `provas/tela-*` que `testar_na_tela` JÁ gravou nesta atividade (ex.: "provas/tela-20261025-143012", do jeito que a ferramenta devolveu). Vão no pedido do revisor com o resumo de cada uma e a hora em que foi medida ("medido pela Arquiteta às HH:MM"), e ele abre as fotos se precisar. Use quando um critério da SPEC fala de tela ou de fluxo de usuário: a prova é esta, não o relato do executor. Rode `testar_na_tela` ANTES do review — esta lista só aponta o que já existe.'
             )
         },
-        async ({ foco, caminhos, tipo, modelo, fase, repositorio, leituras_do_ambiente }) => {
+        async ({ foco, caminhos, tipo, modelo, fase, repositorio, leituras_do_ambiente, provas_de_tela }) => {
           // G.25 §14, rodada 4h (item a): `ms` do evento `review-veredito`,
           // abaixo — a duração do handler inteiro (inclui a espera de
           // `aguardarPendentes` quando houver), não só a chamada ao revisor.
@@ -6552,6 +6662,26 @@ ${saida.value.resultado}`
                 )
               }
             }
+            // Item 2 da reavaliação (2026-10-25): se a Arquiteta subiu o preview da atividade durante as fases, a URL vai
+            // no pedido — o revisor cita o que viu nela (ou diz que não abriu) em vez de julgar a tela só pelo código.
+            // O preview é da árvore de trabalho do momento em que subiu: o pedido diz isso, para não valer como prova do
+            // código que mudou depois.
+            if (tipo === 'final') {
+              const noAr = previewDePe(a.pasta)
+              if (noAr) {
+                partes.push(
+                  '',
+                  `**Preview da atividade de pé:** ${noAr.url} — o sistema (Web e Api, dados de demonstração) subido a partir da árvore de trabalho às ${noAr.subiuEm.slice(11, 16)} UTC. Se o critério é de tela e você tem como abrir, cite o que viu nele; se não abriu, diga em "não consegui verificar". O que mudou depois dessa hora não está nele.`
+                )
+              }
+            }
+            // Item 1 da reavaliação (2026-10-25): critério que fala de tela voltava "relatado, não medido", porque o revisor não
+            // tem navegador. A Arquiteta prova ANTES com `testar_na_tela`; as pastas que ela aponta entram no pedido com o
+            // resumo e a hora, como as leituras do servidor acima. Pasta que não é `provas/tela-*` desta atividade é listada
+            // como recusada, nunca lida.
+            if (tipo === 'final' && provas_de_tela?.length) {
+              partes.push('', blocoDeProvasDeTela(a.pasta, provas_de_tela))
+            }
             // G.25 §7 (R4c): só existe em tipo "final", e só quando houve
             // review parcial nesta atividade — ver o comentário de
             // `notaParciais`, acima.
@@ -6862,6 +6992,65 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'testar_na_tela',
+        'Abre um NAVEGADOR de verdade (Chromium sem janela, nesta VPS) e faz o que uma pessoa faria na tela — para PROVAR critério de SPEC que fala de tela ou de fluxo de usuário, que até aqui só o Jean conferia à mão (entrar no sistema, buscar, selecionar um cliente e ver o endereço, salvar, conferir o site publicado). Você manda uma lista curta de `passos` simples e declarativos; a ferramenta roda um por vez, PARA no primeiro que falha (com foto da tela) e devolve, por passo, ok ou falha e o texto relevante, mais um resumo da rede (status >= 400 e chamadas `/api/`) e dos erros do console. Tudo fica em `<pasta da atividade>/provas/tela-<hora>/` (fotos .png, rede.json, console.txt, resumo.md) — cite essa pasta na evidência da fase e passe-a em `provas_de_tela` do `revisar_mudanca`. Ações: `abrir` {url}; `clicar` {alvo}; `digitar` {alvo, texto} (digita tecla a tecla, como a pessoa — serve para busca com sugestão); `teclar` {tecla: Enter, Tab, ArrowDown, Control+A…}; `esperar` {alvo, ms?} (espera aparecer, até `ms`, padrão 10 s) ou {ms} (pausa); `ler` {alvo?} (devolve o texto visível, da tela toda se sem alvo); `foto` {nome?}; `conferir` {texto, alvo?, ms?} (falha se o texto não aparecer, e diz o que está visível). O `alvo` é TEXTO VISÍVEL por padrão ("Salvar"); prefixos: `papel=button:Salvar`, `rotulo=Usuário`, `placeholder=Buscar`, `texto-exato=Salvar`, `css=#id` (ou começar com #, ., [). Se o texto casa mais de um elemento visível, o resumo avisa e o clique vai no primeiro — seja específica. Para um sistema que exige login use `entrar_como` (o NOME de um login da ficha `navegador.json` do projeto, ex.: "suporte"): a ferramenta entra sozinha com o usuário e a senha guardados em `segredos.env` (você nunca os vê, e eles não aparecem em lugar nenhum da resposta) e segue até onde a ficha manda; seus passos começam já dentro. Sem `entrar_como`, o primeiro passo é `abrir` (ou use `url_inicial`). Limites: 40 passos e 120 s por chamada; só endereços http(s) dos hosts DECLARADOS para o projeto (a ficha e o preview vivo desta atividade) — outro host é recusado antes de abrir, e navegação para fora é abortada. Se o login pedir CAPTCHA a ferramenta para com `bloqueio: captcha` e NÃO o contorna: relate ao Jean, que pede à Rein um usuário/IP de teste sem o desafio. Onde mexer: no C7 de homologação e na base teste05 você pode fazer TUDO (clicar, salvar, criar OS de teste) — são só para validação; NUNCA em produção. Esta ferramenta é a prova de TELA; o que o servidor guarda você confere com `consultar_ambiente`.',
+        {
+          url_inicial: z.string().optional().describe('Atalho: o endereço a abrir antes dos `passos` (equivale a um `abrir` no começo). Opcional.'),
+          entrar_como: z.string().optional().describe('O nome de um login declarado em `navegador.json` do projeto (ex.: "suporte"). A ferramenta entra com ele antes dos seus passos. Nome que não existe devolve a lista dos que existem.'),
+          passos: z
+            .array(
+              z.object({
+                acao: z.string().describe('abrir | clicar | digitar | teclar | esperar | ler | foto | conferir'),
+                url: z.string().optional().describe('abrir: o endereço completo (http:// ou https://).'),
+                alvo: z.string().optional().describe('clicar/digitar/esperar/ler/conferir: texto visível ("Salvar") ou com prefixo: papel=button:Salvar, rotulo=Usuário, placeholder=Buscar, texto-exato=Salvar, css=#id.'),
+                texto: z.string().optional().describe('digitar: o que digitar. conferir: o texto que deve estar visível.'),
+                tecla: z.string().optional().describe('teclar: Enter, Tab, Escape, ArrowDown, Control+A…'),
+                ms: z.number().optional().describe('esperar: até quando esperar (ms) ou a pausa; conferir: quanto esperar o texto aparecer (padrão 5000). Máximo 30000.'),
+                nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).')
+              })
+            )
+            .optional()
+            .describe('Os passos, em ordem (até 40). Cada um é { acao, ...campos da ação }. Ex.: [{"acao":"clicar","alvo":"Nova OS"},{"acao":"digitar","alvo":"placeholder=Buscar cliente","texto":"Silva"},{"acao":"conferir","texto":"Rua das Flores"},{"acao":"foto","nome":"cliente-com-endereco"}].')
+        },
+        async ({ url_inicial, entrar_como, passos }) => {
+          // O que vai para o log: as ações e os alvos; o texto digitado só em tamanho (pode ser dado de cliente).
+          opts.emitir({
+            event: 'ferramenta-inicio',
+            ator: 'arquiteta',
+            detalhe: true,
+            nome: 'testar_na_tela',
+            input: { url_inicial, entrar_como, passos: (passos ?? []).map((p) => ({ acao: p.acao, url: p.url, alvo: p.alvo, ms: p.ms, nome: p.nome, tecla: p.tecla, ...(p.texto !== undefined ? { texto_caracteres: p.texto.length } : {}) })) }
+          })
+          const fim = (mensagem: string, falhou: boolean) => {
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem.slice(0, 4000), erro: falhou })
+            return falhou ? erro(mensagem) : texto(mensagem)
+          }
+          const a = atividades.obterAtiva()
+          if (!a) return fim('sem atividade ativa — a prova de tela é gravada na pasta da atividade (provas/tela-<hora>)', true)
+          let config: ConfigNavegador | null
+          try {
+            config = lerConfigNavegador(opts.projeto.pasta)
+          } catch (err) {
+            return fim(`não consegui ler a ficha do navegador: ${String((err as Error).message ?? err)}`, true)
+          }
+          const r = await executarNaTela({
+            navegadorMjs: join(opts.base, 'navegador.mjs'),
+            pastaDaAtividade: a.pasta,
+            apelido: opts.projeto.apelido,
+            urlInicial: url_inicial,
+            entrarComo: entrar_como,
+            passos,
+            config,
+            hostsExtras: hostsDoPreviewVivo(a.pasta)
+          })
+          // Chamada recusada não abriu navegador nem colheu nada; a que abriu é evidência colhida, passe ou falhe.
+          if (!r.recusada) atividades.registrarObservacao()
+          opts.emitir({ event: 'tela', ator: 'arquiteta', ...resumoDoEventoDeTela(r) })
+          return fim(r.texto, !r.ok)
+        }
+      ),
+
+      tool(
         'executar_no_ambiente',
         'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Para LER, use consultar_ambiente, nunca esta.',
         {
@@ -6975,6 +7164,26 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'subir_preview',
+        'Sobe o sistema desta atividade (Web + Api com dados de demonstração) SOBRE A ÁRVORE DE TRABALHO de agora — inclusive o que a fase ainda não commitou — e devolve a URL e o estado ("de pé" ou "falhou: motivo curto"). Use depois do ok do plano, a qualquer momento: ao fim de uma fase que mexe em interface, para provar a tela com `testar_na_tela` antes de marcar a fase, e de novo sempre que o código mudar (se já houver preview da atividade de pé, ele reinicia sobre o código atual). Só dados de demonstração e portas locais da VPS; nada do banco do cliente. Cai sozinho no prazo, no merge, na conclusão e no cancelamento. Pode levar alguns minutos. O projeto precisa declarar o preview (`preview.json`); sem isso a ferramenta diz que não há.',
+        {},
+        async () => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          if (a.estado !== 'executando') return erro(`estado atual é "${a.estado}" — o preview sobe da árvore de trabalho, e isso só existe com o plano aprovado (atividade "executando")`)
+          // Duas chamadas ao mesmo tempo derrubariam uma o preview que a outra está subindo.
+          if (subindoPreview) return erro('já há um preview subindo nesta atividade — espere ele terminar')
+          subindoPreview = true
+          try {
+            const r = await subirPreviewParaAArquiteta(opts, a)
+            return r.ok ? texto(r.texto) : erro(r.texto)
+          } finally {
+            subindoPreview = false
+          }
+        }
+      ),
+
+      tool(
         'marcar_fase',
         `Registra o veredito de uma fase — SEMPRE baseado em evidência que você colheu (observar_projeto ou o saidaDoTeste que executar_fase já devolveu), nunca só no relato do executor. "falhou" NÃO avança: abre uma nova tentativa da MESMA fase (visível no checklist, não escondida). "evidencia" é uma linha curta (até ${LIMITE_VEREDITO_FASE} caracteres) — comando e o que ele deu, não prosa; se a saída crua for maior que isso, grave-a primeiro com registrar_evidencia e cite o arquivo aqui (ex.: "node testar.mjs saiu 0 — ver evidencia-fase3.txt").`,
         {
@@ -7059,7 +7268,14 @@ ${saida.value.resultado}`
           // Fase de ambiente não tem diff: o review parcial gravaria um snapshot vazio à toa.
           const deAmbiente = atividades.obterAtiva()?.fases.find((f) => f.numero === numero)?.tipo === 'ambiente'
           if (REVIEW_POR_FASE && r.ok && resultado === 'ok' && !r.jaEstavaOk && !deAmbiente) revisorDeFundo.aoFaseOk(numero)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          // Item 2 da reavaliação: fase de tela fechada sem preview de pé lembra de subir e provar a tela (só no "ok" novo).
+          let lembretePreview = ''
+          if (r.ok && resultado === 'ok' && !r.jaEstavaOk && !ja_existia) {
+            const ativaAgora = atividades.obterAtiva()
+            const faseFechada = ativaAgora?.fases.find((f) => f.numero === numero)
+            if (ativaAgora && faseFechada) lembretePreview = lembreteDoPreviewNaFase(opts, ativaAgora, faseFechada, 'fechando')
+          }
+          return r.ok ? texto(`${r.mensagem}${lembretePreview}`) : erro(r.mensagem)
         }
       ),
 
@@ -7279,6 +7495,9 @@ ${saida.value.resultado}`
               ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste)
               : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
           if (!producaoVerificada.ok) return erro(producaoVerificada.mensagem)
+          // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,
+          // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
+          if (a) await derrubarPreview(a.pasta)
 
           // docs/PLANO-IA-ENXUTA.md: a decisão de documentar fica no histórico. Ausente
           // é aceito (como `nao_confirmado`), mas fica dito que não foi declarada.
@@ -7467,6 +7686,8 @@ ${saida.value.resultado}`
           if (a && conducaoUsd !== undefined) {
             atividades.registrarCustoConducao(conducaoUsd)
           }
+          // Cancelar também derruba o preview de `subir_preview`, antes de a pasta mudar de lugar (o pid mora nela).
+          if (a) await derrubarPreview(a.pasta)
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade

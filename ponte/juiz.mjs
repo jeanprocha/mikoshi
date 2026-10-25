@@ -330,7 +330,7 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   let chamadasDeAmbiente = 0
 
   for (const e of ordenados) {
-    if (e.event === 'ferramenta-inicio' && /^mcp__arquiteta__(?:consultar_ambiente|executar_no_ambiente|enviar_ao_ambiente)$/.test(String(e.nome ?? ''))) chamadasDeAmbiente++
+    if (e.event === 'ferramenta-inicio' && /^mcp__arquiteta__(?:consultar_ambiente|executar_no_ambiente|enviar_ao_ambiente|testar_na_tela)$/.test(String(e.nome ?? ''))) chamadasDeAmbiente++
     const curto = e.event.startsWith('ferramenta-') ? nomeCurto(e.nome) : null
 
     if (e.event === 'ferramenta-inicio' && curto === 'revisar_mudanca' && typeof e.toolUseId === 'string') {
@@ -499,7 +499,7 @@ const REGRAS_DO_FLUXO =
   '- Um review final que vira síntese dos parciais (ms de duração) é o caminho previsto quando toda fase já ' +
   'teve parcial, não um review vazio.\n' +
   '- Fase tipo=ambiente não tem executor nem teste de executor: a própria Arquiteta a cumpre com consultar_ambiente, ' +
-  'executar_no_ambiente, enviar_ao_ambiente ou perguntar_ao_jean (a prova feita pelo Jean). A evidência dela são essas ' +
+  'executar_no_ambiente, enviar_ao_ambiente, testar_na_tela (a prova de tela, no navegador) ou perguntar_ao_jean (a prova feita pelo Jean). A evidência dela são essas ' +
   'chamadas (chamadasDeAmbiente) e as respostas do Jean — não é fase pulada nem evidência ausente.\n' +
   '- Atividade só de leitura ou de ambiente (sem diff de código) pode ter zero fases de executor e um review final ' +
   'curto, sem suíte: julgue a evidência pelo que ela leu, publicou ou provou, não pela falta de fase de código.\n' +

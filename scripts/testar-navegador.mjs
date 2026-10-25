@@ -1,0 +1,473 @@
+#!/usr/bin/env node
+/**
+ * TESTE da `testar_na_tela` (docs/REAVALIACAO-CAPACIDADES.md, item 1): a parte PURA (validação de passos, regra de hosts,
+ * máscara de dado sensível, resumo, ficha do login, bloco do review) e a execução REAL com Playwright contra um servidor
+ * http efêmero em 127.0.0.1 levantado pelo próprio teste.
+ *
+ *   npm run test:navegador            pura aqui + execução real NA VPS (ssh mikoshi, pasta temporária, apagada no fim)
+ *   node scripts/testar-navegador.mjs --sem-vps    só a parte pura
+ *
+ * A execução real precisa do Chromium do Playwright, que mora na VPS (`~/mikoshi-ponte/node_modules` e
+ * `~/.cache/ms-playwright`). O teste copia `navegador.mjs`, o bundle e a si mesmo para `/tmp/mikoshi-teste-navegador-<n>`,
+ * liga um symlink para o `node_modules` da ponte (só leitura) e roda `--na-vps` lá. Nunca toca em `~/mikoshi-ponte`.
+ */
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const NA_VPS = process.argv.includes('--na-vps')
+const SEM_VPS = process.argv.includes('--sem-vps')
+const DIR = process.env.NAVEGADOR_DIR ? resolve(process.env.NAVEGADOR_DIR) : resolve('ponte')
+
+let falhas = 0
+let total = 0
+function ok(nome, cond, detalhe = '') {
+  total++
+  if (cond) console.log(`OK   - ${nome}`)
+  else {
+    falhas++
+    console.log(`FALHOU - ${nome}${detalhe ? `\n         ${String(detalhe).slice(0, 700).replace(/\n/g, '\n         ')}` : ''}`)
+  }
+}
+
+if (!NA_VPS) {
+  // O bundle é o que a ponte carrega de verdade: compila de novo antes de testar.
+  const esbuild = createRequire(import.meta.url)('esbuild')
+  esbuild.buildSync({ entryPoints: ['src/main/navegador.ts'], bundle: true, format: 'esm', platform: 'node', outfile: 'ponte/navegador.bundle.mjs', logLevel: 'error' })
+}
+const N = await import(pathToFileURL(join(DIR, 'navegador.bundle.mjs')).href)
+
+// ================================================================================================ PURA
+if (!NA_VPS) {
+  // --- validarPassos
+  const bom = N.validarPassos([
+    { acao: 'abrir', url: 'https://x.com/' },
+    { acao: 'clicar', alvo: 'Salvar' },
+    { acao: 'digitar', alvo: 'rotulo=Nome', texto: '' },
+    { acao: 'teclar', tecla: 'Control+A' },
+    { acao: 'esperar', alvo: 'Pronto', ms: 500 },
+    { acao: 'esperar', ms: 300 },
+    { acao: 'ler' },
+    { acao: 'foto', nome: 'tela-1' },
+    { acao: 'conferir', texto: 'Olá' }
+  ])
+  ok('passos: as oito ações válidas passam', bom.ok && bom.passos.length === 9, JSON.stringify(bom))
+  const recusa = (passos, trecho, opcoes) => {
+    const r = N.validarPassos(passos, opcoes)
+    return !r.ok && r.motivo.includes(trecho)
+  }
+  ok('passos: lista vazia, não-lista e acima de 40 são recusadas', recusa([], 'vazia') && recusa('x', 'lista') && recusa(Array(41).fill({ acao: 'ler' }), '41 passos'))
+  ok('passos: ação desconhecida diz as que existem', recusa([{ acao: 'voar' }], 'abrir, clicar, digitar'))
+  ok('passos: cada ação exige o seu campo', recusa([{ acao: 'abrir' }], 'falta `url`') && recusa([{ acao: 'clicar' }], 'falta `alvo`') && recusa([{ acao: 'digitar', alvo: 'a' }], 'falta `texto`') && recusa([{ acao: 'teclar' }], '`tecla`') && recusa([{ acao: 'esperar' }], 'esperar') && recusa([{ acao: 'conferir' }], 'falta `texto`'))
+  ok('passos: tecla com símbolo, foto com nome ruim e ms fora da faixa são recusados', recusa([{ acao: 'teclar', tecla: 'a;b' }], 'tecla') && recusa([{ acao: 'foto', nome: '../x' }], 'nome') && recusa([{ acao: 'esperar', ms: 99999 }], 'ms') && recusa([{ acao: 'esperar', ms: -1 }], 'ms'))
+  ok('passos: placeholder {{senha}} é recusado nos passos da Arquiteta, e aceito no login da ficha', recusa([{ acao: 'digitar', alvo: 'a', texto: '{{senha}}' }], '{{') && N.validarPassos([{ acao: 'digitar', alvo: 'a', texto: '{{senha}}' }], { permitirPlaceholders: true }).ok)
+  ok('passos: alvo com papel inexistente é recusado na validação, não no navegador', recusa([{ acao: 'clicar', alvo: 'papel=banana:x' }], 'papel "banana"'))
+  ok('passos: o teto do login da ficha é 15', recusa(Array(16).fill({ acao: 'ler' }), '16 passos', { max: N.MAX_PASSOS_DE_LOGIN }))
+
+  // --- interpretarAlvo
+  const al = (s) => N.interpretarAlvo(s)
+  ok('alvo: sem prefixo é texto visível (inclusive "Entrar", que parece tag)', al('Entrar').tipo === 'texto' && al('Entrar').valor === 'Entrar' && al('Entrar').exato === false)
+  ok('alvo: #id, .classe, [attr] e // são CSS; css= também', ['#a', '.b', '[data-x]', '//div'].every((s) => al(s).tipo === 'css') && al('css=div > a').valor === 'div > a')
+  ok('alvo: papel=button:Salvar traz papel e nome; papel= sem nome vale', al('papel=button:Salvar').papel === 'button' && al('papel=button:Salvar').nome === 'Salvar' && al('papel=link').nome === undefined)
+  ok('alvo: rotulo=, placeholder= e texto-exato= funcionam; valor vazio e papel inventado são recusados', al('rotulo=Usuário').tipo === 'rotulo' && al('placeholder=Buscar').tipo === 'placeholder' && al('texto-exato=Salvar').exato === true && !al('texto=').ok && !al('papel=banana').ok && !al('  ').ok)
+
+  // --- hostPermitido
+  const h = (u, l) => N.hostPermitido(u, l).ok
+  const L1 = ['c5.rein.net.br', '*.rein.net.br', '127.0.0.1:47840/preview/abc/']
+  ok('hosts: exato, subdomínio e qualquer porta passam', h('https://c5.rein.net.br/teste05/', L1) && h('https://cdn.rein.net.br:8443/x', L1) && h('http://c5.rein.net.br:81/', ['c5.rein.net.br']))
+  ok('hosts: o domínio puro não casa com *.dominio, e sufixo enganoso não casa', !h('https://rein.net.br/', ['*.rein.net.br']) && !h('https://c5.rein.net.br.evil.com/', L1) && !h('https://evilrein.net.br/', ['*.rein.net.br']))
+  ok('hosts: user@host não engana (o host é o de depois do @)', !h('https://c5.rein.net.br@evil.com/', L1) && !h('https://evil.com/c5.rein.net.br', L1) && !h('https://evil.com/?c5.rein.net.br', L1))
+  ok('hosts: só http e https (file, data, javascript, ftp recusados)', !h('file:///etc/passwd', L1) && !h('data:text/html,x', L1) && !h('javascript:alert(1)', L1) && !h('ftp://c5.rein.net.br/', L1) && !h('c5.rein.net.br', L1))
+  ok('hosts: o preview vale por host, porta e prefixo de caminho', h('http://127.0.0.1:47840/preview/abc/entrar', L1) && !h('http://127.0.0.1:47840/api/segredo', L1) && !h('http://127.0.0.1:9999/preview/abc/', L1) && !h('http://127.0.0.1/preview/abc/', L1))
+  ok('hosts: lista vazia recusa tudo e a mensagem diz isso', !h('https://c5.rein.net.br/', []) && N.hostPermitido('https://a.com/', []).motivo.includes('nenhum'))
+
+  // --- máscara
+  const SEG = ['Zq9-segredo-do-teste', 'usr-teste-7']
+  const m = (t) => N.mascararTexto(t, SEG)
+  ok('máscara: a senha e o usuário conhecidos somem de qualquer texto', !m('login usr-teste-7 senha Zq9-segredo-do-teste ok').includes('Zq9') && !m('login usr-teste-7 senha Zq9-segredo-do-teste ok').includes('usr-teste-7'))
+  ok('máscara: Authorization, Cookie, Set-Cookie e X-Sessao somem inteiros', !m('Authorization: Bearer abcdefghijklm').includes('abcdefghijklm') && !m('Cookie: sessao=abc123; outro=2').includes('abc123') && !m('set-cookie: PHPSESSID=zzz9').includes('zzz9') && !m('X-Sessao: 99887766').includes('99887766'))
+  ok('máscara: Bearer solto e JWT somem', !m('enviou Bearer abcdefghijklmnop agora').includes('abcdefghijkl') && !m('t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk').includes('eyJhbGci'))
+  ok('máscara: senha/password/token em chave=valor, "chave":"valor" e query somem', !m('senha=minha123').includes('minha123') && !m('{"password":"abc999"}').includes('abc999') && !m("{'token': 'tok777'}").includes('tok777') && !m('?access_token=aaa111&x=1').includes('aaa111') && m('?access_token=aaa111&x=1').includes('x=1'))
+  ok('máscara: texto comum passa intacto (inclusive rótulo "Senha" sem valor na linha)', m('Cliente: Maria Silva, Rua das Flores, 10') === 'Cliente: Maria Silva, Rua das Flores, 10' && m('Usuário\nSenha\nEntrar').includes('Entrar'))
+  ok('máscara de URL: parâmetro sensível e fragmento somem, o resto fica', N.mascararUrl('https://a.com/api/x?token=segredo123&q=ok#abc').includes('q=ok') && !N.mascararUrl('https://a.com/api/x?token=segredo123&q=ok#abc').includes('segredo123') && !N.mascararUrl('https://a.com/#access=zzz').includes('zzz'))
+  const mo = N.mascararObjeto({ senha: 'abc', cabecalhos: { Authorization: 'Bearer xyz12345', 'X-Sessao': '1', Accept: 'json' }, lista: [{ token: 't' }, 'senha=oi99'], vazio: '' })
+  ok('máscara de objeto: valor de chave sensível vira ••••, o resto fica (e textos internos também passam)', mo.senha === '••••' && mo.cabecalhos.Authorization === '••••' && mo.cabecalhos['X-Sessao'] === '••••' && mo.cabecalhos.Accept === 'json' && mo.lista[0].token === '••••' && !mo.lista[1].includes('oi99'), JSON.stringify(mo))
+
+  // --- rede e console
+  const rede = N.resumirRede(
+    [
+      { metodo: 'GET', url: 'https://a.com/index.html', status: 200 },
+      { metodo: 'GET', url: 'https://a.com/api/clientes?token=sss111&q=1', status: 200 },
+      { metodo: 'POST', url: 'https://a.com/api/os', status: 500 },
+      { metodo: 'GET', url: 'https://a.com/favicon.ico', status: 404 },
+      { metodo: 'GET', url: 'https://b.com/x.js', erro: 'net::ERR_CONNECTION_REFUSED' }
+    ],
+    SEG
+  )
+  ok('rede: total, falhas (>= 400 ou erro) e chamadas /api/ contadas', rede.total === 5 && rede.falhas.length === 3 && rede.api.length === 2, JSON.stringify(rede))
+  ok('rede: a URL sai mascarada e sem corpo nem cabeçalho', !JSON.stringify(rede).includes('sss111') && JSON.stringify(rede).includes('q=1'))
+  const muita = N.resumirRede(Array.from({ length: 300 }, (_, i) => ({ metodo: 'GET', url: `https://a.com/api/${i}`, status: 500 })))
+  ok('rede: os tetos cortam e contam o que ficou de fora', muita.falhas.length === 40 && muita.api.length === 80 && muita.cortadas.falhas === 260 && muita.cortadas.api === 220)
+  const cons = N.resumirConsole([{ tipo: 'error', texto: 'falhou com token=abc123' }, { tipo: 'warning', texto: 'x' }, { tipo: 'log', texto: 'oi' }, { tipo: 'pageerror', texto: 'boom' }], SEG)
+  ok('console: conta erros (inclui pageerror) e avisos, mascara o texto', cons.erros === 2 && cons.avisos === 1 && !cons.texto.includes('abc123') && cons.texto.includes('[warn] x'), cons.texto)
+
+  // --- resumo
+  const base = { geradoEm: '2026-10-25T17:30:00.000Z', pasta: '/x/provas/tela-1', ms: 4321, fotos: ['a.png'], rede, console: { erros: 1, avisos: 0 }, navegacoesBloqueadas: [] }
+  const resOk = N.montarResumo({ ...base, ok: true, passos: [{ fase: 'prova', n: 1, acao: 'abrir', descricao: 'abrir https://a.com/', estado: 'ok', detalhe: 'HTTP 200', ms: 10 }, { fase: 'prova', n: 2, acao: 'ler', descricao: 'ler a tela', estado: 'ok', lido: 'Nova OS Cliente', ms: 5 }] })
+  ok('resumo: passou — cabeçalho, passos, texto lido, rede, console, fotos e pasta', resOk.startsWith('Prova de tela: OK') && resOk.includes('passo 2 · ler a tela → ok') && resOk.includes('texto lido: Nova OS Cliente') && resOk.includes('3 com status >= 400') && resOk.includes('Chamadas /api/: 2') && resOk.includes('Console: 1 erro(s)') && resOk.includes('Fotos: a.png') && resOk.includes('/x/provas/tela-1'), resOk)
+  const resFalha = N.montarResumo({ ...base, ok: false, bloqueio: 'captcha', passos: [{ fase: 'login', n: 2, acao: 'clicar', descricao: 'clicar em "Entrar"', estado: 'falhou', detalhe: 'CAPTCHA', ms: 1 }, { fase: 'prova', n: 1, acao: 'ler', descricao: 'ler a tela', estado: 'nao-executado', ms: 0 }] })
+  ok('resumo: falhou — diz onde, o bloqueio e o que não rodou', resFalha.includes('FALHOU no login 2 (clicar)') && resFalha.includes('bloqueio: captcha') && resFalha.includes('não executado'), resFalha)
+
+  // --- ficha do login
+  const ficha = {
+    hosts: ['cdn.rein.net.br'],
+    logins: {
+      suporte: {
+        descricao: 'Ctrl-e de teste e handoff para o C7',
+        url: 'https://c5.rein.net.br/teste05/index_ssl.php',
+        segredos: { usuario: 'NAVEGADOR_CTRLE_USUARIO', senha: 'NAVEGADOR_CTRLE_SENHA' },
+        passos: [
+          { acao: 'digitar', alvo: 'css=#usuario', texto: '{{usuario}}' },
+          { acao: 'digitar', alvo: 'css=#inputPassword', texto: '{{senha}}' },
+          { acao: 'clicar', alvo: 'css=#loga' }
+        ],
+        entrouQuando: { urlContem: '/ctrle7/' },
+        hosts: ['cdn.rein.net.br']
+      }
+    }
+  }
+  const cfg = N.validarConfigNavegador(ficha)
+  ok('ficha: login válido passa e guarda os passos com placeholder', cfg.logins.suporte.passos.length === 3 && cfg.logins.suporte.passos[0].texto === '{{usuario}}')
+  const falhaFicha = (mut, trecho) => {
+    try {
+      N.validarConfigNavegador(mut(JSON.parse(JSON.stringify(ficha))))
+      return false
+    } catch (e) {
+      return String(e.message).includes(trecho)
+    }
+  }
+  ok('ficha: sem entrouQuando, segredo com VALOR no lugar do nome, host com http:// e passo ruim são recusados', falhaFicha((f) => (delete f.logins.suporte.entrouQuando, f), 'entrouQuando') && falhaFicha((f) => ((f.logins.suporte.segredos.senha = 'minhaSenha123'), f), 'NOME de uma chave') && falhaFicha((f) => ((f.hosts = ['https://x.com']), f), 'hosts') && falhaFicha((f) => ((f.logins.suporte.passos = [{ acao: 'voar' }]), f), 'voar'))
+  ok('ficha: chaves do segredos.env — as declaradas, ou NAVEGADOR_<NOME>_*', N.chavesDeSegredo('suporte', cfg.logins.suporte).senha === 'NAVEGADOR_CTRLE_SENHA' && N.chavesDeSegredo('c7-teste').usuario === 'NAVEGADOR_C7_TESTE_USUARIO')
+  ok('segredos.env: lê aspas simples do shell, aspas duplas e sem aspas; ignora lixo', JSON.stringify(N.lerSegredosEnv("A_B='x y'\nC=\"d\"\nE=f\n# nada\nminuscula=1\nG='it'\\''s'")) === JSON.stringify({ A_B: 'x y', C: 'd', E: 'f', G: "it's" }))
+  ok('placeholders: troca os três e deixa o desconhecido', N.substituirPlaceholders('{{usuario}}/{{ senha }}/{{url}}/{{x}}', { usuario: 'u', senha: 's', url: 'h' }) === 'u/s/h/{{x}}')
+  const hostsDaChamada = N.hostsDaChamada(cfg, cfg.logins.suporte, ['127.0.0.1:1/preview/a/', 'C5.rein.net.br'])
+  ok('hostsDaChamada: ficha + login + host da URL do login + extras, sem repetir', JSON.stringify(hostsDaChamada) === JSON.stringify(['cdn.rein.net.br', 'c5.rein.net.br', '127.0.0.1:1/preview/a/']), JSON.stringify(hostsDaChamada))
+
+  // --- ficha em disco
+  {
+    const proj = mkdtempSync(join(tmpdir(), 'mikoshi-nav-proj-'))
+    try {
+      ok('ficha em disco: ausente é null', N.lerConfigNavegador(proj) === null)
+      mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+      writeFileSync(join(proj, 'docs', '.IA', 'environment', 'navegador.json'), JSON.stringify(ficha))
+      ok('ficha em disco: lê de docs/.IA/environment/navegador.json', N.lerConfigNavegador(proj)?.logins.suporte !== undefined)
+      writeFileSync(join(proj, 'docs', '.IA', 'environment', 'navegador.json'), '{ não é json')
+      let msg = ''
+      try {
+        N.lerConfigNavegador(proj)
+      } catch (e) {
+        msg = e.message
+      }
+      ok('ficha em disco: JSON torto falha dizendo o arquivo', msg.includes('navegador.json') && msg.includes('JSON'), msg)
+    } finally {
+      rmSync(proj, { recursive: true, force: true })
+    }
+  }
+
+  // --- pasta, hora e bloco do review
+  ok('carimbo: AAAAMMDD-HHMMSS no horário de São Paulo (17:30Z = 14:30)', N.carimboDaPasta(new Date('2026-10-25T17:30:12Z')) === '20261025-143012' && N.horaCurta(new Date('2026-10-25T17:30:12Z')) === '14:30')
+  {
+    const ativ = mkdtempSync(join(tmpdir(), 'mikoshi-nav-ativ-'))
+    try {
+      const d = new Date('2026-10-25T17:30:12Z')
+      const p1 = N.criarPastaDeTela(ativ, d)
+      const p2 = N.criarPastaDeTela(ativ, d)
+      ok('pasta: provas/tela-<carimbo>, e a segunda no mesmo segundo ganha -2', p1.endsWith('provas/tela-20261025-143012'.replace('/', p1.includes('\\') ? '\\' : '/')) && p2.endsWith('-2') && existsSync(p1) && existsSync(p2), `${p1} ${p2}`)
+      writeFileSync(join(p1, 'resultado.json'), JSON.stringify({ ok: false, geradoEm: d.toISOString() }))
+      writeFileSync(join(p1, 'resumo.md'), 'Prova de tela: FALHOU no passo 3\n')
+      const bloco = N.blocoDeProvasDeTela(ativ, ['provas/tela-20261025-143012', 'provas/tela-20261025-143012-2', '../fora', 'provas', 'provas/tela-x/../../..', join(ativ, 'provas', 'tela-20261025-143012')])
+      ok('review: a prova entra com a hora e o resumo; FALHOU é dito', bloco.includes('medido pela Arquiteta às 14:30 — FALHOU') && bloco.includes('Prova de tela: FALHOU no passo 3') && bloco.includes('Prova que FALHOU é achado'), bloco)
+      ok('review: pasta sem resultado, fora de provas/ ou que não é tela-* é recusada ou marcada, nunca lida', bloco.includes('sem `resultado.json`') && bloco.includes('`../fora` — recusada') && bloco.includes('`provas` — recusada') && bloco.includes('`provas/tela-x/../../..` — recusada'), bloco)
+      ok('review: caminho absoluto dentro de provas/tela-* também vale', (bloco.match(/medido pela Arquiteta/g) ?? []).length === 2, bloco)
+    } finally {
+      rmSync(ativ, { recursive: true, force: true })
+    }
+  }
+
+  // --- executarNaTela: o que é recusado antes de abrir navegador (nada de pasta criada)
+  {
+    const ativ = mkdtempSync(join(tmpdir(), 'mikoshi-nav-ativ-'))
+    try {
+      const chamar = (extra) => N.executarNaTela({ navegadorMjs: '/nao/existe.mjs', pastaDaAtividade: ativ, apelido: 'x', config: { hosts: ['c5.rein.net.br'], logins: cfg.logins }, ...extra })
+      const r1 = await chamar({ passos: [{ acao: 'voar' }], urlInicial: 'https://c5.rein.net.br/' })
+      const r2 = await chamar({ urlInicial: 'https://evil.com/' })
+      const r3 = await chamar({ passos: [{ acao: 'abrir', url: 'https://c5.rein.net.br/' }, { acao: 'abrir', url: 'file:///etc/passwd' }] })
+      const r4 = await chamar({ entrarComo: 'nao-existe', passos: [{ acao: 'ler' }] })
+      const r5 = await chamar({ passos: [{ acao: 'ler' }] })
+      const r6 = await chamar({ config: null, urlInicial: 'https://c5.rein.net.br/' })
+      const r7 = await chamar({})
+      ok('executarNaTela recusa: passo ruim, host fora da lista, file:, login inexistente, 1º passo sem abrir, sem hosts, sem nada', [r1, r2, r3, r4, r5, r6, r7].every((r) => r.ok === false && r.recusada === true && r.texto.startsWith('Recusado, nada foi aberto')) && r2.texto.includes('evil.com') && r3.texto.includes('passo 2 (abrir)') && r4.texto.includes('suporte') && r5.texto.includes('primeiro passo') && r6.texto.includes('nenhum host') && r7.texto.includes('informe'), [r1, r2, r3, r4, r5, r6, r7].map((r) => r.texto).join('\n'))
+      ok('executarNaTela recusada não cria a pasta da prova', !existsSync(join(ativ, 'provas')))
+    } finally {
+      rmSync(ativ, { recursive: true, force: true })
+    }
+  }
+
+  // --- a execução real, na VPS
+  if (!SEM_VPS) {
+    const dirRemoto = `/tmp/mikoshi-teste-navegador-${process.pid}-${Date.now().toString(36)}`
+    const ssh = (cmd, input) => spawnSync('ssh', ['mikoshi', cmd], { input, encoding: input ? undefined : 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    try {
+      const tar = spawnSync('tar', ['cf', '-', '-C', 'ponte', 'navegador.mjs', 'navegador.bundle.mjs', '-C', '../scripts', 'testar-navegador.mjs'], { maxBuffer: 64 * 1024 * 1024 })
+      if (tar.status !== 0) throw new Error(`tar falhou: ${tar.stderr}`)
+      const envio = ssh(`mkdir -p ${dirRemoto} && tar xf - -C ${dirRemoto} && ln -s /home/jean/mikoshi-ponte/node_modules ${dirRemoto}/node_modules`, tar.stdout)
+      if (envio.status !== 0) throw new Error(`não consegui copiar para a VPS: ${envio.stderr}`)
+      const r = spawnSync('ssh', ['mikoshi', `cd ${dirRemoto} && NAVEGADOR_DIR=. timeout 280 node testar-navegador.mjs --na-vps`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300_000 })
+      process.stdout.write(r.stdout ?? '')
+      if (r.stderr) process.stderr.write(r.stderr)
+      const linhas = (r.stdout ?? '').split('\n')
+      total += linhas.filter((l) => /^(OK|FALHOU) /.test(l)).length
+      falhas += linhas.filter((l) => /^FALHOU /.test(l)).length
+      ok('execução real na VPS terminou com sucesso (saída 0)', r.status === 0, `saída ${r.status}`)
+    } catch (e) {
+      ok('execução real na VPS', false, String(e.message ?? e))
+    } finally {
+      // Só apaga o que é nosso: o nome tem de começar pelo prefixo do teste.
+      if (dirRemoto.startsWith('/tmp/mikoshi-teste-navegador-')) ssh(`rm -rf ${dirRemoto}`)
+      const sobra = ssh(`ls -d ${dirRemoto} 2>/dev/null | wc -l`)
+      ok('a pasta temporária da VPS foi apagada', String(sobra.stdout).trim() === '0', String(sobra.stdout))
+    }
+  }
+  console.log(`\n${total - falhas}/${total} passaram${falhas ? `, ${falhas} FALHARAM` : ''}`)
+  process.exit(falhas ? 1 : 0)
+}
+
+// ================================================================================================ NA VPS
+const PW = createRequire(import.meta.url)('playwright')
+const { executarTela } = await import(pathToFileURL(join(DIR, 'navegador.mjs')).href)
+
+const SENHA = 'Zq9-segredo-do-teste'
+const USUARIO = 'usr-teste-7'
+
+const HOME = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Painel de teste</title></head><body>
+<h1>Nova OS</h1>
+<label for="busca">Buscar cliente</label><input id="busca" autocomplete="off">
+<ul id="sugestoes"></ul><div id="endereco"></div>
+<button id="salvar">Salvar</button><div id="status"></div>
+<a href="/popup">Ir para o popup</a>
+<script>
+const clientes=[{n:'Maria Silva',e:'Rua das Flores, 10'},{n:'João Silveira',e:'Av. Central, 200'},{n:'Pedro Souza',e:'Rua B, 3'}]
+const busca=document.getElementById('busca'),sug=document.getElementById('sugestoes'),end=document.getElementById('endereco'),st=document.getElementById('status')
+busca.addEventListener('keyup',()=>{const q=busca.value.toLowerCase();sug.innerHTML='';if(q.length<2)return;clientes.filter(c=>c.n.toLowerCase().includes(q)).forEach(c=>{const li=document.createElement('li');li.textContent=c.n;li.onclick=()=>{end.textContent='Endereço: '+c.e};sug.appendChild(li)})})
+document.getElementById('salvar').onclick=async()=>{const r=await fetch('/api/os',{method:'POST',headers:{'Authorization':'Bearer abc.def.ghi-segredo-no-header','Content-Type':'application/json'},body:JSON.stringify({senha:'x'})});const j=await r.json();st.textContent='Salvo '+j.id;fetch('/api/falha?token=zzz-token-na-url&ok=1');console.error('erro de teste com token=abc123secret no texto')}
+</script></body></html>`
+
+function servidor() {
+  let porta = 0
+  const srv = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x')
+    const html = (corpo, extra = {}) => (res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...extra }), res.end(corpo))
+    const logado = /sessao=ok/.test(req.headers.cookie ?? '')
+    if (url.pathname === '/') return html(HOME)
+    if (url.pathname === '/api/os') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"id":42}'))
+    if (url.pathname === '/api/falha') return (res.writeHead(500, { 'content-type': 'application/json' }), res.end('{"erro":"boom"}'))
+    if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
+    if (url.pathname === '/relatorio') return html('<h1>Relatório aberto</h1>')
+    if (url.pathname === '/redir') return (res.writeHead(302, { location: `http://localhost:${porta}/` }), res.end())
+    if (url.pathname === '/painel') return logado ? html('<h1>Bem-vindo ao painel</h1><p>Sessão ativa</p>') : (res.writeHead(302, { location: '/login' }), res.end())
+    if (url.pathname === '/login-captcha') {
+      return html(`<label>Usuário<input name="u"></label><button onclick="document.body.insertAdjacentHTML('beforeend','<iframe src=&quot;/recaptcha/api2/bframe&quot; width=300 height=300></iframe>')">Entrar</button>`)
+    }
+    if (url.pathname === '/recaptcha/api2/bframe') return html('<p>Selecione os semáforos</p>')
+    if (url.pathname === '/login' && req.method === 'POST') {
+      let corpo = ''
+      req.on('data', (d) => (corpo += d))
+      return req.on('end', () => {
+        const p = new URLSearchParams(corpo)
+        if (p.get('usuario') === USUARIO && p.get('senha') === SENHA) return (res.writeHead(302, { location: '/painel', 'set-cookie': 'sessao=ok; Path=/' }), res.end())
+        return html('<p>Credenciais inválidas</p><a href="/login">voltar</a>')
+      })
+    }
+    if (url.pathname === '/login') return html(`<form method="post"><label>Usuário<input name="usuario"></label><label>Senha<input name="senha" type="password"></label><button type="submit">Entrar</button></form>`)
+    res.writeHead(404).end('nada')
+  })
+  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => ((porta = srv.address().port), ok({ srv, porta }))))
+}
+
+const contarChromium = () => {
+  const r = spawnSync('sh', ['-c', "ps -eo args | grep -E 'chrom(e|ium)|headless_shell' | grep -v grep | wc -l"], { encoding: 'utf8' })
+  return Number(r.stdout.trim())
+}
+
+const { srv, porta } = await servidor()
+const BASE = `http://127.0.0.1:${porta}`
+const tmp = mkdtempSync(join(tmpdir(), 'mikoshi-nav-run-'))
+const acessos = join(tmp, 'acessos')
+mkdirSync(join(acessos, 'proj-teste'), { recursive: true })
+// O filho herda este ambiente: é por aqui que ele acha o `segredos.env` do teste, nunca o `~/acessos` de verdade.
+process.env.AMBIENTE_ACESSOS_DIR = acessos
+const antes = contarChromium()
+
+const textosDe = (pasta) =>
+  readdirSync(pasta)
+    .filter((f) => !f.endsWith('.png'))
+    .map((f) => readFileSync(join(pasta, f), 'utf8'))
+    .join('\n')
+
+const config = N.validarConfigNavegador({
+  hosts: ['127.0.0.1'],
+  logins: {
+    suporte: {
+      url: `${BASE}/login`,
+      segredos: { usuario: 'NAVEGADOR_TESTE_USUARIO', senha: 'NAVEGADOR_TESTE_SENHA' },
+      passos: [
+        { acao: 'digitar', alvo: 'rotulo=Usuário', texto: '{{usuario}}' },
+        { acao: 'digitar', alvo: 'rotulo=Senha', texto: '{{senha}}' },
+        { acao: 'clicar', alvo: 'papel=button:Entrar' }
+      ],
+      entrouQuando: { texto: 'Bem-vindo ao painel', urlContem: '/painel' }
+    }
+  }
+})
+const chamar = (extra, ativ) => N.executarNaTela({ navegadorMjs: join(DIR, 'navegador.mjs'), pastaDaAtividade: ativ, apelido: 'proj-teste', config, ...extra })
+const ativ = join(tmp, 'atividade')
+mkdirSync(ativ)
+
+try {
+  // R1 — o caminho feliz sem login: busca com sugestão (teclas de verdade), seleção, endereço, salvar, rede e console.
+  {
+    const r = await chamar({
+      urlInicial: `${BASE}/`,
+      passos: [
+        { acao: 'conferir', texto: 'Nova OS' },
+        { acao: 'digitar', alvo: 'rotulo=Buscar cliente', texto: 'silv' },
+        { acao: 'esperar', alvo: 'Maria Silva', ms: 3000 },
+        { acao: 'ler', alvo: 'css=#sugestoes' },
+        { acao: 'clicar', alvo: 'Maria Silva' },
+        { acao: 'conferir', texto: 'Rua das Flores, 10', alvo: 'css=#endereco' },
+        { acao: 'foto', nome: 'cliente-com-endereco' },
+        { acao: 'clicar', alvo: 'papel=button:Salvar' },
+        { acao: 'conferir', texto: 'Salvo 42' },
+        { acao: 'teclar', tecla: 'Tab' },
+        { acao: 'esperar', ms: 200 }
+      ]
+    }, ativ)
+    const pasta = r.pasta
+    ok('R1: a prova passa', r.ok === true && r.resultado?.passos.every((p) => p.estado === 'ok'), r.texto)
+    ok('R1: a pasta é provas/tela-<hora> da atividade, com rede.json, console.txt, resumo.md, resultado.json e passos.json', /provas[\\/]tela-\d{8}-\d{6}$/.test(pasta) && ['rede.json', 'console.txt', 'resumo.md', 'resultado.json', 'passos.json'].every((f) => existsSync(join(pasta, f))), readdirSync(pasta).join(','))
+    ok('R1: a foto é um PNG de verdade, não vazio', existsSync(join(pasta, 'cliente-com-endereco.png')) && readFileSync(join(pasta, 'cliente-com-endereco.png')).subarray(1, 4).toString() === 'PNG' && statSync(join(pasta, 'cliente-com-endereco.png')).size > 1000)
+    ok('R1: a digitação tecla a tecla acionou a sugestão e o texto lido traz as duas', r.texto.includes('Maria Silva') && r.texto.includes('João Silveira'), r.texto)
+    const redeJson = JSON.parse(readFileSync(join(pasta, 'rede.json'), 'utf8'))
+    ok('R1: rede.json traz o POST /api/os (200) e a falha /api/falha (500)', redeJson.api.some((a) => a.metodo === 'POST' && a.status === 200 && a.url.includes('/api/os')) && redeJson.falhas.some((f) => f.status === 500 && f.url.includes('/api/falha')), JSON.stringify(redeJson))
+    const tudo = textosDe(pasta) + r.texto
+    ok('R1: console.txt traz o erro de teste', readFileSync(join(pasta, 'console.txt'), 'utf8').includes('erro de teste') && r.resultado.console.erros >= 1)
+    ok('R1: token na URL, token no console e o Bearer do cabeçalho não aparecem em NENHUM arquivo nem na resposta', !tudo.includes('zzz-token-na-url') && !tudo.includes('abc123secret') && !tudo.includes('segredo-no-header'), tudo.match(/.{30}(zzz-token|abc123secret|segredo-no-header).{10}/)?.[0])
+    ok('R1: o resumo da resposta cita a pasta, as chamadas /api/ e o console', r.texto.includes(pasta) && r.texto.includes('Chamadas /api/: 2') && r.texto.includes('Console:'), r.texto.slice(-700))
+    // Usada no review: o bloco lê esta pasta de verdade.
+    const bloco = N.blocoDeProvasDeTela(ativ, [`provas/${pasta.split(/[\\/]/).pop()}`])
+    ok('R1: o bloco do review lê esta prova real e a marca como PASSOU', bloco.includes('PASSOU') && bloco.includes('Prova de tela: OK'), bloco.slice(0, 400))
+  }
+
+  // R2 — falha: para no passo, foto da falha, o resto "não executado".
+  {
+    const r = await chamar({ urlInicial: `${BASE}/`, passos: [{ acao: 'conferir', texto: 'Texto que não existe', ms: 600 }, { acao: 'ler' }] }, ativ)
+    const ps = r.resultado?.passos ?? []
+    ok('R2: falha no passo 2 (o 1 é o abrir da url_inicial), diz o que está visível, e o seguinte não roda', r.ok === false && ps[0].estado === 'ok' && ps[1].estado === 'falhou' && ps[1].detalhe.includes('Nova OS') && ps[2].estado === 'nao-executado' && r.texto.includes('FALHOU no passo 2'), r.texto)
+    ok('R2: há a foto da falha', readdirSync(r.pasta).some((f) => f.startsWith('falha-prova-2') && f.endsWith('.png')), readdirSync(r.pasta).join(','))
+    const r2 = await chamar({ urlInicial: `${BASE}/`, passos: [{ acao: 'clicar', alvo: 'Botão que não existe' }] }, ativ)
+    ok('R2b: elemento que não aparece a tempo vira frase em português, sem log do Playwright', r2.ok === false && r2.texto.includes('não achei "Botão que não existe"') && !r2.texto.includes('waiting for'), r2.texto)
+  }
+
+  // R3 — login pela ficha: usuário e senha do segredos.env, que não vazam em lugar nenhum.
+  writeFileSync(join(acessos, 'proj-teste', 'segredos.env'), `NAVEGADOR_TESTE_USUARIO='${USUARIO}'\nNAVEGADOR_TESTE_SENHA='${SENHA}'\n`)
+  {
+    const r = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'conferir', texto: 'Sessão ativa' }, { acao: 'ler' }, { acao: 'foto', nome: 'painel' }] }, ativ)
+    ok('R3: login pela ficha entra e a prova segue já dentro', r.ok === true && r.resultado.passos.filter((p) => p.fase === 'login').length === 5 && r.resultado.passos.find((p) => p.acao === 'entrar')?.estado === 'ok', r.texto)
+    const tudo = textosDe(r.pasta) + r.texto
+    ok('R3: nem a senha nem o usuário do segredos.env aparecem em arquivo ou resposta (os passos mostram {{senha}})', !tudo.includes(SENHA) && !tudo.includes(USUARIO) && tudo.includes('{{senha}}'), tudo.match(/.{20}(Zq9|usr-teste).{10}/)?.[0])
+    ok('R3: o texto lido do painel chega, e a entrada é ordenada (login antes da prova)', r.texto.includes('Bem-vindo ao painel') && r.texto.indexOf('login 1') < r.texto.indexOf('passo 1'))
+    const lixo = spawnSync('grep', ['-rl', SENHA, r.pasta], { encoding: 'utf8' })
+    ok('R3: grep -r da senha na pasta inteira (inclusive o PNG) não acha nada', lixo.stdout.trim() === '', lixo.stdout)
+  }
+  // R4 — senha errada: bloqueio de login com o que a tela disse.
+  {
+    writeFileSync(join(acessos, 'proj-teste', 'segredos.env'), `NAVEGADOR_TESTE_USUARIO='${USUARIO}'\nNAVEGADOR_TESTE_SENHA='senha-errada-123'\n`)
+    const r = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'ler' }] }, ativ)
+    const ent = r.resultado?.passos.find((p) => p.acao === 'entrar')
+    ok('R4: senha errada para no login com bloqueio "login" e mostra a mensagem da tela', r.ok === false && r.resultado.bloqueio === 'login' && ent?.estado === 'falhou' && ent.detalhe.includes('Credenciais inválidas') && r.resultado.passos.at(-1).estado === 'nao-executado', r.texto)
+    ok('R4: a senha errada não aparece em lugar nenhum', !(textosDe(r.pasta) + r.texto).includes('senha-errada-123'))
+  }
+  // R5 — chaves faltando: só os NOMES voltam, e nenhum navegador abre.
+  {
+    writeFileSync(join(acessos, 'proj-teste', 'segredos.env'), `NAVEGADOR_TESTE_USUARIO='${USUARIO}'\n`)
+    const t0 = Date.now()
+    const r = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'ler' }] }, ativ)
+    ok('R5: faltam chaves → bloqueio "segredos" com os nomes, sem valor, sem abrir navegador', r.ok === false && r.resultado.bloqueio === 'segredos' && r.texto.includes('NAVEGADOR_TESTE_SENHA') && !r.texto.includes(USUARIO) && Date.now() - t0 < 8000, r.texto)
+    rmSync(join(acessos, 'proj-teste', 'segredos.env'))
+    const r2 = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'ler' }] }, ativ)
+    ok('R5b: sem o arquivo segredos.env, o motivo diz isso', r2.resultado?.bloqueio === 'segredos' && r2.texto.includes('não existe'), r2.texto)
+  }
+  // R6 — CAPTCHA: para e diz, não contorna.
+  {
+    writeFileSync(join(acessos, 'proj-teste', 'segredos.env'), `NAVEGADOR_TESTE_USUARIO='${USUARIO}'\nNAVEGADOR_TESTE_SENHA='${SENHA}'\n`)
+    const cfgCaptcha = N.validarConfigNavegador({
+      hosts: ['127.0.0.1'],
+      logins: { robo: { url: `${BASE}/login-captcha`, segredos: { usuario: 'NAVEGADOR_TESTE_USUARIO', senha: 'NAVEGADOR_TESTE_SENHA' }, passos: [{ acao: 'clicar', alvo: 'papel=button:Entrar' }], entrouQuando: { texto: 'Bem-vindo' } } }
+    })
+    const r = await chamar({ config: cfgCaptcha, entrarComo: 'robo', passos: [{ acao: 'ler' }] }, ativ)
+    ok('R6: desafio anti-robô visível → bloqueio "captcha", dito com todas as letras', r.ok === false && r.resultado.bloqueio === 'captcha' && /anti-robô/.test(r.texto) && /não contorna/.test(r.texto), r.texto)
+  }
+  // R7 — redirecionamento para fora da lista é abortado dentro do navegador.
+  {
+    const r = await chamar({ urlInicial: `${BASE}/redir`, passos: [{ acao: 'ler' }] }, ativ)
+    ok('R7: redirect para outro host (localhost ≠ 127.0.0.1) é bloqueado e registrado', r.ok === false && r.texto.includes('navegação recusada') && r.resultado.navegacoesBloqueadas.some((u) => u.includes('localhost')), r.texto)
+  }
+  // R8 — nova aba (target=_blank): os passos seguintes operam nela.
+  {
+    const r = await chamar({ urlInicial: `${BASE}/popup`, passos: [{ acao: 'clicar', alvo: 'Abrir relatório' }, { acao: 'conferir', texto: 'Relatório aberto' }] }, ativ)
+    ok('R8: link em nova aba — o passo seguinte enxerga a aba nova', r.ok === true, r.texto)
+  }
+  // R9 — teto de tempo da chamada.
+  {
+    const t0 = Date.now()
+    const r = await chamar({ urlInicial: `${BASE}/`, passos: [{ acao: 'esperar', ms: 2500 }, { acao: 'esperar', ms: 2500 }, { acao: 'esperar', ms: 2500 }, { acao: 'ler' }], tetoMs: 4000 }, ativ)
+    ok('R9: estourou o teto → bloqueio "teto", resultado gravado, e termina perto do teto', r.ok === false && r.resultado?.bloqueio === 'teto' && Date.now() - t0 < 12_000, `${Date.now() - t0} ms\n${r.texto}`)
+  }
+  // R10 — o filho trava: o pai mata à força e diz.
+  {
+    const trava = join(tmp, 'trava.mjs')
+    writeFileSync(trava, 'setInterval(() => {}, 1000)\n')
+    const t0 = Date.now()
+    const r = await N.executarNaTela({ navegadorMjs: trava, pastaDaAtividade: ativ, apelido: 'proj-teste', config, urlInicial: `${BASE}/`, tetoMs: 300, margemDoPaiMs: 500 })
+    ok('R10: filho travado é morto pelo pai em ~teto+margem, com mensagem clara', r.ok === false && r.texto.includes('encerrado à força') && Date.now() - t0 < 6000, `${Date.now() - t0} ms ${r.texto}`)
+  }
+  // R11 — filho que cai sem resultado.
+  {
+    const cai = join(tmp, 'cai.mjs')
+    writeFileSync(cai, "console.error('estourou com senha=abc999'); process.exit(3)\n")
+    const r = await N.executarNaTela({ navegadorMjs: cai, pastaDaAtividade: ativ, apelido: 'proj-teste', config, urlInicial: `${BASE}/` })
+    ok('R11: filho que sai sem resultado vira falha com o código, e o stderr sai mascarado', r.ok === false && r.texto.includes('código 3') && !r.texto.includes('abc999'), r.texto)
+  }
+  // R12 — Playwright injetado direto (a função exportada do filho) e navegador que não abre.
+  {
+    const pasta = join(tmp, 'direto')
+    mkdirSync(pasta)
+    const falso = { chromium: { launch: async () => { throw new Error('Executable doesn\'t exist at /x/chrome') } } }
+    const r = await executarTela({ apelido: 'x', pasta, passos: [{ acao: 'abrir', url: `${BASE}/` }], hosts: ['127.0.0.1'], tetoMs: 5000 }, { playwright: falso })
+    ok('R12: Chromium que não abre vira bloqueio "navegador" com a dica de instalar', r.ok === false && r.bloqueio === 'navegador' && r.passos[0].detalhe.includes('playwright install'), JSON.stringify(r.passos))
+  }
+  // R13 — nada sobrou de pé.
+  await new Promise((ok2) => setTimeout(ok2, 1500))
+  const depois = contarChromium()
+  ok('nenhum Chromium sobrou rodando depois da bateria', depois <= antes, `antes ${antes}, depois ${depois}`)
+} finally {
+  srv.close()
+  srv.closeAllConnections?.()
+  rmSync(tmp, { recursive: true, force: true })
+}
+console.log(`\n${total - falhas}/${total} (na VPS)${falhas ? `, ${falhas} FALHARAM` : ''}`)
+process.exit(falhas ? 1 : 0)

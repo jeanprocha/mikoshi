@@ -123,6 +123,9 @@ const { criarFerramentasArquiteta } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
 
+// As ferramentas MCP do ciclo + as 3 de leitura. Eram 22; `subir_preview` (2026-10-25) fez 23 e `testar_na_tela` fez 24. Quem criar outra soma aqui, num lugar só.
+const TOTAL_DO_CICLO = 24
+
 let falhou = 0
 async function verificar(nome, fn) {
   try {
@@ -387,7 +390,7 @@ await verificar(
   '(6) ferramentasPermitidas: sem modo devolve as 22 (ciclo incluso, com aprovar_spec, executar_no_ambiente e enviar_ao_ambiente); "consulta" devolve só as 3 de leitura',
   () => {
     const cheia = ferramentasPermitidas()
-    assert(cheia.length === 22, `esperava 22 ferramentas sem modo, veio ${cheia.length}: ${JSON.stringify(cheia)}`)
+    assert(cheia.length === TOTAL_DO_CICLO, `esperava ${TOTAL_DO_CICLO} ferramentas sem modo, veio ${cheia.length}: ${JSON.stringify(cheia)}`)
     assert(
       cheia.includes('mcp__arquiteta__executar_no_ambiente') &&
         !ferramentasPermitidas('consulta').includes('mcp__arquiteta__executar_no_ambiente'),
@@ -489,8 +492,8 @@ await verificar(
       'sem modo, o systemPrompt NÃO deveria carregar o bloco da consulta'
     )
     assert(
-      optionsNormais.allowedTools.length === 22,
-      `sem modo, allowedTools deveria ter as 22 de sempre, veio ${optionsNormais.allowedTools.length}`
+      optionsNormais.allowedTools.length === TOTAL_DO_CICLO,
+      `sem modo, allowedTools deveria ter as ${TOTAL_DO_CICLO} de sempre, veio ${optionsNormais.allowedTools.length}`
     )
     assert(
       optionsNormais.maxTurns === undefined,
@@ -641,8 +644,8 @@ await verificar(
       'systemPrompt deveria carregar os dois JSONs (documento e plano) embutidos'
     )
     assert(
-      options.allowedTools.length === 22,
-      `modo exec-plan é ciclo completo (nada muda em allowedTools), esperava 22, veio ${options.allowedTools.length}`
+      options.allowedTools.length === TOTAL_DO_CICLO,
+      `modo exec-plan é ciclo completo (nada muda em allowedTools), esperava ${TOTAL_DO_CICLO}, veio ${options.allowedTools.length}`
     )
     assert(
       options.disallowedTools.length === FERRAMENTAS_DE_HARNESS.length &&
@@ -670,7 +673,7 @@ await verificar(
       sair: () => {}
     })
     const options = optionsCapturadas()
-    assert(options.allowedTools.length === 22, `esperava 22, veio ${options.allowedTools.length}`)
+    assert(options.allowedTools.length === TOTAL_DO_CICLO, `esperava ${TOTAL_DO_CICLO}, veio ${options.allowedTools.length}`)
     assert(
       Object.keys(options.mcpServers).length === 1 && options.mcpServers.arquiteta,
       `mcpServers deveria ter só arquiteta, veio ${JSON.stringify(Object.keys(options.mcpServers))}`
@@ -797,7 +800,7 @@ await verificar('G.22 (fase 4/5) — (e) ficha inválida: igual a (a) + evento d
     })
   })
   const options = optionsCapturadas()
-  assert(options.allowedTools.length === 22, `esperava 22 (igual a sem ficha), veio ${options.allowedTools.length}`)
+  assert(options.allowedTools.length === TOTAL_DO_CICLO, `esperava ${TOTAL_DO_CICLO} (igual a sem ficha), veio ${options.allowedTools.length}`)
   assert(
     Object.keys(options.mcpServers).length === 1 && options.mcpServers.arquiteta,
     'mcpServers deveria ter só arquiteta (ficha inválida = sem integração nenhuma)'

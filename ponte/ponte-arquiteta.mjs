@@ -693,6 +693,10 @@ const FERRAMENTAS_DO_CICLO = [
   'perguntar_ao_jean',
   'executar_fase',
   'executar_fases',
+  // 2026-10-25 (item 2 da reavaliação): sobe o preview da atividade sobre a árvore de trabalho, durante as fases.
+  'subir_preview',
+  // 2026-10-25 (item 1 da reavaliação): o navegador da Arquiteta — prova de tela e de fluxo de usuário (src/main/navegador.ts, ponte/navegador.mjs).
+  'testar_na_tela',
   'revisar_mudanca',
   'marcar_fase',
   // G.25 §8 (R4b, mesma rodada): `consolidar` (git add nominal + commit, sem

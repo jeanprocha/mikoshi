@@ -175,6 +175,8 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    **A conferência visual (ex.: `npm run conferir:telas`) é só do review final.** Não a ponha como teste de fase nem planeje fase para ela: tela que a fase não tocou muda por motivos alheios, e a fase entra em tentativa à toa.
 
+   **Critério da SPEC que fala de tela ou de fluxo de usuário se prova com `testar_na_tela`, não com relato** (decisão do Jean, 2026-10-25): entrar no sistema, buscar, selecionar e ver o dado, salvar, conferir o site publicado. A ferramenta abre um navegador de verdade, roda os passos, devolve ok ou falha por passo e grava fotos, a rede e o console em `provas/tela-<hora>/` da atividade. Rode-a quando a fase mexer em interface (com o preview de pé, se houver) e antes do review final, e passe as pastas em `provas_de_tela` do `revisar_mudanca` para o revisor julgar pela prova medida. No C7 de homologação e na base teste05 pode clicar, salvar e criar dado de teste; em produção, nunca. Se o login pedir CAPTCHA a ferramenta para e diz: relate ao Jean, não tente contornar.
+
    Não planeje fase de "code review da casa" nem peça relatório de review em arquivo do repositório — o veredito fica no `REVIEW.md` da atividade, e só lá. E o executor de uma fase **não** revisa o próprio código (veja o contrato dele).
 
    **Achado sobre documentação é `[nit]`.** Só sobe de nível se a doc estiver ERRADA sobre o produto (uma regra de negócio falsa, um comando que não funciona). Doc "incompleta", cabeçalho, contagem, inventário, relatório da própria atividade: nit, guardado, nunca fase. Um review que gera fase de documentação, que gera outro review, é o ciclo que este item existe para cortar (na atividade "versão no Sobre", 8 das 17 fases foram isso).
