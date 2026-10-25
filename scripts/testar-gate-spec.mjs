@@ -308,6 +308,55 @@ console.log('\nCritérios revistos depois da devolução: o cartão do gate segu
   }
 }
 
+// ---------------------------------------------------------------------- critérios fora do formato: recusa ANTES de gravar
+// 25/10, as duas atividades seguidas da REIN: a SPEC veio com "C1. texto" (sem o "- "), foi gravada, o AVISO veio depois
+// e a regravação deixou dois blocos "## SPEC" no SPEC.md. Agora a recusa vem antes de gravar e o arquivo não muda.
+console.log('\nSPEC sem critérios no formato: recusada antes de gravar (o SPEC.md não muda); com critérios, gravada uma vez')
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Prova na tela', objetivo: 'provar a busca de cliente na tela' })
+    const antes = lab.spec()
+    const comPonto = '## Objetivo\n\nprovar a busca\n\n## Como saber que ficou certo\n\nC1. quando entro, a sessão abre\nC2. quando busco, a lista aparece\n'
+    const recusa = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: comPonto })
+    ok('"C1. texto" sem o "- " é recusado', recusa.includes('NÃO gravada') && recusa.includes('- C1: quando') && recusa.includes('UMA vez'), recusa)
+    ok('o SPEC.md não mudou', lab.spec() === antes, lab.spec())
+    ok('a atividade segue sem critérios', !lab.estado().criterios?.length, JSON.stringify(lab.estado().criterios))
+    // Cabeçalhos de nível 1: a extração os lê (como `extrairObjetivoDaSpec`), então só a falta de critério recusa.
+    const nivel1Sem = '# Objetivo\n\nprovar a busca\n\n# Como saber que ficou certo\n\nC1. quando entro, a sessão abre\n'
+    const recusaN1 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: nivel1Sem })
+    ok('cabeçalhos "#" sem critérios no formato: recusado também, SPEC.md igual', recusaN1.includes('NÃO gravada') && lab.spec() === antes, recusaN1)
+    const nivel1Com = '# Objetivo\n\nprovar a busca na tela\n\n# Como saber que ficou certo\n\n- C1: quando entro, a sessão abre\n- C2: quando busco, a lista aparece\n'
+    const gravada = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: nivel1Com })
+    ok('cabeçalhos "#" com critérios no formato: gravada, sem recusa', gravada.startsWith('registrado em SPEC.md') && !gravada.includes('NÃO gravada'), gravada)
+    ok('os critérios foram reconhecidos', lab.estado().criterios?.map((c) => c.id).join() === 'C1,C2', JSON.stringify(lab.estado().criterios))
+    ok('o SPEC.md ganhou UM bloco "## SPEC"', (lab.spec().match(/^## SPEC \(/gm) ?? []).length === 1, lab.spec())
+    // Revisão com critérios já gravados: a recusa não vale (e a parcial segue mesclando por id — teste acima).
+    const revisao = await lab.chamar('registrar_atividade', { secao: 'SPEC — revisão', texto: '## Como saber que ficou certo (revisão)\n\nC2. quando busco, a lista aparece ordenada\n' })
+    ok('com critérios válidos já gravados, a SPEC que os revisa não é recusada', revisao.startsWith('registrado em SPEC.md'), revisao)
+    ok('e os critérios gravados ficam como estavam', lab.estado().criterios?.length === 2, JSON.stringify(lab.estado().criterios))
+  } finally {
+    lab.limpar()
+  }
+}
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'SPEC em partes', objetivo: 'escrever a SPEC em duas chamadas' })
+    // Sem falar de critérios, a SPEC (ou um trecho dela) continua sendo gravada como sempre: o gatilho é o mesmo do aviso antigo.
+    const trecho = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Escopo\n\nso a tela de clientes\n' })
+    ok('trecho que não fala de critérios é gravado', trecho.startsWith('registrado em SPEC.md'), trecho)
+    // Seção cujo NOME já é a lista: o texto inteiro é a lista, sem cabeçalho próprio.
+    const lista = await lab.chamar('registrar_atividade', { secao: 'SPEC — como saber que ficou certo', texto: '- C1: quando abro, vejo\n- C2: quando clico, muda\n' })
+    ok('seção "como saber" com a lista no formato é gravada e reconhecida', lista.startsWith('registrado em SPEC.md') && lab.estado().criterios?.length === 2, lista)
+    // Seção que não é da SPEC nunca é recusada por isto.
+    const historico = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: 'o critério de corte foi o tamanho do arquivo' })
+    ok('seção fora da SPEC não é tocada pela recusa', historico.startsWith('registrado em'), historico)
+  } finally {
+    lab.limpar()
+  }
+}
+
 // ---------------------------------------------------------------------- a atividade que nasce no envio
 // 2026-10-22: a mikoshi-web grava a atividade `recebida` no instante do envio; a Arquiteta a assume.
 console.log('\nA atividade recebida no envio: o estado orienta, e o iniciar_atividade a assume (mesma pasta)')

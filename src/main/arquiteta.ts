@@ -15,6 +15,7 @@ import {
   ehSecaoHistoriaDaAtividade,
   ehSecaoSpec,
   ehNada,
+  extrairCriteriosDoRegistro,
   extrairObjetivoDaSpec,
   MAXIMO_CRITERIOS_SPEC_TRIVIAL,
   TIPOS_ATIVIDADE,
@@ -5500,7 +5501,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_atividade',
-        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
+        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. A seção "História da atividade" (item 7 da metodologia) é escrita UMA VEZ, no fim, até ${LIMITE_HISTORIA_ATIVIDADE} caracteres — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Cada critério começa por "- " ("- C1: …"); SPEC que fala de critérios mas não traz nenhum nesse formato (e a atividade ainda não tem) é RECUSADA antes de gravar — nada vai ao SPEC.md. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
         {
           secao: z
             .string()
@@ -5544,17 +5545,33 @@ export function criarFerramentasArquiteta(
               `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte pelo menos ${corpo.length - limiteDestaSecao} caracteres (mire em ${Math.floor(limiteDestaSecao * 0.85)}), ou registre o que não couber numa chamada nova com outra seção, de nome diferente.`
             )
           }
+          // Na 1.1 e na 1.2 da REIN, a lista de critérios foi escrita três vezes até a ferramenta reconhecer — e
+          // ela só soube no aprovar_spec. Depois veio um AVISO na hora, mas a SPEC já estava gravada: em 25/10, nas duas
+          // atividades seguidas da REIN (critérios como "C1. texto", sem o "- "), ela regravou a SPEC inteira e o
+          // SPEC.md ficou com dois blocos "## SPEC". Agora a recusa vem ANTES de gravar, com o formato que a extração
+          // entende; o gatilho é o mesmo do aviso (a SPEC fala de critérios e a atividade ainda não tem nenhum).
+          // Atividade que já tem critérios válidos (revisão parcial, devolução do gate, `/exec-spec` com `Cn`
+          // estruturados) não cai aqui: a revisão que não repete a lista continua passando e `registrar` mescla por id.
+          // Cabeçalho `#` não recusa: `localizarSecaoComoSaber` e `extrairObjetivoDaSpec` aceitam `#` a `######`.
+          if (
+            ehSecaoSpec(secao) &&
+            /como saber|crit[ée]rio|\bC1\b/i.test(corpo) &&
+            !(atividadeAtiva?.criterios ?? []).length &&
+            !extrairCriteriosDoRegistro(secao, corpo).length
+          ) {
+            return erro(
+              'SPEC NÃO gravada (o SPEC.md não mudou): não reconheci critérios nela, e esta atividade ainda não tem nenhum. ' +
+                'O formato que a ferramenta lê é uma seção "## Como saber que ficou certo" (qualquer nível de "#" serve) com UM critério por linha, ' +
+                'cada linha começando por "- " — "C1. texto" ou "C1: texto" sem o "- " não é lido. Exemplo:\n\n' +
+                '## Como saber que ficou certo\n' +
+                '- C1: quando abro a tela, a versão do web aparece\n' +
+                '- C2: quando a api não responde, a tela mostra "indisponível"\n\n' +
+                'Corrija e chame registrar_atividade UMA vez só, com a SPEC inteira (nada dela foi gravado).'
+            )
+          }
           const r = atividades.registrar(secao, corpo)
           if (!r.ok) return erro(r.mensagem)
-          // Na 1.1 e na 1.2 da REIN, a lista de critérios foi escrita três vezes até a ferramenta reconhecer — e
-          // ela só soube no aprovar_spec. O aviso vem na hora, com o formato que a extração entende.
-          const semCriterio =
-            ehSecaoSpec(secao) && /como saber|crit[ée]rio|\bC1\b/i.test(corpo) && !(atividades.obterAtiva()?.criterios ?? []).length
-          const resultado = texto(
-            semCriterio
-              ? `${r.mensagem}\n\nAVISO: não reconheci os critérios nesta SPEC. O formato que a ferramenta lê é uma seção "## Como saber que ficou certo" com um critério por linha: "- C1: quando X, Y deve acontecer". Regrave só essa seção (registrar_atividade, seção SPEC) antes de pedir o ok.`
-              : r.mensagem
-          )
+          const resultado = texto(r.mensagem)
           // Segundo ponto onde `arquiteta:homolog` pode se revelar (item 18):
           // a menção pode só aparecer quando ela registra a SPEC, não na
           // abertura — mesmo texto, mesmo regex, mesma trava de "uma vez".

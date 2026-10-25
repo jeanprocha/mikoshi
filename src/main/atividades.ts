@@ -880,6 +880,17 @@ function localizarSecaoComoSaber(texto: string): string {
 }
 
 /**
+ * Os critérios que `registrar` extrairia de um `texto` gravado na seção `secao` da SPEC — a MESMA extração, separada para
+ * a ferramenta `registrar_atividade` poder perguntar "isto tem critérios reconhecíveis?" ANTES de gravar (25/10, as duas
+ * atividades seguidas da REIN: a SPEC era gravada com "C1. texto" sem o "- ", só depois vinha o aviso, e o `SPEC.md` ficava
+ * com dois blocos "## SPEC"). Quando o NOME da seção já diz "como saber", o texto inteiro É a lista, sem cabeçalho próprio.
+ */
+export function extrairCriteriosDoRegistro(secao: string, texto: string): Criterio[] {
+  const corpoComoSaber = normalizarSecao(secao).includes('como saber') ? texto : localizarSecaoComoSaber(texto)
+  return extrairCriterios(corpoComoSaber)
+}
+
+/**
  * O objetivo como está no `SPEC.md` AGORA: o corpo da ÚLTIMA seção "Objetivo" (`## Objetivo`, `## Objetivo (14:03)`,
  * `## Objetivo revisado`; qualquer nível de cabeçalho), até o PRÓXIMO cabeçalho de qualquer nível: um "### Como saber que
  * ficou certo" logo abaixo não é parte do objetivo (o cartão já mostra os critérios à parte). `''` quando não há seção ou
@@ -1497,10 +1508,7 @@ export class AtividadeService {
       // saber que ficou certo" dentro) ou já vir recortado nela — quando o
       // NOME da seção (secao) já diz "como saber", o texto inteiro É a
       // lista, sem cabeçalho próprio.
-      const corpoComoSaber = normalizarSecao(secao).includes('como saber')
-        ? texto
-        : localizarSecaoComoSaber(texto)
-      const criterios = extrairCriterios(corpoComoSaber)
+      const criterios = extrairCriteriosDoRegistro(secao, texto)
       if (criterios.length > 0) {
         a.criterios = mesclarCriterios(a.criterios, criterios)
         this.salvar(a)
