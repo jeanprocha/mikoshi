@@ -1211,6 +1211,216 @@ try {
           L.limpar()
         }
       }
+
+      // (z3) 2026-10-24: o merge falhou no hook de pre-push porque a limpeza do docker apagou a imagem dele. Antes do merge,
+      // a plataforma confere as imagens do comando de teste e dos hooks — e diz o que reconstruir.
+      console.log('(10e) imagem docker que falta é achada antes do merge, não no hook')
+      {
+        const existentes = new Set(['ctrle7-php85-test:latest'])
+        const L = montar({}, { ...AUTONOMO, imagemDockerExiste: (i) => existentes.has(i) })
+        try {
+          const api = join(L.proj, 'api')
+          // O comando de teste do ambientes.json e o hook do repositório, cada um com a sua imagem.
+          writeFileSync(join(api, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: api, branchBase: 'homolog', comandosDeTeste: ['docker run --rm -u 1000:1000 -v /p:/p -w /p ctrle7-php85-test:latest php artisan test'] } }))
+          writeFileSync(join(L.lab, 'base', 'Dockerfile.php85-test-git'), 'FROM php:8.5-cli\n')
+          writeFileSync(join(L.lab, 'base', 'Dockerfile.php85-test'), 'FROM php:8.5-cli\n')
+          await preparar(L)
+          writeFileSync(join(api, 'captainhook.json'), JSON.stringify({ 'pre-push': { enabled: true, actions: [{ action: 'docker run --rm -e HOME=/tmp -v "$PWD":/app -w /app ctrle7-php85-test-git:latest vendor/bin/phpunit' }] } }, null, 2))
+          await fasesOk(L)
+          const antes = { api: naBase(L.lab, 'api'), web: naBase(L.lab, 'web') }
+          const r = await L.chamar('concluir_atividade', CONCLUIR)
+          ok('imagem do hook ausente: o cartão do merge nem abre (o Jean não aprova duas vezes) e o merge não foi tentado', !L.perguntas.some((p) => p.tipo === 'gate-merge') && naBase(L.lab, 'api') === antes.api && naBase(L.lab, 'web') === antes.web, r.slice(0, 300))
+          ok('imagem do hook ausente: erro claro com a imagem, o repositório e o Dockerfile', r.includes('A imagem `ctrle7-php85-test-git:latest` não existe nesta máquina (o hook de api precisa dela)') && r.includes('~/mikoshi-ponte/Dockerfile.php85-test-git') && r.includes('repita o merge'), r.slice(0, 500))
+          ok('imagem do hook ausente: a imagem do comando de teste, que existe, não é citada', !r.includes('ctrle7-php85-test:latest'), r.slice(0, 500))
+          ok('imagem do hook ausente: a atividade segue aberta', !existsSync(join(L.lab, 'backlog')) && L.atividade().estado === 'executando', r.slice(0, 300))
+          existentes.add('ctrle7-php85-test-git:latest')
+          existentes.delete('ctrle7-php85-test:latest')
+          const r2 = await L.chamar('concluir_atividade', CONCLUIR)
+          ok('imagem do teste ausente: o erro diz que é o teste do repositório que precisa dela', r2.includes('A imagem `ctrle7-php85-test:latest` não existe nesta máquina (o teste de api precisa dela)') && r2.includes('~/mikoshi-ponte/Dockerfile.php85-test e repita o merge'), r2.slice(0, 500))
+          ok('imagem do teste ausente: a do hook, que agora existe, não é citada', !r2.includes('ctrle7-php85-test-git:latest'), r2.slice(0, 500))
+          existentes.add('ctrle7-php85-test:latest')
+          const r3 = await L.chamar('concluir_atividade', CONCLUIR)
+          ok('todas as imagens existem: o merge acontece', naBase(L.lab, 'api') === L.g(['rev-parse', 'feat/merge'], api) && existsSync(join(L.lab, 'backlog')), r3.slice(0, 500))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (z3b) segunda barreira: a imagem some enquanto o Jean lê o cartão — o merge ainda não é tentado.
+      {
+        const existentes = new Set(['ctrle7-php85-test-git:latest'])
+        const L = montar({}, { ...AUTONOMO, imagemDockerExiste: (i) => existentes.has(i) })
+        try {
+          await preparar(L)
+          writeFileSync(join(L.proj, 'api', 'captainhook.json'), JSON.stringify({ 'pre-push': { actions: [{ action: 'docker run --rm ctrle7-php85-test-git:latest vendor/bin/phpunit' }] } }))
+          await fasesOk(L)
+          const antes = naBase(L.lab, 'api')
+          L.R.responder = () => (existentes.delete('ctrle7-php85-test-git:latest'), { texto: 'pode mergear', aprovado: true })
+          const r = await L.chamar('concluir_atividade', CONCLUIR)
+          ok('imagem some depois do cartão: o cartão abriu, o merge não foi tentado e o erro diz o que reconstruir', L.perguntas.some((p) => p.tipo === 'gate-merge') && naBase(L.lab, 'api') === antes && r.includes('A imagem `ctrle7-php85-test-git:latest` não existe nesta máquina (o hook de api precisa dela)'), r.slice(0, 400))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (z4) sem comando de imagem em lugar nenhum, o merge é o de sempre (nenhum docker consultado).
+      {
+        let consultas = 0
+        const L = montar({}, { ...AUTONOMO, imagemDockerExiste: () => (consultas++, false) })
+        try {
+          await preparar(L)
+          await fasesOk(L)
+          await L.chamar('concluir_atividade', CONCLUIR)
+          ok('sem imagem no teste nem nos hooks: o docker nem é consultado e o merge acontece', consultas === 0 && naBase(L.lab, 'api') === L.g(['rev-parse', 'feat/merge'], join(L.proj, 'api')))
+        } finally {
+          L.limpar()
+        }
+      }
+    }
+
+    console.log('(18) o comando de teste da máquina chega ao executor como o que manda (2026-10-24)')
+    {
+      const MARCA = 'Comando de teste desta máquina (use exatamente este; ignore receitas de docker do CLAUDE.md do repositório): '
+      const L = montar()
+      try {
+        await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Brief', objetivo: 'o executor recebe o comando da máquina', branch: 'feat/brief' })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+        await L.chamar('aprovar_plano', APROVAR)
+        await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+        const daApi = L.execucoes().at(-1)
+        ok('com comando no ambientes.json do repositório: o brief termina com a linha do comando', !!daApi?.pedido.includes(`teste seco: na api\n\n${MARCA}\`node conferir.mjs\``), daApi?.pedido)
+        await L.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
+        const doWeb = L.execucoes().at(-1)
+        ok('sem comando no ambientes.json do repositório: o brief é só a instrução, como era', doWeb?.pedido === 'teste seco: no web', doWeb?.pedido)
+        ok('a instrução gravada na fase não leva a linha (ela é do brief, não do plano)', !JSON.stringify(L.atividade().fases).includes('Comando de teste desta máquina'))
+      } finally {
+        L.limpar()
+      }
+    }
+
+    console.log('(19) clones atualizados ao iniciar ou assumir a atividade (2026-10-24)')
+    {
+      /** Empurra `n` commits novos para o remoto do repositório, por um clone à parte (o clone do projeto não é tocado). */
+      const avancarRemoto = (L, nome, n) => {
+        const t = join(L.lab, 'avanco', nome)
+        mkdirSync(join(L.lab, 'avanco'), { recursive: true })
+        L.g(['clone', '-q', join(L.lab, 'remotos', `${nome}.git`), t], L.lab)
+        for (let i = 1; i <= n; i++) {
+          writeFileSync(join(t, `novo-${i}.txt`), `${i}\n`)
+          L.g(['add', '.'], t)
+          L.g(['commit', '-q', '-m', `remoto ${i}`], t)
+        }
+        L.g(['push', '-q', 'origin', 'homolog'], t)
+        return L.g(['rev-parse', 'HEAD'], t)
+      }
+      const cabeca = (L, nome) => L.g(['rev-parse', 'HEAD'], join(L.proj, nome))
+      const ABRIR = { tipo: 'investigacao', porte: 'pequeno', titulo: 'Clones em dia', objetivo: 'ler o código certo, não o de 54 commits atrás' }
+
+      // (a) limpo e na base: atualizado, com contagem; sujo, em outra branch: intocados, com aviso
+      {
+        const L = montar()
+        try {
+          const shaApi = avancarRemoto(L, 'api', 3)
+          avancarRemoto(L, 'web', 2)
+          avancarRemoto(L, 'ref', 1)
+          const webAntes = cabeca(L, 'web')
+          writeFileSync(join(L.proj, 'web', 'README.md'), '# mexido, sem commit\n')
+          L.g(['checkout', '-q', '-b', 'outra'], join(L.proj, 'ref'))
+          const refAntes = cabeca(L, 'ref')
+          const r = await L.chamar('iniciar_atividade', ABRIR)
+          ok('clone limpo na base: trouxe os commits e diz quantos, com o sha curto', r.includes(`api: 3 commits trazidos, agora em ${shaApi.slice(0, 7)}`), r)
+          ok('clone limpo na base: o HEAD é o do remoto', cabeca(L, 'api') === shaApi)
+          ok('clone sujo: não tocado, com aviso e o número de arquivos', cabeca(L, 'web') === webAntes && r.includes('web: 1 arquivo modificado, não atualizei; a leitura pode estar velha'), r)
+          ok('clone sujo: a mudança do Jean continua lá', readFileSync(join(L.proj, 'web', 'README.md'), 'utf8') === '# mexido, sem commit\n')
+          ok('clone em outra branch: não tocado, com aviso dizendo qual é', cabeca(L, 'ref') === refAntes && L.branch('ref') === 'outra' && r.includes('ref: está na branch `outra` (a base é `homolog`), não atualizei'), r)
+          ok('o resultado diz que foi antes do discovery e a atividade abriu normalmente', r.includes('Clones do projeto, atualizados antes do discovery') && L.atividade().estado === 'spec', r.slice(0, 300))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (b) não dá fast-forward e sem rede: viram aviso, nunca bloqueiam a atividade, nunca mexem no clone
+      {
+        const L = montar()
+        try {
+          avancarRemoto(L, 'api', 1)
+          // A homolog local da api ganha um commit que o remoto não tem: divergiu.
+          writeFileSync(join(L.proj, 'api', 'local.txt'), 'só aqui\n')
+          L.g(['add', 'local.txt'], join(L.proj, 'api'))
+          L.g(['commit', '-q', '-m', 'só no clone'], join(L.proj, 'api'))
+          const apiAntes = cabeca(L, 'api')
+          // O web perde o remoto: sem rede.
+          L.g(['remote', 'set-url', 'origin', join(L.lab, 'remotos', 'nao-existe.git')], join(L.proj, 'web'))
+          const webAntes = cabeca(L, 'web')
+          const r = await L.chamar('iniciar_atividade', ABRIR)
+          ok('divergiu: não dá fast-forward, avisa e não mexe', cabeca(L, 'api') === apiAntes && r.includes('api: a `homolog` local não dá fast-forward com `origin/homolog`'), r)
+          ok('divergiu: nenhum merge commit foi feito', L.g(['rev-list', '--merges', '--count', 'HEAD'], join(L.proj, 'api')) === '0')
+          ok('sem rede: vira aviso, o clone fica como estava', cabeca(L, 'web') === webAntes && r.includes('web: não consegui buscar o remoto') && r.includes('não atualizei; a leitura pode estar velha'), r)
+          ok('sem rede e divergência: a atividade abre do mesmo jeito', L.atividade().estado === 'spec')
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (c) tudo em dia: o resultado é o de sempre, sem bloco nenhum
+      {
+        const L = montar()
+        try {
+          const r = await L.chamar('iniciar_atividade', ABRIR)
+          ok('todos em dia: nenhum bloco de clones no resultado', !r.includes('Clones do projeto'), r.slice(0, 300))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (d) assumir_atividade faz o mesmo antes do discovery
+      {
+        const L = montar()
+        try {
+          const registro = await L.chamar('registrar_sub_atividade', { titulo: 'Para depois', objetivo: 'uma atividade registrada que espera a vez', motivo: 'apareceu no caminho', entrega_o_pedido: false })
+          const slug = registro.match(/assumir_atividade\("([^"]+)"\)/)?.[1]
+          ok('registrar sem atividade ativa devolve o slug', !!slug, registro)
+          const shaApi = avancarRemoto(L, 'api', 1)
+          const r = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno' })
+          ok('assumir: atualiza os clones e diz o que trouxe (singular)', r.includes(`api: 1 commit trazido, agora em ${shaApi.slice(0, 7)}`) && cabeca(L, 'api') === shaApi, r)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (e) projeto de uma pasta só: o próprio clone, com a base do ambiente da atividade
+      {
+        const lab = mkdtempSync(join(tmpdir(), 'mikoshi-uma-pasta-'))
+        const proj = join(lab, 'solo')
+        const bare = join(lab, 'remotos', 'solo.git')
+        try {
+          const g = (args, cwd) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+          mkdirSync(join(lab, 'remotos'), { recursive: true })
+          g(['init', '-q', '--bare', '-b', 'homolog', bare], lab)
+          g(['clone', '-q', bare, proj], lab)
+          mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+          // O state/ é local (a Mikoshi escreve o session.md ali ao abrir a atividade, antes de atualizar os clones).
+          writeFileSync(join(proj, '.git', 'info', 'exclude'), 'docs/.IA/environment/\ndocs/.IA/state/\n')
+          writeFileSync(join(proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: proj, branchBase: 'homolog' } }))
+          writeFileSync(join(proj, 'README.md'), '# solo\n')
+          g(['checkout', '-q', '-b', 'homolog'], proj)
+          g(['add', '.'], proj)
+          g(['commit', '-q', '-m', 'um'], proj)
+          g(['push', '-q', 'origin', 'homolog'], proj)
+          const t = join(lab, 'avanco')
+          g(['clone', '-q', bare, t], lab)
+          writeFileSync(join(t, 'novo.txt'), 'x\n')
+          g(['add', '.'], t)
+          g(['commit', '-q', '-m', 'remoto'], t)
+          g(['push', '-q', 'origin', 'homolog'], t)
+          const s = criarFerramentasArquiteta({ home: lab, base: lab, projeto: { apelido: 'solo', pasta: proj }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: '', aprovado: true }), avisar: () => {} })
+          const c = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
+          const r = await c('iniciar_atividade', { ...ABRIR, ambiente: 'desenvolvimento' })
+          ok('uma pasta só: o clone do projeto também é atualizado', r.includes('projeto: 1 commit trazido') && g(['rev-parse', 'HEAD'], proj) === g(['rev-parse', 'origin/homolog'], proj), r)
+        } finally {
+          rmSync(lab, { recursive: true, force: true })
+        }
+      }
     }
   }
 } finally {

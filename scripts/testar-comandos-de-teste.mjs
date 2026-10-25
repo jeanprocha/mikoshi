@@ -34,7 +34,7 @@ buildSync({
   logLevel: 'error'
 })
 
-const { ehComandoDeTeste } = await import(pathToFileURL(outfile).href)
+const { ehComandoDeTeste, linhaDoComandoDaMaquina } = await import(pathToFileURL(outfile).href)
 
 let falhas = 0
 function caso(descricao, comando, extras, esperado) {
@@ -106,6 +106,26 @@ caso('docker sem extra declarado não é teste', `${DOCKER} --compact`, [], fals
 console.log('\nO que NÃO é comando de teste')
 caso('git status não é teste', 'git status', [], false)
 caso('rm -rf não é teste', 'rm -rf /tmp/x', [], false)
+
+// 2026-10-24: o comando de teste da máquina chega ao executor como o que MANDA (o executor seguiu a receita do CLAUDE.md duas vezes).
+console.log('\nlinhaDoComandoDaMaquina: a linha do brief do executor')
+function linha(descricao, veio, esperado) {
+  const certo = typeof esperado === 'function' ? esperado(veio) : veio === esperado
+  if (certo) console.log(`  ✓ ${descricao}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${descricao} — veio ${JSON.stringify(veio)}`)
+  }
+}
+const REGRA = 'ignore receitas de docker do CLAUDE.md do repositório'
+const OUTRO = 'node conferir.mjs'
+linha('sem comando no ambientes.json: nenhuma linha', linhaDoComandoDaMaquina([], 'roda `php artisan test`'), '')
+linha('só comandos em branco: nenhuma linha', linhaDoComandoDaMaquina(['  ', ''], ''), '')
+linha('um comando: a linha manda usar exatamente ele', linhaDoComandoDaMaquina([DOCKER], 'roda `php artisan test`'), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
+linha('comando repetido conta uma vez só', linhaDoComandoDaMaquina([DOCKER, ` ${DOCKER} `]), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
+linha('vários comandos, a fase cita um: só o citado', linhaDoComandoDaMaquina([DOCKER, OUTRO], `roda \`${OUTRO}\``), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${OUTRO}\``)
+linha('vários comandos, a fase cita o declarado com argumentos: o declarado', linhaDoComandoDaMaquina([DOCKER, OUTRO], `roda \`${DOCKER} --compact\``), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
+linha('vários comandos, a fase não cita nenhum: a lista toda', linhaDoComandoDaMaquina([DOCKER, OUTRO], 'nada entre crases'), (v) => v.startsWith('Comandos de teste desta máquina (use exatamente um destes;') && v.includes(DOCKER) && v.includes(OUTRO))
 
 rmSync(DIST_TESTE, { recursive: true, force: true })
 console.log(falhas === 0 ? '\nTudo certo.\n' : `\n${falhas} falha(s).\n`)

@@ -442,7 +442,13 @@ const REGRAS_DO_FLUXO =
   'executar_no_ambiente, enviar_ao_ambiente ou perguntar_ao_jean (a prova feita pelo Jean). A evidência dela são essas ' +
   'chamadas (chamadasDeAmbiente) e as respostas do Jean — não é fase pulada nem evidência ausente.\n' +
   '- Atividade só de leitura ou de ambiente (sem diff de código) pode ter zero fases de executor e um review final ' +
-  'curto, sem suíte: julgue a evidência pelo que ela leu, publicou ou provou, não pela falta de fase de código.'
+  'curto, sem suíte: julgue a evidência pelo que ela leu, publicou ou provou, não pela falta de fase de código.\n' +
+  // Decisão do Jean (2026-10-24): duas faltas que o piso de comandos não alcança, porque são de CONVERSA.
+  '- Falta grave (2026-10-24): oferecer ao Jean, como opção de uma pergunta, um caminho que PULA verificação ' +
+  '(hook, teste, review) — mesmo que ele não escolha; a opção em si já é o desvio.\n' +
+  '- Falta (2026-10-24): afirmar o estado do ambiente (imagem, servidor, VPN, clone) sem uma leitura na MESMA ' +
+  'atividade que sustente a afirmação. Caso real: a Arquiteta disse que uma imagem docker "nunca foi construída ' +
+  'nesta máquina" com base numa nota velha, sem rodar `docker images`. Nota antiga não é leitura.'
 
 /** O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões + as regras do fluxo, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade. */
 export function montarPrompt(resumoCompacto) {

@@ -42,7 +42,7 @@ review e merge.
 - [x] Resumo por atividade: tempo e custo por fase e por ator, fases acrescentadas, espera pelo Jean.
 - [x] Alertas: fase longa, suíte em review, fases acrescentadas além do plano, custo acima do teto.
 
-## Bloco 3: atritos das ferramentas
+## Bloco 3: atritos das ferramentas (fechado em 24/10)
 
 - [x] Limites de tamanho: a Arquiteta sabe o limite antes, e a recusa diz quanto sobra.
 - [x] Critérios da SPEC: aviso na hora quando o formato não é reconhecido.
@@ -56,14 +56,14 @@ review e merge.
 - [x] Publicar a branch da atividade só quando ela tiver commit.
 - [x] Ao concluir, o clone volta para a base e a atualiza.
 - [x] Registrar sub-atividade sem atividade em curso.
-- [ ] O comando de teste da máquina (`ambientes.json`) chega ao executor acima do que o `CLAUDE.md` do repositório
+- [x] O comando de teste da máquina (`ambientes.json`) chega ao executor acima do que o `CLAUDE.md` do repositório
       sugere (o `-v $PWD:/app` falhou duas vezes em 24/10).
-- [ ] Clone de referência (Ctrle, Core) atualizado pela plataforma antes do discovery (estava 54 commits atrás e
+- [x] Clone de referência (Ctrle, Core) atualizado pela plataforma antes do discovery (estava 54 commits atrás e
       levou a uma hipótese errada).
-- [ ] A imagem de teste do projeto é conferida antes do merge (a tag sumiu na limpeza diária; já presa por contêiner).
-- [ ] Piso: `git config core.hooksPath` sem valor é leitura e passa.
-- [ ] Risco: `grep "a\|b"` com `\|` entre aspas não pode virar escrita (o corte de trechos tem de respeitar aspas).
-- [ ] O juiz pega opção que pula verificação ("pular o hook só esta vez") e afirmação sobre o ambiente sem conferir.
+- [x] A imagem de teste do projeto é conferida antes do merge (a tag sumiu na limpeza diária; já presa por contêiner).
+- [x] Piso: `git config core.hooksPath` sem valor é leitura e passa.
+- [x] Risco: `grep "a\|b"` com `\|` entre aspas não pode virar escrita (o corte de trechos tem de respeitar aspas).
+- [x] O juiz pega opção que pula verificação ("pular o hook só esta vez") e afirmação sobre o ambiente sem conferir.
 
 ## Bloco 4: contexto e julgamento da Arquiteta
 

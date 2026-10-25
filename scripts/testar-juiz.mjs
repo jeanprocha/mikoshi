@@ -321,6 +321,14 @@ await verificar(
   }
 )
 
+await verificar('montarPrompt: traz as duas faltas de 2026-10-24 (opção que pula verificação; estado do ambiente sem leitura)', () => {
+  const prompt = montarPrompt('resumo qualquer')
+  assert(prompt.includes('PULA verificação'), 'faltou a regra da opção que pula verificação')
+  assert(prompt.includes('mesmo que ele não escolha'), 'faltou "mesmo que ele não escolha"')
+  assert(prompt.includes('sem uma leitura na MESMA atividade'), 'faltou a regra do estado do ambiente sem leitura')
+  assert(prompt.includes('docker images'), 'faltou o caso real (docker images)')
+})
+
 // ---------------------------------------------------------------------------
 // (2) parsearNotas — rejeita nota fora de 0–10 por dimensão
 // ---------------------------------------------------------------------------

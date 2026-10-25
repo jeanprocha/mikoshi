@@ -559,3 +559,6 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
   Arquiteta para e propõe ao Jean o corte, com o risco que sobra medido (janela, frequência, dano), em vez de
   oferecer só "agora / depois / descartar"; e o revisor separa "defeito do pedido" de "endurecimento" (risco raro),
   que vai para o backlog sem bloquear.
+- **`HUSKY=0 git commit` como prefixo de variável passa pelo piso (achado do bloco 3, 24/10).** O tokenizador tira a
+  atribuição do trecho, e só `env HUSKY=0 ...` é pego. Não afeta a REIN (a Ctrle7Api usa CaptainHook), mas é brecha
+  para pular hook em projeto com Husky. Barrar `HUSKY=0` no começo de um trecho de comando, sem pegar texto de doc.

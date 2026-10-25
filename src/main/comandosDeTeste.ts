@@ -90,6 +90,28 @@ export function ehComandoDeTeste(comando: string, extras: readonly string[] = []
 }
 
 /**
+ * A linha do brief do executor que diz QUAL comando de teste vale nesta máquina (o do `ambientes.json`, já resolvido).
+ *
+ * Decisão do Jean (2026-10-24): duas vezes seguidas o executor da REIN ignorou o `docker run ...` que a fase trazia no campo
+ * `teste` e seguiu a receita genérica do `CLAUDE.md` do repositório (`-e HOME=/tmp -v "$PWD":/app`), que falha na VPS — a
+ * fase voltou "falhou" sem rodar teste nenhum. O comando da máquina precisa chegar como o que MANDA, não como sugestão.
+ *
+ * Com vários comandos no ambiente, vale o que o campo `teste` da fase cita entre crases (igual ao declarado, ou o declarado
+ * mais argumentos); sem citação, a lista toda. Sem comando declarado, `''` — e o brief fica como era.
+ */
+export function linhaDoComandoDaMaquina(comandos: readonly string[], testeDaFase = ''): string {
+  const declarados = [...new Set(comandos.map((c) => c.trim()).filter(Boolean))]
+  if (!declarados.length) return ''
+  const citados = [...testeDaFase.matchAll(/`([^`]+)`/g)].map((m) => normalizar(m[1]))
+  const dosCitados = declarados.filter((d) => citados.some((c) => c === normalizar(d) || c.startsWith(`${normalizar(d)} `)))
+  const usar = dosCitados.length ? dosCitados : declarados
+  const regra = 'ignore receitas de docker do CLAUDE.md do repositório'
+  return usar.length === 1
+    ? `Comando de teste desta máquina (use exatamente este; ${regra}): \`${usar[0]}\``
+    : `Comandos de teste desta máquina (use exatamente um destes; ${regra}): ${usar.map((c) => `\`${c}\``).join(' ou ')}`
+}
+
+/**
  * O comando declarado, mais argumentos simples no fim, quando o declarado TERMINA num corredor comum — o
  * `docker run … ctrle7-php85-test:latest php artisan test` da Ctrle7Api aceita `--filter=X`, `--compact` ou um
  * arquivo de teste, porque o que vem depois vai para o `php artisan test`, não para o `docker`. Sem isto o

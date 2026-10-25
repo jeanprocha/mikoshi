@@ -28,7 +28,8 @@ import { lerAmbientes } from './ambientes'
 import { derrubarPreview, lerConfigPreview, subirPreview, varrerPreviews } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
-import { ehComandoDeTeste } from './comandosDeTeste'
+import { ehComandoDeTeste, linhaDoComandoDaMaquina } from './comandosDeTeste'
+import { dockerfilesParaImagem, imagensDockerDoTexto, imagensFaltando } from './dockerImagens'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
@@ -650,6 +651,11 @@ export type OpcoesArquiteta = {
   home: string
   /** `~/mikoshi-ponte` — onde estão a ponte do executor e o envelope compilado. */
   base: string
+  /**
+   * O docker desta máquina conhece a imagem? Só o teste troca (o padrão é `docker image inspect`): a checagem das imagens
+   * do hook antes do merge não pode depender de docker instalado na máquina de quem roda a suíte.
+   */
+  imagemDockerExiste?: (imagem: string) => boolean
   projeto: ProjetoDaArquiteta
   /**
    * O contrato do executor — a metade do `/home/jean/metodologia.md` mais o
@@ -1638,12 +1644,13 @@ export async function verificarProducaoAoConcluir(
  * precisam ser SEQUENCIAIS entre si — duas mexendo no mesmo `.git` ao mesmo
  * tempo é a corrida que esta etapa existe para evitar, não para criar.
  */
-function git(pasta: string, args: string[], extra: { env?: Record<string, string>; entrada?: string } = {}): { ok: boolean; saida: string } {
+function git(pasta: string, args: string[], extra: { env?: Record<string, string>; entrada?: string; timeoutMs?: number } = {}): { ok: boolean; saida: string } {
   try {
     const saida = execFileSync('git', args, {
       cwd: pasta,
       encoding: 'utf8',
       maxBuffer: 8 * 1024 * 1024,
+      ...(extra.timeoutMs ? { timeout: extra.timeoutMs } : {}),
       ...(extra.env ? { env: { ...process.env, ...extra.env } } : {}),
       ...(extra.entrada !== undefined ? { input: extra.entrada } : {})
     })
@@ -3305,10 +3312,84 @@ function devolverClonesABase(opts: OpcoesArquiteta, a: Atividade): string[] {
     }
     git(pasta, ['fetch', '-q', 'origin', base])
     const troca = git(pasta, ['checkout', '-q', base])
-    const anda = troca.ok ? git(pasta, ['merge', '-q', '--ff-only', `origin/${base}`]) : troca
+    const anda = troca.ok ? avancarParaOrigin(pasta, base) : troca
     linhas.push(anda.ok ? `- ${nome}: de volta à \`${base}\`, atualizada` : `- ${nome}: não voltou à \`${base}\` — ${anda.saida.split('\n')[0] || 'erro do git'}`)
   }
   return linhas
+}
+
+/** O passo comum de quem atualiza um clone: fast-forward da branch atual até `origin/<base>` — nunca `pull`, nunca `reset`. */
+function avancarParaOrigin(pasta: string, base: string): { ok: boolean; saida: string } {
+  return git(pasta, ['merge', '-q', '--ff-only', `origin/${base}`])
+}
+
+/**
+ * Decisão do Jean (2026-10-24): ao iniciar ou assumir uma atividade, ANTES do discovery, a plataforma traz a base do remoto
+ * para TODOS os clones do projeto. O caso real: o clone do Ctrle (repositório só leitura, em que nenhuma atividade conclui e
+ * por isso nada o atualizava) estava 54 commits atrás na VPS; a Arquiteta leu código velho e chegou a uma hipótese errada.
+ *
+ * Só toca no clone limpo e já na branch base, e só por fast-forward (`fetch` + `merge --ff-only`). Clone sujo, em outra
+ * branch ou que não avança vira AVISO — a leitura pode estar velha e ela precisa saber. Falha de rede também: não bloqueia
+ * a atividade. Pasta que não é repositório, ou sem `origin`, é ignorada em silêncio (nada a atualizar, nada a avisar).
+ */
+export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): string[] {
+  const alvos = ehMultiRepo(opts.projeto)
+    ? (opts.projeto.repositorios ?? []).map((repo) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo), multi: true }))
+    : [{ nome: 'projeto', pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a), multi: false }]
+  const linhas: string[] = []
+  for (const { nome, pasta, base, multi } of alvos) {
+    if (!git(pasta, ['rev-parse', '--is-inside-work-tree']).ok || !git(pasta, ['remote', 'get-url', 'origin']).ok) continue
+    if (!base) {
+      // Uma pasta só sem ambiente não declara base: nada a avisar. Num projeto com vários, o clone sem base é um buraco na leitura.
+      if (multi) linhas.push(`⚠ ${nome}: não sei qual é a branch base dele (nem no ambientes.json, nem na ficha), não atualizei; a leitura pode estar velha`)
+      continue
+    }
+    const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    if (!atual.ok || atual.saida !== base) {
+      linhas.push(`⚠ ${nome}: está na branch \`${atual.ok ? atual.saida : '?'}\` (a base é \`${base}\`), não atualizei; a leitura pode estar velha`)
+      continue
+    }
+    const sujo = git(pasta, ['status', '--porcelain'])
+    if (!sujo.ok) {
+      linhas.push(`⚠ ${nome}: não consegui ler o estado da árvore, não atualizei; a leitura pode estar velha`)
+      continue
+    }
+    const mudados = sujo.saida.split('\n').filter((l) => l.trim()).length
+    if (mudados) {
+      linhas.push(`⚠ ${nome}: ${mudados} ${mudados === 1 ? 'arquivo modificado' : 'arquivos modificados'}, não atualizei; a leitura pode estar velha`)
+      continue
+    }
+    // Sem prompt de senha e sem ficar pendurado: rede ruim vira aviso em um minuto, não uma atividade parada.
+    const busca = git(pasta, ['fetch', '-q', 'origin'], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+    if (!busca.ok) {
+      linhas.push(`⚠ ${nome}: não consegui buscar o remoto (${busca.saida.split('\n')[0] || 'sem resposta'}), não atualizei; a leitura pode estar velha`)
+      continue
+    }
+    const faltam = git(pasta, ['rev-list', '--count', `HEAD..origin/${base}`])
+    if (!faltam.ok) {
+      linhas.push(`⚠ ${nome}: \`origin/${base}\` não existe no remoto, não atualizei; a leitura pode estar velha`)
+      continue
+    }
+    const n = Number(faltam.saida)
+    if (!n) continue
+    const anda = avancarParaOrigin(pasta, base)
+    if (!anda.ok) {
+      linhas.push(`⚠ ${nome}: a \`${base}\` local não dá fast-forward com \`origin/${base}\` (${anda.saida.split('\n')[0] || 'erro do git'}), não atualizei; a leitura pode estar velha`)
+      continue
+    }
+    const sha = git(pasta, ['rev-parse', '--short', 'HEAD'])
+    linhas.push(`${nome}: ${n} ${n === 1 ? 'commit trazido' : 'commits trazidos'}, agora em ${sha.ok ? sha.saida : '?'}`)
+  }
+  return linhas
+}
+
+/** O bloco que `iniciar_atividade` e `assumir_atividade` acrescentam ao resultado: vazio quando todos os clones já estavam em dia. */
+function blocoDosClonesAtualizados(opts: OpcoesArquiteta, a: Atividade | undefined): string {
+  if (!a) return ''
+  const linhas = atualizarClonesDoProjeto(opts, a)
+  if (!linhas.length) return ''
+  opts.emitir({ event: 'clones-atualizados', linhas })
+  return `\n\n**Clones do projeto, atualizados antes do discovery:**\n${linhas.map((l) => `- ${l}`).join('\n')}`
 }
 
 // ------------------------------------------------------------------ merge na base com o ok do Jean
@@ -3378,6 +3459,74 @@ function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: A
     }
   }
   return { ok: true, alvos, fora }
+}
+
+/** O docker desta máquina conhece a imagem? (`docker image inspect`; sem docker, ou sem daemon, é "não".) */
+function imagemDockerExiste(imagem: string): boolean {
+  try {
+    execFileSync('docker', ['image', 'inspect', imagem], { stdio: 'ignore', timeout: 30_000 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** O texto dos hooks do repositório: `captainhook.json`, `.husky/*` e os hooks do git (sem os `.sample`). */
+function textosDosHooks(pasta: string): string[] {
+  const arquivos: string[] = [join(pasta, 'captainhook.json')]
+  const lista = (dir: string, sufixosFora: string[] = []): void => {
+    try {
+      for (const n of readdirSync(dir)) if (!sufixosFora.some((s) => n.endsWith(s))) arquivos.push(join(dir, n))
+    } catch {
+      /* a pasta não existe: sem hooks ali */
+    }
+  }
+  lista(join(pasta, '.husky'))
+  // Onde o git guarda os hooks DESTE clone (vale também com `core.hooksPath` e com worktree).
+  const hooks = git(pasta, ['rev-parse', '--git-path', 'hooks'])
+  lista(hooks.ok && hooks.saida ? resolve(pasta, hooks.saida) : join(pasta, '.git', 'hooks'), ['.sample'])
+  const textos: string[] = []
+  for (const arq of arquivos) {
+    try {
+      if (statSync(arq).isFile() && statSync(arq).size < 256 * 1024) textos.push(readFileSync(arq, 'utf8'))
+    } catch {
+      /* sem o arquivo, ou ilegível: não tem imagem para conferir ali */
+    }
+  }
+  return textos
+}
+
+/**
+ * Decisão do Jean (2026-10-24): antes de fazer o merge, confere as imagens docker que o repositório precisa. O hook de
+ * pre-push da Ctrle7Api (CaptainHook) roda dentro de `ctrle7-php85-test-git:latest`, e a limpeza diária do docker tinha apagado
+ * a tag: o merge falhou DEPOIS do ok do Jean, com um erro de hook difícil de ler. Aqui a falta vira uma mensagem que diz o que
+ * reconstruir. Olha as imagens do comando de teste do `ambientes.json` e as dos hooks. `null` quando nenhuma falta.
+ */
+function imagensQueFaltamParaOMerge(opts: OpcoesArquiteta, atividades: AtividadeService, alvos: readonly AlvoDoMerge[]): string | null {
+  const existe = opts.imagemDockerExiste ?? imagemDockerExiste
+  const dockerfiles = (() => {
+    try {
+      return readdirSync(opts.base)
+    } catch {
+      return []
+    }
+  })()
+  const linhas: string[] = []
+  for (const m of alvos) {
+    const dosHooks = textosDosHooks(m.pasta).flatMap(imagensDockerDoTexto)
+    const doTeste = comandosDeTesteDaAtividade(opts, atividades, m.pasta).flatMap(imagensDockerDoTexto)
+    const porImagem = new Map<string, string>()
+    for (const i of doTeste) porImagem.set(i, `o teste de ${m.nome}`)
+    for (const i of dosHooks) porImagem.set(i, `o hook de ${m.nome}`)
+    for (const imagem of imagensFaltando([...porImagem.keys()], existe)) {
+      const receita = dockerfilesParaImagem(imagem, dockerfiles)
+      const reconstruir = receita.length
+        ? `Reconstrua com ${receita.map((d) => `~/mikoshi-ponte/${d}`).join(' ou ')}`
+        : 'Reconstrua a imagem (não achei um Dockerfile em ~/mikoshi-ponte)'
+      linhas.push(`A imagem \`${imagem}\` não existe nesta máquina (${porImagem.get(imagem)} precisa dela). ${reconstruir} e repita o merge.`)
+    }
+  }
+  return linhas.length ? `nada foi mergeado. ${linhas.join(' ')}` : null
 }
 
 /**
@@ -3506,6 +3655,11 @@ async function mergeComOkDoJean(
     return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** nada a mergear.${notaFora}`, porque)
   }
 
+  // Decisão do Jean (2026-10-24): a imagem que falta é achada ANTES do cartão — ele não aprova o merge para vê-lo falhar
+  // e aprovar de novo. Há uma segunda conferência logo antes do push (a imagem pode sumir enquanto ele lê o cartão).
+  const faltaImagemAntes = imagensQueFaltamParaOMerge(opts, atividades, plano.alvos)
+  if (faltaImagemAntes) return { ok: false, mensagem: `${faltaImagemAntes} A atividade continua aberta.` }
+
   const lista = plano.alvos
     .map((m) => `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}`)
     .join('\n')
@@ -3540,6 +3694,9 @@ async function mergeComOkDoJean(
       mensagem: `O Jean NÃO autorizou o merge. O que ele respondeu:\n\n${resposta.texto}\n\nA atividade continua aberta e as branches já estão publicadas. Faça o que ele pediu e chame concluir_atividade de novo; se ele pediu para não mergear agora, conclua com "sem_producao_motivo" dizendo isso.`
     }
   }
+  // Segunda barreira (barata): o hook de pre-push roda no `git push` do merge, e a imagem pode ter sumido enquanto o Jean lia o cartão.
+  const faltaImagem = imagensQueFaltamParaOMerge(opts, atividades, plano.alvos)
+  if (faltaImagem) return { ok: false, mensagem: `${faltaImagem} A atividade continua aberta.` }
   const merge = fazerMerge(plano.alvos)
   if (!merge.ok) return merge
   atividades.gravarMerges(merge.feitos)
@@ -4235,6 +4392,8 @@ export function criarFerramentasArquiteta(
           mensagem += gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] })
             ? `\n\nTipo ${tipo}, porte ${porte}: SPEC e plano vão num ok só (definir_fases com spec_trivial: true e aprovar_plano). Fase de teste no fim, no tamanho do tipo.`
             : `\n\nTipo ${tipo}, porte ${porte}: fluxo completo — aprovar_spec, depois definir_fases (com escopo_de_teste) e aprovar_plano.`
+          // Decisão do Jean (2026-10-24): os clones do projeto sobem para a base do remoto ANTES do discovery (ver `atualizarClonesDoProjeto`).
+          mensagem += blocoDosClonesAtualizados(opts, r.atividade)
           // G.25 §13 (rodada 4g, item 6) — projeto SEM `branchBase` (o
           // laboratório, ou um ambiente sem a base declarada): não passa
           // pela trava de árvore suja que `aprovar_plano`/`criarBranchDaAtividade`
@@ -4592,7 +4751,9 @@ export function criarFerramentasArquiteta(
         async ({ slug, tipo, porte }) => {
           const r = atividades.assumir(slug)
           if (r.ok) atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
-          return r.ok ? texto(`${r.mensagem}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}`) : erro(r.mensagem)
+          // Mesma regra de iniciar_atividade: o discovery de uma atividade assumida também lê clones em dia.
+          const clones = r.ok ? blocoDosClonesAtualizados(opts, atividades.obterAtiva() ?? undefined) : ''
+          return r.ok ? texto(`${r.mensagem}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}${clones}`) : erro(r.mensagem)
         }
       ),
 
@@ -4998,10 +5159,16 @@ export function criarFerramentasArquiteta(
             ? '\n\nEsta fase é SÓ DE COMENTÁRIO: altere apenas linhas de comentário (`//`, `/* */`, `*`, `#`) — nenhum código, nenhuma linha em branco de lógica, nenhum import. A plataforma confere o diff ao fechar a fase; qualquer linha que não seja comentário faz a fase falhar. Se corrigir o comentário exigir mudar o código, pare e relate, sem mudar.'
             : ''
           const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.${avisoSoComentario}${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}`
+          // Decisão do Jean (2026-10-24): o comando de teste desta máquina (o do ambientes.json, já resolvido) vai no brief
+          // como o que MANDA. Duas vezes o executor seguiu a receita de docker do CLAUDE.md do repositório, que falha na
+          // VPS, e a fase voltou "falhou" sem rodar teste. Só a instrução enviada ao executor ganha a linha: a gravada na
+          // fase (`marcarFaseEmCurso`) continua a que a Arquiteta escreveu. Sem comando no ambientes.json, nada a dizer.
+          const linhaDoComando = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades, pastaDaFase), check.fase.teste)
+          const pedidoDoExecutor = linhaDoComando ? `${instrucaoFinal.trimEnd()}\n\n${linhaDoComando}` : instrucaoFinal
           try {
             const r = await rodarExecutor(
               opts,
-              instrucaoFinal,
+              pedidoDoExecutor,
               systemPrompt,
               modeloEfetivo,
               sessaoAnterior,

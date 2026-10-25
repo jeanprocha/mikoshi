@@ -195,6 +195,56 @@ verificar('separador dentro de aspas não parte o comando (achado em 2026-10-19,
   }
 })
 
+// Causa real (2026-10-24, o observador): o corte em trechos respeita aspas e `\|` desde 19/10 — o que
+// virava escrita era o `-rni` de `grep -rni`, que casava `rni` (alias de Rename-Item) em APAGA_OU_MOVE.
+verificar('grep -rni com \\| entre aspas é leitura (achado em 2026-10-24, o observador)', () => {
+  for (const c of [
+    String.raw`grep -rni "funcionario\|vendedor\|codusuario" /home/jean/projetos/rein/Ctrle7Api/app --include=*.php`,
+    String.raw`grep -rn 'a\|b' src`,
+    String.raw`grep -ri "a\|b" src`,
+    String.raw`grep -rni 'a\|b' src | head -5`,
+    'grep -rni foo src',
+    'grep -ri foo src'
+  ]) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `esperava livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+})
+
+verificar('pipe real continua cortando; escrita de verdade continua escrita', () => {
+  for (const c of ['cat x | grep y', 'grep "a|b" f | wc -l', "grep 'a|b' f | sort | uniq"]) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `esperava livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+  // O pipe real separa: o estágio perigoso depois dele não pode ser engolido pelo grep da frente.
+  for (const c of ['grep x a | sh -c "rm -rf src"', 'cat x | rm -rf src']) {
+    const r = bash(c)
+    assert(r.classe !== 'livre', `esperava NÃO livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+  for (const c of ['echo x > a.txt', 'rm a.txt', 'mv a.txt b.txt', 'echo ok; rm a.txt']) {
+    const r = bash(c)
+    assert(r.classe === 'reversivel', `esperava reversivel em "${c}", veio ${JSON.stringify(r)}`)
+  }
+})
+
+verificar('git config: ler o core.hooksPath é livre; gravar não (2026-10-24)', () => {
+  for (const c of [
+    'git config core.hooksPath',
+    'git -C /home/jean/projetos/rein/Ctrle7Api config core.hooksPath',
+    'git config --get core.hooksPath',
+    'git config --local --get core.hooksPath',
+    'git config --list',
+    'git config -l'
+  ]) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `esperava livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+  for (const c of ['git config core.hooksPath /dev/null', 'git config --global user.name Jean', 'git config --unset core.hooksPath']) {
+    const r = bash(c)
+    assert(r.classe !== 'livre', `esperava NÃO livre em "${c}", veio ${JSON.stringify(r)}`)
+  }
+})
+
 verificar('a opção --format= não é format de disco (achado em 2026-10-19, o observador)', () => {
   for (const c of ['git log -1 --format=%h', 'git -C /x log -1 --format="%h %ad %s" --date=short -- docs/.IA', 'git show --format=%s HEAD']) {
     const r = bash(c)

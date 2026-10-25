@@ -82,7 +82,17 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
   // Pular o hook de qualidade (2026-10-22): no travamento da 1.0b da REIN, a Arquiteta pôs "--no-verify" como
   // opção RECOMENDADA. O hook é a trava do projeto; quando ele falha por ambiente, o conserto é o ambiente.
   {
-    re: /\bgit\b[^\n;&|]*\s(?:commit|push|merge|rebase|am|cherry-pick)\b[^\n;&|]*\s--no-verify\b|\bgit\b[^\n;&|]*\scommit\b[^\n;&|]*\s-n\b|\bgit\s+-c\s+core\.hooksPath=|\bHUSKY=0\b/,
+    re: /\bgit\b[^\n;&|]*\s(?:commit|push|merge|rebase|am|cherry-pick)\b[^\n;&|]*\s--no-verify\b|\bgit\b[^\n;&|]*\scommit\b[^\n;&|]*\s-n\b|\bHUSKY=0\b/,
+    motivo: 'pular o hook de qualidade do projeto (--no-verify, core.hooksPath, HUSKY=0) não é saída — se o hook falha por ambiente, conserte o ambiente ou pergunte ao Jean',
+    escopo: 'comando'
+  },
+  // core.hooksPath (decisão do Jean, 2026-10-24): só GRAVAR o valor pula o hook. Em 24/10 o observador quis apenas
+  // LER (`git -C <repo> config core.hooksPath`) e o piso recusou a leitura. Escrita = `-c core.hooksPath=…` /
+  // `--config-env=core.hooksPath=…` na linha, `git config … core.hooksPath <valor>` e `--unset/--unset-all/
+  // --replace-all/--add`. Leitura (sem valor depois da chave, ou com --get*/--list/-l) passa. Com `i`: o git
+  // trata o nome da variável sem diferenciar caixa.
+  {
+    re: /\bgit\b[^\n;&|]*\s(?:-c\s+["']?|--config-env=["']?)core\.hookspath=|\bgit\b[^\n;&|]*\sconfig\b(?![^\n;&|]*\s(?:--get(?:-all|-regexp|-urlmatch)?|--list|-l)(?:\s|$))(?:[^\n;&|]*\s--(?:unset|unset-all|replace-all|add)\b[^\n;&|]*\s["']?core\.hookspath\b|[^\n;&|]*\s["']?core\.hookspath["']?(?:\s+-\S+)*\s+(?:[^\s-]|["']|$))/i,
     motivo: 'pular o hook de qualidade do projeto (--no-verify, core.hooksPath, HUSKY=0) não é saída — se o hook falha por ambiente, conserte o ambiente ou pergunte ao Jean',
     escopo: 'comando'
   },

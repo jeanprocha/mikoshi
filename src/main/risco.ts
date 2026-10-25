@@ -267,7 +267,7 @@ const CMDLETS_LEITURA =
  * Qualquer argumento serve: o pior que `check-ignore` faz é imprimir "sim".
  */
 const GIT_LEITURA =
-  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|check-ignore|tag\s*$|config\s+--get|count-objects|merge-base|rev-list)\b/
+  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|check-ignore|tag\s*$|config\s+(?:--(?:local|global|system|worktree)\s+)*(?:--get\b|--list\b|-l\b|[A-Za-z][\w.-]*\s*$)|count-objects|merge-base|rev-list)\b/
 
 /**
  * Abrir um endereço no navegador — `start "https://..."` ou
@@ -474,8 +474,13 @@ function psComOpcaoDeAmbiente(comando: string): boolean {
 }
 
 /** Apagar/mover arquivos: reversível SE conseguirmos identificar os alvos. */
+// O `(?<![\w-])` é o que impede uma OPÇÃO de virar comando (2026-10-24, o observador): em
+// `grep -rni "a\|b" <pasta>` o `-rni` casava `\brni\b` (alias de Rename-Item), e o `-ri` de
+// `grep -ri` casava `ri` (alias de Remove-Item) — a leitura saía como "apaga, move ou sobrescreve".
+// Comando de verdade não vem colado a um hífen simples; o `--rm` do `docker run --rm` (hífen duplo)
+// segue casando como antes, para não mudar a classe dos comandos de docker já decididos.
 const APAGA_OU_MOVE =
-  /\b(?:rm|del|erase|unlink|Remove-Item|ri|rd|rmdir|mv|move|Move-Item|mi|Rename-Item|rni)\b/i
+  /(?<!\w)(?<!(?<!-)-)(?:rm|del|erase|unlink|Remove-Item|ri|rd|rmdir|mv|move|Move-Item|mi|Rename-Item|rni)\b/i
 
 /**
  * Alvos perigosos demais para tratar como reversível.
