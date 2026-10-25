@@ -376,6 +376,47 @@ export function resumirConsole(mensagens: readonly MensagemDeConsole[], segredos
   return { texto: linhas.join('\n') + (linhas.length ? '\n' : ''), erros, avisos }
 }
 
+// ------------------------------------------------------------------------------------------------ CAPTCHA
+
+/** O que o filho leu da página para saber se ela tem CAPTCHA: `src` de iframes e scripts, e quais globais existem. */
+export type SinaisDeCaptcha = { srcs: readonly string[]; globais: readonly string[] }
+
+/**
+ * Quais CAPTCHAs a página TEM (não só qual desafio está na tela). 25/10, primeira prova da REIN: o login do Ctrl-e tem um
+ * reCAPTCHA v2 INVISÍVEL amarrado ao botão; o desafio nunca aparece (o iframe `bframe` só nasce quando o Google pede), então
+ * olhar só o desafio visível dizia "login" genérico e a Arquiteta concluiu "não é captcha". O sinal confiável é a presença do
+ * widget: iframe ou script dos hosts conhecidos, ou o objeto global que o script define. Só detecta; nunca age sobre ele.
+ */
+export function classificarCaptcha(sinais: SinaisDeCaptcha): string[] {
+  const srcs = sinais.srcs.map((s) => String(s))
+  const tem = (re: RegExp): boolean => srcs.some((s) => re.test(s))
+  const nomes: string[] = []
+  if (tem(/recaptcha/i) || sinais.globais.includes('grecaptcha')) {
+    // v3 não tem caixa: o script é carregado com `render=<chave>` (v2 usa `render=explicit` ou nada). Ela também cria um iframe
+    // `size=invisible`, por isso o v3 é decidido primeiro.
+    const v3 = srcs.some((s) => /recaptcha\/(?:api|enterprise)\.js\?[^#]*\brender=(?!explicit\b)[^&#]+/i.test(s))
+    nomes.push(v3 ? 'reCAPTCHA v3' : tem(/[?&]size=invisible/i) ? 'reCAPTCHA invisível' : 'reCAPTCHA')
+  }
+  if (tem(/hcaptcha/i) || sinais.globais.includes('hcaptcha')) nomes.push('hCaptcha')
+  if (tem(/challenges\.cloudflare\.com/i) || sinais.globais.includes('turnstile')) nomes.push('Cloudflare Turnstile')
+  return nomes
+}
+
+/**
+ * O detalhe do bloqueio `captcha`, como a Arquiteta lê. Ela deve sair daqui sabendo que repetir a chamada não adianta e a quem
+ * pedir: já houve "tentar mais uma vez" por falta de uma frase que dissesse isso.
+ */
+export function detalheDeCaptchaNoLogin(qual: readonly string[], fotos: readonly string[] = []): string {
+  const nome = qual.length ? qual.join(' e ') : 'verificação anti-robô'
+  return (
+    `o formulário de login tem um CAPTCHA (${nome}), uma verificação anti-robô que num navegador sem janela não completa: o envio do formulário nunca acontece e a sessão não abre. ` +
+    `Não é erro de usuário, de senha nem de passo, e tentar de novo dá o mesmo resultado — não repita a chamada. ` +
+    `Esta ferramenta não tenta contornar o desafio (não disfarça o navegador, não abre janela, não espera nem resolve). ` +
+    `A saída é pedir à equipe do sistema um usuário ou IP de teste sem o desafio` +
+    (fotos.length ? ` (fotos: ${fotos.join(', ')})` : '')
+  )
+}
+
 // ------------------------------------------------------------------------------------------------ resultado e resumo
 
 export type ResultadoDePasso = {

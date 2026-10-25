@@ -14,8 +14,10 @@
  *  - sai texto sem passar pela máscara de `navegador.bundle.mjs` (a mesma que o teste exercita): cabeçalho, cookie, token, a
  *    senha e o usuário do login;
  *  - o navegador vai para fora da lista de hosts: navegação de página para host não declarado é ABORTADA (`context.route`);
- *  - CAPTCHA é contornado. Se o login pedir verificação anti-robô, o resultado diz `bloqueio: captcha` e para — quem libera
- *    é a Rein/o Jean (usuário ou IP de teste sem o desafio), nunca esta ferramenta.
+ *  - CAPTCHA nunca é contornado. Se a página de login TEM verificação anti-robô (reCAPTCHA v2/v3, hCaptcha, Turnstile — visível
+ *    ou invisível) e o login não entra, o resultado diz `bloqueio: captcha` e para — quem libera é a equipe do sistema (usuário
+ *    ou IP de teste sem o desafio), nunca esta ferramenta. Só detecta e relata: sem trocar user agent, sem janela, sem esconder
+ *    `navigator.webdriver`, sem esperar nem automatizar o desafio.
  *
  * Playwright vem de `~/mikoshi-ponte/node_modules` (a ponte já o instala). Ver `package.json` da ponte.
  */
@@ -26,6 +28,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   chavesDeSegredo,
+  classificarCaptcha,
+  detalheDeCaptchaNoLogin,
   hostPermitido,
   interpretarAlvo,
   lerSegredosEnv,
@@ -110,9 +114,11 @@ async function rodarOsPassos(ctx, lista) {
     }
     try {
       if (passo.acao !== 'abrir') await exigirHostPermitido(ctx)
+      await ctx.antesDoPasso?.(item)
       const extra = await executarPasso(ctx, passo)
       await exigirHostPermitido(ctx)
       ctx.registrar(indice, { estado: 'ok', ...extra, ms: Date.now() - inicio })
+      await ctx.depoisDoPasso?.(item)
     } catch (e) {
       if (ctx.encerrado) {
         ctx.registrar(indice, { estado: 'falhou', detalhe: 'o teto de tempo da chamada acabou no meio deste passo', ms: Date.now() - inicio })
@@ -268,6 +274,29 @@ function comValores(passo, valores) {
   return novo
 }
 
+/**
+ * Quais CAPTCHAs a página (e os iframes dela) TEM, visíveis ou não: iframe/script dos hosts conhecidos ou o global que o script
+ * define. Nunca lança e nunca demora: durante uma navegação a leitura pode falhar, e aí a resposta é "nenhum" (quem chama junta o
+ * que já viu antes). A classificação é de `navegador.ts` (testada sem navegador).
+ */
+async function captchasDaPagina(pagina) {
+  if (!pagina || pagina.isClosed()) return []
+  try {
+    const ler = async () => {
+      const sinais = await pagina.evaluate(() => ({
+        srcs: [...document.querySelectorAll('iframe[src], script[src]')].map((e) => e.getAttribute('src') ?? ''),
+        globais: ['grecaptcha', 'hcaptcha', 'turnstile'].filter((n) => typeof window[n] !== 'undefined')
+      }))
+      // iframes de outra origem também aparecem aqui, pelo endereço em que de fato carregaram.
+      for (const f of pagina.frames()) if (f !== pagina.mainFrame()) sinais.srcs.push(f.url())
+      return classificarCaptcha(sinais)
+    }
+    return await Promise.race([ler(), dormir(3000).then(() => [])])
+  } catch {
+    return []
+  }
+}
+
 /** O desafio anti-robô está NA TELA (visível)? O reCAPTCHA invisível tem o iframe do desafio escondido até pedir. */
 async function desafioAntiRoboVisivel(pagina) {
   try {
@@ -296,6 +325,13 @@ export async function executarTela(entrada, { playwright } = {}) {
     proximaFoto: 1,
     bloqueadas: [],
     segredos: [],
+    // 25/10, primeira prova da REIN: o que a página de LOGIN tinha de CAPTCHA, visto durante os passos do login (antes do clique
+    // de envio é o momento certo: depois dele a ficha já pode ter seguido para outro endereço). `fotosDoLogin`: as fotos tiradas
+    // logo depois do envio, para a prova mostrar a tela do login e não só o fim.
+    captchaNoLogin: new Set(),
+    fotosDoLogin: [],
+    antesDoPasso: undefined,
+    depoisDoPasso: undefined,
     bloqueio: undefined,
     encerrado: false,
     restante: () => Math.max(0, entrada.tetoMs - (Date.now() - inicio)),
@@ -462,11 +498,36 @@ export async function executarTela(entrada, { playwright } = {}) {
       // Login primeiro, e só depois os passos da Arquiteta.
       const doLogin = fila.filter((f) => f.fase === 'login').map((f) => ({ ...f, passo: comValores(f.passo, valores) }))
       if (doLogin.length) {
-        if (!(await rodarOsPassos(ctx, doLogin))) {
+        const vistoNoLogin = async () => {
+          for (const nome of await captchasDaPagina(ctx.atual())) ctx.captchaNoLogin.add(nome)
+        }
+        // O envio é o ÚLTIMO clique/tecla do login. Antes dele (e logo depois de abrir) anota o CAPTCHA da página; logo depois
+        // dele, se há CAPTCHA, tira a foto — antes de o passo seguinte da ficha levar a outro endereço.
+        const envio = doLogin.filter((f) => f.passo.acao === 'clicar' || f.passo.acao === 'teclar').at(-1)
+        ctx.antesDoPasso = async (item) => {
+          if (item.passo.acao === 'clicar' || item.passo.acao === 'teclar') await vistoNoLogin()
+        }
+        ctx.depoisDoPasso = async (item) => {
+          if (item.passo.acao === 'abrir') await vistoNoLogin()
+          if (item === envio && (ctx.captchaNoLogin.size > 0 || (await desafioAntiRoboVisivel(ctx.atual())))) {
+            try {
+              ctx.fotosDoLogin.push(await tirarFoto(ctx, 'login-apos-envio'))
+            } catch {
+              // sem foto: o resto da prova segue
+            }
+          }
+        }
+        const loginRodou = await rodarOsPassos(ctx, doLogin)
+        ctx.antesDoPasso = undefined
+        ctx.depoisDoPasso = undefined
+        if (!loginRodou) {
+          // Um passo do login falhou. Só vira `captcha` se o desafio está NA TELA agora (o caso do `bframe` aberto); a falha de
+          // um passo por outro motivo (campo que não existe) continua sendo a falha do passo, mesmo que a página tenha CAPTCHA.
           if (ctx.bloqueio === undefined && (await desafioAntiRoboVisivel(ctx.atual()))) {
+            await vistoNoLogin()
             ctx.bloqueio = 'captcha'
             const falho = resultados.find((r) => r.estado === 'falhou')
-            if (falho) falho.detalhe = `${falho.detalhe ?? ''} — o login pediu verificação anti-robô (CAPTCHA); esta ferramenta não contorna isso`.trim()
+            if (falho) falho.detalhe = `${falho.detalhe ?? ''} — ${detalheDeCaptchaNoLogin([...ctx.captchaNoLogin], ctx.fotosDoLogin)}`.trim()
           }
           return 'parou'
         }
@@ -504,7 +565,11 @@ export async function executarTela(entrada, { playwright } = {}) {
         }
         if (!entrou) {
           const pg = ctx.atual()
-          const captcha = await desafioAntiRoboVisivel(pg)
+          // O login falhou. Tem CAPTCHA se a página de login tinha (visto durante os passos) ou se o desafio está na tela agora;
+          // o invisível nunca aparece na tela, e é justamente o caso que antes saía como `login` genérico.
+          const visivelAgora = await desafioAntiRoboVisivel(pg)
+          if (visivelAgora) await vistoNoLogin()
+          const captcha = visivelAgora || ctx.captchaNoLogin.size > 0
           let trecho = ''
           try {
             trecho = mascararTexto(String(await textoDe(pg, undefined)).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 240)
@@ -522,7 +587,7 @@ export async function executarTela(entrada, { playwright } = {}) {
             estado: 'falhou',
             ms: Date.now() - inicioConferencia,
             detalhe: captcha
-              ? `o login pediu verificação anti-robô (CAPTCHA); esta ferramenta não contorna isso — o Jean/Rein precisa liberar um usuário ou IP de teste sem o desafio${foto ? ` (foto: ${foto})` : ''}`
+              ? `${detalheDeCaptchaNoLogin([...ctx.captchaNoLogin], [...ctx.fotosDoLogin, ...(foto ? [foto] : [])])}. Na tela no fim: ${JSON.stringify(trecho)}`
               : `depois do login não apareceu o esperado (${q.texto ? `texto ${JSON.stringify(q.texto)}` : ''}${q.texto && q.urlContem ? ' e ' : ''}${q.urlContem ? `URL contendo ${JSON.stringify(q.urlContem)}` : ''}). Na tela: ${JSON.stringify(trecho)}${/captcha|rob[oô]|recaptcha/i.test(trecho) ? ' — parece verificação anti-robô, que esta ferramenta não contorna' : ''}${foto ? ` (foto: ${foto})` : ''}`
           })
           return 'parou'

@@ -122,6 +122,19 @@ if (!NA_VPS) {
   const resFalha = N.montarResumo({ ...base, ok: false, bloqueio: 'captcha', passos: [{ fase: 'login', n: 2, acao: 'clicar', descricao: 'clicar em "Entrar"', estado: 'falhou', detalhe: 'CAPTCHA', ms: 1 }, { fase: 'prova', n: 1, acao: 'ler', descricao: 'ler a tela', estado: 'nao-executado', ms: 0 }] })
   ok('resumo: falhou — diz onde, o bloqueio e o que não rodou', resFalha.includes('FALHOU no login 2 (clicar)') && resFalha.includes('bloqueio: captcha') && resFalha.includes('não executado'), resFalha)
 
+  // --- CAPTCHA: o que a página TEM (25/10, primeira prova da REIN: o reCAPTCHA invisível do login do Ctrl-e saía como "login")
+  {
+    const c = (srcs, globais = []) => N.classificarCaptcha({ srcs, globais })
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+    ok('captcha: iframe âncora do reCAPTCHA com size=invisible → "reCAPTCHA invisível"', eq(c(['https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=invisible&hl=pt-BR']), ['reCAPTCHA invisível']))
+    ok('captcha: reCAPTCHA v2 (api.js, com ou sem render=explicit, ou só o global) → "reCAPTCHA"', eq(c(['https://www.google.com/recaptcha/api.js']), ['reCAPTCHA']) && eq(c(['https://www.google.com/recaptcha/api.js?onload=x&render=explicit']), ['reCAPTCHA']) && eq(c([], ['grecaptcha']), ['reCAPTCHA']))
+    ok('captcha: reCAPTCHA v3 (render=<chave>), inclusive Enterprise e com o iframe size=invisible → "reCAPTCHA v3"', eq(c(['https://www.google.com/recaptcha/api.js?render=6LcAbCdEf']), ['reCAPTCHA v3']) && eq(c(['https://www.google.com/recaptcha/enterprise.js?render=6LcAbC', 'https://www.google.com/recaptcha/api2/anchor?size=invisible']), ['reCAPTCHA v3']))
+    ok('captcha: hCaptcha e Turnstile, por iframe, script ou global', eq(c(['https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html']), ['hCaptcha']) && eq(c([], ['hcaptcha']), ['hCaptcha']) && eq(c(['https://challenges.cloudflare.com/turnstile/v0/api.js']), ['Cloudflare Turnstile']) && eq(c([], ['turnstile']), ['Cloudflare Turnstile']))
+    ok('captcha: página sem nenhum dos três → lista vazia (jquery, analytics e globais alheios não contam)', eq(c(['https://code.jquery.com/jquery.js', '/js/app.js', 'https://www.googletagmanager.com/gtm.js'], ['jQuery']), []))
+    const det = N.detalheDeCaptchaNoLogin(['reCAPTCHA invisível'], ['login-apos-envio.png'])
+    ok('captcha: o detalhe diz qual, que sem janela não completa, que não contorna, que repetir não adianta e a saída', ['CAPTCHA (reCAPTCHA invisível)', 'sem janela', 'não completa', 'não tenta contornar', 'não repita a chamada', 'usuário ou IP de teste sem o desafio', 'login-apos-envio.png'].every((t) => det.includes(t)), det)
+  }
+
   // --- ficha do login
   const ficha = {
     hosts: ['cdn.rein.net.br'],
@@ -266,6 +279,8 @@ busca.addEventListener('keyup',()=>{const q=busca.value.toLowerCase();sug.innerH
 document.getElementById('salvar').onclick=async()=>{const r=await fetch('/api/os',{method:'POST',headers:{'Authorization':'Bearer abc.def.ghi-segredo-no-header','Content-Type':'application/json'},body:JSON.stringify({senha:'x'})});const j=await r.json();st.textContent='Salvo '+j.id;fetch('/api/falha?token=zzz-token-na-url&ok=1');console.error('erro de teste com token=abc123secret no texto')}
 </script></body></html>`
 
+const envios = { recaptcha: 0, fotosNoHandoff: [] }
+
 function servidor() {
   let porta = 0
   const srv = http.createServer((req, res) => {
@@ -283,6 +298,28 @@ function servidor() {
       return html(`<label>Usuário<input name="u"></label><button onclick="document.body.insertAdjacentHTML('beforeend','<iframe src=&quot;/recaptcha/api2/bframe&quot; width=300 height=300></iframe>')">Entrar</button>`)
     }
     if (url.pathname === '/recaptcha/api2/bframe') return html('<p>Selecione os semáforos</p>')
+    // 25/10, primeira prova da REIN: imita o login do Ctrl-e. reCAPTCHA invisível amarrado ao botão cujo callback nunca roda (num
+    // Chromium sem janela o desafio não completa), então o formulário nunca é enviado. Tudo local: nada vai ao Google.
+    if (url.pathname === '/login-recaptcha') {
+      const so = url.searchParams.get('so')
+      const widget =
+        so === 'global'
+          ? `<script>window.grecaptcha={render:function(id){document.getElementById(id).addEventListener('click',function(e){e.preventDefault()})}}</script>`
+          : `<iframe src="/recaptcha/api2/anchor?k=x&size=invisible" style="display:none"></iframe><script src="/fake-recaptcha.js"></script>`
+      return html(`<form id="f" method="post" action="/login-recaptcha-envia"><label>Usuário<input name="usuario"></label><label>Senha<input name="senha" type="password"></label><button type="submit" id="loga">Entrar</button></form>${widget}<script>grecaptcha.render('loga',{sitekey:'x',callback:function(){document.getElementById('f').submit()}})</script>`)
+    }
+    if (url.pathname === '/fake-recaptcha.js') return (res.writeHead(200, { 'content-type': 'application/javascript' }), res.end(`window.grecaptcha={render:function(id,o){document.getElementById(id).addEventListener('click',function(e){e.preventDefault()})}}`))
+    if (url.pathname === '/recaptcha/api2/anchor') return html('<p>âncora do reCAPTCHA falso</p>')
+    if (url.pathname === '/login-recaptcha-envia') return (envios.recaptcha++, html('<h1>Bem-vindo</h1>'))
+    if (url.pathname === '/handoff') {
+      // Quem já tinha a foto do login quando a ficha chegou aqui: prova que ela foi tirada ANTES de seguir para outro endereço.
+      try {
+        envios.fotosNoHandoff = readdirSync(join(ativ, 'provas')).filter((d) => existsSync(join(ativ, 'provas', d, 'login-apos-envio.png')))
+      } catch {
+        envios.fotosNoHandoff = []
+      }
+      return html('<p>Efetue o login novamente</p>')
+    }
     if (url.pathname === '/login' && req.method === 'POST') {
       let corpo = ''
       req.on('data', (d) => (corpo += d))
@@ -399,6 +436,7 @@ try {
     const r = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'ler' }] }, ativ)
     const ent = r.resultado?.passos.find((p) => p.acao === 'entrar')
     ok('R4: senha errada para no login com bloqueio "login" e mostra a mensagem da tela', r.ok === false && r.resultado.bloqueio === 'login' && ent?.estado === 'falhou' && ent.detalhe.includes('Credenciais inválidas') && r.resultado.passos.at(-1).estado === 'nao-executado', r.texto)
+    ok('R4: login sem CAPTCHA que falha por senha continua "login" (não vira "captcha")', r.resultado?.bloqueio === 'login' && !/CAPTCHA/i.test(r.texto), r.texto)
     ok('R4: a senha errada não aparece em lugar nenhum', !(textosDe(r.pasta) + r.texto).includes('senha-errada-123'))
   }
   // R5 — chaves faltando: só os NOMES voltam, e nenhum navegador abre.
@@ -419,7 +457,35 @@ try {
       logins: { robo: { url: `${BASE}/login-captcha`, segredos: { usuario: 'NAVEGADOR_TESTE_USUARIO', senha: 'NAVEGADOR_TESTE_SENHA' }, passos: [{ acao: 'clicar', alvo: 'papel=button:Entrar' }], entrouQuando: { texto: 'Bem-vindo' } } }
     })
     const r = await chamar({ config: cfgCaptcha, entrarComo: 'robo', passos: [{ acao: 'ler' }] }, ativ)
-    ok('R6: desafio anti-robô visível → bloqueio "captcha", dito com todas as letras', r.ok === false && r.resultado.bloqueio === 'captcha' && /anti-robô/.test(r.texto) && /não contorna/.test(r.texto), r.texto)
+    ok('R6: desafio anti-robô visível → bloqueio "captcha", dito com todas as letras', r.ok === false && r.resultado.bloqueio === 'captcha' && /anti-robô/.test(r.texto) && /não tenta contornar/.test(r.texto), r.texto)
+    // R6b/R6c — o caso real da REIN (25/10): reCAPTCHA INVISÍVEL, nenhum desafio na tela, formulário que não é enviado. A ficha
+    // segue para o /handoff e volta "Efetue o login novamente".
+    const fichaRecaptcha = (caminho) =>
+      N.validarConfigNavegador({
+        hosts: ['127.0.0.1'],
+        logins: {
+          rein: {
+            url: `${BASE}${caminho}`,
+            segredos: { usuario: 'NAVEGADOR_TESTE_USUARIO', senha: 'NAVEGADOR_TESTE_SENHA' },
+            passos: [
+              { acao: 'digitar', alvo: 'rotulo=Usuário', texto: '{{usuario}}' },
+              { acao: 'digitar', alvo: 'rotulo=Senha', texto: '{{senha}}' },
+              { acao: 'clicar', alvo: 'papel=button:Entrar' },
+              { acao: 'abrir', url: `${BASE}/handoff` }
+            ],
+            entrouQuando: { texto: 'Bem-vindo', urlContem: '/painel' }
+          }
+        }
+      })
+    const r2 = await chamar({ config: fichaRecaptcha('/login-recaptcha'), entrarComo: 'rein', passos: [{ acao: 'ler' }] }, ativ)
+    const ent = r2.resultado?.passos.find((p) => p.acao === 'entrar')
+    const fotoEnvio = r2.pasta ? join(r2.pasta, 'login-apos-envio.png') : ''
+    ok('R6b: reCAPTCHA invisível que não completa → bloqueio "captcha" (e não "login"), com o detalhe completo', r2.ok === false && r2.resultado?.bloqueio === 'captcha' && ent?.estado === 'falhou' && ['CAPTCHA (reCAPTCHA invisível)', 'sem janela', 'não tenta contornar', 'não repita a chamada', 'usuário ou IP de teste sem o desafio'].every((t) => ent.detalhe.includes(t)), r2.texto)
+    ok('R6b: o formulário nunca foi enviado e o passo seguinte da ficha (/handoff) rodou depois da foto', envios.recaptcha === 0 && r2.resultado.passos.filter((p) => p.fase === 'login')[3]?.estado === 'ok', JSON.stringify(r2.resultado?.passos))
+    ok('R6b: a foto do login logo depois do envio existe, é PNG, vem antes das outras e já existia quando a ficha chegou no /handoff', existsSync(fotoEnvio) && readFileSync(fotoEnvio).subarray(1, 4).toString() === 'PNG' && r2.resultado.fotos[0] === 'login-apos-envio.png' && envios.fotosNoHandoff.includes(r2.pasta.split(/[\\/]/).pop()) && ent.detalhe.includes('login-apos-envio.png'), `${r2.resultado?.fotos} | ${envios.fotosNoHandoff}`)
+    ok('R6b: nem a senha nem o usuário aparecem na resposta nem nos arquivos', !(textosDe(r2.pasta) + r2.texto).includes(SENHA) && !(textosDe(r2.pasta) + r2.texto).includes(USUARIO))
+    const r3 = await chamar({ config: fichaRecaptcha('/login-recaptcha?so=global'), entrarComo: 'rein', passos: [{ acao: 'ler' }] }, ativ)
+    ok('R6c: só o global window.grecaptcha (sem iframe nem script externo) também é CAPTCHA, e diz "reCAPTCHA"', r3.resultado?.bloqueio === 'captcha' && r3.resultado.passos.find((p) => p.acao === 'entrar')?.detalhe.includes('CAPTCHA (reCAPTCHA)'), r3.texto)
   }
   // R7 — redirecionamento para fora da lista é abortado dentro do navegador.
   {

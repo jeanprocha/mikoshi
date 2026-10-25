@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-25 08:18
+O `testar_na_tela` passou a dizer `bloqueio: captcha` quando a página de login TEM CAPTCHA (reCAPTCHA v2 visível ou invisível, v3, hCaptcha, Turnstile) e o login não entra, mesmo com o desafio invisível e sem nada na tela: antes saía `bloqueio: login` genérico (foi o que aconteceu no login do Ctrl-e de teste, e a conclusão "não é captcha" estava errada). Nesse caso NÃO tente de novo (o resultado é o mesmo): relate ao Jean, que pede à equipe do sistema um usuário ou IP de teste sem o desafio. A foto `login-apos-envio.png` mostra a tela do login logo depois do envio.
+
 ## 2026-10-25 04:47
 O review final que seria só "síntese dos parciais" espera o parcial que ainda roda; se ele não termina, a chamada falha e a conclusão fica presa até um final de verdade. A fase paralela também recebe o comando de teste da máquina, que manda acima do `CLAUDE.md` do repositório.
 

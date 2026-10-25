@@ -589,3 +589,19 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **`HUSKY=0 git commit` como prefixo de variável passa pelo piso (achado do bloco 3, 24/10).** O tokenizador tira a
   atribuição do trecho, e só `env HUSKY=0 ...` é pego. Não afeta a REIN (a Ctrle7Api usa CaptainHook), mas é brecha
   para pular hook em projeto com Husky. Barrar `HUSKY=0` no começo de um trecho de comando, sem pegar texto de doc.
+  **Feito em 25/10** (`cd73796`).
+
+## Da primeira prova de tela da REIN (2026-10-25, busca de cliente pela Nova OS, cancelada)
+
+- **O reCAPTCHA invisível do `teste05` barra o login sem janela.** O botão `#loga` é um `grecaptcha.render` com
+  callback, e o formulário só é enviado nele; sem janela o desafio não completa, o handoff cai em "Efetue o login
+  novamente". Depende da Rein: reCAPTCHA desligado no `teste05`, ou exceção para o IP da VPS ou o usuário de teste.
+- **A ferramenta disse `bloqueio: login`, não `captcha`,** e a Arquiteta concluiu "não é captcha" e ofereceu
+  "tentar mais uma vez" como primeira opção. Correção em andamento: detectar o CAPTCHA pela página de login.
+- **O `SPEC.md` ficou com a SPEC duas vezes** (primeira com cabeçalhos `#`, segunda com `##`), e cada
+  `registrar_atividade` aparece duas vezes no log com ~9 s de intervalo. O cartão saiu certo (lê a última versão),
+  mas o arquivo fica confuso. Investigar: a primeira forma devia ser recusada antes de gravar; e por que a chamada
+  repete.
+- **Discovery bom e barato:** US$ 0,78 até o cartão; ela mediu no banco o resultado esperado (cliente, bairro com
+  acento) e a contagem de OS antes, para provar que nada foi criado.
+
