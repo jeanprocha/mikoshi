@@ -716,4 +716,9 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **O merge do pedido de documentação do c5 foi devolvido pelo Jean** por erro de fato na base da verdade ("recebe por
   pull request", quando a `api/v1` entra na `6.6.0.1` por merge direto). Corrigido numa fase e mergeado (`e18058d`).
   O review final não pegou: ele não sabe como a `6.6.0.1` recebe código. Fato que vale registrar na `.IA` do Ctrle7Api.
+- **Lote de plataforma de 25/10 (`7d5e355`):** clones limpos voltam à base ao concluir, cancelar e iniciar (inclusive
+  os só leitura; o Ctrle7Mobile em `docs/migracao-final` volta na próxima atividade); critérios aceitos em
+  "C1. texto"; juiz por tipo de atividade; contrato sem "pular o hook" na falha de merge ou push; a SPEC acima do
+  teto manda cortar para 1.700 de uma vez e mover o detalhe para o discovery. Fecha os itens da SPEC acima do limite
+  (22/10 e 25/10), do limite do `resultado` e do juiz que errou em dois itens.
 
