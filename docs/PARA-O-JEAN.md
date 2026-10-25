@@ -42,6 +42,9 @@ implantado nega `echo x > ~/mikoshi-web/a` e `HUSKY=0 git commit`, e libera `VIT
 
 ## Notas (não precisam de ação agora)
 
+- **Conferir uma ficha do navegador** (depois de mudar o login ou a conferência de "entrou"): na VPS,
+  `cd ~/mikoshi-ponte && node conferir-ficha-navegador.mjs ~/projetos/rein suporte`. Roda só o login e diz
+  "A FICHA ENTRA" ou "A FICHA NÃO ENTRA". Ele entra com o login de teste, então fica com você ou com uma atividade.
 - **Nova regra para mim:** toda mudança na plataforma que altere o que a Arquiteta vê ganha uma entrada em
   `ponte/mudancas-da-plataforma.md`, no mesmo commit.
 - **Mapa de testes:** na Api, `--filter=Os` é largo de propósito (pega toda classe com "Os" no nome). O envelope
