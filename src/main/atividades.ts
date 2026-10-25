@@ -317,6 +317,8 @@ export type Atividade = {
   fases: Fase[]
   criadaEm: string
   concluidaEm?: string
+  /** O pedido era só uma pergunta ou um comando, respondido sem abrir trabalho (a "casca" `recebida` que fechou — ver `fecharRecebida` na ponte e `assumir`). */
+  respondida?: boolean
   /**
    * G.25 §11 (rodada 4e, achado 2 — "um custo só"): o custo das FASES
    * (executores + reviews, tudo que `somarCusto` soma) — o nome CERTO agora,
@@ -448,6 +450,21 @@ export type Atividade = {
    * todos, e `branch` acima também o guarda, para quem só conhece um.
    */
   branches?: Record<string, string>
+  /**
+   * Decisão do Jean (2026-10-24, bloco 6): de onde a branch nasce em repositórios em que NÃO é a base — o
+   * `partir_de` de `iniciar_atividade`/`assumir_atividade`, repositório → branch remota (sem o `origin/`).
+   * O caso real: uma atividade publicou no Ctrle a branch `mikoshi/rein-…-corrigir-a-rota-…` (o Jean ainda não
+   * mergeara) e a seguinte precisava corrigir um comentário no MESMO arquivo, mas nasceria da `6.6.0.1`, sem a
+   * mudança. Só a ORIGEM muda: o merge/a publicação do fim continuam indo para a base de sempre, e o diff da
+   * atividade (o que ela mesma mudou) é medido contra esta ref, não contra a base.
+   */
+  partirDe?: Record<string, string>
+  /**
+   * Só em sub-atividade registrada: as branches da atividade de origem que a Mikoshi não leva à base sozinha
+   * (o merge é do Jean) e já têm commit — repositório → branch. É a sugestão de `partir_de` para quando ela for
+   * assumida, se o Jean ainda não tiver mergeado (ver `registrar_sub_atividade`).
+   */
+  partirDeSugerido?: Record<string, string>
   /** docs/PLANO-MERGE-MULTI-REPO.md §2.4: o merge na base de cada repositório, feito pela ponte com o ok do Jean. */
   merges?: Record<string, { base: string; sha: string; em: string }>
   /** Custo ao vivo (2026-10-19): estimativa do total enquanto a atividade roda, e quando foi gravada. */
@@ -2363,6 +2380,43 @@ export class AtividadeService {
     this.salvar(a)
   }
 
+  /** Bloco 6: grava de onde a branch nasce em cada repositório que não parte da base (ver `Atividade.partirDe`). */
+  gravarPartirDe(porRepositorio: Record<string, string>): void {
+    const a = this.obterAtiva()
+    if (!a || !Object.keys(porRepositorio).length) return
+    a.partirDe = { ...(a.partirDe ?? {}), ...porRepositorio }
+    this.salvar(a)
+    this.apendar(
+      a,
+      `\n## Branch parte de outra branch (${horaAgora()})\n\n${Object.entries(a.partirDe).map(([repo, ref]) => `- ${repo}: a branch da atividade nasce de \`origin/${ref}\`, não da base`).join('\n')}\n\nO merge e a publicação do fim continuam indo para a base de sempre.\n`
+    )
+  }
+
+  /**
+   * Decisão do Jean (2026-10-24, bloco 6): trocar o NOME da branch sem cancelar a atividade. Antes, para mudar
+   * o nome, a Arquiteta cancelou e abriu outra — e o Jean viu "cancelada" sem entender. Só vale antes do ok do plano
+   * (estados `spec` e `aguardando-ok`): depois dele a branch existe nos clones, as fases commitam nela e a
+   * publicação a leva para o remoto. Esta classe não roda `git`: quem renomeia a branch local nos clones (quando
+   * ela já existe) é `renomearBranchDaAtividade`, em `arquiteta.ts`, e só chama isto no sucesso.
+   */
+  renomearBranch(nova: string): { ok: boolean; mensagem: string; anterior?: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'spec' && a.estado !== 'aguardando-ok') {
+      return {
+        ok: false,
+        mensagem: `a atividade está em "${a.estado}": o nome da branch só muda antes do ok do plano (depois dele a branch existe nos clones e as fases commitam nela).`
+      }
+    }
+    const anterior = a.branchPedida ?? a.branch ?? `mikoshi/${a.slug}`
+    a.branchPedida = nova
+    if (a.branch) a.branch = nova
+    if (a.branches) a.branches = Object.fromEntries(Object.keys(a.branches).map((repo) => [repo, nova]))
+    this.salvar(a)
+    this.apendar(a, `\n## Branch renomeada (${horaAgora()})\n\n\`${anterior}\` → \`${nova}\`, antes do ok do plano.\n`)
+    return { ok: true, mensagem: `branch da atividade: \`${anterior}\` → \`${nova}\``, anterior }
+  }
+
   /**
    * G.22 — grava o `ambiente` que a atividade HERDOU (projeto com
    * `deploy: autonomo` e um só ambiente, ver `criarBranchDaAtividade` em
@@ -2613,7 +2667,13 @@ export class AtividadeService {
     objetivo: string,
     motivo: string,
     /** Sem esta filha, o que o Jean pediu não existe. Ver `VinculoAtividade.entregaOPedido`. */
-    entregaOPedido = false
+    entregaOPedido = false,
+    /**
+     * Bloco 6 (2026-10-24): as branches da atividade de origem que ainda não estão na base por obra da Mikoshi
+     * (o merge é do Jean). Vão para a SPEC da filha e para `Atividade.partirDeSugerido`; quem decide `partir_de`
+     * é a Arquiteta, ao assumir, depois de perguntar ao Jean se ele já mergeou.
+     */
+    partirDeSugerido?: Record<string, string>
   ): { ok: boolean; mensagem: string; slug?: string } {
     const origem = this.obterAtiva()
     if (!origem) {
@@ -2659,15 +2719,19 @@ export class AtividadeService {
       criadaEm: agora,
       custoFasesUsd: 0,
       pasta,
-      origem: { slug: origem.slug, titulo: origem.titulo, motivo, em: agora, entregaOPedido }
+      origem: { slug: origem.slug, titulo: origem.titulo, motivo, em: agora, entregaOPedido },
+      ...(partirDeSugerido && Object.keys(partirDeSugerido).length ? { partirDeSugerido } : {})
     }
+    const notaDeBranch = filha.partirDeSugerido
+      ? `\n\n**Branch de origem sem merge na base:** ${Object.entries(filha.partirDeSugerido).map(([repo, b]) => `\`${repo}\`: \`${b}\``).join('; ')}. O merge dela é do Jean; se ele ainda não mergeou quando esta atividade for assumida, assumir_atividade com \`partir_de\` (ex.: \`{ "${Object.keys(filha.partirDeSugerido)[0]}": "${Object.values(filha.partirDeSugerido)[0]}" }\`) faz a branch dela nascer dali, com a mudança que o achado alcança.`
+      : ''
 
     mkdirSync(pasta, { recursive: true })
     // A SPEC da filha já nasce dizendo de onde veio: quem abrir essa pasta
     // daqui a duas semanas precisa do contexto do achado, não só do título.
     writeFileSync(
       join(pasta, ARQUIVO_SPEC),
-      `# ${titulo}\n\n> SPEC — o que precisa ser feito e por quê. Complete interrogando antes de planejar.\n\n## Origem\n\nAchado durante a atividade **${origem.titulo}** (\`${origem.slug}\`), em ${agora}.\n\n**Por que virou atividade separada, e não uma fase daquela:** ${motivo.trim()}\n\n## Objetivo\n\n${objetivo.trim()}\n`,
+      `# ${titulo}\n\n> SPEC — o que precisa ser feito e por quê. Complete interrogando antes de planejar.\n\n## Origem\n\nAchado durante a atividade **${origem.titulo}** (\`${origem.slug}\`), em ${agora}.\n\n**Por que virou atividade separada, e não uma fase daquela:** ${motivo.trim()}${notaDeBranch}\n\n## Objetivo\n\n${objetivo.trim()}\n`,
       'utf8'
     )
     this.salvar(filha)
@@ -2702,14 +2766,31 @@ export class AtividadeService {
    * qualquer coisa; COMEÇAR é que disputa a vaga.
    */
   assumir(slug: string): { ok: boolean; mensagem: string } {
-    const ativa = this.obterAtiva()
+    let ativa = this.obterAtiva()
+    const a = this.lerEstado(join(this.raizAtividades, slug))
+    // 24/10: "Assuma a atividade registrada X" chega como atividade `recebida` (a casca do pedido do Jean), e a Arquiteta tinha de
+    // CANCELÁ-LA para poder assumir — uma "cancelada" com custo na Visão geral. A ponte já fecha a casca num hook antes desta
+    // ferramenta (`fecharRecebidaAoAssumir`); isto é a garantia do lado do serviço: a casca fecha como respondida, vai para o
+    // backlog, e o assumir segue. Só a `recebida`, e só se a registrada existe (não se fecha a casca por um slug errado):
+    // qualquer outra ativa continua recusando.
+    if (ativa?.estado === 'recebida' && ativa.slug !== slug && a && a.apelido === this.opts.projeto.apelido && a.estado === 'registrada') {
+      this.apendar(
+        ativa,
+        `\n## Resultado (${horaAgora()})\n\nEra um comando, não um trabalho novo: a Arquiteta assumiu a atividade registrada \`${slug}\`.\n\n_Pedido respondido sem abrir trabalho: a atividade fechou como respondida._\n`
+      )
+      ativa.estado = 'concluida'
+      ativa.respondida = true
+      ativa.concluidaEm = new Date().toISOString()
+      this.salvar(ativa)
+      this.arquivarPasta(ativa)
+      ativa = this.obterAtiva()
+    }
     if (ativa) {
       return {
         ok: false,
         mensagem: `já existe uma atividade ativa em "${this.opts.projeto.apelido}" ("${ativa.titulo}", estado ${ativa.estado}) — conclua ou cancele antes de assumir outra`
       }
     }
-    const a = this.lerEstado(join(this.raizAtividades, slug))
     if (!a || a.apelido !== this.opts.projeto.apelido) {
       const disponiveis = this.listarRegistradas()
         .map((r) => r.slug)

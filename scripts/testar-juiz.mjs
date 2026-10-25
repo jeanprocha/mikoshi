@@ -24,7 +24,8 @@ import {
   mediaNotas,
   montarPrompt,
   montarResumoCompacto,
-  parsearNotas
+  parsearNotas,
+  recortarEventosDaAtividade
 } from '../ponte/juiz.mjs'
 import { abrirIndice, consultarAtividade } from '../ponte/indice.mjs'
 
@@ -639,6 +640,106 @@ await verificar('iniciarJuiz: espera atividade.json.estado virar concluida (reco
   assert(existsSync(join(pasta, 'JUIZ.md')), 'deveria ter esperado e avaliado depois do estado virar concluida')
   const atividadeFinal = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
   assert(atividadeFinal.estado === 'concluida', 'atividade.json deveria estar concluida ao final')
+})
+
+// ---------------------------------------------------------------------------
+// O recorte por atividade (2026-10-24): o jsonl da sessão pode ter mais de uma
+// atividade, e o juízo é sobre UMA.
+// ---------------------------------------------------------------------------
+
+const atv = (slug, estado, offset) => ({ event: 'atividade', resumo: { projeto: 'p', slug, titulo: slug, estado }, em: em(offset) })
+const ini = (id, nome, offset) => ({ event: 'ferramenta-inicio', toolUseId: id, nome: `mcp__arquiteta__${nome}`, input: {}, em: em(offset) })
+const res = (id, nome, offset) => ({ event: 'ferramenta-resultado', toolUseId: id, nome: `mcp__arquiteta__${nome}`, ok: true, ms: 10, em: em(offset) })
+const aviso = (tipo, slug, offset) => ({ event: 'aviso', tipo, atividade: { titulo: slug, slug }, texto: 'x', em: em(offset) })
+
+// A: executar_fase + concluída. Entre as duas, uma leitura solta. B: registrar_atividade + cancelada.
+const DUAS_ATIVIDADES = [
+  { event: 'sessao', sessionId: 's1', modelo: 'claude-opus-5', em: em(0) },
+  atv('a-1', 'spec', 1),
+  atv('b-2', 'registrada', 2), // registrada no meio de A: não é o começo de B
+  ini('t1', 'executar_fase', 3),
+  res('t1', 'executar_fase', 4),
+  ini('t2', 'concluir_atividade', 5),
+  atv('a-1', 'concluida', 6),
+  aviso('concluida', 'a-1', 7),
+  res('t2', 'concluir_atividade', 8),
+  ini('t3', 'observar_projeto', 9), // discovery entre as duas: é de B
+  res('t3', 'observar_projeto', 10),
+  atv('b-2', 'spec', 11),
+  ini('t4', 'registrar_atividade', 12),
+  res('t4', 'registrar_atividade', 13),
+  ini('t5', 'cancelar_atividade', 14),
+  aviso('cancelada', 'b-2', 15),
+  res('t5', 'cancelar_atividade', 16),
+  { event: 'turno-fim', sessionId: 's1', custoUsd: 1, resultado: 'ok', em: em(17) }
+]
+const nomesDe = (eventos) => eventos.filter((e) => e.event === 'ferramenta-inicio').map((e) => e.nome.replace(/^mcp__.*?__/, ''))
+
+await verificar('recortarEventosDaAtividade: a primeira atividade vai do começo até o resultado do fechamento, sem a vizinha', () => {
+  const r = recortarEventosDaAtividade(DUAS_ATIVIDADES, 'a-1')
+  assert(JSON.stringify(nomesDe(r)) === JSON.stringify(['executar_fase', 'concluir_atividade']), `veio ${JSON.stringify(nomesDe(r))}`)
+  assert(r.at(-1).event === 'ferramenta-resultado' && r.at(-1).toolUseId === 't2', 'deveria terminar no resultado do concluir_atividade')
+  assert(!r.some((e) => e.event === 'turno-fim'), 'o fim da sessão é de B, não de A')
+})
+
+await verificar('recortarEventosDaAtividade: a segunda começa depois do fim da primeira (leva o discovery do meio) e não carrega A', () => {
+  const r = recortarEventosDaAtividade(DUAS_ATIVIDADES, 'b-2')
+  assert(JSON.stringify(nomesDe(r)) === JSON.stringify(['observar_projeto', 'registrar_atividade', 'cancelar_atividade']), `veio ${JSON.stringify(nomesDe(r))}`)
+  assert(r.at(-1).toolUseId === 't5', 'deveria terminar no resultado do cancelar_atividade')
+})
+
+await verificar('recortarEventosDaAtividade: atividade ainda aberta vai até o fim do log; slug desconhecido ou ausente devolve tudo', () => {
+  const aberta = DUAS_ATIVIDADES.slice(0, 14)
+  const r = recortarEventosDaAtividade(aberta, 'b-2')
+  assert(JSON.stringify(nomesDe(r)) === JSON.stringify(['observar_projeto', 'registrar_atividade']) && r.at(-1).toolUseId === 't4', `aberta: ${JSON.stringify(nomesDe(r))}`)
+  assert(recortarEventosDaAtividade(DUAS_ATIVIDADES, 'nao-existe').length === DUAS_ATIVIDADES.length, 'slug sem evento: tudo, como antes')
+  assert(recortarEventosDaAtividade(DUAS_ATIVIDADES, null).length === DUAS_ATIVIDADES.length, 'sem slug: tudo, como antes')
+})
+
+await verificar('recortarEventosDaAtividade: a recebida fechada sem trabalho (atividade-respondida) é o fim dela; a assumida depois não a carrega', () => {
+  const log = [
+    atv('r-1', 'recebida', 0),
+    ini('t1', 'observar_projeto', 1),
+    res('t1', 'observar_projeto', 2),
+    { event: 'atividade-respondida', slug: 'r-1', em: em(3) },
+    atv('x-2', 'spec', 4),
+    ini('t2', 'registrar_atividade', 5),
+    res('t2', 'registrar_atividade', 6)
+  ]
+  assert(JSON.stringify(nomesDe(recortarEventosDaAtividade(log, 'r-1'))) === JSON.stringify(['observar_projeto']), 'r-1 só tem a leitura')
+  assert(JSON.stringify(nomesDe(recortarEventosDaAtividade(log, 'x-2'))) === JSON.stringify(['registrar_atividade']), 'x-2 só tem o que é dela')
+})
+
+await verificar('recortarEventosDaAtividade: log sem aviso cai no ferramenta-inicio do fechamento (atribuído à atividade corrente)', () => {
+  const log = [atv('a-1', 'spec', 0), ini('t1', 'executar_fase', 1), ini('t2', 'concluir_atividade', 2), res('t2', 'concluir_atividade', 3), atv('b-2', 'spec', 4), ini('t3', 'registrar_atividade', 5)]
+  assert(JSON.stringify(nomesDe(recortarEventosDaAtividade(log, 'a-1'))) === JSON.stringify(['executar_fase', 'concluir_atividade']), 'a-1 termina no concluir')
+  assert(JSON.stringify(nomesDe(recortarEventosDaAtividade(log, 'b-2'))) === JSON.stringify(['registrar_atividade']), 'b-2 não herda nada')
+})
+
+await verificar('iniciarJuiz: o resumo que o modelo recebe é só o da atividade julgada (duas atividades no mesmo jsonl)', async () => {
+  const { pasta, raiz } = pastaTemporaria('duas-atividades')
+  const arquivoSessao = join(raiz, 'sessao-viva.jsonl')
+  writeFileSync(arquivoSessao, DUAS_ATIVIDADES.map((e) => JSON.stringify(e)).join('\n') + '\n')
+  writeFileSync(join(pasta, 'atividade.json'), `${JSON.stringify({ ...ATIVIDADE_JSON, slug: 'b-2', estado: 'cancelada' }, null, 2)}\n`)
+  const prompts = []
+  const juiz = iniciarJuiz({
+    home: null,
+    emitir: () => {},
+    queryFn: ({ prompt }) => {
+      prompts.push(prompt)
+      return (async function* () {
+        yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
+      })()
+    },
+    arquivoSessao
+  })
+  await juiz.aoProcessoFim({ pasta, slug: 'b-2', estado: 'cancelada' })
+  await juiz.fechar()
+  assert(prompts.length === 1, 'deveria ter chamado o modelo uma vez')
+  const p = prompts[0]
+  assert(p.includes('FERRAMENTAS (3):'), `esperava 3 ferramentas (as de B) no resumo: ${p.match(/FERRAMENTAS \(\d+\)/)?.[0]}`)
+  assert(!p.includes('executar_fase'), 'a executar_fase é da atividade A e não pode estar no juízo de B')
+  assert(p.includes('observar_projeto') && p.includes('cancelar_atividade'), 'o que é de B tem que estar')
 })
 
 // ---------------------------------------------------------------------------

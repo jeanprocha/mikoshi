@@ -15,7 +15,7 @@ import { execFileSync, execSync, spawn } from 'node:child_process'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
-const { validarRepositorios, ehMultiRepo, blocoRepositorios, resumoRepositorios, repositorioDe, criarFerramentasArquiteta } = await import(pathToFileURL(BUNDLE).href)
+const { validarRepositorios, ehMultiRepo, blocoRepositorios, resumoRepositorios, repositorioDe, criarFerramentasArquiteta, REGRA_CONTRATO_MUDADO } = await import(pathToFileURL(BUNDLE).href)
 
 let falhas = 0
 let total = 0
@@ -1419,6 +1419,359 @@ try {
           ok('uma pasta só: o clone do projeto também é atualizado', r.includes('projeto: 1 commit trazido') && g(['rev-parse', 'HEAD'], proj) === g(['rev-parse', 'origin/homolog'], proj), r)
         } finally {
           rmSync(lab, { recursive: true, force: true })
+        }
+      }
+    }
+
+    console.log('(20) bloco 6 — partir_de, renomear a branch antes do ok e a regra do executor (2026-10-24)')
+    {
+      const AUTONOMO = { integracoes: { politica: { deploy: 'autonomo', integracoes: { vercel: { nivel: 'nenhum' } } }, ferramentasVercel: [], publicarBranch: true, caminhoContaEnv: join(tmpdir(), 'mikoshi-inexistente.env') } }
+      const MERGE_DO_JEAN = (lista) => lista.map((r) => (r.nome === 'web' ? { ...r, mergeDoJean: true } : r))
+      const CONCLUIR = { resultado: 'os dois READMEs mudaram e foram consolidados', consolidacao: 'a branch da atividade na api e no web', nao_confirmado: 'nada', fraseParaOJean: 'Terminei a atividade de teste nos dois repositórios.' }
+      const web = (L) => join(L.proj, 'web')
+      const naBase = (L, nome) => execFileSync('git', ['--git-dir', join(L.lab, 'remotos', `${nome}.git`), 'rev-parse', 'refs/heads/homolog'], { stdio: 'pipe' }).toString().trim()
+      const noRemoto = (L, nome, branch) => {
+        try {
+          execFileSync('git', ['--git-dir', join(L.lab, 'remotos', `${nome}.git`), 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { stdio: 'pipe' })
+          return true
+        } catch {
+          return false
+        }
+      }
+      const ancestral = (L, repo, a, b) => {
+        try {
+          L.g(['merge-base', '--is-ancestor', a, b], join(L.proj, repo))
+          return true
+        } catch {
+          return false
+        }
+      }
+      /** Publica no remoto de `nome` uma branch com um arquivo a mais, por um clone à parte — como a atividade anterior publicou no Ctrle. */
+      const publicarBranch = (L, nome, ref) => {
+        const t = join(L.lab, 'anterior', nome)
+        mkdirSync(join(L.lab, 'anterior'), { recursive: true })
+        L.g(['clone', '-q', join(L.lab, 'remotos', `${nome}.git`), t], L.lab)
+        L.g(['checkout', '-q', '-b', ref], t)
+        writeFileSync(join(t, 'da-anterior.txt'), 'veio da atividade anterior\n')
+        L.g(['add', '.'], t)
+        L.g(['commit', '-q', '-m', 'da anterior'], t)
+        L.g(['push', '-q', 'origin', ref], t)
+        return L.g(['rev-parse', 'HEAD'], t)
+      }
+      const fasesOk = async (L) => {
+        for (const [n, repo] of [[1, 'api'], [2, 'web']]) {
+          await L.chamar('executar_fase', { numero: n, modelo: 'claude-haiku-5' })
+          await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -1'], repositorio: repo })
+          await L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `o README do ${repo} mudou, visto no git log do ${repo}`, achados: 'nada' })
+        }
+      }
+      const abrirEPlanejar = async (L, branch, extra = {}) => {
+        const r = await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Bloco seis', objetivo: 'provar o partir_de e o renomear', branch, ...extra })
+        await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+        return r
+      }
+      const mudarEConsolidar = async (L) => {
+        writeFileSync(join(L.proj, 'api', 'README.md'), '# api mudou\n')
+        writeFileSync(join(web(L), 'README.md'), '# web mudou\n')
+        await L.chamar('consolidar', { mensagem: 'docs: os dois READMEs', arquivos: ['api/README.md', 'web/README.md'] })
+      }
+
+      // (a) o caminho feliz: o clone fica na ref no discovery e a branch nasce dela no ok do plano
+      {
+        const L = montar()
+        try {
+          const sha = publicarBranch(L, 'web', 'mikoshi/anterior')
+          const aberta = await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Continuar', objetivo: 'continuar o trabalho da branch anterior', branch: 'feat/continuar', partir_de: { web: 'origin/mikoshi/anterior' } })
+          ok('partir_de: o clone do web fica na ref durante o discovery (commit e arquivo da anterior)', L.atividade().estado === 'spec' && L.g(['rev-parse', 'HEAD'], web(L)) === sha && existsSync(join(web(L), 'da-anterior.txt')), aberta)
+          ok('partir_de: o resultado diz que o web está na ref', aberta.includes('web: no `origin/mikoshi/anterior` (partir_de)'), aberta)
+          ok('partir_de: quem não aparece segue na base', L.branch('api') === 'homolog' && !aberta.includes('api: no `origin'))
+          ok('partir_de: registrado no atividade.json, sem o origin/', JSON.stringify(L.atividade().partirDe) === '{"web":"mikoshi/anterior"}', JSON.stringify(L.atividade().partirDe))
+          const antes = await L.chamar('estado_da_atividade')
+          ok('estado: mostra o partir_de e o nome previsto da branch antes do ok', antes.includes('Partir de (partir_de): web: de origin/mikoshi/anterior') && antes.includes('Branch prevista: `feat/continuar`'), antes)
+          await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+          const aprov = await L.chamar('aprovar_plano', APROVAR)
+          ok('aprovar: a branch do web nasce da ref (tem o commit e o arquivo dela)', L.branch('web') === 'feat/continuar' && ancestral(L, 'web', sha, 'HEAD') && existsSync(join(web(L), 'da-anterior.txt')), aprov)
+          ok('aprovar: a da api nasce da base, como sempre', L.branch('api') === 'feat/continuar' && !existsSync(join(L.proj, 'api', 'da-anterior.txt')) && ancestral(L, 'api', 'origin/homolog', 'HEAD'))
+          ok('aprovar: a mensagem diz de onde cada uma nasceu', aprov.includes('web (de origin/mikoshi/anterior, por partir_de') && aprov.includes('api (de origin/homolog)'), aprov)
+          const depois = await L.chamar('estado_da_atividade')
+          ok('estado: o web diz de onde nasceu e qual é a base do merge, e conta commits só da atividade', depois.includes('- web: branch `feat/continuar` · nasceu de origin/mikoshi/anterior (partir_de) · base de merge origin/homolog · 0 commit(s) à frente') && depois.includes('- api: branch `feat/continuar` · base origin/homolog'), depois)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (b) o merge no fim continua indo para a base — levando o commit da branch de origem —, e a ref de origem fica como estava
+      {
+        const L = montar({}, AUTONOMO)
+        try {
+          const sha = publicarBranch(L, 'web', 'mikoshi/anterior')
+          await abrirEPlanejar(L, 'feat/merge-partir', { partir_de: { web: 'mikoshi/anterior' } })
+          await L.chamar('aprovar_plano', APROVAR)
+          await mudarEConsolidar(L)
+          await fasesOk(L)
+          L.R.responder = () => ({ texto: 'pode mergear', aprovado: true })
+          const feito = await L.chamar('concluir_atividade', CONCLUIR)
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+          const doWeb = gate?.repositorios?.find((r) => r.nome === 'web')
+          ok('merge: o cartão do web é branch → homolog (a base de sempre), com o commit da anterior e o da atividade', doWeb?.base === 'homolog' && doWeb?.commits.length === 2 && doWeb.commits.some((c) => c.assunto === 'da anterior'), JSON.stringify(doWeb))
+          const pontaWeb = L.g(['rev-parse', 'feat/merge-partir'], web(L))
+          ok('merge: a homolog do web no remoto é a ponta da branch, que descende da ref de origem', naBase(L, 'web') === pontaWeb && ancestral(L, 'web', sha, pontaWeb), feito.slice(0, 400))
+          ok('merge: a branch de origem continua no remoto, intocada', noRemoto(L, 'web', 'mikoshi/anterior') && L.g(['--git-dir', join(L.lab, 'remotos', 'web.git'), 'rev-parse', 'mikoshi/anterior'], L.lab) === sha)
+          ok('merge: o clone volta para a homolog', L.branch('web') === 'homolog' && L.branch('api') === 'homolog')
+          const pasta = readdirSync(join(L.lab, 'backlog'))[0]
+          const arquivada = JSON.parse(readFileSync(join(L.lab, 'backlog', pasta, 'atividade.json'), 'utf8'))
+          ok('atividade.json arquivada guarda o partir_de e o merge na base', JSON.stringify(arquivada.partirDe) === '{"web":"mikoshi/anterior"}' && arquivada.merges?.web?.base === 'homolog' && arquivada.merges?.web?.sha === pontaWeb, JSON.stringify({ p: arquivada.partirDe, m: arquivada.merges }))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (b2) merge do Jean (como o Ctrle): a branch é publicada com o nome da atividade, e a base não muda
+      {
+        const L = montar({}, AUTONOMO, MERGE_DO_JEAN)
+        try {
+          publicarBranch(L, 'web', 'mikoshi/anterior')
+          await abrirEPlanejar(L, 'feat/do-jean', { partir_de: { web: 'mikoshi/anterior' } })
+          await L.chamar('aprovar_plano', APROVAR)
+          await mudarEConsolidar(L)
+          await fasesOk(L)
+          const baseAntes = naBase(L, 'web')
+          await L.chamar('concluir_atividade', CONCLUIR)
+          ok('merge do Jean: a branch da atividade foi publicada e a base do web não mudou', noRemoto(L, 'web', 'feat/do-jean') && naBase(L, 'web') === baseAntes)
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+          ok('merge do Jean: o cartão diz que o PR é dele, na base de sempre', !!gate?.texto.includes('o merge é seu') && !!gate?.texto.includes('`homolog`'), gate?.texto)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (c) o que não vale recusa limpo: nada é aberto, nenhum clone mexe
+      {
+        const L = montar()
+        try {
+          const ABRIR = { tipo: 'investigacao', porte: 'pequeno', titulo: 'Recusa', objetivo: 'partir_de que não vale nada' }
+          const semRef = await L.chamar('iniciar_atividade', { ...ABRIR, partir_de: { web: 'mikoshi/nao-existe' } })
+          ok('ref que não existe no remoto: recusa com mensagem clara', semRef.includes('"mikoshi/nao-existe" não existe no remoto') && semRef.includes('web') && semRef.includes('não foi aberta'), semRef)
+          const repoRuim = await L.chamar('iniciar_atividade', { ...ABRIR, partir_de: { mobile: 'homolog' } })
+          ok('repositório que não existe: recusa citando os que podem commitar', repoRuim.includes('"mobile" não existe') && repoRuim.includes('api, web'), repoRuim)
+          const soLeitura = await L.chamar('iniciar_atividade', { ...ABRIR, partir_de: { ref: 'homolog' } })
+          ok('repositório só leitura: recusa', soLeitura.includes('ref é só leitura'), soLeitura)
+          const opcao = await L.chamar('iniciar_atividade', { ...ABRIR, partir_de: { web: '--upload-pack=touch-x' } })
+          ok('nome que parece opção do git: recusa antes de buscar', opcao.includes('não é um nome de branch aceitável'), opcao)
+          const listaAtividades = existsSync(join(L.lab, 'atividades')) ? readdirSync(join(L.lab, 'atividades')) : []
+          ok('nenhuma recusa deixou atividade aberta nem clone fora da base', listaAtividades.length === 0 && L.branch('web') === 'homolog' && L.branch('api') === 'homolog')
+          const normal = await L.chamar('iniciar_atividade', ABRIR)
+          ok('depois das recusas a atividade abre normalmente, sem partir_de', L.atividade().estado === 'spec' && L.atividade().partirDe === undefined, normal)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (c2) projeto de uma pasta só: o campo não existe
+      {
+        const um = mkdtempSync(join(tmpdir(), 'mikoshi-um-repo-'))
+        mkdirSync(join(um, 'docs', '.IA'), { recursive: true })
+        try {
+          const s = criarFerramentasArquiteta({ home: um, base: um, projeto: { apelido: 'um', pasta: um }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: '', aprovado: true }), avisar: () => {} })
+          const c = async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text
+          const r = await c('iniciar_atividade', { tipo: 'investigacao', porte: 'pequeno', titulo: 'Uma pasta', objetivo: 'partir_de não vale aqui', partir_de: { api: 'x' } })
+          ok('uma pasta só: partir_de é recusado', r.includes('partir_de é para projeto com vários repositórios'), r)
+        } finally {
+          rmSync(um, { recursive: true, force: true })
+        }
+      }
+
+      // (d) assumir_atividade aceita o mesmo partir_de
+      {
+        const L = montar()
+        try {
+          const sha = publicarBranch(L, 'api', 'mikoshi/outra')
+          const registro = await L.chamar('registrar_sub_atividade', { titulo: 'Para depois', objetivo: 'uma atividade registrada que espera a vez', motivo: 'apareceu no caminho', entrega_o_pedido: false })
+          const slug = registro.match(/assumir_atividade\("([^"]+)"\)/)?.[1]
+          const recusa = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno', partir_de: { api: 'mikoshi/nao-existe' } })
+          ok('assumir: ref inexistente recusa e a atividade segue registrada', recusa.includes('não existe no remoto') && L.atividade().estado === 'registrada', recusa)
+          const r = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno', partir_de: { api: 'mikoshi/outra' } })
+          ok('assumir: o clone da api vai para a ref e o atividade.json registra', L.atividade().estado === 'spec' && L.g(['rev-parse', 'HEAD'], join(L.proj, 'api')) === sha && JSON.stringify(L.atividade().partirDe) === '{"api":"mikoshi/outra"}', r)
+          ok('assumir: o resultado diz que a api está na ref', r.includes('api: no `origin/mikoshi/outra` (partir_de)'), r)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (d2) clone sujo no repositório do partir_de: aviso, nada mexido, a atividade abre
+      {
+        const L = montar()
+        try {
+          publicarBranch(L, 'web', 'mikoshi/anterior')
+          writeFileSync(join(web(L), 'README.md'), '# mexido à mão\n')
+          const r = await L.chamar('iniciar_atividade', { tipo: 'investigacao', porte: 'pequeno', titulo: 'Sujo', objetivo: 'clone sujo no partir_de', partir_de: { web: 'mikoshi/anterior' } })
+          ok('clone sujo: avisa, não troca de ref e não perde a mudança', r.includes('web: 1 arquivo modificado, não coloquei na `origin/mikoshi/anterior`') && L.branch('web') === 'homolog' && readFileSync(join(web(L), 'README.md'), 'utf8') === '# mexido à mão\n' && L.atividade().estado === 'spec', r)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (e) sub-atividade registrada de uma atividade cuja branch o Jean mergeia: a sugestão de partir_de
+      {
+        const origemComSub = async (L) => {
+          await abrirEPlanejar(L, 'feat/origem')
+          await L.chamar('aprovar_plano', APROVAR)
+          await mudarEConsolidar(L)
+          const registro = await L.chamar('registrar_sub_atividade', { titulo: 'Corrigir comentário', objetivo: 'corrigir um comentário no mesmo arquivo que a origem mexeu', motivo: 'achado do review final', entrega_o_pedido: false })
+          const slug = registro.match(/assumir_atividade\("([^"]+)"\)/)?.[1]
+          await fasesOk(L)
+          L.R.responder = () => ({ texto: 'pode', aprovado: true })
+          await L.chamar('concluir_atividade', CONCLUIR)
+          return { registro, slug }
+        }
+        const L = montar({}, AUTONOMO, MERGE_DO_JEAN)
+        try {
+          const { registro, slug } = await origemComSub(L)
+          ok('registrar_sub_atividade: sugere partir_de só para o web (o merge dele é do Jean), com a branch da origem', registro.includes('partir_de: {"web":"feat/origem"}') && !registro.includes('"api"') && registro.includes('Pergunte ao Jean se já mergeou'), registro)
+          const spec = readFileSync(join(L.lab, 'atividades', slug, 'SPEC.md'), 'utf8')
+          ok('a SPEC da sub-atividade carrega a sugestão', spec.includes('Branch de origem sem merge na base') && spec.includes('`web`: `feat/origem`'), spec)
+          ok('o atividade.json da sub-atividade guarda partirDeSugerido', JSON.stringify(JSON.parse(readFileSync(join(L.lab, 'atividades', slug, 'atividade.json'), 'utf8')).partirDeSugerido) === '{"web":"feat/origem"}')
+          const assumida = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno' })
+          ok('assumir sem partir_de: avisa que a branch ainda não está na base e diz o remédio', assumida.includes('`feat/origem` AINDA NÃO está em `origin/homolog`') && assumida.includes('assumir_atividade de novo com este mesmo slug'), assumida)
+          const shaRemoto = L.g(['--git-dir', join(L.lab, 'remotos', 'web.git'), 'rev-parse', 'feat/origem'], L.lab)
+          const de_novo = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno', partir_de: { web: 'feat/origem' } })
+          ok('assumir de novo com partir_de: registra e põe o clone na branch, sem recusar por "já há uma ativa"', de_novo.includes('já estava assumida') && L.g(['rev-parse', 'HEAD'], web(L)) === shaRemoto && JSON.stringify(L.atividade().partirDe) === '{"web":"feat/origem"}', de_novo)
+        } finally {
+          L.limpar()
+        }
+      }
+      // (e2) o Jean já mergeou: o aviso diz que está na base e não pede partir_de
+      {
+        const L = montar({}, AUTONOMO, MERGE_DO_JEAN)
+        try {
+          await abrirEPlanejar(L, 'feat/origem')
+          await L.chamar('aprovar_plano', APROVAR)
+          await mudarEConsolidar(L)
+          const registro = await L.chamar('registrar_sub_atividade', { titulo: 'Corrigir comentário', objetivo: 'corrigir um comentário no mesmo arquivo que a origem mexeu', motivo: 'achado do review final', entrega_o_pedido: false })
+          const slug = registro.match(/assumir_atividade\("([^"]+)"\)/)?.[1]
+          await fasesOk(L)
+          L.R.responder = () => ({ texto: 'pode', aprovado: true })
+          await L.chamar('concluir_atividade', CONCLUIR)
+          // O Jean mergeia o PR (aqui, fast-forward da base até a branch publicada).
+          L.g(['push', 'origin', 'origin/feat/origem:refs/heads/homolog'], web(L))
+          const assumida = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno' })
+          ok('Jean já mergeou: o aviso diz que a branch já está na base e não pede partir_de', assumida.includes('`feat/origem` já está dentro de `origin/homolog`') && !assumida.includes('AINDA NÃO'), assumida)
+        } finally {
+          L.limpar()
+        }
+      }
+      // (e3) nenhuma branch sem merge (nada mexido no web): a sub-atividade nasce sem sugestão
+      {
+        const L = montar({}, AUTONOMO, MERGE_DO_JEAN)
+        try {
+          await abrirEPlanejar(L, 'feat/sem-commit')
+          await L.chamar('aprovar_plano', APROVAR)
+          const registro = await L.chamar('registrar_sub_atividade', { titulo: 'Outra', objetivo: 'achado que não depende da branch desta atividade', motivo: 'apareceu no caminho', entrega_o_pedido: false })
+          ok('sem commit na branch: nenhuma sugestão de partir_de', !registro.includes('partir_de'), registro)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (f) trocar o nome da branch antes do ok do plano, sem cancelar
+      {
+        const L = montar()
+        try {
+          await abrirEPlanejar(L, 'feat/nome-antigo')
+          const invalido = await L.chamar('definir_fases', { fases: [fase('na api', 'api')], ...PRONTO, branch: 'Nome Errado' })
+          ok('renomear: nome inválido recusa antes de gravar o plano', invalido.includes('inválida') && L.atividade().branchPedida === 'feat/nome-antigo', invalido)
+          const r = await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO, branch: 'feat/nome-novo' })
+          ok('renomear em definir_fases: o atividade.json e o resultado têm o nome novo', L.atividade().branchPedida === 'feat/nome-novo' && r.includes('`feat/nome-antigo` → `feat/nome-novo`') && L.atividade().estado === 'aguardando-ok', r)
+          const estado = await L.chamar('estado_da_atividade')
+          ok('renomear: o estado mostra o nome novo e a atividade não foi cancelada', estado.includes('Branch prevista: `feat/nome-novo`') && !estado.includes('cancelada'), estado)
+          const hist = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'historico.md'), 'utf8')
+          ok('renomear: o histórico registra a troca', hist.includes('`feat/nome-antigo` → `feat/nome-novo`'), hist.slice(-300))
+          // O Jean recusa o plano pedindo outro nome: a troca vem junto da nova pergunta.
+          let rodada = 0
+          L.R.responder = (p) => (p.tipo === 'gate-plano' && ++rodada === 1 ? { texto: 'troque o nome da branch', aprovado: false } : { texto: 'pode ir', aprovado: true })
+          const recusado = await L.chamar('aprovar_plano', APROVAR)
+          ok('o Jean recusa: a Arquiteta segue com a atividade viva', recusado.includes('NÃO aprovou') && L.atividade().estado === 'aguardando-ok', recusado)
+          const gate2 = await L.chamar('aprovar_plano', { ...APROVAR, branch: 'feat/nome-do-jean' })
+          const cartao = L.perguntas.filter((p) => p.tipo === 'gate-plano').at(-1)
+          ok('renomear em aprovar_plano: o cartão mostra a branch nova', !!cartao?.texto.includes('**Branch da atividade:** `feat/nome-do-jean`'), cartao?.texto)
+          ok('aprovar: as branches nascem com o nome novo, e o nome antigo nunca existiu nos clones', L.branch('api') === 'feat/nome-do-jean' && L.branch('web') === 'feat/nome-do-jean' && !L.temBranch('api', 'feat/nome-antigo') && !L.temBranch('api', 'feat/nome-novo') && JSON.stringify(L.atividade().branches) === '{"api":"feat/nome-do-jean","web":"feat/nome-do-jean"}', gate2)
+          // Depois do ok: recusa, e nada muda.
+          const tarde = await L.chamar('aprovar_plano', { ...APROVAR, branch: 'feat/tarde-demais' })
+          const tarde2 = await L.chamar('definir_fases', { fases: [fase('na api', 'api')], ...PRONTO, branch: 'feat/tarde-demais' })
+          ok('depois do ok do plano: renomear recusa pelas duas portas', tarde.includes('executando') && tarde2.toLowerCase().includes('plano') && L.atividade().branchPedida === 'feat/nome-do-jean' && L.branch('api') === 'feat/nome-do-jean', `${tarde}\n---\n${tarde2}`)
+          ok('depois do ok do plano: a atividade segue executando', L.atividade().estado === 'executando')
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (g) a regra do item 4 chega ao executor e está na metodologia, com a mesma frase
+      {
+        const L = montar()
+        try {
+          await abrirEPlanejar(L, 'feat/regra')
+          await L.chamar('aprovar_plano', APROVAR)
+          await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+          const exec = L.execucoes().at(-1)
+          const sistema = Buffer.from(exec?.json?.systemPromptBase64 ?? '', 'base64').toString('utf8')
+          ok('executar_fase: o brief do executor traz a regra de rodar os testes de quem usa o contrato', typeof REGRA_CONTRATO_MUDADO === 'string' && sistema.includes('procure quem a usa (grep) e rode também os testes desses usuários; relate'), sistema)
+          ok('executar_fase: a instrução da fase não ganhou a regra (ela é do contrato, não do plano)', !!exec?.pedido.startsWith('teste seco: na api') && !exec.pedido.includes('procure quem a usa'), exec?.pedido)
+          const metodologia = readFileSync(join(process.cwd(), 'ponte', 'metodologia.md'), 'utf8')
+          const contratoDoExecutor = metodologia.slice(metodologia.indexOf('## Contrato do executor'), metodologia.indexOf('## Contrato do revisor'))
+          ok('metodologia: a mesma frase está nas regras do executor', contratoDoExecutor.includes(REGRA_CONTRATO_MUDADO), contratoDoExecutor.slice(0, 200))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (i) assumir_atividade com a "casca" do pedido ("Assuma a atividade registrada X") ativa: a casca fecha como respondida
+      {
+        const lerJson = (L, pasta, slug) => JSON.parse(readFileSync(join(L.lab, pasta, slug, 'atividade.json'), 'utf8'))
+        const L = montar()
+        try {
+          const registro = await L.chamar('registrar_sub_atividade', { titulo: 'Esperando a vez', objetivo: 'uma atividade registrada que o Jean mandou assumir', motivo: 'apareceu no caminho', entrega_o_pedido: false })
+          const slug = registro.match(/assumir_atividade\("([^"]+)"\)/)?.[1]
+          const casca = 'rein-2026-10-24-assuma-a-atividade'
+          const dir = join(L.lab, 'atividades', casca)
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(join(dir, 'atividade.json'), JSON.stringify({ apelido: 'rein', slug: casca, titulo: 'Assuma a atividade registrada', objetivo: 'Assuma a atividade registrada X', estado: 'recebida', fases: [], criadaEm: new Date().toISOString(), custoFasesUsd: 0, pasta: dir }))
+          writeFileSync(join(dir, 'historico.md'), '# casca\n')
+          const errado = await L.chamar('assumir_atividade', { slug: 'rein-nao-existe', tipo: 'investigacao', porte: 'pequeno' })
+          ok('assumir um slug que não existe não fecha a casca', errado.includes('já existe uma atividade ativa') && lerJson(L, 'atividades', casca).estado === 'recebida', errado)
+          const r = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno' })
+          const fechada = existsSync(join(L.lab, 'backlog', casca)) ? lerJson(L, 'backlog', casca) : null
+          ok('assumir com a casca ativa: ela fecha como concluída e respondida, no backlog', !!fechada && fechada.estado === 'concluida' && fechada.respondida === true && !!fechada.concluidaEm && !existsSync(dir), r)
+          ok('assumir com a casca ativa: o histórico da casca diz por que fechou', !!fechada && readFileSync(join(L.lab, 'backlog', casca, 'historico.md'), 'utf8').includes(`assumiu a atividade registrada \`${slug}\``))
+          ok('assumir com a casca ativa: a registrada fica ativa, em spec', r.includes('assumida (estado: spec)') && lerJson(L, 'atividades', slug).estado === 'spec', r)
+        } finally {
+          L.limpar()
+        }
+        // outra ativa que NÃO é casca: continua recusando, e nada é fechado
+        const M = montar()
+        try {
+          await M.chamar('iniciar_atividade', { tipo: 'investigacao', porte: 'pequeno', titulo: 'Trabalho de verdade', objetivo: 'uma atividade em curso que não é casca' })
+          const ativa = readdirSync(join(M.lab, 'atividades'))[0]
+          const registro = await M.chamar('registrar_sub_atividade', { titulo: 'Fila', objetivo: 'uma sub-atividade esperando a vez', motivo: 'apareceu no caminho', entrega_o_pedido: false })
+          const slug = registro.match(/assumir_atividade\("([^"]+)"\)/)?.[1]
+          const r = await M.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno' })
+          ok('assumir com outra ativa que não é casca: recusa', r.includes('já existe uma atividade ativa') && lerJson(M, 'atividades', ativa).estado === 'spec' && lerJson(M, 'atividades', slug).estado === 'registrada', r)
+        } finally {
+          M.limpar()
+        }
+      }
+
+      // (h) a descrição da ferramenta não promete "a base é a branch atual do clone" para projeto com vários repositórios
+      {
+        const home = mkdtempSync(join(tmpdir(), 'mikoshi-descricao-'))
+        try {
+          const s = criarFerramentasArquiteta({ home, base: home, projeto: { apelido: 'rein', pasta: home }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: '', aprovado: true }), avisar: () => {} })
+          const t = s.instance._registeredTools.iniciar_atividade
+          const amb = t.inputSchema.shape.ambiente.description
+          ok('iniciar_atividade: a descrição geral diz que, com vários repositórios, a branch nasce de origin/<base>', t.description.includes('VÁRIOS repositórios') && t.description.includes('origin/<base>') && !t.description.includes('em vez de partir de onde o clone estiver'), t.description.slice(-500))
+          ok('iniciar_atividade: "ambiente" limita a branch atual do clone ao projeto de uma pasta só', amb.includes('em projeto de uma pasta só') && amb.includes('nunca da branch atual do clone'), amb)
+          ok('iniciar_atividade e assumir_atividade expõem partir_de', !!t.inputSchema.shape.partir_de && !!s.instance._registeredTools.assumir_atividade.inputSchema.shape.partir_de)
+        } finally {
+          rmSync(home, { recursive: true, force: true })
         }
       }
     }

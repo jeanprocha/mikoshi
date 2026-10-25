@@ -465,6 +465,30 @@ const campoFraseParaOJean = z
   .describe(DESCRICAO_FRASE_PARA_O_JEAN)
 
 /**
+ * `branch` de `definir_fases` e `aprovar_plano` (bloco 6, 2026-10-24): troca o NOME da branch da atividade, só antes do ok do
+ * plano. É parâmetro e não ferramenta própria porque a lista de ferramentas liberadas da Arquiteta (`ponte-arquiteta.mjs`) é
+ * fechada por nome. Ver `renomearBranchDaAtividade`.
+ */
+const campoRenomearBranch = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    'Só para TROCAR o nome da branch da atividade (o que foi dado em iniciar_atividade, ou o padrão mikoshi/<slug>) — vale ANTES do ok do plano e recusa depois dele. Use quando o Jean pede outro nome ao ver a SPEC ou o plano: NÃO cancele a atividade para isso. O nome completo, pronto para "git checkout -B", com a mesma regra de iniciar_atividade (minúsculas, dígitos, "/", ".", "_", "-"). Sem este campo, o nome não muda.'
+  )
+
+/**
+ * `partir_de` de `iniciar_atividade` e `assumir_atividade` (bloco 6, 2026-10-24): repositório → branch do remoto de onde a
+ * branch da atividade nasce, em vez de `origin/<base>`. Só em projeto com vários repositórios. Ver `validarPartirDe`.
+ */
+const partirDeSchema = z
+  .record(z.string(), z.string())
+  .optional()
+  .describe(
+    'Só em projeto com VÁRIOS repositórios: { "<repositório>": "<branch no remoto>" } — a branch da atividade nasce de origin/<essa branch> naquele repositório, em vez de origin/<base>, e o clone fica nela durante o discovery. Use para CONTINUAR o trabalho de uma atividade anterior cuja branch ainda não está na base (ex.: a anterior publicou `mikoshi/…` no Ctrle e o Jean ainda não mergeou; esta precisa mexer no mesmo arquivo): { "Ctrle": "mikoshi/rein-…" }. A ref precisa existir no remoto, senão a chamada é recusada e nada é aberto. O merge e a publicação do fim continuam indo para a base de sempre — mas as alterações da branch de origem vão junto, então só use quando a continuidade é real. Os repositórios que não aparecem aqui nascem da base, como sempre.'
+  )
+
+/**
  * O min(15)/max(`LIMITE_FRASE_PARA_O_JEAN`) de `fraseParaOJean`, de verdade
  * — chamado no topo das quatro ferramentas que a usam (ver o comentário de
  * `campoFraseParaOJean`). Função própria, e não uma chamada direta a
@@ -1908,6 +1932,63 @@ export function baseDoRepositorio(a: Atividade, repo: RepositorioDoProjeto): str
   return repo.branchBase
 }
 
+/**
+ * De onde a branch da atividade NASCE num repositório (e contra o que o diff dela é medido): a ref do `partir_de`
+ * quando houver, senão a base. O merge e a publicação do fim usam sempre `baseDoRepositorio` — só a origem muda.
+ */
+export function origemDaBranch(a: Atividade, repo: RepositorioDoProjeto): string | undefined {
+  return a.partirDe?.[repo.nome] ?? baseDoRepositorio(a, repo)
+}
+
+/** `origin/feat/x` e `refs/heads/feat/x` valem como `feat/x`: o remoto é sempre o `origin`. */
+function normalizarRefRemota(ref: string): string {
+  return ref.trim().replace(/^refs\/heads\//, '').replace(/^origin\//, '')
+}
+
+/** Nome de ref aceitável para `git fetch`: sem opção (`-x`), sem `..`, sem `//`, sem espaço nem caractere de shell. */
+function refRemotaValida(ref: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$/.test(ref) && !ref.includes('..') && !ref.includes('//') && !/[/.]$/.test(ref) && !ref.endsWith('.lock')
+}
+
+/**
+ * Bloco 6 (2026-10-24): confere o `partir_de` de `iniciar_atividade`/`assumir_atividade` ANTES de qualquer efeito.
+ * Cada chave é um repositório do projeto que pode commitar; cada valor, uma branch que existe no `origin` dele — buscada
+ * agora (`git fetch origin +refs/heads/<ref>:refs/remotes/origin/<ref>`), porque a atividade seguinte à do caso real só
+ * ia achar `origin/<ref>` se o clone já a tivesse visto. Ref que não existe recusa com mensagem clara, em vez de a
+ * branch nascer da base e a atividade descobrir tarde que o arquivo certo não está lá.
+ */
+export function validarPartirDe(
+  opts: OpcoesArquiteta,
+  bruto: Record<string, string> | undefined
+): { ok: true; mapa: Record<string, string> } | { ok: false; mensagem: string } {
+  const entradas = Object.entries(bruto ?? {})
+  if (!entradas.length) return { ok: true, mapa: {} }
+  if (!ehMultiRepo(opts.projeto)) {
+    return { ok: false, mensagem: 'partir_de é para projeto com vários repositórios. Este tem uma pasta só: ali a branch nasce da base do ambiente declarado (ou do clone, sem ambiente).' }
+  }
+  const nomes = (opts.projeto.repositorios ?? []).filter((r) => !r.somenteLeitura).map((r) => r.nome)
+  const mapa: Record<string, string> = {}
+  for (const [nome, brutoRef] of entradas) {
+    const repo = repositorioPorNome(opts.projeto, nome)
+    if (!repo) return { ok: false, mensagem: `partir_de: o repositório "${nome}" não existe neste projeto (os que podem commitar: ${nomes.join(', ')}).` }
+    if (repo.somenteLeitura) return { ok: false, mensagem: `partir_de: ${nome} é só leitura — a atividade não cria branch nele.` }
+    const ref = normalizarRefRemota(brutoRef)
+    if (!refRemotaValida(ref)) return { ok: false, mensagem: `partir_de: "${brutoRef}" não é um nome de branch aceitável (letras, dígitos, "/", ".", "_", "-", "+"; sem "..", sem espaço).` }
+    const busca = git(repo.pasta, ['fetch', '-q', 'origin', `+refs/heads/${ref}:refs/remotes/origin/${ref}`], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+    if (!busca.ok || !git(repo.pasta, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${ref}`]).ok) {
+      const naoExiste = /couldn't find remote ref|não foi possível encontrar/i.test(busca.saida)
+      return {
+        ok: false,
+        mensagem: naoExiste || busca.ok
+          ? `partir_de: a branch "${ref}" não existe no remoto (origin) de ${nome}. Confira o nome (git ls-remote --heads origin) — a atividade não foi aberta.`
+          : `partir_de: não consegui buscar "${ref}" no remoto de ${nome}: ${busca.saida.split('\n')[0] || 'sem resposta'}. A atividade não foi aberta.`
+      }
+    }
+    mapa[nome] = ref
+  }
+  return { ok: true, mapa }
+}
+
 /** Os repositórios que as fases da atividade tocam e que podem commitar, na ordem da lista do projeto. */
 function repositoriosTocados(opts: OpcoesArquiteta, a: Atividade): RepositorioDoProjeto[] {
   const nomes = new Set(a.fases.map((f) => f.repositorio).filter((n): n is string => !!n))
@@ -1954,14 +2035,20 @@ export function criarBranchesPorRepositorio(
     branch = `mikoshi/${a.slug}`
   }
 
-  // 1. A base de cada um, buscada do remoto.
-  const planos: { repo: RepositorioDoProjeto; base: string }[] = []
+  // 1. A origem de cada um (a base, ou a ref do `partir_de`), buscada do remoto. `base` aqui é a ORIGEM da branch;
+  // o merge e a publicação do fim continuam usando `baseDoRepositorio`.
+  const planos: { repo: RepositorioDoProjeto; base: string; porPartirDe: boolean }[] = []
   for (const repo of alvo) {
-    const base = baseDoRepositorio(a, repo)
+    const refPartirDe = a.partirDe?.[repo.nome]
+    const base = origemDaBranch(a, repo)
     if (!base) return { ok: false, mensagem: `o repositório ${repo.nome} não tem branch base (nem no ambientes.json dele, nem na ficha) — a branch da atividade não tem de onde nascer` }
-    const f = git(repo.pasta, ['fetch', 'origin', base])
-    if (!f.ok) return { ok: false, mensagem: `${repo.nome}: não consegui "git fetch origin ${base}": ${f.saida}` }
-    planos.push({ repo, base })
+    // Com `partir_de` a ref pode ter sumido do remoto (o Jean mergeou e apagou a branch) desde que a atividade abriu:
+    // busca com refspec explícito para o erro ser "não existe", não um checkout que falha com outra mensagem.
+    const f = refPartirDe
+      ? git(repo.pasta, ['fetch', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`])
+      : git(repo.pasta, ['fetch', 'origin', base])
+    if (!f.ok) return { ok: false, mensagem: `${repo.nome}: não consegui "git fetch origin ${base}"${refPartirDe ? ' (o partir_de desta atividade — a branch ainda existe no remoto?)' : ''}: ${f.saida}` }
+    planos.push({ repo, base, porPartirDe: !!refPartirDe })
   }
   // 2. Árvore limpa em TODOS antes de trocar qualquer um.
   const sujos = planos
@@ -1981,7 +2068,9 @@ export function criarBranchesPorRepositorio(
   const feitos: { repo: RepositorioDoProjeto; antes: string; existia: boolean }[] = []
   const avisos: string[] = []
   for (const { repo, base } of planos) {
-    const antes = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    let antes = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    // HEAD solto (o clone que `atualizarClonesDoProjeto` posicionou na ref do `partir_de`): a volta é pelo commit.
+    if (antes.ok && antes.saida.trim() === 'HEAD') antes = git(repo.pasta, ['rev-parse', 'HEAD'])
     const existia = git(repo.pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok
     const eu = { repo, antes: antes.ok ? antes.saida.trim() : base, existia }
     const co = trocarParaBranchNova(repo.pasta, branch, `origin/${base}`)
@@ -1999,7 +2088,68 @@ export function criarBranchesPorRepositorio(
   atividades.gravarBranches(Object.fromEntries(planos.map(({ repo }) => [repo.nome, branch])))
   return {
     ok: true,
-    mensagem: `\n\nBranch da atividade criada: \`${branch}\` em ${planos.map(({ repo, base }) => `${repo.nome} (de origin/${base})`).join(', ')}.${avisos.length ? `\n\n${avisos.join('\n')}` : ''}`
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\` em ${planos.map(({ repo, base, porPartirDe }) => `${repo.nome} (de origin/${base}${porPartirDe ? ', por partir_de — o merge continua indo para a base' : ''})`).join(', ')}.${avisos.length ? `\n\n${avisos.join('\n')}` : ''}`
+  }
+}
+
+/**
+ * Decisão do Jean (2026-10-24, bloco 6): trocar o nome da branch da atividade ANTES do ok do plano, sem cancelar. Para mudar
+ * o nome, a Arquiteta cancelou a atividade e abriu outra; o Jean viu "cancelada" sem entender o que tinha acontecido.
+ *
+ * Quem chama é `definir_fases` ou `aprovar_plano` (parâmetro `branch`) — a ferramenta própria exigiria entrar em
+ * `ponte-arquiteta.mjs` (a lista de ferramentas liberadas é fechada por nome). Antes do ok a branch ainda não existe nos
+ * clones (`aprovar_plano` a cria DEPOIS do ok), então o caso comum é só trocar o nome pedido, que é o que `criarBranches…`
+ * lê; se ela já existe localmente (um `aprovar_plano` que parou no meio), renomeia nos clones com `git branch -m`. Branch já
+ * publicada no `origin` recusa: publicar é o ponto sem volta (o remoto ficaria com o nome velho).
+ */
+export function renomearBranchDaAtividade(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  nova: string
+): { ok: true; mensagem: string } | { ok: false; mensagem: string } {
+  const a = atividades.obterAtiva()
+  if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+  if (a.estado !== 'spec' && a.estado !== 'aguardando-ok') {
+    return {
+      ok: false,
+      mensagem: `a atividade está em "${a.estado}": o nome da branch só muda antes do ok do plano (depois dele a branch existe nos clones e as fases commitam nela). Não cancele a atividade por causa disso — se o nome ficou errado, diga ao Jean e siga: ele renomeia ao abrir o PR.`
+    }
+  }
+  const invalido = validarNomeDeBranch(nova)
+  if (invalido) return { ok: false, mensagem: `branch "${nova}" inválida: ${invalido}` }
+  const anterior = a.branchPedida ?? a.branch ?? `mikoshi/${a.slug}`
+  if (nova === anterior) return { ok: true, mensagem: `a branch da atividade já é \`${nova}\`` }
+  // As que já existem nos clones: nenhuma, no caso comum.
+  const existentes = ehMultiRepo(opts.projeto)
+    ? repositoriosComBranch(opts, a).map(({ repo, branch }) => ({ nome: repo.nome, pasta: repo.pasta, branch }))
+    : a.branch
+      ? [{ nome: 'projeto', pasta: opts.projeto.pasta, branch: a.branch }]
+      : []
+  for (const e of existentes) {
+    if (git(e.pasta, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${e.branch}`]).ok) {
+      return { ok: false, mensagem: `${e.nome}: a branch \`${e.branch}\` já foi publicada no remoto — não dá para renomear sem deixar o nome velho lá.` }
+    }
+    if (git(e.pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${nova}`]).ok) {
+      return { ok: false, mensagem: `${e.nome}: já existe uma branch \`${nova}\` neste clone — escolha outro nome.` }
+    }
+  }
+  const feitos: typeof existentes = []
+  for (const e of existentes) {
+    const m = git(e.pasta, ['branch', '-m', e.branch, nova])
+    if (!m.ok) {
+      for (const f of feitos) git(f.pasta, ['branch', '-m', nova, f.branch])
+      return { ok: false, mensagem: `${e.nome}: não consegui renomear \`${e.branch}\` para \`${nova}\`: ${m.saida}.${feitos.length ? ` ${feitos.map((f) => f.nome).join(', ')} voltou(aram) ao nome de antes.` : ''}` }
+    }
+    feitos.push(e)
+  }
+  const r = atividades.renomearBranch(nova)
+  if (!r.ok) {
+    for (const f of feitos) git(f.pasta, ['branch', '-m', nova, f.branch])
+    return { ok: false, mensagem: r.mensagem }
+  }
+  return {
+    ok: true,
+    mensagem: `branch da atividade renomeada: \`${anterior}\` → \`${nova}\`${feitos.length ? ` (também nos clones: ${feitos.map((f) => f.nome).join(', ')})` : ' (ainda não criada nos clones: nasce com o nome novo no ok do plano)'}.`
   }
 }
 
@@ -2077,6 +2227,15 @@ function comandosDeTesteDaAtividade(
  * sem exceção (`MODELO_REVISOR`, acima) — só o parcial troca de modelo.
  */
 const MODELO_REVISOR_FUNDO = 'claude-sonnet-5'
+/**
+ * Decisão do Jean (2026-10-24, bloco 6): o executor que muda um contrato roda também os testes de quem o usa. O caso real
+ * (23/10): um executor mudou o contrato de um componente e rodou só o teste do próprio componente; os testes de quem o usava
+ * quebraram, e só a fase de teste final pegou. A regra vai no brief de cada fase (aqui) e na metodologia (`ponte/metodologia.md`,
+ * contrato do executor) — a mesma frase nos dois, para o teste de metodologia conferir que não divergem.
+ */
+export const REGRA_CONTRATO_MUDADO =
+  'Se você mudou a assinatura, o retorno ou o comportamento público de uma função, classe ou componente, procure quem a usa (grep) e rode também os testes desses usuários; relate o que rodou.'
+
 /**
  * Decisão do Jean (2026-10-22, depois da 1.3 da REIN: 18 fases, US$ 47): não há review nem suíte por fase. A
  * fase roda só o teste que ela mesma escreveu; o review e a suíte inteira são a fase de teste no fim do plano, e
@@ -2197,7 +2356,7 @@ function repositoriosDoDiff(opts: OpcoesArquiteta, a: Atividade | null): Reposit
  */
 function arquivosDaAtividade(opts: OpcoesArquiteta, a: Atividade): string[] | null {
   const alvos = ehMultiRepo(opts.projeto)
-    ? repositoriosDoDiff(opts, a).map((r) => ({ pasta: r.pasta, prefixo: `${r.nome}/`, base: baseDoRepositorio(a, r) }))
+    ? repositoriosDoDiff(opts, a).map((r) => ({ pasta: r.pasta, prefixo: `${r.nome}/`, base: origemDaBranch(a, r) }))
     : [{ pasta: opts.projeto.pasta, prefixo: '', base: branchBaseDaAtividade(opts, a) }]
   if (!alvos.length) return null
   const todos: string[] = []
@@ -3272,8 +3431,9 @@ function publicarPorRepositorio(opts: OpcoesArquiteta, a: Atividade): { ok: bool
   for (const { repo, branch } of itens) {
     // Branch sem commit não vai para o remoto: as atividades só de leitura deixaram branches vazias no Azure da
     // Rein, ruído no repositório de outra equipe (21/10).
-    if (semCommitAlemDaBase(repo.pasta, branch, baseDoRepositorio(a, repo))) {
-      linhas.push(`- ${repo.nome}: \`${branch}\` sem commit além da base — não publicada`)
+    // Com `partir_de` a régua é a ref de onde ela nasceu: o que vem dela não é desta atividade.
+    if (semCommitAlemDaBase(repo.pasta, branch, origemDaBranch(a, repo))) {
+      linhas.push(`- ${repo.nome}: \`${branch}\` sem commit além ${a.partirDe?.[repo.nome] ? `de \`${a.partirDe[repo.nome]}\`, de onde nasceu` : 'da base'} — não publicada`)
       continue
     }
     const push = git(repo.pasta, ['push', '-u', 'origin', branch])
@@ -3298,7 +3458,13 @@ function semCommitAlemDaBase(pasta: string, branch: string, base: string | undef
  */
 function devolverClonesABase(opts: OpcoesArquiteta, a: Atividade): string[] {
   const alvos = ehMultiRepo(opts.projeto)
-    ? repositoriosComBranch(opts, a).map(({ repo }) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo) }))
+    ? [
+        ...repositoriosComBranch(opts, a).map(({ repo }) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo) })),
+        // O clone que o `partir_de` deixou na ref de outra branch, e que nenhuma fase tocou (não ganhou branch): também volta.
+        ...(opts.projeto.repositorios ?? [])
+          .filter((r) => !r.somenteLeitura && a.partirDe?.[r.nome] && !a.branches?.[r.nome])
+          .map((r) => ({ nome: r.nome, pasta: r.pasta, base: baseDoRepositorio(a, r) }))
+      ]
     : a.branch
       ? [{ nome: 'projeto', pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
       : []
@@ -3339,6 +3505,13 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
   const linhas: string[] = []
   for (const { nome, pasta, base, multi } of alvos) {
     if (!git(pasta, ['rev-parse', '--is-inside-work-tree']).ok || !git(pasta, ['remote', 'get-url', 'origin']).ok) continue
+    // Bloco 6: repositório com `partir_de` — o discovery lê o código da branch de onde a da atividade vai nascer, não o da base
+    // (23/10: uma sub-atividade leu o arquivo da base e concluiu "falso-positivo" porque o código estava na branch do PR).
+    const refPartirDe = multi ? a.partirDe?.[nome] : undefined
+    if (refPartirDe) {
+      linhas.push(posicionarClonePorRef(nome, pasta, refPartirDe))
+      continue
+    }
     if (!base) {
       // Uma pasta só sem ambiente não declara base: nada a avisar. Num projeto com vários, o clone sem base é um buraco na leitura.
       if (multi) linhas.push(`⚠ ${nome}: não sei qual é a branch base dele (nem no ambientes.json, nem na ficha), não atualizei; a leitura pode estar velha`)
@@ -3346,7 +3519,7 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
     }
     const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
     if (!atual.ok || atual.saida !== base) {
-      linhas.push(`⚠ ${nome}: está na branch \`${atual.ok ? atual.saida : '?'}\` (a base é \`${base}\`), não atualizei; a leitura pode estar velha`)
+      linhas.push(`⚠ ${nome}: está ${atual.ok && atual.saida === 'HEAD' ? 'com o HEAD solto, sem branch' : `na branch \`${atual.ok ? atual.saida : '?'}\``} (a base é \`${base}\`), não atualizei; a leitura pode estar velha`)
       continue
     }
     const sujo = git(pasta, ['status', '--porcelain'])
@@ -3381,6 +3554,95 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
     linhas.push(`${nome}: ${n} ${n === 1 ? 'commit trazido' : 'commits trazidos'}, agora em ${sha.ok ? sha.saida : '?'}`)
   }
   return linhas
+}
+
+/**
+ * O clone de um repositório com `partir_de` vai para `origin/<ref>` com o HEAD solto (sem criar branch local: a da atividade
+ * só nasce no ok do plano, de `origin/<ref>`). Só com a árvore limpa — arquivo mexido à mão é do Jean, e vira aviso. O hook
+ * `post-checkout` pode sair com erro DEPOIS de a troca acontecer (o CaptainHook do Ctrle7Api): vale o que o HEAD diz.
+ */
+function posicionarClonePorRef(nome: string, pasta: string, ref: string): string {
+  const aviso = (motivo: string): string => `⚠ ${nome}: ${motivo}, não coloquei na \`origin/${ref}\` (partir_de); a leitura é do que o clone tem agora`
+  const sujo = git(pasta, ['status', '--porcelain'])
+  if (!sujo.ok) return aviso('não consegui ler o estado da árvore')
+  const mudados = sujo.saida.split('\n').filter((l) => l.trim()).length
+  if (mudados) return aviso(`${mudados} ${mudados === 1 ? 'arquivo modificado' : 'arquivos modificados'}`)
+  const busca = git(pasta, ['fetch', '-q', 'origin', `+refs/heads/${ref}:refs/remotes/origin/${ref}`], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+  if (!busca.ok) return aviso(`não consegui buscar a branch (${busca.saida.split('\n')[0] || 'sem resposta'})`)
+  const alvo = git(pasta, ['rev-parse', `refs/remotes/origin/${ref}`])
+  if (!alvo.ok) return aviso(`\`origin/${ref}\` não existe no remoto`)
+  const co = git(pasta, ['checkout', '-q', '--detach', `origin/${ref}`])
+  const agora = git(pasta, ['rev-parse', 'HEAD'])
+  if (!co.ok && !(agora.ok && agora.saida === alvo.saida)) return aviso(`o checkout falhou (${co.saida.split('\n')[0] || 'erro do git'})`)
+  return `${nome}: no \`origin/${ref}\` (partir_de), agora em ${alvo.saida.slice(0, 7)} — a branch da atividade nasce dali; o merge continua indo para a base`
+}
+
+/**
+ * Bloco 6: as branches da atividade que ainda podem não estar na base quando uma sub-atividade for assumida — a sugestão de
+ * `partir_de` dela. Caso real de 24/10: a atividade publicou no Ctrle a `mikoshi/rein-…-corrigir-a-rota-…`, o merge é do Jean,
+ * e a seguinte precisava corrigir um comentário no mesmo arquivo. Entram os repositórios em que a Mikoshi NÃO leva a branch à
+ * base sozinha (`mergeDoJean`, ou projeto sem o gate de merge) e que a atividade já mexeu (commit além da ref de onde nasceu);
+ * fora os que ela mesma mergeou e os que o git mostra já dentro da base. Sem rede, vale o último `origin/<base>` que o clone viu.
+ */
+function branchesSemMergeNaBase(opts: OpcoesArquiteta, a: Atividade): Record<string, string> {
+  const achadas: Record<string, string> = {}
+  if (!ehMultiRepo(opts.projeto)) return achadas
+  for (const { repo, branch } of repositoriosComBranch(opts, a)) {
+    if (!repo.mergeDoJean && mergeComGate(opts)) continue
+    if (a.merges?.[repo.nome]) continue
+    if (semCommitAlemDaBase(repo.pasta, branch, origemDaBranch(a, repo))) continue
+    const base = baseDoRepositorio(a, repo)
+    if (base) {
+      git(repo.pasta, ['fetch', '-q', 'origin', base], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 30_000 })
+      if (git(repo.pasta, ['merge-base', '--is-ancestor', branch, `origin/${base}`]).ok) continue
+    }
+    achadas[repo.nome] = branch
+  }
+  return achadas
+}
+
+/** O texto de `registrar_sub_atividade` e da SPEC da filha para as branches de `branchesSemMergeNaBase`. */
+function textoDoPartirDeSugerido(sugerido: Record<string, string>): string {
+  const itens = Object.entries(sugerido)
+  const exemplo = JSON.stringify(Object.fromEntries(itens))
+  return (
+    `\n\n⚠ A branch ${itens.map(([repo, b]) => `\`${b}\` (${repo})`).join(', ')} desta atividade ainda pode não estar na base: o merge é do Jean. ` +
+    `Se esta sub-atividade mexe no que ela mudou e o Jean ainda não mergeou, ao assumi-la passe \`partir_de: ${exemplo}\` — a branch dela nasce dali, em vez de da base sem a mudança. ` +
+    'Pergunte ao Jean se já mergeou antes de assumir (uma pergunta só); se mergeou, não passe nada.'
+  )
+}
+
+/**
+ * Bloco 6: ao assumir uma sub-atividade que guarda `partirDeSugerido` sem o `partir_de` ter sido pedido, diz o que o git vê
+ * hoje de cada branch — já na base (nada a fazer), sumida do remoto (mergeada e apagada) ou ainda fora da base (o clone foi
+ * lido na base e o discovery pode estar sem a mudança; o remédio é assumir de novo com o `partir_de`, ver `assumir_atividade`).
+ */
+function avisoDoPartirDeSugerido(opts: OpcoesArquiteta, a: Atividade): string {
+  if (!a.partirDeSugerido || !ehMultiRepo(opts.projeto)) return ''
+  const linhas: string[] = []
+  let foraDaBase = false
+  for (const [nome, ref] of Object.entries(a.partirDeSugerido)) {
+    const repo = repositorioPorNome(opts.projeto, nome)
+    if (!repo) continue
+    const base = baseDoRepositorio(a, repo)
+    git(repo.pasta, ['fetch', '-q', 'origin', `+refs/heads/${ref}:refs/remotes/origin/${ref}`], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 30_000 })
+    if (base) git(repo.pasta, ['fetch', '-q', 'origin', base], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 30_000 })
+    if (!git(repo.pasta, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${ref}`]).ok) {
+      linhas.push(`- ${nome}: \`${ref}\` não está mais no remoto (provavelmente mergeada e apagada) — parta da base, como sempre`)
+    } else if (base && git(repo.pasta, ['merge-base', '--is-ancestor', `origin/${ref}`, `origin/${base}`]).ok) {
+      linhas.push(`- ${nome}: \`${ref}\` já está dentro de \`origin/${base}\` — parta da base, como sempre`)
+    } else {
+      foraDaBase = true
+      linhas.push(`- ${nome}: \`${ref}\` AINDA NÃO está em \`origin/${base ?? '?'}\` (merge por squash também aparece assim)`)
+    }
+  }
+  if (!linhas.length) return ''
+  return (
+    `\n\n**Branch da atividade de origem, na base?**\n${linhas.join('\n')}` +
+    (foraDaBase
+      ? '\nSe o Jean ainda não mergeou e a atividade depende dessa mudança, chame assumir_atividade de novo com este mesmo slug e `partir_de` (vale enquanto a atividade está na SPEC e sem branch): o clone passa a ler a branch e ela nasce dali. Se ele já mergeou (squash), siga normal.'
+      : '')
+  )
 }
 
 /** O bloco que `iniciar_atividade` e `assumir_atividade` acrescentam ao resultado: vazio quando todos os clones já estavam em dia. */
@@ -3793,12 +4055,22 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
   // Fase 5 do plano multi-repo: um bloco por repositório com branch.
   if (ehMultiRepo(opts.projeto)) {
     const itens = repositoriosComBranch(opts, a)
-    if (!itens.length) return a.ambiente ? `\nAmbiente: ${a.ambiente} (branches ainda não criadas — aprove o plano)` : ''
+    // Bloco 6: de onde cada branch nasce (ou vai nascer) quando não é a base — o `partir_de` — e o nome já escolhido.
+    const partidas = Object.entries(a.partirDe ?? {})
+      .map(([repo, ref]) => `${repo}: de origin/${ref}`)
+      .join('; ')
+    const linhaPartirDe = partidas ? `\nPartir de (partir_de): ${partidas} — o merge e a publicação continuam indo para a base de cada repositório.` : ''
+    if (!itens.length) {
+      const prevista = a.branchPedida ? `\nBranch prevista: \`${a.branchPedida}\` (renomeável até o ok do plano)` : ''
+      return `${a.ambiente ? `\nAmbiente: ${a.ambiente} (branches ainda não criadas — aprove o plano)` : ''}${prevista}${linhaPartirDe}`
+    }
     const linhas = itens.map(({ repo, branch }) => {
       const base = baseDoRepositorio(a, repo)
-      const log = base ? git(repo.pasta, ['log', '--oneline', `origin/${base}..${branch}`]) : null
+      const origem = origemDaBranch(a, repo)
+      const log = origem ? git(repo.pasta, ['log', '--oneline', `origin/${origem}..${branch}`]) : null
       const n = log?.ok ? log.saida.split('\n').filter(Boolean).length : null
-      return `- ${repo.nome}: branch \`${branch}\` · base origin/${base ?? '?'} · ${n === null ? 'commits à frente: não consegui ler' : `${n} commit(s) à frente`}`
+      const nasceu = origem !== base ? `nasceu de origin/${origem} (partir_de) · base de merge origin/${base ?? '?'}` : `base origin/${base ?? '?'}`
+      return `- ${repo.nome}: branch \`${branch}\` · ${nasceu} · ${n === null ? 'commits à frente: não consegui ler' : `${n} commit(s) à frente`}`
     })
     return `\n${a.ambiente ? `Ambiente: ${a.ambiente}\n` : ''}Branches da atividade:\n${linhas.join('\n')}`
   }
@@ -4281,7 +4553,7 @@ export function criarFerramentasArquiteta(
     tools: [
       tool(
         'iniciar_atividade',
-        'Abre uma ATIVIDADE neste projeto: cria a pasta, o SPEC.md inicial e o registro de estado. Declare o TIPO e o PORTE (item 0 do seu contrato): eles decidem o caminho — investigação, verificação e documentação têm SPEC e plano num ok só; desenvolvimento pequeno também; desenvolvimento médio ou grande tem o gate da SPEC à parte. Pergunta ou consulta simples não vira atividade: responda direto. Só uma atividade ativa por projeto — se já houver, recusa e diz qual é. O ciclo que se segue está no seu contrato; aqui é só a abertura. Se o problema foi relatado em HOMOLOGAÇÃO ou PRODUÇÃO, declare "ambiente" — quando o plano for aprovado, a branch da atividade nasce da base daquele ambiente (G.8.8a), em vez de partir de onde o clone estiver.',
+        'Abre uma ATIVIDADE neste projeto: cria a pasta, o SPEC.md inicial e o registro de estado. Declare o TIPO e o PORTE (item 0 do seu contrato): eles decidem o caminho — investigação, verificação e documentação têm SPEC e plano num ok só; desenvolvimento pequeno também; desenvolvimento médio ou grande tem o gate da SPEC à parte. Pergunta ou consulta simples não vira atividade: responda direto. Só uma atividade ativa por projeto — se já houver, recusa e diz qual é. O ciclo que se segue está no seu contrato; aqui é só a abertura. Se o problema foi relatado em HOMOLOGAÇÃO ou PRODUÇÃO, declare "ambiente" — quando o plano for aprovado, a branch da atividade nasce da base daquele ambiente (G.8.8a). Em projeto com VÁRIOS repositórios, a branch nasce sempre de origin/<base> de cada repositório que a atividade toca (a do ambientes.json dele para o ambiente declarado, senão a da ficha) — nunca de onde o clone estiver. Para CONTINUAR o trabalho de uma branch que ainda não está na base (a atividade anterior publicou e o Jean não mergeou), passe "partir_de": a branch nasce dela, e o merge no fim continua indo para a base.',
         {
           titulo: z
             .string()
@@ -4306,8 +4578,9 @@ export function criarFerramentasArquiteta(
             .min(1)
             .optional()
             .describe(
-              'Nome do ambiente de onde este trabalho partiu — "homologacao" ou "producao", como estão em .IA/environment/ambientes.json deste projeto (consultar_ambiente usa os mesmos nomes). Preencha quando o motivo da atividade é um problema visto lá: a branch nasce da BASE daquele ambiente quando o plano for aprovado. Sem isto, nada muda — a base continua sendo a branch atual do clone, como sempre foi.'
+              'Nome do ambiente de onde este trabalho partiu — "homologacao" ou "producao", como estão em .IA/environment/ambientes.json deste projeto (consultar_ambiente usa os mesmos nomes). Preencha quando o motivo da atividade é um problema visto lá: a branch nasce da BASE daquele ambiente quando o plano for aprovado. Sem isto: em projeto de uma pasta só, nada muda — a base continua sendo a branch atual do clone, como sempre foi; em projeto com vários repositórios, a branch nasce de origin/<base> de cada repositório (a base da ficha dele), nunca da branch atual do clone.'
             ),
+          partir_de: partirDeSchema,
           branch: z
             .string()
             .min(1)
@@ -4316,7 +4589,7 @@ export function criarFerramentasArquiteta(
               'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é "mikoshi/<slug>" — isto era um nome fixo da ferramenta, e cada repositório real já tem o padrão dele). Se `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "mikoshi/<slug>" (comportamento de sempre). Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
             )
         },
-        async ({ titulo, objetivo, tipo, porte, ambiente, branch }) => {
+        async ({ titulo, objetivo, tipo, porte, ambiente, branch, partir_de }) => {
           if (ambiente !== undefined && ehMultiRepo(opts.projeto)) {
             // Fase 3 do plano multi-repo: o ambiente vale para os repositórios
             // que o têm; a convenção de nome, a de qualquer um deles.
@@ -4378,6 +4651,9 @@ export function criarFerramentasArquiteta(
             const invalido = validarNomeDeBranch(branch)
             if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
           }
+          // Bloco 6: o `partir_de` é conferido (e a ref buscada) ANTES de abrir qualquer coisa — ref que não existe recusa limpo.
+          const partirDe = validarPartirDe(opts, partir_de)
+          if (!partirDe.ok) return erro(partirDe.mensagem)
           const r = atividades.iniciar(
             titulo,
             objetivo,
@@ -4388,12 +4664,14 @@ export function criarFerramentasArquiteta(
           )
           if (!r.ok) return erro(r.mensagem)
           atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
+          atividades.gravarPartirDe(partirDe.mapa)
           let mensagem = r.mensagem
           mensagem += gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] })
             ? `\n\nTipo ${tipo}, porte ${porte}: SPEC e plano vão num ok só (definir_fases com spec_trivial: true e aprovar_plano). Fase de teste no fim, no tamanho do tipo.`
             : `\n\nTipo ${tipo}, porte ${porte}: fluxo completo — aprovar_spec, depois definir_fases (com escopo_de_teste) e aprovar_plano.`
           // Decisão do Jean (2026-10-24): os clones do projeto sobem para a base do remoto ANTES do discovery (ver `atualizarClonesDoProjeto`).
-          mensagem += blocoDosClonesAtualizados(opts, r.atividade)
+          // (com o `partir_de` já gravado: é a atividade lida de novo, não a devolvida por `iniciar`)
+          mensagem += blocoDosClonesAtualizados(opts, atividades.obterAtiva() ?? r.atividade)
           // G.25 §13 (rodada 4g, item 6) — projeto SEM `branchBase` (o
           // laboratório, ou um ambiente sem a base declarada): não passa
           // pela trava de árvore suja que `aprovar_plano`/`criarBranchDaAtividade`
@@ -4578,11 +4856,20 @@ export function criarFerramentasArquiteta(
             .optional()
             .describe(
               `SPEC e plano num ok só: em atividade de investigação, verificação, documentação ou desenvolvimento pequeno (o tipo declarado em iniciar_atividade), sempre que a SPEC já tem critérios; nas outras, só com até ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} critérios e nenhuma decisão sua sobre a SPEC. O plano é gravado sem aprovar_spec e a SPEC vai junto no gate do plano.`
-            )
+            ),
+          branch: campoRenomearBranch
         },
-        async ({ fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste }) => {
+        async ({ fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, branch }) => {
+          // Bloco 6: o nome é conferido antes de gravar o plano (inválido não deixa efeito); a troca vem depois, com o plano gravado.
+          if (branch !== undefined) {
+            const invalido = validarNomeDeBranch(branch)
+            if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
+          }
           const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          if (!r.ok) return erro(r.mensagem)
+          if (branch === undefined) return texto(r.mensagem)
+          const troca = renomearBranchDaAtividade(opts, atividades, branch)
+          return troca.ok ? texto(`${r.mensagem}\n\n${troca.mensagem}`) : erro(`O plano foi gravado, mas o nome da branch não mudou: ${troca.mensagem}\n\n${r.mensagem}`)
         }
       ),
 
@@ -4726,8 +5013,11 @@ export function criarFerramentasArquiteta(
             )
         },
         async ({ titulo, objetivo, motivo, entrega_o_pedido }) => {
-          const r = atividades.registrarSubAtividade(titulo, objetivo, motivo, entrega_o_pedido)
-          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+          // Bloco 6: se a atividade de origem deixou branch que o Jean ainda mergeia, a filha leva a sugestão de `partir_de`.
+          const origem = atividades.obterAtiva()
+          const sugerido = origem ? branchesSemMergeNaBase(opts, origem) : {}
+          const r = atividades.registrarSubAtividade(titulo, objetivo, motivo, entrega_o_pedido, sugerido)
+          return r.ok ? texto(`${r.mensagem}${Object.keys(sugerido).length ? textoDoPartirDeSugerido(sugerido) : ''}`) : erro(r.mensagem)
         }
       ),
 
@@ -4746,14 +5036,29 @@ export function criarFerramentasArquiteta(
             .describe('O tipo dela, como em iniciar_atividade: decide o caminho.'),
           porte: z
             .enum(PORTES_ATIVIDADE as [string, ...string[]])
-            .describe('O porte dela, como em iniciar_atividade.')
+            .describe('O porte dela, como em iniciar_atividade.'),
+          partir_de: partirDeSchema
         },
-        async ({ slug, tipo, porte }) => {
+        async ({ slug, tipo, porte, partir_de }) => {
+          // Bloco 6: igual a iniciar_atividade — conferido antes de assumir, para a ref que não existe não deixar a atividade pela metade.
+          const partirDe = validarPartirDe(opts, partir_de)
+          if (!partirDe.ok) return erro(partirDe.mensagem)
+          // Remédio do aviso de `avisoDoPartirDeSugerido`: a atividade já foi assumida, ainda está na SPEC e nenhuma branch nasceu —
+          // assumir de novo com `partir_de` só registra a origem e põe o clone nela, em vez de recusar por "já há uma ativa".
+          const jaAssumida = atividades.obterAtiva()
+          if (jaAssumida && jaAssumida.slug === slug && jaAssumida.estado === 'spec' && !jaAssumida.branch && !jaAssumida.branches && Object.keys(partirDe.mapa).length) {
+            atividades.gravarPartirDe(partirDe.mapa)
+            return texto(`A atividade "${jaAssumida.titulo}" já estava assumida (spec): registrei o partir_de e a branch dela nasce dele.${blocoDosClonesAtualizados(opts, atividades.obterAtiva() ?? undefined)}\n\nRefaça no discovery o que foi lido na base: o clone agora está na branch de origem.`)
+          }
           const r = atividades.assumir(slug)
           if (r.ok) atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
+          if (r.ok) atividades.gravarPartirDe(partirDe.mapa)
           // Mesma regra de iniciar_atividade: o discovery de uma atividade assumida também lê clones em dia.
-          const clones = r.ok ? blocoDosClonesAtualizados(opts, atividades.obterAtiva() ?? undefined) : ''
-          return r.ok ? texto(`${r.mensagem}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}${clones}`) : erro(r.mensagem)
+          const assumida = r.ok ? atividades.obterAtiva() ?? undefined : undefined
+          const clones = r.ok ? blocoDosClonesAtualizados(opts, assumida) : ''
+          // A sub-atividade veio de uma atividade cuja branch o Jean mergeia: se ela não pediu `partir_de` para isso, lembra — e diz se a branch já está na base.
+          const sugestao = r.ok && assumida && !Object.keys(partirDe.mapa).length ? avisoDoPartirDeSugerido(opts, assumida) : ''
+          return r.ok ? texto(`${r.mensagem}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}${clones}${sugestao}`) : erro(r.mensagem)
         }
       ),
 
@@ -4861,9 +5166,10 @@ export function criarFerramentasArquiteta(
             .describe(
               'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. No gate único do tipo (investigação, verificação, documentação, desenvolvimento pequeno), diga o que decidiu — vai no cartão; nos outros casos precisa ser "nada", senão a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
             ),
-          fraseParaOJean: campoFraseParaOJean
+          fraseParaOJean: campoFraseParaOJean,
+          branch: campoRenomearBranch
         },
-        async ({ resumo, decisoes, decisoes_da_spec, fraseParaOJean }) => {
+        async ({ resumo, decisoes, decisoes_da_spec, fraseParaOJean, branch }) => {
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
@@ -4901,6 +5207,13 @@ export function criarFerramentasArquiteta(
               `o plano foi gravado com spec_trivial, então a SPEC vai junto neste gate — e isso só vale sem decisão sua sobre ela: decisoes_da_spec precisa ser "nada" (veio ${decisoes_da_spec ? `"${decisoes_da_spec.slice(0, 200)}"` : 'vazio'}). Se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.`
             )
           }
+          // Bloco 6: o Jean recusou o plano pedindo outro nome de branch — troca aqui, antes de perguntar de novo, sem cancelar.
+          let nomeDaBranch = ''
+          if (branch !== undefined) {
+            const troca = renomearBranchDaAtividade(opts, atividades, branch)
+            if (!troca.ok) return erro(troca.mensagem)
+            nomeDaBranch = `\n\n**Branch da atividade:** \`${branch}\` (renomeada antes do seu ok).`
+          }
           const specJunto = fundida
             ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${a.objetivo.trim()}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ? `\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
             : ''
@@ -4915,7 +5228,7 @@ export function criarFerramentasArquiteta(
           // dizer treina o Jean a não procurá-la (§6.7).
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
-            texto: `${specJunto}${resumo}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${specMudou}`,
+            texto: `${specJunto}${resumo}${nomeDaBranch}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
@@ -4956,7 +5269,8 @@ export function criarFerramentasArquiteta(
           // A branch nasce ANTES de a atividade virar "executando" (ver o
           // comentário de criarBranchDaAtividade): se o git falhar, o estado
           // continua "aguardando-ok" e nada fica pela metade.
-          const branchResultado = criarBranchDaAtividade(opts, atividades, a)
+          // (`atividades.obterAtiva()` e não `a`: o nome da branch pode ter sido trocado acima, e `a` é de antes)
+          const branchResultado = criarBranchDaAtividade(opts, atividades, atividades.obterAtiva() ?? a)
           if (!branchResultado.ok) return erro(branchResultado.mensagem)
           if (fundida) {
             const s = atividades.aprovarSpec(resposta.texto, true)
@@ -5158,7 +5472,7 @@ export function criarFerramentasArquiteta(
           const avisoSoComentario = check.fase.so_comentario
             ? '\n\nEsta fase é SÓ DE COMENTÁRIO: altere apenas linhas de comentário (`//`, `/* */`, `*`, `#`) — nenhum código, nenhuma linha em branco de lógica, nenhum import. A plataforma confere o diff ao fechar a fase; qualquer linha que não seja comentário faz a fase falhar. Se corrigir o comentário exigir mudar o código, pare e relate, sem mudar.'
             : ''
-          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima.${avisoSoComentario}${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}`
+          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima. ${REGRA_CONTRATO_MUDADO}${avisoSoComentario}${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}`
           // Decisão do Jean (2026-10-24): o comando de teste desta máquina (o do ambientes.json, já resolvido) vai no brief
           // como o que MANDA. Duas vezes o executor seguiu a receita de docker do CLAUDE.md do repositório, que falha na
           // VPS, e a fase voltou "falhou" sem rodar teste. Só a instrução enviada ao executor ganha a linha: a gravada na
@@ -5341,7 +5655,7 @@ export function criarFerramentasArquiteta(
             // série nunca a recebe, porque para ele ela é ruído que rouba
             // atenção das regras que valem sempre. O texto continua no
             // metodologia.md — isto escolhe, não escreve.
-            `${opts.contratoExecutor}${anexarSituacional(opts, 'executor:paralela')}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras, na worktree ${p.pasta} — valem as regras de fase e as de fase paralela do seu contrato.`
+            `${opts.contratoExecutor}${anexarSituacional(opts, 'executor:paralela')}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras, na worktree ${p.pasta} — valem as regras de fase e as de fase paralela do seu contrato. ${REGRA_CONTRATO_MUDADO}`
 
           // Sessão NOVA para cada uma: retomar a mesma sessão do executor em
           // duas fases simultâneas seria duas conversas no mesmo histórico.
@@ -6857,7 +7171,7 @@ ${saida.value.resultado}`
             semNadaParaCommitar =
               itens.length > 0 &&
               itens.every(({ repo, branch }) => {
-                const base = baseDoRepositorio(a, repo)
+                const base = origemDaBranch(a, repo)
                 const n = base ? git(repo.pasta, ['rev-list', '--count', `origin/${base}..${branch}`]) : null
                 return !!n?.ok && n.saida.trim() === '0'
               })

@@ -190,6 +190,104 @@ export function fecharRecebida(home, slug, resposta, custoUsd = 0) {
   }
 }
 
+/**
+ * "Assuma a atividade registrada X" (2026-10-24): o pedido nasceu como `recebida` e é só um comando — o
+ * `assumir_atividade` recusa enquanto há outra ativa, e a Arquiteta cancelava a casca para poder assumir (uma
+ * atividade `cancelada` com custo de condução, espalhada pela Visão geral). Esta função roda ANTES do
+ * `assumir_atividade` (hook `PreToolUse`, ver `hookAssumirFechaRecebida`): a recebida sem trabalho fecha como
+ * respondida, no mesmo caminho de `fecharRecebida`, e a vaga fica livre. Só a `recebida` — qualquer outra ativa
+ * continua recusando, como sempre. Custo zero na casca: o gasto até aqui segue na conta da atividade assumida.
+ */
+export function fecharRecebidaAoAssumir(home, apelido, slugAssumido, emitir) {
+  const viva = atividadeViva(home, apelido)
+  if (!viva || viva.estado !== 'recebida' || viva.slug === slugAssumido) return false
+  const fechou = fecharRecebida(home, viva.slug, `Era um comando, não um trabalho novo: a Arquiteta assumiu a atividade registrada \`${slugAssumido}\`.`, 0)
+  if (fechou) emitir?.({ event: 'atividade-respondida', slug: viva.slug, motivo: 'assumiu-registrada' })
+  return fechou
+}
+
+/** O hook `PreToolUse` do SDK para `mcp__arquiteta__assumir_atividade`: nunca bloqueia a ferramenta, só limpa a casca. */
+export function hookAssumirFechaRecebida(home, apelido, emitir) {
+  return async (input) => {
+    try {
+      const slug = typeof input?.tool_input?.slug === 'string' ? input.tool_input.slug : ''
+      if (slug) fecharRecebidaAoAssumir(home, apelido, slug, emitir)
+    } catch {
+      // limpar a casca é conveniência; a ferramenta segue e recusa sozinha se houver outra ativa
+    }
+    return {}
+  }
+}
+
+/**
+ * ATIVIDADE NOVA, SESSÃO NOVA (2026-10-24). Em 23/10 a sessão da Arquiteta levou para uma atividade nova toda a
+ * conversa da anterior: contexto velho, cache caro, decisões misturadas. O caminho: a atividade A fecha, a
+ * Arquiteta pergunta "e agora?" (`perguntar_ao_jean`), o processo espera, e a resposta do Jean — que é um pedido
+ * novo — cai na MESMA conversa. Quando isso acontece (uma atividade fechou nesta sessão e não há outra viva), a
+ * resposta abre uma sessão nova do SDK, sem `resume`; o que é do projeto volta pelo prompt de sistema, e o que é
+ * da atividade fechada está na pasta dela. Só no modo de sempre: `consulta` não tem atividade, e `exec-spec`/
+ * `exec-plan` carregam a SPEC no prompt de sistema (uma sessão nova repetiria a execução).
+ */
+export function devePedirSessaoNova({ modo, encerrada, viva }) {
+  return !modo && !!encerrada && !viva
+}
+
+/** O que a sessão nova lê primeiro: por que ela é nova, a pergunta que ficou sem resposta na antiga e o que o Jean disse. */
+export function promptDeSessaoNova({ encerrada, pergunta, resposta }) {
+  const como = encerrada?.tipo === 'cancelada' ? 'cancelada' : 'concluída'
+  return (
+    `Esta é uma sessão NOVA, de propósito: a atividade \`${encerrada?.slug ?? '?'}\` foi ${como} na conversa anterior, e o que o Jean ` +
+    `disse agora é outro assunto — não carregue a conversa dela. O que importa dela está na pasta (no backlog, \`historico.md\`) ` +
+    `e no contexto do projeto acima; leia só se o pedido novo depender disso.\n\n` +
+    `A pergunta que a sessão anterior fez ao Jean antes de acabar:\n\n${String(pergunta ?? '').trim() || '(sem texto)'}\n\n` +
+    `A resposta dele — trate como o pedido novo:\n\n${String(resposta ?? '').trim() || '(sem texto)'}\n\n` +
+    `Se for trabalho, abra a atividade (iniciar_atividade) como sempre; se for uma pergunta ou um comando curto, ` +
+    `responda direto, sem abrir atividade.`
+  )
+}
+
+/** Eventos de um jsonl da sessão (linhas que não são JSON são ignoradas). */
+function lerEventosDoJsonl(arquivo) {
+  try {
+    return readFileSync(arquivo, 'utf8')
+      .split('\n')
+      .map((l) => {
+        try {
+          return JSON.parse(l)
+        } catch {
+          return null
+        }
+      })
+      .filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * A retomada (`resume`) de uma sessão que já carregou OUTRA atividade (2026-10-24): o vigia e a web relançam com o
+ * último `sessionId` do jsonl, e se uma atividade fechou nessa sessão antes de a viva de agora começar, a conversa
+ * traz o que não é desta. Devolve `false` só nesse caso — a retomada no meio da MESMA atividade (nenhum fechamento
+ * de outra antes do começo dela, ou sessão que o jsonl não conhece) continua igual. Pura.
+ */
+export function deveRetomarSessao({ sessaoArg, eventos, slugVivo }) {
+  if (!sessaoArg || !slugVivo || !Array.isArray(eventos)) return true
+  const daSessao = eventos.findIndex((e) => e?.event === 'sessao' && e.sessionId === sessaoArg)
+  if (daSessao < 0) return true
+  const comeco = eventos.findIndex((e, i) => i > daSessao && e?.event === 'atividade' && e.resumo?.slug === slugVivo && e.resumo.estado !== 'registrada')
+  const fechouOutra = eventos.findIndex(
+    (e, i) =>
+      i > daSessao &&
+      (comeco < 0 || i < comeco) &&
+      // Só atividade de verdade (concluída ou cancelada): a recebida fechada como respondida era um comando, sem conversa de trabalho.
+      e?.event === 'aviso' &&
+      (e.tipo === 'concluida' || e.tipo === 'cancelada') &&
+      e.atividade?.slug &&
+      e.atividade.slug !== slugVivo
+  )
+  return fechouOutra < 0
+}
+
 /** O objeto `settings` de `query()` — extraído para o teste seco conferir sem montar toda a sessão (`scripts/testar-poda-arquiteta.mjs`). */
 export function configCompactacao() {
   return {
@@ -762,6 +860,15 @@ let ouvinteIndice = null
 /** `true` depois do primeiro `indice-erro` desta sessão — "uma vez por sessão" (item 2 do pedido), não um `indice-erro` por evento. */
 let avisouErroIndice = false
 
+/**
+ * Sessão nova por atividade (ver `devePedirSessaoNova`): `encerradaNaSessao` guarda a última atividade que
+ * fechou (aviso `concluida`/`cancelada`) NESTA conversa; `sessaoNovaPendente` é a pergunta+resposta que o laço de
+ * pernas de `main()` leva para a sessão nova; `contextoDaSessao` é o que `perguntar()` precisa para olhar o disco.
+ */
+let encerradaNaSessao = null
+let sessaoNovaPendente = null
+let contextoDaSessao = null
+
 function enviar(msg) {
   // Carimbado UMA VEZ aqui — o `em` deste objeto (não o `msg` cru) é o que
   // vai para o stdout E para os ouvintes (`ouvinteIndice`/`ouvinteGeral`),
@@ -769,6 +876,9 @@ function enviar(msg) {
   // isto, `projetarEvento` não saberia QUANDO o evento aconteceu).
   const completo = { em: new Date().toISOString(), ...msg }
   process.stdout.write(`${JSON.stringify(completo)}\n`)
+  if (completo.event === 'aviso' && (completo.tipo === 'concluida' || completo.tipo === 'cancelada') && completo.atividade?.slug) {
+    encerradaNaSessao = { slug: completo.atividade.slug, tipo: completo.tipo }
+  }
   if (ouvinteGatePlano && completo.event === 'resposta' && completo.tipo === 'gate-plano' && completo.aprovado === true) {
     const chamar = ouvinteGatePlano
     ouvinteGatePlano = null
@@ -971,6 +1081,10 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
       rmSync(ARQUIVO_PERGUNTA, { force: true })
       const resposta = { texto: String(r.texto ?? ''), aprovado: r.aprovado === true }
       enviar({ event: 'resposta', id, tipo, ...resposta })
+      // Uma atividade fechou aqui e esta pergunta é a conversa seguinte: o laço de pernas abre sessão nova.
+      if (tipo === 'pergunta' && contextoDaSessao && devePedirSessaoNova({ modo: contextoDaSessao.modo, encerrada: encerradaNaSessao, viva: atividadeViva(contextoDaSessao.home, contextoDaSessao.apelido) })) {
+        sessaoNovaPendente = { encerrada: encerradaNaSessao, pergunta: texto, resposta: resposta.texto }
+      }
       resolve(resposta)
     }
   })
@@ -1501,15 +1615,20 @@ export async function main({
   const blocoRepos = ferramentas.blocoRepositorios ? ferramentas.blocoRepositorios(projeto) : ''
   // Consulta geral não tem projeto; as outras levam regras, decisões e as últimas atividades.
   // Um erro aqui nunca derruba a sessão: sem o bloco, ela sobe como antes.
-  let blocoContexto = ''
-  if (!ehGeral && ferramentas.blocoContextoDoProjeto) {
+  // Função e não valor: a sessão nova por atividade (laço de pernas, abaixo) remonta o bloco, porque a atividade
+  // que acabou de fechar pode ter mudado regras, decisões e a lista das últimas atividades.
+  const montarBlocoContexto = () => {
+    if (ehGeral || !ferramentas.blocoContextoDoProjeto) return ''
     try {
-      blocoContexto = ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync })
+      return ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync })
     } catch (err) {
       enviar({ event: 'aviso', tipo: 'contexto-do-projeto', texto: `não consegui montar o contexto do projeto: ${String(err?.message || err)}` })
+      return ''
     }
   }
-  const systemPrompt = `${systemPromptBase}${blocoRepos}${blocoContexto}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
+  const comporSystemPrompt = (blocoContexto) => `${systemPromptBase}${blocoRepos}${blocoContexto}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
+  let systemPrompt = comporSystemPrompt(montarBlocoContexto())
+  contextoDaSessao = { home, apelido: projeto?.apelido, modo }
 
   const integracoesParaCriar =
     estadoFicha.estado === 'ok' && planoAcessos
@@ -1747,6 +1866,14 @@ export async function main({
   let modeloCorrente = jaNasceNoModeloPosGate ? modeloPosGate() : modeloArg || undefined
   let promptCorrente = pedido
   let resumeCorrente = sessaoArg || undefined
+  // Relançada (vigia/web) numa sessão que já carregou outra atividade: a viva de agora começa conversa nova.
+  if (resumeCorrente && modo !== 'consulta') {
+    const slugVivo = atividadeViva(home, projeto?.apelido)?.slug
+    if (!deveRetomarSessao({ sessaoArg: resumeCorrente, eventos: lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), slugVivo })) {
+      enviar({ event: 'sessao-nova', motivo: 'atividade-anterior-fechada', slug: slugVivo, retomadaDescartada: resumeCorrente })
+      resumeCorrente = undefined
+    }
+  }
   let jaTrocouModelo = jaNasceNoModeloPosGate
 
   let sessionId = sessaoArg || null
@@ -1825,11 +1952,16 @@ export async function main({
         // uma condução que pode legitimamente levar horas (o modo de sempre
         // não tem teto nenhum, de propósito).
         ...(modo === 'consulta' ? { maxTurns: 12 } : {}),
-        ...(resumeCorrente ? { resume: resumeCorrente } : {})
+        ...(resumeCorrente ? { resume: resumeCorrente } : {}),
+        // "Assuma a registrada X" não deixa a casca `recebida` do próprio pedido barrar o assumir (ver o hook).
+        ...(modo !== 'consulta' && projeto?.apelido
+          ? { hooks: { PreToolUse: [{ matcher: 'mcp__arquiteta__assumir_atividade', hooks: [hookAssumirFechaRecebida(home, projeto.apelido, enviar)] }] } }
+          : {})
       }
     })
 
     let trocouNestaPerna = false
+    let abrindoSessaoNova = false
 
     try {
       for await (const msg of queryAtual) {
@@ -1967,6 +2099,12 @@ export async function main({
         // que `perguntar()` resolveu o gate aprovado, na mesma régua de
         // `recadoPendente` (checa a cada retorno de ferramenta, não espera um
         // ponto "melhor" que pode nunca vir).
+        // Sessão nova por atividade: a resposta do Jean (um pedido novo, depois de uma atividade fechada) chegou
+        // pelo `perguntar()`; a conversa velha não continua. O `interrupt()` é o mesmo da troca de modelo.
+        if (sessaoNovaPendente && !abrindoSessaoNova && !trocouNestaPerna) {
+          abrindoSessaoNova = true
+          await queryAtual.interrupt()
+        }
         if (trocaPendente && !jaTrocouModelo) {
           trocaPendente = false
           ouvinteGatePlano = null
@@ -1983,7 +2121,10 @@ export async function main({
       }
     } catch (err) {
       ouvinteGatePlano = null
-      if (trocouNestaPerna) {
+      if (abrindoSessaoNova) {
+        // Mesma lógica da troca de modelo: o `interrupt()` derrubou o `for await`, e isso é esperado.
+        enviar({ event: 'sessao-nova-aviso', mensagem: `conversa encerrada para abrir sessão nova: ${String(err?.message || err)}` })
+      } else if (trocouNestaPerna) {
         // O `interrupt()` para trocar de modelo derrubou o `for await` em vez
         // de fechar com um `result` — ESPERADO (é a mesma forma que o
         // interromper do Jean já pode tomar, ver `foiInterrompido` no `catch`
@@ -1999,6 +2140,22 @@ export async function main({
       }
     }
     ouvinteGatePlano = null
+
+    if (abrindoSessaoNova && sessaoNovaPendente && !foiInterrompido) {
+      const { encerrada, pergunta, resposta } = sessaoNovaPendente
+      sessaoNovaPendente = null
+      encerradaNaSessao = null
+      enviar({ event: 'sessao-nova', motivo: 'atividade-fechada-e-pedido-novo', slugAnterior: encerrada?.slug, sessaoAnterior: sessionId })
+      // O pedido literal do gate passa a ser o que o Jean acabou de dizer, não o da atividade que fechou.
+      mensagemDoJean = resposta
+      // Antes do gate do plano a condução é Opus de novo, e a troca para o modelo pós-gate rearma.
+      modeloCorrente = modeloArg || undefined
+      jaTrocouModelo = false
+      systemPrompt = comporSystemPrompt(montarBlocoContexto())
+      promptCorrente = promptDeSessaoNova({ encerrada, pergunta, resposta })
+      resumeCorrente = undefined
+      continue
+    }
 
     if (trocouNestaPerna && !foiInterrompido) {
       // O Jean não pediu para parar no meio da troca — reabre com o mesmo

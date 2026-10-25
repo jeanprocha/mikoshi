@@ -87,19 +87,19 @@ review e merge.
 - [ ] Onboarding: projeto pronto com o CLAUDE.md, e o texto do pedido atualizado.
 - [ ] Proteger `~/mikoshi-web` no piso do envelope.
 
-## Bloco 6: o que as atividades de 23/10 mostraram
+## Bloco 6: o que as atividades de 23/10 mostraram (fechado em 24/10)
 
-- [ ] Continuar uma branch de PR aberta: a atividade declara de qual branch parte, e o discovery lê dela.
-- [ ] Trocar o nome da branch antes do ok do plano, sem cancelar e reabrir.
-- [ ] A descrição do `iniciar_atividade` diz de onde a branch nasce no multi-repo (`origin/<base>`).
-- [ ] Atividade nova, sessão nova: não carregar a conversa da atividade anterior.
-- [ ] Comando curto ou consulta não vira atividade: a `recebida` só vira atividade com `iniciar_atividade`.
-- [ ] O juiz avalia só os eventos da atividade, não a sessão inteira.
-- [ ] O executor que muda o contrato de um componente roda os testes de quem o usa; o que a fase de teste revelar vira UMA fase.
-- [ ] Tela do gate: com texto no campo, o principal vira "Aprovar com este comentário".
+- [x] Continuar uma branch de PR aberta: a atividade declara de qual branch parte, e o discovery lê dela.
+- [x] Trocar o nome da branch antes do ok do plano, sem cancelar e reabrir.
+- [x] A descrição do `iniciar_atividade` diz de onde a branch nasce no multi-repo (`origin/<base>`).
+- [x] Atividade nova, sessão nova: não carregar a conversa da atividade anterior.
+- [x] Comando curto ou consulta não vira atividade: a `recebida` só vira atividade com `iniciar_atividade`.
+- [x] O juiz avalia só os eventos da atividade, não a sessão inteira.
+- [x] O executor que muda o contrato de um componente roda os testes de quem o usa; o que a fase de teste revelar vira UMA fase.
+- [x] Tela do gate: com texto no campo, o principal vira "Aprovar com este comentário".
 - [x] Exceção para achado só de comentário/doc no próprio diff, antes do commit (fase `so_comentario`, bloco 0).
-- [ ] O `pre-push` do Ctrle fala em "por PR"; o merge agora é direto pelo Jean.
-- [ ] O `testar-vigia` tem 2 falhas (conferir se já existiam).
+- [x] O `pre-push` do Ctrle fala em "por PR"; o merge agora é direto pelo Jean (texto ajustado na VPS, 24/10).
+- [x] O `testar-vigia` tem 2 falhas (passa inteiro em 24/10).
 
 ## Bloco 7: a tela, pela lista do Jean (23/10)
 

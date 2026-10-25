@@ -69,6 +69,7 @@
     "test:historiador": "node scripts/testar-historiador.mjs",
     "test:indice": "node scripts/testar-indice.mjs",
     "test:juiz": "node scripts/testar-juiz.mjs",
+    "test:sessao-por-atividade": "node scripts/testar-sessao-por-atividade.mjs",
     "test:review-fundo": "node scripts/testar-review-fundo.mjs",
     "test:miniatura": "node scripts/testar-miniatura.mjs",
     "test:conversa": "node scripts/testar-conversa.mjs",

@@ -28,7 +28,7 @@
  * (`antesDeArquivar`, chamado pelo handler — também DEPOIS do
  * `ferramenta-inicio`), então às vezes nem existia ainda.
  *
- * O QUE O JUIZ LÊ: o jsonl VIVO da sessão (`arquivoSessao`, o mesmo caminho
+ * O QUE O JUIZ LÊ: (desde 2026-10-24, só o trecho da atividade julgada — `recortarEventosDaAtividade`) o jsonl VIVO da sessão (`arquivoSessao`, o mesmo caminho
  * que `ponte/historiador.mjs` já usa — `join(SESSOES, \`${chave}.jsonl\`)`,
  * o próprio stdout desta ponte) quando ele existe; sem `arquivoSessao` (ou
  * sem o arquivo, caso de teste seco) cai para o `<pasta>/sessao.jsonl`
@@ -226,6 +226,66 @@ export function contarAchadosPorNivel(resumo) {
     nit: contar('[nit]'),
     sintese: /síntese/i.test(texto)
   }
+}
+
+/** Os dois nomes (já sem o prefixo do servidor MCP) que fecham uma atividade. */
+const FERRAMENTAS_DE_FECHAMENTO = ['concluir_atividade', 'cancelar_atividade']
+
+/**
+ * O RECORTE DA ATIVIDADE (2026-10-24): o jsonl da sessão pode carregar mais de uma atividade (a recebida que virou
+ * pergunta, a que foi assumida depois, a cadeia de sub-atividades), e o juiz lia tudo — a nota de uma atividade
+ * incluía ferramentas, textos e perguntas das vizinhas. Aqui sobram só os eventos de `slug`, na ordem em que estão.
+ *
+ * Os marcadores (todos já existem no jsonl, nenhum evento novo):
+ *  - COMEÇO: o primeiro evento `atividade` com `resumo.slug === slug` fora do estado `registrada` (registrar uma
+ *    sub-atividade no meio de outra não é começar a trabalhar nela). Se houver um fim de OUTRA atividade antes
+ *    disso, o recorte começa logo depois dele: o discovery e a conversa entre as duas já são desta.
+ *  - FIM: o `aviso` `concluida`/`cancelada` com `atividade.slug === slug` (ou o `atividade-respondida` da recebida
+ *    fechada sem trabalho), estendido até o `ferramenta-resultado` da própria ferramenta de fechamento. Log sem
+ *    `aviso` cai no `ferramenta-inicio` de `concluir_atividade`/`cancelar_atividade` (atribuído à atividade corrente).
+ *
+ * Sem `slug`, ou sem nenhum evento dela no jsonl (log antigo, teste seco): devolve tudo, como antes. Pura.
+ */
+export function recortarEventosDaAtividade(eventos, slug) {
+  if (!Array.isArray(eventos) || typeof slug !== 'string' || !slug) return eventos
+  const curto = (e) => nomeCurto(e?.nome)
+  let corrente = null
+  let inicio = -1
+  const fins = []
+  for (let i = 0; i < eventos.length; i++) {
+    const e = eventos[i]
+    if (e?.event === 'atividade' && typeof e.resumo?.slug === 'string') {
+      corrente = e.resumo.slug
+      if (inicio < 0 && corrente === slug && e.resumo.estado !== 'registrada') inicio = i
+    } else if (e?.event === 'aviso' && (e.tipo === 'concluida' || e.tipo === 'cancelada') && typeof e.atividade?.slug === 'string') {
+      fins.push({ i, slug: e.atividade.slug, explicito: true })
+    } else if (e?.event === 'atividade-respondida' && typeof e.slug === 'string') {
+      fins.push({ i, slug: e.slug, explicito: true })
+    } else if (e?.event === 'ferramenta-inicio' && FERRAMENTAS_DE_FECHAMENTO.includes(curto(e)) && corrente) {
+      fins.push({ i, slug: corrente, explicito: false })
+    }
+  }
+  if (inicio < 0) return eventos
+
+  // O resultado da ferramenta de fechamento vem logo depois do aviso (ou, no log sem aviso, do início): o fim vai até ele.
+  const ate = (i) => {
+    for (let j = i + 1; j < eventos.length; j++) {
+      const e = eventos[j]
+      if (e?.event === 'ferramenta-inicio') break
+      if (e?.event === 'ferramenta-resultado' && FERRAMENTAS_DE_FECHAMENTO.includes(curto(e))) return j
+    }
+    return i
+  }
+
+  // Fim desta atividade: o último aviso explícito dela; sem ele, o último fechamento visto na ferramenta.
+  const deste = fins.filter((f) => f.slug === slug && f.i >= inicio)
+  const marca = [...deste].reverse().find((f) => f.explicito) ?? deste.at(-1)
+  const fim = marca ? ate(marca.i) : eventos.length - 1
+
+  // Começo: logo depois do último fechamento de OUTRA atividade que antecede o começo desta.
+  const anteriores = fins.filter((f) => f.slug !== slug && f.i < inicio)
+  const inicioDoRecorte = anteriores.length ? Math.min(ate(anteriores.at(-1).i) + 1, inicio) : 0
+  return eventos.slice(inicioDoRecorte, fim + 1)
 }
 
 /**
@@ -585,7 +645,9 @@ export function iniciarJuiz({
     // arquivado quando não há `arquivoSessao` (chamada antiga, teste seco).
     const caminhoSessao =
       arquivoSessao && existsSync(arquivoSessao) ? arquivoSessao : join(pastaParaLer, 'sessao.jsonl')
-    const eventos = existsSync(caminhoSessao) ? linhasJsonl(readFileSync(caminhoSessao, 'utf8')) : []
+    // O jsonl pode ter várias atividades; o juízo é sobre UMA (2026-10-24) — o recorte tira as vizinhas.
+    const eventosDaSessao = existsSync(caminhoSessao) ? linhasJsonl(readFileSync(caminhoSessao, 'utf8')) : []
+    const eventos = recortarEventosDaAtividade(eventosDaSessao, dados?.slug ?? atividadeJson?.slug)
 
     // G.25 §11 — sem NENHUM `ferramenta-inicio`, não há trajetória para
     // julgar: nem vale a chamada Sonnet. Antes disto o resumo vazio virava
