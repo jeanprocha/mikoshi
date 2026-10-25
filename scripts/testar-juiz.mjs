@@ -145,6 +145,24 @@ await verificar('montarResumoCompacto: fase de ambiente sem fase-fim aparece com
   assert(montarPrompt(r).includes('Fase tipo=ambiente não tem executor'), 'o prompt não traz a regra da fase de ambiente')
 })
 
+// 25/10 (1.1 da REIN, item d): o juiz deu 6,8 por "nenhuma fase acrescentada apesar do review" numa INVESTIGAÇÃO. O tipo da atividade
+// (do atividade.json) vai ao cabeçalho do resumo, e a regra do fluxo diz que "fase acrescentada depois do review" é só de desenvolvimento.
+await verificar('montarResumoCompacto: o tipo e o porte da atividade vão ao cabeçalho; sem tipo (atividade antiga) vira "desconhecido"', () => {
+  const inv = montarResumoCompacto(EVENTOS, { ...ATIVIDADE_JSON, tipo: 'investigacao', porte: 'pequeno' })
+  assert(inv.includes('tipoDaAtividade=investigacao porte=pequeno'), `cabeçalho sem o tipo:\n${inv.slice(0, 300)}`)
+  const antiga = montarResumoCompacto(EVENTOS, ATIVIDADE_JSON)
+  assert(antiga.includes('tipoDaAtividade=desconhecido porte=?'), `atividade sem tipo deveria ser desconhecido:\n${antiga.slice(0, 300)}`)
+  const semJson = montarResumoCompacto(EVENTOS, null)
+  assert(semJson.includes('tipoDaAtividade=desconhecido'), 'sem atividade.json também é desconhecido')
+})
+
+await verificar('montarPrompt: a regra diz que fase acrescentada depois do review é só de desenvolvimento e não pune investigação/verificação/documentação', () => {
+  const p = montarPrompt(montarResumoCompacto(EVENTOS, { ...ATIVIDADE_JSON, tipo: 'investigacao', porte: 'pequeno' }))
+  assert(p.includes('tipoDaAtividade=investigacao'), 'o prompt não carrega o tipo da atividade')
+  assert(/Fases acrescentadas depois do review.*só se aplicam a desenvolvimento/s.test(p), 'faltou a regra do tipo')
+  assert(/investigacao, verificacao ou documentacao/.test(p) && /não puna/.test(p) && /NÃO acrescentar fase é o certo/.test(p), 'a regra não isenta investigação/verificação/documentação')
+})
+
 // G.25 §13 rodada 4g item 7 — o defeito medido: dois reviews reais (um de
 // fase com achados, um final que virou síntese) e uma fase acrescentada logo
 // depois de um deles. Antes desta mudança o juiz via "achados=0" nos dois

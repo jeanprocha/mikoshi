@@ -318,13 +318,14 @@ console.log('\nSPEC sem critérios no formato: recusada antes de gravar (o SPEC.
   try {
     await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Prova na tela', objetivo: 'provar a busca de cliente na tela' })
     const antes = lab.spec()
-    const comPonto = '## Objetivo\n\nprovar a busca\n\n## Como saber que ficou certo\n\nC1. quando entro, a sessão abre\nC2. quando busco, a lista aparece\n'
-    const recusa = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: comPonto })
-    ok('"C1. texto" sem o "- " é recusado', recusa.includes('NÃO gravada') && recusa.includes('- C1: quando') && recusa.includes('UMA vez'), recusa)
+    // Critério em prosa corrida: nada é reconhecido, a recusa continua (e o texto dela diz os formatos que valem).
+    const prosa = '## Objetivo\n\nprovar a busca\n\n## Como saber que ficou certo\n\nOs critérios são que a sessão abre quando entro e que a lista aparece quando busco.\n'
+    const recusa = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: prosa })
+    ok('critérios em prosa corrida (nada reconhecido) são recusados, dizendo os formatos aceitos', recusa.includes('NÃO gravada') && recusa.includes('- C1: quando') && recusa.includes('"C1. texto"') && recusa.includes('UMA vez'), recusa)
     ok('o SPEC.md não mudou', lab.spec() === antes, lab.spec())
     ok('a atividade segue sem critérios', !lab.estado().criterios?.length, JSON.stringify(lab.estado().criterios))
     // Cabeçalhos de nível 1: a extração os lê (como `extrairObjetivoDaSpec`), então só a falta de critério recusa.
-    const nivel1Sem = '# Objetivo\n\nprovar a busca\n\n# Como saber que ficou certo\n\nC1. quando entro, a sessão abre\n'
+    const nivel1Sem = '# Objetivo\n\nprovar a busca\n\n# Como saber que ficou certo\n\nfunciona se a sessão abrir quando eu entro\n'
     const recusaN1 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: nivel1Sem })
     ok('cabeçalhos "#" sem critérios no formato: recusado também, SPEC.md igual', recusaN1.includes('NÃO gravada') && lab.spec() === antes, recusaN1)
     const nivel1Com = '# Objetivo\n\nprovar a busca na tela\n\n# Como saber que ficou certo\n\n- C1: quando entro, a sessão abre\n- C2: quando busco, a lista aparece\n'
@@ -336,6 +337,39 @@ console.log('\nSPEC sem critérios no formato: recusada antes de gravar (o SPEC.
     const revisao = await lab.chamar('registrar_atividade', { secao: 'SPEC — revisão', texto: '## Como saber que ficou certo (revisão)\n\nC2. quando busco, a lista aparece ordenada\n' })
     ok('com critérios válidos já gravados, a SPEC que os revisa não é recusada', revisao.startsWith('registrado em SPEC.md'), revisao)
     ok('e os critérios gravados ficam como estavam', lab.estado().criterios?.length === 2, JSON.stringify(lab.estado().criterios))
+  } finally {
+    lab.limpar()
+  }
+}
+
+// ---------------------------------------------------------------------- 25/10 (item 18): "C1. texto", "C1: texto" e "- C1. texto" também são critérios
+// As duas atividades de 25/10 da REIN escreveram "C1. texto" e a extração só lia "- C1: texto".
+console.log('\ncritérios: o "- " é opcional e o ponto vale como separador (uma só função, nos dois bundles)')
+{
+  const formatos = {
+    '- C1. texto': '## Como saber que ficou certo\n\n- C1. quando entro, abre\n- C2. quando busco, lista\n',
+    'C1: texto': '## Como saber que ficou certo\n\nC1: quando entro, abre\nC2: quando busco, lista\n',
+    'C1. texto': '## Como saber que ficou certo\n\nC1. quando entro, abre\nC2. quando busco, lista\n',
+    '- C1: texto (o de sempre)': '## Como saber que ficou certo\n\n- C1: quando entro, abre\n- C2: quando busco, lista\n',
+    '**C1.** texto (negrito)': '## Como saber que ficou certo\n\n**C1.** quando entro, abre\n**C2.** quando busco, lista\n'
+  }
+  for (const [nome, texto] of Object.entries(formatos)) {
+    const lab = laboratorio()
+    try {
+      await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Formatos', objetivo: 'ler os formatos de critério' })
+      const r = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar\n\n' + texto })
+      const cs = lab.estado().criterios ?? []
+      ok(`${nome}: gravado, sem recusa, com C1 e C2 e o texto sem o identificador`, r.startsWith('registrado em SPEC.md') && cs.map((c) => c.id).join() === 'C1,C2' && cs[0].texto === 'quando entro, abre', r + ' ' + JSON.stringify(cs))
+    } finally {
+      lab.limpar()
+    }
+  }
+  // A numeração explícita é respeitada (não vira posição): "C3. texto" é o C3.
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Ids', objetivo: 'respeitar o id explícito' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Como saber que ficou certo\n\nC1. um\nC3. três\n' })
+    ok('"C3. texto" guarda o id C3', lab.estado().criterios?.map((c) => c.id).join() === 'C1,C3', JSON.stringify(lab.estado().criterios))
   } finally {
     lab.limpar()
   }
@@ -379,6 +413,17 @@ console.log('\nregistrar_atividade: o teto de cada seção está na descrição,
     ok('seção comum continua em 2.000', /limite da seção "Decisão" é 2000/.test(comum), comum)
     const spec = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2100) })
     ok('a SPEC (que vai ao cartão) não ganhou folga: continua em 2.000 no modo normal', /limite da seção "SPEC" é 2000/.test(spec), spec)
+    // 25/10 (item 8): 2.938 → 2.284 → 2.228 → 2.115 contra 2.000. A 1ª recusa manda cortar de uma vez para 1.700 e mover o detalhe
+    // para a seção de discovery (nome exato, teto 3.000); a 2ª seguida é mais firme, com a diferença exata.
+    ok('SPEC acima do teto (1ª recusa): manda cortar de uma vez para até 1700 e mover o detalhe para "Discovery — o que existe hoje" (teto 3000)', spec.includes('DE UMA VEZ para até 1700') && spec.includes('"Discovery — o que existe hoje"') && spec.includes('teto 3000') && !spec.includes('segunda recusa'), spec)
+    const spec2 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2115) })
+    ok('2ª recusa seguida da SPEC: mais firme, com a diferença exata (115) e a sugestão de mover repetida', spec2.includes('segunda recusa seguida') && spec2.includes('115 acima do teto de 2000') && spec2.includes('"Discovery — o que existe hoje"') && spec2.includes('até 1700'), spec2)
+    const specOk = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(1700) })
+    ok('a SPEC cortada de uma vez para 1.700 passa', specOk.startsWith('registrado em SPEC.md'), specOk)
+    const spec3 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2100) })
+    ok('depois de uma SPEC que passou, a contagem zera: a recusa seguinte volta a ser a 1ª', !spec3.includes('segunda recusa') && spec3.includes('DE UMA VEZ'), spec3)
+    const outra = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2100) })
+    ok('seção que não é SPEC mantém a mensagem de sempre (sem sugestão de mover)', /limite da seção "Decisão" é 2000/.test(outra) && !outra.includes('DE UMA VEZ'), outra)
     const review = await lab.chamar('registrar_atividade', { secao: 'Evidência do review', texto: texto(2100) })
     ok('seção de review não pega o teto de discovery, mesmo com "evidência" no nome', /limite da seção "Evidência do review" é 2000/.test(review), review)
     const plano = await lab.chamar('registrar_atividade', { secao: 'Plano — discovery das fases', texto: texto(2100) })

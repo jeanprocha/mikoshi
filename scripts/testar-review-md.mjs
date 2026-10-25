@@ -203,6 +203,14 @@ console.log('\n4. registrar("…achados…") cai no mesmo REVIEW.md, depois do b
   const historico = join(pastaAtividade, 'historico.md')
   const conteudoHistorico = existsSync(historico) ? readFileSync(historico, 'utf8') : ''
   ok(!conteudoHistorico.includes('O que a Arquiteta decidiu'), 'historico.md não recebeu a seção de review')
+  // 25/10 (1.1 da REIN, "A seção 'Achado — C1' foi parar no REVIEW.md"): achado de uma INVESTIGAÇÃO é relatório e vai ao
+  // historico.md; só seção de review (nome com "review", ou a decisão sobre os achados do review) cai no REVIEW.md.
+  const antesRelatorio = readFileSync(caminhoReview, 'utf8')
+  const rel = svc.registrar('Achado — C1', 'A rota existe e o método devolve o CEP sem espaço.')
+  ok(rel.ok && rel.mensagem.includes('historico.md') && !rel.mensagem.includes('REVIEW.md'), `"Achado — C1" foi para o historico.md: ${rel.mensagem}`)
+  ok(readFileSync(caminhoReview, 'utf8') === antesRelatorio, 'o REVIEW.md não mudou com o achado de investigação')
+  const rev = svc.registrar('Review da fase 2 — decisão', 'Segui o achado 1.')
+  ok(rev.ok && rev.mensagem.includes('REVIEW.md'), `seção com "review" no nome continua no REVIEW.md: ${rev.mensagem}`)
 }
 
 console.log('\n5. ordenarDocumentosDaAtividade: SPEC, PLAN, REVIEW, historico, resto')

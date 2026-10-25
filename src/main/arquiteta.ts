@@ -397,6 +397,8 @@ const LIMITE_SECAO_REGISTRO = 2000
 const LIMITE_SECAO_DISCOVERY = 3000
 const LIMITE_HISTORIA_ATIVIDADE = 3000
 const LIMITE_RESULTADO_CONCLUSAO = 1200
+/** O nome exato de seção que a recusa por tamanho da SPEC sugere para o detalhe: `ehSecaoDeDiscovery` a reconhece, teto `LIMITE_SECAO_DISCOVERY`. */
+const SECAO_DISCOVERY_SUGERIDA = 'Discovery — o que existe hoje'
 /**
  * G.25 §10 item 2 (rodada 4d, 2026-09-14): a SPEC de uma atividade nascida de
  * `/exec-spec`/`/exec-plan` é o documento do Jean, LITERAL (`PREFIXO_EXEC` em
@@ -1456,14 +1458,19 @@ Responda em até 3.000 caracteres, neste formato:
 **Testes:** para cada comando de teste, o código de saída e, se falhou, as linhas da falha. (Omita se não houve teste.)
 **Não verifiquei:** o que ficou de fora e por quê. (Omita se nada.)`
 
-function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string, raiz?: string): string {
+export function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string, raiz?: string, repositorios: { nome: string; pasta: string }[] = []): string {
   // Na 1.1 da REIN os observadores rodavam na pasta do Ctrle com caminhos escritos a partir da raiz do projeto
   // e gastavam metade das chamadas em `pwd; ls` relendo os mesmos arquivos.
+  // 25/10: o cwd já é a pasta do repositório pedido, mas o observador não sabia onde ficam OS OUTROS (a raiz do projeto nem é
+  // repositório) e voltava a procurar com `ls`/`find`: o pedido agora lista cada repositório com o caminho absoluto.
   const ondeProcurar =
     raiz && raiz !== cwd
       ? `\n\nCaminho relativo vale a partir da Pasta acima. Se um caminho não existir nela, tente UMA vez o absoluto a partir da raiz do projeto (\`${raiz}\`) — não gaste comandos com \`pwd\`/\`ls\` procurando onde está.`
       : '\n\nCaminho relativo vale a partir da Pasta acima — não gaste comandos com `pwd`/`ls` procurando onde está.'
-  return `**Objetivo:** ${objetivo.trim()}\n\n**Pasta:** \`${cwd}\`${ondeProcurar}\n\n**Comandos, nesta ordem:**\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}`
+  const lista = repositorios.length
+    ? `\n\n**Repositórios do projeto** (caminho absoluto de cada um; para ler outro que não o da Pasta, use o caminho daqui, sem procurar):\n${repositorios.map((r) => `- ${r.nome}: \`${r.pasta}\`${r.pasta === cwd ? ' ← a Pasta' : ''}`).join('\n')}`
+    : ''
+  return `**Objetivo:** ${objetivo.trim()}\n\n**Pasta:** \`${cwd}\`${ondeProcurar}${lista}\n\n**Comandos, nesta ordem:**\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}`
 }
 
 /** A sessão Sonnet de verdade: só leitura, com teto de ferramentas, e cada leitura colhida crua dos eventos. */
@@ -1491,7 +1498,7 @@ function observadorPadrao(opts: OpcoesArquiteta): ObservadorFn {
         }
       }
     }
-    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd, opts.projeto.pasta), CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, limiteDeFerramentas: limite, aoEvento, raizesExtras: [join(opts.home, 'atividades'), join(opts.home, 'backlog')] }, undefined, comandosDeTeste)
+    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd, opts.projeto.pasta, ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta })) : []), CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, limiteDeFerramentas: limite, aoEvento, raizesExtras: [join(opts.home, 'atividades'), join(opts.home, 'backlog')] }, undefined, comandosDeTeste)
     return { resultado: r.resultado, custoUsd: r.custoUsd, leituras }
   }
 }
@@ -4042,34 +4049,79 @@ function semCommitAlemDaBase(pasta: string, branch: string, base: string | undef
 }
 
 /**
- * Depois de concluir, o clone volta para a base atualizada (achado da 1.0b e da 1.1 da REIN, 22/10): ele ficava
- * na branch da atividade, com a base local atrasada, e quem olhava o clone via uma branch velha. Só com a árvore
- * limpa, e só fast-forward; qualquer falha deixa o clone como está e diz por quê.
+ * Leva um clone LIMPO (quem chama já conferiu a árvore) para a branch `base`. O hook `post-checkout` pode sair com erro
+ * DEPOIS de a troca acontecer (o CaptainHook do Ctrle7Api): vale o que o HEAD diz, não o código de saída. HEAD solto só
+ * sai se algum ref guarda o commit dele — senão a troca deixaria commits sem nome (o `partir_de` posiciona o clone assim).
  */
-function devolverClonesABase(opts: OpcoesArquiteta, a: Atividade): string[] {
-  const alvos = ehMultiRepo(opts.projeto)
-    ? [
-        ...repositoriosComBranch(opts, a).map(({ repo }) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo) })),
-        // O clone que o `partir_de` deixou na ref de outra branch, e que nenhuma fase tocou (não ganhou branch): também volta.
-        ...(opts.projeto.repositorios ?? [])
-          .filter((r) => !r.somenteLeitura && a.partirDe?.[r.nome] && !a.branches?.[r.nome])
-          .map((r) => ({ nome: r.nome, pasta: r.pasta, base: baseDoRepositorio(a, r) }))
-      ]
-    : a.branch
-      ? [{ nome: 'projeto', pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
-      : []
+function irParaABase(pasta: string, base: string): { ok: boolean; saida: string } {
+  const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  if (atual.ok && atual.saida === 'HEAD') {
+    const guardado = git(pasta, ['for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)'])
+    if (!guardado.ok || !guardado.saida) return { ok: false, saida: 'o HEAD solto tem commit que nenhuma branch guarda' }
+  }
+  const co = git(pasta, ['checkout', '-q', base])
+  const agora = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  return agora.ok && agora.saida === base ? { ok: true, saida: '' } : { ok: false, saida: co.saida }
+}
+
+/**
+ * Ao fechar a atividade (concluir E cancelar), TODO clone do projeto — o que a atividade mexeu, o que ela só leu e o que
+ * ninguém tocou — volta à sua base atualizada. Casos reais: a 1.0b e a 1.1 da REIN (22/10) e o Ctrle7Api (23/10) fecharam
+ * com o clone na branch da atividade e a base local atrasada; o Ctrle7Mobile ficou em `docs/migracao-final` (25/10), porque
+ * a versão anterior só devolvia os repositórios com branch da atividade, e nunca os de leitura.
+ *
+ * Clone SUJO não é tocado, só avisado (mudança sem commit é do Jean ou da atividade). Só fast-forward, sem prompt de senha
+ * e sem ficar pendurado na rede. Falha de qualquer um vira linha do relato, nunca bloqueia o fechamento. Clone que já está
+ * na base e em dia não gera linha; pasta que não é repositório, ou sem `origin`, é ignorada em silêncio.
+ */
+export function devolverClonesABase(opts: OpcoesArquiteta, a: Atividade): string[] {
+  const multi = ehMultiRepo(opts.projeto)
+  const alvos = multi
+    ? (opts.projeto.repositorios ?? []).map((repo) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo) }))
+    : [{ nome: 'projeto', pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
   const linhas: string[] = []
   for (const { nome, pasta, base } of alvos) {
-    if (!base) continue
-    const sujo = git(pasta, ['status', '--porcelain'])
-    if (!sujo.ok || sujo.saida.trim()) {
-      linhas.push(`- ${nome}: ficou na branch da atividade (árvore com mudança sem commit)`)
+    if (!git(pasta, ['rev-parse', '--is-inside-work-tree']).ok || !git(pasta, ['remote', 'get-url', 'origin']).ok) continue
+    if (!base) {
+      // Uma pasta só sem ambiente não declara base (e a atividade não criou branch): nada a devolver.
+      if (multi) linhas.push(`- ⚠ ${nome}: não sei qual é a branch base dele (nem no ambientes.json, nem na ficha), não mexi`)
       continue
     }
-    git(pasta, ['fetch', '-q', 'origin', base])
-    const troca = git(pasta, ['checkout', '-q', base])
-    const anda = troca.ok ? avancarParaOrigin(pasta, base) : troca
-    linhas.push(anda.ok ? `- ${nome}: de volta à \`${base}\`, atualizada` : `- ${nome}: não voltou à \`${base}\` — ${anda.saida.split('\n')[0] || 'erro do git'}`)
+    const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    const onde = atual.ok ? (atual.saida === 'HEAD' ? 'HEAD solto' : atual.saida) : '?'
+    const sujo = git(pasta, ['status', '--porcelain'])
+    if (!sujo.ok) {
+      linhas.push(`- ⚠ ${nome}: não consegui ler o estado da árvore, não toquei (está em \`${onde}\`)`)
+      continue
+    }
+    const mudados = sujo.saida.split('\n').filter((l) => l.trim()).length
+    if (mudados) {
+      linhas.push(`- ⚠ ${nome}: ${mudados} ${mudados === 1 ? 'arquivo modificado' : 'arquivos modificados'}, não toquei (está em \`${onde}\`, a base é \`${base}\`)`)
+      continue
+    }
+    const busca = git(pasta, ['fetch', '-q', 'origin'], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+    const semRede = busca.ok ? '' : `; não consegui buscar o remoto (${busca.saida.split('\n')[0] || 'sem resposta'}), a base pode estar atrasada`
+    const voltar = atual.ok && atual.saida === base ? { ok: true, saida: '' } : irParaABase(pasta, base)
+    if (!voltar.ok) {
+      linhas.push(`- ⚠ ${nome}: não voltou à \`${base}\` (está em \`${onde}\`) — ${voltar.saida.split('\n')[0] || 'erro do git'}`)
+      continue
+    }
+    const faltam = busca.ok ? git(pasta, ['rev-list', '--count', `HEAD..origin/${base}`]) : { ok: false, saida: '' }
+    const n = faltam.ok ? Number(faltam.saida) : 0
+    let andou = ''
+    if (n) {
+      const anda = avancarParaOrigin(pasta, base)
+      if (!anda.ok) {
+        linhas.push(`- ⚠ ${nome}: na \`${base}\`, mas ela não dá fast-forward com \`origin/${base}\` (${anda.saida.split('\n')[0] || 'erro do git'})`)
+        continue
+      }
+      andou = `${n} ${n === 1 ? 'commit trazido' : 'commits trazidos'}`
+    }
+    if (atual.ok && atual.saida === base) {
+      if (andou || semRede) linhas.push(`- ${nome}: \`${base}\`${andou ? `, ${andou}` : ''}${semRede}`)
+    } else {
+      linhas.push(`- ${nome}: de volta à \`${base}\` (estava em \`${onde}\`)${andou ? `, ${andou}` : busca.ok ? ', em dia' : ''}${semRede}`)
+    }
   }
   return linhas
 }
@@ -4084,8 +4136,9 @@ function avancarParaOrigin(pasta: string, base: string): { ok: boolean; saida: s
  * para TODOS os clones do projeto. O caso real: o clone do Ctrle (repositório só leitura, em que nenhuma atividade conclui e
  * por isso nada o atualizava) estava 54 commits atrás na VPS; a Arquiteta leu código velho e chegou a uma hipótese errada.
  *
- * Só toca no clone limpo e já na branch base, e só por fast-forward (`fetch` + `merge --ff-only`). Clone sujo, em outra
- * branch ou que não avança vira AVISO — a leitura pode estar velha e ela precisa saber. Falha de rede também: não bloqueia
+ * Só toca no clone limpo, e só por fast-forward (`fetch` + `merge --ff-only`). Clone limpo FORA da base volta para ela antes
+ * (25/10, `irParaABase`). Clone sujo, na branch da própria atividade ou que não avança vira AVISO — a leitura pode estar
+ * velha e ela precisa saber. Falha de rede também: não bloqueia
  * a atividade. Pasta que não é repositório, ou sem `origin`, é ignorada em silêncio (nada a atualizar, nada a avisar).
  */
 export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): string[] {
@@ -4109,8 +4162,22 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
     }
     const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
     if (!atual.ok || atual.saida !== base) {
-      linhas.push(`⚠ ${nome}: está ${atual.ok && atual.saida === 'HEAD' ? 'com o HEAD solto, sem branch' : `na branch \`${atual.ok ? atual.saida : '?'}\``} (a base é \`${base}\`), não atualizei; a leitura pode estar velha`)
-      continue
+      const onde = atual.ok && atual.saida === 'HEAD' ? 'com o HEAD solto, sem branch' : `na branch \`${atual.ok ? atual.saida : '?'}\``
+      // 25/10: o Ctrle7Mobile ficou em `docs/migracao-final` e a atividade seguinte leu a branch errada. Clone LIMPO fora da base
+      // volta sozinho (a branch fica no clone, nada se perde); sujo, ou na branch da própria atividade (assumir de novo), só avisa.
+      const sujoFora = git(pasta, ['status', '--porcelain'])
+      const daAtividade = atual.ok && (a.branches?.[nome] === atual.saida || (!multi && a.branch === atual.saida))
+      if (!atual.ok || !sujoFora.ok || sujoFora.saida.trim() || daAtividade) {
+        linhas.push(`⚠ ${nome}: está ${onde} (a base é \`${base}\`), não atualizei; a leitura pode estar velha`)
+        continue
+      }
+      git(pasta, ['fetch', '-q', 'origin'], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+      const volta = irParaABase(pasta, base)
+      if (!volta.ok) {
+        linhas.push(`⚠ ${nome}: está ${onde} (a base é \`${base}\`), não consegui voltar à base (${volta.saida.split('\n')[0] || 'erro do git'}); a leitura pode estar velha`)
+        continue
+      }
+      linhas.push(`${nome}: estava ${onde}, voltou à \`${base}\``)
     }
     const sujo = git(pasta, ['status', '--porcelain'])
     if (!sujo.ok) {
@@ -4953,6 +5020,9 @@ export function criarFerramentasArquiteta(
   // regra de "abrir cedo" já na metodologia — invisível na tela. Volta a zero
   // quando uma atividade está aberta.
   let observacoesSemAtividade = 0
+  // Recusas seguidas, por atividade, da SPEC acima do teto em `registrar_atividade` (a segunda fica mais firme). Memória da
+  // sessão: zera quando a SPEC passa ou quando o processo reinicia — suficiente, a sequência de quatro tentativas é de minutos.
+  const recusasDeTamanhoDaSpec = new Map<string, number>()
 
   // Custo ao vivo (2026-10-19): no máximo a cada 15 s, grava no atividade.json
   // fases fechadas + estimativa das execuções em curso + condução até agora.
@@ -5512,7 +5582,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_atividade',
-        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review"/"achado" vai para o REVIEW.md; o resto vai para o historico.md. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. TETO DE CADA SEÇÃO (texto acima do teto é RECUSADO e nada é gravado — escreva do tamanho certo de primeira, mirando uns 15% abaixo): seção comum (decisão, causa, plano e afins) até ${LIMITE_SECAO_REGISTRO} caracteres; seção de discovery/evidência (o nome contém "discovery", "descoberta" ou "evidência" — é onde ficam as medidas: caminho:linha, contagens, SQL e o que ela devolveu) até ${LIMITE_SECAO_DISCOVERY}; SPEC que você escreve até ${LIMITE_SECAO_REGISTRO} (a SPEC vai ao cartão do Jean: curta); SPEC de /exec-spec e /exec-plan, que é o documento dele LITERAL, até ${LIMITE_SPEC_EXEC_PRONTA}; "História da atividade" (item 7 da metodologia) até ${LIMITE_HISTORIA_ATIVIDADE}, escrita UMA VEZ, no fim — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Cada critério começa por "- " ("- C1: …"); SPEC que fala de critérios mas não traz nenhum nesse formato (e a atividade ainda não tem) é RECUSADA antes de gravar — nada vai ao SPEC.md. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
+        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review" (ou "O que a Arquiteta decidiu com cada achado") vai para o REVIEW.md; o resto vai para o historico.md — inclusive "Achado — C1" de uma investigação, que é relatório. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. TETO DE CADA SEÇÃO (texto acima do teto é RECUSADO e nada é gravado — escreva do tamanho certo de primeira, mirando uns 15% abaixo): seção comum (decisão, causa, plano e afins) até ${LIMITE_SECAO_REGISTRO} caracteres; seção de discovery/evidência (o nome contém "discovery", "descoberta" ou "evidência" — é onde ficam as medidas: caminho:linha, contagens, SQL e o que ela devolveu) até ${LIMITE_SECAO_DISCOVERY}; SPEC que você escreve até ${LIMITE_SECAO_REGISTRO} (a SPEC vai ao cartão do Jean: curta; discovery, evidência e contexto NÃO ficam nela — vão numa seção "${SECAO_DISCOVERY_SUGERIDA}", registrada à parte); SPEC de /exec-spec e /exec-plan, que é o documento dele LITERAL, até ${LIMITE_SPEC_EXEC_PRONTA}; "História da atividade" (item 7 da metodologia) até ${LIMITE_HISTORIA_ATIVIDADE}, escrita UMA VEZ, no fim — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Cada critério numa linha que começa pelo identificador, com ou sem "- ": "- C1: …", "- C1. …", "C1: …" e "C1. …" são lidos; SPEC que fala de critérios mas não traz nenhum nesse formato (e a atividade ainda não tem) é RECUSADA antes de gravar — nada vai ao SPEC.md. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
         {
           secao: z
             .string()
@@ -5554,10 +5624,27 @@ export function criarFerramentasArquiteta(
                 ? LIMITE_SECAO_DISCOVERY
                 : LIMITE_SECAO_REGISTRO
           if (corpo.length > limiteDestaSecao) {
+            // SPEC da própria Arquiteta (não a do /exec-spec, que é literal): 25/10, 2.938 → 2.284 → 2.228 → 2.115 contra 2.000
+            // (quatro tentativas aparando pouco cada vez) e a 1.1 de 22/10 (cinco recusas). A mensagem manda cortar DE UMA VEZ
+            // abaixo da meta e tirar o detalhe para a seção de discovery, que cabe mais; a segunda recusa seguida é mais firme.
+            if (ehSecaoSpec(secao) && !ehSpecDeAtividadeExec && limiteDestaSecao === LIMITE_SECAO_REGISTRO) {
+              const chave = `${atividadeAtiva?.slug ?? '-'}|spec`
+              const recusas = (recusasDeTamanhoDaSpec.get(chave) ?? 0) + 1
+              recusasDeTamanhoDaSpec.set(chave, recusas)
+              const meta = Math.floor(limiteDestaSecao * 0.85)
+              const falta = corpo.length - limiteDestaSecao
+              const mover = `MOVA o que for detalhe (discovery, evidência, contexto, "o que existe hoje") para uma chamada à parte com a seção "${SECAO_DISCOVERY_SUGERIDA}" (teto ${LIMITE_SECAO_DISCOVERY}, vai ao historico.md); a SPEC fica com objetivo, escopo, decisões e critérios.`
+              return erro(
+                recusas >= 2
+                  ? `SPEC recusada de novo: ${corpo.length} caracteres, ${falta} acima do teto de ${limiteDestaSecao} (segunda recusa seguida). Aparar aos poucos não funciona — pare de editar o texto e ${mover} Depois corte a SPEC de uma vez para até ${meta} caracteres e registre as duas seções.`
+                  : `SPEC com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte DE UMA VEZ para até ${meta} (tirar só os ${falta} a mais e mirar no teto estoura de novo) e ${mover}`
+              )
+            }
             return erro(
               `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte pelo menos ${corpo.length - limiteDestaSecao} caracteres (mire em ${Math.floor(limiteDestaSecao * 0.85)}), ou registre o que não couber numa chamada nova com outra seção, de nome diferente.`
             )
           }
+          recusasDeTamanhoDaSpec.delete(`${atividadeAtiva?.slug ?? '-'}|spec`)
           // Na 1.1 e na 1.2 da REIN, a lista de critérios foi escrita três vezes até a ferramenta reconhecer — e
           // ela só soube no aprovar_spec. Depois veio um AVISO na hora, mas a SPEC já estava gravada: em 25/10, nas duas
           // atividades seguidas da REIN (critérios como "C1. texto", sem o "- "), ela regravou a SPEC inteira e o
@@ -5575,7 +5662,8 @@ export function criarFerramentasArquiteta(
             return erro(
               'SPEC NÃO gravada (o SPEC.md não mudou): não reconheci critérios nela, e esta atividade ainda não tem nenhum. ' +
                 'O formato que a ferramenta lê é uma seção "## Como saber que ficou certo" (qualquer nível de "#" serve) com UM critério por linha, ' +
-                'cada linha começando por "- " — "C1. texto" ou "C1: texto" sem o "- " não é lido. Exemplo:\n\n' +
+                'cada linha começando pelo identificador — "- C1: texto", "- C1. texto", "C1: texto" e "C1. texto" valem. ' +
+                'Não vale o critério em parágrafo corrido, em tabela, nem com o identificador no meio da frase. Exemplo:\n\n' +
                 '## Como saber que ficou certo\n' +
                 '- C1: quando abro a tela, a versão do web aparece\n' +
                 '- C2: quando a api não responde, a tela mostra "indisponível"\n\n' +
@@ -8103,7 +8191,7 @@ ${saida.value.resultado}`
 
       tool(
         'concluir_atividade',
-        `Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog. G.25 §8: "nao_confirmado" é campo SECUNDÁRIO — se vier vazio, a ferramenta aceita mesmo assim e grava "nada" (com um aviso na resposta), em vez de recusar; "resultado" e "consolidacao" continuam exigidos, porque são o que o Jean lê para saber o que foi entregue. Merge autônomo em projeto com vários repositórios ou no Azure DevOps: esta ferramenta publica as branches, PEDE O OK DO JEAN listando o que entra em cada base e faz o merge (fast-forward) — não abra PR nem passe "producao"; se a base andou, ela recusa e diz como atualizar a branch antes.`,
+        `Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog. G.25 §8: "nao_confirmado" é campo SECUNDÁRIO — se vier vazio, a ferramenta aceita mesmo assim e grava "nada" (com um aviso na resposta), em vez de recusar; "resultado" e "consolidacao" continuam exigidos, porque são o que o Jean lê para saber o que foi entregue. TETOS: "resultado" e "nao_confirmado" aceitam até ${LIMITE_RESULTADO_CONCLUSAO} caracteres cada — acima disso a chamada é recusada e você a regera inteira. Merge autônomo em projeto com vários repositórios ou no Azure DevOps: esta ferramenta publica as branches, PEDE O OK DO JEAN listando o que entra em cada base e faz o merge (fast-forward) — não abra PR nem passe "producao"; se a base andou, ela recusa e diz como atualizar a branch antes.`,
         {
           // G.25 §12 item 3 — `resultado`/`consolidacao` sem `.min()`/`.max()`
           // no schema (ver `validarTetos`); o teto/piso de verdade é checado
@@ -8117,7 +8205,8 @@ ${saida.value.resultado}`
           resultado: z
             .string()
             .describe(
-              `Resumo final honesto da atividade, redigido por você — até ${LIMITE_RESULTADO_CONCLUSAO} caracteres. O detalhe já está no historico.md e no REVIEW.md; aqui é o resumo que o Jean lê primeiro.`
+              // 25/10 (22/10, 1.0b: 1.275 contra 1.200, a chamada recusada e regerada): o teto vem com a meta, 15% abaixo.
+              `Resumo final honesto da atividade, redigido por você — TETO de ${LIMITE_RESULTADO_CONCLUSAO} caracteres (acima disso a chamada é RECUSADA e você a regera inteira; mire em uns ${Math.floor(LIMITE_RESULTADO_CONCLUSAO * 0.85)}). O detalhe já está no historico.md e no REVIEW.md; aqui é o resumo que o Jean lê primeiro.`
             ),
           consolidacao: z
             .string()
@@ -8140,7 +8229,7 @@ ${saida.value.resultado}`
             )
             .optional()
             .describe(
-              'O que VOCÊ (ou o review final) NÃO conseguiu confirmar antes de fechar — o que ficou sem evidência direta, uma suposição que não deu para testar, algo que o review apontou e você não verificou de novo. "nada" é a resposta quando tudo foi checado. Campo secundário: se vier vazio, a ferramenta grava "nada" por você — mas preencher de verdade é melhor que deixar a ferramenta adivinhar.'
+              `TETO de ${LIMITE_RESULTADO_CONCLUSAO} caracteres (acima disso a chamada é recusada). O que VOCÊ (ou o review final) NÃO conseguiu confirmar antes de fechar — o que ficou sem evidência direta, uma suposição que não deu para testar, algo que o review apontou e você não verificou de novo. "nada" é a resposta quando tudo foi checado. Campo secundário: se vier vazio, a ferramenta grava "nada" por você — mas preencher de verdade é melhor que deixar a ferramenta adivinhar.`
             ),
           // G.22: só pesam em projeto de deploy autônomo com branch que mudou
           // arquivo versionado — ver `verificarProducaoAoConcluir`.
@@ -8315,10 +8404,11 @@ ${saida.value.resultado}`
           if (!r.ok) return erro(r.mensagem)
           // Fechou de verdade: o que a condução gastou até aqui ficou nesta atividade; a próxima começa do zero.
           opts.fecharContaDaConducao?.()
-          if (a) {
-            const devolvidos = devolverClonesABase(opts, a)
-            if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de concluir:\n${devolvidos.join('\n')}` })
-          }
+          // O relato da volta à base vai também na resposta (25/10): era só um aviso solto, e a Arquiteta não sabia que o clone
+          // sujo ficou onde estava.
+          const devolvidos = a ? devolverClonesABase(opts, a) : []
+          if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de concluir:\n${devolvidos.join('\n')}` })
+          const blocoClones = devolvidos.length ? `\n\n**Clones depois de concluir:**\n${devolvidos.join('\n')}` : ''
           // G.25 §11 (rodada 4e, achado 2) — "um custo só": os TRÊS números
           // que `concluir()` acabou de calcular E GRAVAR em `atividade.json`
           // (`custoFasesUsd`, `custoConducaoUsd`, `custoTotalUsd = fases +
@@ -8406,7 +8496,7 @@ ${saida.value.resultado}`
           const avisoNaoConfirmado = naoConfirmadoVeioVazio
             ? '\n\n[aceito-com-aviso: "nao_confirmado" veio vazio — gravado como "nada". Se havia algo não confirmado, registre com registrar_atividade.]'
             : ''
-          const respostaFinal = texto(`${r.mensagem}${extra}${avisoNaoConfirmado}`)
+          const respostaFinal = texto(`${r.mensagem}${blocoClones}${extra}${avisoNaoConfirmado}`)
 
           // Situação `arquiteta:consolidacao-pendencia` (item 18): medida
           // aqui, mecanicamente — nunca presumida do texto que ela escreveu em
@@ -8500,6 +8590,10 @@ ${saida.value.resultado}`
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
+          // Cancelar também devolve os clones à base (25/10): a atividade cancelada deixava o clone na branch dela, e a
+          // seguinte lia a branch errada. Clone sujo (o trabalho inacabado da própria atividade) não é tocado, só dito.
+          const devolvidos = a ? devolverClonesABase(opts, a) : []
+          if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de cancelar:\n${devolvidos.join('\n')}` })
           // G.25 §11 (rodada 4e, achado 2) — mesmo `custo-final` de
           // `concluir_atividade`, acima: cancelar também fecha a atividade,
           // e o índice precisa dos três números certos aqui também.
@@ -8523,7 +8617,7 @@ ${saida.value.resultado}`
               frase: fraseParaOJean
             })
           }
-          return texto(r.mensagem)
+          return texto(`${r.mensagem}${devolvidos.length ? `\n\n**Clones depois de cancelar:**\n${devolvidos.join('\n')}` : ''}`)
         }
       ),
 

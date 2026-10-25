@@ -10,6 +10,7 @@ import {
 import { dirname, join } from 'path'
 import { conferirRepositorioDaFase, RAIZ_DO_PROJETO, type RepositorioDoProjeto } from './repositorios'
 import { pastaIA } from './pastaIA'
+import { extrairCriterios } from './criterios'
 import { textoDoContrato, type ContratoDaSpec, type ProcuraDeConsumidores } from './consumidores'
 import type { Boletim, ResumoAtividade } from '../shared/types'
 
@@ -44,10 +45,9 @@ export type EstadoFase = 'pendente' | 'em-curso' | 'ok'
  * G.28 §3 E5 — um critério de aceite numerado da SPEC ("## Como saber que
  * ficou certo"/"### Como saber que ficou certo"): `id` é `C1`, `C2`…
  * (explícito, ou por posição quando a SPEC não numerou — mesma regra de
- * `extrairCriterios`, `documentosAprovados.ts`, DUPLICADA aqui de propósito:
- * aquele módulo compila para o bundle do Windows, este para o bundle da VPS
- * — são bundles diferentes, e importar um do outro não é possível. Se a
- * regra de extração mudar, atualize as duas.).
+ * `extrairCriterios`, que mora em `criterios.ts`: os dois bundles — o do
+ * Windows (`documentosAprovados.ts`) e o da VPS (este módulo) — importam a
+ * mesma função, desde 25/10, quando as duas cópias já tinham divergido.).
  */
 export type Criterio = { id: string; texto: string }
 
@@ -790,41 +790,11 @@ export function ehMarcadorDeIndefinicao(s: string): boolean {
 }
 
 /**
- * G.28 §3 E5 — extrai os critérios numerados de um texto de seção "Como
- * saber que ficou certo" (o `texto` que `registrar_atividade` grava na
- * seção SPEC, ou o corpo já pronto que `/exec-spec`/`/exec-plan` entregam em
- * `documento.criterios` — ver o comentário de `Criterio`, acima, para o
- * porquê da duplicação com `documentosAprovados.ts`). Mesmos três formatos,
- * na ordem em que aparecem:
- *
- *  - `- C1: texto` — identificador explícito.
- *  - `1. texto` (ou `1) texto`) — lista numerada sem `Cn`: vira `C1` pela
- *    POSIÇÃO no array de critérios já extraídos.
- *  - `- texto` — bullet solto, sem identificador nenhum (formato anterior a
- *    esta mudança): mesma regra de posição, para SPEC antiga continuar
- *    parseando sem reescrita.
- *
- * Prosa sem marcador de item nenhum devolve `[]`.
+ * G.28 §3 E5 — a extração dos critérios mora em `criterios.ts` (uma função só, usada por este módulo e por
+ * `documentosAprovados.ts`: os formatos aceitos estão documentados lá); reexportada aqui porque os testes e o
+ * `arquiteta.ts` a conhecem por este caminho.
  */
-export function extrairCriterios(corpoSecao: string): Criterio[] {
-  const criterios: Criterio[] = []
-  for (const linhaBruta of corpoSecao.split('\n')) {
-    const linha = linhaBruta.trim()
-    if (!linha) continue
-    // `- C4: texto`, e também `- **C4**: texto` e `- C4 — texto` (a revisão da 0.4c da REIN veio assim e caiu na
-    // regra de posição, renumerada errado).
-    const comId = /^-\s*\**\s*([Cc]\d+)\s*\**\s*(?::|—|–|-)\s*(.+)$/.exec(linha)
-    if (comId) {
-      criterios.push({ id: comId[1].toUpperCase(), texto: comId[2].trim() })
-      continue
-    }
-    const semId = /^(?:\d+[.)]|-)\s+(.+)$/.exec(linha)
-    if (semId) {
-      criterios.push({ id: `C${criterios.length + 1}`, texto: semId[1].trim() })
-    }
-  }
-  return criterios
-}
+export { extrairCriterios }
 
 /**
  * A lista nova de critérios sobre a que já existe. Lista COMPLETA (começa em C1

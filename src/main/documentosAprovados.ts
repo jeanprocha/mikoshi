@@ -17,6 +17,7 @@
  * (o `extra`) e a ponte (`BLOCO_EXEC_SPEC`/`BLOCO_EXEC_PLAN`) mandam para
  * ela chamar sem reinterpretar.
  */
+import { extrairCriterios } from './criterios'
 
 /**
  * G.25 §8: a Arquiteta recusa `instrucao`/`teste` de fase acima destes
@@ -137,39 +138,11 @@ function acharSecaoAmbiente(secoes: Secao[]): Secao | undefined {
 }
 
 /**
- * G.28 §3 E5 — os critérios de "## Como saber que ficou certo", numerados.
- * Três formatos, todos válidos, na ordem em que aparecem no texto:
- *
- *  - `- C1: texto` — identificador explícito, o que o padrão novo pede.
- *  - `1. texto` (ou `1) texto`) — lista numerada sem `Cn`: vira `C1` pela
- *    POSIÇÃO na lista de critérios já extraídos, não pelo número da linha.
- *  - `- texto` — bullet solto, sem identificador nenhum: MESMA regra de
- *    posição. É o formato de toda SPEC anterior a esta mudança
- *    (PADRAO-SPEC-E-PLAN.md §1 sempre pediu só "- critério"), e por isso ela
- *    continua parseando sem precisar ser reescrita (compatibilidade, §3).
- *
- * Prosa sem marcador de item nenhum (nem `-`, nem `N.`) não vira critério —
- * devolve `[]`, e quem usa isto decide o que fazer com uma seção vazia de
- * critérios (hoje, `interpretarPlanoAprovado` só cobra `atende` contra
- * critérios que existem).
+ * G.28 §3 E5 — os critérios de "## Como saber que ficou certo", numerados. A regra (formatos `- C1: texto`,
+ * `C1. texto`, `1. texto` e bullet solto) mora em `criterios.ts`, a mesma que a VPS usa: eram duas cópias e divergiram.
+ * Prosa sem marcador de item nenhum devolve `[]`.
  */
-function extrairCriterios(corpoSecao: string): Criterio[] {
-  const criterios: Criterio[] = []
-  for (const linhaBruta of corpoSecao.split('\n')) {
-    const linha = linhaBruta.trim()
-    if (!linha) continue
-    const comId = /^-\s*([Cc]\d+)\s*:\s*(.+)$/.exec(linha)
-    if (comId) {
-      criterios.push({ id: comId[1].toUpperCase(), texto: comId[2].trim() })
-      continue
-    }
-    const semId = /^(?:\d+[.)]|-)\s+(.+)$/.exec(linha)
-    if (semId) {
-      criterios.push({ id: `C${criterios.length + 1}`, texto: semId[1].trim() })
-    }
-  }
-  return criterios
-}
+// (importada de `criterios.ts`, no topo deste arquivo)
 
 /**
  * `nada`/vazio → `[]`; senão os tokens que casam `C<número>` (maiúsculo,

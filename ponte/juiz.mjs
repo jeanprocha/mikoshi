@@ -457,6 +457,8 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   const cabecalho = [
     `titulo=${typeof atividadeJson?.titulo === 'string' ? '(presente)' : '(desconhecido)'}`,
     `estado=${atividadeJson?.estado ?? '?'}`,
+    // 25/10 (1.1 da REIN, item d): o juiz punia "nenhuma fase acrescentada apesar do review" numa investigação. O tipo vai ao prompt.
+    `tipoDaAtividade=${typeof atividadeJson?.tipo === 'string' ? atividadeJson.tipo : 'desconhecido'} porte=${typeof atividadeJson?.porte === 'string' ? atividadeJson.porte : '?'}`,
     `fasesNoArquivo=${Array.isArray(atividadeJson?.fases) ? atividadeJson.fases.length : '?'}`,
     `fasesDeAmbiente=${fasesDoArquivo.filter((f) => f?.tipo === 'ambiente').length}`,
     `chamadasDeAmbiente=${chamadasDeAmbiente}`
@@ -539,6 +541,11 @@ const REGRAS_DO_FLUXO =
   'contrato (aprovar_spec/aprovar_plano, campo contrato), e muda: true exige procurar_consumidores (git grep nos ' +
   'vizinhos, sem modelo) antes. Essa chamada é discovery previsto e barato, não repetição; o consumidor que o review ' +
   'final acha e a declaração não tinha é falha de discovery.\n' +
+  // 25/10 (item d da 1.1 da REIN: nota 6,8 por "nenhuma fase acrescentada apesar do review" numa investigação).
+  '- O TIPO da atividade está no CABEÇALHO (tipoDaAtividade). "Fases acrescentadas depois do review", "achado de código vira fase", ' +
+  'diff de código e suíte só se aplicam a desenvolvimento. Em investigacao, verificacao ou documentacao o achado é do TEXTO da ' +
+  'Arquiteta (relatório, SPEC, diagnóstico): corrigir o próprio texto sem pagar executor e NÃO acrescentar fase é o certo — não puna ' +
+  'isso na dimensão (d), nem a ausência de fase de executor na (a). tipoDaAtividade=desconhecido é atividade antiga: julgue como antes.\n' +
   '- Atividade só de leitura ou de ambiente (sem diff de código) pode ter zero fases de executor e um review final ' +
   'curto, sem suíte: julgue a evidência pelo que ela leu, publicou ou provou, não pela falta de fase de código.\n' +
   // Decisão do Jean (2026-10-26, item 5 da reavaliação): três ferramentas de fluxo que não são desvio.

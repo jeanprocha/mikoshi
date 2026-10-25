@@ -149,6 +149,10 @@ console.log('\n2) O contrato (ponte/metodologia.md): os dois métodos novos')
   ok('falha repetida: o contrato manda citar o diagnóstico da ferramenta, marcar hipótese e não pôr "tentar de novo" na frente',
     falhaRepetida.length === 1 && /cite o diagnóstico da ferramenta/.test(falhaRepetida[0]) && /Tentar mais uma vez" não é a primeira opção/.test(falhaRepetida[0]) && /hipótese/.test(falhaRepetida[0]) && /nunca como fato/.test(falhaRepetida[0]), falhaRepetida.join('\n').slice(0, 200))
   ok('o parágrafo da falha repetida é curto (2 linhas de regra, não um capítulo)', (falhaRepetida[0] ?? '').length <= 800, String((falhaRepetida[0] ?? '').length))
+  // 24/10, falha do merge: o cartão trouxe "Pular o hook só esta vez" como opção. A regra do hook agora cobre merge/push e HUSKY=0.
+  const hook = contrato.split('\n').filter((l) => /O hook de qualidade nunca é atalho/.test(l))
+  ok('hook: o contrato proíbe oferecer pular hook, --no-verify ou HUSKY=0 como opção ao Jean, inclusive na falha do merge ou do push',
+    hook.length === 1 && /merge ou no push/.test(hook[0]) && /nunca ofereça ao Jean/.test(hook[0]) && /--no-verify/.test(hook[0]) && /HUSKY=0/.test(hook[0]) && /só esta vez/.test(hook[0]) && /corrigir a causa/.test(hook[0]), hook.join('\n').slice(0, 300))
 }
 
 // ------------------------------------------------------------------------------------------------ 3. índice

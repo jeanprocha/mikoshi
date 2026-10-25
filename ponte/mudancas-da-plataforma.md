@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-25 20:13
+Ao concluir OU cancelar, todo clone do projeto (os só leitura também) volta à base e avança por fast-forward; clone com mudança sem commit não é tocado, e a resposta diz qual ficou onde. Ao iniciar ou assumir, clone limpo fora da base também volta (antes só avisava).
+
+## 2026-10-25 20:12
+`registrar_atividade`: SPEC acima de 2.000 manda cortar de uma vez para 1.700 e mover o detalhe para "Discovery — o que existe hoje" (teto 3.000); a 2ª recusa seguida diz a diferença exata. "C1. texto", "C1: texto" e "- C1. texto" passam a ser critério. "Achado — C1" vai ao historico.md, não ao REVIEW.md.
+
+## 2026-10-25 20:11
+`concluir_atividade` diz o teto de 1.200 caracteres de `resultado` e `nao_confirmado`. O observador recebe a lista dos repositórios com o caminho absoluto. O contrato proíbe oferecer pular hook (`--no-verify`, `HUSKY=0`) como opção, também na falha do merge. O juiz vê o tipo da atividade.
+
 ## 2026-10-25 09:56
 `testar_na_tela`: se a URL do `entrouQuando` bate e o texto não (ou o contrário), o erro diz que a FICHA provavelmente está errada, não o login. Falha repetida: cite o diagnóstico da ferramenta; palpite seu é hipótese, nunca fato.
 

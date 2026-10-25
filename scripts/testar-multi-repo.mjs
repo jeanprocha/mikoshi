@@ -15,7 +15,7 @@ import { execFileSync, execSync, spawn } from 'node:child_process'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
-const { validarRepositorios, ehMultiRepo, blocoRepositorios, resumoRepositorios, repositorioDe, criarFerramentasArquiteta, REGRA_CONTRATO_MUDADO } = await import(pathToFileURL(BUNDLE).href)
+const { validarRepositorios, ehMultiRepo, blocoRepositorios, resumoRepositorios, repositorioDe, criarFerramentasArquiteta, REGRA_CONTRATO_MUDADO, pedidoDoObservador } = await import(pathToFileURL(BUNDLE).href)
 
 let falhas = 0
 let total = 0
@@ -201,6 +201,16 @@ try {
       if (!temSh) console.log('  · (Windows: as verificações que rodam comando de teste por /bin/sh valem só no Linux/VPS)')
       const obsErrado = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['ls'], repositorio: 'mobile' })
       ok('observar_projeto: repositório inexistente é recusado', obsErrado.includes('"mobile" não existe'), obsErrado)
+
+      // 25/10 (1.1 da REIN): o observador COMEÇA (cwd) na pasta do repositório pedido, e o pedido dele lista os repositórios do projeto
+      // com o caminho absoluto de cada um — antes ele gastava a metade das chamadas em `pwd; ls` relendo os mesmos arquivos.
+      let recebido = null
+      const comObservador = criarFerramentasArquiteta({ home: lab, base, projeto: projMulti, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {}, observador: async (args) => ((recebido = args), { resultado: 'lido', custoUsd: 0, leituras: [] }) })
+      await comObservador.instance._registeredTools.observar_projeto.handler({ objetivo: 'ver o web', comandos: ['git status --short'], repositorio: 'web' }, {})
+      ok('observar_projeto: o observador começa na pasta do repositório pedido (cwd), não na raiz do projeto', recebido?.cwd === lista[1].pasta && recebido.cwd !== proj, JSON.stringify(recebido?.cwd))
+      const pedido = pedidoDoObservador('ver o web', ['git status --short'], lista[1].pasta, proj, lista.map((r) => ({ nome: r.nome, pasta: r.pasta })))
+      ok('pedido do observador: lista cada repositório com o caminho absoluto e marca a Pasta de partida', lista.every((r) => pedido.includes(`- ${r.nome}: \`${r.pasta}\``)) && pedido.includes(`- web: \`${lista[1].pasta}\` ← a Pasta`) && !pedido.includes(`- api: \`${lista[0].pasta}\` ← a Pasta`), pedido)
+      ok('pedido do observador: projeto de uma pasta só não ganha a lista', !pedidoDoObservador('x', ['ls'], proj, proj).includes('Repositórios do projeto'))
     } finally {
       rmSync(lab, { recursive: true, force: true })
     }
@@ -1630,14 +1640,15 @@ try {
           avancarRemoto(L, 'ref', 1)
           const webAntes = cabeca(L, 'web')
           writeFileSync(join(L.proj, 'web', 'README.md'), '# mexido, sem commit\n')
+          // 25/10: o clone LIMPO fora da base (o Ctrle7Mobile em `docs/migracao-final`) volta para ela; o SUJO fora da base fica como está.
           L.g(['checkout', '-q', '-b', 'outra'], join(L.proj, 'ref'))
-          const refAntes = cabeca(L, 'ref')
           const r = await L.chamar('iniciar_atividade', ABRIR)
           ok('clone limpo na base: trouxe os commits e diz quantos, com o sha curto', r.includes(`api: 3 commits trazidos, agora em ${shaApi.slice(0, 7)}`), r)
           ok('clone limpo na base: o HEAD é o do remoto', cabeca(L, 'api') === shaApi)
           ok('clone sujo: não tocado, com aviso e o número de arquivos', cabeca(L, 'web') === webAntes && r.includes('web: 1 arquivo modificado, não atualizei; a leitura pode estar velha'), r)
           ok('clone sujo: a mudança do Jean continua lá', readFileSync(join(L.proj, 'web', 'README.md'), 'utf8') === '# mexido, sem commit\n')
-          ok('clone em outra branch: não tocado, com aviso dizendo qual é', cabeca(L, 'ref') === refAntes && L.branch('ref') === 'outra' && r.includes('ref: está na branch `outra` (a base é `homolog`), não atualizei'), r)
+          ok('clone limpo em outra branch: volta à base, atualizado, e o resultado diz de onde voltou', L.branch('ref') === 'homolog' && cabeca(L, 'ref') === L.g(['rev-parse', 'origin/homolog'], join(L.proj, 'ref')) && r.includes('ref: estava na branch `outra`, voltou à `homolog`') && r.includes('ref: 1 commit trazido'), r)
+          ok('a branch que o clone deixou continua lá (nada se perde)', L.temBranch('ref', 'outra'))
           ok('o resultado diz que foi antes do discovery e a atividade abriu normalmente', r.includes('Clones do projeto, atualizados antes do discovery') && L.atividade().estado === 'spec', r.slice(0, 300))
         } finally {
           L.limpar()
@@ -1688,6 +1699,42 @@ try {
           const shaApi = avancarRemoto(L, 'api', 1)
           const r = await L.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno' })
           ok('assumir: atualiza os clones e diz o que trouxe (singular)', r.includes(`api: 1 commit trazido, agora em ${shaApi.slice(0, 7)}`) && cabeca(L, 'api') === shaApi, r)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (d2) ao iniciar, clone SUJO fora da base não é tocado (só avisa); HEAD solto limpo com commit guardado por um ref volta
+      {
+        const L = montar()
+        try {
+          L.g(['checkout', '-q', '-b', 'trabalho-do-jean'], join(L.proj, 'web'))
+          writeFileSync(join(L.proj, 'web', 'README.md'), '# mexido, sem commit\n')
+          L.g(['checkout', '-q', '--detach', 'HEAD'], join(L.proj, 'ref'))
+          const r = await L.chamar('iniciar_atividade', ABRIR)
+          ok('clone sujo fora da base: fica onde está e o resultado avisa', L.branch('web') === 'trabalho-do-jean' && readFileSync(join(L.proj, 'web', 'README.md'), 'utf8') === '# mexido, sem commit\n' && r.includes('web: está na branch `trabalho-do-jean` (a base é `homolog`), não atualizei'), r)
+          ok('HEAD solto limpo (commit guardado pela homolog): volta à base', L.branch('ref') === 'homolog' && r.includes('ref: estava com o HEAD solto, sem branch, voltou à `homolog`'), r)
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (f) 25/10, item 16: ao CANCELAR, todo clone volta à base — o da atividade, o só leitura que ficou numa branch — e o sujo não é tocado
+      {
+        const L = montar()
+        try {
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Cancelar e devolver', objetivo: 'o clone volta à base ao cancelar', ambiente: 'desenvolvimento', branch: 'feat/cancela' })
+          await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
+          await L.chamar('aprovar_plano', APROVAR)
+          ok('antes de cancelar: api e web estão na branch da atividade', L.branch('api') === 'feat/cancela' && L.branch('web') === 'feat/cancela')
+          L.g(['checkout', '-q', '-b', 'docs/migracao-final'], join(L.proj, 'ref'))
+          writeFileSync(join(L.proj, 'web', 'README.md'), '# trabalho inacabado\n')
+          const shaApi = avancarRemoto(L, 'api', 1)
+          const r = await L.chamar('cancelar_atividade', { motivo: 'o Jean desistiu', fraseParaOJean: 'Cancelei a atividade de teste.' })
+          ok('cancelar: a api (limpa) volta à homolog, já com o commit novo do remoto', L.branch('api') === 'homolog' && cabeca(L, 'api') === shaApi && r.includes('api: de volta à `homolog` (estava em `feat/cancela`), 1 commit trazido'), r)
+          ok('cancelar: o clone só leitura que estava numa branch qualquer também volta', L.branch('ref') === 'homolog' && r.includes('ref: de volta à `homolog` (estava em `docs/migracao-final`)'), r)
+          ok('cancelar: o web sujo NÃO é tocado, e a resposta diz', L.branch('web') === 'feat/cancela' && readFileSync(join(L.proj, 'web', 'README.md'), 'utf8') === '# trabalho inacabado\n' && r.includes('web: 1 arquivo modificado, não toquei (está em `feat/cancela`, a base é `homolog`)'), r)
+          ok('cancelar: a resposta traz o bloco dos clones', r.includes('**Clones depois de cancelar:**'), r)
         } finally {
           L.limpar()
         }
@@ -1815,7 +1862,10 @@ try {
           await mudarEConsolidar(L)
           await fasesOk(L)
           L.R.responder = () => ({ texto: 'pode mergear', aprovado: true })
+          // 25/10, item 16: o clone só leitura que ficou numa branch (o Ctrle7Mobile em `docs/migracao-final`) também volta ao concluir.
+          L.g(['checkout', '-q', '-b', 'docs/migracao-final'], join(L.proj, 'ref'))
           const feito = await L.chamar('concluir_atividade', CONCLUIR)
+          ok('concluir: o clone só leitura fora da base volta à homolog, e a resposta traz o bloco dos clones', L.branch('ref') === 'homolog' && feito.includes('**Clones depois de concluir:**') && feito.includes('ref: de volta à `homolog` (estava em `docs/migracao-final`)'), feito.slice(-900))
           const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
           const doWeb = gate?.repositorios?.find((r) => r.nome === 'web')
           ok('merge: o cartão do web é branch → homolog (a base de sempre), com o commit da anterior e o da atividade', doWeb?.base === 'homolog' && doWeb?.commits.length === 2 && doWeb.commits.some((c) => c.assunto === 'da anterior'), JSON.stringify(doWeb))

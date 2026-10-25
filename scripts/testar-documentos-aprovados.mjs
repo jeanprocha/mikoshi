@@ -419,6 +419,17 @@ console.log('\n19. SPEC com "- C3: texto" explícito, fora de ordem → criterio
   }
 }
 
+console.log('\n19b. 25/10: "C1. texto", "C2: texto" e "- **C3**: texto" também são critérios (a mesma função da VPS, criterios.ts)')
+{
+  const spec = `# Título\n\n## Objetivo\nAlgum objetivo com texto suficiente aqui.\n\n## Como saber que ficou certo\nC1. texto do primeiro critério\nC2: texto do segundo critério\n- **C3**: texto do terceiro critério\n- C4. texto do quarto critério\n`
+  const r = interpretarSpecAprovada(spec)
+  ok(r.ok === true, `ok === true, veio ${JSON.stringify(r.ok === false ? r.faltas : r.ok)}`)
+  if (r.ok) {
+    ok(r.criterios.map((c) => c.id).join() === 'C1,C2,C3,C4', `ids C1..C4 (sem renumerar por posição), veio ${JSON.stringify(r.criterios)}`)
+    ok(r.criterios.every((c, i) => c.texto === `texto do ${['primeiro', 'segundo', 'terceiro', 'quarto'][i]} critério`), `os textos vêm sem o identificador, veio ${JSON.stringify(r.criterios)}`)
+  }
+}
+
 console.log('\n20. SPEC com bullets soltos, sem identificador nenhum → criterios numerados por posição (compatibilidade)')
 {
   const spec = `# Título\n\n## Objetivo\nAlgum objetivo com texto suficiente aqui.\n\n## Como saber que ficou certo\n- primeiro critério sem id\n- segundo critério sem id\n`

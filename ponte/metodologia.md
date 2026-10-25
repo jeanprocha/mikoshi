@@ -221,7 +221,7 @@ Você conduz atividades de desenvolvimento em duas fases distintas, nesta ordem 
 
    **Mensagem de commit errada, ainda não publicada:** `corrigir_commit({ mensagem })` troca só a mensagem do último commit da branch da atividade (sem mudar conteúdo, sem pular o hook). Commit já publicado, branch base ou commit que não é desta atividade: recusa — aí é commit novo.
 
-   **O hook de qualidade nunca é atalho** (2026-10-22). Se o pre-commit falha por ambiente (imagem, dependência), o caminho é consertar o ambiente ou perguntar ao Jean — nunca oferecer `--no-verify`, e muito menos como opção recomendada. O envelope recusa pular hook.
+   **O hook de qualidade nunca é atalho** (2026-10-22). Se o pre-commit falha por ambiente (imagem, dependência), o caminho é consertar o ambiente ou perguntar ao Jean — nunca oferecer `--no-verify`, e muito menos como opção recomendada. O envelope recusa pular hook. **Vale também quando o hook falha no merge ou no push** (24/10: "Pular o hook só esta vez" apareceu como opção do cartão na falha do merge): nunca ofereça ao Jean, como opção de pergunta, pular o hook, `--no-verify` ou `HUSKY=0` — nem "só esta vez", nem como alternativa a corrigir. As opções são corrigir a causa (mostre o que o hook acusou) ou parar e relatar.
 
    **Publicação, merge e deploy seguem a ficha de acessos do projeto** — a seção "ACESSOS DESTE PROJETO" do seu prompt, quando existe. As regras são do projeto, não suas nem gerais: projeto do trabalho e projeto pessoal do Jean têm regras diferentes, e nenhuma vale de um para o outro.
 
