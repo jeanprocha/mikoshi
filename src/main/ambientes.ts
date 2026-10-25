@@ -50,6 +50,15 @@ export type Ambiente = {
    */
   comandosDeTeste?: string[]
   /**
+   * Comandos de VERIFICAÇÃO que o revisor do review final também pode rodar (2026-10-25): typecheck, lint, contagem de
+   * exceções, conferência de telas — o que não é "a suíte" mas é checagem do projeto. Nos reviews de 24/10 o revisor
+   * escreveu "types:check / lint / excecoes:contar / conferir:telas fora do escopo aprovado": o escopo de teste do plano
+   * só nomeia testes, e a verificação declarada aqui ficava sem dono. Mesma regra de `comandosDeTeste` (igualdade do texto
+   * normalizado, ou argumentos simples no fim quando termina num corredor comum, sem cauda de shell). Opcional: ausente é
+   * "nenhuma verificação declarada", e nada muda.
+   */
+  comandosDeVerificacao?: string[]
+  /**
    * O mapa de testes do projeto por área do produto (2026-10-23): "cliente" → "--filter=Cliente", "arquitetura" →
    * "--testsuite=Arquitetura". A Arquiteta lê no contexto do projeto e escolhe por área o escopo da fase de teste
    * (`escopo_de_teste` do plano). Opcional.
@@ -152,6 +161,14 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     comandosDeTeste = v.comandosDeTeste as string[]
   }
 
+  let comandosDeVerificacao: string[] | undefined
+  if (v.comandosDeVerificacao !== undefined) {
+    if (!Array.isArray(v.comandosDeVerificacao) || v.comandosDeVerificacao.some((x) => typeof x !== 'string')) {
+      throw new Error(`${caminho}: o ambiente "${nome}".comandosDeVerificacao precisa ser uma lista de strings`)
+    }
+    comandosDeVerificacao = v.comandosDeVerificacao as string[]
+  }
+
   let mapaDeTestes: Record<string, string> | undefined
   if (v.mapaDeTestes !== undefined) {
     const m = v.mapaDeTestes as Record<string, unknown>
@@ -187,6 +204,7 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     ...(banco ? { banco } : {}),
     ...(leituraExtra ? { leituraExtra } : {}),
     ...(comandosDeTeste ? { comandosDeTeste } : {}),
+    ...(comandosDeVerificacao ? { comandosDeVerificacao } : {}),
     ...(mapaDeTestes ? { mapaDeTestes } : {}),
     ...(convencaoBranch ? { convencaoBranch } : {}),
     ...(v.escrita === true ? { escrita: true } : {}),

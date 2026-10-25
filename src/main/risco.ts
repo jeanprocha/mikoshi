@@ -234,8 +234,39 @@ export const PSEUDO_DISPOSITIVO =
 // forma sem argumento era `livre`, e o `config:show` nunca passava — mas sem a
 // chave ele nem roda. Que chave de config pode ser lida (segredo não) é regra do
 // envelope (`configShowExpoeSegredo`), não daqui.
-const LEITURA_PURA =
-  /^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|crontab\s+(?:-u\s+\S+\s+)?-l|php\s+(?:-v|--version|-m|--ini|-l\s+[\w./-]+|artisan\s+(?:about(?:\s+--only=[\w,-]+)?|--version|list|env|route:list(?:\s+--[\w-]+(?:=[\w:./*-]+)?)*|config:show\s+[\w.-]+|migrate:status(?:\s+--[\w-]+(?:=[\w:./-]+)?)*))\s*$)\b/i
+//
+// `php -l` (2026-10-25): a regra de 22/10 só aceitava `[\w./-]+`, e o caminho com `~`, aspas, espaço ou variável de
+// laço (`php -l "$f"`) caía fora; agora é qualquer caminho, um ou vários, desde que não comece com `-` (`php -l -r
+// "<código>"` é execução, não checagem de sintaxe). Em que PASTA o arquivo pode estar é regra do chão do envelope
+// (raiz + `leituraExtra`), não daqui: o `php -l` em si só lê.
+const ARG_LEITURA = String.raw`(?:"[^"]*"|'[^']*'|[^\s|;&<>\`()]+)`
+const ARQ_PHP_L = String.raw`(?:"[^"\-][^"]*"|'[^'\-][^']*'|[^\s|;&<>\`()\-][^\s|;&<>\`()]*)`
+const LEITURA_PURA = new RegExp(
+  String.raw`^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|cut|tr|basename|dirname|realpath|readlink|crontab\s+(?:-u\s+\S+\s+)?-l)\b`,
+  'i'
+)
+
+// O `php` saiu do LEITURA_PURA (2026-10-25) por causa do `\b` que fecha aquela lista: depois de uma ASPA de fechamento,
+// no fim da string, não há fronteira de palavra — o mesmo defeito que separou o `curl` (ver CURL_LEITURA) — e
+// `php -l "a b.php"` nunca casava. Aqui a forma inteira fecha com `$` e não precisa do `\b`.
+const PHP_LEITURA = new RegExp(
+  String.raw`^php\s+(?:-v|--version|-m|--ini|-l(?:\s+${ARQ_PHP_L})+|artisan\s+(?:about(?:\s+--only=[\w,-]+)?|--version|list|env|route:list(?:\s+--[\w-]+(?:=[\w:./*-]+)?)*|config:show\s+[\w.-]+|migrate:status(?:\s+--[\w-]+(?:=[\w:./-]+)?)*))\s*$`,
+  'i'
+)
+
+/**
+ * Leituras de forma EXATA (2026-10-25, reavaliação das atividades da semana, item 8): comandos que só imprimem
+ * identidade, versão ou um resumo de arquivo e que o `LEITURA_PURA` (prefixo + `\b`) não pode abrigar — `id.sh`,
+ * `umask 077` ou `groups` colados num prefixo virariam leitura por acidente. Aqui cada forma fecha com `$`:
+ *  - `id`, `groups` (com ou sem usuário), `getent group [nome]`: quem é quem, nada mais;
+ *  - `umask` SEM argumento (e `umask -S`): `umask 077` MUDA a máscara da sessão e fica de fora;
+ *  - `md5sum`/`sha256sum`/`cksum`/`b2sum` de arquivo: leem e imprimem o resumo (o `-c` só confere uma lista);
+ *  - `<programa> --version` (e o `-v`/`-V` que cada um aceita): o ambiente de execução é a pergunta mais comum do
+ *    observador antes de qualquer teste, e `node --version`/`npm --version` estacionavam.
+ */
+const LEITURA_EXATA = new RegExp(
+  String.raw`^(?:(?:id|groups)(?:\s+-[a-zA-Z]+)*(?:\s+[\w.-]+)?|umask(?:\s+-S)?|getent\s+group(?:\s+[\w.-]+)?|(?:md5sum|sha(?:1|224|256|384|512)sum|b2sum|cksum)(?:\s+${ARG_LEITURA})*|(?:node|npm|npx|pnpm|yarn|php|composer|git|docker|python3?|pip3?)\s+--version|(?:node|npm|npx|pnpm|yarn|php|docker)\s+-v|(?:python3?|composer)\s+-V)\s*$`
+)
 
 const CMDLETS_LEITURA =
   /^(?:Get-\w+|Test-Path|Select-\w+|Where-Object|Measure-\w+|Format-\w+|Out-String|Resolve-Path|Split-Path|Join-Path|Convert(?:From|To)-\w+|Compare-Object|Write-(?:Output|Host))\b/i
@@ -266,8 +297,20 @@ const CMDLETS_LEITURA =
  * classificador escrita no método, entre parênteses, como se fosse natural.
  * Qualquer argumento serve: o pior que `check-ignore` faz é imprimir "sim".
  */
+//
+// `branch`, `remote` e `tag` SAÍRAM daqui (2026-10-25) e viraram `ehGitListagem`, mais abaixo: o regex deixava `git
+// branch -d x`, `git branch nova`, `git remote add …` e `git remote set-url …` passarem como "só consulta" — numa
+// sessão só de leitura, e num repositório SÓ LEITURA, isso era escrita liberada. Entraram `grep` e `ls-tree`
+// (a reavaliação da semana os listou como leitura barrada).
 const GIT_LEITURA =
-  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|branch|remote|rev-parse|describe|blame|ls-files|ls-remote|shortlog|check-ignore|tag\s*$|config\s+(?:--(?:local|global|system|worktree)\s+)*(?:--get\b|--list\b|-l\b|[A-Za-z][\w.-]*\s*$)|count-objects|merge-base|rev-list)\b/
+  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|rev-parse|describe|blame|ls-files|ls-tree|ls-remote|grep|shortlog|check-ignore|config\s+(?:--(?:local|global|system|worktree)\s+)*(?:--get\b|--list\b|-l\b|[A-Za-z][\w.-]*\s*$)|count-objects|merge-base|rev-list)\b/
+
+/**
+ * O que faz um `git` de consulta ESCREVER ou EXECUTAR: `--output=<arquivo>` (diff/log gravam o resultado no arquivo) e
+ * o `-O<pager>`/`--open-files-in-pager` do `git grep` (roda o comando que vier). Sem isto, `git diff --output=x`
+ * passava por consulta.
+ */
+const GIT_LEITURA_COM_EFEITO = /\s(?:--output(?:=|\s)|-O|--open-files-in-pager)/
 
 /**
  * Abrir um endereço no navegador — `start "https://..."` ou
@@ -497,7 +540,22 @@ const ALVO_SISTEMA =
 /** Redirecionamento que sobrescreve arquivo: reversível se soubermos o alvo. */
 const REDIRECIONA = />\s*(?!>)\s*["']?([^\s"'|;&]+)/
 
-export function classificar(ferramenta: string, entrada: Record<string, unknown>): Classe {
+/**
+ * Opções de contexto da classificação. Hoje uma só: `gitFetch`.
+ *
+ * `git fetch` só atualiza as refs REMOTAS (`refs/remotes/*`) e os objetos do próprio `.git` — não mexe em árvore de
+ * trabalho, em branch local nem em commit. Nos repositórios que a Mikoshi só LÊ (o Core, e o Ctrl-e onde só se
+ * escreve em `api/v1`) a sessão precisa dele para ver a branch que a equipe acabou de subir (decisão do Jean,
+ * 2026-10-25), e esse é o único contexto em que o envelope liga a opção. Fora dali `git fetch` segue como sempre foi:
+ * não é consulta.
+ */
+export type OpcoesRisco = { gitFetch?: boolean }
+
+export function classificar(
+  ferramenta: string,
+  entrada: Record<string, unknown>,
+  opcoes: OpcoesRisco = {}
+): Classe {
   if (FERRAMENTAS_MIKOSHI_LIVRES.has(ferramenta)) return { classe: 'livre' }
   if (FERRAMENTAS_LIVRES.has(ferramenta)) return { classe: 'livre' }
   // Ferramenta da Mikoshi que não está na lista (inclusive as que ela mesma
@@ -525,12 +583,12 @@ export function classificar(ferramenta: string, entrada: Record<string, unknown>
         ? entrada.script
         : null
 
-  if (comando !== null) return classificarComando(comando)
+  if (comando !== null) return classificarComando(comando, opcoes)
 
   return { classe: 'irreversivel', motivo: `não sei avaliar a ferramenta ${ferramenta}` }
 }
 
-function classificarComando(comando: string): Classe {
+function classificarComando(comando: string, opcoes: OpcoesRisco = {}): Classe {
   const limpo = comando.trim()
   if (!limpo) return { classe: 'irreversivel', motivo: 'comando vazio' }
 
@@ -557,8 +615,16 @@ function classificarComando(comando: string): Classe {
   const caminhos: string[] = []
   let houveEscrita = false
 
-  for (const parte of partes) {
-    const soLeitura = ehLeitura(parte)
+  for (let i = 0; i < partes.length; i++) {
+    // Laço `for x in …; do <leitura>; done` (2026-10-25): vira leitura quando o laço INTEIRO é de leitura. Se não for,
+    // nada é consumido e as partes seguem pelo caminho de sempre (o `rm` dentro do laço continua sendo recusado).
+    const laco = lerLacoDeLeitura(partes, i, opcoes)
+    if (laco) {
+      i = laco.fim
+      continue
+    }
+    const parte = partes[i]!
+    const soLeitura = ehLeitura(parte, opcoes)
 
     // Redirecionar para `/dev/null` e companhia é DESCARTAR saída, não
     // escrever arquivo: não há original para a lixeira guardar antes, e
@@ -643,6 +709,12 @@ function dividirForaDeAspas(texto: string, separadores: string[]): string[] {
       atual += c
       continue
     }
+    // `find … -exec cmd {} \;`: o `\;` é o FIM do -exec, não um separador de comandos. Só vale como token solto (espaço
+    // antes e depois/fim): `dir C:\;` do Windows, em que a barra é parte do caminho, continua separando.
+    if (c === '\\' && texto[i + 1] === ';' && (i === 0 || /\s/.test(texto[i - 1]!)) && (i + 2 >= texto.length || /\s/.test(texto[i + 2]!))) {
+      atual += c + texto[++i]
+      continue
+    }
     const sep = separadores.find((s) => texto.startsWith(s, i))
     if (sep) {
       pedacos.push(atual)
@@ -656,7 +728,7 @@ function dividirForaDeAspas(texto: string, separadores: string[]): string[] {
   return pedacos
 }
 
-function ehLeitura(trecho: string): boolean {
+function ehLeitura(trecho: string, opcoes: OpcoesRisco = {}): boolean {
   let t = trecho.trim()
   if (!t) return true
 
@@ -679,7 +751,7 @@ function ehLeitura(trecho: string): boolean {
       .split(/;|\n/)
       .map((p) => p.trim())
       .filter(Boolean)
-      .every((p) => ehLeitura(p))
+      .every((p) => ehLeitura(p, opcoes))
   }
 
   // Parênteses de subexpressão: ($f | Measure-Object).Count
@@ -692,7 +764,7 @@ function ehLeitura(trecho: string): boolean {
     return estagios
       .map((p) => p.trim())
       .filter(Boolean)
-      .every((p) => ehLeitura(p))
+      .every((p) => ehLeitura(p, opcoes))
   }
 
   // Expressão pura (`$_.Attributes.value__ -band 0x400000`, `$a.UserEmail`):
@@ -700,10 +772,26 @@ function ehLeitura(trecho: string): boolean {
   // escondido — e o perigoso já foi barrado antes, no nível da parte.
   if (/^[$@]/.test(t) && !/\b[A-Za-z]\w*-\w+\b/.test(t) && !/[<>]/.test(t)) return true
 
+  // Comandos que o prefixo de LEITURA_PURA aceitaria inteiros mas têm uma FORMA que escreve ou executa: cada um decide
+  // pelos argumentos. `find -delete`/`-exec touch`, `sed -n -i` e `xargs` (que só vale se o que ele roda for leitura).
+  // `2>&1` e `2>/dev/null` no fim do estágio só descartam ou juntam a saída: não mudam o que o comando é. Sem tirá-los,
+  // `php artisan config:show ctrle.url 2>&1` e `git branch -a 2>&1` (a forma que o observador escreve) não casavam
+  // com as formas exatas abaixo, que fecham com `$` ou olham palavra por palavra.
+  t = t.replace(/(?:\s+\d*>&\d+|\s+\d*>\s*\/dev\/null)+\s*$/, '')
+  const primeira = t.match(/^[\w.-]+/)?.[0]?.toLowerCase()
+  if (primeira === 'find') return ehFindLeitura(t, opcoes)
+  if (primeira === 'sed' && !ehSedLeitura(t)) return false
+  if (primeira === 'xargs') return ehXargsLeitura(t, opcoes)
+  if (primeira === 'git' && GIT_LEITURA_COM_EFEITO.test(t)) return false
+
   return (
     LEITURA_PURA.test(t) ||
+    PHP_LEITURA.test(t) ||
+    LEITURA_EXATA.test(t) ||
     CMDLETS_LEITURA.test(t) ||
     GIT_LEITURA.test(t) ||
+    (primeira === 'git' && ehGitListagem(t, opcoes)) ||
+    (primeira === 'docker' && ehDockerListagem(t)) ||
     CHAMADA_ESTATICA_LEITURA.test(t) ||
     ABRE_URL_NO_NAVEGADOR.test(t) ||
     CURL_LEITURA.test(t) ||
@@ -712,6 +800,293 @@ function ehLeitura(trecho: string): boolean {
     // ser reconhecida quando o comando volta a passar pelo classificador.
     PROGRAMAS_GRAFICOS.test(t.replace(/^start\s+""\s+/i, ''))
   )
+}
+
+/**
+ * Quebra um trecho de shell em palavras, respeitando aspas e `\` (as aspas saem; o conteúdo fica). `null` quando as
+ * aspas não fecham — quem chama trata como "não sei", que é recusar. Não é um shell: não expande nada, e `$f` fica
+ * como o texto `$f`.
+ */
+function palavrasDeShell(texto: string): string[] | null {
+  const palavras: string[] = []
+  let atual = ''
+  let tem = false
+  let aspa: string | null = null
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]!
+    if (aspa) {
+      if (c === aspa) aspa = null
+      else if (aspa === '"' && c === '\\' && i + 1 < texto.length) atual += texto[++i]
+      else atual += c
+      continue
+    }
+    if (c === '"' || c === "'") {
+      aspa = c
+      tem = true
+      continue
+    }
+    if (c === '\\' && i + 1 < texto.length) {
+      atual += texto[++i]
+      tem = true
+      continue
+    }
+    if (/\s/.test(c)) {
+      if (atual || tem) palavras.push(atual)
+      atual = ''
+      tem = false
+      continue
+    }
+    atual += c
+    tem = true
+  }
+  if (aspa) return null
+  if (atual || tem) palavras.push(atual)
+  return palavras
+}
+
+/** O inverso de `palavrasDeShell` para um pedaço que volta a ser analisado como texto: palavra com cara de sintaxe vai entre aspas. */
+function rejuntar(palavras: string[]): string {
+  return palavras
+    .map((p) => (/^[\w@%+=:,./{}$~-]+$/.test(p) ? p : /'/.test(p) ? `"${p.replace(/(["\\])/g, '\\$1')}"` : `'${p}'`))
+    .join(' ')
+}
+
+/**
+ * `find` é leitura enquanto só ANDA e imprime. `-delete`, `-fprint*`/`-fls` (gravam arquivo) e `-ok` (executa depois
+ * de perguntar) não são; e o `-exec`/`-execdir` vale o que o comando de dentro vale (2026-10-25): `find . -name '*.php'
+ * -exec grep -n foo {} +` é leitura, `find . -exec touch {} \;` não. Até hoje o `LEITURA_PURA` aceitava `find` com
+ * qualquer cauda, e só o `rm`/`mv` dentro do `-exec` era pego (pelo `APAGA_OU_MOVE`).
+ */
+function ehFindLeitura(t: string, opcoes: OpcoesRisco): boolean {
+  const p = palavrasDeShell(t)
+  if (!p || p[0]?.toLowerCase() !== 'find') return false
+  if (p.some((a) => /^-(?:delete|fprint0?|fprintf|fls|ok|okdir)$/.test(a))) return false
+  for (let i = 1; i < p.length; i++) {
+    if (p[i] !== '-exec' && p[i] !== '-execdir') continue
+    const fim = p.findIndex((a, k) => k > i && (a === ';' || a === '+'))
+    if (fim < 0 || fim === i + 1) return false
+    if (!ehLeitura(rejuntar(p.slice(i + 1, fim)), opcoes)) return false
+    i = fim
+  }
+  return true
+}
+
+/**
+ * `sed -n` só imprime — a menos que escreva: `-i`/`--in-place` (inclusive colado em outras letras, `-ni`) edita o
+ * arquivo, e o comando `w <arquivo>` (ou a flag `w` do `s///`) grava. O `LEITURA_PURA` aceitava tudo o que começasse
+ * com `sed -n`.
+ */
+function ehSedLeitura(t: string): boolean {
+  const p = palavrasDeShell(t)
+  if (!p) return false
+  if (p.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return false
+  return !p.slice(1).some((a) => !a.startsWith('-') && /(?:^|[;{}\s\d$/])[wW][ \t]+\S/.test(a))
+}
+
+/**
+ * `xargs <comando>` vale o que o comando vale. As opções do próprio xargs (`-0`, `-r`, `-n 5`, `-I{}`, `-P 4`…)
+ * saem do caminho; `xargs sh -c …` e `xargs rm` caem em "não é leitura" pelo comando de dentro.
+ */
+function ehXargsLeitura(t: string, opcoes: OpcoesRisco): boolean {
+  const p = palavrasDeShell(t)
+  if (!p || p[0]?.toLowerCase() !== 'xargs') return false
+  let i = 1
+  while (i < p.length && p[i]!.startsWith('-')) {
+    // opções curtas que levam valor no token seguinte; as demais (`-0`, `-r`, `-t`, `-I{}`, `--null`…) são um token só
+    i += /^-[nPILdsEa]$/.test(p[i]!) ? 2 : 1
+  }
+  const resto = p.slice(i)
+  return resto.length > 0 && ehLeitura(rejuntar(resto), opcoes)
+}
+
+/**
+ * Laço `for x in <lista>; do <corpo>; done` de LEITURA (2026-10-25). Até aqui o código recusava todo laço do shell
+ * pelo mesmo motivo do `rm` dentro de laço: o alvo vem de variável, e não dá para saber o que será atingido. Esse
+ * motivo é sobre ESCREVER — num laço cujo corpo inteiro é leitura (`for f in a b; do wc -l "$f"; done`) o alvo da
+ * variável só decide O QUE é lido, e o que lê não precisa de cópia nem de ok. Então o laço passa quando TODAS as
+ * condições valem: a lista e o corpo não têm substituição de comando que não seja leitura; cada comando do corpo é
+ * leitura; nenhum redireciona para arquivo (`> x`); nenhum apaga ou move; e o `done` só é seguido, no máximo, de um
+ * pipe de leitura. O laço que escreve não entra aqui e segue exatamente o caminho antigo (`for f in *; do rm $f; done`
+ * continua irreversível).
+ *
+ * Devolve onde o laço termina (índice da parte `done`) ou `null` quando não é um laço de leitura reconhecido.
+ */
+function lerLacoDeLeitura(partes: string[], inicio: number, opcoes: OpcoesRisco): { fim: number } | null {
+  if (!/^for\s+\w+\s+in\b/.test(partes[inicio] ?? '')) return null
+  let nivel = 0
+  let fim = -1
+  for (let k = inicio; k < partes.length; k++) {
+    // `do for g in c`: o `do` do laço de fora vem colado no `for` do laço de dentro
+    if (/^(?:do\s+)?for\s+\w+\s+in\b/.test(partes[k]!)) nivel++
+    else if (/^done\b/.test(partes[k]!)) {
+      nivel--
+      if (nivel === 0) {
+        fim = k
+        break
+      }
+    }
+  }
+  if (fim < 0) return null
+  const cabecalho = partes[inicio]!
+  if (!substituicoesSoDeLeitura(cabecalho, opcoes) || /[<>]/.test(cabecalho)) return null
+  const cauda = partes[fim]!.replace(/^done\b/, '').trim()
+  if (cauda) {
+    // `done | head` ou `done 2>&1`: só pipe de leitura e descarte de erro
+    const semDescritor = cauda.replace(/^\s*\d?>&\d\s*/, '')
+    if (semDescritor && !(semDescritor.startsWith('|') && ehLeitura(semDescritor.slice(1), opcoes))) return null
+  }
+  const dentro = partes.slice(inicio + 1, fim)
+  if (!dentro.length || !/^do\b/.test(dentro[0]!)) return null
+  const corpo = [dentro[0]!.replace(/^do\b/, '').trim(), ...dentro.slice(1)].filter(Boolean)
+  return corpoSoDeLeitura(corpo, opcoes) ? { fim } : null
+}
+
+function corpoSoDeLeitura(partes: string[], opcoes: OpcoesRisco): boolean {
+  for (let i = 0; i < partes.length; i++) {
+    const laco = lerLacoDeLeitura(partes, i, opcoes)
+    if (laco) {
+      i = laco.fim
+      continue
+    }
+    const parte = partes[i]!
+    const redirecionado = parte.match(REDIRECIONA)
+    if (redirecionado && !PSEUDO_DISPOSITIVO.test(redirecionado[1])) return false
+    if (APAGA_OU_MOVE.test(parte)) return false
+    if (!substituicoesSoDeLeitura(parte, opcoes) || !ehLeitura(parte, opcoes)) return false
+  }
+  return true
+}
+
+/** Toda `$(…)` e crase do texto é leitura (e não sobra nenhuma aninhada demais para eu ler). */
+function substituicoesSoDeLeitura(texto: string, opcoes: OpcoesRisco): boolean {
+  let resto = texto
+  for (let n = 0; n < 8; n++) {
+    const m = /\$\(([^()]*)\)|`([^`]*)`/.exec(resto)
+    if (!m) break
+    if (classificarComando(m[1] ?? m[2] ?? '', opcoes).classe !== 'livre') return false
+    resto = resto.replace(m[0], 'X')
+  }
+  return !/\$\(|`/.test(resto)
+}
+
+/**
+ * As formas de `git branch`, `git tag` e `git remote` que só LISTAM, e o `git fetch` onde ele é leitura.
+ *
+ * Whitelist de opções, porque nesses três subcomandos o mesmo verbo lista ou escreve conforme o argumento: `git
+ * branch` lista, `git branch nova` cria, `git branch -d x` apaga; `git tag` lista, `git tag v1` cria; `git remote
+ * -v` lista, `git remote add`/`set-url` reescrevem a configuração. Uma palavra solta só é aceita como VALOR de uma
+ * opção que pede valor (`--contains abc`) ou como PADRÃO depois de `-l`/`--list` (`git tag -l 'v*'`); fora disso é
+ * criação, e recusa.
+ */
+function ehGitListagem(t: string, opcoes: OpcoesRisco): boolean {
+  const p = palavrasDeShell(t)
+  if (!p || p[0] !== 'git') return false
+  let i = 1
+  // as mesmas opções globais do GIT_LEITURA (o `-c <cfg>` fica de fora de propósito)
+  while (i < p.length) {
+    if (p[i] === '-C') i += 2
+    else if (/^(?:--git-dir=|--work-tree=)\S+$/.test(p[i]!) || ['--no-pager', '--no-replace-objects', '-P'].includes(p[i]!)) i += 1
+    else break
+  }
+  const sub = p[i]
+  const args = p.slice(i + 1)
+  if (sub === 'branch') {
+    return listagemGit(args, {
+      semValor: /^(?:-[arvli]+|--all|--remotes|--verbose|--list|--ignore-case|--show-current|--column|--no-column|--color|--color=\w+|--no-color|--no-abbrev|--abbrev=\d+|--omit-empty)$/,
+      comValor: ['--contains', '--no-contains', '--points-at', '--sort', '--format'],
+      valorOpcional: ['--merged', '--no-merged']
+    })
+  }
+  if (sub === 'tag') {
+    return listagemGit(args, {
+      semValor: /^(?:-n\d*|-l|-i|--list|--ignore-case|--column|--no-column|--color|--color=\w+|--no-color|--omit-empty)$/,
+      comValor: ['--sort', '--format'],
+      valorOpcional: ['--contains', '--no-contains', '--points-at', '--merged', '--no-merged']
+    })
+  }
+  if (sub === 'remote') {
+    if (!args.length || (args.length === 1 && /^(?:-v|--verbose)$/.test(args[0]!))) return true
+    if (args[0] === 'show') return args.slice(1).every((a, k) => (k === 0 && a === '-n') || /^[\w][\w.-]*$/.test(a))
+    if (args[0] === 'get-url') return args.slice(1).every((a) => /^(?:--push|--all|[\w][\w.-]*)$/.test(a))
+    return false
+  }
+  if (sub === 'fetch' && opcoes.gitFetch) return fetchSoDeRefsRemotas(args)
+  return false
+}
+
+function listagemGit(
+  args: string[],
+  regras: { semValor: RegExp; comValor: string[]; valorOpcional: string[] }
+): boolean {
+  let listando = false
+  let soltas = 0
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    const [nome] = a.split('=')
+    if (a === '-l' || a === '--list' || (/^-[a-z]+$/.test(a) && a.includes('l'))) listando = true
+    if (regras.semValor.test(a)) continue
+    if (a.includes('=') && (regras.comValor.includes(nome!) || regras.valorOpcional.includes(nome!))) continue
+    if (regras.comValor.includes(a)) {
+      if (i + 1 >= args.length) return false
+      i++
+      continue
+    }
+    if (regras.valorOpcional.includes(a)) {
+      if (i + 1 < args.length && !args[i + 1]!.startsWith('-')) i++
+      continue
+    }
+    if (a.startsWith('-')) return false
+    soltas++
+  }
+  return soltas === 0 || listando
+}
+
+/**
+ * `git fetch` que só atualiza as refs remotas: sem argumento, ou `<remoto> [<ref>…]` com nome simples. Sem `origem:destino`
+ * (o destino pode ser uma branch LOCAL), sem `+` (força), sem URL ou caminho como remoto (`ext::…` executa comando), e só
+ * as opções de ruído/escopo da lista abaixo (`--upload-pack=…` e companhia ficam de fora).
+ */
+function fetchSoDeRefsRemotas(args: string[]): boolean {
+  const posicionais = args.filter((a) => !a.startsWith('-'))
+  if (args.some((a) => a.startsWith('-') && !/^(?:-q|--quiet|-v|--verbose|--all|--tags|--no-tags|--prune|-p)$/.test(a))) return false
+  if (posicionais.length && !/^[\w][\w.-]*$/.test(posicionais[0]!)) return false
+  return posicionais.slice(1).every((r) => /^[\w][\w./@-]*$/.test(r))
+}
+
+/**
+ * `docker` de LISTAGEM: `ps`, `images`, `image ls`/`list` e `image inspect` (2026-10-25). Só opções de filtro e de
+ * formato; `docker inspect` (de CONTÊINER, que traz o ambiente inteiro com os tokens do cofre) continua no piso e no
+ * IRREVERSIVEL. O `image inspect` mostra a configuração da IMAGEM — o `ENV` de build, não o ambiente de execução do
+ * contêiner onde moram os tokens —, e foi liberado a pedido do Jean para conferir qual imagem de teste existe.
+ */
+function ehDockerListagem(t: string): boolean {
+  const p = palavrasDeShell(t)
+  if (!p || p[0] !== 'docker') return false
+  let resto: string[]
+  let posicionais: boolean
+  if (p[1] === 'ps') {
+    resto = p.slice(2)
+    posicionais = false
+  } else if (p[1] === 'images') {
+    resto = p.slice(2)
+    posicionais = true
+  } else if (p[1] === 'image' && (p[2] === 'ls' || p[2] === 'list' || p[2] === 'inspect')) {
+    resto = p.slice(3)
+    posicionais = true
+  } else return false
+  for (let i = 0; i < resto.length; i++) {
+    const a = resto[i]!
+    if (/^(?:-[aqsl]+|--all|--quiet|--no-trunc|--digests|--size|--latest)$/.test(a)) continue
+    if (/^(?:--format|--filter|--last)=/.test(a) || /^-n\d+$/.test(a)) continue
+    if (/^(?:--format|-f|--filter|-n|--last)$/.test(a)) {
+      if (i + 1 >= resto.length) return false
+      i++
+      continue
+    }
+    if (a.startsWith('-')) return false
+    if (!posicionais) return false
+  }
+  return true
 }
 
 /** Extrai os alvos de um comando de remoção/movimentação. */

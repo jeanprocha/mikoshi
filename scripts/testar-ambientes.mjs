@@ -371,6 +371,26 @@ try {
     rmSync(ruim, { recursive: true, force: true })
   }
 
+  // comandosDeVerificacao (2026-10-25): campo irmão de comandosDeTeste, lido do mesmo ambientes.json
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'ambientes-verificacao-'))
+    mkdirSync(join(dir, '.IA', 'environment'), { recursive: true })
+    const arq = join(dir, '.IA', 'environment', 'ambientes.json')
+    const base = { host: 'x', pasta: '/p', branchBase: 'b' }
+    writeFileSync(arq, JSON.stringify({ h: { ...base, comandosDeVerificacao: ['npm run types:check', 'npm run lint'] }, sem: base }))
+    const lidos = lerAmbientes(dir)
+    conferir('lerAmbientes: comandosDeVerificacao é lido como veio', JSON.stringify(lidos.h.comandosDeVerificacao) === JSON.stringify(['npm run types:check', 'npm run lint']), JSON.stringify(lidos.h))
+    conferir('lerAmbientes: sem comandosDeVerificacao o campo nem existe (nada muda)', !('comandosDeVerificacao' in lidos.sem), JSON.stringify(lidos.sem))
+    writeFileSync(arq, JSON.stringify({ h: { ...base, comandosDeVerificacao: 'npm run lint' } }))
+    try {
+      lerAmbientes(dir)
+      conferir('lerAmbientes: comandosDeVerificacao que não é lista é recusado', false, 'nao lancou')
+    } catch (e) {
+      conferir('lerAmbientes: comandosDeVerificacao que não é lista é recusado', /comandosDeVerificacao/.test(e.message), e.message)
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+
   // ------------------------------------------------------- ponte/ambiente.mjs
   //
   // Dublês de `ssh`, `php` e `sudo` no PATH — nunca a rede real, nunca o

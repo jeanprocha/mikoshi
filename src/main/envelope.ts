@@ -38,6 +38,7 @@
  *   e relatou os dois. Nada executou e nada pendurou.
  */
 
+import { spawnSync } from 'node:child_process'
 import { classificar, PSEUDO_DISPOSITIVO } from './risco'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
@@ -73,12 +74,65 @@ const GIT_GLOBAIS = String.raw`git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-di
 type Escopo = 'texto' | 'comando'
 
 /**
+ * O `.env` (e os de ambiente: `.env.local`, `.env.production`…) e o `bootstrap/cache/config.php`, que é o `.env` do
+ * Laravel já resolvido. `.env.example`/`.sample`/`.dist`/`.template` são MODELO sem valor (G.22, 2026-09-13: o
+ * revisor do ctrle2 estacionou num `cat .env.example`) e ficam de fora. Separado dos outros segredos porque só este
+ * grupo tem a exceção de metadados.
+ */
+const SEGREDO_ENV_RE =
+  /(?:^|[\s"'/\\=])\.env(?!\.(?:example|sample|dist|template)(?![\w.-]))\b|\bbootstrap[/\\]cache[/\\]config\.php\b/i
+const SEGREDO_OUTROS_RE =
+  /[/\\]\.ssh\b|\.credentials\.json\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.pem\b|[/\\]\.netrc\b|[/\\]\.npmrc\b|[/\\]\.aws[/\\]credentials\b/i
+
+/**
+ * O comando só olha os METADADOS do segredo, nunca o conteúdo? Vale para `stat`/`ls`/`dir` citando o arquivo, mais
+ * comandos de "ficar do lado" que não leem nem executam o que lhes chega:
+ *  - o `stat`/`ls` não abrem o arquivo, então não há conteúdo a vazar;
+ *  - o redirecionamento NUNCA pode citar o segredo (`ls -l > .env` truncaria o arquivo; `head < .env` o leria);
+ *  - um filtro como `grep` só vale com UM argumento solto (o padrão) e opções de contagem/forma — sem arquivo ele lê
+ *    só o que o `ls` imprimiu (`ls -la | grep .env`), e `-r`/`-f`/`-e` ficam de fora porque lêem o disco;
+ *  - os outros comandos do mesmo `command` precisam ser desta lista curta que não executa o que recebe: `stat -c %n
+ *    .env | xargs cat` imprime o nome e o `xargs cat` lê o arquivo, por isso `xargs`, `sh`, `awk`, `sed`… não entram;
+ *  - só `Bash`: `Read`/`Write` num `.env` são o conteúdo, não o metadado.
+ */
+const COMANDOS_DE_METADADOS = new Set(['stat', 'ls', 'dir'])
+const COMANDOS_QUE_SO_FILTRAM = new Set(['cd', 'pwd', 'echo', 'date', 'whoami', 'hostname', 'true', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'cat', 'grep', 'egrep', 'fgrep'])
+const GREP_SEM_ARQUIVO = new Set(['grep', 'egrep', 'fgrep'])
+const OPCAO_SEGURA_DE_GREP = /^-[ivcnwxEFqm]+$/
+
+function soMetadadosDeSegredo(ferramenta: string, entrada: Record<string, unknown>, segmentos: Segmento[], re: RegExp): boolean {
+  if (ferramenta !== 'Bash' || !segmentos.length) return false
+  for (const campo of CAMPOS_DE_TEXTO) {
+    const v = entrada[campo]
+    if (!CAMPOS_DE_COMANDO.has(campo) && typeof v === 'string' && re.test(v)) return false
+  }
+  for (const seg of segmentos) {
+    const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
+    const redirecionaSegredo = seg.redirecionamentos.some((r) => r.especie !== 'descritor' && re.test(r.alvo))
+    const cita = redirecionaSegredo || re.test(seg.linha)
+    if (!cita) {
+      if (!COMANDOS_DE_METADADOS.has(nome) && !COMANDOS_QUE_SO_FILTRAM.has(nome)) return false
+      continue
+    }
+    if (redirecionaSegredo) return false
+    if (COMANDOS_DE_METADADOS.has(nome)) continue
+    if (GREP_SEM_ARQUIVO.has(nome)) {
+      const soltos = seg.argumentos.filter((a) => !a.startsWith('-'))
+      const opcoes = seg.argumentos.filter((a) => a.startsWith('-'))
+      if (soltos.length === 1 && opcoes.every((a) => OPCAO_SEGURA_DE_GREP.test(a))) continue
+    }
+    return false
+  }
+  return true
+}
+
+/**
  * O PISO da §5.3: nunca liberado, nem com plano aprovado, nem dentro do chão.
  *
  * Ordem importa só para a QUALIDADE do motivo — `sudo systemctl restart ssh`
  * casa com "sistema" e com "outra máquina"; queremos o primeiro.
  */
-const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
+const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo; metadados?: boolean }> = [
   // Pular o hook de qualidade (2026-10-22): no travamento da 1.0b da REIN, a Arquiteta pôs "--no-verify" como
   // opção RECOMENDADA. O hook é a trava do projeto; quando ele falha por ambiente, o conserto é o ambiente.
   {
@@ -107,7 +161,19 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo }> = [
     // `bootstrap/cache/config.php` é o `.env` do Laravel já resolvido (APP_KEY,
     // senhas): em produção é onde a Api lê a configuração, e foi o "caminho
     // alternativo" que o review da 0.1a da REIN sugeriu (2026-10-21).
-    re: /(?:^|[\s"'/\\=])\.env(?!\.(?:example|sample|dist|template)(?![\w.-]))\b|[/\\]\.ssh\b|\.credentials\.json\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.pem\b|[/\\]\.netrc\b|[/\\]\.npmrc\b|[/\\]\.aws[/\\]credentials\b|\bbootstrap[/\\]cache[/\\]config\.php\b/i,
+    //
+    // METADADOS do `.env` e do config cacheado passam (decisão do Jean, 2026-10-25): `stat .env`, `ls -l .env` e
+    // `ls -la .env*` só dizem se o arquivo existe, o tamanho, o dono, as permissões e a data — nunca o conteúdo. A
+    // reavaliação da semana mostrou o observador recusado ao conferir se o `.env` de um ambiente existia e quando
+    // mudou, e a alternativa era não conferir. A exceção é estreita (ver `soMetadadosDeSegredo`): só `stat`/`ls`/`dir`
+    // citando o arquivo, nada que o leia (`cat`, `grep`, `head`, `sed`, `awk`, `cp`, `diff`…) e nada que consuma o
+    // nome impresso (`xargs`, `sh`). Os outros segredos (chave SSH, credencial, `.pem`…) continuam sem exceção.
+    re: SEGREDO_ENV_RE,
+    metadados: true,
+    motivo: 'toca segredo (.env, config cacheado do Laravel, chave SSH ou credencial) — piso permanente'
+  },
+  {
+    re: SEGREDO_OUTROS_RE,
     motivo: 'toca segredo (.env, config cacheado do Laravel, chave SSH ou credencial) — piso permanente'
   },
 
@@ -597,6 +663,11 @@ export function decidir(
      * nova e, na antiga, só acrescenta a linha `Status: superada por …`.
      */
     adrsExistentes?: string[]
+    /**
+     * Só para o TESTE: lê o arquivo como ele está no HEAD do repositório (ver `avaliarADRImutavel`). Ausente, o
+     * envelope pergunta ao git de verdade — que é o caso da ponte, onde função não atravessa o JSON do pedido.
+     */
+    lerNoHead?: LeitorDeHead
   }
 ): Decisao {
   const raiz = normalizar(ctx.raiz)
@@ -620,9 +691,11 @@ export function decidir(
   }
   const tudo = textos.join('   ')
 
-  for (const { re, motivo, escopo } of PISO) {
+  for (const { re, motivo, escopo, metadados } of PISO) {
     const bateu = escopo === 'comando' ? segmentos.some((seg) => re.test(seg.linha)) : re.test(tudo)
-    if (bateu) return { acao: 'estacionar', motivo }
+    if (!bateu) continue
+    if (metadados && soMetadadosDeSegredo(ferramenta, entrada, segmentos, re)) continue
+    return { acao: 'estacionar', motivo }
   }
 
   if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha))) {
@@ -709,7 +782,9 @@ export function decidir(
     return { acao: 'estacionar', motivo: `a ferramenta ${ferramenta} não faz parte do envelope` }
   }
 
-  const risco = classificar(ferramenta, entrada)
+  // `git fetch` só é leitura quando o comando toca um repositório que a Mikoshi apenas lê (só leitura, ou com escrita
+  // restrita a algumas pastas). Em qualquer outro repositório ele continua sendo o que sempre foi: não é consulta.
+  const risco = classificar(ferramenta, entrada, { gitFetch: tocaRepositorioDeLeitura(ctx, raiz, candidatos) })
 
   // A trava do revisor vem DEPOIS do piso e do chão, não antes: o motivo mais
   // específico é o que ajuda quem lê o JSONL, e "toca segredo" explica melhor
@@ -742,6 +817,19 @@ export function decidir(
     return { acao: 'liberar-com-copia', caminhos: risco.caminhos }
   }
   return { acao: 'liberar' }
+}
+
+/** O comando roda ou cita caminho dentro de um repositório SÓ LEITURA ou de escrita restrita (o Core, o Ctrl-e)? */
+function tocaRepositorioDeLeitura(
+  ctx: { cwd?: string; raizesSomenteLeitura?: string[]; escritaRestrita?: { raiz: string }[] },
+  raiz: string,
+  candidatos: string[]
+): boolean {
+  const raizes = [...(ctx.raizesSomenteLeitura ?? []), ...(ctx.escritaRestrita ?? []).map((e) => e.raiz)].map(normalizar)
+  if (!raizes.length) return false
+  const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
+  const resolvidos = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
+  return (cwd !== undefined && raizes.some((r) => dentro(cwd, r))) || resolvidos.some((c) => raizes.some((r) => dentro(c, r)))
 }
 
 /** Um candidato a caminho, absoluto: o absoluto normalizado; o relativo, contra `cwd` (sem `cwd`, ignorado). */
@@ -798,32 +886,132 @@ const PARTE_LOCAL_DA_IA = /\/\.IA\/(environment|state|rascunho)(\/|$)/
  * "Última revisão … contra o commit", que o padrão proíbe, sair. Mover e depois
  * editar no destino não passa por aqui (o destino é arquivo novo): quem pega é
  * o review do diff, onde o git mostra o rename com modificação.
+ *
+ * QUEM É ADR IMUTÁVEL (decisão do Jean, 2026-10-25). A lista `adrsExistentes` vem de um `readdir` do que está no DISCO
+ * quando a fase abre, e isso trazia para dentro da regra o que ela nunca quis proteger: a ADR que a PRÓPRIA atividade
+ * acabou de criar numa fase anterior, e o arquivo que ainda nem foi commitado — a fase seguinte não conseguia nem
+ * completar o texto que ela mesma começou, e a atividade gastava uma fase para contornar. Agora só é imutável o
+ * arquivo que reúne as três condições:
+ *   (a) casa com o padrão de ADR — `docs/decisoes/AAAA-MM-DD-*.md` ou `docs/.IA/decisoes/AAAA-MM-DD-*.md`;
+ *   (b) existe no HEAD do repositório (o que é novo ou não versionado edita-se livre);
+ *   (c) tem `Status: aceita` no HEAD (proposta, superada ou sem a linha: edita-se).
+ * O que está no HEAD é fixo: editar o `Status:` da cópia em disco não "des-aceita" a ADR para a edição seguinte.
+ * Se o git não responde (não é repositório, erro de leitura), a ADR conta como imutável — a regra antiga, que falha
+ * fechada. O `git` só é chamado quando o comando é de ESCRITA e aponta para uma ADR da lista.
+ *
+ * O alcance também cobre o que o nome exato não cobria: glob (`sed -i … docs/decisoes/*.md`) e `find <pasta> -exec
+ * sed -i …` editavam as ADRs sem citar nenhuma delas pelo nome.
  */
+const CAMINHO_DE_ADR = /\/docs\/(?:\.IA\/)?decisoes\/\d{4}-\d{2}-\d{2}-[^/]+\.md$/
+
+/**
+ * O texto do arquivo no HEAD: `string` (existe), `null` (o repositório está certo e o arquivo NÃO está no HEAD) ou
+ * `undefined` (não deu para saber). Injetável por `ctx.lerNoHead` para o teste — a ponte nunca o passa, porque função
+ * não atravessa o JSON do pedido, e usa o git de verdade.
+ */
+export type LeitorDeHead = (caminho: string) => string | null | undefined
+
+function lerNoHeadComGit(abs: string): string | null | undefined {
+  const barra = abs.lastIndexOf('/')
+  if (barra <= 0) return undefined
+  const r = spawnSync('git', ['-C', abs.slice(0, barra), 'show', `HEAD:./${abs.slice(barra + 1)}`], {
+    encoding: 'utf8',
+    timeout: 8000,
+    windowsHide: true,
+    maxBuffer: 8 * 1024 * 1024,
+    // mensagens em inglês: a leitura abaixo decide por elas, e um git em pt_BR diria outra coisa
+    env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' }
+  })
+  if (r.error) return undefined
+  if (r.status === 0) return r.stdout
+  // arquivo fora do HEAD, ou repositório ainda sem nenhum commit: é arquivo novo
+  if (/does not exist in|exists on disk, but not in|invalid object name|unknown revision|bad revision|ambiguous argument 'HEAD/.test(r.stderr ?? '')) return null
+  return undefined
+}
+
+/** O valor da primeira linha `Status:` do texto, ou null. */
+function statusDoTexto(texto: string): string | null {
+  const m = texto.match(/^[ \t]*Status:[ \t]*(\S.*)$/im)
+  return m ? m[1]!.trim() : null
+}
+
+function adrAceitaNoHead(abs: string, ler: LeitorDeHead, memo: Map<string, boolean>): boolean {
+  const lembrado = memo.get(abs)
+  if (lembrado !== undefined) return lembrado
+  const texto = ler(abs)
+  const aceita = texto === undefined ? true : texto === null ? false : /^aceita\b/i.test(statusDoTexto(texto) ?? '')
+  memo.set(abs, aceita)
+  return aceita
+}
+
+const ehGlob = (c: string) => /[*?[{]/.test(c)
+const escaparRegex = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** O glob do shell (`*`, `?`, `[a-z]`, `{a,b}`) como regex — o que casa uma pasta alcança o que há dentro dela. */
+function globParaRegex(g: string): RegExp {
+  let r = ''
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i]!
+    if (c === '*') {
+      if (g[i + 1] === '*') {
+        r += '.*'
+        i++
+      } else r += '[^/]*'
+    } else if (c === '?') r += '[^/]'
+    else if (c === '[' && g.indexOf(']', i + 1) > i + 1) {
+      const f = g.indexOf(']', i + 1)
+      r += `[${g.slice(i + 1, f).replace(/^!/, '^')}]`
+      i = f
+    } else if (c === '{' && g.indexOf('}', i + 1) > i) {
+      const f = g.indexOf('}', i + 1)
+      r += `(?:${g.slice(i + 1, f).split(',').map(escaparRegex).join('|')})`
+      i = f
+    } else r += escaparRegex(c)
+  }
+  return new RegExp(`^${r}(?:/.*)?$`)
+}
+
+/** O operando (já resolvido) é a própria ADR, um glob que a casa, ou uma pasta que a contém? */
+function atingePorGlobOuPasta(operando: string, adr: string): boolean {
+  if (operando === adr) return true
+  if (ehGlob(operando)) return globParaRegex(operando).test(adr)
+  return adr.startsWith(operando.endsWith('/') ? operando : `${operando}/`)
+}
+
 function avaliarADRImutavel(
   ferramenta: string,
   entrada: Record<string, unknown>,
-  ctx: { cwd?: string; adrsExistentes?: string[] },
+  ctx: { cwd?: string; adrsExistentes?: string[]; lerNoHead?: LeitorDeHead },
   raiz: string,
   candidatos: string[],
   segmentos: Segmento[]
 ): string | null {
-  // Só o nome de ADR (`AAAA-MM-DD-titulo.md`): um documento longo de decisão em
-  // `docs/decisoes/` (o produto.md do Ctrle7Api) se edita. A lista vem da
-  // Arquiteta, que já filtra; filtrar de novo aqui vale para a sessão dela que
-  // ainda roda o código antigo (a fase 2 da migração, 2026-10-20).
-  const existentes = new Set((ctx.adrsExistentes ?? []).map(normalizar).filter((c) => /\/\d{4}-\d{2}-\d{2}-[^/]+\.md$/.test(c)))
-  if (!existentes.size) return null
+  // Só o nome de ADR (`AAAA-MM-DD-titulo.md`) e só nas duas pastas de decisão: um documento longo de decisão em
+  // `docs/decisoes/` (o produto.md do Ctrle7Api) se edita. A lista vem da Arquiteta, que já filtra; filtrar de novo
+  // aqui vale para a sessão dela que ainda roda o código antigo (a fase 2 da migração, 2026-10-20).
+  const existentes = (ctx.adrsExistentes ?? []).map(normalizar).filter((c) => CAMINHO_DE_ADR.test(c))
+  if (!existentes.length) return null
   const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
-  const tocadas = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c && existentes.has(c))
-  if (!tocadas.length) return null
+  const operandos = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
+  const alcancadas = existentes.filter((e) => operandos.some((o) => atingePorGlobOuPasta(o, e)))
+  if (!alcancadas.length) return null
   if (classificar(ferramenta, entrada).classe === 'livre') return null
-  if (segmentos.length) {
-    const vereditos = segmentos.map((seg) => segmentoQueSoMoveCopiaOuApaga(seg, existentes, raiz, cwd))
-    if (vereditos.includes(true) && !vereditos.includes(false)) return null
-  }
+
+  // Bash: nenhum trecho escreve numa ADR (só move, copia, apaga, ou nem a toca para escrever)?
+  const soMoveCopiaApagaOuLe = (conjunto: string[]) =>
+    segmentos.length > 0 && !segmentos.map((seg) => segmentoQueSoMoveCopiaOuApaga(seg, new Set(conjunto), raiz, cwd)).includes(false)
+  // Primeiro sem o git: se nem com TODAS as alcançadas tratadas como imutáveis há escrita, não há o que perguntar ao git.
+  if (soMoveCopiaApagaOuLe(alcancadas)) return null
+
+  const ler = ctx.lerNoHead ?? lerNoHeadComGit
+  const memo = new Map<string, boolean>()
+  const imutaveis = alcancadas.filter((e) => adrAceitaNoHead(e, ler, memo))
+  if (!imutaveis.length) return null
+  if (soMoveCopiaApagaOuLe(imutaveis)) return null
+
   if (ferramenta === 'Edit' && soMexeNoCabecalho(entrada.old_string, entrada.new_string)) return null
   if (ferramenta === 'MultiEdit' && Array.isArray(entrada.edits) && entrada.edits.length > 0 && entrada.edits.every((e) => soMexeNoCabecalho((e as Record<string, unknown>)?.old_string, (e as Record<string, unknown>)?.new_string))) return null
-  return 'decisão (ADR) já aceita não se edita: escreva uma decisão NOVA em decisoes/ e, na antiga, só acrescente logo abaixo do título a linha `Status: superada por <nova>.md` (com o Edit). Na migração entre as bases, a ADR pode ser movida (git mv, mv), copiada (cp) ou apagada (git rm, rm), e o Edit pode acrescentar `Status: aceita` a uma ADR sem linha Status e tirar o cabeçalho "Última revisão" — o corpo nunca muda'
+  return 'decisão (ADR) já aceita não se edita: escreva uma decisão NOVA em decisoes/ e, na antiga, só acrescente logo abaixo do título a linha `Status: superada por <nova>.md` (com o Edit). Na migração entre as bases, a ADR pode ser movida (git mv, mv), copiada (cp) ou apagada (git rm, rm), e o Edit pode acrescentar `Status: aceita` a uma ADR sem linha Status e tirar o cabeçalho "Última revisão" — o corpo nunca muda. (Vale só para a ADR que já está no último commit com `Status: aceita`; arquivo novo ou ainda não commitado edita-se livre.)'
 }
 
 const ehStatusDaADR = (l: string) => /^\s*Status:/i.test(l)
@@ -877,18 +1065,29 @@ function soMexeNoCabecalho(velho: unknown, novo: unknown): boolean {
 }
 
 /**
- * Um segmento de shell diante das ADRs existentes: `null` se não toca nenhuma;
- * `true` se só move, copia ou apaga (a ADR é origem de `git mv`/`mv`/`cp`, ou
- * alvo de `git rm`/`rm`, e nunca o destino de uma cópia ou de um move);
- * `false` se toca de outro jeito (`sed -i`, `>`, `tee`…).
+ * Um segmento de shell diante das ADRs imutáveis: `null` se não escreve em nenhuma (não as cita, ou só as LÊ — `cat
+ * adr.md > /tmp/x` redireciona para outro lugar e a ADR segue como estava; `git add`/`git commit` não mudam o texto);
+ * `true` se só move, copia ou apaga (a ADR é origem de `git mv`/`mv`/`cp`, ou alvo de `git rm`/`rm`, e nunca o destino
+ * de uma cópia ou de um move); `false` se escreve de outro jeito (`sed -i`, `>`, `tee`…).
+ *
+ * Um destino que é PASTA onde já mora uma ADR imutável de mesmo nome sobrescreve ela (`cp x/2026-01-01-a.md
+ * docs/decisoes/`), e conta como destino ser a ADR. Uma PASTA citada só alcança as ADRs dentro dela quando o comando é
+ * `find` com ação (`find docs/decisoes -exec sed -i …`): `mkdir -p docs/decisoes` ou `mv docs/decisoes docs/velho` não
+ * reescrevem texto nenhum.
  */
 function segmentoQueSoMoveCopiaOuApaga(seg: Segmento, existentes: Set<string>, raiz: string, cwd: string | undefined): boolean | null {
-  const ehADR = (c: string) => {
-    const r = resolverCandidato(c, raiz, cwd)
-    return !!r && existentes.has(r)
+  const resolve = (c: string) => resolverCandidato(c, raiz, cwd)
+  const lista = [...existentes]
+  const arquivoOuGlob = (c: string) => {
+    const r = resolve(c)
+    return !!r && (existentes.has(r) || (ehGlob(r) && lista.some((e) => globParaRegex(r).test(e))))
   }
-  if (!caminhosDoSegmento(seg).some(ehADR)) return null
-  if (seg.redirecionamentos.some((r) => r.especie !== 'descritor' && r.alvo && ehADR(r.alvo))) return false
+  const pasta = (c: string) => {
+    const r = resolve(c)
+    return !!r && !ehGlob(r) && lista.some((e) => e.startsWith(r.endsWith('/') ? r : `${r}/`))
+  }
+  if (seg.redirecionamentos.some((r) => r.especie !== 'descritor' && r.alvo && arquivoOuGlob(r.alvo))) return false
+
   let acao: string
   let args: string[]
   if (/^git$/i.test(seg.nome)) {
@@ -900,11 +1099,23 @@ function segmentoQueSoMoveCopiaOuApaga(seg: Segmento, existentes: Set<string>, r
     args = seg.argumentos
   }
   const operandos = args.filter((a) => !a.startsWith('-'))
-  if (acao === 'git rm' || acao === 'rm') return true
+
   if (acao === 'git mv' || acao === 'mv' || acao === 'cp') {
-    if (operandos.length < 2) return false
-    return !ehADR(operandos[operandos.length - 1])
+    if (operandos.length < 2) return operandos.some(arquivoOuGlob) ? false : null
+    const destino = operandos[operandos.length - 1]!
+    const rd = resolve(destino)
+    const sobrescreve =
+      arquivoOuGlob(destino) ||
+      (!!rd && operandos.slice(0, -1).some((o) => existentes.has(normalizar(`${rd}/${o.replace(/^.*[\\/]/, '')}`))))
+    if (sobrescreve) return false
+    return operandos.slice(0, -1).some(arquivoOuGlob) ? true : null
   }
+
+  const todos = caminhosDoSegmento(seg)
+  if (!todos.some(arquivoOuGlob) && !(acao === 'find' && todos.some(pasta))) return null
+  if (acao === 'git rm' || acao === 'rm') return true
+  if (acao === 'git add' || acao === 'git commit') return null
+  if (classificar('Bash', { command: seg.linha }).classe === 'livre') return null
   return false
 }
 
@@ -950,7 +1161,10 @@ function avaliarRegrasDosRepositorios(
     const tocaRo = (cwd !== undefined && dentroDeRo(cwd)) || resolvidos.some(dentroDeRo)
     if (tocaRo) {
       const teste = ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? [])
-      if (classificar(ferramenta, entrada).classe !== 'livre' && !teste) {
+      // `git fetch` conta como leitura aqui (decisão do Jean, 2026-10-25): só atualiza as refs remotas, e é como a
+      // sessão vê a branch que a equipe do Core/Ctrl-e acabou de subir. `pull`, `merge`, `checkout`, `reset`, `push`,
+      // `branch -d/-m` e `tag <nome>` seguem recusados (não são leitura no risco.ts).
+      if (classificar(ferramenta, entrada, { gitFetch: true }).classe !== 'livre' && !teste) {
         return 'este repositório é SÓ LEITURA neste projeto — nada de escrita, commit, push, branch ou PR nele; leia e relate'
       }
     }
@@ -986,7 +1200,7 @@ function avaliarRegrasDosRepositorios(
         continue
       }
       const semDescritor = seg.linha.replace(/\s\d*>&\d+/g, '')
-      if (classificar('Bash', { command: semDescritor }).classe === 'livre') continue
+      if (classificar('Bash', { command: semDescritor }, { gitFetch: true }).classe === 'livre') continue
       trechosDeEscrita++
       // Só o que parece caminho: absoluto, com barra ou com extensão. Subcomando, hash e nome de branch
       // (`git checkout e1d4e179e -- api/v1/x.php`) não são caminho, e contados como tal travavam todo git na raiz
@@ -1007,7 +1221,7 @@ function avaliarRegrasDosRepositorios(
     const tocados = resolvidosNoCd.filter(noRepo)
     const cwdNoRepo = cwdDoComando !== undefined && noRepo(cwdDoComando)
     if (!tocados.length && !cwdNoRepo) continue
-    if (classificar(ferramenta, entrada).classe === 'livre') continue
+    if (classificar(ferramenta, entrada, { gitFetch: true }).classe === 'livre') continue
     if (ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? [])) continue
     const foraDaEscrita = tocados.filter((c) => !nasPastas(c))
     // Sem caminho nenhum no comando, vale a pasta onde ele roda. Um comando que só cita caminhos fora do

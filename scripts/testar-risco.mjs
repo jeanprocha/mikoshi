@@ -406,6 +406,93 @@ verificar('ps -ef continua livre (-e é "todos os processos", não ambiente)', (
   assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
 })
 
+// ------------------------------------------------- 2026-10-25: as leituras que a reavaliação da semana listou
+// Cada par é "o que passa" e o vizinho perigoso que CONTINUA barrado. `livre` aqui é o que o revisor, o observador e a
+// consulta de ambiente (que só podem o que é `livre`) conseguem rodar.
+const comoLivre = (cmd, opcoes) => classificar('Bash', { command: cmd }, opcoes).classe === 'livre'
+const LEITURAS_DE_25_10 = [
+  // identidade, máscara, resumo de arquivo, versões
+  'id', 'id -un', 'id jean', 'groups', 'groups jean', 'getent group docker', 'getent group', 'umask', 'umask -S',
+  'md5sum a.php', 'sha256sum /home/jean/x.tgz', 'sha1sum "a b.txt"', 'cksum a b', 'sha256sum a | cut -c1-8',
+  'node --version', 'npm --version', 'php --version', 'npm -v', 'composer --version', 'python3 --version', 'docker --version', 'git --version',
+  // php -l: qualquer caminho
+  'php -l a.php', 'php -l /home/jean/projetos/x/app/Models/A.php', 'php -l ~/x.php', 'php -l "a b.php"', "php -l 'app/A.php'", 'php -l a.php b.php', 'php -l ../x.php',
+  // git de consulta
+  'git grep -n foo', 'git grep -n foo -- "*.php"', 'git -C /x grep foo', 'git ls-tree HEAD', 'git ls-tree -r --name-only HEAD app',
+  'git tag', 'git tag --list', 'git tag -l', "git tag -l 'v*'", 'git tag -n', 'git tag --contains abc123', 'git tag --sort=-creatordate', 'git tag --points-at HEAD',
+  'git branch', 'git branch -a', 'git branch -r', 'git branch -vv', 'git branch --list', "git branch --list 'feat/*'", 'git branch --show-current',
+  'git branch --contains abc123', 'git branch -a --contains abc123', 'git branch --merged', 'git branch --no-merged develop', 'git branch --sort=-committerdate', 'git -C /x branch --show-current',
+  'git remote', 'git remote -v', 'git remote show origin', 'git remote get-url origin',
+  // docker de listagem
+  'docker images', 'docker images -a', 'docker images --digests', 'docker image ls', 'docker image list', 'docker image inspect foo:latest',
+  'docker ps', 'docker ps -a', 'docker ps -q', 'docker ps --latest', 'docker ps -a --format "{{.Names}}"', 'docker ps --filter "status=running"', 'docker ps -n 5',
+  'docker images --format "{{.Repository}}:{{.Tag}}"', 'docker image inspect --format "{{.Id}}" foo',
+  // composições só de leitura
+  'cd /home/jean/projetos/x && git log --oneline | head -5', 'cd /x && git status && git diff --stat | tail -3',
+  "find . -name '*.php' | xargs grep -n foo", "find . -name '*.php' -print0 | xargs -0 grep -ln foo", "find . -name '*.php' | xargs -n 1 -P 4 wc -l",
+  "find . -name '*.php' -exec grep -n foo {} +", "find . -type f -exec grep -l foo {} \\;", "find . -name '*.log' -exec tail -n 1 {} \\;",
+  "find . -type f | head -5", "find . -name x -exec md5sum {} +",
+  // laços de leitura
+  'for f in a b; do cat $f; done', 'for f in *.php; do php -l "$f"; done', 'for f in a b; do echo "== $f"; wc -l "$f"; done',
+  'for f in a b; do echo "== $f"; wc -l "$f"; done | head -5', 'for f in $(ls); do md5sum $f; done', 'for f in a b; do for g in c; do cat $f $g; done; done',
+  'for f in a b; do git -C $f log -1 --oneline; done', 'for f in a b; do cat $f 2>/dev/null; done', 'for f in a; do wc -l $f; done 2>&1',
+  'for f in a b\ndo\n  cat $f\ndone'
+]
+for (const cmd of LEITURAS_DE_25_10) {
+  verificar(`2026-10-25: leitura passa como livre — ${cmd.replace(/\n/g, '\\n')}`, () => {
+    assert(comoLivre(cmd), `esperava livre, veio ${JSON.stringify(classificar('Bash', { command: cmd }))}`)
+  })
+}
+
+const VIZINHOS_PERIGOSOS = [
+  // máscara, identidade e hash que escrevem
+  'umask 077', 'umask 022', 'id; rm x', 'id > saida', 'md5sum a > b', 'sha256sum a | tee b', 'node script.js', 'npm install --version x', 'node -v; rm x',
+  'php -l -r "system(1);"', 'php -l a.php; rm b', 'php -l a.php > b', 'php -r "x();"',
+  // git: o mesmo verbo, a forma que escreve
+  'git branch nova', 'git branch -d x', 'git branch -D x', 'git branch -m a b', 'git branch -c a b', 'git branch --set-upstream-to=origin/x', 'git branch -u origin/x',
+  'git branch --delete x', 'git branch --edit-description', 'git branch -f x HEAD', 'git branch --contains abc nova', 'git branch -a nova',
+  'git tag v1', 'git tag -d v1', 'git tag -a v1 -m x', 'git tag -f v1', 'git tag v1 abc123', 'git tag --delete v1',
+  'git remote add x url', 'git remote remove x', 'git remote rm x', 'git remote rename a b', 'git remote set-url origin x', 'git remote set-head origin -a', 'git remote update', 'git remote prune origin',
+  'git diff --output=saida', 'git log --output=saida', 'git show --output=saida', 'git grep -O"touch x" foo', 'git grep --open-files-in-pager=sh foo',
+  'git fetch', 'git fetch origin', 'git fetch origin 6.6.0', 'git pull', 'git merge x', 'git checkout x', 'git reset --soft HEAD~1', 'git commit -m x', 'git stash',
+  // docker: o que não é listagem
+  'docker rm x', 'docker rmi x', 'docker run x', 'docker exec x ls', 'docker inspect foo', 'docker image rm x', 'docker image prune', 'docker image pull x', 'docker image build .',
+  'docker ps -q | xargs docker rm', 'docker ps -a --format x -x', 'docker ps foo', 'docker system prune', 'docker images; docker rm x', 'docker -H tcp://x:2375 ps',
+  // find / sed / xargs com forma que escreve
+  'find . -delete', "find . -name '*.log' -delete", 'find . -exec touch {} \\;', 'find . -exec sh -c "x" {} \\;', 'find . -fprint saida', 'find . -fls saida', 'find . -ok rm {} \\;', 'find . -exec grep foo {} \\; -delete',
+  'sed -n -i s/a/b/ f', 'sed -ni s/a/b/ f', "sed -n '/foo/w saida' f", "sed -n 's/a/b/w saida' f", 'sed -n --in-place s/a/b/ f',
+  'xargs rm', 'ls | xargs rm', "ls | xargs -I{} sh -c 'cat {}'", 'ls | xargs sh -c x', 'ls | xargs', 'cat lista | xargs touch', 'ls | xargs git branch -D',
+  // laços que escrevem, redirecionam ou escondem escrita
+  'for f in *; do rm $f; done', 'for f in a; do cat $f > out; done', 'for f in a; do cat $f >> out; done', 'for f in a; do echo $(touch x); done',
+  'for f in $(rm x); do cat $f; done', 'for f in a; do cat $f; done > out', 'for f in a; do git branch -D $f; done', 'for f in a; do touch $f; done',
+  'for f in a; do cat $f; done; rm x', 'for f in a; do cat $f', 'for f in a; do cat $f; done | tee out', 'for f in a; do mv $f $f.bak; done', 'for f in a; do sed -i s/a/b/ $f; done',
+  'for f in a; do cat $f; do touch x; done', 'for f in `rm x`; do cat $f; done', 'for f in a; do cat `touch x`; done', 'for f in $(echo $(touch x)); do cat $f; done',
+  'for f in a; do find . -delete; done', 'for f in a; do for g in c; do touch $g; done; done', 'for f in a; do php -l -r x; done', 'for f in a; do umask 077; done', 'for ((i=0;i<3;i++)); do cat a; done'
+]
+for (const cmd of VIZINHOS_PERIGOSOS) {
+  verificar(`2026-10-25: o vizinho perigoso continua barrado — ${cmd.replace(/\n/g, '\\n')}`, () => {
+    const r = classificar('Bash', { command: cmd })
+    assert(r.classe !== 'livre', `esperava não-livre, veio ${JSON.stringify(r)}`)
+  })
+}
+
+// `git fetch` só é leitura quando o chamador liga a opção (repositório SÓ LEITURA / de escrita restrita).
+for (const cmd of ['git fetch', 'git fetch origin', 'git fetch origin 6.6.0.1', 'git fetch origin feat/x', 'git fetch --all', 'git fetch --prune origin', 'git -C /x/Core fetch origin 6.6.0', 'git fetch origin 6.6.0 6.6.1']) {
+  verificar(`2026-10-25: git fetch com a opção do repositório só leitura é livre — ${cmd}`, () => {
+    assert(comoLivre(cmd, { gitFetch: true }), `esperava livre, veio ${JSON.stringify(classificar('Bash', { command: cmd }, { gitFetch: true }))}`)
+    assert(!comoLivre(cmd), 'sem a opção, git fetch não é consulta')
+  })
+}
+for (const cmd of [
+  'git fetch origin a:b', 'git fetch origin +a', 'git fetch origin refs/heads/*:refs/heads/*', 'git fetch https://x/y.git', 'git fetch ../outro', 'git fetch ext::sh', 'git fetch --upload-pack=x origin',
+  'git fetch --depth=1 origin', 'git fetch -f origin a', 'git fetch --force origin', 'git fetch origin; git pull', 'git fetch && git merge x', 'git fetch origin > saida', 'git pull', 'git pull origin x',
+  'git merge origin/x', 'git checkout x', 'git reset --hard origin/x', 'git push origin x', 'git branch -d x', 'git branch -m a b', 'git tag nova', 'git fetch -c core.x=y', 'git -c core.pager=sh fetch'
+]) {
+  verificar(`2026-10-25: mesmo com a opção, o vizinho de git fetch continua barrado — ${cmd}`, () => {
+    assert(!comoLivre(cmd, { gitFetch: true }), `esperava não-livre, veio ${JSON.stringify(classificar('Bash', { command: cmd }, { gitFetch: true }))}`)
+  })
+}
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: risco íntegro')

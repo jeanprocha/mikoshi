@@ -34,7 +34,7 @@ buildSync({
   logLevel: 'error'
 })
 
-const { ehComandoDeTeste, linhaDoComandoDaMaquina } = await import(pathToFileURL(outfile).href)
+const { ehComandoDeTeste, linhaDoComandoDaMaquina, comandosDoRevisor, paragrafoDasVerificacoes } = await import(pathToFileURL(outfile).href)
 
 let falhas = 0
 function caso(descricao, comando, extras, esperado) {
@@ -54,7 +54,12 @@ caso('npm test com args', 'npm test -- --watch=false', [], true)
 caso('npm run test', 'npm run test', [], true)
 caso('npm run test:algo', 'npm run test:comandos-de-teste', [], true)
 caso('npm run typecheck', 'npm run typecheck', [], true)
-caso('npm run lint', 'npm run lint', [], true)
+// 2026-10-25: lint saiu dos corredores comuns — no Ctrle7Web é `eslint . --fix` e reescreve arquivo; só passa se o projeto declara.
+caso('npm run lint NÃO é corredor comum (pode ser --fix)', 'npm run lint', [], false)
+caso('npm run lint:check também só declarado', 'npm run lint:check', [], false)
+caso('npm run lint declarado como verificação passa', 'npm run lint', ['npm run lint'], true)
+caso('npm run lint:check declarado passa', 'npm run lint:check', ['npm run lint:check'], true)
+caso('lint declarado não vira lint com outro argumento (script peculiar, só por igualdade)', 'npm run lint --fix', ['npm run lint'], false)
 caso('node testar.mjs', 'node testar.mjs', [], true)
 caso('node --test', 'node --test test/', [], true)
 caso('node <arquivo>.test.mjs', 'node tests/soma.test.mjs', [], true)
@@ -102,6 +107,53 @@ caso('extra docker + cauda continua recusado', `${DOCKER} --compact && rm -rf x`
 caso('extra docker + pipe continua recusado', `${DOCKER} | tail -40`, [DOCKER], false)
 caso('outro docker (prefixo diferente) não bate', DOCKER.replace('ctrle7-php85-test:latest', 'outra:latest') + ' --compact', [DOCKER], false)
 caso('docker sem extra declarado não é teste', `${DOCKER} --compact`, [], false)
+
+// 2026-10-25: os comandos de VERIFICAÇÃO declarados (typecheck, lint, contagem de exceções, conferência de telas) entram na
+// lista do revisor do review final e passam pela MESMA regra do teste — nenhuma regra nova no envelope.
+console.log('\ncomandosDeVerificacao: o revisor roda o declarado, com a mesma regra do teste')
+const VERIF = ['npm run types:check', 'npm run lint', 'npm run excecoes:contar', 'npm run conferir:telas']
+const PERMITIDOS = comandosDoRevisor(['./scripts/suite-propria.sh'], VERIF)
+linha('a lista do revisor junta teste e verificação, sem repetir', JSON.stringify(comandosDoRevisor(['npm test', ' npm run lint '], ['npm run lint', 'npm run types:check'])), JSON.stringify(['npm test', 'npm run lint', 'npm run types:check']))
+linha('sem verificação declarada, a lista é a de teste, como era', JSON.stringify(comandosDoRevisor(['npm test'], [])), JSON.stringify(['npm test']))
+caso('verificação fora dos corredores comuns: aceita por igualdade (npm run types:check)', 'npm run types:check', PERMITIDOS, true)
+caso('verificação: npm run excecoes:contar', 'npm run excecoes:contar', PERMITIDOS, true)
+caso('verificação: npm run conferir:telas', ' npm  run   conferir:telas ', PERMITIDOS, true)
+caso('sem declarar, npm run types:check não é comando de teste', 'npm run types:check', ['./scripts/suite-propria.sh'], false)
+caso('verificação com cauda continua recusada (&&)', 'npm run types:check && rm -rf x', PERMITIDOS, false)
+caso('verificação com pipe continua recusada', 'npm run excecoes:contar | tail -5', PERMITIDOS, false)
+caso('verificação com redirecionamento continua recusada', 'npm run conferir:telas > saida.txt', PERMITIDOS, false)
+caso('verificação com substituição de comando continua recusada', 'npm run types:check $(rm -rf x)', PERMITIDOS, false)
+caso('verificação não vale por prefixo (script peculiar só por igualdade)', 'npm run excecoes:contar --fix', PERMITIDOS, false)
+caso('script que não foi declarado não passa', 'npm run publicar', PERMITIDOS, false)
+caso('verificação declarada que termina num corredor aceita argumentos simples', 'docker run --rm img:1 npx tsc --noEmit -p tsconfig.web.json', ['docker run --rm img:1 npx tsc --noEmit'], true)
+
+console.log('\nparagrafoDasVerificacoes: o parágrafo do brief do review final')
+linha('nada declarado: nenhum parágrafo (o brief fica como era)', paragrafoDasVerificacoes([], []), '')
+linha('repositórios sem verificação: nenhum parágrafo', paragrafoDasVerificacoes([{ nome: 'api', pasta: '/p/api', comandos: [] }], []), '')
+const unico = paragrafoDasVerificacoes([], VERIF)
+linha('lista única: traz os comandos, a instrução do diff e a proibição de "fora do escopo"', unico, (v) => VERIF.every((c) => v.includes(`\`${c}\``)) && v.includes('diff em `.ts` → typecheck') && v.includes('Não escreva "fora do escopo" para uma verificação declarada') && v.includes('sem `cd`'))
+const porRepo = paragrafoDasVerificacoes([{ nome: 'web', pasta: '/p/web', comandos: VERIF.slice(0, 3) }, { nome: 'api', pasta: '/p/api', comandos: [] }, { nome: 'mobile', pasta: '/p/mobile', comandos: ['npm run lint'] }], [])
+linha('por repositório: cd de cada um com a lista dele, e quem não declarou fica de fora', porRepo, (v) => v.includes('web (`cd /p/web`): `npm run types:check`') && v.includes('mobile (`cd /p/mobile`): `npm run lint`') && !v.includes('/p/api') && v.includes('fora do escopo'))
+
+// 2026-10-25: rodar a verificação de FORA da pasta do projeto (--prefix). O script continua tendo de ser um corredor ou
+// um comando declarado; o --prefix só escolhe a pasta, então `build` e companhia seguem recusados.
+console.log('\nnpm com --prefix: a mesma verificação, de outra pasta')
+caso('npm run typecheck --prefix <pasta>', 'npm run typecheck --prefix /home/jean/projetos/x/web', [], true)
+caso('npm --prefix <pasta> run typecheck', 'npm --prefix /home/jean/projetos/x/web run typecheck', [], true)
+caso('lint com --prefix só se declarado', 'npm run lint --prefix /home/jean/projetos/x/web', [], false)
+caso('lint declarado com --prefix passa', 'npm --prefix /home/jean/projetos/x/web run lint', ['npm run lint'], true)
+caso('npm run test --prefix=<pasta>', 'npm run test --prefix=/home/jean/projetos/x/web', [], true)
+caso('npm run test:unit --prefix <pasta> com argumento', 'npm run test:unit --prefix web -- --run', [], true)
+caso('npm test --prefix <pasta>', 'npm test --prefix ../web', [], true)
+caso('script declarado no ambiente, com --prefix depois', 'npm run types:check --prefix /home/jean/projetos/x/web', PERMITIDOS, true)
+caso('script declarado no ambiente, com --prefix antes do run', 'npm --prefix web run types:check', PERMITIDOS, true)
+caso('script que NÃO é de teste nem foi declarado, com --prefix, segue recusado', 'npm run build --prefix /home/jean/projetos/x/web', PERMITIDOS, false)
+caso('npm install com --prefix segue recusado', 'npm install --prefix web', PERMITIDOS, false)
+caso('script declarado só por igualdade: argumento a mais depois do --prefix recusa', 'npm run excecoes:contar --prefix web --fix', PERMITIDOS, false)
+caso('dois --prefix recusam (script declarado)', 'npm run types:check --prefix a --prefix b', PERMITIDOS, false)
+caso('--prefix com variável do shell recusa (script declarado; o envelope não veria a pasta)', 'npm run types:check --prefix $HOME/web', PERMITIDOS, false)
+caso('--prefix com cauda de shell recusa', 'npm run typecheck --prefix web && rm -rf x', [], false)
+caso('--prefix em outro programa não conta', 'pnpm run typecheck --prefix web', [], false)
 
 console.log('\nO que NÃO é comando de teste')
 caso('git status não é teste', 'git status', [], false)

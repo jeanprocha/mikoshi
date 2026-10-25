@@ -263,7 +263,7 @@ try {
         g(['config', 'user.email', 'teste@mikoshi.local'], p)
         writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
         mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
-        writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'] } : {}) } }))
+        writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'], comandosDeVerificacao: ['npm run excecoes:contar'] } : {}), ...(nome === 'web' ? { comandosDeVerificacao: ['npm run types:check', 'npm run lint'] } : {}) } }))
         lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true, protegidos: ['config/segredo.php'] } : {}), ...(nome === 'api' ? { protegidos: ['segredo.env'] } : {}) })
       }
       // Cada pergunta ao Jean fica registrada; `responder` decide a resposta (o merge pode ser devolvido no teste).
@@ -362,7 +362,9 @@ try {
 
     console.log('(7) fase 4 — diff e revisão por repositório')
     {
-      const L = montar()
+      // O servidor do ambiente é dublado (nada de SSH/VPN no teste): registra o que o review final pediu para ler.
+      const lidasNoServidor = []
+      const L = montar({}, { medidorDeAmbiente: async (amb, tipo, texto) => (lidasNoServidor.push({ amb, tipo, texto }), { ok: true, saida: 'não devia ser lido' }) })
       const espera = async (cond, ms = 15000) => {
         const ate = Date.now() + ms
         while (!cond() && Date.now() < ate) await new Promise((r) => setTimeout(r, 100))
@@ -390,7 +392,7 @@ try {
         const rFase = await L.chamar('revisar_mudanca', { foco: 'confere a mudança do README do web', caminhos: ['web/README.md'], tipo: 'fase', fase: 2 })
         ok('revisar_mudanca de fase: recusado, o review é só o final', rFase.includes('review de fase não existe mais'), rFase.slice(0, 200))
         void espera
-        await L.chamar('revisar_mudanca', { foco: 'a atividade inteira: os dois READMEs', caminhos: ['api/README.md', 'web/README.md', 'mobile/x.ts'], tipo: 'final' })
+        await L.chamar('revisar_mudanca', { foco: 'a atividade inteira: os dois READMEs', caminhos: ['api/README.md', 'web/README.md', 'mobile/x.ts'], tipo: 'final', leituras_do_ambiente: [{ tipo: 'comando', texto: 'cat versao.txt' }] })
         const revFinal = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
         ok('revisar_mudanca final: o revisor fica na pasta do projeto', revFinal?.cwd === L.proj, revFinal?.cwd)
         ok('revisar_mudanca final: manda olhar cada repositório com git -C', !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'api')} status --short`) && !!revFinal?.pedido.includes(`git -C ${join(L.proj, 'web')} diff`))
@@ -401,6 +403,16 @@ try {
         const pastaDaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
         ok('revisar_mudanca final: o pedido traz o caminho absoluto da SPEC e do PLAN', !!revFinal?.pedido.includes(join(pastaDaAtividade, 'SPEC.md')) && !!revFinal?.pedido.includes(join(pastaDaAtividade, 'PLAN.md')), revFinal?.pedido.slice(0, 300))
         ok('revisar_mudanca final: a pasta da atividade entra como raiz extra de leitura', Array.isArray(revFinal?.json?.raizesExtras) && revFinal.json.raizesExtras.includes(pastaDaAtividade) && revFinal.json.somenteLeitura === true, JSON.stringify(revFinal?.json?.raizesExtras))
+        // Decisão do Jean (2026-10-25): as verificações que o projeto declara entram no brief do final e na lista que o revisor pode rodar.
+        ok('revisar_mudanca final: o brief lista as verificações declaradas, de dentro de cada repositório', !!revFinal?.pedido.includes('**Verificações declaradas**') && !!revFinal.pedido.includes(`web (\`cd ${join(L.proj, 'web')}\`): \`npm run types:check\` · \`npm run lint\``) && !!revFinal.pedido.includes(`api (\`cd ${join(L.proj, 'api')}\`): \`npm run excecoes:contar\``), revFinal?.pedido.slice(-2500))
+        ok('revisar_mudanca final: quem não declarou verificação (ref) fica fora do parágrafo', !/Verificações declaradas[^\n]*ref \(/.test(revFinal?.pedido ?? ''))
+        ok('revisar_mudanca final: o brief diz para rodar as que o diff pede e não escrever "fora do escopo"', !!revFinal?.pedido.includes('diff em `.ts` → typecheck') && !!revFinal.pedido.includes('Não escreva "fora do escopo" para uma verificação declarada'))
+        ok('revisar_mudanca final: as verificações vão para a lista de comandos que o envelope do revisor aceita', ['npm run types:check', 'npm run excecoes:contar', 'node conferir.mjs'].every((c) => revFinal?.json?.comandosDeTeste?.includes(c)), JSON.stringify(revFinal?.json?.comandosDeTeste))
+        ok('revisar_mudanca final: o brief manda procurar os consumidores nos outros repositórios', !!revFinal?.pedido.includes('procure os consumidores nos outros repositórios') && ['api', 'web', 'ref'].every((n) => revFinal.pedido.includes(`\`${join(L.proj, n)}\``)), revFinal?.pedido.slice(-2500))
+        ok('revisar_mudanca final: a raiz do projeto e TODOS os repositórios entram como raiz extra de leitura (ao lado da pasta da atividade)', [L.proj, join(L.proj, 'api'), join(L.proj, 'web'), join(L.proj, 'ref'), pastaDaAtividade].every((p) => revFinal?.json?.raizesExtras?.includes(p)), JSON.stringify(revFinal?.json?.raizesExtras))
+        ok('revisar_mudanca final: a sessão continua só de leitura', revFinal?.json?.somenteLeitura === true)
+        // Atividade sem `ambiente`: as leituras do servidor pedidas na chamada são ignoradas (não há servidor da atividade a medir).
+        ok('revisar_mudanca final sem ambiente na atividade: as leituras do servidor pedidas não são feitas', lidasNoServidor.length === 0 && !revFinal?.pedido.includes('Evidência do servidor'), JSON.stringify(lidasNoServidor))
         const errado = await L.chamar('revisar_mudanca', { foco: 'repositório que não existe', caminhos: ['x/y'], tipo: 'final', repositorio: 'mobile' })
         ok('revisar_mudanca: repositório inexistente é recusado', errado.includes('"mobile" não existe'), errado.slice(0, 200))
 
@@ -845,7 +857,9 @@ try {
       {
         const L = montar()
         try {
-          hook(join(L.proj, 'web'), 'git checkout -q homolog\nexit 1')
+          // A guarda MIKOSHI_HOOK_DENTRO impede o hook de se chamar de novo: o `git checkout` de dentro dispara o
+          // próprio post-checkout, e sem ela a cadeia não termina (em 25/10 abriu mais de 1.400 processos).
+          hook(join(L.proj, 'web'), '[ -n "$MIKOSHI_HOOK_DENTRO" ] && exit 0\nMIKOSHI_HOOK_DENTRO=1 git checkout -q homolog\nexit 1')
           await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Hook ruim', objetivo: 'hook que desfaz a troca', branch: 'feat/hook-ruim' })
           await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
           const r = await L.chamar('aprovar_plano', APROVAR)
@@ -1183,7 +1197,14 @@ try {
       // (z2) 2026-10-22: o ambiente que só existe no ambientes.json da RAIZ (a homologação da REIN é um servidor, não
       // um repositório), e o review final de uma atividade sem diff: evidência contra os critérios, uma vez só.
       {
-        const L = montar({}, AUTONOMO)
+        // O servidor da homologação é dublado (nada de SSH/VPN no teste): lê o que a Arquiteta pediu e responde como a guarda real.
+        const lidasNoServidor = []
+        const medidorDeAmbiente = async (amb, tipo, texto) => {
+          lidasNoServidor.push({ amb, tipo, texto })
+          if (/rm -rf/.test(texto)) return { ok: false, saida: 'recusado: escreve no servidor' }
+          return tipo === 'sql' ? { ok: true, saida: 'COUNT(*)\n42' } : { ok: true, saida: 'versao 6.6.0.1 publicada' }
+        }
+        const L = montar({}, { ...AUTONOMO, medidorDeAmbiente })
         try {
           mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
           writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'h', pasta: '/var/www/api', branchBase: 'homolog' } }))
@@ -1200,13 +1221,48 @@ try {
           await L.chamar('perguntar_ao_jean', { pergunta: 'Qual é a contagem que você viu na tela?', fraseParaOJean: 'Qual foi a contagem?' })
           await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'a contagem bateu com a tela', achados: 'nada' })
           const antes = L.execucoes().length
-          await L.chamar('revisar_mudanca', { foco: 'a conferência inteira', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
+          await L.chamar('revisar_mudanca', { foco: 'a conferência inteira', caminhos: ['docs/.IA/state/session.md'], tipo: 'final', leituras_do_ambiente: [{ tipo: 'comando', texto: 'cat versao.txt' }, { tipo: 'sql', texto: 'SELECT COUNT(*) FROM os LIMIT 1' }, { tipo: 'comando', texto: 'rm -rf x' }] })
           const final = L.execucoes().slice(antes).at(-1)
+          // Item 7 da reavaliação (2026-10-25): com `ambiente`, as leituras de servidor que a Arquiteta pede rodam ANTES do revisor
+          // (pela mesma guarda do consultar_ambiente) e entram no pedido como evidência medida; o revisor não alcança o servidor.
+          ok('final com ambiente: as leituras pedidas rodaram no ambiente da atividade, na ordem', JSON.stringify(lidasNoServidor.map((x) => [x.amb, x.tipo, x.texto])) === JSON.stringify([['homologacao', 'comando', 'cat versao.txt'], ['homologacao', 'sql', 'SELECT COUNT(*) FROM os LIMIT 1'], ['homologacao', 'comando', 'rm -rf x']]), JSON.stringify(lidasNoServidor))
+          ok('final com ambiente: o pedido traz a evidência marcada como medida pela Arquiteta, com a hora e o ambiente', /Evidência do servidor, medida pela Arquiteta às \d{2}:\d{2} no ambiente `homologacao` \(só leitura\)/.test(final?.pedido ?? ''), final?.pedido.slice(-3500))
+          ok('final com ambiente: a saída de cada leitura está no pedido, numerada', !!final?.pedido.includes('1. comando `cat versao.txt` — rodou:') && !!final.pedido.includes('versao 6.6.0.1 publicada') && !!final.pedido.includes('2. SQL `SELECT COUNT(*) FROM os LIMIT 1` — rodou:') && !!final.pedido.includes('42'))
+          ok('final com ambiente: a leitura recusada pela guarda entra como tal, e não como evidência do critério', !!final?.pedido.includes('3. comando `rm -rf x` — RECUSADA ou com erro') && !!final.pedido.includes('recusado: escreve no servidor'))
+          ok('final com ambiente: o pedido diz que o servidor não é alcançável pelo revisor e o que fazer com o que faltou', !!final?.pedido.includes('Você não alcança o servidor') && !!final.pedido.includes('não consegui verificar'))
+          const arquivoDasConsultas = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'observacoes', 'consultas-ao-ambiente.md')
+          ok('final com ambiente: as leituras ficam em observacoes/consultas-ao-ambiente.md e o pedido aponta o arquivo', existsSync(arquivoDasConsultas) && readFileSync(arquivoDasConsultas, 'utf8').includes('versao 6.6.0.1 publicada') && !!final?.pedido.includes(arquivoDasConsultas), final?.pedido.slice(-1200))
+          ok('final com ambiente: nenhum comando de verificação do repositório vai no brief de uma atividade sem diff', !final?.pedido.includes('Verificações declaradas'))
           ok('final sem diff: o revisor recebe o pedido de conferir a evidência contra os critérios', !!final?.pedido.includes('SEM diff versionado') && final.pedido.includes('critério por critério'), final?.pedido.slice(0, 400))
           ok('final sem diff: nada de suíte, e nada da regra do git cego', !final?.pedido.includes('rode a suíte completa') && !final?.pedido.includes('O git NÃO mostra'), final?.pedido.slice(0, 400))
           const antes2 = L.execucoes().length
           const segundo = await L.chamar('revisar_mudanca', { foco: 'de novo, depois de corrigir o registro', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
           ok('final sem diff: não há segundo final (nenhuma sessão nova)', segundo.includes('não há segundo final') && L.execucoes().length === antes2, segundo.slice(0, 300))
+        } finally {
+          L.limpar()
+        }
+      }
+
+      // (z2b) 2026-10-25: projeto de UMA pasta só, com verificação declarada no ambientes.json da raiz: o brief do final
+      // lista a verificação (sem `cd`) e ela vai à lista do envelope; sem declarar, o parágrafo nem existe.
+      for (const declara of [true, false]) {
+        const L = montar({}, AUTONOMO, (l) => [l[0]])
+        try {
+          mkdirSync(join(L.proj, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(L.proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: L.proj, branchBase: 'homolog', ...(declara ? { comandosDeVerificacao: ['npm run types:check', 'npm run excecoes:contar'] } : {}) } }))
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Uma pasta', objetivo: 'verificação num projeto de uma pasta só' })
+          await L.chamar('definir_fases', { fases: [fase('na api')], ...PRONTO })
+          await L.chamar('aprovar_plano', APROVAR)
+          await L.chamar('revisar_mudanca', { foco: 'a atividade inteira, projeto de uma pasta só', caminhos: ['api/novo.ts'], tipo: 'final' })
+          const final = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
+          if (declara) {
+            ok('uma pasta só: o brief do final lista a verificação declarada, da raiz e sem cd', !!final?.pedido.includes('**Verificações declaradas** (além dos testes), só com estes comandos, da raiz onde você está, sem `cd`: `npm run types:check` · `npm run excecoes:contar`') && !!final.pedido.includes('Não escreva "fora do escopo"'), final?.pedido.slice(-2500))
+            ok('uma pasta só: a verificação vai para a lista de comandos do envelope do revisor', ['npm run types:check', 'npm run excecoes:contar'].every((c) => final?.json?.comandosDeTeste?.includes(c)), JSON.stringify(final?.json?.comandosDeTeste))
+            ok('uma pasta só: nada dos repositórios vizinhos (não há vizinhos), só a pasta da atividade e a do projeto como leitura', !final?.pedido.includes('vizinhos') && final?.json?.raizesExtras?.includes(L.proj), JSON.stringify(final?.json?.raizesExtras))
+          } else {
+            ok('uma pasta só, sem verificação declarada: o brief não ganha parágrafo nenhum de verificação', !!final && !final.pedido.includes('Verificações declaradas') && !final.pedido.includes('fora do escopo'), final?.pedido.slice(-1500))
+            ok('uma pasta só, sem verificação declarada: a lista do envelope é a de sempre (vazia aqui)', !final?.json?.comandosDeTeste?.length, JSON.stringify(final?.json?.comandosDeTeste))
+          }
         } finally {
           L.limpar()
         }

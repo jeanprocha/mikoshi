@@ -28,7 +28,7 @@ import { lerAmbientes } from './ambientes'
 import { derrubarPreview, lerConfigPreview, subirPreview, varrerPreviews } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
-import { ehComandoDeTeste, linhaDoComandoDaMaquina } from './comandosDeTeste'
+import { comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
 import { dockerfilesParaImagem, imagensDockerDoTexto, imagensFaltando } from './dockerImagens'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
 import { REGRA_DE_IDIOMA } from './metodologia'
@@ -803,6 +803,11 @@ export type OpcoesArquiteta = {
    * Sonnet de verdade (`observadorPadrao`); os testes passam um falso.
    */
   observador?: ObservadorFn
+  /**
+   * Quem lê o servidor do ambiente para a evidência do review final (2026-10-25). Sem isto, a mesma ponte do
+   * `consultar_ambiente` (`ambiente.mjs`: SSH só leitura, com a VPN do projeto); os testes passam um falso.
+   */
+  medidorDeAmbiente?: MedidorDeAmbienteFn
   /**
    * G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md §2.5): as ferramentas
    * de conta (Vercel aqui dentro; GitHub/Railway são servidores MCP à parte,
@@ -2204,21 +2209,101 @@ function comandosDeTesteDaAtividade(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   /** A pasta cujo ambientes.json vale — o repositório da fase, num projeto com vários. */
-  pasta: string = opts.projeto.pasta
+  pasta: string = opts.projeto.pasta,
+  /**
+   * 2026-10-25: o campo irmão `comandosDeVerificacao` (typecheck, lint, contagem de exceções…) é lido do MESMO lugar e
+   * com a mesma regra de ambiente — só muda qual lista sai.
+   */
+  campo: 'comandosDeTeste' | 'comandosDeVerificacao' = 'comandosDeTeste'
 ): readonly string[] {
   const a = atividades.obterAtiva()
   if (!a) return []
   try {
     const ambientes = lerAmbientes(pasta)
-    if (a.ambiente) return ambientes[a.ambiente]?.comandosDeTeste ?? []
+    if (a.ambiente) return ambientes[a.ambiente]?.[campo] ?? []
     // G.22 (2026-09-13): sem `ambiente` (sub-atividade, trabalho que não
     // partiu de homologação/produção) a lista vinha vazia e o revisor da
     // sub-atividade do ctrle2 teve o Pest recusado. Comando de teste é do
     // PROJETO, não do ambiente — sem ambiente, vale a união dos declarados.
-    return [...new Set(Object.values(ambientes).flatMap((amb) => amb.comandosDeTeste ?? []))]
+    return [...new Set(Object.values(ambientes).flatMap((amb) => amb[campo] ?? []))]
   } catch {
     return []
   }
+}
+
+/** Uma leitura do servidor do ambiente: um comando de leitura (SSH) ou uma consulta SQL, como em `consultar_ambiente`. */
+export type LeituraDoAmbiente = { tipo: 'comando' | 'sql'; texto: string }
+export type MedidorDeAmbienteFn = (ambiente: string, tipo: 'comando' | 'sql', texto: string) => Promise<{ ok: boolean; saida: string; truncado?: boolean }>
+
+/** O padrão: a ponte `ambiente.mjs` do `consultar_ambiente` — a MESMA guarda de só leitura, sem caminho paralelo. */
+function medidorPadraoDeAmbiente(opts: OpcoesArquiteta): MedidorDeAmbienteFn {
+  return async (ambiente, tipo, texto) => {
+    // Import não-literal de propósito (ver `consultar_ambiente`).
+    const mod = await import(CAMINHO_AMBIENTE_MJS)
+    return tipo === 'sql' ? mod.sql(opts.projeto.pasta, ambiente, texto) : mod.comando(opts.projeto.pasta, ambiente, texto)
+  }
+}
+
+/**
+ * A consulta ao ambiente vira evidência citável na pasta da atividade, onde o revisor lê (1.1 da REIN: a Arquiteta
+ * conferiu o banco, e o revisor marcou "não provado" porque a consulta não estava em lugar nenhum). Falha ao gravar não
+ * invalida a consulta: ela continua valendo para quem a fez, só não fica citável.
+ */
+function registrarConsultaAoAmbiente(a: Atividade | null | undefined, ambiente: string, tipo: string, consulta: string, ok: boolean, corpo: string): void {
+  if (!a) return
+  try {
+    const pastaObs = join(a.pasta, 'observacoes')
+    mkdirSync(pastaObs, { recursive: true })
+    appendFileSync(
+      join(pastaObs, 'consultas-ao-ambiente.md'),
+      `\n## ${new Date().toISOString()} · ${ambiente} · ${tipo}${ok ? '' : ' (recusada ou com erro)'}\n\n\`\`\`\n${consulta}\n\`\`\`\n\n\`\`\`\n${corpo.slice(0, 3000)}${corpo.length > 3000 ? '\n…(cortado)' : ''}\n\`\`\`\n`,
+      'utf8'
+    )
+  } catch {
+    // Sem registro, a consulta continua valendo; só não fica citável.
+  }
+}
+
+/** Teto de leituras do servidor por review final: cada uma sobe VPN e SSH, e o que o critério pede cabe em poucas. */
+const MAX_LEITURAS_DO_AMBIENTE_NO_REVIEW = 8
+/** Quanto de cada saída entra no pedido do revisor (o resto fica em `observacoes/consultas-ao-ambiente.md`, cortado em 3000). */
+const MAX_SAIDA_NO_PEDIDO = 3000
+
+/**
+ * Decisão do Jean (2026-10-25), item 7 da reavaliação: na publicação de 24/10 seis critérios ficaram "relatado, não
+ * medido", porque o revisor (sessão só de leitura numa pasta local) não alcança o servidor de homologação. Em vez de dar
+ * SSH/VPN ao processo do revisor, a Arquiteta roda ANTES, pela mesma ponte e a mesma guarda do `consultar_ambiente`
+ * (só leitura; escrita é recusada), as leituras que os critérios pedem, e a saída entra no pedido como evidência MEDIDA,
+ * com a hora. O revisor julga em cima dela; o que ela não cobre vai em "não consegui verificar".
+ *
+ * Nunca lança: leitura recusada ou com erro entra no texto como tal (vira "sem evidência" para o critério), nunca
+ * impede o review de rodar.
+ */
+async function evidenciaMedidaDoAmbiente(opts: OpcoesArquiteta, a: Atividade, leituras: readonly LeituraDoAmbiente[]): Promise<string> {
+  if (!a.ambiente || !leituras.length) return ''
+  const medir = opts.medidorDeAmbiente ?? medidorPadraoDeAmbiente(opts)
+  const hora = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date())
+  const blocos: string[] = []
+  for (const [i, l] of leituras.slice(0, MAX_LEITURAS_DO_AMBIENTE_NO_REVIEW).entries()) {
+    let ok = false
+    let corpo: string
+    try {
+      const r = await medir(a.ambiente, l.tipo, l.texto)
+      ok = r.ok
+      corpo = `${r.saida}${r.truncado ? '\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''}`
+    } catch (err) {
+      corpo = `não consegui chamar a ponte de ambientes: ${String(err)}`
+    }
+    registrarConsultaAoAmbiente(a, a.ambiente, l.tipo, l.texto, ok, corpo)
+    blocos.push(
+      `${i + 1}. ${l.tipo === 'sql' ? 'SQL' : 'comando'} \`${l.texto.replace(/\s+/g, ' ')}\` — ${ok ? 'rodou' : 'RECUSADA ou com erro (não é evidência do critério)'}:\n\`\`\`\n${corpo.slice(0, MAX_SAIDA_NO_PEDIDO)}${corpo.length > MAX_SAIDA_NO_PEDIDO ? '\n…(cortado)' : ''}\n\`\`\``
+    )
+  }
+  const cortadas = leituras.length > MAX_LEITURAS_DO_AMBIENTE_NO_REVIEW ? ` (só as ${MAX_LEITURAS_DO_AMBIENTE_NO_REVIEW} primeiras foram lidas)` : ''
+  return (
+    `**Evidência do servidor, medida pela Arquiteta às ${hora} no ambiente \`${a.ambiente}\` (só leitura)${cortadas}** — isto foi LIDO no servidor agora, não é relato do executor: julgue os critérios que dependem do servidor por estas saídas, e cite o número da leitura. Você não alcança o servidor; o que os critérios pedem e estas leituras não cobrem vai em "não consegui verificar".\n\n` +
+    blocos.join('\n\n')
+  )
 }
 
 /**
@@ -5963,9 +6048,21 @@ ${saida.value.resultado}`
             .optional()
             .describe(
               'Num projeto com vários repositórios: em qual o revisor trabalha (git, leitura e testes dentro dele). Num review de fase, sem isto vale o repositório da fase. No final, sem isto o revisor fica na pasta do projeto e olha cada repositório da atividade. Nos "caminhos", ponha o nome do repositório na frente (ex.: "api/app/X.php"). Projeto de uma pasta só: não informe.'
+            ),
+          leituras_do_ambiente: z
+            .array(
+              z.object({
+                tipo: z.enum(['comando', 'sql']).describe('"comando": leitura por SSH na pasta do ambiente; "sql": SELECT/WITH com limite — as mesmas regras do consultar_ambiente.'),
+                texto: z.string().min(1).describe('O comando de leitura ou a consulta, exatamente como iria em consultar_ambiente.')
+              })
+            )
+            .max(MAX_LEITURAS_DO_AMBIENTE_NO_REVIEW)
+            .optional()
+            .describe(
+              'Só no review FINAL de uma atividade com `ambiente` (publicação, correção ou prova em homologação): as leituras do SERVIDOR que os critérios de aceite pedem e que ainda não estão medidas (o revisor não alcança o servidor, e critério "relatado, não medido" volta como [corrige]). A ferramenta roda cada uma AGORA, só leitura, pela mesma guarda do consultar_ambiente (escrita é recusada), e anexa as saídas ao pedido do revisor como "evidência medida pela Arquiteta às HH:MM". Vale a pena para o que mudou desde as suas últimas consultas (um deploy, um arquivo, uma contagem); o que você já consultou fica em `observacoes/consultas-ao-ambiente.md`, e o revisor lê. Até 8; sem atividade com ambiente, é ignorado.'
             )
         },
-        async ({ foco, caminhos, tipo, modelo, fase, repositorio }) => {
+        async ({ foco, caminhos, tipo, modelo, fase, repositorio, leituras_do_ambiente }) => {
           // G.25 §14, rodada 4h (item a): `ms` do evento `review-veredito`,
           // abaixo — a duração do handler inteiro (inclui a espera de
           // `aguardarPendentes` quando houver), não só a chamada ao revisor.
@@ -6317,6 +6414,52 @@ ${saida.value.resultado}`
                 ? `**Testes:** a exceção à leitura é rodar os testes deste projeto, e só com ${comandosDeTeste.length > 1 ? 'estes comandos' : 'este comando'}, da raiz do projeto: ${comandosDeTeste.map((c) => `\`${c}\``).join(' · ')}. Sem \`cd\`. ${argumentos}${escopoDaFase} Rode e ponha o resultado no veredito.`
                 : `**Testes:** a exceção à leitura é o comando de teste do projeto (\`npm test\`, \`node testar.mjs\`, \`pytest\`, \`php artisan test\` e afins), sem \`cd\`. ${argumentos}${escopoDaFase} Rode e ponha o resultado no veredito.`
             )
+            // Decisão do Jean (2026-10-25): nos reviews de 24/10 o revisor escreveu "types:check / lint / excecoes:contar /
+            // conferir:telas fora do escopo aprovado". O `escopo_de_teste` só nomeia testes; a verificação que o PROJETO
+            // declara (`comandosDeVerificacao`, no mesmo ambientes.json dos comandos de teste) é parte do review final e
+            // tem a mesma permissão do teste. Sem nada declarado, nada muda no pedido.
+            const verificacoesPorRepo =
+              tipo === 'final' && !semDiffNoFinal && multi && !repoAlvo
+                ? reposDaAtividade.map((r) => ({ nome: r.nome, pasta: r.pasta, comandos: comandosDeTesteDaAtividade(opts, atividades, r.pasta, 'comandosDeVerificacao') })).filter((x) => x.comandos.length)
+                : []
+            const comandosDeVerificacao =
+              tipo !== 'final' || semDiffNoFinal
+                ? []
+                : repoAlvo
+                  ? comandosDeTesteDaAtividade(opts, atividades, repoAlvo.pasta, 'comandosDeVerificacao')
+                  : multi
+                    ? [...new Set(verificacoesPorRepo.flatMap((x) => x.comandos))]
+                    : comandosDeTesteDaAtividade(opts, atividades, opts.projeto.pasta, 'comandosDeVerificacao')
+            const paragrafoDeVerificacoes = paragrafoDasVerificacoes(verificacoesPorRepo, comandosDeVerificacao)
+            if (paragrafoDeVerificacoes) partes.push('', paragrafoDeVerificacoes)
+            // Decisão do Jean (2026-10-25): o revisor lia só o repositório do diff, e contrato que muda numa ponta (rota,
+            // campo, retorno) tem o consumidor na outra — o Web usava endereço e vendedor da lista e o achado só veio no
+            // review seguinte (item 7 da reavaliação). No final de um projeto com vários repositórios, todos eles e a raiz
+            // entram como raiz de LEITURA (`raizesDeLeitura`, abaixo), e o pedido manda procurar os consumidores.
+            const raizesDeLeitura =
+              tipo === 'final'
+                ? [...new Set([a.pasta, opts.projeto.pasta, ...(multi ? (opts.projeto.repositorios ?? []).map((r) => r.pasta) : [])])]
+                : undefined
+            if (tipo === 'final' && multi && !semDiffNoFinal) {
+              const todos = (opts.projeto.repositorios ?? []).map((r) => `${r.nome} (\`${r.pasta}\`)`).join(', ')
+              partes.push(
+                '',
+                `**Os repositórios vizinhos são de LEITURA para você** (Read, Grep, \`git -C <pasta> log/show/diff/grep/ls-tree\`; escrever continua recusado): ${todos}, e a raiz do projeto (\`${opts.projeto.pasta}\`). Se o diff muda contrato (rota, campo, retorno), procure os consumidores nos outros repositórios; o consumidor que você não achou ou não pôde ler vai em "não consegui verificar", não em silêncio.`
+              )
+            }
+            // Item 7 da reavaliação (2026-10-25): critério que depende do servidor de homologação voltava "relatado, não
+            // medido", porque o revisor não alcança o servidor. As leituras que a Arquiteta pediu rodam aqui, ANTES do
+            // revisor, e a saída entra no pedido como evidência medida.
+            if (tipo === 'final' && a.ambiente) {
+              const evidenciaDoServidor = await evidenciaMedidaDoAmbiente(opts, a, leituras_do_ambiente ?? [])
+              if (evidenciaDoServidor) partes.push('', evidenciaDoServidor)
+              if (existsSync(join(a.pasta, 'observacoes', 'consultas-ao-ambiente.md'))) {
+                partes.push(
+                  '',
+                  `As consultas que a Arquiteta já fez ao ambiente \`${a.ambiente}\` durante a atividade estão em \`${join(a.pasta, 'observacoes', 'consultas-ao-ambiente.md')}\`, cada uma com data/hora e a saída: são leituras MEDIDAS do servidor, não relato — leia-as antes de dizer que um critério não tem evidência.`
+                )
+              }
+            }
             // G.25 §7 (R4c): só existe em tipo "final", e só quando houve
             // review parcial nesta atividade — ver o comentário de
             // `notaParciais`, acima.
@@ -6360,11 +6503,12 @@ ${saida.value.resultado}`
               // O final lê a pasta da atividade (SPEC/PLAN, evidências): ela entra como raiz extra de LEITURA, o mesmo
               // mecanismo do observador. Hoje a raiz do envelope já é o `home` da VPS, que contém `atividades/` — a
               // entrada é explícita para o acesso não depender de onde a raiz fica.
-              repoAlvo || tipo === 'final' ? { ...(repoAlvo ? { cwd: repoAlvo.pasta } : {}), ...(tipo === 'final' ? { raizesExtras: [a.pasta] } : {}) } : undefined,
+              repoAlvo || tipo === 'final' ? { ...(repoAlvo ? { cwd: repoAlvo.pasta } : {}), ...(raizesDeLeitura ? { raizesExtras: raizesDeLeitura } : {}) } : undefined,
               repoAlvo ? baseDoRepositorio(a, repoAlvo) : undefined,
               // G23 §2: o revisor pode rodar o comando de teste do projeto —
-              // os extras do ambiente desta atividade, se houver.
-              comandosDeTeste
+              // os extras do ambiente desta atividade, se houver. No final entram também as verificações declaradas
+              // (typecheck, lint…), que o envelope aceita pela mesma regra do teste.
+              comandosDoRevisor(comandosDeTeste, comandosDeVerificacao)
             )
             atividades.somarCusto(r.custoUsd)
             // A cobertura volta MEDIDA, não relatada. O contrato manda o revisor
@@ -6608,22 +6752,8 @@ ${saida.value.resultado}`
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.saida}${cauda}`
-          // A consulta vira evidência citável na pasta da atividade, onde o revisor lê (1.1 da REIN: a Arquiteta
-          // conferiu o banco, e o revisor marcou "não provado" porque a consulta não estava em lugar nenhum).
-          const ativa = atividades.obterAtiva()
-          if (ativa) {
-            try {
-              const pastaObs = join(ativa.pasta, 'observacoes')
-              mkdirSync(pastaObs, { recursive: true })
-              appendFileSync(
-                join(pastaObs, 'consultas-ao-ambiente.md'),
-                `\n## ${new Date().toISOString()} · ${ambiente} · ${tipo}${r.ok ? '' : ' (recusada ou com erro)'}\n\n\`\`\`\n${consultaTexto}\n\`\`\`\n\n\`\`\`\n${corpo.slice(0, 3000)}${corpo.length > 3000 ? '\n…(cortado)' : ''}\n\`\`\`\n`,
-                'utf8'
-              )
-            } catch {
-              // Sem registro, a consulta continua valendo para a Arquiteta; só não fica citável.
-            }
-          }
+          // A consulta vira evidência citável na pasta da atividade, onde o revisor lê (ver `registrarConsultaAoAmbiente`).
+          registrarConsultaAoAmbiente(atividades.obterAtiva(), ambiente, tipo, consultaTexto, r.ok, corpo)
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }

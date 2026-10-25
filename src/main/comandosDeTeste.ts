@@ -52,7 +52,9 @@ const CORREDORES: readonly RegExp[] = [
   /^npm test(?:\s.+)?$/,
   /^npm run test(?::[\w-]+)?(?:\s.+)?$/,
   /^npm run typecheck(?:\s.+)?$/,
-  /^npm run lint(?:\s.+)?$/,
+  // `npm run lint` NÃO é corredor comum (decisão do Jean, 2026-10-25): no Ctrle7Web o `lint` é `eslint . --fix`, que
+  // REESCREVE os arquivos, e um revisor somente leitura passaria a poder alterar o código. Lint (e `lint:check`, e
+  // qualquer variante) só passa quando o projeto o declara em `comandosDeTeste` ou `comandosDeVerificacao`.
   /^node testar\.mjs(?:\s.+)?$/,
   /^node --test(?:\s.+)?$/,
   /^node\s+\S+\.test\.(?:mjs|js)(?:\s.+)?$/,
@@ -85,8 +87,30 @@ function normalizar(comando: string): string {
 export function ehComandoDeTeste(comando: string, extras: readonly string[] = []): boolean {
   const normalizado = normalizar(comando)
   if (!normalizado || CAUDA_PROIBIDA.test(normalizado)) return false
+  if (aceitaComoTeste(normalizado, extras)) return true
+  // `npm run lint --prefix <pasta>` e `npm --prefix <pasta> run lint` (2026-10-25): rodar de FORA da pasta do projeto
+  // é a mesma verificação. O `--prefix` só escolhe onde o npm roda; o script continua tendo de ser um corredor ou um
+  // comando que o ambiente declarou — então `npm run build --prefix x` segue recusado, e não há lista nova de scripts.
+  const semPrefixo = tirarPrefixoDoNpm(normalizado)
+  return semPrefixo !== null && aceitaComoTeste(semPrefixo, extras)
+}
+
+function aceitaComoTeste(normalizado: string, extras: readonly string[]): boolean {
   if (extras.some((extra) => normalizar(extra) === normalizado || argumentosParaCorredor(normalizar(extra), normalizado))) return true
   return CORREDORES.some((re) => re.test(normalizado))
+}
+
+/**
+ * O mesmo comando do npm sem o `--prefix <pasta>` (ou `--prefix=<pasta>`), ou `null` quando não há exatamente um. A pasta é
+ * um caminho simples: sem `$`, aspas nem curinga, para que o que o envelope enxerga seja o que o shell vai usar (a pasta
+ * fora do chão da sessão é barrada por ele, não por aqui).
+ */
+function tirarPrefixoDoNpm(normalizado: string): string | null {
+  if (!/^npm\s/.test(normalizado)) return null
+  const achados = [...normalizado.matchAll(/\s--prefix(?:=|\s+)([\w@%+.,/~-]+)(?=\s|$)/g)]
+  if (achados.length !== 1) return null
+  if (/--prefix/.test(normalizado.replace(achados[0]![0], ''))) return null
+  return normalizado.replace(achados[0]![0], '').replace(/\s+/g, ' ').trim()
 }
 
 /**
@@ -109,6 +133,46 @@ export function linhaDoComandoDaMaquina(comandos: readonly string[], testeDaFase
   return usar.length === 1
     ? `Comando de teste desta máquina (use exatamente este; ${regra}): \`${usar[0]}\``
     : `Comandos de teste desta máquina (use exatamente um destes; ${regra}): ${usar.map((c) => `\`${c}\``).join(' ou ')}`
+}
+
+/**
+ * Os comandos que o REVISOR do review final pode rodar além dos corredores comuns: os de teste do ambiente mais os de
+ * VERIFICAÇÃO (`comandosDeVerificacao` do `ambientes.json`: typecheck, lint, contagem de exceções, conferência de telas).
+ *
+ * Decisão do Jean (2026-10-25): nos reviews de 24/10 o revisor escreveu "types:check / lint / excecoes:contar /
+ * conferir:telas fora do escopo aprovado" — o `escopo_de_teste` do plano só nomeia testes, e a verificação que o projeto
+ * declara ficava sem quem a rodasse. Não há regra nova no envelope: uma verificação é aceita pela MESMA `ehComandoDeTeste`
+ * (igualdade do texto normalizado, ou argumentos simples no fim quando termina num corredor, e nenhuma cauda de shell), só
+ * que a lista que ela recebe passa a ter os dois campos. Quem chama põe isto só no review final; o resto da Mikoshi
+ * continua com a lista de teste como era.
+ */
+export function comandosDoRevisor(testes: readonly string[], verificacoes: readonly string[] = []): string[] {
+  return [...new Set([...testes, ...verificacoes].map((c) => c.trim()).filter(Boolean))]
+}
+
+/** A instrução que acompanha a lista de verificações no brief do review final. */
+export const FRASE_DAS_VERIFICACOES =
+  'Rode as verificações que o diff pede (ex.: diff em `.ts` → typecheck; mudou tela → conferência de telas; mudou código com exceção contada → a contagem). Não escreva "fora do escopo" para uma verificação declarada aqui: ela é parte do review, e a que você não rodar vai em "não consegui verificar" com o motivo.'
+
+/**
+ * O parágrafo do brief do review final com as verificações declaradas, ou `''` quando o projeto não declarou nenhuma (aí o
+ * brief fica exatamente como era). `porRepositorio` é o caso de um projeto com vários repositórios sem um alvo só: cada
+ * repositório tem a sua lista e o revisor entra nele com `cd <pasta>` (sozinho, num comando), como nos testes. Fora disso,
+ * `comandos` é a lista única, da raiz onde o revisor está.
+ */
+export function paragrafoDasVerificacoes(
+  porRepositorio: readonly { nome: string; pasta: string; comandos: readonly string[] }[],
+  comandos: readonly string[]
+): string {
+  const lista = (cs: readonly string[]) => cs.map((c) => `\`${c}\``).join(' · ')
+  if (porRepositorio.length) {
+    const reps = porRepositorio.filter((r) => r.comandos.length)
+    if (reps.length) {
+      return `**Verificações declaradas** (além dos testes), de DENTRO de cada repositório — \`cd <pasta>\` sozinho, num comando, e depois a verificação: ${reps.map((r) => `${r.nome} (\`cd ${r.pasta}\`): ${lista(r.comandos)}`).join('; ')}. ${FRASE_DAS_VERIFICACOES}`
+    }
+  }
+  if (!comandos.length) return ''
+  return `**Verificações declaradas** (além dos testes), só com ${comandos.length > 1 ? 'estes comandos' : 'este comando'}, da raiz onde você está, sem \`cd\`: ${lista(comandos)}. ${FRASE_DAS_VERIFICACOES}`
 }
 
 /**

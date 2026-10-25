@@ -13,9 +13,11 @@
  *
  *   npm run test:envelope
  */
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 // ENVELOPE_BUNDLE aponta a suite para OUTRO bundle. Serve para uma coisa so, e
 // que vale o parametro: rodar os casos contra o codigo de antes de uma mudanca
@@ -618,6 +620,251 @@ const CASOS = [
     ]
   })()
 ]
+
+// ======================================================================================================
+// 2026-10-25 — reavaliação das atividades da semana (docs/REAVALIACAO-CAPACIDADES.md, item 8): as leituras que o
+// envelope ainda barrava, e o vizinho perigoso de cada uma que CONTINUA barrado.
+// ======================================================================================================
+{
+  const OBS = { somenteLeitura: true, papel: 'observador' }
+  const AMB = { somenteLeitura: true, papel: 'ambiente' }
+  const REV = { somenteLeitura: true }
+  const P = '/home/jean/projetos/x'
+  const NEG_OBS = 'sessao e de OBSERVACAO'
+  const liberar = (grupo, ctx, cmds) => cmds.map((c) => [`${grupo}: ${c}`, bash(c), 'liberar', ctx])
+  const barrar = (grupo, ctx, motivo, cmds) => cmds.map((c) => [`${grupo}: ${c}`, bash(c), motivo, ctx])
+
+  // --- 1. leituras que passam (observador, e uma amostra na consulta de ambiente e no revisor)
+  const LEITURAS = [
+    'id', 'groups', 'umask', 'id -un', `md5sum ${P}/a.php`, 'sha256sum a.tgz', `sha256sum ${P}/a.tgz | cut -c1-8`,
+    `php -l ${P}/app/A.php`, 'php -l "a b.php"', 'php -l ~/projetos/x/a.php', 'php -l app/A.php app/B.php',
+    `git -C ${P} grep -n foo`, `git -C ${P} ls-tree HEAD`, `git -C ${P} ls-tree -r --name-only HEAD app`,
+    `git -C ${P} tag --list`, `git -C ${P} tag -l 'v*'`, `git -C ${P} tag`, `git -C ${P} tag --contains abc123`,
+    `git -C ${P} branch --contains abc123`, `git -C ${P} branch --show-current`, `git -C ${P} branch -a`, `git -C ${P} branch --list 'feat/*'`, `git -C ${P} branch -vv`,
+    `npm run typecheck --prefix ${P}/web`, `npm --prefix ${P}/web run typecheck`, `npm test --prefix ${P}/web`,
+    'docker images', 'docker image ls', 'docker image inspect ctrle7-php85-test:latest', 'docker ps', 'docker ps -a --format "{{.Names}}"', 'docker ps --filter "status=running"',
+    'node --version', 'npm --version', 'php --version', 'getent group docker',
+    `cd ${P} && git log --oneline | head -5`, `cd ${P} && git status --short && git diff --stat | tail -3`,
+    `find ${P}/app -name '*.php' | xargs grep -n foo`, `find ${P}/app -name '*.php' -print0 | xargs -0 grep -ln foo`,
+    `find ${P}/app -name '*.php' -exec grep -n foo {} +`, `find ${P}/app -type f -exec grep -l foo {} \\;`,
+    `for f in ${P}/a ${P}/b; do wc -l "$f"; done`, 'for f in app/*.php; do php -l "$f"; done', 'for f in a b; do echo "== $f"; md5sum "$f"; done | head -5',
+    `for f in $(ls ${P}/app); do wc -l ${P}/app/$f; done`
+  ]
+  CASOS.push(...liberar('25/10 leitura (observador)', OBS, LEITURAS))
+  CASOS.push(...liberar('25/10 leitura (ambiente)', AMB, ['id', 'groups', 'php --version', 'docker ps', 'docker images', 'getent group docker', `php -l ${P}/app/A.php`, `git -C ${P} ls-tree HEAD`, `git -C ${P} tag --list`, `find ${P}/app -name '*.php' | xargs grep -n foo`]))
+  CASOS.push(...liberar('25/10 leitura (revisor)', REV, ['id', 'node --version', `git -C ${P} grep -n foo`, `git -C ${P} branch --show-current`, 'docker ps', 'for f in a b; do cat "$f"; done']))
+
+  // --- 1b. o vizinho perigoso de cada uma
+  CASOS.push(
+    ...barrar('25/10 barrado (observador)', OBS, NEG_OBS, [
+      'umask 077', 'id; rm x', 'id > saida', 'md5sum a > b', 'php -l -r "system(1);"', 'php -l a.php; rm b',
+      `git -C ${P} branch nova`, `git -C ${P} branch -d x`, `git -C ${P} branch -D x`, `git -C ${P} branch -m a b`, `git -C ${P} branch --set-upstream-to=origin/x`,
+      `git -C ${P} tag v1`, `git -C ${P} tag -d v1`, `git -C ${P} tag -a v1 -m x`, `git -C ${P} remote add x u`, `git -C ${P} remote set-url origin x`, `git -C ${P} remote update`,
+      `git -C ${P} diff --output=saida`, `git -C ${P} grep -O"touch x" foo`, `git -C ${P} fetch`, `git -C ${P} pull`, `git -C ${P} checkout x`,
+      'docker rm x', 'docker rmi x', 'docker run x', 'docker exec x ls', 'docker image rm x', 'docker image prune', 'docker ps -q | xargs docker rm', 'docker system prune',
+      `find ${P} -delete`, `find ${P} -exec touch {} \\;`, `find ${P} -fprint saida`, 'sed -n -i s/a/b/ f', "sed -n '/foo/w saida' f",
+      'xargs rm', 'ls | xargs rm', "ls | xargs -I{} sh -c 'cat {}'",
+      'for f in *; do rm $f; done', 'for f in a; do cat $f > out; done', 'for f in a; do echo $(touch x); done', 'for f in $(rm x); do cat $f; done', 'for f in a; do cat $f; done > out',
+      'for f in a; do touch $f; done', 'for f in a; do git branch -D $f; done', 'for f in a; do cat $f; done; rm x',
+      `npm run build --prefix ${P}/web`, `npm install --prefix ${P}/web`
+    ]),
+    ...barrar('25/10 barrado (ambiente)', AMB, 'consulta a ambiente compartilhado so le', ['umask 077', 'docker rm x', `git -C ${P} branch -D x`, 'for f in *; do rm $f; done', 'docker ps -q | xargs docker rm']),
+    ['25/10 barrado: docker inspect de contêiner segue no piso', bash('docker inspect foo'), 'ambiente de um conteiner', OBS],
+    ['25/10 barrado: docker exec ... env segue no piso', bash('docker exec x env'), 'ambiente de dentro de um conteiner', OBS]
+  )
+
+  // --- 1c. npm --prefix com o script que o ambiente declara
+  const DECL = { ...OBS, comandosDeTeste: ['npm run types:check'] }
+  CASOS.push(
+    ['25/10 npm: script declarado com --prefix libera', bash(`npm run types:check --prefix ${P}/web`), 'liberar', DECL],
+    ['25/10 npm: script declarado com --prefix antes do run libera', bash(`npm --prefix ${P}/web run types:check`), 'liberar', DECL],
+    ['25/10 npm: script NÃO declarado com --prefix segue recusado', bash(`npm run build --prefix ${P}/web`), NEG_OBS, DECL],
+    ['25/10 npm: script declarado com cauda de shell recusa', bash(`npm run types:check --prefix ${P}/web && rm -rf x`), NEG_OBS, DECL],
+    ['25/10 npm: --prefix fora do chão recusa', bash('npm run types:check --prefix /etc/web'), 'esta fora de /home/jean', DECL],
+    // 2026-10-25: lint não é corredor comum (no Ctrle7Web é `eslint . --fix`, que reescreve arquivo)
+    ['25/10 npm: lint não declarado é recusado', bash(`npm run lint --prefix ${P}/web`), NEG_OBS, DECL],
+    ['25/10 npm: lint declarado como verificação libera', bash(`npm run lint --prefix ${P}/web`), 'liberar', { ...OBS, comandosDeTeste: ['npm run lint'] }]
+  )
+
+  // --- 2. metadados do .env e do config cacheado
+  CASOS.push(
+    ...liberar('25/10 .env metadados (observador)', OBS, [
+      'stat .env', 'ls -l .env', 'ls -la .env*', `stat ${P}/.env`, `ls -l ${P}/.env.production`, "stat -c '%a %U %s' .env", 'stat .env 2>&1',
+      'stat bootstrap/cache/config.php', 'ls -l bootstrap/cache/config.php', `ls -la ${P} | grep .env`, `ls -la ${P}/bootstrap/cache`, `cd ${P} && stat .env`
+    ]),
+    ...liberar('25/10 .env metadados (sessão que escreve)', {}, ['stat .env', 'ls -l .env', 'stat bootstrap/cache/config.php']),
+    ...barrar('25/10 .env conteúdo segue no piso', OBS, 'toca segredo', [
+      'cat .env', 'head -n1 .env', 'tail .env', 'grep DB_ .env', 'sed -n 1p .env', "awk '{print}' .env", 'diff .env .env.example', 'cp .env rascunho/x', 'file .env', 'wc -c .env',
+      'stat .env | xargs cat', 'ls -l > .env', 'ls -l .env > .env', 'ls -l .env; cat .env', 'bash -c "cat .env"', 'ls .env && source .env', 'ls -la | grep -r .env', 'ls -la | grep -f .env',
+      'grep -f .env x', 'ls -l .env | sh', 'cat < .env', 'cat .env.local', 'cat .env.production',
+      'cat bootstrap/cache/config.php', 'head bootstrap/cache/config.php', "php -r 'readfile(\".env\");'",
+      'ls -l ~/.ssh', 'stat ~/.ssh/id_rsa', 'ls -l server.pem', 'stat .credentials.json'
+    ]),
+    ...barrar('25/10 .env conteúdo segue no piso (sessão que escreve)', {}, 'toca segredo', ['cat .env', 'cp .env rascunho/x', 'stat .env | xargs cat']),
+    ['25/10 .env: Read do arquivo segue no piso', ['Read', { file_path: `${P}/.env` }], 'toca segredo', OBS],
+    ['25/10 .env: Edit do arquivo segue no piso', ['Edit', { file_path: `${P}/.env`, old_string: 'a', new_string: 'b' }], 'toca segredo'],
+    ['25/10 .env: .env.example continua livre', bash('cat .env.example'), 'liberar', OBS]
+  )
+
+  // --- 3. config por chave segura
+  const CONFIG_OK = ['ctrle.url', 'ctrle.api_url', 'ctrle.timeout_busca', 'versao.api']
+  CASOS.push(
+    ...CONFIG_OK.flatMap((k) => [
+      [`25/10 config:show ${k} (observador)`, bash(`php artisan config:show ${k}`), 'liberar', OBS],
+      [`25/10 config:show ${k} (ambiente)`, bash(`php artisan config:show ${k} 2>&1 | head -5`), 'liberar', AMB]
+    ]),
+    ['25/10 config:show do grupo inteiro recusa', bash('php artisan config:show ctrle'), 'imprime o grupo inteiro', OBS],
+    ['25/10 config:show app.key recusa', bash('php artisan config:show app.key'), 'chave de segredo', OBS],
+    ['25/10 config:show de senha de conexão recusa', bash('php artisan config:show database.connections.mysql.password'), 'chave de segredo', OBS],
+    ['25/10 config:show de galho com credencial recusa', bash('php artisan config:show database.connections.mysql'), 'so se le folha conhecida', OBS],
+    ['25/10 config:show seguro seguido de chave de segredo recusa', bash('php artisan config:show ctrle.url; php artisan config:show app.key'), 'chave de segredo', OBS]
+  )
+
+  // --- 4. git de leitura nos repositórios SÓ LEITURA (Core) e de escrita restrita (Ctrl-e)
+  const REIN = '/home/jean/projetos/rein'
+  const CORE = `${REIN}/Core`
+  const API = `${REIN}/Api`
+  const RO = { multiRepo: true, raizesSomenteLeitura: [CORE], cwd: API }
+  const ROCORE = { ...RO, cwd: CORE }
+  CASOS.push(
+    ...liberar('25/10 Core só leitura', RO, [
+      `git -C ${CORE} ls-tree HEAD`, `git -C ${CORE} branch --contains abc123`, `git -C ${CORE} branch --show-current`, `git -C ${CORE} log --oneline -5`,
+      `git -C ${CORE} show HEAD:app/x.php`, `git -C ${CORE} grep -n Pedido`, `git -C ${CORE} fetch`, `git -C ${CORE} fetch origin 6.6.0.1`, `git -C ${CORE} fetch origin 6.6.0.1 6.6.0.2`,
+      `git -C ${CORE} fetch origin 6.6.0.1 && git -C ${CORE} log -1 --oneline origin/6.6.0.1`
+    ]),
+    ...liberar('25/10 Core só leitura (sessão dentro do Core)', ROCORE, ['git fetch', 'git fetch origin 6.6.0.1', 'git ls-tree HEAD', 'git branch --show-current', 'git log -3']),
+    ...liberar('25/10 Core só leitura (sessão só leitura)', { ...RO, somenteLeitura: true }, [`git -C ${CORE} fetch origin 6.6.0.1`, `git -C ${CORE} ls-tree HEAD`]),
+    ...barrar('25/10 Core só leitura, o vizinho de escrita', RO, 'SO LEITURA', [
+      `git -C ${CORE} pull`, `git -C ${CORE} merge origin/6.6.0.1`, `git -C ${CORE} checkout 6.6.0.1`, `git -C ${CORE} reset --soft HEAD~1`, `git -C ${CORE} push origin x`,
+      `git -C ${CORE} branch -d x`, `git -C ${CORE} branch -m a b`, `git -C ${CORE} branch nova`, `git -C ${CORE} tag v1`, `git -C ${CORE} commit -m x`,
+      `git -C ${CORE} fetch origin a:b`, `git -C ${CORE} fetch origin +6.6.0.1`, `git -C ${CORE} fetch --upload-pack=x origin`, `git -C ${CORE} fetch ext::sh`, `git -C ${CORE} fetch https://x/y.git`,
+      `git -C ${CORE} fetch origin; git -C ${CORE} pull`, `git -C ${CORE} remote add x u`, `git -C ${CORE} remote set-url origin x`
+    ]),
+    ...barrar('25/10 Core só leitura (sessão dentro do Core), o vizinho de escrita', ROCORE, 'SO LEITURA', ['git pull', 'git checkout x', 'git merge x', 'git fetch origin a:b', 'git branch -D x', 'git tag nova']),
+    // fora dos repositórios só leitura, git fetch continua sem ser consulta
+    ['25/10 git fetch fora do repositório só leitura segue recusado numa sessão só de leitura', bash(`git -C ${API} fetch`), NEG_OBS, { ...RO, ...OBS }],
+    ['25/10 git fetch fora do repositório só leitura segue recusado no revisor', bash(`git -C ${API} fetch`), 'sessao e de REVISAO', { ...RO, ...REV }],
+    ['25/10 git fetch num repositório que escreve: a sessão que escreve segue livre', bash(`git -C ${API} fetch`), 'liberar', RO]
+  )
+  {
+    const ctrle = `${REIN}/Ctrle`
+    const naRaiz = { multiRepo: true, cwd: ctrle, escritaRestrita: [{ raiz: ctrle, nome: 'Ctrle', pastas: [`${ctrle}/api/v1`] }] }
+    CASOS.push(
+      ...liberar('25/10 Ctrl-e (escrita só em api/v1)', naRaiz, ['git fetch', 'git fetch origin 6.6.0.1', 'git ls-tree HEAD', 'git branch --contains abc123', 'git branch --show-current', 'git log -3 --oneline', 'git show HEAD --stat', 'git fetch origin 6.6.0.1 && git log -1 origin/6.6.0.1']),
+      ...barrar('25/10 Ctrl-e, o vizinho de escrita', naRaiz, 'so se escreve em api/v1/', [
+        'git pull', 'git checkout 6.6.0.1', 'git merge origin/6.6.0.1', 'git branch -d x', 'git tag nova', 'git fetch origin a:b', 'git fetch origin; git pull', 'git reset --soft origin/6.6.0.1'
+      ])
+    )
+  }
+}
+
+// ======================================================================================================
+// 2026-10-25 — a guarda de ADR da fase de documentação. Só é imutável a ADR que (a) tem nome de ADR em
+// docs/decisoes ou docs/.IA/decisoes, (b) existe no HEAD e (c) tem `Status: aceita` no HEAD. Aqui o git é o de
+// verdade: um repositório temporário com a ADR aceita, a proposta, a sem Status, a superada e as que ainda não estão
+// no HEAD (nova, em staging).
+// ======================================================================================================
+const ADR_TMP = mkdtempSync(join(tmpdir(), 'mikoshi-adr-'))
+// os casos rodam DEPOIS desta montagem (o laço lá embaixo), então a pasta só some quando o processo termina
+process.on('exit', () => rmSync(ADR_TMP, { recursive: true, force: true }))
+{
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=teste', '-c', 'user.email=teste@teste', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], { cwd, stdio: 'pipe' })
+  const aceita = (t) => `# ${t}\n\nStatus: aceita\n\n## Contexto\n\nUsamos A.\n`
+  const repo = `${ADR_TMP}/repo`.replace(/\\/g, '/')
+  const semGit = `${ADR_TMP}/sem-git`.replace(/\\/g, '/')
+  const vazio = `${ADR_TMP}/vazio`.replace(/\\/g, '/')
+  for (const d of [`${repo}/docs/decisoes`, `${repo}/docs/.IA/decisoes`, `${repo}/rascunho`, `${semGit}/docs/decisoes`, `${vazio}/docs/decisoes`]) mkdirSync(d, { recursive: true })
+  git(repo, 'init', '-q')
+  git(vazio, 'init', '-q')
+  const A = `${repo}/docs/decisoes/2026-01-01-aceita.md`
+  const B = `${repo}/docs/decisoes/2026-01-02-proposta.md`
+  const C = `${repo}/docs/decisoes/2026-01-03-sem-status.md`
+  const D = `${repo}/docs/decisoes/2026-01-04-superada.md`
+  const E = `${repo}/docs/decisoes/2026-01-05-nova.md`
+  const F = `${repo}/docs/decisoes/2026-01-06-em-staging.md`
+  const G = `${repo}/docs/.IA/decisoes/2026-01-07-aceita-na-ia.md`
+  const NAO_ADR = `${repo}/docs/decisoes/produto.md`
+  writeFileSync(A, aceita('A'))
+  writeFileSync(B, '# B\n\nStatus: proposta\n\n## Contexto\n\nUsamos B.\n')
+  writeFileSync(C, '# C\n\n## Contexto\n\nUsamos C.\n')
+  writeFileSync(D, '# D\n\nStatus: superada por 2026-01-01-aceita.md\n\n## Contexto\n\nUsamos D.\n')
+  writeFileSync(G, aceita('G'))
+  writeFileSync(NAO_ADR, '# Produto\n')
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-q', '-m', 'base')
+  // depois do commit: a ADR NOVA da própria atividade (nunca versionada) e uma só em staging
+  writeFileSync(E, aceita('E'))
+  writeFileSync(F, aceita('F'))
+  git(repo, 'add', F)
+  writeFileSync(`${repo}/rascunho/2026-01-01-aceita.md`, 'rascunho com o mesmo nome da ADR aceita\n')
+  writeFileSync(`${repo}/rascunho/2026-01-05-nova.md`, 'rascunho com o mesmo nome da ADR nova\n')
+  // fora de um repositório git: o git não responde, e a regra antiga (imutável) vale
+  const S1 = `${semGit}/docs/decisoes/2026-01-01-aceita.md`
+  writeFileSync(S1, aceita('S'))
+  // repositório sem nenhum commit: o arquivo é novo
+  const V1 = `${vazio}/docs/decisoes/2026-01-01-aceita.md`
+  writeFileSync(V1, aceita('V'))
+
+  const todas = [A, B, C, D, E, F, G, NAO_ADR, `${repo}/docs/notas/2026-01-01-fora-de-decisoes.md`]
+  const doc = { raiz: repo, cwd: repo, adrsExistentes: todas }
+  const edita = (arq, de = 'Usamos A.', para = 'Usamos B.') => ['Edit', { file_path: arq, old_string: de, new_string: para }]
+  const NEGA = 'nao se edita'
+
+  CASOS.push(
+    // (c) aceita no HEAD: imutável
+    ['25/10 ADR: aceita no HEAD, Edit do corpo recusa', edita(A), NEGA, doc],
+    ['25/10 ADR: aceita no HEAD, Write recusa', ['Write', { file_path: A, content: 'outra decisão' }], NEGA, doc],
+    ['25/10 ADR: aceita no HEAD na .IA, Edit do corpo recusa', edita(G), NEGA, doc],
+    ['25/10 ADR: aceita no HEAD, sed -i recusa', bash(`sed -i s/A/B/ ${A}`), NEGA, doc],
+    ['25/10 ADR: aceita no HEAD, só a linha Status: superada passa', edita(A, '# A\n\nStatus: aceita\n', '# A\n\nStatus: superada por 2026-02-01-outra.md\n'), 'copia', doc],
+    ['25/10 ADR: editar o Status da cópia em disco não des-aceita a ADR (o HEAD é que vale)', edita(A, 'Usamos A.', 'Usamos B.'), NEGA, doc],
+    // fora do imutável: edita-se livre
+    ['25/10 ADR: proposta no HEAD edita-se', edita(B, 'Usamos B.', 'Usamos B2.'), 'copia', doc],
+    ['25/10 ADR: sem linha Status no HEAD edita-se', edita(C, 'Usamos C.', 'Usamos C2.'), 'copia', doc],
+    ['25/10 ADR: superada no HEAD edita-se', edita(D, 'Usamos D.', 'Usamos D2.'), 'copia', doc],
+    ['25/10 ADR: arquivo novo (não está no HEAD), mesmo com Status: aceita, edita-se', edita(E, 'Usamos A.', 'Usamos E.'), 'copia', doc],
+    ['25/10 ADR: arquivo novo, Write por cima edita-se', ['Write', { file_path: E, content: 'texto novo' }], 'copia', doc],
+    ['25/10 ADR: arquivo só em staging (não está no HEAD) edita-se', edita(F, 'Usamos A.', 'Usamos F.'), 'copia', doc],
+    ['25/10 ADR: sed -i na ADR nova libera', bash(`sed -i s/A/E/ ${E}`), 'liberar', doc],
+    ['25/10 ADR: documento longo sem nome de ADR em decisoes/ edita-se', edita(NAO_ADR, '# Produto', '# Produto 2'), 'copia', doc],
+    ['25/10 ADR: arquivo com nome de ADR fora de docs/decisoes edita-se', edita(`${repo}/docs/notas/2026-01-01-fora-de-decisoes.md`, 'a', 'b'), 'copia', doc],
+    ['25/10 ADR: criar uma ADR nova edita-se', ['Write', { file_path: `${repo}/docs/decisoes/2026-02-01-outra.md`, content: 'nova' }], 'copia', doc],
+    ['25/10 ADR: repositório sem nenhum commit — o arquivo é novo, edita-se', edita(V1, 'Usamos A.', 'Usamos V.'), 'copia', { raiz: vazio, cwd: vazio, adrsExistentes: [V1] }],
+    // o git não responde: falha fechada (a regra antiga)
+    ['25/10 ADR: fora de um repositório git, o git não responde e a ADR continua imutável', edita(S1), NEGA, { raiz: semGit, cwd: semGit, adrsExistentes: [S1] }],
+    // glob e pasta alcançam as ADRs que não foram citadas pelo nome
+    ['25/10 ADR: sed -i num glob que casa a aceita recusa', bash('sed -i s/A/B/ docs/decisoes/*.md'), NEGA, doc],
+    ['25/10 ADR: sed -i num glob que só casa ADRs livres libera', bash('sed -i s/A/B/ docs/decisoes/2026-01-0[2-6]-*.md'), 'liberar', doc],
+    ['25/10 ADR: find na pasta com -exec sed -i recusa', bash("find docs/decisoes -name '*.md' -exec sed -i s/A/B/ {} +"), NEGA, doc],
+    ['25/10 ADR: perl -pi num glob que casa a aceita recusa', bash('perl -pi -e s/A/B/ docs/decisoes/*.md'), NEGA, doc],
+    ['25/10 ADR: truncar a aceita recusa', bash(`truncate -s 0 ${A}`), NEGA, doc],
+    ['25/10 ADR: tee na aceita recusa', bash(`echo x | tee ${A}`), NEGA, doc],
+    ['25/10 ADR: mkdir -p da pasta de decisões não mexe em texto nenhum', bash('mkdir -p docs/decisoes'), 'liberar', doc],
+    ['25/10 ADR: git add da aceita não muda o texto', bash(`git add ${A}`), 'liberar', doc],
+    // ler, copiar para fora, mover e apagar seguem como na migração; sobrescrever não
+    ['25/10 ADR: ler a aceita e jogar o resultado em outro arquivo libera', bash(`cat ${A} > rascunho/todas.md`), 'copia', doc],
+    ['25/10 ADR: cat da aceita é leitura', bash(`cat ${A}`), 'liberar', doc],
+    ['25/10 ADR: cp da aceita para fora libera', bash(`cp ${A} rascunho/copia.md`), 'liberar', doc],
+    ['25/10 ADR: git mv da aceita para a outra pasta libera', bash(`git mv ${A} docs/.IA/decisoes/2026-01-01-aceita.md`), 'copia', doc],
+    ['25/10 ADR: rm da aceita (migração) libera', bash(`rm ${A}`), 'copia', doc],
+    ['25/10 ADR: cp por cima da aceita recusa', bash(`cp rascunho/copia.md ${A}`), NEGA, doc],
+    ['25/10 ADR: cp para a PASTA onde já mora uma aceita com o mesmo nome recusa (sobrescreve)', bash('cp rascunho/2026-01-01-aceita.md docs/decisoes/'), NEGA, doc],
+    ['25/10 ADR: cp para a pasta onde o mesmo nome é uma ADR livre (nova) libera', bash('cp rascunho/2026-01-05-nova.md docs/decisoes/'), 'liberar', doc],
+    ['25/10 ADR: mv para a pasta com nome que não colide libera', bash(`mv ${E} docs/.IA/decisoes/`), 'copia', doc]
+  )
+
+  // o leitor injetado (teste puro, sem git): decide pelo conteúdo do HEAD que ele devolve
+  const FALSA = '/home/jean/projetos/x/docs/decisoes/2026-03-03-falsa.md'
+  const falsa = (lerNoHead) => ({ cwd: '/home/jean/projetos/x', adrsExistentes: [FALSA], lerNoHead })
+  CASOS.push(
+    ['25/10 ADR (leitor): Status: aceita no HEAD recusa', edita(FALSA), NEGA, falsa(() => '# F\n\nStatus: aceita\n')],
+    ['25/10 ADR (leitor): "Status: Aceita" com outra caixa e texto depois também é aceita', edita(FALSA), NEGA, falsa(() => '# F\nstatus:   Aceita (2026-03-03)\n')],
+    ['25/10 ADR (leitor): Status: proposta no HEAD edita-se', edita(FALSA), 'copia', falsa(() => '# F\n\nStatus: proposta\n')],
+    ['25/10 ADR (leitor): fora do HEAD (null) edita-se', edita(FALSA), 'copia', falsa(() => null)],
+    ['25/10 ADR (leitor): sem resposta (undefined) falha fechada', edita(FALSA), NEGA, falsa(() => undefined)],
+    ['25/10 ADR (leitor): só a primeira linha Status vale', edita(FALSA), 'copia', falsa(() => '# F\n\nStatus: proposta\n\nA outra decisão tinha Status: aceita\n')]
+  )
+}
 
 let falhou = 0
 for (const [rotulo, [ferramenta, entrada], esperado, ctxExtra] of CASOS) {

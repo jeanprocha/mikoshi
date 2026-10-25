@@ -133,8 +133,8 @@ review e merge.
 
 Ordem recomendada pelo impacto; os itens 9.6 a 9.9 dependem de decisão do Jean ou da infra da Rein.
 
-- [ ] 9.1 Revisor que executa: roda o comando de teste declarado, leitura composta e consulta o ambiente em leitura.
-- [ ] 9.2 Leituras sem falso positivo: `id`, `groups`, `umask`, `md5sum`, `php -l`, `git grep`/`ls-tree`/`tag`,
+- [x] 9.1 Revisor que executa: roda o comando de teste declarado, leitura composta e consulta o ambiente em leitura.
+- [x] 9.2 Leituras sem falso positivo: `id`, `groups`, `umask`, `md5sum`, `php -l`, `git grep`/`ls-tree`/`tag`,
       `find | xargs`, `npm run … --prefix`, metadados do `.env`, config por chave segura, git de leitura no Ctrle,
       guarda de ADR que separa arquivo versionado de arquivo novo.
 - [ ] 9.3 Ambiente de teste fiel: `.env.testing` sem segredo, contêineres órfãos limpos, saída de teste guardada,
