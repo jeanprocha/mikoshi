@@ -53,7 +53,7 @@ implantado nega `echo x > ~/mikoshi-web/a` e `HUSKY=0 git commit`, e libera `VIT
 
 ## Precisa de você
 
-### 1. Gravar o login de teste do Ctrl-e (2 minutos)
+### 1. Gravar o login de teste do Ctrl-e (feito pelo Jean em 25/10; conferido: chaves presentes, arquivo 600)
 
 Sem isso o `testar_na_tela` não entra no C7 de homologação. Entre na VPS (`ssh mikoshi`) e cole o bloco abaixo. Ele
 pede o usuário e a senha (a senha não aparece), faz backup do arquivo, troca só as duas chaves e no fim mostra `2`.
