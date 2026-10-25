@@ -78,14 +78,14 @@ review e merge.
 
 - [x] Responder com a sessão parada relança a Arquiteta com a resposta (mikoshi-web `38cfdc5`).
 - [x] Retomada escolhe o modelo pelo estado da atividade, no vigia e na web: Opus antes do ok do plano (`30f77da`, mikoshi-web `192f94f`).
-- [ ] Recado e cancelamento com botão.
+- [x] Recado e cancelamento com botão (mikoshi-web `2877706`).
 - [x] Botões da pergunta fixos no rodapé.
 - [ ] O cartão da SPEC lê o objetivo do SPEC.md.
-- [ ] Aviso quando a devolução repete a resposta anterior.
-- [ ] Botão para tirar um pedido da fila.
+- [x] Aviso quando a devolução repete a resposta anterior (mikoshi-web `2877706`).
+- [x] Botão para tirar um pedido da fila (mikoshi-web `2877706`).
 - [ ] "Ligar a VPN por N horas".
-- [ ] Onboarding: projeto pronto com o CLAUDE.md, e o texto do pedido atualizado.
-- [ ] Proteger `~/mikoshi-web` no piso do envelope.
+- [x] Onboarding: projeto pronto com o CLAUDE.md, e o texto do pedido atualizado (mikoshi-web `2877706`).
+- [x] Proteger `~/mikoshi-web` (e `~/mikoshi-ponte`) no piso do envelope: escrita negada a toda sessão de agente, leitura livre.
 
 ## Bloco 6: o que as atividades de 23/10 mostraram (fechado em 24/10)
 
@@ -145,7 +145,7 @@ Ordem recomendada pelo impacto; os itens 9.6 a 9.9 dependem de decisão do Jean 
       Playwright do Web); preview por fase sobre a árvore de trabalho.
 - [x] 9.6 Descoberta entre repositórios: lista de consumidores antes da SPEC em mudança de contrato; revisor lê os
       repositórios vizinhos.
-- [ ] 9.7 Publicação com um ok (plano de comandos), troca atômica e conferência depois do deploy; correções de fluxo
+- [x] 9.7 Publicação com um ok (plano de comandos), troca atômica e conferência depois do deploy; correções de fluxo
       (reabrir fase, emendar commit, simular a guarda).
 - [ ] 9.8 Acesso ao c5 sem derrubar a VPN do Jean (segundo acesso de VPN, usuário SSH de leitura, ou VPN sob demanda
       com aviso) — decisão do Jean (junta com o Bloco 8).

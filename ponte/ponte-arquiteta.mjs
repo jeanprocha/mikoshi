@@ -700,8 +700,13 @@ const FERRAMENTAS_DO_CICLO = [
   // 2026-10-25 (item 4 da reavaliação): a procura mecânica de consumidores nos repositórios vizinhos, antes da SPEC (src/main/consumidores.ts).
   // Grava no estado da atividade que rodou — por isso é do ciclo, e não uma das três de leitura pura.
   'procurar_consumidores',
+  // 2026-10-26 (item 5 da reavaliação): leitura que antecipa o envelope — o que ele decidiria sobre um comando ou caminho, por papel (src/main/arquiteta.ts, `simular_guarda`).
+  // Fica no ciclo e não entre as três de leitura pura: monta o contexto da atividade ativa e do ambiente, como as sessões de fase.
+  'simular_guarda',
   'revisar_mudanca',
   'marcar_fase',
+  // 2026-10-26 (item 5): volta uma fase `ok` para pendente, com motivo, em vez de abrir fase nova para corrigir a concluída.
+  'reabrir_fase',
   // G.25 §8 (R4b, mesma rodada): `consolidar` (git add nominal + commit, sem
   // executor — alavanca 3) e `registrar_evidencia` (grava
   // `<pasta>/evidencia-fase<N>.txt`, saída crua sem limite — alavanca 1) são
@@ -718,7 +723,11 @@ const FERRAMENTAS_DO_CICLO = [
   // própria ferramenta). Fica fora do modo consulta, que só lê.
   'executar_no_ambiente',
   // Mesmo dia: copiar uma pasta da VPS (um build) para o ambiente, também com ok por envio.
-  'enviar_ao_ambiente'
+  'enviar_ao_ambiente',
+  // 2026-10-26 (item 5 da reavaliação): a publicação inteira (envio, troca, conferência) num cartão e num ok só. Escrita: fora do modo consulta.
+  'publicar_no_ambiente',
+  // 2026-10-26 (item 5): troca só a mensagem do último commit ainda não publicado da branch da atividade.
+  'corrigir_commit'
 ]
 
 /**

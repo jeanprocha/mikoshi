@@ -250,6 +250,14 @@ export type Fase = {
    * para impedir. Ausente = fase entregue de verdade nesta atividade.
    */
   origem?: 'ja-existia'
+  /**
+   * Decisão do Jean (2026-10-26, item 5 da reavaliação): cada vez que `reabrir_fase` voltou esta fase de `ok` para
+   * pendente, com o motivo que a Arquiteta deu. Caso real: um achado novo mostrou que uma fase fechada estava errada, e
+   * como `marcar_fase` não desfaz um `ok`, a Arquiteta abria uma fase NOVA para corrigir a concluída — o plano crescia e
+   * a fase original continuava dizendo "passou". Cada reabertura soma uma `tentativa`, como a fase que falhou: o
+   * checklist mostra a tentativa nova, não esconde. Ausente = nunca foi reaberta.
+   */
+  reaberturas?: { em: string; motivo: string }[]
 }
 
 export type EstadoAtividade =
@@ -506,6 +514,14 @@ export type Atividade = {
    * review final nenhum nesta atividade.
    */
   primeiroReviewFinalEm?: string
+  /**
+   * Decisão do Jean (2026-10-26, item 5): uma fase foi REABERTA (`reabrir_fase`) depois de o review final já ter rodado,
+   * então o veredito dele vale para o código de antes da correção. Enquanto isto existir, `concluir_atividade` recusa
+   * (`impedimentoParaConcluir`); gravar um review final novo (`registrarReview('final')`) limpa. A concluir_atividade não
+   * confere o review por conta própria — a garantia de "o final vale para o código que vai ser mergeado" mora no
+   * método e no `achadosDoFinalAbertos`; esta marca é o que impede a reabertura de abrir um buraco nela.
+   */
+  reviewFinalInvalidado?: { em: string; fase: number; motivo: string }
   /**
    * G.27 §1 — quantos reviews FINAIS (reais em Opus OU síntese dos parciais)
    * já rodaram nesta atividade, incrementado em `registrarReview('final',
@@ -1536,6 +1552,8 @@ export class AtividadeService {
     // fase nasceu DEPOIS do primeiro final (fruto de achado de review).
     a.totalReviewsFinais = (a.totalReviewsFinais ?? 0) + 1
     if (!a.primeiroReviewFinalEm) a.primeiroReviewFinalEm = new Date().toISOString()
+    // Um final novo cobre o código de agora: a reabertura de fase deixa de segurar o `concluir_atividade` (item 5, 2026-10-26).
+    delete a.reviewFinalInvalidado
     this.salvar(a)
     return { ok: true, mensagem: `registrado em ${ARQUIVO_REVIEW} (review final)` }
   }
@@ -2706,7 +2724,7 @@ export class AtividadeService {
       }
       return {
         ok: false,
-        mensagem: `a fase ${numero} ("${fase.nome}") já está ok (marcada às ${fase.concluidaEm ?? '?'}) — não dá para marcar "falhou" depois de "ok" por aqui. Se um achado NOVO revelou um problema real nela, abra uma fase para corrigi-lo (acrescentar_fase); marcar_fase não desfaz um veredito já gravado.`
+        mensagem: `a fase ${numero} ("${fase.nome}") já está ok (marcada às ${fase.concluidaEm ?? '?'}) — não dá para marcar "falhou" depois de "ok" por aqui. Se um achado NOVO revelou um problema real nela, reabra-a com reabrir_fase (o motivo fica registrado e a tentativa soma) em vez de abrir uma fase nova para corrigi-la; marcar_fase não desfaz um veredito já gravado.`
       }
     }
     // G.25 §15 item 5 (rodada 4i, item b): `ja_existia: true` com
@@ -2788,6 +2806,64 @@ export class AtividadeService {
             ? 'fase concluída — todas as fases estão ok, pode seguir para o review'
             : 'fase concluída — siga para a próxima'
           : `fase marcada como falha — tentativa ${fase.tentativa} está pendente`
+    }
+  }
+
+  /**
+   * Decisão do Jean (2026-10-26, item 5 da reavaliação): volta uma fase concluída (`ok`) para pendente, com o motivo
+   * registrado. `marcarFase` não desfaz um `ok` de propósito (um veredito gravado não se apaga por engano), e sem esta
+   * saída a Arquiteta abria uma fase NOVA para corrigir a concluída — o plano crescia e a fase original seguia dizendo
+   * "passou". Aqui é a MESMA fase, com a tentativa somada (visível no checklist, como a que falhou) e o motivo no
+   * `historico.md` e no `PLAN.md`.
+   *
+   * Só com a atividade em execução, e só com nenhuma fase em curso (o executor escreve na mesma árvore). Se o review
+   * final já rodou, ele deixa de valer: `reviewFinalInvalidado` segura o `concluir_atividade` até um final novo.
+   */
+  reabrirFase(numero: number, motivo: string): { ok: boolean; mensagem: string; invalidouOFinal?: boolean; dependentes?: number[] } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'executando') {
+      return { ok: false, mensagem: `estado atual é "${a.estado}" — só se reabre fase com o plano aprovado e a atividade em execução` }
+    }
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return { ok: false, mensagem: `não existe a fase ${numero}` }
+    if (fase.estado !== 'ok') {
+      return {
+        ok: false,
+        mensagem: `a fase ${numero} ("${fase.nome}") está "${fase.estado}", não "ok" — só se reabre fase que já passou. ${fase.estado === 'em-curso' ? 'Ela ainda está em curso: feche-a com marcar_fase (ok ou falhou).' : 'Uma fase pendente já pode ser executada.'}`
+      }
+    }
+    const aberta = a.fases.find((f) => f.estado === 'em-curso')
+    if (aberta) {
+      return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") está em curso — feche-a (marcar_fase) antes de reabrir outra: as duas escreveriam na mesma árvore.` }
+    }
+    const porque = typeof motivo === 'string' ? motivo.trim().replace(/\s+/g, ' ') : ''
+    if (porque.length < 10) {
+      return { ok: false, mensagem: 'diga em "motivo" o que a fase deixou errado ou incompleto (pelo menos uma frase) — fica no histórico da atividade e no checklist.' }
+    }
+    const final = !!a.primeiroReviewFinalEm
+    fase.estado = 'pendente'
+    fase.tentativa += 1
+    delete fase.concluidaEm
+    // Se a fase nasceu "já existia", a correção que vem agora é trabalho feito nesta atividade.
+    delete fase.origem
+    fase.observacoesNaTentativa = 0
+    fase.reaberturas = [...(fase.reaberturas ?? []), { em: new Date().toISOString(), motivo: porque.slice(0, 400) }]
+    if (final) a.reviewFinalInvalidado = { em: new Date().toISOString(), fase: numero, motivo: porque.slice(0, 200) }
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n### Fase ${numero} · reaberta (${horaAgora()})\n\n**Motivo:** ${porque}\n\nVolta a pendente: tentativa ${fase.tentativa}.${final ? ' O review final já tinha rodado e deixa de valer: precisa rodar de novo antes de concluir.' : ''}\n`)
+    this.apendar(a, `\n### Fase ${numero} · reaberta (${horaAgora()})\n\nA fase estava ok e voltou a pendente (tentativa ${fase.tentativa}). Motivo: ${porque}\n`, ARQUIVO_PLANO)
+    const dependentes = a.fases.filter((f) => f.estado === 'ok' && (f.depende ?? []).includes(numero)).map((f) => f.numero)
+    return {
+      ok: true,
+      invalidouOFinal: final,
+      dependentes,
+      mensagem:
+        `fase ${numero} ("${fase.nome}") reaberta: pendente, tentativa ${fase.tentativa}. ` +
+        (final ? 'O review final que já tinha rodado deixa de valer — rode revisar_mudanca com tipo "final" de novo antes de concluir_atividade. ' : '') +
+        (dependentes.length ? `As fases ${dependentes.join(', ')} dependem dela e continuam ok: confira se o que mudou as atinge (reabra-as também se sim). ` : '') +
+        `Execute a fase de novo com executar_fase.`
     }
   }
 
@@ -3009,6 +3085,10 @@ export class AtividadeService {
     // — `f.estado === 'falhou'` — nunca casou com nada.
     const pendente = a.fases.find((f) => f.estado === 'pendente')
     if (pendente) return `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — conclua-a ou cancele a atividade se for abandonar`
+    // Decisão do Jean (2026-10-26, item 5): fase reaberta DEPOIS do review final — o veredito dele não viu a correção.
+    if (a.reviewFinalInvalidado) {
+      return `a fase ${a.reviewFinalInvalidado.fase} foi reaberta depois do review final (motivo: ${a.reviewFinalInvalidado.motivo}) — o veredito dele vale para o código de antes da correção. Rode revisar_mudanca com tipo "final" de novo antes de concluir.`
+    }
     // A terceira trava, ao lado da fase em curso e da fase pendente: resposta
     // em branco sobre a consolidação é o silêncio que esta etapa existe para
     // acabar. "Nada a commitar porque X" custa uma linha e é aceito.

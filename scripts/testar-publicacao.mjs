@@ -1,0 +1,702 @@
+#!/usr/bin/env node
+/**
+ * `npm run test:publicacao` — publicação com um ok e correções de fluxo (item 5 da reavaliação de 2026-10-25,
+ * docs/REAVALIACAO-CAPACIDADES.md §9 e linha 11).
+ *
+ * Seco: nenhum modelo, nenhum dólar, nenhum SSH de verdade. O servidor de homologação é um DUBLÊ de `ssh` (AMBIENTE_SSH_CMD,
+ * o mesmo caminho dos outros testes da ponte) e o site publicado é um servidor HTTP em 127.0.0.1; os repositórios git são
+ * TEMPORÁRIOS e reais. As ferramentas são as de verdade do `ponte/arquiteta.bundle.mjs` (gere antes com
+ * `npx esbuild src/main/arquiteta.ts --bundle --format=esm --platform=node --external:@anthropic-ai/claude-agent-sdk --external:zod --outfile=ponte/arquiteta.bundle.mjs`,
+ * senão mede o bundle velho), com o `perguntar` trocado por uma fila de respostas. O envelope contra o qual
+ * `simular_guarda` é comparado é o `ENVELOPE_BUNDLE` (padrão `ponte/envelope.bundle.mjs`).
+ *
+ * O que prova:
+ *  1. `publicar_no_ambiente` recusa ANTES de perguntar (nenhum cartão, nenhum SSH), com todos os problemas de uma vez.
+ *  2. O cartão: a lista numerada exata, a pasta, o porquê, as conferências e só dois botões; só "Executar o plano" roda
+ *     (texto livre, o "Executar" de comando avulso e "Não executar" não rodam nada).
+ *  3. Roda em ordem e PARA no primeiro passo que falha ("não rodou" nos seguintes), sem desfazer nada, com saída e duração.
+ *  4. As conferências (leitura no servidor e endereço http) rodam só com todos os passos ok e dizem se a publicação está provada.
+ *  5. O plano aprovado vale uma vez; plano, ok e resultado ficam em `provas/publicacao-*` da atividade.
+ *  6. `reabrir_fase`: estado, motivo, tentativa, histórico; invalida o review final e segura o `concluir_atividade`.
+ *  7. `corrigir_commit`, em repositórios git reais: troca só a mensagem (mesma árvore) e recusa nos casos perigosos.
+ *  8. `simular_guarda` bate com o envelope (`decidir`) nos casos conhecidos e não executa nada.
+ *  9. As descrições e a metodologia apontam para o caminho certo.
+ */
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
+
+let falhas = 0
+let total = 0
+function ok(nome, condicao, detalhe = '') {
+  total++
+  if (condicao) console.log(`  ✓ ${nome}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${nome}${detalhe ? `\n      ${String(detalhe).slice(0, 1200).replace(/\n/g, '\n      ')}` : ''}`)
+  }
+}
+
+const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
+if (!existsSync(BUNDLE)) {
+  console.error(`não achei ${BUNDLE} — gere com: npx esbuild src/main/arquiteta.ts --bundle --format=esm --platform=node --external:@anthropic-ai/claude-agent-sdk --external:zod --outfile=ponte/arquiteta.bundle.mjs`)
+  process.exit(1)
+}
+
+const raiz = mkdtempSync(join(tmpdir(), 'mikoshi-publicacao-'))
+
+// ------------------------------------------------------------------------------------------------ o servidor dublê
+// ANTES de qualquer ferramenta: `ponte/ambiente.mjs` lê estas variáveis uma vez só, na carga do módulo.
+const logDoSsh = join(raiz, 'ssh.log')
+writeFileSync(logDoSsh, '')
+const dubleSsh = join(raiz, 'ssh-duble.mjs')
+writeFileSync(
+  dubleSsh,
+  `
+  import { appendFileSync } from 'node:fs'
+  const script = process.argv[process.argv.length - 1] || ''
+  appendFileSync(process.env.FAKE_SSH_LOG, script + '\\n')
+  if (script.includes("tar -C '")) {
+    // envio: o tar chega pelo stdin; responde como o "find | wc -l" remoto
+    let n = 0
+    process.stdin.on('data', (d) => (n += d.length))
+    process.stdin.on('end', () => {
+      if (script.includes('JA_EXISTE')) { process.stderr.write('mkdir: cannot create directory: File exists\\n'); process.exit(1) }
+      process.stdout.write((n > 0 ? '2' : '0') + '\\n'); process.exit(0)
+    })
+  } else if (script.includes('FALHA')) {
+    process.stderr.write('falha simulada do servidor\\n'); process.exit(3)
+  } else if (script.includes('cat versao.txt')) {
+    process.stdout.write('6.6.0.1\\n'); process.exit(0)
+  } else {
+    process.stdout.write('feito: ' + script + '\\n'); process.exit(0)
+  }
+  `
+)
+process.env.AMBIENTE_SSH_CMD = dubleSsh
+process.env.FAKE_SSH_LOG = logDoSsh
+process.env.AMBIENTE_ACESSOS_DIR = join(raiz, 'acessos')
+process.env.AMBIENTE_PROJETOS_JSON = join(raiz, 'acessos', 'projetos.json')
+process.env.AMBIENTE_CONFERIR_LOCAL = '1'
+process.env.AMBIENTE_TIMEOUT_CONFERENCIA_MS = '1500'
+// A identidade do git para os commits que as ferramentas fazem (a `corrigir_commit` emenda pelo git de verdade).
+process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = 'Teste'
+process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = 't@t'
+const chamadasAoSsh = () => readFileSync(logDoSsh, 'utf8').split('\n').filter(Boolean)
+const limparLog = () => writeFileSync(logDoSsh, '')
+
+// O "site publicado": a raiz mostra a versão, /nao dá 404, /vai redireciona, /lento passa do tempo da conferência.
+const site = createServer((req, res) => {
+  if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html><title>Ctrl-e 6.6.0.1</title></html>'); return }
+  if (req.url === '/vai') { res.writeHead(301, { location: '/' }); res.end(); return }
+  if (req.url === '/lento') { setTimeout(() => { res.writeHead(200); res.end('tarde') }, 6000); return }
+  res.writeHead(404); res.end('não achei')
+})
+await new Promise((r) => site.listen(0, '127.0.0.1', r))
+const URL_DO_SITE = `http://127.0.0.1:${site.address().port}`
+
+const { criarFerramentasArquiteta } = await import(pathToFileURL(BUNDLE).href)
+
+// ------------------------------------------------------------------------------------------------ apoio
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Teste', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+const PRONTO = { escopo_de_teste: 'o que a fase mexe', teste_final: 'teste seco: nada a rodar de ponta a ponta', criterios_aceite: 'teste seco: nenhum resultado a cobrar' }
+const APROVAR = { resumo: 'fases de ambiente de teste seco', decisoes: 'nenhuma decisão: é teste seco' }
+
+const AMBIENTES = (extra = {}) =>
+  JSON.stringify({
+    homologacao: { host: 'h-hml', pasta: '/var/www/html/c7/web', branchBase: 'homolog', escrita: true, ...extra },
+    producao: { host: 'h-prod', pasta: '/var/www/html/c7/web', branchBase: 'master' }
+  })
+
+/**
+ * Um laboratório: HOME próprio (é a raiz do envelope), o projeto dentro dele, as ferramentas de verdade e um `perguntar` que
+ * anota cada pergunta. O cartão de publicação (a pergunta cujas opções têm "Executar…") responde pela fila `cartoes`; o resto
+ * (os gates de SPEC e plano) o Jean aprova.
+ */
+function laboratorio({ nome = 'rein', git: comGit = false, repositorios, ambientes = AMBIENTES() } = {}) {
+  const home = mkdtempSync(join(raiz, 'lab-'))
+  const proj = join(home, nome)
+  mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(proj, 'docs', '.IA', 'environment', 'ambientes.json'), ambientes)
+  // O que vai para o servidor: um "dist" e uma pasta com cara de segredo.
+  mkdirSync(join(proj, 'dist', 'assets'), { recursive: true })
+  writeFileSync(join(proj, 'dist', 'index.html'), '<html></html>')
+  writeFileSync(join(proj, 'dist', 'assets', 'index-abc.js'), 'console.log(1)')
+  mkdirSync(join(proj, 'comSegredo'), { recursive: true })
+  writeFileSync(join(proj, 'comSegredo', 'index.html'), 'x')
+  writeFileSync(join(proj, 'comSegredo', '.env.local'), 'X=1')
+  writeFileSync(join(home, 'ponte-trabalho.mjs'), "process.stdin.on('data', () => {}).on('end', () => console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'sem achados' })))\n")
+  const perguntas = []
+  const cartoes = []
+  const projeto = { apelido: nome, pasta: proj, ...(repositorios ? { repositorios: repositorios(proj) } : {}) }
+  const servidor = criarFerramentasArquiteta({
+    home,
+    base: home,
+    projeto,
+    contratoExecutor: '',
+    contratoRevisor: '',
+    emitir: () => {},
+    perguntar: async (p) => {
+      perguntas.push(p)
+      if (p.opcoes?.some((o) => /^Executar/.test(o.rotulo))) return cartoes.shift() ?? { texto: 'Não executar — Nada roda' }
+      return { texto: 'pode ir', aprovado: true }
+    },
+    avisar: () => {}
+  })
+  const bruto = comSpecAprovada(home, async (n, args = {}) => servidor.instance._registeredTools[n].handler(args, {}))
+  const chamar = async (n, args = {}) => (await bruto(n, args)).content[0].text
+  const chamarCru = async (n, args = {}) => {
+    const r = await bruto(n, args)
+    return { texto: r.content[0].text, erro: r.isError === true }
+  }
+  const pasta = () => join(home, 'atividades', readdirSync(join(home, 'atividades'))[0])
+  const arquivoDoEstado = () => join(pasta(), 'atividade.json')
+  const estado = () => JSON.parse(readFileSync(arquivoDoEstado(), 'utf8'))
+  const gravarEstado = (mudanca) => writeFileSync(arquivoDoEstado(), JSON.stringify({ ...estado(), ...mudanca }, null, 2))
+  const ferramenta = (n) => servidor.instance._registeredTools[n]
+  return { home, proj, perguntas, cartoes, chamar, chamarCru, pasta, estado, gravarEstado, ferramenta, historico: () => readFileSync(join(pasta(), 'historico.md'), 'utf8'), plano: () => readFileSync(join(pasta(), 'PLAN.md'), 'utf8') }
+}
+
+const DEUS_OK = 'Executar o plano — Roda exatamente estes passos, nesta ordem, uma vez, e depois as conferências.'
+const PASSOS_BONS = [
+  { tipo: 'enviar', origem: 'dist', destino: '/var/www/html/c7/web/6.6.0.novo' },
+  { tipo: 'comando', comando: 'mv 6.6.0 6.6.0.anterior' },
+  { tipo: 'comando', comando: 'mv 6.6.0.novo 6.6.0' }
+]
+const CONFERIR_BOM = [
+  { comando: 'cat versao.txt', esperado_texto: '6.6.0.1' },
+  { url: `${URL_DO_SITE}/`, esperado_texto: 'Ctrl-e', esperado_status: 200 }
+]
+const PORQUE = 'Publica a versão 6.6.0.1 do site em homologação, trocando a pasta no ar de uma vez.'
+
+try {
+  // ============================================================================================ 1
+  console.log('\n1) publicar_no_ambiente: a guarda recusa ANTES de perguntar, com tudo de uma vez')
+  {
+    const L = laboratorio()
+    const recusa = async (rotulo, args, trecho) => {
+      limparLog()
+      const antes = L.perguntas.length
+      const r = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM, ...args })
+      ok(`${rotulo}: recusa sem perguntar e sem tocar o servidor`, r.erro && r.texto.includes('recusado antes de perguntar') && L.perguntas.length === antes && chamadasAoSsh().length === 0, r.texto)
+      ok(`${rotulo}: diz qual e por quê`, trecho.every((t) => r.texto.includes(t)), r.texto)
+      return r.texto
+    }
+    await recusa('passo com ";"', { passos: [PASSOS_BONS[0], { tipo: 'comando', comando: 'mv a b; rm -rf c' }] }, ['passo 2', 'um passo por ok'])
+    await recusa('passo que toca segredo', { passos: [PASSOS_BONS[0], { tipo: 'comando', comando: 'cat .env' }] }, ['passo 2', 'segredo'])
+    await recusa('caminho fora da pasta do ambiente', { passos: [PASSOS_BONS[0], { tipo: 'comando', comando: 'mv 6.6.0 /etc/nginx/x' }] }, ['passo 2'])
+    await recusa('ambiente sem "escrita"', { ambiente: 'producao' }, ['não aceita escrita'])
+    await recusa('ambiente que não existe', { ambiente: 'homolog' }, ['não existe', 'homologacao'])
+    await recusa('envio de pasta com cara de segredo', { passos: [{ tipo: 'enviar', origem: 'comSegredo', destino: '/var/www/html/c7/web/x.novo' }, PASSOS_BONS[1]] }, ['passo 1', 'segredo'])
+    await recusa('envio para fora da pasta do ambiente', { passos: [{ tipo: 'enviar', origem: 'dist', destino: '/etc/nginx/site' }, PASSOS_BONS[1]] }, ['passo 1'])
+    await recusa('origem que não existe', { passos: [{ tipo: 'enviar', origem: 'nao-existe', destino: '/var/www/html/c7/web/x.novo' }, PASSOS_BONS[1]] }, ['passo 1'])
+    await recusa('dois envios para o mesmo destino', { passos: [PASSOS_BONS[0], PASSOS_BONS[0]] }, ['passo 2', 'passo 1 já cria'])
+    await recusa('um passo só', { passos: [PASSOS_BONS[1]] }, ['1 passo(s)', 'de 2 a 15'])
+    await recusa('mais de quinze passos', { passos: Array.from({ length: 16 }, (_, i) => ({ tipo: 'comando', comando: `touch a${i}` })) }, ['16 passo(s)'])
+    await recusa('passo com os dois formatos misturados', { passos: [{ tipo: 'comando', comando: 'touch a', destino: '/x' }, PASSOS_BONS[1]] }, ['passo 1', 'não leva origem nem destino'])
+    await recusa('envio sem destino', { passos: [{ tipo: 'enviar', origem: 'dist' }, PASSOS_BONS[1]] }, ['passo 1', 'origem'])
+    await recusa('mais de cinco conferências', { conferir: Array.from({ length: 6 }, () => ({ comando: 'cat versao.txt' })) }, ['6 conferências'])
+    await recusa('conferência por leitura que escreve', { conferir: [{ comando: 'rm versao.txt' }] }, ['conferência 1'])
+    await recusa('conferência por endereço sem o que esperar', { conferir: [{ url: `${URL_DO_SITE}/` }] }, ['conferência 1', 'esperado_texto'])
+    await recusa('conferência com os dois (comando e url)', { conferir: [{ comando: 'cat versao.txt', url: `${URL_DO_SITE}/`, esperado_texto: 'x' }] }, ['conferência 1', 'exatamente um'])
+    await recusa('conferência por endereço que não é http', { conferir: [{ url: 'ftp://exemplo.com/x', esperado_texto: 'x' }] }, ['conferência 1'])
+    delete process.env.AMBIENTE_CONFERIR_LOCAL
+    await recusa('conferência por endereço da própria máquina', { conferir: [{ url: 'http://127.0.0.1:9/x', esperado_status: 200 }] }, ['conferência 1', 'desta própria máquina'])
+    await recusa('conferência com usuário e senha no endereço', { conferir: [{ url: 'https://u:s@exemplo.com/', esperado_status: 200 }] }, ['conferência 1', 'usuário nem senha'])
+    process.env.AMBIENTE_CONFERIR_LOCAL = '1'
+    const varios = await recusa(
+      'três problemas juntos',
+      { passos: [{ tipo: 'comando', comando: 'cat .env' }, PASSOS_BONS[1], { tipo: 'comando', comando: 'touch a && touch b' }], conferir: [{ comando: 'rm x' }] },
+      ['passo 1', 'passo 3', 'conferência 1']
+    )
+    ok('os problemas vêm um por linha, para corrigir o plano numa volta só', (varios.match(/^- /gm) ?? []).length >= 3, varios)
+    ok('nada foi perguntado em nenhuma das recusas', L.perguntas.length === 0)
+  }
+
+  // ============================================================================================ 2
+  console.log('\n2) o cartão e o ok: só o botão "Executar o plano" roda')
+  {
+    const L = laboratorio()
+    limparLog()
+    const respostas = [
+      'pode ir',
+      'sim, executa',
+      'executar o plano',
+      'Executar — Roda exatamente este comando, uma vez, no servidor.',
+      'Executar o plano',
+      'Não executar — Nada roda; a Arquiteta segue sem este plano ou propõe outro.',
+      'Executar o planos — mais um'
+    ]
+    for (const texto of respostas) L.cartoes.push({ texto, aprovado: true })
+    const resultados = []
+    for (let i = 0; i < respostas.length; i++) {
+      limparLog()
+      const r = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+      resultados.push({ texto: respostas[i], r, ssh: chamadasAoSsh().length })
+    }
+    for (const { texto, r, ssh } of resultados) {
+      ok(`"${texto.slice(0, 40)}" não roda nada`, ssh === 0 && r.texto.includes('NÃO aprovou') && !r.erro, `${ssh} chamadas — ${r.texto.slice(0, 200)}`)
+    }
+    L.cartoes.push({ texto: DEUS_OK })
+    limparLog()
+    const aprovado = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    ok('o clique em "Executar o plano" roda', !aprovado.erro && aprovado.texto.includes('rodaram, com o ok do Jean') && chamadasAoSsh().length > 0, aprovado.texto.slice(0, 300))
+    L.cartoes.push({ texto: `${DEUS_OK}. pode seguir mesmo` })
+    const comComplemento = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    ok('o botão com o complemento do Jean também vale (a web emenda o texto depois do porquê)', !comComplemento.erro, comComplemento.texto.slice(0, 200))
+
+    const cartao = L.perguntas[0]
+    ok('o cartão é uma pergunta com exatamente dois botões, nesta ordem', cartao.tipo === 'pergunta' && JSON.stringify(cartao.opcoes.map((o) => o.rotulo)) === JSON.stringify(['Executar o plano', 'Não executar']), JSON.stringify(cartao.opcoes))
+    ok('o cartão traz a lista numerada exata, na ordem', cartao.texto.includes('1. ENVIAR a pasta `dist` desta VPS (2 arquivo(s)') && cartao.texto.includes('para `/var/www/html/c7/web/6.6.0.novo` no servidor') && cartao.texto.indexOf('2. `mv 6.6.0 6.6.0.anterior`') > cartao.texto.indexOf('1. ENVIAR') && cartao.texto.indexOf('3. `mv 6.6.0.novo 6.6.0`') > cartao.texto.indexOf('2. `mv'), cartao.texto)
+    ok('o cartão traz o ambiente, a pasta do ambiente e o porquê', cartao.texto.includes('"homologacao"') && cartao.texto.includes('/var/www/html/c7/web') && cartao.texto.includes(`Por quê: ${PORQUE}`), cartao.texto)
+    ok('o cartão traz as conferências (leitura e endereço, com o que esperar)', cartao.texto.includes('1. no servidor (só leitura): `cat versao.txt` — deve conter "6.6.0.1"') && cartao.texto.includes(`2. no site: ${URL_DO_SITE}/ — deve responder 200 e conter "Ctrl-e"`), cartao.texto)
+    ok('o cartão diz que só o botão roda, que para no primeiro erro e que repetir pede ok novo', cartao.texto.includes('Só o botão "Executar o plano"') && cartao.texto.includes('PARA ali') && cartao.texto.includes('repetir o plano pede um ok novo'), cartao.texto)
+    ok('a frase curta fala de 3 passos e do ambiente', /3 passos/.test(cartao.frase) && cartao.frase.includes('homologacao') && cartao.frase.length < 240, cartao.frase)
+    console.log(`\n--- o cartão como o Jean o vê ---\n${cartao.texto}\n[ ${cartao.opcoes.map((o) => o.rotulo).join(' ]  [ ')} ]\n---\n`)
+  }
+
+  // ============================================================================================ 3
+  console.log('\n3) roda em ordem, PARA no primeiro passo que falha e não desfaz nada')
+  {
+    const L = laboratorio()
+    L.cartoes.push({ texto: DEUS_OK })
+    limparLog()
+    const passos = [
+      { tipo: 'enviar', origem: 'dist', destino: '/var/www/html/c7/web/6.6.0.novo' },
+      { tipo: 'comando', comando: 'mv 6.6.0 6.6.0.anterior' },
+      { tipo: 'comando', comando: 'touch FALHA' },
+      { tipo: 'comando', comando: 'mv 6.6.0.novo 6.6.0' }
+    ]
+    const r = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos, conferir: CONFERIR_BOM })
+    const chamadas = chamadasAoSsh()
+    ok('o resultado é erro (a publicação não aconteceu)', r.erro, r.texto)
+    ok('o SSH recebeu os três primeiros passos, na ordem, e nada do quarto', chamadas.length === 3 && chamadas[0].includes("tar -C '/var/www/html/c7/web/6.6.0.novo'") && chamadas[1].endsWith("&& mv 6.6.0 6.6.0.anterior") && chamadas[2].endsWith('&& touch FALHA'), JSON.stringify(chamadas))
+    ok('diz onde parou e quantos rodaram', r.texto.includes('O plano PAROU no passo 3') && r.texto.includes('Rodaram 2 de 4') && r.texto.includes('1 não rodaram'), r.texto)
+    ok('por passo: rodou, rodou, FALHOU, NÃO RODOU', /1\. rodou \(\d+,\d s\)/.test(r.texto) && /2\. rodou \(/.test(r.texto) && /3\. FALHOU \(/.test(r.texto) && /4\. NÃO RODOU/.test(r.texto), r.texto)
+    ok('a saída do passo que falhou aparece', r.texto.includes('falha simulada do servidor'), r.texto)
+    ok('a saída do envio aparece (quantos arquivos chegaram)', r.texto.includes('enviados 2 arquivo(s)'), r.texto)
+    ok('diz o que ficou feito e o que não, e que nada foi desfeito sozinho', r.texto.includes('Nada foi desfeito sozinho') && r.texto.includes('Ficou FEITO no servidor: passo 1, passo 2') && r.texto.includes('Ficou por fazer: passo 3, passo 4'), r.texto)
+    ok('as conferências não rodam e a resposta diz que a publicação não está provada', r.texto.includes('As conferências NÃO rodaram porque um passo falhou') && !chamadas.some((c) => c.includes('cat versao.txt')), r.texto)
+    ok('o plano que já rodou não vale de novo (a resposta pede ok novo)', r.texto.includes('pede um ok novo'), r.texto)
+
+    // Falha logo no primeiro passo: todos os outros "não rodaram".
+    L.cartoes.push({ texto: DEUS_OK })
+    limparLog()
+    const primeiro = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [{ tipo: 'enviar', origem: 'dist', destino: '/var/www/html/c7/web/JA_EXISTE' }, PASSOS_BONS[1], PASSOS_BONS[2]] })
+    ok('falha no passo 1: os outros dois "NÃO RODOU" e o SSH só viu o envio', primeiro.erro && /1\. FALHOU/.test(primeiro.texto) && /2\. NÃO RODOU/.test(primeiro.texto) && /3\. NÃO RODOU/.test(primeiro.texto) && chamadasAoSsh().length === 1 && primeiro.texto.includes('File exists'), primeiro.texto)
+  }
+
+  // ============================================================================================ 4
+  console.log('\n4) as conferências depois da publicação')
+  {
+    const L = laboratorio()
+    const publicar = async (conferir, cartao = DEUS_OK) => {
+      L.cartoes.push({ texto: cartao })
+      limparLog()
+      const r = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir })
+      return { ...r, chamadas: chamadasAoSsh() }
+    }
+    const boa = await publicar(CONFERIR_BOM)
+    ok('todos os passos e as duas conferências passam: provada, e não é erro', !boa.erro && boa.texto.includes('Todas as conferências passaram: a publicação está provada'), boa.texto)
+    ok('a conferência por leitura rodou DEPOIS dos três passos, na pasta do ambiente', boa.chamadas.length === 4 && boa.chamadas[3] === "cd '/var/www/html/c7/web' && cat versao.txt", JSON.stringify(boa.chamadas))
+    ok('o resultado de cada conferência vem com o que viu (6.6.0.1 e HTTP 200 com o texto)', boa.texto.includes('6.6.0.1') && boa.texto.includes('HTTP 200 (esperado 200) — confere') && boa.texto.includes('texto "Ctrl-e": encontrado'), boa.texto)
+
+    const textoErrado = await publicar([{ comando: 'cat versao.txt', esperado_texto: '6.7.0' }])
+    ok('conferência cujo texto não bate: os passos rodaram, a publicação NÃO está provada e é erro', textoErrado.erro && textoErrado.texto.includes('MAS alguma conferência FALHOU') && textoErrado.texto.includes('texto "6.7.0": NÃO encontrado'), textoErrado.texto)
+    const statusErrado = await publicar([{ url: `${URL_DO_SITE}/nao`, esperado_status: 200 }])
+    ok('endereço que dá 404 onde se esperava 200: falha, com o começo da resposta', statusErrado.erro && statusErrado.texto.includes('HTTP 404 (esperado 200) — NÃO confere') && statusErrado.texto.includes('começo da resposta: não achei'), statusErrado.texto)
+    const semStatus = await publicar([{ url: `${URL_DO_SITE}/nao`, esperado_texto: 'Ctrl-e' }])
+    ok('sem esperado_status vale só 2xx: o 404 falha mesmo sem texto a comparar', semStatus.erro && semStatus.texto.includes('(esperado 2xx) — NÃO confere'), semStatus.texto)
+    const redirecionamento = await publicar([{ url: `${URL_DO_SITE}/vai`, esperado_status: 301 }])
+    ok('o redirecionamento não é seguido: quem espera 301 recebe 301', !redirecionamento.erro && redirecionamento.texto.includes('HTTP 301 (esperado 301) — confere'), redirecionamento.texto)
+    const lento = await publicar([{ url: `${URL_DO_SITE}/lento`, esperado_status: 200 }])
+    ok('endereço que não responde no prazo: falha dizendo o prazo, sem pendurar', lento.erro && lento.texto.includes('não respondeu em 1500ms'), lento.texto)
+    const leituraFalha = await publicar([{ comando: 'cat FALHA.txt' }])
+    ok('conferência por leitura que sai com erro: falha', leituraFalha.erro && leituraFalha.texto.includes('falha simulada do servidor'), leituraFalha.texto)
+    const semConferir = await publicar(undefined)
+    ok('sem conferir: roda, mas a resposta avisa que nada prova a publicação', !semConferir.erro && semConferir.texto.includes('Nenhuma conferência foi declarada'), semConferir.texto)
+  }
+
+  // ============================================================================================ 5
+  console.log('\n5) o plano vale uma vez, e a prova fica na pasta da atividade')
+  {
+    const L = laboratorio()
+    await L.chamar('iniciar_atividade', { tipo: 'verificacao', porte: 'pequeno', titulo: 'Publicar o site', objetivo: 'publicar a versão 6.6.0.1 em homologação' })
+    L.cartoes.push({ texto: DEUS_OK }, { texto: 'Não executar — Nada roda; a Arquiteta segue sem este plano ou propõe outro. Ainda não: o Marcelo está testando.' })
+    limparLog()
+    const primeira = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    const aposAprovado = chamadasAoSsh().length
+    const segunda = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    ok('repetir o MESMO plano pergunta de novo (o ok da primeira não vale para a segunda)', L.perguntas.filter((p) => p.opcoes?.some((o) => o.rotulo === 'Executar o plano')).length === 2, `${L.perguntas.length} perguntas`)
+    ok('a segunda, recusada pelo Jean, não rodou nada', segunda.texto.includes('NÃO aprovou') && chamadasAoSsh().length === aposAprovado, segunda.texto)
+
+    const provas = join(L.pasta(), 'provas')
+    const pastas = existsSync(provas) ? readdirSync(provas).filter((n) => n.startsWith('publicacao-')) : []
+    ok('duas pastas de prova (uma por plano, mesmo o recusado)', pastas.length === 2, JSON.stringify(pastas))
+    const textos = pastas.map((n) => readFileSync(join(provas, n, 'publicacao.md'), 'utf8'))
+    const doAprovado = textos.find((t) => t.includes('Aprovado: o plano rodou'))
+    const doRecusado = textos.find((t) => t.includes('NÃO aprovado: nada rodou'))
+    ok('a prova do aprovado guarda o plano exato, a resposta literal do Jean e o resultado de cada passo e conferência', !!doAprovado && doAprovado.includes('3. `mv 6.6.0.novo 6.6.0`') && doAprovado.includes(DEUS_OK) && doAprovado.includes('### 1. rodou') && doAprovado.includes('### 3. rodou') && doAprovado.includes('## Conferências') && doAprovado.includes('HTTP 200'), doAprovado)
+    ok('a prova do recusado guarda o plano e o que o Jean disse', !!doRecusado && doRecusado.includes('o Marcelo está testando') && !doRecusado.includes('## Resultado'), doRecusado)
+    ok('a resposta diz onde a prova ficou', primeira.texto.includes('publicacao.md') && primeira.texto.includes('provas'), primeira.texto)
+  }
+
+  // ============================================================================================ 6
+  console.log('\n6) reabrir_fase: a mesma fase volta, com o motivo; o review final deixa de valer')
+  {
+    const L = laboratorio()
+    const fase = (nome, depende = []) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'nada a testar, é teste seco', depende, tipo: 'ambiente' })
+    const semAtividade = await L.chamar('reabrir_fase', { numero: 1, motivo: 'a fase deixou o site sem a versão nova' })
+    ok('sem atividade: recusa', semAtividade.includes('sem atividade ativa'), semAtividade)
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Reabrir', objetivo: 'provar a reabertura de fase' })
+    await L.chamar('definir_fases', { fases: [fase('primeira'), fase('segunda', [1]), fase('terceira', [1, 2])], ...PRONTO })
+    const antesDoPlano = await L.chamar('reabrir_fase', { numero: 1, motivo: 'a fase deixou o site sem a versão nova' })
+    ok('antes do plano aprovado: recusa (a atividade não está em execução)', antesDoPlano.includes('só se reabre fase com o plano aprovado'), antesDoPlano)
+    await L.chamar('aprovar_plano', APROVAR)
+    // Uma fase de ambiente se cumpre com a prova do Jean: pergunta, resposta, e só então o veredito (a observação conta).
+    let rodada = 0
+    const PERGUNTAS_DO_JEAN = ['A tela inicial do site mostra a versão nova no rodapé?', 'O botão de entrar abre o formulário sem erro de console?', 'Depois de sair e voltar, a sessão continua aberta?', 'O relatório de OS lista os clientes na ordem certa?', 'A busca por cliente devolve o endereço completo?', 'Os totais do painel batem com a planilha do Marcelo?', 'O cadastro de equipamento salva e reaparece na lista?']
+    const fecharFase = async (n, executar = true) => {
+      if (executar) await L.chamar('executar_fase', { numero: n })
+      // Perguntas bem diferentes entre si: a Arquiteta recusa a dúvida repetida (mesmas primeiras palavras, ou 70% das palavras iguais).
+      await L.chamar('perguntar_ao_jean', { pergunta: PERGUNTAS_DO_JEAN[rodada++] ?? `Pergunta avulsa ${rodada}`, fraseParaOJean: 'Bate com o esperado?' })
+      const veredito = await L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `a fase ${n} bateu com o que o Jean viu (rodada ${rodada})`, achados: 'nada' })
+      ok(`(apoio) a fase ${n} fechou ok`, veredito.includes('fase concluída'), veredito)
+    }
+    await L.chamar('executar_fase', { numero: 1 })
+    const emCurso = await L.chamar('reabrir_fase', { numero: 1, motivo: 'a fase deixou o site sem a versão nova' })
+    ok('fase em curso: recusa e manda fechar com marcar_fase', emCurso.includes('está "em-curso"') && emCurso.includes('marcar_fase'), emCurso)
+    await fecharFase(1, false)
+    const pendente = await L.chamar('reabrir_fase', { numero: 2, motivo: 'a fase deixou o site sem a versão nova' })
+    ok('fase que não está ok (pendente): recusa', pendente.includes('está "pendente", não "ok"'), pendente)
+    const inexistente = await L.chamar('reabrir_fase', { numero: 9, motivo: 'a fase deixou o site sem a versão nova' })
+    ok('fase que não existe: recusa', inexistente.includes('não existe a fase 9'), inexistente)
+    const semMotivo = await L.chamar('reabrir_fase', { numero: 1, motivo: '   curto ' })
+    ok('motivo curto demais: recusa e diz o que falta', semMotivo.includes('"motivo"') && L.estado().fases[0].estado === 'ok', semMotivo)
+    await fecharFase(2)
+
+    const r = await L.chamarCru('reabrir_fase', { numero: 1, motivo: 'o review da fase 2 mostrou que a fase 1 gravou a versão no arquivo errado' })
+    const f1 = L.estado().fases[0]
+    ok('reabrir: ok, e a resposta cita a fase, a tentativa e o executar_fase', !r.erro && r.texto.includes('reaberta: pendente, tentativa 2') && r.texto.includes('executar_fase'), r.texto)
+    ok('no estado: pendente, tentativa somada, sem a hora de conclusão', f1.estado === 'pendente' && f1.tentativa === 2 && f1.concluidaEm === undefined, JSON.stringify(f1))
+    ok('no estado: o motivo registrado na fase', f1.reaberturas?.length === 1 && f1.reaberturas[0].motivo.includes('arquivo errado'), JSON.stringify(f1.reaberturas))
+    ok('o historico.md e o PLAN.md contam a reabertura e o motivo', L.historico().includes('Fase 1 · reaberta') && L.historico().includes('arquivo errado') && L.plano().includes('Fase 1 · reaberta') && L.plano().includes('arquivo errado'))
+    ok('a resposta lista as fases que dependem dela e continuam ok', r.texto.includes('As fases 2 dependem dela'), r.texto)
+    ok('sem review final ainda: nada foi invalidado', L.estado().reviewFinalInvalidado === undefined)
+    const executarDeNovo = await L.chamar('executar_fase', { numero: 1 })
+    ok('a fase reaberta pode ser executada de novo (como a que falhou)', !executarDeNovo.toLowerCase().includes('já está concluída') && L.estado().fases[0].estado === 'em-curso', executarDeNovo.slice(0, 200))
+    const outraEmCurso = await L.chamar('reabrir_fase', { numero: 2, motivo: 'a fase 2 depende da 1 que acabou de mudar' })
+    ok('com outra fase em curso: recusa (as duas escreveriam na mesma árvore)', outraEmCurso.includes('em curso') && outraEmCurso.includes('antes de reabrir outra'), outraEmCurso)
+    await fecharFase(1, false)
+    await fecharFase(3)
+
+    // O review final roda de verdade (sessão falsa); depois uma fase é reaberta.
+    const final = await L.chamar('revisar_mudanca', { foco: 'a atividade inteira', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
+    ok('o review final rodou e foi registrado', L.estado().primeiroReviewFinalEm !== undefined && /review final/i.test(final), final.slice(0, 300))
+    const r2 = await L.chamarCru('reabrir_fase', { numero: 3, motivo: 'o Jean testou no app e a terceira fase não gravou nada' })
+    ok('reabrir depois do final: avisa que o final deixou de valer', !r2.erro && r2.texto.includes('review final que já tinha rodado deixa de valer'), r2.texto)
+    ok('no estado: o review final fica invalidado, com a fase e o motivo', L.estado().reviewFinalInvalidado?.fase === 3 && L.estado().reviewFinalInvalidado.motivo.includes('não gravou nada'), JSON.stringify(L.estado().reviewFinalInvalidado))
+    await fecharFase(3)
+    const concluirArgs = { resultado: 'as três fases fecharam e o site publicou', consolidacao: 'nada a commitar: teste seco sem repositório', nao_confirmado: 'nada', fraseParaOJean: 'Terminei a atividade de teste.' }
+    const barrado = await L.chamarCru('concluir_atividade', concluirArgs)
+    ok('com todas as fases ok de novo, concluir_atividade AINDA recusa: o final não viu a correção', barrado.erro && barrado.texto.includes('foi reaberta depois do review final') && barrado.texto.includes('revisar_mudanca'), barrado.texto)
+    ok('a atividade segue aberta', L.estado().estado === 'executando')
+    const segundoFinal = await L.chamar('revisar_mudanca', { foco: 'a atividade inteira, depois da correção da fase 3', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
+    ok('o segundo review final roda (a regra "não há segundo final" não prende uma reabertura)', !segundoFinal.includes('não há segundo final') && L.estado().totalReviewsFinais === 2, segundoFinal.slice(0, 300))
+    ok('o final novo limpa a invalidação', L.estado().reviewFinalInvalidado === undefined)
+    const liberado = await L.chamarCru('concluir_atividade', concluirArgs)
+    ok('e então concluir_atividade passa: a atividade vai para o backlog', !liberado.erro && /concluída/.test(liberado.texto) && existsSync(join(L.home, 'backlog')) && readdirSync(join(L.home, 'backlog')).length === 1, liberado.texto.slice(0, 400))
+  }
+
+  // ============================================================================================ 7
+  console.log('\n7) corrigir_commit: troca só a mensagem, e só onde é seguro')
+  {
+    /** Projeto git com remoto de verdade: `homolog` publicada, e `feat/x` com UM commit de mensagem errada, ainda local. */
+    const montarGit = () => {
+      const L = laboratorio({ git: true })
+      const remoto = join(L.home, 'remoto.git')
+      git(L.home, 'init', '-q', '--bare', '-b', 'homolog', remoto)
+      git(L.proj, 'init', '-q', '-b', 'homolog')
+      writeFileSync(join(L.proj, '.gitignore'), 'docs/.IA/environment/\nhook-saida.txt\n')
+      writeFileSync(join(L.proj, 'a.txt'), 'um\n')
+      git(L.proj, 'add', '.')
+      git(L.proj, 'commit', '-q', '-m', 'base')
+      git(L.proj, 'remote', 'add', 'origin', remoto)
+      git(L.proj, 'push', '-q', 'origin', 'homolog')
+      git(L.proj, 'checkout', '-q', '-b', 'feat/x')
+      writeFileSync(join(L.proj, 'b.txt'), 'dois\n')
+      git(L.proj, 'add', 'b.txt')
+      git(L.proj, 'commit', '-q', '-m', 'fix(test): mensagem ERRADA')
+      return L
+    }
+    const L = montarGit()
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Emendar', objetivo: 'provar a emenda da mensagem', ambiente: 'homologacao' })
+    L.gravarEstado({ branch: 'feat/x' })
+    const cabeca = () => git(L.proj, 'rev-parse', 'HEAD')
+    const arvore = () => git(L.proj, 'rev-parse', 'HEAD^{tree}')
+    const mensagemAtual = () => git(L.proj, 'log', '-1', '--format=%B')
+    const cabecaDe = (branch) => git(L.proj, 'rev-parse', branch)
+
+    const antes = cabeca()
+    const arvoreAntes = arvore()
+    const autorAntes = git(L.proj, 'log', '-1', '--format=%an <%ae> %aI')
+
+    // recusas que não mudam nada
+    writeFileSync(join(L.proj, 'a.txt'), 'um mudado\n')
+    git(L.proj, 'add', 'a.txt')
+    const noIndex = await L.chamarCru('corrigir_commit', { mensagem: 'fix(test): mensagem certa' })
+    ok('algo no index: recusa dizendo o que está lá', noIndex.erro && noIndex.texto.includes('há coisa no index (a.txt)') && cabeca() === antes && mensagemAtual().includes('ERRADA'), noIndex.texto)
+    git(L.proj, 'reset', '-q')
+    writeFileSync(join(L.proj, 'a.txt'), 'um\n')
+
+    git(L.proj, 'checkout', '-q', 'homolog')
+    const baseAntes = cabecaDe('homolog')
+    const naBase = await L.chamarCru('corrigir_commit', { mensagem: 'fix: certa' })
+    ok('estando na base do ambiente: recusa, protegida, e nenhuma branch muda', naBase.erro && naBase.texto.includes('protegida') && cabecaDe('homolog') === baseAntes && cabecaDe('feat/x') === antes, naBase.texto)
+    git(L.proj, 'checkout', '-q', '-b', 'develop')
+    ok('em develop: recusa, protegida', (await L.chamarCru('corrigir_commit', { mensagem: 'fix: certa' })).texto.includes('protegida'))
+    git(L.proj, 'checkout', '-q', '-b', 'feat/outra', 'feat/x')
+    const outraBranch = await L.chamarCru('corrigir_commit', { mensagem: 'fix: certa' })
+    ok('estando em outra branch que não a da atividade: recusa', outraBranch.erro && outraBranch.texto.includes('a da atividade é "feat/x"'), outraBranch.texto)
+    git(L.proj, 'checkout', '-q', 'feat/x')
+
+    // o último commit não é desta atividade: a branch da atividade está na base, sem commit à frente
+    git(L.proj, 'branch', 'feat/vazia', 'homolog')
+    L.gravarEstado({ branch: 'feat/vazia' })
+    git(L.proj, 'checkout', '-q', 'feat/vazia')
+    const naoEDela = await L.chamarCru('corrigir_commit', { mensagem: 'fix: certa' })
+    ok('último commit já está na base (não é desta atividade): recusa', naoEDela.erro && naoEDela.texto.includes('não é desta atividade') && git(L.proj, 'log', '-1', '--format=%s') === 'base', naoEDela.texto)
+    git(L.proj, 'checkout', '-q', 'feat/x')
+    L.gravarEstado({ branch: 'feat/x' })
+
+    // merge
+    git(L.proj, 'checkout', '-q', '-b', 'feat/m', 'homolog')
+    writeFileSync(join(L.proj, 'm.txt'), 'm\n')
+    git(L.proj, 'add', 'm.txt')
+    git(L.proj, 'commit', '-q', '-m', 'm')
+    git(L.proj, 'checkout', '-q', 'feat/x')
+    git(L.proj, 'checkout', '-q', '-b', 'feat/com-merge', 'feat/x')
+    git(L.proj, 'merge', '-q', '--no-ff', '-m', 'merge ERRADO', 'feat/m')
+    L.gravarEstado({ branch: 'feat/com-merge' })
+    const mergeAntes = cabeca()
+    const doMerge = await L.chamarCru('corrigir_commit', { mensagem: 'merge: certo' })
+    ok('último commit é um merge: recusa', doMerge.erro && doMerge.texto.includes('é um merge') && cabeca() === mergeAntes, doMerge.texto)
+    git(L.proj, 'checkout', '-q', 'feat/x')
+    L.gravarEstado({ branch: 'feat/x' })
+
+    L.gravarEstado({ branch: undefined })
+    const sem =await L.chamarCru('corrigir_commit', { mensagem: 'fix: certa' })
+    ok('atividade sem branch registrada: recusa', sem.erro && sem.texto.includes('não tem branch criada'), sem.texto)
+    L.gravarEstado({ branch: 'feat/x' })
+
+    // hook de commit: roda (nunca --no-verify) e, se mexer no conteúdo, a emenda é desfeita
+    const hook = join(L.proj, '.git', 'hooks', 'pre-commit')
+    writeFileSync(hook, '#!/bin/sh\necho rodou >> "$(git rev-parse --git-dir)/hook-rodou"\nif [ -f .acrescenta-no-hook ]; then echo extra > hook-extra.txt; git add hook-extra.txt; fi\nexit 0\n')
+    chmodSync(hook, 0o755)
+    writeFileSync(join(L.proj, '.git', 'info', 'exclude'), '.acrescenta-no-hook\n')
+    writeFileSync(join(L.proj, '.acrescenta-no-hook'), '1\n')
+    const comHookRuim = await L.chamarCru('corrigir_commit', { mensagem: 'fix(test): mensagem certa' })
+    ok('um hook que acrescenta arquivo à emenda: a emenda é desfeita, com o porquê', comHookRuim.erro && comHookRuim.texto.includes('mudou o CONTEÚDO') && cabeca() === antes && arvore() === arvoreAntes && mensagemAtual().includes('ERRADA'), `${comHookRuim.texto}\n${cabeca()} vs ${antes}`)
+    ok('depois de desfeita, o index não guarda o arquivo do hook', git(L.proj, 'diff', '--cached', '--name-only') === '')
+    rmSync(join(L.proj, '.acrescenta-no-hook'))
+    rmSync(join(L.proj, 'hook-extra.txt'), { force: true })
+
+    // o caso feliz — com uma mudança só no working tree (não no index), que a emenda não leva
+    writeFileSync(join(L.proj, 'a.txt'), 'um, mexido depois\n')
+    const feliz = await L.chamarCru('corrigir_commit', { mensagem: 'fix(test): mensagem certa\n\nCom corpo, em duas linhas.\n' })
+    ok('mensagem trocada: ok, com o antes e o depois', !feliz.erro && feliz.texto.includes('Antes: fix(test): mensagem ERRADA') && feliz.texto.includes('Agora: fix(test): mensagem certa') && feliz.texto.includes('só a mensagem mudou'), feliz.texto)
+    ok('o HEAD mudou de hash e agora tem a mensagem nova inteira (com corpo)', cabeca() !== antes && mensagemAtual().startsWith('fix(test): mensagem certa') && mensagemAtual().includes('Com corpo, em duas linhas.'), mensagemAtual())
+    ok('a árvore do commit é IDÊNTICA (git rev-parse HEAD^{tree})', arvore() === arvoreAntes, `${arvore()} vs ${arvoreAntes}`)
+    ok('o autor é o mesmo e continua um commit só à frente da base', git(L.proj, 'log', '-1', '--format=%an <%ae> %aI') === autorAntes && git(L.proj, 'rev-list', '--count', 'homolog..HEAD') === '1')
+    ok('a mudança só no working tree não entrou na emenda e não se perdeu', readFileSync(join(L.proj, 'a.txt'), 'utf8') === 'um, mexido depois\n' && git(L.proj, 'show', '--name-only', '--format=', 'HEAD') === 'b.txt', git(L.proj, 'show', '--name-only', '--format=', 'HEAD'))
+    ok('o hook de commit RODOU na emenda (nunca --no-verify)', existsSync(join(L.proj, '.git', 'hook-rodou')))
+    writeFileSync(join(L.proj, 'a.txt'), 'um\n')
+    rmSync(hook)
+
+    // publicado: o commit sai (push) e a emenda passa a ser recusada — pelos três olhares
+    const emendado = cabeca()
+    git(L.proj, 'push', '-q', '-u', 'origin', 'feat/x')
+    const publicado = await L.chamarCru('corrigir_commit', { mensagem: 'fix: outra vez' })
+    ok('commit já publicado (branch remota o contém): recusa', publicado.erro && publicado.texto.includes('já foi publicado') && publicado.texto.includes('origin/feat/x') && cabeca() === emendado, publicado.texto)
+    git(L.proj, 'update-ref', '-d', 'refs/remotes/origin/feat/x')
+    const rastroApagado = await L.chamarCru('corrigir_commit', { mensagem: 'fix: outra vez' })
+    ok('mesmo sem o rastro local da branch remota, o upstream/origin ainda denunciam o publicado', rastroApagado.erro && /upstream|origin já tem/.test(rastroApagado.texto) && cabeca() === emendado, rastroApagado.texto)
+    git(L.proj, 'branch', '--unset-upstream')
+    const soNoOrigin = await L.chamarCru('corrigir_commit', { mensagem: 'fix: outra vez' })
+    ok('sem rastro nem upstream, só o que o origin diz agora: recusa', soNoOrigin.erro && soNoOrigin.texto.includes('o origin já tem este commit') && cabeca() === emendado, soNoOrigin.texto)
+
+    // cabeça nova, local, depois do publicado: a emenda volta a valer só para ela
+    writeFileSync(join(L.proj, 'c.txt'), 'tres\n')
+    git(L.proj, 'add', 'c.txt')
+    git(L.proj, 'commit', '-q', '-m', 'outro commit local')
+    const novoLocal = await L.chamarCru('corrigir_commit', { mensagem: 'feat: terceiro, com a mensagem certa' })
+    ok('um commit novo, ainda local, em cima do publicado: a emenda vale só para ele', !novoLocal.erro && git(L.proj, 'log', '-1', '--format=%s') === 'feat: terceiro, com a mensagem certa' && git(L.proj, 'log', '-2', '--format=%H').split('\n')[1] === emendado, novoLocal.texto)
+
+    // pasta só: "repositorio" não existe
+    const comRepo = await L.chamarCru('corrigir_commit', { mensagem: 'fix: certa', repositorio: 'api' })
+    ok('projeto de uma pasta só: "repositorio" é recusado', comRepo.erro && comRepo.texto.includes('uma pasta só'), comRepo.texto)
+    const sozinha = await L.chamarCru('corrigir_commit', { mensagem: 'x' })
+    ok('mensagem curta demais: o texto de erro explica', sozinha.erro || /mensagem/.test(sozinha.texto), sozinha.texto)
+  }
+
+  console.log('\n7b) corrigir_commit num projeto com vários repositórios')
+  {
+    const repositorios = (proj) => [
+      { nome: 'api', pasta: join(proj, 'api'), branchBase: 'homolog' },
+      { nome: 'ref', pasta: join(proj, 'ref'), branchBase: 'homolog', somenteLeitura: true, protegidos: ['config/segredo.php'] }
+    ]
+    const L = laboratorio({ repositorios })
+    for (const nome of ['api', 'ref']) {
+      const p = join(L.proj, nome)
+      mkdirSync(p, { recursive: true })
+      git(p, 'init', '-q', '-b', 'homolog')
+      writeFileSync(join(p, 'README.md'), `# ${nome}\n`)
+      git(p, 'add', '.')
+      git(p, 'commit', '-q', '-m', 'base')
+    }
+    const api = join(L.proj, 'api')
+    git(api, 'checkout', '-q', '-b', 'feat/multi')
+    writeFileSync(join(api, 'x.txt'), 'x\n')
+    git(api, 'add', 'x.txt')
+    git(api, 'commit', '-q', '-m', 'feat: ERRADA')
+    git(join(L.proj, 'ref'), 'checkout', '-q', '-b', 'feat/multi')
+    writeFileSync(join(L.proj, 'ref', 'y.txt'), 'y\n')
+    git(join(L.proj, 'ref'), 'add', 'y.txt')
+    git(join(L.proj, 'ref'), 'commit', '-q', '-m', 'ref: ERRADA')
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Emendar multi', objetivo: 'emendar no repositório certo' })
+    L.gravarEstado({ branches: { api: 'feat/multi', ref: 'feat/multi' } })
+    const refAntes = git(join(L.proj, 'ref'), 'rev-parse', 'HEAD')
+    const semRepo = await L.chamarCru('corrigir_commit', { mensagem: 'feat: certa' })
+    ok('sem "repositorio": recusa e lista os que commitam (sem o só leitura)', semRepo.erro && semRepo.texto.includes('diga em qual') && semRepo.texto.includes('api') && !/ref/.test(semRepo.texto.split('qual')[1] ?? ''), semRepo.texto)
+    const soLeitura = await L.chamarCru('corrigir_commit', { mensagem: 'ref: certa', repositorio: 'ref' })
+    ok('repositório só leitura: recusa, e o commit dele não muda', soLeitura.erro && soLeitura.texto.includes('só leitura') && git(join(L.proj, 'ref'), 'rev-parse', 'HEAD') === refAntes, soLeitura.texto)
+    const inexistente = await L.chamarCru('corrigir_commit', { mensagem: 'feat: certa', repositorio: 'fantasma' })
+    ok('repositório que não existe: recusa com a lista', inexistente.erro && inexistente.texto.includes('api, ref'), inexistente.texto)
+    const arvoreApi = git(api, 'rev-parse', 'HEAD^{tree}')
+    const certa = await L.chamarCru('corrigir_commit', { mensagem: 'feat: certa', repositorio: 'api' })
+    ok('no repositório certo: troca a mensagem, com o nome dele, árvore idêntica', !certa.erro && certa.texto.startsWith('api: ') && git(api, 'log', '-1', '--format=%s') === 'feat: certa' && git(api, 'rev-parse', 'HEAD^{tree}') === arvoreApi, certa.texto)
+    ok('o outro repositório não foi tocado', git(join(L.proj, 'ref'), 'rev-parse', 'HEAD') === refAntes)
+  }
+
+  // ============================================================================================ 8
+  console.log('\n8) simular_guarda: bate com o envelope e não executa nada')
+  {
+    const { decidir } = await import(pathToFileURL(resolve(process.env.ENVELOPE_BUNDLE ?? 'ponte/envelope.bundle.mjs')).href)
+    const ambientes = AMBIENTES({ comandosDeTeste: ['node conferir.mjs'] })
+    const L = laboratorio({ ambientes })
+    git(L.proj, 'init', '-q', '-b', 'feat/x')
+    writeFileSync(join(L.proj, 'a.txt'), 'um\n')
+    writeFileSync(join(L.proj, '.gitignore'), 'docs/.IA/environment/\n')
+    git(L.proj, 'add', '.')
+    git(L.proj, 'commit', '-q', '-m', 'base')
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Simular', objetivo: 'provar a simulação da guarda', ambiente: 'homologacao' })
+    // As caixas que a ponte monta, escritas à mão aqui (a conta que a simulação faz por dentro, conferida por fora).
+    const IA = [join(L.proj, 'docs', '.IA'), join(L.proj, '.IA'), join(L.proj, 'CLAUDE.md'), join(L.proj, 'AGENTS.md')]
+    const ctxBase = { raiz: L.home, comandosDeTeste: [], branchBase: 'homolog' }
+    const esperado = {
+      executor: { ...ctxBase, somenteLeitura: false, protegerIA: IA, cwd: L.proj },
+      documentacao: { ...ctxBase, somenteLeitura: false },
+      revisor: { ...ctxBase, somenteLeitura: true, comandosDeTeste: ['node conferir.mjs'] },
+      observador: { raiz: L.home, somenteLeitura: true, papel: 'observador', comandosDeTeste: ['node conferir.mjs'], raizesExtras: [join(L.home, 'atividades'), join(L.home, 'backlog')] }
+    }
+    const confere = async (rotulo, papel, entradaDaFerramenta, ferramenta, entrada, esperaAcao, ctxExtra = {}) => {
+      const antes = chamadasAoSsh().length
+      const sim = await L.chamarCru('simular_guarda', { papel, ...entradaDaFerramenta })
+      const direto = decidir(ferramenta, entrada, { ...esperado[papel], ...ctxExtra })
+      const nomeDaAcao = (a) => (a === 'estacionar' ? 'estacionar' : a)
+      ok(`${rotulo}: a simulação diz o mesmo que o envelope (${direto.acao})`, !sim.erro && sim.texto.includes(`**${nomeDaAcao(direto.acao)}**`) && (direto.acao !== 'estacionar' || sim.texto.includes(direto.motivo)) && (direto.acao !== 'liberar-com-copia' || direto.caminhos.every((c) => sim.texto.includes(c))), `${sim.texto}\n---\nenvelope: ${JSON.stringify(direto)}`)
+      if (esperaAcao) ok(`${rotulo}: e é "${esperaAcao}" mesmo`, direto.acao === esperaAcao, JSON.stringify(direto))
+      ok(`${rotulo}: não executou nada`, chamadasAoSsh().length === antes && sim.texto.includes('NADA foi executado'))
+      return sim
+    }
+    await confere('observador lendo o git', 'observador', { comando: 'git log --oneline -3' }, 'Bash', { command: 'git log --oneline -3' }, 'liberar')
+    await confere('revisor tentando apagar', 'revisor', { comando: 'rm -rf src' }, 'Bash', { command: 'rm -rf src' }, 'estacionar')
+    await confere('revisor rodando o comando de teste do ambiente', 'revisor', { comando: 'node conferir.mjs' }, 'Bash', { command: 'node conferir.mjs' }, 'liberar')
+    await confere('observador rodando o comando de teste do ambiente', 'observador', { comando: 'node conferir.mjs' }, 'Bash', { command: 'node conferir.mjs' }, 'liberar')
+    const caminhoIA = join(L.proj, 'docs', '.IA', 'decisoes', '2026-10-26-x.md')
+    const naIA = await confere('executor escrevendo na .IA numa fase comum', 'executor', { caminho: caminhoIA }, 'Write', { file_path: caminhoIA }, 'estacionar')
+    ok('a recusa da .IA diz que a fase de documentação é o caminho', naIA.texto.includes('fase de documentação') || /\.IA/.test(naIA.texto), naIA.texto)
+    await confere('fase de documentação escrevendo na .IA', 'documentacao', { caminho: caminhoIA }, 'Write', { file_path: caminhoIA })
+    const docs = await L.chamarCru('simular_guarda', { papel: 'documentacao', caminho: caminhoIA })
+    ok('na fase de documentação a .IA não é recusada', docs.texto.includes('**liberar') && docs.texto.includes('a .IA está liberada'), docs.texto)
+    await confere('executor com git push para a base do ambiente', 'executor', { comando: 'git push origin HEAD:homolog' }, 'Bash', { command: 'git push origin HEAD:homolog' }, 'estacionar', { branchAtual: 'feat/x' })
+    await confere('executor com git push --force', 'executor', { comando: 'git push --force origin feat/x' }, 'Bash', { command: 'git push --force origin feat/x' }, 'estacionar', { branchAtual: 'feat/x' })
+    await confere('executor com git push sem branch', 'executor', { comando: 'git push' }, 'Bash', { command: 'git push' }, 'estacionar', { branchAtual: 'feat/x' })
+    await confere('executor editando um arquivo comum', 'executor', { caminho: join(L.proj, 'a.txt'), ferramenta: 'Edit', texto_antigo: 'um', texto_novo: 'dois' }, 'Edit', { file_path: join(L.proj, 'a.txt'), old_string: 'um', new_string: 'dois' }, undefined)
+    await confere('executor tocando um segredo', 'executor', { comando: 'cat .env' }, 'Bash', { command: 'cat .env' }, 'estacionar')
+    await confere('executor saindo do chão', 'executor', { comando: 'ls /etc' }, 'Bash', { command: 'ls /etc' }, 'estacionar')
+
+    // Um comando que ESCREVERIA nunca roda: a simulação só pergunta.
+    const marca = join(L.proj, 'pwned-pela-simulacao')
+    const nada = await L.chamarCru('simular_guarda', { papel: 'executor', comando: `touch ${marca}` })
+    ok('um comando que escreve é só decidido, nunca executado', !nada.erro && !existsSync(marca), nada.texto)
+    const branchLida = await L.chamarCru('simular_guarda', { papel: 'executor', comando: 'git push origin feat/x' })
+    ok('o contexto mostra a branch atual lida do git, e a base protegida do ambiente', branchLida.texto.includes('branch atual: feat/x') && branchLida.texto.includes('base protegida: homolog'), branchLida.texto)
+    const semGit = await L.chamarCru('simular_guarda', { papel: 'executor', comando: 'ls' })
+    ok('comando que não é push/merge: a branch nem é lida', semGit.texto.includes('não lida (o comando não é push/merge)'), semGit.texto)
+
+    // Entrada inválida
+    const dois = await L.chamarCru('simular_guarda', { papel: 'executor', comando: 'ls', caminho: '/x' })
+    ok('comando e caminho juntos: erro', dois.erro && dois.texto.includes('exatamente um'), dois.texto)
+    const nenhum = await L.chamarCru('simular_guarda', { papel: 'executor' })
+    ok('nem comando nem caminho: erro', nenhum.erro && nenhum.texto.includes('exatamente um'), nenhum.texto)
+    const edicaoNoShell = await L.chamarCru('simular_guarda', { papel: 'executor', comando: 'ls', ferramenta: 'Edit' })
+    ok('"ferramenta" com comando de shell: erro', edicaoNoShell.erro, edicaoNoShell.texto)
+    const repoEmPastaSo = await L.chamarCru('simular_guarda', { papel: 'executor', comando: 'ls', repositorio: 'api' })
+    ok('"repositorio" num projeto de uma pasta só: erro', repoEmPastaSo.erro && repoEmPastaSo.texto.includes('uma pasta só'), repoEmPastaSo.texto)
+  }
+
+  console.log('\n8b) simular_guarda num projeto com vários repositórios')
+  {
+    const { decidir } = await import(pathToFileURL(resolve(process.env.ENVELOPE_BUNDLE ?? 'ponte/envelope.bundle.mjs')).href)
+    const repositorios = (proj) => [
+      { nome: 'api', pasta: join(proj, 'api'), branchBase: 'homolog' },
+      { nome: 'ref', pasta: join(proj, 'ref'), branchBase: 'homolog', somenteLeitura: true, protegidos: ['config/segredo.php'] }
+    ]
+    const L = laboratorio({ repositorios })
+    for (const nome of ['api', 'ref']) mkdirSync(join(L.proj, nome, 'config'), { recursive: true })
+    const ref = join(L.proj, 'ref')
+    const regras = { multiRepo: true, raizesSomenteLeitura: [ref], protegidos: [{ absoluto: join(ref, 'config/segredo.php'), relativo: 'config/segredo.php' }], escritaRestrita: [] }
+    const IA = [join(L.proj, 'docs', '.IA'), join(L.proj, '.IA'), join(L.proj, 'CLAUDE.md'), join(L.proj, 'AGENTS.md'), join(L.proj, 'api', 'docs', '.IA'), join(L.proj, 'api', '.IA'), join(L.proj, 'api', 'CLAUDE.md'), join(L.proj, 'api', 'AGENTS.md'), join(ref, 'docs', '.IA'), join(ref, '.IA'), join(ref, 'CLAUDE.md'), join(ref, 'AGENTS.md')]
+    const par = async (rotulo, args, ferramenta, entrada, ctx, esperaAcao) => {
+      const sim = await L.chamarCru('simular_guarda', args)
+      const direto = decidir(ferramenta, entrada, ctx)
+      ok(`${rotulo}: a simulação diz o mesmo que o envelope (${direto.acao})`, !sim.erro && sim.texto.includes(`**${direto.acao}**`) && (direto.acao !== 'estacionar' || sim.texto.includes(direto.motivo)), `${sim.texto}\n---\nenvelope: ${JSON.stringify(direto)}`)
+      if (esperaAcao) ok(`${rotulo}: e é "${esperaAcao}" mesmo`, direto.acao === esperaAcao, JSON.stringify(direto))
+      return sim
+    }
+    await par('executor escrevendo no repositório só leitura', { papel: 'executor', repositorio: 'ref', caminho: join(ref, 'x.txt') }, 'Write', { file_path: join(ref, 'x.txt') }, { raiz: L.home, somenteLeitura: true, comandosDeTeste: [], ...regras, cwd: ref }, 'estacionar')
+    await par('executor lendo o arquivo protegido do só leitura', { papel: 'executor', repositorio: 'ref', comando: 'cat config/segredo.php' }, 'Bash', { command: 'cat config/segredo.php' }, { raiz: L.home, somenteLeitura: true, comandosDeTeste: [], ...regras, cwd: ref }, 'estacionar')
+    await par('executor escrevendo no repositório que commita', { papel: 'executor', repositorio: 'api', caminho: join(L.proj, 'api', 'src.txt') }, 'Write', { file_path: join(L.proj, 'api', 'src.txt') }, { raiz: L.home, somenteLeitura: false, comandosDeTeste: [], branchBase: 'homolog', ...regras, protegerIA: IA, cwd: join(L.proj, 'api') }, 'liberar-com-copia')
+    const semRepo = await L.chamarCru('simular_guarda', { papel: 'executor', comando: 'ls', repositorio: 'fantasma' })
+    ok('repositório que não existe: recusa com a lista', semRepo.erro && semRepo.texto.includes('api, ref'), semRepo.texto)
+  }
+
+  // ============================================================================================ 9
+  console.log('\n9) as descrições e a metodologia apontam para o caminho certo')
+  {
+    const L = laboratorio()
+    const descricao = (n) => L.ferramenta(n).description ?? ''
+    ok('executar_no_ambiente diz que publicação com mais de um passo vai por publicar_no_ambiente', descricao('executar_no_ambiente').includes('publicar_no_ambiente') && descricao('executar_no_ambiente').includes('mais de um passo'), descricao('executar_no_ambiente').slice(-400))
+    ok('enviar_ao_ambiente diz o mesmo e não manda mais a troca para outro cartão', descricao('enviar_ao_ambiente').includes('publicar_no_ambiente') && !descricao('enviar_ao_ambiente').includes('é outro passo, por executar_no_ambiente'), descricao('enviar_ao_ambiente').slice(-500))
+    ok('publicar_no_ambiente descreve o método: pasta nova, troca de um passo só, conferir sempre', /\.novo/.test(descricao('publicar_no_ambiente')) && descricao('publicar_no_ambiente').includes('.anterior') && descricao('publicar_no_ambiente').includes('SEMPRE `conferir`'), descricao('publicar_no_ambiente').slice(-900))
+    const metodologia = readFileSync(join(process.cwd(), 'ponte', 'metodologia.md'), 'utf8')
+    ok('metodologia: o método da publicação (pasta nova, troca de um passo, conferir)', metodologia.includes('`publicar_no_ambiente`') && metodologia.includes('<destino>.novo') && metodologia.includes('.anterior') && metodologia.includes('declare sempre `conferir`'))
+    ok('metodologia: reabrir_fase, corrigir_commit e simular_guarda', metodologia.includes('`reabrir_fase`') && metodologia.includes('`corrigir_commit(') && metodologia.includes('`simular_guarda`'))
+    const juiz = readFileSync(join(process.cwd(), 'ponte', 'juiz.mjs'), 'utf8')
+    ok('o juiz conta a publicação como chamada de ambiente e sabe que reabrir_fase não é desvio', /enviar_ao_ambiente\|publicar_no_ambiente\|testar_na_tela/.test(juiz) && juiz.includes('reabrir_fase (uma fase ok volta a pendente'))
+    const ponte = readFileSync(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs'), 'utf8')
+    ok('as quatro ferramentas estão na lista do ciclo da ponte', ['publicar_no_ambiente', 'corrigir_commit', 'reabrir_fase', 'simular_guarda'].every((n) => ponte.includes(`'${n}'`)))
+  }
+} finally {
+  site.closeAllConnections?.()
+  site.close()
+  rmSync(raiz, { recursive: true, force: true })
+}
+
+console.log(`\n${total - falhas}/${total} verificações passaram${falhas ? ` — ${falhas} FALHARAM` : ''}`)
+process.exit(falhas ? 1 : 0)

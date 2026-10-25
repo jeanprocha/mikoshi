@@ -2,7 +2,7 @@ import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { createInterface } from 'readline'
-import { basename, join, relative, resolve, sep } from 'path'
+import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { ehMultiRepo, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
@@ -38,12 +38,14 @@ import {
   validarTermos,
   type ContratoDaSpec
 } from './consumidores'
-import { blocoDeProvasDeTela, executarNaTela, lerConfigNavegador, type ConfigNavegador, type ResultadoDeTela } from './navegador'
+import { blocoDeProvasDeTela, carimboDaPasta, executarNaTela, lerConfigNavegador, type ConfigNavegador, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
+// Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
+import { decidir } from './envelope'
 import { comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
 import { dockerfilesParaImagem, imagensDockerDoTexto, imagensFaltando } from './dockerImagens'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
@@ -133,6 +135,8 @@ const FRASE_NIVEIS_DE_ACHADO =
 const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
 /** O único botão que faz `executar_no_ambiente` rodar o comando (o texto da resposta começa por ele). */
 const ROTULO_EXECUTAR_NO_AMBIENTE = 'Executar'
+/** O único botão que faz `publicar_no_ambiente` rodar o plano (o texto da resposta começa por ele). Diferente de 'Executar' de propósito: um clique num comando avulso nunca vale para um plano. */
+const ROTULO_EXECUTAR_O_PLANO = 'Executar o plano'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
 const OBSERVAR_TIMEOUT_MS = 60_000
 /**
@@ -2422,6 +2426,137 @@ async function evidenciaMedidaDoAmbiente(opts: OpcoesArquiteta, a: Atividade, le
   )
 }
 
+// ------------------------------------------------------------------------------------ publicação com um ok só
+
+/**
+ * Decisão do Jean (2026-10-26), item 5 da reavaliação: a publicação do site de 24/10 teve OITO cartões, um por comando de
+ * escrita. `publicar_no_ambiente` leva a publicação inteira num cartão só. Estes são os formatos que a ferramenta recebe
+ * da Arquiteta e os que a ponte (`ponte/ambiente.mjs`, `avaliarPlano`/`executarPlano`) devolve — a guarda, o SSH e a VPN
+ * continuam sendo dela, sem caminho paralelo.
+ */
+type PassoDoPlano = { tipo: 'comando' | 'enviar'; comando?: string; origem?: string; destino?: string }
+type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number }
+type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; previa?: { arquivos?: number; bytes?: number } }
+type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
+type ModuloDoPlano = {
+  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[]) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string }
+  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[]) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
+}
+const MINIMO_DE_PASSOS_DA_PUBLICACAO = 2
+const MAXIMO_DE_PASSOS_DA_PUBLICACAO = 15
+const MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO = 5
+/** De cada saída, o FIM (é onde está o erro) — o resto fica no arquivo da prova, cortado em 3000. */
+const MAX_SAIDA_DO_PASSO_NA_RESPOSTA = 700
+
+/** A Arquiteta manda snake_case; a ponte fala camelCase. */
+function conferenciasParaAPonte(conferir: ConferenciaDoPlano[]): unknown[] {
+  return conferir.map((c) => ({ comando: c.comando, url: c.url, esperadoTexto: c.esperado_texto, esperadoStatus: c.esperado_status }))
+}
+
+/** O que há de errado no FORMATO do plano, antes de a guarda da ponte olhar o conteúdo. Lista vazia = formato bom. */
+function problemasDoFormatoDoPlano(passos: PassoDoPlano[], conferir: ConferenciaDoPlano[]): string[] {
+  const problemas: string[] = []
+  if (passos.length < MINIMO_DE_PASSOS_DA_PUBLICACAO || passos.length > MAXIMO_DE_PASSOS_DA_PUBLICACAO) {
+    problemas.push(`o plano tem ${passos.length} passo(s) e precisa ter de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO}. Um passo só vai por executar_no_ambiente (comando) ou enviar_ao_ambiente (pasta).`)
+  }
+  if (conferir.length > MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO) {
+    problemas.push(`são ${conferir.length} conferências e o máximo é ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO} — escolha as que provam a publicação.`)
+  }
+  passos.forEach((p, i) => {
+    const n = i + 1
+    if (p.tipo === 'comando' && (p.origem !== undefined || p.destino !== undefined)) problemas.push(`passo ${n}: "comando" não leva origem nem destino.`)
+    if (p.tipo === 'enviar' && p.comando !== undefined) problemas.push(`passo ${n}: "enviar" não leva comando — são "origem" e "destino".`)
+    if (p.tipo === 'comando' && !p.comando?.trim()) problemas.push(`passo ${n}: faltou o "comando".`)
+    if (p.tipo === 'enviar' && (!p.origem?.trim() || !p.destino?.trim())) problemas.push(`passo ${n}: "enviar" precisa de "origem" (a pasta nesta VPS) e "destino" (o caminho novo no servidor).`)
+  })
+  return problemas
+}
+
+/** O texto do cartão do Jean: a lista numerada exata, a pasta, o porquê e as conferências. */
+function textoDoCartaoDaPublicacao(ambiente: string, pasta: string | undefined, itens: ItemAvaliadoDoPlano[], conferencias: ItemAvaliadoDoPlano[], porque: string): string {
+  const linhaDoPasso = (it: ItemAvaliadoDoPlano): string => {
+    if (it.tipo === 'enviar') {
+      const kb = Math.max(1, Math.round((it.previa?.bytes ?? 0) / 1024))
+      return `${it.n}. ENVIAR a pasta \`${it.origem}\` desta VPS (${it.previa?.arquivos ?? '?'} arquivo(s), ~${kb} KB) para \`${it.destino}\` no servidor (pasta nova: nada é sobrescrito)`
+    }
+    return `${it.n}. \`${it.comando}\``
+  }
+  const linhaDaConferencia = (c: ItemAvaliadoDoPlano): string => {
+    const esperado = [c.esperadoStatus !== undefined ? `responder ${c.esperadoStatus}` : c.tipo === 'url' ? 'responder 2xx' : '', c.esperadoTexto !== undefined ? `conter "${c.esperadoTexto}"` : ''].filter(Boolean).join(' e ')
+    return c.tipo === 'url' ? `${c.n}. no site: ${c.url} — deve ${esperado}` : `${c.n}. no servidor (só leitura): \`${c.comando}\`${esperado ? ` — deve ${esperado}` : ' — deve sair sem erro'}`
+  }
+  return (
+    `Posso rodar este PLANO DE PUBLICAÇÃO em "${ambiente}" (pasta ${pasta ?? '?'})? São ${itens.length} passos, na ordem, e um ok só vale para o plano inteiro.\n\n` +
+    `**Passos**\n\n${itens.map(linhaDoPasso).join('\n')}\n\n` +
+    (conferencias.length ? `**Conferências depois** (só se todos os passos passarem)\n\n${conferencias.map(linhaDaConferencia).join('\n')}\n\n` : '**Conferências depois:** nenhuma declarada.\n\n') +
+    `Por quê: ${porque}\n\n` +
+    `Só o botão "${ROTULO_EXECUTAR_O_PLANO}" roda, uma vez, exatamente nesta ordem. Se um passo falhar, o plano PARA ali e nada é desfeito sozinho: o que já rodou fica rodado. Qualquer outra resposta não roda nada, e repetir o plano pede um ok novo.`
+  )
+}
+
+const segundos = (ms: number): string => `${(ms / 1000).toFixed(1).replace('.', ',')} s`
+const fimDaSaida = (s: string, max: number): string => (s.length > max ? `…${s.slice(-max)}` : s)
+
+/** O que a Arquiteta lê depois que o plano rodou: por passo, rodou/falhou/não rodou, a saída (o fim dela) e a duração; depois, as conferências. */
+function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }): string {
+  const rotuloDoEstado = (it: ResultadoDoItem): string => (it.estado === 'rodou' ? 'rodou' : it.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU')
+  const linha = (it: ResultadoDoItem): string =>
+    `${it.n}. ${rotuloDoEstado(it)}${it.estado === 'nao-rodou' ? '' : ` (${segundos(it.duracaoMs)})`} — ${it.rotulo}` +
+    (it.estado === 'nao-rodou' || !it.saida.trim() ? '' : `\n${fimDaSaida(it.saida.trim(), MAX_SAIDA_DO_PASSO_NA_RESPOSTA).split('\n').map((l) => `     ${l}`).join('\n')}`)
+  const rodaram = r.passos.filter((p) => p.estado === 'rodou')
+  const falhou = r.passos.find((p) => p.estado === 'falhou')
+  const naoRodaram = r.passos.filter((p) => p.estado === 'nao-rodou')
+  const cabeca = r.vpn
+    ? `A VPN do projeto não subiu e NENHUM passo rodou: ${r.vpn}`
+    : falhou
+      ? `O plano PAROU no passo ${falhou.n}. Rodaram ${rodaram.length} de ${r.passos.length}, o passo ${falhou.n} FALHOU e ${naoRodaram.length} não rodaram.`
+      : `Os ${r.passos.length} passos rodaram, com o ok do Jean.`
+  const estadoFinal = falhou || r.vpn
+    ? `Nada foi desfeito sozinho. Ficou FEITO no servidor: ${rodaram.length ? rodaram.map((p) => `passo ${p.n}`).join(', ') : 'nada'}. Ficou por fazer: ${[falhou, ...naoRodaram].filter(Boolean).map((p) => `passo ${p!.n}`).join(', ') || 'nada'}. Veja o que cada passo deixou (consultar_ambiente) antes de decidir o que fazer — o plano que já rodou NÃO vale de novo: um plano novo pede um ok novo.`
+    : ''
+  const conferidas = r.conferencias.length
+    ? `\n\n**Conferências**\n${r.conferencias.map(linha).join('\n')}\n\n${
+        r.conferencias.some((c) => c.estado === 'nao-rodou')
+          ? 'As conferências NÃO rodaram porque um passo falhou: a publicação não está provada.'
+          : r.conferencias.every((c) => c.ok)
+            ? 'Todas as conferências passaram: a publicação está provada.'
+            : 'Os passos rodaram, MAS alguma conferência FALHOU: a publicação NÃO está provada. Investigue com consultar_ambiente antes de dizer que publicou.'
+      }`
+    : r.vpn || falhou
+      ? ''
+      : '\n\nNenhuma conferência foi declarada: nada prova ainda que o site publicado responde — confira com consultar_ambiente.'
+  return `Plano de publicação em "${ambiente}": ${cabeca}\n\n${r.passos.map(linha).join('\n')}${estadoFinal ? `\n\n${estadoFinal}` : ''}${conferidas}`
+}
+
+/** `provas/publicacao-<hora>` nova, uma por plano (`-2`, `-3` se dois caírem no mesmo segundo: o que o Jean recusou e o corrigido logo em seguida), como as provas de tela. */
+function criarPastaDaPublicacao(pastaDaAtividade: string): string | null {
+  const base = join(pastaDaAtividade, 'provas', `publicacao-${carimboDaPasta(new Date())}`)
+  let pasta = base
+  for (let i = 2; existsSync(pasta); i++) pasta = `${base}-${i}`
+  try {
+    mkdirSync(pasta, { recursive: true })
+    return pasta
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A prova da publicação na pasta da atividade, `provas/publicacao-<hora>/publicacao.md`: o plano exato, a resposta literal do
+ * Jean e (depois) o resultado, passo a passo — o que o revisor e quem abrir a pasta daqui a meses leem. Falha ao gravar não
+ * invalida a publicação (devolve `false` para a ferramenta dizer): ela continua valendo, só não fica citável.
+ */
+function gravarProvaDaPublicacao(pastaDaProva: string | null, bloco: string): boolean {
+  if (!pastaDaProva) return false
+  try {
+    mkdirSync(pastaDaProva, { recursive: true })
+    appendFileSync(join(pastaDaProva, 'publicacao.md'), bloco, 'utf8')
+    return true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Decisão do Jean (2026-10-25), item 1 da reavaliação: o que a `testar_na_tela` pode visitar além dos hosts da ficha
  * `navegador.json` é o PREVIEW VIVO desta atividade — e só a pasta dele, não a porta inteira (a 47840 da VPS é a plataforma).
@@ -3673,6 +3808,97 @@ function regrasDosRepositorios(opts: OpcoesArquiteta): {
   }
 }
 
+/**
+ * Decisão do Jean (2026-10-26), item 5 da reavaliação: o que a Arquiteta precisa para escrever um plano que o envelope não
+ * vá recusar no meio da fase — saber ANTES. Os quatro papéis que o envelope distingue hoje.
+ */
+const PAPEIS_DA_GUARDA = ['executor', 'documentacao', 'revisor', 'observador'] as const
+type PapelDaGuarda = (typeof PAPEIS_DA_GUARDA)[number]
+
+/**
+ * "ADR que já existe" é a que já está no HEAD, não a que uma fase anterior desta atividade acabou de escrever. É a mesma
+ * lista que `ponte/ponte-trabalho.mjs` (`adrsQueJaEstavamNoGit`) entrega ao envelope da fase de documentação: copiada
+ * aqui porque aquele arquivo roda como processo e não se importa. Fora de git, a lista fica como veio.
+ */
+function adrsQueJaEstavamNoGit(lista: string[]): string[] {
+  const topos = new Map<string, string | null>()
+  const topoDe = (dir: string): string | null => {
+    if (!topos.has(dir)) {
+      try {
+        topos.set(dir, execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim())
+      } catch {
+        topos.set(dir, null)
+      }
+    }
+    return topos.get(dir) ?? null
+  }
+  return lista.filter((caminho) => {
+    const topo = existsSync(dirname(caminho)) ? topoDe(dirname(caminho)) : null
+    if (!topo) return true
+    try {
+      execFileSync('git', ['-C', topo, 'cat-file', '-e', `HEAD:${relative(topo, caminho).split(sep).join('/')}`], { stdio: 'ignore' })
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+
+/**
+ * O contexto que `ctxDoEnvelope` (ponte/ponte-trabalho.mjs) monta para uma sessão daquele papel, montado a partir dos
+ * mesmos dados que a Arquiteta entrega à ponte em `rodarExecutor` (`regrasDosRepositorios`, `caminhosDaIA`, `adrsExistentes`,
+ * `comandosDeTesteDaAtividade`, `branchBaseDaAtividade`/`baseDoRepositorio`). Quem muda um muda o outro: a simulação só vale
+ * enquanto os dois contam a mesma história — o teste (`scripts/testar-publicacao.mjs`) confere os dois contra `decidir`.
+ */
+function contextoDoEnvelopeParaOPapel(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  papel: PapelDaGuarda,
+  repo: RepositorioDoProjeto | null,
+  comandoDeShell: string | undefined
+): { ctx: Parameters<typeof decidir>[2]; resumo: string[] } {
+  const a = atividades.obterAtiva()
+  const cwd = repo?.pasta ?? opts.projeto.pasta
+  const multi = ehMultiRepo(opts.projeto)
+  // Fase 6 do plano multi-repo: fase num repositório só leitura só lê (`executar_fase` passa `somenteLeitura`).
+  const somenteLeitura = papel === 'revisor' || papel === 'observador' || repo?.somenteLeitura === true
+  const comandosDeTeste: readonly string[] =
+    papel === 'revisor' || papel === 'observador'
+      ? repo || !multi
+        ? comandosDeTesteDaAtividade(opts, atividades, cwd)
+        : [...new Set((opts.projeto.repositorios ?? []).flatMap((r) => comandosDeTesteDaAtividade(opts, atividades, r.pasta)))]
+      : []
+  // `branchAtualSeRelevante`: o git só é perguntado quando o comando tem cara de `git push`/`git merge`.
+  const temPushOuMerge = !!comandoDeShell && /\bgit\b[^|;&\n]*\b(?:push|merge)\b/i.test(comandoDeShell)
+  const branchAtualLida = temPushOuMerge ? git(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']) : null
+  const branchAtual = branchAtualLida?.ok ? branchAtualLida.saida.trim() : undefined
+  const branchBase = papel === 'observador' ? undefined : papel === 'revisor' ? (repo && a ? baseDoRepositorio(a, repo) : undefined) : repo ? (a ? baseDoRepositorio(a, repo) : repo.branchBase) : a ? branchBaseDaAtividade(opts, a) : undefined
+  const protegerIA = !somenteLeitura && papel !== 'documentacao' ? caminhosDaIA(opts) : []
+  const adrs = papel === 'documentacao' ? adrsQueJaEstavamNoGit(adrsExistentes(opts)) : []
+  const raizesExtras = papel === 'observador' ? [join(opts.home, 'atividades'), join(opts.home, 'backlog')] : []
+  const ctx: Parameters<typeof decidir>[2] = {
+    raiz: opts.home,
+    somenteLeitura,
+    ...(papel === 'observador' ? { papel: 'observador' as const } : {}),
+    comandosDeTeste,
+    branchAtual,
+    branchBase,
+    ...(multi ? { ...regrasDosRepositorios(opts), cwd } : {}),
+    ...(protegerIA.length ? { protegerIA, cwd } : {}),
+    ...(raizesExtras.length ? { raizesExtras } : {}),
+    ...(adrs.length ? { adrsExistentes: adrs, cwd } : {})
+  }
+  const resumo = [
+    `raiz do envelope: ${opts.home}`,
+    `pasta de trabalho da sessão: ${cwd}`,
+    `sessão ${somenteLeitura ? 'SÓ LEITURA' : 'que escreve'}${repo?.somenteLeitura ? ' (o repositório é só leitura)' : ''}`,
+    `${protegerIA.length ? 'a .IA e o CLAUDE.md estão protegidos' : papel === 'documentacao' ? 'a .IA está liberada (fase de documentação)' : 'a .IA não entra na proteção'}${adrs.length ? `; ${adrs.length} ADR(s) existente(s) no HEAD, que não se editam` : ''}`,
+    `comandos de teste aceitos: ${comandosDeTeste.length ? comandosDeTeste.join(' · ') : 'nenhum declarado'}`,
+    `branch atual: ${branchAtual ?? (temPushOuMerge ? 'não consegui ler' : 'não lida (o comando não é push/merge)')}; base protegida: ${branchBase ?? 'nenhuma declarada'}`
+  ]
+  return { ctx, resumo }
+}
+
 /** Os repositórios com branch da atividade (projeto multi), na ordem da lista do projeto. */
 function repositoriosComBranch(opts: OpcoesArquiteta, a: Atividade): { repo: RepositorioDoProjeto; branch: string }[] {
   return (opts.projeto.repositorios ?? [])
@@ -4383,6 +4609,118 @@ function consolidarPorRepositorio(
     feitos.push(`${repo.nome} ${hash.ok ? hash.saida.slice(0, 12) : '?'} na branch \`${br.saida.trim()}\` (${lista.length} arquivo(s): ${lista.join(', ')})${sobra.length ? ` — ficou sem commit: ${sobra.join(', ')}` : ''}`)
   }
   return { ok: true, mensagem: `Commits:\n${feitos.map((f) => `- ${f}`).join('\n')}` }
+}
+
+/**
+ * Decisão do Jean (2026-10-26), item 5 da reavaliação: troca SÓ A MENSAGEM do último commit da branch da atividade.
+ * Caso real: um commit ficou com a mensagem errada (a do "fix" levou outra coisa — 2026-10-19) e não havia como emendar;
+ * o `consolidar` só cria commit novo. Aqui a emenda é estreita de propósito, porque `commit --amend` reescreve história:
+ *   - só a mensagem: o index precisa estar vazio, e a árvore do commit é conferida igual depois (um hook que acrescentasse
+ *     arquivo à emenda é desfeito, com a mensagem de por quê);
+ *   - só commit AINDA NÃO PUBLICADO: qualquer branch remota que o contenha, o upstream da branch ou o que o `origin` diz
+ *     agora (best-effort, 15 s, sem pedir senha) recusa — reescrever o que já saiu quebra quem puxou;
+ *   - só na branch da atividade, nunca na base nem em master/main/develop (as mesmas protegidas do `consolidar`), e só se o
+ *     commit é DESTA atividade (à frente de onde a branch nasceu) e não é de merge;
+ *   - o hook de commit roda (nunca `--no-verify`, que o envelope também barra).
+ */
+function corrigirUltimoCommit(opts: OpcoesArquiteta, a: Atividade, mensagem: string, repositorio: string | undefined): { ok: boolean; mensagem: string } {
+  const erro = (m: string) => ({ ok: false, mensagem: m })
+  const nova = mensagem.replace(/\s+$/, '')
+  if (nova.trim().length < 3) return erro('escreva a mensagem nova do commit, no padrão do projeto.')
+  let pasta: string
+  let rotulo: string
+  let branchDaAtividade: string | undefined
+  let base: string | undefined
+  let origem: string | undefined
+  if (ehMultiRepo(opts.projeto)) {
+    const todos = opts.projeto.repositorios ?? []
+    if (!repositorio) return erro(`num projeto com vários repositórios diga em qual (campo "repositorio"): ${todos.filter((r) => !r.somenteLeitura).map((r) => r.nome).join(', ')}.`)
+    const repo = repositorioPorNome(opts.projeto, repositorio)
+    if (!repo) return erro(`o repositório "${repositorio}" não existe neste projeto (os que existem: ${todos.map((r) => r.nome).join(', ')})`)
+    if (repo.somenteLeitura) return erro(`${repo.nome} é só leitura — nada se commita nele, e nenhum commit dele se emenda`)
+    pasta = repo.pasta
+    rotulo = `${repo.nome}: `
+    branchDaAtividade = a.branches?.[repo.nome]
+    base = baseDoRepositorio(a, repo)
+    origem = origemDaBranch(a, repo)
+  } else {
+    if (repositorio) return erro('este projeto tem uma pasta só — não informe "repositorio"')
+    pasta = opts.projeto.pasta
+    rotulo = ''
+    branchDaAtividade = a.branch
+    base = branchBaseDaAtividade(opts, a)
+    origem = base
+  }
+  if (!branchDaAtividade) return erro(`${rotulo}a atividade não tem branch criada neste repositório — sem ela não há commit "desta atividade" para emendar.`)
+  const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  if (!atual.ok) return erro(`${rotulo}não consegui ler a branch atual: ${atual.saida}`)
+  const branchAtual = atual.saida.trim()
+  const protegidas = new Set(['master', 'main', 'develop', ...(base ? [base] : [])])
+  if (protegidas.has(branchAtual) || protegidas.has(branchDaAtividade)) {
+    return erro(`${rotulo}a branch "${protegidas.has(branchAtual) ? branchAtual : branchDaAtividade}" é protegida (master/main/develop ou a base "${base ?? '?'}") — commit nela nunca se reescreve.`)
+  }
+  if (branchAtual !== branchDaAtividade) {
+    return erro(`${rotulo}a branch atual é "${branchAtual}", e a da atividade é "${branchDaAtividade}" — só se emenda o último commit da branch da atividade. Nada foi mudado.`)
+  }
+  const noIndex = git(pasta, ['diff', '--cached', '--name-only'])
+  if (!noIndex.ok) return erro(`${rotulo}não consegui ler o index: ${noIndex.saida}`)
+  if (noIndex.saida.trim()) {
+    return erro(`${rotulo}há coisa no index (${noIndex.saida.split('\n').slice(0, 5).join(', ')}) — a emenda trocaria o conteúdo do commit junto com a mensagem. Esta ferramenta troca SÓ a mensagem: tire do index o que não é do commit, ou commite com consolidar. Nada foi mudado.`)
+  }
+  const antes = git(pasta, ['rev-parse', 'HEAD'])
+  const arvoreAntes = git(pasta, ['rev-parse', 'HEAD^{tree}'])
+  const pais = git(pasta, ['rev-list', '--parents', '-n', '1', 'HEAD'])
+  if (!antes.ok || !arvoreAntes.ok || !pais.ok) return erro(`${rotulo}não consegui ler o último commit: ${antes.saida || arvoreAntes.saida || pais.saida}`)
+  if (pais.saida.trim().split(/\s+/).length > 2) return erro(`${rotulo}o último commit é um merge — não se emenda. Nada foi mudado.`)
+  // "É desta atividade": está à frente de onde a branch nasceu. Sem a base não dá para provar, e não provar é recusar.
+  const refBase = origem ? [`origin/${origem}`, origem].find((r) => git(pasta, ['rev-parse', '--verify', '--quiet', `${r}^{commit}`]).ok) : undefined
+  if (!origem || !refBase) return erro(`${rotulo}não achei a base de onde a branch da atividade nasceu (${origem ? `nem origin/${origem} nem ${origem}` : 'a atividade não declara uma'}) — sem ela não provo que o último commit é desta atividade. Nada foi mudado.`)
+  const aFrente = git(pasta, ['rev-list', '--count', `${refBase}..HEAD`])
+  if (!aFrente.ok || aFrente.saida.trim() === '0') {
+    return erro(`${rotulo}o último commit já está em ${refBase} (nenhum commit da branch à frente dela) — não é desta atividade. Nada foi mudado.`)
+  }
+  // Publicado? Três olhares, do mais barato ao que fala com o remoto.
+  const remotas = git(pasta, ['branch', '-r', '--contains', 'HEAD'])
+  if (remotas.ok && remotas.saida.trim()) {
+    return erro(`${rotulo}o último commit já foi publicado (está em ${remotas.saida.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 4).join(', ')}) — reescrevê-lo quebraria quem já puxou. Faça um commit novo (consolidar) ou peça ao Jean. Nada foi mudado.`)
+  }
+  const upstream = git(pasta, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
+  if (upstream.ok && upstream.saida.trim() && git(pasta, ['merge-base', '--is-ancestor', 'HEAD', '@{upstream}']).ok) {
+    return erro(`${rotulo}o último commit já está no upstream da branch (${upstream.saida.trim()}) — publicado, não se emenda. Nada foi mudado.`)
+  }
+  const naRede = git(pasta, ['ls-remote', '--heads', 'origin', branchDaAtividade], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 15_000 })
+  const shaRemoto = naRede.ok ? naRede.saida.split(/\s+/)[0] : ''
+  if (/^[0-9a-f]{40,64}$/.test(shaRemoto) && (shaRemoto === antes.saida.trim() || (git(pasta, ['cat-file', '-e', `${shaRemoto}^{commit}`]).ok && git(pasta, ['merge-base', '--is-ancestor', 'HEAD', shaRemoto]).ok))) {
+    return erro(`${rotulo}o origin já tem este commit na branch "${branchDaAtividade}" (${shaRemoto.slice(0, 12)}) — publicado, não se emenda. Nada foi mudado.`)
+  }
+  const linhaAntes = git(pasta, ['log', '-1', '--format=%s', 'HEAD']).saida.trim()
+  // `-F` por arquivo temporário, como o `consolidar`: a mensagem pode ter várias linhas. Sem `--no-verify`: o hook roda.
+  const arquivoTemp = join(tmpdir(), `mikoshi-emendar-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+  let emenda: { ok: boolean; saida: string }
+  try {
+    writeFileSync(arquivoTemp, nova, 'utf8')
+    emenda = git(pasta, ['commit', '--amend', '-F', arquivoTemp])
+  } finally {
+    try {
+      rmSync(arquivoTemp, { force: true })
+    } catch {
+      // temporário
+    }
+  }
+  if (!emenda.ok) return erro(`${rotulo}"git commit --amend" falhou (o commit continua como estava): ${emenda.saida}`)
+  const depois = git(pasta, ['rev-parse', 'HEAD'])
+  const arvoreDepois = git(pasta, ['rev-parse', 'HEAD^{tree}'])
+  if (!arvoreDepois.ok || arvoreDepois.saida.trim() !== arvoreAntes.saida.trim()) {
+    // Um hook de commit mexeu no conteúdo da emenda: desfaz (HEAD volta ao commit de antes) e diz.
+    git(pasta, ['update-ref', '-m', 'mikoshi: desfaz emenda que mudou a árvore', 'HEAD', antes.saida.trim()])
+    git(pasta, ['reset', '-q'])
+    return erro(`${rotulo}a emenda mudou o CONTEÚDO do commit (a árvore não é a mesma — um hook de commit acrescentou arquivos?), então foi desfeita: o HEAD voltou para ${antes.saida.trim().slice(0, 12)}. Esta ferramenta troca só a mensagem.`)
+  }
+  const linhaDepois = git(pasta, ['log', '-1', '--format=%s', 'HEAD']).saida.trim()
+  return {
+    ok: true,
+    mensagem: `${rotulo}mensagem do último commit trocada na branch \`${branchAtual}\`: ${antes.saida.trim().slice(0, 12)} → ${depois.ok ? depois.saida.trim().slice(0, 12) : '?'}.\nAntes: ${linhaAntes}\nAgora: ${linhaDepois}\nA árvore é a mesma (${arvoreDepois.saida.trim().slice(0, 12)}): só a mensagem mudou. O commit ainda não foi publicado, então nada fora desta máquina foi reescrito.`
+  }
 }
 
 function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
@@ -5152,7 +5490,7 @@ export function criarFerramentasArquiteta(
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
-                tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
+                tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -5239,7 +5577,7 @@ export function criarFerramentasArquiteta(
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 so_comentario: z.boolean().optional().describe('Ajuste só de comentário em código que esta atividade já mudou, para achado do review final; não muda lógica. A plataforma confere no diff, ao fechar a fase, que só linhas de comentário mudaram — com qualquer outra, a fase não fecha como ok.'),
-                tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
+                tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
                   .array(z.string())
                   .optional()
@@ -5780,7 +6118,7 @@ export function criarFerramentasArquiteta(
             atividades.marcarFaseEmCurso(numero, instrucaoAmbiente)
             return texto(
               `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}\n\n` +
-                `Cumpra com consultar_ambiente, executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador) — ou, se o passo é do Jean, mande o roteiro e espere a resposta com perguntar_ao_jean. ` +
+                `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação com mais de um passo, num ok só), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador) — ou, se o passo é do Jean, mande o roteiro e espere a resposta com perguntar_ao_jean. ` +
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
           }
@@ -6439,7 +6777,9 @@ ${saida.value.resultado}`
           // fase de correção e um segundo final: US$ 5 a 9 por um trabalho cujo resultado estava todo no servidor.
           // Aqui o final confere a evidência contra os critérios UMA vez, e não há segundo.
           const semDiffNoFinal = tipo === 'final' && atividadeSemDiff(opts, a)
-          if (semDiffNoFinal && atividades.temReviewFinal()) {
+          // Item 5 (2026-10-26): fase reaberta DEPOIS do final (`reabrir_fase`) muda a evidência que ele conferiu — aí há um
+          // segundo final, e o `concluir_atividade` só libera depois dele. Sem esta exceção a atividade ficava sem saída.
+          if (semDiffNoFinal && atividades.temReviewFinal() && !a.reviewFinalInvalidado) {
             return texto(
               'O review final desta atividade já rodou, e ela não tem diff versionado: não há segundo final (ele só repetiria a conferência da mesma evidência). ' +
                 'O que o primeiro apontou e você corrigiu fica no registro; siga para concluir_atividade. Se o Jean pediu outra conferência, faça com as ferramentas de ambiente.'
@@ -7193,8 +7533,51 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'simular_guarda',
+        `SÓ LEITURA, NÃO EXECUTA NADA: diz o que o envelope decidiria sobre UM comando de shell (ou um Write/Edit num caminho) numa sessão de um papel — \`liberar\`, \`liberar-com-copia\` ou \`estacionar\`, com o motivo — chamando a MESMA função de decisão que a sessão chama, com o contexto que a ponte monta para aquele papel (as regras dos repositórios, a .IA protegida, as ADRs existentes, os comandos de teste do ambiente, a branch atual). Use ao escrever o PLANO, antes de aprovar: a instrução de uma fase que manda o executor escrever na .IA, rodar \`git push\`, mexer num repositório só leitura ou usar um comando que o envelope não conhece é recusada só no meio da fase — aqui você descobre antes e escreve o plano sem depender disso (ou põe o passo na fase de documentação, ou no Jean). Papéis: \`executor\` (fase comum), \`documentacao\` (fase de documentação: a .IA liberada, ADR existente intocável), \`revisor\` (só lê; roda só os comandos de teste do ambiente), \`observador\` (o observar_projeto; só lê). \`repositorio\`: a pasta onde a sessão roda, num projeto com vários. Não substitui a conferência de produto: diz o que o ENVELOPE acha, não se o comando faz sentido.`,
+        {
+          papel: z.enum(PAPEIS_DA_GUARDA).describe('Quem executaria: "executor" (fase comum), "documentacao" (fase de documentação), "revisor" ou "observador".'),
+          comando: z.string().optional().describe('Um comando de shell, exatamente como o agente o escreveria (ex.: "git push origin HEAD", "cat docs/.IA/state/x.md"). Exatamente um entre "comando" e "caminho".'),
+          caminho: z.string().optional().describe('Um caminho que um Write/Edit tocaria (absoluto ou relativo à pasta de trabalho da sessão). Exatamente um entre "comando" e "caminho".'),
+          ferramenta: z.enum(['Write', 'Edit']).optional().describe('Com "caminho": qual ferramenta de escrita (padrão Write).'),
+          texto_antigo: z.string().optional().describe('Só com ferramenta Edit: o `old_string` — o envelope deixa passar a edição que só mexe no cabeçalho `Status:` de uma ADR.'),
+          texto_novo: z.string().optional().describe('Só com ferramenta Edit: o `new_string`.'),
+          repositorio: z.string().optional().describe('Num projeto com vários repositórios: onde a sessão roda (nome da ficha). Sem isto, a pasta do projeto.')
+        },
+        async ({ papel, comando, caminho, ferramenta, texto_antigo, texto_novo, repositorio }) => {
+          opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'simular_guarda', input: { papel, comando, caminho, ferramenta, repositorio } })
+          const fim = (mensagem: string, falhou: boolean) => {
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem.slice(0, 4000), erro: falhou })
+            return falhou ? erro(mensagem) : texto(mensagem)
+          }
+          if (!!comando?.trim() === !!caminho?.trim()) return fim('informe exatamente um entre "comando" (shell) e "caminho" (Write/Edit).', true)
+          if (comando?.trim() && (ferramenta || texto_antigo !== undefined || texto_novo !== undefined)) return fim('"ferramenta", "texto_antigo" e "texto_novo" são do Write/Edit com "caminho", não do comando de shell.', true)
+          let repo: RepositorioDoProjeto | null = null
+          if (repositorio) {
+            if (!ehMultiRepo(opts.projeto)) return fim('este projeto tem uma pasta só — não informe "repositorio"', true)
+            repo = repositorioPorNome(opts.projeto, repositorio)
+            if (!repo) return fim(`o repositório "${repositorio}" não existe neste projeto (os que existem: ${(opts.projeto.repositorios ?? []).map((r) => r.nome).join(', ')})`, true)
+          }
+          const nomeDaFerramenta = comando?.trim() ? 'Bash' : (ferramenta ?? 'Write')
+          const entrada: Record<string, unknown> = comando?.trim()
+            ? { command: comando }
+            : { file_path: caminho, ...(nomeDaFerramenta === 'Edit' ? { old_string: texto_antigo ?? '', new_string: texto_novo ?? '' } : {}) }
+          const { ctx, resumo } = contextoDoEnvelopeParaOPapel(opts, atividades, papel, repo, comando)
+          const decisao = decidir(nomeDaFerramenta, entrada, ctx)
+          const o_que = comando?.trim() ? `o comando \`${comando}\`` : `${nomeDaFerramenta} em \`${caminho}\``
+          const veredito =
+            decisao.acao === 'estacionar'
+              ? `**estacionar** — a ferramenta seria NEGADA nesta sessão. Motivo: ${decisao.motivo}.\nEscreva o plano sem depender disso: outro caminho, outra fase (a de documentação escreve na .IA), ou o passo é do Jean.`
+              : decisao.acao === 'liberar-com-copia'
+                ? `**liberar-com-copia** — passa, e a lixeira guarda antes: ${decisao.caminhos.join(', ')}.`
+                : '**liberar** — passa.'
+          return fim(`Simulação do envelope (NADA foi executado) — papel \`${papel}\`, ${o_que}:\n\n${veredito}\n\nContexto montado como a ponte monta para este papel:\n${resumo.map((l) => `- ${l}`).join('\n')}`, false)
+        }
+      ),
+
+      tool(
         'executar_no_ambiente',
-        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Para LER, use consultar_ambiente, nunca esta.',
+        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Para LER, use consultar_ambiente, nunca esta. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           comando: z
@@ -7255,7 +7638,7 @@ ${saida.value.resultado}`
 
       tool(
         'enviar_ao_ambiente',
-        'Copia UMA PASTA desta VPS (dentro do projeto, ex.: o dist/ de um build) para o servidor de homologação — e só depois do ok do Jean naquele envio. O destino é um caminho absoluto que AINDA NÃO EXISTE (ex.: ".../web/6.6.0.novo"), dentro da pasta do ambiente ou de "escritaExtra": nunca sobrescreve; trocar a pasta no ar é outro passo, por executar_no_ambiente (mv), com outro ok. A pasta não pode ter nada com cara de segredo (.env, chave, .pem). O ambiente precisa de "escrita": true. Recusa da guarda volta ANTES de perguntar ao Jean.',
+        'Copia UMA PASTA desta VPS (dentro do projeto, ex.: o dist/ de um build) para o servidor de homologação — e só depois do ok do Jean naquele envio. O destino é um caminho absoluto que AINDA NÃO EXISTE (ex.: ".../web/6.6.0.novo"), dentro da pasta do ambiente ou de "escritaExtra": nunca sobrescreve. Este é para um envio AVULSO: publicação com mais de um passo (enviar para `<destino>.novo`, trocar no ar com `mv`, conferir) vai inteira por publicar_no_ambiente, num ok só — não faça o envio aqui e a troca em executar_no_ambiente, que são dois cartões. A pasta não pode ter nada com cara de segredo (.env, chave, .pem). O ambiente precisa de "escrita": true. Recusa da guarda volta ANTES de perguntar ao Jean.',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           origem: z.string().min(1).describe('A pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist").'),
@@ -7302,6 +7685,100 @@ ${saida.value.resultado}`
           const corpo = `${r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'}\n\n${r.saida}`
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
+        }
+      ),
+
+      tool(
+        'publicar_no_ambiente',
+        `PUBLICA em homologação com UM ok do Jean para o plano inteiro: de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO} passos em ordem — cada um um comando de escrita (como em executar_no_ambiente) ou um envio de pasta desta VPS para um destino novo (como em enviar_ao_ambiente) — mais as \`conferir\` (1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO}) que provam a publicação depois. É a ferramenta de toda publicação com mais de um passo (a de 24/10 teve oito cartões). Cada passo passa ANTES, sem perguntar nada ao Jean, pela guarda que passaria sozinho (ambiente com "escrita": true, nada de segredo, sudo, systemctl, chown, caminho fora da pasta do ambiente e de "escritaExtra", um comando por passo sem ";", "&&", "||"; envio só de pasta sem segredo para destino que ainda não existe): se QUALQUER passo seria recusado, a ferramenta recusa o plano inteiro dizendo quais e por quê, e o Jean nunca vê um plano que seria barrado no meio. Aprovado, o Jean vê UM cartão com a lista numerada exata, a pasta, o seu "porque" e as conferências, e os botões "${ROTULO_EXECUTAR_O_PLANO}" e "Não executar": só o clique em "${ROTULO_EXECUTAR_O_PLANO}" roda; texto livre nunca vale como ok. Roda em ordem e PARA no primeiro passo que falhar (os seguintes ficam "não rodou"), sem desfazer nada sozinha — a resposta diz o que ficou feito no servidor e o que não. Com todos os passos ok, roda as conferências e devolve o resultado de cada uma. O plano aprovado vale UMA vez: repetir (ou mandar um plano corrigido) pede um ok novo. Plano, ok e resultado ficam em \`provas/publicacao-<hora>/publicacao.md\` da atividade — cite a pasta na evidência da fase. **Método da publicação** (decisão do Jean, 2026-10-26): ENVIE para uma pasta nova (\`<destino>.novo\`), troque no ar com um passo só (\`mv\` da antiga para \`.anterior\` e da nova para o lugar, ou a troca de um link simbólico) e declare SEMPRE \`conferir\` (o site publicado responde e mostra a versão): sem isso nada prova que publicou. Para LER, use consultar_ambiente; um passo avulso continua em executar_no_ambiente ou enviar_ao_ambiente.`,
+        {
+          ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
+          porque: z.string().min(10).max(600).describe('Em duas ou três frases, o que este plano publica e por quê — é o que o Jean lê para decidir.'),
+          passos: z
+            .array(
+              z.object({
+                tipo: z.enum(['comando', 'enviar']).describe('"comando": um comando de ESCRITA no servidor, na pasta do ambiente. "enviar": copia uma pasta desta VPS para um destino novo no servidor.'),
+                comando: z.string().optional().describe('tipo "comando": UM comando, exatamente como vai rodar, relativo à pasta do ambiente (ex.: "mv 6.6.0 6.6.0.anterior"); sem ";", "&&", "||" nem quebra de linha — cada comando é um passo.'),
+                origem: z.string().optional().describe('tipo "enviar": a pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist").'),
+                destino: z.string().optional().describe('tipo "enviar": o caminho absoluto no servidor, que ainda NÃO existe (ex.: "/var/www/html/c7/web/6.6.0.novo").')
+              })
+            )
+            .describe(`Os passos em ordem, de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO}. Ex.: enviar dist para ".../web/6.6.0.novo"; comando "mv 6.6.0 6.6.0.anterior"; comando "mv 6.6.0.novo 6.6.0".`),
+          conferir: z
+            .array(
+              z.object({
+                comando: z.string().optional().describe('Uma conferência POR LEITURA no servidor (a mesma guarda do consultar_ambiente), ex.: "cat 6.6.0/versao.txt". Exatamente um entre "comando" e "url".'),
+                url: z.string().optional().describe('Uma conferência POR ENDEREÇO: um GET http(s) no site publicado, ex.: "https://cdn.rein.net.br/ctrle7/". Exige ao menos "esperado_texto" ou "esperado_status".'),
+                esperado_texto: z.string().optional().describe('O texto que a resposta (ou a saída do comando) deve conter — a versão publicada, um título.'),
+                esperado_status: z.number().int().optional().describe('O status HTTP esperado (só em "url"). Sem ele, vale qualquer 2xx.')
+              })
+            )
+            .optional()
+            .describe(`De 1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO} conferências, rodadas só depois de TODOS os passos. Declare sempre: é o que prova que o site publicado responde e mostra a versão.`)
+        },
+        async ({ ambiente, porque, passos, conferir }) => {
+          const lista = (passos ?? []) as PassoDoPlano[]
+          const conferencias = (conferir ?? []) as ConferenciaDoPlano[]
+          opts.emitir({
+            event: 'ferramenta-inicio',
+            ator: 'arquiteta',
+            detalhe: true,
+            nome: 'publicar_no_ambiente',
+            input: { ambiente, passos: lista.map((p) => (p.tipo === 'enviar' ? { enviar: p.origem, para: p.destino } : { comando: p.comando })), conferir: conferencias.map((c) => c.comando ?? c.url) }
+          })
+          const recusa = (mensagem: string) => {
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
+            return erro(mensagem)
+          }
+          let mod: ModuloDoPlano
+          try {
+            mod = await import(CAMINHO_AMBIENTE_MJS)
+            if (typeof mod.avaliarPlano !== 'function' || typeof mod.executarPlano !== 'function') throw new Error('a ponte de ambientes (ambiente.mjs) é anterior à publicação com um ok — reenvie a ponte para a VPS')
+          } catch (err) {
+            return recusa(`não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`)
+          }
+          // A guarda ANTES do Jean: o formato, e depois cada passo e cada conferência pela guarda de sempre. Todos os problemas
+          // de uma vez, para o plano ser corrigido numa volta só — e o Jean nunca recebe para aprovar o que seria recusado.
+          const formato = problemasDoFormatoDoPlano(lista, conferencias)
+          if (formato.length) return recusa(`recusado antes de perguntar ao Jean — o plano está mal formado:\n${formato.map((p) => `- ${p}`).join('\n')}`)
+          const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
+          if (!avaliado.ok) {
+            return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${avaliado.problemas.map((p) => `- ${p}`).join('\n')}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
+          }
+          const a = atividades.obterAtiva()
+          const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
+          const cartao = textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)
+          // O ok é por PLANO e só pelo botão: o texto da resposta de um botão é "<rótulo> — <porquê>" (mikoshi-web,
+          // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
+          // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
+          const resposta = await opts.perguntar({
+            tipo: 'pergunta',
+            texto: cartao,
+            frase: `Tenho um plano de publicação com ${avaliado.itens.length} passos para rodar em ${ambiente}. A lista exata está no cartão.`,
+            opcoes: [
+              { rotulo: ROTULO_EXECUTAR_O_PLANO, porque: `Roda exatamente estes ${avaliado.itens.length} passos, nesta ordem, uma vez, e depois as conferências.` },
+              { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este plano ou propõe outro.' }
+            ]
+          })
+          const aprovado = resposta.texto.startsWith(`${ROTULO_EXECUTAR_O_PLANO} — `)
+          const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## Resposta do Jean\n\n> ${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
+          if (!aprovado) {
+            const gravada = gravarProvaDaPublicacao(pastaDaProva, cabecalho)
+            const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}${gravada ? '' : '\n\n(a prova não foi gravada na pasta da atividade)'}`
+            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem.slice(0, 4000), erro: false })
+            return texto(mensagem)
+          }
+          const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
+          if (!r.recusado) atividades.registrarObservacao()
+          const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : textoDoResultadoDaPublicacao(ambiente, r)
+          const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
+          const gravada = gravarProvaDaPublicacao(
+            pastaDaProva,
+            `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}`}\n`
+          )
+          const nota = !a ? '\n\n(sem atividade ativa: a prova não foi gravada em pasta nenhuma)' : gravada ? `\n\nPlano, ok e resultado gravados em ${pastaDaProva} (publicacao.md): cite essa pasta na evidência da fase.` : '\n\n(não consegui gravar a prova na pasta da atividade)'
+          opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
+          return r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)
         }
       ),
 
@@ -7418,6 +7895,19 @@ ${saida.value.resultado}`
             if (ativaAgora && faseFechada) lembretePreview = lembreteDoPreviewNaFase(opts, ativaAgora, faseFechada, 'fechando')
           }
           return r.ok ? texto(`${r.mensagem}${lembretePreview}`) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
+        'reabrir_fase',
+        'Volta uma fase JÁ CONCLUÍDA (marcar_fase "ok") para pendente, com o MOTIVO registrado — a mesma fase, com a tentativa somada e visível no checklist, como a que falhou. Use quando um achado novo (o review, o teste de outra fase, o Jean) mostra que o que a fase entregou estava errado ou incompleto: a saída é reabri-la e executar_fase de novo, NÃO abrir uma fase nova para corrigir a concluída (isso deixava a original dizendo "passou" e o plano crescendo). Só com a atividade em execução e nenhuma fase em curso. Se o review final JÁ rodou, ele deixa de valer: concluir_atividade recusa até um revisar_mudanca "final" novo cobrir o código corrigido. As fases que dependem da reaberta e estão ok continuam ok — a resposta lista quais, para você conferir se a correção as atinge. Fase que não está ok não se reabre (pendente já pode ser executada; em curso fecha-se com marcar_fase).',
+        {
+          numero: z.number().int().min(1).describe('Número da fase concluída a reabrir.'),
+          motivo: z.string().describe('O que a fase deixou errado ou incompleto e o que revelou isso — pelo menos uma frase, até 400 caracteres. Fica no historico.md, no PLAN.md e no estado da fase.')
+        },
+        async ({ numero, motivo }) => {
+          const r = atividades.reabrirFase(numero, motivo)
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
 
@@ -7953,6 +8443,24 @@ ${saida.value.resultado}`
           return texto(
             `Commit ${hash.ok ? hash.saida.slice(0, 12) : '(hash não lido)'} na branch \`${branchAtual.saida.trim()}\` — ${lista.length} arquivo(s):\n\n${lista.map((c) => `- ${c}`).join('\n')}\n\n${stat.saida || commit.saida}${sobra.length ? `\n\nFicou sem commit: ${sobra.join(', ')}` : ''}`
           )
+        }
+      ),
+
+      tool(
+        'corrigir_commit',
+        'Troca SÓ A MENSAGEM do último commit da branch da atividade num repositório (`git commit --amend -F`, sem `--no-verify`: o hook de commit roda) — para o caso de um commit ter ficado com a mensagem errada, que antes não tinha saída (consolidar só cria commit novo). Não muda conteúdo: recusa se houver QUALQUER coisa no index, e confere que a árvore do commit é a mesma depois. Recusa, sem mudar nada, quando: o commit já foi PUBLICADO (existe em branch remota, no upstream da branch ou no origin agora — reescrever o que saiu quebra quem puxou); a branch é a base do ambiente ou master/main/develop; a branch atual não é a da atividade; o último commit não é desta atividade (está na base, ou não há base para provar) ou é um merge; ou o repositório é só leitura. Num projeto com vários repositórios, diga qual em `repositorio`. Não serve para esconder commit nem para acrescentar arquivo: para isso, commit novo com consolidar.',
+        {
+          mensagem: z
+            .string()
+            .min(3, recusaDeMinimo('mensagem', 3, 'escreva a mensagem nova do commit, no padrão do projeto.'))
+            .describe('A mensagem NOVA e inteira do commit (substitui a de antes), no padrão do projeto — pode ter várias linhas.'),
+          repositorio: z.string().optional().describe('Num projeto com vários repositórios: em qual emendar (obrigatório). Projeto de uma pasta só: não informe.')
+        },
+        async ({ mensagem, repositorio }) => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          const r = corrigirUltimoCommit(opts, a, mensagem, repositorio)
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),
 

@@ -390,21 +390,27 @@ export async function comando(pastaProjeto, nomeAmbiente, cmd) {
     return { ok: false, saida: `recusado: ${decisao.motivo}`, truncado: false, duracaoMs: agora() - inicio }
   }
 
-  const resultado = await comVpn(pastaProjeto, async () => {
-    const script = `cd '${amb.pasta.replace(/'/g, "'\\''")}' && ${cmd}`
-    const r = await execFileP(
-      SSH_CMD,
-      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', amb.host, script],
-      { timeout: TIMEOUT_COMANDO_MS }
-    )
-    const bruta = `${r.stdout}${r.stderr}`.trim()
-    const { saida, truncado } = truncarNoFim(
-      bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_COMANDO_MS}ms)` : '(sem saída)')
-    )
-    return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
-  })
+  const resultado = await comVpn(pastaProjeto, () => leituraSemVpn(amb, cmd))
 
   return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+/**
+ * O SSH da leitura, SEM subir/derrubar VPN: quem chama já está dentro de um `comVpn` (a conferência de uma publicação,
+ * que roda no mesmo ciclo do plano). A guarda (`comandoRemotoPermitido`) é de quem chama, antes.
+ */
+async function leituraSemVpn(amb, cmd) {
+  const script = `cd '${amb.pasta.replace(/'/g, "'\\''")}' && ${cmd}`
+  const r = await execFileP(
+    SSH_CMD,
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', amb.host, script],
+    { timeout: TIMEOUT_COMANDO_MS }
+  )
+  const bruta = `${r.stdout}${r.stderr}`.trim()
+  const { saida, truncado } = truncarNoFim(
+    bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_COMANDO_MS}ms)` : '(sem saída)')
+  )
+  return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
 }
 
 /** Escrita pode demorar mais que leitura (um `composer install`, uma cópia do site): 5 min. */
@@ -442,20 +448,23 @@ export async function comandoEscrita(pastaProjeto, nomeAmbiente, cmd) {
   const previa = avaliarEscrita(pastaProjeto, nomeAmbiente, cmd)
   if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: agora() - inicio }
 
-  const resultado = await comVpn(pastaProjeto, async () => {
-    const script = `cd '${previa.pasta.replace(/'/g, "'\\''")}' && ${cmd}`
-    const r = await execFileP(
-      SSH_CMD,
-      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', previa.host, script],
-      { timeout: TIMEOUT_ESCRITA_MS }
-    )
-    const bruta = `${r.stdout}${r.stderr}`.trim()
-    const { saida, truncado } = truncarNoFim(
-      bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_ESCRITA_MS}ms)` : '(sem saída)')
-    )
-    return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
-  })
+  const resultado = await comVpn(pastaProjeto, () => escritaSemVpn(previa, cmd))
   return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+/** O SSH da escrita já avaliada, SEM subir/derrubar VPN — quem chama já está dentro de um `comVpn` (o plano de publicação roda todos os passos num só). */
+async function escritaSemVpn(previa, cmd) {
+  const script = `cd '${previa.pasta.replace(/'/g, "'\\''")}' && ${cmd}`
+  const r = await execFileP(
+    SSH_CMD,
+    ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', previa.host, script],
+    { timeout: TIMEOUT_ESCRITA_MS }
+  )
+  const bruta = `${r.stdout}${r.stderr}`.trim()
+  const { saida, truncado } = truncarNoFim(
+    bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_ESCRITA_MS}ms)` : '(sem saída)')
+  )
+  return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
 }
 
 /**
@@ -558,14 +567,289 @@ export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, des
   const inicio = agora()
   const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino)
   if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: agora() - inicio }
-  const resultado = await comVpn(pastaProjeto, async () => {
-    const r = await enviarPorTar(previa.origem, previa.host, previa.destino)
-    const bruta = `${r.stdout}${r.stderr}`.trim()
-    const { saida, truncado } = truncarNoFim(
-      r.codigo === 0 ? `enviados ${previa.arquivos} arquivo(s) para ${previa.destino}; lá chegaram: ${r.stdout.trim()}` : bruta || '(sem saída)'
-    )
-    return { ok: r.codigo === 0, saida, truncado, duracaoMs: 0 }
+  const resultado = await comVpn(pastaProjeto, () => envioSemVpn(previa))
+  return { ...resultado, duracaoMs: agora() - inicio }
+}
+
+/** O `tar | ssh` do envio já avaliado, SEM subir/derrubar VPN (mesma razão de `escritaSemVpn`). */
+async function envioSemVpn(previa) {
+  const r = await enviarPorTar(previa.origem, previa.host, previa.destino)
+  const bruta = `${r.stdout}${r.stderr}`.trim()
+  const { saida, truncado } = truncarNoFim(
+    r.codigo === 0 ? `enviados ${previa.arquivos} arquivo(s) para ${previa.destino}; lá chegaram: ${r.stdout.trim()}` : bruta || '(sem saída)'
+  )
+  return { ok: r.codigo === 0, saida, truncado, duracaoMs: 0 }
+}
+
+// ------------------------------------------------- publicação com um ok só
+//
+// Decisão do Jean (2026-10-26, item 5 da reavaliação): a publicação do site de 24/10 teve OITO cartões — um por comando
+// de escrita (`executar_no_ambiente`) e um por envio (`enviar_ao_ambiente`). Aqui o plano inteiro é avaliado ANTES do Jean
+// (cada passo pela mesma guarda de sempre), roda numa só subida de VPN, para no primeiro passo que falha e, se todos
+// passam, roda as conferências. O ok é da ferramenta (`publicar_no_ambiente`, em arquiteta.ts); nada daqui roda sem ele.
+
+/** Quantos passos e quantas conferências um plano aceita. */
+export const MINIMO_DE_PASSOS_DO_PLANO = 2
+export const MAXIMO_DE_PASSOS_DO_PLANO = 15
+export const MAXIMO_DE_CONFERENCIAS = 5
+
+/** O teto de espera de uma conferência por endereço — o site que acabou de trocar já responde, ou o plano falhou. */
+const TIMEOUT_CONFERENCIA_MS = Number(process.env.AMBIENTE_TIMEOUT_CONFERENCIA_MS) || 20_000
+/** Do corpo da resposta só se olha o começo: o texto esperado (uma versão, um título) está lá. */
+const LIMITE_CORPO_DA_CONFERENCIA = 1024 * 1024
+
+/**
+ * O comando de LEITURA pode ser usado numa conferência? A MESMA guarda do `consultar_ambiente` (`comandoRemotoPermitido`),
+ * sem tocar no servidor — como `avaliarEscrita`, para a recusa vir ANTES do cartão do Jean.
+ */
+export function avaliarLeitura(pastaProjeto, nomeAmbiente, cmd) {
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { ok: false, motivo: `não consegui ler os ambientes: ${e.message}` }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) return { ok: false, motivo: `ambiente "${nomeAmbiente}" não existe em ambientes.json (opções: ${Object.keys(ambientes).join(', ') || '(nenhuma)'})` }
+  const decisao = comandoRemotoPermitido(amb, cmd)
+  if (decisao.acao === 'estacionar') return { ok: false, motivo: decisao.motivo }
+  return { ok: true, amb }
+}
+
+/** Endereços desta própria máquina ou de metadados de nuvem: a conferência é do site PUBLICADO, e dali a Arquiteta leria serviços internos da VPS. */
+function ehEnderecoInterno(host) {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '')
+  return (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h === '0.0.0.0' ||
+    h === '::' ||
+    h === '::1' ||
+    /^127\./.test(h) ||
+    /^169\.254\./.test(h) ||
+    h === 'metadata.google.internal'
+  )
+}
+
+/**
+ * O endereço pode ser conferido? Só http(s), sem usuário/senha no endereço (segredo no cartão e no log) e fora dos
+ * endereços internos da VPS. `AMBIENTE_CONFERIR_LOCAL=1` libera o interno — só para o teste, que sobe um servidor em 127.0.0.1.
+ */
+export function avaliarEndereco(url) {
+  if (typeof url !== 'string' || !url.trim()) return { ok: false, motivo: 'o endereço da conferência está vazio' }
+  if (url.length > 500) return { ok: false, motivo: 'o endereço da conferência passa de 500 caracteres' }
+  let u
+  try {
+    u = new URL(url.trim())
+  } catch {
+    return { ok: false, motivo: `"${url.slice(0, 80)}" não é um endereço válido (use http:// ou https://)` }
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, motivo: `"${u.protocol}" não vale: a conferência é só por http:// ou https://` }
+  if (u.username || u.password) return { ok: false, motivo: 'sem usuário nem senha dentro do endereço' }
+  if (!process.env.AMBIENTE_CONFERIR_LOCAL && ehEnderecoInterno(u.hostname)) {
+    return { ok: false, motivo: `${u.hostname} é um endereço desta própria máquina ou de metadados — a conferência é do site publicado` }
+  }
+  return { ok: true, url: u.toString() }
+}
+
+/** Lê o corpo da resposta até o limite — site que devolve um arquivo enorme não enche a memória da ponte. */
+async function lerCorpoAteOLimite(resp) {
+  if (!resp.body) return ''
+  const leitor = resp.body.getReader()
+  const partes = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await leitor.read()
+    if (done) break
+    partes.push(Buffer.from(value))
+    total += value.length
+    if (total >= LIMITE_CORPO_DA_CONFERENCIA) {
+      try {
+        await leitor.cancel()
+      } catch {
+        // já fechou
+      }
+      break
+    }
+  }
+  return Buffer.concat(partes).toString('utf8')
+}
+
+/**
+ * GET no endereço publicado e confere o status e/ou o texto esperado. Sem `esperadoStatus`, vale qualquer 2xx. Não segue
+ * redirecionamento (3xx é um status como outro: quem espera 301 diz `esperadoStatus: 301`). Nunca lança.
+ */
+export async function conferirEndereco(url, { esperadoTexto, esperadoStatus } = {}) {
+  const inicio = agora()
+  const guarda = avaliarEndereco(url)
+  if (!guarda.ok) return { ok: false, saida: `recusado: ${guarda.motivo}`, duracaoMs: 0 }
+  const controle = new AbortController()
+  const temporizador = setTimeout(() => controle.abort(), TIMEOUT_CONFERENCIA_MS)
+  try {
+    const resp = await fetch(guarda.url, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controle.signal,
+      headers: { 'user-agent': 'mikoshi-conferencia', 'cache-control': 'no-cache' }
+    })
+    const corpo = await lerCorpoAteOLimite(resp)
+    const statusOk = esperadoStatus !== undefined ? resp.status === esperadoStatus : resp.status >= 200 && resp.status < 300
+    const textoOk = esperadoTexto === undefined || corpo.includes(esperadoTexto)
+    const linhas = [`HTTP ${resp.status}${esperadoStatus !== undefined ? ` (esperado ${esperadoStatus}) — ${statusOk ? 'confere' : 'NÃO confere'}` : statusOk ? ' (2xx)' : ' (esperado 2xx) — NÃO confere'}`]
+    if (esperadoTexto !== undefined) linhas.push(`texto "${esperadoTexto}": ${textoOk ? 'encontrado' : 'NÃO encontrado'}`)
+    if (!(statusOk && textoOk)) linhas.push(`começo da resposta: ${corpo.replace(/\s+/g, ' ').trim().slice(0, 200) || '(vazia)'}`)
+    return { ok: statusOk && textoOk, saida: linhas.join('\n'), duracaoMs: agora() - inicio }
+  } catch (e) {
+    const motivo = e?.name === 'AbortError' ? `não respondeu em ${TIMEOUT_CONFERENCIA_MS}ms` : String(e?.cause?.code || e?.message || e)
+    return { ok: false, saida: `não consegui chamar o endereço: ${motivo}`, duracaoMs: agora() - inicio }
+  } finally {
+    clearTimeout(temporizador)
+  }
+}
+
+/**
+ * O PLANO inteiro, avaliado antes de perguntar ao Jean. Cada passo passa pela guarda que passaria sozinho
+ * (`avaliarEscrita` para comando, `avaliarEnvio` para envio) e cada conferência pela de leitura / de endereço. Devolve TODOS
+ * os problemas de uma vez (a Arquiteta corrige o plano numa volta só), nunca um a um.
+ *
+ * Passo: `{ tipo: 'comando', comando }` ou `{ tipo: 'enviar', origem, destino }`. Conferência: `{ comando?, url?,
+ * esperadoTexto?, esperadoStatus? }` — exatamente um de `comando`/`url`; por endereço, ao menos um dos esperados.
+ */
+export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = []) {
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { ok: false, problemas: [`não consegui ler os ambientes: ${e.message}`], itens: [], conferencias: [] }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) {
+    return { ok: false, problemas: [`ambiente "${nomeAmbiente}" não existe em ambientes.json (opções: ${Object.keys(ambientes).join(', ') || '(nenhuma)'})`], itens: [], conferencias: [] }
+  }
+  const problemas = []
+  if (!Array.isArray(passos) || passos.length < MINIMO_DE_PASSOS_DO_PLANO || passos.length > MAXIMO_DE_PASSOS_DO_PLANO) {
+    problemas.push(`o plano tem de ter de ${MINIMO_DE_PASSOS_DO_PLANO} a ${MAXIMO_DE_PASSOS_DO_PLANO} passos (veio ${Array.isArray(passos) ? passos.length : 0}); um passo só vai por executar_no_ambiente ou enviar_ao_ambiente`)
+  }
+  if (!Array.isArray(conferencias) || conferencias.length > MAXIMO_DE_CONFERENCIAS) {
+    problemas.push(`no máximo ${MAXIMO_DE_CONFERENCIAS} conferências (vieram ${Array.isArray(conferencias) ? conferencias.length : '?'})`)
+  }
+  if (problemas.length) return { ok: false, problemas, itens: [], conferencias: [] }
+
+  const itens = []
+  const destinosCriados = new Map()
+  passos.forEach((p, i) => {
+    const n = i + 1
+    if (p?.tipo === 'enviar') {
+      const rotulo = `enviar \`${p.origem}\` → \`${p.destino}\``
+      if (typeof p.origem !== 'string' || !p.origem.trim() || typeof p.destino !== 'string' || !p.destino.trim()) {
+        problemas.push(`passo ${n} (enviar): falta "origem" ou "destino"`)
+        return
+      }
+      const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, p.origem, p.destino)
+      if (!previa.ok) problemas.push(`passo ${n} (${rotulo}): ${previa.motivo}`)
+      else if (destinosCriados.has(p.destino)) problemas.push(`passo ${n} (${rotulo}): o passo ${destinosCriados.get(p.destino)} já cria esse destino, e o envio nunca sobrescreve`)
+      else destinosCriados.set(p.destino, n)
+      itens.push({ n, tipo: 'enviar', rotulo, origem: p.origem, destino: p.destino, previa })
+      return
+    }
+    if (p?.tipo === 'comando') {
+      if (typeof p.comando !== 'string' || !p.comando.trim()) {
+        problemas.push(`passo ${n} (comando): o comando está vazio`)
+        return
+      }
+      const rotulo = `\`${p.comando}\``
+      const previa = avaliarEscrita(pastaProjeto, nomeAmbiente, p.comando)
+      if (!previa.ok) problemas.push(`passo ${n} (${rotulo}): ${previa.motivo}`)
+      itens.push({ n, tipo: 'comando', rotulo, comando: p.comando, previa })
+      return
+    }
+    problemas.push(`passo ${n}: "tipo" tem de ser "comando" ou "enviar"`)
   })
+
+  const confs = []
+  conferencias.forEach((c, i) => {
+    const n = i + 1
+    const temComando = typeof c?.comando === 'string' && c.comando.trim()
+    const temUrl = typeof c?.url === 'string' && c.url.trim()
+    if (!!temComando === !!temUrl) {
+      problemas.push(`conferência ${n}: informe exatamente um entre "comando" (leitura no ambiente) e "url" (endereço http/https)`)
+      return
+    }
+    if (temUrl) {
+      if (c.esperadoTexto === undefined && c.esperadoStatus === undefined) {
+        problemas.push(`conferência ${n} (${c.url}): diga o que esperar — "esperado_texto" e/ou "esperado_status" (um endereço que só "responde" não prova a versão)`)
+        return
+      }
+      const g = avaliarEndereco(c.url)
+      if (!g.ok) problemas.push(`conferência ${n} (${c.url}): ${g.motivo}`)
+      confs.push({ n, tipo: 'url', rotulo: c.url, url: c.url, esperadoTexto: c.esperadoTexto, esperadoStatus: c.esperadoStatus })
+      return
+    }
+    const g = avaliarLeitura(pastaProjeto, nomeAmbiente, c.comando)
+    if (!g.ok) problemas.push(`conferência ${n} (\`${c.comando}\`): ${g.motivo}`)
+    confs.push({ n, tipo: 'comando', rotulo: `\`${c.comando}\``, comando: c.comando, esperadoTexto: c.esperadoTexto })
+  })
+  return { ok: problemas.length === 0, problemas, itens, conferencias: confs, host: amb.host, pasta: amb.pasta }
+}
+
+/**
+ * Roda o plano JÁ APROVADO pelo Jean (o ok é da ferramenta; esta função nunca é chamada sem ele, e por isso não tem CLI).
+ * A guarda roda de novo (a ficha do ambiente pode ter mudado entre a pergunta e o ok). Uma subida de VPN para tudo. Para no
+ * primeiro passo que falha — os seguintes ficam `nao-rodou` — e NÃO desfaz nada. Só com todos os passos ok roda as
+ * conferências. Devolve, por passo e por conferência: `estado` ('rodou' | 'falhou' | 'nao-rodou'), `ok`, `saida`, `duracaoMs`.
+ */
+export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = []) {
+  const inicio = agora()
+  const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias)
+  if (!plano.ok) return { ok: false, recusado: true, saida: `recusado: ${plano.problemas.join('; ')}`, passos: [], conferencias: [], duracaoMs: agora() - inicio }
+  const naoRodou = (item) => ({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 })
+
+  const resultado = await comVpn(pastaProjeto, async () => {
+    const feitos = []
+    let parou = false
+    for (const item of plano.itens) {
+      if (parou) {
+        feitos.push(naoRodou(item))
+        continue
+      }
+      const t0 = agora()
+      let r
+      try {
+        r = item.tipo === 'enviar' ? await envioSemVpn(item.previa) : await escritaSemVpn(item.previa, item.comando)
+      } catch (e) {
+        r = { ok: false, saida: `erro inesperado: ${e?.message ?? String(e)}`, truncado: false }
+      }
+      feitos.push({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: r.ok ? 'rodou' : 'falhou', ok: r.ok, saida: r.saida, truncado: r.truncado, duracaoMs: agora() - t0 })
+      if (!r.ok) parou = true
+    }
+    const conferidas = []
+    for (const c of plano.conferencias) {
+      if (parou) {
+        conferidas.push(naoRodou(c))
+        continue
+      }
+      const t0 = agora()
+      let r
+      try {
+        if (c.tipo === 'url') {
+          r = await conferirEndereco(c.url, { esperadoTexto: c.esperadoTexto, esperadoStatus: c.esperadoStatus })
+        } else {
+          const lida = await leituraSemVpn({ host: plano.host, pasta: plano.pasta }, c.comando)
+          const textoOk = c.esperadoTexto === undefined || lida.saida.includes(c.esperadoTexto)
+          r = { ok: lida.ok && textoOk, saida: c.esperadoTexto !== undefined ? `${lida.saida}\n(texto "${c.esperadoTexto}": ${textoOk ? 'encontrado' : 'NÃO encontrado'})` : lida.saida, truncado: lida.truncado }
+        }
+      } catch (e) {
+        r = { ok: false, saida: `erro inesperado: ${e?.message ?? String(e)}` }
+      }
+      conferidas.push({ n: c.n, tipo: c.tipo, rotulo: c.rotulo, estado: r.ok ? 'rodou' : 'falhou', ok: r.ok, saida: r.saida, truncado: Boolean(r.truncado), duracaoMs: agora() - t0 })
+    }
+    return { ok: !parou && conferidas.every((c) => c.ok), saida: '', truncado: false, duracaoMs: 0, passos: feitos, conferencias: conferidas }
+  })
+
+  // A VPN do projeto não subiu: `comVpn` devolve só o motivo, sem rodar `operar` — nenhum passo rodou.
+  if (!resultado.passos) {
+    return { ok: false, vpn: resultado.saida, saida: resultado.saida, passos: plano.itens.map(naoRodou), conferencias: plano.conferencias.map(naoRodou), duracaoMs: agora() - inicio }
+  }
   return { ...resultado, duracaoMs: agora() - inicio }
 }
 

@@ -123,8 +123,8 @@ const { criarFerramentasArquiteta } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', ['@anthropic-ai/claude-agent-sdk', 'zod'])).href
 )
 
-// As ferramentas MCP do ciclo + as 3 de leitura. Eram 22; `subir_preview` (2026-10-25) fez 23 e `testar_na_tela` fez 24 e `procurar_consumidores` (2026-10-25, item 4) fez 25. Quem criar outra soma aqui, num lugar só.
-const TOTAL_DO_CICLO = 25
+// As ferramentas MCP do ciclo + as 3 de leitura. Eram 22; `subir_preview` (2026-10-25) fez 23 e `testar_na_tela` fez 24 e `procurar_consumidores` (2026-10-25, item 4) fez 25. O item 5 (2026-10-26) somou quatro: `publicar_no_ambiente`, `corrigir_commit`, `reabrir_fase` e `simular_guarda` = 29. Quem criar outra soma aqui, num lugar só.
+const TOTAL_DO_CICLO = 29
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -401,6 +401,13 @@ await verificar(
       cheia.includes('mcp__arquiteta__procurar_consumidores') && !ferramentasPermitidas('consulta').includes('mcp__arquiteta__procurar_consumidores'),
       'procurar_consumidores é do ciclo (anota a procura na atividade), nunca do modo consulta'
     )
+    // Item 5 da reavaliação (2026-10-26): as quatro ferramentas novas mexem no estado, no servidor ou na história do git — ou montam o contexto da atividade —, então são do ciclo e nunca do modo consulta.
+    for (const nova of ['publicar_no_ambiente', 'corrigir_commit', 'reabrir_fase', 'simular_guarda']) {
+      assert(
+        cheia.includes(`mcp__arquiteta__${nova}`) && !ferramentasPermitidas('consulta').includes(`mcp__arquiteta__${nova}`),
+        `${nova} é do ciclo, nunca do modo consulta`
+      )
+    }
     assert(
       cheia.includes('mcp__arquiteta__estado_da_atividade'),
       'a lista cheia deveria incluir estado_da_atividade (leitura)'

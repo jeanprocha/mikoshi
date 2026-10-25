@@ -54,6 +54,7 @@
     "test:gate-do-plano": "node scripts/testar-gate-do-plano.mjs",
     "test:gate-spec": "node scripts/testar-gate-spec.mjs",
     "test:consumidores": "node scripts/testar-consumidores.mjs",
+    "test:publicacao": "node scripts/testar-publicacao.mjs",
     "test:navegador": "node scripts/testar-navegador.mjs",
     "test:boletim": "node scripts/testar-boletim.mjs",
     "test:aviso-direto": "node scripts/testar-aviso-direto.mjs",
