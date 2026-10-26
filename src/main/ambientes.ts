@@ -22,6 +22,7 @@
  */
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
+import { tokenizar } from './comando'
 import { decidir, type Decisao } from './envelope'
 import { pastaIA } from './pastaIA'
 
@@ -498,6 +499,42 @@ export function comandoRemotoDeEscrita(ambiente: Ambiente, comando: string): Dec
     { command: comando },
     { raiz: ambiente.pasta, raizesExtras: ambiente.escritaExtra }
   )
+}
+
+/**
+ * Os caminhos RELATIVOS que um `mv`/`cp`/`rm`/`ln` de um PLANO DE PUBLICAÇÃO usaria num ambiente com `escritaExtra`.
+ *
+ * Por que existe (26/10, REIN, publicação do Web em homologação): os comandos rodam com `cd '<pasta do ambiente>' && …`, e a
+ * pasta do Web é `escritaExtra`, não `pasta`. A Arquiteta mandou `mv 6.6.0 6.6.0.anterior` querendo o site, e o caminho
+ * relativo cairia em `<pasta>/6.6.0` — falharia no passo 2, DEPOIS do ok do Jean e do envio do passo 1. Checar se o caminho
+ * existe em `<pasta>` custaria um SSH (e a VPN) antes do cartão; então, quando o ambiente tem `escritaExtra` (há mais de um
+ * lugar possível), o plano exige caminho ABSOLUTO nesses quatro comandos. Sem `escritaExtra` o relativo só pode cair em
+ * `pasta` e continua valendo. `ln`: só o NOME do link (último argumento) é resolvido a partir do `cd`; o alvo de um link
+ * simbólico relativo (`ln -sfn 6.6.0.novo atual`) é relativo ao próprio link e não conta. Não decide nada sozinha: devolve a
+ * lista, e quem chama (`avaliarPlano`, em ambiente.mjs) recusa o plano com o motivo.
+ */
+export function caminhosRelativosDeEscrita(ambiente: Ambiente, comando: string): string[] {
+  if (!ambiente.escritaExtra?.length) return []
+  const achados: string[] = []
+  for (const seg of tokenizar(comando)) {
+    const nome = seg.nome.replace(/^.*[\\/]/, '')
+    if (nome !== 'mv' && nome !== 'cp' && nome !== 'rm' && nome !== 'ln') continue
+    const soltos: string[] = []
+    let fimDasOpcoes = false
+    for (const a of seg.argumentos) {
+      if (/^[A-Za-z_]\w*=/.test(a)) continue // `VAR=x mv …`: atribuição de prefixo
+      if (!fimDasOpcoes && a === '--') {
+        fimDasOpcoes = true
+        continue
+      }
+      if (!fimDasOpcoes && a.startsWith('-')) continue
+      soltos.push(a)
+    }
+    const alvos = nome === 'ln' ? (soltos.length >= 2 ? soltos.slice(-1) : []) : soltos
+    // `~` e `$VAR` não são relativos: o shell os expande para um lugar que não depende do `cd`.
+    for (const a of alvos) if (!/^[/~$]/.test(a)) achados.push(a)
+  }
+  return achados
 }
 
 export function comandoRemotoPermitido(ambiente: Ambiente, comando: string): Decisao {

@@ -68,6 +68,27 @@ if (!NA_VPS) {
   ok('passos: alvo com papel inexistente é recusado na validação, não no navegador', recusa([{ acao: 'clicar', alvo: 'papel=banana:x' }], 'papel "banana"'))
   ok('passos: o teto do login da ficha é 15', recusa(Array(16).fill({ acao: 'ler' }), '16 passos', { max: N.MAX_PASSOS_DE_LOGIN }))
 
+  // --- atrito 1 de 26/10: um espaço contra dois (a Arquiteta digitou "ZZ  YY" e leu "ZZ YY")
+  {
+    const ex = N.validarPassos([{ acao: 'conferir', texto: 'ZZ  YY', alvo: 'rotulo=Cliente', exato: true }, { acao: 'conferir', texto: 'ZZ', exato: false }])
+    ok('conferir: `exato` booleano passa e fica no passo (só quando true)', ex.ok && ex.passos[0].exato === true && ex.passos[1].exato === undefined, JSON.stringify(ex))
+    ok('conferir: `exato` que não é booleano é recusado dizendo o passo', recusa([{ acao: 'conferir', texto: 'a', exato: 'sim' }], 'passo 1 (conferir): `exato`'))
+    const lido = N.mostrarValorDeCampo('ZZ  YY')
+    ok('ler de campo: dois espaços ficam visíveis (␠␠), entre aspas, com o tamanho — e não viram um só', lido === 'valor do campo (6 caracteres): "ZZ␠␠YY"' && lido !== N.mostrarValorDeCampo('ZZ YY'), lido)
+    ok('ler de campo: um espaço só continua espaço; quebra e tab saem escapados; vazio é ""', N.mostrarValorDeCampo('a b') === 'valor do campo (3 caracteres): "a b"' && N.mostrarValorDeCampo('a\nb\tc').includes('a\\nb\\tc') && N.mostrarValorDeCampo('') === 'valor do campo (0 caracteres): ""')
+    ok('ler de campo: espaço nas pontas e três espaços também aparecem', N.mostrarValorDeCampo('  x   y ') === 'valor do campo (8 caracteres): "␠␠x␠␠␠y "', N.mostrarValorDeCampo('  x   y '))
+    const segredo = N.mostrarValorDeCampo('cliente Zq9-segredo-do-teste ok', ['Zq9-segredo-do-teste'])
+    ok('ler de campo: o segredo conhecido sai mascarado, mesmo dentro das aspas', !segredo.includes('Zq9') && segredo.includes('••••'), segredo)
+    ok('ler de campo: corta no teto antes de formatar', N.mostrarValorDeCampo('x'.repeat(5000)).length < N.MAX_TEXTO_LIDO + 60 && N.mostrarValorDeCampo('x'.repeat(5000)).startsWith('valor do campo (5000 caracteres)'))
+    ok('conferir de campo: o esperado também sai com os espaços repetidos marcados (para ver a diferença de um espaço)', N.entreAspasComEspacosMarcados('ZZ YY') === '"ZZ YY"' && N.entreAspasComEspacosMarcados('ZZ   YY') === '"ZZ␠␠␠YY"', N.entreAspasComEspacosMarcados('ZZ   YY'))
+    // conferir comum x exato
+    const c = N.textoConfere
+    ok('conferir comum: não distingue um espaço de dois, nem a caixa (o comportamento de sempre)', c('Rua  das  Flores', 'rua das flores') === true && c('ZZ  YY', 'ZZ YY') === true)
+    ok('conferir exato: um espaço a mais ou a menos e a caixa reprovam', c('ZZ  YY', 'ZZ YY', { exato: true }) === false && c('ZZ YY', 'ZZ  YY', { exato: true }) === false && c('Zz YY', 'ZZ YY', { exato: true }) === false && c('ZZ YY', 'ZZ YY', { exato: true }) === true)
+    ok('conferir exato em texto de tela: basta aparecer, sem normalizar', c('Cliente: ZZ  YY ok', 'ZZ  YY', { exato: true, ehCampo: false }) === true && c('Cliente: ZZ YY ok', 'ZZ  YY', { exato: true, ehCampo: false }) === false)
+    ok('conferir exato em campo: o valor inteiro tem de ser igual (não só conter)', c('ZZ  YY', 'ZZ  YY', { exato: true, ehCampo: true }) === true && c('ZZ  YY ', 'ZZ  YY', { exato: true, ehCampo: true }) === false && c('xZZ  YY', 'ZZ  YY', { exato: true, ehCampo: true }) === false)
+  }
+
   // --- interpretarAlvo
   const al = (s) => N.interpretarAlvo(s)
   ok('alvo: sem prefixo é texto visível (inclusive "Entrar", que parece tag)', al('Entrar').tipo === 'texto' && al('Entrar').valor === 'Entrar' && al('Entrar').exato === false)
@@ -427,6 +448,30 @@ try {
     // Usada no review: o bloco lê esta pasta de verdade.
     const bloco = N.blocoDeProvasDeTela(ativ, [`provas/${pasta.split(/[\\/]/).pop()}`])
     ok('R1: o bloco do review lê esta prova real e a marca como PASSOU', bloco.includes('PASSOU') && bloco.includes('Prova de tela: OK'), bloco.slice(0, 400))
+  }
+
+  // R1b — 26/10: um espaço contra dois. A Arquiteta digitou "ZZ  YY" e o `ler` devolvia "ZZ YY": agora o valor do campo vem exato.
+  // (Só roda na VPS, onde mora o Chromium do Playwright: o gêmeo sem navegador está na parte pura, `mostrarValorDeCampo`/`textoConfere`.)
+  {
+    const campo = 'rotulo=Buscar cliente'
+    const r = await chamar({
+      urlInicial: `${BASE}/`,
+      passos: [
+        { acao: 'digitar', alvo: campo, texto: 'ZZ  YY' },
+        { acao: 'ler', alvo: campo },
+        { acao: 'conferir', texto: 'ZZ  YY', alvo: campo, exato: true },
+        { acao: 'conferir', texto: 'zz yy', alvo: campo }
+      ]
+    }, ativ)
+    ok('R1b: ler de um input mostra o valor exato, com os dois espaços marcados', r.ok === true && r.texto.includes('valor do campo (6 caracteres): "ZZ␠␠YY"'), r.texto)
+    const r2 = await chamar({
+      urlInicial: `${BASE}/`,
+      passos: [
+        { acao: 'digitar', alvo: campo, texto: 'ZZ  YY' },
+        { acao: 'conferir', texto: 'ZZ YY', alvo: campo, exato: true, ms: 600 }
+      ]
+    }, ativ)
+    ok('R1b: conferir exato de UM espaço contra um campo com DOIS falha, mostrando o valor com ␠␠', r2.ok === false && r2.texto.includes('"ZZ␠␠YY"'), r2.texto)
   }
 
   // R2 — falha: para no passo, foto da falha, o resto "não executado".

@@ -26,7 +26,7 @@ if (!bundle) {
   execSync('npm run --silent build:ponte:ambientes', { stdio: 'inherit' })
 }
 
-const { lerAmbientes, lerCredenciais, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita } = await import(
+const { lerAmbientes, lerCredenciais, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita } = await import(
   pathToFileURL(resolve(bundle ?? 'ponte/ambientes.bundle.mjs')).href
 )
 
@@ -309,6 +309,11 @@ try {
       ['php artisan config:show logging.channels.daily.level', 'liberar', null],
       ['php artisan config:show services.mailgun', 'estacionar', 'folha conhecida'],
       ['php artisan config:show mail.mailers.smtp', 'estacionar', 'folha conhecida'],
+      // 26/10 (REIN): padrão de grep começando em "/" foi lido como caminho (guarda do consultar_ambiente e da publicação)
+      ["grep -c '/ctrle7/6.6.0/' index.html", 'liberar', null],
+      ["grep -o '/ctrle7/[^\"]*' index.html", 'liberar', null],
+      ["grep -c '/ctrle7/6.6.0/' /var/www/html/c7/web/6.6.0/index.html", 'estacionar', 'fora de'],
+      ["grep -rn --include '*.js' -e '/assets/' -e '/ctrle7/' .", 'liberar', null],
       ['php -m', 'liberar', null],
       ['php --ini', 'liberar', null],
       ['php -i', 'estacionar', null],
@@ -354,6 +359,30 @@ try {
       const acaoOk = esperado === 'liberar' ? d.acao !== 'estacionar' : d.acao === 'estacionar'
       const motivoOk = trecho ? d.acao === 'estacionar' && semAcento(d.motivo).includes(trecho) : true
       conferir(`comandoRemotoDeEscrita: "${cmd}"${amb.escrita ? '' : ' (sem escrita)'} -> ${esperado}`, acaoOk && motivoOk, JSON.stringify(d))
+    }
+  }
+
+  // ------------------------------------------------- caminhosRelativosDeEscrita (26/10, REIN)
+  // Num ambiente COM escritaExtra, o relativo de mv/cp/rm/ln cairia em <pasta> (os comandos rodam com `cd '<pasta>' && …`).
+  {
+    const base = { host: 'h', pasta: '/var/www/html/c7/api', branchBase: 'homolog', escrita: true }
+    const comExtra = { ...base, escritaExtra: ['/var/www/html/c7/web'] }
+    const casos = [
+      [comExtra, 'mv 6.6.0 6.6.0.anterior', ['6.6.0', '6.6.0.anterior']],
+      [comExtra, 'mv /var/www/html/c7/web/6.6.0 /var/www/html/c7/web/6.6.0.anterior', []],
+      [comExtra, 'mv /var/www/html/c7/web/6.6.0 antigo', ['antigo']],
+      [comExtra, 'rm -rf -- velho /var/www/html/c7/web/x', ['velho']],
+      [comExtra, 'cp -a ./a /var/www/html/c7/web/b', ['./a']],
+      [comExtra, 'ln -sfn 6.6.0.novo /var/www/html/c7/web/atual', []],
+      [comExtra, 'ln -sfn /var/www/html/c7/web/6.6.0.novo atual', ['atual']],
+      [comExtra, 'mv ~/x $HOME/y', []],
+      [comExtra, 'chmod -R g+w 6.6.0', []],
+      [comExtra, 'VAR=1 rm velho', ['velho']],
+      [base, 'mv 6.6.0 6.6.0.anterior', []]
+    ]
+    for (const [amb, cmd, esperado] of casos) {
+      const r = caminhosRelativosDeEscrita(amb, cmd)
+      conferir(`caminhosRelativosDeEscrita: "${cmd}"${amb.escritaExtra ? '' : ' (sem escritaExtra)'} -> [${esperado.join(', ')}]`, JSON.stringify(r) === JSON.stringify(esperado), JSON.stringify(r))
     }
   }
 

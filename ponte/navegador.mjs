@@ -36,11 +36,14 @@ import {
   lerSegredosEnv,
   mascararObjeto,
   mascararTexto,
+  entreAspasComEspacosMarcados,
   mascararUrl,
   montarResumo,
+  mostrarValorDeCampo,
   resumirConsole,
   resumirRede,
   substituirPlaceholders,
+  textoConfere,
   MAX_TEXTO_LIDO
 } from './navegador.bundle.mjs'
 
@@ -72,7 +75,7 @@ function descrever(p) {
     case 'foto':
       return `foto${p.nome ? ` ${p.nome}` : ''}`
     case 'conferir':
-      return `conferir que aparece ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
+      return `conferir que ${p.exato ? 'é exatamente' : 'aparece'} ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
     default:
       return p.acao
   }
@@ -184,15 +187,21 @@ async function tirarFoto(ctx, nome) {
   return arquivo
 }
 
-/** O texto visível de uma região (ou da página), para `ler` e `conferir`. Campo de senha nunca é lido. */
-async function textoDe(pagina, alvo) {
+/**
+ * O texto visível de uma região (ou da página), para `ler` e `conferir`. Campo de senha nunca é lido. `ehCampo` diz que o texto
+ * é o VALOR de um INPUT/TEXTAREA (sem normalizar em lugar nenhum): `ler` o mostra exato e `conferir exato` o compara inteiro.
+ */
+async function lerDe(pagina, alvo) {
   const loc = alvo ? visiveis(pagina, alvo).first() : pagina.locator('body')
   await loc.waitFor({ state: 'attached', timeout: 5000 })
   return loc.evaluate((el) => {
-    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') return el.type === 'password' ? '(campo de senha: valor não lido)' : el.value
-    return el.innerText
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+      return el.type === 'password' ? { texto: '(campo de senha: valor não lido)', ehCampo: false } : { texto: el.value, ehCampo: true }
+    }
+    return { texto: el.innerText, ehCampo: false }
   })
 }
+const textoDe = async (pagina, alvo) => (await lerDe(pagina, alvo)).texto
 
 async function executarPasso(ctx, p) {
   const pagina = ctx.atual()
@@ -240,8 +249,10 @@ async function executarPasso(ctx, p) {
       return {}
     }
     case 'ler': {
-      const bruto = await textoDe(pagina, p.alvo)
-      const lido = mascararTexto(String(bruto).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
+      const { texto: bruto, ehCampo } = await lerDe(pagina, p.alvo)
+      // Campo: o valor EXATO (dois espaços ficam visíveis); o resto da tela continua normalizado.
+      if (ehCampo) return { lido: mostrarValorDeCampo(String(bruto), ctx.segredos) }
+      const lido =mascararTexto(String(bruto).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
       return { lido: lido || '(vazio)' }
     }
     case 'foto': {
@@ -251,15 +262,22 @@ async function executarPasso(ctx, p) {
     case 'conferir': {
       const fim = Date.now() + Math.min(p.ms ?? 5000, ctx.restante())
       let visivel = ''
+      let ehCampo = false
       do {
         try {
-          visivel = await textoDe(ctx.atual(), p.alvo)
+          ;({ texto: visivel, ehCampo } = await lerDe(ctx.atual(), p.alvo))
         } catch {
           visivel = ''
+          ehCampo = false
         }
-        if (norm(visivel).includes(norm(p.texto))) return {}
+        if (textoConfere(visivel, p.texto, { exato: p.exato === true, ehCampo })) return {}
         await dormir(250)
       } while (Date.now() < fim)
+      // Num campo a diferença pode ser UM espaço: mostra o esperado e o valor como estão, com os espaços repetidos marcados.
+      if (ehCampo) {
+        const esperado = entreAspasComEspacosMarcados(mascararTexto(p.texto, ctx.segredos))
+        throw new Error(`o campo ${p.exato ? 'não é' : 'não contém'} ${esperado}. O que ele tem — ${mostrarValorDeCampo(String(visivel), ctx.segredos, 300)}`)
+      }
       const trecho = mascararTexto(String(visivel).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 300)
       throw new Error(`não achei ${JSON.stringify(p.texto)} na tela. O que está visível: ${JSON.stringify(trecho)}`)
     }

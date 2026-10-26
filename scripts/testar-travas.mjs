@@ -906,6 +906,90 @@ async function parteAspasEmObservarProjeto() {
   }
 }
 
+/**
+ * 26/10 (atrito 4 das atividades da REIN de 25/10): os tetos de texto das ferramentas aceitam até 10% acima, com um aviso curto;
+ * acima disso, a recusa de sempre. Casos reais: instrução de fase 1.152 → 915 contra 800; `resultado` 1.398 e 1.267 contra 1.200;
+ * `fraseParaOJean` 338 e 349 contra 300. Um aviso de uma chamada recusada por outro motivo não vaza para a seguinte.
+ */
+async function parteFolgaDeTamanho() {
+  console.log('\n17) tetos de texto: até 10% acima grava e avisa; acima disso recusa (atrito 4 de 26/10)')
+  const lab = laboratorio()
+  try {
+    await atividadeExecutando(lab, Array.from({ length: 6 }, (_, i) => fase(`aprovada ${i + 1}`,'nada a testar, é teste seco')))
+    const t = (n) => 'x'.repeat(n)
+    const nova = (instrucao, teste = 'nada a testar, é teste seco', motivo = 'o teste revelou trabalho do mesmo objetivo') => ({
+      fases: [{ nome: 'acrescentada', instrucao, teste, depende: [] }],
+      motivo
+    })
+    const na800 = await lab.chamar('acrescentar_fase', nova(t(800)))
+    ok('instrução de exatamente 800 passa, sem aviso', /acrescentada\(s\) ao plano/.test(na800) && !na800.includes('passou'), na800)
+    const na850 = await lab.chamar('acrescentar_fase', nova(t(850)))
+    ok('instrução de 850 (6% acima) grava e avisa: passou 50 caracteres do teto de 800, mire em 680', /acrescentada\(s\) ao plano/.test(na850) && na850.includes('"instrucao" passou 50 caracteres do teto de 800') && na850.includes('mire em 680'), na850)
+    ok('a fase de 850 entrou no plano', lab.estado().fases.length === 8, String(lab.estado().fases.length))
+    const na880 = await lab.chamar('acrescentar_fase', nova(t(880)))
+    ok('instrução de 880 (o limite da folga) ainda passa', /acrescentada\(s\) ao plano/.test(na880) && na880.includes('passou 80 caracteres'), na880)
+    const na915 = await lab.chamar('acrescentar_fase', nova(t(915)))
+    ok('a instrução de 915 da noite de 25/10 (contra 800) era recusada: 915 passa de 880 e segue recusada, com o corte exato', na915.includes('"instrucao" com 915 caracteres; o limite é 800') && na915.includes('Corte pelo menos 115') && !na915.includes('acrescentada(s)') && lab.estado().fases.length === 9, na915)
+    const na1152 = await lab.chamar('acrescentar_fase', nova(t(1152)))
+    ok('a instrução de 1.152 continua recusada', na1152.includes('com 1152 caracteres; o limite é 800') && lab.estado().fases.length === 9, na1152)
+
+    // Dois campos na folga: um aviso para cada um. Um campo acima da folga + outro na folga: recusa, SEM aviso e sem vazar para a próxima.
+    const doisAvisos = await lab.chamar('acrescentar_fase', nova(t(850), t(320)))
+    ok('instrução e teste na folga: os dois avisos vêm', doisAvisos.includes('"instrucao" passou 50') && doisAvisos.includes('"teste" passou 20 caracteres do teto de 300'), doisAvisos)
+    const recusaComAviso = await lab.chamar('acrescentar_fase', nova(t(850), t(340)))
+    ok('teste acima da folga (340) com a instrução na folga: recusa o conjunto, sem aviso de gravação', recusaComAviso.includes('"teste" com 340 caracteres; o limite é 300') && !recusaComAviso.includes('aceito desta vez'), recusaComAviso)
+    const seguinte = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco'))
+    ok('o aviso da chamada recusada não vaza para a chamada seguinte', /acrescentada\(s\) ao plano/.test(seguinte) && !seguinte.includes('passou'), seguinte)
+    const motivoNaFolga = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco', t(320)))
+    ok('motivo de 320 (teto 300) grava e avisa', /acrescentada\(s\) ao plano/.test(motivoNaFolga) && motivoNaFolga.includes('"motivo" passou 20 caracteres do teto de 300'), motivoNaFolga)
+    const motivoLongo = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco', t(340)))
+    ok('motivo de 340 recusa', motivoLongo.includes('"motivo" com 340 caracteres; o limite é 300'), motivoLongo)
+
+    // fraseParaOJean (teto 300): 338/349 da noite de 25/10 seguem recusadas; 320 grava com aviso.
+    const frase = (n, pergunta) => lab.chamar('perguntar_ao_jean', { pergunta, fraseParaOJean: t(n) })
+    const f320 = await frase(320, 'Posso seguir com a fase acrescentada agora ou prefere parar?')
+    ok('fraseParaOJean de 320 passa, com aviso do teto 300 (e mire em 255)', !f320.includes('o limite é') && f320.includes('"fraseParaOJean" passou 20 caracteres do teto de 300') && f320.includes('mire em 255'), f320)
+    const f338 = await frase(338, 'O desenho das etapas restantes do plano está de acordo?')
+    ok('fraseParaOJean de 338 (a recusada de 25/10) continua recusada', f338.includes('com 338 caracteres; o limite é 300'), f338)
+
+    // Encerra com o resultado de cancelar_atividade (motivo, teto 1.200): 1.300 está na folga.
+    const cancelada = await lab.chamar('cancelar_atividade', { motivo: t(1300), fraseParaOJean: 'Cancelei a atividade de teste.' })
+    ok('motivo do cancelamento de 1.300 (teto 1.200) cancela e avisa', !cancelada.includes('o limite é') && cancelada.includes('"motivo" passou 100 caracteres do teto de 1200'), cancelada.slice(-300))
+  } finally {
+    lab.limpar()
+  }
+}
+
+/**
+ * 26/10 (atrito 5): fase de documentação acrescentada sem "atende" quando a SPEC tem critérios. Antes era recusada ("não declara
+ * atende"); documentação não atende critério de produto — ausência vale `[]`. A fase de código sem "atende" continua recusada.
+ */
+async function parteDocumentacaoSemAtende() {
+  console.log('\n18) acrescentar_fase: fase de documentação (e só-comentário) não precisa de "atende" (atrito 5 de 26/10)')
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Documentação sem atende', objetivo: 'provar a fase de documentação sem atende' })
+    await lab.chamar('registrar_atividade', {
+      secao: 'SPEC',
+      texto: '### Objetivo\nProvar que a fase de documentação não pede atende.\n\n### Como saber que ficou certo\n- C1: quando a SPEC tem critérios, a fase de documentação entra sem atende\n- C2: quando a fase é de código, atende continua obrigatório'
+    })
+    ok('(apoio) a SPEC gravou dois critérios', (lab.estado().criterios ?? []).length === 2, JSON.stringify(lab.estado().criterios))
+    const definida = await lab.chamar('definir_fases', { fases: [{ ...fase('código', 'nada a testar, é teste seco'), atende: ['C1', 'C2'] }], ...PLANO_PRONTO })
+    const aprovada = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco com uma fase só', decisoes: 'nada' })
+    ok('(apoio) o plano foi aprovado e a atividade está executando', lab.estado().estado === 'executando', definida + ' ||| ' + aprovada)
+    const doc = { nome: 'documentar', instrucao: 'atualiza a documentação do que a atividade mudou', teste: 'nada a testar, é teste seco', depende: [], documentacao: true }
+    const semAtende = await lab.chamar('acrescentar_fase', { fases: [doc], motivo: 'a etapa documentar do review final' })
+    ok('fase de documentação SEM "atende" entra, mesmo com critérios na SPEC', /acrescentada\(s\) ao plano/.test(semAtende) && !semAtende.includes('não declara'), semAtende)
+    ok('ela fica sem critérios atendidos (vale [])', (lab.estado().fases[1].atende ?? []).length === 0, JSON.stringify(lab.estado().fases[1]))
+    const codigo = await lab.chamar('acrescentar_fase', { fases: [{ nome: 'mais código', instrucao: 'mexe em código de verdade agora', teste: 'nada a testar, é teste seco', depende: [] }], motivo: 'o teste revelou código do mesmo objetivo' })
+    ok('fase de CÓDIGO sem "atende" continua recusada (controle)', codigo.includes('não declara "atende"'), codigo)
+    const docComAtende = await lab.chamar('acrescentar_fase', { fases: [{ ...doc, nome: 'documentar de novo', atende: ['C9'] }], motivo: 'a etapa documentar do review final' })
+    ok('fase de documentação que DECLARA um critério inexistente continua recusada (declarou, então vale a conferência)', docComAtende.includes('"C9"'), docComAtende)
+  } finally {
+    lab.limpar()
+  }
+}
+
 console.log('Teste seco das travas do ciclo (nenhuma sessão de modelo é aberta)')
 await parteEvidencia()
 await parteFalhaERetentativa()
@@ -924,5 +1008,7 @@ await parteJaExistiaSemExecutor()
 await parteTesteFinalObrigatorio()
 await parteInstrucaoTrocadaNoDisparo()
 await parteAspasEmObservarProjeto()
+await parteFolgaDeTamanho()
+await parteDocumentacaoSemAtende()
 console.log(`\n${falhas ? `✗ ${falhas} falha(s)` : '✓ tudo passou'}`)
 process.exit(falhas ? 1 : 0)

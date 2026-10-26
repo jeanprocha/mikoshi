@@ -26,9 +26,11 @@
  * 6. As próprias chamadas recentes ao ambiente (`indiceDoAmbiente.ts`): na 0.1e ela atribuiu a "alguém pela linha
  *    de comando" um erro no log que era de um comando dela, da atividade anterior.
  *
- * 7. O discovery da atividade CANCELADA há menos de 24 h (25/10, primeira prova de tela da REIN): a 2ª tentativa refez
- *    consultas que a 1ª, cancelada uma hora antes, já tinha feito — inclusive uma SQL com a tabela errada que a 1ª
- *    já tinha acertado.
+ * 7. O discovery da atividade FECHADA mais recente (concluída OU cancelada) há menos de 24 h (25/10, primeira prova de
+ *    tela da REIN): a 2ª tentativa refez consultas que a 1ª, cancelada uma hora antes, já tinha feito — inclusive uma
+ *    SQL com a tabela errada que a 1ª já tinha acertado. Na noite de 25/10 o caso se repetiu com a CONCLUÍDA: a 2ª
+ *    atividade tinha o caminho da Nova OS ("Ordens de serviço" → "Nova OS") e o alvo do campo; a seguinte refez tudo e errou
+ *    o caminho. E uma sub-atividade assumida a partir de outra vê também o discovery da MÃE, qualquer que seja a idade.
  *
  * Tudo com teto de tamanho: o bloco entra em TODO turno (é prompt de
  * sistema), e o custo fixo da Arquiteta já é a maior parte do custo dela.
@@ -59,7 +61,7 @@ const LIMITE_RESULTADO = 600
 /** 25/10: o discovery da cancelada recente entra cortado nisto; o resto fica no `historico.md` da pasta. */
 const LIMITE_DISCOVERY_DA_CANCELADA = 1200
 const LIMITE_MOTIVO_DA_CANCELADA = 300
-const JANELA_DA_CANCELADA_MS = 24 * 60 * 60 * 1000
+const JANELA_DA_FECHADA_MS = 24 * 60 * 60 * 1000
 
 /** As decisões gravadas pela mikoshi-web. Arquivo ausente ou estragado = nenhuma (nunca derruba a sessão). */
 export function lerDecisoes(home: string, apelido: string, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): DecisaoDoProjeto[] {
@@ -149,29 +151,73 @@ export function discoveryDoHistorico(historico: string, limite = LIMITE_DISCOVER
   return texto.length > limite ? `${texto.slice(0, limite).trimEnd()}…` : texto
 }
 
-/**
- * A atividade FECHADA mais recente do projeto, se foi cancelada há menos de 24 h: o que ela já tinha medido, para a próxima
- * tentativa do mesmo assunto não refazer. Concluída, ou cancelada há mais tempo, ou sem discovery registrado: nada.
- */
-export function canceladaRecenteComDiscovery(
-  atividades: AtividadeArquivada[],
-  agora: number,
-  fs: Pick<Fs, 'existsSync' | 'readFileSync'>
-): { titulo: string; quando: string; motivo: string; discovery: string; pasta: string } | null {
-  const ultima = atividades.find((a) => (a.estado === 'concluida' || a.estado === 'cancelada') && !Number.isNaN(Date.parse(a.quando)))
-  if (!ultima || ultima.estado !== 'cancelada') return null
-  const idade = agora - Date.parse(ultima.quando)
-  if (idade < 0 || idade > JANELA_DA_CANCELADA_MS) return null
-  const historico = join(ultima.pasta, 'historico.md')
+export type DiscoveryDeAtividadeFechada = { titulo: string; estado: 'concluida' | 'cancelada'; quando: string; motivo: string; discovery: string; pasta: string }
+
+/** O discovery de uma atividade já arquivada (o resumo de `ultimasAtividades`), ou `null` se ela não registrou nenhum. */
+function discoveryDaArquivada(a: AtividadeArquivada, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): DiscoveryDeAtividadeFechada | null {
+  if (a.estado !== 'concluida' && a.estado !== 'cancelada') return null
+  const historico = join(a.pasta, 'historico.md')
   if (!fs.existsSync(historico)) return null
   try {
     const discovery = discoveryDoHistorico(fs.readFileSync(historico, 'utf8'))
     if (!discovery) return null
-    const motivo = ultima.resultado.length > LIMITE_MOTIVO_DA_CANCELADA ? `${ultima.resultado.slice(0, LIMITE_MOTIVO_DA_CANCELADA)}…` : ultima.resultado
-    return { titulo: ultima.titulo, quando: ultima.quando, motivo, discovery, pasta: ultima.pasta }
+    const motivo = a.resultado.length > LIMITE_MOTIVO_DA_CANCELADA ? `${a.resultado.slice(0, LIMITE_MOTIVO_DA_CANCELADA)}…` : a.resultado
+    return { titulo: a.titulo, estado: a.estado, quando: a.quando, motivo, discovery, pasta: a.pasta }
   } catch {
     return null
   }
+}
+
+/**
+ * A atividade FECHADA mais recente do projeto (concluída OU cancelada), se fechou há menos de 24 h: o que ela já tinha medido,
+ * para a próxima tentativa do mesmo assunto não refazer. Fechada há mais tempo, ou sem discovery registrado: nada.
+ * (Até 25/10 só a cancelada entrava; a concluída da noite de 25/10 tinha o caminho da Nova OS e a seguinte o refez errado.)
+ */
+export function fechadaRecenteComDiscovery(
+  atividades: AtividadeArquivada[],
+  agora: number,
+  fs: Pick<Fs, 'existsSync' | 'readFileSync'>
+): DiscoveryDeAtividadeFechada | null {
+  const ultima = atividades.find((a) => (a.estado === 'concluida' || a.estado === 'cancelada') && !Number.isNaN(Date.parse(a.quando)))
+  if (!ultima) return null
+  const idade = agora - Date.parse(ultima.quando)
+  if (idade < 0 || idade > JANELA_DA_FECHADA_MS) return null
+  return discoveryDaArquivada(ultima, fs)
+}
+
+/**
+ * O discovery da atividade-MÃE da que está em curso, quando a em curso é uma sub-atividade (`origem.slug` no
+ * `atividade.json`): ela nasceu de um achado da mãe e trabalha sobre o mesmo chão, então vê o que a mãe mediu — sem janela de
+ * 24 h, porque o vínculo já diz que o assunto é o mesmo. A mãe mora em `~/backlog/<slug>` (fechada) ou `~/atividades/<slug>`.
+ * Sem atividade em curso, sem origem ou sem discovery registrado: nada.
+ */
+export function discoveryDaMaeDaEmCurso(home: string, apelido: string, fs: Fs): DiscoveryDeAtividadeFechada | null {
+  const vivas = join(home, 'atividades')
+  if (!fs.existsSync(vivas)) return null
+  for (const nome of fs.readdirSync(vivas)) {
+    try {
+      const a = JSON.parse(fs.readFileSync(join(vivas, nome, 'atividade.json'), 'utf8')) as Record<string, unknown>
+      if (a.apelido !== undefined && a.apelido !== apelido) continue
+      if (a.estado === 'concluida' || a.estado === 'cancelada') continue
+      const origem = (a.origem as { slug?: unknown } | undefined)?.slug
+      if (typeof origem !== 'string' || !/^[\w.-]+$/.test(origem)) continue
+      for (const raiz of [join(home, 'backlog'), vivas]) {
+        const pasta = join(raiz, origem)
+        const atividade = join(pasta, 'atividade.json')
+        if (!fs.existsSync(atividade)) continue
+        const mae = JSON.parse(fs.readFileSync(atividade, 'utf8')) as Record<string, unknown>
+        const historico = join(pasta, 'historico.md')
+        const resultado = fs.existsSync(historico) ? resultadoDoHistorico(fs.readFileSync(historico, 'utf8')) : ''
+        return discoveryDaArquivada(
+          { titulo: String(mae.titulo ?? origem), estado: mae.estado === 'cancelada' ? 'cancelada' : 'concluida', quando: String(mae.concluidaEm ?? mae.criadaEm ?? ''), pasta, resultado },
+          fs
+        )
+      }
+    } catch {
+      // pasta sem atividade.json legível: não é uma atividade
+    }
+  }
+  return null
 }
 
 /** O que só a ponte sabe: onde ela mora (o arquivo de mudanças e o índice de chamadas) e que horas são. Sem `base`, essas duas partes ficam de fora. */
@@ -318,15 +364,29 @@ export function blocoContextoDoProjeto(
     )
   }
 
-  // 25/10, primeira prova de tela da REIN: a 2ª tentativa refez o discovery da 1ª (cancelada uma hora antes).
+  // 25/10, primeira prova de tela da REIN: a 2ª tentativa refez o discovery da 1ª (cancelada uma hora antes); à noite, a 3ª refez o
+  // da 2ª (CONCLUÍDA) e errou o caminho. A fechada mais recente (qualquer fim) entra com o discovery, e a mãe de uma sub-atividade também.
   const agoraMs = extras.agora ?? Date.now()
-  const cancelada = canceladaRecenteComDiscovery(atividades, agoraMs, fs)
-  if (cancelada) {
-    const horas = Math.round((agoraMs - Date.parse(cancelada.quando)) / 3_600_000)
-    const quando = cancelada.quando.slice(0, 16).replace('T', ' ')
+  const moldura = (cabecalho: string, d: DiscoveryDeAtividadeFechada, situacao: string): string => {
+    const quando = d.quando.slice(0, 16).replace('T', ' ')
+    return `### ${cabecalho}\n\n**${d.titulo}** ${situacao} (${quando} UTC).${d.motivo ? ` ${d.estado === 'cancelada' ? 'Motivo' : 'Resultado'}: ${d.motivo}` : ''}\n\nO que ela registrou no discovery (cortado em ${LIMITE_DISCOVERY_DA_CANCELADA} caracteres; o resto em \`${join(d.pasta, 'historico.md')}\`):\n\n${d.discovery}\n\nReaproveite o que já foi medido; meça de novo só o que pode ter mudado.`
+  }
+  const fechada = fechadaRecenteComDiscovery(atividades, agoraMs, fs)
+  const mae = discoveryDaMaeDaEmCurso(home, projeto.apelido, fs)
+  if (fechada) {
+    const horas = Math.round((agoraMs - Date.parse(fechada.quando)) / 3_600_000)
+    const haQuanto = horas < 1 ? 'menos de 1 hora' : `${horas} h`
+    const ehAMae = mae?.pasta === fechada.pasta
     partes.push(
-      `### O discovery da atividade cancelada há ${horas < 1 ? 'menos de 1 hora' : `${horas} h`}\n\n**${cancelada.titulo}** foi CANCELADA (${quando} UTC).${cancelada.motivo ? ` Motivo: ${cancelada.motivo}` : ''}\n\nO que ela registrou no discovery (cortado em ${LIMITE_DISCOVERY_DA_CANCELADA} caracteres; o resto em \`${join(cancelada.pasta, 'historico.md')}\`):\n\n${cancelada.discovery}\n\nReaproveite o que já foi medido; meça de novo só o que pode ter mudado.`
+      moldura(
+        `O discovery da atividade ${fechada.estado === 'cancelada' ? 'cancelada' : 'concluída'} há ${haQuanto}${ehAMae ? ' (a de que esta nasceu)' : ''}`,
+        fechada,
+        fechada.estado === 'cancelada' ? 'foi CANCELADA' : 'foi CONCLUÍDA'
+      )
     )
+  }
+  if (mae && mae.pasta !== fechada?.pasta) {
+    partes.push(moldura('O discovery da atividade de que esta nasceu (a mãe)', mae, mae.estado === 'cancelada' ? 'foi CANCELADA' : 'foi CONCLUÍDA'))
   }
 
   // Bloco 4 (2026-10-26): só a ponte sabe onde está o arquivo de mudanças e o índice (`extras.base`).

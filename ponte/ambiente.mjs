@@ -45,7 +45,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, w
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { lerAmbientes, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita } from './ambientes.bundle.mjs'
+import { lerAmbientes, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita } from './ambientes.bundle.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
 const VPN_SH = process.env.AMBIENTE_VPN_SH || join(AQUI, 'vpn.sh')
@@ -707,6 +707,45 @@ export async function conferirEndereco(url, { esperadoTexto, esperadoStatus } = 
   }
 }
 
+/** O teto do GET rápido que antecede o cartão: quem não responde em segundos não vai provar nada depois do deploy. */
+const TIMEOUT_ENDERECO_ANTES_MS = Number(process.env.AMBIENTE_TIMEOUT_ENDERECO_ANTES_MS) || 6_000
+
+/**
+ * As conferências por ENDEREÇO respondem? Roda ANTES do cartão do Jean (depois de `avaliarPlano` aceitar o plano) e devolve a
+ * lista de problemas, vazia se todos responderam. Qualquer STATUS vale, até 404/500 — o site ainda não foi publicado, e é a
+ * conferência de depois que prova a versão; só "sem status" (DNS, conexão recusada, tempo) recusa.
+ *
+ * 26/10 (REIN, publicação do Web): a conferência apontava para um host que nem responde; o Jean aprovou o plano, os passos
+ * rodaram e só a conferência final denunciou o endereço. É um GET desta VPS, FORA da VPN do projeto: a mensagem diz isso, e
+ * quem tem site que só existe atrás da VPN confere por `comando` (leitura no servidor) em vez de por `url`.
+ */
+export async function verificarEnderecosAntes(conferencias) {
+  const problemas = []
+  for (const c of conferencias ?? []) {
+    if (c?.tipo !== 'url') continue
+    const guarda = avaliarEndereco(c.url)
+    if (!guarda.ok) continue // já saiu em `avaliarPlano`
+    const controle = new AbortController()
+    const temporizador = setTimeout(() => controle.abort(), TIMEOUT_ENDERECO_ANTES_MS)
+    try {
+      const resp = await fetch(guarda.url, { method: 'GET', redirect: 'manual', signal: controle.signal, headers: { 'user-agent': 'mikoshi-conferencia', 'cache-control': 'no-cache' } })
+      try {
+        await resp.body?.cancel()
+      } catch {
+        // já fechou
+      }
+    } catch (e) {
+      const motivo = e?.name === 'AbortError' ? `sem resposta em ${TIMEOUT_ENDERECO_ANTES_MS}ms` : String(e?.cause?.code || e?.message || e)
+      problemas.push(
+        `conferência ${c.n} (${c.url}): o endereço não responde (${motivo}) — testei desta VPS, fora da VPN do projeto, antes de perguntar ao Jean; confira o endereço, ou, se o site só existe atrás da VPN, confira por \`comando\` (leitura no servidor)`
+      )
+    } finally {
+      clearTimeout(temporizador)
+    }
+  }
+  return problemas
+}
+
 /**
  * O PLANO inteiro, avaliado antes de perguntar ao Jean. Cada passo passa pela guarda que passaria sozinho
  * (`avaliarEscrita` para comando, `avaliarEnvio` para envio) e cada conferência pela de leitura / de endereço. Devolve TODOS
@@ -760,6 +799,16 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
       const rotulo = `\`${p.comando}\``
       const previa = avaliarEscrita(pastaProjeto, nomeAmbiente, p.comando)
       if (!previa.ok) problemas.push(`passo ${n} (${rotulo}): ${previa.motivo}`)
+      else {
+        // 26/10 (REIN): `mv 6.6.0 6.6.0.anterior` querendo a pasta do Web (escritaExtra) cairia em <pasta>/6.6.0 e só
+        // falharia no passo 2, depois do ok do Jean. Com `escritaExtra`, o relativo de mv/cp/rm/ln não vale num plano.
+        const relativos = caminhosRelativosDeEscrita(amb, p.comando)
+        if (relativos.length) {
+          problemas.push(
+            `passo ${n} (${rotulo}): os comandos rodam em ${amb.pasta}, e o caminho relativo ${relativos.map((r) => `\`${r}\``).join(', ')} cairia ali; use caminho absoluto para mexer em ${amb.escritaExtra.join(', ')}`
+          )
+        }
+      }
       itens.push({ n, tipo: 'comando', rotulo, comando: p.comando, previa })
       return
     }

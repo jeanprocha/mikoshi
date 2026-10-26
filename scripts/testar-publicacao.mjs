@@ -83,6 +83,8 @@ process.env.AMBIENTE_ACESSOS_DIR = join(raiz, 'acessos')
 process.env.AMBIENTE_PROJETOS_JSON = join(raiz, 'acessos', 'projetos.json')
 process.env.AMBIENTE_CONFERIR_LOCAL = '1'
 process.env.AMBIENTE_TIMEOUT_CONFERENCIA_MS = '1500'
+// O GET rápido que antecede o cartão (26/10): mais largo que o /lento (6 s) do teste da seção 4, que prova o prazo da conferência DEPOIS.
+process.env.AMBIENTE_TIMEOUT_ENDERECO_ANTES_MS = '9000'
 // A identidade do git para os commits que as ferramentas fazem (a `corrigir_commit` emenda pelo git de verdade).
 process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = 'Teste'
 process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = 't@t'
@@ -215,6 +217,41 @@ try {
     )
     ok('os problemas vêm um por linha, para corrigir o plano numa volta só', (varios.match(/^- /gm) ?? []).length >= 3, varios)
     ok('nada foi perguntado em nenhuma das recusas', L.perguntas.length === 0)
+
+    // 26/10 (REIN), atrito 3a: ambiente com escritaExtra (a pasta do Web) — o relativo de mv/cp/rm/ln cairia em <pasta>.
+    const E = laboratorio({ ambientes: AMBIENTES({ pasta: '/var/www/html/c7/api', escritaExtra: ['/var/www/html/c7/web'] }) })
+    const recusaE = async (rotulo, passos, trechos) => {
+      limparLog()
+      const r = await E.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos, conferir: CONFERIR_BOM })
+      ok(`escritaExtra, ${rotulo}: recusa sem perguntar e sem tocar o servidor`, r.erro && r.texto.includes('recusado antes de perguntar') && E.perguntas.length === 0 && chamadasAoSsh().length === 0, r.texto)
+      ok(`escritaExtra, ${rotulo}: diz onde os comandos rodam e pede caminho absoluto para a escritaExtra`, trechos.every((t) => r.texto.includes(t)), r.texto)
+    }
+    const envio = { tipo: 'enviar', origem: 'dist', destino: '/var/www/html/c7/web/6.6.0.novo' }
+    await recusaE('mv relativo (o caso real)', [envio, { tipo: 'comando', comando: 'mv 6.6.0 6.6.0.anterior' }, { tipo: 'comando', comando: 'mv 6.6.0.novo 6.6.0' }], ['passo 2', 'os comandos rodam em /var/www/html/c7/api', 'caminho absoluto', '/var/www/html/c7/web', '`6.6.0`'])
+    await recusaE('mv com um lado só relativo, rm e cp relativos', [envio, { tipo: 'comando', comando: 'mv /var/www/html/c7/web/6.6.0 antigo' }, { tipo: 'comando', comando: 'rm -rf velho' }, { tipo: 'comando', comando: 'cp -a /var/www/html/c7/web/6.6.0 copia' }], ['passo 2', 'passo 3', 'passo 4'])
+    await recusaE('ln -sfn com o NOME do link relativo', [envio, { tipo: 'comando', comando: 'ln -sfn /var/www/html/c7/web/6.6.0.novo atual' }], ['passo 2', '`atual`'])
+    // O que continua valendo: absoluto, ~ e variável não são relativos; o alvo relativo de um link simbólico é relativo ao link.
+    limparLog()
+    E.cartoes.push({ texto: 'Não executar — Nada roda' })
+    const absoluto = await E.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [envio, { tipo: 'comando', comando: 'mv /var/www/html/c7/web/6.6.0 /var/www/html/c7/web/6.6.0.anterior' }, { tipo: 'comando', comando: 'ln -sfn 6.6.0.novo /var/www/html/c7/web/atual' }, { tipo: 'comando', comando: 'chmod -R g+w 6.6.0' }], conferir: CONFERIR_BOM })
+    ok('escritaExtra: caminho absoluto passa até o cartão (o alvo relativo de ln -s e comandos fora de mv/cp/rm/ln não contam)', !absoluto.erro && absoluto.texto.includes('NÃO aprovou') && E.perguntas.some((p) => p.opcoes?.some((o) => o.rotulo === 'Executar o plano')) && chamadasAoSsh().length === 0, absoluto.texto)
+    // Sem escritaExtra o relativo só pode cair em <pasta> e continua valendo (PASSOS_BONS, as seções 2 a 5).
+    const semExtra = laboratorio()
+    semExtra.cartoes.push({ texto: 'Não executar — Nada roda' })
+    const relativoSemExtra = await semExtra.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    ok('sem escritaExtra: mv relativo continua valendo', !relativoSemExtra.erro && relativoSemExtra.texto.includes('NÃO aprovou'), relativoSemExtra.texto)
+
+    // 26/10 (REIN), atrito 3b: a conferência por endereço que nem responde é recusada ANTES do cartão.
+    const fechado = createServer()
+    await new Promise((r) => fechado.listen(0, '127.0.0.1', r))
+    const portaFechada = fechado.address().port
+    await new Promise((r) => fechado.close(r))
+    const naoResponde = await recusa('conferência por endereço que não responde (porta fechada)', { conferir: [{ url: `http://127.0.0.1:${portaFechada}/ctrle7/6.6.0/`, esperado_status: 200 }] }, ['conferência 1', 'o endereço não responde', 'fora da VPN'])
+    ok('o endereço que não responde não abriu cartão', !L.perguntas.some((p) => p.opcoes?.some((o) => /^Executar/.test(o.rotulo))), naoResponde)
+    // Qualquer status é resposta: o 404 (site ainda sem a versão) passa até o cartão; quem prova a versão é a conferência de depois.
+    L.cartoes.push({ texto: 'Não executar — Nada roda' })
+    const quatrocentos = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: [{ url: `${URL_DO_SITE}/nao`, esperado_status: 404 }] })
+    ok('endereço que responde 404 antes da publicação passa até o cartão (a recusa é só para "sem status")', !quatrocentos.erro && quatrocentos.texto.includes('NÃO aprovou'), quatrocentos.texto)
   }
 
   // ============================================================================================ 2
@@ -410,6 +447,88 @@ try {
     ok('o final novo limpa a invalidação', L.estado().reviewFinalInvalidado === undefined)
     const liberado = await L.chamarCru('concluir_atividade', concluirArgs)
     ok('e então concluir_atividade passa: a atividade vai para o backlog', !liberado.erro && /concluída/.test(liberado.texto) && existsSync(join(L.home, 'backlog')) && readdirSync(join(L.home, 'backlog')).length === 1, liberado.texto.slice(0, 400))
+  }
+
+  // ============================================================================================ 6b
+  // 25/10 à noite (REIN, fase 4 "Publicar o Web em homologação"): a Arquiteta rodou publicar_no_ambiente com a fase ainda
+  // PENDENTE; o marcar_fase 'ok' foi recusado ("não está em curso"), ela abriu a fase com executar_fase e o marcar_fase foi recusado
+  // de novo ("sem ter olhado o projeto nesta tentativa"). Agora a ferramenta de ambiente abre a fase de ambiente que é a próxima.
+  console.log('\n6b) a ferramenta de ambiente abre sozinha a fase de ambiente que é a próxima pendente')
+  {
+    const L = laboratorio()
+    const fase = (nome, depende = [], extra = {}) => ({ nome, instrucao: `teste seco: ${nome}`, teste: 'nada a testar, é teste seco', depende, tipo: 'ambiente', ...extra })
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Fase de ambiente', objetivo: 'provar a abertura automática da fase de ambiente' })
+    await L.chamar('definir_fases', { fases: [fase('conferir a versão'), fase('publicar o site', [1]), fase('limpar a sobra', [1, 2]), fase('última', [3])], ...PRONTO })
+    await L.chamar('aprovar_plano', APROVAR)
+    const f = (n) => L.estado().fases[n - 1]
+    const marcar = (n) => L.chamar('marcar_fase', { numero: n, resultado: 'ok', evidencia: `a fase ${n} foi provada pela ferramenta de ambiente`, achados: 'nada' })
+
+    // Antes de qualquer chamada: nenhuma fase aberta. Uma recusa (nada rodou) NÃO abre a fase.
+    const recusada = await L.chamarCru('consultar_ambiente', { ambiente: 'homolog', tipo: 'comando', texto: 'cat versao.txt' })
+    ok('consulta a um ambiente que não existe (nada foi consultado): a fase 1 NÃO é aberta', recusada.erro && f(1).estado === 'pendente', JSON.stringify(f(1)))
+    const telaRecusada = await L.chamarCru('testar_na_tela', { passos: [{ acao: 'ler' }] })
+    ok('prova de tela recusada (nada foi aberto): a fase 1 continua pendente e a resposta não fala de fase aberta', f(1).estado === 'pendente' && !telaRecusada.texto.includes('ABRIU'), telaRecusada.texto.slice(0, 300))
+    const semAbertura = await marcar(1)
+    ok('sem a abertura, o marcar_fase ok é recusado: "não está em curso" (o caso de 25/10)', semAbertura.includes('não está em curso'), semAbertura)
+
+    // consultar_ambiente (a leitura que deu certo) abre a fase 1 e conta como observação dela.
+    const consulta = await L.chamarCru('consultar_ambiente', { ambiente: 'homologacao', tipo: 'comando', texto: 'cat versao.txt' })
+    ok('consultar_ambiente: devolve a leitura e diz que a fase 1 foi aberta (tentativa 1)', !consulta.erro && consulta.texto.includes('6.6.0.1') && consulta.texto.includes('A fase 1 "conferir a versão" é de AMBIENTE e estava pendente') && consulta.texto.includes('ABRIU — tentativa 1'), consulta.texto)
+    ok('a fase 1 ficou em curso, na tentativa 1, com a observação contada', f(1).estado === 'em-curso' && f(1).tentativa === 1 && f(1).observacoesNaTentativa === 1, JSON.stringify(f(1)))
+    const segunda = await L.chamarCru('consultar_ambiente', { ambiente: 'homologacao', tipo: 'comando', texto: 'cat versao.txt' })
+    ok('uma segunda chamada com a fase já em curso não abre nada e não repete o aviso (e a fase 2, que depende da 1, segue pendente)', !segunda.texto.includes('ABRIU') && f(2).estado === 'pendente' && f(1).observacoesNaTentativa === 2, segunda.texto)
+    const veredito1 = await marcar(1)
+    ok('marcar_fase ok da fase 1 passa de primeira', veredito1.includes('fase concluída'), veredito1)
+
+    // publicar_no_ambiente (a publicação de 25/10) abre a fase 2, depois do ok do Jean.
+    L.cartoes.push({ texto: DEUS_OK })
+    const publicada = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    ok('publicar_no_ambiente: a publicação roda e a resposta diz que a fase 2 foi aberta', !publicada.erro && publicada.texto.includes('A fase 2 "publicar o site" é de AMBIENTE e estava pendente') && publicada.texto.includes('ABRIU — tentativa 1'), publicada.texto.slice(-500))
+    ok('a fase 2 ficou em curso com a observação da publicação', f(2).estado === 'em-curso' && f(2).observacoesNaTentativa === 1, JSON.stringify(f(2)))
+    const veredito2 = await marcar(2)
+    ok('marcar_fase ok da fase 2 passa de primeira (era o que 25/10 recusava duas vezes)', veredito2.includes('fase concluída'), veredito2)
+
+    // O plano recusado antes do cartão (guarda) não toca a fase 3.
+    const planoRecusado = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [PASSOS_BONS[0], { tipo: 'comando', comando: 'cat .env' }], conferir: CONFERIR_BOM })
+    ok('plano recusado pela guarda (nada rodou): a fase 3 continua pendente', planoRecusado.erro && f(3).estado === 'pendente', JSON.stringify(f(3)))
+    // O Jean recusa o cartão: nada rodou, a fase 3 também continua pendente.
+    const naoAprovado = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    ok('plano que o Jean não aprovou (nada rodou): a fase 3 continua pendente', f(3).estado === 'pendente' && naoAprovado.texto.includes('NÃO aprovou'), naoAprovado.texto.slice(0, 200))
+
+    // executar_no_ambiente (um comando avulso) abre a fase 3; a fase 4 só vem depois que a 3 fechar.
+    L.cartoes.push({ texto: 'Executar — Roda exatamente este comando, uma vez, no servidor.' })
+    const avulso = await L.chamarCru('executar_no_ambiente', { ambiente: 'homologacao', comando: 'touch limpeza.ok', porque: 'Limpa a sobra da publicação anterior em homologação.' })
+    ok('executar_no_ambiente: roda e diz que a fase 3 foi aberta', !avulso.erro && avulso.texto.includes('A fase 3 "limpar a sobra" é de AMBIENTE') && f(3).estado === 'em-curso' && f(4).estado === 'pendente', avulso.texto.slice(-400))
+    await marcar(3)
+    L.cartoes.push({ texto: 'Executar — Roda exatamente este comando, uma vez, no servidor.' })
+    const envio = await L.chamarCru('enviar_ao_ambiente', { ambiente: 'homologacao', origem: 'dist', destino: '/var/www/html/c7/web/6.6.1.novo', porque: 'Envia o build para a pasta nova da homologação.' })
+    ok('enviar_ao_ambiente: envia e diz que a fase 4 foi aberta', !envio.erro && envio.texto.includes('A fase 4 "última" é de AMBIENTE') && f(4).estado === 'em-curso', envio.texto.slice(-400))
+  }
+  {
+    // Controles: a próxima pendente é de CÓDIGO (não abre), ou está bloqueada por dependência (não abre).
+    const L = laboratorio()
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Fase de código primeiro', objetivo: 'a fase de ambiente só abre quando é a próxima' })
+    await L.chamar('definir_fases', { fases: [
+      { nome: 'mexer no código', instrucao: 'teste seco: mexer no código', teste: 'nada a testar, é teste seco', depende: [] },
+      { nome: 'publicar', instrucao: 'teste seco: publicar', teste: 'nada a testar, é teste seco', depende: [1], tipo: 'ambiente' }
+    ], ...PRONTO })
+    await L.chamar('aprovar_plano', APROVAR)
+    const consulta = await L.chamarCru('consultar_ambiente', { ambiente: 'homologacao', tipo: 'comando', texto: 'cat versao.txt' })
+    const fases = L.estado().fases
+    ok('a próxima pendente é de CÓDIGO: a consulta não abre fase nenhuma e não fala de fase aberta', !consulta.texto.includes('ABRIU') && fases[0].estado === 'pendente' && fases[1].estado === 'pendente', JSON.stringify(fases.map((x) => x.estado)))
+  }
+  {
+    const L = laboratorio()
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Fase de ambiente bloqueada', objetivo: 'a dependência não satisfeita impede a abertura' })
+    // A fase 1 (código) está pendente e a 2 (ambiente) depende dela: a primeira pendente é a de código, então nada abre.
+    await L.chamar('definir_fases', { fases: [
+      { nome: 'mexer no código', instrucao: 'teste seco: mexer no código', teste: 'nada a testar, é teste seco', depende: [] },
+      { nome: 'ambiente que espera', instrucao: 'teste seco: ambiente', teste: 'nada a testar, é teste seco', depende: [1], tipo: 'ambiente' }
+    ], ...PRONTO })
+    await L.chamar('aprovar_plano', APROVAR)
+    await L.chamar('executar_fase', { numero: 1 }) // a fase 1 fica em curso (a ponte do executor é de mentira)
+    const consulta = await L.chamarCru('consultar_ambiente', { ambiente: 'homologacao', tipo: 'comando', texto: 'cat versao.txt' })
+    ok('fase de ambiente cuja dependência ainda não está ok: não abre (a fase 1 segue em curso e a 2 pendente)', !consulta.texto.includes('ABRIU') && L.estado().fases[1].estado === 'pendente', JSON.stringify(L.estado().fases.map((x) => x.estado)))
   }
 
   // ============================================================================================ 7

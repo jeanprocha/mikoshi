@@ -39,6 +39,8 @@ export type PassoDeTela = {
   ms?: number
   /** `foto`: o nome do arquivo (sem extensão). */
   nome?: string
+  /** `conferir`: compara SEM normalizar (espaço, quebra e caixa contam); com alvo de campo, o valor inteiro tem de ser igual. */
+  exato?: boolean
 }
 
 /** Teto de passos que a Arquiteta manda por chamada. O login da ficha tem o seu próprio teto. */
@@ -146,6 +148,10 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
         if (!t) return falta('texto')
         limpo.texto = t
         if (typeof p.alvo === 'string' && p.alvo.length > 0) limpo.alvo = p.alvo.slice(0, 300)
+        if (p.exato !== undefined) {
+          if (typeof p.exato !== 'boolean') return { ok: false, motivo: `passo ${n} (conferir): \`exato\` precisa ser true ou false` }
+          if (p.exato) limpo.exato = true
+        }
         break
       }
     }
@@ -281,6 +287,34 @@ export function mascararTexto(texto: string, segredos: readonly string[] = []): 
     (_m, cabeca: string) => `${cabeca}${MASCARA}`
   )
   return t
+}
+
+/**
+ * O valor de um INPUT/TEXTAREA como a Arquiteta o vê em `ler`: EXATO — entre aspas, com cada espaço de uma sequência de dois ou
+ * mais trocado por `␠` (quebra e tab já saem escapados pelo JSON). Caso real (25/10, Nova OS): ela digitou "ZZ  YY" (dois
+ * espaços), o `ler` colapsou para "ZZ YY" e ela não conseguiu provar que o campo guardava o que foi digitado. Texto de OUTROS
+ * elementos continua normalizado (a tela mostra espaço de HTML colapsado; o campo guarda o que a pessoa digitou).
+ * Mascara e corta no teto ANTES de formatar, para o segredo não escapar pelas aspas.
+ */
+export function mostrarValorDeCampo(valor: string, segredos: readonly string[] = [], teto: number = MAX_TEXTO_LIDO): string {
+  return `valor do campo (${valor.length} caracteres): ${entreAspasComEspacosMarcados(mascararTexto(valor, segredos).slice(0, teto))}`
+}
+
+/** O texto entre aspas (JSON: quebra e tab escapados), com cada espaço de uma sequência de dois ou mais trocado por `␠`. */
+export function entreAspasComEspacosMarcados(texto: string): string {
+  return JSON.stringify(texto).replace(/ {2,}/g, (m) => '␠'.repeat(m.length))
+}
+
+/** A normalização da `conferir` comum: espaços colapsados, sem caixa. */
+export const normalizarParaConferir = (s: string): string => String(s).replace(/\s+/g, ' ').trim().toLowerCase()
+
+/**
+ * A regra do `conferir`: comum = o texto aparece (sem diferenciar caixa nem quantidade de espaço); `exato` = SEM normalizar
+ * (espaço, quebra e caixa contam) e, com alvo de campo, o valor inteiro tem de ser igual — "o campo guarda exatamente isto".
+ */
+export function textoConfere(visivel: string, esperado: string, opcoes: { exato?: boolean; ehCampo?: boolean } = {}): boolean {
+  if (!opcoes.exato) return normalizarParaConferir(visivel).includes(normalizarParaConferir(esperado))
+  return opcoes.ehCampo ? visivel === esperado : visivel.includes(esperado)
 }
 
 /** Uma URL sem valor de parâmetro sensível, sem fragmento, em até 300 caracteres. */

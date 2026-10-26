@@ -492,6 +492,27 @@ const CASOS = [
   ['sed: -f com arquivo fora do chao continua estacionando', bash('sed -f /etc/x.sed a.txt'), 'fora de'],
   ['awk: arquivo fora do chao continua estacionando', bash("awk '{print}' /etc/shadow"), 'fora de'],
 
+  // ------------- NOVO: 26/10 (REIN), padrao de grep lido como caminho (tres vezes na noite de 25/10)
+  ['grep: padrao /ctrle7/... com -o nao e caminho (caso do executor)', bash(`grep -o '/ctrle7/[^"]*' dist/index.html`), 'liberar'],
+  ['grep: padrao /ctrle7/6.6.0/ com -c nao e caminho (caso da guarda de leitura)', bash("grep -c '/ctrle7/6.6.0/' index.html"), 'liberar', { somenteLeitura: true }],
+  ['grep: o ARQUIVO depois do padrao continua passando pela regra de pasta', bash("grep -c '/ctrle7/6.6.0/' /var/www/html/ctrle7/api/6.6.0/index.html"), 'fora de /home/jean'],
+  ['grep: arquivo dentro das raizes extras (leitura) vale, o padrao nao conta', bash("grep -c '/ctrle7/6.6.0/' /var/www/html/ctrle7/api/6.6.0/index.html"), 'liberar', { somenteLeitura: true, raizesExtras: ['/var/www/html/ctrle7/api/6.6.0'] }],
+  ['grep: opcao com valor (-A 3) nao rouba o lugar do padrao', bash("grep -A 3 '/api/v1' src/rotas.ts"), 'liberar'],
+  ['grep: -m 5 e --include nao viram padrao nem caminho', bash("grep -rn -m 5 --include '*.ts' '/api/v1' src"), 'liberar'],
+  ['grep: -e/--regexp dao o padrao, e os soltos sao arquivos', bash("grep -e '/a/' -e '/b/' notas.txt"), 'liberar'],
+  ['grep: -e com arquivo fora do chao continua estacionando', bash("grep -e '/a/' /etc/hosts"), 'fora de /home/jean'],
+  ['grep: --regexp=/x/ e -e/x/ (colado) tambem sao padrao', bash("grep --regexp=/x/ notas.txt && grep -e/y/ notas.txt"), 'liberar'],
+  ['grep: -f e ARQUIVO de padroes, continua caminho (fora do chao estaciona)', bash('grep -f /etc/padroes.txt notas.txt'), 'fora de /home/jean'],
+  ['grep: com -f, o primeiro solto ja e arquivo (nao e padrao)', bash('grep -f padroes.txt /etc/hosts'), 'fora de /home/jean'],
+  ['grep: egrep e fgrep seguem a mesma regra', bash("egrep '/a/|/b/' notas.txt; fgrep '/c/' notas.txt"), 'liberar'],
+  ['grep: depois de -- o primeiro solto e o padrao', bash("grep -- '/ctrle7/' notas.txt"), 'liberar'],
+  ['grep: no fim de um pipe o padrao tambem nao e caminho', bash("ls dist | grep '/assets/'"), 'liberar'],
+  ['rg: o primeiro argumento e o padrao, a pasta depois continua caminho', bash("rg '/ctrle7/' src"), 'liberar'],
+  ['rg: pasta fora do chao continua estacionando', bash("rg '/ctrle7/' /etc"), 'fora de /home/jean'],
+  ['rg: -g com glob e -e nao viram caminho', bash("rg -g '!dist/**' -e '/ctrle7/' src"), 'liberar'],
+  ['rg --files: nao ha padrao, o solto e pasta', bash('rg --files /etc'), 'fora de /home/jean'],
+  ['grep: nao confunde com outro comando (cat /etc/hosts segue estacionando)', bash('cat /etc/hosts'), 'fora de /home/jean'],
+
   // -------------------------------------------- NOVO: G.22, /proc/*/environ
   ['proc: /proc/<pid>/environ', bash('cat /proc/1234/environ'), 'ambiente de outro processo'],
   [

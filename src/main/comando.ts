@@ -416,6 +416,89 @@ function indicesDeScriptDeEditor(seg: Segmento): Set<number> {
   return scripts
 }
 
+/**
+ * Os índices de `argumentos` que são o PADRÃO de um `grep`/`egrep`/`fgrep`/`rg`, não arquivo.
+ *
+ * 26/10 (REIN, três vezes na mesma noite): `grep -o '/ctrle7/[^"']*' dist/index.html` estacionou no envelope do executor
+ * ("... está fora de /home/jean") e `grep -c '/ctrle7/6.6.0/' /var/www/.../index.html` foi recusado na guarda de
+ * `publicar_no_ambiente` e na do `consultar_ambiente` — o padrão começa com barra e passava por caminho absoluto. É o mesmo
+ * defeito do `sed`/`awk` (ver `indicesDeScriptDeEditor`): o padrão é o argumento de `-e`/`--regexp` ou, sem eles, o PRIMEIRO
+ * argumento que não é opção. `-f ARQUIVO` NÃO é padrão: é arquivo de verdade, e continua caminho — e com `-e` ou `-f` todos
+ * os argumentos soltos são arquivos. Os arquivos depois do padrão seguem passando pela regra de pasta. Para saltar o primeiro
+ * "solto" certo, as opções que levam valor no token seguinte (`-A 3`, `-m 5`, `--include *.js`, `-g '!x'` do rg) são puladas.
+ */
+const GREP_CURTAS_COM_VALOR = new Set(['A', 'B', 'C', 'D', 'd', 'e', 'f', 'm'])
+const GREP_LONGAS_COM_VALOR = new Set([
+  '--after-context', '--before-context', '--context', '--devices', '--directories', '--exclude', '--exclude-from', '--exclude-dir',
+  '--include', '--label', '--max-count', '--binary-files', '--regexp', '--file'
+])
+const RG_CURTAS_COM_VALOR = new Set(['A', 'B', 'C', 'e', 'f', 'g', 'j', 'M', 'm', 'r', 't', 'T', 'E', 'd'])
+const RG_LONGAS_COM_VALOR = new Set([
+  '--after-context', '--before-context', '--context', '--regexp', '--file', '--glob', '--iglob', '--max-count', '--max-columns',
+  '--max-depth', '--maxdepth', '--replace', '--type', '--type-not', '--threads', '--encoding', '--sort', '--sortr', '--pre',
+  '--pre-glob', '--colors', '--context-separator', '--dfa-size-limit', '--engine', '--ignore-file', '--path-separator',
+  '--type-add', '--type-clear', '--regex-size-limit', '--field-context-separator', '--field-match-separator'
+])
+function indicesDePadraoDeGrep(seg: Segmento): Set<number> {
+  const padroes = new Set<number>()
+  const base = seg.nome.split(/[/\\]/).pop() ?? ''
+  const ehRg = base === 'rg'
+  if (!ehRg && !/^(?:grep|egrep|fgrep)$/.test(base)) return padroes
+  const curtas = ehRg ? RG_CURTAS_COM_VALOR : GREP_CURTAS_COM_VALOR
+  const longas = ehRg ? RG_LONGAS_COM_VALOR : GREP_LONGAS_COM_VALOR
+  const args = seg.argumentos
+  let padraoPorOpcao = false
+  let fimDasOpcoes = false
+  const soltos: number[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (fimDasOpcoes || !a.startsWith('-') || a === '-') {
+      soltos.push(i)
+      continue
+    }
+    if (a === '--') {
+      fimDasOpcoes = true
+      continue
+    }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      const nome = eq > 0 ? a.slice(0, eq) : a
+      if (nome === '--regexp') {
+        padraoPorOpcao = true
+        if (eq > 0) padroes.add(i)
+        else padroes.add(++i)
+      } else if (nome === '--file' || nome === '--files') {
+        // --file é arquivo de padrões (caminho de verdade); `rg --files` nem tem padrão: tudo solto é pasta.
+        padraoPorOpcao = true
+        if (nome === '--file' && eq < 0) i++
+      } else if (eq < 0 && longas.has(nome)) {
+        i++
+      }
+      continue
+    }
+    for (let k = 1; k < a.length; k++) {
+      const c = a[k]
+      if (c === 'e') {
+        padraoPorOpcao = true
+        if (k < a.length - 1) padroes.add(i) // `-ePADRAO`: o resto do token é o padrão
+        else padroes.add(++i)
+        break
+      }
+      if (c === 'f') {
+        padraoPorOpcao = true
+        if (k === a.length - 1) i++
+        break
+      }
+      if (curtas.has(c)) {
+        if (k === a.length - 1) i++
+        break
+      }
+    }
+  }
+  if (!padraoPorOpcao && soltos.length) padroes.add(soltos[0])
+  return padroes
+}
+
 /** Opções do `docker run`/`exec`/`create` que levam valor no token seguinte (o valor nunca é a imagem). */
 const DOCKER_COM_VALOR = new Set([
   '-e', '--env', '-v', '--volume', '-w', '--workdir', '-u', '--user', '-p', '--publish', '--name', '--network', '--net',
@@ -499,6 +582,7 @@ export function caminhosDoSegmento(seg: Segmento): string[] {
   const achados: string[] = []
   if (/[/\\~]/.test(seg.nome)) achados.push(seg.nome)
   const scripts = indicesDeScriptDeEditor(seg)
+  for (const i of indicesDePadraoDeGrep(seg)) scripts.add(i)
   for (const [i, arg] of seg.argumentos.entries()) {
     if (scripts.has(i)) continue
     // `VITE_BASE=/ctrle7/6.6.0/ npm run build`: variável `VITE_*` vira TEXTO no

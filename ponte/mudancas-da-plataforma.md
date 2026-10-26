@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-25 23:51
+`testar_na_tela`: `ler` de input/textarea devolve o valor EXATO entre aspas, espaços repetidos como ␠; `conferir` ganha `exato: true`. O padrão de `grep`/`egrep`/`fgrep`/`rg` (1º argumento ou `-e`) não é caminho. Fase de documentação aceita `acrescentar_fase` sem `atende`. O contexto traz o discovery da última atividade fechada (concluída OU cancelada, 24 h) e o da mãe de uma sub-atividade.
+
+## 2026-10-25 23:51
+Fase de AMBIENTE: `publicar_no_ambiente`, `executar_no_ambiente`, `enviar_ao_ambiente`, `consultar_ambiente` e `testar_na_tela` abrem sozinhas a próxima fase pendente se ela é de ambiente e as dependências estão ok (a resposta diz que abriu) e contam como observação dela. Com `escritaExtra`, `mv/cp/rm/ln` relativo é recusado (use absoluto); conferência por `url` leva um GET antes do cartão e recusa endereço sem resposta.
+
+## 2026-10-25 23:51
+Tetos de texto (instrução, teste e motivo de fase, evidência, `resultado`, `nao_confirmado`, `fraseParaOJean`, `porque` dos ambientes, seções do `registrar_atividade`) aceitam até 10% acima: grava, e a resposta traz um aviso ("passou N caracteres do teto de T; mire em T·0,85"). Acima de 10%, a recusa de sempre. A contagem de recusas da SPEC é por atividade: gravar outra seção no meio não a zera.
+
 ## 2026-10-25 21:15
 `concluir_atividade` passa a fazer o merge do Ctrle na `6.6.0.1` (cartão de merge, ok do Jean; merge de verdade se a base andou, conflito vira recusa com os arquivos). Depois, publique no c5: `executar_no_ambiente` em `teste05` com `git pull --ff-only`, confira o `git log -1`, prove a tela. O envelope recusa push na base de QUALQUER repositório, e `VAR=1 git push …` não escapa mais.
 

@@ -1840,7 +1840,9 @@ export class AtividadeService {
     const idsCriterios = new Set((a.criterios ?? []).map((c) => c.id))
     if (idsCriterios.size > 0) {
       for (let i = 0; i < total; i++) {
-        if (fases[i].atende === undefined) {
+        // Fase de documentação não atende critério de produto (25/10, REIN: `acrescentar_fase` recusou a fase de documentação por
+        // falta de "atende", e a Arquiteta teve de inventar um `[]`): sem o campo vale como `[]`.
+        if (fases[i].atende === undefined && fases[i].documentacao !== true) {
           return {
             ok: false,
             mensagem: `a fase ${i + 1} ("${fases[i].nome}") não declara "atende" — a SPEC desta atividade tem critérios numerados (${[...idsCriterios].join(', ')}); diga quais esta fase atende, ou [] para "nada" (só fase de infraestrutura, com o porquê na instrução)`
@@ -2181,7 +2183,9 @@ export class AtividadeService {
     const idsCriterios = new Set((a.criterios ?? []).map((c) => c.id))
     if (idsCriterios.size > 0) {
       for (const f of fases) {
-        if (f.atende === undefined) {
+        // Fase de documentação e fase `so_comentario` não atendem critério de produto (25/10, REIN: o `acrescentar_fase` da fase de
+        // documentação foi recusado por falta de "atende" porque a SPEC tinha critérios): sem o campo vale como `[]`.
+        if (f.atende === undefined && f.documentacao !== true && f.so_comentario !== true) {
           return {
             ok: false,
             mensagem: `a fase "${f.nome}" não declara "atende" — a SPEC desta atividade tem critérios numerados (${[...idsCriterios].join(', ')}); diga quais esta fase atende, ou [] para "nada" (só fase de infraestrutura, com o porquê na instrução)`
@@ -2458,6 +2462,27 @@ export class AtividadeService {
         ARQUIVO_PLANO
       )
     }
+  }
+
+  /**
+   * Abre sozinha a PRÓXIMA fase pendente quando ela é de AMBIENTE (sem executor) e já pode começar (dependências ok, atividade
+   * executando) — o que `executar_fase` faria para uma fase assim, com a instrução do plano. Devolve a fase aberta, ou `null`
+   * quando não se aplica: a próxima pendente é de código, está bloqueada por dependência, ou não há plano em execução.
+   *
+   * Por que existe (25/10, REIN, fase 4 "Publicar o Web em homologação"): a Arquiteta rodou `publicar_no_ambiente` com a fase
+   * ainda `pendente`; o trabalho estava feito e provado, mas `marcar_fase ok` foi recusado ("não está em curso"), ela abriu a
+   * fase com `executar_fase` e o `marcar_fase` foi recusado de novo ("sem ter olhado o projeto nesta tentativa" — a observação
+   * da publicação não contava para uma fase que ainda não existia). O trabalho de uma fase de ambiente É a chamada da
+   * ferramenta, então a chamada abre a fase; `registrarObservacao` logo em seguida a credita na tentativa recém-aberta.
+   */
+  abrirFaseDeAmbienteSePronta(): Fase | null {
+    const a = this.obterAtiva()
+    if (!a) return null
+    const proxima = a.fases.find((f) => f.estado === 'pendente')
+    if (!proxima || proxima.tipo !== 'ambiente') return null
+    if (!this.podeExecutarFase(proxima.numero).ok) return null
+    this.marcarFaseEmCurso(proxima.numero, proxima.instrucao)
+    return this.obterAtiva()?.fases.find((f) => f.numero === proxima.numero) ?? proxima
   }
 
   /**

@@ -413,6 +413,32 @@ const SECAO_DISCOVERY_SUGERIDA = 'Discovery — o que existe hoje'
 const LIMITE_SPEC_EXEC_PRONTA = 6000
 
 /**
+ * A FOLGA dos tetos de texto das ferramentas da Arquiteta: até 10% ACIMA do teto o texto é aceito (gravado/seguido como
+ * sempre) e a resposta traz um aviso curto; acima disso, a recusa de sempre.
+ *
+ * Por que 10% (caso real, 25/10 à noite, REIN): recusa por tamanho virava de 3 a 6 voltas, e a Arquiteta aparava aos poucos
+ * mesmo com a mensagem mandando "corte de uma vez" — SPEC 2.938 → 2.284 → 2.228 → 2.115 contra 2.000; instrução de fase 1.152
+ * → 915 contra 800; `resultado` 1.398 contra 1.200; `fraseParaOJean` 338/349 contra 300. As que ficaram a menos de 10% do teto
+ * (2.115, 2.198, 2.066 na SPEC; 915 na fase; 1.267 no resultado) eram texto bom, e cada volta regenerava o texto inteiro (de
+ * 15 s a minutos de condução). O teto existe pela VELOCIDADE e não por segurança, então 10% a mais custa quase nada e uma
+ * volta custa muito. Mais que isso volta a ser prosa longa, e aí a recusa vale.
+ */
+const FOLGA_DE_TAMANHO = 0.1
+/** O maior tamanho aceito para um teto: o teto + 10%, arredondado para baixo. */
+const tetoComFolga = (limite: number): number => Math.floor(limite * (1 + FOLGA_DE_TAMANHO))
+/**
+ * Os avisos de "passou do teto, mas coube na folga" da chamada em curso. Quem os produz (`validarTetos` e os pontos que medem
+ * à mão) empurra aqui; quem os entrega é `entregar`, o ponto único de saída das ferramentas — assim nenhum handler precisa
+ * lembrar de repassar o aviso, e uma chamada recusada por OUTRO motivo descarta o aviso (não gravou nada, nada a avisar).
+ */
+let avisosDeTamanhoPendentes: string[] = []
+function avisarTamanho(campo: string, n: number, limite: number): void {
+  avisosDeTamanhoPendentes.push(
+    `"${campo}" passou ${n - limite} caracteres do teto de ${limite} (veio com ${n}) — aceito desta vez, dentro da folga de 10%; da próxima vez mire em ${Math.floor(limite * 0.85)}.`
+  )
+}
+
+/**
  * A recusa REPARADORA de um limite de escrita (G.25 §8 alavanca 5, "a
  * ferramenta que recusa deve dizer exatamente o que corrigir"): uma frase
  * só, com o CAMPO, quantos caracteres vieram (lido do próprio valor que
@@ -486,6 +512,7 @@ function validarTetos(
   input: Record<string, unknown>,
   tetos: Record<string, readonly [minimo: number, maximo: number, comoConsertarMin?: string, comoConsertarMax?: string]>
 ): string | null {
+  const avisos: Array<[string, number, number]> = []
   for (const [campo, config] of Object.entries(tetos)) {
     const [minimo, maximo, comoConsertarMin, comoConsertarMax] = config
     const valor = input[campo]
@@ -500,14 +527,17 @@ function validarTetos(
       ).error({ input: valor })
     }
     // `maximo: Infinity` é "sem teto" — só o piso importa para este campo.
-    if (Number.isFinite(maximo) && valor.length > maximo) {
+    if (Number.isFinite(maximo) && valor.length > tetoComFolga(maximo)) {
       return recusaDeLimite(
         campo,
         maximo,
         comoConsertarMax ?? 'encurte esse campo e chame de novo com os outros iguais.'
       ).error({ input: valor })
     }
+    // Dentro da folga de 10% (ver `FOLGA_DE_TAMANHO`): passa, com aviso — mas só se NENHUM outro campo recusar.
+    if (Number.isFinite(maximo) && valor.length > maximo) avisos.push([campo, valor.length, maximo])
   }
+  for (const [campo, n, maximo] of avisos) avisarTamanho(campo, n, maximo)
   return null
 }
 
@@ -2511,6 +2541,8 @@ type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou
 type ModuloDoPlano = {
   avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[]) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string }
   executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[]) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
+  /** Opcional: a ponte antiga não tem. O GET rápido nos endereços de conferência, antes do cartão (26/10). */
+  verificarEnderecosAntes?: (conferencias: unknown[]) => Promise<string[]>
 }
 const MINIMO_DE_PASSOS_DA_PUBLICACAO = 2
 const MAXIMO_DE_PASSOS_DA_PUBLICACAO = 15
@@ -5241,8 +5273,16 @@ export function criarFerramentasArquiteta(
    * Um ponto único de propósito: espalhar a checagem por dezesseis ferramentas
    * é garantir que a décima sétima nasça sem ela.
    */
-  function entregar<R extends { content: Array<{ type: 'text'; text: string }> }>(r: R): R {
+  function entregar<R extends { content: Array<{ type: 'text'; text: string }>; isError?: boolean }>(r: R): R {
     atualizarCustoAoVivo()
+    // Texto que passou do teto mas coube na folga de 10% (`FOLGA_DE_TAMANHO`): o aviso curto vai no fim do retorno. Recusa
+    // (`isError`) não leva — não gravou nada — e descarta os avisos, para não vazarem para a chamada seguinte.
+    const avisosDeTamanho = avisosDeTamanhoPendentes
+    avisosDeTamanhoPendentes = []
+    if (avisosDeTamanho.length && !r.isError) {
+      const ultimoDoRetorno = r.content[r.content.length - 1]
+      if (ultimoDoRetorno) ultimoDoRetorno.text = `${ultimoDoRetorno.text}\n\n⚠ ${avisosDeTamanho.join(' ')}`
+    }
     let recado: string | null = null
     try {
       recado = opts.recadoPendente?.() ?? null
@@ -5290,6 +5330,20 @@ export function criarFerramentasArquiteta(
 
   const texto = (t: string): ReturnType<typeof blocoTexto> => entregar(blocoTexto(t))
   const erro = (t: string): ReturnType<typeof blocoErro> => entregar(blocoErro(t))
+
+  /**
+   * As ferramentas de AMBIENTE (e a prova de tela) abrem sozinhas a fase de ambiente que é a próxima pendente — ver
+   * `abrirFaseDeAmbienteSePronta`. Chamada ANTES de `registrarObservacao`, que passa a creditar a tentativa recém-aberta.
+   * Devolve a frase que a resposta da ferramenta leva ("a fase N foi aberta"), ou '' quando nada foi aberto.
+   */
+  const chegouAoServidor = (r: { ok: boolean; saida: string }): boolean =>
+    r.ok || !/^(recusado|ambiente ".*" não existe|não consegui ler os ambientes|VPN não subiu)/.test(r.saida)
+  function abrirFaseDeAmbienteDaChamada(): string {
+    const f = atividades.abrirFaseDeAmbienteSePronta()
+    return f
+      ? `\n\n(A fase ${f.numero} "${f.nome}" é de AMBIENTE e estava pendente: esta chamada a ABRIU — tentativa ${f.tentativa} — e conta como a observação dela. Quando o trabalho da fase estiver provado, marcar_fase(${f.numero}, 'ok', evidência).)`
+      : ''
+  }
 
   /**
    * "Uma vez só por situação" para as quatro seções situacionais da arquiteta
@@ -5767,7 +5821,7 @@ export function criarFerramentasArquiteta(
               // é o handler, abaixo, que conhece a seção e o `modo` da
               // atividade; aqui só se evita que o SDK recuse ANTES do handler
               // rodar uma SPEC legítima de até 6.000 caracteres.
-              Math.max(LIMITE_HISTORIA_ATIVIDADE, LIMITE_SPEC_EXEC_PRONTA),
+              tetoComFolga(Math.max(LIMITE_HISTORIA_ATIVIDADE, LIMITE_SPEC_EXEC_PRONTA)),
               recusaDeLimite(
                 'texto',
                 Math.max(LIMITE_HISTORIA_ATIVIDADE, LIMITE_SPEC_EXEC_PRONTA),
@@ -5790,7 +5844,9 @@ export function criarFerramentasArquiteta(
               : ehSecaoDeDiscovery(secao)
                 ? LIMITE_SECAO_DISCOVERY
                 : LIMITE_SECAO_REGISTRO
-          if (corpo.length > limiteDestaSecao) {
+          // Até 10% acima do teto grava e avisa (`FOLGA_DE_TAMANHO`); só acima disso é recusa.
+          if (corpo.length > limiteDestaSecao && corpo.length <= tetoComFolga(limiteDestaSecao)) avisarTamanho('texto', corpo.length, limiteDestaSecao)
+          if (corpo.length > tetoComFolga(limiteDestaSecao)) {
             // SPEC da própria Arquiteta (não a do /exec-spec, que é literal): 25/10, 2.938 → 2.284 → 2.228 → 2.115 contra 2.000
             // (quatro tentativas aparando pouco cada vez) e a 1.1 de 22/10 (cinco recusas). A mensagem manda cortar DE UMA VEZ
             // abaixo da meta e tirar o detalhe para a seção de discovery, que cabe mais; a segunda recusa seguida é mais firme.
@@ -5811,7 +5867,9 @@ export function criarFerramentasArquiteta(
               `"texto" com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte pelo menos ${corpo.length - limiteDestaSecao} caracteres (mire em ${Math.floor(limiteDestaSecao * 0.85)}), ou registre o que não couber numa chamada nova com outra seção, de nome diferente.`
             )
           }
-          recusasDeTamanhoDaSpec.delete(`${atividadeAtiva?.slug ?? '-'}|spec`)
+          // A contagem é POR ATIVIDADE e só a SPEC aceita a zera: gravar outra seção no meio (a de discovery que a recusa mandou
+          // criar, uma decisão) não pode devolver a mensagem "firme" da segunda recusa para a "primeira" (25/10: 4 voltas).
+          if (ehSecaoSpec(secao)) recusasDeTamanhoDaSpec.delete(`${atividadeAtiva?.slug ?? '-'}|spec`)
           // Na 1.1 e na 1.2 da REIN, a lista de critérios foi escrita três vezes até a ferramenta reconhecer — e
           // ela só soube no aprovar_spec. Depois veio um AVISO na hora, mas a SPEC já estava gravada: em 25/10, nas duas
           // atividades seguidas da REIN (critérios como "C1. texto", sem o "- "), ela regravou a SPEC inteira e o
@@ -5886,7 +5944,7 @@ export function criarFerramentasArquiteta(
                   .array(z.string())
                   .optional()
                   .describe(
-                    'G.28 §3 E5 — quais critérios (os `Cn` de "Como saber que ficou certo" da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC desta atividade tem critérios numerados (recusa citar um que não existe; critério sem fase nenhuma só AVISA, não recusa). Sem critério nenhum na SPEC, o campo é ignorado.'
+                    'G.28 §3 E5 — quais critérios (os `Cn` de "Como saber que ficou certo" da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC desta atividade tem critérios numerados, EXCETO em fase de documentação, que pode omitir o campo (vale []). Recusa citar um que não existe; critério sem fase nenhuma só AVISA, não recusa. Sem critério nenhum na SPEC, o campo é ignorado.'
                   )
               })
             )
@@ -5973,7 +6031,7 @@ export function criarFerramentasArquiteta(
                   .array(z.string())
                   .optional()
                   .describe(
-                    'G.28 §3 E5 — quais critérios (os `Cn` da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC tem critérios numerados (recusa citar um que não existe; critério sem fase nenhuma só AVISA).'
+                    'G.28 §3 E5 — quais critérios (os `Cn` da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC tem critérios numerados, EXCETO em fase de documentação ou `so_comentario`, que pode omitir o campo (vale []). Recusa citar um que não existe; critério sem fase nenhuma só AVISA.'
                   )
               })
             )
@@ -6155,7 +6213,8 @@ export function criarFerramentasArquiteta(
             if (itens.length === 0) {
               return erro(`"${campo}" veio vazio — escreva ao menos um item (["nada"] por extenso, quando for o caso).`)
             }
-            const longo = itens.findIndex((s) => s.length > LIMITE_ITEM_SPEC_DO_GATE)
+            for (const s of itens) if (s.length > LIMITE_ITEM_SPEC_DO_GATE && s.length <= tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE)) avisarTamanho(`${campo}[]`, s.length, LIMITE_ITEM_SPEC_DO_GATE)
+            const longo = itens.findIndex((s) => s.length > tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE))
             if (longo >= 0) {
               return erro(`"${campo}[${longo}]" tem ${itens[longo].length} caracteres; o limite de um item é ${LIMITE_ITEM_SPEC_DO_GATE} — é um cartão, não a SPEC: o detalhe já está no SPEC.md.`)
             }
@@ -7846,6 +7905,9 @@ ${saida.value.resultado}`
           }
           // Mesma trava do observar_projeto: consultar um ambiente também é
           // colher evidência real, não confiar em relato.
+          // Só abre a fase se a consulta chegou ao servidor: ambiente que não existe, recusa da guarda e VPN que não subiu não
+          // colheram nada (a observação continua contando como sempre; a fase de ambiente é que não nasce de uma consulta vazia).
+          const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
           const corpo = `${r.saida}${cauda}`
@@ -7854,13 +7916,13 @@ ${saida.value.resultado}`
           // Bloco 4 (2026-10-26, caso 0.4c): "homologacao não existe" — lista os que existem e de qual arquivo vêm.
           const corpoFinal = r.ok ? corpo : complementoDeAmbienteInexistente(opts, corpo)
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpoFinal.slice(0, 4000), erro: !r.ok })
-          return r.ok ? texto(corpo) : erro(corpoFinal)
+          return r.ok ? texto(`${corpo}${faseAberta}`) : erro(`${corpoFinal}${faseAberta}`)
         }
       ),
 
       tool(
         'testar_na_tela',
-        'Abre um NAVEGADOR de verdade (Chromium sem janela, nesta VPS) e faz o que uma pessoa faria na tela — para PROVAR critério de SPEC que fala de tela ou de fluxo de usuário, que até aqui só o Jean conferia à mão (entrar no sistema, buscar, selecionar um cliente e ver o endereço, salvar, conferir o site publicado). Você manda uma lista curta de `passos` simples e declarativos; a ferramenta roda um por vez, PARA no primeiro que falha (com foto da tela) e devolve, por passo, ok ou falha e o texto relevante, mais um resumo da rede (status >= 400 e chamadas `/api/`) e dos erros do console. Tudo fica em `<pasta da atividade>/provas/tela-<hora>/` (fotos .png, rede.json, console.txt, resumo.md) — cite essa pasta na evidência da fase e passe-a em `provas_de_tela` do `revisar_mudanca`. Ações: `abrir` {url}; `clicar` {alvo}; `digitar` {alvo, texto} (digita tecla a tecla, como a pessoa — serve para busca com sugestão); `teclar` {tecla: Enter, Tab, ArrowDown, Control+A…}; `esperar` {alvo, ms?} (espera aparecer, até `ms`, padrão 10 s) ou {ms} (pausa); `ler` {alvo?} (devolve o texto visível, da tela toda se sem alvo); `foto` {nome?}; `conferir` {texto, alvo?, ms?} (falha se o texto não aparecer, e diz o que está visível). O `alvo` é TEXTO VISÍVEL por padrão ("Salvar"); prefixos: `papel=button:Salvar`, `rotulo=Usuário`, `placeholder=Buscar`, `texto-exato=Salvar`, `css=#id` (ou começar com #, ., [). Se o texto casa mais de um elemento visível, o resumo avisa e o clique vai no primeiro — seja específica. Para um sistema que exige login use `entrar_como` (o NOME de um login da ficha `navegador.json` do projeto, ex.: "suporte"): a ferramenta entra sozinha com o usuário e a senha guardados em `segredos.env` (você nunca os vê, e eles não aparecem em lugar nenhum da resposta) e segue até onde a ficha manda; seus passos começam já dentro. Sem `entrar_como`, o primeiro passo é `abrir` (ou use `url_inicial`). Limites: 40 passos e 120 s por chamada; só endereços http(s) dos hosts DECLARADOS para o projeto (a ficha e o preview vivo desta atividade) — outro host é recusado antes de abrir, e navegação para fora é abortada. Se o login pedir CAPTCHA a ferramenta para com `bloqueio: captcha` e NÃO o contorna: relate ao Jean, que pede à Rein um usuário/IP de teste sem o desafio. Isso vale também para o CAPTCHA INVISÍVEL (reCAPTCHA amarrado ao botão): o formulário simplesmente não é enviado e o login volta à tela de entrada — a ferramenta detecta o widget na página e diz `captcha`; NÃO tente de novo, o resultado é o mesmo. Onde mexer: no C7 de homologação e na base teste05 você pode fazer TUDO (clicar, salvar, criar OS de teste) — são só para validação; NUNCA em produção. Esta ferramenta é a prova de TELA; o que o servidor guarda você confere com `consultar_ambiente`.',
+        'Abre um NAVEGADOR de verdade (Chromium sem janela, nesta VPS) e faz o que uma pessoa faria na tela — para PROVAR critério de SPEC que fala de tela ou de fluxo de usuário, que até aqui só o Jean conferia à mão (entrar no sistema, buscar, selecionar um cliente e ver o endereço, salvar, conferir o site publicado). Você manda uma lista curta de `passos` simples e declarativos; a ferramenta roda um por vez, PARA no primeiro que falha (com foto da tela) e devolve, por passo, ok ou falha e o texto relevante, mais um resumo da rede (status >= 400 e chamadas `/api/`) e dos erros do console. Tudo fica em `<pasta da atividade>/provas/tela-<hora>/` (fotos .png, rede.json, console.txt, resumo.md) — cite essa pasta na evidência da fase e passe-a em `provas_de_tela` do `revisar_mudanca`. Ações: `abrir` {url}; `clicar` {alvo}; `digitar` {alvo, texto} (digita tecla a tecla, como a pessoa — serve para busca com sugestão); `teclar` {tecla: Enter, Tab, ArrowDown, Control+A…}; `esperar` {alvo, ms?} (espera aparecer, até `ms`, padrão 10 s) ou {ms} (pausa); `ler` {alvo?} (devolve o texto visível, da tela toda se sem alvo; de um INPUT/TEXTAREA devolve o valor EXATO entre aspas, com espaços repetidos marcados como ␠); `foto` {nome?}; `conferir` {texto, alvo?, ms?, exato?} (falha se o texto não aparecer, e diz o que está visível; `exato: true` não normaliza espaço nem caixa e, num campo, exige o valor inteiro igual). O `alvo` é TEXTO VISÍVEL por padrão ("Salvar"); prefixos: `papel=button:Salvar`, `rotulo=Usuário`, `placeholder=Buscar`, `texto-exato=Salvar`, `css=#id` (ou começar com #, ., [). Se o texto casa mais de um elemento visível, o resumo avisa e o clique vai no primeiro — seja específica. Para um sistema que exige login use `entrar_como` (o NOME de um login da ficha `navegador.json` do projeto, ex.: "suporte"): a ferramenta entra sozinha com o usuário e a senha guardados em `segredos.env` (você nunca os vê, e eles não aparecem em lugar nenhum da resposta) e segue até onde a ficha manda; seus passos começam já dentro. Sem `entrar_como`, o primeiro passo é `abrir` (ou use `url_inicial`). Limites: 40 passos e 120 s por chamada; só endereços http(s) dos hosts DECLARADOS para o projeto (a ficha e o preview vivo desta atividade) — outro host é recusado antes de abrir, e navegação para fora é abortada. Se o login pedir CAPTCHA a ferramenta para com `bloqueio: captcha` e NÃO o contorna: relate ao Jean, que pede à Rein um usuário/IP de teste sem o desafio. Isso vale também para o CAPTCHA INVISÍVEL (reCAPTCHA amarrado ao botão): o formulário simplesmente não é enviado e o login volta à tela de entrada — a ferramenta detecta o widget na página e diz `captcha`; NÃO tente de novo, o resultado é o mesmo. Onde mexer: no C7 de homologação e na base teste05 você pode fazer TUDO (clicar, salvar, criar OS de teste) — são só para validação; NUNCA em produção. Esta ferramenta é a prova de TELA; o que o servidor guarda você confere com `consultar_ambiente`.',
         {
           url_inicial: z.string().optional().describe('Atalho: o endereço a abrir antes dos `passos` (equivale a um `abrir` no começo). Opcional.'),
           entrar_como: z.string().optional().describe('O nome de um login declarado em `navegador.json` do projeto (ex.: "suporte"). A ferramenta entra com ele antes dos seus passos. Nome que não existe devolve a lista dos que existem.'),
@@ -7873,6 +7935,7 @@ ${saida.value.resultado}`
                 texto: z.string().optional().describe('digitar: o que digitar. conferir: o texto que deve estar visível.'),
                 tecla: z.string().optional().describe('teclar: Enter, Tab, Escape, ArrowDown, Control+A…'),
                 ms: z.number().optional().describe('esperar: até quando esperar (ms) ou a pausa; conferir: quanto esperar o texto aparecer (padrão 5000). Máximo 30000.'),
+                exato: z.boolean().optional().describe('conferir: true compara SEM normalizar (um espaço a mais ou a menos, e a caixa, contam); com alvo de campo, o valor inteiro tem de ser igual a `texto`.'),
                 nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).')
               })
             )
@@ -7911,9 +7974,10 @@ ${saida.value.resultado}`
             hostsExtras: hostsDoPreviewVivo(a.pasta)
           })
           // Chamada recusada não abriu navegador nem colheu nada; a que abriu é evidência colhida, passe ou falhe.
+          const faseAberta = r.recusada ? '' : abrirFaseDeAmbienteDaChamada()
           if (!r.recusada) atividades.registrarObservacao()
           opts.emitir({ event: 'tela', ator: 'arquiteta', ...resumoDoEventoDeTela(r) })
-          return fim(r.texto, !r.ok)
+          return fim(`${r.texto}${faseAberta}`, !r.ok)
         }
       ),
 
@@ -8013,11 +8077,13 @@ ${saida.value.resultado}`
           porque: z
             .string()
             .min(10)
-            .max(400)
+            .max(tetoComFolga(400))
             .describe('Em uma ou duas frases, o que o comando muda e por quê — é o que o Jean lê para decidir.')
         },
         async ({ ambiente, comando: cmd, porque }) => {
           opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'executar_no_ambiente', input: { ambiente, comando: cmd } })
+          const problemaPorque = validarTetos({ porque }, { porque: [10, 400, undefined, 'diga em uma ou duas frases o que o comando muda e por quê.'] })
+          if (problemaPorque) return erro(problemaPorque)
           let mod: {
             avaliarEscrita: (p: string, a: string, c: string) => { ok: boolean; motivo?: string; host?: string; pasta?: string }
             comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
@@ -8055,9 +8121,10 @@ ${saida.value.resultado}`
           }
           const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd)
           registrarEscritaNoIndice(opts, atividades, ambiente, 'escrita', cmd, r.ok)
+          const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
-          const corpo = `${r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'}\n\n${r.saida}${cauda}`
+          const corpo = `${r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'}\n\n${r.saida}${cauda}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
@@ -8070,10 +8137,12 @@ ${saida.value.resultado}`
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           origem: z.string().min(1).describe('A pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist").'),
           destino: z.string().min(1).describe('O caminho absoluto no servidor, que ainda não existe (ex.: "/var/www/html/ctrle7/web/6.6.0.novo").'),
-          porque: z.string().min(10).max(400).describe('Em uma ou duas frases, o que é esta pasta e para que vai lá — é o que o Jean lê para decidir.')
+          porque: z.string().min(10).max(tetoComFolga(400)).describe('Em uma ou duas frases, o que é esta pasta e para que vai lá — é o que o Jean lê para decidir.')
         },
         async ({ ambiente, origem, destino, porque }) => {
           opts.emitir({ event: 'ferramenta-inicio', ator: 'arquiteta', detalhe: true, nome: 'enviar_ao_ambiente', input: { ambiente, origem, destino } })
+          const problemaPorque = validarTetos({ porque }, { porque: [10, 400, undefined, 'diga em uma ou duas frases o que é esta pasta e para que vai lá.'] })
+          if (problemaPorque) return erro(problemaPorque)
           let mod: {
             avaliarEnvio: (p: string, a: string, o: string, d: string) => { ok: boolean; motivo?: string; arquivos?: number; bytes?: number }
             enviarParaAmbiente: (p: string, a: string, o: string, d: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
@@ -8109,8 +8178,9 @@ ${saida.value.resultado}`
           }
           const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino)
           registrarEscritaNoIndice(opts, atividades, ambiente, 'envio', `${origem} → ${destino}`, r.ok)
+          const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
           atividades.registrarObservacao()
-          const corpo = `${r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'}\n\n${r.saida}`
+          const corpo = `${r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'}\n\n${r.saida}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
@@ -8118,10 +8188,10 @@ ${saida.value.resultado}`
 
       tool(
         'publicar_no_ambiente',
-        `PUBLICA em homologação com UM ok do Jean para o plano inteiro: de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO} passos em ordem — cada um um comando de escrita (como em executar_no_ambiente) ou um envio de pasta desta VPS para um destino novo (como em enviar_ao_ambiente) — mais as \`conferir\` (1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO}) que provam a publicação depois. É a ferramenta de toda publicação com mais de um passo (a de 24/10 teve oito cartões). Cada passo passa ANTES, sem perguntar nada ao Jean, pela guarda que passaria sozinho (ambiente com "escrita": true, nada de segredo, sudo, systemctl, chown, caminho fora da pasta do ambiente e de "escritaExtra", um comando por passo sem ";", "&&", "||"; envio só de pasta sem segredo para destino que ainda não existe): se QUALQUER passo seria recusado, a ferramenta recusa o plano inteiro dizendo quais e por quê, e o Jean nunca vê um plano que seria barrado no meio. Aprovado, o Jean vê UM cartão com a lista numerada exata, a pasta, o seu "porque" e as conferências, e os botões "${ROTULO_EXECUTAR_O_PLANO}" e "Não executar": só o clique em "${ROTULO_EXECUTAR_O_PLANO}" roda; texto livre nunca vale como ok. Roda em ordem e PARA no primeiro passo que falhar (os seguintes ficam "não rodou"), sem desfazer nada sozinha — a resposta diz o que ficou feito no servidor e o que não. Com todos os passos ok, roda as conferências e devolve o resultado de cada uma. O plano aprovado vale UMA vez: repetir (ou mandar um plano corrigido) pede um ok novo. Plano, ok e resultado ficam em \`provas/publicacao-<hora>/publicacao.md\` da atividade — cite a pasta na evidência da fase. **Método da publicação** (decisão do Jean, 2026-10-26): ENVIE para uma pasta nova (\`<destino>.novo\`), troque no ar com um passo só (\`mv\` da antiga para \`.anterior\` e da nova para o lugar, ou a troca de um link simbólico) e declare SEMPRE \`conferir\` (o site publicado responde e mostra a versão): sem isso nada prova que publicou. Para LER, use consultar_ambiente; um passo avulso continua em executar_no_ambiente ou enviar_ao_ambiente.`,
+        `PUBLICA em homologação com UM ok do Jean para o plano inteiro: de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO} passos em ordem — cada um um comando de escrita (como em executar_no_ambiente) ou um envio de pasta desta VPS para um destino novo (como em enviar_ao_ambiente) — mais as \`conferir\` (1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO}) que provam a publicação depois. É a ferramenta de toda publicação com mais de um passo (a de 24/10 teve oito cartões). Cada passo passa ANTES, sem perguntar nada ao Jean, pela guarda que passaria sozinho (ambiente com "escrita": true, nada de segredo, sudo, systemctl, chown, caminho fora da pasta do ambiente e de "escritaExtra", um comando por passo sem ";", "&&", "||"; envio só de pasta sem segredo para destino que ainda não existe): se QUALQUER passo seria recusado, a ferramenta recusa o plano inteiro dizendo quais e por quê, e o Jean nunca vê um plano que seria barrado no meio. Aprovado, o Jean vê UM cartão com a lista numerada exata, a pasta, o seu "porque" e as conferências, e os botões "${ROTULO_EXECUTAR_O_PLANO}" e "Não executar": só o clique em "${ROTULO_EXECUTAR_O_PLANO}" roda; texto livre nunca vale como ok. Roda em ordem e PARA no primeiro passo que falhar (os seguintes ficam "não rodou"), sem desfazer nada sozinha — a resposta diz o que ficou feito no servidor e o que não. Com todos os passos ok, roda as conferências e devolve o resultado de cada uma. O plano aprovado vale UMA vez: repetir (ou mandar um plano corrigido) pede um ok novo. Plano, ok e resultado ficam em \`provas/publicacao-<hora>/publicacao.md\` da atividade — cite a pasta na evidência da fase. **Método da publicação** (decisão do Jean, 2026-10-26): ENVIE para uma pasta nova (\`<destino>.novo\`), troque no ar com um passo só (\`mv\` da antiga para \`.anterior\` e da nova para o lugar, ou a troca de um link simbólico) e declare SEMPRE \`conferir\` (o site publicado responde e mostra a versão): sem isso nada prova que publicou. Os comandos rodam com \`cd\` na pasta do ambiente: num ambiente com "escritaExtra" (a pasta do site, p. ex.), \`mv\`/\`cp\`/\`rm\`/\`ln\` com caminho RELATIVO são recusados antes do cartão — use caminho absoluto. Uma conferência por \`url\` leva um GET rápido antes do cartão: endereço que não responde (sem status) recusa o plano. Para LER, use consultar_ambiente; um passo avulso continua em executar_no_ambiente ou enviar_ao_ambiente.`,
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
-          porque: z.string().min(10).max(600).describe('Em duas ou três frases, o que este plano publica e por quê — é o que o Jean lê para decidir.'),
+          porque: z.string().min(10).max(tetoComFolga(600)).describe('Em duas ou três frases, o que este plano publica e por quê — é o que o Jean lê para decidir.'),
           passos: z
             .array(
               z.object({
@@ -8158,6 +8228,8 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
             return erro(mensagem)
           }
+          const problemaPorque = validarTetos({ porque }, { porque: [10, 600, undefined, 'diga em duas ou três frases o que o plano publica e por quê.'] })
+          if (problemaPorque) return recusa(problemaPorque)
           let mod: ModuloDoPlano
           try {
             mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -8172,6 +8244,13 @@ ${saida.value.resultado}`
           const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
           if (!avaliado.ok) {
             return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
+          }
+          // 26/10 (REIN): o endereço de conferência que nem responde só era descoberto DEPOIS do ok e dos passos. Um GET rápido agora.
+          if (typeof mod.verificarEnderecosAntes === 'function') {
+            const naoRespondem = await mod.verificarEnderecosAntes(avaliado.conferencias)
+            if (naoRespondem.length) {
+              return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${naoRespondem.map((p) => `- ${p}`).join('\n')}\n\nCorrija o endereço e chame de novo.`)
+            }
           }
           const a = atividades.obterAtiva()
           const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
@@ -8197,12 +8276,14 @@ ${saida.value.resultado}`
             return texto(mensagem)
           }
           const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
+          let faseAbertaPelaPublicacao = ''
           if (!r.recusado) {
             const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : (lista[0]?.comando ?? '?')
             registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, r.ok)
+            faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
             atividades.registrarObservacao()
           }
-          const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : textoDoResultadoDaPublicacao(ambiente, r)
+          const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}`
           const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
           const gravada = gravarProvaDaPublicacao(
             pastaDaProva,
@@ -8391,7 +8472,7 @@ ${saida.value.resultado}`
           nao_confirmado: z
             .string()
             .max(
-              LIMITE_RESULTADO_CONCLUSAO,
+              tetoComFolga(LIMITE_RESULTADO_CONCLUSAO),
               recusaDeLimite('nao_confirmado', LIMITE_RESULTADO_CONCLUSAO, 'resuma numa lista curta.')
             )
             .optional()
@@ -8480,8 +8561,9 @@ ${saida.value.resultado}`
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
           const problema = validarTetos(
-            { resultado, consolidacao },
+            { resultado, consolidacao, nao_confirmado },
             {
+              nao_confirmado: [0, LIMITE_RESULTADO_CONCLUSAO, undefined, 'resuma numa lista curta.'],
               resultado: [
                 10,
                 LIMITE_RESULTADO_CONCLUSAO,
