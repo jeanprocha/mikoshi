@@ -417,6 +417,11 @@ try {
         const pastaDaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
         ok('revisar_mudanca final: o pedido traz o caminho absoluto da SPEC e do PLAN', !!revFinal?.pedido.includes(join(pastaDaAtividade, 'SPEC.md')) && !!revFinal?.pedido.includes(join(pastaDaAtividade, 'PLAN.md')), revFinal?.pedido.slice(0, 300))
         ok('revisar_mudanca final: a pasta da atividade entra como raiz extra de leitura', Array.isArray(revFinal?.json?.raizesExtras) && revFinal.json.raizesExtras.includes(pastaDaAtividade) && revFinal.json.somenteLeitura === true, JSON.stringify(revFinal?.json?.raizesExtras))
+        // 26/10 (REIN): `caminhos` vazio só vale em atividade SEM diff; com código tocado (api/novo.ts), a lista segue obrigatória.
+        const vazioComDiff = await L.chamar('revisar_mudanca', { foco: 'a atividade inteira, sem dizer o que tocou', caminhos: [], tipo: 'final' })
+        ok('revisar_mudanca final: caminhos vazio numa atividade COM diff é recusado, dizendo como sair', vazioComDiff.includes('caminhos vazio só vale') && vazioComDiff.includes('informe os caminhos'), vazioComDiff.slice(0, 300))
+        const semCaminhosComDiff = await L.chamar('revisar_mudanca', { foco: 'a atividade inteira, sem o campo', tipo: 'final' })
+        ok('revisar_mudanca final: sem o campo caminhos, numa atividade COM diff, é o mesmo caso', semCaminhosComDiff.includes('caminhos vazio só vale'), semCaminhosComDiff.slice(0, 300))
         // Decisão do Jean (2026-10-25): as verificações que o projeto declara entram no brief do final e na lista que o revisor pode rodar.
         ok('revisar_mudanca final: o brief lista as verificações declaradas, de dentro de cada repositório', !!revFinal?.pedido.includes('**Verificações declaradas**') && !!revFinal.pedido.includes(`web (\`cd ${join(L.proj, 'web')}\`): \`npm run types:check\` · \`npm run lint\``) && !!revFinal.pedido.includes(`api (\`cd ${join(L.proj, 'api')}\`): \`npm run excecoes:contar\``), revFinal?.pedido.slice(-2500))
         ok('revisar_mudanca final: quem não declarou verificação (ref) fica fora do parágrafo', !/Verificações declaradas[^\n]*ref \(/.test(revFinal?.pedido ?? ''))
@@ -471,6 +476,45 @@ try {
         const comAchados = JSON.parse(readFileSync(arqAtiv, 'utf8'))
         writeFileSync(arqAtiv, JSON.stringify({ ...comAchados, achadosDoFinalAbertos: 2 }, null, 2))
         const CONCLUIR_SECO = { resultado: 'teste seco', consolidacao: 'nada a commitar: teste seco', nao_confirmado: 'nada', documentacao: 'nada — teste seco', roteiro_teste: '1. Nada a ver.', fraseParaOJean: 'Terminei o teste seco.' }
+        // 26/10 (REIN, aviso de sessão expirada): o achado de comentário corrigido por fase so_comentario NÃO pede sub-atividade vazia.
+        const com26 = JSON.parse(readFileSync(arqAtiv, 'utf8'))
+        const faseCom26 = com26.fases.find((f) => f.numero === numCom)
+        ok('so_comentario: a fase guarda os arquivos que a plataforma mediu ao fechar', (faseCom26.arquivosDeComentario ?? []).some((x) => x.endsWith('novo.ts')), JSON.stringify(faseCom26.arquivosDeComentario))
+        writeFileSync(
+          arqAtiv,
+          JSON.stringify(
+            {
+              ...com26,
+              ultimoReviewFinalEm: com26.primeiroReviewFinalEm,
+              achadosDoFinalAbertos: 2,
+              achadosDoFinal: [
+                { arquivo: 'novo.ts', linha: 2, texto: '[corrige] comentário com a atribuição "fase 1 desta atividade" errada' },
+                { arquivo: 'README.md', linha: 1, texto: '[corrige] o título mudou sem motivo' }
+              ]
+            },
+            null,
+            2
+          )
+        )
+        const auto26 = await L.chamar('concluir_atividade', CONCLUIR_SECO)
+        const depoisAuto26 = JSON.parse(readFileSync(arqAtiv, 'utf8'))
+        ok(
+          'achado de comentário corrigido por fase so_comentario: baixa sozinho, e a recusa lista só o que sobrou (o de código)',
+          depoisAuto26.achadosDoFinal[0].resolvido?.automatico === true &&
+            depoisAuto26.achadosDoFinalAbertos === 1 &&
+            auto26.includes('1 achado(s) [bloqueia]/[corrige]') &&
+            auto26.includes('1. README.md:1') &&
+            !auto26.includes('1. novo.ts') &&
+            auto26.includes('achados_resolvidos'),
+          auto26.slice(0, 600)
+        )
+        const comoOutroArquivo26 = await L.chamar('concluir_atividade', { ...CONCLUIR_SECO, achados_resolvidos: [{ achado: '1', tipo: 'comentario', como: 'fase ' + numCom }] })
+        ok('achado de código declarado "comentário" com a fase que mudou OUTRO arquivo: recusa', comoOutroArquivo26.includes('só mudou') && comoOutroArquivo26.includes('README.md'), comoOutroArquivo26.slice(0, 400))
+        const semProva26 = await L.chamar('concluir_atividade', { ...CONCLUIR_SECO, achados_resolvidos: [{ achado: '1', tipo: 'evidencia', como: 'provas/nao-existe.txt' }] })
+        ok('achado "resolvido" por evidência que não existe na pasta da atividade: recusa', semProva26.includes('precisa citar um arquivo que existe'), semProva26.slice(0, 400))
+        ok('as recusas não baixaram nada', JSON.parse(readFileSync(arqAtiv, 'utf8')).achadosDoFinalAbertos === 1)
+        // volta ao formato de antes (só o contador), que os casos abaixo usam
+        writeFileSync(arqAtiv, JSON.stringify({ ...comAchados, achadosDoFinalAbertos: 2 }, null, 2))
         const barrado = await L.chamar('concluir_atividade', CONCLUIR_SECO)
         ok('achado do final sem destino: concluir é recusado', barrado.includes('2 achado(s) [bloqueia]/[corrige]'), barrado.slice(0, 200))
         await L.chamar('registrar_sub_atividade', { titulo: 'Achados do review final', objetivo: 'api/README.md:1 — o título mudou sem motivo', motivo: 'achados do review final da atividade de revisão', entrega_o_pedido: false })
@@ -1596,7 +1640,8 @@ try {
           await L.chamar('perguntar_ao_jean', { pergunta: 'Qual é a contagem que você viu na tela?', fraseParaOJean: 'Qual foi a contagem?' })
           await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'a contagem bateu com a tela', achados: 'nada' })
           const antes = L.execucoes().length
-          await L.chamar('revisar_mudanca', { foco: 'a conferência inteira', caminhos: ['docs/.IA/state/session.md'], tipo: 'final', leituras_do_ambiente: [{ tipo: 'comando', texto: 'cat versao.txt' }, { tipo: 'sql', texto: 'SELECT COUNT(*) FROM os LIMIT 1' }, { tipo: 'comando', texto: 'rm -rf x' }] })
+          // 26/10 (REIN, atividade de publicação): sem commit nem arquivo tocado, `caminhos` vai VAZIO (antes o schema recusava com "too_small").
+          await L.chamar('revisar_mudanca', { foco: 'a conferência inteira', caminhos: [], tipo: 'final', leituras_do_ambiente: [{ tipo: 'comando', texto: 'cat versao.txt' }, { tipo: 'sql', texto: 'SELECT COUNT(*) FROM os LIMIT 1' }, { tipo: 'comando', texto: 'rm -rf x' }] })
           const final = L.execucoes().slice(antes).at(-1)
           // Item 7 da reavaliação (2026-10-25): com `ambiente`, as leituras de servidor que a Arquiteta pede rodam ANTES do revisor
           // (pela mesma guarda do consultar_ambiente) e entram no pedido como evidência medida; o revisor não alcança o servidor.
@@ -1609,9 +1654,12 @@ try {
           ok('final com ambiente: as leituras ficam em observacoes/consultas-ao-ambiente.md e o pedido aponta o arquivo', existsSync(arquivoDasConsultas) && readFileSync(arquivoDasConsultas, 'utf8').includes('versao 6.6.0.1 publicada') && !!final?.pedido.includes(arquivoDasConsultas), final?.pedido.slice(-1200))
           ok('final com ambiente: nenhum comando de verificação do repositório vai no brief de uma atividade sem diff', !final?.pedido.includes('Verificações declaradas'))
           ok('final sem diff: o revisor recebe o pedido de conferir a evidência contra os critérios', !!final?.pedido.includes('SEM diff versionado') && final.pedido.includes('critério por critério'), final?.pedido.slice(0, 400))
+          ok('final sem diff e caminhos vazio: o pedido diz que não há caminho e manda revisar as evidências (provas/, observações, publicação)', !!final?.pedido.includes('nenhum — a atividade não tem commits nem arquivos tocados') && final.pedido.includes('`provas/`') && final.pedido.includes('consultas-ao-ambiente.md'), final?.pedido.slice(0, 700))
+          const reviewMd = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'REVIEW.md'), 'utf8')
+          ok('final sem diff e caminhos vazio: o REVIEW.md registra que não houve caminho, e não uma lista vazia', reviewMd.includes('## Caminhos declarados como tocados') && reviewMd.includes('nenhum — a atividade não tem commits'), reviewMd.slice(0, 500))
           ok('final sem diff: nada de suíte, e nada da regra do git cego', !final?.pedido.includes('rode a suíte completa') && !final?.pedido.includes('O git NÃO mostra'), final?.pedido.slice(0, 400))
           const antes2 = L.execucoes().length
-          const segundo = await L.chamar('revisar_mudanca', { foco: 'de novo, depois de corrigir o registro', caminhos: ['docs/.IA/state/session.md'], tipo: 'final' })
+          const segundo = await L.chamar('revisar_mudanca', { foco: 'de novo, depois de corrigir o registro', tipo: 'final' })
           ok('final sem diff: não há segundo final (nenhuma sessão nova)', segundo.includes('não há segundo final') && L.execucoes().length === antes2, segundo.slice(0, 300))
         } finally {
           L.limpar()

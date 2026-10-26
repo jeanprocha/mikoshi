@@ -990,6 +990,43 @@ async function parteDocumentacaoSemAtende() {
   }
 }
 
+/**
+ * 26/10 (REIN, atrito 5): fase de AMBIENTE (sem executor) não precisa de "atende" ("Pedir ao Jean os passos de .env e sudo" foi
+ * recusada), e a Arquiteta escreve "nada" — literal ou na lista — onde a plataforma esperava `[]`. Fase de código sem o campo
+ * segue recusada.
+ */
+async function parteAtendeNadaEAmbiente() {
+  console.log('\n19) definir_fases/acrescentar_fase: fase de ambiente sem "atende", e "nada" vale [] (atrito 5 de 26/10)')
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Atende nada e ambiente', objetivo: 'provar o atende com nada e a fase de ambiente' })
+    await lab.chamar('registrar_atividade', {
+      secao: 'SPEC',
+      texto: '### Objetivo\nProvar o atende.\n\n### Como saber que ficou certo\n- C1: quando a fase é de ambiente, atende pode faltar\n- C2: quando a fase é de código, atende continua obrigatório'
+    })
+    const amb = { nome: 'Pedir ao Jean os passos de .env e sudo', instrucao: 'pergunta ao Jean os passos que só ele faz no servidor', teste: 'a resposta dele fica registrada', depende: [], tipo: 'ambiente' }
+    const codigoSem = await lab.chamar('definir_fases', { fases: [amb, fase('código sem atende', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+    ok('fase de CÓDIGO sem "atende" segue recusada, com a de ambiente ao lado (controle)', codigoSem.includes('não declara "atende"') && codigoSem.includes('código sem atende'), codigoSem)
+    const definida = await lab.chamar('definir_fases', {
+      fases: [amb, { ...fase('código com nada', 'nada a testar, é teste seco'), atende: 'nada' }, { ...fase('código com lista', 'nada a testar, é teste seco'), atende: ['nada'] }, { ...fase('código misto', 'nada a testar, é teste seco'), atende: ['Nada', 'c1'] }],
+      ...PLANO_PRONTO
+    })
+    const fs = lab.estado().fases
+    ok('plano com fase de ambiente sem "atende" e "nada" nos três jeitos é aceito', fs.length === 4 && !definida.includes('não declara') && !definida.includes('NADA'), definida.slice(0, 300))
+    ok('a fase de ambiente fica sem "atende" (ausente)', fs[0].atende === undefined, JSON.stringify(fs[0]))
+    ok('"nada" literal vira [] e "nada" na lista também', Array.isArray(fs[1].atende) && fs[1].atende.length === 0 && Array.isArray(fs[2].atende) && fs[2].atende.length === 0, JSON.stringify([fs[1].atende, fs[2].atende]))
+    ok('"nada" misturado com um critério some e o critério fica (maiúsculo)', JSON.stringify(fs[3].atende) === '["C1"]', JSON.stringify(fs[3].atende))
+    const aprov = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco com quatro fases', decisoes: 'nada' })
+    ok('(apoio) o plano com ambiente e "nada" foi aprovado', lab.estado().estado === 'executando', aprov.slice(0, 300))
+    const acr = await lab.chamar('acrescentar_fase', { fases: [{ ...amb, nome: 'pedir de novo' }, { ...fase('código novo', 'nada a testar, é teste seco'), atende: 'nada' }], motivo: 'o teste revelou o passo do Jean e mais código' })
+    ok('acrescentar_fase: ambiente sem "atende" e "nada" literal entram', /acrescentada\(s\) ao plano/.test(acr) && !acr.includes('não declara'), acr.slice(0, 300))
+    const semDeNovo = await lab.chamar('acrescentar_fase', { fases: [fase('código sem atende', 'nada a testar, é teste seco')], motivo: 'mais código' })
+    ok('acrescentar_fase: código sem "atende" segue recusado (controle)', semDeNovo.includes('não declara "atende"'), semDeNovo.slice(0, 300))
+  } finally {
+    lab.limpar()
+  }
+}
+
 console.log('Teste seco das travas do ciclo (nenhuma sessão de modelo é aberta)')
 await parteEvidencia()
 await parteFalhaERetentativa()
@@ -1010,5 +1047,6 @@ await parteInstrucaoTrocadaNoDisparo()
 await parteAspasEmObservarProjeto()
 await parteFolgaDeTamanho()
 await parteDocumentacaoSemAtende()
+await parteAtendeNadaEAmbiente()
 console.log(`\n${falhas ? `✗ ${falhas} falha(s)` : '✓ tudo passou'}`)
 process.exit(falhas ? 1 : 0)

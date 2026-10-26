@@ -81,6 +81,75 @@ const TIMEOUT_FECHAR_MS = 60_000
 /** Quanto do historico.md/eventos já escritos entra no prompt da história final — não a sessão inteira. */
 const JANELA_CONTEXTO_HISTORIA = 8000
 
+/**
+ * O LIMITE do pedido ao modelo (26/10, REIN: "Prompt is too long · ~266194 tokens (limit 200000)" às 00:12). O marco de fase
+ * e o de review mandavam TODOS os eventos crus desde o marco anterior — e numa atividade longa (muita saída de comando,
+ * leitura de arquivo) isso passa do contexto do Haiku, o marco vira `historiador-erro` e a seção nunca é escrita. Agora o
+ * pedido inteiro é estimado e cortado para ficar abaixo de ~150 mil tokens (folga de 25% sobre o limite de 200 mil, porque a
+ * estimativa é por caracteres): o que MANDA são os eventos mais recentes (o desfecho da fase), cada evento tem um teto, e o
+ * que ficou de fora vira UMA linha de resumo (quantos, de que tipo) em vez de sumir calado.
+ */
+const CHARS_POR_TOKEN = 3
+const LIMITE_TOKENS_PEDIDO = 150_000
+/** O teto de UM evento (um bloco da sessão): saída de comando e leitura de arquivo podem ter centenas de milhares de caracteres. */
+const TETO_POR_EVENTO = 4000
+
+/** Estimativa grosseira e conservadora (pt-BR e JSON ficam em ~3 caracteres por token, ou menos). */
+export function estimarTokens(texto) {
+  return Math.ceil(String(texto ?? '').length / CHARS_POR_TOKEN)
+}
+
+/** O tipo de um evento da sessão, para o resumo do que foi omitido ("ferramenta-resultado", "ferramenta-inicio"…). */
+function tipoDoEvento(linha) {
+  try {
+    const e = JSON.parse(linha)
+    if (e && typeof e.event === 'string') return e.event
+  } catch {
+    // linha que não é JSON (truncada, ou texto solto): conta como "outro"
+  }
+  return 'outro'
+}
+
+/**
+ * Cabe os eventos crus (JSONL, um por linha) em `orcamentoChars` caracteres: do FIM para o começo (o recente manda), cada
+ * linha com o teto `TETO_POR_EVENTO`, e as mais antigas que não couberam viram uma linha de resumo no topo. Pura.
+ */
+export function ajustarEventos(brutos, orcamentoChars) {
+  const linhas = String(brutos ?? '')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => (l.length > TETO_POR_EVENTO ? `${l.slice(0, TETO_POR_EVENTO)} …[+${l.length - TETO_POR_EVENTO} caracteres cortados]` : l))
+  const orcamento = Math.max(0, orcamentoChars)
+  let usado = 0
+  let corte = linhas.length
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    if (usado + linhas[i].length + 1 > orcamento) break
+    usado += linhas[i].length + 1
+    corte = i
+  }
+  const omitidas = linhas.slice(0, corte)
+  const mantidas = linhas.slice(corte)
+  if (!omitidas.length) return { texto: mantidas.join('\n'), omitidos: 0 }
+  const porTipo = new Map()
+  for (const l of omitidas) {
+    const t = tipoDoEvento(l)
+    porTipo.set(t, (porTipo.get(t) ?? 0) + 1)
+  }
+  const resumo = [...porTipo.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([t, n]) => `${t} ×${n}`)
+    .join(', ')
+  const aviso = `(${omitidas.length} evento(s) MAIS ANTIGO(S) foram omitidos para caber no limite do modelo — por tipo: ${resumo}. Os de baixo são os mais recentes.)`
+  return { texto: [aviso, ...mantidas].join('\n'), omitidos: omitidas.length }
+}
+
+/** Os eventos para o pedido, dado o texto que já vai ANTES deles: o que sobra do limite de tokens, com folga para o fecho. */
+function eventosParaOPedido(brutos, textoAntes, textoDepois = '') {
+  const orcamento = LIMITE_TOKENS_PEDIDO * CHARS_POR_TOKEN - textoAntes.length - textoDepois.length - 500
+  return ajustarEventos(brutos, orcamento).texto
+}
+
 function horaAgora() {
   const d = new Date()
   const dois = (n) => String(n).padStart(2, '0')
@@ -207,13 +276,14 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
     if (jaTemMarcador(join(pastaParaChecar, 'historico.md'), marcador)) return
 
     const resultado = String(dados?.resultado ?? 'desconhecido')
-    const prompt =
+    const antes =
       `Escreva a seção da fase ${numero} (tentativa ${tentativa}, veredito da Arquiteta: "${resultado}") do ` +
       `historico.md de uma atividade de código. Até ${LIMITE_SECAO} caracteres: o que foi feito nesta fase, a ` +
       `evidência que confirma o veredito, e o que deu errado (se deu — "falhou" é veredito legítimo, diga por ` +
       `quê). Sem narrar intenção ("a Arquiteta decidiu", "resolvi olhar") — descreva o que aconteceu, direto, em ` +
       `prosa curta ou lista. NÃO escreva título nem cabeçalho — só o corpo.\n\n` +
-      `---\nEventos brutos desta fase (JSONL, um evento por linha):\n${brutos || '(nenhum evento novo capturado)'}`
+      `---\nEventos brutos desta fase (JSONL, um evento por linha):\n`
+    const prompt = antes + (eventosParaOPedido(brutos, antes) || '(nenhum evento novo capturado)')
     const corpo = await chamarHaiku(prompt)
     if (!corpo) return
     // G.25 §10 item 4 (rodada 4d): entre o `pastaEfetiva` de cima e aqui
@@ -241,11 +311,12 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
     const pastaParaChecar = pastaEfetiva(dados)
     if (!pastaParaChecar) throw new Error('sem pasta para escrever historico.md')
     if (jaTemMarcador(join(pastaParaChecar, 'historico.md'), MARCADOR_REVIEW_FINAL)) return
-    const prompt =
+    const antes =
       `Escreva a seção do review FINAL desta atividade de código para o historico.md. Até ${LIMITE_SECAO} ` +
       `caracteres: o veredito do revisor, os achados principais, e o que a Arquiteta decidiu fazer com cada um ` +
       `(virou fase nova, foi para o Jean, ou foi descartado — e por quê). Sem narrar intenção, sem título nem ` +
-      `cabeçalho — só o corpo.\n\n---\nEventos brutos do review (JSONL):\n${brutos || '(nenhum evento novo capturado)'}`
+      `cabeçalho — só o corpo.\n\n---\nEventos brutos do review (JSONL):\n`
+    const prompt = antes + (eventosParaOPedido(brutos, antes) || '(nenhum evento novo capturado)')
     const corpo = await chamarHaiku(prompt)
     if (!corpo) return
     // G.25 §10 item 4 — mesmo motivo de `escreverSecaoDeFase`: resolve DE

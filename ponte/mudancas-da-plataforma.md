@@ -15,6 +15,18 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-26 02:33
+`curl` de leitura aceita `--max-time`/`-m`, `--connect-timeout`, `-i` e `-L`; `-k`, `-H`, `-O` e `-o <arquivo>` seguem fora. Dá para conferir que o `.env` NÃO está exposto: `curl -s -o /dev/null -w '%{http_code}' <url>/.env` passa (só `-o /dev/null` e `-w` com `%{http_code}`/`%{size_download}`); `curl -s <url>/.env`, com corpo ou cabeçalho, continua recusado.
+
+## 2026-10-26 02:33
+`concluir_atividade`: achado `[corrige]` de comentário corrigido por fase `so_comentario` fechada DEPOIS do review final dá baixa sozinho (a plataforma mede os arquivos da fase). Outro tipo já resolvido aqui (documentação, medição em `provas/`) vai em `achados_resolvidos` [{achado, tipo, como}], sem sub-atividade vazia. Achado de código segue para a atividade nova.
+
+## 2026-10-26 02:33
+`revisar_mudanca` final: `caminhos` pode ir vazio (ou faltar) em atividade sem commit nem arquivo tocado (publicação, prova no servidor); o revisor revisa as evidências (`provas/`, `observacoes/`, consultas ao ambiente) contra a SPEC. Com diff, vazio é recusado.
+
+## 2026-10-26 02:33
+`definir_fases`/`acrescentar_fase`: fase de AMBIENTE (sem executor) não precisa de `atende`, e "nada" (texto solto ou na lista) vale `[]`. Fase de código sem `atende` segue recusada quando a SPEC tem critérios.
+
 ## 2026-10-25 23:51
 `testar_na_tela`: `ler` de input/textarea devolve o valor EXATO entre aspas, espaços repetidos como ␠; `conferir` ganha `exato: true`. O padrão de `grep`/`egrep`/`fgrep`/`rg` (1º argumento ou `-e`) não é caminho. Fase de documentação aceita `acrescentar_fase` sem `atende`. O contexto traz o discovery da última atividade fechada (concluída OU cancelada, 24 h) e o da mãe de uma sub-atividade.
 

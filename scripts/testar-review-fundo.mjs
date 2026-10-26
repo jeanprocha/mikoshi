@@ -1215,6 +1215,101 @@ await verificar('(20c) esperarParcialPendenteDaSintese: sem nada pendente devolv
   assert(r.pendentes.length === 0 && Date.now() - antes < 500, 'nada pendente: não deveria esperar')
 })
 
+// --- 26/10 (REIN): achado do review final que JÁ foi resolvido na atividade não pede sub-atividade vazia ---
+
+/** Monta a atividade no estado de "depois do review final": fases já gravadas à mão e o carimbo do último final. */
+function cenarioDeAchados({ fases, achados }) {
+  const c = montarCenario()
+  const arq = join(c.pastaAtividade, 'atividade.json')
+  const a = JSON.parse(readFileSync(arq, 'utf8'))
+  writeFileSync(
+    arq,
+    JSON.stringify({ ...a, estado: 'executando', primeiroReviewFinalEm: T_FINAL, ultimoReviewFinalEm: T_FINAL, fases, achadosDoFinal: achados, achadosDoFinalAbertos: achados.length }, null, 2)
+  )
+  return { ...c, ler: () => JSON.parse(readFileSync(arq, 'utf8')) }
+}
+const T_FINAL = '2026-10-26T04:00:00.000Z'
+const DEPOIS = '2026-10-26T04:20:00.000Z'
+const ANTES = '2026-10-26T03:00:00.000Z'
+const faseBase = (numero, extra) => ({ numero, nome: 'f' + numero, instrucao: 'x', teste: 'y', estado: 'ok', tentativa: 1, ...extra })
+const ARQ_REAL = 'Ctrle7Web/src/router/semSessao.ts'
+const achado = (texto, arquivo = ARQ_REAL, linha = 83) => ({ arquivo, linha, texto })
+
+await verificar('(21a) comentário corrigido por fase so_comentario DEPOIS do final: baixa sozinha (o caso da fase 7 de 26/10); código, outro arquivo e fase ANTERIOR ao final não', () => {
+  const { atividades, ler } = cenarioDeAchados({
+    fases: [
+      faseBase(7, { so_comentario: true, acrescentadaEm: DEPOIS, arquivosDeComentario: ['Ctrle7Web/src/router/semSessao.ts'] }),
+      faseBase(8, { so_comentario: true, acrescentadaEm: ANTES, arquivosDeComentario: ['Ctrle7Web/src/outro.ts'] })
+    ],
+    achados: [
+      achado('[corrige] comentário em semSessao.ts:83-87 com justificativa não comprovada ("reabriria a sessão")'),
+      achado('[corrige] a condição do guard está invertida', ARQ_REAL, 90),
+      achado('[corrige] comentário desatualizado em outro.ts', 'Ctrle7Web/src/outro.ts', 5),
+      achado('[corrige] comentário sem arquivo citado', null, null)
+    ]
+  })
+  assert(atividades.obterAtiva().achadosDoFinalAbertos === 4, 'começa com 4 em aberto')
+  assert(atividades.resolverAchadosDeComentario() === 1, 'só o de comentário no arquivo que a fase 7 mudou baixa')
+  const a = ler()
+  assert(a.achadosDoFinalAbertos === 3, 'sobram 3 em aberto: ' + a.achadosDoFinalAbertos)
+  assert(a.achadosDoFinal[0].resolvido?.automatico === true && a.achadosDoFinal[0].resolvido.como.includes('fase 7'), 'o de comentário cita a fase 7')
+  assert(!a.achadosDoFinal[1].resolvido, 'achado de código no MESMO arquivo continua aberto (o texto não fala de comentário)')
+  assert(!a.achadosDoFinal[2].resolvido, 'a fase que veio ANTES do review final não vale')
+  assert(!a.achadosDoFinal[3].resolvido, 'sem arquivo não há como cruzar com o que a fase mudou')
+  assert(atividades.resolverAchadosDeComentario() === 0, 'idempotente')
+})
+
+await verificar('(21b) resolverAchadosDoFinal: exige a prova (fase certa depois do final, ou arquivo que existe); código não tem tipo; tudo ou nada', () => {
+  const { atividades, pastaAtividade, ler } = cenarioDeAchados({
+    fases: [
+      faseBase(3, { acrescentadaEm: ANTES, evidencia: 'medi o 404' }),
+      faseBase(7, { so_comentario: true, acrescentadaEm: DEPOIS }),
+      faseBase(8, { documentacao: true, acrescentadaEm: DEPOIS }),
+      faseBase(9, { acrescentadaEm: DEPOIS, evidencia: 'medi o 404 de novo' }),
+      faseBase(10, { so_comentario: true, acrescentadaEm: DEPOIS, estado: 'pendente' }),
+      faseBase(11, { so_comentario: true, acrescentadaEm: DEPOIS, arquivosDeComentario: ['src/outro.ts'] })
+    ],
+    achados: [achado('[corrige] o .env 404 não foi medido', null, null), achado('[corrige] comentário errado em a.ts:3', 'a.ts', 3), achado('[corrige] falta teste em b.ts:9', 'b.ts', 9)]
+  })
+  const r = (itens) => atividades.resolverAchadosDoFinal(itens)
+  assert(!r([{ achado: '1', tipo: 'evidencia', como: 'provas/env-404.txt' }]).ok, 'arquivo que não existe não vale')
+  mkdirSync(join(pastaAtividade, 'provas'), { recursive: true })
+  writeFileSync(join(pastaAtividade, 'provas', 'env-404.txt'), 'HTTP 404\n')
+  assert(!r([{ achado: '1', tipo: 'evidencia', como: 'provas/../atividade.json' }]).ok, '".." não vale')
+  assert(!r([{ achado: '1', tipo: 'evidencia', como: 'está em provas/' }]).ok, 'a pasta sozinha não prova nada')
+  assert(!r([{ achado: '2', tipo: 'comentario', como: 'fase 99' }]).ok, 'fase que não existe não vale')
+  assert(!r([{ achado: '2', tipo: 'comentario', como: 'fase 8' }]).ok, 'comentário pede fase so_comentario, não documentacao')
+  assert(!r([{ achado: '2', tipo: 'comentario', como: 'fase 10' }]).ok, 'fase so_comentario que não fechou ok não vale')
+  assert(!r([{ achado: '2', tipo: 'comentario', como: 'fase 3' }]).ok, 'fase de antes do review não vale')
+  assert(!r([{ achado: '3', tipo: 'codigo', como: 'fase 7' }]).ok, 'achado de código não tem tipo: vai para atividade nova')
+  assert(!r([{ achado: '3', tipo: 'comentario', como: 'fase 11' }]).ok, 'a fase de comentário mediu outro arquivo: não corrigiu o b.ts, mesmo o tipo sendo "comentario"')
+  assert(!r([{ achado: '3', tipo: 'evidencia', como: 'fase 3' }]).ok, 'fase de antes do review não é evidência do que veio depois')
+  assert(!r([{ achado: '7', tipo: 'evidencia', como: 'provas/env-404.txt' }]).ok, 'número que não existe')
+  assert(!r([{ achado: '1', tipo: 'evidencia', como: 'provas/env-404.txt' }, { achado: '2', tipo: 'comentario', como: 'fase 99' }]).ok, 'um item ruim derruba o lote')
+  assert(ler().achadosDoFinalAbertos === 3, 'nada baixou nas recusas')
+  const ok = r([
+    { achado: '1', tipo: 'evidencia', como: 'medido: provas/env-404.txt' },
+    { achado: 'comentário errado em a.ts', tipo: 'comentario', como: 'a correção está na fase 7' }
+  ])
+  assert(ok.ok && ok.resolvidos.length === 2, JSON.stringify(ok))
+  assert(ler().achadosDoFinalAbertos === 1 && atividades.achadosDoFinalEmAberto()[0].arquivo === 'b.ts', 'sobra só o de código')
+  const dupla = r([{ achado: '1', tipo: 'evidencia', como: 'fase 9' }, { achado: '1', tipo: 'evidencia', como: 'fase 9' }])
+  assert(!dupla.ok, 'o mesmo achado duas vezes recusa')
+  assert(r([{ achado: '1', tipo: 'evidencia', como: 'fase 9 (a medição ficou na evidência dela)' }]).ok, 'fase ok depois do final com evidência registrada vale como evidência')
+  assert(ler().achadosDoFinalAbertos === 0, 'zerou')
+})
+
+await verificar('(21c) registrarAchadosDoFinal: a lista guarda um a um; o número puro (legado) segue valendo; sem a lista, resolver baixa o contador', () => {
+  const { atividades, ler } = cenarioDeAchados({ fases: [faseBase(9, { acrescentadaEm: DEPOIS, evidencia: 'medi' })], achados: [] })
+  atividades.registrarAchadosDoFinal([{ arquivo: 'a.ts', linha: 1, texto: '[corrige] x' }, { arquivo: null, linha: null, texto: '[bloqueia] y' }])
+  assert(ler().achadosDoFinalAbertos === 2 && ler().achadosDoFinal.length === 2, 'lista de 2')
+  atividades.registrarAchadosDoFinal(3)
+  assert(ler().achadosDoFinalAbertos === 3 && ler().achadosDoFinal === undefined, 'número puro: sem lista')
+  assert(atividades.achadosDoFinalEmAberto().length === 3, 'três placeholders numerados')
+  const r = atividades.resolverAchadosDoFinal([{ achado: '2', tipo: 'evidencia', como: 'fase 9' }])
+  assert(r.ok && ler().achadosDoFinalAbertos === 2, 'sem lista só o contador cai')
+})
+
 console.log(
   falhou
     ? `\nFALHOU: ${falhou} caso(s)`

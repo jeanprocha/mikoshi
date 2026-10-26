@@ -113,6 +113,12 @@ export type Fase = {
    */
   so_comentario?: boolean
   /**
+   * 26/10 (REIN, aviso de sessão expirada): os arquivos que uma fase `so_comentario` MUDOU, medidos pela plataforma ao
+   * fechá-la "ok" (`conferirSoComentario`). É o que deixa o `concluir_atividade` reconhecer, sozinho, que um achado de
+   * comentário do review final já foi corrigido (`resolverAchadosDeComentario`), em vez de exigir uma atividade nova.
+   */
+  arquivosDeComentario?: string[]
+  /**
    * 2026-10-22 (fase 0 da REIN): fase de AMBIENTE — sem executor. O trabalho é
    * da própria Arquiteta, nas ferramentas de ambiente (consultar, executar,
    * enviar), ou do Jean com ela (uma prova no navegador). Antes não existia: o
@@ -316,6 +322,33 @@ export type EstadoAtividade =
   | 'executando'
   | 'concluida'
   | 'cancelada'
+
+/**
+ * O `atende` como a Arquiteta o escreve (26/10, REIN): o PLAN.md mostra "atende: nada" e ela devolveu esse mesmo "nada" — como
+ * texto solto ou como item da lista (`["nada"]`), que virava "declara atender NADA, que não é um critério desta SPEC". "nada"
+ * (e "nenhum"/"-") é `[]` em qualquer forma; texto com vírgulas é a lista (`"C1, C3"`). `undefined` segue `undefined`: o campo
+ * ausente tem regra própria (obrigatório com critérios, salvo documentação, so_comentario e ambiente).
+ */
+export function normalizarAtende(v: string[] | string | undefined): string[] | undefined {
+  if (v === undefined) return undefined
+  const itens = (Array.isArray(v) ? v : v.split(/[,;]/)).map((x) => x.trim()).filter((x) => x && !/^(?:nada|nenhum|nenhuma|-|—|n\/a)$/i.test(x))
+  return itens
+}
+
+/** O mesmo arquivo, apesar de um caminho vir da raiz do projeto e o outro do repositório (`api/x.ts` e `x.ts`). */
+function mesmoArquivo(a: string, b: string): boolean {
+  const x = a.replace(/\\/g, '/')
+  const y = b.replace(/\\/g, '/')
+  return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`)
+}
+
+/** Um achado [bloqueia]/[corrige] do review final e o que foi feito com ele (ver `Atividade.achadosDoFinal`). */
+export type AchadoDoFinal = {
+  arquivo: string | null
+  linha: number | null
+  texto: string
+  resolvido?: { tipo: 'comentario' | 'documentacao' | 'evidencia'; como: string; em: string; automatico?: boolean }
+}
 
 export type Atividade = {
   apelido: string
@@ -552,6 +585,15 @@ export type Atividade = {
    * enquanto houver: achado não vira fase, mas também não se perde. Ausente conta como zero.
    */
   achadosDoFinalAbertos?: number
+  /**
+   * 26/10 (REIN): os achados [bloqueia]/[corrige] do último review final, um a um, com a baixa de cada um. Sem isto o
+   * `achadosDoFinalAbertos` era só um número que SÓ o `registrar_sub_atividade` zerava — e o achado de comentário já
+   * corrigido por uma fase `so_comentario` (ou o "não foi medido" que a Arquiteta mediu e registrou) obrigava a abrir
+   * uma sub-atividade vazia, duas vezes numa noite. Ausente = atividade de antes disto (vale só o contador).
+   */
+  achadosDoFinal?: AchadoDoFinal[]
+  /** Quando o ÚLTIMO review final foi gravado (o `primeiroReviewFinalEm` só marca o primeiro): fase de ajuste só vale depois dele. */
+  ultimoReviewFinalEm?: string
   /**
    * G.28 §3 E5 — os critérios de aceite numerados da SPEC (`Criterio[]`,
    * acima). Gravados por `registrar()` quando a seção é a SPEC e o texto tem
@@ -1573,6 +1615,8 @@ export class AtividadeService {
     // fase nasceu DEPOIS do primeiro final (fruto de achado de review).
     a.totalReviewsFinais = (a.totalReviewsFinais ?? 0) + 1
     if (!a.primeiroReviewFinalEm) a.primeiroReviewFinalEm = new Date().toISOString()
+    // 26/10: o carimbo do ÚLTIMO final — uma fase de ajuste só baixa achado do final que veio ANTES dela.
+    a.ultimoReviewFinalEm = new Date().toISOString()
     // Um final novo cobre o código de agora: a reabertura de fase deixa de segurar o `concluir_atividade` (item 5, 2026-10-26).
     delete a.reviewFinalInvalidado
     this.salvar(a)
@@ -1598,12 +1642,144 @@ export class AtividadeService {
     this.salvar(a)
   }
 
-  /** Grava quantos achados [bloqueia]/[corrige] o review final deixou em aberto (ver `achadosDoFinalAbertos`). */
-  registrarAchadosDoFinal(total: number): void {
+  /**
+   * Grava os achados [bloqueia]/[corrige] do review final em aberto (ver `achadosDoFinalAbertos`). Recebe a LISTA (26/10:
+   * é ela que permite dar baixa em um a um) ou só o total (atividade de teste/legado: vale o contador).
+   */
+  registrarAchadosDoFinal(itens: number | Array<{ arquivo: string | null; linha: number | null; texto: string }>): void {
     const a = this.obterAtiva()
     if (!a) return
-    a.achadosDoFinalAbertos = Math.max(0, total)
+    if (typeof itens === 'number') {
+      delete a.achadosDoFinal
+      a.achadosDoFinalAbertos = Math.max(0, itens)
+    } else {
+      a.achadosDoFinal = itens.map((x) => ({ arquivo: x.arquivo, linha: x.linha, texto: x.texto.slice(0, 500) }))
+      a.achadosDoFinalAbertos = itens.length
+    }
     this.salvar(a)
+  }
+
+  /** Os achados do último final que ainda não têm destino, na ordem em que a recusa do `concluir_atividade` os numera. */
+  achadosDoFinalEmAberto(a: Atividade | null = this.obterAtiva()): AchadoDoFinal[] {
+    if (!a) return []
+    if (a.achadosDoFinal) return a.achadosDoFinal.filter((x) => !x.resolvido)
+    // Atividade sem a lista (gravada antes de 26/10): só o contador sabe quantos são.
+    return Array.from({ length: a.achadosDoFinalAbertos ?? 0 }, (_, i) => ({ arquivo: null, linha: null, texto: `achado ${i + 1} do review final (o texto não foi guardado)` }))
+  }
+
+  /**
+   * 26/10 (REIN, duas vezes na mesma noite): dá baixa, SOZINHA, nos achados de COMENTÁRIO que uma fase `so_comentario`
+   * já corrigiu. Achado conta como resolvido quando (1) o texto fala de comentário/docstring, (2) cita um arquivo e (3) uma
+   * fase `so_comentario` fechada "ok" DEPOIS do último review final mudou esse arquivo (`arquivosDeComentario`, medido
+   * pela plataforma, não dito pela Arquiteta). Achado sem arquivo, de outro assunto ou em arquivo que nenhuma fase de
+   * comentário tocou continua aberto: aí vale `resolverAchadosDoFinal` (com a evidência) ou a atividade nova. Devolve
+   * quantos baixou; idempotente.
+   *
+   * A causa do "a plataforma não reconheceu a fase 7": NADA reconhecia. O texto da exceção mandava corrigir com a fase
+   * "antes de concluir", mas o único jeito de baixar `achadosDoFinalAbertos` era o `registrar_sub_atividade` — a fase
+   * mudava o código e o contador seguia igual. (A hipótese da própria Arquiteta, "olha o diff do arquivo inteiro", era
+   * falsa: nenhuma checagem olhava diff algum.)
+   */
+  resolverAchadosDeComentario(): number {
+    const a = this.obterAtiva()
+    if (!a?.achadosDoFinal || !a.ultimoReviewFinalEm) return 0
+    const depoisDoFinal = a.ultimoReviewFinalEm
+    const tocados = a.fases
+      .filter((f) => f.so_comentario === true && f.estado === 'ok' && f.acrescentadaEm && f.acrescentadaEm > depoisDoFinal)
+      .flatMap((f) => (f.arquivosDeComentario ?? []).map((arq) => ({ arq, fase: f.numero })))
+    let baixados = 0
+    for (const x of a.achadosDoFinal) {
+      if (x.resolvido || !x.arquivo || !/coment[aá]ri|docstring|jsdoc|phpdoc|docblock/i.test(x.texto)) continue
+      const t = tocados.find(({ arq }) => mesmoArquivo(arq, x.arquivo!))
+      if (!t) continue
+      x.resolvido = { tipo: 'comentario', como: `fase ${t.fase} (só comentário, conferida pela plataforma)`, em: new Date().toISOString(), automatico: true }
+      baixados++
+    }
+    if (baixados) {
+      a.achadosDoFinalAbertos = a.achadosDoFinal.filter((x) => !x.resolvido).length
+      this.salvar(a)
+    }
+    return baixados
+  }
+
+  /** Grava os arquivos que a fase `so_comentario` mudou (medidos ao fechar) — a base de `resolverAchadosDeComentario`. */
+  registrarArquivosDeComentario(numero: number, arquivos: string[]): void {
+    const a = this.obterAtiva()
+    const f = a?.fases.find((x) => x.numero === numero)
+    if (!a || !f) return
+    f.arquivosDeComentario = arquivos
+    this.salvar(a)
+  }
+
+  /**
+   * 26/10 (REIN): a Arquiteta declara um achado do review final como RESOLVIDO NESTA ATIVIDADE, no `concluir_atividade`,
+   * em vez de abrir uma sub-atividade sem trabalho. Cada item aponta o achado (o número da lista da recusa, ou um trecho do
+   * texto / `arquivo:linha`), diz o `tipo` (comentario | documentacao | evidencia — achado de CÓDIGO não tem tipo aqui: segue
+   * para a atividade nova) e traz o `como` verificável pela plataforma:
+   *  - comentario/documentacao: "fase N" de uma fase `so_comentario`/`documentacao` fechada "ok" DEPOIS do último review final;
+   *  - evidencia: um arquivo da pasta da atividade que existe (`provas/…`, `evidencia-faseN.txt`) ou "fase N" fechada "ok"
+   *    depois do final com evidência registrada.
+   * Tudo ou nada: um item recusado não baixa nenhum. Quem chama grava a decisão no REVIEW.md.
+   */
+  resolverAchadosDoFinal(
+    itens: Array<{ achado: string; tipo: 'comentario' | 'documentacao' | 'evidencia'; como: string }>
+  ): { ok: boolean; mensagem: string; resolvidos: AchadoDoFinal[] } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa', resolvidos: [] }
+    // Os MESMOS objetos de `a` (por isso passa `a`): marcar `resolvido` num objeto de outra leitura do disco se perderia.
+    const abertos = this.achadosDoFinalEmAberto(a)
+    const lista = abertos.map((x, i) => `${i + 1}. ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 160)}`).join('\n')
+    const escolhidos = new Set<number>()
+    const baixas: Array<{ idx: number; tipo: string; como: string }> = []
+    for (const it of itens) {
+      const ref = it.achado.trim()
+      const idx = /^\d+$/.test(ref)
+        ? Number(ref) - 1
+        : abertos.findIndex((x) => ref.length >= 6 && (x.texto.toLowerCase().includes(ref.toLowerCase()) || `${x.arquivo}:${x.linha}`.includes(ref)))
+      if (idx < 0 || idx >= abertos.length || escolhidos.has(idx)) {
+        return { ok: false, mensagem: `achados_resolvidos: "${ref}" não aponta um achado em aberto (ou aponta o mesmo duas vezes). Em aberto:\n${lista}`, resolvidos: [] }
+      }
+      const como = it.como.trim()
+      const fase = /\bfase\s+(\d+)/i.exec(como)
+      const f = fase ? a.fases.find((x) => x.numero === Number(fase[1])) : undefined
+      const depoisDoFinal = !!f?.acrescentadaEm && !!a.ultimoReviewFinalEm && f.acrescentadaEm > a.ultimoReviewFinalEm
+      let erro = ''
+      if (it.tipo === 'comentario' || it.tipo === 'documentacao') {
+        const certa = it.tipo === 'comentario' ? f?.so_comentario === true : f?.documentacao === true
+        if (!f || !certa || f.estado !== 'ok' || !depoisDoFinal) {
+          erro = `"como" precisa ser "fase N" de uma fase ${it.tipo === 'comentario' ? 'so_comentario' : 'documentacao'} acrescentada e fechada "ok" DEPOIS do último review final`
+        } else if (it.tipo === 'comentario' && abertos[idx]!.arquivo && f.arquivosDeComentario?.length && !f.arquivosDeComentario.some((arq) => mesmoArquivo(arq, abertos[idx]!.arquivo!))) {
+          // A fase de comentário mediu o que mudou: se o arquivo do achado não está entre eles, ela não o corrigiu.
+          erro = `a fase ${f.numero} só mudou ${f.arquivosDeComentario.join(', ')} — não o arquivo deste achado (${abertos[idx]!.arquivo}); se ele é de código, vai para a atividade nova`
+        }
+      } else if (it.tipo === 'evidencia') {
+        // O nome do arquivo precisa vir depois de "provas/" (a pasta sozinha não prova nada); pontuação final da frase sai.
+        const arq = /(?:provas\/[\w-][\w./-]*|evidencia-fase[\w./-]*)/.exec(como)?.[0]?.replace(/[.,;:)]+$/, '')
+        const existe = !!arq && !arq.includes('..') && existsSync(join(a.pasta, arq))
+        const faseComEvidencia = !!f && f.estado === 'ok' && depoisDoFinal && !!f.evidencia?.trim()
+        if (!existe && !faseComEvidencia) {
+          erro = '"como" precisa citar um arquivo que existe na pasta da atividade ("provas/…", "evidencia-faseN.txt") ou "fase N" fechada "ok" depois do último review final com a evidência registrada'
+        }
+      } else {
+        erro = 'tipo inválido (use comentario, documentacao ou evidencia) — achado de código não se resolve por aqui: vai para a atividade nova (registrar_sub_atividade)'
+      }
+      if (erro) return { ok: false, mensagem: `achados_resolvidos "${ref}": ${erro}.`, resolvidos: [] }
+      escolhidos.add(idx)
+      baixas.push({ idx, tipo: it.tipo, como })
+    }
+    const resolvidos: AchadoDoFinal[] = []
+    const em = new Date().toISOString()
+    for (const b of baixas) {
+      const alvo = abertos[b.idx]!
+      // Com a lista guardada, o item aberto é o próprio objeto de `a.achadosDoFinal`; sem ela (legado) só o contador cai.
+      alvo.resolvido = { tipo: b.tipo as 'comentario' | 'documentacao' | 'evidencia', como: b.como, em }
+      resolvidos.push(alvo)
+    }
+    a.achadosDoFinalAbertos = a.achadosDoFinal
+      ? a.achadosDoFinal.filter((x) => !x.resolvido).length
+      : Math.max(0, (a.achadosDoFinalAbertos ?? 0) - resolvidos.length)
+    this.salvar(a)
+    return { ok: true, mensagem: `${resolvidos.length} achado(s) resolvido(s) nesta atividade`, resolvidos }
   }
 
   registrarPolimento(nits: string[]): { ok: boolean; mensagem: string; total: number } {
@@ -1727,7 +1903,7 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente' }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente' }>,
     testeFinal: string,
     criteriosAceite: string,
     /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios, ou quando o tipo da atividade pede um ok só (`gateUnico`). */
@@ -1740,6 +1916,7 @@ export class AtividadeService {
   } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const fases = fasesDaArquiteta.map((f) => ({ ...f, atende: normalizarAtende(f.atende) }))
     // "aguardando-ok" entra na lista porque aguardando-ok é justamente ANTES do
     // ok: travar aí impedia ela de corrigir o próprio plano depois de reler
     // (aconteceu no 1º teste ponta a ponta da 8.1b). O gate que importa é o do
@@ -1842,7 +2019,9 @@ export class AtividadeService {
       for (let i = 0; i < total; i++) {
         // Fase de documentação não atende critério de produto (25/10, REIN: `acrescentar_fase` recusou a fase de documentação por
         // falta de "atende", e a Arquiteta teve de inventar um `[]`): sem o campo vale como `[]`.
-        if (fases[i].atende === undefined && fases[i].documentacao !== true) {
+        // Fase de AMBIENTE (sem executor) idem (26/10, REIN: "Pedir ao Jean os passos de .env e sudo" foi recusada por falta de
+        // "atende"): pedir uma decisão ou um passo ao Jean não deixa critério de produto observável; se ela atende algum, declara.
+        if (fases[i].atende === undefined && fases[i].documentacao !== true && fases[i].tipo !== 'ambiente') {
           return {
             ok: false,
             mensagem: `a fase ${i + 1} ("${fases[i].nome}") não declara "atende" — a SPEC desta atividade tem critérios numerados (${[...idsCriterios].join(', ')}); diga quais esta fase atende, ou [] para "nada" (só fase de infraestrutura, com o porquê na instrução)`
@@ -2119,12 +2298,13 @@ export class AtividadeService {
    * achado do review sem como ser corrigido.
    */
   acrescentarFases(
-    fases: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[]; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente' }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente' }>,
     motivo: string,
     depoisDa?: number
   ): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const fases = fasesDaArquiteta.map((f) => ({ ...f, atende: normalizarAtende(f.atende) }))
     // Um estado só, e o MESMO que o `podeExecutarFase` exige. Era essa
     // diferença — aceitar aqui o que lá é recusado — que fechava a saída (ver
     // `EstadoAtividade`): acrescentar uma fase que nunca poderia rodar deixa a
@@ -2185,7 +2365,8 @@ export class AtividadeService {
       for (const f of fases) {
         // Fase de documentação e fase `so_comentario` não atendem critério de produto (25/10, REIN: o `acrescentar_fase` da fase de
         // documentação foi recusado por falta de "atende" porque a SPEC tinha critérios): sem o campo vale como `[]`.
-        if (f.atende === undefined && f.documentacao !== true && f.so_comentario !== true) {
+        // Fase de ambiente idem (26/10, REIN): ver `definirFases`.
+        if (f.atende === undefined && f.documentacao !== true && f.so_comentario !== true && f.tipo !== 'ambiente') {
           return {
             ok: false,
             mensagem: `a fase "${f.nome}" não declara "atende" — a SPEC desta atividade tem critérios numerados (${[...idsCriterios].join(', ')}); diga quais esta fase atende, ou [] para "nada" (só fase de infraestrutura, com o porquê na instrução)`
@@ -3027,7 +3208,10 @@ export class AtividadeService {
     // pela metade.
     origem.gerou = [...(origem.gerou ?? []), { slug, titulo, motivo, em: agora, entregaOPedido }]
     // Os achados do review final foram encaminhados para a atividade nova (decisão do Jean, 2026-10-22).
-    if (origem.primeiroReviewFinalEm) origem.achadosDoFinalAbertos = 0
+    if (origem.primeiroReviewFinalEm) {
+      origem.achadosDoFinalAbertos = 0
+      delete origem.achadosDoFinal
+    }
     this.salvar(origem)
     this.apendar(
       origem,

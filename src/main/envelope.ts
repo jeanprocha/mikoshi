@@ -39,7 +39,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { classificar, PSEUDO_DISPOSITIVO } from './risco'
+import { classificar, ehCurlSoStatusDeUrl, PSEUDO_DISPOSITIVO } from './risco'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
 
@@ -124,6 +124,38 @@ function soMetadadosDeSegredo(ferramenta: string, entrada: Record<string, unknow
     return false
   }
   return true
+}
+
+/**
+ * A linha só PERGUNTA o status de uma URL que cita o segredo? (26/10, REIN: conferir que o `.env` do site NÃO está
+ * exposto — `curl -s -o /dev/null -w '%{http_code}' https://…/.env` — era impossível, o piso recusava por o nome estar
+ * na URL, e a Arquiteta só pôde registrar "não medido".) Nada do conteúdo chega a quem pediu: o corpo vai para
+ * `/dev/null` e o `-w` imprime só `%{http_code}`/`%{size_download}`. O critério é o de `ehCurlSoStatusDeUrl` (risco.ts),
+ * palavra por palavra, e vale por TRECHO: todo trecho que cita o segredo tem de ser esse curl (`curl -s https://…/.env`
+ * sem `-o /dev/null`, `cat .env` ao lado, `-i`, `-v`, `-H`, `-w '%{url_effective}'`… recusam), e nenhum redirecionamento
+ * pode escrever em outro lugar. Os trechos são lidos do comando CRU, e não de `segmentos`: lá o endereço já saiu (`semUrl`).
+ * Só `Bash`, e só o grupo do `.env`; chave SSH, credencial e `.pem` seguem sem exceção.
+ */
+function soStatusDeUrlDeSegredo(ferramenta: string, entrada: Record<string, unknown>, re: RegExp): boolean {
+  if (ferramenta !== 'Bash') return false
+  for (const campo of CAMPOS_DE_TEXTO) {
+    const v = entrada[campo]
+    if (!CAMPOS_DE_COMANDO.has(campo) && typeof v === 'string' && re.test(v)) return false
+  }
+  let achou = false
+  for (const campo of CAMPOS_DE_COMANDO) {
+    const v = entrada[campo]
+    if (typeof v !== 'string') continue
+    for (const seg of tokenizar(v)) {
+      const redirecionaSegredo = seg.redirecionamentos.some((r) => r.especie !== 'descritor' && re.test(r.alvo))
+      if (redirecionaSegredo) return false
+      if (!re.test(seg.linha)) continue
+      if (!ehCurlSoStatusDeUrl([seg.nome, ...seg.argumentos])) return false
+      if (seg.redirecionamentos.some((r) => r.especie !== 'descritor' && r.alvo !== '/dev/null')) return false
+      achou = true
+    }
+  }
+  return achou
 }
 
 /** As atribuições que desligam o hook de commit do Husky (v5+ lê `HUSKY=0`; a v4 lia `HUSKY_SKIP_HOOKS=1`). */
@@ -755,7 +787,7 @@ export function decidir(
   for (const { re, motivo, escopo, metadados, quando } of PISO) {
     const bateu = quando ? segmentos.some(quando) : escopo === 'comando' ? segmentos.some((seg) => re.test(seg.linha)) : re.test(tudo)
     if (!bateu) continue
-    if (metadados && soMetadadosDeSegredo(ferramenta, entrada, segmentos, re)) continue
+    if (metadados && (soMetadadosDeSegredo(ferramenta, entrada, segmentos, re) || soStatusDeUrlDeSegredo(ferramenta, entrada, re))) continue
     return { acao: 'estacionar', motivo }
   }
 

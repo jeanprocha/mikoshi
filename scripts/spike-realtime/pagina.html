@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Spike Realtime — Mikoshi</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px; background: #111; color: #ddd; max-width: 900px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: #888; margin-bottom: 16px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid #444; background: #222; color: #eee; cursor: pointer; margin-right: 8px; }
+  button:disabled { opacity: .4; cursor: default; }
+  .opcoes { margin: 0 0 10px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .opcoes label { display: flex; gap: 8px; align-items: center; }
+  .dica { color: #666; font-size: 12px; }
+  select, input, textarea { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid #444; background: #1a1a1a; color: #eee; }
+  .opcoes label.bloco { flex-direction: column; align-items: stretch; gap: 4px; flex: 1 1 100%; }
+  textarea { resize: vertical; width: 100%; box-sizing: border-box; }
+  #estado { margin: 12px 0; color: #9c9; }
+  #fala { margin: 8px 0 4px; color: #fc6; min-height: 1.5em; }
+  #custo { margin: 0 0 16px; color: #8bf; font-variant-numeric: tabular-nums; }
+  .cols { display: flex; gap: 24px; flex-wrap: wrap; }
+  .col { flex: 1 1 380px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #888; margin: 0 0 8px; }
+  #transcricao { background: #181818; border: 1px solid #333; border-radius: 6px; padding: 12px; height: 380px; overflow-y: auto; }
+  #transcricao p { margin: 0 0 8px; }
+  #transcricao .eu { color: #8bf; }
+  #transcricao .ela { color: #fda; }
+  #transcricao .parcial { opacity: .6; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 4px 8px; border-bottom: 1px solid #2a2a2a; font-variant-numeric: tabular-nums; }
+  th { color: #888; font-weight: normal; font-size: 12px; }
+  #log { font: 12px/1.4 ui-monospace, monospace; color: #777; height: 160px; overflow-y: auto; background: #141414; border: 1px solid #2a2a2a; padding: 8px; margin-top: 16px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Spike: conversa fala-para-fala com a persona da Mikoshi</h1>
+<div class="sub">OpenAI Realtime, sem ferramentas. Só para sentir a dinâmica: latência, interrupção, entonação.</div>
+
+<div class="opcoes">
+  <label>Modelo <select id="modelo"></select></label>
+  <label>Voz <select id="voz"></select></label>
+  <span class="dica">modelo e voz só mudam numa conversa nova</span>
+</div>
+<div class="opcoes">
+  <label class="bloco">Personalidade (vale acima da persona onde conflitar)
+    <textarea id="personalidade" rows="3" cols="80">Você é uma pessoa super inteligente e gosta de sempre usar humor negro e provocativo nas suas falas. Não tem papas na língua: direto ao ponto, sem ficar comentando tudo.</textarea>
+  </label>
+</div>
+<div class="opcoes">
+  <label>Estilo (timbre, sotaque, ritmo)
+    <input id="estilo" list="estilos" placeholder="ex.: voz mais grave, sotaque carioca, fala devagar" size="60">
+  </label>
+  <datalist id="estilos">
+    <option value="voz mais grave e pausada, sotaque paulistano">
+    <option value="sotaque carioca leve, ritmo rápido, bem informal">
+    <option value="voz suave e baixa, como quem fala perto, quase sussurrando">
+    <option value="tom seco e direto, sem calor, ritmo de quem tem pressa">
+    <option value="sotaque gaúcho, fala tranquila">
+    <option value="voz jovem e animada, ritmo leve">
+  </datalist>
+  <button id="aplicar" disabled>Aplicar personalidade e estilo agora</button>
+  <span class="dica">os dois podem mudar no meio da conversa</span>
+</div>
+
+<button id="comecar">Começar</button>
+<button id="mudo" disabled>Silenciar microfone</button>
+<button id="parar" disabled>Encerrar</button>
+<div id="estado">parado</div>
+<div id="fala"></div>
+<div id="custo">custo desta conversa: US$ 0,000</div>
+
+<div class="cols">
+  <div class="col">
+    <h2>Conversa</h2>
+    <div id="transcricao"></div>
+  </div>
+  <div class="col">
+    <h2>Latência por turno (você parou de falar → primeiro som dela)</h2>
+    <table><thead><tr><th>#</th><th>até o 1º som</th><th>até a resposta terminar</th><th>custo</th></tr></thead><tbody id="latencias"></tbody></table>
+  </div>
+</div>
+<div id="log"></div>
+<audio id="audio" autoplay></audio>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const estado = (t) => { $('estado').textContent = t }
+const log = (t) => { $('log').textContent += t + '\n'; $('log').scrollTop = 1e9 }
+
+let pc, dc, mic, turno = 0
+let tParou = null, tPrimeiroSom = null
+let pEla = null, pEu = null
+let instrucoesBase = ''
+let precos = null, custoTotal = 0, custoUltimaResposta = null
+
+// Custo de uma resposta a partir do `usage` de response.done (tokens por
+// tipo: texto/áudio, com e sem cache). Preços por 1M vêm do servidor.
+function custoDaResposta(usage) {
+  if (!precos || !usage) return 0
+  const i = usage.input_token_details || {}
+  const ic = i.cached_tokens_details || {}
+  const o = usage.output_token_details || {}
+  const textoIn = (i.text_tokens || 0) - (ic.text_tokens || 0)
+  const audioIn = (i.audio_tokens || 0) - (ic.audio_tokens || 0)
+  const usd =
+    textoIn * precos.textoIn + (ic.text_tokens || 0) * precos.textoCache +
+    audioIn * precos.audioIn + (ic.audio_tokens || 0) * precos.audioCache +
+    (o.text_tokens || 0) * precos.textoOut + (o.audio_tokens || 0) * precos.audioOut
+  return usd / 1e6
+}
+const usd = (v) => 'US$ ' + v.toFixed(3).replace('.', ',')
+
+// Mesma regra de composição do servidor (comCamadas): base + personalidade + estilo.
+function comCamadas(base, { personalidade, estilo }) {
+  let texto = base
+  const p = (personalidade || '').trim()
+  const e = (estilo || '').trim()
+  if (p) {
+    texto +=
+      '\n\nCAMADA DE PERSONALIDADE pedida pelo Jean. Vale ACIMA do documento da persona onde os dois conflitarem ' +
+      '(por exemplo na dose de humor e no tom): ' + p +
+      '\nContinua valendo o que não conflita: falar curto por voz, não fingir sentimento, não narrar tentativa, relato honesto.'
+  }
+  if (e) texto += '\n\nESTILO DE VOZ pedido pelo Jean (vale acima de tudo no jeito de FALAR, não muda o que dizer): ' + e
+  return texto
+}
+
+function camadas() {
+  return { personalidade: $('personalidade').value, estilo: $('estilo').value }
+}
+
+function aplicarEstilo() {
+  if (!dc || dc.readyState !== 'open') return
+  const c = camadas()
+  dc.send(JSON.stringify({ type: 'session.update', session: { type: 'realtime', instructions: comCamadas(instrucoesBase, c) } }))
+  log('aplicado — personalidade: ' + (c.personalidade.trim() ? 'sim' : 'nenhuma') + ' / estilo: ' + (c.estilo.trim() || 'nenhum') + ' (atenção: mudar instruções invalida o cache, a próxima resposta recobra a conversa inteira a preço cheio)')
+}
+
+async function carregarVozes() {
+  const r = await fetch('/vozes')
+  const { vozes, padrao, modelos, modeloPadrao } = await r.json()
+  const sel = $('voz')
+  for (const v of vozes) {
+    const o = document.createElement('option')
+    o.value = v; o.textContent = v + (v === 'marin' || v === 'cedar' ? ' (nova geração)' : '')
+    if (v === padrao) o.selected = true
+    sel.appendChild(o)
+  }
+  const selM = $('modelo')
+  for (const m of modelos) {
+    const o = document.createElement('option')
+    o.value = m; o.textContent = m + (m.endsWith('-mini') ? ' (áudio ~3x mais barato)' : ' (completo)')
+    if (m === modeloPadrao) o.selected = true
+    selM.appendChild(o)
+  }
+}
+carregarVozes().catch((e) => log('vozes: ' + e.message))
+
+function linha(cls, texto, parcial) {
+  const p = document.createElement('p')
+  p.className = cls + (parcial ? ' parcial' : '')
+  p.textContent = texto
+  $('transcricao').appendChild(p)
+  $('transcricao').scrollTop = 1e9
+  return p
+}
+
+function registrarLatencia(ateSom, ateFim) {
+  const tr = document.createElement('tr')
+  tr.innerHTML = `<td>${turno}</td><td>${ateSom == null ? '—' : ateSom + ' ms'}</td><td>${ateFim == null ? '—' : ateFim + ' ms'}</td><td class="custo-turno">…</td>`
+  $('latencias').appendChild(tr)
+}
+
+// O usage chega em response.done, que pode vir antes ou depois do fim do
+// áudio; preenche a última linha sem custo ainda.
+function registrarCusto(usage) {
+  const c = custoDaResposta(usage)
+  custoTotal += c
+  $('custo').textContent = `custo desta conversa: ${usd(custoTotal)}`
+  const pendente = [...document.querySelectorAll('.custo-turno')].find((td) => td.textContent === '…')
+  if (pendente) pendente.textContent = usd(c)
+  else custoUltimaResposta = c
+}
+
+function evento(ev) {
+  const agora = performance.now()
+  switch (ev.type) {
+    case 'session.created': case 'session.updated':
+      log('sessão pronta'); break
+    case 'input_audio_buffer.speech_started':
+      $('fala').textContent = 'você está falando…'
+      if (pEla && !pEla.classList.contains('parcial')) {}
+      break
+    case 'input_audio_buffer.speech_stopped':
+      tParou = agora; tPrimeiroSom = null; turno++
+      $('fala').textContent = 'ela está pensando…'
+      break
+    case 'conversation.item.input_audio_transcription.completed':
+      linha('eu', 'Você: ' + ev.transcript.trim()); break
+    case 'output_audio_buffer.started':
+      if (tParou != null && tPrimeiroSom == null) {
+        tPrimeiroSom = agora
+        $('fala').textContent = `ela está falando (respondeu em ${Math.round(tPrimeiroSom - tParou)} ms)`
+      }
+      break
+    case 'response.output_audio_transcript.delta':
+      if (!pEla) pEla = linha('ela', 'Mikoshi: ', true)
+      pEla.textContent += ev.delta
+      break
+    case 'response.output_audio_transcript.done':
+      if (pEla) { pEla.classList.remove('parcial'); pEla = null }
+      break
+    case 'output_audio_buffer.stopped':
+      if (tParou != null) {
+        registrarLatencia(tPrimeiroSom == null ? null : Math.round(tPrimeiroSom - tParou), Math.round(agora - tParou))
+        tParou = null
+        if (custoUltimaResposta != null) {
+          const tds = document.querySelectorAll('.custo-turno')
+          tds[tds.length - 1].textContent = usd(custoUltimaResposta)
+          custoUltimaResposta = null
+        }
+      }
+      $('fala').textContent = ''
+      break
+    case 'response.done':
+      if (ev.response && ev.response.usage) registrarCusto(ev.response.usage)
+      break
+    case 'output_audio_buffer.cleared':
+      log('você interrompeu'); if (pEla) { pEla.textContent += ' [cortada]'; pEla.classList.remove('parcial'); pEla = null }
+      break
+    case 'error':
+      log('ERRO: ' + JSON.stringify(ev.error)); break
+    default:
+      if (!/delta$/.test(ev.type)) log(ev.type)
+  }
+}
+
+async function comecar() {
+  $('comecar').disabled = true
+  estado('pedindo sessão…')
+  const r = await fetch('/sessao', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ voz: $('voz').value, modelo: $('modelo').value, ...camadas() }),
+  })
+  const s = await r.json()
+  if (!r.ok) { estado('erro: ' + s.erro); $('comecar').disabled = false; return }
+  instrucoesBase = s.instrucoesBase
+  precos = s.precos; custoTotal = 0; custoUltimaResposta = null
+  $('custo').textContent = 'custo desta conversa: ' + usd(0)
+  log(`sessão ${s.modelo} / voz ${s.voz}` + ($('estilo').value.trim() ? ' / estilo: ' + $('estilo').value.trim() : ''))
+
+  estado('pedindo microfone…')
+  mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+
+  pc = new RTCPeerConnection()
+  pc.ontrack = (e) => { $('audio').srcObject = e.streams[0] }
+  pc.addTrack(mic.getTracks()[0], mic)
+  dc = pc.createDataChannel('oai-events')
+  dc.onmessage = (m) => { try { evento(JSON.parse(m.data)) } catch (e) { log('evento ilegível') } }
+  dc.onopen = () => { estado('conversando — pode falar'); $('mudo').disabled = false; $('parar').disabled = false; $('aplicar').disabled = false; $('voz').disabled = true; $('modelo').disabled = true }
+
+  estado('conectando à OpenAI…')
+  const oferta = await pc.createOffer()
+  await pc.setLocalDescription(oferta)
+  const resp = await fetch('https://api.openai.com/v1/realtime/calls?model=' + encodeURIComponent(s.modelo), {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + s.segredo, 'Content-Type': 'application/sdp' },
+    body: oferta.sdp,
+  })
+  if (!resp.ok) { estado('falha na conexão: ' + resp.status + ' ' + (await resp.text())); return }
+  await pc.setRemoteDescription({ type: 'answer', sdp: await resp.text() })
+}
+
+function mudo() {
+  const t = mic.getTracks()[0]
+  t.enabled = !t.enabled
+  $('mudo').textContent = t.enabled ? 'Silenciar microfone' : 'Reativar microfone'
+}
+
+function parar() {
+  dc && dc.close(); pc && pc.close(); mic && mic.getTracks().forEach((t) => t.stop())
+  estado('encerrado'); $('mudo').disabled = true; $('parar').disabled = true; $('aplicar').disabled = true; $('voz').disabled = false; $('modelo').disabled = false; $('comecar').disabled = false
+}
+
+$('comecar').onclick = () => comecar().catch((e) => { estado('erro: ' + e.message); log(e.stack || e.message); $('comecar').disabled = false })
+$('mudo').onclick = mudo
+$('parar').onclick = parar
+$('aplicar').onclick = aplicarEstilo
+$('estilo').addEventListener('keydown', (e) => { if (e.key === 'Enter') aplicarEstilo() })
+</script>
+</body>
+</html>

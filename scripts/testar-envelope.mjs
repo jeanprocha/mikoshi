@@ -727,6 +727,60 @@ const CASOS = [
     ['25/10 .env: .env.example continua livre', bash('cat .env.example'), 'liberar', OBS]
   )
 
+  // --- 2b. 26/10 (REIN): o curl que só PERGUNTA o status de uma URL com .env passa; qualquer outro curl com .env, não
+  // Caso real: "o .env do site responde 404?" — `curl -s -o /dev/null -w '%{http_code}' https://…/.env` batia no piso de
+  // segredo só por citar o nome, e a conferência virou "não medido". A exceção é estreita: -o /dev/null E -w só com
+  // %{http_code}/%{size_download}; a forma que devolve corpo/cabeçalho (o caso recusado de 26/10) segue recusada.
+  const URL_ENV = 'https://homolog.exemplo/ctrle7/.env'
+  CASOS.push(
+    ...liberar('26/10 .env status de URL (ambiente)', AMB, [
+      `curl -s -o /dev/null -w '%{http_code}' ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}\\n' --max-time 10 ${URL_ENV}`,
+      `curl -sS -L -o /dev/null -w "%{http_code} %{size_download}" -m 10 "${URL_ENV}"`,
+      `curl -s -w '%{http_code}' -o /dev/null ${URL_ENV} 2>&1`,
+      'curl -s -o /dev/null -w "%{http_code}" https://homolog.exemplo/ctrle7/6.6.0/.env.production',
+      'curl -s -o /dev/null -w "%{http_code}" https://homolog.exemplo/bootstrap/cache/config.php',
+      `curl --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 5 ${URL_ENV}`
+    ]),
+    ...liberar('26/10 .env status de URL (observador e sessão que escreve)', OBS, [`curl -s -o /dev/null -w '%{http_code}' ${URL_ENV}`]),
+    ...liberar('26/10 .env status de URL (sessão que escreve)', {}, [`curl -s -o /dev/null -w '%{http_code}' ${URL_ENV}`]),
+    ...barrar('26/10 .env em curl que não é só status segue no piso', AMB, 'toca segredo', [
+      `curl -s ${URL_ENV}`, // o caso real de 26/10: devolve o corpo
+      `curl -s --max-time 10 ${URL_ENV}`,
+      `curl -i -s --max-time 10 ${URL_ENV}`,
+      `curl -sI ${URL_ENV}`,
+      `curl -s -o /dev/null ${URL_ENV}`, // sem -w não há "só status"
+      `curl -s -w '%{http_code}' ${URL_ENV}`, // sem -o /dev/null o corpo vai junto
+      `curl -s -o /dev/null -w '%{url_effective}' ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}%{redirect_url}' ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%header{set-cookie}' ${URL_ENV}`,
+      `curl -s -o /dev/null -w '@formato.txt' ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%output{/tmp/x}%{http_code}' ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}' -v ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}' -i ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}' -D - ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}' --trace - ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer x' ${URL_ENV}`,
+      `curl -s -k -o /dev/null -w '%{http_code}' ${URL_ENV}`,
+      `curl -s -o /tmp/x -w '%{http_code}' ${URL_ENV}`,
+      `curl -s -o /dev/null -o /tmp/x -w '%{http_code}' ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}' ${URL_ENV} > /tmp/saida`,
+      `curl -s -o /dev/null -w '%{http_code}' ${URL_ENV}; cat .env`,
+      `curl -s -o /dev/null -w '%{http_code}' ${URL_ENV} && cat /home/jean/projetos/x/.env`,
+      `curl -s -o /dev/null -w '%{http_code}' ${URL_ENV} | tee .env`,
+      `curl -s -o /dev/null -w '%{http_code}' ${URL_ENV}$(cat .env)`,
+      'curl -s -o /dev/null -w "%{http_code}" file:///home/jean/projetos/x/.env',
+      'curl -s -o /dev/null -w "%{http_code}" /home/jean/projetos/x/.env',
+      'curl -s -o /dev/null -w "%{http_code}" .env',
+      `sudo curl -s -o /dev/null -w '%{http_code}' ${URL_ENV}`,
+      `wget -qO- ${URL_ENV}`,
+      `curl -s -o /dev/null -w '%{http_code}' ${URL_ENV} https://outro.exemplo/.env.local -d x=1`
+    ]),
+    // chave SSH, credencial e .pem em URL não ganham exceção
+    ...barrar('26/10 outros segredos em curl seguem no piso', AMB, 'toca segredo', ["curl -s -o /dev/null -w '%{http_code}' https://homolog.exemplo/chave.pem", "curl -s -o /dev/null -w '%{http_code}' https://homolog.exemplo/.ssh/id_rsa"]),
+    ['26/10 .env: Read de um .env segue no piso mesmo ao lado do curl de status', ['Read', { file_path: `${P}/.env` }], 'toca segredo', AMB]
+  )
+
   // --- 3. config por chave segura
   const CONFIG_OK = ['ctrle.url', 'ctrle.api_url', 'ctrle.timeout_busca', 'versao.api']
   CASOS.push(

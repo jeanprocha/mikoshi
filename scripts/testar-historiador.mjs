@@ -44,7 +44,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 
-const { iniciarHistoriador } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'historiador.mjs')).href)
+const { iniciarHistoriador, ajustarEventos, estimarTokens } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'historiador.mjs')).href)
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -335,6 +335,77 @@ await verificar(
     }
   }
 )
+
+// --- 26/10 (REIN, 00:12): "Prompt is too long · ~266194 tokens (limit 200000)" — o pedido tem de caber ---
+
+/** Um log sintético GRANDE: `n` eventos de saída de comando, cada um com `tamanho` caracteres de saída, numerados para achar o último. */
+function logGrande(n, tamanho) {
+  const linhas = []
+  for (let i = 0; i < n; i++) {
+    linhas.push(JSON.stringify({ event: i % 3 === 0 ? 'ferramenta-inicio' : 'ferramenta-resultado', toolUseId: 't' + i, nome: 'Bash', saida: ('linha de saida ' + i + ' ').repeat(Math.ceil(tamanho / 20)).slice(0, tamanho) }))
+  }
+  return linhas.join('\n') + '\n'
+}
+
+await verificar('(21a) ajustarEventos (puro): log de ~270 mil tokens estimados cabe no orçamento; o recente manda, o resto vira UMA linha de resumo por tipo', () => {
+  const brutos = logGrande(400, 2000) // 400 eventos de 2 mil caracteres: ~800 mil caracteres, ~270 mil tokens estimados
+  assert(estimarTokens(brutos) > 200_000, 'o log sintético precisa estourar o limite de 200 mil: ' + estimarTokens(brutos))
+  const orcamento = 150_000 * 3 - 5000
+  const r = ajustarEventos(brutos, orcamento)
+  assert(r.texto.length <= orcamento, 'cabe no orçamento: ' + r.texto.length)
+  assert(r.omitidos > 0 && r.omitidos < 400, 'omitiu só os mais antigos: ' + r.omitidos)
+  assert(r.texto.includes('"toolUseId":"t399"'), 'o último evento está')
+  assert(!r.texto.includes('"toolUseId":"t0"'), 'o primeiro (mais antigo) saiu')
+  assert(/^\(\d+ evento\(s\) MAIS ANTIGO\(S\) foram omitidos/.test(r.texto) && r.texto.split('\n')[0].includes('ferramenta-resultado ×') && r.texto.split('\n')[0].includes('ferramenta-inicio ×'), 'o resumo conta por tipo: ' + r.texto.split('\n')[0])
+  // ordem cronológica preservada nas que ficaram
+  const ids = [...r.texto.matchAll(/"toolUseId":"t(\d+)"/g)].map((m) => Number(m[1]))
+  assert(ids.every((v, i) => i === 0 || v === ids[i - 1] + 1), 'as mantidas seguem em ordem e sem buraco')
+})
+
+await verificar('(21b) ajustarEventos (puro): um evento gigante tem teto; log pequeno passa intacto; orçamento zero devolve só o resumo', () => {
+  const gigante = JSON.stringify({ event: 'ferramenta-resultado', saida: 'x'.repeat(2_000_000) })
+  const r = ajustarEventos(gigante + '\n', 150_000 * 3)
+  assert(r.texto.length < 4200 && r.texto.includes('caracteres cortados'), 'um evento de 2 milhões de caracteres vira ~4 mil: ' + r.texto.length)
+  const pequeno = '{"event":"a"}\n{"event":"b"}\n'
+  assert(ajustarEventos(pequeno, 10_000).texto === '{"event":"a"}\n{"event":"b"}' && ajustarEventos(pequeno, 10_000).omitidos === 0, 'log pequeno passa intacto')
+  const zero = ajustarEventos(pequeno, 0)
+  assert(zero.omitidos === 2 && zero.texto.includes('2 evento(s) MAIS ANTIGO(S)'), 'sem orçamento: só o resumo ' + zero.texto)
+  assert(ajustarEventos('', 1000).texto === '' && ajustarEventos(undefined, 1000).texto === '', 'vazio e undefined')
+})
+
+await verificar('(21c) marco "fase" com ~270 mil tokens de eventos: o pedido ao modelo fica abaixo de 150 mil estimados, traz o desfecho, e a seção é escrita (sem historiador-erro)', async () => {
+  const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
+  try {
+    writeFileSync(arquivoSessao, logGrande(400, 2000), 'utf8')
+    const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'A fase fez o que devia, apesar do log enorme.')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    await h.aoMarco('fase', { numero: 7, resultado: 'ok' })
+    assert(chamadas.length === 1, 'uma chamada ao modelo')
+    assert(estimarTokens(chamadas[0]) < 150_000, 'pedido de ' + estimarTokens(chamadas[0]) + ' tokens estimados (o limite do modelo é 200 mil; a meta é abaixo de 150 mil)')
+    assert(chamadas[0].includes('"toolUseId":"t399"') && chamadas[0].includes('MAIS ANTIGO(S) foram omitidos'), 'o fim do log está e o aviso do corte também')
+    assert(!eventos.some((e) => e.event === 'historiador-erro'), 'sem historiador-erro: ' + JSON.stringify(eventos))
+    assert(readFileSync(join(pasta, 'historico.md'), 'utf8').includes('A fase fez o que devia'), 'a seção da fase foi escrita')
+  } finally {
+    limpar()
+  }
+})
+
+await verificar('(21d) marco "review" e marco "conclusao" também ficam abaixo do limite com o mesmo log', async () => {
+  const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
+  try {
+    writeFileSync(arquivoSessao, logGrande(400, 2000), 'utf8')
+    const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'Texto do historiador.')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    await h.aoMarco('review', {})
+    writeFileSync(arquivoSessao, logGrande(400, 2000), 'utf8')
+    await h.aoMarco('conclusao', {})
+    assert(chamadas.length === 2, 'duas chamadas: ' + chamadas.length)
+    assert(chamadas.every((c) => estimarTokens(c) < 150_000), 'pedidos de ' + chamadas.map((c) => estimarTokens(c)).join(' e ') + ' tokens estimados')
+    assert(!eventos.some((e) => e.event === 'historiador-erro'), 'sem historiador-erro: ' + JSON.stringify(eventos))
+  } finally {
+    limpar()
+  }
+})
 
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o historiador escreve por marco, não duplica, sobrevive a erro e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)

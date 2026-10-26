@@ -357,7 +357,71 @@ const ABRE_URL_NO_NAVEGADOR =
  * arquivo (`-w "@.env"` imprimia o segredo sem o piso ver o nome) e `%output{arquivo}` ESCREVE num arquivo — nenhum dos
  * dois entra.
  */
-const CURL_LEITURA = /^curl(?:\s+-[sSIL]+|\s+-o\s+\/dev\/null|\s+-w\s+(?:"(?!@)(?:(?!%output)[^"])*"|'(?!@)(?:(?!%output)[^'])*'))*\s+["']?https?:\/\/[^\s"']+["']?\s*(?:2>&1)?$/i
+//
+// Opções de TEMPO e de CABEÇALHO de resposta (26/10, atividades da REIN): o observador de ambiente foi recusado em
+// `curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 <url>` e em `curl -i -s --max-time 10 <url>` — só o
+// `--max-time` era desconhecido, e `curl -sI <url>` passava. Entram `--max-time`/`-m` e `--connect-timeout` (só um
+// número depois), `-i`/`--include` (imprime os cabeçalhos junto do corpo), `-L`/`--location` e `-s`/`-S` por extenso.
+// NÃO entram, de propósito: `-k` (desliga a verificação do certificado — não escreve, mas confiar numa conexão sem
+// certificado é decisão do Jean) e `-H` (cabeçalho livre: `-H "Authorization: Bearer …"` mandaria credencial para fora, e
+// separar o de autenticação do inofensivo é adivinhar — na dúvida, fora). Continuam escrita `-o <arquivo>`, `-O`,
+// `-T`, `-d`/`--data*`, `-X <método que escreve>`, `-F` e `-w @arquivo`/`%output{}`.
+//
+// SEM o flag `i` (26/10): com ele o `-o` casava também o `-O` maiúsculo — `curl -O /dev/null https://x/f.sh` (o `-O`
+// grava `f.sh` na pasta atual e o `/dev/null` vira "outra URL") passava por leitura. Só o nome do programa e o esquema
+// da URL ignoram a caixa, escritos à mão abaixo.
+const CURL_LEITURA = new RegExp(
+  String.raw`^[cC][uU][rR][lL](?:\s+-[sSiIL]+|\s+--(?:silent|show-error|include|location|head)|\s+(?:-m|--max-time|--connect-timeout)\s+\d+(?:\.\d+)?|\s+(?:-o|--output)\s+/dev/null|\s+(?:-w|--write-out)\s+(?:"(?!@)(?:(?!%output)[^"])*"|'(?!@)(?:(?!%output)[^'])*'))*\s+["']?[hH][tT][tT][pP][sS]?://[^\s"']+["']?\s*(?:2>&1)?$`
+)
+
+/**
+ * `curl` que só devolve o STATUS de uma URL — a forma de conferir que um arquivo de segredo NÃO está exposto sem lê-lo
+ * (26/10, REIN: "o `.env` do site responde 404?" não tinha como ser conferido, porque `curl -s -o /dev/null -w
+ * '%{http_code}' https://…/.env` batia no piso de segredo só por CITAR o nome). O corpo vai para `/dev/null` e o `-w`
+ * imprime apenas `%{http_code}`/`%{size_download}`: nada do conteúdo chega a quem pediu.
+ *
+ * É estreito de propósito, palavra por palavra, e devolve false na dúvida:
+ *  - recebe as PALAVRAS do trecho (nome + argumentos, aspas já tiradas — `Segmento` de comando.ts): o formato do `-w`
+ *    pode ter espaço, e juntar tudo numa linha perderia onde ele acaba. O alvo é UMA URL http(s) (caminho local não
+ *    conta), na última posição; redirecionamento (`2>&1`) quem chama confere;
+ *  - TEM `-o /dev/null` E `-w '<formato>'`; o formato só pode ter `%{http_code}` e `%{size_download}` (nenhum outro `%`,
+ *    nem `@arquivo`) mais texto solto sem `%`;
+ *  - as demais opções são só silêncio/redirecionamento/tempo (`-s`, `-S`, `-L`, `--max-time N`…). Qualquer outra — `-v`,
+ *    `-i`/`-I`/`--head`, `-D`, `--trace*`, `-H`, `-k`, um segundo `-o` — recusa, porque devolveria cabeçalho, rastro ou
+ *    conteúdo.
+ * `curl -s https://…/.env` (sem `-o /dev/null`) NÃO passa: foi o caso de 26/10 e continua recusado.
+ */
+export function ehCurlSoStatusDeUrl(p: string[]): boolean {
+  if (p.length < 6 || p[0] !== 'curl') return false
+  if (!/^https?:\/\/\S+$/i.test(p[p.length - 1]!)) return false
+  let nulo = false
+  let formato = false
+  const meio = p.slice(1, -1)
+  for (let i = 0; i < meio.length; i++) {
+    const a = meio[i]!
+    if (/^-[sSL]+$/.test(a) || a === '--silent' || a === '--show-error' || a === '--location') continue
+    if (a === '-m' || a === '--max-time' || a === '--connect-timeout') {
+      if (!/^\d+(?:\.\d+)?$/.test(meio[++i] ?? '')) return false
+      continue
+    }
+    if (a === '-o' || a === '--output') {
+      if (nulo || meio[++i] !== '/dev/null') return false
+      nulo = true
+      continue
+    }
+    if (a === '-w' || a === '--write-out') {
+      if (formato) return false
+      const f = meio[++i]
+      if (f === undefined || f.startsWith('@')) return false
+      // Tirados os dois campos permitidos, não pode sobrar nenhum `%` (`%{url_effective}`, `%header{}`, `%output{}`…).
+      if (/%/.test(f.replace(/%\{(?:http_code|size_download)\}/g, ''))) return false
+      formato = true
+      continue
+    }
+    return false
+  }
+  return nulo && formato
+}
 
 /**
  * Programas que só ABREM uma janela para ver/editar algo.

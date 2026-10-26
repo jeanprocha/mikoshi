@@ -3039,20 +3039,26 @@ function linhasDoDiffPorArquivo(diff: string): Map<string, { arquivo: string; li
  * já estava no diff não é visto. O executor de uma fase de comentário não é adversário; o alvo é o erro honesto (mexer
  * numa condição "de passagem").
  */
-export function conferirSoComentario(diffAntes: string, diffDepois: string): { ok: boolean; ofensoras: LinhaForaDeComentario[] } {
+export function conferirSoComentario(
+  diffAntes: string,
+  diffDepois: string
+): { ok: boolean; ofensoras: LinhaForaDeComentario[]; arquivos: string[] } {
   const antes = linhasDoDiffPorArquivo(diffAntes)
   const depois = linhasDoDiffPorArquivo(diffDepois)
   const ofensoras: LinhaForaDeComentario[] = []
+  // 26/10: os arquivos que a fase mudou — `concluir_atividade` os cruza com o arquivo citado pelo achado de comentário.
+  const arquivos = new Set<string>()
   for (const chave of new Set([...antes.keys(), ...depois.keys()])) {
     const a = antes.get(chave)
     const d = depois.get(chave)
     if ((a?.n ?? 0) === (d?.n ?? 0)) continue
     const { arquivo, linha } = (d ?? a)!
+    arquivos.add(arquivo)
     const meta = CABECALHO_QUE_MUDA_ARQUIVO.test(linha)
     if (!meta && ehLinhaDeComentario(linha.slice(1))) continue
     ofensoras.push({ arquivo, linha })
   }
-  return { ok: ofensoras.length === 0, ofensoras }
+  return { ok: ofensoras.length === 0, ofensoras, arquivos: [...arquivos] }
 }
 
 /** O diff de uma fase `so_comentario` ao ser iniciada: guardado em `fases/inicio-fase-<N>.diff`, ponto de comparação de `conferirSoComentario`. */
@@ -3096,7 +3102,11 @@ function guardarInicioDaFaseSoComentario(opts: OpcoesArquiteta, a: Atividade, nu
 }
 
 /** Ao fechar "ok" uma fase `so_comentario`: confere que o diff mudou só em comentário desde o início dela. `mensagem` é a recusa. */
-function conferirFaseSoComentarioAoFechar(opts: OpcoesArquiteta, a: Atividade, numero: number): { ok: boolean; mensagem: string } {
+function conferirFaseSoComentarioAoFechar(
+  opts: OpcoesArquiteta,
+  a: Atividade,
+  numero: number
+): { ok: boolean; mensagem: string; arquivos?: string[] } {
   const arquivo = join(a.pasta, PASTA_FASES, nomeInicioFase(numero))
   if (!existsSync(arquivo)) {
     return {
@@ -3107,7 +3117,7 @@ function conferirFaseSoComentarioAoFechar(opts: OpcoesArquiteta, a: Atividade, n
   const agora = diffParaConferirFase(opts, a)
   if (!agora.ok) return { ok: false, mensagem: `não consegui medir o diff para conferir a fase ${numero} (${agora.mensagem}) — ela não fecha sem essa conferência.` }
   const r = conferirSoComentario(readFileSync(arquivo, 'utf8'), agora.diff)
-  if (r.ok) return { ok: true, mensagem: '' }
+  if (r.ok) return { ok: true, mensagem: '', arquivos: r.arquivos }
   const mostradas = r.ofensoras.slice(0, 10).map((o) => `- ${o.arquivo}: ${o.linha.length > 160 ? `${o.linha.slice(0, 160)}…` : o.linha}`)
   const resto = r.ofensoras.length > mostradas.length ? `\n(e mais ${r.ofensoras.length - mostradas.length})` : ''
   return {
@@ -3386,7 +3396,9 @@ export function textoDaPerguntaDosAchados(profundidade: number, haBloqueia?: boo
   const excecaoSoComentario =
     '**Exceção — achado só de comentário:** se TODOS os achados [corrige] forem só de comentário ou de documentação, em arquivos que a própria atividade mudou, ' +
     'corrija com UMA fase `so_comentario` (ou `documentacao`) por `acrescentar_fase`, ANTES de concluir, sem perguntar ao Jean e sem novo review. ' +
-    'A plataforma confere no fechamento que só comentário mudou; o que não for só comentário segue a regra abaixo (atividade nova).\n\n'
+    'A plataforma confere no fechamento que só comentário mudou e dá baixa SOZINHA nos achados de comentário dos arquivos que a fase mudou (nada de sub-atividade para eles); ' +
+    'o que não for só comentário segue a regra abaixo (atividade nova). Achado de outro tipo que você JÁ resolveu aqui (documentação por fase `documentacao`, ou medição registrada em `provas/`) ' +
+    'vai em `achados_resolvidos` do `concluir_atividade`, com o `como` — sem atividade nova.\n\n'
   if (profundidade >= 1) {
     return (
       excecaoSoComentario +
@@ -4722,6 +4734,15 @@ function lembreteDoPreviewNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase
 }
 
 /**
+ * Os caminhos do `revisar_mudanca` em texto — ou, com a lista vazia (26/10: atividade de publicação, sem commit nem arquivo
+ * tocado), o que o revisor e o REVIEW.md passam a ler no lugar: não há caminho, o que se revisa são as evidências.
+ */
+function listaDeCaminhos(caminhos: string[]): string {
+  if (caminhos.length) return caminhos.map((c) => `\`${c}\``).join(', ')
+  return 'nenhum — a atividade não tem commits nem arquivos tocados; revise as EVIDÊNCIAS (provas/, observações, publicação, consultas ao ambiente) contra a SPEC'
+}
+
+/**
  * A atividade não tem diff versionado. O que o git mede manda: zero arquivos
  * mudados, em todos os repositórios da atividade. Sem medida: num projeto com
  * vários, nenhum repositório da atividade; numa pasta só, o plano — toda fase
@@ -5941,10 +5962,10 @@ export function criarFerramentasArquiteta(
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
-                  .array(z.string())
+                  .union([z.array(z.string()), z.string()])
                   .optional()
                   .describe(
-                    'G.28 §3 E5 — quais critérios (os `Cn` de "Como saber que ficou certo" da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC desta atividade tem critérios numerados, EXCETO em fase de documentação, que pode omitir o campo (vale []). Recusa citar um que não existe; critério sem fase nenhuma só AVISA, não recusa. Sem critério nenhum na SPEC, o campo é ignorado.'
+                    'G.28 §3 E5 — quais critérios (os `Cn` de "Como saber que ficou certo" da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" (o texto "nada" também vale) — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC desta atividade tem critérios numerados, EXCETO em fase de documentação ou de AMBIENTE (sem executor), que podem omitir o campo (vale []). Recusa citar um que não existe; critério sem fase nenhuma só AVISA, não recusa. Sem critério nenhum na SPEC, o campo é ignorado.'
                   )
               })
             )
@@ -6028,10 +6049,10 @@ export function criarFerramentasArquiteta(
                 so_comentario: z.boolean().optional().describe('Ajuste só de comentário em código que esta atividade já mudou, para achado do review final; não muda lógica. A plataforma confere no diff, ao fechar a fase, que só linhas de comentário mudaram — com qualquer outra, a fase não fecha como ok.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
-                  .array(z.string())
+                  .union([z.array(z.string()), z.string()])
                   .optional()
                   .describe(
-                    'G.28 §3 E5 — quais critérios (os `Cn` da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC tem critérios numerados, EXCETO em fase de documentação ou `so_comentario`, que pode omitir o campo (vale []). Recusa citar um que não existe; critério sem fase nenhuma só AVISA.'
+                    'G.28 §3 E5 — quais critérios (os `Cn` da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" (o texto "nada" também vale) — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC tem critérios numerados, EXCETO em fase de documentação, `so_comentario` ou de AMBIENTE (sem executor), que podem omitir o campo (vale []). Recusa citar um que não existe; critério sem fase nenhuma só AVISA.'
                   )
               })
             )
@@ -7103,9 +7124,9 @@ ${saida.value.resultado}`
             ),
           caminhos: z
             .array(z.string().min(1))
-            .min(1)
+            .optional()
             .describe(
-              'Os caminhos que a fase tocou, relativos à raiz do projeto (ex.: ["notas/VIGIA.md", "src/main/risco.ts"]). VOCÊ sabe quais são — escreveu a instrução da fase e colheu a evidência; o revisor não. Isto é onde olhar, não um relato do que mudou: ele confere cada um, e arquivo tocado fora da lista continua sendo achado dele. A ferramenta também usa a lista para medir, antes de te devolver o veredito, se o git enxerga esses caminhos.'
+              'Os caminhos que a fase tocou, relativos à raiz do projeto (ex.: ["notas/VIGIA.md", "src/main/risco.ts"]). VOCÊ sabe quais são — escreveu a instrução da fase e colheu a evidência; o revisor não. Isto é onde olhar, não um relato do que mudou: ele confere cada um, e arquivo tocado fora da lista continua sendo achado dele. A ferramenta também usa a lista para medir, antes de te devolver o veredito, se o git enxerga esses caminhos. Pode ficar VAZIO (ou de fora) só no review final de uma atividade SEM commits nem arquivos tocados — publicação, correção ou prova no servidor: aí o revisor revisa as EVIDÊNCIAS (provas/, observacoes/, publicação, consultas ao ambiente) contra a SPEC. Em atividade com diff, vazio é recusado.'
             ),
           tipo: z
             .enum(['fase', 'final'])
@@ -7152,13 +7173,24 @@ ${saida.value.resultado}`
               'Só no review FINAL: as pastas `provas/tela-*` que `testar_na_tela` JÁ gravou nesta atividade (ex.: "provas/tela-20261025-143012", do jeito que a ferramenta devolveu). Vão no pedido do revisor com o resumo de cada uma e a hora em que foi medida ("medido pela Arquiteta às HH:MM"), e ele abre as fotos se precisar. Use quando um critério da SPEC fala de tela ou de fluxo de usuário: a prova é esta, não o relato do executor. Rode `testar_na_tela` ANTES do review — esta lista só aponta o que já existe.'
             )
         },
-        async ({ foco, caminhos, tipo, modelo, fase, repositorio, leituras_do_ambiente, provas_de_tela }) => {
+        async ({ foco, caminhos: caminhosInformados, tipo, modelo, fase, repositorio, leituras_do_ambiente, provas_de_tela }) => {
           // G.25 §14, rodada 4h (item a): `ms` do evento `review-veredito`,
           // abaixo — a duração do handler inteiro (inclui a espera de
           // `aguardarPendentes` quando houver), não só a chamada ao revisor.
           const inicioHandler = Date.now()
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          // 26/10 (REIN, atividade de publicação): sem commit e sem arquivo tocado não há caminho a declarar, e o `.min(1)` do
+          // schema recusava ("too_small") — a Arquiteta passou a pasta de provas só para cumprir o campo. Vazio vale no final
+          // de uma atividade SEM diff (o mesmo critério que já muda o pedido do revisor, `atividadeSemDiff`); com diff, a lista
+          // continua sendo o que o revisor confere, e vazia é recusada.
+          const caminhos = caminhosInformados ?? []
+          if (caminhos.length === 0 && !(tipo === 'final' && atividadeSemDiff(opts, a))) {
+            return erro(
+              'caminhos vazio só vale no review FINAL de uma atividade sem commits nem arquivos tocados (publicação, correção ou prova no servidor). ' +
+                'Esta tem mudança no git (ou o review não é o final): informe os caminhos que ela tocou, relativos à raiz do projeto.'
+            )
+          }
           // Fase 4 do plano multi-repo: repositório pedido que não existe é
           // recusado ANTES de qualquer caminho (inclusive a síntese dos parciais).
           if (repositorio && !repositorioPorNome(opts.projeto, repositorio)) {
@@ -7282,12 +7314,12 @@ ${saida.value.resultado}`
               // por nível — `bloqueia`/`corrige` voltam para a Arquiteta
               // decidir, `nit` já é gravado aqui, sem passar por ela.
               const { instrucao, nits, endurecimentos } = agruparAchadosPorNivel(itensDesdeUltimoFinal, atividades.profundidadeDaCadeia())
-              atividades.registrarAchadosDoFinal(itensDesdeUltimoFinal.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige').length)
+              atividades.registrarAchadosDoFinal(itensDesdeUltimoFinal.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige'))
               const gravadoNits = atividades.registrarPolimento(nits)
               // Decisão do Jean (2026-10-24): `[endurece]` é backlog, sem pergunta — a instrução já avisa a Arquiteta.
               atividades.registrarEndurecimento(endurecimentos)
               const achadosTexto = lerAchadosDeFundo(a.pasta, conjuntoFases)
-              const lista = caminhos.map((c) => `\`${c}\``).join(', ')
+              const lista = listaDeCaminhos(caminhos)
               // G.25 §13 (rodada 4g, item 1) — só a régua do terceiro final
               // (`forcaRegua`) chega aqui com fase `'pendente'`:
               // `podeSintetizarFinal` já bloqueia a síntese normal quando há
@@ -7419,13 +7451,16 @@ ${saida.value.resultado}`
               : null
             const reposDaAtividade = multi ? repositoriosDoDiff(opts, a) : []
             const cegos = multi ? await caminhosCegosPorRepositorio(opts, caminhos) : await caminhosInvisiveisAoGit(opts.projeto.pasta, caminhos)
-            const lista = caminhos.map((c) => `\`${c}\``).join(', ')
+            const lista = listaDeCaminhos(caminhos)
             const partes = [
               'Revise a mudança que uma fase acabou de fazer neste projeto.',
               '',
               `**O que ela deveria ter feito:** ${foco.trim()}`,
               '',
-              `**Caminhos que ela tocou:** ${lista} — é onde olhar, não o que aconteceu. Confira cada um, e arquivo tocado fora desta lista é achado (item 1 do seu contrato).`
+              caminhos.length
+                ? `**Caminhos que ela tocou:** ${lista} — é onde olhar, não o que aconteceu. Confira cada um, e arquivo tocado fora desta lista é achado (item 1 do seu contrato).`
+                : // 26/10: atividade sem diff — o que se revisa são as EVIDÊNCIAS; o bloco do "sem diff" (abaixo) diz onde estão.
+                  `**Caminhos que ela tocou:** ${lista}`
             ]
             // Decisão do Jean (2026-10-24): o revisor do final escreveu duas vezes "SPEC/PLAN não estão no disco" —
             // procurou no repositório, e os dois arquivos moram na PASTA DA ATIVIDADE (`~/atividades/<slug>`), fora
@@ -7443,7 +7478,7 @@ ${saida.value.resultado}`
               partes.push(
                 '',
                 'Este é o review FINAL de uma atividade SEM diff versionado: nada mudou nos repositórios — o trabalho foi ler, publicar ou provar no servidor, ou uma prova com o Jean. ' +
-                  'Confira UMA vez a evidência contra os critérios da SPEC, critério por critério (provado, não provado ou sem evidência): as observações e evidências da pasta da atividade (`observacoes/`, `evidencia-fase*.txt`), e o `historico.md` só como fonte do que foi feito. ' +
+                  'Confira UMA vez a evidência contra os critérios da SPEC, critério por critério (provado, não provado ou sem evidência): as observações e evidências da pasta da atividade (`provas/`, `observacoes/` — inclusive `consultas-ao-ambiente.md` e o que a publicação deixou —, `evidencia-fase*.txt`), e o `historico.md` só como fonte do que foi feito. ' +
                   'NÃO revise a redação do registro da atividade (SPEC, PLAN, histórico): achado de redação é no máximo [nit], nunca [bloqueia]. ' +
                   'Critério sem evidência é [corrige] e diz qual evidência falta. Suíte e conferência visual não se aplicam — diga isso no veredito. O relatório é ESTE veredito, nunca um arquivo do repositório.'
               )
@@ -7713,7 +7748,7 @@ ${saida.value.resultado}`
             // decidir o destino (item 5 da metodologia — o código só ajuda).
             const achadosDoVeredito = extrairAchados(r.resultado, fase ?? 0)
             const { instrucao, nits, endurecimentos } = agruparAchadosPorNivel(achadosDoVeredito, atividades.profundidadeDaCadeia())
-            if (tipo === 'final') atividades.registrarAchadosDoFinal(achadosDoVeredito.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige').length)
+            if (tipo === 'final') atividades.registrarAchadosDoFinal(achadosDoVeredito.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige'))
             const gravadoNits = atividades.registrarPolimento(nits)
             // Decisão do Jean (2026-10-24): `[endurece]` é backlog no REVIEW.md, sem pergunta e sem segurar o concluir.
             atividades.registrarEndurecimento(endurecimentos)
@@ -8380,15 +8415,27 @@ ${saida.value.resultado}`
           // em curso (uma já `ok` volta pelo "confirma de novo" de `marcarFase`; uma que nunca rodou não mudou nada):
           // o que ela mudou desde `inicio-fase-<N>.diff` tem de ser só linha de comentário. `ja_existia` não dispensa —
           // é a fase em curso que o executor pode ter mexido.
+          let arquivosDeComentario: string[] | undefined
           if (resultado === 'ok') {
             const ativa = atividades.obterAtiva()
             const faseAlvo = ativa?.fases.find((f) => f.numero === numero)
             if (ativa && faseAlvo?.so_comentario && faseAlvo.estado === 'em-curso') {
               const conf = conferirFaseSoComentarioAoFechar(opts, ativa, numero)
               if (!conf.ok) return erro(conf.mensagem)
+              arquivosDeComentario = conf.arquivos
             }
           }
           const r = atividades.marcarFase(numero, resultado, evidencia, achados, ja_existia)
+          // 26/10: os arquivos que a fase de comentário mudou ficam na fase — é com eles que o `concluir_atividade` dá baixa,
+          // sozinho, nos achados de comentário do review final (sem sub-atividade vazia). Avisa já aqui, para a Arquiteta saber.
+          let avisoAchadosDeComentario = ''
+          if (r.ok && arquivosDeComentario) {
+            atividades.registrarArquivosDeComentario(numero, arquivosDeComentario)
+            const baixados = atividades.resolverAchadosDeComentario()
+            if (baixados) {
+              avisoAchadosDeComentario = ` ${baixados} achado(s) de comentário do review final ficaram RESOLVIDOS por esta fase (a plataforma confirmou que só comentário mudou nos arquivos deles) — o concluir_atividade não os cobra mais.`
+            }
+          }
           // G.25 §7 (R4c): SEM await — a fase fechou "ok" de verdade
           // (`r.ok`), e é isso que dispara o review parcial em segundo
           // plano, em paralelo com o que a arquiteta fizer a seguir. Nunca
@@ -8407,7 +8454,7 @@ ${saida.value.resultado}`
             const faseFechada = ativaAgora?.fases.find((f) => f.numero === numero)
             if (ativaAgora && faseFechada) lembretePreview = lembreteDoPreviewNaFase(opts, ativaAgora, faseFechada, 'fechando')
           }
-          return r.ok ? texto(`${r.mensagem}${lembretePreview}`) : erro(r.mensagem)
+          return r.ok ? texto(`${r.mensagem}${avisoAchadosDeComentario}${lembretePreview}`) : erro(r.mensagem)
         }
       ),
 
@@ -8449,6 +8496,23 @@ ${saida.value.resultado}`
             .optional()
             .describe(
               'Só quando o Jean, na pergunta sobre os achados do review final, mandou DESCARTAR todos: a resposta dele, com as palavras dele. Sem isto, achado em aberto exige registrar_sub_atividade antes de concluir.'
+            ),
+          // 26/10 (REIN, duas vezes numa noite): achado que já foi resolvido NESTA atividade não precisa de sub-atividade vazia.
+          achados_resolvidos: z
+            .array(
+              z.object({
+                achado: z.string().describe('Qual achado em aberto: o NÚMERO da lista que a recusa mostra, ou um trecho do texto dele / "arquivo:linha".'),
+                tipo: z
+                  .enum(['comentario', 'documentacao', 'evidencia'])
+                  .describe('comentario = corrigido por fase so_comentario; documentacao = por fase de documentação; evidencia = medido/registrado (ex.: "não foi medido" e você mediu). Achado de CÓDIGO não tem tipo: vai para registrar_sub_atividade.'),
+                como: z
+                  .string()
+                  .describe('A prova que a plataforma confere: "fase N" (so_comentario/documentacao fechada ok DEPOIS do review final) ou, para evidencia, o arquivo na pasta da atividade ("provas/env-404.txt", "evidencia-fase3.txt") ou "fase N" fechada ok depois do final com a evidência registrada.')
+              })
+            )
+            .optional()
+            .describe(
+              'Achados [bloqueia]/[corrige] do review final que JÁ FORAM resolvidos nesta atividade (comentário corrigido por fase so_comentario, documentação, ou medição registrada). Cada um com tipo e o "como" verificável; recusa se a prova não existir. Achado de comentário numa fase so_comentario posterior ao review já é baixado sozinho. Registrado no REVIEW.md.'
             ),
           resultado: z
             .string()
@@ -8514,7 +8578,26 @@ ${saida.value.resultado}`
             ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos }) => {
+          // 26/10 (REIN): antes de cobrar o destino dos achados, dá baixa nos que JÁ foram resolvidos aqui — o de comentário que
+          // uma fase `so_comentario` corrigiu (sozinho, pelo que a plataforma mediu no diff) e os que a Arquiteta declara em
+          // `achados_resolvidos` com a prova. Só o que sobra pede atividade nova.
+          const baixadosAuto = atividades.resolverAchadosDeComentario()
+          if (baixadosAuto) {
+            atividades.registrar(
+              'O que a Arquiteta decidiu com cada achado',
+              `${baixadosAuto} achado(s) de comentário do review final foram corrigidos por fase so_comentario nesta atividade (arquivo conferido pela plataforma); não viraram atividade nova.`
+            )
+          }
+          if (achados_resolvidos?.length) {
+            const rr = atividades.resolverAchadosDoFinal(achados_resolvidos)
+            if (!rr.ok) return erro(rr.mensagem)
+            atividades.registrar(
+              'O que a Arquiteta decidiu com cada achado',
+              'Resolvido(s) nesta atividade, sem atividade nova:\n' +
+                rr.resolvidos.map((x) => `- ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 200)} → ${x.resolvido?.tipo}: ${x.resolvido?.como}`).join('\n')
+            )
+          }
           // Decisão do Jean (2026-10-22): achado do review final não vira fase, mas não se perde — vai para uma
           // atividade nova vinculada antes de concluir.
           const abertos = atividades.obterAtiva()?.achadosDoFinalAbertos ?? 0
@@ -8526,7 +8609,10 @@ ${saida.value.resultado}`
             return erro(
               // Decisão do Jean (2026-10-24): o mesmo texto fixo, com os mesmos rótulos, que `revisar_mudanca` devolve.
               `O review final deixou ${abertos} achado(s) [bloqueia]/[corrige] que ainda não foram para uma atividade nova. Antes de concluir: ` +
-                textoDaPerguntaDosAchados(atividades.profundidadeDaCadeia())
+                textoDaPerguntaDosAchados(atividades.profundidadeDaCadeia()) +
+                // 26/10: a lista numerada é o que `achados_resolvidos` aponta; sem ela a Arquiteta abria sub-atividade vazia.
+                `\n\nEm aberto:\n${atividades.achadosDoFinalEmAberto().map((x, i) => `${i + 1}. ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 160)}`).join('\n')}\n\n` +
+                'Se algum JÁ foi resolvido nesta atividade (comentário corrigido por fase so_comentario/documentacao DEPOIS do review, ou um "não foi medido" que você mediu e registrou em provas/), NÃO abra sub-atividade: chame concluir_atividade de novo com achados_resolvidos [{achado: <número>, tipo, como}]. Achado de código segue para a atividade nova.'
             )
           }
           // G.25 §8 alavanca 5 (decisão do Jean): "nao_confirmado" é

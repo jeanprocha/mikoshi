@@ -185,6 +185,47 @@ verificar('curl com -o /dev/null e -w: as formas de status são livres; -w @arqu
   }
 })
 
+// 26/10 (atividades da REIN): o curl de leitura com --max-time/-i foi recusado ("não é reconhecido como leitura"), e
+// `curl -sI` passava. O tempo e o cabeçalho de resposta não escrevem; `-k`, `-H`, `-O`, `-o arquivo`, `-T`, `-d`, `-F`, `-X
+// POST` continuam fora.
+verificar('curl de leitura aceita --max-time/-m/--connect-timeout/-i/-L (casos reais de 26/10); -k, -H, -O e escrita não', () => {
+  for (const c of [
+    "curl -s -o /dev/null -w '%{http_code}\\n' --max-time 10 https://homolog.exemplo/up",
+    'curl -i -s --max-time 10 https://homolog.exemplo/up',
+    'curl -sI https://homolog.exemplo/up',
+    'curl -m 5 -s https://homolog.exemplo/up',
+    'curl --connect-timeout 3 --max-time 10.5 -sL https://homolog.exemplo/up',
+    'curl --include --silent --location https://homolog.exemplo/up',
+    'curl -s -i -L -m 8 "https://homolog.exemplo/up?x=1&y=2" 2>&1'
+  ]) {
+    const r = bash(c)
+    assert(r.classe === 'livre', `esperava livre: ${c} -> ${JSON.stringify(r)}`)
+  }
+  for (const c of [
+    'curl -k -s https://homolog.exemplo/up',
+    'curl -sk https://homolog.exemplo/up',
+    'curl -H "Authorization: Bearer abc" https://homolog.exemplo/up',
+    'curl -s -H "Accept: text/html" https://homolog.exemplo/up',
+    'curl -O https://homolog.exemplo/f.sh',
+    'curl -O /dev/null https://homolog.exemplo/f.sh',
+    'curl --max-time https://homolog.exemplo/up',
+    'curl --max-time 10; rm x https://homolog.exemplo/up',
+    'curl -s -o /tmp/pagina.html --max-time 10 https://homolog.exemplo/up',
+    'curl -T arq.txt https://homolog.exemplo/up',
+    'curl -s -d x=1 --max-time 10 https://homolog.exemplo/up',
+    'curl -F a=@b --max-time 10 https://homolog.exemplo/up',
+    'curl -X POST --max-time 10 https://homolog.exemplo/up',
+    'curl -X DELETE -i https://homolog.exemplo/up',
+    'curl --upload-file x --max-time 10 https://homolog.exemplo/up',
+    'curl --data-binary @x -i https://homolog.exemplo/up',
+    "curl -s -o /dev/null -w '@x' --max-time 10 https://homolog.exemplo/up",
+    "curl -s -o /dev/null -w '%output{x}' --max-time 10 https://homolog.exemplo/up"
+  ]) {
+    const r = bash(c)
+    assert(r.classe !== 'livre', `não pode ser livre: ${c} -> ${JSON.stringify(r)}`)
+  }
+})
+
 verificar('git push continua irreversível sempre, sem condição (G8.8.8b)', () => {
   const r = bash('git push origin main')
   assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${JSON.stringify(r)}`)
