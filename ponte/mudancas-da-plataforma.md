@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-25 21:15
+`concluir_atividade` passa a fazer o merge do Ctrle na `6.6.0.1` (cartão de merge, ok do Jean; merge de verdade se a base andou, conflito vira recusa com os arquivos). Depois, publique no c5: `executar_no_ambiente` em `teste05` com `git pull --ff-only`, confira o `git log -1`, prove a tela. O envelope recusa push na base de QUALQUER repositório, e `VAR=1 git push …` não escapa mais.
+
 ## 2026-10-25 20:13
 Ao concluir OU cancelar, todo clone do projeto (os só leitura também) volta à base e avança por fast-forward; clone com mudança sem commit não é tocado, e a resposta diz qual ficou onde. Ao iniciar ou assumir, clone limpo fora da base também volta (antes só avisava).
 

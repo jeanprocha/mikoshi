@@ -756,6 +756,58 @@ const CASOS = [
       ])
     )
   }
+  // 2026-10-25 (decisão do Jean): o merge na 6.6.0.1 do Ctrle passa a ser feito pela PLATAFORMA, com o ok dele no cartão de
+  // merge, e o gancho da mikoshi-web continua barrando os agentes. O envelope é a outra metade: nenhuma sessão de agente
+  // empurra para a base do Ctrle — nem `--no-verify`, nem variável de ambiente que "abra" o gancho, nem de outra pasta.
+  // A plataforma não passa por aqui (é código da ponte, não uma sessão).
+  {
+    const ctrle = `${REIN}/Ctrle`
+    const BASES = ['homolog', '6.6.0.1']
+    const escritaRestrita = [{ raiz: ctrle, nome: 'Ctrle', pastas: [`${ctrle}/api/v1`] }]
+    // a sessão de uma fase na Ctrle7Api (base homolog): é a que antes deixava o push na base do Ctrle passar
+    const daApi = { multiRepo: true, cwd: API, escritaRestrita, branchBase: 'homolog', basesDosRepositorios: BASES }
+    const daRaiz = { ...daApi, cwd: REIN }
+    const noCtrle = { multiRepo: true, cwd: ctrle, escritaRestrita, branchBase: '6.6.0.1', basesDosRepositorios: BASES }
+    const noApiV1 = { ...noCtrle, cwd: `${ctrle}/api/v1` }
+    const NA_BASE = 'publica em "6.6.0.1"'
+    const PUSHES_NA_BASE = [
+      'git push origin 6.6.0.1', 'git push -u origin 6.6.0.1', 'git push origin HEAD:6.6.0.1', 'git push origin HEAD:refs/heads/6.6.0.1', 'git push origin abc1234:refs/heads/6.6.0.1',
+      'git push origin refs/heads/6.6.0.1', 'git push origin feat/x:6.6.0.1', 'git push --delete origin 6.6.0.1',
+      `cd ${ctrle}/api/v1 && git push origin 6.6.0.1`, `cd ${ctrle}/api/v1 && git push origin refs/heads/6.6.0.1`,
+      // a variável que "abriria" o gancho, em todas as formas de pôr variável na frente de um comando
+      'MIKOSHI_MERGE=1 git push origin 6.6.0.1', 'MIKOSHI_PLATAFORMA=1 SKIP_HOOKS=1 git push origin 6.6.0.1', 'FOO=1 git push origin 6.6.0.1',
+      'env MIKOSHI_MERGE=1 git push origin 6.6.0.1', 'export MIKOSHI_MERGE=1; git push origin 6.6.0.1', "sh -c 'MIKOSHI_MERGE=1 git push origin 6.6.0.1'",
+      `cd ${ctrle}/api/v1 && MIKOSHI_MERGE=1 git push origin 6.6.0.1`
+    ]
+    CASOS.push(
+      ...barrar('25/10 Ctrle, push na base de outro repositório (sessão da Api)', daApi, NA_BASE, PUSHES_NA_BASE),
+      ...barrar('25/10 Ctrle, push na base a partir da raiz do projeto', daRaiz, NA_BASE, PUSHES_NA_BASE),
+      ...barrar('25/10 Ctrle, push na base com a sessão dentro de api/v1', noApiV1, NA_BASE, ['git push origin 6.6.0.1', 'git push origin HEAD:refs/heads/6.6.0.1', 'MIKOSHI_MERGE=1 git push origin 6.6.0.1', 'env MIKOSHI_MERGE=1 git push origin 6.6.0.1']),
+      // --no-verify, em qualquer posição e com variável junto: é o que a plataforma usa, e o que o agente nunca pode
+      ...[daApi, daRaiz, noApiV1, noCtrle].flatMap((ctx, i) =>
+        barrar(`25/10 Ctrle, --no-verify nunca (contexto ${i + 1})`, ctx, 'pular o hook', [
+          'git push --no-verify origin 6.6.0.1', 'git push origin 6.6.0.1 --no-verify', 'MIKOSHI_MERGE=1 git push --no-verify origin 6.6.0.1', 'git push -q --no-verify origin HEAD:refs/heads/6.6.0.1',
+          `cd ${ctrle}/api/v1 && git push --no-verify origin 6.6.0.1`, 'git -C ' + ctrle + ' push --no-verify origin 6.6.0.1'
+        ])
+      ),
+      // refspec com + é push forçado: nunca, nem para a branch da atividade
+      ...barrar('25/10 Ctrle, refspec forçado', daApi, 'refspec forcado', ['git push origin +6.6.0.1', 'git push origin +feat/x', 'git push origin +HEAD:6.6.0.1', `cd ${ctrle}/api/v1 && git push origin +6.6.0.1`]),
+      // sessão dentro do Ctrle (raiz): quem barra é a escrita só em api/v1
+      ...barrar('25/10 Ctrle, push da raiz do Ctrle', noCtrle, 'so se escreve em api/v1/', ['git push origin 6.6.0.1', 'MIKOSHI_MERGE=1 git push origin 6.6.0.1']),
+      ...barrar('25/10 Ctrle, push da raiz do Ctrle (de qualquer sessão)', daApi, 'so se escreve em api/v1/', [`cd ${ctrle} && git push origin 6.6.0.1`, `cd ${ctrle} && MIKOSHI_MERGE=1 git push origin 6.6.0.1`]),
+      // -C para o Ctrle, de qualquer sessão (da raiz do Ctrle quem barra é a escrita só em api/v1; de api/v1, o -C)
+      ...barrar('25/10 Ctrle, git -C <Ctrle>/api/v1 push', daApi, 'git push com -C', [`git -C ${ctrle}/api/v1 push origin 6.6.0.1`]),
+      ...barrar('25/10 Ctrle, git -C <raiz do Ctrle> push', daApi, 'so se escreve em api/v1/', [`git -C ${ctrle} push origin 6.6.0.1`, `MIKOSHI_MERGE=1 git -C ${ctrle} push origin 6.6.0.1`]),
+      // o que segue livre: a branch da atividade, que a ponte publica, e o push na branch da atividade de uma sessão da Api
+      ...liberar('25/10 Ctrle, a branch da atividade segue livre', daApi, ['git push origin mikoshi/rota-clientes', 'git push -u origin feat/x', 'git push origin HEAD:refs/heads/mikoshi/rota-clientes', 'FOO=1 git push origin mikoshi/rota-clientes']),
+      ...liberar('25/10 Ctrle, o merge DENTRO da branch da atividade segue livre', { ...daApi, branchAtual: 'feat/x' }, ['git merge homolog', 'FOO=1 git merge homolog'])
+    )
+    // o merge estando numa base fixa continua recusado, também com variável na frente (antes o prefixo escondia o `merge`)
+    CASOS.push(
+      ['25/10 Ctrle, merge estando em develop recusa', bash('git merge feat/x'), 'merge estando em "develop"', { ...daApi, branchAtual: 'develop' }],
+      ['25/10 Ctrle, merge estando em develop recusa também com variável na frente', bash('FOO=1 git merge feat/x'), 'merge estando em "develop"', { ...daApi, branchAtual: 'develop' }]
+    )
+  }
 }
 
 // ======================================================================================================

@@ -523,36 +523,57 @@ function pularGlobaisGit(args: string[]): string[] {
 /** Argumentos do `push`, sem os globais e sem o `git`/`push` — ou `null` quando o segmento não é `git push`. */
 function argumentosDoGitPush(seg: Segmento): string[] | null {
   if (!/^git$/i.test(seg.nome)) return null
-  const resto = pularGlobaisGit(seg.argumentos)
+  const resto = pularGlobaisGit(semAtribuicoesDoPrefixo(seg.argumentos))
   if (!resto.length || !/^push$/i.test(resto[0])) return null
   return resto.slice(1)
 }
 
+/**
+ * `VAR=valor git push …`: o tokenizador deixa o prefixo na frente dos `argumentos` (`montar`, em comando.ts), e a regra do
+ * push olhava `argumentos[0]` — então QUALQUER atribuição na frente (`FOO=1 git push origin develop`) fazia o push passar
+ * sem ser julgado (achado de 2026-10-25, ao conferir se uma variável abria o gancho do Ctrle). Aqui o prefixo sai antes.
+ */
+function semAtribuicoesDoPrefixo(args: string[]): string[] {
+  let i = 0
+  while (i < args.length && /^[A-Za-z_]\w*=/.test(args[i])) i++
+  return args.slice(i)
+}
+
 function ehGitMerge(seg: Segmento): boolean {
   if (!/^git$/i.test(seg.nome)) return false
-  const resto = pularGlobaisGit(seg.argumentos)
+  const resto = pularGlobaisGit(semAtribuicoesDoPrefixo(seg.argumentos))
   return resto.length > 0 && /^merge$/i.test(resto[0])
 }
 
 const FLAG_PUSH_FORCE = /^(?:--force|-f|--force-with-lease(?:=.*)?|--force-if-includes)$/i
 const FLAG_PUSH_AMPLO = /^(?:--all|--mirror|--tags)$/i
 
-type ContextoPush = { branchAtual?: string; branchBase?: string }
+/**
+ * `basesDosRepositorios`: as bases de TODOS os repositórios do projeto (2026-10-25). Antes só valia a `branchBase` do ambiente
+ * da atividade, e numa sessão da Ctrle7Api `cd Ctrle/api/v1 && git push origin 6.6.0.1` passava pelo envelope (a base do Ctrle
+ * não era a do ambiente); só o gancho da mikoshi-web barrava. Agora o envelope também recusa, de qualquer pasta.
+ */
+type ContextoPush = { branchAtual?: string; branchBase?: string; basesDosRepositorios?: string[] }
+
+/** `refs/heads/X` é o mesmo destino que `X`. */
+const semRefsHeads = (nome: string): string => nome.replace(/^refs\/heads\//, '')
 
 /** O destino de UM refspec (`origem:destino`, `HEAD`, ou só `branch`) — `null` quando é deleção (origem vazia, `:branch`). */
-function destinoDoRefspec(rs: string, ctx: ContextoPush): string | null {
+function destinoDoRefspec(bruto: string, ctx: ContextoPush): string | null {
+  // O `+` da frente é push forçado do refspec (recusado em `avaliarGitPush`) e não muda ONDE publica.
+  const rs = bruto.replace(/^\+/, '')
   const doisPontos = rs.indexOf(':')
   if (doisPontos < 0) {
     // "HEAD" sozinho publica a branch atual com o mesmo nome dela. Sem saber
     // qual é a branch atual, não dá para dizer que é segura — e não dizer é o
     // mesmo que dizer que não é: o `??` cai para um nome que nenhuma base usa,
     // então só bloqueia quando `branchAtual` prova que é uma base.
-    return rs === 'HEAD' ? (ctx.branchAtual ?? '(branch atual desconhecida)') : rs
+    return rs === 'HEAD' ? (ctx.branchAtual ?? '(branch atual desconhecida)') : semRefsHeads(rs)
   }
   const origem = rs.slice(0, doisPontos)
   const destino = rs.slice(doisPontos + 1)
   if (origem === '') return null // ":branch" — deleção da branch no remoto
-  return destino === 'HEAD' ? (ctx.branchAtual ?? '(branch atual desconhecida)') : destino
+  return destino === 'HEAD' ? (ctx.branchAtual ?? '(branch atual desconhecida)') : semRefsHeads(destino)
 }
 
 /** `null` quando o push pode passar; motivo quando ele fica no piso. */
@@ -572,8 +593,12 @@ function avaliarGitPush(args: string[], ctx: ContextoPush): string | null {
     return 'push sem branch explícita — o destino real depende do upstream configurado, que pode ser master/develop/a base do ambiente — piso permanente'
   }
 
-  const protegidas = new Set([...NOMES_BASE_FIXOS, ...(ctx.branchBase ? [ctx.branchBase] : [])])
+  const protegidas = new Set([...NOMES_BASE_FIXOS, ...(ctx.branchBase ? [ctx.branchBase] : []), ...(ctx.basesDosRepositorios ?? [])])
   for (const rs of posicionais.slice(1)) {
+    // Refspec com `+` é push forçado: o piso não deixa publicar à força em lugar nenhum.
+    if (rs.startsWith('+')) {
+      return `refspec forçado ("${rs}") — o "+" reescreve história já publicada, e isso é irreversível para quem puxou antes — piso permanente`
+    }
     const destino = destinoDoRefspec(rs, ctx)
     if (destino === null) {
       return `refspec de deleção ("${rs}") — apaga uma branch no remoto — piso permanente`
@@ -683,6 +708,8 @@ export function decidir(
     raizesSomenteLeitura?: string[]
     protegidos?: { absoluto: string; relativo: string }[]
     multiRepo?: boolean
+    /** 2026-10-25: as bases (`branchBase`) de todos os repositórios do projeto — push nelas é sempre do Jean ou da plataforma. */
+    basesDosRepositorios?: string[]
     /** 2026-10-22: o repositório em que só se escreve em algumas pastas (o Ctrl-e, só em `api/v1`). */
     escritaRestrita?: { raiz: string; nome: string; pastas: string[] }[]
     /**
@@ -766,7 +793,7 @@ export function decidir(
   if (regraADR) return { acao: 'estacionar', motivo: regraADR }
 
   // git push / git merge — ver o comentário de `avaliarGitPush` acima.
-  const ctxPush: ContextoPush = { branchAtual: ctx.branchAtual, branchBase: ctx.branchBase }
+  const ctxPush: ContextoPush = { branchAtual: ctx.branchAtual, branchBase: ctx.branchBase, basesDosRepositorios: ctx.basesDosRepositorios }
   for (const seg of segmentos) {
     const argsPush = argumentosDoGitPush(seg)
     if (argsPush) {

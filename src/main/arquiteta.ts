@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSyn
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
-import { ehMultiRepo, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
+import { ehMultiRepo, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -3900,10 +3900,14 @@ function regrasDosRepositorios(opts: OpcoesArquiteta): {
   raizesSomenteLeitura: string[]
   protegidos: { absoluto: string; relativo: string }[]
   escritaRestrita: { raiz: string; nome: string; pastas: string[] }[]
+  basesDosRepositorios: string[]
 } {
   const repos = opts.projeto.repositorios ?? []
   return {
     multiRepo: true,
+    // 2026-10-25: push na base de QUALQUER repositório é recusado a todas as sessões, de qualquer pasta (o envelope só
+    // conhecia a base do ambiente da atividade; a do Ctrle, 6.6.0.1, ficava só no gancho).
+    basesDosRepositorios: [...new Set(repos.map((r) => r.branchBase).filter((b): b is string => !!b))],
     raizesSomenteLeitura: repos.filter((r) => r.somenteLeitura).map((r) => r.pasta),
     protegidos: repos.flatMap((r) => (r.protegidos ?? []).map((p) => ({ absoluto: join(r.pasta, p), relativo: p }))),
     escritaRestrita: repos.filter((r) => r.escritaSoEm?.length).map((r) => ({ raiz: r.pasta, nome: r.nome, pastas: r.escritaSoEm!.map((p) => join(r.pasta, p)) }))
@@ -4245,7 +4249,8 @@ function branchesSemMergeNaBase(opts: OpcoesArquiteta, a: Atividade): Record<str
   const achadas: Record<string, string> = {}
   if (!ehMultiRepo(opts.projeto)) return achadas
   for (const { repo, branch } of repositoriosComBranch(opts, a)) {
-    if (!repo.mergeDoJean && mergeComGate(opts)) continue
+    // O merge pela plataforma (Ctrle, 25/10) também é a Mikoshi quem leva à base, com o ok do Jean no concluir.
+    if ((!repo.mergeDoJean || mergePelaPlataforma(repo)) && mergeComGate(opts)) continue
     if (a.merges?.[repo.nome]) continue
     if (semCommitAlemDaBase(repo.pasta, branch, origemDaBranch(a, repo))) continue
     const base = baseDoRepositorio(a, repo)
@@ -4322,7 +4327,65 @@ function blocoDosClonesAtualizados(opts: OpcoesArquiteta, a: Atividade | undefin
 // que entra em cada base, e só então faz o merge — por fast-forward, com
 // `git push origin <sha>:refs/heads/<base>`, que o remoto recusa se não for.
 
-type AlvoDoMerge = RepositorioDoMerge & { pasta: string; sha: string }
+/**
+ * `pelaPlataforma`: o repositório de outra equipe (Ctrle), cujo merge a plataforma faz com o ok do Jean (ver
+ * `mergePelaPlataforma`). Aí a base anda sozinha e o merge NÃO precisa ser fast-forward: `arquivos` são os que a branch
+ * muda e `baseAndou` quantos commits a base tem que a branch não tem.
+ */
+type AlvoDoMerge = RepositorioDoMerge & { pasta: string; sha: string; pelaPlataforma?: { arquivos: string[]; baseAndou: number } }
+
+/** O que a segunda linha do `pre-push` que a mikoshi-web instala diz (`servidor/protecao.ts`, `MARCA_GANCHO_PASTAS`). */
+const MARCA_DO_GANCHO_DA_MIKOSHI_WEB = '# mikoshi-web: escrita só em algumas pastas'
+
+/**
+ * O `pre-push` que o git rodaria neste clone é, de fato, o que a mikoshi-web instalou? Só então o push do merge da plataforma
+ * usa `--no-verify`: o gancho DELA é a trava que barra os agentes, e é o único que o merge autorizado pelo Jean pula. Qualquer
+ * outro gancho (do time, `core.hooksPath` para outra pasta) ou nenhum gancho: o push é comum e o gancho que houver roda.
+ */
+function ganchoDePushEDaMikoshiWeb(pasta: string): boolean {
+  const caminho = git(pasta, ['rev-parse', '--git-path', 'hooks/pre-push'])
+  if (!caminho.ok || !caminho.saida) return false
+  try {
+    return readFileSync(resolve(pasta, caminho.saida), 'utf8').split('\n').slice(0, 3).some((l) => l.trim() === MARCA_DO_GANCHO_DA_MIKOSHI_WEB)
+  } catch {
+    return false
+  }
+}
+
+type MesclaSemClone = { ok: true; arvore: string } | { ok: false; conflitos: string[]; motivo: string }
+
+/**
+ * Junta `sha` em `baseSha` SEM tocar no clone (`git merge-tree --write-tree`, git 2.38+): nenhum checkout, nenhum arquivo
+ * mexido, nenhum merge a abortar — conflito é só uma resposta, e o clone fica exatamente como estava. Decisão do Jean
+ * (2026-10-25): o merge do Ctrle é "o que ele faz à mão" (`git merge`, sem `--squash` nem rebase); montar a árvore assim dá
+ * o mesmo resultado e a recusa por conflito sai com os arquivos, sem deixar o clone num meio-merge.
+ */
+function mesclarSemTocarNoClone(pasta: string, baseSha: string, sha: string): MesclaSemClone {
+  const r = git(pasta, ['merge-tree', '--write-tree', '--name-only', baseSha, sha])
+  const linhas = r.saida.split('\n')
+  const primeira = (linhas[0] ?? '').trim()
+  const ehArvore = /^[0-9a-f]{40,64}$/.test(primeira)
+  if (r.ok && ehArvore) return { ok: true, arvore: primeira }
+  if (!r.ok && ehArvore) {
+    // Conflito: depois da árvore vêm os nomes dos arquivos, até a linha em branco (e só então as mensagens do git).
+    const conflitos: string[] = []
+    for (const l of linhas.slice(1)) {
+      if (!l.trim()) break
+      conflitos.push(l.trim())
+    }
+    return { ok: false, conflitos, motivo: 'conflito' }
+  }
+  return { ok: false, conflitos: [], motivo: r.saida.split('\n')[0] || 'erro do git' }
+}
+
+/** A mensagem de recusa por conflito: os arquivos, e a certeza de que nada foi empurrado nem mexido. */
+function recusaPorConflito(nome: string, branch: string, base: string, m: Extract<MesclaSemClone, { ok: false }>): string {
+  if (m.motivo !== 'conflito') {
+    return `${nome}: não consegui simular o merge de \`${branch}\` em \`origin/${base}\` (${m.motivo}) — o git desta máquina precisa do \`merge-tree --write-tree\` (2.38 ou mais novo). Nada foi empurrado e o clone não foi tocado; o merge deste repositório fica com o Jean.`
+  }
+  const lista = m.conflitos.slice(0, 15).join(', ') + (m.conflitos.length > 15 ? ` e mais ${m.conflitos.length - 15}` : '')
+  return `${nome}: o merge de \`${branch}\` em \`origin/${base}\` dá CONFLITO em ${lista || '(arquivos não listados)'}. Nada foi empurrado e o clone não foi tocado (o merge é simulado fora da árvore de trabalho). A base de ${nome} anda por conta de outra equipe: resolver o conflito é do Jean, à mão — a atividade continua aberta e a branch está publicada.`
+}
 
 /** O merge desta conclusão passa pelo `gate-merge`? */
 function mergeComGate(opts: OpcoesArquiteta): boolean {
@@ -4347,7 +4410,8 @@ function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: A
   const alvos: AlvoDoMerge[] = []
   const fora: string[] = []
   const atrasados: string[] = []
-  const doJean = new Set((opts.projeto.repositorios ?? []).filter((r) => r.mergeDoJean).map((r) => r.nome))
+  const doJean = new Set((opts.projeto.repositorios ?? []).filter((r) => r.mergeDoJean && !mergePelaPlataforma(r)).map((r) => r.nome))
+  const pelaPlataforma = new Set((opts.projeto.repositorios ?? []).filter(mergePelaPlataforma).map((r) => r.nome))
   for (const c of candidatos) {
     // O merge deste é do Jean, por PR (2026-10-22): a branch já foi publicada no concluir; aqui só se diz.
     if (doJean.has(c.nome)) {
@@ -4365,6 +4429,30 @@ function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: A
       .map((l) => ({ sha: l.split('\t')[0] ?? '', assunto: l.split('\t').slice(1).join('\t') }))
     if (!commits.length) {
       fora.push(`${c.nome}: nada a mergear (\`${c.branch}\` não tem commit à frente de \`${c.base}\`)`)
+      continue
+    }
+    // Decisão do Jean (2026-10-25): no repositório de outra equipe (Ctrle) a base anda sem pedir licença, então exigir
+    // fast-forward travaria quase toda conclusão. Ali a plataforma faz o merge de verdade (sem squash, sem rebase) e já
+    // simula o resultado AGORA: conflito vira recusa com os arquivos antes de o Jean ser perguntado.
+    if (pelaPlataforma.has(c.nome)) {
+      const sha = git(c.pasta, ['rev-parse', c.branch])
+      const baseSha = git(c.pasta, ['rev-parse', `origin/${c.base}`])
+      if (!sha.ok || !baseSha.ok) return { ok: false, mensagem: `${c.nome}: não consegui ler os commits de ${c.branch} e de origin/${c.base}: ${sha.saida || baseSha.saida}` }
+      if (!git(c.pasta, ['merge-base', '--is-ancestor', `origin/${c.base}`, c.branch]).ok) {
+        const mescla = mesclarSemTocarNoClone(c.pasta, baseSha.saida, sha.saida)
+        if (!mescla.ok) return { ok: false, mensagem: recusaPorConflito(c.nome, c.branch, c.base, mescla) }
+      }
+      const andou = git(c.pasta, ['rev-list', '--count', `${c.branch}..origin/${c.base}`])
+      const arquivos = git(c.pasta, ['diff', '--name-only', `origin/${c.base}...${c.branch}`])
+      alvos.push({
+        nome: c.nome,
+        pasta: c.pasta,
+        branch: c.branch,
+        base: c.base,
+        sha: sha.saida,
+        commits: commits.slice(0, LIMITE_COMMITS_NO_GATE),
+        pelaPlataforma: { arquivos: arquivos.ok ? arquivos.saida.split('\n').filter(Boolean) : [], baseAndou: andou.ok ? Number(andou.saida) || 0 : 0 }
+      })
       continue
     }
     if (!git(c.pasta, ['merge-base', '--is-ancestor', `origin/${c.base}`, c.branch]).ok) {
@@ -4456,28 +4544,61 @@ function imagensQueFaltamParaOMerge(opts: OpcoesArquiteta, atividades: Atividade
  * §2.4: confere tudo de novo (a base pode ter andado enquanto o Jean lia) e
  * só então faz o push de cada um. Falha no meio: diz o que entrou e o que não.
  */
-function fazerMerge(alvos: AlvoDoMerge[]): { ok: true; feitos: Record<string, { base: string; sha: string; em: string }> } | { ok: false; mensagem: string } {
+function fazerMerge(
+  alvos: AlvoDoMerge[],
+  titulo = ''
+): { ok: true; feitos: Record<string, { base: string; sha: string; em: string }>; modos: Record<string, 'fast-forward' | 'merge'> } | { ok: false; mensagem: string } {
   for (const m of alvos) {
     const fetch = git(m.pasta, ['fetch', 'origin', m.base])
     const agora = git(m.pasta, ['rev-parse', m.branch])
-    if (!fetch.ok || !agora.ok || agora.saida !== m.sha || !git(m.pasta, ['merge-base', '--is-ancestor', `origin/${m.base}`, m.sha]).ok) {
+    // No merge pela plataforma a base PODE ter andado (é o caso normal do Ctrle): o que não pode é a branch mudar.
+    const baseOk = m.pelaPlataforma ? true : git(m.pasta, ['merge-base', '--is-ancestor', `origin/${m.base}`, m.sha]).ok
+    if (!fetch.ok || !agora.ok || agora.saida !== m.sha || !baseOk) {
       return { ok: false, mensagem: `nada foi mergeado: ${m.nome} mudou desde o pedido de ok (a base andou ou a branch ganhou commit). Chame concluir_atividade de novo para o Jean ver a lista atual.` }
     }
   }
   const feitos: Record<string, { base: string; sha: string; em: string }> = {}
-  for (const [i, m] of alvos.entries()) {
-    const push = git(m.pasta, ['push', 'origin', `${m.sha}:refs/heads/${m.base}`])
-    if (!push.ok) {
-      const entraram = Object.keys(feitos)
-      const faltaram = alvos.slice(i + 1).map((x) => x.nome)
-      return {
-        ok: false,
-        mensagem: `o merge de ${m.nome} em \`${m.base}\` falhou: ${push.saida || '(sem saída)'}.${entraram.length ? ` Já entraram: ${entraram.join(', ')}.` : ' Nenhum repositório foi mergeado.'}${faltaram.length ? ` Não tentados: ${faltaram.join(', ')}.` : ''} A atividade continua aberta; relate ao Jean — se o remoto exige PR na base (política de branch), o merge é dele.`
-      }
+  const modos: Record<string, 'fast-forward' | 'merge'> = {}
+  const parou = (i: number, m: AlvoDoMerge, porque: string): { ok: false; mensagem: string } => {
+    const entraram = Object.keys(feitos)
+    const faltaram = alvos.slice(i + 1).map((x) => x.nome)
+    return {
+      ok: false,
+      mensagem: `o merge de ${m.nome} em \`${m.base}\` falhou: ${porque}.${entraram.length ? ` Já entraram: ${entraram.join(', ')}.` : ' Nenhum repositório foi mergeado.'}${faltaram.length ? ` Não tentados: ${faltaram.join(', ')}.` : ''} A atividade continua aberta; relate ao Jean — se o remoto exige PR na base (política de branch), o merge é dele.`
     }
-    feitos[m.nome] = { base: m.base, sha: m.sha, em: new Date().toISOString() }
   }
-  return { ok: true, feitos }
+  for (const [i, m] of alvos.entries()) {
+    let aEmpurrar = m.sha
+    let modo: 'fast-forward' | 'merge' = 'fast-forward'
+    const extra: Parameters<typeof git>[2] = {}
+    if (m.pelaPlataforma) {
+      // O merge de verdade (decisão do Jean, 2026-10-25), refeito AGORA sobre a base de agora — a que o Jean viu pode ter
+      // andado enquanto ele lia o cartão. Nada de `checkout`: o commit do merge nasce de `commit-tree`, sem tocar no clone.
+      const baseSha = git(m.pasta, ['rev-parse', `origin/${m.base}`])
+      if (!baseSha.ok) return parou(i, m, `não consegui ler origin/${m.base}: ${baseSha.saida}`)
+      if (!git(m.pasta, ['merge-base', '--is-ancestor', baseSha.saida, m.sha]).ok) {
+        // Já dentro da base (ninguém tem o que mergear) não é o caso aqui: o plano já excluiu quem não tem commit à frente.
+        const mescla = mesclarSemTocarNoClone(m.pasta, baseSha.saida, m.sha)
+        if (!mescla.ok) return { ok: false, mensagem: `${recusaPorConflito(m.nome, m.branch, m.base, mescla)}${Object.keys(feitos).length ? ` Já entraram: ${Object.keys(feitos).join(', ')}.` : ''}` }
+        const mensagem = `Merge branch '${m.branch}' into ${m.base}\n\nFeito pela Mikoshi com o ok do Jean no cartão de merge${titulo ? ` (atividade "${titulo}")` : ''}.`
+        const commit = git(m.pasta, ['commit-tree', mescla.arvore, '-p', baseSha.saida, '-p', m.sha, '-m', mensagem])
+        if (!commit.ok || !/^[0-9a-f]{40,64}$/.test(commit.saida)) return parou(i, m, `não consegui criar o commit do merge: ${commit.saida || '(sem saída)'}`)
+        aEmpurrar = commit.saida
+        modo = 'merge'
+      }
+      extra.env = { GIT_TERMINAL_PROMPT: '0' }
+      extra.timeoutMs = 300_000
+    }
+    // `--no-verify` SÓ aqui: no push da plataforma, depois do ok do Jean no cartão, para a base declarada do repositório,
+    // e só quando o gancho que o git rodaria é o da mikoshi-web (que existe para barrar os agentes). Gancho de outra
+    // origem roda como sempre. Nenhuma variável de ambiente abre o gancho: não há trinco para um agente descobrir.
+    const pulaOGanchoDaMikoshiWeb = m.pelaPlataforma !== undefined && ganchoDePushEDaMikoshiWeb(m.pasta)
+    const push = git(m.pasta, ['push', ...(pulaOGanchoDaMikoshiWeb ? ['--no-verify'] : []), 'origin', `${aEmpurrar}:refs/heads/${m.base}`], extra)
+    if (!push.ok) return parou(i, m, push.saida || '(sem saída)')
+    feitos[m.nome] = { base: m.base, sha: aEmpurrar, em: new Date().toISOString() }
+    modos[m.nome] = modo
+  }
+  return { ok: true, feitos, modos }
 }
 
 /**
@@ -4644,15 +4765,36 @@ async function mergeComOkDoJean(
   const faltaImagemAntes = imagensQueFaltamParaOMerge(opts, atividades, plano.alvos)
   if (faltaImagemAntes) return { ok: false, mensagem: `${faltaImagemAntes} A atividade continua aberta.` }
 
+  // Decisão do Jean (2026-10-25): no repositório de outra equipe o cartão diz que o merge é de verdade e mostra os
+  // arquivos, além dos commits — a base dele anda sozinha, e o que a branch muda importa tanto quanto o que ela traz.
+  const LIMITE_ARQUIVOS_NO_GATE = 15
   const lista = plano.alvos
-    .map((m) => `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}`)
+    .map((m) => {
+      const p = m.pelaPlataforma
+      const como = p ? `, merge feito pela plataforma (${p.baseAndou ? `merge commit: a base tem ${p.baseAndou} commit(s) que a branch não tem, e o git junta sem conflito` : 'fast-forward'}; sem squash, sem rebase)` : ''
+      const arquivos = p?.arquivos.length
+        ? `\n  Arquivos que a branch muda (${p.arquivos.length}): ${p.arquivos.slice(0, LIMITE_ARQUIVOS_NO_GATE).map((f) => `\`${f}\``).join(', ')}${p.arquivos.length > LIMITE_ARQUIVOS_NO_GATE ? ` e mais ${p.arquivos.length - LIMITE_ARQUIVOS_NO_GATE}` : ''}`
+        : ''
+      return `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)${como}\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}${arquivos}`
+    })
     .join('\n')
   const n = plano.alvos.length
+  const haMergePelaPlataforma = plano.alvos.some((m) => m.pelaPlataforma)
+  // O que vem depois, para o Jean saber que haverá mais um cartão dele (o "Executar" do pull no ambiente de teste).
+  const depoisDoMerge = plano.alvos
+    .filter((m) => m.pelaPlataforma)
+    .map((m) => {
+      const amb = ambientesDeTesteDaBase(opts, m.base)
+      return amb.length ? `Depois do merge de ${m.nome}, peço o seu "Executar" para publicar no ${amb.map((x) => `\`${x}\``).join(' / ')} (\`git pull --ff-only\`) e confiro o commit lá.` : ''
+    })
+    .filter(Boolean)
+  const blocoDepois = depoisDoMerge.length ? `\n\n${depoisDoMerge.join('\n')}` : ''
   // Base da verdade (padrao-ia, 2026-10-19): `docs/` fora da `.IA` só entra com
   // aprovação de uma pessoa na tela — e o ok deste merge é essa aprovação. Por
   // isso o cartão lista esses documentos à parte, para não se perderem no meio
   // dos commits.
-  const verdade = plano.alvos.flatMap((m) => {
+  // O repositório de outra equipe (Ctrle) não tem as nossas duas bases: o que ele tem em `docs/` não é base da verdade nossa.
+  const verdade = plano.alvos.filter((m) => !m.pelaPlataforma).flatMap((m) => {
     const r = git(m.pasta, ['diff', '--name-only', `origin/${m.base}...${m.sha}`, '--', 'docs', ':(exclude)docs/.IA'])
     return r.ok ? r.saida.split('\n').filter(Boolean).map((c) => `${m.nome}/${c}`) : []
   })
@@ -4664,7 +4806,7 @@ async function mergeComOkDoJean(
   try {
     resposta = await opts.perguntar({
       tipo: 'gate-merge',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -4681,14 +4823,39 @@ async function mergeComOkDoJean(
   // Segunda barreira (barata): o hook de pre-push roda no `git push` do merge, e a imagem pode ter sumido enquanto o Jean lia o cartão.
   const faltaImagem = imagensQueFaltamParaOMerge(opts, atividades, plano.alvos)
   if (faltaImagem) return { ok: false, mensagem: `${faltaImagem} A atividade continua aberta.` }
-  const merge = fazerMerge(plano.alvos)
+  const merge = fazerMerge(plano.alvos, a.titulo)
   if (!merge.ok) return merge
   atividades.gravarMerges(merge.feitos)
-  const linhas = Object.entries(merge.feitos).map(([nome, m]) => `- ${nome}: \`${m.base}\` ← \`${m.sha.slice(0, 7)}\` (fast-forward)`)
+  const linhas = Object.entries(merge.feitos).map(([nome, m]) => {
+    const alvo = plano.alvos.find((x) => x.nome === nome)
+    const como = merge.modos[nome] === 'merge' ? `merge commit de \`${alvo?.branch}\`, feito pela plataforma; sem squash, sem rebase` : 'fast-forward'
+    return `- ${nome}: \`${m.base}\` ← \`${m.sha.slice(0, 7)}\` (${como})`
+  })
+  // O que falta depois do merge de um repositório de outra equipe: publicar no ambiente de teste da ficha (contrato da Arquiteta).
+  const faltaPublicar = plano.alvos
+    .filter((m) => m.pelaPlataforma)
+    .map((m) => {
+      const amb = ambientesDeTesteDaBase(opts, m.base)
+      const sha = merge.feitos[m.nome]?.sha.slice(0, 7) ?? '?'
+      return amb.length
+        ? `\n${m.nome}: falta publicar no ${amb.map((x) => `\`${x}\``).join(' / ')} — \`executar_no_ambiente\` com \`git pull --ff-only\` (cartão do Jean), e confira com \`consultar_ambiente\` que o \`git log -1\` de lá é \`${sha}\`; se a atividade mexeu em algo que aparece na tela, prove com \`testar_na_tela\`.`
+        : `\n${m.nome}: o merge entrou em \`${m.base}\`, mas a ficha da raiz não declara ambiente de teste com escrita e \`branchBase\` \`${m.base}\` — diga ao Jean; não tente outro caminho para publicar.`
+    })
   return {
     ok: true,
-    bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\nA publicação a partir da base (deploy) não é feita pela ponte — é do Jean.`,
+    bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\nA publicação a partir da base (deploy) não é feita pela ponte — é do Jean.${faltaPublicar.join('')}`,
     linha: `merge em ${Object.keys(merge.feitos).join(', ')}`
+  }
+}
+
+/** Os ambientes da ficha da raiz que têm `escrita` e cuja `branchBase` é esta base: onde o merge se publica para teste. */
+function ambientesDeTesteDaBase(opts: OpcoesArquiteta, base: string): string[] {
+  try {
+    return Object.entries(lerAmbientes(opts.projeto.pasta))
+      .filter(([, v]) => v.branchBase === base && v.escrita === true)
+      .map(([nome]) => nome)
+  } catch {
+    return []
   }
 }
 

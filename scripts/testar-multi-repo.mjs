@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
-import { execFileSync, execSync, spawn } from 'node:child_process'
+import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
@@ -1344,8 +1344,10 @@ try {
         }
       }
 
-      // (z3) 2026-10-22 (fase 1 da REIN): um repositório em que só se escreve numa pasta (o Ctrl-e, em api/v1) e
-      // cujo merge é do Jean, por PR. O consolidar recusa fora da pasta; o concluir publica a branch e não mergeia.
+      // (z3) 2026-10-22 (fase 1 da REIN): um repositório em que só se escreve numa pasta (o Ctrl-e, em api/v1). O consolidar
+      // recusa fora da pasta. O merge dele era do Jean (publicava a branch e parava); desde 2026-10-25 é da PLATAFORMA, com o
+      // ok do Jean no cartão de merge — ver (z3p) logo abaixo. Aqui fica a parte de escrita, e o mergeDoJean SEM pasta de
+      // escrita (o merge por PR) segue coberto em (b2).
       {
         const L = montar({}, AUTONOMO, (l) => l.map((r) => (r.nome === 'web' ? { ...r, escritaSoEm: ['api/v1'], mergeDoJean: true } : r)))
         try {
@@ -1365,13 +1367,205 @@ try {
           await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'a rota entrou, visto no git log do web', achados: 'nada' })
           const antes = naBase(L.lab, 'web')
           const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
-          const gate = L.perguntas.find((p) => p.tipo === 'gate-conclusao')
-          ok('merge do Jean: nenhum gate-merge; o ok é de conclusão, dizendo que o PR é dele', !L.perguntas.some((p) => p.tipo === 'gate-merge') && !!gate?.texto.includes('o merge é seu, por PR'), (gate?.texto ?? fim).slice(0, 400))
-          ok('merge do Jean: a base do remoto não mudou', naBase(L.lab, 'web') === antes)
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+          ok('repositório de outra equipe: o concluir abre o gate-merge (não é mais "o merge é seu, por PR")', !!gate && !L.perguntas.some((p) => p.tipo === 'gate-conclusao'), (gate?.texto ?? fim).slice(0, 400))
+          ok('repositório de outra equipe: com o ok, a base do remoto andou até a branch', naBase(L.lab, 'web') === L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web')) && naBase(L.lab, 'web') !== antes, fim.slice(0, 400))
           const publicada = execFileSync('git', ['--git-dir', join(L.lab, 'remotos', 'web.git'), 'branch', '--list', 'feat/clientes'], { stdio: 'pipe' }).toString().trim()
-          ok('merge do Jean: a branch da atividade está publicada para o PR', publicada.includes('feat/clientes'), publicada)
+          ok('repositório de outra equipe: a branch da atividade está publicada', publicada.includes('feat/clientes'), publicada)
         } finally {
           L.limpar()
+        }
+      }
+
+      // (z3p) 2026-10-25, decisão do Jean: o merge na base do Ctrle é feito pela PLATAFORMA, com o ok do Jean no cartão
+      // de merge, no mesmo caminho dos outros repositórios. O gancho da mikoshi-web segue barrando todo push na base — a
+      // plataforma o pula SÓ nesse push (`--no-verify`), depois do ok, e só se o gancho do clone é o da mikoshi-web.
+      // Cada gancho de teste tem GUARDA DE RECURSÃO (um teste antigo de gancho recursivo abriu 1.400 processos): ele
+      // nunca chama git e para sozinho depois de 20 execuções.
+      console.log('(z3p) merge pela plataforma no repositório de outra equipe (escritaSoEm + gancho da mikoshi-web)')
+      {
+        const AJUSTE = (l) => l.map((r) => (r.nome === 'web' ? { ...r, escritaSoEm: ['api/v1'], mergeDoJean: true } : r))
+        const remotoWeb = join('remotos', 'web.git')
+        const gitRemoto = (L, ...args) => execFileSync('git', ['--git-dir', join(L.lab, remotoWeb), ...args], { stdio: 'pipe' }).toString().trim()
+        const baseDoWeb = (L) => gitRemoto(L, 'rev-parse', 'refs/heads/homolog')
+        const logDoGancho = (L) => join(L.lab, 'gancho.log').replace(/\\/g, '/')
+        // Cada linha do log é a ref de um push que o gancho viu. `naBase` = os que miravam a homolog (o que a plataforma pula).
+        const refsDoGancho = (L) => (existsSync(logDoGancho(L)) ? readFileSync(logDoGancho(L), 'utf8').split('\n').filter(Boolean) : [])
+        const rodouOGancho = (L) => refsDoGancho(L).length
+        const naBaseNoGancho = (L) => refsDoGancho(L).filter((r) => r === 'refs/heads/homolog').length
+        /** O gancho que a mikoshi-web instala (servidor/protecao.ts), com o log e a guarda de recursão do teste. */
+        const GANCHO_DA_MIKOSHI_WEB = (L) =>
+          `#!/bin/sh\n# mikoshi-web: escrita só em algumas pastas\nLOG='${logDoGancho(L)}'\nif [ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 20 ]; then exit 1; fi\nwhile read local_ref local_sha remote_ref remote_sha; do\n  echo "$remote_ref" >> "$LOG"\n  case "$remote_ref" in\n    refs/heads/master|refs/heads/main|refs/heads/homolog) echo "O merge na base deste repositório é feito pela plataforma (Mikoshi) com o ok do Jean no cartão de merge ao concluir a atividade; agente nenhum empurra para cá." >&2; exit 1 ;;\n  esac\ndone\nexit 0\n`
+        const instalarGancho = (L, texto) => writeFileSync(join(L.proj, 'web', '.git', 'hooks', 'pre-push'), texto, { mode: 0o755 })
+        const ctrle = async (opcoes = {}) => {
+          const L = montar({}, AUTONOMO, AJUSTE)
+          instalarGancho(L, opcoes.gancho ? opcoes.gancho(L) : GANCHO_DA_MIKOSHI_WEB(L))
+          if (opcoes.teste05) {
+            const amb = join(L.proj, 'docs', '.IA', 'environment')
+            mkdirSync(amb, { recursive: true })
+            writeFileSync(join(amb, 'ambientes.json'), JSON.stringify({ teste05: { host: 'rein-c5', pasta: '/var/www/html/teste05', branchBase: 'homolog', escrita: true } }))
+          }
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Rota de clientes', objetivo: 'a rota de clientes chama o método', branch: 'feat/clientes' })
+          await L.chamar('definir_fases', { fases: [fase('no web', 'web')], ...PRONTO })
+          await L.chamar('aprovar_plano', APROVAR)
+          mkdirSync(join(L.proj, 'web', 'api', 'v1'), { recursive: true })
+          writeFileSync(join(L.proj, 'web', 'api', 'v1', 'clientes.php'), '<?php // rota da atividade\n')
+          await L.chamar('consolidar', { mensagem: 'feat: rota de clientes', arquivos: ['web/api/v1/clientes.php'] })
+          await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+          await L.chamar('observar_projeto', { objetivo: 'evidência', comandos: ['git log --oneline -1'], repositorio: 'web' })
+          await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'a rota entrou, visto no git log do web', achados: 'nada' })
+          return L
+        }
+        /** A "equipe do Ctrle" empurra um commit direto na base, por um clone à parte (o gancho é do clone da Mikoshi, não deste). */
+        const equipeEmpurra = (L, arquivo, conteudo) => {
+          const t = join(L.lab, 'equipe')
+          if (!existsSync(t)) L.g(['clone', '-q', join(L.lab, remotoWeb), t], L.lab)
+          else L.g(['pull', '-q', '--ff-only', 'origin', 'homolog'], t)
+          mkdirSync(join(t, ...arquivo.split('/').slice(0, -1)), { recursive: true })
+          writeFileSync(join(t, ...arquivo.split('/')), conteudo)
+          L.g(['add', '.'], t)
+          L.g(['commit', '-q', '-m', `equipe: ${arquivo}`], t)
+          L.g(['push', '-q', 'origin', 'HEAD:refs/heads/homolog'], t)
+          return L.g(['rev-parse', 'HEAD'], t)
+        }
+        const limpo = (L) => L.g(['status', '--porcelain'], join(L.proj, 'web')) === '' && !existsSync(join(L.proj, 'web', '.git', 'MERGE_HEAD'))
+        const noPaiDoRemoto = (L) => gitRemoto(L, 'rev-list', '--parents', '-n', '1', 'refs/heads/homolog').split(' ').slice(1)
+
+        // (a) a base não andou: fast-forward, sem squash; o gancho NÃO rodou (o push da plataforma o pulou) e o cartão mostra os arquivos
+        {
+          const L = await ctrle({ teste05: true })
+          try {
+            const antes = baseDoWeb(L)
+            const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
+            const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+            const sha = L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web'))
+            ok('merge pela plataforma (ff): o gate-merge lista o web com o commit', JSON.stringify(gate?.repositorios?.map((r) => r.nome)) === '["web"]' && gate?.repositorios?.[0]?.commits?.length === 1, JSON.stringify(gate?.repositorios))
+            ok('merge pela plataforma (ff): o cartão diz que o merge é da plataforma e lista os arquivos', !!gate?.texto.includes('merge feito pela plataforma') && !!gate?.texto.includes('Arquivos que a branch muda (1): `api/v1/clientes.php`'), gate?.texto.slice(0, 700))
+            ok('merge pela plataforma (ff): o cartão não fala em base da verdade (o Ctrle não tem as nossas duas bases)', !gate?.texto.includes('Base da verdade'))
+            ok('merge pela plataforma (ff): o cartão anuncia o "Executar" do pull no teste05', !!gate?.texto.includes('peço o seu "Executar" para publicar no `teste05`') && !!gate?.texto.includes('git pull --ff-only'), gate?.texto.slice(0, 900))
+            ok('merge pela plataforma (ff): a homolog do remoto é a ponta da branch (fast-forward, sem commit de merge)', baseDoWeb(L) === sha && baseDoWeb(L) !== antes && noPaiDoRemoto(L).length === 1, fim.slice(0, 500))
+            ok('merge pela plataforma (ff): o gancho viu só a publicação da branch; o push na base da plataforma o pulou', naBaseNoGancho(L) === 0 && refsDoGancho(L).includes('refs/heads/feat/clientes'), JSON.stringify(refsDoGancho(L)))
+            ok('merge pela plataforma (ff): a resposta manda publicar no teste05 e conferir o commit', fim.includes(`web: falta publicar no \`teste05\``) && fim.includes('git pull --ff-only') && fim.includes(`\`${sha.slice(0, 7)}\``) && fim.includes('testar_na_tela'), fim.slice(-900))
+            ok('merge pela plataforma (ff): o clone voltou à homolog, limpo, já na ponta do merge', L.branch('web') === 'homolog' && limpo(L) && L.g(['rev-parse', 'HEAD'], join(L.proj, 'web')) === sha)
+            ok('merge pela plataforma (ff): a atividade foi concluída', existsSync(join(L.lab, 'backlog')), fim.slice(0, 400))
+            const arquivada = JSON.parse(readFileSync(join(L.lab, 'backlog', readdirSync(join(L.lab, 'backlog'))[0], 'atividade.json'), 'utf8'))
+            ok('merge pela plataforma (ff): o atividade.json guarda o commit do merge', arquivada.merges?.web?.sha === sha && arquivada.merges?.web?.base === 'homolog', JSON.stringify(arquivada.merges))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (b) a base andou (a equipe empurrou outro arquivo): merge commit de verdade, com a branch como segundo pai, sem squash
+        {
+          const L = await ctrle()
+          try {
+            const doutros = equipeEmpurra(L, 'outra-equipe.txt', 'mudança da equipe do Ctrle\n')
+            const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
+            const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+            const sha = L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web'))
+            const pais = noPaiDoRemoto(L)
+            ok('merge pela plataforma (base andou): o cartão diz merge commit e quantos commits a base tem a mais', !!gate?.texto.includes('merge commit: a base tem 1 commit(s) que a branch não tem'), gate?.texto.slice(0, 600))
+            ok('merge pela plataforma (base andou): a homolog é um merge de dois pais — a base da equipe e a branch', pais.length === 2 && pais[0] === doutros && pais[1] === sha, JSON.stringify({ pais, doutros, sha }))
+            ok('merge pela plataforma (base andou): tem o trabalho dos dois lados e o commit da atividade segue no histórico (sem squash)', gitRemoto(L, 'cat-file', '-e', 'refs/heads/homolog:outra-equipe.txt') === '' && gitRemoto(L, 'cat-file', '-e', 'refs/heads/homolog:api/v1/clientes.php') === '' && gitRemoto(L, 'log', '--format=%s', '-n', '5', 'refs/heads/homolog').includes('feat: rota de clientes'))
+            ok('merge pela plataforma (base andou): a mensagem do merge diz de onde veio', gitRemoto(L, 'log', '-1', '--format=%B', 'refs/heads/homolog').includes("Merge branch 'feat/clientes' into homolog"))
+            ok('merge pela plataforma (base andou): a resposta diz merge commit e o push na base pulou o gancho', fim.includes('merge commit de `feat/clientes`, feito pela plataforma') && naBaseNoGancho(L) === 0, fim.slice(0, 700))
+            ok('merge pela plataforma (base andou): o clone voltou à homolog, limpo, na ponta do merge', L.branch('web') === 'homolog' && limpo(L) && L.g(['rev-parse', 'HEAD'], join(L.proj, 'web')) === baseDoWeb(L))
+            ok('merge pela plataforma (sem ambiente de teste na ficha): a resposta manda falar com o Jean, sem outro caminho', fim.includes('não declara ambiente de teste') && fim.includes('não tente outro caminho'), fim.slice(-700))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (c) conflito achado ANTES do cartão: recusa com os arquivos, nada empurrado, clone intocado
+        {
+          const L = await ctrle()
+          try {
+            const doutros = equipeEmpurra(L, 'api/v1/clientes.php', '<?php // a equipe fez a mesma rota, diferente\n')
+            const ramoAntes = L.branch('web')
+            const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
+            ok('conflito (antes do cartão): recusa dizendo o arquivo em conflito', fim.includes('CONFLITO em api/v1/clientes.php'), fim.slice(0, 500))
+            ok('conflito (antes do cartão): o Jean nem é perguntado e a base do remoto é a da equipe', !L.perguntas.some((p) => p.tipo === 'gate-merge') && baseDoWeb(L) === doutros)
+            ok('conflito (antes do cartão): o clone está limpo, na mesma branch, sem merge pela metade', limpo(L) && L.branch('web') === ramoAntes && ramoAntes === 'feat/clientes')
+            ok('conflito (antes do cartão): nenhum push na base foi tentado e a atividade segue aberta', naBaseNoGancho(L) === 0 && L.atividade().estado === 'executando' && !existsSync(join(L.lab, 'backlog')))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (d) conflito que aparece DEPOIS do ok (a equipe empurra enquanto o Jean lê o cartão): merge recusado, clone limpo
+        {
+          const L = await ctrle()
+          try {
+            let doutros = ''
+            L.R.responder = (p) => {
+              if (p.tipo === 'gate-merge') doutros = equipeEmpurra(L, 'api/v1/clientes.php', '<?php // a equipe chegou antes\n')
+              return { texto: 'pode mergear', aprovado: true }
+            }
+            const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
+            ok('conflito (depois do ok): o merge é recusado com o arquivo em conflito', fim.includes('CONFLITO em api/v1/clientes.php') && fim.includes('Nada foi empurrado'), fim.slice(0, 600))
+            ok('conflito (depois do ok): a base do remoto é só a da equipe (nada nosso entrou) e nenhum push na base foi tentado', baseDoWeb(L) === doutros && naBaseNoGancho(L) === 0)
+            ok('conflito (depois do ok): o clone está limpo, na branch da atividade, e a atividade segue aberta', limpo(L) && L.branch('web') === 'feat/clientes' && L.atividade().estado === 'executando')
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (e) sem ok: nada empurrado. E o gancho continua recusando um push comum para a base (com e sem variável de ambiente)
+        {
+          const L = await ctrle()
+          try {
+            const antes = baseDoWeb(L)
+            L.R.responder = (p) => (p.tipo === 'gate-merge' ? { texto: 'não, espere', aprovado: false } : { texto: 'pode ir', aprovado: true })
+            const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
+            ok('sem ok: o Jean recusou, nada foi empurrado e a atividade segue aberta', fim.includes('NÃO autorizou o merge') && baseDoWeb(L) === antes && L.atividade().estado === 'executando', fim.slice(0, 300))
+            ok('sem ok: a plataforma nem tentou o push na base', naBaseNoGancho(L) === 0)
+            const web = join(L.proj, 'web')
+            const comum = spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/homolog'], { cwd: web, encoding: 'utf8' })
+            ok('gancho: um push comum para a base é recusado, com a mensagem nova', comum.status !== 0 && comum.stderr.includes('feito pela plataforma (Mikoshi)') && comum.stderr.includes('agente nenhum empurra'), comum.stderr)
+            const comVariavel = spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/homolog'], { cwd: web, encoding: 'utf8', env: { ...process.env, MIKOSHI_MERGE: '1', MIKOSHI_PLATAFORMA: '1', SKIP_HOOKS: '1' } })
+            ok('gancho: variável de ambiente nenhuma abre o gancho', comVariavel.status !== 0 && baseDoWeb(L) === antes, comVariavel.stderr)
+            const branch = spawnSync('git', ['push', '-q', 'origin', 'feat/clientes'], { cwd: web, encoding: 'utf8' })
+            ok('gancho: a branch da atividade continua passando', branch.status === 0, branch.stderr)
+            ok('gancho: viu as duas tentativas na base e não passou de 20 execuções (a guarda de recursão do teste)', naBaseNoGancho(L) === 2 && rodouOGancho(L) <= 20, JSON.stringify(refsDoGancho(L)))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (f) gancho que NÃO é o da mikoshi-web (do time): a plataforma não usa --no-verify, o gancho roda e barra — nada empurrado
+        {
+          const L = await ctrle({ gancho: (X) => `#!/bin/sh\nLOG='${logDoGancho(X)}'\nif [ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 20 ]; then exit 1; fi\nwhile read local_ref local_sha remote_ref remote_sha; do\n  echo "$remote_ref" >> "$LOG"\n  case "$remote_ref" in refs/heads/homolog) echo "gancho do time barrou" >&2; exit 1 ;; esac\ndone\nexit 0\n` })
+          try {
+            const antes = baseDoWeb(L)
+            const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
+            ok('gancho de outra origem: o push rodou o gancho (sem --no-verify), que barrou, e nada foi empurrado', naBaseNoGancho(L) === 1 && baseDoWeb(L) === antes && fim.includes('o merge de web em `homolog` falhou') && fim.includes('gancho do time barrou'), `${fim.slice(0, 500)} / ${JSON.stringify(refsDoGancho(L))}`)
+            ok('gancho de outra origem: a atividade segue aberta e o clone limpo', L.atividade().estado === 'executando' && limpo(L))
+          } finally {
+            L.limpar()
+          }
+        }
+
+        // (g) o bloco do prompt e o simular_guarda: o texto novo e a base do Ctrle recusada a uma sessão de OUTRO repositório
+        {
+          const L = montar({}, AUTONOMO, (l) => l.map((r) => (r.nome === 'web' ? { ...r, branchBase: '6.6.0.1', escritaSoEm: ['api/v1'], mergeDoJean: true } : r)))
+          try {
+            const bloco = blocoRepositorios({ pasta: L.proj, repositorios: [{ nome: 'web', pasta: join(L.proj, 'web'), branchBase: '6.6.0.1', escritaSoEm: ['api/v1'], mergeDoJean: true }, { nome: 'api', pasta: join(L.proj, 'api'), branchBase: 'homolog' }] })
+            ok('prompt: o repositório de outra equipe diz que o merge é da plataforma, com o ok do Jean', bloco.includes('o merge na base é feito pela plataforma, com o ok do Jean no cartão de merge') && !bloco.includes('o merge é do Jean, por PR'), bloco)
+            const blocoPr = blocoRepositorios({ pasta: L.proj, repositorios: [{ nome: 'web', pasta: join(L.proj, 'web'), branchBase: 'homolog', mergeDoJean: true }, { nome: 'api', pasta: join(L.proj, 'api'), branchBase: 'homolog' }] })
+            ok('prompt: mergeDoJean sem pasta de escrita segue "o merge é do Jean, por PR"', blocoPr.includes('o merge é do Jean, por PR') && !blocoPr.includes('feito pela plataforma'), blocoPr)
+            const web = join(L.proj, 'web').replace(/\\/g, '/')
+            const sim = async (comando, repositorio) => L.chamar('simular_guarda', { papel: 'executor', comando, repositorio })
+            const daApi = await sim(`cd ${web}/api/v1 && git push origin 6.6.0.1`, 'api')
+            ok('envelope: uma sessão da api não empurra para a 6.6.0.1 do outro repositório (cd + push)', daApi.includes('**estacionar**') && daApi.includes('publica em "6.6.0.1"'), daApi.slice(0, 500))
+            const refspec = await sim(`cd ${web}/api/v1 && git push origin HEAD:refs/heads/6.6.0.1`, 'api')
+            ok('envelope: nem pelo refspec por extenso (refs/heads/)', refspec.includes('**estacionar**') && refspec.includes('publica em "6.6.0.1"'), refspec.slice(0, 500))
+            const forcado = await sim('git push origin +feat/guarda', 'api')
+            ok('envelope: refspec com + é push forçado e estaciona', forcado.includes('**estacionar**') && forcado.includes('refspec forçado'), forcado.slice(0, 500))
+            const branchOk = await sim('git push origin feat/guarda', 'api')
+            ok('envelope: a branch da atividade segue passando', branchOk.includes('**liberar**'), branchOk.slice(0, 400))
+          } finally {
+            L.limpar()
+          }
         }
       }
 

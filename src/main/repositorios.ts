@@ -107,13 +107,27 @@ export function ehMultiRepo(projeto: { repositorios?: RepositorioDoProjeto[] } |
   return (projeto?.repositorios?.length ?? 0) >= 2
 }
 
+/**
+ * Decisão do Jean (2026-10-25): o merge na base do Ctrle (repositório de outra equipe, em que só se escreve em `api/v1`)
+ * passa a ser feito PELA PLATAFORMA, com o ok dele no cartão de merge — antes era à mão, na VPS. O sinal é a ficha que já
+ * existe, sem campo novo: `mergeDoJean` (a base travada no git pelo gancho da mikoshi-web) junto de `escritaSoEm` (repositório
+ * de outra equipe). `mergeDoJean` sem `escritaSoEm` segue como sempre: o merge é do Jean, por PR, e a atividade só publica a branch.
+ */
+export function mergePelaPlataforma(r: Pick<RepositorioDoProjeto, 'mergeDoJean' | 'escritaSoEm' | 'somenteLeitura'>): boolean {
+  return r.mergeDoJean === true && !r.somenteLeitura && (r.escritaSoEm?.length ?? 0) > 0
+}
+
 const descrever = (r: RepositorioDoProjeto): string =>
   [
     `\`${r.nome}\` — \`${r.pasta}\``,
     r.somenteLeitura ? '**só leitura** (referência: nada de escrita, commit, push, branch ou PR)' : `base \`${r.branchBase ?? '?'}\``,
     r.protegidos?.length ? `**não leia, não abra e não cite**: ${r.protegidos.map((p) => `\`${p}\``).join(', ')}` : '',
     r.escritaSoEm?.length ? `**escrita só em** ${r.escritaSoEm.map((p) => `\`${p}/\``).join(', ')} (o resto do repositório é só leitura)` : '',
-    r.mergeDoJean ? '**o merge é do Jean, por PR**: a atividade publica a branch e para aí' : ''
+    mergePelaPlataforma(r)
+      ? '**o merge na base é feito pela plataforma, com o ok do Jean no cartão de merge ao concluir**: a atividade publica a branch; agente nenhum empurra para a base'
+      : r.mergeDoJean
+        ? '**o merge é do Jean, por PR**: a atividade publica a branch e para aí'
+        : ''
   ]
     .filter(Boolean)
     .join(' · ')
