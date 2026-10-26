@@ -254,7 +254,10 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     protegerIA = Array.isArray(msg.protegerIA) ? msg.protegerIA.filter((x) => typeof x === 'string') : null
     raizesExtras = Array.isArray(msg.raizesExtras) ? msg.raizesExtras.filter((x) => typeof x === 'string') : null
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
-    adrsExistentes = Array.isArray(msg.adrsExistentes) ? adrsQueJaEstavamNoGit(msg.adrsExistentes.filter((x) => typeof x === 'string')) : null
+    // A base de cada pasta com ADRs (2026-10-26): quando a Arquiteta manda o mapa, ele é a única fonte — num projeto com vários
+    // repositórios a base é de cada um, e a de `branchBaseArg` é só a do repositório da fase.
+    const basesDasAdrs = msg.basesDasAdrs && typeof msg.basesDasAdrs === 'object' ? Object.fromEntries(Object.entries(msg.basesDasAdrs).filter(([, b]) => typeof b === 'string' && b)) : null
+    adrsExistentes = Array.isArray(msg.adrsExistentes) ? adrsQueJaEstavamNoGit(msg.adrsExistentes.filter((x) => typeof x === 'string'), basesDasAdrs) : null
     // Provas de teste e contêineres (ver `provas` abaixo): só chega quando a Arquiteta sabe a pasta da atividade.
     const p = msg.provas && typeof msg.provas === 'object' ? msg.provas : null
     provas =
@@ -375,14 +378,22 @@ let raizesExtras = null
 let adrsExistentes = null
 
 /**
- * "ADR que já existe" é a que já estava no repositório — no commit atual
- * (`HEAD`), não a que uma fase anterior DESTA atividade acabou de escrever. A
- * lista da Arquiteta lê a pasta, e na fase 3a da migração das duas bases
- * (2026-10-20) as 13 ADRs novas, ainda não commitadas, ficaram trancadas para a
- * fase de correção do review final. Fora de git (a raiz do projeto), a lista
- * fica como veio.
+ * "ADR que já existe" é a que já está na BASE do repositório no remoto (`origin/<base>`), não a que uma fase anterior desta
+ * atividade acabou de escrever. A lista da Arquiteta lê a pasta, e na fase 3a da migração das duas bases (2026-10-20) as 13 ADRs
+ * novas, ainda não commitadas, ficaram trancadas para a fase de correção do review final.
+ *
+ * Caso real (REIN, 26/10): uma atividade de documentação escreveu a ADR `2026-10-24-busca-leve-de-cliente.md` (`Status: aceita`)
+ * na branch dela; o review achou erros e o Jean recusou o merge. A atividade nova, aberta com `partir_de` nessa branch, tinha a
+ * ADR no HEAD — e a regra "existe no HEAD" a tratava como aceita e imutável, embora ela nunca tivesse chegado à base. Só quem
+ * já entrou na base é decisão aceita; o que só existe na branch da atividade (ou numa branch de que ela parte) ainda é rascunho
+ * dela e se corrige antes do merge. A ref é a do clone: a Mikoshi faz `git fetch origin <base>` ao criar a branch, mas uma base
+ * que avançou depois só aparece aqui no próximo fetch.
+ *
+ * A base vem de `basesPorPasta` (pasta do repositório -> base, montada pela Arquiteta com a base de CADA repositório) e, sem o
+ * mapa, de `branchBaseArg`. Sem base conhecida, ou sem a ref `origin/<base>` no clone, vale o HEAD de antes. Fora de git (a raiz
+ * do projeto), a lista fica como veio.
  */
-function adrsQueJaEstavamNoGit(lista) {
+function adrsQueJaEstavamNoGit(lista, basesPorPasta = null) {
   const topos = new Map()
   const topoDe = (dir) => {
     if (!topos.has(dir)) {
@@ -394,11 +405,32 @@ function adrsQueJaEstavamNoGit(lista) {
     }
     return topos.get(dir)
   }
+  const chave = (p) => {
+    const n = resolve(p).replace(/\\/g, '/').replace(/\/+$/, '')
+    return process.platform === 'win32' ? n.toLowerCase() : n
+  }
+  const porPasta = basesPorPasta ? new Map(Object.entries(basesPorPasta).map(([p, b]) => [chave(p), b])) : null
+  const baseDe = (topo) => (porPasta ? porPasta.get(chave(topo)) : branchBaseArg) || null
+  const refs = new Map()
+  const refDaBase = (topo, base) => {
+    const k = `${topo} ${base}`
+    if (!refs.has(k)) {
+      try {
+        execFileSync('git', ['-C', topo, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}^{commit}`], { stdio: 'ignore' })
+        refs.set(k, `origin/${base}`)
+      } catch {
+        refs.set(k, null)
+      }
+    }
+    return refs.get(k)
+  }
   return lista.filter((caminho) => {
     const topo = existsSync(dirname(caminho)) ? topoDe(dirname(caminho)) : null
     if (!topo) return true
+    const base = baseDe(topo)
+    const ref = (base && refDaBase(topo, base)) || 'HEAD'
     try {
-      execFileSync('git', ['-C', topo, 'cat-file', '-e', `HEAD:${relative(topo, caminho).split(sep).join('/')}`], { stdio: 'ignore' })
+      execFileSync('git', ['-C', topo, 'cat-file', '-e', `${ref}:${relative(topo, caminho).split(sep).join('/')}`], { stdio: 'ignore' })
       return true
     } catch {
       return false

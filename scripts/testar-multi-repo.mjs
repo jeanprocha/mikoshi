@@ -730,6 +730,10 @@ try {
         ok('fase de documentação: o executor recebe as ADRs que já existem', (e2?.json?.adrsExistentes ?? []).includes(adrWeb), JSON.stringify(e2?.json?.adrsExistentes))
         ok('fase de documentação: documento sem nome de ADR em decisoes/ fica fora da lista', !(e2?.json?.adrsExistentes ?? []).includes(docLongo), JSON.stringify(e2?.json?.adrsExistentes))
         ok('fase comum: o executor não recebe a lista de ADRs (a .IA toda já está travada)', e1?.json && e1.json.adrsExistentes === undefined)
+        // 26/10: a ponte decide que ADR "já existe" pela base de CADA repositório (origin/<base>), então o mapa pasta -> base vai junto.
+        const bases = e2?.json?.basesDasAdrs ?? {}
+        ok('fase de documentação: o executor recebe a base de cada repositório (pasta -> base) para separar a ADR da base da da branch', bases[join(L.proj, 'api')] === 'homolog' && bases[join(L.proj, 'web')] === 'homolog', JSON.stringify(bases))
+        ok('fase comum: o executor não recebe o mapa de bases das ADRs', e1?.json && e1.json.basesDasAdrs === undefined)
         const p1 = e1?.json?.protegerIA ?? []
         ok('fase comum: o executor recebe a .IA protegida, do projeto e de cada repositório', p1.includes(join(L.proj, 'docs', '.IA')) && p1.includes(join(L.proj, 'api', 'docs', '.IA')) && p1.includes(join(L.proj, 'web', 'CLAUDE.md')), JSON.stringify(p1))
         ok('fase de documentação: o executor chega sem a trava da .IA', e2?.json && e2.json.protegerIA === undefined, JSON.stringify(e2?.json && Object.keys(e2.json)))

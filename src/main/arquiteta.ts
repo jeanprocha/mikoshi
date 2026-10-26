@@ -1191,6 +1191,8 @@ function rodarExecutor(
     revisorFundo?: boolean
     /** Fase de documentação: a `.IA` fica liberada (docs/PLANO-IA-ENXUTA.md). */
     liberarIA?: boolean
+    /** Com `liberarIA`: pasta -> base de cada repositório (e do projeto), para a ponte saber que ADR já está na base (`basesDasAdrs`). */
+    basesDasAdrs?: Record<string, string>
     /**
      * O observador do `observar_projeto` (2026-10-19): os eventos dele vão ao
      * JSONL etiquetados, e o fim dele NÃO vira `fase-fim` — sem fase, seria
@@ -1402,7 +1404,8 @@ function rodarExecutor(
         // docs/PLANO-IA-ENXUTA.md: a .IA é base de conhecimento — fase comum não escreve nela.
         ...(!somenteLeitura && !extra.liberarIA ? { protegerIA: caminhosDaIA(opts) } : {}),
         // Na fase de documentação, as ADRs que já existem: aceita não se edita, só se supera.
-        ...(extra.liberarIA ? { adrsExistentes: adrsExistentes(opts) } : {})
+        // 2026-10-26: e a base de cada pasta, que decide quais dessas ADRs já estão na base e quais são só da branch (ponte-trabalho.mjs).
+        ...(extra.liberarIA ? { adrsExistentes: adrsExistentes(opts), ...(extra.basesDasAdrs ? { basesDasAdrs: extra.basesDasAdrs } : {}) } : {})
       })}\n`
     )
 
@@ -3966,11 +3969,33 @@ const PAPEIS_DA_GUARDA = ['executor', 'documentacao', 'revisor', 'observador'] a
 type PapelDaGuarda = (typeof PAPEIS_DA_GUARDA)[number]
 
 /**
- * "ADR que já existe" é a que já está no HEAD, não a que uma fase anterior desta atividade acabou de escrever. É a mesma
- * lista que `ponte/ponte-trabalho.mjs` (`adrsQueJaEstavamNoGit`) entrega ao envelope da fase de documentação: copiada
- * aqui porque aquele arquivo roda como processo e não se importa. Fora de git, a lista fica como veio.
+ * A base de cada pasta com ADRs — a do projeto (ambiente da atividade) e a de cada repositório (`baseDoRepositorio`): o mapa
+ * que a ponte recebe como `basesDasAdrs` e que `adrsQueJaEstavamNoGit` usa. Num projeto com vários repositórios a base é de
+ * cada um; uma pasta sem base declarada fica de fora (e cai no HEAD).
  */
-function adrsQueJaEstavamNoGit(lista: string[]): string[] {
+function basesDasAdrs(opts: OpcoesArquiteta, a: Atividade | null | undefined): Record<string, string> {
+  const mapa: Record<string, string> = {}
+  const doProjeto = a ? branchBaseDaAtividade(opts, a) : undefined
+  if (doProjeto) mapa[opts.projeto.pasta] = doProjeto
+  for (const r of opts.projeto.repositorios ?? []) {
+    const b = a ? baseDoRepositorio(a, r) : r.branchBase
+    if (b) mapa[r.pasta] = b
+  }
+  return mapa
+}
+
+/**
+ * "ADR que já existe" é a que já está na BASE do repositório no remoto (`origin/<base>`), não a que está só no HEAD da branch da
+ * atividade. É a mesma lista que `ponte/ponte-trabalho.mjs` (`adrsQueJaEstavamNoGit`) entrega ao envelope da fase de
+ * documentação: copiada aqui porque aquele arquivo roda como processo e não se importa — quem muda uma muda a outra.
+ *
+ * Caso real (REIN, 26/10): a ADR `2026-10-24-busca-leve-de-cliente.md` (`Status: aceita`) foi escrita numa branch de atividade,
+ * o review achou erros e o Jean recusou o merge; a atividade nova, aberta com `partir_de` nessa branch, tinha a ADR no HEAD e a
+ * guarda a tratava como aceita e imutável, embora nunca tivesse chegado à base. A base de cada pasta vem de `basesPorPasta`
+ * (ver `basesDasAdrs`); sem base conhecida, ou sem a ref `origin/<base>` no clone, vale o HEAD de antes. Fora de git, a lista
+ * fica como veio.
+ */
+function adrsQueJaEstavamNoGit(lista: string[], basesPorPasta: Record<string, string> = {}): string[] {
   const topos = new Map<string, string | null>()
   const topoDe = (dir: string): string | null => {
     if (!topos.has(dir)) {
@@ -3982,11 +4007,31 @@ function adrsQueJaEstavamNoGit(lista: string[]): string[] {
     }
     return topos.get(dir) ?? null
   }
+  const chave = (p: string): string => {
+    const n = resolve(p).replace(/\\/g, '/').replace(/\/+$/, '')
+    return process.platform === 'win32' ? n.toLowerCase() : n
+  }
+  const porPasta = new Map(Object.entries(basesPorPasta).map(([p, b]) => [chave(p), b]))
+  const refs = new Map<string, string | null>()
+  const refDaBase = (topo: string, base: string): string | null => {
+    const k = `${topo} ${base}`
+    if (!refs.has(k)) {
+      try {
+        execFileSync('git', ['-C', topo, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}^{commit}`], { stdio: 'ignore' })
+        refs.set(k, `origin/${base}`)
+      } catch {
+        refs.set(k, null)
+      }
+    }
+    return refs.get(k) ?? null
+  }
   return lista.filter((caminho) => {
     const topo = existsSync(dirname(caminho)) ? topoDe(dirname(caminho)) : null
     if (!topo) return true
+    const base = porPasta.get(chave(topo))
+    const ref = (base && refDaBase(topo, base)) || 'HEAD'
     try {
-      execFileSync('git', ['-C', topo, 'cat-file', '-e', `HEAD:${relative(topo, caminho).split(sep).join('/')}`], { stdio: 'ignore' })
+      execFileSync('git', ['-C', topo, 'cat-file', '-e', `${ref}:${relative(topo, caminho).split(sep).join('/')}`], { stdio: 'ignore' })
       return true
     } catch {
       return false
@@ -4024,7 +4069,7 @@ function contextoDoEnvelopeParaOPapel(
   const branchAtual = branchAtualLida?.ok ? branchAtualLida.saida.trim() : undefined
   const branchBase = papel === 'observador' ? undefined : papel === 'revisor' ? (repo && a ? baseDoRepositorio(a, repo) : undefined) : repo ? (a ? baseDoRepositorio(a, repo) : repo.branchBase) : a ? branchBaseDaAtividade(opts, a) : undefined
   const protegerIA = !somenteLeitura && papel !== 'documentacao' ? caminhosDaIA(opts) : []
-  const adrs = papel === 'documentacao' ? adrsQueJaEstavamNoGit(adrsExistentes(opts)) : []
+  const adrs = papel === 'documentacao' ? adrsQueJaEstavamNoGit(adrsExistentes(opts), basesDasAdrs(opts, a)) : []
   const raizesExtras = papel === 'observador' ? [join(opts.home, 'atividades'), join(opts.home, 'backlog')] : []
   const ctx: Parameters<typeof decidir>[2] = {
     raiz: opts.home,
@@ -4042,7 +4087,7 @@ function contextoDoEnvelopeParaOPapel(
     `raiz do envelope: ${opts.home}`,
     `pasta de trabalho da sessão: ${cwd}`,
     `sessão ${somenteLeitura ? 'SÓ LEITURA' : 'que escreve'}${repo?.somenteLeitura ? ' (o repositório é só leitura)' : ''}`,
-    `${protegerIA.length ? 'a .IA e o CLAUDE.md estão protegidos' : papel === 'documentacao' ? 'a .IA está liberada (fase de documentação)' : 'a .IA não entra na proteção'}${adrs.length ? `; ${adrs.length} ADR(s) existente(s) no HEAD, que não se editam` : ''}`,
+    `${protegerIA.length ? 'a .IA e o CLAUDE.md estão protegidos' : papel === 'documentacao' ? 'a .IA está liberada (fase de documentação)' : 'a .IA não entra na proteção'}${adrs.length ? `; ${adrs.length} ADR(s) existente(s) na base, que não se editam` : ''}`,
     `comandos de teste aceitos: ${comandosDeTeste.length ? comandosDeTeste.join(' · ') : 'nenhum declarado'}`,
     `branch atual: ${branchAtual ?? (temPushOuMerge ? 'não consegui ler' : 'não lida (o comando não é push/merge)')}; base protegida: ${branchBase ?? 'nenhuma declarada'}`
   ]
@@ -6666,7 +6711,7 @@ export function criarFerramentasArquiteta(
               {
                 fase: numero,
                 ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}),
-                ...(check.fase.documentacao ? { liberarIA: true } : {}),
+                ...(check.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, check.atividade) } : {}),
                 // 2026-10-25: a ponte guarda a saída do teste/verificação declarado em `provas/` e limpa os contêineres dele ao fim.
                 provas: provasDaSessao({
                   pastaDaAtividade: check.atividade.pasta,
@@ -6863,7 +6908,7 @@ export function criarFerramentasArquiteta(
                 resolvidos[i].modelo,
                 null,
                 false,
-                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true } : {}) },
+                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}) },
                 branchBase
               )
             )

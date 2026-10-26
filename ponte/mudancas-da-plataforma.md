@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-26 08:11
+ADR "que já existe" (imutável na fase de documentação) é a que está em `origin/<base>` do repositório dela, não a que só está no HEAD da branch. Uma ADR `Status: aceita` escrita numa atividade ainda não mergeada, e retomada por `partir_de`, agora se corrige antes do merge. Sem base conhecida ou sem a ref no clone, vale o HEAD de antes.
+
 ## 2026-10-26 02:33
 `curl` de leitura aceita `--max-time`/`-m`, `--connect-timeout`, `-i` e `-L`; `-k`, `-H`, `-O` e `-o <arquivo>` seguem fora. Dá para conferir que o `.env` NÃO está exposto: `curl -s -o /dev/null -w '%{http_code}' <url>/.env` passa (só `-o /dev/null` e `-w` com `%{http_code}`/`%{size_download}`); `curl -s <url>/.env`, com corpo ou cabeçalho, continua recusado.
 

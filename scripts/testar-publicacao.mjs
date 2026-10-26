@@ -20,13 +20,14 @@
  *  6. `reabrir_fase`: estado, motivo, tentativa, histórico; invalida o review final e segura o `concluir_atividade`.
  *  7. `corrigir_commit`, em repositórios git reais: troca só a mensagem (mesma árvore) e recusa nos casos perigosos.
  *  8. `simular_guarda` bate com o envelope (`decidir`) nos casos conhecidos e não executa nada.
+ *  8c. ADR "que já existe" é a que está na base do remoto (`origin/<base>`), não a que só está na branch da atividade — na `simular_guarda` e na função da ponte.
  *  9. As descrições e a metodologia apontam para o caminho certo.
  */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
 
@@ -793,6 +794,95 @@ try {
     await par('executor escrevendo no repositório que commita', { papel: 'executor', repositorio: 'api', caminho: join(L.proj, 'api', 'src.txt') }, 'Write', { file_path: join(L.proj, 'api', 'src.txt') }, { raiz: L.home, somenteLeitura: false, comandosDeTeste: [], branchBase: 'homolog', ...regras, protegerIA: IA, cwd: join(L.proj, 'api') }, 'liberar-com-copia')
     const semRepo = await L.chamarCru('simular_guarda', { papel: 'executor', comando: 'ls', repositorio: 'fantasma' })
     ok('repositório que não existe: recusa com a lista', semRepo.erro && semRepo.texto.includes('api, ref'), semRepo.texto)
+  }
+
+  // ============================================================================================ 8c
+  console.log('\n8c) ADR "que já existe" é a que está na BASE do remoto, não a que só está na branch da atividade (REIN, 26/10)')
+  {
+    // O caso real: a ADR `Status: aceita` foi escrita numa branch de atividade; o review achou erros, o Jean recusou o merge, e a
+    // atividade nova (`partir_de` nessa branch) precisa corrigi-la antes de ela chegar à base. No HEAD ela existe; na base, não.
+    const ADR_REL = 'docs/decisoes/2026-10-24-busca-leve-de-cliente.md'
+    const ADR_TXT = '# Busca leve de cliente\n\nStatus: aceita\n\n## Contexto\n\nUsamos a busca A.\n'
+    // `naBase`: a ADR já está em origin/homolog; senão, só num commit da branch da atividade. `comRemoto: false`: clone sem `origin`.
+    const montarRepo = (dir, { naBase = false, comRemoto = true, base = 'homolog' } = {}) => {
+      mkdirSync(join(dir, 'docs', 'decisoes'), { recursive: true })
+      git(dir, 'init', '-q', '-b', base)
+      writeFileSync(join(dir, '.gitignore'), 'docs/.IA/environment/\n')
+      writeFileSync(join(dir, 'a.txt'), 'um\n')
+      if (naBase) writeFileSync(join(dir, ADR_REL), ADR_TXT)
+      git(dir, 'add', '.')
+      git(dir, 'commit', '-q', '-m', 'base')
+      if (comRemoto) {
+        const remoto = `${dir}-remoto.git`
+        mkdirSync(remoto, { recursive: true })
+        git(remoto, 'init', '-q', '--bare')
+        git(dir, 'remote', 'add', 'origin', remoto)
+        git(dir, 'push', '-q', 'origin', base)
+      }
+      git(dir, 'checkout', '-q', '-b', 'feat/doc')
+      if (!naBase) {
+        writeFileSync(join(dir, ADR_REL), ADR_TXT)
+        git(dir, 'add', '.')
+        git(dir, 'commit', '-q', '-m', 'a ADR da atividade')
+      }
+      return join(dir, ADR_REL)
+    }
+    const corpo = { ferramenta: 'Edit', texto_antigo: 'Usamos a busca A.', texto_novo: 'Usamos a busca B.' }
+    const soStatus = { ferramenta: 'Edit', texto_antigo: '# Busca leve de cliente\n\nStatus: aceita\n', texto_novo: '# Busca leve de cliente\n\nStatus: superada por 2026-11-01-outra.md\n' }
+
+    // ---- simular_guarda (a cópia em arquiteta.ts), num laboratório de verdade com o ambiente "homologacao" (base homolog)
+    const simular = async (rotulo, opcoes, { estaciona, naLista }, edicao = corpo) => {
+      const L = laboratorio()
+      const adr = montarRepo(L.proj, opcoes)
+      await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Corrigir a ADR', objetivo: 'corrigir a ADR antes do merge', ambiente: 'homologacao' })
+      const sim = await L.chamarCru('simular_guarda', { papel: 'documentacao', caminho: adr, ...edicao })
+      ok(`${rotulo}: ${estaciona ? 'a edição é recusada' : 'a edição passa'}`, !sim.erro && sim.texto.includes('**estacionar**') === estaciona, sim.texto)
+      ok(`${rotulo}: o contexto conta ${naLista ? '1 ADR existente na base' : 'nenhuma ADR existente'}`, naLista ? sim.texto.includes('1 ADR(s) existente(s) na base') : !sim.texto.includes('ADR(s) existente(s)'), sim.texto)
+      return sim
+    }
+    await simular('simular_guarda, ADR só na branch da atividade (origin/homolog não a tem)', { naBase: false }, { estaciona: false, naLista: false })
+    await simular('simular_guarda, ADR já em origin/homolog, corpo', { naBase: true }, { estaciona: true, naLista: true })
+    await simular('simular_guarda, ADR já em origin/homolog, só a linha Status', { naBase: true }, { estaciona: false, naLista: true }, soStatus)
+    await simular('simular_guarda, sem a ref origin/homolog no clone: vale o HEAD de antes', { naBase: false, comRemoto: false }, { estaciona: true, naLista: true })
+
+    // ---- a cópia da ponte (ponte-trabalho.mjs): a função roda dentro de um processo que não se importa, então sai do texto
+    const fonte = readFileSync(join(process.cwd(), 'ponte', 'ponte-trabalho.mjs'), 'utf8').replace(/\r\n/g, '\n')
+    const ini = fonte.indexOf('function adrsQueJaEstavamNoGit')
+    const fim = fonte.indexOf('\n}\n', ini) + 2
+    ok('a função da ponte foi achada no fonte', ini > 0 && fim > ini)
+    const daPonte = (branchBaseArg) => new Function('execFileSync', 'existsSync', 'dirname', 'relative', 'resolve', 'sep', 'branchBaseArg', `${fonte.slice(ini, fim)}\nreturn adrsQueJaEstavamNoGit`)(execFileSync, existsSync, dirname, relative, resolve, sep, branchBaseArg)
+
+    const so = join(raiz, 'adr-so-na-branch')
+    const naBase = join(raiz, 'adr-na-base')
+    const semRef = join(raiz, 'adr-sem-ref')
+    const adrSo = montarRepo(so, { naBase: false })
+    const adrBase = montarRepo(naBase, { naBase: true })
+    const adrSemRef = montarRepo(semRef, { naBase: false, comRemoto: false })
+    const adrFora = join(raiz, 'adr-fora-do-git', ADR_REL)
+    mkdirSync(dirname(adrFora), { recursive: true })
+    writeFileSync(adrFora, ADR_TXT)
+    const mesma = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+    const r = (x) => JSON.stringify(x)
+
+    let lista = daPonte(undefined)([adrSo], { [so]: 'homolog' })
+    ok('ponte, com o mapa: ADR só na branch da atividade sai da lista (edita-se)', mesma(lista, []), r(lista))
+    lista = daPonte('homolog')([adrSo])
+    ok('ponte, sem o mapa: a base do ambiente (branchBaseArg) faz o mesmo', mesma(lista, []), r(lista))
+    lista = daPonte(undefined)([adrBase], { [naBase]: 'homolog' })
+    ok('ponte: ADR que já está em origin/homolog fica na lista (imutável)', mesma(lista, [adrBase]), r(lista))
+    lista = daPonte(undefined)([adrSemRef], { [semRef]: 'homolog' })
+    ok('ponte: sem a ref origin/homolog no clone, vale o HEAD (a ADR commitada fica na lista)', mesma(lista, [adrSemRef]), r(lista))
+    lista = daPonte(undefined)([adrSo])
+    ok('ponte: sem base conhecida em lugar nenhum, vale o HEAD', mesma(lista, [adrSo]), r(lista))
+    lista = daPonte(undefined)([adrSo], { [so]: 'base-que-nao-existe' })
+    ok('ponte: base declarada que não existe no remoto cai no HEAD', mesma(lista, [adrSo]), r(lista))
+    lista = daPonte('homolog')([adrSo], {})
+    ok('ponte: mapa presente sem a pasta dela não herda a base do repositório da fase (HEAD)', mesma(lista, [adrSo]), r(lista))
+    lista = daPonte(undefined)([adrFora], { [raiz]: 'homolog' })
+    ok('ponte: fora de um repositório git a lista fica como veio', mesma(lista, [adrFora]), r(lista))
+    // vários repositórios, cada um com a sua base: a mesma ADR só na branch de um e já na base do outro
+    lista = daPonte('homolog')([adrSo, adrBase], { [so]: 'homolog', [naBase]: 'homolog' })
+    ok('ponte, dois repositórios: só a que já está na base do próprio repositório continua imutável', mesma(lista, [adrBase]), r(lista))
   }
 
   // ============================================================================================ 9
