@@ -635,7 +635,7 @@ try {
     writeFileSync(join(projetoEscrita, 'comSegredo', 'index.html'), 'x')
     writeFileSync(join(projetoEscrita, 'comSegredo', '.env.local'), 'X=1')
 
-    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita, avaliarEnvio, enviarParaAmbiente, fonteDoBanco } = await import(
+    const { estado, vpnSubir, vpnDescer, comando, sql, vpnDoProjeto, avaliarEscrita, comandoEscrita, avaliarEnvio, enviarParaAmbiente, avaliarPlano, comandoDeProvaSemCartao, envioDeProvaSemCartao, fonteDoBanco } = await import(
       pathToFileURL(resolve('ponte/ambiente.mjs')).href
     )
 
@@ -940,6 +940,190 @@ try {
 
         const recusado = await comandoEscrita(projetoEscrita, 'homologacao', 'cat .env')
         conferir('comandoEscrita: a guarda roda de novo e recusa sem SSH', recusado.ok === false && semAcento(recusado.saida).includes('recusado') && !recusado.saida.includes('SAIDA'), JSON.stringify(recusado))
+      }
+
+      // ------------------------------------- origem do envio em provas/ e comandos de prova sem cartão (2026-10-26, itens 6 e 5)
+      {
+        const PROVA = '/home/atualizador/mikoshi-prova'
+        const FICHA_TESTE = {
+          host: 'escrita-homologacao',
+          pasta: '/var/www/html/teste05',
+          branchBase: '6.6.0.1',
+          escrita: true,
+          leituraExtra: [PROVA],
+          escritaExtra: [PROVA],
+          provaSemCartao: { pasta: PROVA }
+        }
+        const projetoComFicha = (ambientes) => {
+          const dir = mkdtempSync(join(tmpdir(), 'ambiente-prova-'))
+          mkdirSync(join(dir, 'docs', '.IA', 'environment'), { recursive: true })
+          writeFileSync(join(dir, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify(ambientes))
+          return dir
+        }
+        const projetoProva = projetoComFicha({ teste05: FICHA_TESTE })
+        const atividade = mkdtempSync(join(tmpdir(), 'ambiente-atividade-'))
+        mkdirSync(join(atividade, 'provas', 'rota-x'), { recursive: true })
+        writeFileSync(join(atividade, 'provas', 'rota-x', 'prova.php'), '<?php echo 1;')
+        mkdirSync(join(atividade, 'provas', 'vazia'), { recursive: true })
+        mkdirSync(join(atividade, 'fora'), { recursive: true })
+        writeFileSync(join(atividade, 'fora', 'x.php'), '<?php')
+        mkdirSync(join(atividade, 'provas', 'segredo'), { recursive: true })
+        writeFileSync(join(atividade, 'provas', 'segredo', '.env'), 'X=1')
+        const extras = [join(atividade, 'provas')]
+        const destinoProva = `${PROVA}/rota-x`
+
+        try {
+          // --- item 6: a origem pode ser a provas/ da atividade ativa
+          const comExtra = avaliarEnvio(projetoProva, 'teste05', join(atividade, 'provas', 'rota-x'), destinoProva, extras)
+          conferir('avaliarEnvio: origem em provas/ da atividade aceita com a raiz extra', comExtra.ok === true && comExtra.arquivos === 1, JSON.stringify(comExtra))
+          const semExtra = avaliarEnvio(projetoProva, 'teste05', join(atividade, 'provas', 'rota-x'), destinoProva)
+          conferir(
+            'avaliarEnvio: a mesma origem sem a raiz extra é recusada, e a recusa cita a provas/ da atividade',
+            semExtra.ok === false && semAcento(semExtra.motivo).includes('fora do projeto') && semExtra.motivo.includes('provas/'),
+            JSON.stringify(semExtra)
+          )
+          const foraDaExtra = avaliarEnvio(projetoProva, 'teste05', join(atividade, 'fora'), destinoProva, extras)
+          conferir('avaliarEnvio: pasta da atividade que não é provas/ continua recusada', foraDaExtra.ok === false && semAcento(foraDaExtra.motivo).includes('fora do projeto'), JSON.stringify(foraDaExtra))
+          const subindo = avaliarEnvio(projetoProva, 'teste05', join(atividade, 'provas', '..', 'fora'), destinoProva, extras)
+          conferir('avaliarEnvio: ".." para sair de provas/ é recusado', subindo.ok === false, JSON.stringify(subindo))
+          const relativaExtra = avaliarEnvio(projetoProva, 'teste05', 'provas/rota-x', destinoProva, ['provas'])
+          conferir('avaliarEnvio: raiz extra relativa é ignorada (só absoluta vale)', relativaExtra.ok === false, JSON.stringify(relativaExtra))
+          const vazia = avaliarEnvio(projetoProva, 'teste05', join(atividade, 'provas', 'vazia'), destinoProva, extras)
+          conferir('avaliarEnvio: pasta vazia em provas/ segue recusada', vazia.ok === false && semAcento(vazia.motivo).includes('vazia'), JSON.stringify(vazia))
+          const comSegredo = avaliarEnvio(projetoProva, 'teste05', join(atividade, 'provas', 'segredo'), destinoProva, extras)
+          conferir('avaliarEnvio: a regra de segredo vale na provas/ também', comSegredo.ok === false && semAcento(comSegredo.motivo).includes('segredo'), JSON.stringify(comSegredo))
+          const enviadoDaProva = await enviarParaAmbiente(projetoProva, 'teste05', join(atividade, 'provas', 'rota-x'), destinoProva, extras)
+          conferir('enviarParaAmbiente: reavalia com a raiz extra e envia (dublê)', enviadoDaProva.ok === true && enviadoDaProva.saida.includes('enviados 1 arquivo(s)'), JSON.stringify(enviadoDaProva))
+          const enviadoSemExtra = await enviarParaAmbiente(projetoProva, 'teste05', join(atividade, 'provas', 'rota-x'), destinoProva)
+          conferir('enviarParaAmbiente: sem a raiz extra recusa sem tocar o servidor', enviadoSemExtra.ok === false && semAcento(enviadoSemExtra.saida).includes('recusado'), JSON.stringify(enviadoSemExtra))
+          const plano = [
+            { tipo: 'enviar', origem: join(atividade, 'provas', 'rota-x'), destino: destinoProva },
+            { tipo: 'comando', comando: `rm -rf ${PROVA}/antiga` }
+          ]
+          const planoSem = avaliarPlano(projetoProva, 'teste05', plano, [])
+          const planoCom = avaliarPlano(projetoProva, 'teste05', plano, [], extras)
+          conferir(
+            'avaliarPlano: o passo de envio vale com a raiz extra e é recusado sem ela',
+            planoCom.ok === true && planoSem.ok === false && planoSem.problemas.some((p) => p.includes('passo 1') && semAcento(p).includes('fora do projeto')),
+            JSON.stringify({ planoCom, planoSem })
+          )
+
+          // --- item 5: os cinco padrões aceitos
+          const BRANCHES = ['mikoshi/rein-x']
+          const sem = (cmd) => comandoDeProvaSemCartao(projetoProva, 'teste05', cmd, BRANCHES)
+          for (const cmd of [
+            'git fetch origin',
+            'git fetch origin mikoshi/rein-x',
+            'git fetch origin 6.6.0.1',
+            'git checkout -B mikoshi/rein-x origin/mikoshi/rein-x',
+            'git checkout mikoshi/rein-x',
+            'git checkout 6.6.0.1',
+            'git pull --ff-only origin mikoshi/rein-x',
+            'git pull --ff-only origin 6.6.0.1',
+            `php ${PROVA}/rota-x/prova.php`,
+            `php ${PROVA}/rota-x/prova.php --rota=api/v1/os --modo=teste --verbose`,
+            `php ${PROVA}/rota-x/prova.php --nome=João --email=a@b.com --pct=10%+2 2>&1`,
+            `rm -rf ${PROVA}/rota-x`,
+            `rm -rf ${PROVA}/rota-x/`
+          ]) {
+            const r = sem(cmd)
+            conferir(`comandoDeProvaSemCartao: aceita ${cmd}`, r.semCartao === true, JSON.stringify(r))
+          }
+          // --- recusados: cada um volta ao cartão de sempre (semCartao false), com motivo
+          for (const [rotulo, cmd] of [
+            ['corrente com ";"', 'git fetch origin; ls'],
+            ['corrente com "&&"', 'git fetch origin && ls'],
+            ['corrente com "||"', 'git fetch origin || ls'],
+            ['pipe', 'git fetch origin | cat'],
+            ['crase', 'git fetch origin `id`'],
+            ['substituição $()', 'git fetch origin $(id)'],
+            ['redirecionamento', 'git fetch origin > /tmp/x'],
+            ['branch fora da lista (checkout)', 'git checkout master'],
+            ['branch fora da lista (pull)', 'git pull --ff-only origin master'],
+            ['branch fora da lista (fetch)', 'git fetch origin master'],
+            ['pull sem --ff-only', 'git pull origin mikoshi/rein-x'],
+            ['checkout -B com origem de outra branch', 'git checkout -B mikoshi/rein-x origin/master'],
+            ['checkout com opção', 'git checkout -f'],
+            ['branch com ".."', 'git checkout mikoshi/../x'],
+            ['rm -rf da própria pasta de prova', `rm -rf ${PROVA}`],
+            ['rm -rf da própria pasta de prova com barra', `rm -rf ${PROVA}/`],
+            ['rm -rf com ".."', `rm -rf ${PROVA}/../x`],
+            ['rm -rf do ".." dentro da pasta', `rm -rf ${PROVA}/..`],
+            ['rm -rf de dois níveis', `rm -rf ${PROVA}/a/b`],
+            ['rm -rf com glob', `rm -rf ${PROVA}/*`],
+            ['rm -rf fora da pasta de prova', 'rm -rf /var/www/html/teste05/app'],
+            ['rm -r sem -f', `rm -r ${PROVA}/rota-x`],
+            ['php fora da pasta de prova', 'php /var/www/html/teste05/x/prova.php'],
+            ['php com ".." para sair', `php ${PROVA}/x/../../y/prova.php`],
+            ['php direto na pasta, sem subdiretório', `php ${PROVA}/prova.php`],
+            ['php de arquivo que não é .php', `php ${PROVA}/x/prova.txt`],
+            ['php com argumento posicional', `php ${PROVA}/x/prova.php solto`],
+            ['php com $( no argumento', `php ${PROVA}/x/prova.php --a=$(id)`],
+            ['php com crase no argumento', `php ${PROVA}/x/prova.php --a=\`id\``],
+            ['php com aspas simples', `php ${PROVA}/x/prova.php --a='x'`],
+            ['php com aspas duplas', `php ${PROVA}/x/prova.php --a="x y"`],
+            ['php com redirecionamento', `php ${PROVA}/x/prova.php --a=1 > /tmp/x`],
+            ['php com o sufixo repetido', `php ${PROVA}/x/prova.php 2>&1 2>&1`],
+            ['php com ";"', `php ${PROVA}/x/prova.php; ls`],
+            ['php com valor absoluto fora da raiz (a guarda de sempre recusa o caminho)', `php ${PROVA}/x/prova.php --rota=/api/v1/os`],
+            ['comando qualquer', 'ls -la']
+          ]) {
+            const r = sem(cmd)
+            conferir(`comandoDeProvaSemCartao: recusa ${rotulo}`, r.semCartao === false && typeof r.motivo === 'string' && r.motivo.length > 0, JSON.stringify({ cmd, r }))
+          }
+          conferir(
+            'comandoDeProvaSemCartao: sem branches da atividade, só a base do ambiente passa',
+            comandoDeProvaSemCartao(projetoProva, 'teste05', 'git checkout 6.6.0.1').semCartao === true &&
+              comandoDeProvaSemCartao(projetoProva, 'teste05', 'git checkout mikoshi/rein-x').semCartao === false
+          )
+
+          // --- a ficha manda: sem ela, ou inválida, o recurso fica desligado (cartão de sempre), nunca erro
+          const fichas = {
+            'ambiente de nome "producao" (mesmo com escrita e provaSemCartao)': { producao: FICHA_TESTE },
+            'ficha sem provaSemCartao': { teste05: { ...FICHA_TESTE, provaSemCartao: undefined } },
+            'ficha sem escrita': { teste05: { ...FICHA_TESTE, escrita: false } },
+            'provaSemCartao.pasta fora do escritaExtra': { teste05: { ...FICHA_TESTE, provaSemCartao: { pasta: '/home/atualizador/outra' } } },
+            'provaSemCartao.pasta relativa': { teste05: { ...FICHA_TESTE, provaSemCartao: { pasta: 'mikoshi-prova' } } },
+            'provaSemCartao.pasta com ".."': { teste05: { ...FICHA_TESTE, provaSemCartao: { pasta: `${PROVA}/../x` } } },
+            'provaSemCartao.pasta igual à pasta do ambiente': { teste05: { ...FICHA_TESTE, provaSemCartao: { pasta: '/var/www/html/teste05' } } },
+            'provaSemCartao que não é objeto': { teste05: { ...FICHA_TESTE, provaSemCartao: 'sim' } },
+            'provaSemCartao.pasta que não é texto': { teste05: { ...FICHA_TESTE, provaSemCartao: { pasta: 7 } } },
+            'sem escritaExtra (a pasta de prova não está em lugar nenhum permitido)': { teste05: { ...FICHA_TESTE, escritaExtra: undefined } }
+          }
+          for (const [rotulo, ambientes] of Object.entries(fichas)) {
+            const dir = projetoComFicha(ambientes)
+            try {
+              const nome = Object.keys(ambientes)[0]
+              const a = comandoDeProvaSemCartao(dir, nome, 'git fetch origin', BRANCHES)
+              const b = comandoDeProvaSemCartao(dir, nome, `rm -rf ${PROVA}/rota-x`, BRANCHES)
+              const c = envioDeProvaSemCartao(dir, nome, destinoProva)
+              conferir(`prova sem cartão desligada: ${rotulo}`, a.semCartao === false && b.semCartao === false && c.semCartao === false, JSON.stringify({ a, b, c }))
+            } finally {
+              rmSync(dir, { recursive: true, force: true })
+            }
+          }
+          const naoExiste = comandoDeProvaSemCartao(projetoProva, 'inexistente', 'git fetch origin', BRANCHES)
+          conferir('comandoDeProvaSemCartao: ambiente que não existe devolve semCartao false', naoExiste.semCartao === false && !!naoExiste.motivo, JSON.stringify(naoExiste))
+          const semFicha = comandoDeProvaSemCartao(join(atividade, 'fora'), 'teste05', 'git fetch origin', BRANCHES)
+          conferir('comandoDeProvaSemCartao: projeto sem ambientes.json devolve semCartao false, sem lançar', semFicha.semCartao === false, JSON.stringify(semFicha))
+
+          // --- o envio para <pasta de prova>/<sub>
+          const envioOk = envioDeProvaSemCartao(projetoProva, 'teste05', destinoProva)
+          conferir('envioDeProvaSemCartao: destino <pasta de prova>/<sub> vai sem cartão', envioOk.semCartao === true, JSON.stringify(envioOk))
+          for (const [rotulo, destino] of [
+            ['a própria pasta de prova', PROVA],
+            ['dois níveis', `${PROVA}/a/b`],
+            ['com ".."', `${PROVA}/../x`],
+            ['fora da pasta de prova', '/var/www/html/teste05/rota-x'],
+            ['com barra no fim', `${PROVA}/rota-x/`]
+          ]) {
+            const r = envioDeProvaSemCartao(projetoProva, 'teste05', destino)
+            conferir(`envioDeProvaSemCartao: recusa destino ${rotulo}`, r.semCartao === false && !!r.motivo, JSON.stringify({ destino, r }))
+          }
+        } finally {
+          rmSync(projetoProva, { recursive: true, force: true })
+          rmSync(atividade, { recursive: true, force: true })
+        }
       }
 
       // ------------------------------------- o banco da ficha da tela (2026-10-21)

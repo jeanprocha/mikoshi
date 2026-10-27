@@ -2542,8 +2542,8 @@ type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: str
 type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; previa?: { arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
 type ModuloDoPlano = {
-  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[]) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string }
-  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[]) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
+  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[]) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string }
+  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[]) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
   /** Opcional: a ponte antiga não tem. O GET rápido nos endereços de conferência, antes do cartão (26/10). */
   verificarEnderecosAntes?: (conferencias: unknown[]) => Promise<string[]>
 }
@@ -2631,6 +2631,27 @@ function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: 
       ? ''
       : '\n\nNenhuma conferência foi declarada: nada prova ainda que o site publicado responde — confira com consultar_ambiente.'
   return `Plano de publicação em "${ambiente}": ${cabeca}\n\n${r.passos.map(linha).join('\n')}${estadoFinal ? `\n\n${estadoFinal}` : ''}${conferidas}`
+}
+
+/**
+ * Item 6 (26/10): de onde um envio pode sair além do projeto — a `provas/` da atividade ativa. O script de prova nasce lá, fora do
+ * repositório, e sem isto a Arquiteta o copiava para dentro do projeto só para enviá-lo (e ele podia ir parar num commit).
+ * Sem atividade ativa, nada extra.
+ */
+function origensExtrasDoEnvio(atividades: AtividadeService): string[] {
+  const a = atividades.obterAtiva()
+  return a ? [join(a.pasta, 'provas')] : []
+}
+
+/**
+ * Item 5 (26/10): as branches que um comando de prova sem cartão (`git checkout/pull/fetch`) pode citar — as da atividade ativa.
+ * A ficha de ambiente não diz de qual repositório ele é, e a branch da atividade tem o MESMO nome em todos (`branches` guarda
+ * repositório → nome; `branch` o nome único), então vale o conjunto de nomes. A `branchBase` do ambiente a ponte já soma.
+ */
+function branchesDaAtividadeParaProva(atividades: AtividadeService): string[] {
+  const a = atividades.obterAtiva()
+  if (!a) return []
+  return [...new Set([...Object.values(a.branches ?? {}), ...(a.branch ? [a.branch] : [])])]
 }
 
 /** `provas/publicacao-<hora>` nova, uma por plano (`-2`, `-3` se dois caírem no mesmo segundo: o que o Jean recusou e o corrigido logo em seguida), como as provas de tela. */
@@ -8147,7 +8168,7 @@ ${saida.value.resultado}`
 
       tool(
         'executar_no_ambiente',
-        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Para LER, use consultar_ambiente, nunca esta. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
+        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao" (uma pasta de prova), os comandos de prova da lista fechada rodam SEM cartão — "git fetch origin [<branch>]", "git checkout -B <branch> origin/<branch>" ou "git checkout <branch>", "git pull --ff-only origin <branch>" (branch da atividade ativa ou a base do ambiente), "php <pasta de prova>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]" e "rm -rf <pasta de prova>/<sub>"; a resposta começa por "Rodou sem cartão". Qualquer variação (corrente, outra branch, outro caminho) pede o cartão. Para LER, use consultar_ambiente, nunca esta. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           comando: z
@@ -8167,6 +8188,8 @@ ${saida.value.resultado}`
           let mod: {
             avaliarEscrita: (p: string, a: string, c: string) => { ok: boolean; motivo?: string; host?: string; pasta?: string }
             comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+            /** Opcional: a ponte antiga não tem — sem ela, o cartão de sempre. */
+            comandoDeProvaSemCartao?: (p: string, a: string, c: string, branches: string[]) => { semCartao: boolean; motivo?: string }
           }
           try {
             mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -8182,29 +8205,37 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
-          // O ok é por comando e só pelo botão: o texto da resposta de um botão é
-          // "<rótulo> — <porquê>" (mikoshi-web, `textoDaPergunta`), então só um
-          // clique em "Executar" começa assim. Texto livre nunca vale como ok.
-          const resposta = await opts.perguntar({
-            tipo: 'pergunta',
-            texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez. Qualquer outra resposta não roda nada.`,
-            frase: `Tenho um comando de escrita para rodar em ${ambiente}. O comando exato está no cartão.`,
-            opcoes: [
-              { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Roda exatamente este comando, uma vez, no servidor.' },
-              { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este passo ou propõe outro.' }
-            ]
-          })
-          if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
-            const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}`
-            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: false })
-            return texto(mensagem)
+          // Item 5 (26/10): comando de PROVA pré-aprovado pela ficha de um ambiente de teste roda sem cartão. A guarda de sempre
+          // já passou acima; a ponte refaz as duas (a ficha pode mudar) e só aceita as formas exatas da lista fechada.
+          const proSemCartao = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, ambiente, cmd, branchesDaAtividadeParaProva(atividades))?.semCartao === true
+          if (!proSemCartao) {
+            // O ok é por comando e só pelo botão: o texto da resposta de um botão é
+            // "<rótulo> — <porquê>" (mikoshi-web, `textoDaPergunta`), então só um
+            // clique em "Executar" começa assim. Texto livre nunca vale como ok.
+            const resposta = await opts.perguntar({
+              tipo: 'pergunta',
+              texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez. Qualquer outra resposta não roda nada.`,
+              frase: `Tenho um comando de escrita para rodar em ${ambiente}. O comando exato está no cartão.`,
+              opcoes: [
+                { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Roda exatamente este comando, uma vez, no servidor.' },
+                { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este passo ou propõe outro.' }
+              ]
+            })
+            if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
+              const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}`
+              opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: false })
+              return texto(mensagem)
+            }
           }
           const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd)
           registrarEscritaNoIndice(opts, atividades, ambiente, 'escrita', cmd, r.ok)
           const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
-          const corpo = `${r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'}\n\n${r.saida}${cauda}${faseAberta}`
+          const abertura = proSemCartao
+            ? `Rodou sem cartão (comando de prova pré-aprovado pela ficha de "${ambiente}").${r.ok ? '' : ' E FALHOU.'}`
+            : r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'
+          const corpo = `${abertura}\n\n${r.saida}${cauda}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
@@ -8212,10 +8243,10 @@ ${saida.value.resultado}`
 
       tool(
         'enviar_ao_ambiente',
-        'Copia UMA PASTA desta VPS (dentro do projeto, ex.: o dist/ de um build) para o servidor de homologação — e só depois do ok do Jean naquele envio. O destino é um caminho absoluto que AINDA NÃO EXISTE (ex.: ".../web/6.6.0.novo"), dentro da pasta do ambiente ou de "escritaExtra": nunca sobrescreve. Este é para um envio AVULSO: publicação com mais de um passo (enviar para `<destino>.novo`, trocar no ar com `mv`, conferir) vai inteira por publicar_no_ambiente, num ok só — não faça o envio aqui e a troca em executar_no_ambiente, que são dois cartões. A pasta não pode ter nada com cara de segredo (.env, chave, .pem). O ambiente precisa de "escrita": true. Recusa da guarda volta ANTES de perguntar ao Jean.',
+        'Copia UMA PASTA desta VPS (dentro do projeto, ex.: o dist/ de um build) para o servidor de homologação — e só depois do ok do Jean naquele envio. O destino é um caminho absoluto que AINDA NÃO EXISTE (ex.: ".../web/6.6.0.novo"), dentro da pasta do ambiente ou de "escritaExtra": nunca sobrescreve. Este é para um envio AVULSO: publicação com mais de um passo (enviar para `<destino>.novo`, trocar no ar com `mv`, conferir) vai inteira por publicar_no_ambiente, num ok só — não faça o envio aqui e a troca em executar_no_ambiente, que são dois cartões. A origem é uma pasta do projeto OU a `provas/` da atividade ativa (onde nasce o script de prova — não o copie para dentro do repositório). A pasta não pode ter nada com cara de segredo (.env, chave, .pem). O ambiente precisa de "escrita": true. Recusa da guarda volta ANTES de perguntar ao Jean. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao", o envio para um subdiretório novo DIRETO da pasta de prova (ex.: "<pasta de prova>/rota-x") vai SEM cartão; a resposta começa por "Enviado sem cartão".',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
-          origem: z.string().min(1).describe('A pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist").'),
+          origem: z.string().min(1).describe('A pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist"), ou uma pasta dentro da `provas/` da atividade ativa (caminho absoluto).'),
           destino: z.string().min(1).describe('O caminho absoluto no servidor, que ainda não existe (ex.: "/var/www/html/ctrle7/web/6.6.0.novo").'),
           porque: z.string().min(10).max(tetoComFolga(400)).describe('Em uma ou duas frases, o que é esta pasta e para que vai lá — é o que o Jean lê para decidir.')
         },
@@ -8224,8 +8255,10 @@ ${saida.value.resultado}`
           const problemaPorque = validarTetos({ porque }, { porque: [10, 400, undefined, 'diga em uma ou duas frases o que é esta pasta e para que vai lá.'] })
           if (problemaPorque) return erro(problemaPorque)
           let mod: {
-            avaliarEnvio: (p: string, a: string, o: string, d: string) => { ok: boolean; motivo?: string; arquivos?: number; bytes?: number }
-            enviarParaAmbiente: (p: string, a: string, o: string, d: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+            avaliarEnvio: (p: string, a: string, o: string, d: string, extras?: string[]) => { ok: boolean; motivo?: string; arquivos?: number; bytes?: number }
+            enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+            /** Opcional: a ponte antiga não tem — sem ela, o cartão de sempre. */
+            envioDeProvaSemCartao?: (p: string, a: string, d: string) => { semCartao: boolean; motivo?: string }
           }
           try {
             mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -8234,33 +8267,41 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
-          const previa = mod.avaliarEnvio(opts.projeto.pasta, ambiente, origem, destino)
+          const origensExtras = origensExtrasDoEnvio(atividades)
+          const previa = mod.avaliarEnvio(opts.projeto.pasta, ambiente, origem, destino, origensExtras)
           if (!previa.ok) {
             const mensagem = complementoDeAmbienteInexistente(opts, `recusado antes de perguntar ao Jean: ${previa.motivo}`)
             opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
-          const kb = Math.max(1, Math.round((previa.bytes ?? 0) / 1024))
-          // Mesmo ok de `executar_no_ambiente`: só o botão, e o texto do botão começa pelo rótulo.
-          const resposta = await opts.perguntar({
-            tipo: 'pergunta',
-            texto: `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (esta VPS): \`${origem}\` — ${previa.arquivos} arquivo(s), ~${kb} KB\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`,
-            frase: `Tenho uma pasta para enviar ao servidor de ${ambiente}. Origem e destino estão no cartão.`,
-            opcoes: [
-              { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Envia exatamente esta pasta para este destino, uma vez.' },
-              { rotulo: 'Não executar', porque: 'Nada é enviado; a Arquiteta segue sem este passo ou propõe outro.' }
-            ]
-          })
-          if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
-            const mensagem = `O Jean NÃO aprovou; nada foi enviado. O que ele disse: ${resposta.texto}`
-            opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: false })
-            return texto(mensagem)
+          // Item 5 (26/10): envio para um subdiretório novo da pasta de prova de um ambiente de teste vai sem cartão.
+          const proSemCartao = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, ambiente, destino)?.semCartao === true
+          if (!proSemCartao) {
+            const kb = Math.max(1, Math.round((previa.bytes ?? 0) / 1024))
+            // Mesmo ok de `executar_no_ambiente`: só o botão, e o texto do botão começa pelo rótulo.
+            const resposta = await opts.perguntar({
+              tipo: 'pergunta',
+              texto: `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (esta VPS): \`${origem}\` — ${previa.arquivos} arquivo(s), ~${kb} KB\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`,
+              frase: `Tenho uma pasta para enviar ao servidor de ${ambiente}. Origem e destino estão no cartão.`,
+              opcoes: [
+                { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Envia exatamente esta pasta para este destino, uma vez.' },
+                { rotulo: 'Não executar', porque: 'Nada é enviado; a Arquiteta segue sem este passo ou propõe outro.' }
+              ]
+            })
+            if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
+              const mensagem = `O Jean NÃO aprovou; nada foi enviado. O que ele disse: ${resposta.texto}`
+              opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem, erro: false })
+              return texto(mensagem)
+            }
           }
-          const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino)
+          const r = await mod.enviarParaAmbiente(opts.projeto.pasta, ambiente, origem, destino, origensExtras)
           registrarEscritaNoIndice(opts, atividades, ambiente, 'envio', `${origem} → ${destino}`, r.ok)
           const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
           atividades.registrarObservacao()
-          const corpo = `${r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'}\n\n${r.saida}${faseAberta}`
+          const abertura = proSemCartao
+            ? `Enviado sem cartão (destino de prova pré-aprovado pela ficha de "${ambiente}").${r.ok ? '' : ' E FALHOU.'}`
+            : r.ok ? 'Enviado, com o ok do Jean.' : 'Enviado com o ok do Jean, e FALHOU.'
+          const corpo = `${abertura}\n\n${r.saida}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
@@ -8277,7 +8318,7 @@ ${saida.value.resultado}`
               z.object({
                 tipo: z.enum(['comando', 'enviar']).describe('"comando": um comando de ESCRITA no servidor, na pasta do ambiente. "enviar": copia uma pasta desta VPS para um destino novo no servidor.'),
                 comando: z.string().optional().describe('tipo "comando": UM comando, exatamente como vai rodar, relativo à pasta do ambiente (ex.: "mv 6.6.0 6.6.0.anterior"); sem ";", "&&", "||" nem quebra de linha — cada comando é um passo.'),
-                origem: z.string().optional().describe('tipo "enviar": a pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist").'),
+                origem: z.string().optional().describe('tipo "enviar": a pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist"), ou uma pasta dentro da `provas/` da atividade ativa (caminho absoluto).'),
                 destino: z.string().optional().describe('tipo "enviar": o caminho absoluto no servidor, que ainda NÃO existe (ex.: "/var/www/html/c7/web/6.6.0.novo").')
               })
             )
@@ -8321,7 +8362,7 @@ ${saida.value.resultado}`
           // de uma vez, para o plano ser corrigido numa volta só — e o Jean nunca recebe para aprovar o que seria recusado.
           const formato = problemasDoFormatoDoPlano(lista, conferencias)
           if (formato.length) return recusa(`recusado antes de perguntar ao Jean — o plano está mal formado:\n${formato.map((p) => `- ${p}`).join('\n')}`)
-          const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
+          const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades))
           if (!avaliado.ok) {
             return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
           }
@@ -8355,7 +8396,7 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: 'arquiteta', detalhe: true, saida: mensagem.slice(0, 4000), erro: false })
             return texto(mensagem)
           }
-          const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias))
+          const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades))
           let faseAbertaPelaPublicacao = ''
           if (!r.recusado) {
             const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : (lista[0]?.comando ?? '?')

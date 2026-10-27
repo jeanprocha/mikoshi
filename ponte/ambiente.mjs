@@ -477,10 +477,14 @@ async function escritaSemVpn(previa, cmd) {
  *    existindo, dentro de `pasta`/`escritaExtra`: nunca sobrescreve. A troca
  *    (`mv`) é outro passo, com outro ok.
  * Como `avaliarEscrita`: chamado antes de perguntar ao Jean e de novo antes de enviar.
+ *
+ * `origensExtras` (26/10, item 6): raízes ABSOLUTAS, além do projeto, de onde a origem também pode sair. Quem chama passa a
+ * `provas/` da atividade ativa: o script de prova nasce lá (fora do repositório) e a Arquiteta vinha copiando-o para dentro do
+ * projeto só para poder enviá-lo, com o risco de ele ir parar num commit. A regra de segredo e a de pasta não vazia valem igual.
  */
 const NOME_DE_SEGREDO = /^\.env(?!\.(?:example|sample|dist|template)$)|\.pem$|\.key$|^id_(?:rsa|dsa|ecdsa|ed25519)|^\.netrc$|^\.npmrc$|^credentials(?:\.json)?$/i
 
-export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino) {
+export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = []) {
   let ambientes
   try {
     ambientes = lerAmbientes(pastaProjeto)
@@ -498,8 +502,17 @@ export function avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino) {
   if (decisao.acao === 'estacionar') return { ok: false, motivo: decisao.motivo }
 
   const o = isAbsolute(origem) ? origem : resolve(pastaProjeto, origem)
-  const rel = relative(pastaProjeto, o)
-  if (rel.startsWith('..') || isAbsolute(rel)) return { ok: false, motivo: `a origem "${origem}" está fora do projeto (${pastaProjeto})` }
+  const dentroDe = (raiz) => {
+    const rel = relative(raiz, o)
+    return !rel.startsWith('..') && !isAbsolute(rel)
+  }
+  const extras = (Array.isArray(origensExtras) ? origensExtras : []).filter((r) => typeof r === 'string' && isAbsolute(r))
+  if (!dentroDe(pastaProjeto) && !extras.some(dentroDe)) {
+    return {
+      ok: false,
+      motivo: `a origem "${origem}" está fora do projeto (${pastaProjeto}) e da pasta provas/ da atividade ativa (${extras.length ? extras.join(', ') : 'sem atividade ativa: só o projeto vale'}); a origem é uma pasta de um desses dois lugares`
+    }
+  }
   let st
   try {
     st = statSync(o)
@@ -563,9 +576,9 @@ function enviarPorTar(origem, host, destino) {
   })
 }
 /** Envia a pasta já aprovada pelo Jean (o ok é da ferramenta, em arquiteta.ts). A guarda roda de novo aqui. */
-export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, destino) {
+export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, destino, origensExtras = []) {
   const inicio = agora()
-  const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino)
+  const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, origem, destino, origensExtras)
   if (!previa.ok) return { ok: false, saida: `recusado: ${previa.motivo}`, truncado: false, duracaoMs: agora() - inicio }
   const resultado = await comVpn(pastaProjeto, () => envioSemVpn(previa))
   return { ...resultado, duracaoMs: agora() - inicio }
@@ -579,6 +592,129 @@ async function envioSemVpn(previa) {
     r.codigo === 0 ? `enviados ${previa.arquivos} arquivo(s) para ${previa.destino}; lá chegaram: ${r.stdout.trim()}` : bruta || '(sem saída)'
   )
   return { ok: r.codigo === 0, saida, truncado, duracaoMs: 0 }
+}
+
+// ------------------------------------------------- comandos de prova sem cartão
+//
+// Decisão do Jean (2026-10-26, item 5): provar duas rotas no teste05 custou 38 cartões — um por `git fetch`, `git checkout`,
+// `git pull`, rodar o script de prova, apagar. Num ambiente de TESTE o Jean pré-aprova, na ficha, uma pasta de prova
+// (`"provaSemCartao": { "pasta": "/home/atualizador/mikoshi-prova" }`) e uma lista fechada de formas de comando; só elas
+// rodam sem cartão. Tudo o mais, no mesmo ambiente, pede o cartão de sempre. Ficha inválida = recurso desligado, nunca erro.
+
+/** Um segmento de caminho de prova: sem barra, sem espaço, sem nada que o shell interprete. */
+const SEGMENTO_DE_PROVA = '[A-Za-z0-9._-]+'
+const BRANCH_DE_PROVA = '[A-Za-z0-9._/-]+'
+/** O que o shell interpretaria: nenhum comando de prova tem isto (o ` 2>&1` do php sai antes do teste). */
+const METACARACTERE_DO_SHELL = /[;&|`$<>\n\r\\'"*?(){}[\]~!#]/
+
+function escaparParaRegex(texto) {
+  return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** O ambiente CRU da ficha: `lerAmbientes` (ambientes.ts) valida e devolve só os campos que conhece, e `provaSemCartao` não é um deles. */
+function fichaCruaDoAmbiente(pastaProjeto, nomeAmbiente) {
+  const ia = existsSync(join(pastaProjeto, 'docs', '.IA')) ? join(pastaProjeto, 'docs', '.IA') : join(pastaProjeto, '.IA')
+  try {
+    return JSON.parse(readFileSync(join(ia, 'environment', 'ambientes.json'), 'utf8'))?.[nomeAmbiente] ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A pasta de prova da ficha, ou `null` (recurso desligado). Vale só se: o ambiente tem `escrita: true`, o nome NÃO contém
+ * `prod` (a mesma ideia de `prefixoDaFicha`), e `pasta` é absoluta, sem `..`, e está dentro de `escritaExtra` (a própria
+ * raiz serve) ou ESTRITAMENTE dentro da `pasta` do ambiente — a própria `pasta` do ambiente não: o `rm -rf <pasta>/<sub>`
+ * sem cartão apagaria o código do site.
+ */
+function pastaDeProvaDaFicha(pastaProjeto, nomeAmbiente, amb) {
+  if (amb.escrita !== true || nomeAmbiente.toLowerCase().includes('prod')) return null
+  const bruta = fichaCruaDoAmbiente(pastaProjeto, nomeAmbiente)?.provaSemCartao?.pasta
+  if (typeof bruta !== 'string') return null
+  const pasta = bruta.replace(/\/+$/, '')
+  if (!/^(?:\/[A-Za-z0-9._-]+)+$/.test(pasta) || pasta.split('/').some((s) => s === '.' || s.includes('..'))) return null
+  const semBarraFinal = (r) => r.replace(/\/+$/, '')
+  const extras = (amb.escritaExtra ?? []).filter((r) => typeof r === 'string' && r.startsWith('/')).map(semBarraFinal)
+  const dentro = extras.some((r) => pasta === r || pasta.startsWith(`${r}/`)) || pasta.startsWith(`${semBarraFinal(amb.pasta)}/`)
+  return dentro ? pasta : null
+}
+
+/** A ficha do ambiente + a pasta de prova válida, ou o motivo de o recurso estar desligado. */
+function provaDoAmbiente(pastaProjeto, nomeAmbiente) {
+  let ambientes
+  try {
+    ambientes = lerAmbientes(pastaProjeto)
+  } catch (e) {
+    return { motivo: `não consegui ler os ambientes: ${e.message}` }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) return { motivo: `ambiente "${nomeAmbiente}" não existe em ambientes.json` }
+  const pasta = pastaDeProvaDaFicha(pastaProjeto, nomeAmbiente, amb)
+  if (!pasta) return { motivo: 'a ficha deste ambiente não tem uma "provaSemCartao" válida (ambiente de teste com escrita, pasta absoluta dentro de escritaExtra)' }
+  return { amb, pasta }
+}
+
+/**
+ * Este comando de escrita é de PROVA PRÉ-APROVADA e dispensa o cartão? Chamado por `executar_no_ambiente` DEPOIS de
+ * `avaliarEscrita` aceitar (a guarda de sempre continua valendo e é refeita aqui). Só devolve `semCartao: true` para uma
+ * destas formas EXATAS (regex ancorada; nada de `;`, `&&`, `||`, `|`, crase, `$(`, `>`/`<` — só o sufixo ` 2>&1` no php):
+ *  1. `git fetch origin` | `git fetch origin <b>`
+ *  2. `git checkout -B <b> origin/<b>` | `git checkout <b>`
+ *  3. `git pull --ff-only origin <b>`
+ *  4. `php <pasta>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]`
+ *  5. `rm -rf <pasta>/<sub>` (um subdiretório direto; nunca a própria pasta)
+ * `<b>` é uma das `branchesPermitidas` (as da atividade ativa; quem chama as acha) ou a `branchBase` da ficha — para devolver
+ * o ambiente à base depois do merge. `<pasta>` é a `provaSemCartao.pasta` da ficha.
+ */
+export function comandoDeProvaSemCartao(pastaProjeto, nomeAmbiente, cmd, branchesPermitidas = []) {
+  const nao = (motivo) => ({ semCartao: false, motivo })
+  if (typeof cmd !== 'string' || !cmd.trim()) return nao('comando vazio')
+  const prova = provaDoAmbiente(pastaProjeto, nomeAmbiente)
+  if (!prova.pasta) return nao(prova.motivo)
+  const { amb, pasta } = prova
+  // A guarda de sempre, refeita: a ficha pode ter mudado e este atalho nunca é mais largo que ela.
+  const guarda = comandoRemotoDeEscrita(amb, cmd)
+  if (guarda.acao === 'estacionar') return nao(guarda.motivo)
+
+  const ehPhp = cmd.startsWith('php ')
+  const corpo = ehPhp ? cmd.replace(/ 2>&1$/, '') : cmd
+  if (METACARACTERE_DO_SHELL.test(corpo)) return nao('o comando tem caractere que o shell interpretaria; o atalho sem cartão só vale para as formas exatas da lista')
+
+  const permitidas = new Set(
+    [...(Array.isArray(branchesPermitidas) ? branchesPermitidas : []), amb.branchBase].filter(
+      (b) => typeof b === 'string' && new RegExp(`^${BRANCH_DE_PROVA}$`).test(b) && !b.startsWith('-') && !b.includes('..')
+    )
+  )
+  const sim = { semCartao: true }
+  const branchOk = (b) => (permitidas.has(b) ? sim : nao(`a branch "${b}" não é da atividade ativa nem a base do ambiente (${amb.branchBase})`))
+  let m
+  if ((m = corpo.match(new RegExp(`^git fetch origin(?: (${BRANCH_DE_PROVA}))?$`)))) return m[1] === undefined ? sim : branchOk(m[1])
+  if ((m = corpo.match(new RegExp(`^git checkout -B (${BRANCH_DE_PROVA}) origin/(${BRANCH_DE_PROVA})$`)))) return m[1] === m[2] ? branchOk(m[1]) : nao('o checkout -B tem de ser <b> origin/<b>, a mesma branch')
+  if ((m = corpo.match(new RegExp(`^git checkout (${BRANCH_DE_PROVA})$`)))) return branchOk(m[1])
+  if ((m = corpo.match(new RegExp(`^git pull --ff-only origin (${BRANCH_DE_PROVA})$`)))) return branchOk(m[1])
+
+  const e = escaparParaRegex(pasta)
+  const segmentoRuim = (s) => s === '.' || s.includes('..')
+  if (ehPhp) {
+    const arg = '--[A-Za-z][A-Za-z0-9_-]*(?:=[\\p{L}0-9._,:/@%+=-]+)?'
+    m = corpo.match(new RegExp(`^php ${e}/(${SEGMENTO_DE_PROVA})/(${SEGMENTO_DE_PROVA}\\.php)(?: ${arg})*$`, 'u'))
+    if (m && !segmentoRuim(m[1]) && !m[2].includes('..')) return sim
+    return nao(`o php sem cartão é só "php ${pasta}/<sub>/<arquivo>.php [--chave[=valor]]…", com argumentos simples`)
+  }
+  m = corpo.match(new RegExp(`^rm -rf ${e}/(${SEGMENTO_DE_PROVA})/?$`))
+  if (m && !segmentoRuim(m[1])) return sim
+  return nao('este comando não é uma das formas de prova pré-aprovadas na ficha (git fetch/checkout/pull da branch da atividade, php e rm -rf dentro da pasta de prova)')
+}
+
+/** O ENVIO para `<pasta de prova>/<sub>` (subdiretório direto, novo) também dispensa o cartão. Quem chama já passou por `avaliarEnvio`. */
+export function envioDeProvaSemCartao(pastaProjeto, nomeAmbiente, destino) {
+  const prova = provaDoAmbiente(pastaProjeto, nomeAmbiente)
+  if (!prova.pasta) return { semCartao: false, motivo: prova.motivo }
+  const m = typeof destino === 'string' ? destino.match(new RegExp(`^${escaparParaRegex(prova.pasta)}/(${SEGMENTO_DE_PROVA})$`)) : null
+  if (!m || m[1] === '.' || m[1].includes('..')) return { semCartao: false, motivo: `o destino sem cartão é um subdiretório direto de ${prova.pasta}` }
+  const guarda = comandoRemotoDeEscrita(prova.amb, `mkdir ${destino}`)
+  if (guarda.acao === 'estacionar') return { semCartao: false, motivo: guarda.motivo }
+  return { semCartao: true }
 }
 
 // ------------------------------------------------- publicação com um ok só
@@ -753,8 +889,9 @@ export async function verificarEnderecosAntes(conferencias) {
  *
  * Passo: `{ tipo: 'comando', comando }` ou `{ tipo: 'enviar', origem, destino }`. Conferência: `{ comando?, url?,
  * esperadoTexto?, esperadoStatus? }` — exatamente um de `comando`/`url`; por endereço, ao menos um dos esperados.
+ * `origensExtras`: as raízes extras de origem dos passos de envio (a `provas/` da atividade — ver `avaliarEnvio`).
  */
-export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = []) {
+export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = []) {
   let ambientes
   try {
     ambientes = lerAmbientes(pastaProjeto)
@@ -784,7 +921,7 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
         problemas.push(`passo ${n} (enviar): falta "origem" ou "destino"`)
         return
       }
-      const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, p.origem, p.destino)
+      const previa = avaliarEnvio(pastaProjeto, nomeAmbiente, p.origem, p.destino, origensExtras)
       if (!previa.ok) problemas.push(`passo ${n} (${rotulo}): ${previa.motivo}`)
       else if (destinosCriados.has(p.destino)) problemas.push(`passo ${n} (${rotulo}): o passo ${destinosCriados.get(p.destino)} já cria esse destino, e o envio nunca sobrescreve`)
       else destinosCriados.set(p.destino, n)
@@ -847,9 +984,9 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
  * primeiro passo que falha — os seguintes ficam `nao-rodou` — e NÃO desfaz nada. Só com todos os passos ok roda as
  * conferências. Devolve, por passo e por conferência: `estado` ('rodou' | 'falhou' | 'nao-rodou'), `ok`, `saida`, `duracaoMs`.
  */
-export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = []) {
+export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = []) {
   const inicio = agora()
-  const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias)
+  const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias, origensExtras)
   if (!plano.ok) return { ok: false, recusado: true, saida: `recusado: ${plano.problemas.join('; ')}`, passos: [], conferencias: [], duracaoMs: agora() - inicio }
   const naoRodou = (item) => ({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 })
 

@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-26 23:10
+`enviar_ao_ambiente`/`publicar_no_ambiente`: a origem pode ser uma pasta dentro de `provas/` da atividade (não copie o script de prova para o repositório). Ambiente de teste com `provaSemCartao` na ficha: `git fetch/checkout/pull` da branch da atividade ou da base, `php <pasta de prova>/<sub>/x.php --args`, `rm -rf <pasta de prova>/<sub>` e envio para `<pasta de prova>/<sub>` rodam SEM cartão.
+
 ## 2026-10-26 08:11
 ADR "que já existe" (imutável na fase de documentação) é a que está em `origin/<base>` do repositório dela, não a que só está no HEAD da branch. Uma ADR `Status: aceita` escrita numa atividade ainda não mergeada, e retomada por `partir_de`, agora se corrige antes do merge. Sem base conhecida ou sem a ref no clone, vale o HEAD de antes.
 

@@ -22,6 +22,8 @@
  *  8. `simular_guarda` bate com o envelope (`decidir`) nos casos conhecidos e não executa nada.
  *  8c. ADR "que já existe" é a que está na base do remoto (`origin/<base>`), não a que só está na branch da atividade — na `simular_guarda` e na função da ponte.
  *  9. As descrições e a metodologia apontam para o caminho certo.
+ * 10. A origem do envio pode ser a `provas/` da atividade ativa e, no ambiente de TESTE cuja ficha tem `provaSemCartao`, os comandos de
+ *     prova da lista fechada (e o envio para `<pasta de prova>/<sub>`) rodam sem cartão (itens 6 e 5 de 26/10).
  */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -904,6 +906,121 @@ try {
     ok('o juiz conta a publicação como chamada de ambiente e sabe que reabrir_fase não é desvio', /enviar_ao_ambiente\|publicar_no_ambiente\|testar_na_tela/.test(juiz) && juiz.includes('reabrir_fase (uma fase ok volta a pendente'))
     const ponte = readFileSync(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs'), 'utf8')
     ok('as quatro ferramentas estão na lista do ciclo da ponte', ['publicar_no_ambiente', 'corrigir_commit', 'reabrir_fase', 'simular_guarda'].every((n) => ponte.includes(`'${n}'`)))
+  }
+  // ============================================================================================ 10
+  // Decisão do Jean (26/10): provar duas rotas no teste05 custou 38 cartões e várias voltas (o script de prova nasce em
+  // `provas/` da atividade, fora do projeto, e `enviar_ao_ambiente` só aceitava origem dentro do projeto).
+  console.log('\n10) provas/ da atividade como origem do envio, e comandos de prova sem cartão no ambiente de teste')
+  {
+    const PROVA = '/home/atualizador/mikoshi-prova'
+    const FICHA = AMBIENTES({ pasta: '/var/www/html/teste05', branchBase: '6.6.0.1', escritaExtra: [PROVA], leituraExtra: [PROVA], provaSemCartao: { pasta: PROVA } })
+    const cartoesPedidos = (L) => L.perguntas.filter((p) => p.opcoes?.some((o) => /^Executar/.test(o.rotulo))).length
+    const BRANCH = 'mikoshi/rein-prova-x'
+
+    const L = laboratorio({ ambientes: FICHA })
+    await L.chamar('iniciar_atividade', { tipo: 'verificacao', porte: 'pequeno', titulo: 'Provar a rota', objetivo: 'provar duas rotas no ambiente de teste' })
+    L.gravarEstado({ branch: BRANCH, branches: { rein: BRANCH } })
+    const provas = join(L.pasta(), 'provas')
+    mkdirSync(join(provas, 'rota-x'), { recursive: true })
+    writeFileSync(join(provas, 'rota-x', 'prova.php'), '<?php echo 1;')
+    mkdirSync(join(L.pasta(), 'fora'), { recursive: true })
+    writeFileSync(join(L.pasta(), 'fora', 'x.php'), '<?php')
+    const executar = (comando) => L.chamarCru('executar_no_ambiente', { ambiente: 'homologacao', comando, porque: 'Prova a rota no ambiente de teste, sem mexer em mais nada.' })
+
+    // --- item 6: a origem do envio
+    limparLog()
+    const antes = cartoesPedidos(L)
+    const envioProva = await L.chamarCru('enviar_ao_ambiente', { ambiente: 'homologacao', origem: join(provas, 'rota-x'), destino: `${PROVA}/rota-x`, porque: 'Envia o script de prova para a pasta de prova do ambiente.' })
+    ok(
+      'enviar_ao_ambiente: origem em provas/ da atividade + destino <pasta de prova>/<sub> vai SEM cartão',
+      !envioProva.erro && envioProva.texto.startsWith('Enviado sem cartão (destino de prova pré-aprovado pela ficha de "homologacao").') && cartoesPedidos(L) === antes && chamadasAoSsh().some((l) => l.includes(`tar -C '${PROVA}/rota-x'`)),
+      envioProva.texto
+    )
+    const envioCartao = await L.chamarCru('enviar_ao_ambiente', { ambiente: 'homologacao', origem: join(provas, 'rota-x'), destino: '/var/www/html/teste05/rota-y', porque: 'Envia o script de prova para dentro do site de teste.' })
+    ok('enviar_ao_ambiente: origem em provas/ com destino FORA da pasta de prova aceita a origem, mas pede o cartão de sempre', cartoesPedidos(L) === antes + 1 && envioCartao.texto.includes('NÃO aprovou'), envioCartao.texto)
+    L.cartoes.push({ texto: 'Executar — Envia exatamente esta pasta para este destino, uma vez.' })
+    const envioAprovado = await L.chamarCru('enviar_ao_ambiente', { ambiente: 'homologacao', origem: join(provas, 'rota-x'), destino: '/var/www/html/teste05/rota-z', porque: 'Envia o script de prova para dentro do site de teste.' })
+    ok('enviar_ao_ambiente: com o ok do Jean a resposta segue a de sempre', !envioAprovado.erro && envioAprovado.texto.startsWith('Enviado, com o ok do Jean.'), envioAprovado.texto)
+    const pedidosAntesDaRecusa = cartoesPedidos(L)
+    const foraDeProvas = await L.chamarCru('enviar_ao_ambiente', { ambiente: 'homologacao', origem: join(L.pasta(), 'fora'), destino: `${PROVA}/outra`, porque: 'Envia uma pasta que não é a provas/ da atividade.' })
+    ok(
+      'enviar_ao_ambiente: pasta da atividade que não é provas/ é recusada ANTES do cartão, e a recusa cita a provas/ da atividade',
+      foraDeProvas.erro && foraDeProvas.texto.includes('recusado antes de perguntar') && foraDeProvas.texto.includes('provas/') && cartoesPedidos(L) === pedidosAntesDaRecusa,
+      foraDeProvas.texto
+    )
+
+    // --- item 6, no plano de publicação
+    limparLog()
+    L.cartoes.push({ texto: DEUS_OK })
+    const plano = await L.chamarCru('publicar_no_ambiente', {
+      ambiente: 'homologacao',
+      porque: PORQUE,
+      passos: [
+        { tipo: 'enviar', origem: join(provas, 'rota-x'), destino: `${PROVA}/rota-w` },
+        { tipo: 'comando', comando: `rm -rf ${PROVA}/velho` }
+      ],
+      conferir: [{ comando: 'cat versao.txt', esperado_texto: '6.6.0.1' }]
+    })
+    ok('publicar_no_ambiente: o passo de envio aceita a origem em provas/ da atividade (e continua pedindo o cartão do plano)', !plano.erro && cartoesPedidos(L) === pedidosAntesDaRecusa + 1 && chamadasAoSsh().some((l) => l.includes(`tar -C '${PROVA}/rota-w'`)), plano.texto)
+
+    // --- item 5: os comandos de prova
+    for (const cmd of [
+      'git fetch origin',
+      `git fetch origin ${BRANCH}`,
+      `git checkout -B ${BRANCH} origin/${BRANCH}`,
+      '__base__',
+      `git pull --ff-only origin ${BRANCH}`,
+      `php ${PROVA}/rota-x/prova.php --rota=api/v1/os 2>&1`,
+      `rm -rf ${PROVA}/rota-x`
+    ]) {
+      const comando = cmd === '__base__' ? 'git checkout 6.6.0.1' : cmd
+      limparLog()
+      const pedidos = cartoesPedidos(L)
+      const r = await executar(comando)
+      ok(
+        `executar_no_ambiente: \`${comando}\` roda sem cartão`,
+        !r.erro && r.texto.startsWith('Rodou sem cartão (comando de prova pré-aprovado pela ficha de "homologacao").') && cartoesPedidos(L) === pedidos && chamadasAoSsh().some((l) => l.includes(`cd '/var/www/html/teste05' && ${comando}`)),
+        r.texto
+      )
+    }
+    // --- o que continua pedindo cartão (ou nem chega nele)
+    for (const [rotulo, comando] of [
+      ['branch que não é da atividade nem a base', 'git checkout master'],
+      ['pull sem --ff-only', `git pull origin ${BRANCH}`],
+      ['rm -rf da própria pasta de prova', `rm -rf ${PROVA}`],
+      ['php fora da pasta de prova', 'php /var/www/html/teste05/x/prova.php'],
+      ['php com argumento perigoso', `php ${PROVA}/rota-x/prova.php --a=$(id)`]
+    ]) {
+      limparLog()
+      const pedidos = cartoesPedidos(L)
+      const r = await executar(comando)
+      const pediuOCartao = cartoesPedidos(L) === pedidos + 1 && r.texto.includes('NÃO aprovou')
+      const recusouAntes = r.erro && r.texto.includes('recusado antes de perguntar') && cartoesPedidos(L) === pedidos
+      ok(`executar_no_ambiente: ${rotulo} não roda sem cartão (pede o ok ou é recusado antes)`, (pediuOCartao || recusouAntes) && !r.texto.startsWith('Rodou sem cartão') && chamadasAoSsh().length === 0, r.texto)
+    }
+    limparLog()
+    const corrente = await executar('git fetch origin && ls')
+    ok('executar_no_ambiente: corrente com "&&" segue recusada pela guarda, antes de qualquer cartão', corrente.erro && corrente.texto.includes('recusado antes de perguntar') && chamadasAoSsh().length === 0, corrente.texto)
+
+    // --- sem a ficha, o cartão de sempre (inclusive no mesmo comando)
+    const S = laboratorio({ ambientes: AMBIENTES({ pasta: '/var/www/html/teste05', branchBase: '6.6.0.1', escritaExtra: [PROVA] }) })
+    S.cartoes.push({ texto: 'Não executar — Nada roda' })
+    const semFicha = await S.chamarCru('executar_no_ambiente', { ambiente: 'homologacao', comando: 'git fetch origin', porque: 'Sem provaSemCartao na ficha este continua pedindo o cartão.' })
+    ok('ambiente sem provaSemCartao na ficha: `git fetch origin` pede o cartão', cartoesPedidos(S) === 1 && semFicha.texto.includes('NÃO aprovou'), semFicha.texto)
+
+    // --- sem atividade ativa: nada extra (nem origem em provas/, nem branch de atividade)
+    const N = laboratorio({ ambientes: FICHA })
+    N.cartoes.push({ texto: 'Não executar — Nada roda' })
+    const semAtividade = await N.chamarCru('enviar_ao_ambiente', { ambiente: 'homologacao', origem: join(N.home, 'qualquer', 'provas', 'x'), destino: `${PROVA}/x`, porque: 'Sem atividade ativa não há provas/ de onde enviar.' })
+    ok('sem atividade ativa: origem fora do projeto é recusada, dizendo que só o projeto vale', semAtividade.erro && semAtividade.texto.includes('sem atividade ativa') && cartoesPedidos(N) === 0, semAtividade.texto)
+    const baseSemAtividade = await N.chamarCru('executar_no_ambiente', { ambiente: 'homologacao', comando: 'git checkout 6.6.0.1', porque: 'Devolve o ambiente à base, sem atividade ativa.' })
+    const branchSemAtividade = await N.chamarCru('executar_no_ambiente', { ambiente: 'homologacao', comando: `git checkout ${BRANCH}`, porque: 'Sem atividade ativa a branch da atividade não vale.' })
+    ok('sem atividade ativa: a base do ambiente segue sem cartão e qualquer outra branch pede o cartão', baseSemAtividade.texto.startsWith('Rodou sem cartão') && cartoesPedidos(N) === 1 && branchSemAtividade.texto.includes('NÃO aprovou'), `${baseSemAtividade.texto}\n---\n${branchSemAtividade.texto}`)
+
+    // --- as descrições
+    const descricao = (n) => L.ferramenta(n).description ?? ''
+    ok('enviar_ao_ambiente: a descrição diz que a origem pode ser provas/ da atividade e fala do envio sem cartão', descricao('enviar_ao_ambiente').includes('`provas/` da atividade') && descricao('enviar_ao_ambiente').includes('provaSemCartao') && descricao('enviar_ao_ambiente').includes('Enviado sem cartão'), descricao('enviar_ao_ambiente').slice(-700))
+    ok('executar_no_ambiente: a descrição lista os comandos de prova sem cartão', descricao('executar_no_ambiente').includes('provaSemCartao') && descricao('executar_no_ambiente').includes('git pull --ff-only origin') && descricao('executar_no_ambiente').includes('Rodou sem cartão'), descricao('executar_no_ambiente').slice(-900))
   }
 } finally {
   site.closeAllConnections?.()

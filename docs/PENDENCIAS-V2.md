@@ -740,3 +740,50 @@ a classe do método e o repositório do C7, e conferiu no banco as permissões d
 - **`revisar_mudanca` exigia caminho em atividade sem diff.** **Feito em 26/10:** `caminhos` opcional; vazio vale no final de atividade sem commit nem arquivo tocado (`atividadeSemDiff`), e o pedido ao revisor diz "nenhum — … revise as EVIDÊNCIAS (provas/, observações, publicação, consultas ao ambiente) contra a SPEC"; com diff, vazio é recusado.
 - **Fase de ambiente sem critério (`atende`) e o literal "nada".** **Feito em 26/10:** fase de ambiente aceita `definir_fases`/`acrescentar_fase` sem `atende`; "nada" (texto ou item da lista) vira `[]` em todos os casos (`normalizarAtende`).
 - **O historiador estourou o limite (26/10 00:12, ~266 mil tokens para 200 mil).** **Causa:** os marcos de fase e de review mandavam todos os eventos crus desde o marco anterior. **Feito em 26/10:** o pedido é cortado para ficar abaixo de ~150 mil tokens estimados (3 caracteres por token): eventos mais recentes primeiro, teto de 4.000 caracteres por evento e uma linha de resumo (quantos, de que tipo) para o que ficou de fora (`ajustarEventos`, `ponte/historiador.mjs`).
+
+## Parado em 26/10 (o Jean voltou o foco para a integração do C7 com o Ctrl-e)
+
+Próximo lote de plataforma, quando voltarmos à Mikoshi (padrão: subagente Sonnet, teste, commit, implantação com backup):
+
+- **"Atacar agora" de um achado de documentação cria atividade em vez de fase.** O ADR da busca leve levou 4 atividades
+  (~US$ 12,65). Achado de documentação da mesma atividade deve virar fase de documentação dela.
+- **Fato de documentação sem fonte.** Toda afirmação nova numa fase de documentação cita a linha de código ou a decisão
+  que a sustenta. A causa raiz do ARMADILHAS falso ("pull request na 6.6.0.1") foi o ADR de 15/10 nunca superado.
+- **`repositorio: "projeto"` inconsistente:** uma ferramenta o recusou enquanto `definir_fases` o pede.
+- **`tar -t`/`tar -tzf` recusado como não leitura** (26/10, procura do arquivo das pendências).
+- **Atividade de triagem não tem caminho sem fase.** `definir_fases` exige ≥1 fase; a Arquiteta inventou uma fase de
+  greps para caber. Avaliar `fases: []` para investigação cujo produto são sub-atividades registradas.
+- **Build da Web ainda em Node 22**; tornar o Node 24 (`ctrle7-node24-test`) opção do build.
+- **Pastas `anterior-*` acumulam no servidor do C7**: limpeza com cartão.
+- **Reiniciar a `mikoshi-conversa`** para carregar o bundle novo (com cuidado: ver se há conversa em curso).
+- **Contagem errada no `concluir_atividade`** (disse 8, registrou 9): baixo, só observar.
+
+Da REIN, combinados mas não feitos (vão como atividade da REIN):
+
+- **12:** o hook `docs-protegidos` dos repositórios da REIN cobrir o `CLAUDE.md`.
+- **13:** a receita da imagem `ctrle7-php85-test` versionada na Ctrle7Api.
+- **"Decisões em vigor" na Configuração da REIN** (merge na 6.6.0.1 pela plataforma, sem PR; busca leve; c5 pela VPS).
+- **Marcar o ADR de 2026-10-15 como superado** (só a linha `Status:`), numa atividade curta de documentação.
+
+Depois: o item 8, as telas.
+
+## Da P1 da REIN (26/10, rotas /pendencias e /produtos pelos métodos da Jeni)
+
+Números: 6 fases aprovadas, 19 no fim; ~US$ 30; ~5 h; 38 cartões ao Jean; 42 recusas. Não foi loop (cada rodada
+achou um problema real: tipo 4 sem configuração, `lpp` ausente na sessão da api/v1, paginação do método sem
+`total_records`, ordem do script), mas o custo de cada descoberta foi alto. De onde veio o desperdício:
+
+- **Envio de arquivo de prova:** `enviar_ao_ambiente` só aceita origem dentro do projeto; o script nasceu em
+  `provas/` da atividade. Virou cópia para `Ctrle/api/v1/.prova-tmp` (dentro do repo e da pasta pública: risco de
+  commit) e cópias manuais minhas. Aceitar `provas/` da atividade como origem.
+- **Cartão por comando no teste05:** fetch, checkout, pull, rodar script, rm — cada um um cartão. O teste05 é livre
+  para teste. Avaliar classes pré-aprovadas no ambiente de teste (git da branch da atividade, rodar/apagar em
+  `mikoshi-prova`) ou um plano de vários passos com um cartão.
+- **Checkpoint de replanejamento:** três vezes; a conta do limite soma tudo desde o começo, e "Continuar, mais 3"
+  esgotou antes da 3ª fase.
+- **`acrescentar_fase` com dependência entre fases da mesma chamada** é recusado ("depende da fase 14, que não
+  existe").
+- **Fases fechadas como "falhou" e depois reabertas para ok** só para concluir: arrumação que custa voltas.
+- **Banco do teste05** só pelo ambiente `homologacao` (o mesmo banco): a Arquiteta não sabia.
+- **Meu lado:** mandei duas hipóteses antes da evidência (kit, depois cliente) e cada uma custou uma rodada; o que
+  achou a causa foi pedir arquivo:linha no log. Primeiro a evidência, depois a hipótese.
