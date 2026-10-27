@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-26 23:38
+`acrescentar_fase`: uma fase nova pode depender de outra fase nova da MESMA chamada que venha antes (as novas levam os próximos números do plano, em ordem); a resposta diz quantas ainda cabem antes do checkpoint (não pergunte você: a ferramenta pergunta); "Continuar, mais 3" libera 3. `consultar_ambiente` `sql` no `teste05`: a ficha pode ter `bancoDaFicha: "HML_"` (o banco da homologação); sem ela, consulte com `homologacao`.
+
 ## 2026-10-26 23:10
 `enviar_ao_ambiente`/`publicar_no_ambiente`: a origem pode ser uma pasta dentro de `provas/` da atividade (não copie o script de prova para o repositório). Ambiente de teste com `provaSemCartao` na ficha: `git fetch/checkout/pull` da branch da atividade ou da base, `php <pasta de prova>/<sub>/x.php --args`, `rm -rf <pasta de prova>/<sub>` e envio para `<pasta de prova>/<sub>` rodam SEM cartão.
 

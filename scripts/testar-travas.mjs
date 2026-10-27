@@ -58,7 +58,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
+import { buildSync } from 'esbuild'
 import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 let falhas = 0
 function ok(nome, condicao, detalhe = '') {
@@ -70,7 +72,7 @@ function ok(nome, condicao, detalhe = '') {
   }
 }
 
-const BUNDLE = join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
+const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
 if (!existsSync(BUNDLE)) {
   console.error(`não achei ${BUNDLE} — rode \`npm run build:ponte\` antes`)
   process.exit(1)
@@ -364,8 +366,10 @@ async function parteCheckpoint() {
 
     const um = await lab.chamar('acrescentar_fase', nova(1))
     ok('1 acrescentada contra 2 aprovadas passa', /acrescentada\(s\) ao plano/.test(um), um.slice(0, 200))
+    ok('a resposta diz quantas ainda cabem sem perguntar ao Jean (1)', um.includes('ainda cabem 1 fase(s) sem perguntar ao Jean') && /a ferramenta pede o ok/.test(um) && /não pergunte você antes/.test(um), um)
     const dois = await lab.chamar('acrescentar_fase', nova(2))
     ok('2 acrescentadas contra 2 aprovadas ainda passa (não "passou" o aprovado)', /acrescentada\(s\) ao plano/.test(dois), dois.slice(0, 200))
+    ok('no limite a resposta diz que não cabe mais nenhuma (0)', dois.includes('ainda cabem 0 fase(s) sem perguntar ao Jean'), dois)
 
     // Documentação e só-comentário não contam: existem DEPOIS do review final e não podem ser barradas.
     const doc = await lab.chamar('acrescentar_fase', nova('doc', { documentacao: true, repositorio: undefined }))
@@ -389,12 +393,14 @@ async function parteCheckpoint() {
     const resp1 = await perguntarCheckpoint('O plano aprovado tinha dois itens e a gente passou, posso seguir?')
     ok('o Jean recebe a pergunta fixa, com os números do plano', perguntas.length === 1 && perguntas[0].texto === 'O plano aprovado tinha 2 fases; já foram acrescentadas 2. Continuar com esta fase, parar aqui (registrar o resto para depois) ou replanejar?', perguntas[0]?.texto)
     ok('com as opções Continuar / Parar aqui / Replanejar', JSON.stringify(perguntas[0].opcoes?.map((o) => o.rotulo)) === JSON.stringify(['Continuar', 'Parar aqui', 'Replanejar']), JSON.stringify(perguntas[0].opcoes))
+    ok('(sem número na resposta, a regra de sempre: nada de "como ele pediu" no PLAN.md)', !/como ele pediu/.test(lab.plano()), lab.plano().slice(-400))
     ok('o limite novo é o atual + o tamanho do plano aprovado (2 + 2), gravado no atividade.json', lab.estado().checkpointFases?.limite === 4 && !lab.estado().checkpointFases.pendente, JSON.stringify(lab.estado().checkpointFases))
     ok('a Arquiteta é avisada do limite novo', /limite de fases acrescentadas subiu para 4/.test(resp1), resp1)
 
     // 3) Depois do "Continuar" o acrescentar_fase volta a aceitar.
     const passou = await lab.chamar('acrescentar_fase', nova(3))
     ok('depois do "Continuar" o acréscimo entra', /acrescentada\(s\) ao plano/.test(passou) && lab.estado().fases.length === 6, passou.slice(0, 200))
+    ok('e a resposta conta quanto resta do limite novo (4 - 3 = 1)', passou.includes('ainda cabem 1 fase(s) sem perguntar ao Jean'), passou)
     const md = lab.plano()
     ok('o PLAN.md ganhou a seção do checkpoint com a resposta do Jean', md.includes('### Checkpoint de replanejamento') && /O Jean respondeu: \*\*Continuar \(limite de fases acrescentadas: 4\)\*\*/.test(md), md.slice(-700))
     ok('a seção traz os números do plano', /2 aprovadas, 2 acrescentadas/.test(md), md.slice(-700))
@@ -452,6 +458,160 @@ async function parteCheckpoint() {
   } finally {
     lab2.limpar()
   }
+}
+
+async function parteCheckpointComNumero() {
+  console.log('\n4b) o "Continuar" do Jean com número vale o número; pergunta que imita o checkpoint não vai a ele (26/10)')
+  const perguntas = []
+  const respostas = []
+  const lab = laboratorio({
+    perguntar: async (p) => {
+      if (p.tipo !== 'pergunta') return { texto: 'pode ir', aprovado: true }
+      perguntas.push(p)
+      return { texto: respostas.shift() ?? 'Continuar', aprovado: false }
+    }
+  })
+  const fraseJean = 'O plano passou do que o Jean aprovou e preciso da decisão dele.'
+  const nova = (n) => ({
+    fases: [fase(`acrescentada ${n}`, 'nada a testar, é teste seco')],
+    motivo: `o teste da fase anterior revelou trabalho do mesmo objetivo (${n})`
+  })
+  try {
+    await atividadeExecutando(lab, [fase('aprovada 1', 'nada'), fase('aprovada 2', 'nada')])
+
+    // A Arquiteta, por conta própria e sem checkpoint armado, imita a pergunta (era o caso das 00:04, 00:24 e 22:21 de 26/10).
+    const imitada = await lab.chamar('perguntar_ao_jean', {
+      pergunta: 'O plano aprovado tinha 2 fases; já foram acrescentadas 10. Continuar com esta fase, parar aqui ou replanejar?',
+      fraseParaOJean: fraseJean
+    })
+    ok('pergunta com o texto do checkpoint SEM checkpoint armado não vai ao Jean', perguntas.length === 0 && /não há checkpoint de fases armado/.test(imitada) && /acrescentar_fase/.test(imitada), imitada)
+    const comAsProprias = await lab.chamar('perguntar_ao_jean', {
+      pergunta: 'Já acrescentei 6 fases além do plano que você aprovou. Posso continuar acrescentando, ou prefere parar aqui?',
+      fraseParaOJean: fraseJean
+    })
+    ok('o mesmo com as palavras dela (acrescentadas + continuar/parar): também não vai', perguntas.length === 0 && /não há checkpoint de fases armado/.test(comAsProprias), comAsProprias)
+    const comum = await lab.chamar('perguntar_ao_jean', { pergunta: 'Qual das duas fases acrescentadas você prefere manter?', fraseParaOJean: fraseJean })
+    ok('pergunta comum sobre fases (sem oferecer continuar/parar/replanejar) segue normal', perguntas.length === 1 && perguntas[0].texto.startsWith('Qual das duas') && !/não há checkpoint/.test(comum), comum)
+    perguntas.length = 0
+
+    await lab.chamar('acrescentar_fase', nova(1))
+    await lab.chamar('acrescentar_fase', nova(2))
+    const barrado = await lab.chamar('acrescentar_fase', nova(3))
+    ok('a 3ª acrescentada contra 2 aprovadas é barrada', /NADA foi acrescentado/.test(barrado) && /Esta é a ÚNICA pergunta de fases/.test(barrado), barrado.slice(0, 200))
+    ok('a recusa avisa que a pergunta é a única (as seguintes dizem quantas cabem)', /cada acrescentar_fase diz quantas ainda cabem/.test(barrado), barrado)
+
+    // Com o checkpoint armado, a Arquiteta que reescreve a pergunta com as próprias palavras recebe o texto fixo.
+    respostas.push('Continuar, com no máximo mais 3')
+    const r1 = await lab.chamar('perguntar_ao_jean', {
+      pergunta: 'Já são 2 fases acrescentadas além do aprovado. Posso continuar, parar aqui ou replanejar?',
+      fraseParaOJean: fraseJean
+    })
+    ok('armado, a pergunta com as palavras dela sai como o código monta, com as 3 opções', perguntas.length === 1 && perguntas[0].texto.startsWith('O plano aprovado tinha 2 fases; já foram acrescentadas 2.') && perguntas[0].opcoes?.length === 3, JSON.stringify(perguntas[0]))
+    const cp = lab.estado().checkpointFases
+    ok('"Continuar, com no máximo mais 3": limite = acrescentadas (2) + 3 = 5, não 2 + 2 aprovadas', cp?.limite === 5 && !cp.pendente, JSON.stringify(cp))
+    ok('a Arquiteta é avisada do número dele', /subiu para 5/.test(r1) && /mais 3/.test(r1) && /não pergunte de novo/.test(r1), r1)
+    ok('o PLAN.md registra o número que ele pediu', /Continuar \(limite de fases acrescentadas: 5, como ele pediu: mais 3\)/.test(lab.plano()), lab.plano().slice(-500))
+
+    // O limite novo: 3 acrescentadas cabem (3, 4, 5), a 6ª não.
+    const tres = await lab.chamar('acrescentar_fase', nova(3))
+    ok('depois do número dele a barrada entra, e diz que ainda cabem 2', /acrescentada\(s\) ao plano/.test(tres) && tres.includes('ainda cabem 2 fase(s)'), tres)
+    await lab.chamar('acrescentar_fase', nova(4))
+    const cinco = await lab.chamar('acrescentar_fase', nova(5))
+    ok('a 5ª ainda cabe e a resposta diz 0', /acrescentada\(s\) ao plano/.test(cinco) && cinco.includes('ainda cabem 0 fase(s)'), cinco)
+    const seis = await lab.chamar('acrescentar_fase', nova(6))
+    ok('a 6ª passa do limite que ele deu: barrada de novo, com 5 já acrescentadas', /NADA foi acrescentado/.test(seis) && seis.includes('já foram acrescentadas 5'), seis.slice(0, 250))
+
+    // Número menor do que a chamada barrada precisava: vale o mínimo da chamada (nunca um limite que a deixaria barrada de novo).
+    respostas.push('Continuar, só mais 0 fases')
+    await lab.chamar('perguntar_ao_jean', { pergunta: 'O plano aprovado tinha 2 fases; já foram acrescentadas 5. Continuar com esta fase, parar aqui ou replanejar?', fraseParaOJean: fraseJean })
+    ok('"mais 0" não é número: vale a regra de sempre (5 + 2 aprovadas = 7)', lab.estado().checkpointFases?.limite === 7, JSON.stringify(lab.estado().checkpointFases))
+    const seteDeUmaVez = await lab.chamar('acrescentar_fase', {
+      fases: ['a', 'b', 'c'].map((n) => fase(`lote ${n}`, 'nada a testar, é teste seco')),
+      motivo: 'três de uma chamada só, mais do que o limite deixa'
+    })
+    ok('uma chamada com 3 (precisa de 8 > 7) é barrada', /NADA foi acrescentado/.test(seteDeUmaVez) && lab.estado().checkpointFases?.pendente?.precisa === 8, JSON.stringify(lab.estado().checkpointFases))
+    respostas.push('Continuar, mais 1 fase')
+    await lab.chamar('perguntar_ao_jean', { pergunta: 'O plano aprovado tinha 2 fases; já foram acrescentadas 5. Continuar com esta fase, parar aqui ou replanejar?', fraseParaOJean: fraseJean })
+    ok('número pequeno demais para a chamada barrada: o limite sobe ao que ela precisava (8)', lab.estado().checkpointFases?.limite === 8, JSON.stringify(lab.estado().checkpointFases))
+  } finally {
+    lab.limpar()
+  }
+}
+
+async function parteDependenciaNaMesmaChamada() {
+  console.log('\n4c) acrescentar_fase: uma fase nova pode depender de outra fase nova da MESMA chamada, se vier antes (26/10)')
+  const lab = laboratorio()
+  const lote = (...deps) =>
+    deps.map((depende, i) => ({ ...fase(`nova ${i + 1}`, 'nada a testar, é teste seco'), depende }))
+  try {
+    // 4 aprovadas: as novas levam 5, 6, 7 e cabem (3 <= 4), então só a dependência está em jogo.
+    await atividadeExecutando(lab, [1, 2, 3, 4].map((n) => fase(`aprovada ${n}`, 'nada')))
+    const motivo = 'o teste da fase 4 revelou trabalho do mesmo objetivo'
+
+    const propria = await lab.chamar('acrescentar_fase', { fases: lote([5]), motivo })
+    ok('depender de si mesma (a 5, a 1ª da lista) é recusado, dizendo o motivo e os números válidos', /que é ela mesma/.test(propria) && /Números válidos para ela: 1–4/.test(propria), propria)
+    const posterior = await lab.chamar('acrescentar_fase', { fases: lote([6], []), motivo })
+    ok('depender de uma posterior da mesma chamada (a 6) é recusado como ciclo', /DEPOIS dela/.test(posterior) && /Números válidos para ela: 1–4/.test(posterior), posterior)
+    const naoExiste = await lab.chamar('acrescentar_fase', { fases: lote([], [99]), motivo })
+    ok('a 2ª da lista citando a 99 diz que não existe, e que as válidas vão de 1 a 5 (a 5 é a anterior desta chamada)', /que não existe neste plano/.test(naoExiste) && /Números válidos para ela: 1–5 \(5 é a fase anterior desta chamada\)/.test(naoExiste), naoExiste)
+    const segundaEla = await lab.chamar('acrescentar_fase', { fases: lote([], [6]), motivo })
+    ok('a 2ª da lista (a 6) dependendo de si mesma também é recusada', /fase nova 6/.test(segundaEla) && /que é ela mesma/.test(segundaEla), segundaEla)
+    ok('nenhuma recusa acrescentou nada', lab.estado().fases.length === 4, String(lab.estado().fases.length))
+
+    const bom = await lab.chamar('acrescentar_fase', { fases: lote([4], [5], [5, 6, 2]), motivo })
+    ok('depender de existente (4), da anterior da chamada (5) e de várias anteriores (5, 6 e a existente 2) entra', /fase\(s\) 5, 6, 7 acrescentada\(s\)/.test(bom), bom)
+    const deps = lab.estado().fases.slice(4).map((x) => x.depende.join(','))
+    ok('as dependências ficaram gravadas como pedidas (ordenadas)', JSON.stringify(deps) === JSON.stringify(['4', '5', '2,5,6']), JSON.stringify(deps))
+    ok('e a resposta diz quantas ainda cabem (limite 4, 3 acrescentadas: 1)', bom.includes('ainda cabem 1 fase(s)'), bom)
+
+    // Os números seguem do MAIOR do plano, e agora existem 5, 6 e 7: a próxima chamada pode citá-los como existentes.
+    const seguinte = await lab.chamar('acrescentar_fase', { fases: [{ ...fase('depende da 7', 'nada a testar, é teste seco'), depende: [7] }], motivo })
+    ok('uma fase de OUTRA chamada pode depender das que a chamada anterior criou (a 7)', /fase\(s\) 8 acrescentada\(s\)/.test(seguinte), seguinte)
+  } finally {
+    lab.limpar()
+  }
+}
+
+/** Funções puras do checkpoint (atividades.ts), bundladas à parte: o bundle da ponte não as exporta. */
+async function parteParserDoCheckpoint() {
+  console.log('\n4d) o parser da resposta ao checkpoint: decisão e número de fases (26/10)')
+  mkdirSync(join(process.cwd(), 'dist-teste'), { recursive: true })
+  const dir = mkdtempSync(join(process.cwd(), 'dist-teste', 'travas-'))
+  let m
+  try {
+    const outfile = join(dir, 'atividades.mjs')
+    buildSync({ entryPoints: ['src/main/atividades.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile, logLevel: 'error' })
+    m = await import(pathToFileURL(outfile).href)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const { fasesDaRespostaDoCheckpointDeFases: n, respostaDoCheckpointDeFases: decisao, pareceCheckpointDeFases: parece, OPCOES_CHECKPOINT_FASES } = m
+  const botao = (rotulo) => {
+    const o = OPCOES_CHECKPOINT_FASES.find((x) => x.rotulo === rotulo)
+    return `${o.rotulo} — ${o.porque}`
+  }
+  const casos = [
+    ['Continuar, com no máximo mais 3', 3],
+    ['continuar, mais 2 fases', 2],
+    ['Continuar — só para as 3 fases', 3],
+    ['Continuar, mais uma fase', 1],
+    ['continuar com duas fases', 2],
+    ['Continuar, até 20 fases', 20],
+    ['Continuar mais 12', 12],
+    ['Continuar', null],
+    [botao('Continuar'), null],
+    ['Continuar, mas na fase 14 use outro nome', null],
+    ['Continuar, mais um pouco', null],
+    ['Continuar, mais 5 dólares', null],
+    ['Continuar, mais 0 fases', null],
+    ['Continuar, mais 500', null]
+  ]
+  for (const [texto, esperado] of casos) ok(`número de fases em "${texto.slice(0, 60)}" = ${esperado}`, n(texto) === esperado, String(n(texto)))
+  ok('a decisão não mudou: "Continuar, com no máximo mais 3" continua "continuar"', decisao('Continuar, com no máximo mais 3') === 'continuar')
+  ok('a decisão não mudou: botões e "Parar aqui" / "Replanejar"', decisao(botao('Continuar')) === 'continuar' && decisao(botao('Parar aqui')) === 'parar' && decisao(botao('Replanejar')) === 'replanejar')
+  ok('a decisão não mudou: texto sem decisão é null', decisao('depende do custo, me diga quanto já gastou') === null)
+  ok('"parece checkpoint": acrescentadas + continuar/parar/replanejar', parece('Já acrescentei 6 fases, posso continuar?') && parece('Foram acrescentadas 10 fases; replanejar?'))
+  ok('"parece checkpoint": pergunta comum sobre fases não é', !parece('Qual fase você quer rever primeiro?') && !parece('As fases acrescentadas estão boas?') && !parece('O plano aprovado tinha uma fase só, quer outra coisa?'))
 }
 
 async function parteAmbienteCriaBranch() {
@@ -1032,6 +1192,9 @@ await parteEvidencia()
 await parteFalhaERetentativa()
 await parteParalelo()
 await parteCheckpoint()
+await parteCheckpointComNumero()
+await parteDependenciaNaMesmaChamada()
+await parteParserDoCheckpoint()
 await parteAmbienteCriaBranch()
 await parteArvoreSujaRecusa()
 await parteSemAmbienteNaoMexeEmBranch()

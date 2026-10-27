@@ -1044,13 +1044,18 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
  * da tela (mikoshi-web, `servidor/banco.ts`): HML_ homologação, DEV_
  * desenvolvimento. Produção não tem: lá nunca há consulta SQL direta
  * (G8.8-AMBIENTE-DKT.md), mesmo que alguém salve um PROD_DB_* na tela.
+ *
+ * `bancoDaFicha` (a chave opcional do ambiente no ambientes.json) é para o ambiente cujo NOME não diz de qual banco ele
+ * é — o `teste05` (Ctrl-e de teste) usa o MESMO banco da `homologacao`, e pelo nome não teria prefixo nenhum (26/10: a
+ * Arquiteta recebia "não tem banco" e não sabia que o banco existia). Só vale `HML_` ou `DEV_`, e só quando o nome não dá
+ * um prefixo: qualquer outro valor é ignorado, e nome com `prod` nunca tem banco, nem por esta chave.
  */
-function prefixoDaFicha(nomeAmbiente) {
+function prefixoDaFicha(nomeAmbiente, bancoDaFicha) {
   const n = nomeAmbiente.toLowerCase()
   if (n.includes('prod')) return null
   if (n.includes('homolog') || n === 'hml') return 'HML_'
   if (n.startsWith('dev') || n.startsWith('desenv')) return 'DEV_'
-  return null
+  return bancoDaFicha === 'HML_' || bancoDaFicha === 'DEV_' ? bancoDaFicha : null
 }
 
 /** Valor do `segredos.env` da tela: aspa simples no estilo do shell (`variaveis.ts#citar`). */
@@ -1075,13 +1080,20 @@ function descitar(v) {
  */
 export function fonteDoBanco(pastaProjeto, nomeAmbiente, amb) {
   if (amb.banco) return { ok: true, dialeto: 'sqlserver' }
-  const prefixo = prefixoDaFicha(nomeAmbiente)
+  // `lerAmbientes` (ambientes.ts) descarta o campo que não conhece, então `bancoDaFicha` se lê do JSON cru.
+  const prefixo = prefixoDaFicha(nomeAmbiente, fichaCruaDoAmbiente(pastaProjeto, nomeAmbiente)?.bancoDaFicha)
   const semBanco = (extra) => ({
     ok: false,
     ausente: true,
     motivo: `ambiente "${nomeAmbiente}" não tem banco configurado para consulta direta${extra}`
   })
-  if (!prefixo) return semBanco(' (produção, ou um nome de ambiente sem prefixo de banco: nunca há SQL direto aí)')
+  if (!prefixo) {
+    // Produção nunca tem SQL direto. Qualquer outro nome sem prefixo pode usar o banco de outro ambiente: a dica diz como.
+    if (nomeAmbiente.toLowerCase().includes('prod')) return semBanco(' (produção: nunca há SQL direto aí)')
+    return semBanco(
+      ' (o nome não indica de qual banco ele é). Se ele usa o MESMO banco da homologação, a ficha dele em ambientes.json aceita "bancoDaFicha": "HML_" (ou "DEV_" para o de desenvolvimento) — peça ao Jean para acrescentar, ou consulte com o ambiente que tem o banco (por exemplo "homologacao")'
+    )
+  }
   const apelido = apelidoDe(pastaProjeto)
   const arquivo = join(ACESSOS, apelido, 'segredos.env')
   const dica = ` — o Jean configura na mikoshi-web, Configuração → Base de dados, aba ${prefixo === 'HML_' ? 'Homologação' : 'Desenvolvimento'} (${prefixo}DB_*)`

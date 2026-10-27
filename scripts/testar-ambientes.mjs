@@ -1173,6 +1173,59 @@ try {
           JSON.stringify(soDev)
         )
 
+        // `bancoDaFicha` (26/10): o teste05 usa o banco da homologação, mas o nome dele não diz isso. A chave vem do JSON
+        // CRU (`lerAmbientes` a descarta), então o teste escreve o ambientes.json do projeto e o restaura no fim.
+        {
+          const arq = join(projetoOpenvpn, 'docs', '.IA', 'environment', 'ambientes.json')
+          const original = readFileSync(arq, 'utf8')
+          const base = { host: 'x', pasta: '/var/www', branchBase: 'homolog' }
+          const com = (ambientes) => writeFileSync(arq, JSON.stringify({ homologacao: base, ...ambientes }))
+          try {
+            com({ teste05: base, 'teste05-hml': { ...base, bancoDaFicha: 'HML_' }, 'teste05-dev': { ...base, bancoDaFicha: 'DEV_' } })
+            const semChave = fonteDoBanco(projetoOpenvpn, 'teste05', {})
+            conferir(
+              'fonteDoBanco: ambiente sem prefixo pelo nome e sem bancoDaFicha segue sem banco, e a mensagem sugere a chave',
+              semChave.ok === false && semChave.ausente === true && semChave.motivo.includes('bancoDaFicha') && semChave.motivo.includes('"HML_"'),
+              JSON.stringify(semChave)
+            )
+            const comHml = fonteDoBanco(projetoOpenvpn, 'teste05-hml', {})
+            conferir(
+              'fonteDoBanco: bancoDaFicha "HML_" dá ao teste05 o banco HML_DB_* da ficha (o da homologação)',
+              comHml.ok === true && comHml.dialeto === 'mariadb' && comHml.credencial.base === 'teste05' && comHml.credencial.host === '10.0.0.7',
+              JSON.stringify({ ...comHml, credencial: comHml.credencial && { ...comHml.credencial, senha: '(oculta)' } })
+            )
+            const comDev = fonteDoBanco(projetoOpenvpn, 'teste05-dev', {})
+            conferir(
+              'fonteDoBanco: bancoDaFicha "DEV_" procura o DEV_DB_* (aqui não há) e diz que é na aba Desenvolvimento',
+              comDev.ok === false && comDev.ausente === true && comDev.motivo.includes('Desenvolvimento') && comDev.motivo.includes('DEV_DB_*'),
+              JSON.stringify(comDev)
+            )
+            // Qualquer outro valor é ignorado (o chamador não escolhe prefixo arbitrário, PROD_ menos ainda).
+            for (const lixo of ['PROD_', 'hml_', 'HML', 'HML_ ', 'ERP_', '', 1, true, null, ['HML_']]) {
+              com({ 'teste05-lixo': { ...base, bancoDaFicha: lixo } })
+              const r = fonteDoBanco(projetoOpenvpn, 'teste05-lixo', {})
+              conferir(`fonteDoBanco: bancoDaFicha ${JSON.stringify(lixo)} é ignorado (sem banco)`, r.ok === false && r.ausente === true, JSON.stringify(r))
+            }
+            // O nome manda quando dá um prefixo; e nome com "prod" nunca tem banco, nem pela chave.
+            com({ homologacao: { ...base, bancoDaFicha: 'DEV_' }, producao: { ...base, bancoDaFicha: 'HML_' }, 'prod-teste05': { ...base, bancoDaFicha: 'HML_' } })
+            const nomeManda = fonteDoBanco(projetoOpenvpn, 'homologacao', {})
+            conferir('fonteDoBanco: o nome "homologacao" manda sobre bancoDaFicha "DEV_" (continua HML_)', nomeManda.ok === true && nomeManda.credencial.base === 'teste05', JSON.stringify(nomeManda))
+            for (const nome of ['producao', 'prod-teste05']) {
+              const r = fonteDoBanco(projetoOpenvpn, nome, {})
+              conferir(
+                `fonteDoBanco: "${nome}" nunca tem banco, mesmo com bancoDaFicha "HML_"`,
+                r.ok === false && r.ausente === true && !r.motivo.includes('bancoDaFicha'),
+                JSON.stringify(r)
+              )
+            }
+            // Sem a ficha do ambiente no ambientes.json (nome que não existe lá), a chave não aparece do nada.
+            const inexistente = fonteDoBanco(projetoOpenvpn, 'naoexiste', {})
+            conferir('fonteDoBanco: ambiente que não está no ambientes.json segue sem banco', inexistente.ok === false && inexistente.ausente === true, JSON.stringify(inexistente))
+          } finally {
+            writeFileSync(arq, original)
+          }
+        }
+
         const { r, linhas } = await chamadasDuranteA(() =>
           sql(projetoOpenvpn, 'homologacao', 'SELECT COUNT(*) AS tipos_os FROM os3_tipo_os LIMIT 1')
         )

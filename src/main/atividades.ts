@@ -1017,7 +1017,7 @@ export function contarAncestrais(
  */
 export const COMECO_PERGUNTA_CHECKPOINT_FASES = 'O plano aprovado tinha '
 export const OPCOES_CHECKPOINT_FASES: ReadonlyArray<{ rotulo: string; porque: string }> = [
-  { rotulo: 'Continuar', porque: 'Acrescenta esta fase e libera mais algumas, do tamanho do plano que você aprovou, antes de eu perguntar de novo.' },
+  { rotulo: 'Continuar', porque: 'Acrescenta esta fase e libera mais algumas, do tamanho do plano que você aprovou, antes de eu perguntar de novo (ou o número de fases que você escrever na resposta).' },
   { rotulo: 'Parar aqui', porque: 'Não acrescenta nada: o que falta vira uma atividade registrada para depois, e esta segue para fechar o que já está feito.' },
   { rotulo: 'Replanejar', porque: 'O rumo mudou: não acrescenta nada, e o plano novo nasce como atividade própria, com o seu ok.' }
 ]
@@ -1040,6 +1040,55 @@ export function respostaDoCheckpointDeFases(resposta: string): 'continuar' | 'pa
   if (/^replanej/.test(t)) return 'replanejar'
   return null
 }
+/**
+ * Quantas fases o Jean liberou, quando a resposta traz um número ("Continuar, com no máximo mais 3", "continuar, mais 2
+ * fases", "só para as 3 fases"); `null` quando não traz (vale a regra de sempre: mais tantas quanto o plano aprovado).
+ * Existe porque o "Continuar, com no máximo mais 3" de 26/10 foi lido como "Continuar" puro (+ as aprovadas) e a
+ * Arquiteta voltou a perguntar logo depois. Só vale como contagem o número ao lado de "mais"/"máximo"/"até"/"só"… ou
+ * de "fase(s)": "a fase 14" é identidade de fase, não quantidade, e "mais 5 reais" não é fase. Acima de 50 é erro de
+ * digitação ou outro assunto, e então vale a regra de sempre. Quem chama só usa em resposta que já é "Continuar"; o
+ * texto do botão não tem dígito nenhum, então ele sozinho nunca vira número.
+ */
+const NUMEROS_POR_EXTENSO: Record<string, number> = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12 }
+const PALAVRAS_DE_NUMERO = 'dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze'
+const DEPOIS_DO_NUMERO_QUE_NAO_E_FASE = '(?!\\s*(?:\\$|%|reais|dolares|usd|minutos|horas|dias))'
+// "mais 3", "no máximo 3", "até 3", "só 3", "limite de 3" ("um/uma" sozinho é artigo: só vale ao lado de "fase", na regra seguinte)
+const CONTAGEM_APOS_PALAVRA = new RegExp(
+  `\\b(?:mais|maximo|max|ate|so|apenas|somente|limite(?: de)?)\\s+(?:de\\s+)?(\\d{1,3}|${PALAVRAS_DE_NUMERO})\\b${DEPOIS_DO_NUMERO_QUE_NAO_E_FASE}`
+)
+// "3 fases", "mais uma fase", "duas novas fases"
+const CONTAGEM_ANTES_DE_FASE = new RegExp(`\\b(\\d{1,3}|um|uma|${PALAVRAS_DE_NUMERO})\\s+(?:novas?\\s+)?fases?\\b`)
+export function fasesDaRespostaDoCheckpointDeFases(resposta: string): number | null {
+  const t = semAcento(resposta)
+  const achados = [CONTAGEM_APOS_PALAVRA.exec(t), CONTAGEM_ANTES_DE_FASE.exec(t)]
+    .filter((m): m is RegExpExecArray => m !== null)
+    .sort((x, y) => x.index - y.index)
+  const bruto = achados[0]?.[1]
+  if (!bruto) return null
+  const n = /^\d+$/.test(bruto) ? Number(bruto) : NUMEROS_POR_EXTENSO[bruto]
+  return n >= 1 && n <= 50 ? n : null
+}
+/**
+ * A pergunta PARECE a do checkpoint sem começar pelo texto fixo? Para a Arquiteta que a reescreve com as próprias palavras
+ * (26/10: três perguntas por conta própria, uma delas sem checkpoint nenhum armado, e a resposta do Jean não contou): fala
+ * de fases ACRESCENTADAS ("acrescentadas", "acrescentei", "acrescentando") e oferece continuar/parar/replanejar. Pergunta comum
+ * sobre o plano não tem as duas coisas.
+ */
+export function pareceCheckpointDeFases(pergunta: string): boolean {
+  const t = semAcento(pergunta)
+  return t.includes('acrescent') && t.includes('fase') && /(continuar|parar aqui|replanej)/.test(t)
+}
+/** [1,2,3,5] -> "1–3, 5": a lista de números válidos de uma recusa, sem ocupar uma linha por fase de um plano de 30. */
+function faixasDeNumeros(numeros: number[]): string {
+  const partes: string[] = []
+  for (let i = 0; i < numeros.length; ) {
+    let j = i
+    while (j + 1 < numeros.length && numeros[j + 1] === numeros[j] + 1) j++
+    partes.push(j === i ? String(numeros[i]) : j === i + 1 ? `${numeros[i]}, ${numeros[j]}` : `${numeros[i]}–${numeros[j]}`)
+    i = j + 1
+  }
+  return partes.join(', ') || '(nenhuma)'
+}
 function semAcento(t: string): string {
   return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 }
@@ -1050,7 +1099,7 @@ function instrucaoDoCheckpointDeFases(aprovadas: number, acrescentadas: number):
     `NADA foi acrescentado. Quem decide se o plano continua crescendo é ele, não você.\n\n` +
     `Faça UMA perguntar_ao_jean agora, com este texto (a plataforma monta as opções "Continuar" / "Parar aqui" / "Replanejar"):\n\n` +
     `${perguntaDoCheckpointDeFases(aprovadas, acrescentadas)}\n\n` +
-    `Se ele responder "Continuar", o limite sobe e você chama acrescentar_fase de novo, com os mesmos argumentos. Se responder "Parar aqui" ou "Replanejar", não acrescente: o resto vira atividade registrada.`
+    `Se ele responder "Continuar", o limite sobe e você chama acrescentar_fase de novo, com os mesmos argumentos. Se responder "Parar aqui" ou "Replanejar", não acrescente: o resto vira atividade registrada. Esta é a ÚNICA pergunta de fases que você faz: depois da resposta, cada acrescentar_fase diz quantas ainda cabem, e só quando passar disso a ferramenta pergunta de novo.`
   )
 }
 /** O que `acrescentar_fase` devolve depois de o Jean ter dito para parar ou replanejar. Não pergunta de novo. */
@@ -2347,12 +2396,26 @@ export class AtividadeService {
 
     let proximo = a.fases.reduce((max, f) => Math.max(max, f.numero), 0)
     // O `depende` aqui referencia numeros de fases que JA existem — ao
-    // contrario do plano inicial, onde numero e posicao coincidem.
+    // contrario do plano inicial, onde numero e posicao coincidem — OU fases criadas por esta mesma chamada: os números
+    // novos saem de `proximo`, na ordem da lista (ver `novas`), então a Arquiteta sabe de antemão qual será o da primeira
+    // (26/10: "depende da fase 14, que nao existe" quando a 14 era a primeira desta chamada, e ela teve de acrescentar uma
+    // fase por vez). Só vale depender de uma fase nova que vem ANTES na lista: nem a própria nem uma posterior, que seria ciclo.
     const numerosExistentes = new Set(a.fases.map((f) => f.numero))
-    for (const f of fases) {
+    const primeiroNovo = proximo + 1
+    for (const [i, f] of fases.entries()) {
+      const numeroDela = primeiroNovo + i
       for (const d of f.depende ?? []) {
-        if (!numerosExistentes.has(d)) {
-          return { ok: false, mensagem: `a fase nova depende da fase ${d}, que nao existe neste plano` }
+        if (numerosExistentes.has(d) || (d >= primeiroNovo && d < numeroDela)) continue
+        const validos = [...numerosExistentes, ...Array.from({ length: i }, (_, k) => primeiroNovo + k)].sort((x, y) => x - y)
+        const porque =
+          d === numeroDela
+            ? 'que é ela mesma'
+            : d > numeroDela && d < primeiroNovo + fases.length
+              ? 'que esta chamada cria DEPOIS dela (só vale depender de fase que vem antes na lista)'
+              : 'que não existe neste plano'
+        return {
+          ok: false,
+          mensagem: `a fase nova ${numeroDela} ("${f.nome}") depende da fase ${d}, ${porque}. Números válidos para ela: ${faixasDeNumeros(validos)}${i > 0 ? ` (${i === 1 ? primeiroNovo : `${primeiroNovo}–${primeiroNovo + i - 1}`} ${i === 1 ? 'é a fase anterior' : 'são as fases anteriores'} desta chamada)` : ''}`
         }
       }
     }
@@ -2447,10 +2510,14 @@ export class AtividadeService {
         ? `\n\n⚠ critério(s) sem nenhuma fase que os atenda: ${semFase.join(', ')}.`
         : ''
     })()
+    // Quantas ainda cabem: sem isto ela não sabe onde está o limite e pergunta ao Jean por conta própria (26/10: das cinco
+    // perguntas de uma atividade, três não eram do checkpoint). Quem pergunta, quando passa, é a ferramenta.
+    const cabem = Math.max(0, limite - (jaAcrescentadas + fases.filter(contaNoLimite).length))
     return {
       ok: true,
       mensagem:
         `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. A atividade segue em "executando".` +
+        `\n\nainda cabem ${cabem} fase(s) sem perguntar ao Jean; passe disso e a ferramenta pede o ok dele sozinha — não pergunte você antes.` +
         avisoCriterios
     }
   }
@@ -2472,12 +2539,14 @@ export class AtividadeService {
   /**
    * A resposta do Jean ao checkpoint vira estado no `atividade.json` — a Arquiteta não decide por ele.
    *  - "Continuar": o limite sobe em mais tantas fases quantas o plano aprovado tinha (e, no mínimo, o que esta chamada
-   *    barrada precisava), e a decisão anterior de parar cai: ele mudou de ideia.
+   *    barrada precisava), e a decisão anterior de parar cai: ele mudou de ideia. Se a resposta traz um número ("Continuar,
+   *    com no máximo mais 3"), o limite é as acrescentadas de agora + esse número (também no mínimo o que a chamada barrada
+   *    precisava): vale o que ele disse, não o "tamanho do plano".
    *  - "Parar aqui" / "Replanejar": o limite não muda e `acrescentar_fase` passa a recusar sem perguntar de novo.
    *  - Qualquer outra coisa: nada muda (`null`); a pergunta continua armada.
    * A decisão vai para o PLAN.md, em seção própria, para quem ler o plano ver onde ele estourou e o que o Jean disse.
    */
-  registrarRespostaDoCheckpointDeFases(texto: string): { resposta: 'continuar' | 'parar' | 'replanejar'; limite: number } | null {
+  registrarRespostaDoCheckpointDeFases(texto: string): { resposta: 'continuar' | 'parar' | 'replanejar'; limite: number; fases?: number } | null {
     const a = this.obterAtiva()
     const cp = a?.checkpointFases
     if (!a || !cp || (!cp.pendente && !cp.decisao)) return null
@@ -2485,20 +2554,23 @@ export class AtividadeService {
     if (!resposta) return null
     const aprovadas = cp.pendente?.aprovadas ?? a.fases.filter((f) => !f.acrescentadaEm).length
     let limite = cp.limite
+    let fases: number | undefined
     if (resposta === 'continuar') {
-      limite = Math.max(cp.limite + Math.max(aprovadas, 1), cp.pendente?.precisa ?? 0)
+      fases = fasesDaRespostaDoCheckpointDeFases(texto) ?? undefined
+      const acrescentadas = cp.pendente?.acrescentadas ?? a.fases.filter((f) => f.acrescentadaEm && f.documentacao !== true && f.so_comentario !== true).length
+      limite = Math.max(fases !== undefined ? acrescentadas + fases : cp.limite + Math.max(aprovadas, 1), cp.pendente?.precisa ?? 0)
       a.checkpointFases = { limite }
     } else {
       a.checkpointFases = { limite: cp.limite, decisao: resposta }
     }
     this.salvar(a)
-    const dito = resposta === 'continuar' ? `Continuar (limite de fases acrescentadas: ${limite})` : resposta === 'parar' ? 'Parar aqui' : 'Replanejar'
+    const dito = resposta === 'continuar' ? `Continuar (limite de fases acrescentadas: ${limite}${fases !== undefined ? `, como ele pediu: mais ${fases}` : ''})` : resposta === 'parar' ? 'Parar aqui' : 'Replanejar'
     this.apendar(
       a,
       `\n### Checkpoint de replanejamento (${horaAgora()}) — o plano acrescentado passou o aprovado (${aprovadas} aprovadas, ${cp.pendente?.acrescentadas ?? '?'} acrescentadas)\n\nO Jean respondeu: **${dito}**.\n`,
       ARQUIVO_PLANO
     )
-    return { resposta, limite }
+    return { resposta, limite, ...(fases !== undefined ? { fases } : {}) }
   }
 
   /**
