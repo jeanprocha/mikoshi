@@ -106,3 +106,31 @@
 | 6 | Régua de modelo com Haiku nas fases curtas; trechos pré-lidos no pacote | dev | `modeloSugeridoParaFase`, `executar_fase` |
 
 A ordem segue o que a atividade de hoje mais pagou: padrão que não chegou ao dev (dois achados e duas fases), a Arquiteta relendo o projeto (32 min), e o techlead sem autonomia (uma triagem que não precisava existir).
+
+## 7. Lista de execução (27/10 à noite, "pode executar sem interrupção")
+
+| # | Melhoria | Bloco | Estado |
+|---|---|---|---|
+| 1 | `padroes` por fase no plano e no `plano.json`, obrigatório em desenvolvimento com `CLAUDE.md`/`.IA` | 1 | em curso |
+| 2 | Pacote do dev com os padrões da fase | 1 | em curso |
+| 3 | `comandosDeVerificacao` rodados pelo harness antes e depois da fase | 1 | em curso |
+| 4 | `julgar_fase` com `padroes_conferidos` e recusa por falha nova | 1 | em curso |
+| 5 | Techlead abre fase de correção própria (`origem: techlead`), limites medidos, teto | 1b | |
+| 6 | `documentar` da Arquiteta: subagente só de documentação, sem fase | 1b | |
+| 7 | `definir_fases`/`acrescentar_fase` recusam fase só de documento | 1b | |
+| 8 | Achado de documento no review volta à Arquiteta; `so_comentario` só código | 1b | |
+| 9 | Prompt de abertura da triagem e do fechamento com conteúdo inline | 2 | |
+| 10 | Teto de 2 `observar_projeto` por momento (triagem, fechamento) | 2 | |
+| 11 | Fase por entrega: aviso acima de 6 (médio) e 3 (pequeno); contrato | 2 | |
+| 12 | Paralelismo sugerido por `definir_fases` (arquivos sem interseção) | 2 | |
+| 13 | Uma rodada de correção: 2º review só se código mudou; sem 3º | 2 | |
+| 14 | PO sem decisão técnica; `aprovar_spec` recusa decisão com arquivo/função | 4 | |
+| 15 | Seção "Experiência" na SPEC (tela/api) | 4 | |
+| 16 | Observador da PO restrito; `ver_tela` e `chamar_api` leitura para a PO | 4 | |
+| 17 | Critérios na língua do usuário (contrato) | 4 | |
+| 18 | Ficha de QA por ambiente + seção na Configuração da web | 5 | |
+| 19 | `comoProvar` obrigatório em critério tela/api | 5 | |
+| 20 | `ver_tela` e `dados_de_teste` | 5 | |
+| 21 | Régua: Haiku em fase curta de um arquivo mesmo com teste | 6 | |
+| 22 | Trechos citados no plano pré-lidos no pacote do dev | 6 | |
+| 23 | `review-veredito` com contagens; `achados_resolvidos` por `arquivo:linha` | 6 | |
