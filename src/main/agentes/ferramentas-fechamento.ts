@@ -20,6 +20,7 @@ import {
   type Pendencia
 } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
+import { problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
 
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
@@ -372,4 +373,108 @@ export function textoDasPendencias(pendencias: readonly Pendencia[]): string {
         `- ${p.id} [${p.nivel}] ${p.titulo} — ${p.motivo}${p.subAtividade ? ` (atividade registrada: ${p.subAtividade})` : ''}`
     )
     .join('\n')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// documentar (G.29 melhorias por agente, bloco 1b — decisão 9 do Jean, 27/10 à noite)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Documentação é exclusiva da Arquiteta: README, `docs/`, `.IA`, ADR nunca geram fase para techlead e dev. Na atividade
+ * "Arquivar tarefas" (27/10) a fase 12 "README" ficou presa — a guarda recusou prosa numa fase `so_comentario`, duas triagens e 15
+ * minutos depois ninguém fechava — por um problema que uma sessão de documentação resolve em segundos, sem fase. `documentar` é essa
+ * sessão: um subagente próprio da Arquiteta, com o envelope só de documentação (`envelope.ts`, `papel: 'documentacao'`), que
+ * grava `documentacoes` na atividade em vez de abrir fase. A orquestração (rodar o subagente, medir o diff, somar o custo) é de
+ * `arquiteta.ts`, que tem o `rodarExecutor`; aqui moram o esquema, a validação e o pedido.
+ */
+export const ESQUEMA_DOCUMENTAR = {
+  arquivos: z
+    .array(z.string())
+    .describe(
+      `Os documentos a escrever ou corrigir, de 1 a ${TETOS_DA_DOCUMENTACAO.arquivos}, relativos ao repositório. SÓ documentação: .md, .markdown, .txt, .rst, docs/ sem código, .IA/, CLAUDE.md, AGENTS.md.`
+    ),
+  instrucao: z
+    .string()
+    .describe(
+      `O QUE escrever em cada arquivo e de onde tirar o fato (arquivo:linha), até ${TETOS_DA_DOCUMENTACAO.instrucao} caracteres. O subagente não vê o seu raciocínio.`
+    ),
+  motivo: z
+    .string()
+    .describe(`O que o review, o teste ou a decisão mostrou que precisa estar escrito, até ${TETOS_DA_DOCUMENTACAO.motivo} caracteres. Fica em atividade.json (documentacoes).`),
+  base: z
+    .enum(['verdade', 'conhecimento'])
+    .optional()
+    .describe('verdade (docs/ fora da .IA, README: só entra com o ok do Jean no merge) | conhecimento (docs/.IA, CLAUDE.md, AGENTS.md). Sai dos arquivos quando omitida.'),
+  repositorio: z.string().optional().describe('Em projeto com vários repositórios: onde os arquivos moram ("projeto" é a pasta-raiz, sem git). Em projeto de uma pasta só, omita.')
+}
+
+export type ArgsDeDocumentar = { arquivos: string[]; instrucao: string; motivo: string; base?: BaseDaDocumentacao; repositorio?: string }
+
+/** As recusas reparadoras de `documentar`: os arquivos (só documentação, de 1 a 10, relativos), os tetos de instrução e motivo, a base. */
+export function validarDocumentar(
+  ctx: Pick<ContextoDeAgentes, 'validarTetos'>,
+  args: ArgsDeDocumentar
+): { ok: true; base: BaseDaDocumentacao } | { ok: false; texto: string } {
+  const arquivos = (args.arquivos ?? []).map((a) => String(a).trim()).filter(Boolean)
+  const dosArquivos = problemaDosArquivosDeDocumentacao(arquivos, args.base)
+  if (dosArquivos.problema) return { ok: false, texto: dosArquivos.problema }
+  const tetos = ctx.validarTetos(
+    { instrucao: args.instrucao, motivo: args.motivo },
+    {
+      instrucao: [
+        10,
+        TETOS_DA_DOCUMENTACAO.instrucao,
+        'curta demais — diga o QUE escrever em cada arquivo e de onde tirar o fato.',
+        'a instrução é o QUE escrever e de onde tirar o fato, não uma explicação — corte para o essencial; o porquê vai em "motivo".'
+      ],
+      motivo: [
+        10,
+        TETOS_DA_DOCUMENTACAO.motivo,
+        'diga o que o review, o teste ou a decisão mostrou que precisa estar escrito — não é "nada" nem uma palavra só.',
+        'resuma em uma ou duas frases o que mostrou a necessidade; o detalhe está no REVIEW.md.'
+      ]
+    }
+  )
+  if (tetos) return { ok: false, texto: tetos }
+  return { ok: true, base: dosArquivos.base }
+}
+
+/** O pedido ao subagente de documentação: o que escrever, onde, o porquê e as regras de casa (padrao-ia). */
+export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumentacao): string {
+  return [
+    '# Documentação pedida pela arquiteta',
+    '',
+    `**Arquivos (só estes; crie os que não existem):** ${args.arquivos.map((a) => `\`${a.trim()}\``).join(', ')}`,
+    `**Base:** ${base === 'verdade' ? 'da verdade (docs/ fora da .IA, README) — só entra com o ok de uma pessoa no merge' : 'de conhecimento (docs/.IA, CLAUDE.md, AGENTS.md)'}`,
+    '',
+    '## O que escrever',
+    '',
+    args.instrucao.trim(),
+    '',
+    '## Por que',
+    '',
+    args.motivo.trim(),
+    '',
+    '## Regras',
+    '',
+    '- Escreva com Write/Edit, só nos arquivos acima. Outro arquivo, código e comando que muda estado (commit, push, instalação) são recusados: o commit é da arquiteta.',
+    '- Cada fato num lugar só; nada de diário da atividade, inventário do código nem relatório de review. Comente o PORQUÊ, não o que o código já diz.',
+    '- Decisão aceita (ADR existente) não se edita: crie uma nova e, na antiga, só acrescente a linha `Status: superada por …`.',
+    '- Confira cada fato que escrever no código ou nos testes (leitura). O que não conseguir confirmar, não escreva: diga no resumo.',
+    '- Termine com um resumo curto: arquivo por arquivo, o que escreveu e o que deixou de fora.'
+  ].join('\n')
+}
+
+/**
+ * O bloco do cartão do merge com a documentação que a Arquiteta escreveu por `documentar` (sem fase). O que é da base da verdade já
+ * aparece à parte pela lista do `git diff` do cartão (o commit de `consolidar` leva os arquivos); aqui o Jean vê QUEM escreveu o quê e
+ * por quê — sem isto, uma documentação sem fase não deixaria rastro nenhum no cartão. `''` quando não houve nenhuma.
+ */
+export function blocoDaDocumentacaoNoCartao(
+  feitas: ReadonlyArray<{ id: string; base: 'verdade' | 'conhecimento'; arquivos: string[]; motivo: string }>
+): string {
+  if (!feitas.length) return ''
+  return `\n\n**Documentação escrita pela arquiteta (documentar):**\n${feitas
+    .map((d) => `- ${d.id} (${d.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}): ${d.arquivos.map((x) => `\`${x}\``).join(', ')} — ${d.motivo}`)
+    .join('\n')}`
 }

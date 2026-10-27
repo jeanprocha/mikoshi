@@ -229,7 +229,7 @@ export function lerSpec(pasta: string): Resultado<SpecJson | null> {
 // plano.json — escrito por `definir_fases`/`acrescentar_fase`
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const ORIGENS_DE_FASE = ['plano', 'qa', 'review', 'triagem'] as const
+export const ORIGENS_DE_FASE = ['plano', 'qa', 'review', 'triagem', 'techlead'] as const
 export type OrigemDeFase = (typeof ORIGENS_DE_FASE)[number]
 
 export type FaseDoPlano = {

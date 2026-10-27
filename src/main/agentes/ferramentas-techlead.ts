@@ -18,6 +18,7 @@ import type { Atividade, AtividadeService, Fase, VerificacaoDaFase } from '../at
 import { abrirTriagem, acrescentarAchado, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
+import { TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
 
 /** O que um handler devolve; `arquiteta.ts` o embrulha em `texto()` (ok) ou `erro()` (recusa reparadora). */
 export type Resposta = { ok: boolean; texto: string }
@@ -40,11 +41,30 @@ export type ContextoDeAgentes = {
   pastaDoProjeto: string
   home: string
   apelido: string
+  /** O `arquivosCitados` de `arquiteta.ts` (os arquivos que uma instrução de fase cita). Ausente = quem mede "fase só de documentação" não mede. */
+  arquivosCitados?: (instrucao: string) => string[]
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
 const sucesso = (texto: string): Resposta => ({ ok: true, texto })
+
+/**
+ * O que o techlead pode fazer SOZINHO quando a fase não passa (decisão 8 do Jean, 27/10 à noite) — dito na resposta de
+ * `julgar_fase passou: false` e na recusa de `passou: true` por falha nova da verificação. Na atividade "Arquivar tarefas" a fase 12
+ * (README) ficou presa e o techlead só conhecia a triagem: duas triagens e 15 minutos por um problema pequeno. A triagem é o
+ * ÚLTIMO degrau, não o primeiro.
+ */
+export function saidasDoTechleadQuandoFalha(correcoesJaAbertas: number): string {
+  const restam = Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - correcoesJaAbertas)
+  return (
+    'O que você pode fazer SEM triagem: (1) reexecute a fase com um complemento (executar_fase com `instrucao`: o que faltou, em uma frase); ' +
+    `(2) ou abra uma fase de correção própria (acrescentar_fase com origem "techlead"; limites que a ferramenta mede: serve a critério que a SPEC já aprovou, ` +
+    `a instrução cita só arquivos que a atividade já tocou ou os testes deles e nunca documentação, até ${TETO_INSTRUCAO_DA_CORRECAO} caracteres, ` +
+    `motivo dizendo o que a evidência mostrou, padroes, no máximo ${TETO_DE_CORRECOES_DO_TECHLEAD} por atividade — ${restam === 0 ? 'o teto JÁ foi usado' : `restam ${restam}`}). ` +
+    'Só fora disso: pedir_triagem.'
+  )
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // julgar_fase
@@ -169,7 +189,7 @@ export function julgarFase(
     if (v?.nova_falha) {
       const novas = v.novas?.length ? v.novas.map((n) => `\`${n.comando}\` → ${n.codigo}`).join(', ') : v.resumo
       return recusa(
-        `a verificação do projeto que passava antes da fase ${numero} falha agora: ${novas}; mande o dev corrigir (julgue passou: false — abre a tentativa seguinte — e rode executar_fase de novo com o complemento na instrução, ex.: "o lint falha em X: corrija") ou marque falhou. ` +
+        `a verificação do projeto que passava antes da fase ${numero} falha agora: ${novas}; mande o dev corrigir (julgue passou: false — abre a tentativa seguinte — e rode executar_fase de novo com o complemento na instrução, ex.: "o lint falha em X: corrija") ou marque falhou. ${saidasDoTechleadQuandoFalha(a.correcoesDoTechlead ?? 0)} ` +
           `As últimas linhas da falha vêm no bloco "Verificação do projeto" do pacote, e o JSON está em fases/verificacao-fase-${numero}.depois.json.`
       )
     }
@@ -249,13 +269,16 @@ export function julgarFase(
         `Quando ela responder: "fase" ou "jean" — rode executar_fase ${numero} de novo (a quarta tentativa); "pendência" — feche a fase com julgar_fase passou: true citando a triagem no veredito.`
     )
   } else {
-    const f = ctx.atividades.obterAtiva()?.fases.find((x) => x.numero === numero)
+    const agora = ctx.atividades.obterAtiva()
+    const f = agora?.fases.find((x) => x.numero === numero)
     partes.push(
       `A fase ${numero} voltou a pendente (tentativa ${f?.tentativa ?? '?'}): rode executar_fase ${numero} de novo — a segunda tentativa sobe o modelo um degrau sozinha e o dev recebe o que falhou na instrução.` +
         (f && f.tentativa >= 3
           ? ' Esta é a ÚLTIMA tentativa por conta própria: se falhar de novo, o próximo passo é pedir_triagem.'
           : '')
     )
+    // Decisão 8 do Jean: a triagem deixa de ser a única saída do techlead — as duas que ele tem sozinho vêm ANTES dela.
+    partes.push(saidasDoTechleadQuandoFalha(agora?.correcoesDoTechlead ?? 0))
   }
   if (ids.length)
     partes.push(
@@ -455,6 +478,18 @@ export function arquivosTocadosNaFase(anterior: string, atual: string): string[]
   return [...blocosDoDiff(atual)]
     .filter(([caminho, bloco]) => sem(antes.get(caminho) ?? '') !== sem(bloco))
     .map(([caminho]) => caminho)
+}
+
+/**
+ * Só os blocos dos arquivos que mudaram do snapshot `anterior` para o `atual` — o diff PRÓPRIO de uma documentação feita por
+ * `documentar` (`fases/doc-N.diff`, decisão 9 do Jean): o snapshot acumulado da atividade inteira não diria o que o subagente escreveu.
+ */
+export function blocosTocadosEntreSnapshots(anterior: string, atual: string): string {
+  const tocados = new Set(arquivosTocadosNaFase(anterior, atual))
+  return [...blocosDoDiff(atual)]
+    .filter(([caminho]) => tocados.has(caminho))
+    .map(([, bloco]) => (bloco.endsWith('\n') ? bloco : `${bloco}\n`))
+    .join('')
 }
 
 /**

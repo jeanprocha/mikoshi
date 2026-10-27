@@ -273,7 +273,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     // O observador do `observar_projeto`: quantas ferramentas a sessão usa ao todo.
     limiteDeFerramentas = Number.isInteger(msg.limiteDeFerramentas) && msg.limiteDeFerramentas > 0 ? msg.limiteDeFerramentas : null
     // Só muda o texto da recusa de quem só lê (revisor ou observador).
-    papel = msg.papel === 'observador' ? 'observador' : null
+    // `documentacao` (G29, decisão 9): a sessão do `documentar` da Arquiteta — o envelope só deixa escrever documento.
+    papel = msg.papel === 'observador' ? 'observador' : msg.papel === 'documentacao' ? 'documentacao' : null
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -444,7 +445,7 @@ function adrsQueJaEstavamNoGit(lista, basesPorPasta = null) {
  * Passado o teto, a chamada é negada e ele responde com o que já tem.
  */
 let limiteDeFerramentas = null
-/** `'observador'` para a sessão do `observar_projeto`; o resto, sem papel declarado. */
+/** `'observador'` para a sessão do `observar_projeto`, `'documentacao'` para a do `documentar`; o resto, sem papel declarado. */
 let papel = null
 let ferramentasUsadas = 0
 

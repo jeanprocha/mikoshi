@@ -36,6 +36,12 @@
  *      `padroes_conferidos` e recusando `passou: true` com falha nova. O dev falso quebra/conserta a verificação por marcador
  *      (`CRIAR-MARCADOR:<nome>` / `REMOVER-MARCADOR:<nome>` na instrução; `verificar.mjs` do laboratório sai 1 com o marcador).
  *
+ *  (12)(13)(14)(15) G.29 melhorias por agente, bloco 1b (decisões 8 e 9 do Jean, 27/10 à noite): o techlead corrige com autonomia (`acrescentar_fase`
+ *      com origem techlead: limites medidos, teto de 3, fora do checkpoint, `julgar_fase passou:false` aponta as saídas), `documentar` (subagente de
+ *      documentação sem fase: `documentacoes`, `fases/doc-N.diff`, evento, custo, Haiku×Sonnet, baixa dos achados de documento do review),
+ *      `definir_fases`/`acrescentar_fase`/`responder_triagem` recusam fase só de documento (exceto atividade de tipo documentacao) e o envelope
+ *      `papel: 'documentacao'` (escreve só documento; sem commit/push). O subagente de documentação falso acrescenta uma linha a cada .md do pedido.
+ *
  * Rode com `npm run test:agentes-ferramentas`.
  */
 import { execFileSync, execSync } from 'node:child_process'
@@ -69,13 +75,16 @@ function bundlar(entrada, nome) {
 }
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
-const { criarFerramentasArquiteta } = await import(pathToFileURL(BUNDLE).href)
+const { criarFerramentasArquiteta, agruparAchadosPorNivel } = await import(pathToFileURL(BUNDLE).href)
 const estado = await import(bundlar('src/main/agentes/estado.ts', 'estado'))
 const papeis = await import(bundlar('src/main/agentes/papeis.ts', 'papeis'))
 const fechamento = await import(bundlar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento'))
 const triagemMod = await import(bundlar('src/main/agentes/ferramentas-triagem.ts', 'triagem'))
 const techleadMod = await import(bundlar('src/main/agentes/ferramentas-techlead.ts', 'techlead'))
 const descricoes = await import(bundlar('src/main/agentes/descricoes.ts', 'descricoes'))
+const documentacaoMod = await import(bundlar('src/main/agentes/documentacao.ts', 'documentacao'))
+const correcaoMod = await import(bundlar('src/main/agentes/correcao-do-techlead.ts', 'correcao'))
+const envelopeMod = await import(bundlar('src/main/envelope.ts', 'envelope'))
 
 // ---------------------------------------------------------------------------------------------------------------------
 // O laboratório
@@ -85,8 +94,8 @@ const TOKEN = 'tok-ABCDEFGH12345678'
 
 /** O dev e o revisor falsos: o dev escreve `feature<N>.txt` na pasta de trabalho; o revisor devolve o que o teste pôs em `veredito.txt`. */
 const PONTE_TRABALHO_FALSA = `
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 let dado = ''
 process.stdin.on('data', (c) => (dado += c))
 process.stdin.on('end', () => {
@@ -94,10 +103,20 @@ process.stdin.on('end', () => {
   const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
   const sistema = Buffer.from(msg.systemPromptBase64 ?? '', 'base64').toString('utf8')
   const n = /fase (\\d+)/.exec(sistema)?.[1] ?? '0'
-  appendFileSync(join(process.env.HOME_DO_LAB, 'execucoes.jsonl'), JSON.stringify({ cwd: process.cwd(), n, pedido, somenteLeitura: !!msg.somenteLeitura }) + '\\n')
+  // G.29 melhorias por agente, bloco 1b: o papel (documentacao), o modelo (argv[2]) e se a .IA estava protegida ficam registrados.
+  appendFileSync(join(process.env.HOME_DO_LAB, 'execucoes.jsonl'), JSON.stringify({ cwd: process.cwd(), n, pedido, somenteLeitura: !!msg.somenteLeitura, papel: msg.papel ?? null, modelo: process.argv[2], protegerIA: !!msg.protegerIA }) + '\\n')
   let resultado
   if (msg.somenteLeitura) {
     resultado = readFileSync(join(process.env.HOME_DO_LAB, 'veredito.txt'), 'utf8')
+  } else if (msg.papel === 'documentacao') {
+    // O subagente de documentação falso: acrescenta uma linha a cada documento que o pedido lista na linha "**Arquivos…".
+    const linha = pedido.split('\\n').find((l) => l.startsWith('**Arquivos')) ?? ''
+    const arqs = [...linha.matchAll(/([\\w./-]+\\.(?:md|markdown|txt|rst))/g)].map((m) => m[1])
+    for (const a of arqs) {
+      mkdirSync(dirname(join(process.cwd(), a)), { recursive: true })
+      appendFileSync(join(process.cwd(), a), '\\nDocumentado pelo subagente.\\n')
+    }
+    resultado = 'Documentei ' + arqs.join(', ') + '.'
   } else {
     writeFileSync(join(process.cwd(), 'feature' + n + '.txt'), 'feature ' + n + '\\n')
     // G.29 melhorias por agente, bloco 1: o dev falso quebra (ou conserta) a verificação do projeto quando a INSTRUÇÃO manda —
@@ -867,14 +886,16 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
     await LV.chamar('aprovar_plano', { resumo: 'Cinco fases que provam os padrões e a verificação do projeto: dois arquivos de texto e uma fase com marcador.', decisoes: 'nada', decisoes_da_spec: 'nada' })
     ok('o ok único leva a atividade a "executando"', LV.ativ().estado === 'executando', LV.ativ().estado)
 
-    // acrescentar_fase também exige padroes (o repositório tem CLAUDE.md)
-    LV.papel({ papel: 'techlead' })
+    // acrescentar_fase também exige padroes (o repositório tem CLAUDE.md). Pela Arquiteta única (modo antigo, sem momento): a correção do
+    // techlead tem limites próprios (seção 12) e a fase de documentação já não existe no fluxo com agentes (seção 14).
+    LV.papel({ papel: 'arquiteta' })
     const acrSem = await LV.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Fase extra de código', instrucao: 'Criar o arquivo `extra.txt` com texto; só ele.', teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C1'] }], motivo: 'prova da recusa por falta de padroes, mesmo objetivo (C1)' })
     ok('acrescentar_fase de código sem padroes: recusa ("fase 6 sem padroes") e nada é acrescentado', acrSem.erro && acrSem.texto.includes('fase 6 sem padroes') && LV.ativ().fases.length === 5, acrSem.texto)
     const acrDoc = await LV.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Documentar a decisão', instrucao: 'Escrever a decisão em docs/.IA/decisoes/0002-y.md', teste: 'abrir o arquivo e ver a decisão', depende: [3], documentacao: true }], motivo: 'documentação dispensa padroes, mesmo objetivo (C1)' })
     ok('...mas fase de documentação acrescentada passa sem padroes', !acrDoc.erro && LV.ativ().fases.length === 6, acrDoc.texto)
 
     // ---- fase 1: a verificação quebra POR CAUSA da fase (falha NOVA) ----------------------------------------------------
+    LV.papel({ papel: 'techlead' })
     const f1 = await LV.chamar('executar_fase', { numero: 1 })
     const pedido1 = LV.execucoes().at(-1).pedido
     ok('o pedido do dev lista os DOIS padrões da fase e a verificação do projeto que o harness repetirá', pedido1.includes('Padrões do projeto que esta fase segue (confira antes de dizer pronto):') && pedido1.includes(`- ${PADRAO_DO_LAB}`) && pedido1.includes('- como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs') && pedido1.includes('Verificação do projeto (rode antes de dizer pronto') && pedido1.includes(`\`${CMD_LINT}\` · \`${CMD_TIPOS}\``), pedido1)
@@ -961,6 +982,274 @@ console.log('\n(11) Fases em paralelo: padrões no pedido e verificação na wor
   } finally {
     LP.limpar()
   }
+}
+
+// --- G.29 melhorias por agente, bloco 1b: decisões 8 e 9 do Jean (27/10 à noite) -----------------------------------------
+// Na atividade "Arquivar tarefas" (27/10) a fase 12 "README" ficou presa: a guarda recusou prosa de documento numa fase `so_comentario`,
+// o techlead só conhecia a triagem, e duas triagens e 15 minutos depois ninguém fechava. Agora o techlead corrige o que é pequeno
+// (origem techlead, limites medidos pela ferramenta) e documentação não é fase: é da Arquiteta, por `documentar`.
+console.log('\n(12) Decisão 8: o techlead corrige com autonomia (origem techlead, limites medidos) e julgar_fase aponta as saídas')
+console.log('(13) Decisão 9: documentar (subagente de documentação, sem fase), achado de documento do review, envelope de documentação')
+{
+  const LC = await laboratorio()
+  try {
+    LC.papel({ papel: 'arquiteta' })
+    await LC.chamar('iniciar_atividade', { titulo: 'Correção do techlead', objetivo: 'provar a correção autônoma do techlead e o documentar', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LC.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar a correção autônoma do techlead e o documentar\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n- C2: quando a fase 2 entrega, o arquivo dela existe\n' })
+    LC.papel({ papel: 'arquiteta', momento: 'plano' })
+    await LC.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] }), fase(2, { atende: ['C2'], depende: [1] })], ...PLANO_BASE, spec_trivial: true })
+    await LC.chamar('aprovar_plano', { resumo: 'Duas fases em cadeia: cada uma entrega um arquivo, para provar a correção autônoma do techlead.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    ok('(setup) plano aprovado: executando, duas fases aprovadas', LC.ativ().estado === 'executando' && LC.ativ().fases.length === 2, LC.ativ().estado)
+    const perguntasDoSetup = LC.perguntas.length
+
+    // ---- (b) julgar_fase passou:false aponta as saídas do techlead, ANTES da triagem ----------------------------------------
+    LC.papel({ papel: 'techlead' })
+    await LC.chamar('executar_fase', { numero: 1 })
+    const reprova = await LC.chamar('julgar_fase', { numero: 1, passou: false, veredito: 'faltou o cabeçalho do projeto no feature1.txt' })
+    ok('(b) julgar_fase passou:false cita as duas saídas sem triagem (executar_fase com instrucao; acrescentar_fase origem techlead, com os limites e o teto) e só depois pedir_triagem',
+      reprova.includes('executar_fase com `instrucao`') && reprova.includes('acrescentar_fase') && reprova.includes('origem "techlead"') && reprova.includes('restam 3') && reprova.includes('400 caracteres') && reprova.indexOf('acrescentar_fase') < reprova.lastIndexOf('pedir_triagem'), reprova)
+    await LC.chamar('executar_fase', { numero: 1, instrucao: 'Criar o arquivo `feature1.txt` com o texto da fase 1 e o cabeçalho do projeto; só ele, nada mais.' })
+    await LC.chamar('julgar_fase', { numero: 1, passou: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    await LC.chamar('executar_fase', { numero: 2 })
+    await LC.chamar('julgar_fase', { numero: 2, passou: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature2.txt criado' })
+    ok('o pacote guarda o que cada fase tocou (Fase.arquivosTocados): é com isso que a correção escolhe de que fases depende', JSON.stringify(LC.ativ().fases[0].arquivosTocados) === '["feature1.txt"]' && JSON.stringify(LC.ativ().fases[1].arquivosTocados) === '["feature2.txt"]', JSON.stringify(LC.ativ().fases.map((f) => f.arquivosTocados)))
+
+    // ---- (a) as recusas: cada limite estourado diz qual é e manda pedir_triagem; nada é acrescentado ---------------------------
+    const correcao = (extra = {}, fasePatch = {}) => ({
+      fases: [{ nome: 'Ajuste do feature1', instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha de `feature1.txt`; só ele.', teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C1'], padroes: [PADRAO_DO_LAB], ...fasePatch }],
+      motivo: 'o julgamento da fase 1 mostrou que o feature1.txt não tem o cabeçalho do projeto (C1)',
+      ...extra
+    })
+    const recusada = async (rotulo, args, ...trechos) => {
+      const r = await LC.chamarCompleto('acrescentar_fase', args)
+      ok(`(a) recusa — ${rotulo}`, r.erro && trechos.every((t) => r.texto.includes(t)) && LC.ativ().fases.length === 2 && !LC.ativ().correcoesDoTechlead, r.texto)
+    }
+    await recusada('critério que a SPEC não tem (C9): limite (a)', correcao({}, { atende: ['C9'] }), 'limite (a)', 'C9', 'pedir_triagem')
+    await recusada('fase sem "atende": limite (a), a correção serve a critério aprovado', correcao({}, { atende: [] }), 'limite (a)', 'atende', 'pedir_triagem')
+    await recusada('arquivo que a atividade não tocou: limite (b)', correcao({}, { instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha de `outro.js`; só ele.' }), 'limite (b)', 'outro.js', 'ainda não tocou', 'pedir_triagem')
+    await recusada('arquivo .md: documentação é da arquiteta (documentar)', correcao({}, { instrucao: 'Acrescentar a seção de uso no `README.md`; só ele.' }), 'limite (b)', 'README.md', 'documentar', 'decisão 9')
+    await recusada('instrução de 500 caracteres: limite (c)', correcao({}, { instrucao: `Acrescentar o cabeçalho do projeto na primeira linha de \`feature1.txt\`; ${'e depois conferir de novo, '.repeat(18)}só ele.` }), 'limite (c)', '400', 'pedir_triagem')
+    await recusada('sem motivo', correcao({ motivo: '' }), 'motivo')
+    await recusada('instrução sem arquivo citado: a ferramenta não consegue medir', correcao({}, { instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha do arquivo da fase um; só ele.' }), 'limite (b)', 'não cita arquivo')
+    await recusada('origem "review" na perna do techlead: só "techlead"', correcao({ origem: 'review' }), 'só com origem "techlead"')
+    await recusada('fase de documentação (documentacao: true) na perna do techlead', correcao({}, { documentacao: true }), 'documentação é da arquiteta')
+    const semPadroes = await LC.chamarCompleto('acrescentar_fase', correcao({}, { padroes: undefined }))
+    ok('(f) os padroes continuam obrigatórios na correção do techlead (o repositório tem CLAUDE.md): recusa "sem padroes"', semPadroes.erro && semPadroes.texto.includes('sem padroes') && LC.ativ().fases.length === 2, semPadroes.texto)
+    LC.papel({ papel: 'arquiteta', momento: 'triagem' })
+    const arquitetaComOrigem = await LC.chamarCompleto('acrescentar_fase', correcao({ origem: 'techlead' }))
+    ok('a arquiteta não usa origem "techlead" (a origem é da perna do techlead)', arquitetaComOrigem.erro && arquitetaComOrigem.texto.includes('perna do techlead'), arquitetaComOrigem.texto)
+    LC.papel({ papel: 'techlead' })
+
+    // ---- (a) as aceitas: dentro dos limites, SEM triagem e SEM checkpoint (o plano aprovado tinha 2 fases) ----------------------
+    const umaCorrecao = await LC.chamarCompleto('acrescentar_fase', correcao())
+    const f3 = LC.ativ().fases.find((f) => f.numero === 3)
+    ok('(a) correção dentro dos limites (origem omitida = techlead): aceita, fase 3 com origem techlead, atende C1 e depende da fase que tocou o mesmo arquivo (1)', !umaCorrecao.erro && f3?.origem === 'techlead' && f3.atende.join() === 'C1' && f3.depende.join() === '1' && !!f3.acrescentadaEm && f3.estado === 'pendente', umaCorrecao.texto + JSON.stringify(f3))
+    ok('...a resposta diz que é correção do techlead, "1 de 3", sem triagem e sem checkpoint; o contador está em atividade.json', umaCorrecao.texto.includes('Correção do techlead') && umaCorrecao.texto.includes('1 de 3') && LC.ativ().correcoesDoTechlead === 1, umaCorrecao.texto)
+    ok('...plano.json recebe a fase, com origem techlead (e os padroes)', estado.validarPlano(LC.json('plano.json')).valor.fases.find((f) => f.numero === 3)?.origem === 'techlead' && LC.json('plano.json').fases.find((f) => f.numero === 3).padroes?.join() === PADRAO_DO_LAB, JSON.stringify(LC.json('plano.json').fases[2]))
+    const evCorrecao = LC.eventos.find((e) => e.event === 'correcao-do-techlead')
+    ok('...evento correcao-do-techlead { fases, restantes }', evCorrecao?.fases?.join() === '3' && evCorrecao.restantes === 2, JSON.stringify(evCorrecao))
+    const correcaoDeTeste = await LC.chamarCompleto('acrescentar_fase', correcao({ origem: 'techlead' }, { nome: 'Caso de teste do feature2', atende: ['C2'], instrucao: 'Cobrir o cabeçalho com um caso em `tests/feature2.test.js`; só ele.' }))
+    const f4 = LC.ativ().fases.find((f) => f.numero === 4)
+    ok('(a) o ARQUIVO DE TESTE de um arquivo tocado (tests/feature2.test.js, de feature2.txt) vale: fase 4 aceita, depende da fase 2', !correcaoDeTeste.erro && f4?.origem === 'techlead' && f4.depende.join() === '2', correcaoDeTeste.texto + JSON.stringify(f4))
+    const duasPontas = await LC.chamarCompleto('acrescentar_fase', correcao({}, { nome: 'Ajuste dos dois', atende: ['C1', 'C2'], instrucao: 'Alinhar o cabeçalho de `feature1.txt` e de `feature2.txt`; só eles.' }))
+    const f5 = LC.ativ().fases.find((f) => f.numero === 5)
+    ok('(a) a 3ª correção (cita dois arquivos tocados) depende das duas fases (1, 2)', !duasPontas.erro && f5?.depende.join() === '1,2' && LC.ativ().correcoesDoTechlead === 3, duasPontas.texto + JSON.stringify(f5))
+    ok('(a) as três correções NÃO contam no checkpoint de replanejamento (3 acrescentadas contra 2 aprovadas): o Jean não foi perguntado e não há checkpoint armado', LC.perguntas.length === perguntasDoSetup && LC.ativ().checkpointFases === undefined, JSON.stringify(LC.ativ().checkpointFases))
+    const quarta = await LC.chamarCompleto('acrescentar_fase', correcao({}, { nome: 'Quarta correção', instrucao: 'Alinhar de novo o cabeçalho de `feature1.txt`; só ele.' }))
+    ok('(e) a 4ª correção é recusada pelo teto (3 por atividade) e manda pedir_triagem', quarta.erro && quarta.texto.includes('limite (e)') && quarta.texto.includes('3 de 3') && quarta.texto.includes('pedir_triagem') && LC.ativ().fases.length === 5, quarta.texto)
+    const estadoTech = await LC.chamar('estado_da_atividade')
+    ok('estado_da_atividade (techlead) mostra "Correções do techlead: 3 de 3"', estadoTech.includes('Correções do techlead: 3 de 3'), estadoTech)
+
+    // a fase de correção roda e é julgada como as outras
+    const rodou3 = await LC.chamar('executar_fase', { numero: 3 })
+    ok('(a) a fase de correção roda como as outras (pacote com o diff e os padrões a conferir)', rodou3.includes('Pacote da fase 3') && rodou3.includes('Padrões desta fase'), rodou3)
+    const julgou3 = await LC.chamar('julgar_fase', { numero: 3, passou: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; o cabeçalho entrou no feature1.txt' })
+    ok('...e é julgada com julgar_fase (fecha ok, sem triagem)', julgou3.includes('fase concluída') && LC.ativ().fases.find((f) => f.numero === 3).estado === 'ok', julgou3)
+    for (const n of [4, 5]) {
+      await LC.chamar('executar_fase', { numero: n })
+      await LC.chamar('julgar_fase', { numero: n, passou: true, padroes_conferidos: true, veredito: `node testar.mjs saiu 0; correção ${n} entregue` })
+    }
+
+    // ---- decisão 9 na triagem: o documento que faltou NÃO vira fase (vira pendência, e o fechamento o escreve) ----------------
+    await LC.chamar('pedir_triagem', { motivo: 'faltou o README do comando; o documento é do escopo da C1?', bloqueia: false })
+    LC.papel({ papel: 'arquiteta', momento: 'triagem' })
+    const faseDeReadme = await LC.chamarCompleto('responder_triagem', {
+      decisao: 'fase',
+      fases: [{ nome: 'README do comando', instrucao: 'Escrever no `README.md` a seção de uso do comando; só ele.', teste: 'abrir o README.md e ver a seção de uso', atende: ['C1'], padroes: ['nenhum: documento'] }],
+      texto: 'Criar a fase do README agora.'
+    })
+    ok('(d) responder_triagem "fase" com fase de README: recusa ("documentação não é fase", documentar), nada acrescentado e a triagem segue aberta', faseDeReadme.erro && faseDeReadme.texto.includes('documentar') && faseDeReadme.texto.includes('decisão 9') && LC.ativ().fases.length === 5 && !!estado.triagemAberta(LC.pastaAtiva()), faseDeReadme.texto)
+    const pendReadme = await LC.chamarCompleto('responder_triagem', { decisao: 'pendencia', pendencias: [{ titulo: 'README do comando', motivo: 'documento: o fechamento o escreve com documentar', nivel: 'nit' }], texto: 'O README fica para o fechamento (documentar).' })
+    ok('...e o documento que faltou fica como pendência (a triagem fecha)', !pendReadme.erro && !estado.triagemAberta(LC.pastaAtiva()), pendReadme.texto)
+
+    // ---- documentar só vale no fechamento ----------------------------------------------------------------------------------
+    LC.papel({ papel: 'arquiteta', momento: 'fechamento' })
+    const cedo = await LC.chamarCompleto('documentar', { arquivos: ['README.md'], instrucao: 'Acrescentar a seção de uso ao README.md, com o comando e um exemplo.', motivo: 'o README não diz como usar o comando novo' })
+    ok('(c) documentar durante a execução (estado "executando"): recusa, é do FECHAMENTO', cedo.erro && cedo.texto.includes('FECHAMENTO') && !(LC.ativ().documentacoes ?? []).length && LC.execucoes().at(-1).papel !== 'documentacao', cedo.texto)
+
+    LC.papel({ papel: 'techlead' })
+    const entregou = await LC.chamar('entregar_para_qa')
+    ok('(setup) a entrega vai ao fechamento ("revisao")', LC.ativ().estado === 'revisao' && LC.ativ().agente === 'arquiteta', entregou)
+
+    // ---- (e) o review final acha erro em documento: destino documentar, sem fase, sem segunda rodada ---------------------------
+    LC.papel({ papel: 'arquiteta', momento: 'fechamento' })
+    writeFileSync(join(LC.base, 'veredito.txt'), '- [corrige] README.md:3 a seção de uso descreve um comando que não existe. Risco: raro; dano pequeno; sem janela.\nComo olhei: git diff.\n', 'utf8')
+    const finalDoc = await LC.chamar('revisar_mudanca', { foco: 'o arquivo de cada fase existe, e o README descreve o comando', caminhos: ['feature1.txt', 'README.md'], tipo: 'final' })
+    ok('(e) achado [corrige] em README.md: o destino é "documentação: documentar" — sem fase, sem a pergunta ao Jean ("Atacar agora" como opção) e sem o fecho da atividade nova', finalDoc.includes('DOCUMENTAÇÃO') && finalDoc.includes('`documentar`') && !finalDoc.includes('com as opções "Atacar agora"') && !finalDoc.includes('antes de documentar:') && !finalDoc.includes('UMA atividade nova vinculada') && finalDoc.includes('sem fase, sem pergunta ao Jean e sem novo review'), finalDoc.slice(-1400))
+    ok('...a nota do fluxo com agentes também manda documentar, e o achado conta como aberto até a documentação (1)', finalDoc.includes('Achado de DOCUMENTAÇÃO') && LC.ativ().achadosDoFinalAbertos === 1, finalDoc.slice(-500))
+    const fasesAntes = LC.ativ().fases.length
+    const custoAntes = LC.ativ().custoFasesUsd
+    const eventosAntes = LC.eventos.length
+    const docs1 = await LC.chamarCompleto('documentar', { arquivos: ['README.md'], instrucao: 'Corrigir a seção de uso do README.md: o comando citado não existe; use o comando real.', motivo: 'o review final achou a seção de uso do README.md errada sobre o produto' })
+    const d1 = (LC.ativ().documentacoes ?? [])[0]
+    ok('(c) documentar grava documentacoes { id d-1, arquivos, instrucao, motivo, base verdade, resumo, custoUsd, diff }', !docs1.erro && d1?.id === 'd-1' && d1.arquivos.join() === 'README.md' && d1.base === 'verdade' && d1.resumo.includes('Documentei README.md') && d1.custoUsd === 0.01 && d1.diff === 'fases/doc-1.diff' && d1.motivo.includes('review final') && !!d1.em, docs1.texto + JSON.stringify(d1))
+    ok('...snapshot fases/doc-1.diff é o diff PRÓPRIO do documento (README.md, e não os feature*.txt da atividade)', (LC.arquivo('fases/doc-1.diff') ?? '').includes('README.md') && !(LC.arquivo('fases/doc-1.diff') ?? '').includes('feature'), LC.arquivo('fases/doc-1.diff'))
+    ok('...o README.md foi escrito pelo subagente (e a resposta traz o relato e o --stat)', readFileSync(join(LC.proj, 'README.md'), 'utf8').includes('Documentado pelo subagente') && docs1.texto.includes('Documentei README.md') && docs1.texto.includes('README.md |') && docs1.texto.includes('git diff --stat'), docs1.texto)
+    ok('...NÃO cria fase (nem invalida o review final: o concluir não fica segurado por documentar)', LC.ativ().fases.length === fasesAntes && !LC.ativ().reviewFinalInvalidado && LC.ativ().estado === 'revisao', JSON.stringify(LC.ativ().reviewFinalInvalidado))
+    ok('...soma o custo em custoFasesUsd (+0,01)', Math.abs(LC.ativ().custoFasesUsd - custoAntes - 0.01) < 1e-9, `${custoAntes} -> ${LC.ativ().custoFasesUsd}`)
+    const evDoc = LC.eventos.slice(eventosAntes).find((e) => e.event === 'documentacao-feita')
+    ok('...emite documentacao-feita { id, arquivos } e NÃO emite fase-fim (o fim da documentação não é o do review final)', evDoc?.id === 'd-1' && evDoc.arquivos.join() === 'README.md' && !LC.eventos.slice(eventosAntes).some((e) => e.event === 'fase-fim'), JSON.stringify(evDoc))
+    const execDoc = LC.execucoes().at(-1)
+    ok('...o subagente roda como papel "documentacao" (envelope só de documentação), em Haiku (instrução curta, um arquivo), com a .IA liberada e o pedido com o arquivo', execDoc.papel === 'documentacao' && execDoc.modelo === 'claude-haiku-4-5' && execDoc.protegerIA === false && execDoc.somenteLeitura === false && execDoc.pedido.includes('`README.md`'), JSON.stringify({ ...execDoc, pedido: execDoc.pedido.slice(0, 200) }))
+    ok('(e) a baixa do achado de documento é automática (o arquivo que a documentação mudou): nada em aberto, e a resposta diz', LC.ativ().achadosDoFinalAbertos === 0 && docs1.texto.includes('Baixa automática em 1 achado'), docs1.texto)
+    ok('...o achado fica resolvido com tipo documentacao, "documentar d-1"', LC.ativ().achadosDoFinal?.[0]?.resolvido?.tipo === 'documentacao' && LC.ativ().achadosDoFinal[0].resolvido.como === 'documentar d-1', JSON.stringify(LC.ativ().achadosDoFinal))
+    const estadoFech = await LC.chamar('estado_da_atividade')
+    ok('estado_da_atividade lista a documentação feita (d-1)', estadoFech.includes('Documentação feita por documentar: d-1 (README.md)'), estadoFech)
+
+    // Sonnet: instrução longa e dois arquivos da base da verdade
+    const docs2 = await LC.chamarCompleto('documentar', { arquivos: ['docs/produto/regras.md', 'docs/arquitetura/camadas.md'], instrucao: `Descrever as regras do comando e as camadas, com o arquivo:linha de cada fato. ${'Detalhe da regra, conferido no código. '.repeat(15)}`, motivo: 'a decisão de estrutura nova precisa ficar escrita' })
+    ok('(c) documentar com dois arquivos e instrução longa: Sonnet; base "verdade" deduzida; doc-2.diff com os dois', !docs2.erro && LC.execucoes().at(-1).modelo === 'claude-sonnet-5' && LC.ativ().documentacoes[1].base === 'verdade' && (LC.arquivo('fases/doc-2.diff') ?? '').includes('docs/produto/regras.md') && (LC.arquivo('fases/doc-2.diff') ?? '').includes('docs/arquitetura/camadas.md') && docs2.texto.includes('Base da verdade'), docs2.texto)
+    const docs3 = await LC.chamarCompleto('documentar', { arquivos: ['CLAUDE.md'], instrucao: 'Acrescentar ao CLAUDE.md a linha de uso do comando novo.', motivo: 'comando novo: a linha de uso entra no CLAUDE.md', base: 'conhecimento' })
+    ok('...CLAUDE.md é da base de conhecimento (a .IA, o CLAUDE.md): aceito e registrado como "conhecimento"', !docs3.erro && LC.ativ().documentacoes[2].base === 'conhecimento' && !docs3.texto.includes('Base da verdade:'), docs3.texto)
+    ok('...o cartão do merge lista a documentação escrita pela arquiteta (d-1, d-2, d-3, com a base e o motivo)', (() => { const b = fechamento.blocoDaDocumentacaoNoCartao(LC.ativ().documentacoes); return b.includes('Documentação escrita pela arquiteta') && b.includes('d-1 (base da verdade)') && b.includes('d-3 (base de conhecimento)') && b.includes('`CLAUDE.md`') && fechamento.blocoDaDocumentacaoNoCartao([]) === '' })())
+
+    // as recusas de documentar
+    const nDocs = LC.ativ().documentacoes.length
+    const recDoc = async (rotulo, args, ...trechos) => {
+      const r = await LC.chamarCompleto('documentar', { instrucao: 'Escrever a seção que falta, com o fato conferido no código.', motivo: 'o review mostrou que falta esta seção', ...args })
+      ok(`(c) documentar recusa — ${rotulo}`, r.erro && trechos.every((t) => r.texto.includes(t)) && LC.ativ().documentacoes.length === nDocs, r.texto)
+    }
+    await recDoc('arquivo de código (src/app.js)', { arquivos: ['src/app.js'] }, 'só DOCUMENTAÇÃO', 'src/app.js', 'so_comentario')
+    await recDoc('código dentro de docs/ (docs/exemplo.js)', { arquivos: ['docs/exemplo.js'] }, 'só DOCUMENTAÇÃO')
+    await recDoc('instrução de 1500 caracteres', { arquivos: ['README.md'], instrucao: 'x'.repeat(1500) }, 'instrucao', '1200')
+    await recDoc('11 arquivos', { arquivos: Array.from({ length: 11 }, (_, i) => `docs/produto/p${i}.md`) }, 'teto é 10')
+    await recDoc('caminho absoluto', { arquivos: ['/etc/passwd.md'] }, 'caminho relativo')
+    await recDoc('caminho com ".."', { arquivos: ['../fora/README.md'] }, 'caminho relativo')
+    await recDoc('base "conhecimento" para o README.md (da verdade)', { arquivos: ['README.md'], base: 'conhecimento' }, 'base da verdade')
+    await recDoc('motivo vazio', { arquivos: ['README.md'], motivo: '' }, 'motivo')
+    await recDoc('lista vazia', { arquivos: [] }, 'arquivos')
+
+    // ---- (d)(7) as fases de documentação não existem no fluxo com agentes; so_comentario volta a ser só código ------------------
+    const faseDoc = await LC.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Documentar a decisão', instrucao: 'Escrever a decisão em docs/.IA/decisoes/2026-10-27-x.md', teste: 'abrir o arquivo e ver a decisão', depende: [], documentacao: true }], motivo: 'etapa documentar do fechamento' })
+    ok('(d) acrescentar_fase com fase de documentação (a etapa "documentar" de antes): recusa, "documentação não é fase", use documentar', faseDoc.erro && faseDoc.texto.includes('documentação não é fase') && faseDoc.texto.includes('documentar') && LC.ativ().fases.length === fasesAntes, faseDoc.texto)
+    const soComDoc = await LC.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Ajuste de comentário', instrucao: 'Corrigir o texto da seção de uso no `README.md`; só ele.', teste: 'abrir o README.md e ver o texto', depende: [], so_comentario: true }], motivo: 'achado de comentário do review final' })
+    ok('(7) fase so_comentario cujo alvo é só um documento não nasce (comentário em CÓDIGO continua fase; documento é do documentar)', soComDoc.erro && soComDoc.texto.includes('documentar') && LC.ativ().fases.length === fasesAntes, soComDoc.texto)
+    const soComCodigo = await LC.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Ajuste de comentário', instrucao: 'Corrigir o comentário do cabeçalho em `feature1.txt`; só ele.', teste: 'abrir o feature1.txt e ver o comentário', depende: [], so_comentario: true }], motivo: 'achado de comentário do review final' })
+    ok('...e a fase so_comentario sobre arquivo de código segue aceita (do techlead)', !soComCodigo.erro && LC.ativ().fases.length === fasesAntes + 1 && LC.ativ().fases.at(-1).so_comentario === true, soComCodigo.texto)
+
+    // ---- agruparAchadosPorNivel: achado de documento sai da pergunta ao Jean, o de código fica -------------------------------
+    const mistura = agruparAchadosPorNivel([
+      { fase: 0, arquivo: 'README.md', linha: 3, texto: 'README.md:3 a seção de uso está errada', gravidade: 'corrige' },
+      { fase: 0, arquivo: 'docs/produto/regras.md', linha: 9, texto: 'regra falsa sobre o produto', gravidade: 'bloqueia' },
+      { fase: 0, arquivo: 'src/a.js', linha: 5, texto: 'src/a.js:5 falta o caso de erro', gravidade: 'corrige' }
+    ], 0)
+    ok('(e) agruparAchadosPorNivel: README.md e docs/ vão para o bloco de DOCUMENTAÇÃO (destino documentar); o de código fica na pergunta ao Jean',
+      mistura.instrucao.includes('de DOCUMENTAÇÃO (2)') && mistura.instrucao.includes('`documentar`') && mistura.instrucao.includes('NÃO pede novo review') && mistura.instrucao.includes('**[corrige] (1)**') && !mistura.instrucao.includes('**[bloqueia] (') && mistura.instrucao.includes('Atacar agora'), mistura.instrucao)
+    const soDocs = agruparAchadosPorNivel([{ fase: 0, arquivo: 'docs/.IA/ARMADILHAS.md', linha: 2, texto: 'armadilha errada', gravidade: 'corrige' }], 0)
+    ok('...só achado de documento: nenhuma pergunta ao Jean (sem "Atacar agora")', soDocs.instrucao.includes('DOCUMENTAÇÃO') && !soDocs.instrucao.includes('Atacar agora'), soDocs.instrucao)
+    ok('...achado sem arquivo (onde vazio) segue como código: a máquina não decide por ela', agruparAchadosPorNivel([{ fase: 0, arquivo: null, linha: null, texto: 'algo errado', gravidade: 'corrige' }], 0).instrucao.includes('Atacar agora'))
+
+    // ---- as listas por papel e as descrições -----------------------------------------------------------------------------------
+    ok('papeis: o techlead ganhou acrescentar_fase e a arquiteta do fechamento ganhou documentar (e a da triagem/plano não)', papeis.FERRAMENTAS_POR_PAPEL.techlead.includes('acrescentar_fase') && papeis.FERRAMENTAS_POR_PAPEL['arquiteta-fechamento'].includes('documentar') && !papeis.FERRAMENTAS_POR_PAPEL['arquiteta-plano'].includes('documentar') && !papeis.FERRAMENTAS_POR_PAPEL['arquiteta-triagem'].includes('documentar') && !papeis.FERRAMENTAS_POR_PAPEL.techlead.includes('documentar'))
+    const descC = (n) => LC.servidor.instance._registeredTools[n].description
+    ok('descrições: acrescentar_fase diz origem techlead (limites, teto, não conta no checkpoint); documentar diz sem fase, só documentação e o envelope; julgar_fase aponta as saídas do techlead',
+      descC('acrescentar_fase').includes('origem: techlead') && descC('acrescentar_fase').includes('NÃO conta no checkpoint') && descC('documentar').includes('sem fase') && descC('documentar').includes('SÓ documentação') && descC('documentar').includes('consolidar') && descC('julgar_fase').includes('origem: techlead') && descC('definir_fases').includes('DOCUMENTAÇÃO NÃO É FASE') && descC('revisar_mudanca').includes('documentar'))
+    ok('os tetos da decisão 8 e 9 estão em TETOS_DOS_AGENTES (3 correções, 400, 10 arquivos, 1200)', descricoes.TETOS_DOS_AGENTES.correcoesDoTechlead === 3 && correcaoMod.TETO_DE_CORRECOES_DO_TECHLEAD === 3 && descricoes.TETOS_DOS_AGENTES.instrucaoDaCorrecao === 400 && descricoes.TETOS_DOS_AGENTES.documentacaoArquivos === 10 && descricoes.TETOS_DOS_AGENTES.documentacaoInstrucao === 1200)
+  } finally {
+    LC.limpar()
+  }
+}
+
+console.log('\n(14) Decisão 9 no plano: definir_fases recusa fase só de documento; a atividade de tipo documentacao segue com as dela')
+{
+  const LD = await laboratorio()
+  try {
+    LD.papel({ papel: 'arquiteta' })
+    await LD.chamar('iniciar_atividade', { titulo: 'Plano sem documentação', objetivo: 'provar que o plano não tem fase de documento', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LD.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que o plano não tem fase de documento\n\n### Como saber que ficou certo\n\n- C1: quando o plano é aceito, não tem fase de documentação\n' })
+    LD.papel({ papel: 'arquiteta', momento: 'plano' })
+    const planoCom = (f) => ({ fases: [fase(1, { atende: ['C1'] }), f], ...PLANO_BASE, spec_trivial: true })
+    const recusaPlano = async (rotulo, f, ...trechos) => {
+      const r = await LD.chamarCompleto('definir_fases', planoCom(f))
+      ok(`(d) definir_fases recusa — ${rotulo}`, r.erro && r.texto.includes('documentação não é fase') && trechos.every((t) => r.texto.includes(t)) && LD.ativ().fases.length === 0, r.texto)
+    }
+    await recusaPlano('fase "README" que cita só o README.md', { nome: 'README do comando', instrucao: 'Escrever no `README.md` a seção de uso do comando; só ele.', teste: 'abrir o README.md e ver a seção de uso', depende: [1], atende: ['C1'], padroes: ['nenhum: documento'] }, 'README.md', 'documentar')
+    await recusaPlano('fase com documentacao: true (em atividade de desenvolvimento)', { nome: 'Registrar a decisão', instrucao: 'Escrever a decisão em docs/.IA/decisoes/2026-10-27-x.md', teste: 'abrir o arquivo e ver a decisão escrita', depende: [1], documentacao: true }, 'documentar')
+    await recusaPlano('nome que começa por "Documentar" sem citar arquivo de código', { nome: 'Documentar o comando', instrucao: 'Explicar para quem usa como o comando novo funciona e o que ele devolve.', teste: 'ler a explicação e ver o comando', depende: [1], atende: ['C1'], padroes: ['nenhum: texto'] }, 'documentar')
+    await recusaPlano('instrução que começa por "ADR" sem arquivo de código', { nome: 'Decisão de estrutura', instrucao: 'ADR da decisão de usar um quarto estado na tarefa, com o porquê.', teste: 'ler a ADR e ver a decisão', depende: [1], atende: ['C1'], padroes: ['nenhum: texto'] }, 'documentar')
+    const mista = await LD.chamarCompleto('definir_fases', planoCom({ nome: 'Comando novo com a linha de uso', instrucao: 'Criar `bin/tarefa.js` com o comando novo e acrescentar a linha de uso no `README.md`.', teste: 'rodar `node testar.mjs`: sai 0', depende: [1], atende: ['C1'], padroes: [PADRAO_DO_LAB] }))
+    ok('...mas a fase de CÓDIGO que cita também o README.md passa (o alvo não é só documento)', !mista.erro && LD.ativ().fases.length === 2, mista.texto)
+    const txt = await LD.chamarCompleto('definir_fases', planoCom({ nome: 'Dependência nova', instrucao: 'Acrescentar a dependência em `requirements.txt`; só ele.', teste: 'rodar `node testar.mjs`: sai 0', depende: [1], atende: ['C1'], padroes: [PADRAO_DO_LAB] }))
+    ok('...e o .txt solto (requirements.txt) não conta como documentação para o plano (falso positivo evitado)', !txt.erro && LD.ativ().fases.length === 2, txt.texto)
+  } finally {
+    LD.limpar()
+  }
+  const LE = await laboratorio()
+  try {
+    LE.papel({ papel: 'arquiteta' })
+    await LE.chamar('iniciar_atividade', { titulo: 'Documentar o comando', objetivo: 'a própria documentação é o objetivo', tipo: 'documentacao', porte: 'pequeno' })
+    await LE.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\na própria documentação é o objetivo\n\n### Como saber que ficou certo\n\n- C1: o README descreve o comando\n' })
+    LE.papel({ papel: 'arquiteta', momento: 'plano' })
+    const docOk = await LE.chamarCompleto('definir_fases', { fases: [{ nome: 'README do comando', instrucao: 'Escrever no `README.md` a seção de uso do comando; só ele.', teste: 'abrir o README.md e ver a seção de uso', depende: [], documentacao: true }], ...PLANO_BASE, spec_trivial: true })
+    ok('(d) atividade de tipo "documentacao" (o objetivo É a doc): a fase documentacao: true segue aceita, como hoje', !docOk.erro && LE.ativ().fases.length === 1 && LE.ativ().fases[0].documentacao === true, docOk.texto)
+  } finally {
+    LE.limpar()
+  }
+}
+
+console.log('\n(15) Funções puras e o envelope da sessão de documentação')
+{
+  const dm = documentacaoMod
+  ok('ehDocumentacao: .md/.markdown/.txt/.rst, CLAUDE.md, AGENTS.md, docs/ sem código, .IA/ (menos environment/state/rascunho)',
+    ['README.md', 'docs/produto/regras.md', 'docs/.IA/decisoes/2026-10-27-x.md', 'CLAUDE.md', 'pkg/AGENTS.md', 'notas.txt', 'a/b.rst', 'x.markdown', 'docs/imagens/fluxo.png', '.IA/ARMADILHAS.md', '/home/jean/proj/docs/produto/x.md', 'docs\\produto\\x.md'].every(dm.ehDocumentacao) &&
+      ['src/app.js', 'docs/exemplo.js', 'docs/config.json', 'bin/tarefa.js', 'package.json', 'docs/.IA/environment/ambientes.json', '.IA/state/session.md', '.claude/hooks/x.sh', ''].every((c) => !dm.ehDocumentacao(c)))
+  ok('ehDocumentacaoDeFase: igual, menos o .txt solto (requirements.txt é código para quem planeja; .txt em docs/ conta)', !dm.ehDocumentacaoDeFase('requirements.txt') && dm.ehDocumentacaoDeFase('docs/notas.txt') && dm.ehDocumentacaoDeFase('README.md') && dm.ehDocumentacaoDeFase('docs/.IA/x.md'))
+  ok('ehDaBaseDeConhecimento: docs/.IA, CLAUDE.md e AGENTS.md; o resto da documentação é da verdade', dm.ehDaBaseDeConhecimento('docs/.IA/ARMADILHAS.md') && dm.ehDaBaseDeConhecimento('CLAUDE.md') && !dm.ehDaBaseDeConhecimento('README.md') && !dm.ehDaBaseDeConhecimento('docs/produto/x.md'))
+  const citados = (s) => [...s.matchAll(/`?([\w./-]+\.[A-Za-z0-9]{1,8})`?/g)].map((m) => m[1])
+  const so = (f) => dm.problemaDeFaseSoDeDocumentacao(f, citados)
+  ok('problemaDeFaseSoDeDocumentacao: README/docs/ADR/documentar sem código, documentacao: true e só-documentos recusam; código (mesmo com README junto) e ambiente passam',
+    !!so({ nome: 'README', instrucao: 'escrever o uso' }) && !!so({ nome: 'Docs do comando', instrucao: 'x' }) && !!so({ nome: 'x', instrucao: 'ADR da decisão' }) && !!so({ nome: 'Registrar', instrucao: 'em `docs/a.md`', documentacao: true }) && !!so({ nome: 'Atualizar', instrucao: 'editar `docs/a.md` e `README.md`' }) &&
+      so({ nome: 'Criar a rota', instrucao: 'criar `api.js` e `README.md`' }) === null && so({ nome: 'Provar', instrucao: 'abrir README', tipo: 'ambiente' }) === null && so({ nome: 'Documentos fiscais', instrucao: 'emitir o PDF em `nota.js`' }) === null)
+  const c = correcaoMod
+  ok('ehTesteDeArquivoTocado: .test/.spec/_test/test_/testar-/tests/ do MESMO nome; outro nome e arquivo que não é teste não valem',
+    c.ehTesteDeArquivoTocado('src/foo.test.js', ['src/foo.js']) && c.ehTesteDeArquivoTocado('tests/foo.js', ['src/foo.js']) && c.ehTesteDeArquivoTocado('foo_test.py', ['foo.py']) && c.ehTesteDeArquivoTocado('test_foo.py', ['foo.py']) && c.ehTesteDeArquivoTocado('scripts/testar-foo.mjs', ['src/foo.ts']) &&
+      !c.ehTesteDeArquivoTocado('src/bar.test.js', ['src/foo.js']) && !c.ehTesteDeArquivoTocado('src/foo.js', ['src/foo.js']) && !c.ehTesteDeArquivoTocado('src/foo.test.js', []))
+  ok('mesmoArquivoDaFase: caminho completo × final do caminho, barras e caixa', c.mesmoArquivoDaFase('src/a/foo.js', 'foo.js') && c.mesmoArquivoDaFase('a\\b.js', 'a/b.js') && !c.mesmoArquivoDaFase('src/foo.js', 'oo.js'))
+  ok('caminhosDoDiff lê o caminho de depois (b/)', c.caminhosDoDiff('diff --git a/x.txt b/y.txt\n--- a/x.txt\n+++ b/y.txt\n').join() === 'y.txt')
+  const problema = (extra) => c.problemaDaCorrecaoDoTechlead({ fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.', atende: ['C1'] }], motivo: 'o teste mostrou o defeito em a.js', criterios: ['C1'], jaAbertas: 0, tocados: ['a.js'], citados, ...extra })
+  ok('problemaDaCorrecaoDoTechlead: dentro dos limites = null; sem critérios na SPEC o "atende" não é exigido; so_comentario dispensa o "atende"; cada limite fora diz o seu número',
+    problema({}) === null && problema({ criterios: [], fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.' }] }) === null && problema({ fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.', so_comentario: true }] }) === null &&
+      /limite \(a\)/.test(problema({ fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.', atende: ['C2'] }] })) && /limite \(b\)/.test(problema({ tocados: [] })) && /limite \(c\)/.test(problema({ fases: [{ nome: 'f', instrucao: `Alinhar \`a.js\`; ${'x'.repeat(420)}`, atende: ['C1'] }] })) && /limite \(d\)/.test(problema({ motivo: 'curto' })) && /limite \(e\)/.test(problema({ jaAbertas: 3 })) && problema({ jaAbertas: 2 }) === null)
+  ok('fasesQueTocaramOsMesmosArquivos: só as fases ok que tocaram (ou cujo teste é) o arquivo citado', c.fasesQueTocaramOsMesmosArquivos(['src/b.js'], [{ numero: 1, tocados: ['src/a.js'] }, { numero: 2, tocados: ['src/b.js'] }, { numero: 3, tocados: ['src/b.js', 'src/c.js'] }]).join() === '2,3' && c.fasesQueTocaramOsMesmosArquivos(['tests/c.test.js'], [{ numero: 1, tocados: ['src/c.js'] }]).join() === '1')
+  const arq = (a, base) => dm.problemaDosArquivosDeDocumentacao(a, base)
+  ok('problemaDosArquivosDeDocumentacao: vazio, 11, absoluto, "..", código e base incoerente recusam; a base é deduzida dos arquivos', !!arq([]).problema && !!arq(Array(11).fill('docs/a.md')).problema && !!arq(['/a.md']).problema && !!arq(['../a.md']).problema && !!arq(['a.js']).problema && !!arq(['README.md'], 'conhecimento').problema && !!arq(['CLAUDE.md'], 'verdade').problema &&
+      arq(['README.md']).base === 'verdade' && arq(['CLAUDE.md', 'docs/.IA/x.md']).base === 'conhecimento' && arq(['CLAUDE.md', 'README.md']).base === 'verdade' && arq(['README.md']).problema === null)
+  ok('modeloDaDocumentacao: Haiku só com instrução de até 400 caracteres E um arquivo; Sonnet no resto', dm.modeloDaDocumentacao('curta', ['a.md']).modelo === 'claude-haiku-4-5' && dm.modeloDaDocumentacao('curta', ['a.md', 'b.md']).modelo === 'claude-sonnet-5' && dm.modeloDaDocumentacao('x'.repeat(401), ['a.md']).modelo === 'claude-sonnet-5')
+
+  // O envelope da sessão de documentação (papel "documentacao"): escreve só documento; commit/push e comando que muda estado, nunca.
+  const RAIZ = '/home/jean'
+  const dec = (ferramenta, entrada, ctx = {}) => envelopeMod.decidir(ferramenta, entrada, { raiz: RAIZ, papel: 'documentacao', ...ctx })
+  const acao = (r) => r.acao
+  ok('envelope (documentacao): Write/Edit em README.md, docs/, docs/.IA e CLAUDE.md liberam',
+    ['/home/jean/proj/README.md', '/home/jean/proj/docs/produto/regras.md', '/home/jean/proj/docs/.IA/ARMADILHAS.md', '/home/jean/proj/CLAUDE.md'].every((p) => acao(dec('Write', { file_path: p, content: 'x' })) !== 'estacionar' && acao(dec('Edit', { file_path: p, old_string: 'a', new_string: 'b' })) !== 'estacionar'))
+  const codigoRecusado = dec('Write', { file_path: '/home/jean/proj/src/app.js', content: 'x' })
+  ok('envelope (documentacao): escrever em CÓDIGO é recusado, com o motivo (sessão de documentação, só documento)', acao(codigoRecusado) === 'estacionar' && codigoRecusado.motivo.includes('DOCUMENTAÇÃO') && codigoRecusado.motivo.includes('src/app.js'), JSON.stringify(codigoRecusado))
+  ok('envelope (documentacao): código em docs/ (docs/x.js) e config da .IA (environment/ambientes.json) também são recusados', acao(dec('Write', { file_path: '/home/jean/proj/docs/x.js', content: 'x' })) === 'estacionar' && acao(dec('Edit', { file_path: '/home/jean/proj/docs/.IA/environment/ambientes.json', old_string: 'a', new_string: 'b' })) === 'estacionar')
+  ok('envelope (documentacao): git commit, git push, redirecionamento e rm são recusados', ['git commit -am "docs"', 'git push origin HEAD', 'echo x > /home/jean/proj/README.md', 'rm /home/jean/proj/README.md', 'npm install'].every((c) => acao(dec('Bash', { command: c })) === 'estacionar'))
+  ok('envelope (documentacao): LER é livre (cat, grep, git diff, Read)', ['cat /home/jean/proj/README.md', 'grep -rn comando /home/jean/proj/bin', 'git -C /home/jean/proj diff --stat'].every((c) => acao(dec('Bash', { command: c })) !== 'estacionar') && acao(dec('Read', { file_path: '/home/jean/proj/src/app.js' })) !== 'estacionar')
+  ok('envelope (documentacao): o piso e o chão continuam valendo (fora da raiz, segredo)', acao(dec('Write', { file_path: '/etc/README.md', content: 'x' })) === 'estacionar' && acao(dec('Read', { file_path: '/home/jean/proj/.env' })) === 'estacionar')
+  ok('envelope (documentacao): ADR aceita não se edita (adrsExistentes continua valendo); a nova, sim', acao(dec('Edit', { file_path: '/home/jean/proj/docs/.IA/decisoes/2026-10-01-x.md', old_string: 'a', new_string: 'b' }, { adrsExistentes: ['/home/jean/proj/docs/.IA/decisoes/2026-10-01-x.md'], cwd: '/home/jean/proj', lerNoHead: () => 'Status: aceita\n' })) === 'estacionar' && acao(dec('Write', { file_path: '/home/jean/proj/docs/.IA/decisoes/2026-10-27-y.md', content: 'Status: aceita\n' }, { adrsExistentes: ['/home/jean/proj/docs/.IA/decisoes/2026-10-01-x.md'], cwd: '/home/jean/proj' })) !== 'estacionar')
+  ok('envelope: o executor comum (sem papel) segue escrevendo código como sempre', acao(envelopeMod.decidir('Write', { file_path: '/home/jean/proj/src/app.js', content: 'x' }, { raiz: RAIZ })) !== 'estacionar')
 }
 
 // --- os puros do plano e do pacote ---------------------------------------------------------------------------------

@@ -188,7 +188,8 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   ok(fech.includes(MARCADOR_INTEGRACOES) && !fech.includes('publicar_branch') && !fech.some((f) => f.startsWith('vercel')), 'o fechamento leva o marcador @integracoes no lugar de vercel_* e publicar_branch')
   igual(
     FERRAMENTAS_POR_PAPEL.techlead,
-    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'julgar_fase', 'reabrir_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'observar_projeto', 'executar_no_ambiente', 'enviar_ao_ambiente', 'subir_preview', 'simular_guarda', 'registrar_atividade'],
+    // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead ganhou `acrescentar_fase` (só com origem techlead, limites medidos).
+    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'julgar_fase', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'observar_projeto', 'executar_no_ambiente', 'enviar_ao_ambiente', 'subir_preview', 'simular_guarda', 'registrar_atividade'],
     'ferramentas do techlead'
   )
   igual(

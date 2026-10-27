@@ -4,7 +4,7 @@ import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSyn
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
-import { ehMultiRepo, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
+import { conferirRepositorioDaFase, ehMultiRepo, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -79,6 +79,7 @@ import {
   ACRESCIMO_SUBIR_PREVIEW,
   ACRESCIMO_TESTAR_NA_TELA,
   DESCRICAO_CHAMAR_API,
+  DESCRICAO_DOCUMENTAR,
   DESCRICAO_ENTREGAR_PARA_QA,
   DESCRICAO_ENTREGAR_VEREDITO_QA,
   DESCRICAO_JULGAR_FASE,
@@ -88,10 +89,19 @@ import {
   DESCRICAO_RESPONDER_TRIAGEM,
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
+import { ehDocumentacao as ehDocumentacaoDoAgente, modeloDaDocumentacao, recusaDeFasesSoDeDocumentacao } from './agentes/documentacao'
 import {
+  arquivosTocadosPelaAtividade,
+  fasesQueTocaramOsMesmosArquivos,
+  problemaDaCorrecaoDoTechlead,
+  TETO_DE_CORRECOES_DO_TECHLEAD
+} from './agentes/correcao-do-techlead'
+import {
+  arquivosTocadosNaFase,
   blocoDePadroesEVerificacaoParaODev,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
+  blocosTocadosEntreSnapshots,
   comandoDeFumaca,
   contarPacoteComoObservacao,
   entregarParaQa as entregarParaQaDoTechlead,
@@ -106,6 +116,7 @@ import {
   problemaDosPadroes,
   registrarAchado,
   rodarVerificacoes,
+  statDoDiff,
   statusParaODev,
   type ContextoDeAgentes,
   type GanchosDoJulgamento,
@@ -125,11 +136,15 @@ import {
 } from './agentes/ferramentas-triagem'
 import {
   achadosDaFilaSemDestino,
+  blocoDaDocumentacaoNoCartao,
   blocoDaQaNoReview,
+  ESQUEMA_DOCUMENTAR,
   ESQUEMA_REGISTRAR_PENDENCIAS,
   fasesMudaramDesdeOUltimoFinal,
+  pedidoDaDocumentacao,
   registrarPendencias,
-  textoDasPendencias
+  textoDasPendencias,
+  validarDocumentar
 } from './agentes/ferramentas-fechamento'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
@@ -269,7 +284,7 @@ function neutralizarExemplosDeComando(instrucao: string): string {
   )
 }
 
-function arquivosCitados(instrucao: string): string[] {
+export function arquivosCitados(instrucao: string): string[] {
   const semExemplosDeComando = neutralizarExemplosDeComando(instrucao)
   const vistos = new Set<string>()
   RE_ARQUIVO_NA_INSTRUCAO.lastIndex = 0
@@ -706,8 +721,8 @@ function notaDoFluxoComAgentes(a: Pick<Atividade, 'agente'>): string {
   return (
     '\n\n[Fluxo com agentes (G.29) — vale ESTE parágrafo, não a pergunta "Atacar agora / Deixar para depois" acima: o que está no ESCOPO da SPEC e o review apontou vira ' +
     'fase de correção (acrescentar_fase com origem review; o techlead corrige e entrega de novo, a QA não volta, e você roda o review final outra vez); o que está FORA do escopo ' +
-    'vira PENDÊNCIA (registrar_pendencias, em lote, com o motivo; registrar: true só quando vale uma atividade própria). Pergunte ao Jean só se uma pendência de nível bloqueia ' +
-    'pede a decisão dele, e então faça UMA pergunta.]'
+    'vira PENDÊNCIA (registrar_pendencias, em lote, com o motivo; registrar: true só quando vale uma atividade própria). Achado de DOCUMENTAÇÃO (README, docs/, .IA) é seu: ' +
+    '`documentar`, sem fase e sem novo review. Pergunte ao Jean só se uma pendência de nível bloqueia pede a decisão dele, e então faça UMA pergunta.]'
   )
 }
 
@@ -1291,6 +1306,12 @@ function rodarExecutor(
     revisorFundo?: boolean
     /** Fase de documentação: a `.IA` fica liberada (docs/PLANO-IA-ENXUTA.md). */
     liberarIA?: boolean
+    /**
+     * G.29 melhorias por agente, bloco 1b (decisão 9 do Jean): a sessão do `documentar` da Arquiteta. Vai à ponte como `papel:
+     * 'documentacao'` (o envelope só deixa escrever documento e recusa commit/push), os eventos saem marcados `documentacao: true` e o
+     * fim dela NÃO vira `fase-fim` — sem `fase`, seria lido como o fim do review final, como o do observador. Sempre junto de `liberarIA`.
+     */
+    documentacao?: boolean
     /** Com `liberarIA`: pasta -> base de cada repositório (e do projeto), para a ponte saber que ADR já está na base (`basesDasAdrs`). */
     basesDasAdrs?: Record<string, string>
     /**
@@ -1378,7 +1399,8 @@ function rodarExecutor(
     const extrasEco = {
       ...(extra.fase ? { fase: extra.fase } : {}),
       ...(extra.revisorFundo ? { revisorFundo: true } : {}),
-      ...(extra.observador ? { observador: true } : {})
+      ...(extra.observador ? { observador: true } : {}),
+      ...(extra.documentacao ? { documentacao: true } : {})
     }
     // Instrumentação (2026-10-22): QUEM está agindo em cada evento ecoado, o início desta execução (para a
     // duração no `fase-fim`) e as mensagens do modelo já contadas no evento `uso`.
@@ -1472,7 +1494,7 @@ function rodarExecutor(
         // Deixá-lo passar com o nome original encerraria o `tail` no meio da
         // atividade, que é exatamente o que esta etapa existe para impedir.
         // O observador não é fase: o fim dele não vai ao JSONL.
-        if (!extra.observador) opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco, ator, modelo, ms: Date.now() - inicioDaExecucao })
+        if (!extra.observador && !extra.documentacao) opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco, ator, modelo, ms: Date.now() - inicioDaExecucao })
         finalizar(() =>
           resolvePromise({
             resultado: String(msg.resultado ?? '(sem resumo)'),
@@ -1497,7 +1519,7 @@ function rodarExecutor(
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         ...(extra.provas ? { provas: extra.provas } : {}),
-        ...(extra.observador ? { papel: 'observador' } : {}),
+        ...(extra.observador ? { papel: 'observador' } : extra.documentacao ? { papel: 'documentacao' } : {}),
         ...(extra.raizesExtras?.length ? { raizesExtras: extra.raizesExtras } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
         ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
@@ -3482,8 +3504,13 @@ export function agruparAchadosPorNivel(
   achados: AchadoDeFundo[],
   profundidade = 0
 ): { instrucao: string; nits: string[]; endurecimentos: string[] } {
-  const bloqueiam = achados.filter((a) => a.gravidade === 'bloqueia')
-  const corrigem = achados.filter((a) => a.gravidade === 'corrige')
+  // Decisão 9 do Jean (G29, 27/10): achado cujo arquivo é DOCUMENTAÇÃO volta para a Arquiteta, que o resolve por `documentar` — não vira fase
+  // (techlead e dev não documentam), não vira pendência nem pergunta ao Jean e não pede segunda rodada de review. O achado sem arquivo
+  // (`onde` vazio) segue como código: sem saber onde está, a máquina não decide por ela.
+  const ehDeDocumentacao = (a: AchadoDeFundo): boolean => !!a.arquivo && ehDocumentacaoDoAgente(a.arquivo)
+  const deDocumentacao = achados.filter((a) => (a.gravidade === 'bloqueia' || a.gravidade === 'corrige') && ehDeDocumentacao(a))
+  const bloqueiam = achados.filter((a) => a.gravidade === 'bloqueia' && !ehDeDocumentacao(a))
+  const corrigem = achados.filter((a) => a.gravidade === 'corrige' && !ehDeDocumentacao(a))
   const endurecem = achados.filter((a) => a.gravidade === 'endurece')
   const nits = achados.filter((a) => a.gravidade === 'nit')
   // G.25 §13 (rodada 4g, item 2) — `nota` é linha sem marcador: contexto do
@@ -3505,6 +3532,12 @@ export function agruparAchadosPorNivel(
     blocos.push(
       `**[corrige] (${corrigem.length})** — NÃO vira fase; vai para a atividade dos achados (abaixo). NÃO pergunte ao Jean sobre nit nem sobre endurece — eles não entram nesta lista, já foram tratados sozinhos:`,
       ...corrigem.map((a) => `- ${a.texto}`)
+    )
+  }
+  if (deDocumentacao.length) {
+    blocos.push(
+      `**[bloqueia]/[corrige] de DOCUMENTAÇÃO (${deDocumentacao.length})** — destino: documentação, \`documentar\` (decisão 9 do Jean): é SEU, não do techlead. NÃO vira fase, NÃO vira pendência nem pergunta ao Jean e NÃO pede novo review — chame \`documentar\` (arquivos, instrução, motivo) e a plataforma dá baixa nos achados dos arquivos que ele mudou:`,
+      ...deDocumentacao.map((a) => `- ${a.texto}`)
     )
   }
   if (bloqueiam.length || corrigem.length) {
@@ -3556,10 +3589,10 @@ export function textoDaPerguntaDosAchados(profundidade: number, haBloqueia?: boo
   // linha. A fase `so_comentario` é conferida por máquina ao fechar (`conferirSoComentario`), então a palavra da
   // Arquiteta sobre "é só comentário" não é o que segura; se ela errar, a fase não fecha e a regra de baixo vale.
   const excecaoSoComentario =
-    '**Exceção — achado só de comentário:** se TODOS os achados [corrige] forem só de comentário ou de documentação, em arquivos que a própria atividade mudou, ' +
-    'corrija com UMA fase `so_comentario` (ou `documentacao`) por `acrescentar_fase`, ANTES de concluir, sem perguntar ao Jean e sem novo review. ' +
+    '**Exceção — achado só de comentário:** se TODOS os achados [corrige] forem só de comentário em CÓDIGO, em arquivos que a própria atividade mudou, ' +
+    'corrija com UMA fase `so_comentario` por `acrescentar_fase`, ANTES de concluir, sem perguntar ao Jean e sem novo review (achado de DOCUMENTAÇÃO não entra aqui: é seu, por `documentar`, sem fase). ' +
     'A plataforma confere no fechamento que só comentário mudou e dá baixa SOZINHA nos achados de comentário dos arquivos que a fase mudou (nada de sub-atividade para eles); ' +
-    'o que não for só comentário segue a regra abaixo (atividade nova). Achado de outro tipo que você JÁ resolveu aqui (documentação por fase `documentacao`, ou medição registrada em `provas/`) ' +
+    'o que não for só comentário segue a regra abaixo (atividade nova). Achado de outro tipo que você JÁ resolveu aqui (documentação por `documentar`, ou medição registrada em `provas/`) ' +
     'vai em `achados_resolvidos` do `concluir_atividade`, com o `como` — sem atividade nova.\n\n'
   if (profundidade >= 1) {
     return (
@@ -4236,7 +4269,7 @@ function contextoDoEnvelopeParaOPapel(
   const ctx: Parameters<typeof decidir>[2] = {
     raiz: opts.home,
     somenteLeitura,
-    ...(papel === 'observador' ? { papel: 'observador' as const } : {}),
+    ...(papel === 'observador' ? { papel: 'observador' as const } : papel === 'documentacao' ? { papel: 'documentacao' as const } : {}),
     comandosDeTeste,
     branchAtual,
     branchBase,
@@ -5061,12 +5094,15 @@ async function mergeComOkDoJean(
   const blocoVerdade = verdade.length
     ? `\n\n**Base da verdade:** este merge muda ${verdade.length === 1 ? 'um documento' : `${verdade.length} documentos`} da base da verdade — o seu ok aqui é a aprovação ${verdade.length === 1 ? 'dele' : 'deles'}:\n${verdade.map((c) => `- \`${c}\``).join('\n')}`
     : ''
+  // G29, decisão 9: a documentação que a Arquiteta escreveu por `documentar` (sem fase) também aparece no cartão — o commit dela leva os
+  // arquivos, e o que é da base da verdade já está listado acima; aqui o Jean vê QUEM escreveu o quê, e por quê.
+  const blocoDocumentar = blocoDaDocumentacaoNoCartao(a.documentacoes ?? [])
   const preview = await previewParaOGate(opts, a)
   let resposta: Awaited<ReturnType<OpcoesArquiteta['perguntar']>>
   try {
     resposta = await opts.perguntar({
       tipo: 'gate-merge',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -5441,6 +5477,13 @@ export function criarFerramentasArquiteta(
   // que esta camada emitia como 'arquiteta' (o executor, o revisor e o observador continuam com os nomes deles).
   const papelDaPerna = (): { papel: Papel; momento?: Momento } => opts.papelAtual?.() ?? { papel: 'arquiteta' }
   const atorDaSessao = (): Papel => papelDaPerna().papel
+  // G.29 melhorias por agente, bloco 1b: a perna é do FLUXO COM AGENTES? (o techlead, ou a Arquiteta em algum dos três momentos). O modo
+  // antigo — a Arquiteta única, /exec-spec e /exec-plan, atividade legada — não tem momento: ali o plano e a documentação seguem como
+  // sempre (fase `documentacao: true` incluída). As regras das decisões 8 e 9 do Jean valem só onde há quem as cumpra.
+  const fluxoComAgentes = (): boolean => {
+    const p = papelDaPerna()
+    return p.papel === 'techlead' || (p.papel === 'arquiteta' && !!p.momento)
+  }
   // G.29: a hora (ms) da última resposta do Jean a um `perguntar_ao_jean` NESTE servidor. A triagem com decisão "jean" só vale
   // se o Jean respondeu DEPOIS de ela abrir (`responder_triagem`): sem isto a Arquiteta escreveria "o Jean decidiu" sem ter perguntado.
   let ultimaRespostaDoJeanEm = 0
@@ -5451,7 +5494,8 @@ export function criarFerramentasArquiteta(
     validarTetos,
     pastaDoProjeto: opts.projeto.pasta,
     home: opts.home,
-    apelido: opts.projeto.apelido
+    apelido: opts.projeto.apelido,
+    arquivosCitados
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -5532,13 +5576,13 @@ export function criarFerramentasArquiteta(
     // G.29 (27/10, primeira atividade real): as recusas e orientações escritas para a Arquiteta única citam
     // `marcar_fase` e `registrar_sub_atividade`, que o techlead não tem; ele seguiu o texto, a lista por papel recusou
     // e ele perdeu dois passos. Ponto único de saída, então a tradução é feita aqui, só na perna do techlead.
+    // (Decisão 8 do Jean, 27/10: `acrescentar_fase` deixou de ser traduzida para `pedir_triagem` — o techlead agora a tem, só com `origem: techlead`.)
     if (papelDaPerna().papel === 'techlead') {
       for (const c of r.content) {
         if (c.type !== 'text' || !c.text) continue
         c.text = c.text
           .replace(/\bmarcar_fase\b/g, 'julgar_fase')
           .replace(/\bregistrar_sub_atividade\b/g, 'pedir_triagem')
-          .replace(/\bacrescentar_fase\b/g, 'pedir_triagem (a arquiteta acrescenta a fase)')
       }
     }
     // Texto que passou do teto mas coube na folga de 10% (`FOLGA_DE_TAMANHO`): o aviso curto vai no fim do retorno. Recusa
@@ -6245,7 +6289,7 @@ export function criarFerramentasArquiteta(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
-                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
+                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). SÓ em atividade de tipo `documentacao` (cujo objetivo É a `.IA`: onboarding, destilar). Em qualquer outra a documentação NÃO é fase: é da arquiteta, no fechamento (`documentar`, decisão 9 do Jean), e a ferramenta recusa a fase. Fase de código nunca leva isto.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
                   .union([z.array(z.string()), z.string()])
@@ -6320,6 +6364,13 @@ export function criarFerramentasArquiteta(
           // G.29 (regras §3 e §5): o que o plano não pode conter, dito ANTES de gravar — com o motivo e o caminho certo.
           const proibidas = problemasDoPlano(fases)
           if (proibidas.length) return erro(`plano recusado, nada foi gravado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
+          // Decisão 9 do Jean (G29, 27/10): documentação NÃO é fase — a Arquiteta a faz no fechamento, por `documentar`. Exceção: a atividade
+          // cujo objetivo É a documentação (tipo `documentacao`, onboarding), que segue com fases `documentacao: true`. Na atividade de 27/10 a
+          // fase 12 "README" prendeu a execução (duas triagens, 15 minutos) por um problema que uma sessão de documentação resolve em segundos.
+          if (fluxoComAgentes() && atividades.obterAtiva()?.tipo !== 'documentacao') {
+            const soDoc = recusaDeFasesSoDeDocumentacao(fases, arquivosCitados)
+            if (soDoc) return erro(`plano recusado, nada foi gravado:\n${soDoc}`)
+          }
           // G.29: a QA. Calculada do `spec.json` (o `provaPor` de cada critério) e da ficha (há onde provar?); a recusa vem antes de gravar.
           const ativaAgora = atividades.obterAtiva()
           if (!ativaAgora) return erro('sem atividade ativa')
@@ -6370,7 +6421,7 @@ export function criarFerramentasArquiteta(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. Aqui os numeros sao os do PLANO (nao a posicao nesta lista): uma fase existente (ex.: 12) OU uma fase NOVA desta mesma chamada que vem ANTES desta na lista — as novas recebem o proximo numero livre do plano, em ordem (se o plano vai ate a 13, a 1a da lista e a 14, a 2a e a 15…). Nao vale depender de si mesma nem de uma posterior da lista (seria ciclo).'
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
-                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). Use na etapa DOCUMENTAR do review (no máximo uma, curta) ou numa atividade cujo objetivo é a própria `.IA` (onboarding, destilar). Fase de código nunca leva isto.'),
+                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). SÓ em atividade de tipo `documentacao` (cujo objetivo É a `.IA`: onboarding, destilar). Em qualquer outra a documentação NÃO é fase: é da arquiteta, no fechamento (`documentar`, decisão 9 do Jean), e a ferramenta recusa a fase. Fase de código nunca leva isto.'),
                 so_comentario: z.boolean().optional().describe('Ajuste só de comentário em código que esta atividade já mudou, para achado do review final; não muda lógica. A plataforma confere no diff, ao fechar a fase, que só linhas de comentário mudaram — com qualquer outra, a fase não fecha como ok.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
@@ -6404,9 +6455,9 @@ export function criarFerramentasArquiteta(
               'Número da fase depois da qual esta entra. Sem isto, entra no fim. Só é aceito se nada que já rodou vier adiante — a fase nova nunca se mete antes do que já aconteceu.'
             ),
           origem: z
-            .enum(['triagem', 'review'])
+            .enum(['triagem', 'review', 'techlead'])
             .optional()
-            .describe('G.29 — de onde a fase vem: "triagem" (você, respondendo ao techlead; é o padrão na triagem) ou "review" (correção do review final, no fechamento; é o padrão em "revisao"). Depois do review final só a fase com origem review é aceita (além de documentação e so_comentario).'),
+            .describe('G.29 — de onde a fase vem: "triagem" (você, respondendo ao techlead; é o padrão na triagem) ou "review" (correção do review final, no fechamento; é o padrão em "revisao"). Depois do review final só a fase com origem review é aceita (além de documentação e so_comentario). "techlead" (decisão 8 do Jean) é SÓ da perna do techlead — correção pequena dentro dos limites que a ferramenta mede; é o padrão dele.'),
           achados: z
             .array(z.string())
             .optional()
@@ -6428,8 +6479,15 @@ export function criarFerramentasArquiteta(
           // dita, em `executando`) continua recusando, com o texto de sempre.
           const ativaAntes = atividades.obterAtiva()
           const perna = papelDaPerna()
-          const origemEfetiva: 'triagem' | 'review' | undefined =
-            origem ?? (ativaAntes?.estado === 'revisao' || ativaAntes?.estado === 'aguardando-merge' ? 'review' : perna.papel === 'arquiteta' && perna.momento === 'triagem' ? 'triagem' : undefined)
+          const origemEfetiva: 'triagem' | 'review' | 'techlead' | undefined =
+            origem ?? (perna.papel === 'techlead' ? 'techlead' : ativaAntes?.estado === 'revisao' || ativaAntes?.estado === 'aguardando-merge' ? 'review' : perna.papel === 'arquiteta' && perna.momento === 'triagem' ? 'triagem' : undefined)
+          // Decisão 8 do Jean (G29): a origem "techlead" é do techlead e o techlead só tem essa — as duas pontas da mesma regra.
+          if (origem === 'techlead' && perna.papel !== 'techlead') {
+            return erro('origem "techlead" é da perna do techlead (correção pequena dentro do escopo, com os limites que esta ferramenta mede). Você, arquiteta, acrescenta com origem "triagem" (na triagem) ou "review" (no fechamento).')
+          }
+          if (perna.papel === 'techlead' && origem && origem !== 'techlead') {
+            return erro(`o techlead acrescenta fase só com origem "techlead" (veio "${origem}"): "triagem" e "review" são da arquiteta. Fora dos limites da correção do techlead, o caminho é pedir_triagem.`)
+          }
           if (ativaAntes?.primeiroReviewFinalEm && !soDocumentacao && !origemEfetiva) {
             return erro(
               'Depois do review final, achado não vira fase (decisão do Jean, 2026-10-22). Os achados ficam no REVIEW.md; antes de documentar, pergunte ao Jean numa pergunta só se eles viram uma atividade nova AGORA ou DEPOIS — nos dois casos é registrar_sub_atividade com a lista inteira, vinculada a esta. Esta atividade segue para documentar e concluir.'
@@ -6475,12 +6533,39 @@ export function criarFerramentasArquiteta(
           if (problemaMotivo) return erro(problemaMotivo)
           const proibidas = problemasDoPlano(fases)
           if (proibidas.length) return erro(`fase recusada, nada foi acrescentado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
+          // Decisão 9 do Jean (G29): fase cujo alvo é só documentação não existe — nem a do techlead, nem a da triagem, nem a do review. A
+          // Arquiteta a faz no fechamento com `documentar`. (O techlead passa pelos limites (a)-(e) abaixo, que já recusam documento. `so_comentario`, comentário em CÓDIGO, continua fase; a atividade de tipo
+          // `documentacao` também.) Antes desta regra a etapa "documentar" era uma fase `documentacao: true` depois do review final.
+          if (fluxoComAgentes() && perna.papel !== 'techlead' && ativaAntes?.tipo !== 'documentacao') {
+            const soDoc = recusaDeFasesSoDeDocumentacao(fases, arquivosCitados)
+            if (soDoc) return erro(`fase recusada, nada foi acrescentado:\n${soDoc}`)
+          }
+          // Decisão 8 do Jean (G29): a correção pequena do techlead, com os limites MEDIDOS aqui (critério já aprovado, arquivos já tocados
+          // ou os testes deles, instrução curta, motivo, teto de 3). Fora deles a recusa diz qual estourou e manda pedir_triagem.
+          let fasesParaGravar = fases
+          let notaDoTechlead = ''
+          if (perna.papel === 'techlead' && ativaAntes) {
+            const tocados = arquivosTocadosPelaAtividade(ativaAntes.pasta, ativaAntes.fases, arquivosCitados)
+            const dosLimites = problemaDaCorrecaoDoTechlead({
+              fases,
+              motivo,
+              criterios: (ativaAntes.criterios ?? []).map((c) => c.id),
+              jaAbertas: ativaAntes.correcoesDoTechlead ?? 0,
+              tocados,
+              citados: arquivosCitados
+            })
+            if (dosLimites) return erro(`correção do techlead recusada, nada foi acrescentado:\n${dosLimites}`)
+            // `depende`: as fases ok que tocaram os mesmos arquivos (a correção conserta o que elas fizeram e não pode rodar antes).
+            const fasesOk = ativaAntes.fases.filter((f) => f.estado === 'ok').map((f) => ({ numero: f.numero, tocados: [...(f.arquivosTocados ?? []), ...arquivosCitados(f.instrucao)] }))
+            fasesParaGravar = fases.map((f) => ({ ...f, depende: [...new Set([...(f.depende ?? []), ...fasesQueTocaramOsMesmosArquivos(arquivosCitados(f.instrucao), fasesOk)])].sort((x, y) => x - y) }))
+            notaDoTechlead = `Correção do techlead (decisão 8 do Jean): ${fases.length} fase(s), ${(ativaAntes.correcoesDoTechlead ?? 0) + fases.length} de ${TETO_DE_CORRECOES_DO_TECHLEAD} por atividade; sem triagem e sem gate, e não conta no checkpoint de replanejamento. Rode executar_fase nela.`
+          }
           // Os achados citados precisam existir na fila — antes de acrescentar, para a recusa não deixar fase solta.
           const naFila = new Set(ativaAntes ? listarAchados(ativaAntes.pasta).map((x) => x.id) : [])
           const inexistentes = (achados ?? []).filter((id) => !naFila.has(id))
           if (ativaAntes && inexistentes.length) return erro(`achados: ${inexistentes.join(', ')} não existe(m) em fases/achados.jsonl (existem: ${[...naFila].join(', ') || 'nenhum'}).`)
           const antes = new Set((ativaAntes?.fases ?? []).map((f) => f.numero))
-          const r = atividades.acrescentarFases(fases.map((f) => ({ ...f, ...(origemEfetiva ? { origem: origemEfetiva } : {}) })), motivo, depois_da)
+          const r = atividades.acrescentarFases(fasesParaGravar.map((f) => ({ ...f, ...(origemEfetiva ? { origem: origemEfetiva } : {}) })), motivo, depois_da)
           if (!r.ok) return erro(r.mensagem)
           const depois = atividades.obterAtiva()
           const novos = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
@@ -6495,7 +6580,8 @@ export function criarFerramentasArquiteta(
               notaDoFinal = ' O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e o fechamento roda o review final outra vez (concluir_atividade recusa até lá).'
             }
           }
-          return texto(`${r.mensagem}${notaDoFinal}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
+          if (notaDoTechlead && novos.length) opts.emitir({ event: 'correcao-do-techlead', fases: novos, motivo: motivo.slice(0, TETOS_DOS_AGENTES.motivoDaCorrecao), restantes: Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - (depois?.correcoesDoTechlead ?? 0)) })
+          return texto(`${r.mensagem}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
         }
       ),
 
@@ -7207,6 +7293,8 @@ export function criarFerramentasArquiteta(
               }
               if (faseAgora && !blocoPacote) {
                 const pacote = gravarPacoteDaFase(check.atividade, faseAgora, diffAgora, r.resultado)
+                // Decisão 8: o que a fase tocou fica na fase — é com isso que a correção do techlead escolhe de que fases depende.
+                if (pacote.gravou) atividades.gravarArquivosTocadosDaFase(numero, pacote.tocados)
                 blocoPacote = `\n\n${pacote.texto}`
                 if (pacote.gravou) contarPacoteComoObservacao(agentes)
               }
@@ -7470,6 +7558,7 @@ ${saida.value.resultado}`
               const faseAgora = ativaAgora?.fases.find((f) => f.numero === fase.numero)
               if (d.ok && ativaAgora && faseAgora) {
                 const pacote = gravarPacoteDaFase(ativaAgora, faseAgora, d.saida, saida.value.resultado)
+                if (pacote.gravou) atividades.gravarArquivosTocadosDaFase(fase.numero, pacote.tocados)
                 pacoteParalelo = `\n\n${pacote.texto}`
                 pacotesGravados++
               }
@@ -7671,6 +7760,9 @@ ${saida.value.resultado}`
           const naFilaAberta = listarAchados(a.pasta, { soAbertos: true })
           if (naFilaAberta.length) linhasDosAgentes.push(`Fila de achados sem destino: ${naFilaAberta.map((x) => `${x.id} [${x.nivel}]`).join(', ')}`)
           if ((a.pendencias ?? []).length) linhasDosAgentes.push(`Pendências registradas: ${(a.pendencias ?? []).length}`)
+          // Decisões 8 e 9 do Jean (G29, 27/10): quantas correções o techlead ainda pode abrir sozinho, e o que `documentar` já escreveu.
+          if (papelDaPerna().papel === 'techlead' || a.correcoesDoTechlead) linhasDosAgentes.push(`Correções do techlead: ${a.correcoesDoTechlead ?? 0} de ${TETO_DE_CORRECOES_DO_TECHLEAD} (acrescentar_fase com origem techlead; fora dos limites, pedir_triagem)`)
+          if ((a.documentacoes ?? []).length) linhasDosAgentes.push(`Documentação feita por documentar: ${(a.documentacoes ?? []).map((d) => `${d.id} (${d.arquivos.join(', ')})`).join('; ')}`)
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
@@ -8357,6 +8449,19 @@ ${saida.value.resultado}`
               achados: contarMarcadoresDeNivel(r.resultado),
               ms: Date.now() - inicioHandler
             })
+            // Decisão 9 do Jean (G29): se os únicos [bloqueia]/[corrige] são de DOCUMENTAÇÃO, o fecho padrão ("uma atividade nova, depois de UMA
+            // pergunta ao Jean") não vale — eles são da Arquiteta, por `documentar`, sem pergunta e sem novo review.
+            const deCodigo = achadosDoVeredito.filter((x) => (x.gravidade === 'bloqueia' || x.gravidade === 'corrige') && !(x.arquivo && ehDocumentacaoDoAgente(x.arquivo)))
+            const soDeDocumentacao = !deCodigo.length && achadosDoVeredito.some((x) => (x.gravidade === 'bloqueia' || x.gravidade === 'corrige') && x.arquivo && ehDocumentacaoDoAgente(x.arquivo))
+            if (soDeDocumentacao) {
+              return texto(
+                `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}\n\n${instrucao}\n\n` +
+                  `(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Todos os achados [bloqueia]/[corrige] são de documentação: são seus, por \`documentar\`, ` +
+                  `sem fase, sem pergunta ao Jean e sem novo review — a plataforma dá baixa neles quando a documentação muda o arquivo do achado.${notaPolimento} ` +
+                  'O que ele disse não ter conseguido verificar não conta como aprovado.)' +
+                  notaDoFluxoComAgentes(a)
+              )
+            }
             return texto(
               `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}\n\n` +
                 `${instrucao ? `${instrucao}\n\n` : ''}` +
@@ -9143,6 +9248,93 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'documentar',
+        DESCRICAO_DOCUMENTAR,
+        ESQUEMA_DOCUMENTAR,
+        async ({ arquivos, instrucao, motivo, base, repositorio }) => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          if (a.estado === 'concluida' || a.estado === 'cancelada') return erro(`a atividade está "${a.estado}".`)
+          // Só no FECHAMENTO (decisão 9 do Jean). Durante a execução documento não é fase nem se escreve: o que faltou vira achado na fila
+          // (techlead) e a Arquiteta o resolve aqui. A atividade do fluxo antigo (sem `agente`) não tem esse corte.
+          if (a.agente && a.estado !== 'revisao' && a.estado !== 'aguardando-merge') {
+            return erro(`estado atual é "${a.estado}" — documentar é do FECHAMENTO (atividade em "revisao"), depois do review final. Durante a execução documentação não é fase: o que faltou o techlead registra como achado, e você o resolve aqui.`)
+          }
+          const v = validarDocumentar(agentes, { arquivos, instrucao, motivo, base, repositorio })
+          if (!v.ok) return erro(v.texto)
+          const lista = arquivos.map((x) => x.trim()).filter(Boolean)
+          const repoOk = conferirRepositorioDaFase(opts.projeto, repositorio, 'documentar', true)
+          if (!repoOk.ok) return erro(repoOk.erro)
+          const repoDoc = ehMultiRepo(opts.projeto) && repositorio && repositorio !== RAIZ_DO_PROJETO ? repositorioPorNome(opts.projeto, repositorio) : null
+          if (repoDoc?.somenteLeitura) return erro(`${repoDoc.nome} é só leitura — nada se documenta nele.`)
+          const cwd = repoDoc?.pasta ?? opts.projeto.pasta
+          const modeloDoc = modeloDaDocumentacao(instrucao, lista)
+          const numero = atividades.proximoNumeroDeDocumentacao()
+          // O diff de ANTES: o snapshot da documentação é só o que o subagente mudou (o acumulado da atividade não diria o que ele escreveu).
+          let diffAntes = ''
+          try {
+            diffAntes = diffDoProjeto(opts, a)
+          } catch {
+            diffAntes = ''
+          }
+          const systemPrompt =
+            `${opts.contratoExecutor}\n\n---\n\nEste pedido é uma **documentação** pedida pela arquiteta (decisão 9 do Jean): NÃO é uma fase de código. Nesta sessão a \`.IA\`, o \`CLAUDE.md\` e os documentos da base da verdade estão LIBERADOS para você, e só eles: o envelope recusa qualquer arquivo que não seja documentação e qualquer commit ou push (o commit é da arquiteta). ` +
+            `Escreva só o que o pedido manda, confira cada fato no código, e termine com o resumo arquivo por arquivo.${repoDoc ? ` Você trabalha no repositório **${repoDoc.nome}** (\`${repoDoc.pasta}\`).` : ''}`
+          const inicio = Date.now()
+          let r: Awaited<ReturnType<typeof rodarExecutor>>
+          try {
+            r = await rodarExecutor(
+              opts,
+              pedidoDaDocumentacao({ arquivos: lista, instrucao, motivo, base: v.base, repositorio }, v.base),
+              systemPrompt,
+              modeloDoc.modelo,
+              null,
+              false,
+              { cwd, documentacao: true, liberarIA: true, basesDasAdrs: basesDasAdrs(opts, a) },
+              repoDoc ? baseDoRepositorio(a, repoDoc) : branchBaseDaAtividade(opts, a)
+            )
+          } catch (err) {
+            return erro(`Não consegui rodar a documentação: ${String((err as Error)?.message ?? err)}`)
+          }
+          // O custo é da atividade, como o de toda sessão-filha (`custoFasesUsd`).
+          atividades.somarCusto(r.custoUsd)
+          let diffDepois = ''
+          try {
+            diffDepois = diffDoProjeto(opts, atividades.obterAtiva())
+          } catch {
+            diffDepois = ''
+          }
+          const mudados = arquivosTocadosNaFase(diffAntes, diffDepois)
+          if (!mudados.length) {
+            return texto(
+              `A documentação NÃO mudou nenhum arquivo (o diff é o mesmo de antes): o documento já dizia isso, ou o subagente foi barrado pelo envelope antes de escrever. Nada foi registrado em documentacoes (o custo, US$ ${r.custoUsd.toFixed(4)}, foi somado).\n\nRelato do subagente:\n${r.resultado}`
+            )
+          }
+          const pastaFases = join(a.pasta, PASTA_FASES)
+          const snapshot = blocosTocadosEntreSnapshots(diffAntes, diffDepois)
+          try {
+            mkdirSync(pastaFases, { recursive: true })
+            writeFileSync(join(pastaFases, `doc-${numero}.diff`), snapshot, 'utf8')
+          } catch (err) {
+            return erro(`A documentação foi escrita (${mudados.join(', ')}), mas não consegui gravar o snapshot fases/doc-${numero}.diff: ${String((err as Error)?.message ?? err)} — nada foi registrado; confira com observar_projeto e repita se preciso.`)
+          }
+          const feito = atividades.registrarDocumentacao({ numero, em: new Date().toISOString(), arquivos: lista, mudados, instrucao: instrucao.trim(), motivo: motivo.trim(), base: v.base, resumo: r.resultado, custoUsd: r.custoUsd, modelo: modeloDoc.modelo })
+          if (!feito) return erro('sem atividade ativa')
+          opts.emitir({ event: 'documentacao-feita', id: feito.registro.id, arquivos: lista, mudados, modelo: modeloDoc.modelo, custoUsd: r.custoUsd, ms: Date.now() - inicio })
+          const foraDoPedido = mudados.filter((m) => !lista.some((l) => m === l || m.endsWith(`/${l}`) || l.endsWith(`/${m}`)))
+          return texto(
+            `Documentação ${feito.registro.id} feita (${modeloDoc.modelo}, ${v.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}) — sem fase, sem techlead. Mudou: ${mudados.map((m) => `\`${m}\``).join(', ')}. Snapshot em fases/doc-${numero}.diff; custo US$ ${r.custoUsd.toFixed(4)} somado à atividade.\n\n` +
+              `Relato do subagente:\n${r.resultado}\n\n` +
+              `git diff --stat (só o que ele mudou):\n\`\`\`\n${statDoDiff(snapshot)}\n\`\`\`` +
+              (foraDoPedido.length ? `\n\n⚠ mudou também ${foraDoPedido.map((m) => `\`${m}\``).join(', ')}, que você não pediu — confira o fases/doc-${numero}.diff.` : '') +
+              (feito.baixados ? `\n\nBaixa automática em ${feito.baixados} achado(s) de documentação do review final (os arquivos que a documentação mudou) — nada de fase, nada de novo review.` : '') +
+              (v.base === 'verdade' ? '\n\nBase da verdade: este documento só entra com o ok do Jean no merge (o cartão o lista à parte).' : '') +
+              `\n\nO commit é seu: inclua ${mudados.map((m) => `\`${m}\``).join(', ')} em consolidar (arquivos). O review final não precisa rodar de novo por causa de documentação.`
+          )
+        }
+      ),
+
+      tool(
         'concluir_atividade',
         `Fecha a atividade ativa com sucesso — recusa se houver fase em curso ou não concluída. Escreva o resultado final (o que foi entregue, o que ficou de fora) antes de chamar; isto congela os artefatos, tira a atividade do session.md do projeto e move a pasta para o backlog. G.25 §8: "nao_confirmado" é campo SECUNDÁRIO — se vier vazio, a ferramenta aceita mesmo assim e grava "nada" (com um aviso na resposta), em vez de recusar; "resultado" e "consolidacao" continuam exigidos, porque são o que o Jean lê para saber o que foi entregue. TETOS: "resultado" e "nao_confirmado" aceitam até ${LIMITE_RESULTADO_CONCLUSAO} caracteres cada — acima disso a chamada é recusada e você a regera inteira. Merge autônomo em projeto com vários repositórios ou no Azure DevOps: esta ferramenta publica as branches, PEDE O OK DO JEAN listando o que entra em cada base e faz o merge (fast-forward) — não abra PR nem passe "producao"; se a base andou, ela recusa e diz como atualizar a branch antes.` + ACRESCIMO_CONCLUIR_ATIVIDADE,
         {
@@ -9162,10 +9354,10 @@ ${saida.value.resultado}`
                 achado: z.string().describe('Qual achado em aberto: o NÚMERO da lista que a recusa mostra, ou um trecho do texto dele / "arquivo:linha".'),
                 tipo: z
                   .enum(['comentario', 'documentacao', 'evidencia'])
-                  .describe('comentario = corrigido por fase so_comentario; documentacao = por fase de documentação; evidencia = medido/registrado (ex.: "não foi medido" e você mediu). Achado de CÓDIGO não tem tipo: vai para registrar_sub_atividade.'),
+                  .describe('comentario = corrigido por fase so_comentario; documentacao = por documentar (sem fase); evidencia = medido/registrado (ex.: "não foi medido" e você mediu). Achado de CÓDIGO não tem tipo: vai para registrar_sub_atividade.'),
                 como: z
                   .string()
-                  .describe('A prova que a plataforma confere: "fase N" (so_comentario/documentacao fechada ok DEPOIS do review final) ou, para evidencia, o arquivo na pasta da atividade ("provas/env-404.txt", "evidencia-fase3.txt") ou "fase N" fechada ok depois do final com a evidência registrada.')
+                  .describe('A prova que a plataforma confere: "fase N" (so_comentario fechada ok DEPOIS do review final), "documentar d-N" (documentacao: a documentação feita por documentar DEPOIS do review final; a baixa de achado de documento já é automática) ou, para evidencia, o arquivo na pasta da atividade ("provas/env-404.txt", "evidencia-fase3.txt") ou "fase N" fechada ok depois do final com a evidência registrada.')
               })
             )
             .optional()
@@ -9270,7 +9462,7 @@ ${saida.value.resultado}`
                 textoDaPerguntaDosAchados(atividades.profundidadeDaCadeia()) +
                 // 26/10: a lista numerada é o que `achados_resolvidos` aponta; sem ela a Arquiteta abria sub-atividade vazia.
                 `\n\nEm aberto:\n${atividades.achadosDoFinalEmAberto().map((x, i) => `${i + 1}. ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 160)}`).join('\n')}\n\n` +
-                'Se algum JÁ foi resolvido nesta atividade (comentário corrigido por fase so_comentario/documentacao DEPOIS do review, ou um "não foi medido" que você mediu e registrou em provas/), NÃO abra sub-atividade: chame concluir_atividade de novo com achados_resolvidos [{achado: <número>, tipo, como}]. Achado de código segue para a atividade nova.'
+                'Se algum JÁ foi resolvido nesta atividade (comentário corrigido por fase so_comentario, documentação feita por documentar DEPOIS do review, ou um "não foi medido" que você mediu e registrou em provas/), NÃO abra sub-atividade: chame concluir_atividade de novo com achados_resolvidos [{achado: <número>, tipo, como}]. Achado de código segue para a atividade nova.'
             )
           }
           // G.29: a FILA de achados (techlead, QA e review, `fases/achados.jsonl`) — [bloqueia]/[corrige] sem destino também barram a

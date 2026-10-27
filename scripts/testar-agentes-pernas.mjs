@@ -344,7 +344,8 @@ try {
     conferir('techlead: Sonnet (o padrão da execução)', tl.model === 'claude-sonnet-5', tl.model)
     conferir('techlead: ferramentas do techlead, e o contrato dele (com o núcleo)', mesmaLista(tl.allowed, FERRAMENTAS_TECHLEAD) && tl.systemPrompt.includes('Você é o techlead') && tl.systemPrompt.startsWith(comporContrato(CONTRATOS, 'techlead')))
     conferir('techlead: o prompt aponta plano.json e a QA/REVIEW', tl.prompt.includes('plano.json') && tl.prompt.includes('qa.json'), tl.prompt)
-    conferir('techlead: não pergunta ao Jean nem muda o plano (negadas)', ['perguntar_ao_jean', 'definir_fases', 'acrescentar_fase', 'concluir_atividade'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)))
+    // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead PODE acrescentar_fase (só origem techlead, limites medidos pela ferramenta).
+    conferir('techlead: não pergunta ao Jean nem redefine o plano (negadas); acrescentar_fase é dele (correção própria, decisão 8)', ['perguntar_ao_jean', 'definir_fases', 'concluir_atividade'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.allowed.includes('mcp__arquiteta__acrescentar_fase') && !tl.disallowed.includes('mcp__arquiteta__acrescentar_fase'))
     // (2c) triagem
     const tr = P[3]
     conferir('triagem: Arquiteta no momento "triagem", Opus, fresca', tr.model === 'claude-opus-5' && JSON.stringify(tr.papelAtual) === '{"papel":"arquiteta","momento":"triagem"}' && tr.resume === undefined)

@@ -17,6 +17,7 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
 // do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
 import type { Papel } from './agentes/papeis'
 import type { Pendencia, QaJson } from './agentes/estado'
+import { ehDocumentacao } from './agentes/documentacao'
 
 /**
  * Os estados que uma fase REALMENTE tem no disco — e são estes três.
@@ -66,6 +67,29 @@ export type VerificacaoDaFase = {
   resumo: string
   novas?: { comando: string; codigo: number }[]
   antigas?: { comando: string; codigo: number }[]
+}
+
+/**
+ * G.29 melhorias por agente, bloco 1b (decisão 9 do Jean, 27/10): uma documentação feita pela Arquiteta no fechamento, por
+ * `documentar` — um subagente próprio, SEM fase. Fica em `Atividade.documentacoes`, com o snapshot do que mudou em
+ * `fases/doc-N.diff`; o custo entra em `custoFasesUsd`. O que a base da verdade (`docs/` fora da `.IA`) exige continua passando pelo
+ * ok do Jean no merge: o commit (`consolidar`) leva os arquivos, e o cartão do merge lista os de `docs/` à parte.
+ */
+export type DocumentacaoFeita = {
+  /** `d-1`, `d-2`… — a ordem em que foram feitas. */
+  id: string
+  em: string
+  arquivos: string[]
+  instrucao: string
+  /** O que o review, o teste ou a decisão mostrou que precisa estar escrito (até 300 caracteres). */
+  motivo: string
+  base: 'verdade' | 'conhecimento'
+  /** O relato do subagente de documentação. */
+  resumo: string
+  custoUsd: number
+  /** `fases/doc-N.diff`, relativo à pasta da atividade. */
+  diff: string
+  modelo?: string
 }
 
 export type Fase = {
@@ -278,7 +302,7 @@ export type Fase = {
    * assuntos nunca colidem: `'ja-existia'` só nasce em `marcarFase`, sobre uma fase que o plano já tinha, e as outras só
    * nascem em `acrescentarFases`/`definirFases`. Ausente continua sendo "fase original" — o campo é retrocompatível.
    */
-  origem?: 'ja-existia' | 'plano' | 'qa' | 'review' | 'triagem'
+  origem?: 'ja-existia' | 'plano' | 'qa' | 'review' | 'triagem' | 'techlead'
   /**
    * G.29: como a QA prova o que esta fase entrega (a seção "como provar" do plano, por critério). Só descreve — quem
    * prova é a QA, pela interface, sem ler o código. Ausente = fase sem prova pela interface.
@@ -320,6 +344,12 @@ export type Fase = {
    * fase. Some quando a fase roda de novo ou fecha.
    */
   aguardaTriagemDesde?: string
+  /**
+   * G.29 melhorias por agente, bloco 1b: os arquivos que ESTA fase tocou, medidos pelo harness no pacote do techlead
+   * (`arquivosTocadosNaFase`). É com isto que a correção do techlead sabe de que fases ela depende (as `ok` que tocaram os mesmos
+   * arquivos) e o que a atividade já mexeu (`correcao-do-techlead.ts`). Ausente = a fase rodou sem pacote (modo antigo).
+   */
+  arquivosTocados?: string[]
 }
 
 export type EstadoAtividade =
@@ -638,6 +668,14 @@ export type Atividade = {
    * escrita.
    */
   historiaAtividadeEm?: string
+  /**
+   * G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): quantas fases de correção o TECHLEAD abriu sozinho
+   * (`acrescentar_fase` com `origem: 'techlead'`). A ferramenta recusa passar de `TETO_DE_CORRECOES_DO_TECHLEAD` (3): acima disso é
+   * triagem. Ausente = nenhuma.
+   */
+  correcoesDoTechlead?: number
+  /** G.29 melhorias por agente, bloco 1b (decisão 9): as documentações que a Arquiteta fez por `documentar`, sem fase. */
+  documentacoes?: DocumentacaoFeita[]
   /**
    * G.27 §1 — quando o PRIMEIRO review final desta atividade foi gravado
    * (`registrarReview('final', ...)`, a primeira vez) — real ou síntese, não
@@ -1281,7 +1319,9 @@ function semAcento(t: string): string {
  * Jean — não cabe empilhá-la sobre o fechamento (decisão 4 do Jean, 27/10). A `triagem` CONTINUA contando: mudar o escopo no meio da execução é o que o checkpoint vigia.
  */
 function contaNoCheckpoint(f: Pick<Fase, 'documentacao' | 'so_comentario' | 'origem'>): boolean {
-  return f.documentacao !== true && f.so_comentario !== true && f.origem !== 'qa' && f.origem !== 'review'
+  // `techlead` (decisão 8 do Jean, 27/10): a correção pequena, dentro do escopo, que a ferramenta mede (critério já aprovado, arquivos
+  // já tocados, teto de 3) — é o contrário de replanejar, então não pergunta ao Jean.
+  return f.documentacao !== true && f.so_comentario !== true && f.origem !== 'qa' && f.origem !== 'review' && f.origem !== 'techlead'
 }
 /** O que `acrescentar_fase` devolve na PRIMEIRA vez que o plano passa do limite: nada foi acrescentado, falta a pergunta. */
 function instrucaoDoCheckpointDeFases(aprovadas: number, acrescentadas: number): string {
@@ -1997,6 +2037,45 @@ export class AtividadeService {
     return baixados
   }
 
+  /** Guarda os arquivos que a fase tocou (o pacote do techlead os mede): é com eles que a correção do techlead escolhe as fases de que depende. */
+  gravarArquivosTocadosDaFase(numero: number, arquivos: string[]): void {
+    const a = this.obterAtiva()
+    const f = a?.fases.find((x) => x.numero === numero)
+    if (!a || !f) return
+    f.arquivosTocados = [...new Set(arquivos)]
+    this.salvar(a)
+  }
+
+  /** O número da próxima documentação (`d-N`, `fases/doc-N.diff`) — o snapshot é gravado ANTES do registro, então o nome precisa ser sabido antes. */
+  proximoNumeroDeDocumentacao(): number {
+    return (this.obterAtiva()?.documentacoes?.length ?? 0) + 1
+  }
+
+  /**
+   * Registra uma documentação feita por `documentar` (decisão 9 do Jean). O custo NÃO é somado aqui (quem chama usa `somarCusto`, como
+   * toda sessão-filha). Dá baixa, SOZINHA, nos achados do review final cujo arquivo é documentação e que esta documentação tocou: o
+   * achado de documento é da Arquiteta, resolvido por `documentar`, sem fase e sem novo review — e a baixa é medida (os arquivos que
+   * a ferramenta gravou), não dita. Devolve o registro e quantos achados baixou.
+   */
+  registrarDocumentacao(d: Omit<DocumentacaoFeita, 'id' | 'diff'> & { numero: number; mudados?: string[] }): { registro: DocumentacaoFeita; baixados: number } | null {
+    const a = this.obterAtiva()
+    if (!a) return null
+    // `mudados`: o que o diff mostrou que MUDOU (a baixa é por isto, não pelo que a Arquiteta pediu); sem ele, vale o pedido.
+    const { numero, mudados, ...resto } = d
+    const registro: DocumentacaoFeita = { ...resto, id: `d-${numero}`, diff: `fases/doc-${numero}.diff` }
+    a.documentacoes = [...(a.documentacoes ?? []), registro]
+    let baixados = 0
+    for (const x of a.achadosDoFinal ?? []) {
+      if (x.resolvido || !x.arquivo || !ehDocumentacao(x.arquivo)) continue
+      if (!(mudados ?? registro.arquivos).some((arq) => mesmoArquivo(arq, x.arquivo!))) continue
+      x.resolvido = { tipo: 'documentacao', como: `documentar ${registro.id}`, em: registro.em, automatico: true }
+      baixados++
+    }
+    if (baixados && a.achadosDoFinal) a.achadosDoFinalAbertos = a.achadosDoFinal.filter((x) => !x.resolvido).length
+    this.salvar(a)
+    return { registro, baixados }
+  }
+
   /** Grava os arquivos que a fase `so_comentario` mudou (medidos ao fechar) — a base de `resolverAchadosDeComentario`. */
   registrarArquivosDeComentario(numero: number, arquivos: string[]): void {
     const a = this.obterAtiva()
@@ -2039,7 +2118,16 @@ export class AtividadeService {
       const f = fase ? a.fases.find((x) => x.numero === Number(fase[1])) : undefined
       const depoisDoFinal = !!f?.acrescentadaEm && !!a.ultimoReviewFinalEm && f.acrescentadaEm > a.ultimoReviewFinalEm
       let erro = ''
-      if (it.tipo === 'comentario' || it.tipo === 'documentacao') {
+      if (it.tipo === 'documentacao' && /\bd-\d+\b/i.test(como)) {
+        // G29, decisão 9: a documentação nasce de `documentar` (sem fase). "documentar d-N" de uma documentação feita DEPOIS do final.
+        const idDoc = /\bd-\d+\b/i.exec(como)![0].toLowerCase()
+        const doc = a.documentacoes?.find((x) => x.id === idDoc)
+        if (!doc || !a.ultimoReviewFinalEm || doc.em <= a.ultimoReviewFinalEm) {
+          erro = `"como" precisa ser "documentar d-N" de uma documentação feita por documentar DEPOIS do último review final (existem: ${(a.documentacoes ?? []).map((x) => x.id).join(', ') || 'nenhuma'})`
+        } else if (abertos[idx]!.arquivo && !doc.arquivos.some((arq) => mesmoArquivo(arq, abertos[idx]!.arquivo!))) {
+          erro = `a documentação ${doc.id} só mexeu em ${doc.arquivos.join(', ')} — não no arquivo deste achado (${abertos[idx]!.arquivo})`
+        }
+      } else if (it.tipo === 'comentario' || it.tipo === 'documentacao') {
         const certa = it.tipo === 'comentario' ? f?.so_comentario === true : f?.documentacao === true
         if (!f || !certa || f.estado !== 'ok' || !depoisDoFinal) {
           erro = `"como" precisa ser "fase N" de uma fase ${it.tipo === 'comentario' ? 'so_comentario' : 'documentacao'} acrescentada e fechada "ok" DEPOIS do último review final`
@@ -2663,7 +2751,7 @@ export class AtividadeService {
    * achado do review sem como ser corrigido.
    */
   acrescentarFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: 'plano' | 'qa' | 'review' | 'triagem'; comoProvar?: string; padroes?: string[] }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: 'plano' | 'qa' | 'review' | 'triagem' | 'techlead'; comoProvar?: string; padroes?: string[] }>,
     motivo: string,
     depoisDa?: number
   ): { ok: boolean; mensagem: string } {
@@ -2831,6 +2919,9 @@ export class AtividadeService {
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
     if (a.checkpointFases?.pendente) delete a.checkpointFases.pendente // o acréscimo coube no limite: a pergunta armada ficou velha
+    // Decisão 8 do Jean: o contador das correções do techlead mora aqui, no serviço — quem mede o teto (a ferramenta) o lê daqui.
+    const dasCorrecoesDoTechlead = novas.filter((f) => f.origem === 'techlead').length
+    if (dasCorrecoesDoTechlead) a.correcoesDoTechlead = (a.correcoesDoTechlead ?? 0) + dasCorrecoesDoTechlead
     // G.29: a fase acrescentada em `qa`/`revisao`/`aguardando-merge` devolve a bola ao techlead — é `executando` que
     // `podeExecutarFase` exige. Se o review final já tinha rodado, ele deixa de valer para o código de agora; isso é
     // `reabrirFase`/`registrarReview` (o review novo roda no próximo `revisao`), não deste método.

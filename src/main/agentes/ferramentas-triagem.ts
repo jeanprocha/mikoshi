@@ -25,6 +25,7 @@ import {
   type SpecJson
 } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
+import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { problemaDosPadroes, type ContextoDeAgentes, type Resposta } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
 
@@ -177,7 +178,7 @@ export function acrescentarAoPlanoJson(
       depende: f.depende ?? [],
       teste: f.teste,
       origem:
-        f.origem === 'qa' || f.origem === 'review' || f.origem === 'triagem' ? f.origem : 'plano',
+        f.origem === 'qa' || f.origem === 'review' || f.origem === 'triagem' || f.origem === 'techlead' ? f.origem : 'plano',
       ...(f.comoProvar ? { comoProvar: f.comoProvar } : {}),
       ...(f.padroes?.length ? { padroes: f.padroes } : {})
     })
@@ -249,6 +250,12 @@ export function responderTriagem(
     )
     const tetos = validarTetosDasFases(ctx, fases, motivo)
     if (tetos) return recusa(tetos)
+    // Decisão 9 do Jean (G29): documentação não é fase. A triagem decide "fase" para correção de CÓDIGO; o documento que faltou vai para
+    // `pendencia` (o fechamento o escreve com `documentar`). Atividade de tipo `documentacao` (cujo objetivo É a doc) segue como sempre.
+    if (a.tipo !== 'documentacao' && ctx.arquivosCitados) {
+      const soDoc = recusaDeFasesSoDeDocumentacao(fases, ctx.arquivosCitados)
+      if (soDoc) return recusa(`fase recusada, nada foi acrescentado (a triagem ${t.id} continua aberta):\n${soDoc}\n\nO documento que faltou fica como pendência (decisao "pendencia"): o fechamento o escreve com documentar.`)
+    }
     const antes = new Set(a.fases.map((f) => f.numero))
     const r = ctx.atividades.acrescentarFases(
       fases.map((f) => ({
@@ -528,8 +535,8 @@ export function gravarPlanoJson(
 
 /**
  * O que o plano NÃO pode conter (docs/G29-REGRAS-PARA-FERRAMENTAS.md §3 e §5): fase de "atualizar documentação", de registrar
- * no ANDAMENTO, de relatório de review em arquivo, de "code review da casa" e de conferência visual — documentar é decisão
- * do fechamento (uma fase `documentacao` curta) e o review é o final, em Opus. Devolve as recusas, uma por fase.
+ * no ANDAMENTO, de relatório de review em arquivo, de "code review da casa" e de conferência visual — documentar é da Arquiteta, no
+ * fechamento (`documentar`, sem fase) e o review é o final, em Opus. Devolve as recusas, uma por fase.
  */
 export function problemasDoPlano(
   fases: Array<{ nome: string; instrucao?: string; documentacao?: boolean }>
@@ -544,7 +551,7 @@ export function problemasDoPlano(
       /\b(registr|atualiz|escrev|anot)/i.test(tudo)
     ) {
       problemas.push(
-        `${rotulo} manda registrar no ANDAMENTO/session.md — diário de atividade não entra no repositório (padrao-ia: nada de diário); quem decide o que vira conhecimento é a Arquiteta no fechamento, numa fase \`documentacao\` curta.`
+        `${rotulo} manda registrar no ANDAMENTO/session.md — diário de atividade não entra no repositório (padrao-ia: nada de diário); quem decide o que vira conhecimento é a Arquiteta no fechamento, por \`documentar\` (sem fase).`
       )
     } else if (
       /relat[oó]rio\s+de\s+review\s+(em|num|no)\s+(arquivo|repositório|repositorio)/i.test(tudo)
@@ -561,7 +568,7 @@ export function problemasDoPlano(
       /^\s*(atualizar|registrar)\s+(a\s+)?documenta[cç][aã]o\b/i.test(nome)
     ) {
       problemas.push(
-        `${rotulo} é "atualizar documentação" — documentar é decisão do fechamento (uma fase \`documentacao: true\`, curta, depois do review final), não fase de implementação.`
+        `${rotulo} é "atualizar documentação" — documentar é da arquiteta, no fechamento (\`documentar\`, sem fase — decisão 9 do G29), não fase de implementação.`
       )
     }
   }

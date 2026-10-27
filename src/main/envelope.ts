@@ -42,6 +42,7 @@ import { spawnSync } from 'node:child_process'
 import { classificar, ehCurlSoStatusDeUrl, PSEUDO_DISPOSITIVO } from './risco'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
+import { ehDocumentacao } from './agentes/documentacao'
 
 export type Decisao =
   /** Dentro do chão: passa direto. */
@@ -691,7 +692,7 @@ export function decidir(
      * observador do `observar_projeto` (2026-10-19) recebia "esta sessão é de
      * REVISÃO", que não é o papel dele.
      */
-    papel?: 'revisor' | 'observador' | 'ambiente'
+    papel?: 'revisor' | 'observador' | 'ambiente' | 'documentacao'
     /**
      * Comandos de TESTE que este ambiente aceita (G23 §2,
      * docs/G23-REVIEW-AVALIADO-E-TESTES.md, decisão do Jean de 2026-09-13):
@@ -907,6 +908,13 @@ export function decidir(
     }
   }
 
+  // A sessão de DOCUMENTAÇÃO da Arquiteta (`documentar`, decisão 9 do Jean, G29): escreve documento e mais nada. A trava vem DEPOIS
+  // do piso e do chão, como a do revisor, para o motivo mais específico (segredo, fora da raiz) ganhar do genérico.
+  if (ctx.papel === 'documentacao') {
+    const motivoDoc = avaliarSessaoDeDocumentacao(ferramenta, entrada, risco.classe)
+    if (motivoDoc) return { acao: 'estacionar', motivo: motivoDoc }
+  }
+
   // Dentro do chão. A reversibilidade deixa de decidir e vira só a dica de
   // "dá para guardar uma cópia antes?" — quando dá, a lixeira continua
   // existindo, de graça.
@@ -914,6 +922,28 @@ export function decidir(
     return { acao: 'liberar-com-copia', caminhos: risco.caminhos }
   }
   return { acao: 'liberar' }
+}
+
+/** As ferramentas que escrevem um arquivo pelo caminho que recebem (o resto do que muda estado passa pelo shell). */
+const FERRAMENTAS_QUE_ESCREVEM_ARQUIVO = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * A sessão de DOCUMENTAÇÃO (`documentar`, G29 decisão 9 — documentação é exclusiva da Arquiteta, executada por um subagente
+ * próprio, sem fase): (1) escreve SÓ em documentação (`ehDocumentacao`: .md/.txt/.rst, docs/ sem código, .IA/, CLAUDE.md,
+ * AGENTS.md) — qualquer outro arquivo é código, e código não é dela; (2) o resto é leitura: comando que muda estado (git
+ * commit/push, rm, redirecionamento, instalação) é recusado — o commit é da Arquiteta (`consolidar`). Esta sessão já nasce com a
+ * `.IA` liberada (sem `protegerIA`) e com as ADRs existentes imutáveis (`avaliarADRImutavel`, que continua valendo).
+ */
+function avaliarSessaoDeDocumentacao(ferramenta: string, entrada: Record<string, unknown>, classe: string): string | null {
+  if (FERRAMENTAS_QUE_ESCREVEM_ARQUIVO.has(ferramenta)) {
+    const alvo = String(entrada.file_path ?? entrada.notebook_path ?? entrada.path ?? '').trim()
+    if (alvo && ehDocumentacao(alvo)) return null
+    return `esta sessão é de DOCUMENTAÇÃO e só escreve documento (.md, .txt, docs/ sem código, .IA/, CLAUDE.md, AGENTS.md) — "${alvo || '(sem caminho)'}" não é: código não é desta sessão; relate no resumo o que precisaria mudar nele e a arquiteta decide`
+  }
+  if (classe !== 'livre') {
+    return 'esta sessão é de DOCUMENTAÇÃO: escreva com Write/Edit, só em documento; comando que muda estado (git commit/push, rm, redirecionamento, instalação) é recusado — o commit é da arquiteta (consolidar)'
+  }
+  return null
 }
 
 /**

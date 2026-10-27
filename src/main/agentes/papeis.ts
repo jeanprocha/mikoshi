@@ -95,6 +95,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'observar_projeto',
     'revisar_mudanca',
     'acrescentar_fase',
+    // G29, decisão 9 do Jean (27/10): documentação é da Arquiteta — um subagente próprio, sem fase, só no fechamento.
+    'documentar',
     'registrar_pendencias',
     'consolidar',
     'corrigir_commit',
@@ -108,13 +110,16 @@ export const FERRAMENTAS_POR_PAPEL = {
     'assumir_atividade',
     MARCADOR_INTEGRACOES
   ],
-  // O techlead conduz o laço de fase, mas não muda o plano nem pergunta ao Jean: quem muda o plano é a Arquiteta, pela triagem (G29 §4.3).
+  // O techlead conduz o laço de fase, mas não muda o escopo nem pergunta ao Jean: quem muda o escopo é a Arquiteta, pela triagem (G29 §4.3).
+  // Decisão 8 do Jean (27/10): o que é pequeno e está no contexto da atividade é dele — `acrescentar_fase`, SÓ com `origem: 'techlead'` e
+  // dentro de limites que a ferramenta mede (critério já aprovado, arquivos já tocados, instrução curta, teto por atividade).
   techlead: [
     'estado_da_atividade',
     'executar_fase',
     'executar_fases',
     'julgar_fase',
     'reabrir_fase',
+    'acrescentar_fase',
     'registrar_evidencia',
     'registrar_achado',
     'pedir_triagem',
