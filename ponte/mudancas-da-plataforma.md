@@ -16,7 +16,7 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
 -->
 
 ## 2026-10-27 16:34
-A atividade passou a ser conduzida por agentes, cada um em sessão própria com contrato curto: a **PO** abre e escreve a SPEC (critérios com `provaPor`) até `aprovar_spec`; a **arquiteta** planeja, responde triagens e fecha; o **techlead** (Sonnet) conduz as fases com `executar_fase` e `julgar_fase` e escala por `pedir_triagem`; a **QA** prova por `testar_na_tela`/`chamar_api`. Estados novos: `plano`, `qa`, `revisao`. Cada papel só vê as suas ferramentas; achado vira fase, fila ou pendência, nunca atividade no meio.
+A atividade é conduzida por agentes, cada um em sessão própria com contrato curto: a **PO** escreve a SPEC (critérios com `provaPor`) até `aprovar_spec`; a **arquiteta** planeja, responde triagens e fecha; o **techlead** (Sonnet) conduz as fases com `executar_fase` e `julgar_fase` e escala por `pedir_triagem`; a **QA** prova por `testar_na_tela`/`chamar_api`. Estados novos: `plano`, `qa`, `revisao`. Cada papel só vê as suas ferramentas; achado vira fase, fila ou pendência.
 
 ## 2026-10-26 23:38
 `acrescentar_fase`: uma fase nova pode depender de outra fase nova da MESMA chamada que venha antes (as novas levam os próximos números do plano, em ordem); a resposta diz quantas ainda cabem antes do checkpoint (não pergunte você: a ferramenta pergunta); "Continuar, mais 3" libera 3. `consultar_ambiente` `sql` no `teste05`: a ficha pode ter `bancoDaFicha: "HML_"` (o banco da homologação); sem ela, consulte com `homologacao`.
