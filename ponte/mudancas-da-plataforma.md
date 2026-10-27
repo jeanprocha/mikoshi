@@ -15,7 +15,7 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
-## 2026-10-27 12:00
+## 2026-10-27 16:34
 A atividade passou a ser conduzida por agentes, cada um numa sessão própria com contrato curto (núcleo comum + contrato do papel): a **PO** abre a atividade e escreve a SPEC (critérios com `provaPor`: tela, api ou codigo) até `aprovar_spec`; a **arquiteta** faz o plano (`definir_fases` com `comoProvar` e `qa`), responde triagens (`responder_triagem`) e fecha (review final, `registrar_pendencias`, `consolidar`, `concluir_atividade`); o **techlead** (Sonnet) conduz as fases com `executar_fase` (que já devolve resumo do dev, teste e diff) e `julgar_fase`, guarda extras em `registrar_achado` e escala por `pedir_triagem`; a **QA** prova os critérios por `testar_na_tela`/`chamar_api` e entrega `entregar_veredito_qa`. Estados novos: `plano`, `qa`, `revisao`, `aguardando-merge`. Cada papel só vê as suas ferramentas; a troca de papel é da plataforma, lida do estado em disco. Sem PO (tipo sem desenvolvimento ou porte pequeno) a arquiteta faz SPEC e plano como antes. Correção para cumprir critério da SPEC (origem qa, review ou triagem) nasce sem gate; achado não vira atividade no meio: vira fase, fila ou pendência registrada em lote no fechamento. Atividade aberta antes desta mudança segue como Arquiteta única.
 
 ## 2026-10-26 23:38
