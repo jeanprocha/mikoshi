@@ -821,3 +821,26 @@ a volta por `resume` depois da triagem e a retomada pelo vigia depois de um `.in
 - **O techlead marcou a fase 12 como falhou** depois da retomada por lembrar da recusa antiga: custou uma execução
   (US$ 0,28). Esperado após hotfix em voo; não é defeito.
 - **O laboratório não tem remoto `origin`:** "No such remote" no `.err`; o `concluir` não publicou. É do projeto.
+
+### Por que demorou 71 min e por que 4 das 13 fases foram extras (análise de 27/10, mesma atividade)
+
+Onde o tempo foi (medido no `sessao.jsonl`): **Arquiteta em Opus lendo e decidindo ~32 min** (22 `observar_projeto`:
+5 no plano, 7 nos três fechamentos, 8 nas duas triagens; cada um abre um observador Sonnet de 30 a 60 s); **devs ~21
+min** (13 execuções de 23 a 139 s, todas em série); **revisor ~6 min** (2 × 3 min); **techlead ~5 min** (sessões novas,
+`estado`, `julgar`); **esperas pelo Jean 1,7 min**; **defeito da guarda + reinício ~15 min** (20:30 → 20:45).
+As fases extras: 10 e 11 vieram de dois `corrige` legítimos do 1º review (linha de uso; C8 provado só para um comando);
+12 veio de um `corrige` de README no 2º review; 13 nasceu da triagem para sair da fase 12 presa pelo defeito. E o plano
+já nasceu com 9 fases para porte médio porque o contrato manda cortar por camada ("quatro camadas são quatro fases"),
+todas em cadeia ("na dúvida, declare a dependência").
+
+O que atacar, em ordem de ganho:
+1. **Prompt de abertura com o conteúdo inline** (triagem: `triagem.json`, achados citados, fases em jogo; fechamento:
+   `REVIEW.md`, `git diff --stat`, status das fases) e teto de 2 `observar_projeto` por momento da Arquiteta, com a
+   recusa apontando para o que já está no prompt. Ganho estimado: 15 a 20 min por atividade.
+2. **Fase por entrega verificável, não por camada**: domínio + porta do mesmo comando é uma fase quando o teste é um só;
+   `definir_fases` avisa acima de 6 fases em porte médio. Ganho: 4 a 5 fases a menos, ~8 min e ~US$ 3.
+3. **Paralelismo declarado pela ferramenta**: `definir_fases` cruza os arquivos citados nas instruções e sugere grupos
+   sem interseção; o techlead usa `executar_fases`. Ganho: 30 a 40% do tempo de dev.
+4. **Uma rodada de correção por review e só uma**: o 2º review só roda se alguma fase mudou código; `corrige` de
+   documentação depois do 2º review vira pendência, nunca fase. Ganho: ~7 min por rodada evitada.
+Projeção com 1 a 4: a mesma atividade em 20 a 25 min e US$ 8 a 10 (hoje 71 min e US$ 21,70).
