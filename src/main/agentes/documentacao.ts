@@ -158,3 +158,48 @@ export function recusaDeFasesSoDeDocumentacao(
   const recusas = fases.map((f) => problemaDeFaseSoDeDocumentacao(f, arquivosCitados)).filter((r): r is string => !!r)
   return recusas.length ? recusas.map((r) => `- ${r}`).join('\n') : null
 }
+
+/**
+ * G29 melhorias por agente, item 13 (uma rodada de correção por review): o código mudou desde o último review final? Só vale um 2º
+ * final se alguma fase mudou CÓDIGO depois do 1º. Mudou = fase acrescentada ou reaberta depois do final (ou a marcada em
+ * `reviewFinalInvalidado`), ou fase ainda não `ok`. Dessas, fase de documentação e fase só de comentário não contam (a plataforma já as
+ * confere por outro caminho), e as demais contam quando algum de `arquivosTocados` não é documentação — ou quando a fase não tem
+ * `arquivosTocados` medidos (modo antigo: na dúvida, é código). O critério de documentação é o de `ehDocumentacaoDeFase` (o de `ehDocumentacao` menos o `.txt` solto), um lugar só.
+ */
+export function mudancaDeCodigoDesdeOFinal(a: {
+  fases: ReadonlyArray<{
+    numero: number
+    nome?: string
+    estado: string
+    acrescentadaEm?: string
+    reaberturas?: ReadonlyArray<{ em: string }>
+    arquivosTocados?: readonly string[]
+    documentacao?: boolean
+    so_comentario?: boolean
+  }>
+  ultimoReviewFinalEm?: string
+  reviewFinalInvalidado?: { fase: number } | undefined
+}): { codigo: boolean; fases: number[]; arquivosDeCodigo: string[]; motivo: string } {
+  const final = a.ultimoReviewFinalEm
+  if (!final) return { codigo: true, fases: [], arquivosDeCodigo: [], motivo: 'ainda não houve review final' }
+  const fases: number[] = []
+  const arquivos = new Set<string>()
+  for (const f of a.fases) {
+    const mudou = f.estado !== 'ok' || (!!f.acrescentadaEm && f.acrescentadaEm > final) || !!f.reaberturas?.some((r) => r.em > final) || a.reviewFinalInvalidado?.fase === f.numero
+    if (!mudou || f.documentacao === true || f.so_comentario === true) continue
+    const tocados = f.arquivosTocados
+    if (tocados === undefined) {
+      fases.push(f.numero)
+      continue
+    }
+    // `ehDocumentacaoDeFase`, e não `ehDocumentacao`: o `.txt` solto (requirements.txt, dados em texto) é código para quem decide se o review precisa repetir.
+    const deCodigo = tocados.filter((t) => !ehDocumentacaoDeFase(t))
+    if (deCodigo.length) {
+      fases.push(f.numero)
+      for (const t of deCodigo) arquivos.add(t)
+    }
+  }
+  return fases.length
+    ? { codigo: true, fases, arquivosDeCodigo: [...arquivos], motivo: `a(s) fase(s) ${fases.join(', ')} mudaram código depois do último review final${arquivos.size ? ` (${[...arquivos].slice(0, 4).join(', ')})` : ''}` }
+    : { codigo: false, fases: [], arquivosDeCodigo: [], motivo: 'nenhuma fase mudou código depois do último review final' }
+}

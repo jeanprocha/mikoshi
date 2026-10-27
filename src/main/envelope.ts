@@ -43,6 +43,8 @@ import { classificar, ehCurlSoStatusDeUrl, PSEUDO_DISPOSITIVO } from './risco'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
 import { ehDocumentacao } from './agentes/documentacao'
+// G.29 melhorias por agente, bloco 4 (item 16): o que o observador da PO pode ler (a MESMA régua que `observar_projeto` usa antes de abrir a sessão).
+import { avaliarLeituraDaPO } from './agentes/leitura-da-po'
 
 export type Decisao =
   /** Dentro do chão: passa direto. */
@@ -692,7 +694,7 @@ export function decidir(
      * observador do `observar_projeto` (2026-10-19) recebia "esta sessão é de
      * REVISÃO", que não é o papel dele.
      */
-    papel?: 'revisor' | 'observador' | 'ambiente' | 'documentacao'
+    papel?: 'revisor' | 'observador' | 'observador-po' | 'ambiente' | 'documentacao'
     /**
      * Comandos de TESTE que este ambiente aceita (G23 §2,
      * docs/G23-REVIEW-AVALIADO-E-TESTES.md, decisão do Jean de 2026-09-13):
@@ -900,12 +902,20 @@ export function decidir(
     return {
       acao: 'estacionar',
       motivo:
-        ctx.papel === 'observador'
+        ctx.papel === 'observador' || ctx.papel === 'observador-po'
           ? 'esta sessão é de OBSERVAÇÃO e só lê — use um comando de leitura (cat, grep, git log/show/diff, Read, Grep) ou responda com o que já tem; o que não der para ler vai em "Não verifiquei"'
           : ctx.papel === 'ambiente'
             ? 'consulta a ambiente compartilhado só lê, e este comando não é reconhecido como leitura (pode escrever no servidor) — use um comando de leitura; o que não der para ler fica "sem evidência", ou peça ao Jean o comando exato'
             : 'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta'
     }
+  }
+
+  // O observador da PO (G29 melhorias por agente, item 16): a PO olha o produto, não o código. Só leitura (a trava acima já garantiu), e
+  // dentro dela só o que `leitura-da-po.ts` aceita — README, docs, .IA (menos environment/), textos de interface e templates de tela.
+  // Vale para as "leituras de pista" que a Arquiteta não escreveu, que é onde o observador de 27/10 foi parar em `tarefas.js`.
+  if (ctx.papel === 'observador-po') {
+    const motivoDaPO = avaliarLeituraDaPO(ferramenta, entrada, ctx.cwd)
+    if (motivoDaPO) return { acao: 'estacionar', motivo: motivoDaPO }
   }
 
   // A sessão de DOCUMENTAÇÃO da Arquiteta (`documentar`, decisão 9 do Jean, G29): escreve documento e mais nada. A trava vem DEPOIS

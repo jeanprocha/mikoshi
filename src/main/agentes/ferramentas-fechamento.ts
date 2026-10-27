@@ -9,7 +9,7 @@
  * Jean só entra se uma pendência de nível `bloqueia` precisa dele.
  */
 import { z } from 'zod'
-import type { Atividade, AtividadeService } from '../atividades'
+import { indiceDoAchadoAberto, listaDosAchadosAbertos, type Atividade, type AtividadeService } from '../atividades'
 import {
   acrescentarPendencias,
   lerPendencias,
@@ -86,18 +86,13 @@ type EntradaDePendencia = {
   registrar: boolean
 }
 
-/** Resolve uma referência a achado do review final (número da lista, trecho do texto ou arquivo:linha) — a mesma regra de `achados_resolvidos`. */
+/** Resolve uma referência a achado do review final (número da lista, `arquivo:linha` do `onde` ou trecho do texto) — a mesma regra de `achados_resolvidos` (item 23). */
 function indiceDoAchadoDoFinal(
   abertos: ReturnType<AtividadeService['achadosDoFinalEmAberto']>,
-  ref: string
+  ref: string,
+  jaLevados: ReadonlySet<number>
 ): number {
-  const r = ref.trim()
-  if (/^\d+$/.test(r)) return Number(r) - 1
-  return abertos.findIndex(
-    (x) =>
-      r.length >= 6 &&
-      (x.texto.toLowerCase().includes(r.toLowerCase()) || `${x.arquivo}:${x.linha}`.includes(r))
-  )
+  return indiceDoAchadoAberto(abertos, ref, jaLevados)
 }
 
 export async function registrarPendencias(
@@ -150,14 +145,9 @@ export async function registrarPendencias(
       )
     const idx: number[] = []
     for (const ref of p.do_final ?? []) {
-      const j = indiceDoAchadoDoFinal(abertosDoFinal, ref)
+      const j = indiceDoAchadoDoFinal(abertosDoFinal, ref, levados)
       if (j < 0 || j >= abertosDoFinal.length || levados.has(j)) {
-        const lista = abertosDoFinal
-          .map(
-            (x, n) =>
-              `${n + 1}. ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 160)}`
-          )
-          .join('\n')
+        const lista = listaDosAchadosAbertos(abertosDoFinal)
         return recusa(
           `pendencias[${i}].do_final: "${ref}" não aponta um achado do review final em aberto (ou aponta um que outra pendência já leva). Em aberto:\n${lista || '(nenhum)'}`
         )

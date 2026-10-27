@@ -33,6 +33,15 @@ A frase original, do seu jeito. Uma linha.
 - C1: quando <evento/condição>, <o que deve acontecer>
 - C2: quando <evento/condição>, <o que deve acontecer>
 
+## Experiência (opcional)
+Fluxo: 1. <o que a pessoa faz> 2. <o que ela faz em seguida> 3. <o que ela vê>
+O que ela lê: "<rótulo>", "<mensagem>", "<estado vazio>"
+O que muda em cada tela: <tela> — <o que muda>
+Cenários: C1: quando <quem faz o quê>, então <o que ela vê>.
+
+## Perguntas para a Arquiteta (opcional)
+- <o como que a SPEC deixa para a Arquiteta decidir, uma pergunta por linha>
+
 ## Ambiente (opcional)
 ambiente: <nome do ambiente da .IA, se houver>
 branch: <nome, se quiser fixar>
@@ -43,6 +52,8 @@ Regras:
 - **O título é a primeira linha `# `.** Vira o nome da atividade e o slug da pasta. Curto e concreto: "Esconder tarefas concluídas por padrão", não "Ajustes na listagem".
 - **`## Objetivo` é obrigatório** e é o que `iniciar_atividade` recebe como `objetivo`. O resto do arquivo vai inteiro para o `SPEC.md` da atividade, como você escreveu.
 - **`## Como saber que ficou certo` é obrigatório, e é uma LISTA NUMERADA de critérios testáveis** (G.28 §3 E5) — um por linha, cada um com identificador `C1`, `C2`… no início, na forma EARS simplificada **"quando X, Y deve acontecer"**: `- C1: quando o campo vier vazio, o formulário deve recusar com a mensagem "obrigatório"`. Um critério não é "o formulário valida direito" (não dá para testar); é "quando X, Y" (dá). Uma SPEC aprovada não tem pergunta em aberto: se você ainda não sabe dizer o critério em forma testável, ela não está pronta para `/exec-spec`. **Compatibilidade:** uma SPEC escrita antes desta mudança, com bullets soltos sem `Cn`, continua válida — a Mikoshi numera por posição (o primeiro bullet vira `C1`, o segundo `C2`…) — mas prefira o formato novo em toda SPEC nova.
+- **`## Experiência` é opcional** na SPEC que você traz, e é **obrigatória na que a PO da Mikoshi escreve** quando algum critério se prova por tela ou API (G.29 melhorias por agente, §1; `aprovar_spec` exige e recusa dizendo o que falta): o fluxo do usuário passo a passo (lista numerada), os textos que ele lê entre aspas (rótulos, mensagens de erro, estados vazios), o que muda em cada tela e um cenário "quando … então …" por critério de tela ou API. É o que a QA prova depois. Com ela, o critério pode ficar na língua do usuário ("quando a Maria arquiva a tarefa, ela some da lista"); o detalhe técnico (código de saída, o que foi gravado, arquivo, função) fica para o plano como prova.
+- **`## Perguntas para a Arquiteta` é opcional** e é outra coisa que "Perguntas em aberto": são decisões de COMO (estrutura de dados, arquivo, função) que a SPEC deixa para a Arquiteta em vez de decidir — a PO decide o que o usuário vê e faz, nunca como o sistema guarda ou calcula. Vira `perguntasParaArquiteta` no `spec.json`.
 - Sem seção "Perguntas em aberto". Se existir, a Mikoshi recusa e diz por quê.
 - Prosa em português, direta. A Arquiteta lê isso como contrato: o que estiver em "Decisões já tomadas" ela não reabre; o que estiver em "Fora" ela não faz.
 
@@ -93,7 +104,7 @@ O que você está aprovando: o que precisa ser verdade para a atividade valer co
 Regras (as mesmas que a Arquiteta segue no item 2 da metodologia):
 
 - **Toda fase tem QUATRO campos**: `instrução`, `teste`, `depende de`, `atende`. Nenhum é opcional. `instrução` e `teste` com pelo menos dez caracteres cada.
-- **A fase é atômica.** Escreva o critério de "passou" da fase: se ele precisa de um "e" ("o domínio aceita o campo E o CLI mostra"), são duas fases. Uma mudança que atravessa quatro camadas são quatro fases; uma mudança de uma linha continua sendo uma fase só.
+- **A fase é atômica.** Escreva o critério de "passou" da fase: se ele precisa de um "e" ("o domínio aceita o campo E o CLI mostra"), são duas fases. Mas a fase é o que um teste prova: domínio, porta e apresentação do MESMO comando ficam numa fase quando um único teste os cobre; camadas viram fases separadas só quando cada uma tem teste e entrega própria. Limites por porte: pequeno até 3 fases, médio até 6, grande até 10 (G.29, 27/10).
 - **Fase que não muda nada observável não é fase.** "Li o código" é discovery, não fase.
 - **`depende de`** recebe números de fases anteriores separados por vírgula, ou `nada`. Lista vazia significa "pode rodar em paralelo com as outras sem dependência", e isso é verificável: duas fases que mexem no mesmo arquivo NUNCA são independentes. Na dúvida, declare a dependência. Uma fase só pode depender de fases com número menor.
 - **`atende` recebe os `Cn` da "## Como saber que ficou certo" que esta fase deixa observável** (G.28 §3 E5), separados por vírgula — ex.: `atende: C1, C3` — ou `nada`. `nada` é só para fase de infraestrutura (discovery que virou fase por engano não é isto — é a atomicidade do item 2 que resolve aquilo; `nada` aqui é a fase que prepara o terreno mas ainda não deixa nenhum critério verificável sozinha), e o motivo vai na própria `instrução`, não aqui. **Todo `Cn` da SPEC precisa ser citado por pelo menos uma fase**, e uma fase que não atende nada e não é justificadamente infraestrutura é sinal de plano mal cortado.

@@ -1,5 +1,7 @@
 /**
- * G.29 (docs/PLANO-G29.md §4.5) — as ferramentas da QA: `entregar_veredito_qa` e `chamar_api`.
+ * G.29 (docs/PLANO-G29.md §4.5) — as ferramentas da QA: `entregar_veredito_qa` e `chamar_api` e, desde o bloco 4/5 das melhorias por agente
+ * (docs/G29-MELHORIAS-POR-AGENTE.md §7, itens 16 e 20), `ver_tela` (foto e texto de uma URL, sem roteiro: a QA explora e a PO olha o produto) e
+ * `dados_de_teste` (criar e limpar a massa de teste no ambiente de teste da ficha).
  *
  * A QA prova os critérios da SPEC PELA INTERFACE (tela ou API), sem ler código, e diz critério por critério se passou, com a
  * prova. Estas duas ferramentas são o que ela tem de novo: `testar_na_tela` já existia (25/10) e `subir_preview` também.
@@ -11,18 +13,21 @@
  *  - `chamar_api` nunca sai da lista de hosts da ficha e nunca devolve nem grava um segredo: a máscara é a do navegador
  *    (`navegador.ts`), a mesma função, para as duas provas (tela e API) nunca discordarem sobre o que é segredo.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import { LIMITE_DE_RODADAS_DA_QA } from '../atividades'
 import {
+  executarNaTela,
   hostDe,
   hostPermitido,
   lerConfigNavegador,
   lerSegredosEnv,
   mascararObjeto,
   mascararTexto,
-  mascararUrl
+  mascararUrl,
+  type ConfigNavegador,
+  type RespostaDaTela
 } from '../navegador'
 import { pastaIA } from '../pastaIA'
 import {
@@ -408,6 +413,13 @@ export async function chamarApi(
     return recusa(
       'sem atividade ativa — a prova de API é gravada na pasta da atividade (provas/qa/<n>).'
     )
+  // G.29 melhorias por agente, bloco 4 (item 16): a PO usa esta ferramenta para saber como o produto se comporta HOJE, antes de escrever o que
+  // muda — só leitura. POST/PUT/PATCH/DELETE (e qualquer corpo) escrevem no sistema: fora da perna dela, antes de qualquer conexão.
+  if (ctx.papelAtual().papel === 'po' && args.metodo !== 'GET' && args.metodo !== 'HEAD') {
+    return recusa(
+      `Recusado, nada foi enviado: a PO só consulta — ${args.metodo} escreve no sistema. Para ela chamar_api é GET ou HEAD (ver como o produto responde hoje); o que precisa ser provado com escrita é da QA, depois do plano.`
+    )
+  }
   const segredos = segredosDoProjeto(ctx.home, ctx.apelido)
 
   // O host primeiro, antes de montar qualquer coisa: fora da lista não há conexão, e a recusa diz o que vale.
@@ -564,4 +576,275 @@ function mascararCorpo(corpo: string, segredos: readonly string[]): string {
   } catch {
     return mascararTexto(corpo, segredos)
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ver_tela (G.29 melhorias por agente, bloco 4 item 16 e bloco 5 item 20)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ESQUEMA_VER_TELA = {
+  url: z
+    .string()
+    .describe('O endereço completo (http:// ou https://) de um host declarado para o projeto (o navegador.json da ficha, ou o preview vivo da atividade).'),
+  esperar: z
+    .string()
+    .optional()
+    .describe('Um texto curto que precisa aparecer na tela antes de ela ser lida (espera até 10 s). Sem ele a tela é lida como carregou.'),
+  entrar_como: z
+    .string()
+    .optional()
+    .describe('O login da ficha a usar, quando há mais de um. Sem ele a ferramenta escolhe o login da ficha que serve ao host da URL; sem login para o host, abre sem entrar.')
+}
+
+export type DependenciasDaTela = {
+  /** `~/mikoshi-ponte/navegador.mjs`: o processo filho que tem o Playwright. */
+  navegadorMjs: string
+  /** O preview vivo da atividade, que também é host permitido. */
+  hostsExtras?: readonly string[]
+  /** Só o teste troca: o padrão é `executarNaTela`. */
+  executar?: typeof executarNaTela
+  /** O evento `tela` do log (números, nunca o texto da tela): quem sabe montá-lo é `arquiteta.ts`. */
+  aoTerminar?: (r: RespostaDaTela) => void
+}
+
+/**
+ * O login da ficha que serve a esta URL: o que declara o host dela (`hosts` ou o da `url` do login); sem esse, o login ÚNICO da ficha se a
+ * URL é um dos `hosts` dela. Preview vivo ou host sem login: nenhum — entrar numa tela que não pede login só faria a leitura falhar.
+ */
+export function loginParaAUrl(config: ConfigNavegador | null, url: string): string | undefined {
+  const nomes = Object.keys(config?.logins ?? {})
+  if (!config || !nomes.length) return undefined
+  const proprios = nomes.filter((n) => {
+    const l = config.logins[n]!
+    const hosts = [...(l.hosts ?? []), ...(l.url ? [hostDe(l.url) ?? ''] : [])].filter(Boolean)
+    return hosts.length > 0 && hostPermitido(url, hosts).ok
+  })
+  if (proprios.length) return proprios[0]
+  if (nomes.length === 1 && config.hosts?.length && hostPermitido(url, config.hosts).ok) return nomes[0]
+  return undefined
+}
+
+/**
+ * Abre UMA URL, entra com o login da ficha se houver, lê o texto visível e tira uma foto — sem roteiro. É `executarNaTela` com um roteiro de
+ * quatro passos que o harness escreve (abrir, esperar, ler, foto): a MESMA máquina, os mesmos hosts, a mesma máscara e o mesmo teto de
+ * `testar_na_tela`, e nenhum caminho paralelo para a QA (ou a PO) chegar a um host que a ficha não declara. Grava o essencial em
+ * `provas/qa/<n>/` (`tela.png`, `texto.txt`); a prova completa (rede, console) fica na `provas/tela-<hora>/` de sempre.
+ */
+export async function verTela(
+  ctx: ContextoDeAgentes,
+  args: { url: string; esperar?: string; entrar_como?: string },
+  deps: DependenciasDaTela
+): Promise<Resposta> {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa — a foto e o texto da tela são gravados na pasta da atividade (provas/qa/<n>); abra a atividade antes.')
+  const esperar = args.esperar?.trim()
+  if (esperar) {
+    const problema = ctx.validarTetos({ esperar }, { esperar: [1, 200, undefined, 'um texto curto que precisa aparecer na tela (o rótulo, o título).'] })
+    if (problema) return recusa(problema)
+  }
+  let config: ConfigNavegador | null
+  try {
+    config = lerConfigNavegador(ctx.pastaDoProjeto)
+  } catch (err) {
+    return recusa(`não consegui ler a ficha do navegador: ${String((err as Error).message ?? err)}`)
+  }
+  const entrarComo = args.entrar_como?.trim() || loginParaAUrl(config, args.url)
+  const passos = [
+    { acao: 'abrir', url: args.url },
+    ...(esperar ? [{ acao: 'esperar', alvo: esperar, ms: TETOS_DOS_AGENTES.esperaDaTelaMs }] : []),
+    { acao: 'ler' },
+    { acao: 'foto', nome: 'tela' }
+  ]
+  const r = await (deps.executar ?? executarNaTela)({
+    navegadorMjs: deps.navegadorMjs,
+    pastaDaAtividade: a.pasta,
+    apelido: ctx.apelido,
+    entrarComo,
+    passos,
+    config,
+    ...(deps.hostsExtras?.length ? { hostsExtras: deps.hostsExtras } : {})
+  })
+  deps.aoTerminar?.(r)
+  const segredos = segredosDoProjeto(ctx.home, ctx.apelido)
+  // Recusada (host fora da ficha, login que não existe…): não abriu navegador nem colheu nada.
+  if (r.recusada) return recusa(r.texto)
+  const lido = r.resultado?.passos.find((p) => p.fase === 'prova' && p.acao === 'ler' && p.estado === 'ok')?.lido
+  if (!r.ok || lido === undefined) {
+    const bloqueio = r.resultado?.bloqueio ?? r.resultado?.passos.find((p) => p.estado === 'falhou')?.detalhe ?? 'a tela não foi lida'
+    return recusa(
+      `${r.texto}\nbloqueio: ${bloqueio} — se a causa não é óbvia, relate este bloqueio literal; abrir a mesma tela de novo dá o mesmo resultado. Nada foi gravado em provas/qa/.`
+    )
+  }
+  const prova = proximaPastaDeProva(a.pasta)
+  const texto = mascararSegredosConhecidos(lido, segredos).texto
+  const fotos = r.resultado?.fotos ?? []
+  const nomeDaFoto = fotos.includes('tela.png') ? 'tela.png' : fotos[fotos.length - 1]
+  let comFoto = false
+  if (r.pasta && nomeDaFoto && !/[\\/]/.test(nomeDaFoto) && existsSync(join(r.pasta, nomeDaFoto))) {
+    copyFileSync(join(r.pasta, nomeDaFoto), join(prova.pasta, 'tela.png'))
+    comFoto = true
+  }
+  writeFileSync(join(prova.pasta, 'texto.txt'), `${texto}\n`, 'utf8')
+  const provaCompleta = r.pasta ? relative(a.pasta, r.pasta).replace(/\\/g, '/') : null
+  writeFileSync(
+    join(prova.pasta, 'origem.json'),
+    JSON.stringify({ em: new Date().toISOString(), url: mascararUrl(args.url, segredos), urlFinal: r.resultado?.urlFinal, entrouComo: entrarComo ?? null, provaCompleta }, null, 2) + '\n',
+    'utf8'
+  )
+  const corte = TETOS_DOS_AGENTES.textoDaTela
+  const devolvido = texto.length > corte ? `${texto.slice(0, corte)}\n…(cortado: o texto inteiro está em ${prova.relativa}/texto.txt)` : texto
+  const rede = r.resultado?.rede
+  return sucesso(
+    `Tela de ${mascararUrl(args.url, segredos)}: lida${comFoto ? ' e fotografada' : ' (a foto não saiu)'}${entrarComo ? ` (entrou como "${entrarComo}")` : ''}${r.resultado?.urlFinal ? `; terminou em ${r.resultado.urlFinal}` : ''}.\n` +
+      `Texto visível (${texto.length} caractere(s)):\n\`\`\`\n${devolvido || '(vazio)'}\n\`\`\`\n` +
+      (rede ? `Rede: ${rede.total} requisição(ões), ${rede.falhas.length + rede.cortadas.falhas} com status >= 400 ou falha. ` : '') +
+      (r.resultado ? `Console: ${r.resultado.console.erros} erro(s).\n` : '\n') +
+      `Gravado em: ${prova.relativa}/ (${comFoto ? 'tela.png, ' : ''}texto.txt) — cite essa pasta em "prova" do critério; a prova completa (rede e console) está em ${provaCompleta ?? 'provas/'}/.`
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// dados_de_teste (G.29 melhorias por agente, bloco 5 item 20)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ESQUEMA_DADOS_DE_TESTE = {
+  acao: z
+    .enum(['criar', 'limpar'])
+    .describe('"criar" roda os comandos de dadosDeTeste.criar da ficha (monta a massa de teste); "limpar" roda os de dadosDeTeste.limpar (apaga o que a prova criou).'),
+  ambiente: z
+    .string()
+    .optional()
+    .describe('O ambiente de teste. Sem ele vale o `ambienteDeTeste` da ficha; se vier, precisa ser exatamente esse. Produção (nome com "prod") é sempre recusada.')
+}
+
+export type ModuloDeAmbienteDosDados = {
+  avaliarEscrita: (pastaDoProjeto: string, ambiente: string, comando: string) => { ok: boolean; motivo?: string; pasta?: string }
+  comandoEscrita: (pastaDoProjeto: string, ambiente: string, comando: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
+}
+
+export type DependenciasDosDados = {
+  /** `import(ambiente.mjs)`: a MESMA ponte (guarda, VPN, SSH) de `executar_no_ambiente`; falha ao importar vira texto. */
+  carregarAmbiente: () => Promise<ModuloDeAmbienteDosDados>
+  /** O cartão do Jean, quando a ficha não pré-aprova (`podeCriarDados`). */
+  perguntar: (cartao: Record<string, unknown>) => Promise<{ texto: string }>
+  /** O botão que roda (o texto da resposta começa por ele): o mesmo de `executar_no_ambiente`. */
+  rotuloDoBotao: string
+  /** Cada comando que chegou a rodar entra no índice do projeto (rastro do que mudou no servidor). */
+  aoRodar?: (ambiente: string, comando: string, ok: boolean) => void
+}
+
+/** O ambiente é de produção? A mesma régua de `provaSemCartao` (ambiente.mjs): o NOME contém "prod". */
+export const ehAmbienteDeProducao = (nome: string): boolean => nome.toLowerCase().includes('prod')
+
+/**
+ * Roda os comandos de `dadosDeTeste.criar|limpar` da ficha no ambiente de teste da ficha (`ambienteDeTeste`), pela via de
+ * `executar_no_ambiente`. A decisão do Jean (item 20): SEM cartão quando a ficha diz `podeCriarDados` e o ambiente não é produção; COM
+ * o cartão de sempre caso contrário; produção nunca, de jeito nenhum. A guarda de escrita de sempre roda ANTES, em todos os comandos: um
+ * comando que ela recusaria (sudo, fora da pasta do ambiente, ambiente sem `escrita: true`) recusa a lista inteira, sem rodar nada e sem
+ * cartão. A saída (mascarada) fica em `provas/qa/dados-<acao>-<n>.txt`.
+ */
+export async function dadosDeTeste(
+  ctx: ContextoDeAgentes,
+  args: { acao: 'criar' | 'limpar'; ambiente?: string },
+  deps: DependenciasDosDados
+): Promise<Resposta> {
+  if (ctx.papelAtual().papel === 'po') return recusa('a PO não cria nem apaga dado: ela só olha o produto (ver_tela e chamar_api de leitura). Massa de teste é da QA, depois do plano.')
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa — a saída dos comandos é gravada na pasta da atividade (provas/qa/dados-<acao>-<n>.txt).')
+  let config: ConfigNavegador | null
+  try {
+    config = lerConfigNavegador(ctx.pastaDoProjeto)
+  } catch (err) {
+    return recusa(`não consegui ler a ficha do navegador: ${String((err as Error).message ?? err)}`)
+  }
+  const doTeste = config?.ambienteDeTeste
+  const ambiente = args.ambiente?.trim() || doTeste
+  if (!ambiente) {
+    return recusa('a ficha de QA não declara o ambienteDeTeste (Configuração → QA, na web): sem ele não há onde criar dado, e a QA não escolhe um ambiente por conta própria. Marque o critério como nao-testavel-aqui, com este motivo, ou pergunte à Arquiteta.')
+  }
+  if (ehAmbienteDeProducao(ambiente)) return recusa(`"${ambiente}" é produção (o nome diz "prod"): dado de teste nunca é criado nem apagado em produção, nem com o ok do Jean. Recusado, nada rodou.`)
+  if (!doTeste) return recusa(`a ficha de QA não declara "${ambiente}" como ambienteDeTeste (Configuração → QA, na web) — só o Jean declara onde a QA pode criar dado. Recusado, nada rodou.`)
+  if (ambiente !== doTeste) return recusa(`o ambiente de teste da ficha é "${doTeste}"; "${ambiente}" não é ele — a QA só mexe no que a ficha declara. Recusado, nada rodou.`)
+  const comandos = config?.dadosDeTeste?.[args.acao] ?? []
+  if (!comandos.length) {
+    return recusa(`a ficha de QA não tem comando em dadosDeTeste.${args.acao} (Configuração → QA, na web) — sem eles não há massa para ${args.acao === 'criar' ? 'criar' : 'limpar'}. Se o critério depende de dado, marque-o nao-testavel-aqui com este motivo.`)
+  }
+
+  let mod: ModuloDeAmbienteDosDados
+  try {
+    mod = await deps.carregarAmbiente()
+  } catch (err) {
+    return recusa(`não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`)
+  }
+  // A guarda ANTES de tudo, em cada comando: um só recusado recusa a lista (nada rodou, ninguém foi acordado).
+  const recusados = comandos
+    .map((c, i) => ({ i, c, previa: mod.avaliarEscrita(ctx.pastaDoProjeto, ambiente, c) }))
+    .filter((x) => !x.previa.ok)
+  if (recusados.length) {
+    return recusa(`Recusado antes de rodar — nada rodou, e o Jean não foi acordado. A guarda de escrita do ambiente "${ambiente}" recusa:\n${recusados.map((x) => `- comando ${x.i + 1} (${x.c.slice(0, 120)}): ${x.previa.motivo}`).join('\n')}\nQuem corrige é o Jean, na ficha (Configuração → QA); registre isto no relato.`)
+  }
+
+  const semCartao = config?.podeCriarDados === true
+  if (!semCartao) {
+    const resposta = await deps.perguntar({
+      tipo: 'pergunta',
+      texto: `Posso ${args.acao === 'criar' ? 'CRIAR' : 'LIMPAR'} dados de teste em "${ambiente}" (a ficha de QA não marca podeCriarDados)?\n\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}\n\nSó o botão "${deps.rotuloDoBotao}" roda os comandos, em ordem, uma vez. Qualquer outra resposta não roda nada.`,
+      frase: `A QA quer ${args.acao === 'criar' ? 'criar' : 'limpar'} dados de teste em ${ambiente}. Os comandos exatos estão no cartão.`,
+      opcoes: [
+        { rotulo: deps.rotuloDoBotao, porque: 'Roda exatamente estes comandos, em ordem, uma vez, no ambiente de teste.' },
+        { rotulo: 'Não executar', porque: 'Nada roda; a QA segue sem a massa e marca o critério como não testável aqui.' }
+      ]
+    })
+    if (!resposta.texto.startsWith(`${deps.rotuloDoBotao} — `)) {
+      return sucesso(`O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}\nSem a massa de teste, o critério que depende dela é nao-testavel-aqui (com este motivo) — não contorne.`)
+    }
+  }
+
+  const segredos = segredosDoProjeto(ctx.home, ctx.apelido)
+  const blocos: string[] = []
+  let rodaram = 0
+  let falhou = false
+  for (const [i, comando] of comandos.entries()) {
+    if (falhou) {
+      blocos.push(`$ ${comando}\n(não rodou: um comando anterior falhou)`)
+      continue
+    }
+    const r = await mod.comandoEscrita(ctx.pastaDoProjeto, ambiente, comando)
+    deps.aoRodar?.(ambiente, comando, r.ok)
+    rodaram++
+    if (!r.ok) falhou = true
+    blocos.push(`$ ${comando}\n${mascararSegredosConhecidos(r.saida, segredos).texto}${r.truncado ? '\n(saída truncada)' : ''}\n[${r.ok ? 'ok' : 'FALHOU'} — comando ${i + 1} de ${comandos.length}]`)
+  }
+  const pasta = join(a.pasta, 'provas', 'qa')
+  mkdirSync(pasta, { recursive: true })
+  const prefixo = `dados-${args.acao}-`
+  const maior = readdirSync(pasta).reduce((m, nome) => {
+    const x = new RegExp(`^${prefixo}(\\d+)\\.txt$`).exec(nome)
+    return x ? Math.max(m, Number(x[1])) : m
+  }, 0)
+  const nomeDoArquivo = `${prefixo}${maior + 1}.txt`
+  const cabeca = `# dados_de_teste ${args.acao} em "${ambiente}" — ${new Date().toISOString()} — ${semCartao ? 'sem cartão (podeCriarDados na ficha)' : 'com o ok do Jean'}`
+  const completo = `${cabeca}\n\n${blocos.join('\n\n')}\n`
+  writeFileSync(join(pasta, nomeDoArquivo), completo, 'utf8')
+  const relativa = `provas/qa/${nomeDoArquivo}`
+  const corte = TETOS_DOS_AGENTES.saidaDosDadosDeTeste
+  const mostrado = completo.length > corte ? `${completo.slice(0, corte)}\n…(cortado: a saída inteira está em ${relativa})` : completo
+  const resumo = `Dados de teste (${args.acao}) em "${ambiente}": ${falhou ? `FALHOU — ${rodaram} de ${comandos.length} comando(s) rodaram, o último falhou e os seguintes não rodaram` : `${rodaram} de ${comandos.length} comando(s) rodaram`}; ${semCartao ? 'sem cartão (a ficha marca podeCriarDados)' : 'com o ok do Jean'}.`
+  ctx.emitir({ event: 'dados-de-teste', ator: ctx.papelAtual().papel, acao: args.acao, ambiente, comandos: comandos.length, rodaram, ok: !falhou, semCartao })
+  const texto = `${resumo}\n\`\`\`\n${mostrado}\`\`\`\nGravado em: ${relativa}${args.acao === 'criar' && !falhou ? ' — depois da prova, dados_de_teste limpar apaga o que foi criado.' : ''}`
+  return falhou ? recusa(texto) : sucesso(texto)
+}
+
+/** A linha "Ficha de QA: …" do `estado_da_atividade` da QA: o que a ficha do projeto declara para ela agir (ou que não declara nada). */
+export function linhaDaFichaDeQa(config: ConfigNavegador | null): string {
+  if (!config) return 'Ficha de QA: o projeto não tem navegador.json (sem hosts de tela nem de API declarados, a QA só prova pelo preview vivo da atividade, se houver).'
+  const partes: string[] = []
+  partes.push(`hosts: ${config.hosts?.length ? config.hosts.join(', ') : 'nenhum declarado'}`)
+  partes.push(`logins: ${Object.keys(config.logins).length ? Object.keys(config.logins).join(', ') : 'nenhum'}`)
+  partes.push(`ambiente de teste: ${config.ambienteDeTeste ?? 'não declarado (dados_de_teste recusa)'}`)
+  if (config.ambienteDeTeste) partes.push(`criar dado sem cartão: ${config.podeCriarDados === true ? 'sim (podeCriarDados)' : 'não — cada dados_de_teste pede o cartão do Jean'}`)
+  const d = config.dadosDeTeste
+  if (d) partes.push(`dados de teste: ${d.criar.length} comando(s) para criar, ${d.limpar.length} para limpar`)
+  if (config.observacoes) partes.push(`observações do Jean: ${config.observacoes}`)
+  return `Ficha de QA: ${partes.join(' · ')}`
 }

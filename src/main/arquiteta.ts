@@ -24,6 +24,8 @@ import {
   gateUnico,
   ehPerguntaDoCheckpointDeFases,
   LIMITE_DE_RODADAS_DA_QA,
+  LIMITE_DE_REVIEWS_FINAIS,
+  listaDosAchadosAbertos,
   pareceCheckpointDeFases,
   OPCOES_CHECKPOINT_FASES,
   type Atividade,
@@ -67,6 +69,8 @@ import { lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDo
 import {
   ACRESCIMO_ACRESCENTAR_FASE,
   ACRESCIMO_APROVAR_SPEC,
+  ACRESCIMO_APROVAR_SPEC_DA_PO,
+  ACRESCIMO_OBSERVAR_PROJETO_DA_PO,
   ACRESCIMO_CONCLUIR_ATIVIDADE,
   ACRESCIMO_DEFINIR_FASES,
   ACRESCIMO_EXECUTAR_FASE,
@@ -79,6 +83,8 @@ import {
   ACRESCIMO_SUBIR_PREVIEW,
   ACRESCIMO_TESTAR_NA_TELA,
   DESCRICAO_CHAMAR_API,
+  DESCRICAO_DADOS_DE_TESTE,
+  DESCRICAO_VER_TELA,
   DESCRICAO_DOCUMENTAR,
   DESCRICAO_ENTREGAR_PARA_QA,
   DESCRICAO_ENTREGAR_VEREDITO_QA,
@@ -89,7 +95,7 @@ import {
   DESCRICAO_RESPONDER_TRIAGEM,
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
-import { ehDocumentacao as ehDocumentacaoDoAgente, modeloDaDocumentacao, recusaDeFasesSoDeDocumentacao } from './agentes/documentacao'
+import { ehDocumentacao as ehDocumentacaoDoAgente, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao } from './agentes/documentacao'
 import {
   arquivosTocadosPelaAtividade,
   fasesQueTocaramOsMesmosArquivos,
@@ -101,6 +107,7 @@ import {
   blocoDePadroesEVerificacaoParaODev,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
+  blocoDosTrechosCitados,
   blocosTocadosEntreSnapshots,
   comandoDeFumaca,
   contarPacoteComoObservacao,
@@ -122,17 +129,33 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
-import { chamarApi, ESQUEMA_CHAMAR_API, ESQUEMA_ENTREGAR_VEREDITO_QA, entregarVereditoQa, hostsDeProvaDoProjeto, mascararSegredosConhecidos, segredosDoProjeto } from './agentes/ferramentas-qa'
+import { chamarApi, dadosDeTeste, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, linhaDaFichaDeQa, mascararSegredosConhecidos, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+// G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
+import {
+  avaliarExperiencia,
+  avisosDeCriteriosTecnicos,
+  decisoesDaSecaoDecidiSozinha,
+  experienciaDaSpec,
+  TETO_DA_EXPERIENCIA_NO_SPEC_JSON,
+  perguntasParaArquitetaDaSpec,
+  primeiroComandoQueLeCodigo,
+  problemaDeEstruturaNasDecisoes,
+  textoDoAvisoDeCriterios
+} from './agentes/ferramentas-po'
 import {
   acrescentarAoPlanoJson,
+  avisoDoCorteDoPlano,
   avisosDoPlano,
   decidirQa,
   ESQUEMA_RESPONDER_TRIAGEM,
   gravarPlanoJson,
   gravarSpecJson,
   montarSpecJson,
+  paralelizavelDoPlano,
+  problemasDeComoProvar,
   problemasDoPlano,
-  responderTriagem
+  responderTriagem,
+  textoDosGrupos
 } from './agentes/ferramentas-triagem'
 import {
   achadosDaFilaSemDestino,
@@ -140,7 +163,6 @@ import {
   blocoDaQaNoReview,
   ESQUEMA_DOCUMENTAR,
   ESQUEMA_REGISTRAR_PENDENCIAS,
-  fasesMudaramDesdeOUltimoFinal,
   pedidoDaDocumentacao,
   registrarPendencias,
   textoDasPendencias,
@@ -300,9 +322,11 @@ export function arquivosCitados(instrucao: string): string[] {
  * (`scripts/testar-modelo-por-fase.mjs`).
  *
  * A régua:
- *  - Haiku 4.5 só quando a instrução tem menos de 400 caracteres E cita um
+ *  - Haiku 4.5 só quando a instrução tem até 400 caracteres E cita um
  *    ÚNICO arquivo (fase mecânica de 1-2 passos, item 8 "haiku só para o
- *    trivial") — INDEPENDENTE da extensão do arquivo.
+ *    trivial") — INDEPENDENTE da extensão do arquivo e de a fase ter teste a rodar
+ *    (G29 melhorias, item 21: quem roda o teste da fase é o harness, não o modelo — na atividade de 27/10 a fase 12, prosa de
+ *    README, e a 13, dois casos de teste, rodaram em Sonnet só porque tinham `teste`).
  *  - Sonnet 5 no resto — o padrão de sempre, documentação longa incluída.
  *  - Opus NUNCA sai daqui como sugestão de 1ª tentativa: é o degrau que só a
  *    Arquiteta pede (decisão de abordagem que o plano não fechou) ou que a
@@ -328,22 +352,19 @@ export function arquivosCitados(instrucao: string): string[] {
  * precisar montar um objeto completo — é o único campo que a régua lê.
  */
 export function modeloSugeridoParaFase(
-  fase: { instrucao: string; exigeRodarTeste?: boolean },
+  fase: { instrucao: string },
   tentativa: number
 ): { modelo: ModeloDeFase; motivo: string } {
   const arquivos = arquivosCitados(fase.instrucao)
-  const curtaEUmArquivo = fase.instrucao.length < 400 && arquivos.length === 1
+  const curtaEUmArquivo = fase.instrucao.length <= 400 && arquivos.length === 1
 
   let base: ModeloDeFase
   let motivoBase: string
-  if (curtaEUmArquivo && fase.exigeRodarTeste) {
-    // Decisão do Jean (2026-10-25): uma fase de teste foi dada ao Haiku e ele não rodou o teste. Fase que exige RODAR um
-    // comando (o teste da fase, nas de código) nunca vai para Haiku, por mais curta que seja a instrução.
-    base = MODELO_PADRAO
-    motivoBase = 'sugerido (padrão: a fase tem teste a rodar e Haiku não roda o teste — curta e de um arquivo iria para Haiku, não vai)'
-  } else if (curtaEUmArquivo) {
+  // G29 melhorias por agente, item 21 (revoga a decisão de 25/10 "fase com teste a rodar nunca vai a Haiku"): o teste da fase quem
+  // roda é o harness, ao fim da fase, e devolve a saída ao techlead; o dev só escreve. Ficou, de 25/10, o degrau da 2ª tentativa.
+  if (curtaEUmArquivo) {
     base = 'claude-haiku-4-5'
-    motivoBase = 'sugerido (instrução com menos de 400 caracteres e um único arquivo)'
+    motivoBase = 'sugerido (instrução com até 400 caracteres e um único arquivo)'
   } else {
     base = MODELO_PADRAO
     motivoBase = 'sugerido (padrão)'
@@ -369,11 +390,9 @@ export function modeloSugeridoParaFase(
 export function resolverModeloDaFase(
   instrucao: string,
   tentativa: number,
-  pedido: string | undefined,
-  /** A fase exige rodar comando de teste (`faseExigeRodarTeste`): nunca Haiku, nem pedido pela Arquiteta. */
-  exigeRodarTeste = false
+  pedido: string | undefined
 ): { modelo: ModeloDeFase; motivo: string; aviso: string } {
-  const sugestao = modeloSugeridoParaFase({ instrucao, exigeRodarTeste }, tentativa)
+  const sugestao = modeloSugeridoParaFase({ instrucao }, tentativa)
   if (!pedido) return { ...sugestao, aviso: '' }
   const indicePedido = MODELOS.indexOf(pedido as ModeloDeFase)
   const indiceSugerido = MODELOS.indexOf(sugestao.modelo)
@@ -384,22 +403,11 @@ export function resolverModeloDaFase(
       aviso: ''
     }
   }
-  // Haiku pedido para fase com teste a rodar: o porquê vai no motivo gravado na fase e no aviso à Arquiteta.
-  const porTeste = exigeRodarTeste && pedido === 'claude-haiku-4-5'
   return {
     ...sugestao,
-    motivo: porTeste ? `${sugestao.motivo}; haiku pedido e ignorado: a fase tem teste a rodar e Haiku não roda o teste` : sugestao.motivo,
-    aviso: `\n\n[Você pediu o modelo "${pedido}" para esta fase, mas a régua mecânica sugere "${sugestao.modelo}" — descer do sugerido não é permitido (item 8 da metodologia, G.28 §3 E9); mantive "${sugestao.modelo}".${porTeste ? ' Esta fase tem teste a rodar, e Haiku não roda o teste (uma fase de teste dada a ele voltou sem o teste rodado).' : ''}]`
+    motivo: sugestao.motivo,
+    aviso: `\n\n[Você pediu o modelo "${pedido}" para esta fase, mas a régua mecânica sugere "${sugestao.modelo}" — descer do sugerido não é permitido (item 8 da metodologia, G.28 §3 E9); mantive "${sugestao.modelo}".]`
   }
-}
-
-/**
- * A fase exige RODAR um comando para ser julgada? Todas as de código com `teste` preenchido (o campo `teste` é o que o
- * executor roda antes de entregar e a plataforma roda ao fim). Fase de documentação não entra: o teste dela é ler o texto,
- * e Haiku continua servindo a ela (curta, um arquivo).
- */
-export function faseExigeRodarTeste(fase: { teste?: string; documentacao?: boolean }): boolean {
-  return !fase.documentacao && !!fase.teste?.trim()
 }
 
 /**
@@ -1320,6 +1328,11 @@ function rodarExecutor(
      * lido como o fim do review final.
      */
     observador?: boolean
+    /**
+     * G.29 melhorias por agente, bloco 4 (item 16): o observador da PO. Vai à ponte como `papel: 'observador-po'`, e o envelope só deixa ler o
+     * que `leitura-da-po.ts` aceita (README, docs, .IA sem environment/, textos de interface, templates de tela). Sempre junto de `observador`.
+     */
+    observadorPo?: boolean
     /** Pastas fora da raiz que esta sessão pode LER (o observador: as atividades e o backlog, 2026-10-23). */
     raizesExtras?: string[]
     /** Teto de ferramentas da sessão (o observador: lista + pista). */
@@ -1519,7 +1532,7 @@ function rodarExecutor(
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         ...(extra.provas ? { provas: extra.provas } : {}),
-        ...(extra.observador ? { papel: 'observador' } : extra.documentacao ? { papel: 'documentacao' } : {}),
+        ...(extra.observadorPo ? { papel: 'observador-po' } : extra.observador ? { papel: 'observador' } : extra.documentacao ? { papel: 'documentacao' } : {}),
         ...(extra.raizesExtras?.length ? { raizesExtras: extra.raizesExtras } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
         ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
@@ -1614,6 +1627,8 @@ export type ObservadorFn = (args: {
   cwd: string
   limite: number
   comandosDeTeste: readonly string[]
+  /** Item 16: a chamada é da PO — o observador roda com o envelope que não lê código e com o contrato de quem olha o produto. */
+  daPO?: boolean
 }) => Promise<{ resultado: string; custoUsd: number; leituras: LeituraDoObservador[] }>
 
 /** Até quantos comandos a Arquiteta manda por chamada, e quantas leituras de pista o observador faz além deles. */
@@ -1636,6 +1651,15 @@ Responda em até 3.000 caracteres, neste formato:
 **Testes:** para cada comando de teste, o código de saída e, se falhou, as linhas da falha. (Omita se não houve teste.)
 **Não verifiquei:** o que ficou de fora e por quê. (Omita se nada.)`
 
+/**
+ * O observador a serviço da PO (G.29 melhorias por agente, item 16): o mesmo contrato, mais o limite do que ele lê. O envelope (`papel:
+ * 'observador-po'`) é quem impede de verdade; este texto é para ele não gastar a leitura tentando, e para dizer o que fazer com o que o
+ * produto não mostra.
+ */
+const CONTRATO_DO_OBSERVADOR_PO = `${CONTRATO_DO_OBSERVADOR}
+
+Você serve à PO, que olha o PRODUTO, não o código. Leia só: README, documentos (\`docs/\`, qualquer \`*.md\`), a \`.IA\` (menos \`environment/\`), os textos de interface (arquivos de tradução: \`*.po\`, \`*.json\` em locales/lang/i18n, \`*.php\` em lang/) e os templates de tela (\`*.blade.php\`, \`*.vue\`, \`*.tsx\`/\`*.jsx\` em pages/views/screens/components — só para ler os TEXTOS que a pessoa vê). \`grep\` só sobre esses caminhos, sempre com caminho explícito. O envelope RECUSA código-fonte, teste e qualquer programa do projeto: não tente contornar. O que só o código responde vai em "Não verifiquei", com a pergunta que a Arquiteta responderia; não reconstrua o comportamento a partir de código.`
+
 export function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string, raiz?: string, repositorios: { nome: string; pasta: string }[] = []): string {
   // Na 1.1 da REIN os observadores rodavam na pasta do Ctrle com caminhos escritos a partir da raiz do projeto
   // e gastavam metade das chamadas em `pwd; ls` relendo os mesmos arquivos.
@@ -1653,7 +1677,7 @@ export function pedidoDoObservador(objetivo: string, comandos: string[], cwd: st
 
 /** A sessão Sonnet de verdade: só leitura, com teto de ferramentas, e cada leitura colhida crua dos eventos. */
 function observadorPadrao(opts: OpcoesArquiteta): ObservadorFn {
-  return async ({ objetivo, comandos, cwd, limite, comandosDeTeste }) => {
+  return async ({ objetivo, comandos, cwd, limite, comandosDeTeste, daPO }) => {
     const leituras: LeituraDoObservador[] = []
     const abertas = new Map<string, LeituraDoObservador>()
     const aoEvento = (msg: Record<string, unknown>): void => {
@@ -1676,7 +1700,7 @@ function observadorPadrao(opts: OpcoesArquiteta): ObservadorFn {
         }
       }
     }
-    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd, opts.projeto.pasta, ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta })) : []), CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, limiteDeFerramentas: limite, aoEvento, raizesExtras: [join(opts.home, 'atividades'), join(opts.home, 'backlog')] }, undefined, comandosDeTeste)
+    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd, opts.projeto.pasta, ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta })) : []), daPO ? CONTRATO_DO_OBSERVADOR_PO : CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, ...(daPO ? { observadorPo: true } : {}), limiteDeFerramentas: limite, aoEvento, raizesExtras: [join(opts.home, 'atividades'), join(opts.home, 'backlog')] }, undefined, comandosDeTeste)
     return { resultado: r.resultado, custoUsd: r.custoUsd, leituras }
   }
 }
@@ -6376,9 +6400,20 @@ export function criarFerramentasArquiteta(
           if (!ativaAgora) return erro('sem atividade ativa')
           const spec = lerSpec(ativaAgora.pasta)
           if (!spec.ok) return erro(spec.erro)
+          // G29 melhorias por agente, item 19 (docs/G29-MELHORIAS-POR-AGENTE.md §5 item 2): fase que deixa observável critério de tela ou API
+          // precisa dizer COMO a QA o prova. Na atividade de 27/10 o `comoProvar` ficou vazio e a QA teria improvisado o roteiro. Sem PO (tudo
+          // `codigo`) nada muda. Recusa reparadora ANTES de gravar.
+          const semComoProvar = problemasDeComoProvar(fases, spec.valor)
+          if (semComoProvar.length) return erro(`plano recusado, nada foi gravado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
           const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa)
           if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
-          const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa)
+          // Itens 11 e 12: o aviso do corte (fase por entrega, não por camada) e os grupos que podem rodar juntos. Com vários repositórios
+          // `executar_fases` não existe, então não há grupo a sugerir.
+          const avisoDoCorte = avisoDoCorteDoPlano(fases.length, ativaAgora.porte)
+          const paralelo = ehMultiRepo(opts.projeto)
+            ? { grupos: [] as number[][], avisos: [] as string[] }
+            : paralelizavelDoPlano(fases.map((f, i) => ({ numero: i + 1, instrucao: f.instrucao, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio })), arquivosCitados)
+          const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos })
           if (!r.ok) return erro(r.mensagem)
           // O plano em arquivo: o que o techlead, a QA e o fechamento leem (PLANO-G29 §3). O `atividade.json` continua a verdade das fases.
           const gravada = atividades.obterAtiva()
@@ -6387,7 +6422,10 @@ export function criarFerramentasArquiteta(
           const notaDoPlano =
             `\n\nQA: ${decisaoDeQa.qa.exigida ? 'EXIGIDA' : 'não exigida'} — ${decisaoDeQa.qa.motivo ?? ''}.` +
             (plano && !plano.ok ? `\n⚠ plano.json NÃO foi gravado: ${plano.erro}` : '') +
-            (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '')
+            (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
+            (avisoDoCorte ? `\n⚠ ${avisoDoCorte}` : '') +
+            (paralelo.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(paralelo.grupos)} (sem arquivo citado em comum e sem dependência entre si; o techlead os roda com executar_fases).` : '') +
+            (paralelo.avisos.length ? `\n${paralelo.avisos.map((x) => `⚠ ${x}`).join('\n')}` : '')
           if (branch === undefined) return texto(`${r.mensagem}${notaDoPlano}`)
           const troca = renomearBranchDaAtividade(opts, atividades, branch)
           return troca.ok ? texto(`${r.mensagem}${notaDoPlano}\n\n${troca.mensagem}`) : erro(`O plano foi gravado, mas o nome da branch não mudou: ${troca.mensagem}\n\n${r.mensagem}${notaDoPlano}`)
@@ -6488,6 +6526,15 @@ export function criarFerramentasArquiteta(
           if (perna.papel === 'techlead' && origem && origem !== 'techlead') {
             return erro(`o techlead acrescenta fase só com origem "techlead" (veio "${origem}"): "triagem" e "review" são da arquiteta. Fora dos limites da correção do techlead, o caminho é pedir_triagem.`)
           }
+          // G29 melhorias por agente, item 13 (c): UMA rodada de correção por review. Depois do 2º review final (`LIMITE_DE_REVIEWS_FINAIS`) a
+          // fase com origem "review" não existe: o 2º final já leu a correção, e o que ele apontou vira pendência ou pergunta ao Jean. A
+          // correção do techlead (origem techlead), a fase só de comentário e `documentar` seguem livres.
+          if (origemEfetiva === 'review' && !soDocumentacao && (ativaAntes?.totalReviewsFinais ?? 0) >= LIMITE_DE_REVIEWS_FINAIS) {
+            return erro(
+              `uma rodada de correção por review; o resto é pendência: o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${LIMITE_DE_REVIEWS_FINAIS}) e não há terceiro. ` +
+                'O que sobrou do último final vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação é seu, por documentar; comentário em código, fase so_comentario.'
+            )
+          }
           if (ativaAntes?.primeiroReviewFinalEm && !soDocumentacao && !origemEfetiva) {
             return erro(
               'Depois do review final, achado não vira fase (decisão do Jean, 2026-10-22). Os achados ficam no REVIEW.md; antes de documentar, pergunte ao Jean numa pergunta só se eles viram uma atividade nova AGORA ou DEPOIS — nos dois casos é registrar_sub_atividade com a lista inteira, vinculada a esta. Esta atividade segue para documentar e concluir.'
@@ -6569,19 +6616,29 @@ export function criarFerramentasArquiteta(
           if (!r.ok) return erro(r.mensagem)
           const depois = atividades.obterAtiva()
           const novos = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
+          // Item 12: as fases novas entram na conta do paralelismo (grupos sem arquivo citado em comum), no atividade.json e no plano.json.
+          let notaDoParalelo = ''
+          if (depois && !ehMultiRepo(opts.projeto)) {
+            const calculado = paralelizavelDoPlano(depois.fases.map((f) => ({ numero: f.numero, instrucao: f.instrucao, depende: f.depende, estado: f.estado, tipo: f.tipo, documentacao: f.documentacao, so_comentario: f.so_comentario, repositorio: f.repositorio })), arquivosCitados, novos)
+            atividades.gravarParalelizavel(calculado.grupos)
+            notaDoParalelo =
+              (calculado.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(calculado.grupos)} (sem arquivo citado em comum e sem dependência entre si).` : '') +
+              (calculado.avisos.length ? `\n${calculado.avisos.map((x) => `⚠ ${x}`).join('\n')}` : '')
+          }
           // plano.json acompanha o atividade.json (as fases novas, com a origem que o estado gravou).
-          const avisoDoPlanoJson = depois ? acrescentarAoPlanoJson(depois, novos) : ''
+          const depoisDoParalelo = atividades.obterAtiva()
+          const avisoDoPlanoJson = depoisDoParalelo ? acrescentarAoPlanoJson(depoisDoParalelo, novos) : ''
           for (const id of achados ?? []) if (ativaAntes) marcarDestinoDoAchado(ativaAntes.pasta, id, `fase:${novos[0]}`)
           // Correção do review final: o final que já rodou não viu o código novo, e o concluir fica segurado até um final novo.
           // Documentação e só-comentário não invalidam (são conferidas por outro caminho e nunca pediram um final novo).
           let notaDoFinal = ''
           if (ativaAntes?.primeiroReviewFinalEm && origemEfetiva === 'review' && !soDocumentacao && novos.length) {
             if (atividades.segurarConclusaoAteNovoFinal(novos[0], `fase de correção ${novos[0]} do review final: o código mudou depois dele`)) {
-              notaDoFinal = ' O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e o fechamento roda o review final outra vez (concluir_atividade recusa até lá).'
+              notaDoFinal = ' O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e o fechamento roda o review final outra vez (concluir_atividade recusa até lá). É a ÚNICA rodada de correção por review: o 2º final é o último, e o que ele ainda achar vira pendência (registrar_pendencias) ou pergunta ao Jean.'
             }
           }
           if (notaDoTechlead && novos.length) opts.emitir({ event: 'correcao-do-techlead', fases: novos, motivo: motivo.slice(0, TETOS_DOS_AGENTES.motivoDaCorrecao), restantes: Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - (depois?.correcoesDoTechlead ?? 0)) })
-          return texto(`${r.mensagem}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
+          return texto(`${r.mensagem}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${notaDoParalelo}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
         }
       ),
 
@@ -6661,7 +6718,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'aprovar_spec',
-        'Leva a SPEC ao Jean e ESPERA — o ok dele no entendimento ANTES de existir plano (docs/PLANO-GATE-SPEC.md). A chamada fica parada até ele responder. Aprovada, definir_fases passa a aceitar; devolvida, o comentário dele vai literal para o SPEC.md e você volta ao discovery, revisa a SPEC (registrar_atividade) e pede de novo — quantas vezes precisar. O objetivo e os critérios C1…Cn saem do disco (a SPEC precisa ter critérios numerados); você preenche o escopo, as decisões e o resumo do discovery. Não existe em /exec-spec nem /exec-plan (a SPEC é do Jean). Item 1 do seu contrato.' + ACRESCIMO_APROVAR_SPEC,
+        'Leva a SPEC ao Jean e ESPERA — o ok dele no entendimento ANTES de existir plano (docs/PLANO-GATE-SPEC.md). A chamada fica parada até ele responder. Aprovada, definir_fases passa a aceitar; devolvida, o comentário dele vai literal para o SPEC.md e você volta ao discovery, revisa a SPEC (registrar_atividade) e pede de novo — quantas vezes precisar. O objetivo e os critérios C1…Cn saem do disco (a SPEC precisa ter critérios numerados); você preenche o escopo, as decisões e o resumo do discovery. Não existe em /exec-spec nem /exec-plan (a SPEC é do Jean). Item 1 do seu contrato.' + ACRESCIMO_APROVAR_SPEC + ACRESCIMO_APROVAR_SPEC_DA_PO,
         {
           dentro: z
             .array(z.string())
@@ -6716,6 +6773,23 @@ export function criarFerramentasArquiteta(
           if (impedimento) return erro(impedimento)
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          // G.29 melhorias por agente, bloco 4 (itens 14, 15 e 17), SÓ na perna da PO — a Arquiteta sem PO escreve a própria SPEC e o plano
+          // junto, e não passa por estas travas. Todas ANTES de acordar o Jean: a correção custa uma volta da PO, não um cartão dele.
+          // Por quê (item da lista; a PO de 27/10 em "Arquivar tarefas" decidiu "arquivada vira um quarto estado da tarefa" depois de ler
+          // `src/` por grep): decisão da PO é de comportamento; estrutura é da Arquiteta.
+          const daPO = papelDaPerna().papel === 'po'
+          let specMd = ''
+          if (daPO) {
+            try {
+              specMd = readFileSync(join(a.pasta, ARQUIVO_SPEC), 'utf8')
+            } catch {
+              specMd = ''
+            }
+            const estrutura =
+              problemaDeEstruturaNasDecisoes(semNada(decisoes)) ??
+              problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`)
+            if (estrutura) return erro(estrutura)
+          }
           // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
           // com a declaração de contrato. Conferida ANTES de acordá-lo, como as outras recusas; a seção entra no SPEC.md já
           // aqui, para o tamanho dele no ok (D5) incluí-la.
@@ -6745,6 +6819,22 @@ export function criarFerramentasArquiteta(
               })
             : null
           if (specJson && !specJson.ok) return erro(specJson.erro)
+          // Itens 15 e 17 (perna da PO): a seção "Experiência" quando algum critério é tela/api (a QA prova o que ela descreve e o Jean a
+          // reconhece no gate); as "Perguntas para a Arquiteta" que a PO deixou em vez de decidir; e o AVISO (não recusa) de critério técnico.
+          let avisoDosCriterios = ''
+          if (daPO && specJson?.ok) {
+            const idsDeTelaOuApi = specJson.valor.spec.criterios.filter((c) => c.provaPor === 'tela' || c.provaPor === 'api').map((c) => c.id)
+            let experiencia: string | null = experienciaDaSpec(specMd)
+            if (idsDeTelaOuApi.length) {
+              const exp = avaliarExperiencia(specMd, idsDeTelaOuApi)
+              if (!exp.ok) return erro(exp.mensagem)
+              experiencia = exp.texto
+            }
+            if (experiencia?.trim()) specJson.valor.spec.experiencia = experiencia.slice(0, TETO_DA_EXPERIENCIA_NO_SPEC_JSON)
+            const perguntas = perguntasParaArquitetaDaSpec(specMd)
+            if (perguntas.length) specJson.valor.spec.perguntasParaArquiteta = perguntas
+            avisoDosCriterios = textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(a.criterios ?? []))
+          }
           // G.29: o cartão leva o `provaPor` de cada critério (selo "tela | API | código" na plataforma) — o Jean aprova a SPEC
           // sabendo por onde cada critério será provado. Só o que a Arquiteta DECLAROU entra: o "codigo" que `montarSpecJson` assume
           // sem PO é premissa da ferramenta, não decisão, e um selo diria o contrário. (Já validado por `montarSpecJson` acima.)
@@ -6765,7 +6855,7 @@ export function criarFerramentasArquiteta(
             const resultado = texto(
               `O Jean NÃO aprovou a SPEC. O que ele respondeu (já gravado no SPEC.md, seção "Devolução do Jean"):\n\n${resposta.texto}\n\n` +
                 'Volte ao discovery de verdade — releia o que for preciso e confira a premissa que caiu —, revise a SPEC com registrar_atividade e peça o ok de novo com aprovar_spec. Não vá para definir_fases antes disso. ' +
-                'Se a revisão muda critérios, registre a seção "Como saber que ficou certo" de novo, com a lista INTEIRA (C1 a Cn, "- Cn: texto"): é dela que sai o cartão do próximo gate. Uma seção de revisão com outro nome deixa o cartão com os critérios velhos.'
+                'Se a revisão muda critérios, registre a seção "Como saber que ficou certo" de novo, com a lista INTEIRA (C1 a Cn, "- Cn: texto"): é dela que sai o cartão do próximo gate. Uma seção de revisão com outro nome deixa o cartão com os critérios velhos.' + avisoDosCriterios
             )
             return primeiraVez('arquiteta:gate-recusa', a.slug)
               ? comSituacional(resultado, 'arquiteta:gate-recusa')
@@ -6778,7 +6868,7 @@ export function criarFerramentasArquiteta(
           const notaDoSpecJson = specJson?.ok && aprovadaAgora ? gravarSpecJson(aprovadaAgora, { ...specJson.valor.spec, aprovadaEm: aprovadaAgora.specAprovadaEm ?? specJson.valor.spec.aprovadaEm }, specJson.valor.avisos) : ''
           return texto(
             `O Jean aprovou a SPEC. O que ele disse: ${resposta.texto}\n\n${r.mensagem} ` +
-              `Se ele comentou algo, leve em conta no plano. Agora o plano: o discovery do COMO e definir_fases.${notaDoSpecJson}`
+              `Se ele comentou algo, leve em conta no plano. Agora o plano: o discovery do COMO e definir_fases.${notaDoSpecJson}${avisoDosCriterios}`
           )
         }
       ),
@@ -6871,15 +6961,18 @@ export function criarFerramentasArquiteta(
           // Seção própria e sempre presente, mesmo em "nada": o defeito que
           // ela conserta é de OMISSÃO, e uma seção que some quando não há o que
           // dizer treina o Jean a não procurá-la (§6.7).
+          // G29 melhorias por agente, item 11: o aviso do corte que `definir_fases` gravou (plano acima do que o porte comporta) vai ao Jean
+          // junto das decisões — é ele quem aprova o corte, e o aviso é o que a Arquiteta não pode deixar de dizer.
+          const linhaDoCorteNoCartao = a.avisoDoCorte ? `aviso do corte: ${a.avisoDoCorte}` : ''
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
-            texto: `${specJunto}${resumo}${nomeDaBranch}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${specMudou}`,
+            texto: `${specJunto}${resumo}${nomeDaBranch}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
             // disto em vez de depender só da prosa de `texto` acima.
             fases: a.fases.map((f) => ({ numero: f.numero, nome: f.nome, teste: f.teste })),
-            decisoes: decisoes.trim(),
+            decisoes: linhaDoCorteNoCartao ? `${decisoes.trim()}\n${linhaDoCorteNoCartao}` : decisoes.trim(),
             ...(fundida
               ? {
                   spec: {
@@ -7102,7 +7195,7 @@ export function criarFerramentasArquiteta(
             .enum(MODELOS)
             .optional()
             .describe(
-              'Modelo desta fase, só para SUBIR em relação ao que a régua mecânica sugeriria (item 8 da metodologia, G.28 §3 E9) — pedir um degrau abaixo é ignorado, com aviso no retorno. O padrão é calculado: haiku só para fase curta (menos de 400 caracteres) e de um arquivo só; sonnet no resto, documentação longa incluída; a 2ª tentativa sobe um degrau sozinha. Use este campo só quando a instrução exige escolher entre abordagens que o plano não fechou (aí opus).'
+              'Modelo desta fase, só para SUBIR em relação ao que a régua mecânica sugeriria (item 8 da metodologia, G.28 §3 E9) — pedir um degrau abaixo é ignorado, com aviso no retorno. O padrão é calculado: haiku para fase curta (até 400 caracteres) e de um arquivo só, mesmo com teste a rodar (quem roda o teste é o harness); sonnet no resto, documentação longa incluída; a 2ª tentativa sobe um degrau sozinha. Use este campo só quando a instrução exige escolher entre abordagens que o plano não fechou (aí opus).'
             )
         },
         async ({ numero, instrucao, modelo }) => {
@@ -7137,7 +7230,7 @@ export function criarFerramentasArquiteta(
           }
 
           const instrucaoFinal = instrucao ?? check.fase.instrucao
-          const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo, faseExigeRodarTeste(check.fase))
+          const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo)
           const modeloEfetivo = resolvido.modelo
 
           // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
@@ -7194,6 +7287,9 @@ export function criarFerramentasArquiteta(
           const doTechlead = papelDaPerna().papel === 'techlead'
           let pedidoDoExecutor = pedidoBase
           if (doTechlead) {
+            // G29 melhorias por agente, item 22: os trechos que a instrução cita (`arquivo:linha`) já lidos pelo harness — o dev não relê o arquivo inteiro.
+            const trechosCitados = blocoDosTrechosCitados(instrucaoFinal, [pastaDaFase, opts.projeto.pasta], arquivosCitados)
+            if (trechosCitados) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${trechosCitados}`
             const status = statusParaODev(check.atividade, numero, arquivosCitados)
             let smoke: { comando: string; codigo: number; saida: string } | null = null
             const comandoFumaca = comandoDeFumaca(pastaIA(opts.projeto.pasta), check.atividade.ambiente)
@@ -7202,7 +7298,7 @@ export function criarFerramentasArquiteta(
               smoke = { comando: comandoFumaca, codigo: f.codigo, saida: f.saida }
               opts.emitir({ event: 'smoke-da-fase', numero, comando: comandoFumaca, codigo: f.codigo })
             }
-            if (status) pedidoDoExecutor = `${pedidoBase.trimEnd()}${blocoDoPacoteDoDev(status, smoke)}`
+            if (status) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoPacoteDoDev(status, smoke)}`
           }
           // G.29 melhorias por agente, bloco 1: a LINHA DE BASE da verificação do projeto, medida ANTES de o dev tocar em qualquer
           // arquivo — é contra ela que o "depois" diz se uma falha é desta fase ou já existia. Sem `comandosDeVerificacao`, nada roda.
@@ -7441,7 +7537,7 @@ export function criarFerramentasArquiteta(
           // pode ter uma instrução bem diferente das outras (uma fase de
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
-          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo, faseExigeRodarTeste(p.fase)))
+          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo))
           // G.29 melhorias por agente, bloco 1: a fase paralela também leva os padrões no pedido, e a verificação do projeto roda na
           // WORKTREE dela (a base antes do dev, o "depois" antes do commit mecânico). A worktree é um checkout limpo: sem
           // `node_modules` ou `vendor`, um lint falha igual antes e depois ("já falhava") — vale mais na fase serial.
@@ -7458,11 +7554,13 @@ export function criarFerramentasArquiteta(
                 })
             )
           }
-          const pedidoDaFaseParalela = (f: Fase): string => {
+          const pedidoDaFaseParalela = (f: Fase, pastaDaWorktree: string): string => {
             const linha = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades), f.teste)
             const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
             const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f))
-            return extra ? `${base.trimEnd()}${extra}` : base
+            // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
+            const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
+            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}`
           }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) =>
@@ -7471,7 +7569,7 @@ export function criarFerramentasArquiteta(
                 // 25/10, sobras ("o executor usou o Docker do CLAUDE.md"): a linha do comando de teste da máquina também vale
                 // na fase paralela — a decisão de 24/10 só tinha chegado a `executar_fase`. Só o pedido ganha a linha; a
                 // instrução gravada na fase (`marcarFaseEmCurso`, acima) continua a que a Arquiteta escreveu.
-                pedidoDaFaseParalela(p.fase),
+                pedidoDaFaseParalela(p.fase, p.pasta),
                 contratoDaFase(p.fase.numero, p),
                 resolvidos[i].modelo,
                 null,
@@ -7709,6 +7807,14 @@ ${saida.value.resultado}`
           // grafo está no `atividade.json`, e derivá-lo de cabeça a cada turno é
           // onde ela erraria em silêncio — com o preço de duas sessões
           // escrevendo no mesmo arquivo (etapa 8.7c).
+          // Item 12: os grupos que o PLANO mostra poderem rodar juntos (sem arquivo citado em comum, sem dependência entre si). Só as fases
+          // que ainda esperam entram; com vários repositórios `executar_fases` não existe.
+          const gruposAbertos = ehMultiRepo(opts.projeto)
+            ? []
+            : (a.paralelizavel ?? []).map((g) => g.filter((n) => a.fases.find((f) => f.numero === n)?.estado === 'pendente')).filter((g) => g.length >= 2)
+          const linhaDosGrupos = gruposAbertos.length
+            ? `\n\nGrupos que podem rodar juntos (o plano mostra que não compartilham arquivo): ${textoDosGrupos(gruposAbertos)} — um grupo por chamada de executar_fases, quando todas as fases dele estiverem prontas.`
+            : ''
           const agora =
             prontas.length > 1
               ? ehMultiRepo(opts.projeto)
@@ -7763,13 +7869,22 @@ ${saida.value.resultado}`
           // Decisões 8 e 9 do Jean (G29, 27/10): quantas correções o techlead ainda pode abrir sozinho, e o que `documentar` já escreveu.
           if (papelDaPerna().papel === 'techlead' || a.correcoesDoTechlead) linhasDosAgentes.push(`Correções do techlead: ${a.correcoesDoTechlead ?? 0} de ${TETO_DE_CORRECOES_DO_TECHLEAD} (acrescentar_fase com origem techlead; fora dos limites, pedir_triagem)`)
           if ((a.documentacoes ?? []).length) linhasDosAgentes.push(`Documentação feita por documentar: ${(a.documentacoes ?? []).map((d) => `${d.id} (${d.arquivos.join(', ')})`).join('; ')}`)
+          // G.29 melhorias por agente, bloco 5 (item 20): a QA lê aqui o que a ficha do projeto lhe dá — hosts, logins, ambiente de teste, se pode criar
+          // dado sem cartão, os comandos da massa e as observações do Jean (a ponte monta o prompt de abertura dela; a ficha entra por esta ferramenta).
+          if (papelDaPerna().papel === 'qa') {
+            try {
+              linhasDosAgentes.push(linhaDaFichaDeQa(lerConfigNavegador(opts.projeto.pasta)))
+            } catch (err) {
+              linhasDosAgentes.push(`Ficha de QA: não consegui ler o navegador.json (${String((err as Error).message ?? err).slice(0, 200)}) — diga isto no relato`)
+            }
+          }
           return texto(
             `Atividade em curso: **${a.titulo}** (\`${a.slug}\`)\n` +
               `Estado: ${a.estado}\n` +
               (linhasDosAgentes.length ? `${linhasDosAgentes.join('\n')}\n` : '') +
               `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.${resumoRepositorios(opts.projeto)}\n` +
               `Objetivo: ${a.objetivo}${infoAmbiente(opts, a)}\n` +
-              `${linhaCusto}\n\nFases:\n${fases}${agora}${espera}${vpnDaAtividade ? `\n\n${vpnDaAtividade}` : ''}\n\n` +
+              `${linhaCusto}\n\nFases:\n${fases}${agora}${linhaDosGrupos}${espera}${vpnDaAtividade ? `\n\n${vpnDaAtividade}` : ''}\n\n` +
               `Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`
           )
         }
@@ -7910,23 +8025,10 @@ ${saida.value.resultado}`
               completouPendentes = true
             }
           }
-          // G.25 §9 (R4d, item 7) — achado do ctrle2 (2026-09-14): 2 fases →
-          // final → achado de doc → fase de 1 linha → final INTEIRO de novo
-          // — 3 finais, US$ 7,70 por uma linha na tela. A partir do SEGUNDO
-          // final da atividade (`temReviewFinal`), se toda fase desde o
-          // último final já foi coberta por um parcial de VERDADE
-          // (`'concluido'`/`'sem-mudanca'`, nunca `'erro'`/`'coberto'`/
-          // `'pendente'`) e nenhuma tem achado de gravidade alta pendente
-          // (`podeSintetizarFinal`, agora chamado DEPOIS de
-          // `aguardarPendentes`, acima), o final vira SÍNTESE — sem abrir
-          // sessão Opus nova, só os achados dos parciais como veredito.
-          // G.27 §1: a partir do TERCEIRO final, se alguma fase nasceu de
-          // achado de review (`deveForcarSinteseNoTerceiroFinal`), a
-          // síntese é OBRIGATÓRIA mesmo com fase ainda `'pendente'` — a
-          // régua de parada não muda (G.27 §1 continua valendo mesmo sem
-          // cobertura completa); a fase pendente vira uma frase no corpo da
-          // síntese (`notaPendentes`, abaixo), não um motivo para abrir
-          // sessão Opus.
+          // G.25 §9 (R4d, item 7) — achado do ctrle2 (2026-09-14): 2 fases → final → achado de doc → fase de 1 linha → final INTEIRO
+          // de novo — 3 finais, US$ 7,70 por uma linha na tela. A resposta de então era a SÍNTESE dos parciais (G.25 §9) e a régua do
+          // terceiro final (G.27 §1); as duas saíram desta ferramenta no G29 melhorias por agente, item 13 (abaixo): `podeSintetizarFinal`
+          // e `deveForcarSinteseNoTerceiroFinal` seguem exportadas e testadas, mas o fluxo agora é "o anterior vale" ou "no máximo duas rodadas".
           // 2026-10-22 (fase 0 da REIN): atividade SEM diff versionado — só leu, publicou ou provou no servidor. O
           // final revisava o próprio registro (historico/SPEC, fora do git), dava [bloqueia] de redação, abria
           // fase de correção e um segundo final: US$ 5 a 9 por um trabalho cujo resultado estava todo no servidor.
@@ -7940,127 +8042,30 @@ ${saida.value.resultado}`
                 'O que o primeiro apontou e você corrigiu fica no registro; siga para concluir_atividade. Se o Jean pediu outra conferência, faça com as ferramentas de ambiente.'
             )
           }
+          // G29 melhorias por agente, item 13 (docs/G29-MELHORIAS-POR-AGENTE.md §7; PENDENCIAS-V2, atividade de 27/10): UMA rodada de correção por
+          // review. Na atividade "Arquivar tarefas" o 1º final achou dois `corrige`, o 2º achou um de README e a atividade ainda abriu uma
+          // fase de documentação e uma triagem — ~7 min e US$ 3 por rodada. As regras, nesta ordem:
+          //  (a) o 2º final só roda se alguma fase mudou CÓDIGO depois do 1º (`mudancaDeCodigoDesdeOFinal`: documentação e só-comentário não contam).
+          //      Se só documentação mudou, ou nada, o final anterior vale: a resposta diz isso, NÃO abre revisor e NÃO sintetiza, e a marca de
+          //      "o final não viu a correção" (`reviewFinalInvalidado`) cai, para o `concluir_atividade` não exigir o que não vai rodar;
+          //  (b) não existe 3º final, nem com revisor nem com síntese dos parciais (a síntese saiu daqui: era o 2º final "limpo" do revisor de
+          //      fundo, que está desligado — `REVIEW_POR_FASE = false` — e agora é o "vale" da regra (a)): a 3ª chamada é recusada, e o que sobrou vira
+          //      `registrar_pendencias` ou pergunta ao Jean;
+          //  (c) depois do 2º final `acrescentar_fase` com `origem: review` é recusado (no handler dele). A correção do techlead e `documentar` seguem livres.
           if (tipo === 'final' && atividades.temReviewFinal()) {
-            let estado = revisorDeFundo.estadoDesdeUltimoFinal()
-            const forcaRegua = deveForcarSinteseNoTerceiroFinal(
-              a.totalReviewsFinais ?? 0,
-              a.primeiroReviewFinalEm,
-              a.fases
-            )
-            // 25/10, sobras (item "o terceiro review final não revisou nada"): a síntese forçada não lê diff nenhum, então
-            // não fecha com parcial ainda rodando — espera de novo e, se ele segue sem terminar, NÃO grava o review nem
-            // marca o final (o gate de conclusão continua fechado): a Arquiteta chama de novo, e a chamada espera outra vez.
-            if (forcaRegua) {
-              const espera = await esperarParcialPendenteDaSintese(revisorDeFundo)
-              estado = espera.estado
-              if (espera.pendentes.length) {
-                // A conclusão fica segura até um final gravado de verdade (a mesma marca da fase reaberta): o final recusado
-                // não pode ser contornado chamando `concluir_atividade` direto.
-                atividades.segurarConclusaoAteNovoFinal(espera.pendentes[0], `o parcial da fase ${espera.pendentes[0]} ainda não terminou e a síntese dos parciais não o leu.`)
-                return erro(
-                  `o review final não fechou: o parcial da(s) fase(s) ${espera.pendentes.join(', ')} ainda está rodando, e a síntese dos parciais não lê o diff — fechar agora declararia revisado o que ninguém leu. ` +
-                    'Nada foi gravado no REVIEW.md e o concluir_atividade fica recusado até um final fechar. Chame revisar_mudanca (tipo "final") de novo daqui a pouco: ele espera o parcial terminar. ' +
-                    'Se o parcial não termina de jeito nenhum, diga isso ao Jean numa perguntar_ao_jean, em vez de concluir sem a revisão.'
-                )
-              }
-            }
-            // G.29 (PLANO-G29 §0.5, o defeito do mapa): com o revisor de fundo desligado a fila dele está sempre vazia, e
-            // `podeSintetizarFinal([], false)` é `true` por vacuidade — o 2º final virava "síntese" sem leitura, inclusive depois
-            // de `reabrir_fase` ou de uma fase de correção do próprio review. A síntese comum só vale se NENHUMA fase mudou
-            // desde o último final, medido nas fases (`fasesMudaramDesdeOUltimoFinal`). A régua do terceiro final (`forcaRegua`,
-            // G.27 §1) é outra decisão e fica como estava.
-            const mudancaDesdeOFinal = fasesMudaramDesdeOUltimoFinal(a)
-            if (forcaRegua || (podeSintetizarFinal(estado.resultados, estado.achadosAltaGravidade) && !mudancaDesdeOFinal.mudou)) {
-              // G.25 §13 (rodada 4g, item 3) — filtra `achados.jsonl` pelas
-              // fases QUE `estadoDesdeUltimoFinal` conhece (desde o último
-              // final): sem isto, a síntese relia achado de fase já julgada
-              // num final anterior (§13, achado 3 — a nota "anterior à fase
-              // 5" reapareceu no segundo final, porque `itensDeAchadosDeFundo`
-              // lê o arquivo INTEIRO).
-              const conjuntoFases = new Set(estado.numeros)
-              const itensDesdeUltimoFinal = itensDeAchadosDeFundo(a.pasta).filter((ac) => conjuntoFases.has(ac.fase))
-              // G.27 §3: agrupa os achados da FILA (não só o texto formatado)
-              // por nível — `bloqueia`/`corrige` voltam para a Arquiteta
-              // decidir, `nit` já é gravado aqui, sem passar por ela.
-              const { instrucao, nits, endurecimentos } = agruparAchadosPorNivel(itensDesdeUltimoFinal, atividades.profundidadeDaCadeia())
-              atividades.registrarAchadosDoFinal(itensDesdeUltimoFinal.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige'))
-              const gravadoNits = atividades.registrarPolimento(nits)
-              // Decisão do Jean (2026-10-24): `[endurece]` é backlog, sem pergunta — a instrução já avisa a Arquiteta.
-              atividades.registrarEndurecimento(endurecimentos)
-              const achadosTexto = lerAchadosDeFundo(a.pasta, conjuntoFases)
-              const lista = listaDeCaminhos(caminhos)
-              // G.25 §13 (rodada 4g, item 1) — só a régua do terceiro final
-              // (`forcaRegua`) chega aqui com fase `'pendente'`:
-              // `podeSintetizarFinal` já bloqueia a síntese normal quando há
-              // alguma. Nomeia qual fase ficou sem parcial, para a Arquiteta
-              // não presumir que foi coberta.
-              const pendentes = estado.numeros.filter((_numero, i) => estado.resultados[i] === 'pendente')
-              const notaPendentes = pendentes
-                .map((n) => `parcial da fase ${n} ainda pendente, não sintetizado`)
-                .join('; ')
-              const linhasVeredito = notaPendentes ? [`${notaPendentes}.`, ''] : []
-              linhasVeredito.push(
-                achadosTexto || 'Nenhum review parcial desde o último final teve achado — as fases fecharam limpas.'
-              )
-              const corpoReview = [
-                '**Modelo do revisor:** síntese dos parciais, sem nova leitura (G.25 §9)',
-                '**Tipo:** final — a atividade inteira, antes de propor commit (item 5 do contrato)',
-                '',
-                '## O que ela deveria ter feito',
-                '',
-                foco.trim(),
-                '',
-                '## Caminhos declarados como tocados',
-                '',
-                lista,
-                '',
-                '## Veredito — síntese dos parciais',
-                '',
-                ...linhasVeredito
-              ].join('\n')
-              const gravado = atividades.registrarReview('final', undefined, corpoReview)
-              revisorDeFundo.marcarFinalConcluido()
-              opts.emitir({ event: 'review-fundo', estado: 'sintese' })
-              // G.25 §14, rodada 4h (item a): o juiz lê a contagem daqui, não
-              // mais do `resumo` truncado do `ferramenta-resultado`
-              // (`contarMarcadoresDeNivel`, mais acima, é a mesma conta no
-              // caminho REAL — aqui os achados já vêm AGRUPADOS por nível,
-              // então só contamos cada grupo em vez de reler o texto).
-              opts.emitir({
-                event: 'review-veredito',
-                tipo: 'final',
-                sintese: true,
-                achados: {
-                  bloqueia: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'bloqueia').length,
-                  corrige: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'corrige').length,
-                  endurece: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'endurece').length,
-                  nit: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'nit').length,
-                  nota: itensDesdeUltimoFinal.filter((ac) => ac.gravidade === 'nota').length
-                },
-                ms: Date.now() - inicioHandler
-              })
-              const notaReview = gravado.ok
-                ? `\n\n[Gravado em REVIEW.md, na pasta da atividade: ${gravado.mensagem}.]`
-                : `\n\n[NÃO consegui gravar em REVIEW.md: ${gravado.mensagem} — o veredito acima é a única cópia deste review.]`
-              const notaPolimento = gravadoNits.total
-                ? `\n\n[${gravadoNits.total} nit(s) gravado(s) em REVIEW.md, seção "Polimento" — não precisa de mais nada com eles.]`
-                : ''
-              const notaPendentesResposta = notaPendentes ? `\n\n[${notaPendentes}.]` : ''
-              const motivo = forcaRegua
-                ? 'este já é o terceiro review final (ou mais) desde que uma fase nasceu de achado de review — ' +
-                  'a régua de parada (G.27 §1) proíbe abrir sessão Opus a partir daqui, mesmo com achado de ' +
-                  'gravidade alta novo (esse vai ao Jean pela pergunta do G.23, não a mais um review)'
-                : 'toda fase desde o último review final já passou por um review PARCIAL concluído em segundo ' +
-                  'plano, sem achado de gravidade alta pendente'
+            const mudanca = mudancaDeCodigoDesdeOFinal(a)
+            if (!mudanca.codigo) {
+              atividades.validarFinalAnterior()
               return texto(
-                `Síntese dos parciais (G.25 §9, R4d): ${motivo} — não abri uma sessão nova de revisor; os ` +
-                  'achados abaixo já vêm agrupados por nível (G.27 §3).\n\n' +
-                  `${instrucao || '(nenhum achado que peça decisão sua)'}${notaReview}${notaPolimento}${notaPendentesResposta}\n\n` +
-                  // Decisão do Jean (2026-10-22/24): este trecho ainda dizia "bloqueia e corrige simples viram fase",
-                  // o contrário do que a `instrucao` acima manda — dois textos discordando é onde a Arquiteta escolhe o errado.
-                  '(Nenhum achado vira fase: bloqueia e corrige vão todos para UMA atividade nova vinculada, depois de UMA ' +
-                  'perguntar_ao_jean com o texto acima — nunca sobre nit nem endurece.)' +
+                'O review final anterior vale: só documentação mudou desde ele (ou nada mudou). Não abri revisor nem síntese — um novo final só roda quando código mudou depois do último. ' +
+                  'O que ele apontou e você já deu destino fica no registro; siga para concluir_atividade (a documentação que mudou é sua, por documentar, e o Jean a confere no gate do merge).' +
                   notaDoFluxoComAgentes(a)
+              )
+            }
+            if ((a.totalReviewsFinais ?? 0) >= LIMITE_DE_REVIEWS_FINAIS) {
+              return erro(
+                `duas rodadas de review já rodaram (o limite é ${LIMITE_DE_REVIEWS_FINAIS}): não há terceiro final, nem com revisor nem síntese. O que sobrou do último vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). ` +
+                  `O que mudou depois dele (${mudanca.motivo}) você diz no concluir_atividade, em nao_confirmado: o Jean confere no gate do merge.`
               )
             }
           }
@@ -8441,12 +8446,21 @@ ${saida.value.resultado}`
             // `ferramenta-resultado`), para o juiz não ver mais "0/0/0"
             // (§14, achado 2). Só números e o tipo — nunca texto do
             // veredito nem de conversa.
+            // G29 melhorias por agente, item 23: o evento leva as contagens por nível NOS DOIS FORMATOS — soltas (`bloqueia`, `corrige`,
+            // `endurece`, `nit`, como a tela do histórico e o placar leem) e em `achados` (o juiz e o `validar-fluxo` leem `achados.<nível>`) —
+            // mais `final` e `sintese`. Na atividade de 27/10 a tela inferia as contagens porque o evento chegava sem elas.
+            const contagemDoVeredito = contarMarcadoresDeNivel(r.resultado)
             opts.emitir({
               event: 'review-veredito',
               tipo,
+              final: tipo === 'final',
               fase: tipo === 'fase' ? fase : undefined,
               sintese: false,
-              achados: contarMarcadoresDeNivel(r.resultado),
+              bloqueia: contagemDoVeredito.bloqueia,
+              corrige: contagemDoVeredito.corrige,
+              endurece: contagemDoVeredito.endurece,
+              nit: contagemDoVeredito.nit,
+              achados: contagemDoVeredito,
               ms: Date.now() - inicioHandler
             })
             // Decisão 9 do Jean (G29): se os únicos [bloqueia]/[corrige] são de DOCUMENTAÇÃO, o fecho padrão ("uma atividade nova, depois de UMA
@@ -8481,7 +8495,7 @@ ${saida.value.resultado}`
 
       tool(
         'observar_projeto',
-        'Lê o projeto por você, por um OBSERVADOR (subagente Sonnet, só leitura) que volta só o que você precisa saber. Você diz o OBJETIVO (o que precisa saber) e manda de 1 a 10 comandos de leitura (ou o comando de TESTE do projeto, G23 §2) como ponto de partida; o observador roda a lista, segue a pista com até 10 leituras a mais e devolve a resposta com trechos LITERAIS (`arquivo:linha`) e o resultado de cada teste. O cru de tudo o que ele rodou fica em `observacoes/` na pasta da atividade. Junte numa chamada o que serve ao mesmo objetivo — cada chamada é uma sessão. Comando que altera algo é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR. Os comandos não se encadeiam (`;`, `&&`, `|`, `bash -c`): mande separados na lista.',
+        'Lê o projeto por você, por um OBSERVADOR (subagente Sonnet, só leitura) que volta só o que você precisa saber. Você diz o OBJETIVO (o que precisa saber) e manda de 1 a 10 comandos de leitura (ou o comando de TESTE do projeto, G23 §2) como ponto de partida; o observador roda a lista, segue a pista com até 10 leituras a mais e devolve a resposta com trechos LITERAIS (`arquivo:linha`) e o resultado de cada teste. O cru de tudo o que ele rodou fica em `observacoes/` na pasta da atividade. Junte numa chamada o que serve ao mesmo objetivo — cada chamada é uma sessão. Comando que altera algo é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR. Os comandos não se encadeiam (`;`, `&&`, `|`, `bash -c`): mande separados na lista.' + ACRESCIMO_OBSERVAR_PROJETO_DA_PO,
         {
           objetivo: z
             .string()
@@ -8510,6 +8524,15 @@ ${saida.value.resultado}`
           const pastaAlvo = repo?.pasta ?? opts.projeto.pasta
           if (!comandos.length || comandos.length > COMANDOS_POR_OBSERVACAO) {
             return erro(`Recusado: mande de 1 a ${COMANDOS_POR_OBSERVACAO} comandos por chamada (vieram ${comandos.length}). O que serve a outro objetivo vai em outra chamada.`)
+          }
+          // G.29 melhorias por agente, bloco 4 (item 16): a PO olha o produto, não o código. A recusa vem ANTES da contagem de observações sem
+          // atividade (recusa barata não gasta a conta) e antes de abrir o observador; o envelope `observador-po` segura as leituras de pista.
+          const daPO = papelDaPerna().papel === 'po'
+          if (daPO) {
+            const leCodigo = primeiroComandoQueLeCodigo(comandos, pastaAlvo)
+            if (leCodigo) {
+              return erro(`Recusado: ${leCodigo}. Nada da lista rodou. O que só o código responde vai para a seção "Perguntas para a Arquiteta" da SPEC (registrar_atividade, secao "SPEC — Perguntas para a Arquiteta"); para saber como o produto se comporta hoje, use ver_tela (a tela atual) e chamar_api (GET/HEAD).`)
+            }
           }
           if (atividades.obterAtiva()) observacoesSemAtividade = 0
           else if (++observacoesSemAtividade > LIMITE_OBSERVACOES_SEM_ATIVIDADE) {
@@ -8540,7 +8563,7 @@ ${saida.value.resultado}`
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}) } })
           let r: Awaited<ReturnType<ObservadorFn>>
           try {
-            r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: extrasDoAmbiente })
+            r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: daPO ? [] : extrasDoAmbiente, ...(daPO ? { daPO: true } : {}) })
           } catch (err) {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: String(err).slice(0, 400), erro: true })
             return erro(`O observador não respondeu: ${String(err)}. Tente de novo; se repetir, relate ao Jean.`)
@@ -9232,6 +9255,40 @@ ${saida.value.resultado}`
         }
       ),
 
+      // G.29 melhorias por agente, bloco 4 (item 16) e bloco 5 (item 20). `ver_tela` serve à PO (discovery pela experiência) e à QA
+      // (explorar sem roteiro); `dados_de_teste` é só da QA. A lista que cada papel enxerga é da ponte (`FERRAMENTAS_POR_PAPEL`).
+      tool(
+        'ver_tela',
+        DESCRICAO_VER_TELA,
+        ESQUEMA_VER_TELA,
+        async (args) => {
+          const ativa = atividades.obterAtiva()
+          return resposta(
+            await verTela(agentes, args, {
+              navegadorMjs: join(opts.base, 'navegador.mjs'),
+              hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [],
+              aoTerminar: (t) => opts.emitir({ event: 'tela', ator: atorDaSessao(), ...resumoDoEventoDeTela(t) })
+            })
+          )
+        }
+      ),
+
+      tool(
+        'dados_de_teste',
+        DESCRICAO_DADOS_DE_TESTE,
+        ESQUEMA_DADOS_DE_TESTE,
+        async (args) =>
+          resposta(
+            await dadosDeTeste(agentes, args, {
+              // Import não-literal de propósito, como em `executar_no_ambiente`: `ambiente.mjs` mora em `ponte/` e não é gerado do TS.
+              carregarAmbiente: async () => await import(CAMINHO_AMBIENTE_MJS),
+              perguntar: (cartao) => opts.perguntar(cartao as Parameters<typeof opts.perguntar>[0]),
+              rotuloDoBotao: ROTULO_EXECUTAR_NO_AMBIENTE,
+              aoRodar: (ambiente, comando, ok) => registrarEscritaNoIndice(opts, atividades, ambiente, 'escrita', comando, ok)
+            })
+          )
+      ),
+
       tool(
         'registrar_pendencias',
         DESCRICAO_REGISTRAR_PENDENCIAS,
@@ -9461,7 +9518,7 @@ ${saida.value.resultado}`
               `O review final deixou ${abertos} achado(s) [bloqueia]/[corrige] que ainda não foram para uma atividade nova. Antes de concluir: ` +
                 textoDaPerguntaDosAchados(atividades.profundidadeDaCadeia()) +
                 // 26/10: a lista numerada é o que `achados_resolvidos` aponta; sem ela a Arquiteta abria sub-atividade vazia.
-                `\n\nEm aberto:\n${atividades.achadosDoFinalEmAberto().map((x, i) => `${i + 1}. ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 160)}`).join('\n')}\n\n` +
+                `\n\nEm aberto (aponte por número, por arquivo:linha do "onde" ou por um trecho do texto):\n${listaDosAchadosAbertos(atividades.achadosDoFinalEmAberto())}\n\n` +
                 'Se algum JÁ foi resolvido nesta atividade (comentário corrigido por fase so_comentario, documentação feita por documentar DEPOIS do review, ou um "não foi medido" que você mediu e registrou em provas/), NÃO abra sub-atividade: chame concluir_atividade de novo com achados_resolvidos [{achado: <número>, tipo, como}]. Achado de código segue para a atividade nova.'
             )
           }

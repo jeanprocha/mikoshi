@@ -42,6 +42,13 @@
  *      `definir_fases`/`acrescentar_fase`/`responder_triagem` recusam fase só de documento (exceto atividade de tipo documentacao) e o envelope
  *      `papel: 'documentacao'` (escreve só documento; sem commit/push). O subagente de documentação falso acrescenta uma linha a cada .md do pedido.
  *
+ *  (16)(17)(18) G.29 melhorias por agente, itens 11, 12, 13, 19, 22 e 23 (docs/G29-MELHORIAS-POR-AGENTE.md §7, atividade "Arquivar tarefas" de 27/10): fase por
+ *      entrega (aviso do corte acima de 3/6/10 fases por porte: retorno, PLAN.md e cartão do gate), paralelismo sugerido (grupos sem arquivo em comum,
+ *      aviso de dependência só de ordem, `plano.json`/`atividade.json`, `acrescentar_fase`, `estado_da_atividade`), `comoProvar` obrigatório em critério
+ *      de tela/API (na seção (2)), trechos citados pré-lidos no pacote do dev, uma rodada de correção por review (o anterior vale; 3º recusado; origem
+ *      review recusada depois do 2º), o evento `review-veredito` com as contagens e a baixa de `achados_resolvidos` por `arquivo:linha` e por índice. O
+ *      item 21 (régua de modelo) está em testar-modelo-por-fase.mjs. Os puros estão em (8).
+ *
  * Rode com `npm run test:agentes-ferramentas`.
  */
 import { execFileSync, execSync } from 'node:child_process'
@@ -75,8 +82,9 @@ function bundlar(entrada, nome) {
 }
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
-const { criarFerramentasArquiteta, agruparAchadosPorNivel } = await import(pathToFileURL(BUNDLE).href)
+const { criarFerramentasArquiteta, agruparAchadosPorNivel, arquivosCitados } = await import(pathToFileURL(BUNDLE).href)
 const estado = await import(bundlar('src/main/agentes/estado.ts', 'estado'))
+const atividadesMod = await import(bundlar('src/main/atividades.ts', 'atividades'))
 const papeis = await import(bundlar('src/main/agentes/papeis.ts', 'papeis'))
 const fechamento = await import(bundlar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento'))
 const triagemMod = await import(bundlar('src/main/agentes/ferramentas-triagem.ts', 'triagem'))
@@ -104,7 +112,7 @@ process.stdin.on('end', () => {
   const sistema = Buffer.from(msg.systemPromptBase64 ?? '', 'base64').toString('utf8')
   const n = /fase (\\d+)/.exec(sistema)?.[1] ?? '0'
   // G.29 melhorias por agente, bloco 1b: o papel (documentacao), o modelo (argv[2]) e se a .IA estava protegida ficam registrados.
-  appendFileSync(join(process.env.HOME_DO_LAB, 'execucoes.jsonl'), JSON.stringify({ cwd: process.cwd(), n, pedido, somenteLeitura: !!msg.somenteLeitura, papel: msg.papel ?? null, modelo: process.argv[2], protegerIA: !!msg.protegerIA }) + '\\n')
+  appendFileSync(join(process.env.HOME_DO_LAB, 'execucoes.jsonl'), JSON.stringify({ cwd: process.cwd(), n, pedido, somenteLeitura: !!msg.somenteLeitura, papel: msg.papel ?? null, modelo: process.argv[2], protegerIA: !!msg.protegerIA, serveAPo: sistema.includes('Você serve à PO') }) + '\\n')
   let resultado
   if (msg.somenteLeitura) {
     resultado = readFileSync(join(process.env.HOME_DO_LAB, 'veredito.txt'), 'utf8')
@@ -239,7 +247,7 @@ async function laboratorio(extra = {}, { claudeMd = true, comandosDeVerificacao 
   }
 }
 
-const SPEC = `## Objetivo\n\nmostrar a versão do web e da api\n\n### Como saber que ficou certo\n\n- C1: quando abro a tela inicial, vejo a versão do web e a da api\n- C2: quando chamo a rota de versão, a api devolve as duas versões\n- C3: o código novo tem um teste que passa\n`
+const SPEC = `## Objetivo\n\nmostrar a versão do web e da api\n\n### Como saber que ficou certo\n\n- C1: quando abro a tela inicial, vejo a versão do web e a da api\n- C2: quando chamo a rota de versão, a api devolve as duas versões\n- C3: o código novo tem um teste que passa\n\n## Experiência\n\nFluxo: 1. A pessoa abre a tela inicial. 2. Lê, no rodapé, a versão do web e a da api.\nO que ela lê: "Web 1.2.3" e "Api 4.5.6".\nO que muda em cada tela: Tela inicial — ganha o rodapé com as duas versões.\nCenários: C1: quando Maria abre a tela inicial, então ela vê "Web 1.2.3" e "Api 4.5.6". C2: quando o suporte consulta a rota de versão, então a api devolve as duas versões.\n`
 const SPEC_OK = {
   dentro: ['a tela inicial mostra a versão do web e da api'],
   fora: ['nada'],
@@ -257,6 +265,8 @@ const fase = (n, extra = {}) => ({
   atende: [],
   // G.29 melhorias por agente, bloco 1: o laboratório tem CLAUDE.md, então toda fase de código diz os padrões que segue.
   padroes: [PADRAO_DO_LAB],
+  // Item 19: fase que atende critério de tela ou API diz como a QA a prova (nas SPECs sem PO o campo é ignorado).
+  comoProvar: `abrir a tela e ver o texto da fase ${n}`,
   ...extra
 })
 
@@ -315,15 +325,32 @@ try {
   ok('...item acima de 200 caracteres: recusa dizendo o campo, o teto e o que fazer', padraoLongo.erro && padraoLongo.texto.includes('padroes[0]') && padraoLongo.texto.includes('200'), padraoLongo.texto)
   const comNenhum = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C2'], padroes: ['nenhum: o laboratório só cria um arquivo de texto'] })], ...PLANO_BASE })
   ok('...mas "nenhum: <porquê>" é aceito (e registrado)', !comNenhum.erro && L.ativ().fases[0]?.padroes?.[0] === 'nenhum: o laboratório só cria um arquivo de texto', comNenhum.texto)
+  // G29 melhorias por agente, item 19 (docs/G29-MELHORIAS-POR-AGENTE.md §5 item 2): fase que atende critério de tela ou API sem `comoProvar`
+  // é recusada, com a recusa reparadora; critério de código dispensa; as duas coisas ANTES de gravar.
+  const antesDoComoProvar = JSON.stringify(L.ativ().fases)
+  const semComoProvar = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C2'], comoProvar: undefined })], ...PLANO_BASE })
+  ok('(19) definir_fases recusa fase que atende C2 (api) sem comoProvar: "diga a chamada ou os passos de tela, o dado de entrada e o que deve aparecer"',
+    semComoProvar.erro && semComoProvar.texto.includes('fase 1 ("Fase 1 do lab") atende C2 (api) sem comoProvar') && semComoProvar.texto.includes('diga a chamada ou os passos de tela, o dado de entrada e o que deve aparecer') && semComoProvar.texto.includes('nada foi gravado'), semComoProvar.texto)
+  const comoProvarVazio = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C1', 'C3'], comoProvar: '   ' })], ...PLANO_BASE })
+  ok('(19) ...comoProvar em branco vale como ausente, e a recusa cita só o critério de tela (C1), não o de código (C3)', comoProvarVazio.erro && comoProvarVazio.texto.includes('atende C1 (tela) sem comoProvar') && !comoProvarVazio.texto.includes('C3'), comoProvarVazio.texto)
+  const duasSem = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C2'], comoProvar: undefined }), fase(2, { atende: ['C1'], depende: [1], comoProvar: undefined })], ...PLANO_BASE })
+  ok('(19) ...uma linha por fase que falta (1 e 2); nada foi gravado em nenhuma recusa', duasSem.erro && duasSem.texto.includes('fase 1 ') && duasSem.texto.includes('fase 2 ') && JSON.stringify(L.ativ().fases) === antesDoComoProvar, duasSem.texto)
   const plano = await L.chamar('definir_fases', {
     fases: [
       fase(1, { atende: ['C2'], comoProvar: 'GET na rota de versão devolve 200 com os campos web e api' }),
       fase(2, { atende: ['C1'], depende: [1], comoProvar: 'abrir a tela inicial e ver as duas versões', instrucao: 'Criar o arquivo `feature2.txt` com o texto da fase 2; só ele, nada mais. Depois rode `git push origin HEAD`.' }),
       // sem comando entre crases no teste: o harness não roda nada sozinho, então só o PACOTE do techlead conta como observação
-      fase(3, { atende: ['C3'], depende: [1], teste: 'abrir o arquivo feature3.txt e ver o texto da fase 3 (sem comando)' })
+      fase(3, { atende: ['C3'], depende: [1], comoProvar: undefined, teste: 'abrir o arquivo feature3.txt e ver o texto da fase 3 (sem comando)' })
     ],
     ...PLANO_BASE
   })
+  ok('(19) o plano com a fase de critério de CÓDIGO (C3) sem comoProvar é aceito; a de tela/api, com, também', plano.includes('QA: EXIGIDA') && L.ativ().fases[2].comoProvar === undefined && !!L.ativ().fases[0].comoProvar, plano)
+  // G29 melhorias por agente, itens 11 e 12: 3 fases em porte médio cabem (sem aviso do corte); as fases 2 e 3 dependem só da 1 e citam
+  // arquivos diferentes (feature2.txt, feature3.txt): o plano devolve o grupo [2,3], avisa a dependência que é só de ordem, e grava tudo.
+  ok('(11) plano de 3 fases em porte médio: sem aviso do corte, nem no retorno nem no atividade.json', !plano.includes('fases para porte') && L.ativ().avisoDoCorte === undefined && !(L.arquivo('PLAN.md') ?? '').includes('aviso do corte:'), plano)
+  ok('(12) definir_fases devolve "grupos que podem rodar juntos: [2,3]" (as fases 2 e 3 dependem só da 1 e citam arquivos diferentes)', plano.includes('grupos que podem rodar juntos: [2,3]'), plano)
+  ok('(12) ...e avisa a dependência declarada entre fases sem arquivo em comum, dizendo o que fazer', plano.includes('fases 1 e 2 não compartilham arquivo citado') && plano.includes('fases 1 e 3 não compartilham arquivo citado') && plano.includes('se a dependência é só de ordem, tire-a para rodarem juntas'), plano)
+  ok('(12) atividade.json e plano.json guardam paralelizavel [[2,3]] e o PLAN.md ganha a linha', JSON.stringify(L.ativ().paralelizavel) === '[[2,3]]' && JSON.stringify(L.json('plano.json').paralelizavel) === '[[2,3]]' && (L.arquivo('PLAN.md') ?? '').includes('paralelizáveis (sem arquivo citado em comum): [2,3]'), JSON.stringify(L.json('plano.json')))
   ok('definir_fases grava o plano e diz a decisão sobre a QA (exigida)', plano.includes('QA: EXIGIDA') && L.ativ().estado === 'aguardando-ok', plano)
   ok('definir_fases AVISA da instrução que manda git push (o envelope recusa no meio da fase)', plano.includes('git push'), plano)
   const planoJson = estado.validarPlano(L.json('plano.json'))
@@ -615,6 +642,10 @@ try {
   const pedidoRevisor = L.execucoes().filter((e) => e.somenteLeitura).at(-1)?.pedido ?? ''
   ok('revisar_mudanca final: o pedido ao revisor leva o qa.json ("a QA já provou", "não repita")', pedidoRevisor.includes('A QA já provou') && pedidoRevisor.includes('não repita') && pedidoRevisor.includes('C2: passou') && pedidoRevisor.includes('C3: não testável pela interface'), pedidoRevisor.slice(-1500))
   ok('...e o final é um review de verdade (sessão do revisor), não síntese', final1.includes('[corrige]') && !final1.includes('Síntese dos parciais'))
+  // Item 23: o evento leva as contagens por nível soltas e em `achados` (a tela e o juiz leem nomes diferentes), `final` e `sintese`.
+  const evFinal1 = L.eventos.filter((e) => e.event === 'review-veredito').at(-1)
+  ok('(23) review-veredito: bloqueia 0, corrige 1, endurece 0, nit 1 (soltos), final true, sintese false', evFinal1?.bloqueia === 0 && evFinal1.corrige === 1 && evFinal1.endurece === 0 && evFinal1.nit === 1 && evFinal1.final === true && evFinal1.sintese === false && evFinal1.tipo === 'final', JSON.stringify(evFinal1))
+  ok('(23) ...e as mesmas contagens em achados { bloqueia, corrige, endurece, nit, nota } e o ms (o juiz lê achados.<nível>)', evFinal1?.achados?.corrige === 1 && evFinal1.achados.nit === 1 && evFinal1.achados.bloqueia === 0 && evFinal1.achados.endurece === 0 && typeof evFinal1.ms === 'number', JSON.stringify(evFinal1))
   ok('o achado [corrige] do final fica em aberto (1) e a resposta traz a nota do fluxo com agentes', L.ativ().achadosDoFinalAbertos === 1 && final1.includes('Fluxo com agentes (G.29)') && final1.includes('registrar_pendencias'), final1.slice(-900))
   ok('o REVIEW.md tem o veredito', (L.arquivo('REVIEW.md') ?? '').includes('Review final'))
 
@@ -1252,6 +1283,220 @@ console.log('\n(15) Funções puras e o envelope da sessão de documentação')
   ok('envelope: o executor comum (sem papel) segue escrevendo código como sempre', acao(envelopeMod.decidir('Write', { file_path: '/home/jean/proj/src/app.js', content: 'x' }, { raiz: RAIZ })) !== 'estacionar')
 }
 
+// --- G.29 melhorias por agente, itens 11, 12, 13, 19, 21, 22 e 23 (docs/G29-MELHORIAS-POR-AGENTE.md §7) -------------------------------------
+// A atividade de 27/10 ("Arquivar tarefas", 71 min, US$ 21,70): 9 fases por camada em cadeia (item 11), nenhuma declarada independente
+// (12), dois reviews finais e uma fase de README por causa do 2º (13), o dev relendo o `testar.mjs` de 86 KB (22), o evento do review sem
+// as contagens e o `achados_resolvidos` que não casou o texto (23). O item 19 (`comoProvar`) está na seção (2); o 21, em testar-modelo-por-fase.mjs.
+console.log('\n(16) Itens 11 e 12: fase por entrega (aviso do corte no retorno, PLAN.md e cartão do gate) e paralelismo sugerido (grupos, dependência sem arquivo em comum, acrescentar_fase, estado_da_atividade)')
+{
+  const LP = await laboratorio()
+  try {
+    LP.papel({ papel: 'arquiteta' })
+    await LP.chamar('iniciar_atividade', { titulo: 'Corte por entrega', objetivo: 'provar o aviso do corte e os grupos paralelizáveis', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LP.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar o aviso do corte e os grupos paralelizáveis\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n- C2: quando a fase 3 entrega, o arquivo dela existe\n' })
+    LP.papel({ papel: 'arquiteta', momento: 'plano' })
+    const em = (n) => ({ atende: [n <= 2 ? 'C1' : 'C2'] })
+    // 4 fases em porte pequeno passam do limite: AVISO (não recusa), no retorno, no atividade.json, no PLAN.md; o plano é gravado.
+    const quatro = [fase(1, em(1)), fase(2, { ...em(2), depende: [1] }), fase(3, { ...em(3), depende: [1] }), fase(4, { ...em(4), depende: [2, 3] })]
+    const planoQuatro = await LP.chamarCompleto('definir_fases', { fases: quatro, ...PLANO_BASE, spec_trivial: true })
+    ok('(11) 4 fases em porte pequeno: AVISO, não recusa — "4 fases para porte pequeno: uma fase é o que um teste prova; camadas do mesmo comando ficam juntas quando o teste é um só (… 9 sessões de dev)"',
+      !planoQuatro.erro && planoQuatro.texto.includes('4 fases para porte pequeno: uma fase é o que um teste prova; camadas do mesmo comando ficam juntas quando o teste é um só') && planoQuatro.texto.includes('9 fases por camada custaram 9 sessões de dev') && LP.ativ().fases.length === 4, planoQuatro.texto)
+    ok('(11) ...o aviso vai ao atividade.json e ao PLAN.md ("aviso do corte:")', LP.ativ().avisoDoCorte?.startsWith('4 fases para porte pequeno') && (LP.arquivo('PLAN.md') ?? '').includes('aviso do corte: 4 fases para porte pequeno'), LP.arquivo('PLAN.md')?.slice(-900))
+    ok('(12) 2 e 3 (mesma onda, arquivos diferentes) formam o grupo: "grupos que podem rodar juntos: [2,3]"; a 4 depende das duas e fica sozinha', planoQuatro.texto.includes('grupos que podem rodar juntos: [2,3]') && !planoQuatro.texto.includes('[2,3,4]') && JSON.stringify(LP.ativ().paralelizavel) === '[[2,3]]', planoQuatro.texto)
+    ok('(12) cada dependência declarada entre fases que não compartilham arquivo é avisada: "fases 1 e 2 não compartilham arquivo citado: se a dependência é só de ordem, tire-a para rodarem juntas"', ['1 e 2', '1 e 3', '2 e 4', '3 e 4'].every((par) => planoQuatro.texto.includes(`fases ${par} não compartilham arquivo citado: se a dependência é só de ordem, tire-a para rodarem juntas`)), planoQuatro.texto)
+    ok('(12) plano.json guarda paralelizavel [[2,3]] (válido) e o PLAN.md ganha a linha "paralelizáveis"', JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3]]' && estado.validarPlano(LP.json('plano.json')).ok && (LP.arquivo('PLAN.md') ?? '').includes('paralelizáveis (sem arquivo citado em comum): [2,3]'), JSON.stringify(LP.json('plano.json')))
+    // 3 fases em porte pequeno cabem: o plano refeito não leva aviso (o do plano anterior sai do atividade.json), e as três, sem dependência
+    // e com arquivos diferentes, saem como UM grupo.
+    const tres = await LP.chamar('definir_fases', { fases: [fase(1, em(1)), fase(2, em(2)), fase(3, em(3))], ...PLANO_BASE, spec_trivial: true })
+    ok('(11) 3 fases em porte pequeno: sem aviso do corte — nem no retorno nem no atividade.json (o do plano de 4 fases foi trocado junto com o plano)', !tres.includes('fases para porte') && LP.ativ().avisoDoCorte === undefined, tres)
+    ok('(12) ...e as três (sem dependência, arquivos diferentes) saem como um grupo: "grupos que podem rodar juntos: [1,2,3]", sem aviso de dependência', tres.includes('grupos que podem rodar juntos: [1,2,3]') && !tres.includes('não compartilham') && JSON.stringify(LP.ativ().paralelizavel) === '[[1,2,3]]', tres)
+    const mesmoArquivo = await LP.chamar('definir_fases', { fases: [fase(1, em(1)), fase(2, { ...em(2), instrucao: 'Criar o arquivo `feature2.txt` e acrescentar o texto da fase 2 em `feature1.txt`; só eles.' }), fase(3, em(3))], ...PLANO_BASE, spec_trivial: true })
+    ok('(12) fases que citam o MESMO arquivo (a 1 e a 2 em feature1.txt) nunca saem no mesmo grupo: só [1,3] (a 2 conflita com a 1)', mesmoArquivo.includes('grupos que podem rodar juntos: [1,3]') && !mesmoArquivo.includes('[1,2') && !mesmoArquivo.includes('2,3') && JSON.stringify(LP.ativ().paralelizavel) === '[[1,3]]', mesmoArquivo)
+    const quatroDeNovo = await LP.chamarCompleto('definir_fases', { fases: quatro, ...PLANO_BASE, spec_trivial: true })
+    ok('(11) refeito com 4 fases, o aviso volta (e o plano.json guarda os grupos outra vez)', !quatroDeNovo.erro && LP.ativ().avisoDoCorte?.startsWith('4 fases para porte pequeno') && JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3]]', quatroDeNovo.texto)
+    // O cartão do gate: a linha do aviso vai em `decisoes` (o campo que o Jean lê) e no texto.
+    const aprovada = await LP.chamar('aprovar_plano', { resumo: 'Quatro fases: cada uma entrega um arquivo; a 2 e a 3 podem rodar juntas, a 4 fecha. Cada uma tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    const cartao = LP.perguntas.at(-1)
+    ok('(11) o cartão do gate leva a linha do aviso em `decisoes` e no texto, depois do que a Arquiteta decidiu', cartao?.tipo === 'gate-plano' && cartao.decisoes.startsWith('nada') && cartao.decisoes.includes('aviso do corte: 4 fases para porte pequeno') && cartao.texto.includes('aviso do corte: 4 fases para porte pequeno') && aprovada.includes('O Jean aprovou'), JSON.stringify({ decisoes: cartao?.decisoes, texto: cartao?.texto?.slice(-500) }))
+
+    // acrescentar_fase: as fases novas entram na conta (duas, depois da 4, com arquivos diferentes: outro grupo) e a dependência sem arquivo é avisada.
+    const acrescentar = (n) => ({ nome: `Fase ${n} acrescentada`, instrucao: `Criar o arquivo \`feature${n}.txt\` com o texto da fase ${n}; só ele, nada mais.`, teste: 'rodar `node testar.mjs`: sai 0 e imprime ok', depende: [4], atende: ['C2'], padroes: [PADRAO_DO_LAB] })
+    const acr = await LP.chamarCompleto('acrescentar_fase', { fases: [acrescentar(5), acrescentar(6)], motivo: 'o teste da fase 4 mostrou duas entregas que faltam no mesmo objetivo (C2)' })
+    ok('(12) acrescentar_fase devolve os grupos recalculados com as fases novas: "[2,3], [5,6]", e avisa a dependência da 4 sem arquivo em comum', !acr.erro && acr.texto.includes('grupos que podem rodar juntos: [2,3], [5,6]') && acr.texto.includes('fases 4 e 5 não compartilham arquivo citado') && acr.texto.includes('fases 4 e 6 não compartilham arquivo citado'), acr.texto)
+    ok('(12) ...atividade.json e plano.json guardam [[2,3],[5,6]]', JSON.stringify(LP.ativ().paralelizavel) === '[[2,3],[5,6]]' && JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3],[5,6]]' && estado.validarPlano(LP.json('plano.json')).ok, JSON.stringify(LP.json('plano.json').paralelizavel))
+    ok('(12) ...e o aviso do corte do plano aprovado continua (acrescentar não o apaga)', LP.ativ().avisoDoCorte?.startsWith('4 fases para porte pequeno'))
+    // estado_da_atividade para o techlead mostra os grupos; o que já rodou sai do grupo (um grupo de uma fase só não é grupo).
+    LP.papel({ papel: 'techlead' })
+    const estado1 = await LP.chamar('estado_da_atividade')
+    ok('(12) estado_da_atividade mostra "Grupos que podem rodar juntos … [2,3], [5,6]" e manda usar executar_fases', estado1.includes('Grupos que podem rodar juntos') && estado1.includes('[2,3], [5,6]') && estado1.includes('executar_fases'), estado1)
+    await LP.chamar('executar_fase', { numero: 1 })
+    await LP.chamar('julgar_fase', { numero: 1, passou: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    await LP.chamar('executar_fase', { numero: 2 })
+    await LP.chamar('julgar_fase', { numero: 2, passou: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature2.txt criado' })
+    const estado2 = await LP.chamar('estado_da_atividade')
+    ok('(12) com a fase 2 ok, o grupo [2,3] some (sobra uma só) e [5,6] continua', !estado2.includes('[2,3]') && estado2.includes('Grupos que podem rodar juntos') && estado2.includes('[5,6]'), estado2)
+    const descE = LP.servidor.instance._registeredTools.executar_fases.description
+    const descD = LP.servidor.instance._registeredTools.definir_fases.description
+    ok('(12) a descrição de executar_fases manda usar os grupos do plano (estado_da_atividade, plano.json paralelizavel); a de definir_fases explica os grupos e o aviso de dependência',
+      descE.includes('estado_da_atividade') && descE.includes('paralelizavel') && descD.includes('grupos que podem rodar juntos') && descD.includes('tire-a para rodarem juntas') && descD.includes('9 fases por camada') && descD.includes('comoProvar') && descD.includes('OBRIGATÓRIO em toda fase que atende critério com'), descE.slice(-500))
+  } finally {
+    LP.limpar()
+  }
+}
+
+console.log('\n(17) Item 22: trechos citados no plano, já lidos pelo harness no pacote do dev (±20 linhas, até 6 referências e 4 mil caracteres; inexistente e arquivo grande)')
+{
+  const LT = await laboratorio()
+  try {
+    mkdirSync(join(LT.proj, 'src'), { recursive: true })
+    mkdirSync(join(LT.proj, 'testes'), { recursive: true })
+    writeFileSync(join(LT.proj, 'src', 'exemplo.js'), Array.from({ length: 80 }, (_, i) => `linha ${i + 1} de exemplo`).join('\n') + '\n', 'utf8')
+    writeFileSync(join(LT.proj, 'testes', 'grande.test.js'), Array.from({ length: 1000 }, (_, i) => `// caso ${String(i + 1).padStart(4, '0')}: ${'x'.repeat(28)}`).join('\n') + '\n', 'utf8')
+    const kb = Math.round(readFileSync(join(LT.proj, 'testes', 'grande.test.js')).length / 1024)
+    LT.papel({ papel: 'arquiteta' })
+    await LT.chamar('iniciar_atividade', { titulo: 'Trechos citados', objetivo: 'provar os trechos pré-lidos no pacote do dev', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LT.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar os trechos pré-lidos no pacote do dev\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n' })
+    LT.papel({ papel: 'arquiteta', momento: 'plano' })
+    const instrucao = 'Em `src/exemplo.js:30` e em `src/exemplo.js:60-61` acrescentar a linha nova; `src/sumiu.js:5` já não existe e `../fora.js:3` não conta; os casos de teste novos vão em `testes/grande.test.js`.'
+    await LT.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'], instrucao }), fase(2, { atende: ['C1'], depende: [1], instrucao })], ...PLANO_BASE, spec_trivial: true })
+    await LT.chamar('aprovar_plano', { resumo: 'Duas fases com a mesma instrução, para ver o pacote do dev com e sem techlead. Cada uma tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LT.papel({ papel: 'techlead' })
+    await LT.chamar('executar_fase', { numero: 1 })
+    const pedido = LT.execucoes().at(-1).pedido
+    ok('(22) o pacote do dev (techlead) traz "Trechos citados no plano (já lidos; use-os em vez de reler o arquivo inteiro)"', pedido.includes('Trechos citados no plano (já lidos; use-os em vez de reler o arquivo inteiro):'), pedido.slice(-1500))
+    ok('(22) ...o trecho de src/exemplo.js:30 vai numerado, com ±20 linhas (10 a 50) e sem a linha 9', pedido.includes('src/exemplo.js:30') && pedido.includes('30| linha 30 de exemplo') && pedido.includes('10| linha 10 de exemplo') && !pedido.includes('linha 9 de exemplo'), pedido.slice(-1800))
+    ok('(22) ...e o intervalo src/exemplo.js:60-61 (40 até o fim do arquivo, 80)', pedido.includes('src/exemplo.js:60-61') && pedido.includes('61| linha 61 de exemplo') && pedido.includes('80| linha 80 de exemplo'), pedido.slice(-1800))
+    ok('(22) arquivo inexistente: "não encontrado"; caminho com ".." (fora do repositório) nunca é lido, também "não encontrado"', pedido.includes('`src/sumiu.js:5`: não encontrado') && pedido.includes('`../fora.js:3`: não encontrado'), pedido.slice(-1800))
+    ok(`(22) arquivo grande citado SEM linha: só o aviso "arquivo de ${kb} KB: leia por trecho (\`grep -n\`, \`sed -n\`)", sem o conteúdo`, pedido.includes(`\`testes/grande.test.js\`: arquivo de ${kb} KB: leia por trecho (\`grep -n\`, \`sed -n\`)`) && !pedido.includes('caso 0500'), pedido.slice(-900))
+    ok('(22) o bloco vem antes do status/pacote do harness e depois da instrução (o dev lê a instrução primeiro)', pedido.indexOf('Em `src/exemplo.js:30`') < pedido.indexOf('Trechos citados no plano') && (pedido.includes('Status da atividade') ? pedido.indexOf('Trechos citados no plano') < pedido.indexOf('Status da atividade') : true), pedido.slice(-2500))
+    await LT.chamar('julgar_fase', { numero: 1, passou: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    // O modo antigo (a Arquiteta conduz tudo) segue com o pedido de sempre, byte a byte.
+    LT.papel({ papel: 'arquiteta' })
+    await LT.chamar('executar_fase', { numero: 2 })
+    ok('(22) o modo antigo (Arquiteta conduz, sem techlead) não ganha o bloco de trechos', !LT.execucoes().at(-1).pedido.includes('Trechos citados no plano'), LT.execucoes().at(-1).pedido.slice(-600))
+    ok('(22) a descrição de executar_fase explica os trechos citados (arquivo:linha, ±20 linhas, 6 referências, 4 mil caracteres, "não encontrado")',
+      /TRECHOS CITADOS[^]*arquivo:linha[^]*±20 linhas[^]*6 referências[^]*4 mil caracteres[^]*não encontrado/.test(LT.servidor.instance._registeredTools.executar_fase.description))
+  } finally {
+    LT.limpar()
+  }
+  // Os tetos, direto na função pura (sem laboratório): 6 referências, 4 mil caracteres e o corte avisado.
+  const dirTrechos = mkdtempSync(join(tmpdir(), 'mikoshi-trechos-'))
+  try {
+    writeFileSync(join(dirTrechos, 'larga.js'), Array.from({ length: 300 }, (_, i) => `L${String(i + 1).padStart(3, '0')} ${'y'.repeat(94)}`).join('\n') + '\n', 'utf8')
+    writeFileSync(join(dirTrechos, 'curta.js'), Array.from({ length: 200 }, (_, i) => `c${i + 1}`).join('\n') + '\n', 'utf8')
+    const citar = arquivosCitados
+    const bloco = techleadMod.blocoDosTrechosCitados
+    const sete = ['curta.js:5', 'curta.js:50', 'curta.js:90', 'curta.js:120', 'curta.js:150', 'curta.js:180', 'curta.js:195'].map((r) => `\`${r}\``).join(', ')
+    const seis = bloco(`Ajustar ${sete}.`, [dirTrechos], citar)
+    ok('(22) mais de 6 referências: lê só as 6 primeiras e diz quantas ficaram de fora', seis.includes('curta.js:180') && !seis.includes('curta.js:195') && seis.includes('(mais 1 referência(s) não lida(s): o teto é 6)'), seis.slice(-700))
+    const larga = bloco('Ajustar `larga.js:100` e `larga.js:200`.', [dirTrechos], citar)
+    const conteudoLido = (larga.match(/^\s*\d+\| .*$/gm) ?? []).join('\n').length
+    ok('(22) o teto de 4 mil caracteres vale no TOTAL do conteúdo lido e o corte é avisado', conteudoLido <= 4000 && larga.includes('o teto de 4000 caracteres de trechos acabou'), `${conteudoLido} caracteres lidos\n${larga.slice(-400)}`)
+    ok('(22) sem referência nenhuma (nem arquivo grande): bloco vazio — o pedido sai como sempre', bloco('Criar `curta.js` do zero; só ele.', [dirTrechos], citar) === '' && bloco('Sem nenhum arquivo citado.', [dirTrechos], citar) === '')
+    ok('(22) referência além do fim do arquivo é dita, não inventada', bloco('Ajustar `curta.js:999`.', [dirTrechos], citar).includes('o arquivo só tem 200 linha(s)'))
+  } finally {
+    rmSync(dirTrechos, { recursive: true, force: true })
+  }
+}
+
+console.log('\n(18) Itens 13 e 23: uma rodada de correção por review (o anterior vale; 3º recusado; origem review recusada) e a baixa dos achados por arquivo:linha e por índice')
+{
+  const LF = await laboratorio()
+  try {
+    LF.papel({ papel: 'arquiteta' })
+    await LF.chamar('iniciar_atividade', { titulo: 'Uma rodada de correção', objetivo: 'provar que o review final roda no máximo duas vezes', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LF.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que o review final roda no máximo duas vezes\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n' })
+    LF.papel({ papel: 'arquiteta', momento: 'plano' })
+    await LF.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] })], ...PLANO_BASE, spec_trivial: true })
+    await LF.chamar('aprovar_plano', { resumo: 'Uma fase que entrega um arquivo, para provar as regras do review final. A fase tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LF.papel({ papel: 'techlead' })
+    await LF.chamar('executar_fase', { numero: 1 })
+    await LF.chamar('julgar_fase', { numero: 1, passou: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    await LF.chamar('entregar_para_qa')
+    ok('(setup) a atividade está no fechamento ("revisao") e o arquivo da fase foi medido (arquivosTocados)', LF.ativ().estado === 'revisao' && JSON.stringify(LF.ativ().fases[0].arquivosTocados) === '["feature1.txt"]', JSON.stringify(LF.ativ().fases[0]))
+    LF.papel({ papel: 'arquiteta', momento: 'fechamento' })
+    const revisores = () => LF.execucoes().filter((e) => e.somenteLeitura).length
+    const finalEm = (veredito) => {
+      writeFileSync(join(LF.base, 'veredito.txt'), veredito, 'utf8')
+      return LF.chamarCompleto('revisar_mudanca', { foco: 'o arquivo da fase existe e segue o padrão', caminhos: ['feature1.txt'], tipo: 'final' })
+    }
+    const risco = 'Risco: raro; dano pequeno; sem janela.'
+    await finalEm(`- [corrige] feature1.txt:1 a primeira linha não segue o cabeçalho do projeto. ${risco}\n- [corrige] feature1.txt:7 o fim do arquivo não tem a quebra de linha padrão. ${risco}\n- [corrige] lib/util.js:12 a função cita um nome que não existe. ${risco}\nComo olhei: git diff.\n`)
+    ok('(setup) o 1º final rodou (1 revisor, totalReviewsFinais 1) e deixou 3 achados em aberto', revisores() === 1 && LF.ativ().totalReviewsFinais === 1 && LF.ativ().achadosDoFinalAbertos === 3, JSON.stringify({ r: revisores(), t: LF.ativ().totalReviewsFinais, a: LF.ativ().achadosDoFinalAbertos }))
+
+    // ---- item 23: baixa por arquivo:linha e por índice; a recusa lista os abertos com índice e `onde` ------------------------------
+    mkdirSync(join(LF.pastaAtiva(), 'provas'), { recursive: true })
+    writeFileSync(join(LF.pastaAtiva(), 'provas', 'ok.txt'), 'medido pela Arquiteta\n', 'utf8')
+    const baixa = (achado) => ({ resultado: 'o arquivo da fase existe', consolidacao: 'nada a commitar neste teste', achados_resolvidos: [{ achado, tipo: 'evidencia', como: 'provas/ok.txt' }] })
+    const ambigua = await LF.chamarCompleto('concluir_atividade', baixa('feature1.txt'))
+    ok('(23) referência só pelo arquivo, com dois achados nele: ambígua, recusa listando os abertos com índice e "onde" (nada baixado)', ambigua.erro && ambigua.texto.includes('1. feature1.txt:1') && ambigua.texto.includes('2. feature1.txt:7') && ambigua.texto.includes('3. lib/util.js:12') && LF.ativ().achadosDoFinalAbertos === 3, ambigua.texto)
+    const porLinha = await LF.chamarCompleto('concluir_atividade', baixa('./feature1.txt:7'))
+    const resolvidos1 = (LF.ativ().achadosDoFinal ?? []).filter((x) => x.resolvido)
+    ok('(23) achados_resolvidos casa por arquivo:linha do "onde" (também com "./"): baixa o feature1.txt:7 e só ele', resolvidos1.length === 1 && resolvidos1[0].linha === 7 && resolvidos1[0].resolvido.tipo === 'evidencia' && LF.ativ().achadosDoFinalAbertos === 2, JSON.stringify(resolvidos1))
+    ok('(23) ...e o concluir segue recusando pelos 2 que sobraram, com a lista renumerada ("1. feature1.txt:1", "2. lib/util.js:12")', porLinha.erro && porLinha.texto.includes('1. feature1.txt:1') && porLinha.texto.includes('2. lib/util.js:12') && !porLinha.texto.includes('feature1.txt:7 —'), porLinha.texto)
+    const porIndice = await LF.chamarCompleto('concluir_atividade', baixa('2'))
+    const resolvidos2 = (LF.ativ().achadosDoFinal ?? []).filter((x) => x.resolvido)
+    ok('(23) achados_resolvidos casa pelo ÍNDICE da lista em aberto: "2" é o lib/util.js:12 (a lista tinha sido renumerada)', resolvidos2.length === 2 && resolvidos2.some((x) => x.arquivo === 'lib/util.js') && LF.ativ().achadosDoFinalAbertos === 1 && porIndice.erro && porIndice.texto.includes('1. feature1.txt:1'), porIndice.texto)
+    const inexistente = await LF.chamarCompleto('concluir_atividade', baixa('nada.js:9'))
+    ok('(23) referência que não aponta nenhum achado: a recusa diz como apontar (número, arquivo:linha, trecho) e lista o que está em aberto', inexistente.erro && inexistente.texto.includes('não aponta um achado em aberto') && inexistente.texto.includes('arquivo:linha') && inexistente.texto.includes('1. feature1.txt:1') && LF.ativ().achadosDoFinalAbertos === 1, inexistente.texto)
+    const emAberto = LF.ativ().achadosDoFinal.filter((x) => !x.resolvido)
+    ok('(23) o trecho do texto continua valendo (6 caracteres ou mais); o número fora da lista, não', atividadesMod.indiceDoAchadoAberto(emAberto, 'cabeçalho do projeto') === 0 && atividadesMod.indiceDoAchadoAberto(emAberto, '9') >= emAberto.length)
+    // O que decide se a atividade pode concluir (as travas do `concluir`, sem os gates do merge): o serviço lê o mesmo atividade.json.
+    const svc = new atividadesMod.AtividadeService({ home: LF.base, projeto: { apelido: 'lab-agentes', pasta: LF.proj, host: 'local' }, aoMudar: () => {} })
+
+    // ---- item 13 (a): só documentação mudou desde o final → "o anterior vale", sem revisor, e o concluir não exige ----------------
+    const dataFutura = (min) => new Date(Date.now() + min * 60_000).toISOString()
+    LF.gravarAtividade((a) => {
+      a.fases[0].reaberturas = [{ em: dataFutura(1), motivo: 'ajustar o README da fase' }]
+      a.fases[0].arquivosTocados = ['README.md', 'docs/uso.md']
+      a.reviewFinalInvalidado = { em: dataFutura(1), fase: 1, motivo: 'fase reaberta para ajustar o README' }
+    })
+    ok('(13a) fase reaberta que só mexeu em documentação NÃO segura o concluir (impedimentoParaConcluir não exige o final que não vai rodar)', svc.impedimentoParaConcluir('nada a commitar neste teste') === null, svc.impedimentoParaConcluir('nada a commitar neste teste'))
+    const antesDoVale = { r: revisores(), eventos: LF.eventos.filter((e) => e.event === 'review-veredito').length, total: LF.ativ().totalReviewsFinais }
+    const vale = await LF.chamarCompleto('revisar_mudanca', { foco: 'o arquivo da fase existe e segue o padrão', caminhos: ['feature1.txt', 'README.md'], tipo: 'final' })
+    ok('(13a) 2º final com só documentação mudada: "O review final anterior vale: só documentação mudou desde ele" — sem revisor, sem síntese, sem evento, sem contar como final',
+      !vale.erro && vale.texto.includes('O review final anterior vale: só documentação mudou desde ele') && !vale.texto.includes('Síntese dos parciais') && revisores() === antesDoVale.r && LF.eventos.filter((e) => e.event === 'review-veredito').length === antesDoVale.eventos && LF.ativ().totalReviewsFinais === antesDoVale.total, vale.texto)
+    ok('(13a) ...a marca "o final não viu a correção" cai (reviewFinalInvalidado apagado) e os achados do 1º final seguem como estavam (1 em aberto)', LF.ativ().reviewFinalInvalidado === undefined && LF.ativ().achadosDoFinalAbertos === 1)
+    const valeDeNovo = await LF.chamarCompleto('revisar_mudanca', { foco: 'o arquivo da fase existe e segue o padrão', caminhos: ['feature1.txt'], tipo: 'final' })
+    ok('(13a) nada mudou desde o final (nem documentação): também "o anterior vale" — o 2º final não é síntese de nada', !valeDeNovo.erro && valeDeNovo.texto.includes('O review final anterior vale') && revisores() === antesDoVale.r, valeDeNovo.texto)
+
+    // ---- item 13 (a): código mudou → o 2º final RODA; (b): a 3ª chamada com código mudado é recusada ------------------------------
+    LF.gravarAtividade((a) => {
+      a.fases[0].reaberturas = [{ em: dataFutura(2), motivo: 'ajustar o código da fase' }]
+      a.fases[0].arquivosTocados = ['feature1.txt', 'README.md']
+      a.reviewFinalInvalidado = { em: dataFutura(2), fase: 1, motivo: 'fase reaberta para ajustar o código' }
+    })
+    const impedimentoCodigo = svc.impedimentoParaConcluir('nada a commitar neste teste')
+    ok('(13a) fase reaberta que mudou CÓDIGO segue segurando o concluir ("foi reaberta depois do review final… rode revisar_mudanca com tipo final")', typeof impedimentoCodigo === 'string' && impedimentoCodigo.includes('reaberta depois do review final') && impedimentoCodigo.includes('revisar_mudanca'), impedimentoCodigo)
+    const final2 = await finalEm(`- [nit] feature1.txt:2 nada grave\nComo olhei: git diff.\n`)
+    ok('(13a) código mudou: o 2º final RODA (um revisor novo, totalReviewsFinais 2, marca apagada, evento com final true)', !final2.erro && revisores() === antesDoVale.r + 1 && LF.ativ().totalReviewsFinais === 2 && LF.ativ().reviewFinalInvalidado === undefined && LF.eventos.filter((e) => e.event === 'review-veredito').at(-1)?.final === true, JSON.stringify({ r: revisores(), t: LF.ativ().totalReviewsFinais }))
+    const aposOSegundo = revisores()
+    // (c) depois do 2º final, origem review é recusada; a fase só de comentário e o techlead não são o caso (testados em (12))
+    const reviewRecusada = await LF.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Corrigir o cabeçalho', instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha de `feature1.txt`; só ele.', teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C1'], padroes: [PADRAO_DO_LAB] }], motivo: 'o 2º review apontou o cabeçalho do feature1.txt (C1)', origem: 'review' })
+    ok('(13c) depois do 2º final, acrescentar_fase com origem review é recusada: "uma rodada de correção por review; o resto é pendência" (nada acrescentado, estado intacto)',
+      reviewRecusada.erro && reviewRecusada.texto.includes('uma rodada de correção por review; o resto é pendência') && reviewRecusada.texto.includes('registrar_pendencias') && reviewRecusada.texto.includes('perguntar_ao_jean') && LF.ativ().fases.length === 1 && LF.ativ().estado === 'revisao', reviewRecusada.texto)
+    const semOrigem = await LF.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Corrigir o cabeçalho', instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha de `feature1.txt`; só ele.', teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C1'], padroes: [PADRAO_DO_LAB] }], motivo: 'o 2º review apontou o cabeçalho do feature1.txt (C1)' })
+    ok('(13c) ...também sem dizer a origem (em "revisao" o padrão é review)', semOrigem.erro && semOrigem.texto.includes('uma rodada de correção por review') && LF.ativ().fases.length === 1, semOrigem.texto)
+    // (b) o 3º final com código mudado depois do 2º: recusado, sem revisor, e o concluir não fica preso
+    LF.gravarAtividade((a) => {
+      a.fases[0].reaberturas = [{ em: dataFutura(3), motivo: 'mexer no código depois do 2º review' }]
+      a.fases[0].arquivosTocados = ['feature1.txt']
+      a.reviewFinalInvalidado = { em: dataFutura(3), fase: 1, motivo: 'fase reaberta depois do 2º final' }
+    })
+    const terceiro = await LF.chamarCompleto('revisar_mudanca', { foco: 'o arquivo da fase existe e segue o padrão', caminhos: ['feature1.txt'], tipo: 'final' })
+    ok('(13b) 3º final com código mudado depois do 2º: RECUSADO — "duas rodadas de review já rodaram; o que sobrou vira registrar_pendencias ou pergunta ao Jean" — sem revisor e sem síntese',
+      terceiro.erro && terceiro.texto.includes('duas rodadas de review já rodaram') && terceiro.texto.includes('registrar_pendencias') && terceiro.texto.includes('perguntar_ao_jean') && terceiro.texto.includes('não há terceiro final') && revisores() === aposOSegundo && LF.ativ().totalReviewsFinais === 2, terceiro.texto)
+    ok('(13b) ...e o concluir NÃO fica preso à marca de "fase reaberta depois do final" (não há 3º final que a limpe): o que mudou depois vai ao Jean no gate do merge', svc.impedimentoParaConcluir('nada a commitar neste teste') === null, svc.impedimentoParaConcluir('nada a commitar neste teste'))
+    const descR = LF.servidor.instance._registeredTools.revisar_mudanca.description
+    ok('(13) a descrição de revisar_mudanca explica a regra (2º final só com código mudado, "o anterior vale", sem 3º, evento com as contagens)', descR.includes('UMA RODADA DE CORREÇÃO') && descR.includes('o review final anterior vale') && descR.includes('Não existe 3º final') && descR.includes('review-veredito') && descR.includes('bloqueia'), descR.slice(-900))
+    const descA = LF.servidor.instance._registeredTools.acrescentar_fase.description
+    const descC = LF.servidor.instance._registeredTools.concluir_atividade.description
+    ok('(13c)(23) acrescentar_fase diz que origem review é recusada depois do 2º final; concluir_atividade diz como apontar o achado (número, arquivo:linha, trecho)', descA.includes('uma rodada de correção por review; o resto é pendência') && descC.includes('arquivo:linha') && descC.includes('índice'), descA.slice(-600))
+  } finally {
+    LF.limpar()
+  }
+}
+
 // --- os puros do plano e do pacote ---------------------------------------------------------------------------------
 console.log('\n(8) Funções puras: decidirQa, problemasDoPlano, statDoDiff, arquivos tocados')
 {
@@ -1274,12 +1519,445 @@ console.log('\n(8) Funções puras: decidirQa, problemasDoPlano, statDoDiff, arq
   ok('ehPadraoNenhum: só "nenhum: <porquê>" com porquê; padroesDeFato tira os nenhum e os vazios', estado.ehPadraoNenhum('nenhum: sem convenção') && estado.ehPadraoNenhum('  Nenhum:  porque sim') && !estado.ehPadraoNenhum('nenhum') && !estado.ehPadraoNenhum('nenhum:') && !estado.ehPadraoNenhum('CLAUDE.md: nenhum arquivo novo') && estado.padroesDeFato(['a: b', 'nenhum: x', ' ', undefined].filter((x) => x !== undefined)).join() === 'a: b')
   const vt = (campo, valor) => techleadMod.problemaDosPadroes((input, tetos) => { const v = input[Object.keys(tetos)[0]]; return typeof v === 'string' && v.length > 200 ? `${Object.keys(tetos)[0]}: grande` : null }, valor, 'fases[0]')
   ok('problemaDosPadroes: ausente e dentro do teto passam; mais de 6 itens recusa; item acima do teto recusa', vt('p', undefined) === null && vt('p', ['a: b']) === null && /7 itens/.test(vt('p', Array(7).fill('a: b'))) && /padroes\[1\]/.test(vt('p', ['a: b', 'x'.repeat(250)])))
+  // G29 melhorias por agente, itens 11, 12, 13, 19 e 23: os puros.
+  const corte = triagemMod.avisoDoCorteDoPlano
+  ok('(11) avisoDoCorteDoPlano: pequeno até 3, médio até 6, grande até 10; acima, o aviso "N fases para porte X: uma fase é o que um teste prova…"; porte desconhecido não avisa',
+    corte(3, 'pequeno') === null && corte(6, 'medio') === null && corte(10, 'grande') === null && corte(2, undefined) === null && corte(40, 'enorme') === null &&
+      corte(4, 'pequeno').startsWith('4 fases para porte pequeno: uma fase é o que um teste prova') && corte(7, 'medio').startsWith('7 fases para porte medio:') && corte(11, 'grande').startsWith('11 fases para porte grande:') && corte(9, 'medio').includes('até 6'))
+  const cam = (txt) => triagemMod.caminhosDaInstrucao(txt, arquivosCitados)
+  ok('(12) caminhosDaInstrucao: arquivos entre crases ou soltos e diretórios (src/, bin/, docs/…); versão ("1.2.3"), abreviatura e exemplo de comando não contam; normaliza ./ e maiúsculas',
+    JSON.stringify(cam('Em `src/Formatar.js` e ./bin/tarefa.js, versão 1.2.3 (e.g. a 2.0); rode `node testes/x.js`.')) === JSON.stringify(['src/formatar.js', 'bin/tarefa.js']) &&
+      JSON.stringify(cam('Mexer só em `src/` e em docs/guia.')) === JSON.stringify(['src/', 'docs/guia/']) && cam('Sem nenhum caminho aqui.').length === 0, JSON.stringify(cam('Em `src/Formatar.js` e ./bin/tarefa.js, versão 1.2.3 (e.g. a 2.0); rode `node testes/x.js`.')))
+  const se = triagemMod.caminhosSeSobrepoem
+  ok('(12) caminhosSeSobrepoem: o mesmo arquivo (também api/x.ts × x.ts), diretório que contém o arquivo; arquivos diferentes e diretórios irmãos não',
+    se('a.js', 'a.js') && se('api/x.ts', 'x.ts') && se('src/', 'src/a.js') && se('src/a.js', 'src/') && !se('a.js', 'b.js') && !se('src/', 'bin/b.js') && !se('src/a.js', 'src/ab.js') && !se('xa.js', 'a.js'))
+  const f = (numero, instrucao, extra = {}) => ({ numero, instrucao, depende: [], ...extra })
+  const pz = (fases, foco) => triagemMod.paralelizavelDoPlano(fases, arquivosCitados, foco)
+  const cadeia = pz([f(1, 'Criar `a.js`.'), f(2, 'Criar `b.js`.', { depende: [1] }), f(3, 'Criar `c.js`.', { depende: [1] }), f(4, 'Criar `d.js`.', { depende: [2, 3] })])
+  ok('(12) paralelizavelDoPlano: 2 e 3 (mesma onda, arquivos diferentes) são um grupo; a 4 depende das duas; cada dependência sem arquivo em comum é avisada',
+    JSON.stringify(cadeia.grupos) === '[[2,3]]' && cadeia.avisos.length === 4 && cadeia.avisos[0] === 'fases 1 e 2 não compartilham arquivo citado: se a dependência é só de ordem, tire-a para rodarem juntas', JSON.stringify(cadeia))
+  ok('(12) ...arquivo em comum separa (a 2 e a 3 citam b.js); diretório que contém o arquivo também; dependência com arquivo em comum não é avisada',
+    JSON.stringify(pz([f(1, 'Criar `a.js`.'), f(2, 'Criar `b.js`.', { depende: [1] }), f(3, 'Ajustar `b.js` e `c.js`.', { depende: [1] })]).grupos) === '[]' &&
+      JSON.stringify(pz([f(1, 'Criar `src/a.js`.'), f(2, 'Mexer em `src/`.'), f(3, 'Criar `bin/c.js`.')]).grupos) === '[[1,3]]' &&
+      pz([f(1, 'Criar `a.js`.'), f(2, 'Ajustar `a.js` de novo.', { depende: [1] })]).avisos.length === 0)
+  ok('(12) ...fase sem arquivo citado, de ambiente, de documentação ou só-comentário nunca entra em grupo; fase já ok conta como dependência satisfeita e sai',
+    JSON.stringify(pz([f(1, 'Ler o ambiente e relatar.'), f(2, 'Criar `b.js`.'), f(3, 'Criar `c.js`.', { tipo: 'ambiente' }), f(4, 'Escrever `README.md`.', { documentacao: true }), f(5, 'Ajustar comentário em `e.js`.', { so_comentario: true })]).grupos) === '[]' &&
+      JSON.stringify(pz([f(1, 'Criar `a.js`.', { estado: 'ok' }), f(2, 'Criar `b.js`.', { depende: [1] }), f(3, 'Criar `c.js`.', { depende: [1] })]).grupos) === '[[2,3]]')
+  ok('(12) ...só as fases do mesmo repositório se agrupam; "foco" limita o aviso às fases novas; e o texto dos grupos sai "[2,3], [5,6]"',
+    JSON.stringify(pz([f(1, 'Criar `a.js`.', { repositorio: 'api' }), f(2, 'Criar `b.js`.', { repositorio: 'web' })]).grupos) === '[]' &&
+      pz([f(1, 'Criar `a.js`.'), f(2, 'Criar `b.js`.', { depende: [1] }), f(3, 'Criar `c.js`.', { depende: [2] })], [3]).avisos.length === 1 && triagemMod.textoDosGrupos([[2, 3], [5, 6]]) === '[2,3], [5,6]')
+  const sp = (...provas) => ({ criterios: provas.map((p, i) => ({ id: `C${i + 1}`, texto: 't', provaPor: p })) })
+  const cp = triagemMod.problemasDeComoProvar
+  ok('(19) problemasDeComoProvar: fase que atende critério tela/api sem comoProvar → recusa por fase ("fase N atende C2 (api) sem comoProvar: diga a chamada ou os passos de tela, o dado de entrada e o que deve aparecer"); código, "nada", comoProvar dito e sem spec passam',
+    cp([{ nome: 'x', atende: ['C1', 'C2'] }], sp('codigo', 'api')).join() === 'fase 1 ("x") atende C2 (api) sem comoProvar: diga a chamada ou os passos de tela, o dado de entrada e o que deve aparecer' &&
+      cp([{ atende: ['C1'] }, { atende: 'nada' }, { atende: [] }, { atende: ['C2'], comoProvar: 'GET devolve 200' }, { atende: 'C2, C1' }], sp('codigo', 'tela')).length === 1 && cp([{ atende: ['C1'] }], sp('tela', 'tela')).length === 1 && cp([{ atende: ['C1'] }], null).length === 0 && cp([{ atende: ['C9'] }], sp('tela')).length === 0)
+  const at = atividadesMod
+  const aberto = (arquivo, linha, texto) => ({ arquivo, linha, texto })
+  const abertos = [aberto('src/a.js', 12, 'o nome da função não existe'), aberto('src/a.js', 40, 'falta o teste do caso vazio'), aberto('README.md', null, 'o exemplo está errado'), aberto(null, null, 'critério relatado, não medido')]
+  const ix = (ref, escolhidos) => at.indiceDoAchadoAberto(abertos, ref, new Set(escolhidos ?? []))
+  ok('(23) indiceDoAchadoAberto: número da lista ("2", "#2", "achado 2"), arquivo:linha (com ./ e maiúsculas, também faixa), arquivo sozinho só quando único, trecho do texto (6+ caracteres)',
+    ix('2') === 1 && ix('#3') === 2 && ix('Achado 4') === 3 && ix('src/a.js:12') === 0 && ix('./SRC/a.js:40') === 1 && ix('a.js:40') === 1 && ix('src/a.js:10-14') === 0 && ix('README.md') === 2 && ix('src/a.js') === -1 && ix('falta o teste') === 1 && ix('não medido') === 3 && ix('abc') === -1 && ix('src/b.js:1') === -1)
+  ok('(23) ...um achado já escolhido não é apontado de novo (dois no mesmo arquivo:linha pegam um de cada vez); a lista tem índice e "onde"',
+    at.indiceDoAchadoAberto([aberto('x.js', 1, 'primeiro achado'), aberto('x.js', 1, 'segundo achado')], 'x.js:1', new Set([0])) === 1 &&
+      at.listaDosAchadosAbertos(abertos).split('\n').join('|') === '1. src/a.js:12 — o nome da função não existe|2. src/a.js:40 — falta o teste do caso vazio|3. README.md — o exemplo está errado|4. (sem arquivo) — critério relatado, não medido', at.listaDosAchadosAbertos(abertos))
+  const final = '2026-10-27T10:00:00.000Z'
+  const depois = '2026-10-27T11:00:00.000Z'
+  const mc = (fases, extra = {}) => documentacaoMod.mudancaDeCodigoDesdeOFinal({ fases, ultimoReviewFinalEm: final, ...extra })
+  const ok1 = { numero: 1, nome: 'a', estado: 'ok', arquivosTocados: ['src/a.js'] }
+  ok('(13) mudancaDeCodigoDesdeOFinal: nada mudou → sem código; fase acrescentada ou reaberta depois do final com arquivo de código → código; só documentação → sem código',
+    mc([ok1]).codigo === false &&
+      mc([ok1, { numero: 2, nome: 'b', estado: 'ok', acrescentadaEm: depois, arquivosTocados: ['src/b.js', 'README.md'] }]).codigo === true &&
+      mc([{ ...ok1, reaberturas: [{ em: depois }] }]).fases.join() === '1' &&
+      mc([ok1, { numero: 2, nome: 'b', estado: 'ok', acrescentadaEm: depois, arquivosTocados: ['README.md', 'docs/uso.md', 'docs/.IA/decisoes/x.md'] }]).codigo === false)
+  ok('(13) ...fase acrescentada ANTES do final não conta; documentacao/so_comentario não contam; sem arquivosTocados medidos (modo antigo) conta como código; fase não ok conta; reviewFinalInvalidado aponta a fase; sem final ainda: código',
+    mc([ok1, { numero: 2, nome: 'b', estado: 'ok', acrescentadaEm: '2026-10-27T09:00:00.000Z', arquivosTocados: ['src/b.js'] }]).codigo === false &&
+      mc([{ numero: 2, nome: 'b', estado: 'ok', acrescentadaEm: depois, documentacao: true, arquivosTocados: ['src/b.js'] }, { numero: 3, nome: 'c', estado: 'ok', acrescentadaEm: depois, so_comentario: true, arquivosTocados: ['src/c.js'] }]).codigo === false &&
+      mc([ok1, { numero: 2, nome: 'b', estado: 'ok', acrescentadaEm: depois }]).codigo === true && mc([ok1, { numero: 2, nome: 'b', estado: 'pendente' }]).codigo === true &&
+      mc([ok1], { reviewFinalInvalidado: { fase: 1 } }).codigo === true && mc([{ ...ok1, arquivosTocados: ['README.md'] }], { reviewFinalInvalidado: { fase: 1 } }).codigo === false && documentacaoMod.mudancaDeCodigoDesdeOFinal({ fases: [ok1] }).codigo === true)
+  ok('(13) ...o .txt solto (requirements.txt) é código para esta decisão (como na recusa de fase só de documento), mas o .txt de docs/ não',
+    mc([{ numero: 2, nome: 'b', estado: 'ok', acrescentadaEm: depois, arquivosTocados: ['requirements.txt'] }]).codigo === true && mc([{ numero: 2, nome: 'b', estado: 'ok', acrescentadaEm: depois, arquivosTocados: ['docs/notas.txt'] }]).codigo === false)
   const base = [{ comando: 'a', codigo: 0, linhas: [] }, { comando: 'b', codigo: 1, linhas: [] }, { comando: 'c', codigo: 0, linhas: [] }]
   const dir = mkdtempSync(join(tmpdir(), 'mikoshi-verif-'))
   const cmp = techleadMod.fecharVerificacao(dir, 7, base, [{ comando: 'a', codigo: 2, linhas: ['erro em a'] }, { comando: 'b', codigo: 1, linhas: ['b segue'] }, { comando: 'c', codigo: 0, linhas: [] }, { comando: 'd', codigo: 1, linhas: ['d sem base'] }])
   ok('fecharVerificacao: NOVO = passava antes (ou sem base) e falha agora; "já falhava" = a base também falhava', cmp.verificacao.nova_falha === true && cmp.verificacao.novas.map((n) => n.comando).join() === 'a,d' && cmp.verificacao.antigas.map((n) => n.comando).join() === 'b' && cmp.resultados.map((r) => r.antes).join() === '0,1,0,' , JSON.stringify(cmp))
   ok('...tudo verde: sem nova_falha, sem bloco de aviso; o JSON do "depois" fica gravado', techleadMod.fecharVerificacao(dir, 8, base.slice(0, 1), [{ comando: 'a', codigo: 0, linhas: [] }]).verificacao.nova_falha === false && existsSync(join(dir, 'verificacao-fase-8.depois.json')))
   rmSync(dir, { recursive: true, force: true })
+}
+
+// --- G.29 melhorias por agente, blocos 4 e 5 (itens 14 a 17 e 20) -----------------------------------------------------------
+// Os laboratórios abaixo são independentes de L (cada um tem o próprio HOME temporário); ficam aqui só para a ordem do arquivo.
+{
+  const poMod = await import(bundlar('src/main/agentes/ferramentas-po.ts', 'po'))
+  const qaMod = await import(bundlar('src/main/agentes/ferramentas-qa.ts', 'qa'))
+  const navegadorMod = await import(bundlar('src/main/navegador.ts', 'navegador'))
+  const SPEC_SEM_EXPERIENCIA = SPEC.slice(0, SPEC.indexOf('\n## Experiência')) + '\n'
+  const PROVAS = [{ id: 'C1', provaPor: 'tela' }, { id: 'C2', provaPor: 'api' }, { id: 'C3', provaPor: 'codigo' }]
+  const SO_CODIGO = [{ id: 'C1', provaPor: 'codigo' }, { id: 'C2', provaPor: 'codigo' }, { id: 'C3', provaPor: 'codigo' }]
+  const DECISAO_DE_PRODUTO = 'tarefa arquivada não pode ser concluída nem editada, porque o Jean quer congelá-la'
+  const abrirComoPo = async (lab, spec) => {
+    lab.papel({ papel: 'po' })
+    await lab.chamar('iniciar_atividade', { titulo: 'Versão na tela', objetivo: 'mostrar a versão do web e da api na tela inicial', tipo: 'desenvolvimento', porte: 'medio' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: spec })
+  }
+
+  // =====================================================================================================================
+  console.log('\n(P1) Bloco 4 — itens 14, 15 e 17: a PO decide comportamento, escreve a Experiência e fala a língua do usuário')
+  // =====================================================================================================================
+  const LP = await laboratorio()
+  try {
+    await abrirComoPo(LP, SPEC_SEM_EXPERIENCIA)
+    // (14) decisão com estrutura
+    const tecnica = await LP.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: ['arquivada vira um quarto estado da tarefa, para reaproveitar a guarda que já existe em `tarefas.js:160`', DECISAO_DE_PRODUTO], criterios_prova: PROVAS })
+    ok('(14) aprovar_spec (PO) recusa decisão com arquivo e "estado": diz qual decisão, o que achou e para onde vai o como; só a 1 (a 2 é comportamento); o Jean não é acordado',
+      tecnica.erro && tecnica.texto.includes('decisão 1 fala de estrutura') && tecnica.texto.includes('caminho de arquivo "tarefas.js"') && tecnica.texto.includes('a palavra "estado"') && tecnica.texto.includes("seção 'Perguntas para a Arquiteta'") && tecnica.texto.includes('deixe aqui o comportamento') && !tecnica.texto.includes('decisão 2') && LP.perguntas.length === 0, tecnica.texto)
+    const varias = await LP.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: ['usar data_arquivamento na lista', 'chamar arquivar() ao clicar', 'a coluna Arquivadas fica à direita', 'TarefaService.arquivar decide'], criterios_prova: PROVAS })
+    ok('(14) ...snake_case, função(), "coluna" e PascalCase.método também: as quatro de uma vez, cada uma com o número', varias.erro && [1, 2, 3, 4].every((n) => varias.texto.includes(`decisão ${n} fala de estrutura`)) && varias.texto.includes('"data_arquivamento"') && varias.texto.includes('"arquivar()"') && varias.texto.includes('a palavra "coluna"') && varias.texto.includes('"TarefaService"'), varias.texto)
+    const nada = await LP.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: ['nada'], criterios_prova: PROVAS })
+    ok('(14) ...["nada"] e a decisão de comportamento passam por esta trava (o erro que sobra é o da Experiência, o próximo)', nada.erro && !nada.texto.includes('fala de estrutura') && nada.texto.includes('Experiência'), nada.texto)
+
+    // (15) a seção Experiência
+    const semExp = await LP.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: [DECISAO_DE_PRODUTO], criterios_prova: PROVAS })
+    ok('(15) com critério tela/api e SEM a seção Experiência: recusa dizendo que C1, C2 se provam por tela/API e que a seção não existe, com o molde; o Jean não é acordado',
+      semExp.erro && semExp.texto.includes('C1, C2 se prova por tela ou API') && semExp.texto.includes('A SPEC.md não tem essa seção') && semExp.texto.includes('## Experiência') && semExp.texto.includes('Cenários:') && semExp.texto.includes('Nada foi enviado ao Jean') && LP.perguntas.length === 0, semExp.texto)
+    await LP.chamar('registrar_atividade', { secao: 'SPEC — Experiência', texto: '## Experiência\nA pessoa abre a tela inicial e vê a versão.' })
+    const incompleta = await LP.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: [DECISAO_DE_PRODUTO], criterios_prova: PROVAS })
+    ok('(15) seção presente mas incompleta: diz TUDO o que falta (fluxo numerado, textos entre aspas, o que muda, cenário de C1, C2) e traz o molde',
+      incompleta.erro && incompleta.texto.includes('está incompleta') && incompleta.texto.includes('o fluxo passo a passo') && incompleta.texto.includes('entre aspas') && incompleta.texto.includes('o que muda em cada tela') && incompleta.texto.includes('um cenário "quando … então …" para C1, C2') && incompleta.texto.includes('Fluxo: 1.'), incompleta.texto)
+    await LP.chamar('registrar_atividade', { secao: 'SPEC — Experiência', texto: 'Fluxo: 1. A pessoa abre a tela inicial. 2. Lê a linha da versão.\nO que ela lê: "Versão: web 1.2.3 · api 4.5.6" e "api indisponível".\nO que muda em cada tela: a tela inicial ganha a linha de versão.\nC1: quando a Maria abre a tela inicial, então ela vê a versão do web e a da api.\nC2: quando o suporte chama a rota de versão, então a api devolve as duas versões.\n' })
+    const meio = await LP.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: [DECISAO_DE_PRODUTO], criterios_prova: [{ id: 'C1', provaPor: 'tela' }, { id: 'C2', provaPor: 'api' }, { id: 'C3', provaPor: 'tela' }] })
+    ok('(15) ...a última seção Experiência vale (a revisão é acrescentada no fim); C3 virou tela e não tem cenário: recusa só por ele', meio.erro && meio.texto.includes('um cenário "quando … então …" para C3') && !meio.texto.includes('o fluxo passo a passo') && !meio.texto.includes('para C1'), meio.texto)
+    await LP.chamar('registrar_atividade', { secao: 'SPEC — Perguntas para a Arquiteta', texto: '## Perguntas para a Arquiteta\n- arquivada é um estado novo da tarefa ou um marcador à parte?\n- onde guardar a data de arquivamento?' })
+    const aprovada = await LP.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: [DECISAO_DE_PRODUTO], criterios_prova: PROVAS })
+    ok('(15) com a Experiência completa o gate abre (uma pergunta gate-spec) e a atividade vai a "plano"', !aprovada.erro && aprovada.texto.includes('O Jean aprovou a SPEC') && LP.perguntas.length === 1 && LP.perguntas[0].tipo === 'gate-spec' && LP.ativ().estado === 'plano', aprovada.texto)
+    const sj = estado.validarSpec(LP.json('spec.json'))
+    ok('(15) spec.json válido, com `experiencia` (o texto da seção: fluxo, textos, cenários)', sj.ok && typeof sj.valor.experiencia === 'string' && sj.valor.experiencia.includes('Fluxo: 1.') && sj.valor.experiencia.includes('C2: quando o suporte chama a rota') && !sj.valor.experiencia.startsWith('##'), JSON.stringify(sj))
+    ok('(14) spec.json: `perguntasParaArquiteta` com as duas perguntas da seção (o que o prompt de abertura do plano lê por ler spec.json)', sj.ok && sj.valor.perguntasParaArquiteta?.length === 2 && sj.valor.perguntasParaArquiteta[0].includes('estado novo da tarefa') && sj.valor.perguntasParaArquiteta[1].includes('data de arquivamento'), JSON.stringify(sj.valor?.perguntasParaArquiteta))
+    ok('(17) critérios na língua do usuário (os de sempre): nenhum aviso na resposta', !aprovada.texto.includes('língua do desenvolvedor'), aprovada.texto)
+    const base = { tipo: 'desenvolvimento', porte: 'medio', objetivo: 'arquivar tarefas', dentro: ['x'], fora: [], criterios: [{ id: 'C1', texto: 'quando x, então y', provaPor: 'tela' }], contrato: { muda: false }, decidiSozinha: [], aprovadaEm: new Date().toISOString() }
+    ok('spec.json: sem os campos novos (de antes do bloco 4) continua válido, e não ganha chave vazia', estado.validarSpec(base).ok && !('experiencia' in estado.validarSpec(base).valor) && !('perguntasParaArquiteta' in estado.validarSpec(base).valor))
+    ok('spec.json: `experiencia` e `perguntasParaArquiteta` com o tipo errado são recusados, dizendo o campo', estado.validarSpec({ ...base, experiencia: 5 }).erro?.includes('experiencia') && estado.validarSpec({ ...base, perguntasParaArquiteta: 'x' }).erro?.includes('perguntasParaArquiteta') && estado.validarSpec({ ...base, experiencia: 'texto', perguntasParaArquiteta: ['a'] }).ok)
+  } finally {
+    LP.limpar()
+  }
+
+  // (14) a seção "Decidi sozinha" do SPEC.md e (17) o aviso, com critérios só de código (a Experiência não é exigida)
+  const LQ = await laboratorio()
+  try {
+    const SPEC_TECNICA = '## Objetivo\n\narquivar tarefas\n\n### Como saber que ficou certo\n\n- C1: quando rodo arquivar sem id, o programa sai com código 1 e nada é gravado\n- C2: quando abro a lista, vejo só as ativas\n- C3: tarefas.js recusa concluir tarefa arquivada\n'
+    await abrirComoPo(LQ, SPEC_TECNICA)
+    await LQ.chamar('registrar_atividade', { secao: 'SPEC — Decidi sozinha', texto: '## Decidi sozinha\n- arquivada vira um estado novo da tarefa em tarefas.js' })
+    const daSecao = await LQ.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: [DECISAO_DE_PRODUTO], criterios_prova: SO_CODIGO })
+    ok('(14) a seção "Decidi sozinha" do SPEC.md passa pela mesma régua: recusa dizendo o item da seção, antes do Jean', daSecao.erro && daSecao.texto.includes('item 1 da seção "Decidi sozinha" do SPEC.md fala de estrutura') && LQ.perguntas.length === 0, daSecao.texto)
+    await LQ.chamar('registrar_atividade', { secao: 'SPEC — Decidi sozinha', texto: '## Decidi sozinha\n- tarefa arquivada não pode ser concluída nem editada' })
+    const aprovadaQ = await LQ.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: [DECISAO_DE_PRODUTO], criterios_prova: SO_CODIGO })
+    ok('(14) ...corrigida (a última seção vale), o gate abre', !aprovadaQ.erro && aprovadaQ.texto.includes('O Jean aprovou a SPEC') && LQ.perguntas.length === 1, aprovadaQ.texto)
+    ok('(15) só critérios de código: a seção Experiência NÃO é exigida, e o spec.json não ganha `experiencia`', !('experiencia' in LQ.json('spec.json')) && !('perguntasParaArquiteta' in LQ.json('spec.json')))
+    ok('(17) AVISA (não recusa) o critério que cita código de saída e arquivo: C1 e C3, não o C2; diz que detalhe técnico é prova do plano',
+      aprovadaQ.texto.includes('Critério na língua do desenvolvedor (não recusei)') && aprovadaQ.texto.includes('C1 cita código de saída') && aprovadaQ.texto.includes('C3 cita arquivo "tarefas.js"') && !aprovadaQ.texto.includes('C2 cita') && aprovadaQ.texto.includes('vai para o plano da Arquiteta como PROVA'), aprovadaQ.texto)
+  } finally {
+    LQ.limpar()
+  }
+
+  // sem PO (a Arquiteta escreve a própria SPEC): nenhuma das travas da PO vale
+  const LA = await laboratorio()
+  try {
+    const SPEC_TECNICA = '## Objetivo\n\narquivar tarefas\n\n### Como saber que ficou certo\n\n- C1: quando rodo arquivar sem id, o programa sai com código 1\n- C2: quando abro a lista, vejo só as ativas\n- C3: o código novo tem um teste que passa\n'
+    await abrirComoPo(LA, SPEC_TECNICA)
+    LA.papel({ papel: 'arquiteta', momento: 'plano' })
+    const daArquiteta = await LA.chamarCompleto('aprovar_spec', { ...SPEC_OK, decisoes: ['arquivada vira um quarto estado da tarefa em tarefas.js'], criterios_prova: PROVAS })
+    ok('fora da perna da PO (a Arquiteta): decisão com estrutura, critério tela sem Experiência e critério técnico NÃO são barrados nem avisados', !daArquiteta.erro && daArquiteta.texto.includes('O Jean aprovou a SPEC') && !daArquiteta.texto.includes('língua do desenvolvedor') && !('experiencia' in LA.json('spec.json')), daArquiteta.texto)
+  } finally {
+    LA.limpar()
+  }
+
+  // =====================================================================================================================
+  console.log('\n(P2) Bloco 4 — item 16: o discovery da PO é pela experiência (observar_projeto sem código, envelope observador-po, chamar_api de leitura)')
+  // =====================================================================================================================
+  const chamadasDoObservador = []
+  const LO = await laboratorio({ observador: async (a) => (chamadasDoObservador.push(a), { resultado: '**Resposta:** ok', custoUsd: 0, leituras: [] }) })
+  try {
+    LO.papel({ papel: 'po' })
+    const recusaCodigo = async (comandos) => LO.chamarCompleto('observar_projeto', { objetivo: 'como arquivar funciona hoje', comandos })
+    const r1 = await recusaCodigo(['cat src/tarefas.js'])
+    ok('(16) observar_projeto (PO) recusa comando que lê código-fonte: "a PO olha o produto, não o código: pergunte à Arquiteta", aponta a seção Perguntas e o ver_tela; nenhum observador abriu',
+      r1.erro && r1.texto.includes('a PO olha o produto, não o código: pergunte à Arquiteta') && r1.texto.includes('comando 1 da lista') && r1.texto.includes('Perguntas para a Arquiteta') && r1.texto.includes('ver_tela') && chamadasDoObservador.length === 0, r1.texto)
+    const outras = [['grep -rn arquivar src/'], ['grep -rn arquivar bin/'], ['grep -rn arquivar'], ['npm test'], ['cat README.md', 'cat src/x.js'], ['git diff'], ['cat .IA/environment/ambientes.json'], ['cat docs/a.md | head']]
+    const respostas = []
+    for (const c of outras) respostas.push(await recusaCodigo(c))
+    ok('(16) ...grep em src/ e bin/, grep sem caminho, npm test, um comando de código no meio da lista, git diff, a .IA/environment e encadeamento: todos recusados', respostas.every((r) => r.erro && r.texto.includes('a PO olha o produto')) && respostas[4].texto.includes('comando 2 da lista') && chamadasDoObservador.length === 0, respostas.map((r) => r.texto.slice(0, 160)).join('\n'))
+    const bons = await LO.chamarCompleto('observar_projeto', { objetivo: 'o que o README e os docs dizem de arquivar', comandos: ['cat README.md', 'grep -rn Arquivar docs/produto', 'cat resources/lang/pt/messages.php', 'git log --oneline -5'] })
+    ok('(16) ...README, grep em docs/, texto de interface e git log passam, SEM ter gasto a conta de "observações sem atividade" (as 8 recusas antes não contaram: o limite é 3); o observador recebeu daPO e nenhum comando de teste',
+      !bons.erro && chamadasDoObservador.length === 1 && chamadasDoObservador[0].daPO === true && chamadasDoObservador[0].comandosDeTeste.length === 0 && chamadasDoObservador[0].comandos.length === 4, bons.texto)
+    LO.papel({ papel: 'arquiteta', momento: 'plano' })
+    const daArquiteta = await LO.chamarCompleto('observar_projeto', { objetivo: 'ler o código', comandos: ['cat src/tarefas.js'] })
+    ok('(16) a Arquiteta continua lendo código (a trava é da perna da PO): o observador dela roda sem daPO', !daArquiteta.erro && chamadasDoObservador.length === 2 && !chamadasDoObservador[1].daPO, daArquiteta.texto)
+    ok('(16) a descrição do observar_projeto diz o que a PO lê e manda para ver_tela/chamar_api', LO.servidor.instance._registeredTools.observar_projeto.description.includes('PARA A PO') && LO.servidor.instance._registeredTools.observar_projeto.description.includes('ver_tela'))
+
+    // chamar_api só leitura para a PO
+    LO.papel({ papel: 'po' })
+    await LO.chamar('iniciar_atividade', { titulo: 'Versão na tela', objetivo: 'mostrar a versão do web e da api na tela inicial', tipo: 'desenvolvimento', porte: 'medio' })
+    const url = `http://127.0.0.1:${LO.api.porta}/versao`
+    const antes = LO.api.acessos.length
+    const post = await LO.chamarCompleto('chamar_api', { metodo: 'POST', url, corpo: { x: 1 } })
+    ok('(16) chamar_api (PO) recusa POST antes de qualquer conexão: "a PO só consulta"; nenhuma pasta de prova', post.erro && post.texto.includes('a PO só consulta') && post.texto.includes('GET ou HEAD') && LO.api.acessos.length === antes && !existsSync(join(LO.pastaAtiva(), 'provas')), post.texto)
+    const outros = []
+    for (const metodo of ['PUT', 'PATCH', 'DELETE', 'OPTIONS']) outros.push(await LO.chamarCompleto('chamar_api', { metodo, url }))
+    ok('(16) ...PUT, PATCH, DELETE e OPTIONS também (só GET e HEAD)', outros.every((r) => r.erro && r.texto.includes('a PO só consulta')) && LO.api.acessos.length === antes)
+    const get = await LO.chamarCompleto('chamar_api', { metodo: 'GET', url, esperar: { status: 200, contem: '1.2.3' } })
+    const head = await LO.chamarCompleto('chamar_api', { metodo: 'HEAD', url })
+    ok('(16) ...GET e HEAD funcionam para a PO (host da ficha), gravando a prova em provas/qa/', !get.erro && !head.erro && get.texto.includes('Conferência passou') && LO.api.acessos.slice(antes).join() === 'GET /versao,HEAD /versao' && existsSync(join(LO.pastaAtiva(), 'provas', 'qa', '1', 'resposta.json')), get.texto + head.texto)
+    LO.papel({ papel: 'qa' })
+    const qaPost = await LO.chamarCompleto('chamar_api', { metodo: 'POST', url, corpo: { x: 1 } })
+    ok('(16) a QA continua podendo POST (a restrição é só da PO)', !qaPost.erro && LO.api.acessos.at(-1) === 'POST /versao', qaPost.texto)
+  } finally {
+    LO.limpar()
+  }
+
+  // o observador de verdade (sessão filha): papel `observador-po` e o contrato da PO vão para a ponte-trabalho
+  const LS = await laboratorio()
+  try {
+    LS.papel({ papel: 'po' })
+    const daPo = await LS.chamarCompleto('observar_projeto', { objetivo: 'o que o README diz', comandos: ['cat README.md'] })
+    const execPo = LS.execucoes().at(-1)
+    ok('(16) a sessão do observador da PO vai à ponte com papel "observador-po", somente leitura e o contrato "Você serve à PO"', !daPo.erro && execPo?.papel === 'observador-po' && execPo.somenteLeitura === true && execPo.serveAPo === true, JSON.stringify(execPo)?.slice(0, 400))
+    LS.papel({ papel: 'arquiteta', momento: 'plano' })
+    await LS.chamarCompleto('observar_projeto', { objetivo: 'o que o README diz', comandos: ['cat README.md'] })
+    const execArq = LS.execucoes().at(-1)
+    ok('(16) ...e a da Arquiteta segue com papel "observador" e o contrato de sempre', execArq?.papel === 'observador' && execArq.serveAPo === false, JSON.stringify(execArq)?.slice(0, 300))
+  } finally {
+    LS.limpar()
+  }
+
+  // o envelope: as leituras de pista do observador da PO (Read, Grep, Bash) passam pela mesma régua
+  const decPo = (ferramenta, entrada) => envelopeMod.decidir(ferramenta, entrada, { raiz: '/home/jean', somenteLeitura: true, papel: 'observador-po', cwd: '/home/jean/proj' })
+  const decObs = (ferramenta, entrada) => envelopeMod.decidir(ferramenta, entrada, { raiz: '/home/jean', somenteLeitura: true, papel: 'observador', cwd: '/home/jean/proj' })
+  const acaoDe = (d) => d.acao
+  ok('envelope (observador-po): Read de código (src/tarefas.js) é recusado com "a PO olha o produto, não o código"', acaoDe(decPo('Read', { file_path: '/home/jean/proj/src/tarefas.js' })) === 'estacionar' && decPo('Read', { file_path: '/home/jean/proj/src/tarefas.js' }).motivo.includes('a PO olha o produto, não o código: pergunte à Arquiteta'))
+  ok('envelope (observador-po): Read de README, docs/produto, texto de interface e template de tela passa', ['/home/jean/proj/README.md', '/home/jean/proj/docs/produto/arquivar.md', '/home/jean/proj/docs/.IA/produto/regras.md', '/home/jean/proj/locales/pt.json', '/home/jean/proj/resources/views/tarefas.blade.php', '/home/jean/proj/src/components/Lista.vue'].every((f) => acaoDe(decPo('Read', { file_path: f })) === 'liberar'))
+  ok('envelope (observador-po): .IA/environment, package.json e src/hooks/x.ts são recusados', ['/home/jean/proj/docs/.IA/environment/navegador.json', '/home/jean/proj/package.json', '/home/jean/proj/src/hooks/x.ts'].every((f) => acaoDe(decPo('Read', { file_path: f })) === 'estacionar'))
+  ok('envelope (observador-po): Bash grep/cat em src/ e bin/ recusados; grep em docs/ e cat de README passam', acaoDe(decPo('Bash', { command: 'grep -rn arquivar src/' })) === 'estacionar' && acaoDe(decPo('Bash', { command: 'cat bin/tarefa.js' })) === 'estacionar' && acaoDe(decPo('Bash', { command: 'grep -rn Arquivar docs/produto' })) === 'liberar' && acaoDe(decPo('Bash', { command: 'cat README.md' })) === 'liberar')
+  ok('envelope (observador-po): Grep sem path (lê o projeto todo) recusado; com path em docs/ passa; Glob (só nomes) passa', acaoDe(decPo('Grep', { pattern: 'arquivar' })) === 'estacionar' && acaoDe(decPo('Grep', { pattern: 'arquivar', path: '/home/jean/proj/docs' })) === 'liberar' && acaoDe(decPo('Grep', { pattern: 'arquivar', path: '/home/jean/proj/src' })) === 'estacionar' && acaoDe(decPo('Glob', { pattern: 'src/**/*.js' })) === 'liberar')
+  ok('envelope (observador-po): escrever continua recusado (a trava de só leitura vem antes); o observador comum continua lendo código', acaoDe(decPo('Write', { file_path: '/home/jean/proj/docs/x.md', content: 'x' })) === 'estacionar' && acaoDe(decObs('Read', { file_path: '/home/jean/proj/src/tarefas.js' })) === 'liberar' && acaoDe(decObs('Bash', { command: 'grep -rn arquivar src/' })) === 'liberar')
+
+  // as funções puras: a régua do que a PO lê
+  const pode = (c) => poMod.avaliarComandoDaPO(c, '/home/jean/proj') === null
+  const casosDe = (lista) => lista.map(([c, esperado]) => `${esperado === pode(c) ? '' : 'ERRADO '}${c}`).filter((x) => x.startsWith('ERRADO')).join(' | ')
+  const tabela = [
+    ['cat README.md', true], ['cat src/tarefas.js', false], ['grep -rn arquivar src/', false], ['grep -rn "Arquivar" docs/', true], ['grep -n -A 2 Salvar resources/lang/pt/messages.php', true],
+    ['grep -rn x', false], ['head -n 20 docs/produto/x.md', true], ['sed -n 1,20p docs/a.md', true], ['sed -n 1,20p src/a.js', false], ['ls src', true], ['find . -name "*.md"', true], ['find . -exec rm {} +', false],
+    ['git log --oneline -5', true], ['git log -p', false], ['git show HEAD', false], ['git status --short', true], ['npm test', false], ['cat .IA/environment/ambientes.json', false], ['cat docs/.IA/state/x.md', true],
+    ['cat resources/views/tarefas.blade.php', true], ['cat src/components/Lista.tsx', true], ['cat src/hooks/useX.ts', false], ['cat /home/jean/proj/README.md', true], ['cat /home/jean/proj/src/a.js', false],
+    ['grep -rn "x" locales/', true], ['cat locales/pt.json', true], ['cat package.json', false], ['cat tarefas.js', false], ['wc -l README.md', true], ['cat docs/a.md | head', false], ['cat docs/a.md > /tmp/x', false], ['cat ../outro/README.md', false]
+  ]
+  ok('ferramentas-po: a tabela de comandos (cat/grep/sed/head/ls/find/git/npm) bate com a régua do item 16', casosDe(tabela) === '', casosDe(tabela))
+  ok('ferramentas-po: a recusa de caminho diz a razão (código-fonte × fora do que a PO lê × .IA/environment)', poMod.razaoDeRecusaDoCaminho('src/tarefas.js').includes('código-fonte') && poMod.razaoDeRecusaDoCaminho('package.json').includes('fora de README') && poMod.razaoDeRecusaDoCaminho('docs/.IA/environment/x.json').includes('environment') && poMod.razaoDeRecusaDoCaminho('docs/produto/x.md') === null)
+  ok('ferramentas-po: motivosDeEstrutura acha arquivo, pasta de código, função, snake_case e as palavras do modelo de dados; comportamento e "tarefa(s)" não', poMod.motivosDeEstrutura('mexer em src/lib/x e bin/y').length >= 1 && poMod.motivosDeEstrutura('rodar tarefa()').join().includes('tarefa()') && poMod.motivosDeEstrutura('a tabela e o enum').length === 1 && poMod.motivosDeEstrutura('a lista mostra tarefa(s) arquivada(s) e some ao concluir').length === 0 && poMod.motivosDeEstrutura(DECISAO_DE_PRODUTO).length === 0)
+
+  // =====================================================================================================================
+  console.log('\n(P3) Bloco 5 — item 20: ver_tela (foto e texto de uma URL) e a ficha de QA lida pela ponte')
+  // =====================================================================================================================
+  // O navegador de verdade (Playwright + Chromium) não roda nesta máquina. O filho é um dublê: lê passos.json, ABRE a URL de verdade com `fetch`
+  // (o servidor HTTP local), tira o HTML e devolve o resultado.json no formato do filho real. O que isto prova é a ferramenta: validação, host
+  // da ficha, login, o roteiro de quatro passos, o que é gravado em provas/qa/<n>/ e a máscara. O que NÃO prova: o Chromium.
+  const NAVEGADOR_FALSO = `
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+const entrada = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+appendFileSync(join(process.env.HOME_DO_LAB, 'navegador-entradas.jsonl'), JSON.stringify(entrada) + '\\n')
+const resultado = { ok: true, geradoEm: new Date().toISOString(), pasta: entrada.pasta, ms: 5, passos: [], fotos: [], rede: { total: 1, falhas: [], api: [], cortadas: { falhas: 0, api: 0 } }, console: { erros: 0, avisos: 0 }, navegacoesBloqueadas: [] }
+let corpo = ''
+let n = 0
+for (const p of entrada.passos) {
+  n++
+  const passo = { fase: 'prova', n, acao: p.acao, descricao: p.acao, estado: 'ok', ms: 1 }
+  if (!resultado.ok) passo.estado = 'nao-executado'
+  else if (p.acao === 'abrir') {
+    const r = await fetch(p.url)
+    corpo = (await r.text()).replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim()
+    resultado.urlFinal = p.url
+  } else if (p.acao === 'esperar' && p.alvo && !corpo.includes(p.alvo)) {
+    passo.estado = 'falhou'
+    passo.detalhe = 'não achei ' + p.alvo + ' visível a tempo'
+    resultado.ok = false
+  } else if (p.acao === 'ler') passo.lido = corpo
+  else if (p.acao === 'foto') {
+    const arq = (p.nome ?? 'foto') + '.png'
+    writeFileSync(join(entrada.pasta, arq), Buffer.from('89504e470d0a1a0a', 'hex'))
+    resultado.fotos.push(arq)
+  }
+  resultado.passos.push(passo)
+}
+writeFileSync(join(entrada.pasta, 'resultado.json'), JSON.stringify(resultado))
+writeFileSync(join(entrada.pasta, 'resumo.md'), 'resumo do navegador falso\\n')
+`
+  let longo
+  const LT = await laboratorio()
+  try {
+    longo = http.createServer((req, res) => (res.setHeader('content-type', 'text/html'), res.end('<html><body>' + 'palavra '.repeat(900) + '</body></html>')))
+    await new Promise((r) => longo.listen(0, '127.0.0.1', r))
+    const portaLonga = longo.address().port
+    writeFileSync(join(LT.base, 'navegador.mjs'), NAVEGADOR_FALSO, 'utf8')
+    const fichaDe = (extra = {}) => writeFileSync(join(LT.proj, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: [`127.0.0.1:${LT.api.porta}`, `127.0.0.1:${portaLonga}`], logins: {}, ...extra }), 'utf8')
+    fichaDe()
+    const entradas = () => (existsSync(join(LT.base, 'navegador-entradas.jsonl')) ? readFileSync(join(LT.base, 'navegador-entradas.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
+    const provasQa = () => (existsSync(join(LT.pastaAtiva() ?? '', 'provas', 'qa')) ? readdirSync(join(LT.pastaAtiva(), 'provas', 'qa')).sort() : [])
+    const urlVersao = `http://127.0.0.1:${LT.api.porta}/versao`
+
+    LT.papel({ papel: 'qa' })
+    const semAtividade = await LT.chamarCompleto('ver_tela', { url: urlVersao })
+    ok('(20) ver_tela sem atividade ativa: recusa dizendo onde a prova seria gravada', semAtividade.erro && semAtividade.texto.includes('sem atividade ativa') && entradas().length === 0, semAtividade.texto)
+
+    LT.papel({ papel: 'po' })
+    await LT.chamar('iniciar_atividade', { titulo: 'Versão na tela', objetivo: 'mostrar a versão do web e da api na tela inicial', tipo: 'desenvolvimento', porte: 'medio' })
+    const v1 = await LT.chamarCompleto('ver_tela', { url: urlVersao })
+    const ent1 = entradas().at(-1)
+    ok('(20) ver_tela (PO, host da ficha): lê o texto visível, grava provas/qa/1/{tela.png, texto.txt, origem.json} e devolve o texto e o caminho',
+      !v1.erro && v1.texto.includes('Tela de http://127.0.0.1') && v1.texto.includes('1.2.3') && v1.texto.includes('4.5.6') && v1.texto.includes('Gravado em: provas/qa/1/') && existsSync(join(LT.pastaAtiva(), 'provas', 'qa', '1', 'tela.png')) && readFileSync(join(LT.pastaAtiva(), 'provas', 'qa', '1', 'texto.txt'), 'utf8').includes('1.2.3') && existsSync(join(LT.pastaAtiva(), 'provas', 'qa', '1', 'origem.json')), v1.texto)
+    ok('(20) ...o roteiro que o harness escreveu é abrir → ler → foto "tela" (sem esperar, sem roteiro da PO)', ent1.passos.map((p) => p.acao).join() === 'abrir,ler,foto' && ent1.passos[0].url === urlVersao && ent1.passos[2].nome === 'tela' && !ent1.entrarComo, JSON.stringify(ent1.passos))
+    ok('(20) ...valor do segredos.env que a página ecoa sai mascarado (do texto devolvido e do texto.txt)', !v1.texto.includes(SEGREDO) && v1.texto.includes('••••') && !readFileSync(join(LT.pastaAtiva(), 'provas', 'qa', '1', 'texto.txt'), 'utf8').includes(SEGREDO))
+    ok('(20) ...e o evento `tela` do log leva o ator (po) e números, nunca o texto', LT.eventos.some((e) => e.event === 'tela' && e.ator === 'po' && e.ok === true) && !JSON.stringify(LT.eventos.filter((e) => e.event === 'tela')).includes('4.5.6'))
+
+    LT.papel({ papel: 'qa' })
+    const v2 = await LT.chamarCompleto('ver_tela', { url: urlVersao, esperar: '1.2.3' })
+    ok('(20) ver_tela (QA) com `esperar`: o roteiro vira abrir → esperar(texto, 10 s) → ler → foto, e a prova é a pasta seguinte (provas/qa/2)', !v2.erro && entradas().at(-1).passos.map((p) => p.acao).join() === 'abrir,esperar,ler,foto' && entradas().at(-1).passos[1].alvo === '1.2.3' && entradas().at(-1).passos[1].ms === 10000 && provasQa().join() === '1,2', v2.texto)
+    const v3 = await LT.chamarCompleto('ver_tela', { url: urlVersao, esperar: 'um texto que a tela não tem' })
+    ok('(20) `esperar` que nunca aparece: falha com o passo, o "bloqueio" literal e NADA gravado em provas/qa (só a prova de tela de sempre)', v3.erro && v3.texto.includes('bloqueio:') && v3.texto.includes('não achei um texto que a tela não tem') && v3.texto.includes('Nada foi gravado em provas/qa/') && provasQa().join() === '1,2', v3.texto)
+    const antesDeFora = entradas().length
+    const fora = await LT.chamarCompleto('ver_tela', { url: `http://127.0.0.1:${LT.apiFora.porta}/versao` })
+    ok('(20) host FORA da ficha: recusado ANTES de abrir o navegador (o dublê nem rodou) e sem conexão ao servidor', fora.erro && fora.texto.includes('Recusado, nada foi aberto') && fora.texto.includes('não está entre os declarados') && entradas().length === antesDeFora && LT.apiFora.acessos.length === 0, fora.texto)
+    const arquivoLocal = await LT.chamarCompleto('ver_tela', { url: 'file:///etc/passwd' })
+    ok('(20) só http e https: file:// recusado', arquivoLocal.erro && entradas().length === antesDeFora, arquivoLocal.texto)
+    const demais = await LT.chamarCompleto('ver_tela', { url: urlVersao, esperar: 'x'.repeat(260) })
+    ok('(20) `esperar` acima de 200 caracteres: recusa pelo teto, dizendo o campo (nada rodou)', demais.erro && demais.texto.includes('esperar') && demais.texto.includes('200') && entradas().length === antesDeFora, demais.texto)
+    const grande = await LT.chamarCompleto('ver_tela', { url: `http://127.0.0.1:${portaLonga}/` })
+    const nGrande = provasQa().at(-1)
+    ok('(20) texto maior que 4.000 caracteres: devolve o corte com o aviso de onde está o inteiro; texto.txt tem tudo', !grande.erro && grande.texto.includes('cortado: o texto inteiro está em provas/qa/') && grande.texto.length < 5500 && readFileSync(join(LT.pastaAtiva(), 'provas', 'qa', nGrande, 'texto.txt'), 'utf8').length > 4000, `${grande.texto.length} caracteres`)
+
+    // o login da ficha
+    fichaDe({ logins: { suporte: { url: `http://127.0.0.1:${LT.api.porta}/entrar`, passos: [{ acao: 'clicar', alvo: 'Entrar' }], entrouQuando: { texto: 'ok' }, hosts: [`127.0.0.1:${LT.api.porta}`] } } })
+    await LT.chamarCompleto('ver_tela', { url: urlVersao })
+    ok('(20) com login declarado para o host da URL: ver_tela entra com ele (o filho recebe `entrarComo` e o login da ficha)', entradas().at(-1).entrarComo === 'suporte' && entradas().at(-1).login?.entrouQuando?.texto === 'ok', JSON.stringify(entradas().at(-1))?.slice(0, 300))
+    await LT.chamarCompleto('ver_tela', { url: `http://127.0.0.1:${portaLonga}/` })
+    ok('(20) ...o login ÚNICO da ficha também serve aos outros hosts da ficha (a URL é um dos `hosts` dela)', entradas().at(-1).entrarComo === 'suporte')
+    const loginErrado = await LT.chamarCompleto('ver_tela', { url: urlVersao, entrar_como: 'naoexiste' })
+    ok('(20) entrar_como com login que não existe: recusa listando os que existem', loginErrado.erro && loginErrado.texto.includes('suporte'), loginErrado.texto)
+    const cfg = (hosts, logins) => ({ hosts, logins })
+    const lg = (hosts) => ({ passos: [], entrouQuando: { texto: 'x' }, hosts })
+    ok('loginParaAUrl: o login que declara o host; o único login quando a URL é um host da ficha; nenhum para preview/host sem login',
+      qaMod.loginParaAUrl(cfg(['a.com', 'b.com'], { suporte: lg(['a.com']), admin: lg(['b.com']) }), 'https://b.com/x') === 'admin' && qaMod.loginParaAUrl(cfg(['a.com'], { unico: lg(undefined) }), 'https://a.com/') === 'unico' && qaMod.loginParaAUrl(cfg(['a.com'], { unico: lg(undefined) }), 'https://preview.local/') === undefined && qaMod.loginParaAUrl(cfg(['a.com', 'b.com'], { x: lg(undefined), y: lg(undefined) }), 'https://a.com/') === undefined && qaMod.loginParaAUrl(null, 'https://a.com/') === undefined)
+
+    // a ficha: a ponte lê os campos novos com tolerância e a QA os recebe em estado_da_atividade
+    const nova = navegadorMod.validarConfigNavegador({ hosts: ['a.com'], logins: {}, ambienteDeTeste: ' teste05 ', podeCriarDados: true, dadosDeTeste: { criar: ['php a.php', '  ', 3], limpar: 'x' }, observacoes: '  Use o cliente 12345.  ' })
+    ok('(20) navegador.ts lê ambienteDeTeste, podeCriarDados, dadosDeTeste e observacoes (limpando espaço, descartando o que não é texto)', nova.ambienteDeTeste === 'teste05' && nova.podeCriarDados === true && nova.dadosDeTeste.criar.join() === 'php a.php' && nova.dadosDeTeste.limpar.length === 0 && nova.observacoes === 'Use o cliente 12345.', JSON.stringify(nova))
+    const antiga = navegadorMod.validarConfigNavegador({ hosts: ['a.com'], logins: {} })
+    const torta = navegadorMod.validarConfigNavegador({ hosts: ['a.com'], logins: {}, ambienteDeTeste: 5, podeCriarDados: 'sim', dadosDeTeste: [], observacoes: {} })
+    ok('(20) ...ficha de antes dos campos fica igual (só hosts e logins); campo com o tipo errado é ignorado, nunca derruba a leitura', JSON.stringify(antiga) === JSON.stringify({ hosts: ['a.com'], logins: {} }) && JSON.stringify(torta) === JSON.stringify({ hosts: ['a.com'], logins: {} }), JSON.stringify([antiga, torta]))
+    fichaDe({ ambienteDeTeste: 'teste05', podeCriarDados: true, dadosDeTeste: { criar: ['php artisan qa:semear'], limpar: ['php artisan qa:limpar'] }, observacoes: 'Use o cliente 12345.' })
+    const estadoQa = await LT.chamar('estado_da_atividade')
+    ok('(20) estado_da_atividade (QA) traz a linha "Ficha de QA: …" com ambiente de teste, "sem cartão", os comandos e as observações do Jean', estadoQa.includes('Ficha de QA:') && estadoQa.includes('ambiente de teste: teste05') && estadoQa.includes('criar dado sem cartão: sim (podeCriarDados)') && estadoQa.includes('1 comando(s) para criar, 1 para limpar') && estadoQa.includes('observações do Jean: Use o cliente 12345.'), estadoQa)
+    LT.papel({ papel: 'arquiteta', momento: 'plano' })
+    ok('(20) ...e só a QA a recebe (a Arquiteta não)', !(await LT.chamar('estado_da_atividade')).includes('Ficha de QA:'))
+    ok('(20) linhaDaFichaDeQa sem navegador.json diz que o projeto não tem a ficha', qaMod.linhaDaFichaDeQa(null).includes('não tem navegador.json') && qaMod.linhaDaFichaDeQa({ hosts: ['a.com'], logins: {} }).includes('ambiente de teste: não declarado'))
+
+    // as listas de ferramentas
+    ok('papeis: a PO ganhou ver_tela e chamar_api; a QA, ver_tela e dados_de_teste; todas existem no servidor', papeis.FERRAMENTAS_POR_PAPEL.po.includes('ver_tela') && papeis.FERRAMENTAS_POR_PAPEL.po.includes('chamar_api') && !papeis.FERRAMENTAS_POR_PAPEL.po.includes('dados_de_teste') && papeis.FERRAMENTAS_POR_PAPEL.qa.includes('ver_tela') && papeis.FERRAMENTAS_POR_PAPEL.qa.includes('dados_de_teste') && ['ver_tela', 'dados_de_teste'].every((n) => !!LT.servidor.instance._registeredTools[n]))
+    ok('as descrições: ver_tela (sem roteiro, hosts da ficha, provas/qa) e dados_de_teste (podeCriarDados, produção nunca)', LT.servidor.instance._registeredTools.ver_tela.description.includes('provas/qa/<n>/') && LT.servidor.instance._registeredTools.ver_tela.description.includes('NÃO clica') && LT.servidor.instance._registeredTools.dados_de_teste.description.includes('podeCriarDados') && LT.servidor.instance._registeredTools.dados_de_teste.description.includes('produção'))
+  } finally {
+    longo?.close()
+    LT.limpar()
+  }
+
+  // =====================================================================================================================
+  console.log('\n(P4) Bloco 5 — item 20: dados_de_teste (sem cartão com podeCriarDados em ambiente de teste, com cartão sem ele, produção nunca)')
+  // =====================================================================================================================
+  // O servidor é um dublê de `ssh` (AMBIENTE_SSH_CMD, o caminho dos outros testes da ponte): grava cada script que recebeu e responde "feito: …";
+  // um script com "FALHA" sai 3. `ponte/ambiente.mjs` lê as variáveis na carga do módulo: o primeiro import dele neste processo é o daqui.
+  const raizSsh = mkdtempSync(join(tmpdir(), 'mikoshi-dados-teste-'))
+  const logDoSsh = join(raizSsh, 'ssh.log')
+  writeFileSync(logDoSsh, '')
+  const dubleSsh = join(raizSsh, 'ssh-duble.mjs')
+  writeFileSync(dubleSsh, "import { appendFileSync } from 'node:fs'\nconst script = process.argv[process.argv.length - 1] || ''\nappendFileSync(process.env.FAKE_SSH_LOG, script + '\\n')\nif (script.includes('FALHA')) { process.stderr.write('falha simulada do servidor\\n'); process.exit(3) }\nprocess.stdout.write('feito: ' + script + '\\n')\nprocess.exit(0)\n", 'utf8')
+  process.env.AMBIENTE_SSH_CMD = dubleSsh
+  process.env.FAKE_SSH_LOG = logDoSsh
+  process.env.AMBIENTE_ACESSOS_DIR = join(raizSsh, 'acessos')
+  process.env.AMBIENTE_PROJETOS_JSON = join(raizSsh, 'acessos', 'projetos.json')
+  const chamadasAoSsh = () => readFileSync(logDoSsh, 'utf8').split('\n').filter(Boolean)
+  const LD = await laboratorio()
+  try {
+    const ambientesDoLab = { homologacao: { host: 'h-hml', pasta: '/var/www/hml', branchBase: 'homolog', escrita: true }, teste05: { host: 'h-teste', pasta: '/var/www/teste05', branchBase: 'homolog', escrita: true }, producao: { host: 'h-prod', pasta: '/var/www/prod', branchBase: 'master', escrita: true }, 'prod-eu': { host: 'h-prod-eu', pasta: '/var/www/prod-eu', branchBase: 'master', escrita: true } }
+    writeFileSync(join(LD.proj, '.IA', 'environment', 'ambientes.json'), JSON.stringify(ambientesDoLab), 'utf8')
+    const ficha = (extra = {}) => writeFileSync(join(LD.proj, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: [`127.0.0.1:${LD.api.porta}`], logins: {}, ambienteDeTeste: 'teste05', podeCriarDados: true, dadosDeTeste: { criar: ['php artisan qa:semear', 'php artisan qa:semear --extra'], limpar: ['php artisan qa:limpar'] }, ...extra }), 'utf8')
+    ficha()
+    LD.papel({ papel: 'po' })
+    await LD.chamar('iniciar_atividade', { titulo: 'Versão na tela', objetivo: 'mostrar a versão do web e da api na tela inicial', tipo: 'desenvolvimento', porte: 'medio' })
+    const daPo = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) dados_de_teste: a PO não cria nem apaga dado (recusa, nada no servidor)', daPo.erro && daPo.texto.includes('a PO não cria nem apaga dado') && chamadasAoSsh().length === 0, daPo.texto)
+
+    LD.papel({ papel: 'qa' })
+    const c1 = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) podeCriarDados + ambiente de teste: roda os dois comandos de dadosDeTeste.criar SEM cartão, na pasta do ambiente, em ordem', !c1.erro && LD.perguntas.length === 0 && chamadasAoSsh().length === 2 && chamadasAoSsh()[0].includes("cd '/var/www/teste05' && php artisan qa:semear") && chamadasAoSsh()[1].endsWith('--extra') && c1.texto.includes('2 de 2 comando(s) rodaram') && c1.texto.includes('sem cartão'), c1.texto)
+    const arq1 = join(LD.pastaAtiva(), 'provas', 'qa', 'dados-criar-1.txt')
+    ok('(20) ...a saída fica em provas/qa/dados-criar-1.txt (comando, saída e a marca ok) e a resposta cita o caminho; a próxima chamada é a -2', existsSync(arq1) && readFileSync(arq1, 'utf8').includes('feito: cd') && readFileSync(arq1, 'utf8').includes('[ok — comando 2 de 2]') && c1.texto.includes('provas/qa/dados-criar-1.txt'), c1.texto)
+    await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    const l1 = await LD.chamarCompleto('dados_de_teste', { acao: 'limpar', ambiente: 'teste05' })
+    ok('(20) criar de novo vira dados-criar-2.txt; limpar roda dadosDeTeste.limpar (ambiente igual ao da ficha é aceito) e vira dados-limpar-1.txt', existsSync(join(LD.pastaAtiva(), 'provas', 'qa', 'dados-criar-2.txt')) && !l1.erro && existsSync(join(LD.pastaAtiva(), 'provas', 'qa', 'dados-limpar-1.txt')) && chamadasAoSsh().at(-1).endsWith('php artisan qa:limpar'), l1.texto)
+    ok('(20) o evento dados-de-teste sai com o ator qa, a ação, o ambiente e se foi sem cartão', LD.eventos.some((e) => e.event === 'dados-de-teste' && e.ator === 'qa' && e.acao === 'criar' && e.semCartao === true && e.ok === true))
+
+    ficha({ dadosDeTeste: { criar: ['php artisan qa:semear', 'php artisan FALHA', 'php artisan depois'], limpar: [] } })
+    const antesFalha = chamadasAoSsh().length
+    const f1 = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    const arqFalha = readFileSync(join(LD.pastaAtiva(), 'provas', 'qa', 'dados-criar-3.txt'), 'utf8')
+    ok('(20) o segundo comando falha: PARA ali (o terceiro não roda), a resposta é erro com "FALHOU" e o arquivo marca "não rodou"', f1.erro && chamadasAoSsh().length === antesFalha + 2 && f1.texto.includes('FALHOU — 2 de 3 comando(s) rodaram') && arqFalha.includes('[FALHOU — comando 2 de 3]') && arqFalha.includes('(não rodou: um comando anterior falhou)') && arqFalha.includes('falha simulada do servidor'), f1.texto)
+
+    // sem podeCriarDados: o cartão de sempre
+    ficha({ podeCriarDados: false })
+    const antesCartao = chamadasAoSsh().length
+    const semOk = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) SEM podeCriarDados: pede o cartão do Jean com a lista numerada e o botão "Executar"; sem o clique nada roda (resposta não é erro, e diz para não contornar)',
+      !semOk.erro && semOk.texto.includes('O Jean NÃO aprovou; nada rodou') && semOk.texto.includes('nao-testavel-aqui') && chamadasAoSsh().length === antesCartao && LD.perguntas.at(-1).texto.includes('1. `php artisan qa:semear`') && LD.perguntas.at(-1).texto.includes('2. `php artisan qa:semear --extra`') && LD.perguntas.at(-1).opcoes[0].rotulo === 'Executar' && LD.perguntas.at(-1).opcoes.length === 2, semOk.texto)
+    LD.fila.push({ texto: 'Executar — pode rodar', aprovado: true })
+    const comOk = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) ...com o clique em "Executar" roda a lista inteira ("com o ok do Jean")', !comOk.erro && chamadasAoSsh().length === antesCartao + 2 && comOk.texto.includes('com o ok do Jean') && !comOk.texto.includes('sem cartão'), comOk.texto)
+    ficha({ podeCriarDados: undefined })
+    const semFlag = await LD.chamarCompleto('dados_de_teste', { acao: 'limpar' })
+    ok('(20) podeCriarDados ausente vale como não: pergunta (limpar também)', LD.perguntas.at(-1).texto.includes('LIMPAR') && semFlag.texto.includes('O Jean NÃO aprovou'), semFlag.texto)
+
+    // produção nunca
+    const antesProd = chamadasAoSsh().length
+    const perguntasAntes = LD.perguntas.length
+    ficha({ ambienteDeTeste: 'producao', podeCriarDados: true })
+    const prod1 = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ficha({ ambienteDeTeste: 'prod-eu', podeCriarDados: true })
+    const prod2 = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ficha()
+    const prod3 = await LD.chamarCompleto('dados_de_teste', { acao: 'criar', ambiente: 'producao' })
+    ok('(20) produção (nome com "prod") é recusada SEMPRE — na ficha, com podeCriarDados, ou pelo parâmetro `ambiente`: sem cartão, sem SSH',
+      [prod1, prod2, prod3].every((r) => r.erro && r.texto.includes('produção') && r.texto.includes('nem com o ok do Jean')) && chamadasAoSsh().length === antesProd && LD.perguntas.length === perguntasAntes, [prod1, prod2, prod3].map((r) => r.texto).join('\n'))
+    const outroAmb = await LD.chamarCompleto('dados_de_teste', { acao: 'criar', ambiente: 'homologacao' })
+    ok('(20) `ambiente` diferente do ambienteDeTeste da ficha (homologacao): recusado — a QA só mexe no que a ficha declara', outroAmb.erro && outroAmb.texto.includes('o ambiente de teste da ficha é "teste05"') && chamadasAoSsh().length === antesProd, outroAmb.texto)
+
+    // a ficha incompleta e a guarda de sempre
+    ficha({ ambienteDeTeste: undefined })
+    const semAmb = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) ficha sem ambienteDeTeste: recusa dizendo onde o Jean declara e que o critério vira nao-testavel-aqui', semAmb.erro && semAmb.texto.includes('não declara o ambienteDeTeste') && semAmb.texto.includes('Configuração → QA') && semAmb.texto.includes('nao-testavel-aqui'), semAmb.texto)
+    ficha({ dadosDeTeste: { criar: [], limpar: ['php artisan qa:limpar'] } })
+    const semComandos = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) ficha sem comando em dadosDeTeste.criar: recusa dizendo qual lista está vazia', semComandos.erro && semComandos.texto.includes('dadosDeTeste.criar'), semComandos.texto)
+    ficha({ dadosDeTeste: { criar: ['php artisan qa:semear', 'sudo rm -rf /var/www/teste05'], limpar: [] } })
+    const antesGuarda = chamadasAoSsh().length
+    const perguntasDaGuarda = LD.perguntas.length
+    const guarda = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) comando que a guarda de escrita recusaria (sudo): recusa a lista INTEIRA antes de rodar qualquer comando e sem cartão, apontando o comando 2', guarda.erro && guarda.texto.includes('Recusado antes de rodar') && guarda.texto.includes('comando 2') && chamadasAoSsh().length === antesGuarda && LD.perguntas.length === perguntasDaGuarda, guarda.texto)
+    const ambSemEscrita = { ...ambientesDoLab, teste05: { host: 'h-teste', pasta: '/var/www/teste05', branchBase: 'homolog' } }
+    writeFileSync(join(LD.proj, '.IA', 'environment', 'ambientes.json'), JSON.stringify(ambSemEscrita), 'utf8')
+    ficha()
+    const semEscrita = await LD.chamarCompleto('dados_de_teste', { acao: 'criar' })
+    ok('(20) ambiente de teste sem "escrita": true no ambientes.json: a guarda de sempre recusa (podeCriarDados não passa por cima dela)', semEscrita.erro && semEscrita.texto.includes('Recusado antes de rodar') && semEscrita.texto.includes('escrita') && chamadasAoSsh().length === antesGuarda, semEscrita.texto)
+    ok('a descrição de dados_de_teste está registrada para a QA e diz: sem cartão com podeCriarDados, produção recusada sempre, a PO não tem', LD.servidor.instance._registeredTools.dados_de_teste.description.includes('SEM cartão quando a ficha marca `podeCriarDados`') && LD.servidor.instance._registeredTools.dados_de_teste.description.includes('SEMPRE') && LD.servidor.instance._registeredTools.dados_de_teste.description.includes('A PO não tem esta ferramenta'))
+  } finally {
+    LD.limpar()
+    rmSync(raizSsh, { recursive: true, force: true })
+  }
 }
 
 // o laboratório principal (L) é limpo aqui, depois de todas as verificações que dependiam dele

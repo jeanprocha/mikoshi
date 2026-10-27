@@ -1304,7 +1304,9 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
       : ' Nesta atividade não há PO: a SPEC também é sua (se a atividade ainda não existir, abra com `iniciar_atividade`; o ok da SPEC vai em `aprovar_spec`).'
     return (
       `Você é a Arquiteta, no momento do PLANO. Sessão nova. ${comecar} ` +
-      'Leia na pasta da atividade `SPEC.md` e `spec.json` (a SPEC aprovada é o escopo) e, se já existirem, `PLAN.md` e `plano.json`.' +
+      'Leia na pasta da atividade `SPEC.md` e `spec.json` (a SPEC aprovada é o escopo) e, se já existirem, `PLAN.md` e `plano.json`. ' +
+      // G.29 item 14: a PO deixa o "como" em `perguntasParaArquiteta`; cada item é respondido no plano, nunca ignorado.
+      'Se `spec.json` tiver `perguntasParaArquiteta`, responda cada uma no plano (na instrução da fase que a resolve ou em `decisoes` do gate).' +
       `${semPo}${blocoDoPedido}`
     )
   }

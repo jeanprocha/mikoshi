@@ -57,10 +57,14 @@ export const MARCADOR_INTEGRACOES = '@integracoes'
  */
 export const FERRAMENTAS_POR_PAPEL = {
   // A PO entende o pedido e escreve a SPEC: nada de execução, git, ambiente ou Vercel (G29 §4.1).
+  // Bloco 4 (item 16): o discovery dela é pela EXPERIÊNCIA — `ver_tela` (foto e texto da tela atual) e `chamar_api` SÓ de leitura (GET/HEAD,
+  // a ferramenta recusa o resto para a PO); o `observar_projeto` dela não lê código (`leitura-da-po.ts`).
   po: [
     'estado_da_atividade',
     'iniciar_atividade',
     'observar_projeto',
+    'ver_tela',
+    'chamar_api',
     'registrar_atividade',
     'perguntar_ao_jean',
     'aprovar_spec',
@@ -132,10 +136,13 @@ export const FERRAMENTAS_POR_PAPEL = {
     'registrar_atividade'
   ],
   // A QA prova pela interface: sem leitura de repositório, sem git, sem escrita (G29 §4.5).
+  // Bloco 5 (item 20): `ver_tela` (explorar uma URL sem roteiro) e `dados_de_teste` (criar e limpar massa no ambiente de teste da ficha).
   qa: [
     'estado_da_atividade',
     'testar_na_tela',
+    'ver_tela',
     'chamar_api',
+    'dados_de_teste',
     'subir_preview',
     'consultar_ambiente',
     'registrar_atividade',

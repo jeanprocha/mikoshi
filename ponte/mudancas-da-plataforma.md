@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 00:30
+Cada fase leva `padroes` (convenções do projeto, com a fonte) e, com `provaPor` tela/api, `comoProvar`; o harness roda `comandosDeVerificacao` antes e depois da fase e `julgar_fase` cobra `padroes_conferidos`. O techlead abre fase de correção própria (origem techlead, 3 por atividade); cada dev é sessão nova. Documentação é da arquiteta: `documentar`, sem fase. Duas rodadas de review, no máximo. PO e QA ganham `ver_tela`; a QA, `dados_de_teste`.
+
 ## 2026-10-27 16:34
 A atividade é conduzida por agentes, cada um em sessão própria com contrato curto: a **PO** escreve a SPEC (critérios com `provaPor`) até `aprovar_spec`; a **arquiteta** planeja, faz triagem e fecha; o **techlead** (Sonnet) conduz as fases com `executar_fase` e `julgar_fase` e escala por `pedir_triagem`; a **QA** prova por `testar_na_tela`/`chamar_api`. Estados novos: `plano`, `qa`, `revisao`. Cada papel só vê as suas ferramentas.
 

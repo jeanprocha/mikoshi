@@ -63,7 +63,7 @@ function bundlar(entrada, nome) {
   return outfile
 }
 
-const { modeloSugeridoParaFase, resolverModeloDaFase, faseExigeRodarTeste } = await import(
+const { modeloSugeridoParaFase, resolverModeloDaFase } = await import(
   pathToFileURL(bundlar('src/main/arquiteta.ts', 'arquiteta')).href
 )
 
@@ -248,37 +248,42 @@ console.log('\n18. README com 640 caracteres → sonnet (G.25 §15 item 1, rodad
   ok(r.motivo.includes('padrão'), `motivo diz "padrão", veio "${r.motivo}"`)
 }
 
-console.log('\n19. fase curta de um arquivo COM teste a rodar → sonnet, nunca haiku (2026-10-25: uma fase de teste dada ao Haiku voltou sem o teste rodado)')
+console.log('\n19. G29 melhorias, item 21: fase curta de um arquivo vai a haiku MESMO com teste a rodar (o teste é do harness; atividade de 27/10: a fase 12, prosa de README, e a 13, dois casos de teste, rodaram em sonnet por terem `teste`)')
 {
   const instrucao = 'Em `src/formatar.js`, exporte `listaPadrao(exibidas, todas)` que delega a `lista()`.'
-  ok(modeloSugeridoParaFase({ instrucao }, 1).modelo === 'claude-haiku-4-5', 'sem a marca, a régua continua dando haiku (o comportamento de antes não mudou)')
-  const r = modeloSugeridoParaFase({ instrucao, exigeRodarTeste: true }, 1)
-  ok(r.modelo === 'claude-sonnet-5', `com teste a rodar vai para sonnet, veio "${r.modelo}"`)
-  ok(r.motivo.includes('teste a rodar'), `o motivo registra o porquê, veio "${r.motivo}"`)
-  const r2 = modeloSugeridoParaFase({ instrucao, exigeRodarTeste: true }, 2)
-  ok(r2.modelo === 'claude-opus-5' && r2.motivo.includes('2ª tentativa'), 'a 2ª tentativa continua subindo a partir do sonnet')
+  const r = modeloSugeridoParaFase({ instrucao }, 1)
+  ok(r.modelo === 'claude-haiku-4-5', `a régua dá haiku, veio "${r.modelo}"`)
+  ok(r.motivo.includes('400') && !r.motivo.includes('teste a rodar'), `o motivo é o critério geral, veio "${r.motivo}"`)
+  // O campo antigo `exigeRodarTeste` não existe mais: mesmo passado por um chamador atrasado, não muda nada.
+  const velho = modeloSugeridoParaFase({ instrucao, exigeRodarTeste: true }, 1)
+  ok(velho.modelo === 'claude-haiku-4-5', `o campo antigo exigeRodarTeste é ignorado, veio "${velho.modelo}"`)
+  const prosa = 'Em `README.md`, acrescente à lista de "Rodar" o comando `renomear N <novo título>` e um parágrafo curto no tom dos existentes.'
+  ok(prosa.length <= 400 && modeloSugeridoParaFase({ instrucao: prosa }, 1).modelo === 'claude-haiku-4-5', 'prosa curta de README: haiku')
 }
 
-console.log('\n20. a Arquiteta PEDE haiku para fase com teste a rodar → ignorado, com o porquê no motivo e no aviso')
+console.log('\n20. o limite é "até 400": 400 caracteres ainda é haiku, 401 já é sonnet; a 2ª tentativa sobe um degrau a partir do haiku e só sobe')
 {
+  const base = 'Em `src/formatar.js`, exporte a função nova. '
+  const com400 = base + 'x'.repeat(400 - base.length)
+  const com401 = com400 + 'x'
+  ok(com400.length === 400 && modeloSugeridoParaFase({ instrucao: com400 }, 1).modelo === 'claude-haiku-4-5', 'exatos 400 caracteres e um arquivo: haiku')
+  ok(com401.length === 401 && modeloSugeridoParaFase({ instrucao: com401 }, 1).modelo === 'claude-sonnet-5', '401 caracteres: sonnet')
   const instrucao = 'Em `src/formatar.js`, exporte `listaPadrao(exibidas, todas)` que delega a `lista()`.'
-  const r = resolverModeloDaFase(instrucao, 1, 'claude-haiku-4-5', true)
-  ok(r.modelo === 'claude-sonnet-5', `usa sonnet, veio "${r.modelo}"`)
-  ok(r.motivo.includes('haiku pedido e ignorado') && r.motivo.includes('teste a rodar'), `o motivo gravado na fase diz por quê, veio "${r.motivo}"`)
-  ok(r.aviso.includes('Haiku não roda o teste'), 'o aviso à Arquiteta diz por quê')
-  const sem = resolverModeloDaFase(instrucao, 1, undefined, true)
-  ok(sem.modelo === 'claude-sonnet-5' && sem.aviso === '', 'sem pedido: sonnet, sem aviso')
-  const sobe = resolverModeloDaFase(instrucao, 1, 'claude-opus-5', true)
-  ok(sobe.modelo === 'claude-opus-5', 'subir para opus continua permitido')
-  const doc = resolverModeloDaFase('Em `docs/README.md`, acrescente uma linha.', 1, 'claude-haiku-4-5', false)
-  ok(doc.modelo === 'claude-haiku-4-5' && doc.aviso === '', 'fase sem teste a rodar (documentação curta) continua aceitando haiku')
+  const r2 = modeloSugeridoParaFase({ instrucao }, 2)
+  ok(r2.modelo === 'claude-sonnet-5' && r2.motivo.includes('2ª tentativa'), `2ª tentativa: haiku → sonnet, veio "${r2.modelo}"`)
+  ok(modeloSugeridoParaFase({ instrucao }, 3).modelo === 'claude-sonnet-5', 'a 3ª, a partir da mesma base, não passa do degrau seguinte (a escada é só a base +1)')
 }
 
-console.log('\n21. faseExigeRodarTeste: código com `teste` preenchido sim; documentação e teste vazio não')
+console.log('\n21. a Arquiteta PEDE haiku onde a régua dá sonnet → ignorado com aviso; onde a régua dá haiku, o pedido de haiku vale; subir continua permitido')
 {
-  ok(faseExigeRodarTeste({ teste: 'rodar `npm test` e ver passar' }) === true, 'fase de código com teste')
-  ok(faseExigeRodarTeste({ teste: 'rodar `npm test`', documentacao: true }) === false, 'fase de documentação: não')
-  ok(faseExigeRodarTeste({ teste: '   ' }) === false && faseExigeRodarTeste({}) === false, 'teste vazio ou ausente: não')
+  const longa = `Em \`src/formatar.js\`, exporte a função nova. ${'x'.repeat(400)}`
+  const r = resolverModeloDaFase(longa, 1, 'claude-haiku-4-5')
+  ok(r.modelo === 'claude-sonnet-5' && r.aviso.includes('não é permitido'), 'descer de sonnet para haiku: ignorado, com aviso')
+  ok(!r.aviso.includes('teste a rodar') && !r.motivo.includes('teste a rodar'), 'nenhum texto fala mais em "teste a rodar"')
+  const curta = 'Em `src/formatar.js`, exporte `listaPadrao(exibidas, todas)` que delega a `lista()`.'
+  const h = resolverModeloDaFase(curta, 1, 'claude-haiku-4-5')
+  ok(h.modelo === 'claude-haiku-4-5' && h.aviso === '', 'haiku pedido onde a régua dá haiku: vale, sem aviso')
+  ok(resolverModeloDaFase(curta, 1, 'claude-opus-5').modelo === 'claude-opus-5', 'subir para opus continua permitido')
 }
 
 rmSync(DIST_TESTE, { recursive: true, force: true })

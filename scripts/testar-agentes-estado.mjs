@@ -167,7 +167,8 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   // Ferramentas: exatamente a tabela do §4.
   igual(
     FERRAMENTAS_POR_PAPEL.po,
-    ['estado_da_atividade', 'iniciar_atividade', 'observar_projeto', 'registrar_atividade', 'perguntar_ao_jean', 'aprovar_spec', 'cancelar_atividade'],
+    // Bloco 4 (item 16): o discovery da PO é pela experiência — ganhou ver_tela e chamar_api (esta só de leitura: GET/HEAD).
+    ['estado_da_atividade', 'iniciar_atividade', 'observar_projeto', 'ver_tela', 'chamar_api', 'registrar_atividade', 'perguntar_ao_jean', 'aprovar_spec', 'cancelar_atividade'],
     'ferramentas da PO'
   )
   igual(
@@ -194,7 +195,8 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   )
   igual(
     FERRAMENTAS_POR_PAPEL.qa,
-    ['estado_da_atividade', 'testar_na_tela', 'chamar_api', 'subir_preview', 'consultar_ambiente', 'registrar_atividade', 'entregar_veredito_qa'],
+    // Bloco 5 (item 20): a QA ganhou ver_tela (explorar sem roteiro) e dados_de_teste (massa no ambiente de teste da ficha).
+    ['estado_da_atividade', 'testar_na_tela', 'ver_tela', 'chamar_api', 'dados_de_teste', 'subir_preview', 'consultar_ambiente', 'registrar_atividade', 'entregar_veredito_qa'],
     'ferramentas da QA'
   )
   ok(!FERRAMENTAS_POR_PAPEL.techlead.includes('perguntar_ao_jean') && !FERRAMENTAS_POR_PAPEL.techlead.includes('concluir_atividade'), 'o techlead não pergunta ao Jean nem conclui')

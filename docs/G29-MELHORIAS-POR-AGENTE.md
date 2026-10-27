@@ -115,22 +115,22 @@ A ordem segue o que a atividade de hoje mais pagou: padrão que não chegou ao d
 | 2 | Pacote do dev com os padrões da fase | 1 | feito (bb411bf) |
 | 3 | `comandosDeVerificacao` rodados pelo harness antes e depois da fase | 1 | feito (bb411bf) |
 | 4 | `julgar_fase` com `padroes_conferidos` e recusa por falha nova | 1 | feito (bb411bf) |
-| 5 | Techlead abre fase de correção própria (`origem: techlead`), limites medidos, teto | 1b | em curso |
-| 6 | `documentar` da Arquiteta: subagente só de documentação, sem fase | 1b | em curso |
-| 7 | `definir_fases`/`acrescentar_fase` recusam fase só de documento | 1b | em curso |
-| 8 | Achado de documento no review volta à Arquiteta; `so_comentario` só código | 1b | em curso |
+| 5 | Techlead abre fase de correção própria (`origem: techlead`), limites medidos, teto | 1b | feito (e06068a) |
+| 6 | `documentar` da Arquiteta: subagente só de documentação, sem fase | 1b | feito (e06068a) |
+| 7 | `definir_fases`/`acrescentar_fase` recusam fase só de documento | 1b | feito (e06068a) |
+| 8 | Achado de documento no review volta à Arquiteta; `so_comentario` só código | 1b | feito (e06068a) |
 | 9 | Prompt de abertura da triagem e do fechamento com conteúdo inline | 2 | feito (fdb1100) |
 | 10 | Teto de 2 `observar_projeto` por momento (triagem, fechamento) | 2 | feito (fdb1100) |
-| 11 | Fase por entrega: aviso acima de 6 (médio) e 3 (pequeno); contrato | 2 |  |
-| 12 | Paralelismo sugerido por `definir_fases` (arquivos sem interseção) | 2 |  |
-| 13 | Uma rodada de correção: 2º review só se código mudou; sem 3º | 2 |  |
-| 14 | PO sem decisão técnica; `aprovar_spec` recusa decisão com arquivo/função | 4 |  |
-| 15 | Seção "Experiência" na SPEC (tela/api) | 4 |  |
-| 16 | Observador da PO restrito; `ver_tela` e `chamar_api` leitura para a PO | 4 |  |
-| 17 | Critérios na língua do usuário (contrato) | 4 |  |
+| 11 | Fase por entrega: aviso acima de 6 (médio) e 3 (pequeno); contrato | 2 | feito |
+| 12 | Paralelismo sugerido por `definir_fases` (arquivos sem interseção) | 2 | feito |
+| 13 | Uma rodada de correção: 2º review só se código mudou; sem 3º | 2 | feito |
+| 14 | PO sem decisão técnica; `aprovar_spec` recusa decisão com arquivo/função | 4 | feito |
+| 15 | Seção "Experiência" na SPEC (tela/api) | 4 | feito |
+| 16 | Observador da PO restrito; `ver_tela` e `chamar_api` leitura para a PO | 4 | feito |
+| 17 | Critérios na língua do usuário (contrato) | 4 | feito |
 | 18 | Ficha de QA por ambiente + seção na Configuração da web | 5 | feito (web a56d0bb) |
-| 19 | `comoProvar` obrigatório em critério tela/api | 5 |  |
-| 20 | `ver_tela` e `dados_de_teste` | 5 |  |
-| 21 | Régua: Haiku em fase curta de um arquivo mesmo com teste | 6 |  |
-| 22 | Trechos citados no plano pré-lidos no pacote do dev | 6 |  |
-| 23 | `review-veredito` com contagens; `achados_resolvidos` por `arquivo:linha` | 6 |  |
+| 19 | `comoProvar` obrigatório em critério tela/api | 5 | feito |
+| 20 | `ver_tela` e `dados_de_teste` | 5 | feito (navegador real não exercitado) |
+| 21 | Régua: Haiku em fase curta de um arquivo mesmo com teste | 6 | feito |
+| 22 | Trechos citados no plano pré-lidos no pacote do dev | 6 | feito |
+| 23 | `review-veredito` com contagens; `achados_resolvidos` por `arquivo:linha` | 6 | feito |

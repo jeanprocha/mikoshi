@@ -14,6 +14,7 @@ import {
   completarProvaPor,
   escreverPlano,
   escreverSpec,
+  gravarParalelizavelNoPlano,
   lerPendencias,
   lerPlano,
   marcarDestinoDoAchado,
@@ -161,7 +162,7 @@ export function validarTetosDasFases(
 
 /** Soma ao `plano.json` as fases que `acrescentarFases` acabou de criar (os números saem do `atividade.json`, que é a verdade). */
 export function acrescentarAoPlanoJson(
-  a: Pick<Atividade, 'pasta' | 'fases'>,
+  a: Pick<Atividade, 'pasta' | 'fases'> & Partial<Pick<Atividade, 'paralelizavel'>>,
   numeros: number[]
 ): string {
   const atual = lerPlano(a.pasta)
@@ -183,6 +184,11 @@ export function acrescentarAoPlanoJson(
       ...(f.padroes?.length ? { padroes: f.padroes } : {})
     })
     if (!r.ok) avisos.push(r.erro)
+  }
+  // Item 12: os grupos paralelizáveis que `acrescentar_fase` acabou de recalcular (no `atividade.json`) acompanham o plano.json.
+  if (a.paralelizavel !== undefined || atual.valor.paralelizavel) {
+    const g = gravarParalelizavelNoPlano(a.pasta, a.paralelizavel ?? [])
+    if (!g.ok) avisos.push(g.erro)
   }
   return avisos.length ? `(plano.json: ${avisos.join('; ')})` : ''
 }
@@ -370,6 +376,9 @@ export type DadosDoSpecJson = {
   /** `muda` e o que muda, da declaração de contrato do gate (`ContratoDaSpec`); sem ela, `muda: false`. */
   contrato?: { muda: boolean; oQue?: string } | null
   criteriosProva?: Array<{ id: string; provaPor: string }>
+  /** Bloco 4 (itens 14 e 15), só na perna da PO: o texto da seção "Experiência" e as "Perguntas para a Arquiteta" do SPEC.md. */
+  experiencia?: string
+  perguntasParaArquiteta?: string[]
   aprovadaEm: string
 }
 
@@ -419,6 +428,8 @@ export function montarSpecJson(
           ...(d.contrato?.oQue ? { oQue: d.contrato.oQue } : {})
         },
         decidiSozinha: d.decisoes.map(decisaoEstruturada),
+        ...(d.experiencia?.trim() ? { experiencia: d.experiencia } : {}),
+        ...(d.perguntasParaArquiteta?.length ? { perguntasParaArquiteta: d.perguntasParaArquiteta } : {}),
         aprovadaEm: d.aprovadaEm
       }
     }
@@ -512,9 +523,168 @@ export function temOndeProvar(pastaDoProjeto: string, extras: readonly string[] 
   return hostsDeProvaDoProjeto(pastaDoProjeto, extras).length > 0
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// G.29 melhorias por agente, itens 11, 12 e 19 — o corte do plano: fase por entrega, paralelismo e comoProvar
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Item 11 (docs/G29-MELHORIAS-POR-AGENTE.md §2 item 1 e §7): quantas fases o plano de cada porte comporta antes de a ferramenta avisar.
+ * Na atividade de 27/10 ("Arquivar tarefas", porte médio) o plano saiu com 9 fases por CAMADA (domínio, apresentação, porta, README) e
+ * custou 9 sessões de dev em série: uma fase é o que um teste prova.
+ */
+export const LIMITE_DE_FASES_POR_PORTE = { pequeno: 3, medio: 6, grande: 10 } as const
+
+/** O aviso (não recusa) do corte por camada, ou `null` quando o plano cabe no porte. Porte desconhecido (atividade antiga) não avisa. */
+export function avisoDoCorteDoPlano(totalDeFases: number, porte: string | undefined): string | null {
+  const limite = porte && porte in LIMITE_DE_FASES_POR_PORTE ? LIMITE_DE_FASES_POR_PORTE[porte as keyof typeof LIMITE_DE_FASES_POR_PORTE] : undefined
+  if (limite === undefined || totalDeFases <= limite) return null
+  return (
+    `${totalDeFases} fases para porte ${porte}: uma fase é o que um teste prova; camadas do mesmo comando ficam juntas quando o teste é um só ` +
+    `(na atividade de 27/10, 9 fases por camada custaram 9 sessões de dev). O porte ${porte} comporta até ${limite}: junte as fases que um único teste cobre.`
+  )
+}
+
+/** Diretórios que uma instrução costuma citar sem arquivo ("em `src/`"): contam como "mexe em tudo que está dentro". */
+const RE_DIRETORIO_CITADO = /(?:^|[\s`"'(,])((?:bin|src|docs|lib|scripts|tests?)\/[\w./-]*)/g
+
+const normalizarCaminhoCitado = (c: string): string => c.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/[.,;:)]+$/, '').toLowerCase()
+
+/**
+ * Item 12: os caminhos que a instrução de uma fase cita — os arquivos (o `arquivosCitados` de `arquiteta.ts`, que já tira os exemplos de
+ * comando, menos "1.2" e "e.g") e os diretórios (`src/`, `bin/`, `docs/`…, com barra no fim). Normalizados e sem repetição.
+ */
+export function caminhosDaInstrucao(instrucao: string, arquivosCitados: (instrucao: string) => string[]): string[] {
+  const vistos = new Set<string>()
+  for (const c of arquivosCitados(instrucao)) {
+    const n = normalizarCaminhoCitado(c)
+    // Versão ("1.2.3") e abreviatura ("e.g") não são arquivo: a extensão precisa ter letra, e o nome não pode ser só número.
+    if (!n || !/\.[a-z0-9]*[a-z][a-z0-9]*$/.test(n) || /^(?:e\.g|i\.e)$/.test(n)) continue
+    vistos.add(n)
+  }
+  RE_DIRETORIO_CITADO.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = RE_DIRETORIO_CITADO.exec(instrucao))) {
+    const n = normalizarCaminhoCitado(m[1])
+    if (/\.[a-z0-9]+$/.test(n)) continue // tem extensão: é arquivo, já entrou acima
+    vistos.add(n.endsWith('/') ? n : `${n}/`)
+  }
+  return [...vistos]
+}
+
+/** Dois caminhos citados se sobrepõem: o mesmo arquivo (mesmo com `api/x.ts` × `x.ts`) ou um diretório que contém o outro. */
+export function caminhosSeSobrepoem(a: string, b: string): boolean {
+  if (a === b) return true
+  const dirA = a.endsWith('/')
+  const dirB = b.endsWith('/')
+  if (dirA && b.startsWith(a)) return true
+  if (dirB && a.startsWith(b)) return true
+  if (dirA || dirB) return false
+  return a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
+}
+
+export type FaseParaOsGrupos = {
+  numero: number
+  instrucao: string
+  depende?: number[]
+  /** `ok` = já rodou: conta como dependência satisfeita e fica fora dos grupos. */
+  estado?: string
+  tipo?: string
+  documentacao?: boolean
+  so_comentario?: boolean
+  repositorio?: string
+}
+
+/**
+ * Item 12 (docs/G29-MELHORIAS-POR-AGENTE.md §2 item 5): o paralelismo que o PLANO permite, calculado dos arquivos que cada instrução cita.
+ * `grupos` são conjuntos de fases que podem rodar JUNTAS em `executar_fases`: mesma "onda" de dependência (nenhuma depende de outra do
+ * grupo, e todas as de que dependem já são de ondas anteriores) e nenhum caminho citado em comum. Fase sem caminho citado, de ambiente, de
+ * documentação ou só-comentário nunca entra (não dá para provar que é independente / não roda em worktree). `avisos` aponta as
+ * dependências declaradas entre fases SEM arquivo em comum — é a serialização que mais custou na atividade de 27/10 (9 fases em cadeia).
+ */
+export function paralelizavelDoPlano(
+  fases: readonly FaseParaOsGrupos[],
+  arquivosCitados: (instrucao: string) => string[],
+  /** Só os avisos de dependência que tocam estas fases (as que `acrescentar_fase` acabou de criar); ausente = todas. */
+  foco?: readonly number[]
+): { grupos: number[][]; avisos: string[] } {
+  const caminhos = new Map(fases.map((f) => [f.numero, caminhosDaInstrucao(f.instrucao, arquivosCitados)]))
+  const porNumero = new Map(fases.map((f) => [f.numero, f]))
+  const onda = new Map<number, number>()
+  const ondaDe = (n: number, pilha: number[] = []): number => {
+    const f = porNumero.get(n)
+    if (!f || f.estado === 'ok' || pilha.includes(n)) return 0
+    if (onda.has(n)) return onda.get(n)!
+    const o = 1 + Math.max(0, ...(f.depende ?? []).map((d) => ondaDe(d, [...pilha, n])))
+    onda.set(n, o)
+    return o
+  }
+  const elegiveis = fases.filter((f) => f.estado !== 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.so_comentario && (caminhos.get(f.numero) ?? []).length > 0)
+  const porOnda = new Map<number, number[][]>()
+  for (const f of [...elegiveis].sort((x, y) => x.numero - y.numero)) {
+    const o = ondaDe(f.numero)
+    const grupos = porOnda.get(o) ?? []
+    const meus = caminhos.get(f.numero) ?? []
+    const casa = grupos.find((g) =>
+      g.every((n) => (porNumero.get(n)?.repositorio ?? '') === (f.repositorio ?? '') && !(caminhos.get(n) ?? []).some((c) => meus.some((m) => caminhosSeSobrepoem(c, m))))
+    )
+    if (casa) casa.push(f.numero)
+    else grupos.push([f.numero])
+    porOnda.set(o, grupos)
+  }
+  const grupos = [...porOnda.entries()].sort(([x], [y]) => x - y).flatMap(([, g]) => g).filter((g) => g.length >= 2).sort((x, y) => x[0]! - y[0]!)
+
+  const pares: string[] = []
+  for (const f of fases) {
+    if (f.estado === 'ok' || f.tipo === 'ambiente' || f.documentacao || f.so_comentario) continue
+    const meus = caminhos.get(f.numero) ?? []
+    if (!meus.length) continue
+    for (const d of f.depende ?? []) {
+      const pai = porNumero.get(d)
+      const dele = caminhos.get(d) ?? []
+      if (!pai || pai.estado === 'ok' || pai.tipo === 'ambiente' || pai.documentacao || !dele.length) continue
+      if (foco && !foco.includes(f.numero) && !foco.includes(d)) continue
+      if (!dele.some((c) => meus.some((m) => caminhosSeSobrepoem(c, m)))) {
+        pares.push(`fases ${d} e ${f.numero} não compartilham arquivo citado: se a dependência é só de ordem, tire-a para rodarem juntas`)
+      }
+    }
+  }
+  const mostrados = pares.slice(0, 4)
+  if (pares.length > mostrados.length) mostrados.push(`(e mais ${pares.length - mostrados.length} dependência(s) entre fases sem arquivo em comum)`)
+  return { grupos, avisos: mostrados }
+}
+
+/** "[2,3], [5,6]" — como os grupos aparecem na resposta, no PLAN.md e em `estado_da_atividade`. */
+export const textoDosGrupos = (grupos: readonly (readonly number[])[]): string => grupos.map((g) => `[${g.join(',')}]`).join(', ')
+
+/**
+ * Item 19 (docs/G29-MELHORIAS-POR-AGENTE.md §5 item 2): a fase que deixa observável critério de tela ou API precisa dizer COMO a QA o
+ * prova — a chamada ou os passos de tela, o dado de entrada e o que deve aparecer. Sem isso a QA improvisa o roteiro (na atividade de
+ * 27/10 o campo ficou vazio). Sem PO todo critério é `codigo` e nada muda. Devolve uma recusa por fase.
+ */
+export function problemasDeComoProvar(
+  fases: ReadonlyArray<{ nome?: string; atende?: readonly string[] | string; comoProvar?: string }>,
+  spec: Pick<SpecJson, 'criterios'> | null
+): string[] {
+  if (!spec) return []
+  const provaPor = new Map(spec.criterios.map((c) => [c.id.toUpperCase(), c.provaPor]))
+  const problemas: string[] = []
+  for (const [i, f] of fases.entries()) {
+    if (f.comoProvar?.trim()) continue
+    const ids = (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;]/) : [])
+      .map((x) => x.trim().toUpperCase())
+      .filter((x) => x && provaPor.has(x))
+    const exigem = ids.filter((id) => provaPor.get(id) === 'tela' || provaPor.get(id) === 'api')
+    if (exigem.length)
+      problemas.push(
+        `fase ${i + 1}${f.nome ? ` ("${f.nome}")` : ''} atende ${exigem.map((id) => `${id} (${provaPor.get(id)})`).join(', ')} sem comoProvar: diga a chamada ou os passos de tela, o dado de entrada e o que deve aparecer`
+      )
+  }
+  return problemas
+}
+
 /** Grava `plano.json` a partir do `atividade.json` que `definirFases` acabou de gravar. */
 export function gravarPlanoJson(
-  a: Pick<Atividade, 'pasta' | 'fases' | 'escopoDeTeste'>,
+  a: Pick<Atividade, 'pasta' | 'fases' | 'escopoDeTeste'> & Partial<Pick<Atividade, 'paralelizavel'>>,
   qa: { exigida: boolean; motivo?: string }
 ): Resultado<PlanoJson> {
   return escreverPlano(a.pasta, {
@@ -529,7 +699,8 @@ export function gravarPlanoJson(
       ...(f.padroes?.length ? { padroes: f.padroes } : {})
     })),
     escopoDeTeste: a.escopoDeTeste ?? '',
-    qa
+    qa,
+    ...(a.paralelizavel?.length ? { paralelizavel: a.paralelizavel } : {})
   })
 }
 

@@ -129,6 +129,14 @@ export type SpecJson = {
   /** `muda` é o que o harness lê; o resto (o que muda e quem confirma) é da declaração de contrato da SPEC e passa adiante. */
   contrato: { muda: boolean; oQue?: string; confirmarPelaArquiteta?: boolean }
   decidiSozinha: { tema: string; decisao: string; porque: string }[]
+  /**
+   * G.29 melhorias por agente, bloco 4 (item 15): o texto da seção "Experiência" do `SPEC.md` — o fluxo do usuário passo a passo, os
+   * textos que ele lê, o que muda em cada tela e um cenário por critério. A PO a escreve quando algum critério é `tela` ou `api`
+   * (`aprovar_spec` exige); é o que a Arquiteta lê para planejar e o que a QA prova. Ausente na atividade sem PO ou sem tela/API.
+   */
+  experiencia?: string
+  /** Item 14: o "como" que a PO deixou para a Arquiteta decidir (seção "Perguntas para a Arquiteta" do `SPEC.md`), em vez de decidi-lo. */
+  perguntasParaArquiteta?: string[]
   aprovadaEm: string
 }
 
@@ -197,6 +205,9 @@ export function validarSpec(x: unknown): Resultado<SpecJson> {
     decidi.push({ tema: d.tema, decisao: d.decisao, porque: d.porque })
   }
   if (!ehTexto(x.aprovadaEm) || Number.isNaN(Date.parse(x.aprovadaEm))) return falha(`${a}: "aprovadaEm" precisa ser uma data ISO`)
+  // Campos opcionais do bloco 4: spec.json gravado antes deles continua válido; presente com o tipo errado é erro.
+  if (x.experiencia !== undefined && typeof x.experiencia !== 'string') return falha(`${a}: "experiencia" precisa ser o texto da seção Experiência`)
+  if (x.perguntasParaArquiteta !== undefined && !ehListaDeTexto(x.perguntasParaArquiteta)) return falha(`${a}: "perguntasParaArquiteta" precisa ser uma lista de textos`)
   return sucesso({
     tipo: x.tipo as SpecJson['tipo'],
     porte: x.porte as SpecJson['porte'],
@@ -206,6 +217,8 @@ export function validarSpec(x: unknown): Resultado<SpecJson> {
     criterios,
     contrato,
     decidiSozinha: decidi,
+    ...(typeof x.experiencia === 'string' && x.experiencia.trim() ? { experiencia: x.experiencia } : {}),
+    ...(Array.isArray(x.perguntasParaArquiteta) && x.perguntasParaArquiteta.length ? { perguntasParaArquiteta: x.perguntasParaArquiteta as string[] } : {}),
     aprovadaEm: x.aprovadaEm
   })
 }
@@ -255,6 +268,12 @@ export type PlanoJson = {
   qa: { exigida: boolean; motivo?: string }
   /** Ausente enquanto o plano está `aguardando-ok`; `marcarPlanoAprovado` preenche no `aprovar_plano`. */
   aprovadoEm?: string
+  /**
+   * G.29 melhorias por agente, item 12: os GRUPOS de fases que podem rodar juntas (`executar_fases`) — fases sem arquivo citado em
+   * comum e sem dependência entre si, calculadas por `definir_fases`/`acrescentar_fase`. O techlead os lê em `estado_da_atividade`.
+   * Ausente = o plano não tem grupo (ou foi gravado antes disto).
+   */
+  paralelizavel?: number[][]
 }
 
 /**
@@ -299,11 +318,15 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
   if (x.qa.motivo !== undefined && typeof x.qa.motivo !== 'string') return falha(`${a}: "qa.motivo" precisa ser texto`)
   if (x.qa.exigida === false && !ehTexto(x.qa.motivo)) return falha(`${a}: sem QA ("qa.exigida": false) o plano diz o motivo em "qa.motivo" — o review final fica como único veredito, e isso precisa estar escrito`)
   if (x.aprovadoEm !== undefined && (typeof x.aprovadoEm !== 'string' || Number.isNaN(Date.parse(x.aprovadoEm)))) return falha(`${a}: "aprovadoEm" precisa ser uma data ISO`)
+  if (x.paralelizavel !== undefined && !(Array.isArray(x.paralelizavel) && x.paralelizavel.every((g) => Array.isArray(g) && g.every(ehInteiroPositivo)))) {
+    return falha(`${a}: "paralelizavel" precisa ser uma lista de grupos, cada grupo uma lista de números de fase (ex.: [[2, 3], [5, 6]])`)
+  }
   return sucesso({
     fases,
     escopoDeTeste: x.escopoDeTeste,
     qa: { exigida: x.qa.exigida, ...(typeof x.qa.motivo === 'string' ? { motivo: x.qa.motivo } : {}) },
-    ...(typeof x.aprovadoEm === 'string' ? { aprovadoEm: x.aprovadoEm } : {})
+    ...(typeof x.aprovadoEm === 'string' ? { aprovadoEm: x.aprovadoEm } : {}),
+    ...(Array.isArray(x.paralelizavel) && x.paralelizavel.length ? { paralelizavel: x.paralelizavel as number[][] } : {})
   })
 }
 
@@ -328,6 +351,15 @@ export function acrescentarFaseNoPlano(pasta: string, fase: FaseDoPlano): Result
   if (atual.valor === null) return falha('não há plano.json nesta atividade — o plano nasce em definir_fases, antes de qualquer fase acrescentada')
   if (atual.valor.fases.some((f) => f.numero === fase.numero)) return falha(`a fase ${fase.numero} já existe em plano.json — o número é identidade, não se reaproveita`)
   return escreverPlano(pasta, { ...atual.valor, fases: [...atual.valor.fases, fase] })
+}
+
+/** Item 12: grava (ou apaga, com `[]`) os grupos paralelizáveis no `plano.json` sem tocar no resto. Sem plano.json, não faz nada. */
+export function gravarParalelizavelNoPlano(pasta: string, grupos: number[][]): Resultado<PlanoJson | null> {
+  const atual = lerPlano(pasta)
+  if (!atual.ok) return atual
+  if (atual.valor === null) return sucesso(null)
+  const { paralelizavel: _antes, ...resto } = atual.valor
+  return escreverPlano(pasta, grupos.length ? { ...resto, paralelizavel: grupos } : resto)
 }
 
 /** `aprovar_plano`: carimba o `aprovadoEm`. Idempotente — aprovar de novo não muda a data original. */

@@ -17,7 +17,14 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
 // do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
 import type { Papel } from './agentes/papeis'
 import type { Pendencia, QaJson } from './agentes/estado'
-import { ehDocumentacao } from './agentes/documentacao'
+import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
+
+/**
+ * G29 melhorias por agente, item 13: no máximo DUAS rodadas de review final por atividade (o 1º e um 2º depois da rodada de correção).
+ * Não há 3º com revisor nem síntese: o que sobra vira `registrar_pendencias` ou pergunta ao Jean. Na atividade de 27/10 o 2º final
+ * foi pedido por um `corrige` de README; este limite é o que impede o terceiro.
+ */
+export const LIMITE_DE_REVIEWS_FINAIS = 2
 
 /**
  * Os estados que uma fase REALMENTE tem no disco — e são estes três.
@@ -482,6 +489,46 @@ export type AchadoDoFinal = {
   resolvido?: { tipo: 'comentario' | 'documentacao' | 'evidencia'; como: string; em: string; automatico?: boolean }
 }
 
+/** O `onde` do achado, como o revisor o escreveu: `arquivo:linha`, só `arquivo`, ou "(sem arquivo)". */
+export const ondeDoAchado = (x: Pick<AchadoDoFinal, 'arquivo' | 'linha'>): string => (x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''}` : '(sem arquivo)')
+
+/**
+ * Item 23 (G29 melhorias por agente): a lista dos achados do review final em aberto COM índice e `onde` — a mesma nas recusas de
+ * `concluir_atividade`, de `achados_resolvidos` e de `registrar_pendencias`. Na atividade de 27/10 o `achados_resolvidos` recusou na
+ * primeira porque o texto que a Arquiteta citou não bateu; o índice e o `arquivo:linha` desta lista são o que ela aponta.
+ */
+export function listaDosAchadosAbertos(abertos: readonly AchadoDoFinal[], corte = 160): string {
+  return abertos.map((x, i) => `${i + 1}. ${ondeDoAchado(x)} — ${x.texto.slice(0, corte)}`).join('\n')
+}
+
+/**
+ * Item 23: qual achado em aberto uma referência aponta (índice 0 do vetor, ou -1). Aceita, nesta ordem: o NÚMERO da lista ("2", "#2",
+ * "achado 2"), o `arquivo:linha` (ou `arquivo:ini-fim`) do `onde` — o mesmo arquivo com caminho da raiz ou do repositório vale —, o
+ * arquivo sozinho quando só um achado aberto o cita, e um trecho do texto (6 caracteres ou mais). `jaEscolhidos` evita apontar o mesmo
+ * achado duas vezes quando dois deles têm o mesmo `arquivo:linha`.
+ */
+export function indiceDoAchadoAberto(abertos: readonly AchadoDoFinal[], referencia: string, jaEscolhidos: ReadonlySet<number> = new Set()): number {
+  const ref = referencia.trim()
+  const livre = (i: number): boolean => i >= 0 && i < abertos.length && !jaEscolhidos.has(i)
+  const numero = /^(?:achado\s*)?#?(\d+)$/i.exec(ref)
+  if (numero) return Number(numero[1]) - 1
+  const arquivoLinha = /^(.+?):(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(ref)
+  if (arquivoLinha) {
+    const [, arquivo, ini, fim] = arquivoLinha
+    const de = Number(ini)
+    const ate = fim ? Number(fim) : de
+    const i = abertos.findIndex((x, j) => livre(j) && !!x.arquivo && mesmoArquivo(x.arquivo.toLowerCase().replace(/^\.\//, ''), arquivo.toLowerCase().replace(/^\.\//, '')) && x.linha !== null && x.linha >= de && x.linha <= ate)
+    if (i >= 0) return i
+  }
+  if (/^[\w./\\-]+\.[A-Za-z0-9]{1,8}$/.test(ref)) {
+    const doArquivo = abertos.map((x, j) => (livre(j) && !!x.arquivo && mesmoArquivo(x.arquivo.toLowerCase(), ref.toLowerCase().replace(/^\.\//, '')) ? j : -1)).filter((j) => j >= 0)
+    if (doArquivo.length === 1) return doArquivo[0]!
+    if (doArquivo.length > 1) return -1 // dois achados no mesmo arquivo: ambígua, aponte por arquivo:linha ou pelo número
+  }
+  if (ref.length < 6) return -1
+  return abertos.findIndex((x, j) => livre(j) && (x.texto.toLowerCase().includes(ref.toLowerCase()) || ondeDoAchado(x).toLowerCase().includes(ref.toLowerCase())))
+}
+
 export type Atividade = {
   apelido: string
   slug: string
@@ -734,6 +781,16 @@ export type Atividade = {
   achadosDoFinal?: AchadoDoFinal[]
   /** Quando o ÚLTIMO review final foi gravado (o `primeiroReviewFinalEm` só marca o primeiro): fase de ajuste só vale depois dele. */
   ultimoReviewFinalEm?: string
+  /**
+   * G29 melhorias por agente, item 11: o aviso do corte do plano ("9 fases para porte medio: uma fase é o que um teste prova…"), gravado por
+   * `definir_fases` e levado ao cartão do gate do plano (linha em `decisoes`) e ao PLAN.md. Ausente = o plano coube no porte.
+   */
+  avisoDoCorte?: string
+  /**
+   * Item 12: os grupos de fases que podem rodar juntas (sem arquivo citado em comum e sem dependência entre si), calculados por
+   * `definir_fases` e recalculados por `acrescentar_fase`. O techlead os lê em `estado_da_atividade` e roda cada grupo com `executar_fases`.
+   */
+  paralelizavel?: number[][]
   /**
    * G.28 §3 E5 — os critérios de aceite numerados da SPEC (`Criterio[]`,
    * acima). Gravados por `registrar()` quando a seção é a SPEC e o texto tem
@@ -2102,16 +2159,15 @@ export class AtividadeService {
     if (!a) return { ok: false, mensagem: 'sem atividade ativa', resolvidos: [] }
     // Os MESMOS objetos de `a` (por isso passa `a`): marcar `resolvido` num objeto de outra leitura do disco se perderia.
     const abertos = this.achadosDoFinalEmAberto(a)
-    const lista = abertos.map((x, i) => `${i + 1}. ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 160)}`).join('\n')
+    const lista = listaDosAchadosAbertos(abertos)
     const escolhidos = new Set<number>()
     const baixas: Array<{ idx: number; tipo: string; como: string }> = []
     for (const it of itens) {
       const ref = it.achado.trim()
-      const idx = /^\d+$/.test(ref)
-        ? Number(ref) - 1
-        : abertos.findIndex((x) => ref.length >= 6 && (x.texto.toLowerCase().includes(ref.toLowerCase()) || `${x.arquivo}:${x.linha}`.includes(ref)))
+      // Item 23: o número da lista, o `arquivo:linha` do `onde` ou um trecho do texto (`indiceDoAchadoAberto`).
+      const idx = indiceDoAchadoAberto(abertos, ref, escolhidos)
       if (idx < 0 || idx >= abertos.length || escolhidos.has(idx)) {
-        return { ok: false, mensagem: `achados_resolvidos: "${ref}" não aponta um achado em aberto (ou aponta o mesmo duas vezes). Em aberto:\n${lista}`, resolvidos: [] }
+        return { ok: false, mensagem: `achados_resolvidos: "${ref}" não aponta um achado em aberto (ou aponta o mesmo duas vezes). Aponte pelo número, pelo arquivo:linha do "onde" ou por um trecho do texto. Em aberto:\n${lista}`, resolvidos: [] }
       }
       const como = it.como.trim()
       const fase = /\bfase\s+(\d+)/i.exec(como)
@@ -2298,7 +2354,9 @@ export class AtividadeService {
      * atividade sem `qa` vai de `executando` direto a `revisao`, como se a QA não fosse exigida). `exigida: false` sem
      * `motivo` é recusado: sem QA o review final é o único veredito, e isso precisa estar escrito.
      */
-    qa?: { exigida: boolean; motivo?: string }
+    qa?: { exigida: boolean; motivo?: string },
+    /** G29 melhorias por agente, itens 11 e 12: o aviso do corte e os grupos paralelizáveis que o handler calculou; entram no PLAN.md e no `atividade.json`. */
+    avisosDoCorte?: { corte?: string | null; paralelizavel?: number[][] }
   ): {
     ok: boolean
     mensagem: string
@@ -2473,17 +2531,25 @@ export class AtividadeService {
     if (qa) a.qa = { exigida: qa.exigida, ...(qa.motivo?.trim() ? { motivo: qa.motivo.trim() } : {}), rodada: a.qa?.rodada ?? 0 }
     if (fundida) a.specFundida = true
     else delete a.specFundida
+    // Itens 11 e 12: o aviso do corte e os grupos valem para ESTE plano; um plano redefinido troca os dois.
+    if (avisosDoCorte?.corte) a.avisoDoCorte = avisosDoCorte.corte
+    else delete a.avisoDoCorte
+    if (avisosDoCorte?.paralelizavel?.length) a.paralelizavel = avisosDoCorte.paralelizavel
+    else delete a.paralelizavel
     this.salvar(a)
     this.avisar(a)
 
     const checklist = this.checklist(a)
+    const linhasDoCorte =
+      (a.avisoDoCorte ? `\n\naviso do corte: ${a.avisoDoCorte}` : '') +
+      (a.paralelizavel?.length ? `\n\nparalelizáveis (sem arquivo citado em comum): ${a.paralelizavel.map((g) => `[${g.join(',')}]`).join(', ')}` : '')
     // Vai para o PLAN.md, não para a história: o plano é o documento que o
     // Jean aprova, e aprovar ele aprova o envelope de permissão (G8 §4/§5.3).
     // A revisão é APENDADA, não substitui: o plano descartado e o porquê da
     // troca fazem parte da história.
     this.apendar(
       a,
-      `\n## Plano${revisao ? ' — revisão' : ''} (${horaAgora()})\n\n${checklist}\n\n## Teste final\n\n${testeFinal.trim()}\n\n## Critérios de aceite\n\n${criteriosAceite.trim()}\n`,
+      `\n## Plano${revisao ? ' — revisão' : ''} (${horaAgora()})\n\n${checklist}${linhasDoCorte}\n\n## Teste final\n\n${testeFinal.trim()}\n\n## Critérios de aceite\n\n${criteriosAceite.trim()}\n`,
       ARQUIVO_PLANO
     )
     // Aviso, não recusa (ver o comentário acima) — critério(s) que nenhuma
@@ -2684,6 +2750,21 @@ export class AtividadeService {
     if (verificacao) fase.verificacao = verificacao
     else delete fase.verificacao
     this.salvar(a)
+  }
+
+  /**
+   * Item 12: grava os grupos paralelizáveis RECALCULADOS depois de um `acrescentar_fase` (as fases novas entram na conta). `[]` apaga.
+   * Só o `atividade.json`; quem chama leva o `plano.json` junto (`acrescentarAoPlanoJson`). Uma linha no PLAN.md quando os grupos mudam.
+   */
+  gravarParalelizavel(grupos: number[][]): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const antes = JSON.stringify(a.paralelizavel ?? [])
+    if (JSON.stringify(grupos) === antes) return
+    if (grupos.length) a.paralelizavel = grupos
+    else delete a.paralelizavel
+    this.salvar(a)
+    if (grupos.length) this.apendar(a, `\nparalelizáveis (depois do acréscimo; sem arquivo citado em comum): ${grupos.map((g) => `[${g.join(',')}]`).join(', ')}\n`, ARQUIVO_PLANO)
   }
 
   /** Uma fase que já rodou (passou, está rodando, ou falhou e deixou evidência) — o que não pode ser mexido. */
@@ -3895,6 +3976,19 @@ export class AtividadeService {
   }
 
   /**
+   * G29 melhorias por agente, item 13: o review final anterior VALE (só documentação mudou desde ele, ou nada): limpa a marca de
+   * "o final não viu a correção" que uma fase reaberta deixou, para o `concluir_atividade` não exigir um final que não vai rodar.
+   * Devolve se havia marca a limpar.
+   */
+  validarFinalAnterior(): boolean {
+    const a = this.obterAtiva()
+    if (!a?.reviewFinalInvalidado) return false
+    delete a.reviewFinalInvalidado
+    this.salvar(a)
+    return true
+  }
+
+  /**
    * Decisão do Jean (2026-10-26, item 5 da reavaliação): volta uma fase concluída (`ok`) para pendente, com o motivo
    * registrado. `marcarFase` não desfaz um `ok` de propósito (um veredito gravado não se apaga por engano), e sem esta
    * saída a Arquiteta abria uma fase NOVA para corrigir a concluída — o plano crescia e a fase original seguia dizendo
@@ -4190,8 +4284,12 @@ export class AtividadeService {
       // 25/10, sobras: o review final seguinte não fechou porque o parcial da fase ainda rodava (ver `segurarConclusaoAteNovoFinal`).
       return `o review final ainda não cobre a fase ${a.reviewFinalInvalidado.fase}: ${a.reviewFinalInvalidado.motivo} Rode revisar_mudanca com tipo "final" de novo (ele espera o parcial) antes de concluir.`
     }
-    if (a.reviewFinalInvalidado) {
-      return `a fase ${a.reviewFinalInvalidado.fase} foi reaberta depois do review final (motivo: ${a.reviewFinalInvalidado.motivo}) — o veredito dele vale para o código de antes da correção. Rode revisar_mudanca com tipo "final" de novo antes de concluir.`
+    // G29 melhorias por agente, item 13: o review final só se repete quando CÓDIGO mudou depois dele, e no máximo uma vez (duas rodadas
+    // no total). Fase reaberta depois do final que só mexeu em documentação não pede final novo; e com as duas rodadas já gastas não há
+    // terceiro (`revisar_mudanca` o recusa), então a marca de "o final não viu a correção" não pode segurar a conclusão: o que mudou
+    // depois fica dito ao Jean em `nao_confirmado`, e o gate do merge é a conferência que sobra.
+    if (a.reviewFinalInvalidado && (a.totalReviewsFinais ?? 0) < LIMITE_DE_REVIEWS_FINAIS && mudancaDeCodigoDesdeOFinal(a).codigo) {
+      return `a fase ${a.reviewFinalInvalidado.fase} foi reaberta depois do review final (motivo: ${a.reviewFinalInvalidado.motivo}) — o veredito dele vale para o código de antes da correção. Rode revisar_mudanca com tipo "final" de novo antes de concluir (se só documentação mudou desde o final, ela responde que o anterior vale).`
     }
     // A terceira trava, ao lado da fase em curso e da fase pendente: resposta
     // em branco sobre a consolidação é o silêncio que esta etapa existe para

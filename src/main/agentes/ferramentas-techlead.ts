@@ -689,6 +689,121 @@ export function blocoDePadroesEVerificacaoParaODev(
   return partes.length ? `\n\n${partes.join('\n\n')}` : ''
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// G29 melhorias por agente, item 22 — os trechos que o plano cita, já lidos pelo harness
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Quantas referências `arquivo:linha`, quantas linhas de contexto de cada lado e quantos caracteres no total o pacote do dev leva. */
+export const TRECHOS_CITADOS = { referencias: 6, contexto: 20, caracteres: 4000, arquivoGrandeBytes: 30 * 1024 } as const
+
+const RE_ARQUIVO_E_LINHA = /(?:^|[\s`"'(,])((?:[\w.-]+\/)*[\w.-]+\.[A-Za-z0-9]{1,8}):(\d+)(?:[-–](\d+))?(?![\w/])/g
+
+/** Acha o arquivo citado numa das pastas (a da fase, depois a do projeto). Caminho com `..` ou absoluto nunca sai da pasta. */
+function resolverArquivoCitado(arquivo: string, pastas: readonly string[]): string | null {
+  const limpo = arquivo.replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!limpo || limpo.startsWith('/') || /^[a-z]:/i.test(limpo) || limpo.split('/').includes('..')) return null
+  for (const p of pastas) {
+    const caminho = join(p, limpo)
+    try {
+      if (existsSync(caminho) && statSync(caminho).isFile()) return caminho
+    } catch {
+      // segue para a próxima pasta
+    }
+  }
+  return null
+}
+
+/**
+ * Item 22 (docs/G29-MELHORIAS-POR-AGENTE.md §4 item 1): para cada `arquivo:linha` (ou `arquivo:ini-fim`) citado na instrução da fase, o
+ * harness lê o trecho (±20 linhas, até 6 referências e 4 mil caracteres no total) e o anexa ao pedido do dev, numerado, para ele não
+ * reler o arquivo inteiro (o `testar.mjs` do laboratório tem 86 KB e o dev o lia todo para acrescentar um caso: 65 a 139 s por fase).
+ * Arquivo que não existe: "não encontrado". Arquivo grande citado SEM linha: só o aviso para ler por trecho. Vazio sem nada a dizer.
+ * `arquivosCitados` é o de `arquiteta.ts` (os arquivos que a instrução cita, sem os exemplos de comando); `pastas` são onde procurar.
+ */
+export function blocoDosTrechosCitados(
+  instrucao: string,
+  pastas: readonly string[],
+  arquivosCitados: (instrucao: string) => string[]
+): string {
+  const referencias: Array<{ arquivo: string; ini: number; fim: number }> = []
+  const vistas = new Set<string>()
+  RE_ARQUIVO_E_LINHA.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = RE_ARQUIVO_E_LINHA.exec(instrucao))) {
+    const ini = Number(m[2])
+    const fim = m[3] ? Number(m[3]) : ini
+    if (!(ini >= 1) || fim < ini) continue
+    const chave = `${m[1]}:${ini}-${fim}`
+    if (vistas.has(chave)) continue
+    vistas.add(chave)
+    referencias.push({ arquivo: m[1]!, ini, fim })
+  }
+  const itens: string[] = []
+  let usados = 0
+  let cortou = false
+  for (const ref of referencias.slice(0, TRECHOS_CITADOS.referencias)) {
+    const rotulo = `\`${ref.arquivo}:${ref.ini}${ref.fim !== ref.ini ? `-${ref.fim}` : ''}\``
+    const caminho = resolverArquivoCitado(ref.arquivo, pastas)
+    if (!caminho) {
+      itens.push(`- ${rotulo}: não encontrado`)
+      continue
+    }
+    let linhas: string[]
+    try {
+      linhas = readFileSync(caminho, 'utf8').replace(/\r\n/g, '\n').split('\n')
+      if (linhas.length > 1 && linhas[linhas.length - 1] === '') linhas.pop() // a quebra de linha final não é uma linha
+    } catch {
+      itens.push(`- ${rotulo}: não consegui ler`)
+      continue
+    }
+    if (ref.ini > linhas.length) {
+      itens.push(`- ${rotulo}: o arquivo só tem ${linhas.length} linha(s)`)
+      continue
+    }
+    const de = Math.max(1, ref.ini - TRECHOS_CITADOS.contexto)
+    const ate = Math.min(linhas.length, ref.fim + TRECHOS_CITADOS.contexto)
+    const largura = String(ate).length
+    const corpo: string[] = []
+    for (let n = de; n <= ate; n++) {
+      const linha = `${String(n).padStart(largura, ' ')}| ${linhas[n - 1]}`
+      if (usados + linha.length + 1 > TRECHOS_CITADOS.caracteres) {
+        cortou = true
+        break
+      }
+      corpo.push(linha)
+      usados += linha.length + 1
+    }
+    if (!corpo.length) {
+      cortou = true
+      break
+    }
+    itens.push(`**${rotulo}** (linhas ${de}-${de + corpo.length - 1} de ${linhas.length})\n\`\`\`\n${corpo.join('\n')}\n\`\`\``)
+    if (cortou) break
+  }
+  if (referencias.length > TRECHOS_CITADOS.referencias) itens.push(`(mais ${referencias.length - TRECHOS_CITADOS.referencias} referência(s) não lida(s): o teto é ${TRECHOS_CITADOS.referencias})`)
+  if (cortou) itens.push(`(o teto de ${TRECHOS_CITADOS.caracteres} caracteres de trechos acabou: leia o resto por trecho — \`sed -n 'ini,fimp' arquivo\`)`)
+
+  // Arquivo grande citado sem linha: só o aviso. (Os que já têm trecho lido acima ficam de fora.)
+  const comLinha = new Set(referencias.map((r) => r.arquivo.replace(/^\.\//, '').toLowerCase()))
+  const grandes: string[] = []
+  for (const citado of arquivosCitados(instrucao)) {
+    const nome = citado.replace(/^\.\//, '')
+    if (comLinha.has(nome.toLowerCase())) continue
+    const caminho = resolverArquivoCitado(nome, pastas)
+    if (!caminho) continue
+    try {
+      const bytes = statSync(caminho).size
+      if (bytes >= TRECHOS_CITADOS.arquivoGrandeBytes) grandes.push(`- \`${nome}\`: arquivo de ${Math.round(bytes / 1024)} KB: leia por trecho (\`grep -n\`, \`sed -n\`)`)
+    } catch {
+      // arquivo sumiu entre a checagem e a leitura: sem aviso
+    }
+  }
+  const partes: string[] = []
+  if (itens.length) partes.push(`Trechos citados no plano (já lidos; use-os em vez de reler o arquivo inteiro):\n\n${itens.join('\n\n')}`)
+  if (grandes.length) partes.push(`Arquivos grandes citados no plano:\n${grandes.slice(0, 4).join('\n')}`)
+  return partes.length ? `\n\n${partes.join('\n\n')}` : ''
+}
+
 /** O bloco do pacote do TECHLEAD com os padrões que ele precisa declarar conferidos (`julgar_fase.padroes_conferidos`). Vazio sem padrão de fato. */
 export function blocoDePadroesParaOTechlead(numero: number, padroes: readonly string[] | undefined): string {
   const reais = padroesDeFato(padroes)

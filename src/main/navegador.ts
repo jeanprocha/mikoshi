@@ -595,7 +595,20 @@ export type LoginDeclarado = {
   hosts?: string[]
 }
 
-export type ConfigNavegador = { hosts?: string[]; logins: Record<string, LoginDeclarado> }
+export type ConfigNavegador = {
+  hosts?: string[]
+  logins: Record<string, LoginDeclarado>
+  /**
+   * G.29 melhorias por agente, bloco 5 (item 18, gravados pela tela de Configuração da web — `mikoshi-web/servidor/qa.ts`, que é a dona do esquema):
+   * o ambiente de TESTE onde a QA pode agir (um nome do `ambientes.json`), se ela pode criar dado nele sem pedir o cartão ao Jean, os comandos
+   * que criam e limpam a massa de teste, e o que a QA precisa saber do projeto. Lidos com tolerância: campo ausente ou com o tipo errado é
+   * ignorado (a ficha antiga continua valendo), e nunca derruba a leitura de `hosts` e `logins`.
+   */
+  ambienteDeTeste?: string
+  podeCriarDados?: boolean
+  dadosDeTeste?: { criar: string[]; limpar: string[] }
+  observacoes?: string
+}
 
 export const ARQUIVO_NAVEGADOR = 'navegador.json'
 
@@ -658,7 +671,19 @@ export function validarConfigNavegador(bruto: unknown, origem = 'navegador.json'
       ...(listaDeHosts(l.hosts, `login "${nome}".hosts`) ? { hosts: listaDeHosts(l.hosts, `login "${nome}".hosts`) } : {})
     }
   }
-  return { ...(hosts ? { hosts } : {}), logins }
+  const textoOuNada = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+  const comandos = (v: unknown): string[] => (Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string' && c.trim() !== '').map((c) => c.trim()) : [])
+  const brutoDados = o.dadosDeTeste && typeof o.dadosDeTeste === 'object' && !Array.isArray(o.dadosDeTeste) ? (o.dadosDeTeste as Record<string, unknown>) : null
+  const ambienteDeTeste = textoOuNada(o.ambienteDeTeste)
+  const observacoes = textoOuNada(o.observacoes)
+  return {
+    ...(hosts ? { hosts } : {}),
+    logins,
+    ...(ambienteDeTeste ? { ambienteDeTeste } : {}),
+    ...(typeof o.podeCriarDados === 'boolean' ? { podeCriarDados: o.podeCriarDados } : {}),
+    ...(brutoDados ? { dadosDeTeste: { criar: comandos(brutoDados.criar), limpar: comandos(brutoDados.limpar) } } : {}),
+    ...(observacoes ? { observacoes } : {})
+  }
 }
 
 /** Os nomes das chaves do `segredos.env` de um login: o que a ficha declara, ou `NAVEGADOR_<NOME>_URL|USUARIO|SENHA`. */

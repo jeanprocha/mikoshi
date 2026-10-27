@@ -274,7 +274,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     limiteDeFerramentas = Number.isInteger(msg.limiteDeFerramentas) && msg.limiteDeFerramentas > 0 ? msg.limiteDeFerramentas : null
     // Só muda o texto da recusa de quem só lê (revisor ou observador).
     // `documentacao` (G29, decisão 9): a sessão do `documentar` da Arquiteta — o envelope só deixa escrever documento.
-    papel = msg.papel === 'observador' ? 'observador' : msg.papel === 'documentacao' ? 'documentacao' : null
+    // `observador-po` (G29 melhorias por agente, item 16): o observador da PO — o envelope só deixa ler README, docs, textos de interface e telas.
+    papel = msg.papel === 'observador' ? 'observador' : msg.papel === 'observador-po' ? 'observador-po' : msg.papel === 'documentacao' ? 'documentacao' : null
     const pedido = Buffer.from(msg.pedidoBase64, 'base64').toString('utf8')
     // Dois jeitos de a sessão ganhar contrato, e a diferença importa:
     //
@@ -445,7 +446,7 @@ function adrsQueJaEstavamNoGit(lista, basesPorPasta = null) {
  * Passado o teto, a chamada é negada e ele responde com o que já tem.
  */
 let limiteDeFerramentas = null
-/** `'observador'` para a sessão do `observar_projeto`, `'documentacao'` para a do `documentar`; o resto, sem papel declarado. */
+/** `'observador'` para a sessão do `observar_projeto` (`'observador-po'` quando é da PO), `'documentacao'` para a do `documentar`; o resto, sem papel declarado. */
 let papel = null
 let ferramentasUsadas = 0
 
@@ -480,6 +481,8 @@ function ctxDoEnvelope(input) {
     raiz: raizEnvelope,
     somenteLeitura,
     ...(papel ? { papel } : {}),
+    // O observador da PO resolve caminho relativo contra a pasta do projeto (`leitura-da-po.ts`); os outros papéis não olham este campo sem as regras de repositório.
+    ...(papel === 'observador-po' ? { cwd: process.cwd() } : {}),
     comandosDeTeste,
     branchAtual: branchAtualSeRelevante(input),
     branchBase: branchBaseArg || undefined,
@@ -659,7 +662,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       // esta é uma sessão da Mikoshi, governada pelo envelope desta ponte: o
       // `docs-protegidos.sh` deixa passar a fase de documentação, e o
       // `parar-sem-review.sh` não cobra review do executor (quem revisa é o revisor da ponte).
-      env: { ...process.env, MIKOSHI_SESSAO: papel === 'observador' ? 'observador' : somenteLeitura ? 'revisor' : 'executor' },
+      env: { ...process.env, MIKOSHI_SESSAO: papel === 'observador' || papel === 'observador-po' ? 'observador' : somenteLeitura ? 'revisor' : 'executor' },
       permissionMode: 'default',
       canUseTool,
       // G.25 §12 item 1 (rodada 4f) — o executor (e o revisor, que roda por
