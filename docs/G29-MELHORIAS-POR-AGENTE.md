@@ -89,6 +89,11 @@
 5. **Notas fora dos critérios com nível:** já no contrato; a QA é quem vê o produto por último antes do Jean, então o que ela vê de UX (texto, estado vazio, erro feio) vale como nota para a PO da próxima atividade.
 6. **Medir:** critérios provados N de M, "não testável aqui" (meta: zero com ficha completa), achados da QA que o review não viu, rodadas por atividade.
 
+## 5b. Duas decisões do Jean que mudam os blocos (27/10 à noite)
+
+- **Techlead corrige com autonomia** (decisão 8 do G29): o item 1 do techlead deixa de ser "até 2 fases de ajuste" e vira a regra: toda correção pequena no contexto da atividade é dele, com os limites medidos pela ferramenta (critério já aprovado, arquivos já tocados ou seus testes, instrução curta, nunca documentação) e um teto por atividade acima do qual é triagem.
+- **Documentação é da Arquiteta** (decisão 9): nenhuma fase de documentação para techlead e dev. A Arquiteta ganha a ferramenta `documentar` (subagente próprio, envelope só de documentação, sem fase, snapshot próprio) e a usa no fechamento; `definir_fases` e `acrescentar_fase` recusam fase cujo alvo é só documento; o review que acha erro de documento volta para ela. Comentário em código segue com o techlead.
+
 ## 6. O que fazer primeiro
 
 | Ordem | Mudança | Agentes | Onde |
