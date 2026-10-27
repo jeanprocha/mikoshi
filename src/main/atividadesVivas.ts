@@ -29,8 +29,12 @@ export const MAPA_VAZIO: MapaAtividadesVivas = new Map()
  * vez, ninguém trabalhando nela ainda), `concluida` e `cancelada` não entram
  * — e são justamente os três estados que, junto com `resumo === null`, tiram
  * o projeto do mapa (ver `aplicarResumoAtividade` abaixo).
+ *
+ * G.29 (PLANO-G29 §2): os quatro estados novos também são trabalho vivo — `plano` (a Arquiteta escreve o plano depois do ok da
+ * SPEC), `qa` (a QA prova pela interface), `revisao` (o fechamento: review final, consolidação, conclusão) e
+ * `aguardando-merge` (o gate do merge, a vez é do Jean). Sem eles a atividade sumia da vitrine a cada passagem de bola.
  */
-const ESTADOS_VIVOS = new Set(['spec', 'aguardando-ok', 'executando'])
+const ESTADOS_VIVOS = new Set(['spec', 'plano', 'aguardando-ok', 'executando', 'qa', 'revisao', 'aguardando-merge'])
 
 /**
  * Aplica o resumo que acabou de chegar de UM projeto ao mapa de antes.

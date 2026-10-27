@@ -67,6 +67,11 @@ export function diferencaDeResumos(
   if (antes.estado === 'spec' && depois.estado === 'aguardando-ok') {
     eventos.push({ tipo: 'spec-escrita', em, texto: 'SPEC escrita' })
   }
+  // G.29: com PO, a SPEC aprovada leva `spec → plano` (a Arquiteta escreve o plano depois) e `plano → aguardando-ok` é só o plano
+  // proposto — a "SPEC escrita" cai AQUI, no ok dela, e não duas vezes (a regra de cima só vale para o ok único, sem PO).
+  if (antes.estado === 'spec' && depois.estado === 'plano') {
+    eventos.push({ tipo: 'spec-escrita', em, texto: 'SPEC escrita' })
+  }
   if (antes.estado !== 'aguardando-ok' && depois.estado === 'aguardando-ok') {
     eventos.push({ tipo: 'plano-proposto', em, texto: 'propôs o plano' })
   }

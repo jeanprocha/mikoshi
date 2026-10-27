@@ -82,7 +82,16 @@ function laboratorio({ respostas = [], modo } = {}) {
     avisar: () => {},
     ...(modo ? { modo, documento: null } : {})
   })
-  const chamar = async (nome, args = {}) => (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  // G.29: com PO (desenvolvimento médio), `aprovar_spec` exige `criterios_prova` — o assunto deste teste é o gate, não o provaPor
+  // (provado em `testar-agentes-ferramentas.mjs`), então a chamada sem o campo ganha "codigo" para cada critério que a atividade tem.
+  const chamar = async (nome, args = {}) => {
+    if (nome === 'aprovar_spec' && args.criterios_prova === undefined) {
+      const dir = ativa()
+      const a = dir ? JSON.parse(readFileSync(join(dir, 'atividade.json'), 'utf8')) : null
+      args = { ...args, criterios_prova: (a?.criterios ?? []).map((c) => ({ id: c.id, provaPor: 'codigo' })) }
+    }
+    return (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+  }
   const pastas = () => readdirSync(join(base, 'atividades')).map((s) => join(base, 'atividades', s))
   const ativa = () => pastas().find((p) => !['concluida', 'cancelada', 'registrada'].includes(JSON.parse(readFileSync(join(p, 'atividade.json'), 'utf8')).estado))
   const estado = () => JSON.parse(readFileSync(join(ativa(), 'atividade.json'), 'utf8'))

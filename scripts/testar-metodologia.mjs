@@ -1,45 +1,31 @@
 /**
- * TESTE SECO do recorte situacional em `src/main/metodologia.ts` (2026-09-10,
- * item 18 do PONTOS-FRACOS-ARQUITETA.md — "orçamento de instrução apertado, e
- * a arquiteta nunca foi recortada").
+ * TESTE SECO dos contratos em `src/main/metodologia.ts` (2026-09-10, item 18 do PONTOS-FRACOS-ARQUITETA.md — recorte
+ * situacional; 2026-10-27, G.29 passo 1b — o contrato único da arquiteta partido em NÚCLEO + um contrato por papel).
  *
- * O alvo é o BUNDLE (`ponte/metodologia.bundle.mjs`), não o `.ts` — mesmo
- * princípio do `testar-ambientes.mjs`: é o bundle que a ponte carrega de
- * verdade, então rodar contra ele prova que compila e se comporta certo.
+ * O alvo é o BUNDLE (`ponte/metodologia.bundle.mjs`), não o `.ts` — mesmo princípio do `testar-ambientes.mjs`: é o
+ * bundle que a ponte carrega de verdade, então rodar contra ele prova que compila e se comporta certo.
  *
- * Fixture: um `metodologia.md` de MENTIRA (nunca o real), com os três
- * contratos e as cinco seções situacionais que existem hoje — as quatro da
- * arquiteta mais a do executor — mais a do revisor, seis ao todo. Os
- * títulos das seções vêm IMPORTADOS do bundle (`TITULOS_SITUACIONAIS_ARQUITETA`,
- * `TITULO_SITUACIONAL_EXECUTOR`, `TITULO_SITUACIONAL_REVISOR`), não
- * digitados à mão aqui — se um título mudar em `metodologia.ts`, a fixture
- * segue junto, e o teste continua provando a coisa certa em vez de degradar
- * em silêncio para "a seção sumiu, mas isso é normal" (ver o comentário de
- * `partirSubsecao` sobre seção ausente não ser erro).
+ * Três fixtures de MENTIRA (nunca o arquivo real) e uma parte contra o arquivo REAL:
  *
- * O que a suíte prova, um caso por vez:
- *
- *   1. Cada papel recebe SÓ o que é dele — a arquiteta não vê texto do
- *      executor nem do revisor, e vice-versa nos dois sentidos.
- *   2. Nenhuma seção situacional aparece no contrato BASE de ninguém — ela só
- *      existe em `situacionais[chave]`.
- *   3. Cada seção situacional sai inteira e correta na chave certa.
- *   4. Seção situacional AUSENTE do arquivo (alguém apagou) não derruba o
- *      carregamento — vira string vazia, como o comentário de `partirSubsecao`
- *      promete.
- *   5. A PROVA QUE MAIS IMPORTA: nenhuma instrução do original desaparece.
- *      Para cada contrato, a contagem de instruções do texto ORIGINAL
- *      (íntegro, antes do recorte) bate exatamente com a soma de
- *      (contrato BASE entregue) + (todas as seções situacionais recortadas
- *      dele) — usando a MESMA régua de `scripts/contar-instrucoes.mjs`
- *      (`contarBloco`/`analisar`, importadas de lá, não duplicadas aqui).
+ *   A. FORMATO ANTIGO — o `metodologia.md` de antes do G.29 (três contratos, as situacionais dentro deles). É o que o
+ *      `/home/jean/metodologia.md` da VPS é até o Jean aplicar a metodologia nova, e a ponte nova tem que carregá-lo
+ *      sem cair. Aqui ficam os casos de sempre: cada papel recebe SÓ o que é dele; situacional não vaza para o
+ *      contrato base; secção ausente vira string vazia; e a PROVA QUE MAIS IMPORTA: nenhuma instrução desaparece no
+ *      recorte (a MESMA régua de `scripts/contar-instrucoes.mjs`, importada de lá, não duplicada).
+ *   B. FORMATO NOVO — núcleo, PO, arquiteta (com `### Sem PO` e os três `### Momento:`), techlead, executor, QA,
+ *      revisor, `## Seções situacionais` e, no fim, o contrato antigo `(v1 …)`, que NÃO pode entrar em nenhuma carga.
+ *      Prova `comporContrato`, `medirContratos` e os tetos.
+ *   C. FALLBACK — vivo antigo (ou incompleto) + semente nova: as seções que faltam vêm da semente e entram em
+ *      `avisos`; nada derruba a sessão.
+ *   D. O ARQUIVO REAL (`ponte/metodologia.md`): as seções existem, os TETOS valem (o teste FALHA se um contrato
+ *      passar do teto), o contrato v1 fica fora da carga, e as chaves das situacionais de antes continuam as mesmas.
  *
  *   npm run test:metodologia
  */
 import { execSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { resolve, join } from 'node:path'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const bundle = process.env.METODOLOGIA_BUNDLE
@@ -49,17 +35,21 @@ if (!bundle) {
 
 const {
   carregarContratos,
+  comporContrato,
+  medirContratos,
+  TETOS,
+  REGRA_DE_IDIOMA,
   ARQUIVO_METODOLOGIA,
+  ARQUIVO_ESPECIALISTA,
   TITULOS_SITUACIONAIS_ARQUITETA,
+  TITULOS_SITUACIONAIS_NOVOS,
   TITULO_SITUACIONAL_EXECUTOR,
   TITULO_SITUACIONAL_REVISOR
 } = await import(pathToFileURL(resolve(bundle ?? 'ponte/metodologia.bundle.mjs')).href)
 
-// A MESMA régua do orçamento de instrução — nunca reimplementada aqui, pelo
-// motivo que o comentário de `contarBloco` em contar-instrucoes.mjs explica:
-// uma régua reproduzida de memória diverge da original mais cedo ou mais
-// tarde, e é exatamente esse tipo de divergência que este teste existe para
-// pegar.
+// A MESMA régua do orçamento de instrução — nunca reimplementada aqui, pelo motivo que o comentário de `contarBloco`
+// em contar-instrucoes.mjs explica: uma régua reproduzida de memória diverge da original mais cedo ou mais tarde, e é
+// exatamente esse tipo de divergência que este teste existe para pegar.
 const { contarBloco, analisar } = await import(pathToFileURL(resolve('scripts/contar-instrucoes.mjs')).href)
 
 let total = 0
@@ -68,19 +58,28 @@ const conferir = (rotulo, ok, detalhe) => {
   total++
   if (!ok) {
     falhou++
-    console.log(`FALHOU  ${rotulo}${detalhe ? `\n        ${detalhe}` : ''}`)
+    console.log(`FALHOU  ${rotulo}${detalhe ? `\n        ${String(detalhe).slice(0, 600)}` : ''}`)
   }
 }
 
 const contar = (texto) => contarBloco((texto ?? '').split('\n'))
 
-// ------------------------------------------------------------- a fixture
+// ------------------------------------------------------------- as fixtures
 const homolog = TITULOS_SITUACIONAIS_ARQUITETA['arquiteta:homolog']
 const paralelaArquiteta = TITULOS_SITUACIONAIS_ARQUITETA['arquiteta:paralela']
 const gateRecusa = TITULOS_SITUACIONAIS_ARQUITETA['arquiteta:gate-recusa']
 const consolidacaoPendencia = TITULOS_SITUACIONAIS_ARQUITETA['arquiteta:consolidacao-pendencia']
+const CHAVES_DE_ANTES = [
+  'executor:paralela',
+  'revisor:git-cego',
+  'arquiteta:homolog',
+  'arquiteta:paralela',
+  'arquiteta:gate-recusa',
+  'arquiteta:consolidacao-pendencia'
+]
+const CHAVES_NOVAS = ['techlead:paralela', 'qa:sem-tela', 'arquiteta:triagem']
 
-/** Monta um `metodologia.md` de mentira; `omitir` tira uma seção situacional, para o caso 4. */
+/** A fixture do FORMATO ANTIGO; `omitir` tira uma seção situacional, para o caso 4. */
 function montarFixture(omitir) {
   const manter = (titulo, corpo) => (titulo === omitir ? '' : `\n\n### ${titulo}\n\n${corpo}`)
   return `# Metodologia FALSA (fixture de teste, não é a real)
@@ -119,150 +118,416 @@ function montarFixture(omitir) {
 `
 }
 
-const raiz = mkdtempSync(join(tmpdir(), 'metodologia-teste-'))
-const sementeDir = join(raiz, 'semente')
-const vivoDir = join(raiz, 'vivo')
-mkdirSync(sementeDir, { recursive: true })
-// vivoDir NASCE vazio de propósito: `lerVivoOuSemear` semeia a partir da
-// semente no primeiro uso, exatamente como numa VPS nova — o teste exercita
-// esse caminho de fábrica em vez de só o caso "arquivo já existe".
+/** A fixture do FORMATO NOVO, na ordem do arquivo real; `semBlocosNovos` tira as três situacionais novas. */
+function montarFixtureNova({ semBlocosNovos = false, semNucleo = false } = {}) {
+  const novas = semBlocosNovos
+    ? ''
+    : `
 
-try {
-  writeFileSync(join(sementeDir, ARQUIVO_METODOLOGIA), montarFixture(), 'utf8')
+### ${TITULOS_SITUACIONAIS_NOVOS['techlead:paralela']}
 
-  const m = carregarContratos(vivoDir, sementeDir)
+**Regra techlead-paralela 1.**
 
-  // ---------------------------------------------- 1. isolamento por papel
-  conferir(
-    'arquiteta nao recebe texto do executor',
-    !m.arquiteta.includes('Regra sempre do executor'),
-    m.arquiteta
-  )
-  conferir('arquiteta nao recebe texto do revisor', !m.arquiteta.includes('Regra sempre do revisor'), m.arquiteta)
-  conferir('executor nao recebe texto da arquiteta', !m.executor.includes('Regra sempre da arquiteta'), m.executor)
-  conferir('executor nao recebe texto do revisor', !m.executor.includes('Regra sempre do revisor'), m.executor)
-  conferir('revisor nao recebe texto da arquiteta', !m.revisor.includes('Regra sempre da arquiteta'), m.revisor)
-  conferir('revisor nao recebe texto do executor', !m.revisor.includes('Regra sempre do executor'), m.revisor)
+### ${TITULOS_SITUACIONAIS_NOVOS['qa:sem-tela']}
 
-  conferir('arquiteta recebe a propria regra sempre', m.arquiteta.includes('Regra sempre da arquiteta 1'))
-  conferir('executor recebe a propria regra sempre', m.executor.includes('Regra sempre do executor 1'))
-  conferir('revisor recebe a propria regra sempre', m.revisor.includes('Regra sempre do revisor 1'))
+**Regra qa-sem-tela 1.**
 
-  // A língua da Frequência (24/10): os três contratos fecham com a regra de português, venha o texto do arquivo vivo que vier.
-  conferir(
-    'os tres contratos terminam com a regra de idioma (portugues do Brasil, inclusive a description dos comandos)',
-    [m.arquiteta, m.executor, m.revisor].every((c) => c.trimEnd().endsWith('Escreva tudo em português do Brasil, inclusive a `description` dos comandos. Não traduza nomes de código, comandos nem a saída de programas.'))
-  )
+### ${TITULOS_SITUACIONAIS_NOVOS['arquiteta:triagem']}
 
-  // --------------------------------- 2. situacional nao vaza pro contrato base
-  conferir('base da arquiteta nao tem a secao homolog', !m.arquiteta.includes('Regra homolog 1'))
-  conferir('base da arquiteta nao tem a secao paralela', !m.arquiteta.includes('Regra paralela da arquiteta 1'))
-  conferir('base da arquiteta nao tem a secao gate-recusa', !m.arquiteta.includes('Regra gate-recusa 1'))
-  conferir(
-    'base da arquiteta nao tem a secao consolidacao-pendencia',
-    !m.arquiteta.includes('Regra consolidacao-pendencia 1')
-  )
-  conferir('base do executor nao tem a secao paralela', !m.executor.includes('Regra executor-paralela 1'))
-  conferir('base do revisor nao tem a secao git-cego', !m.revisor.includes('Regra revisor-git-cego 1'))
+**Regra arquiteta-triagem 1.**`
+  return `# Metodologia FALSA nova
 
-  // ------------------------------------- 3. situacional sai na chave certa
-  conferir(
-    'arquiteta:homolog tem o bloco certo',
-    m.situacionais['arquiteta:homolog']?.includes('Regra homolog 1')
-  )
-  conferir(
-    'arquiteta:paralela tem o bloco certo',
-    m.situacionais['arquiteta:paralela']?.includes('Regra paralela da arquiteta 3')
-  )
-  conferir(
-    'arquiteta:gate-recusa tem o bloco certo',
-    m.situacionais['arquiteta:gate-recusa']?.includes('Regra gate-recusa 1')
-  )
-  conferir(
-    'arquiteta:consolidacao-pendencia tem o bloco certo',
-    m.situacionais['arquiteta:consolidacao-pendencia']?.includes('Regra consolidacao-pendencia 1')
-  )
-  conferir('executor:paralela tem o bloco certo', m.situacionais['executor:paralela']?.includes('Regra executor-paralela 1'))
-  conferir('revisor:git-cego tem o bloco certo', m.situacionais['revisor:git-cego']?.includes('Regra revisor-git-cego 1'))
+${semNucleo ? '' : '## Núcleo\n\n**Regra do nucleo 1.** Vale para todo papel.\n'}
+## Contrato da PO
 
-  // Cada bloco situacional só aparece NA PRÓPRIA chave, nunca nas outras —
-  // prova que o recorte não embaralhou seção de um papel com a de outro.
-  const chaves = Object.keys(m.situacionais)
-  for (const chave of chaves) {
-    for (const outra of chaves) {
-      if (chave === outra) continue
-      const meuBloco = m.situacionais[chave]
-      if (!meuBloco) continue
+**Regra sempre da PO 1.**
+
+## Contrato da arquiteta
+
+**Regra intro da arquiteta 1.**
+
+### Sem PO
+
+**Regra sem-PO da arquiteta 1.**
+
+### Momento: plano
+
+**Regra do momento plano 1.**
+
+### Momento: triagem
+
+**Regra do momento triagem 1.**
+
+### Momento: fechamento
+
+**Regra do momento fechamento 1.**
+
+## Contrato do techlead
+
+**Regra sempre do techlead 1.**
+
+## Contrato do executor
+
+**Regra sempre do executor 1.**
+
+### ${TITULO_SITUACIONAL_EXECUTOR}
+
+**Regra executor-paralela 1.**
+
+## Contrato da QA
+
+**Regra sempre da QA 1.**
+
+## Contrato do revisor
+
+**Regra sempre do revisor 1.**
+
+### ${TITULO_SITUACIONAL_REVISOR}
+
+**Regra revisor-git-cego 1.**
+
+## Seções situacionais
+
+### ${homolog}
+
+**Regra homolog 1.**
+
+### ${paralelaArquiteta}
+
+**Regra paralela da arquiteta 1.**
+
+### ${gateRecusa}
+
+**Regra gate-recusa 1.**
+
+### ${consolidacaoPendencia}
+
+**Regra consolidacao-pendencia 1.**${novas}
+
+## Contrato da arquiteta (v1, até 2026-10-27)
+
+**SENTINELA-V1 regra do contrato antigo.**
+
+### ${homolog}
+
+**SENTINELA-V1 homolog antigo.**
+`
+}
+
+const ESPECIALISTA = '# Especialista\n\nSENTINELA-ESPECIALISTA: fato sobre o Claude Code.\n'
+
+/** Cria uma pasta de teste com `semente/` (e `vivo/` só quando `vivo` é dado) e devolve os caminhos. */
+function lab(prefixo, { semente, vivo, especialista = true }) {
+  const raiz = mkdtempSync(join(tmpdir(), `metodologia-${prefixo}-`))
+  const sementeDir = join(raiz, 'semente')
+  const vivoDir = join(raiz, 'vivo')
+  mkdirSync(sementeDir, { recursive: true })
+  mkdirSync(vivoDir, { recursive: true })
+  if (semente != null) writeFileSync(join(sementeDir, ARQUIVO_METODOLOGIA), semente, 'utf8')
+  // `vivo` ausente de propósito: `lerVivoOuSemear` semeia a partir da semente no primeiro uso, como numa VPS nova.
+  if (vivo != null) writeFileSync(join(vivoDir, ARQUIVO_METODOLOGIA), vivo, 'utf8')
+  if (especialista) writeFileSync(join(sementeDir, ARQUIVO_ESPECIALISTA), ESPECIALISTA, 'utf8')
+  return { raiz, sementeDir, vivoDir, limpar: () => rmSync(raiz, { recursive: true, force: true }) }
+}
+
+const IDIOMA = 'Escreva tudo em português do Brasil, inclusive a `description` dos comandos. Não traduza nomes de código, comandos nem a saída de programas.'
+
+// =============================================================================== A. FORMATO ANTIGO
+{
+  const L = lab('antigo', { semente: montarFixture(), especialista: false })
+  try {
+    const m = carregarContratos(L.vivoDir, L.sementeDir)
+
+    // ---------------------------------------------- 1. isolamento por papel
+    conferir('arquiteta nao recebe texto do executor', !m.arquiteta.includes('Regra sempre do executor'), m.arquiteta)
+    conferir('arquiteta nao recebe texto do revisor', !m.arquiteta.includes('Regra sempre do revisor'), m.arquiteta)
+    conferir('executor nao recebe texto da arquiteta', !m.executor.includes('Regra sempre da arquiteta'), m.executor)
+    conferir('executor nao recebe texto do revisor', !m.executor.includes('Regra sempre do revisor'), m.executor)
+    conferir('revisor nao recebe texto da arquiteta', !m.revisor.includes('Regra sempre da arquiteta'), m.revisor)
+    conferir('revisor nao recebe texto do executor', !m.revisor.includes('Regra sempre do executor'), m.revisor)
+
+    conferir('arquiteta recebe a propria regra sempre', m.arquiteta.includes('Regra sempre da arquiteta 1'))
+    conferir('executor recebe a propria regra sempre', m.executor.includes('Regra sempre do executor 1'))
+    conferir('revisor recebe a propria regra sempre', m.revisor.includes('Regra sempre do revisor 1'))
+
+    // A língua da Frequência (24/10): o EXECUTOR fecha com a regra de português, venha o texto do arquivo vivo que vier.
+    // Desde o G.29 os outros papéis não levam a linha no fim do contrato: a regra deles está no núcleo.
+    conferir('o executor termina com a regra de idioma (portugues do Brasil, inclusive a description dos comandos)', m.executor.trimEnd().endsWith(IDIOMA))
+    conferir('a regra de idioma exportada e a de sempre', REGRA_DE_IDIOMA === IDIOMA)
+    conferir('arquiteta e revisor NAO terminam mais com a regra de idioma (ela vem do nucleo)', !m.arquiteta.includes(IDIOMA) && !m.revisor.includes(IDIOMA))
+
+    // --------------------------------- 2. situacional nao vaza pro contrato base
+    conferir('base da arquiteta nao tem a secao homolog', !m.arquiteta.includes('Regra homolog 1'))
+    conferir('base da arquiteta nao tem a secao paralela', !m.arquiteta.includes('Regra paralela da arquiteta 1'))
+    conferir('base da arquiteta nao tem a secao gate-recusa', !m.arquiteta.includes('Regra gate-recusa 1'))
+    conferir('base da arquiteta nao tem a secao consolidacao-pendencia', !m.arquiteta.includes('Regra consolidacao-pendencia 1'))
+    conferir('base do executor nao tem a secao paralela', !m.executor.includes('Regra executor-paralela 1'))
+    conferir('base do revisor nao tem a secao git-cego', !m.revisor.includes('Regra revisor-git-cego 1'))
+
+    // ------------------------------------- 3. situacional sai na chave certa
+    conferir('arquiteta:homolog tem o bloco certo', m.situacionais['arquiteta:homolog']?.includes('Regra homolog 1'))
+    conferir('arquiteta:paralela tem o bloco certo', m.situacionais['arquiteta:paralela']?.includes('Regra paralela da arquiteta 3'))
+    conferir('arquiteta:gate-recusa tem o bloco certo', m.situacionais['arquiteta:gate-recusa']?.includes('Regra gate-recusa 1'))
+    conferir('arquiteta:consolidacao-pendencia tem o bloco certo', m.situacionais['arquiteta:consolidacao-pendencia']?.includes('Regra consolidacao-pendencia 1'))
+    conferir('executor:paralela tem o bloco certo', m.situacionais['executor:paralela']?.includes('Regra executor-paralela 1'))
+    conferir('revisor:git-cego tem o bloco certo', m.situacionais['revisor:git-cego']?.includes('Regra revisor-git-cego 1'))
+
+    // Cada bloco situacional só aparece NA PRÓPRIA chave, nunca nas outras — prova que o recorte não embaralhou seção de
+    // um papel com a de outro.
+    const chaves = Object.keys(m.situacionais)
+    for (const chave of chaves) {
+      for (const outra of chaves) {
+        if (chave === outra) continue
+        const meuBloco = m.situacionais[chave]
+        if (!meuBloco) continue
+        conferir(`situacionais['${chave}'] nao vaza para situacionais['${outra}']`, !m.situacionais[outra]?.includes(meuBloco))
+      }
+    }
+
+    // ---- G.29, compatibilidade: o vivo antigo não tem núcleo nem os contratos novos, e nada disso derruba o carregamento
+    conferir('vivo antigo: as chaves de antes continuam as mesmas', CHAVES_DE_ANTES.every((c) => c in m.situacionais), Object.keys(m.situacionais).join(', '))
+    conferir('vivo antigo: as chaves NOVAS so aparecem quando ha o bloco (aqui nao ha: o consumidor de hoje nao as conhece)', CHAVES_NOVAS.every((c) => !(c in m.situacionais)), Object.keys(m.situacionais).join(', '))
+    conferir('vivo antigo: nucleo, PO, techlead e QA saem vazios e vao para os avisos, sem lancar', m.nucleo === '' && m.po === '' && m.techlead === '' && m.qa === '' && m.avisos.length >= 4, JSON.stringify(m.avisos))
+    conferir('vivo antigo: o aviso diz que o contrato da arquiteta esta no formato antigo', m.avisos.some((a) => a.includes('formato antigo')), JSON.stringify(m.avisos))
+    conferir('vivo antigo: comporContrato sem nucleo devolve so o contrato (sem linhas soltas)', comporContrato(m, 'arquiteta') === m.arquiteta)
+
+    // ------------------------------- 4. secao ausente nao derruba o carregamento
+    const Lo = lab('omitido', { semente: montarFixture(homolog), especialista: false })
+    try {
+      const mOmitido = carregarContratos(Lo.vivoDir, Lo.sementeDir)
+      conferir('secao homolog apagada do arquivo vira string vazia, nao erro', mOmitido.situacionais['arquiteta:homolog'] === '')
       conferir(
-        `situacionais['${chave}'] nao vaza para situacionais['${outra}']`,
-        !m.situacionais[outra]?.includes(meuBloco)
+        'as outras tres secoes situacionais da arquiteta continuam intactas',
+        mOmitido.situacionais['arquiteta:paralela']?.includes('Regra paralela da arquiteta 1') &&
+          mOmitido.situacionais['arquiteta:gate-recusa']?.includes('Regra gate-recusa 1') &&
+          mOmitido.situacionais['arquiteta:consolidacao-pendencia']?.includes('Regra consolidacao-pendencia 1')
+      )
+      conferir('contrato base da arquiteta continua saindo inteiro sem a secao apagada', mOmitido.arquiteta.includes('Regra sempre da arquiteta 1'))
+    } finally {
+      Lo.limpar()
+    }
+
+    // ------------- 5. a prova que mais importa: nenhuma instrução desaparece
+    const fixtureCompleta = montarFixture()
+    // `analisar` com um Set vazio marca NADA como situacional — o que ele devolve em `instrucoes` por contrato é a
+    // contagem do texto ORIGINAL, íntegro, antes de qualquer recorte. É o número contra o qual a soma (base entregue +
+    // situacionais recortadas) tem que bater.
+    const original = analisar(fixtureCompleta, new Set())
+    const porTitulo = (titulo) => original.find((c) => c.titulo === titulo)
+    const casos = [
+      {
+        titulo: 'Contrato da arquiteta',
+        base: m.arquiteta,
+        blocos: [m.situacionais['arquiteta:homolog'], m.situacionais['arquiteta:paralela'], m.situacionais['arquiteta:gate-recusa'], m.situacionais['arquiteta:consolidacao-pendencia']]
+      },
+      { titulo: 'Contrato do executor', base: m.executor, blocos: [m.situacionais['executor:paralela']] },
+      { titulo: 'Contrato do revisor', base: m.revisor, blocos: [m.situacionais['revisor:git-cego']] }
+    ]
+    for (const caso of casos) {
+      const c = porTitulo(caso.titulo)
+      conferir(`"${caso.titulo}" existe no original`, !!c, JSON.stringify(original.map((x) => x.titulo)))
+      if (!c) continue
+      const somaEntregue = contar(caso.base) + caso.blocos.reduce((acc, b) => acc + contar(b), 0)
+      conferir(
+        `"${caso.titulo}": original (${c.instrucoes}) == base entregue + situacionais (${somaEntregue})`,
+        c.instrucoes === somaEntregue,
+        `original=${c.instrucoes} base=${contar(caso.base)} situacionais=${caso.blocos.map(contar).join('+')}`
       )
     }
-  }
-
-  // ------------------------------- 4. secao ausente nao derruba o carregamento
-  const raizOmitido = mkdtempSync(join(tmpdir(), 'metodologia-teste-omitido-'))
-  const sementeOmitido = join(raizOmitido, 'semente')
-  const vivoOmitido = join(raizOmitido, 'vivo')
-  mkdirSync(sementeOmitido, { recursive: true })
-  try {
-    writeFileSync(join(sementeOmitido, ARQUIVO_METODOLOGIA), montarFixture(homolog), 'utf8')
-    const mOmitido = carregarContratos(vivoOmitido, sementeOmitido)
-    conferir(
-      'secao homolog apagada do arquivo vira string vazia, nao erro',
-      mOmitido.situacionais['arquiteta:homolog'] === ''
-    )
-    conferir(
-      'as outras tres secoes situacionais da arquiteta continuam intactas',
-      mOmitido.situacionais['arquiteta:paralela']?.includes('Regra paralela da arquiteta 1') &&
-        mOmitido.situacionais['arquiteta:gate-recusa']?.includes('Regra gate-recusa 1') &&
-        mOmitido.situacionais['arquiteta:consolidacao-pendencia']?.includes('Regra consolidacao-pendencia 1')
-    )
-    conferir(
-      'contrato base da arquiteta continua saindo inteiro sem a secao apagada',
-      mOmitido.arquiteta.includes('Regra sempre da arquiteta 1')
-    )
   } finally {
-    rmSync(raizOmitido, { recursive: true, force: true })
+    L.limpar()
+  }
+}
+
+// =============================================================================== B. FORMATO NOVO
+{
+  const L = lab('novo', { semente: montarFixtureNova() })
+  try {
+    const m = carregarContratos(L.vivoDir, L.sementeDir)
+
+    conferir('novo: todas as secoes novas sao extraidas', m.nucleo.includes('Regra do nucleo 1') && m.po.includes('Regra sempre da PO 1') && m.arquiteta.includes('Regra intro da arquiteta 1') && m.techlead.includes('Regra sempre do techlead 1') && m.qa.includes('Regra sempre da QA 1') && m.executor.includes('Regra sempre do executor 1') && m.revisor.includes('Regra sempre do revisor 1'))
+    conferir('novo: vivo completo, sem avisos', m.avisos.length === 0, JSON.stringify(m.avisos))
+    conferir('novo: a arquiteta tem o Sem PO e os tres momentos', ['Sem PO', 'Momento: plano', 'Momento: triagem', 'Momento: fechamento'].every((t) => m.arquiteta.includes(`### ${t}`)))
+    conferir('novo: o que e de um contrato nao aparece em outro', !m.po.includes('Regra intro da arquiteta') && !m.techlead.includes('Regra sempre da QA') && !m.qa.includes('Regra sempre do techlead') && !m.nucleo.includes('Regra sempre da PO') && !m.arquiteta.includes('Regra sempre do techlead'))
+
+    // O contrato antigo `(v1 …)` fica no fim, fora da carga: nenhum contrato, situacional ou composição o carrega.
+    const tudo = [m.nucleo, m.po, m.arquiteta, m.techlead, m.executor, m.qa, m.revisor, ...Object.values(m.situacionais)]
+    conferir('novo: "## Contrato da arquiteta (v1 …)" NAO entra em nenhum contrato nem situacional', tudo.every((t) => !t.includes('SENTINELA-V1')), tudo.find((t) => t.includes('SENTINELA-V1')))
+    conferir('novo: a situacional homolog e a da secao propria, nao a do v1', m.situacionais['arquiteta:homolog'].includes('Regra homolog 1') && !m.situacionais['arquiteta:homolog'].includes('SENTINELA-V1'))
+    for (const papel of ['po', 'arquiteta', 'techlead', 'executor', 'qa', 'revisor']) {
+      conferir(`novo: comporContrato('${papel}') nao tem o v1`, !comporContrato(m, papel).includes('SENTINELA-V1'))
+    }
+
+    // As situacionais: as de antes com as mesmas chaves, as novas com as chaves do G.29.
+    conferir('novo: as chaves de antes continuam existindo', CHAVES_DE_ANTES.every((c) => c in m.situacionais), Object.keys(m.situacionais).join(', '))
+    conferir('novo: as tres situacionais novas existem, cada uma com o seu bloco', m.situacionais['techlead:paralela']?.includes('Regra techlead-paralela 1') && m.situacionais['qa:sem-tela']?.includes('Regra qa-sem-tela 1') && m.situacionais['arquiteta:triagem']?.includes('Regra arquiteta-triagem 1'), JSON.stringify(m.situacionais))
+    conferir('novo: as situacionais da arquiteta nao ficam no contrato base', !m.arquiteta.includes('Regra homolog 1') && !m.arquiteta.includes('Regra arquiteta-triagem 1'))
+    conferir('novo: executor:paralela e revisor:git-cego saem dos contratos deles', m.situacionais['executor:paralela']?.includes('Regra executor-paralela 1') && m.situacionais['revisor:git-cego']?.includes('Regra revisor-git-cego 1') && !m.executor.includes('Regra executor-paralela 1') && !m.revisor.includes('Regra revisor-git-cego 1'))
+    const chaves = Object.keys(m.situacionais)
+    for (const chave of chaves) {
+      for (const outra of chaves) {
+        if (chave === outra || !m.situacionais[chave]) continue
+        conferir(`novo: situacionais['${chave}'] nao vaza para ['${outra}']`, !m.situacionais[outra]?.includes(m.situacionais[chave]))
+      }
+    }
+
+    // O especialista e a regra de idioma: SÓ o executor.
+    conferir('novo: o especialista vai SO para o executor', m.executor.includes('SENTINELA-ESPECIALISTA') && [m.nucleo, m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes('SENTINELA-ESPECIALISTA')))
+    conferir('novo: a regra de idioma fecha o executor e nao fecha mais os outros', m.executor.trimEnd().endsWith(IDIOMA) && [m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes(IDIOMA)))
+
+    // comporContrato: núcleo + contrato do papel; o especialista só no executor.
+    for (const papel of ['po', 'arquiteta', 'techlead', 'executor', 'qa', 'revisor']) {
+      const c = comporContrato(m, papel)
+      conferir(`comporContrato('${papel}') comeca pelo nucleo e traz o contrato do papel`, c.startsWith(m.nucleo) && c.includes(m[papel]) && c === `${m.nucleo}\n\n${m[papel]}`, c.slice(0, 200))
+      conferir(`comporContrato('${papel}') ${papel === 'executor' ? 'traz' : 'nao traz'} o especialista`, c.includes('SENTINELA-ESPECIALISTA') === (papel === 'executor'))
+    }
+
+    // O momento recorta o contrato da arquiteta: cada sessão recebe só o seu.
+    const plano = comporContrato(m, 'arquiteta', 'plano')
+    const triagem = comporContrato(m, 'arquiteta', 'triagem')
+    const fechamento = comporContrato(m, 'arquiteta', 'fechamento')
+    conferir('momento plano: tem o plano e o Sem PO, nao tem triagem nem fechamento', plano.includes('Regra do momento plano 1') && plano.includes('Regra sem-PO da arquiteta 1') && !plano.includes('Regra do momento triagem 1') && !plano.includes('Regra do momento fechamento 1'), plano)
+    conferir('momento triagem: so a triagem (sem o Sem PO)', triagem.includes('Regra do momento triagem 1') && !triagem.includes('Regra do momento plano 1') && !triagem.includes('Regra sem-PO da arquiteta 1') && !triagem.includes('Regra do momento fechamento 1'), triagem)
+    conferir('momento fechamento: so o fechamento', fechamento.includes('Regra do momento fechamento 1') && !fechamento.includes('Regra do momento plano 1') && !fechamento.includes('Regra do momento triagem 1'), fechamento)
+    conferir('os tres momentos levam o nucleo e a introducao da arquiteta', [plano, triagem, fechamento].every((c) => c.startsWith(m.nucleo) && c.includes('Regra intro da arquiteta 1')))
+    conferir('momento desconhecido devolve o contrato inteiro', comporContrato(m, 'arquiteta', 'qualquer-coisa') === comporContrato(m, 'arquiteta'))
+    conferir('momento em papel que nao tem momentos e ignorado', comporContrato(m, 'techlead', 'plano') === comporContrato(m, 'techlead'))
+
+    // medirContratos: o tamanho de cada contrato com teto, e o teste FALHA acima dele.
+    const medida = medirContratos(m)
+    conferir('medirContratos devolve os cinco contratos com teto', JSON.stringify(Object.keys(medida)) === JSON.stringify(['nucleo', 'po', 'arquiteta', 'techlead', 'qa']) && medida.po.caracteres === m.po.length && medida.po.teto === TETOS.po && medida.po.dentro === true, JSON.stringify(medida))
+    conferir('TETOS: 5.000 no nucleo e 8.000 nos contratos', TETOS.nucleo === 5000 && TETOS.po === 8000 && TETOS.arquiteta === 8000 && TETOS.techlead === 8000 && TETOS.qa === 8000)
+    const estourado = medirContratos({ ...m, qa: 'x'.repeat(TETOS.qa + 1), nucleo: 'x'.repeat(TETOS.nucleo) })
+    conferir('medirContratos acusa o contrato que passa do teto (e aceita o que bate no teto)', estourado.qa.dentro === false && estourado.nucleo.dentro === true && estourado.qa.caracteres === TETOS.qa + 1, JSON.stringify(estourado))
+  } finally {
+    L.limpar()
+  }
+}
+
+// =============================================================================== C. FALLBACK PARA A SEMENTE
+{
+  // C1. Vivo no formato antigo (a VPS até a implantação) + semente nova.
+  const semente = montarFixtureNova()
+  const vivoAntigo = `${montarFixture().replace('Regra sempre da arquiteta 1', 'Regra sempre da arquiteta 1 (VIVO ANTIGO)')}`
+  const L = lab('fallback', { semente, vivo: vivoAntigo })
+  try {
+    const m = carregarContratos(L.vivoDir, L.sementeDir)
+    conferir('fallback: o nucleo, a PO, o techlead e a QA vem da semente', m.nucleo.includes('Regra do nucleo 1') && m.po.includes('Regra sempre da PO 1') && m.techlead.includes('Regra sempre do techlead 1') && m.qa.includes('Regra sempre da QA 1'), JSON.stringify(m).slice(0, 300))
+    conferir('fallback: cada secao que veio da semente tem o seu aviso', ['Núcleo', 'Contrato da PO', 'Contrato do techlead', 'Contrato da QA'].every((t) => m.avisos.some((a) => a.includes(`"## ${t}"`) && a.includes('semente'))), JSON.stringify(m.avisos))
+    conferir('fallback: o contrato da arquiteta do vivo (antigo) segue valendo como esta, com aviso', m.arquiteta.includes('VIVO ANTIGO') && !m.arquiteta.includes('Regra do momento plano 1') && m.avisos.some((a) => a.includes('formato antigo')), JSON.stringify(m.avisos))
+    conferir('fallback: as quatro situacionais de antes saem do contrato antigo do vivo', m.situacionais['arquiteta:homolog']?.includes('Regra homolog 1') && !m.arquiteta.includes('Regra homolog 1'))
+    conferir('fallback: as situacionais novas vem da semente, com aviso', CHAVES_NOVAS.every((c) => m.situacionais[c]) && m.avisos.some((a) => a.includes('situacionais') && CHAVES_NOVAS.every((c) => a.includes(c))), JSON.stringify(m.avisos))
+    conferir('fallback: nada do v1 da semente entra', [m.nucleo, m.po, m.techlead, m.qa, ...Object.values(m.situacionais)].every((t) => !t.includes('SENTINELA-V1')))
+    conferir('fallback: comporContrato com o nucleo da semente funciona para todo papel', ['po', 'arquiteta', 'techlead', 'executor', 'qa', 'revisor'].every((p) => comporContrato(m, p).startsWith('## Núcleo') === false && comporContrato(m, p).startsWith(m.nucleo)))
+  } finally {
+    L.limpar()
   }
 
-  // ------------- 5. a prova que mais importa: nenhuma instrução desaparece
-  const fixtureCompleta = montarFixture()
-  // `analisar` com um Set vazio marca NADA como situacional — o que ele
-  // devolve em `instrucoes` por contrato é a contagem do texto ORIGINAL,
-  // íntegro, antes de qualquer recorte. É o número contra o qual a soma
-  // (base entregue + situacionais recortadas) tem que bater.
-  const original = analisar(fixtureCompleta, new Set())
-  const porTitulo = (titulo) => original.find((c) => c.titulo === titulo)
-
-  const casos = [
-    {
-      titulo: 'Contrato da arquiteta',
-      base: m.arquiteta,
-      blocos: [
-        m.situacionais['arquiteta:homolog'],
-        m.situacionais['arquiteta:paralela'],
-        m.situacionais['arquiteta:gate-recusa'],
-        m.situacionais['arquiteta:consolidacao-pendencia']
-      ]
-    },
-    { titulo: 'Contrato do executor', base: m.executor, blocos: [m.situacionais['executor:paralela']] },
-    { titulo: 'Contrato do revisor', base: m.revisor, blocos: [m.situacionais['revisor:git-cego']] }
-  ]
-
-  for (const caso of casos) {
-    const c = porTitulo(caso.titulo)
-    conferir(`"${caso.titulo}" existe no original`, !!c, JSON.stringify(original.map((x) => x.titulo)))
-    if (!c) continue
-    const somaEntregue = contar(caso.base) + caso.blocos.reduce((acc, b) => acc + contar(b), 0)
-    conferir(
-      `"${caso.titulo}": original (${c.instrucoes}) == base entregue + situacionais (${somaEntregue})`,
-      c.instrucoes === somaEntregue,
-      `original=${c.instrucoes} base=${contar(caso.base)} situacionais=${caso.blocos.map(contar).join('+')}`
-    )
+  // C2. Vivo no formato novo, mas sem as três situacionais novas (o Jean aplicou a metodologia sem elas).
+  const L2 = lab('fallback-situacionais', { semente: montarFixtureNova(), vivo: montarFixtureNova({ semBlocosNovos: true }) })
+  try {
+    const m = carregarContratos(L2.vivoDir, L2.sementeDir)
+    conferir('fallback situacionais: o vivo completo nos contratos nao gera aviso de contrato', !m.avisos.some((a) => a.includes('"## ')), JSON.stringify(m.avisos))
+    conferir('fallback situacionais: as tres novas vem da semente, com um aviso que as nomeia', CHAVES_NOVAS.every((c) => m.situacionais[c]) && m.avisos.length === 1 && CHAVES_NOVAS.every((c) => m.avisos[0].includes(c)), JSON.stringify(m.avisos))
+  } finally {
+    L2.limpar()
   }
-} finally {
-  rmSync(raiz, { recursive: true, force: true })
+
+  // C3. Vivo sem o núcleo e semente sem o núcleo: sai vazio, avisa, não lança.
+  const L3 = lab('fallback-sem-nada', { semente: montarFixtureNova({ semNucleo: true }), vivo: montarFixtureNova({ semNucleo: true }) })
+  try {
+    const m = carregarContratos(L3.vivoDir, L3.sementeDir)
+    conferir('fallback sem nucleo em lugar nenhum: sai vazio e avisa, sem lancar', m.nucleo === '' && m.avisos.some((a) => a.includes('Núcleo') && a.includes('nem na semente')), JSON.stringify(m.avisos))
+    conferir('fallback sem nucleo: comporContrato devolve so o contrato', comporContrato(m, 'qa') === m.qa)
+  } finally {
+    L3.limpar()
+  }
+
+  // C4. Nenhum dos dois arquivos existe: não lança, tudo vazio.
+  const L4 = lab('fallback-nada', { especialista: false })
+  try {
+    const m = carregarContratos(L4.vivoDir, L4.sementeDir)
+    conferir('sem vivo nem semente: nao lanca e os contratos saem vazios', m.nucleo === '' && m.arquiteta === '' && m.po === '' && m.avisos.length > 0)
+  } finally {
+    L4.limpar()
+  }
+}
+
+// =============================================================================== D. O ARQUIVO REAL
+{
+  const semente = readFileSync(resolve('ponte/metodologia.md'), 'utf8').replace(/\r\n/g, '\n')
+  const raiz = mkdtempSync(join(tmpdir(), 'metodologia-real-'))
+  const vivoVazio = join(raiz, 'vivo')
+  mkdirSync(vivoVazio, { recursive: true })
+  try {
+    // vivo vazio: semeia a partir da semente do repositório, como numa instalação nova.
+    const m = carregarContratos(vivoVazio, resolve('ponte'))
+    conferir('real: o arquivo carrega sem nenhum aviso', m.avisos.length === 0, JSON.stringify(m.avisos))
+
+    for (const campo of ['nucleo', 'po', 'arquiteta', 'techlead', 'executor', 'qa', 'revisor']) {
+      conferir(`real: "${campo}" nao e vazio`, typeof m[campo] === 'string' && m[campo].length > 200, String(m[campo]?.length))
+    }
+
+    // Os TETOS: o teste FALHA se um contrato passar do teto.
+    const medida = medirContratos(m)
+    for (const [papel, x] of Object.entries(medida)) {
+      conferir(`real: contrato "${papel}" cabe no teto (${x.caracteres} de ${x.teto} caracteres)`, x.dentro, `${x.caracteres} > ${x.teto}`)
+    }
+    console.log(`        (tamanhos: ${Object.entries(medida).map(([p, x]) => `${p} ${x.caracteres}/${x.teto}`).join(' · ')})`)
+
+    // A estrutura que o resto do G.29 (1c e 1d) vai ler.
+    conferir('real: a arquiteta tem o Sem PO e os tres momentos', ['Sem PO', 'Momento: plano', 'Momento: triagem', 'Momento: fechamento'].every((t) => m.arquiteta.includes(`### ${t}`)))
+    conferir('real: cada momento da arquiteta compoe sozinho, mais curto que o contrato inteiro', ['plano', 'triagem', 'fechamento'].every((mo) => comporContrato(m, 'arquiteta', mo).length < comporContrato(m, 'arquiteta').length))
+    conferir('real: o executor tem os dois paragrafos do A5 (continuar ate o fim; verificacao real antes de dizer pronto)', m.executor.includes('**Continue até o fim do que foi pedido.**') && m.executor.includes('**Rode uma verificação real antes de dizer pronto.**'))
+    conferir('real: o executor mantem as regras de hoje (fatos, contrato mudado, sem suite inteira)', m.executor.includes('relate FATOS, não conclusões') && m.executor.includes('procure quem a usa (grep) e rode também os testes desses usuários; relate') && m.executor.includes('nunca a suíte inteira'))
+    conferir('real: o revisor manda nao repetir o que a QA provou', m.revisor.includes('`qa.json`') && m.revisor.includes('não repita o que a QA já provou'))
+    conferir('real: o revisor mantem o veredito por nivel e a secao do git cego (como situacional)', m.revisor.includes('`[bloqueia]`') && (m.situacionais['revisor:git-cego'] ?? '').includes('Diga que estava cego'))
+    conferir('real: o nucleo traz a regra de idioma e o executor tambem a leva no fim', m.nucleo.includes('Português do Brasil') && m.executor.trimEnd().endsWith(IDIOMA))
+    conferir('real: o especialista so no executor', m.executor.includes('O que o Claude Code sabe fazer') && [m.nucleo, m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes('O que o Claude Code sabe fazer')))
+    for (const papel of ['po', 'arquiteta', 'techlead', 'executor', 'qa', 'revisor']) {
+      conferir(`real: comporContrato('${papel}') = nucleo + contrato`, comporContrato(m, papel) === `${m.nucleo}\n\n${m[papel]}`)
+      conferir(`real: comporContrato('${papel}') ${papel === 'executor' ? 'traz' : 'nao traz'} o especialista`, comporContrato(m, papel).includes('O que o Claude Code sabe fazer') === (papel === 'executor'))
+    }
+
+    // O contrato antigo: existe no fim do arquivo (para comparar) e nao entra em nenhuma carga.
+    const posV1 = semente.indexOf('## Contrato da arquiteta (v1')
+    conferir('real: o contrato v1 esta no FIM do arquivo, depois de todas as secoes novas', posV1 > semente.indexOf('## Seções situacionais') && posV1 > semente.indexOf('## Contrato do revisor'))
+    conferir('real: nenhuma outra secao de nivel 2 vem depois do v1', !/\n## /.test(semente.slice(posV1 + 5)))
+    const v1 = semente.slice(posV1)
+    conferir('real: o v1 e o contrato inteiro de antes (tem a sua marca e os itens 0 a 9)', v1.includes('**Comece SEMPRE por `estado_da_atividade`.**') && v1.includes('9. **Esforço proporcional, e o custo é dele.**') && v1.includes('### Onde a atividade mora'))
+    const tudo = [m.nucleo, m.po, m.arquiteta, m.techlead, m.executor, m.qa, m.revisor, ...Object.values(m.situacionais)]
+    conferir('real: o v1 NAO entra em nenhum contrato nem situacional (marca do v1 e a "Onde a atividade mora" dele)', tudo.every((t) => !t.includes('**Comece SEMPRE por `estado_da_atividade`.**') && !t.includes('### Onde a atividade mora')))
+    const cabecalho = semente.slice(0, semente.indexOf('## Núcleo'))
+    conferir('real: o cabecalho do arquivo diz que ha um contrato por papel', /contrato por papel/.test(cabecalho) && cabecalho.includes('ESTA CÓPIA É A SEMENTE'))
+
+    // Situacionais: as de antes com as mesmas chaves e título de sempre; as novas existem.
+    conferir('real: as seis chaves de antes existem e nao estao vazias', CHAVES_DE_ANTES.every((c) => (m.situacionais[c] ?? '').length > 50), CHAVES_DE_ANTES.map((c) => `${c}:${(m.situacionais[c] ?? '').length}`).join(' '))
+    conferir('real: cada situacional de antes comeca pelo mesmo titulo de sempre', Object.entries(TITULOS_SITUACIONAIS_ARQUITETA).every(([c, t]) => m.situacionais[c].startsWith(`### ${t}`)) && m.situacionais['executor:paralela'].startsWith(`### ${TITULO_SITUACIONAL_EXECUTOR}`) && m.situacionais['revisor:git-cego'].startsWith(`### ${TITULO_SITUACIONAL_REVISOR}`))
+    conferir('real: as tres situacionais novas existem (techlead:paralela, qa:sem-tela, arquiteta:triagem)', CHAVES_NOVAS.every((c) => (m.situacionais[c] ?? '').length > 50), CHAVES_NOVAS.map((c) => `${c}:${(m.situacionais[c] ?? '').length}`).join(' '))
+    conferir('real: os titulos das tres novas sao os do G.29', Object.entries(TITULOS_SITUACIONAIS_NOVOS).every(([c, t]) => m.situacionais[c].startsWith(`### ${t}`)))
+    conferir('real: as situacionais nao ficam em nenhum contrato base', Object.values(m.situacionais).every((b) => ![m.nucleo, m.po, m.arquiteta, m.techlead, m.executor, m.qa, m.revisor].some((c) => c.includes(b))))
+
+    // A prova que mais importa, no arquivo real: nenhuma instrução se perde no recorte.
+    const original = analisar(semente, new Set())
+    const porTitulo = (titulo) => original.find((c) => c.titulo === titulo)
+    const confere = (titulo, base, blocos) => {
+      const c = porTitulo(titulo)
+      conferir(`real: "${titulo}" existe`, !!c)
+      if (!c) return
+      const soma = contar(base) + blocos.reduce((a, b) => a + contar(b), 0)
+      conferir(`real: "${titulo}": original (${c.instrucoes}) == base entregue + situacionais (${soma})`, c.instrucoes === soma)
+    }
+    confere('Contrato do executor', m.executor.split('\n\n---\n\n# O que o Claude Code sabe fazer')[0], [m.situacionais['executor:paralela']])
+    confere('Contrato do revisor', m.revisor, [m.situacionais['revisor:git-cego']])
+    confere('Contrato da arquiteta', m.arquiteta, [])
+    confere('Contrato da PO', m.po, [])
+    confere('Contrato do techlead', m.techlead, [])
+    confere('Contrato da QA', m.qa, [])
+    confere('Núcleo', m.nucleo, [])
+    confere('Seções situacionais', '', Object.values(m.situacionais).filter((b, i) => !['executor:paralela', 'revisor:git-cego'].includes(Object.keys(m.situacionais)[i])))
+  } finally {
+    rmSync(raiz, { recursive: true, force: true })
+  }
 }
 
 console.log(`${total - falhou}/${total} casos passaram`)

@@ -139,6 +139,12 @@ function motivoDoFimComProblema(subtype) {
   return conhecidos[subtype] ?? subtype
 }
 
+/**
+ * G.29: as ferramentas que passam a bola entre papéis. Cada uma é um MARCO próprio: `classificarTexto` trata o texto que as
+ * acompanha como `marco`, e o historiador escreve uma seção curta por elas (`criarOuvinteDoHistoriador`). Nomes CURTOS.
+ */
+export const PASSAGENS_DE_BOLA = ['entregar_para_qa', 'entregar_veredito_qa', 'pedir_triagem', 'responder_triagem', 'registrar_pendencias']
+
 /** Quantas vezes, num mesmo processo, um turno terminado em texto vira pergunta ao Jean (ver o fim do laço de pernas). */
 const MAX_TEXTO_VIRA_PERGUNTA = 5
 
@@ -160,8 +166,11 @@ export function atividadeViva(home, apelido) {
   for (const nome of pastas.sort()) {
     try {
       const a = JSON.parse(readFileSync(join(raiz, nome, 'atividade.json'), 'utf8'))
+      // A lista é a dos estados que NÃO têm sessão a conduzir. Os do G.29 (`plano`, `aguardando-ok`, `qa`, `revisao`,
+      // `aguardando-merge`) ficam de fora dela de propósito: são todos vivos, e `scripts/testar-agentes-pernas.mjs` confere.
       if (a?.apelido !== apelido || ['concluida', 'cancelada', 'registrada'].includes(a.estado)) continue
-      return { slug: a.slug ?? nome, titulo: String(a.titulo ?? nome), estado: String(a.estado ?? '') }
+      // `pasta` entrou com o G.29: a decisão da perna (`decidirPerna`) lê `triagem.json` e `atividade.json` da pasta viva.
+      return { slug: a.slug ?? nome, titulo: String(a.titulo ?? nome), estado: String(a.estado ?? ''), pasta: join(raiz, nome) }
     } catch {
       // pasta sem atividade.json legível: não é atividade
     }
@@ -458,8 +467,10 @@ export function classificarTexto(texto, contexto = null) {
   if (/\?\s*$/.test(corpo) && /(^|[^a-zà-ÿ])(voc[eê]|jean)([^a-zà-ÿ]|$)/i.test(corpo)) return 'pergunta'
 
   // 2. MARCO — pela ferramenta que acompanha...
-  const faseQuePassou = ferramenta === 'marcar_fase' && input?.resultado === 'ok'
+  // G.29: `julgar_fase` é o `marcar_fase` do techlead (passou: boolean em vez de resultado).
+  const faseQuePassou = (ferramenta === 'marcar_fase' && input?.resultado === 'ok') || (ferramenta === 'julgar_fase' && input?.passou === true)
   const ferramentaDeMarco =
+    PASSAGENS_DE_BOLA.includes(ferramenta) ||
     ferramenta === 'aprovar_spec' ||
     ferramenta === 'aprovar_plano' ||
     ferramenta === 'concluir_atividade' ||
@@ -601,6 +612,11 @@ export function criarOuvinteDoHistoriador(historiador, home) {
       slugAtividade = msg.resumo.slug
       return
     }
+    // G.29: o evento `agente` vira uma linha no histórico ("a bola passou para o techlead"), sem modelo.
+    if (msg.event === 'agente') {
+      historiador.aoMarco('agente', { papel: msg.papel, momento: msg.momento, motivo: msg.motivo, em: msg.em, home, slug: slugAtividade })
+      return
+    }
     if (msg.event !== 'ferramenta-inicio' && msg.event !== 'fase-fim') return
     /**
      * G.25 §9 (R4d, achado do R4b): `msg.nome` de um `ferramenta-inicio`
@@ -615,11 +631,16 @@ export function criarOuvinteDoHistoriador(historiador, home) {
      * diferentes.
      */
     const nome = msg.event === 'ferramenta-inicio' ? String(msg.nome ?? '').replace(/^mcp__.*?__/, '') : null
-    if (msg.event === 'ferramenta-inicio' && nome === 'marcar_fase') {
+    if (msg.event === 'ferramenta-inicio' && (nome === 'marcar_fase' || nome === 'julgar_fase')) {
       const numero = Number(msg.input?.numero)
       if (Number.isFinite(numero)) {
-        historiador.aoMarco('fase', { numero, resultado: msg.input?.resultado, home, slug: slugAtividade })
+        // `julgar_fase({ numero, passou })`: o veredito do techlead vira o mesmo "ok"/"falhou" do `marcar_fase`.
+        const resultado = nome === 'julgar_fase' ? (msg.input?.passou === true ? 'ok' : 'falhou') : msg.input?.resultado
+        historiador.aoMarco('fase', { numero, resultado, home, slug: slugAtividade })
       }
+    } else if (msg.event === 'ferramenta-inicio' && PASSAGENS_DE_BOLA.includes(nome)) {
+      // G.29: cada passagem de bola é um marco próprio; `ator` é o papel que a fez (a ponte o carimba em todo evento).
+      historiador.aoMarco('passagem', { marco: nome, papel: msg.ator ?? 'arquiteta', input: msg.input, em: msg.em, home, slug: slugAtividade })
     } else if (msg.event === 'ferramenta-inicio' && nome === 'revisar_mudanca') {
       tipoDeReviewEmCurso = msg.input?.tipo === 'final' ? 'final' : 'fase'
     } else if (msg.event === 'fase-fim' && msg.fase === undefined) {
@@ -827,6 +848,217 @@ export function blocoExecPlan(documento, plano) {
   )
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// G.29 (docs/PLANO-G29.md §1) — as PERNAS POR PAPEL.
+//
+// Um agente é uma perna com contrato, ferramentas e modelo próprios. Nada abaixo muda o que as ferramentas fazem: a ponte
+// só lê o `atividade.json` depois de cada ferramenta e, se o papel que está com a bola mudou, fecha a perna e abre outra.
+// Tudo aqui é puro (recebe o disco por argumento e devolve dados) para `scripts/testar-agentes-pernas.mjs` conferir sem
+// montar sessão; quem tem estado é `main()`.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * G.29, passo 2: o historiador e o juiz SEM modelo, com a mesma interface que `main()` usa deles (`aoMarco`/`fechar` e
+ * `aoProcessoFim`/`fechar`). Valem quando `MIKOSHI_SEM_FUNDO=1` (a simulação local de `scripts/simular-agentes.mjs`); em
+ * produção a variável não existe e nada disto roda.
+ */
+const HISTORIADOR_INERTE = {
+  aoMarco: () => undefined,
+  fechar: async () => undefined
+}
+const JUIZ_INERTE = {
+  aoProcessoFim: () => undefined,
+  fechar: async () => undefined
+}
+
+/** Teto de trocas de perna num processo: um papel que ficasse indo e voltando sem ninguém avançar o estado não vira laço infinito. */
+const MAX_TROCAS_DE_PERNA = 40
+
+function lerJsonSeguro(arquivo) {
+  try {
+    return JSON.parse(readFileSync(arquivo, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Quem está com a bola AGORA, lido do disco (nunca de argumento de linha de comando: a web e o vigia relançam a sessão sem
+ * saber de papéis). Devolve `{ papel, momento?, legado, atividade, pasta }`:
+ *  - `legado: true` é a Arquiteta de antes do G.29 — os modos `consulta`/`exec-spec`/`exec-plan`, a atividade gravada sem
+ *    `comPo` nem `agente`, e a ponte sem o bundle dos papéis. Nessa perna NADA muda: contrato inteiro, todas as ferramentas
+ *    do ciclo, a troca Opus → Sonnet no gate do plano. É o degrau de segurança para a atividade em curso no dia da troca.
+ *  - `atividade` é o `atividade.json` da viva (ou `null`); a ponte usa `comPo` e `sessoes` dele.
+ * `recebida` nunca é legada, mesmo sem os campos: a plataforma web a cria no envio, antes de qualquer papel existir.
+ */
+export function decidirPerna({ agentes, home, apelido, modo }) {
+  if (!agentes || modo) return { papel: 'arquiteta', legado: true, atividade: null, pasta: null }
+  const viva = atividadeViva(home, apelido)
+  const atividade = viva?.pasta ? lerJsonSeguro(join(viva.pasta, 'atividade.json')) : null
+  if (!viva || !atividade) return { ...agentes.papelAtual({ estado: null }), legado: false, atividade: null, pasta: null }
+  const estado = String(atividade.estado ?? '')
+  const legada = agentes.ehLegada(atividade)
+  if (legada && estado !== 'recebida') return { papel: 'arquiteta', legado: true, atividade, pasta: viva.pasta }
+  const r = agentes.papelAtual({
+    estado,
+    perfil: { tipo: atividade.tipo ?? null, porte: atividade.porte ?? null },
+    // Só importa em `executando`; ler o arquivo nos outros estados seria trabalho para nada.
+    triagemAberta: estado === 'executando' && !!agentes.triagemAberta(viva.pasta),
+    legado: legada
+  })
+  return { ...r, legado: false, atividade, pasta: viva.pasta }
+}
+
+/** Mesma perna = mesmo papel, mesmo momento e mesma natureza (legada ou não). */
+export function mesmaPerna(a, b) {
+  return !!a && !!b && a.papel === b.papel && (a.momento ?? null) === (b.momento ?? null) && !!a.legado === !!b.legado
+}
+
+/**
+ * O que o agente lê ao abrir uma sessão NOVA. Curto de propósito: o contrato já diz como trabalhar; aqui só vai o que ler
+ * na pasta da atividade e por onde começar (G29 §2.2, "passagem por arquivo, nunca por chat"). `pedido` é o texto do Jean
+ * como ele escreveu — só a PO e a Arquiteta do plano o recebem (os outros agentes trabalham a partir da SPEC aprovada).
+ */
+export function promptDeAbertura(papel, momento, { pedido = '', comPo = true } = {}) {
+  const pedidoLiteral = String(pedido ?? '').trim()
+  const blocoDoPedido = pedidoLiteral ? `\n\nO pedido do Jean, como ele escreveu:\n\n> ${pedidoLiteral.replace(/\n/g, '\n> ')}` : ''
+  const comecar = 'Comece por `estado_da_atividade`.'
+  if (papel === 'po') {
+    return (
+      `Você é a PO desta atividade. Sessão nova: o que vale está na pasta da atividade, não numa conversa anterior. ${comecar} ` +
+      `Se já houver atividade, leia na pasta dela o \`SPEC.md\` e o \`spec.json\` (se existirem) antes de escrever qualquer coisa; ` +
+      `se não houver, entenda o pedido e abra com \`iniciar_atividade\`.${blocoDoPedido}`
+    )
+  }
+  if (papel === 'arquiteta' && momento === 'triagem') {
+    return (
+      `Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. ${comecar} ` +
+      'Leia na pasta da atividade `triagem.json` (o pedido do techlead, ainda sem `resposta`), `fases/achados.jsonl`, `spec.json` e `plano.json`, ' +
+      'e responda com `responder_triagem`.'
+    )
+  }
+  if (papel === 'arquiteta' && momento === 'fechamento') {
+    return (
+      `Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. ${comecar} ` +
+      'Leia na pasta da atividade `spec.json`, `plano.json`, `qa.json` e `QA.md` (se a QA rodou), `REVIEW.md` e `pendencias.json` (se existirem) ' +
+      'e `fases/achados.jsonl`. O review final, a consolidação, a documentação e a conclusão são seus.'
+    )
+  }
+  if (papel === 'arquiteta') {
+    const semPo = comPo
+      ? ''
+      : ' Nesta atividade não há PO: a SPEC também é sua (se a atividade ainda não existir, abra com `iniciar_atividade`; o ok da SPEC vai em `aprovar_spec`).'
+    return (
+      `Você é a Arquiteta, no momento do PLANO. Sessão nova. ${comecar} ` +
+      'Leia na pasta da atividade `SPEC.md` e `spec.json` (a SPEC aprovada é o escopo) e, se já existirem, `PLAN.md` e `plano.json`.' +
+      `${semPo}${blocoDoPedido}`
+    )
+  }
+  if (papel === 'techlead') {
+    return (
+      `Você é o techlead desta atividade. Sessão nova: o plano está aprovado. ${comecar} ` +
+      'Leia na pasta da atividade `plano.json` e `spec.json`; se a QA reprovou, leia `qa.json` (as fases de correção com `origem: qa` dizem o que falhou); ' +
+      'se o review final pediu correção, leia `REVIEW.md`. Siga o laço de fase.'
+    )
+  }
+  if (papel === 'qa') {
+    return (
+      `Você é a QA desta atividade. Sessão nova. ${comecar} ` +
+      'Leia na pasta da atividade `spec.json` (os critérios e o `provaPor` de cada um) e `plano.json` (o "como provar"); se já houve uma rodada, leia o `qa.json` dela. ' +
+      'Você prova pela interface: não leia o código nem o diff.'
+    )
+  }
+  return `${comecar} Leia a pasta da atividade antes de agir.`
+}
+
+/**
+ * O prompt do techlead quando a triagem é respondida e ele volta POR `resume` (a única volta que continua a conversa: a
+ * Arquiteta decidiu o que ele pediu, e ele segue do ponto onde parou). Leva a decisão por escrito, do `triagem.json`; o
+ * raciocínio da Arquiteta ele nunca vê, só o que ela gravou (G29 §2.7).
+ */
+export function promptDeVoltaDaTriagem(triagem) {
+  const r = triagem?.resposta
+  if (!r) return 'A triagem foi respondida. Leia `triagem.json` e continue o laço de fase de onde parou. Comece por `estado_da_atividade`.'
+  const fatos = [`A Arquiteta respondeu à triagem${triagem.id ? ` ${triagem.id}` : ''}: decisão "${r.decisao}".`]
+  if (Array.isArray(r.fases) && r.fases.length) fatos.push(`Fases novas no plano: ${r.fases.join(', ')}.`)
+  if (Array.isArray(r.pendencias) && r.pendencias.length) fatos.push(`Pendências registradas para o fechamento: ${r.pendencias.join(', ')}.`)
+  const blocos = [fatos.join(' ')]
+  if (r.texto) blocos.push(`O que ela escreveu:\n\n> ${String(r.texto).trim().replace(/\n/g, '\n> ')}`)
+  blocos.push('Continue o laço de fase de onde parou. Comece por `estado_da_atividade`.')
+  return blocos.join('\n\n')
+}
+
+/**
+ * A ficha do projeto declara host de tela? Sem isso a QA não tem como abrir nada, e o contrato dela ganha o bloco
+ * `qa:sem-tela` (o que fazer quando o critério só se prova por API ou não se prova aqui). Ficha torta conta como sem tela:
+ * a `testar_na_tela` também falharia com ela.
+ */
+export function projetoSemTela(agentes, projeto) {
+  try {
+    const cfg = projeto?.pasta ? agentes.lerConfigNavegador(projeto.pasta) : null
+    if (!cfg) return true
+    const hosts = Array.isArray(cfg.hosts) ? cfg.hosts.length : 0
+    const logins = Object.values(cfg.logins ?? {}).filter((l) => l?.url).length
+    return hosts + logins === 0
+  } catch {
+    return true
+  }
+}
+
+/**
+ * O contrato da perna: núcleo + contrato do papel (e, na Arquiteta, só o momento dela), mais o que a situação pede. Compor
+ * aqui, e não em cada lugar, é o que impede o contrato de divergir do que o `comporContrato` entrega (metodologia.ts).
+ *  - Arquiteta no PLANO sem PO (atividade que dispensa a PO, ou ainda não aberta): o `### Sem PO` manda escrever a SPEC pelas
+ *    regras da PO, então o contrato da PO vai ao lado.
+ *  - Triagem: `arquiteta:triagem`. QA sem host de tela: `qa:sem-tela`. Chave ausente no arquivo vivo vale string vazia.
+ */
+export function contratoDaPerna({ comporContrato, contratos, perna, semTela = false }) {
+  let texto = comporContrato(contratos, perna.papel, perna.momento)
+  const situacionais = contratos.situacionais ?? {}
+  const anexar = (bloco) => {
+    if (bloco && String(bloco).trim()) texto += `\n\n${String(bloco).trim()}`
+  }
+  if (perna.papel === 'arquiteta' && perna.momento === 'plano' && perna.atividade?.comPo !== true) anexar(contratos.po)
+  if (perna.papel === 'arquiteta' && perna.momento === 'triagem') anexar(situacionais['arquiteta:triagem'])
+  if (perna.papel === 'qa' && semTela) anexar(situacionais['qa:sem-tela'])
+  return texto
+}
+
+/**
+ * As ferramentas MCP da perna, com o prefixo do servidor. O `@integracoes` (fechamento) vira o que a ficha liberou
+ * (`planoAcessos.permitidas`, já com prefixo completo); sem ficha, não vira nada.
+ */
+export function permitidasDaPerna({ agentes, perna, planoAcessos }) {
+  const nomes = agentes.ferramentasDoPapel(perna.papel, perna.momento, { comPo: perna.atividade?.comPo === true })
+  const saida = []
+  for (const n of nomes) {
+    if (n === agentes.MARCADOR_INTEGRACOES) {
+      if (planoAcessos) saida.push(...planoAcessos.permitidas)
+      continue
+    }
+    saida.push(`mcp__arquiteta__${n}`)
+  }
+  return saida
+}
+
+/**
+ * O que a perna NÃO pode: o resto do ciclo (tudo que alguma perna tem e esta não), as embutidas de harness, o que a ficha
+ * negou — e, fora do fechamento, as integrações que a ficha liberou (github/railway/vercel/publicar_branch: só quem fecha
+ * a atividade publica). É o cinto além do suspensório de `allowedTools`/`canUseTool`, como sempre foi.
+ */
+export function negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, comIntegracoes }) {
+  const universo = new Set([
+    ...FERRAMENTAS_DE_LEITURA,
+    ...FERRAMENTAS_DO_CICLO,
+    ...Object.values(agentes.FERRAMENTAS_POR_PAPEL)
+      .flat()
+      .filter((n) => n !== agentes.MARCADOR_INTEGRACOES)
+  ])
+  const doCiclo = [...universo].map((n) => `mcp__arquiteta__${n}`)
+  const daFicha = planoAcessos ? [...planoAcessos.negadas, ...(comIntegracoes ? [] : planoAcessos.permitidas)] : []
+  return [...new Set([...subagentes, ...doCiclo, ...daFicha])].filter((n) => !permitidas.includes(n))
+}
+
 const [, , modeloArg, sessaoArg, chaveArg] = process.argv
 
 const BASE = join(process.env.HOME || '', 'mikoshi-ponte')
@@ -929,12 +1161,20 @@ let encerradaNaSessao = null
 let sessaoNovaPendente = null
 let contextoDaSessao = null
 
+/**
+ * G.29 (PLANO-G29 §3: "todos os eventos passam a carregar `ator` = papel"): o papel da perna corrente, que `enviar` carimba em
+ * todo evento que NÃO traz o seu (o executor, o revisor e o observador chegam etiquetados por `rodarExecutor`, e a etiqueta
+ * deles vence). `aplicarPerna` o atualiza a cada perna; na Arquiteta única (modos, atividade legada, papéis desligados) fica
+ * 'arquiteta', como sempre foi.
+ */
+let atorCorrente = 'arquiteta'
+
 function enviar(msg) {
   // Carimbado UMA VEZ aqui — o `em` deste objeto (não o `msg` cru) é o que
   // vai para o stdout E para os ouvintes (`ouvinteIndice`/`ouvinteGeral`),
   // que precisam do carimbo para atribuir tempo aos eventos (G.28 E8: sem
   // isto, `projetarEvento` não saberia QUANDO o evento aconteceu).
-  const completo = { em: new Date().toISOString(), ...msg }
+  const completo = { em: new Date().toISOString(), ator: atorCorrente, ...msg }
   process.stdout.write(`${JSON.stringify(completo)}\n`)
   if (completo.event === 'aviso' && (completo.tipo === 'concluida' || completo.tipo === 'cancelada') && completo.atividade?.slug) {
     encerradaNaSessao = { slug: completo.atividade.slug, tipo: completo.tipo }
@@ -955,7 +1195,7 @@ function enviar(msg) {
         // stdout (não por `enviar()`, que é quem está no meio de rodar) —
         // mesmo carimbo de tempo, sem reentrância.
         process.stdout.write(
-          `${JSON.stringify({ em: new Date().toISOString(), event: 'indice-erro', mensagem: String(err?.message || err).slice(0, 300) })}\n`
+          `${JSON.stringify({ em: new Date().toISOString(), ator: atorCorrente, event: 'indice-erro', mensagem: String(err?.message || err).slice(0, 300) })}\n`
         )
       }
     }
@@ -1403,7 +1643,8 @@ function observarSentinela(caminho) {
 async function carregarContratosDaVps(home) {
   try {
     const mod = await import('./metodologia.bundle.mjs')
-    const { arquiteta, executor, revisor, situacionais } = mod.carregarContratos(home, BASE)
+    const todos = mod.carregarContratos(home, BASE)
+    const { arquiteta, executor, revisor } = todos
     // Falta de contrato derruba a sessão em vez de degradar, e o revisor entrou
     // nessa regra junto com os outros dois (8.7a): uma sessão de review com
     // system prompt vazio devolveria opinião solta com cara de veredito — que é
@@ -1418,7 +1659,9 @@ async function carregarContratosDaVps(home) {
         `${home}/metodologia.md não tem ${faltando.join(', ')} — a seção existe na semente em ${BASE}/metodologia.md; copie de lá para o arquivo vivo`
       )
     }
-    return { arquiteta, executor, revisor, situacionais }
+    // G.29: devolve TUDO (núcleo, PO, techlead, QA, avisos…), não só os três de antes — a perna de cada papel compõe o dela.
+    // Os novos não são obrigatórios aqui: sem eles a ponte cai na Arquiteta única de antes (ver `carregarAgentes`).
+    return todos
   } catch (err) {
     enviar({
       event: 'erro',
@@ -1471,6 +1714,38 @@ async function carregarFerramentas() {
         `Gere com \`npm run build:ponte\` no repositório da Mikoshi e tente de novo.`
     })
     return null
+  }
+}
+
+/**
+ * G.29 — o que a ponte precisa para conduzir por papéis: a tabela de papéis/ferramentas/modelo e o `AtividadeService`
+ * (`agentes.bundle.mjs`, de `src/main/agentes/para-ponte.ts`) e o `comporContrato` (`metodologia.bundle.mjs`).
+ *
+ * Devolve `{ agentes, comporContrato, motivo }`. `agentes` é `null` (e `motivo` diz por quê) quando os papéis ficam
+ * DESLIGADOS — bundle ausente (ponte velha na VPS), `comporContrato` ausente, ou contrato de PO/techlead/QA vazio (o vivo
+ * e a semente não os têm). Desligado não é erro: a ponte conduz como antes do G.29, com a Arquiteta única, e o evento
+ * `agentes-desligados` deixa escrito que foi assim. `comporContrato` ainda sai quando só os papéis faltam, porque o núcleo
+ * (com a regra de idioma) vale também para a Arquiteta única.
+ */
+async function carregarAgentes(contratos) {
+  let comporContrato = null
+  try {
+    const m = await import('./metodologia.bundle.mjs')
+    if (typeof m.comporContrato === 'function') comporContrato = m.comporContrato
+  } catch {
+    // ponte anterior ao núcleo: o contrato da arquiteta segue como está
+  }
+  if (!comporContrato) return { agentes: null, comporContrato: null, motivo: 'metodologia.bundle.mjs sem comporContrato' }
+  const faltando = ['po', 'techlead', 'qa'].filter((p) => !String(contratos?.[p] ?? '').trim())
+  if (faltando.length) return { agentes: null, comporContrato, motivo: `sem contrato de ${faltando.join(', ')}` }
+  try {
+    const mod = await import('./agentes.bundle.mjs')
+    for (const n of ['papelAtual', 'ferramentasDoPapel', 'modeloDoPapel', 'AtividadeService', 'ehLegada', 'triagemAberta']) {
+      if (mod[n] === undefined) throw new Error(`bundle sem \`${n}\``)
+    }
+    return { agentes: mod, comporContrato, motivo: null }
+  } catch (err) {
+    return { agentes: null, comporContrato, motivo: `agentes.bundle.mjs: ${String(err?.message || err)}` }
   }
 }
 
@@ -1582,6 +1857,11 @@ export async function main({
   // I/O). `null` (o padrão do teste que não passa nada) cai no mesmo `null`
   // de uma ponte sem `lerFicha` no bundle — ver `lerFichaEfetiva` abaixo.
   lerFicha: lerFichaInjetada,
+  // G.29, passo 2 (simulação sem modelo): o historiador e o juiz são os dois únicos "fundos" que chamam modelo por conta
+  // própria (Haiku e Sonnet). `scripts/simular-agentes.mjs` os desliga — por estas duas injeções ou, se `main()` nasce
+  // pelo stdin, por `MIKOSHI_SEM_FUNDO=1` — para a simulação não gastar um token. `undefined` = os de verdade; `null` = nenhum.
+  historiador: historiadorInjetado,
+  juiz: juizInjetado,
   sair = (codigo) => process.exit(codigo)
 }) {
   mensagemDoJean = mensagemJean || ''
@@ -1613,6 +1893,19 @@ export async function main({
     sair(1)
     return
   }
+  // G.29: o que a metodologia viva precisou contornar (seção que veio da semente, contrato da arquiteta ainda no formato
+  // antigo…) fica no log — aviso para o Jean, não erro: a sessão sobe do mesmo jeito.
+  if (Array.isArray(contratos.avisos) && contratos.avisos.length) {
+    enviar({ event: 'contratos-aviso', avisos: contratos.avisos })
+  }
+  // G.29: os papéis só ligam com o bundle e os contratos completos; senão a ponte conduz como antes (Arquiteta única).
+  // Nos modos consulta/exec-* ela é sempre a de antes, então nem tenta.
+  const carga = await carregarAgentes(contratos)
+  const agentes = modo ? null : carga.agentes
+  const comporContrato = carga.comporContrato
+  if (!modo && !agentes) enviar({ event: 'agentes-desligados', motivo: carga.motivo })
+  // O contrato da Arquiteta única (modos e atividade legada): núcleo + contrato inteiro, ou só o contrato, na ponte antiga.
+  const contratoDaArquitetaUnica = comporContrato ? comporContrato(contratos, 'arquiteta') : contratos.arquiteta
   // G.20 §7: a consulta é GERAL quando `trabalho.ts` mandou o envelope
   // `{ apelido: 'geral' }` (sem projeto para inferir) — só faz sentido dentro
   // do modo consulta; um `modo` de condução normal nunca chega com esse
@@ -1624,12 +1917,12 @@ export async function main({
   // uma frase (`BLOCO_CONSULTA_GERAL`) por cima.
   const systemPromptBase =
     modo === 'consulta'
-      ? `${contratos.arquiteta}\n\n${BLOCO_CONSULTA}${ehGeral ? BLOCO_CONSULTA_GERAL : ''}`
+      ? `${contratoDaArquitetaUnica}\n\n${BLOCO_CONSULTA}${ehGeral ? BLOCO_CONSULTA_GERAL : ''}`
       : modo === 'exec-spec'
-        ? `${contratos.arquiteta}\n\n${blocoExecSpec(documento)}`
+        ? `${contratoDaArquitetaUnica}\n\n${blocoExecSpec(documento)}`
         : modo === 'exec-plan'
-          ? `${contratos.arquiteta}\n\n${blocoExecPlan(documento, plano)}`
-          : contratos.arquiteta
+          ? `${contratoDaArquitetaUnica}\n\n${blocoExecPlan(documento, plano)}`
+          : contratoDaArquitetaUnica
 
   // G.22 (fase 4/5, docs/G22-INTEGRACOES-E-ACESSOS.md §2.5): a FICHA DE
   // ACESSOS deste projeto — lida AQUI, na VPS (ela é a verdade, não o PC), e
@@ -1687,8 +1980,13 @@ export async function main({
       return ''
     }
   }
-  const comporSystemPrompt = (blocoContexto) => `${systemPromptBase}${blocoRepos}${blocoContexto}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
-  let systemPrompt = comporSystemPrompt(montarBlocoContexto())
+  // G.29: `base` é o contrato da perna (núcleo + contrato do papel, ver `contratoDaPerna`); sem ele vale o da Arquiteta única
+  // (`systemPromptBase`: os modos, ou a atividade legada). O resto — repositórios, contexto do projeto e a ficha de acessos —
+  // vai a todo papel: a PO precisa das decisões, o techlead do ambiente de teste, a QA dos hosts e do `entrarComo`.
+  const comporSystemPrompt = (blocoContexto, base = systemPromptBase) => `${base}${blocoRepos}${blocoContexto}${planoAcessos ? planoAcessos.blocoPrompt : ''}`
+  // O contexto do projeto é remontado na sessão nova por atividade (a que fechou pode ter mudado regras e decisões).
+  let blocoContextoAtual = montarBlocoContexto()
+  let systemPrompt = comporSystemPrompt(blocoContextoAtual)
   contextoDaSessao = { home, apelido: projeto?.apelido, modo }
 
   const integracoesParaCriar =
@@ -1720,13 +2018,17 @@ export async function main({
    * arquivo que o `tail -F` do Windows já segue.
    */
   const historiador =
-    modo === 'consulta'
-      ? null
-      : iniciarHistoriador({
-          pasta: null,
-          arquivoSessao: join(SESSOES, `${chaveArg}.jsonl`),
-          emitir: enviar
-        })
+    historiadorInjetado !== undefined
+      ? historiadorInjetado
+      : modo === 'consulta'
+        ? null
+        : process.env.MIKOSHI_SEM_FUNDO === '1'
+          ? HISTORIADOR_INERTE
+          : iniciarHistoriador({
+              pasta: null,
+              arquivoSessao: join(SESSOES, `${chaveArg}.jsonl`),
+              emitir: enviar
+            })
 
   /**
    * G.28 E8 — o ÍNDICE (`ponte/indice.mjs`), aberto uma vez por processo
@@ -1762,7 +2064,13 @@ export async function main({
    * (`copiarSessaoParaAtividade`/`acrescentarCaudaDaSessao`).
    */
   const juiz =
-    modo === 'consulta' ? null : iniciarJuiz({ home, emitir: enviar, indiceDb, arquivoSessao: join(SESSOES, `${chaveArg}.jsonl`) })
+    juizInjetado !== undefined
+      ? juizInjetado
+      : modo === 'consulta'
+        ? null
+        : process.env.MIKOSHI_SEM_FUNDO === '1'
+          ? JUIZ_INERTE
+          : iniciarJuiz({ home, emitir: enviar, indiceDb, arquivoSessao: join(SESSOES, `${chaveArg}.jsonl`) })
 
   // Um só `ouvinteGeral` (o slot que já existia para o historiador) agora
   // compõe historiador + juiz — os dois rastreiam o slug do MESMO jeito,
@@ -1823,9 +2131,35 @@ export async function main({
    */
   const inicioDeFerramenta = new Map()
 
+  /**
+   * G.29 — a perna que está rodando AGORA. As ferramentas a consultam por `papelAtual` (`opts.papelAtual`) para saber quem
+   * as chamou; começa na Arquiteta de antes (`legado`) e `aplicarPerna` (no laço de pernas, abaixo) a troca a cada perna.
+   */
+  let pernaCorrente = { papel: 'arquiteta', legado: true, atividade: null, pasta: null }
+  /**
+   * G.29 — o único jeito de a ponte gravar no `atividade.json`: o `AtividadeService` (o mesmo código das ferramentas), em vez
+   * de reescrever o JSON à mão aqui. `aoMudar` fica mudo: a troca de perna não é transição de estado, e o evento `atividade`
+   * que a plataforma lê continua vindo das ferramentas. `null` com os papéis desligados.
+   */
+  const atividadesSvc =
+    agentes && home && projeto?.apelido
+      ? new agentes.AtividadeService({ home, projeto: { apelido: projeto.apelido, pasta: projeto.pasta }, aoMudar: () => {} })
+      : null
+  /** Gravar o papel/sessão/custo nunca derruba a sessão: é registro, e a atividade segue sem ele. */
+  const registrar = (acao) => {
+    try {
+      acao(atividadesSvc)
+    } catch (err) {
+      enviar({ event: 'aviso', tipo: 'registro-do-papel', texto: `não consegui gravar o registro do papel na atividade: ${String(err?.message || err)}` })
+    }
+  }
+
   const servidor = criar({
     home,
     base: BASE,
+    // G.29: quem está com a bola nesta perna — `{ papel, momento? }`. As ferramentas que dependem do papel (a triagem só vale
+    // para quem pediu, o veredito só para a QA) leem daqui; o estado em si, elas leem do `atividade.json`.
+    papelAtual: () => ({ papel: pernaCorrente.papel, ...(pernaCorrente.momento ? { momento: pernaCorrente.momento } : {}) }),
     projeto,
     contratoExecutor: contratos.executor,
     contratoRevisor: contratos.revisor,
@@ -1862,7 +2196,9 @@ export async function main({
   // `mcp__railway__…`/`mcp__arquiteta__…`). Sem ficha (ou ficha inválida/sem
   // plano), `planoAcessos` é `null` e nada muda aqui — a mesma lista de
   // sempre, do mesmo jeito que antes desta etapa.
-  const permitidas = [...ferramentasPermitidas(modo, ehGeral), ...(planoAcessos ? planoAcessos.permitidas : [])]
+  // G.29: `let` — cada perna tem a sua lista (`aplicarPerna`); a da Arquiteta única é a de sempre.
+  const permitidasDaArquitetaUnica = [...ferramentasPermitidas(modo, ehGeral), ...(planoAcessos ? planoAcessos.permitidas : [])]
+  let permitidas = permitidasDaArquitetaUnica
 
   // As embutidas de HARNESS (subagente, agendamento, outra sessão/canal),
   // negadas pelo nome (§6.7).
@@ -1894,6 +2230,14 @@ export async function main({
         'subagente nasce sem as ferramentas do ciclo e sem acesso ao projeto — o que ele "revisar" é palpite, e o julgamento voltaria como se fosse evidência'
       enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo })
       return { behavior: 'deny', message: `Fora do papel da arquiteta: ${motivo}.` }
+    }
+    // G.29: nas pernas por papel a recusa diz de quem é a perna e o que ela TEM — o agente que bateu numa ferramenta de outro
+    // papel (a QA tentando ler arquivo, o techlead tentando mudar o plano) corrige no turno seguinte em vez de insistir.
+    if (!pernaCorrente.legado) {
+      const meus = permitidas.filter((n) => n.startsWith('mcp__arquiteta__')).map((n) => n.replace('mcp__arquiteta__', ''))
+      const motivo = `a ferramenta não é do papel ${pernaCorrente.papel}${pernaCorrente.momento ? ` (${pernaCorrente.momento})` : ''}; as deste papel são: ${meus.join(', ')}`
+      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo })
+      return { behavior: 'deny', message: `Fora do papel: ${motivo}.` }
     }
     const motivo =
       'a arquiteta não age no projeto por conta própria — quem toca o código é o executor, por executar_fase, e evidência se colhe com observar_projeto'
@@ -1943,6 +2287,90 @@ export async function main({
   }
   let jaTrocouModelo = jaNasceNoModeloPosGate
 
+  /**
+   * G.29 — as PERNAS POR PAPEL. Cada iteração do `for` abaixo é uma perna de UM papel (ou a da Arquiteta única, `legado`).
+   * `pernaPendente` é a perna que o laço vai ABRIR na próxima iteração (`aplicarPerna` troca contrato, ferramentas e modelo);
+   * as pernas que continuam a mesma (resposta do Jean, texto que vira pergunta) não a mexem.
+   */
+  let pernaPendente = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
+  // Os eventos do arranque (o aviso de sessão nova, por exemplo) já saem como do papel que vai abrir.
+  atorCorrente = pernaPendente.legado ? 'arquiteta' : pernaPendente.papel
+  let motivoDaPerna = 'inicio'
+  let trocasDePerna = 0
+  // O modelo que o lançador mandou vale para a PO e a Arquiteta (Opus, ou o capricho do Jean); o do vigia numa atividade em
+  // `executando` é o da execução, que NÃO é o da Arquiteta da triagem — então não conta como capricho.
+  const modeloOpusArg = modeloArg && modeloArg !== modeloPosGate() ? modeloArg : undefined
+  // O disallowed e o MCP de integrações da Arquiteta única (os de sempre) e os da perna corrente.
+  const disallowedDaArquitetaUnica = [
+    ...(modo === 'consulta'
+      ? [
+          ...subagentes,
+          ...(ehGeral ? [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO] : FERRAMENTAS_DO_CICLO).map((n) => `mcp__arquiteta__${n}`)
+        ]
+      : subagentes),
+    ...(planoAcessos ? planoAcessos.negadas : [])
+  ]
+  let disallowedAtual = disallowedDaArquitetaUnica
+  let comIntegracoes = true
+
+  /** O prompt de uma sessão NOVA do papel (ver `promptDeAbertura`). No lançamento leva também o que o lançador mandou, se diferir do pedido. */
+  const promptDaPernaNova = (perna, { lancamento = false } = {}) => {
+    const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
+    const abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true })
+    const lancado = String(pedido ?? '').trim()
+    // Relançada pelo vigia/web numa sessão nova de papel: o texto do lançador (a resposta do Jean, o aviso da retomada) não pode se perder.
+    return lancamento && literal && lancado && lancado !== literal.trim() ? `${abertura}
+
+---
+
+O que acompanhou este lançamento:
+
+${lancado}` : abertura
+  }
+
+  /** Abre a perna: contrato, ferramentas, modelo e o registro de quem tem a bola. A Arquiteta única (`legado`) não muda nada do que era. */
+  const aplicarPerna = (perna, motivo) => {
+    pernaCorrente = perna
+    atorCorrente = perna.legado ? 'arquiteta' : perna.papel
+    if (perna.legado) {
+      permitidas = permitidasDaArquitetaUnica
+      disallowedAtual = disallowedDaArquitetaUnica
+      comIntegracoes = true
+      systemPrompt = comporSystemPrompt(blocoContextoAtual)
+      return
+    }
+    permitidas = permitidasDaPerna({ agentes, perna, planoAcessos })
+    comIntegracoes = agentes.ferramentasDoPapel(perna.papel, perna.momento, { comPo: perna.atividade?.comPo === true }).includes(agentes.MARCADOR_INTEGRACOES)
+    disallowedAtual = negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, comIntegracoes })
+    modeloCorrente = agentes.modeloDoPapel(perna.papel, modeloOpusArg, process.env)
+    systemPrompt = comporSystemPrompt(
+      blocoContextoAtual,
+      contratoDaPerna({ comporContrato, contratos, perna, semTela: perna.papel === 'qa' && projetoSemTela(agentes, projeto) })
+    )
+    registrar((svc) => svc?.definirAgente(perna.papel))
+    enviar({ event: 'agente', papel: perna.papel, ...(perna.momento ? { momento: perna.momento } : {}), modelo: modeloCorrente, motivo })
+  }
+
+  // A sessão do papel só se retoma se for a MESMA que ele gravou em `atividade.sessoes`; a do lançador (a última do jsonl) de
+  // outro papel, ou que o disco não conhece, vira sessão nova — com o aviso, para o log dizer por que a conversa recomeçou.
+  if (!pernaPendente.legado) {
+    if (resumeCorrente && pernaPendente.atividade?.sessoes?.[pernaPendente.papel] === resumeCorrente) {
+      motivoDaPerna = 'retomada'
+    } else {
+      if (resumeCorrente) {
+        enviar({
+          event: 'sessao-nova',
+          motivo: 'papel-diferente',
+          papel: pernaPendente.papel,
+          ...(pernaPendente.momento ? { momento: pernaPendente.momento } : {}),
+          retomadaDescartada: resumeCorrente
+        })
+        resumeCorrente = undefined
+      }
+      promptCorrente = promptDaPernaNova(pernaPendente, { lancamento: true })
+    }
+  }
+
   let sessionId = sessaoArg || null
   // SOMADO por perna, não substituído: `total_cost_usd` de uma sessão
   // RETOMADA (`resume`) começa do zero de novo (documentado no SDK — "resumed
@@ -1957,7 +2385,14 @@ export async function main({
 
   for (;;) {
     let trocaPendente = false
-    if (!jaTrocouModelo) {
+    // G.29: a troca de papel que ESTA perna pediu (`interrupt()` no ponto da checagem) e a da Arquiteta única são coisas
+    // diferentes; só a segunda existe na perna `legado`.
+    let trocaDePapel = null
+    if (pernaPendente) {
+      aplicarPerna(pernaPendente, motivoDaPerna)
+      pernaPendente = null
+    }
+    if (!jaTrocouModelo && pernaCorrente.legado) {
       ouvinteGatePlano = () => {
         trocaPendente = true
       }
@@ -1972,7 +2407,8 @@ export async function main({
         // wrappers (`ponte/integracoes/mcp-github.sh`/`mcp-railway.sh`) leem o
         // `.env` da conta sozinhos; nenhum token passa pelo `mcpServers` do SDK
         // (que vira argv/`--mcp-config` do processo, legível por `ps`).
-        mcpServers: { arquiteta: servidor, ...(planoAcessos ? planoAcessos.mcpServers : {}) },
+        // G.29: github/railway só sobem na perna que as usa (o fechamento) — as outras não têm as ferramentas e não pagam a partida.
+        mcpServers: { arquiteta: servidor, ...(planoAcessos && comIntegracoes ? planoAcessos.mcpServers : {}) },
         // Item 19 (ver o comentário de `JANELA_AUTOCOMPACT_ARQUITETA`, no topo
         // do arquivo, para a conta): liga a poda automática do SDK.
         settings: configCompactacao(),
@@ -1998,21 +2434,12 @@ export async function main({
         // G.22 (fase 4/5): `planoAcessos.negadas` some ao final dos dois ramos
         // — as sempre-negadas de conta (§2.5 item 5) e o que a ficha não
         // liberou neste nível, valendo nos dois modos (consulta e ciclo).
-        disallowedTools: [
-          ...(modo === 'consulta'
-            ? [
-                ...subagentes,
-                ...(ehGeral ? [...FERRAMENTAS_DE_LEITURA, ...FERRAMENTAS_DO_CICLO] : FERRAMENTAS_DO_CICLO).map(
-                  (n) => `mcp__arquiteta__${n}`
-                )
-              ]
-            : subagentes),
-          ...(planoAcessos ? planoAcessos.negadas : [])
-        ],
+        // G.29: a lista é da perna (`aplicarPerna`); a da Arquiteta única é exatamente a expressão que morava aqui.
+        disallowedTools: disallowedAtual,
         allowedTools: permitidas,
         // Os hooks de um repositório (docs-protegidos, parar-sem-review) reconhecem as
         // sessões da Mikoshi por esta variável — ver ponte-trabalho.mjs.
-        env: { ...process.env, MIKOSHI_SESSAO: 'arquiteta' },
+        env: { ...process.env, MIKOSHI_SESSAO: 'arquiteta', ...(pernaCorrente.legado ? {} : { MIKOSHI_PAPEL: pernaCorrente.papel }) },
         permissionMode: 'default',
         canUseTool,
         // G.20 §4: teto de turnos só na consulta — é pergunta e resposta, não
@@ -2036,7 +2463,16 @@ export async function main({
           sessionId = msg.session_id
           sessaoAtual = sessionId
           modeloDoTurno = msg.model
-          enviar({ event: 'sessao', sessionId, modelo: msg.model })
+          enviar({
+            event: 'sessao',
+            sessionId,
+            modelo: msg.model,
+            ...(pernaCorrente.legado ? {} : { papel: pernaCorrente.papel, ...(pernaCorrente.momento ? { momento: pernaCorrente.momento } : {}) })
+          })
+          // G.29: a sessão do papel fica no `atividade.json`; é por ela que a MESMA volta ao mesmo papel (relançamento, triagem
+          // respondida) retoma a conversa em vez de abrir outra. Sem atividade viva ainda (a PO antes do `iniciar_atividade`)
+          // o serviço não acha onde gravar e a PO simplesmente não tem sessão registrada — o relançamento abre uma nova.
+          if (!pernaCorrente.legado) registrar((svc) => svc?.gravarSessaoDoPapel(pernaCorrente.papel, sessionId))
           // A atividade viva (a recebida no envio, ou a que esta sessão retoma) marca o começo do registro: a tela
           // mostra o que acontece desde o primeiro passo, sem esperar o iniciar_atividade (2026-10-22).
           const vivaNoInicio = modo === 'consulta' ? null : atividadeViva(home, projeto?.apelido)
@@ -2053,10 +2489,15 @@ export async function main({
             const modeloDaMensagem = msg.message?.model ?? modeloDoTurno
             const custoEstimadoUsd = estimarCustoUsd && modeloDaMensagem ? estimarCustoUsd(modeloDaMensagem, uso) : null
             // A condução da atividade viva é a soma destes mesmos números (ver `conducaoEstimadaUsd`, acima).
-            if (Number.isFinite(custoEstimadoUsd)) conducaoEstimadaUsd += custoEstimadoUsd
+            if (Number.isFinite(custoEstimadoUsd)) {
+              conducaoEstimadaUsd += custoEstimadoUsd
+              // G.29: a mesma estimativa, por papel — é o número que mostra se o techlead em Sonnet baixou a conta da Arquiteta.
+              // A deduplicação por `message.id` acima vale para os dois totais.
+              registrar((svc) => svc?.somarCustoDoPapel(pernaCorrente.papel, custoEstimadoUsd))
+            }
             enviar({
               event: 'uso',
-              ator: 'arquiteta',
+              ator: pernaCorrente.papel,
               modelo: modeloDaMensagem,
               entrada: uso.input_tokens ?? 0,
               saida: uso.output_tokens ?? 0,
@@ -2101,7 +2542,7 @@ export async function main({
                 toolUseId: bloco.id,
                 nome: bloco.name,
                 input: bloco.input,
-                ator: 'arquiteta',
+                ator: pernaCorrente.papel,
                 modelo: msg.message?.model ?? modeloDoTurno,
                 ...(ultimaNarracao ? { porque: ultimaNarracao.replace(/\s+/g, ' ').trim().slice(0, 240) } : {})
               })
@@ -2182,12 +2623,30 @@ export async function main({
           // `resultadoTexto` desta perna saem certos, sem duplicar a lógica.
           await queryAtual.interrupt()
         }
+        // G.29 — a troca de PAPEL, no mesmo ponto da troca de modelo (depois de cada mensagem), mas só quando a mensagem é um
+        // `tool_result` (`user`): a ferramenta que mudou o estado já terminou e seu resultado já está na conversa, então
+        // interromper aqui nunca corta uma ferramenta no meio — e, no caso da triagem, o techlead que volta por `resume` não
+        // encontra um `tool_use` sem resposta. As outras mensagens não são o lugar: o estado em disco ainda é o de antes
+        // delas. O que escapar daqui é pego no fim da perna (abaixo).
+        if (!pernaCorrente.legado && msg.type === 'user' && !trocaDePapel && !abrindoSessaoNova && !trocouNestaPerna && !foiInterrompido && trocasDePerna < MAX_TROCAS_DE_PERNA) {
+          const alvo = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
+          if (alvo.atividade && !alvo.legado && !mesmaPerna(pernaCorrente, alvo)) {
+            trocaDePapel = alvo
+            await queryAtual.interrupt()
+          } else if (alvo.atividade && !alvo.legado && alvo.atividade.agente !== alvo.papel) {
+            // Mesma perna, mas o `agente` do disco está atrás (a PO abriu a atividade agora): a plataforma lê o campo, então acerta.
+            registrar((svc) => svc?.definirAgente(alvo.papel))
+          }
+        }
       }
     } catch (err) {
       ouvinteGatePlano = null
       if (abrindoSessaoNova) {
         // Mesma lógica da troca de modelo: o `interrupt()` derrubou o `for await`, e isso é esperado.
         enviar({ event: 'sessao-nova-aviso', mensagem: `conversa encerrada para abrir sessão nova: ${String(err?.message || err)}` })
+      } else if (trocaDePapel) {
+        // Mesma lógica: o `interrupt()` que passa a bola de um papel ao outro derrubou o `for await`, e isso é esperado.
+        enviar({ event: 'agente-troca-aviso', mensagem: `perna do papel ${pernaCorrente.papel} interrompida para passar a bola a ${trocaDePapel.papel}: ${String(err?.message || err)}` })
       } else if (trocouNestaPerna) {
         // O `interrupt()` para trocar de modelo derrubou o `for await` em vez
         // de fechar com um `result` — ESPERADO (é a mesma forma que o
@@ -2215,9 +2674,13 @@ export async function main({
       // Antes do gate do plano a condução é Opus de novo, e a troca para o modelo pós-gate rearma.
       modeloCorrente = modeloArg || undefined
       jaTrocouModelo = false
-      systemPrompt = comporSystemPrompt(montarBlocoContexto())
+      blocoContextoAtual = montarBlocoContexto()
       promptCorrente = promptDeSessaoNova({ encerrada, pergunta, resposta })
       resumeCorrente = undefined
+      // G.29: sem atividade viva o papel é o de quem abre — a PO (`aplicarPerna` recompõe o contrato e o contexto novos). Com os
+      // papéis desligados é a Arquiteta única, como era.
+      pernaPendente = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
+      motivoDaPerna = 'inicio'
       continue
     }
 
@@ -2233,6 +2696,38 @@ export async function main({
         'condução passou a rodar num modelo diferente depois do gate do plano aprovar. Continue ' +
         'exatamente de onde parou, sem repetir nada que já foi feito e sem recomeçar a conversa.'
       resumeCorrente = sessionId
+      continue
+    }
+
+    // G.29 — passar a bola. A perna pode ter acabado sem a checagem acima ver a mudança (a ferramenta que mudou o estado foi a
+    // última coisa que o modelo fez, ou o SDK não entregou o `tool_result` como mensagem): relê o estado e, se o papel
+    // mudou, abre a perna do papel novo em vez de tratar o fim do turno como texto solto. Só com atividade viva — fechada, o
+    // fluxo de sempre (sessão nova por atividade, ou o fim do processo) é quem decide o que vem.
+    if (!trocaDePapel && !pernaCorrente.legado && !foiInterrompido && modo !== 'consulta' && trocasDePerna < MAX_TROCAS_DE_PERNA) {
+      const alvo = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
+      if (alvo.atividade && !alvo.legado && !mesmaPerna(pernaCorrente, alvo)) trocaDePapel = alvo
+    }
+    if (trocaDePapel && !foiInterrompido) {
+      trocasDePerna++
+      if (trocasDePerna === MAX_TROCAS_DE_PERNA) {
+        enviar({ event: 'aviso', tipo: 'trocas-de-perna', texto: `Esta sessão já passou a bola ${MAX_TROCAS_DE_PERNA} vezes entre os papéis; a próxima passagem não será feita aqui (o vigia retoma, se a atividade seguir parada).` })
+      }
+      const anterior = pernaCorrente
+      const alvo = trocaDePapel
+      // Papel novo = sessão nova (contexto fresco, o leitor que não escreveu é quem acha o erro). A única volta que continua a
+      // conversa é a do techlead depois da triagem: ele pediu uma decisão no meio de uma fase e segue dali, com a resposta
+      // por escrito no prompt. Qualquer outra passagem (QA reprovou, review pediu correção) abre o techlead do zero.
+      const sessaoDoTechlead = alvo.atividade?.sessoes?.techlead
+      if (anterior.papel === 'arquiteta' && anterior.momento === 'triagem' && alvo.papel === 'techlead' && sessaoDoTechlead) {
+        resumeCorrente = sessaoDoTechlead
+        promptCorrente = promptDeVoltaDaTriagem(lerJsonSeguro(join(alvo.pasta, 'triagem.json')))
+        motivoDaPerna = 'retomada'
+      } else {
+        resumeCorrente = undefined
+        promptCorrente = promptDaPernaNova(alvo)
+        motivoDaPerna = 'troca'
+      }
+      pernaPendente = alvo
       continue
     }
 
@@ -2256,14 +2751,23 @@ export async function main({
       }
       if (viva && !existsSync(ARQUIVO_PERGUNTA) && resultadoTexto.trim()) {
         textosViraramPergunta++
+        // G.29: quem terminou o turno com texto é o papel da perna (a PO, o techlead…), não sempre a Arquiteta.
+        const [artigo, quem] = pernaCorrente.legado
+          ? ['A', 'Arquiteta']
+          : { po: ['A', 'PO'], arquiteta: ['A', 'Arquiteta'], techlead: ['O', 'techlead'], qa: ['A', 'QA'] }[pernaCorrente.papel] ?? ['A', 'Arquiteta']
+        const podePerguntar = permitidas.includes('mcp__arquiteta__perguntar_ao_jean')
         const resposta = await perguntar({
           tipo: 'pergunta',
-          texto: `${resultadoTexto.trim()}\n\n---\n\n_A Arquiteta terminou o turno com este texto e a atividade "${viva.titulo}" continua em curso. Responda aqui para ela seguir._`,
-          frase: `A arquiteta do ${projeto?.apelido ?? 'projeto'} deixou um texto para você e está esperando a resposta para seguir.`
+          texto: `${resultadoTexto.trim()}\n\n---\n\n_${artigo} ${quem} terminou o turno com este texto e a atividade "${viva.titulo}" continua em curso. Responda aqui para ${artigo === 'O' ? 'ele' : 'ela'} seguir._`,
+          frase: `${artigo} ${quem === 'Arquiteta' ? 'arquiteta' : quem} do ${projeto?.apelido ?? 'projeto'} deixou um texto para você e está esperando a resposta para seguir.`
         })
         promptCorrente =
           `O Jean respondeu ao texto com que você terminou o turno anterior (a atividade "${viva.titulo}" continua em curso; ` +
-          `quando o próximo passo for dele, mande pelo perguntar_ao_jean em vez de encerrar o turno com texto):\n\n${resposta.texto || '(sem texto)'}`
+          // O techlead e a QA não têm `perguntar_ao_jean`: mandar "pergunte" a quem não pode seria uma instrução impossível.
+          (podePerguntar
+            ? 'quando o próximo passo for dele, mande pelo perguntar_ao_jean em vez de encerrar o turno com texto):'
+            : 'siga com as ferramentas do seu papel em vez de encerrar o turno com texto):') +
+          `\n\n${resposta.texto || '(sem texto)'}`
         resumeCorrente = sessionId
         continue
       }

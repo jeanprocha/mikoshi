@@ -1,0 +1,131 @@
+/**
+ * G.29 (docs/PLANO-G29.md §4 e docs/G29-REGRAS-PARA-FERRAMENTAS.md) — as DESCRIÇÕES das ferramentas por papel.
+ *
+ * Por que este arquivo existe: o contrato de cada agente foi partido em núcleo + um contrato por papel, cada um com teto de
+ * 8 mil caracteres, e a regra operacional que SAIU do contrato (tetos, travas, "chame X antes de Y", a recusa reparadora)
+ * mora agora na `description` da ferramenta que a aplica. O agente só vê as ferramentas do papel dele (`papeis.ts`), então a
+ * regra que está na descrição chega exatamente a quem a usa — e não pesa no contrato de quem não a usa.
+ *
+ * Duas famílias de constantes:
+ *  - `DESCRICAO_*`: a descrição INTEIRA de uma ferramenta nova (as oito do G.29).
+ *  - `ACRESCIMO_*`: o parágrafo que o G.29 soma à descrição de uma ferramenta que já existia. O texto de hoje fica onde
+ *    está (em `arquiteta.ts`): `scripts/testar-publicacao.mjs`, `testar-contexto-arquiteta.mjs` e outros conferem frases dele,
+ *    e reescrever a descrição inteira junto com a mudança de comportamento esconderia o que mudou. Somar é o diff honesto.
+ *
+ * Sem importação de nada: só dados, como `papeis.ts` — a ponte e os testes leem estas constantes sem puxar o serviço.
+ */
+
+/** Os tetos de escrita das ferramentas novas — um lugar só, para a descrição e o handler nunca divergirem no número. */
+export const TETOS_DOS_AGENTES = {
+  /** `julgar_fase.veredito`: uma linha (mesmo teto de `marcar_fase`). */
+  veredito: 200,
+  /** `pedir_triagem.motivo`. */
+  motivoDaTriagem: 600,
+  /** `responder_triagem.texto`: o que o techlead lê no lugar do raciocínio da Arquiteta. */
+  textoDaTriagem: 1500,
+  /** `registrar_pendencias`: título e motivo de cada pendência. */
+  tituloDaPendencia: 120,
+  motivoDaPendencia: 400,
+  /** `registrar_achado.oQue`. */
+  oQueDoAchado: 600,
+  /** `chamar_api`: o corpo mascarado que volta à QA. */
+  corpoDaApi: 4000,
+  /** `chamar_api`: o tempo da requisição. */
+  timeoutDaApiMs: 30_000
+} as const
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TECHLEAD
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const DESCRICAO_JULGAR_FASE =
+  `Julga UMA fase em um passo, sobre a evidência que \`executar_fase\` já devolveu (resumo do dev, saída do teste da fase, \`git diff --stat\` e o snapshot \`fases/fase-N.diff\`): substitui \`marcar_fase\` + \`registrar_evidencia\` para o techlead. ` +
+  `\`passou: true\` fecha a fase; \`passou: false\` abre a tentativa seguinte da MESMA fase (visível no checklist, não escondida). ` +
+  `O "passou" é do que o harness mostrou: não aceite "testei" sem saída, e dev que contraria o \`CLAUDE.md\` ou a \`.IA\` sem motivo volta na mesma fase (\`passou: false\`, com o motivo). ` +
+  `A trava "não aprova sem ter olhado" é satisfeita pelo pacote de \`executar_fase\` — sem ele (a fase não rodou nesta tentativa, ou foi aberta por outro caminho) a ferramenta recusa e manda executar a fase ou rodar \`observar_projeto\`. ` +
+  `\`veredito\`: UMA linha, até ${TETOS_DOS_AGENTES.veredito} caracteres — o comando e o que ele deu; a saída crua longa já está em \`fases/\` e \`provas/\`, cite o arquivo. ` +
+  `\`achados\` é o que a evidência revelou ALÉM do plano, cada um com nível (bloqueia | corrige | endurece | nit), o quê e onde (arquivo:linha); vai para a fila \`fases/achados.jsonl\`. \`nit\`, \`endurece\` e \`corrige\` esperam o fechamento; \`bloqueia\` (impede um critério da SPEC) é aceito, mas a resposta manda \`pedir_triagem\` AGORA. Você não acrescenta fase nem muda escopo: o que não é o plano vai para a fila ou para a triagem. ` +
+  `TERCEIRA falha da mesma fase: a falha é gravada, a fase fica esperando a triagem (\`executar_fase\` a recusa) e a resposta manda \`pedir_triagem\` — nunca uma quarta tentativa por conta própria (é o único gasto que vira pergunta). Respondida a triagem: "fase" ou "jean" liberam a quarta tentativa (\`executar_fase\`); "pendência" — feche a fase com \`passou: true\` citando a triagem (t-N) no veredito. ` +
+  `\`ja_existia: true\` só com evidência de COMANDO (git log, git diff, o teste verde) de que o trabalho já estava feito antes da fase: ela fecha como ok mas o boletim a conta à parte, e se o dev da primeira fase diz que TODO o plano já estava pronto, confira por \`git log\`/\`git diff\`/teste e marque as demais sem executá-las.`
+
+export const DESCRICAO_REGISTRAR_ACHADO =
+  `Põe um achado na fila \`fases/achados.jsonl\` (origem techlead): o que apareceu ALÉM do plano — um fato, não uma conclusão — com o nível (bloqueia | corrige | endurece | nit), o quê (até ${TETOS_DOS_AGENTES.oQueDoAchado} caracteres) e onde (arquivo:linha). ` +
+  `A fila é lida pela Arquiteta na triagem e no fechamento; você não decide o destino dele. \`nit\`, \`endurece\` e \`corrige\` ficam na fila para o fechamento. ` +
+  `\`bloqueia\` (impede um critério da SPEC de ser cumprido) RECUSA o registro e manda \`pedir_triagem\` — a triagem é agora, e o achado entra nela. Achado novo de uma fase vai melhor junto do \`julgar_fase\` (campo \`achados\`); esta ferramenta é para o que aparece fora do julgamento de uma fase.`
+
+export const DESCRICAO_PEDIR_TRIAGEM =
+  `Chama a Arquiteta para decidir o que o plano não prevê: abre \`triagem.json\` (uma por vez; com uma aberta a segunda é recusada) e a bola passa para ela. Você NUNCA fala com o Jean: a triagem tem três saídas — fase de correção agora (sem gate, se está no escopo), pendência para o fechamento, ou pergunta ao Jean (se muda escopo) — e é a Arquiteta quem escolhe. ` +
+  `Use em duas situações: achado que \`bloqueia\` um critério da SPEC, e a terceira falha da mesma fase. Qualquer outro achado fica na fila para o fechamento. ` +
+  `\`motivo\` até ${TETOS_DOS_AGENTES.motivoDaTriagem} caracteres: o fato e o que bloqueia, não a história — o resto vai em \`achados\` (ids a-N já registrados com registrar_achado ou julgar_fase). \`bloqueia: true\` quando a execução não pode seguir sem a decisão. ` +
+  `Depois de chamar, ENCERRE o turno de trabalho: a resposta diz "triagem aberta; aguarde a decisão da arquiteta", a ponte troca a perna e você volta com a decisão em \`triagem.json\` — não faça mais nada nesta sessão, nem tente decidir sozinho.`
+
+export const DESCRICAO_ENTREGAR_PARA_QA =
+  `Entrega o trabalho: exige TODAS as fases ok (nenhuma em curso nem pendente) e passa a bola. Para onde vai é decidido pelo plano e pelo estado, não por você: \`qa\` quando o plano exige QA (algum critério se prova por tela ou API) e ela ainda não aprovou; \`revisao\` (review final da Arquiteta) quando o plano diz \`qa.exigida: false\`, quando a QA já aprovou (uma fase de correção do review final não volta à QA — o review seguinte é o veredito) ou quando a QA já usou as duas rodadas (a terceira só com o Jean). ` +
+  `A resposta diz para onde foi e o motivo. Depois dela a sessão é de outro papel: não rode mais nada.`
+
+export const DESCRICAO_REGISTRAR_PENDENCIAS =
+  `No FECHAMENTO, registra em lote o que ficou para depois: grava \`pendencias.json\` (a lista que o boletim mostra) e, para as que levam \`registrar: true\`, abre a atividade nova (\`registrar_sub_atividade\`, uma por pendência, sem entregar o pedido, com SPEC curta feita de título + motivo) e liga a pendência a ela. É o caminho normal de dar destino aos achados do review final e da fila que não viraram fase: dá baixa neles para o \`concluir_atividade\` não recusar. ` +
+  `Cada pendência: \`titulo\` (até ${TETOS_DOS_AGENTES.tituloDaPendencia}), \`motivo\` (até ${TETOS_DOS_AGENTES.motivoDaPendencia}: POR QUE ficou para depois — vai no boletim), \`achados\` (ids a-N da fila que ela leva; o destino deles passa a ser a pendência), \`do_final\` (os achados [bloqueia]/[corrige] do review final que ela leva, pelo número da lista que \`concluir_atividade\` mostra, ou por trecho do texto / arquivo:linha) e \`nivel\`. ` +
+  `\`registrar: true\` SÓ quando vale uma atividade própria (vai para o registro de dívida do projeto); \`false\` deixa a pendência anotada no boletim. Nada é registrado como atividade no meio da execução: este é o único momento. ` +
+  `A pergunta "Atacar agora / Parar aqui" não existe mais como rotina: faça UMA perguntar_ao_jean só se uma pendência de nível bloqueia pede a decisão dele, e, quando a cadeia já tem atividades nascidas de achado, ofereça "Parar aqui" primeiro. O que está no ESCOPO da SPEC e ainda falta não é pendência: é fase de correção (acrescentar_fase, origem review). Tudo ou nada: se uma entrada é inválida, nenhuma é gravada.`
+
+// ---------------------------------------------------------------------------------------------------------------------
+// ARQUITETA (triagem)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const DESCRICAO_RESPONDER_TRIAGEM =
+  `Responde a triagem aberta pelo techlead — no mesmo \`triagem.json\` — e devolve a bola a ele. Três saídas e só três: ` +
+  `\`fase\` (a correção está no escopo da SPEC: você acrescenta a(s) fase(s) AGORA, sem gate; o techlead as roda), \`pendencia\` (fica para o fechamento: vai para \`pendencias.json\`, sem atividade nova ainda) ou \`jean\` (muda escopo ou risco de produção: só é aceito depois de uma \`perguntar_ao_jean\` NESTA perna, depois que a triagem foi aberta — a resposta dele vai em \`texto\`). Atividade nova no meio da execução não existe. ` +
+  `\`fases\` leva a instrução completa de cada fase (nome, instrucao até 800, teste até 300, atende, depende, comoProvar): o techlead não vê o seu raciocínio, vê o que você escreveu. \`pendencias\` leva título, motivo e nível. \`texto\` (até ${TETOS_DOS_AGENTES.textoDaTriagem}) diz a decisão em palavras e o porquê — é a única coisa que o techlead lê da sua cabeça. ` +
+  `Os achados que a triagem cita ganham destino (fase:N, pendencia:p-N) sozinhos. Fases acrescentadas aqui contam no checkpoint de replanejamento (passando do aprovado a ferramenta pergunta ao Jean por conta própria); não pergunte antes.`
+
+// ---------------------------------------------------------------------------------------------------------------------
+// QA
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const DESCRICAO_ENTREGAR_VEREDITO_QA =
+  `Entrega o veredito da QA, critério por critério, na ordem da SPEC: grava \`qa.json\` e o \`QA.md\` do Jean (gerado do JSON). Todo critério que se prova por tela ou API (\`provaPor\` em spec.json) PRECISA de resultado: \`passou\` (com \`prova\` — a pasta em provas/ que a ferramenta gravou — e \`como\`), \`falhou\` (com \`oQueVi\` e \`esperava\`, o que o techlead lê para corrigir) ou \`nao-testavel-aqui\` (com \`porque\`: login que não entra, CAPTCHA, host fora da ficha, só se prova por código…). Passou SEM prova é recusado; nunca ok por omissão. ` +
+  `\`veredito\`: \`aprovado\` só se nenhum critério falhou — a QA não aprova parcialmente; \`reprovado\` exige ao menos um \`falhou\`. O que você achou FORA dos critérios vai em \`notas\` (nível, o quê, onde): nunca reprova por gosto, e as notas entram na fila de achados. ` +
+  `Reprovado: cada critério que falhou vira uma fase de correção para o techlead (sem gate) e a atividade volta a ele. Aprovado: segue para o review final. São duas rodadas de QA por atividade; na terceira a ferramenta recusa e a Arquiteta pergunta ao Jean. Você não lê código, não conserta e não discute arquitetura — critério que a interface não prova é \`nao-testavel-aqui\`, com o motivo.`
+
+export const DESCRICAO_CHAMAR_API =
+  `Faz UMA requisição HTTP para provar um critério de API, sem ler código — a prova de API da QA, irmã de \`testar_na_tela\`. Só hosts DECLARADOS para o projeto (\`navegador.json\` da ficha: \`hosts\`, hosts dos logins, e os endereços dos ambientes do \`ambientes.json\`); outro host é recusado ANTES de qualquer conexão, com a lista do que vale. Só http e https. ` +
+  `\`metodo\`, \`url\`, \`cabecalhos\` e \`corpo\` (texto, ou objeto que vira JSON). \`esperar\` (opcional) confere a resposta: \`status\` exato e/ou \`contem\` (um texto que o corpo deve ter) — a falha da conferência vem escrita no resultado, não só o status. ` +
+  `Tudo o que é segredo sai mascarado do que você lê e do que fica gravado: os valores do \`segredos.env\` do projeto, cabeçalhos de autorização e cookies, \`Bearer\`/JWT e campos de nome sensível. Fica em \`provas/qa/<n>/requisicao.json\` e \`resposta.json\`; cite essa pasta em \`prova\` do critério. Devolve status, cabeçalhos relevantes e o corpo mascarado (até ${TETOS_DOS_AGENTES.corpoDaApi} caracteres). Tempo limite de ${TETOS_DOS_AGENTES.timeoutDaApiMs / 1000} s. ` +
+  `Onde mexer: no C7 de homologação e na base teste05 pode criar dado de teste; NUNCA em produção. Falha idêntica duas vezes seguidas é sistemática: o resultado traz o diagnóstico em campo próprio (\`bloqueio\`) — relate-o literalmente em vez de tentar de novo.`
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Acréscimos às ferramentas que já existiam
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ACRESCIMO_INICIAR_ATIVIDADE_SEM_PO = `\n\nSEM PO: tipo diferente de desenvolvimento, ou desenvolvimento de porte pequeno, é caminho da ARQUITETA (SPEC e plano num ok só). Se quem chama é a PO, a ferramenta abre a atividade, diz "este caminho é da arquiteta" e a ponte passa a bola — a PO encerra o turno sem escrever SPEC nem plano.`
+
+export const ACRESCIMO_APROVAR_SPEC = `\n\nG.29 — \`criterios_prova\`: para cada critério C1…Cn, por onde alguém que NÃO leu o código provaria que ficou certo — \`tela\` (a QA abre o sistema), \`api\` (a QA chama o endpoint) ou \`codigo\` (só se prova lendo o código, fica para o review final). É esse campo que decide se a QA existe e o que ela testa. Obrigatório quando a atividade tem PO; sem PO a ferramenta assume \`codigo\` e avisa. A SPEC aprovada vira \`spec.json\` (a passagem para a Arquiteta, a QA e o techlead): a recusa por \`provaPor\` faltando vem ANTES de acordar o Jean.`
+
+export const ACRESCIMO_DEFINIR_FASES =
+  `\n\nG.29 — o plano também vira \`plano.json\` (fases, escopo de teste e QA). \`comoProvar\` (por fase): o que a QA faz para provar o que a fase entrega, em passos que não dependem de ler o código — escreva quando a fase deixa um critério de tela ou API observável. \`qa\`: \`{ exigida, motivo }\`; sem ele a ferramenta calcula (exigida se algum critério tem \`provaPor\` tela ou api E a ficha declara hosts para a QA provar); você pode forçar \`exigida: false\` com o \`motivo\` por escrito — sem QA o review final é o único veredito. ` +
+  `A ferramenta RECUSA fase de "atualizar documentação", "registrar no ANDAMENTO", "relatório de review em arquivo" ou "code review da casa" (documentar é decisão do fechamento, uma fase \`documentacao\` curta, e a conferência visual \`conferir:telas\` só vale no review final), e AVISA quando a instrução manda \`git push\` ou escrever na \`.IA\` numa fase comum (o envelope recusa no meio da fase: rode simular_guarda antes). Fase \`documentacao: true\` é a ÚNICA que escreve na \`.IA\`: uma só, curta, na etapa documentar do fechamento (acrescentar_fase) ou numa atividade cujo objetivo é a própria \`.IA\` — num plano de implementação ela não tem lugar (a ferramenta não mede o objetivo da atividade, então isto é regra sua, não trava).`
+
+export const ACRESCIMO_ACRESCENTAR_FASE =
+  `\n\nG.29 — \`origem\`: de onde a fase vem — \`triagem\` (na triagem, o techlead roda em seguida) ou \`review\` (no fechamento, depois do review final). Depois do review final a ferramenta passa a ACEITAR a fase de correção com \`origem: review\` (antes recusava): o que está no ESCOPO da SPEC e o review apontou vira fase, sem gate e sem atividade nova; o review final deixa de valer (o seguinte confere o código novo), a atividade volta ao techlead e depois ao fechamento. O que está FORA do escopo é pendência (registrar_pendencias), não fase. ` +
+  `\`achados\` cita os ids a-N da fila que a fase resolve (o destino deles vira fase:N). Os tetos continuam: motivo 300, instrucao 800, teste 300; a ferramenta que recusa por limite diz o campo, quantos vieram e o que fazer. O checkpoint de replanejamento conta as fases acrescentadas e, passando do aprovado, devolve o texto de UMA pergunta ao Jean (Continuar / Parar aqui / Replanejar): faça só essa, e só quando a ferramenta mandar. A fase de correção que a QA abre (veredito reprovado) não passa por aqui e não conta.`
+
+export const ACRESCIMO_EXECUTAR_FASE =
+  `\n\nG.29 — o PACOTE que volta: o relato do dev, a saída do teste da fase, o \`git diff --stat\` e a lista dos arquivos que ESTA fase tocou. O snapshot do diff fica em \`fases/fase-N.diff\` e o resumo do dev em \`fases/fase-N.resumo.md\`; para o techlead isso conta como a observação da tentativa (\`julgar_fase\` não pede \`observar_projeto\` depois). O dev recebe do harness, além da instrução: o status da atividade em JSON (fases já ok, o que esta fase atende, arquivos que NÃO deve tocar porque são de outras fases pendentes) e o resultado do smoke (\`comandoDeFumaca\` do ambientes.json), quando o projeto declara um. Dê ao dev a instrução do que fazer e como entregar, nunca o porquê. ` +
+  `Modelo: o das fases é a régua (haiku só com instrução de menos de 400 caracteres que cita um único arquivo; sonnet no resto; a segunda tentativa sobe um degrau sozinha). Você pode SUBIR, nunca descer; subir para Opus é sinal de que o plano deixou decisão para o executor — releia a instrução e feche a decisão antes de pedir. Fable não é opção de fase (custa o dobro do Opus e quem executa fase não decide desenho): o schema recusa e lista os modelos aceitos. A terceira falha da mesma fase não abre quarta tentativa: pedir_triagem, não executar_fase de novo.`
+
+export const ACRESCIMO_EXECUTAR_FASES = `\n\nG.29 — rode juntas só as fases SEM dependência entre si (com as mesmas já concluídas), cada uma na sua worktree; exige árvore limpa (com mudança não commitada, \`consolidar\` as fases já ok antes). Cada fase devolve o seu pacote (relato, diff --stat, arquivos tocados) e grava \`fases/fase-N.resumo.md\`; a evidência de paralelas vem misturada e a \`.IA\` das worktrees é cópia de leitura. A segunda colisão do mesmo par de fases não ganha outra fase de resolução: o plano estava errado — \`pedir_triagem\`.`
+
+export const ACRESCIMO_REVISAR_MUDANCA = `\n\nG.29 — quando a QA já rodou, o pedido ao revisor leva o \`qa.json\` ("a QA já provou: …; não repita; julgue o diff"): ele não refaz a prova de tela e julga o código. A síntese do 2º review final só vale se NENHUMA fase mudou desde o último final (fase acrescentada, reaberta ou refeita depois dele) — depois de uma fase de correção do review o segundo final é uma leitura de verdade. O review é sempre FINAL e sempre Opus.`
+
+export const ACRESCIMO_CONCLUIR_ATIVIDADE = `\n\nG.29 — fecha pelo fechamento (estado "revisao"): com o gate do merge a atividade fica em "aguardando-merge" até o Jean responder, e volta a "revisao" se ele recusar. O boletim lista as pendências de \`pendencias.json\` (o aviso de conclusão leva o número delas) e o custo por papel. Achado do review final em aberto continua recusando a conclusão — dê o destino com \`registrar_pendencias\` (o caminho normal), \`achados_resolvidos\` (comentário/documentação/evidência já corrigidos) ou \`achados_descartados\` (só com a palavra do Jean). Achado [bloqueia]/[corrige] da fila de achados sem destino também recusa.`
+
+export const ACRESCIMO_SUBIR_PREVIEW = `\n\nG.29 — a QA também sobe o preview (estado "qa"): a prova de tela dela é sobre a árvore de trabalho de agora, e a URL entra nos hosts permitidos de \`testar_na_tela\`.`
+
+export const ACRESCIMO_TESTAR_NA_TELA = `\n\nG.29 — esta é a ferramenta da QA: critério com \`provaPor: tela\` se prova aqui, um por vez, e a pasta \`provas/tela-<hora>\` vai em \`prova\` do critério no \`entregar_veredito_qa\`. Falha idêntica duas vezes seguidas é sistemática: não tente de novo, relate o \`bloqueio\` literal.`
+
+export const ACRESCIMO_PERGUNTAR_AO_JEAN = `\n\nUma decisão por pergunta (texto com mais de uma pergunta e pergunta repetida na atividade são recusados). Falha idêntica duas vezes seguidas é sistemática: "tentar de novo" não é a primeira opção, a pergunta cita o \`bloqueio\` da ferramenta literal e a hipótese vai marcada como hipótese. Na triagem, perguntar ao Jean é a terceira saída, e só vale se a decisão muda escopo ou risco de produção.`
+
+export const ACRESCIMO_REABRIR_FASE = `\n\nG.29 — para o techlead: a MESMA fase volta a pendente (nunca uma fase nova para corrigir a concluída) e o review final que já tinha rodado deixa de valer. Só vale com a atividade em "executando" (a tua perna); depois de entregar para a QA ou para o fechamento, quem corrige é a fase de correção que o veredito abre.`
+
+export const ACRESCIMO_MARCAR_FASE = `\n\nG.29 — modo antigo: \`marcar_fase\` continua valendo para a Arquiteta que conduz tudo (atividade sem agentes, /exec-spec e /exec-plan). O techlead usa \`julgar_fase\`, que já traz a evidência no pacote de \`executar_fase\`.`

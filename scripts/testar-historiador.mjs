@@ -407,5 +407,101 @@ await verificar('(21d) marco "review" e marco "conclusao" também ficam abaixo d
   }
 })
 
+// ---------------------------------------------------------------------- 22
+// G.29 — as passagens de bola (`tipo: 'passagem'`) e o evento `agente` (`tipo: 'agente'`).
+
+await verificar('(22a) marco "passagem" escreve uma seção curta "#### <rótulo> — <papel>" com marcador do carimbo, e chama o modelo com a entrada da ferramenta', async () => {
+  const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
+  try {
+    const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'O techlead entregou as fases 1 e 2; a QA prova C1 e C2.')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    await h.aoMarco('passagem', { marco: 'entregar_para_qa', papel: 'techlead', input: { observacao: 'tudo ok' }, em: '2026-10-27T10:00:00.000Z' })
+    const conteudo = readFileSync(join(pasta, 'historico.md'), 'utf8')
+    assert(conteudo.includes('#### Entrega do techlead — techlead'), `esperava o cabeçalho da passagem, veio:\n${conteudo}`)
+    assert(conteudo.includes('<!-- historiador: passagem entregar_para_qa 2026-10-27T10:00:00.000Z -->'), 'esperava o marcador com o carimbo do evento')
+    assert(conteudo.includes('a QA prova C1 e C2'), 'esperava o corpo do modelo dublê')
+    assert(chamadas.length === 1 && chamadas[0].includes('entregar_para_qa') && chamadas[0].includes('tudo ok') && chamadas[0].includes('o techlead'), 'o pedido leva a passagem, o papel e a entrada da ferramenta')
+    assert(eventos.some((e) => e.event === 'historiador-escreveu' && e.tipo === 'passagem' && e.marco === 'entregar_para_qa' && e.papel === 'techlead'), 'esperava historiador-escreveu')
+  } finally {
+    limpar()
+  }
+})
+
+await verificar('(22b) a mesma passagem (mesmo carimbo) não duplica; a outra rodada (carimbo novo) entra', async () => {
+  const { pasta, arquivoSessao, emitir, limpar } = montarCenario()
+  try {
+    const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'Veredito escrito.')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const rodada1 = { marco: 'entregar_veredito_qa', papel: 'qa', input: { veredito: 'reprovado' }, em: '2026-10-27T10:00:00.000Z' }
+    await h.aoMarco('passagem', rodada1)
+    await h.aoMarco('passagem', rodada1)
+    assert(chamadas.length === 1, `a duplicata não chama o modelo de novo (chamadas: ${chamadas.length})`)
+    await h.aoMarco('passagem', { ...rodada1, input: { veredito: 'aprovado' }, em: '2026-10-27T11:30:00.000Z' })
+    const conteudo = readFileSync(join(pasta, 'historico.md'), 'utf8')
+    assert((conteudo.match(/#### Veredito da QA — qa/g) ?? []).length === 2, `duas rodadas, duas seções:\n${conteudo}`)
+  } finally {
+    limpar()
+  }
+})
+
+await verificar('(22c) cada uma das cinco passagens tem rótulo; passagem desconhecida vira historiador-erro e a fila segue', async () => {
+  const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
+  try {
+    const { queryFn } = queryFalsaQueDevolve(() => 'texto')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const rotulos = { entregar_para_qa: 'Entrega do techlead', entregar_veredito_qa: 'Veredito da QA', pedir_triagem: 'Triagem pedida', responder_triagem: 'Triagem respondida', registrar_pendencias: 'Pendências registradas' }
+    let i = 0
+    for (const marco of Object.keys(rotulos)) await h.aoMarco('passagem', { marco, papel: 'arquiteta', em: `t${i++}` })
+    await h.aoMarco('passagem', { marco: 'inventada', papel: 'qa', em: 'tx' })
+    await h.aoMarco('passagem', { marco: 'pedir_triagem', papel: 'techlead', em: 'ty' })
+    const conteudo = readFileSync(join(pasta, 'historico.md'), 'utf8')
+    for (const r of Object.values(rotulos)) assert(conteudo.includes(`#### ${r} — `), `faltou a seção "${r}"`)
+    assert(eventos.some((e) => e.event === 'historiador-erro' && e.tipo === 'passagem' && e.mensagem.includes('inventada')), 'a passagem desconhecida vira historiador-erro')
+    assert((conteudo.match(/#### Triagem pedida/g) ?? []).length === 2, 'e o marco seguinte ainda processa')
+  } finally {
+    limpar()
+  }
+})
+
+await verificar('(22d) a passagem NÃO consome os eventos: o marco de fase seguinte ainda vê o que aconteceu antes dela', async () => {
+  const { pasta, arquivoSessao, emitir, limpar } = montarCenario()
+  try {
+    acrescentarEvento(arquivoSessao, { event: 'ferramenta-fim', toolUseId: 'antes-da-triagem', saida: 'a fase 4 rodou o teste' })
+    const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'texto')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    await h.aoMarco('passagem', { marco: 'pedir_triagem', papel: 'techlead', em: 'a' })
+    assert(chamadas[0].includes('antes-da-triagem'), 'a passagem vê os eventos recentes')
+    await h.aoMarco('fase', { numero: 4, resultado: 'ok' })
+    assert(chamadas[1].includes('antes-da-triagem'), 'a fase 4 ainda vê o evento de antes da triagem (a passagem não consumiu)')
+  } finally {
+    limpar()
+  }
+})
+
+await verificar('(22e) o evento "agente" vira UMA linha no historico.md, sem chamar o modelo; sem historico ou sem pasta, não é erro', async () => {
+  const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
+  try {
+    const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'não deveria ser chamado')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    await h.aoMarco('agente', { papel: 'techlead', motivo: 'troca', em: 'e1' })
+    assert(!existsSync(join(pasta, 'historico.md')) && !eventos.some((e) => e.event === 'historiador-erro'), 'sem historico.md ainda: nada escrito e nenhum erro')
+    writeFileSync(join(pasta, 'historico.md'), '# Pedido recebido\n', 'utf8')
+    await h.aoMarco('agente', { papel: 'techlead', motivo: 'troca', em: 'e1' })
+    await h.aoMarco('agente', { papel: 'techlead', motivo: 'troca', em: 'e1' })
+    await h.aoMarco('agente', { papel: 'arquiteta', momento: 'triagem', motivo: 'troca', em: 'e2' })
+    await h.aoMarco('agente', { papel: 'techlead', motivo: 'retomada', em: 'e3' })
+    await h.aoMarco('agente', { papel: 'qa', motivo: 'inicio', em: 'e4' })
+    const conteudo = readFileSync(join(pasta, 'historico.md'), 'utf8')
+    assert(conteudo.includes('a bola passou para o techlead') && conteudo.includes('a bola passou para a Arquiteta (triagem)'), `as passagens viram frases:\n${conteudo}`)
+    assert(conteudo.includes('o techlead retomou a própria conversa') && conteudo.includes('a QA abriu esta etapa'), 'retomada e início também')
+    assert((conteudo.match(/a bola passou para o techlead/g) ?? []).length === 1, 'o mesmo evento (mesmo carimbo) não duplica')
+    assert(chamadas.length === 0, 'nenhuma chamada ao modelo para uma linha de fato')
+    await h.aoMarco('agente', { papel: 'po', motivo: 'inicio', em: 'e5', pasta: join(pasta, 'inexistente') })
+    assert(!eventos.some((e) => e.event === 'historiador-erro'), 'pasta que não tem historico.md não é erro')
+  } finally {
+    limpar()
+  }
+})
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o historiador escreve por marco, não duplica, sobrevive a erro e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)

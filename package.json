@@ -6,9 +6,10 @@
   "author": "Jean",
   "scripts": {
     "format": "prettier --write .",
-    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:ambientes && npm run build:ponte:arquiteta && npm run build:ponte:metodologia && npm run build:ponte:segredo && npm run build:ponte:mesa && npm run build:ponte:conversa && npm run build:ponte:autenticacao && npm run build:ponte:navegador",
+    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:ambientes && npm run build:ponte:arquiteta && npm run build:ponte:agentes && npm run build:ponte:metodologia && npm run build:ponte:segredo && npm run build:ponte:mesa && npm run build:ponte:conversa && npm run build:ponte:autenticacao && npm run build:ponte:navegador",
     "build:ponte:envelope": "esbuild src/main/envelope.ts --bundle --format=esm --platform=node --outfile=ponte/envelope.bundle.mjs",
     "build:ponte:ambientes": "esbuild src/main/ambientes.ts --bundle --format=esm --platform=node --outfile=ponte/ambientes.bundle.mjs",
+    "build:ponte:agentes": "esbuild src/main/agentes/para-ponte.ts --bundle --format=esm --platform=node --outfile=ponte/agentes.bundle.mjs",
     "build:ponte:metodologia": "esbuild src/main/metodologia.ts --bundle --format=esm --platform=node --outfile=ponte/metodologia.bundle.mjs",
     "build:ponte:arquiteta": "esbuild src/main/arquiteta.ts --bundle --format=esm --platform=node --external:@anthropic-ai/claude-agent-sdk --external:zod --outfile=ponte/arquiteta.bundle.mjs",
     "build:ponte:segredo": "esbuild src/main/segredo.ts --bundle --format=esm --platform=node --outfile=ponte/segredo.bundle.mjs",
@@ -136,7 +137,11 @@
     "instalar:padrao": "node scripts/instalar-padroes.mjs",
     "test:contexto-projeto": "node scripts/testar-contexto-projeto.mjs",
     "test:contexto-arquiteta": "node scripts/testar-contexto-arquiteta.mjs",
-    "test:texto-vira-pergunta": "node scripts/testar-texto-vira-pergunta.mjs"
+    "test:texto-vira-pergunta": "node scripts/testar-texto-vira-pergunta.mjs",
+    "test:agentes-estado": "node scripts/testar-agentes-estado.mjs",
+    "test:agentes-ferramentas": "node scripts/testar-agentes-ferramentas.mjs",
+    "test:agentes-pernas": "node scripts/testar-agentes-pernas.mjs",
+    "simular:agentes": "node scripts/simular-agentes.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.238",

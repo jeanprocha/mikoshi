@@ -1,0 +1,257 @@
+/**
+ * G.29 (docs/PLANO-G29.md §1 e §4) — os PAPÉIS da atividade e a máquina que escolhe quem está com a bola.
+ *
+ * Módulo PURO, de propósito: nenhuma importação em tempo de execução (nem do SDK, nem de `atividades.ts`, nem de `fs`).
+ * Quem decide a perna da sessão é a ponte (`decidirPerna`, passo 1d), que roda na VPS, e quem monta as ferramentas é
+ * `arquiteta.ts` (passo 1c); os dois precisam da MESMA tabela, e a tabela só pode ser uma — a divergência entre "o que
+ * a ponte acha que o papel é" e "o que o servidor MCP liberou" é exatamente a segunda história sobre o ciclo que a
+ * §0.3.2 proíbe. Por isso aqui só entram tipos (apagados na compilação) e dados.
+ *
+ * O papel é DERIVADO do estado em disco (`atividade.json`), nunca de argumento de linha de comando: a plataforma web e o
+ * vigia relançam a sessão sem saber de papéis, e o que eles relançam tem de cair no mesmo agente que caiu antes da queda.
+ */
+import type { EstadoAtividade } from '../atividades'
+
+/** Os quatro agentes que têm sessão própria do SDK. O dev (executor), o revisor e o observador são processos filhos. */
+export type Papel = 'po' | 'arquiteta' | 'techlead' | 'qa'
+
+/**
+ * Os três momentos da Arquiteta (G29 §4.2): cada um é uma sessão nova, com o estado lido da pasta e a lista de
+ * ferramentas do momento — plano, triagem (só quando o techlead pede) e fechamento.
+ */
+export type Momento = 'plano' | 'triagem' | 'fechamento'
+
+/**
+ * Quem pode aparecer como `ator` num evento do JSONL: os quatro papéis, mais os processos filhos e o Jean. O
+ * `executor` fica com este nome (a plataforma web já o conhece); no desenho ele é o "dev".
+ */
+export const ATORES = ['po', 'arquiteta', 'techlead', 'executor', 'revisor', 'observador', 'qa', 'jean'] as const
+export type Ator = (typeof ATORES)[number]
+
+export const PAPEIS: readonly Papel[] = ['po', 'arquiteta', 'techlead', 'qa']
+
+export function ehPapel(x: unknown): x is Papel {
+  return typeof x === 'string' && (PAPEIS as readonly string[]).includes(x)
+}
+
+/** O modelo padrão da PO e da Arquiteta (`MODELO_ARQUITETA`, trabalho.ts) e o da execução (`modeloPosGate`, arquiteta.ts). */
+export const MODELO_PADRAO_ARQUITETA = 'claude-opus-5'
+export const MODELO_PADRAO_EXECUCAO = 'claude-sonnet-5'
+
+/**
+ * Uma lista curta no lugar de `vercel_*` e `publicar_branch`: essas ferramentas só existem se a ficha do projeto liberou
+ * a integração (`planoAcessos.permitidas`, `opts.integracoes`), e quem sabe isso é a fiação da ponte (passo 1d), não
+ * esta tabela. O marcador diz "aqui entram as integrações que a ficha permitir" e o consumidor o expande.
+ */
+export const MARCADOR_INTEGRACOES = '@integracoes'
+
+/**
+ * As ferramentas de cada papel (PLANO-G29 §4). Por que listas fechadas e curtas: o contrato de cada agente cabe em 8 mil
+ * caracteres justamente porque o agente só vê as ferramentas do papel — a Arquiteta de hoje tem 26 e conduz fase a fase,
+ * e é isso que custou 47% da conta de condução. Ferramenta que o papel não tem é regra que o contrato não precisa repetir.
+ *
+ * As ferramentas NOVAS do G29 (`julgar_fase`, `registrar_achado`, `pedir_triagem`, `responder_triagem`,
+ * `entregar_para_qa`, `entregar_veredito_qa`, `chamar_api`, `registrar_pendencias`) entram aqui antes de existirem em
+ * `arquiteta.ts` (o passo 1c as cria): quem filtra as ferramentas reais por esta lista simplesmente não acha o que ainda
+ * não nasceu, e o teste do 1c confere que toda ferramenta listada aqui existe.
+ */
+export const FERRAMENTAS_POR_PAPEL = {
+  // A PO entende o pedido e escreve a SPEC: nada de execução, git, ambiente ou Vercel (G29 §4.1).
+  po: [
+    'estado_da_atividade',
+    'iniciar_atividade',
+    'observar_projeto',
+    'registrar_atividade',
+    'perguntar_ao_jean',
+    'aprovar_spec',
+    'cancelar_atividade'
+  ],
+  // Plano: tecnologia e método. `iniciar_atividade` e `aprovar_spec` só entram quando NÃO há PO (ver `FERRAMENTAS_DO_PLANO_SEM_PO`).
+  'arquiteta-plano': [
+    'estado_da_atividade',
+    'observar_projeto',
+    'procurar_consumidores',
+    'consultar_ambiente',
+    'simular_guarda',
+    'definir_fases',
+    'aprovar_plano',
+    'perguntar_ao_jean',
+    'registrar_atividade',
+    'cancelar_atividade'
+  ],
+  // Triagem: três saídas e só três (fase agora, pendência, pergunta ao Jean) — por isso nenhuma ferramenta de execução (G29 §4.2).
+  'arquiteta-triagem': [
+    'estado_da_atividade',
+    'observar_projeto',
+    'acrescentar_fase',
+    'perguntar_ao_jean',
+    'responder_triagem',
+    'registrar_atividade'
+  ],
+  // Fechamento: o review final, a consolidação, a documentação e a conclusão. `registrar_pendencias` substitui a pergunta
+  // "Atacar agora / Parar aqui" que existia durante a execução (G29 §2.9: ninguém abre atividade no meio).
+  'arquiteta-fechamento': [
+    'estado_da_atividade',
+    'observar_projeto',
+    'revisar_mudanca',
+    'acrescentar_fase',
+    'registrar_pendencias',
+    'consolidar',
+    'corrigir_commit',
+    'publicar_no_ambiente',
+    'executar_no_ambiente',
+    'consultar_ambiente',
+    'perguntar_ao_jean',
+    'registrar_atividade',
+    'concluir_atividade',
+    'cancelar_atividade',
+    'assumir_atividade',
+    MARCADOR_INTEGRACOES
+  ],
+  // O techlead conduz o laço de fase, mas não muda o plano nem pergunta ao Jean: quem muda o plano é a Arquiteta, pela triagem (G29 §4.3).
+  techlead: [
+    'estado_da_atividade',
+    'executar_fase',
+    'executar_fases',
+    'julgar_fase',
+    'reabrir_fase',
+    'registrar_evidencia',
+    'registrar_achado',
+    'pedir_triagem',
+    'entregar_para_qa',
+    'observar_projeto',
+    'executar_no_ambiente',
+    'enviar_ao_ambiente',
+    'subir_preview',
+    'simular_guarda',
+    'registrar_atividade'
+  ],
+  // A QA prova pela interface: sem leitura de repositório, sem git, sem escrita (G29 §4.5).
+  qa: [
+    'estado_da_atividade',
+    'testar_na_tela',
+    'chamar_api',
+    'subir_preview',
+    'consultar_ambiente',
+    'registrar_atividade',
+    'entregar_veredito_qa'
+  ]
+} as const satisfies Record<string, readonly string[]>
+
+export type ChaveDeFerramentas = keyof typeof FERRAMENTAS_POR_PAPEL
+
+/**
+ * Sem PO a Arquiteta escreve a SPEC e o plano num ok só (`gateUnico`), então o momento do plano também abre a atividade
+ * e pede o ok da SPEC. Com PO essas duas são da PO, e a Arquiteta nem as vê.
+ */
+export const FERRAMENTAS_DO_PLANO_SEM_PO: readonly string[] = ['iniciar_atividade', 'aprovar_spec']
+
+/** A chave de `FERRAMENTAS_POR_PAPEL` de um papel e momento. */
+export function chaveDeFerramentas(papel: Papel, momento?: Momento): ChaveDeFerramentas {
+  if (papel !== 'arquiteta') return papel
+  // Arquiteta sem momento (modo consulta/exec-*, atividade antiga) cai no plano: é a lista mais próxima do que ela fazia.
+  return `arquiteta-${momento ?? 'plano'}` as ChaveDeFerramentas
+}
+
+/**
+ * As ferramentas do papel, já com a exceção do plano sem PO aplicada. O `@integracoes` continua na lista: expandi-lo é
+ * da fiação (passo 1d), que é quem conhece a ficha do projeto.
+ */
+export function ferramentasDoPapel(papel: Papel, momento: Momento | undefined, opcoes: { comPo?: boolean } = {}): string[] {
+  const base: string[] = [...FERRAMENTAS_POR_PAPEL[chaveDeFerramentas(papel, momento)]]
+  if (papel === 'arquiteta' && (momento ?? 'plano') === 'plano' && opcoes.comPo === false) {
+    for (const f of FERRAMENTAS_DO_PLANO_SEM_PO) if (!base.includes(f)) base.push(f)
+  }
+  return base
+}
+
+/** Os modos de hoje da ponte (`ponte-arquiteta.mjs`): ficam como estão, só que agora têm nome de papel. */
+export type ModoDaSessao = 'consulta' | 'exec-spec' | 'exec-plan'
+
+export type EntradaDoPapel = {
+  /** Estado em `atividade.json`; ausente = sem atividade (ainda é só um pedido). */
+  estado?: EstadoAtividade | null
+  /** O perfil declarado em `iniciar_atividade`; só existe depois dele. */
+  perfil?: { tipo?: string | null; porte?: string | null } | null
+  /** `triagem.json` aberta (sem `resposta`) — só conta com a atividade `executando`. */
+  triagemAberta?: boolean
+  /** O modo da sessão: nele o papel não muda, a ponte trata como sempre tratou. */
+  modo?: ModoDaSessao | null
+  /**
+   * Atividade gravada antes do G29: sem `comPo` e sem `agente`. A atividade em curso na VPS no dia da troca precisa
+   * terminar do jeito que começou (PLANO-G29 §2: "`agente` ausente é arquiteta"), então todo estado a partir de `spec`
+   * cai na Arquiteta sem momento. `recebida` e `registrada` não entram: são o começo de uma atividade, ainda sem papel gravado.
+   */
+  legado?: boolean
+}
+
+export type PapelEMomento = { papel: Papel; momento?: Momento }
+
+/**
+ * Espelho de `gateUnico` (atividades.ts): SPEC e plano num ok só — tudo que não é desenvolvimento, e o desenvolvimento
+ * pequeno. Sem tipo declarado vale a regra antiga (há PO). É uma CÓPIA de propósito: este módulo não importa
+ * `atividades.ts` em tempo de execução (ver o cabeçalho), e `testar-agentes-estado.mjs` confere as duas contra todas as
+ * combinações de tipo e porte — se uma mudar sem a outra, o teste quebra.
+ */
+export function semPoPeloPerfil(perfil: EntradaDoPapel['perfil']): boolean {
+  if (!perfil || !perfil.tipo) return false
+  return perfil.tipo !== 'desenvolvimento' || perfil.porte === 'pequeno'
+}
+
+/**
+ * Quem está com a bola (PLANO-G29 §1). A tabela, por estado:
+ *  - sem atividade, `recebida`, `registrada`, `spec`: PO — salvo perfil que dispensa PO (`semPoPeloPerfil`), em que a
+ *    Arquiteta faz SPEC e plano num ok só (decisão 3 do Jean: porte pequeno e tipos sem desenvolvimento não têm PO);
+ *  - `plano`, `aguardando-ok`: Arquiteta (plano);
+ *  - `executando`: techlead — ou a Arquiteta (triagem) enquanto houver `triagem.json` sem resposta;
+ *  - `qa`: QA;
+ *  - `revisao`, `aguardando-merge`: Arquiteta (fechamento).
+ * `modo` ganha de tudo: `consulta`, `exec-spec` e `exec-plan` são a Arquiteta de hoje, sem momento.
+ */
+export function papelAtual(entrada: EntradaDoPapel): PapelEMomento {
+  if (entrada.modo) return { papel: 'arquiteta' }
+  const estado = entrada.estado ?? null
+
+  const semAtividade = estado === null || estado === 'concluida' || estado === 'cancelada'
+  const comecoDaAtividade = estado === 'recebida' || estado === 'registrada' || estado === 'spec'
+
+  if (entrada.legado && !semAtividade && estado !== 'recebida' && estado !== 'registrada') {
+    return { papel: 'arquiteta' }
+  }
+
+  if (semAtividade || comecoDaAtividade) {
+    // A PO existe onde o entendimento do pedido é o risco (G29 §3.2). O perfil só aparece depois de `iniciar_atividade`, e
+    // até lá quem abre é a PO — se o perfil dispensar, a própria ferramenta avisa e a ponte troca a perna.
+    if (semPoPeloPerfil(entrada.perfil)) return { papel: 'arquiteta', momento: 'plano' }
+    return { papel: 'po' }
+  }
+
+  switch (estado) {
+    case 'plano':
+    case 'aguardando-ok':
+      return { papel: 'arquiteta', momento: 'plano' }
+    case 'executando':
+      // A triagem interrompe o techlead: a Arquiteta abre uma sessão nova só com as ferramentas da triagem e devolve a
+      // bola pelo `responder_triagem` (G29 §4.3, "nunca direto ao Jean").
+      return entrada.triagemAberta ? { papel: 'arquiteta', momento: 'triagem' } : { papel: 'techlead' }
+    case 'qa':
+      return { papel: 'qa' }
+    case 'revisao':
+    case 'aguardando-merge':
+      return { papel: 'arquiteta', momento: 'fechamento' }
+    default:
+      // Estado que esta tabela não conhece (arquivo de uma versão futura): o degrau seguro é a Arquiteta de hoje.
+      return { papel: 'arquiteta' }
+  }
+}
+
+/**
+ * O modelo de cada papel (PLANO-G29 §5). PO e Arquiteta usam o `modeloArg` da sessão (Opus, ou o capricho do Jean se for
+ * acima): entender errado o pedido e planejar mal são os erros caros do fluxo. Techlead e QA seguem o padrão da
+ * execução — `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` ou Sonnet —, porque o julgamento difícil do techlead sobe à Arquiteta
+ * pela triagem e o trabalho da QA é seguir um roteiro e comparar com o critério.
+ */
+export function modeloDoPapel(papel: Papel, modeloArg: string | null | undefined, env: Record<string, string | undefined> = {}): string {
+  if (papel === 'techlead' || papel === 'qa') return env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO || MODELO_PADRAO_EXECUCAO
+  return modeloArg || MODELO_PADRAO_ARQUITETA
+}

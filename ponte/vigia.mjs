@@ -223,10 +223,64 @@ function chaveArquiteta(apelido) {
  * migrou). Sem ele o vigia não tem como saber onde o projeto mora, e falhar
  * dizendo isso é melhor que adivinhar.
  */
-/** Opus até o gate do plano (SPEC, plano esperando ok, recém-aberta); depois, o modelo em que a sessão estava. */
-export function modeloDaRetomada(estado, ultimo) {
-  if (['spec', 'aguardando-ok', 'registrada', 'recebida'].includes(estado)) return 'claude-opus-5'
+/**
+ * O modelo da retomada, pela MESMA tabela por estado da ponte (G.29, `modeloDoPapel` em src/main/agentes/papeis.ts): quem
+ * entende o pedido, planeja e fecha (SPEC, plano, revisão, merge) roda em Opus; quem executa e prova (`executando`, `qa`)
+ * roda em Sonnet. A triagem é a exceção que o estado sozinho não mostra: a atividade está em `executando` mas quem tem a bola é
+ * a Arquiteta, em Opus — por isso `triagemAberta` (o `triagem.json` sem `resposta`). O argumento só importa para a PO e a
+ * Arquiteta (a ponte escolhe o do techlead e da QA sozinha), mas passar o certo evita que uma Arquiteta relançada nasça em
+ * Sonnet. Estado que a tabela não conhece (arquivo de versão futura) mantém o modelo em que a sessão estava.
+ */
+export function modeloDaRetomada(estado, ultimo, { triagemAberta = false } = {}) {
+  if (['spec', 'plano', 'aguardando-ok', 'registrada', 'recebida', 'revisao', 'aguardando-merge'].includes(estado)) return 'claude-opus-5'
+  if (estado === 'executando' && triagemAberta) return 'claude-opus-5'
+  if (estado === 'executando' || estado === 'qa') return 'claude-sonnet-5'
   return ultimo || 'claude-sonnet-5'
+}
+
+/** `triagem.json` existe e ainda não tem `resposta`: a bola está com a Arquiteta da triagem, não com o techlead. */
+export function triagemEstaAberta(pasta) {
+  const t = lerJson(join(pasta, 'triagem.json'))
+  return !!t && !t.resposta
+}
+
+/**
+ * O texto que o vigia manda na retomada, pelo PAPEL que está com a bola (G.29): o relançamento cai no agente do estado
+ * (a ponte o escolhe do disco), então a instrução tem de falar com ele — dizer ao techlead para "fechar com
+ * concluir_atividade" seria mandá-lo usar uma ferramenta que ele não tem. Em `executando` com triagem aberta quem
+ * acorda é a Arquiteta, para responder a triagem. Atividade LEGADA (sem `comPo` nem `agente`: a de antes do G.29, conduzida
+ * só pela Arquiteta) e os demais estados ficam com o texto de sempre. Pura (exportada para o teste).
+ */
+export function textoDaRetomada(a, tentativa) {
+  const abertura =
+    `Retomada automática pelo vigia (docs/G8-MIKOSHI-SERVIDOR.md §8.7): a sessão que conduzia ` +
+    `esta atividade não está mais de pé, e ninguém a retomou — turno que acabou, processo que ` +
+    `caiu ou a VPS que reiniciou. Esta é a tentativa ${tentativa} de ${TETO_TENTATIVAS}.\n\n` +
+    `A atividade "${a.titulo}" (\`${a.slug}\`) está no estado "${a.estado}", em ${a.pasta}.\n\n`
+  const legada = a.comPo === undefined && a.agente === undefined
+  const memoria = 'Sua memória é a pasta da atividade: leia o que está lá antes de agir. '
+  if (!legada) {
+    if (a.estado === 'executando') {
+      if (triagemEstaAberta(a.pasta)) {
+        return abertura + memoria + 'O techlead pediu uma triagem e espera: leia `triagem.json` e responda com `responder_triagem`.'
+      }
+      return abertura + memoria + 'Você é o techlead: veja em `estado_da_atividade` qual fase está em curso ou é a próxima e siga o laço de fase de onde parou. Não refaça fase que já está ok.'
+    }
+    if (a.estado === 'qa') {
+      return abertura + memoria + 'Você é a QA: retome a prova dos critérios da SPEC de onde parou (`spec.json`, `plano.json`; as provas já feitas estão em `provas/qa/`) e termine com `entregar_veredito_qa`.'
+    }
+    if (a.estado === 'revisao' || a.estado === 'aguardando-merge') {
+      return abertura + memoria + 'Você é a Arquiteta, no fechamento: continue o review final, a consolidação, a documentação e o gate do merge de onde parou, e feche a atividade com `concluir_atividade`. Se falta uma decisão do Jean, peça com `perguntar_ao_jean`.'
+    }
+  }
+  return (
+    abertura +
+    `Sua memória é a pasta da atividade: leia o que está lá antes de agir, entenda em que ponto ` +
+    `do ciclo você parou e continue de onde parou. Se o que falta é uma decisão do Jean, peça ` +
+    `com perguntar_ao_jean (ou aprovar_spec / aprovar_plano, se for o ok da SPEC ou do plano) — a chamada espera por ` +
+    `arquivo e sobrevive a você não estar rodando. Se a atividade já terminou o que tinha para ` +
+    `fazer, feche-a com concluir_atividade em vez de deixá-la parada aqui.`
+  )
 }
 
 function retomar(chave, a, tentativa) {
@@ -239,17 +293,8 @@ function retomar(chave, a, tentativa) {
   const { sessao, modelo: ultimo } = ultimaSessao(join(SESSOES, `${chave}.jsonl`))
   // O modelo vem do ESTADO da atividade, não da última sessão (23/10): antes do ok do plano a condução é Opus; o
   // modelo pós-gate da atividade anterior fazia a SPEC da seguinte nascer em Sonnet.
-  const modelo = modeloDaRetomada(a.estado, ultimo)
-  const texto =
-    `Retomada automática pelo vigia (docs/G8-MIKOSHI-SERVIDOR.md §8.7): a sessão que conduzia ` +
-    `esta atividade não está mais de pé, e ninguém a retomou — turno que acabou, processo que ` +
-    `caiu ou a VPS que reiniciou. Esta é a tentativa ${tentativa} de ${TETO_TENTATIVAS}.\n\n` +
-    `A atividade "${a.titulo}" (\`${a.slug}\`) está no estado "${a.estado}", em ${a.pasta}.\n\n` +
-    `Sua memória é a pasta da atividade: leia o que está lá antes de agir, entenda em que ponto ` +
-    `do ciclo você parou e continue de onde parou. Se o que falta é uma decisão do Jean, peça ` +
-    `com perguntar_ao_jean (ou aprovar_spec / aprovar_plano, se for o ok da SPEC ou do plano) — a chamada espera por ` +
-    `arquivo e sobrevive a você não estar rodando. Se a atividade já terminou o que tinha para ` +
-    `fazer, feche-a com concluir_atividade em vez de deixá-la parada aqui.`
+  const modelo = modeloDaRetomada(a.estado, ultimo, { triagemAberta: a.estado === 'executando' && triagemEstaAberta(a.pasta) })
+  const texto = textoDaRetomada(a, tentativa)
 
   const pedido = {
     ...anterior,
@@ -413,7 +458,9 @@ function main() {
     const a = lerJson(arquivo)
     if (!a || !a.apelido) continue
     // `registrada` é trabalho que ainda não começou (§8.5) e as duas últimas já
-    // acabaram: ninguém deveria estar conduzindo nenhuma das três.
+    // acabaram: ninguém deveria estar conduzindo nenhuma das três. G.29: `plano`, `qa`, `revisao` e `aguardando-merge`
+    // NÃO estão nesta lista de propósito — são estados vivos (a bola está com a Arquiteta, a QA, a Arquiteta do fechamento) e
+    // o vigia os retoma como retoma `executando`; a ponte escolhe o papel pelo estado, então o relançamento cai no agente certo.
     if (['registrada', 'concluida', 'cancelada'].includes(a.estado)) continue
     a.pasta = pasta
 

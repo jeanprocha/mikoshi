@@ -25,6 +25,11 @@
  *    marco escreve a seção "## História da atividade" (até 3.000
  *    caracteres), a partir de TODOS os marcos anteriores, não só do último.
  *
+ *  - G.29 (docs/PLANO-G29.md §3): `tipo: 'passagem'` — um papel passou a bola (`dados: { marco, papel, input?, em?, home, slug }`,
+ *    com `marco` = `entregar_para_qa` | `entregar_veredito_qa` | `pedir_triagem` | `responder_triagem` | `registrar_pendencias`):
+ *    uma seção curta no mesmo molde da do review, dizendo qual papel fez o quê; e `tipo: 'agente'` — o evento `agente` da ponte
+ *    ("a bola passou para o techlead"), uma linha só, SEM modelo (o fato já está no evento).
+ *
  * `dados.pasta` é o caminho já resolvido (uso direto, o teste seco inclusive);
  * `dados.home`/`dados.slug` deixam a resolução para a HORA em que a fila
  * chega neste marco (ver `pastaEfetiva`, mais abaixo) — o jeito certo de
@@ -166,6 +171,25 @@ function marcadorDeFase(numero, tentativa) {
   return `<!-- historiador: fase ${numero} tentativa ${tentativa} -->`
 }
 const MARCADOR_REVIEW_FINAL = '<!-- historiador: review-final -->'
+/**
+ * G.29: o marcador de uma passagem de bola. Leva o carimbo do evento (`em`) e não um contador, porque a mesma passagem
+ * acontece mais de uma vez na atividade (duas rodadas de QA, duas triagens) e um contador por processo recomeçaria do 1
+ * num processo relançado — a segunda rodada sumiria como "duplicata". Sem `em` (chamador antigo), cai num contador.
+ */
+function marcadorDePassagem(marco, chave) {
+  return `<!-- historiador: passagem ${marco} ${chave} -->`
+}
+/** O título (humano) de cada passagem e o limite do corpo — curto: é um resumo de fatos, não uma narrativa. */
+const ROTULO_DA_PASSAGEM = {
+  entregar_para_qa: 'Entrega do techlead',
+  entregar_veredito_qa: 'Veredito da QA',
+  pedir_triagem: 'Triagem pedida',
+  responder_triagem: 'Triagem respondida',
+  registrar_pendencias: 'Pendências registradas'
+}
+const LIMITE_PASSAGEM = 500
+/** Como a linha do evento `agente` chama cada papel. */
+const NOME_DO_PAPEL = { po: 'a PO', arquiteta: 'a Arquiteta', techlead: 'o techlead', qa: 'a QA' }
 const MARCADOR_HISTORIA = '<!-- historiador: historia -->'
 
 const CHAVE_HISTORIA_ATIVIDADE = '## História da atividade'
@@ -226,6 +250,8 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   /** A fila de um por vez — cada `aoMarco` encadeia aqui. */
   let fila = Promise.resolve()
   let pendentes = 0
+  /** Contador de reserva das passagens que chegam sem o carimbo `em` (ver `marcadorDePassagem`). */
+  let passagens = 0
 
   function proximaTentativa(numero) {
     const t = (tentativaPorFase.get(numero) ?? 0) + 1
@@ -234,12 +260,14 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   }
 
   /** Os eventos crus desde o último marco — nunca relê o que já foi mandado a um marco anterior. */
-  function eventosNovos() {
+  function eventosNovos({ consumir = true } = {}) {
     try {
       if (!existsSync(arquivoSessao)) return ''
       const conteudo = readFileSync(arquivoSessao, 'utf8')
       const fatia = conteudo.slice(offsetLido)
-      offsetLido = conteudo.length
+      // G.29: a passagem de bola olha o que aconteceu perto dela SEM consumir — o marco de fase seguinte ainda precisa dos
+      // eventos que a triagem (ou a entrega) interrompeu no meio, senão a seção da fase perderia a primeira metade.
+      if (consumir) offsetLido = conteudo.length
       return fatia
     } catch {
       return ''
@@ -331,6 +359,57 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
     emitir?.({ event: 'historiador-escreveu', tipo: 'review' })
   }
 
+  /** G.29: uma passagem de bola vira uma seção curta, "#### <rótulo> — <papel> (HH:MM)", com marcador próprio. */
+  async function escreverSecaoDePassagem(dados, brutos) {
+    const marco = String(dados?.marco ?? '')
+    const rotulo = ROTULO_DA_PASSAGEM[marco]
+    if (!rotulo) throw new Error(`passagem desconhecida: "${marco}"`)
+    const pastaParaChecar = pastaEfetiva(dados)
+    if (!pastaParaChecar) throw new Error('sem pasta para escrever historico.md')
+    const papel = String(dados?.papel ?? 'arquiteta')
+    const marcador = marcadorDePassagem(marco, dados?.em ?? `n${++passagens}`)
+    if (jaTemMarcador(join(pastaParaChecar, 'historico.md'), marcador)) return
+    const entrada = dados?.input ? JSON.stringify(dados.input).slice(0, 1500) : '(sem entrada)'
+    const antes =
+      `Escreva a seção curta "${rotulo}" do historico.md de uma atividade de código: ${NOME_DO_PAPEL[papel] ?? papel} chamou ` +
+      `\`${marco}\`. Até ${LIMITE_PASSAGEM} caracteres: o que foi decidido ou entregue e o que ficou para o papel seguinte ` +
+      `(com os números de fase, critério ou achado que aparecerem). Sem narrar intenção, sem título nem cabeçalho — só o corpo.\n\n` +
+      `---\nEntrada da chamada (JSON):\n${entrada}\n\n---\nEventos recentes (JSONL):\n`
+    const corpo = await chamarHaiku(antes + (eventosParaOPedido(brutos.slice(-6000), antes) || '(nenhum evento novo capturado)'))
+    if (!corpo) return
+    // Mesmo motivo das outras seções: a pasta pode ter ido para o backlog durante a chamada ao modelo.
+    const pastaNaHora = pastaEfetiva(dados)
+    if (!pastaNaHora) throw new Error('sem pasta para escrever historico.md (sumiu de atividades/ e backlog/)')
+    appendFileSync(
+      join(pastaNaHora, 'historico.md'),
+      `\n#### ${rotulo} — ${papel} (${horaAgora()})\n\n${marcador}\n\n${corpo.slice(0, LIMITE_PASSAGEM)}\n`,
+      'utf8'
+    )
+    emitir?.({ event: 'historiador-escreveu', tipo: 'passagem', marco, papel })
+  }
+
+  /**
+   * G.29: o evento `agente` vira uma linha ("a bola passou para o techlead"). Sem modelo — o evento já diz tudo. Sem pasta
+   * ainda (o primeiro evento `agente` de uma sessão sai antes de a ponte conhecer a atividade) não é erro: não há onde escrever.
+   */
+  async function escreverLinhaDoAgente(dados) {
+    const pastaParaEscrever = pastaEfetiva(dados)
+    if (!pastaParaEscrever || !existsSync(join(pastaParaEscrever, 'historico.md'))) return
+    const papel = String(dados?.papel ?? '')
+    const quem = NOME_DO_PAPEL[papel] ?? papel
+    const momento = dados?.momento ? ` (${dados.momento})` : ''
+    const frase =
+      dados?.motivo === 'troca'
+        ? `a bola passou para ${quem}${momento}`
+        : dados?.motivo === 'retomada'
+          ? `${quem} retomou a própria conversa${momento}`
+          : `${quem} abriu esta etapa${momento}`
+    const marcador = `<!-- historiador: agente ${papel} ${dados?.em ?? `n${++passagens}`} -->`
+    if (jaTemMarcador(join(pastaParaEscrever, 'historico.md'), marcador)) return
+    appendFileSync(join(pastaParaEscrever, 'historico.md'), `\n_${horaAgora()} — ${frase}._ ${marcador}\n`, 'utf8')
+    emitir?.({ event: 'historiador-escreveu', tipo: 'agente', papel })
+  }
+
   async function escreverHistoriaDaAtividade(tipo, dados, brutos) {
     const pastaParaChecar = pastaEfetiva(dados)
     if (!pastaParaChecar) throw new Error('sem pasta para escrever historico.md')
@@ -369,6 +448,8 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   }
 
   async function processarUmMarco(tipo, dados) {
+    if (tipo === 'agente') return escreverLinhaDoAgente(dados)
+    if (tipo === 'passagem') return escreverSecaoDePassagem(dados, eventosNovos({ consumir: false }))
     const brutos = eventosNovos()
     if (tipo === 'fase') return escreverSecaoDeFase(dados, brutos)
     if (tipo === 'review') return escreverSecaoDeReview(dados, brutos)

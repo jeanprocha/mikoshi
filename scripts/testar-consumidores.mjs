@@ -124,7 +124,12 @@ const SPEC_OK = {
   fora: ['nada'],
   decisoes: ['escolhi manter id por uma versão, porque o Mobile antigo ainda o lê'],
   discovery_lido: ['api/app/Busca.php'],
-  discovery_nao_verificado: ['nada']
+  discovery_nao_verificado: ['nada'],
+  // G.29: com PO (desenvolvimento médio), aprovar_spec exige `provaPor` por critério — o assunto deste teste é o contrato, então tudo "codigo".
+  criterios_prova: [
+    { id: 'C1', provaPor: 'codigo' },
+    { id: 'C2', provaPor: 'codigo' }
+  ]
 }
 const CONSUMIDORES_COMPLETOS = [
   { repositorio: 'web', onde: 'src/Cliente.vue:12', como_procurei: 'procurar_consumidores com "codcadgeral": uma ocorrência no Web' },

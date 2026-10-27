@@ -102,6 +102,9 @@ export async function titulosSituacionais() {
     const mod = await import(pathToFileURL(bundle).href)
     const titulos = [
       ...Object.values(mod.TITULOS_SITUACIONAIS_ARQUITETA ?? {}),
+      // G.29: as três seções situacionais novas (techlead:paralela, qa:sem-tela, arquiteta:triagem), que moram em
+      // `## Seções situacionais` — nenhuma é regra de "sempre", todas só chegam a quem está na situação.
+      ...Object.values(mod.TITULOS_SITUACIONAIS_NOVOS ?? {}),
       mod.TITULO_SITUACIONAL_EXECUTOR,
       mod.TITULO_SITUACIONAL_REVISOR
     ].filter(Boolean)
@@ -111,6 +114,22 @@ export async function titulosSituacionais() {
     // degrada em vez de derrubar o script — melhor um número conservador
     // (tudo conta como sempre) do que nenhum número.
     return new Set()
+  }
+}
+
+/**
+ * G.29: o título do `##` que reúne as situacionais da arquiteta, do techlead e da QA (`TITULO_SECAO_SITUACIONAIS`, do bundle).
+ * Ele NÃO é um contrato — é só a prateleira onde as seções situacionais moram —, então a conta o lista (a medição não esconde
+ * nada) mas não o soma no total do arquivo nem o trata como "o que uma sessão recebe". Sem o bundle, o nome de sempre.
+ */
+export async function tituloDaSecaoSituacional() {
+  const bundle = join(RAIZ, 'ponte', 'metodologia.bundle.mjs')
+  if (!existsSync(bundle)) return 'Seções situacionais'
+  try {
+    const mod = await import(pathToFileURL(bundle).href)
+    return mod.TITULO_SECAO_SITUACIONAIS ?? 'Seções situacionais'
+  } catch {
+    return 'Seções situacionais'
   }
 }
 
@@ -266,6 +285,9 @@ async function main() {
   const { texto, onde } = ler()
   const situacionais = await titulosSituacionais()
   const contratos = analisar(texto, situacionais)
+  const tituloSituacionais = (await tituloDaSecaoSituacional()).toLowerCase()
+  // Só medição, fora do total: a prateleira das situacionais e o contrato da arquiteta v1 (guardado FORA da carga, para comparação, até a implantação).
+  const soMedicao = (c) => c.titulo.toLowerCase() === tituloSituacionais || c.titulo.toLowerCase().includes('(v1,')
 
   console.log(forte('\ninstrucoes por contrato'))
   console.log(cinza(`  ${onde}\n`))
@@ -273,9 +295,11 @@ async function main() {
   let total = 0
   let totalSempre = 0
   for (const c of contratos) {
-    total += c.instrucoes
-    totalSempre += c.instrucoesSempre
-    console.log(`  ${c.titulo}`)
+    if (!soMedicao(c)) {
+      total += c.instrucoes
+      totalSempre += c.instrucoesSempre
+    }
+    console.log(`  ${c.titulo}${soMedicao(c) ? '  (só medição: não entra na carga de nenhuma sessão — prateleira de situacionais ou contrato v1 guardado para comparação)' : ''}`)
     if (c.instrucoesSempre === c.instrucoes) {
       console.log(cinza(`    ${c.instrucoes} instrucoes · ${c.palavras} palavras`))
     } else {

@@ -22,7 +22,7 @@ export type CtxComandos = {
    * qualquer), então quem infere confere contra `apelidos` antes de usar.
    */
   apelidoDoFoco: string | null
-  /** Apelidos com atividade viva (spec/aguardando-ok/executando) agora — G.13 §6. */
+  /** Apelidos com atividade viva (spec/plano/aguardando-ok/executando/qa/revisao/aguardando-merge) agora — G.13 §6 e G.29. */
   apelidosComAtividadeViva: string[]
   /** Apelidos de projetos remotos (host !== 'local') — só eles têm Arquiteta (docs/G8-MIKOSHI-SERVIDOR.md §0.6.1). */
   apelidosRemotos: string[]

@@ -1,0 +1,16 @@
+/**
+ * G.29 (PLANO-G29 §1, passo 1d) — a ENTRADA do bundle `ponte/agentes.bundle.mjs`: o que `ponte-arquiteta.mjs` precisa para
+ * decidir a perna da sessão (quem está com a bola) sem importar o `arquiteta.bundle.mjs` inteiro.
+ *
+ * Por que um bundle à parte, e não um `export *` no `arquiteta.ts`: a ponte decide a perna ANTES de qualquer ferramenta
+ * existir (o `criar()` das ferramentas é injetável nos testes e a ponte não pode depender do servidor MCP para saber o
+ * papel), e `arquiteta.ts` é território de outra frente. O custo é a classe `AtividadeService` duplicada nos dois bundles —
+ * ela não tem estado em processo (cada método lê e grava o `atividade.json`), então duas cópias convivem sem se atrapalhar.
+ *
+ * Só reexporta; nada de lógica aqui. A tabela de papéis continua UMA (`papeis.ts`).
+ */
+export * from './papeis'
+export { lerTriagem, triagemAberta } from './estado'
+export { AtividadeService, ehLegada, gateUnico } from '../atividades'
+// A QA sem tela (`qa:sem-tela`) depende de a ficha declarar host de tela; quem lê a ficha é o mesmo código da ferramenta `testar_na_tela`.
+export { lerConfigNavegador } from '../navegador'

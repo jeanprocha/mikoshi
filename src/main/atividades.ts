@@ -13,6 +13,10 @@ import { pastaIA } from './pastaIA'
 import { extrairCriterios } from './criterios'
 import { textoDoContrato, type ContratoDaSpec, type ProcuraDeConsumidores } from './consumidores'
 import type { Boletim, ResumoAtividade } from '../shared/types'
+// G.29: só TIPOS dos módulos de agentes (apagados na compilação) — o serviço de atividades não leva a máquina de papéis para dentro
+// do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
+import type { Papel } from './agentes/papeis'
+import type { Pendencia, QaJson } from './agentes/estado'
 
 /**
  * Os estados que uma fase REALMENTE tem no disco — e são estes três.
@@ -254,8 +258,19 @@ export type Fase = {
    * para contar essas fases À PARTE das entregues nesta atividade — "3
    * aprovadas" quando as 3 já existiam é o defeito que este campo existe
    * para impedir. Ausente = fase entregue de verdade nesta atividade.
+   *
+   * **G.29 (PLANO-G29 §2): o campo ganhou um segundo assunto — DE ONDE a fase veio —, no mesmo nome porque a plataforma web
+   * já tipa `origem` na fase.** `'plano'` (o plano que o Jean aprovou), `'qa'` (fase de correção aberta pelo veredito da QA),
+   * `'review'` (correção aberta pela Arquiteta depois do review final) e `'triagem'` (acréscimo decidido na triagem). Os dois
+   * assuntos nunca colidem: `'ja-existia'` só nasce em `marcarFase`, sobre uma fase que o plano já tinha, e as outras só
+   * nascem em `acrescentarFases`/`definirFases`. Ausente continua sendo "fase original" — o campo é retrocompatível.
    */
-  origem?: 'ja-existia'
+  origem?: 'ja-existia' | 'plano' | 'qa' | 'review' | 'triagem'
+  /**
+   * G.29: como a QA prova o que esta fase entrega (a seção "como provar" do plano, por critério). Só descreve — quem
+   * prova é a QA, pela interface, sem ler o código. Ausente = fase sem prova pela interface.
+   */
+  comoProvar?: string
   /**
    * Decisão do Jean (2026-10-26, item 5 da reavaliação): cada vez que `reabrir_fase` voltou esta fase de `ok` para
    * pendente, com o motivo que a Arquiteta deu. Caso real: um achado novo mostrou que uma fase fechada estava errada, e
@@ -264,6 +279,21 @@ export type Fase = {
    * checklist mostra a tentativa nova, não esconde. Ausente = nunca foi reaberta.
    */
   reaberturas?: { em: string; motivo: string }[]
+  /**
+   * G.29 (simulação local): a TERCEIRA falha de uma fase conduzida pelo techlead. Antes, `julgar_fase(passou:false)` recusava e
+   * a fase ficava `em-curso` na tentativa 3 — e, depois da triagem decidir "fase", o techlead não conseguia rodá-la de novo
+   * (`executar_fase` mandava `marcar_fase`, que ele não tem). Agora a falha é GRAVADA (a fase volta a `pendente` com a
+   * tentativa somada) e a fase fica marcada: `executar_fase` a recusa até a triagem ser respondida. `responder_triagem`
+   * (qualquer decisão) limpa o `aguardaTriagem`; a decisão "fase"/"jean" libera a quarta tentativa, e "pendência" fecha a fase
+   * com `julgar_fase passou:true` citando a triagem. Ausente = a fase não espera triagem.
+   */
+  aguardaTriagem?: boolean
+  /**
+   * Quando a fase foi marcada com `aguardaTriagem` (ISO). Sobrevive ao `aguardaTriagem` limpo: é a âncora que compara com
+   * `triagem.resposta.em` (só uma resposta POSTERIOR à marca libera a fase) e a prova de que o fechamento por "pendência" é desta
+   * fase. Some quando a fase roda de novo ou fecha.
+   */
+  aguardaTriagemDesde?: string
 }
 
 export type EstadoAtividade =
@@ -287,6 +317,17 @@ export type EstadoAtividade =
    */
   | 'recebida'
   | 'spec'
+  /**
+   * G.29 (PLANO-G29 §2): a SPEC tem o ok do Jean e a Arquiteta escreve o plano. Só existe quando a atividade tem PO
+   * (`Atividade.comPo`): `aprovarSpec` leva `spec → plano`, e `definirFases` leva `plano → aguardando-ok`. Sem PO (SPEC e
+   * plano num ok só) a atividade continua em `spec` até o `definirFases`, como sempre foi.
+   *
+   * **Isto REVERTE a decisão de 2026-09-05 abaixo ("`plano` saiu"), e o motivo daquela decisão continua valendo: o
+   * estado só entra porque agora há quem o atribua** (`aprovarSpec`) **e quem o consuma** (`definirFases`, `papelAtual`).
+   * O defeito que a régua de 31/08 apontava — estado declarado que nenhuma linha atribui — é o que o teste seco
+   * `testar-agentes-estado.mjs` confere para os quatro estados novos.
+   */
+  | 'plano'
   | 'aguardando-ok'
   /**
    * Plano aprovado, fases rodando — e é aqui que a atividade fica até fechar.
@@ -318,8 +359,20 @@ export type EstadoAtividade =
    * convida a chegar nele à mão, e aí a atividade cai numa combinação que
    * ninguém testou (foi assim que `review`/`consolidacao` fechavam a saída:
    * aceitos por uma ferramenta, recusados pela outra).
+   *
+   * **G.29 atualiza os dois parágrafos acima, sem desmenti-los:** `plano` volta como estado (ver o comentário dele) porque
+   * agora é atribuído e lido; `review` continua NÃO sendo estado — o review final é um passo da Arquiteta —, mas o
+   * ESTADO `revisao` (abaixo) é outra coisa: é "a bola está com a Arquiteta do fechamento", atribuído por
+   * `entregarParaQa`/`registrarVereditoQa` e lido por `papelAtual`. Quem quiser saber em que passo do review ela está
+   * continua perguntando ao `REVIEW.md`, não ao estado.
    */
   | 'executando'
+  /** G.29: todas as fases `ok` e `plano.qa.exigida` — a QA prova os critérios pela interface (`entregarParaQa` → `registrarVereditoQa`). */
+  | 'qa'
+  /** G.29: fases (e QA, quando houve) prontas — a Arquiteta do fechamento faz o review final, consolida, documenta e conclui. Uma fase de correção (`acrescentarFases`, `origem: 'review'`) devolve a atividade a `executando`. */
+  | 'revisao'
+  /** G.29: o gate do merge está aberto, esperando o Jean. Antes disto o estado durante o gate não era gravado (continuava `executando`). */
+  | 'aguardando-merge'
   | 'concluida'
   | 'cancelada'
 
@@ -655,7 +708,48 @@ export type Atividade = {
   contrato?: ContratoDaSpec
   /** Cada vez que `procurar_consumidores` rodou nesta atividade — o gate da declaração só aceita `muda: true` depois de uma. */
   procurasDeConsumidores?: ProcuraDeConsumidores[]
+  /**
+   * G.29 (PLANO-G29 §2) — esta atividade tem PO: o SPEC passa pelo agente de entendimento antes do plano, e
+   * `aprovarSpec` leva `spec → plano`. É `!gateUnico(perfil) && !modo`, o mesmo que `papelAtual` calcula para decidir
+   * quem abre a sessão; gravado aqui porque o perfil só aparece depois de `iniciar_atividade` e a ponte precisa do
+   * mesmo valor depois de uma queda. Ausente (atividade de antes do G29) = não passou pela máquina de papéis, e TUDO
+   * se comporta como antes: ver `ehLegada`.
+   */
+  comPo?: boolean
+  /**
+   * G.29: o papel que está com a bola AGORA (`po | arquiteta | techlead | qa`). Quem grava é a ponte, a cada troca de
+   * perna (`definirAgente`), e as transições que passam a bola (`entregarParaQa`, `registrarVereditoQa`, `abrirTriagem`…).
+   * Ausente = atividade do fluxo antigo, conduzida só pela Arquiteta — e então `impedimentoParaConcluir` não exige o
+   * caminho por `revisao`. É por isto que NENHUM método antigo (`iniciar`, `aprovarPlano`…) grava o campo.
+   */
+  agente?: Papel
+  /** G.29: a sessão do SDK de cada papel, para a MESMA volta ao mesmo papel (depois de pergunta ao Jean, triagem respondida, queda) retomar com `resume`. Papel novo = sessão nova. */
+  sessoes?: Partial<Record<Papel, string>>
+  /** G.29: quanto cada papel custou de condução (US$) — a divisão que mostra se o techlead em Sonnet baixou a conta da Arquiteta. Soma, não atribui. */
+  custoPorPapelUsd?: Partial<Record<Papel, number>>
+  /**
+   * G.29: a QA desta atividade. `exigida` vem do plano (`definirFases`); `rodada` é quantos vereditos já foram registrados
+   * (0 = a QA ainda não rodou). O teto é de `LIMITE_DE_RODADAS_DA_QA` — a terceira só com o Jean.
+   */
+  qa?: {
+    exigida: boolean
+    motivo?: string
+    rodada: number
+    /**
+     * O veredito da última rodada. Existe para `entregarParaQa` decidir se volta à QA: depois de um "aprovado" a atividade
+     * que ganha uma fase de correção do review final NÃO volta (o final é o veredito seguinte); depois de um "reprovado" ela
+     * volta, até o teto de rodadas. Sem este campo as duas situações seriam indistinguíveis pela `rodada` sozinha.
+     */
+    ultimoVeredito?: 'aprovado' | 'reprovado'
+  }
+  /** G.29: quantas triagens o techlead pediu (só conta; o conteúdo está em `triagem.json`). Medida de "o plano estava bom?". */
+  triagens?: number
+  /** G.29: espelho de `pendencias.json` (a Arquiteta, no fechamento) — o que ficou para depois. A fonte é o arquivo; o espelho existe para a plataforma ler do `atividade.json`, que ela já lê. */
+  pendencias?: Pendencia[]
 }
+
+/** Quantas rodadas de QA uma atividade tem (G29 §4.5: duas; a terceira só com o Jean). */
+export const LIMITE_DE_RODADAS_DA_QA = 2
 
 /**
  * O tipo da atividade, que a Arquiteta declara ao abrir e que decide o caminho (decisão do Jean, 2026-10-23):
@@ -672,6 +766,21 @@ export const PORTES_ATIVIDADE: readonly PorteAtividade[] = ['pequeno', 'medio', 
 export function gateUnico(a: Pick<Atividade, 'tipo' | 'porte'>): boolean {
   if (!a.tipo) return false
   return a.tipo !== 'desenvolvimento' || a.porte === 'pequeno'
+}
+
+/**
+ * G.29: a atividade foi gravada ANTES da máquina de papéis — nem `comPo` nem `agente` no disco. É o que a ponte passa como
+ * `legado` a `papelAtual`: a atividade em curso no dia da troca termina do jeito que começou, conduzida só pela Arquiteta
+ * (PLANO-G29 §2, "`agente` ausente é arquiteta"). Medido por `comPo` e `agente` juntos porque `iniciar`/`assumir` sempre
+ * gravam `comPo`: uma atividade nova nunca é legada, mesmo antes de a ponte gravar o primeiro `agente`.
+ */
+export function ehLegada(a: Pick<Atividade, 'comPo' | 'agente'>): boolean {
+  return a.comPo === undefined && a.agente === undefined
+}
+
+/** G.29: tem PO quando o perfil não dispensa (`gateUnico`) e a SPEC não veio pronta do Jean (`modo`). O mesmo cálculo de `papelAtual` (agentes/papeis.ts), conferido por teste. */
+function temPo(a: Pick<Atividade, 'tipo' | 'porte' | 'modo'>): boolean {
+  return !a.modo && !gateUnico(a)
 }
 
 /** Uma ponta do vínculo entre atividades (etapa 8.5) — legível dos dois lados. */
@@ -763,6 +872,29 @@ function horaAgora(): string {
   const d = new Date()
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/**
+ * G.29: o `resposta.em` do `triagem.json` da atividade (null sem arquivo, sem resposta ou com JSON torto). Lido cru aqui, e não
+ * por `agentes/estado.ts`, para o serviço não depender do módulo dos agentes (que já importa daqui) — só esta data interessa.
+ */
+function triagemRespondidaEm(pasta: string): string | null {
+  try {
+    const caminho = join(pasta, 'triagem.json')
+    if (!existsSync(caminho)) return null
+    const t = JSON.parse(readFileSync(caminho, 'utf8')) as { resposta?: { em?: unknown } }
+    return typeof t.resposta?.em === 'string' ? t.resposta.em : null
+  } catch {
+    return null
+  }
+}
+
+/** Fase que falhou a terceira vez e ainda espera a decisão da Arquiteta: marcada, e sem triagem respondida DEPOIS da marca. */
+function fasePresaNaTriagem(pasta: string, fase: Pick<Fase, 'aguardaTriagem' | 'aguardaTriagemDesde'>): boolean {
+  if (!fase.aguardaTriagem) return false
+  const resposta = triagemRespondidaEm(pasta)
+  // Datas ISO: a comparação de texto é a de tempo. Sem `aguardaTriagemDesde` (atividade gravada por outra versão), a marca basta.
+  return !(resposta && (!fase.aguardaTriagemDesde || resposta > fase.aguardaTriagemDesde))
 }
 
 /** Onde a fase trabalha, na linha dela no PLAN.md. */
@@ -1092,6 +1224,16 @@ function faixasDeNumeros(numeros: number[]): string {
 function semAcento(t: string): string {
   return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 }
+/**
+ * Uma fase acrescentada conta para o checkpoint de replanejamento? Não contam: documentação e `so_comentario` (só existem
+ * DEPOIS do review final, e recusá-las deixaria o achado sem como ser corrigido) e, desde o G.29, a correção aberta pela
+ * QA (`origem: 'qa'`) — cumprir um critério que a SPEC já prometeu não é replanejamento (decisão 4 do Jean, 27/10).
+ * A correção que o review final pediu (`origem: 'review'`) também não conta: é o mesmo objetivo, dentro do escopo, e o checkpoint é uma pergunta ao
+ * Jean — não cabe empilhá-la sobre o fechamento (decisão 4 do Jean, 27/10). A `triagem` CONTINUA contando: mudar o escopo no meio da execução é o que o checkpoint vigia.
+ */
+function contaNoCheckpoint(f: Pick<Fase, 'documentacao' | 'so_comentario' | 'origem'>): boolean {
+  return f.documentacao !== true && f.so_comentario !== true && f.origem !== 'qa' && f.origem !== 'review'
+}
 /** O que `acrescentar_fase` devolve na PRIMEIRA vez que o plano passa do limite: nada foi acrescentado, falta a pergunta. */
 function instrucaoDoCheckpointDeFases(aprovadas: number, acrescentadas: number): string {
   return (
@@ -1256,6 +1398,46 @@ export class AtividadeService {
     const alvo = join(a.pasta, arquivo)
     mkdirSync(dirname(alvo), { recursive: true })
     appendFileSync(alvo, texto.endsWith('\n') ? texto : `${texto}\n`, 'utf8')
+  }
+
+  /**
+   * A evidência e o resultado de uma fase vão SOB O CABEÇALHO DELA (`### Fase N · tentativa T`), e não no fim do arquivo.
+   * Defeito da simulação do G.29: a fase 2 julgada depois da 4 (fases fora de ordem, ou em paralelo) caía sob "Fase 4 ·
+   * tentativa 1", e o histórico dizia que a evidência da 2 era da 4. Aqui o texto entra no fim da SEÇÃO da fase (antes do
+   * próximo cabeçalho, ignorando `#` dentro de cerca de código — a evidência é saída crua de comando); sem o cabeçalho
+   * (fase fechada como "já existia" sem nunca ter rodado), ele nasce no fim do arquivo.
+   */
+  private apendarNaFase(a: Atividade, numero: number, tentativa: number, texto: string): void {
+    const alvo = join(a.pasta, ARQUIVO_HISTORICO)
+    const cabecalho = `### Fase ${numero} · tentativa ${tentativa}`
+    const atual = existsSync(alvo) ? readFileSync(alvo, 'utf8') : ''
+    const linhas = atual.split('\n')
+    const emCerca: boolean[] = []
+    let dentro = false
+    for (const linha of linhas) {
+      if (linha.trimStart().startsWith('```')) {
+        emCerca.push(true)
+        dentro = !dentro
+      } else emCerca.push(dentro)
+    }
+    let inicio = -1
+    linhas.forEach((linha, i) => {
+      if (!emCerca[i] && (linha === cabecalho || linha.startsWith(`${cabecalho} (`))) inicio = i
+    })
+    if (inicio === -1) {
+      this.apendar(a, `\n${cabecalho} (${horaAgora()})\n${texto}`)
+      return
+    }
+    let fim = linhas.length
+    for (let i = inicio + 1; i < linhas.length; i++) {
+      if (!emCerca[i] && /^#{1,3} /.test(linhas[i])) {
+        fim = i
+        break
+      }
+    }
+    const antes = linhas.slice(0, fim).join('\n').replace(/\s+$/, '')
+    const depois = linhas.slice(fim).join('\n')
+    writeFileSync(alvo, `${antes}\n${texto.replace(/\n+$/, '')}\n${depois ? `\n${depois}` : ''}`, 'utf8')
   }
 
   /**
@@ -1424,6 +1606,9 @@ export class AtividadeService {
       ...(modo ? { modo } : { exigeOkSpec: true as const }),
       ...(criterios && criterios.length > 0 ? { criterios } : {})
     }
+    // G.29: o perfil ainda não existe aqui (vem de `definirPerfil`, logo depois); até lá vale o caminho normal, com PO, e
+    // `definirPerfil` recalcula quando o perfil dispensar. A casca que a plataforma abriu pode ter perfil de uma tentativa anterior.
+    assumida.comPo = temPo(assumida)
     mkdirSync(a.pasta, { recursive: true })
     writeFileSync(
       join(a.pasta, ARQUIVO_SPEC),
@@ -1514,6 +1699,8 @@ export class AtividadeService {
       ...(modo ? { modo } : { exigeOkSpec: true as const }),
       ...(criterios && criterios.length > 0 ? { criterios } : {})
     }
+    // G.29: ver o mesmo passo em `assumirRecebida` — o perfil chega depois, em `definirPerfil`.
+    atividade.comPo = temPo(atividade)
 
     mkdirSync(pasta, { recursive: true })
     // A SPEC nasce com o objetivo; é um dos dois artefatos obrigatórios (G8 §4).
@@ -1595,13 +1782,18 @@ export class AtividadeService {
     if (
       arquivo === ARQUIVO_SPEC &&
       a.specAprovadaEm &&
-      (a.estado === 'spec' || a.estado === 'aguardando-ok') &&
+      (a.estado === 'spec' || a.estado === 'plano' || a.estado === 'aguardando-ok') &&
       assinaturaDosCriterios(a.criterios).join('\n') !== (a.criteriosAprovados ?? []).join('\n')
     ) {
       delete a.specAprovadaEm
       delete a.criteriosAprovados
       delete a.specTamanhoNoOk
+      // G.29: sem o ok, a atividade que já tinha ido para `plano` volta para `spec` — é a PO quem reescreve e pede o ok de
+      // novo (`papelAtual`: spec → po). Deixá-la em `plano` entregaria a Arquiteta um plano sobre uma SPEC sem ok.
+      const voltouParaSpec = a.estado === 'plano'
+      if (voltouParaSpec) a.estado = 'spec'
       this.salvar(a)
+      if (voltouParaSpec) this.avisar(a)
       okCaiu = true
     }
     if (ehHistoria) {
@@ -1688,6 +1880,11 @@ export class AtividadeService {
     if (!a) return
     a.tipo = tipo
     a.porte = porte
+    // G.29: é AQUI que a PO é decidida de verdade — `iniciar`/`assumir` gravam o provisório (perfil ainda desconhecido) e
+    // este é o único lugar em que tipo e porte entram. Porte pequeno e tipos sem desenvolvimento dispensam a PO (decisão 3
+    // do Jean, 27/10); atividade de `/exec-spec`/`/exec-plan` também (a SPEC é do Jean). Só recalcula quando a atividade já
+    // tem o campo: atividade legada não passa a ter PO no meio do caminho.
+    if (a.comPo !== undefined) a.comPo = temPo(a)
     this.salvar(a)
   }
 
@@ -1952,13 +2149,19 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente' }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string }>,
     testeFinal: string,
     criteriosAceite: string,
     /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios, ou quando o tipo da atividade pede um ok só (`gateUnico`). */
     specTrivial?: boolean,
     /** O que a fase de teste roda, e por quê (ver `Atividade.escopoDeTeste`). Obrigatório em desenvolvimento. */
-    escopoDeTeste?: string
+    escopoDeTeste?: string,
+    /**
+     * G.29: a decisão sobre a QA, que mora no plano (`plano.json`.qa). Ausente = não mexe no que a atividade já tem (e uma
+     * atividade sem `qa` vai de `executando` direto a `revisao`, como se a QA não fosse exigida). `exigida: false` sem
+     * `motivo` é recusado: sem QA o review final é o único veredito, e isso precisa estar escrito.
+     */
+    qa?: { exigida: boolean; motivo?: string }
   ): {
     ok: boolean
     mensagem: string
@@ -1970,10 +2173,17 @@ export class AtividadeService {
     // ok: travar aí impedia ela de corrigir o próprio plano depois de reler
     // (aconteceu no 1º teste ponta a ponta da 8.1b). O gate que importa é o do
     // Jean, e ele acontece em aprovar_plano.
-    if (a.estado !== 'spec' && a.estado !== 'aguardando-ok') {
+    // G.29: `plano` é o estado em que a Arquiteta escreve o plano depois do ok da SPEC dada pela PO (`aprovarSpec`).
+    if (a.estado !== 'spec' && a.estado !== 'plano' && a.estado !== 'aguardando-ok') {
       return {
         ok: false,
         mensagem: `não dá para redefinir fases no estado "${a.estado}" — o plano já foi aprovado e a execução começou`
+      }
+    }
+    if (qa && qa.exigida === false && !qa.motivo?.trim()) {
+      return {
+        ok: false,
+        mensagem: 'sem QA nesta atividade (qa.exigida: false) o plano diz o motivo em qa.motivo — o review final passa a ser o único veredito, e isso fica escrito (ex.: "só código, sem tela nem API alcançável").'
       }
     }
     // docs/PLANO-GATE-SPEC.md §2.1: sem o ok do Jean na SPEC, não há plano —
@@ -2111,9 +2321,12 @@ export class AtividadeService {
       ...(f.repositorio ? { repositorio: f.repositorio } : {}),
       ...(f.documentacao ? { documentacao: true } : {}),
       ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
+      ...(f.comoProvar?.trim() ? { comoProvar: f.comoProvar.trim() } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.estado = 'aguardando-ok'
+    // G.29: a decisão de QA do plano. A rodada que já existe não zera (redefinir o plano em `aguardando-ok` não apaga a história).
+    if (qa) a.qa = { exigida: qa.exigida, ...(qa.motivo?.trim() ? { motivo: qa.motivo.trim() } : {}), rodada: a.qa?.rodada ?? 0 }
     if (fundida) a.specFundida = true
     else delete a.specFundida
     this.salvar(a)
@@ -2160,7 +2373,7 @@ export class AtividadeService {
         ? `esta atividade nasceu de /${a.modo}: a SPEC é do Jean e já veio aprovada — siga para definir_fases`
         : 'esta atividade é de antes do gate da SPEC e não precisa dele — siga para definir_fases'
     }
-    if (a.estado !== 'spec' && a.estado !== 'aguardando-ok') {
+    if (a.estado !== 'spec' && a.estado !== 'plano' && a.estado !== 'aguardando-ok') {
       return `estado atual é "${a.estado}" — o ok da SPEC é antes do plano aprovado`
     }
     if (a.specAprovadaEm) return `a SPEC já foi aprovada pelo Jean (${a.specAprovadaEm}) — siga para definir_fases`
@@ -2211,9 +2424,20 @@ export class AtividadeService {
     a.criteriosAprovados = assinaturaDosCriterios(a.criterios)
     a.specTamanhoNoOk = this.tamanhoDoArquivo(a, ARQUIVO_SPEC)
     delete a.specFundida
+    // G.29: com PO, o ok da SPEC passa a bola — `spec → plano`, e a Arquiteta escreve o plano. Só neste caso: na fusão (o ok
+    // vem junto do gate do plano, atividade em `aguardando-ok`) e sem PO a atividade segue onde estava, como sempre foi.
+    const passouParaOPlano = a.comPo === true && !fundida && a.estado === 'spec'
+    // `agente` NÃO é gravado aqui: ele é da ponte (`definirAgente`, a cada troca de perna). Gravá-lo em `aprovarSpec` faria
+    // toda atividade que passa pelo gate cair na regra "com agente só conclui por `revisao`" antes de a ponte nova existir.
+    if (passouParaOPlano) a.estado = 'plano'
     this.salvar(a)
     this.avisar(a)
-    return { ok: true, mensagem: 'SPEC aprovada — registrado no SPEC.md.' }
+    return {
+      ok: true,
+      mensagem: passouParaOPlano
+        ? 'SPEC aprovada — registrado no SPEC.md. A atividade passou para "plano": a Arquiteta escreve o plano (definir_fases).'
+        : 'SPEC aprovada — registrado no SPEC.md.'
+    }
   }
 
   /** O Jean devolveu a SPEC: o comentário dele vai LITERAL para o `SPEC.md`, escrito pelo código e não pelo modelo. */
@@ -2264,7 +2488,7 @@ export class AtividadeService {
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}${f.comoProvar ? `\n   - como provar (QA): ${f.comoProvar.trim()}` : ''}`
       )
       .join('\n')
   }
@@ -2347,7 +2571,7 @@ export class AtividadeService {
    * achado do review sem como ser corrigido.
    */
   acrescentarFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente' }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: 'plano' | 'qa' | 'review' | 'triagem'; comoProvar?: string }>,
     motivo: string,
     depoisDa?: number
   ): { ok: boolean; mensagem: string } {
@@ -2358,11 +2582,29 @@ export class AtividadeService {
     // diferença — aceitar aqui o que lá é recusado — que fechava a saída (ver
     // `EstadoAtividade`): acrescentar uma fase que nunca poderia rodar deixa a
     // atividade sem como avançar e sem como fechar.
-    if (a.estado !== 'executando') {
+    //
+    // G.29: `qa`, `revisao` e `aguardando-merge` também aceitam — mas só porque a própria chamada devolve a atividade a
+    // `executando` (abaixo), que é onde `podeExecutarFase` deixa a fase rodar. A regra acima continua inteira: nunca se
+    // grava uma fase que não poderia rodar. Cada estado só aceita a origem que faz sentido nele: a QA devolve por critério
+    // falhado (`qa`), a Arquiteta do fechamento por achado do review final (`review`, e é o padrão aqui). `triagem` é
+    // `executando` (o techlead segue com a bola depois de `fecharTriagem`), e `plano` não acrescenta — nasce em `definirFases`.
+    const veioDeFora = a.estado === 'qa' || a.estado === 'revisao' || a.estado === 'aguardando-merge'
+    if (a.estado !== 'executando' && !veioDeFora) {
       return {
         ok: false,
         mensagem: `acrescentar_fase é para plano JÁ APROVADO — no estado "${a.estado}" o plano ainda está sendo escrito, use definir_fases`
       }
+    }
+    if (veioDeFora) {
+      const permitida = a.estado === 'qa' ? 'qa' : 'review'
+      const errada = fasesDaArquiteta.find((f) => (f.origem ?? permitida) !== permitida)
+      if (errada) {
+        return {
+          ok: false,
+          mensagem: `no estado "${a.estado}" a fase acrescentada só pode ter origem "${permitida}" (veio "${errada.origem}") — ${a.estado === 'qa' ? 'quem devolve da QA é o veredito reprovado (entregar_veredito_qa), critério por critério' : 'é a correção que o review final pediu; mudança de escopo é triagem, com o techlead'}`
+        }
+      }
+      for (const f of fases) f.origem = permitida
     }
     if (fases.length === 0) return { ok: false, mensagem: 'nada para acrescentar' }
 
@@ -2450,9 +2692,11 @@ export class AtividadeService {
     // O checkpoint (ver o cabeçalho), DEPOIS das outras travas: não vale incomodar o Jean por um acréscimo que
     // seria recusado por outro motivo. A conta usa a marca `acrescentadaEm`, a única que distingue a fase do plano
     // aprovado da que nasceu depois, e inclui as fases que ESTA chamada criaria: a decisão é antes de o plano crescer.
-    const contaNoLimite = (f: { documentacao?: boolean; so_comentario?: boolean }): boolean => f.documentacao !== true && f.so_comentario !== true
+    const contaNoLimite = contaNoCheckpoint
     const aprovadas = a.fases.filter((f) => !f.acrescentadaEm).length
     const jaAcrescentadas = a.fases.filter((f) => f.acrescentadaEm && contaNoLimite(f)).length
+    // (G.29) `contaNoCheckpoint` tira também a fase de correção que a QA abriu: ela cumpre critério que a SPEC já prometeu,
+    // e a decisão 4 do Jean (27/10) é que isso nasce SEM gate — o teto dela é de duas rodadas de QA, não o checkpoint.
     const precisa = jaAcrescentadas + fases.filter(contaNoLimite).length
     const limite = a.checkpointFases?.limite ?? aprovadas
     if (precisa > jaAcrescentadas && precisa > limite) {
@@ -2479,10 +2723,21 @@ export class AtividadeService {
       ...(f.documentacao ? { documentacao: true } : {}),
       ...(f.so_comentario ? { so_comentario: true } : {}),
       ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
+      // G.29: de onde a fase veio (a web mostra a etiqueta QA/REVIEW/TRIAGEM). Só grava quando quem chama disse — a fase do
+      // fluxo antigo continua sem o campo, e "ausente" segue sendo "fase original".
+      ...(f.origem ? { origem: f.origem } : {}),
+      ...(f.comoProvar?.trim() ? { comoProvar: f.comoProvar.trim() } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
     if (a.checkpointFases?.pendente) delete a.checkpointFases.pendente // o acréscimo coube no limite: a pergunta armada ficou velha
+    // G.29: a fase acrescentada em `qa`/`revisao`/`aguardando-merge` devolve a bola ao techlead — é `executando` que
+    // `podeExecutarFase` exige. Se o review final já tinha rodado, ele deixa de valer para o código de agora; isso é
+    // `reabrirFase`/`registrarReview` (o review novo roda no próximo `revisao`), não deste método.
+    if (veioDeFora) {
+      a.estado = 'executando'
+      a.agente = 'techlead'
+    }
     this.salvar(a)
     this.avisar(a)
 
@@ -2498,7 +2753,7 @@ export class AtividadeService {
     // A decisão do Jean no checkpoint (quando houve) já foi apendada aqui no momento da resposta, em seção própria.
     this.apendar(
       a,
-      `\n## Fase acrescentada durante a execução (${horaAgora()})\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n\n${lista}\n\n**O plano agora** (na ordem de execução; os números são identidade, não posição — a instrução de cada fase está na seção em que ela entrou):\n\n${this.checklistCurto(a)}\n`,
+      `\n## Fase acrescentada durante a execução (${horaAgora()})${novas.some((f) => f.origem) ? ` — origem: ${[...new Set(novas.flatMap((f) => (f.origem ? [f.origem] : [])))].join(', ')}` : ''}\n\n**Por que é o mesmo objetivo desta atividade:** ${motivo.trim()}\n\n${lista}\n\n**O plano agora** (na ordem de execução; os números são identidade, não posição — a instrução de cada fase está na seção em que ela entrou):\n\n${this.checklistCurto(a)}\n`,
       ARQUIVO_PLANO
     )
     const numeros = novas.map((f) => f.numero).join(', ')
@@ -2516,7 +2771,7 @@ export class AtividadeService {
     return {
       ok: true,
       mensagem:
-        `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. A atividade segue em "executando".` +
+        `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. ${veioDeFora ? 'A atividade voltou para "executando": o techlead roda a fase e entrega de novo.' : 'A atividade segue em "executando".'}` +
         `\n\nainda cabem ${cabem} fase(s) sem perguntar ao Jean; passe disso e a ferramenta pede o ok dele sozinha — não pergunte você antes.` +
         avisoCriterios
     }
@@ -2532,7 +2787,7 @@ export class AtividadeService {
     const cp = a?.checkpointFases
     if (!a || !cp || (!cp.pendente && !cp.decisao)) return null
     const aprovadas = cp.pendente?.aprovadas ?? a.fases.filter((f) => !f.acrescentadaEm).length
-    const acrescentadas = cp.pendente?.acrescentadas ?? a.fases.filter((f) => f.acrescentadaEm && f.documentacao !== true && f.so_comentario !== true).length
+    const acrescentadas = cp.pendente?.acrescentadas ?? a.fases.filter((f) => f.acrescentadaEm && contaNoCheckpoint(f)).length
     return perguntaDoCheckpointDeFases(aprovadas, acrescentadas)
   }
 
@@ -2557,7 +2812,7 @@ export class AtividadeService {
     let fases: number | undefined
     if (resposta === 'continuar') {
       fases = fasesDaRespostaDoCheckpointDeFases(texto) ?? undefined
-      const acrescentadas = cp.pendente?.acrescentadas ?? a.fases.filter((f) => f.acrescentadaEm && f.documentacao !== true && f.so_comentario !== true).length
+      const acrescentadas = cp.pendente?.acrescentadas ?? a.fases.filter((f) => f.acrescentadaEm && contaNoCheckpoint(f)).length
       limite = Math.max(fases !== undefined ? acrescentadas + fases : cp.limite + Math.max(aprovadas, 1), cp.pendente?.precisa ?? 0)
       a.checkpointFases = { limite }
     } else {
@@ -2600,6 +2855,307 @@ export class AtividadeService {
     return { ok: true, mensagem: 'plano aprovado — pode chamar executar_fase a partir da fase 1' }
   }
 
+  // ===================================================================================================================
+  // G.29 — os agentes da atividade (docs/PLANO-G29.md §1 a §3). Cada método abaixo é uma passagem de bola com a trava de
+  // estado no mesmo estilo dos de cima: recusa com a frase que diz o que fazer, e só grava quando a transição é legal.
+  // Nenhum deles é chamado pelo fluxo antigo, e é por isso que a atividade sem `agente` continua andando como antes.
+  // ===================================================================================================================
+
+  /** A bola passa para `papel`. Quem chama é a ponte, a cada troca de perna (`decidirPerna`); as transições abaixo também a passam quando sabem para quem. */
+  definirAgente(papel: Papel): void {
+    const a = this.obterAtiva()
+    if (!a || a.agente === papel) return
+    a.agente = papel
+    this.salvar(a)
+  }
+
+  /** A sessão do SDK deste papel, para o MESMO papel retomar (`resume`) depois de uma pergunta ao Jean, triagem respondida ou queda. Papel novo = sessão nova. */
+  gravarSessaoDoPapel(papel: Papel, sessionId: string | null): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const sessoes = { ...(a.sessoes ?? {}) }
+    if (sessionId) sessoes[papel] = sessionId
+    else delete sessoes[papel]
+    a.sessoes = sessoes
+    this.salvar(a)
+  }
+
+  /** SOMA ao custo de condução do papel (ao contrário de `registrarCustoConducao`, que atribui o total acumulado do turno): cada perna é um incremento novo. */
+  somarCustoDoPapel(papel: Papel, usd: number): void {
+    const a = this.obterAtiva()
+    if (!a || !Number.isFinite(usd) || usd <= 0) return
+    a.custoPorPapelUsd = { ...(a.custoPorPapelUsd ?? {}), [papel]: (a.custoPorPapelUsd?.[papel] ?? 0) + usd }
+    this.salvar(a)
+  }
+
+  /** O espelho de `pendencias.json` em `atividade.json` (a fonte é o arquivo; ver `Atividade.pendencias`). Substitui a lista inteira. */
+  gravarPendencias(pendencias: Pendencia[]): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.pendencias = pendencias
+    this.salvar(a)
+  }
+
+  /**
+   * `executando → qa` (ou `→ revisao`): o techlead entrega. Exige todas as fases `ok` — o "passou" de cada uma já foi
+   * julgado; aqui é só a passagem de bola. Para onde vai:
+   *  - QA exigida pelo plano (`definirFases(…, qa)`) e ainda sem aprovação: `qa`;
+   *  - QA não exigida, QA que já aprovou (uma fase de correção do review final NÃO volta à QA: o review final é o veredito
+   *    seguinte) ou QA que já usou as duas rodadas (a terceira só com o Jean): `revisao`, com o aviso dito.
+   */
+  entregarParaQa(): { ok: boolean; mensagem: string; destino?: 'qa' | 'revisao'; rodada?: number } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'executando') {
+      return { ok: false, mensagem: `estado atual é "${a.estado}" — só se entrega para a QA (ou para o fechamento) com a atividade em "executando"` }
+    }
+    if (a.fases.length === 0) return { ok: false, mensagem: 'a atividade não tem fases — não há o que entregar' }
+    const aberta = a.fases.find((f) => f.estado === 'em-curso')
+    if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase/marcar_fase) antes de entregar` }
+    const pendente = a.fases.find((f) => f.estado === 'pendente')
+    if (pendente) {
+      return { ok: false, mensagem: `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — entregar_para_qa é com TODAS as fases ok; execute-a (ou reabra e corrija) antes` }
+    }
+    const exigida = a.qa?.exigida === true
+    const rodada = a.qa?.rodada ?? 0
+    let destino: 'qa' | 'revisao' = 'qa'
+    let motivo = ''
+    if (!exigida) {
+      destino = 'revisao'
+      motivo = a.qa?.motivo ? `sem QA: ${a.qa.motivo}` : 'sem QA nesta atividade'
+    } else if (a.qa?.ultimoVeredito === 'aprovado') {
+      destino = 'revisao'
+      motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, que o review seguinte confere'
+    } else if (rodada >= LIMITE_DE_RODADAS_DA_QA) {
+      destino = 'revisao'
+      motivo = `a QA já rodou ${rodada} vez(es), o teto — a terceira só com o Jean; a Arquiteta do fechamento lê o qa.json e pergunta a ele`
+    }
+    a.estado = destino
+    a.agente = destino === 'qa' ? 'qa' : 'arquiteta'
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(
+      a,
+      destino === 'qa'
+        ? `\n### Entrega para a QA — rodada ${rodada + 1} (${horaAgora()})\n\nTodas as ${a.fases.length} fases estão ok; a QA prova os critérios pela interface.\n`
+        : `\n### Entrega para o fechamento (${horaAgora()})\n\nTodas as ${a.fases.length} fases estão ok; ${motivo}.\n`
+    )
+    return {
+      ok: true,
+      destino,
+      rodada: destino === 'qa' ? rodada + 1 : rodada,
+      mensagem:
+        destino === 'qa'
+          ? `entregue à QA (rodada ${rodada + 1} de ${LIMITE_DE_RODADAS_DA_QA}): a atividade está em "qa".`
+          : `entregue ao fechamento (${motivo}): a atividade está em "revisao" — a Arquiteta faz o review final.`
+    }
+  }
+
+  /**
+   * `qa → revisao` (aprovado) ou `qa → executando` (reprovado, com uma fase de correção por critério que falhou). As
+   * fases nascem com `origem: 'qa'`, `atende: [Cn]` e SEM gate: o critério é o que a SPEC já prometeu, então corrigi-lo não
+   * é replanejamento (decisão 4 do Jean, 27/10) — por isso também não contam no checkpoint (`contaNoCheckpoint`).
+   *
+   * O teto é de `LIMITE_DE_RODADAS_DA_QA` (duas): a terceira é recusada e a atividade vai ao fechamento, onde a Arquiteta
+   * pergunta ao Jean. `precisaDoJean` avisa quem chama (a ponte abre a perna de fechamento com isso).
+   *
+   * Recebe só o que o estado precisa do `qa.json` (veredito e critérios): quem valida o formato e contra a SPEC é
+   * `escreverQa` (agentes/estado.ts), chamado ANTES pela ferramenta — aqui não se regrava o arquivo.
+   */
+  registrarVereditoQa(veredito: Pick<QaJson, 'veredito' | 'criterios'>): {
+    ok: boolean
+    mensagem: string
+    rodada?: number
+    fasesDeCorrecao?: number[]
+    precisaDoJean?: boolean
+  } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'qa') {
+      return { ok: false, mensagem: `estado atual é "${a.estado}" — o veredito da QA só vale com a atividade em "qa" (entregar_para_qa abre a rodada)` }
+    }
+    const rodada = (a.qa?.rodada ?? 0) + 1
+    if (rodada > LIMITE_DE_RODADAS_DA_QA) {
+      // Recusa, mas não deixa a atividade presa: o fim da linha da QA é o Jean, e quem fala com ele é a Arquiteta do fechamento.
+      a.estado = 'revisao'
+      a.agente = 'arquiteta'
+      this.salvar(a)
+      this.avisar(a)
+      this.apendar(a, `\n### QA — terceira rodada recusada (${horaAgora()})\n\nA QA já rodou ${rodada - 1} vezes, o teto; a terceira só com o Jean. A Arquiteta do fechamento pergunta a ele.\n`)
+      return {
+        ok: false,
+        precisaDoJean: true,
+        mensagem: `a QA já rodou ${rodada - 1} vezes — o teto é ${LIMITE_DE_RODADAS_DA_QA}, e a terceira só com o Jean. A atividade foi para "revisao": a Arquiteta lê o qa.json e pergunta a ele (perguntar_ao_jean) o que fazer com o que ainda falha.`
+      }
+    }
+    if (veredito.veredito !== 'aprovado' && veredito.veredito !== 'reprovado') {
+      return { ok: false, mensagem: 'veredito precisa ser "aprovado" ou "reprovado"' }
+    }
+    const falhados = veredito.criterios.filter((c) => c.resultado === 'falhou')
+    if (veredito.veredito === 'aprovado' && falhados.length > 0) {
+      return { ok: false, mensagem: `veredito "aprovado" com ${falhados.length} critério(s) "falhou" (${falhados.map((c) => c.id).join(', ')}) — a QA não aprova parcialmente` }
+    }
+    if (veredito.veredito === 'reprovado' && falhados.length === 0) {
+      return { ok: false, mensagem: 'veredito "reprovado" sem nenhum critério "falhou" — reprovar é por critério da SPEC; o que a QA achou fora deles vai em notas' }
+    }
+    const base = a.qa ?? { exigida: true, rodada: 0 }
+    const provados = veredito.criterios.filter((c) => c.resultado === 'passou').length
+
+    if (veredito.veredito === 'aprovado') {
+      a.qa = { ...base, rodada, ultimoVeredito: 'aprovado' }
+      a.estado = 'revisao'
+      a.agente = 'arquiteta'
+      this.salvar(a)
+      this.avisar(a)
+      this.apendar(a, `\n### QA — rodada ${rodada}: aprovada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Vai ao fechamento.\n`)
+      return { ok: true, rodada, mensagem: `QA aprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} critérios provados): a atividade está em "revisao".` }
+    }
+
+    // Reprovado: uma fase de correção por critério que falhou. O repositório vem da fase que atendia o critério (projeto de
+    // vários repositórios exige o campo, e a QA não lê código para saber onde mexer).
+    const antes = new Set(a.fases.map((f) => f.numero))
+    const textoDe = new Map((a.criterios ?? []).map((c) => [c.id, c.texto]))
+    const novas = falhados.map((c) => {
+      const repositorio = a.fases.find((f) => f.repositorio && (f.atende ?? []).includes(c.id))?.repositorio
+      return {
+        nome: `Corrigir ${c.id} (QA, rodada ${rodada})`,
+        instrucao: `Corrigir o critério ${c.id}: ${c.oQueVi ?? '(sem descrição do que a QA viu)'} / esperava ${c.esperava ?? '(sem descrição do esperado)'}`,
+        teste: `Refazer pela interface o que a QA fez${c.como ? ` (${c.como})` : ' (ver qa.json)'} e ver o esperado: ${c.esperava ?? textoDe.get(c.id) ?? c.id}`,
+        depende: [] as number[],
+        atende: [c.id],
+        origem: 'qa' as const,
+        ...(c.como ? { comoProvar: c.como } : {}),
+        ...(repositorio ? { repositorio } : {})
+      }
+    })
+    const r = this.acrescentarFases(
+      novas,
+      `A QA reprovou ${falhados.map((c) => c.id).join(', ')} na rodada ${rodada}: ${falhados.length === 1 ? 'é critério' : 'são critérios'} que a SPEC já prometia, então a correção é do mesmo objetivo.`
+    )
+    if (!r.ok) return { ok: false, mensagem: `o veredito reprovado não pôde abrir as fases de correção: ${r.mensagem}` }
+    // `acrescentarFases` já devolveu a atividade a `executando` (e a bola ao techlead); falta só contar a rodada.
+    const b = this.obterAtiva()
+    if (!b) return { ok: false, mensagem: 'a atividade sumiu entre a fase de correção e o registro da rodada' }
+    b.qa = { ...base, rodada, ultimoVeredito: 'reprovado' }
+    this.salvar(b)
+    this.avisar(b)
+    const numeros = b.fases.filter((f) => !antes.has(f.numero)).map((f) => f.numero)
+    this.apendar(b, `\n### QA — rodada ${rodada}: reprovada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${falhados.map((c) => c.id).join(', ')}. Fases de correção: ${numeros.join(', ')}.\n`)
+    return {
+      ok: true,
+      rodada,
+      fasesDeCorrecao: numeros,
+      mensagem: `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados): ${numeros.length} fase(s) de correção (${numeros.join(', ')}, origem qa) e a atividade voltou a "executando".`
+    }
+  }
+
+  /** O techlead pediu triagem: só conta e passa a bola à Arquiteta. O conteúdo da pergunta é do `triagem.json` (agentes/estado.ts); o estado segue `executando`. */
+  abrirTriagem(): { ok: boolean; mensagem: string; triagens?: number } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — a triagem é do techlead, com a atividade em "executando"` }
+    a.triagens = (a.triagens ?? 0) + 1
+    a.agente = 'arquiteta'
+    this.salvar(a)
+    return { ok: true, triagens: a.triagens, mensagem: `triagem ${a.triagens} aberta: a bola está com a Arquiteta` }
+  }
+
+  /** A Arquiteta respondeu: a bola volta ao techlead. Não conta de novo (a conta é de quem pede). */
+  fecharTriagem(): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — a triagem se fecha com a atividade em "executando"` }
+    a.agente = 'techlead'
+    // Qualquer decisão libera as fases que esperavam: "fase"/"jean" deixam rodar a quarta tentativa; "pendência" deixa o
+    // techlead fechá-las (`fecharFasePelaTriagem`). `aguardaTriagemDesde` fica — é o que prova de qual triagem a fase esperava.
+    for (const f of a.fases) if (f.aguardaTriagem) f.aguardaTriagem = false
+    this.salvar(a)
+    return { ok: true, mensagem: 'triagem respondida: a bola voltou ao techlead' }
+  }
+
+  /**
+   * G.29: marca a fase que acabou de falhar pela TERCEIRA vez (`julgar_fase`, depois de `marcarFase` gravar a falha): ela fica
+   * `pendente`, com a tentativa somada, mas `executar_fase` a recusa até a triagem ser respondida (`podeExecutarFase`).
+   */
+  aguardarTriagem(numero: number): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return { ok: false, mensagem: `não existe a fase ${numero}` }
+    fase.aguardaTriagem = true
+    fase.aguardaTriagemDesde = new Date().toISOString()
+    this.salvar(a)
+    this.avisar(a)
+    return { ok: true, mensagem: `fase ${numero} aguarda triagem` }
+  }
+
+  /**
+   * G.29: a triagem decidiu "pendência" para o que faltou numa fase que falhou três vezes — o techlead a FECHA (`julgar_fase
+   * passou:true`), mesmo ela estando `pendente` (a terceira falha já foi gravada, e não há tentativa em curso para julgar). A
+   * evidência é a própria decisão da triagem, por isso a trava "não aprova sem ter olhado" não se aplica. Só vale com a fase
+   * ainda `pendente` e marcada (`aguardaTriagemDesde`); quem confere que a triagem respondeu "pendência" é o chamador.
+   */
+  fecharFasePelaTriagem(numero: number, triagemId: string, evidencia: string, achados: string): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return { ok: false, mensagem: `não existe a fase ${numero}` }
+    if (fase.estado !== 'pendente' || !fase.aguardaTriagemDesde) {
+      return { ok: false, mensagem: `a fase ${numero} não espera o fechamento de uma triagem (estado ${fase.estado})` }
+    }
+    fase.evidencia = `Fechada pela triagem ${triagemId} (pendência): ${evidencia}`.slice(0, 2000)
+    fase.estado = 'ok'
+    fase.concluidaEm = horaAgora()
+    delete fase.aguardaTriagem
+    delete fase.aguardaTriagemDesde
+    this.salvar(a)
+    this.avisar(a)
+    const achadoReal = achados.trim().toLowerCase() !== 'nada' && achados.trim().length > 0
+    this.apendar(
+      a,
+      `\n### Fase ${numero} · fechada pela triagem ${triagemId} (${horaAgora()})\n\n**Evidência:**\n\n\`\`\`\n${evidencia.trim().slice(0, 2000)}\n\`\`\`\n\n**Resultado:** ✅ passou — o que faltou ficou como pendência decidida na triagem ${triagemId}\n` +
+        (achadoReal ? `\n**Revelou além do veredito:** ${achados.trim()}\n` : '')
+    )
+    const todasOk = a.fases.every((f) => f.estado === 'ok')
+    return {
+      ok: true,
+      mensagem: todasOk
+        ? 'fase concluída — todas as fases estão ok, pode seguir para o review'
+        : 'fase concluída — siga para a próxima'
+    }
+  }
+
+  /**
+   * `revisao → aguardando-merge`: o gate do merge abriu. Antes do G.29 o estado durante o gate não era gravado (a atividade
+   * seguia `executando` e a tela não sabia que o Jean era a vez). A atividade do fluxo antigo (`executando`, sem `agente`)
+   * também grava — é a mesma informação —, mas a conduzida por agentes só chega aqui pela `revisao`.
+   */
+  marcarAguardandoMerge(): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado === 'aguardando-merge') return { ok: true, mensagem: 'a atividade já está em "aguardando-merge"' }
+    const legadaEmExecucao = a.estado === 'executando' && !a.agente
+    if (a.estado !== 'revisao' && !legadaEmExecucao) {
+      return { ok: false, mensagem: `estado atual é "${a.estado}" — o gate do merge abre depois do review final, com a atividade em "revisao"` }
+    }
+    a.estado = 'aguardando-merge'
+    this.salvar(a)
+    this.avisar(a)
+    return { ok: true, mensagem: 'a atividade está em "aguardando-merge": a vez é do Jean' }
+  }
+
+  /** O Jean recusou o merge e quer ajustes: `aguardando-merge → revisao`, e a Arquiteta decide o que fazer (fase de correção, ou outra resposta). */
+  voltarDoMerge(): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'aguardando-merge') return { ok: false, mensagem: `estado atual é "${a.estado}", não "aguardando-merge" — não há merge aberto para voltar` }
+    a.estado = 'revisao'
+    a.agente = 'arquiteta'
+    this.salvar(a)
+    this.avisar(a)
+    return { ok: true, mensagem: 'o merge voltou para a Arquiteta: a atividade está em "revisao"' }
+  }
+
   /** Confere se a fase pode começar (ordem, estado da atividade) ANTES de gastar uma sessão de trabalho de verdade. */
   podeExecutarFase(numero: number): {
     ok: boolean
@@ -2623,6 +3179,15 @@ export class AtividadeService {
         mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})`
       }
     if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} já está concluída` }
+    // G.29: terceira falha gravada e triagem ainda sem resposta — a quarta tentativa não sai por conta própria.
+    if (fasePresaNaTriagem(a.pasta, fase)) {
+      return {
+        ok: false,
+        mensagem:
+          `a fase ${numero} ("${fase.nome}") aguarda triagem desde ${fase.aguardaTriagemDesde ?? '?'}: falhou pela terceira vez e a quarta tentativa não sai por conta própria. ` +
+          `Chame pedir_triagem (bloqueia: true, fase ${numero}) com o que as tentativas mostraram — ou, se já pediu, encerre a sessão e espere a decisão da Arquiteta (responder_triagem); depois dela a fase volta a poder rodar.`
+      }
+    }
     if (fase.estado === 'em-curso')
       // G.25 §12 item 2 (rodada 4f) — antes dizia só "já está em curso", sem
       // apontar o caminho: quem lê isto pode ser a arquiteta depois do
@@ -2673,6 +3238,10 @@ export class AtividadeService {
     const motivoDeQuemNao: string[] = []
     for (const f of a.fases) {
       if (f.estado !== 'pendente') continue
+      if (fasePresaNaTriagem(a.pasta, f)) {
+        motivoDeQuemNao.push(`${f.numero} aguarda triagem`)
+        continue
+      }
       const faltam = (f.depende ?? []).filter((d) => !ok.has(d))
       if (faltam.length) motivoDeQuemNao.push(`${f.numero} espera ${faltam.join(', ')}`)
       else prontas.push(f)
@@ -2697,6 +3266,9 @@ export class AtividadeService {
     // G.25 §12 item 2 — a hora que a recusa "já está em curso" (podeExecutarFase)
     // cita. Sobrescrita a cada tentativa nova, como `observacoesNaTentativa`.
     fase.emCursoDesde = horaAgora()
+    // A fase roda de novo: a espera da triagem acabou (ou nunca foi desta decisão).
+    delete fase.aguardaTriagem
+    delete fase.aguardaTriagemDesde
     this.salvar(a)
     this.avisar(a)
     this.apendar(
@@ -2860,14 +3432,14 @@ export class AtividadeService {
   /**
    * Decisão do Jean (2026-10-24, bloco 6): trocar o NOME da branch sem cancelar a atividade. Antes, para mudar
    * o nome, a Arquiteta cancelou e abriu outra — e o Jean viu "cancelada" sem entender. Só vale antes do ok do plano
-   * (estados `spec` e `aguardando-ok`): depois dele a branch existe nos clones, as fases commitam nela e a
+   * (estados `spec`, `plano` e `aguardando-ok`): depois dele a branch existe nos clones, as fases commitam nela e a
    * publicação a leva para o remoto. Esta classe não roda `git`: quem renomeia a branch local nos clones (quando
    * ela já existe) é `renomearBranchDaAtividade`, em `arquiteta.ts`, e só chama isto no sucesso.
    */
   renomearBranch(nova: string): { ok: boolean; mensagem: string; anterior?: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
-    if (a.estado !== 'spec' && a.estado !== 'aguardando-ok') {
+    if (a.estado !== 'spec' && a.estado !== 'plano' && a.estado !== 'aguardando-ok') {
       return {
         ok: false,
         mensagem: `a atividade está em "${a.estado}": o nome da branch só muda antes do ok do plano (depois dele a branch existe nos clones e as fases commitam nela).`
@@ -3069,6 +3641,8 @@ export class AtividadeService {
       }
     }
 
+    // A tentativa a que esta evidência pertence, ANTES de uma falha somar a próxima: é o cabeçalho do `historico.md` onde ela cai.
+    const tentativaDaEvidencia = fase.tentativa
     fase.evidencia = evidencia.slice(0, 2000)
     if (resultado === 'ok') {
       fase.estado = 'ok'
@@ -3087,8 +3661,10 @@ export class AtividadeService {
     this.avisar(a)
     // "nada" é resposta legítima e não vira ruído no histórico.
     const achadoReal = achados.trim().toLowerCase() !== 'nada' && achados.trim().length > 0
-    this.apendar(
+    this.apendarNaFase(
       a,
+      numero,
+      tentativaDaEvidencia,
       `\n**Evidência:**\n\n\`\`\`\n${evidencia.trim().slice(0, 2000)}\n\`\`\`\n\n**Resultado:** ${resultado === 'ok' ? '✅ passou' : `❌ falhou — nova tentativa (v${fase.tentativa})`}\n` +
         // No histórico e não só no evento: o que a fase revelou é o que explica,
         // meses depois, por que apareceu uma fase 4 no meio ou de onde veio uma
@@ -3117,7 +3693,8 @@ export class AtividadeService {
    */
   segurarConclusaoAteNovoFinal(fase: number, motivo: string): boolean {
     const a = this.obterAtiva()
-    if (!a || a.estado !== 'executando') return false
+    // G.29: o review final roda em `revisao` (a Arquiteta do fechamento); no fluxo antigo, em `executando`.
+    if (!a || (a.estado !== 'executando' && a.estado !== 'revisao')) return false
     a.reviewFinalInvalidado = { em: new Date().toISOString(), fase, motivo: motivo.trim().replace(/\s+/g, ' ').slice(0, 200), origem: 'parcial-pendente' }
     this.salvar(a)
     return true
@@ -3160,7 +3737,8 @@ export class AtividadeService {
     fase.tentativa += 1
     delete fase.concluidaEm
     // Se a fase nasceu "já existia", a correção que vem agora é trabalho feito nesta atividade.
-    delete fase.origem
+    // (G.29: só esta origem — `qa`/`review`/`triagem` dizem DE ONDE a fase veio, e reabri-la não muda isso.)
+    if (fase.origem === 'ja-existia') delete fase.origem
     fase.observacoesNaTentativa = 0
     fase.reaberturas = [...(fase.reaberturas ?? []), { em: new Date().toISOString(), motivo: porque.slice(0, 400) }]
     if (final) a.reviewFinalInvalidado = { em: new Date().toISOString(), fase: numero, motivo: porque.slice(0, 200) }
@@ -3348,6 +3926,9 @@ export class AtividadeService {
     // A SPEC de uma registrada foi escrita pela Arquiteta: passa pelo ok do Jean (docs/PLANO-GATE-SPEC.md §2.1).
     a.exigeOkSpec = true
     a.assumidaDeRegistrada = true
+    // G.29: a registrada nasceu na Arquiteta, mas assumi-la abre o ciclo normal — com PO, salvo perfil que dispensa (tipo e
+    // porte ficam do registro; `assumir_atividade` exige declará-los de novo e `definirPerfil` recalcula).
+    a.comPo = temPo(a)
     this.salvar(a)
     this.avisar(a)
     // Sai do registro de dívida e entra no session.md: deixar nos dois seria a
@@ -3402,6 +3983,14 @@ export class AtividadeService {
     // — `f.estado === 'falhou'` — nunca casou com nada.
     const pendente = a.fases.find((f) => f.estado === 'pendente')
     if (pendente) return `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — conclua-a ou cancele a atividade se for abandonar`
+    // G.29: atividade conduzida por agentes (`agente` gravado) só fecha pela Arquiteta do fechamento, em `revisao` ou
+    // `aguardando-merge`. Sem esta trava o techlead (ou a ponte, num relançamento) concluía por cima da QA e do review final.
+    // Atividade do fluxo antigo (sem `agente`) segue como sempre: a Arquiteta conduz tudo e conclui de `executando`.
+    if (a.agente && (a.estado === 'executando' || a.estado === 'qa')) {
+      return a.estado === 'qa'
+        ? 'a QA ainda não deu o veredito — quem conclui é a Arquiteta do fechamento, depois de entregar_veredito_qa'
+        : 'a atividade ainda está em "executando": o techlead entrega com entregar_para_qa (todas as fases ok), e quem conclui é a Arquiteta do fechamento, no estado "revisao"'
+    }
     // Decisão do Jean (2026-10-26, item 5): fase reaberta DEPOIS do review final — o veredito dele não viu a correção.
     if (a.reviewFinalInvalidado?.origem === 'parcial-pendente') {
       // 25/10, sobras: o review final seguinte não fechou porque o parcial da fase ainda rodava (ver `segurarConclusaoAteNovoFinal`).

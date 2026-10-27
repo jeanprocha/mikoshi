@@ -1,0 +1,614 @@
+/**
+ * G.29 (docs/PLANO-G29.md §4.3 e §4) — as ferramentas do TECHLEAD: `julgar_fase`, `registrar_achado`, `pedir_triagem`,
+ * `entregar_para_qa`, e o PACOTE que `executar_fase` passa a entregar (snapshot do diff, resumo do dev, status em JSON).
+ *
+ * Por que módulo à parte, e não mais 600 linhas em `arquiteta.ts`: o PLANO-G29 §0.4 manda o código novo nascer em módulos
+ * próprios e entrar em `arquiteta.ts` por fiação mínima — partir o arquivo de 9 mil linhas é uma atividade à parte. Os
+ * handlers aqui são funções PURAS em relação ao servidor MCP: recebem o contexto (`ContextoDeAgentes`) e devolvem
+ * `{ ok, texto }`; quem embrulha em `texto()/erro()` e registra o `tool(...)` é `arquiteta.ts`. Isso também evita importar
+ * `arquiteta.ts` daqui (o ciclo bundlaria mal e esconderia de onde cada função vem).
+ *
+ * Princípio que atravessa tudo: o techlead JULGA o que o harness mostrou, não decide escopo. O que aparece além do plano vai
+ * para `fases/achados.jsonl`; o que bloqueia um critério vai para a triagem; nada muda o plano por aqui.
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { z } from 'zod'
+import type { Atividade, AtividadeService, Fase } from '../atividades'
+import { abrirTriagem, acrescentarAchado, lerTriagem, NIVEIS_DE_ACHADO, triagemAberta } from './estado'
+import type { Momento, Papel } from './papeis'
+import { TETOS_DOS_AGENTES } from './descricoes'
+
+/** O que um handler devolve; `arquiteta.ts` o embrulha em `texto()` (ok) ou `erro()` (recusa reparadora). */
+export type Resposta = { ok: boolean; texto: string }
+
+/**
+ * O que os handlers dos agentes precisam do servidor, passado por argumento (nada de variável global do módulo: a mesma
+ * sessão da ponte pode criar mais de um servidor, e cada um tem a sua memória de tamanho, de papel e de pergunta).
+ */
+export type ContextoDeAgentes = {
+  atividades: AtividadeService
+  emitir: (evento: Record<string, unknown>) => void
+  /** O papel desta perna (`opts.papelAtual`); ausente na ponte antiga = Arquiteta de hoje. */
+  papelAtual: () => { papel: Papel; momento?: Momento }
+  /** `validarTetos` de `arquiteta.ts`: a MESMA recusa reparadora e a mesma folga de 10% de todas as ferramentas. */
+  validarTetos: (
+    input: Record<string, unknown>,
+    tetos: Record<string, readonly [number, number, string?, string?]>
+  ) => string | null
+  /** A pasta do projeto e o `home` (onde moram `atividades/`, `backlog/` e `acessos/`). */
+  pastaDoProjeto: string
+  home: string
+  apelido: string
+}
+
+const NIVEL = z.enum(NIVEIS_DE_ACHADO)
+const recusa = (texto: string): Resposta => ({ ok: false, texto })
+const sucesso = (texto: string): Resposta => ({ ok: true, texto })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// julgar_fase
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ESQUEMA_JULGAR_FASE = {
+  numero: z.number().int().min(1).describe('Número da fase, o mesmo que executar_fase rodou.'),
+  passou: z
+    .boolean()
+    .describe(
+      'Seu veredito sobre a evidência do pacote: true fecha a fase; false abre a próxima tentativa da MESMA fase.'
+    ),
+  // Sem `.min()`/`.max()` no schema: o teto de verdade é checado no handler (`validarTetos`), com a recusa reparadora.
+  veredito: z
+    .string()
+    .describe(
+      `UMA linha (até ${TETOS_DOS_AGENTES.veredito} caracteres): o comando e o que ele deu — ex.: "node testar.mjs saiu 0, 12/12; diff --stat bate com a fase". A saída crua longa já está em fases/fase-N.diff e provas/: cite o arquivo.`
+    ),
+  achados: z
+    .array(
+      z.object({
+        nivel: NIVEL.describe(
+          'bloqueia (impede um critério da SPEC) | corrige (abaixo do padrão da casa) | endurece (caso raro) | nit (polimento).'
+        ),
+        oQue: z.string().describe('O fato que a evidência mostrou, não a conclusão.'),
+        onde: z.string().optional().describe('arquivo:linha, quando houver um lugar exato.')
+      })
+    )
+    .optional()
+    .describe(
+      'O que a evidência revelou ALÉM do plano. Omita quando não houve. `bloqueia` é aceito, mas a resposta manda pedir_triagem agora.'
+    ),
+  ja_existia: z
+    .boolean()
+    .optional()
+    .describe(
+      'true só com evidência de COMANDO de que o trabalho desta fase já estava feito antes dela; o boletim a conta à parte.'
+    )
+}
+
+/** O que `arquiteta.ts` sabe fazer e este módulo não: conferir "só comentário" e dar o lembrete do preview. */
+export type GanchosDoJulgamento = {
+  /** Antes de fechar a fase como ok: a recusa (`ok: false`) ou os arquivos de comentário medidos. */
+  antesDoOk?: (numero: number) => { ok: boolean; mensagem: string; arquivos?: string[] }
+  /** Depois de fechar como ok: texto a somar à resposta (baixa de achados de comentário, lembrete do preview). */
+  depoisDoOk?: (numero: number, arquivos?: string[]) => string
+}
+
+export function julgarFase(
+  ctx: ContextoDeAgentes,
+  args: {
+    numero: number
+    passou: boolean
+    veredito: string
+    achados?: { nivel: (typeof NIVEIS_DE_ACHADO)[number]; oQue: string; onde?: string }[]
+    ja_existia?: boolean
+  },
+  ganchos: GanchosDoJulgamento = {}
+): Resposta {
+  const { numero, passou, achados = [], ja_existia } = args
+  let veredito = typeof args.veredito === 'string' ? args.veredito : ''
+  // Veredito maior que a linha não é recusado de vez: o excesso é a saída crua, que já mora em `fases/` e em `provas/`.
+  const problema = ctx.validarTetos(
+    { veredito },
+    {
+      veredito: [
+        1,
+        TETOS_DOS_AGENTES.veredito,
+        undefined,
+        'resuma em UMA linha: o comando e o que ele deu; a saída crua longa já está em fases/fase-N.diff e em provas/ — cite o arquivo.'
+      ]
+    }
+  )
+  if (problema) return recusa(problema)
+  veredito = veredito.trim()
+
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  const fase = a.fases.find((f) => f.numero === numero)
+  if (!fase) return recusa(`não existe a fase ${numero} (a atividade tem ${a.fases.length})`)
+
+  // Terceira falha da mesma fase: o gasto que vira pergunta. A falha É gravada (a fase volta a `pendente`, tentativa somada) e a
+  // fase fica marcada `aguardaTriagem` — `executar_fase` a recusa até a Arquiteta responder. Antes a recusa deixava a fase
+  // `em-curso`, e depois da decisão "fase" o techlead não tinha como rodá-la de novo (só `marcar_fase`, que ele não tem).
+  const terceiraFalha = !passou && fase.estado === 'em-curso' && fase.tentativa >= 3
+  if (fase.estado === 'pendente' && fase.aguardaTriagem) {
+    return recusa(
+      `a fase ${numero} ("${fase.nome}") aguarda triagem: falhou pela terceira vez e a Arquiteta ainda não decidiu. Chame pedir_triagem (fase ${numero}, bloqueia: true) se ainda não pediu, e encerre a sessão — não há o que julgar até a resposta.`
+    )
+  }
+  // Triagem respondida "pendência" para uma fase presa: o que faltou virou pendência, e o techlead FECHA a fase citando a triagem
+  // (a evidência é a decisão, não uma tentativa nova — por isso a trava de observação e o `marcarFase` não se aplicam).
+  let fechaPelaTriagem: string | null = null
+  if (passou && fase.estado === 'pendente' && fase.aguardaTriagemDesde && !fase.aguardaTriagem) {
+    const t = lerTriagem(a.pasta)
+    const resp = t.ok ? t.valor?.resposta : undefined
+    if (t.ok && t.valor && resp && t.valor.fase === numero && resp.decisao === 'pendencia' && resp.em > fase.aguardaTriagemDesde)
+      fechaPelaTriagem = t.valor.id
+  }
+  // A trava "não aprova sem ter olhado": o pacote de executar_fase conta como a observação da tentativa (ver `contarPacoteComoObservacao`).
+  if (passou && !ja_existia && fase.estado === 'em-curso' && !(fase.observacoesNaTentativa ?? 0)) {
+    return recusa(
+      `você vai aprovar a fase ${numero} ("${fase.nome}") sem evidência nesta tentativa (v${fase.tentativa}): o pacote de executar_fase (relato, saída do teste, diff --stat e fases/fase-${numero}.diff) é o que se julga, e ele não existe para esta tentativa. ` +
+        `Rode executar_fase ${numero} — ou, se a fase foi feita por outro caminho, observar_projeto com o teste que você escreveu (${fase.teste.trim().slice(0, 200)}) — e chame julgar_fase de novo. Reprovar ("passou": false) continua disponível sem esta trava.`
+    )
+  }
+
+  let arquivosDeComentario: string[] | undefined
+  if (passou && ganchos.antesDoOk && fase.estado === 'em-curso' && !fechaPelaTriagem) {
+    const conf = ganchos.antesDoOk(numero)
+    if (!conf.ok) return recusa(conf.mensagem)
+    arquivosDeComentario = conf.arquivos
+  }
+
+  const textoDosAchados = achados.length
+    ? achados
+        .map((x) => `[${x.nivel}] ${x.oQue}${x.onde ? ` (${x.onde})` : ''}`)
+        .join('; ')
+        .slice(0, 1500)
+    : 'nada'
+  const r = fechaPelaTriagem
+    ? ctx.atividades.fecharFasePelaTriagem(numero, fechaPelaTriagem, veredito, textoDosAchados)
+    : ctx.atividades.marcarFase(numero, passou ? 'ok' : 'falhou', veredito, textoDosAchados, ja_existia)
+  if (!r.ok) return recusa(r.mensagem.replace(/marcar_fase/g, 'julgar_fase'))
+  // A falha já está gravada: só agora a fase passa a esperar a triagem (um julgamento recusado não marca nada).
+  if (terceiraFalha) ctx.atividades.aguardarTriagem(numero)
+
+  // Os achados só entram na fila DEPOIS de o julgamento valer: um julgamento recusado não deixa linha solta em `achados.jsonl`.
+  const registrados = achados.map((x) =>
+    acrescentarAchado(a.pasta, {
+      origem: 'techlead',
+      fase: numero,
+      nivel: x.nivel,
+      oQue: x.oQue,
+      onde: x.onde ?? ''
+    })
+  )
+  const ids = registrados.filter((x) => x.ok).map((x) => (x.ok ? x.valor.id : ''))
+  const falhas = registrados.filter((x) => !x.ok).map((x) => (x.ok ? '' : x.erro))
+  const bloqueiam = registrados
+    .filter((x) => x.ok && x.valor.nivel === 'bloqueia')
+    .map((x) => (x.ok ? x.valor.id : ''))
+
+  const partes: string[] = [r.mensagem]
+  if (passou) {
+    const depois = ganchos.depoisDoOk?.(numero, arquivosDeComentario) ?? ''
+    if (depois) partes.push(depois.trim())
+    const agora = ctx.atividades.obterAtiva()
+    if (agora?.fases.every((f) => f.estado === 'ok')) {
+      partes.push(
+        'Todas as fases estão ok: chame entregar_para_qa (o estado e o plano dizem se a bola vai à QA ou ao fechamento).'
+      )
+    } else {
+      const { prontas, motivoDeQuemNao } = ctx.atividades.fasesProntas()
+      partes.push(
+        prontas.length > 1
+          ? `Podem rodar ao mesmo tempo agora: ${prontas.map((f) => f.numero).join(', ')} (executar_fases, se forem independentes; senão uma de cada vez com executar_fase).`
+          : prontas.length === 1
+            ? `Próxima: fase ${prontas[0].numero} ("${prontas[0].nome}") — executar_fase.`
+            : motivoDeQuemNao.length
+              ? `Nenhuma fase pode começar: ${motivoDeQuemNao.join('; ')}.`
+              : ''
+      )
+    }
+  } else if (terceiraFalha) {
+    const f = ctx.atividades.obterAtiva()?.fases.find((x) => x.numero === numero)
+    partes.push(
+      `A fase ${numero} ("${fase.nome}") falhou pela TERCEIRA vez: a falha foi gravada (pendente, tentativa ${f?.tentativa ?? '?'}), mas uma quarta tentativa não sai por conta própria — executar_fase recusa esta fase até a decisão. ` +
+        `Chame pedir_triagem (fase ${numero}, bloqueia: true) com o que as tentativas mostraram (motivo até ${TETOS_DOS_AGENTES.motivoDaTriagem} caracteres): a Arquiteta decide entre uma fase de correção, pendência ou o Jean. ` +
+        `Quando ela responder: "fase" ou "jean" — rode executar_fase ${numero} de novo (a quarta tentativa); "pendência" — feche a fase com julgar_fase passou: true citando a triagem no veredito.`
+    )
+  } else {
+    const f = ctx.atividades.obterAtiva()?.fases.find((x) => x.numero === numero)
+    partes.push(
+      `A fase ${numero} voltou a pendente (tentativa ${f?.tentativa ?? '?'}): rode executar_fase ${numero} de novo — a segunda tentativa sobe o modelo um degrau sozinha e o dev recebe o que falhou na instrução.` +
+        (f && f.tentativa >= 3
+          ? ' Esta é a ÚLTIMA tentativa por conta própria: se falhar de novo, o próximo passo é pedir_triagem.'
+          : '')
+    )
+  }
+  if (ids.length)
+    partes.push(
+      `Achados na fila (fases/achados.jsonl): ${ids.join(', ')}. Eles esperam o fechamento, salvo os que bloqueiam.`
+    )
+  if (falhas.length)
+    partes.push(`⚠ ${falhas.length} achado(s) não entraram na fila: ${falhas.join(' | ')}`)
+  if (bloqueiam.length) {
+    partes.push(
+      `⚠ ${bloqueiam.join(', ')} BLOQUEIA(M) um critério da SPEC: chame pedir_triagem AGORA (bloqueia: true, achados: [${bloqueiam.map((i) => `"${i}"`).join(', ')}]) — a decisão é da Arquiteta, e a execução não segue sem ela.`
+    )
+  }
+  return sucesso(partes.filter(Boolean).join('\n\n'))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// registrar_achado
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ESQUEMA_REGISTRAR_ACHADO = {
+  nivel: NIVEL.describe('bloqueia (recusado aqui: pede triagem) | corrige | endurece | nit.'),
+  oQue: z
+    .string()
+    .describe(
+      `O que apareceu — um fato, não uma conclusão (até ${TETOS_DOS_AGENTES.oQueDoAchado} caracteres).`
+    ),
+  onde: z.string().optional().describe('arquivo:linha, quando houver um lugar exato.'),
+  fase: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe('A fase em que o achado apareceu, quando for o caso.')
+}
+
+export function registrarAchado(
+  ctx: ContextoDeAgentes,
+  args: { nivel: (typeof NIVEIS_DE_ACHADO)[number]; oQue: string; onde?: string; fase?: number }
+): Resposta {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  const problema = ctx.validarTetos(
+    { oQue: args.oQue },
+    {
+      oQue: [
+        3,
+        TETOS_DOS_AGENTES.oQueDoAchado,
+        'diga o que apareceu — um fato, em uma frase.',
+        'resuma o fato; o detalhe fica na fase ou em provas/.'
+      ]
+    }
+  )
+  if (problema) return recusa(problema)
+  if (args.nivel === 'bloqueia') {
+    return recusa(
+      'achado [bloqueia] não entra na fila sozinho: ele impede um critério da SPEC, e quem decide é a Arquiteta. Chame pedir_triagem agora (bloqueia: true) com o fato no motivo — até ' +
+        `${TETOS_DOS_AGENTES.motivoDaTriagem} caracteres, com arquivo:linha. (Se o achado apareceu no julgamento de uma fase, julgar_fase o grava na fila e já devolve o id para a triagem citar.)`
+    )
+  }
+  if (args.fase !== undefined && !a.fases.some((f) => f.numero === args.fase)) {
+    return recusa(
+      `não existe a fase ${args.fase} (a atividade tem ${a.fases.length}) — omita "fase" se o achado não é de uma fase.`
+    )
+  }
+  const r = acrescentarAchado(a.pasta, {
+    origem: 'techlead',
+    fase: args.fase ?? null,
+    nivel: args.nivel,
+    oQue: args.oQue,
+    onde: args.onde ?? ''
+  })
+  if (!r.ok) return recusa(r.erro)
+  return sucesso(
+    `Achado ${r.valor.id} [${r.valor.nivel}] registrado em fases/achados.jsonl${args.fase ? ` (fase ${args.fase})` : ''}. Fica na fila para o fechamento — siga com o plano.`
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// pedir_triagem
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ESQUEMA_PEDIR_TRIAGEM = {
+  motivo: z
+    .string()
+    .describe(
+      `O fato e o que bloqueia, até ${TETOS_DOS_AGENTES.motivoDaTriagem} caracteres, com arquivo:linha. O resto vai em "achados".`
+    ),
+  fase: z.number().int().min(1).optional().describe('A fase de que se trata, quando for o caso.'),
+  bloqueia: z
+    .boolean()
+    .describe(
+      'true quando a execução não pode seguir sem a decisão (achado que bloqueia um critério, terceira falha da fase).'
+    ),
+  achados: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Ids a-N de achados JÁ registrados (julgar_fase ou registrar_achado) que a triagem deve decidir.'
+    )
+}
+
+export function pedirTriagem(
+  ctx: ContextoDeAgentes,
+  args: { motivo: string; fase?: number; bloqueia: boolean; achados?: string[] }
+): Resposta {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  if (a.estado !== 'executando') {
+    return recusa(
+      `estado atual é "${a.estado}" — a triagem é do techlead durante a execução (atividade em "executando").`
+    )
+  }
+  if (args.fase !== undefined && !a.fases.some((f) => f.numero === args.fase)) {
+    return recusa(`não existe a fase ${args.fase} (a atividade tem ${a.fases.length}).`)
+  }
+  // Sem "fase", mas com UMA fase esperando triagem (terceira falha): a triagem é dela. É esse número que deixa o techlead fechar
+  // a fase depois de uma decisão "pendência" (`julgar_fase` confere `triagem.fase`).
+  const presas = a.fases.filter((f) => f.aguardaTriagem)
+  const faseDaTriagem = args.fase ?? (presas.length === 1 ? presas[0].numero : undefined)
+  const aberta = triagemAberta(a.pasta)
+  if (aberta)
+    return recusa(
+      `já há uma triagem aberta (${aberta.id}) — espere a decisão da Arquiteta; uma por vez.`
+    )
+  const t = abrirTriagem(a.pasta, {
+    motivo: args.motivo,
+    fase: faseDaTriagem ?? null,
+    bloqueia: args.bloqueia,
+    achados: args.achados ?? []
+  })
+  if (!t.ok) return recusa(t.erro)
+  const passou = ctx.atividades.abrirTriagem()
+  if (!passou.ok)
+    return recusa(
+      `a triagem foi gravada (${t.valor.id}), mas a bola não passou: ${passou.mensagem}`
+    )
+  ctx.emitir({
+    event: 'triagem-pedida',
+    id: t.valor.id,
+    ...(t.valor.fase !== null ? { fase: t.valor.fase } : {}),
+    bloqueia: t.valor.bloqueia,
+    motivo: t.valor.motivo
+  })
+  return sucesso(
+    `Triagem ${t.valor.id} aberta; aguarde a decisão da arquiteta. A bola está com ela: ENCERRE o seu trabalho nesta sessão (não execute fase, não julgue nada). ` +
+      'Quando ela responder, você volta com a decisão em triagem.json (resposta.texto, e as fases acrescentadas, se houve).'
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// entregar_para_qa
+// ---------------------------------------------------------------------------------------------------------------------
+
+export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  const aberta = triagemAberta(a.pasta)
+  if (aberta)
+    return recusa(
+      `há uma triagem aberta (${aberta.id}) — a Arquiteta ainda não respondeu; entregar agora passaria por cima da decisão dela.`
+    )
+  const r = ctx.atividades.entregarParaQa()
+  if (!r.ok) return recusa(r.mensagem)
+  return sucesso(
+    `${r.mensagem}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O pacote de executar_fase (snapshot, resumo, status para o dev, smoke)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Pacote como observação: o `executar_fase` do techlead devolve o resumo do dev, a saída do teste e o `git diff --stat`, e é
+ * isso que `julgar_fase` julga. Só conta quando o papel é o do techlead — no modo antigo (a Arquiteta conduz tudo) a trava
+ * "não aprova sem ter olhado" continua exigindo `observar_projeto`, que é a decisão de 2026-09-05 que o G.29 não revoga.
+ */
+export function contarPacoteComoObservacao(ctx: ContextoDeAgentes): void {
+  if (ctx.papelAtual().papel === 'techlead') ctx.atividades.registrarObservacao()
+}
+
+/** Separa um `git diff` em blocos por arquivo (`diff --git a/X b/Y`); a chave é o caminho DEPOIS. */
+function blocosDoDiff(diff: string): Map<string, string> {
+  const mapa = new Map<string, string>()
+  for (const bloco of diff.split(/(?=^diff --git )/m).filter((b) => b.trim())) {
+    const m = /^diff --git a\/(.+?) b\/(.+)$/m.exec(bloco)
+    const caminho = m ? m[2] || m[1] : null
+    if (caminho) mapa.set(caminho, bloco)
+  }
+  return mapa
+}
+
+/** Os arquivos cujo bloco mudou do snapshot anterior para o atual (fim de linha aparado: a posição do bloco não importa). */
+export function arquivosTocadosNaFase(anterior: string, atual: string): string[] {
+  const antes = blocosDoDiff(anterior)
+  const sem = (s: string): string => s.replace(/\s+$/, '')
+  return [...blocosDoDiff(atual)]
+    .filter(([caminho, bloco]) => sem(antes.get(caminho) ?? '') !== sem(bloco))
+    .map(([caminho]) => caminho)
+}
+
+/**
+ * O equivalente do `git diff --stat` calculado do próprio snapshot: o git não mostra arquivo NOVO ainda não adicionado, e o
+ * snapshot (`gitDiffHead`) o inclui. Conta linhas `+`/`-` por arquivo, sem as de cabeçalho.
+ */
+export function statDoDiff(diff: string): string {
+  const linhas: string[] = []
+  let mais = 0
+  let menos = 0
+  for (const [caminho, bloco] of blocosDoDiff(diff)) {
+    let m = 0
+    let n = 0
+    let dentroDoHunk = false
+    for (const l of bloco.split('\n')) {
+      if (l.startsWith('@@')) dentroDoHunk = true
+      else if (!dentroDoHunk) continue
+      else if (l.startsWith('+') && !l.startsWith('+++')) m++
+      else if (l.startsWith('-') && !l.startsWith('---')) n++
+    }
+    mais += m
+    menos += n
+    linhas.push(` ${caminho} | +${m} -${n}`)
+  }
+  if (!linhas.length) return '(nenhuma mudança no diff)'
+  const mostradas = linhas.slice(0, 40)
+  return `${mostradas.join('\n')}${linhas.length > mostradas.length ? `\n … e mais ${linhas.length - mostradas.length} arquivo(s)` : ''}\n ${linhas.length} arquivo(s) alterado(s), +${mais} -${menos}`
+}
+
+/** O snapshot mais recente de OUTRA fase em `fases/`, para comparar (o que esta fase tocou desde o marco anterior). */
+function snapshotAnterior(pastaFases: string, numero: number): string {
+  if (!existsSync(pastaFases)) return ''
+  let melhor: { nome: string; mtime: number } | null = null
+  for (const nome of readdirSync(pastaFases)) {
+    const m = /^fase-(\d+)\.diff$/.exec(nome)
+    if (!m || Number(m[1]) === numero) continue
+    const mtime = statSync(join(pastaFases, nome)).mtimeMs
+    if (!melhor || mtime > melhor.mtime) melhor = { nome, mtime }
+  }
+  try {
+    return melhor ? readFileSync(join(pastaFases, melhor.nome), 'utf8') : ''
+  } catch {
+    return ''
+  }
+}
+
+export type PacoteDaFase = { texto: string; gravou: boolean; tocados: string[] }
+
+/**
+ * Grava `fases/fase-N.diff` (o diff ACUMULADO da atividade, o mesmo que o revisor de fundo gravava em `aoFaseOk`) e
+ * `fases/fase-N.resumo.md` (o que o dev disse), e devolve o bloco que `executar_fase` anexa à resposta: arquivos que ESTA fase
+ * tocou, o stat e onde estão os arquivos. Nunca lança: o pacote é evidência, e evidência que falha ao gravar degrada para
+ * "sem snapshot" dito na resposta, não para uma fase que não roda.
+ */
+export function gravarPacoteDaFase(
+  a: Pick<Atividade, 'pasta'>,
+  fase: Pick<Fase, 'numero' | 'tentativa'>,
+  diffAtual: string,
+  resumoDoDev: string
+): PacoteDaFase {
+  const pastaFases = join(a.pasta, 'fases')
+  try {
+    mkdirSync(pastaFases, { recursive: true })
+    const anterior = snapshotAnterior(pastaFases, fase.numero)
+    const tocados = arquivosTocadosNaFase(anterior, diffAtual)
+    writeFileSync(join(pastaFases, `fase-${fase.numero}.diff`), diffAtual, 'utf8')
+    writeFileSync(
+      join(pastaFases, `fase-${fase.numero}.resumo.md`),
+      `# Fase ${fase.numero} — tentativa ${fase.tentativa}\n\n${resumoDoDev.trim()}\n`,
+      'utf8'
+    )
+    const stat = statDoDiff(diffAtual)
+    return {
+      gravou: true,
+      tocados,
+      texto:
+        `**Pacote da fase ${fase.numero}** (snapshot do diff em \`fases/fase-${fase.numero}.diff\`, resumo do dev em \`fases/fase-${fase.numero}.resumo.md\`):\n` +
+        `Arquivos que ESTA fase tocou: ${tocados.length ? tocados.map((c) => `\`${c}\``).join(', ') : '(nenhum — o diff não mudou em relação ao marco anterior)'}\n` +
+        `git diff --stat (acumulado da atividade, arquivos novos incluídos):\n\`\`\`\n${stat}\n\`\`\``
+    }
+  } catch (err) {
+    return {
+      gravou: false,
+      tocados: [],
+      texto: `(não consegui gravar o snapshot da fase ${fase.numero}: ${String((err as Error)?.message ?? err)} — julgue com observar_projeto.)`
+    }
+  }
+}
+
+/** O status que o dev recebe do harness, em JSON: o que já passou, o que ESTA fase atende e o que NÃO tocar. */
+export type StatusParaODev = {
+  fase: {
+    numero: number
+    nome: string
+    tentativa: number
+    atende: { id: string; texto: string }[]
+    teste: string
+  }
+  fasesOk: { numero: number; nome: string }[]
+  pendentes: { numero: number; nome: string }[]
+  naoTocar: { fase: number; nome: string; arquivos: string[] }[]
+}
+
+/**
+ * `arquivosCitados` é o de `arquiteta.ts` (as instruções citam arquivo entre crases ou soltos, e a heurística da régua de
+ * modelo já o usa): "não tocar" = arquivos citados nas instruções das OUTRAS fases pendentes, menos os que esta fase também cita.
+ */
+export function statusParaODev(
+  a: Pick<Atividade, 'fases' | 'criterios'>,
+  numero: number,
+  arquivosCitados: (instrucao: string) => string[]
+): StatusParaODev | null {
+  const fase = a.fases.find((f) => f.numero === numero)
+  if (!fase) return null
+  const textoDe = new Map((a.criterios ?? []).map((c) => [c.id, c.texto]))
+  const meus = new Set(arquivosCitados(fase.instrucao))
+  return {
+    fase: {
+      numero: fase.numero,
+      nome: fase.nome,
+      tentativa: fase.tentativa,
+      atende: (fase.atende ?? []).map((id) => ({ id, texto: textoDe.get(id) ?? '' })),
+      teste: fase.teste
+    },
+    fasesOk: a.fases
+      .filter((f) => f.estado === 'ok')
+      .map((f) => ({ numero: f.numero, nome: f.nome })),
+    pendentes: a.fases
+      .filter((f) => f.estado === 'pendente' && f.numero !== numero)
+      .map((f) => ({ numero: f.numero, nome: f.nome })),
+    naoTocar: a.fases
+      .filter((f) => f.estado === 'pendente' && f.numero !== numero)
+      .map((f) => ({
+        fase: f.numero,
+        nome: f.nome,
+        arquivos: arquivosCitados(f.instrucao).filter((c) => !meus.has(c))
+      }))
+      .filter((x) => x.arquivos.length > 0)
+  }
+}
+
+/** O bloco que vai no PEDIDO do dev (depois da instrução): o status em JSON e, se o projeto declara, o smoke que o harness já rodou. */
+export function blocoDoPacoteDoDev(
+  status: StatusParaODev,
+  smoke?: { comando: string; codigo: number; saida: string } | null
+): string {
+  const partes = [
+    '---',
+    '**Status da atividade, do harness** (não é instrução: é onde você está no plano — ajuste o seu trabalho a isto):',
+    '```json',
+    JSON.stringify(status, null, 2),
+    '```',
+    'Não toque nos arquivos de `naoTocar`: são de outras fases ainda pendentes. Se a sua fase não pode ser cumprida sem tocá-los, pare e diga no resumo.'
+  ]
+  if (smoke) {
+    partes.push(
+      '',
+      `**Smoke que o harness rodou ANTES de você começar** (\`${smoke.comando}\` saiu ${smoke.codigo}${smoke.codigo === 0 ? '' : ' — o projeto já estava quebrado, e isso NÃO é da sua fase'}):`,
+      '```',
+      smoke.saida.split('\n').slice(-20).join('\n').slice(0, 2000),
+      '```'
+    )
+  }
+  return `\n\n${partes.join('\n')}`
+}
+
+/**
+ * O `comandoDeFumaca` do `ambientes.json` (campo opcional: o comando que diz se o projeto SOBE, mais barato que a suíte).
+ * Lido do JSON cru porque `lerAmbientes` valida e reconstrói cada ambiente, e um campo que ele não conhece não sobrevive;
+ * prefere o ambiente da atividade, depois o primeiro que declara. Nunca lança: sem arquivo ou campo, não há smoke.
+ */
+export function comandoDeFumaca(pastaIA: string, ambienteDaAtividade?: string): string | null {
+  try {
+    const caminho = join(pastaIA, 'environment', 'ambientes.json')
+    if (!existsSync(caminho)) return null
+    const bruto = JSON.parse(readFileSync(caminho, 'utf8')) as Record<
+      string,
+      { comandoDeFumaca?: unknown }
+    >
+    const doAmbiente = ambienteDaAtividade ? bruto[ambienteDaAtividade]?.comandoDeFumaca : undefined
+    if (typeof doAmbiente === 'string' && doAmbiente.trim()) return doAmbiente.trim()
+    for (const v of Object.values(bruto))
+      if (typeof v?.comandoDeFumaca === 'string' && v.comandoDeFumaca.trim())
+        return v.comandoDeFumaca.trim()
+  } catch {
+    // ambientes.json torto não derruba a fase: sem smoke
+  }
+  return null
+}
