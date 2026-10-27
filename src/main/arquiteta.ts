@@ -5487,8 +5487,29 @@ export function criarFerramentasArquiteta(
    * Um ponto único de propósito: espalhar a checagem por dezesseis ferramentas
    * é garantir que a décima sétima nasça sem ela.
    */
+  // G.29 (27/10): `custoDaConducaoUsd` da ponte é a conta da PERNA corrente; com agentes a condução da atividade é a
+  // soma por papel que a ponte grava em `custoPorPapelUsd`. A primeira atividade real gravou US$ 0,72 (só a última
+  // perna) quando os papéis somavam 3,94. Vale o maior dos dois, para o fluxo antigo (sem papéis) não mudar.
+  function conducaoRegistravel(a: Atividade, conducaoDaPerna: number): number {
+    const porPapel = a.custoPorPapelUsd
+    const soma = porPapel ? Object.values(porPapel).reduce((t, v) => t + (typeof v === 'number' ? v : 0), 0) : 0
+    return Math.max(conducaoDaPerna, soma)
+  }
+
   function entregar<R extends { content: Array<{ type: 'text'; text: string }>; isError?: boolean }>(r: R): R {
     atualizarCustoAoVivo()
+    // G.29 (27/10, primeira atividade real): as recusas e orientações escritas para a Arquiteta única citam
+    // `marcar_fase` e `registrar_sub_atividade`, que o techlead não tem; ele seguiu o texto, a lista por papel recusou
+    // e ele perdeu dois passos. Ponto único de saída, então a tradução é feita aqui, só na perna do techlead.
+    if (papelDaPerna().papel === 'techlead') {
+      for (const c of r.content) {
+        if (c.type !== 'text' || !c.text) continue
+        c.text = c.text
+          .replace(/\bmarcar_fase\b/g, 'julgar_fase')
+          .replace(/\bregistrar_sub_atividade\b/g, 'pedir_triagem')
+          .replace(/\bacrescentar_fase\b/g, 'pedir_triagem (a arquiteta acrescenta a fase)')
+      }
+    }
     // Texto que passou do teto mas coube na folga de 10% (`FOLGA_DE_TAMANHO`): o aviso curto vai no fim do retorno. Recusa
     // (`isError`) não leva — não gravou nada — e descarta os avisos, para não vazarem para a chamada seguinte.
     const avisosDeTamanho = avisosDeTamanhoPendentes
@@ -6996,7 +7017,12 @@ export function criarFerramentasArquiteta(
           // → `query({ options: { resume: sessaoArg } })`) — não depende de
           // nenhum contrato novo da ponte.
           const anterior = faseImediatamenteAnterior(check.atividade, numero)
+          // G.29 (27/10, primeira atividade real): sob o techlead cada fase é um dev com contexto FRESCO (A1 do feedback
+          // da v2, §2 do G29). Com o plano em cadeia, a retomada acima fez cada dev herdar o anterior: o cache de escrita
+          // foi de 42 mil (fase 1) a 457 mil tokens (fase 12) e o custo por fase de US$ 0,34 a 2,10; as duas fases que
+          // nasceram frescas custaram US$ 0,28. A retomada fica só para a Arquiteta única (fluxo antigo).
           const podeRetomar =
+            papelDaPerna().papel !== 'techlead' &&
             !!anterior?.sessionId &&
             anterior.modelo === modeloEfetivo &&
             (check.fase.depende ?? []).includes(anterior.numero)
@@ -9223,7 +9249,7 @@ ${saida.value.resultado}`
           // a melhor que temos na hora de escrever a história.
           const conducaoUsd = opts.custoDaConducaoUsd?.()
           if (a && conducaoUsd !== undefined) {
-            atividades.registrarCustoConducao(conducaoUsd)
+            atividades.registrarCustoConducao(conducaoRegistravel(a, conducaoUsd))
           }
 
           // A branch da atividade é PUBLICADA ao concluir (decisão do Jean,
@@ -9487,7 +9513,7 @@ ${saida.value.resultado}`
           // antes de a atividade fechar e `a` deixar de ser a ativa.
           const conducaoUsd = opts.custoDaConducaoUsd?.()
           if (a && conducaoUsd !== undefined) {
-            atividades.registrarCustoConducao(conducaoUsd)
+            atividades.registrarCustoConducao(conducaoRegistravel(a, conducaoUsd))
           }
           // Cancelar também derruba o preview de `subir_preview`, antes de a pasta mudar de lugar (o pid mora nela).
           if (a) await derrubarPreview(a.pasta)

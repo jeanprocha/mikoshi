@@ -787,3 +787,37 @@ achou um problema real: tipo 4 sem configuração, `lpp` ausente na sessão da a
 - **Banco do teste05** só pelo ambiente `homologacao` (o mesmo banco): a Arquiteta não sabia.
 - **Meu lado:** mandei duas hipóteses antes da evidência (kit, depois cliente) e cada uma custou uma rodada; o que
   achou a causa foi pedir arquivo:linha no log. Primeiro a evidência, depois a hipótese.
+
+## Da primeira atividade real com agentes (27/10, "Arquivar tarefas" no laboratório)
+
+Números: 71 min (19:41 → 20:52, com ~8 min de um reinício meu e as esperas pelo Jean); US$ 21,70, sendo fases e
+reviews US$ 20,98 e condução US$ 3,94 (PO 0,92 · Arquiteta 2,27 · techlead 0,75 = 18%, contra 47% na REIN e 56% na
+P1); 13 fases (9 do plano, 3 de review, 1 de triagem), 1 tentativa repetida, 2 triagens, 2 reviews em Opus + 1 síntese,
+3 cartões ao Jean (1 pergunta da PO, gate da SPEC, gate do plano; a P1 teve 38). Techlead: 2 passos de condução por fase
+(`executar_fase` + `julgar_fase`), nenhuma `observar_projeto` entre eles. Todas as trocas de perna funcionaram, inclusive
+a volta por `resume` depois da triagem e a retomada pelo vigia depois de um `.interromper`.
+
+- **O dev acumula contexto de fase em fase (o maior custo).** `executar_fase` retoma a sessão da fase anterior quando
+  a fase depende dela, é `ok` e tem o mesmo modelo (`arquiteta.ts` ~:6703). Com o plano em cadeia (1→2→…→9), cada dev
+  RESUMIU o anterior: cache de escrita por fase foi de 42 mil (fase 1) a 457 mil tokens (fase 12), cache de leitura
+  até 2,5 milhões, e o custo por fase subiu de US$ 0,34 a 2,10. A fase 13 (triagem, sem dependência) e a tentativa 2
+  da 12 (modelo diferente) nasceram frescas e custaram US$ 0,29 e 0,28. Sob o techlead, cada fase tem de ser sessão
+  nova (A1 do feedback, §2 do G29): tirar o `resume` entre fases nesse caminho. Projeção: as 13 fases custariam ~US$ 4
+  em vez de ~13.
+- **Guarda de `so_comentario` não aceitava documentação** (prosa de README): prendeu a fase 12; a triagem decidiu e a
+  guarda seguiu recusando. **Corrigido e implantado na hora** (`33851d3`, backup `backup-2026-10-27-g29b`).
+- **Mensagens de recusa mandam o techlead a ferramentas que ele não tem:** `executar_fase` em fase em curso diz
+  "chame marcar_fase"; a lista por papel recusou e ele perdeu dois passos. As recusas devem citar `julgar_fase` quando
+  o papel é techlead.
+- **A Arquiteta na triagem gasta 3 a 4 `observar_projeto` antes de decidir**, inclusive um `python3 -c` lendo
+  `plano.json` da pasta da atividade (recusado pelo observador). O prompt de abertura da triagem deve trazer
+  `triagem.json`, os achados citados e as fases em jogo inline, para ela decidir sem ler.
+- **`custoConducaoUsd` no `atividade.json` ficou US$ 0,72**, só a última perna; `custoPorPapelUsd` soma 3,94. Gravar
+  a soma por papel.
+- **`teste-da-fase` sai sem `fase`** e **`review-veredito` sai sem as contagens por nível**; a tela infere/esconde.
+- **9 fases para porte médio, todas em série.** O contrato fala em 3 a 5; nenhuma declarada independente.
+- **`achados_resolvidos` no `concluir_atividade` recusou na primeira** (texto do achado não bateu); ela refez. Avaliar
+  casar por `arquivo:linha`.
+- **O techlead marcou a fase 12 como falhou** depois da retomada por lembrar da recusa antiga: custou uma execução
+  (US$ 0,28). Esperado após hotfix em voo; não é defeito.
+- **O laboratório não tem remoto `origin`:** "No such remote" no `.err`; o `concluir` não publicou. É do projeto.
