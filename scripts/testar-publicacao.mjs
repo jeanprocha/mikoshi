@@ -850,6 +850,10 @@ try {
     const ini = fonte.indexOf('function adrsQueJaEstavamNoGit')
     const fim = fonte.indexOf('\n}\n', ini) + 2
     ok('a função da ponte foi achada no fonte', ini > 0 && fim > ini)
+    // o teste injeta os nomes abaixo por new Function; sem conferir o import, um nome que faltava no topo da ponte
+    // passava aqui e derrubava toda fase de documentação de verdade (26/10: `resolve is not defined`)
+    const importDoPath = (/^import \{([^}]*)\} from 'path'$/m.exec(fonte) ?? [])[1] ?? ''
+    ok('a ponte importa de path tudo o que a função usa', ['dirname', 'relative', 'resolve', 'sep'].every((n) => new RegExp(`\\b${n}\\b`).test(importDoPath)))
     const daPonte = (branchBaseArg) => new Function('execFileSync', 'existsSync', 'dirname', 'relative', 'resolve', 'sep', 'branchBaseArg', `${fonte.slice(ini, fim)}\nreturn adrsQueJaEstavamNoGit`)(execFileSync, existsSync, dirname, relative, resolve, sep, branchBaseArg)
 
     const so = join(raiz, 'adr-so-na-branch')

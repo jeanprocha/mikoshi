@@ -35,7 +35,7 @@
  * SSH inteiro no modo local) — o SDK usa `process.cwd()` sozinho.
  */
 import { createInterface } from 'readline'
-import { basename, dirname, join, relative, sep } from 'path'
+import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { copyFileSync, existsSync, mkdirSync, rmSync, watch } from 'fs'
 import { execFileSync, execSync } from 'child_process'
 import { homedir } from 'os'
