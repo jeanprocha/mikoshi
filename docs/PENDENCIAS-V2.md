@@ -844,3 +844,25 @@ O que atacar, em ordem de ganho:
 4. **Uma rodada de correção por review e só uma**: o 2º review só roda se alguma fase mudou código; `corrige` de
    documentação depois do 2º review vira pendência, nunca fase. Ganho: ~7 min por rodada evitada.
 Projeção com 1 a 4: a mesma atividade em 20 a 25 min e US$ 8 a 10 (hoje 71 min e US$ 21,70).
+
+## Da rodada de melhorias por agente (27 e 28/10, "pode executar sem interrupção")
+
+Os 23 itens de `G29-MELHORIAS-POR-AGENTE.md` §7 estão implementados, testados a seco (suíte do mikoshi verde,
+multi-repo 447/447, simulação de ponta a ponta com 24 conferências) e implantados na VPS em 28/10 (backups
+`~/mikoshi-ponte/backup-2026-10-28-g29d/`, `~/metodologia.md.bak-2026-10-28-g29d`, `~/mikoshi-web-backup-2026-10-28-g29d`).
+O que ficou sem prova real e o que apareceu de novo:
+
+- **Não exercitado com o real:** `ver_tela` e `testar_na_tela` com Chromium (o Playwright só existe na VPS; a simulação
+  provou validação, hosts e gravação com um dublê); `dados_de_teste` contra servidor (dublê de ssh); o SDK de verdade
+  com as ferramentas novas e o teto de observações (hook `PreToolUse`): a próxima atividade real é a prova.
+- **`plano.json` perde `paralelizavel` no fim:** `acrescentar_fase` recalcula os grupos só com fases pendentes; ao
+  fechar, nada está pendente. Só afeta leitura posterior; gravar o retrato do plano aprovado em campo próprio.
+- **A fase aberta pela QA não entra no `plano.json`** (`registrarVereditoQa` chama `acrescentarFases` direto); a tela lê
+  `atividade.json`, então não aparece diferença, mas o `plano.json` fica incompleto.
+- **Aviso de dependência sem arquivo comum pode ser falso:** a rota e a tela importam `src/vencidas.js` sem citar o
+  arquivo na instrução; `definir_fases` avisa "não compartilham arquivo". É aviso, não recusa; refinar lendo `import`.
+- **`/tmp/mikoshi-teste-navegador-27764-…` na VPS:** lixo de um teste rodado sem `--sem-vps`; apagar à mão.
+- **O que só o Jean configura:** `comandosDeVerificacao` no `ambientes.json` de cada repositório (lint e typecheck
+  baratos, nunca `eslint --fix`; a REIN tem Ctrle7Web e Ctrle7Api, o laboratório não tem `ambientes.json`); a ficha de
+  QA da REIN e do Ctrl-e 2 na tela de Configuração (hosts, login por nome de variável, ambiente de teste, dados de
+  teste); a skill `padrao-spec-plan` no host da REIN se a instalação remota falhar.
