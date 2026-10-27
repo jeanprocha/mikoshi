@@ -25,7 +25,7 @@ import {
   type SpecJson
 } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
-import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
+import { problemaDosPadroes, type ContextoDeAgentes, type Resposta } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
 
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
@@ -68,7 +68,13 @@ const FASE_DA_TRIAGEM = z.object({
     .describe(
       'Como a QA prova o que a fase entrega, quando ela deixa um critério de tela ou API observável.'
     ),
-  repositorio: z.string().optional().describe('O repositório, em projeto com vários.')
+  repositorio: z.string().optional().describe('O repositório, em projeto com vários.'),
+  padroes: z
+    .array(z.string())
+    .optional()
+    .describe(
+      `G.29 melhorias por agente, bloco 1 — as convenções do projeto que a fase segue, cada uma com a fonte ("CLAUDE.md: todo comando novo entra na linha de uso", "como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs"), até ${TETOS_DOS_AGENTES.padroesPorFase} itens de ${TETOS_DOS_AGENTES.padrao} caracteres; ou ["nenhum: <porquê>"]. Obrigatório em fase de código quando o repositório tem CLAUDE.md ou .IA com conteúdo: é o que o dev lê e o techlead cobra.`
+    )
 })
 
 export const ESQUEMA_RESPONDER_TRIAGEM = {
@@ -114,10 +120,12 @@ type FaseDaTriagem = z.infer<typeof FASE_DA_TRIAGEM>
 /** Os tetos de instrução, teste e motivo de fases acrescentadas; a mesma recusa reparadora do `acrescentar_fase`. */
 export function validarTetosDasFases(
   ctx: Pick<ContextoDeAgentes, 'validarTetos'>,
-  fases: Array<{ instrucao: string; teste: string }>,
+  fases: Array<{ instrucao: string; teste: string; padroes?: string[] }>,
   motivo: string
 ): string | null {
   for (const [i, fase] of fases.entries()) {
+    const dosPadroes = problemaDosPadroes(ctx.validarTetos, fase.padroes, `fases[${i}]`)
+    if (dosPadroes) return dosPadroes
     const p = ctx.validarTetos(
       { instrucao: fase.instrucao, teste: fase.teste },
       {
@@ -170,7 +178,8 @@ export function acrescentarAoPlanoJson(
       teste: f.teste,
       origem:
         f.origem === 'qa' || f.origem === 'review' || f.origem === 'triagem' ? f.origem : 'plano',
-      ...(f.comoProvar ? { comoProvar: f.comoProvar } : {})
+      ...(f.comoProvar ? { comoProvar: f.comoProvar } : {}),
+      ...(f.padroes?.length ? { padroes: f.padroes } : {})
     })
     if (!r.ok) avisos.push(r.erro)
   }
@@ -250,6 +259,7 @@ export function responderTriagem(
         atende: f.atende,
         origem: 'triagem' as const,
         ...(f.comoProvar ? { comoProvar: f.comoProvar } : {}),
+        ...(f.padroes ? { padroes: f.padroes } : {}),
         ...(f.repositorio ? { repositorio: f.repositorio } : {})
       })),
       motivo
@@ -508,7 +518,8 @@ export function gravarPlanoJson(
       depende: f.depende ?? [],
       teste: f.teste,
       origem: 'plano',
-      ...(f.comoProvar ? { comoProvar: f.comoProvar } : {})
+      ...(f.comoProvar ? { comoProvar: f.comoProvar } : {}),
+      ...(f.padroes?.length ? { padroes: f.padroes } : {})
     })),
     escopoDeTeste: a.escopoDeTeste ?? '',
     qa

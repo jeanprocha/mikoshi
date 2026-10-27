@@ -241,6 +241,12 @@ export type FaseDoPlano = {
   origem: OrigemDeFase
   /** Como a QA prova o que esta fase entrega (a seção "como provar" que a Arquiteta escreve no plano). */
   comoProvar?: string
+  /**
+   * G.29 melhorias por agente, bloco 1: as convenções do projeto que a fase segue, cada uma com a fonte (`CLAUDE.md: …`,
+   * `docs/.IA/decisoes/0003-camadas.md: …`, "como bin/tarefa.js faz com o comando prazo: …") — ou `nenhum: <porquê>`.
+   * É o que o dev lê no pedido e o techlead cobra no `julgar_fase`. Opcional na validação: plano gravado antes não o tem.
+   */
+  padroes?: string[]
 }
 export type PlanoJson = {
   fases: FaseDoPlano[]
@@ -250,6 +256,14 @@ export type PlanoJson = {
   /** Ausente enquanto o plano está `aguardando-ok`; `marcarPlanoAprovado` preenche no `aprovar_plano`. */
   aprovadoEm?: string
 }
+
+/**
+ * G.29 melhorias por agente, bloco 1: `nenhum: <porquê>` é a declaração (aceita e registrada) de que a fase não segue convenção
+ * nenhuma do projeto. Um `nenhum` sem porquê não vale — o porquê é o que o techlead lê para saber que alguém pensou nisso.
+ */
+export const ehPadraoNenhum = (p: string): boolean => /^nenhum\s*:\s*\S/i.test(p.trim())
+/** Os padrões que de fato pedem conferência (tira os `nenhum: …` e os vazios). */
+export const padroesDeFato = (padroes: readonly string[] | undefined): string[] => (padroes ?? []).map((p) => p.trim()).filter((p) => p && !ehPadraoNenhum(p))
 
 export function validarPlano(x: unknown): Resultado<PlanoJson> {
   const a = 'plano.json'
@@ -268,6 +282,7 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
     if (!ehTexto(f.teste)) return falha(`${a}: a fase ${f.numero} precisa de "teste"`)
     if (!(ORIGENS_DE_FASE as readonly string[]).includes(f.origem as string)) return falha(`${a}: a fase ${f.numero} precisa de "origem": ${ORIGENS_DE_FASE.join(', ')}`)
     if (f.comoProvar !== undefined && typeof f.comoProvar !== 'string') return falha(`${a}: a fase ${f.numero} tem "comoProvar" que não é texto`)
+    if (f.padroes !== undefined && !ehListaDeTexto(f.padroes)) return falha(`${a}: a fase ${f.numero} tem "padroes" que não é uma lista de textos`)
     fases.push({
       numero: f.numero,
       nome: f.nome,
@@ -275,7 +290,8 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
       depende: f.depende as number[],
       teste: f.teste,
       origem: f.origem as OrigemDeFase,
-      ...(typeof f.comoProvar === 'string' ? { comoProvar: f.comoProvar } : {})
+      ...(typeof f.comoProvar === 'string' ? { comoProvar: f.comoProvar } : {}),
+      ...(Array.isArray(f.padroes) && f.padroes.length ? { padroes: f.padroes as string[] } : {})
     })
   }
   if (typeof x.escopoDeTeste !== 'string') return falha(`${a}: "escopoDeTeste" precisa ser texto (use "" quando o tipo não exige)`)

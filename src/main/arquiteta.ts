@@ -85,9 +85,12 @@ import {
   DESCRICAO_PEDIR_TRIAGEM,
   DESCRICAO_REGISTRAR_ACHADO,
   DESCRICAO_REGISTRAR_PENDENCIAS,
-  DESCRICAO_RESPONDER_TRIAGEM
+  DESCRICAO_RESPONDER_TRIAGEM,
+  TETOS_DOS_AGENTES
 } from './agentes/descricoes'
 import {
+  blocoDePadroesEVerificacaoParaODev,
+  blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
   comandoDeFumaca,
   contarPacoteComoObservacao,
@@ -95,13 +98,18 @@ import {
   ESQUEMA_JULGAR_FASE,
   ESQUEMA_PEDIR_TRIAGEM,
   ESQUEMA_REGISTRAR_ACHADO,
+  fecharVerificacao,
+  gravarBaseDaVerificacao,
   gravarPacoteDaFase,
   julgarFase,
   pedirTriagem,
+  problemaDosPadroes,
   registrarAchado,
+  rodarVerificacoes,
   statusParaODev,
   type ContextoDeAgentes,
-  type GanchosDoJulgamento
+  type GanchosDoJulgamento,
+  type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
 import { chamarApi, ESQUEMA_CHAMAR_API, ESQUEMA_ENTREGAR_VEREDITO_QA, entregarVereditoQa, hostsDeProvaDoProjeto, mascararSegredosConhecidos, segredosDoProjeto } from './agentes/ferramentas-qa'
 import {
@@ -1520,19 +1528,42 @@ function rodarExecutor(
 function executarBruto(
   pasta: string,
   comando: string,
-  timeoutMs: number
-): Promise<{ saida: string; codigo: number }> {
+  timeoutMs: number,
+  /**
+   * G.29 melhorias por agente, bloco 1: só a verificação do projeto (`rodarVerificacoesDoProjeto`) liga isto. No Windows (a máquina
+   * do Jean, onde os testes secos rodam) não existe `/bin/sh` — o `execFile` falhava com ENOENT e o comando "saía 1" sem nunca ter
+   * rodado, o que esconderia justamente a verificação do projeto. Ligado, o comando vai ao `cmd` lá; na VPS (Linux) nada muda. Os
+   * outros chamadores (`observar_projeto`, o teste da fase) seguem exatamente como eram: `scripts/testar-situacionais.mjs` documenta
+   * e depende de `observar()` não rodar no Windows.
+   */
+  portavel = false
+): Promise<{ saida: string; codigo: number; estourou?: boolean }> {
   return new Promise((resolvePromise) => {
+    const [programa, argumentos] = portavel && process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', comando]] : ['/bin/sh', ['-c', comando]]
     execFile(
-      '/bin/sh',
-      ['-c', comando],
+      programa,
+      argumentos,
       { cwd: pasta, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
       (err, stdout, stderr) => {
         const saida = `${stdout}${stderr}`.trim()
         const codigo = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0
-        resolvePromise({ saida: saida || (err ? String(err) : '(sem saída)'), codigo })
+        // `killed` = o `timeout` do execFile matou o processo: a verificação do projeto diz isso, em vez de um "saiu 1" mudo.
+        const estourou = !!err && (err as { killed?: boolean }).killed === true
+        resolvePromise({ saida: saida || (err ? String(err) : '(sem saída)'), codigo, ...(estourou ? { estourou: true } : {}) })
       }
     )
+  })
+}
+
+/**
+ * G.29 melhorias por agente, bloco 1: roda os `comandosDeVerificacao` do projeto (lint, typecheck…) na pasta dada, um a um, com o
+ * teto de `TETOS_DOS_AGENTES.tempoDaVerificacaoMs` por comando. Mesmo mecanismo do teste da fase (`executarBruto`); um comando que
+ * estoura o tempo volta como falha com a linha dizendo isso, não como "saiu 1" mudo.
+ */
+function rodarVerificacoesDoProjeto(pasta: string, comandos: readonly string[]): Promise<ResultadoDeVerificacao[]> {
+  return rodarVerificacoes(comandos, async (comando) => {
+    const r = await executarBruto(pasta, comando, TETOS_DOS_AGENTES.tempoDaVerificacaoMs, true)
+    return r.estourou ? { ...r, saida: `${r.saida}\n(o comando excedeu ${TETOS_DOS_AGENTES.tempoDaVerificacaoMs / 1000} s e foi interrompido)` } : r
   })
 }
 
@@ -6225,7 +6256,11 @@ export function criarFerramentasArquiteta(
                 comoProvar: z
                   .string()
                   .optional()
-                  .describe('G.29 — como a QA prova o que esta fase entrega, em passos que não dependem de ler o código ("abrir /sobre e ver a versão"; "GET /api/versao devolve 200 com o campo web"). Escreva quando a fase deixa observável um critério de tela ou API. Vai para o plano.json e para a fase.')
+                  .describe('G.29 — como a QA prova o que esta fase entrega, em passos que não dependem de ler o código ("abrir /sobre e ver a versão"; "GET /api/versao devolve 200 com o campo web"). Escreva quando a fase deixa observável um critério de tela ou API. Vai para o plano.json e para a fase.'),
+                padroes: z
+                  .array(z.string())
+                  .optional()
+                  .describe(`G.29 melhorias por agente, bloco 1 — as convenções do projeto que ESTA fase segue, cada uma com a fonte: "CLAUDE.md: todo comando novo entra na linha de uso de bin/tarefa.js", "docs/.IA/decisoes/0003-camadas.md: domínio sem I/O", "como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs". Até ${TETOS_DOS_AGENTES.padroesPorFase} itens de ${TETOS_DOS_AGENTES.padrao} caracteres. OBRIGATÓRIO (não vazio) em fase de atividade de desenvolvimento quando o repositório da fase tem CLAUDE.md ou uma .IA com conteúdo, salvo fase de ambiente ou de documentação; "nenhum: <porquê>" é aceito e fica registrado. É o que o dev lê ("confira antes de dizer pronto") e o techlead cobra (julgar_fase, padroes_conferidos). Vai para o PLAN.md e para o plano.json.`)
               })
             )
             .min(1),
@@ -6275,6 +6310,12 @@ export function criarFerramentasArquiteta(
           if (branch !== undefined) {
             const invalido = validarNomeDeBranch(branch)
             if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
+          }
+          // G.29 melhorias por agente, bloco 1: os tetos dos `padroes` de cada fase (6 itens de 200 caracteres), com a recusa
+          // reparadora; a obrigatoriedade do campo (repositório com CLAUDE.md/.IA) é do serviço, que conhece a pasta da fase.
+          for (const [i, f] of fases.entries()) {
+            const dosPadroes = problemaDosPadroes(validarTetos, f.padroes, `fases[${i}]`)
+            if (dosPadroes) return erro(dosPadroes)
           }
           // G.29 (regras §3 e §5): o que o plano não pode conter, dito ANTES de gravar — com o motivo e o caminho certo.
           const proibidas = problemasDoPlano(fases)
@@ -6341,7 +6382,11 @@ export function criarFerramentasArquiteta(
                 comoProvar: z
                   .string()
                   .optional()
-                  .describe('G.29 — como a QA prova o que esta fase entrega (passos que não dependem de ler o código). Vai para o plano.json e para a fase; escreva quando a fase deixa observável um critério de tela ou API.')
+                  .describe('G.29 — como a QA prova o que esta fase entrega (passos que não dependem de ler o código). Vai para o plano.json e para a fase; escreva quando a fase deixa observável um critério de tela ou API.'),
+                padroes: z
+                  .array(z.string())
+                  .optional()
+                  .describe(`G.29 melhorias por agente, bloco 1 — as convenções do projeto que ESTA fase segue, cada uma com a fonte ("CLAUDE.md: todo comando novo entra na linha de uso", "como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs"), até ${TETOS_DOS_AGENTES.padroesPorFase} itens de ${TETOS_DOS_AGENTES.padrao} caracteres. Obrigatório (não vazio) em fase de código de atividade de desenvolvimento quando o repositório da fase tem CLAUDE.md ou uma .IA com conteúdo, salvo documentação, so_comentario e ambiente; "nenhum: <porquê>" é aceito e fica registrado. O dev lê, o techlead cobra.`)
               })
             )
             .min(1),
@@ -6395,6 +6440,8 @@ export function criarFerramentasArquiteta(
           // checagem, e a mensagem cita a posição para a arquiteta saber
           // qual das fases errou.
           for (const [i, fase] of fases.entries()) {
+            const dosPadroes = problemaDosPadroes(validarTetos, fase.padroes, `fases[${i}]`)
+            if (dosPadroes) return erro(dosPadroes)
             const problemaFase = validarTetos(
               { instrucao: fase.instrucao, teste: fase.teste },
               {
@@ -7046,7 +7093,14 @@ export function criarFerramentasArquiteta(
           // VPS, e a fase voltou "falhou" sem rodar teste. Só a instrução enviada ao executor ganha a linha: a gravada na
           // fase (`marcarFaseEmCurso`) continua a que a Arquiteta escreveu. Sem comando no ambientes.json, nada a dizer.
           const linhaDoComando = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades, pastaDaFase), check.fase.teste)
-          const pedidoBase = linhaDoComando ? `${instrucaoFinal.trimEnd()}\n\n${linhaDoComando}` : instrucaoFinal
+          const pedidoComComando = linhaDoComando ? `${instrucaoFinal.trimEnd()}\n\n${linhaDoComando}` : instrucaoFinal
+          // G.29 melhorias por agente, bloco 1 (docs/G29-MELHORIAS-POR-AGENTE.md §4 itens 1 e 2): o dev recebe os `padroes` da fase
+          // ("confira antes de dizer pronto") e, se o projeto declara `comandosDeVerificacao`, quais são — o harness os roda antes e
+          // depois dele (abaixo). Fase só-leitura e fase de documentação não rodam a verificação do código. Sem padrões de fato e
+          // sem verificação, o pedido sai byte a byte como antes. Vale nos dois caminhos (Arquiteta única e techlead).
+          const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || check.fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
+          const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(check.fase.padroes, comandosDeVerificacao)
+          const pedidoBase = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
           // G.29 (PLANO-G29 §4.3, o pacote do dev): quando quem conduz é o techlead, o dev recebe do harness, além da instrução, o
           // status da atividade em JSON (o que já passou, o que esta fase atende, o que NÃO tocar) e o smoke que o harness rodou
           // antes — o dev entra com contexto fresco, sem o histórico, e ainda assim sabe onde está no plano. A Arquiteta que conduz
@@ -7064,6 +7118,12 @@ export function criarFerramentasArquiteta(
             }
             if (status) pedidoDoExecutor = `${pedidoBase.trimEnd()}${blocoDoPacoteDoDev(status, smoke)}`
           }
+          // G.29 melhorias por agente, bloco 1: a LINHA DE BASE da verificação do projeto, medida ANTES de o dev tocar em qualquer
+          // arquivo — é contra ela que o "depois" diz se uma falha é desta fase ou já existia. Sem `comandosDeVerificacao`, nada roda.
+          const pastaDosArquivosDaFase = join(check.atividade.pasta, 'fases')
+          const baseDaVerificacao = comandosDeVerificacao.length
+            ? gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, check.fase.tentativa, await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao))
+            : null
           try {
             const r = await rodarExecutor(
               opts,
@@ -7120,6 +7180,19 @@ export function criarFerramentasArquiteta(
                 '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
             }
 
+            // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, comparada com a base. O bloco volta ao techlead (ou à
+            // Arquiteta que conduz tudo) e a fase guarda `verificacao`: `julgar_fase` recusa `passou: true` com falha NOVA.
+            let blocoVerificacao = ''
+            if (baseDaVerificacao) {
+              const depois = await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao)
+              const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao, depois)
+              atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
+              opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados })
+              blocoVerificacao = comparada.bloco
+            }
+            // ...e, para o techlead, os padrões que o `julgar_fase` vai pedir que ele declare conferidos.
+            if (doTechlead) blocoVerificacao += blocoDePadroesParaOTechlead(numero, check.fase.padroes)
+
             // G.29: o PACOTE da fase para o techlead — `git diff --stat`, o snapshot `fases/fase-N.diff` e o resumo do dev em
             // `fases/fase-N.resumo.md`. É isso que `julgar_fase` julga, e por isso conta como a observação da tentativa
             // (`contarPacoteComoObservacao`: só no papel do techlead, para o modo antigo seguir exigindo `observar_projeto`).
@@ -7154,7 +7227,7 @@ export function criarFerramentasArquiteta(
             // `ja_existia` sem gastar um executor cada, para quando o
             // relato desta fase disser isso.
             return texto(
-              `${avisoBarrado}${r.resultado}${blocoTeste}${blocoPacote}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
+              `${avisoBarrado}${r.resultado}${blocoTeste}${blocoVerificacao}${blocoPacote}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
                 'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
             )
           } catch (err) {
@@ -7281,9 +7354,27 @@ export function criarFerramentasArquiteta(
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
           const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo, faseExigeRodarTeste(p.fase)))
+          // G.29 melhorias por agente, bloco 1: a fase paralela também leva os padrões no pedido, e a verificação do projeto roda na
+          // WORKTREE dela (a base antes do dev, o "depois" antes do commit mecânico). A worktree é um checkout limpo: sem
+          // `node_modules` ou `vendor`, um lint falha igual antes e depois ("já falhava") — vale mais na fase serial.
+          const verificacaoDasParalelas = comandosDeTesteDaAtividade(opts, atividades, undefined, 'comandosDeVerificacao')
+          const comandosDaParalela = (f: Fase): readonly string[] => (f.documentacao ? [] : verificacaoDasParalelas)
+          const basesDasParalelas = new Map<number, ResultadoDeVerificacao[]>()
+          if (verificacaoDasParalelas.length && atividadeAtiva) {
+            await Promise.all(
+              preparadas
+                .filter((p) => comandosDaParalela(p.fase).length)
+                .map(async (p) => {
+                  const medida = await rodarVerificacoesDoProjeto(p.pasta, comandosDaParalela(p.fase))
+                  basesDasParalelas.set(p.fase.numero, gravarBaseDaVerificacao(join(atividadeAtiva.pasta, 'fases'), p.fase.numero, p.fase.tentativa, medida))
+                })
+            )
+          }
           const pedidoDaFaseParalela = (f: Fase): string => {
             const linha = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades), f.teste)
-            return linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
+            const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
+            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f))
+            return extra ? `${base.trimEnd()}${extra}` : base
           }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) =>
@@ -7320,6 +7411,16 @@ export function criarFerramentasArquiteta(
             }
             atividades.somarCusto(saida.value.custoUsd)
             atividades.gravarSessionIdDaFase(fase.numero, saida.value.sessionId, resolvidos[i].modelo, resolvidos[i].motivo)
+            // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, ainda na worktree (antes do commit e do merge).
+            let blocoVerificacaoParalela = ''
+            const baseDaParalela = basesDasParalelas.get(fase.numero)
+            if (baseDaParalela && atividadeAtiva) {
+              const depois = await rodarVerificacoesDoProjeto(pasta, comandosDaParalela(fase))
+              const comparada = fecharVerificacao(join(atividadeAtiva.pasta, 'fases'), fase.numero, baseDaParalela, depois)
+              atividades.gravarVerificacaoDaFase(fase.numero, comparada.verificacao)
+              opts.emitir({ event: 'verificacao-da-fase', numero: fase.numero, resultados: comparada.resultados })
+              blocoVerificacaoParalela = comparada.bloco
+            }
             git(pasta, ['add', '-A'])
             // Commit vazio = a fase nao mudou NADA. Sem dizer isso, o merge
             // seguinte funde o nada com sucesso e o relatorio fica idêntico ao
@@ -7373,7 +7474,7 @@ ${saida.value.resultado}`
                 pacotesGravados++
               }
             }
-            relato.push(`**Fase ${fase.numero}** — fundida.\n\n${saida.value.resultado}${pacoteParalelo}${resolvidos[i].aviso}`)
+            relato.push(`**Fase ${fase.numero}** — fundida.\n\n${saida.value.resultado}${blocoVerificacaoParalela}${pacoteParalelo}${doTechlead ? blocoDePadroesParaOTechlead(fase.numero, fase.padroes) : ''}${resolvidos[i].aviso}`)
           }
           // Uma vez por conjunto: `registrarObservacao` credita TODAS as fases em curso (é a decisão do paralelo, ver o método).
           if (pacotesGravados) contarPacoteComoObservacao(agentes)

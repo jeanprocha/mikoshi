@@ -1812,7 +1812,8 @@ try {
         ok('com comando no ambientes.json do repositório: o brief termina com a linha do comando', !!daApi?.pedido.includes(`teste seco: na api\n\n${MARCA}\`node conferir.mjs\``), daApi?.pedido)
         await L.chamar('executar_fase', { numero: 2, modelo: 'claude-haiku-5' })
         const doWeb = L.execucoes().at(-1)
-        ok('sem comando no ambientes.json do repositório: o brief é só a instrução, como era', doWeb?.pedido === 'teste seco: no web', doWeb?.pedido)
+        // G.29 bloco 1: o repositório web declara comandosDeVerificacao, então o brief ganha a linha da verificação do projeto; o que não pode é o comando de teste.
+        ok('sem comando de teste no ambientes.json do repositório: o brief é a instrução (mais a linha da verificação do projeto)', !!doWeb?.pedido?.startsWith('teste seco: no web') && !doWeb.pedido.includes('Comando de teste desta máquina'), doWeb?.pedido)
         ok('a instrução gravada na fase não leva a linha (ela é do brief, não do plano)', !JSON.stringify(L.atividade().fases).includes('Comando de teste desta máquina'))
       } finally {
         L.limpar()

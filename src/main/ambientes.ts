@@ -56,7 +56,9 @@ export type Ambiente = {
    * escreveu "types:check / lint / excecoes:contar / conferir:telas fora do escopo aprovado": o escopo de teste do plano
    * só nomeia testes, e a verificação declarada aqui ficava sem dono. Mesma regra de `comandosDeTeste` (igualdade do texto
    * normalizado, ou argumentos simples no fim quando termina num corredor comum, sem cauda de shell). Opcional: ausente é
-   * "nenhuma verificação declarada", e nada muda.
+   * "nenhuma verificação declarada", e nada muda. Desde o G.29 (bloco 1, 27/10) o harness também os roda ANTES e DEPOIS de
+   * cada fase do techlead, como linha de base e cobrança em `julgar_fase`: declare só o que é barato e não reescreve
+   * arquivos (nada de `eslint --fix`).
    */
   comandosDeVerificacao?: string[]
   /**

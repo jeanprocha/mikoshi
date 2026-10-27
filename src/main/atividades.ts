@@ -8,8 +8,8 @@ import {
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
-import { conferirRepositorioDaFase, RAIZ_DO_PROJETO, type RepositorioDoProjeto } from './repositorios'
-import { pastaIA } from './pastaIA'
+import { conferirRepositorioDaFase, RAIZ_DO_PROJETO, repositorioPorNome, type RepositorioDoProjeto } from './repositorios'
+import { PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { extrairCriterios } from './criterios'
 import { textoDoContrato, type ContratoDaSpec, type ProcuraDeConsumidores } from './consumidores'
 import type { Boletim, ResumoAtividade } from '../shared/types'
@@ -54,6 +54,19 @@ export type EstadoFase = 'pendente' | 'em-curso' | 'ok'
  * mesma função, desde 25/10, quando as duas cópias já tinham divergido.).
  */
 export type Criterio = { id: string; texto: string }
+
+/**
+ * G.29 melhorias por agente, bloco 1 — o que o harness mediu com os `comandosDeVerificacao` do projeto (lint, typecheck, format…)
+ * antes e depois do dev de uma fase. `nova_falha`: algum comando que PASSAVA antes da fase falha depois dela — é o que
+ * `julgar_fase` não deixa fechar como ok. `novas` e `antigas` são as duas listas (falha da fase × falha que o projeto já tinha).
+ */
+export type VerificacaoDaFase = {
+  nova_falha: boolean
+  /** Uma linha: "`npm run lint` → 0 (antes 0) · `tsc` → 1 (antes 0, NOVO)". */
+  resumo: string
+  novas?: { comando: string; codigo: number }[]
+  antigas?: { comando: string; codigo: number }[]
+}
 
 export type Fase = {
   /**
@@ -272,6 +285,19 @@ export type Fase = {
    */
   comoProvar?: string
   /**
+   * G.29 melhorias por agente, bloco 1 (docs/G29-MELHORIAS-POR-AGENTE.md §2 item 2): as convenções do projeto que esta fase
+   * segue, cada uma com a fonte ("CLAUDE.md: …", "docs/.IA/decisoes/0003-camadas.md: …", "como bin/tarefa.js faz com o comando
+   * prazo: …"), ou `nenhum: <porquê>`. O dev lê no pedido ("confira antes de dizer pronto") e o techlead cobra em `julgar_fase`
+   * (`padroes_conferidos`). Obrigatório em fase de desenvolvimento quando o repositório da fase tem convenções escritas (ver
+   * `temConvencoesEscritas`); fase gravada antes disto não o tem e continua válida.
+   */
+  padroes?: string[]
+  /**
+   * G.29 melhorias por agente, bloco 1: a verificação mecânica do projeto desta TENTATIVA (zerada em `marcarFaseEmCurso`,
+   * gravada por `executar_fase` depois do dev). Ausente = o projeto não declara `comandosDeVerificacao`, ou a fase não rodou.
+   */
+  verificacao?: VerificacaoDaFase
+  /**
    * Decisão do Jean (2026-10-26, item 5 da reavaliação): cada vez que `reabrir_fase` voltou esta fase de `ok` para
    * pendente, com o motivo que a Arquiteta deu. Caso real: um achado novo mostrou que uma fase fechada estava errada, e
    * como `marcar_fase` não desfaz um `ok`, a Arquiteta abria uma fase NOVA para corrigir a concluída — o plano crescia e
@@ -386,6 +412,29 @@ export function normalizarAtende(v: string[] | string | undefined): string[] | u
   if (v === undefined) return undefined
   const itens = (Array.isArray(v) ? v : v.split(/[,;]/)).map((x) => x.trim()).filter((x) => x && !/^(?:nada|nenhum|nenhuma|-|—|n\/a)$/i.test(x))
   return itens
+}
+
+/**
+ * G.29 melhorias por agente, bloco 1: o repositório tem convenções ESCRITAS que uma fase possa seguir ou esquecer? É o `CLAUDE.md`
+ * (ou `AGENTS.md`) da pasta, ou uma `.IA` com algo além das partes locais desta máquina (`environment/`, `state/`, `rascunho/`:
+ * ficha de ambiente e rascunho não são convenção). Só aí `padroes` passa a ser obrigatório — num projeto sem nada escrito, exigir o
+ * campo seria pedir à Arquiteta que invente convenção.
+ */
+export function temConvencoesEscritas(pasta: string): boolean {
+  if (existsSync(join(pasta, 'CLAUDE.md')) || existsSync(join(pasta, 'AGENTS.md'))) return true
+  const ia = pastaIA(pasta)
+  if (!existsSync(ia)) return false
+  try {
+    return readdirSync(ia).some((nome) => !(PARTES_LOCAIS_DA_IA as readonly string[]).includes(nome))
+  } catch {
+    return false
+  }
+}
+
+/** `padroes` como a Arquiteta escreve: aparado, sem item vazio nem repetido. `undefined` quando não sobra nada. */
+function normalizarPadroes(v: string[] | undefined): string[] | undefined {
+  const itens = [...new Set((v ?? []).map((p) => (typeof p === 'string' ? p.trim() : '')).filter(Boolean))]
+  return itens.length ? itens : undefined
 }
 
 /** O mesmo arquivo, apesar de um caminho vir da raiz do projeto e o outro do repositório (`api/x.ts` e `x.ts`). */
@@ -2149,7 +2198,7 @@ export class AtividadeService {
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
   definirFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string; padroes?: string[] }>,
     testeFinal: string,
     criteriosAceite: string,
     /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios, ou quando o tipo da atividade pede um ok só (`gateUnico`). */
@@ -2310,6 +2359,12 @@ export class AtividadeService {
       if (!c.ok) return { ok: false, mensagem: c.erro }
     }
 
+    // G.29 melhorias por agente, bloco 1: o plano diz as convenções de cada fase de código (ou diz que não há).
+    for (const [i, f] of fases.entries()) {
+      const falta = this.padroesFaltando(a, f, i + 1)
+      if (falta) return { ok: false, mensagem: falta }
+    }
+
     a.fases = fases.map((f, i) => ({
       numero: i + 1,
       nome: f.nome,
@@ -2322,6 +2377,7 @@ export class AtividadeService {
       ...(f.documentacao ? { documentacao: true } : {}),
       ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
       ...(f.comoProvar?.trim() ? { comoProvar: f.comoProvar.trim() } : {}),
+      ...(normalizarPadroes(f.padroes) ? { padroes: normalizarPadroes(f.padroes) } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.estado = 'aguardando-ok'
@@ -2485,10 +2541,12 @@ export class AtividadeService {
     const temCriterios = (a.criterios ?? []).length > 0
     const linhaAtende = (f: Fase): string =>
       temCriterios ? `\n   - atende: ${f.atende?.length ? f.atende.join(', ') : 'nada'}` : ''
+    // G.29 melhorias por agente, bloco 1: o Jean que aprova o plano lê também as convenções que cada fase promete seguir.
+    const linhaDosPadroes = (f: Fase): string => (f.padroes?.length ? `\n   - padrões: ${f.padroes.join(' · ')}` : '')
     return a.fases
       .map(
         (f) =>
-          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}${f.comoProvar ? `\n   - como provar (QA): ${f.comoProvar.trim()}` : ''}`
+          `${f.numero}. [${marca(f)}] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${linhaAtende(f)}${linhaDosPadroes(f)}${f.comoProvar ? `\n   - como provar (QA): ${f.comoProvar.trim()}` : ''}`
       )
       .join('\n')
   }
@@ -2504,6 +2562,40 @@ export class AtividadeService {
     return a.fases
       .map((f) => `${f.numero}. [${marca(f)}] ${f.nome}${f.repositorio ? ` · \`${f.repositorio}\`` : ''}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente' : ''}`)
       .join('\n')
+  }
+
+  /**
+   * G.29 melhorias por agente, bloco 1 (docs/G29-MELHORIAS-POR-AGENTE.md §2 item 2): a recusa de fase de CÓDIGO sem `padroes`.
+   * Vale para atividade de desenvolvimento quando a pasta da fase tem convenções escritas (`temConvencoesEscritas`); fase de
+   * ambiente, de documentação e `so_comentario` não seguem convenção de código e ficam de fora, como a fase de correção que a QA
+   * abre (`origem: 'qa'`: nasce do veredito, sem a Arquiteta escrever o plano dela). `nenhum: <porquê>` é aceito e fica registrado.
+   * `numero` é o que a fase terá no plano — a Arquiteta cita pelo número.
+   */
+  private padroesFaltando(
+    a: Atividade,
+    f: { nome: string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: string; padroes?: string[] },
+    numero: number
+  ): string | null {
+    if (a.tipo !== 'desenvolvimento') return null
+    if (f.tipo === 'ambiente' || f.documentacao === true || f.so_comentario === true || f.origem === 'qa') return null
+    if (normalizarPadroes(f.padroes)) return null
+    const pasta = repositorioPorNome(this.opts.projeto, f.repositorio)?.pasta ?? this.opts.projeto.pasta
+    if (!temConvencoesEscritas(pasta)) return null
+    return `fase ${numero} sem padroes: diga as convenções do projeto que ela segue (CLAUDE.md, docs/.IA, ou 'como <arquivo> faz com <coisa>'), ou 'nenhum: <porquê>' (fase "${f.nome}"; o repositório dela tem convenções escritas, e é isto que o dev lê e o techlead cobra).`
+  }
+
+  /**
+   * G.29 melhorias por agente, bloco 1: guarda o que a verificação mecânica do projeto mediu nesta tentativa da fase
+   * (`executar_fase`, depois do dev). `null` apaga. É `julgar_fase` quem lê `nova_falha` para recusar `passou: true`.
+   */
+  gravarVerificacaoDaFase(numero: number, verificacao: VerificacaoDaFase | null): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return
+    if (verificacao) fase.verificacao = verificacao
+    else delete fase.verificacao
+    this.salvar(a)
   }
 
   /** Uma fase que já rodou (passou, está rodando, ou falhou e deixou evidência) — o que não pode ser mexido. */
@@ -2571,7 +2663,7 @@ export class AtividadeService {
    * achado do review sem como ser corrigido.
    */
   acrescentarFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: 'plano' | 'qa' | 'review' | 'triagem'; comoProvar?: string }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: 'plano' | 'qa' | 'review' | 'triagem'; comoProvar?: string; padroes?: string[] }>,
     motivo: string,
     depoisDa?: number
   ): { ok: boolean; mensagem: string } {
@@ -2662,6 +2754,13 @@ export class AtividadeService {
       }
     }
 
+    // G.29 melhorias por agente, bloco 1: mesma regra de `definirFases` — fase de código com convenções escritas no repositório
+    // diz os `padroes` (ou `nenhum: <porquê>`). O número citado é o que a fase terá (as novas saem de `primeiroNovo`, na ordem).
+    for (const [i, f] of fases.entries()) {
+      const falta = this.padroesFaltando(a, f, primeiroNovo + i)
+      if (falta) return { ok: false, mensagem: falta }
+    }
+
     // G.28 §3 E5 — mesma trava de `definirFases`: crítério inexistente
     // recusa, fase sem `atende` recusa quando a atividade TEM critérios,
     // crítério sem fase nenhuma só avisa (depois, no retorno).
@@ -2727,6 +2826,7 @@ export class AtividadeService {
       // fluxo antigo continua sem o campo, e "ausente" segue sendo "fase original".
       ...(f.origem ? { origem: f.origem } : {}),
       ...(f.comoProvar?.trim() ? { comoProvar: f.comoProvar.trim() } : {}),
+      ...(normalizarPadroes(f.padroes) ? { padroes: normalizarPadroes(f.padroes) } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
@@ -2744,7 +2844,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}`
+          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${f.padroes?.length ? `\n   - padrões: ${f.padroes.join(' · ')}` : ''}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois
@@ -3259,6 +3359,9 @@ export class AtividadeService {
     const instrucaoAprovada = fase.instrucao
     fase.estado = 'em-curso'
     fase.instrucao = instrucao
+    // G.29 melhorias por agente, bloco 1: a verificação mecânica é DA TENTATIVA — a da anterior já foi julgada, e deixá-la aqui
+    // faria `julgar_fase` recusar (ou aceitar) a tentativa nova com a medida velha. `executar_fase` grava a nova depois do dev.
+    delete fase.verificacao
     // Zerado A CADA TENTATIVA — ver `Fase.observacoesNaTentativa`. A evidência
     // da tentativa que falhou já foi julgada; aproveitá-la para aprovar a
     // seguinte é o "julgou sem olhar" que a trava existe para impedir.

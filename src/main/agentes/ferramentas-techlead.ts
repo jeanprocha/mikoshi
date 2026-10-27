@@ -14,8 +14,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
-import type { Atividade, AtividadeService, Fase } from '../atividades'
-import { abrirTriagem, acrescentarAchado, lerTriagem, NIVEIS_DE_ACHADO, triagemAberta } from './estado'
+import type { Atividade, AtividadeService, Fase, VerificacaoDaFase } from '../atividades'
+import { abrirTriagem, acrescentarAchado, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 
@@ -82,6 +82,12 @@ export const ESQUEMA_JULGAR_FASE = {
     .optional()
     .describe(
       'true só com evidência de COMANDO de que o trabalho desta fase já estava feito antes dela; o boletim a conta à parte.'
+    ),
+  padroes_conferidos: z
+    .boolean()
+    .optional()
+    .describe(
+      'G.29 melhorias por agente, bloco 1 — obrigatório (true) em passou: true quando a fase tem `padroes` (as convenções do projeto que ela segue; o pacote de executar_fase as lista): você conferiu o diff contra CADA um e ele cumpre. Se algum não é cumprido, reprove (passou: false) dizendo qual.'
     )
 }
 
@@ -101,10 +107,11 @@ export function julgarFase(
     veredito: string
     achados?: { nivel: (typeof NIVEIS_DE_ACHADO)[number]; oQue: string; onde?: string }[]
     ja_existia?: boolean
+    padroes_conferidos?: boolean
   },
   ganchos: GanchosDoJulgamento = {}
 ): Resposta {
-  const { numero, passou, achados = [], ja_existia } = args
+  const { numero, passou, achados = [], ja_existia, padroes_conferidos } = args
   let veredito = typeof args.veredito === 'string' ? args.veredito : ''
   // Veredito maior que a linha não é recusado de vez: o excesso é a saída crua, que já mora em `fases/` e em `provas/`.
   const problema = ctx.validarTetos(
@@ -152,6 +159,30 @@ export function julgarFase(
     )
   }
 
+  // G.29 melhorias por agente, bloco 1: as duas cobranças MECÂNICAS de `passou: true` — a verificação do projeto que passava e
+  // passou a falhar (medida pelo harness, sem modelo) e os `padroes` do plano (o techlead declara que conferiu o diff contra
+  // cada um). Reprovar (`passou: false`) continua livre: é o caminho de "mande o dev corrigir". Fechamento pela triagem não passa
+  // por aqui — a evidência dele é a decisão da Arquiteta, não uma tentativa do dev.
+  let avisoDaVerificacao = ''
+  if (passou && fase.estado === 'em-curso' && !fechaPelaTriagem) {
+    const v = fase.verificacao
+    if (v?.nova_falha) {
+      const novas = v.novas?.length ? v.novas.map((n) => `\`${n.comando}\` → ${n.codigo}`).join(', ') : v.resumo
+      return recusa(
+        `a verificação do projeto que passava antes da fase ${numero} falha agora: ${novas}; mande o dev corrigir (julgue passou: false — abre a tentativa seguinte — e rode executar_fase de novo com o complemento na instrução, ex.: "o lint falha em X: corrija") ou marque falhou. ` +
+          `As últimas linhas da falha vêm no bloco "Verificação do projeto" do pacote, e o JSON está em fases/verificacao-fase-${numero}.depois.json.`
+      )
+    }
+    if (v?.antigas?.length)
+      avisoDaVerificacao = `Verificação do projeto: ${v.antigas.map((n) => `\`${n.comando}\` → ${n.codigo}`).join(', ')} já falhava antes da fase — não é desta fase, e não bloqueou o fechamento.`
+    const aConferir = padroesDeFato(fase.padroes)
+    if (aConferir.length && !ja_existia && padroes_conferidos !== true) {
+      return recusa(
+        `a fase ${numero} ("${fase.nome}") tem padrões do projeto a cumprir e você não declarou padroes_conferidos: true. Confira o diff (fases/fase-${numero}.diff) contra CADA um e chame julgar_fase de novo com "padroes_conferidos": true; se o diff contraria algum, reprove (passou: false) dizendo qual. Os padrões:\n${aConferir.map((p) => `- ${p}`).join('\n')}`
+      )
+    }
+  }
+
   let arquivosDeComentario: string[] | undefined
   if (passou && ganchos.antesDoOk && fase.estado === 'em-curso' && !fechaPelaTriagem) {
     const conf = ganchos.antesDoOk(numero)
@@ -192,6 +223,7 @@ export function julgarFase(
   if (passou) {
     const depois = ganchos.depoisDoOk?.(numero, arquivosDeComentario) ?? ''
     if (depois) partes.push(depois.trim())
+    if (avisoDaVerificacao) partes.push(avisoDaVerificacao)
     const agora = ctx.atividades.obterAtiva()
     if (agora?.fases.every((f) => f.estado === 'ok')) {
       partes.push(
@@ -561,6 +593,180 @@ export function statusParaODev(
         arquivos: arquivosCitados(f.instrucao).filter((c) => !meus.has(c))
       }))
       .filter((x) => x.arquivos.length > 0)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// G.29 melhorias por agente, bloco 1 — os `padroes` da fase e a verificação mecânica do projeto
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * A recusa reparadora dos `padroes` de UMA fase (`prefixo` = "fases[2]", como as outras recusas por fase): no máximo
+ * `TETOS_DOS_AGENTES.padroesPorFase` itens, cada um com no máximo `TETOS_DOS_AGENTES.padrao` caracteres (mais a folga de 10% de
+ * `validarTetos`, que avisa e passa). Vazio e ausente passam — quem exige o campo é o serviço (`padroesFaltando`), que conhece o repositório.
+ */
+export function problemaDosPadroes(
+  validarTetos: ContextoDeAgentes['validarTetos'],
+  padroes: readonly string[] | undefined,
+  prefixo: string
+): string | null {
+  if (!padroes) return null
+  if (padroes.length > TETOS_DOS_AGENTES.padroesPorFase) {
+    return `${prefixo}.padroes tem ${padroes.length} itens — o teto é ${TETOS_DOS_AGENTES.padroesPorFase}. Fique só com as convenções que ESTA fase corre o risco de esquecer (o dev já lê o CLAUDE.md e a .IA sozinho): junte as que são da mesma regra e tire as que o dev segue sem ser lembrado.`
+  }
+  for (const [j, p] of padroes.entries()) {
+    // Item em branco não é recusado aqui: o serviço o descarta e, se não sobrar nenhum, recusa com "sem padroes" (a saída certa).
+    if (!p.trim()) continue
+    const problema = validarTetos(
+      { [`padroes[${j}]`]: p },
+      {
+        [`padroes[${j}]`]: [
+          3,
+          TETOS_DOS_AGENTES.padrao,
+          'diga a convenção e a fonte — ex.: "CLAUDE.md: todo comando novo entra na linha de uso", ou "nenhum: <porquê>".',
+          'uma convenção por item, com a fonte, em até 200 caracteres — "docs/.IA/decisoes/0003-camadas.md: domínio sem I/O"; o texto da regra fica no arquivo, não aqui.'
+        ]
+      }
+    )
+    if (problema) return `${prefixo}.${problema}`
+  }
+  return null
+}
+
+/** O que a verificação do projeto mediu num comando: o código de saída e as últimas linhas (para o techlead ver o que falhou). */
+export type ResultadoDeVerificacao = { comando: string; codigo: number; linhas: string[]; tentativa?: number }
+
+/** O bloco que vai no PEDIDO do dev: os padrões da fase (os `nenhum: …` ficam de fora) e a verificação que o harness repetirá depois dele. Vazio sem nenhum dos dois. */
+export function blocoDePadroesEVerificacaoParaODev(
+  padroes: readonly string[] | undefined,
+  comandosDeVerificacao: readonly string[]
+): string {
+  const partes: string[] = []
+  const reais = padroesDeFato(padroes)
+  if (reais.length)
+    partes.push(
+      `Padrões do projeto que esta fase segue (confira antes de dizer pronto):\n${reais.map((p) => `- ${p}`).join('\n')}`
+    )
+  if (comandosDeVerificacao.length)
+    partes.push(
+      `Verificação do projeto (rode antes de dizer pronto; o harness a repete depois de você, e uma verificação que passava e passa a falhar não deixa a fase fechar): ${comandosDeVerificacao.map((c) => `\`${c}\``).join(' · ')}`
+    )
+  return partes.length ? `\n\n${partes.join('\n\n')}` : ''
+}
+
+/** O bloco do pacote do TECHLEAD com os padrões que ele precisa declarar conferidos (`julgar_fase.padroes_conferidos`). Vazio sem padrão de fato. */
+export function blocoDePadroesParaOTechlead(numero: number, padroes: readonly string[] | undefined): string {
+  const reais = padroesDeFato(padroes)
+  if (!reais.length) return ''
+  return `\n\n**Padrões desta fase** (o plano os prometeu; confira \`fases/fase-${numero}.diff\` contra CADA um e declare \`padroes_conferidos: true\` em julgar_fase — se algum não é cumprido, reprove dizendo qual):\n${reais.map((p) => `- ${p}`).join('\n')}`
+}
+
+const caminhoDaVerificacao = (pastaFases: string, numero: number, quando: 'antes' | 'depois'): string =>
+  join(pastaFases, `verificacao-fase-${numero}.${quando}.json`)
+
+/**
+ * Roda os comandos de verificação UM A UM (lint e typecheck brigam por CPU e por cache) e guarda as últimas linhas de cada.
+ * `rodar` é o `executarBruto` de `arquiteta.ts` com o teto de tempo — este módulo não sabe executar, só ordenar e medir.
+ */
+export async function rodarVerificacoes(
+  comandos: readonly string[],
+  rodar: (comando: string) => Promise<{ saida: string; codigo: number }>
+): Promise<ResultadoDeVerificacao[]> {
+  const saida: ResultadoDeVerificacao[] = []
+  for (const comando of comandos) {
+    const r = await rodar(comando)
+    saida.push({
+      comando,
+      codigo: r.codigo,
+      linhas: r.saida.split('\n').slice(-TETOS_DOS_AGENTES.linhasDaVerificacao).map((l) => l.slice(0, 300))
+    })
+  }
+  return saida
+}
+
+/**
+ * Grava a LINHA DE BASE da fase (`fases/verificacao-fase-N.antes.json`) e devolve a que vale. Na primeira tentativa vale a medida de
+ * agora. Numa tentativa seguinte (o techlead reprovou e mandou o dev de novo com um complemento) um comando que PASSAVA na base
+ * anterior e falha agora continua valendo como passava: quem o quebrou foi a tentativa que falhou, e o conserto é desta fase — medir
+ * a base outra vez, com o defeito já dentro, faria "já falhava antes" de uma falha que a própria fase criou.
+ * Nunca lança: arquivo da base anterior ilegível = a medida de agora.
+ */
+export function gravarBaseDaVerificacao(
+  pastaFases: string,
+  numero: number,
+  tentativa: number,
+  agora: ResultadoDeVerificacao[]
+): ResultadoDeVerificacao[] {
+  const caminho = caminhoDaVerificacao(pastaFases, numero, 'antes')
+  let anterior = new Map<string, ResultadoDeVerificacao>()
+  try {
+    if (tentativa > 1 && existsSync(caminho)) {
+      const lido = JSON.parse(readFileSync(caminho, 'utf8')) as { resultados?: ResultadoDeVerificacao[] }
+      anterior = new Map((lido.resultados ?? []).map((r) => [r.comando, r]))
+    }
+  } catch {
+    anterior = new Map()
+  }
+  const vale = agora.map((r) => {
+    const antes = anterior.get(r.comando)
+    return antes && antes.codigo === 0 && r.codigo !== 0 ? antes : { ...r, tentativa }
+  })
+  try {
+    mkdirSync(pastaFases, { recursive: true })
+    writeFileSync(caminho, JSON.stringify({ numero, tentativa, resultados: vale }, null, 2) + '\n', 'utf8')
+  } catch {
+    // a linha de base é evidência: sem gravar, ela vale na memória desta chamada e o julgamento segue
+  }
+  return vale
+}
+
+/**
+ * Depois do dev: compara com a base, grava `fases/verificacao-fase-N.depois.json` e monta o bloco que `executar_fase` devolve e
+ * o `verificacao` que a fase guarda. NOVO = passava antes e falha agora (ou não havia base: sem prova de que já falhava, vale como
+ * da fase); "já falhava" = a base também falhava, e isso é dito mas não bloqueia.
+ */
+export function fecharVerificacao(
+  pastaFases: string,
+  numero: number,
+  base: ResultadoDeVerificacao[],
+  depois: ResultadoDeVerificacao[]
+): {
+  resultados: { comando: string; codigo: number; antes: number | null }[]
+  verificacao: VerificacaoDaFase
+  bloco: string
+} {
+  const daBase = new Map(base.map((r) => [r.comando, r]))
+  const resultados = depois.map((r) => ({ comando: r.comando, codigo: r.codigo, antes: daBase.get(r.comando)?.codigo ?? null }))
+  const nova = (r: { codigo: number; antes: number | null }): boolean => r.codigo !== 0 && (r.antes === null || r.antes === 0)
+  const antiga = (r: { codigo: number; antes: number | null }): boolean => r.codigo !== 0 && r.antes !== null && r.antes !== 0
+  const novas = resultados.filter(nova).map(({ comando, codigo }) => ({ comando, codigo }))
+  const antigas = resultados.filter(antiga).map(({ comando, codigo }) => ({ comando, codigo }))
+  const resumo = resultados
+    .map((r) => `\`${r.comando}\` → ${r.codigo} (antes ${r.antes ?? '?'}${nova(r) ? ', NOVO' : antiga(r) ? ', já falhava' : ''})`)
+    .join(' · ')
+  try {
+    mkdirSync(pastaFases, { recursive: true })
+    writeFileSync(caminhoDaVerificacao(pastaFases, numero, 'depois'), JSON.stringify({ numero, resultados: depois }, null, 2) + '\n', 'utf8')
+  } catch {
+    // idem à base: o bloco abaixo já leva as linhas que importam
+  }
+  const linhasDaFalha = (comandos: { comando: string }[], titulo: string): string =>
+    comandos
+      .map((c) => {
+        const r = depois.find((x) => x.comando === c.comando)
+        return `${titulo} \`${c.comando}\` — últimas linhas:\n\`\`\`\n${(r?.linhas ?? []).join('\n') || '(sem saída)'}\n\`\`\``
+      })
+      .join('\n')
+  const bloco =
+    `\n\n**Verificação do projeto** (o harness rodou antes e depois do dev; JSON em \`fases/verificacao-fase-${numero}.antes.json\` e \`.depois.json\`): ${resumo}` +
+    (novas.length
+      ? `\n${linhasDaFalha(novas, 'Falha NOVA:')}\n⚠ passava antes da fase e falha agora: julgar_fase não aceita passou: true. Mande o dev corrigir (passou: false e executar_fase de novo com um complemento na instrução) ou marque falhou.`
+      : '') +
+    (antigas.length ? `\n(${antigas.map((a) => `\`${a.comando}\``).join(', ')} já falhava antes da fase: não é desta fase e não bloqueia.)` : '')
+  return {
+    resultados,
+    verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}) },
+    bloco
   }
 }
 
