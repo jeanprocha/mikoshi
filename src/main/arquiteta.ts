@@ -3110,6 +3110,16 @@ function ehLinhaDeComentario(texto: string): boolean {
 export type LinhaForaDeComentario = { arquivo: string; linha: string }
 
 /**
+ * Arquivo de documentação, cuja mudança inteira cabe numa fase `so_comentario`: markdown, texto e o que mora em `docs/`
+ * sem ser código. Pura; o caminho vem do cabeçalho do diff.
+ */
+export function ehArquivoDeDocumentacao(arquivo: string): boolean {
+  const caminho = arquivo.replace(/\\/g, '/').toLowerCase()
+  if (/\.(md|markdown|txt|rst|adoc)$/.test(caminho)) return true
+  return /(^|\/)docs\//.test(caminho) && !/\.(js|mjs|cjs|ts|tsx|php|py|json|ya?ml|sh)$/.test(caminho)
+}
+
+/**
  * Cabeçalhos de bloco do `git diff` que mudam o arquivo sem passar por hunk (modo, rename, binário, arquivo criado
  * ou apagado): numa fase de só-comentário, nenhum deles é aceitável — são tratados como "linha" que não é comentário.
  */
@@ -3173,6 +3183,10 @@ export function conferirSoComentario(
     arquivos.add(arquivo)
     const meta = CABECALHO_QUE_MUDA_ARQUIVO.test(linha)
     if (!meta && ehLinhaDeComentario(linha.slice(1))) continue
+    // G.29 (contrato da arquiteta, fechamento): `so_comentario` cobre "comentário OU documentação em arquivos da
+    // atividade". Numa fase assim, prosa de README/markdown não é lógica — recusá-la prendeu a fase 12 da primeira
+    // atividade real com agentes (27/10 20:32): a triagem decidiu, e a guarda seguiu recusando.
+    if (!meta && ehArquivoDeDocumentacao(arquivo)) continue
     ofensoras.push({ arquivo, linha })
   }
   return { ok: ofensoras.length === 0, ofensoras, arquivos: [...arquivos] }
