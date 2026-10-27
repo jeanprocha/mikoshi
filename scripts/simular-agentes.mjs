@@ -1,16 +1,31 @@
 #!/usr/bin/env node
 /**
- * SIMULAÇÃO LOCAL do G.29 (docs/PLANO-G29.md, passo 2) — o fluxo inteiro com agentes, sem gastar modelo:
+ * SIMULAÇÃO LOCAL do G.29 (docs/PLANO-G29.md, passo 2) — o fluxo inteiro com agentes, sem gastar modelo, com as regras de
+ * docs/G29-MELHORIAS-POR-AGENTE.md §7 (blocos 1, 1b, 2, 4, 5 e 6) — 11 pernas, 7 fases:
  *
- *   PO → gate da SPEC → Arquiteta (plano) → gate do plano → techlead e dev → triagem (a fase 2 falha três vezes) →
- *   QA reprova → correção → QA aprova → Arquiteta (fechamento) → review final → correção do review → review limpo →
- *   pendências → consolidar → concluir.
+ *   PO (discovery sem código; SPEC com "Experiência", decisões de produto, pergunta para a Arquiteta) → gate da SPEC →
+ *   Arquiteta (plano: `padroes` e `comoProvar` por fase, QA exigida, "grupos que podem rodar juntos") → gate do plano →
+ *   techlead e dev:
+ *     · fase 1: o dev deixa a verificação do projeto (`comandosDeVerificacao`) falhar por causa dele → `julgar_fase passou:true`
+ *       recusa → reexecução com complemento na `instrucao` → passa;
+ *     · fase 2 falha: o ajuste é um ARQUIVO NOVO, então a correção própria do techlead (`acrescentar_fase origem techlead`) é
+ *       recusada (limite b) e é triagem (`pedir_triagem` → a Arquiteta responde `fase`, a camada de dados);
+ *     · fase 3 passa com um furo de teste → o techlead abre sozinho a fase 5 (`origem techlead`, dentro dos limites) →
+ *   QA reprova (C1) → correção `origem qa` → QA aprova →
+ *   Arquiteta (fechamento): review final com um `[corrige]` de código e um de README → `documentar` o README (sem fase) e
+ *   `acrescentar_fase origem review` para o código (o techlead roda) → 2º review final → fase de review recusada, 3º review "o
+ *   anterior vale" e, com código mexido, RECUSADO → pendências → consolidar → concluir (com `achados_resolvidos` por `arquivo:linha`).
  *
  * As ferramentas, o `atividade.json`, os arquivos de passagem (`spec.json`, `plano.json`, `triagem.json`, `qa.json`,
  * `pendencias.json`…), os gates e a troca de perna da PONTE (`ponte/ponte-arquiteta.mjs`) são os de verdade; o que é falso é
- * o raciocínio dos agentes (um `queryFn` roteirizado por papel, scripts/lib/simulacao-agentes.mjs), o dev e o revisor
- * (scripts/lib/simulacao-dev-falso.mjs), o navegador da QA e, no modo automático, o Jean. Tudo grava numa pasta que imita o
- * HOME da VPS, e é essa pasta que a plataforma web (mikoshi-web) mostra.
+ * o raciocínio dos agentes (um `queryFn` roteirizado por papel, scripts/lib/simulacao-agentes.mjs), o dev, o revisor, o
+ * subagente de documentação e o observador da PO (scripts/lib/simulacao-dev-falso.mjs), o navegador da QA e, no modo
+ * automático, o Jean. Tudo grava numa pasta que imita o HOME da VPS, e é essa pasta que a plataforma web (mikoshi-web) mostra.
+ *
+ * FICA DE FORA, de propósito: `ver_tela` e `testar_na_tela` (`ponte/navegador.mjs` precisa do Chromium do Playwright, que não
+ * existe aqui — a QA e a PO leem o HTML pelo `chamar_api` do mesmo servidor) e `dados_de_teste` (exige um `ssh` dublê e um
+ * ambiente com `escrita`). E `executar_fases` (as duas fases do grupo paralelizável rodam em série; a simulação só confere que o
+ * grupo aparece no `plano.json`).
  *
  * COMO RODAR
  *
@@ -42,7 +57,10 @@
  * `MIKOSHI_SEM_FUNDO=1`. Contratos, ficha de acessos, índice SQLite: os reais, lidos da raiz (HOME/USERPROFILE apontam para ela).
  *
  * Sai com 0 só se o fluxo chegou a `concluida` com `qa.json` aprovado, uma pendência registrada como sub-atividade, o
- * `REVIEW.md`, o `fases/fase-N.diff` de cada fase, a `triagem.json` respondida e o `historico.md`.
+ * `REVIEW.md`, o `fases/fase-N.diff` de cada fase, a `triagem.json` respondida, o `historico.md` e as conferências das
+ * regras novas: `padroes` em toda fase de código do `plano.json`, `paralelizavel` não vazio, `spec.json` com `experiencia`
+ * e `provaPor`, a verificação do projeto antes/depois, a correção do techlead, a documentação sem fase (`doc-1.diff`), o 3º
+ * review recusado e o custo da condução batendo com o custo por papel.
  */
 import { buildSync } from 'esbuild'
 import {
@@ -530,7 +548,7 @@ function resumirEPararSePreciso(estourou) {
     .map((f) => f.numero)
   ok(
     `fases/fase-N.diff para cada uma das ${fases.length} fases`,
-    fases.length >= 6 && semDiff.length === 0,
+    fases.length >= 7 && semDiff.length === 0,
     `sem diff: ${semDiff.join(',') || 'nenhuma'}`
   )
   const triagem = pasta ? lerJson('triagem.json') : null
@@ -540,6 +558,115 @@ function resumirEPararSePreciso(estourou) {
     JSON.stringify(triagem?.resposta ?? null).slice(0, 120)
   )
   ok('historico.md existe', !!pasta && existsSync(join(pasta, 'historico.md')))
+
+  // ---- as regras de docs/G29-MELHORIAS-POR-AGENTE.md §7 (blocos 1, 1b, 2, 4, 5 e 6)
+  ok('o fluxo teve as 11 pernas do roteiro', sim.pernas.length === 11, `pernas: ${sim.pernas.length}`)
+  const spec = pasta ? lerJson('spec.json') : null
+  ok(
+    'spec.json: `experiencia` não vazia (bloco 4), `provaPor` em todo critério e a pergunta para a Arquiteta',
+    typeof spec?.experiencia === 'string' &&
+      spec.experiencia.includes('Fluxo: 1.') &&
+      (spec.criterios ?? []).length === 3 &&
+      spec.criterios.every((c) => !!c.provaPor) &&
+      spec.perguntasParaArquiteta?.length === 1,
+    JSON.stringify({
+      experiencia: String(spec?.experiencia ?? '').slice(0, 40),
+      provaPor: (spec?.criterios ?? []).map((c) => `${c.id}:${c.provaPor}`),
+      perguntas: spec?.perguntasParaArquiteta?.length
+    })
+  )
+  // O `plano.json` DEPOIS de `definir_fases` (o arquivo final perde os grupos: `acrescentar_fase` os recalcula só com o que ainda está
+  // pendente, e no fim nada está) e o do fim da atividade (as fases acrescentadas entram nele; a de correção da QA não).
+  const plano0 = sim.planoInicial
+  const planoFim = pasta ? lerJson('plano.json') : null
+  ok(
+    'plano.json (depois de definir_fases): `padroes` e `comoProvar` por fase, `qa.exigida` e `paralelizavel` [[2,3]]',
+    (plano0?.fases ?? []).length === 3 &&
+      plano0.fases.every((f) => (f.padroes ?? []).some((p) => p.startsWith('CLAUDE.md')) && !!f.comoProvar) &&
+      plano0.qa?.exigida === true &&
+      JSON.stringify(plano0.paralelizavel) === '[[2,3]]',
+    JSON.stringify({ padroes: (plano0?.fases ?? []).map((f) => f.padroes?.length), qa: plano0?.qa, paralelizavel: plano0?.paralelizavel })
+  )
+  ok(
+    'plano.json (no fim): `padroes` em toda fase (triagem, correção do techlead e do review incluídas)',
+    (planoFim?.fases ?? []).length >= 6 && planoFim.fases.every((f) => (f.padroes ?? []).length >= 1),
+    JSON.stringify((planoFim?.fases ?? []).map((f) => [f.numero, f.origem, f.padroes?.length ?? 0]))
+  )
+  const respDefinir = sim.chamadas.find((c) => c.nome === 'definir_fases')?.texto ?? ''
+  ok(
+    'a resposta de definir_fases traz "grupos que podem rodar juntos: [2,3]"',
+    respDefinir.includes('grupos que podem rodar juntos: [2,3]'),
+    respDefinir.slice(-300)
+  )
+  // A verificação do projeto (`comandosDeVerificacao`): medida antes e depois de cada fase; na fase 1 a falha foi NOVA, na tentativa 1.
+  const verif = (n, quando) => (pasta ? lerJson(`fases/verificacao-fase-${n}.${quando}.json`) : null)
+  const eventoVerif = eventos.find(
+    (e) =>
+      e.event === 'verificacao-da-fase' &&
+      e.numero === 1 &&
+      (e.resultados ?? []).some((r) => r.codigo !== 0 && r.antes === 0)
+  )
+  ok(
+    'verificação do projeto: fases/verificacao-fase-1.antes|depois.json existem, e a fase 1 teve falha NOVA na tentativa 1 (evento verificacao-da-fase)',
+    !!verif(1, 'antes') && !!verif(1, 'depois') && !!eventoVerif && fases.find((f) => f.numero === 1)?.tentativa === 2,
+    JSON.stringify({ antes: !!verif(1, 'antes'), depois: !!verif(1, 'depois'), evento: eventoVerif?.resultados, tentativa: fases.find((f) => f.numero === 1)?.tentativa })
+  )
+  ok(
+    '...e fechou verde na tentativa 2 (tipos 0 no depois.json, sem nova_falha na fase)',
+    verif(1, 'depois')?.resultados?.every((r) => r.codigo === 0) && fases.find((f) => f.numero === 1)?.verificacao?.nova_falha === false,
+    JSON.stringify(verif(1, 'depois')?.resultados)
+  )
+  ok(
+    'a correção do techlead: correcoesDoTechlead >= 1 e uma fase `origem: techlead` ok, sem triagem para ela (só a t-1, da camada de dados)',
+    (ativ?.correcoesDoTechlead ?? 0) >= 1 &&
+      fases.some((f) => f.origem === 'techlead' && f.estado === 'ok') &&
+      (ativ?.triagens ?? 0) === 1,
+    JSON.stringify({ correcoes: ativ?.correcoesDoTechlead, triagens: ativ?.triagens, origens: fases.map((f) => f.origem ?? 'plano') })
+  )
+  ok(
+    'a triagem foi por arquivo novo: a correção própria da camada de dados foi recusada pelo limite (b) antes de pedir_triagem',
+    sim.chamadas.some((c) => c.nome === 'acrescentar_fase' && !c.ok && c.texto.includes('limite (b)')) &&
+      fases.some((f) => f.origem === 'triagem' && f.estado === 'ok'),
+    ''
+  )
+  ok(
+    'a documentação não é fase: documentacoes com 1 item, fases/doc-1.diff, nenhuma fase `documentacao: true` e o README escrito',
+    (ativ?.documentacoes ?? []).length === 1 &&
+      existsSync(join(pasta ?? '', 'fases', 'doc-1.diff')) &&
+      !fases.some((f) => f.documentacao === true) &&
+      existsSync(join(lab.pasta, 'README.md')) &&
+      readFileSync(join(lab.pasta, 'README.md'), 'utf8').includes('## Tarefas vencidas'),
+    JSON.stringify(ativ?.documentacoes?.map((d) => [d.id, d.arquivos, d.diff]))
+  )
+  const reviews = sim.chamadas.filter((c) => c.nome === 'revisar_mudanca')
+  ok(
+    'o 3º review final foi RECUSADO ("duas rodadas de review já rodaram"), depois de um "o anterior vale"; totalReviewsFinais 2',
+    reviews.length === 4 &&
+      reviews.slice(0, 3).every((c) => c.ok) &&
+      reviews[2].texto.includes('anterior vale') &&
+      !reviews[3].ok &&
+      reviews[3].esperadaRecusa &&
+      reviews[3].texto.includes('duas rodadas de review já rodaram') &&
+      ativ?.totalReviewsFinais === 2,
+    reviews.map((c) => `${c.ok ? 'ok' : 'recusou'}: ${c.texto.slice(0, 60)}`).join(' | ')
+  )
+  ok(
+    'achados_resolvidos por arquivo:linha: o achado do 2º final (src/tela.js:4) ficou resolvido com tipo evidencia',
+    (ativ?.achadosDoFinal ?? []).some((x) => x.arquivo === 'src/tela.js' && x.linha === 4 && x.resolvido?.tipo === 'evidencia'),
+    JSON.stringify(ativ?.achadosDoFinal)
+  )
+  const somaPapeis = Object.values(ativ?.custoPorPapelUsd ?? {}).reduce((s, v) => s + Number(v), 0)
+  ok(
+    'custoConducaoUsd igual à soma de custoPorPapelUsd (tolerância de US$ 0,01)',
+    ativ?.custoConducaoUsd !== undefined && Math.abs(ativ.custoConducaoUsd - somaPapeis) <= 0.01,
+    `conducao ${ativ?.custoConducaoUsd} × soma por papel ${somaPapeis}`
+  )
+  const recusasEsperadas = sim.chamadas.filter((c) => !c.ok && c.esperadaRecusa).map((c) => c.nome)
+  ok(
+    'as 4 recusas esperadas aconteceram: julgar_fase com falha nova, correção do techlead fora do limite, fase de review depois do 2º final e o 3º review',
+    recusasEsperadas.join() === 'julgar_fase,acrescentar_fase,acrescentar_fase,revisar_mudanca',
+    recusasEsperadas.join()
+  )
   ok(
     'nenhuma ferramenta recusou o que o roteiro esperava aceito',
     sim.problemas.length === 0,

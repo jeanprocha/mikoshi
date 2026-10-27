@@ -1,21 +1,30 @@
 #!/usr/bin/env node
 /**
- * O DEV e o REVISOR FALSOS da simulação do G.29 (`scripts/simular-agentes.mjs`). A simulação copia este arquivo para
- * `<raiz>/mikoshi-ponte/ponte-trabalho.mjs`, que é onde `rodarExecutor` (src/main/arquiteta.ts) o procura; ele fala o
+ * O DEV, o REVISOR, a DOCUMENTAÇÃO e os OBSERVADORES FALSOS da simulação do G.29 (`scripts/simular-agentes.mjs`). A simulação copia
+ * este arquivo para `<raiz>/mikoshi-ponte/ponte-trabalho.mjs`, que é onde `rodarExecutor` (src/main/arquiteta.ts) o procura; ele fala o
  * mesmo protocolo do ponte-trabalho de verdade: uma linha `iniciar` no stdin e eventos JSON no stdout, terminando em
  * `turno-fim`. Nenhum modelo, nenhum dólar.
  *
- *  - Fase de código (não `somenteLeitura`): escreve arquivos de verdade no repositório do laboratório (a pasta de trabalho
- *    é o `cwd`), RODA o teste da fase de verdade e conta o que deu. Cada fase tem o seu roteiro (`OBRAS`): a fase 2
- *    deixa um teste que FALHA enquanto a camada de dados (fase 4, da triagem) não existe — é o que dá motivo real às
- *    duas reprovações do techlead e ao pedido de triagem.
- *  - Revisor (`somenteLeitura`): devolve o veredito que o roteiro gravou em `veredito.txt`, ao lado deste arquivo.
+ *  - Fase de código (não `somenteLeitura`, sem `papel`): escreve arquivos de verdade no repositório do laboratório (a pasta de
+ *    trabalho é o `cwd`), RODA o teste da fase de verdade e conta o que deu. Cada fase tem o seu roteiro (`OBRAS`, pelo NÚMERO da
+ *    fase — a ordem é a do roteiro de scripts/lib/simulacao-agentes.mjs: 1 função, 2 rota, 3 tela, 4 camada de dados da triagem,
+ *    5 caso de teste da correção do techlead, 6 ordenação da correção da QA, 7 fim de linha da correção do review):
+ *      · a fase 2 deixa um teste que FALHA enquanto a camada de dados (fase 4, da triagem) não existe — é o que dá motivo real ao
+ *        pedido de triagem (arquivo novo, fora do que a atividade tocou: o techlead não pode abrir a fase sozinho);
+ *      · a fase 1, na PRIMEIRA tentativa, "escorrega": deixa o marcador `falha-tipos.marker`, que faz `node verificar.mjs tipos`
+ *        (o `comandosDeVerificacao` do ambientes.json do laboratório) sair 1 — falha NOVA da verificação do projeto, que o
+ *        `julgar_fase passou:true` recusa. Numa tentativa seguinte o dev lê no pedido (o complemento `instrucao` do techlead)
+ *        qual `falha-<nome>.marker` remover e o remove.
+ *  - Revisor (`somenteLeitura`, sem `papel`): devolve o veredito que o roteiro gravou em `veredito.txt`, ao lado deste arquivo.
+ *  - Documentação (`papel: 'documentacao'`, a ferramenta `documentar` da Arquiteta): acrescenta uma seção a cada documento que o
+ *    pedido lista na linha "**Arquivos…" (só `.md`/`.txt`…), como o subagente de documentação faria.
+ *  - Observadores (`papel: 'observador'` e `'observador-po'`): respondem com uma linha, sem ler nada (a PO não lê código).
  *
  * Os eventos imitam os do ponte-trabalho real (`sessao`, `uso`, `texto`, `ferramenta-inicio`, `ferramenta-fim`,
  * `turno-fim`), para a Frequência da plataforma web ter o que mostrar. O ritmo (`SIM_RITMO`, ms) espaça os eventos.
  */
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -27,10 +36,11 @@ const emitir = (e) => process.stdout.write(`${JSON.stringify(e)}\n`)
 const de64 = (b) => (b ? Buffer.from(b, 'base64').toString('utf8') : '')
 
 // ---------------------------------------------------------------------------------------------------------------------
-// As obras de cada fase: arquivos que o dev escreve e o que ele conta no fim.
+// As obras de cada fase: arquivos que o dev escreve e o que ele conta no fim. Todo arquivo novo de src/ abre com um comentário de
+// uma linha e todo teste termina com "ok: …" — são as convenções do CLAUDE.md do laboratório, que o plano cita em `padroes`.
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Sem a linha de fim de propósito: é o achado [corrige] do review final, e a fase 6 o conserta.
+// Sem a linha de fim de propósito: é o achado [corrige] do review final, e a fase 7 o conserta.
 const VENCIDAS_JS =
   '// Separa as tarefas vencidas das que ainda estão no prazo. A data de "hoje" vem de fora, para o teste não depender do relógio.\n' +
   'export function separarVencidas(tarefas, hoje) {\n' +
@@ -48,6 +58,7 @@ const TESTE_1 =
   "console.log('ok: separarVencidas separa e ordena da mais antiga')\n"
 
 const ROTA_VENCIDAS_JS =
+  '// A rota das vencidas: lê as tarefas pela camada de dados e devolve só as vencidas, da mais antiga à mais nova.\n' +
   "import { lerTarefas } from './dados.js'\n" +
   "import { separarVencidas } from './vencidas.js'\n" +
   'export function rotaVencidas(hoje) {\n  return separarVencidas(lerTarefas(), hoje).vencidas\n}\n'
@@ -60,6 +71,7 @@ const TESTE_2 =
   "console.log('ok: rotaVencidas devolve só as vencidas, da mais antiga')\n"
 
 const TELA_JS =
+  '// A tela da lista: marca as tarefas vencidas e, com a ordem pedida, agrupa as vencidas no topo ou no fim.\n' +
   "import { separarVencidas } from './vencidas.js'\n" +
   '// Hoje a ordem é a do cadastro; a posição das vencidas vem de src/ordenacao.json (fase de correção da QA).\n' +
   "export function renderTela(tarefas, hoje, ordem = 'cadastro') {\n" +
@@ -70,6 +82,7 @@ const TELA_JS =
   '  return `<main data-ordem="${ordem}"><ul>${lista.map(marca).join(\'\')}</ul></main>`\n' +
   '}\n'
 
+// Só a tarefa vencida: é o furo que o techlead vê ao julgar a fase 3 e conserta na fase 5 (correção dele, sem triagem).
 const TESTE_3 =
   "import assert from 'node:assert/strict'\n" +
   "import { renderTela } from '../src/tela.js'\n" +
@@ -77,7 +90,17 @@ const TESTE_3 =
   "assert.ok(html.includes('class=\"vencida\"') && html.includes('B'))\n" +
   "console.log('ok: a tela marca as vencidas')\n"
 
+const TESTE_3_COM_EM_DIA =
+  "import assert from 'node:assert/strict'\n" +
+  "import { renderTela } from '../src/tela.js'\n" +
+  "const html = renderTela([{ titulo: 'A', vence: '2026-10-01' }, { titulo: 'B', vence: '2026-12-01' }], '2026-10-27')\n" +
+  "assert.ok(html.includes('class=\"vencida\"') && html.includes('B'))\n" +
+  "// A tarefa em dia sai com a classe em-dia e sem a marca de vencida (uma tela que marcasse tudo como vencida passaria no caso acima).\n" +
+  "assert.ok(html.includes('class=\"em-dia\">B') && !html.includes('class=\"vencida\">B'))\n" +
+  "console.log('ok: a tela marca as vencidas e deixa as em dia sem marca')\n"
+
 const DADOS_JS =
+  '// A camada de dados: lê as tarefas do laboratório de src/tarefas.json.\n' +
   "import { readFileSync } from 'node:fs'\n" +
   'export function lerTarefas() {\n' +
   "  return JSON.parse(readFileSync(new URL('./tarefas.json', import.meta.url), 'utf8'))\n}\n"
@@ -88,28 +111,43 @@ const TESTE_4 =
   'assert.equal(lerTarefas().length, 4)\n' +
   "console.log('ok: lerTarefas lê as quatro tarefas do laboratório')\n"
 
-const TESTE_5 = (posicao) =>
+const TESTE_ORDENACAO = (posicao) =>
   "import assert from 'node:assert/strict'\n" +
   "import { readFileSync } from 'node:fs'\n" +
   "const cfg = JSON.parse(readFileSync(new URL('../src/ordenacao.json', import.meta.url), 'utf8'))\n" +
   `assert.equal(cfg.vencidas, '${posicao}')\n` +
   "console.log('ok: a ordenação pedida pelo Jean está no src/ordenacao.json')\n"
 
-const TESTE_6 =
+const TESTE_FIM_DE_LINHA =
   "import assert from 'node:assert/strict'\n" +
   "import { readFileSync } from 'node:fs'\n" +
   "assert.ok(readFileSync(new URL('../src/vencidas.js', import.meta.url), 'utf8').endsWith('\\n'))\n" +
   "console.log('ok: src/vencidas.js termina com a linha de fim padrão')\n"
 
-/** Roteiro por fase: o que escrever, o que dizer e o teste. `tentativa` conta quantas vezes ESTA fase já rodou. */
-function obra(n, tentativa, cwd) {
+/**
+ * Roteiro por fase: o que escrever, o que dizer e o teste. `tentativa` conta quantas vezes ESTA fase já rodou; `pedido` é o que o
+ * techlead mandou (a instrução, com o complemento da reexecução, se houve).
+ */
+function obra(n, tentativa, cwd, pedido) {
   switch (n) {
-    case 1:
+    case 1: {
+      // Tentativa 1: o dev diz "pronto" com o typecheck do projeto quebrado por causa dele (o marcador). Nas seguintes, o complemento
+      // do techlead nomeia o marcador, e o dev o remove.
+      const marcadores = tentativa === 1 ? ['falha-tipos.marker'] : [...pedido.matchAll(/falha-(\w+)\.marker/g)].map((m) => m[0])
       return {
-        arquivos: { 'src/vencidas.js': VENCIDAS_JS, 'testes/fase-1.mjs': TESTE_1 },
+        arquivos: {
+          'src/vencidas.js': VENCIDAS_JS,
+          'testes/fase-1.mjs': TESTE_1,
+          ...(tentativa === 1 ? { 'falha-tipos.marker': 'x\n' } : {})
+        },
+        remover: tentativa === 1 ? [] : [...new Set(marcadores)],
         teste: 'testes/fase-1.mjs',
-        fala: 'Vou criar a função que separa as vencidas e o teste dela.'
+        fala:
+          tentativa === 1
+            ? 'Vou criar a função que separa as vencidas e o teste dela.'
+            : `Tentativa ${tentativa}: tiro o marcador que o techlead apontou e rodo o teste de novo.`
       }
+    }
     case 2:
       return {
         arquivos: { 'src/rota-vencidas.js': ROTA_VENCIDAS_JS, 'testes/fase-2.mjs': TESTE_2 },
@@ -136,29 +174,35 @@ function obra(n, tentativa, cwd) {
       }
     case 5:
       return {
+        arquivos: { 'testes/fase-3.mjs': TESTE_3_COM_EM_DIA },
+        teste: 'testes/fase-3.mjs',
+        fala: 'Correção do techlead: acrescento ao teste da tela o caso da tarefa em dia.'
+      }
+    case 6:
+      return {
         arquivos: {
           'src/ordenacao.json': `${JSON.stringify({ vencidas: POSICAO }, null, 2)}\n`,
-          'testes/fase-5.mjs': TESTE_5(POSICAO)
+          'testes/fase-6.mjs': TESTE_ORDENACAO(POSICAO)
         },
-        teste: 'testes/fase-5.mjs',
+        teste: 'testes/fase-6.mjs',
         fala: `Correção da QA: a página não agrupava as vencidas. Gravo a ordenação "${POSICAO}" que o Jean escolheu.`
       }
-    case 6: {
+    case 7: {
       const atual = existsSync(join(cwd, 'src/vencidas.js'))
         ? readFileSync(join(cwd, 'src/vencidas.js'), 'utf8')
         : VENCIDAS_JS
       return {
         arquivos: {
           'src/vencidas.js': atual.endsWith('\n') ? atual : `${atual}\n`,
-          'testes/fase-6.mjs': TESTE_6
+          'testes/fase-7.mjs': TESTE_FIM_DE_LINHA
         },
-        teste: 'testes/fase-6.mjs',
+        teste: 'testes/fase-7.mjs',
         fala: 'Correção do review final: terminar src/vencidas.js com a linha de fim padrão.'
       }
     }
     default:
       return {
-        arquivos: { [`src/extra-fase-${n}.js`]: `export const fase = ${n}\n` },
+        arquivos: { [`src/extra-fase-${n}.js`]: `// Arquivo sem roteiro na simulação (fase ${n}).\nexport const fase = ${n}\n` },
         teste: null,
         fala: `Fase ${n}: não há roteiro de simulação para ela; escrevo um arquivo qualquer.`
       }
@@ -191,7 +235,7 @@ async function rodarFase(msg, pedido, sistema) {
   const tentativa = (contagem[n] = (contagem[n] ?? 0) + 1)
   writeFileSync(estado, JSON.stringify(contagem), 'utf8')
   const cwd = process.cwd()
-  const o = obra(n, tentativa, cwd)
+  const o = obra(n, tentativa, cwd, pedido)
 
   emitir({ event: 'sessao', sessionId: `dev-f${n}-t${tentativa}`, modelo })
   usoFalso(modelo, 420)
@@ -217,6 +261,19 @@ async function rodarFase(msg, pedido, sistema) {
       ms: 4
     })
     tocados.push(caminho)
+    await dormir(RITMO / 2)
+  }
+  for (const caminho of o.remover ?? []) {
+    const id = `dev-tu-${n}-${tentativa}-rm-${caminho}`
+    emitir({
+      event: 'ferramenta-inicio',
+      toolUseId: id,
+      nome: 'Bash',
+      input: { command: `rm ${caminho}`, description: 'tira o marcador que quebra a verificação' },
+      modelo
+    })
+    rmSync(join(cwd, caminho), { force: true })
+    emitir({ event: 'ferramenta-fim', toolUseId: id, saida: '', erro: false, ms: 3 })
     await dormir(RITMO / 2)
   }
   let passou = true
@@ -273,6 +330,45 @@ async function rodarFase(msg, pedido, sistema) {
   emitir({ event: 'turno-fim', resultado, custoUsd: 0.012, sessionId: `dev-f${n}-t${tentativa}` })
 }
 
+/** A seção que o subagente de documentação acrescenta ao README (o que a atividade entrega, em palavras de quem usa). */
+const SECAO_DO_README = () =>
+  '\n## Tarefas vencidas\n\n' +
+  `A listagem do laboratório marca cada tarefa vencida com "[VENCIDA]" e agrupa as vencidas ${POSICAO === 'fim' ? 'no fim' : 'no topo'} da lista. ` +
+  'A consulta `GET /api/tarefas?vencidas=1` devolve só as vencidas, da mais antiga à mais nova. "Vencida" é a tarefa cuja data de vencimento (AAAA-MM-DD) é anterior a hoje.\n'
+
+async function rodarDocumentacao(pedido) {
+  const modelo = 'claude-haiku-4-5'
+  emitir({ event: 'sessao', sessionId: `doc-${process.pid}`, modelo })
+  usoFalso(modelo, 300)
+  emitir({ event: 'texto', texto: 'Leio o pedido da Arquiteta e escrevo só os documentos que ela listou.' })
+  await dormir(RITMO)
+  // O pedido lista os documentos numa linha "**Arquivos…"; o falso acrescenta uma seção a cada um.
+  const linha = pedido.split('\n').find((l) => l.startsWith('**Arquivos')) ?? ''
+  const arquivos = [...linha.matchAll(/([\w./-]+\.(?:md|markdown|txt|rst))/g)].map((m) => m[1])
+  const cwd = process.cwd()
+  for (const [i, a] of arquivos.entries()) {
+    const id = `doc-tu-${process.pid}-${i}`
+    emitir({
+      event: 'ferramenta-inicio',
+      toolUseId: id,
+      nome: 'Edit',
+      input: { file_path: join(cwd, a), new_string: SECAO_DO_README().slice(0, 200) },
+      modelo
+    })
+    mkdirSync(dirname(join(cwd, a)), { recursive: true })
+    appendFileSync(join(cwd, a), SECAO_DO_README())
+    emitir({ event: 'ferramenta-fim', toolUseId: id, saida: `The file ${join(cwd, a)} has been updated.`, erro: false, ms: 5 })
+    await dormir(RITMO / 2)
+  }
+  usoFalso(modelo, 200)
+  emitir({
+    event: 'turno-fim',
+    resultado: `Documentei ${arquivos.join(', ') || '(nenhum arquivo)'}: acrescentei a seção "Tarefas vencidas".`,
+    custoUsd: 0.01,
+    sessionId: `doc-${process.pid}`
+  })
+}
+
 async function rodarRevisor() {
   const modelo = 'claude-opus-5'
   const veredito = existsSync(join(AQUI, 'veredito.txt'))
@@ -321,14 +417,24 @@ process.stdin.on('end', async () => {
       join(AQUI, 'execucoes.jsonl'),
       `${JSON.stringify({ em: new Date().toISOString(), cwd: process.cwd(), somenteLeitura: !!msg.somenteLeitura, papel: msg.papel ?? null, provas: msg.provas ? { pasta: msg.provas.pasta, papel: msg.provas.papel, rotulo: msg.provas.rotulo, comandos: msg.provas.comandos } : null, pedido: pedido.slice(0, 400) })}\n`
     )
-    if (msg.papel === 'observador') {
+    if (msg.papel === 'observador-po') {
+      // A PO olha o produto, não o código: o observador dela só responde sobre o que o README diz.
+      emitir({
+        event: 'turno-fim',
+        resultado:
+          '**Resposta:** simulação — o README diz só que o laboratório é uma "CLI de tarefas em Node puro" (README.md:3); não fala de tarefas vencidas nem de rota.',
+        custoUsd: 0,
+        sessionId: 'observador-po-falso'
+      })
+    } else if (msg.papel === 'observador') {
       emitir({
         event: 'turno-fim',
         resultado: '**Resposta:** simulação — o observador não roda.',
         custoUsd: 0,
         sessionId: 'observador-falso'
       })
-    } else if (msg.somenteLeitura) await rodarRevisor()
+    } else if (msg.papel === 'documentacao') await rodarDocumentacao(pedido)
+    else if (msg.somenteLeitura) await rodarRevisor()
     else await rodarFase(msg, pedido, sistema)
     process.exit(0)
   } catch (err) {

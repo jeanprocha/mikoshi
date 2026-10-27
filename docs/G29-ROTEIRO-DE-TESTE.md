@@ -37,18 +37,31 @@ Esperar: `pass 210` ou mais, `fail 0`; typecheck sem saída.
 
 ## 2. A simulação automática (dois minutos)
 
-Roda o fluxo inteiro com as ferramentas reais da ponte, um dev e um revisor falsos, e um "Jean" que responde sozinho. Não gasta modelo nenhum.
+Roda o fluxo inteiro com as ferramentas reais da ponte, um dev, um revisor, um subagente de documentação e um observador da PO falsos, e um "Jean" que responde sozinho. Não gasta modelo nenhum. O roteiro segue as regras de `docs/G29-MELHORIAS-POR-AGENTE.md` §7 (blocos 1, 1b, 2, 4, 5 e 6): `padroes` e `comandosDeVerificacao` por fase, a correção própria do techlead, a documentação sem fase, a PO sem decisão técnica, uma rodada de correção por review.
 
 ```powershell
 cd C:\Users\pierr\Documents\mikoshi
 npm run simular:agentes -- --limpar --ritmo 300
 ```
 
+(`$env:SIM_VER_RESPOSTAS = '700'` antes do comando imprime, embaixo de cada chamada, o que a ferramenta respondeu; serve para quem está acertando o roteiro.)
+
 Esperar, no fim:
 - a linha de estados `recebida → spec → plano → aguardando-ok → executando → qa → executando → qa → revisao → executando → revisao → concluida`;
-- onze pernas: PO (Opus), arquiteta/plano (Opus), techlead (Sonnet), arquiteta/triagem (Opus), techlead de novo por `resume`, QA (Sonnet), techlead, QA, arquiteta/fechamento (Opus), techlead, arquiteta/fechamento;
-- "Conferência: 10 de 10 ✓" e "OK: o fluxo inteiro chegou ao fim";
-- a pasta final em `C:\Users\pierr\Mikoshi\simulacao-g29\backlog\laboratorio-2026-10-27-…` com `SPEC.md`, `spec.json`, `PLAN.md`, `plano.json`, `fases/fase-1..6.diff`, `fases/achados.jsonl`, `triagem.json` respondida, `qa.json`, `QA.md`, `pendencias.json`, `REVIEW.md`, `historico.md`.
+- onze pernas, as mesmas de antes, mas com outro conteúdo: PO (Opus), arquiteta/plano (Opus), techlead (Sonnet), arquiteta/triagem (Opus), techlead de novo por `resume`, QA (Sonnet), techlead, QA, arquiteta/fechamento (Opus), techlead, arquiteta/fechamento;
+- "Ferramentas chamadas: 65 (4 recusadas, 4 esperadas)": as quatro recusas são parte do roteiro (ver abaixo) e nenhuma outra pode acontecer;
+- as 24 linhas da Conferência com ✓ e "OK: o fluxo inteiro chegou ao fim." (exit 0). Além das de sempre (concluída e arquivada, QA aprovada na rodada 2, pendência registrada, `REVIEW.md`, um `fase-N.diff` por fase, triagem respondida), elas conferem as regras novas: `spec.json` com `experiencia`, `provaPor` e a pergunta para a Arquiteta; `plano.json` com `padroes`, `comoProvar`, `qa.exigida` e `paralelizavel` `[[2,3]]`; a verificação do projeto antes e depois; a correção do techlead; a documentação sem fase; o 3º review recusado; `achados_resolvidos`; e o custo da condução igual à soma por papel;
+- a pasta final em `C:\Users\pierr\Mikoshi\simulacao-g29\backlog\laboratorio-2026-10-27-…` com `SPEC.md`, `spec.json`, `PLAN.md`, `plano.json`, `fases/fase-1..7.diff`, `fases/doc-1.diff`, `fases/verificacao-fase-N.antes.json` e `.depois.json`, `fases/achados.jsonl`, `triagem.json` respondida, `qa.json`, `QA.md`, `pendencias.json`, `REVIEW.md`, `historico.md`.
+
+**O que acontece em cada perna** (o que mudou em relação à simulação de antes; sete fases em vez de seis):
+
+1. **PO.** Observa o README (`observar_projeto`, sem código) e consulta a lista pela API só de leitura (`chamar_api` GET); escreve a SPEC com três critérios na língua de quem usa (tela, API, código); pergunta ao Jean topo ou fim; registra a seção "Experiência" (fluxo numerado, textos entre aspas, o que muda, um cenário "quando… então…" por critério de tela e API) e a seção "Perguntas para a Arquiteta"; as duas decisões que leva ao gate falam só de comportamento.
+2. **Arquiteta (plano).** Três fases, cada uma com `padroes` que citam o `CLAUDE.md` do laboratório, `comoProvar` e `qa: exigida`. A resposta de `definir_fases` diz "grupos que podem rodar juntos: [2,3]" (a rota e a tela dependem só da função e não citam arquivo em comum; o roteiro não as roda em paralelo). Não há fase de README: a documentação vai por `documentar` no fechamento.
+3. **Techlead, parte 1.** Fase 1: o dev diz "pronto" com a verificação do projeto quebrada por causa dele (`node verificar.mjs tipos` sai 1: falha NOVA); `julgar_fase passou:true` é **recusada** (recusa esperada nº 1); o techlead reprova (tentativa 2) e reexecuta com um complemento na `instrucao`, o dev tira o marcador, a verificação fica verde e a fase fecha com `padroes_conferidos: true`. Fase 2: o teste falha porque falta `src/dados.js`; o techlead tenta abrir a correção própria e a ferramenta **recusa** (limite (b): arquivo novo, que a atividade não tocou; recusa esperada nº 2) e então pede a triagem. Já não há "falha três vezes": a triagem é por um motivo que só a Arquiteta resolve.
+4. **Triagem.** A Arquiteta responde com uma fase nova (a camada de dados, `origem: triagem`, com `padroes`).
+5. **Techlead, parte 2 (`resume`).** Roda a camada de dados (fase 4), repete a fase 2 (tentativa 2, passa), roda a tela (fase 3) e vê que o teste dela só cobre a tarefa vencida: abre sozinho a fase 5 (`acrescentar_fase`, `origem: techlead`, dentro dos limites: critério C1, arquivo que a atividade já tocou, instrução curta, `motivo`, `padroes`), sem triagem e sem gate; `atividade.json` ganha `correcoesDoTechlead: 1`.
+6. **QA e correção.** Rodada 1 reprova C1 (a página não agrupa; a QA lê o HTML pelo `chamar_api`), a fase 6 nasce com `origem: qa`, a rodada 2 aprova.
+7. **Fechamento.** O review final acha um `[corrige]` de código e um de `README.md`. A Arquiteta chama `documentar` (o README ganha uma seção; `documentacoes` com `d-1` e `fases/doc-1.diff`; sem fase, sem pergunta ao Jean) e depois `acrescentar_fase` com `origem: review` para o código (fase 7; o techlead roda e entrega). Segundo review final: sobra um `[corrige]` que a prova da QA responde. Então: uma fase `origem: review` pedida depois do 2º final é **recusada** ("uma rodada de correção por review", recusa esperada nº 3); um 3º `revisar_mudanca` sem código novo devolve "o review final anterior vale" (aceito, sem revisor); e um 3º com código mexido é **recusado** ("duas rodadas de review já rodaram", recusa esperada nº 4 — para haver código mexido depois do 2º final o roteiro grava uma reabertura de fase no `atividade.json`, porque nenhuma ferramenta da Arquiteta consegue isso). Segue: `registrar_pendencias` (uma com `registrar: true`), `consolidar` e `concluir_atividade` com `achados_resolvidos` por `arquivo:linha` (`src/tela.js:4`, tipo `evidencia`, `provas/qa/c1/resultado.json`).
 
 ## 3. A simulação com você respondendo pela tela (o teste de verdade)
 
@@ -79,22 +92,24 @@ npm run simular:agentes -- --modo com-jean --ritmo 1500
 
 (Sem `--limpar`, para a web não perder a pasta; se quiser recomeçar do zero, pare a web, rode com `--limpar` uma vez em modo automático, e suba a web de novo.)
 
-**O que ver, na ordem:**
+**O que ver, na ordem** (o que a simulação faz está garantido pela §2; o que a web mostra de cada evento é o que você vai olhar):
 
-1. **A PO.** A ficha mostra "Com quem: PO". Na Frequência, "Lendo o pedido" e "Escrevendo a SPEC". A gaveta abre sozinha com uma **pergunta com opções** (onde listar as vencidas). Responda. Em seguida o cartão **"Pede o seu ok na SPEC"**: objetivo, C1 a C3 com o selo de como se prova (tela, API, código), dentro e fora, "Decidiu sem você". Aprove.
-2. **A arquiteta.** Marco "A bola passou para a Arquiteta (Opus)". Depois o cartão do **plano**: três fases, cada uma com o que atende e como provar, e o escopo de teste. Aprove.
-3. **O techlead.** Marco "A bola passou para o techlead (Sonnet)". "Com quem: Techlead". A Rota mostra as fases rodando; a fase 2 falha três vezes (selo `T3`, "FALHOU · Teste da fase 2") e o techlead **pede triagem**: a ficha mostra o bloco "Triagem aberta" com o motivo.
-4. **A triagem.** "A bola passou para a Arquiteta (Opus)"; ela responde com uma fase de correção (tag `TRIAGEM` na fase 4); "O techlead retomou a sessão" e a fase 2 passa.
-5. **A QA.** "A bola passou para a QA (Sonnet)", "Com quem: QA". Na Frequência, "Veredito da QA: reprovado — 1 de 3 critérios provados", e uma fase nova "Corrigir C1 (QA, rodada 1)" com a tag `QA`. O techlead corrige, a QA volta e aprova. Na gaveta, a aba **QA** mostra a tabela por critério.
-6. **O fechamento.** "Arquiteta fechando". "REVIEW FINAL · 0 bloqueia · 1 corrige · 1 nit"; uma fase com a tag `REVIEW`; um segundo review limpo; "Registrei 1 pendência para depois" e a barra **Pendências** na ficha (abre com o motivo e "registrada como …").
-7. **Concluída.** O boletim com Pendências (1), deriva e custo por papel (os valores são fictícios na simulação). A pendência aparece como atividade registrada na workstation do laboratório.
+1. **A PO.** A ficha mostra "Com quem: PO". Na Frequência, "Lendo o pedido", a leitura do README e da lista pela API, e "Escrevendo a SPEC". A gaveta abre sozinha com uma **pergunta com opções** (onde listar as vencidas). Responda. Em seguida o cartão **"Pede o seu ok na SPEC"**: objetivo, C1 a C3 com o selo de como se prova (tela, API, código), dentro e fora, "Decidiu sem você" com duas decisões **de comportamento** (nenhuma fala de arquivo, função ou "estado"). A seção "Experiência" (fluxo, textos entre aspas, cenário por critério) está no `SPEC.md` da atividade. Aprove.
+2. **A arquiteta.** Marco "A bola passou para a Arquiteta (Opus)". Depois o cartão do **plano**: três fases, cada uma com o que atende, como provar e os padrões do projeto (`CLAUDE.md`), e o escopo de teste; o resumo do plano diz que a rota e a tela podem rodar juntas. Aprove.
+3. **O techlead, fase 1.** Marco "A bola passou para o techlead (Sonnet)". "Com quem: Techlead". A fase 1 roda **duas vezes** (selo de tentativa 2) sem triagem: na primeira o harness mediu a verificação do projeto e o tipo falhou por causa dela (evento `verificacao-da-fase` com a falha nova); o techlead reprovou e reexecutou com um complemento.
+4. **A fase 2 e a triagem.** A fase 2 falha uma vez ("FALHOU · Teste da fase 2") e o techlead pede triagem; a ficha mostra o bloco "Triagem aberta" com o motivo: **arquivo novo**, que a correção própria dele não cobre (a tentativa dele foi recusada). "A bola passou para a Arquiteta (Opus)"; ela responde com uma fase de correção (tag `TRIAGEM` na fase 4); "O techlead retomou a sessão" e a fase 2 passa na tentativa 2.
+5. **A correção do techlead.** Depois da fase 3 aparece a fase 5, "Caso da tarefa em dia no teste da tela", com `origem: techlead` (evento `correcao-do-techlead`, "1 de 3"; se a web ainda não conhece essa origem, a fase aparece sem tag): ninguém pediu triagem nem ok para ela.
+6. **A QA.** "A bola passou para a QA (Sonnet)", "Com quem: QA". Na Frequência, "Veredito da QA: reprovado — 1 de 3 critérios provados", e uma fase nova "Corrigir C1 (QA, rodada 1)" (fase 6) com a tag `QA`. O techlead corrige, a QA volta e aprova. Na gaveta, a aba **QA** mostra a tabela por critério.
+7. **O fechamento.** "Arquiteta fechando". "REVIEW FINAL · 0 bloqueia · 2 corrige · 1 nit". Uma **documentação** (evento `documentacao-feita`, `d-1`, README) que não aparece como fase, e uma fase com a tag `REVIEW` (fase 7, só de código). Segundo review final com 1 corrige, respondido com a prova da QA; o terceiro não roda. "Registrei 1 pendência para depois" e a barra **Pendências** na ficha (abre com o motivo e "registrada como …").
+8. **Concluída.** O boletim com Pendências (1), "Documentar: README.md atualizado por documentar d-1", deriva (3 fases no plano, 4 acrescentadas, 2 repetições) e custo por papel (os valores são fictícios na simulação). A pendência aparece como atividade registrada na workstation do laboratório.
 
 Nenhum gate do merge aparece: a ficha da simulação é `deploy: jean`, sem Azure nem multi-repositório, que é a única combinação em que o gate do merge existe hoje.
 
 ## 4. O que este teste NÃO cobre
 
 - O SDK de verdade: o dublê assume que o resultado de ferramenta chega como mensagem `user` e que `interrupt()` encerra a chamada, como a ponte já assume hoje na troca de modelo pós-gate. A primeira atividade real na VPS é a prova disso.
-- A QA com navegador (`testar_na_tela`, Playwright): na simulação ela prova por `chamar_api` e grava a prova de tela à mão.
+- A QA com navegador (`testar_na_tela` e `ver_tela`, Playwright): `ponte/navegador.mjs` não roda sem o pacote `playwright` (aqui dá "Cannot find module 'playwright'"), então na simulação a QA e a PO leem o HTML pelo `chamar_api` e a QA grava a prova de tela à mão. `dados_de_teste` também fica de fora (exige um `ssh` dublê e um ambiente com `escrita`).
+- `executar_fases` (fases em paralelo, cada uma na sua worktree): o plano declara o grupo `[2,3]` e a simulação só confere que ele aparece; as duas fases rodam em série.
 - Historiador e juiz (desligados por `MIKOSHI_SEM_FUNDO=1`, para não gastar modelo).
 - Os comandos de teste das fases no Windows: a ponte usa `/bin/sh`; a simulação desvia para o sh do Git só no processo dela. Na VPS é Linux.
 - Multi-repositório, deploy autônomo, gate do merge, cartões de comando no ambiente.

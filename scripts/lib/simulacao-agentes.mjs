@@ -9,8 +9,23 @@
  * `tool_result` que faz a ponte reler o estado e trocar de perna (`interrupt()`). No fim da perna, um `result`.
  *
  * O que NÃO é falso: as ferramentas, o `atividade.json` e tudo o que elas escrevem, os gates, a troca de perna, o
- * contrato e a lista de ferramentas de cada papel. O que é falso: o raciocínio (o roteiro), o dev e o revisor (ver
- * `simulacao-dev-falso.mjs`), o navegador da QA e o Jean (no modo automático).
+ * contrato e a lista de ferramentas de cada papel. O que é falso: o raciocínio (o roteiro), o dev, o revisor, a documentação e o
+ * observador da PO (ver `simulacao-dev-falso.mjs`), o navegador da QA e o Jean (no modo automático).
+ *
+ * O ROTEIRO de cada papel segue as regras de docs/G29-MELHORIAS-POR-AGENTE.md §7 (as recusas esperadas estão marcadas em `chamar`):
+ *  - PO: discovery sem código (`observar_projeto` no README, `chamar_api` GET), SPEC com a seção "Experiência" e a "Perguntas para a
+ *    Arquiteta", decisões de comportamento, critérios na língua do usuário, `aprovar_spec` com `criterios_prova`;
+ *  - plano: `padroes` (citando o CLAUDE.md do laboratório) e `comoProvar` por fase, `qa.exigida`, e a rota e a tela sem arquivo em
+ *    comum, para a resposta trazer "grupos que podem rodar juntos: [2,3]" (`sim.planoInicial` guarda o plano.json desse momento);
+ *  - techlead: verificação do projeto que falha por causa da fase (`julgar_fase passou:true` recusado → reexecução com complemento),
+ *    correção própria recusada por arquivo novo (limite b) → UMA triagem, e correção própria aceita (`origem: techlead`);
+ *  - QA: `chamar_api` (o `ver_tela` e o `testar_na_tela` precisam do Playwright, que não existe aqui);
+ *  - fechamento: review com `[corrige]` de código e de README → `documentar` + `acrescentar_fase origem review`; 2º review; fase de
+ *    review recusada; 3º review "o anterior vale" e, com código mexido (o roteiro grava a reabertura no atividade.json), recusado;
+ *    `registrar_pendencias`, `consolidar` e `concluir_atividade` com `achados_resolvidos` por `arquivo:linha`.
+ *
+ * Os números de fase do roteiro são os do dev falso (1 função, 2 rota, 3 tela, 4 camada de dados, 5 correção do techlead, 6 correção
+ * da QA, 7 correção do review): mudar a ordem aqui pede mudar `obra()` lá.
  */
 import {
   existsSync,
@@ -98,7 +113,7 @@ function mensagemDoModelo(perna, texto, id, nome, args) {
 
 /**
  * Uma chamada. Gera as duas mensagens e devolve `{ ok, texto }`. `tolerar`: uma recusa é aceitável (a QA decide pelo que
- * viu); `recusaEsperada`: a ferramenta DEVE recusar (a terceira falha do techlead, por exemplo) e não recusar é o defeito.
+ * viu); `recusaEsperada`: a ferramenta DEVE recusar (o `julgar_fase passou:true` com a verificação vermelha, por exemplo) e não recusar é o defeito.
  * Qualquer outra recusa aborta o roteiro e entra em `sim.problemas`.
  */
 async function* chamar(
@@ -144,10 +159,13 @@ async function* chamar(
     }
   }
   const ms = Date.now() - inicio
-  sim.chamadas.push({ papel: perna.rotulo, nome, ok: !r.erro, ms, esperadaRecusa: recusaEsperada })
+  // `texto` fica na lista para as conferências do fim lerem o que a ferramenta respondeu (ex.: os "grupos que podem rodar juntos").
+  sim.chamadas.push({ papel: perna.rotulo, nome, ok: !r.erro, ms, esperadaRecusa: recusaEsperada, texto: r.texto })
   sim.imprimir(
     `  ${perna.rotulo.padEnd(20)} ${nome.padEnd(22)} ${r.erro ? (recusaEsperada || tolerar ? '↩ recusou (esperado)' : '✗ RECUSOU') : '✓'}  ${ms} ms`
   )
+  // SIM_VER_RESPOSTAS=1: imprime o que cada ferramenta respondeu (para quem está acertando o roteiro).
+  if (process.env.SIM_VER_RESPOSTAS) sim.imprimir(`      ↳ ${String(r.texto).replace(/\s+/g, ' ').slice(0, Number(process.env.SIM_VER_RESPOSTAS) > 1 ? Number(process.env.SIM_VER_RESPOSTAS) : 700)}`)
   yield {
     type: 'user',
     message: {
@@ -180,6 +198,8 @@ async function* chamar(
 // Os roteiros
 // ---------------------------------------------------------------------------------------------------------------------
 
+// Critérios na língua do usuário (G.29 melhorias por agente, item 17): o que a pessoa faz e vê; o detalhe técnico (a rota, o código
+// de resposta) vai para o plano da Arquiteta como `comoProvar`.
 const SPEC = `## Objetivo
 
 Mostrar, na listagem de tarefas do laboratório, quais estão vencidas e agrupá-las, para o Jean ver o que está atrasado sem procurar.
@@ -187,11 +207,36 @@ Mostrar, na listagem de tarefas do laboratório, quais estão vencidas e agrupá
 ### Como saber que ficou certo
 
 - C1: quando abro a página inicial do laboratório, vejo as tarefas vencidas marcadas e agrupadas, na posição que o Jean escolheu
-- C2: quando chamo GET /api/tarefas?vencidas=1, a API devolve só as tarefas vencidas, da mais antiga à mais nova
-- C3: a função que separa as vencidas tem um teste automatizado que passa
+- C2: quando consulto só as tarefas vencidas pela API, recebo apenas elas, da mais antiga à mais nova
+- C3: o cálculo que separa as tarefas vencidas das que estão em dia tem um teste automatizado que passa
 `
 
 const FRASE = (t) => t // as frases ao Jean já nascem com 15 a 240 caracteres
+
+/** A seção "Experiência" da SPEC (item 15): fluxo numerado, textos entre aspas, o que muda em cada tela e um cenário por critério de tela/API. */
+const experienciaDaSpec = (posicao) => {
+  const lugar = posicao === 'fim' ? 'no fim' : 'no topo'
+  return (
+    `Fluxo: 1. A pessoa abre a página inicial do laboratório. 2. Lê a lista de tarefas: as vencidas aparecem juntas ${lugar} da lista, cada uma com a marca "[VENCIDA]". 3. Para consultar só as vencidas por outro programa, o suporte pede a lista de vencidas pela API.\n` +
+    `O que ela lê: o título "Tarefas"; em cada tarefa vencida, "vence 2026-10-20 [VENCIDA]"; as tarefas em dia ficam sem a marca.\n` +
+    `O que muda em cada tela: Página inicial — ganha a marca "[VENCIDA]" nas tarefas atrasadas e passa a agrupá-las ${lugar} da lista. API de tarefas — ganha a consulta que devolve só as vencidas, da mais antiga à mais nova.\n` +
+    `C1: quando Maria abre a página inicial, então ela vê "Pagar o aluguel" e "Renovar o certificado" marcadas com "[VENCIDA]" e juntas ${lugar} da lista.\n` +
+    `C2: quando o suporte consulta só as vencidas pela API, então recebe apenas essas duas tarefas, "Renovar o certificado" primeiro.`
+  )
+}
+
+/** As convenções do CLAUDE.md do laboratório (scripts/lib/simulacao-lab.mjs), citadas com a fonte em `padroes` (bloco 1). */
+const PADRAO_COMENTARIO = 'CLAUDE.md: todo arquivo novo de src/ abre com um comentário de uma linha dizendo o que ele faz'
+const PADRAO_TESTE = 'CLAUDE.md: um teste por fase em testes/fase-N.mjs, e todo teste termina imprimindo uma linha "ok: …"'
+const PADRAO_HOJE = 'CLAUDE.md: funções de data recebem "hoje" por parâmetro (AAAA-MM-DD), nunca new Date() dentro delas'
+
+/** Muda o atividade.json (o que o roteiro precisa forçar e nenhuma ferramenta da Arquiteta faz). */
+function gravarAtividade(sim, mudar) {
+  const arq = join(pastaViva(sim), 'atividade.json')
+  const a = JSON.parse(readFileSync(arq, 'utf8'))
+  mudar(a)
+  writeFileSync(arq, JSON.stringify(a, null, 2), 'utf8')
+}
 
 async function* roteiroPo(sim, perna) {
   const c = (...a) => chamar(sim, perna, ...a)
@@ -211,10 +256,22 @@ async function* roteiroPo(sim, perna) {
     },
     'É desenvolvimento de porte médio: tem tela, rota e regra de negócio. Abro a atividade pelo caminho com PO.'
   )
+  // O discovery da PO é pela experiência (item 16): o que o README diz do produto e como a lista responde hoje — sem abrir código.
+  // (`ver_tela` fica de fora: o navegador da simulação não existe — ver o cabeçalho de scripts/simular-agentes.mjs.)
+  yield* c(
+    'observar_projeto',
+    { objetivo: 'o que o README diz hoje sobre a listagem de tarefas', comandos: ['cat README.md'] },
+    'Discovery pela experiência: leio o que o produto diz de si, sem abrir código (o observador da PO nem deixaria).'
+  )
+  yield* c(
+    'chamar_api',
+    { metodo: 'GET', url: `${sim.urlApi}/api/tarefas` },
+    'Vejo como a lista responde hoje (só leitura: a PO consulta, não escreve): sem filtro, as quatro tarefas, sem destaque.'
+  )
   yield* c(
     'registrar_atividade',
     { secao: 'SPEC', texto: SPEC },
-    'Escrevo a SPEC com três critérios, cada um com a forma de prová-lo: tela, API e código.'
+    'Escrevo a SPEC com três critérios na língua de quem usa, cada um com a forma de prová-lo: tela, API e código.'
   )
   const p = yield* c(
     'perguntar_ao_jean',
@@ -250,21 +307,39 @@ async function* roteiroPo(sim, perna) {
     },
     'Registro a decisão dele na atividade, para o plano e a QA lerem.'
   )
+  // C1 (tela) e C2 (API) pedem a seção Experiência (item 15): sem ela o `aprovar_spec` recusa e traz o molde.
+  yield* c(
+    'registrar_atividade',
+    { secao: 'SPEC — Experiência', texto: experienciaDaSpec(sim.posicao) },
+    'C1 e C2 se provam por tela e API, então escrevo o que a pessoa faz e vê: o fluxo, os textos, o que muda em cada tela e um cenário por critério.'
+  )
+  // O "como" não é meu (item 14): vai como pergunta para a Arquiteta, e vira `perguntasParaArquiteta` no spec.json.
+  yield* c(
+    'registrar_atividade',
+    {
+      secao: 'SPEC — Perguntas para a Arquiteta',
+      texto:
+        '## Perguntas para a Arquiteta\n- A regra de "vencida" precisa valer igual na página e na consulta pela API: como as duas usam a mesma regra, sem duplicá-la?'
+    },
+    'Uma dúvida de COMO, que não é minha decisão: deixo como pergunta para a Arquiteta, na seção própria da SPEC.'
+  )
   yield* c(
     'aprovar_spec',
     {
       dentro: [
         'a página inicial mostra as vencidas marcadas e agrupadas',
-        'GET /api/tarefas?vencidas=1 devolve só as vencidas',
-        'a função que separa as vencidas tem teste'
+        'a consulta pela API devolve só as vencidas',
+        'o cálculo que separa as vencidas tem teste'
       ],
       fora: ['editar ou concluir tarefas pela página', 'notificações de vencimento'],
+      // Decisões de PRODUTO (item 14): comportamento, nunca arquivo, função, "estado" ou "campo".
       decisoes: [
-        `escolhi ${sim.posicao === 'fim' ? 'o fim' : 'o topo'} da lista para as vencidas, porque foi a escolha do Jean`,
-        'tratei "vencida" como data de vencimento anterior a hoje, porque a SPEC não fala de hora'
+        `as vencidas ficam ${sim.posicao === 'fim' ? 'no fim' : 'no topo'} da lista, porque foi a escolha do Jean`,
+        'tarefa vencida é a que tem data de vencimento anterior a hoje; o horário não conta, porque a SPEC não fala de hora'
       ],
-      discovery_lido: ['CLAUDE.md', 'docs/.IA/README.md', 'src/cli.js', 'src/tarefas.json'],
+      discovery_lido: ['README.md', 'como a lista de tarefas responde hoje (consulta pela API, sem filtro)'],
       discovery_nao_verificado: [
+        'a tela atual não foi vista (sem navegador na simulação)',
         'como a página será servida em produção (o laboratório só tem a CLI)'
       ],
       criterios_prova: [
@@ -294,8 +369,10 @@ async function* roteiroPlano(sim, perna) {
           teste: 'rodar `node testes/fase-1.mjs`: sai 0 e imprime ok',
           depende: [],
           atende: ['C3'],
+          padroes: [PADRAO_COMENTARIO, PADRAO_TESTE, PADRAO_HOJE],
           comoProvar: 'o teste da função, com datas passadas e futuras'
         },
+        // As fases 2 e 3 dependem só da 1 e não citam arquivo em comum: a resposta traz "grupos que podem rodar juntos: [2,3]".
         {
           nome: 'Rota das vencidas',
           instrucao:
@@ -303,8 +380,9 @@ async function* roteiroPlano(sim, perna) {
           teste: 'rodar `node testes/fase-2.mjs`: sai 0 e imprime ok',
           depende: [1],
           atende: ['C2'],
+          padroes: [PADRAO_COMENTARIO, PADRAO_TESTE, PADRAO_HOJE],
           comoProvar:
-            'GET /api/tarefas?vencidas=1 devolve 200 só com as vencidas, da mais antiga à mais nova'
+            'GET /api/tarefas?vencidas=1 devolve 200 só com as vencidas (ids 3 e 1), da mais antiga à mais nova'
         },
         {
           nome: 'Tela com as vencidas marcadas',
@@ -313,24 +391,34 @@ async function* roteiroPlano(sim, perna) {
           teste: 'rodar `node testes/fase-3.mjs`: sai 0 e imprime ok',
           depende: [1],
           atende: ['C1'],
+          padroes: [PADRAO_COMENTARIO, PADRAO_TESTE, PADRAO_HOJE],
           comoProvar:
-            'abrir a página inicial: as vencidas marcadas e agrupadas na posição escolhida'
+            'abrir a página inicial: as vencidas ("Pagar o aluguel", "Renovar o certificado") marcadas e agrupadas na posição escolhida'
         }
       ],
+      qa: { exigida: true },
       escopo_de_teste:
         'o teste de cada fase (node testes/fase-N.mjs) e a fumaça node testar.mjs; nada além',
       teste_final:
         'abrir a página inicial e chamar a rota das vencidas; as vencidas aparecem marcadas, agrupadas e na API',
       criterios_aceite: 'a página, a rota e a função mostram as mesmas tarefas vencidas'
     },
-    'Três fases pequenas, uma por critério, cada uma com o teste dela. A QA prova C1 e C2 pela interface; C3 fica com o teste.'
+    'Três fases pequenas, uma por critério, cada uma com os padrões do CLAUDE.md e o roteiro de prova. A QA prova C1 e C2 pela interface; C3 fica com o teste.'
   )
+  // O plano.json como a ferramenta o gravou: o arquivo do fim da atividade já perdeu os grupos (as fases deles terminaram), e a
+  // conferência do fim precisa deste retrato.
+  try {
+    sim.planoInicial = JSON.parse(readFileSync(join(pastaViva(sim), 'plano.json'), 'utf8'))
+  } catch {
+    sim.planoInicial = null
+  }
   yield* c(
     'aprovar_plano',
     {
       resumo:
-        'Três fases: a função que separa as vencidas (C3), a rota das vencidas (C2) e a tela com as vencidas marcadas (C1). Cada fase entrega dois arquivos e o teste dela; a QA prova a tela e a rota depois.',
-      decisoes: 'nada',
+        'Três fases: a função que separa as vencidas (C3), a rota das vencidas (C2) e a tela com as vencidas marcadas (C1). Cada fase entrega dois arquivos e o teste dela; a rota e a tela podem rodar juntas depois da função. A QA prova a tela e a rota no fim.',
+      decisoes:
+        'a regra de "vencida" mora numa função só, usada pela rota e pela tela (resposta à pergunta da PO: nada duplicado)',
       fraseParaOJean: FRASE(
         'O plano tem três fases pequenas, uma por critério da SPEC. Posso começar a execução?'
       )
@@ -338,6 +426,9 @@ async function* roteiroPlano(sim, perna) {
     'O plano está pronto. Peço o ok para o techlead começar.'
   )
 }
+
+const INSTRUCAO_FASE_1 =
+  'Criar `src/vencidas.js` com `separarVencidas(tarefas, hoje)`, que devolve `{ vencidas, emDia }` com as vencidas ordenadas da mais antiga; e o teste `testes/fase-1.mjs`. Só esses dois arquivos.'
 
 async function* roteiroTechlead(sim, perna) {
   const c = (...a) => chamar(sim, perna, ...a)
@@ -352,14 +443,46 @@ async function* roteiroTechlead(sim, perna) {
 
   if (leg === 1) {
     yield* c('executar_fase', { numero: 1 }, 'A fase 1 não depende de nada: rodo.')
+    // O dev disse "pronto" com o typecheck do projeto quebrado por causa dele: o harness mediu antes e depois, e a ferramenta recusa.
     yield* c(
       'julgar_fase',
       {
         numero: 1,
         passou: true,
-        veredito: 'node testes/fase-1.mjs saiu 0; diff --stat bate: só src/vencidas.js e o teste'
+        padroes_conferidos: true,
+        veredito: 'node testes/fase-1.mjs saiu 0; diff bate com os padrões'
       },
-      'O pacote mostra o teste verde e só os dois arquivos da fase: aprovo.'
+      'O teste da fase passou e o diff segue os padrões, mas o pacote traz a verificação do projeto: tentei aprovar assim mesmo.',
+      { recusaEsperada: 'a verificação do projeto (tipos) passou a falhar por causa da fase 1: falha nova' }
+    )
+    yield* c(
+      'julgar_fase',
+      {
+        numero: 1,
+        passou: false,
+        veredito:
+          'o typecheck do projeto (node verificar.mjs tipos) passou a falhar nesta fase: o dev deixou o marcador falha-tipos.marker'
+      },
+      'A verificação mostra falha NOVA, criada pela fase. Reprovo e reexecuto com um complemento, sem triagem: é o dev que tira o marcador.'
+    )
+    yield* c(
+      'executar_fase',
+      {
+        numero: 1,
+        instrucao: `${INSTRUCAO_FASE_1} Complemento: a verificação do projeto \`node verificar.mjs tipos\` falha por causa desta fase — existe o marcador falha-tipos.marker na pasta. Remova esse marcador e não mude mais nada.`
+      },
+      'Reexecuto a fase 1 com o complemento na instrução: tentativa 2, a mesma fase.'
+    )
+    yield* c(
+      'julgar_fase',
+      {
+        numero: 1,
+        passou: true,
+        padroes_conferidos: true,
+        veredito:
+          'node testes/fase-1.mjs saiu 0; estilo e tipos verdes; o diff segue os três padrões do CLAUDE.md'
+      },
+      'Agora a verificação do projeto está verde e o diff segue os padrões: aprovo.'
     )
     yield* c(
       'registrar_achado',
@@ -378,42 +501,37 @@ async function* roteiroTechlead(sim, perna) {
         numero: 2,
         passou: false,
         veredito:
-          'node testes/fase-2.mjs saiu 1: ERR_MODULE_NOT_FOUND, a rota importa src/dados.js que não existe'
-      },
-      'O teste da fase caiu: a rota depende de um módulo que não está no repositório. Reprovo e peço de novo ao dev.'
-    )
-    yield* c(
-      'executar_fase',
-      { numero: 2 },
-      'Segunda tentativa da fase 2, com o diagnóstico na instrução.'
-    )
-    yield* c(
-      'julgar_fase',
-      {
-        numero: 2,
-        passou: false,
-        veredito: 'segue falhando: sem src/dados.js a rota não tem de onde ler as tarefas',
+          'node testes/fase-2.mjs saiu 1: ERR_MODULE_NOT_FOUND, a rota importa src/dados.js que não existe',
         achados: [
           {
             nivel: 'bloqueia',
             oQue: 'a rota não tem de onde ler as tarefas: falta src/dados.js, e criá-lo não é escopo da fase 2',
-            onde: 'src/rota-vencidas.js:1'
+            onde: 'src/rota-vencidas.js:3'
           }
         ]
       },
-      'De novo o mesmo erro, e agora está claro que o problema não é do dev: falta uma peça no repositório. Registro como bloqueio.'
+      'O teste da fase caiu: a rota depende de um módulo que não está no repositório. Reprovo e registro o bloqueio.'
     )
-    yield* c('executar_fase', { numero: 2 }, 'Última tentativa por conta própria.')
+    // O ajuste é um ARQUIVO NOVO: fora do que a atividade tocou, então a correção própria do techlead não cabe (limite b) e é triagem.
     yield* c(
-      'julgar_fase',
-      { numero: 2, passou: false, veredito: 'terceira falha: continua sem src/dados.js' },
-      'A terceira falha da mesma fase: a falha fica gravada e a ferramenta me manda pedir a triagem.'
-    )
-    yield* c(
-      'executar_fase',
-      { numero: 2 },
-      'Tento rodar a fase 2 uma quarta vez, por reflexo.',
-      { recusaEsperada: 'a fase aguarda a triagem (a quarta tentativa não sai por conta própria)' }
+      'acrescentar_fase',
+      {
+        fases: [
+          {
+            nome: 'Camada de dados das tarefas',
+            instrucao:
+              'Criar `src/dados.js` com `lerTarefas()`, que lê `src/tarefas.json` e devolve a lista; e o teste `testes/fase-4.mjs`. Só esses dois arquivos.',
+            teste: 'rodar `node testes/fase-4.mjs`: sai 0 e imprime ok',
+            depende: [1],
+            atende: ['C2'],
+            padroes: [PADRAO_COMENTARIO, PADRAO_TESTE]
+          }
+        ],
+        motivo: 'a rota da fase 2 precisa de uma camada de dados que o repositório não tem (C2)',
+        origem: 'techlead'
+      },
+      'Tento resolver sozinho, como fase de correção minha: a camada de dados que falta.',
+      { recusaEsperada: 'limite (b): src/dados.js é arquivo novo, que a atividade ainda não tocou — isso é triagem' }
     )
     const bloqueia = achadosDaFila(sim)
       .filter((a) => a.nivel === 'bloqueia')
@@ -422,12 +540,12 @@ async function* roteiroTechlead(sim, perna) {
       'pedir_triagem',
       {
         motivo:
-          'A fase 2 (rota das vencidas) falhou três vezes pelo mesmo motivo: a rota lê as tarefas de src/dados.js, que não existe no repositório. Preciso saber se a camada de dados entra como fase nova (C2 depende dela) ou se a rota muda.',
+          'A fase 2 (rota das vencidas) falhou: a rota lê as tarefas de src/dados.js, que não existe. Tentei abrir a correção própria e a ferramenta recusou (limite b: é arquivo novo, que a atividade não tocou). Preciso saber se a camada de dados entra como fase nova (C2 depende dela) ou se a rota muda.',
         fase: 2,
         bloqueia: true,
         ...(bloqueia ? { achados: [bloqueia] } : {})
       },
-      'Não é decisão minha mudar o escopo do plano. Peço a triagem da Arquiteta e espero.'
+      'Arquivo novo está fora do que posso corrigir sozinho. Peço a triagem da Arquiteta e espero.'
     )
     return
   }
@@ -443,22 +561,23 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero: 4,
         passou: true,
-        veredito: 'node testes/fase-4.mjs saiu 0; src/dados.js lê as quatro tarefas'
+        padroes_conferidos: true,
+        veredito: 'node testes/fase-4.mjs saiu 0; src/dados.js lê as quatro tarefas e abre com o comentário'
       },
       'A camada de dados existe e o teste dela passa: aprovo.'
     )
-    // A terceira falha da fase 2 foi gravada (pendente, tentativa 4) e a resposta da triagem liberou a fase: o techlead roda a
-    // ORIGINAL de novo, agora que a camada de dados existe, e julga o pacote dela.
+    // A fase 2 falhou uma vez e a triagem liberou a camada de dados: tentativa 2 da ORIGINAL.
     yield* c(
       'executar_fase',
       { numero: 2 },
-      'A triagem respondeu e a camada de dados existe: rodo a fase 2 original de novo, a quarta tentativa.'
+      'A triagem respondeu e a camada de dados existe: rodo a fase 2 original de novo, a segunda tentativa.'
     )
     yield* c(
       'julgar_fase',
       {
         numero: 2,
         passou: true,
+        padroes_conferidos: true,
         veredito: 'node testes/fase-2.mjs saiu 0; a rota lê src/dados.js, criado pela fase 4 (triagem t-1)'
       },
       'Com a camada de dados no lugar, o teste da fase 2 passa. Fecho a fase.'
@@ -469,10 +588,48 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero: 3,
         passou: true,
-        veredito: 'node testes/fase-3.mjs saiu 0; src/tela.js marca as vencidas'
+        padroes_conferidos: true,
+        veredito:
+          'node testes/fase-3.mjs saiu 0; src/tela.js marca as vencidas. Furo: o teste só confere a vencida, não a em dia'
       },
-      'A tela marca as vencidas; o agrupamento na posição escolhida é com a QA. Aprovo a fase.'
+      'A tela marca as vencidas e o diff segue os padrões. Mas o teste só cobre a vencida: uma tela que marcasse tudo passaria. Aprovo a fase e abro um ajuste.'
     )
+    // Correção pequena DENTRO do contexto (decisão 8): critério já aprovado (C1), arquivo que a atividade já tocou (o teste da fase 3),
+    // instrução curta, motivo e padrões — a ferramenta mede e aceita, sem triagem e sem gate.
+    yield* c(
+      'acrescentar_fase',
+      {
+        fases: [
+          {
+            nome: 'Caso da tarefa em dia no teste da tela',
+            instrucao:
+              'Acrescentar em `testes/fase-3.mjs` o caso da tarefa em dia: ela sai com a classe `em-dia` e sem a marca de vencida; só esse arquivo.',
+            teste: 'rodar `node testes/fase-3.mjs`: sai 0 e imprime ok',
+            depende: [],
+            atende: ['C1'],
+            padroes: [PADRAO_TESTE]
+          }
+        ],
+        motivo:
+          'o teste da fase 3 só confere a tarefa vencida: uma tela que marcasse todas como vencidas passaria (C1)',
+        origem: 'techlead'
+      },
+      'É pequeno e está no contexto: um caso a mais no teste que a fase 3 já tocou, para o critério C1. Abro a fase de correção eu mesmo, sem triagem.'
+    )
+    const ajuste = lerAtividade(sim).fases.find((f) => f.origem === 'techlead' && f.estado !== 'ok')?.numero
+    if (ajuste) {
+      yield* c('executar_fase', { numero: ajuste }, `Rodo a correção que abri (fase ${ajuste}).`)
+      yield* c(
+        'julgar_fase',
+        {
+          numero: ajuste,
+          passou: true,
+          padroes_conferidos: true,
+          veredito: `node testes/fase-3.mjs saiu 0; o caso da tarefa em dia entrou e o teste termina com "ok: …"`
+        },
+        'O caso novo entrou no teste e passa: aprovo a correção.'
+      )
+    }
     yield* c(
       'entregar_para_qa',
       {},
@@ -496,6 +653,7 @@ async function* roteiroTechlead(sim, perna) {
         {
           numero,
           passou: true,
+          padroes_conferidos: true,
           veredito: `node testes/fase-${numero}.mjs saiu 0; a ordenação das vencidas foi gravada em src/ordenacao.json`
         },
         'A correção cumpre o que a QA viu faltar: aprovo.'
@@ -515,6 +673,7 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero,
         passou: true,
+        padroes_conferidos: true,
         veredito: `node testes/fase-${numero}.mjs saiu 0; src/vencidas.js termina com a linha de fim padrão`
       },
       'A correção do review está feita: aprovo.'
@@ -546,6 +705,7 @@ async function* roteiroTriagem(sim, perna) {
           teste: 'rodar `node testes/fase-4.mjs`: sai 0 e imprime ok',
           atende: ['C2'],
           depende: [1],
+          padroes: [PADRAO_COMENTARIO, PADRAO_TESTE],
           comoProvar: 'o teste da camada de dados; a rota das vencidas passa a ter de onde ler'
         }
       ],
@@ -586,11 +746,12 @@ async function* roteiroQa(sim, perna) {
     }
   })()
   const c2Passou = api.ok && ordemDaApi.join() === '3,1'
-  // C1 (tela): na simulação não há navegador; lê o HTML da página inicial pela API do mesmo servidor.
+  // C1 (tela): na simulação não há navegador (o `ver_tela` e o `testar_na_tela` abririam o Chromium do Playwright, que não existe
+  // aqui); lê o HTML da página inicial pela API do mesmo servidor.
   const pagina = yield* c(
     'chamar_api',
     { metodo: 'GET', url: `${url}/` },
-    'C1 se prova pela tela. Na simulação não há navegador (testar_na_tela abriria o Playwright): leio o HTML da página inicial pela API do mesmo servidor.',
+    'C1 se prova pela tela. Na simulação não há navegador (ver_tela e testar_na_tela abririam o Playwright): leio o HTML da página inicial pela API do mesmo servidor.',
     { tolerar: true }
   )
   const esperada = `vencidas-no-${sim.posicao}`
@@ -659,7 +820,10 @@ async function* roteiroFechamento(sim, perna) {
   if (leg === 1) {
     writeFileSync(
       veredito,
-      '- [corrige] src/vencidas.js:6 o arquivo não termina com a linha de fim padrão. Risco: todo editor e todo `git diff` acusam "no newline"; dano pequeno; sem janela.\n- [nit] src/tela.js:3 o nome `marca` poderia dizer o que marca.\nComo olhei: git diff da branch contra a base e os testes das fases.\n',
+      '- [corrige] src/vencidas.js:6 o arquivo não termina com a linha de fim padrão. Risco: todo editor e todo `git diff` acusam "no newline"; dano pequeno; sem janela.\n' +
+        '- [corrige] README.md:3 o README só diz que o laboratório é uma CLI de tarefas: não conta que a listagem marca as vencidas nem que a API aceita ?vencidas=1. Risco: quem lê o README não descobre o recurso; dano pequeno; sem janela.\n' +
+        '- [nit] src/tela.js:7 o nome `marca` poderia dizer o que marca.\n' +
+        'Como olhei: git diff da branch contra a base e os testes das fases.\n',
       'utf8'
     )
     yield* c(
@@ -677,39 +841,106 @@ async function* roteiroFechamento(sim, perna) {
       },
       'Abro o review final: uma sessão separada lê o diff da atividade contra a SPEC, sabendo o que a QA já provou.'
     )
+    // Achado de DOCUMENTO é meu (decisão 9): `documentar`, sem fase, sem pergunta ao Jean e sem novo review. Só no fechamento ("revisao"),
+    // então vem antes da fase de correção do código (que devolve a bola ao techlead).
+    yield* c(
+      'documentar',
+      {
+        arquivos: ['README.md'],
+        instrucao:
+          'Acrescentar ao README.md a seção "Tarefas vencidas": a listagem marca cada vencida com "[VENCIDA]" e as agrupa na posição escolhida; a consulta ?vencidas=1 da API devolve só as vencidas, da mais antiga à mais nova. Confira cada fato nos testes das fases.',
+        motivo: 'o review final achou o README sem o recurso novo (README.md:3)'
+      },
+      'O [corrige] do README é documentação: é meu, por documentar, e não vira fase. Escrevo agora, antes de devolver o código ao techlead.'
+    )
+    // O [corrige] de CÓDIGO cabe numa fase pequena dentro do escopo (origem review): sem gate, o techlead roda.
+    const numeroDaFase = lerAtividade(sim).fases.length + 1
     yield* c(
       'acrescentar_fase',
       {
         fases: [
           {
             nome: 'Terminar src/vencidas.js com a linha de fim',
-            instrucao:
-              'Terminar `src/vencidas.js` com a linha de fim padrão e criar o teste `testes/fase-6.mjs` que confere isso. Só esses dois arquivos.',
-            teste: 'rodar `node testes/fase-6.mjs`: sai 0 e imprime ok',
+            instrucao: `Terminar \`src/vencidas.js\` com a linha de fim padrão e criar o teste \`testes/fase-${numeroDaFase}.mjs\` que confere isso. Só esses dois arquivos.`,
+            teste: `rodar \`node testes/fase-${numeroDaFase}.mjs\`: sai 0 e imprime ok`,
             depende: [],
-            atende: ['C3']
+            atende: ['C3'],
+            padroes: [PADRAO_TESTE]
           }
         ],
         motivo:
-          'o review final apontou o fim de linha de src/vencidas.js; é o mesmo objetivo (C3), dentro do escopo'
+          'o review final apontou o fim de linha de src/vencidas.js; é o mesmo objetivo (C3), dentro do escopo',
+        origem: 'review'
       },
-      'O [corrige] do review cabe numa fase pequena dentro do escopo: não precisa de gate. O nit fica na fila.'
+      'O [corrige] de código cabe numa fase pequena dentro do escopo: não precisa de gate. O nit fica na fila.'
     )
     return
   }
+  // Segundo review final, sobre a correção de código (o README já foi escrito por documentar). O revisor ainda não vê a página aberta:
+  // o que ele aponta é respondido com a prova da QA (achados_resolvidos, tipo evidencia), não com mais uma rodada.
   writeFileSync(
     veredito,
-    'sem achados\nComo olhei: git diff da branch contra a base; src/vencidas.js termina com a linha de fim padrão.\n',
+    '- [corrige] src/tela.js:4 não consegui conferir só pelo diff que a página agrupa as vencidas na posição que o Jean escolheu. Risco: a lista sai na ordem errada sem ninguém notar; dano pequeno; sem janela.\n' +
+      'Como olhei: git diff da branch contra a base; src/vencidas.js termina com a linha de fim padrão e o README descreve o recurso. Não abri a página.\n',
     'utf8'
   )
   yield* c(
     'revisar_mudanca',
     {
       foco: 'as tarefas vencidas na tela e na API, com a correção do review',
-      caminhos: ['src/vencidas.js', 'testes/fase-6.mjs'],
+      caminhos: ['src/vencidas.js', 'testes/fase-7.mjs', 'README.md'],
       tipo: 'final'
     },
-    'Segundo review final, agora sobre a correção: o mesmo escopo, o diff novo.'
+    'Segundo review final, agora sobre a correção de código: o mesmo escopo, o diff novo.'
+  )
+  // Uma rodada de correção por review: depois do 2º final não se abre fase de review (o resto é pendência)…
+  yield* c(
+    'acrescentar_fase',
+    {
+      fases: [
+        {
+          nome: 'Conferir a ordem na tela',
+          instrucao:
+            'Acrescentar em `src/tela.js` um comentário que diga onde a ordem das vencidas é decidida; só esse arquivo.',
+          teste: 'rodar `node testar.mjs`: sai 0 e imprime ok',
+          depende: [],
+          atende: ['C1'],
+          padroes: [PADRAO_COMENTARIO]
+        }
+      ],
+      motivo: 'o 2º review apontou a ordem na tela (C1)',
+      origem: 'review'
+    },
+    'Tento abrir mais uma fase de correção pelo 2º review, por reflexo.',
+    { recusaEsperada: 'uma rodada de correção por review; o resto é pendência' }
+  )
+  // …e nem um 3º review final. Sem código novo depois do 2º, o anterior vale (aceito, sem revisor).
+  yield* c(
+    'revisar_mudanca',
+    {
+      foco: 'as tarefas vencidas na tela e na API',
+      caminhos: ['src/tela.js'],
+      tipo: 'final'
+    },
+    'Peço um terceiro review por reflexo; como nada de código mudou depois do segundo, o anterior vale.'
+  )
+  // Nenhuma ferramenta da Arquiteta muda código depois do 2º final (é a regra); o roteiro grava a reabertura de uma fase no
+  // atividade.json, como o teste de ferramentas faz, para provar a recusa do 3º review com código mudado.
+  gravarAtividade(sim, (a) => {
+    const fase = [...a.fases].reverse().find((f) => f.origem === 'review') ?? a.fases.at(-1)
+    const em = new Date(Date.now() + 60_000).toISOString()
+    fase.reaberturas = [...(fase.reaberturas ?? []), { em, motivo: 'simulação: código mexido depois do 2º review final' }]
+    a.reviewFinalInvalidado = { em, fase: fase.numero, motivo: 'simulação: fase reaberta depois do 2º final' }
+  })
+  yield* c(
+    'revisar_mudanca',
+    {
+      foco: 'as tarefas vencidas na tela e na API, depois de mexer no código de novo',
+      caminhos: ['src/vencidas.js'],
+      tipo: 'final'
+    },
+    'Terceiro review final com código mudado depois do segundo: a regra diz que não existe.',
+    { recusaEsperada: 'duas rodadas de review já rodaram: não há terceiro final' }
   )
   const nit = achadosDaFila(sim).find((a) => a.nivel === 'nit' && a.origem === 'techlead')?.id
   yield* c(
@@ -728,11 +959,12 @@ async function* roteiroFechamento(sim, perna) {
     },
     'Sobrou um polimento fora do escopo. Vale uma atividade registrada, com o motivo escrito, em vez de aumentar esta.'
   )
-  // O que o projeto tem de novo e versionável: a consolidação commita só isso.
+  // O que o projeto tem de novo e versionável: a consolidação commita só isso. (`gitDoLab` dá `trim()` na saída inteira, que come o
+  // espaço da primeira linha de " M README.md": por isso o corte é por expressão e não por posição.)
   const status = sim
     .gitDoLab(sim.pastaProjeto, 'status', '--porcelain', '-uall')
     .split('\n')
-    .map((l) => l.slice(3).trim().replace(/^"|"$/g, ''))
+    .map((l) => l.replace(/^\s*[A-Z?!]{1,2}\s+/, '').trim().replace(/^"|"$/g, ''))
     .filter(Boolean)
   yield* c(
     'consolidar',
@@ -746,11 +978,11 @@ async function* roteiroFechamento(sim, perna) {
     'concluir_atividade',
     {
       resultado:
-        'A listagem do laboratório marca e agrupa as tarefas vencidas na posição que o Jean escolheu, e GET /api/tarefas?vencidas=1 devolve só as vencidas, da mais antiga à mais nova. Foram seis fases: a função, a rota, a tela, a camada de dados (pedida pela triagem), a correção da QA (ordenação) e a do review (linha de fim). A QA reprovou a primeira rodada por causa do agrupamento e aprovou a segunda.',
+        'A listagem do laboratório marca e agrupa as tarefas vencidas na posição que o Jean escolheu, e a consulta de vencidas da API devolve só elas, da mais antiga à mais nova. Foram sete fases: a função, a rota, a tela, a camada de dados (pedida pela triagem), o caso de teste da tarefa em dia (correção do techlead), a ordenação (correção da QA) e a linha de fim (correção do review). A QA reprovou a primeira rodada por causa do agrupamento e aprovou a segunda; o README foi escrito por documentar.',
       consolidacao:
-        'consolidar commitou na branch da atividade os arquivos de src/ e testes/ das seis fases.',
+        'consolidar commitou na branch da atividade os arquivos de src/, testes/ e o README.md das sete fases e da documentação.',
       nao_confirmado:
-        'A tela é a simulada pela API (sem navegador): o agrupamento foi conferido no HTML, não numa janela. O formato da data virou pendência.',
+        'A tela é a simulada pela API (sem navegador): o agrupamento foi conferido no HTML, não numa janela. O formato da data virou pendência. Depois do 2º review o roteiro mexeu no código de uma fase só para provar a recusa do 3º review (simulação).',
       roteiro_teste:
         'Abra http://127.0.0.1:' +
         sim.portaApi +
@@ -758,12 +990,20 @@ async function* roteiroFechamento(sim, perna) {
         (sim.posicao === 'fim' ? 'no fim' : 'no topo') +
         ' da lista; depois abra /api/tarefas?vencidas=1 e veja só essas duas, a mais antiga primeiro.',
       documentacao:
-        'nada — porque a atividade não muda regra de negócio nem arquitetura; o formato da data ficou como pendência.',
+        'README.md atualizado por documentar d-1 (seção "Tarefas vencidas", pedida pelo review final); nada na base da verdade além disso, porque a atividade não muda regra de negócio nem arquitetura.',
+      // O que o 2º review deixou em aberto é respondido com a prova da QA (C1 provado na rodada 2), apontada por arquivo:linha.
+      achados_resolvidos: [
+        {
+          achado: 'src/tela.js:4',
+          tipo: 'evidencia',
+          como: 'provas/qa/c1/resultado.json: a QA abriu a página na rodada 2 e viu data-ordem igual ao escolhido pelo Jean'
+        }
+      ],
       fraseParaOJean: FRASE(
         'As tarefas vencidas agora aparecem marcadas e agrupadas, na tela e na API. Posso concluir a atividade?'
       )
     },
-    'Está tudo no lugar: a QA aprovou, o review ficou limpo, a pendência está registrada e o commit feito. Concluo.'
+    'Está tudo no lugar: a QA aprovou, o README foi escrito, o review não tem terceira rodada, a pendência está registrada e o commit feito. Concluo.'
   )
 }
 

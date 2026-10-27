@@ -3,6 +3,10 @@
  * web lê, o repositório git do projeto `laboratorio`, a ficha de acessos, o registro de projetos da web e o servidor HTTP
  * local que faz o papel do "ambiente de teste" que a QA chama.
  *
+ * O repositório do laboratório tem o `CLAUDE.md` com as convenções que o plano cita em `padroes`, e o `verificar.mjs` que o
+ * `ambientes.json` declara em `comandosDeVerificacao` (o harness o roda antes e depois de cada fase de código; ele sai 1 quando existe
+ * o marcador `falha-<nome>.marker`, que o dev falso deixa na fase 1). `comandosDeTeste` lista `node testes/fase-N.mjs` até a fase 9.
+ *
  * Nada aqui fala com a rede, com a VPS ou com um modelo. O servidor lê o repositório do laboratório a cada requisição:
  * o que ele responde depende dos arquivos que o dev falso escreveu (a rota só existe depois da fase 2 e da camada de
  * dados, a página só agrupa as vencidas depois da correção da QA). É assim que a QA reprova na rodada 1 e aprova na 2
@@ -107,9 +111,24 @@ export function prepararRaiz({ raiz, limpar, portaApi }) {
     join(pasta, 'README.md'),
     '# laboratorio\n\nCLI de tarefas em Node puro — o projeto de teste da Mikoshi. Simulação do G.29.\n'
   )
+  // O CLAUDE.md do laboratório é a convenção escrita que o plano CITA em `padroes` (G.29 melhorias por agente, bloco 1): com ele
+  // no repositório, `definir_fases` exige `padroes` em toda fase de código, o dev recebe a lista no pedido e o techlead a confere.
   escrever(
     join(pasta, 'CLAUDE.md'),
-    '# laboratorio\n\n- Teste: `node testar.mjs` (fumaça) e `node testes/fase-N.mjs` (um por fase).\n- Node puro, sem dependências; `src/` é o código, `testes/` os testes.\n'
+    '# laboratorio\n\n' +
+      '- Teste: `node testar.mjs` (fumaça) e `node testes/fase-N.mjs` (um por fase).\n' +
+      '- Node puro, sem dependências; `src/` é o código, `testes/` os testes.\n' +
+      '- Todo arquivo novo de `src/` abre com um comentário de uma linha dizendo o que ele faz.\n' +
+      '- Todo teste termina imprimindo uma linha `ok: …` (é o que o harness lê para dizer que passou).\n' +
+      '- Funções de data recebem `hoje` por parâmetro (AAAA-MM-DD), nunca `new Date()` dentro delas.\n' +
+      '- Verificação do projeto: `node verificar.mjs estilo` e `node verificar.mjs tipos` (saem 1 quando existe o marcador `falha-<nome>.marker`).\n'
+  )
+  // A verificação mecânica do projeto (o `lint` e o `tsc` do laboratório): o harness a roda ANTES e DEPOIS de cada fase de código
+  // (`comandosDeVerificacao`, abaixo). Falha quando existe o marcador `falha-<nome>.marker` — é assim que o dev falso "quebra" o
+  // typecheck por causa da fase (falha nova → `julgar_fase passou:true` recusa), sem depender de uma ferramenta de verdade.
+  escrever(
+    join(pasta, 'verificar.mjs'),
+    "import { existsSync } from 'node:fs'\nconst nome = process.argv[2]\nif (existsSync(`falha-${nome}.marker`)) {\n  console.log(`${nome}: FALHOU (marcador falha-${nome}.marker presente)`)\n  process.exit(1)\n}\nconsole.log(`${nome}: ok`)\n"
   )
   escrever(
     join(pasta, 'package.json'),
@@ -130,7 +149,7 @@ export function prepararRaiz({ raiz, limpar, portaApi }) {
   )
   escrever(
     join(pasta, 'docs', '.IA', 'environment', 'ambientes.json'),
-    `${JSON.stringify({ teste: { host: 'alias-ssh', pasta: '/srv/laboratorio', branchBase: 'main', urlBase: `http://127.0.0.1:${portaApi}/`, comandoDeFumaca: 'node testar.mjs', comandosDeTeste: [1, 2, 3, 4, 5, 6].map((n) => `node testes/fase-${n}.mjs`) } }, null, 2)}\n`
+    `${JSON.stringify({ teste: { host: 'alias-ssh', pasta: '/srv/laboratorio', branchBase: 'main', urlBase: `http://127.0.0.1:${portaApi}/`, comandoDeFumaca: 'node testar.mjs', comandosDeTeste: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `node testes/fase-${n}.mjs`), comandosDeVerificacao: ['node verificar.mjs estilo', 'node verificar.mjs tipos'] } }, null, 2)}\n`
   )
   escrever(
     join(pasta, 'docs', '.IA', 'environment', 'navegador.json'),
