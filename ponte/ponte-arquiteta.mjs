@@ -914,12 +914,363 @@ export function mesmaPerna(a, b) {
   return !!a && !!b && a.papel === b.papel && (a.momento ?? null) === (b.momento ?? null) && !!a.legado === !!b.legado
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// G.29 melhorias por agente, itens 9 e 10 (docs/G29-MELHORIAS-POR-AGENTE.md §2.4 e §7): o prompt de abertura da triagem e do
+// fechamento da Arquiteta traz o CONTEÚDO inline, lido do disco pela ponte, e `observar_projeto` tem teto nessas duas pernas.
+//
+// Por quê: na primeira atividade real com agentes ("Arquivar tarefas", 27/10, 71 min) a Arquiteta em Opus chamou
+// `observar_projeto` 22 vezes (5 no plano, 7 nos três fechamentos, 8 nas duas triagens; cada uma abre um observador Sonnet de
+// 30 a 60 s) e passou ~32 min relendo o projeto antes de cada decisão, inclusive onde o pedido do techlead já dizia tudo.
+// Na triagem ela ainda tentou `marcar_fase` e mandou um `python3 -c` ler `plano.json`: sinal de que o prompt não trazia o que
+// ela precisa. A saída é entregar o material (barato: a ponte lê arquivo, sem modelo) e limitar a releitura.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Quantas chamadas de `observar_projeto` a Arquiteta faz numa perna de triagem ou de fechamento; a 3ª é recusada. */
+export const TETO_OBSERVACOES_POR_PERNA = 2
+/** O tamanho máximo do prompt de abertura da triagem/fechamento, com tudo dentro (inclusive o aviso do que foi cortado). */
+export const TETO_PROMPT_DE_ABERTURA = 12000
+/** As pernas com teto: a Arquiteta do PLANO precisa explorar o projeto (e a perna legada e as de outros papéis não mudam). */
+const MOMENTOS_COM_TETO_DE_OBSERVACAO = ['triagem', 'fechamento']
+export const FERRAMENTA_OBSERVAR = 'mcp__arquiteta__observar_projeto'
+/** A recusa da 3ª observação: aponta para o que o prompt de abertura já trouxe e diz o que fazer se faltou algo. */
+export const MENSAGEM_TETO_DE_OBSERVACOES =
+  `teto de ${TETO_OBSERVACOES_POR_PERNA} observações nesta perna: o prompt de abertura já trouxe a triagem/o review, os achados, as fases e os critérios. ` +
+  'Decida com isso (`responder_triagem` / siga o fechamento) e, se faltou algo que só uma leitura resolve, diga o quê no texto da decisão — vira melhoria do prompt.'
+
+/** A perna tem teto de observações? Só a Arquiteta na triagem e no fechamento; plano, outros papéis e a perna legada ficam sem. */
+export function pernaTemTetoDeObservacao(perna) {
+  return !!perna && !perna.legado && perna.papel === 'arquiteta' && MOMENTOS_COM_TETO_DE_OBSERVACAO.includes(perna.momento)
+}
+
+/** Pura: a `n`-ésima chamada de `observar_projeto` desta perna (1 = a primeira) passa? */
+export function observacaoPassa(perna, n) {
+  return !pernaTemTetoDeObservacao(perna) || n <= TETO_OBSERVACOES_POR_PERNA
+}
+
+/**
+ * Quantas `observar_projeto` a MESMA perna já fez antes de este processo abrir (o vigia/a web relança e retoma por `resume`:
+ * a sessão continua, então o contador não zera). Anda o jsonl de trás para frente até o `agente` que abriu a perna; uma
+ * `retomada` da mesma perna é atravessada, qualquer outra abertura é a fronteira. Sem o jsonl (ou sem a abertura nele): zero.
+ */
+export function observacoesJaFeitasNoJsonl(eventos, perna) {
+  if (!Array.isArray(eventos) || !perna) return 0
+  let n = 0
+  for (let i = eventos.length - 1; i >= 0; i--) {
+    const e = eventos[i]
+    if (e?.event === 'agente') {
+      const mesma = e.papel === perna.papel && (e.momento ?? null) === (perna.momento ?? null)
+      if (mesma && e.motivo === 'retomada') continue
+      return mesma ? n : 0
+    }
+    if (e?.event === 'ferramenta-inicio' && e.nome === FERRAMENTA_OBSERVAR && (e.ator ?? perna.papel) === perna.papel) n++
+  }
+  return 0
+}
+
+const lerTextoSeguro = (arquivo) => {
+  try {
+    return readFileSync(arquivo, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** Corta em `max` caracteres e termina com "…" (nunca passa de `max`). */
+function cortarTexto(texto, max) {
+  const t = String(texto ?? '').trim()
+  return t.length <= max ? t : `${t.slice(0, Math.max(0, max - 1)).trimEnd()}…`
+}
+/** Uma linha só: quebras e espaços repetidos viram um espaço, depois corta. */
+const emUmaLinha = (texto, max) => cortarTexto(String(texto ?? '').replace(/\s+/g, ' '), max)
+
+/** Junta itens (um por linha) sem passar de `max`; o que não coube vira uma linha dizendo quantos ficaram de fora. */
+function listarComLimite(itens, max, rotulo) {
+  const saida = []
+  let usado = 0
+  for (let i = 0; i < itens.length; i++) {
+    const item = itens[i]
+    if (usado + item.length + 1 > max && saida.length > 0) {
+      saida.push(`… mais ${itens.length - i} ${rotulo} não listados (teto da seção)`)
+      return saida.join('\n')
+    }
+    saida.push(saida.length === 0 && item.length > max ? cortarTexto(item, max) : item)
+    usado += item.length + 1
+  }
+  return saida.join('\n')
+}
+
+/**
+ * Os blocos `diff --git` de um diff em texto: arquivo (o lado `b/`), linhas +/- e o texto do bloco. A contagem é da ponte, sem
+ * git: só vale depois do primeiro `@@` (antes dele `---`/`+++` são cabeçalho, não linha mudada).
+ */
+function blocosDoDiff(diff) {
+  const mapa = new Map()
+  for (const parte of String(diff ?? '').split(/^(?=diff --git )/m)) {
+    const cab = /^diff --git a\/(.*) b\/(.*?)\r?(?:\n|$)/.exec(parte)
+    if (!cab) continue
+    let mais = 0
+    let menos = 0
+    let emHunk = false
+    let binario = false
+    for (const linha of parte.split('\n')) {
+      if (!emHunk) {
+        if (linha.startsWith('@@')) emHunk = true
+        else if (/^(Binary files|GIT binary patch)/.test(linha)) binario = true
+        continue
+      }
+      if (linha.startsWith('+')) mais++
+      else if (linha.startsWith('-')) menos++
+    }
+    mapa.set(cab[2], { mais, menos, binario, texto: parte })
+  }
+  return mapa
+}
+const linhaDeStat = (arquivo, info) => `${arquivo} | ${info.binario ? 'binário' : `+${info.mais} -${info.menos}`}`
+
+/** Os números de `fases/fase-N.diff` gravados, em ordem. */
+function numerosDeSnapshot(pasta) {
+  try {
+    return readdirSync(join(pasta, 'fases'))
+      .map((nome) => /^fase-(\d+)\.diff$/.exec(nome))
+      .filter(Boolean)
+      .map((m) => Number(m[1]))
+      .sort((a, b) => a - b)
+  } catch {
+    return []
+  }
+}
+const lerSnapshot = (pasta, n) => blocosDoDiff(lerTextoSeguro(join(pasta, 'fases', `fase-${n}.diff`)))
+
+/**
+ * O que a fase `n` mexeu, em linhas de stat: os arquivos cujo bloco no `fase-N.diff` difere do snapshot anterior (os snapshots
+ * são ACUMULADOS da atividade, então o +/- é o do arquivo inteiro até ali, não só da fase).
+ */
+function statDaFase(pasta, n, numeros) {
+  if (!numeros.includes(n)) return []
+  const atual = lerSnapshot(pasta, n)
+  const anterior = [...numeros].reverse().find((k) => k < n)
+  const antes = anterior === undefined ? new Map() : lerSnapshot(pasta, anterior)
+  const linhas = []
+  for (const [arquivo, info] of atual) if (antes.get(arquivo)?.texto !== info.texto) linhas.push(linhaDeStat(arquivo, info))
+  return linhas
+}
+
+/**
+ * O que a atividade inteira mudou, sem rodar git: a união dos arquivos de todos os `fase-N.diff`. Os snapshots são acumulados,
+ * então o mais recente de cada arquivo vence (somar contaria duas vezes); um arquivo que sumiu dos snapshots mais novos
+ * (revertido) fica marcado com a última fase em que apareceu.
+ */
+function statAgregado(pasta) {
+  const numeros = numerosDeSnapshot(pasta)
+  if (!numeros.length) return null
+  const uniao = new Map()
+  for (const n of numeros) for (const [arquivo, info] of lerSnapshot(pasta, n)) uniao.set(arquivo, { ...info, ultima: n })
+  const ultimo = numeros[numeros.length - 1]
+  const linhas = [...uniao].map(([arquivo, info]) => `${linhaDeStat(arquivo, info)}${info.ultima < ultimo ? ` (só até fase-${info.ultima}.diff)` : ''}`)
+  const mais = [...uniao.values()].reduce((s, i) => s + i.mais, 0)
+  const menos = [...uniao.values()].reduce((s, i) => s + i.menos, 0)
+  return { arquivos: uniao.size, mais, menos, linhas }
+}
+
+/** As fases da atividade: o estado vivo é do `atividade.json`; sem ele, o `plano.json` (tudo pendente). */
+function fasesDaPasta(pasta, atividade) {
+  const plano = lerJsonSeguro(join(pasta, 'plano.json'))
+  const doPlano = new Map((Array.isArray(plano?.fases) ? plano.fases : []).map((f) => [f.numero, f]))
+  const lista = Array.isArray(atividade?.fases) && atividade.fases.length ? atividade.fases : Array.isArray(plano?.fases) ? plano.fases : []
+  return lista.map((f) => ({
+    numero: f.numero,
+    nome: f.nome ?? '',
+    estado: f.estado ?? 'pendente',
+    tentativa: f.tentativa ?? 1,
+    origem: f.origem ?? doPlano.get(f.numero)?.origem ?? 'plano',
+    atende: Array.isArray(f.atende) ? f.atende : Array.isArray(doPlano.get(f.numero)?.atende) ? doPlano.get(f.numero).atende : [],
+    instrucao: f.instrucao ?? ''
+  }))
+}
+const cabecalhoDaFase = (f) =>
+  `Fase ${f.numero} «${f.nome}» — ${f.estado}, tentativa ${f.tentativa}, origem ${f.origem}${f.atende.length ? `, atende ${f.atende.join(', ')}` : ''}`
+
+function lerAchadosDaPasta(pasta) {
+  return lerTextoSeguro(join(pasta, 'fases', 'achados.jsonl'))
+    .split('\n')
+    .map((l) => {
+      try {
+        return JSON.parse(l)
+      } catch {
+        return null
+      }
+    })
+    .filter((a) => a && typeof a === 'object' && typeof a.id === 'string')
+}
+const linhaDeAchado = (a, marca) =>
+  `- ${a.id} [${a.nivel}] ${marca ? `(${marca}) ` : ''}origem ${a.origem}${a.fase ? `, fase ${a.fase}` : ''} — ${emUmaLinha(a.oQue, 400)} — onde: ${emUmaLinha(a.onde, 160)}${a.destino ? ` — destino: ${a.destino}` : ''}`
+
+function criteriosDaPasta(pasta, atividade) {
+  const spec = lerJsonSeguro(join(pasta, 'spec.json'))
+  const lista = Array.isArray(spec?.criterios) && spec.criterios.length ? spec.criterios : Array.isArray(atividade?.criterios) ? atividade.criterios : []
+  return lista.filter((c) => c?.id).map((c) => `- ${c.id}${c.provaPor ? ` [${c.provaPor}]` : ''}: ${emUmaLinha(c.texto, 300)}`)
+}
+
+/**
+ * Monta o prompt dentro do teto: `abertura` e `fecho` ficam sempre; as seções entram na ordem (a de cima é a que mais pesa) e a
+ * que não cabe é cortada com "…" ou, se nem um pedaço útil sobra, fica de fora — e um aviso no fim diz o que foi cortado, para a
+ * Arquiteta saber que o que lê está incompleto. O total nunca passa de `teto`.
+ */
+export function comporComTeto({ abertura, secoes, fecho, teto = TETO_PROMPT_DE_ABERTURA }) {
+  const RESERVA_DO_AVISO = 520
+  const espaco = teto - abertura.length - fecho.length - 2 - RESERVA_DO_AVISO
+  const partes = [abertura]
+  const cortadas = []
+  const omitidas = []
+  let usado = 0
+  for (const s of secoes) {
+    const bloco = `\n\n### ${s.titulo}\n${s.texto}`
+    if (omitidas.length === 0 && usado + bloco.length <= espaco) {
+      partes.push(bloco)
+      usado += bloco.length
+    } else if (omitidas.length === 0 && espaco - usado > 240) {
+      partes.push(`${bloco.slice(0, espaco - usado - 1).trimEnd()}…`)
+      usado = espaco
+      cortadas.push(s.titulo)
+    } else {
+      omitidas.push(s.titulo)
+    }
+  }
+  if (cortadas.length || omitidas.length) {
+    const o = [
+      cortadas.length ? `cortada(s) no fim: ${cortadas.join('; ')}` : '',
+      omitidas.length ? `fora por falta de espaço: ${omitidas.join('; ')}` : ''
+    ].filter(Boolean)
+    // `cortarTexto` apara as quebras do começo, por isso o "\n\n" entra por fora; a conta fecha em RESERVA_DO_AVISO.
+    partes.push(
+      `\n\n${cortarTexto(
+        `(Aviso: o prompt de abertura tem teto de ${TETO_PROMPT_DE_ABERTURA} caracteres e o que aparece acima está incompleto — ${o.join(' | ')}. ` +
+          `Se a decisão depende do que ficou de fora, é para isso que servem as ${TETO_OBSERVACOES_POR_PERNA} observações.)`,
+        RESERVA_DO_AVISO - 2
+      )}`
+    )
+  }
+  partes.push(`\n\n${fecho}`)
+  return partes.join('')
+}
+
+/** A frase final dos dois prompts: manda decidir com o que está escrito e avisa do teto. */
+const FRASE_DO_TETO = `Decida com o que está acima; \`observar_projeto\` nesta perna tem teto de ${TETO_OBSERVACOES_POR_PERNA} chamadas.`
+
+/** A seção das fases em jogo da triagem: a da triagem e as que não fecharam, com instrução, resumo do dev e o que mexeram. */
+function secaoDasFasesDaTriagem(pasta, fases, triagem) {
+  const numeros = numerosDeSnapshot(pasta)
+  const emJogo = fases.filter((f) => f.numero === triagem?.fase || f.estado !== 'ok')
+  if (!emJogo.length) return '(nenhuma fase em jogo: todas estão ok)'
+  const itens = emJogo.map((f) => {
+    const linhas = [`${cabecalhoDaFase(f)}${f.numero === triagem?.fase ? ' ← a da triagem' : ''}`]
+    if (f.instrucao) linhas.push(`  instrução (resumida): ${emUmaLinha(f.instrucao, 300)}`)
+    const resumo = lerTextoSeguro(join(pasta, 'fases', `fase-${f.numero}.resumo.md`)).replace(/^# Fase [^\n]*\n+/, '')
+    if (resumo.trim()) linhas.push(`  resumo do dev (fases/fase-${f.numero}.resumo.md): ${emUmaLinha(resumo, 800)}`)
+    const stat = statDaFase(pasta, f.numero, numeros)
+    if (stat.length) linhas.push(`  mexeu em (fases/fase-${f.numero}.diff; +/- acumulado do arquivo):\n${stat.slice(0, 12).map((l) => `    ${l}`).join('\n')}${stat.length > 12 ? `\n    … e mais ${stat.length - 12} arquivos` : ''}`)
+    return linhas.join('\n')
+  })
+  return listarComLimite(itens, 4500, 'fases')
+}
+
+/** O prompt de abertura da Arquiteta na TRIAGEM, com o material inline (item 9). */
+function aberturaInlineDaTriagem(pasta) {
+  const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
+  const triagem = lerJsonSeguro(join(pasta, 'triagem.json'))
+  const achados = lerAchadosDaPasta(pasta)
+  const citados = new Set(Array.isArray(triagem?.achados) ? triagem.achados : [])
+  const doDisco = achados.filter((a) => citados.has(a.id) || (a.nivel === 'bloqueia' && !a.destino))
+  const textoDaTriagem = triagem
+    ? `${triagem.id ?? 't-?'} · fase ${triagem.fase ?? '(nenhuma)'} · bloqueia: ${triagem.bloqueia ? 'sim' : 'não'} · achados citados: ${[...citados].join(', ') || 'nenhum'}\nmotivo: ${cortarTexto(triagem.motivo, 1800)}`
+    : '(não encontrei triagem.json na pasta — confira com estado_da_atividade)'
+  const faltantes = [...citados].filter((id) => !achados.some((a) => a.id === id))
+  const itensDeAchado = doDisco.map((a) => linhaDeAchado(a, citados.has(a.id) ? (a.nivel === 'bloqueia' && !a.destino ? 'citado; bloqueia sem destino' : 'citado') : 'bloqueia sem destino'))
+  const textoDosAchados = (itensDeAchado.length ? listarComLimite(itensDeAchado, 4000, 'achados') : '(nenhum achado citado nem bloqueio aberto)') +
+    (faltantes.length ? `\n(citados e não encontrados em fases/achados.jsonl: ${faltantes.join(', ')})` : '')
+  const criterios = criteriosDaPasta(pasta, atividade)
+  return comporComTeto({
+    abertura:
+      'Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. Comece por `estado_da_atividade`. ' +
+      'A ponte já leu da pasta da atividade o que você precisa (abaixo); responda com `responder_triagem`.',
+    secoes: [
+      { titulo: 'triagem.json (o pedido do techlead, ainda sem resposta)', texto: textoDaTriagem },
+      { titulo: 'fases/achados.jsonl: os achados citados e os que bloqueiam sem destino', texto: textoDosAchados },
+      { titulo: 'plano.json / atividade.json: as fases em jogo', texto: secaoDasFasesDaTriagem(pasta, fasesDaPasta(pasta, atividade), triagem) },
+      { titulo: 'spec.json: os critérios', texto: criterios.length ? listarComLimite(criterios, 1800, 'critérios') : '(sem critérios gravados)' }
+    ],
+    fecho: FRASE_DO_TETO
+  })
+}
+
+/** O último bloco do REVIEW.md (o review final), entre os marcadores que `registrarReview` grava; até `max` caracteres. */
+function ultimoReviewFinal(pasta, max) {
+  const texto = lerTextoSeguro(join(pasta, 'REVIEW.md'))
+  const abre = '<!-- review-final -->'
+  const i = texto.lastIndexOf(abre)
+  if (i === -1) return null
+  const corpo = texto.slice(i + abre.length)
+  const f = corpo.indexOf('<!-- /review-final -->')
+  const bloco = (f === -1 ? corpo : corpo.slice(0, f)).trim()
+  return bloco.length <= max ? bloco : `${bloco.slice(0, max - 1).trimEnd()}…\n(cortado: o review final tem ${bloco.length} caracteres; REVIEW.md está inteiro na pasta)`
+}
+
+/** O resumo de `qa.json`: veredito, rodada, cada critério com o resultado (e o que a QA viu, se falhou) e as notas. */
+function resumoDaQa(pasta) {
+  const qa = lerJsonSeguro(join(pasta, 'qa.json'))
+  if (!qa) return '(qa.json não existe: a QA não rodou nesta atividade)'
+  const criterios = (Array.isArray(qa.criterios) ? qa.criterios : []).map(
+    (c) => `- ${c.id}: ${c.resultado}${c.resultado === 'falhou' ? ` — viu: ${emUmaLinha(c.oQueVi, 200)}; esperava: ${emUmaLinha(c.esperava, 160)}` : ''}${c.resultado === 'nao-testavel-aqui' ? ` — ${emUmaLinha(c.porque, 200)}` : ''}`
+  )
+  const notas = (Array.isArray(qa.notas) ? qa.notas : []).map((n) => `- nota [${n.nivel}] ${emUmaLinha(n.oQue, 200)} — ${emUmaLinha(n.onde, 120)}`)
+  return `rodada ${qa.rodada}, veredito: ${qa.veredito}\n${listarComLimite([...criterios, ...notas], 1600, 'itens')}`
+}
+
+/** O prompt de abertura da Arquiteta no FECHAMENTO, com o material inline (item 9). */
+function aberturaInlineDoFechamento(pasta) {
+  const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
+  const fases = fasesDaPasta(pasta, atividade)
+  const criterios = criteriosDaPasta(pasta, atividade)
+  const review = ultimoReviewFinal(pasta, 4000)
+  const pendencias = lerJsonSeguro(join(pasta, 'pendencias.json'))?.pendencias
+  const itensDePendencia = (Array.isArray(pendencias) ? pendencias : []).map(
+    (p) => `- ${p.id} [${p.nivel}] ${emUmaLinha(p.titulo, 160)} — motivo: ${emUmaLinha(p.motivo, 200)}${p.achados?.length ? ` — achados ${p.achados.join(', ')}` : ''}${p.subAtividade ? ` — sub-atividade ${p.subAtividade}` : ''}`
+  )
+  const abertos = lerAchadosDaPasta(pasta).filter((a) => !a.destino)
+  const stat = statAgregado(pasta)
+  const textoDePendencias =
+    `pendencias.json:${itensDePendencia.length ? `\n${listarComLimite(itensDePendencia, 2500, 'pendências')}` : ' nenhuma registrada'}\n` +
+    `achados abertos (fases/achados.jsonl, sem destino):${abertos.length ? `\n${listarComLimite(abertos.map((a) => linhaDeAchado(a)), 1500, 'achados')}` : ' nenhum'}`
+  return comporComTeto({
+    abertura:
+      'Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. Comece por `estado_da_atividade`. ' +
+      'A ponte já leu da pasta da atividade o que você precisa (abaixo). O review final, a consolidação, a documentação e a conclusão são seus.',
+    secoes: [
+      {
+        titulo: 'plano.json / atividade.json e spec.json: o status das fases e os critérios',
+        texto: `${fases.length ? listarComLimite(fases.map(cabecalhoDaFase), 1800, 'fases') : '(sem fases gravadas)'}\n\nCritérios:\n${criterios.length ? listarComLimite(criterios, 1500, 'critérios') : '(sem critérios gravados)'}`
+      },
+      {
+        titulo: 'REVIEW.md: o último review final',
+        texto: review ?? '(REVIEW.md ainda não tem review final — o review final é seu, com `revisar_mudanca`)'
+      },
+      { titulo: 'qa.json / QA.md: o resumo da QA', texto: resumoDaQa(pasta) },
+      { titulo: 'pendencias.json e os achados abertos', texto: textoDePendencias },
+      {
+        titulo: 'fases/fase-N.diff: o que a atividade mudou (a ponte somou, sem rodar git)',
+        texto: stat ? `${stat.arquivos} arquivo(s), +${stat.mais} -${stat.menos}\n${listarComLimite(stat.linhas, 2200, 'arquivos')}` : '(sem snapshots fase-N.diff em fases/)'
+      }
+    ],
+    fecho: FRASE_DO_TETO
+  })
+}
+
 /**
  * O que o agente lê ao abrir uma sessão NOVA. Curto de propósito: o contrato já diz como trabalhar; aqui só vai o que ler
  * na pasta da atividade e por onde começar (G29 §2.2, "passagem por arquivo, nunca por chat"). `pedido` é o texto do Jean
  * como ele escreveu — só a PO e a Arquiteta do plano o recebem (os outros agentes trabalham a partir da SPEC aprovada).
  */
-export function promptDeAbertura(papel, momento, { pedido = '', comPo = true } = {}) {
+export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null } = {}) {
   const pedidoLiteral = String(pedido ?? '').trim()
   const blocoDoPedido = pedidoLiteral ? `\n\nO pedido do Jean, como ele escreveu:\n\n> ${pedidoLiteral.replace(/\n/g, '\n> ')}` : ''
   const comecar = 'Comece por `estado_da_atividade`.'
@@ -931,6 +1282,8 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true } =
     )
   }
   if (papel === 'arquiteta' && momento === 'triagem') {
+    // G.29 melhorias por agente, item 9: com a pasta da atividade o conteúdo vai inline (sem ela, o apontamento curto de antes).
+    if (pasta) return aberturaInlineDaTriagem(pasta)
     return (
       `Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. ${comecar} ` +
       'Leia na pasta da atividade `triagem.json` (o pedido do techlead, ainda sem `resposta`), `fases/achados.jsonl`, `spec.json` e `plano.json`, ' +
@@ -938,6 +1291,7 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true } =
     )
   }
   if (papel === 'arquiteta' && momento === 'fechamento') {
+    if (pasta) return aberturaInlineDoFechamento(pasta)
     return (
       `Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. ${comecar} ` +
       'Leia na pasta da atividade `spec.json`, `plano.json`, `qa.json` e `QA.md` (se a QA rodou), `REVIEW.md` e `pendencias.json` (se existirem) ' +
@@ -2220,7 +2574,34 @@ export async function main({
   // `canUseTool` — a recíproca vale: não se confia numa porta só. Aqui a regra
   // é mais simples que a do envelope, porque a resposta certa é sempre a
   // mesma: fora do ciclo de atividade, a arquiteta não age.
-  const canUseTool = async (toolName, input) => {
+  // G.29 melhorias por agente, item 10 — o TETO de `observar_projeto` por perna da Arquiteta na triagem e no fechamento
+  // (`TETO_OBSERVACOES_POR_PERNA`). Na atividade de 27/10 ela fez 22 observações em 32 min de Opus (8 só nas duas triagens, 7 nos
+  // fechamentos), relendo o projeto onde o prompt já tinha de trazer o material (item 9, acima). O contador é da PERNA: zera quando
+  // `aplicarPerna` abre uma perna nova e NÃO zera numa retomada por `resume` da mesma (a sessão continua; ver o jsonl, lá).
+  // `allowedTools` auto-aprova a ferramenta e o SDK nem consulta o `canUseTool` para ela (memória sdk-leitura-sem-canusetool),
+  // então a regra vale no hook `PreToolUse` (o que de fato barra) E no `canUseTool` (cinto); o mesmo `tool_use_id` não conta duas vezes.
+  let observacoesNaPerna = 0
+  const observacoesPorChamada = new Map()
+  const recusarObservacaoDeMais = (toolName, toolUseId) => {
+    if (toolName !== FERRAMENTA_OBSERVAR || !pernaTemTetoDeObservacao(pernaCorrente)) return null
+    const jaContada = !!toolUseId && observacoesPorChamada.has(toolUseId)
+    const n = jaContada ? observacoesPorChamada.get(toolUseId) : ++observacoesNaPerna
+    if (toolUseId && !jaContada) observacoesPorChamada.set(toolUseId, n)
+    if (observacaoPassa(pernaCorrente, n)) return null
+    if (!jaContada) {
+      enviar({ event: 'observacao-recusada', papel: pernaCorrente.papel, momento: pernaCorrente.momento, n })
+      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${TETO_OBSERVACOES_POR_PERNA} observações por perna (${pernaCorrente.papel}/${pernaCorrente.momento}), chamada ${n}` })
+    }
+    return MENSAGEM_TETO_DE_OBSERVACOES
+  }
+  const hookTetoDeObservacoes = async (input) => {
+    const recusa = recusarObservacaoDeMais(input?.tool_name, input?.tool_use_id)
+    return recusa ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: recusa } } : {}
+  }
+
+  const canUseTool = async (toolName, input, opcoes) => {
+    const recusaDeObservacao = recusarObservacaoDeMais(toolName, opcoes?.toolUseID)
+    if (recusaDeObservacao) return { behavior: 'deny', message: recusaDeObservacao }
     if (permitidas.includes(toolName)) return { behavior: 'allow', updatedInput: input }
     if (subagentes.includes(toolName)) {
       // Terceira porta, e a que deixa rastro: se um `Agent` chegar até aqui,
@@ -2316,7 +2697,7 @@ export async function main({
   /** O prompt de uma sessão NOVA do papel (ver `promptDeAbertura`). No lançamento leva também o que o lançador mandou, se diferir do pedido. */
   const promptDaPernaNova = (perna, { lancamento = false } = {}) => {
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
-    const abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true })
+    const abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null })
     const lancado = String(pedido ?? '').trim()
     // Relançada pelo vigia/web numa sessão nova de papel: o texto do lançador (a resposta do Jean, o aviso da retomada) não pode se perder.
     return lancamento && literal && lancado && lancado !== literal.trim() ? `${abertura}
@@ -2332,6 +2713,9 @@ ${lancado}` : abertura
   const aplicarPerna = (perna, motivo) => {
     pernaCorrente = perna
     atorCorrente = perna.legado ? 'arquiteta' : perna.papel
+    // Perna nova zera o contador de observações; a `retomada` (processo relançado por `resume` da MESMA perna) conta o que o jsonl já viu.
+    observacoesPorChamada.clear()
+    observacoesNaPerna = !perna.legado && motivo === 'retomada' && pernaTemTetoDeObservacao(perna) ? observacoesJaFeitasNoJsonl(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), perna) : 0
     if (perna.legado) {
       permitidas = permitidasDaArquitetaUnica
       disallowedAtual = disallowedDaArquitetaUnica
@@ -2398,6 +2782,11 @@ ${lancado}` : abertura
       }
     }
 
+    // Os hooks da perna: o do "assuma a registrada" (fora da consulta, com projeto) e o teto de observações (só nas pernas que o têm).
+    const hooksPreToolUse = [
+      ...(modo !== 'consulta' && projeto?.apelido ? [{ matcher: 'mcp__arquiteta__assumir_atividade', hooks: [hookAssumirFechaRecebida(home, projeto.apelido, enviar)] }] : []),
+      ...(modo !== 'consulta' && pernaTemTetoDeObservacao(pernaCorrente) ? [{ matcher: FERRAMENTA_OBSERVAR, hooks: [hookTetoDeObservacoes] }] : [])
+    ]
     queryAtual = queryFn({
       prompt: promptCorrente,
       options: {
@@ -2447,10 +2836,9 @@ ${lancado}` : abertura
         // não tem teto nenhum, de propósito).
         ...(modo === 'consulta' ? { maxTurns: 12 } : {}),
         ...(resumeCorrente ? { resume: resumeCorrente } : {}),
-        // "Assuma a registrada X" não deixa a casca `recebida` do próprio pedido barrar o assumir (ver o hook).
-        ...(modo !== 'consulta' && projeto?.apelido
-          ? { hooks: { PreToolUse: [{ matcher: 'mcp__arquiteta__assumir_atividade', hooks: [hookAssumirFechaRecebida(home, projeto.apelido, enviar)] }] } }
-          : {})
+        // "Assuma a registrada X" não deixa a casca `recebida` do próprio pedido barrar o assumir (ver o hook). E o teto de
+        // observações da triagem/fechamento (G.29 melhorias por agente, item 10): o hook é o que barra, ver `recusarObservacaoDeMais`.
+        ...(hooksPreToolUse.length ? { hooks: { PreToolUse: hooksPreToolUse } } : {})
       }
     })
 

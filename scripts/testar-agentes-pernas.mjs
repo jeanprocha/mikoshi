@@ -24,7 +24,11 @@
  *  (8) a recebida (casca que a plataforma cria no envio) é da PO e fecha como respondida;
  *  (9) o vigia: `modeloDaRetomada` pela mesma tabela por estado; `textoDaRetomada` fala com o papel do estado;
  *  (10) `julgar_fase` e as passagens de bola são marcos (`classificarTexto`, `criarOuvinteDoHistoriador`), o evento `agente` vai
- *       ao histórico, e TODO evento da ponte leva `ator` = papel da perna (na legada, 'arquiteta').
+ *       ao histórico, e TODO evento da ponte leva `ator` = papel da perna (na legada, 'arquiteta');
+ *  (16) G.29 melhorias por agente, itens 9 e 10: o prompt de abertura da triagem e do fechamento traz o conteúdo inline (triagem.json,
+ *       achados, fases, critérios; REVIEW.md, qa.json, pendências, stat agregado), com teto de 12 mil caracteres que corta e avisa; e
+ *       `observar_projeto` tem teto de 2 por perna na triagem e no fechamento (hook PreToolUse + canUseTool, evento `observacao-recusada`),
+ *       sem teto no plano, no techlead e na perna legada; o contador zera em perna nova e NÃO zera na retomada por `resume`.
  */
 import { buildSync } from 'esbuild'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -793,6 +797,304 @@ try {
     const legada = vigia.textoDaRetomada({ ...base, estado: 'executando' }, 1)
     conferir('atividade LEGADA em executando (sem comPo nem agente): o texto de sempre, não o do techlead', legada.includes('aprovar_spec / aprovar_plano') && !legada.includes('Você é o techlead') && legada.includes('tentativa 1 de 3'))
   }
+  // =========================================================================
+  console.log('\n(16) G.29 melhorias por agente, itens 9 e 10: abertura inline da triagem e do fechamento; teto de observações')
+  // =========================================================================
+  {
+    const { TETO_OBSERVACOES_POR_PERNA, TETO_PROMPT_DE_ABERTURA, MENSAGEM_TETO_DE_OBSERVACOES, comporComTeto } = ponte
+    const OBSERVAR = 'mcp__arquiteta__observar_projeto'
+    const agora = new Date().toISOString()
+    const jsonl = (linhas) => `${linhas.map((l) => JSON.stringify(l)).join('\n')}\n`
+    const diffDe = (arquivos) =>
+      arquivos
+        .map(([nome, mais, menos]) => `diff --git a/${nome} b/${nome}\nindex 111..222 100644\n--- a/${nome}\n+++ b/${nome}\n@@ -1,${menos} +1,${mais} @@\n${'-linha velha\n'.repeat(menos)}${'+linha nova\n'.repeat(mais)}`)
+        .join('')
+    const SPEC_JSON = {
+      tipo: 'desenvolvimento',
+      porte: 'medio',
+      objetivo: 'listar itens',
+      dentro: [],
+      fora: [],
+      criterios: [
+        { id: 'C1', texto: 'quando abro a tela, vejo a lista', provaPor: 'tela' },
+        { id: 'C2', texto: 'quando chamo a API, ela devolve cinco itens', provaPor: 'api' }
+      ],
+      contrato: { muda: false },
+      decidiSozinha: [],
+      aprovadaEm: agora
+    }
+    const FRASE = 'Decida com o que está acima; `observar_projeto` nesta perna tem teto de 2 chamadas.'
+    /** A atividade no ponto da triagem: fase 1 em curso (instrução longa), fase 2 pendente, uma triagem aberta que cita a-1. */
+    const montarTriagem = () => {
+      const svc = ate('executando')
+      const pasta = pastaViva()
+      svc.marcarFaseEmCurso(1, `Monte a tela da lista de itens. ${'detalhe da instrução '.repeat(40)}FIM-DA-INSTRUCAO`)
+      mkdirSync(join(pasta, 'fases'), { recursive: true })
+      writeFileSync(join(pasta, 'spec.json'), JSON.stringify(SPEC_JSON))
+      writeFileSync(
+        join(pasta, 'fases', 'achados.jsonl'),
+        jsonl([
+          { id: 'a-1', em: agora, origem: 'techlead', fase: 1, nivel: 'corrige', oQue: 'falta a linha de uso do comando prazo', onde: 'bin/tarefa.js:40', destino: null },
+          { id: 'a-2', em: agora, origem: 'qa', fase: null, nivel: 'bloqueia', oQue: 'a lista não aparece sem login', onde: 'src/lista.js:12', destino: null },
+          { id: 'a-3', em: agora, origem: 'dev', fase: 1, nivel: 'nit', oQue: 'NIT-NAO-CITADO', onde: 'x.js:1', destino: null },
+          { id: 'a-4', em: agora, origem: 'review', fase: 1, nivel: 'bloqueia', oQue: 'BLOQUEIO-JA-DESTINADO', onde: 'y.js:2', destino: 'fase:3' }
+        ])
+      )
+      writeFileSync(join(pasta, 'fases', 'fase-1.resumo.md'), `# Fase 1 — tentativa 1\n\nImplementei a tela da lista em src/lista.js e acrescentei o teste. RESUMO-DO-DEV ${'mais um detalhe do resumo '.repeat(60)}FIM-DO-RESUMO\n`)
+      writeFileSync(join(pasta, 'fases', 'fase-1.diff'), diffDe([['src/lista.js', 12, 2], ['README.md', 3, 0]]))
+      writeFileSync(join(pasta, 'triagem.json'), JSON.stringify({ id: 't-1', em: agora, motivo: 'O campo X bloqueia o C1 e a guarda recusou a fase', fase: 1, bloqueia: true, achados: ['a-1'] }))
+      svc.abrirTriagem()
+      return { svc, pasta }
+    }
+
+    // ---- (a) a perna de triagem abre com o material inline
+    limpar()
+    montarTriagem()
+    const triagemInline = (await rodar(ponte, { roteiro: [{}] })).pernas[0].prompt
+    conferir('triagem inline: a Arquiteta/triagem abre e manda começar pelo estado', triagemInline.includes('no momento da TRIAGEM') && triagemInline.includes('estado_da_atividade') && triagemInline.includes('responder_triagem'), triagemInline.slice(0, 300))
+    conferir('triagem inline: o motivo e o cabeçalho do triagem.json (id, fase, bloqueia, achados citados)', triagemInline.includes('O campo X bloqueia o C1') && triagemInline.includes('t-1 · fase 1 · bloqueia: sim · achados citados: a-1'), triagemInline)
+    conferir('triagem inline: o achado citado e o bloqueio sem destino entram (id, nível, oQue, onde, origem)', triagemInline.includes('a-1 [corrige]') && triagemInline.includes('falta a linha de uso do comando prazo') && triagemInline.includes('bin/tarefa.js:40') && triagemInline.includes('a-2 [bloqueia]') && triagemInline.includes('origem qa'), triagemInline)
+    conferir('triagem inline: nit não citado e bloqueio já destinado ficam de fora', !triagemInline.includes('NIT-NAO-CITADO') && !triagemInline.includes('BLOQUEIO-JA-DESTINADO'))
+    conferir('triagem inline: a fase da triagem com número, nome, estado, tentativa, origem e atende', triagemInline.includes('Fase 1 «Tela da lista» — em-curso, tentativa 1, origem plano, atende C1 ← a da triagem'), triagemInline)
+    conferir('triagem inline: a fase pendente também está em jogo', triagemInline.includes('Fase 2 «API da lista» — pendente'))
+    conferir('triagem inline: a instrução vem resumida em 300 caracteres', triagemInline.includes('instrução (resumida): Monte a tela da lista de itens.') && !triagemInline.includes('FIM-DA-INSTRUCAO'))
+    conferir('triagem inline: o resumo do dev em 800 caracteres', triagemInline.includes('RESUMO-DO-DEV') && !triagemInline.includes('FIM-DO-RESUMO') && !triagemInline.includes('# Fase 1 — tentativa 1'))
+    conferir('triagem inline: o stat do fase-1.diff, contado pela ponte', triagemInline.includes('src/lista.js | +12 -2') && triagemInline.includes('README.md | +3 -0'), triagemInline)
+    conferir('triagem inline: os critérios da SPEC, id e texto', triagemInline.includes('C1 [tela]: quando abro a tela, vejo a lista') && triagemInline.includes('C2 [api]: quando chamo a API, ela devolve cinco itens'))
+    conferir('triagem inline: termina com a frase do teto e cabe no teto', triagemInline.endsWith(FRASE) && triagemInline.length <= TETO_PROMPT_DE_ABERTURA, `${triagemInline.length}`)
+    console.log(`\n----- EXEMPLO REAL: prompt de abertura da triagem (${triagemInline.length} caracteres) -----\n${triagemInline}\n----- fim do exemplo -----\n`)
+
+    // ---- (b) a perna de fechamento
+    limpar()
+    {
+      const svc = ate('revisao')
+      const pasta = pastaViva()
+      mkdirSync(join(pasta, 'fases'), { recursive: true })
+      writeFileSync(join(pasta, 'spec.json'), JSON.stringify(SPEC_JSON))
+      if (!existsSync(join(pasta, 'qa.json'))) writeFileSync(join(pasta, 'qa.json'), JSON.stringify({ rodada: 1, em: agora, veredito: 'aprovado', criterios: aprova.criterios, notas: [] }))
+      writeFileSync(
+        join(pasta, 'REVIEW.md'),
+        `# Review da fase 1\n\nFASE-1-FORA-DO-FINAL\n\n<!-- review-final -->\n# Review final — Lista de itens (2026-10-27 20:00)\n\nVeredito: corrige. REVIEW-FINAL-CONTEUDO falta a linha de uso em bin/tarefa.js:40.\n<!-- /review-final -->\n`
+      )
+      writeFileSync(
+        join(pasta, 'pendencias.json'),
+        JSON.stringify({ pendencias: [{ id: 'p-1', titulo: 'Documentar o quarto estado', motivo: 'não coube nesta atividade', achados: ['a-2'], nivel: 'endurece', subAtividade: null }] })
+      )
+      writeFileSync(
+        join(pasta, 'fases', 'achados.jsonl'),
+        jsonl([
+          { id: 'a-1', em: agora, origem: 'review', fase: 1, nivel: 'corrige', oQue: 'ACHADO-ABERTO-DO-REVIEW', onde: 'bin/tarefa.js:40', destino: null },
+          { id: 'a-2', em: agora, origem: 'review', fase: 2, nivel: 'endurece', oQue: 'ACHADO-JA-DESTINADO', onde: 'README.md:3', destino: 'pendencia:p-1' }
+        ])
+      )
+      writeFileSync(join(pasta, 'fases', 'fase-1.diff'), diffDe([['src/lista.js', 12, 2], ['README.md', 3, 0]]))
+      writeFileSync(join(pasta, 'fases', 'fase-2.diff'), diffDe([['src/lista.js', 20, 3], ['src/api.js', 8, 0]]))
+      const r = await rodar(ponte, { roteiro: [{}] })
+      const fe = r.pernas[0].prompt
+      conferir('fechamento inline: a Arquiteta/fechamento abre', fe.includes('no momento do FECHAMENTO') && agenteDe(r.eventos).join() === 'arquiteta/fechamento:inicio', agenteDe(r.eventos).join())
+      conferir('fechamento inline: o status das fases (número, nome, estado, origem, tentativa) e os critérios', fe.includes('Fase 1 «Tela da lista» — ok, tentativa 1, origem plano, atende C1') && fe.includes('Fase 2 «API da lista» — ok, tentativa 1') && fe.includes('C2 [api]: quando chamo a API, ela devolve cinco itens'), fe)
+      conferir('fechamento inline: só o último bloco do REVIEW.md (o review final)', fe.includes('REVIEW-FINAL-CONTEUDO') && fe.includes('# Review final — Lista de itens') && !fe.includes('FASE-1-FORA-DO-FINAL') && !fe.includes('review-final -->'), fe)
+      conferir('fechamento inline: o resumo da QA (veredito, rodada, critérios com resultado)', fe.includes('rodada 1, veredito: aprovado') && fe.includes('C1: passou') && fe.includes('C2: passou'), fe)
+      conferir('fechamento inline: pendencias.json e só os achados SEM destino', fe.includes('p-1 [endurece] Documentar o quarto estado') && fe.includes('ACHADO-ABERTO-DO-REVIEW') && !fe.includes('ACHADO-JA-DESTINADO'))
+      conferir('fechamento inline: o stat agregado é a união dos fase-N.diff (o mais novo de cada arquivo vence; o que sumiu fica marcado)', fe.includes('3 arquivo(s), +31 -3') && fe.includes('src/lista.js | +20 -3') && fe.includes('src/api.js | +8 -0') && fe.includes('README.md | +3 -0 (só até fase-1.diff)'), fe)
+      conferir('fechamento inline: termina com a frase do teto e cabe no teto', fe.endsWith(FRASE) && fe.length <= TETO_PROMPT_DE_ABERTURA, `${fe.length}`)
+      console.log(`\n----- EXEMPLO REAL: prompt de abertura do fechamento (${fe.length} caracteres) -----\n${fe}\n----- fim do exemplo -----\n`)
+
+      // Na retomada (resume) nada disso é reenviado: o prompt é o do lançador.
+      svc.gravarSessaoDoPapel('arquiteta', 'sessao-do-fechamento')
+      const retomada = await rodar(await importarPonte('sessao-do-fechamento'), { pedido: 'Retomada automática: continue de onde parou.', roteiro: [{}] })
+      const rp = retomada.pernas[0]
+      conferir('retomada por resume: o prompt é o do lançador, sem o material inline', rp.resume === 'sessao-do-fechamento' && rp.prompt.startsWith('Retomada automática') && !rp.prompt.includes('REVIEW-FINAL-CONTEUDO') && !rp.prompt.includes('src/lista.js'), rp.prompt)
+    }
+
+    // ---- (d) o teto de 12 mil caracteres corta e avisa
+    limpar()
+    {
+      ate('revisao')
+      const pasta = pastaViva()
+      mkdirSync(join(pasta, 'fases'), { recursive: true })
+      writeFileSync(join(pasta, 'spec.json'), JSON.stringify({ ...SPEC_JSON, criterios: Array.from({ length: 40 }, (_, i) => ({ id: `C${i + 1}`, texto: `critério ${i + 1} ${'longo '.repeat(40)}`, provaPor: 'codigo' })) }))
+      writeFileSync(join(pasta, 'REVIEW.md'), `<!-- review-final -->\n# Review final\n\n${'linha do review '.repeat(1500)}FIM-DO-REVIEW\n<!-- /review-final -->\n`)
+      writeFileSync(join(pasta, 'qa.json'), JSON.stringify({ rodada: 2, em: agora, veredito: 'reprovado', criterios: Array.from({ length: 30 }, (_, i) => ({ id: `C${i + 1}`, resultado: 'falhou', como: 'x', oQueVi: `vi ${'coisa '.repeat(30)}`, esperava: `esperava ${'outra '.repeat(30)}` })), notas: [] }))
+      writeFileSync(
+        join(pasta, 'pendencias.json'),
+        JSON.stringify({ pendencias: Array.from({ length: 40 }, (_, i) => ({ id: `p-${i + 1}`, titulo: `pendência ${i + 1} ${'título '.repeat(10)}`, motivo: `motivo ${'longo '.repeat(30)}`, achados: [], nivel: 'endurece', subAtividade: null })) })
+      )
+      writeFileSync(
+        join(pasta, 'fases', 'achados.jsonl'),
+        jsonl(Array.from({ length: 40 }, (_, i) => ({ id: `a-${i + 1}`, em: agora, origem: 'review', fase: 1, nivel: 'corrige', oQue: `achado ${i + 1} ${'detalhe '.repeat(40)}`, onde: `src/arquivo${i}.js:${i + 1}`, destino: null })))
+      )
+      writeFileSync(join(pasta, 'fases', 'fase-1.diff'), diffDe(Array.from({ length: 120 }, (_, i) => [`src/modulo/arquivo-com-nome-comprido-${i}.js`, i + 1, 1])))
+      const r = await rodar(ponte, { roteiro: [{}] })
+      const grande = r.pernas[0].prompt
+      conferir('teto: com material demais o prompt NÃO passa de 12 mil caracteres', grande.length <= TETO_PROMPT_DE_ABERTURA, `${grande.length}`)
+      conferir('teto: o review passa por 4 mil caracteres e diz que foi cortado', grande.includes('(cortado: o review final tem') && !grande.includes('FIM-DO-REVIEW'))
+      conferir('teto: o aviso diz o que foi cortado ou ficou de fora, e a frase final continua no fim', grande.includes('Aviso: o prompt de abertura tem teto de 12000 caracteres') && /cortada\(s\) no fim|fora por falta de espaço/.test(grande) && grande.endsWith(FRASE), grande.slice(-900))
+      console.log(`\n----- EXEMPLO: o aviso do teto (prompt de ${grande.length} caracteres) -----\n${grande.slice(grande.indexOf('(Aviso:'))}\n----- fim do exemplo -----\n`)
+      conferir('teto: a ordem de importância é respeitada (o status e o review entram antes do que foi cortado)', grande.indexOf('### plano.json / atividade.json e spec.json') < grande.indexOf('### REVIEW.md') && grande.includes('Fase 1 «Tela da lista»'))
+      // A conta pura: nenhum tamanho de seção estoura o teto, e sem estouro não há aviso.
+      let nuncaPassa = true
+      for (const tam of [0, 100, 3000, 6000, 11000, 30000]) {
+        const t = comporComTeto({ abertura: 'A'.repeat(300), secoes: [1, 2, 3, 4].map((k) => ({ titulo: `S${k}`, texto: 'x'.repeat(tam) })), fecho: FRASE })
+        if (t.length > TETO_PROMPT_DE_ABERTURA) nuncaPassa = false
+      }
+      const folgado = comporComTeto({ abertura: 'A', secoes: [{ titulo: 'S1', texto: 'pouco' }], fecho: FRASE })
+      conferir('teto: comporComTeto nunca passa do teto, e não avisa quando tudo cabe', nuncaPassa && !folgado.includes('Aviso:') && folgado.includes('### S1\npouco'))
+    }
+
+    // ---- (c) o teto de observações
+    limpar()
+    {
+      ate('executando')
+      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: agora, motivo: 'preciso de uma decisão', fase: 1, bloqueia: true, achados: [] }))
+      const hook = (perna) => perna.options.hooks?.PreToolUse?.find((h) => h.matcher === OBSERVAR)?.hooks?.[0]
+      const saidas = []
+      const r = await rodar(ponte, {
+        roteiro: [
+          {
+            antes: async (perna) => {
+              const h = hook(perna)
+              for (const id of ['o1', 'o2', 'o3']) saidas.push(await h({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: id }))
+              // a MESMA chamada vista também pelo canUseTool não conta duas vezes; a seguinte (4ª) é recusada de novo
+              saidas.push(await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: 'o3' }))
+              saidas.push(await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: 'o4' }))
+            }
+          }
+        ]
+      })
+      const recusas = r.eventos.filter((e) => e.event === 'observacao-recusada')
+      conferir('teto na triagem: a 1ª e a 2ª observações passam pelo hook', JSON.stringify(saidas[0]) === '{}' && JSON.stringify(saidas[1]) === '{}', JSON.stringify(saidas.slice(0, 2)))
+      conferir('teto na triagem: a 3ª é recusada pelo hook (PreToolUse deny) com a mensagem do teto', saidas[2]?.hookSpecificOutput?.permissionDecision === 'deny' && saidas[2].hookSpecificOutput.permissionDecisionReason === MENSAGEM_TETO_DE_OBSERVACOES, JSON.stringify(saidas[2]))
+      conferir('teto: a mensagem aponta o que o prompt trouxe e diz o que fazer se faltou algo', MENSAGEM_TETO_DE_OBSERVACOES.startsWith('teto de 2 observações nesta perna: o prompt de abertura já trouxe a triagem/o review, os achados, as fases e os critérios.') && MENSAGEM_TETO_DE_OBSERVACOES.endsWith('vira melhoria do prompt.'))
+      conferir('teto na triagem: o canUseTool também recusa (cinto), a mesma chamada não conta de novo e a 4ª segue recusada', saidas[3]?.behavior === 'deny' && saidas[3].message === MENSAGEM_TETO_DE_OBSERVACOES && saidas[4]?.behavior === 'deny', JSON.stringify(saidas.slice(3)))
+      conferir('evento observacao-recusada { papel, momento, n }: uma vez por chamada recusada (3 e 4)', recusas.length === 2 && recusas[0].papel === 'arquiteta' && recusas[0].momento === 'triagem' && recusas[0].n === 3 && recusas[1].n === 4, JSON.stringify(recusas))
+      conferir('TETO_OBSERVACOES_POR_PERNA é 2', TETO_OBSERVACOES_POR_PERNA === 2)
+    }
+
+    // Fechamento: a 3ª recusada pelo canUseTool, com o evento do momento certo.
+    limpar()
+    {
+      ate('revisao')
+      const saidas = []
+      const r = await rodar(ponte, {
+        roteiro: [
+          {
+            antes: async (perna) => {
+              for (const id of ['f1', 'f2', 'f3']) saidas.push(await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: id }))
+              saidas.push(perna.options.hooks?.PreToolUse?.some((h) => h.matcher === OBSERVAR))
+            }
+          }
+        ]
+      })
+      conferir('teto no fechamento: 1ª e 2ª passam, a 3ª é recusada com a mensagem', saidas[0]?.behavior === 'allow' && saidas[1]?.behavior === 'allow' && saidas[2]?.behavior === 'deny' && saidas[2].message === MENSAGEM_TETO_DE_OBSERVACOES, JSON.stringify(saidas))
+      conferir('teto no fechamento: o hook também está armado', saidas[3] === true)
+      const e = r.eventos.filter((x) => x.event === 'observacao-recusada')
+      conferir('evento do fechamento: { arquiteta, fechamento, 3 }', e.length === 1 && e[0].papel === 'arquiteta' && e[0].momento === 'fechamento' && e[0].n === 3, JSON.stringify(e))
+    }
+
+    // Plano, techlead e perna legada: sem teto.
+    limpar()
+    {
+      ate('plano')
+      const saidas = []
+      const r = await rodar(ponte, {
+        roteiro: [
+          {
+            antes: async (perna) => {
+              for (let k = 1; k <= 5; k++) saidas.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: `p${k}` })).behavior)
+              saidas.push(perna.options.hooks?.PreToolUse?.some((h) => h.matcher === OBSERVAR) ?? false)
+            }
+          }
+        ]
+      })
+      conferir('plano: a 3ª observação (e até a 5ª) é aceita, sem hook de teto e sem evento', saidas.slice(0, 5).every((b) => b === 'allow') && saidas[5] === false && !r.eventos.some((e) => e.event === 'observacao-recusada'), JSON.stringify(saidas))
+      conferir('plano: a perna é mesmo a da Arquiteta no plano', agenteDe(r.eventos).join() === 'arquiteta/plano:inicio', agenteDe(r.eventos).join())
+    }
+    limpar()
+    {
+      ate('executando')
+      const saidas = []
+      await rodar(ponte, { roteiro: [{ antes: async (perna) => { for (let k = 1; k <= 4; k++) saidas.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: `t${k}` })).behavior) } }] })
+      conferir('techlead: sem teto (4 observações aceitas)', saidas.length === 4 && saidas.every((b) => b === 'allow'), JSON.stringify(saidas))
+      const legada = []
+      const c = await rodar(ponte, { modo: 'consulta', roteiro: [{ antes: async (perna) => { for (let k = 1; k <= 4; k++) legada.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: `c${k}` })).behavior) } }] })
+      conferir('perna legada (consulta): sem teto e sem evento', legada.length === 4 && legada.every((b) => b === 'allow') && !c.eventos.some((e) => e.event === 'observacao-recusada'), JSON.stringify(legada))
+    }
+
+    // O contador NÃO zera numa retomada por resume da mesma perna (o texto solto vira pergunta e a resposta reabre a sessão)...
+    limpar()
+    {
+      ate('executando')
+      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: agora, motivo: 'preciso de uma decisão', fase: 1, bloqueia: true, achados: [] }))
+      const arquivoPergunta = join(sessoes, 'arq-teste.pergunta.json')
+      const responder = new Promise((ok) => {
+        const t = setInterval(() => {
+          if (!existsSync(arquivoPergunta)) return
+          const pergunta = JSON.parse(readFileSync(arquivoPergunta, 'utf8'))
+          writeFileSync(join(sessoes, 'arq-teste.resposta.json'), JSON.stringify({ id: pergunta.id, texto: 'segue sem ler mais', aprovado: false }))
+          clearInterval(t)
+          ok()
+        }, 30)
+      })
+      const antes = []
+      const depois = []
+      const r = await rodar(ponte, {
+        roteiro: [
+          { antes: async (perna) => { for (const id of ['r1', 'r2']) antes.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: id })).behavior) }, texto: 'Preciso confirmar uma coisa com você.' },
+          { antes: async (perna) => { depois.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: 'r3' })).behavior) } }
+        ]
+      })
+      await responder
+      conferir('resume da mesma perna: a 3ª observação (a 1ª depois da retomada) continua recusada', r.pernas.length === 2 && r.pernas[1].resume === r.pernas[0].sessao && antes.join() === 'allow,allow' && depois.join() === 'deny', JSON.stringify({ antes, depois, resume: r.pernas[1]?.resume }))
+    }
+    // ...nem quando o processo é relançado e retoma a sessão: o jsonl diz quantas a perna já fez; e uma perna NOVA zera.
+    {
+      const eventos = [
+        { event: 'agente', papel: 'arquiteta', momento: 'triagem', motivo: 'troca' },
+        { event: 'ferramenta-inicio', nome: OBSERVAR, ator: 'arquiteta' },
+        { event: 'ferramenta-inicio', nome: 'mcp__arquiteta__estado_da_atividade', ator: 'arquiteta' },
+        { event: 'ferramenta-inicio', nome: OBSERVAR, ator: 'arquiteta' },
+        { event: 'agente', papel: 'arquiteta', momento: 'triagem', motivo: 'retomada' }
+      ]
+      const triagem = { papel: 'arquiteta', momento: 'triagem' }
+      conferir('jsonl: a retomada da mesma perna atravessa o evento "retomada" e conta as observações de antes', ponte.observacoesJaFeitasNoJsonl(eventos, triagem) === 2)
+      conferir('jsonl: outra perna (fechamento) começa do zero, e a observação do techlead não conta', ponte.observacoesJaFeitasNoJsonl(eventos, { papel: 'arquiteta', momento: 'fechamento' }) === 0 && ponte.observacoesJaFeitasNoJsonl([...eventos.slice(0, 2), { event: 'ferramenta-inicio', nome: OBSERVAR, ator: 'techlead' }], triagem) === 1)
+      limpar()
+      const svc = ate('executando')
+      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: agora, motivo: 'preciso de uma decisão', fase: 1, bloqueia: true, achados: [] }))
+      svc.abrirTriagem()
+      svc.gravarSessaoDoPapel('arquiteta', 'sessao-da-triagem')
+      writeFileSync(join(sessoes, 'arq-teste.jsonl'), `${eventos.map((e) => JSON.stringify(e)).join('\n')}\n`)
+      const saidas = []
+      await rodar(await importarPonte('sessao-da-triagem'), {
+        pedido: 'Retomada automática: continue de onde parou.',
+        roteiro: [{ antes: async (perna) => { saidas.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: 'j1' })).behavior) } }]
+      })
+      conferir('processo relançado por resume: as 2 observações do jsonl contam, a 1ª nova já é a 3ª e é recusada', saidas.join() === 'deny', JSON.stringify(saidas))
+    }
+    // Uma perna NOVA zera: triagem (2 observações) → techlead → segunda triagem (2 observações passam de novo).
+    limpar()
+    {
+      const svc = ate('executando')
+      const triagem = (id, resposta) => writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id, em: agora, motivo: 'preciso de uma decisão', fase: 1, bloqueia: true, achados: [], ...(resposta ? { resposta } : {}) }))
+      triagem('t-1')
+      svc.abrirTriagem()
+      const primeira = []
+      const segunda = []
+      const r = await rodar(ponte, {
+        roteiro: [
+          /* 0 triagem  */ {
+            antes: async (perna) => { for (const id of ['n1', 'n2']) primeira.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: id })).behavior) },
+            mudar: () => { triagem('t-1', { em: agora, decisao: 'fase', fases: [3], texto: 'Acrescentei a fase 3.' }); svc.fecharTriagem() }
+          },
+          /* 1 techlead */ { mudar: () => { triagem('t-2'); svc.abrirTriagem() } },
+          /* 2 triagem  */ { antes: async (perna) => { for (const id of ['m1', 'm2', 'm3']) segunda.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: id })).behavior) } }
+        ]
+      })
+      conferir('perna nova zera o contador: a 2ª triagem tem as suas 2 observações (a 3ª, não)', agenteDe(r.eventos).join(' ') === 'arquiteta/triagem:inicio techlead:troca arquiteta/triagem:troca' && primeira.join() === 'allow,allow' && segunda.join() === 'allow,allow,deny', `${agenteDe(r.eventos).join(' ')} | ${primeira} | ${segunda}`)
+    }
+  }
+
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
