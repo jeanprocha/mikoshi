@@ -99,11 +99,11 @@
 | Ordem | Mudança | Agentes | Onde |
 |---|---|---|---|
 | 1 | `padroes` por fase no plano e no pacote do dev; `comandosDeVerificacao` rodados pelo harness; `julgar_fase` com `padroes_conferidos` | Arquiteta, techlead, dev | `definir_fases`, `executar_fase`, `julgar_fase`, `ambientes.json` |
-| 2 | Prompt de abertura inline e teto de observações; fase por entrega; paralelismo sugerido; uma rodada de review | Arquiteta | feito (bb411bf) |
-| 3 | Fase de ajuste do techlead (2 por atividade, limites medidos) e reexecução com complemento | techlead | feito (bb411bf) |
-| 4 | PO sem decisão técnica, seção "Experiência", discovery pela experiência (`ver_tela`, observador restrito) | PO | feito (bb411bf) |
+| 2 | Prompt de abertura inline e teto de observações; fase por entrega; paralelismo sugerido; uma rodada de review | Arquiteta | ponte e `definir_fases` (PENDENCIAS) |
+| 3 | Fase de ajuste do techlead (2 por atividade, limites medidos) e reexecução com complemento | techlead | `acrescentar_fase` com `origem: techlead`, `executar_fase` |
+| 4 | PO sem decisão técnica, seção "Experiência", discovery pela experiência (`ver_tela`, observador restrito) | PO | contrato, `aprovar_spec`, `observar_projeto` |
 | 5 | Ficha de QA por ambiente, `comoProvar` obrigatório, `ver_tela` e `dados_de_teste` | QA, Arquiteta | ficha, `definir_fases`, ferramentas novas |
-| 6 | Régua de modelo com Haiku nas fases curtas; trechos pré-lidos no pacote | dev | em curso |
+| 6 | Régua de modelo com Haiku nas fases curtas; trechos pré-lidos no pacote | dev | `modeloSugeridoParaFase`, `executar_fase` |
 
 A ordem segue o que a atividade de hoje mais pagou: padrão que não chegou ao dev (dois achados e duas fases), a Arquiteta relendo o projeto (32 min), e o techlead sem autonomia (uma triagem que não precisava existir).
 
