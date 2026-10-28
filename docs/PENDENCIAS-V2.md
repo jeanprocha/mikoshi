@@ -1201,9 +1201,10 @@ Aberta pela CLI às 16:13 UTC sem clique do Jean; o dublê aprovou a SPEC em 20 
 - **U. Máscara de segredos pega o que não é segredo.** `segredos.env` tem valores de 4–7 caracteres (`teste05`,
   `suporte`, tipo e porta do banco) e a máscara os trocou por •••• em registros legítimos. Mascarar só os valores de chaves
   senha/token/key/secret (e os longos), nunca usuário, host, porta ou tipo.
-- **V. Teto de observações (A) vazou.** No plano, 10 observações, o gancho viu 5, a ferramenta não recusou: chamadas em
-  paralelo no mesmo turno passam pelo gancho menos vezes. Corrigido em c6ffb76 (o handler conta por conta própria; o
-  gancho só evita contar em dobro), implantado como `g29j`; vale a partir do reinício da ponte.
+- **V. Teto de observações (A) — diagnóstico ERRADO, correção inofensiva.** Li "10 observações, o gancho viu 5" no filtro
+  de acompanhamento, que imprime o início de cada chamada duas vezes (o `ferramenta-inicio` sai em dobro no jsonl) e
+  misturava as observações da PO com as do plano. Contando pelos resultados, o teto funcionou: a 7ª foi recusada. A
+  contagem no handler (c6ffb76, `g29j`) fica como cinto e suspensório — não altera nada quando o gancho vê a chamada.
 - **W. Modelos por variável na VPS.** `MIKOSHI_MODELO_*` não estão definidas na VPS: valem os padrões do código
   (techlead e QA Sonnet). Decidir se ficam no `.env` do vigia.
 - **X. Régua.** `REGUA.md` sem a coluna do juiz. Corrigido em 526dc98: a ponte lê o `juiz.json` da rodada se já existe e o juiz
@@ -1216,8 +1217,9 @@ Aberta pela CLI às 16:13 UTC sem clique do Jean; o dublê aprovou a SPEC em 20 
 - **Y. Repositório sem suíte.** A regra do teste exigiu um arquivo de teste na fase 1 (Ctrle, PHP legado, sem suíte) e o
   techlead inventou `api/v1/testes/PendenciaDaOsSintaxeTest.php` só para passar. Corrigido: situação `sem-suite` em
   `decidir_teste` (arquivo de código, prova pelo comoProvar, comando só `php -l`); implantado como `g29l`.
-- **Z. Chamadas em paralelo passam menos pelo gancho.** Confirmado no techlead: 2 `observar_projeto` no mesmo turno, 1
-  `hook-observacao`. A contagem no handler (V) cobre; o gancho fica como diagnóstico.
+- **Z. "Chamadas em paralelo passam menos pelo gancho" — não confirmado.** Era o mesmo artefato de V: um `observar_projeto`
+  tem um `ferramenta-inicio` em dobro no jsonl, um gancho e um resultado. O filtro de acompanhamento (`/tmp/filtro-rein.mjs`)
+  deve imprimir o início uma vez só, e quem conta observações conta pelos `ferramenta-resultado`.
 
 As correções T, U, V, Y, S, X e AA foram implantadas durante a rodada. O `.interromper` NÃO recarrega código (só troca
 de sessão no mesmo processo): a ponte foi morta às 17:32 UTC, na QA, e o vigia a reergueu com o código novo — então
