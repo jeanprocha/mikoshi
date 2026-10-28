@@ -2754,6 +2754,34 @@ function medidorPadraoDeAmbiente(opts: OpcoesArquiteta): MedidorDeAmbienteFn {
  * conferiu o banco, e o revisor marcou "não provado" porque a consulta não estava em lugar nenhum). Falha ao gravar não
  * invalida a consulta: ela continua valendo para quem a fez, só não fica citável.
  */
+/**
+ * PENDENCIAS-V3 1.6 (rodada 1 da REIN, 28/10): a instrução de uma fase que filtra por campo e valor de banco — `WHERE … = 3`,
+ * "filtrar por versao = 3", "a coluna status igual a 1". Só com contexto de banco (`where`, "filtr…", coluna/campo/tabela): um
+ * `timeout = 10` ou um `status 200` não casam.
+ */
+export const FILTRO_POR_BANCO = /\bwhere\b[^\n]{0,80}?\b\w+\s*(=|<>|!=)\s*'?\w+'?|\bfiltr\w*\s+[^\n]{0,40}?\b\w+\s*=\s*'?\w+'?|\b(coluna|campo|tabela)\s+`?\w+`?\s*(=|igual\s+a)\s*'?\w+'?/i
+
+/**
+ * As fases cuja instrução filtra por campo de banco numa atividade com ambiente que AINDA não mediu o banco (nenhum
+ * `consultar_ambiente` registrado em `observacoes/consultas-ao-ambiente.md`): o texto da recusa, ou `null`. Rodada 1: o plano mandou
+ * `versao = 3` e todas as pendências reais eram `versao = 1` — a medida antes do plano teria evitado uma atividade errada.
+ */
+export function fasesQueFiltramPorBancoSemMedida(
+  fases: ReadonlyArray<{ nome: string; instrucao: string; tipo?: string; documentacao?: boolean }>,
+  a: Pick<Atividade, 'ambiente' | 'pasta'> | null | undefined
+): string | null {
+  if (!a?.ambiente) return null
+  if (existsSync(join(a.pasta, 'observacoes', 'consultas-ao-ambiente.md'))) return null
+  const alvo = fases.map((f, i) => ({ f, i })).filter(({ f }) => f.tipo !== 'ambiente' && !f.documentacao && FILTRO_POR_BANCO.test(f.instrucao))
+  if (!alvo.length) return null
+  return alvo
+    .map(({ f, i }) => {
+      const trecho = (FILTRO_POR_BANCO.exec(f.instrucao)?.[0] ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
+      return `- fase ${i + 1} ("${f.nome}"): a instrução filtra por campo e valor de banco ("${trecho}") e esta atividade ainda não mediu o banco — rode consultar_ambiente (tipo sql, ambiente "${a.ambiente}") para ver os valores que EXISTEM (rodada 1 da REIN: o plano mandou \`versao = 3\` e todas as pendências reais eram \`versao = 1\`), cite a medida na instrução e grave o plano de novo.`
+    })
+    .join('\n')
+}
+
 function registrarConsultaAoAmbiente(opts: OpcoesArquiteta, a: Atividade | null | undefined, ambiente: string, tipo: string, consulta: string, ok: boolean, corpo: string): void {
   // Decisão do Jean (2026-10-26, bloco 4): uma linha por chamada no índice do PROJETO, mesmo sem atividade ativa
   // (`indiceDoAmbiente.ts`). Caso real: ela atribuiu a "alguém pela linha de comando" um erro que era de um comando dela.
@@ -6246,6 +6274,11 @@ export function criarFerramentasArquiteta(
           async () => {
             const a = atividades.obterAtiva()
             if (!a) return erro('não há atividade ativa.')
+            // PENDENCIAS-V3 1.1 (decisão AI, 28/10): rodada de teste não publica — a rodada 1 empurrou `…-teste-1` para o Azure da
+            // Rein nos três repositórios. A branch fica local, como referência da rodada.
+            if (a.teste) {
+              return texto(`rodada de teste: a branch \`${a.branch ?? `mikoshi/${a.slug}`}\` fica LOCAL, como referência da rodada — nada vai ao remoto. Siga para o fechamento.`)
+            }
             if (ehMultiRepo(opts.projeto)) {
               const p = publicarPorRepositorio(opts, a)
               if (!p.texto) return erro('esta atividade ainda não tem branch em nenhum repositório — ela nasce ao aprovar o plano.')
@@ -6273,6 +6306,14 @@ export function criarFerramentasArquiteta(
   // G.29: o que `julgar_fase` pede de `arquiteta.ts` e o módulo do techlead não sabe fazer: a conferência de "só comentário" (a
   // garantia é da máquina, não da palavra da Arquiteta — mesma de `marcar_fase`) e o lembrete do preview. Criado por chamada,
   // porque o lembrete depende do `ja_existia` desta chamada.
+  // PENDENCIAS-V3 1.2 (decisão AD, 28/10): a MESMA conta de `acrescentar_fase` ("uma rodada de correção por review"), para a pergunta
+  // ao Jean não oferecer o que a regra recusa — na rodada 1 a Arquiteta ofereceu "corrigir agora", o dublê aceitou e o acréscimo
+  // foi recusado: um cartão perdido.
+  const rodadaDeCorrecaoDoReviewJaRodou = (a: Atividade | null | undefined): boolean =>
+    a?.agente
+      ? !!a.conferenciaDaCorrecao || a.fases.some((f) => f.origem === 'review' && f.estado === 'ok' && !f.documentacao && !f.so_comentario)
+      : (a?.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(a)
+
   const ganchosDeJulgamento = (jaExistia: boolean | undefined): GanchosDoJulgamento => ({
     antesDoOk: (numero) => {
       const ativa = atividades.obterAtiva()
@@ -6995,6 +7036,10 @@ export function criarFerramentasArquiteta(
           // G.29 (regras §3 e §5): o que o plano não pode conter, dito ANTES de gravar — com o motivo e o caminho certo.
           const proibidas = problemasDoPlano(fases)
           if (proibidas.length) return erro(`plano recusado, nada foi gravado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
+          // PENDENCIAS-V3 1.6 (rodada 1, 28/10): fase que filtra por campo e valor de banco sem o banco ter sido medido nesta atividade —
+          // o plano mandou `versao = 3` e as 36 pendências reais do teste05 eram `versao = 1`; nem a QA nem o review pegariam.
+          const semMedidaDoBanco = fasesQueFiltramPorBancoSemMedida(fases, atividades.obterAtiva())
+          if (semMedidaDoBanco) return erro(`plano recusado, nada foi gravado:\n${semMedidaDoBanco}`)
           // Decisão 9 do Jean (G29, 27/10): documentação NÃO é fase — a Arquiteta a faz no fechamento, por `documentar`. Exceção: a atividade
           // cujo objetivo É a documentação (tipo `documentacao`, onboarding), que segue com fases `documentacao: true`. Na atividade de 27/10 a
           // fase 12 "README" prendeu a execução (duas triagens, 15 minutos) por um problema que uma sessão de documentação resolve em segundos.
@@ -7159,9 +7204,7 @@ export function criarFerramentasArquiteta(
           // PENDENCIAS-V2 item 13 (28/10): na atividade com agentes há UM review final e UMA rodada de correção — a rodada já rodou quando uma
           // fase de correção (origem review, de código) está ok ou a conferência (`conferir_correcao`) foi gravada; daí em diante o que sobrou
           // é pendência ou pergunta ao Jean. Na atividade legada vale a conta de finais de antes (`LIMITE_DE_REVIEWS_FINAIS_LEGADO`).
-          const rodadaDeCorrecaoJaRodou = !!ativaAntes?.agente
-            ? !!ativaAntes.conferenciaDaCorrecao || ativaAntes.fases.some((f) => f.origem === 'review' && f.estado === 'ok' && !f.documentacao && !f.so_comentario)
-            : (ativaAntes?.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(ativaAntes)
+          const rodadaDeCorrecaoJaRodou = rodadaDeCorrecaoDoReviewJaRodou(ativaAntes)
           if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou) {
             return erro(
               `uma rodada de correção por review; o resto é pendência: ${ativaAntes?.agente ? 'a correção do review final já rodou (e a Arquiteta a confere com conferir_correcao, sem segundo revisor)' : `o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${limiteDeReviewsFinais(ativaAntes)}) e não há terceiro`}. ` +
@@ -7801,6 +7844,18 @@ export function criarFerramentasArquiteta(
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
+          // PENDENCIAS-V3 1.2 (decisão AD, 28/10): depois da rodada de correção do review, "corrigir agora / nesta atividade" não é
+          // uma opção que a plataforma aceita (`acrescentar_fase` recusa) — a pergunta só oferece o que o estado permite.
+          const ativaDaPergunta = atividades.obterAtiva()
+          if (ativaDaPergunta?.agente && rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta)) {
+            const oferecida = (opcoesDitas ?? []).find((o) => /corrig|nova fase|acrescent|nesta atividade|mais uma fase/i.test(`${o.rotulo} ${o.porque}`))
+            if (oferecida) {
+              return erro(
+                `a rodada de correção do review já rodou nesta atividade: a opção "${oferecida.rotulo}" não existe (acrescentar_fase recusa fase de correção agora). ` +
+                  'Ofereça só o que cabe — registrar como pendência (registrar_pendencias; [bloqueia] nasce atividade) ou descartar com motivo — ou nem pergunte: registre a pendência e siga para concluir_atividade. O achado fica no REVIEW.md e no histórico.'
+              )
+            }
+          }
           // Decisão do Jean (2026-10-25), o plano estourado para e pergunta: com o checkpoint armado (o
           // `acrescentar_fase` barrou o acréscimo) a pergunta que começa com o texto fixo sai EXATAMENTE como o código
           // a monta — texto com os números do plano e as três opções —, não como a Arquiteta a digitou. A resposta

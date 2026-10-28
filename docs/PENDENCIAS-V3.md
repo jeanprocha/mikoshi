@@ -89,6 +89,12 @@ imagem Node 24 (o `ambientes.json` do Web é ignorado pelo git: configuração l
 | 1.7 | Filtro de acompanhamento (`/tmp/filtro-rein.mjs`) imprime o início de ferramenta uma vez só; quem conta observações conta pelos resultados. | `scripts/` (versionar o filtro) | Sem "→" em dobro. |
 | 1.8 | `docs/G29-ROTEIRO-DE-TESTE.md` ganha a receita da rodada: abrir pela CLI, acompanhar, o que conferir no fim, comparar com `--contra`/`--diff-contra`. | `docs/` | Jean abre a rodada 2 sozinho. |
 
+**Feito em 28/10 à noite (antes das tarefas da REIN, por decisão do Jean):** 1.1, 1.2 e 1.6 — `publicar_branch` sem push em
+rodada de teste; `perguntar_ao_jean` recusa opção de correção depois da rodada do review (mesma conta de `acrescentar_fase`,
+`rodadaDeCorrecaoDoReviewJaRodou`); `definir_fases` recusa fase que filtra por campo de banco sem medida nesta atividade
+(`fasesQueFiltramPorBancoSemMedida`, só com ambiente declarado e sem `observacoes/consultas-ao-ambiente.md`). Os outros
+cinco (1.3, 1.4, 1.5, 1.7, 1.8) ficam para antes da rodada 2.
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 17:05
+Três guardas novas (PENDENCIAS-V3, fase 1): em rodada de teste `publicar_branch` não publica (a branch fica local); depois da rodada de correção do review, `perguntar_ao_jean` recusa opção "corrigir agora / nesta atividade" (ofereça pendência ou descarte); `definir_fases` recusa fase que filtra por campo e valor de banco (`WHERE x = 3`, "filtrar por…") em atividade com ambiente sem medida do banco — meça com `consultar_ambiente` (sql) antes.
+
 ## 2026-10-28 14:05
 Da rodada 1 de teste da REIN: `decidir_teste` ganhou a situação `sem-suite` (repositório sem suíte: arquivo de código, prova pelo comoProvar, comando só `php -l`); "SPEC — decisoes" não cai mais na recusa de "sem critérios"; a máscara •••• só troca senha/token/chave; o teto de observações conta na ferramenta (paralelo não escapa); em rodada de teste as outras rodadas da referência (régua, backlog) ficam escondidas e o envelope as recusa.
 
