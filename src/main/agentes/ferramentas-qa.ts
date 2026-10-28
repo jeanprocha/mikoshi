@@ -430,12 +430,21 @@ function gravarNomesDosTokens(pastaDaAtividade: string): void {
   writeFileSync(join(pasta, 'tokens.json'), JSON.stringify({ aviso: 'só os nomes: o valor fica na memória do servidor e nunca é gravado', tokens: nomes }, null, 2) + '\n', 'utf8')
 }
 
-/** Os valores do `segredos.env` do projeto (`~/acessos/<apelido>/segredos.env`): o que NUNCA pode sair em texto nenhum. */
+/** A chave do `segredos.env` cujo valor é segredo de verdade (senha, token, chave): usuário, host, porta e tipo de banco não são. */
+export const CHAVE_DE_SEGREDO = /SENHA|PASS|PWD|TOKEN|KEY|SECRET|CHAVE|CREDENCIAL/i
+
+/**
+ * Os valores do `segredos.env` do projeto (`~/acessos/<apelido>/segredos.env`) que NUNCA podem sair em texto nenhum: os das
+ * chaves de senha/token/chave e qualquer valor longo. Rodada 1 da REIN (28/10): mascarar todo valor de 4+ caracteres trocou
+ * `teste05`, `suporte`, o tipo e a porta do banco por •••• em registros legítimos.
+ */
 export function segredosDoProjeto(home: string, apelido: string): string[] {
   try {
     const arquivo = join(home, 'acessos', apelido, 'segredos.env')
     if (!existsSync(arquivo)) return []
-    return Object.values(lerSegredosEnv(readFileSync(arquivo, 'utf8'))).filter((v) => v.length >= 4)
+    return Object.entries(lerSegredosEnv(readFileSync(arquivo, 'utf8')))
+      .filter(([chave, v]) => v.length >= 4 && (CHAVE_DE_SEGREDO.test(chave) || v.length >= 20))
+      .map(([, v]) => v)
   } catch {
     return []
   }

@@ -6831,8 +6831,12 @@ export function criarFerramentasArquiteta(
           // Atividade que já tem critérios válidos (revisão parcial, devolução do gate, `/exec-spec` com `Cn`
           // estruturados) não cai aqui: a revisão que não repete a lista continua passando e `registrar` mescla por id.
           // Cabeçalho `#` não recusa: `localizarSecaoComoSaber` e `extrairObjetivoDaSpec` aceitam `#` a `######`.
+          // Rodada 1 da REIN (28/10): a reescrita por seção (H) de "SPEC — decisoes" citava um critério e caiu aqui antes de a
+          // lista existir. A regra só vale para a SPEC inteira ou para a parte dos critérios: outra parte não traz lista nenhuma.
+          const parteRecusavel = secaoDaSpecNomeada(secao)
           if (
             ehSecaoSpec(secao) &&
+            (parteRecusavel === null || parteRecusavel === 'criterios') &&
             /como saber|crit[ée]rio|\bC1\b/i.test(corpo) &&
             !(atividadeAtiva?.criterios ?? []).length &&
             !extrairCriteriosDoRegistro(secao, corpo).length
