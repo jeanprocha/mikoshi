@@ -1,6 +1,8 @@
 # Pendências da v2: Arquiteta, ponte e plataforma
 
 > Lista viva, aberta em 2026-10-19 depois da atividade de documentação do REIN. Um item por linha: o que é, onde está e de quem depende. Feito, sai daqui; o porquê fica no commit.
+>
+> **Fechada em 28/10 à noite.** O que ainda vale foi reavaliado item a item e está na [PENDENCIAS-V3.md](PENDENCIAS-V3.md), em fases; este arquivo fica como diário.
 
 ## Esperando decisão do Jean
 
