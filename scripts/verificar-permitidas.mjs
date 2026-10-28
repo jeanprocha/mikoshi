@@ -51,7 +51,20 @@ function listaDaConstante(nome) {
 const ciclo = listaDaConstante('FERRAMENTAS_DO_CICLO')
 const leitura = listaDaConstante('FERRAMENTAS_DE_LEITURA')
 const blocoPermitidas = ciclo && leitura
-const permitidas = blocoPermitidas ? [...leitura, ...ciclo] : []
+
+// G29 (27/10): com agentes, o que o SDK recebe como `allowedTools` vem de `FERRAMENTAS_POR_PAPEL` (src/main/agentes/papeis.ts),
+// uma lista por papel/momento, e a lista legada da ponte vale só para a atividade sem `agente`. Uma ferramenta que só um
+// papel usa (`julgar_fase`, `conferir_correcao`, `entregar_veredito_qa`…) não está na legada de propósito: aqui a união das
+// listas por papel conta como permitida. A pergunta continua a mesma — "alguém pode chamar o que arquiteta.ts declara?".
+const papeisSrc = readFileSync('src/main/agentes/papeis.ts', 'utf8')
+const blocoPapeis = papeisSrc.match(/export const FERRAMENTAS_POR_PAPEL = \{([\s\S]*?)\n\}/)
+// Só as ENTRADAS das listas (uma por linha, `'nome',`): a chave `'arquiteta-plano'` e um `'techlead'` citado em comentário não são ferramenta.
+const porPapel = blocoPapeis ? [...new Set([...blocoPapeis[1].matchAll(/^\s*'([a-z_]+)',?\s*(?:\/\/.*)?$/gm)].map((x) => `mcp__arquiteta__${x[1]}`))] : null
+if (!porPapel) {
+  console.log('ERRO: não encontrei FERRAMENTAS_POR_PAPEL em src/main/agentes/papeis.ts (o formato esperado é `export const FERRAMENTAS_POR_PAPEL = { … }`)')
+  process.exit(1)
+}
+const permitidas = blocoPermitidas ? [...new Set([...leitura, ...ciclo, ...porPapel])] : []
 
 if (!blocoPermitidas) {
   console.log('ERRO: não encontrei FERRAMENTAS_DO_CICLO/FERRAMENTAS_DE_LEITURA em ponte/ponte-arquiteta.mjs')
@@ -68,7 +81,7 @@ const semPermissao = declaradas.filter(
 const orfas = permitidas.filter((f) => !declaradas.includes(f))
 
 console.log(`ferramentas declaradas em arquiteta.ts: ${declaradas.length}`)
-console.log(`permitidas em ponte-arquiteta.mjs: ${permitidas.length}`)
+console.log(`permitidas (legada da ponte + por papel em papeis.ts): ${permitidas.length}`)
 
 let falhou = false
 
@@ -79,14 +92,14 @@ if (semPermissao.length) {
   )
   for (const f of semPermissao) console.log(`  - ${f.replace('mcp__arquiteta__', '')}`)
   console.log(
-    '  A arquiteta vai levar recusa a cada chamada dessa ferramenta. Acrescente o nome à lista `permitidas`.'
+    '  Quem chamar leva recusa. Acrescente o nome à lista legada da ponte (FERRAMENTAS_DO_CICLO/DE_LEITURA) ou à lista do papel em papeis.ts.'
   )
 }
 
 if (orfas.length) {
   falhou = true
   console.log(
-    '\nERRO: em `permitidas` (ponte/ponte-arquiteta.mjs) mas sem ferramenta correspondente em src/main/arquiteta.ts:'
+    '\nERRO: permitida (lista legada da ponte ou FERRAMENTAS_POR_PAPEL) mas sem ferramenta correspondente em src/main/arquiteta.ts:'
   )
   for (const f of orfas) console.log(`  - ${f.replace('mcp__arquiteta__', '')}`)
   console.log('  Lista desatualizada: a ferramenta foi removida ou o nome está com erro de digitação.')

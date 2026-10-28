@@ -15,7 +15,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from 'path'
 import { z } from 'zod'
 import type { Atividade, AtividadeService, Fase, VerificacaoDaFase } from '../atividades'
-import { abrirTriagem, acrescentarAchado, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
+import { pastaIA } from '../pastaIA'
+import { abrirTriagem, acrescentarAchado, escreverAtomico, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
@@ -108,6 +109,15 @@ export const ESQUEMA_JULGAR_FASE = {
     .optional()
     .describe(
       'G.29 melhorias por agente, bloco 1 — obrigatório (true) em passou: true quando a fase tem `padroes` (as convenções do projeto que ela segue; o pacote de executar_fase as lista): você conferiu o diff contra CADA um e ele cumpre. Se algum não é cumprido, reprove (passou: false) dizendo qual.'
+    ),
+  // Item 12 do PENDENCIAS-V2 (REIN 27/10): os dois `corrige` do 1º review estavam no diff que o techlead não leu — ele via só o `--stat`.
+  // Opcional no esquema porque reprovar (passou: false) não exige a leitura; a regra que exige o `true` para aprovar está em
+  // `julgarFase`, com a recusa que explica — um esquema obrigatório derrubaria a reprovação por erro de forma.
+  diff_lido: z
+    .boolean()
+    .optional()
+    .describe(
+      'Para passou: true é OBRIGATÓRIO: true quando você LEU o diff desta fase que executar_fase devolveu (bloco "Diff desta fase"; o inteiro em fases/fase-N.diff) e o conferiu contra os padrões e a instrução — é a sua revisão técnica do que o dev fez; o review final não vai olhar fase por fase. Sem ele, passou: true é recusado. Diga no `veredito` o que conferiu.'
     )
 }
 
@@ -128,10 +138,11 @@ export function julgarFase(
     achados?: { nivel: (typeof NIVEIS_DE_ACHADO)[number]; oQue: string; onde?: string }[]
     ja_existia?: boolean
     padroes_conferidos?: boolean
+    diff_lido?: boolean
   },
   ganchos: GanchosDoJulgamento = {}
 ): Resposta {
-  const { numero, passou, achados = [], ja_existia, padroes_conferidos } = args
+  const { numero, passou, achados = [], ja_existia, padroes_conferidos, diff_lido } = args
   let veredito = typeof args.veredito === 'string' ? args.veredito : ''
   // Veredito maior que a linha não é recusado de vez: o excesso é a saída crua, que já mora em `fases/` e em `provas/`.
   const problema = ctx.validarTetos(
@@ -176,6 +187,13 @@ export function julgarFase(
     return recusa(
       `você vai aprovar a fase ${numero} ("${fase.nome}") sem evidência nesta tentativa (v${fase.tentativa}): o pacote de executar_fase (relato, saída do teste, diff --stat e fases/fase-${numero}.diff) é o que se julga, e ele não existe para esta tentativa. ` +
         `Rode executar_fase ${numero} — ou, se a fase foi feita por outro caminho, observar_projeto com o teste que você escreveu (${fase.teste.trim().slice(0, 200)}) — e chame julgar_fase de novo. Reprovar ("passou": false) continua disponível sem esta trava.`
+    )
+  }
+  // Item 12 do PENDENCIAS-V2 (REIN 27/10): o techlead aprovava pelo `--stat`, e os dois `corrige` do 1º review estavam no diff.
+  // `executar_fase` passou a devolver o diff inteiro da fase; aprovar sem dizer que o leu é recusado. Fase de ambiente não tem diff.
+  if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.tipo !== 'ambiente' && diff_lido !== true) {
+    return recusa(
+      `a fase ${numero} ("${fase.nome}"): leia o diff devolvido por executar_fase (bloco "Diff desta fase"; o inteiro em fases/fase-${numero}.diff) e diga em \`veredito\` o que conferiu contra os padrões — é a sua revisão técnica do que o dev fez, o review final não olha fase por fase. Chame julgar_fase de novo com "diff_lido": true.`
     )
   }
 
@@ -519,13 +537,18 @@ export function statDoDiff(diff: string): string {
   return `${mostradas.join('\n')}${linhas.length > mostradas.length ? `\n … e mais ${linhas.length - mostradas.length} arquivo(s)` : ''}\n ${linhas.length} arquivo(s) alterado(s), +${mais} -${menos}`
 }
 
-/** O snapshot mais recente de OUTRA fase em `fases/`, para comparar (o que esta fase tocou desde o marco anterior). */
-function snapshotAnterior(pastaFases: string, numero: number): string {
+/**
+ * O snapshot mais recente de OUTRA fase em `fases/`, para comparar (o que esta fase tocou desde o marco anterior). `numero` pode
+ * ser uma lista (item 14): o conjunto de fases em repositórios distintos que vai rodar junto lê o marco UMA vez, antes de qualquer
+ * uma rodar, e nenhuma do conjunto conta como marco da outra.
+ */
+export function snapshotAnterior(pastaFases: string, numero: number | readonly number[]): string {
   if (!existsSync(pastaFases)) return ''
+  const excluidos = new Set(typeof numero === 'number' ? [numero] : numero)
   let melhor: { nome: string; mtime: number } | null = null
   for (const nome of readdirSync(pastaFases)) {
     const m = /^fase-(\d+)\.diff$/.exec(nome)
-    if (!m || Number(m[1]) === numero) continue
+    if (!m || excluidos.has(Number(m[1]))) continue
     const mtime = statSync(join(pastaFases, nome)).mtimeMs
     if (!melhor || mtime > melhor.mtime) melhor = { nome, mtime }
   }
@@ -536,25 +559,40 @@ function snapshotAnterior(pastaFases: string, numero: number): string {
   }
 }
 
-export type PacoteDaFase = { texto: string; gravou: boolean; tocados: string[] }
+export type PacoteDaFase = { texto: string; gravou: boolean; tocados: string[]; diffDaFase: string }
+
+/** Item 12: quantos caracteres do diff da fase vão no retorno de `executar_fase`; acima disso, o começo mais o caminho do arquivo. */
+export const TETO_DO_DIFF_NO_PACOTE = 20_000
 
 /**
  * Grava `fases/fase-N.diff` (o diff ACUMULADO da atividade, o mesmo que o revisor de fundo gravava em `aoFaseOk`) e
  * `fases/fase-N.resumo.md` (o que o dev disse), e devolve o bloco que `executar_fase` anexa à resposta: arquivos que ESTA fase
- * tocou, o stat e onde estão os arquivos. Nunca lança: o pacote é evidência, e evidência que falha ao gravar degrada para
- * "sem snapshot" dito na resposta, não para uma fase que não roda.
+ * tocou, o stat, onde estão os arquivos e — item 12 do PENDENCIAS-V2 (REIN 27/10: os dois `corrige` do 1º review estavam no
+ * diff que o techlead só via em `--stat`) — o DIFF INTEIRO desta fase (só o delta: os blocos dos arquivos que ela tocou), com
+ * teto de `TETO_DO_DIFF_NO_PACOTE`. Nunca lança: o pacote é evidência, e evidência que falha ao gravar degrada para "sem
+ * snapshot" dito na resposta, não para uma fase que não roda.
+ *
+ * `opcoes.anterior` (item 14): o snapshot contra o qual medir, quando quem chama já o leu ANTES de um conjunto de fases em
+ * repositórios distintos rodar ao mesmo tempo — medido depois, o snapshot da primeira já traria o trabalho da segunda.
+ * `opcoes.soCaminhosCom`: restringe os arquivos tocados (e o delta) aos do repositório da fase, pelo mesmo motivo.
  */
 export function gravarPacoteDaFase(
   a: Pick<Atividade, 'pasta'>,
   fase: Pick<Fase, 'numero' | 'tentativa'>,
   diffAtual: string,
-  resumoDoDev: string
+  resumoDoDev: string,
+  opcoes: { anterior?: string; soCaminhosCom?: (caminho: string) => boolean } = {}
 ): PacoteDaFase {
   const pastaFases = join(a.pasta, 'fases')
   try {
     mkdirSync(pastaFases, { recursive: true })
-    const anterior = snapshotAnterior(pastaFases, fase.numero)
-    const tocados = arquivosTocadosNaFase(anterior, diffAtual)
+    const anterior = opcoes.anterior ?? snapshotAnterior(pastaFases, fase.numero)
+    const filtro = opcoes.soCaminhosCom ?? (() => true)
+    const tocados = arquivosTocadosNaFase(anterior, diffAtual).filter(filtro)
+    const diffDaFase = [...blocosDoDiff(blocosTocadosEntreSnapshots(anterior, diffAtual))]
+      .filter(([caminho]) => filtro(caminho))
+      .map(([, bloco]) => (bloco.endsWith('\n') ? bloco : `${bloco}\n`))
+      .join('')
     writeFileSync(join(pastaFases, `fase-${fase.numero}.diff`), diffAtual, 'utf8')
     writeFileSync(
       join(pastaFases, `fase-${fase.numero}.resumo.md`),
@@ -562,21 +600,119 @@ export function gravarPacoteDaFase(
       'utf8'
     )
     const stat = statDoDiff(diffAtual)
+    const cortado = diffDaFase.length > TETO_DO_DIFF_NO_PACOTE
+    const blocoDoDiff = diffDaFase.trim()
+      ? `\n**Diff desta fase** (é a sua revisão técnica do que o dev fez: leia-o contra os padrões e a instrução antes de julgar_fase, e declare \`diff_lido: true\`${cortado ? `; cortado em ${TETO_DO_DIFF_NO_PACOTE} caracteres — diff completo em fases/fase-${fase.numero}.diff: leia o resto com observar_projeto` : ''}):\n\`\`\`diff\n${(cortado ? diffDaFase.slice(0, TETO_DO_DIFF_NO_PACOTE) : diffDaFase).replace(/```/g, "'''")}\n\`\`\``
+      : ''
     return {
       gravou: true,
       tocados,
+      diffDaFase,
       texto:
         `**Pacote da fase ${fase.numero}** (snapshot do diff em \`fases/fase-${fase.numero}.diff\`, resumo do dev em \`fases/fase-${fase.numero}.resumo.md\`):\n` +
         `Arquivos que ESTA fase tocou: ${tocados.length ? tocados.map((c) => `\`${c}\``).join(', ') : '(nenhum — o diff não mudou em relação ao marco anterior)'}\n` +
-        `git diff --stat (acumulado da atividade, arquivos novos incluídos):\n\`\`\`\n${stat}\n\`\`\``
+        `git diff --stat (acumulado da atividade, arquivos novos incluídos):\n\`\`\`\n${stat}\n\`\`\`${blocoDoDiff}`
     }
   } catch (err) {
     return {
       gravou: false,
       tocados: [],
+      diffDaFase: '',
       texto: `(não consegui gravar o snapshot da fase ${fase.numero}: ${String((err as Error)?.message ?? err)} — julgue com observar_projeto.)`
     }
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Itens 10, 14 e 19 do PENDENCIAS-V2 — o prefixo estável do dev, os grupos entre repositórios e o pacote gravado
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Item 10: quanto do `CLAUDE.md` e do mapa da `.IA` entra no system prompt do dev. */
+export const PREFIXO_DO_REPOSITORIO = { claudeMd: 12_000, mapaDaIA: 4_000 } as const
+
+function lerCortado(caminho: string, teto: number): string | null {
+  try {
+    if (!existsSync(caminho) || !statSync(caminho).isFile()) return null
+    const texto = readFileSync(caminho, 'utf8').replace(/\r\n/g, '\n').trim()
+    if (!texto) return null
+    return texto.length > teto ? `${texto.slice(0, teto)}\n\n(cortado em ${teto} caracteres; o resto está no arquivo)` : texto
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Item 10 do PENDENCIAS-V2 (REIN 27/10: o dev gastava o começo de cada fase relendo o CLAUDE.md e o README da .IA): o bloco
+ * ESTÁVEL por repositório que vai no system prompt do dev, depois do contrato e antes do bloco da fase — o `CLAUDE.md` (ou
+ * `AGENTS.md`) inteiro até `PREFIXO_DO_REPOSITORIO.claudeMd` e o `docs/.IA/README.md` (ou `.IA/README.md`) até `.mapaDaIA`. O
+ * mesmo texto em toda fase do mesmo repositório é o que deixa o cache do prefixo valer entre fases. Vazio sem os dois arquivos.
+ */
+export function blocoDoRepositorioParaODev(pastaDoRepositorio: string): string {
+  const claude = lerCortado(join(pastaDoRepositorio, 'CLAUDE.md'), PREFIXO_DO_REPOSITORIO.claudeMd) ?? lerCortado(join(pastaDoRepositorio, 'AGENTS.md'), PREFIXO_DO_REPOSITORIO.claudeMd)
+  const mapa = lerCortado(join(pastaIA(pastaDoRepositorio), 'README.md'), PREFIXO_DO_REPOSITORIO.mapaDaIA)
+  const partes: string[] = []
+  if (claude) partes.push(`## Padrões deste repositório (CLAUDE.md)\n\n${claude}`)
+  if (mapa) partes.push(`## Mapa da .IA\n\n${mapa}`)
+  return partes.length ? `\n\n---\n\n${partes.join('\n\n')}` : ''
+}
+
+/**
+ * Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro do dev — system prompt e pedido — em
+ * `<pasta da atividade>/prompts/dev-fase-N-tT.md`, gravado atômico. É o que deixa medir e reler o que cada dev recebeu de fato.
+ * Nunca lança: o arquivo é rastro, não condição da fase. Devolve o caminho, ou `null`.
+ */
+export function gravarPromptDoDev(
+  pastaDaAtividade: string,
+  fase: Pick<Fase, 'numero' | 'tentativa'>,
+  conteudo: { modelo: string; pasta: string; systemPrompt: string; pedido: string }
+): string | null {
+  const caminho = join(pastaDaAtividade, 'prompts', `dev-fase-${fase.numero}-t${fase.tentativa}.md`)
+  try {
+    escreverAtomico(
+      caminho,
+      `# Dev — fase ${fase.numero}, tentativa ${fase.tentativa}\n\n- modelo: ${conteudo.modelo}\n- pasta: ${conteudo.pasta}\n- gravado em: ${new Date().toISOString()}\n\n## System prompt\n\n${conteudo.systemPrompt.trim()}\n\n## Pedido\n\n${conteudo.pedido.trim()}\n`
+    )
+    return caminho
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Item 14 do PENDENCIAS-V2 (REIN 27/10: as fases 1 (Api) e 2 (Web) eram independentes e rodaram em série, 10 min): os grupos de
+ * fases de um projeto MULTI-repositório que podem rodar juntas por `executar_fases` — mesma "onda" de dependência (nenhuma depende
+ * de outra do grupo, e as de que dependem são de ondas anteriores) e repositórios DISTINTOS entre si. Sem worktree: cada uma roda
+ * na pasta do seu repositório, então arquivo em comum não é questão. Fase de ambiente, de documentação, só-comentário, já ok ou
+ * na pasta-raiz do projeto (`projeto`, sem git) nunca entra. Pura: quem decide se o projeto é multi-repositório é quem chama.
+ */
+export function gruposEntreRepositorios(
+  fases: readonly { numero: number; depende?: readonly number[]; estado?: string; tipo?: string; documentacao?: boolean; so_comentario?: boolean; repositorio?: string }[]
+): number[][] {
+  const porNumero = new Map(fases.map((f) => [f.numero, f]))
+  const onda = new Map<number, number>()
+  const ondaDe = (n: number, pilha: number[] = []): number => {
+    const f = porNumero.get(n)
+    if (!f || f.estado === 'ok' || pilha.includes(n)) return 0
+    if (onda.has(n)) return onda.get(n)!
+    const o = 1 + Math.max(0, ...(f.depende ?? []).map((d) => ondaDe(d, [...pilha, n])))
+    onda.set(n, o)
+    return o
+  }
+  const elegiveis = fases.filter((f) => f.estado !== 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.so_comentario && !!f.repositorio && f.repositorio !== 'projeto')
+  const porOnda = new Map<number, number[][]>()
+  for (const f of [...elegiveis].sort((x, y) => x.numero - y.numero)) {
+    const o = ondaDe(f.numero)
+    const grupos = porOnda.get(o) ?? []
+    const casa = grupos.find((g) => g.every((n) => porNumero.get(n)?.repositorio !== f.repositorio))
+    if (casa) casa.push(f.numero)
+    else grupos.push([f.numero])
+    porOnda.set(o, grupos)
+  }
+  return [...porOnda.entries()]
+    .sort(([x], [y]) => x - y)
+    .flatMap(([, g]) => g)
+    .filter((g) => g.length >= 2)
+    .sort((x, y) => x[0]! - y[0]!)
 }
 
 /** O status que o dev recebe do harness, em JSON: o que já passou, o que ESTA fase atende e o que NÃO tocar. */
@@ -682,9 +818,12 @@ export function blocoDePadroesEVerificacaoParaODev(
     partes.push(
       `Padrões do projeto que esta fase segue (confira antes de dizer pronto):\n${reais.map((p) => `- ${p}`).join('\n')}`
     )
+  // Item 9 do PENDENCIAS-V2 (REIN 27/10, fase 2): o pacote mandava "rode a verificação antes de dizer pronto" e o dev rodou sozinho o
+  // `npm run verificar` inteiro (seis comandos, com build) — o mesmo bloco que o harness roda depois, duplicado. Agora o dev só
+  // passa lint e format nos arquivos que tocou; a lista dos comandos do projeto fica fora do pedido de propósito (listada, ele roda).
   if (comandosDeVerificacao.length)
     partes.push(
-      `Verificação do projeto (rode antes de dizer pronto; o harness a repete depois de você, e uma verificação que passava e passa a falhar não deixa a fase fechar): ${comandosDeVerificacao.map((c) => `\`${c}\``).join(' · ')}`
+      'Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou (ex.: `npx eslint <arquivos>`, `npx prettier --check <arquivos>`, `./vendor/bin/pint --test <arquivos>`). A verificação do projeto inteiro é do harness e roda depois de você — não a rode; uma verificação que passava e passa a falhar não deixa a fase fechar.'
     )
   return partes.length ? `\n\n${partes.join('\n\n')}` : ''
 }
@@ -693,8 +832,16 @@ export function blocoDePadroesEVerificacaoParaODev(
 // G29 melhorias por agente, item 22 — os trechos que o plano cita, já lidos pelo harness
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** Quantas referências `arquivo:linha`, quantas linhas de contexto de cada lado e quantos caracteres no total o pacote do dev leva. */
-export const TRECHOS_CITADOS = { referencias: 6, contexto: 20, caracteres: 4000, arquivoGrandeBytes: 30 * 1024 } as const
+/**
+ * Quantas referências `arquivo:linha`, quantas linhas de contexto de cada lado e quantos caracteres no total o pacote do dev leva.
+ * Item 11 do PENDENCIAS-V2 (REIN 27/10, o pacote do dev): arquivo citado SEM linha com menos de `arquivoInteiroBytes` é um molde e vai
+ * INTEIRO (até `arquivosInteiros` deles); acima disso, só o aviso "leia por trecho". O teto total subiu de 4 mil para 16 mil para os
+ * moldes caberem.
+ */
+export const TRECHOS_CITADOS = { referencias: 6, contexto: 20, caracteres: 16_000, arquivoInteiroBytes: 8 * 1024, arquivosInteiros: 3 } as const
+
+/** Os arquivos que já vão no system prompt do dev (item 10): citados como molde, não se repetem no pedido. */
+const JA_NO_PREFIXO = new Set(['claude.md', 'agents.md', 'docs/.ia/readme.md', '.ia/readme.md'])
 
 const RE_ARQUIVO_E_LINHA = /(?:^|[\s`"'(,])((?:[\w.-]+\/)*[\w.-]+\.[A-Za-z0-9]{1,8}):(\d+)(?:[-–](\d+))?(?![\w/])/g
 
@@ -783,23 +930,45 @@ export function blocoDosTrechosCitados(
   if (referencias.length > TRECHOS_CITADOS.referencias) itens.push(`(mais ${referencias.length - TRECHOS_CITADOS.referencias} referência(s) não lida(s): o teto é ${TRECHOS_CITADOS.referencias})`)
   if (cortou) itens.push(`(o teto de ${TRECHOS_CITADOS.caracteres} caracteres de trechos acabou: leia o resto por trecho — \`sed -n 'ini,fimp' arquivo\`)`)
 
-  // Arquivo grande citado sem linha: só o aviso. (Os que já têm trecho lido acima ficam de fora.)
+  // Arquivo citado sem linha (item 11): pequeno (< 8 KB) é molde e vai INTEIRO, numerado, até 3 deles e dentro do teto total;
+  // grande, só o aviso. (Os que já têm trecho lido acima, e os que já estão no system prompt, ficam de fora.)
   const comLinha = new Set(referencias.map((r) => r.arquivo.replace(/^\.\//, '').toLowerCase()))
   const grandes: string[] = []
+  const moldes: string[] = []
+  const vistos = new Set<string>()
   for (const citado of arquivosCitados(instrucao)) {
     const nome = citado.replace(/^\.\//, '')
-    if (comLinha.has(nome.toLowerCase())) continue
+    const chave = nome.replace(/\\/g, '/').toLowerCase()
+    if (comLinha.has(chave) || vistos.has(chave) || JA_NO_PREFIXO.has(chave)) continue
+    vistos.add(chave)
     const caminho = resolverArquivoCitado(nome, pastas)
     if (!caminho) continue
     try {
       const bytes = statSync(caminho).size
-      if (bytes >= TRECHOS_CITADOS.arquivoGrandeBytes) grandes.push(`- \`${nome}\`: arquivo de ${Math.round(bytes / 1024)} KB: leia por trecho (\`grep -n\`, \`sed -n\`)`)
+      if (bytes >= TRECHOS_CITADOS.arquivoInteiroBytes) {
+        grandes.push(`- \`${nome}\`: arquivo de ${Math.round(bytes / 1024)} KB: leia por trecho (\`grep -n\`, \`sed -n\`)`)
+        continue
+      }
+      if (moldes.length >= TRECHOS_CITADOS.arquivosInteiros) {
+        grandes.push(`- \`${nome}\`: ${Math.max(1, Math.round(bytes / 1024))} KB (o pedido já leva ${TRECHOS_CITADOS.arquivosInteiros} arquivos inteiros): leia-o você`)
+        continue
+      }
+      const linhas = readFileSync(caminho, 'utf8').replace(/\r\n/g, '\n').split('\n')
+      if (linhas.length > 1 && linhas[linhas.length - 1] === '') linhas.pop()
+      const largura = String(linhas.length).length
+      const corpo = linhas.map((l, i) => `${String(i + 1).padStart(largura, ' ')}| ${l}`).join('\n')
+      if (usados + corpo.length + 1 > TRECHOS_CITADOS.caracteres) {
+        grandes.push(`- \`${nome}\`: ${Math.max(1, Math.round(bytes / 1024))} KB (o teto de ${TRECHOS_CITADOS.caracteres} caracteres de trechos acabou): leia-o você`)
+        continue
+      }
+      usados += corpo.length + 1
+      moldes.push(`**\`${nome}\`** (inteiro: ${linhas.length} linha${linhas.length === 1 ? '' : 's'}, ${Math.max(1, Math.round(bytes / 1024))} KB)\n\`\`\`\n${corpo}\n\`\`\``)
     } catch {
       // arquivo sumiu entre a checagem e a leitura: sem aviso
     }
   }
   const partes: string[] = []
-  if (itens.length) partes.push(`Trechos citados no plano (já lidos; use-os em vez de reler o arquivo inteiro):\n\n${itens.join('\n\n')}`)
+  if (itens.length || moldes.length) partes.push(`Trechos citados no plano (já lidos; use-os em vez de reler o arquivo inteiro):\n\n${[...itens, ...moldes].join('\n\n')}`)
   if (grandes.length) partes.push(`Arquivos grandes citados no plano:\n${grandes.slice(0, 4).join('\n')}`)
   return partes.length ? `\n\n${partes.join('\n\n')}` : ''
 }
@@ -845,7 +1014,9 @@ export function gravarBaseDaVerificacao(
   pastaFases: string,
   numero: number,
   tentativa: number,
-  agora: ResultadoDeVerificacao[]
+  agora: ResultadoDeVerificacao[],
+  /** Item 1: a fase cujo "depois" foi reaproveitado como esta base (o JSON grava `"reaproveitado de": "fase M"`). */
+  reaproveitadoDe?: number
 ): ResultadoDeVerificacao[] {
   const caminho = caminhoDaVerificacao(pastaFases, numero, 'antes')
   let anterior = new Map<string, ResultadoDeVerificacao>()
@@ -863,7 +1034,7 @@ export function gravarBaseDaVerificacao(
   })
   try {
     mkdirSync(pastaFases, { recursive: true })
-    writeFileSync(caminho, JSON.stringify({ numero, tentativa, resultados: vale }, null, 2) + '\n', 'utf8')
+    writeFileSync(caminho, JSON.stringify({ numero, tentativa, ...(reaproveitadoDe ? { 'reaproveitado de': `fase ${reaproveitadoDe}` } : {}), resultados: vale }, null, 2) + '\n', 'utf8')
   } catch {
     // a linha de base é evidência: sem gravar, ela vale na memória desta chamada e o julgamento segue
   }
@@ -871,15 +1042,44 @@ export function gravarBaseDaVerificacao(
 }
 
 /**
+ * Item 1 do PENDENCIAS-V2 (REIN 27/10: a verificação mecânica do Web custou ~12 min, seis comandos com `build` antes e depois de
+ * cada fase): o "antes" de uma fase pode ser o "depois" da fase anterior `ok` do MESMO repositório quando nada mudou no
+ * repositório desde então. `fecharVerificacao` grava no `.depois.json` a assinatura da árvore de trabalho (`arvore`, o hash que
+ * `arquiteta.ts` mede); aqui, se a assinatura de agora é a mesma e os comandos são os mesmos, os resultados de lá valem como a
+ * base de cá. `null` quando não dá para reaproveitar (sem arquivo, árvore diferente, comandos diferentes, JSON ilegível).
+ */
+export function verificacaoReaproveitavel(
+  pastaFases: string,
+  numeroAnterior: number,
+  comandos: readonly string[],
+  arvoreAgora: string | null
+): ResultadoDeVerificacao[] | null {
+  if (!arvoreAgora) return null
+  try {
+    const caminho = caminhoDaVerificacao(pastaFases, numeroAnterior, 'depois')
+    if (!existsSync(caminho)) return null
+    const lido = JSON.parse(readFileSync(caminho, 'utf8')) as { arvore?: unknown; resultados?: ResultadoDeVerificacao[] }
+    if (lido.arvore !== arvoreAgora) return null
+    const deLa = new Map((lido.resultados ?? []).map((r) => [r.comando, r]))
+    if (comandos.some((c) => !deLa.has(c))) return null
+    return comandos.map((c) => deLa.get(c)!)
+  } catch {
+    return null
+  }
+}
+
+/**
  * Depois do dev: compara com a base, grava `fases/verificacao-fase-N.depois.json` e monta o bloco que `executar_fase` devolve e
  * o `verificacao` que a fase guarda. NOVO = passava antes e falha agora (ou não havia base: sem prova de que já falhava, vale como
- * da fase); "já falhava" = a base também falhava, e isso é dito mas não bloqueia.
+ * da fase); "já falhava" = a base também falhava, e isso é dito mas não bloqueia. `arvore` (item 1) é a assinatura da árvore de
+ * trabalho medida junto com o "depois": é o que deixa a fase seguinte reaproveitá-lo como "antes".
  */
 export function fecharVerificacao(
   pastaFases: string,
   numero: number,
   base: ResultadoDeVerificacao[],
-  depois: ResultadoDeVerificacao[]
+  depois: ResultadoDeVerificacao[],
+  arvore: string | null = null
 ): {
   resultados: { comando: string; codigo: number; antes: number | null }[]
   verificacao: VerificacaoDaFase
@@ -896,7 +1096,7 @@ export function fecharVerificacao(
     .join(' · ')
   try {
     mkdirSync(pastaFases, { recursive: true })
-    writeFileSync(caminhoDaVerificacao(pastaFases, numero, 'depois'), JSON.stringify({ numero, resultados: depois }, null, 2) + '\n', 'utf8')
+    writeFileSync(caminhoDaVerificacao(pastaFases, numero, 'depois'), JSON.stringify({ numero, ...(arvore ? { arvore } : {}), resultados: depois }, null, 2) + '\n', 'utf8')
   } catch {
     // idem à base: o bloco abaixo já leva as linhas que importam
   }

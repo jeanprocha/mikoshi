@@ -13,8 +13,9 @@
  *     · fase 3 passa com um furo de teste → o techlead abre sozinho a fase 5 (`origem techlead`, dentro dos limites) →
  *   QA reprova (C1) → correção `origem qa` → QA aprova →
  *   Arquiteta (fechamento): review final com um `[corrige]` de código e um de README → `documentar` o README (sem fase) e
- *   `acrescentar_fase origem review` para o código (o techlead roda) → 2º review final → fase de review recusada, 3º review "o
- *   anterior vale" e, com código mexido, RECUSADO → pendências → consolidar → concluir (com `achados_resolvidos` por `arquivo:linha`).
+ *   `acrescentar_fase origem review` para o código (o techlead roda) → 2º review final RECUSADO (um por atividade) → a Arquiteta
+ *   confere a correção com `conferir_correcao` (diff, depois a baixa) → fase de review recusada, outro review "o anterior vale" e a
+ *   conferência repetida recusada → pendências → consolidar → concluir (sem `achados_resolvidos`: as baixas foram automáticas).
  *
  * As ferramentas, o `atividade.json`, os arquivos de passagem (`spec.json`, `plano.json`, `triagem.json`, `qa.json`,
  * `pendencias.json`…), os gates e a troca de perna da PONTE (`ponte/ponte-arquiteta.mjs`) são os de verdade; o que é falso é
@@ -640,20 +641,44 @@ function resumirEPararSePreciso(estourou) {
   )
   const reviews = sim.chamadas.filter((c) => c.nome === 'revisar_mudanca')
   ok(
-    'o 3º review final foi RECUSADO ("duas rodadas de review já rodaram"), depois de um "o anterior vale"; totalReviewsFinais 2',
-    reviews.length === 4 &&
-      reviews.slice(0, 3).every((c) => c.ok) &&
+    'um review final por atividade: o 2º foi RECUSADO ("um review final por atividade"), o 3º devolveu "o anterior vale"; totalReviewsFinais 1',
+    reviews.length === 3 &&
+      reviews[0].ok &&
+      !reviews[1].ok &&
+      reviews[1].esperadaRecusa &&
+      reviews[1].texto.includes('um review final por atividade') &&
+      reviews[2].ok &&
       reviews[2].texto.includes('anterior vale') &&
-      !reviews[3].ok &&
-      reviews[3].esperadaRecusa &&
-      reviews[3].texto.includes('duas rodadas de review já rodaram') &&
-      ativ?.totalReviewsFinais === 2,
+      ativ?.totalReviewsFinais === 1,
     reviews.map((c) => `${c.ok ? 'ok' : 'recusou'}: ${c.texto.slice(0, 60)}`).join(' | ')
   )
+  const conferencias = sim.chamadas.filter((c) => c.nome === 'conferir_correcao')
+  const fase7 = ativ?.fases.find((f) => f.origem === 'review')?.numero
   ok(
-    'achados_resolvidos por arquivo:linha: o achado do 2º final (src/tela.js:4) ficou resolvido com tipo evidencia',
-    (ativ?.achadosDoFinal ?? []).some((x) => x.arquivo === 'src/tela.js' && x.linha === 4 && x.resolvido?.tipo === 'evidencia'),
-    JSON.stringify(ativ?.achadosDoFinal)
+    'conferir_correcao: a 1ª devolve o diff da fase de correção sem gravar, a 2ª grava (atividade.json.conferenciaDaCorrecao e REVIEW.md), a 3ª é recusada',
+    conferencias.length === 3 &&
+      conferencias[0].ok &&
+      conferencias[0].texto.includes('Diff das fases de correção') &&
+      conferencias[1].ok &&
+      !conferencias[2].ok &&
+      conferencias[2].esperadaRecusa &&
+      Array.isArray(ativ?.conferenciaDaCorrecao?.fases) &&
+      ativ.conferenciaDaCorrecao.fases.join() === String(fase7) &&
+      existsSync(join(ativ.pasta, 'REVIEW.md')) &&
+      readFileSync(join(ativ.pasta, 'REVIEW.md'), 'utf8').includes('## Conferência da correção pela arquiteta'),
+    conferencias.map((c) => `${c.ok ? 'ok' : 'recusou'}: ${c.texto.slice(0, 60)}`).join(' | ')
+  )
+  // A lista achadosDoFinal some do atividade.json quando a pendência vira sub-atividade (decisão de 22/10): a prova fica no REVIEW.md
+  // (a conferência) e na resposta de documentar (a baixa automática do README).
+  const documentou = sim.chamadas.find((c) => c.nome === 'documentar')
+  ok(
+    'achados do review final: src/vencidas.js:6 resolvido pela conferência (REVIEW.md) e README.md:3 por baixa automática em documentar; concluir sem achados_resolvidos',
+    existsSync(join(ativ?.pasta ?? '', 'REVIEW.md')) &&
+      readFileSync(join(ativ.pasta, 'REVIEW.md'), 'utf8').includes('Achados do review final resolvidos pela correção:**\n- src/vencidas.js:6') &&
+      ativ?.conferenciaDaCorrecao?.achadosResolvidos === 1 &&
+      !!documentou?.ok &&
+      documentou.texto.includes('Baixa automática em 1 achado(s) de documentação do review final'),
+    `conferencia ${JSON.stringify(ativ?.conferenciaDaCorrecao)} · documentar: ${documentou?.texto.slice(0, 120)}`
   )
   const somaPapeis = Object.values(ativ?.custoPorPapelUsd ?? {}).reduce((s, v) => s + Number(v), 0)
   ok(
@@ -663,8 +688,8 @@ function resumirEPararSePreciso(estourou) {
   )
   const recusasEsperadas = sim.chamadas.filter((c) => !c.ok && c.esperadaRecusa).map((c) => c.nome)
   ok(
-    'as 4 recusas esperadas aconteceram: julgar_fase com falha nova, correção do techlead fora do limite, fase de review depois do 2º final e o 3º review',
-    recusasEsperadas.join() === 'julgar_fase,acrescentar_fase,acrescentar_fase,revisar_mudanca',
+    'as 5 recusas esperadas aconteceram: julgar_fase com falha nova, correção do techlead fora do limite, 2º review final, fase de review depois da conferência e a conferência repetida',
+    recusasEsperadas.join() === 'julgar_fase,acrescentar_fase,revisar_mudanca,acrescentar_fase,conferir_correcao',
     recusasEsperadas.join()
   )
   ok(

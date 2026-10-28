@@ -16,8 +16,9 @@ import type { EstadoAtividade } from '../atividades'
 export type Papel = 'po' | 'arquiteta' | 'techlead' | 'qa'
 
 /**
- * Os três momentos da Arquiteta (G29 §4.2): cada um é uma sessão nova, com o estado lido da pasta e a lista de
- * ferramentas do momento — plano, triagem (só quando o techlead pede) e fechamento.
+ * Os três momentos da Arquiteta (G29 §4.2): cada um tem o contrato, o modelo e a lista de ferramentas do momento — plano,
+ * triagem (só quando o techlead pede) e fechamento. Desde o item 8 (28/10) a SESSÃO é uma só, retomada nos três (a ponte
+ * troca o contrato a cada `resume`); o estado continua lido da pasta.
  */
 export type Momento = 'plano' | 'triagem' | 'fechamento'
 
@@ -37,6 +38,12 @@ export function ehPapel(x: unknown): x is Papel {
 /** O modelo padrão da PO e da Arquiteta (`MODELO_ARQUITETA`, trabalho.ts) e o da execução (`modeloPosGate`, arquiteta.ts). */
 export const MODELO_PADRAO_ARQUITETA = 'claude-opus-5'
 export const MODELO_PADRAO_EXECUCAO = 'claude-sonnet-5'
+/**
+ * Item 18 (PENDENCIAS-V2, 28/10): o modelo de rotina — onde a decisão já vem pronta (a triagem decide sobre um pedido do techlead,
+ * o techlead conduz o laço do plano aprovado, a QA segue um roteiro e compara com o critério). É o padrão NOVO dos três; Opus
+ * fica onde o erro é caro (PO, plano, fechamento). `MIKOSHI_MODELO_*` volta qualquer um deles sem mexer em código.
+ */
+export const MODELO_PADRAO_HAIKU = 'claude-haiku-4-5'
 
 /**
  * Uma lista curta no lugar de `vercel_*` e `publicar_branch`: essas ferramentas só existem se a ficha do projeto liberou
@@ -99,6 +106,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'observar_projeto',
     'revisar_mudanca',
     'acrescentar_fase',
+    // PENDENCIAS-V2 item 13 (28/10): um review final por atividade; a correção que sai dele é conferida pela própria Arquiteta.
+    'conferir_correcao',
     // G29, decisão 9 do Jean (27/10): documentação é da Arquiteta — um subagente próprio, sem fase, só no fechamento.
     'documentar',
     'registrar_pendencias',
@@ -132,6 +141,9 @@ export const FERRAMENTAS_POR_PAPEL = {
     'executar_no_ambiente',
     'enviar_ao_ambiente',
     'subir_preview',
+    // PENDENCIAS-V2 item 7 (REIN 27/10: o techlead tentou `testar_na_tela`, que não é dele, antes de entregar à QA): `ver_tela` para
+    // conferir que a tela subiu antes de `entregar_para_qa`. A PROVA de critério continua sendo da QA (`testar_na_tela`).
+    'ver_tela',
     'simular_guarda',
     'registrar_atividade'
   ],
@@ -257,13 +269,45 @@ export function papelAtual(entrada: EntradaDoPapel): PapelEMomento {
   }
 }
 
+/** Item 18: a variável de ambiente de cada perna (a "régua por momento"). A chave é a de `chaveDeModelo`. */
+export const VARIAVEL_DE_MODELO = {
+  po: 'MIKOSHI_MODELO_PO',
+  'arquiteta-plano': 'MIKOSHI_MODELO_ARQUITETA_PLANO',
+  'arquiteta-triagem': 'MIKOSHI_MODELO_ARQUITETA_TRIAGEM',
+  'arquiteta-fechamento': 'MIKOSHI_MODELO_ARQUITETA_FECHAMENTO',
+  techlead: 'MIKOSHI_MODELO_TECHLEAD',
+  qa: 'MIKOSHI_MODELO_QA'
+} as const satisfies Record<string, string>
+
+export type ChaveDeModelo = keyof typeof VARIAVEL_DE_MODELO
+
+/** A perna que tem modelo próprio: os mesmos seis degraus de `VARIAVEL_DE_MODELO`. Arquiteta sem momento cai no plano (como em `chaveDeFerramentas`). */
+export function chaveDeModelo(papel: Papel, momento?: Momento): ChaveDeModelo {
+  if (papel !== 'arquiteta') return papel
+  return `arquiteta-${momento ?? 'plano'}` as ChaveDeModelo
+}
+
 /**
- * O modelo de cada papel (PLANO-G29 §5). PO e Arquiteta usam o `modeloArg` da sessão (Opus, ou o capricho do Jean se for
- * acima): entender errado o pedido e planejar mal são os erros caros do fluxo. Techlead e QA seguem o padrão da
- * execução — `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` ou Sonnet —, porque o julgamento difícil do techlead sobe à Arquiteta
- * pela triagem e o trabalho da QA é seguir um roteiro e comparar com o critério.
+ * O modelo de cada perna (PLANO-G29 §5, revisto pelo item 18 de 28/10). A ordem de quem manda:
+ *  1. a variável da perna (`MIKOSHI_MODELO_PO`, `…_ARQUITETA_PLANO|TRIAGEM|FECHAMENTO`, `…_TECHLEAD`, `…_QA`), se não vazia;
+ *  2. techlead e QA: `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` (a variável de antes, que continua valendo como reserva), depois Haiku;
+ *  3. PO, plano e fechamento: o `modeloArg` da sessão (Opus, ou o capricho do Jean) e, sem ele, Opus — entender errado o pedido,
+ *     planejar mal e fechar mal são os erros caros do fluxo;
+ *  4. triagem: Haiku, e o `modeloArg` NÃO vale — o vigia relança a triagem passando Opus (a tabela dele ainda é a de antes) e isso
+ *     desfaria o padrão. A triagem decide sobre um pedido do techlead com o projeto já lido pelo plano (item 8), então é rotina.
+ * O resultado vale por perna, não por papel: uma Arquiteta que retoma a sessão do plano (item 8) pode mudar de modelo entre os
+ * momentos (o `resume` aceita `model`); o evento `agente` registra o da perna.
  */
-export function modeloDoPapel(papel: Papel, modeloArg: string | null | undefined, env: Record<string, string | undefined> = {}): string {
-  if (papel === 'techlead' || papel === 'qa') return env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO || MODELO_PADRAO_EXECUCAO
+export function modeloDoPapel(
+  papel: Papel,
+  momento: Momento | undefined,
+  modeloArg: string | null | undefined,
+  env: Record<string, string | undefined> = {}
+): string {
+  const chave = chaveDeModelo(papel, momento)
+  const especifico = env[VARIAVEL_DE_MODELO[chave]]?.trim()
+  if (especifico) return especifico
+  if (papel === 'techlead' || papel === 'qa') return env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO || MODELO_PADRAO_HAIKU
+  if (chave === 'arquiteta-triagem') return MODELO_PADRAO_HAIKU
   return modeloArg || MODELO_PADRAO_ARQUITETA
 }

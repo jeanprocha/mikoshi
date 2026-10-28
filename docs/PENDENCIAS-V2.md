@@ -972,3 +972,50 @@ inicial (CLAUDE.md, .IA, os moldes citados) e o vitest subindo.
     gabarito em `docs/G29-ATIVIDADE-DE-TESTE-REIN.md`.
 22. **Frequência da web mais legível:** depois das pernas, o Jean não acompanha bem o fluxo. Seções por perna (papel,
     modelo, duração, custo), marcos em destaque, detalhe mecânico recolhido, "agora" fixo, filtro por papel.
+
+## Executado em 28/10 (itens 1 a 22, "execute tudo sem interrupções")
+
+Os 22 itens acima (o 2 absorvido pelo 13) estão implementados, testados a seco (suíte do mikoshi verde, multi-repo
+447/447, simulação de ponta a ponta com 26 conferências, web 242 testes) e implantados na VPS em 28/10. Decisões tomadas
+na execução, para o Jean confirmar quando olhar:
+
+- **Item 8, guarda de contexto:** a janela de autocompactação da Arquiteta subiu de 60 mil para 120 mil tokens (os 60 mil
+  eram da época do contrato de 70 mil caracteres sem teto de observação; com ela a sessão do plano compactava quase sempre
+  e a retomada nunca valeria). Só a compactação que apaga o histórico inteiro (`contexto-podado` sem rabo preservado)
+  desqualifica a retomada; a que preserva o rabo deixa a sessão retomável. Teto de retomada: 400 mil (Opus), 150 mil
+  quando a perna seguinte é Haiku. O `forkSession` existe no SDK instalado (0.3.238); se o fork ou a retomada falhar, a
+  perna nasce fresca com o prompt inline e `sessao-nova` motivo `retomada-falhou`.
+- **Item 8, voltas do techlead:** toda volta dele (pós-triagem, pós-QA, pós-review) retoma `sessoes.techlead`; antes só a
+  pós-triagem retomava.
+- **Item 18, triagem em Haiku:** a triagem ignora o modelo que o vigia passa ao relançar (seria Opus de novo); vale só a
+  variável `MIKOSHI_MODELO_ARQUITETA_TRIAGEM`. O cache de prompt é por modelo: a triagem em Haiku retomando a sessão
+  do plano em Opus paga a leitura inteira a preço de Haiku.
+- **Item 3:** o teto de 6 observações no plano vale só com PO (sem PO o discovery é da própria Arquiteta).
+- **Item 12:** `diff_lido` é exigido para aprovar (`passou: true`); reprovar segue livre.
+- **Item 13:** o fluxo legado (atividade sem `agente`) mantém dois reviews finais (`LIMITE_DE_REVIEWS_FINAIS_LEGADO`). A
+  baixa dos achados do review final é automática em `documentar` (arquivo de documentação tocado) e em
+  `conferir_correcao` (os citados); a pendência registrada como sub-atividade continua apagando a lista `achadosDoFinal`
+  (decisão de 22/10) — a prova fica no `REVIEW.md`.
+- **Item 5:** a raiz `/` sozinha vale como rota (página inicial); para critério de API não se exige URL.
+- **Item 6:** o revisor NÃO ganha permissão automática para os comandos que o `CLAUDE.md` exige — só o que o
+  `ambientes.json` declara (regra de 25/10); o pedido manda relatar em "não consegui verificar" se o envelope recusar.
+- **Item 16:** a área do mapa casa por nome, pelo valor do filtro ou por caminho; sem mapa, "suíte inteira" com aviso.
+- **Item 22:** a barra AGORA voltou como UMA linha fixa acima da rolagem (tinha saído em 20/10 a pedido do Jean, ver
+  `DESIGN.md` da web, que não foi atualizado — confirmar).
+
+**Sem prova real ainda:** fork e retomada com o modelo de verdade (a API aceita o histórico de `tool_use` de ferramentas
+que o techlead não tem? o prompt do fork avisa); `executar_fases` entre repositórios na REIN; o reconhecedor com
+`docker run` nas fases reais; Haiku conduzindo triagem, techlead e QA. **A próxima atividade real é a prova** — a de
+teste da REIN (`docs/G29-ATIVIDADE-DE-TESTE-REIN.md`, §7 lista o que confirmar antes) ou qualquer uma pequena, medida com
+`npm run medir`.
+
+**O que só o Jean configura ou decide:**
+- `comandosDeVerificacao` do Ctrle7Web no `ambientes.json`: só `lint:check` e `types:check` (o build de 6 comandos custou
+  12 min na atividade de 27/10; o item 1 reaproveita a linha de base, mas o "depois" de cada fase ainda roda tudo).
+- `mapaDeTestes` por área nos repositórios da REIN (item 16 só vale com mapa; sem ele, suíte inteira).
+- Ficha de QA da REIN (hosts, logins por nome) e o token do Telegram (item 15 web).
+- Apagar `/tmp/mikoshi-teste-navegador-27764-…` na VPS (lixo de teste; a guarda não me deixa apagar).
+- `npm run medir` na VPS: o script não está no `~/mikoshi-ponte`; copiar `scripts/medir-atividade.mjs` quando quiser
+  medir lá (ou medir no PC a partir de `~/backlog` copiado).
+- Variáveis de modelo no serviço da ponte, se quiser outro padrão: `MIKOSHI_MODELO_PO`, `_ARQUITETA_PLANO`,
+  `_ARQUITETA_TRIAGEM`, `_ARQUITETA_FECHAMENTO`, `_TECHLEAD`, `_QA` (padrões: Opus, Opus, Haiku, Opus, Haiku, Haiku).

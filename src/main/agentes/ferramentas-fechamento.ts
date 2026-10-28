@@ -22,6 +22,7 @@ import {
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
+import { exigenciasDoClaudeMd, exigenciasQueCasam, type ExigenciaDoClaudeMd } from './ferramentas-triagem'
 
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
 const sucesso = (texto: string): Resposta => ({ ok: true, texto })
@@ -453,6 +454,235 @@ export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumen
     '- Confira cada fato que escrever no código ou nos testes (leitura). O que não conseguir confirmar, não escreva: diga no resumo.',
     '- Termine com um resumo curto: arquivo por arquivo, o que escreveu e o que deixou de fora.'
   ].join('\n')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PENDENCIAS-V2 item 16 — o revisor roda só as áreas tocadas do mapa de testes
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Uma área do `mapaDeTestes` do `ambientes.json` que casou com arquivos tocados: o nome, os argumentos (`--filter=Cliente`) e por quê. */
+export type AreaDoMapa = { area: string; argumentos: string; porque: string[] }
+
+/** Os tokens de uma área: o nome dela e as palavras dos argumentos sem as flags (`--filter=Cliente` → `cliente`; `tests/Feature/Cliente` → o caminho e `cliente`). */
+function tokensDaArea(area: string, argumentos: string): string[] {
+  const tokens = new Set<string>()
+  const limpo = (s: string): string => s.trim().toLowerCase()
+  if (limpo(area).length >= 3) tokens.add(limpo(area))
+  for (const parte of argumentos.split(/\s+/)) {
+    const semFlag = parte.replace(/^--?[\w-]+=/, '').replace(/^--?[\w-]+$/, '').replace(/^["']|["']$/g, '')
+    if (!semFlag) continue
+    const valor = limpo(semFlag)
+    if (/[\\/]/.test(valor)) {
+      tokens.add(valor.replace(/\\/g, '/').replace(/^\.\//, ''))
+      const ultimo = valor.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? ''
+      if (ultimo.length >= 3 && !/^\*|\.\w+$/.test(ultimo)) tokens.add(ultimo)
+    } else if (valor.length >= 3 && !/^(test|tests|suite|all|unit|feature)$/.test(valor)) {
+      tokens.add(valor)
+    }
+  }
+  return [...tokens]
+}
+
+/**
+ * As áreas do `mapaDeTestes` cujos caminhos/filtros casam com os arquivos tocados (item 16). O mapa é "área → argumentos" (REIN: Api
+ * 19 áreas por `--filter`/`--testsuite`, Web 11 por caminho). O casamento é SIMPLES, por texto: um arquivo tocado contém o nome da
+ * área ou o valor do filtro (sem flag) no caminho sem extensão (`app/Http/Controllers/ClienteController.php` ↔ `cliente`), ou começa
+ * pelo caminho que o mapa dá. Área que não casa com nada fica de fora: o revisor roda só o que bate.
+ */
+export function areasDoMapaParaArquivos(mapa: Readonly<Record<string, string>>, arquivos: readonly string[]): AreaDoMapa[] {
+  const normalizados = arquivos.map((a) => a.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()).filter(Boolean)
+  const saida: AreaDoMapa[] = []
+  for (const [area, argumentos] of Object.entries(mapa)) {
+    if (typeof argumentos !== 'string') continue
+    const porque: string[] = []
+    for (const token of tokensDaArea(area, argumentos)) {
+      for (const arq of normalizados) {
+        const semExt = arq.replace(/\.[^./]+$/, '')
+        const bate = token.includes('/') ? arq.startsWith(token) || arq.includes(`/${token}`) : semExt.includes(token)
+        if (bate && !porque.includes(arq)) porque.push(arq)
+      }
+    }
+    if (porque.length) saida.push({ area, argumentos, porque: porque.slice(0, 4) })
+  }
+  return saida
+}
+
+/** O plano pediu a suíte inteira, com motivo ("suíte inteira", "suíte completa", "toda a suíte")? Só então o revisor a roda. */
+export const planoPedeSuiteInteira = (escopoDeTeste: string | undefined): boolean => /\bsu[ií]te\s+(inteira|completa|toda)\b|\btoda\s+a\s+su[ií]te\b/i.test(escopoDeTeste ?? '')
+
+export type AreasPorRepositorio = { nome?: string; pasta?: string; areas: AreaDoMapa[]; semMapa: boolean; arquivos: string[] }
+
+/**
+ * O parágrafo do pedido ao revisor com o que ele RODA (item 16): por repositório, as áreas do mapa que casaram com os arquivos
+ * tocados — só elas, com os argumentos no fim do comando de teste — mais o que o `escopo_de_teste` pediu explicitamente. Suíte
+ * inteira só quando o plano a pediu (`planoPedeSuiteInteira`) ou quando o repositório não tem mapa (dito, aqui e no REVIEW.md).
+ * Devolve o parágrafo e a lista curta do que foi pedido (a que o REVIEW.md grava).
+ */
+export function pedidoDeTestesPorArea(
+  porRepositorio: readonly AreasPorRepositorio[],
+  escopoDeTeste: string | undefined
+): { paragrafo: string; lista: string[] } {
+  const suiteInteira = planoPedeSuiteInteira(escopoDeTeste)
+  const lista: string[] = []
+  const partes: string[] = []
+  for (const r of porRepositorio) {
+    const prefixo = r.nome ? `${r.nome}: ` : ''
+    if (suiteInteira) {
+      lista.push(`${prefixo}suíte inteira (o plano pediu: ${(escopoDeTeste ?? '').slice(0, 120)})`)
+      continue
+    }
+    if (r.semMapa) {
+      lista.push(`${prefixo}sem mapa de testes: suíte inteira`)
+      partes.push(`${r.nome ? `**${r.nome}**: ` : ''}sem mapa de testes no ambientes.json — rode a suíte inteira uma vez (em modo compacto, se o corredor tiver)`)
+      continue
+    }
+    if (!r.areas.length) {
+      lista.push(`${prefixo}nenhuma área do mapa casou com os arquivos tocados (${r.arquivos.slice(0, 6).join(', ') || 'nenhum arquivo medido'}): só o escopo_de_teste`)
+      partes.push(`${r.nome ? `**${r.nome}**: ` : ''}nenhuma área do mapa de testes casa com os arquivos tocados (${r.arquivos.slice(0, 6).map((a) => `\`${a}\``).join(', ') || 'nenhum'}) — rode só o que o escopo de teste do plano pede; se o diff pede mais, isso é achado, não motivo para a suíte inteira`)
+      continue
+    }
+    lista.push(`${prefixo}${r.areas.map((a) => `${a.area} (\`${a.argumentos}\`)`).join(', ')}`)
+    partes.push(
+      `${r.nome ? `**${r.nome}**: ` : ''}${r.areas.map((a) => `área **${a.area}** → \`${a.argumentos}\` (toca ${a.porque.map((p) => `\`${p}\``).join(', ')})`).join('; ')}`
+    )
+  }
+  const paragrafo = suiteInteira
+    ? `**O que rodar:** a SUÍTE INTEIRA, porque o plano pediu no escopo de teste ("${(escopoDeTeste ?? '').slice(0, 200)}") — uma vez, em modo compacto se o corredor tiver.`
+    : `**O que rodar (só isto):** ${partes.join('. ')}. Acrescente os argumentos no FIM do comando de teste declarado (\`--filter=…\`, \`--testsuite=…\`, ou o caminho), uma área por rodada; NÃO rode a suíte inteira onde há área casada — o mapa de testes do projeto é o escopo, e o que o escopo de teste do plano pediu explicitamente${escopoDeTeste ? ` ("${escopoDeTeste.slice(0, 200)}")` : ''} entra também.`
+  return { paragrafo, lista }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PENDENCIAS-V2 item 6 — as verificações da casa (CLAUDE.md) que o diff pede
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * O parágrafo do pedido ao revisor com os comandos que o `CLAUDE.md` exige para os tipos de arquivo que a atividade tocou (ex.:
+ * `npm run conferir:telas` quando um `.vue` mudou). `''` sem exigência casada. Na REIN de 27/10 o revisor COBROU a `conferir:telas`
+ * em vez de rodá-la: aqui ela é dita como verificação dele.
+ */
+export function paragrafoDasVerificacoesDaCasa(porRepositorio: ReadonlyArray<{ nome?: string; claudeMd: string; arquivos: readonly string[] }>): { paragrafo: string; comandos: string[] } {
+  const partes: string[] = []
+  const comandos: string[] = []
+  for (const r of porRepositorio) {
+    const casadas: ExigenciaDoClaudeMd[] = exigenciasQueCasam(exigenciasDoClaudeMd(r.claudeMd), r.arquivos)
+    if (!casadas.length) continue
+    for (const e of casadas) if (!comandos.includes(e.comando)) comandos.push(e.comando)
+    partes.push(`${r.nome ? `${r.nome}: ` : ''}${casadas.map((e) => `\`${e.comando}\` (o CLAUDE.md exige para ${e.alvos.join('/')}: "${e.linha.slice(0, 120)}")`).join('; ')}`)
+  }
+  if (!partes.length) return { paragrafo: '', comandos: [] }
+  return {
+    paragrafo: `**Verificações da casa a rodar** (o CLAUDE.md do repositório as exige para o tipo de arquivo que o diff mudou): ${partes.join('. ')}. Rode-as e ponha o resultado no veredito — não as cobre do plano em vez de rodar; se o envelope recusar o comando (ele só aceita o que o ambientes.json declara em comandosDeTeste/comandosDeVerificacao), diga isso em "não consegui verificar".`,
+    comandos
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PENDENCIAS-V2 item 13 — conferir_correcao: a correção do review final conferida pela própria Arquiteta
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Até quanto do diff das fases de correção volta na 1ª chamada; o resto fica em `fases/fase-N.diff`. */
+export const TETO_DO_DIFF_DA_CORRECAO = 20_000
+export const TETO_DO_CONFERIDO = 600
+
+export const ESQUEMA_CONFERIR_CORRECAO = {
+  fases: z
+    .array(z.number().int().min(1))
+    .min(1)
+    .describe('As fases de correção do review final (origem review, ou a fase reaberta depois dele), já fechadas ok pelo techlead. É o diff delas que você lê.'),
+  conferido: z
+    .string()
+    .optional()
+    .describe(
+      `Na 2ª chamada: UMA linha (até ${TETO_DO_CONFERIDO} caracteres) do que você conferiu no diff contra os achados do review e os padrões da fase — o que a correção fez e o que ainda não. Sem este campo a ferramenta só devolve o diff (1ª chamada), não grava nada.`
+    ),
+  achados_resolvidos: z
+    .array(z.string())
+    .optional()
+    .describe('Os achados [bloqueia]/[corrige] do review final que a correção resolveu: o NÚMERO da lista que concluir_atividade mostra, o "arquivo:linha" do onde ou um trecho do texto. Recebem baixa; o que sobrar vira registrar_pendencias.')
+}
+
+export type DependenciasDaConferencia = {
+  /** O conteúdo de `fases/fase-N.diff` (o snapshot que `executar_fase` grava), ou `null` quando não existe. */
+  lerDiffDaFase: (numero: number) => string | null
+}
+
+/**
+ * `conferir_correcao` (item 13): no lugar do 2º revisor, a Arquiteta — que planejou e conhece o código — lê o diff das fases de
+ * correção. Duas chamadas: a 1ª (sem `conferido`) devolve o diff dessas fases (teto `TETO_DO_DIFF_DA_CORRECAO`) e a verificação
+ * mecânica de cada uma; a 2ª (com `conferido`) exige que a verificação não tenha falha NOVA, dá baixa nos achados citados e grava
+ * `REVIEW.md` + `atividade.json.conferenciaDaCorrecao` (`registrarConferenciaDaCorrecao`). Recusa fase que não é correção fechada.
+ */
+export function conferirCorrecao(
+  ctx: ContextoDeAgentes,
+  args: { fases: number[]; conferido?: string; achados_resolvidos?: string[] },
+  deps: DependenciasDaConferencia
+): Resposta {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  if (!a.agente) return recusa('conferir_correcao é da atividade conduzida por agentes (fechamento); na atividade do fluxo antigo a correção é coberta por um novo revisar_mudanca final.')
+  if (a.estado !== 'revisao' && a.estado !== 'aguardando-merge') {
+    return recusa(`estado atual é "${a.estado}" — a correção se confere no FECHAMENTO (atividade em "revisao"), depois de o techlead fechar as fases de correção e entregar.`)
+  }
+  const numeros = [...new Set(args.fases)].sort((x, y) => x - y)
+  const problema = ctx.atividades.problemaDasFasesDeCorrecao(numeros)
+  if (problema) return recusa(`${problema}. Nada foi gravado.`)
+  if (a.conferenciaDaCorrecao) {
+    const ja = a.conferenciaDaCorrecao
+    const faltam = numeros.filter((n) => !ja.fases.includes(n))
+    if (!faltam.length) return recusa(`a correção (fases ${ja.fases.join(', ')}) já foi conferida em ${ja.em.slice(11, 16)} UTC: "${ja.conferido.slice(0, 160)}". Uma rodada de correção por review; o que sobrou vira registrar_pendencias ou pergunta ao Jean.`)
+  }
+  // A verificação mecânica de cada fase (o harness a rodou antes e depois do dev): falha NOVA barra a conferência.
+  const verificacoes = numeros.map((n) => {
+    const f = a.fases.find((x) => x.numero === n)!
+    return { numero: n, nova: f.verificacao?.nova_falha === true, resumo: f.verificacao?.resumo ?? 'sem comandosDeVerificacao declarados (nada rodou)' }
+  })
+  const linhaDaVerificacao = verificacoes.map((v) => `fase ${v.numero}: ${v.resumo}${v.nova ? ' — FALHA NOVA' : ''}`).join(' · ')
+  const conferido = args.conferido?.trim() ?? ''
+  if (!conferido) {
+    // 1ª chamada: o diff, para ela LER antes de dizer o que conferiu. Nada gravado.
+    const blocos: string[] = []
+    let total = 0
+    for (const n of numeros) {
+      const diff = deps.lerDiffDaFase(n)
+      if (diff === null) {
+        blocos.push(`### Fase ${n}\n\n(sem snapshot fases/fase-${n}.diff: a fase não rodou por executar_fase, ou o snapshot se perdeu — leia o diff com observar_projeto antes de conferir)`)
+        continue
+      }
+      const sobra = TETO_DO_DIFF_DA_CORRECAO - total
+      const corpo = diff.length > sobra ? `${diff.slice(0, Math.max(0, sobra))}\n…(cortado no teto de ${TETO_DO_DIFF_DA_CORRECAO} caracteres: o diff inteiro está em fases/fase-${n}.diff)` : diff
+      total += Math.min(diff.length, Math.max(0, sobra))
+      blocos.push(`### Fase ${n}\n\n\`\`\`diff\n${corpo.trim() || '(diff vazio)'}\n\`\`\``)
+    }
+    const abertos = ctx.atividades.achadosDoFinalEmAberto(a)
+    return sucesso(
+      `Diff das fases de correção ${numeros.join(', ')} (leia contra os achados do review final e os padrões da fase; nada foi gravado):\n\n${blocos.join('\n\n')}\n\n` +
+        `**Verificação mecânica:** ${linhaDaVerificacao}.\n\n` +
+        `**Achados do review final em aberto** (aponte em achados_resolvidos os que a correção resolveu):\n${listaDosAchadosAbertos(abertos) || '(nenhum)'}\n\n` +
+        `Chame conferir_correcao de novo com as mesmas fases, "conferido" (uma linha, até ${TETO_DO_CONFERIDO} caracteres: o que a correção fez e o que não) e achados_resolvidos. Isso grava a conferência no REVIEW.md e libera concluir_atividade.`
+    )
+  }
+  const tetos = ctx.validarTetos(
+    { conferido },
+    { conferido: [10, TETO_DO_CONFERIDO, 'diga o que você conferiu no diff — não é "ok" nem uma palavra só.', 'uma linha: o que a correção fez e o que não; o detalhe está no diff.'] }
+  )
+  if (tetos) return recusa(tetos)
+  const comFalhaNova = verificacoes.filter((v) => v.nova)
+  if (comFalhaNova.length) {
+    return recusa(
+      `a verificação mecânica das fases ${comFalhaNova.map((v) => v.numero).join(', ')} tem falha NOVA (${comFalhaNova.map((v) => v.resumo).join(' · ')}): a correção não se confere com o projeto quebrado. Reabra pelo techlead (acrescentar_fase origem review não cabe: uma rodada por review) ou registre como pendência e diga em nao_confirmado. Nada foi gravado.`
+    )
+  }
+  const r = ctx.atividades.registrarConferenciaDaCorrecao({ fases: numeros, conferido, achadosResolvidos: args.achados_resolvidos ?? [], verificacao: linhaDaVerificacao })
+  if (!r.ok) return recusa(r.mensagem)
+  const abertosDepois = ctx.atividades.achadosDoFinalEmAberto()
+  ctx.emitir({ event: 'conferencia-da-correcao', fases: numeros, resolvidos: r.resolvidos.length, abertos: abertosDepois.length })
+  return sucesso(
+    `${r.mensagem}. A marca "o review final não viu a correção" caiu: a correção está coberta por você. ` +
+      (abertosDepois.length
+        ? `Ainda em aberto ${abertosDepois.length} achado(s) do final — dê destino (registrar_pendencias, ou achados_resolvidos em concluir_atividade):\n${listaDosAchadosAbertos(abertosDepois)}`
+        : 'Nenhum achado do review final em aberto: siga para documentar, consolidar e concluir_atividade.')
+  )
 }
 
 /**

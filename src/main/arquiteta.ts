@@ -24,7 +24,7 @@ import {
   gateUnico,
   ehPerguntaDoCheckpointDeFases,
   LIMITE_DE_RODADAS_DA_QA,
-  LIMITE_DE_REVIEWS_FINAIS,
+  limiteDeReviewsFinais,
   listaDosAchadosAbertos,
   pareceCheckpointDeFases,
   OPCOES_CHECKPOINT_FASES,
@@ -59,7 +59,7 @@ import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstr
 import { classificar } from './risco'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
-import { comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
+import { comandoDeTesteParaRodar, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
 import { dockerfilesParaImagem, imagensDockerDoTexto, imagensFaltando } from './dockerImagens'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
 import { REGRA_DE_IDIOMA } from './metodologia'
@@ -73,6 +73,7 @@ import {
   ACRESCIMO_APROVAR_SPEC_DA_PO,
   ACRESCIMO_OBSERVAR_PROJETO_DA_PO,
   ACRESCIMO_CONCLUIR_ATIVIDADE,
+  DESCRICAO_CONFERIR_CORRECAO,
   ACRESCIMO_DEFINIR_FASES,
   ACRESCIMO_EXECUTAR_FASE,
   ACRESCIMO_EXECUTAR_FASES,
@@ -108,9 +109,12 @@ import {
   blocoDePadroesEVerificacaoParaODev,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
+  blocoDoRepositorioParaODev,
   blocoDosTrechosCitados,
   blocosTocadosEntreSnapshots,
   comandoDeFumaca,
+  gravarPromptDoDev,
+  verificacaoReaproveitavel,
   contarPacoteComoObservacao,
   entregarParaQa as entregarParaQaDoTechlead,
   ESQUEMA_JULGAR_FASE,
@@ -119,7 +123,9 @@ import {
   fecharVerificacao,
   gravarBaseDaVerificacao,
   gravarPacoteDaFase,
+  gruposEntreRepositorios,
   julgarFase,
+  snapshotAnterior,
   pedirTriagem,
   problemaDosPadroes,
   registrarAchado,
@@ -130,7 +136,7 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
-import { chamarApi, dadosDeTeste, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, linhaDaFichaDeQa, mascararSegredosConhecidos, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+import { chamarApi, dadosDeTeste, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
   avaliarExperiencia,
@@ -153,6 +159,7 @@ import {
   gravarSpecJson,
   montarSpecJson,
   paralelizavelDoPlano,
+  avisosDePadroesExigidosPeloClaudeMd,
   problemasDeComoProvar,
   problemasDoPlano,
   responderTriagem,
@@ -160,10 +167,15 @@ import {
 } from './agentes/ferramentas-triagem'
 import {
   achadosDaFilaSemDestino,
+  areasDoMapaParaArquivos,
   blocoDaDocumentacaoNoCartao,
   blocoDaQaNoReview,
+  conferirCorrecao,
+  ESQUEMA_CONFERIR_CORRECAO,
   ESQUEMA_DOCUMENTAR,
   ESQUEMA_REGISTRAR_PENDENCIAS,
+  paragrafoDasVerificacoesDaCasa,
+  pedidoDeTestesPorArea,
   pedidoDaDocumentacao,
   registrarPendencias,
   textoDasPendencias,
@@ -838,6 +850,8 @@ export type SpecDoGate = {
   naoVerificado: string[]
   /** Item 4 da reavaliação (2026-10-25): a declaração de contrato, só em desenvolvimento num projeto com vários repositórios. */
   contrato?: ContratoDaSpec
+  /** Item 15 da PENDENCIAS-V2: as perguntas da PO que não travam a SPEC (até 3), respondidas no mesmo clique do gate. */
+  perguntas?: PerguntaDaSpecNoGate[]
 }
 
 /** `aprovar_spec`: até quantos itens no "o que li" — é para agrupar, não listar cada leitura (D3(a)). */
@@ -862,6 +876,10 @@ export function textoDaSpecNoGate(spec: SpecDoGate): string {
     ...(spec.contrato ? [`**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(spec.contrato)}`] : []),
     '---',
     `**O que eu decidi por conta própria:**\n${lista(spec.decisoes, 'nada')}`,
+    // Item 15 da PENDENCIAS-V2: a prosa também leva as perguntas do gate (quem lê pelo log, sem o cartão, sabe o que foi perguntado).
+    ...(spec.perguntas?.length
+      ? [`**Perguntas que não travam a SPEC (responda no cartão):**\n${spec.perguntas.map((p) => `- ${p.id}: ${p.texto} — ${p.opcoes.map((o) => o.rotulo).join(' | ')}${p.recomendacao ? ` (recomendo: ${p.recomendacao})` : ''}`).join('\n')}`]
+      : []),
     '---',
     `**Discovery — o que li:**\n${lista(spec.lido, '- (nada)')}`,
     `**O que não consegui verificar:**\n${lista(spec.naoVerificado, '- nada')}`
@@ -929,7 +947,18 @@ export type Resposta = {
   texto: string
   /** Só nos gates (`gate-spec`, `gate-plano`, `gate-merge`): o Jean aprovou ou não. */
   aprovado?: boolean
+  /**
+   * PENDENCIAS-V2 item 15 — só no `gate-spec` com `spec.perguntas`: a resposta do Jean a cada pergunta que foi junto no cartão,
+   * por `id` (`{ "p1": "Manter o filtro" }`), como a web a grava no `.resposta.json`. Ausente numa ponte anterior a isto.
+   */
+  respostas?: Record<string, string>
 }
+
+/**
+ * PENDENCIAS-V2 item 15 (28/10, "menos cartões em série"): uma pergunta da PO que NÃO trava a SPEC vai junto no cartão do gate
+ * (`SpecDoGate.perguntas`) em vez de um cartão próprio antes dele. Mesmo molde de botão de `perguntar_ao_jean` (`OpcaoDaArquiteta`).
+ */
+export type PerguntaDaSpecNoGate = { id: string; texto: string; opcoes: OpcaoDaArquiteta[]; recomendacao?: string }
 
 /**
  * O AVISO — irmão da pergunta, e o que faltava do outro lado do ciclo
@@ -1640,6 +1669,34 @@ function rodarVerificacoesDoProjeto(pasta: string, comandos: readonly string[]):
 }
 
 /**
+ * Item 1 do PENDENCIAS-V2 (REIN 27/10: a verificação do Web custou ~12 min, seis comandos com `build` antes e depois de cada
+ * fase): a ASSINATURA da árvore de trabalho de um repositório — o hash da árvore (`git write-tree`) com TUDO o que está na pasta,
+ * rastreado ou novo, respeitando o `.gitignore`. É o que diz "nada mudou no repositório desde o 'depois' da fase anterior": a
+ * mesma assinatura, a base de agora é aquele "depois", sem rodar os comandos de novo. Independe de commit (consolidar entre as
+ * fases não invalida o reaproveitamento) e não toca o índice real: o `add -A` é num índice temporário. `null` quando não dá para
+ * medir (pasta sem git, git falhou) — e aí a base é medida, como sempre foi.
+ */
+function hashDaArvoreDeTrabalho(pasta: string): string | null {
+  let temporaria: string | null = null
+  try {
+    temporaria = mkdtempSync(join(tmpdir(), 'mikoshi-arvore-'))
+    const indice = join(temporaria, 'index')
+    const real = git(pasta, ['rev-parse', '--git-path', 'index'])
+    if (!real.ok) return null
+    if (existsSync(resolve(pasta, real.saida))) copyFileSync(resolve(pasta, real.saida), indice)
+    const env = { GIT_INDEX_FILE: indice }
+    const adicionou = git(pasta, ['add', '-A', '--', '.'], { env })
+    if (!adicionou.ok) return null
+    const arvore = git(pasta, ['write-tree'], { env })
+    return arvore.ok && /^[0-9a-f]{40,64}$/.test(arvore.saida) ? arvore.saida : null
+  } catch {
+    return null
+  } finally {
+    if (temporaria) rmSync(temporaria, { recursive: true, force: true })
+  }
+}
+
+/**
  * Comando cru de leitura (ou de teste, G23 §2) na máquina do projeto — a
  * evidência que a arquiteta colhe entre fases. `timeoutMs` default é o de
  * leitura; `observar_projeto` manda `OBSERVAR_TESTE_TIMEOUT_MS` quando o
@@ -1788,10 +1845,20 @@ function gravarRastroDaObservacao(pasta: string, objetivo: string, comandos: str
  * `null` quando nenhum trecho entre crases é um comando de teste reconhecido
  * (a fase pode ter escrito o teste em prosa, sem comando — legítimo, e a
  * ferramenta diz isso em vez de inventar um comando).
+ *
+ * Item 4 do PENDENCIAS-V2 (REIN 27/10): devolve o comando que RODA, não o
+ * texto da fase — com `"$PWD"` e o caminho absoluto do repositório (`pasta`)
+ * valendo o mesmo, e o sufixo de um embrulho declarado (`php artisan test
+ * --testsuite=…` com `docker run … php artisan test` no ambiente) rodando
+ * DENTRO do embrulho (ver `comandoDeTesteParaRodar`).
  */
-function extrairComandoDeTeste(teste: string, extras: readonly string[]): string | null {
+function extrairComandoDeTeste(teste: string, extras: readonly string[], pasta?: string): string | null {
   const candidatos = [...teste.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())
-  return candidatos.find((c) => c && ehComandoDeTeste(c, extras)) ?? null
+  for (const c of candidatos) {
+    const roda = c ? comandoDeTesteParaRodar(c, extras, pasta) : null
+    if (roda) return roda
+  }
+  return null
 }
 
 /**
@@ -5764,6 +5831,77 @@ export function criarFerramentasArquiteta(
   }
 
   /**
+   * PENDENCIAS-V2 item 5: os nomes dos logins da ficha do navegador (`navegador.json`) — com mais de um, o `comoProvar` de fase de
+   * tela precisa dizer qual. Ficha ilegível conta como "sem login": a recusa de `comoProvar` não pode nascer de um JSON quebrado.
+   */
+  function loginsDaFicha(): string[] {
+    try {
+      return Object.keys(lerConfigNavegador(opts.projeto.pasta)?.logins ?? {})
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * PENDENCIAS-V2 item 6: o texto do `CLAUDE.md` do repositório de uma fase (ou da raiz do projeto, numa pasta só / "projeto"), para
+   * extrair o comando que ele exige para um tipo de arquivo. `''` quando não existe ou não dá para ler — sem CLAUDE.md não há aviso.
+   */
+  function lerClaudeMdDoRepositorio(repositorio: string | undefined): string {
+    const pasta = repositorio && repositorio !== RAIZ_DO_PROJETO ? (repositorioPorNome(opts.projeto, repositorio)?.pasta ?? opts.projeto.pasta) : opts.projeto.pasta
+    try {
+      const caminho = join(pasta, 'CLAUDE.md')
+      return existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
+    } catch {
+      return ''
+    }
+  }
+
+  /**
+   * PENDENCIAS-V2 item 16: os arquivos que as fases tocaram, por repositório — a união dos `fases/fase-N.diff` com o que o pacote mediu
+   * e o que as instruções citam (`arquivosTocadosPelaAtividade`). Num projeto com vários repositórios o caminho vem com o nome do
+   * repositório na frente (`api/app/X.php`), e cada repositório recebe só os seus, sem o prefixo; numa pasta só, tudo é dela.
+   */
+  function arquivosTocadosPorRepositorio(a: Atividade): Array<{ nome?: string; pasta: string; arquivos: string[] }> {
+    const tocados = arquivosTocadosPelaAtividade(a.pasta, a.fases, arquivosCitados)
+    if (!ehMultiRepo(opts.projeto)) return [{ pasta: opts.projeto.pasta, arquivos: tocados }]
+    return (opts.projeto.repositorios ?? [])
+      .filter((r) => !r.somenteLeitura)
+      .map((r) => ({ nome: r.nome, pasta: r.pasta, arquivos: tocados.filter((t) => t.startsWith(`${r.nome}/`)).map((t) => t.slice(r.nome.length + 1)) }))
+      .filter((r) => r.arquivos.length || a.fases.some((f) => f.repositorio === r.nome))
+  }
+
+  /**
+   * Item 16: o pedido de testes por ÁREA do mapa (`mapaDeTestes` do ambientes.json de cada repositório × arquivos tocados), ou `null`
+   * quando nada dá para medir (nenhum arquivo tocado em repositório nenhum). Sem mapa no repositório, "sem mapa de testes: suíte inteira".
+   */
+  function testesPorAreaDoMapa(a: Atividade): ReturnType<typeof pedidoDeTestesPorArea> | null {
+    const porRepo = arquivosTocadosPorRepositorio(a)
+    if (!porRepo.some((r) => r.arquivos.length)) return null
+    const entradas = porRepo.map((r) => {
+      let mapa: Record<string, string> = {}
+      try {
+        const ambientes = lerAmbientes(r.pasta)
+        const doAmbiente = a.ambiente ? ambientes[a.ambiente]?.mapaDeTestes : undefined
+        mapa = doAmbiente ?? Object.assign({}, ...Object.values(ambientes).map((amb) => amb.mapaDeTestes ?? {}))
+      } catch {
+        mapa = {}
+      }
+      const semMapa = !Object.keys(mapa).length
+      return { nome: r.nome, pasta: r.pasta, arquivos: r.arquivos, semMapa, areas: semMapa ? [] : areasDoMapaParaArquivos(mapa, r.arquivos) }
+    })
+    return pedidoDeTestesPorArea(entradas, a.escopoDeTeste)
+  }
+
+  /** Item 6: as verificações que o `CLAUDE.md` de cada repositório exige para os tipos de arquivo que o diff da atividade mudou. */
+  function verificacoesDaCasaDoDiff(a: Atividade): ReturnType<typeof paragrafoDasVerificacoesDaCasa> {
+    return paragrafoDasVerificacoesDaCasa(
+      arquivosTocadosPorRepositorio(a)
+        .filter((r) => r.arquivos.length)
+        .map((r) => ({ nome: r.nome, claudeMd: lerClaudeMdDoRepositorio(r.nome), arquivos: r.arquivos }))
+    )
+  }
+
+  /**
    * G.22 (fase 4/5) — as ferramentas de INTEGRAÇÃO desta sessão: só existem
    * quando `opts.integracoes` chega preenchido (a ponte já leu a ficha e
    * montou o plano, `planoDeIntegracoes`) E o nome curto está em
@@ -6030,6 +6168,242 @@ export function criarFerramentasArquiteta(
       return nota
     }
   })
+
+  /**
+   * Item 14 do PENDENCIAS-V2 (REIN 27/10: as fases 1 (Api) e 2 (Web) eram independentes e rodaram em série, 10 min): a mecânica
+   * de UMA fase na pasta do repositório dela — o pacote do dev (padrões, trechos, status, smoke), o system prompt com o prefixo
+   * estável do repositório (item 10), o pacote gravado em `prompts/` (item 19), a linha de base da verificação (reaproveitada
+   * do "depois" da fase anterior quando nada mudou, item 1), o executor, o teste da fase (item 4) e a verificação de depois.
+   * `executar_fase` (em série) e `executar_fases` num projeto com vários repositórios (uma fase por repositório, todas ao
+   * mesmo tempo) chamam ESTA função: dois corpos seriam o segundo lugar que desatualiza (§0.3.2). O pacote do techlead (diff,
+   * snapshot) fica com quem chama, porque num conjunto ele é medido uma vez para todas.
+   */
+  type FaseRodada = {
+    r: { resultado: string; custoUsd: number; sessionId: string | null }
+    resolvido: ReturnType<typeof resolverModeloDaFase>
+    pastaDaFase: string
+    repoDaFase: RepositorioDoProjeto | null
+    blocoTeste: string
+    blocoVerificacao: string
+    avisoBarrado: string
+  }
+  const rodarFaseNaPasta = async (
+    check: { fase: Fase; atividade: Atividade },
+    instrucao: string | undefined,
+    modelo: string | undefined,
+    /** Item 14: os nomes dos OUTROS repositórios cujas fases rodam ao mesmo tempo que esta (o dev é avisado; sem retomada de sessão). */
+    emParaleloCom: readonly string[] = []
+  ): Promise<FaseRodada | { erro: string }> => {
+    const { fase, atividade } = check
+    const numero = fase.numero
+    // docs/PLANO-MULTI-REPO.md, fase 2: num projeto com vários
+    // repositórios, a fase roda DENTRO do dela — executor, teste e
+    // comandos de teste aceitos. Projeto de uma pasta só: tudo como antes.
+    const repoDaFase = ehMultiRepo(opts.projeto) ? repositorioPorNome(opts.projeto, fase.repositorio) : null
+    // A pasta-raiz (documentação da raiz, prova ou consulta): o executor roda nela, sem branch.
+    const naRaiz = ehMultiRepo(opts.projeto) && !repoDaFase && fase.repositorio === RAIZ_DO_PROJETO
+    if (ehMultiRepo(opts.projeto) && !repoDaFase && !naRaiz) {
+      return { erro: `a fase ${numero} não diz em qual repositório trabalha ("${fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"` }
+    }
+    const pastaDaFase = repoDaFase?.pasta ?? opts.projeto.pasta
+    // Fase 3: repositório que entrou depois do ok (por uma fase
+    // acrescentada) ganha a branch da atividade agora, antes da fase.
+    if (repoDaFase && !repoDaFase.somenteLeitura && !atividade.branches?.[repoDaFase.nome]) {
+      const nova = criarBranchesPorRepositorio(opts, atividades, atividade, [repoDaFase])
+      if (!nova.ok) return { erro: nova.mensagem }
+    }
+
+    const instrucaoFinal = instrucao ?? fase.instrucao
+    const resolvido = resolverModeloDaFase(instrucaoFinal, fase.tentativa, modelo)
+    const modeloEfetivo = resolvido.modelo
+
+    // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
+    // fase ANTERIOR (na ordem em que rodaram, não a numérica — ver
+    // `faseImediatamenteAnterior`) só quando esta fase DECLAROU
+    // depender dela E o modelo é o mesmo — sessão nova, do contrário.
+    // Reusa o `sessionId` já gravado por fase (`Fase.sessionId`), e o
+    // transporte é o mesmo `resume` por argv que `ponte-trabalho.mjs`
+    // já aceita hoje (lido em `ponte/ponte-trabalho.mjs`, `sessaoArg`
+    // → `query({ options: { resume: sessaoArg } })`) — não depende de
+    // nenhum contrato novo da ponte.
+    const anterior = faseImediatamenteAnterior(atividade, numero)
+    // G.29 (27/10, primeira atividade real): sob o techlead cada fase é um dev com contexto FRESCO (A1 do feedback
+    // da v2, §2 do G29). Com o plano em cadeia, a retomada acima fez cada dev herdar o anterior: o cache de escrita
+    // foi de 42 mil (fase 1) a 457 mil tokens (fase 12) e o custo por fase de US$ 0,34 a 2,10; as duas fases que
+    // nasceram frescas custaram US$ 0,28. A retomada fica só para a Arquiteta única (fluxo antigo), e nunca num conjunto
+    // (duas fases ao mesmo tempo na mesma sessão seriam duas conversas no mesmo histórico).
+    const podeRetomar =
+      !emParaleloCom.length &&
+      papelDaPerna().papel !== 'techlead' &&
+      !!anterior?.sessionId &&
+      anterior.modelo === modeloEfetivo &&
+      (fase.depende ?? []).includes(anterior.numero)
+    const sessaoAnterior = podeRetomar ? (anterior!.sessionId as string) : null
+
+    // Fase `so_comentario` (2026-10-24): o diff de ANTES é guardado agora, antes de o executor tocar em qualquer
+    // arquivo — é o ponto de comparação com que `marcar_fase` confere que só comentário mudou. Sem ele a fase não
+    // roda: abrir sem poder conferir seria a Arquiteta dar a palavra no lugar da máquina.
+    if (fase.so_comentario) {
+      const base = guardarInicioDaFaseSoComentario(opts, atividade, numero)
+      if (!base.ok) return { erro: base.mensagem }
+    }
+    atividades.marcarFaseEmCurso(numero, instrucaoFinal)
+
+    const avisoSoComentario = fase.so_comentario
+      ? '\n\nEsta fase é SÓ DE COMENTÁRIO: altere apenas linhas de comentário (`//`, `/* */`, `*`, `#`) — nenhum código, nenhuma linha em branco de lógica, nenhum import. A plataforma confere o diff ao fechar a fase; qualquer linha que não seja comentário faz a fase falhar. Se corrigir o comentário exigir mudar o código, pare e relate, sem mudar.'
+      : ''
+    const avisoDoConjunto = emParaleloCom.length
+      ? `\n\nEsta fase roda AO MESMO TEMPO que fases de OUTROS repositórios do projeto (${emParaleloCom.join(', ')}); cada uma na pasta do seu repositório. Não mexa nos outros nesta fase.`
+      : ''
+    // Item 10 do PENDENCIAS-V2 (REIN 27/10: o dev gastava o começo de cada fase relendo o CLAUDE.md e o README da .IA): o
+    // `CLAUDE.md` e o mapa da `.IA` do repositório vão no system prompt, DEPOIS do contrato e ANTES do bloco da fase — o
+    // mesmo texto em toda fase do mesmo repositório, que é o que deixa o cache do prefixo valer entre fases.
+    const systemPrompt = `${opts.contratoExecutor}${blocoDoRepositorioParaODev(pastaDaFase)}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima. ${REGRA_CONTRATO_MUDADO}${avisoSoComentario}${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}${avisoDoConjunto}`
+    // Decisão do Jean (2026-10-24): o comando de teste desta máquina (o do ambientes.json, já resolvido) vai no brief
+    // como o que MANDA. Duas vezes o executor seguiu a receita de docker do CLAUDE.md do repositório, que falha na
+    // VPS, e a fase voltou "falhou" sem rodar teste. Só a instrução enviada ao executor ganha a linha: a gravada na
+    // fase (`marcarFaseEmCurso`) continua a que a Arquiteta escreveu. Sem comando no ambientes.json, nada a dizer.
+    // Item 4: a pasta vai junto, para `"$PWD"` e o caminho absoluto do repositório casarem o declarado.
+    const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades, pastaDaFase)
+    const linhaDoComando = linhaDoComandoDaMaquina(extrasDoAmbiente, fase.teste, pastaDaFase)
+    const pedidoComComando = linhaDoComando ? `${instrucaoFinal.trimEnd()}\n\n${linhaDoComando}` : instrucaoFinal
+    // G.29 melhorias por agente, bloco 1 (docs/G29-MELHORIAS-POR-AGENTE.md §4 itens 1 e 2): o dev recebe os `padroes` da fase
+    // ("confira antes de dizer pronto") e, se o projeto declara `comandosDeVerificacao`, a regra do item 9 (lint e format só
+    // no que tocou; a verificação inteira é do harness, que a roda antes e depois dele, abaixo). Fase só-leitura e fase de
+    // documentação não rodam a verificação do código. Sem padrões de fato e sem verificação, o pedido sai byte a byte como
+    // antes. Vale nos dois caminhos (Arquiteta única e techlead).
+    const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
+    const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao)
+    const pedidoBase = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
+    // G.29 (PLANO-G29 §4.3, o pacote do dev): quando quem conduz é o techlead, o dev recebe do harness, além da instrução, o
+    // status da atividade em JSON (o que já passou, o que esta fase atende, o que NÃO tocar) e o smoke que o harness rodou
+    // antes — o dev entra com contexto fresco, sem o histórico, e ainda assim sabe onde está no plano. A Arquiteta que conduz
+    // tudo (modo antigo, /exec-*) segue com o pedido de sempre, byte a byte.
+    const doTechlead = papelDaPerna().papel === 'techlead'
+    let pedidoDoExecutor = pedidoBase
+    if (doTechlead) {
+      // G29 melhorias por agente, item 22: os trechos que a instrução cita (`arquivo:linha`) já lidos pelo harness — o dev não relê o
+      // arquivo inteiro; item 11 do PENDENCIAS-V2: o arquivo pequeno citado como molde vai inteiro.
+      const trechosCitados = blocoDosTrechosCitados(instrucaoFinal, [pastaDaFase, opts.projeto.pasta], arquivosCitados)
+      if (trechosCitados) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${trechosCitados}`
+      const status = statusParaODev(atividade, numero, arquivosCitados)
+      let smoke: { comando: string; codigo: number; saida: string } | null = null
+      const comandoFumaca = comandoDeFumaca(pastaIA(opts.projeto.pasta), atividade.ambiente)
+      if (comandoFumaca) {
+        const f = await executarBruto(pastaDaFase, comandoFumaca, OBSERVAR_TESTE_TIMEOUT_MS)
+        smoke = { comando: comandoFumaca, codigo: f.codigo, saida: f.saida }
+        opts.emitir({ event: 'smoke-da-fase', numero, comando: comandoFumaca, codigo: f.codigo })
+      }
+      if (status) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoPacoteDoDev(status, smoke)}`
+    }
+    // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
+    gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor })
+
+    // G.29 melhorias por agente, bloco 1: a LINHA DE BASE da verificação do projeto, medida ANTES de o dev tocar em qualquer
+    // arquivo — é contra ela que o "depois" diz se uma falha é desta fase ou já existia. Sem `comandosDeVerificacao`, nada roda.
+    // Item 1 do PENDENCIAS-V2 (REIN 27/10: ~12 min de verificação do Web, seis comandos com build antes e depois de cada fase):
+    // quando a árvore de trabalho do repositório é a MESMA de quando o "depois" de uma fase anterior ok foi medido, aquele
+    // "depois" É o "antes" desta — só a primeira fase de cada repositório mede a linha de base rodando os comandos.
+    const pastaDosArquivosDaFase = join(atividade.pasta, 'fases')
+    let baseDaVerificacao: ResultadoDeVerificacao[] | null = null
+    let antesReaproveitadoDe: number | null = null
+    if (comandosDeVerificacao.length) {
+      const arvoreAntes = hashDaArvoreDeTrabalho(pastaDaFase)
+      const fasesOkDoRepositorio = (atividades.obterAtiva()?.fases ?? atividade.fases)
+        .filter((f) => f.estado === 'ok' && f.numero !== numero && (f.repositorio ?? '') === (fase.repositorio ?? ''))
+        .reverse()
+      let reaproveitada: ResultadoDeVerificacao[] | null = null
+      for (const f of fasesOkDoRepositorio) {
+        reaproveitada = verificacaoReaproveitavel(pastaDosArquivosDaFase, f.numero, comandosDeVerificacao, arvoreAntes)
+        if (reaproveitada) {
+          antesReaproveitadoDe = f.numero
+          break
+        }
+      }
+      baseDaVerificacao = reaproveitada && antesReaproveitadoDe
+        ? gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, fase.tentativa, reaproveitada, antesReaproveitadoDe)
+        : gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, fase.tentativa, await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao))
+    }
+    try {
+      const r = await rodarExecutor(
+        opts,
+        pedidoDoExecutor,
+        systemPrompt,
+        modeloEfetivo,
+        sessaoAnterior,
+        // Fase 6 do plano multi-repo: fase num repositório só leitura só lê.
+        repoDaFase?.somenteLeitura === true,
+        // ETIQUETAR TAMBÉM A FASE SERIAL (2026-09-04). Só o paralelo
+        // marcava `fase` nos eventos, porque lá a etiqueta é o que separa
+        // duas fases simultâneas. Mas quem lê o JSONL depois precisa
+        // parear início e fim de fase para saber quanto cada uma durou, e
+        // com metade dos caminhos etiquetados seriam dois parsers.
+        {
+          fase: numero,
+          ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}),
+          ...(fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividade) } : {}),
+          // 2026-10-25: a ponte guarda a saída do teste/verificação declarado em `provas/` e limpa os contêineres dele ao fim.
+          provas: provasDaSessao({
+            pastaDaAtividade: atividade.pasta,
+            papel: 'executor',
+            rotulo: rotuloDaFase(numero),
+            comandos: comandosDoRevisor(extrasDoAmbiente, comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao'))
+          })
+        },
+        repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
+      )
+      atividades.somarCusto(r.custoUsd)
+      atividades.gravarSessaoExecutor(r.sessionId)
+      atividades.gravarSessionIdDaFase(numero, r.sessionId, modeloEfetivo, resolvido.motivo)
+
+      // G.25 §8 alavanca 6 ("julgar fase em um passo"): roda o teste
+      // da fase AQUI, e anexa a saída ao relato — a mesma trava de
+      // `marcar_fase` que exige observação (`registrarObservacao`)
+      // conta esta execução, então uma fase cujo teste rodou aqui não
+      // fica travada esperando um `observar_projeto` redundante.
+      // Item 4: o que roda é o que `comandoDeTesteParaRodar` resolveu (o embrulho declarado mais o sufixo da fase).
+      const comandoDeTeste = extrairComandoDeTeste(fase.teste, extrasDoAmbiente, pastaDaFase)
+      let blocoTeste: string
+      if (comandoDeTeste) {
+        const inicioTeste = Date.now()
+        const { saida, codigo } = await executarBruto(pastaDaFase, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
+        const msTeste = Date.now() - inicioTeste
+        const ultimasLinhas = saida.split('\n').slice(-30).join('\n')
+        atividades.registrarObservacao()
+        opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste })
+        blocoTeste =
+          `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
+          (codigo === 0 ? '' : '\n\n(saiu diferente de 0 — não é "passou" por si só, mas é forte evidência de "falhou")')
+      } else {
+        opts.emitir({ event: 'teste-da-fase', numero, comando: null })
+        blocoTeste =
+          '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
+      }
+
+      // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, comparada com a base. O bloco volta ao techlead (ou à
+      // Arquiteta que conduz tudo) e a fase guarda `verificacao`: `julgar_fase` recusa `passou: true` com falha NOVA.
+      // Item 1: a assinatura da árvore vai junto no `.depois.json` — é o que a fase seguinte compara para reaproveitar.
+      let blocoVerificacao = ''
+      if (baseDaVerificacao) {
+        const depois = await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao)
+        const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao, depois, hashDaArvoreDeTrabalho(pastaDaFase))
+        atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
+        opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados, antesReaproveitado: antesReaproveitadoDe !== null })
+        blocoVerificacao = comparada.bloco + (antesReaproveitadoDe !== null ? `\n(o "antes" desta fase é o "depois" da fase ${antesReaproveitadoDe}, reaproveitado: nada mudou no repositório desde então.)` : '')
+      }
+
+      // G.25 §12 item 2 — o aviso vai NO TOPO, antes do relato: é o que
+      // muda o julgamento (evidência a favor de "falhou", não "o
+      // executor disse que não deu"), e no fim da mensagem ele se perde
+      // entre a saída do teste.
+      const avisoBarrado = relatoBarradoPeloHarness(r.resultado)
+        ? '⚠ o executor foi barrado pelo harness antes de terminar (ferramenta negada) — julgue como falhou e reexecute; se repetir na tentativa 2, perguntar_ao_jean.\n\n'
+        : ''
+      return { r, resolvido, pastaDaFase, repoDaFase, blocoTeste, blocoVerificacao, avisoBarrado }
+    } catch (err) {
+      return { erro: `Não consegui rodar a fase ${numero}: ${String(err)}` }
+    }
+  }
 
   return criarServidorEstrito({
     name: 'arquiteta',
@@ -6440,15 +6814,19 @@ export function criarFerramentasArquiteta(
           // G29 melhorias por agente, item 19 (docs/G29-MELHORIAS-POR-AGENTE.md §5 item 2): fase que deixa observável critério de tela ou API
           // precisa dizer COMO a QA o prova. Na atividade de 27/10 o `comoProvar` ficou vazio e a QA teria improvisado o roteiro. Sem PO (tudo
           // `codigo`) nada muda. Recusa reparadora ANTES de gravar.
-          const semComoProvar = problemasDeComoProvar(fases, spec.valor)
+          // PENDENCIAS-V2 item 5: em critério de TELA o `comoProvar` traz a rota (ou URL) e, com mais de um login na ficha, o login.
+          const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDaFicha() })
           if (semComoProvar.length) return erro(`plano recusado, nada foi gravado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
           const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa)
           if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
-          // Itens 11 e 12: o aviso do corte (fase por entrega, não por camada) e os grupos que podem rodar juntos. Com vários repositórios
-          // `executar_fases` não existe, então não há grupo a sugerir.
+          // PENDENCIAS-V2 item 6 (REIN 27/10: o CLAUDE.md do Web exigia `conferir:telas` para .vue, o plano não o tinha nos padroes e o
+          // revisor o cobrou em vez de rodar): AVISO, não recusa — a linha do CLAUDE.md vai na resposta para ela corrigir antes do gate.
+          const avisosDoClaudeMd = avisosDePadroesExigidosPeloClaudeMd(fases, lerClaudeMdDoRepositorio, arquivosCitados)
+          // Itens 11 e 12: o aviso do corte (fase por entrega, não por camada) e os grupos que podem rodar juntos. PENDENCIAS-V2 item 14 (28/10):
+          // com vários repositórios o grupo é "repositórios distintos e sem dependência" (cada fase roda na pasta do seu repositório, sem worktree).
           const avisoDoCorte = avisoDoCorteDoPlano(fases.length, ativaAgora.porte)
           const paralelo = ehMultiRepo(opts.projeto)
-            ? { grupos: [] as number[][], avisos: [] as string[] }
+            ? { grupos: gruposEntreRepositorios(fases.map((f, i) => ({ numero: i + 1, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio }))), avisos: [] as string[] }
             : paralelizavelDoPlano(fases.map((f, i) => ({ numero: i + 1, instrucao: f.instrucao, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio })), arquivosCitados)
           const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos })
           if (!r.ok) return erro(r.mensagem)
@@ -6466,6 +6844,7 @@ export function criarFerramentasArquiteta(
             avisoDoContratoPendente +
             (plano && !plano.ok ? `\n⚠ plano.json NÃO foi gravado: ${plano.erro}` : '') +
             (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
+            (avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : '') +
             (avisoDoCorte ? `\n⚠ ${avisoDoCorte}` : '') +
             (paralelo.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(paralelo.grupos)} (sem arquivo citado em comum e sem dependência entre si; o techlead os roda com executar_fases).` : '') +
             (paralelo.avisos.length ? `\n${paralelo.avisos.map((x) => `⚠ ${x}`).join('\n')}` : '')
@@ -6572,10 +6951,16 @@ export function criarFerramentasArquiteta(
           // G29 melhorias por agente, item 13 (c): UMA rodada de correção por review. Depois do 2º review final (`LIMITE_DE_REVIEWS_FINAIS`) a
           // fase com origem "review" não existe: o 2º final já leu a correção, e o que ele apontou vira pendência ou pergunta ao Jean. A
           // correção do techlead (origem techlead), a fase só de comentário e `documentar` seguem livres.
-          if (origemEfetiva === 'review' && !soDocumentacao && (ativaAntes?.totalReviewsFinais ?? 0) >= LIMITE_DE_REVIEWS_FINAIS) {
+          // PENDENCIAS-V2 item 13 (28/10): na atividade com agentes há UM review final e UMA rodada de correção — a rodada já rodou quando uma
+          // fase de correção (origem review, de código) está ok ou a conferência (`conferir_correcao`) foi gravada; daí em diante o que sobrou
+          // é pendência ou pergunta ao Jean. Na atividade legada vale a conta de finais de antes (`LIMITE_DE_REVIEWS_FINAIS_LEGADO`).
+          const rodadaDeCorrecaoJaRodou = !!ativaAntes?.agente
+            ? !!ativaAntes.conferenciaDaCorrecao || ativaAntes.fases.some((f) => f.origem === 'review' && f.estado === 'ok' && !f.documentacao && !f.so_comentario)
+            : (ativaAntes?.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(ativaAntes)
+          if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou) {
             return erro(
-              `uma rodada de correção por review; o resto é pendência: o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${LIMITE_DE_REVIEWS_FINAIS}) e não há terceiro. ` +
-                'O que sobrou do último final vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação é seu, por documentar; comentário em código, fase so_comentario.'
+              `uma rodada de correção por review; o resto é pendência: ${ativaAntes?.agente ? 'a correção do review final já rodou (e a Arquiteta a confere com conferir_correcao, sem segundo revisor)' : `o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${limiteDeReviewsFinais(ativaAntes)}) e não há terceiro`}. ` +
+                'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação é seu, por documentar; comentário em código, fase so_comentario.'
             )
           }
           if (ativaAntes?.primeiroReviewFinalEm && !soDocumentacao && !origemEfetiva) {
@@ -6650,6 +7035,18 @@ export function criarFerramentasArquiteta(
             fasesParaGravar = fases.map((f) => ({ ...f, depende: [...new Set([...(f.depende ?? []), ...fasesQueTocaramOsMesmosArquivos(arquivosCitados(f.instrucao), fasesOk)])].sort((x, y) => x - y) }))
             notaDoTechlead = `Correção do techlead (decisão 8 do Jean): ${fases.length} fase(s), ${(ativaAntes.correcoesDoTechlead ?? 0) + fases.length} de ${TETO_DE_CORRECOES_DO_TECHLEAD} por atividade; sem triagem e sem gate, e não conta no checkpoint de replanejamento. Rode executar_fase nela.`
           }
+          // PENDENCIAS-V2 item 5: a fase de correção que atende critério de tela/API também diz como a QA prova — com a rota e o login. Não vale
+          // para a correção do techlead (pequena, dentro de fase que já tem o roteiro) nem para fase só de documentação/comentário.
+          if (perna.papel !== 'techlead' && ativaAntes && !soDocumentacao) {
+            const specDaAtiva = lerSpec(ativaAntes.pasta)
+            if (specDaAtiva.ok && specDaAtiva.valor) {
+              const proximo = Math.max(0, ...ativaAntes.fases.map((f) => f.numero)) + 1
+              const semComoProvar = problemasDeComoProvar(fases, specDaAtiva.valor, { logins: loginsDaFicha(), numeroInicial: proximo })
+              if (semComoProvar.length) return erro(`fase recusada, nada foi acrescentado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
+            }
+          }
+          // PENDENCIAS-V2 item 6: o comando que o CLAUDE.md exige para o tipo de arquivo que a fase toca precisa estar nos `padroes` (aviso).
+          const avisosDoClaudeMd = ativaAntes ? avisosDePadroesExigidosPeloClaudeMd(fases, lerClaudeMdDoRepositorio, arquivosCitados, Math.max(0, ...ativaAntes.fases.map((f) => f.numero)) + 1) : []
           // Os achados citados precisam existir na fila — antes de acrescentar, para a recusa não deixar fase solta.
           const naFila = new Set(ativaAntes ? listarAchados(ativaAntes.pasta).map((x) => x.id) : [])
           const inexistentes = (achados ?? []).filter((id) => !naFila.has(id))
@@ -6661,11 +7058,15 @@ export function criarFerramentasArquiteta(
           const novos = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
           // Item 12: as fases novas entram na conta do paralelismo (grupos sem arquivo citado em comum), no atividade.json e no plano.json.
           let notaDoParalelo = ''
-          if (depois && !ehMultiRepo(opts.projeto)) {
-            const calculado = paralelizavelDoPlano(depois.fases.map((f) => ({ numero: f.numero, instrucao: f.instrucao, depende: f.depende, estado: f.estado, tipo: f.tipo, documentacao: f.documentacao, so_comentario: f.so_comentario, repositorio: f.repositorio })), arquivosCitados, novos)
+          if (depois) {
+            // Item 14: em multi-repositório o grupo é por repositórios distintos (ver definir_fases); no mesmo repositório, por arquivo citado.
+            const calculado = ehMultiRepo(opts.projeto)
+              ? { grupos: gruposEntreRepositorios(depois.fases.map((f) => ({ numero: f.numero, depende: f.depende, estado: f.estado, tipo: f.tipo, documentacao: f.documentacao, so_comentario: f.so_comentario, repositorio: f.repositorio }))), avisos: [] as string[] }
+              : paralelizavelDoPlano(depois.fases.map((f) => ({ numero: f.numero, instrucao: f.instrucao, depende: f.depende, estado: f.estado, tipo: f.tipo, documentacao: f.documentacao, so_comentario: f.so_comentario, repositorio: f.repositorio })), arquivosCitados, novos)
             atividades.gravarParalelizavel(calculado.grupos)
+            const porque = ehMultiRepo(opts.projeto) ? 'repositórios distintos e sem dependência entre si' : 'sem arquivo citado em comum e sem dependência entre si'
             notaDoParalelo =
-              (calculado.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(calculado.grupos)} (sem arquivo citado em comum e sem dependência entre si).` : '') +
+              (calculado.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(calculado.grupos)} (${porque}).` : '') +
               (calculado.avisos.length ? `\n${calculado.avisos.map((x) => `⚠ ${x}`).join('\n')}` : '')
           }
           // plano.json acompanha o atividade.json (as fases novas, com a origem que o estado gravou).
@@ -6677,11 +7078,14 @@ export function criarFerramentasArquiteta(
           let notaDoFinal = ''
           if (ativaAntes?.primeiroReviewFinalEm && origemEfetiva === 'review' && !soDocumentacao && novos.length) {
             if (atividades.segurarConclusaoAteNovoFinal(novos[0], `fase de correção ${novos[0]} do review final: o código mudou depois dele`)) {
-              notaDoFinal = ' O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e o fechamento roda o review final outra vez (concluir_atividade recusa até lá). É a ÚNICA rodada de correção por review: o 2º final é o último, e o que ele ainda achar vira pendência (registrar_pendencias) ou pergunta ao Jean.'
+              // Item 13 da PENDENCIAS-V2: com agentes, quem confere a correção é a própria Arquiteta (`conferir_correcao`), não um 2º revisor.
+              notaDoFinal = ativaAntes.agente
+                ? ` O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e VOCÊ confere a correção com conferir_correcao (fases: [${novos.join(', ')}]) — lê o diff dela e a verificação mecânica, dá baixa nos achados que ela resolveu; concluir_atividade recusa até lá. Não chame revisar_mudanca de novo (um review final por atividade). É a ÚNICA rodada de correção: o que a correção não resolver vira pendência (registrar_pendencias) ou pergunta ao Jean.`
+                : ' O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e o fechamento roda o review final outra vez (concluir_atividade recusa até lá). É a ÚNICA rodada de correção por review: o 2º final é o último, e o que ele ainda achar vira pendência (registrar_pendencias) ou pergunta ao Jean.'
             }
           }
           if (notaDoTechlead && novos.length) opts.emitir({ event: 'correcao-do-techlead', fases: novos, motivo: motivo.slice(0, TETOS_DOS_AGENTES.motivoDaCorrecao), restantes: Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - (depois?.correcoesDoTechlead ?? 0)) })
-          return texto(`${r.mensagem}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${notaDoParalelo}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
+          return texto(`${r.mensagem}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${notaDoParalelo}${avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
         }
       ),
 
@@ -6790,11 +7194,44 @@ export function criarFerramentasArquiteta(
             )
             .optional()
             .describe('G.29 — por onde se prova CADA critério (por alguém que não leu o código). Obrigatório quando a atividade tem PO (tipo e porte que não dispensam a PO): um item por critério. Sem PO é opcional (assume "codigo" e avisa). É o que decide se a QA existe.'),
+          perguntas: z
+            .array(
+              z.object({
+                id: z.string().min(1).max(20).describe('Um identificador curto e único ("p1", "filtro"): a resposta do Jean volta por ele.'),
+                texto: z.string().min(10).max(400).describe('A pergunta, em prosa curta, com o contexto mínimo para ele responder no cartão.'),
+                opcoes: z
+                  .array(
+                    z.object({
+                      rotulo: z.string().min(2).max(40).describe('O texto do botão.'),
+                      porque: z.string().min(10).max(200).describe('Por que esta é uma opção razoável — a legenda do botão.')
+                    })
+                  )
+                  .min(2)
+                  .max(5)
+                  .describe('De 2 a 5 caminhos, como em perguntar_ao_jean.'),
+                recomendacao: z.string().min(2).max(40).optional().describe('O "rotulo" (idêntico) da opção que você recomenda — a que você já tomou na SPEC.')
+              })
+            )
+            .max(3)
+            .optional()
+            .describe('PENDENCIAS-V2 item 15 — até 3 perguntas que NÃO travam a SPEC (você já decidiu, com recomendação; o Jean confirma ou troca no mesmo clique do gate). Vão em spec.perguntas do cartão; as respostas voltam nesta ferramenta como respostas { id: texto }. O que trava a SPEC é perguntar_ao_jean, antes.'),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova }) => {
+        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate }) => {
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
+          // Item 15: cada pergunta do gate tem id único e a recomendação aponta um rótulo de verdade (a mesma régua de `perguntar_ao_jean`).
+          if (perguntasDoGate?.length) {
+            const ids = new Set<string>()
+            for (const p of perguntasDoGate) {
+              const id = p.id.trim()
+              if (ids.has(id)) return erro(`perguntas: o id "${id}" se repete — cada pergunta do gate tem um id único (é por ele que a resposta volta).`)
+              ids.add(id)
+              if (p.recomendacao && !p.opcoes.some((o) => o.rotulo === p.recomendacao)) {
+                return erro(`perguntas["${id}"]: a recomendacao "${p.recomendacao}" não é o rótulo de nenhuma opção (${p.opcoes.map((o) => `"${o.rotulo}"`).join(', ')}) — copie o rótulo letra por letra.`)
+              }
+            }
+          }
           const listas = { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado }
           for (const [campo, lista] of Object.entries(listas)) {
             const itens = (Array.isArray(lista) ? lista : []).map((s) => String(s).trim()).filter(Boolean)
@@ -6848,7 +7285,9 @@ export function criarFerramentasArquiteta(
             decisoes: semNada(decisoes),
             lido: semNada(discovery_lido),
             naoVerificado: semNada(discovery_nao_verificado),
-            ...(declarado?.ok ? { contrato: declarado.contrato } : {})
+            ...(declarado?.ok ? { contrato: declarado.contrato } : {}),
+            // Item 15 da PENDENCIAS-V2: a pergunta que não trava a SPEC vai junto no cartão — um clique em vez de dois cartões em série.
+            ...(perguntasDoGate?.length ? { perguntas: perguntasDoGate.map((p) => ({ id: p.id.trim(), texto: p.texto.trim(), opcoes: p.opcoes.map((o) => ({ rotulo: o.rotulo, porque: o.porque })), ...(p.recomendacao ? { recomendacao: p.recomendacao } : {}) })) } : {})
           }
           // G.29: o `spec.json` é montado ANTES de acordar o Jean — `provaPor` faltando (com PO) ou critério inventado é recusa
           // barata; depois do ok só falta carimbar a data e gravar. Atividade de antes do G.29 (sem tipo/porte) não tem spec.json.
@@ -6894,11 +7333,16 @@ export function criarFerramentasArquiteta(
             frase: fraseParaOJean,
             spec
           })
+          // Item 15: as respostas às perguntas do gate voltam à PO junto com o ok (ou a devolução), por id. Sem `respostas` (ponte ou web
+          // anteriores a isto, ou o Jean não as respondeu) a ferramenta diz quais ficaram sem resposta, em vez de fingir que foram respondidas.
+          const respostasDoGate = perguntasDoGate?.length
+            ? `\n\n**Respostas às perguntas do gate:**\n${perguntasDoGate.map((p) => `- ${p.id.trim()}: ${resposta.respostas?.[p.id.trim()]?.trim() || '(sem resposta — vale a sua recomendação; se era decisão dele, perguntar_ao_jean)'}`).join('\n')}`
+            : ''
           if (resposta.aprovado !== true) {
             const r = atividades.devolverSpec(resposta.texto)
             if (!r.ok) return erro(r.mensagem)
             const resultado = texto(
-              `O Jean NÃO aprovou a SPEC. O que ele respondeu (já gravado no SPEC.md, seção "Devolução do Jean"):\n\n${resposta.texto}\n\n` +
+              `O Jean NÃO aprovou a SPEC. O que ele respondeu (já gravado no SPEC.md, seção "Devolução do Jean"):\n\n${resposta.texto}${respostasDoGate}\n\n` +
                 'Volte ao discovery de verdade — releia o que for preciso e confira a premissa que caiu —, revise a SPEC com registrar_atividade e peça o ok de novo com aprovar_spec. Não vá para definir_fases antes disso. ' +
                 'Se a revisão muda critérios, registre a seção "Como saber que ficou certo" de novo, com a lista INTEIRA (C1 a Cn, "- Cn: texto"): é dela que sai o cartão do próximo gate. Uma seção de revisão com outro nome deixa o cartão com os critérios velhos.' + avisoDosCriterios
             )
@@ -6912,7 +7356,7 @@ export function criarFerramentasArquiteta(
           const aprovadaAgora = atividades.obterAtiva()
           const notaDoSpecJson = specJson?.ok && aprovadaAgora ? gravarSpecJson(aprovadaAgora, { ...specJson.valor.spec, aprovadaEm: aprovadaAgora.specAprovadaEm ?? specJson.valor.spec.aprovadaEm }, specJson.valor.avisos) : ''
           return texto(
-            `O Jean aprovou a SPEC. O que ele disse: ${resposta.texto}\n\n${r.mensagem} ` +
+            `O Jean aprovou a SPEC. O que ele disse: ${resposta.texto}${respostasDoGate}\n\n${r.mensagem} ` +
               `Se ele comentou algo, leve em conta no plano. Agora o plano: o discovery do COMO e definir_fases.${notaDoSpecJson}${avisoDosCriterios}`
           )
         }
@@ -7262,217 +7706,52 @@ export function criarFerramentasArquiteta(
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
           }
-          // docs/PLANO-MULTI-REPO.md, fase 2: num projeto com vários
-          // repositórios, a fase roda DENTRO do dela — executor, teste e
-          // comandos de teste aceitos. Projeto de uma pasta só: tudo como antes.
-          const repoDaFase = ehMultiRepo(opts.projeto) ? repositorioPorNome(opts.projeto, check.fase.repositorio) : null
-          // A pasta-raiz (documentação da raiz, prova ou consulta): o executor roda nela, sem branch.
-          const naRaiz = ehMultiRepo(opts.projeto) && !repoDaFase && check.fase.repositorio === RAIZ_DO_PROJETO
-          if (ehMultiRepo(opts.projeto) && !repoDaFase && !naRaiz) {
-            return erro(`a fase ${numero} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
-          }
-          const pastaDaFase = repoDaFase?.pasta ?? opts.projeto.pasta
-          // Fase 3: repositório que entrou depois do ok (por uma fase
-          // acrescentada) ganha a branch da atividade agora, antes da fase.
-          if (repoDaFase && !repoDaFase.somenteLeitura && !check.atividade.branches?.[repoDaFase.nome]) {
-            const nova = criarBranchesPorRepositorio(opts, atividades, check.atividade, [repoDaFase])
-            if (!nova.ok) return erro(nova.mensagem)
-          }
-
-          const instrucaoFinal = instrucao ?? check.fase.instrucao
-          const resolvido = resolverModeloDaFase(instrucaoFinal, check.fase.tentativa, modelo)
-          const modeloEfetivo = resolvido.modelo
-
-          // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
-          // fase ANTERIOR (na ordem em que rodaram, não a numérica — ver
-          // `faseImediatamenteAnterior`) só quando esta fase DECLAROU
-          // depender dela E o modelo é o mesmo — sessão nova, do contrário.
-          // Reusa o `sessionId` já gravado por fase (`Fase.sessionId`), e o
-          // transporte é o mesmo `resume` por argv que `ponte-trabalho.mjs`
-          // já aceita hoje (lido em `ponte/ponte-trabalho.mjs`, `sessaoArg`
-          // → `query({ options: { resume: sessaoArg } })`) — não depende de
-          // nenhum contrato novo da ponte.
-          const anterior = faseImediatamenteAnterior(check.atividade, numero)
-          // G.29 (27/10, primeira atividade real): sob o techlead cada fase é um dev com contexto FRESCO (A1 do feedback
-          // da v2, §2 do G29). Com o plano em cadeia, a retomada acima fez cada dev herdar o anterior: o cache de escrita
-          // foi de 42 mil (fase 1) a 457 mil tokens (fase 12) e o custo por fase de US$ 0,34 a 2,10; as duas fases que
-          // nasceram frescas custaram US$ 0,28. A retomada fica só para a Arquiteta única (fluxo antigo).
-          const podeRetomar =
-            papelDaPerna().papel !== 'techlead' &&
-            !!anterior?.sessionId &&
-            anterior.modelo === modeloEfetivo &&
-            (check.fase.depende ?? []).includes(anterior.numero)
-          const sessaoAnterior = podeRetomar ? (anterior!.sessionId as string) : null
-
-          // Fase `so_comentario` (2026-10-24): o diff de ANTES é guardado agora, antes de o executor tocar em qualquer
-          // arquivo — é o ponto de comparação com que `marcar_fase` confere que só comentário mudou. Sem ele a fase não
-          // roda: abrir sem poder conferir seria a Arquiteta dar a palavra no lugar da máquina.
-          if (check.fase.so_comentario) {
-            const base = guardarInicioDaFaseSoComentario(opts, check.atividade, numero)
-            if (!base.ok) return erro(base.mensagem)
-          }
-          atividades.marcarFaseEmCurso(numero, instrucaoFinal)
-
-          const avisoSoComentario = check.fase.so_comentario
-            ? '\n\nEsta fase é SÓ DE COMENTÁRIO: altere apenas linhas de comentário (`//`, `/* */`, `*`, `#`) — nenhum código, nenhuma linha em branco de lógica, nenhum import. A plataforma confere o diff ao fechar a fase; qualquer linha que não seja comentário faz a fase falhar. Se corrigir o comentário exigir mudar o código, pare e relate, sem mudar.'
-            : ''
-          const systemPrompt = `${opts.contratoExecutor}\n\n---\n\nEste pedido é a **fase ${numero}** de uma atividade em andamento — valem as regras de fase acima. ${REGRA_CONTRATO_MUDADO}${avisoSoComentario}${repoDaFase ? `\n\nVocê trabalha no repositório **${repoDaFase.nome}** (\`${repoDaFase.pasta}\`, que é a sua pasta de trabalho). O projeto tem outros repositórios ao lado; não mexa neles nesta fase.${repoDaFase.somenteLeitura ? ' Este repositório é SÓ LEITURA: a fase lê e relata, não escreve nada.' : ''}` : ''}`
-          // Decisão do Jean (2026-10-24): o comando de teste desta máquina (o do ambientes.json, já resolvido) vai no brief
-          // como o que MANDA. Duas vezes o executor seguiu a receita de docker do CLAUDE.md do repositório, que falha na
-          // VPS, e a fase voltou "falhou" sem rodar teste. Só a instrução enviada ao executor ganha a linha: a gravada na
-          // fase (`marcarFaseEmCurso`) continua a que a Arquiteta escreveu. Sem comando no ambientes.json, nada a dizer.
-          const linhaDoComando = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades, pastaDaFase), check.fase.teste)
-          const pedidoComComando = linhaDoComando ? `${instrucaoFinal.trimEnd()}\n\n${linhaDoComando}` : instrucaoFinal
-          // G.29 melhorias por agente, bloco 1 (docs/G29-MELHORIAS-POR-AGENTE.md §4 itens 1 e 2): o dev recebe os `padroes` da fase
-          // ("confira antes de dizer pronto") e, se o projeto declara `comandosDeVerificacao`, quais são — o harness os roda antes e
-          // depois dele (abaixo). Fase só-leitura e fase de documentação não rodam a verificação do código. Sem padrões de fato e
-          // sem verificação, o pedido sai byte a byte como antes. Vale nos dois caminhos (Arquiteta única e techlead).
-          const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || check.fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
-          const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(check.fase.padroes, comandosDeVerificacao)
-          const pedidoBase = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
-          // G.29 (PLANO-G29 §4.3, o pacote do dev): quando quem conduz é o techlead, o dev recebe do harness, além da instrução, o
-          // status da atividade em JSON (o que já passou, o que esta fase atende, o que NÃO tocar) e o smoke que o harness rodou
-          // antes — o dev entra com contexto fresco, sem o histórico, e ainda assim sabe onde está no plano. A Arquiteta que conduz
-          // tudo (modo antigo, /exec-*) segue com o pedido de sempre, byte a byte.
+          const rodada = await rodarFaseNaPasta({ fase: check.fase, atividade: check.atividade }, instrucao, modelo)
+          if ('erro' in rodada) return erro(rodada.erro)
+          const { r, resolvido, blocoTeste, blocoVerificacao, avisoBarrado } = rodada
           const doTechlead = papelDaPerna().papel === 'techlead'
-          let pedidoDoExecutor = pedidoBase
+          // ...e, para o techlead, os padrões que o `julgar_fase` vai pedir que ele declare conferidos.
+          const blocoDosPadroes = doTechlead ? blocoDePadroesParaOTechlead(numero, check.fase.padroes) : ''
+
+          // G.29: o PACOTE da fase para o techlead — `git diff --stat`, o snapshot `fases/fase-N.diff`, o resumo do dev em
+          // `fases/fase-N.resumo.md` e (item 12 do PENDENCIAS-V2) o diff inteiro desta fase. É isso que `julgar_fase` julga, e por
+          // isso conta como a observação da tentativa (`contarPacoteComoObservacao`: só no papel do techlead, para o modo antigo
+          // seguir exigindo `observar_projeto`).
+          let blocoPacote = ''
           if (doTechlead) {
-            // G29 melhorias por agente, item 22: os trechos que a instrução cita (`arquivo:linha`) já lidos pelo harness — o dev não relê o arquivo inteiro.
-            const trechosCitados = blocoDosTrechosCitados(instrucaoFinal, [pastaDaFase, opts.projeto.pasta], arquivosCitados)
-            if (trechosCitados) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${trechosCitados}`
-            const status = statusParaODev(check.atividade, numero, arquivosCitados)
-            let smoke: { comando: string; codigo: number; saida: string } | null = null
-            const comandoFumaca = comandoDeFumaca(pastaIA(opts.projeto.pasta), check.atividade.ambiente)
-            if (comandoFumaca) {
-              const f = await executarBruto(pastaDaFase, comandoFumaca, OBSERVAR_TESTE_TIMEOUT_MS)
-              smoke = { comando: comandoFumaca, codigo: f.codigo, saida: f.saida }
-              opts.emitir({ event: 'smoke-da-fase', numero, comando: comandoFumaca, codigo: f.codigo })
+            const faseAgora = atividades.obterAtiva()?.fases.find((f) => f.numero === numero)
+            let diffAgora = ''
+            try {
+              diffAgora = diffDoProjeto(opts, atividades.obterAtiva())
+            } catch (err) {
+              blocoPacote = `\n\n(não consegui medir o diff da fase ${numero}: ${String((err as Error)?.message ?? err)} — julgue com observar_projeto.)`
             }
-            if (status) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoPacoteDoDev(status, smoke)}`
+            if (faseAgora && !blocoPacote) {
+              const pacote = gravarPacoteDaFase(check.atividade, faseAgora, diffAgora, r.resultado)
+              // Decisão 8: o que a fase tocou fica na fase — é com isso que a correção do techlead escolhe de que fases depende.
+              if (pacote.gravou) atividades.gravarArquivosTocadosDaFase(numero, pacote.tocados)
+              blocoPacote = `\n\n${pacote.texto}`
+              if (pacote.gravou) contarPacoteComoObservacao(agentes)
+            }
           }
-          // G.29 melhorias por agente, bloco 1: a LINHA DE BASE da verificação do projeto, medida ANTES de o dev tocar em qualquer
-          // arquivo — é contra ela que o "depois" diz se uma falha é desta fase ou já existia. Sem `comandosDeVerificacao`, nada roda.
-          const pastaDosArquivosDaFase = join(check.atividade.pasta, 'fases')
-          const baseDaVerificacao = comandosDeVerificacao.length
-            ? gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, check.fase.tentativa, await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao))
-            : null
-          try {
-            const r = await rodarExecutor(
-              opts,
-              pedidoDoExecutor,
-              systemPrompt,
-              modeloEfetivo,
-              sessaoAnterior,
-              // Fase 6 do plano multi-repo: fase num repositório só leitura só lê.
-              repoDaFase?.somenteLeitura === true,
-              // ETIQUETAR TAMBÉM A FASE SERIAL (2026-09-04). Só o paralelo
-              // marcava `fase` nos eventos, porque lá a etiqueta é o que separa
-              // duas fases simultâneas. Mas quem lê o JSONL depois precisa
-              // parear início e fim de fase para saber quanto cada uma durou, e
-              // com metade dos caminhos etiquetados seriam dois parsers.
-              {
-                fase: numero,
-                ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}),
-                ...(check.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, check.atividade) } : {}),
-                // 2026-10-25: a ponte guarda a saída do teste/verificação declarado em `provas/` e limpa os contêineres dele ao fim.
-                provas: provasDaSessao({
-                  pastaDaAtividade: check.atividade.pasta,
-                  papel: 'executor',
-                  rotulo: rotuloDaFase(numero),
-                  comandos: comandosDoRevisor(comandosDeTesteDaAtividade(opts, atividades, pastaDaFase), comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao'))
-                })
-              },
-              repoDaFase ? baseDoRepositorio(check.atividade, repoDaFase) : branchBaseDaAtividade(opts, check.atividade)
-            )
-            atividades.somarCusto(r.custoUsd)
-            atividades.gravarSessaoExecutor(r.sessionId)
-            atividades.gravarSessionIdDaFase(numero, r.sessionId, modeloEfetivo, resolvido.motivo)
 
-            // G.25 §8 alavanca 6 ("julgar fase em um passo"): roda o teste
-            // da fase AQUI, e anexa a saída ao relato — a mesma trava de
-            // `marcar_fase` que exige observação (`registrarObservacao`)
-            // conta esta execução, então uma fase cujo teste rodou aqui não
-            // fica travada esperando um `observar_projeto` redundante.
-            const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades, pastaDaFase)
-            const comandoDeTeste = extrairComandoDeTeste(check.fase.teste, extrasDoAmbiente)
-            let blocoTeste: string
-            if (comandoDeTeste) {
-              const inicioTeste = Date.now()
-              const { saida, codigo } = await executarBruto(pastaDaFase, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
-              const msTeste = Date.now() - inicioTeste
-              const ultimasLinhas = saida.split('\n').slice(-30).join('\n')
-              atividades.registrarObservacao()
-              opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste })
-              blocoTeste =
-                `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
-                (codigo === 0 ? '' : '\n\n(saiu diferente de 0 — não é "passou" por si só, mas é forte evidência de "falhou")')
-            } else {
-              opts.emitir({ event: 'teste-da-fase', numero, comando: null })
-              blocoTeste =
-                '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
-            }
-
-            // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, comparada com a base. O bloco volta ao techlead (ou à
-            // Arquiteta que conduz tudo) e a fase guarda `verificacao`: `julgar_fase` recusa `passou: true` com falha NOVA.
-            let blocoVerificacao = ''
-            if (baseDaVerificacao) {
-              const depois = await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao)
-              const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao, depois)
-              atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
-              opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados })
-              blocoVerificacao = comparada.bloco
-            }
-            // ...e, para o techlead, os padrões que o `julgar_fase` vai pedir que ele declare conferidos.
-            if (doTechlead) blocoVerificacao += blocoDePadroesParaOTechlead(numero, check.fase.padroes)
-
-            // G.29: o PACOTE da fase para o techlead — `git diff --stat`, o snapshot `fases/fase-N.diff` e o resumo do dev em
-            // `fases/fase-N.resumo.md`. É isso que `julgar_fase` julga, e por isso conta como a observação da tentativa
-            // (`contarPacoteComoObservacao`: só no papel do techlead, para o modo antigo seguir exigindo `observar_projeto`).
-            let blocoPacote = ''
-            if (doTechlead) {
-              const faseAgora = atividades.obterAtiva()?.fases.find((f) => f.numero === numero)
-              let diffAgora = ''
-              try {
-                diffAgora = diffDoProjeto(opts, atividades.obterAtiva())
-              } catch (err) {
-                blocoPacote = `\n\n(não consegui medir o diff da fase ${numero}: ${String((err as Error)?.message ?? err)} — julgue com observar_projeto.)`
-              }
-              if (faseAgora && !blocoPacote) {
-                const pacote = gravarPacoteDaFase(check.atividade, faseAgora, diffAgora, r.resultado)
-                // Decisão 8: o que a fase tocou fica na fase — é com isso que a correção do techlead escolhe de que fases depende.
-                if (pacote.gravou) atividades.gravarArquivosTocadosDaFase(numero, pacote.tocados)
-                blocoPacote = `\n\n${pacote.texto}`
-                if (pacote.gravou) contarPacoteComoObservacao(agentes)
-              }
-            }
-
-            // G.25 §12 item 2 — o aviso vai NO TOPO, antes do relato: é o que
-            // muda o julgamento (evidência a favor de "falhou", não "o
-            // executor disse que não deu"), e no fim da mensagem ele se perde
-            // entre a saída do teste.
-            const avisoBarrado = relatoBarradoPeloHarness(r.resultado)
-              ? '⚠ o executor foi barrado pelo harness antes de terminar (ferramenta negada) — julgue como falhou e reexecute; se repetir na tentativa 2, perguntar_ao_jean.\n\n'
-              : ''
-            // G.25 §15 item 5 (rodada 4i, item b) — frase FIXA, não uma
-            // detecção do relato (não há como saber com confiança que o
-            // executor disse "já estava feito" sem reler prosa livre, e
-            // inventar aqui seria a mesma mentira que a §0.3.2 proíbe):
-            // sempre lembra que outras fases também podem ser marcadas
-            // `ja_existia` sem gastar um executor cada, para quando o
-            // relato desta fase disser isso.
-            return texto(
-              `${avisoBarrado}${r.resultado}${blocoTeste}${blocoVerificacao}${blocoPacote}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
-                'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
-            )
-          } catch (err) {
-            return erro(`Não consegui rodar a fase ${numero}: ${String(err)}`)
-          }
+          // G.25 §15 item 5 (rodada 4i, item b) — frase FIXA, não uma
+          // detecção do relato (não há como saber com confiança que o
+          // executor disse "já estava feito" sem reler prosa livre, e
+          // inventar aqui seria a mesma mentira que a §0.3.2 proíbe):
+          // sempre lembra que outras fases também podem ser marcadas
+          // `ja_existia` sem gastar um executor cada, para quando o
+          // relato desta fase disser isso.
+          return texto(
+            `${avisoBarrado}${r.resultado}${blocoTeste}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
+              'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
+          )
         }
       ),
 
       tool(
         'executar_fases',
-        'Roda VÁRIAS fases ao mesmo tempo, cada uma na sua worktree isolada (etapa 8.7c). Só aceita fases que já podem começar e que NÃO dependem umas das outras — dependência é ordem, não paralelo. Quando todas terminam, o trabalho de cada uma é fundido de volta na árvore do projeto, uma a uma; se duas colidirem, aquele merge é desfeito e o conflito volta para você como evidência. Para uma fase só, use executar_fase: é mais simples e não paga worktree.' + ACRESCIMO_EXECUTAR_FASES,
+        'Roda VÁRIAS fases ao mesmo tempo, cada uma na sua worktree isolada (etapa 8.7c). Só aceita fases que já podem começar e que NÃO dependem umas das outras — dependência é ordem, não paralelo. Quando todas terminam, o trabalho de cada uma é fundido de volta na árvore do projeto, uma a uma; se duas colidirem, aquele merge é desfeito e o conflito volta para você como evidência. Num projeto com VÁRIOS repositórios (item 14): sem worktree — aceita só fases de repositórios DIFERENTES entre si, cada uma rodando na pasta do seu repositório, com o pacote, o teste e a verificação da fase em série; duas do mesmo repositório são recusadas. Para uma fase só, use executar_fase: é mais simples e não paga worktree.' + ACRESCIMO_EXECUTAR_FASES,
         {
           numeros: z
             .array(z.number().int().min(1))
@@ -7487,7 +7766,104 @@ export function criarFerramentasArquiteta(
         },
         async ({ numeros, modelo }) => {
           if (ehMultiRepo(opts.projeto)) {
-            return erro('Este projeto tem vários repositórios, e fases em paralelo com vários repositórios ainda não existem (docs/PLANO-MULTI-REPO.md). Rode uma de cada vez com executar_fase.')
+            // Item 14 do PENDENCIAS-V2 (REIN 27/10: as fases 1 (Api) e 2 (Web) eram independentes e rodaram em série, 10 min). Num
+            // projeto com vários repositórios NÃO há worktree a criar: cada fase roda na pasta do seu repositório, com a mesma
+            // mecânica da fase em série (`rodarFaseNaPasta`: pacote do dev, teste, verificação, snapshot). A condição é que os
+            // repositórios do conjunto sejam todos DIFERENTES — duas fases no mesmo repositório precisariam de worktree, e
+            // worktree em projeto com vários repositórios continua não existindo (docs/PLANO-MULTI-REPO.md).
+            const unicos = [...new Set(numeros)]
+            if (unicos.length < 2) return erro('executar_fases é para duas ou mais; para uma só, use executar_fase')
+            const conjunto: Array<{ fase: Fase; atividade: Atividade; repo: RepositorioDoProjeto }> = []
+            for (const nu of unicos) {
+              const check = atividades.podeExecutarFase(nu)
+              if (!check.ok || !check.fase || !check.atividade) return erro(`fase ${nu}: ${check.mensagem}`)
+              if (check.fase.repositorio === RAIZ_DO_PROJETO) return erro(`fase ${nu}: trabalha na pasta-raiz do projeto, que não tem git — rode com executar_fase`)
+              if (check.fase.tipo === 'ambiente') return erro(`fase ${nu}: é de ambiente, sem executor — abra com executar_fase e cumpra você mesma`)
+              if (check.fase.so_comentario) return erro(`fase ${nu}: é de só-comentário, e a plataforma confere o que ela mudou na árvore do projeto — rode com executar_fase`)
+              const repo = repositorioPorNome(opts.projeto, check.fase.repositorio)
+              if (!repo) return erro(`a fase ${nu} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
+              conjunto.push({ fase: check.fase, atividade: check.atividade, repo })
+            }
+            const numerosDoConjunto = new Set(unicos)
+            for (const { fase: f } of conjunto) {
+              const dentro = (f.depende ?? []).filter((d) => numerosDoConjunto.has(d))
+              if (dentro.length) {
+                return erro(`a fase ${f.numero} depende da(s) fase(s) ${dentro.join(', ')}, que estão neste mesmo conjunto — dependência declarada é ordem, não paralelo. Rode primeiro as de que ela depende.`)
+              }
+            }
+            const porRepositorio = new Map<string, number[]>()
+            for (const { fase: f, repo } of conjunto) porRepositorio.set(repo.nome, [...(porRepositorio.get(repo.nome) ?? []), f.numero])
+            const repetidos = [...porRepositorio].filter(([, ns]) => ns.length > 1)
+            if (repetidos.length) {
+              return erro(
+                `as fases ${repetidos.map(([nome, ns]) => `${ns.join(' e ')} (${nome})`).join('; ')} são do MESMO repositório: no mesmo repositório, worktree; em multi-repositório só repositórios distintos — e worktree num projeto com vários repositórios ainda não existe (docs/PLANO-MULTI-REPO.md). Rode essas em série com executar_fase, e junte por executar_fases só fases de repositórios diferentes.`
+              )
+            }
+
+            const atividadeAtiva = conjunto[0]!.atividade
+            const doTechlead = papelDaPerna().papel === 'techlead'
+            // O marco do pacote (o snapshot anterior ao conjunto) é lido UMA vez, ANTES de qualquer fase rodar: medido depois, o
+            // snapshot da primeira já traria o trabalho da segunda, e "o que ESTA fase tocou" sairia errado.
+            const pastaFases = join(atividadeAtiva.pasta, 'fases')
+            const marcoAnterior = doTechlead ? snapshotAnterior(pastaFases, unicos) : ''
+            opts.emitir({ event: 'paralelo-inicio', fases: unicos, repositorios: conjunto.map((c) => c.repo.nome), base: '' })
+            const rodadas = await Promise.all(
+              conjunto.map((c) =>
+                rodarFaseNaPasta(
+                  { fase: c.fase, atividade: c.atividade },
+                  undefined,
+                  modelo,
+                  conjunto.filter((o) => o !== c).map((o) => o.repo.nome)
+                ).catch((err): { erro: string } => ({ erro: `Não consegui rodar a fase ${c.fase.numero}: ${String(err)}` }))
+              )
+            )
+
+            // O pacote de cada fase: o diff do projeto medido uma vez, depois de todas; o de CADA fase é o delta contra o marco
+            // anterior restrito aos caminhos do repositório dela (`nome/…`, o prefixo que `diffDoProjeto` põe num projeto multi).
+            let diffAgora = ''
+            let erroDoDiff = ''
+            if (doTechlead) {
+              try {
+                diffAgora = diffDoProjeto(opts, atividades.obterAtiva())
+              } catch (err) {
+                erroDoDiff = String((err as Error)?.message ?? err)
+              }
+            }
+            const relato: string[] = []
+            let pacotesGravados = 0
+            for (let i = 0; i < conjunto.length; i++) {
+              const { fase: f, repo } = conjunto[i]!
+              const rodada = rodadas[i]!
+              if ('erro' in rodada) {
+                relato.push(`**Fase ${f.numero}** (repositório ${repo.nome}) — NÃO RODOU: ${rodada.erro}`)
+                continue
+              }
+              let blocoPacote = ''
+              if (doTechlead) {
+                const ativaAgora = atividades.obterAtiva()
+                const faseAgora = ativaAgora?.fases.find((x) => x.numero === f.numero)
+                if (erroDoDiff || !ativaAgora || !faseAgora) {
+                  blocoPacote = `\n\n(não consegui medir o diff da fase ${f.numero}: ${erroDoDiff || 'a fase sumiu da atividade'} — julgue com observar_projeto.)`
+                } else {
+                  const prefixo = `${repo.nome}/`
+                  const pacote = gravarPacoteDaFase(ativaAgora, faseAgora, diffAgora, rodada.r.resultado, { anterior: marcoAnterior, soCaminhosCom: (c) => c.startsWith(prefixo) })
+                  if (pacote.gravou) {
+                    atividades.gravarArquivosTocadosDaFase(f.numero, pacote.tocados)
+                    pacotesGravados++
+                  }
+                  blocoPacote = `\n\n${pacote.texto}`
+                }
+              }
+              relato.push(
+                `**Fase ${f.numero}** (repositório ${repo.nome}, em \`${repo.pasta}\`) — rodou.\n\n${rodada.avisoBarrado}${rodada.r.resultado}${rodada.blocoTeste}${rodada.blocoVerificacao}${doTechlead ? blocoDePadroesParaOTechlead(f.numero, f.padroes) : ''}${blocoPacote}${rodada.resolvido.aviso}`
+              )
+            }
+            // Uma vez por conjunto: `registrarObservacao` credita TODAS as fases em curso (é a decisão do paralelo, ver o método).
+            if (pacotesGravados) contarPacoteComoObservacao(agentes)
+            opts.emitir({ event: 'paralelo-fim', fases: unicos, conflitos: [] })
+            return texto(
+              `${relato.join('\n\n---\n\n')}\n\n(Cada fase rodou na pasta do SEU repositório, sem worktree nem merge — item 14: repositórios distintos não colidem. Julgue UMA POR UMA com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}: o pacote, o teste e a verificação de cada uma são só dela.)`
+            )
           }
           const unicos = [...new Set(numeros)]
           if (unicos.length < 2) {
@@ -7577,7 +7953,9 @@ export function criarFerramentasArquiteta(
             // série nunca a recebe, porque para ele ela é ruído que rouba
             // atenção das regras que valem sempre. O texto continua no
             // metodologia.md — isto escolhe, não escreve.
-            `${opts.contratoExecutor}${anexarSituacional(opts, 'executor:paralela')}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras, na worktree ${p.pasta} — valem as regras de fase e as de fase paralela do seu contrato. ${REGRA_CONTRATO_MUDADO}`
+            // Item 10 do PENDENCIAS-V2: o mesmo prefixo estável do repositório (CLAUDE.md e mapa da .IA) da fase em série — lido da
+            // worktree, que é um checkout do mesmo repositório, então o texto é o mesmo e o cache do prefixo continua valendo.
+            `${opts.contratoExecutor}${anexarSituacional(opts, 'executor:paralela')}${blocoDoRepositorioParaODev(p.pasta)}\n\n---\n\nEste pedido é a **fase ${n}** de uma atividade em andamento, e ela está rodando EM PARALELO com outras, na worktree ${p.pasta} — valem as regras de fase e as de fase paralela do seu contrato. ${REGRA_CONTRATO_MUDADO}`
 
           // Sessão NOVA para cada uma: retomar a mesma sessão do executor em
           // duas fases simultâneas seria duas conversas no mesmo histórico.
@@ -7605,7 +7983,8 @@ export function criarFerramentasArquiteta(
             )
           }
           const pedidoDaFaseParalela = (f: Fase, pastaDaWorktree: string): string => {
-            const linha = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades), f.teste)
+            // Item 4: a pasta do projeto vai junto — é o caminho absoluto que o `ambientes.json` declara e que a fase pode ter escrito como `"$PWD"`.
+            const linha = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades), f.teste, opts.projeto.pasta)
             const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
             const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f))
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
@@ -7613,21 +7992,25 @@ export function criarFerramentasArquiteta(
             return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}`
           }
           const saidas = await Promise.allSettled(
-            preparadas.map((p, i) =>
-              rodarExecutor(
+            preparadas.map((p, i) => {
+              // 25/10, sobras ("o executor usou o Docker do CLAUDE.md"): a linha do comando de teste da máquina também vale
+              // na fase paralela — a decisão de 24/10 só tinha chegado a `executar_fase`. Só o pedido ganha a linha; a
+              // instrução gravada na fase (`marcarFaseEmCurso`, acima) continua a que a Arquiteta escreveu.
+              const pedido = pedidoDaFaseParalela(p.fase, p.pasta)
+              const systemPrompt = contratoDaFase(p.fase.numero, p)
+              // Item 19 (a parte do dev): o pacote inteiro de cada fase paralela gravado em `prompts/dev-fase-N-tT.md` antes de o dev começar.
+              if (atividadeAtiva) gravarPromptDoDev(atividadeAtiva.pasta, p.fase, { modelo: resolvidos[i].modelo, pasta: p.pasta, systemPrompt, pedido })
+              return rodarExecutor(
                 opts,
-                // 25/10, sobras ("o executor usou o Docker do CLAUDE.md"): a linha do comando de teste da máquina também vale
-                // na fase paralela — a decisão de 24/10 só tinha chegado a `executar_fase`. Só o pedido ganha a linha; a
-                // instrução gravada na fase (`marcarFaseEmCurso`, acima) continua a que a Arquiteta escreveu.
-                pedidoDaFaseParalela(p.fase, p.pasta),
-                contratoDaFase(p.fase.numero, p),
+                pedido,
+                systemPrompt,
                 resolvidos[i].modelo,
                 null,
                 false,
                 { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}) },
                 branchBase
               )
-            )
+            })
           )
 
           // Commit MECÂNICO na worktree: o contrato do executor proíbe commitar
@@ -7654,7 +8037,8 @@ export function criarFerramentasArquiteta(
               const depois = await rodarVerificacoesDoProjeto(pasta, comandosDaParalela(fase))
               const comparada = fecharVerificacao(join(atividadeAtiva.pasta, 'fases'), fase.numero, baseDaParalela, depois)
               atividades.gravarVerificacaoDaFase(fase.numero, comparada.verificacao)
-              opts.emitir({ event: 'verificacao-da-fase', numero: fase.numero, resultados: comparada.resultados })
+              // Item 1: em paralelo (worktree, checkout limpo) a base continua medida — nunca reaproveitada.
+              opts.emitir({ event: 'verificacao-da-fase', numero: fase.numero, resultados: comparada.resultados, antesReaproveitado: false })
               blocoVerificacaoParalela = comparada.bloco
             }
             git(pasta, ['add', '-A'])
@@ -7858,17 +8242,17 @@ ${saida.value.resultado}`
           // onde ela erraria em silêncio — com o preço de duas sessões
           // escrevendo no mesmo arquivo (etapa 8.7c).
           // Item 12: os grupos que o PLANO mostra poderem rodar juntos (sem arquivo citado em comum, sem dependência entre si). Só as fases
-          // que ainda esperam entram; com vários repositórios `executar_fases` não existe.
-          const gruposAbertos = ehMultiRepo(opts.projeto)
-            ? []
-            : (a.paralelizavel ?? []).map((g) => g.filter((n) => a.fases.find((f) => f.numero === n)?.estado === 'pendente')).filter((g) => g.length >= 2)
+          // que ainda esperam entram. Item 14 (28/10): com vários repositórios o grupo é de repositórios distintos, e `executar_fases` roda
+          // cada fase na pasta do seu repositório.
+          const porqueDoGrupo = ehMultiRepo(opts.projeto) ? 'repositórios distintos' : 'o plano mostra que não compartilham arquivo'
+          const gruposAbertos = (a.paralelizavel ?? []).map((g) => g.filter((n) => a.fases.find((f) => f.numero === n)?.estado === 'pendente')).filter((g) => g.length >= 2)
           const linhaDosGrupos = gruposAbertos.length
-            ? `\n\nGrupos que podem rodar juntos (o plano mostra que não compartilham arquivo): ${textoDosGrupos(gruposAbertos)} — um grupo por chamada de executar_fases, quando todas as fases dele estiverem prontas.`
+            ? `\n\nGrupos que podem rodar juntos (${porqueDoGrupo}): ${textoDosGrupos(gruposAbertos)} — um grupo por chamada de executar_fases, quando todas as fases dele estiverem prontas. Grupo pronto roda junto; em série só o que o plano não agrupou.`
             : ''
           const agora =
             prontas.length > 1
               ? ehMultiRepo(opts.projeto)
-                ? `\n\nPodem começar agora: ${prontas.map((f) => f.numero).join(', ')} — uma de cada vez (executar_fase): fases em paralelo com vários repositórios ainda não existem.`
+                ? `\n\nPodem começar agora: ${prontas.map((f) => f.numero).join(', ')} — as de repositórios distintos AO MESMO TEMPO (executar_fases); duas do mesmo repositório, uma de cada vez (executar_fase).`
                 : `\n\nPodem rodar AO MESMO TEMPO agora: ${prontas.map((f) => f.numero).join(', ')} — uma chamada de executar_fases.`
               : prontas.length === 1
                 ? `\n\nPode rodar agora: fase ${prontas[0].numero} (executar_fase).`
@@ -7922,10 +8306,22 @@ ${saida.value.resultado}`
           // G.29 melhorias por agente, bloco 5 (item 20): a QA lê aqui o que a ficha do projeto lhe dá — hosts, logins, ambiente de teste, se pode criar
           // dado sem cartão, os comandos da massa e as observações do Jean (a ponte monta o prompt de abertura dela; a ficha entra por esta ferramenta).
           if (papelDaPerna().papel === 'qa') {
+            let logins: string[] = []
             try {
-              linhasDosAgentes.push(linhaDaFichaDeQa(lerConfigNavegador(opts.projeto.pasta)))
+              const config = lerConfigNavegador(opts.projeto.pasta)
+              logins = Object.keys(config?.logins ?? {})
+              linhasDosAgentes.push(linhaDaFichaDeQa(config))
             } catch (err) {
               linhasDosAgentes.push(`Ficha de QA: não consegui ler o navegador.json (${String((err as Error).message ?? err).slice(0, 200)}) — diga isto no relato`)
+            }
+            // PENDENCIAS-V2 item 5 (REIN 27/10: 9 provas de tela para achar a rota, e os ids trocados): cada critério com o provaPor, o
+            // comoProvar da fase e a rota/login, para a QA não procurar a tela nem provar C3 chamando de C1.
+            try {
+              const specDaQa = lerSpec(a.pasta)
+              const linhasDosCriterios = linhasDosCriteriosParaAQa(specDaQa.ok ? specDaQa.valor : null, a.fases, logins)
+              if (linhasDosCriterios) linhasDosAgentes.push(linhasDosCriterios)
+            } catch {
+              // spec.json ilegível: a QA segue com a ficha e o relato; a recusa de `entregar_veredito_qa` dirá o resto.
             }
           }
           return texto(
@@ -8102,6 +8498,10 @@ ${saida.value.resultado}`
           //      fundo, que está desligado — `REVIEW_POR_FASE = false` — e agora é o "vale" da regra (a)): a 3ª chamada é recusada, e o que sobrou vira
           //      `registrar_pendencias` ou pergunta ao Jean;
           //  (c) depois do 2º final `acrescentar_fase` com `origem: review` é recusado (no handler dele). A correção do techlead e `documentar` seguem livres.
+          // Itens 16 e 6 da PENDENCIAS-V2: o que o revisor roda (áreas do mapa; verificações da casa), preenchido no bloco do final e
+          // gravado no REVIEW.md junto com o veredito.
+          let testesPorArea: ReturnType<typeof pedidoDeTestesPorArea> | null = null
+          let verificacoesDaCasa: ReturnType<typeof paragrafoDasVerificacoesDaCasa> = { paragrafo: '', comandos: [] }
           if (tipo === 'final' && atividades.temReviewFinal()) {
             const mudanca = mudancaDeCodigoDesdeOFinal(a)
             if (!mudanca.codigo) {
@@ -8112,9 +8512,26 @@ ${saida.value.resultado}`
                   notaDoFluxoComAgentes(a)
               )
             }
-            if ((a.totalReviewsFinais ?? 0) >= LIMITE_DE_REVIEWS_FINAIS) {
+            // PENDENCIAS-V2 item 13 (28/10): na atividade com agentes há UM review final; o código que mudou depois dele é conferido pela
+            // própria Arquiteta (`conferir_correcao`), que conhece o código — sem segundo revisor nem suíte inteira (REIN 27/10: ~19 min).
+            if (a.agente) {
+              // A correção já conferida por ela não pede nada: o final anterior vale, com a conferência no REVIEW.md.
+              const conferidas = a.conferenciaDaCorrecao?.fases ?? []
+              if (a.conferenciaDaCorrecao && !a.reviewFinalInvalidado && mudanca.fases.every((n) => conferidas.includes(n))) {
+                return texto(
+                  `O review final anterior vale: a correção (fases ${conferidas.join(', ')}) já foi conferida por você em conferir_correcao (${a.conferenciaDaCorrecao.em.slice(11, 16)} UTC) — um review final por atividade, sem segundo revisor. Siga para documentar, consolidar e concluir_atividade; o que sobrou vira registrar_pendencias.` +
+                    notaDoFluxoComAgentes(a)
+                )
+              }
+              const fasesMudadas = mudanca.fases.length ? mudanca.fases.join(', ') : '(as fases que mudaram depois do final)'
               return erro(
-                `duas rodadas de review já rodaram (o limite é ${LIMITE_DE_REVIEWS_FINAIS}): não há terceiro final, nem com revisor nem síntese. O que sobrou do último vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). ` +
+                `um review final por atividade; a correção se confere com conferir_correcao: o revisor de olhos frescos já rodou (${a.totalReviewsFinais ?? 1} final), e o que mudou depois dele (${mudanca.motivo}) é correção — chame conferir_correcao (fases: [${fasesMudadas}]): a 1ª chamada devolve o diff dessas fases e a verificação mecânica, a 2ª (com "conferido" e achados_resolvidos) grava a conferência no REVIEW.md e libera concluir_atividade. ` +
+                  'O que a correção não resolveu vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean).'
+              )
+            }
+            if ((a.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(a)) {
+              return erro(
+                `${limiteDeReviewsFinais(a)} rodada(s) de review já rodaram (o limite é ${limiteDeReviewsFinais(a)}): não há outro final, nem com revisor nem síntese. O que sobrou do último vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). ` +
                   `O que mudou depois dele (${mudanca.motivo}) você diz no concluir_atividade, em nao_confirmado: o Jean confere no gate do merge.`
               )
             }
@@ -8218,12 +8635,22 @@ ${saida.value.resultado}`
               // Arquiteta declarou; sem medida, vale a regra cheia.
               const mudou = arquivosDaAtividade(opts, a)
               const soDocs = !!mudou?.length && mudou.every(ehDocumentacao)
+              // PENDENCIAS-V2 item 16 (REIN 27/10: as suítes completas dos dois repositórios, duas vezes, ~19 min): o pedido lista, por
+              // repositório, as áreas do `mapaDeTestes` que casam com os arquivos tocados pelas fases (fases/fase-N.diff + o medido) e
+              // manda rodar SÓ essas; a suíte inteira só quando o plano pediu, ou quando o repositório não tem mapa (dito).
+              testesPorArea = soDocs ? null : testesPorAreaDoMapa(a)
               const testes = soDocs
                 ? `NÃO rode a suíte nem a conferência visual: a atividade só mudou documentação (${mudou!.map((c) => `\`${c}\``).join(', ')}), e nenhum teste muda de resultado — no veredito, diga "suíte e conferência visual não se aplicam: só documentação"`
-                : a.escopoDeTeste
-                  ? `rode o ESCOPO DE TESTE aprovado pelo Jean no plano, e só ele (em modo compacto, se o corredor tiver): ${a.escopoDeTeste} — se ele não cobrir algo que o diff mudou, isso é achado, não motivo para rodar a suíte inteira; e, se o repositório tiver conferência visual e o escopo a incluir, rode-a uma vez`
-                  : 'rode a suíte completa uma vez (em modo compacto, se o corredor tiver); e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
+                : testesPorArea
+                  ? `rode SÓ as áreas do mapa de testes listadas abaixo em "O que rodar" (mais o escopo de teste do plano); e, se o repositório tiver conferência visual e o diff mudou tela, rode-a uma vez`
+                  : a.escopoDeTeste
+                    ? `rode o ESCOPO DE TESTE aprovado pelo Jean no plano, e só ele (em modo compacto, se o corredor tiver): ${a.escopoDeTeste} — se ele não cobrir algo que o diff mudou, isso é achado, não motivo para rodar a suíte inteira; e, se o repositório tiver conferência visual e o escopo a incluir, rode-a uma vez`
+                    : 'rode a suíte completa uma vez (em modo compacto, se o corredor tiver); e, se o repositório tiver conferência visual (ex.: `npm run conferir:telas`), rode-a uma vez — diferença numa tela que a atividade não tocou é AVISO, não reprovação'
               partes.push('', `Este é o review FINAL: confira a atividade contra o que a SPEC e o PLAN pediram (critério por critério) e a integração entre as fases e entre os repositórios; aplique o checklist do code review da casa (\`skills/code-review-*/SKILL.md\`), se houver, sobre o diff da atividade; ${testes}. Os reviews de cada fase só olharam o lado técnico. O relatório é ESTE veredito, nunca um arquivo do repositório.`)
+              if (testesPorArea) partes.push('', testesPorArea.paragrafo)
+              // Item 6: o comando que o CLAUDE.md exige para o tipo de arquivo que o diff mudou é verificação do review (não "cobrança").
+              verificacoesDaCasa = verificacoesDaCasaDoDiff(a)
+              if (verificacoesDaCasa.paragrafo) partes.push('', verificacoesDaCasa.paragrafo)
             }
             if (cegos.length && !semDiffNoFinal) {
               // O FATO, e só ele. A REGRA do que fazer quando o git não mostra
@@ -8463,6 +8890,9 @@ ${saida.value.resultado}`
               '## Cobertura medida pelo git',
               '',
               coberturaDoc,
+              // Item 16: o REVIEW.md grava a lista do que foi pedido ao revisor (áreas do mapa por repositório, ou "sem mapa de testes: suíte inteira").
+              ...(testesPorArea ? ['', '## Testes pedidos ao revisor (áreas do mapa de testes)', '', ...testesPorArea.lista.map((l) => `- ${l}`)] : []),
+              ...(verificacoesDaCasa.comandos.length ? ['', '## Verificações da casa pedidas (CLAUDE.md)', '', ...verificacoesDaCasa.comandos.map((c) => `- \`${c}\``)] : []),
               '',
               '## Veredito do revisor',
               '',
@@ -9294,6 +9724,29 @@ ${saida.value.resultado}`
       tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => resposta(entregarParaQaDoTechlead(agentes))),
 
       tool('entregar_veredito_qa', DESCRICAO_ENTREGAR_VEREDITO_QA, ESQUEMA_ENTREGAR_VEREDITO_QA, async (args) => resposta(entregarVereditoQa(agentes, args))),
+
+      // PENDENCIAS-V2 item 13 (28/10): a correção do review final conferida pela própria Arquiteta, no lugar do 2º revisor. O diff
+      // vem do snapshot `fases/fase-N.diff` que `executar_fase` grava; a lógica mora em `ferramentas-fechamento.ts`.
+      tool(
+        'conferir_correcao',
+        DESCRICAO_CONFERIR_CORRECAO,
+        ESQUEMA_CONFERIR_CORRECAO,
+        async (args) =>
+          resposta(
+            conferirCorrecao(agentes, args, {
+              lerDiffDaFase: (numero) => {
+                const ativa = atividades.obterAtiva()
+                if (!ativa) return null
+                const caminho = join(ativa.pasta, PASTA_FASES, `fase-${numero}.diff`)
+                try {
+                  return existsSync(caminho) ? readFileSync(caminho, 'utf8') : null
+                } catch {
+                  return null
+                }
+              }
+            })
+          )
+      ),
 
       tool(
         'chamar_api',

@@ -139,6 +139,46 @@ function provaExiste(pastaDaAtividade: string, prova: string): boolean {
   return existsSync(alvo)
 }
 
+/**
+ * Item 5: de que ferramenta é a prova? `provas/tela-<hora>` é de `testar_na_tela`; `provas/qa/<n>` é de `chamar_api` quando tem
+ * `requisicao.json`, e de `ver_tela` quando tem `texto.txt`/`tela.png`/`origem.json`. `null` quando não dá para dizer (pasta que
+ * não é de nenhuma das duas, arquivo solto): aí ninguém é recusado — a plataforma só recusa o que mede.
+ */
+export function tipoDaProva(pastaDaAtividade: string, prova: string): 'tela' | 'api' | null {
+  const rel = prova.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  if (/^provas\/tela-[\w-]+(\/.*)?$/.test(rel)) return 'tela'
+  const pasta = resolve(pastaDaAtividade, rel)
+  const dentro = (nome: string): boolean => existsSync(join(pasta, nome))
+  if (dentro('requisicao.json') || dentro('resposta.json')) return 'api'
+  if (dentro('texto.txt') || dentro('tela.png') || dentro('origem.json')) return 'tela'
+  return null
+}
+
+/**
+ * Item 5: as linhas do `estado_da_atividade` na perna da QA — cada critério com o `provaPor`, o `comoProvar` da(s) fase(s) que o atende(m)
+ * e a rota/login que o `comoProvar` traz, para ela não procurar a tela (REIN 27/10: 9 provas de tela para achar a rota de Configurações).
+ * Critério `codigo`: "nao-testavel-aqui é o esperado". `''` sem spec.json.
+ */
+export function linhasDosCriteriosParaAQa(
+  spec: { criterios: ReadonlyArray<{ id: string; texto: string; provaPor: string }> } | null,
+  fases: ReadonlyArray<{ numero: number; atende?: readonly string[] | string; comoProvar?: string }>,
+  logins: readonly string[] = []
+): string {
+  if (!spec?.criterios.length) return ''
+  const linhas = spec.criterios.map((c) => {
+    const id = c.id.toUpperCase()
+    const dele = fases.filter((f) => (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;]/) : []).some((x) => x.trim().toUpperCase() === id))
+    if (c.provaPor === 'codigo') return `- ${c.id} (código): ${c.texto} — nao-testavel-aqui é o esperado (o review final confere)`
+    const comoProvar = dele.filter((f) => f.comoProvar?.trim()).map((f) => `fase ${f.numero}: "${f.comoProvar!.trim()}"`)
+    const texto = comoProvar.join(' · ')
+    const rota = /(^|[\s"'`(:])(\/[\w.~-][\w./~:?=&%-]*)|(https?:\/\/\S+)/i.exec(texto)
+    const login = logins.find((l) => new RegExp(`(^|[^\\w-])${l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`, 'i').test(texto))
+    const pistas = [rota ? `rota: ${(rota[2] ?? rota[3] ?? '').replace(/[.,;:)]+$/, '')}` : '', login ? `login: ${login}` : logins.length === 1 ? `login: ${logins[0]}` : ''].filter(Boolean).join(' · ')
+    return `- ${c.id} (${c.provaPor}): ${c.texto} — ${comoProvar.length ? `como provar: ${texto}${pistas ? ` (${pistas})` : ''}` : 'sem comoProvar no plano: diga isso no relato e não invente a rota'}`
+  })
+  return `Critérios a provar (provaPor do spec.json; a prova de cada um precisa ser do tipo dito — tela com testar_na_tela/ver_tela, api com chamar_api):\n${linhas.join('\n')}`
+}
+
 export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredito): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
@@ -182,6 +222,23 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
         'Se você não conseguiu provar, o resultado é nao-testavel-aqui, com o porquê.'
     )
   }
+  // PENDENCIAS-V2 item 5 (REIN 27/10: a QA provou C3 chamando de C1, e o "não testável" descrevia o C2): a prova anexada precisa ser
+  // do TIPO que o `provaPor` do critério pede — critério de tela com pasta de tela (testar_na_tela/ver_tela), de API com pasta de
+  // chamar_api. Conferido ANTES de gravar, com a recusa que diz qual id trocou. Critério `codigo` com "passou" não é recusado (a
+  // interface pode provar o que a SPEC achou que só o código provava): vai como aviso na resposta.
+  const trocados = args.criterios
+    .filter((c) => c.resultado === 'passou' && c.prova)
+    .map((c) => ({ c, provaPor: spec.valor!.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor, tipo: tipoDaProva(a.pasta, c.prova!) }))
+    .filter(({ provaPor, tipo }) => tipo !== null && ((provaPor === 'tela' && tipo === 'api') || (provaPor === 'api' && tipo === 'tela')))
+  if (trocados.length) {
+    return recusa(
+      trocados.map(({ c, provaPor, tipo }) => `${c.id} é ${provaPor}, mas a prova ("${c.prova}") é de ${tipo === 'api' ? 'API (chamar_api)' : 'tela (testar_na_tela/ver_tela)'}`).join('; ') +
+        ': confira os ids — cada critério leva a prova do tipo que o spec.json diz (provaPor), na ordem da SPEC. Nada foi gravado.'
+    )
+  }
+  const codigoProvado = args.criterios
+    .filter((c) => c.resultado === 'passou' && spec.valor!.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor === 'codigo')
+    .map((c) => c.id)
 
   const em = new Date().toISOString()
   const notas = (args.notas ?? []).map((n) => ({
@@ -224,6 +281,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada })
   return sucesso(
     `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios provados). ${ids.length ? `Notas na fila de achados: ${ids.join(', ')}. ` : ''}` +
+      (codigoProvado.length ? `(${codigoProvado.join(', ')} é critério de código — "nao-testavel-aqui" era o esperado; o "passou" pela interface foi aceito e o review final confere o código.) ` : '') +
       (args.veredito === 'aprovado'
         ? 'A bola passou para o fechamento — a sessão agora é de outro papel; não rode mais nada.'
         : 'A bola voltou ao techlead, que corrige o que falhou — a sessão agora é de outro papel; não rode mais nada.')

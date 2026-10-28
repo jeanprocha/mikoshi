@@ -20,11 +20,20 @@ import type { Pendencia, QaJson } from './agentes/estado'
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
 
 /**
- * G29 melhorias por agente, item 13: no máximo DUAS rodadas de review final por atividade (o 1º e um 2º depois da rodada de correção).
- * Não há 3º com revisor nem síntese: o que sobra vira `registrar_pendencias` ou pergunta ao Jean. Na atividade de 27/10 o 2º final
- * foi pedido por um `corrige` de README; este limite é o que impede o terceiro.
+ * PENDENCIAS-V2 item 13 (decisão do Jean, 28/10, "só duas revisões"): UM review final por atividade na atividade conduzida por
+ * agentes — o revisor de olhos frescos roda uma vez; a correção que sair dele é lida pela PRÓPRIA Arquiteta (`conferir_correcao`,
+ * com o diff das fases de correção e a verificação mecânica), sem segundo revisor nem suíte inteira. Na REIN de 27/10 os dois
+ * reviews (suítes completas dos dois repositórios, duas vezes) custaram ~19 min, e a segunda rodada era por um `phpunit.xml`.
+ * Antes (G29 item 13) eram duas rodadas; o que sobra depois da correção vira `registrar_pendencias` ou pergunta ao Jean.
  */
-export const LIMITE_DE_REVIEWS_FINAIS = 2
+export const LIMITE_DE_REVIEWS_FINAIS = 1
+/**
+ * A atividade LEGADA (sem `agente`: a Arquiteta conduz tudo, `/exec-spec`, `/exec-plan`) segue a regra de antes — o 2º final roda
+ * depois de uma fase reaberta ou acrescentada com código, e não há 3º. Ela não tem `conferir_correcao`, então o limite de 1 a
+ * deixaria sem como cobrir a correção. `limiteDeReviewsFinais(a)` escolhe.
+ */
+export const LIMITE_DE_REVIEWS_FINAIS_LEGADO = 2
+export const limiteDeReviewsFinais = (a: Pick<Atividade, 'agente'> | null | undefined): number => (a?.agente ? LIMITE_DE_REVIEWS_FINAIS : LIMITE_DE_REVIEWS_FINAIS_LEGADO)
 
 /**
  * Os estados que uma fase REALMENTE tem no disco — e são estes três.
@@ -486,7 +495,8 @@ export type AchadoDoFinal = {
   arquivo: string | null
   linha: number | null
   texto: string
-  resolvido?: { tipo: 'comentario' | 'documentacao' | 'evidencia'; como: string; em: string; automatico?: boolean }
+  /** `correcao` (item 13 da PENDENCIAS-V2): baixa dada por `conferir_correcao` — a Arquiteta leu o diff da fase de correção que o resolveu. */
+  resolvido?: { tipo: 'comentario' | 'documentacao' | 'evidencia' | 'correcao'; como: string; em: string; automatico?: boolean }
 }
 
 /** O `onde` do achado, como o revisor o escreveu: `arquivo:linha`, só `arquivo`, ou "(sem arquivo)". */
@@ -781,6 +791,13 @@ export type Atividade = {
   achadosDoFinal?: AchadoDoFinal[]
   /** Quando o ÚLTIMO review final foi gravado (o `primeiroReviewFinalEm` só marca o primeiro): fase de ajuste só vale depois dele. */
   ultimoReviewFinalEm?: string
+  /**
+   * PENDENCIAS-V2 item 13: a conferência da correção do review final pela PRÓPRIA Arquiteta (`conferir_correcao`), no lugar de um
+   * 2º revisor. Quais fases de correção ela leu, o que conferiu (uma linha), quantos achados do final baixou e quando. Gravar isto
+   * limpa `reviewFinalInvalidado`: o código corrigido está coberto, e o `concluir_atividade` passa. Ausente = não houve correção, ou
+   * ela ainda não foi conferida (com código mudado depois do final, `impedimentoParaConcluir` recusa).
+   */
+  conferenciaDaCorrecao?: { em: string; fases: number[]; conferido: string; achadosResolvidos: number }
   /**
    * G29 melhorias por agente, item 11: o aviso do corte do plano ("9 fases para porte medio: uma fase é o que um teste prova…"), gravado por
    * `definir_fases` e levado ao cartão do gate do plano (linha em `decisoes`) e ao PLAN.md. Ausente = o plano coube no porte.
@@ -2008,6 +2025,74 @@ export class AtividadeService {
     delete a.reviewFinalInvalidado
     this.salvar(a)
     return { ok: true, mensagem: `registrado em ${ARQUIVO_REVIEW} (review final)` }
+  }
+
+  /**
+   * PENDENCIAS-V2 item 13 — as fases que a Arquiteta pode CONFERIR como correção do review final: fechadas `ok` e nascidas ou
+   * reabertas DEPOIS do último final (fase de correção `origem: review`, ou a fase que o techlead reabriu). Devolve o motivo
+   * de recusa por fase, ou `null` quando todas servem. Só `ok`: fase pendente ou em curso ainda não tem o que conferir.
+   */
+  problemaDasFasesDeCorrecao(numeros: readonly number[]): string | null {
+    const a = this.obterAtiva()
+    if (!a) return 'sem atividade ativa'
+    if (!a.ultimoReviewFinalEm) return 'ainda não houve review final: não há correção a conferir — rode revisar_mudanca (tipo final) primeiro'
+    const final = a.ultimoReviewFinalEm
+    for (const n of numeros) {
+      const f = a.fases.find((x) => x.numero === n)
+      if (!f) return `não existe a fase ${n}`
+      if (f.estado !== 'ok') return `a fase ${n} está "${f.estado}", não "ok": só se confere correção fechada (o techlead a fecha com julgar_fase)`
+      const depoisDoFinal = (!!f.acrescentadaEm && f.acrescentadaEm > final) || !!f.reaberturas?.some((r) => r.em > final) || a.reviewFinalInvalidado?.fase === n
+      if (!depoisDoFinal) return `a fase ${n} não é correção do review final (não foi acrescentada nem reaberta depois dele): o review já a cobriu`
+    }
+    return null
+  }
+
+  /**
+   * PENDENCIAS-V2 item 13: grava a CONFERÊNCIA da correção pela própria Arquiteta — no lugar do 2º revisor. Baixa os achados do
+   * final citados (número da lista, `arquivo:linha` ou trecho, `indiceDoAchadoAberto`, como `achados_resolvidos`), grava a seção
+   * "## Conferência da correção pela arquiteta (hora)" no `REVIEW.md` e `conferenciaDaCorrecao` no `atividade.json`, e apaga
+   * `reviewFinalInvalidado` (a correção está coberta: `concluir_atividade` passa). Tudo ou nada nos achados: uma referência que
+   * não casa recusa a chamada inteira sem gravar. Quem chama já conferiu as fases (`problemaDasFasesDeCorrecao`) e a verificação.
+   */
+  registrarConferenciaDaCorrecao(entrada: { fases: readonly number[]; conferido: string; achadosResolvidos: readonly string[]; verificacao: string }): { ok: boolean; mensagem: string; resolvidos: AchadoDoFinal[] } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa', resolvidos: [] }
+    const abertos = this.achadosDoFinalEmAberto(a)
+    const escolhidos = new Set<number>()
+    for (const ref of entrada.achadosResolvidos) {
+      const idx = indiceDoAchadoAberto(abertos, ref, escolhidos)
+      if (idx < 0 || idx >= abertos.length || escolhidos.has(idx)) {
+        return { ok: false, mensagem: `achados_resolvidos: "${ref}" não aponta um achado em aberto (ou aponta o mesmo duas vezes). Aponte pelo número, pelo arquivo:linha do "onde" ou por um trecho do texto. Em aberto:\n${listaDosAchadosAbertos(abertos) || '(nenhum)'}`, resolvidos: [] }
+      }
+      escolhidos.add(idx)
+    }
+    const em = new Date().toISOString()
+    const fases = [...new Set(entrada.fases)].sort((x, y) => x - y)
+    const resolvidos: AchadoDoFinal[] = []
+    for (const idx of escolhidos) {
+      const alvo = abertos[idx]!
+      alvo.resolvido = { tipo: 'correcao', como: `conferir_correcao (fases ${fases.join(', ')})`, em }
+      resolvidos.push(alvo)
+    }
+    a.achadosDoFinalAbertos = a.achadosDoFinal ? a.achadosDoFinal.filter((x) => !x.resolvido).length : Math.max(0, (a.achadosDoFinalAbertos ?? 0) - resolvidos.length)
+    a.conferenciaDaCorrecao = { em, fases, conferido: entrada.conferido.trim(), achadosResolvidos: resolvidos.length }
+    delete a.reviewFinalInvalidado
+    const corpo = [
+      `\n## Conferência da correção pela arquiteta (${hojeISO()} ${horaAgora()})`,
+      '',
+      `**Fases de correção lidas (diff em fases/fase-N.diff):** ${fases.join(', ')}`,
+      `**Verificação mecânica:** ${entrada.verificacao}`,
+      '',
+      entrada.conferido.trim(),
+      '',
+      resolvidos.length
+        ? `**Achados do review final resolvidos pela correção:**\n${resolvidos.map((x) => `- ${ondeDoAchado(x)} — ${x.texto.slice(0, 200)}`).join('\n')}`
+        : '_Nenhum achado do review final foi dado como resolvido nesta conferência._',
+      ''
+    ].join('\n')
+    this.apendar(a, corpo, ARQUIVO_REVIEW)
+    this.salvar(a)
+    return { ok: true, mensagem: `conferência gravada em ${ARQUIVO_REVIEW} (fases ${fases.join(', ')}; ${resolvidos.length} achado(s) do final resolvido(s))`, resolvidos }
   }
 
   /**
@@ -4279,16 +4364,27 @@ export class AtividadeService {
         ? 'a QA ainda não deu o veredito — quem conclui é a Arquiteta do fechamento, depois de entregar_veredito_qa'
         : 'a atividade ainda está em "executando": o techlead entrega com entregar_para_qa (todas as fases ok), e quem conclui é a Arquiteta do fechamento, no estado "revisao"'
     }
+    // PENDENCIAS-V2 item 13: na atividade com agentes há UM review final; o código que mudou depois dele (fase de correção do review,
+    // ou fase reaberta) é conferido pela própria Arquiteta, por `conferir_correcao` — que apaga a marca `reviewFinalInvalidado`.
+    // Com a marca de pé e código mudado, a conclusão espera a conferência; só documentação mudada não pede nada (o final vale).
+    // A baixa que `conferir_correcao` dá nos achados do final (`resolvido.tipo = 'correcao'`) é aceita aqui como qualquer outra.
+    if (a.agente && a.reviewFinalInvalidado) {
+      const mudanca = mudancaDeCodigoDesdeOFinal(a)
+      if (mudanca.codigo) {
+        const fasesMudadas = mudanca.fases.length ? mudanca.fases.join(', ') : String(a.reviewFinalInvalidado.fase)
+        return `o review final não viu a correção (${a.reviewFinalInvalidado.motivo}): código mudou nas fases ${fasesMudadas} depois dele. Um review final por atividade — a correção se confere com conferir_correcao (fases: [${fasesMudadas}]): a 1ª chamada devolve o diff dessas fases, a 2ª (com "conferido") grava a conferência e dá baixa nos achados citados. Só então concluir_atividade.`
+      }
+    }
     // Decisão do Jean (2026-10-26, item 5): fase reaberta DEPOIS do review final — o veredito dele não viu a correção.
-    if (a.reviewFinalInvalidado?.origem === 'parcial-pendente') {
+    if (!a.agente && a.reviewFinalInvalidado?.origem === 'parcial-pendente') {
       // 25/10, sobras: o review final seguinte não fechou porque o parcial da fase ainda rodava (ver `segurarConclusaoAteNovoFinal`).
       return `o review final ainda não cobre a fase ${a.reviewFinalInvalidado.fase}: ${a.reviewFinalInvalidado.motivo} Rode revisar_mudanca com tipo "final" de novo (ele espera o parcial) antes de concluir.`
     }
-    // G29 melhorias por agente, item 13: o review final só se repete quando CÓDIGO mudou depois dele, e no máximo uma vez (duas rodadas
-    // no total). Fase reaberta depois do final que só mexeu em documentação não pede final novo; e com as duas rodadas já gastas não há
-    // terceiro (`revisar_mudanca` o recusa), então a marca de "o final não viu a correção" não pode segurar a conclusão: o que mudou
-    // depois fica dito ao Jean em `nao_confirmado`, e o gate do merge é a conferência que sobra.
-    if (a.reviewFinalInvalidado && (a.totalReviewsFinais ?? 0) < LIMITE_DE_REVIEWS_FINAIS && mudancaDeCodigoDesdeOFinal(a).codigo) {
+    // G29 melhorias por agente, item 13 (atividade LEGADA, sem `agente`: regra de antes): o review final só se repete quando CÓDIGO
+    // mudou depois dele, e no máximo uma vez (duas rodadas no total, `LIMITE_DE_REVIEWS_FINAIS_LEGADO`). Fase reaberta depois do final
+    // que só mexeu em documentação não pede final novo; e com as rodadas já gastas não há outra (`revisar_mudanca` a recusa), então a
+    // marca de "o final não viu a correção" não pode segurar a conclusão: o que mudou depois fica dito ao Jean em `nao_confirmado`.
+    if (!a.agente && a.reviewFinalInvalidado && (a.totalReviewsFinais ?? 0) < limiteDeReviewsFinais(a) && mudancaDeCodigoDesdeOFinal(a).codigo) {
       return `a fase ${a.reviewFinalInvalidado.fase} foi reaberta depois do review final (motivo: ${a.reviewFinalInvalidado.motivo}) — o veredito dele vale para o código de antes da correção. Rode revisar_mudanca com tipo "final" de novo antes de concluir (se só documentação mudou desde o final, ela responde que o anterior vale).`
     }
     // A terceira trava, ao lado da fase em curso e da fase pendente: resposta

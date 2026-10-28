@@ -176,14 +176,18 @@ try {
       ok('definir_fases: fase sem repositório é recusada', semRepo.includes('diga em qual'), semRepo)
       const repoErrado = await chamar('definir_fases', { fases: [fase('errado', 'mobile')], ...PRONTO })
       ok('definir_fases: repositório inexistente é recusado, com a lista', repoErrado.includes('"mobile" não existe') && repoErrado.includes('api, web'), repoErrado)
-      await chamar('definir_fases', { fases: [fase('na api', 'api', 'roda `node conferir.mjs --so-da-api`'), fase('no web', 'web')], ...PRONTO })
+      // Item 14 do PENDENCIAS-V2: a terceira fase, também na api, é a que prova a recusa de executar_fases no MESMO repositório.
+      await chamar('definir_fases', { fases: [fase('na api', 'api', 'roda `node conferir.mjs --so-da-api`'), fase('no web', 'web'), fase('na api de novo', 'api')], ...PRONTO })
       const plano = readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
       ok('PLAN.md mostra o repositório de cada fase', plano.includes('repositório `api`') && plano.includes('repositório `web`'), plano.slice(0, 400))
       const aprov = await chamar('aprovar_plano', { resumo: 'duas fases de teste seco, uma em cada repositório', decisoes: 'nenhuma decisão: é teste seco' })
       ok('aprovar_plano: aprova sem rodar git na pasta do projeto (a branch nasce em cada repositório)', !atividadeEm('aguardando-ok') && aprov.includes('api (de origin/homolog)'), aprov.slice(0, 300))
 
-      const paralelo = await chamar('executar_fases', { numeros: [1, 2] })
-      ok('executar_fases: recusado em projeto com vários repositórios', paralelo.includes('uma de cada vez'), paralelo)
+      // Item 14 do PENDENCIAS-V2 (REIN 27/10: as fases da Api e do Web rodaram em série, 10 min): fases de repositórios DISTINTOS passaram
+      // a rodar juntas (testar-agentes-ferramentas.mjs, seção 19); duas do MESMO repositório continuam recusadas, e é isso que se prova aqui
+      // (a fase 1 precisa continuar pendente para o executar_fase logo abaixo).
+      const paralelo = await chamar('executar_fases', { numeros: [1, 3] })
+      ok('executar_fases: duas fases do MESMO repositório num projeto com vários são recusadas ("só repositórios distintos")', paralelo.includes('no mesmo repositório, worktree; em multi-repositório só repositórios distintos') && paralelo.includes('1 e 3 (api)'), paralelo)
 
       const r1 = await chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
       const marca = join(lista[0].pasta, 'fase-cwd.txt')

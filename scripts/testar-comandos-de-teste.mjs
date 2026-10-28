@@ -34,7 +34,7 @@ buildSync({
   logLevel: 'error'
 })
 
-const { ehComandoDeTeste, linhaDoComandoDaMaquina, comandosDoRevisor, paragrafoDasVerificacoes } = await import(pathToFileURL(outfile).href)
+const { ehComandoDeTeste, comandoDeTesteParaRodar, linhaDoComandoDaMaquina, comandosDoRevisor, paragrafoDasVerificacoes } = await import(pathToFileURL(outfile).href)
 
 let falhas = 0
 function caso(descricao, comando, extras, esperado) {
@@ -108,6 +108,42 @@ caso('extra docker + pipe continua recusado', `${DOCKER} | tail -40`, [DOCKER], 
 caso('outro docker (prefixo diferente) não bate', DOCKER.replace('ctrle7-php85-test:latest', 'outra:latest') + ' --compact', [DOCKER], false)
 caso('docker sem extra declarado não é teste', `${DOCKER} --compact`, [], false)
 
+// Item 4 do PENDENCIAS-V2 (REIN, 27/10, "versão no Sobre"): os dois casos reais. Fase 1: a fase escreveu o docker declarado com
+// `"$PWD"` e `--filter`, e não casou (teste sem código). Fase 4: a fase citou só `php artisan test --testsuite=Contrato`, que casou um
+// corredor comum e rodou FORA do contêiner (exit 255). Agora `$PWD`/`$(pwd)`/o caminho absoluto valem o mesmo, e o sufixo de um
+// embrulho declarado roda DENTRO dele.
+console.log('\nitem 4: $PWD e o caminho do repositório valem o mesmo; o sufixo de um embrulho roda dentro dele')
+const PASTA = '/home/jean/projetos/rein/Ctrle7Api'
+const DOCKER_PWD = 'docker run --rm -u 1000:1000 -v "$PWD":/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test'
+function roda(descricao, comando, extras, pasta, esperado) {
+  const veio = comandoDeTesteParaRodar(comando, extras, pasta)
+  if (veio === esperado) console.log(`  ✓ ${descricao}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${descricao} — comando ${JSON.stringify(comando)}, esperava ${JSON.stringify(esperado)}, veio ${JSON.stringify(veio)}`)
+  }
+}
+roda('fase 1 da REIN: o declarado com "$PWD" no lugar do caminho absoluto, mais --filter, casa — e o que roda é o DECLARADO (caminho absoluto) mais o --filter da fase', `${DOCKER_PWD} --filter=VersaoTest`, [DOCKER], PASTA, `${DOCKER} --filter=VersaoTest`)
+if (ehComandoDeTeste(`${DOCKER_PWD} --filter=VersaoTest`, [DOCKER], PASTA)) console.log('  ✓ ...ehComandoDeTeste com a pasta diz true')
+else { falhas++; console.log('  ✗ ...ehComandoDeTeste com a pasta diz true') }
+roda('...sem a pasta do repositório, "$PWD" não vale como o caminho absoluto (não há como saber que são o mesmo)', `${DOCKER_PWD} --filter=VersaoTest`, [DOCKER], undefined, null)
+roda('$(pwd) e ${PWD} também valem como $PWD, e o declarado é o que roda', DOCKER.replace(`-v ${PASTA}:`, '-v $(pwd):').replace(`-w ${PASTA}`, '-w "${PWD}"'), [DOCKER], PASTA, DOCKER)
+roda('o declarado escrito com "$PWD" e a fase com o caminho absoluto: casa, e roda o declarado', `${DOCKER} --compact`, [DOCKER_PWD], PASTA, `${DOCKER_PWD} --compact`)
+roda('$(pwd; rm -rf x) continua barrado (só o $(pwd) literal é trocado)', DOCKER.replace(`-v ${PASTA}:`, '-v $(pwd; rm -rf x):'), [DOCKER], PASTA, null)
+roda('caminho parecido (/…/Ctrle7Api-velha) NÃO é o repositório', DOCKER.replace(`-v ${PASTA}:`, `-v ${PASTA}-velha:`), [DOCKER], PASTA, null)
+caso('fase 4 da REIN: só o sufixo `php artisan test --testsuite=Contrato` com o docker declarado é aceito', 'php artisan test --testsuite=Contrato', [DOCKER], true)
+roda('...e roda DENTRO do embrulho: o docker declarado mais o sufixo da fase', 'php artisan test --testsuite=Contrato', [DOCKER], PASTA, `${DOCKER} --testsuite=Contrato`)
+roda('...o sufixo sem argumentos também roda dentro do embrulho', 'php artisan test', [DOCKER], undefined, DOCKER)
+roda('...o sufixo nunca roda fora do embrulho quando há um declarado que o embrulha (nem com --filter e caminho)', 'php artisan test --filter=X tests/Feature/A.php', [DOCKER], PASTA, `${DOCKER} --filter=X tests/Feature/A.php`)
+roda('sem embrulho declarado, o corredor comum roda como sempre (com $(pwd) na forma "$PWD")', 'php artisan test --testsuite=Contrato', [], PASTA, 'php artisan test --testsuite=Contrato')
+roda('sufixo com cauda de shell continua barrado', 'php artisan test && rm -rf x', [DOCKER], PASTA, null)
+roda('outro comando do mesmo programa não é o sufixo (php artisan migrate)', 'php artisan migrate', [DOCKER], PASTA, null)
+roda('o embrulho com outra imagem não casa o declarado nem é corredor', DOCKER.replace('ctrle7-php85-test:latest', 'outra:latest'), [DOCKER], PASTA, null)
+roda('embrulho de ssh: `ssh homolog npm test` declarado aceita `npm test -- --run x` dentro dele', 'npm test -- --run x', ['ssh homolog npm test'], undefined, 'ssh homolog npm test -- --run x')
+roda('declarado sem corredor no fim (script próprio) não é embrulho: o sufixo não vale', 'suite-propria.sh --x', ['./scripts/suite-propria.sh'], undefined, null)
+roda('declarado igual ao corredor (sem embrulho): igualdade e argumentos como antes', 'npm test -- --watch=false', ['npm test'], undefined, 'npm test -- --watch=false')
+roda('--prefix: o que roda é o comando da fase (o prefixo escolhe a pasta)', 'npm run typecheck --prefix /home/jean/projetos/x/web', [], undefined, 'npm run typecheck --prefix /home/jean/projetos/x/web')
+
 // 2026-10-25: os comandos de VERIFICAÇÃO declarados (typecheck, lint, contagem de exceções, conferência de telas) entram na
 // lista do revisor do review final e passam pela MESMA regra do teste — nenhuma regra nova no envelope.
 console.log('\ncomandosDeVerificacao: o revisor roda o declarado, com a mesma regra do teste')
@@ -178,6 +214,9 @@ linha('comando repetido conta uma vez só', linhaDoComandoDaMaquina([DOCKER, ` $
 linha('vários comandos, a fase cita um: só o citado', linhaDoComandoDaMaquina([DOCKER, OUTRO], `roda \`${OUTRO}\``), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${OUTRO}\``)
 linha('vários comandos, a fase cita o declarado com argumentos: o declarado', linhaDoComandoDaMaquina([DOCKER, OUTRO], `roda \`${DOCKER} --compact\``), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
 linha('vários comandos, a fase não cita nenhum: a lista toda', linhaDoComandoDaMaquina([DOCKER, OUTRO], 'nada entre crases'), (v) => v.startsWith('Comandos de teste desta máquina (use exatamente um destes;') && v.includes(DOCKER) && v.includes(OUTRO))
+// Item 4: a linha do brief também reconhece a variante com "$PWD" (com a pasta) e o sufixo do embrulho — e manda o DECLARADO.
+linha('item 4: a fase cita o declarado com "$PWD" e --filter: com a pasta, a linha manda o declarado', linhaDoComandoDaMaquina([DOCKER, OUTRO], `roda \`${DOCKER_PWD} --filter=VersaoTest\``, PASTA), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
+linha('item 4: a fase cita só o sufixo `php artisan test --testsuite=Contrato`: a linha manda o embrulho declarado', linhaDoComandoDaMaquina([DOCKER, OUTRO], 'roda `php artisan test --testsuite=Contrato`'), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
 
 rmSync(DIST_TESTE, { recursive: true, force: true })
 console.log(falhas === 0 ? '\nTudo certo.\n' : `\n${falhas} falha(s).\n`)

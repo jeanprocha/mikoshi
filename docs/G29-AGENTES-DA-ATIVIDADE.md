@@ -366,7 +366,7 @@ Metas depois da onda 1: condução abaixo de 25% do total; menos de um cartão p
 Todas respondidas em 2026-10-27. Com isso o desenho está fechado; o próximo passo é o plano da onda 1 (techlead, laço de fase na ponte, triagem, contratos partidos), como atividade própria.
 
 1. **Arquiteta em três sessões** (plano, triagem, fechamento), com estado em arquivo, ou uma sessão retomada? Recomendo três: é o que já acontece a cada resposta dele, e é o que o feedback da v2 pede.
-   **Decidido: três sessões, estado em arquivo.**
+   **Decidido: três sessões, estado em arquivo.** _(Revista em 28/10 pelo item 8: uma sessão retomada nos três momentos, com guarda de contexto — o techlead nasce por fork dela. Ver `PENDENCIAS-V2.md`.)_
 2. **Techlead em Sonnet com o laço em código**, ou em Opus? Recomendo Sonnet: o julgamento difícil fica na Arquiteta pela triagem.
    **Decidido: Sonnet.**
 3. **Porte pequeno dispensa a PO** (a Arquiteta faz SPEC e plano num ok só, como hoje)? Recomendo sim.

@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 01:59
+Uma sessão sua atravessa plano, triagem e fechamento (retomada; o techlead nasce de um fork dela). O prompt do plano já traz SPEC, perguntas da PO, discovery e índice da .IA; teto de 6 observações. Um review final por atividade: a correção se confere com `conferir_correcao`. Fase de tela exige rota (e login) no `comoProvar`; `julgar_fase` exige `diff_lido`; `executar_fases` roda repositórios distintos juntos. Triagem, techlead e QA em Haiku.
+
 ## 2026-10-28 00:30
 Cada fase leva `padroes` (convenções do projeto, com a fonte) e, com `provaPor` tela/api, `comoProvar`; o harness roda `comandosDeVerificacao` antes e depois da fase e `julgar_fase` cobra `padroes_conferidos`. O techlead abre fase de correção própria (origem techlead, 3 por atividade); cada dev é sessão nova. Documentação é da arquiteta: `documentar`, sem fase. Duas rodadas de review, no máximo. PO e QA ganham `ver_tela`; a QA, `dados_de_teste`.
 

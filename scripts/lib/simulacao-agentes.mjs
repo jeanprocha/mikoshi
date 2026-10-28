@@ -20,8 +20,9 @@
  *  - techlead: verificação do projeto que falha por causa da fase (`julgar_fase passou:true` recusado → reexecução com complemento),
  *    correção própria recusada por arquivo novo (limite b) → UMA triagem, e correção própria aceita (`origem: techlead`);
  *  - QA: `chamar_api` (o `ver_tela` e o `testar_na_tela` precisam do Playwright, que não existe aqui);
- *  - fechamento: review com `[corrige]` de código e de README → `documentar` + `acrescentar_fase origem review`; 2º review; fase de
- *    review recusada; 3º review "o anterior vale" e, com código mexido (o roteiro grava a reabertura no atividade.json), recusado;
+ *  - fechamento: review com `[corrige]` de código e de README → `documentar` + `acrescentar_fase origem review`; a correção conferida
+ *    pela Arquiteta (`conferir_correcao`, item 13 da PENDENCIAS-V2: um review final por atividade); 2º review recusado; fase de
+ *    review recusada; outro review "o anterior vale" (aceito, sem revisor) e a conferência repetida recusada;
  *    `registrar_pendencias`, `consolidar` e `concluir_atividade` com `achados_resolvidos` por `arquivo:linha`.
  *
  * Os números de fase do roteiro são os do dev falso (1 função, 2 rota, 3 tela, 4 camada de dados, 5 correção do techlead, 6 correção
@@ -393,7 +394,8 @@ async function* roteiroPlano(sim, perna) {
           atende: ['C1'],
           padroes: [PADRAO_COMENTARIO, PADRAO_TESTE, PADRAO_HOJE],
           comoProvar:
-            'abrir a página inicial: as vencidas ("Pagar o aluguel", "Renovar o certificado") marcadas e agrupadas na posição escolhida'
+            // PENDENCIAS-V2 item 5: a fase de tela diz a ROTA (a QA não procura a tela).
+            'abrir a rota / (página inicial): as vencidas ("Pagar o aluguel", "Renovar o certificado") marcadas e agrupadas na posição escolhida'
         }
       ],
       qa: { exigida: true },
@@ -449,6 +451,7 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero: 1,
         passou: true,
+        diff_lido: true,
         padroes_conferidos: true,
         veredito: 'node testes/fase-1.mjs saiu 0; diff bate com os padrões'
       },
@@ -478,6 +481,7 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero: 1,
         passou: true,
+        diff_lido: true,
         padroes_conferidos: true,
         veredito:
           'node testes/fase-1.mjs saiu 0; estilo e tipos verdes; o diff segue os três padrões do CLAUDE.md'
@@ -561,6 +565,7 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero: 4,
         passou: true,
+        diff_lido: true,
         padroes_conferidos: true,
         veredito: 'node testes/fase-4.mjs saiu 0; src/dados.js lê as quatro tarefas e abre com o comentário'
       },
@@ -577,6 +582,7 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero: 2,
         passou: true,
+        diff_lido: true,
         padroes_conferidos: true,
         veredito: 'node testes/fase-2.mjs saiu 0; a rota lê src/dados.js, criado pela fase 4 (triagem t-1)'
       },
@@ -588,6 +594,7 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero: 3,
         passou: true,
+        diff_lido: true,
         padroes_conferidos: true,
         veredito:
           'node testes/fase-3.mjs saiu 0; src/tela.js marca as vencidas. Furo: o teste só confere a vencida, não a em dia'
@@ -624,6 +631,7 @@ async function* roteiroTechlead(sim, perna) {
         {
           numero: ajuste,
           passou: true,
+          diff_lido: true,
           padroes_conferidos: true,
           veredito: `node testes/fase-3.mjs saiu 0; o caso da tarefa em dia entrou e o teste termina com "ok: …"`
         },
@@ -653,6 +661,7 @@ async function* roteiroTechlead(sim, perna) {
         {
           numero,
           passou: true,
+          diff_lido: true,
           padroes_conferidos: true,
           veredito: `node testes/fase-${numero}.mjs saiu 0; a ordenação das vencidas foi gravada em src/ordenacao.json`
         },
@@ -673,6 +682,7 @@ async function* roteiroTechlead(sim, perna) {
       {
         numero,
         passou: true,
+        diff_lido: true,
         padroes_conferidos: true,
         veredito: `node testes/fase-${numero}.mjs saiu 0; src/vencidas.js termina com a linha de fim padrão`
       },
@@ -876,24 +886,34 @@ async function* roteiroFechamento(sim, perna) {
     )
     return
   }
-  // Segundo review final, sobre a correção de código (o README já foi escrito por documentar). O revisor ainda não vê a página aberta:
-  // o que ele aponta é respondido com a prova da QA (achados_resolvidos, tipo evidencia), não com mais uma rodada.
-  writeFileSync(
-    veredito,
-    '- [corrige] src/tela.js:4 não consegui conferir só pelo diff que a página agrupa as vencidas na posição que o Jean escolheu. Risco: a lista sai na ordem errada sem ninguém notar; dano pequeno; sem janela.\n' +
-      'Como olhei: git diff da branch contra a base; src/vencidas.js termina com a linha de fim padrão e o README descreve o recurso. Não abri a página.\n',
-    'utf8'
-  )
+  // PENDENCIAS-V2 item 13 (28/10): UM review final por atividade. A correção de código (fase origem review) não vai a um 2º revisor:
+  // a própria Arquiteta a confere com conferir_correcao (lê o diff da fase e a verificação mecânica, dá baixa nos achados).
+  const correcao = lerAtividade(sim).fases.find((f) => f.origem === 'review')?.numero
   yield* c(
     'revisar_mudanca',
     {
       foco: 'as tarefas vencidas na tela e na API, com a correção do review',
-      caminhos: ['src/vencidas.js', 'testes/fase-7.mjs', 'README.md'],
+      caminhos: ['src/vencidas.js', `testes/fase-${correcao}.mjs`, 'README.md'],
       tipo: 'final'
     },
-    'Segundo review final, agora sobre a correção de código: o mesmo escopo, o diff novo.'
+    'Peço um segundo review final sobre a correção, por reflexo: a regra diz que a correção é conferida por mim.',
+    { recusaEsperada: 'um review final por atividade; a correção se confere com conferir_correcao' }
   )
-  // Uma rodada de correção por review: depois do 2º final não se abre fase de review (o resto é pendência)…
+  yield* c(
+    'conferir_correcao',
+    { fases: [correcao] },
+    'Leio o diff da fase de correção e a verificação mecânica dela antes de dizer o que conferi.'
+  )
+  yield* c(
+    'conferir_correcao',
+    {
+      fases: [correcao],
+      conferido: `a fase ${correcao} terminou src/vencidas.js com a linha de fim e criou o teste que confere isso; nada além dos dois arquivos; a verificação do projeto não trouxe falha nova`,
+      achados_resolvidos: ['src/vencidas.js:6']
+    },
+    'Conferi: o diff faz só o que o achado pedia. Dou baixa no [corrige] de src/vencidas.js e gravo a conferência no REVIEW.md.'
+  )
+  // Uma rodada de correção por review: conferida a correção, não se abre outra fase de review (o resto é pendência)…
   yield* c(
     'acrescentar_fase',
     {
@@ -908,13 +928,13 @@ async function* roteiroFechamento(sim, perna) {
           padroes: [PADRAO_COMENTARIO]
         }
       ],
-      motivo: 'o 2º review apontou a ordem na tela (C1)',
+      motivo: 'a conferência da correção me lembrou da ordem na tela (C1)',
       origem: 'review'
     },
-    'Tento abrir mais uma fase de correção pelo 2º review, por reflexo.',
+    'Tento abrir mais uma fase de correção depois da conferência, por reflexo.',
     { recusaEsperada: 'uma rodada de correção por review; o resto é pendência' }
   )
-  // …e nem um 3º review final. Sem código novo depois do 2º, o anterior vale (aceito, sem revisor).
+  // …nem um review final novo: sem código novo depois da conferência, o anterior vale (aceito, sem revisor).
   yield* c(
     'revisar_mudanca',
     {
@@ -922,25 +942,14 @@ async function* roteiroFechamento(sim, perna) {
       caminhos: ['src/tela.js'],
       tipo: 'final'
     },
-    'Peço um terceiro review por reflexo; como nada de código mudou depois do segundo, o anterior vale.'
+    'Peço outro review por reflexo; como a correção já foi conferida, o anterior vale.'
   )
-  // Nenhuma ferramenta da Arquiteta muda código depois do 2º final (é a regra); o roteiro grava a reabertura de uma fase no
-  // atividade.json, como o teste de ferramentas faz, para provar a recusa do 3º review com código mudado.
-  gravarAtividade(sim, (a) => {
-    const fase = [...a.fases].reverse().find((f) => f.origem === 'review') ?? a.fases.at(-1)
-    const em = new Date(Date.now() + 60_000).toISOString()
-    fase.reaberturas = [...(fase.reaberturas ?? []), { em, motivo: 'simulação: código mexido depois do 2º review final' }]
-    a.reviewFinalInvalidado = { em, fase: fase.numero, motivo: 'simulação: fase reaberta depois do 2º final' }
-  })
+  // …e a conferência não se repete.
   yield* c(
-    'revisar_mudanca',
-    {
-      foco: 'as tarefas vencidas na tela e na API, depois de mexer no código de novo',
-      caminhos: ['src/vencidas.js'],
-      tipo: 'final'
-    },
-    'Terceiro review final com código mudado depois do segundo: a regra diz que não existe.',
-    { recusaEsperada: 'duas rodadas de review já rodaram: não há terceiro final' }
+    'conferir_correcao',
+    { fases: [correcao], conferido: 'conferindo de novo a mesma fase, por reflexo', achados_resolvidos: [] },
+    'Tento conferir a mesma correção outra vez.',
+    { recusaEsperada: 'a correção já foi conferida: uma rodada por review' }
   )
   const nit = achadosDaFila(sim).find((a) => a.nivel === 'nit' && a.origem === 'techlead')?.id
   yield* c(
@@ -978,11 +987,11 @@ async function* roteiroFechamento(sim, perna) {
     'concluir_atividade',
     {
       resultado:
-        'A listagem do laboratório marca e agrupa as tarefas vencidas na posição que o Jean escolheu, e a consulta de vencidas da API devolve só elas, da mais antiga à mais nova. Foram sete fases: a função, a rota, a tela, a camada de dados (pedida pela triagem), o caso de teste da tarefa em dia (correção do techlead), a ordenação (correção da QA) e a linha de fim (correção do review). A QA reprovou a primeira rodada por causa do agrupamento e aprovou a segunda; o README foi escrito por documentar.',
+        'A listagem do laboratório marca e agrupa as tarefas vencidas na posição que o Jean escolheu, e a consulta de vencidas da API devolve só elas, da mais antiga à mais nova. Foram sete fases: a função, a rota, a tela, a camada de dados (pedida pela triagem), o caso de teste da tarefa em dia (correção do techlead), a ordenação (correção da QA) e a linha de fim (correção do review, conferida por mim). A QA reprovou a primeira rodada por causa do agrupamento e aprovou a segunda; o README foi escrito por documentar.',
       consolidacao:
         'consolidar commitou na branch da atividade os arquivos de src/, testes/ e o README.md das sete fases e da documentação.',
       nao_confirmado:
-        'A tela é a simulada pela API (sem navegador): o agrupamento foi conferido no HTML, não numa janela. O formato da data virou pendência. Depois do 2º review o roteiro mexeu no código de uma fase só para provar a recusa do 3º review (simulação).',
+        'A tela é a simulada pela API (sem navegador): o agrupamento foi conferido no HTML, não numa janela. O formato da data virou pendência. A correção do review foi conferida por mim no diff (conferir_correcao), sem um segundo revisor.',
       roteiro_teste:
         'Abra http://127.0.0.1:' +
         sim.portaApi +
@@ -991,14 +1000,8 @@ async function* roteiroFechamento(sim, perna) {
         ' da lista; depois abra /api/tarefas?vencidas=1 e veja só essas duas, a mais antiga primeiro.',
       documentacao:
         'README.md atualizado por documentar d-1 (seção "Tarefas vencidas", pedida pelo review final); nada na base da verdade além disso, porque a atividade não muda regra de negócio nem arquitetura.',
-      // O que o 2º review deixou em aberto é respondido com a prova da QA (C1 provado na rodada 2), apontada por arquivo:linha.
-      achados_resolvidos: [
-        {
-          achado: 'src/tela.js:4',
-          tipo: 'evidencia',
-          como: 'provas/qa/c1/resultado.json: a QA abriu a página na rodada 2 e viu data-ordem igual ao escolhido pelo Jean'
-        }
-      ],
+      // Nenhum achado do review final ficou em aberto: o do README recebeu baixa automática em documentar (d-1, o diff tocou o
+      // arquivo) e o de src/vencidas.js:6 recebeu baixa em conferir_correcao.
       fraseParaOJean: FRASE(
         'As tarefas vencidas agora aparecem marcadas e agrupadas, na tela e na API. Posso concluir a atividade?'
       )

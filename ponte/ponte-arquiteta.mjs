@@ -121,8 +121,13 @@ const POLL_DE_RESERVA_MS = 5000
  * ajuste é AQUI, com a medição ao lado — mesmo padrão do comentário de
  * `JANELA_AUTOCOMPACT` em `agent.ts`, que este comentário imitou de
  * propósito em vez de inventar um formato novo.
+ *
+ * 28/10 (item 8 de docs/PENDENCIAS-V2.md): subiu de 60 mil para 120 mil. Os 60 mil foram escritos quando a Arquiteta carregava um
+ * contrato de 70 mil caracteres e observava sem teto; hoje o contrato é partido por momento (8 mil) e `observar_projeto` tem teto
+ * por perna (6 no plano, 2 na triagem e no fechamento). Com 60 mil a sessão do plano compactava quase sempre, e a retomada nos três
+ * momentos (que é o ganho do item 8) nunca valeria. 120 mil deixa 80 mil de folga até os 200 mil do modelo.
  */
-const JANELA_AUTOCOMPACT_ARQUITETA = 60_000
+const JANELA_AUTOCOMPACT_ARQUITETA = 120_000
 
 /**
  * O `subtype` de um `result` que não foi `success` chega do SDK em inglês (`error_max_turns`...), e o texto
@@ -538,9 +543,12 @@ const LIMITE_RESUMO_RESULTADO = 300
 export function resultadoDeFerramenta(nomeCurto, textoResultado, isError) {
   const texto = String(textoResultado ?? '').trim()
   const ok = isError === true ? false : !/^(recusado|erro|n[aã]o consegui|n[aã]o d[aá])/i.test(texto)
+  // PENDENCIAS-V2 item 7 (a) (REIN 27/10: a 1ª `perguntar_ao_jean` da PO foi RECUSADA e o `ferramenta-resultado` saiu sem `resumo`,
+  // então a tela não mostrou por quê): a RECUSA de qualquer ferramenta leva `resumo` — ela é texto da plataforma, não a resposta do
+  // Jean. Só o retorno ok de `perguntar_ao_jean` continua sem resumo (esse sim é a resposta dele).
   return {
     ok,
-    ...(nomeCurto === 'perguntar_ao_jean' ? {} : { resumo: texto.slice(0, LIMITE_RESUMO_RESULTADO) })
+    ...(nomeCurto === 'perguntar_ao_jean' && ok ? {} : { resumo: texto.slice(0, LIMITE_RESUMO_RESULTADO) })
   }
 }
 
@@ -915,6 +923,156 @@ export function mesmaPerna(a, b) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Item 8 (PENDENCIAS-V2, 28/10, pedido do Jean): a Arquiteta é UMA sessão, retomada nos três momentos (plano, triagem,
+// fechamento), e o techlead nasce por FORK dela. Revê a decisão 1 do G29 ("três sessões").
+//
+// Por quê: cada momento nascia fresco e relia o projeto — na REIN de 27/10, 13 `observar_projeto` no plano e 2 em cada fechamento,
+// e a Arquiteta "nasceu fresca" três vezes. A mesma sessão já leu o código; o `resume` aceita system prompt e modelo novos, então o
+// contrato do momento troca a cada retomada. O techlead herda por `forkSession` (cópia: a conversa dela não muda) o que a
+// Arquiteta leu do projeto. A PO NÃO entra (ela lê docs e tela; o que sabe vai por spec.json e discovery) e dev, QA e revisor
+// seguem frescos (independência). O que ameaça a ideia é o contexto: sessão que passou da janela ou foi compactada nasce de novo.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Passou disto (tokens do contexto da última chamada da sessão), a perna seguinte NÃO retoma: nasce fresca com o prompt inline.
+ * Mede-se entrada + cache escrito + cache lido da última `uso`: só o cache lido subconta quando o cache expirou na espera pelo Jean.
+ */
+export const TETO_DE_CONTEXTO_DA_ARQUITETA = 400_000
+/** O Haiku (triagem, techlead, QA) tem janela de 200 mil: retomar nele uma sessão de 300 mil estouraria na primeira chamada. */
+export const TETO_DE_CONTEXTO_DO_HAIKU = 150_000
+
+/** O teto de contexto para retomar/forkar uma sessão NESTE modelo. */
+export function tetoDeContexto(modelo) {
+  return /haiku/i.test(String(modelo ?? '')) ? Math.min(TETO_DE_CONTEXTO_DA_ARQUITETA, TETO_DE_CONTEXTO_DO_HAIKU) : TETO_DE_CONTEXTO_DA_ARQUITETA
+}
+
+/** Os atores de `uso` que são processos filhos (fase, revisor, observador): o contexto deles não é o da sessão da perna. */
+const ATORES_DE_PROCESSO_FILHO = ['executor', 'revisor', 'observador']
+
+/**
+ * Quanto contexto cada sessão da ponte carrega e se foi compactada, pelo fluxo de eventos. O `sessao` abre a atribuição; o último
+ * `uso` do ator da perna dá os tokens; um `contexto-podado` marca a sessão. Pura: alimenta-se evento a evento (`ver`) e lê-se por id.
+ */
+export function criarRastreadorDeContexto() {
+  let sessaoAtual = null
+  const porSessao = new Map()
+  const doId = (id) => {
+    let c = porSessao.get(id)
+    if (!c) porSessao.set(id, (c = { tokens: null, cacheLeitura: null, podado: false }))
+    return c
+  }
+  return {
+    ver(e) {
+      if (!e) return
+      // O `sessao` de um processo filho (a fase do dev, o revisor) é o eco da sessão DELE: não troca a atribuição da perna.
+      if (e.event === 'sessao' && typeof e.sessionId === 'string') {
+        if (!ATORES_DE_PROCESSO_FILHO.includes(e.ator)) sessaoAtual = e.sessionId
+        return
+      }
+      if (!sessaoAtual) return
+      if (e.event === 'uso' && !ATORES_DE_PROCESSO_FILHO.includes(e.ator) && Number.isFinite(e.cacheLeitura)) {
+        const c = doId(sessaoAtual)
+        c.cacheLeitura = e.cacheLeitura
+        c.tokens = e.cacheLeitura + (Number(e.cacheEscrita) || 0) + (Number(e.entrada) || 0)
+      } else if (e.event === 'contexto-podado' && e.raboPreservado !== true) {
+        // Item 8 (28/10): a compactação do SDK preserva o rabo (`raboPreservado`), e uma sessão assim continua retomável; só a que
+        // resumiu TUDO perde o fio e desqualifica a retomada. Sem o campo (evento antigo), vale o lado conservador: podado.
+        doId(sessaoAtual).podado = true
+      } else if (e.event === 'contexto-podado-resumiu-tudo') doId(sessaoAtual).podado = true
+    },
+    de: (id) => ({ ...(porSessao.get(id) ?? { tokens: null, cacheLeitura: null, podado: false }) }),
+    limpar() {
+      sessaoAtual = null
+      porSessao.clear()
+    }
+  }
+}
+
+/** O contexto de uma sessão lido de um jsonl da ponte (processo anterior, relançado pelo vigia/web). */
+export function contextoDaSessaoNoJsonl(eventos, sessionId) {
+  const r = criarRastreadorDeContexto()
+  for (const e of Array.isArray(eventos) ? eventos : []) r.ver(e)
+  return r.de(sessionId)
+}
+
+/**
+ * Como a perna `perna` abre a sessão. Pura. Devolve `{ sessao, resume?, mesmaPerna?, descarte?, lancadorDescartado? }`:
+ *  - `retomada` + `mesmaPerna`: o processo foi relançado e `lancador` é a sessão que este papel gravou — continua a conversa (a regra de antes);
+ *  - `retomada` (sem `mesmaPerna`): a MESMA sessão num momento/volta novo. Arquiteta: `sessoes.arquiteta`, nos três momentos. Techlead:
+ *    `sessoes.techlead`, só quando `volta` (a perna anterior era de outro papel dentro deste processo: triagem, QA, review);
+ *  - `fork`: o techlead que ainda não tem sessão própria nasce de uma cópia da `sessoes.arquiteta` (só a primeira perna dele);
+ *  - `nova`: sem sessão a aproveitar, ou `descarte` (contexto passou do teto/foi compactado: `sessao-nova` motivo `contexto-grande`).
+ * `contextoDe(id)` lê `{ tokens, podado }`; `modelo` é o da perna (o teto do Haiku é menor); `descartadas` é o Map id → descarte dos ids
+ * que não se retomam mais (a mesma perna seguinte também nasce nova, e o evento diz por quê).
+ * `lancador` é o `sessionId` com que o processo foi lançado (só no arranque): vale como "mesma perna" se for o do papel.
+ */
+export function decidirSessaoDaPerna({ perna, lancador = null, volta = false, contextoDe = () => ({ tokens: null, podado: false }), modelo = null, descartadas = new Map() }) {
+  const s = perna?.atividade?.sessoes ?? {}
+  const dono = s[perna?.papel] ?? null
+  if (lancador && dono && lancador === dono) return { sessao: 'retomada', resume: dono, mesmaPerna: true }
+  const nova = (descarte) => ({ sessao: 'nova', ...(descarte ? { descarte } : {}), ...(lancador ? { lancadorDescartado: lancador } : {}) })
+  // Passou do teto ou foi compactada? `null` = pode aproveitar.
+  const problemaDeContexto = (id) => {
+    const c = contextoDe(id) ?? {}
+    const teto = tetoDeContexto(modelo)
+    if (c.podado) return { sessionId: id, motivo: 'contexto-grande', razao: 'podado', tokens: c.tokens ?? null, teto }
+    if (Number.isFinite(c.tokens) && c.tokens > teto) return { sessionId: id, motivo: 'contexto-grande', razao: 'tokens', tokens: c.tokens, teto }
+    return null
+  }
+  // Aproveita a sessão `id` (retomando-a ou forkando-a) se ela serve; senão a perna nasce nova, e o `descarte` diz por quê.
+  const aproveitar = (id, comoSessao) => {
+    if (descartadas.has(id)) return nova(descartadas.get(id))
+    const problema = problemaDeContexto(id)
+    return problema ? nova(problema) : { sessao: comoSessao, resume: id, mesmaPerna: false }
+  }
+  if (perna?.papel === 'arquiteta') return s.arquiteta ? aproveitar(s.arquiteta, 'retomada') : nova()
+  if (perna?.papel === 'techlead') {
+    if (volta && s.techlead) return aproveitar(s.techlead, 'retomada')
+    if (!s.techlead && s.arquiteta) return aproveitar(s.arquiteta, 'fork')
+  }
+  return nova()
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Item 19 (PENDENCIAS-V2, 28/10): os prompts de cada perna ficam na pasta da atividade, para o Jean (e quem mede) ler o que o
+// agente de fato recebeu — `prompts/NN-<papel>[-<momento>].md`. Antes só o contrato, no repositório, e o prompt de abertura, que
+// a ponte monta, não ficavam em lugar nenhum.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Grava `prompts/NN-<papel>[-<momento>].md` em `pasta` (NN = o próximo número livre, dois dígitos). Escrita atômica (arquivo
+ * temporário + rename). Devolve o caminho. `dados`: `{ papel, momento?, modelo, sessao, sessionId, de?, systemPrompt, prompt }`.
+ */
+export function gravarPromptDaPerna(pasta, dados, agora = new Date()) {
+  const dir = join(pasta, 'prompts')
+  mkdirSync(dir, { recursive: true })
+  let maior = 0
+  for (const nome of readdirSync(dir)) {
+    const m = /^(\d+)-/.exec(nome)
+    if (m) maior = Math.max(maior, Number(m[1]))
+  }
+  const nn = String(maior + 1).padStart(2, '0')
+  const nome = `${nn}-${dados.papel}${dados.momento ? `-${dados.momento}` : ''}.md`
+  const cabecalho = [
+    `# Perna ${nn} — ${dados.papel}${dados.momento ? ` / ${dados.momento}` : ''}`,
+    '',
+    `- hora: ${agora.toISOString()}`,
+    `- papel: ${dados.papel}`,
+    ...(dados.momento ? [`- momento: ${dados.momento}`] : []),
+    `- modelo: ${dados.modelo ?? '(o padrão do SDK)'}`,
+    `- sessao: ${dados.sessao}`,
+    `- id da sessão: ${dados.sessionId ?? '(não informado)'}`,
+    ...(dados.de ? [`- ${dados.sessao === 'fork' ? 'fork de' : 'retomada de'}: ${dados.de}`] : [])
+  ].join('\n')
+  const texto = `${cabecalho}\n\n## System prompt\n\n${String(dados.systemPrompt ?? '')}\n\n## Prompt de abertura\n\n${String(dados.prompt ?? '')}\n`
+  const destino = join(dir, nome)
+  const temporario = join(dir, `.${nome}.tmp`)
+  writeFileSync(temporario, texto, 'utf8')
+  renameSync(temporario, destino)
+  return destino
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // G.29 melhorias por agente, itens 9 e 10 (docs/G29-MELHORIAS-POR-AGENTE.md §2.4 e §7): o prompt de abertura da triagem e do
 // fechamento da Arquiteta traz o CONTEÚDO inline, lido do disco pela ponte, e `observar_projeto` tem teto nessas duas pernas.
 //
@@ -927,24 +1085,50 @@ export function mesmaPerna(a, b) {
 
 /** Quantas chamadas de `observar_projeto` a Arquiteta faz numa perna de triagem ou de fechamento; a 3ª é recusada. */
 export const TETO_OBSERVACOES_POR_PERNA = 2
-/** O tamanho máximo do prompt de abertura da triagem/fechamento, com tudo dentro (inclusive o aviso do que foi cortado). */
+/**
+ * Item 3 (PENDENCIAS-V2, 28/10): o mesmo teto no momento do PLANO, mas maior. Na segunda atividade real (REIN, 27/10, "versão no
+ * Sobre") a Arquiteta fez 13 `observar_projeto` só no plano (15 min de Opus) com a SPEC e as perguntas da PO já na pasta. O prompt
+ * de abertura do plano agora traz o material (SPEC, perguntas da PO, discovery dela, índice da `.IA`); 6 deixa o plano explorar o
+ * que falta sem reler o que já veio. Só com PO: sem PO o discovery é todo da Arquiteta e não há o que o prompt tenha trazido.
+ */
+export const TETO_OBSERVACOES_NO_PLANO = 6
+/** O tamanho máximo do prompt de abertura (plano, triagem, fechamento), com tudo dentro (inclusive o aviso do que foi cortado). */
 export const TETO_PROMPT_DE_ABERTURA = 12000
-/** As pernas com teto: a Arquiteta do PLANO precisa explorar o projeto (e a perna legada e as de outros papéis não mudam). */
-const MOMENTOS_COM_TETO_DE_OBSERVACAO = ['triagem', 'fechamento']
 export const FERRAMENTA_OBSERVAR = 'mcp__arquiteta__observar_projeto'
 /** A recusa da 3ª observação: aponta para o que o prompt de abertura já trouxe e diz o que fazer se faltou algo. */
 export const MENSAGEM_TETO_DE_OBSERVACOES =
   `teto de ${TETO_OBSERVACOES_POR_PERNA} observações nesta perna: o prompt de abertura já trouxe a triagem/o review, os achados, as fases e os critérios. ` +
   'Decida com isso (`responder_triagem` / siga o fechamento) e, se faltou algo que só uma leitura resolve, diga o quê no texto da decisão — vira melhoria do prompt.'
+/** A recusa da 7ª observação no plano (item 3): o que o prompt trouxe e como gastar o que falta. */
+export const MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO =
+  `teto de ${TETO_OBSERVACOES_NO_PLANO} observações nesta perna: o prompt de abertura já trouxe a SPEC, as perguntas da PO, o discovery dela e o índice da \`.IA\`. ` +
+  'Decida com isso; o que faltar, numa observação que junte vários comandos.'
 
-/** A perna tem teto de observações? Só a Arquiteta na triagem e no fechamento; plano, outros papéis e a perna legada ficam sem. */
+/**
+ * O teto de `observar_projeto` da perna, ou `null` se ela não tem: a Arquiteta na triagem e no fechamento (2) e no plano com PO (6).
+ * Plano sem PO, outros papéis e a perna legada ficam sem.
+ */
+export function tetoDeObservacoes(perna) {
+  if (!perna || perna.legado || perna.papel !== 'arquiteta') return null
+  if (perna.momento === 'triagem' || perna.momento === 'fechamento') return TETO_OBSERVACOES_POR_PERNA
+  if (perna.momento === 'plano' && perna.atividade?.comPo === true) return TETO_OBSERVACOES_NO_PLANO
+  return null
+}
+
+/** A perna tem teto de observações? */
 export function pernaTemTetoDeObservacao(perna) {
-  return !!perna && !perna.legado && perna.papel === 'arquiteta' && MOMENTOS_COM_TETO_DE_OBSERVACAO.includes(perna.momento)
+  return tetoDeObservacoes(perna) !== null
+}
+
+/** A mensagem de recusa da perna (a do plano é outra: o que o prompt trouxe lá não é o que a triagem recebe). */
+export function mensagemDoTeto(perna) {
+  return perna?.momento === 'plano' ? MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO : MENSAGEM_TETO_DE_OBSERVACOES
 }
 
 /** Pura: a `n`-ésima chamada de `observar_projeto` desta perna (1 = a primeira) passa? */
 export function observacaoPassa(perna, n) {
-  return !pernaTemTetoDeObservacao(perna) || n <= TETO_OBSERVACOES_POR_PERNA
+  const teto = tetoDeObservacoes(perna)
+  return teto === null || n <= teto
 }
 
 /**
@@ -1116,7 +1300,7 @@ function criteriosDaPasta(pasta, atividade) {
  * que não cabe é cortada com "…" ou, se nem um pedaço útil sobra, fica de fora — e um aviso no fim diz o que foi cortado, para a
  * Arquiteta saber que o que lê está incompleto. O total nunca passa de `teto`.
  */
-export function comporComTeto({ abertura, secoes, fecho, teto = TETO_PROMPT_DE_ABERTURA }) {
+export function comporComTeto({ abertura, secoes, fecho, teto = TETO_PROMPT_DE_ABERTURA, observacoes = TETO_OBSERVACOES_POR_PERNA }) {
   const RESERVA_DO_AVISO = 520
   const espaco = teto - abertura.length - fecho.length - 2 - RESERVA_DO_AVISO
   const partes = [abertura]
@@ -1145,7 +1329,7 @@ export function comporComTeto({ abertura, secoes, fecho, teto = TETO_PROMPT_DE_A
     partes.push(
       `\n\n${cortarTexto(
         `(Aviso: o prompt de abertura tem teto de ${TETO_PROMPT_DE_ABERTURA} caracteres e o que aparece acima está incompleto — ${o.join(' | ')}. ` +
-          `Se a decisão depende do que ficou de fora, é para isso que servem as ${TETO_OBSERVACOES_POR_PERNA} observações.)`,
+          `Se a decisão depende do que ficou de fora, é para isso que servem as ${observacoes} observações.)`,
         RESERVA_DO_AVISO - 2
       )}`
     )
@@ -1156,6 +1340,7 @@ export function comporComTeto({ abertura, secoes, fecho, teto = TETO_PROMPT_DE_A
 
 /** A frase final dos dois prompts: manda decidir com o que está escrito e avisa do teto. */
 const FRASE_DO_TETO = `Decida com o que está acima; \`observar_projeto\` nesta perna tem teto de ${TETO_OBSERVACOES_POR_PERNA} chamadas.`
+const FRASE_DO_TETO_NO_PLANO = `Decida com o que está acima; \`observar_projeto\` nesta perna tem teto de ${TETO_OBSERVACOES_NO_PLANO} chamadas — o que faltar, numa observação que junte vários comandos.`
 
 /** A seção das fases em jogo da triagem: a da triagem e as que não fecharam, com instrução, resumo do dev e o que mexeram. */
 function secaoDasFasesDaTriagem(pasta, fases, triagem) {
@@ -1174,8 +1359,15 @@ function secaoDasFasesDaTriagem(pasta, fases, triagem) {
   return listarComLimite(itens, 4500, 'fases')
 }
 
-/** O prompt de abertura da Arquiteta na TRIAGEM, com o material inline (item 9). */
-function aberturaInlineDaTriagem(pasta) {
+/**
+ * O prompt de abertura da Arquiteta na TRIAGEM, com o material inline (item 9).
+ *
+ * `retomada` (item 8): a Arquiteta volta pela MESMA sessão do plano, que já leu o código e conhece os critérios; então o prompt
+ * perde o que ela sabe (os critérios) e mantém o que é NOVO desde o plano — o pedido do techlead, os achados, o resumo do dev e o
+ * que a fase mexeu. Não vira só um apontamento ("leia triagem.json") porque ela não tem `Read`: teria de gastar as duas
+ * observações do teto para ler um arquivo de poucas linhas, que é o defeito que o item 9 tirou.
+ */
+function aberturaInlineDaTriagem(pasta, { retomada = false } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const triagem = lerJsonSeguro(join(pasta, 'triagem.json'))
   const achados = lerAchadosDaPasta(pasta)
@@ -1190,14 +1382,17 @@ function aberturaInlineDaTriagem(pasta) {
     (faltantes.length ? `\n(citados e não encontrados em fases/achados.jsonl: ${faltantes.join(', ')})` : '')
   const criterios = criteriosDaPasta(pasta, atividade)
   return comporComTeto({
-    abertura:
-      'Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. Comece por `estado_da_atividade`. ' +
-      'A ponte já leu da pasta da atividade o que você precisa (abaixo); responda com `responder_triagem`.',
+    abertura: retomada
+      ? 'Você é a Arquiteta, agora no momento da TRIAGEM — a MESMA conversa do plano: você já conhece o código que leu e o que decidiu. ' +
+        'O contrato e as ferramentas são os da triagem. O techlead pediu uma decisão e está parado esperando. Comece por `estado_da_atividade`. ' +
+        'A ponte já leu da pasta da atividade o que é novo desde o plano (abaixo); responda com `responder_triagem`.'
+      : 'Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. Comece por `estado_da_atividade`. ' +
+        'A ponte já leu da pasta da atividade o que você precisa (abaixo); responda com `responder_triagem`.',
     secoes: [
       { titulo: 'triagem.json (o pedido do techlead, ainda sem resposta)', texto: textoDaTriagem },
       { titulo: 'fases/achados.jsonl: os achados citados e os que bloqueiam sem destino', texto: textoDosAchados },
       { titulo: 'plano.json / atividade.json: as fases em jogo', texto: secaoDasFasesDaTriagem(pasta, fasesDaPasta(pasta, atividade), triagem) },
-      { titulo: 'spec.json: os critérios', texto: criterios.length ? listarComLimite(criterios, 1800, 'critérios') : '(sem critérios gravados)' }
+      ...(retomada ? [] : [{ titulo: 'spec.json: os critérios', texto: criterios.length ? listarComLimite(criterios, 1800, 'critérios') : '(sem critérios gravados)' }])
     ],
     fecho: FRASE_DO_TETO
   })
@@ -1226,8 +1421,8 @@ function resumoDaQa(pasta) {
   return `rodada ${qa.rodada}, veredito: ${qa.veredito}\n${listarComLimite([...criterios, ...notas], 1600, 'itens')}`
 }
 
-/** O prompt de abertura da Arquiteta no FECHAMENTO, com o material inline (item 9). */
-function aberturaInlineDoFechamento(pasta) {
+/** O prompt de abertura da Arquiteta no FECHAMENTO, com o material inline (item 9). `retomada`: ver `aberturaInlineDaTriagem` (item 8) — sem os critérios, que ela conhece do plano. */
+function aberturaInlineDoFechamento(pasta, { retomada = false } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const fases = fasesDaPasta(pasta, atividade)
   const criterios = criteriosDaPasta(pasta, atividade)
@@ -1242,13 +1437,16 @@ function aberturaInlineDoFechamento(pasta) {
     `pendencias.json:${itensDePendencia.length ? `\n${listarComLimite(itensDePendencia, 2500, 'pendências')}` : ' nenhuma registrada'}\n` +
     `achados abertos (fases/achados.jsonl, sem destino):${abertos.length ? `\n${listarComLimite(abertos.map((a) => linhaDeAchado(a)), 1500, 'achados')}` : ' nenhum'}`
   return comporComTeto({
-    abertura:
-      'Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. Comece por `estado_da_atividade`. ' +
-      'A ponte já leu da pasta da atividade o que você precisa (abaixo). O review final, a consolidação, a documentação e a conclusão são seus.',
+    abertura: retomada
+      ? 'Você é a Arquiteta, agora no momento do FECHAMENTO — a MESMA conversa do plano: você já conhece o código que leu e o que decidiu. ' +
+        'O contrato e as ferramentas são os do fechamento. As fases terminaram. Comece por `estado_da_atividade`. ' +
+        'A ponte já leu da pasta da atividade o que é novo desde o plano (abaixo). O review final, a consolidação, a documentação e a conclusão são seus.'
+      : 'Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. Comece por `estado_da_atividade`. ' +
+        'A ponte já leu da pasta da atividade o que você precisa (abaixo). O review final, a consolidação, a documentação e a conclusão são seus.',
     secoes: [
       {
-        titulo: 'plano.json / atividade.json e spec.json: o status das fases e os critérios',
-        texto: `${fases.length ? listarComLimite(fases.map(cabecalhoDaFase), 1800, 'fases') : '(sem fases gravadas)'}\n\nCritérios:\n${criterios.length ? listarComLimite(criterios, 1500, 'critérios') : '(sem critérios gravados)'}`
+        titulo: retomada ? 'plano.json / atividade.json: o status das fases' : 'plano.json / atividade.json e spec.json: o status das fases e os critérios',
+        texto: `${fases.length ? listarComLimite(fases.map(cabecalhoDaFase), 1800, 'fases') : '(sem fases gravadas)'}${retomada ? '' : `\n\nCritérios:\n${criterios.length ? listarComLimite(criterios, 1500, 'critérios') : '(sem critérios gravados)'}`}`
       },
       {
         titulo: 'REVIEW.md: o último review final',
@@ -1265,15 +1463,146 @@ function aberturaInlineDoFechamento(pasta) {
   })
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Item 3 (PENDENCIAS-V2, 28/10): o prompt de abertura do PLANO traz o material inline, como o da triagem e o do fechamento.
+//
+// Por quê: na REIN de 27/10 ("versão no Sobre") a Arquiteta fez 13 `observar_projeto` no plano (15 min de Opus) com a SPEC, as
+// perguntas da PO e o discovery dela já na pasta da atividade — o prompt antigo só mandava "leia SPEC.md e spec.json", e ela não
+// tem `Read`: cada leitura era um observador. A ponte lê a pasta (barato: arquivo, sem modelo) e entrega.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O resumo de `spec.json` para o plano: objetivo, critérios com `provaPor`, dentro/fora, decisões, perguntas da PO e a experiência (800). */
+function textoDoSpecJson(spec) {
+  if (!spec) return '(spec.json ainda não existe: sem PO a SPEC é sua, e vai em `registrar_atividade` + `aprovar_spec`)'
+  const linhas = [`objetivo: ${emUmaLinha(spec.objetivo, 500)}`, `tipo ${spec.tipo ?? '?'} · porte ${spec.porte ?? '?'} · contrato ${spec.contrato?.muda ? `muda${spec.contrato.oQue ? ` (${emUmaLinha(spec.contrato.oQue, 200)})` : ''}` : 'não muda'}`]
+  const lista = (titulo, itens, max) => itens.length && linhas.push(`${titulo}:\n${listarComLimite(itens, max, 'itens')}`)
+  const criterios = (Array.isArray(spec.criterios) ? spec.criterios : []).filter((c) => c?.id).map((c) => `- ${c.id}${c.provaPor ? ` [${c.provaPor}]` : ''}: ${emUmaLinha(c.texto, 300)}`)
+  lista('critérios (id [provaPor])', criterios, 1400)
+  lista('dentro', (Array.isArray(spec.dentro) ? spec.dentro : []).map((x) => `- ${emUmaLinha(x, 200)}`), 500)
+  lista('fora', (Array.isArray(spec.fora) ? spec.fora : []).map((x) => `- ${emUmaLinha(x, 200)}`), 400)
+  lista('decisões da PO (decidiSozinha)', (Array.isArray(spec.decidiSozinha) ? spec.decidiSozinha : []).map((d) => `- ${emUmaLinha(d?.tema, 80)}: ${emUmaLinha(d?.decisao, 200)} (porque: ${emUmaLinha(d?.porque, 160)})`), 700)
+  lista('perguntasParaArquiteta (cada uma se responde no plano)', (Array.isArray(spec.perguntasParaArquiteta) ? spec.perguntasParaArquiteta : []).map((p, i) => `${i + 1}. ${emUmaLinha(p, 400)}`), 1200)
+  if (typeof spec.experiencia === 'string' && spec.experiencia.trim()) {
+    linhas.push(`experiência (resumo; a seção inteira está no SPEC.md):\n${cortarTexto(spec.experiencia, 800)}`)
+  }
+  return linhas.join('\n')
+}
+
+/**
+ * As seções "Discovery" que a PO registrou, do `SPEC.md` e do `historico.md`: cada bloco de título (## a ####) que fala em
+ * discovery, descoberta ou evidência, até o próximo título do mesmo nível ou acima. Até `max` caracteres no total.
+ */
+export function discoveryDaPo(pasta, max = 2000) {
+  const blocos = []
+  for (const arquivo of ['SPEC.md', 'historico.md']) {
+    const linhas = lerTextoSeguro(join(pasta, arquivo)).split(/\r?\n/)
+    for (let i = 0; i < linhas.length; i++) {
+      const t = /^(#{2,4})\s+(.*)$/.exec(linhas[i])
+      if (!t || !/discovery|descoberta|evid[eê]ncia/i.test(t[2])) continue
+      let fim = i + 1
+      while (fim < linhas.length) {
+        const n = /^(#{2,4})\s/.exec(linhas[fim])
+        if (n && n[1].length <= t[1].length) break
+        fim++
+      }
+      blocos.push(`${linhas.slice(i, fim).join('\n').trim()}\n(de ${arquivo})`)
+    }
+  }
+  return blocos.length ? cortarTexto(blocos.join('\n\n'), max) : null
+}
+
+/** Os títulos de um índice grande: os cabeçalhos e os itens de lista que são link, uma linha cada (até 120 caracteres). */
+function soOsTitulos(texto) {
+  return String(texto ?? '')
+    .split(/\r?\n/)
+    .filter((l) => /^\s{0,3}(#{1,4}\s|[-*]\s+\[)/.test(l))
+    .map((l) => cortarTexto(l.trim(), 120))
+    .join('\n')
+}
+
+/** O índice da `.IA` de cada repositório (`docs/.IA/README.md` ou `.IA/README.md`): inteiro até `max`; passando, só os títulos. */
+export function indicesDaIa(repositorios, max = 1500) {
+  const saida = []
+  for (const r of Array.isArray(repositorios) ? repositorios : []) {
+    if (!r?.pasta) continue
+    for (const rel of [join('docs', '.IA', 'README.md'), join('.IA', 'README.md')]) {
+      const texto = lerTextoSeguro(join(r.pasta, rel)).trim()
+      if (!texto) continue
+      const aviso = `\n(só os títulos: o índice tem ${texto.length} caracteres)`
+      const corpo = texto.length <= max ? texto : `${cortarTexto(soOsTitulos(texto) || texto, max - aviso.length)}${aviso}`
+      saida.push({ titulo: `Índice da .IA — ${r.nome ?? 'projeto'} (${rel.replace(/\\/g, '/')})`, texto: corpo })
+      break
+    }
+  }
+  return saida
+}
+
+/**
+ * O prompt de abertura da Arquiteta no PLANO quando a sessão é NOVA (item 3): o pedido do Jean, o `spec.json`, o discovery da PO e o
+ * índice da `.IA` de cada repositório, dentro dos 12 mil de `comporComTeto`. O pedido entra como SEÇÃO (cortada em 3.500) e não na
+ * abertura, que nunca é cortada: um pedido de dezenas de KB estouraria o teto.
+ */
+function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios = [] } = {}) {
+  const spec = lerJsonSeguro(join(pasta, 'spec.json'))
+  const discovery = discoveryDaPo(pasta, 2000)
+  const semPo = ' Nesta atividade não há PO: a SPEC também é sua (se a atividade ainda não existir, abra com `iniciar_atividade`; o ok da SPEC vai em `aprovar_spec`).'
+  const pedidoLiteral = String(pedido ?? '').trim()
+  return comporComTeto({
+    abertura:
+      'Você é a Arquiteta, no momento do PLANO. Sessão nova. Comece por `estado_da_atividade`. ' +
+      'A ponte já leu da pasta da atividade o que você precisa (abaixo): a SPEC aprovada é o escopo.' +
+      // O "como" é da Arquiteta (G29 item 14): a PO decide o produto e deixa as perguntas dela em `perguntasParaArquiteta`.
+      `${comPo ? ' A PO decidiu o produto; o como é seu.' : semPo} ` +
+      'Se `spec.json` tiver `perguntasParaArquiteta`, responda cada uma no plano (na instrução da fase que a resolve ou em `decisoes` do gate).',
+    secoes: [
+      ...(pedidoLiteral ? [{ titulo: 'O pedido do Jean, como ele escreveu', texto: `> ${cortarTexto(pedidoLiteral, 3500).replace(/\n/g, '\n> ')}` }] : []),
+      { titulo: 'spec.json: o que a PO fechou', texto: textoDoSpecJson(spec) },
+      { titulo: 'Discovery que a PO registrou (SPEC.md / historico.md)', texto: discovery ?? '(a PO não registrou seção de discovery)' },
+      ...indicesDaIa(repositorios, 1500)
+    ],
+    // Sem PO o discovery é todo dela e `observar_projeto` não tem teto (ver `tetoDeObservacoes`).
+    fecho: comPo ? FRASE_DO_TETO_NO_PLANO : 'Parta do que está acima; `observar_projeto` é o que você usa para o resto do discovery.',
+    observacoes: TETO_OBSERVACOES_NO_PLANO
+  })
+}
+
+/**
+ * O prompt do techlead quando a conversa vem de OUTRA sessão (item 8). `fork`: o techlead nasce de uma cópia da sessão da
+ * Arquiteta do plano — ele leu o que ela leu, mas o papel agora é outro e o contrato do system prompt é o dele. `retomada`: ele volta
+ * à própria sessão depois da QA reprovar ou do review pedir correção (a volta da triagem tem `promptDeVoltaDaTriagem`).
+ */
+export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra') {
+  const comecar = 'Comece por `estado_da_atividade`.'
+  if (sessao === 'fork') {
+    return (
+      `Você é o techlead desta atividade. Esta conversa nasceu de uma CÓPIA da sessão da Arquiteta que fez o plano: o que ela leu do projeto você já tem; ` +
+      `o que ela decidiu está em \`plano.json\` e \`spec.json\`. O papel agora é outro: o contrato acima é o seu, e as ferramentas de plano ficaram com ela. ` +
+      `O plano está aprovado. ${comecar} Siga o laço de fase.`
+    )
+  }
+  const motivo =
+    origem === 'qa'
+      ? 'A QA reprovou a entrega e a atividade voltou para `executando`. Leia `qa.json`: as fases de correção com `origem: qa` dizem o que falhou.'
+      : origem === 'review'
+        ? 'O review final da Arquiteta pediu correção e a atividade voltou para `executando`. Leia `REVIEW.md` e as fases de correção com `origem: review`.'
+        : 'O estado mudou desde o seu último turno.'
+  return `Você volta à condução desta atividade — a MESMA conversa de antes: você já conhece o plano e o código das fases. ${motivo} Siga o laço de fase de onde parou. ${comecar}`
+}
+
 /**
  * O que o agente lê ao abrir uma sessão NOVA. Curto de propósito: o contrato já diz como trabalhar; aqui só vai o que ler
  * na pasta da atividade e por onde começar (G29 §2.2, "passagem por arquivo, nunca por chat"). `pedido` é o texto do Jean
  * como ele escreveu — só a PO e a Arquiteta do plano o recebem (os outros agentes trabalham a partir da SPEC aprovada).
+ *
+ * Item 8: `sessao: 'retomada'` é a Arquiteta que volta pela sessão do plano num momento novo (triagem ou fechamento) — o prompt leva
+ * só o que mudou desde então. `pasta` ausente = o apontamento curto de sempre (a reserva, sem ler o disco).
+ * Item 3: o plano com `pasta` traz o material inline (`aberturaInlineDoPlano`); `repositorios` são os do projeto (`{ nome, pasta }`).
  */
-export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null } = {}) {
+export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [] } = {}) {
   const pedidoLiteral = String(pedido ?? '').trim()
   const blocoDoPedido = pedidoLiteral ? `\n\nO pedido do Jean, como ele escreveu:\n\n> ${pedidoLiteral.replace(/\n/g, '\n> ')}` : ''
   const comecar = 'Comece por `estado_da_atividade`.'
+  if (papel === 'techlead' && (sessao === 'fork' || sessao === 'retomada')) return promptDoTechleadEmOutraSessao(sessao)
   if (papel === 'po') {
     return (
       `Você é a PO desta atividade. Sessão nova: o que vale está na pasta da atividade, não numa conversa anterior. ${comecar} ` +
@@ -1283,7 +1612,7 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
   }
   if (papel === 'arquiteta' && momento === 'triagem') {
     // G.29 melhorias por agente, item 9: com a pasta da atividade o conteúdo vai inline (sem ela, o apontamento curto de antes).
-    if (pasta) return aberturaInlineDaTriagem(pasta)
+    if (pasta) return aberturaInlineDaTriagem(pasta, { retomada: sessao === 'retomada' })
     return (
       `Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. ${comecar} ` +
       'Leia na pasta da atividade `triagem.json` (o pedido do techlead, ainda sem `resposta`), `fases/achados.jsonl`, `spec.json` e `plano.json`, ' +
@@ -1291,19 +1620,20 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
     )
   }
   if (papel === 'arquiteta' && momento === 'fechamento') {
-    if (pasta) return aberturaInlineDoFechamento(pasta)
+    if (pasta) return aberturaInlineDoFechamento(pasta, { retomada: sessao === 'retomada' })
     return (
       `Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. ${comecar} ` +
       'Leia na pasta da atividade `spec.json`, `plano.json`, `qa.json` e `QA.md` (se a QA rodou), `REVIEW.md` e `pendencias.json` (se existirem) ' +
       'e `fases/achados.jsonl`. O review final, a consolidação, a documentação e a conclusão são seus.'
     )
   }
+  if (papel === 'arquiteta' && pasta && sessao === 'nova') return aberturaInlineDoPlano(pasta, { pedido, comPo, repositorios })
   if (papel === 'arquiteta') {
     const semPo = comPo
       ? ''
       : ' Nesta atividade não há PO: a SPEC também é sua (se a atividade ainda não existir, abra com `iniciar_atividade`; o ok da SPEC vai em `aprovar_spec`).'
     return (
-      `Você é a Arquiteta, no momento do PLANO. Sessão nova. ${comecar} ` +
+      `Você é a Arquiteta, no momento do PLANO. ${sessao === 'retomada' ? 'É a mesma conversa de antes, agora com o contrato do plano.' : 'Sessão nova.'} ${comecar} ` +
       'Leia na pasta da atividade `SPEC.md` e `spec.json` (a SPEC aprovada é o escopo) e, se já existirem, `PLAN.md` e `plano.json`. ' +
       // G.29 item 14: a PO deixa o "como" em `perguntasParaArquiteta`; cada item é respondido no plano, nunca ignorado.
       'Se `spec.json` tiver `perguntasParaArquiteta`, responda cada uma no plano (na instrução da fase que a resolve ou em `decisoes` do gate).' +
@@ -1525,6 +1855,13 @@ let contextoDaSessao = null
  */
 let atorCorrente = 'arquiteta'
 
+/**
+ * Item 8: quanto contexto cada sessão deste processo carrega (último `uso`) e se foi compactada (`contexto-podado`). É o que a guarda
+ * de `decidirSessaoDaPerna` consulta ANTES de retomar a sessão da Arquiteta ou de forkar o techlead. O que veio de processos
+ * anteriores está no jsonl (`contextoDeSessao`, em `main`).
+ */
+const contextoPorSessao = criarRastreadorDeContexto()
+
 function enviar(msg) {
   // Carimbado UMA VEZ aqui — o `em` deste objeto (não o `msg` cru) é o que
   // vai para o stdout E para os ouvintes (`ouvinteIndice`/`ouvinteGeral`),
@@ -1532,6 +1869,7 @@ function enviar(msg) {
   // isto, `projetarEvento` não saberia QUANDO o evento aconteceu).
   const completo = { em: new Date().toISOString(), ator: atorCorrente, ...msg }
   process.stdout.write(`${JSON.stringify(completo)}\n`)
+  contextoPorSessao.ver(completo)
   if (completo.event === 'aviso' && (completo.tipo === 'concluida' || completo.tipo === 'cancelada') && completo.atividade?.slug) {
     encerradaNaSessao = { slug: completo.atividade.slug, tipo: completo.tipo }
   }
@@ -1736,6 +2074,12 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
       rmSync(ARQUIVO_RESPOSTA, { force: true })
       rmSync(ARQUIVO_PERGUNTA, { force: true })
       const resposta = { texto: String(r.texto ?? ''), aprovado: r.aprovado === true }
+      // PENDENCIAS-V2 item 15: as respostas às perguntas da PO no gate da SPEC (`respostas: { id: texto }`, gravadas pela web no
+      // `.resposta.json`) voltam a `aprovar_spec` junto com o ok. Só strings não vazias; qualquer outra forma é ignorada.
+      if (r.respostas && typeof r.respostas === 'object' && !Array.isArray(r.respostas)) {
+        const limpas = Object.fromEntries(Object.entries(r.respostas).filter(([k, v]) => typeof k === 'string' && typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim()]))
+        if (Object.keys(limpas).length) resposta.respostas = limpas
+      }
       enviar({ event: 'resposta', id, tipo, ...resposta })
       // Uma atividade fechou aqui e esta pergunta é a conversa seguinte: o laço de pernas abre sessão nova.
       if (tipo === 'pergunta' && contextoDaSessao && devePedirSessaoNova({ modo: contextoDaSessao.modo, encerrada: encerradaNaSessao, viva: atividadeViva(contextoDaSessao.home, contextoDaSessao.apelido) })) {
@@ -2096,7 +2440,8 @@ async function carregarAgentes(contratos) {
   if (faltando.length) return { agentes: null, comporContrato, motivo: `sem contrato de ${faltando.join(', ')}` }
   try {
     const mod = await import('./agentes.bundle.mjs')
-    for (const n of ['papelAtual', 'ferramentasDoPapel', 'modeloDoPapel', 'AtividadeService', 'ehLegada', 'triagemAberta']) {
+    // `MODELO_PADRAO_HAIKU` (item 18): o `modeloDoPapel` novo recebe o momento — um bundle velho (assinatura antiga) escolheria o modelo errado calado.
+    for (const n of ['papelAtual', 'ferramentasDoPapel', 'modeloDoPapel', 'MODELO_PADRAO_HAIKU', 'AtividadeService', 'ehLegada', 'triagemAberta']) {
       if (mod[n] === undefined) throw new Error(`bundle sem \`${n}\``)
     }
     return { agentes: mod, comporContrato, motivo: null }
@@ -2221,6 +2566,7 @@ export async function main({
   sair = (codigo) => process.exit(codigo)
 }) {
   mensagemDoJean = mensagemJean || ''
+  contextoPorSessao.limpar()
   const ferramentas = ferramentasInjetadas ?? (await carregarFerramentas())
   if (!ferramentas) {
     sair(1)
@@ -2577,7 +2923,8 @@ export async function main({
   // é mais simples que a do envelope, porque a resposta certa é sempre a
   // mesma: fora do ciclo de atividade, a arquiteta não age.
   // G.29 melhorias por agente, item 10 — o TETO de `observar_projeto` por perna da Arquiteta na triagem e no fechamento
-  // (`TETO_OBSERVACOES_POR_PERNA`). Na atividade de 27/10 ela fez 22 observações em 32 min de Opus (8 só nas duas triagens, 7 nos
+  // (`TETO_OBSERVACOES_POR_PERNA`); item 3 de 28/10: também no plano com PO (`TETO_OBSERVACOES_NO_PLANO`, 6; ver `tetoDeObservacoes`).
+  // Na atividade de 27/10 ela fez 22 observações em 32 min de Opus (8 só nas duas triagens, 7 nos
   // fechamentos), relendo o projeto onde o prompt já tinha de trazer o material (item 9, acima). O contador é da PERNA: zera quando
   // `aplicarPerna` abre uma perna nova e NÃO zera numa retomada por `resume` da mesma (a sessão continua; ver o jsonl, lá).
   // `allowedTools` auto-aprova a ferramenta e o SDK nem consulta o `canUseTool` para ela (memória sdk-leitura-sem-canusetool),
@@ -2592,9 +2939,9 @@ export async function main({
     if (observacaoPassa(pernaCorrente, n)) return null
     if (!jaContada) {
       enviar({ event: 'observacao-recusada', papel: pernaCorrente.papel, momento: pernaCorrente.momento, n })
-      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${TETO_OBSERVACOES_POR_PERNA} observações por perna (${pernaCorrente.papel}/${pernaCorrente.momento}), chamada ${n}` })
+      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${tetoDeObservacoes(pernaCorrente)} observações por perna (${pernaCorrente.papel}/${pernaCorrente.momento}), chamada ${n}` })
     }
-    return MENSAGEM_TETO_DE_OBSERVACOES
+    return mensagemDoTeto(pernaCorrente)
   }
   const hookTetoDeObservacoes = async (input) => {
     const recusa = recusarObservacaoDeMais(input?.tool_name, input?.tool_use_id)
@@ -2699,9 +3046,18 @@ export async function main({
   /** O prompt de uma sessão NOVA do papel (ver `promptDeAbertura`). No lançamento leva também o que o lançador mandou, se diferir do pedido. */
   const promptDaPernaNova = (perna, { lancamento = false } = {}) => {
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
-    const abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null })
+    // Item 3: o plano traz o material inline, e o índice da `.IA` vem de cada repositório do projeto (ou da pasta, se for de um só).
+    const repositorios = projeto?.repositorios?.length ? projeto.repositorios : projeto?.pasta ? [{ nome: projeto.apelido ?? 'projeto', pasta: projeto.pasta }] : []
+    const abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null, repositorios })
+    return comOQueAcompanhou(abertura, { lancamento, literal })
+  }
+
+  /**
+   * Relançada pelo vigia/web numa perna nova (ou numa retomada de OUTRA perna, item 8): o texto do lançador (a resposta do Jean, o
+   * aviso da retomada) não pode se perder; ele vai depois da abertura, quando difere do pedido literal do gate.
+   */
+  const comOQueAcompanhou = (abertura, { lancamento = false, literal = '' } = {}) => {
     const lancado = String(pedido ?? '').trim()
-    // Relançada pelo vigia/web numa sessão nova de papel: o texto do lançador (a resposta do Jean, o aviso da retomada) não pode se perder.
     return lancamento && literal && lancado && lancado !== literal.trim() ? `${abertura}
 
 ---
@@ -2709,6 +3065,99 @@ export async function main({
 O que acompanhou este lançamento:
 
 ${lancado}` : abertura
+  }
+
+  /** O modelo da perna (item 18): a régua por momento de `modeloDoPapel`. A perna pode mudar de modelo numa sessão retomada (o `resume` aceita `model`). */
+  const modeloDaPerna = (perna) => agentes.modeloDoPapel(perna.papel, perna.momento, modeloOpusArg, process.env)
+
+  // --- Item 8: como cada perna abre a sessão (nova, retomada ou fork) --------------------------------------------------------
+  /** Como a perna que está abrindo (ou a próxima) usa a sessão: `{ sessao: 'nova'|'retomada'|'fork', resume?, mesmaPerna }`. Vai no evento `agente` e em `prompts/`. */
+  let sessaoDaPerna = { sessao: 'nova', mesmaPerna: false }
+  /** `true` só na primeira chamada de `query()` do techlead que nasce por fork: o `forkSession` não vale nas continuações (texto → pergunta, troca de modelo). */
+  let forkCorrente = false
+  /** Ids de sessão que a ponte não retoma mais (contexto grande, ou a retomada falhou), com o motivo: a Arquiteta/techlead seguinte nasce nova e grava o id novo. */
+  const sessoesDescartadas = new Map()
+  /** Os eventos de um processo anterior (vigia/web relançaram) estão no jsonl; os deste, no rastreador de `enviar`. */
+  const contextoDeSessao = (id) => {
+    const memoria = contextoPorSessao.de(id)
+    const disco = contextoDaSessaoNoJsonl(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), id)
+    return { tokens: memoria.tokens ?? disco.tokens, cacheLeitura: memoria.cacheLeitura ?? disco.cacheLeitura, podado: memoria.podado || disco.podado }
+  }
+
+  /**
+   * Decide e ANUNCIA a sessão da perna: `decidirSessaoDaPerna` + os eventos `sessao-nova` (motivo `contexto-grande` quando a guarda
+   * de compactação manda nascer fresca; `papel-diferente` quando o lançador trouxe uma sessão que não é do papel). `anterior` é a perna
+   * que acabou de passar a bola neste processo (nenhuma no arranque); `lancamento`, o arranque do processo.
+   */
+  const escolherSessao = (perna, { anterior = null, lancamento = false } = {}) => {
+    const d = decidirSessaoDaPerna({
+      perna,
+      lancador: lancamento ? (resumeCorrente ?? null) : null,
+      volta: !!anterior,
+      contextoDe: contextoDeSessao,
+      modelo: modeloDaPerna(perna),
+      descartadas: sessoesDescartadas
+    })
+    const rotulo = { ator: perna.papel, papel: perna.papel, ...(perna.momento ? { momento: perna.momento } : {}) }
+    if (d.descarte) {
+      sessoesDescartadas.set(d.descarte.sessionId, d.descarte)
+      enviar({
+        event: 'sessao-nova',
+        motivo: d.descarte.motivo,
+        ...rotulo,
+        retomadaDescartada: d.descarte.sessionId,
+        razao: d.descarte.razao,
+        tokens: d.descarte.tokens,
+        teto: d.descarte.teto
+      })
+    } else if (d.sessao === 'nova' && d.lancadorDescartado) {
+      enviar({ event: 'sessao-nova', motivo: 'papel-diferente', ...rotulo, retomadaDescartada: d.lancadorDescartado })
+    }
+    sessaoDaPerna = { sessao: d.sessao, ...(d.resume ? { resume: d.resume } : {}), mesmaPerna: !!d.mesmaPerna }
+    resumeCorrente = d.resume
+    forkCorrente = d.sessao === 'fork'
+    return d
+  }
+
+  /** O prompt de abertura da perna conforme a sessão que `escolherSessao` decidiu. A retomada da MESMA perna segue com o texto do lançador (`pedido`). */
+  const promptDaSessao = (perna, d, { anterior = null, lancamento = false } = {}) => {
+    if (d.sessao === 'nova') return promptDaPernaNova(perna, { lancamento })
+    if (d.mesmaPerna) return pedido
+    const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
+    let abertura
+    if (perna.papel === 'techlead' && d.sessao === 'fork') {
+      abertura = promptDeAbertura('techlead', undefined, { sessao: 'fork' })
+    } else if (perna.papel === 'techlead') {
+      abertura =
+        anterior?.papel === 'arquiteta' && anterior.momento === 'triagem'
+          ? promptDeVoltaDaTriagem(lerJsonSeguro(join(perna.pasta, 'triagem.json')))
+          : promptDoTechleadEmOutraSessao('retomada', anterior?.papel === 'qa' ? 'qa' : anterior?.papel === 'arquiteta' && anterior.momento === 'fechamento' ? 'review' : 'outra')
+    } else {
+      abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null, sessao: 'retomada' })
+    }
+    return comOQueAcompanhou(abertura, { lancamento, literal })
+  }
+
+  // --- Item 19: os prompts de cada perna na pasta da atividade -----------------------------------------------------------------
+  /** Pernas que abriram antes de a atividade existir (a PO, antes do `iniciar_atividade`): gravam assim que a pasta nascer. */
+  const promptsPendentes = []
+  let avisouErroDePrompts = false
+  const descarregarPrompts = () => {
+    if (!promptsPendentes.length || modo === 'consulta') return
+    const pasta = atividadeViva(home, projeto?.apelido)?.pasta
+    if (!pasta) return
+    while (promptsPendentes.length) {
+      const { dados, agora } = promptsPendentes.shift()
+      try {
+        gravarPromptDaPerna(pasta, dados, agora)
+      } catch (err) {
+        // Registro nunca derruba a sessão: a atividade segue sem o arquivo, e o aviso sai uma vez.
+        if (!avisouErroDePrompts) {
+          avisouErroDePrompts = true
+          enviar({ event: 'aviso', tipo: 'prompts-da-perna', texto: `não consegui gravar prompts/ na pasta da atividade: ${String(err?.message || err)}` })
+        }
+      }
+    }
   }
 
   /** Abre a perna: contrato, ferramentas, modelo e o registro de quem tem a bola. A Arquiteta única (`legado`) não muda nada do que era. */
@@ -2728,34 +3177,37 @@ ${lancado}` : abertura
     permitidas = permitidasDaPerna({ agentes, perna, planoAcessos })
     comIntegracoes = agentes.ferramentasDoPapel(perna.papel, perna.momento, { comPo: perna.atividade?.comPo === true }).includes(agentes.MARCADOR_INTEGRACOES)
     disallowedAtual = negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, comIntegracoes })
-    modeloCorrente = agentes.modeloDoPapel(perna.papel, modeloOpusArg, process.env)
+    modeloCorrente = modeloDaPerna(perna)
     systemPrompt = comporSystemPrompt(
       blocoContextoAtual,
       contratoDaPerna({ comporContrato, contratos, perna, semTela: perna.papel === 'qa' && projetoSemTela(agentes, projeto) })
     )
     registrar((svc) => svc?.definirAgente(perna.papel))
-    enviar({ event: 'agente', papel: perna.papel, ...(perna.momento ? { momento: perna.momento } : {}), modelo: modeloCorrente, motivo })
+    // Item 8: `sessao` diz se a perna abriu conversa nova, retomou a sessão (a da Arquiteta, nos três momentos) ou nasceu de um fork
+    // (o techlead); `sessaoDe` é a sessão retomada/forkada. Item 18: `modelo` é o DA PERNA — retomar a sessão do plano (Opus) na triagem
+    // (Haiku) é permitido, e é este evento que mostra a troca.
+    enviar({
+      event: 'agente',
+      papel: perna.papel,
+      ...(perna.momento ? { momento: perna.momento } : {}),
+      modelo: modeloCorrente,
+      motivo,
+      sessao: sessaoDaPerna.sessao,
+      ...(sessaoDaPerna.resume ? { sessaoDe: sessaoDaPerna.resume } : {})
+    })
   }
 
   // A sessão do papel só se retoma se for a MESMA que ele gravou em `atividade.sessoes`; a do lançador (a última do jsonl) de
   // outro papel, ou que o disco não conhece, vira sessão nova — com o aviso, para o log dizer por que a conversa recomeçou.
+  // Item 8: duas exceções, ambas decididas por `decidirSessaoDaPerna` — a Arquiteta retoma `sessoes.arquiteta` mesmo que o lançador
+  // tenha trazido outra (a última do jsonl costuma ser a do techlead ou da QA), e o techlead que ainda não tem sessão nasce por fork dela.
   if (!pernaPendente.legado) {
-    if (resumeCorrente && pernaPendente.atividade?.sessoes?.[pernaPendente.papel] === resumeCorrente) {
-      motivoDaPerna = 'retomada'
-    } else {
-      if (resumeCorrente) {
-        enviar({
-          event: 'sessao-nova',
-          motivo: 'papel-diferente',
-          papel: pernaPendente.papel,
-          ...(pernaPendente.momento ? { momento: pernaPendente.momento } : {}),
-          retomadaDescartada: resumeCorrente
-        })
-        resumeCorrente = undefined
-      }
-      promptCorrente = promptDaPernaNova(pernaPendente, { lancamento: true })
-    }
+    const d = escolherSessao(pernaPendente, { lancamento: true })
+    if (d.mesmaPerna) motivoDaPerna = 'retomada'
+    else promptCorrente = promptDaSessao(pernaPendente, d, { lancamento: true })
   }
+  /** Item 19: `true` entre abrir uma perna (`aplicarPerna`) e o `init` dela, que é quando o id da sessão existe e o prompt se grava. */
+  let pernaRecemAberta = false
 
   let sessionId = sessaoArg || null
   // SOMADO por perna, não substituído: `total_cost_usd` de uma sessão
@@ -2777,7 +3229,16 @@ ${lancado}` : abertura
     if (pernaPendente) {
       aplicarPerna(pernaPendente, motivoDaPerna)
       pernaPendente = null
+      pernaRecemAberta = true
     }
+    // Item 19: só a primeira `query()` de uma perna grava prompt (as continuações — texto que vira pergunta, troca de modelo — são a mesma perna).
+    const abriuPernaNova = pernaRecemAberta
+    pernaRecemAberta = false
+    // Item 8: a retomada/fork que esta `query()` TENTA (a retomada da mesma perna, relançada, já era assim e segue sem rede de proteção).
+    const tentouRetomar = abriuPernaNova && !pernaCorrente.legado && !!resumeCorrente && !sessaoDaPerna.mesmaPerna
+    let recebeuInit = false
+    let erroDaRetomada = null
+    let resultadoDaPerna = null
     if (!jaTrocouModelo && pernaCorrente.legado) {
       ouvinteGatePlano = () => {
         trocaPendente = true
@@ -2837,19 +3298,23 @@ ${lancado}` : abertura
         // uma condução que pode legitimamente levar horas (o modo de sempre
         // não tem teto nenhum, de propósito).
         ...(modo === 'consulta' ? { maxTurns: 12 } : {}),
-        ...(resumeCorrente ? { resume: resumeCorrente } : {}),
+        // `forkSession` (item 8): o techlead que nasce da Arquiteta do plano — o SDK abre uma sessão NOVA com a história da
+        // `resume` e deixa a da Arquiteta como está (o `init` devolve o id do fork).
+        ...(resumeCorrente ? { resume: resumeCorrente, ...(forkCorrente ? { forkSession: true } : {}) } : {}),
         // "Assuma a registrada X" não deixa a casca `recebida` do próprio pedido barrar o assumir (ver o hook). E o teto de
         // observações da triagem/fechamento (G.29 melhorias por agente, item 10): o hook é o que barra, ver `recusarObservacaoDeMais`.
         ...(hooksPreToolUse.length ? { hooks: { PreToolUse: hooksPreToolUse } } : {})
       }
     })
 
+    forkCorrente = false
     let trocouNestaPerna = false
     let abrindoSessaoNova = false
 
     try {
       for await (const msg of queryAtual) {
         if (msg.type === 'system' && msg.subtype === 'init') {
+          recebeuInit = true
           sessionId = msg.session_id
           sessaoAtual = sessionId
           modeloDoTurno = msg.model
@@ -2857,8 +3322,25 @@ ${lancado}` : abertura
             event: 'sessao',
             sessionId,
             modelo: msg.model,
-            ...(pernaCorrente.legado ? {} : { papel: pernaCorrente.papel, ...(pernaCorrente.momento ? { momento: pernaCorrente.momento } : {}) })
+            ...(pernaCorrente.legado ? {} : { papel: pernaCorrente.papel, ...(pernaCorrente.momento ? { momento: pernaCorrente.momento } : {}), sessao: sessaoDaPerna.sessao })
           })
+          // Item 19: o system prompt e o prompt de abertura desta perna, na pasta da atividade (ou em memória até ela existir).
+          if (abriuPernaNova && !pernaCorrente.legado && modo !== 'consulta') {
+            promptsPendentes.push({
+              agora: new Date(),
+              dados: {
+                papel: pernaCorrente.papel,
+                momento: pernaCorrente.momento,
+                modelo: modeloCorrente ?? msg.model,
+                sessao: sessaoDaPerna.sessao,
+                sessionId,
+                de: sessaoDaPerna.resume,
+                systemPrompt,
+                prompt: promptCorrente
+              }
+            })
+            descarregarPrompts()
+          }
           // G.29: a sessão do papel fica no `atividade.json`; é por ela que a MESMA volta ao mesmo papel (relançamento, triagem
           // respondida) retoma a conversa em vez de abrir outra. Sem atividade viva ainda (a PO antes do `iniciar_atividade`)
           // o serviço não acha onde gravar e a PO simplesmente não tem sessão registrada — o relançamento abre uma nova.
@@ -2947,6 +3429,8 @@ ${lancado}` : abertura
           // mensagem para Bash/Read/Edit; o SDK entrega o `tool_result` da
           // MESMA forma para ferramentas MCP em processo (`tool()` desta
           // ponte) — só faltava alguém ouvir aqui.
+          // Item 19: a PO abre a atividade (`iniciar_atividade`) no meio da perna; o prompt dela esperava a pasta.
+          if (promptsPendentes.length) descarregarPrompts()
           for (const bloco of msg.message?.content ?? []) {
             if (bloco.type !== 'tool_result') continue
             const info = inicioDeFerramenta.get(bloco.tool_use_id)
@@ -2983,6 +3467,7 @@ ${lancado}` : abertura
           if (alerta) enviar(alerta)
           rastreadorCompactacao.marcarSeResumiuTudo(alerta)
         } else if (msg.type === 'result') {
+          resultadoDaPerna = msg.subtype
           subtype = msg.subtype
           resultadoTexto =
             msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
@@ -3048,11 +3533,37 @@ ${lancado}` : abertura
           event: 'modelo-troca-aviso',
           mensagem: `sessão interrompida para trocar para ${modeloPosGate()} — retomando com resume: ${String(err?.message || err)}`
         })
+      } else if (tentouRetomar && !recebeuInit && !foiInterrompido) {
+        // Item 8: a sessão a retomar/forkar não abriu (sumiu do disco do SDK, arquivo corrompido…): não é erro da atividade. A reserva
+        // — sessão nova com o prompt inline — vem logo abaixo.
+        erroDaRetomada = err
       } else {
         throw err // erro de verdade, ou o interromper do Jean — o catch de fora cuida
       }
     }
     ouvinteGatePlano = null
+
+    // Item 8, a reserva: a retomada/fork falhou ANTES do `init` (nada foi dito ao modelo). A perna nasce nova com o prompt inline —
+    // o material que a Arquiteta/techlead teria vindo da conversa — e o id que não abriu fica descartado.
+    if (tentouRetomar && !recebeuInit && !foiInterrompido && (erroDaRetomada || (resultadoDaPerna && resultadoDaPerna !== 'success'))) {
+      const descartada = resumeCorrente
+      sessoesDescartadas.set(descartada, { sessionId: descartada, motivo: 'retomada-falhou', razao: 'falhou', tokens: null, teto: null })
+      enviar({
+        event: 'sessao-nova',
+        motivo: 'retomada-falhou',
+        papel: pernaCorrente.papel,
+        ...(pernaCorrente.momento ? { momento: pernaCorrente.momento } : {}),
+        retomadaDescartada: descartada,
+        mensagem: String(erroDaRetomada?.message || erroDaRetomada || resultadoTexto || resultadoDaPerna).slice(0, 300)
+      })
+      sessaoDaPerna = { sessao: 'nova', mesmaPerna: false }
+      resumeCorrente = undefined
+      promptCorrente = promptDaPernaNova(pernaCorrente)
+      pernaRecemAberta = true
+      subtype = 'success'
+      resultadoTexto = ''
+      continue
+    }
 
     if (abrindoSessaoNova && sessaoNovaPendente && !foiInterrompido) {
       const { encerrada, pergunta, resposta } = sessaoNovaPendente
@@ -3067,6 +3578,8 @@ ${lancado}` : abertura
       blocoContextoAtual = montarBlocoContexto()
       promptCorrente = promptDeSessaoNova({ encerrada, pergunta, resposta })
       resumeCorrente = undefined
+      forkCorrente = false
+      sessaoDaPerna = { sessao: 'nova', mesmaPerna: false }
       // G.29: sem atividade viva o papel é o de quem abre — a PO (`aplicarPerna` recompõe o contrato e o contexto novos). Com os
       // papéis desligados é a Arquiteta única, como era.
       pernaPendente = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
@@ -3104,19 +3617,18 @@ ${lancado}` : abertura
       }
       const anterior = pernaCorrente
       const alvo = trocaDePapel
-      // Papel novo = sessão nova (contexto fresco, o leitor que não escreveu é quem acha o erro). A única volta que continua a
-      // conversa é a do techlead depois da triagem: ele pediu uma decisão no meio de uma fase e segue dali, com a resposta
-      // por escrito no prompt. Qualquer outra passagem (QA reprovou, review pediu correção) abre o techlead do zero.
-      const sessaoDoTechlead = alvo.atividade?.sessoes?.techlead
-      if (anterior.papel === 'arquiteta' && anterior.momento === 'triagem' && alvo.papel === 'techlead' && sessaoDoTechlead) {
-        resumeCorrente = sessaoDoTechlead
-        promptCorrente = promptDeVoltaDaTriagem(lerJsonSeguro(join(alvo.pasta, 'triagem.json')))
-        motivoDaPerna = 'retomada'
-      } else {
-        resumeCorrente = undefined
-        promptCorrente = promptDaPernaNova(alvo)
-        motivoDaPerna = 'troca'
-      }
+      // Item 8 (28/10) — a sessão de cada passagem de bola, por `decidirSessaoDaPerna`:
+      //  - Arquiteta: SEMPRE a mesma sessão (`sessoes.arquiteta`), retomada com o contrato do momento (plano → triagem → fechamento);
+      //  - techlead: a primeira perna dele nasce por FORK da sessão da Arquiteta do plano; as voltas (depois da triagem, da QA, do
+      //    review) retomam `sessoes.techlead`;
+      //  - PO, QA (e dev/revisor, que nem são pernas): sessão nova — independência de quem não escreveu o que lê;
+      //  - sessão que passou de `TETO_DE_CONTEXTO_DA_ARQUITETA` (ou foi compactada): nasce nova, com o prompt inline e `sessao-nova`
+      //    motivo `contexto-grande`.
+      // Antes (decisão 1 do G29) só a volta do techlead depois da triagem continuava a conversa; as demais abriam do zero.
+      const d = escolherSessao(alvo, { anterior })
+      promptCorrente = promptDaSessao(alvo, d, { anterior })
+      // `retomada` (motivo) é a volta do techlead depois da triagem, como sempre foi; o resto é `troca` (a sessão está em `sessao`).
+      motivoDaPerna = d.sessao === 'retomada' && anterior.papel === 'arquiteta' && anterior.momento === 'triagem' && alvo.papel === 'techlead' ? 'retomada' : 'troca'
       pernaPendente = alvo
       continue
     }
@@ -3177,6 +3689,7 @@ ${lancado}` : abertura
   // (cache, desconto por lote, o preço do dia podem diferir da tabela em
   // custos.ts). A divergência é informação para calibrar a tabela, não
   // defeito para caçar aqui.
+  descarregarPrompts() // item 19: a perna que abriu sem atividade (e a abriu depois) ainda tem o prompt em memória
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
   // Espera a fila do historiador esvaziar (teto de 60s, `fechar()` em
   // `ponte/historiador.mjs`) ANTES do `processo-fim` que `rodar-arquiteta.sh`

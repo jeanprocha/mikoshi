@@ -50,7 +50,7 @@ Esperar, no fim:
 - a linha de estados `recebida → spec → plano → aguardando-ok → executando → qa → executando → qa → revisao → executando → revisao → concluida`;
 - onze pernas, as mesmas de antes, mas com outro conteúdo: PO (Opus), arquiteta/plano (Opus), techlead (Sonnet), arquiteta/triagem (Opus), techlead de novo por `resume`, QA (Sonnet), techlead, QA, arquiteta/fechamento (Opus), techlead, arquiteta/fechamento;
 - "Ferramentas chamadas: 65 (4 recusadas, 4 esperadas)": as quatro recusas são parte do roteiro (ver abaixo) e nenhuma outra pode acontecer;
-- as 24 linhas da Conferência com ✓ e "OK: o fluxo inteiro chegou ao fim." (exit 0). Além das de sempre (concluída e arquivada, QA aprovada na rodada 2, pendência registrada, `REVIEW.md`, um `fase-N.diff` por fase, triagem respondida), elas conferem as regras novas: `spec.json` com `experiencia`, `provaPor` e a pergunta para a Arquiteta; `plano.json` com `padroes`, `comoProvar`, `qa.exigida` e `paralelizavel` `[[2,3]]`; a verificação do projeto antes e depois; a correção do techlead; a documentação sem fase; o 3º review recusado; `achados_resolvidos`; e o custo da condução igual à soma por papel;
+- as 26 linhas da Conferência com ✓ e "OK: o fluxo inteiro chegou ao fim." (exit 0). Além das de sempre (concluída e arquivada, QA aprovada na rodada 2, pendência registrada, `REVIEW.md`, um `fase-N.diff` por fase, triagem respondida), elas conferem as regras novas: `spec.json` com `experiencia`, `provaPor` e a pergunta para a Arquiteta; `plano.json` com `padroes`, `comoProvar`, `qa.exigida` e `paralelizavel` `[[2,3]]`; a verificação do projeto antes e depois; a correção do techlead; a documentação sem fase; um review final só, com a correção conferida pela Arquiteta (`conferir_correcao`); as baixas automáticas (documentar e conferência); e o custo da condução igual à soma por papel;
 - a pasta final em `C:\Users\pierr\Mikoshi\simulacao-g29\backlog\laboratorio-2026-10-27-…` com `SPEC.md`, `spec.json`, `PLAN.md`, `plano.json`, `fases/fase-1..7.diff`, `fases/doc-1.diff`, `fases/verificacao-fase-N.antes.json` e `.depois.json`, `fases/achados.jsonl`, `triagem.json` respondida, `qa.json`, `QA.md`, `pendencias.json`, `REVIEW.md`, `historico.md`.
 
 **O que acontece em cada perna** (o que mudou em relação à simulação de antes; sete fases em vez de seis):
@@ -61,7 +61,7 @@ Esperar, no fim:
 4. **Triagem.** A Arquiteta responde com uma fase nova (a camada de dados, `origem: triagem`, com `padroes`).
 5. **Techlead, parte 2 (`resume`).** Roda a camada de dados (fase 4), repete a fase 2 (tentativa 2, passa), roda a tela (fase 3) e vê que o teste dela só cobre a tarefa vencida: abre sozinho a fase 5 (`acrescentar_fase`, `origem: techlead`, dentro dos limites: critério C1, arquivo que a atividade já tocou, instrução curta, `motivo`, `padroes`), sem triagem e sem gate; `atividade.json` ganha `correcoesDoTechlead: 1`.
 6. **QA e correção.** Rodada 1 reprova C1 (a página não agrupa; a QA lê o HTML pelo `chamar_api`), a fase 6 nasce com `origem: qa`, a rodada 2 aprova.
-7. **Fechamento.** O review final acha um `[corrige]` de código e um de `README.md`. A Arquiteta chama `documentar` (o README ganha uma seção; `documentacoes` com `d-1` e `fases/doc-1.diff`; sem fase, sem pergunta ao Jean) e depois `acrescentar_fase` com `origem: review` para o código (fase 7; o techlead roda e entrega). Segundo review final: sobra um `[corrige]` que a prova da QA responde. Então: uma fase `origem: review` pedida depois do 2º final é **recusada** ("uma rodada de correção por review", recusa esperada nº 3); um 3º `revisar_mudanca` sem código novo devolve "o review final anterior vale" (aceito, sem revisor); e um 3º com código mexido é **recusado** ("duas rodadas de review já rodaram", recusa esperada nº 4 — para haver código mexido depois do 2º final o roteiro grava uma reabertura de fase no `atividade.json`, porque nenhuma ferramenta da Arquiteta consegue isso). Segue: `registrar_pendencias` (uma com `registrar: true`), `consolidar` e `concluir_atividade` com `achados_resolvidos` por `arquivo:linha` (`src/tela.js:4`, tipo `evidencia`, `provas/qa/c1/resultado.json`).
+7. **Fechamento.** O review final acha um `[corrige]` de código e um de `README.md`. A Arquiteta chama `documentar` (o README ganha uma seção; `documentacoes` com `d-1` e `fases/doc-1.diff`; sem fase, sem pergunta ao Jean) e depois `acrescentar_fase` com `origem: review` para o código (fase 7; o techlead roda e entrega). Um review final por atividade (PENDENCIAS-V2 item 13): o 2º `revisar_mudanca` é **recusado** ("um review final por atividade; a correção se confere com conferir_correcao", recusa esperada nº 3). A Arquiteta chama `conferir_correcao` duas vezes: a 1ª (só `fases: [7]`) devolve o diff da fase e a verificação mecânica sem gravar nada; a 2ª (com `conferido` e `achados_resolvidos: ['src/vencidas.js:6']`) grava `conferenciaDaCorrecao` no `atividade.json` e a seção "## Conferência da correção pela arquiteta" no `REVIEW.md`. Então: uma fase `origem: review` pedida depois da conferência é **recusada** ("uma rodada de correção por review", recusa esperada nº 4); outro `revisar_mudanca` devolve "o review final anterior vale" (aceito, sem revisor); e a conferência repetida é **recusada** ("já foi conferida", recusa esperada nº 5). Segue: `registrar_pendencias` (uma com `registrar: true`), `consolidar` e `concluir_atividade` sem `achados_resolvidos`: o achado do README recebeu baixa automática em `documentar` (o diff tocou o arquivo) e o de `src/vencidas.js:6` em `conferir_correcao`; a lista `achadosDoFinal` some do `atividade.json` quando a pendência vira sub-atividade (decisão de 22/10), e a prova fica no `REVIEW.md`.
 
 ## 3. A simulação com você respondendo pela tela (o teste de verdade)
 
@@ -100,7 +100,7 @@ npm run simular:agentes -- --modo com-jean --ritmo 1500
 4. **A fase 2 e a triagem.** A fase 2 falha uma vez ("FALHOU · Teste da fase 2") e o techlead pede triagem; a ficha mostra o bloco "Triagem aberta" com o motivo: **arquivo novo**, que a correção própria dele não cobre (a tentativa dele foi recusada). "A bola passou para a Arquiteta (Opus)"; ela responde com uma fase de correção (tag `TRIAGEM` na fase 4); "O techlead retomou a sessão" e a fase 2 passa na tentativa 2.
 5. **A correção do techlead.** Depois da fase 3 aparece a fase 5, "Caso da tarefa em dia no teste da tela", com `origem: techlead` (evento `correcao-do-techlead`, "1 de 3"; se a web ainda não conhece essa origem, a fase aparece sem tag): ninguém pediu triagem nem ok para ela.
 6. **A QA.** "A bola passou para a QA (Sonnet)", "Com quem: QA". Na Frequência, "Veredito da QA: reprovado — 1 de 3 critérios provados", e uma fase nova "Corrigir C1 (QA, rodada 1)" (fase 6) com a tag `QA`. O techlead corrige, a QA volta e aprova. Na gaveta, a aba **QA** mostra a tabela por critério.
-7. **O fechamento.** "Arquiteta fechando". "REVIEW FINAL · 0 bloqueia · 2 corrige · 1 nit". Uma **documentação** (evento `documentacao-feita`, `d-1`, README) que não aparece como fase, e uma fase com a tag `REVIEW` (fase 7, só de código). Segundo review final com 1 corrige, respondido com a prova da QA; o terceiro não roda. "Registrei 1 pendência para depois" e a barra **Pendências** na ficha (abre com o motivo e "registrada como …").
+7. **O fechamento.** "Arquiteta fechando". "REVIEW FINAL · 0 bloqueia · 2 corrige · 1 nit". Uma **documentação** (evento `documentacao-feita`, `d-1`, README) que não aparece como fase, e uma fase com a tag `REVIEW` (fase 7, só de código). Um review final só; a correção aparece como "conferência da correção" no `REVIEW.md` da gaveta, sem segundo revisor. "Registrei 1 pendência para depois" e a barra **Pendências** na ficha (abre com o motivo e "registrada como …").
 8. **Concluída.** O boletim com Pendências (1), "Documentar: README.md atualizado por documentar d-1", deriva (3 fases no plano, 4 acrescentadas, 2 repetições) e custo por papel (os valores são fictícios na simulação). A pendência aparece como atividade registrada na workstation do laboratório.
 
 Nenhum gate do merge aparece: a ficha da simulação é `deploy: jean`, sem Azure nem multi-repositório, que é a única combinação em que o gate do merge existe hoje.
@@ -127,3 +127,30 @@ Nenhum gate do merge aparece: a ficha da simulação é `deploy: jean`, sem Azur
 4. A web: `npm run implantar` da branch.
 5. Nenhuma atividade da REIN rodando na hora da troca. As já abertas seguem como Arquiteta única até fechar.
 6. A primeira atividade real pequena no laboratório, medindo custo por papel contra a P1 (US$ 31,94, 20 fases, 38 cartões).
+
+## 7. Na VPS: a atividade de teste da REIN
+
+Depois da implantação (§6) e de uma atividade pequena no laboratório, a régua de cada rodada de melhorias é **uma atividade fixa na REIN**, com o mesmo texto sempre, que percorre os três repositórios (Ctrle `api/v1`, Ctrle7Api, Ctrle7Web), usa todas as ferramentas e para no cartão do merge, sem merge. O pedido, o que cada agente deve fazer (gabarito), as metas e a limpeza estão em `docs/G29-ATIVIDADE-DE-TESTE-REIN.md`; leia a §7 dele (o que confirmar antes da primeira vez) e a §5 (como rodar).
+
+O resumo do que você faz:
+
+1. Cola o pedido da §1 do documento no chat do projeto REIN, sem mudar uma palavra. Responde só os cartões (a pergunta da PO com a opção recomendada, SPEC, plano, comandos no `teste05`).
+2. No cartão do merge, **Devolver**, com o texto "Atividade de teste da régua: não faça o merge. Cancele a atividade." Nunca aprovar: o Ctrle é de outra equipe.
+3. Mede com `npm run medir`. O script é um arquivo só, Node puro, sem dependência, e roda onde estiver a pasta da atividade:
+
+```powershell
+# no PC, com a pasta trazida da VPS (~/backlog/<slug>, com o sessao.jsonl dentro) ou com --sessao <cópia do arq-rein.jsonl>
+npm run medir -- .\<pasta-da-atividade>
+npm run medir -- .\<pasta-da-atividade> --contra .\<pasta-da-rodada-anterior>
+npm run medir -- .\<pasta-da-atividade> --json > medida.json
+```
+
+```bash
+# na VPS (o scp do script para ~/mikoshi-ponte/ é seu); aceita o slug inteiro ou um pedaço único dele
+node ~/mikoshi-ponte/medir-atividade.mjs <slug>
+node ~/mikoshi-ponte/medir-atividade.mjs <slug> --contra <slug-da-rodada-anterior>
+```
+
+O que esperar no relatório: um cabeçalho (custo total e por papel, condução em %, fases por origem, tentativas, triagens, reviews, QA, documentações, pendências, cartões ao Jean, observações por momento), a tabela das **pernas** (papel, modelo, sessão nova/retomada/fork, duração, custo), o **tempo de modelo × ferramenta × espera pelo Jean × parada** por perna, as esperas pelo Jean, as fases (dev, ciclo, teste, verificação, modelo), o **contexto por chamada** com ALERTA acima de 400 mil, as recusas por papel e ferramenta, a QA por critério e a conferência com o `atividade.json`. Os números têm de bater com o `atividade.json`; uma linha `DIVERGE` na última seção é defeito do script ou do log: anote.
+
+Para ver o script funcionando sem a VPS: `npm run test:medir` (mais de cem casos sobre um JSONL montado à mão) e `npm run medir -- --raiz C:\Users\pierr\Documents\mikoshi-web\fixtures\raiz rein-2026-10-27-tarefas-vencidas-na-listagem` (a fixture viva da REIN, que a plataforma web usa nos testes).

@@ -75,29 +75,110 @@ function normalizar(comando: string): string {
 }
 
 /**
+ * Item 4 do PENDENCIAS-V2 (REIN, 27/10, fase 1 da atividade "versão no Sobre"): o `ambientes.json` declara o `docker run … -v
+ * /home/jean/…/Ctrle7Api:/home/jean/…/Ctrle7Api …` com o caminho absoluto, e a fase escreveu a MESMA coisa com `"$PWD"` — não
+ * casou, e a fase rodou sem teste. As grafias do diretório atual (`"$PWD"`, `'$PWD'`, `${PWD}`, `$(pwd)`, com ou sem aspas) e o
+ * caminho absoluto do repositório viram um valor só (`$PWD`) ANTES de comparar. `$(pwd)` é trocado antes da guarda de cauda de
+ * propósito: é a única substituição de comando que não esconde nada; `$(pwd; …)` continua barrado.
+ */
+const MARCA_PWD = '$PWD'
+const RE_PWD = /"\$\(pwd\)"|'\$\(pwd\)'|\$\(pwd\)|"\$\{PWD\}"|'\$\{PWD\}'|\$\{PWD\}|"\$PWD"|'\$PWD'|\$PWD(?![\w])/g
+
+function normalizarPwd(comando: string, pasta?: string): string {
+  let c = comando.replace(RE_PWD, MARCA_PWD)
+  const p = (pasta ?? '').replace(/\\/g, '/').replace(/\/+$/, '')
+  if (p) {
+    const esc = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Com ou sem aspas; `(?![\w.-])` impede `/x/api` de casar o começo de `/x/api-velha`. O `:` e o `/` que vêm depois ficam.
+    c = c.replace(new RegExp(`"${esc}"|'${esc}'|${esc}(?![\\w.-])`, 'g'), MARCA_PWD)
+  }
+  return c
+}
+
+/** O que sobra do `$(pwd)` num comando que vai RODAR: a forma com aspas, que o `/bin/sh` expande sem abrir subshell. */
+function pwdParaRodar(comando: string): string {
+  return comando.replace(/"\$\(pwd\)"|'\$\(pwd\)'|\$\(pwd\)/g, '"$PWD"')
+}
+
+/**
  * `true` quando `comando` é um comando de teste aceito: um dos corredores
  * comuns acima, OU — por igualdade EXATA do texto já normalizado, ou com
  * argumentos simples quando ele termina num corredor (`argumentosParaCorredor`,
- * abaixo) — um item de `extras` (G23 §2: os `comandosDeTeste` que o PROJETO
- * declara em `ambientes.json`, via `src/main/ambientes.ts`). Qualquer cauda
- * (ver `CAUDA_PROIBIDA`) reprova antes de olhar corredor ou `extras` — então
- * um item de `extras` com cauda acrescentada nunca bate por igualdade exata
- * (o texto mudou) nem passa pela guarda de cauda.
+ * abaixo), ou só o SUFIXO de um embrulho declarado (`sufixoDoEmbrulho`) — um
+ * item de `extras` (G23 §2: os `comandosDeTeste` que o PROJETO declara em
+ * `ambientes.json`, via `src/main/ambientes.ts`). Qualquer cauda (ver
+ * `CAUDA_PROIBIDA`) reprova antes de olhar corredor ou `extras` — então um
+ * item de `extras` com cauda acrescentada nunca bate por igualdade exata (o
+ * texto mudou) nem passa pela guarda de cauda. `pasta` é o caminho absoluto do
+ * repositório, para `$PWD` e ele valerem o mesmo (item 4).
  */
-export function ehComandoDeTeste(comando: string, extras: readonly string[] = []): boolean {
-  const normalizado = normalizar(comando)
-  if (!normalizado || CAUDA_PROIBIDA.test(normalizado)) return false
-  if (aceitaComoTeste(normalizado, extras)) return true
+export function ehComandoDeTeste(comando: string, extras: readonly string[] = [], pasta?: string): boolean {
+  return comandoDeTesteParaRodar(comando, extras, pasta) !== null
+}
+
+/**
+ * O comando que de fato RODA quando `comando` é aceito — `null` quando não é. É a mesma régua de `ehComandoDeTeste`, mas
+ * devolvendo o texto a executar, porque desde o item 4 o que roda nem sempre é o que a fase escreveu:
+ *  - casou com um declarado (igual, ou declarado + argumentos simples): roda o DECLARADO mais a cauda — o caminho absoluto e a
+ *    imagem são os do `ambientes.json`, não a variante com `"$PWD"` que a fase escreveu;
+ *  - citou só o sufixo de um embrulho declarado (`php artisan test --testsuite=Contrato` com `docker run … php artisan test`
+ *    no ambiente): roda o embrulho mais o sufixo da fase. Na fase 4 da REIN de 27/10 o sufixo casou um corredor comum e rodou
+ *    FORA do contêiner (exit 255), custando uma tentativa — por isso o embrulho vem ANTES dos corredores comuns: nunca rodar o
+ *    sufixo fora dele;
+ *  - corredor comum sem declarado que o embrulhe: o próprio comando, com `$(pwd)` na forma `"$PWD"`.
+ */
+export function comandoDeTesteParaRodar(comando: string, extras: readonly string[] = [], pasta?: string): string | null {
+  const cru = normalizar(comando)
+  const normalizado = normalizarPwd(cru, pasta)
+  if (!normalizado || CAUDA_PROIBIDA.test(normalizado)) return null
+  const direto = resolverComoTeste(cru, normalizado, extras, pasta)
+  if (direto !== null) return direto
   // `npm run lint --prefix <pasta>` e `npm --prefix <pasta> run lint` (2026-10-25): rodar de FORA da pasta do projeto
   // é a mesma verificação. O `--prefix` só escolhe onde o npm roda; o script continua tendo de ser um corredor ou um
   // comando que o ambiente declarou — então `npm run build --prefix x` segue recusado, e não há lista nova de scripts.
   const semPrefixo = tirarPrefixoDoNpm(normalizado)
-  return semPrefixo !== null && aceitaComoTeste(semPrefixo, extras)
+  return semPrefixo !== null && resolverComoTeste(semPrefixo, semPrefixo, extras, pasta) !== null ? pwdParaRodar(cru) : null
 }
 
-function aceitaComoTeste(normalizado: string, extras: readonly string[]): boolean {
-  if (extras.some((extra) => normalizar(extra) === normalizado || argumentosParaCorredor(normalizar(extra), normalizado))) return true
-  return CORREDORES.some((re) => re.test(normalizado))
+function resolverComoTeste(cru: string, normalizado: string, extras: readonly string[], pasta?: string): string | null {
+  for (const extra of extras) {
+    const declarado = normalizar(extra)
+    if (!declarado) continue
+    const pelaDeclaracao = casaComDeclarado(declarado, normalizado, pasta)
+    if (pelaDeclaracao !== null) return pelaDeclaracao
+  }
+  return CORREDORES.some((re) => re.test(normalizado)) ? pwdParaRodar(cru) : null
+}
+
+/**
+ * O comando que roda quando `comando` (já normalizado) casa o `declarado` (já normalizado): o declarado tal como está no
+ * `ambientes.json` — mais a cauda de argumentos simples, quando houver. `null` quando não casa. As três formas de casar: igual
+ * (com `$PWD` e o caminho do repositório valendo o mesmo), declarado + argumentos para o corredor em que ele termina, e só o
+ * sufixo-corredor do embrulho (mais argumentos). Usada por `comandoDeTesteParaRodar` e por `linhaDoComandoDaMaquina`.
+ */
+function casaComDeclarado(declarado: string, comando: string, pasta?: string): string | null {
+  const d = normalizarPwd(declarado, pasta)
+  if (d === comando) return declarado
+  if (argumentosParaCorredor(d, comando)) return `${declarado}${comando.slice(d.length)}`
+  const sufixo = sufixoDoEmbrulho(d)
+  if (sufixo && sufixo !== d && (comando === sufixo || comando.startsWith(`${sufixo} `)) && CORREDORES.some((re) => re.test(comando))) {
+    return `${declarado}${comando.slice(sufixo.length)}`
+  }
+  return null
+}
+
+/**
+ * O corredor comum em que um comando declarado TERMINA (`docker run … php artisan test` → `php artisan test`; `ssh x npm test` →
+ * `npm test`), ou `null` quando ele não termina em nenhum (um script próprio, `./scripts/suite.sh`). É o que define um
+ * "embrulho" (item 4): o declarado é o embrulho, o sufixo é o corredor que roda dentro dele.
+ */
+function sufixoDoEmbrulho(declarado: string): string | null {
+  const palavras = declarado.split(' ')
+  for (let i = 0; i < palavras.length; i++) {
+    const final = palavras.slice(i).join(' ')
+    if (CORREDORES.some((re) => re.test(final))) return final
+  }
+  return null
 }
 
 /**
@@ -121,13 +202,14 @@ function tirarPrefixoDoNpm(normalizado: string): string | null {
  * fase voltou "falhou" sem rodar teste nenhum. O comando da máquina precisa chegar como o que MANDA, não como sugestão.
  *
  * Com vários comandos no ambiente, vale o que o campo `teste` da fase cita entre crases (igual ao declarado, ou o declarado
- * mais argumentos); sem citação, a lista toda. Sem comando declarado, `''` — e o brief fica como era.
+ * mais argumentos, ou só o sufixo-corredor de um embrulho declarado — item 4, com `$PWD` e `pasta` valendo o mesmo); sem
+ * citação, a lista toda. Sem comando declarado, `''` — e o brief fica como era.
  */
-export function linhaDoComandoDaMaquina(comandos: readonly string[], testeDaFase = ''): string {
+export function linhaDoComandoDaMaquina(comandos: readonly string[], testeDaFase = '', pasta?: string): string {
   const declarados = [...new Set(comandos.map((c) => c.trim()).filter(Boolean))]
   if (!declarados.length) return ''
-  const citados = [...testeDaFase.matchAll(/`([^`]+)`/g)].map((m) => normalizar(m[1]))
-  const dosCitados = declarados.filter((d) => citados.some((c) => c === normalizar(d) || c.startsWith(`${normalizar(d)} `)))
+  const citados = [...testeDaFase.matchAll(/`([^`]+)`/g)].map((m) => normalizarPwd(normalizar(m[1]), pasta))
+  const dosCitados = declarados.filter((d) => citados.some((c) => casaComDeclarado(normalizar(d), c, pasta) !== null))
   const usar = dosCitados.length ? dosCitados : declarados
   const regra = 'ignore receitas de docker do CLAUDE.md do repositório'
   return usar.length === 1

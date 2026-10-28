@@ -668,23 +668,153 @@ export const textoDosGrupos = (grupos: readonly (readonly number[])[]): string =
  */
 export function problemasDeComoProvar(
   fases: ReadonlyArray<{ nome?: string; atende?: readonly string[] | string; comoProvar?: string }>,
-  spec: Pick<SpecJson, 'criterios'> | null
+  spec: Pick<SpecJson, 'criterios'> | null,
+  /**
+   * PENDENCIAS-V2 item 5: os nomes dos logins da ficha (`navegador.json`). Com mais de um, o `comoProvar` de fase que atende critério
+   * de TELA precisa dizer qual (`entrar_como`). Ausente/vazio = a ficha não tem login a escolher.
+   */
+  opcoes: { logins?: readonly string[]; numeroInicial?: number } = {}
 ): string[] {
   if (!spec) return []
   const provaPor = new Map(spec.criterios.map((c) => [c.id.toUpperCase(), c.provaPor]))
+  const logins = (opcoes.logins ?? []).map((l) => l.trim()).filter(Boolean)
   const problemas: string[] = []
   for (const [i, f] of fases.entries()) {
-    if (f.comoProvar?.trim()) continue
+    const numero = (opcoes.numeroInicial ?? 1) + i
+    const rotulo = `fase ${numero}${f.nome ? ` ("${f.nome}")` : ''}`
     const ids = (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;]/) : [])
       .map((x) => x.trim().toUpperCase())
       .filter((x) => x && provaPor.has(x))
     const exigem = ids.filter((id) => provaPor.get(id) === 'tela' || provaPor.get(id) === 'api')
-    if (exigem.length)
+    if (!f.comoProvar?.trim()) {
+      if (exigem.length)
+        problemas.push(
+          `${rotulo} atende ${exigem.map((id) => `${id} (${provaPor.get(id)})`).join(', ')} sem comoProvar: diga a chamada ou os passos de tela, o dado de entrada e o que deve aparecer`
+        )
+      continue
+    }
+    // Item 5 (REIN 27/10: a QA gastou 7 min e 9 provas de tela para achar a rota de Configurações): critério de TELA pede a rota
+    // exata (ou a URL) e, quando a ficha tem mais de um login, o nome do login a usar.
+    const deTela = exigem.filter((id) => provaPor.get(id) === 'tela')
+    if (!deTela.length) continue
+    const falta = faltaNoComoProvarDeTela(f.comoProvar, logins)
+    if (falta.length)
       problemas.push(
-        `fase ${i + 1}${f.nome ? ` ("${f.nome}")` : ''} atende ${exigem.map((id) => `${id} (${provaPor.get(id)})`).join(', ')} sem comoProvar: diga a chamada ou os passos de tela, o dado de entrada e o que deve aparecer`
+        `${rotulo} atende ${deTela.join(', ')} (tela) e o comoProvar não diz ${falta.join(' nem ')}: a QA não procura a tela — escreva a rota exata (começando por /, ex.: "/configuracoes/sobre") ou a URL${logins.length > 1 ? `, e o login da ficha a usar (entrar_como: ${logins.join(' | ')})` : ''}`
       )
   }
   return problemas
+}
+
+/** Uma rota (`/algo`, no começo ou depois de espaço/aspas/parêntese), a raiz `/` sozinha (a página inicial é rota) ou uma URL http(s). */
+const RE_ROTA_OU_URL = /(^|[\s"'`(:])\/([\w.~-][\w./~:?=&%-]*)?(?=$|[\s"'`).,;:])|https?:\/\/\S+/i
+
+/** O que falta num `comoProvar` de critério de tela: "a rota (ou URL)" e, com mais de um login na ficha, "o login (entrar_como)". */
+export function faltaNoComoProvarDeTela(comoProvar: string, logins: readonly string[]): string[] {
+  const falta: string[] = []
+  if (!RE_ROTA_OU_URL.test(comoProvar)) falta.push('a rota (ou URL) da tela')
+  if (logins.length > 1 && !logins.some((l) => new RegExp(`(^|[^\\w-])${l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`, 'i').test(comoProvar))) {
+    falta.push(`qual login da ficha usar (entrar_como: ${logins.join(' | ')})`)
+  }
+  return falta
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PENDENCIAS-V2 item 6 — o padrão que o CLAUDE.md EXIGE para um tipo de mudança é padrão da fase e verificação do review
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Uma exigência do `CLAUDE.md`: a linha, o comando (entre crases) e os alvos (extensão `.vue`, glob `*.blade.php` ou pasta `src/telas/`). */
+export type ExigenciaDoClaudeMd = { linha: string; comando: string; alvos: string[] }
+
+const RE_PALAVRA_DE_EXIGENCIA = /\b(exig\w*|rod[ae]\w*|precis\w*|obrigat[oó]ri\w*|sempre)\b/i
+const RE_COMANDO = /^(npm|npx|pnpm|yarn|node|php|composer|python|pytest|make|cargo|go|dotnet|bun|deno|\.\/|bin\/)/i
+
+/**
+ * Extrator SIMPLES por regex, como o item 6 pede: linhas do `CLAUDE.md` com crases E uma das palavras exige|roda|precisa|obrigatório|
+ * sempre. O comando é o trecho entre crases que parece comando (`npm run conferir:telas`, `composer test`); os alvos são os outros
+ * trechos entre crases (`.vue`, `*.blade.php`, `src/telas/`) mais as extensões soltas da linha ("arquivos .vue"). Linha sem comando ou
+ * sem alvo não é exigência. Na REIN de 27/10 o `CLAUDE.md` do Web exigia `npm run conferir:telas` para `.vue`, o plano não o pôs nos
+ * `padroes` e o revisor o cobrou em vez de rodar.
+ */
+export function exigenciasDoClaudeMd(texto: string): ExigenciaDoClaudeMd[] {
+  const saida: ExigenciaDoClaudeMd[] = []
+  for (const bruta of texto.replace(/\r\n/g, '\n').split('\n')) {
+    const linha = bruta.trim()
+    if (!linha.includes('`') || !RE_PALAVRA_DE_EXIGENCIA.test(linha)) continue
+    const trechos = [...linha.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim()).filter(Boolean)
+    const comando = trechos.find((t) => RE_COMANDO.test(t) || /\s--?\w/.test(t))
+    if (!comando) continue
+    const alvos = new Set<string>()
+    for (const t of trechos) {
+      if (t === comando) continue
+      if (/^\*?\.[\w.]+$/.test(t) || /[\\/]/.test(t) || /^\*\*?\//.test(t)) alvos.add(t.replace(/^\*(?=\.)/, ''))
+    }
+    for (const m of linha.replace(/`[^`]+`/g, ' ').matchAll(/(?:^|[\s(,])(\*?\.[a-z][\w.]{0,12})(?=[\s,.;:)]|$)/gi)) alvos.add(m[1]!.replace(/^\*(?=\.)/, ''))
+    if (!alvos.size) continue
+    saida.push({ linha, comando, alvos: [...alvos] })
+  }
+  return saida
+}
+
+/** O arquivo bate com um alvo da exigência? Extensão (`.vue` ↔ `Sobre.vue`), glob simples (`*.blade.php`) ou pasta/prefixo (`src/telas/`). */
+export function arquivoCasaComAlvo(arquivo: string, alvo: string): boolean {
+  const a = arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
+  const t = alvo.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
+  if (!a || !t) return false
+  if (/^\.[\w.]+$/.test(t)) return a.endsWith(t)
+  if (t.includes('*')) {
+    const re = new RegExp(`(^|/)${t.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '(.*/)?').replace(/\*/g, '[^/]*')}$`)
+    return re.test(a)
+  }
+  const pasta = t.endsWith('/') ? t : `${t}/`
+  return a === t || a.startsWith(pasta) || a.includes(`/${pasta}`) || a.endsWith(`/${t}`)
+}
+
+/** As exigências cujos alvos casam com algum dos `arquivos` (os tocados pela atividade, ou os citados por uma fase). */
+export function exigenciasQueCasam(exigencias: readonly ExigenciaDoClaudeMd[], arquivos: readonly string[]): ExigenciaDoClaudeMd[] {
+  return exigencias.filter((e) => e.alvos.some((alvo) => arquivos.some((arq) => arquivoCasaComAlvo(arq, alvo))))
+}
+
+/** O comando da exigência já está entre os `padroes` da fase (citado literalmente, ou pelo nome do script `conferir:telas`)? */
+function padroesCitamOComando(padroes: readonly string[] | undefined, comando: string): boolean {
+  const alvo = comando.trim().toLowerCase()
+  const script = /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:.-]+)/i.exec(comando)?.[1]?.toLowerCase()
+  return (padroes ?? []).some((p) => {
+    const q = p.toLowerCase()
+    return q.includes(alvo) || (!!script && script.includes(':') && q.includes(script))
+  })
+}
+
+/**
+ * Item 6: AVISO (não recusa) por fase cuja instrução toca arquivos do tipo que o `CLAUDE.md` do repositório dela condiciona a um
+ * comando, quando esse comando não está nos `padroes`. `lerClaudeMd(repositorio)` devolve o texto do CLAUDE.md da fase (ou `''`);
+ * `citados(instrucao)` os arquivos citados. Fase de ambiente, documentação e só-comentário ficam de fora. Devolve uma linha por caso,
+ * com a linha do CLAUDE.md, para a Arquiteta corrigir os `padroes` antes do gate (ou o techlead, na correção).
+ */
+export function avisosDePadroesExigidosPeloClaudeMd(
+  fases: ReadonlyArray<{ nome?: string; instrucao: string; padroes?: readonly string[]; repositorio?: string; tipo?: string; documentacao?: boolean; so_comentario?: boolean }>,
+  lerClaudeMd: (repositorio: string | undefined) => string,
+  citados: (instrucao: string) => string[],
+  numeroInicial = 1
+): string[] {
+  const avisos: string[] = []
+  const cache = new Map<string, ExigenciaDoClaudeMd[]>()
+  for (const [i, f] of fases.entries()) {
+    if (f.tipo === 'ambiente' || f.documentacao || f.so_comentario) continue
+    const chave = f.repositorio ?? ''
+    if (!cache.has(chave)) cache.set(chave, exigenciasDoClaudeMd(lerClaudeMd(f.repositorio)))
+    const exigencias = cache.get(chave)!
+    if (!exigencias.length) continue
+    // O que a fase toca: os arquivos citados e, para "arquivos .vue" dito em prosa, as extensões que a própria instrução menciona.
+    const arquivos = [...citados(f.instrucao), ...[...f.instrucao.matchAll(/(?:^|[\s(,`])(\*?\.[a-z][\w.]{0,12})(?=[\s,.;:)`]|$)/gi)].map((m) => `x${m[1]!.replace(/^\*/, '')}`)]
+    for (const e of exigenciasQueCasam(exigencias, arquivos)) {
+      if (padroesCitamOComando(f.padroes, e.comando)) continue
+      avisos.push(
+        `fase ${numeroInicial + i}${f.nome ? ` ("${f.nome}")` : ''} toca ${e.alvos.join('/')} e o CLAUDE.md${f.repositorio ? ` de ${f.repositorio}` : ''} exige \`${e.comando}\` para isso (linha: "${e.linha.slice(0, 160)}") — inclua-o nos padroes da fase (é o que o dev roda antes de dizer pronto e o techlead cobra), e o review final o roda como verificação da casa`
+      )
+    }
+  }
+  return avisos
 }
 
 /** Grava `plano.json` a partir do `atividade.json` que `definirFases` acabou de gravar. */
