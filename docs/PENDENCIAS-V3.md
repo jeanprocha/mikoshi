@@ -58,7 +58,16 @@ mais curto até elas passa pelos tetos (fase 2) e pelo custo da Arquiteta (fase 
 | 0.8 | Sobras nos clones do Linux (`backup/linux-duas-bases-2026-10-19` e o `stash` da Api) e lixo na VPS que a guarda não me deixa apagar (`/tmp/mikoshi-teste-navegador-27764-…`, `~/regua/…/rodada-2/` vazia, `anterior-*` no servidor do C7). | Apagar. |
 | 0.9 | Configuração só sua: `comandosDeVerificacao` do Web só com `lint:check` e `types:check`; `.env` vazio no clone da Api na VPS; token do Telegram; Node 24 no build do Web. | Fazer antes da rodada 2 o primeiro (8 min por fase de Web). |
 
-**Pronto quando:** as nove linhas têm resposta registrada aqui.
+**Decidido pelo Jean em 28/10 à noite:** 0.1 ok (padrões; medir a rodada 2) · 0.2 ok (a pergunta só oferece o que o
+estado permite; achado medido depois do review vira pendência) · 0.3 ok (rodada de teste não publica; apagar as três
+famílias no Azure) · 0.4 confirmado · 0.5 opção A · 0.6 ok (classes pré-aprovadas só no ambiente de teste) · 0.7 fica
+registrado, cada ponto conforme a necessidade · 0.8 e 0.9: comandos gerados para o Jean aplicar (abaixo).
+
+Fatos conferidos ao gerar os comandos: o `.env` do clone da Api na VPS já existe desde 25/10 (0.9 fechado nessa parte);
+o Telegram (G.26) mora no app v1 (`src/main/telegram.ts`), que o Jean não usa — vai para a fase 5 como "levar à web";
+as pastas `anterior-*` ficam no servidor de homologação do C7 e o caminho exato se confere pelo cartão antes de apagar.
+
+**Pronto quando:** as nove linhas têm resposta registrada aqui. ✔
 
 ### Fase 1 — antes da rodada 2 (plataforma, pequeno, um dia)
 
