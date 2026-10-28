@@ -1116,3 +1116,15 @@ Q. **Faltam `prompts/revisor-N.md` e `prompts/qa.md`** (o pedido ao revisor de 1
 R. **O mapa de testes existe no `ambientes.json` da REIN e o item 16 não o casou** (áreas por nome, `--filter=Os` sem
    caminho × arquivos em `app/Services/Os/`); e o filtro `--filter=Os` tem 673 testes — a revisão das suítes
    (regra: o techlead decide o teste e confere redundância; `mapaDeTestes` com filtros por classe) é o que resolve.
+
+### Decisões do Jean depois da rodada 0 (28/10)
+
+- **Modelos:** o techlead é no mínimo Sonnet, sem exceção (a variável `MIKOSHI_MODELO_TECHLEAD` não pode baixá-lo; o
+  padrão volta de Haiku para Sonnet). Dev e QA são "decisão na hora": o dev já é por fase no plano; a QA passa a ter
+  modelo escolhido na atividade (campo no plano ou na entrega à QA), Sonnet por padrão, Haiku quando as provas são
+  simples. A triagem segue Haiku. Motivo: na rodada 0 o techlead em Haiku serviu, a QA em Haiku errou em série.
+- **Testes:** a suíte é grande demais (Api 1.291, `--filter=Os` 673, Web 2.068). Regra nova: o techlead decide o teste
+  da fase (arquivo, caso, novo/estendido/já coberto) e confirma redundância contra os existentes antes de o dev
+  escrever; o dev escreve só aquele caso e roda só aquele arquivo. Revisão das suítes como atividade por repositório
+  (Api primeiro), com o `mapaDeTestes` por classe como produto. Em aberto: o techlead decide e o dev escreve, ou o
+  techlead escreve o teste ele mesmo.
