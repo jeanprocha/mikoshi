@@ -930,3 +930,18 @@ inicial (CLAUDE.md, .IA, os moldes citados) e o vitest subindo.
 13. **Um review final só, pela sessão de revisor, e a correção conferida pela própria Arquiteta:** o revisor de olhos
     frescos roda uma vez; a correção que sair dele é lida pela Arquiteta (com o item 8 ela conhece o código), com o diff
     da correção e a verificação mecânica, sem segundo revisor nem suíte inteira. Substitui "duas rodadas de review".
+
+### Itens 14 a 16 (28/10): paralelo entre repositórios, cartões, revisor por áreas
+
+14. **Fases em repositórios diferentes rodam juntas.** `executar_fases` já roda fases independentes do MESMO repositório
+    em paralelo (uma worktree por fase, merge depois); em projeto multi-repositório ele recusa. Quando as fases estão em
+    repositórios diferentes não há worktree a criar: cada uma roda na sua pasta. Na REIN de 27/10, as fases 1 (Api) e 2
+    (Web) eram independentes e rodaram em série: 10 min.
+15. **Menos cartões em série:** a pergunta da PO que não trava a SPEC vai junto no cartão do gate da SPEC (um clique);
+    e o Telegram (G.26, pronto, falta o token do bot) para responder do celular.
+16. **O revisor roda só as áreas tocadas do mapa de testes.** O mapa por área já existe na REIN (Api 19 áreas por
+    `--filter`/`--testsuite`, Web 11 por caminho, Mobile 8; 26/10). O pedido ao revisor passa a listar as áreas dos
+    arquivos tocados (`arquivosTocados` × `mapaDeTestes`) e manda rodar só elas; a suíte inteira só quando o plano
+    justificou no `escopo_de_teste`. Em 27/10 o revisor rodou as duas suítes completas duas vezes: ~19 min.
+- Avaliado e descartado: o custo da troca de perna. Medido no JSONL da REIN, entre o evento `agente` e a primeira
+  ferramenta da perna passam 4 a 9 s; nove pernas são ~1 min. Não é alavanca.
