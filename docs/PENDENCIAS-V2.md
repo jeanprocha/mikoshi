@@ -1231,3 +1231,9 @@ valem a partir da QA desta rodada e por inteiro na rodada 2.
   ponte recompletava: "modo-teste rodada 2" e `~/regua/<ref>/rodada-2/` vazia, embora o dublê e o fim da rodada já lessem o
   disco (rodada 1). Corrigido em aee8bd0 (a marca do `atividade.json` manda na retomada), implantado como `g29o`. A pasta
   `rodada-2` vazia na VPS é lixo para o Jean apagar (ou a rodada 2 a reaproveita).
+- **AD. Pergunta oferece o que a regra não deixa.** No fechamento, a Arquiteta mediu o banco (as 36 pendências do teste05
+  são `versao = 1`; a rota nova filtrava `versao = 3`) e perguntou "corrigir agora ou pendência?", recomendando corrigir; o
+  dublê aceitou e `acrescentar_fase` recusou ("uma rodada de correção por review"). Ou a pergunta só oferece o que cabe no
+  estado (a ferramenta `perguntar_ao_jean` conhece a atividade), ou a regra admite uma fase com origem `medicao` depois do
+  review quando quem achou foi a Arquiteta medindo, com nova `conferir_correcao`. Decisão do Jean; recomendo a primeira
+  (a regra existe para o review não virar laço) e registrar o achado como pendência que nasce atividade.
