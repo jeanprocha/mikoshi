@@ -161,7 +161,9 @@ export const ACRESCIMO_APROVAR_SPEC_DA_PO =
   `\n\nG.29 melhorias por agente, bloco 4 — travas da PO, todas ANTES de acordar o Jean: ` +
   `(1) \`decisoes\` é só de PRODUTO: decisão que cita caminho de arquivo, nome de função/classe ou \`snake_case\`, ou as palavras "estado", "campo", "coluna", "tabela", "enum" e "schema" é recusada ("a decisão N fala de estrutura") — o como vai na seção "Perguntas para a Arquiteta" da SPEC (\`registrar_atividade\`, secao "SPEC — Perguntas para a Arquiteta", um item por linha) e vira \`perguntasParaArquiteta\` no \`spec.json\`; a seção "Decidi sozinha" do SPEC.md passa pela mesma régua. ` +
   `(2) Quando algum critério de \`criterios_prova\` é \`tela\` ou \`api\`, o SPEC.md precisa da seção "## Experiência" (ou "## Experiência do usuário"): o fluxo passo a passo (lista numerada), os textos que a pessoa lê (entre aspas), o que muda em cada tela e um cenário "Cn: quando … então …" por critério de tela ou API. A recusa diz o que falta e traz o molde; o texto da seção vai para \`experiencia\` no \`spec.json\`. ` +
-  `(3) AVISA, sem recusar, o critério que fala a língua do desenvolvedor (código de saída, "exit", status HTTP, nome de arquivo ou de função): detalhe técnico é prova do plano, não critério.`
+  `(3) AVISA, sem recusar, o critério que fala a língua do desenvolvedor (código de saída, "exit", status HTTP, nome de arquivo ou de função): detalhe técnico é prova do plano, não critério. ` +
+  // REIN 27/10 23:57: a PO declarou `muda: false` sem olhar porque o gate pedia consumidores e ela não tem `procurar_consumidores`.
+  `(4) CONTRATO (projeto com vários repositórios, desenvolvimento): você não procura consumidores. Declare \`contrato: { muda, o_que, confirmar_pela_arquiteta: true }\` — sem consumidores — e o gate recusa sem a marca; o contrato vai ao Jean como "a confirmar pela Arquiteta no plano" e ela o completa em \`aprovar_plano\`.`
 
 /** Bloco 4 (item 16): o `observar_projeto` da PO. */
 export const ACRESCIMO_OBSERVAR_PROJETO_DA_PO =

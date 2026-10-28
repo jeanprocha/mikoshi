@@ -48,7 +48,8 @@ import {
   textoDoContrato,
   validarContrato,
   validarTermos,
-  type ContratoDaSpec
+  type ContratoDaSpec,
+  type ModoDaDeclaracao
 } from './consumidores'
 import { blocoDeProvasDeTela, carimboDaPasta, executarNaTela, lerConfigNavegador, type ConfigNavegador, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
@@ -65,7 +66,7 @@ import { REGRA_DE_IDIOMA } from './metodologia'
 // G.29 (PLANO-G29 §0.4): o código novo dos agentes nasce em módulos próprios e entra aqui por fiação mínima — handlers
 // (`ferramentas-*.ts`), descrições (`descricoes.ts`) e o estado em arquivos (`estado.ts`). Nada deles importa este arquivo.
 import type { Momento, Papel } from './agentes/papeis'
-import { lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, marcarPlanoAprovado, triagemAberta } from './agentes/estado'
+import { escreverSpec, lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, marcarPlanoAprovado, triagemAberta } from './agentes/estado'
 import {
   ACRESCIMO_ACRESCENTAR_FASE,
   ACRESCIMO_APROVAR_SPEC,
@@ -686,11 +687,16 @@ const campoContrato = z
         })
       )
       .optional()
-      .describe('Com `muda: true`, UMA entrada para CADA outro repositório do projeto (os só leitura também).')
+      .describe('Com `muda: true`, UMA entrada para CADA outro repositório do projeto (os só leitura também).'),
+    // REIN 27/10 23:57: a PO não tem procurar_consumidores; sem este campo ela só tinha o formato da Arquiteta e declarou `muda: false` sem olhar.
+    confirmar_pela_arquiteta: z
+      .boolean()
+      .optional()
+      .describe('SÓ A PO: `true` deixa a procura de consumidores para a Arquiteta (você não tem procurar_consumidores). Com ele você diz `muda` e `o_que` e NÃO lista `consumidores`; o contrato fica pendente e a Arquiteta o completa em aprovar_plano. A Arquiteta não usa este campo.')
   })
   .optional()
   .describe(
-    'Só em atividade de DESENVOLVIMENTO num projeto com vários repositórios — obrigatório lá, ignorado nos outros casos. A declaração de contrato: `{ muda: false }`, ou `{ muda: true, o_que, nasce_em, consumidores: [{ repositorio, onde, como_procurei }] }` com uma entrada por outro repositório, e só depois de rodar procurar_consumidores. Vai para o SPEC.md, para o cartão do Jean e para o pedido do revisor final.'
+    'Só em atividade de DESENVOLVIMENTO num projeto com vários repositórios — obrigatório lá, ignorado nos outros casos. A declaração de contrato: `{ muda: false }`, ou `{ muda: true, o_que, nasce_em, consumidores: [{ repositorio, onde, como_procurei }] }` com uma entrada por outro repositório, e só depois de rodar procurar_consumidores. PO: `{ muda, o_que, confirmar_pela_arquiteta: true }`, sem consumidores — a Arquiteta procura e completa no plano. Vai para o SPEC.md, para o cartão do Jean e para o pedido do revisor final.'
   )
 
 /** Esta atividade precisa da declaração de contrato? Desenvolvimento, num projeto com vários repositórios (`ehMultiRepo`). */
@@ -741,11 +747,42 @@ function notaDoFluxoComAgentes(a: Pick<Atividade, 'agente'>): string {
 function declararContrato(
   opts: { projeto: { repositorios?: RepositorioDoProjeto[] } },
   atividades: AtividadeService,
-  bruto: unknown
+  bruto: unknown,
+  modo: ModoDaDeclaracao = {}
 ): { ok: true; contrato: ContratoDaSpec } | { ok: false; mensagem: string } {
-  const r = validarContrato(bruto, opts.projeto.repositorios ?? [], atividades.obterAtiva()?.procurasDeConsumidores ?? [])
+  const r = validarContrato(bruto, opts.projeto.repositorios ?? [], atividades.obterAtiva()?.procurasDeConsumidores ?? [], modo)
   if (r.ok) atividades.gravarContratoDaSpec(r.contrato)
   return r
+}
+
+/**
+ * O contrato como vai ao `spec.json`. Só o que nasceu na PO e ficou a confirmar (`confirmarPelaArquiteta`) leva as marcas, `nasceEm` e os
+ * consumidores: o fluxo sem PO continua gravando `{ muda, oQue }` como sempre.
+ */
+function contratoParaOSpecJson(c: ContratoDaSpec): NonNullable<Parameters<typeof montarSpecJson>[1]['contrato']> {
+  return {
+    muda: c.muda,
+    ...(c.oQue ? { oQue: c.oQue } : {}),
+    ...(c.confirmarPelaArquiteta
+      ? {
+          confirmarPelaArquiteta: true,
+          ...(c.pendenteDeConsumidores ? { pendenteDeConsumidores: true } : {}),
+          ...(c.nasceEm ? { nasceEm: c.nasceEm } : {}),
+          ...(c.consumidores.length ? { consumidores: c.consumidores } : {})
+        }
+      : {})
+  }
+}
+
+/**
+ * A Arquiteta completou o contrato que a PO deixou a confirmar: o `spec.json` (a passagem para o techlead e a QA) deixa de dizer
+ * `pendenteDeConsumidores` e ganha `nasceEm` e `consumidores`. Atividade sem `spec.json` (anterior ao G.29): nada a atualizar.
+ */
+function completarContratoNoSpecJson(pasta: string, c: ContratoDaSpec): string {
+  const atual = lerSpec(pasta)
+  if (!atual.ok) return ''
+  const r = escreverSpec(pasta, { ...atual.valor, contrato: contratoParaOSpecJson(c) })
+  return r.ok ? '' : `\n\n⚠ spec.json NÃO foi atualizado com os consumidores: ${r.erro}`
 }
 
 /**
@@ -6419,8 +6456,14 @@ export function criarFerramentasArquiteta(
           const gravada = atividades.obterAtiva()
           const plano = gravada ? gravarPlanoJson(gravada, decisaoDeQa.qa) : null
           const avisosDePlano = avisosDoPlano(fases)
+          // REIN 27/10: o contrato que a PO deixou a confirmar ainda é da Arquiteta — AVISA aqui (o plano pode ser gravado antes de procurar), a trava é aprovar_plano.
+          const avisoDoContratoPendente =
+            ativaAgora.contrato?.pendenteDeConsumidores === true && exigeContrato(opts, ativaAgora)
+              ? '\n⚠ o contrato da SPEC está pendente: a PO não procura consumidores. Rode `procurar_consumidores` com o nome inteiro do que muda' + (ativaAgora.contrato.oQue ? ` ("${ativaAgora.contrato.oQue}")` : '') + ' e declare o `contrato` completo em `aprovar_plano` — sem ele o plano não vai ao Jean.'
+              : ''
           const notaDoPlano =
             `\n\nQA: ${decisaoDeQa.qa.exigida ? 'EXIGIDA' : 'não exigida'} — ${decisaoDeQa.qa.motivo ?? ''}.` +
+            avisoDoContratoPendente +
             (plano && !plano.ok ? `\n⚠ plano.json NÃO foi gravado: ${plano.erro}` : '') +
             (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
             (avisoDoCorte ? `\n⚠ ${avisoDoCorte}` : '') +
@@ -6793,7 +6836,9 @@ export function criarFerramentasArquiteta(
           // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
           // com a declaração de contrato. Conferida ANTES de acordá-lo, como as outras recusas; a seção entra no SPEC.md já
           // aqui, para o tamanho dele no ok (D5) incluí-la.
-          const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato) : null
+          // REIN 27/10 23:57: a PO não tem procurar_consumidores — na perna dela o gate pede só `muda`, `o_que` e `confirmar_pela_arquiteta`,
+          // e grava o contrato PENDENTE para a Arquiteta completar em `aprovar_plano`. A Arquiteta sem PO segue com a regra de sempre.
+          const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { daPO }) : null
           if (declarado && !declarado.ok) return erro(declarado.mensagem)
           const spec: SpecDoGate = {
             objetivo: objetivoParaOCartao(a),
@@ -6813,7 +6858,7 @@ export function criarFerramentasArquiteta(
                 dentro: spec.dentro,
                 fora: spec.fora,
                 decisoes: spec.decisoes,
-                contrato: declarado?.ok ? { muda: declarado.contrato.muda, oQue: declarado.contrato.oQue } : a.contrato ? { muda: a.contrato.muda, oQue: a.contrato.oQue } : null,
+                contrato: declarado?.ok ? contratoParaOSpecJson(declarado.contrato) : a.contrato ? contratoParaOSpecJson(a.contrato) : null,
                 criteriosProva: criterios_prova,
                 aprovadaEm: new Date().toISOString()
               })
@@ -6875,7 +6920,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'aprovar_plano',
-        'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato.',
+        'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato. Se a SPEC veio da PO com o contrato a confirmar (projeto com vários repositórios), rode procurar_consumidores e declare o campo `contrato` completo AQUI: sem ele a chamada é recusada.',
         {
           // G.25 §12 item 3 — sem `.min()` no schema (ver `validarTetos`); o
           // piso de verdade é checado no topo do handler.
@@ -6940,8 +6985,13 @@ export function criarFerramentasArquiteta(
           // Item 4 da reavaliação (2026-10-25): quando a SPEC vai ao Jean JUNTO com o plano (spec_trivial, ou o gate único do
           // desenvolvimento pequeno), este é o único gate dela — a declaração de contrato é exigida aqui, e não só em
           // aprovar_spec. Quando a SPEC já foi aprovada à parte, a declaração foi dada lá e o campo é ignorado.
-          const declarado = fundida && exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato) : null
+          // REIN 27/10 23:57: a SPEC da PO subiu com o contrato PENDENTE (ela não procura consumidores) — a conclusão é aqui, da Arquiteta, com
+          // `procurar_consumidores` rodado e o campo `contrato` completo. Sem ele o plano não vai ao Jean; completo, o pendente some e o
+          // `spec.json` ganha os consumidores. (Pedir o ok de novo depois de uma recusa do Jean não exige de novo: o contrato já foi gravado.)
+          const pendenteDeConsumidores = a.contrato?.pendenteDeConsumidores === true
+          const declarado = (fundida || pendenteDeConsumidores) && exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { pendente: pendenteDeConsumidores }) : null
           if (declarado && !declarado.ok) return erro(declarado.mensagem)
+          const notaDoContratoCompleto = pendenteDeConsumidores && declarado?.ok ? completarContratoNoSpecJson(a.pasta, declarado.contrato) : ''
           // Bloco 6: o Jean recusou o plano pedindo outro nome de branch — troca aqui, antes de perguntar de novo, sem cancelar.
           let nomeDaBranch = ''
           if (branch !== undefined) {
@@ -6966,7 +7016,7 @@ export function criarFerramentasArquiteta(
           const linhaDoCorteNoCartao = a.avisoDoCorte ? `aviso do corte: ${a.avisoDoCorte}` : ''
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
-            texto: `${specJunto}${resumo}${nomeDaBranch}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
+            texto: `${specJunto}${resumo}${nomeDaBranch}${pendenteDeConsumidores && declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios** (a PO deixou a confirmar; a Arquiteta procurou):\n${textoDoContrato(declarado.contrato)}` : ''}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
@@ -7039,7 +7089,7 @@ export function criarFerramentasArquiteta(
             if (aprovada && lerPlano(aprovada.pasta).ok) marcarPlanoAprovado(aprovada.pasta)
           }
           return r.ok
-            ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}${notaDoSpecJson}`)
+            ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}${notaDoSpecJson}${notaDoContratoCompleto}`)
             : erro(r.mensagem)
         }
       ),

@@ -24,7 +24,22 @@ export type ConsumidorDeclarado = { repositorio: string; onde: string; comoProcu
  * que outro repositório use". `nasceEm` é o repositório onde a mudança acontece — ele é o único dispensado de aparecer em
  * `consumidores`.
  */
-export type ContratoDaSpec = { muda: boolean; oQue?: string; nasceEm?: string; consumidores: ConsumidorDeclarado[] }
+export type ContratoDaSpec = {
+  muda: boolean
+  oQue?: string
+  nasceEm?: string
+  consumidores: ConsumidorDeclarado[]
+  /**
+   * REIN 27/10 23:57: a PO não tem `procurar_consumidores` (é da Arquiteta). Ela declara `confirmar_pela_arquiteta: true` e o gate
+   * grava `confirmarPelaArquiteta` + `pendenteDeConsumidores`; a Arquiteta completa em `aprovar_plano` e o pendente some
+   * (`confirmarPelaArquiteta` fica: é o registro de que a declaração nasceu na PO e foi confirmada).
+   */
+  confirmarPelaArquiteta?: boolean
+  pendenteDeConsumidores?: boolean
+}
+
+/** Quem declara: a PO (que não procura consumidores) ou a Arquiteta completando o que a PO deixou pendente. Sem nada, é a regra de sempre. */
+export type ModoDaDeclaracao = { daPO?: boolean; pendente?: boolean }
 
 /** Uma vez que `procurar_consumidores` rodou na atividade: o que foi procurado, quando, e (se disse) onde a mudança nasce. */
 export type ProcuraDeConsumidores = { termos: string[]; em: string; origem?: string }
@@ -256,14 +271,16 @@ function ensinoDoContrato(nomes: string[]): string {
 export function validarContrato(
   bruto: unknown,
   repositorios: { nome: string }[],
-  procuras: ProcuraDeConsumidores[]
+  procuras: ProcuraDeConsumidores[],
+  modo: ModoDaDeclaracao = {}
 ): { ok: true; contrato: ContratoDaSpec } | { ok: false; mensagem: string } {
   const nomes = repositorios.map((r) => r.nome)
+  if (modo.daPO) return validarContratoDaPO(bruto, nomes)
   if (!bruto || typeof bruto !== 'object' || typeof (bruto as Record<string, unknown>).muda !== 'boolean') {
     return {
       ok: false,
       mensagem:
-        `Falta o campo "contrato": esta atividade é de desenvolvimento num projeto com ${nomes.length} repositórios (${nomes.join(', ')}), e a SPEC só vai ao Jean com a declaração de contrato — ` +
+        `${modo.pendente ? 'O contrato desta SPEC veio a CONFIRMAR PELA ARQUITETA (a PO não procurou os consumidores): complete-o agora, depois de procurar_consumidores. ' : ''}Falta o campo "contrato": esta atividade é de desenvolvimento num projeto com ${nomes.length} repositórios (${nomes.join(', ')}), e a SPEC só vai ao Jean com a declaração de contrato — ` +
         'se a atividade muda rota, campo, retorno, componente ou tipo que OUTRO repositório usa, quem usa precisa estar listado ANTES da SPEC, não achado no review. ' +
         '(Foi assim que trocar `id` por `codcadgeral` na busca da Api quebrou o Web: o discovery olhou só a Api e o consumidor só apareceu no review seguinte.) ' +
         ensinoDoContrato(nomes) +
@@ -271,7 +288,18 @@ export function validarContrato(
     }
   }
   const contrato = normalizar(bruto as Record<string, unknown>)
-  if (!contrato.muda) return { ok: true, contrato: { muda: false, ...(contrato.oQue ? { oQue: contrato.oQue } : {}), consumidores: [] } }
+  // A Arquiteta completando o que a PO deixou pendente: a PO não procurou, então aqui a procura é obrigatória MESMO com `muda: false`
+  // (foi `muda: false` sem olhar que a PO declarou na REIN, 27/10). O que sai daqui leva `confirmarPelaArquiteta` e perde o pendente.
+  if (modo.pendente && procuras.length === 0) {
+    return {
+      ok: false,
+      mensagem:
+        'O contrato desta SPEC veio a CONFIRMAR PELA ARQUITETA (a PO não procura consumidores) e procurar_consumidores NÃO rodou nesta atividade — nem para declarar muda: false. ' +
+        'Chame procurar_consumidores com o nome inteiro do que muda (o campo, a rota, o componente ou o tipo; ela procura em todos os repositórios, os só leitura também) e declare a partir do que ela devolveu. NADA foi enviado ao Jean.'
+    }
+  }
+  const confirmada = (c: ContratoDaSpec): ContratoDaSpec => (modo.pendente ? { ...c, confirmarPelaArquiteta: true } : c)
+  if (!contrato.muda) return { ok: true, contrato: confirmada({ muda: false, ...(contrato.oQue ? { oQue: contrato.oQue } : {}), consumidores: [] }) }
 
   if (contrato.nasceEm && !nomes.includes(contrato.nasceEm)) {
     return { ok: false, mensagem: `contrato.nasce_em: o repositório "${contrato.nasceEm}" não existe neste projeto (os que existem: ${nomes.join(', ')}).` }
@@ -312,11 +340,44 @@ export function validarContrato(
         'chame procurar_consumidores com os termos do contrato que muda (o nome do campo, da rota, do componente ou do tipo) — ela procura em todos os repositórios, inclusive os só leitura — e declare a partir do que ela devolveu. NADA foi enviado ao Jean.'
     }
   }
-  return { ok: true, contrato }
+  return { ok: true, contrato: confirmada(contrato) }
+}
+
+/**
+ * O gate da declaração DA PO (REIN 27/10 23:57). A PO decide o comportamento e não procura consumidores — `procurar_consumidores` é da
+ * Arquiteta —, então ela só diz SE muda e O QUE muda, e marca `confirmar_pela_arquiteta: true`: o contrato fica pendente e a Arquiteta o
+ * completa em `aprovar_plano`. Sem a marca, a recusa diz isso em vez de pedir os consumidores (foi o pedido que levou a PO a declarar
+ * `muda: false` sem olhar).
+ */
+function validarContratoDaPO(bruto: unknown, nomes: string[]): { ok: true; contrato: ContratoDaSpec } | { ok: false; mensagem: string } {
+  const ensino =
+    'a PO não procura consumidores: declare `contrato: { muda, o_que, confirmar_pela_arquiteta: true }` e deixe a procura para a Arquiteta ' +
+    '(`muda: true` se a atividade mexe em rota, campo, retorno, componente ou tipo que OUTRO repositório pode usar — dos que existem aqui: ' + nomes.join(', ') + '; `o_que` diz o que muda, de qual para qual). NADA foi enviado ao Jean.'
+  const b = bruto && typeof bruto === 'object' ? (bruto as Record<string, unknown>) : null
+  if (!b || typeof b.muda !== 'boolean') {
+    return { ok: false, mensagem: `Falta o campo "contrato" (ou ele está sem "muda"): esta atividade é de desenvolvimento num projeto com ${nomes.length} repositórios, e ${ensino}` }
+  }
+  if (b.confirmar_pela_arquiteta !== true) return { ok: false, mensagem: `contrato sem "confirmar_pela_arquiteta": ${ensino}` }
+  const oQue = typeof b.o_que === 'string' ? b.o_que.trim() : ''
+  const nasceEm = typeof b.nasce_em === 'string' ? b.nasce_em.trim() : ''
+  if (nasceEm && !nomes.includes(nasceEm)) {
+    return { ok: false, mensagem: `contrato.nasce_em: o repositório "${nasceEm}" não existe neste projeto (os que existem: ${nomes.join(', ')}).` }
+  }
+  if (b.muda && oQue.length < 10) {
+    return { ok: false, mensagem: 'contrato.muda é true, mas falta "o_que": diga em uma frase o que muda no contrato (o campo, a rota, o retorno, o componente) e de qual para qual — é o que a Arquiteta vai procurar nos outros repositórios. NADA foi enviado ao Jean.' }
+  }
+  return {
+    ok: true,
+    contrato: { muda: b.muda, ...(oQue ? { oQue } : {}), ...(nasceEm ? { nasceEm } : {}), consumidores: [], confirmarPelaArquiteta: true, pendenteDeConsumidores: true }
+  }
 }
 
 /** A declaração em prosa (markdown): a seção do `SPEC.md`, o cartão do Jean e o pedido do revisor leem este texto. */
 export function textoDoContrato(c: ContratoDaSpec): string {
+  // O cartão do gate da SPEC (da PO) e a seção do SPEC.md dizem que a procura de consumidores ainda vai acontecer, e por quem.
+  if (c.pendenteDeConsumidores) {
+    return `**Contrato:** a confirmar pela Arquiteta no plano. ${c.muda ? `A PO diz que a atividade muda contrato que outro repositório pode usar: ${c.oQue ?? '(sem descrição)'}` : `A PO não vê mudança de contrato${c.oQue ? ` (${c.oQue})` : ''}; a Arquiteta confere nos outros repositórios.`}`
+  }
   if (!c.muda) return `**Muda contrato que outro repositório use?** Não.${c.oQue ? ` ${c.oQue}` : ''}`
   const linhas = [`**Muda contrato que outro repositório use?** Sim — ${c.oQue ?? '(sem descrição)'}`]
   if (c.nasceEm) linhas.push(`**A mudança nasce em:** ${c.nasceEm}`)

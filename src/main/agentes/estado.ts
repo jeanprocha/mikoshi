@@ -126,8 +126,19 @@ export type SpecJson = {
   dentro: string[]
   fora: string[]
   criterios: CriterioDaSpec[]
-  /** `muda` é o que o harness lê; o resto (o que muda e quem confirma) é da declaração de contrato da SPEC e passa adiante. */
-  contrato: { muda: boolean; oQue?: string; confirmarPelaArquiteta?: boolean }
+  /**
+   * `muda` é o que o harness lê; o resto (o que muda e quem confirma) é da declaração de contrato da SPEC e passa adiante.
+   * REIN 27/10 23:57: a PO não tem `procurar_consumidores`, então ela declara `confirmarPelaArquiteta` e o gate grava
+   * `pendenteDeConsumidores: true`; a Arquiteta completa em `aprovar_plano` (o pendente some e entram `nasceEm` e `consumidores`).
+   */
+  contrato: {
+    muda: boolean
+    oQue?: string
+    confirmarPelaArquiteta?: boolean
+    pendenteDeConsumidores?: boolean
+    nasceEm?: string
+    consumidores?: { repositorio: string; onde: string; comoProcurei: string }[]
+  }
   decidiSozinha: { tema: string; decisao: string; porque: string }[]
   /**
    * G.29 melhorias por agente, bloco 4 (item 15): o texto da seção "Experiência" do `SPEC.md` — o fluxo do usuário passo a passo, os
@@ -196,6 +207,26 @@ export function validarSpec(x: unknown): Resultado<SpecJson> {
   const contrato: SpecJson['contrato'] = { muda: x.contrato.muda }
   if (typeof x.contrato.oQue === 'string') contrato.oQue = x.contrato.oQue
   if (typeof x.contrato.confirmarPelaArquiteta === 'boolean') contrato.confirmarPelaArquiteta = x.contrato.confirmarPelaArquiteta
+  // Opcionais da confirmação pela Arquiteta (REIN 27/10): spec.json de antes continua válido; presente com o tipo errado é erro.
+  if (x.contrato.pendenteDeConsumidores !== undefined) {
+    if (typeof x.contrato.pendenteDeConsumidores !== 'boolean') return falha(`${a}: "contrato.pendenteDeConsumidores" precisa ser true ou false`)
+    contrato.pendenteDeConsumidores = x.contrato.pendenteDeConsumidores
+  }
+  if (x.contrato.nasceEm !== undefined) {
+    if (typeof x.contrato.nasceEm !== 'string') return falha(`${a}: "contrato.nasceEm" precisa ser o nome do repositório onde a mudança nasce`)
+    contrato.nasceEm = x.contrato.nasceEm
+  }
+  if (x.contrato.consumidores !== undefined) {
+    if (!Array.isArray(x.contrato.consumidores)) return falha(`${a}: "contrato.consumidores" precisa ser uma lista { repositorio, onde, comoProcurei }`)
+    const consumidores: NonNullable<SpecJson['contrato']['consumidores']> = []
+    for (const [i, c] of x.contrato.consumidores.entries()) {
+      if (!ehObjeto(c) || typeof c.repositorio !== 'string' || typeof c.onde !== 'string' || typeof c.comoProcurei !== 'string') {
+        return falha(`${a}: contrato.consumidores[${i}] precisa ter repositorio, onde e comoProcurei`)
+      }
+      consumidores.push({ repositorio: c.repositorio, onde: c.onde, comoProcurei: c.comoProcurei })
+    }
+    contrato.consumidores = consumidores
+  }
   if (!Array.isArray(x.decidiSozinha)) return falha(`${a}: "decidiSozinha" precisa ser uma lista (use [] se nada foi decidido sem o Jean)`)
   const decidi: SpecJson['decidiSozinha'] = []
   for (const [i, d] of x.decidiSozinha.entries()) {

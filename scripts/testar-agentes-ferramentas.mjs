@@ -49,6 +49,10 @@
  *      review recusada depois do 2º), o evento `review-veredito` com as contagens e a baixa de `achados_resolvidos` por `arquivo:linha` e por índice. O
  *      item 21 (régua de modelo) está em testar-modelo-por-fase.mjs. Os puros estão em (8).
  *
+ *  (P5) REIN 27/10 23:57, o contrato da PO: ela não tem `procurar_consumidores`, então `aprovar_spec` (PO) aceita `contrato: { muda, o_que, confirmar_pela_arquiteta: true }`
+ *      SEM consumidores e grava o contrato pendente (cartão: "a confirmar pela Arquiteta no plano"); sem a marca recusa; `definir_fases` avisa; `aprovar_plano` recusa sem o
+ *      `contrato` completo e sem a procura rodada, e completo tira o pendente e atualiza o `spec.json`; a Arquiteta sem PO segue com a regra de sempre.
+ *
  * Rode com `npm run test:agentes-ferramentas`.
  */
 import { execFileSync, execSync } from 'node:child_process'
@@ -1957,6 +1961,153 @@ writeFileSync(join(entrada.pasta, 'resumo.md'), 'resumo do navegador falso\\n')
   } finally {
     LD.limpar()
     rmSync(raizSsh, { recursive: true, force: true })
+  }
+}
+
+// --- REIN 27/10 23:57: o contrato da PO (`confirmar_pela_arquiteta`) e a conclusão pela Arquiteta no plano -------------------------
+// Na primeira atividade real com PO na REIN (5 repositórios), `aprovar_spec` recusou a PO por "Falta o campo contrato" e pediu os consumidores
+// de `procurar_consumidores` — que a PO NÃO tem. Ela contornou declarando `{ muda: false }` sem olhar. Agora a PO declara que o contrato muda e
+// deixa a procura para a Arquiteta, que completa em `aprovar_plano` (com a procura rodada); a Arquiteta sem PO segue com a regra de sempre.
+{
+  console.log('\n(P5) REIN 27/10 — contrato: a PO declara confirmar_pela_arquiteta (sem consumidores); a Arquiteta completa em aprovar_plano')
+  const raizM = mkdtempSync(join(tmpdir(), 'mikoshi-contrato-po-'))
+  const gitM = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' })
+  /** O projeto de dois repositórios (api, onde a mudança nasce, e web, que a consome), como a ficha da REIN em miniatura. */
+  const projetoMulti = (nome) => {
+    const proj = join(raizM, nome)
+    mkdirSync(join(proj, 'docs', '.IA'), { recursive: true })
+    for (const [repo, arquivo, conteudo] of [['api', 'app/Busca.php', "<?php\nreturn ['codcadgeral' => $c->codcadgeral];\n"], ['web', 'src/Cliente.vue', '// linha 1\nconst rotulo = item.codcadgeral\n']]) {
+      const pasta = join(proj, repo)
+      mkdirSync(join(pasta, arquivo, '..'), { recursive: true })
+      gitM(pasta, 'init', '-q', '-b', 'main')
+      writeFileSync(join(pasta, arquivo), conteudo, 'utf8')
+      gitM(pasta, 'add', '.')
+      gitM(pasta, 'commit', '-q', '-m', 'um')
+    }
+    return { apelido: 'lab-multi', pasta: proj, host: 'local', repositorios: [{ nome: 'api', pasta: join(proj, 'api'), branchBase: 'main' }, { nome: 'web', pasta: join(proj, 'web'), branchBase: 'main' }] }
+  }
+  const SPEC_MULTI = '## Objetivo\n\ntrocar o identificador da busca de clientes\n\n### Como saber que ficou certo\n\n- C1: quando busco um cliente, a resposta traz o identificador novo\n- C2: quando abro o cadastro, o rótulo mostra o identificador novo\n'
+  const SPEC_MULTI_OK = {
+    dentro: ['a busca de clientes devolve o identificador novo'],
+    fora: ['nada'],
+    decisoes: ['escolhi manter o identificador antigo por uma versão, porque o app antigo ainda o lê'],
+    discovery_lido: ['api/app/Busca.php'],
+    discovery_nao_verificado: ['nada'],
+    criterios_prova: [{ id: 'C1', provaPor: 'codigo' }, { id: 'C2', provaPor: 'codigo' }]
+  }
+  const O_QUE = 'a busca leve de clientes deixa de devolver id e devolve codcadgeral'
+  const CONTRATO_DA_PO = { muda: true, o_que: O_QUE, confirmar_pela_arquiteta: true }
+  const CONTRATO_COMPLETO = { muda: true, o_que: O_QUE, nasce_em: 'api', consumidores: [{ repositorio: 'web', onde: 'src/Cliente.vue:2', como_procurei: 'procurar_consumidores com "codcadgeral": uma ocorrência no web' }] }
+  const FASES_MULTI = [
+    { nome: 'Trocar o campo na busca da api', instrucao: 'Trocar `id` por `codcadgeral` em `app/Busca.php`; só ele, nada mais.', teste: 'rodar `node testar.mjs`: sai 0 e imprime ok', depende: [], atende: ['C1'], repositorio: 'api' },
+    { nome: 'Ler o campo novo no web', instrucao: 'Ler `codcadgeral` em `src/Cliente.vue`; só ele, nada mais.', teste: 'rodar `node testar.mjs`: sai 0 e imprime ok', depende: [1], atende: ['C2'], repositorio: 'web' }
+  ]
+  const APROVAR_MULTI = { resumo: 'duas fases: a api troca o campo da busca e o web passa a ler o novo', decisoes: 'nenhuma decisão: é o que a PO pediu' }
+  const abrirMulti = async (lab) => {
+    lab.papel({ papel: 'po' })
+    await lab.chamar('iniciar_atividade', { titulo: 'Campo novo na busca', objetivo: 'trocar id por codcadgeral na busca leve de clientes', tipo: 'desenvolvimento', porte: 'medio' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: SPEC_MULTI })
+  }
+
+  const LM = await laboratorio({ projeto: projetoMulti('rein-a') })
+  try {
+    await abrirMulti(LM)
+    // --- a PO
+    const semCampo = await LM.chamarCompleto('aprovar_spec', SPEC_MULTI_OK)
+    ok('(P5) PO sem `contrato`: recusa dizendo que a PO não procura consumidores e ensinando confirmar_pela_arquiteta (não pede a lista de consumidores); o Jean não é acordado',
+      semCampo.erro && semCampo.texto.includes('a PO não procura consumidores') && semCampo.texto.includes('contrato: { muda, o_que, confirmar_pela_arquiteta: true }') && semCampo.texto.includes('deixe a procura para a Arquiteta') && !semCampo.texto.includes('procurar_consumidores NÃO rodou') && LM.perguntas.length === 0, semCampo.texto)
+    const falsoSemOlhar = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: false } })
+    ok('(P5) PO com `{ muda: false }` sem a marca (o que ela fez na REIN): recusa com a mesma orientação, em vez de aceitar o "não muda" sem olhar',
+      falsoSemOlhar.erro && falsoSemOlhar.texto.includes('a PO não procura consumidores') && falsoSemOlhar.texto.includes('sem "confirmar_pela_arquiteta"') && LM.perguntas.length === 0, falsoSemOlhar.texto)
+    const semOQue = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: true, confirmar_pela_arquiteta: true } })
+    ok('(P5) PO com muda: true e sem `o_que`: recusa pedindo o que muda (é o que a Arquiteta vai procurar)', semOQue.erro && semOQue.texto.includes('falta "o_que"') && LM.perguntas.length === 0, semOQue.texto)
+
+    const aceita = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: CONTRATO_DA_PO })
+    ok('(P5) PO com `{ muda, o_que, confirmar_pela_arquiteta: true }` e SEM consumidores: aceita, o gate-spec abre e a atividade vai a "plano"',
+      !aceita.erro && aceita.texto.includes('O Jean aprovou a SPEC') && LM.perguntas.length === 1 && LM.perguntas[0].tipo === 'gate-spec' && LM.ativ().estado === 'plano', aceita.texto)
+    ok('(P5) o cartão do gate diz "Contrato: a confirmar pela Arquiteta no plano" (texto e spec.contrato estruturado, pendente)',
+      LM.perguntas[0].texto.includes('**Contrato:** a confirmar pela Arquiteta no plano') && LM.perguntas[0].texto.includes(O_QUE) && LM.perguntas[0].spec?.contrato?.pendenteDeConsumidores === true && LM.perguntas[0].spec.contrato.consumidores.length === 0, LM.perguntas[0].texto.slice(0, 900))
+    const c0 = LM.ativ().contrato
+    ok('(P5) atividade.json grava o contrato pendente: muda, o que, confirmarPelaArquiteta e pendenteDeConsumidores, sem consumidores',
+      c0?.muda === true && c0.oQue === O_QUE && c0.confirmarPelaArquiteta === true && c0.pendenteDeConsumidores === true && c0.consumidores.length === 0, JSON.stringify(c0))
+    const sj0 = estado.validarSpec(LM.json('spec.json'))
+    ok('(P5) spec.json é válido e leva `contrato.confirmarPelaArquiteta` e `pendenteDeConsumidores`',
+      sj0.ok && sj0.valor.contrato.muda === true && sj0.valor.contrato.confirmarPelaArquiteta === true && sj0.valor.contrato.pendenteDeConsumidores === true && !('consumidores' in sj0.valor.contrato), JSON.stringify(LM.json('spec.json').contrato))
+    ok('(P5) o SPEC.md ganha a seção do contrato dizendo "a confirmar pela Arquiteta"', (LM.arquivo('SPEC.md') ?? '').includes('## Contrato e consumidores nos outros repositórios') && (LM.arquivo('SPEC.md') ?? '').includes('a confirmar pela Arquiteta no plano'))
+
+    // --- a Arquiteta, no plano
+    LM.papel({ papel: 'arquiteta', momento: 'plano' })
+    const plano = await LM.chamarCompleto('definir_fases', { fases: FASES_MULTI, ...PLANO_BASE })
+    ok('(P5) definir_fases AVISA (não recusa) que o contrato da SPEC está pendente e manda procurar_consumidores e declarar em aprovar_plano',
+      !plano.erro && LM.ativ().estado === 'aguardando-ok' && plano.texto.includes('o contrato da SPEC está pendente') && plano.texto.includes('procurar_consumidores') && plano.texto.includes('aprovar_plano') && plano.texto.includes(O_QUE), plano.texto)
+    const antes = LM.perguntas.length
+    const semContrato = await LM.chamarCompleto('aprovar_plano', APROVAR_MULTI)
+    ok('(P5) aprovar_plano SEM `contrato` com o pendente: recusa dizendo que o contrato veio a confirmar pela Arquiteta; o Jean não é acordado',
+      semContrato.erro && semContrato.texto.includes('CONFIRMAR PELA ARQUITETA') && semContrato.texto.includes('Falta o campo "contrato"') && LM.perguntas.length === antes && LM.ativ().contrato.pendenteDeConsumidores === true, semContrato.texto)
+    const semProcura = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: CONTRATO_COMPLETO })
+    ok('(P5) ...com o contrato mas sem procurar_consumidores ter rodado: recusa (a declaração é de quem procurou)', semProcura.erro && semProcura.texto.includes('procurar_consumidores NÃO rodou') && LM.perguntas.length === antes, semProcura.texto)
+    const falsoDaArquiteta = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: { muda: false } })
+    ok('(P5) ...nem `{ muda: false }` passa sem a procura: o "não muda" sem olhar é o que a PO fez na REIN', falsoDaArquiteta.erro && falsoDaArquiteta.texto.includes('nem para declarar muda: false') && LM.perguntas.length === antes && LM.ativ().contrato.pendenteDeConsumidores === true, falsoDaArquiteta.texto)
+
+    await LM.chamar('procurar_consumidores', { termos: ['codcadgeral'], repositorio: 'api' })
+    const parcial = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: { ...CONTRATO_COMPLETO, consumidores: [] } })
+    ok('(P5) ...com a procura rodada mas sem cobrir o web: recusa, e o pendente continua', parcial.erro && parcial.texto.includes('não cobre o repositório web') && LM.ativ().contrato.pendenteDeConsumidores === true && LM.perguntas.length === antes, parcial.texto)
+
+    LM.fila.push({ texto: 'devolvo o plano só para ver o cartão', aprovado: false })
+    const completa = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: CONTRATO_COMPLETO })
+    const p = LM.perguntas[antes]
+    ok('(P5) com o `contrato` completo e a procura rodada: o gate do plano abre, com o contrato e o consumidor (src/Cliente.vue:2) no cartão',
+      !completa.erro && p?.tipo === 'gate-plano' && p.texto.includes('**Contrato e consumidores nos outros repositórios**') && p.texto.includes('web: src/Cliente.vue:2') && p.texto.indexOf('**Contrato e consumidores') < p.texto.indexOf('**O que eu decidi por conta própria:**'), p?.texto.slice(0, 900))
+    const c1 = LM.ativ().contrato
+    ok('(P5) atividade.json: o pendente SOME, o contrato ganha nasceEm e o consumidor, e fica registrado que veio da PO (confirmarPelaArquiteta)',
+      c1.muda === true && c1.nasceEm === 'api' && c1.consumidores.length === 1 && c1.consumidores[0].repositorio === 'web' && c1.confirmarPelaArquiteta === true && !('pendenteDeConsumidores' in c1), JSON.stringify(c1))
+    const sj1 = estado.validarSpec(LM.json('spec.json'))
+    ok('(P5) spec.json é atualizado: sem `pendenteDeConsumidores`, com `nasceEm` e `consumidores[]` (o que o review final e o techlead leem)',
+      sj1.ok && !('pendenteDeConsumidores' in sj1.valor.contrato) && sj1.valor.contrato.nasceEm === 'api' && sj1.valor.contrato.consumidores?.length === 1 && sj1.valor.contrato.consumidores[0].onde === 'src/Cliente.vue:2' && sj1.valor.contrato.confirmarPelaArquiteta === true, JSON.stringify(LM.json('spec.json').contrato))
+    ok('(P5) o SPEC.md ganha a segunda seção, com o consumidor (a primeira, "a confirmar", fica como história)', (LM.arquivo('SPEC.md').match(/## Contrato e consumidores nos outros repositórios/g) ?? []).length === 2 && LM.arquivo('SPEC.md').includes('web: src/Cliente.vue:2'))
+    ok('(P5) a recusa do Jean volta como de sempre', completa.texto.includes('O Jean NÃO aprovou o plano'), completa.texto)
+    // Outra volta do plano (o Jean devolveu): o contrato já está gravado, então não se exige de novo e o cartão não o repete como "confirmado agora".
+    LM.fila.push({ texto: 'devolvo de novo', aprovado: false })
+    const denovo = await LM.chamarCompleto('aprovar_plano', APROVAR_MULTI)
+    ok('(P5) pedir o ok do plano de novo, sem o campo: não recusa (o contrato já foi completado) e o gate abre', !denovo.erro && denovo.texto.includes('O Jean NÃO aprovou o plano') && LM.perguntas.length === antes + 2 && !LM.perguntas[antes + 1].texto.includes('a PO deixou a confirmar'), denovo.texto)
+  } finally {
+    LM.limpar()
+  }
+
+  // PO que declara `muda: false` COM a marca: aceito como pendente; a Arquiteta ainda procura antes de confirmar o "não muda"
+  const LF = await laboratorio({ projeto: projetoMulti('rein-b') })
+  try {
+    await abrirMulti(LF)
+    const aceita = await LF.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: false, confirmar_pela_arquiteta: true } })
+    ok('(P5) PO com `{ muda: false, confirmar_pela_arquiteta: true }`: aceita, pendente, e o cartão diz que a PO não vê mudança e que a Arquiteta confere',
+      !aceita.erro && LF.ativ().contrato.pendenteDeConsumidores === true && LF.ativ().contrato.muda === false && LF.perguntas[0].texto.includes('a confirmar pela Arquiteta no plano') && LF.perguntas[0].texto.includes('A PO não vê mudança de contrato'), aceita.texto + LF.perguntas[0]?.texto)
+    LF.papel({ papel: 'arquiteta', momento: 'plano' })
+    await LF.chamar('definir_fases', { fases: FASES_MULTI, ...PLANO_BASE })
+    await LF.chamar('procurar_consumidores', { termos: ['codcadgeral'], repositorio: 'api' })
+    LF.fila.push({ texto: 'devolvo', aprovado: false })
+    const confirma = await LF.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: { muda: false } })
+    const c = LF.ativ().contrato
+    ok('(P5) a Arquiteta confirma o "não muda" DEPOIS de procurar: o gate abre, o pendente some e spec.json segue válido com muda: false',
+      !confirma.erro && LF.perguntas[1]?.tipo === 'gate-plano' && c.muda === false && c.confirmarPelaArquiteta === true && !('pendenteDeConsumidores' in c) && estado.validarSpec(LF.json('spec.json')).ok && !('pendenteDeConsumidores' in LF.json('spec.json').contrato), JSON.stringify(c))
+  } finally {
+    LF.limpar()
+  }
+
+  // A Arquiteta sem PO: a regra de hoje, inalterada
+  const LS = await laboratorio({ projeto: projetoMulti('rein-c') })
+  try {
+    await abrirMulti(LS)
+    LS.papel({ papel: 'arquiteta', momento: 'plano' })
+    const sem = await LS.chamarCompleto('aprovar_spec', SPEC_MULTI_OK)
+    ok('(P5) Arquiteta (sem PO) sem `contrato`: a recusa de sempre, pedindo os consumidores — não a da PO', sem.erro && sem.texto.includes('Falta o campo "contrato"') && sem.texto.includes('a SPEC só vai ao Jean com a declaração de contrato') && !sem.texto.includes('a PO não procura') && LS.perguntas.length === 0, sem.texto)
+    const marcaDela = await LS.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: CONTRATO_DA_PO })
+    ok('(P5) ...e `confirmar_pela_arquiteta` não a dispensa de procurar: ela não pode confirmar para si mesma (muda: true sem a procura recusa)', marcaDela.erro && marcaDela.texto.includes('não cobre') && LS.perguntas.length === 0 && !LS.ativ().contrato, marcaDela.texto)
+    const falso = await LS.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: false } })
+    ok('(P5) Arquiteta com `{ muda: false }`: passa como sempre, sem pendente, e o spec.json guarda só `{ muda: false }`',
+      !falso.erro && LS.perguntas.length === 1 && !('pendenteDeConsumidores' in LS.ativ().contrato) && !('confirmarPelaArquiteta' in LS.ativ().contrato) && JSON.stringify(LS.json('spec.json').contrato) === '{"muda":false}' && !LS.perguntas[0].texto.includes('a confirmar pela Arquiteta'), JSON.stringify(LS.json('spec.json').contrato))
+  } finally {
+    LS.limpar()
+    rmSync(raizM, { recursive: true, force: true })
   }
 }
 

@@ -374,7 +374,7 @@ export type DadosDoSpecJson = {
   fora: string[]
   decisoes: string[]
   /** `muda` e o que muda, da declaração de contrato do gate (`ContratoDaSpec`); sem ela, `muda: false`. */
-  contrato?: { muda: boolean; oQue?: string } | null
+  contrato?: SpecJson['contrato'] | null
   criteriosProva?: Array<{ id: string; provaPor: string }>
   /** Bloco 4 (itens 14 e 15), só na perna da PO: o texto da seção "Experiência" e as "Perguntas para a Arquiteta" do SPEC.md. */
   experiencia?: string
@@ -425,7 +425,12 @@ export function montarSpecJson(
         criterios: completo.valor.criterios,
         contrato: {
           muda: d.contrato?.muda ?? false,
-          ...(d.contrato?.oQue ? { oQue: d.contrato.oQue } : {})
+          ...(d.contrato?.oQue ? { oQue: d.contrato.oQue } : {}),
+          // REIN 27/10: o contrato que a PO deixou a confirmar (e o que a Arquiteta completou) leva as marcas e os consumidores adiante.
+          ...(d.contrato?.confirmarPelaArquiteta ? { confirmarPelaArquiteta: true } : {}),
+          ...(d.contrato?.pendenteDeConsumidores ? { pendenteDeConsumidores: true } : {}),
+          ...(d.contrato?.nasceEm ? { nasceEm: d.contrato.nasceEm } : {}),
+          ...(d.contrato?.consumidores?.length ? { consumidores: d.contrato.consumidores } : {})
         },
         decidiSozinha: d.decisoes.map(decisaoEstruturada),
         ...(d.experiencia?.trim() ? { experiencia: d.experiencia } : {}),
