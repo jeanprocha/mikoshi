@@ -692,17 +692,26 @@ const FAMILIAS_DE_CORREDOR: ReadonlyArray<{ re: RegExp; montar: (cabeca: string,
   { re: /^(php artisan test)(?:\s|$)/, montar: (c, a, k) => `${c} ${a}${k ? ` --filter=${aspas(k)}` : ''}` },
   { re: /^(npx vitest run|npx jest)(?:\s|$)/, montar: (c, a, k) => `${c} ${a}${k ? ` -t ${aspas(k)}` : ''}` },
   { re: /^(npm t|npm test|npm run test(?::[\w-]+)?)(?:\s|$)/, montar: (c, a, k) => `${c} -- ${a}${k ? ` -t ${aspas(k)}` : ''}` },
-  { re: /^(pytest|python -m pytest)(?:\s|$)/, montar: (c, a, k) => `${c} ${a}${k ? ` -k ${aspas(k)}` : ''}` },
+  { re: /^(pytest|python -m pytest)(?:\s|$)/, montar: (c, a, k) => `${c} ${a}${k ? ` -k ${aspas(k, false)}` : ''}` },
   { re: /^(node --test)(?:\s|$)/, montar: (c, a, k) => `${c}${k ? ` --test-name-pattern=${aspas(k)}` : ''} ${a}` },
   { re: /^(go test)(?:\s|$)/, montar: (c, a, k) => `${c} ./${dirname(a).replace(/\\/g, '/')}${k ? ` -run ${aspas(k)}` : ''}` },
-  { re: /^(dotnet test)(?:\s|$)/, montar: (c, _a, k) => `${c}${k ? ` --filter ${aspas(k)}` : ''}` },
+  { re: /^(dotnet test)(?:\s|$)/, montar: (c, _a, k) => `${c}${k ? ` --filter ${aspas(k, false)}` : ''}` },
   { re: /^(cargo test)(?:\s|$)/, montar: (c, _a, k) => `${c}${k ? ` ${k}` : ''}` }
 ]
 
-/** Entre aspas duplas quando o caso tem espaço ou aspas simples (o nome de um `it("…")`); um identificador fica como está. */
-function aspas(caso: string): string {
+/** Os metacaracteres de expressão regular — o `--filter`/`-t`/`-run` dos corredores é um padrão, não um texto. */
+const META_DE_REGEX = /[.*+?^${}()|[\]\\]/g
+
+/**
+ * Entre aspas duplas quando o caso tem espaço ou aspas simples (o nome de um `it("…")`); um identificador fica como está. Nos
+ * corredores em que o caso é um PADRÃO (phpunit `--filter`, vitest/jest `-t`, node `--test-name-pattern`, go `-run`) os
+ * metacaracteres são escapados: na rodada 1 da REIN (28/10) um caso com "(número e loja)" virou `--filter="…(número e loja)…"`, o
+ * phpunit leu os parênteses como grupo, achou "No tests found" e o techlead reprovou uma fase que tinha passado.
+ */
+function aspas(caso: string, padrao = true): string {
   const limpo = caso.trim().replace(/^["']|["']$/g, '')
-  return /^[\w:.\-\\]+$/.test(limpo) ? limpo : `"${limpo.replace(/"/g, '\\"')}"`
+  const texto = padrao ? limpo.replace(META_DE_REGEX, '\\$&') : limpo
+  return /^[\w:.\-\\]+$/.test(texto) ? texto : `"${texto.replace(/"/g, '\\"')}"`
 }
 
 /** A família de corredor de um comando (procurada em cada cauda de palavras, como `sufixoDoEmbrulho`: o `docker run … php artisan test` tem a família no fim). */
@@ -827,6 +836,12 @@ export function decidirTeste(
   }
   if (args.situacao !== 'sem-suite' && !ehArquivoDeTeste(arquivo)) {
     return recusa(`"${arquivo}" não parece um arquivo de teste (tests/, testes/, *.test.*, *.spec.*, *Test.php, *_test.go, test_*.py): o teste da fase mora num arquivo de teste.`)
+  }
+  // Rodada 1 da REIN (28/10): em PHP (phpunit), Python e Go o caso é o NOME do método/função — uma descrição com espaços e
+  // parênteses vira um `--filter` que não acha teste nenhum. Em jest/vitest/node o `it("…")` é texto livre, e passa.
+  const casoLimpo = args.caso.trim().replace(/^["']|["']$/g, '')
+  if (args.situacao !== 'sem-suite' && /\.(php|py|go)$/i.test(arquivo) && !/^[A-Za-z_][\w:]*$/.test(casoLimpo)) {
+    return recusa(`"caso" em ${arquivo.split('.').pop()} é o NOME do método/função de teste (ex.: test_pendencia_no_cabecalho, testBuscaPendencia), sem espaços nem parênteses — veio "${casoLimpo.slice(0, 80)}". A descrição do que ele prova vai em "redundancia".`)
   }
   const pasta = ganchos.pastaDaFase(fase)
   if (!pasta) return recusa(`a fase ${args.numero} não diz em qual repositório trabalha ("${fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio" antes de decidir o teste.`)

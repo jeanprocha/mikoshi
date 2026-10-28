@@ -32,6 +32,8 @@ import {
   iniciarJuiz,
   linhasJsonl,
   mediaNotas,
+  preencherJuizNaRegua,
+  textoDoJuizParaRegua,
   montarPrompt,
   montarResumoCompacto,
   parsearJuizComGabarito,
@@ -1057,6 +1059,21 @@ await verificar('iniciarJuiz com gabarito: resposta sem as linhas de agente não
 
 // ---------------------------------------------------------------------------
 console.log('')
+// Item X (rodada 1 da REIN, 28/10): a célula do juiz na REGUA.md
+await verificar('textoDoJuizParaRegua: média por agente; só a nota = "(6 dim.)"; sem juízo = "—"', () => {
+  assert(textoDoJuizParaRegua({ nota: 7.25, mediaAgentes: 6.5 }) === '6,5', 'média por agente')
+  assert(textoDoJuizParaRegua({ nota: 7.25 }) === '7,3 (6 dim.)', 'só a nota')
+  assert(textoDoJuizParaRegua(null) === '—' && textoDoJuizParaRegua({}) === '—', 'sem juízo')
+})
+await verificar('preencherJuizNaRegua: troca a 11ª célula da linha da rodada e deixa o resto; rodada ausente devolve null', () => {
+  const regua = '# Régua — r\n\n| data | rodada | commit | min sem espera | custo | condução % | cartões | observações | placar | parou em | juiz | observações da rodada |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n| 2026-10-28 | 0 | abc | 156 | US$ 32.55 | 38% | 7 | 41 | 40 de 57 | merge | — | reconstruída |\n| 2026-10-28 | 1 | def | 90 | US$ 20.00 | 30% | 0 | 20 | 45 de 57 | merge | — | desde inicio |\n'
+  const novo = preencherJuizNaRegua(regua, 1, '7,5')
+  assert(novo.includes('| 2026-10-28 | 1 | def | 90 | US$ 20.00 | 30% | 0 | 20 | 45 de 57 | merge | 7,5 | desde inicio |'), `linha 1 não preenchida: ${novo}`)
+  assert(novo.includes('| merge | — | reconstruída |'), 'a rodada 0 não podia mudar')
+  assert(novo.includes('| parou em | juiz | observações da rodada |') && novo.includes('|---|---|---|'), 'cabeçalho intacto')
+  assert(preencherJuizNaRegua(regua, 5, '9,0') === null, 'rodada sem linha devolve null')
+})
+
 if (falhou > 0) {
   console.log(`FALHOU: ${falhou} verificação(ões) com erro`)
   process.exit(1)

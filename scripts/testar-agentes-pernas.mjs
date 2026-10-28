@@ -2068,6 +2068,11 @@ try {
     const linha = ponte.linhaDaRegua({ medicao: { cabecalho: { duracaoSemEsperaMs: 150_000, custo: { totalUsd: 12.345, conducaoFracao: 0.42 }, cartoesAoJean: { total: 7 }, observacoes: { total: 9 } }, gabarito: { placar: { texto: '40 de 57' } } }, rodada: 4, paradoEm: 'merge', commit: 'abc1234', data: '2026-10-28' })
     conferir('linhaDaRegua: data, rodada, commit, min sem espera, custo, condução %, cartões, observações, placar, parou em, juiz vazio', linha === '| 2026-10-28 | 4 | abc1234 | 3 | US$ 12.35 | 42% | 7 | 9 | 40 de 57 | merge | — |  |', linha)
     conferir('linhaDaRegua sem medição: n/d e "sem gabarito"', ponte.linhaDaRegua({ medicao: null, rodada: 1, paradoEm: 'spec', data: '2026-10-28' }).includes('| n/d | n/d | n/d | n/d | n/d | sem gabarito | spec |'))
+    // Item X (rodada 1, 28/10): a célula do juiz — média por agente com gabarito, nota das 6 dimensões sem; juiz.json da rodada quando já existe
+    conferir('linhaDaRegua com juiz: média por agente; só a nota = "(6 dim.)"', ponte.linhaDaRegua({ medicao: null, rodada: 1, paradoEm: 'spec', data: '2026-10-28', juiz: { nota: 7.25, mediaAgentes: 6.5 } }).includes('| spec | 6,5 |') && ponte.linhaDaRegua({ medicao: null, rodada: 1, paradoEm: 'spec', data: '2026-10-28', juiz: { nota: 7.25 } }).includes('| spec | 7,3 (6 dim.) |'))
+    mkdirSync(join(home, 'regua', 'r', 'rodada-2'), { recursive: true })
+    writeFileSync(join(home, 'regua', 'r', 'rodada-2', 'juiz.json'), JSON.stringify({ nota: 8, mediaAgentes: 7.75 }))
+    conferir('juizGravadoNaRegua: lê o juiz.json da pasta da rodada (<HOME> expandido); sem arquivo é null', ponte.juizGravadoNaRegua('<HOME>/regua/r/rodada-2', home)?.mediaAgentes === 7.75 && ponte.juizGravadoNaRegua('<HOME>/regua/r/rodada-9', home) === null)
     rmSync(join(home, 'regua'), { recursive: true, force: true })
   }
 

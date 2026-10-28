@@ -42,7 +42,7 @@ import { iniciarHistoriador } from './historiador.mjs'
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
 // no MESMO molde do historiador acima (erro nunca derruba esta ponte).
 import { abrirIndice, projetarEvento } from './indice.mjs'
-import { criarOuvinteDoJuiz, iniciarJuiz } from './juiz.mjs'
+import { criarOuvinteDoJuiz, expandirHome as expandirHomeDaRegua, iniciarJuiz, textoDoJuizParaRegua } from './juiz.mjs'
 // G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
 // compartilhada com `ponte-trabalho.mjs` (ver o comentário do módulo).
 import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
@@ -2393,7 +2393,7 @@ export function commitDaPlataforma(env = process.env, pasta = dirname(fileURLToP
   try { return readFileSync(join(pasta, 'COMMIT'), 'utf8').trim().slice(0, 12) || 'n/d' } catch { return 'n/d' }
 }
 
-export function linhaDaRegua({ medicao, rodada, paradoEm, commit = 'n/d', data = new Date().toISOString().slice(0, 10), nota = '' }) {
+export function linhaDaRegua({ medicao, rodada, paradoEm, commit = 'n/d', data = new Date().toISOString().slice(0, 10), nota = '', juiz = null }) {
   const c = medicao?.cabecalho ?? null
   const min = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? String(Math.round(ms / 60000)) : 'n/d')
   const usd = (v) => (typeof v === 'number' && Number.isFinite(v) ? `US$ ${v.toFixed(2)}` : 'n/d')
@@ -2401,7 +2401,20 @@ export function linhaDaRegua({ medicao, rodada, paradoEm, commit = 'n/d', data =
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : 'n/d')
   const placar = medicao?.gabarito?.placar?.texto ?? 'sem gabarito'
   const celula = (t) => String(t ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
-  return `| ${data} | ${rodada} | ${celula(commit)} | ${min(c?.duracaoSemEsperaMs)} | ${usd(c?.custo?.totalUsd)} | ${pct(c?.custo?.conducaoFracao)} | ${n(c?.cartoesAoJean?.total)} | ${n(c?.observacoes?.total)} | ${placar} | ${celula(paradoEm)} | — | ${celula(nota)} |`
+  return `| ${data} | ${rodada} | ${celula(commit)} | ${min(c?.duracaoSemEsperaMs)} | ${usd(c?.custo?.totalUsd)} | ${pct(c?.custo?.conducaoFracao)} | ${n(c?.cartoesAoJean?.total)} | ${n(c?.observacoes?.total)} | ${placar} | ${celula(paradoEm)} | ${textoDoJuizParaRegua(juiz)} | ${celula(nota)} |`
+}
+
+/**
+ * O `juiz.json` já gravado na pasta da rodada (`teste.regua`), para a célula do juiz quando o juiz terminou ANTES do fim da rodada;
+ * quando termina depois, é o próprio juiz que preenche a célula (`juiz.mjs#preencherJuizNaRegua`). `null` sem arquivo ou ilegível.
+ */
+export function juizGravadoNaRegua(regua, home) {
+  if (typeof regua !== 'string' || !regua) return null
+  try {
+    return JSON.parse(readFileSync(join(expandirHomeDaRegua(regua, home), 'juiz.json'), 'utf8'))
+  } catch {
+    return null
+  }
 }
 
 /** Acrescenta a linha ao `REGUA.md` da referência (cria o arquivo com o cabeçalho na primeira rodada). */
@@ -3498,7 +3511,7 @@ function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registra
         arquivoRegua = acrescentarNaRegua(
           home,
           teste.referencia,
-          linhaDaRegua({ medicao: m.medicao, rodada: teste.rodada, paradoEm, commit: commitDaPlataforma(), nota: m.erro ? `medição falhou: ${m.erro.slice(0, 80)}` : m.gabarito ? `desde ${teste.desde}` : `sem gabarito; desde ${teste.desde}` })
+          linhaDaRegua({ medicao: m.medicao, rodada: teste.rodada, paradoEm, commit: commitDaPlataforma(), juiz: juizGravadoNaRegua(teste.regua, home), nota: m.erro ? `medição falhou: ${m.erro.slice(0, 80)}` : m.gabarito ? `desde ${teste.desde}` : `sem gabarito; desde ${teste.desde}` })
         )
       } catch (err) {
         enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui escrever a linha da régua: ${String(err?.message || err)}` })

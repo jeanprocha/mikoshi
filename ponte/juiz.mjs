@@ -840,6 +840,46 @@ function copiarParaRegua(pastaDaAtividade, regua) {
   for (const nome of ['JUIZ.md', 'juiz.json']) copyFileSync(join(pastaDaAtividade, nome), join(regua, nome))
 }
 
+/**
+ * A célula "juiz" da `REGUA.md` (G30 §5; item X da rodada 1, 28/10): a média por agente quando há gabarito, senão a nota média das
+ * seis dimensões marcada "(6 dim.)" — o mesmo texto do `medir` (`linhaDaRegua`), para a linha da ponte e a do script baterem. Sem
+ * juízo: "—". Pura.
+ */
+export function textoDoJuizParaRegua(juiz) {
+  const nota = (v) => v.toFixed(1).replace('.', ',')
+  if (Number.isFinite(juiz?.mediaAgentes)) return nota(juiz.mediaAgentes)
+  if (Number.isFinite(juiz?.nota)) return `${nota(juiz.nota)} (6 dim.)`
+  return '—'
+}
+
+/**
+ * Preenche a célula "juiz" da linha da rodada `rodada` numa `REGUA.md` já escrita (a ponte grava a linha no fim da rodada; o juiz
+ * costuma terminar depois). A linha é a cujo 2º campo é a rodada; a célula é a 11ª (a ordem de `CABECALHO_DA_REGUA`, na ponte).
+ * Devolve o conteúdo novo, ou `null` quando não há linha dessa rodada (nada a mudar). Pura.
+ */
+export function preencherJuizNaRegua(conteudo, rodada, texto) {
+  const linhas = String(conteudo ?? '').split(/\r?\n/)
+  const i = linhas.findIndex((l) => {
+    const c = l.split('|')
+    return c.length >= 13 && c[2].trim() === String(rodada) && !/^-+$/.test(c[2].trim())
+  })
+  if (i < 0) return null
+  const c = linhas[i].split('|')
+  c[11] = ` ${String(texto).replace(/\|/g, '\\|')} `
+  linhas[i] = c.join('|')
+  return linhas.join('\n')
+}
+
+/** O juiz terminou depois do fim da rodada: grava a célula dele na `REGUA.md` da referência (a pasta-mãe da pasta da rodada). */
+function preencherJuizNaReguaDaReferencia(regua, rodada, juiz) {
+  const arquivo = join(dirname(regua), 'REGUA.md')
+  if (!existsSync(arquivo) || !Number.isFinite(rodada)) return false
+  const novo = preencherJuizNaRegua(readFileSync(arquivo, 'utf8'), rodada, textoDoJuizParaRegua(juiz))
+  if (novo === null) return false
+  escreverAtomico(arquivo, novo)
+  return true
+}
+
 /** Uma chamada, sem ferramenta nenhuma, um turno só — julga, não conduz (mesmo padrão de `historiador.mjs#chamarHaiku`, mas Sonnet: julgar pede mais do que resumir). */
 async function chamarModelo(queryFn, modelo, promptTexto) {
   const sessao = queryFn({ prompt: promptTexto, options: { model: modelo, allowedTools: [], maxTurns: 1 } })
@@ -971,7 +1011,10 @@ export function iniciarJuiz({
         })
         // A pasta da régua é fora da atividade: falha ali não derruba o que já está gravado na pasta da atividade.
         if (typeof teste?.regua === 'string' && teste.regua) {
-          copiarParaRegua(pastaParaEscrever, expandirHome(teste.regua, dadosParaResolver.home))
+          const reguaDaRodada = expandirHome(teste.regua, dadosParaResolver.home)
+          copiarParaRegua(pastaParaEscrever, reguaDaRodada)
+          // Item X (rodada 1, 28/10): a linha da REGUA.md já existe quando o juiz termina depois do fim da rodada — a célula é dele.
+          preencherJuizNaReguaDaReferencia(reguaDaRodada, Number(teste.rodada), { nota: media, mediaAgentes: porAgente?.mediaAgentes ?? null })
         }
       } catch (err) {
         emitir?.({ event: 'juiz-erro', mensagem: `juiz.json/régua: ${String(err?.message || err).slice(0, 300)}` })
