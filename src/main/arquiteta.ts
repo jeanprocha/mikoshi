@@ -51,7 +51,7 @@ import {
   type ContratoDaSpec,
   type ModoDaDeclaracao
 } from './consumidores'
-import { blocoDeProvasDeTela, carimboDaPasta, executarNaTela, lerConfigNavegador, type ConfigNavegador, type ResultadoDeTela } from './navegador'
+import { ARQUIVO_PREVIEW_ATIVO, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, lerConfigNavegador, lerPreviewAtivo, LOGIN_DO_PREVIEW, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
@@ -86,6 +86,7 @@ import {
   ACRESCIMO_TESTAR_NA_TELA,
   DESCRICAO_CHAMAR_API,
   DESCRICAO_DADOS_DE_TESTE,
+  DESCRICAO_DECIDIR_TESTE,
   DESCRICAO_VER_TELA,
   DESCRICAO_DOCUMENTAR,
   DESCRICAO_ENTREGAR_PARA_QA,
@@ -111,8 +112,16 @@ import {
   blocoDoPacoteDoDev,
   blocoDoRepositorioParaODev,
   blocoDosTrechosCitados,
+  blocoDoTesteDecididoParaODev,
   blocosTocadosEntreSnapshots,
   comandoDeFumaca,
+  // Regra do teste (decisão do Jean, 28/10): o techlead decide o teste da fase antes de `executar_fase`.
+  comandoDoTesteDecidido,
+  decidirTeste,
+  ESQUEMA_DECIDIR_TESTE,
+  faseExigeTesteDecidido,
+  recusaSemTesteDecidido,
+  testesExistentesDaArea,
   gravarPromptDoDev,
   verificacaoReaproveitavel,
   contarPacoteComoObservacao,
@@ -147,6 +156,9 @@ import {
   perguntasParaArquitetaDaSpec,
   primeiroComandoQueLeCodigo,
   problemaDeEstruturaNasDecisoes,
+  // PENDENCIAS-V2 H (rodada 0): regravar UMA seção da SPEC por vez.
+  secaoDaSpecNomeada,
+  SUGESTAO_DE_REGRAVAR_UMA_SECAO,
   textoDoAvisoDeCriterios
 } from './agentes/ferramentas-po'
 import {
@@ -160,6 +172,10 @@ import {
   montarSpecJson,
   paralelizavelDoPlano,
   avisosDePadroesExigidosPeloClaudeMd,
+  // PENDENCIAS-V2 D1 e K (rodada 0, 28/10): o aviso do login da ficha numa atividade com preview, e o critério de documentação fora do "sem fase".
+  ajustarAvisoDeCriteriosSemFase,
+  avisosDeLoginDaFichaNoPreview,
+  criteriosDeDocumentacao,
   problemasDeComoProvar,
   problemasDoPlano,
   responderTriagem,
@@ -174,6 +190,8 @@ import {
   ESQUEMA_CONFERIR_CORRECAO,
   ESQUEMA_DOCUMENTAR,
   ESQUEMA_REGISTRAR_PENDENCIAS,
+  // PENDENCIAS-V2 Q (rodada 0): o pedido ao revisor fica em prompts/revisor-N.md, como o do dev.
+  gravarPromptDoRevisor,
   paragrafoDasVerificacoesDaCasa,
   pedidoDeTestesPorArea,
   pedidoDaDocumentacao,
@@ -1208,6 +1226,15 @@ export type OpcoesArquiteta = {
    * é a Arquiteta de sempre — nada muda para ela.
    */
   papelAtual?: () => { papel: Papel; momento?: Momento }
+  /**
+   * Item A da rodada 0 da REIN (PENDENCIAS-V2, 28/10): o TETO de `observar_projeto` por perna, consultado pela própria ferramenta.
+   * Medido em 28/10: o plano fez 12 observações com teto 6 e nenhuma recusa (perna nascida por troca PO → plano num processo que
+   * começou na PO), e dois `observar_projeto` em paralelo no mesmo turno geraram UM `hook-observacao` — o gancho `PreToolUse` da ponte
+   * e o `canUseTool` (as duas primeiras barreiras) não são chamados para toda chamada. Esta é a terceira barreira, dentro do handler:
+   * a ponte implementa a função (ela é quem conta por perna, por `tool_use_id`, zera em `aplicarPerna` e carrega do jsonl na retomada);
+   * uma chamada que não passou pelo gancho entra na contagem aqui. `null` = a perna não tem teto (ou ponte antiga, sem a função).
+   */
+  tetoDeObservacao?: () => { teto: number | null; n: number; mensagem: string } | null
 }
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
@@ -1407,6 +1434,12 @@ function rodarExecutor(
     aoEvento?: (msg: Record<string, unknown>) => void
     /** 2026-10-25: onde a PONTE guarda a saída dos testes e de que imagens docker ela limpa os contêineres ao fim (ponte/provas-e-conteineres.mjs). */
     provas?: ProvasDaSessao
+    /**
+     * Item J da rodada 0 (28/10): a pasta da atividade desta sessão, para o envelope recusar escrita em QUALQUER outra pasta de
+     * `~/atividades` (o dev da fase 3 criou `~/atividades/pendencia-ctrle-no-cabecalho-da-os/provas/`, solta na raiz). Vai à ponte como
+     * `pastaDaAtividade`; `ponte-trabalho.mjs` a repassa ao `ctx` de `decidir` (envelope.ts, `pastaDaAtividade`/`pastaDasAtividades`).
+     */
+    pastaDaAtividade?: string
   } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
@@ -1598,6 +1631,8 @@ function rodarExecutor(
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         ...(extra.provas ? { provas: extra.provas } : {}),
+        // Item J (28/10): a pasta da atividade, para o envelope da ponte recusar escrita em outra pasta de `~/atividades`.
+        ...(extra.pastaDaAtividade ? { pastaDaAtividade: extra.pastaDaAtividade, pastaDasAtividades: join(opts.home, 'atividades') } : {}),
         ...(extra.observadorPo ? { papel: 'observador-po' } : extra.observador ? { papel: 'observador' } : extra.documentacao ? { papel: 'documentacao' } : {}),
         ...(extra.raizesExtras?.length ? { raizesExtras: extra.raizesExtras } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
@@ -5069,14 +5104,53 @@ async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): 
   const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a) })
   if (!r.ok) return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(r.motivo, 300)}\nLog: \`${log}\`` }
   const horas = Math.round(r.preview.ttlMin / 60)
+  // PENDENCIAS-V2 D1 (rodada 0 da REIN, 28/10): a QA foi parar na tela "Entrar" do Ctrl-e porque o comoProvar mandava o login da ficha e o
+  // preview só abre pela entrada de demonstração. O registro vai em `preview-ativo.json` da pasta da atividade (a ponte lê o mesmo nome):
+  // `url` é a raiz do preview, `entrada` a URL de demonstração completa, e o login `preview` ("abrir <entrada>; esperar 'Início'") passa a
+  // existir na ficha DA ATIVIDADE para testar_na_tela/ver_tela. Rastro, não condição: falhar aqui não derruba o preview.
+  const previewAtivo = gravarPreviewAtivo(a.pasta, r.preview, config.repositorio)
   return {
     ok: true,
     texto:
-      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}\nURL: ${r.preview.url}\n\n` +
+      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}\nURL: ${r.preview.url}\n` +
+      (previewAtivo
+        ? `Entrada de demonstração: ${previewAtivo.entrada}\nLOGIN DO PREVIEW: a ficha desta atividade ganhou o login "${LOGIN_DO_PREVIEW}" (abre a entrada acima e espera "${TEXTO_DE_ENTRADA_DO_PREVIEW}"; sem usuário nem senha). Numa URL do preview ele é o padrão de testar_na_tela/ver_tela, e o login da ficha hospedada é recusado lá — o preview não é o sistema de teste. Registrado em ${ARQUIVO_PREVIEW_ATIVO}.\n\n`
+        : '\n') +
       `Sobe da ÁRVORE DE TRABALHO de agora, com o que ainda não foi commitado:\n${r.origens.map((o) => `- ${o}`).join('\n')}\n\n` +
       `Dados: só os de demonstração (DemoSeeder), em portas locais da VPS; nada do banco do cliente nem da VPN. ` +
       `Cai sozinho em ${horas} h, no merge, na conclusão ou no cancelamento. Mudou código depois disto? Chame subir_preview de novo — ele reinicia sobre o código atual. Log: \`${log}\``
   }
+}
+
+/** D1: grava `preview-ativo.json` na pasta da atividade a partir do preview vivo. Devolve o registro, ou `null` se não deu para gravar. */
+function gravarPreviewAtivo(pastaDaAtividade: string, preview: { url: string; base: string; entrada?: string }, repositorio?: string): PreviewAtivo | null {
+  try {
+    const u = new URL(preview.url)
+    const raiz = `${u.origin}${preview.base.startsWith('/') ? preview.base : `/${preview.base}`}`
+    const registro: PreviewAtivo = { url: raiz, entrada: preview.url, login: LOGIN_DO_PREVIEW, subidoEm: new Date().toISOString(), ...(repositorio ? { repositorio } : {}) }
+    writeFileSync(join(pastaDaAtividade, ARQUIVO_PREVIEW_ATIVO), JSON.stringify(registro, null, 2) + '\n', 'utf8')
+    return registro
+  } catch {
+    return null
+  }
+}
+
+/**
+ * D1: o preview de pé desta atividade como a QA/Arquiteta o veem na ficha — só quando o processo está vivo (`previewDePe`) E o
+ * `preview-ativo.json` existe; preview caído não dá login nenhum.
+ */
+function previewAtivoDaAtividade(pastaDaAtividade: string): PreviewAtivo | null {
+  return previewDePe(pastaDaAtividade) ? lerPreviewAtivo(pastaDaAtividade) : null
+}
+
+/** D1: a atividade "tem preview" para o aviso do plano — o projeto declara `preview.json`, ou já há `preview-ativo.json` na pasta. */
+function projetoTemPreview(opts: OpcoesArquiteta, pastaDaAtividade: string): boolean {
+  try {
+    if (lerConfigPreview(opts.projeto.pasta)) return true
+  } catch {
+    // preview.json torto: conta pelo registro da atividade
+  }
+  return existsSync(join(pastaDaAtividade, ARQUIVO_PREVIEW_ATIVO))
 }
 
 /**
@@ -6178,6 +6252,42 @@ export function criarFerramentasArquiteta(
    * mesmo tempo) chamam ESTA função: dois corpos seriam o segundo lugar que desatualiza (§0.3.2). O pacote do techlead (diff,
    * snapshot) fica com quem chama, porque num conjunto ele é medido uma vez para todas.
    */
+  /**
+   * Regra do teste (decisão do Jean, 28/10, depois da rodada 0): a pasta, os comandos de teste declarados e o `mapaDeTestes` do
+   * repositório de uma fase — o que `decidir_teste` e a recusa de `executar_fase` precisam saber do projeto. A lógica da decisão mora
+   * em `ferramentas-techlead.ts`; aqui só o que depende de `opts.projeto` e do `ambientes.json` (a Arquiteta é dona do mapa: lido, não escrito).
+   */
+  const pastaDaFaseDe = (fase: Fase): string | null => {
+    if (!ehMultiRepo(opts.projeto)) return opts.projeto.pasta
+    const repo = repositorioPorNome(opts.projeto, fase.repositorio)
+    if (repo) return repo.pasta
+    return fase.repositorio === RAIZ_DO_PROJETO ? opts.projeto.pasta : null
+  }
+  const mapaDeTestesDe = (pasta: string): Record<string, string> | null => {
+    try {
+      const ambientes = lerAmbientes(pasta)
+      const ativa = atividades.obterAtiva()
+      const doAmbiente = ativa?.ambiente ? ambientes[ativa.ambiente]?.mapaDeTestes : undefined
+      const mapa: Record<string, string> = doAmbiente ?? Object.assign({}, ...Object.values(ambientes).map((amb) => amb.mapaDeTestes ?? {}))
+      return Object.keys(mapa).length ? mapa : null
+    } catch {
+      return null
+    }
+  }
+  const ganchosDaDecisaoDeTeste = {
+    pastaDaFase: pastaDaFaseDe,
+    extras: (pasta: string) => comandosDeTesteDaAtividade(opts, atividades, pasta),
+    mapa: mapaDeTestesDe
+  }
+  /** Os testes existentes da área de uma fase (mapa + git grep), para a recusa reparadora de `executar_fase`/`executar_fases`. */
+  const testesDaAreaDaFase = (fase: Fase): string[] => {
+    const pasta = pastaDaFaseDe(fase)
+    if (!pasta) return [`(a fase ${fase.numero} não diz em qual repositório trabalha: sem lista de testes)`]
+    return testesExistentesDaArea(pasta, arquivosCitados(fase.instrucao), mapaDeTestesDe(pasta))
+  }
+  /** A fase do TECHLEAD que ainda não tem o teste decidido (ambiente, documentação e só-comentário dispensam; o modo antigo não decide). */
+  const semTesteDecidido = (fase: Fase): boolean => papelDaPerna().papel === 'techlead' && faseExigeTesteDecidido(fase) && !fase.testeDecidido
+
   type FaseRodada = {
     r: { resultado: string; custoUsd: number; sessionId: string | null }
     resolvido: ReturnType<typeof resolverModeloDaFase>
@@ -6186,6 +6296,8 @@ export function criarFerramentasArquiteta(
     blocoTeste: string
     blocoVerificacao: string
     avisoBarrado: string
+    /** Item G da rodada 0: o aviso quando o comando montado do teste decidido ainda cobre mais de um arquivo/classe. Vazio sem aviso. */
+    avisoDoTeste: string
   }
   const rodarFaseNaPasta = async (
     check: { fase: Fase; atividade: Atividade },
@@ -6265,7 +6377,14 @@ export function criarFerramentasArquiteta(
     // fase (`marcarFaseEmCurso`) continua a que a Arquiteta escreveu. Sem comando no ambientes.json, nada a dizer.
     // Item 4: a pasta vai junto, para `"$PWD"` e o caminho absoluto do repositório casarem o declarado.
     const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades, pastaDaFase)
-    const linhaDoComando = linhaDoComandoDaMaquina(extrasDoAmbiente, fase.teste, pastaDaFase)
+    // Regra do teste (decisão do Jean, 28/10): com o teste decidido pelo techlead, o comando da fase é o do ARQUIVO/CASO decidido —
+    // montado sobre o corredor do repositório (e o embrulho de docker declarado) — e não mais o filtro largo do campo `teste` do
+    // plano (rodada 0: `php artisan test --filter=Os`, 673 testes, 20 min, US$ 5,29 numa fase). O mesmo comando vai ao dev e roda
+    // no harness ao fim; o `teste` do plano fica só como "o que provar". Sem decisão (modo antigo, fase que dispensa), tudo como era.
+    const decidido = fase.testeDecidido
+    const montagem = decidido ? comandoDoTesteDecidido(fase.teste, decidido, extrasDoAmbiente, pastaDaFase) : null
+    const testeParaRodar = montagem?.montado ? `\`${montagem.montado}\`` : fase.teste
+    const linhaDoComando = linhaDoComandoDaMaquina(extrasDoAmbiente, testeParaRodar, pastaDaFase)
     const pedidoComComando = linhaDoComando ? `${instrucaoFinal.trimEnd()}\n\n${linhaDoComando}` : instrucaoFinal
     // G.29 melhorias por agente, bloco 1 (docs/G29-MELHORIAS-POR-AGENTE.md §4 itens 1 e 2): o dev recebe os `padroes` da fase
     // ("confira antes de dizer pronto") e, se o projeto declara `comandosDeVerificacao`, a regra do item 9 (lint e format só
@@ -6295,6 +6414,9 @@ export function criarFerramentasArquiteta(
         opts.emitir({ event: 'smoke-da-fase', numero, comando: comandoFumaca, codigo: f.codigo })
       }
       if (status) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoPacoteDoDev(status, smoke)}`
+      // Regra do teste (28/10): o bloco "O teste desta fase (decidido pelo techlead)" — escreva SÓ este caso, rode SÓ este arquivo —
+      // e (item J) o caminho absoluto de `provas/` da atividade, onde prova e script descartável moram.
+      if (decidido) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoTesteDecididoParaODev(decidido, montagem?.montado ?? null, join(atividade.pasta, 'provas'))}`
     }
     // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
     gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor })
@@ -6348,7 +6470,9 @@ export function criarFerramentasArquiteta(
             papel: 'executor',
             rotulo: rotuloDaFase(numero),
             comandos: comandosDoRevisor(extrasDoAmbiente, comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao'))
-          })
+          }),
+          // Item J (28/10): o envelope do dev recusa escrita em qualquer outra pasta de `~/atividades` que não a desta atividade.
+          pastaDaAtividade: atividade.pasta
         },
         repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
       )
@@ -6362,7 +6486,8 @@ export function criarFerramentasArquiteta(
       // conta esta execução, então uma fase cujo teste rodou aqui não
       // fica travada esperando um `observar_projeto` redundante.
       // Item 4: o que roda é o que `comandoDeTesteParaRodar` resolveu (o embrulho declarado mais o sufixo da fase).
-      const comandoDeTeste = extrairComandoDeTeste(fase.teste, extrasDoAmbiente, pastaDaFase)
+      // Regra do teste (28/10): roda o comando do teste DECIDIDO (arquivo/caso), não o filtro largo do plano.
+      const comandoDeTeste = extrairComandoDeTeste(testeParaRodar, extrasDoAmbiente, pastaDaFase)
       let blocoTeste: string
       if (comandoDeTeste) {
         const inicioTeste = Date.now()
@@ -6399,7 +6524,7 @@ export function criarFerramentasArquiteta(
       const avisoBarrado = relatoBarradoPeloHarness(r.resultado)
         ? '⚠ o executor foi barrado pelo harness antes de terminar (ferramenta negada) — julgue como falhou e reexecute; se repetir na tentativa 2, perguntar_ao_jean.\n\n'
         : ''
-      return { r, resolvido, pastaDaFase, repoDaFase, blocoTeste, blocoVerificacao, avisoBarrado }
+      return { r, resolvido, pastaDaFase, repoDaFase, blocoTeste, blocoVerificacao, avisoBarrado, avisoDoTeste: montagem?.aviso ?? '' }
     } catch (err) {
       return { erro: `Não consegui rodar a fase ${numero}: ${String(err)}` }
     }
@@ -6585,7 +6710,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'registrar_atividade',
-        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review" (ou "O que a Arquiteta decidiu com cada achado") vai para o REVIEW.md; o resto vai para o historico.md — inclusive "Achado — C1" de uma investigação, que é relatório. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. TETO DE CADA SEÇÃO (texto acima do teto é RECUSADO e nada é gravado — escreva do tamanho certo de primeira, mirando uns 15% abaixo): seção comum (decisão, causa, plano e afins) até ${LIMITE_SECAO_REGISTRO} caracteres; seção de discovery/evidência (o nome contém "discovery", "descoberta" ou "evidência" — é onde ficam as medidas: caminho:linha, contagens, SQL e o que ela devolveu) até ${LIMITE_SECAO_DISCOVERY}; SPEC que você escreve até ${LIMITE_SECAO_REGISTRO} (a SPEC vai ao cartão do Jean: curta; discovery, evidência e contexto NÃO ficam nela — vão numa seção "${SECAO_DISCOVERY_SUGERIDA}", registrada à parte); SPEC de /exec-spec e /exec-plan, que é o documento dele LITERAL, até ${LIMITE_SPEC_EXEC_PRONTA}; "História da atividade" (item 7 da metodologia) até ${LIMITE_HISTORIA_ATIVIDADE}, escrita UMA VEZ, no fim — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Cada critério numa linha que começa pelo identificador, com ou sem "- ": "- C1: …", "- C1. …", "C1: …" e "C1. …" são lidos; SPEC que fala de critérios mas não traz nenhum nesse formato (e a atividade ainda não tem) é RECUSADA antes de gravar — nada vai ao SPEC.md. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre.`,
+        `Registra um trecho de texto nos artefatos da atividade ativa — SEMPRE redigido por você, nunca copiado do relato do executor. Seção contendo "spec" vai para o SPEC.md; começando com "plano" vai para o PLAN.md; contendo "review" (ou "O que a Arquiteta decidiu com cada achado") vai para o REVIEW.md; o resto vai para o historico.md — inclusive "Achado — C1" de uma investigação, que é relatório. O HISTORIADOR (G.25 §8) já escreve, sozinho e em segundo plano, as seções de fase do historico.md a partir dos eventos da sessão — não repita o que ele cobre. Use esta ferramenta só para o que ELE não sabe: uma decisão sua e por quê, o que deu errado e a causa. TETO DE CADA SEÇÃO (texto acima do teto é RECUSADO e nada é gravado — escreva do tamanho certo de primeira, mirando uns 15% abaixo): seção comum (decisão, causa, plano e afins) até ${LIMITE_SECAO_REGISTRO} caracteres; seção de discovery/evidência (o nome contém "discovery", "descoberta" ou "evidência" — é onde ficam as medidas: caminho:linha, contagens, SQL e o que ela devolveu) até ${LIMITE_SECAO_DISCOVERY}; SPEC que você escreve até ${LIMITE_SECAO_REGISTRO} (a SPEC vai ao cartão do Jean: curta; discovery, evidência e contexto NÃO ficam nela — vão numa seção "${SECAO_DISCOVERY_SUGERIDA}", registrada à parte); SPEC de /exec-spec e /exec-plan, que é o documento dele LITERAL, até ${LIMITE_SPEC_EXEC_PRONTA}; "História da atividade" (item 7 da metodologia) até ${LIMITE_HISTORIA_ATIVIDADE}, escrita UMA VEZ, no fim — uma segunda chamada com esse nome é recusada; acrescente numa seção nova e curta. NA SEÇÃO SPEC (a que você mesma escreve, no modo normal — item 2 da metodologia): a "Como saber que ficou certo" precisa ser uma LISTA de critérios testáveis, um por linha, numerados "C1", "C2"… na forma "quando X, Y deve acontecer" (G.28 §3 E5) — é o que definir_fases exige em "atende" depois. Sem identificador nenhum, a Mikoshi numera por posição, mas prefira escrever "Cn" você mesma: é o que evita a fase citar o critério errado. Cada critério numa linha que começa pelo identificador, com ou sem "- ": "- C1: …", "- C1. …", "C1: …" e "C1. …" são lidos; SPEC que fala de critérios mas não traz nenhum nesse formato (e a atividade ainda não tem) é RECUSADA antes de gravar — nada vai ao SPEC.md. Com a SPEC escrita, o próximo passo é o ok do Jean nela (aprovar_spec), não definir_fases; depois do ok, mudar o texto da SPEC não reabre o gate, mas mudar os critérios reabre. UMA SEÇÃO POR VEZ (H da rodada 0 da REIN, 28/10: a PO reescreveu a SPEC inteira três vezes contra o teto): para mudar uma parte da SPEC, chame com secao "SPEC — <seção>" (objetivo | escopo | decisoes | criterios | experiencia | perguntas) e SÓ o texto dessa seção — o teto vale por seção, o SPEC.md acumula e a última versão de cada seção é a que vale; não reenvie o resto.`,
         {
           secao: z
             .string()
@@ -6639,10 +6764,15 @@ export function criarFerramentasArquiteta(
               const meta = Math.floor(limiteDestaSecao * 0.85)
               const falta = corpo.length - limiteDestaSecao
               const mover = `MOVA o que for detalhe (discovery, evidência, contexto, "o que existe hoje") para uma chamada à parte com a seção "${SECAO_DISCOVERY_SUGERIDA}" (teto ${LIMITE_SECAO_DISCOVERY}, vai ao historico.md); a SPEC fica com objetivo, escopo, decisões e critérios.`
+              // PENDENCIAS-V2 H (rodada 0: a PO reescreveu a SPEC inteira três vezes contra o teto): a recusa sugere regravar UMA seção.
+              const parte = secaoDaSpecNomeada(secao)
+              const sugestao = parte
+                ? ` A seção "${parte}" sozinha passou de ${limiteDestaSecao}: corte-a, ou divida o detalhe para a seção de discovery.`
+                : ` ${SUGESTAO_DE_REGRAVAR_UMA_SECAO}`
               return erro(
-                recusas >= 2
+                (recusas >= 2
                   ? `SPEC recusada de novo: ${corpo.length} caracteres, ${falta} acima do teto de ${limiteDestaSecao} (segunda recusa seguida). Aparar aos poucos não funciona — pare de editar o texto e ${mover} Depois corte a SPEC de uma vez para até ${meta} caracteres e registre as duas seções.`
-                  : `SPEC com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte DE UMA VEZ para até ${meta} (tirar só os ${falta} a mais e mirar no teto estoura de novo) e ${mover}`
+                  : `SPEC com ${corpo.length} caracteres; o limite da seção "${secao}" é ${limiteDestaSecao} — corte DE UMA VEZ para até ${meta} (tirar só os ${falta} a mais e mirar no teto estoura de novo) e ${mover}`) + sugestao
               )
             }
             return erro(
@@ -6683,7 +6813,10 @@ export function criarFerramentasArquiteta(
           const mascarado = mascararSegredosConhecidos(corpo, segredosDoProjeto(opts.home, opts.projeto.apelido))
           const r = atividades.registrar(secao, mascarado.texto)
           if (!r.ok) return erro(r.mensagem)
-          const resultado = texto(mascarado.trocados ? `${r.mensagem}\n\n⚠ ${mascarado.trocados} valor(es) de segredo do projeto (segredos.env) estavam no texto e foram trocados por •••• antes de gravar — valor de segredo nunca entra em registro; cite só o NOME da chave.` : r.mensagem)
+          // PENDENCIAS-V2 H: a chamada que regrava UMA seção da SPEC diz isso de volta — e lembra que o resto não precisou vir.
+          const parteRegravada = ehSecaoSpec(secao) && !ehSpecDeAtividadeExec ? secaoDaSpecNomeada(secao) : null
+          const notaDaParte = parteRegravada ? ` (seção "${parteRegravada}" da SPEC regravada sozinha, com ${corpo.length} de ${LIMITE_SECAO_REGISTRO} caracteres; o SPEC.md acumula e a última versão da seção vale — as outras seções seguem como estavam)` : ''
+          const resultado = texto(mascarado.trocados ? `${r.mensagem}${notaDaParte}\n\n⚠ ${mascarado.trocados} valor(es) de segredo do projeto (segredos.env) estavam no texto e foram trocados por •••• antes de gravar — valor de segredo nunca entra em registro; cite só o NOME da chave.` : `${r.mensagem}${notaDaParte}`)
           // Segundo ponto onde `arquiteta:homolog` pode se revelar (item 18):
           // a menção pode só aparecer quando ela registra a SPEC, não na
           // abertura — mesmo texto, mesmo regex, mesma trava de "uma vez".
@@ -6745,11 +6878,14 @@ export function criarFerramentasArquiteta(
             .min(1),
           qa: z
             .object({
-              exigida: z.boolean().describe('true: a QA prova os critérios de tela/API depois das fases; false: o review final é o único veredito (exige "motivo").'),
-              motivo: z.string().optional().describe('Obrigatório com exigida: false (ex.: "só código, sem tela nem API alcançável").')
+              exigida: z.boolean().optional().describe('true: a QA prova os critérios de tela/API depois das fases; false: o review final é o único veredito (exige "motivo"). Omitido: a ferramenta calcula.'),
+              motivo: z.string().optional().describe('Obrigatório com exigida: false (ex.: "só código, sem tela nem API alcançável").'),
+              // Decisão do Jean depois da rodada 0 (28/10): o modelo da QA é escolhido no plano; a QA em Haiku errou em série (id, login, leitura, idioma).
+              modelo: z.enum(['claude-sonnet-5', 'claude-haiku-4-5']).optional().describe('O modelo da QA (decisão do Jean, 28/10): claude-sonnet-5 é o PADRÃO; claude-haiku-4-5 só quando as provas são só tela/API simples (poucas provas, sem login nem dado de teste), e exige motivo_do_modelo. Vai no plano.json (qa.modelo), que a ponte lê.'),
+              motivo_do_modelo: z.string().optional().describe('Obrigatório com modelo claude-haiku-4-5: por que as provas desta atividade são simples o bastante para Haiku.')
             })
             .optional()
-            .describe('G.29 — a decisão sobre a QA. Sem este campo a ferramenta CALCULA: exigida se algum critério da SPEC tem provaPor tela ou api e a ficha declara onde a QA prova. Só informe para FORÇAR `exigida: false` com o motivo.'),
+            .describe('G.29 — a decisão sobre a QA. Sem este campo a ferramenta CALCULA: exigida se algum critério da SPEC tem provaPor tela ou api e a ficha declara onde a QA prova, e o modelo é Sonnet. Informe para FORÇAR `exigida: false` com o motivo, ou para escolher `modelo` (Haiku só com motivo_do_modelo: as provas são só tela/API simples).'),
           teste_final: z
             .string()
             .min(10)
@@ -6815,10 +6951,15 @@ export function criarFerramentasArquiteta(
           // precisa dizer COMO a QA o prova. Na atividade de 27/10 o `comoProvar` ficou vazio e a QA teria improvisado o roteiro. Sem PO (tudo
           // `codigo`) nada muda. Recusa reparadora ANTES de gravar.
           // PENDENCIAS-V2 item 5: em critério de TELA o `comoProvar` traz a rota (ou URL) e, com mais de um login na ficha, o login.
-          const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDaFicha() })
+          // D1: numa atividade com preview, "preview" é login válido no comoProvar (o item 5 exige citar um login quando a ficha tem mais de um).
+          const temPreview = projetoTemPreview(opts, ativaAgora.pasta)
+          const loginsDoComoProvar = [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])]
+          const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDoComoProvar })
           if (semComoProvar.length) return erro(`plano recusado, nada foi gravado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
           const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa)
           if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
+          // PENDENCIAS-V2 D1 (rodada 0): comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview — aviso.
+          const avisosDoPreview = avisosDeLoginDaFichaNoPreview(fases, spec.valor, { temPreview, logins: loginsDaFicha() })
           // PENDENCIAS-V2 item 6 (REIN 27/10: o CLAUDE.md do Web exigia `conferir:telas` para .vue, o plano não o tinha nos padroes e o
           // revisor o cobrou em vez de rodar): AVISO, não recusa — a linha do CLAUDE.md vai na resposta para ela corrigir antes do gate.
           const avisosDoClaudeMd = avisosDePadroesExigidosPeloClaudeMd(fases, lerClaudeMdDoRepositorio, arquivosCitados)
@@ -6830,6 +6971,8 @@ export function criarFerramentasArquiteta(
             : paralelizavelDoPlano(fases.map((f, i) => ({ numero: i + 1, instrucao: f.instrucao, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio })), arquivosCitados)
           const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos })
           if (!r.ok) return erro(r.mensagem)
+          // PENDENCIAS-V2 K (rodada 0): o critério de documentação (C6) não é fase por desenho — sai do "sem fase" e ganha a linha do `documentar`.
+          const mensagemDoPlano = ajustarAvisoDeCriteriosSemFase(r.mensagem, criteriosDeDocumentacao(spec.valor))
           // O plano em arquivo: o que o techlead, a QA e o fechamento leem (PLANO-G29 §3). O `atividade.json` continua a verdade das fases.
           const gravada = atividades.obterAtiva()
           const plano = gravada ? gravarPlanoJson(gravada, decisaoDeQa.qa) : null
@@ -6841,16 +6984,18 @@ export function criarFerramentasArquiteta(
               : ''
           const notaDoPlano =
             `\n\nQA: ${decisaoDeQa.qa.exigida ? 'EXIGIDA' : 'não exigida'} — ${decisaoDeQa.qa.motivo ?? ''}.` +
+            (decisaoDeQa.qa.exigida ? ` Modelo da QA: ${decisaoDeQa.qa.modelo ?? 'claude-sonnet-5'}${decisaoDeQa.qa.motivoDoModelo ? ` (${decisaoDeQa.qa.motivoDoModelo})` : ' (padrão; Haiku só com qa.modelo e motivo_do_modelo)'}.` : '') +
             avisoDoContratoPendente +
             (plano && !plano.ok ? `\n⚠ plano.json NÃO foi gravado: ${plano.erro}` : '') +
             (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
             (avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : '') +
+            (avisosDoPreview.length ? `\n${avisosDoPreview.map((x) => `⚠ ${x}`).join('\n')}` : '') +
             (avisoDoCorte ? `\n⚠ ${avisoDoCorte}` : '') +
             (paralelo.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(paralelo.grupos)} (sem arquivo citado em comum e sem dependência entre si; o techlead os roda com executar_fases).` : '') +
             (paralelo.avisos.length ? `\n${paralelo.avisos.map((x) => `⚠ ${x}`).join('\n')}` : '')
-          if (branch === undefined) return texto(`${r.mensagem}${notaDoPlano}`)
+          if (branch === undefined) return texto(`${mensagemDoPlano}${notaDoPlano}`)
           const troca = renomearBranchDaAtividade(opts, atividades, branch)
-          return troca.ok ? texto(`${r.mensagem}${notaDoPlano}\n\n${troca.mensagem}`) : erro(`O plano foi gravado, mas o nome da branch não mudou: ${troca.mensagem}\n\n${r.mensagem}${notaDoPlano}`)
+          return troca.ok ? texto(`${mensagemDoPlano}${notaDoPlano}\n\n${troca.mensagem}`) : erro(`O plano foi gravado, mas o nome da branch não mudou: ${troca.mensagem}\n\n${mensagemDoPlano}${notaDoPlano}`)
         }
       ),
 
@@ -7037,12 +7182,16 @@ export function criarFerramentasArquiteta(
           }
           // PENDENCIAS-V2 item 5: a fase de correção que atende critério de tela/API também diz como a QA prova — com a rota e o login. Não vale
           // para a correção do techlead (pequena, dentro de fase que já tem o roteiro) nem para fase só de documentação/comentário.
+          let avisosDoPreview: string[] = []
           if (perna.papel !== 'techlead' && ativaAntes && !soDocumentacao) {
             const specDaAtiva = lerSpec(ativaAntes.pasta)
             if (specDaAtiva.ok && specDaAtiva.valor) {
               const proximo = Math.max(0, ...ativaAntes.fases.map((f) => f.numero)) + 1
-              const semComoProvar = problemasDeComoProvar(fases, specDaAtiva.valor, { logins: loginsDaFicha(), numeroInicial: proximo })
+              const temPreview = projetoTemPreview(opts, ativaAntes.pasta)
+              const semComoProvar = problemasDeComoProvar(fases, specDaAtiva.valor, { logins: [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])], numeroInicial: proximo })
               if (semComoProvar.length) return erro(`fase recusada, nada foi acrescentado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
+              // PENDENCIAS-V2 D1 (rodada 0): a fase de correção de tela que manda o login da ficha numa atividade com preview — aviso.
+              avisosDoPreview = avisosDeLoginDaFichaNoPreview(fases, specDaAtiva.valor, { temPreview, logins: loginsDaFicha(), numeroInicial: proximo })
             }
           }
           // PENDENCIAS-V2 item 6: o comando que o CLAUDE.md exige para o tipo de arquivo que a fase toca precisa estar nos `padroes` (aviso).
@@ -7085,7 +7234,10 @@ export function criarFerramentasArquiteta(
             }
           }
           if (notaDoTechlead && novos.length) opts.emitir({ event: 'correcao-do-techlead', fases: novos, motivo: motivo.slice(0, TETOS_DOS_AGENTES.motivoDaCorrecao), restantes: Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - (depois?.correcoesDoTechlead ?? 0)) })
-          return texto(`${r.mensagem}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${notaDoParalelo}${avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
+          // K: o critério de documentação não entra no "sem fase" (é do `documentar`, no fechamento).
+          const specParaK = ativaAntes ? lerSpec(ativaAntes.pasta) : null
+          const mensagemDaFase = ajustarAvisoDeCriteriosSemFase(r.mensagem, criteriosDeDocumentacao(specParaK?.ok ? specParaK.valor : null))
+          return texto(`${mensagemDaFase}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${notaDoParalelo}${avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisosDoPreview.length ? `\n${avisosDoPreview.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
         }
       ),
 
@@ -7706,9 +7858,12 @@ export function criarFerramentasArquiteta(
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
           }
+          // Regra do teste (decisão do Jean, 28/10): o techlead decide o teste ANTES de a fase rodar — a recusa é reparadora e traz
+          // os testes existentes da área (mapaDeTestes + git grep), que é o que ele confere para a redundância de `decidir_teste`.
+          if (semTesteDecidido(check.fase)) return erro(recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase)))
           const rodada = await rodarFaseNaPasta({ fase: check.fase, atividade: check.atividade }, instrucao, modelo)
           if ('erro' in rodada) return erro(rodada.erro)
-          const { r, resolvido, blocoTeste, blocoVerificacao, avisoBarrado } = rodada
+          const { r, resolvido, blocoTeste, blocoVerificacao, avisoBarrado, avisoDoTeste } = rodada
           const doTechlead = papelDaPerna().papel === 'techlead'
           // ...e, para o techlead, os padrões que o `julgar_fase` vai pedir que ele declare conferidos.
           const blocoDosPadroes = doTechlead ? blocoDePadroesParaOTechlead(numero, check.fase.padroes) : ''
@@ -7743,7 +7898,7 @@ export function criarFerramentasArquiteta(
           // `ja_existia` sem gastar um executor cada, para quando o
           // relato desta fase disser isso.
           return texto(
-            `${avisoBarrado}${r.resultado}${blocoTeste}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
+            `${avisoBarrado}${r.resultado}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
               'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
           )
         }
@@ -7780,6 +7935,8 @@ export function criarFerramentasArquiteta(
               if (check.fase.repositorio === RAIZ_DO_PROJETO) return erro(`fase ${nu}: trabalha na pasta-raiz do projeto, que não tem git — rode com executar_fase`)
               if (check.fase.tipo === 'ambiente') return erro(`fase ${nu}: é de ambiente, sem executor — abra com executar_fase e cumpra você mesma`)
               if (check.fase.so_comentario) return erro(`fase ${nu}: é de só-comentário, e a plataforma confere o que ela mudou na árvore do projeto — rode com executar_fase`)
+              // Regra do teste (28/10): cada fase do conjunto precisa do teste decidido; a recusa traz os testes da área daquela fase.
+              if (semTesteDecidido(check.fase)) return erro(`fase ${nu}: ${recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase))}`)
               const repo = repositorioPorNome(opts.projeto, check.fase.repositorio)
               if (!repo) return erro(`a fase ${nu} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
               conjunto.push({ fase: check.fase, atividade: check.atividade, repo })
@@ -7855,7 +8012,7 @@ export function criarFerramentasArquiteta(
                 }
               }
               relato.push(
-                `**Fase ${f.numero}** (repositório ${repo.nome}, em \`${repo.pasta}\`) — rodou.\n\n${rodada.avisoBarrado}${rodada.r.resultado}${rodada.blocoTeste}${rodada.blocoVerificacao}${doTechlead ? blocoDePadroesParaOTechlead(f.numero, f.padroes) : ''}${blocoPacote}${rodada.resolvido.aviso}`
+                `**Fase ${f.numero}** (repositório ${repo.nome}, em \`${repo.pasta}\`) — rodou.\n\n${rodada.avisoBarrado}${rodada.r.resultado}${rodada.blocoTeste}${rodada.avisoDoTeste ? `\n\n${rodada.avisoDoTeste}` : ''}${rodada.blocoVerificacao}${doTechlead ? blocoDePadroesParaOTechlead(f.numero, f.padroes) : ''}${blocoPacote}${rodada.resolvido.aviso}`
               )
             }
             // Uma vez por conjunto: `registrarObservacao` credita TODAS as fases em curso (é a decisão do paralelo, ver o método).
@@ -7882,6 +8039,8 @@ export function criarFerramentasArquiteta(
             if (check.fase.tipo === 'ambiente') return erro(`fase ${nu}: é de ambiente, sem executor — abra com executar_fase e cumpra você mesma`)
             // O diff de antes de uma fase só-comentário é o da árvore principal; em worktree isolada ele não vale.
             if (check.fase.so_comentario) return erro(`fase ${nu}: é de só-comentário, e a plataforma confere o que ela mudou na árvore do projeto — rode com executar_fase`)
+            // Regra do teste (28/10): a fase paralela também precisa do teste decidido antes de rodar.
+            if (semTesteDecidido(check.fase)) return erro(`fase ${nu}: ${recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase))}`)
             fases.push(check.fase)
           }
           const conjunto = new Set(unicos)
@@ -7984,12 +8143,16 @@ export function criarFerramentasArquiteta(
           }
           const pedidoDaFaseParalela = (f: Fase, pastaDaWorktree: string): string => {
             // Item 4: a pasta do projeto vai junto — é o caminho absoluto que o `ambientes.json` declara e que a fase pode ter escrito como `"$PWD"`.
-            const linha = linhaDoComandoDaMaquina(comandosDeTesteDaAtividade(opts, atividades), f.teste, opts.projeto.pasta)
+            // Regra do teste (28/10): na fase paralela o comando também é o do teste decidido (arquivo/caso), com o bloco do dev.
+            const extrasParalela = comandosDeTesteDaAtividade(opts, atividades)
+            const montagemParalela = f.testeDecidido ? comandoDoTesteDecidido(f.teste, f.testeDecidido, extrasParalela, opts.projeto.pasta) : null
+            const linha = linhaDoComandoDaMaquina(extrasParalela, montagemParalela?.montado ? `\`${montagemParalela.montado}\`` : f.teste, opts.projeto.pasta)
             const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
             const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f))
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
-            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}`
+            const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''
+            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}`
           }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) => {
@@ -8007,7 +8170,8 @@ export function criarFerramentasArquiteta(
                 resolvidos[i].modelo,
                 null,
                 false,
-                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}) },
+                // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
+                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}) },
                 branchBase
               )
             })
@@ -8233,7 +8397,15 @@ ${saida.value.resultado}`
                   const dep = f.depende?.length ? ` · depende de ${f.depende.join(', ')}` : ''
                   const pronta = numerosProntos.has(f.numero) ? ' · PRONTA' : ''
                   const presa = f.aguardaTriagem ? ' · AGUARDA TRIAGEM' : ''
-                  return `  ${f.numero}. [${f.estado === 'ok' ? 'x' : ' '}] ${f.nome} — ${f.estado}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}${dep}${pronta}${presa}`
+                  // Regra do teste (decisão do Jean, 28/10): o teste que o techlead decidiu para a fase (`decidir_teste`) aparece no checklist;
+                  // fase pendente sem decisão, na perna do techlead, lembra de decidir (a recusa de executar_fase lista os testes da área).
+                  const t = f.testeDecidido
+                  const teste = t
+                    ? ` · teste: ${t.arquivo} · ${t.caso} (${t.situacao})`
+                    : f.estado === 'pendente' && papelDaPerna().papel === 'techlead' && !f.documentacao && f.tipo !== 'ambiente' && !f.so_comentario
+                      ? ' · sem teste decidido: decidir_teste (ela lista os testes da área)'
+                      : ''
+                  return `  ${f.numero}. [${f.estado === 'ok' ? 'x' : ' '}] ${f.nome} — ${f.estado}${f.tentativa > 1 ? ` (tentativa ${f.tentativa})` : ''}${dep}${pronta}${presa}${teste}`
                 })
                 .join('\n')
             : '  (o plano ainda não foi definido)'
@@ -8292,7 +8464,9 @@ ${saida.value.resultado}`
           // ao entrar na pasta, sem reler tudo. Só aparece o que existe (atividade sem agentes não ganha linha nenhuma).
           const linhasDosAgentes: string[] = []
           if (a.agente) linhasDosAgentes.push(`Com quem: ${a.agente}`)
-          if (a.qa) linhasDosAgentes.push(`QA: ${a.qa.exigida ? `exigida (rodada ${a.qa.rodada} de ${LIMITE_DE_RODADAS_DA_QA}${a.qa.ultimoVeredito ? `, último veredito: ${a.qa.ultimoVeredito}` : ''})` : `não exigida — ${a.qa.motivo ?? ''}`}`)
+          // qa.modelo (decisão do Jean, 28/10): na perna da QA o estado diz em que modelo ela roda (do plano; sem o campo, Sonnet).
+          const modeloDaQa = papelDaPerna().papel === 'qa' && a.qa?.exigida ? ` · QA em ${a.qa.modelo ?? 'claude-sonnet-5'}${a.qa.motivoDoModelo ? ` (${a.qa.motivoDoModelo})` : ''}` : ''
+          if (a.qa) linhasDosAgentes.push(`QA: ${a.qa.exigida ? `exigida (rodada ${a.qa.rodada} de ${LIMITE_DE_RODADAS_DA_QA}${a.qa.ultimoVeredito ? `, último veredito: ${a.qa.ultimoVeredito}` : ''})` : `não exigida — ${a.qa.motivo ?? ''}`}${modeloDaQa}`)
           // Terceira falha gravada, triagem ainda sem resposta: a fase está `pendente`, mas NÃO é para rodar (executar_fase a recusa).
           for (const f of a.fases) if (f.aguardaTriagem) linhasDosAgentes.push(`Fase ${f.numero} aguarda triagem (terceira falha): pedir_triagem, e só depois da resposta ela roda de novo`)
           const triagemDaVez = triagemAberta(a.pasta)
@@ -8310,7 +8484,8 @@ ${saida.value.resultado}`
             try {
               const config = lerConfigNavegador(opts.projeto.pasta)
               logins = Object.keys(config?.logins ?? {})
-              linhasDosAgentes.push(linhaDaFichaDeQa(config))
+              // PENDENCIAS-V2 D1 (rodada 0): o preview de pé e o login `preview` entram na linha da ficha — antes da lista de critérios.
+              linhasDosAgentes.push(linhaDaFichaDeQa(config, previewAtivoDaAtividade(a.pasta)))
             } catch (err) {
               linhasDosAgentes.push(`Ficha de QA: não consegui ler o navegador.json (${String((err as Error).message ?? err).slice(0, 200)}) — diga isto no relato`)
             }
@@ -8318,7 +8493,8 @@ ${saida.value.resultado}`
             // comoProvar da fase e a rota/login, para a QA não procurar a tela nem provar C3 chamando de C1.
             try {
               const specDaQa = lerSpec(a.pasta)
-              const linhasDosCriterios = linhasDosCriteriosParaAQa(specDaQa.ok ? specDaQa.valor : null, a.fases, logins)
+              // D2: por critério, o comoProvar da fase E a entrada do preview (login `preview`), para a QA não procurar a tela nem o login.
+              const linhasDosCriterios = linhasDosCriteriosParaAQa(specDaQa.ok ? specDaQa.valor : null, a.fases, logins, previewAtivoDaAtividade(a.pasta))
               if (linhasDosCriterios) linhasDosAgentes.push(linhasDosCriterios)
             } catch {
               // spec.json ilegível: a QA segue com a ficha e o relato; a recusa de `entregar_veredito_qa` dirá o resto.
@@ -8825,6 +9001,10 @@ ${saida.value.resultado}`
               '',
               'Veredito até 1.500 caracteres: achados em lista, cada um começando com "- " seguido do marcador de nível, arquivo:linha — o que está errado — por que importa, uma linha de "como olhei" e uma de "não consegui verificar". Sem narrar como revisou, sem repetir o diff.'
             )
+            // PENDENCIAS-V2 Q (rodada 0): o pedido ao revisor de 15 min não ficou gravado — agora vai inteiro (system prompt e pedido) para
+            // prompts/revisor-N.md ANTES de a sessão começar, como `gravarPromptDoDev`.
+            const systemPromptDoRevisor = opts.contratoRevisor + (cegos.length && !semDiffNoFinal ? anexarSituacional(opts, 'revisor:git-cego') : '')
+            gravarPromptDoRevisor(a.pasta, { modelo: modeloEfetivo, tipo, systemPrompt: systemPromptDoRevisor, pedido: partes.join('\n') })
             const r = await rodarExecutor(
               opts,
               partes.join('\n'),
@@ -8994,6 +9174,14 @@ ${saida.value.resultado}`
             )
         },
         async ({ objetivo, comandos, repositorio }) => {
+          // Item A (rodada 0 da REIN, 28/10): a terceira barreira do teto por perna — ver `OpcoesArquiteta.tetoDeObservacao`. Vem ANTES
+          // de qualquer outra checagem: a chamada conta mesmo que seja recusada depois por outro motivo (o gancho, quando chamado, já contou).
+          const guardaDoTeto = opts.tetoDeObservacao?.() ?? null
+          if (guardaDoTeto && guardaDoTeto.teto !== null && guardaDoTeto.n > guardaDoTeto.teto) {
+            const p = papelDaPerna()
+            opts.emitir({ event: 'observacao-recusada', papel: p.papel, ...(p.momento ? { momento: p.momento } : {}), n: guardaDoTeto.n, onde: 'ferramenta' })
+            return erro(`Recusado: ${guardaDoTeto.mensagem}`)
+          }
           // "projeto" é a pasta-raiz, como em definir_fases: o observador roda nela.
           const naRaiz = repositorio === RAIZ_DO_PROJETO
           const repo = repositorio && !naRaiz ? repositorioPorNome(opts.projeto, repositorio) : null
@@ -9195,14 +9383,20 @@ ${saida.value.resultado}`
           } catch (err) {
             return fim(`não consegui ler a ficha do navegador: ${String((err as Error).message ?? err)}`, true)
           }
+          // PENDENCIAS-V2 D1 (rodada 0): numa URL do preview o login padrão é `preview` (a entrada de demonstração que subir_preview
+          // registrou), e um login da ficha hospedada é recusado — "no preview, entre pelo login preview". Fora do preview nada muda.
+          const previewAtivo = previewAtivoDaAtividade(a.pasta)
+          const primeiraUrl = url_inicial ?? (passos ?? []).find((p) => p.acao === 'abrir' && p.url)?.url
+          const decisaoDeLogin = decidirLoginDaChamada({ entrarComo: entrar_como, url: primeiraUrl, preview: previewAtivo, config })
+          if (!decisaoDeLogin.ok) return fim(`Recusado, nada foi aberto: ${decisaoDeLogin.motivo}`, true)
           const r = await executarNaTela({
             navegadorMjs: join(opts.base, 'navegador.mjs'),
             pastaDaAtividade: a.pasta,
             apelido: opts.projeto.apelido,
             urlInicial: url_inicial,
-            entrarComo: entrar_como,
+            entrarComo: decisaoDeLogin.entrarComo,
             passos,
-            config,
+            config: fichaComPreview(config, previewAtivo),
             hostsExtras: hostsDoPreviewVivo(a.pasta)
           })
           // Chamada recusada não abriu navegador nem colheu nada; a que abriu é evidência colhida, passe ou falhe.
@@ -9722,6 +9916,11 @@ ${saida.value.resultado}`
       ),
 
       tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => resposta(entregarParaQaDoTechlead(agentes))),
+
+      // Regra do teste (decisão do Jean, 28/10, depois da rodada 0 da REIN): o techlead decide arquivo, caso e situação do teste da
+      // fase, e confere a redundância contra os testes da área, ANTES de `executar_fase` (que recusa a fase sem a decisão). A lógica
+      // mora em `ferramentas-techlead.ts`; daqui vão a pasta, os comandos declarados e o `mapaDeTestes` do repositório da fase.
+      tool('decidir_teste', DESCRICAO_DECIDIR_TESTE, ESQUEMA_DECIDIR_TESTE, async (args) => resposta(decidirTeste(agentes, args, ganchosDaDecisaoDeTeste))),
 
       tool('entregar_veredito_qa', DESCRICAO_ENTREGAR_VEREDITO_QA, ESQUEMA_ENTREGAR_VEREDITO_QA, async (args) => resposta(entregarVereditoQa(agentes, args))),
 

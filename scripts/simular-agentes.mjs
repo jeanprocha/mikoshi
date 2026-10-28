@@ -686,6 +686,12 @@ function resumirEPararSePreciso(estourou) {
     ativ?.custoConducaoUsd !== undefined && Math.abs(ativ.custoConducaoUsd - somaPapeis) <= 0.01,
     `conducao ${ativ?.custoConducaoUsd} × soma por papel ${somaPapeis}`
   )
+  const decisoes = sim.chamadas.filter((c) => c.nome === 'decidir_teste')
+  ok(
+    'regra do teste: decidir_teste aceito uma vez por fase antes de executar_fase, e toda fase ok tem testeDecidido',
+    decisoes.length >= 1 && decisoes.every((c) => c.ok) && (ativ?.fases ?? []).filter((f) => f.estado === 'ok' && !f.tipo && !f.documentacao && !f.so_comentario).every((f) => f.testeDecidido?.arquivo),
+    `decisões ${decisoes.length} (${decisoes.filter((c) => !c.ok).length} recusadas) · fases sem teste: ${(ativ?.fases ?? []).filter((f) => f.estado === 'ok' && !f.testeDecidido).map((f) => f.numero).join(',') || 'nenhuma'}`
+  )
   const recusasEsperadas = sim.chamadas.filter((c) => !c.ok && c.esperadaRecusa).map((c) => c.nome)
   ok(
     'as 5 recusas esperadas aconteceram: julgar_fase com falha nova, correção do techlead fora do limite, 2º review final, fase de review depois da conferência e a conferência repetida',

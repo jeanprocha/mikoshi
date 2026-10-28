@@ -51,8 +51,52 @@ export const MAX_PASSOS_DE_LOGIN = 15
 export const TETO_DE_TELA_MS = 120_000
 /** Maior espera/pausa de um passo. */
 const MAX_ESPERA_MS = 30_000
-/** Quanto de texto lido (`ler`) volta à Arquiteta por passo. */
-export const MAX_TEXTO_LIDO = 3000
+/**
+ * Quanto de texto lido (`ler`) volta à Arquiteta por passo. PENDENCIAS-V2 D3 (rodada 0 da REIN, 28/10): eram 3.000, e a página da OS
+ * começa pelo menu e pela lista de 40 OS — a doca com a linha nova ficava fora do corte. Subiu para 6.000 e o texto passa a vir por
+ * camadas (`montarTextoPorCamadas`: o que está sobreposto primeiro).
+ */
+export const MAX_TEXTO_LIDO = 6000
+
+/**
+ * D3: os nós que o `ler a tela` lê PRIMEIRO — diálogos, docas e painéis sobrepostos. O filho (`ponte/navegador.mjs`) coleta o
+ * `innerText` deles antes do `main` e do resto; a lista mora aqui para o teste e o filho usarem a mesma.
+ */
+export const SELETORES_DE_CAMADA_SOBREPOSTA = ['[role="dialog"]', '[aria-modal="true"]', 'dialog[open]', '.dock', '.doca', '.drawer', '.modal', '.offcanvas', 'aside'] as const
+
+/** O que o filho coletou da página, por camada, para `montarTextoPorCamadas` ordenar (tudo `innerText` cru). */
+export type TextoPorCamadas = {
+  /** O texto de cada nó sobreposto (diálogo, doca, painel, o maior elemento fixo/absoluto com z-index alto), na ordem do documento. */
+  camada: readonly string[]
+  /** O `innerText` do `main` (ou vazio). */
+  principal: string
+  /** O `innerText` do `body` inteiro. */
+  resto: string
+}
+
+/**
+ * D3 (rodada 0: `ler a tela` devolveu o menu e a lista, e a doca ficou depois do corte): monta o texto lido NESTA ordem — a camada
+ * sobreposta, o `main`, o resto — e tira do "resto" o que já entrou (o `innerText` do body contém o dos filhos), para o teto não
+ * ser gasto duas vezes com o mesmo texto. Pura: o filho coleta, aqui se ordena. `camadaCaracteres` é o que o resumo mostra
+ * ("camada sobreposta: N caracteres").
+ */
+export function montarTextoPorCamadas(partes: TextoPorCamadas): { texto: string; camadaCaracteres: number } {
+  const limpar = (s: string): string => String(s ?? '').replace(/\s+/g, ' ').trim()
+  const camada = partes.camada.map(limpar).filter(Boolean)
+  // Nó sobreposto dentro de outro já coletado (uma doca com um diálogo): o maior contém o menor; fica só o maior.
+  const camadaSemRepetidos = camada.filter((t, i) => !camada.some((outro, j) => j !== i && outro.length > t.length && outro.includes(t)))
+  let resto = limpar(partes.resto)
+  const principal = limpar(partes.principal)
+  for (const t of [...camadaSemRepetidos, principal]) {
+    if (t && resto.includes(t)) resto = limpar(resto.replace(t, ' '))
+  }
+  const blocos: string[] = []
+  const camadaTexto = camadaSemRepetidos.join(' · ')
+  if (camadaTexto) blocos.push(`[camada sobreposta] ${camadaTexto}`)
+  if (principal) blocos.push(`[principal] ${principal}`)
+  if (resto) blocos.push(camadaTexto || principal ? `[resto da tela] ${resto}` : resto)
+  return { texto: blocos.join('\n'), camadaCaracteres: camadaTexto.length }
+}
 
 const PLACEHOLDERS = ['usuario', 'senha', 'url'] as const
 const RE_PLACEHOLDER = /\{\{\s*(usuario|senha|url)\s*\}\}/g
@@ -305,8 +349,18 @@ export function entreAspasComEspacosMarcados(texto: string): string {
   return JSON.stringify(texto).replace(/ {2,}/g, (m) => '␠'.repeat(m.length))
 }
 
-/** A normalização da `conferir` comum: espaços colapsados, sem caixa. */
-export const normalizarParaConferir = (s: string): string => String(s).replace(/\s+/g, ' ').trim().toLowerCase()
+/**
+ * A normalização da `conferir` comum: espaços colapsados, sem caixa e SEM ACENTO. D3 (rodada 0 da REIN): `esperar "Pendência no
+ * Ctrl-e"` falhou com a linha na foto — a tela pode mostrar o texto em caixa alta (`text-transform`) ou a QA digitá-lo sem acento;
+ * nenhum dos dois é motivo para a prova falhar. `exato: true` continua comparando como está.
+ */
+export const normalizarParaConferir = (s: string): string =>
+  String(s)
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
 
 /**
  * A regra do `conferir`: comum = o texto aparece (sem diferenciar caixa nem quantidade de espaço); `exato` = SEM normalizar
@@ -523,6 +577,8 @@ export type ResultadoDePasso = {
   detalhe?: string
   /** `ler`: o texto visível lido (mascarado e cortado). */
   lido?: string
+  /** `ler` da tela inteira (D3): quantos caracteres vieram da camada sobreposta (diálogo, doca, painel), que o texto traz primeiro. */
+  camada?: number
   ms: number
 }
 
@@ -559,6 +615,8 @@ export function montarResumo(r: ResultadoDeTela): string {
     const marca = p.estado === 'ok' ? 'ok' : p.estado === 'falhou' ? 'FALHOU' : 'não executado'
     linhas.push(`${rotuloFase(p)} · ${p.descricao} → ${marca}${p.detalhe ? ` — ${p.detalhe}` : ''}`)
     if (p.lido) linhas.push(`    texto lido: ${p.lido.replace(/\s+/g, ' ').slice(0, MAX_TEXTO_LIDO)}`)
+    // D3: o resumo diz quanto veio da camada sobreposta — é como a Arquiteta/QA sabe que a doca foi lida (ou que não havia nenhuma).
+    if (p.camada !== undefined) linhas.push(`    camada sobreposta: ${p.camada} caracteres`)
   }
   linhas.push('')
   const rede = r.rede
@@ -593,6 +651,104 @@ export type LoginDeclarado = {
   entrouQuando: { texto?: string; urlContem?: string }
   /** Hosts que só este login visita (ex.: o do C7, depois do handoff). */
   hosts?: string[]
+  /**
+   * D1 (rodada 0 da REIN): o login `preview` da atividade não tem usuário nem senha — é a entrada de demonstração que `subir_preview`
+   * devolve. Com isto o filho não exige chave nenhuma do `segredos.env`. Só o login sintético de `loginDoPreview` leva a marca; a ficha
+   * do projeto (`validarConfigNavegador`) nunca a grava.
+   */
+  semSegredos?: boolean
+}
+
+// ------------------------------------------------------------------------------------------------ o preview da atividade (D1)
+
+/** O nome do login da entrada de demonstração do preview — o que `testar_na_tela`/`ver_tela` usam por padrão numa URL do preview. */
+export const LOGIN_DO_PREVIEW = 'preview'
+/** O arquivo que `subir_preview` grava na pasta da atividade (a ponte lê o mesmo nome). */
+export const ARQUIVO_PREVIEW_ATIVO = 'preview-ativo.json'
+/** O texto que a tela de demonstração mostra depois de entrar: o roteiro do login `preview` é "abrir <entrada>; esperar 'Início'". */
+export const TEXTO_DE_ENTRADA_DO_PREVIEW = 'Início'
+
+export type PreviewAtivo = {
+  /** A raiz do preview (origem + base), sem a entrada. */
+  url: string
+  /** A URL de demonstração COMPLETA (`…/preview/<slug>/entrar?cliente=demo&codigo=demo:marcela`). */
+  entrada: string
+  login: typeof LOGIN_DO_PREVIEW
+  subidoEm: string
+  repositorio?: string
+}
+
+export function lerPreviewAtivo(pastaDaAtividade: string): PreviewAtivo | null {
+  try {
+    const bruto = JSON.parse(readFileSync(join(pastaDaAtividade, ARQUIVO_PREVIEW_ATIVO), 'utf8')) as Partial<PreviewAtivo>
+    if (typeof bruto.url !== 'string' || typeof bruto.entrada !== 'string' || !hostDe(bruto.url)) return null
+    return { url: bruto.url, entrada: bruto.entrada, login: LOGIN_DO_PREVIEW, subidoEm: String(bruto.subidoEm ?? ''), ...(typeof bruto.repositorio === 'string' ? { repositorio: bruto.repositorio } : {}) }
+  } catch {
+    return null
+  }
+}
+
+/** A entrada de `hostPermitido` do preview: host, porta E prefixo (`127.0.0.1:47840/preview/<slug>/`) — nunca a porta inteira da plataforma. */
+export function hostDoPreviewAtivo(p: Pick<PreviewAtivo, 'url'>): string | null {
+  try {
+    const u = new URL(p.url)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    const porta = u.port || (u.protocol === 'https:' ? '443' : '80')
+    const prefixo = u.pathname.endsWith('/') ? u.pathname : `${u.pathname}/`
+    return `${u.hostname.toLowerCase()}:${porta}${prefixo}`
+  } catch {
+    return null
+  }
+}
+
+/** A URL é do preview da atividade (mesmo host, porta e prefixo de `preview-ativo.json`)? */
+export function ehUrlDoPreview(url: string, p: Pick<PreviewAtivo, 'url'> | null): boolean {
+  const h = p ? hostDoPreviewAtivo(p) : null
+  return !!h && hostPermitido(url, [h]).ok
+}
+
+/**
+ * D1: o login `preview` da atividade, sintético — "abrir <entrada>; esperar 'Início'", sem usuário nem senha. Na rodada 0 o
+ * `comoProvar` mandou "entrar com o login da ficha (Suporte)", que é o login do Ctrl-e no teste05, e o preview local só abre pela
+ * entrada de demonstração: a QA foi parar na tela "Entrar" duas vezes. Com este login a prova começa já dentro do preview.
+ */
+export function loginDoPreview(p: PreviewAtivo): LoginDeclarado {
+  const host = hostDoPreviewAtivo(p)
+  return {
+    descricao: 'a entrada de demonstração do preview desta atividade (sem usuário nem senha)',
+    url: p.entrada,
+    passos: [{ acao: 'esperar', alvo: TEXTO_DE_ENTRADA_DO_PREVIEW, ms: 10_000 }],
+    entrouQuando: { texto: TEXTO_DE_ENTRADA_DO_PREVIEW },
+    ...(host ? { hosts: [host] } : {}),
+    semSegredos: true
+  }
+}
+
+/**
+ * A ficha da CHAMADA: a do projeto mais o login `preview` quando a atividade tem preview de pé. É o que `testar_na_tela` e `ver_tela`
+ * passam a `executarNaTela`; a ficha do projeto em disco não muda.
+ */
+export function fichaComPreview(config: ConfigNavegador | null, p: PreviewAtivo | null): ConfigNavegador | null {
+  if (!p) return config
+  return { ...(config ?? { logins: {} }), logins: { ...(config?.logins ?? {}), [LOGIN_DO_PREVIEW]: loginDoPreview(p) } }
+}
+
+/**
+ * D1: qual login usar numa chamada, dado o pedido (`entrar_como`) e a URL. Numa URL do preview o padrão é `preview`, e um login da
+ * ficha hospedada é RECUSADO ("no preview, entre pelo login preview") — foi o que levou a QA à tela "Entrar" do Ctrl-e na rodada 0.
+ * Fora do preview, nada muda (`entrar_como` como veio). `url` é a primeira URL que a chamada abre (ou a do login pedido).
+ */
+export function decidirLoginDaChamada(args: { entrarComo?: string; url?: string; preview: PreviewAtivo | null; config: ConfigNavegador | null }): { ok: true; entrarComo?: string } | { ok: false; motivo: string } {
+  const pedido = args.entrarComo?.trim() || undefined
+  if (!args.preview) return { ok: true, ...(pedido ? { entrarComo: pedido } : {}) }
+  const urlDoLoginPedido = pedido && pedido !== LOGIN_DO_PREVIEW ? args.config?.logins[pedido]?.url : undefined
+  const noPreview = (args.url && ehUrlDoPreview(args.url, args.preview)) || (!args.url && !pedido)
+  if (pedido && pedido !== LOGIN_DO_PREVIEW && args.config?.logins[pedido] && (noPreview || (urlDoLoginPedido && ehUrlDoPreview(urlDoLoginPedido, args.preview)))) {
+    return { ok: false, motivo: `no preview, entre pelo login ${LOGIN_DO_PREVIEW}: o login "${pedido}" é da ficha hospedada (o sistema de teste), e o preview local só abre pela entrada de demonstração (${args.preview.entrada}). Use entrar_como: "${LOGIN_DO_PREVIEW}" (ou omita: numa URL do preview ele é o padrão).` }
+  }
+  if (pedido) return { ok: true, entrarComo: pedido }
+  if (noPreview) return { ok: true, entrarComo: LOGIN_DO_PREVIEW }
+  return { ok: true }
 }
 
 export type ConfigNavegador = {
@@ -716,7 +872,10 @@ export function substituirPlaceholders(texto: string, valores: Partial<Record<(t
 
 /** Os hosts que a chamada pode visitar: a ficha, o login escolhido (e o host da URL dele) e o que o chamador somar (preview vivo). */
 export function hostsDaChamada(config: ConfigNavegador | null, login: LoginDeclarado | null, extras: readonly string[] = []): string[] {
-  const todos = [...(config?.hosts ?? []), ...(login?.hosts ?? []), ...(login?.url ? [hostDe(login.url) ?? ''] : []), ...extras]
+  // D1: o login `preview` da atividade declara o host COM porta e prefixo (`127.0.0.1:47840/preview/<slug>/`); somar o host nu da
+  // `url` dele abriria a porta inteira da plataforma. Quando os `hosts` do login já cobrem a URL, o host nu não entra.
+  const hostDaUrlDoLogin = login?.url && !(login.hosts?.length && hostPermitido(login.url, login.hosts).ok) ? [hostDe(login.url) ?? ''] : []
+  const todos = [...(config?.hosts ?? []), ...(login?.hosts ?? []), ...hostDaUrlDoLogin, ...extras]
   return [...new Set(todos.map((h) => h.trim().toLowerCase()).filter(Boolean))]
 }
 

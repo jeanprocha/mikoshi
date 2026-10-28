@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 12:22
+O teste da fase é seu, techlead: `decidir_teste` (arquivo, caso, novo/estendido/já coberto, redundância) antes de `executar_fase`, que recusa sem ela e lista os testes da área; o dev escreve só aquele caso. Teto de 3 observações por perna do techlead, aplicado pela ferramenta. Aberturas do techlead e da QA trazem plano, critérios, correções e o preview (login `preview`); `chamar_api` guarda tokens por nome; `ler a tela` lê a doca primeiro.
+
 ## 2026-10-28 01:59
 Uma sessão sua atravessa plano, triagem e fechamento (retomada; o techlead nasce de um fork dela). O prompt do plano já traz SPEC, perguntas da PO, discovery e índice da .IA; teto de 6 observações. Um review final por atividade: a correção se confere com `conferir_correcao`. Fase de tela exige rota (e login) no `comoProvar`; `julgar_fase` exige `diff_lido`; `executar_fases` roda repositórios distintos juntos. Triagem, techlead e QA em Haiku.
 

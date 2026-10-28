@@ -291,12 +291,30 @@ export type FaseDoPlano = {
    * É o que o dev lê no pedido e o techlead cobra no `julgar_fase`. Opcional na validação: plano gravado antes não o tem.
    */
   padroes?: string[]
+  /**
+   * Decisão do Jean depois da rodada 0 (28/10): o teste da fase é decidido pelo techlead (`decidir_teste`) e escrito pelo dev.
+   * Espelho de `Fase.testeDecidido` do atividade.json; opcional (plano gravado antes, fase que dispensa). Passa pela validação para
+   * não se perder quando `acrescentar_fase`/`gravarParalelizavelNoPlano` reescrevem o plano.json.
+   */
+  testeDecidido?: { arquivo: string; caso: string; situacao: 'novo' | 'estendido' | 'ja-coberto'; redundancia: string; comando?: string; em: string; tentativa: number }
 }
+/**
+ * Decisão do Jean depois da rodada 0 (28/10): o modelo da QA é escolhido na atividade, pela Arquiteta no plano — Sonnet por padrão,
+ * Haiku só quando as provas são só tela/API simples (na rodada 0 a QA em Haiku errou em série: id, login, leitura, idioma). A ponte
+ * lê `plano.json.qa.modelo`.
+ */
+export const MODELOS_DA_QA = ['claude-sonnet-5', 'claude-haiku-4-5'] as const
+export type ModeloDaQa = (typeof MODELOS_DA_QA)[number]
+export const MODELO_PADRAO_DA_QA: ModeloDaQa = 'claude-sonnet-5'
+
 export type PlanoJson = {
   fases: FaseDoPlano[]
   escopoDeTeste: string
-  /** `exigida` é calculada pela ferramenta (algum critério `tela|api` e host na ficha); a Arquiteta pode forçar `false` com `motivo`. */
-  qa: { exigida: boolean; motivo?: string }
+  /**
+   * `exigida` é calculada pela ferramenta (algum critério `tela|api` e host na ficha); a Arquiteta pode forçar `false` com `motivo`.
+   * `modelo` (decisão do Jean, 28/10): Sonnet por padrão; Haiku pede `motivoDoModelo`. Ausente em plano gravado antes = Sonnet.
+   */
+  qa: { exigida: boolean; motivo?: string; modelo?: ModeloDaQa; motivoDoModelo?: string }
   /** Ausente enquanto o plano está `aguardando-ok`; `marcarPlanoAprovado` preenche no `aprovar_plano`. */
   aprovadoEm?: string
   /**
@@ -333,6 +351,10 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
     if (!(ORIGENS_DE_FASE as readonly string[]).includes(f.origem as string)) return falha(`${a}: a fase ${f.numero} precisa de "origem": ${ORIGENS_DE_FASE.join(', ')}`)
     if (f.comoProvar !== undefined && typeof f.comoProvar !== 'string') return falha(`${a}: a fase ${f.numero} tem "comoProvar" que não é texto`)
     if (f.padroes !== undefined && !ehListaDeTexto(f.padroes)) return falha(`${a}: a fase ${f.numero} tem "padroes" que não é uma lista de textos`)
+    const td = f.testeDecidido
+    if (td !== undefined && !(ehObjeto(td) && ehTexto(td.arquivo) && ehTexto(td.caso) && ['novo', 'estendido', 'ja-coberto'].includes(td.situacao as string) && typeof td.redundancia === 'string' && ehTexto(td.em) && ehInteiroPositivo(td.tentativa))) {
+      return falha(`${a}: a fase ${f.numero} tem "testeDecidido" fora do formato { arquivo, caso, situacao, redundancia, em, tentativa }`)
+    }
     fases.push({
       numero: f.numero,
       nome: f.nome,
@@ -341,13 +363,17 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
       teste: f.teste,
       origem: f.origem as OrigemDeFase,
       ...(typeof f.comoProvar === 'string' ? { comoProvar: f.comoProvar } : {}),
-      ...(Array.isArray(f.padroes) && f.padroes.length ? { padroes: f.padroes as string[] } : {})
+      ...(Array.isArray(f.padroes) && f.padroes.length ? { padroes: f.padroes as string[] } : {}),
+      ...(ehObjeto(f.testeDecidido) ? { testeDecidido: f.testeDecidido as FaseDoPlano['testeDecidido'] } : {})
     })
   }
   if (typeof x.escopoDeTeste !== 'string') return falha(`${a}: "escopoDeTeste" precisa ser texto (use "" quando o tipo não exige)`)
   if (!ehObjeto(x.qa) || typeof x.qa.exigida !== 'boolean') return falha(`${a}: "qa" precisa ser { "exigida": true|false, "motivo": "…" }`)
   if (x.qa.motivo !== undefined && typeof x.qa.motivo !== 'string') return falha(`${a}: "qa.motivo" precisa ser texto`)
   if (x.qa.exigida === false && !ehTexto(x.qa.motivo)) return falha(`${a}: sem QA ("qa.exigida": false) o plano diz o motivo em "qa.motivo" — o review final fica como único veredito, e isso precisa estar escrito`)
+  if (x.qa.modelo !== undefined && !(MODELOS_DA_QA as readonly string[]).includes(x.qa.modelo as string)) return falha(`${a}: "qa.modelo" precisa ser ${MODELOS_DA_QA.join(' ou ')}`)
+  if (x.qa.motivoDoModelo !== undefined && typeof x.qa.motivoDoModelo !== 'string') return falha(`${a}: "qa.motivoDoModelo" precisa ser texto`)
+  if (x.qa.modelo === 'claude-haiku-4-5' && !ehTexto(x.qa.motivoDoModelo)) return falha(`${a}: QA em Haiku ("qa.modelo") pede "qa.motivoDoModelo" — Haiku só quando as provas são só tela/API simples (rodada 0: a QA em Haiku errou em série)`)
   if (x.aprovadoEm !== undefined && (typeof x.aprovadoEm !== 'string' || Number.isNaN(Date.parse(x.aprovadoEm)))) return falha(`${a}: "aprovadoEm" precisa ser uma data ISO`)
   if (x.paralelizavel !== undefined && !(Array.isArray(x.paralelizavel) && x.paralelizavel.every((g) => Array.isArray(g) && g.every(ehInteiroPositivo)))) {
     return falha(`${a}: "paralelizavel" precisa ser uma lista de grupos, cada grupo uma lista de números de fase (ex.: [[2, 3], [5, 6]])`)
@@ -355,7 +381,12 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
   return sucesso({
     fases,
     escopoDeTeste: x.escopoDeTeste,
-    qa: { exigida: x.qa.exigida, ...(typeof x.qa.motivo === 'string' ? { motivo: x.qa.motivo } : {}) },
+    qa: {
+      exigida: x.qa.exigida,
+      ...(typeof x.qa.motivo === 'string' ? { motivo: x.qa.motivo } : {}),
+      ...(typeof x.qa.modelo === 'string' ? { modelo: x.qa.modelo as ModeloDaQa } : {}),
+      ...(typeof x.qa.motivoDoModelo === 'string' ? { motivoDoModelo: x.qa.motivoDoModelo } : {})
+    },
     ...(typeof x.aprovadoEm === 'string' ? { aprovadoEm: x.aprovadoEm } : {}),
     ...(Array.isArray(x.paralelizavel) && x.paralelizavel.length ? { paralelizavel: x.paralelizavel as number[][] } : {})
   })
@@ -421,7 +452,9 @@ export type Achado = {
   destino: string | null
 }
 
-const RE_DESTINO = /^(?:fase:\d+|pendencia:p-\d+|descartado)$/
+// D5 (rodada 0 da REIN): `superada:rodada-N` é o destino que o veredito APROVADO da QA dá às notas [bloqueia]/[corrige] das rodadas
+// anteriores que a nova rodada não repetiu — a nota falsa da rodada 1 travou o techlead e a conclusão depois do aprovado da rodada 2.
+const RE_DESTINO = /^(?:fase:\d+|pendencia:p-\d+|descartado|superada:rodada-\d+)$/
 
 export function validarAchado(x: unknown): Resultado<Achado> {
   if (!ehObjeto(x)) return falha('achado: precisa ser um objeto')
@@ -433,7 +466,7 @@ export function validarAchado(x: unknown): Resultado<Achado> {
   if (!ehTexto(x.oQue, 3)) return falha(`achado ${x.id}: "oQue" precisa dizer o que apareceu (um fato, não uma conclusão)`)
   if (typeof x.onde !== 'string') return falha(`achado ${x.id}: "onde" precisa ser texto (arquivo:linha, ou "" quando não se aplica)`)
   if (x.destino !== null && (typeof x.destino !== 'string' || !RE_DESTINO.test(x.destino))) {
-    return falha(`achado ${x.id}: "destino" precisa ser fase:N, pendencia:p-N, descartado ou null`)
+    return falha(`achado ${x.id}: "destino" precisa ser fase:N, pendencia:p-N, descartado, superada:rodada-N ou null`)
   }
   return sucesso({ id: x.id, em: x.em, origem: x.origem as OrigemDeAchado, fase: x.fase as number | null, nivel: x.nivel, oQue: x.oQue, onde: x.onde, destino: x.destino as string | null })
 }

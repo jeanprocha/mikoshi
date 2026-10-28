@@ -152,8 +152,55 @@ function motivoDoFimComProblema(subtype) {
  */
 export const PASSAGENS_DE_BOLA = ['entregar_para_qa', 'entregar_veredito_qa', 'pedir_triagem', 'responder_triagem', 'registrar_pendencias']
 
+/**
+ * Item C da rodada 0 da REIN (PENDENCIAS-V2, 28/10): as ferramentas de ENTREGA — as únicas cujo `tool_result` passa a bola NO MEIO do
+ * turno. Medido em 28/10: a troca de papel acontecia no primeiro `tool_result` que mudava o estado (o `acrescentar_fase` origem review
+ * do fechamento levou a atividade a `executando`) e cortou o turno da Arquiteta — o `[corrige]` do Mobile ficou sem fase e virou
+ * pendência. Qualquer outra mudança de estado espera o FIM do turno, onde a checagem do fim da perna já existe. `iniciar_atividade`
+ * e `assumir_atividade` entram porque a própria ferramenta diz "a ponte passa a bola" (perfil que dispensa a PO; atividade assumida
+ * que é de outro papel); `reabrir_fase` não entra: o techlead continua com a bola. Nomes CURTOS, como `PASSAGENS_DE_BOLA`.
+ */
+export const FERRAMENTAS_DE_ENTREGA = ['aprovar_spec', 'aprovar_plano', 'entregar_para_qa', 'entregar_veredito_qa', 'pedir_triagem', 'responder_triagem', 'iniciar_atividade', 'assumir_atividade']
+
+/**
+ * Item D7 da rodada 0 da REIN (PENDENCIAS-V2, 28/10), a forma final: PREVENÇÃO em vez de recusa explicativa. Medido no SDK real
+ * (/tmp/teste-hook-disallowed.mjs): ferramenta em `disallowedTools` some da lista do modelo e NEM o gancho `PreToolUse` NEM o `canUseTool`
+ * são consultados quando ele tenta chamá-la ("No matching deferred tools found" / "Permission … denied"); a recusa que lista as
+ * ferramentas do papel só existiria expondo os 41 esquemas em toda perna — dezenas de KB por turno para a QA e o techlead. Então a
+ * abertura de TODA perna termina com a lista das ferramentas do papel e cita, nominalmente, as que ele costuma confundir (a QA bateu 3
+ * vezes em `observar_projeto`; o techlead tentou `testar_na_tela`; na triagem a Arquiteta tentou `marcar_fase`).
+ */
+const FERRAMENTAS_QUE_O_PAPEL_CONFUNDE = {
+  po: ['definir_fases', 'executar_fase'],
+  'arquiteta-plano': ['executar_fase', 'marcar_fase', 'julgar_fase'],
+  'arquiteta-triagem': ['marcar_fase', 'executar_fase', 'definir_fases'],
+  'arquiteta-fechamento': ['executar_fase', 'julgar_fase', 'testar_na_tela'],
+  techlead: ['testar_na_tela', 'definir_fases', 'perguntar_ao_jean'],
+  qa: ['observar_projeto', 'executar_fase', 'julgar_fase']
+}
+/** A linha do fecho de toda abertura: as ferramentas da perna (nomes curtos) e as de outro papel que a chamada nega. Vazia sem lista. */
+export function linhaDasFerramentasDaPerna(papel, momento, ferramentas) {
+  const lista = (Array.isArray(ferramentas) ? ferramentas : []).map((n) => String(n).replace(/^mcp__arquiteta__/, '')).filter(Boolean)
+  if (!lista.length) return ''
+  const chave = papel === 'arquiteta' ? `arquiteta-${momento ?? 'plano'}` : papel
+  const confunde = (FERRAMENTAS_QUE_O_PAPEL_CONFUNDE[chave] ?? []).filter((n) => !lista.includes(n))
+  return `Suas ferramentas nesta perna: ${lista.join(', ')}. Não existe outra: o que não está aqui (${confunde.length ? `${confunde.join(', ')}…` : 'as dos outros papéis'}) é de outro papel e a chamada é negada.`
+}
+/** `texto` + a linha das ferramentas (quando há lista), separados por linha em branco. */
+const comFerramentas = (texto, papel, momento, ferramentas) => {
+  const linha = linhaDasFerramentasDaPerna(papel, momento, ferramentas)
+  return linha ? `${texto}\n\n${linha}` : texto
+}
+
 /** Quantas vezes, num mesmo processo, um turno terminado em texto vira pergunta ao Jean (ver o fim do laço de pernas). */
 const MAX_TEXTO_VIRA_PERGUNTA = 5
+/**
+ * Item E da rodada 0 da REIN (PENDENCIAS-V2, 28/10): quantas vezes POR PERNA a ponte devolve o techlead/a QA à própria sessão
+ * ("chame entregar_para_qa" / "entregue o veredito") antes de o texto virar pergunta ao Jean. Medido em 28/10: o techlead terminou o
+ * turno com texto ("encerro minha sessão") com todas as fases ok em `executando`, virou cartão e o Jean levou 26 min para responder.
+ * Uma vez: na segunda, aí sim é pergunta (algo de verdade o impede).
+ */
+const MAX_CUTUCADAS_SEM_ENTREGA = 1
 
 /**
  * A atividade viva do projeto, lida direto do disco — a mesma regra de
@@ -1094,6 +1141,12 @@ export const TETO_OBSERVACOES_POR_PERNA = 2
  * que falta sem reler o que já veio. Só com PO: sem PO o discovery é todo da Arquiteta e não há o que o prompt tenha trazido.
  */
 export const TETO_OBSERVACOES_NO_PLANO = 6
+/**
+ * Rodada 0 da REIN (28/10): o techlead fez 6 `observar_projeto` na perna (meta do gabarito: 2), a maior parte lendo o plano e o
+ * REVIEW.md pelo observador — material que a abertura agora traz inline (item N). A meta continua 2; o teto DURO é 3, pela mesma
+ * mecânica do plano e do fechamento (gancho + `tetoDeObservacao` consultada pela ferramenta).
+ */
+export const TETO_OBSERVACOES_DO_TECHLEAD = 3
 /** O tamanho máximo do prompt de abertura (plano, triagem, fechamento), com tudo dentro (inclusive o aviso do que foi cortado). */
 export const TETO_PROMPT_DE_ABERTURA = 12000
 export const FERRAMENTA_OBSERVAR = 'mcp__arquiteta__observar_projeto'
@@ -1105,13 +1158,19 @@ export const MENSAGEM_TETO_DE_OBSERVACOES =
 export const MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO =
   `teto de ${TETO_OBSERVACOES_NO_PLANO} observações nesta perna: o prompt de abertura já trouxe a SPEC, as perguntas da PO, o discovery dela e o índice da \`.IA\`. ` +
   'Decida com isso; o que faltar, numa observação que junte vários comandos.'
+/** A recusa da 4ª observação do techlead (rodada 0): o que a abertura já trouxe e o que fazer em vez de reler. */
+export const MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD =
+  `teto de ${TETO_OBSERVACOES_DO_TECHLEAD} observações nesta perna: o prompt trouxe o plano, os critérios e as correções; ` +
+  'decida o teste com decidir_teste (ela já lista os testes da área) e rode a fase.'
 
 /**
- * O teto de `observar_projeto` da perna, ou `null` se ela não tem: a Arquiteta na triagem e no fechamento (2) e no plano com PO (6).
- * Plano sem PO, outros papéis e a perna legada ficam sem.
+ * O teto de `observar_projeto` da perna, ou `null` se ela não tem: a Arquiteta na triagem e no fechamento (2), no plano com PO (6) e
+ * o techlead (3, rodada 0 da REIN). Plano sem PO, PO, QA e a perna legada ficam sem.
  */
 export function tetoDeObservacoes(perna) {
-  if (!perna || perna.legado || perna.papel !== 'arquiteta') return null
+  if (!perna || perna.legado) return null
+  if (perna.papel === 'techlead') return TETO_OBSERVACOES_DO_TECHLEAD
+  if (perna.papel !== 'arquiteta') return null
   if (perna.momento === 'triagem' || perna.momento === 'fechamento') return TETO_OBSERVACOES_POR_PERNA
   if (perna.momento === 'plano' && perna.atividade?.comPo === true) return TETO_OBSERVACOES_NO_PLANO
   return null
@@ -1124,6 +1183,7 @@ export function pernaTemTetoDeObservacao(perna) {
 
 /** A mensagem de recusa da perna (a do plano é outra: o que o prompt trouxe lá não é o que a triagem recebe). */
 export function mensagemDoTeto(perna) {
+  if (perna?.papel === 'techlead') return MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD
   return perna?.momento === 'plano' ? MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO : MENSAGEM_TETO_DE_OBSERVACOES
 }
 
@@ -1327,11 +1387,12 @@ export function comporComTeto({ abertura, secoes, fecho, teto = TETO_PROMPT_DE_A
       cortadas.length ? `cortada(s) no fim: ${cortadas.join('; ')}` : '',
       omitidas.length ? `fora por falta de espaço: ${omitidas.join('; ')}` : ''
     ].filter(Boolean)
+    // Item O: a QA não tem `observar_projeto` (`observacoes: 0`) — o que faltou ela diz no veredito, em `notas`.
+    const saida = observacoes > 0 ? `Se a decisão depende do que ficou de fora, é para isso que servem as ${observacoes} observações.` : 'O que faltou e pesou, diga em `notas` do veredito (ou em `estado_da_atividade`).'
     // `cortarTexto` apara as quebras do começo, por isso o "\n\n" entra por fora; a conta fecha em RESERVA_DO_AVISO.
     partes.push(
       `\n\n${cortarTexto(
-        `(Aviso: o prompt de abertura tem teto de ${TETO_PROMPT_DE_ABERTURA} caracteres e o que aparece acima está incompleto — ${o.join(' | ')}. ` +
-          `Se a decisão depende do que ficou de fora, é para isso que servem as ${observacoes} observações.)`,
+        `(Aviso: o prompt de abertura tem teto de ${TETO_PROMPT_DE_ABERTURA} caracteres e o que aparece acima está incompleto — ${o.join(' | ')}. ${saida})`,
         RESERVA_DO_AVISO - 2
       )}`
     )
@@ -1369,7 +1430,7 @@ function secaoDasFasesDaTriagem(pasta, fases, triagem) {
  * que a fase mexeu. Não vira só um apontamento ("leia triagem.json") porque ela não tem `Read`: teria de gastar as duas
  * observações do teto para ler um arquivo de poucas linhas, que é o defeito que o item 9 tirou.
  */
-function aberturaInlineDaTriagem(pasta, { retomada = false } = {}) {
+function aberturaInlineDaTriagem(pasta, { retomada = false, ferramentas = [] } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const triagem = lerJsonSeguro(join(pasta, 'triagem.json'))
   const achados = lerAchadosDaPasta(pasta)
@@ -1396,7 +1457,7 @@ function aberturaInlineDaTriagem(pasta, { retomada = false } = {}) {
       { titulo: 'plano.json / atividade.json: as fases em jogo', texto: secaoDasFasesDaTriagem(pasta, fasesDaPasta(pasta, atividade), triagem) },
       ...(retomada ? [] : [{ titulo: 'spec.json: os critérios', texto: criterios.length ? listarComLimite(criterios, 1800, 'critérios') : '(sem critérios gravados)' }])
     ],
-    fecho: FRASE_DO_TETO
+    fecho: comFerramentas(FRASE_DO_TETO, 'arquiteta', 'triagem', ferramentas)
   })
 }
 
@@ -1424,7 +1485,7 @@ function resumoDaQa(pasta) {
 }
 
 /** O prompt de abertura da Arquiteta no FECHAMENTO, com o material inline (item 9). `retomada`: ver `aberturaInlineDaTriagem` (item 8) — sem os critérios, que ela conhece do plano. */
-function aberturaInlineDoFechamento(pasta, { retomada = false } = {}) {
+function aberturaInlineDoFechamento(pasta, { retomada = false, ferramentas = [] } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const fases = fasesDaPasta(pasta, atividade)
   const criterios = criteriosDaPasta(pasta, atividade)
@@ -1461,7 +1522,7 @@ function aberturaInlineDoFechamento(pasta, { retomada = false } = {}) {
         texto: stat ? `${stat.arquivos} arquivo(s), +${stat.mais} -${stat.menos}\n${listarComLimite(stat.linhas, 2200, 'arquivos')}` : '(sem snapshots fase-N.diff em fases/)'
       }
     ],
-    fecho: FRASE_DO_TETO
+    fecho: comFerramentas(FRASE_DO_TETO, 'arquiteta', 'fechamento', ferramentas)
   })
 }
 
@@ -1544,7 +1605,7 @@ export function indicesDaIa(repositorios, max = 1500) {
  * índice da `.IA` de cada repositório, dentro dos 12 mil de `comporComTeto`. O pedido entra como SEÇÃO (cortada em 3.500) e não na
  * abertura, que nunca é cortada: um pedido de dezenas de KB estouraria o teto.
  */
-function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios = [] } = {}) {
+function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios = [], ferramentas = [] } = {}) {
   const spec = lerJsonSeguro(join(pasta, 'spec.json'))
   const discovery = discoveryDaPo(pasta, 2000)
   const semPo = ' Nesta atividade não há PO: a SPEC também é sua (se a atividade ainda não existir, abra com `iniciar_atividade`; o ok da SPEC vai em `aprovar_spec`).'
@@ -1563,8 +1624,206 @@ function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios 
       ...indicesDaIa(repositorios, 1500)
     ],
     // Sem PO o discovery é todo dela e `observar_projeto` não tem teto (ver `tetoDeObservacoes`).
-    fecho: comPo ? FRASE_DO_TETO_NO_PLANO : 'Parta do que está acima; `observar_projeto` é o que você usa para o resto do discovery.',
+    fecho: comFerramentas(comPo ? FRASE_DO_TETO_NO_PLANO : 'Parta do que está acima; `observar_projeto` é o que você usa para o resto do discovery.', 'arquiteta', 'plano', ferramentas),
     observacoes: TETO_OBSERVACOES_NO_PLANO
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Itens N e O da rodada 0 da REIN (PENDENCIAS-V2, 28/10): as aberturas do techlead e da QA trazem o CONTEÚDO inline.
+//
+// Medido em 28/10: as aberturas mandavam "leia `plano.json`/`spec.json`/`qa.json`/`REVIEW.md`" a papéis que não têm ferramenta de
+// leitura — a QA bateu 3 vezes em `observar_projeto` (recusado) e o techlead gastou 6 observações lendo o plano e o REVIEW pelo
+// observador (meta: 2). E a QA não recebeu o preview (nem a entrada de demonstração, nem o aviso de que o preview não alcança o
+// Ctrl-e): raiz dos 45 min dela presa na ferramenta. A ponte lê a pasta (arquivo, sem modelo) e entrega, como o plano já fazia.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** As fases com o que o techlead precisa de cada uma: o vivo do `atividade.json` (estado, repositório, instrução) mais o `plano.json` (depende, teste, padrões, comoProvar). */
+function fasesParaOTechlead(pasta, atividade) {
+  const plano = lerJsonSeguro(join(pasta, 'plano.json'))
+  const doPlano = new Map((Array.isArray(plano?.fases) ? plano.fases : []).map((f) => [f.numero, f]))
+  const vivas = new Map((Array.isArray(atividade?.fases) ? atividade.fases : []).map((f) => [f.numero, f]))
+  const numeros = [...new Set([...doPlano.keys(), ...vivas.keys()])].sort((a, b) => a - b)
+  return numeros.map((n) => {
+    const p = doPlano.get(n) ?? {}
+    const v = vivas.get(n) ?? {}
+    const lista = (x) => (Array.isArray(x) ? x : typeof x === 'string' && x.trim() ? x.split(/[,;]/).map((s) => s.trim()) : [])
+    return {
+      numero: n,
+      nome: v.nome ?? p.nome ?? '',
+      repositorio: v.repositorio ?? p.repositorio ?? null,
+      estado: v.estado ?? 'pendente',
+      tentativa: v.tentativa ?? 1,
+      origem: v.origem ?? p.origem ?? 'plano',
+      depende: lista(v.depende ?? p.depende),
+      atende: lista(v.atende ?? p.atende),
+      teste: v.teste ?? p.teste ?? '',
+      padroes: Array.isArray(p.padroes) ? p.padroes : Array.isArray(v.padroes) ? v.padroes : [],
+      instrucao: v.instrucao ?? '',
+      comoProvar: p.comoProvar ?? v.comoProvar ?? ''
+    }
+  })
+}
+const linhaDaFaseDoPlano = (f) =>
+  `Fase ${f.numero} «${f.nome}»${f.repositorio ? ` [${f.repositorio}]` : ''} — ${f.estado}${f.origem !== 'plano' ? `, origem ${f.origem}` : ''}; depende: ${f.depende.length ? f.depende.join(', ') : 'nada'}; ` +
+  `atende: ${f.atende.length ? f.atende.join(', ') : 'nenhum critério'}; teste: ${emUmaLinha(f.teste, 220) || '(sem teste)'}${f.padroes.length ? `; padrões: ${emUmaLinha(f.padroes.join(' · '), 240)}` : ''}`
+
+/** Os achados `[bloqueia]`/`[corrige]` do último review final (as linhas do REVIEW.md) e os da fila (`achados.jsonl`, origem review, sem destino). */
+function achadosDoReviewParaOTechlead(pasta) {
+  const linhas = []
+  const review = ultimoReviewFinal(pasta, 20000) ?? ''
+  for (const l of review.split('\n')) if (/^\s*[-*]\s*\[(bloqueia|corrige)\]/i.test(l)) linhas.push(emUmaLinha(l.trim(), 400))
+  for (const a of lerAchadosDaPasta(pasta)) {
+    if (a.origem === 'review' && (a.nivel === 'bloqueia' || a.nivel === 'corrige') && !a.destino) linhas.push(linhaDeAchado(a))
+  }
+  return linhas
+}
+
+/** O que a QA viu e esperava em cada critério que falhou (do `qa.json`), para o techlead corrigir sem reler o arquivo. */
+function falhasDaQaParaOTechlead(pasta) {
+  const qa = lerJsonSeguro(join(pasta, 'qa.json'))
+  if (!qa) return []
+  const falhas = (Array.isArray(qa.criterios) ? qa.criterios : []).filter((c) => c.resultado === 'falhou')
+  return falhas.map((c) => `- ${c.id} falhou${c.como ? ` (como: ${emUmaLinha(c.como, 160)})` : ''} — viu: ${emUmaLinha(c.oQueVi, 300)}; esperava: ${emUmaLinha(c.esperava, 200)}`)
+}
+
+/**
+ * O prompt de abertura do TECHLEAD com o material inline (item N). `sessao`: `nova` (sessão fresca), `fork` (cópia da sessão da
+ * Arquiteta do plano, item 8) ou `retomada` (a volta à própria sessão depois da QA, do review ou de outra mudança); `origem` diz de
+ * onde vem a volta (`qa`, `review`, `outra`). Primeira perna: o plano resumido (fases com número, nome, repositório, depende, atende,
+ * teste e padrões em uma linha; grupos paralelos; `qa.exigida`; escopo de teste) e os critérios da SPEC em uma linha cada. Volta: o
+ * status das fases, as fases de correção abertas com o motivo (origem qa/review/triagem) e, se houver, os achados `[bloqueia]`/
+ * `[corrige]` do REVIEW.md e as falhas do `qa.json`. Teto de 12 mil (`comporComTeto`). Sem "leia plano.json": ele não tem `Read`.
+ */
+function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', ferramentas = [] } = {}) {
+  const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
+  const plano = lerJsonSeguro(join(pasta, 'plano.json'))
+  const fases = fasesParaOTechlead(pasta, atividade)
+  const comecar = 'Comece por `estado_da_atividade`.'
+  const volta = sessao === 'retomada'
+  const motivoDaVolta =
+    origem === 'qa'
+      ? 'A QA reprovou a entrega e a atividade voltou para `executando`: as fases de correção com origem qa (abaixo) dizem o que falhou.'
+      : origem === 'review'
+        ? 'O review final da Arquiteta pediu correção e a atividade voltou para `executando`: as fases de correção com origem review (abaixo) e os achados do review dizem o quê.'
+        : 'O estado mudou desde o seu último turno (abaixo, o que a ponte leu da pasta).'
+  const correcoes = fases.filter((f) => f.estado !== 'ok' && f.origem !== 'plano' && f.origem !== 'ja-existia')
+  // Numa sessão nova ou num fork que já encontra fases de correção (o relançamento depois da QA/do review), a abertura diz de onde vêm.
+  const avisoDeCorrecoes = !volta && correcoes.length ? ` ${origem === 'qa' || origem === 'review' ? motivoDaVolta : 'Há fase(s) de correção aberta(s) (abaixo): elas vêm antes do resto.'}` : ''
+  const abertura =
+    sessao === 'fork'
+      ? `Você é o techlead desta atividade. Esta conversa nasceu de uma CÓPIA da sessão da Arquiteta que fez o plano: o que ela leu do projeto você já tem; ` +
+        `o que ela decidiu está resumido abaixo (plano.json e spec.json). O papel agora é outro: o contrato acima é o seu, e as ferramentas de plano ficaram com ela. ` +
+        `O plano está aprovado.${avisoDeCorrecoes} ${comecar} Siga o laço de fase.`
+      : volta
+        ? `Você volta à condução desta atividade — a MESMA conversa de antes: você já conhece o plano e o código das fases. ${motivoDaVolta} Siga o laço de fase de onde parou. ${comecar}`
+        : `Você é o techlead desta atividade. Sessão nova: o plano está aprovado.${avisoDeCorrecoes} ${comecar} A ponte já leu da pasta da atividade o que você precisa (abaixo). Siga o laço de fase.`
+  const secoes = []
+  if (!volta) {
+    secoes.push({ titulo: 'plano.json: as fases (número, nome, repositório, estado, depende, atende, teste, padrões)', texto: fases.length ? listarComLimite(fases.map(linhaDaFaseDoPlano), 5200, 'fases') : '(sem fases gravadas — confira com estado_da_atividade)' })
+    const grupos = Array.isArray(plano?.paralelizavel) && plano.paralelizavel.length ? plano.paralelizavel : Array.isArray(atividade?.paralelizavel) ? atividade.paralelizavel : []
+    const qa = plano?.qa ?? atividade?.qa ?? null
+    secoes.push({
+      titulo: 'plano.json: grupos paralelos, QA e escopo de teste',
+      texto:
+        `grupos que podem rodar juntos (executar_fases): ${grupos.length ? grupos.map((g) => `[${g.join(', ')}]`).join(', ') : 'nenhum — fases em série'}\n` +
+        `qa.exigida: ${qa ? (qa.exigida ? 'sim' : `não${qa.motivo ? ` (${emUmaLinha(qa.motivo, 200)})` : ''}`) : '(plano sem o campo qa)'}${qa?.modelo ? ` · modelo da QA: ${qa.modelo}` : ''}\n` +
+        `escopo de teste do plano: ${emUmaLinha(plano?.escopoDeTeste ?? atividade?.escopoDeTeste ?? '', 300) || '(não declarado)'}`
+    })
+    const criterios = criteriosDaPasta(pasta, atividade)
+    secoes.push({ titulo: 'spec.json: os critérios (id [provaPor])', texto: criterios.length ? listarComLimite(criterios, 1800, 'critérios') : '(sem critérios gravados)' })
+  } else {
+    secoes.push({ titulo: 'plano.json / atividade.json: o status das fases', texto: fases.length ? listarComLimite(fases.map(cabecalhoDaFase), 1600, 'fases') : '(sem fases gravadas)' })
+  }
+  if (correcoes.length) {
+    const itens = correcoes.map((f) => `${cabecalhoDaFase(f)}${f.repositorio ? ` [${f.repositorio}]` : ''}\n  motivo/instrução: ${emUmaLinha(f.instrucao, 500) || '(sem instrução gravada)'}\n  teste: ${emUmaLinha(f.teste, 200) || '(sem teste)'}`)
+    secoes.push({ titulo: 'Fases de correção abertas (origem qa/review/triagem/techlead) e o motivo de cada uma', texto: listarComLimite(itens, 2600, 'fases') })
+  }
+  const doReview = achadosDoReviewParaOTechlead(pasta)
+  if (doReview.length) secoes.push({ titulo: 'REVIEW.md / fases/achados.jsonl: os achados [bloqueia] e [corrige] do review final', texto: listarComLimite(doReview, 2200, 'achados') })
+  const daQa = falhasDaQaParaOTechlead(pasta)
+  if (daQa.length) secoes.push({ titulo: 'qa.json: o que a QA viu e esperava nos critérios que falharam', texto: listarComLimite(daQa, 1800, 'critérios') })
+  return comporComTeto({
+    abertura,
+    secoes,
+    fecho: comFerramentas(
+      `Siga o laço de fase com o que está acima; \`observar_projeto\` é para o que o pacote de \`executar_fase\` não trouxer (meta: 2 por perna; teto de ${TETO_OBSERVACOES_DO_TECHLEAD} chamadas). ` +
+        'Com todas as fases ok, chame `entregar_para_qa` — não termine o turno com texto.',
+      'techlead',
+      undefined,
+      ferramentas
+    ),
+    observacoes: TETO_OBSERVACOES_DO_TECHLEAD
+  })
+}
+
+/** Os critérios com `provaPor` e, para cada fase que os atende, o `comoProvar` INTEIRO — é o roteiro da QA. */
+function criteriosComComoProvar(pasta, atividade) {
+  const spec = lerJsonSeguro(join(pasta, 'spec.json'))
+  const lista = Array.isArray(spec?.criterios) && spec.criterios.length ? spec.criterios : Array.isArray(atividade?.criterios) ? atividade.criterios : []
+  const fases = fasesParaOTechlead(pasta, atividade)
+  return lista
+    .filter((c) => c?.id)
+    .map((c) => {
+      const id = String(c.id).toUpperCase()
+      const cabeca = `- ${c.id}${c.provaPor ? ` [${c.provaPor}]` : ''}: ${emUmaLinha(c.texto, 400)}`
+      if (c.provaPor === 'codigo') return `${cabeca}\n  (critério de código: nao-testavel-aqui é o esperado; o review final confere)`
+      const delas = fases.filter((f) => f.atende.some((x) => String(x).trim().toUpperCase() === id))
+      const como = delas.filter((f) => f.comoProvar?.trim()).map((f) => `  como provar (fase ${f.numero} «${f.nome}»): ${f.comoProvar.trim().replace(/\s*\n\s*/g, ' ')}`)
+      return `${cabeca}\n${como.length ? como.join('\n') : '  (sem comoProvar no plano: diga isso no relato e não invente a rota)'}`
+    })
+}
+
+/** O que o plano avisou sobre o PREVIEW (as frases do `comoProvar` que o citam: o que ele não alcança, por onde entrar). */
+function avisosDoPlanoSobreOPreview(pasta, atividade) {
+  const frases = []
+  for (const f of fasesParaOTechlead(pasta, atividade)) {
+    if (!f.comoProvar) continue
+    for (const frase of f.comoProvar.replace(/\s*\n\s*/g, ' ').split(/(?<=[.;!?])\s+/)) if (/preview/i.test(frase)) frases.push(`- (fase ${f.numero}) ${emUmaLinha(frase, 400)}`)
+  }
+  return frases
+}
+
+/** O `preview-ativo.json` da pasta da atividade (gravado por `subir_preview`: `url`, `entrada`, `login`, `subidoEm`, `repositorio`). `null` sem preview de pé. */
+export function previewAtivoDaPasta(pasta) {
+  const p = pasta ? lerJsonSeguro(join(pasta, 'preview-ativo.json')) : null
+  return p && typeof p.url === 'string' && p.url.trim() ? p : null
+}
+
+/**
+ * O prompt de abertura da QA com o material inline (item O): os critérios com `provaPor` e o `comoProvar` inteiro de cada fase que
+ * os atende; a ficha de QA (hosts, logins por nome); a URL do preview se já está de pé (`preview-ativo.json`), com "entre por esta
+ * URL, não pelo login da ficha"; o que o plano avisou sobre o preview; e, na rodada 2, o `qa.json` da rodada 1 e a última resposta
+ * do Jean a uma pergunta da QA (para a sessão nova não repetir a pergunta). Sem "leia spec.json/plano.json/qa.json".
+ */
+function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, ferramentas = [] } = {}) {
+  const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
+  const criterios = criteriosComComoProvar(pasta, atividade)
+  const preview = previewAtivoDaPasta(pasta)
+  const avisos = avisosDoPlanoSobreOPreview(pasta, atividade)
+  const qaAnterior = lerJsonSeguro(join(pasta, 'qa.json'))
+  // `PreviewAtivo` (navegador.ts): `entrada` é a URL de demonstração COMPLETA (por onde se entra), `url` a raiz do preview.
+  const textoDoPreview = preview
+    ? `De pé — entre por: ${preview.entrada || preview.url} (raiz do preview: ${preview.url})${preview.login ? ` — login "${preview.login}"` : ''}${preview.repositorio ? ` · repositório ${preview.repositorio}` : ''}${preview.subidoEm ? ` · subiu em ${preview.subidoEm}` : ''}.\n` +
+      'No preview, entre por esta URL, não pelo login da ficha: o preview tem dados de demonstração e a entrada já vem aberta.'
+    : 'Sem preview de pé agora. Critério de tela: prove nos hosts da ficha (abaixo) ou, se o projeto declara preview, suba com `subir_preview` e entre pela URL que ele devolver (não pelo login da ficha).'
+  const secoes = [
+    { titulo: 'spec.json + plano.json: os critérios (id [provaPor]) e como provar cada um', texto: criterios.length ? listarComLimite(criterios, 5200, 'critérios') : '(sem critérios gravados — confira com estado_da_atividade)' },
+    { titulo: 'preview-ativo.json: o preview da atividade', texto: textoDoPreview },
+    ...(avisos.length ? [{ titulo: 'O que o plano avisou sobre o preview (o que ele não alcança, por onde entrar)', texto: listarComLimite(avisos, 1200, 'avisos') }] : []),
+    { titulo: 'navegador.json: a ficha de QA', texto: ficha ?? fichaDeQaParaOPrompt(null) },
+    ...(qaAnterior ? [{ titulo: `qa.json: a rodada anterior (${qaAnterior.rodada ?? '?'}) — prove de novo só o que falhou, e não repita o que passou`, texto: resumoDaQa(pasta) }] : []),
+    ...(respostaDoJean
+      ? [{ titulo: 'A última resposta do Jean a uma pergunta da QA (não pergunte de novo)', texto: `pergunta: ${emUmaLinha(respostaDoJean.pergunta, 500)}\nresposta: ${cortarTexto(respostaDoJean.resposta, 1000)}` }]
+      : [])
+  ]
+  return comporComTeto({
+    abertura:
+      'Você é a QA desta atividade. Sessão nova. Comece por `estado_da_atividade`. A ponte já leu da pasta da atividade o que você precisa (abaixo). ' +
+      'Você prova pela interface: não leia o código nem o diff.',
+    secoes,
+    fecho: comFerramentas('Prove com o que está acima e entregue com `entregar_veredito_qa`, critério por critério, com a prova de cada um — se faltou algo, diga em `notas`; não termine o turno com texto.', 'qa', undefined, ferramentas),
+    observacoes: 0
   })
 }
 
@@ -1572,23 +1831,28 @@ function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios 
  * O prompt do techlead quando a conversa vem de OUTRA sessão (item 8). `fork`: o techlead nasce de uma cópia da sessão da
  * Arquiteta do plano — ele leu o que ela leu, mas o papel agora é outro e o contrato do system prompt é o dele. `retomada`: ele volta
  * à própria sessão depois da QA reprovar ou do review pedir correção (a volta da triagem tem `promptDeVoltaDaTriagem`).
+ * Item N: com a `pasta` o material vai inline (`aberturaInlineDoTechlead`); sem ela, o apontamento curto de antes (a reserva).
  */
-export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra') {
+export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra', pasta = null, ferramentas = []) {
+  if (pasta) return aberturaInlineDoTechlead(pasta, { sessao, origem, ferramentas })
   const comecar = 'Comece por `estado_da_atividade`.'
   if (sessao === 'fork') {
-    return (
+    return comFerramentas(
       `Você é o techlead desta atividade. Esta conversa nasceu de uma CÓPIA da sessão da Arquiteta que fez o plano: o que ela leu do projeto você já tem; ` +
-      `o que ela decidiu está em \`plano.json\` e \`spec.json\`. O papel agora é outro: o contrato acima é o seu, e as ferramentas de plano ficaram com ela. ` +
-      `O plano está aprovado. ${comecar} Siga o laço de fase.`
+        `o que ela decidiu está em \`plano.json\` e \`spec.json\`. O papel agora é outro: o contrato acima é o seu, e as ferramentas de plano ficaram com ela. ` +
+        `O plano está aprovado. ${comecar} Siga o laço de fase.`,
+      'techlead',
+      undefined,
+      ferramentas
     )
   }
   const motivo =
     origem === 'qa'
-      ? 'A QA reprovou a entrega e a atividade voltou para `executando`. Leia `qa.json`: as fases de correção com `origem: qa` dizem o que falhou.'
+      ? 'A QA reprovou a entrega e a atividade voltou para `executando`: as fases de correção com `origem: qa` dizem o que falhou (estado_da_atividade as mostra).'
       : origem === 'review'
-        ? 'O review final da Arquiteta pediu correção e a atividade voltou para `executando`. Leia `REVIEW.md` e as fases de correção com `origem: review`.'
+        ? 'O review final da Arquiteta pediu correção e a atividade voltou para `executando`: as fases de correção com `origem: review` dizem o quê.'
         : 'O estado mudou desde o seu último turno.'
-  return `Você volta à condução desta atividade — a MESMA conversa de antes: você já conhece o plano e o código das fases. ${motivo} Siga o laço de fase de onde parou. ${comecar}`
+  return comFerramentas(`Você volta à condução desta atividade — a MESMA conversa de antes: você já conhece o plano e o código das fases. ${motivo} Siga o laço de fase de onde parou. ${comecar}`, 'techlead', undefined, ferramentas)
 }
 
 /**
@@ -1600,63 +1864,69 @@ export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra') {
  * só o que mudou desde então. `pasta` ausente = o apontamento curto de sempre (a reserva, sem ler o disco).
  * Item 3: o plano com `pasta` traz o material inline (`aberturaInlineDoPlano`); `repositorios` são os do projeto (`{ nome, pasta }`).
  */
-export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [] } = {}) {
+export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [], origem = 'outra', fichaDeQa = null, respostaDoJean = null, ferramentas = [] } = {}) {
   const pedidoLiteral = String(pedido ?? '').trim()
   const blocoDoPedido = pedidoLiteral ? `\n\nO pedido do Jean, como ele escreveu:\n\n> ${pedidoLiteral.replace(/\n/g, '\n> ')}` : ''
   const comecar = 'Comece por `estado_da_atividade`.'
-  if (papel === 'techlead' && (sessao === 'fork' || sessao === 'retomada')) return promptDoTechleadEmOutraSessao(sessao)
+  // Item D7: toda abertura termina com a lista das ferramentas da perna (`linhaDasFerramentasDaPerna`); sem lista, nada muda.
+  const fechar = (texto) => comFerramentas(texto, papel, momento, ferramentas)
+  if (papel === 'techlead' && (sessao === 'fork' || sessao === 'retomada')) return promptDoTechleadEmOutraSessao(sessao, origem, pasta, ferramentas)
   if (papel === 'po') {
-    return (
+    return fechar(
       `Você é a PO desta atividade. Sessão nova: o que vale está na pasta da atividade, não numa conversa anterior. ${comecar} ` +
-      `Se já houver atividade, leia na pasta dela o \`SPEC.md\` e o \`spec.json\` (se existirem) antes de escrever qualquer coisa; ` +
-      `se não houver, entenda o pedido e abra com \`iniciar_atividade\`.${blocoDoPedido}`
+        `Se já houver atividade, leia na pasta dela o \`SPEC.md\` e o \`spec.json\` (se existirem) antes de escrever qualquer coisa; ` +
+        `se não houver, entenda o pedido e abra com \`iniciar_atividade\`.${blocoDoPedido}`
     )
   }
   if (papel === 'arquiteta' && momento === 'triagem') {
     // G.29 melhorias por agente, item 9: com a pasta da atividade o conteúdo vai inline (sem ela, o apontamento curto de antes).
-    if (pasta) return aberturaInlineDaTriagem(pasta, { retomada: sessao === 'retomada' })
-    return (
+    if (pasta) return aberturaInlineDaTriagem(pasta, { retomada: sessao === 'retomada', ferramentas })
+    return fechar(
       `Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. ${comecar} ` +
-      'Leia na pasta da atividade `triagem.json` (o pedido do techlead, ainda sem `resposta`), `fases/achados.jsonl`, `spec.json` e `plano.json`, ' +
-      'e responda com `responder_triagem`.'
+        'Leia na pasta da atividade `triagem.json` (o pedido do techlead, ainda sem `resposta`), `fases/achados.jsonl`, `spec.json` e `plano.json`, ' +
+        'e responda com `responder_triagem`.'
     )
   }
   if (papel === 'arquiteta' && momento === 'fechamento') {
-    if (pasta) return aberturaInlineDoFechamento(pasta, { retomada: sessao === 'retomada' })
-    return (
+    if (pasta) return aberturaInlineDoFechamento(pasta, { retomada: sessao === 'retomada', ferramentas })
+    return fechar(
       `Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. ${comecar} ` +
-      'Leia na pasta da atividade `spec.json`, `plano.json`, `qa.json` e `QA.md` (se a QA rodou), `REVIEW.md` e `pendencias.json` (se existirem) ' +
-      'e `fases/achados.jsonl`. O review final, a consolidação, a documentação e a conclusão são seus.'
+        'Leia na pasta da atividade `spec.json`, `plano.json`, `qa.json` e `QA.md` (se a QA rodou), `REVIEW.md` e `pendencias.json` (se existirem) ' +
+        'e `fases/achados.jsonl`. O review final, a consolidação, a documentação e a conclusão são seus.'
     )
   }
-  if (papel === 'arquiteta' && pasta && sessao === 'nova') return aberturaInlineDoPlano(pasta, { pedido, comPo, repositorios })
+  if (papel === 'arquiteta' && pasta && sessao === 'nova') return aberturaInlineDoPlano(pasta, { pedido, comPo, repositorios, ferramentas })
   if (papel === 'arquiteta') {
     const semPo = comPo
       ? ''
       : ' Nesta atividade não há PO: a SPEC também é sua (se a atividade ainda não existir, abra com `iniciar_atividade`; o ok da SPEC vai em `aprovar_spec`).'
-    return (
+    return fechar(
       `Você é a Arquiteta, no momento do PLANO. ${sessao === 'retomada' ? 'É a mesma conversa de antes, agora com o contrato do plano.' : 'Sessão nova.'} ${comecar} ` +
-      'Leia na pasta da atividade `SPEC.md` e `spec.json` (a SPEC aprovada é o escopo) e, se já existirem, `PLAN.md` e `plano.json`. ' +
-      // G.29 item 14: a PO deixa o "como" em `perguntasParaArquiteta`; cada item é respondido no plano, nunca ignorado.
-      'Se `spec.json` tiver `perguntasParaArquiteta`, responda cada uma no plano (na instrução da fase que a resolve ou em `decisoes` do gate).' +
-      `${semPo}${blocoDoPedido}`
+        'Leia na pasta da atividade `SPEC.md` e `spec.json` (a SPEC aprovada é o escopo) e, se já existirem, `PLAN.md` e `plano.json`. ' +
+        // G.29 item 14: a PO deixa o "como" em `perguntasParaArquiteta`; cada item é respondido no plano, nunca ignorado.
+        'Se `spec.json` tiver `perguntasParaArquiteta`, responda cada uma no plano (na instrução da fase que a resolve ou em `decisoes` do gate).' +
+        `${semPo}${blocoDoPedido}`
     )
   }
   if (papel === 'techlead') {
-    return (
+    // Item N: com a pasta o plano, os critérios e (na volta) as correções/achados/falhas vão inline; sem ela, o apontamento curto (a reserva).
+    if (pasta) return aberturaInlineDoTechlead(pasta, { sessao: 'nova', origem, ferramentas })
+    return fechar(
       `Você é o techlead desta atividade. Sessão nova: o plano está aprovado. ${comecar} ` +
-      'Leia na pasta da atividade `plano.json` e `spec.json`; se a QA reprovou, leia `qa.json` (as fases de correção com `origem: qa` dizem o que falhou); ' +
-      'se o review final pediu correção, leia `REVIEW.md`. Siga o laço de fase.'
+        '`estado_da_atividade` mostra as fases (plano.json) e os critérios (spec.json); se a QA reprovou, as fases de correção com `origem: qa` dizem o que falhou; ' +
+        'se o review final pediu correção, as com `origem: review`. Siga o laço de fase.'
     )
   }
   if (papel === 'qa') {
-    return (
+    // Item O: com a pasta os critérios com o comoProvar, a ficha, o preview e a rodada anterior vão inline; sem ela, o apontamento curto.
+    if (pasta) return aberturaInlineDaQa(pasta, { ficha: fichaDeQa, respostaDoJean, ferramentas })
+    return fechar(
       `Você é a QA desta atividade. Sessão nova. ${comecar} ` +
-      'Leia na pasta da atividade `spec.json` (os critérios e o `provaPor` de cada um) e `plano.json` (o "como provar"); se já houve uma rodada, leia o `qa.json` dela. ' +
-      'Você prova pela interface: não leia o código nem o diff.'
+        '`estado_da_atividade` mostra os critérios (o `provaPor` de cada um) e o "como provar" das fases; se já houve uma rodada, o resultado dela. ' +
+        'Você prova pela interface: não leia o código nem o diff.'
     )
   }
-  return `${comecar} Leia a pasta da atividade antes de agir.`
+  return fechar(`${comecar} Leia a pasta da atividade antes de agir.`)
 }
 
 /**
@@ -1664,16 +1934,16 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
  * Arquiteta decidiu o que ele pediu, e ele segue do ponto onde parou). Leva a decisão por escrito, do `triagem.json`; o
  * raciocínio da Arquiteta ele nunca vê, só o que ela gravou (G29 §2.7).
  */
-export function promptDeVoltaDaTriagem(triagem) {
+export function promptDeVoltaDaTriagem(triagem, ferramentas = []) {
   const r = triagem?.resposta
-  if (!r) return 'A triagem foi respondida. Leia `triagem.json` e continue o laço de fase de onde parou. Comece por `estado_da_atividade`.'
+  if (!r) return comFerramentas('A triagem foi respondida. Leia `triagem.json` e continue o laço de fase de onde parou. Comece por `estado_da_atividade`.', 'techlead', undefined, ferramentas)
   const fatos = [`A Arquiteta respondeu à triagem${triagem.id ? ` ${triagem.id}` : ''}: decisão "${r.decisao}".`]
   if (Array.isArray(r.fases) && r.fases.length) fatos.push(`Fases novas no plano: ${r.fases.join(', ')}.`)
   if (Array.isArray(r.pendencias) && r.pendencias.length) fatos.push(`Pendências registradas para o fechamento: ${r.pendencias.join(', ')}.`)
   const blocos = [fatos.join(' ')]
   if (r.texto) blocos.push(`O que ela escreveu:\n\n> ${String(r.texto).trim().replace(/\n/g, '\n> ')}`)
   blocos.push('Continue o laço de fase de onde parou. Comece por `estado_da_atividade`.')
-  return blocos.join('\n\n')
+  return comFerramentas(blocos.join('\n\n'), 'techlead', undefined, ferramentas)
 }
 
 /**
@@ -1735,6 +2005,9 @@ export function permitidasDaPerna({ agentes, perna, planoAcessos }) {
  * a atividade publica). É o cinto além do suspensório de `allowedTools`/`canUseTool`, como sempre foi.
  */
 export function negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, comIntegracoes }) {
+  // Item D7 da rodada 0 da REIN (28/10), decidido depois de medir no SDK real: a ferramenta de outro papel FICA aqui (esquema escondido
+  // do modelo). Tirá-la daqui para o `canUseTool` explicar a recusa custaria os 41 esquemas em toda perna; a prevenção vai na abertura
+  // (`linhaDasFerramentasDaPerna`) e a recusa do SDK vira o evento `permissao-decidida` (ver o `tool_result` em `main()`).
   const universo = new Set([
     ...FERRAMENTAS_DE_LEITURA,
     ...FERRAMENTAS_DO_CICLO,
@@ -1745,6 +2018,154 @@ export function negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, 
   const doCiclo = [...universo].map((n) => `mcp__arquiteta__${n}`)
   const daFicha = planoAcessos ? [...planoAcessos.negadas, ...(comIntegracoes ? [] : planoAcessos.permitidas)] : []
   return [...new Set([...subagentes, ...doCiclo, ...daFicha])].filter((n) => !permitidas.includes(n))
+}
+
+/**
+ * Item D7: o `tool_result` que o SDK devolve quando o modelo chama uma ferramenta em `disallowedTools` (nem o gancho nem o `canUseTool`
+ * são consultados; medido em /tmp/teste-hook-disallowed.mjs). Devolve o nome da ferramenta (completo, se o texto o traz) ou `null`.
+ */
+export function recusaDoSdkNoResultado(texto) {
+  const t = String(texto ?? '')
+  const m = /Permission to use (mcp__\w+) has been denied/.exec(t)
+  if (m) return m[1]
+  if (/No matching deferred tools/i.test(t)) return 'desconhecida'
+  return null
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Item M da rodada 0 da REIN (PENDENCIAS-V2, 28/10): o contexto do projeto POR PAPEL.
+//
+// Medido em 28/10 (`prompts/`, 18 arquivos, 602 KB): todo papel recebia o MESMO bloco "Contexto do projeto" (~20 KB por perna, e de
+// novo a cada retomada) — últimas atividades (4,5 KB), discovery da atividade anterior (1,9 KB), chamadas recentes ao ambiente (2,2 KB,
+// com os SQL da própria atividade), mapa de testes (2,7 KB), acessos (1,9 KB), decisões, plataforma, ambientes. A QA não decide
+// nada com as últimas atividades; o techlead não precisa do discovery da PO. PO e Arquiteta continuam com tudo (elas decidem).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Os títulos das seções do bloco (`blocoContextoDoProjeto`, src/main/contextoDoProjeto.ts) — o começo de cada `### `. A lista é
+ * fechada de propósito: uma seção nova do bloco que não esteja aqui fica colada à anterior (e segue o destino dela) em vez de sumir
+ * calada; quem cria seção lá acrescenta o título aqui.
+ */
+const TITULOS_DO_CONTEXTO = ['As regras do projeto', 'Decisões em vigor', 'As últimas atividades', 'O discovery da atividade', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto', 'Suas chamadas recentes', 'O mapa de testes']
+/** O que cada papel leva. PO e Arquiteta (e a perna legada) não estão aqui: levam o bloco inteiro. */
+const SECOES_DO_CONTEXTO_POR_PAPEL = {
+  // O techlead conduz o plano aprovado: regras do projeto (CLAUDE.md), comandos/ambientes, mapa de testes e o que a plataforma mudou.
+  techlead: ['As regras do projeto', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto', 'O mapa de testes'],
+  // A QA prova pela interface: ambientes/hosts e o que a plataforma mudou (a ficha de QA entra à parte, `fichaDeQaParaOPrompt`).
+  qa: ['O que a PLATAFORMA mudou', 'Os ambientes deste projeto']
+}
+const REGEX_CORTE_DE_SECAO = new RegExp(`\\r?\\n(?=### (?:${TITULOS_DO_CONTEXTO.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')}))`)
+
+/**
+ * O bloco "Contexto do projeto" que a perna recebe: inteiro para PO, Arquiteta e perna legada; só as seções do papel para techlead e
+ * QA (vazio se nenhuma sobrar). Pura: recebe o bloco pronto e devolve o bloco cortado — o que vai no bloco continua decidido em
+ * `blocoContextoDoProjeto`, que não é desta ponte.
+ */
+export function contextoDoProjetoPorPapel(bloco, perna) {
+  const texto = String(bloco ?? '')
+  const secoes = perna && !perna.legado ? SECOES_DO_CONTEXTO_POR_PAPEL[perna.papel] : null
+  if (!secoes || !texto.trim() || !/(^|\n)### /.test(texto)) return texto
+  const partes = texto.split(REGEX_CORTE_DE_SECAO)
+  const cabecalho = partes.shift().replace(/\s+$/, '')
+  const ficam = partes.filter((s) => secoes.some((t) => s.startsWith(`### ${t}`))).map((s) => s.replace(/\s+$/, ''))
+  return ficam.length ? `${cabecalho}\n\n${ficam.join('\n\n')}` : ''
+}
+
+/**
+ * A ficha de QA do projeto (`navegador.json`, lida por `agentes.lerConfigNavegador`) para o prompt da QA: hosts, os LOGINS POR NOME
+ * (é pelo nome que `testar_na_tela` entra), o ambiente de teste e as observações do Jean. `null` = o projeto não tem ficha.
+ */
+export function fichaDeQaParaOPrompt(cfg) {
+  if (!cfg) return 'Ficha de QA: o projeto não tem navegador.json (sem hosts de tela nem logins declarados): a prova de tela é pelo preview vivo da atividade, se houver, e pelos hosts dos ambientes.'
+  const logins = Object.entries(cfg.logins ?? {}).map(([nome, l]) => `"${nome}"${l?.descricao ? ` (${emUmaLinha(l.descricao, 120)})` : ''}${l?.url ? ` — ${l.url}` : ''}`)
+  const partes = [
+    `hosts: ${cfg.hosts?.length ? cfg.hosts.join(', ') : 'nenhum declarado'}`,
+    `logins (pelo nome, em testar_na_tela): ${logins.length ? logins.join('; ') : 'nenhum'}`,
+    `ambiente de teste: ${cfg.ambienteDeTeste ?? 'não declarado (dados_de_teste recusa)'}`
+  ]
+  if (cfg.ambienteDeTeste) partes.push(`criar dado sem cartão: ${cfg.podeCriarDados === true ? 'sim (podeCriarDados)' : 'não — cada dados_de_teste pede o cartão do Jean'}`)
+  if (cfg.observacoes) partes.push(`observações do Jean: ${emUmaLinha(cfg.observacoes, 600)}`)
+  return `Ficha de QA (navegador.json): ${partes.join(' · ')}`
+}
+
+/** A ficha de QA do projeto, lida com a função do bundle dos agentes (ficha torta ou ausente: `null`, e o prompt diz isso). */
+export function lerFichaDeQa(agentes, projeto) {
+  try {
+    return projeto?.pasta && agentes?.lerConfigNavegador ? agentes.lerConfigNavegador(projeto.pasta) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Item O: a ÚLTIMA resposta do Jean a uma pergunta da QA, do jsonl da sessão (o evento `pergunta` com `ator: 'qa'` e a `resposta`
+ * com o mesmo id) — a sessão nova da rodada 2 não repete a pergunta. `null` sem pergunta respondida.
+ */
+export function ultimaRespostaDoJeanAQa(eventos) {
+  if (!Array.isArray(eventos)) return null
+  const perguntas = new Map()
+  let ultima = null
+  for (const e of eventos) {
+    if (e?.event === 'pergunta' && e.ator === 'qa' && e.id) perguntas.set(e.id, String(e.texto ?? ''))
+    else if (e?.event === 'resposta' && e.id && perguntas.has(e.id)) ultima = { pergunta: perguntas.get(e.id), resposta: String(e.texto ?? '') }
+  }
+  return ultima
+}
+
+/**
+ * Item E da rodada 0 (ver `MAX_CUTUCADAS_SEM_ENTREGA`): o techlead ou a QA terminou o turno SEM a ferramenta de entrega que o estado
+ * pedia? Devolve `{ motivo, prompt }` para a ponte continuar a MESMA sessão, ou `null` (o fim do turno segue o caminho de sempre).
+ *  - techlead, atividade `executando`, todas as fases `ok`: "chame entregar_para_qa";
+ *  - techlead, fases pendentes todas prontas (dependem só de fases ok) e nenhuma ferramenta chamada no turno além de
+ *    `estado_da_atividade`: "rode-as";
+ *  - QA, atividade `qa`, sem `entregar_veredito_qa` e com provas feitas (uma ferramenta de prova chamada nesta perna, ou `provas/`
+ *    na pasta): "entregue o veredito; se faltou algo, diga em notas".
+ * Pura: recebe o `atividade.json`, a pasta e as ferramentas (nomes curtos) chamadas na perna.
+ */
+export function cutucadaSemEntrega(perna, atividade, pasta, chamadas = []) {
+  if (!perna || perna.legado || !atividade) return null
+  const fases = Array.isArray(atividade.fases) ? atividade.fases : []
+  const deTrabalho = chamadas.filter((n) => n !== 'estado_da_atividade')
+  if (perna.papel === 'techlead' && atividade.estado === 'executando') {
+    if (chamadas.includes('entregar_para_qa') || chamadas.includes('pedir_triagem')) return null
+    if (fases.length && fases.every((f) => f.estado === 'ok')) {
+      return {
+        motivo: 'fases-ok-sem-entrega',
+        prompt:
+          'Todas as fases estão ok e a atividade continua em `executando`: chame `entregar_para_qa` (ela leva ao fechamento quando a QA já aprovou, ou quando o plano não a exige). ' +
+          'Não termine o turno sem a ferramenta.'
+      }
+    }
+    const ok = new Set(fases.filter((f) => f.estado === 'ok').map((f) => f.numero))
+    const prontas = fases.filter((f) => f.estado !== 'ok' && (f.depende ?? []).every((d) => ok.has(d)))
+    if (prontas.length && !deTrabalho.length) {
+      return {
+        motivo: 'fases-prontas-sem-chamada',
+        prompt:
+          `Há fase(s) pronta(s) para rodar (${prontas.map((f) => f.numero).join(', ')}) e o turno terminou sem chamar nenhuma ferramenta: rode-as com \`executar_fase\`/\`executar_fases\` e julgue com \`julgar_fase\`; ` +
+          'se algo impede, `pedir_triagem`. Não termine o turno sem a ferramenta.'
+      }
+    }
+    return null
+  }
+  if (perna.papel === 'qa' && atividade.estado === 'qa') {
+    if (chamadas.includes('entregar_veredito_qa')) return null
+    const provouNaPerna = chamadas.some((n) => n === 'testar_na_tela' || n === 'chamar_api' || n === 'ver_tela')
+    let provasNaPasta = false
+    try {
+      provasNaPasta = !!pasta && readdirSync(join(pasta, 'provas')).length > 0
+    } catch {
+      provasNaPasta = false
+    }
+    if (!provouNaPerna && !provasNaPasta) return null
+    return {
+      motivo: 'qa-sem-veredito',
+      prompt:
+        'Você terminou o turno sem `entregar_veredito_qa` e já há provas feitas: entregue o veredito agora, critério por critério, com a prova de cada um; ' +
+        'se faltou algo (uma tela que não abriu, um dado que não existe), diga em `notas` e marque o critério como falhou ou nao-testavel-aqui com o porquê. Não termine o turno sem a ferramenta.'
+    }
+  }
+  return null
 }
 
 const [, , modeloArg, sessaoArg, chaveArg] = process.argv
@@ -2864,6 +3285,9 @@ export async function main({
     // G.29: quem está com a bola nesta perna — `{ papel, momento? }`. As ferramentas que dependem do papel (a triagem só vale
     // para quem pediu, o veredito só para a QA) leem daqui; o estado em si, elas leem do `atividade.json`.
     papelAtual: () => ({ papel: pernaCorrente.papel, ...(pernaCorrente.momento ? { momento: pernaCorrente.momento } : {}) }),
+    // Item A (rodada 0 da REIN): o teto de observações por perna, consultado pelo handler de `observar_projeto` (ver `tetoDeObservacao`,
+    // definida mais abaixo, junto do gancho — a seta adia a leitura para a hora da chamada).
+    tetoDeObservacao: () => tetoDeObservacao(),
     projeto,
     contratoExecutor: contratos.executor,
     contratoRevisor: contratos.revisor,
@@ -2933,12 +3357,25 @@ export async function main({
   // então a regra vale no hook `PreToolUse` (o que de fato barra) E no `canUseTool` (cinto); o mesmo `tool_use_id` não conta duas vezes.
   let observacoesNaPerna = 0
   const observacoesPorChamada = new Map()
+  /**
+   * Item A da rodada 0 da REIN (28/10): os `tool_use_id` que o gancho/`canUseTool` contaram E deixaram passar, até o handler da ferramenta
+   * consumi-los (`tetoDeObservacao`, abaixo). Medido em 28/10: o plano fez 12 observações com teto 6 e nenhuma recusa (perna nascida por
+   * troca PO → plano num processo que começou na PO; um experimento com o SDK real, `/tmp/teste-hook-2queries.mjs`, mostrou que a 2ª
+   * `query()` de um processo GANHA e PERDE ganchos normalmente, então a causa não é "só a primeira query registra"), e dois
+   * `observar_projeto` em paralelo no mesmo turno geraram UM `hook-observacao`. A terceira barreira é o próprio handler: ele pergunta à
+   * ponte o número desta chamada; uma chamada que o gancho já contou sai desta fila (não conta duas vezes), uma que NÃO passou pelo gancho
+   * entra na contagem com um id sintético. O gancho e o `canUseTool` continuam como estão (as primeiras barreiras).
+   */
+  const observacoesAEntregarAoHandler = []
   const recusarObservacaoDeMais = (toolName, toolUseId) => {
     if (toolName !== FERRAMENTA_OBSERVAR || !pernaTemTetoDeObservacao(pernaCorrente)) return null
     const jaContada = !!toolUseId && observacoesPorChamada.has(toolUseId)
     const n = jaContada ? observacoesPorChamada.get(toolUseId) : ++observacoesNaPerna
     if (toolUseId && !jaContada) observacoesPorChamada.set(toolUseId, n)
-    if (observacaoPassa(pernaCorrente, n)) return null
+    if (observacaoPassa(pernaCorrente, n)) {
+      if (toolUseId && !jaContada) observacoesAEntregarAoHandler.push(toolUseId)
+      return null
+    }
     if (!jaContada) {
       enviar({ event: 'observacao-recusada', papel: pernaCorrente.papel, momento: pernaCorrente.momento, n })
       enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${tetoDeObservacoes(pernaCorrente)} observações por perna (${pernaCorrente.papel}/${pernaCorrente.momento}), chamada ${n}` })
@@ -2951,6 +3388,26 @@ export async function main({
     enviar({ event: 'hook-observacao', tool: input?.tool_name ?? null, toolUseId: input?.tool_use_id ?? null, n: observacoesNaPerna + 1, teto: tetoDeObservacoes(pernaCorrente) })
     const recusa = recusarObservacaoDeMais(input?.tool_name, input?.tool_use_id)
     return recusa ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: recusa } } : {}
+  }
+  /**
+   * Item A: a terceira barreira, consultada pelo handler de `observar_projeto` (`opts.tetoDeObservacao`, arquiteta.ts) no começo de cada
+   * chamada. Devolve `{ teto, n, mensagem }` — o handler recusa quando `n > teto` — ou `null` quando a perna não tem teto. A contagem
+   * fica aqui, por perna (zera em `aplicarPerna`, carrega do jsonl na retomada): uma chamada que o gancho já contou sai da fila
+   * `observacoesAEntregarAoHandler`; uma que não passou por ele é contada agora, com id sintético, e o `hook-observacao` com
+   * `onde: 'ferramenta'` deixa escrito que o gancho não a viu.
+   */
+  const tetoDeObservacao = () => {
+    if (!pernaTemTetoDeObservacao(pernaCorrente)) return null
+    const teto = tetoDeObservacoes(pernaCorrente)
+    const contada = observacoesAEntregarAoHandler.shift()
+    let n
+    if (contada !== undefined && observacoesPorChamada.has(contada)) n = observacoesPorChamada.get(contada)
+    else {
+      n = ++observacoesNaPerna
+      observacoesPorChamada.set(`ferramenta-${n}`, n)
+      enviar({ event: 'hook-observacao', tool: FERRAMENTA_OBSERVAR, toolUseId: null, n, teto, onde: 'ferramenta' })
+    }
+    return { teto, n, mensagem: mensagemDoTeto(pernaCorrente) }
   }
 
   const canUseTool = async (toolName, input, opcoes) => {
@@ -3034,7 +3491,11 @@ export async function main({
   let trocasDePerna = 0
   // O modelo que o lançador mandou vale para a PO e a Arquiteta (Opus, ou o capricho do Jean); o do vigia numa atividade em
   // `executando` é o da execução, que NÃO é o da Arquiteta da triagem — então não conta como capricho.
-  const modeloOpusArg = modeloArg && modeloArg !== modeloPosGate() ? modeloArg : undefined
+  // Item B da rodada 0 da REIN (28/10): um Haiku no argumento também não é capricho — é o modelo da última perna (a QA, a triagem) que um
+  // relançamento repassa (`respostas.ts` da web manda o `modelo` da última sessão depois do gate). Na rodada 0 o fechamento foi julgado pelo
+  // teto do Haiku (150 mil) e descartou a sessão do plano (159 mil): a guarda de contexto e `modeloDoPapel` têm de ver o modelo da PERNA
+  // NOVA, e um Haiku herdado do lançador no `modeloArg` chegaria a `modeloDoPapel('arquiteta', 'fechamento', modeloArg)` como se fosse Opus.
+  const modeloOpusArg = modeloArg && modeloArg !== modeloPosGate() && !/haiku/i.test(modeloArg) ? modeloArg : undefined
   // O disallowed e o MCP de integrações da Arquiteta única (os de sempre) e os da perna corrente.
   const disallowedDaArquitetaUnica = [
     ...(modo === 'consulta'
@@ -3048,12 +3509,31 @@ export async function main({
   let disallowedAtual = disallowedDaArquitetaUnica
   let comIntegracoes = true
 
+  /** Item O: o que só a ponte sabe e a abertura da QA precisa — a ficha do projeto e a última resposta do Jean a uma pergunta da QA (do jsonl). */
+  const extrasDaAberturaDaQa = (perna) =>
+    perna.papel === 'qa'
+      ? { fichaDeQa: fichaDeQaParaOPrompt(lerFichaDeQa(agentes, projeto)), respostaDoJean: ultimaRespostaDoJeanAQa(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`))) }
+      : {}
+  /** Item N: de onde vem a volta do techlead (o que a abertura dele destaca): a QA reprovou, o review pediu correção, ou outra mudança. */
+  const origemDaVoltaDoTechlead = (anterior) => (anterior?.papel === 'qa' ? 'qa' : anterior?.papel === 'arquiteta' && anterior.momento === 'fechamento' ? 'review' : 'outra')
+
   /** O prompt de uma sessão NOVA do papel (ver `promptDeAbertura`). No lançamento leva também o que o lançador mandou, se diferir do pedido. */
-  const promptDaPernaNova = (perna, { lancamento = false } = {}) => {
+  /** Item D7: as ferramentas da perna (nomes curtos, as da ficha com o prefixo próprio) para a linha do fecho de toda abertura. */
+  const ferramentasDaPerna = (perna) => permitidasDaPerna({ agentes, perna, planoAcessos }).map((n) => n.replace(/^mcp__arquiteta__/, ''))
+
+  const promptDaPernaNova = (perna, { lancamento = false, anterior = null } = {}) => {
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
     // Item 3: o plano traz o material inline, e o índice da `.IA` vem de cada repositório do projeto (ou da pasta, se for de um só).
     const repositorios = projeto?.repositorios?.length ? projeto.repositorios : projeto?.pasta ? [{ nome: projeto.apelido ?? 'projeto', pasta: projeto.pasta }] : []
-    const abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null, repositorios })
+    const abertura = promptDeAbertura(perna.papel, perna.momento, {
+      pedido: literal || pedido,
+      comPo: perna.atividade?.comPo === true,
+      pasta: perna.pasta ?? null,
+      repositorios,
+      origem: origemDaVoltaDoTechlead(anterior),
+      ferramentas: ferramentasDaPerna(perna),
+      ...extrasDaAberturaDaQa(perna)
+    })
     return comOQueAcompanhou(abertura, { lancamento, literal })
   }
 
@@ -3072,8 +3552,22 @@ O que acompanhou este lançamento:
 ${lancado}` : abertura
   }
 
-  /** O modelo da perna (item 18): a régua por momento de `modeloDoPapel`. A perna pode mudar de modelo numa sessão retomada (o `resume` aceita `model`). */
-  const modeloDaPerna = (perna) => agentes.modeloDoPapel(perna.papel, perna.momento, modeloOpusArg, process.env)
+  /**
+   * O modelo da perna (item 18): a régua por momento de `modeloDoPapel`. A perna pode mudar de modelo numa sessão retomada (o `resume`
+   * aceita `model`). Decisões do Jean depois da rodada 0 (28/10): a QA leva o modelo que o plano escolheu (`plano.json.qa.modelo`, lido
+   * da pasta da perna) e o techlead é no mínimo Sonnet — a variável que o baixaria é ignorada e o `aviso` sai UMA vez por processo.
+   * `escolherModeloDoPapel` é do bundle novo; um bundle anterior cai no `modeloDoPapel` de sempre.
+   */
+  const avisosDeModeloEmitidos = new Set()
+  const modeloDaPerna = (perna) => {
+    const extras = perna.papel === 'qa' && perna.pasta ? { modeloDaQa: lerJsonSeguro(join(perna.pasta, 'plano.json'))?.qa?.modelo ?? null } : {}
+    const escolha = agentes.escolherModeloDoPapel ? agentes.escolherModeloDoPapel(perna.papel, perna.momento, modeloOpusArg, process.env, extras) : { modelo: agentes.modeloDoPapel(perna.papel, perna.momento, modeloOpusArg, process.env, extras) }
+    if (escolha.aviso && !avisosDeModeloEmitidos.has(escolha.aviso)) {
+      avisosDeModeloEmitidos.add(escolha.aviso)
+      enviar({ event: 'aviso', tipo: 'modelo-abaixo-do-piso', papel: perna.papel, texto: escolha.aviso })
+    }
+    return escolha.modelo
+  }
 
   // --- Item 8: como cada perna abre a sessão (nova, retomada ou fork) --------------------------------------------------------
   /** Como a perna que está abrindo (ou a próxima) usa a sessão: `{ sessao: 'nova'|'retomada'|'fork', resume?, mesmaPerna }`. Vai no evento `agente` e em `prompts/`. */
@@ -3126,19 +3620,21 @@ ${lancado}` : abertura
 
   /** O prompt de abertura da perna conforme a sessão que `escolherSessao` decidiu. A retomada da MESMA perna segue com o texto do lançador (`pedido`). */
   const promptDaSessao = (perna, d, { anterior = null, lancamento = false } = {}) => {
-    if (d.sessao === 'nova') return promptDaPernaNova(perna, { lancamento })
+    if (d.sessao === 'nova') return promptDaPernaNova(perna, { lancamento, anterior })
     if (d.mesmaPerna) return pedido
     const literal = pedidoDoGate(home, projeto?.apelido, mensagemDoJean)?.texto ?? ''
     let abertura
+    const ferramentas = ferramentasDaPerna(perna)
     if (perna.papel === 'techlead' && d.sessao === 'fork') {
-      abertura = promptDeAbertura('techlead', undefined, { sessao: 'fork' })
+      // Item N: o fork leva o plano resumido e os critérios inline (a pasta) e, se já há correções abertas, de onde vêm; sem pasta, o apontamento curto.
+      abertura = promptDeAbertura('techlead', undefined, { sessao: 'fork', pasta: perna.pasta ?? null, origem: origemDaVoltaDoTechlead(anterior), ferramentas })
     } else if (perna.papel === 'techlead') {
       abertura =
         anterior?.papel === 'arquiteta' && anterior.momento === 'triagem'
-          ? promptDeVoltaDaTriagem(lerJsonSeguro(join(perna.pasta, 'triagem.json')))
-          : promptDoTechleadEmOutraSessao('retomada', anterior?.papel === 'qa' ? 'qa' : anterior?.papel === 'arquiteta' && anterior.momento === 'fechamento' ? 'review' : 'outra')
+          ? promptDeVoltaDaTriagem(lerJsonSeguro(join(perna.pasta, 'triagem.json')), ferramentas)
+          : promptDoTechleadEmOutraSessao('retomada', origemDaVoltaDoTechlead(anterior), perna.pasta ?? null, ferramentas)
     } else {
-      abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null, sessao: 'retomada' })
+      abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null, sessao: 'retomada', ferramentas })
     }
     return comOQueAcompanhou(abertura, { lancamento, literal })
   }
@@ -3171,7 +3667,11 @@ ${lancado}` : abertura
     atorCorrente = perna.legado ? 'arquiteta' : perna.papel
     // Perna nova zera o contador de observações; a `retomada` (processo relançado por `resume` da MESMA perna) conta o que o jsonl já viu.
     observacoesPorChamada.clear()
+    observacoesAEntregarAoHandler.length = 0
     observacoesNaPerna = !perna.legado && motivo === 'retomada' && pernaTemTetoDeObservacao(perna) ? observacoesJaFeitasNoJsonl(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), perna) : 0
+    // Item E: as ferramentas chamadas nesta perna e as cutucadas já dadas (a continuação da mesma perna não zera: é a mesma sessão).
+    chamadasNaPerna.length = 0
+    cutucadasSemEntrega = 0
     if (perna.legado) {
       permitidas = permitidasDaArquitetaUnica
       disallowedAtual = disallowedDaArquitetaUnica
@@ -3183,8 +3683,12 @@ ${lancado}` : abertura
     comIntegracoes = agentes.ferramentasDoPapel(perna.papel, perna.momento, { comPo: perna.atividade?.comPo === true }).includes(agentes.MARCADOR_INTEGRACOES)
     disallowedAtual = negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, comIntegracoes })
     modeloCorrente = modeloDaPerna(perna)
+    // Item M (rodada 0 da REIN): o contexto do projeto é POR PAPEL — techlead e QA levam só as seções deles (`contextoDoProjetoPorPapel`);
+    // a QA leva ainda a ficha de QA do projeto, como seção própria. PO e Arquiteta continuam com o bloco inteiro.
+    const contextoDaPerna = contextoDoProjetoPorPapel(blocoContextoAtual, perna)
+    const fichaDaQa = perna.papel === 'qa' ? `\n\n### Ficha de QA do projeto\n\n${fichaDeQaParaOPrompt(lerFichaDeQa(agentes, projeto))}` : ''
     systemPrompt = comporSystemPrompt(
-      blocoContextoAtual,
+      `${contextoDaPerna}${fichaDaQa}`,
       contratoDaPerna({ comporContrato, contratos, perna, semTela: perna.papel === 'qa' && projetoSemTela(agentes, projeto) })
     )
     registrar((svc) => svc?.definirAgente(perna.papel))
@@ -3213,6 +3717,9 @@ ${lancado}` : abertura
   }
   /** Item 19: `true` entre abrir uma perna (`aplicarPerna`) e o `init` dela, que é quando o id da sessão existe e o prompt se grava. */
   let pernaRecemAberta = false
+  /** Item E: os nomes CURTOS das ferramentas que a perna corrente chamou (zera em `aplicarPerna`) e quantas vezes ela já foi cutucada sem entrega. */
+  const chamadasNaPerna = []
+  let cutucadasSemEntrega = 0
 
   let sessionId = sessaoArg || null
   // SOMADO por perna, não substituído: `total_cost_usd` de uma sessão
@@ -3317,6 +3824,8 @@ ${lancado}` : abertura
     forkCorrente = false
     let trocouNestaPerna = false
     let abrindoSessaoNova = false
+    /** Item C: a mensagem `user` corrente trouxe o `tool_result` de uma ferramenta de entrega? (ver `FERRAMENTAS_DE_ENTREGA`) */
+    let respondeuEntrega = false
 
     try {
       for await (const msg of queryAtual) {
@@ -3416,6 +3925,8 @@ ${lancado}` : abertura
               // correspondente (branch `msg.type === 'user'`, abaixo) medir
               // `ms` e não precisar carregar o nome sozinho.
               inicioDeFerramenta.set(bloco.id, { nome: bloco.name, em: Date.now() })
+              // Item E: o que a perna chamou (nome curto) — é por isto que o fim do turno sabe se a entrega foi feita.
+              chamadasNaPerna.push(String(bloco.name ?? '').replace(/^mcp__.*?__/, ''))
               enviar({
                 event: 'ferramenta-inicio',
                 toolUseId: bloco.id,
@@ -3428,6 +3939,7 @@ ${lancado}` : abertura
             }
           }
         } else if (msg.type === 'user') {
+          respondeuEntrega = false
           // G.27 §6 — o RESULTADO de cada ferramenta `mcp__arquiteta__*`: até
           // esta mudança a ponte nunca via `msg.type === 'user'` (só
           // 'system'/'assistant'/'result' eram tratados aqui), e o log nunca
@@ -3443,11 +3955,22 @@ ${lancado}` : abertura
             const info = inicioDeFerramenta.get(bloco.tool_use_id)
             inicioDeFerramenta.delete(bloco.tool_use_id)
             const nome = info?.nome ?? null
+            // Item D7: a recusa do SDK a uma ferramenta de outro papel (em `disallowedTools`) vira `permissao-decidida`, para a medição
+            // contar como "fora do papel" — o gancho e o `canUseTool` não a veem.
+            if (!pernaCorrente.legado) {
+              const recusada = recusaDoSdkNoResultado(textoDoResultado(bloco.content))
+              if (recusada) {
+                const toolName = nome ?? recusada
+                enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `ferramenta de outro papel (${pernaCorrente.papel}${pernaCorrente.momento ? `/${pernaCorrente.momento}` : ''}): o SDK negou (disallowedTools)` })
+              }
+            }
             // Só `mcp__arquiteta__*` — ferramenta embutida (se alguma
             // sobrar liberada) não é o alvo deste evento (G.27 §6: "para
             // toda ferramenta mcp__arquiteta__*").
             if (!nome || !nome.startsWith('mcp__arquiteta__')) continue
             const nomeCurto = nome.replace(/^mcp__.*?__/, '')
+            // Item C: só o resultado de uma ferramenta de ENTREGA pode passar a bola no meio do turno (ver `FERRAMENTAS_DE_ENTREGA`).
+            if (FERRAMENTAS_DE_ENTREGA.includes(nomeCurto)) respondeuEntrega = true
             const { ok, resumo } = resultadoDeFerramenta(
               nomeCurto,
               textoDoResultado(bloco.content),
@@ -3510,11 +4033,16 @@ ${lancado}` : abertura
         // interromper aqui nunca corta uma ferramenta no meio — e, no caso da triagem, o techlead que volta por `resume` não
         // encontra um `tool_use` sem resposta. As outras mensagens não são o lugar: o estado em disco ainda é o de antes
         // delas. O que escapar daqui é pego no fim da perna (abaixo).
+        // Item C (rodada 0 da REIN, 28/10): e só quando a ferramenta que acabou de responder é de ENTREGA (`respondeuEntrega`) — o
+        // `acrescentar_fase` do fechamento mudava o estado e cortava o turno da Arquiteta no meio (o `[corrige]` do Mobile ficou sem fase);
+        // agora qualquer outra mudança de estado espera o fim do turno, onde a checagem do fim da perna já existe.
         if (!pernaCorrente.legado && msg.type === 'user' && !trocaDePapel && !abrindoSessaoNova && !trocouNestaPerna && !foiInterrompido && trocasDePerna < MAX_TROCAS_DE_PERNA) {
           const alvo = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
           if (alvo.atividade && !alvo.legado && !mesmaPerna(pernaCorrente, alvo)) {
-            trocaDePapel = alvo
-            await queryAtual.interrupt()
+            if (respondeuEntrega) {
+              trocaDePapel = alvo
+              await queryAtual.interrupt()
+            }
           } else if (alvo.atividade && !alvo.legado && alvo.atividade.agente !== alvo.papel) {
             // Mesma perna, mas o `agente` do disco está atrás (a PO abriu a atividade agora): a plataforma lê o campo, então acerta.
             registrar((svc) => svc?.definirAgente(alvo.papel))
@@ -3638,6 +4166,22 @@ ${lancado}` : abertura
       motivoDaPerna = d.sessao === 'retomada' && anterior.papel === 'arquiteta' && anterior.momento === 'triagem' && alvo.papel === 'techlead' ? 'retomada' : 'troca'
       pernaPendente = alvo
       continue
+    }
+
+    // Item E da rodada 0 da REIN (28/10): o techlead (ou a QA) terminou o turno SEM a ferramenta de entrega que o estado pedia — na
+    // rodada 0 "encerro minha sessão" com todas as fases ok em `executando` virou cartão ao Jean (26 min). Antes de o texto virar
+    // pergunta, a ponte devolve a MESMA sessão com a instrução ("chame entregar_para_qa" / "entregue o veredito"), uma vez por perna
+    // (`MAX_CUTUCADAS_SEM_ENTREGA`); na segunda, aí sim é pergunta: algo de verdade o impede.
+    if (!foiInterrompido && modo !== 'consulta' && subtype === 'success' && !pernaCorrente.legado && resultadoTexto.trim() && cutucadasSemEntrega < MAX_CUTUCADAS_SEM_ENTREGA) {
+      const viva = atividadeViva(home, projeto?.apelido)
+      const cutucada = viva ? cutucadaSemEntrega(pernaCorrente, lerJsonSeguro(join(viva.pasta, 'atividade.json')), viva.pasta, chamadasNaPerna) : null
+      if (cutucada) {
+        cutucadasSemEntrega++
+        enviar({ event: 'turno-sem-entrega', papel: pernaCorrente.papel, motivo: cutucada.motivo, chamadas: [...new Set(chamadasNaPerna)], texto: resultadoTexto.trim().slice(0, 300) })
+        promptCorrente = cutucada.prompt
+        resumeCorrente = sessionId
+        continue
+      }
     }
 
     // 2026-10-22 (prova da entrada da REIN, 0.3): o turno terminou com texto

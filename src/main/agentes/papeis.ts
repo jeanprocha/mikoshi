@@ -39,11 +39,28 @@ export function ehPapel(x: unknown): x is Papel {
 export const MODELO_PADRAO_ARQUITETA = 'claude-opus-5'
 export const MODELO_PADRAO_EXECUCAO = 'claude-sonnet-5'
 /**
- * Item 18 (PENDENCIAS-V2, 28/10): o modelo de rotina — onde a decisão já vem pronta (a triagem decide sobre um pedido do techlead,
- * o techlead conduz o laço do plano aprovado, a QA segue um roteiro e compara com o critério). É o padrão NOVO dos três; Opus
- * fica onde o erro é caro (PO, plano, fechamento). `MIKOSHI_MODELO_*` volta qualquer um deles sem mexer em código.
+ * Item 18 (PENDENCIAS-V2, 28/10): o modelo de rotina — onde a decisão já vem pronta. Depois da rodada 0 da REIN (28/10) só a
+ * TRIAGEM fica nele: a Arquiteta decide sobre um pedido do techlead com o projeto já lido pelo plano. O techlead e a QA saíram
+ * (ver `MODELO_PADRAO_TECHLEAD`/`MODELO_PADRAO_QA`).
  */
 export const MODELO_PADRAO_HAIKU = 'claude-haiku-4-5'
+/**
+ * Decisão do Jean depois da rodada 0 (PENDENCIAS-V2, "Decisões do Jean depois da rodada 0", 28/10): o techlead é NO MÍNIMO Sonnet,
+ * sem exceção — na rodada 0 o techlead em Haiku serviu, mas a QA em Haiku errou em série (id, login, leitura, idioma, pergunta ao Jean
+ * 3×) e o custo de um techlead errado é a atividade inteira. A variável `MIKOSHI_MODELO_TECHLEAD` (e a reserva
+ * `MIKOSHI_ARQUITETA_MODELO_EXECUCAO`) não pode baixá-lo: Haiku nelas vale Sonnet, e a ponte avisa (`escolherModeloDoPapel`).
+ */
+export const MODELO_PADRAO_TECHLEAD = MODELO_PADRAO_EXECUCAO
+/**
+ * A QA é "decisão na hora" (mesma decisão do Jean): a Arquiteta escolhe o modelo no plano (`plano.json.qa.modelo`, gravado por
+ * `definir_fases`), Sonnet por padrão, Haiku quando as provas são simples. Sem o campo no plano vale este padrão.
+ */
+export const MODELO_PADRAO_QA = MODELO_PADRAO_EXECUCAO
+
+/** O modelo é um Haiku? (qualquer versão: `claude-haiku-4-5`, `claude-haiku-5`…). */
+export function ehHaiku(modelo: string | null | undefined): boolean {
+  return /haiku/i.test(String(modelo ?? ''))
+}
 
 /**
  * Uma lista curta no lugar de `vercel_*` e `publicar_branch`: essas ferramentas só existem se a ficha do projeto liberou
@@ -130,6 +147,9 @@ export const FERRAMENTAS_POR_PAPEL = {
     'estado_da_atividade',
     'executar_fase',
     'executar_fases',
+    // Decisão do Jean depois da rodada 0 da REIN (28/10): o techlead decide o teste da fase (arquivo, caso, novo/estendido/já coberto)
+    // antes de o dev escrever — `executar_fase` recusa a fase sem o teste decidido (ferramentas-techlead.ts, `decidir_teste`).
+    'decidir_teste',
     'julgar_fase',
     'reabrir_fase',
     'acrescentar_fase',
@@ -287,27 +307,66 @@ export function chaveDeModelo(papel: Papel, momento?: Momento): ChaveDeModelo {
   return `arquiteta-${momento ?? 'plano'}` as ChaveDeModelo
 }
 
+/** O que a ponte sabe da atividade e que pesa na escolha do modelo: hoje só o modelo da QA que o plano escolheu (`plano.json.qa.modelo`). */
+export type ExtrasDoModelo = { modeloDaQa?: string | null }
+
+/** O modelo da perna e, quando uma variável foi ignorada por descer abaixo do piso, o aviso que a ponte emite (evento `aviso`). */
+export type EscolhaDeModelo = { modelo: string; aviso?: string }
+
 /**
- * O modelo de cada perna (PLANO-G29 §5, revisto pelo item 18 de 28/10). A ordem de quem manda:
+ * O modelo de cada perna (PLANO-G29 §5, revisto pelo item 18 de 28/10 e pelas decisões do Jean depois da rodada 0, 28/10). A ordem
+ * de quem manda:
  *  1. a variável da perna (`MIKOSHI_MODELO_PO`, `…_ARQUITETA_PLANO|TRIAGEM|FECHAMENTO`, `…_TECHLEAD`, `…_QA`), se não vazia;
- *  2. techlead e QA: `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` (a variável de antes, que continua valendo como reserva), depois Haiku;
- *  3. PO, plano e fechamento: o `modeloArg` da sessão (Opus, ou o capricho do Jean) e, sem ele, Opus — entender errado o pedido,
+ *  2. techlead: `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` (a reserva de antes), depois Sonnet — e NUNCA abaixo de Sonnet: Haiku em qualquer
+ *     das duas variáveis vale Sonnet, com `aviso` (decisão do Jean, 28/10: "o techlead é no mínimo Sonnet, sem exceção");
+ *  3. QA: a variável manda quando existe (é a régua do Jean na VPS); sem ela, o que o plano escolheu para ESTA atividade
+ *     (`extras.modeloDaQa`, de `plano.json.qa.modelo` — a Arquiteta decide na hora: Sonnet, ou Haiku quando as provas são simples);
+ *     sem os dois, a reserva `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` e, por fim, Sonnet;
+ *  4. PO, plano e fechamento: o `modeloArg` da sessão (Opus, ou o capricho do Jean) e, sem ele, Opus — entender errado o pedido,
  *     planejar mal e fechar mal são os erros caros do fluxo;
- *  4. triagem: Haiku, e o `modeloArg` NÃO vale — o vigia relança a triagem passando Opus (a tabela dele ainda é a de antes) e isso
+ *  5. triagem: Haiku, e o `modeloArg` NÃO vale — o vigia relança a triagem passando Opus (a tabela dele ainda é a de antes) e isso
  *     desfaria o padrão. A triagem decide sobre um pedido do techlead com o projeto já lido pelo plano (item 8), então é rotina.
  * O resultado vale por perna, não por papel: uma Arquiteta que retoma a sessão do plano (item 8) pode mudar de modelo entre os
  * momentos (o `resume` aceita `model`); o evento `agente` registra o da perna.
  */
+export function escolherModeloDoPapel(
+  papel: Papel,
+  momento: Momento | undefined,
+  modeloArg: string | null | undefined,
+  env: Record<string, string | undefined> = {},
+  extras: ExtrasDoModelo = {}
+): EscolhaDeModelo {
+  const chave = chaveDeModelo(papel, momento)
+  const variavel = VARIAVEL_DE_MODELO[chave]
+  const especifico = env[variavel]?.trim()
+  const reserva = env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO?.trim()
+  if (papel === 'techlead') {
+    // O piso: a variável que aponta Haiku é ignorada, e o aviso diz qual — mudar a régua na VPS não pode baixar o techlead calado.
+    const [origem, pedido] = especifico ? [variavel, especifico] : reserva ? ['MIKOSHI_ARQUITETA_MODELO_EXECUCAO', reserva] : [null, null]
+    if (pedido && ehHaiku(pedido)) {
+      return {
+        modelo: MODELO_PADRAO_TECHLEAD,
+        aviso: `o techlead é no mínimo Sonnet (decisão do Jean, 28/10, depois da rodada 0 da REIN): ${origem}=${pedido} foi ignorada e a perna roda em ${MODELO_PADRAO_TECHLEAD}.`
+      }
+    }
+    return { modelo: pedido ?? MODELO_PADRAO_TECHLEAD }
+  }
+  if (especifico) return { modelo: especifico }
+  if (papel === 'qa') {
+    const doPlano = typeof extras.modeloDaQa === 'string' ? extras.modeloDaQa.trim() : ''
+    return { modelo: doPlano || reserva || MODELO_PADRAO_QA }
+  }
+  if (chave === 'arquiteta-triagem') return { modelo: MODELO_PADRAO_HAIKU }
+  return { modelo: modeloArg || MODELO_PADRAO_ARQUITETA }
+}
+
+/** Só o modelo (a assinatura de sempre, que o vigia e os testes usam). O aviso é de quem conduz a perna: ver `escolherModeloDoPapel`. */
 export function modeloDoPapel(
   papel: Papel,
   momento: Momento | undefined,
   modeloArg: string | null | undefined,
-  env: Record<string, string | undefined> = {}
+  env: Record<string, string | undefined> = {},
+  extras: ExtrasDoModelo = {}
 ): string {
-  const chave = chaveDeModelo(papel, momento)
-  const especifico = env[VARIAVEL_DE_MODELO[chave]]?.trim()
-  if (especifico) return especifico
-  if (papel === 'techlead' || papel === 'qa') return env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO || MODELO_PADRAO_HAIKU
-  if (chave === 'arquiteta-triagem') return MODELO_PADRAO_HAIKU
-  return modeloArg || MODELO_PADRAO_ARQUITETA
+  return escolherModeloDoPapel(papel, momento, modeloArg, env, extras).modelo
 }

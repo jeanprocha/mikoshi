@@ -189,3 +189,40 @@ export const textoDoAvisoDeCriterios = (avisos: readonly string[]): string =>
   avisos.length
     ? `\n\n⚠ Critério na língua do desenvolvedor (não recusei): ${avisos.join('; ')}. O critério diz o que a pessoa faz e vê ("quando o usuário faz X, ele vê Y"); detalhe técnico (código de saída, o que foi gravado, arquivo, função) vai para o plano da Arquiteta como PROVA, não para o critério. Se mudar os critérios, o ok do Jean cai e o gate se repete — só reescreva se o Jean não puder reconhecer o critério na tela.`
     : ''
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PENDENCIAS-V2 H (rodada 0 da REIN, 28/10): a PO estourou o teto de 2.000 da SPEC três vezes reescrevendo a SPEC INTEIRA a cada
+// recusa. `registrar_atividade` passa a aceitar regravar UMA seção da SPEC por vez — `secao: "SPEC — Escopo"` — com teto por seção;
+// o SPEC.md acumula e a última versão da seção vale (o gate lê o disco). O que mora aqui é a régua: qual seção o nome da `secao`
+// nomeia, e a frase que a recusa de tamanho sugere.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** As seções da SPEC que podem ser regravadas uma a uma (o nome canônico e o que o nome da `secao` pode trazer). */
+export const SECOES_DA_SPEC = ['objetivo', 'escopo', 'decisoes', 'criterios', 'experiencia', 'perguntas'] as const
+export type SecaoDaSpec = (typeof SECOES_DA_SPEC)[number]
+
+const RE_SECAO_DA_SPEC: ReadonlyArray<[SecaoDaSpec, RegExp]> = [
+  ['objetivo', /\bobjetivo\b/],
+  ['escopo', /\bescopo\b|\bdentro\b|\bfora\b/],
+  ['decisoes', /\bdecis(?:ao|oes)\b|\bdecidi\s+sozinha\b/],
+  ['criterios', /\bcriterios?\b|\bcomo\s+saber\b/],
+  ['experiencia', /\bexperiencia\b/],
+  ['perguntas', /\bperguntas?\b/]
+]
+
+/**
+ * Qual seção da SPEC a `secao` de `registrar_atividade` nomeia ("SPEC — Escopo" → `escopo`; "SPEC — Como saber que ficou certo" →
+ * `criterios`), ou `null` quando é a SPEC inteira ("SPEC", "SPEC revisada") ou outra coisa. Só vale com "spec" no nome: é a mesma
+ * régua de `ehSecaoSpec` que manda o texto para o SPEC.md.
+ */
+export function secaoDaSpecNomeada(secao: string): SecaoDaSpec | null {
+  const s = normalizar(secao)
+  if (!/\bspec\b/.test(s)) return null
+  const depois = s.replace(/^.*?\bspec\b/, '')
+  if (!/[a-z]/.test(depois)) return null
+  for (const [nome, re] of RE_SECAO_DA_SPEC) if (re.test(depois)) return nome
+  return null
+}
+
+/** A sugestão que toda recusa de tamanho da SPEC traz (H): regravar só a seção que mudou, em vez da SPEC inteira. */
+export const SUGESTAO_DE_REGRAVAR_UMA_SECAO = `Ou regrave SÓ a seção que mudou: secao "SPEC — <seção>" (${SECOES_DA_SPEC.join(' | ')}) com o texto dessa seção apenas — o teto vale por seção, o SPEC.md acumula e a última versão de cada seção é a que vale; não reenvie o resto.`

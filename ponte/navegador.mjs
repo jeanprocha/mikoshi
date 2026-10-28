@@ -39,12 +39,14 @@ import {
   entreAspasComEspacosMarcados,
   mascararUrl,
   montarResumo,
+  montarTextoPorCamadas,
   mostrarValorDeCampo,
   resumirConsole,
   resumirRede,
   substituirPlaceholders,
   textoConfere,
-  MAX_TEXTO_LIDO
+  MAX_TEXTO_LIDO,
+  SELETORES_DE_CAMADA_SOBREPOSTA
 } from './navegador.bundle.mjs'
 
 const ACESSOS = process.env.AMBIENTE_ACESSOS_DIR || join(homedir(), 'acessos')
@@ -192,7 +194,8 @@ async function tirarFoto(ctx, nome) {
  * é o VALOR de um INPUT/TEXTAREA (sem normalizar em lugar nenhum): `ler` o mostra exato e `conferir exato` o compara inteiro.
  */
 async function lerDe(pagina, alvo) {
-  const loc = alvo ? visiveis(pagina, alvo).first() : pagina.locator('body')
+  if (!alvo) return lerATelaPorCamadas(pagina)
+  const loc = visiveis(pagina, alvo).first()
   await loc.waitFor({ state: 'attached', timeout: 5000 })
   return loc.evaluate((el) => {
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
@@ -200,6 +203,57 @@ async function lerDe(pagina, alvo) {
     }
     return { texto: el.innerText, ehCampo: false }
   })
+}
+
+/**
+ * D3 (PENDENCIAS-V2, rodada 0 da REIN, 28/10): `ler a tela` devolvia `document.body.innerText` cortado em 3.000 caracteres, e a
+ * página da OS começa pelo menu e pela lista de 40 OS — a doca com a linha nova ficava fora, e a QA concluiu que "a doca não
+ * aparece". Agora o texto vem por camadas, nesta ordem: o que está SOBREPOSTO (diálogos, docas, painéis: os seletores de
+ * `SELETORES_DE_CAMADA_SOBREPOSTA` mais o maior elemento `position: fixed|absolute` com z-index alto), depois o `main`, depois o
+ * resto do body. A coleta é um `evaluate` só (tudo `innerText`, que já respeita `text-transform` e o que está oculto); quem
+ * ordena e tira o repetido é `montarTextoPorCamadas`, do bundle (pura, testada sem navegador).
+ */
+async function lerATelaPorCamadas(pagina) {
+  const body = pagina.locator('body')
+  await body.waitFor({ state: 'attached', timeout: 5000 })
+  const partes = await body.evaluate((el, seletores) => {
+    const visivel = (n) => {
+      if (!(n instanceof HTMLElement)) return false
+      const r = n.getBoundingClientRect()
+      const cs = getComputedStyle(n)
+      return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'
+    }
+    const nos = []
+    for (const s of seletores) for (const n of el.querySelectorAll(s)) if (visivel(n) && !nos.includes(n)) nos.push(n)
+    // O maior elemento fixo/absoluto com z-index alto (uma doca sem classe conhecida): só um, o de maior área.
+    let maior = null
+    let area = 0
+    for (const n of el.querySelectorAll('body *')) {
+      if (!visivel(n)) continue
+      const cs = getComputedStyle(n)
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') continue
+      const z = Number.parseInt(cs.zIndex, 10)
+      if (!Number.isFinite(z) || z < 10) continue
+      const r = n.getBoundingClientRect()
+      const a = r.width * r.height
+      // Área até 90% da janela: o que cobre tudo é o fundo do modal, não o painel.
+      if (a > area && a < window.innerWidth * window.innerHeight * 0.9 && (n.innerText ?? '').trim()) {
+        maior = n
+        area = a
+      }
+    }
+    if (maior && !nos.includes(maior)) nos.push(maior)
+    const semAninhados = nos.filter((n) => !nos.some((o) => o !== n && o.contains(n)))
+    semAninhados.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    const principal = el.querySelector('main')
+    return {
+      camada: semAninhados.map((n) => n.innerText ?? ''),
+      principal: principal && visivel(principal) ? principal.innerText ?? '' : '',
+      resto: el.innerText ?? ''
+    }
+  }, [...SELETORES_DE_CAMADA_SOBREPOSTA])
+  const montado = montarTextoPorCamadas(partes)
+  return { texto: montado.texto, ehCampo: false, camada: montado.camadaCaracteres }
 }
 const textoDe = async (pagina, alvo) => (await lerDe(pagina, alvo)).texto
 
@@ -242,18 +296,42 @@ async function executarPasso(ctx, p) {
     }
     case 'esperar': {
       if (p.alvo) {
-        await visiveis(pagina, p.alvo).first().waitFor({ state: 'attached', timeout: Math.min(p.ms ?? 10_000, ctx.restante()) })
-        return {}
+        const prazo = Math.min(p.ms ?? 10_000, ctx.restante())
+        const fim = Date.now() + prazo
+        const alvo = interpretarAlvo(p.alvo)
+        let ultimoErro = null
+        // D3 (rodada 0: `esperar "Pendência no Ctrl-e"` falhou com a linha na foto): o localizador de texto do Playwright casa pelo
+        // DOM, e o que a pessoa vê é o `innerText` (caixa alta por CSS, texto repartido em vários nós). Então, em alvo de TEXTO, a
+        // espera alterna o localizador com a leitura por camadas (doca primeiro) — achado em qualquer um dos dois, passou.
+        do {
+          try {
+            await visiveis(ctx.atual(), p.alvo).first().waitFor({ state: 'attached', timeout: Math.max(250, Math.min(1000, fim - Date.now())) })
+            return {}
+          } catch (e) {
+            ultimoErro = e
+          }
+          if (alvo.ok && alvo.tipo === 'texto') {
+            try {
+              const { texto } = await lerATelaPorCamadas(ctx.atual())
+              if (textoConfere(texto, alvo.valor, { exato: alvo.exato })) return { detalhe: 'achado no texto visível da tela (leitura por camadas)' }
+            } catch {
+              // a página pode estar navegando: tenta de novo até o prazo
+            }
+          }
+        } while (Date.now() < fim)
+        throw ultimoErro ?? new Error(`não achei "${p.alvo}" visível a tempo`)
       }
       await dormir(Math.min(p.ms ?? 0, ctx.restante()))
       return {}
     }
     case 'ler': {
-      const { texto: bruto, ehCampo } = await lerDe(pagina, p.alvo)
+      const { texto: bruto, ehCampo, camada } = await lerDe(pagina, p.alvo)
       // Campo: o valor EXATO (dois espaços ficam visíveis); o resto da tela continua normalizado.
       if (ehCampo) return { lido: mostrarValorDeCampo(String(bruto), ctx.segredos) }
-      const lido =mascararTexto(String(bruto).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
-      return { lido: lido || '(vazio)' }
+      // Espaço colapsado como antes; a quebra entre as camadas ([camada sobreposta] / [principal] / [resto da tela]) fica.
+      const lido = mascararTexto(String(bruto).replace(/[ \t\r]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
+      // D3: `camada` só existe na leitura da tela inteira — o resumo diz "camada sobreposta: N caracteres".
+      return { lido: lido || '(vazio)', ...(camada !== undefined ? { camada } : {}) }
     }
     case 'foto': {
       const arquivo = await tirarFoto(ctx, p.nome ?? `passo-${ctx.proximaFoto++}`)
@@ -380,7 +458,8 @@ export async function executarTela(entrada, { playwright } = {}) {
     const chaves = chavesDeSegredo(entrada.entrarComo, loginDeclarado)
     const arquivo = join(ACESSOS, entrada.apelido, 'segredos.env')
     const env = existsSync(arquivo) ? lerSegredosEnv(readFileSync(arquivo, 'utf8')) : null
-    const exigidas = [chaves.usuario, chaves.senha, ...(loginDeclarado.url ? [] : [chaves.url])]
+    // D1: o login `preview` (entrada de demonstração) não tem usuário nem senha — nenhuma chave é exigida.
+    const exigidas = loginDeclarado.semSegredos ? [] : [chaves.usuario, chaves.senha, ...(loginDeclarado.url ? [] : [chaves.url])]
     const faltam = env ? exigidas.filter((k) => !env[k]) : exigidas
     if (faltam.length) {
       ctx.bloqueio = 'segredos'
@@ -390,8 +469,10 @@ export async function executarTela(entrada, { playwright } = {}) {
       })
       return fechar()
     }
-    valores = { usuario: env[chaves.usuario], senha: env[chaves.senha], url: loginDeclarado.url ?? env[chaves.url] }
-    ctx.segredos = [valores.usuario, valores.senha]
+    valores = loginDeclarado.semSegredos
+      ? { url: loginDeclarado.url }
+      : { usuario: env[chaves.usuario], senha: env[chaves.senha], url: loginDeclarado.url ?? env[chaves.url] }
+    ctx.segredos = loginDeclarado.semSegredos ? [] : [valores.usuario, valores.senha]
     const h = hostPermitido(valores.url, entrada.hosts)
     if (!h.ok) {
       ctx.bloqueio = 'login'

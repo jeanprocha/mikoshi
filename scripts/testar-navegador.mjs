@@ -143,6 +143,47 @@ if (!NA_VPS) {
   const resFalha = N.montarResumo({ ...base, ok: false, bloqueio: 'captcha', passos: [{ fase: 'login', n: 2, acao: 'clicar', descricao: 'clicar em "Entrar"', estado: 'falhou', detalhe: 'CAPTCHA', ms: 1 }, { fase: 'prova', n: 1, acao: 'ler', descricao: 'ler a tela', estado: 'nao-executado', ms: 0 }] })
   ok('resumo: falhou — diz onde, o bloqueio e o que não rodou', resFalha.includes('FALHOU no login 2 (clicar)') && resFalha.includes('bloqueio: captcha') && resFalha.includes('não executado'), resFalha)
 
+  // --- PENDENCIAS-V2 D3 (rodada 0 da REIN, 28/10): `ler a tela` devolvia o body cortado em 3.000 e a doca ficava fora; `esperar "Pendência no Ctrl-e"` falhou com a linha na foto.
+  {
+    ok('D3: o teto do texto lido subiu para 6.000', N.MAX_TEXTO_LIDO === 6000, String(N.MAX_TEXTO_LIDO))
+    ok('D3: os seletores da camada sobreposta incluem diálogo, doca e aside (o filho e o teste usam a mesma lista)', N.SELETORES_DE_CAMADA_SOBREPOSTA.includes('[role="dialog"]') && N.SELETORES_DE_CAMADA_SOBREPOSTA.includes('.dock') && N.SELETORES_DE_CAMADA_SOBREPOSTA.includes('aside'))
+    const menu = 'Início OS Clientes ' + Array.from({ length: 40 }, (_, i) => `OS ${1000 + i} Cliente ${i}`).join(' ')
+    const doca = 'OS 1016  Pendência no Ctrl-e\nDoca'
+    const m = N.montarTextoPorCamadas({ camada: [doca], principal: menu, resto: `${menu} ${doca} Rodapé v1.2` })
+    ok('D3: montarTextoPorCamadas põe a camada sobreposta PRIMEIRO, depois o principal, depois o resto — e o resto não repete o que já entrou', m.texto.startsWith('[camada sobreposta] OS 1016 Pendência no Ctrl-e Doca\n[principal] Início OS Clientes') && m.texto.endsWith('\n[resto da tela] Rodapé v1.2') && m.texto.split('Pendência no Ctrl-e').length === 2, m.texto.slice(0, 200) + ' … ' + m.texto.slice(-80))
+    ok('D3: ...a doca cabe no teto mesmo com a lista de 40 OS na frente (o corte de 6.000 nunca a alcança), e o resumo sabe quanto veio da camada', m.texto.indexOf('Pendência no Ctrl-e') < 100 && m.camadaCaracteres === 'OS 1016 Pendência no Ctrl-e Doca'.length, String(m.camadaCaracteres))
+    const aninhado = N.montarTextoPorCamadas({ camada: ['Doca A B C', 'B'], principal: '', resto: 'Doca A B C fim' })
+    ok('D3: nó sobreposto dentro de outro (diálogo na doca) não duplica: fica o maior; sem main não há "[principal]"', aninhado.texto === '[camada sobreposta] Doca A B C\n[resto da tela] fim' && aninhado.camadaCaracteres === 10, aninhado.texto)
+    const semCamada = N.montarTextoPorCamadas({ camada: [], principal: '', resto: 'só o body' })
+    ok('D3: sem camada nem main o texto é o body como sempre (sem rótulo), e camada = 0', semCamada.texto === 'só o body' && semCamada.camadaCaracteres === 0, semCamada.texto)
+    ok('D3: normalizarParaConferir tira acento e caixa — "PENDÊNCIA NO CTRL-E" (text-transform) confere com "Pendencia no Ctrl-e"', N.normalizarParaConferir('PENDÊNCIA  NO CTRL-E') === 'pendencia no ctrl-e' && N.textoConfere('… PENDÊNCIA NO CTRL-E …', 'Pendencia no Ctrl-e') && !N.textoConfere('PENDÊNCIA NO CTRL-E', 'Pendência no Ctrl-e', { exato: true }))
+    const resCamada = N.montarResumo({ ...base, ok: true, passos: [{ fase: 'prova', n: 1, acao: 'ler', descricao: 'ler a tela', estado: 'ok', lido: '[camada sobreposta] Pendência no Ctrl-e', camada: 19, ms: 5 }] })
+    ok('D3: o resumo.md diz "camada sobreposta: N caracteres" no ler da tela inteira', resCamada.includes('texto lido: [camada sobreposta] Pendência no Ctrl-e') && resCamada.includes('camada sobreposta: 19 caracteres'), resCamada)
+  }
+
+  // --- PENDENCIAS-V2 D1 (rodada 0 da REIN): o login `preview` da atividade — a entrada de demonstração, sem usuário nem senha.
+  {
+    const pasta = mkdtempSync(join(tmpdir(), 'mikoshi-preview-ativo-'))
+    const entrada = 'http://127.0.0.1:47840/preview/pendencia-na-os/entrar?cliente=demo&codigo=demo:marcela'
+    ok('D1: sem preview-ativo.json, lerPreviewAtivo é null e a decisão de login é a de sempre', N.lerPreviewAtivo(pasta) === null && N.decidirLoginDaChamada({ entrarComo: 'suporte', url: 'https://c5.rein.net.br/x', preview: null, config: null }).entrarComo === 'suporte')
+    writeFileSync(join(pasta, N.ARQUIVO_PREVIEW_ATIVO), JSON.stringify({ url: 'http://127.0.0.1:47840/preview/pendencia-na-os/', entrada, login: 'preview', subidoEm: '2026-10-28T12:00:00.000Z', repositorio: 'Web' }), 'utf8')
+    const p = N.lerPreviewAtivo(pasta)
+    ok('D1: lerPreviewAtivo lê url, entrada (a URL de demonstração completa), login "preview", subidoEm e repositorio', p?.url === 'http://127.0.0.1:47840/preview/pendencia-na-os/' && p.entrada === entrada && p.login === 'preview' && p.repositorio === 'Web', JSON.stringify(p))
+    ok('D1: hostDoPreviewAtivo é host:porta/prefixo (nunca a porta inteira da plataforma); ehUrlDoPreview casa só dentro do prefixo', N.hostDoPreviewAtivo(p) === '127.0.0.1:47840/preview/pendencia-na-os/' && N.ehUrlDoPreview(`${p.url}os?id=17`, p) && !N.ehUrlDoPreview('http://127.0.0.1:47840/outra/', p) && !N.ehUrlDoPreview('http://127.0.0.1:8080/preview/pendencia-na-os/', p))
+    const login = N.loginDoPreview(p)
+    ok('D1: loginDoPreview = "abrir <entrada>; esperar \'Início\'", sem segredos, com o host do preview', login.url === entrada && login.semSegredos === true && login.passos.length === 1 && login.passos[0].acao === 'esperar' && login.passos[0].alvo === 'Início' && login.entrouQuando.texto === 'Início' && login.hosts.join() === '127.0.0.1:47840/preview/pendencia-na-os/', JSON.stringify(login))
+    const ficha = { hosts: ['c5.rein.net.br'], logins: { suporte: { url: 'https://c5.rein.net.br/entrar', passos: [{ acao: 'clicar', alvo: 'Entrar' }], entrouQuando: { texto: 'Sair' } } } }
+    const com = N.fichaComPreview(ficha, p)
+    ok('D1: fichaComPreview soma o login preview à ficha do projeto sem mexer nos outros; sem preview devolve a ficha como está', Object.keys(com.logins).join() === 'suporte,preview' && com.hosts.join() === 'c5.rein.net.br' && N.fichaComPreview(ficha, null) === ficha && Object.keys(N.fichaComPreview(null, p).logins).join() === 'preview')
+    const hospedado = N.decidirLoginDaChamada({ entrarComo: 'suporte', url: `${p.url}os?id=17`, preview: p, config: ficha })
+    ok('D1: entrar_como "suporte" (ficha hospedada) numa URL do preview é RECUSADO: "no preview, entre pelo login preview"', !hospedado.ok && hospedado.motivo.startsWith('no preview, entre pelo login preview') && hospedado.motivo.includes(entrada), JSON.stringify(hospedado))
+    ok('D1: sem entrar_como numa URL do preview o padrão é "preview"; com entrar_como "preview" idem; fora do preview nada muda (suporte vale, e sem login fica sem)', N.decidirLoginDaChamada({ url: `${p.url}os`, preview: p, config: ficha }).entrarComo === 'preview' && N.decidirLoginDaChamada({ entrarComo: 'preview', url: `${p.url}os`, preview: p, config: ficha }).entrarComo === 'preview' && N.decidirLoginDaChamada({ entrarComo: 'suporte', url: 'https://c5.rein.net.br/os', preview: p, config: ficha }).entrarComo === 'suporte' && N.decidirLoginDaChamada({ url: 'https://c5.rein.net.br/os', preview: p, config: ficha }).entrarComo === undefined)
+    ok('D1: hostsDaChamada com o login preview NÃO abre a porta 47840 inteira: só host:porta/prefixo', N.hostsDaChamada(ficha, login, []).join() === 'c5.rein.net.br,127.0.0.1:47840/preview/pendencia-na-os/', N.hostsDaChamada(ficha, login, []).join())
+    const r = await N.executarNaTela({ navegadorMjs: '/nao/existe.mjs', pastaDaAtividade: pasta, apelido: 'x', config: com, entrarComo: 'preview', passos: [{ acao: 'abrir', url: 'http://127.0.0.1:47840/outra-pasta/' }] })
+    ok('D1: com o login preview, abrir fora do prefixo do preview é recusado antes de abrir (a porta da plataforma não é do preview)', r.recusada && r.texto.includes('não está entre os declarados'), r.texto)
+    rmSync(pasta, { recursive: true, force: true })
+  }
+
   // --- CAPTCHA: o que a página TEM (25/10, primeira prova da REIN: o reCAPTCHA invisível do login do Ctrl-e saía como "login")
   {
     const c = (srcs, globais = []) => N.classificarCaptcha({ srcs, globais })

@@ -18,15 +18,20 @@ import { isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import { LIMITE_DE_RODADAS_DA_QA } from '../atividades'
 import {
+  decidirLoginDaChamada,
   executarNaTela,
+  fichaComPreview,
   hostDe,
   hostPermitido,
   lerConfigNavegador,
+  lerPreviewAtivo,
   lerSegredosEnv,
+  LOGIN_DO_PREVIEW,
   mascararObjeto,
   mascararTexto,
   mascararUrl,
   type ConfigNavegador,
+  type PreviewAtivo,
   type RespostaDaTela
 } from '../navegador'
 import { pastaIA } from '../pastaIA'
@@ -34,6 +39,8 @@ import {
   acrescentarAchado,
   escreverQa,
   lerSpec,
+  listarAchados,
+  marcarDestinoDoAchado,
   NIVEIS_DE_ACHADO,
   RESULTADOS_DO_CRITERIO
 } from './estado'
@@ -162,7 +169,9 @@ export function tipoDaProva(pastaDaAtividade: string, prova: string): 'tela' | '
 export function linhasDosCriteriosParaAQa(
   spec: { criterios: ReadonlyArray<{ id: string; texto: string; provaPor: string }> } | null,
   fases: ReadonlyArray<{ numero: number; atende?: readonly string[] | string; comoProvar?: string }>,
-  logins: readonly string[] = []
+  logins: readonly string[] = [],
+  /** D1/D2 (rodada 0): o preview de pé da atividade — cada critério de tela repete a entrada de demonstração e o login `preview`. */
+  preview: PreviewAtivo | null = null
 ): string {
   if (!spec?.criterios.length) return ''
   const linhas = spec.criterios.map((c) => {
@@ -173,10 +182,36 @@ export function linhasDosCriteriosParaAQa(
     const texto = comoProvar.join(' · ')
     const rota = /(^|[\s"'`(:])(\/[\w.~-][\w./~:?=&%-]*)|(https?:\/\/\S+)/i.exec(texto)
     const login = logins.find((l) => new RegExp(`(^|[^\\w-])${l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`, 'i').test(texto))
-    const pistas = [rota ? `rota: ${(rota[2] ?? rota[3] ?? '').replace(/[.,;:)]+$/, '')}` : '', login ? `login: ${login}` : logins.length === 1 ? `login: ${logins[0]}` : ''].filter(Boolean).join(' · ')
+    // D1: com preview de pé, a prova de TELA é nele — o login é `preview` (a entrada de demonstração), nunca o da ficha hospedada.
+    const noPreview = preview && c.provaPor === 'tela'
+    const pistas = [
+      rota ? `rota: ${(rota[2] ?? rota[3] ?? '').replace(/[.,;:)]+$/, '')}` : '',
+      noPreview ? `no preview: abra ${preview.entrada} (login: ${LOGIN_DO_PREVIEW}; o login da ficha${login ? ` "${login}"` : ''} é do sistema hospedado e NÃO entra no preview)` : login ? `login: ${login}` : logins.length === 1 ? `login: ${logins[0]}` : ''
+    ].filter(Boolean).join(' · ')
     return `- ${c.id} (${c.provaPor}): ${c.texto} — ${comoProvar.length ? `como provar: ${texto}${pistas ? ` (${pistas})` : ''}` : 'sem comoProvar no plano: diga isso no relato e não invente a rota'}`
   })
   return `Critérios a provar (provaPor do spec.json; a prova de cada um precisa ser do tipo dito — tela com testar_na_tela/ver_tela, api com chamar_api):\n${linhas.join('\n')}`
+}
+
+/**
+ * D5 (rodada 0 da REIN): a nota `[bloqueia]` falsa da rodada 1 ("a doca não renderiza") sobreviveu ao veredito aprovado da rodada 2 e
+ * travou o techlead e a conclusão. Com o veredito APROVADO, as notas `[bloqueia]`/`[corrige]` da QA de rodadas anteriores que a nova
+ * rodada NÃO repetiu ganham destino `superada:rodada-N` — saem da fila aberta (o techlead e o `concluir_atividade` leem só o que não tem
+ * destino). "Repetiu" é por texto normalizado (mesmo `oQue`, sem caixa nem espaço repetido). Devolve os ids fechados.
+ */
+export function fecharNotasSuperadasDaQa(pastaDaAtividade: string, rodada: number, notasDaRodada: ReadonlyArray<{ oQue: string }>, desdeIso: string): string[] {
+  const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase()
+  const repetidas = new Set(notasDaRodada.map((n) => norm(n.oQue)))
+  const fechados: string[] = []
+  for (const achado of listarAchados(pastaDaAtividade, { soAbertos: true, origem: 'qa' })) {
+    if (achado.nivel !== 'bloqueia' && achado.nivel !== 'corrige') continue
+    // Só as de rodadas ANTERIORES: as desta rodada entraram depois de `desdeIso`.
+    if (Date.parse(achado.em) >= Date.parse(desdeIso)) continue
+    if (repetidas.has(norm(achado.oQue))) continue
+    const r = marcarDestinoDoAchado(pastaDaAtividade, achado.id, `superada:rodada-${rodada}`)
+    if (r.ok) fechados.push(achado.id)
+  }
+  return fechados
 }
 
 export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredito): Resposta {
@@ -277,10 +312,13 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     )
     .filter((x) => x.ok)
     .map((x) => (x.ok ? x.valor.id : ''))
+  // D5: o aprovado fecha as notas [bloqueia]/[corrige] das rodadas anteriores que esta rodada não repetiu (`superada:rodada-N`).
+  const superadas = args.veredito === 'aprovado' ? fecharNotasSuperadasDaQa(a.pasta, rodada, notas, em) : []
 
   ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada })
   return sucesso(
     `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios provados). ${ids.length ? `Notas na fila de achados: ${ids.join(', ')}. ` : ''}` +
+      (superadas.length ? `Notas [bloqueia]/[corrige] de rodadas anteriores que esta rodada aprovada não repetiu foram fechadas como superadas (destino superada:rodada-${rodada}): ${superadas.join(', ')} — o techlead e o concluir_atividade não as veem mais. ` : '') +
       (codigoProvado.length ? `(${codigoProvado.join(', ')} é critério de código — "nao-testavel-aqui" era o esperado; o "passou" pela interface foi aceito e o review final confere o código.) ` : '') +
       (args.veredito === 'aprovado'
         ? 'A bola passou para o fechamento — a sessão agora é de outro papel; não rode mais nada.'
@@ -323,7 +361,73 @@ export const ESQUEMA_CHAMAR_API = {
     .optional()
     .describe(
       'A conferência: se não bater, a resposta diz o que veio e a ferramenta falha (como um `conferir` de testar_na_tela).'
+    ),
+  guardar_como: z
+    .string()
+    .optional()
+    .describe(
+      'PORTA-TOKENS (D4): um NOME (letras, números, - e _) para guardar o token que esta resposta trouxer — `token`/`access_token`/`jwt` no corpo JSON, o cabeçalho `Authorization` ou o `Set-Cookie`. O valor fica só na memória do servidor, NUNCA aparece na resposta nem nos arquivos; use-o nas chamadas seguintes com `usar`.'
+    ),
+  usar: z
+    .string()
+    .optional()
+    .describe(
+      'PORTA-TOKENS (D4): o nome de um token guardado antes com `guardar_como`. A ferramenta manda `Authorization: Bearer <valor>` (ou o cookie, se foi um Set-Cookie) sem você ver o valor. Nome que não existe devolve a lista dos guardados.'
     )
+}
+
+/**
+ * D4 (rodada 0 da REIN): `chamar_api` mascara o token do handoff na resposta e a QA não encadeou a chamada autenticada (401). O
+ * porta-tokens guarda, POR ATIVIDADE e só na memória do servidor, o que a QA pediu para guardar (`guardar_como`); `usar` o manda
+ * no cabeçalho. Em disco vai só `provas/qa/tokens.json` com os NOMES (nunca o valor): a prova de que a QA encadeou.
+ */
+type TokenGuardado = { tipo: 'bearer' | 'cookie'; valor: string; origem: string; guardadoEm: string }
+const PORTA_TOKENS = new Map<string, Map<string, TokenGuardado>>()
+const RE_NOME_DE_TOKEN = /^[a-z0-9][\w-]{0,40}$/i
+/** Os nomes dos tokens guardados nesta atividade (para a resposta e para o teste). */
+export function tokensGuardados(pastaDaAtividade: string): string[] {
+  return [...(PORTA_TOKENS.get(pastaDaAtividade)?.keys() ?? [])]
+}
+/** Só o teste: esvazia o porta-tokens de uma atividade. */
+export function esquecerTokens(pastaDaAtividade: string): void {
+  PORTA_TOKENS.delete(pastaDaAtividade)
+}
+
+/** Acha o token numa resposta: `token`/`access_token`/`accessToken`/`jwt`/`id_token` no JSON (em qualquer nível), depois `Authorization`, depois `Set-Cookie`. */
+export function extrairTokenDaResposta(corpo: string, cabecalhos: Readonly<Record<string, string>>): Omit<TokenGuardado, 'guardadoEm'> | null {
+  const procurar = (v: unknown, profundidade = 0): string | null => {
+    if (profundidade > 6 || !v || typeof v !== 'object') return null
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (/^(token|access_token|accessToken|jwt|id_token)$/i.test(k) && typeof x === 'string' && x.length >= 8) return x
+    }
+    for (const x of Object.values(v as Record<string, unknown>)) {
+      const achado = procurar(x, profundidade + 1)
+      if (achado) return achado
+    }
+    return null
+  }
+  try {
+    const doCorpo = procurar(JSON.parse(corpo))
+    if (doCorpo) return { tipo: 'bearer', valor: doCorpo.replace(/^Bearer\s+/i, ''), origem: 'o corpo JSON' }
+  } catch {
+    // corpo que não é JSON: sem token no corpo
+  }
+  const autorizacao = Object.entries(cabecalhos).find(([k]) => k.toLowerCase() === 'authorization')?.[1]
+  if (autorizacao?.trim()) return { tipo: 'bearer', valor: autorizacao.replace(/^Bearer\s+/i, '').trim(), origem: 'o cabeçalho Authorization' }
+  const cookie = Object.entries(cabecalhos).find(([k]) => k.toLowerCase() === 'set-cookie')?.[1]
+  if (cookie?.trim()) {
+    // Só o par nome=valor (o primeiro cookie): os atributos (Path, HttpOnly…) não vão de volta.
+    const par = cookie.split(/,(?=\s*[\w-]+=)/)[0].split(';')[0].trim()
+    if (par.includes('=')) return { tipo: 'cookie', valor: par, origem: 'o Set-Cookie' }
+  }
+  return null
+}
+
+function gravarNomesDosTokens(pastaDaAtividade: string): void {
+  const nomes = [...(PORTA_TOKENS.get(pastaDaAtividade)?.entries() ?? [])].map(([nome, t]) => ({ nome, tipo: t.tipo, origem: t.origem, guardadoEm: t.guardadoEm }))
+  const pasta = join(pastaDaAtividade, 'provas', 'qa')
+  mkdirSync(pasta, { recursive: true })
+  writeFileSync(join(pasta, 'tokens.json'), JSON.stringify({ aviso: 'só os nomes: o valor fica na memória do servidor e nunca é gravado', tokens: nomes }, null, 2) + '\n', 'utf8')
 }
 
 /** Os valores do `segredos.env` do projeto (`~/acessos/<apelido>/segredos.env`): o que NUNCA pode sair em texto nenhum. */
@@ -463,6 +567,8 @@ export async function chamarApi(
     cabecalhos?: Record<string, string>
     corpo?: string | Record<string, unknown>
     esperar?: { status?: number; contem?: string }
+    guardar_como?: string
+    usar?: string
   },
   deps: DependenciasDaApi = {}
 ): Promise<Resposta> {
@@ -471,6 +577,15 @@ export async function chamarApi(
     return recusa(
       'sem atividade ativa — a prova de API é gravada na pasta da atividade (provas/qa/<n>).'
     )
+  // D4: os nomes do porta-tokens são conferidos ANTES de qualquer conexão.
+  const nomeParaGuardar = args.guardar_como?.trim() || undefined
+  if (nomeParaGuardar && !RE_NOME_DE_TOKEN.test(nomeParaGuardar)) return recusa(`guardar_como "${nomeParaGuardar}": o nome só aceita letras, números, "-" e "_" (até 41). Nada foi enviado.`)
+  const nomeParaUsar = args.usar?.trim() || undefined
+  const tokenParaUsar = nomeParaUsar ? PORTA_TOKENS.get(a.pasta)?.get(nomeParaUsar) : undefined
+  if (nomeParaUsar && !tokenParaUsar) {
+    const nomes = tokensGuardados(a.pasta)
+    return recusa(`usar "${nomeParaUsar}": não há token guardado com esse nome nesta atividade (${nomes.length ? `guardados: ${nomes.join(', ')}` : 'nenhum guardado — a chamada que devolve o token leva guardar_como'}). Nada foi enviado.`)
+  }
   // G.29 melhorias por agente, bloco 4 (item 16): a PO usa esta ferramenta para saber como o produto se comporta HOJE, antes de escrever o que
   // muda — só leitura. POST/PUT/PATCH/DELETE (e qualquer corpo) escrevem no sistema: fora da perna dela, antes de qualquer conexão.
   if (ctx.papelAtual().papel === 'po' && args.metodo !== 'GET' && args.metodo !== 'HEAD') {
@@ -478,7 +593,8 @@ export async function chamarApi(
       `Recusado, nada foi enviado: a PO só consulta — ${args.metodo} escreve no sistema. Para ela chamar_api é GET ou HEAD (ver como o produto responde hoje); o que precisa ser provado com escrita é da QA, depois do plano.`
     )
   }
-  const segredos = segredosDoProjeto(ctx.home, ctx.apelido)
+  // D4: o valor do token em uso entra na lista de segredos desta chamada — nada que o contenha sai em texto.
+  const segredos = [...segredosDoProjeto(ctx.home, ctx.apelido), ...(tokenParaUsar ? [tokenParaUsar.valor] : [])]
 
   // O host primeiro, antes de montar qualquer coisa: fora da lista não há conexão, e a recusa diz o que vale.
   const hosts = hostsDeProvaDoProjeto(ctx.pastaDoProjeto, deps.hostsExtras)
@@ -491,6 +607,12 @@ export async function chamarApi(
   if (!permitido.ok) return recusa(`Recusado, nada foi enviado: ${permitido.motivo}`)
 
   const cabecalhos: Record<string, string> = { ...(args.cabecalhos ?? {}) }
+  // D4: o token guardado vai no cabeçalho certo; o que a QA escreveu com o mesmo nome perde (ela não tem o valor de verdade).
+  if (tokenParaUsar) {
+    const chave = tokenParaUsar.tipo === 'cookie' ? 'Cookie' : 'Authorization'
+    for (const k of Object.keys(cabecalhos)) if (k.toLowerCase() === chave.toLowerCase()) delete cabecalhos[k]
+    cabecalhos[chave] = tokenParaUsar.tipo === 'cookie' ? tokenParaUsar.valor : `Bearer ${tokenParaUsar.valor}`
+  }
   let corpo: string | undefined
   if (args.corpo !== undefined) {
     if (typeof args.corpo === 'string') corpo = args.corpo
@@ -572,6 +694,25 @@ export async function chamarApi(
   const ms = Date.now() - inicio
   const todosOsCabecalhos: Record<string, string> = {}
   resposta.headers.forEach((v, k) => (todosOsCabecalhos[k] = v))
+  // D4: o token é extraído do que veio CRU e guardado antes de mascarar; o valor entra nos segredos desta resposta.
+  let notaDoToken = ''
+  if (nomeParaGuardar) {
+    const achado = extrairTokenDaResposta(texto, todosOsCabecalhos)
+    if (achado) {
+      const daAtividade = PORTA_TOKENS.get(a.pasta) ?? new Map<string, TokenGuardado>()
+      daAtividade.set(nomeParaGuardar, { ...achado, guardadoEm: new Date().toISOString() })
+      PORTA_TOKENS.set(a.pasta, daAtividade)
+      segredos.push(achado.valor)
+      try {
+        gravarNomesDosTokens(a.pasta)
+      } catch {
+        // a lista de nomes é rastro, não condição
+      }
+      notaDoToken = `\nToken guardado como "${nomeParaGuardar}" (${achado.tipo === 'cookie' ? 'cookie' : 'bearer'}, de ${achado.origem}; o valor nunca aparece) — nas chamadas seguintes, usar: "${nomeParaGuardar}".`
+    } else {
+      notaDoToken = `\nNada para guardar como "${nomeParaGuardar}": a resposta não trouxe token/access_token/jwt no corpo JSON, nem Authorization, nem Set-Cookie.`
+    }
+  }
   // set-cookie é lista, e o forEach a junta em uma linha: a chave sensível já mascara o valor inteiro.
   const cabecalhosMascarados = mascararObjeto(todosOsCabecalhos, segredos) as Record<string, string>
   const corpoMascarado = mascararCorpo(texto, segredos)
@@ -620,8 +761,8 @@ export async function chamarApi(
       ? `${corpoMascarado.slice(0, TETOS_DOS_AGENTES.corpoDaApi)}\n…(cortado: o corpo inteiro, mascarado, está em ${prova.relativa}/resposta.json)`
       : corpoMascarado
   const texto2 =
-    `${cabeca}\nCabeçalhos relevantes:\n${relevantes.length ? relevantes.map(([k, v]) => `  ${k}: ${v}`).join('\n') : '  (nenhum dos acompanhados)'}\n` +
-    `Corpo (mascarado):\n\`\`\`\n${corpoCortado || '(vazio)'}\n\`\`\`\nGravado em: ${prova.relativa}/ (requisicao.json e resposta.json) — cite essa pasta em "prova" do critério.`
+    `${cabeca}${tokenParaUsar ? ` (autenticada com o token "${nomeParaUsar}")` : ''}\nCabeçalhos relevantes:\n${relevantes.length ? relevantes.map(([k, v]) => `  ${k}: ${v}`).join('\n') : '  (nenhum dos acompanhados)'}\n` +
+    `Corpo (mascarado):\n\`\`\`\n${corpoCortado || '(vazio)'}\n\`\`\`${notaDoToken}\nGravado em: ${prova.relativa}/ (requisicao.json e resposta.json) — cite essa pasta em "prova" do critério.`
   if (conferencias.length)
     return recusa(`CONFERÊNCIA FALHOU: ${conferencias.join('; ')}.\n${texto2}`)
   return sucesso(`${args.esperar ? 'Conferência passou. ' : ''}${texto2}`)
@@ -706,7 +847,14 @@ export async function verTela(
   } catch (err) {
     return recusa(`não consegui ler a ficha do navegador: ${String((err as Error).message ?? err)}`)
   }
-  const entrarComo = args.entrar_como?.trim() || loginParaAUrl(config, args.url)
+  // D1 (rodada 0): numa URL do preview o login padrão é `preview` (a entrada de demonstração), e o login da ficha hospedada é
+  // recusado — só vale quando o preview está de pé (`hostsExtras` vem de quem conferiu o processo) e o `preview-ativo.json` existe.
+  const preview = deps.hostsExtras?.length ? lerPreviewAtivo(a.pasta) : null
+  const decisao = decidirLoginDaChamada({ entrarComo: args.entrar_como, url: args.url, preview, config })
+  if (!decisao.ok) return recusa(`Recusado, nada foi aberto: ${decisao.motivo}`)
+  // Fora do preview (ou sem preview) vale a regra de sempre: o login da ficha que serve ao host da URL.
+  const entrarComo = decisao.entrarComo ?? loginParaAUrl(config, args.url)
+  const configDaChamada = fichaComPreview(config, preview)
   const passos = [
     { acao: 'abrir', url: args.url },
     ...(esperar ? [{ acao: 'esperar', alvo: esperar, ms: TETOS_DOS_AGENTES.esperaDaTelaMs }] : []),
@@ -719,7 +867,7 @@ export async function verTela(
     apelido: ctx.apelido,
     entrarComo,
     passos,
-    config,
+    config: configDaChamada,
     ...(deps.hostsExtras?.length ? { hostsExtras: deps.hostsExtras } : {})
   })
   deps.aoTerminar?.(r)
@@ -894,11 +1042,13 @@ export async function dadosDeTeste(
 }
 
 /** A linha "Ficha de QA: …" do `estado_da_atividade` da QA: o que a ficha do projeto declara para ela agir (ou que não declara nada). */
-export function linhaDaFichaDeQa(config: ConfigNavegador | null): string {
-  if (!config) return 'Ficha de QA: o projeto não tem navegador.json (sem hosts de tela nem de API declarados, a QA só prova pelo preview vivo da atividade, se houver).'
+export function linhaDaFichaDeQa(config: ConfigNavegador | null, preview: PreviewAtivo | null = null): string {
+  // D1: o preview de pé é a primeira coisa que a QA lê — com a entrada de demonstração e o login `preview`, que não é o da ficha.
+  const doPreview = preview ? ` · PREVIEW DE PÉ: ${preview.url} — entre pelo login "${LOGIN_DO_PREVIEW}" (abre ${preview.entrada} e espera "Início"; sem usuário nem senha); o login da ficha hospedada NÃO entra no preview e é recusado lá` : ''
+  if (!config) return `Ficha de QA: o projeto não tem navegador.json (sem hosts de tela nem de API declarados, a QA só prova pelo preview vivo da atividade, se houver)${doPreview}.`
   const partes: string[] = []
   partes.push(`hosts: ${config.hosts?.length ? config.hosts.join(', ') : 'nenhum declarado'}`)
-  partes.push(`logins: ${Object.keys(config.logins).length ? Object.keys(config.logins).join(', ') : 'nenhum'}`)
+  partes.push(`logins: ${[...Object.keys(config.logins), ...(preview ? [LOGIN_DO_PREVIEW] : [])].join(', ') || 'nenhum'}${doPreview}`)
   partes.push(`ambiente de teste: ${config.ambienteDeTeste ?? 'não declarado (dados_de_teste recusa)'}`)
   if (config.ambienteDeTeste) partes.push(`criar dado sem cartão: ${config.podeCriarDados === true ? 'sim (podeCriarDados)' : 'não — cada dados_de_teste pede o cartão do Jean'}`)
   const d = config.dadosDeTeste

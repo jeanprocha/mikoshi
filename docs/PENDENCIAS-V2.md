@@ -1135,3 +1135,53 @@ R. **O mapa de testes existe no `ambientes.json` da REIN e o item 16 não o caso
   leitura e teste05/preview; ritmo 20 s. A etapa "execução" para em `entregar_para_qa` (a Mikoshi define pelo fluxo e
   revê no modo teste). Triagem em Haiku, mapeada para acompanhar. Revisão das suítes como atividade real na Ctrle7Api,
   depois das correções. Push das branches `g29-agentes` feito em 28/10 (mikoshi e mikoshi-web).
+
+## Executado em 28/10 (tarde): as correções da rodada 0 (A a R) e a regra do teste
+
+Implementadas, testadas a seco (suíte do mikoshi verde, simulação com 27 conferências incluindo a regra do teste) e
+implantadas na VPS. O que mudou de verdade, por item:
+
+- **A.** O teto de `observar_projeto` passou a ser aplicado pela PRÓPRIA ferramenta (função `tetoDeObservacao` que a
+  ponte entrega ao servidor), com o gancho só como primeira barreira. O techlead ganhou teto 3 (meta 2). Hipótese "o SDK
+  só registra ganchos na 1ª query" foi testada e refutada; a causa do plano das 08:00 fica aberta, mas o teto não
+  depende mais do gancho.
+- **B.** O teto do Haiku chegava ao fechamento pelo `modelo` que a web manda ao relançar (o da última sessão, a QA): a
+  ponte ignora Haiku no argumento do lançador e lê `plano.json.qa.modelo` para a QA.
+- **C.** A troca de papel só acontece depois das ferramentas de ENTREGA (`aprovar_spec`, `aprovar_plano`,
+  `entregar_para_qa`, `entregar_veredito_qa`, `pedir_triagem`, `responder_triagem`, `iniciar/assumir_atividade`);
+  `acrescentar_fase` não corta mais o turno.
+- **D.** QA: login `preview` sintético registrado por `subir_preview` (`preview-ativo.json`) e obrigatório no preview;
+  `comoProvar` sem marcador `<…>`; `ler a tela` por camadas (doca primeiro, teto 6 mil) e `esperar` sem acento;
+  `chamar_api` com porta-tokens (`guardar_como`/`usar`); veredito aprovado fecha as notas falsas da rodada anterior;
+  português reforçado. **D7 mudou de forma**: ferramenta de outro papel continua escondida (expor o esquema custaria os
+  41 esquemas por turno; medido que gancho e `canUseTool` nem são consultados para ferramenta em `disallowedTools`);
+  a prevenção é a linha "Suas ferramentas nesta perna: …" no fecho de toda abertura, e a ponte registra a negativa do SDK
+  como recusa "fora do papel" para o `medir`.
+- **E.** Techlead que termina o turno em texto com fases ok recebe "chame entregar_para_qa" na mesma sessão (uma vez; na
+  2ª vira pergunta); idem QA sem veredito. Texto de `entregar_para_qa` corrigido; `veredito` até 300.
+- **F.** Item 16 casa a área por segmento de pasta sem acento (`os` ↔ `app/Services/Os/`) e, sem área, usa os filtros
+  do `escopo_de_teste`; "suíte inteira" só com motivo.
+- **G e regra do teste.** Ferramenta `decidir_teste` do techlead (arquivo, caso, situação `novo|estendido|ja-coberto`,
+  redundância) antes de `executar_fase`, que recusa sem ela listando os testes da área (mapa + `git grep`); o dev
+  recebe o teste decidido e roda só aquele arquivo; `julgar_fase` recusa teste extra sem justificativa; o campo
+  `testeDecidido` vive na fase e no `plano.json`.
+- **H.** PO regrava uma seção da SPEC (`secao: "SPEC — <seção>"`) com teto por seção; a guarda de leitura dela aceita
+  `src/paginas`, `src/router` e `*.vue`.
+- **I.** `medir`: perna anterior ao `iniciar_atividade` entra; custo das fases explicado por composição; seção "Tetos e
+  sessões"; `--gabarito` com placar; `respondidoPor: 'duble'` reservado.
+- **J.** Envelope recusa escrita fora de `<atividade>/provas/` e leitura em outra atividade; a `ponte-trabalho.mjs`
+  recebe as pastas da Arquiteta.
+- **K.** `definir_fases` diz "Cn é documentação: documentar no fechamento" em vez de "sem fase".
+- **M.** Contexto do projeto por papel: techlead −59%, QA −86% do bloco (últimas atividades, discovery anterior e chamadas
+  recentes ficam só com PO e Arquiteta); a QA ganha a ficha de QA.
+- **N/O.** Aberturas do techlead e da QA inline (fases, critérios, correções abertas, achados do review, falhas da QA;
+  para a QA, `comoProvar` por critério, a entrada do preview, a ficha, o `qa.json` anterior e a última resposta do
+  Jean); nada de "leia plano.json".
+- **P.** O `CLAUDE.md` do repositório entra no pacote do dev sem as seções sobre a ferramenta (skills, hooks, worktrees…).
+- **Q.** `prompts/revisor-N.md` gravado.
+- **Modelos.** Techlead no mínimo Sonnet (variável em Haiku vale Sonnet com aviso); QA por `plano.json.qa.modelo`
+  (Sonnet por padrão; Haiku exige motivo), com `MIKOSHI_MODELO_QA` mandando quando existe; triagem em Haiku.
+- **Web.** Segmentador com a mesma regra da abertura de perna do `medir`; teste decidido e modelo da QA na ficha;
+  `sessao-nova` no cabeçalho da perna; `revisor-N.md` e `preview-ativo.json` na gaveta.
+
+**Sem prova real:** tudo acima. A prova é a rodada 1 em modo teste.

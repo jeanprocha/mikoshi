@@ -18,9 +18,12 @@ import {
   lerPendencias,
   lerPlano,
   marcarDestinoDoAchado,
+  MODELO_PADRAO_DA_QA,
+  MODELOS_DA_QA,
   NIVEIS_DE_ACHADO,
   responderTriagem as gravarRespostaDaTriagem,
   triagemAberta,
+  type ModeloDaQa,
   type PlanoJson,
   type Resultado,
   type SpecJson
@@ -464,6 +467,34 @@ export function gravarSpecJson(
 export function decidirQa(
   spec: SpecJson | null,
   temHost: boolean,
+  pedido?: { exigida?: boolean; motivo?: string; modelo?: string; motivo_do_modelo?: string }
+): { ok: true; qa: DecisaoDeQa } | { ok: false; erro: string } {
+  const base = decidirSeHaQa(spec, temHost, pedido?.exigida === undefined ? undefined : { exigida: pedido.exigida, motivo: pedido.motivo })
+  if (!base.ok) return base
+  const modelo = decidirModeloDaQa(pedido)
+  if (!modelo.ok) return modelo
+  return { ok: true, qa: { ...base.qa, ...modelo.qa } }
+}
+
+export type DecisaoDeQa = { exigida: boolean; motivo?: string; modelo?: ModeloDaQa; motivoDoModelo?: string }
+
+/**
+ * Decisão do Jean depois da rodada 0 (28/10): o modelo da QA é escolhido no plano — Sonnet por padrão, Haiku só com motivo
+ * (`qa.motivo_do_modelo`: "as provas são só tela/API simples"). A variável de ambiente da ponte deixa de mandar sozinha. Vai no
+ * `plano.json.qa.modelo`, que a ponte lê. Modelo fora da lista é recusado antes de gravar.
+ */
+export function decidirModeloDaQa(pedido?: { modelo?: string; motivo_do_modelo?: string }): { ok: true; qa: { modelo: ModeloDaQa; motivoDoModelo?: string } } | { ok: false; erro: string } {
+  const modelo = pedido?.modelo?.trim()
+  if (!modelo) return { ok: true, qa: { modelo: MODELO_PADRAO_DA_QA } }
+  if (!(MODELOS_DA_QA as readonly string[]).includes(modelo)) return { ok: false, erro: `qa.modelo "${modelo}" não existe: a QA roda em ${MODELOS_DA_QA.join(' ou ')} (Sonnet é o padrão; Haiku só quando as provas são só tela/API simples, com qa.motivo_do_modelo).` }
+  const motivo = pedido?.motivo_do_modelo?.trim()
+  if (modelo === 'claude-haiku-4-5' && !motivo) return { ok: false, erro: 'qa.modelo claude-haiku-4-5 pede qa.motivo_do_modelo (ex.: "duas provas de tela, sem login nem dado de teste") — na rodada 0 a QA em Haiku errou em série (id, login, leitura, idioma); Sonnet é o padrão.' }
+  return { ok: true, qa: { modelo: modelo as ModeloDaQa, ...(motivo ? { motivoDoModelo: motivo } : {}) } }
+}
+
+function decidirSeHaQa(
+  spec: SpecJson | null,
+  temHost: boolean,
   pedido?: { exigida: boolean; motivo?: string }
 ): { ok: true; qa: { exigida: boolean; motivo?: string } } | { ok: false; erro: string } {
   const provaveis = (spec?.criterios ?? []).filter(
@@ -693,6 +724,15 @@ export function problemasDeComoProvar(
         )
       continue
     }
+    // D2 (rodada 0 da REIN): "<id de uma OS>" no comoProvar deixou a QA adivinhar — a lista mostra o NÚMERO (1016) e a API busca por id
+    // (1016 = id 17): ela abriu /os?os=1016 (404) e /os?os=1 e julgou que "a doca não aparece". Marcador é recusado: valor concreto
+    // (a Arquiteta consulta o ambiente) ou a instrução de como obter.
+    const marcador = marcadorNoComoProvar(f.comoProvar)
+    if (marcador && exigem.length) {
+      problemas.push(
+        `${rotulo}: o comoProvar tem o marcador "${marcador}" — a QA não adivinha o valor (rodada 0: 1016 é o número da OS, o id é 17). Escreva um valor concreto (consulte o ambiente com consultar_ambiente) ou a instrução de como obter ("abra /os e use o id do primeiro item da lista: o id está em …")`
+      )
+    }
     // Item 5 (REIN 27/10: a QA gastou 7 min e 9 provas de tela para achar a rota de Configurações): critério de TELA pede a rota
     // exata (ou a URL) e, quando a ficha tem mais de um login, o nome do login a usar.
     const deTela = exigem.filter((id) => provaPor.get(id) === 'tela')
@@ -704,6 +744,76 @@ export function problemasDeComoProvar(
       )
   }
   return problemas
+}
+
+/** D2: o marcador `<…>` ("<id de uma OS>", "<número>") num comoProvar, ou `null`. Tag HTML curta (`<br>`, `<b>`) não conta: o marcador tem espaço ou acento, ou mais de 12 letras. */
+export function marcadorNoComoProvar(comoProvar: string): string | null {
+  for (const m of comoProvar.matchAll(/<([^<>\n]{2,80})>/g)) {
+    const dentro = m[1].trim()
+    if (/^\/?[a-z][a-z0-9-]{0,11}$/i.test(dentro)) continue
+    return `<${dentro}>`
+  }
+  return null
+}
+
+/**
+ * D1 (rodada 0 da REIN): o comoProvar de tela mandou "entrar com o login da ficha (Suporte)", que é o login do Ctrl-e no teste05, e o
+ * preview local só abre pela entrada de demonstração — a QA foi parar na tela "Entrar" duas vezes. Numa atividade com preview
+ * (o projeto declara `preview.json`, ou já há `preview-ativo.json` na pasta), a fase de TELA cujo comoProvar cita o login da ficha
+ * ganha AVISO (não recusa: a prova pode ser mesmo no hospedado). Devolve um aviso por fase.
+ */
+export function avisosDeLoginDaFichaNoPreview(
+  fases: ReadonlyArray<{ nome?: string; atende?: readonly string[] | string; comoProvar?: string }>,
+  spec: Pick<SpecJson, 'criterios'> | null,
+  opcoes: { temPreview: boolean; logins?: readonly string[]; numeroInicial?: number }
+): string[] {
+  if (!opcoes.temPreview || !spec) return []
+  const deTela = new Set(spec.criterios.filter((c) => c.provaPor === 'tela').map((c) => c.id.toUpperCase()))
+  const logins = (opcoes.logins ?? []).map((l) => l.trim()).filter(Boolean)
+  const avisos: string[] = []
+  for (const [i, f] of fases.entries()) {
+    const texto = f.comoProvar?.trim() ?? ''
+    if (!texto) continue
+    const ids = (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;]/) : []).map((x) => x.trim().toUpperCase())
+    if (!ids.some((id) => deTela.has(id))) continue
+    const citaFicha = /login\s+da\s+ficha|entrar[_ ]como|entrar\s+com\s+o\s+login/i.test(texto) || logins.some((l) => l !== 'preview' && new RegExp(`(^|[^\\w-])${l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w-]|$)`, 'i').test(texto))
+    if (!citaFicha || /\bpreview\b/i.test(texto)) continue
+    const numero = (opcoes.numeroInicial ?? 1) + i
+    avisos.push(
+      `fase ${numero}${f.nome ? ` ("${f.nome}")` : ''}: o comoProvar manda entrar com o login da ficha, mas esta atividade tem preview — o preview local só abre pela entrada de demonstração (login "preview", que subir_preview registra); o login da ficha é do sistema hospedado e lá a QA cai na tela "Entrar" (rodada 0). Diga "no preview, entre pelo login preview" (ou que a prova é no hospedado, e por quê).`
+    )
+  }
+  return avisos
+}
+
+/**
+ * K (rodada 0 da REIN): `definir_fases` avisou "C6 sem fase" para o critério de documentação, que por desenho não é fase (decisão 9:
+ * `documentar` no fechamento). Critério de documentação = `provaPor: codigo` e texto que fala de documentar/catálogo/base da verdade
+ * (ou o campo `documentacao: true` no critério, se a SPEC o trouxer). Devolve os ids.
+ */
+export function criteriosDeDocumentacao(spec: { criterios: ReadonlyArray<{ id: string; texto: string; provaPor: string; documentacao?: boolean }> } | null): string[] {
+  if (!spec) return []
+  return spec.criterios
+    .filter((c) => c.documentacao === true || (c.provaPor === 'codigo' && /\b(documenta\w*|cat[aá]logo|base da verdade|\.IA\b|README|docs\/|ADR)/i.test(c.texto)))
+    .map((c) => c.id)
+}
+
+/**
+ * K: reescreve a mensagem de `definirFases`/`acrescentarFases` — tira os critérios de documentação do aviso "sem nenhuma fase que os
+ * atenda" e diz, por eles, "Cn é documentação: `documentar` no fechamento". Mensagem sem o aviso volta como está.
+ */
+export function ajustarAvisoDeCriteriosSemFase(mensagem: string, idsDeDocumentacao: readonly string[]): string {
+  if (!idsDeDocumentacao.length) return mensagem
+  const re = /\n\n⚠ critério\(s\) sem nenhuma fase que os atenda: ([^\n]*?)( — releia o plano antes do gate)?\.(?=\n|$)/
+  const m = re.exec(mensagem)
+  if (!m) return mensagem
+  const doc = new Set(idsDeDocumentacao.map((x) => x.toUpperCase()))
+  const ids = m[1].split(',').map((x) => x.trim()).filter(Boolean)
+  const restantes = ids.filter((id) => !doc.has(id.toUpperCase()))
+  const deDoc = ids.filter((id) => doc.has(id.toUpperCase()))
+  const linhaDoc = deDoc.length ? `\n\n${deDoc.map((id) => `${id} é documentação: \`documentar\` no fechamento (não é fase, decisão 9 do Jean).`).join(' ')}` : ''
+  const linhaResto = restantes.length ? `\n\n⚠ critério(s) sem nenhuma fase que os atenda: ${restantes.join(', ')}${m[2] ?? ''}.` : ''
+  return mensagem.replace(m[0], `${linhaResto}${linhaDoc}`)
 }
 
 /** Uma rota (`/algo`, no começo ou depois de espaço/aspas/parêntese), a raiz `/` sozinha (a página inicial é rota) ou uma URL http(s). */
@@ -820,7 +930,7 @@ export function avisosDePadroesExigidosPeloClaudeMd(
 /** Grava `plano.json` a partir do `atividade.json` que `definirFases` acabou de gravar. */
 export function gravarPlanoJson(
   a: Pick<Atividade, 'pasta' | 'fases' | 'escopoDeTeste'> & Partial<Pick<Atividade, 'paralelizavel'>>,
-  qa: { exigida: boolean; motivo?: string }
+  qa: DecisaoDeQa
 ): Resultado<PlanoJson> {
   return escreverPlano(a.pasta, {
     fases: a.fases.map((f) => ({

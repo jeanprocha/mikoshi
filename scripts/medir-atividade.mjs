@@ -19,7 +19,10 @@
  * traz sai como "n/d" na tela e `null` no `--json`, nunca como zero inventado nem como `NaN`.
  *
  * Uso:
- *   npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
+ *   npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--gabarito <arquivo.json>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
+ *
+ * `--gabarito` confere o relatório contra `docs/referencias/<ref>/gabarito.json` (ver "Gabarito" abaixo): uma linha por
+ * conferência e o placar "N de M".
  *
  * Teste: `npm run test:medir` (`scripts/testar-medir-atividade.mjs`).
  */
@@ -42,8 +45,14 @@ export const LIMITE_DE_CONTEXTO = 400_000
  */
 export const LIMITE_DE_PARADA_MS = 10 * MIN
 const PAPEIS = ['po', 'arquiteta', 'techlead', 'qa']
+/** Os momentos de condução do fluxo (papel, e papel/momento na Arquiteta), na ordem em que acontecem. */
+const MOMENTOS_DO_FLUXO = ['po', 'arquiteta/plano', 'techlead', 'qa', 'arquiteta/fechamento']
+/** As origens que uma fase pode ter em atividade.json (ja-existia é a marca que o marcar_fase põe por cima da de origem). */
+const ORIGENS_DE_FASE = ['plano', 'qa', 'review', 'triagem', 'techlead', 'ja-existia']
 /** Quem roda como processo filho: o custo deles é custo de fase, não de condução. */
 const FILHOS = ['executor', 'revisor', 'observador', 'documentacao']
+/** Os eventos que a ponte grava ao ABRIR uma perna, antes do `sessao` (ver `eventosDoSlug`). */
+const ABERTURA_DE_PERNA = new Set(['agente', 'hooks-da-perna', 'sessao-nova'])
 
 // ---------------------------------------------------------------------------
 // Leitura: JSONL, separação por atividade, localização da pasta
@@ -81,10 +90,30 @@ export function eventosDoSlug(eventos, slug) {
   const saida = []
   let atual = null
   let pendentes = []
-  for (const ev of eventos) {
+  for (let i = 0; i < eventos.length; i++) {
+    const ev = eventos[i]
     if (ev.event === 'sessao') {
+      // A ponte de 28/10 grava a ABERTURA da perna (`agente`, `hooks-da-perna`, `sessao-nova`) ANTES do `sessao`. Na PO que
+      // abre a atividade o `agente` (motivo `inicio`) vem antes de a sessão saber o slug: sem este recuo o `pendentes = [ev]`
+      // abaixo o jogava fora e a 1ª perna (15 min e o custo da PO na rodada 0) sumia da tabela de pernas.
+      const abertura = []
+      for (let j = i - 1; j >= 0 && ABERTURA_DE_PERNA.has(eventos[j].event); j--) {
+        const dt = Math.abs((tempoDe(ev) ?? 0) - (tempoDe(eventos[j]) ?? Infinity))
+        if (dt > 30_000) break
+        abertura.unshift(eventos[j])
+      }
+      // Só recua quando a abertura ainda não tem dono: início do arquivo ou perna que COMEÇA a atividade (`inicio`). Uma
+      // retomada/troca de papel já está no slug certo (`atual`) e continua lá.
+      const semDono = abertura.length > 0 && (atual === null || abertura.some((x) => x.motivo === 'inicio'))
+      if (semDono) {
+        // Se `atual` era este slug, as linhas já foram para a saída: tira para a re-entrada abaixo não duplicar.
+        if (atual === slug) for (const x of abertura) {
+          const k = saida.lastIndexOf(x)
+          if (k >= 0) saida.splice(k, 1)
+        }
+      }
       atual = null
-      pendentes = [ev]
+      pendentes = semDono ? [...abertura, ev] : [ev]
       continue
     }
     const marca =
@@ -326,6 +355,7 @@ export function montarPernas(eventos, fimMs) {
         modelo,
         motivo: null,
         sessao: null,
+        sessaoDe: null,
         inicio: primeiro,
         fim: fimMs,
         legado: true
@@ -338,8 +368,8 @@ export function montarPernas(eventos, fimMs) {
     const perto = eventos.filter(
       (e) =>
         e.event === 'sessao-nova' &&
-        e.seq > ev.seq &&
-        (tempoDe(e) ?? inicio) - inicio < 30_000 &&
+        // a ponte de 28/10 grava o `sessao-nova` ANTES do `agente` da mesma perna; a anterior, depois dele
+        Math.abs((tempoDe(e) ?? Infinity) - inicio) < 30_000 &&
         (e.papel ? e.papel === ev.papel : true)
     )
     return {
@@ -349,6 +379,8 @@ export function montarPernas(eventos, fimMs) {
       modelo: ev.modelo ?? null,
       motivo: ev.motivo ?? null,
       sessao: sessaoDaPerna(ev, perto),
+      // A sessão de onde a retomada/o fork saiu (o `agente` grava `sessaoDe`): é o que a seção de tetos e sessões mostra.
+      sessaoDe: typeof ev.sessaoDe === 'string' ? ev.sessaoDe : null,
       inicio,
       fim: Math.max(fim, inicio),
       legado: false
@@ -382,8 +414,15 @@ export function tipoDoCartao(ev) {
   return tipo
 }
 
-/** Cada `pergunta` com a sua `resposta` (pelo `id`). Resposta `previa` (o /exec-plan) é decisão que já veio no pedido, não espera. */
-export function esperasDoJean(eventos, fimMs) {
+/**
+ * Cada `pergunta` com a sua `resposta` (pelo `id`). Resposta `previa` (o /exec-plan) é decisão que já veio no pedido, não espera.
+ *
+ * Resposta com `respondidoPor: 'duble'` (o dublê do Jean da rodada de teste, G30) não é espera pelo Jean: é o "ritmo do
+ * dublê". Ela entra na lista (o cartão existiu e é contado), mas fica fora do `totalMs` e dos `intervalos` — o tempo em que a
+ * ferramenta ficou parada esperando o dublê é tempo de ferramenta, e a espera pelo Jean de uma rodada de teste dá zero.
+ * `papelEm(t)` (opcional) diz de quem era a perna no instante `t` quando a `pergunta` não traz `ator`.
+ */
+export function esperasDoJean(eventos, fimMs, papelEm = () => null) {
   const respostas = new Map()
   for (const ev of eventos)
     if (ev.event === 'resposta' && !ev.previa && ev.id !== undefined)
@@ -397,25 +436,40 @@ export function esperasDoJean(eventos, fimMs) {
     const resp = respostas.get(String(ev.id))
     const fimResp = resp ? tempoDe(resp) : null
     const fim = fimResp ?? fimMs
+    const tipo = tipoDoCartao(ev)
+    const duble = resp?.respondidoPor === 'duble'
     const texto = String(ev.frase ?? ev.texto ?? '')
       .replace(/\s+/g, ' ')
       .trim()
+    const aprovado = resp ? (resp.aprovado ?? null) : null
     lista.push({
       id: String(ev.id),
-      tipo: tipoDoCartao(ev),
+      tipo,
+      papel: PAPEIS.includes(ev.ator) ? ev.ator : (papelEm(inicio) ?? null),
       inicio,
       fim: Math.max(fim, inicio),
       ms: Math.max(0, fim - inicio),
       respondida: !!resp,
-      aprovado: resp ? (resp.aprovado ?? null) : null,
+      aprovado,
+      // O que o cartão virou, na língua do gabarito: gate aprovado ou devolvido, pergunta respondida, ou nada ainda.
+      resposta: !resp
+        ? 'sem-resposta'
+        : tipo.startsWith('gate-')
+          ? aprovado === true
+            ? 'aprovou'
+            : 'devolveu'
+          : 'respondeu',
+      respondidoPor: duble ? 'duble' : 'jean',
       texto: texto.slice(0, 90)
     })
   }
+  const doJean = lista.filter((e) => e.respondidoPor !== 'duble')
   return {
     lista,
-    totalMs: somar(lista.map((e) => e.ms)),
+    totalMs: somar(doJean.map((e) => e.ms)),
+    dubleMs: somar(lista.filter((e) => e.respondidoPor === 'duble').map((e) => e.ms)),
     previas,
-    intervalos: unir(lista.map((e) => [e.inicio, e.fim]))
+    intervalos: unir(doJean.map((e) => [e.inicio, e.fim]))
   }
 }
 
@@ -486,7 +540,7 @@ export function analisar({
     )
 
   const pernas = montarPernas(eventos, fimMs ?? 0)
-  const esperas = esperasDoJean(eventos, fimMs ?? 0)
+  const esperas = esperasDoJean(eventos, fimMs ?? 0, (t) => pernaEm(pernas, t)?.papel ?? null)
 
   // ----- o que ocupa a perna: ferramenta (união dos `ms`), espera pelo Jean e parada -----
   const intervalosDeFerramenta = unir(
@@ -557,6 +611,20 @@ export function analisar({
       0,
       dura - comprimento(recortar(unir([...ocupado, ...intervalosDeParada]), p.inicio, p.fim))
     )
+    // O teto de observar_projeto da perna (itens A e B da rodada 0): o que a ponte registrou ao abrir a perna
+    // (`hooks-da-perna`), as chamadas que passaram pelo gancho (`hook-observacao`) e as que o teto recusou.
+    const hooks = doEvento.filter((e) => e.event === 'hooks-da-perna')
+    const hooksDaPerna = hooks[hooks.length - 1] ?? null
+    const passaramPeloGancho = doEvento.filter((e) => e.event === 'hook-observacao')
+    const recusadasPeloTeto = doEvento.filter((e) => e.event === 'observacao-recusada')
+    const tetoDoGancho = Number.isFinite(hooksDaPerna?.teto) ? hooksDaPerna.teto : null
+    const tetoVisto = passaramPeloGancho.map((e) => e.teto).find((t) => Number.isFinite(t))
+    const gancho = hooksDaPerna
+      ? {
+          teto: tetoDoGancho,
+          observarNoGancho: (hooksDaPerna.matchers ?? []).some((m) => curto(m) === 'observar_projeto')
+        }
+      : null
     return {
       n: p.n,
       papel: p.papel,
@@ -564,9 +632,20 @@ export function analisar({
       modelo: p.modelo,
       motivo: p.motivo,
       sessao: p.sessao,
+      sessaoDe: p.sessaoDe ?? null,
       inicio: p.inicio,
       fim: p.fim,
       duracaoMs: dura,
+      teto: {
+        // `valor`: o teto que a perna levou (do gancho; o do `hook-observacao` quando só ele existe); null = sem teto / n/d
+        valor: tetoDoGancho ?? tetoVisto ?? null,
+        gancho,
+        hookObservacao: passaramPeloGancho.length,
+        maiorN: passaramPeloGancho.length
+          ? Math.max(...passaramPeloGancho.map((e) => (Number.isFinite(e.n) ? e.n : 0)))
+          : null,
+        recusadasPeloTeto: recusadasPeloTeto.length
+      },
       custoUsd: temCusto ? arredonda(somar(custoUsos.map((u) => u.custo))) : null,
       custoDosFilhosUsd: filhosNaPerna.length
         ? arredonda(somar(filhosNaPerna.map((e) => e.custoUsd)))
@@ -583,7 +662,12 @@ export function analisar({
   })
 
   // ----- observações por momento (a régua do teto de observar_projeto) -----
-  const observacoesPorMomento = {}
+  // Os cinco momentos do fluxo entram sempre, com 0 quando a perna não existiu ou não observou: o gabarito lê
+  // "porMomento.techlead" e um caminho ausente seria "campo ausente", não "zero observações". No fluxo antigo (uma perna
+  // legada) não há momento nenhum, e zero inventado seria mentira: fica só o que o log tem.
+  const observacoesPorMomento = Object.fromEntries(
+    pernas.some((p) => p.legado) ? [] : MOMENTOS_DO_FLUXO.map((k) => [k, 0])
+  )
   for (const p of pernasMedidas) {
     const chave = p.momento ? `${p.papel}/${p.momento}` : p.papel
     observacoesPorMomento[chave] = (observacoesPorMomento[chave] ?? 0) + p.observacoes
@@ -720,6 +804,8 @@ export function analisar({
   // ----- recusas -----
   const porPapelEFerr = new Map()
   const exemplos = []
+  // Todas as recusas, com o começo inteiro do motivo: o gabarito filtra por trecho do motivo ("fora do papel").
+  const listaDeRecusas = []
   for (const ev of refusasTodas) {
     const papel = ev.ator ?? pernaEm(pernas, tempoDe(ev))?.papel ?? '?'
     const ferr = curto(ev.nome)
@@ -732,6 +818,13 @@ export function analisar({
         .replace(/\s+/g, ' ')
         .slice(0, 110)
     })
+    listaDeRecusas.push({
+      papel,
+      ferramenta: ferr,
+      motivo: String(ev.resumo ?? '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 300)
+    })
   }
   const recusas = {
     total: refusasTodas.length,
@@ -741,7 +834,66 @@ export function analisar({
       .map(([k, n]) => ({ papel: k.split('\u0000')[0], ferramenta: k.split('\u0000')[1], n }))
       .sort((x, y) => y.n - x.n),
     tetosDeObservacao: eventos.filter((e) => e.event === 'observacao-recusada').length,
-    exemplos: exemplos.slice(0, 12)
+    exemplos: exemplos.slice(0, 12),
+    lista: listaDeRecusas
+  }
+
+  // ----- chamadas de ferramenta por papel (o `evento` do gabarito: "o techlead usou executar_fases?") -----
+  // Só as MCP da própria perna (ehChamadaDePerna): a cópia "detalhe" do observar_projeto e as do dev não entram.
+  const chamadasPorPapel = {}
+  for (const ev of eventos) {
+    if (!ehChamadaDePerna(ev)) continue
+    const papel = ev.ator ?? pernaEm(pernas, tempoDe(ev))?.papel
+    if (!papel) continue
+    const nome = curto(ev.nome)
+    chamadasPorPapel[papel] ??= {}
+    chamadasPorPapel[papel][nome] = (chamadasPorPapel[papel][nome] ?? 0) + 1
+  }
+
+  // ----- tetos e sessões (itens A e B da rodada 0) -----
+  const sessoesNovas = eventos
+    .filter((e) => e.event === 'sessao-nova')
+    .map((e) => {
+      const t = tempoDe(e)
+      // a perna que ESTA sessão abriu: a primeira do mesmo papel que começa logo depois (a ponte grava o sessao-nova antes do agente)
+      const daPerna =
+        pernasMedidas.find(
+          (p) => t !== null && p.inicio >= t - 1000 && p.inicio - t < 30_000 && (!e.papel || p.papel === e.papel)
+        ) ?? pernaEm(pernasMedidas, t)
+      return {
+        em: t,
+        perna: daPerna?.n ?? null,
+        papel: e.papel ?? daPerna?.papel ?? null,
+        momento: e.momento ?? daPerna?.momento ?? null,
+        motivo: e.motivo ?? null,
+        razao: e.razao ?? null,
+        tokens: Number.isFinite(e.tokens) ? e.tokens : null,
+        teto: Number.isFinite(e.teto) ? e.teto : null,
+        descartada: e.retomadaDescartada ?? null
+      }
+    })
+  const retomadasEForks = pernasMedidas
+    .filter((p) => p.sessao === 'retomada' || p.sessao === 'fork')
+    .map((p) => ({
+      perna: p.n,
+      papel: p.papel,
+      momento: p.momento,
+      tipo: p.sessao,
+      de: p.sessaoDe
+    }))
+  const tetos = {
+    porPerna: pernasMedidas.map((p) => ({
+      perna: p.n,
+      papel: p.papel,
+      momento: p.momento,
+      ...p.teto
+    })),
+    recusadasPeloTeto: somar(pernasMedidas.map((p) => p.teto.recusadasPeloTeto)),
+    sessoesNovas,
+    sessoesNovasPorContexto: sessoesNovas.filter((s) => s.motivo === 'contexto-grande').length,
+    retomadasEForks,
+    retomadas: retomadasEForks.filter((x) => x.tipo === 'retomada').length,
+    forks: retomadasEForks.filter((x) => x.tipo === 'fork').length
   }
 
   // ----- QA -----
@@ -833,13 +985,17 @@ export function analisar({
     concluidaEm: a.concluidaEm ?? null,
     duracaoMs: duracao,
     esperaDoJeanMs: esperas.totalMs,
+    // o tempo em que a ferramenta esperou o dublê do Jean (rodada de teste): não é espera pelo Jean, é o ritmo do dublê
+    ritmoDoDubleMs: esperas.dubleMs,
     duracaoSemEsperaMs: duracao !== null ? Math.max(0, duracao - esperas.totalMs) : null,
     paradaMs: comprimento(intervalosDeParada),
     custo: {
       totalUsd: total,
       fasesUsd,
       conducaoUsd: conducao,
-      conducaoPct: total ? arredonda((conducao ?? 0) / total, 4) : null,
+      // Em PERCENTUAL (0 a 100), que é como o gabarito e a régua falam ("condução até 25%"); a fração para o texto fica à parte.
+      conducaoPct: total ? arredonda(((conducao ?? 0) / total) * 100, 2) : null,
+      conducaoFracao: total ? arredonda((conducao ?? 0) / total, 4) : null,
       conducaoFonte:
         somaDaConducao !== null
           ? 'custoPorPapelUsd'
@@ -864,11 +1020,24 @@ export function analisar({
       noPlanoAprovado: Array.isArray(plano?.fases) ? plano.fases.length : null,
       acrescentadas: acrescentadas.length,
       acrescentadasPorOrigem: porOrigem,
+      // Todas as fases por origem (as do plano também), com 0 nas origens que não houve: "porOrigem.review" é um número.
+      porOrigem: {
+        ...Object.fromEntries(ORIGENS_DE_FASE.map((o) => [o, 0])),
+        ...contar(fases.map((f) => f.origem))
+      },
+      documentacao: fases.filter((f) => f.kind === 'documentacao').length,
       documentacaoOuComentario: fases.filter(
         (f) => f.kind === 'documentacao' || f.kind === 'so_comentario'
       ).length,
       emParalelo: fases.filter((f) => f.emParalelo).length,
       gruposParalelos: a.paralelizavel ?? plano?.paralelizavel ?? null
+    },
+    // Fases cuja verificação do projeto (lint, tipos…) quebrou por culpa da fase: em qualquer tentativa, e só na última.
+    verificacao: {
+      fasesComFalhaNova: fases.filter(
+        (f) => f.verificacao && (f.verificacao.novaFalha || f.verificacao.novaFalhaEmTentativaAnterior)
+      ).length,
+      fasesComFalhaNovaNaUltima: fases.filter((f) => f.verificacao?.novaFalha).length
     },
     tentativas: {
       total: somar(fases.map((f) => f.tentativas)),
@@ -903,6 +1072,13 @@ export function analisar({
         ...(permissoesPedidas ? { 'permissao-pedido': permissoesPedidas } : {})
       },
       comandosNoAmbiente: cartoes['comando-no-ambiente'] ?? 0,
+      // o mesmo número com o nome que o gabarito lê, e o total SEM os de comando (a régua do doc: "sem os de comando")
+      comando: cartoes['comando-no-ambiente'] ?? 0,
+      semComando:
+        Object.values(cartoes).reduce((s, n) => s + n, 0) +
+        permissoesPedidas -
+        (cartoes['comando-no-ambiente'] ?? 0),
+      respondidosPeloDuble: esperas.lista.filter((x) => x.respondidoPor === 'duble').length,
       respostasPrevias: esperas.previas
     },
     observacoes: {
@@ -910,6 +1086,12 @@ export function analisar({
       porMomento: observacoesPorMomento
     },
     recusas: recusas.total,
+    tetos: {
+      recusasDoTeto: tetos.recusadasPeloTeto,
+      sessoesNovasPorContexto: tetos.sessoesNovasPorContexto,
+      retomadas: tetos.retomadas,
+      forks: tetos.forks
+    },
     maiorCacheLeitura: contexto.maxCacheLeitura,
     pernas: pernas.length,
     prompts: {
@@ -922,13 +1104,56 @@ export function analisar({
   // ----- conferência: o JSONL contra o atividade.json -----
   const conferencia = []
   if (fasesFim.length && fasesUsd !== null) {
-    const d = custoDosFilhos - fasesUsd
+    // O custoFasesUsd da atividade soma TODA sessão-filha (atividades.somarCusto): os devs (fase-fim), os revisores (fase-fim),
+    // a documentação (documentacao-feita.custoUsd — não emite fase-fim) e os observadores do observar_projeto. A conferência
+    // mostra a composição em vez de comparar só os fase-fim.
+    const dosDevs = fasesFim.filter((e) => e.ator !== 'revisor' && e.ator !== 'observador')
+    const dosRevisores = fasesFim.filter((e) => e.ator === 'revisor')
+    const dosObservadores = fasesFim.filter((e) => e.ator === 'observador')
+    const docs = eventos.filter((e) => e.event === 'documentacao-feita')
+    const usoDe = (ator) => somar(usos.filter((u) => u.ev.ator === ator).map((u) => u.custo))
+    const docsUsd = somar(docs.map((e) => e.custoUsd)) || usoDe('documentacao')
+    // Sem fase-fim do revisor/observador no log, a única pista é a estimativa dos eventos uso.
+    const revisoresUsd = dosRevisores.length ? somar(dosRevisores.map((e) => e.custoUsd)) : usoDe('revisor')
+    const observadoresEstimados = !dosObservadores.length && usoDe('observador') > 0
+    const observadoresUsd = dosObservadores.length ? somar(dosObservadores.map((e) => e.custoUsd)) : usoDe('observador')
+    const partes = [
+      { rotulo: 'devs', usd: somar(dosDevs.map((e) => e.custoUsd)), n: dosDevs.length, fonte: 'fase-fim' },
+      { rotulo: 'revisores', usd: revisoresUsd, n: dosRevisores.length, fonte: dosRevisores.length ? 'fase-fim' : 'uso' },
+      {
+        rotulo: 'documentações',
+        usd: docsUsd,
+        n: docs.length,
+        fonte: docs.some((e) => Number.isFinite(e.custoUsd)) ? 'documentacao-feita' : 'uso'
+      },
+      {
+        rotulo: 'observações',
+        usd: observadoresUsd,
+        n: dosObservadores.length || usos.filter((u) => u.ev.ator === 'observador').length,
+        fonte: observadoresEstimados ? 'estimativa dos uso' : 'fase-fim'
+      }
+    ].filter((p) => p.usd > 0 || p.n > 0)
+    const somaDasPartes = somar(partes.map((p) => p.usd))
+    const residuo = fasesUsd - somaDasPartes
+    // Resíduo positivo com observações estimadas: o custo real do SDK é maior que a estimativa dos uso (nos devs 26% e no
+    // revisor 35% acima, na rodada 0), e o observar_projeto não emite fase-fim. Explicado, mas só enquanto não passar do
+    // tamanho das próprias observações; acima disso, ou negativo, é divergência de verdade.
+    const explicado = residuo >= 0.05 && observadoresEstimados && residuo <= observadoresUsd
+    const bate = Math.abs(residuo) < 0.05
     conferencia.push({
-      item: 'soma dos fase-fim.custoUsd × custoFasesUsd',
-      eventos: arredonda(custoDosFilhos),
+      item: 'custoFasesUsd: devs + revisores + documentações + observações',
+      eventos: arredonda(somaDasPartes),
       atividade: arredonda(fasesUsd),
-      diferenca: arredonda(d),
-      ok: Math.abs(d) < 0.05
+      diferenca: arredonda(somaDasPartes - fasesUsd),
+      ok: bate || explicado,
+      estado: bate ? 'ok' : explicado ? 'explicado' : 'diverge',
+      composicao: partes.map((p) => ({ ...p, usd: arredonda(p.usd) })),
+      residuo: arredonda(residuo),
+      nota: bate
+        ? null
+        : explicado
+          ? 'resíduo = diferença entre a estimativa dos eventos uso das observações e o custo que o SDK cobrou (o observar_projeto não emite fase-fim)'
+          : 'resíduo que a composição não explica'
     })
   }
   if (somaDaConducao !== null && a.custoConducaoUsd !== undefined) {
@@ -951,14 +1176,35 @@ export function analisar({
       ok: Math.abs(d) < 0.05
     })
   }
-  if (Array.isArray(plano?.fases))
+  if (Array.isArray(plano?.fases)) {
+    // O plano.json recebe a fase do review (acrescentar_fase) mas NÃO as da devolução da QA (origem qa; depois do marcar_fase
+    // a origem vira ja-existia): limitação conhecida da plataforma. Só vira DIVERGE a diferença que não for essa.
+    const doPlanoJson = new Set(plano.fases.map((f) => f.numero))
+    const daAtividade = new Set((a.fases ?? []).map((f) => f.numero))
+    const foraDoPlanoJson = (a.fases ?? []).filter((f) => !doPlanoJson.has(f.numero))
+    const daQa = foraDoPlanoJson.filter(
+      (f) => !!f.acrescentadaEm && (f.origem === 'qa' || f.origem === 'ja-existia')
+    )
+    const outras = foraDoPlanoJson.filter((f) => !daQa.includes(f))
+    const soNoPlanoJson = plano.fases.filter((f) => !daAtividade.has(f.numero))
+    const nums = (xs) => xs.map((f) => f.numero).join(', ')
+    const notas = []
+    if (daQa.length)
+      notas.push(
+        'fase(s) ' + nums(daQa) + ' (devolução da QA) não entram no plano.json — limitação conhecida da plataforma'
+      )
+    if (outras.length) notas.push('fase(s) ' + nums(outras) + ' só no atividade.json')
+    if (soNoPlanoJson.length) notas.push('fase(s) ' + nums(soNoPlanoJson) + ' só no plano.json')
     conferencia.push({
-      item: 'fases do plano.json × fases do plano em atividade.json',
+      item: 'fases do plano.json × fases do atividade.json',
       eventos: plano.fases.length,
-      atividade: dosPlano.length,
-      diferenca: dosPlano.length - plano.fases.length,
-      ok: dosPlano.length === plano.fases.length
+      atividade: (a.fases ?? []).length,
+      diferenca: (a.fases ?? []).length - plano.fases.length,
+      ok: !outras.length && !soNoPlanoJson.length,
+      estado: outras.length || soNoPlanoJson.length ? 'diverge' : daQa.length ? 'explicado' : 'ok',
+      nota: notas.length ? notas.join('; ') : null
     })
+  }
   if (Number.isFinite(a.triagens)) {
     const n = eventos.filter((e) => e.event === 'triagem-pedida').length
     if (eventos.length)
@@ -971,23 +1217,68 @@ export function analisar({
       })
   }
 
+  // O que a SPEC e o plano prometeram, em forma de número: é o que o gabarito confere ("5 ou mais critérios", "3 repositórios").
+  const specResumo = spec
+    ? {
+        criterios: (spec.criterios ?? []).map((c) => ({ id: c.id, provaPor: c.provaPor ?? null })),
+        provaPor: {
+          tela: 0,
+          api: 0,
+          codigo: 0,
+          ...contar((spec.criterios ?? []).map((c) => c.provaPor).filter(Boolean))
+        },
+        contrato: { muda: typeof spec.contrato?.muda === 'boolean' ? spec.contrato.muda : null },
+        perguntasParaArquiteta: (spec.perguntasParaArquiteta ?? []).map((x) =>
+          String(x).replace(/\s+/g, ' ').slice(0, 140)
+        ),
+        aprovadaEm: spec.aprovadaEm ?? null
+      }
+    : null
+  // Grupos que rodaram juntos: o declarado no plano; sem ele (o plano.json perde o campo depois da execução), os do log.
+  const gruposDoLog = eventos
+    .filter((e) => e.event === 'paralelo-inicio' && Array.isArray(e.fases))
+    .map((e) => e.fases)
+  const fasesDoPlanoJson = Array.isArray(plano?.fases)
+    ? plano.fases.filter((f) => (f.origem ?? 'plano') === 'plano')
+    : null
+  const planoResumo =
+    plano || a.fases?.length
+      ? {
+          // as fases do plano que o Jean aprovou (origem plano); as acrescentadas depois ficam de fora
+          fases: fasesDoPlanoJson ? fasesDoPlanoJson.length : dosPlano.length,
+          repositorios: [...new Set(dosPlano.map((f) => f.repositorio).filter(Boolean))],
+          paralelizavel: a.paralelizavel ?? plano?.paralelizavel ?? gruposDoLog,
+          aprovadoEm: plano?.aprovadoEm ?? null
+        }
+      : null
+
   return {
     fonteDoJsonl,
     eventos: eventos.length,
     avisos,
     cabecalho,
+    spec: specResumo,
+    plano: planoResumo,
     pernas: pernasMedidas,
+    tetos,
+    chamadasPorPapel,
     esperas: {
-      lista: esperas.lista.map(({ id, tipo, inicio, ms, respondida, aprovado, texto }) => ({
-        id,
-        tipo,
-        inicio,
-        ms,
-        respondida,
-        aprovado,
-        texto
-      })),
+      lista: esperas.lista.map(
+        ({ id, tipo, papel, inicio, ms, respondida, aprovado, resposta, respondidoPor, texto }) => ({
+          id,
+          tipo,
+          papel,
+          inicio,
+          ms,
+          respondida,
+          aprovado,
+          resposta,
+          respondidoPor,
+          texto
+        })
+      ),
       totalMs: esperas.totalMs,
+      dubleMs: esperas.dubleMs,
       previas: esperas.previas
     },
     paradas: paradas.map(([x, y]) => ({ inicio: x, fim: y, ms: y - x })),
@@ -1081,7 +1372,7 @@ const pares = (obj) =>
     .map(([k, v]) => `${k} ${v}`)
     .join(' · ')
 
-export function formatarTexto(r) {
+export function formatarTexto(r, gabarito = null) {
   const c = r.cabecalho
   const L = []
   const titulo = (t) => L.push('', `## ${t}`)
@@ -1097,15 +1388,16 @@ export function formatarTexto(r) {
   kv('estados', `${c.estados.length ? c.estados.join(' → ') : ND}`)
   kv(
     'criada',
-    `${dataHora(c.criadaEm)}  →  concluída ${c.concluidaEm ? dataHora(c.concluidaEm) : '(em curso)'}`
+    // A 1ª perna (a PO que recebeu o pedido) começa no mesmo minuto da criação: o segundo mostra que nenhuma ficou de fora.
+    `${dataHora(c.criadaEm)}${r.pernas.length && !r.pernas[0].legado ? ` (1ª perna: ${r.pernas[0].papel} às ${hora(r.pernas[0].inicio)})` : ''}  →  concluída ${c.concluidaEm ? dataHora(c.concluidaEm) : '(em curso)'}`
   )
   kv(
     'duração',
-    `${fmtDur(c.duracaoMs)} no total · ${fmtMin(c.esperaDoJeanMs)} esperando o Jean · ${fmtDur(c.duracaoSemEsperaMs)} sem as esperas${c.paradaMs ? ` · ${fmtMin(c.paradaMs)} parada sem evento (queda/reinício?)` : ''}`
+    `${fmtDur(c.duracaoMs)} no total · ${fmtMin(c.esperaDoJeanMs)} esperando o Jean${c.ritmoDoDubleMs ? ` (e ${fmtMin(c.ritmoDoDubleMs)} de ritmo do dublê, que não conta como espera)` : ''} · ${fmtDur(c.duracaoSemEsperaMs)} sem as esperas${c.paradaMs ? ` · ${fmtMin(c.paradaMs)} parada sem evento (queda/reinício?)` : ''}`
   )
   kv(
     'custo',
-    `${fmtUsd(c.custo.totalUsd)} = fases e reviews ${fmtUsd(c.custo.fasesUsd)} + condução ${fmtUsd(c.custo.conducaoUsd)} (${fmtPct(c.custo.conducaoPct)})`
+    `${fmtUsd(c.custo.totalUsd)} = fases e reviews ${fmtUsd(c.custo.fasesUsd)} + condução ${fmtUsd(c.custo.conducaoUsd)} (${fmtPct(c.custo.conducaoFracao)})`
   )
   if (c.custo.porPapel.length)
     kv(
@@ -1163,6 +1455,10 @@ export function formatarTexto(r) {
   kv(
     'observar_projeto',
     `${c.observacoes.total}${Object.keys(c.observacoes.porMomento).length ? ` (${pares(c.observacoes.porMomento)})` : ''} · recusas ${c.recusas} · maior cacheLeitura ${fmtTokens(c.maiorCacheLeitura)}`
+  )
+  kv(
+    'tetos e sessões',
+    `${c.tetos.recusasDoTeto} recusa(s) do teto de observações · ${c.tetos.sessoesNovasPorContexto} sessão(ões) nova(s) por contexto grande · retomadas ${c.tetos.retomadas} · forks ${c.tetos.forks}`
   )
   if (c.prompts.arquivos)
     kv(
@@ -1256,15 +1552,20 @@ export function formatarTexto(r) {
       ...tabela(
         [
           { t: 'tipo' },
+          { t: 'papel' },
           { t: 'a partir de' },
           { t: 'minutos', d: true },
+          { t: 'quem respondeu' },
           { t: 'resposta' },
           { t: 'sobre' }
         ],
         r.esperas.lista.map((e) => [
           e.tipo,
+          ou(e.papel),
           hora(e.inicio),
           fmtMin(e.ms).replace(' min', ''),
+          // a resposta do dublê (rodada de teste) é o ritmo dele, não espera pelo Jean: a coluna separa as duas
+          e.respondida ? (e.respondidoPor === 'duble' ? 'dublê' : 'Jean') : '-',
           e.respondida
             ? e.tipo.startsWith('gate-')
               ? e.aprovado === true
@@ -1276,7 +1577,13 @@ export function formatarTexto(r) {
         ])
       )
     )
-    L.push(`  total: ${fmtMin(r.esperas.totalMs)} em ${r.esperas.lista.length} cartão(ões)`)
+    const doDuble = r.esperas.lista.filter((e) => e.respondidoPor === 'duble')
+    L.push(
+      `  total: ${fmtMin(r.esperas.totalMs)} esperando o Jean em ${r.esperas.lista.length - doDuble.length} cartão(ões)` +
+        (doDuble.length
+          ? ` · ritmo do dublê: ${fmtMin(r.esperas.dubleMs)} em ${doDuble.length} cartão(ões) (fora da espera pelo Jean)`
+          : '')
+    )
   }
 
   titulo('4. Fases')
@@ -1417,11 +1724,254 @@ export function formatarTexto(r) {
   titulo('8. Conferência com o atividade.json')
   if (!r.conferencia.length) L.push('  nada a conferir (faltam eventos ou campos)')
   else
-    for (const x of r.conferencia)
+    for (const x of r.conferencia) {
+      // "explicado" = a diferença existe mas tem causa conhecida (a nota diz qual): não é DIVERGE.
+      const rotulo = x.estado === 'explicado' ? 'explicado' : x.ok ? 'ok' : 'DIVERGE'
+      const num = x.composicao ? fmtUsd : ou
       L.push(
-        `  ${x.ok ? 'ok ' : 'DIVERGE'}  ${x.item}: ${ou(x.eventos)} × ${ou(x.atividade)} (dif. ${ou(x.diferenca)})`
+        `  ${rotulo.padEnd(9)}  ${x.item}: ${num(x.eventos)} × ${num(x.atividade)} (dif. ${num(x.diferenca)})`
       )
+      if (x.composicao)
+        L.push(
+          `             = ${x.composicao.map((p) => `${p.rotulo} ${fmtUsd(p.usd)} (${p.n}, ${p.fonte})`).join(' + ')} + resíduo ${fmtUsd(x.residuo)}`
+        )
+      if (x.nota) L.push(`             ${x.nota}`)
+    }
+
+  titulo('9. Tetos e sessões')
+  L.push(
+    '  teto do observar_projeto por perna — teto/no gancho: o que o hooks-da-perna registrou (o matcher de observar_projeto está lá?);',
+    '  passaram: chamadas que o gancho viu (hook-observacao); maior n: a maior contagem que ele viu; recusadas: observacao-recusada.'
+  )
+  L.push(
+    ...tabela(
+      [
+        { t: '#', d: true },
+        { t: 'papel/momento' },
+        { t: 'teto', d: true },
+        { t: 'no gancho' },
+        { t: 'passaram', d: true },
+        { t: 'maior n', d: true },
+        { t: 'recusadas', d: true },
+        { t: 'observar', d: true }
+      ],
+      r.tetos.porPerna.map((p, i) => [
+        p.perna,
+        p.momento ? `${p.papel}/${p.momento}` : p.papel,
+        p.valor !== null ? p.valor : p.gancho ? '-' : ND,
+        p.gancho ? (p.gancho.observarNoGancho ? 'sim' : 'NÃO') : ND,
+        p.hookObservacao,
+        ou(p.maiorN),
+        p.recusadasPeloTeto,
+        r.pernas[i].observacoes
+      ])
+    )
+  )
+  L.push(
+    `  recusas do teto: ${r.tetos.recusadasPeloTeto} · "-" = a perna não tem teto; n/d = o log não traz hooks-da-perna (ponte anterior a 28/10).`
+  )
+  L.push('  sessões novas (sessao-nova):')
+  if (!r.tetos.sessoesNovas.length) L.push('    nenhuma')
+  else
+    L.push(
+      ...tabela(
+        [
+          { t: 'hora' },
+          { t: 'perna', d: true },
+          { t: 'papel/momento' },
+          { t: 'motivo' },
+          { t: 'razão' },
+          { t: 'tokens × teto', d: true },
+          { t: 'descartou' }
+        ],
+        r.tetos.sessoesNovas.map((x) => [
+          hora(x.em),
+          ou(x.perna),
+          x.momento ? `${x.papel}/${x.momento}` : ou(x.papel),
+          ou(x.motivo),
+          ou(x.razao),
+          x.tokens !== null || x.teto !== null ? `${fmtTokens(x.tokens)} × ${fmtTokens(x.teto)}` : ND,
+          x.descartada ? String(x.descartada).slice(0, 8) : '-'
+        ])
+      )
+    )
+  const porSessao = contar(r.pernas.map((p) => p.sessao ?? ND))
+  L.push(`  pernas por sessão: ${pares(porSessao)}`)
+  for (const x of r.tetos.retomadasEForks)
+    L.push(
+      `    perna ${x.perna} ${x.momento ? `${x.papel}/${x.momento}` : x.papel}: ${x.tipo}${x.de ? ` da sessão ${String(x.de).slice(0, 8)}` : ''}`
+    )
+  if (gabarito) L.push(...formatarGabarito(gabarito))
   return L.join('\n') + '\n'
+}
+
+// ---------------------------------------------------------------------------
+// Gabarito (--gabarito <arquivo.json>)
+// ---------------------------------------------------------------------------
+// O gabarito é uma lista de conferências sobre o MESMO objeto que o `--json` imprime (docs/referencias/<ref>/gabarito.json).
+// Cada uma lê um valor — por `caminho`, ou contando `evento`s, `esperas` ou `recusas` — e o compara com `valor` por `op`.
+
+/** `a.b[papel=po][0].c` → [{chave:'a'},{chave:'b'},{filtro:['papel','po']},{indice:0},{chave:'c'}]. Ponto só separa fora de colchete; chave com barra é literal. */
+function tokensDoCaminho(caminho) {
+  const toks = []
+  let atual = ''
+  const fecha = () => {
+    if (atual) toks.push({ chave: atual })
+    atual = ''
+  }
+  for (let i = 0; i < caminho.length; i++) {
+    const ch = caminho[i]
+    if (ch === '.') fecha()
+    else if (ch === '[') {
+      fecha()
+      const j = caminho.indexOf(']', i)
+      if (j < 0) throw new Error(`caminho com "[" sem "]": ${caminho}`)
+      const dentro = caminho.slice(i + 1, j)
+      const eq = dentro.indexOf('=')
+      if (eq > 0) toks.push({ filtro: [dentro.slice(0, eq), dentro.slice(eq + 1)] })
+      else if (/^\d+$/.test(dentro)) toks.push({ indice: Number(dentro) })
+      else throw new Error(`colchete que não é [chave=valor] nem [n]: [${dentro}] em ${caminho}`)
+      i = j
+    } else atual += ch
+  }
+  fecha()
+  return toks
+}
+
+/** Lê um caminho no relatório. `{ achou: false }` quando alguma etapa não existe (nunca lança por causa do dado). */
+export function lerCaminho(raiz, caminho) {
+  let cur = raiz
+  for (const t of tokensDoCaminho(caminho)) {
+    if (t.chave !== undefined) {
+      if (cur !== null && typeof cur === 'object' && !Array.isArray(cur) && Object.hasOwn(cur, t.chave))
+        cur = cur[t.chave]
+      else if (t.chave === 'length' && (Array.isArray(cur) || typeof cur === 'string')) cur = cur.length
+      else return { achou: false }
+    } else if (t.filtro) {
+      if (!Array.isArray(cur)) return { achou: false }
+      cur = cur.filter((x) => x !== null && typeof x === 'object' && String(x[t.filtro[0]]) === t.filtro[1])
+    } else {
+      if (!Array.isArray(cur) || t.indice >= cur.length) return { achou: false }
+      cur = cur[t.indice]
+    }
+    if (cur === undefined) return { achou: false }
+  }
+  return { achou: true, valor: cur }
+}
+
+const mesmo = (x, y) => JSON.stringify(x) === JSON.stringify(y)
+const OPS = ['==', '!=', '<=', '>=', 'contem', 'nao-contem', 'existe']
+
+function compara(op, veio, esperado) {
+  const contem = () => {
+    if (typeof veio === 'string') return veio.toLowerCase().includes(String(esperado).toLowerCase())
+    if (Array.isArray(veio)) return veio.some((x) => mesmo(x, esperado))
+    return false
+  }
+  switch (op) {
+    case '==':
+      return mesmo(veio, esperado)
+    case '!=':
+      return !mesmo(veio, esperado)
+    case '<=':
+      return Number.isFinite(veio) && veio <= esperado
+    case '>=':
+      return Number.isFinite(veio) && veio >= esperado
+    case 'contem':
+      return contem()
+    case 'nao-contem':
+      return !contem()
+    case 'existe':
+      return (veio !== undefined && veio !== null) === (esperado !== false)
+    default:
+      return false
+  }
+}
+
+const mostra = (v) =>
+  v === null || v === undefined
+    ? ND
+    : typeof v === 'string'
+      ? JSON.stringify(v)
+      : typeof v === 'object'
+        ? JSON.stringify(v).slice(0, 80)
+        : String(v)
+
+/** Uma conferência do gabarito: `{ id, ok, veio, texto, esperado, motivo? }`. Nada aqui lança por causa do dado: o que falta vira FALHOU. */
+function conferirUma(r, c) {
+  const base = { id: c.id ?? '?', texto: c.texto ?? '' }
+  const esperadoTxt = c.op === 'existe' ? (c.valor === false ? 'não existe' : 'existe') : `${c.op} ${c.dentre ? `dentre ${mostra(c.dentre)}` : mostra(c.valor)}`
+  if (!OPS.includes(c.op)) return { ...base, ok: false, veio: null, esperado: String(c.op), motivo: `operador desconhecido "${c.op}"` }
+  let achado
+  if (typeof c.caminho === 'string') achado = lerCaminho(r, c.caminho)
+  else if (c.evento) {
+    // chamadas MCP da perna daquele papel, por nome (ferramenta-inicio); sem JSONL não há o que contar
+    const nomes = [].concat(c.evento.nome ?? [])
+    achado = r.eventos
+      ? { achou: true, valor: somar(nomes.map((n) => r.chamadasPorPapel?.[c.evento.papel]?.[n] ?? 0)) }
+      : { achou: false }
+  } else if (c.esperas) {
+    achado = r.eventos
+      ? {
+          achou: true,
+          valor: r.esperas.lista.filter(
+            (e) =>
+              e.tipo === c.esperas.tipo &&
+              (c.esperas.papel === undefined || e.papel === c.esperas.papel) &&
+              (c.esperas.resposta === undefined || e.resposta === c.esperas.resposta)
+          ).length
+        }
+      : { achou: false }
+  } else if (c.recusas) {
+    const trecho = c.recusas.motivo === undefined ? null : String(c.recusas.motivo).toLowerCase()
+    achado = r.eventos
+      ? {
+          achou: true,
+          valor: r.recusas.lista.filter(
+            (x) => x.papel === c.recusas.papel && (trecho === null || x.motivo.toLowerCase().includes(trecho))
+          ).length
+        }
+      : { achou: false }
+  } else return { ...base, ok: false, veio: null, esperado: esperadoTxt, motivo: 'conferência sem caminho, evento, esperas nem recusas' }
+
+  // `existe` responde também ao que não está lá; as outras operações não têm o que comparar.
+  if (!achado.achou && c.op !== 'existe')
+    return { ...base, ok: false, veio: null, esperado: esperadoTxt, motivo: 'campo ausente' }
+  const veio = achado.achou ? achado.valor : undefined
+  if (veio === null && c.op !== 'existe')
+    return { ...base, ok: false, veio: null, esperado: esperadoTxt, motivo: 'sem dado (n/d)' }
+  // `dentre`: qualquer um dos valores serve; nas operações negativas, nenhum deles pode servir.
+  const alvos = Array.isArray(c.dentre) ? c.dentre : [c.valor]
+  const negativa = c.op === '!=' || c.op === 'nao-contem'
+  const ok = negativa ? alvos.every((v) => compara(c.op, veio, v)) : alvos.some((v) => compara(c.op, veio, v))
+  return { ...base, ok, veio: veio === undefined ? null : veio, esperado: esperadoTxt }
+}
+
+/** Aplica o gabarito ao relatório (`analisar`). Devolve `{ referencia, versao, placar: { ok, total, texto }, conferencias }`. */
+export function avaliarGabarito(r, gabarito) {
+  if (!gabarito || !Array.isArray(gabarito.conferencias))
+    throw new Error('gabarito sem a lista "conferencias"')
+  const conferencias = gabarito.conferencias.map((c) => conferirUma(r, c))
+  const ok = conferencias.filter((c) => c.ok).length
+  return {
+    referencia: gabarito.referencia ?? null,
+    versao: gabarito.versao ?? null,
+    placar: { ok, total: conferencias.length, texto: `${ok} de ${conferencias.length}` },
+    conferencias
+  }
+}
+
+/** A seção do gabarito no texto: uma linha por conferência e o placar. */
+export function formatarGabarito(g) {
+  const L = ['', `## 10. Gabarito${g.referencia ? ` ${g.referencia}` : ''}${g.versao ? ` v${g.versao}` : ''}`]
+  for (const c of g.conferencias)
+    L.push(
+      c.ok
+        ? `  ok      ${c.id} — ${c.texto}`
+        : `  FALHOU  ${c.id} — ${c.texto}: esperado ${c.esperado}, veio ${c.motivo === 'campo ausente' ? 'campo ausente' : mostra(c.veio)}${c.motivo && c.motivo !== 'campo ausente' ? ` (${c.motivo})` : ''}`
+    )
+  L.push(`  placar: ${g.placar.texto}`)
+  return L
 }
 
 // ---------------------------------------------------------------------------
@@ -1440,7 +1990,7 @@ export function numerosDoCabecalho(r) {
     ['custo total', c.custo.totalUsd, fmtUsd],
     ['  fases e reviews', c.custo.fasesUsd, fmtUsd],
     ['  condução', c.custo.conducaoUsd, fmtUsd],
-    ['  condução %', c.custo.conducaoPct, fmtPct],
+    ['  condução %', c.custo.conducaoFracao, fmtPct],
     ['  PO', pr('po'), fmtUsd],
     ['  Arquiteta', pr('arquiteta'), fmtUsd],
     ['  techlead', pr('techlead'), fmtUsd],
@@ -1468,7 +2018,13 @@ export function numerosDoCabecalho(r) {
     ['  arquiteta/triagem', mom('arquiteta/triagem'), String],
     ['  arquiteta/fechamento', mom('arquiteta/fechamento'), String],
     ['recusas de ferramenta', c.recusas, String],
+    ['  recusas do teto de observação', c.tetos.recusasDoTeto, String],
     ['pernas', c.pernas, String],
+    ['  sessões novas por contexto grande', c.tetos.sessoesNovasPorContexto, String],
+    ['  retomadas', c.tetos.retomadas, String],
+    ['  forks', c.tetos.forks, String],
+    ['  ritmo do dublê', c.ritmoDoDubleMs, fmtDur],
+    ['  fases com falha nova na verificação', c.verificacao.fasesComFalhaNova, String],
     ['maior cacheLeitura', c.maiorCacheLeitura, fmtTokens]
   ]
 }
@@ -1513,7 +2069,15 @@ export function formatarComparacao(a, b, nomeA = 'A', nomeB = 'B') {
 // ---------------------------------------------------------------------------
 
 export function lerArgumentos(argv) {
-  const r = { pastaOuSlug: null, contra: null, json: false, raiz: null, sessao: null, ajuda: false }
+  const r = {
+    pastaOuSlug: null,
+    contra: null,
+    json: false,
+    raiz: null,
+    sessao: null,
+    gabarito: null,
+    ajuda: false
+  }
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]
     if (x === '--json') r.json = true
@@ -1521,6 +2085,7 @@ export function lerArgumentos(argv) {
     else if (x === '--contra') r.contra = argv[++i] ?? null
     else if (x === '--raiz') r.raiz = argv[++i] ?? null
     else if (x === '--sessao') r.sessao = argv[++i] ?? null
+    else if (x === '--gabarito') r.gabarito = argv[++i] ?? null
     else if (x.startsWith('--')) throw new Error(`opção desconhecida: ${x}`)
     else if (!r.pastaOuSlug) r.pastaOuSlug = x
     else throw new Error(`argumento a mais: ${x}`)
@@ -1528,11 +2093,13 @@ export function lerArgumentos(argv) {
   return r
 }
 
-const AJUDA = `npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
+const AJUDA = `npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--gabarito <arquivo.json>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
 
   <pasta-ou-slug>  a pasta da atividade (tem atividade.json) ou o slug, inteiro ou um pedaço único dele;
                    o slug é procurado em <raiz>/atividades e <raiz>/backlog (raiz: --raiz, MIKOSHI_RAIZ ou o HOME).
   --contra         compara com outra atividade, lado a lado, nos números do cabeçalho.
+  --gabarito       confere o relatório contra um gabarito (docs/referencias/<ref>/gabarito.json): uma linha por
+                   conferência e o placar "N de M"; no --json, vira o campo "gabarito".
   --json           saída para máquina (o relatório inteiro; com --contra, { a, b, comparacao }).
   --sessao         o JSONL da sessão, se não estiver onde o script procura.
 `
@@ -1551,7 +2118,19 @@ export function executar(argv, escrever = (t) => process.stdout.write(t)) {
   }
   const a = carregar(op.pastaOuSlug, op)
   const b = op.contra ? carregar(op.contra, { raiz: op.raiz }) : null
+  // O gabarito confere o relatório de A (o `--json` sem o próprio campo `gabarito`).
+  let gabarito = null
+  if (op.gabarito) {
+    let bruto
+    try {
+      bruto = JSON.parse(readFileSync(op.gabarito, 'utf8'))
+    } catch (err) {
+      throw new Error(`não consegui ler o gabarito ${op.gabarito}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    gabarito = avaliarGabarito(a, bruto)
+  }
   if (op.json) {
+    if (gabarito) a.gabarito = gabarito
     escrever(
       JSON.stringify(
         b
@@ -1572,7 +2151,11 @@ export function executar(argv, escrever = (t) => process.stdout.write(t)) {
     return 0
   }
   // Com --contra o que interessa é a régua lado a lado; o relatório inteiro de cada uma sai sem o --contra.
-  escrever(b ? formatarComparacao(a, b) : formatarTexto(a))
+  escrever(
+    b
+      ? formatarComparacao(a, b) + (gabarito ? formatarGabarito(gabarito).join('\n') + '\n' : '')
+      : formatarTexto(a, gabarito)
+  )
   return 0
 }
 

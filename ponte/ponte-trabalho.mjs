@@ -253,6 +253,11 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     // docs/PLANO-IA-ENXUTA.md: a .IA que esta sessão não escreve (fase comum).
     protegerIA = Array.isArray(msg.protegerIA) ? msg.protegerIA.filter((x) => typeof x === 'string') : null
     raizesExtras = Array.isArray(msg.raizesExtras) ? msg.raizesExtras.filter((x) => typeof x === 'string') : null
+    // Rodada 0 da REIN (28/10, item J): o dev da fase 3 criou `~/atividades/pendencia-ctrle-no-cabecalho-da-os/provas/` — pasta solta na
+    // raiz das atividades. A Arquiteta manda a pasta desta atividade e a pasta-mãe; o envelope (`avaliarPastaDaAtividade`) recusa
+    // escrever fora de `<atividade>/provas/` e ler ou escrever em outra atividade.
+    pastaDaAtividade = typeof msg.pastaDaAtividade === 'string' && msg.pastaDaAtividade ? msg.pastaDaAtividade : null
+    pastaDasAtividades = typeof msg.pastaDasAtividades === 'string' && msg.pastaDasAtividades ? msg.pastaDasAtividades : null
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
     // A base de cada pasta com ADRs (2026-10-26): quando a Arquiteta manda o mapa, ele é a única fonte — num projeto com vários
     // repositórios a base é de cada um, e a de `branchBaseArg` é só a do repositório da fase.
@@ -375,6 +380,9 @@ let regrasDosRepositorios = null
 let protegerIA = null
 // Pastas fora da raiz que esta sessão pode LER (o observador lê a pasta da atividade e o backlog, 2026-10-23).
 let raizesExtras = null
+/** A pasta desta atividade e a pasta-mãe das atividades (item J, 28/10): escrita de prova só em `<atividade>/provas/`. */
+let pastaDaAtividade = null
+let pastaDasAtividades = null
 
 /** As decisões (ADR) existentes — só na fase de documentação. */
 let adrsExistentes = null
@@ -489,6 +497,7 @@ function ctxDoEnvelope(input) {
     ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {}),
     ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {}),
     ...(raizesExtras?.length ? { raizesExtras } : {}),
+    ...(pastaDaAtividade ? { pastaDaAtividade, ...(pastaDasAtividades ? { pastaDasAtividades } : {}) } : {}),
     ...(adrsExistentes?.length ? { adrsExistentes, cwd: process.cwd() } : {})
   }
 }

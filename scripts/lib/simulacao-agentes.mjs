@@ -125,6 +125,21 @@ async function* chamar(
   fala,
   { tolerar = false, recusaEsperada = false } = {}
 ) {
+  // Regra do teste (decisão do Jean, 28/10): o techlead decide o teste da fase (`decidir_teste`) antes de `executar_fase`, e o
+  // dev escreve só aquele caso. O simulador decide uma vez por fase, pela origem dela: correção própria do techlead estende o
+  // teste da fase 3 (o caso da tarefa em dia); as outras têm arquivo novo `testes/fase-N.mjs`, como o dev falso escreve.
+  if ((nome === 'executar_fase' || nome === 'executar_fases') && !sim.semDecisaoDeTeste) {
+    const numeros = nome === 'executar_fase' ? [args.numero] : args.fases ?? args.numeros ?? []
+    for (const numero of numeros) {
+      const fase = lerAtividade(sim).fases.find((f) => f.numero === numero)
+      if (!fase || fase.testeDecidido || fase.tipo === 'ambiente' || fase.documentacao || fase.so_comentario) continue
+      const d =
+        fase.origem === 'techlead'
+          ? { arquivo: 'testes/fase-3.mjs', caso: 'a tarefa em dia sai com a classe em-dia', situacao: 'estendido', redundancia: 'o teste da fase 3 só cobre a vencida; nenhum teste de testes/ prova a tarefa em dia' }
+          : { arquivo: `testes/fase-${numero}.mjs`, caso: `fase ${numero}`, situacao: 'novo', redundancia: `nenhum teste em testes/ prova "${fase.nome}"; um arquivo por fase, como o plano manda` }
+      yield* chamar(sim, perna, 'decidir_teste', { numero, ...d }, `Decido o teste da fase ${numero}: ${d.arquivo} (${d.situacao}); conferi os testes da área.`)
+    }
+  }
   const id = `tu_sim_${++sim.seq}`
   yield mensagemDoModelo(perna, fala, id, nome, args)
   await dormir(sim.ritmo)

@@ -26,7 +26,13 @@ const EXT_DE_DOCUMENTO = new Set(['md', 'markdown', 'txt', 'rst', 'adoc'])
 /** Extensões de template de tela (os textos da interface moram neles). `.vue` e `.blade.php` são tratados à parte. */
 const EXT_DE_TEMPLATE = new Set(['html', 'htm', 'ejs', 'hbs', 'twig', 'njk', 'vue'])
 const PASTAS_DE_TEXTO_DE_INTERFACE = new Set(['locales', 'locale', 'lang', 'i18n', 'translations'])
-const PASTAS_DE_TELA = new Set(['pages', 'views', 'screens', 'components', 'templates'])
+/**
+ * H (rodada 0 da REIN, 28/10): a guarda "textos de interface" recusou `src/paginas` e `src/router` do Web — os nomes em português e as
+ * pastas de rota não estavam aqui. Agora entram `paginas`, `telas`, `vistas`, `componentes`, `layouts` (templates de tela, para ler os
+ * TEXTOS) e `router`/`routes`/`rotas` (a tabela de rotas é o mapa do produto: que telas existem e em que endereço).
+ */
+const PASTAS_DE_TELA = new Set(['pages', 'views', 'screens', 'components', 'templates', 'paginas', 'páginas', 'telas', 'vistas', 'componentes', 'layouts'])
+const PASTAS_DE_ROTA = new Set(['router', 'routes', 'rotas'])
 
 /** Separa o caminho em segmentos, já relativo à raiz do projeto quando ela é dada. `..` fica no resultado (quem chama recusa). */
 function segmentosDe(caminho: string, raiz?: string): string[] {
@@ -66,7 +72,10 @@ export function razaoDeRecusaDoCaminho(caminho: string, raiz?: string): string |
   if ((naDocs || naIA) && !EXT_DE_CODIGO.has(ext)) return null
   const emTextoDeInterface = baixo.some((s) => PASTAS_DE_TEXTO_DE_INTERFACE.has(s))
   const emTela = baixo.some((s) => PASTAS_DE_TELA.has(s))
+  const emRota = baixo.some((s) => PASTAS_DE_ROTA.has(s))
   if (ext === 'po' || ext === 'pot') return null
+  // H: a tabela de rotas (`src/router/index.ts`, `routes.js`) diz que telas existem e em que endereço — produto, não lógica.
+  if (emRota && (ext === 'ts' || ext === 'js' || ext === 'mjs' || !ext)) return null
   if (emTextoDeInterface && (ext === 'json' || ext === 'yml' || ext === 'yaml')) return null
   if (baixo.includes('lang') && ext === 'php') return null
   if (base.endsWith('.blade.php')) return null

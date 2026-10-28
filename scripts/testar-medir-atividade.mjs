@@ -25,7 +25,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   analisar,
+  avaliarGabarito,
   carregarAtividade,
+  esperasDoJean,
   eventosDoSlug,
   executar,
   fmtDur,
@@ -34,6 +36,7 @@ import {
   formatarComparacao,
   formatarTexto,
   lerArgumentos,
+  lerCaminho,
   lerJsonl,
   localizarAtividade,
   montarPernas,
@@ -981,7 +984,8 @@ igual(
   [6, 38 * 60 + 30 - 360]
 )
 perto('custo total e partes (1,35 fases + 2,65 condução)', c.custo.totalUsd, 4)
-perto('condução em % do total', c.custo.conducaoPct, 0.6625)
+perto('condução em % do total (0 a 100, como o gabarito e a régua falam)', c.custo.conducaoPct, 66.25)
+perto('a fração da condução fica à parte, para o texto', c.custo.conducaoFracao, 0.6625)
 igual(
   'condução por papel e % da condução',
   c.custo.porPapel.map((p) => [p.papel, p.usd, Math.round(p.pct * 10000) / 10000]),
@@ -1392,8 +1396,10 @@ try {
     json: true,
     raiz: 'r',
     sessao: null,
+    gabarito: null,
     ajuda: false
   })
+  igual('--gabarito recebe o arquivo', lerArgumentos(['x', '--gabarito', 'g.json']).gabarito, 'g.json')
   let lancou = false
   try {
     lerArgumentos(['--que-nao-existe'])
@@ -1409,6 +1415,426 @@ try {
   )
 } finally {
   rmSync(raiz, { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------------------
+// (13) a rodada 0 em miniatura (28/10): a perna da PO que antecede o iniciar_atividade, a composição do custo, o plano.json,
+//      os tetos e as sessões, o dublê do Jean e o gabarito. Um JSONL só, montado à mão, com os números para dar conta de cabeça.
+//
+//   po (nova)        0:00 → 5:02   observar 1 (+ a cópia "detalhe", que não conta); uso 0,50      <- ANTES do `atividade`... depois do agente
+//   po (retomada)    5:02 → 6:00   gate da SPEC respondido pelo DUBLÊ (20 s); uso 0,30
+//   arq/plano (nova) 6:00 → 9:00   sessao-nova por contexto grande; teto 2; 3 observações (a 3ª recusada pelo teto)
+//   techlead (fork)  9:00 → 12:00  executar_fases [1,2]; devs 1,00 + 0,50; uma recusa "fora do papel"
+//   qa (nova)       12:00 → 13:00  uma pergunta ao Jean (20 s, respondida por ele)
+//   arq/fech (ret.) 13:00 → 15:00  revisor 2,00; observador (uso) 0,40; documentações 0,30 + 0,20; gate do merge sem resposta
+// ---------------------------------------------------------------------------
+console.log('(13) a rodada 0 em miniatura')
+{
+  const SLUG2 = 'lab-2026-10-28-rodada-zero'
+  const ev2 = []
+  /** Evento no instante m:s (+ ms) desde as 10:00Z. A ponte de 28/10 grava `agente`/`hooks-da-perna`/`sessao-nova` ANTES do `sessao`. */
+  const x = (m, s, event, campos = {}, ms = 0) =>
+    ev2.push({ em: new Date(T0 + (m * 60 + s) * 1000 + ms).toISOString(), event, ...campos })
+  const ferr = (m, s, ator, nome, id, extra = {}) =>
+    x(m, s, 'ferramenta-inicio', { ator, toolUseId: id, nome: `mcp__arquiteta__${nome}`, input: {}, ...extra })
+
+  // PO, 1ª perna: o `agente` (motivo inicio) vem ANTES do `sessao` e do `atividade` que dá o slug
+  x(0, 0, 'agente', { ator: 'po', papel: 'po', modelo: 'claude-opus-5', motivo: 'inicio', sessao: 'nova' })
+  x(0, 3, 'sessao', { ator: 'po', sessionId: 'aaaa1111-0000', modelo: 'claude-opus-5', papel: 'po', sessao: 'nova' })
+  // A ponte repete o `atividade` com o slug depois de cada `sessao` (é o que re-ancora o JSONL compartilhado)
+  const ativ = (m, s, estado) =>
+    x(m, s, 'atividade', { ator: 'arquiteta', resumo: { projeto: 'lab', slug: SLUG2, titulo: 'Rodada zero', estado } })
+  ativ(0, 5, 'recebida')
+  x(0, 10, 'uso', { ator: 'po', modelo: 'claude-opus-5', entrada: 1, saida: 1, cacheEscrita: 0, cacheLeitura: 50000, custoEstimadoUsd: 0.5 })
+  ferr(0, 20, 'po', 'observar_projeto', 'p1')
+  x(0, 20, 'ferramenta-inicio', { nome: 'observar_projeto', detalhe: true, input: {} }) // a cópia "detalhe": sem ator, não conta
+  x(0, 30, 'ferramenta-resultado', { ator: 'po', toolUseId: 'p1', nome: 'mcp__arquiteta__observar_projeto', ok: true, ms: 10000 })
+  x(5, 0, 'interrompido', { ator: 'po' })
+  // PO, 2ª perna: retomada da mesma sessão
+  x(5, 2, 'agente', { ator: 'po', papel: 'po', modelo: 'claude-opus-5', motivo: 'retomada', sessao: 'retomada', sessaoDe: 'aaaa1111-0000' })
+  x(5, 3, 'sessao', { ator: 'po', sessionId: 'aaaa1111-0000', modelo: 'claude-opus-5', papel: 'po', sessao: 'retomada' })
+  ativ(5, 4, 'spec')
+  x(5, 10, 'pergunta', { ator: 'po', id: 'g1', tipo: 'gate-spec', texto: 'SPEC…' })
+  x(5, 30, 'resposta', { ator: 'jean', id: 'g1', tipo: 'gate-spec', texto: 'ok', aprovado: true, respondidoPor: 'duble' })
+  x(5, 40, 'uso', { ator: 'po', modelo: 'claude-opus-5', entrada: 1, saida: 1, cacheEscrita: 0, cacheLeitura: 60000, custoEstimadoUsd: 0.3 })
+  // Arquiteta do plano: o contexto da retomada estourou o teto do modelo e a sessão nasceu nova
+  x(6, 0, 'sessao-nova', { ator: 'arquiteta', motivo: 'contexto-grande', papel: 'arquiteta', momento: 'plano', retomadaDescartada: 'bbbb2222-0000', razao: 'tokens', tokens: 159079, teto: 150000 })
+  x(6, 0, 'agente', { ator: 'arquiteta', papel: 'arquiteta', momento: 'plano', modelo: 'claude-opus-5', motivo: 'troca', sessao: 'nova' }, 500)
+  x(6, 0, 'hooks-da-perna', { ator: 'arquiteta', papel: 'arquiteta', momento: 'plano', teto: 2, matchers: ['mcp__arquiteta__assumir_atividade', 'mcp__arquiteta__observar_projeto'] }, 600)
+  x(6, 2, 'sessao', { ator: 'arquiteta', sessionId: 'bbbb2222-1111', modelo: 'claude-opus-5', papel: 'arquiteta', momento: 'plano', sessao: 'nova' })
+  ativ(6, 3, 'plano')
+  ferr(6, 10, 'arquiteta', 'observar_projeto', 'a1')
+  x(6, 10, 'hook-observacao', { ator: 'arquiteta', tool: 'mcp__arquiteta__observar_projeto', toolUseId: 'a1', n: 1, teto: 2 })
+  x(6, 40, 'ferramenta-resultado', { ator: 'arquiteta', toolUseId: 'a1', nome: 'mcp__arquiteta__observar_projeto', ok: true, ms: 30000 })
+  ferr(6, 50, 'arquiteta', 'observar_projeto', 'a2')
+  x(6, 50, 'hook-observacao', { ator: 'arquiteta', tool: 'mcp__arquiteta__observar_projeto', toolUseId: 'a2', n: 2, teto: 2 })
+  x(7, 20, 'ferramenta-resultado', { ator: 'arquiteta', toolUseId: 'a2', nome: 'mcp__arquiteta__observar_projeto', ok: true, ms: 30000 })
+  ferr(7, 30, 'arquiteta', 'observar_projeto', 'a3')
+  x(7, 30, 'hook-observacao', { ator: 'arquiteta', tool: 'mcp__arquiteta__observar_projeto', toolUseId: 'a3', n: 3, teto: 2 })
+  x(7, 30, 'observacao-recusada', { ator: 'arquiteta', papel: 'arquiteta', momento: 'plano', n: 3 })
+  x(7, 31, 'ferramenta-resultado', { ator: 'arquiteta', toolUseId: 'a3', nome: 'mcp__arquiteta__observar_projeto', ok: false, ms: 50, resumo: 'Recusado: teto de 2 observações nesta perna.' })
+  ferr(8, 0, 'arquiteta', 'procurar_consumidores', 'a4')
+  ferr(8, 10, 'arquiteta', 'consultar_ambiente', 'a5')
+  // Techlead por fork; sem teto de observação (o gancho dele não registra observar_projeto)
+  x(9, 0, 'agente', { ator: 'techlead', papel: 'techlead', modelo: 'claude-sonnet-5', motivo: 'troca', sessao: 'fork', sessaoDe: 'bbbb2222-1111' })
+  x(9, 0, 'hooks-da-perna', { ator: 'techlead', papel: 'techlead', momento: null, teto: null, matchers: ['mcp__arquiteta__assumir_atividade'] }, 10)
+  x(9, 2, 'sessao', { ator: 'techlead', sessionId: 'cccc3333-0000', modelo: 'claude-sonnet-5', papel: 'techlead', sessao: 'fork' })
+  ativ(9, 3, 'executando')
+  ferr(9, 10, 'techlead', 'executar_fases', 'z1', { input: { numeros: [1, 2] } })
+  x(9, 15, 'paralelo-inicio', { ator: 'techlead', fases: [1, 2] })
+  x(9, 30, 'ferramenta-resultado', { ator: 'techlead', toolUseId: 'zx', nome: 'mcp__arquiteta__ver_tela', ok: false, ms: 5, resumo: 'Recusado: ver_tela está fora do papel do techlead; as dele são executar_fase, julgar_fase.' })
+  x(11, 0, 'fase-fim', { ator: 'executor', fase: 1, subtype: 'success', sessionId: 'd1', custoUsd: 1.0, ms: 100000, modelo: 'claude-sonnet-5', resultado: 'pronto' })
+  x(11, 10, 'fase-fim', { ator: 'executor', fase: 2, subtype: 'success', sessionId: 'd2', custoUsd: 0.5, ms: 100000, modelo: 'claude-sonnet-5', resultado: 'pronto' })
+  x(11, 20, 'verificacao-da-fase', { numero: 1, resultados: [{ comando: 'npm run lint', codigo: 1, antes: 0 }] })
+  x(11, 30, 'verificacao-da-fase', { numero: 2, resultados: [{ comando: 'npm run lint', codigo: 0, antes: 0 }] })
+  // QA em sessão nova; uma pergunta que o Jean respondeu (20 s)
+  x(12, 0, 'agente', { ator: 'qa', papel: 'qa', modelo: 'claude-haiku-4-5', motivo: 'troca', sessao: 'nova' })
+  x(12, 10, 'tela', { ator: 'qa', ok: true, passos: 1, passos_ok: 1, ms: 1000 })
+  x(12, 20, 'pergunta', { ator: 'qa', id: 'q1', tipo: 'pergunta', texto: 'Qual o login?' })
+  x(12, 40, 'resposta', { ator: 'jean', id: 'q1', tipo: 'pergunta', texto: 'demo', aprovado: false })
+  // Fechamento: retoma a sessão da Arquiteta do plano; revisor, observador e documentações
+  x(13, 0, 'agente', { ator: 'arquiteta', papel: 'arquiteta', momento: 'fechamento', modelo: 'claude-opus-5', motivo: 'troca', sessao: 'retomada', sessaoDe: 'bbbb2222-1111' })
+  x(13, 0, 'hooks-da-perna', { ator: 'arquiteta', papel: 'arquiteta', momento: 'fechamento', teto: 2, matchers: ['mcp__arquiteta__observar_projeto'] }, 10)
+  x(13, 10, 'fase-fim', { ator: 'revisor', subtype: 'success', sessionId: 'r1', custoUsd: 2.0, ms: 60000, modelo: 'claude-opus-5', resultado: '[corrige] x' })
+  x(13, 20, 'uso', { ator: 'observador', modelo: 'claude-haiku-4-5', entrada: 1, saida: 1, cacheEscrita: 0, cacheLeitura: 10000, custoEstimadoUsd: 0.4 })
+  x(13, 30, 'documentacao-feita', { ator: 'arquiteta', id: 'd-1', arquivos: ['docs/a.md'], modelo: 'claude-sonnet-5', custoUsd: 0.3, ms: 1000 })
+  x(13, 40, 'documentacao-feita', { ator: 'arquiteta', id: 'd-2', arquivos: ['docs/b.md'], modelo: 'claude-sonnet-5', custoUsd: 0.2, ms: 1000 })
+  x(15, 0, 'pergunta', { ator: 'arquiteta', id: 'm1', tipo: 'gate-merge', texto: 'Posso fazer o merge?' })
+
+  const fase = (numero, origem, extra = {}) => ({ numero, nome: `f${numero}`, origem, estado: 'ok', tentativa: 1, ...extra })
+  const ATIV2 = {
+    apelido: 'lab',
+    slug: SLUG2,
+    titulo: 'Rodada zero',
+    objetivo: 'x',
+    estado: 'aguardando-merge',
+    criadaEm: new Date(T0 + 5000).toISOString(), // o iniciar_atividade grava depois do 1º `agente`
+    custoFasesUsd: 4.4,
+    custoConducaoUsd: 1.0,
+    custoTotalUsd: 5.4,
+    custoPorPapelUsd: { po: 0.8, arquiteta: 0.1, techlead: 0.1 },
+    documentacoes: [{ id: 'd-1' }, { id: 'd-2' }],
+    fases: [
+      fase(1, 'plano', { repositorio: 'Api' }),
+      fase(2, 'plano', { repositorio: 'Web' }),
+      fase(3, 'review', { repositorio: 'Web', acrescentadaEm: new Date(T0 + 13 * 60000).toISOString() }),
+      fase(4, 'ja-existia', { repositorio: 'Web', acrescentadaEm: new Date(T0 + 12 * 60000).toISOString() })
+    ]
+  }
+  const PLANO2 = {
+    fases: [{ numero: 1, origem: 'plano' }, { numero: 2, origem: 'plano' }, { numero: 3, origem: 'review' }],
+    qa: { exigida: false }
+  }
+  const SPEC2 = {
+    criterios: [
+      { id: 'C1', provaPor: 'tela' },
+      { id: 'C2', provaPor: 'tela' },
+      { id: 'C3', provaPor: 'api' }
+    ],
+    contrato: { muda: true },
+    perguntasParaArquiteta: ['Qual   método\n do Ctrl-e?']
+  }
+  const montar = (ativ = ATIV2, plano = PLANO2) =>
+    analisar({
+      atividade: ativ,
+      eventos: ev2.map((v, i) => ({ ...v, seq: i })),
+      plano,
+      spec: SPEC2
+    })
+  const r2 = montar()
+
+  console.log('(13a) a perna anterior ao `atividade` entra')
+  {
+    // O mesmo JSONL, com `sessao` antes do `atividade`, como a ponte grava: o `agente` motivo inicio não pode cair no reset.
+    const completo = ev2.map((v, i) => ({ ...v, seq: i }))
+    const doSlug = eventosDoSlug(completo, SLUG2)
+    igual('o 1º evento da atividade é o `agente` da PO, e nada some', [doSlug[0].event, doSlug.length], ['agente', ev2.length])
+    // início do arquivo, abertura sem dono (atual === null)
+    igual(
+      'abertura (agente, hooks) antes do sessao vai junto da atividade que vem depois',
+      eventosDoSlug(
+        [
+          { event: 'agente', motivo: 'inicio', em: em(0, 0), seq: 0 },
+          { event: 'hooks-da-perna', em: em(0, 1), seq: 1 },
+          { event: 'sessao', em: em(0, 2), seq: 2 },
+          { event: 'atividade', resumo: { slug: 'y' }, em: em(0, 3), seq: 3 },
+          { event: 'texto', em: em(0, 4), seq: 4 }
+        ],
+        'y'
+      ).map((v) => v.event),
+      ['agente', 'hooks-da-perna', 'sessao', 'atividade', 'texto']
+    )
+    // meio do arquivo: o `agente inicio` da NOVA atividade vem depois de eventos da anterior e não é dela
+    const dois = [
+      { event: 'atividade', resumo: { slug: 'anterior' }, em: em(-20), seq: 0 },
+      { event: 'texto', em: em(-19), seq: 1 },
+      { event: 'agente', motivo: 'inicio', em: em(0, 0), seq: 2 },
+      { event: 'sessao', em: em(0, 2), seq: 3 },
+      { event: 'atividade', resumo: { slug: 'nova' }, em: em(0, 3), seq: 4 }
+    ]
+    igual('o agente inicio é da atividade nova', eventosDoSlug(dois, 'nova').map((v) => v.event), ['agente', 'sessao', 'atividade'])
+    igual('e deixa de ser da anterior', eventosDoSlug(dois, 'anterior').map((v) => v.event), ['atividade', 'texto'])
+    // retomada da mesma atividade: o agente (motivo retomada) fica onde estava, sem sumir nem duplicar
+    const retoma = [
+      { event: 'sessao', em: em(0, 0), seq: 0 },
+      { event: 'atividade', resumo: { slug: 'y' }, em: em(0, 1), seq: 1 },
+      { event: 'agente', motivo: 'retomada', em: em(5, 0), seq: 2 },
+      { event: 'sessao', em: em(5, 1), seq: 3 },
+      { event: 'atividade', resumo: { slug: 'y' }, em: em(5, 2), seq: 4 },
+      { event: 'texto', em: em(5, 3), seq: 5 }
+    ]
+    igual(
+      'uma retomada não perde nem duplica o agente',
+      eventosDoSlug(retoma, 'y').map((v) => v.event).sort(),
+      ['agente', 'atividade', 'atividade', 'sessao', 'sessao', 'texto']
+    )
+    igual(
+      'seis pernas, a 1ª da PO desde o primeiro `agente`',
+      r2.pernas.map((p) => `${p.papel}${p.momento ? '/' + p.momento : ''}`),
+      ['po', 'po', 'arquiteta/plano', 'techlead', 'qa', 'arquiteta/fechamento']
+    )
+    igual('a 1ª perna começa às 10:00:00 (antes da criação, 10:00:05)', r2.pernas[0].inicio, T0)
+    igual('duração da 1ª perna: até a retomada, 5:02', r2.pernas[0].duracaoMs / 1000, 302)
+    perto('o custo da PO antes do `atividade` entra na perna 1', r2.pernas[0].custoUsd, 0.5)
+    perto('e o da retomada na perna 2', r2.pernas[1].custoUsd, 0.3)
+    igual('chamadas da 1ª perna (a cópia "detalhe" não conta)', [r2.pernas[0].chamadas, r2.pernas[0].observacoes], [1, 1])
+    igual(
+      'como cada sessão começou (e o `sessao-nova` gravado ANTES do agente vale para a perna dele)',
+      r2.pernas.map((p) => p.sessao),
+      ['nova', 'retomada', 'nova', 'fork', 'nova', 'retomada']
+    )
+    igual('o fork e a retomada guardam de onde vieram', [r2.pernas[1].sessaoDe, r2.pernas[3].sessaoDe], ['aaaa1111-0000', 'bbbb2222-1111'])
+    const t2 = formatarTexto(r2)
+    confere('o cabeçalho mostra a 1ª perna junto da criação', t2.includes('(1ª perna: po às 10:00:00)'), t2.split('\n').find((l) => l.startsWith('criada')))
+    igual('a duração da atividade conta desde o 1º agente (10:00:00), não desde a criação (10:00:05)', r2.cabecalho.duracaoMs, 15 * 60000)
+  }
+
+  console.log('(13b) composição do custo das fases')
+  {
+    const c0 = r2.conferencia[0]
+    igual(
+      'devs 1,50 + revisor 2,00 + documentações 0,50 + observações 0,40 = 4,40: bate',
+      [c0.estado, c0.ok, c0.eventos, c0.atividade, c0.residuo],
+      ['ok', true, 4.4, 4.4, 0]
+    )
+    igual(
+      'a composição diz de onde veio cada parcela',
+      c0.composicao.map((p) => [p.rotulo, p.usd, p.n, p.fonte]),
+      [
+        ['devs', 1.5, 2, 'fase-fim'],
+        ['revisores', 2, 1, 'fase-fim'],
+        ['documentações', 0.5, 2, 'documentacao-feita'],
+        ['observações', 0.4, 1, 'estimativa dos uso']
+      ]
+    )
+    const t2 = formatarTexto(r2)
+    confere('o texto traz a composição', t2.includes('devs US$ 1,50 (2, fase-fim) + revisores US$ 2,00 (1, fase-fim) + documentações US$ 0,50 (2, documentacao-feita)'))
+    // o log tem só a estimativa do observador; o SDK cobrou mais: resíduo que cabe nas observações é "explicado", não DIVERGE
+    const explicado = montar({ ...ATIV2, custoFasesUsd: 4.7 }).conferencia[0]
+    igual('resíduo de 0,30 dentro do tamanho das observações: explicado', [explicado.estado, explicado.ok, explicado.residuo], ['explicado', true, 0.3])
+    const diverge = montar({ ...ATIV2, custoFasesUsd: 9 }).conferencia[0]
+    igual('resíduo maior que as observações: DIVERGE', [diverge.estado, diverge.ok], ['diverge', false])
+    const abaixo = montar({ ...ATIV2, custoFasesUsd: 3 }).conferencia[0]
+    igual('custo da atividade MENOR que os eventos: DIVERGE', [abaixo.estado, abaixo.ok], ['diverge', false])
+    confere('o texto escreve DIVERGE onde diverge', /DIVERGE\s+custoFasesUsd/.test(formatarTexto(montar({ ...ATIV2, custoFasesUsd: 9 }))))
+  }
+
+  console.log('(13c) fases do plano.json × atividade.json')
+  {
+    const cp = r2.conferencia.find((v) => v.item.startsWith('fases do plano.json'))
+    igual(
+      'a fase de review está nos dois; a da devolução da QA (ja-existia) não entra no plano.json: explicado',
+      [cp.eventos, cp.atividade, cp.estado, cp.ok],
+      [3, 4, 'explicado', true]
+    )
+    confere('a nota diz a fase e a limitação', cp.nota.includes('fase(s) 4') && cp.nota.includes('limitação conhecida'), cp.nota)
+    const qaPura = montar({ ...ATIV2, fases: [...ATIV2.fases.slice(0, 3), fase(4, 'qa', { acrescentadaEm: ATIV2.fases[3].acrescentadaEm })] })
+    igual('origem qa também é a limitação conhecida', qaPura.conferencia.find((v) => v.item.startsWith('fases do plano.json')).estado, 'explicado')
+    const outra = montar({ ...ATIV2, fases: [...ATIV2.fases, fase(5, 'triagem', { acrescentadaEm: ATIV2.fases[3].acrescentadaEm })] })
+    const co = outra.conferencia.find((v) => v.item.startsWith('fases do plano.json'))
+    igual('uma fase de triagem ausente do plano.json é DIVERGE de verdade', [co.estado, co.ok], ['diverge', false])
+    const semNada = montar({ ...ATIV2, fases: ATIV2.fases.slice(0, 3) }).conferencia.find((v) => v.item.startsWith('fases do plano.json'))
+    igual('tudo igual: ok, sem nota', [semNada.estado, semNada.nota], ['ok', null])
+  }
+
+  console.log('(13d) tetos e sessões')
+  {
+    const tp = r2.tetos.porPerna
+    igual('teto e gancho da Arquiteta do plano: 2, com observar_projeto, 3 passaram, maior n 3, 1 recusada', [tp[2].valor, tp[2].gancho, tp[2].hookObservacao, tp[2].maiorN, tp[2].recusadasPeloTeto], [2, { teto: 2, observarNoGancho: true }, 3, 3, 1])
+    igual('o techlead não tem teto e o gancho dele não registra observar_projeto', [tp[3].valor, tp[3].gancho], [null, { teto: null, observarNoGancho: false }])
+    igual('a PO não tem hooks-da-perna: gancho n/d', [tp[0].valor, tp[0].gancho], [null, null])
+    igual('o fechamento: teto 2', [tp[5].valor, tp[5].gancho.observarNoGancho], [2, true])
+    igual('recusas do teto no total', r2.tetos.recusadasPeloTeto, 1)
+    igual(
+      'a sessao-nova por contexto grande, com razão e tokens × teto, vale para a perna que ela abriu',
+      r2.tetos.sessoesNovas.map((s) => [s.perna, s.papel, s.momento, s.motivo, s.razao, s.tokens, s.teto, s.descartada]),
+      [[3, 'arquiteta', 'plano', 'contexto-grande', 'tokens', 159079, 150000, 'bbbb2222-0000']]
+    )
+    igual('retomadas e forks', [r2.tetos.retomadas, r2.tetos.forks, r2.tetos.sessoesNovasPorContexto], [2, 1, 1])
+    igual(
+      'quem retomou/forkou de onde',
+      r2.tetos.retomadasEForks.map((v) => [v.perna, v.tipo, v.de]),
+      [[2, 'retomada', 'aaaa1111-0000'], [4, 'fork', 'bbbb2222-1111'], [6, 'retomada', 'bbbb2222-1111']]
+    )
+    const t2 = formatarTexto(r2)
+    confere('a seção 9 existe', t2.includes('## 9. Tetos e sessões'))
+    confere('mostra 159 mil × 150 mil e a razão', /contexto-grande\s+tokens\s+159 mil × 150 mil/.test(t2))
+    confere('mostra o fork e a retomada com a sessão de origem', t2.includes('perna 4 techlead: fork da sessão bbbb2222') && t2.includes('perna 2 po: retomada da sessão aaaa1111'))
+    confere('marca o gancho sem observar_projeto como NÃO', /techlead\s+-\s+NÃO/.test(t2))
+    igual('o cabeçalho do JSON resume', r2.cabecalho.tetos, { recusasDoTeto: 1, sessoesNovasPorContexto: 1, retomadas: 2, forks: 1 })
+    confere('o cabeçalho do texto resume', t2.includes('1 recusa(s) do teto de observações · 1 sessão(ões) nova(s) por contexto grande · retomadas 2 · forks 1'))
+    // no --contra
+    const cmp = formatarComparacao(r2, r2)
+    confere('a comparação traz os números novos', ['recusas do teto de observação', 'sessões novas por contexto grande', 'retomadas', 'forks', 'ritmo do dublê'].every((s) => cmp.includes(s)))
+    // atividade antiga (sem hooks-da-perna): n/d, sem inventar zero
+    const antiga = analisar({ atividade: { apelido: 'x', slug: 'x', titulo: 'Antiga', objetivo: '', estado: 'concluida', criadaEm: '2026-09-01T10:00:00Z', fases: [] }, eventos: [] })
+    confere('sem hooks-da-perna a seção mostra n/d', formatarTexto(antiga).includes('## 9. Tetos e sessões') && !/NaN|undefined/.test(formatarTexto(antiga)))
+    igual('no fluxo antigo o porMomento não ganha momentos inventados', Object.keys(antiga.cabecalho.observacoes.porMomento), ['arquiteta'])
+  }
+
+  console.log('(13e) o dublê do Jean não é espera')
+  {
+    const l = r2.esperas.lista
+    igual('os três cartões, com papel', l.map((v) => [v.id, v.tipo, v.papel]), [['g1', 'gate-spec', 'po'], ['q1', 'pergunta', 'qa'], ['m1', 'gate-merge', 'arquiteta']])
+    igual('quem respondeu', l.map((v) => v.respondidoPor), ['duble', 'jean', 'jean'])
+    igual('o que cada um virou', l.map((v) => v.resposta), ['aprovou', 'respondeu', 'sem-resposta'])
+    igual('a espera pelo Jean é só a da pergunta da QA (20 s); o dublê fica à parte', [r2.esperas.totalMs / 1000, r2.esperas.dubleMs / 1000], [20, 20])
+    igual('o cabeçalho separa as duas', [r2.cabecalho.esperaDoJeanMs / 1000, r2.cabecalho.ritmoDoDubleMs / 1000], [20, 20])
+    const t2 = formatarTexto(r2)
+    confere('a seção 3 ganha a coluna e a linha do ritmo do dublê', /quem respondeu/.test(t2) && /dublê\s+aprovou/.test(t2) && t2.includes('ritmo do dublê: 0,3 min em 1 cartão(ões) (fora da espera pelo Jean)'))
+    confere('o cabeçalho de duração fala do dublê', t2.includes('(e 0,3 min de ritmo do dublê, que não conta como espera)'))
+    igual('o cartão do dublê conta no total de cartões e no campo próprio', [r2.cabecalho.cartoesAoJean.total, r2.cabecalho.cartoesAoJean.respondidosPeloDuble, r2.cabecalho.cartoesAoJean.semComando, r2.cabecalho.cartoesAoJean.comando], [3, 1, 3, 0])
+    // sem dublê, uma resposta do Jean (padrão) continua sendo espera
+    igual('resposta sem respondidoPor é do Jean', esperasDoJean([{ event: 'pergunta', id: 'a', em: em(0), tipo: 'pergunta' }, { event: 'resposta', id: 'a', em: em(1) }], 0).lista[0].respondidoPor, 'jean')
+  }
+
+  console.log('(13f) números do cabeçalho que o gabarito lê')
+  {
+    const c = r2.cabecalho
+    igual('observações por momento (os cinco, com zero)', c.observacoes.porMomento, { po: 1, 'arquiteta/plano': 3, techlead: 0, qa: 0, 'arquiteta/fechamento': 0 })
+    igual('fases: documentação e por origem (com zero)', [c.fases.documentacao, c.fases.porOrigem], [0, { plano: 2, qa: 0, review: 1, triagem: 0, techlead: 0, 'ja-existia': 1 }])
+    igual('verificação: a fase 1 quebrou o lint por culpa dela', [c.verificacao.fasesComFalhaNova, c.verificacao.fasesComFalhaNovaNaUltima], [1, 1])
+    igual('a condução é percentual', [c.custo.totalUsd, c.custo.conducaoPct], [5.4, 18.52])
+    igual('o plano e a SPEC em números', [r2.plano.fases, r2.plano.repositorios, r2.plano.paralelizavel], [2, ['Api', 'Web'], [[1, 2]]])
+    igual('SPEC: critérios, provaPor contado, contrato, perguntas normalizadas', [r2.spec.criterios.length, r2.spec.provaPor, r2.spec.contrato, r2.spec.perguntasParaArquiteta], [3, { tela: 2, api: 1, codigo: 0 }, { muda: true }, ['Qual método do Ctrl-e?']])
+    igual('chamadas por papel (só as MCP da própria perna)', [r2.chamadasPorPapel.po, r2.chamadasPorPapel.techlead, r2.chamadasPorPapel.arquiteta], [{ observar_projeto: 1 }, { executar_fases: 1 }, { observar_projeto: 3, procurar_consumidores: 1, consultar_ambiente: 1 }])
+    igual('as recusas guardam o motivo', r2.recusas.lista.map((v) => [v.papel, v.ferramenta]), [['arquiteta', 'observar_projeto'], ['techlead', 'ver_tela']])
+    confere('JSON sem NaN nem undefined', !/NaN|undefined/.test(JSON.stringify(r2)))
+  }
+
+  console.log('(13g) --gabarito')
+  {
+    igual(
+      'lerCaminho: ponto, filtro, índice, length e chave com barra',
+      [
+        lerCaminho({ a: { b: [{ k: 'x', v: 1 }, { k: 'y', v: 2 }] } }, 'a.b[k=y][0].v'),
+        lerCaminho({ a: { b: [1, 2, 3] } }, 'a.b.length'),
+        lerCaminho({ m: { 'arquiteta/plano': 7 } }, 'm.arquiteta/plano'),
+        lerCaminho({ a: [] }, 'a[0]'),
+        lerCaminho({ a: null }, 'a.b'),
+        lerCaminho({ a: null }, 'a')
+      ],
+      [{ achou: true, valor: 2 }, { achou: true, valor: 3 }, { achou: true, valor: 7 }, { achou: false }, { achou: false }, { achou: true, valor: null }]
+    )
+    let lancou = false
+    try {
+      lerCaminho({}, 'a[xyz]')
+    } catch {
+      lancou = true
+    }
+    confere('colchete malformado no gabarito é erro de gabarito', lancou)
+
+    const gab = {
+      referencia: 'mini',
+      versao: 1,
+      conferencias: [
+        { id: 'g1', caminho: 'pernas[papel=po][0].modelo', op: 'contem', valor: 'opus', texto: 'PO em Opus' },
+        { id: 'g2', caminho: 'pernas[papel=techlead][0].sessao', op: '==', valor: 'fork', texto: 'techlead por fork' },
+        { id: 'g3', caminho: 'pernas[papel=arquiteta][momento=fechamento][0].sessao', op: '==', valor: 'nova', texto: 'fechamento em sessão nova' },
+        { id: 'g4', caminho: 'cabecalho.observacoes.porMomento.arquiteta/plano', op: '<=', valor: 2, texto: 'plano com até 2 observações' },
+        { id: 'g5', caminho: 'plano.repositorios.length', op: '>=', valor: 2, texto: 'dois repositórios' },
+        { id: 'g6', caminho: 'spec.provaPor.tela', op: '==', valor: 2, texto: 'dois critérios de tela' },
+        { id: 'g7', caminho: 'campo.que.nao.existe', op: '==', valor: 1, texto: 'campo inexistente' },
+        { id: 'g8', caminho: 'pernas[papel=nada][0].modelo', op: '==', valor: 'x', texto: 'perna que não houve' },
+        { id: 'g9', evento: { papel: 'arquiteta', nome: ['procurar_consumidores', 'consultar_ambiente'] }, op: '>=', valor: 2, texto: 'consumidores e ambiente' },
+        { id: 'g10', evento: { papel: 'po', nome: 'observar_projeto' }, op: '==', valor: 1, texto: 'a PO observou uma vez' },
+        { id: 'g11', esperas: { tipo: 'gate-spec', papel: 'po' }, op: '==', valor: 1, texto: 'um gate da SPEC da PO' },
+        { id: 'g12', esperas: { tipo: 'gate-merge' }, op: '==', valor: 1, texto: 'chegou ao merge' },
+        { id: 'g13', esperas: { tipo: 'gate-spec', resposta: 'devolveu' }, op: '==', valor: 0, texto: 'nenhuma devolução' },
+        { id: 'g14', recusas: { papel: 'techlead', motivo: 'FORA DO PAPEL' }, op: '==', valor: 1, texto: 'techlead fora do papel (sem caixa)' },
+        { id: 'g15', recusas: { papel: 'qa' }, op: '<=', valor: 0, texto: 'QA sem recusa' },
+        { id: 'g16', caminho: 'cabecalho.custo.totalUsd', op: 'existe', texto: 'tem custo total' },
+        { id: 'g17', caminho: 'nada.aqui', op: 'existe', valor: false, texto: 'não existe, e diz que não existe' },
+        { id: 'g18', caminho: 'pernas[0].papel', op: '!=', valor: 'qa', texto: 'a 1ª perna não é a QA' },
+        { id: 'g19', caminho: 'pernas[0].papel', op: '==', dentre: ['qa', 'po'], texto: 'a 1ª é QA ou PO' },
+        { id: 'g20', caminho: 'pernas[papel=techlead][0].modelo', op: 'nao-contem', valor: 'haiku', texto: 'techlead sem Haiku' },
+        { id: 'g21', caminho: 'cabecalho.triagens', op: '~~', valor: 1, texto: 'operador que não existe' },
+        { id: 'g22', caminho: 'pernas[papel=po][1].sessaoDe', op: 'contem', valor: 'aaaa', texto: 'a retomada da PO diz de onde veio' },
+        { id: 'g23', caminho: 'cabecalho.custo.conducaoPct', op: '<=', valor: 25, texto: 'condução até 25%' },
+        { id: 'g24', caminho: 'tetos.sessoesNovas[0].razao', op: '==', valor: 'tokens', texto: 'sessão nova por tokens' }
+      ]
+    }
+    const g = avaliarGabarito(r2, gab)
+    igual(
+      'quais conferências passam (g3, g4, g7, g8 e g21 falham)',
+      g.conferencias.filter((v) => !v.ok).map((v) => v.id),
+      ['g3', 'g4', 'g7', 'g8', 'g21']
+    )
+    igual('o placar', g.placar, { ok: 19, total: 24, texto: '19 de 24' })
+    igual('o que veio nos que falharam', [g.conferencias[2].veio, g.conferencias[3].veio], ['retomada', 3])
+    igual('campo ausente tem motivo próprio, não exceção', [g.conferencias[6].motivo, g.conferencias[7].motivo, g.conferencias[20].motivo], ['campo ausente', 'campo ausente', 'operador desconhecido "~~"'])
+    const linhas = formatarTexto(r2, g)
+    confere('o texto traz a seção do gabarito, o ok e o FALHOU com esperado/veio', linhas.includes('## 10. Gabarito mini v1') && linhas.includes('  ok      g1 — PO em Opus') && linhas.includes('  FALHOU  g4 — plano com até 2 observações: esperado <= 2, veio 3') && linhas.includes('veio campo ausente') && linhas.includes('placar: 19 de 24'))
+    confere('o gabarito nunca aparece sem a opção', !formatarTexto(r2).includes('## 10.'))
+    // sem JSONL, contar eventos não tem o que contar: campo ausente, não zero inventado
+    const semLog = analisar({ atividade: { apelido: 'x', slug: 'x', titulo: 'Sem log', objetivo: '', estado: 'concluida', fases: [] }, eventos: [] })
+    igual(
+      'sem JSONL, evento/esperas/recusas são "campo ausente"',
+      avaliarGabarito(semLog, { conferencias: [{ id: 'e', evento: { papel: 'po', nome: 'x' }, op: '==', valor: 0 }, { id: 's', esperas: { tipo: 'gate-spec' }, op: '==', valor: 0 }, { id: 'r', recusas: { papel: 'qa' }, op: '==', valor: 0 }] }).conferencias.map((v) => [v.ok, v.motivo]),
+      [[false, 'campo ausente'], [false, 'campo ausente'], [false, 'campo ausente']]
+    )
+    let semLista = false
+    try {
+      avaliarGabarito(r2, {})
+    } catch {
+      semLista = true
+    }
+    confere('arquivo sem "conferencias" é erro', semLista)
+
+    // pelo CLI, com a pasta no disco
+    const raiz2 = mkdtempSync(join(tmpdir(), 'medir-gab-'))
+    try {
+      const pasta = join(raiz2, 'backlog', SLUG2)
+      mkdirSync(pasta, { recursive: true })
+      writeFileSync(join(pasta, 'atividade.json'), JSON.stringify(ATIV2))
+      writeFileSync(join(pasta, 'plano.json'), JSON.stringify(PLANO2))
+      writeFileSync(join(pasta, 'spec.json'), JSON.stringify(SPEC2))
+      writeFileSync(join(pasta, 'sessao.jsonl'), ev2.map((v) => JSON.stringify(v)).join('\n') + '\n')
+      const arq = join(raiz2, 'gabarito.json')
+      writeFileSync(arq, JSON.stringify(gab))
+      let saida = ''
+      const cod = executar(['--raiz', raiz2, SLUG2, '--gabarito', arq], (t) => (saida += t))
+      confere('o CLI imprime o relatório e o placar', cod === 0 && saida.includes('## 10. Gabarito') && saida.includes('placar: 19 de 24'), saida.slice(-300))
+      confere('o relatório do disco tem a PO desde o primeiro agente', saida.includes('(1ª perna: po às 10:00:00)'))
+      saida = ''
+      executar(['--raiz', raiz2, SLUG2, '--gabarito', arq, '--json'], (t) => (saida += t))
+      const j2 = JSON.parse(saida)
+      igual('--json: gabarito.placar e as conferências {id, ok, veio}', [j2.gabarito.placar.texto, j2.gabarito.conferencias.length, j2.gabarito.conferencias[2].id, j2.gabarito.conferencias[2].ok, j2.gabarito.conferencias[2].veio], ['19 de 24', 24, 'g3', false, 'retomada'])
+      confere('--json sem --gabarito não tem o campo', !('gabarito' in JSON.parse((() => { let s = ''; executar(['--raiz', raiz2, SLUG2, '--json'], (t) => (s += t)); return s })())))
+      let erro = ''
+      try {
+        executar(['--raiz', raiz2, SLUG2, '--gabarito', join(raiz2, 'nao-existe.json')], () => {})
+      } catch (err) {
+        erro = String(err.message)
+      }
+      confere('gabarito ilegível é erro claro', erro.includes('não consegui ler o gabarito'), erro)
+      saida = ''
+      executar(['--raiz', raiz2, SLUG2, '--contra', SLUG2, '--gabarito', arq], (t) => (saida += t))
+      confere('com --contra o placar sai depois da comparação', saida.includes('# Comparação') && saida.includes('placar: 19 de 24'))
+    } finally {
+      rmSync(raiz2, { recursive: true, force: true })
+    }
+  }
 }
 
 console.log(

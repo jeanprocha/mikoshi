@@ -163,8 +163,8 @@ existem: a QA sozinha custa minutos.
 - `src/main/atividades.ts`: campo `teste`; `concluida` com `merge: "nao-feito-teste"`; marcos por etapa.
 - `src/main/arquiteta.ts`: guarda do merge em teste; `aprovar_merge` devolve sempre.
 - `ponte/ponte-arquiteta.mjs`: dublê em `perguntar()`; fim da rodada (medir, instantâneo, tag, régua); `ate`.
-- `scripts/medir-atividade.mjs`: `respondidoPor`, `--gabarito`, placar.
+- `scripts/medir-atividade.mjs`: `respondidoPor`, `--gabarito`, placar — **feito em 28/10** (placar da rodada 0: 40 de 57).
 - `scripts/teste-regua.mjs` (novo): `iniciar`, `etapa`, `listar`, `comparar`; copiado para a VPS com a ponte.
 - `ponte/juiz.mjs`: rubrica com o gabarito textual.
-- `docs/referencias/rein-pendencia-na-os/{pedido.md,gabarito.json,gabarito.md}`: a referência em forma de dados.
+- `docs/referencias/rein-pendencia-na-os/{pedido.md,gabarito.json,README.md}`: a referência em forma de dados — **feito em 28/10**.
 - mikoshi-web: "Abrir como teste", selo TESTE, "respondido pelo dublê", página Régua.

@@ -1087,6 +1087,29 @@ process.on('exit', () => rmSync(ADR_TMP, { recursive: true, force: true }))
   )
 }
 
+// Item J da rodada 0 da REIN (28/10): o dev da fase 3 criou `~/atividades/pendencia-ctrle-no-cabecalho-da-os/provas/`, uma pasta solta
+// na raiz das atividades — o chao e o home e deixava. Com `pastaDaAtividade` no ctx: outra atividade (ou pasta nova) em ~/atividades e
+// recusada, e dentro da atividade so `provas/` aceita escrita. Sem o ctx, nada muda.
+{
+  const ATIVIDADE = { pastaDaAtividade: '/home/jean/atividades/minha', pastaDasAtividades: '/home/jean/atividades' }
+  const PROVAS = 'provas vao em `/home/jean/atividades/minha/provas/`'
+  CASOS.push(
+    ['atividade (J): Write em outra atividade estaciona dizendo onde escrever', ['Write', { file_path: '/home/jean/atividades/outra/provas/x.txt', content: 'x' }], PROVAS, ATIVIDADE],
+    ['atividade (J): mkdir de uma pasta NOVA em ~/atividades estaciona', bash('mkdir -p /home/jean/atividades/pendencia-nova/provas'), PROVAS, ATIVIDADE],
+    ['atividade (J): til expande — ~/atividades/outra tambem estaciona', bash('cp saida.txt ~/atividades/outra/provas/'), 'e de outra atividade', ATIVIDADE],
+    ['atividade (J): ate LER outra atividade estaciona (nada ali e desta sessao)', bash('cat /home/jean/atividades/outra/SPEC.md'), 'e de outra atividade', ATIVIDADE],
+    ['atividade (J): Write em provas/ da propria atividade passa (com copia, como todo Write no chao)', ['Write', { file_path: '/home/jean/atividades/minha/provas/saida.txt', content: 'x' }], 'copia', ATIVIDADE],
+    ['atividade (J): script em provas/ da propria atividade passa', bash('php /home/jean/atividades/minha/provas/prova.php'), 'liberar', ATIVIDADE],
+    ['atividade (J): mkdir de provas/ da propria atividade passa', bash('mkdir -p /home/jean/atividades/minha/provas/fase-3'), 'liberar', ATIVIDADE],
+    ['atividade (J): ler a propria atividade fora de provas/ passa', bash('cat /home/jean/atividades/minha/SPEC.md'), 'liberar', ATIVIDADE],
+    ['atividade (J): escrever na propria atividade FORA de provas/ estaciona (o resto e da plataforma)', ['Write', { file_path: '/home/jean/atividades/minha/atividade.json', content: '{}' }], 'fora de provas/', ATIVIDADE],
+    ['atividade (J): redirecionar saida para fases/ da propria atividade estaciona', bash('npm test > /home/jean/atividades/minha/fases/saida.txt'), 'fora de provas/', ATIVIDADE],
+    ['atividade (J): pastaDasAtividades ausente = a pasta-mae da atividade', ['Write', { file_path: '/home/jean/atividades/outra/x.txt', content: 'x' }], PROVAS, { pastaDaAtividade: '/home/jean/atividades/minha' }],
+    ['atividade (J): fora de ~/atividades a regra nao fala (o repositorio segue como sempre)', ['Write', { file_path: '/home/jean/projetos/dkt/src/x.ts', content: 'x' }], 'copia', ATIVIDADE],
+    ['atividade (J): sem pastaDaAtividade no ctx nada muda (a ponte antiga)', ['Write', { file_path: '/home/jean/atividades/outra/provas/x.txt', content: 'x' }], 'copia']
+  )
+}
+
 let falhou = 0
 for (const [rotulo, [ferramenta, entrada], esperado, ctxExtra] of CASOS) {
   const d = decidir(ferramenta, entrada, { raiz: RAIZ, ...ctxExtra })

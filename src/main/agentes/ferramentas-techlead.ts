@@ -11,12 +11,16 @@
  * Princípio que atravessa tudo: o techlead JULGA o que o harness mostrou, não decide escopo. O que aparece além do plano vai
  * para `fases/achados.jsonl`; o que bloqueia um critério vai para a triagem; nada muda o plano por aqui.
  */
+import { execFileSync } from 'child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 import { z } from 'zod'
-import type { Atividade, AtividadeService, Fase, VerificacaoDaFase } from '../atividades'
+import type { Atividade, AtividadeService, Fase, TesteDecidido, VerificacaoDaFase } from '../atividades'
+import { comandoDeTesteParaRodar } from '../comandosDeTeste'
 import { pastaIA } from '../pastaIA'
-import { abrirTriagem, acrescentarAchado, escreverAtomico, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
+import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
+// Só o casamento área × arquivo (item 16); `ferramentas-fechamento.ts` importa daqui só tipos, então não há ciclo em tempo de execução.
+import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
@@ -118,6 +122,13 @@ export const ESQUEMA_JULGAR_FASE = {
     .optional()
     .describe(
       'Para passou: true é OBRIGATÓRIO: true quando você LEU o diff desta fase que executar_fase devolveu (bloco "Diff desta fase"; o inteiro em fases/fase-N.diff) e o conferiu contra os padrões e a instrução — é a sua revisão técnica do que o dev fez; o review final não vai olhar fase por fase. Sem ele, passou: true é recusado. Diga no `veredito` o que conferiu.'
+    ),
+  // Regra do teste (28/10): o dev escreve SÓ o caso decidido. Tocou outro arquivo de teste, o techlead justifica ou reprova.
+  testes_extras_justificados: z
+    .string()
+    .optional()
+    .describe(
+      'Só quando o diff da fase tocou um arquivo de teste ALÉM do decidido em decidir_teste: UMA linha dizendo por que (contrato mudado e o teste de quem o usa; molde compartilhado). Sem isto, passou: true é recusado com a lista dos testes extras — reprove (passou: false) e mande o dev tirá-los.'
     )
 }
 
@@ -139,10 +150,11 @@ export function julgarFase(
     ja_existia?: boolean
     padroes_conferidos?: boolean
     diff_lido?: boolean
+    testes_extras_justificados?: string
   },
   ganchos: GanchosDoJulgamento = {}
 ): Resposta {
-  const { numero, passou, achados = [], ja_existia, padroes_conferidos, diff_lido } = args
+  const { numero, passou, achados = [], ja_existia, padroes_conferidos, diff_lido, testes_extras_justificados } = args
   let veredito = typeof args.veredito === 'string' ? args.veredito : ''
   // Veredito maior que a linha não é recusado de vez: o excesso é a saída crua, que já mora em `fases/` e em `provas/`.
   const problema = ctx.validarTetos(
@@ -218,6 +230,19 @@ export function julgarFase(
       return recusa(
         `a fase ${numero} ("${fase.nome}") tem padrões do projeto a cumprir e você não declarou padroes_conferidos: true. Confira o diff (fases/fase-${numero}.diff) contra CADA um e chame julgar_fase de novo com "padroes_conferidos": true; se o diff contraria algum, reprove (passou: false) dizendo qual. Os padrões:\n${aConferir.map((p) => `- ${p}`).join('\n')}`
       )
+    }
+    // Regra do teste (decisão do Jean, 28/10): o dev escreve SÓ o caso decidido. Na rodada 0 o revisor achou um `[bloqueia]` por dado
+    // real do teste05 ("TRYB", 975184) num teste versionado que ninguém tinha pedido. Um arquivo de teste tocado além do decidido
+    // (medido em `arquivosTocados`, o pacote) só passa com a justificativa em uma linha; `ja_existia` e as fases que dispensam a
+    // decisão (ambiente, documentação, só-comentário) ficam fora da régua.
+    if (!ja_existia && faseExigeTesteDecidido(fase)) {
+      const extras = arquivosDeTesteForaDoDecidido(fase.arquivosTocados ?? [], fase.testeDecidido)
+      if (extras.length && !testes_extras_justificados?.trim()) {
+        return recusa(
+          `a fase ${numero} ("${fase.nome}") tocou arquivo de teste ALÉM do decidido${fase.testeDecidido ? ` (\`${fase.testeDecidido.arquivo}\`)` : ''}: ${extras.map((e) => `\`${e}\``).join(', ')}. ` +
+            `O dev escreve só o caso decidido (regra do Jean, 28/10). Se houve motivo (contrato mudado e o teste de quem o usa; molde compartilhado), chame julgar_fase de novo com "testes_extras_justificados": "<uma linha>"; senão reprove (passou: false) e mande o dev tirar o teste extra na tentativa seguinte.`
+        )
+      }
     }
   }
 
@@ -466,6 +491,377 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// decidir_teste — a regra do teste (decisão do Jean, 28/10, depois da rodada 0 da REIN)
+//
+// O fato: o dev da fase 3 rodou `php artisan test --filter=Os` (673 testes, no docker) várias vezes em 106 chamadas — 20 min,
+// US$ 5,29 — porque o `teste` do plano era o filtro largo e o dev o seguia; e o revisor achou um `[bloqueia]` por dado real do
+// teste05 num teste versionado que ninguém tinha decidido escrever. A regra: o TECHLEAD decide arquivo, caso e situação, confere a
+// redundância contra os testes da área ANTES de o dev escrever, e o dev escreve só aquele caso e roda só aquele arquivo. A
+// Arquiteta é dona do `mapaDeTestes` (a revisão das suítes é atividade à parte); aqui ele é lido, não escrito.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const SITUACOES_DO_TESTE = ['novo', 'estendido', 'ja-coberto'] as const
+
+export const ESQUEMA_DECIDIR_TESTE = {
+  numero: z.number().int().min(1).describe('Número da fase cujo teste você decide (pendente; antes de executar_fase).'),
+  arquivo: z
+    .string()
+    .describe('O arquivo de teste, relativo ao repositório da fase: `tests/Feature/OsPendenciaTest.php`, `src/os.test.ts`. Novo ou existente, conforme `situacao`.'),
+  caso: z.string().describe('O nome do caso: `test_pendencia_no_cabecalho`, `"mostra a pendência no cabeçalho"`. Um só.'),
+  situacao: z
+    .enum(SITUACOES_DO_TESTE)
+    .describe('novo (arquivo novo) | estendido (caso novo num arquivo que já existe) | ja-coberto (um caso que JÁ existe prova a fase: o dev não escreve teste, só roda aquele).'),
+  redundancia: z
+    .string()
+    .describe(
+      `Até ${TETOS_DOS_AGENTES.redundanciaDoTeste} caracteres: por que este caso não repete um teste que já existe na área — cite o arquivo e o caso que você conferiu (a recusa de executar_fase os lista).`
+    ),
+  comando: z
+    .string()
+    .optional()
+    .describe('Opcional: o comando exato de teste, quando o que a ferramenta monta (corredor + arquivo + caso) não serve. Precisa ser um comando de teste aceito pelo repositório (corredor comum ou declarado no ambientes.json).')
+}
+
+/** O que `arquiteta.ts` sabe e este módulo não: a pasta do repositório da fase, os comandos declarados e o mapa de testes dele. */
+export type GanchosDaDecisaoDeTeste = {
+  /** A pasta em que a fase trabalha (o repositório dela num projeto com vários; a do projeto no resto), ou `null` quando a fase não a diz. */
+  pastaDaFase: (fase: Fase) => string | null
+  /** Os `comandosDeTeste` declarados no ambientes.json dessa pasta. */
+  extras: (pasta: string) => readonly string[]
+  /** O `mapaDeTestes` do ambientes.json dessa pasta (área → argumentos), ou `null` sem mapa. */
+  mapa: (pasta: string) => Readonly<Record<string, string>> | null
+}
+
+/** Fase que precisa do teste decidido antes de rodar: toda fase de código do techlead. Ambiente, documentação e só-comentário dispensam. */
+export function faseExigeTesteDecidido(fase: Pick<Fase, 'tipo' | 'documentacao' | 'so_comentario'>): boolean {
+  return fase.tipo !== 'ambiente' && !fase.documentacao && !fase.so_comentario
+}
+
+/** Caminho relativo de teste, normalizado (barras, `./` e maiúsculas fora) para comparar. */
+const caminhoNormal = (c: string): string => c.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase()
+
+/**
+ * O arquivo É um arquivo de teste? Diretórios `tests/`, `testes/`, `test/`, `spec/`, `__tests__/`; sufixos `.test.*`, `.spec.*`, `*Test.php`,
+ * `*_test.go`, `test_*.py`; e o `testar.mjs`/`test.mjs` da raiz (o corredor `node testar.mjs` é um dos comuns de `comandosDeTeste.ts`).
+ */
+export function ehArquivoDeTeste(caminho: string): boolean {
+  const c = caminhoNormal(caminho)
+  const nome = c.split('/').pop() ?? ''
+  return (
+    /(^|\/)(tests?|testes|spec|__tests__)\//.test(c) ||
+    /\.(test|spec)\.[a-z0-9]+$/.test(nome) ||
+    /test\.php$/.test(nome) ||
+    /_test\.go$/.test(nome) ||
+    /^test_.*\.py$/.test(nome) ||
+    /^(testar|test)\.(mjs|cjs|js)$/.test(nome)
+  )
+}
+
+/**
+ * Os arquivos de teste que a fase tocou ALÉM do decidido. `tocados` vem do pacote (`arquivosTocados`), que num projeto com vários
+ * repositórios traz o prefixo `nome/`: por isso o decidido casa por igualdade OU por sufixo `/arquivo`.
+ */
+export function arquivosDeTesteForaDoDecidido(tocados: readonly string[], decidido: Pick<TesteDecidido, 'arquivo'> | undefined): string[] {
+  const alvo = decidido ? caminhoNormal(decidido.arquivo) : null
+  return tocados.filter((t) => {
+    if (!ehArquivoDeTeste(t)) return false
+    if (!alvo) return true
+    const n = caminhoNormal(t)
+    return n !== alvo && !n.endsWith(`/${alvo}`)
+  })
+}
+
+/** Os nomes dos casos de um arquivo de teste (`it(`, `test(`, `describe(`, `public function test…`, `#[Test]`, `def test_`, `func Test`, `#[test] fn`), na ordem. */
+export function casosDoArquivoDeTeste(caminho: string): string[] {
+  let texto: string
+  try {
+    if (!existsSync(caminho) || statSync(caminho).size > 512 * 1024) return []
+    texto = readFileSync(caminho, 'utf8')
+  } catch {
+    return []
+  }
+  const casos: string[] = []
+  const por = (re: RegExp, grupo: number): void => {
+    for (const m of texto.matchAll(re)) {
+      const nome = (m[grupo] ?? '').trim()
+      if (nome && !casos.includes(nome)) casos.push(nome)
+    }
+  }
+  por(/^\s*(?:it|test|describe)(?:\.(?:only|skip|each|todo))?\(\s*(['"`])((?:(?!\1).)+)\1/gm, 2)
+  por(/public\s+function\s+(test\w+)/g, 1)
+  por(/#\[Test\]\s*(?:public\s+)?function\s+(\w+)/g, 1)
+  por(/^\s*def\s+(test_\w+)/gm, 1)
+  por(/^\s*func\s+(Test\w+)/gm, 1)
+  por(/#\[test\]\s*fn\s+(\w+)/g, 1)
+  return casos
+}
+
+/** Os arquivos de teste do repositório que citam um dos `nomes` (git grep -l nos diretórios e sufixos de teste; `--untracked` para o teste recém-escrito contar). */
+function arquivosDeTesteQueCitam(pasta: string, nomes: readonly string[]): string[] {
+  const dirs = ['tests', 'testes', 'test', 'spec', '__tests__'].filter((d) => existsSync(join(pasta, d)))
+  const pathspecs = [...dirs, '*.test.*', '*.spec.*', '*Test.php', '*_test.go', 'test_*.py']
+  const rodar = (comUntracked: boolean): string[] => {
+    const args = ['grep', '-l', '-I', ...(comUntracked ? ['--untracked'] : []), ...nomes.flatMap((n) => ['-e', n]), '--', ...pathspecs]
+    try {
+      return execFileSync('git', args, { cwd: pasta, encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] })
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+    } catch (err) {
+      // 1 = nada encontrado; qualquer outro código (git velho sem --untracked, pasta sem git) é "tente sem", depois "nada".
+      const status = (err as { status?: number })?.status
+      if (status === 1) return []
+      throw err
+    }
+  }
+  try {
+    return rodar(true)
+  } catch {
+    try {
+      return rodar(false)
+    } catch {
+      return []
+    }
+  }
+}
+
+/** Teto de linhas da lista de testes existentes (a recusa de `executar_fase` e o `estado_da_atividade`). */
+export const TETO_DE_LINHAS_DOS_TESTES_DA_AREA = 40
+
+/**
+ * Os testes EXISTENTES da área de uma fase, em até 40 linhas — o que o techlead lê antes de `decidir_teste`: (1) as áreas do
+ * `mapaDeTestes` do repositório cujo filtro/caminho casa com os arquivos citados na instrução (o mesmo casamento do item 16); (2)
+ * os arquivos de teste que citam os nomes desses arquivos (`git grep -l` em tests/, testes/, *.test.*, *Test.php…), cada um com
+ * os nomes dos casos. É a lista contra a qual a `redundancia` da decisão se confere.
+ */
+export function testesExistentesDaArea(
+  pasta: string,
+  arquivosCitados: readonly string[],
+  mapa: Readonly<Record<string, string>> | null,
+  teto: number = TETO_DE_LINHAS_DOS_TESTES_DA_AREA
+): string[] {
+  const linhas: string[] = []
+  const citados = arquivosCitados.map((a) => a.trim()).filter(Boolean)
+  if (mapa && Object.keys(mapa).length) {
+    const areas = citados.length ? areasDoMapaParaArquivos(mapa, citados) : []
+    if (areas.length) {
+      linhas.push('Áreas do mapaDeTestes (ambientes.json) que casam com os arquivos da instrução:')
+      for (const a of areas) linhas.push(`- ${a.area}: \`${a.argumentos}\` (${a.porque.join(', ')})`)
+    } else linhas.push('Nenhuma área do mapaDeTestes casa com os arquivos da instrução.')
+  } else linhas.push('(o repositório não tem mapaDeTestes no ambientes.json — a Arquiteta é dona do mapa; decida pelos arquivos abaixo)')
+  const nomes = [...new Set(citados.map((a) => basename(a.replace(/\\/g, '/')).replace(/\.[^.]+$/, '')).filter((n) => n.length >= 3))]
+  if (!nomes.length) {
+    linhas.push('A instrução não cita arquivo: nada a procurar nos testes existentes.')
+    return linhas
+  }
+  const arquivos = arquivosDeTesteQueCitam(pasta, nomes)
+  if (!arquivos.length) {
+    linhas.push(`Nenhum teste existente cita ${nomes.join(', ')} (git grep em tests/, testes/, *.test.*, *.spec.*, *Test.php).`)
+    return linhas
+  }
+  linhas.push(`Testes existentes que citam ${nomes.join(', ')} (arquivo: casos):`)
+  for (const [i, arq] of arquivos.entries()) {
+    if (linhas.length >= teto) {
+      linhas.push(`… e mais ${arquivos.length - i} arquivo(s) (teto de ${teto} linhas; leia com observar_projeto)`)
+      break
+    }
+    const casos = casosDoArquivoDeTeste(join(pasta, arq))
+    linhas.push(`- \`${arq}\`: ${casos.length ? `${casos.slice(0, 8).join(', ')}${casos.length > 8 ? ` (+${casos.length - 8})` : ''}` : '(sem caso reconhecido)'}`)
+  }
+  return linhas
+}
+
+/** O texto da recusa de `executar_fase`/`executar_fases` para a fase sem teste decidido — reparadora: traz os testes da área. */
+export function recusaSemTesteDecidido(fase: Pick<Fase, 'numero' | 'nome' | 'teste'>, testesDaArea: readonly string[]): string {
+  return (
+    `a fase ${fase.numero} ("${fase.nome}") ainda não tem o teste decidido: decida o teste desta fase com decidir_teste (arquivo, caso, situação novo | estendido | ja-coberto, e por que não é redundante) e chame executar_fase de novo. ` +
+    `O teste é seu antes de ser do dev (regra do Jean, 28/10: na rodada 0 o filtro largo do plano virou 673 testes, 20 min, US$ 5,29). O que o plano pede provar: ${fase.teste.trim().slice(0, 300)}\n\n` +
+    `Aqui estão os testes existentes da área:\n${testesDaArea.join('\n')}`
+  )
+}
+
+/** As famílias de corredor que sabem montar "arquivo + caso". A cabeça (`m[1]`) é o corredor sem o embrulho; o embrulho volta por `comandoDeTesteParaRodar`. */
+const FAMILIAS_DE_CORREDOR: ReadonlyArray<{ re: RegExp; montar: (cabeca: string, arquivo: string, caso: string) => string }> = [
+  { re: /^(php artisan test)(?:\s|$)/, montar: (c, a, k) => `${c} ${a}${k ? ` --filter=${aspas(k)}` : ''}` },
+  { re: /^(npx vitest run|npx jest)(?:\s|$)/, montar: (c, a, k) => `${c} ${a}${k ? ` -t ${aspas(k)}` : ''}` },
+  { re: /^(npm t|npm test|npm run test(?::[\w-]+)?)(?:\s|$)/, montar: (c, a, k) => `${c} -- ${a}${k ? ` -t ${aspas(k)}` : ''}` },
+  { re: /^(pytest|python -m pytest)(?:\s|$)/, montar: (c, a, k) => `${c} ${a}${k ? ` -k ${aspas(k)}` : ''}` },
+  { re: /^(node --test)(?:\s|$)/, montar: (c, a, k) => `${c}${k ? ` --test-name-pattern=${aspas(k)}` : ''} ${a}` },
+  { re: /^(go test)(?:\s|$)/, montar: (c, a, k) => `${c} ./${dirname(a).replace(/\\/g, '/')}${k ? ` -run ${aspas(k)}` : ''}` },
+  { re: /^(dotnet test)(?:\s|$)/, montar: (c, _a, k) => `${c}${k ? ` --filter ${aspas(k)}` : ''}` },
+  { re: /^(cargo test)(?:\s|$)/, montar: (c, _a, k) => `${c}${k ? ` ${k}` : ''}` }
+]
+
+/** Entre aspas duplas quando o caso tem espaço ou aspas simples (o nome de um `it("…")`); um identificador fica como está. */
+function aspas(caso: string): string {
+  const limpo = caso.trim().replace(/^["']|["']$/g, '')
+  return /^[\w:.\-\\]+$/.test(limpo) ? limpo : `"${limpo.replace(/"/g, '\\"')}"`
+}
+
+/** A família de corredor de um comando (procurada em cada cauda de palavras, como `sufixoDoEmbrulho`: o `docker run … php artisan test` tem a família no fim). */
+function familiaDoComando(comando: string): { cabeca: string; montar: (typeof FAMILIAS_DE_CORREDOR)[number]['montar'] } | null {
+  const palavras = comando.trim().replace(/\s+/g, ' ').split(' ')
+  for (let i = 0; i < palavras.length; i++) {
+    const cauda = palavras.slice(i).join(' ')
+    for (const f of FAMILIAS_DE_CORREDOR) {
+      const m = f.re.exec(cauda)
+      if (m) return { cabeca: m[1]!, montar: f.montar }
+    }
+  }
+  return null
+}
+
+/**
+ * Item G da rodada 0: o aviso quando o comando montado ainda cobre mais de um arquivo/classe — não aponta o arquivo decidido, ou cita
+ * mais de um arquivo. Vazio quando o comando aponta só o decidido.
+ */
+export function avisoDeComandoLargo(comando: string, arquivoDecidido: string): string {
+  const alvo = caminhoNormal(arquivoDecidido)
+  const nomeDoAlvo = alvo.split('/').pop() ?? alvo
+  const tokens = comando.split(/\s+/).map((t) => t.replace(/^["']|["']$/g, ''))
+  const arquivosNoComando = tokens.filter((t) => /[\\/]/.test(t) || /\.(php|ts|tsx|js|jsx|mjs|cjs|py|go|rs|cs|rb)$/i.test(t)).map(caminhoNormal)
+  const apontaOAlvo = arquivosNoComando.some((t) => t === alvo || t.endsWith(`/${alvo}`) || t === nomeDoAlvo)
+  if (apontaOAlvo && arquivosNoComando.length === 1) return ''
+  if (!apontaOAlvo)
+    return `⚠ o comando de teste \`${comando}\` não aponta o arquivo decidido \`${arquivoDecidido}\` — pode cobrir mais de um arquivo/classe (rodada 0: \`--filter=Os\` eram 673 testes, 20 min). Passe \`comando\` em decidir_teste com o arquivo e o caso.`
+  return `⚠ o comando de teste \`${comando}\` cita ${arquivosNoComando.length} arquivos — a decisão do teste manda rodar só \`${arquivoDecidido}\`.`
+}
+
+/**
+ * O comando que a fase roda (o harness e o dev) a partir do teste decidido: `comando` dado pelo techlead, se aceito; senão o
+ * corredor do repositório (a família do primeiro comando entre crases do `teste` do plano, ou de um comando declarado) mais o
+ * ARQUIVO e o CASO — `php artisan test tests/Feature/X.php --filter=caso`, `npm test -- src/x.test.ts -t "caso"`. O embrulho
+ * declarado (docker) volta por `aceitar` (`comandoDeTesteParaRodar`). Sem família conhecida (`node testar.mjs`), vale o comando do
+ * plano como está, com o aviso do item G se ele não aponta o arquivo. `montado` é o texto que o dev lê; `comando`, o que roda.
+ */
+export function comandoDoTesteDecidido(
+  testeDaFase: string,
+  decidido: Pick<TesteDecidido, 'arquivo' | 'caso' | 'comando'>,
+  extras: readonly string[],
+  pasta: string | undefined,
+  aceitar: (comando: string, extras: readonly string[], pasta?: string) => string | null = comandoDeTesteParaRodar
+): { comando: string | null; montado: string | null; aviso: string } {
+  if (decidido.comando?.trim()) {
+    const roda = aceitar(decidido.comando.trim(), extras, pasta)
+    if (roda) return { comando: roda, montado: decidido.comando.trim(), aviso: avisoDeComandoLargo(decidido.comando.trim(), decidido.arquivo) }
+  }
+  const doPlano = [...testeDaFase.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim()).filter(Boolean)
+  const arquivo = decidido.arquivo.trim().replace(/\\/g, '/')
+  for (const candidato of [...doPlano, ...extras]) {
+    const fam = familiaDoComando(candidato)
+    if (!fam) continue
+    const montado = fam.montar(fam.cabeca, arquivo, decidido.caso.trim())
+    const roda = aceitar(montado, extras, pasta)
+    if (roda) return { comando: roda, montado, aviso: avisoDeComandoLargo(montado, arquivo) }
+  }
+  for (const candidato of doPlano) {
+    const roda = aceitar(candidato, extras, pasta)
+    if (roda) return { comando: roda, montado: candidato, aviso: avisoDeComandoLargo(candidato, arquivo) }
+  }
+  return { comando: null, montado: null, aviso: '' }
+}
+
+/**
+ * O bloco do PEDIDO do dev com o teste decidido (e o caminho absoluto de `provas/`, item J: o dev da fase 3 criou uma pasta solta
+ * em `~/atividades/`). `comando` é o montado (o texto que o dev roda); `null` quando não há comando reconhecido.
+ */
+export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: string | null, pastaDeProvas: string): string {
+  const rodar = comando ? `rode SÓ este arquivo, uma vez: \`${comando}\`` : `rode SÓ o arquivo \`${decidido.arquivo}\`, uma vez`
+  const corpo =
+    decidido.situacao === 'ja-coberto'
+      ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
+      : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo.`
+  return (
+    `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
+    `Prova e script descartável vão em \`${pastaDeProvas}\` (caminho absoluto) — nunca em outra pasta de ~/atividades nem em /tmp; o envelope recusa.`
+  )
+}
+
+/** Grava `fases[N].testeDecidido` no `plano.json` sem passar pelo validador (que não conhece o campo): leitura crua, escrita atômica. */
+export function gravarTesteDecididoNoPlano(pastaDaAtividade: string, numero: number, decidido: TesteDecidido): { ok: boolean; erro?: string } {
+  const caminho = join(pastaDaAtividade, ARQUIVO_PLANO_JSON)
+  try {
+    if (!existsSync(caminho)) return { ok: false, erro: 'não há plano.json nesta atividade' }
+    const plano = JSON.parse(readFileSync(caminho, 'utf8')) as { fases?: Array<{ numero?: unknown; testeDecidido?: unknown }> }
+    const fase = (plano.fases ?? []).find((f) => f.numero === numero)
+    if (!fase) return { ok: false, erro: `a fase ${numero} não está no plano.json` }
+    fase.testeDecidido = decidido
+    escreverAtomico(caminho, JSON.stringify(plano, null, 2) + '\n')
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, erro: String((err as Error)?.message ?? err) }
+  }
+}
+
+export function decidirTeste(
+  ctx: ContextoDeAgentes,
+  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string },
+  ganchos: GanchosDaDecisaoDeTeste
+): Resposta {
+  if (ctx.papelAtual().papel !== 'techlead') return recusa('decidir_teste é do techlead: a Arquiteta que conduz tudo (modo antigo) não decide teste por fase — o campo "teste" do plano manda.')
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  const fase = a.fases.find((f) => f.numero === args.numero)
+  if (!fase) return recusa(`não existe a fase ${args.numero} (a atividade tem ${a.fases.length})`)
+  if (!faseExigeTesteDecidido(fase)) return recusa(`a fase ${args.numero} ("${fase.nome}") é de ${fase.tipo === 'ambiente' ? 'ambiente' : fase.documentacao ? 'documentação' : 'só-comentário'}: não tem teste a decidir — rode executar_fase direto.`)
+  const problema = ctx.validarTetos(
+    { redundancia: args.redundancia, caso: args.caso },
+    {
+      redundancia: [3, TETOS_DOS_AGENTES.redundanciaDoTeste, 'diga por que o caso não repete um teste da área, citando o arquivo e o caso que conferiu.', 'uma linha: o teste existente mais próximo e o que este caso prova que ele não prova.'],
+      caso: [1, 200, 'diga o nome do caso (test_x, ou "it" entre aspas).', 'o nome do caso, não a descrição dele.']
+    }
+  )
+  if (problema) return recusa(problema)
+  const arquivo = args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!arquivo || /^\//.test(arquivo) || /^[a-z]:/i.test(arquivo) || arquivo.split('/').includes('..')) {
+    return recusa(`"arquivo" precisa ser um caminho RELATIVO ao repositório da fase (ex.: tests/Feature/OsPendenciaTest.php), sem "..": veio "${args.arquivo}".`)
+  }
+  if (!ehArquivoDeTeste(arquivo)) {
+    return recusa(`"${arquivo}" não parece um arquivo de teste (tests/, testes/, *.test.*, *.spec.*, *Test.php, *_test.go, test_*.py): o teste da fase mora num arquivo de teste.`)
+  }
+  const pasta = ganchos.pastaDaFase(fase)
+  if (!pasta) return recusa(`a fase ${args.numero} não diz em qual repositório trabalha ("${fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio" antes de decidir o teste.`)
+  const existe = existsSync(join(pasta, arquivo))
+  if (args.situacao === 'novo' && existe) return recusa(`\`${arquivo}\` JÁ existe no repositório: se o caso é novo nele, a situação é "estendido"; se o caso já existe, "ja-coberto".`)
+  if (args.situacao !== 'novo' && !existe) return recusa(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
+  if (args.situacao === 'ja-coberto') {
+    const casos = casosDoArquivoDeTeste(join(pasta, arquivo))
+    const nome = args.caso.trim().replace(/^["']|["']$/g, '')
+    if (casos.length && !casos.some((c) => c === nome || c.includes(nome) || nome.includes(c))) {
+      return recusa(`"ja-coberto" exige um caso que JÁ existe em \`${arquivo}\`, e "${args.caso}" não está entre os reconhecidos: ${casos.slice(0, 12).join(', ')}${casos.length > 12 ? ` (+${casos.length - 12})` : ''}. Cite o caso como está no arquivo, ou declare "estendido".`)
+    }
+  }
+  const extras = ganchos.extras(pasta)
+  if (args.comando?.trim() && !comandoDeTesteParaRodar(args.comando.trim(), extras, pasta)) {
+    return recusa(
+      `"comando" precisa ser um comando de teste aceito pelo repositório — um corredor comum (php artisan test, npm test, npx vitest run, npx jest, pytest, go test…) ou um declarado no ambientes.json${extras.length ? ` (${extras.map((e) => `\`${e}\``).join(', ')})` : ''}, sem cauda de shell: veio \`${args.comando}\`. Omita "comando" para a ferramenta montar corredor + arquivo + caso.`
+    )
+  }
+  const decidido: Omit<TesteDecidido, 'em' | 'tentativa'> = {
+    arquivo,
+    caso: args.caso.trim(),
+    situacao: args.situacao,
+    redundancia: args.redundancia.trim(),
+    ...(args.comando?.trim() ? { comando: args.comando.trim() } : {})
+  }
+  const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
+  if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)
+  const noPlano = gravarTesteDecididoNoPlano(a.pasta, args.numero, r.fase.testeDecidido)
+  const montado = comandoDoTesteDecidido(fase.teste, r.fase.testeDecidido, extras, pasta)
+  ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo, caso: decidido.caso, situacao: args.situacao, comando: montado.montado })
+  const partes = [
+    `${r.mensagem}. Gravado em fases[${args.numero}].testeDecidido${noPlano.ok ? ' (atividade.json e plano.json)' : ` (atividade.json; plano.json não: ${noPlano.erro})`}.`,
+    montado.montado
+      ? `O comando da fase passa a ser \`${montado.montado}\`${montado.comando !== montado.montado ? ` (roda como \`${montado.comando}\`)` : ''} — o harness o roda ao fim e o dev o recebe; o campo "teste" do plano fica só como o que provar.`
+      : `Não reconheci um comando de teste para montar (o plano diz: ${fase.teste.trim().slice(0, 200)}): o harness não vai rodar teste ao fim desta fase — passe \`comando\` em decidir_teste se houver um.`,
+    montado.aviso,
+    args.situacao === 'ja-coberto' ? 'O dev recebe "não escreva teste; o caso já prova; rode só ele".' : 'O dev recebe "escreva SÓ este caso; rode SÓ este arquivo, uma vez".',
+    `Agora: executar_fase ${args.numero}.`
+  ]
+  return sucesso(partes.filter(Boolean).join('\n\n'))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // O pacote de executar_fase (snapshot, resumo, status para o dev, smoke)
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -630,28 +1026,66 @@ export function gravarPacoteDaFase(
 /** Item 10: quanto do `CLAUDE.md` e do mapa da `.IA` entra no system prompt do dev. */
 export const PREFIXO_DO_REPOSITORIO = { claudeMd: 12_000, mapaDaIA: 4_000 } as const
 
-function lerCortado(caminho: string, teto: number): string | null {
+function lerBruto(caminho: string): string | null {
   try {
     if (!existsSync(caminho) || !statSync(caminho).isFile()) return null
     const texto = readFileSync(caminho, 'utf8').replace(/\r\n/g, '\n').trim()
-    if (!texto) return null
-    return texto.length > teto ? `${texto.slice(0, teto)}\n\n(cortado em ${teto} caracteres; o resto está no arquivo)` : texto
+    return texto || null
   } catch {
     return null
   }
 }
 
+function cortar(texto: string, teto: number): string {
+  return texto.length > teto ? `${texto.slice(0, teto)}\n\n(cortado em ${teto} caracteres; o resto está no arquivo)` : texto
+}
+
+function lerCortado(caminho: string, teto: number): string | null {
+  const texto = lerBruto(caminho)
+  return texto === null ? null : cortar(texto, teto)
+}
+
+/**
+ * Item P da rodada 0 (28/10): as seções de nível 2 do `CLAUDE.md` que falam da FERRAMENTA (Claude Code), não do código — skills,
+ * subagentes, hooks, worktrees, modos de permissão, "como ler este arquivo". O da Ctrle7Api traz ~6 KB disso, e tudo entrava no
+ * system prompt de cada dev.
+ */
+export const RE_SECAO_SOBRE_A_FERRAMENTA = /skills|subagentes|agents|hooks|worktree|modo(s)? de permiss|plan mode|como ler este arquivo|como este arquivo se mant/i
+
+/**
+ * O `CLAUDE.md` sem as seções `## ` cujo título casa `RE_SECAO_SOBRE_A_FERRAMENTA`. Devolve o texto e os títulos omitidos; o preâmbulo
+ * (antes do primeiro `## `) e as outras seções ficam byte a byte. Seções `###` dentro de uma omitida vão junto com ela.
+ */
+export function enxugarClaudeMdParaODev(texto: string): { texto: string; omitidas: string[] } {
+  const blocos = texto.split(/^(?=## )/m)
+  const omitidas: string[] = []
+  const mantidos = blocos.filter((b) => {
+    if (!b.startsWith('## ')) return true
+    const titulo = b.split('\n')[0]!.replace(/^##\s*/, '').trim()
+    if (!RE_SECAO_SOBRE_A_FERRAMENTA.test(titulo)) return true
+    omitidas.push(titulo)
+    return false
+  })
+  return { texto: mantidos.join('').replace(/\n{3,}/g, '\n\n').trim(), omitidas }
+}
+
 /**
  * Item 10 do PENDENCIAS-V2 (REIN 27/10: o dev gastava o começo de cada fase relendo o CLAUDE.md e o README da .IA): o bloco
  * ESTÁVEL por repositório que vai no system prompt do dev, depois do contrato e antes do bloco da fase — o `CLAUDE.md` (ou
- * `AGENTS.md`) inteiro até `PREFIXO_DO_REPOSITORIO.claudeMd` e o `docs/.IA/README.md` (ou `.IA/README.md`) até `.mapaDaIA`. O
+ * `AGENTS.md`) até `PREFIXO_DO_REPOSITORIO.claudeMd` e o `docs/.IA/README.md` (ou `.IA/README.md`) até `.mapaDaIA`. O
  * mesmo texto em toda fase do mesmo repositório é o que deixa o cache do prefixo valer entre fases. Vazio sem os dois arquivos.
+ * Item P (28/10): as seções do CLAUDE.md sobre a ferramenta saem antes do corte, e o bloco diz quantas omitiu.
  */
 export function blocoDoRepositorioParaODev(pastaDoRepositorio: string): string {
-  const claude = lerCortado(join(pastaDoRepositorio, 'CLAUDE.md'), PREFIXO_DO_REPOSITORIO.claudeMd) ?? lerCortado(join(pastaDoRepositorio, 'AGENTS.md'), PREFIXO_DO_REPOSITORIO.claudeMd)
+  const bruto = lerBruto(join(pastaDoRepositorio, 'CLAUDE.md')) ?? lerBruto(join(pastaDoRepositorio, 'AGENTS.md'))
+  const enxuto = bruto === null ? null : enxugarClaudeMdParaODev(bruto)
+  const claude = enxuto && enxuto.texto ? cortar(enxuto.texto, PREFIXO_DO_REPOSITORIO.claudeMd) : null
   const mapa = lerCortado(join(pastaIA(pastaDoRepositorio), 'README.md'), PREFIXO_DO_REPOSITORIO.mapaDaIA)
   const partes: string[] = []
-  if (claude) partes.push(`## Padrões deste repositório (CLAUDE.md)\n\n${claude}`)
+  if (claude) {
+    const nota = enxuto?.omitidas.length ? `\n\n(${enxuto.omitidas.length} seç${enxuto.omitidas.length === 1 ? 'ão' : 'ões'} sobre a ferramenta omitida${enxuto.omitidas.length === 1 ? '' : 's'}: ${enxuto.omitidas.join(' · ')})` : ''
+    partes.push(`## Padrões deste repositório (CLAUDE.md)\n\n${claude}${nota}`)
+  }
   if (mapa) partes.push(`## Mapa da .IA\n\n${mapa}`)
   return partes.length ? `\n\n---\n\n${partes.join('\n\n')}` : ''
 }
@@ -723,6 +1157,8 @@ export type StatusParaODev = {
     tentativa: number
     atende: { id: string; texto: string }[]
     teste: string
+    /** Regra do teste (28/10): o que o techlead decidiu — o dev escreve só este caso e roda só este arquivo. */
+    testeDecidido?: { arquivo: string; caso: string; situacao: TesteDecidido['situacao'] }
   }
   fasesOk: { numero: number; nome: string }[]
   pendentes: { numero: number; nome: string }[]
@@ -748,7 +1184,8 @@ export function statusParaODev(
       nome: fase.nome,
       tentativa: fase.tentativa,
       atende: (fase.atende ?? []).map((id) => ({ id, texto: textoDe.get(id) ?? '' })),
-      teste: fase.teste
+      teste: fase.teste,
+      ...(fase.testeDecidido ? { testeDecidido: { arquivo: fase.testeDecidido.arquivo, caso: fase.testeDecidido.caso, situacao: fase.testeDecidido.situacao } } : {})
     },
     fasesOk: a.fases
       .filter((f) => f.estado === 'ok')

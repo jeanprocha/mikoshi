@@ -28,13 +28,24 @@
  *  (16) G.29 melhorias por agente, itens 9 e 10: o prompt de abertura da triagem e do fechamento traz o conteúdo inline (triagem.json,
  *       achados, fases, critérios; REVIEW.md, qa.json, pendências, stat agregado), com teto de 12 mil caracteres que corta e avisa; e
  *       `observar_projeto` tem teto de 2 por perna na triagem e no fechamento (hook PreToolUse + canUseTool, evento `observacao-recusada`),
- *       sem teto no plano, no techlead e na perna legada; o contador zera em perna nova e NÃO zera na retomada por `resume`.
+ *       sem teto no plano sem PO e na perna legada; o contador zera em perna nova e NÃO zera na retomada por `resume`.
+ *  (21)-(27) A rodada 0 da REIN (PENDENCIAS-V2, 28/10): (21) item A — o teto de observações vale na própria ferramenta (`tetoDeObservacao`
+ *       nas opções do servidor; chamada que o gancho não viu entra na contagem; o techlead tem teto 3); (22) item B — a guarda de contexto
+ *       julga com o modelo da perna NOVA (QA Haiku → fechamento Opus retoma; techlead Sonnet forka; Haiku no argumento do lançador não é
+ *       capricho); (23) item C — a troca de papel só no `tool_result` de uma ferramenta de ENTREGA (`acrescentar_fase` espera o fim do
+ *       turno); (24) item D7 — a ferramenta de outro papel FICA em `disallowedTools` (medido: o SDK nem consulta gancho/canUseTool), a abertura
+ *       de toda perna lista as ferramentas do papel e cita as confundidas, e a recusa do SDK no tool_result vira `permissao-decidida`; (25) item E —
+ *       o techlead/a QA que termina o turno em texto sem a entrega volta à mesma sessão uma vez; (26) item M — o contexto do projeto por
+ *       papel; (27) itens N e O — as aberturas do techlead e da QA com o material inline (plano, critérios, correções, achados, falhas da QA;
+ *       comoProvar, preview-ativo.json, ficha, rodada anterior e a última resposta do Jean). E as decisões do Jean: techlead no mínimo
+ *       Sonnet (variável com Haiku é ignorada, com aviso), QA pelo `plano.json.qa.modelo` (Sonnet por padrão), `decidir_teste` do techlead.
  */
 import { buildSync } from 'esbuild'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
 // Os dois bundles que a ponte importa, refeitos aqui: o teste prova o código de agora, não o de um build velho.
 for (const [entrada, saida] of [
@@ -62,8 +73,8 @@ const { AtividadeService, FERRAMENTAS_POR_PAPEL } = agentes
 
 let importacoes = 0
 /** A ponte lê HOME, o modelo, a sessão a retomar e a chave na carga do módulo: cada `sessao` pede uma instância nova. */
-async function importarPonte(sessaoArg = '') {
-  process.argv[2] = 'claude-opus-5'
+async function importarPonte(sessaoArg = '', modeloArg = 'claude-opus-5') {
+  process.argv[2] = modeloArg
   process.argv[3] = sessaoArg
   process.argv[4] = 'arq-teste'
   return import(`${url('ponte/ponte-arquiteta.mjs')}?i=${importacoes++}`)
@@ -218,7 +229,17 @@ function queryDeRoteiro(roteiro, capt) {
         if (passo.mudar) {
           await passo.mudar(perna)
           if (!passo.semMensagem) {
-            yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `tu-${i}-b`, content: 'feito' }] } }
+            // Item C (rodada 0 da REIN): a ponte só passa a bola no `tool_result` de uma ferramenta de ENTREGA — o roteiro diz qual
+            // ferramenta "respondeu" (`ferramenta`, ou várias em `ferramentas`, cada uma com seu tool_use + tool_result no MESMO turno);
+            // sem dizer, é uma ferramenta comum e a troca espera o fim da perna.
+            const nomes = passo.ferramentas ?? [passo.ferramenta ?? 'ferramenta_do_roteiro']
+            for (const [k, nome] of nomes.entries()) {
+              const id = k === 0 ? `tu-${i}-b` : `tu-${i}-b${k}`
+              yield { type: 'assistant', message: { id: `m-${i}-b${k}`, model: options.model, content: [{ type: 'tool_use', id, name: `mcp__arquiteta__${nome}`, input: {} }] } }
+              // `resultado`: o texto que o tool_result traz (ex.: a recusa do SDK a uma ferramenta em disallowedTools, item D7).
+              yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: passo.resultado ?? 'feito', ...(passo.resultado ? { is_error: true } : {}) }] } }
+              if (perna.interrompida) break
+            }
             if (passo.espera !== false) for (let k = 0; k < 150 && !perna.interrompida; k++) await dormir(10)
           }
         }
@@ -293,7 +314,10 @@ try {
     conferir('uma perna só, sem resume', r.pernas.length === 1 && p.resume === undefined)
     conferir('Opus (o modelo do lançador)', p.model === 'claude-opus-5', p.model)
     conferir('allowedTools = a lista da PO, nem mais nem menos', mesmaLista(p.allowed, FERRAMENTAS_PO), JSON.stringify(p.allowed))
+    // Item D7 (rodada 0 da REIN, forma final): a ferramenta de outro papel FICA em disallowedTools (esquema escondido do modelo); a
+    // prevenção é a linha das ferramentas no fecho da abertura (teste 24).
     conferir('as ferramentas dos outros papéis estão negadas (techlead, QA, fechamento)', [...FERRAMENTAS_TECHLEAD, ...FERRAMENTAS_QA, ...prefixo(['definir_fases', 'concluir_atividade', 'registrar_pendencias'])].filter((n) => !FERRAMENTAS_PO.includes(n)).every((n) => p.disallowed.includes(n)))
+    conferir('D7: a abertura da PO termina com a lista das ferramentas dela e cita definir_fases como de outro papel', p.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, iniciar_atividade, observar_projeto, ver_tela, chamar_api, registrar_atividade, perguntar_ao_jean, aprovar_spec, cancelar_atividade.') && p.prompt.includes('o que não está aqui (definir_fases, executar_fase…) é de outro papel e a chamada é negada'), p.prompt.slice(-400))
     conferir('o contrato é o núcleo + o da PO', p.systemPrompt.startsWith(comporContrato(CONTRATOS, 'po')) && p.systemPrompt.includes('Você é a PO') && p.systemPrompt.includes(CONTRATOS.nucleo.slice(0, 60)))
     conferir('sem a regra de conduzir fase nem o resto do contrato da arquiteta', !p.systemPrompt.includes('Você é a arquiteta') && !p.systemPrompt.includes('### Momento: plano'))
     conferir('o contexto do projeto continua no prompt de sistema', p.systemPrompt.includes('[CONTEXTO DO PROJETO]'))
@@ -316,13 +340,13 @@ try {
     const svc = abrir('medio')
     const triagem = { id: 't-1', em: new Date().toISOString(), motivo: 'o campo X bloqueia o C1', fase: 1, bloqueia: true, achados: [] }
     const roteiro = [
-      /* 0 po          */ { mudar: () => svc.aprovarSpec('ok') },
-      /* 1 plano       */ { mudar: () => { planejar(svc); svc.aprovarPlano() } },
-      /* 2 techlead    */ { mudar: () => { fecharFaseOk(svc, 1); writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify(triagem)); svc.abrirTriagem() } },
-      /* 3 triagem     */ { mudar: () => { writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ ...triagem, resposta: { em: new Date().toISOString(), decisao: 'fase', fases: [3], texto: 'Acrescentei a fase 3 para tratar o campo X.' } })); svc.fecharTriagem() } },
-      /* 4 techlead(r) */ { mudar: () => { fecharFaseOk(svc, 2); svc.entregarParaQa() } },
-      /* 5 qa          */ { mudar: () => svc.registrarVereditoQa(reprovaC2) },
-      /* 6 techlead    */ { mudar: () => { const n = atividadeViva().fases.find((f) => f.estado !== 'ok').numero; fecharFaseOk(svc, n); svc.entregarParaQa() } },
+      /* 0 po          */ { mudar: () => svc.aprovarSpec('ok'), ferramenta: 'aprovar_spec' },
+      /* 1 plano       */ { mudar: () => { planejar(svc); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' },
+      /* 2 techlead    */ { mudar: () => { fecharFaseOk(svc, 1); writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify(triagem)); svc.abrirTriagem() }, ferramenta: 'pedir_triagem' },
+      /* 3 triagem     */ { mudar: () => { writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ ...triagem, resposta: { em: new Date().toISOString(), decisao: 'fase', fases: [3], texto: 'Acrescentei a fase 3 para tratar o campo X.' } })); svc.fecharTriagem() }, ferramenta: 'responder_triagem' },
+      /* 4 techlead(r) */ { mudar: () => { fecharFaseOk(svc, 2); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
+      /* 5 qa          */ { mudar: () => svc.registrarVereditoQa(reprovaC2), ferramenta: 'entregar_veredito_qa' },
+      /* 6 techlead    */ { mudar: () => { const n = atividadeViva().fases.find((f) => f.estado !== 'ok').numero; fecharFaseOk(svc, n); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
       /* 7 qa          */ { mudar: () => svc.registrarVereditoQa(aprova), semMensagem: true },
       /* 8 fechamento  */ { mudar: () => svc.marcarAguardandoMerge(), espera: false },
       /* 9 não existe  */ {}
@@ -352,11 +376,13 @@ try {
     conferir('plano: o prompt manda ler SPEC/spec.json e não diz que não há PO', plano.prompt.includes('spec.json') && plano.prompt.includes('quero uma lista de itens') && !plano.prompt.includes('não há PO'), plano.prompt)
     // (2b) techlead
     const tl = P[2]
-    conferir('techlead: Haiku (o padrão novo, item 18)', tl.model === 'claude-haiku-4-5', tl.model)
+    // Decisão do Jean depois da rodada 0 (28/10): o techlead é no mínimo Sonnet.
+    conferir('techlead: Sonnet (o piso, decisão do Jean de 28/10)', tl.model === 'claude-sonnet-5', tl.model)
     conferir('techlead: ferramentas do techlead, e o contrato dele (com o núcleo)', mesmaLista(tl.allowed, FERRAMENTAS_TECHLEAD) && tl.systemPrompt.includes('Você é o techlead') && tl.systemPrompt.startsWith(comporContrato(CONTRATOS, 'techlead')))
     conferir('techlead (fork): o prompt diz que a conversa é cópia da Arquiteta do plano e aponta plano.json e spec.json', tl.prompt.includes('CÓPIA da sessão da Arquiteta') && tl.prompt.includes('plano.json') && tl.prompt.includes('spec.json') && !tl.prompt.includes('Sessão nova'), tl.prompt)
     // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead PODE acrescentar_fase (só origem techlead, limites medidos pela ferramenta).
     conferir('techlead: não pergunta ao Jean nem redefine o plano (negadas); acrescentar_fase é dele (correção própria, decisão 8)', ['perguntar_ao_jean', 'definir_fases', 'concluir_atividade'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.allowed.includes('mcp__arquiteta__acrescentar_fase') && !tl.disallowed.includes('mcp__arquiteta__acrescentar_fase'))
+    conferir('D7: a abertura do techlead (fork) lista as ferramentas dele e cita testar_na_tela e definir_fases como de outro papel', tl.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, executar_fase, executar_fases, decidir_teste, julgar_fase') && tl.prompt.includes('(testar_na_tela, definir_fases, perguntar_ao_jean…) é de outro papel e a chamada é negada'), tl.prompt.slice(-500))
     // (2c) triagem
     const tr = P[3]
     conferir('triagem: Arquiteta no momento "triagem", em Haiku (item 18), RETOMANDO a sessão do plano (item 8)', tr.model === 'claude-haiku-4-5' && JSON.stringify(tr.papelAtual) === '{"papel":"arquiteta","momento":"triagem"}' && tr.resume === P[1].sessao, JSON.stringify([tr.model, tr.resume]))
@@ -370,16 +396,19 @@ try {
     conferir('evento sessao: leva o modelo e o tipo de sessão da perna', r.eventos.filter((e) => e.event === 'sessao' && e.papel === 'arquiteta').map((e) => `${e.momento}:${e.sessao}:${e.modelo}`).join() === 'plano:nova:claude-opus-5,triagem:retomada:claude-haiku-4-5,fechamento:retomada:claude-opus-5', JSON.stringify(r.eventos.filter((e) => e.event === 'sessao').map((e) => [e.papel, e.momento, e.sessao, e.modelo])))
     // (2d) volta ao techlead
     const volta = P[4]
-    conferir('volta da triagem: techlead RETOMA a sessão dele (o fork da perna 2), em Haiku', volta.resume === P[2].sessao && volta.model === 'claude-haiku-4-5', `${volta.resume} vs ${P[2].sessao}`)
+    conferir('volta da triagem: techlead RETOMA a sessão dele (o fork da perna 2), em Sonnet', volta.resume === P[2].sessao && volta.model === 'claude-sonnet-5', `${volta.resume} vs ${P[2].sessao}`)
     conferir('volta da triagem: o prompt leva a decisão por escrito, não o raciocínio', volta.prompt.includes('decisão "fase"') && volta.prompt.includes('Acrescentei a fase 3') && volta.prompt.includes('Fases novas no plano: 3'), volta.prompt)
     conferir('volta da triagem: o evento diz retomada', agenteDe(r.eventos)[4] === 'techlead:retomada')
     // (2e) QA
     const qa = P[5]
-    conferir('QA: Haiku, ferramentas da QA, contrato dela, fresca', qa.model === 'claude-haiku-4-5' && mesmaLista(qa.allowed, FERRAMENTAS_QA) && qa.systemPrompt.includes('Você é a QA') && qa.resume === undefined)
+    conferir('QA: Sonnet (o padrão novo; o plano pode escolher Haiku), ferramentas da QA, contrato dela, fresca', qa.model === 'claude-sonnet-5' && mesmaLista(qa.allowed, FERRAMENTAS_QA) && qa.systemPrompt.includes('Você é a QA') && qa.resume === undefined, qa.model)
     conferir('QA sem navegador.json: leva qa:sem-tela', qa.systemPrompt.includes(CONTRATOS.situacionais['qa:sem-tela'].trim().slice(0, 60)))
-    conferir('QA: não lê arquivo nem muda estado (negadas)', ['observar_projeto', 'executar_fase', 'registrar_pendencias', 'concluir_atividade'].every((n) => qa.disallowed.includes(`mcp__arquiteta__${n}`)))
+    // Item D7: na rodada 0 a QA bateu em observar_projeto e recebeu a recusa genérica do SDK (disallowedTools); agora é o canUseTool, com a lista dela.
+    conferir('QA: não lê arquivo nem muda estado (negadas)', ['observar_projeto', 'executar_fase', 'registrar_pendencias', 'concluir_atividade'].every((n) => qa.disallowed.includes(`mcp__arquiteta__${n}`) && !qa.allowed.includes(`mcp__arquiteta__${n}`)))
+    conferir('QA: o prompt de abertura NÃO manda ler spec.json/plano.json (item O): traz os critérios (aqui sem spec.json: os da atividade), o preview e o fecho com o veredito', !/[Ll]eia .*spec\.json/.test(qa.prompt) && qa.prompt.includes('C1') && qa.prompt.includes('quando abro a tela, vejo a lista') && qa.prompt.includes('preview-ativo.json') && qa.prompt.includes('entregar_veredito_qa'), qa.prompt)
     // (2f) o techlead depois da QA reprovar RETOMA a sessão dele (item 8: as voltas dele — triagem, QA, review — são resume)
-    conferir('techlead depois da QA reprovar: RETOMA a sessão dele, com o prompt da volta (qa.json) e sem "Sessão nova"', P[6].resume === 'fork-3' && P[6].prompt.includes('qa.json') && P[6].prompt.includes('MESMA conversa') && !P[6].prompt.includes('Sessão nova'), P[6].prompt)
+    // Item N: a volta traz as fases de correção (origem qa) inline — o qa.json em si é gravado pela ferramenta, não pelo serviço deste teste (ver o teste 27b).
+    conferir('techlead depois da QA reprovar: RETOMA a sessão dele, com o prompt da volta (a QA reprovou; a fase de correção origem qa inline) e sem "Sessão nova"', P[6].resume === 'fork-3' && P[6].prompt.includes('A QA reprovou a entrega') && P[6].prompt.includes('Fases de correção abertas') && P[6].prompt.includes('origem qa') && P[6].prompt.includes('MESMA conversa') && !P[6].prompt.includes('Sessão nova'), P[6].prompt)
     // (2g) fechamento
     const fe = P[8]
     conferir('fechamento: Arquiteta RETOMA a sessão do plano, em Opus, com o contrato do fechamento e as ferramentas do fechamento', fe.model === 'claude-opus-5' && fe.resume === 'sess-2' && fe.systemPrompt.includes('### Momento: fechamento') && !fe.systemPrompt.includes('### Momento: plano') && mesmaLista(fe.allowed, prefixo(FERRAMENTAS_POR_PAPEL['arquiteta-fechamento'].filter((n) => n !== '@integracoes'))), JSON.stringify(fe.allowed))
@@ -394,7 +423,7 @@ try {
     const doTechlead = lidoDePrompts('03-techlead.md')
     conferir(
       '03-techlead.md: cabeçalho (hora, papel, modelo, sessao, id da sessão, fork de) e as duas seções com os textos INTEIROS',
-      /- hora: \d{4}-\d{2}-\d{2}T/.test(doTechlead) && doTechlead.includes('- papel: techlead') && doTechlead.includes('- modelo: claude-haiku-4-5') && doTechlead.includes('- sessao: fork') && doTechlead.includes('- id da sessão: fork-3') && doTechlead.includes('- fork de: sess-2') &&
+      /- hora: \d{4}-\d{2}-\d{2}T/.test(doTechlead) && doTechlead.includes('- papel: techlead') && doTechlead.includes('- modelo: claude-sonnet-5') && doTechlead.includes('- sessao: fork') && doTechlead.includes('- id da sessão: fork-3') && doTechlead.includes('- fork de: sess-2') &&
         doTechlead.includes(`## System prompt\n\n${P[2].systemPrompt}\n\n## Prompt de abertura\n\n${P[2].prompt}\n`),
       doTechlead.slice(0, 400)
     )
@@ -664,10 +693,14 @@ try {
         ok()
       }, 30)
     })
-    const r = await rodar(ponte, { roteiro: [{ texto: 'Preciso saber qual caminho seguir.' }, {}] })
+    // Item E (rodada 0 da REIN): as fases 1 e 2 estão prontas e o techlead só chamou estado_da_atividade — o PRIMEIRO texto não vira
+    // pergunta: a ponte devolve a mesma sessão ("rode-as"); o SEGUNDO, aí sim, vai ao Jean.
+    const r = await rodar(ponte, { roteiro: [{ texto: 'Preciso saber qual caminho seguir.' }, { texto: 'Preciso saber qual caminho seguir.' }, {}] })
     await responder
-    conferir('o techlead terminou com texto: a pergunta diz quem é (o techlead, não a Arquiteta)', pergunta?.texto.includes('O techlead terminou o turno') && pergunta.texto.includes('Preciso saber'), pergunta?.texto)
-    conferir('a resposta reabre a MESMA sessão do techlead (resume) e não manda perguntar_ao_jean (ele não tem a ferramenta)', r.pernas.length === 2 && r.pernas[1].resume === r.pernas[0].sessao && r.pernas[1].prompt.includes('faça pelo caminho B') && !r.pernas[1].prompt.includes('perguntar_ao_jean') && r.pernas[1].prompt.includes('ferramentas do seu papel'), r.pernas[1]?.prompt)
+    const cutucada = r.eventos.find((e) => e.event === 'turno-sem-entrega')
+    conferir('E: o primeiro texto do techlead com fases prontas e nada chamado volta à MESMA sessão (turno-sem-entrega), sem cartão', cutucada?.papel === 'techlead' && cutucada.motivo === 'fases-prontas-sem-chamada' && r.pernas[1].resume === r.pernas[0].sessao && r.pernas[1].prompt.includes('executar_fase') && r.pernas[1].prompt.includes('Não termine o turno sem a ferramenta') && !r.pernas[1].prompt.includes('Jean respondeu'), JSON.stringify([cutucada, r.pernas[1]?.prompt]))
+    conferir('o techlead terminou com texto de novo: a pergunta diz quem é (o techlead, não a Arquiteta)', pergunta?.texto.includes('O techlead terminou o turno') && pergunta.texto.includes('Preciso saber'), pergunta?.texto)
+    conferir('a resposta reabre a MESMA sessão do techlead (resume) e não manda perguntar_ao_jean (ele não tem a ferramenta)', r.pernas.length === 3 && r.pernas[2].resume === r.pernas[0].sessao && r.pernas[2].prompt.includes('faça pelo caminho B') && !r.pernas[2].prompt.includes('perguntar_ao_jean') && r.pernas[2].prompt.includes('ferramentas do seu papel'), r.pernas[2]?.prompt)
     conferir('...e continua techlead, sem evento de troca', agenteDe(r.eventos).join(' ') === 'techlead:inicio')
   }
 
@@ -864,6 +897,8 @@ try {
       aprovadaEm: agora
     }
     const FRASE = 'Decida com o que está acima; `observar_projeto` nesta perna tem teto de 2 chamadas.'
+    // Item D7: depois da frase do teto vem a linha das ferramentas da perna — é ela que fecha o prompt agora.
+    const FIM_DAS_FERRAMENTAS = /\n\nSuas ferramentas nesta perna: [^\n]+ é de outro papel e a chamada é negada\.$/
     /** A atividade no ponto da triagem: fase 1 em curso (instrução longa), fase 2 pendente, uma triagem aberta que cita a-1. */
     const montarTriagem = () => {
       const svc = ate('executando')
@@ -901,7 +936,7 @@ try {
     conferir('triagem inline: o resumo do dev em 800 caracteres', triagemInline.includes('RESUMO-DO-DEV') && !triagemInline.includes('FIM-DO-RESUMO') && !triagemInline.includes('# Fase 1 — tentativa 1'))
     conferir('triagem inline: o stat do fase-1.diff, contado pela ponte', triagemInline.includes('src/lista.js | +12 -2') && triagemInline.includes('README.md | +3 -0'), triagemInline)
     conferir('triagem inline: os critérios da SPEC, id e texto', triagemInline.includes('C1 [tela]: quando abro a tela, vejo a lista') && triagemInline.includes('C2 [api]: quando chamo a API, ela devolve cinco itens'))
-    conferir('triagem inline: termina com a frase do teto e cabe no teto', triagemInline.endsWith(FRASE) && triagemInline.length <= TETO_PROMPT_DE_ABERTURA, `${triagemInline.length}`)
+    conferir('triagem inline: termina com a frase do teto e cabe no teto', triagemInline.includes(FRASE) && FIM_DAS_FERRAMENTAS.test(triagemInline) && triagemInline.length <= TETO_PROMPT_DE_ABERTURA, `${triagemInline.length}`)
     console.log(`\n----- EXEMPLO REAL: prompt de abertura da triagem (${triagemInline.length} caracteres) -----\n${triagemInline}\n----- fim do exemplo -----\n`)
 
     // ---- (b) a perna de fechamento
@@ -937,7 +972,7 @@ try {
       conferir('fechamento inline: o resumo da QA (veredito, rodada, critérios com resultado)', fe.includes('rodada 1, veredito: aprovado') && fe.includes('C1: passou') && fe.includes('C2: passou'), fe)
       conferir('fechamento inline: pendencias.json e só os achados SEM destino', fe.includes('p-1 [endurece] Documentar o quarto estado') && fe.includes('ACHADO-ABERTO-DO-REVIEW') && !fe.includes('ACHADO-JA-DESTINADO'))
       conferir('fechamento inline: o stat agregado é a união dos fase-N.diff (o mais novo de cada arquivo vence; o que sumiu fica marcado)', fe.includes('3 arquivo(s), +31 -3') && fe.includes('src/lista.js | +20 -3') && fe.includes('src/api.js | +8 -0') && fe.includes('README.md | +3 -0 (só até fase-1.diff)'), fe)
-      conferir('fechamento inline: termina com a frase do teto e cabe no teto', fe.endsWith(FRASE) && fe.length <= TETO_PROMPT_DE_ABERTURA, `${fe.length}`)
+      conferir('fechamento inline: termina com a frase do teto e cabe no teto', fe.includes(FRASE) && FIM_DAS_FERRAMENTAS.test(fe) && fe.length <= TETO_PROMPT_DE_ABERTURA, `${fe.length}`)
       console.log(`\n----- EXEMPLO REAL: prompt de abertura do fechamento (${fe.length} caracteres) -----\n${fe}\n----- fim do exemplo -----\n`)
 
       // Na retomada (resume) nada disso é reenviado: o prompt é o do lançador.
@@ -969,7 +1004,7 @@ try {
       const grande = r.pernas[0].prompt
       conferir('teto: com material demais o prompt NÃO passa de 12 mil caracteres', grande.length <= TETO_PROMPT_DE_ABERTURA, `${grande.length}`)
       conferir('teto: o review passa por 4 mil caracteres e diz que foi cortado', grande.includes('(cortado: o review final tem') && !grande.includes('FIM-DO-REVIEW'))
-      conferir('teto: o aviso diz o que foi cortado ou ficou de fora, e a frase final continua no fim', grande.includes('Aviso: o prompt de abertura tem teto de 12000 caracteres') && /cortada\(s\) no fim|fora por falta de espaço/.test(grande) && grande.endsWith(FRASE), grande.slice(-900))
+      conferir('teto: o aviso diz o que foi cortado ou ficou de fora, e a frase final continua no fim', grande.includes('Aviso: o prompt de abertura tem teto de 12000 caracteres') && /cortada\(s\) no fim|fora por falta de espaço/.test(grande) && grande.includes(FRASE) && FIM_DAS_FERRAMENTAS.test(grande), grande.slice(-900))
       console.log(`\n----- EXEMPLO: o aviso do teto (prompt de ${grande.length} caracteres) -----\n${grande.slice(grande.indexOf('(Aviso:'))}\n----- fim do exemplo -----\n`)
       conferir('teto: a ordem de importância é respeitada (o status e o review entram antes do que foi cortado)', grande.indexOf('### plano.json / atividade.json e spec.json') < grande.indexOf('### REVIEW.md') && grande.includes('Fase 1 «Tela da lista»'))
       // A conta pura: nenhum tamanho de seção estoura o teto, e sem estouro não há aviso.
@@ -1078,8 +1113,9 @@ try {
     {
       ate('executando')
       const saidas = []
-      await rodar(ponte, { roteiro: [{ antes: async (perna) => { for (let k = 1; k <= 4; k++) saidas.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: `t${k}` })).behavior) } }] })
-      conferir('techlead: sem teto (4 observações aceitas)', saidas.length === 4 && saidas.every((b) => b === 'allow'), JSON.stringify(saidas))
+      // Rodada 0 da REIN (28/10): o techlead ganhou teto de 3 (meta 2) — a 4ª é recusada pelo canUseTool e pelo gancho, com a mensagem dele.
+      const rt = await rodar(ponte, { roteiro: [{ antes: async (perna) => { for (let k = 1; k <= 4; k++) saidas.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: `t${k}` })).behavior); saidas.push(perna.options.hooks?.PreToolUse?.some((h) => h.matcher === OBSERVAR) ?? false); saidas.push((await perna.options.hooks.PreToolUse.find((h) => h.matcher === OBSERVAR).hooks[0]({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: 't5' }))?.hookSpecificOutput?.permissionDecisionReason) } }] })
+      conferir('techlead: teto de 3 (3 aceitas, a 4ª recusada), o gancho armado, e a 5ª recusada pelo gancho com a mensagem do techlead (decidir_teste)', saidas.slice(0, 4).join() === 'allow,allow,allow,deny' && saidas[4] === true && saidas[5] === ponte.MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD && saidas[5].includes('teto de 3 observações nesta perna') && saidas[5].includes('decidir_teste') && rt.eventos.filter((e) => e.event === 'observacao-recusada' && e.papel === 'techlead').map((e) => e.n).join() === '4,5', JSON.stringify(saidas))
       const legada = []
       const c = await rodar(ponte, { modo: 'consulta', roteiro: [{ antes: async (perna) => { for (let k = 1; k <= 4; k++) legada.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: `c${k}` })).behavior) } }] })
       conferir('perna legada (consulta): sem teto e sem evento', legada.length === 4 && legada.every((b) => b === 'allow') && !c.eventos.some((e) => e.event === 'observacao-recusada'), JSON.stringify(legada))
@@ -1300,6 +1336,7 @@ try {
   // =========================================================================
   {
     const { TETO_PROMPT_DE_ABERTURA, discoveryDaPo, indicesDaIa } = ponte
+    const FIM_DAS_FERRAMENTAS = /\n\nSuas ferramentas nesta perna: [^\n]+ é de outro papel e a chamada é negada\.$/
     const agora = new Date().toISOString()
     const specPlano = {
       tipo: 'desenvolvimento',
@@ -1335,7 +1372,7 @@ try {
       conferir('plano inline: a experiência resumida em 800 caracteres (o fim fica de fora)', p.includes('EXPERIENCIA-INICIO') && !p.includes('EXPERIENCIA-FIM') && p.includes('resumo; a seção inteira está no SPEC.md'))
       conferir('plano inline: o discovery que a PO registrou entra; outras seções não', p.includes('Discovery que a PO registrou') && p.includes('DISCOVERY-DA-PO') && !p.includes('FORA-DO-DISCOVERY'), p)
       conferir('plano inline: o índice da .IA do repositório (README inteiro, pequeno)', p.includes('Índice da .IA — teste') && p.includes('INDICE-IA-PEQUENO'), p)
-      conferir('plano inline: termina com a frase do teto de 6 e cabe nos 12 mil', p.endsWith('`observar_projeto` nesta perna tem teto de 6 chamadas — o que faltar, numa observação que junte vários comandos.') && p.length <= TETO_PROMPT_DE_ABERTURA, `${p.length}`)
+      conferir('plano inline: termina com a frase do teto de 6 e cabe nos 12 mil', p.includes('`observar_projeto` nesta perna tem teto de 6 chamadas — o que faltar, numa observação que junte vários comandos.') && FIM_DAS_FERRAMENTAS.test(p) && p.length <= TETO_PROMPT_DE_ABERTURA, `${p.length}`)
       console.log(`\n----- EXEMPLO REAL: prompt de abertura do plano (${p.length} caracteres) -----\n${p}\n----- fim do exemplo -----\n`)
       conferir('discoveryDaPo: só as seções de discovery/descoberta/evidência, até 2 mil caracteres', (discoveryDaPo(pasta, 2000) ?? '').includes('DISCOVERY-DA-PO') && !(discoveryDaPo(pasta, 2000) ?? '').includes('FORA-DO-DISCOVERY'))
     }
@@ -1351,7 +1388,7 @@ try {
       const p = r.pernas[0].prompt
       conferir('plano inline com material demais e pedido de 56 mil caracteres: NÃO passa de 12 mil', p.length <= TETO_PROMPT_DE_ABERTURA, `${p.length}`)
       conferir('...o discovery passa por 2 mil caracteres (cortado) e o índice da .IA grande vira só os títulos', discoveryDaPo(pasta, 2000).length <= 2000 && !discoveryDaPo(pasta, 2000).includes('FIM-DO-DISCOVERY') && indicesDaIa([{ nome: 'teste', pasta: pastaProjeto }], 1500)[0].texto.includes('só os títulos') && indicesDaIa([{ nome: 'teste', pasta: pastaProjeto }], 1500)[0].texto.length <= 1500 && !indicesDaIa([{ nome: 'teste', pasta: pastaProjeto }], 1500)[0].texto.includes('CORPO-DO-INDICE-GRANDE-DEMAIS'))
-      conferir('...e a frase do teto continua no fim', p.endsWith('numa observação que junte vários comandos.'), p.slice(-300))
+      conferir('...e a frase do teto continua no fim', p.includes('numa observação que junte vários comandos.') && FIM_DAS_FERRAMENTAS.test(p), p.slice(-300))
     }
     // dois repositórios: o índice de cada um
     limpar()
@@ -1391,6 +1428,7 @@ try {
   {
     const OPUS = 'claude-opus-5'
     const HAIKU = 'claude-haiku-4-5'
+    const SONNET = 'claude-sonnet-5'
     const abrirTriagem = () => {
       const svc = ate('executando')
       writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'preciso decidir', fase: 1, bloqueia: true, achados: [] }))
@@ -1401,8 +1439,9 @@ try {
       ['MIKOSHI_MODELO_ARQUITETA_PLANO', 'arquiteta/plano', () => ate('plano'), OPUS],
       ['MIKOSHI_MODELO_ARQUITETA_TRIAGEM', 'arquiteta/triagem', abrirTriagem, HAIKU],
       ['MIKOSHI_MODELO_ARQUITETA_FECHAMENTO', 'arquiteta/fechamento', () => ate('revisao'), OPUS],
-      ['MIKOSHI_MODELO_TECHLEAD', 'techlead', () => ate('executando'), HAIKU],
-      ['MIKOSHI_MODELO_QA', 'qa', () => ate('qa'), HAIKU]
+      // Decisões do Jean depois da rodada 0 (28/10): techlead no mínimo Sonnet; QA Sonnet por padrão (o plano escolhe).
+      ['MIKOSHI_MODELO_TECHLEAD', 'techlead', () => ate('executando'), SONNET],
+      ['MIKOSHI_MODELO_QA', 'qa', () => ate('qa'), SONNET]
     ]
     for (const [variavel, rotulo, preparar, padrao] of casos) {
       limpar()
@@ -1444,6 +1483,46 @@ try {
     abrirTriagem()
     const peloVigia = await rodar(await importarPonte('sessao-qualquer'), { pedido: 'Retomada automática: continue de onde parou.' })
     conferir('triagem relançada pelo vigia com modelo Opus no argumento: segue em Haiku (o argumento só vale para PO, plano e fechamento)', peloVigia.pernas[0].model === HAIKU, peloVigia.pernas[0].model)
+
+    // ---- Decisões do Jean depois da rodada 0 (28/10): o piso do techlead e o modelo da QA escolhido no plano
+    for (const variavel of ['MIKOSHI_MODELO_TECHLEAD', 'MIKOSHI_ARQUITETA_MODELO_EXECUCAO']) {
+      limpar()
+      ate('executando')
+      process.env[variavel] = HAIKU
+      try {
+        const r = await rodar(ponte)
+        const aviso = r.eventos.find((e) => e.event === 'aviso' && e.tipo === 'modelo-abaixo-do-piso')
+        conferir(`${variavel}=Haiku NÃO baixa o techlead: a perna roda em Sonnet, o evento agente diz Sonnet e sai UM aviso dizendo qual variável foi ignorada`, r.pernas[0].model === SONNET && r.eventos.find((e) => e.event === 'agente')?.modelo === SONNET && aviso?.papel === 'techlead' && aviso.texto.includes(`${variavel}=${HAIKU}`) && r.eventos.filter((e) => e.event === 'aviso' && e.tipo === 'modelo-abaixo-do-piso').length === 1, JSON.stringify([r.pernas[0].model, aviso]))
+      } finally {
+        delete process.env[variavel]
+      }
+    }
+    limpar()
+    {
+      const svc = ate('qa')
+      const pasta = pastaViva()
+      // Outro agente acrescenta `qa.modelo` ao plano.json em definir_fases; aqui o campo é gravado à mão (a ponte só lê).
+      // (o plano.json é gravado pela ferramenta definir_fases, não pelo serviço: aqui vai à mão)
+      const plano = { fases: [], escopoDeTeste: '', qa: { exigida: true } }
+      writeFileSync(join(pasta, 'plano.json'), JSON.stringify({ ...plano, qa: { ...plano.qa, modelo: HAIKU } }))
+      conferir('QA: o modelo vem do plano.json (qa.modelo = Haiku, "as provas são simples")', (await rodar(ponte)).pernas[0].model === HAIKU)
+      process.env.MIKOSHI_MODELO_QA = 'modelo-da-variavel'
+      try {
+        conferir('QA: a variável MIKOSHI_MODELO_QA manda quando existe, mesmo com o plano dizendo Haiku', (await rodar(ponte)).pernas[0].model === 'modelo-da-variavel')
+      } finally {
+        delete process.env.MIKOSHI_MODELO_QA
+      }
+      process.env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO = 'claude-sonnet-9'
+      try {
+        conferir('QA: o plano vence a reserva MIKOSHI_ARQUITETA_MODELO_EXECUCAO', (await rodar(ponte)).pernas[0].model === HAIKU)
+        writeFileSync(join(pasta, 'plano.json'), JSON.stringify(plano))
+        conferir('QA: sem o campo no plano, a reserva vale; sem os dois, Sonnet', (await rodar(ponte)).pernas[0].model === 'claude-sonnet-9')
+      } finally {
+        delete process.env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO
+      }
+      conferir('QA: sem variável, sem plano e sem reserva: Sonnet', (await rodar(ponte)).pernas[0].model === SONNET)
+      void svc
+    }
   }
 
   // =========================================================================
@@ -1480,8 +1559,480 @@ try {
     void svc
   }
 
+  // =========================================================================
+  // A rodada 0 da REIN (PENDENCIAS-V2, 28/10): os itens A, B, C, D7, E, M, N e O
+  // =========================================================================
+  const SPEC_JSON_R0 = {
+    tipo: 'desenvolvimento',
+    porte: 'medio',
+    objetivo: 'listar itens',
+    dentro: [],
+    fora: [],
+    criterios: [
+      { id: 'C1', texto: 'quando abro a tela, vejo a lista', provaPor: 'tela' },
+      { id: 'C2', texto: 'quando chamo a API, ela devolve cinco itens', provaPor: 'api' },
+      { id: 'C3', texto: 'o módulo tem teste unitário', provaPor: 'codigo' }
+    ],
+    contrato: { muda: false },
+    decidiSozinha: [],
+    aprovadaEm: new Date().toISOString()
+  }
+  const jsonlR0 = (linhas) => `${linhas.map((l) => JSON.stringify(l)).join('\n')}\n`
+
+  // =========================================================================
+  console.log('\n(21) Item A: o teto de observações vale na própria ferramenta (a terceira barreira)')
+  // =========================================================================
+  {
+    const OBSERVAR = 'mcp__arquiteta__observar_projeto'
+    const { MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO, MENSAGEM_TETO_DE_OBSERVACOES } = ponte
+    // (a) 7 chamadas ao handler SEM passar pelo gancho (o fato medido: 12 no plano com teto 6 e nenhuma recusa): a 7ª passa do teto
+    limpar()
+    {
+      ate('plano')
+      const saidas = []
+      const r = await rodar(ponte, { roteiro: [{ antes: async (perna) => { for (let k = 1; k <= 7; k++) saidas.push(perna.capt.criarOpts.tetoDeObservacao()) } }] })
+      conferir('plano com PO: tetoDeObservacao() devolve { teto: 6, n: 1..7, mensagem }; a 7ª tem n > teto (o handler recusa com ela)', saidas.length === 7 && saidas.every((s, i) => s?.teto === 6 && s.n === i + 1 && s.mensagem === MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO) && saidas[6].n > saidas[6].teto, JSON.stringify(saidas.map((s) => s?.n)))
+      const semGancho = r.eventos.filter((e) => e.event === 'hook-observacao' && e.onde === 'ferramenta')
+      conferir('cada chamada que o gancho não viu deixa um hook-observacao { onde: "ferramenta", n, teto }', semGancho.length === 7 && semGancho[6].n === 7 && semGancho[6].teto === 6, JSON.stringify(semGancho.map((e) => e.n)))
+    }
+    // (b) com o gancho: o que ele contou não conta de novo no handler; o 2º tool_use do mesmo turno (que o gancho não viu) entra
+    limpar()
+    {
+      ate('plano')
+      const saidas = []
+      const r = await rodar(ponte, {
+        roteiro: [
+          {
+            antes: async (perna) => {
+              const h = perna.options.hooks.PreToolUse.find((x) => x.matcher === OBSERVAR).hooks[0]
+              for (let k = 1; k <= 5; k++) {
+                await h({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: `g${k}` })
+                saidas.push(perna.capt.criarOpts.tetoDeObservacao().n)
+              }
+              // dois observar_projeto no mesmo turno: o gancho só viu o 6º (o fato medido em 28/10)
+              await h({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: 'g6' })
+              saidas.push(perna.capt.criarOpts.tetoDeObservacao().n)
+              saidas.push(perna.capt.criarOpts.tetoDeObservacao().n)
+              // o gancho e o canUseTool continuam barrando o que veem
+              saidas.push((await h({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: 'g8' }))?.hookSpecificOutput?.permissionDecision)
+              saidas.push((await perna.options.canUseTool(OBSERVAR, {}, { toolUseID: 'g9' })).behavior)
+            }
+          }
+        ]
+      })
+      conferir('com o gancho: 1..6 contadas uma vez só (gancho + handler); a 7ª, sem gancho, é 7 > 6; a 8ª o gancho recusa e a 9ª o canUseTool', saidas.join() === '1,2,3,4,5,6,7,deny,deny', saidas.join())
+      conferir('...o hook-observacao com onde: "ferramenta" só saiu para a que o gancho não viu (n = 7)', r.eventos.filter((e) => e.event === 'hook-observacao' && e.onde === 'ferramenta').map((e) => e.n).join() === '7')
+    }
+    // (c) o techlead tem teto 3 (rodada 0): a ferramenta vê { teto: 3 } e a 4ª passa do teto; a QA (sem teto) vê null
+    limpar()
+    {
+      ate('executando')
+      const saidas = []
+      await rodar(ponte, { roteiro: [{ antes: (perna) => { for (let k = 1; k <= 4; k++) saidas.push(perna.capt.criarOpts.tetoDeObservacao()) } }] })
+      conferir('techlead: tetoDeObservacao() conta 1..4 com teto 3 e a mensagem do techlead; a 4ª passa do teto', saidas.length === 4 && saidas.every((s, i) => s?.teto === 3 && s.n === i + 1 && s.mensagem === ponte.MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD) && saidas[3].n > saidas[3].teto, JSON.stringify(saidas.map((s) => s?.n)))
+      limpar()
+      ate('qa')
+      const daQa = []
+      await rodar(ponte, { roteiro: [{ antes: (perna) => daQa.push(perna.capt.criarOpts.tetoDeObservacao()) }] })
+      conferir('QA (sem teto, e sem a ferramenta): tetoDeObservacao() é null', daQa.length === 1 && daQa[0] === null)
+    }
+    // (d) a retomada conta o que o jsonl já viu
+    limpar()
+    {
+      const svc = ate('executando')
+      svc.gravarSessaoDoPapel('arquiteta', 'sessao-da-triagem')
+      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'preciso de uma decisão', fase: 1, bloqueia: true, achados: [] }))
+      svc.abrirTriagem()
+      writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonlR0([{ event: 'agente', papel: 'arquiteta', momento: 'triagem', motivo: 'troca' }, { event: 'ferramenta-inicio', nome: OBSERVAR, ator: 'arquiteta' }]))
+      const saidas = []
+      const rr = await rodar(await importarPonte('sessao-da-triagem'), { pedido: 'Retomada automática: continue de onde parou.', roteiro: [{ antes: (perna) => { for (let k = 0; k < 2; k++) saidas.push(perna.capt.criarOpts.tetoDeObservacao()) } }] })
+      conferir('retomada da triagem (teto 2): o jsonl já tinha 1 observação; a 1ª desta perna é n = 2 (passa) e a 2ª é n = 3 (recusada, com a mensagem da triagem)', saidas.length === 2 && saidas[0]?.n === 2 && saidas[0].teto === 2 && saidas[1]?.n === 3 && saidas[1].mensagem === MENSAGEM_TETO_DE_OBSERVACOES, JSON.stringify([saidas, rr.pernas[0].papelAtual, rr.eventos.filter((e) => ['agente', 'sessao-nova', 'hooks-da-perna'].includes(e.event))]))
+    }
+    // (e) o handler DE VERDADE (arquiteta.bundle), 7 chamadas sem gancho: a 7ª recusada com "Recusado: teto de 6"
+    limpar()
+    {
+      let bundle = null
+      try {
+        // Dentro do repositório (dist-teste/), como testar-agentes-ferramentas: os externos (`@anthropic-ai/claude-agent-sdk`, zod) resolvem pelo node_modules daqui.
+        mkdirSync(join(process.cwd(), 'dist-teste'), { recursive: true })
+        const dir = mkdtempSync(join(process.cwd(), 'dist-teste', 'agentes-pernas-'))
+        const outfile = join(dir, 'arquiteta.bundle.mjs')
+        buildSync({ entryPoints: ['src/main/arquiteta.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile, logLevel: 'error' })
+        bundle = await import(pathToFileURL(outfile).href)
+      } catch (err) {
+        console.log(`  (pulado: não consegui bundlar src/main/arquiteta.ts agora — ${String(err?.message || err).slice(0, 200)})`)
+      }
+      if (bundle) {
+        ate('plano')
+        const respostas = []
+        const r = await rodar(ponte, {
+          roteiro: [
+            {
+              antes: async (perna) => {
+                const servidor = bundle.criarFerramentasArquiteta({ ...perna.capt.criarOpts, observador: async () => ({ resultado: '**Resposta:** ok', custoUsd: 0, leituras: [] }) })
+                const handler = servidor.instance._registeredTools.observar_projeto.handler
+                for (let k = 1; k <= 7; k++) respostas.push(await handler({ objetivo: `leitura ${k}`, comandos: ['git status --short'] }, {}))
+              }
+            }
+          ]
+        })
+        conferir('o handler real: 6 observações passam e a 7ª volta isError com "Recusado: teto de 6 observações nesta perna"', respostas.length === 7 && respostas.slice(0, 6).every((x) => x.isError !== true) && respostas[6].isError === true && respostas[6].content[0].text.startsWith('Recusado: teto de 6 observações nesta perna'), JSON.stringify(respostas.map((x) => [x.isError, x.content?.[0]?.text?.slice(0, 60)])))
+        const recusa = r.eventos.find((e) => e.event === 'observacao-recusada')
+        conferir('...com o evento observacao-recusada { papel: arquiteta, momento: plano, n: 7, onde: "ferramenta" }', recusa?.papel === 'arquiteta' && recusa.momento === 'plano' && recusa.n === 7 && recusa.onde === 'ferramenta', JSON.stringify(recusa))
+      }
+    }
+  }
+
+  // =========================================================================
+  console.log('\n(22) Item B: a guarda de contexto julga com o modelo da PERNA NOVA')
+  // =========================================================================
+  limpar()
+  {
+    const OPUS = 'claude-opus-5'
+    const HAIKU = 'claude-haiku-4-5'
+    const SONNET = 'claude-sonnet-5'
+    // O fato medido: a sessão do plano com 159 mil tokens. O techlead (Sonnet, teto 400 mil) FORKA; a QA em Haiku (plano.json) não
+    // contamina o fechamento (Opus, teto 400 mil): ele RETOMA a sessão do plano.
+    const svc = abrir('medio')
+    svc.aprovarSpec('ok')
+    const roteiro = [
+      /* 0 plano    */ { cacheLeitura: 159_000, mudar: () => { planejar(svc); writeFileSync(join(pastaViva(), 'plano.json'), JSON.stringify({ fases: [], escopoDeTeste: '', qa: { exigida: true, modelo: HAIKU } })); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' },
+      /* 1 techlead */ { mudar: () => { fecharFaseOk(svc, 1); fecharFaseOk(svc, 2); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
+      /* 2 qa       */ { cacheLeitura: 20_000, mudar: () => svc.registrarVereditoQa(aprova), ferramenta: 'entregar_veredito_qa' },
+      /* 3 fechamento */ {}
+    ]
+    const r = await rodar(ponte, { roteiro })
+    const P = r.pernas
+    conferir('techlead em Sonnet: a sessão do plano com 159 mil tokens FORKA (teto 400 mil para não-Haiku)', P.length === 4 && P[1].fork === true && P[1].resume === P[0].sessao && P[1].model === SONNET, JSON.stringify(P.map((p) => [p.model, p.resume, p.fork])))
+    conferir('QA em Haiku (plano.json) → fechamento em Opus RETOMA a sessão do plano (159 mil < 400 mil); nenhum sessao-nova contexto-grande', P[2].model === HAIKU && P[3].model === OPUS && P[3].resume === P[0].sessao && P[3].fork === undefined && !r.eventos.some((e) => e.event === 'sessao-nova'), JSON.stringify([P[2].model, P[3].model, P[3].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
+  }
+  // Um Haiku no ARGUMENTO do lançador (o relançamento repassa o modelo da última perna) não é capricho: o fechamento roda em Opus e o teto é o dele.
+  limpar()
+  {
+    ate('revisao')
+    servico().gravarSessaoDoPapel('arquiteta', 'sessao-do-plano')
+    writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonlR0([{ event: 'sessao', sessionId: 'sessao-do-plano', ator: 'arquiteta' }, { event: 'uso', ator: 'arquiteta', entrada: 5, cacheEscrita: 0, cacheLeitura: 159_000 }]))
+    const r = await rodar(await importarPonte('sessao-da-qa', 'claude-haiku-4-5'), { pedido: 'Retomada automática: continue de onde parou.', mensagemJean: 'quero uma lista de itens' })
+    conferir('fechamento relançado com Haiku no argumento: roda em Opus e RETOMA a sessão do plano (159 mil), sem descartá-la pelo teto do Haiku', r.pernas[0].model === 'claude-opus-5' && r.pernas[0].resume === 'sessao-do-plano' && !r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([r.pernas[0].model, r.pernas[0].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
+  }
+
+  // =========================================================================
+  console.log('\n(23) Item C: a troca de papel só na entrega — acrescentar_fase no fechamento não corta o turno')
+  // =========================================================================
+  limpar()
+  {
+    const svc = ate('revisao')
+    const r = await rodar(ponte, {
+      roteiro: [
+        // A Arquiteta do fechamento acrescenta a fase de correção (o estado vai a `executando`) e AINDA registra pendências no mesmo turno.
+        { mudar: () => { const a = svc.acrescentarFases([{ nome: 'Corrigir o Mobile', instrucao: 'acrescente a linha de uso que o review apontou', teste: 'node testar.mjs', atende: ['C1'], origem: 'review' }], 'review final'); if (!a.ok) throw new Error(a.mensagem) }, ferramentas: ['acrescentar_fase', 'registrar_pendencias'], espera: false },
+        {}
+      ]
+    })
+    const P = r.pernas
+    conferir('o acrescentar_fase mudou o estado (executando) mas NÃO interrompeu a perna: a bola passa no fim do turno', P.length === 2 && P[0].interrompida === false && agenteDe(r.eventos).join(' ') === 'arquiteta/fechamento:inicio techlead:troca', `${JSON.stringify(P.map((p) => p.interrompida))} ${agenteDe(r.eventos).join(' ')}`)
+    conferir('...o registrar_pendencias do mesmo turno ainda rodou (os dois tool_result chegaram antes do fim)', r.eventos.filter((e) => e.event === 'ferramenta-resultado' && /acrescentar_fase|registrar_pendencias/.test(e.nome)).length === 2)
+    conferir('...e o techlead abre (fork da sessão da Arquiteta) com a fase de correção e o motivo inline (item N)', P[1].fork === true && P[1].prompt.includes('Fases de correção abertas') && P[1].prompt.includes('Fase 3 «Corrigir o Mobile» — pendente, tentativa 1, origem review') && P[1].prompt.includes('acrescente a linha de uso que o review apontou'), P[1].prompt)
+  }
+  // =========================================================================
+  console.log('\n(24) Item D7: prevenção — a abertura de toda perna lista as ferramentas do papel; a recusa do SDK vira permissao-decidida')
+  // =========================================================================
+  limpar()
+  {
+    // Medido no SDK real (/tmp/teste-hook-disallowed.mjs): ferramenta em disallowedTools some da lista do modelo e nem o gancho nem o canUseTool
+    // são consultados — a prevenção é a linha do fecho; a recusa que o SDK devolve no tool_result vira o evento que o `medir` conta.
+    const { linhaDasFerramentasDaPerna, recusaDoSdkNoResultado } = ponte
+    ate('qa')
+    const r = await rodar(ponte, {
+      roteiro: [{ mudar: () => {}, ferramenta: 'observar_projeto', resultado: 'Permission to use mcp__arquiteta__observar_projeto has been denied.', espera: false }]
+    })
+    const qa = r.pernas[0]
+    conferir('QA → observar_projeto: não está nas allowed, está nas disallowed (o esquema não chega ao modelo)', !qa.allowed.includes('mcp__arquiteta__observar_projeto') && qa.disallowed.includes('mcp__arquiteta__observar_projeto'))
+    conferir('...e a abertura da QA lista as ferramentas dela e cita observar_projeto como negada', qa.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, testar_na_tela, ver_tela, chamar_api, dados_de_teste, subir_preview, consultar_ambiente, registrar_atividade, entregar_veredito_qa.') && qa.prompt.includes('o que não está aqui (observar_projeto, executar_fase, julgar_fase…) é de outro papel e a chamada é negada'), qa.prompt.slice(-500))
+    const pd = r.eventos.filter((e) => e.event === 'permissao-decidida')
+    conferir('...e o tool_result "Permission to use … has been denied" vira permissao-decidida { toolName, acao: estacionar, motivo: ferramenta de outro papel (qa) }', pd.length === 1 && pd[0].toolName === 'mcp__arquiteta__observar_projeto' && pd[0].acao === 'estacionar' && pd[0].motivo.startsWith('ferramenta de outro papel (qa)'), JSON.stringify(pd))
+    limpar()
+    ate('executando')
+    const t = await rodar(ponte, { roteiro: [{ mudar: () => {}, ferramenta: 'testar_na_tela', resultado: 'No matching deferred tools found for query: testar_na_tela', espera: false }] })
+    const tl = t.pernas[0]
+    conferir('techlead → testar_na_tela/definir_fases: nas disallowed; a abertura lista as dele e cita as duas como negadas', ['testar_na_tela', 'definir_fases'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, executar_fase, executar_fases, decidir_teste, julgar_fase, reabrir_fase, acrescentar_fase, registrar_evidencia, registrar_achado, pedir_triagem, entregar_para_qa, observar_projeto') && tl.prompt.includes('(testar_na_tela, definir_fases, perguntar_ao_jean…) é de outro papel'), tl.prompt.slice(-500))
+    conferir('..."No matching deferred tools" também vira permissao-decidida (techlead)', t.eventos.some((e) => e.event === 'permissao-decidida' && e.toolName === 'mcp__arquiteta__testar_na_tela' && /outro papel \(techlead\)/.test(e.motivo)))
+    // As pernas da Arquiteta (plano, triagem, fechamento) e as retomadas também levam a linha
+    limpar()
+    {
+      const svc = abrir('medio')
+      const triagem = { id: 't-1', em: new Date().toISOString(), motivo: 'o campo X bloqueia o C1', fase: 1, bloqueia: true, achados: [] }
+      const rr = await rodar(ponte, {
+        roteiro: [
+          /* 0 po        */ { mudar: () => svc.aprovarSpec('ok'), ferramenta: 'aprovar_spec' },
+          /* 1 plano     */ { mudar: () => { planejar(svc); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' },
+          /* 2 techlead  */ { mudar: () => { writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify(triagem)); svc.abrirTriagem() }, ferramenta: 'pedir_triagem' },
+          /* 3 triagem   */ { mudar: () => { writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ ...triagem, resposta: { em: new Date().toISOString(), decisao: 'pendencia', texto: 'fica para depois' } })); svc.fecharTriagem() }, ferramenta: 'responder_triagem' },
+          /* 4 techlead  */ { mudar: () => { fecharFaseOk(svc, 1); fecharFaseOk(svc, 2); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
+          /* 5 qa        */ { mudar: () => svc.registrarVereditoQa(aprova), ferramenta: 'entregar_veredito_qa' },
+          /* 6 fechamento */ {}
+        ]
+      })
+      const P = rr.pernas
+      const temLinha = (i, inicio, confunde) => P[i].prompt.includes(`Suas ferramentas nesta perna: ${inicio}`) && P[i].prompt.includes(`(${confunde}…) é de outro papel e a chamada é negada`)
+      conferir('plano (nova, inline): a linha no fecho, dentro do teto, citando executar_fase/marcar_fase/julgar_fase', temLinha(1, 'estado_da_atividade, observar_projeto, procurar_consumidores', 'executar_fase, marcar_fase, julgar_fase') && P[1].prompt.length <= ponte.TETO_PROMPT_DE_ABERTURA, P[1].prompt.slice(-400))
+      conferir('triagem (retomada da sessão do plano): a linha, citando marcar_fase/executar_fase/definir_fases', temLinha(3, 'estado_da_atividade, observar_projeto, acrescentar_fase', 'marcar_fase, executar_fase, definir_fases'), P[3].prompt.slice(-400))
+      conferir('volta do techlead depois da triagem (promptDeVoltaDaTriagem): a linha', temLinha(4, 'estado_da_atividade, executar_fase', 'testar_na_tela, definir_fases, perguntar_ao_jean'), P[4].prompt.slice(-400))
+      conferir('fechamento (retomada): a linha, citando executar_fase/julgar_fase/testar_na_tela', temLinha(6, 'estado_da_atividade, observar_projeto, revisar_mudanca', 'executar_fase, julgar_fase, testar_na_tela'), P[6].prompt.slice(-400))
+      conferir('a retomada da MESMA perna (relançamento, prompt do lançador) não ganha a linha', !(await rodar(await importarPonte(P[6].sessao), { pedido: 'Retomada automática: continue de onde parou.' })).pernas[0].prompt.includes('Suas ferramentas nesta perna'))
+    }
+    // As puras
+    conferir('linhaDasFerramentasDaPerna: tira o prefixo mcp__arquiteta__, mantém o das integrações, não cita como "confundida" uma ferramenta que o papel tem; vazia sem lista', linhaDasFerramentasDaPerna('arquiteta', 'fechamento', ['mcp__arquiteta__estado_da_atividade', 'mcp__github__create_pull_request', 'mcp__arquiteta__executar_no_ambiente']).includes('estado_da_atividade, mcp__github__create_pull_request, executar_no_ambiente') && !linhaDasFerramentasDaPerna('techlead', undefined, ['observar_projeto', 'testar_na_tela']).includes('(testar_na_tela,') && linhaDasFerramentasDaPerna('qa', undefined, []) === '' && !ponte.promptDeAbertura('qa', undefined, {}).includes('Suas ferramentas'))
+    conferir('recusaDoSdkNoResultado: "Permission to use X has been denied" → X; "No matching deferred tools" → desconhecida; outro texto → null', recusaDoSdkNoResultado('Permission to use mcp__arquiteta__observar_projeto has been denied.') === 'mcp__arquiteta__observar_projeto' && recusaDoSdkNoResultado('No matching deferred tools found') === 'desconhecida' && recusaDoSdkNoResultado('Recusado: teto de 2') === null)
+  }
+  // ...e a entrega continua passando a bola na hora (a lista FERRAMENTAS_DE_ENTREGA)
+  {
+    conferir('FERRAMENTAS_DE_ENTREGA: as sete ferramentas do brief mais iniciar_atividade/assumir_atividade; reabrir_fase e acrescentar_fase não', ['aprovar_spec', 'aprovar_plano', 'entregar_para_qa', 'entregar_veredito_qa', 'pedir_triagem', 'responder_triagem'].every((n) => ponte.FERRAMENTAS_DE_ENTREGA.includes(n)) && !ponte.FERRAMENTAS_DE_ENTREGA.includes('acrescentar_fase') && !ponte.FERRAMENTAS_DE_ENTREGA.includes('reabrir_fase'), ponte.FERRAMENTAS_DE_ENTREGA.join())
+    conferir('decidir_teste é do techlead (allowedTools da perna dele) e de nenhum outro papel', FERRAMENTAS_POR_PAPEL.techlead.includes('decidir_teste') && !FERRAMENTAS_POR_PAPEL.qa.includes('decidir_teste') && !FERRAMENTAS_POR_PAPEL['arquiteta-plano'].includes('decidir_teste'))
+    limpar()
+    const svc = ate('executando')
+    fecharFaseOk(svc, 1)
+    fecharFaseOk(svc, 2)
+    const r = await rodar(ponte, { roteiro: [{ mudar: () => svc.entregarParaQa(), ferramenta: 'entregar_para_qa' }, {}] })
+    conferir('entregar_para_qa: a perna do techlead é interrompida no tool_result e a QA abre', r.pernas[0].interrompida === true && agenteDe(r.eventos).join(' ') === 'techlead:inicio qa:troca')
+  }
+
+  // =========================================================================
+  console.log('\n(25) Item E: o fim de turno do techlead e da QA sem a entrega')
+  // =========================================================================
+  limpar()
+  {
+    const svc = ate('executando')
+    fecharFaseOk(svc, 1)
+    fecharFaseOk(svc, 2)
+    const r = await rodar(ponte, { roteiro: [{ texto: 'Todas as fases concluídas. Encerro minha sessão por aqui.' }, { mudar: () => svc.entregarParaQa(), ferramenta: 'entregar_para_qa' }, {}] })
+    const ev = r.eventos.find((e) => e.event === 'turno-sem-entrega')
+    conferir('techlead com todas as fases ok, executando, turno terminado em texto: a MESMA sessão continua com "chame entregar_para_qa", sem cartão ao Jean', ev?.papel === 'techlead' && ev.motivo === 'fases-ok-sem-entrega' && r.pernas[1].resume === r.pernas[0].sessao && r.pernas[1].prompt.startsWith('Todas as fases estão ok e a atividade continua em `executando`: chame `entregar_para_qa`') && r.pernas[1].prompt.includes('Não termine o turno sem a ferramenta') && !r.eventos.some((e) => e.event === 'pergunta'), JSON.stringify([ev, r.pernas[1]?.prompt]))
+    conferir('...depois da entrega a bola vai à QA', agenteDe(r.eventos).join(' ') === 'techlead:inicio qa:troca', agenteDe(r.eventos).join(' '))
+  }
+  // Na segunda vez, aí sim vira pergunta ao Jean
+  limpar()
+  {
+    const svc = ate('executando')
+    fecharFaseOk(svc, 1)
+    fecharFaseOk(svc, 2)
+    const arquivoPergunta = join(sessoes, 'arq-teste.pergunta.json')
+    let pergunta = null
+    const responder = new Promise((ok) => {
+      const t = setInterval(() => {
+        if (!existsSync(arquivoPergunta)) return
+        pergunta = JSON.parse(readFileSync(arquivoPergunta, 'utf8'))
+        writeFileSync(join(sessoes, 'arq-teste.resposta.json'), JSON.stringify({ id: pergunta.id, texto: 'entregue', aprovado: false }))
+        clearInterval(t)
+        ok()
+      }, 30)
+    })
+    const r = await rodar(ponte, { roteiro: [{ texto: 'Encerro.' }, { texto: 'Encerro de novo: algo me impede.' }, {}] })
+    await responder
+    conferir('a segunda vez vira pergunta ao Jean (uma cutucada por perna), com o texto do techlead', r.eventos.filter((e) => e.event === 'turno-sem-entrega').length === 1 && pergunta?.texto.includes('Encerro de novo: algo me impede.') && r.pernas.length === 3, JSON.stringify([pergunta?.texto?.slice(0, 80), r.pernas.length]))
+  }
+  // A QA com provas feitas e sem veredito
+  limpar()
+  {
+    const svc = ate('qa')
+    mkdirSync(join(pastaViva(), 'provas', 'qa', '1'), { recursive: true })
+    writeFileSync(join(pastaViva(), 'provas', 'qa', '1', 'tela.txt'), 'prova')
+    const r = await rodar(ponte, { roteiro: [{ texto: 'Testei os dois critérios; segue o relato.' }, { mudar: () => svc.registrarVereditoQa(aprova), ferramenta: 'entregar_veredito_qa' }, {}] })
+    const ev = r.eventos.find((e) => e.event === 'turno-sem-entrega')
+    conferir('QA com provas/ na pasta e turno em texto sem veredito: volta à MESMA sessão com "entregue o veredito; se faltou algo, diga em notas"', ev?.papel === 'qa' && ev.motivo === 'qa-sem-veredito' && r.pernas[1].resume === r.pernas[0].sessao && r.pernas[1].prompt.includes('entregue o veredito agora') && r.pernas[1].prompt.includes('`notas`') && !r.eventos.some((e) => e.event === 'pergunta'), JSON.stringify([ev, r.pernas[1]?.prompt]))
+    conferir('...e depois do veredito a bola vai ao fechamento', agenteDe(r.eventos).join(' ') === 'qa:inicio arquiteta/fechamento:troca')
+  }
+  // As regras puras
+  {
+    const { cutucadaSemEntrega } = ponte
+    const tl = { papel: 'techlead', legado: false }
+    const qa = { papel: 'qa', legado: false }
+    const fases = (...estados) => estados.map((estado, i) => ({ numero: i + 1, estado, depende: [] }))
+    conferir('pura: techlead executando com todas ok → fases-ok-sem-entrega; com entregar_para_qa já chamada → null', cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'ok') }, null, ['estado_da_atividade'])?.motivo === 'fases-ok-sem-entrega' && cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'ok') }, null, ['entregar_para_qa']) === null)
+    conferir('pura: fases prontas e nada chamado → fases-prontas-sem-chamada; com executar_fase chamada → null; só fase que depende de outra não-ok → null', cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'pendente') }, null, ['estado_da_atividade'])?.motivo === 'fases-prontas-sem-chamada' && cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'pendente') }, null, ['executar_fase']) === null && cutucadaSemEntrega(tl, { estado: 'executando', fases: [{ numero: 1, estado: 'falhou', depende: [3] }, { numero: 2, estado: 'pendente', depende: [1] }] }, null, []) === null)
+    conferir('pura: QA sem provas → null (o texto vira pergunta como antes); QA com prova na perna → qa-sem-veredito; techlead em qa → null; perna legada → null', cutucadaSemEntrega(qa, { estado: 'qa', fases: [] }, null, ['estado_da_atividade']) === null && cutucadaSemEntrega(qa, { estado: 'qa', fases: [] }, null, ['ver_tela'])?.motivo === 'qa-sem-veredito' && cutucadaSemEntrega(tl, { estado: 'qa', fases: fases('ok') }, null, []) === null && cutucadaSemEntrega({ papel: 'arquiteta', legado: true }, { estado: 'executando', fases: fases('ok') }, null, []) === null)
+  }
+
+  // =========================================================================
+  console.log('\n(26) Item M: o contexto do projeto por papel')
+  // =========================================================================
+  {
+    const { contextoDoProjetoPorPapel } = ponte
+    // As seções com os tamanhos medidos na rodada 0 (últimas atividades 4,5 KB, discovery 1,9, chamadas 2,2, mapa 2,7; o resto estimado).
+    const secao = (titulo, tam, marca) => `### ${titulo}\n\n${marca} ${'x'.repeat(tam)}`
+    const secoes = [
+      secao('As regras do projeto (`/p/CLAUDE.md`)', 2000, 'REGRAS'),
+      secao('Decisões em vigor (o Jean registrou em Configuração → Decisões em vigor)', 1000, 'DECISOES'),
+      secao('As últimas atividades deste projeto', 4500, 'ULTIMAS'),
+      secao('O discovery da atividade concluída há 2 h', 1900, 'DISCOVERY'),
+      secao('O que a PLATAFORMA mudou desde a última atividade deste projeto', 1000, 'PLATAFORMA'),
+      secao('Os ambientes deste projeto (de qual `ambientes.json` vem cada um)', 800, 'AMBIENTES'),
+      secao('Suas chamadas recentes ao ambiente (últimos 30 dias, até 20, da mais nova)', 2200, 'CHAMADAS'),
+      secao('O mapa de testes do projeto (por área do produto)', 2700, 'MAPA')
+    ]
+    const bloco = `\n\n## Contexto do projeto teste\n\n${secoes.join('\n\n')}`
+    const tl = contextoDoProjetoPorPapel(bloco, { papel: 'techlead', legado: false })
+    const qa = contextoDoProjetoPorPapel(bloco, { papel: 'qa', legado: false })
+    const tem = (t, ...marcas) => marcas.every((m) => t.includes(`${m} xxx`))
+    const naoTem = (t, ...marcas) => marcas.every((m) => !t.includes(`${m} xxx`))
+    conferir('PO, Arquiteta (qualquer momento) e perna legada: o bloco inteiro', [{ papel: 'po', legado: false }, { papel: 'arquiteta', momento: 'plano', legado: false }, { papel: 'arquiteta', momento: 'fechamento', legado: false }, { papel: 'arquiteta', legado: true }].every((p) => contextoDoProjetoPorPapel(bloco, p) === bloco))
+    conferir('techlead: regras, plataforma, ambientes e mapa de testes; SEM últimas atividades, discovery, chamadas recentes e decisões', tem(tl, 'REGRAS', 'PLATAFORMA', 'AMBIENTES', 'MAPA') && naoTem(tl, 'ULTIMAS', 'DISCOVERY', 'CHAMADAS', 'DECISOES') && tl.startsWith('\n\n## Contexto do projeto teste\n\n### As regras'), tl.slice(0, 200))
+    conferir('QA: ambientes e plataforma só', tem(qa, 'PLATAFORMA', 'AMBIENTES') && naoTem(qa, 'REGRAS', 'ULTIMAS', 'DISCOVERY', 'CHAMADAS', 'DECISOES', 'MAPA'), qa.slice(0, 200))
+    console.log(`\n----- MEDIDA (item M): contexto do projeto por papel — PO/Arquiteta ${bloco.length} caracteres; techlead ${tl.length}; QA ${qa.length} -----\n`)
+    const comSubtitulo = bloco.replace('REGRAS xxx', 'REGRAS xxx\n\n### Subtítulo do CLAUDE.md\n\nSUBTITULO-DO-CLAUDE-MD\n\nmais regras')
+    conferir('um "### " dentro do CLAUDE.md não corta a seção das regras (a lista de títulos é fechada)', contextoDoProjetoPorPapel(comSubtitulo, { papel: 'techlead', legado: false }).includes('SUBTITULO-DO-CLAUDE-MD'))
+    conferir('bloco sem seções (o do teste) e bloco vazio: inalterados', contextoDoProjetoPorPapel('\n[CONTEXTO DO PROJETO]', { papel: 'qa', legado: false }) === '\n[CONTEXTO DO PROJETO]' && contextoDoProjetoPorPapel('', { papel: 'qa', legado: false }) === '')
+    conferir('só seções que o papel não leva: vazio', contextoDoProjetoPorPapel(`\n\n## Contexto do projeto teste\n\n${secoes[2]}`, { papel: 'qa', legado: false }) === '')
+    // Na corrida: o system prompt da QA e do techlead
+    limpar()
+    {
+      ate('qa')
+      mkdirSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true })
+      writeFileSync(join(pastaProjeto, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: ['teste.local'], logins: { admin: { descricao: 'o administrador', url: 'http://teste.local/login', passos: [{ acao: 'esperar', alvo: 'Entrar', ms: 1000 }], entrouQuando: { texto: 'Sair' } } }, ambienteDeTeste: 'teste05', observacoes: 'a lista mostra o número da OS, não o id' }))
+      const r = await rodar(ponte, { ferramentasExtras: { blocoContextoDoProjeto: () => bloco } })
+      const sp = r.pernas[0].systemPrompt
+      conferir('system prompt da QA: sem "As últimas atividades deste projeto" nem "Suas chamadas recentes"; com ambientes e a ficha de QA (hosts, logins por nome, ambiente de teste, observações)', !sp.includes('As últimas atividades deste projeto') && !sp.includes('Suas chamadas recentes') && !sp.includes('As regras do projeto') && sp.includes('AMBIENTES xxx') && sp.includes('### Ficha de QA do projeto') && sp.includes('hosts: teste.local') && sp.includes('"admin" (o administrador) — http://teste.local/login') && sp.includes('ambiente de teste: teste05') && sp.includes('a lista mostra o número da OS'), sp.slice(sp.indexOf('### Ficha de QA')))
+      console.log(`----- MEDIDA (item M): system prompt da QA com o bloco de ${bloco.length} caracteres: contexto que sobrou ${sp.slice(sp.indexOf('## Contexto do projeto')).length} caracteres -----`)
+    }
+    limpar()
+    {
+      ate('executando')
+      const r = await rodar(ponte, { ferramentasExtras: { blocoContextoDoProjeto: () => bloco } })
+      const sp = r.pernas[0].systemPrompt
+      conferir('system prompt do techlead: sem "discovery da atividade concluída", sem últimas atividades; com regras, mapa de testes e ambientes', !sp.includes('discovery da atividade concluída') && !sp.includes('As últimas atividades deste projeto') && sp.includes('REGRAS xxx') && sp.includes('MAPA xxx') && sp.includes('AMBIENTES xxx') && !sp.includes('### Ficha de QA'), sp.slice(sp.indexOf('## Contexto do projeto'), sp.indexOf('## Contexto do projeto') + 300))
+      console.log(`----- MEDIDA (item M): system prompt do techlead: contexto que sobrou ${sp.slice(sp.indexOf('## Contexto do projeto')).length} caracteres -----`)
+    }
+    limpar()
+    {
+      ate('plano')
+      const r = await rodar(ponte, { ferramentasExtras: { blocoContextoDoProjeto: () => bloco } })
+      conferir('system prompt da Arquiteta do plano: o bloco inteiro, como hoje', r.pernas[0].systemPrompt.includes(bloco))
+    }
+  }
+
+  // =========================================================================
+  console.log('\n(27) Itens N e O: as aberturas do techlead e da QA trazem o material inline')
+  // =========================================================================
+  const prepararPastaR0 = (svc) => {
+    const pasta = pastaViva()
+    writeFileSync(join(pasta, 'spec.json'), JSON.stringify(SPEC_JSON_R0))
+    const a = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+    a.fases[0].comoProvar = 'Abra /itens no preview com o login "preview" e veja a lista. O preview não alcança o Ctrl-e: o C2 se prova no teste05, OS de id 17.'
+    a.fases[0].padroes = ['CLAUDE.md: um arquivo por fase']
+    a.fases[1].comoProvar = 'GET /api/itens devolve 200 com cinco itens.'
+    a.paralelizavel = [[1, 2]]
+    writeFileSync(join(pasta, 'atividade.json'), JSON.stringify(a, null, 2))
+    writeFileSync(join(pasta, 'plano.json'), JSON.stringify({ fases: a.fases.map((f) => ({ numero: f.numero, nome: f.nome, atende: f.atende ?? [], depende: f.depende ?? [], teste: f.teste, origem: 'plano', ...(f.comoProvar ? { comoProvar: f.comoProvar } : {}), ...(f.padroes ? { padroes: f.padroes } : {}) })), escopoDeTeste: 'testes da área mais a arquitetura', qa: { exigida: true, motivo: 'C1 e C2 se provam por tela e API' }, paralelizavel: [[1, 2]] }))
+    void svc
+    return pasta
+  }
+  limpar()
+  {
+    const { TETO_PROMPT_DE_ABERTURA } = ponte
+    // (a) o techlead numa sessão NOVA (sem sessão da Arquiteta para forkar)
+    const svc = ate('executando')
+    prepararPastaR0(svc)
+    const r = await rodar(ponte)
+    const p = r.pernas[0].prompt
+    conferir('techlead nova: "Sessão nova", a ponte leu a pasta; sem "Leia plano.json"', p.includes('Sessão nova: o plano está aprovado') && !/[Ll]eia (na pasta|`plano\.json`)/.test(p), p.slice(0, 400))
+    conferir('techlead nova: cada fase em UMA linha com número, nome, estado, depende, atende, teste e padrões (o repositório entre colchetes quando a fase o tem)', p.includes('Fase 1 «Tela da lista» — pendente; depende: nada; atende: C1; teste: a lista aparece; padrões: CLAUDE.md: um arquivo por fase') && p.includes('Fase 2 «API da lista» — pendente; depende: nada; atende: C2; teste: a API devolve cinco itens'), p)
+    conferir('techlead nova: os grupos paralelos, qa.exigida e o escopo de teste', p.includes('grupos que podem rodar juntos (executar_fases): [1, 2]') && p.includes('qa.exigida: sim') && p.includes('escopo de teste do plano: testes da área mais a arquitetura'), p)
+    conferir('techlead nova: os critérios do spec.json em uma linha cada', p.includes('C1 [tela]: quando abro a tela, vejo a lista') && p.includes('C3 [codigo]: o módulo tem teste unitário'), p)
+    conferir('techlead nova: termina mandando entregar_para_qa e cabe no teto', p.includes('chame `entregar_para_qa`') && p.length <= TETO_PROMPT_DE_ABERTURA, `${p.length}`)
+    console.log(`\n----- EXEMPLO REAL: prompt de abertura do techlead (${p.length} caracteres) -----\n${p}\n----- fim do exemplo -----\n`)
+  }
+  limpar()
+  {
+    // (b) a volta depois da QA reprovar (retomada da sessão dele): as fases de correção com o motivo e o que a QA viu/esperava
+    const svc = ate('executando')
+    prepararPastaR0(svc)
+    const r = await rodar(ponte, {
+      roteiro: [
+        /* 0 techlead */ { mudar: () => { fecharFaseOk(svc, 1); fecharFaseOk(svc, 2); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
+        /* 1 qa       */ { mudar: () => { writeFileSync(join(pastaViva(), 'qa.json'), JSON.stringify({ rodada: 1, em: new Date().toISOString(), veredito: 'reprovado', criterios: reprovaC2.criterios, notas: [] })); svc.registrarVereditoQa(reprovaC2) }, ferramenta: 'entregar_veredito_qa' },
+        /* 2 techlead */ {}
+      ]
+    })
+    const p = r.pernas[2]?.prompt ?? ''
+    conferir('techlead de volta (QA reprovou): retoma a sessão dele; o prompt diz que é a MESMA conversa, sem "Leia qa.json"', r.pernas[2]?.resume === r.pernas[0].sessao && p.includes('a MESMA conversa de antes') && p.includes('A QA reprovou a entrega') && !/[Ll]eia `qa\.json`/.test(p), `${agenteDe(r.eventos).join(' ')} | ${JSON.stringify(r.eventos.filter((e) => e.event === 'aviso' || e.event === 'erro').slice(0, 3))} | ${p}`)
+    conferir('techlead de volta: o status das fases e a fase de correção aberta com origem qa e o motivo', p.includes('### plano.json / atividade.json: o status das fases') && p.includes('Fases de correção abertas') && /Fase 3 «[^»]*» — pendente, tentativa 1, origem qa, atende C2/.test(p), p)
+    conferir('techlead de volta: o que a QA viu e esperava (qa.json)', p.includes('qa.json: o que a QA viu e esperava') && p.includes('C2 falhou (como: GET /itens) — viu: lista vazia; esperava: cinco itens'), p)
+    console.log(`\n----- EXEMPLO REAL: prompt da volta do techlead depois da QA (${p.length} caracteres) -----\n${p}\n----- fim do exemplo -----\n`)
+  }
+  limpar()
+  {
+    // (c) a volta depois do review final (origem review): os achados [bloqueia]/[corrige] do REVIEW.md e da fila
+    const svc = ate('revisao')
+    const pasta = prepararPastaR0(svc)
+    writeFileSync(join(pasta, 'REVIEW.md'), '# Review da fase 1\n\n- [corrige] FORA-DO-FINAL\n\n<!-- review-final -->\n# Review final\n\n- [bloqueia] src/mobile.js:10 — o Mobile não mostra a pendência\n- [corrige] bin/tarefa.js:40 — falta a linha de uso\n- [nit] README.md:1 — NIT-FORA\n<!-- /review-final -->\n')
+    mkdirSync(join(pasta, 'fases'), { recursive: true })
+    writeFileSync(join(pasta, 'fases', 'achados.jsonl'), jsonlR0([{ id: 'a-1', em: new Date().toISOString(), origem: 'review', fase: 1, nivel: 'corrige', oQue: 'ACHADO-DA-FILA', onde: 'src/x.js:1', destino: null }, { id: 'a-2', em: new Date().toISOString(), origem: 'review', fase: 1, nivel: 'corrige', oQue: 'JA-DESTINADO', onde: 'src/y.js:1', destino: 'fase:3' }]))
+    const r = await rodar(ponte, {
+      roteiro: [
+        { mudar: () => { const a = svc.acrescentarFases([{ nome: 'Corrigir o Mobile', instrucao: 'mostre a pendência no Mobile', teste: 'node testar.mjs', atende: ['C1'], origem: 'review' }], 'review final'); if (!a.ok) throw new Error(a.mensagem) }, ferramenta: 'acrescentar_fase', espera: false },
+        {}
+      ]
+    })
+    const p = r.pernas[1].prompt
+    conferir('techlead depois do review (fork da Arquiteta): a fase de correção origem review, os achados [bloqueia]/[corrige] do review final e da fila; nit e os já destinados ficam de fora', p.includes('O review final da Arquiteta pediu correção') && p.includes('origem review') && p.includes('[bloqueia] src/mobile.js:10') && p.includes('[corrige] bin/tarefa.js:40') && p.includes('ACHADO-DA-FILA') && !p.includes('NIT-FORA') && !p.includes('FORA-DO-FINAL') && !p.includes('JA-DESTINADO'), p)
+  }
+  limpar()
+  {
+    // (d) o fork: a cópia da sessão da Arquiteta leva o plano resumido e os critérios
+    const svc = abrir('medio')
+    svc.aprovarSpec('ok')
+    const r = await rodar(ponte, { roteiro: [{ mudar: () => { planejar(svc); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' }, {}] })
+    const p = r.pernas[1].prompt
+    conferir('techlead por fork: "CÓPIA da sessão da Arquiteta", o plano resumido (plano.json) e os critérios (spec.json) inline; sem "Sessão nova"', r.pernas[1].fork === true && p.includes('CÓPIA da sessão da Arquiteta') && p.includes('### plano.json: as fases') && p.includes('Fase 1 «Tela da lista»') && p.includes('spec.json') && !p.includes('Sessão nova'), p)
+  }
+  limpar()
+  {
+    // (e) a QA: critérios com o comoProvar inteiro, a ficha, o preview de pé e o aviso do plano
+    const { TETO_PROMPT_DE_ABERTURA } = ponte
+    const svc = ate('qa')
+    const pasta = prepararPastaR0(svc)
+    mkdirSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true })
+    writeFileSync(join(pastaProjeto, '.IA', 'environment', 'navegador.json'), JSON.stringify({ hosts: ['teste.local'], logins: { admin: { descricao: 'o administrador do Ctrl-e', url: 'http://teste.local/login', passos: [{ acao: 'esperar', alvo: 'Entrar', ms: 1000 }], entrouQuando: { texto: 'Sair' } } }, ambienteDeTeste: 'teste05' }))
+    const semPreview = (await rodar(ponte)).pernas[0].prompt
+    conferir('QA sem preview-ativo.json: "Sem preview de pé" e como subir', semPreview.includes('Sem preview de pé agora') && semPreview.includes('subir_preview'), semPreview)
+    // O arquivo que `subir_preview` grava (navegador.ts, `PreviewAtivo`): `url` é a raiz do preview, `entrada` a URL de demonstração completa.
+    writeFileSync(join(pasta, 'preview-ativo.json'), JSON.stringify({ url: 'http://127.0.0.1:47840/preview/teste-lista/', entrada: 'http://127.0.0.1:47840/preview/teste-lista/entrar?cliente=demo', login: 'preview', subidoEm: '2026-10-28T10:00:00.000Z', repositorio: 'web' }))
+    const r = await rodar(ponte)
+    const p = r.pernas[0].prompt
+    conferir('QA: cada critério com provaPor e o comoProvar INTEIRO da fase que o atende; o de código diz nao-testavel-aqui', p.includes('C1 [tela]: quando abro a tela, vejo a lista') && p.includes('como provar (fase 1 «Tela da lista»): Abra /itens no preview com o login "preview" e veja a lista. O preview não alcança o Ctrl-e: o C2 se prova no teste05, OS de id 17.') && p.includes('como provar (fase 2 «API da lista»): GET /api/itens devolve 200 com cinco itens.') && p.includes('C3 [codigo]') && p.includes('nao-testavel-aqui é o esperado'), p)
+    conferir('QA: a entrada do preview de pé (a URL completa), a raiz, o login "preview" e a frase "entre por esta URL, não pelo login da ficha"', p.includes('De pé — entre por: http://127.0.0.1:47840/preview/teste-lista/entrar?cliente=demo (raiz do preview: http://127.0.0.1:47840/preview/teste-lista/) — login "preview" · repositório web') && p.includes('No preview, entre por esta URL, não pelo login da ficha'), p)
+    conferir('QA: o que o plano avisou sobre o preview (as frases do comoProvar que o citam)', p.includes('O que o plano avisou sobre o preview') && p.includes('(fase 1) O preview não alcança o Ctrl-e: o C2 se prova no teste05, OS de id 17.'), p)
+    conferir('QA: a ficha (hosts, logins por nome, ambiente de teste) e o fecho pede o veredito; sem "Leia"', p.includes('hosts: teste.local') && p.includes('"admin" (o administrador do Ctrl-e) — http://teste.local/login') && p.includes('ambiente de teste: teste05') && p.includes('entregue com `entregar_veredito_qa`') && !/[Ll]eia (na pasta|`spec\.json`|`plano\.json`|`qa\.json`)/.test(p) && !p.includes('qa.json: a rodada anterior'), p)
+    conferir('QA: cabe no teto de 12 mil', p.length <= TETO_PROMPT_DE_ABERTURA, `${p.length}`)
+    console.log(`\n----- EXEMPLO REAL: prompt de abertura da QA (${p.length} caracteres) -----\n${p}\n----- fim do exemplo -----\n`)
+    // (f) a rodada 2: o qa.json da rodada 1 e a ÚLTIMA resposta do Jean a uma pergunta da QA, do jsonl
+    svc.registrarVereditoQa(reprovaC2)
+    writeFileSync(join(pasta, 'qa.json'), JSON.stringify({ rodada: 1, em: new Date().toISOString(), veredito: 'reprovado', criterios: reprovaC2.criterios, notas: [] }))
+    const n = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8')).fases.find((f) => f.estado !== 'ok').numero
+    fecharFaseOk(svc, n)
+    svc.entregarParaQa()
+    writeFileSync(
+      join(sessoes, 'arq-teste.jsonl'),
+      jsonlR0([
+        { event: 'pergunta', ator: 'qa', id: 'q1', tipo: 'pergunta', texto: 'Qual id de OS uso?' },
+        { event: 'resposta', ator: 'qa', id: 'q1', texto: 'use a OS 1016, que é o id 17' },
+        { event: 'pergunta', ator: 'techlead', id: 'q2', tipo: 'pergunta', texto: 'pergunta do techlead' },
+        { event: 'resposta', ator: 'techlead', id: 'q2', texto: 'RESPOSTA-AO-TECHLEAD' }
+      ])
+    )
+    const p2 = (await rodar(ponte)).pernas[0].prompt
+    conferir('QA rodada 2: o qa.json da rodada 1 (o que falhou) e a última resposta do Jean a uma pergunta da QA, não a do techlead', p2.includes('qa.json: a rodada anterior (1)') && p2.includes('C2: falhou — viu: lista vezia'.replace('vezia', 'vazia')) && p2.includes('A última resposta do Jean a uma pergunta da QA (não pergunte de novo)') && p2.includes('pergunta: Qual id de OS uso?') && p2.includes('resposta: use a OS 1016, que é o id 17') && !p2.includes('RESPOSTA-AO-TECHLEAD'), p2)
+    conferir('ultimaRespostaDoJeanAQa: sem pergunta da QA, null; pergunta sem resposta, null', ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'techlead', id: 'x', texto: 't' }, { event: 'resposta', id: 'x', texto: 'r' }]) === null && ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'qa', id: 'x', texto: 't' }]) === null)
+    rmSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true, force: true })
+  }
+
 } finally {
-  rmSync(home, { recursive: true, force: true })
+  try {
+    rmSync(home, { recursive: true, force: true })
+  } catch (err) {
+    // Um crash no meio deixa o índice (sqlite) aberto e o Windows recusa o rm: não esconder o erro de verdade atrás deste.
+    console.log(`(não consegui apagar o HOME temporário ${home}: ${String(err?.message || err).slice(0, 120)})`)
+  }
 }
 
 console.log(`\n${total - falhou}/${total} casos passaram`)

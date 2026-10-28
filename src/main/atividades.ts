@@ -366,6 +366,31 @@ export type Fase = {
    * arquivos) e o que a atividade já mexeu (`correcao-do-techlead.ts`). Ausente = a fase rodou sem pacote (modo antigo).
    */
   arquivosTocados?: string[]
+  /**
+   * Regra do teste (decisão do Jean, 28/10, depois da rodada 0 da REIN): o TECHLEAD decide o teste da fase ANTES de o dev rodar —
+   * arquivo, caso, situação e a redundância conferida contra os testes da área (`decidir_teste`). Fato medido: o dev da fase 3
+   * rodou `php artisan test --filter=Os` (673 testes, no docker) várias vezes em 106 chamadas, 20 min, US$ 5,29. Com isto gravado,
+   * `executar_fase` aceita a fase, o comando do teste passa a ser o do arquivo/caso decidido, e `julgar_fase` cobra que o diff não
+   * tocou outro arquivo de teste. Ausente = fase que dispensa (ambiente, documentação, só-comentário) ou ainda não decidida.
+   */
+  testeDecidido?: TesteDecidido
+}
+
+/** O teste de uma fase, decidido pelo techlead (`decidir_teste`). Gravado também em `plano.json` (`fases[N].testeDecidido`). */
+export type TesteDecidido = {
+  /** Relativo ao repositório da fase: `tests/Feature/OsPendenciaTest.php`, `src/x.test.ts`. */
+  arquivo: string
+  /** O nome do caso: `test_pendencia_no_cabecalho`, `"mostra a pendência"`. */
+  caso: string
+  /** `novo` (arquivo novo), `estendido` (caso novo num arquivo existente) ou `ja-coberto` (um caso que já existe prova a fase: o dev não escreve teste). */
+  situacao: 'novo' | 'estendido' | 'ja-coberto'
+  /** Por que o caso não repete um teste que já existe na área (até `TETOS_DOS_AGENTES.redundanciaDoTeste`). */
+  redundancia: string
+  /** O comando exato, quando o techlead o deu (aceito pelo repositório); sem ele, `executar_fase` monta sobre o corredor. */
+  comando?: string
+  /** Quando foi decidido (ISO) e em que tentativa da fase. */
+  em: string
+  tentativa: number
 }
 
 export type EstadoAtividade =
@@ -895,6 +920,9 @@ export type Atividade = {
   qa?: {
     exigida: boolean
     motivo?: string
+    /** Decisão do Jean (28/10, depois da rodada 0): o modelo da QA é escolhido no plano — Sonnet por padrão, Haiku com motivo. Espelho de `plano.json.qa.modelo`. */
+    modelo?: string
+    motivoDoModelo?: string
     rodada: number
     /**
      * O veredito da última rodada. Existe para `entregarParaQa` decidir se volta à QA: depois de um "aprovado" a atividade
@@ -2439,7 +2467,7 @@ export class AtividadeService {
      * atividade sem `qa` vai de `executando` direto a `revisao`, como se a QA não fosse exigida). `exigida: false` sem
      * `motivo` é recusado: sem QA o review final é o único veredito, e isso precisa estar escrito.
      */
-    qa?: { exigida: boolean; motivo?: string },
+    qa?: { exigida: boolean; motivo?: string; modelo?: string; motivoDoModelo?: string },
     /** G29 melhorias por agente, itens 11 e 12: o aviso do corte e os grupos paralelizáveis que o handler calculou; entram no PLAN.md e no `atividade.json`. */
     avisosDoCorte?: { corte?: string | null; paralelizavel?: number[][] }
   ): {
@@ -2613,7 +2641,8 @@ export class AtividadeService {
     }))
     a.estado = 'aguardando-ok'
     // G.29: a decisão de QA do plano. A rodada que já existe não zera (redefinir o plano em `aguardando-ok` não apaga a história).
-    if (qa) a.qa = { exigida: qa.exigida, ...(qa.motivo?.trim() ? { motivo: qa.motivo.trim() } : {}), rodada: a.qa?.rodada ?? 0 }
+    // qa.modelo (decisão do Jean, 28/10): o espelho no atividade.json, para a ponte e a web lerem sem abrir o plano.json.
+    if (qa) a.qa = { exigida: qa.exigida, ...(qa.motivo?.trim() ? { motivo: qa.motivo.trim() } : {}), ...(qa.modelo ? { modelo: qa.modelo } : {}), ...(qa.motivoDoModelo?.trim() ? { motivoDoModelo: qa.motivoDoModelo.trim() } : {}), rodada: a.qa?.rodada ?? 0 }
     if (fundida) a.specFundida = true
     else delete a.specFundida
     // Itens 11 e 12: o aviso do corte e os grupos valem para ESTE plano; um plano redefinido troca os dois.
@@ -2835,6 +2864,23 @@ export class AtividadeService {
     if (verificacao) fase.verificacao = verificacao
     else delete fase.verificacao
     this.salvar(a)
+  }
+
+  /**
+   * Regra do teste (28/10): grava o teste que o techlead decidiu para a fase (`decidir_teste`). Só fase pendente — fase ok não se
+   * redecide, e fase em curso já levou o comando ao dev. Decidir de novo substitui (a tentativa seguinte pode mudar o caso). O
+   * `plano.json` é gravado por quem chama (`ferramentas-techlead.ts`): o serviço só conhece o `atividade.json`.
+   */
+  gravarTesteDecidido(numero: number, decidido: Omit<TesteDecidido, 'em' | 'tentativa'>): { ok: boolean; mensagem: string; fase?: Fase } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return { ok: false, mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})` }
+    if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} ("${fase.nome}") já está concluída — não há teste a decidir` }
+    if (fase.estado === 'em-curso') return { ok: false, mensagem: `a fase ${numero} ("${fase.nome}") está em curso (tentativa ${fase.tentativa}): o dev já recebeu o comando; decida o teste da próxima tentativa depois de julgar esta` }
+    fase.testeDecidido = { ...decidido, em: new Date().toISOString(), tentativa: fase.tentativa }
+    this.salvar(a)
+    return { ok: true, mensagem: `teste da fase ${numero} decidido: ${decidido.arquivo} · ${decidido.caso} (${decidido.situacao})`, fase }
   }
 
   /**
@@ -3282,7 +3328,9 @@ export class AtividadeService {
       motivo = a.qa?.motivo ? `sem QA: ${a.qa.motivo}` : 'sem QA nesta atividade'
     } else if (a.qa?.ultimoVeredito === 'aprovado') {
       destino = 'revisao'
-      motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, que o review seguinte confere'
+      // Item E da rodada 0 (28/10): dizia "que o review seguinte confere" — não há review seguinte (item 13: um final por atividade); a
+      // correção do review final se confere com `conferir_correcao`.
+      motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, e a correção se confere com conferir_correcao'
     } else if (rodada >= LIMITE_DE_RODADAS_DA_QA) {
       destino = 'revisao'
       motivo = `a QA já rodou ${rodada} vez(es), o teto — a terceira só com o Jean; a Arquiteta do fechamento lê o qa.json e pergunta a ele`

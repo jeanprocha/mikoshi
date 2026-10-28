@@ -748,6 +748,14 @@ export function decidir(
     /** 2026-10-22: o repositório em que só se escreve em algumas pastas (o Ctrl-e, só em `api/v1`). */
     escritaRestrita?: { raiz: string; nome: string; pastas: string[] }[]
     /**
+     * Item J da rodada 0 da REIN (28/10): a pasta da atividade desta sessão (o dev, o revisor). Com ela, qualquer caminho em
+     * `pastaDasAtividades` (padrão: a pasta-mãe dela) FORA desta atividade é recusado — o dev da fase 3 criou
+     * `~/atividades/pendencia-ctrle-no-cabecalho-da-os/provas/`, uma pasta solta na raiz, porque o chão (o home) deixava — e,
+     * dentro dela, escrita só em `provas/` (o resto é da plataforma: atividade.json, fases/, prompts/). Ausente: nada disto existe.
+     */
+    pastaDaAtividade?: string
+    pastaDasAtividades?: string
+    /**
      * docs/PLANO-IA-ENXUTA.md (2026-10-19): a `.IA` e o `CLAUDE.md` que a sessão
      * NÃO escreve (pastas e arquivos, absolutos). Ausente: tudo como sempre —
      * a fase de documentação e o pedido avulso chegam sem isto.
@@ -885,6 +893,11 @@ export function decidir(
   // `git fetch` só é leitura quando o comando toca um repositório que a Mikoshi apenas lê (só leitura, ou com escrita
   // restrita a algumas pastas). Em qualquer outro repositório ele continua sendo o que sempre foi: não é consulta.
   const risco = classificar(ferramenta, entrada, { gitFetch: tocaRepositorioDeLeitura(ctx, raiz, candidatos) })
+
+  // Item J da rodada 0 da REIN (28/10): a pasta da atividade — ver `avaliarPastaDaAtividade`. Depois do chão (que é o home e deixa
+  // `~/atividades/*` passar) e do `classificar` (a regra distingue ler de escrever pela classe do comando).
+  const regraDaAtividade = avaliarPastaDaAtividade(ferramenta, ctx, raiz, candidatos, risco.classe)
+  if (regraDaAtividade) return { acao: 'estacionar', motivo: regraDaAtividade }
 
   // A trava do revisor vem DEPOIS do piso e do chão, não antes: o motivo mais
   // específico é o que ajuda quem lê o JSONL, e "toca segredo" explica melhor
@@ -1057,6 +1070,44 @@ function avaliarPlataformaProtegida(
     for (const item of itens) {
       const q = qualPlataforma(item, cwd, MEXE_EM_PASTA_INTEIRA.has(nome))
       if (q) return motivo(q)
+    }
+  }
+  return null
+}
+
+/** As ferramentas que escrevem por construção (o `Bash` é julgado pela classe do comando). */
+const FERRAMENTAS_QUE_ESCREVEM = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * Item J da rodada 0 da REIN (28/10): o dev da fase 3 criou `~/atividades/pendencia-ctrle-no-cabecalho-da-os/provas/` — uma pasta
+ * solta na raiz das atividades — porque o chão é o home e `~/atividades/*` está dentro dele. Com `ctx.pastaDaAtividade` declarada:
+ *  - caminho absoluto em `pastaDasAtividades` (a pasta-mãe, por padrão) que NÃO está na atividade desta sessão é recusado, para ler
+ *    ou escrever — outra atividade, ou uma pasta com nome novo, não é desta sessão;
+ *  - dentro da atividade, ESCRITA só em `provas/` (a ferramenta de escrita, ou o `Bash` cuja classe não é `livre`); o resto da pasta
+ *    (atividade.json, fases/, prompts/, SPEC.md) é da plataforma. Leitura ali continua livre: o dev lê o que o harness gravou.
+ * Caminho relativo não entra: a sessão roda no repositório, e `../` já estaciona por "sobe para fora". O motivo diz onde escrever.
+ */
+function avaliarPastaDaAtividade(
+  ferramenta: string,
+  ctx: { pastaDaAtividade?: string; pastaDasAtividades?: string },
+  raiz: string,
+  candidatos: readonly string[],
+  classe: string
+): string | null {
+  if (!ctx.pastaDaAtividade) return null
+  const minha = normalizar(ctx.pastaDaAtividade)
+  const todas = normalizar(ctx.pastaDasAtividades ?? minha.replace(/\/[^/]+$/, ''))
+  const provas = `${minha}/provas`
+  const escreve = ferramenta === 'Bash' ? classe !== 'livre' : FERRAMENTAS_QUE_ESCREVEM.has(ferramenta)
+  for (const bruto of candidatos) {
+    if (PSEUDO_DISPOSITIVO.test(bruto) || !absoluto(bruto)) continue
+    const alvo = normalizar(expandirTil(bruto, raiz))
+    if (!dentro(alvo, todas)) continue
+    if (!dentro(alvo, minha)) {
+      return `"${bruto}" é de outra atividade (ou uma pasta nova em ${todas}) — nada ali é desta sessão: provas vão em \`${provas}/\``
+    }
+    if (escreve && alvo !== minha && !dentro(alvo, provas)) {
+      return `"${bruto}" está na pasta da atividade, mas fora de provas/ — o resto da pasta é da plataforma: provas vão em \`${provas}/\``
     }
   }
   return null

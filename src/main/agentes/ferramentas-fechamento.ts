@@ -8,10 +8,13 @@
  * Parar aqui" seguida de `registrar_sub_atividade`: a decisão de escopo já foi tomada (fase de correção, ou pendência), e o
  * Jean só entra se uma pendência de nível `bloqueia` precisa dele.
  */
+import { existsSync, readdirSync } from 'fs'
+import { join } from 'path'
 import { z } from 'zod'
 import { indiceDoAchadoAberto, listaDosAchadosAbertos, type Atividade, type AtividadeService } from '../atividades'
 import {
   acrescentarPendencias,
+  escreverAtomico,
   lerPendencias,
   ligarPendenciaASubAtividade,
   listarAchados,
@@ -463,43 +466,64 @@ export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumen
 /** Uma área do `mapaDeTestes` do `ambientes.json` que casou com arquivos tocados: o nome, os argumentos (`--filter=Cliente`) e por quê. */
 export type AreaDoMapa = { area: string; argumentos: string; porque: string[] }
 
-/** Os tokens de uma área: o nome dela e as palavras dos argumentos sem as flags (`--filter=Cliente` → `cliente`; `tests/Feature/Cliente` → o caminho e `cliente`). */
-function tokensDaArea(area: string, argumentos: string): string[] {
+/** Sem acento, sem caixa, barras normalizadas: o que se compara no casamento área × arquivo (F: `Os` ↔ `app/Services/Os/`). */
+const semAcento = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+const normalizarCaminho = (s: string): string => semAcento(s).replace(/\\/g, '/').replace(/^\.\//, '')
+
+/** Os tokens de CAMINHO de uma área: os argumentos com barra (`src/componentes/os`, `tests/Feature/Cliente`), sem flag e sem o `--` solto. */
+function caminhosDaArea(argumentos: string): string[] {
   const tokens = new Set<string>()
-  const limpo = (s: string): string => s.trim().toLowerCase()
-  if (limpo(area).length >= 3) tokens.add(limpo(area))
   for (const parte of argumentos.split(/\s+/)) {
-    const semFlag = parte.replace(/^--?[\w-]+=/, '').replace(/^--?[\w-]+$/, '').replace(/^["']|["']$/g, '')
-    if (!semFlag) continue
-    const valor = limpo(semFlag)
-    if (/[\\/]/.test(valor)) {
-      tokens.add(valor.replace(/\\/g, '/').replace(/^\.\//, ''))
-      const ultimo = valor.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? ''
-      if (ultimo.length >= 3 && !/^\*|\.\w+$/.test(ultimo)) tokens.add(ultimo)
-    } else if (valor.length >= 3 && !/^(test|tests|suite|all|unit|feature)$/.test(valor)) {
-      tokens.add(valor)
-    }
+    const semFlag = parte.replace(/^--?[\w-]+=/, '').replace(/^--?[\w-]*$/, '').replace(/^["']|["']$/g, '')
+    if (!semFlag || !/[\\/]/.test(semFlag)) continue
+    tokens.add(normalizarCaminho(semFlag).replace(/\/+$/, ''))
+  }
+  return [...tokens]
+}
+
+/** Os tokens de FILTRO de uma área (`--filter=Cliente` → `cliente`, `--testsuite=Arquitetura` → `arquitetura`): casam contra o nome do arquivo e os segmentos. */
+function filtrosDaArea(argumentos: string): string[] {
+  const tokens = new Set<string>()
+  for (const parte of argumentos.split(/\s+/)) {
+    const m = /^--?[\w-]+=(.+)$/.exec(parte)
+    if (!m) continue
+    const valor = semAcento(m[1].replace(/^["']|["']$/g, ''))
+    if (valor.length >= 2 && !/[\\/]/.test(valor) && !/^(test|tests|suite|all|unit|feature)$/.test(valor)) tokens.add(valor)
   }
   return [...tokens]
 }
 
 /**
- * As áreas do `mapaDeTestes` cujos caminhos/filtros casam com os arquivos tocados (item 16). O mapa é "área → argumentos" (REIN: Api
- * 19 áreas por `--filter`/`--testsuite`, Web 11 por caminho). O casamento é SIMPLES, por texto: um arquivo tocado contém o nome da
- * área ou o valor do filtro (sem flag) no caminho sem extensão (`app/Http/Controllers/ClienteController.php` ↔ `cliente`), ou começa
- * pelo caminho que o mapa dá. Área que não casa com nada fica de fora: o revisor roda só o que bate.
+ * F (rodada 0 da REIN, 28/10): o `ambientes.json` da REIN TEM `mapaDeTestes` por área (Web `os: -- src/composables/os src/componentes/os`;
+ * Api `os: --filter=Os`), e o casamento falhou — a área se chamava `os` (2 letras, abaixo do mínimo de 3 de antes) e o filtro `Os`
+ * não tinha caminho, enquanto os arquivos moravam em `app/Services/Os/`. Agora o NOME DA ÁREA casa contra cada SEGMENTO do
+ * caminho dos arquivos tocados (sem acento, sem caixa: `os` ↔ `app/Services/Os/`, `src/componentes/os/`), o valor do filtro casa
+ * contra os segmentos e o nome do arquivo sem extensão (`cliente` ↔ `ClienteController`), e o caminho do argumento casa por prefixo
+ * ou pedaço (`src/telas` ↔ `src/telas/Sobre.vue`). Área que não casa com nada fica de fora. `porque` diz por qual regra cada arquivo casou.
  */
 export function areasDoMapaParaArquivos(mapa: Readonly<Record<string, string>>, arquivos: readonly string[]): AreaDoMapa[] {
-  const normalizados = arquivos.map((a) => a.trim().replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()).filter(Boolean)
+  const normalizados = arquivos.map(normalizarCaminho).filter(Boolean)
   const saida: AreaDoMapa[] = []
   for (const [area, argumentos] of Object.entries(mapa)) {
     if (typeof argumentos !== 'string') continue
+    const nome = semAcento(area)
     const porque: string[] = []
-    for (const token of tokensDaArea(area, argumentos)) {
-      for (const arq of normalizados) {
-        const semExt = arq.replace(/\.[^./]+$/, '')
-        const bate = token.includes('/') ? arq.startsWith(token) || arq.includes(`/${token}`) : semExt.includes(token)
-        if (bate && !porque.includes(arq)) porque.push(arq)
+    const marcar = (arq: string) => {
+      if (!porque.includes(arq)) porque.push(arq)
+    }
+    for (const arq of normalizados) {
+      const segmentos = arq.split('/').filter(Boolean)
+      const pasta = segmentos.slice(0, -1)
+      const nomeDoArquivo = (segmentos.at(-1) ?? '').replace(/\.[^.]+$/, '')
+      // 1) o nome da área contra cada segmento de PASTA (não o nome do arquivo: `os` dentro de `osDaSemana.php` seria acidente).
+      if (nome.length >= 2 && pasta.includes(nome)) marcar(arq)
+      // 2) o valor do filtro contra os segmentos e o nome do arquivo sem extensão (`cliente` ↔ `clientecontroller`).
+      for (const filtro of filtrosDaArea(argumentos)) {
+        if (pasta.includes(filtro) || (filtro.length >= 3 && nomeDoArquivo.includes(filtro))) marcar(arq)
+      }
+      // 3) o caminho do argumento, por prefixo ou pedaço.
+      for (const caminho of caminhosDaArea(argumentos)) {
+        if (arq.startsWith(`${caminho}/`) || arq === caminho || arq.includes(`/${caminho}/`)) marcar(arq)
       }
     }
     if (porque.length) saida.push({ area, argumentos, porque: porque.slice(0, 4) })
@@ -507,16 +531,63 @@ export function areasDoMapaParaArquivos(mapa: Readonly<Record<string, string>>, 
   return saida
 }
 
-/** O plano pediu a suíte inteira, com motivo ("suíte inteira", "suíte completa", "toda a suíte")? Só então o revisor a roda. */
-export const planoPedeSuiteInteira = (escopoDeTeste: string | undefined): boolean => /\bsu[ií]te\s+(inteira|completa|toda)\b|\btoda\s+a\s+su[ií]te\b/i.test(escopoDeTeste ?? '')
+/**
+ * O plano pediu a suíte inteira, COM MOTIVO? F (rodada 0): o pedido ao revisor saiu "suíte inteira (o plano pediu: …filtros…)" nos três
+ * repositórios porque o escopo citava a expressão de passagem ("a suíte inteira só se…", "sem rodar a suíte inteira"). Agora só conta a
+ * frase afirmativa — não precedida de negação ("não", "sem", "nunca", "em vez de", "só quando/se", "nada de") no mesmo trecho — e seguida
+ * de um motivo ("porque", "pois", "já que", "motivo", ":" ou "—").
+ */
+export const planoPedeSuiteInteira = (escopoDeTeste: string | undefined): boolean => {
+  const texto = escopoDeTeste ?? ''
+  const re = /\bsu[ií]te\s+(?:inteira|completa|toda)\b|\btoda\s+a\s+su[ií]te\b/gi
+  for (const m of texto.matchAll(re)) {
+    const antes = texto.slice(Math.max(0, m.index! - 40), m.index!)
+    const depois = texto.slice(m.index! + m[0].length, m.index! + m[0].length + 80)
+    if (/\b(n[aã]o|sem|nunca|nada\s+de|em\s+vez\s+d[aeo]|s[oó]\s+(?:quando|se)|exceto)\b[^.;]*$/i.test(antes)) continue
+    if (/^\s*(?:s[oó]\s+(?:quando|se)\b|n[aã]o\b)/i.test(depois)) continue
+    if (/\b(porque|pois|j[aá]\s+que|motivo|por\s+causa|uma\s+vez\s+que)\b|^[\s,]*[:—-]/i.test(depois)) return true
+  }
+  return false
+}
+
+/**
+ * F: os filtros que o `escopo_de_teste` do plano cita (`--filter=OsPendencia`, `--testsuite=Arquitetura`, caminhos como `src/componentes/os`,
+ * arquivos de teste `*.spec.ts`/`*Test.php`). Com `repositorio`, só o trecho do texto que cita o nome dele ("Api: …; Web: …"); se o
+ * texto não separa por repositório, todos valem para todos. É o que o revisor roda quando o mapa não casou — em vez da suíte inteira.
+ */
+export function filtrosDoEscopoDeTeste(escopoDeTeste: string | undefined, repositorio?: string): string[] {
+  const texto = (escopoDeTeste ?? '').replace(/[`"']/g, ' ')
+  if (!texto.trim()) return []
+  let trecho = texto
+  if (repositorio) {
+    // "Api: --filter=X; Web: src/y" → o pedaço depois de "Api" até o próximo nome de repositório seguido de ":" ou "—".
+    const re = new RegExp(`(^|[\\s;.(])${repositorio.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[:—-]`, 'i')
+    const m = re.exec(texto)
+    if (m) {
+      const inicio = m.index + m[0].length
+      const resto = texto.slice(inicio)
+      const fim = /(?:^|[\s;.(])[A-Z][\w-]{1,30}\s*[:—]/.exec(resto)
+      trecho = fim ? resto.slice(0, fim.index) : resto
+    } else if (/(^|[\s;.(])[A-Z][\w-]{1,30}\s*[:—]/.test(texto)) {
+      // O texto separa por repositório e este não é citado: nada dele.
+      return []
+    }
+  }
+  const filtros = new Set<string>()
+  for (const m of trecho.matchAll(/--?[\w-]+=\S+/g)) filtros.add(m[0].replace(/[.,;:)]+$/, ''))
+  for (const m of trecho.matchAll(/(?:^|[\s(,])((?:[\w.-]+\/)+[\w.*-]*)/g)) filtros.add(m[1].replace(/[.,;:)]+$/, ''))
+  for (const m of trecho.matchAll(/(?:^|[\s(,])([\w-]+(?:\.spec|\.test|Test)\.[a-z]+)/g)) filtros.add(m[1])
+  return [...filtros]
+}
 
 export type AreasPorRepositorio = { nome?: string; pasta?: string; areas: AreaDoMapa[]; semMapa: boolean; arquivos: string[] }
 
 /**
- * O parágrafo do pedido ao revisor com o que ele RODA (item 16): por repositório, as áreas do mapa que casaram com os arquivos
- * tocados — só elas, com os argumentos no fim do comando de teste — mais o que o `escopo_de_teste` pediu explicitamente. Suíte
- * inteira só quando o plano a pediu (`planoPedeSuiteInteira`) ou quando o repositório não tem mapa (dito, aqui e no REVIEW.md).
- * Devolve o parágrafo e a lista curta do que foi pedido (a que o REVIEW.md grava).
+ * O parágrafo do pedido ao revisor com o que ele RODA (item 16, refeito em F depois da rodada 0): por repositório, (1) as áreas do mapa
+ * que casaram com os arquivos tocados — só elas, com os argumentos no fim do comando de teste; (2) sem área casada, os FILTROS que o
+ * `escopo_de_teste` do plano cita (por repositório, se o texto os separa; senão todos); (3) suíte inteira só quando o plano a pediu com
+ * motivo (`planoPedeSuiteInteira`), ou quando o repositório não tem mapa E o plano não tem filtro (dito). Cada linha da lista (a que o
+ * REVIEW.md grava) diz QUAL REGRA VALEU.
  */
 export function pedidoDeTestesPorArea(
   porRepositorio: readonly AreasPorRepositorio[],
@@ -527,29 +598,55 @@ export function pedidoDeTestesPorArea(
   const partes: string[] = []
   for (const r of porRepositorio) {
     const prefixo = r.nome ? `${r.nome}: ` : ''
+    const rotulo = r.nome ? `**${r.nome}**: ` : ''
     if (suiteInteira) {
-      lista.push(`${prefixo}suíte inteira (o plano pediu: ${(escopoDeTeste ?? '').slice(0, 120)})`)
+      lista.push(`${prefixo}suíte inteira [regra: o plano pediu a suíte inteira com motivo: ${(escopoDeTeste ?? '').slice(0, 120)}]`)
+      continue
+    }
+    if (r.areas.length) {
+      lista.push(`${prefixo}${r.areas.map((a) => `${a.area} (\`${a.argumentos}\`)`).join(', ')} [regra: mapa de testes, área × arquivos tocados]`)
+      partes.push(`${rotulo}${r.areas.map((a) => `área **${a.area}** → \`${a.argumentos}\` (toca ${a.porque.map((p) => `\`${p}\``).join(', ')})`).join('; ')}`)
+      continue
+    }
+    const filtros = filtrosDoEscopoDeTeste(escopoDeTeste, r.nome)
+    if (filtros.length) {
+      const motivo = r.semMapa ? 'sem mapa de testes no ambientes.json' : `nenhuma área do mapa casou com os arquivos tocados (${r.arquivos.slice(0, 6).join(', ') || 'nenhum arquivo medido'})`
+      lista.push(`${prefixo}${filtros.map((f) => `\`${f}\``).join(', ')} [regra: filtros do escopo_de_teste do plano — ${motivo}]`)
+      partes.push(`${rotulo}${motivo} — rode SÓ o que o escopo de teste do plano pede: ${filtros.map((f) => `\`${f}\``).join(', ')} (no fim do comando de teste declarado); se o diff pede mais, isso é achado, não motivo para a suíte inteira`)
       continue
     }
     if (r.semMapa) {
-      lista.push(`${prefixo}sem mapa de testes: suíte inteira`)
-      partes.push(`${r.nome ? `**${r.nome}**: ` : ''}sem mapa de testes no ambientes.json — rode a suíte inteira uma vez (em modo compacto, se o corredor tiver)`)
+      lista.push(`${prefixo}suíte inteira [regra: sem mapa de testes e sem filtro no escopo_de_teste do plano]`)
+      partes.push(`${rotulo}sem mapa de testes no ambientes.json e sem filtro no escopo de teste do plano — rode a suíte inteira uma vez (em modo compacto, se o corredor tiver)`)
       continue
     }
-    if (!r.areas.length) {
-      lista.push(`${prefixo}nenhuma área do mapa casou com os arquivos tocados (${r.arquivos.slice(0, 6).join(', ') || 'nenhum arquivo medido'}): só o escopo_de_teste`)
-      partes.push(`${r.nome ? `**${r.nome}**: ` : ''}nenhuma área do mapa de testes casa com os arquivos tocados (${r.arquivos.slice(0, 6).map((a) => `\`${a}\``).join(', ') || 'nenhum'}) — rode só o que o escopo de teste do plano pede; se o diff pede mais, isso é achado, não motivo para a suíte inteira`)
-      continue
-    }
-    lista.push(`${prefixo}${r.areas.map((a) => `${a.area} (\`${a.argumentos}\`)`).join(', ')}`)
-    partes.push(
-      `${r.nome ? `**${r.nome}**: ` : ''}${r.areas.map((a) => `área **${a.area}** → \`${a.argumentos}\` (toca ${a.porque.map((p) => `\`${p}\``).join(', ')})`).join('; ')}`
-    )
+    lista.push(`${prefixo}nenhuma área do mapa casou com os arquivos tocados (${r.arquivos.slice(0, 6).join(', ') || 'nenhum arquivo medido'}) e o plano não cita filtro: só o escopo_de_teste [regra: escopo do plano em prosa]`)
+    partes.push(`${rotulo}nenhuma área do mapa de testes casa com os arquivos tocados (${r.arquivos.slice(0, 6).map((a) => `\`${a}\``).join(', ') || 'nenhum'}) — rode só o que o escopo de teste do plano pede; se o diff pede mais, isso é achado, não motivo para a suíte inteira`)
   }
   const paragrafo = suiteInteira
     ? `**O que rodar:** a SUÍTE INTEIRA, porque o plano pediu no escopo de teste ("${(escopoDeTeste ?? '').slice(0, 200)}") — uma vez, em modo compacto se o corredor tiver.`
-    : `**O que rodar (só isto):** ${partes.join('. ')}. Acrescente os argumentos no FIM do comando de teste declarado (\`--filter=…\`, \`--testsuite=…\`, ou o caminho), uma área por rodada; NÃO rode a suíte inteira onde há área casada — o mapa de testes do projeto é o escopo, e o que o escopo de teste do plano pediu explicitamente${escopoDeTeste ? ` ("${escopoDeTeste.slice(0, 200)}")` : ''} entra também.`
+    : `**O que rodar (só isto):** ${partes.join('. ')}. Acrescente os argumentos no FIM do comando de teste declarado (\`--filter=…\`, \`--testsuite=…\`, ou o caminho), uma área por rodada; NÃO rode a suíte inteira onde há área casada ou filtro do plano — o mapa de testes do projeto é o escopo, e o que o escopo de teste do plano pediu explicitamente${escopoDeTeste ? ` ("${escopoDeTeste.slice(0, 200)}")` : ''} entra também.`
   return { paragrafo, lista }
+}
+
+/**
+ * Q (rodada 0 da REIN): o pedido ao revisor (15 min) não ficou gravado em `prompts/`. Como `gravarPromptDoDev`: o system prompt e o
+ * pedido inteiros em `<pasta da atividade>/prompts/revisor-N.md`, N = o próximo livre. Nunca lança: é rastro, não condição do review.
+ */
+export function gravarPromptDoRevisor(pastaDaAtividade: string, conteudo: { modelo: string; tipo: string; systemPrompt: string; pedido: string }): string | null {
+  try {
+    const pasta = join(pastaDaAtividade, 'prompts')
+    const usados = existsSync(pasta) ? readdirSync(pasta).map((n) => /^revisor-(\d+)\.md$/.exec(n)?.[1]).filter((x): x is string => !!x).map(Number) : []
+    const n = (usados.length ? Math.max(...usados) : 0) + 1
+    const caminho = join(pasta, `revisor-${n}.md`)
+    escreverAtomico(
+      caminho,
+      `# Revisor — review ${n} (${conteudo.tipo})\n\n- modelo: ${conteudo.modelo}\n- gravado em: ${new Date().toISOString()}\n\n## System prompt\n\n${conteudo.systemPrompt.trim()}\n\n## Pedido\n\n${conteudo.pedido.trim()}\n`
+    )
+    return caminho
+  } catch {
+    return null
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
